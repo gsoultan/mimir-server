@@ -156,8 +156,17 @@ export function profile({ columns, rows }: Parsed): Column[] {
 }
 
 // Role is what the answer column is to the model type picked, as in
-// Architecture.target: "" for the usual answer, item, value or action.
-export type Role = "" | "none" | "item" | "value" | "action";
+// Architecture.target: "" for the usual answer, item, value or action;
+// watch for a value watched for unusual steps, and outcome for how each
+// row turned out after an action (see roleOf).
+export type Role = "" | "none" | "item" | "value" | "action" | "watch" | "outcome";
+
+// roleOf returns the role of the answer column to a model type.
+export function roleOf(a: { name: string; target: string } | undefined): Role {
+  if (a?.name === "unusual-days") return "watch";
+  if (a?.name === "who-to-target") return "outcome";
+  return (a?.target ?? "") as Role;
+}
 
 // Answer says what a model would answer with this column as the answer,
 // and what's wrong with that, when something is.
@@ -182,6 +191,10 @@ export function answer(c: Column, role: Role = ""): Answer {
   if (role === "value") return c.kind === "number"
     ? { what: t("a number ahead in time"), detail: t("{name} runs from {n2} to {n3} here.", { name: c.name, n2: fmt(c.min!), n3: fmt(c.max!) }) }
     : { what: t("a number ahead in time"), detail: t("{name} doesn't read as numbers.", { name: c.name }), level: "bad", problem: t("The value to forecast must be a number in every row, like units sold. Pick a number column.") };
+  if (role === "watch") return c.kind === "number"
+    ? { what: t("how unusual each value is"), detail: t("{name} runs from {n2} to {n3} here.", { name: c.name, n2: fmt(c.min!), n3: fmt(c.max!) }) }
+    : { what: t("how unusual each value is"), detail: t("{name} doesn't read as numbers.", { name: c.name }), level: "bad", problem: t("The value to watch must be a number in every row, like sign-ups a day. Pick a number column.") };
+  if (role === "outcome" && c.kind !== "number" && c.kind !== "yesno") return { what: t("how much the action changes it"), detail: t("{name} isn't yes and no or a number.", { name: c.name }), level: "bad", problem: t("Pick the column of how each one turned out: yes and no, like bought, or a number, like spend.") };
   if (role === "action") return { what: t("the best action and what each one brings"), detail: t("{n1} different actions in these rows.", { n1: c.distinct.toLocaleString() }), ...(c.distinct < 2 ? { level: "bad" as const, problem: t("Only one action was tried, so there is nothing to compare. The action column holds what was tried, like the offer shown.") } : {}) };
   // Long group names read as text but are still a few answers to pick from.
   const kind = c.kind === "text" && c.distinct <= 50 ? "category" : c.kind;
@@ -229,8 +242,9 @@ export function answer(c: Column, role: Role = ""): Answer {
 export function guess(cols: Column[], role: Role = ""): string {
   const by = (re: RegExp) => cols.find((c) => re.test(c.name) && c.kind !== "id" && c.kind !== "date")?.name;
   if (role === "item") return by(/item|product|sku|title|movie|film|song|track|book|article|course|dish|recipe/i) ?? cols[cols.length - 1]?.name ?? "";
+  if (role === "outcome") return by(/bought|purchased|converted|outcome|result|spend|revenue|signed|renewed|responded|clicked/i) ?? cols[cols.length - 1]?.name ?? "";
   if (role === "action") return by(/offer|action|treatment|variant|choice|campaign|\barm\b|promo/i) ?? cols[cols.length - 1]?.name ?? "";
-  if (role === "value") return [...cols].reverse().find((c) => c.kind === "number")?.name ?? cols[cols.length - 1]?.name ?? "";
+  if (role === "value" || role === "watch") return [...cols].reverse().find((c) => c.kind === "number")?.name ?? cols[cols.length - 1]?.name ?? "";
   const fine = [...cols].reverse().find((c) => !answer(c).level || answer(c).level === "warn");
   return fine?.name ?? cols[cols.length - 1]?.name ?? "";
 }

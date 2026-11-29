@@ -70,6 +70,12 @@ func Example(t Template) (name, contentType string, data []byte, err error) {
 		err = g.accounts(&buf, ExampleRows/4)
 	case togetherArch:
 		err = g.baskets(&buf, ExampleRows)
+	case fewAnswersArch:
+		err = g.fewAnswers(&buf, ExampleRows*2)
+	case upliftArch:
+		err = g.campaign(&buf, ExampleRows*2)
+	case ratingArch:
+		err = g.ratings(&buf, ExampleRows)
 	default:
 		err = g.table(&buf, ExampleRows, nil)
 	}
@@ -94,6 +100,9 @@ const (
 	duplicatesArch = "find-duplicates"
 	togetherArch   = "goes-together"
 	discountArch   = "discount-response"
+	fewAnswersArch = "few-answers"
+	upliftArch     = "who-to-target"
+	ratingArch     = "rating-scale"
 )
 
 type gen struct {
@@ -836,6 +845,103 @@ func (g *gen) accounts(w *bytes.Buffer, rows int) error {
 			}
 		}
 		cw.Write(append(rec, ids[i]))
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// fewAnswers writes a table template's rows with only one answer in ten
+// filled in, as when a few have been sorted by hand.
+func (g *gen) fewAnswers(w *bytes.Buffer, rows int) error {
+	var all bytes.Buffer
+	if err := g.table(&all, rows, nil); err != nil {
+		return err
+	}
+	recs, err := csv.NewReader(&all).ReadAll()
+	if err != nil {
+		return err
+	}
+	for i, r := range recs[1:] {
+		if i%10 != 0 {
+			r[len(r)-1] = ""
+		}
+	}
+	cw := csv.NewWriter(w)
+	cw.WriteAll(recs)
+	return cw.Error()
+}
+
+// campaign writes the rows of a who-to-target template: the situation,
+// whether each got the action, picked at random, and whether it turned
+// out well. The action helps rows high on the first situation column,
+// does nothing for the middle and puts the lowest a little off.
+func (g *gen) campaign(w *bytes.Buffer, rows int) error {
+	inputs := g.t.Inputs()
+	situation := inputs[:len(inputs)-1]
+	weights := make([]float64, len(situation))
+	for j := range weights {
+		weights[j] = (0.5 + g.r.Float64()) * float64(1-2*g.r.IntN(2))
+	}
+	yes, no := "yes", "no"
+	cw := csv.NewWriter(w)
+	g.header(cw)
+	for i := range rows {
+		rec := make([]string, 0, len(g.t.Columns))
+		base, lift := 0.0, 0.0
+		for j, in := range situation {
+			z := g.r.NormFloat64()
+			if in.Kind != schema.Text && in.Kind != schema.Photo {
+				base += weights[j] * z / math.Sqrt(float64(max(1, len(situation))))
+				if j == 0 {
+					lift = z
+				}
+			}
+			rec = append(rec, g.cell(in, z, "", i, 0, nil))
+		}
+		got := g.r.IntN(2) == 0
+		p := 1 / (1 + math.Exp(-(base - 1)))
+		if got {
+			p += 0.25 * math.Tanh(lift)
+		}
+		out := no
+		if g.r.Float64() < p {
+			out = yes
+		}
+		gave := no
+		if got {
+			gave = yes
+		}
+		cw.Write(append(rec, gave, out))
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// ratings writes the rows of a rating template, whose answers come in
+// the order the examples list them, lowest first: a row's step follows
+// a weighted mix of its columns.
+func (g *gen) ratings(w *bytes.Buffer, rows int) error {
+	inputs := g.t.Inputs()
+	steps := g.answers()
+	weights := make([]float64, len(inputs))
+	for j := range weights {
+		weights[j] = (0.5 + g.r.Float64()) * float64(1-2*g.r.IntN(2))
+	}
+	cw := csv.NewWriter(w)
+	g.header(cw)
+	k := float64(len(steps))
+	for i := range rows {
+		rec := make([]string, 0, len(g.t.Columns))
+		score := 0.0
+		for j, in := range inputs {
+			z := g.r.NormFloat64()
+			if in.Kind != schema.Text && in.Kind != schema.Photo {
+				score += weights[j] * z / math.Sqrt(float64(max(1, len(inputs))))
+			}
+			rec = append(rec, g.cell(in, z, "", i, 0, nil))
+		}
+		at := int(math.Round((k-1)/2 + (score+0.3*g.r.NormFloat64())*(k-1)/3))
+		cw.Write(append(rec, steps[max(0, min(len(steps)-1, at))]))
 	}
 	cw.Flush()
 	return cw.Error()

@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Four more kinds of problem
+
+- **Learn from a few answers** (`few-answers`): for a table where only
+  some rows have an answer. Boosted trees label the unanswered rows they
+  are surest of and learn again, for up to five rounds; answered rows
+  kept aside pick how many rounds help. Offered only when some rows have
+  no answer. Template: Sort tickets from a few sorted by hand.
+- **Who to target** (`who-to-target`): uplift from a past campaign, one
+  model with the action and one without; answers how much the action
+  changes a yes/no chance or a number, with both sides. The action column
+  is found by name (got_coupon, contacted, treated, or a test and control
+  group). Goal on Build a model, and template Who to send a coupon to.
+- **Ratings on a scale** (`rating-scale`): answers that come in an
+  order, numbers or words like low, medium, high (English and
+  Indonesian scales), with near steps likelier than far ones. Offered
+  only when the answers are a known scale. Template: Stars a customer
+  will give.
+- **Spot unusual days** (`unusual-days`): how unusual a value is on a
+  day, per series, against a seasonal robust baseline, with the usual
+  value and range. Goal on Build a model. Models that answer several
+  numbers can now be scored a whole list at a time from the web app, so
+  a history can be scored to list every unusual day.
+- Training results for model types scored by ranking (look-alike,
+  several answers, discount, time until, who to target) now say so,
+  rather than "gets N of 100 right"; a range says how many fell inside.
+
 ### Say yes more or less readily
 
 - **Answer with X%:** a yes/no model's cut-off picture under Look closer

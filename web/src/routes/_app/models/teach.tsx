@@ -20,7 +20,7 @@ import { ModelShape } from "../../../components/ModelShape";
 import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { useWorkerChoices, WorkerSelect } from "../../../components/Placement";
-import { answer, guess, parse, profile, type Role } from "../../../lib/csv";
+import { answer, guess, parse, profile, roleOf, type Role } from "../../../lib/csv";
 import { bytes } from "../../../lib/format";
 import { dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, kindLabel, type DataType } from "../../../lib/templates";
 import { layersOf, type Size, type Step } from "../../../lib/shape";
@@ -153,7 +153,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   // A model type asked for up front, such as Find groups, may read the
   // answer column as something else, or need none.
   const presetArch = archs.architectures.find((a) => a.name === search.arch);
-  const role = (presetArch?.target ?? "") as Role;
+  const role = roleOf(presetArch);
   const photos = dataType === "photos";
   const archive = dataType === "photos" || dataType === "photo_table" || dataType === "sounds" || dataType === "boxes";
   const canStore = me.permissions.includes("databases.query");

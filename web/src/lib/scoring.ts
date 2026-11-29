@@ -8,7 +8,7 @@ import { t } from "../i18n";
 // list, as the server's scorable does.
 export function scores(a: Architecture | undefined): boolean {
   if (!a || a.input !== "table" || a.inputShape.length > 0) return false;
-  return a.output === "" || a.output === "class" || a.output === "number" || a.output === "ranked";
+  return a.output === "" || a.output === "class" || a.output === "number" || a.output === "ranked" || a.output === "numbers";
 }
 
 // plansVisits says whether a model can rank customers for a visit plan:

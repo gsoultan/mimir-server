@@ -1005,6 +1005,15 @@ func Architectures(d store.Dataset) []string {
 				continue
 			}
 			switch {
+			case a.Unanswered && d.Skipped == 0:
+			case a.Scale:
+				if arch.Ordered(d.Labels) != nil {
+					out = append(out, a.Name)
+				}
+			case a.Outcome:
+				if d.NumberTarget || len(d.Labels) == 2 {
+					out = append(out, a.Name)
+				}
 			case a.Target == arch.NoTarget || a.Target == arch.ItemTarget || a.Target == arch.ActionTarget:
 				out = append(out, a.Name)
 			case a.Target == arch.ValueTarget:

@@ -26,7 +26,7 @@ import (
 
 func TestCatalog(t *testing.T) {
 	cats, tpls := All()
-	if len(tpls) != 93 || len(cats) != 8 {
+	if len(tpls) != 96 || len(cats) != 8 {
 		t.Fatalf("%d templates in %d categories", len(tpls), len(cats))
 	}
 	seen := map[string]bool{}
@@ -191,6 +191,13 @@ func TestTeach(t *testing.T) {
 		// The share of held-out orders inside their range, aiming at 0.8.
 		{id: "order-range", epoch: 1, want: 0.72},
 		{id: "duplicate-accounts", epoch: 1},
+		// Its examples sort 1 ticket in 10; guessing the commonest
+		// topic is right about a third of the time.
+		{id: "tickets-from-a-few", epoch: 1, want: 0.55},
+		// How well it ranks those the coupon helps above the rest.
+		{id: "coupon-who-to-send", epoch: 1, want: 0.53},
+		// Right step about half the time, and within one step.
+		{id: "review-stars", epoch: 1, want: 0.4, mae: 0.8},
 	} {
 		t.Run(c.id, func(t *testing.T) {
 			tp, ok := Get(c.id)

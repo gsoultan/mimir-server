@@ -42,7 +42,14 @@ export function progress(j: Job) {
 
 // "gets 98 of 100 right". A number model can't be exactly right, so it
 // counts answers within a tenth of the real one.
-export function score(accuracy: number, number = false) {
+// Model types scored by how well they rank one row above another, where
+// 50 of 100 is guessing, rather than by right answers.
+export const rankScored = new Set(["look-alike", "multi-label", "discount-response", "time-to-event", "who-to-target"]);
+
+export function score(accuracy: number, number = false, arch = "") {
+  const n = Math.round(accuracy * 100);
+  if (rankScored.has(arch)) return t("ranks {n} of 100 pairs the right way round", { n });
+  if (arch === "number-range") return t("gets {n} of 100 inside its range", { n });
   return number ? t("gets {n} of 100 close", { n: Math.round(accuracy * 100) }) : t("gets {n} of 100 right", { n: Math.round(accuracy * 100) });
 }
 

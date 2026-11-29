@@ -1,0 +1,323 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server, a server that trains, serves and manages mimir models,
+// created and owned by Gembit Soultan Shirazi.
+// It is free to use for personal and other noncommercial purposes, for
+// nonprofits, and for companies with fewer than 100 people and under
+// 1,000,000 USD in yearly revenue, under the PolyForm Noncommercial and
+// PolyForm Small Business licenses. Any other use needs a commercial
+// license from Gembit Soultan Shirazi. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+package training
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gsoultan/mimir-server/internal/arch"
+	"github.com/gsoultan/mimir-server/internal/store"
+)
+
+// fitFails fits name to csv and returns the error it must give.
+func fitFails(t *testing.T, name, target, csv string) error {
+	t.Helper()
+	a, _ := arch.Lookup(name)
+	_, err := Fit(context.Background(), Task{Arch: a, Source: Source{Kind: store.DatasetTable, CSV: []byte(csv), Target: target}, Settings: store.Settings{Epochs: 1}}, nil)
+	if err == nil {
+		t.Fatalf("%s learned from a table it should refuse", name)
+	}
+	if !errors.Is(err, ErrBadTable) {
+		t.Errorf("error %v is not a bad table", err)
+	}
+	return err
+}
+
+func TestFewAnswers(t *testing.T) {
+	// Tickets are billing when the amount is high and about a refund,
+	// delivery when there is a tracking number, otherwise account. Only
+	// 1 in 25 has been sorted by hand.
+	var csv strings.Builder
+	csv.WriteString("ticket,amount,has_tracking,channel,topic\n")
+	r := rand.New(rand.NewPCG(7, 8))
+	for i := range 3000 {
+		amount, track := r.Float64()*200, r.IntN(2) == 0
+		topic := "account"
+		switch {
+		case track && amount < 120:
+			topic = "delivery"
+		case amount >= 120:
+			topic = "billing"
+		}
+		if r.Float64() < 0.05 {
+			topic = []string{"account", "billing", "delivery"}[r.IntN(3)]
+		}
+		if i%25 != 0 {
+			topic = ""
+		}
+		fmt.Fprintf(&csv, "T%d,%.2f,%v,%s,%s\n", i, amount, track, []string{"email", "chat"}[r.IntN(2)], topic)
+	}
+	res, ask := fitCells(t, "few-answers", "topic", csv.String())
+	if strings.Join(res.Spec.Labels, ",") != "account,billing,delivery" {
+		t.Fatalf("labels %v", res.Spec.Labels)
+	}
+	if a := res.History[0].Accuracy; a < 0.75 {
+		t.Errorf("accuracy on kept-aside answers %v", a)
+	}
+	for _, c := range []struct {
+		fields map[string]string
+		want   int
+	}{
+		{map[string]string{"amount": "180", "has_tracking": "no", "channel": "email"}, 1},
+		{map[string]string{"amount": "30", "has_tracking": "yes", "channel": "chat"}, 2},
+		{map[string]string{"amount": "40", "has_tracking": "no", "channel": "chat"}, 0},
+	} {
+		if out := ask(c.fields); argmax(out) != c.want {
+			t.Errorf("%v: %v, want %s", c.fields, out, res.Spec.Labels[c.want])
+		}
+	}
+}
+
+func TestFewAnswersRefuses(t *testing.T) {
+	var csv strings.Builder
+	csv.WriteString("amount,topic\n")
+	for i := range 200 {
+		topic := ""
+		if i%10 == 0 {
+			topic = "billing"
+		}
+		fmt.Fprintf(&csv, "%d,%s\n", i, topic)
+	}
+	if err := fitFails(t, "few-answers", "topic", csv.String()); !strings.Contains(err.Error(), "at least 2 answers") {
+		t.Errorf("one answer: %v", err)
+	}
+}
+
+func TestFewAnswersOffered(t *testing.T) {
+	d := store.Dataset{Kind: store.DatasetTable, Labels: []string{"a", "b"}}
+	if slices.Contains(Architectures(d), "few-answers") {
+		t.Errorf("offered for a table where every row has an answer")
+	}
+	d.Skipped = 500
+	if !slices.Contains(Architectures(d), "few-answers") {
+		t.Errorf("not offered for a table with %d rows without an answer", d.Skipped)
+	}
+}
+
+
+func TestWhoToTarget(t *testing.T) {
+	// Students buy because of the coupon; retirees buy anyway; workers
+	// rarely buy either way. Who got the coupon was picked at random.
+	var csv strings.Builder
+	csv.WriteString("customer,segment,visits,got_coupon,bought\n")
+	r := rand.New(rand.NewPCG(9, 10))
+	for i := range 4000 {
+		seg := []string{"student", "retiree", "worker"}[r.IntN(3)]
+		coupon := r.IntN(2) == 0
+		p := map[string]float64{"student": 0.1, "retiree": 0.6, "worker": 0.1}[seg]
+		if coupon && seg == "student" {
+			p += 0.45
+		}
+		yn := map[bool]string{true: "yes", false: "no"}
+		fmt.Fprintf(&csv, "C%d,%s,%d,%s,%s\n", i, seg, r.IntN(10), yn[coupon], yn[r.Float64() < p])
+	}
+	res, ask := fitCells(t, "who-to-target", "bought", csv.String())
+	if res.Spec.Labels[0] != "extra chance of bought from got_coupon" || len(res.Spec.Labels) != 3 {
+		t.Fatalf("labels %v", res.Spec.Labels)
+	}
+	if a := res.History[0].Accuracy; a < 0.55 {
+		t.Errorf("uplift AUC %v", a)
+	}
+	student := ask(map[string]string{"segment": "student", "visits": "4"})
+	retiree := ask(map[string]string{"segment": "retiree", "visits": "4"})
+	t.Logf("student %v retiree %v", student, retiree)
+	if math.Abs(float64(student[0])-0.45) > 0.12 || math.Abs(float64(retiree[0])) > 0.12 || retiree[2] < 0.45 {
+		t.Errorf("uplift off: student %v, retiree %v", student, retiree)
+	}
+}
+
+func TestWhoToTargetNumberAndControl(t *testing.T) {
+	// Spend, with a test and control group column: the email adds 20
+	// for big accounts only.
+	var csv strings.Builder
+	csv.WriteString("size,group,spend\n")
+	r := rand.New(rand.NewPCG(11, 12))
+	for range 3000 {
+		size, g := r.Float64()*100, []string{"test", "control"}[r.IntN(2)]
+		spend := 50 + r.NormFloat64()*5
+		if g == "test" && size > 50 {
+			spend += 20
+		}
+		fmt.Fprintf(&csv, "%.1f,%s,%.2f\n", size, g, spend)
+	}
+	res, ask := fitCells(t, "who-to-target", "spend", csv.String())
+	if res.Spec.Labels[0] != "extra spend from group" {
+		t.Fatalf("labels %v", res.Spec.Labels)
+	}
+	if big, small := ask(map[string]string{"size": "80"}), ask(map[string]string{"size": "20"}); math.Abs(float64(big[0])-20) > 5 || math.Abs(float64(small[0])) > 5 {
+		t.Errorf("big %v small %v", big, small)
+	}
+}
+
+func TestWhoToTargetRefuses(t *testing.T) {
+	var csv strings.Builder
+	csv.WriteString("segment,visits,bought\n")
+	for i := range 300 {
+		fmt.Fprintf(&csv, "s%d,%d,%v\n", i%3, i%7, i%2 == 0)
+	}
+	if err := fitFails(t, "who-to-target", "bought", csv.String()); !strings.Contains(err.Error(), "who got the action") {
+		t.Errorf("no action column: %v", err)
+	}
+	csv.Reset()
+	csv.WriteString("segment,group,bought\n")
+	for i := range 300 {
+		fmt.Fprintf(&csv, "s%d,%s,%v\n", i%3, []string{"red", "blue"}[i%2], i%3 == 0)
+	}
+	if err := fitFails(t, "who-to-target", "bought", csv.String()); !strings.Contains(err.Error(), "naming it control") {
+		t.Errorf("unclear control: %v", err)
+	}
+	csv.Reset()
+	csv.WriteString("segment,got_coupon,bought\n")
+	for i := range 300 {
+		fmt.Fprintf(&csv, "s%d,%v,%v\n", i%3, i%50 == 0, i%3 == 0)
+	}
+	if err := fitFails(t, "who-to-target", "bought", csv.String()); !strings.Contains(err.Error(), "at least 30") {
+		t.Errorf("too few treated: %v", err)
+	}
+}
+
+func TestRatingScale(t *testing.T) {
+	// Reviews rate higher the faster the delivery and the lower the
+	// price; words on a scale, with a typo-free mix of case.
+	var csv strings.Builder
+	csv.WriteString("delivery_days,price,rating\n")
+	r := rand.New(rand.NewPCG(13, 14))
+	steps := []string{"Very poor", "Poor", "Fair", "Good", "Excellent"}
+	for range 2500 {
+		days, price := r.IntN(10), r.Float64()*100
+		score := 4 - 0.3*float64(days) - 0.015*price + r.NormFloat64()*0.4
+		k := int(math.Round(math.Max(0, math.Min(4, score))))
+		fmt.Fprintf(&csv, "%d,%.2f,%s\n", days, price, steps[k])
+	}
+	res, ask := fitCells(t, "rating-scale", "rating", csv.String())
+	if strings.Join(res.Spec.Labels, ",") != strings.Join(steps, ",") {
+		t.Fatalf("labels %v, want lowest first", res.Spec.Labels)
+	}
+	if h := res.History[0]; h.Accuracy < 0.5 || h.MAE > 0.6 {
+		t.Errorf("accuracy %v, off by %v steps", h.Accuracy, h.MAE)
+	}
+	fast := ask(map[string]string{"delivery_days": "0", "price": "5"})
+	slow := ask(map[string]string{"delivery_days": "9", "price": "95"})
+	if argmax(fast) != 4 || argmax(slow) > 1 {
+		t.Errorf("fast %v, slow %v", fast, slow)
+	}
+	// The chances add up to 1, the near steps likelier than the far.
+	var sum float64
+	for _, v := range fast {
+		sum += math.Exp(float64(v))
+	}
+	if math.Abs(sum-1) > 0.01 || fast[3] < fast[0] {
+		t.Errorf("chances %v sum to %v", fast, sum)
+	}
+}
+
+func TestRatingScaleRefuses(t *testing.T) {
+	var csv strings.Builder
+	csv.WriteString("x,colour\n")
+	for i := range 200 {
+		fmt.Fprintf(&csv, "%d,%s\n", i, []string{"red", "green", "blue"}[i%3])
+	}
+	if err := fitFails(t, "rating-scale", "colour", csv.String()); !strings.Contains(err.Error(), "order it knows") {
+		t.Errorf("no order: %v", err)
+	}
+	if arch.Ordered([]string{"high", "low", "medium"}) == nil || arch.Ordered([]string{"red", "green", "blue"}) != nil || arch.Ordered([]string{"1", "2"}) != nil {
+		t.Errorf("Ordered")
+	}
+	if got := arch.Ordered([]string{"10", "2", "5"}); strings.Join(got, ",") != "2,5,10" {
+		t.Errorf("numbers in order: %v", got)
+	}
+	if !slices.Contains(Architectures(store.Dataset{Kind: store.DatasetTable, Labels: []string{"1", "2", "3", "4", "5"}, NumberTarget: true}), "rating-scale") {
+		t.Errorf("stars not offered a scale")
+	}
+}
+
+func TestUnusualDays(t *testing.T) {
+	// Sign-ups a day at two stores, higher at weekends, with one drop
+	// at north and one spike at south.
+	var csv strings.Builder
+	csv.WriteString("day,store,signups\n")
+	r := rand.New(rand.NewPCG(15, 16))
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for d := range 180 {
+		day := start.AddDate(0, 0, d)
+		for _, st := range []string{"north", "south"} {
+			v := 100.0
+			if st == "south" {
+				v = 40
+			}
+			if wd := day.Weekday(); wd == time.Saturday || wd == time.Sunday {
+				v *= 1.5
+			}
+			v += r.NormFloat64() * v * 0.04
+			if st == "north" && d == 100 {
+				v = 20
+			}
+			if st == "south" && d == 120 {
+				v = 160
+			}
+			fmt.Fprintf(&csv, "%s,%s,%.0f\n", day.Format("2006-01-02"), st, v)
+		}
+	}
+	res, ask := fitCells(t, "unusual-days", "signups", csv.String())
+	if res.Spec.Labels[0] != "how unusual" || len(res.Columns) != 3 || res.Columns[1].Name != "day" {
+		t.Fatalf("labels %v, columns %v", res.Spec.Labels, res.Columns)
+	}
+	day := func(d int) string { return start.AddDate(0, 0, d).Format("2006-01-02") }
+	drop := ask(map[string]string{"store": "north", "day": day(100), "signups": "20"})
+	spike := ask(map[string]string{"store": "south", "day": day(120), "signups": "160"})
+	// Day 102 is a Monday.
+	normal := ask(map[string]string{"store": "north", "day": day(102), "signups": "100"})
+	weekend := ask(map[string]string{"store": "south", "day": day(115), "signups": "60"}) // a Sunday
+	t.Logf("drop %v spike %v normal %v weekend %v", drop, spike, normal, weekend)
+	if drop[0] < 0.9 || spike[0] < 0.9 || normal[0] > 0.4 || weekend[0] > 0.4 {
+		t.Errorf("scores off")
+	}
+	if math.Abs(float64(normal[1])-100) > 15 || weekend[2] > 60 || weekend[3] < 60 {
+		t.Errorf("usual values off")
+	}
+	// A Monday after the table, and a day and store it doesn't know.
+	ahead := ask(map[string]string{"store": "north", "day": day(186), "signups": "100"})
+	if ahead[0] > 0.6 || math.IsNaN(float64(ahead[1])) {
+		t.Errorf("a day ahead %v", ahead)
+	}
+	if unknown := ask(map[string]string{"store": "east", "day": "someday", "signups": "70"}); math.IsNaN(float64(unknown[0])) {
+		t.Errorf("an unknown store and day %v", unknown)
+	}
+}
+
+func TestUnusualDaysRefuses(t *testing.T) {
+	var csv strings.Builder
+	csv.WriteString("n,signups\n")
+	for i := range 100 {
+		fmt.Fprintf(&csv, "%d,%d\n", i, i)
+	}
+	if err := fitFails(t, "unusual-days", "signups", csv.String()); !strings.Contains(err.Error(), "no column holds dates") {
+		t.Errorf("no dates: %v", err)
+	}
+	csv.Reset()
+	csv.WriteString("day,signups\n")
+	for i := range 10 {
+		fmt.Fprintf(&csv, "2026-01-%02d,%d\n", i+1, i)
+	}
+	if err := fitFails(t, "unusual-days", "signups", csv.String()); !strings.Contains(err.Error(), "at least 14 steps") {
+		t.Errorf("too short: %v", err)
+	}
+}

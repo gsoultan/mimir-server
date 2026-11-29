@@ -247,6 +247,15 @@ type Architecture struct {
 	// NumberTarget says the answer column holds numbers, for a model
 	// that doesn't answer with one number.
 	NumberTarget bool
+	// Unanswered says it learns from rows with no answer too, so it is
+	// offered only for a table where some rows have none.
+	Unanswered bool
+	// Outcome says its answer column is how each row turned out, yes or
+	// no or a number, rather than what it answers.
+	Outcome bool
+	// Scale says its answers come in an order, like 1 to 5 stars, so it
+	// is offered only when they do.
+	Scale bool
 }
 
 // Answers returns what the architecture answers.

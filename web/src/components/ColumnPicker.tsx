@@ -13,6 +13,8 @@ const words: Record<Role, { label: string; hint: string }> = {
   none: { label: t("The model reads every column"), hint: t("No answer column is needed.") },
   item: { label: t("Which column is the item?"), hint: t("What each person picked, bought or rated. Another column, such as customer, says who.") },
   value: { label: t("Which column holds the value to forecast?"), hint: t("A number in every row, like units sold. A date column says when, and a column like store says which series.") },
+  watch: { label: t("Which column holds the value to watch?"), hint: t("A number in every row, like sign-ups a day. A date column says when, and a column like store says which series.") },
+  outcome: { label: t("Which column says how it turned out?"), hint: t("Yes and no, like bought, or a number, like spend. Another column, like got_coupon, says who got the action.") },
   action: { label: t("Which column is the action taken?"), hint: t("What was tried each time, like the offer shown. A column like reward, revenue or converted says how it turned out.") },
 };
 

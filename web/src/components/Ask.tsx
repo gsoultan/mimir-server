@@ -84,6 +84,9 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
   const inOrder = !!arch?.custom && model.columns.length === 0;
   const ranked = arch?.output === "ranked";
   const several = arch?.output === "numbers";
+  // A who-to-target model of a yes or no outcome answers a difference of
+  // chances, shown in percentage points.
+  const chanceGap = arch?.name === "who-to-target" && /^extra chance/.test(model.labels[0] ?? "");
   const topK = ranked ? Math.max(Math.min(arch.items, model.labels.length), 1) : 3;
   const filled = wantsSound ? !!sound : raw
     ? rawValues.length === want && rawValues.every(Number.isFinite)
@@ -213,16 +216,22 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
         ) : predict.data?.number ? (
           <Card withBorder radius="lg" padding="lg" aria-live="polite">
             <Text size="xs" fw={700} c="dimmed" tt="uppercase" style={{ letterSpacing: ".06em" }}>{several ? model.labels[0] : t("Answer")}</Text>
-            <Title order={2} fz={44} mt={4} c="var(--mantine-primary-color-light-color)">{(predict.data.value ?? 0).toLocaleString(locale, { maximumFractionDigits: 2 })}</Title>
+            <Title order={2} fz={44} mt={4} c="var(--mantine-primary-color-light-color)">{chanceGap ? points(predict.data.value ?? 0) : (predict.data.value ?? 0).toLocaleString(locale, { maximumFractionDigits: 2 })}</Title>
             {several && (predict.data.values?.length ?? 0) > 1 && (
               <Stack gap={4} mt="xs">
                 {predict.data.values!.map((v, i) => (
                   <Group key={model.labels[i] ?? i} justify="space-between" wrap="nowrap" gap="sm">
                     <Text size="sm">{model.labels[i]}</Text>
-                    <Text size="sm" fw={600} ff="monospace">{/^chance/.test(model.labels[i] ?? "") || arch?.name === "multi-label" ? `${Math.round(v * 100)}%` : v.toLocaleString(locale, { maximumFractionDigits: 2 })}</Text>
+                    <Text size="sm" fw={600} ff="monospace">{i === 0 && chanceGap ? points(v) : /^chance/.test(model.labels[i] ?? "") || arch?.name === "multi-label" ? `${Math.round(v * 100)}%` : v.toLocaleString(locale, { maximumFractionDigits: 2 })}</Text>
                   </Group>
                 ))}
               </Stack>
+            )}
+            {arch?.name === "who-to-target" && (
+              <Text c="dimmed">{uplift(predict.data.value ?? 0, chanceGap)}</Text>
+            )}
+            {arch?.name === "unusual-days" && (
+              <Text c="dimmed">{(predict.data.value ?? 0) >= 0.6 ? t("Unusual: far from what is usual for that day.") : t("Usual for that day.")}{" "}{t("Scores run from 0 to 1.")}</Text>
             )}
             {(arch?.name === "odd-one" || arch?.name === "odd-one-local") && (
               <Text c="dimmed">{(predict.data.value ?? 0) >= 0.6 ? t("Unusual: unlike most of what it learned from.") : t("Usual: like what it learned from.")}{" "}{t("Scores run from 0 to 1.")}</Text>
@@ -293,4 +302,17 @@ function Field({ column: c, value, onChange }: { column: Column; value: number |
       return <NumberInput label={label(c.name)} value={value} onChange={onChange} decimalScale={6} />;
   }
   return <TextInput label={label(c.name)} value={String(value)} onChange={(e) => onChange(e.currentTarget.value)} />;
+}
+
+// points writes a difference of chances in percentage points: +12 points.
+function points(v: number) {
+  const n = Math.round(v * 100);
+  return n > 0 ? t("+{n} points", { n }) : n < 0 ? t("{n} points", { n }) : t("No change");
+}
+
+// uplift says what an uplift answer means for whether to act.
+function uplift(v: number, chance: boolean) {
+  const small = chance ? Math.abs(v) < 0.02 : Math.abs(v) < 1e-9;
+  if (small) return t("The action makes little difference here: they would do the same either way.");
+  return v > 0 ? t("Worth it: the action moves this one.") : t("Leave this one out: the action puts them off.");
 }

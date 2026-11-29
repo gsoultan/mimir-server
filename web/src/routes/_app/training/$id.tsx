@@ -19,7 +19,7 @@ import { RunReport } from "../../../components/RunReport";
 import { TrainingChart } from "../../../components/TrainingChart";
 import { maxCompare } from "../../../lib/compare";
 import { ago } from "../../../lib/format";
-import { active, jobTone, keepWord, progress, repeatChoicesFor, repeatWord, score, statusColor, statusWord } from "../../../lib/training";
+import { active, jobTone, keepWord, progress, rankScored, repeatChoicesFor, repeatWord, score, statusColor, statusWord } from "../../../lib/training";
 import { locale, t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/training/$id")({
@@ -135,7 +135,7 @@ function Run() {
             {j.status === JobStatus.CANCELLED && <Text size="sm" c="dimmed">{t("Stopped after")}{" "}{j.epoch}{" "}{t("of")}{" "}{epochs}{" "}{t("passes. Resume to carry on from there.")}</Text>}
             {j.status === JobStatus.SUCCEEDED && <Text size="sm" c="dimmed">{t("Finished")}{" "}{ago(j.endTime)}{" "}{t("after")}{" "}{epochs}{" "}{t("passes.")}</Text>}
           </Group>
-          {last && last.accuracy > 0 && <Title order={3} fz="lg">{score(last.accuracy, number)}</Title>}
+          {last && last.accuracy > 0 && <Title order={3} fz="lg">{score(last.accuracy, number, j.architecture)}</Title>}
         </Group>
         {active(j) && <Progress value={progress(j)} size="lg" radius="xl" animated={j.status === JobStatus.RUNNING} aria-label={t("Progress")} mb="md" />}
         {j.status === JobStatus.FAILED && <Alert color="red" icon={<IconAlertCircle />} mb="md">{j.error}</Alert>}
@@ -143,8 +143,13 @@ function Run() {
           <Alert color="teal" mb="md">{t("The fine-tune is ready. It writes")}{" "}{Math.round(j.accuracy * 100)}{" "}{t("of 100 word pieces of")}{" "}{j.settings && j.settings.holdOut > 0 ? t("examples it never saw while learning") : t("your examples")}{" "}{t("the way they go on.")}{" "}
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>{t(", or chat with it under Try.")}</Alert>
         )}
-        {j.status === JobStatus.SUCCEEDED && j.architecture !== "language-model" && (
-          <Alert color="teal" mb="md">{t("The model is ready. It")}{" "}{score(j.accuracy, number)}{" "}{t("on")}{" "}{j.settings && j.settings.holdOut > 0 ? t("examples it never saw while learning") : t("the examples it learned from")}{number && last && last.typicalError > 0 ? t(", and is usually off by about {typicalError}", { typicalError: round(last.typicalError) }) : ""}.{number && t(" Close means within a tenth of the real answer.")}{" "}
+        {j.status === JobStatus.SUCCEEDED && j.architecture !== "language-model" && j.accuracy === 0 && last && last.typicalError > 0 && (
+          <Alert color="teal" mb="md">{t("The model is ready. What it takes as usual is off by about {typicalError} on a typical step, and steps much further off than that are the unusual ones.", { typicalError: round(last.typicalError) })}{" "}
+            <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
+          </Alert>
+        )}
+        {j.status === JobStatus.SUCCEEDED && j.architecture !== "language-model" && !(j.accuracy === 0 && last && last.typicalError > 0) && (
+          <Alert color="teal" mb="md">{t("The model is ready. It")}{" "}{score(j.accuracy, number, j.architecture)}{" "}{t("on")}{" "}{j.settings && j.settings.holdOut > 0 ? t("examples it never saw while learning") : t("the examples it learned from")}{number && last && last.typicalError > 0 ? t(", and is usually off by about {typicalError}", { typicalError: round(last.typicalError) }) : ""}.{number && t(" Close means within a tenth of the real answer.")}{rankScored.has(j.architecture) && t(" 50 would be guessing, and 100 always right.")}{" "}
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
           </Alert>
         )}

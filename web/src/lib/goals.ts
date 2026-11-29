@@ -6,7 +6,7 @@ import { t } from "../i18n";
 // elsewhere, or with a developer's own code on a worker.
 export type Ready = "ready" | "file" | "code";
 
-export type GoalId = "yes_no" | "group" | "number" | "segments" | "write" | "recommend" | "forecast" | "odd_one" | "best_action" | "find_in_photo";
+export type GoalId = "yes_no" | "group" | "number" | "segments" | "write" | "recommend" | "forecast" | "odd_one" | "best_action" | "who_to_target" | "unusual_days" | "find_in_photo";
 
 export type Goal = {
   id: GoalId;
@@ -61,6 +61,18 @@ export const goals: Goal[] = [
     intro: t("From a log of what was tried and how it turned out, the model says which action is likely to turn out best for a new case, and what each one is expected to bring."),
     learn: { amount: t("a few thousand rows, with each action tried often"), time: t("seconds to a minute to teach"), answer: t("“1. free-delivery: about 0.42 expected”"), data: t("Upload a table with one row per time something was tried: who or what it was for, which action was taken, and how it turned out (a number, or yes and no). Say which column is the action.") },
     sample: { name: "offers.csv", columns: ["customer_age", "plan", "offer", "converted"], rows: [["24", "basic", "discount", "yes"], ["58", "pro", "free-delivery", "yes"], ["31", "basic", "newsletter", "no"], ["63", "basic", "discount", "no"], ["27", "pro", "free-delivery", "no"]] },
+  },
+  {
+    id: "who_to_target", title: t("Who to target"), example: t("Who buys because of the coupon?"), ready: "ready", arch: "who-to-target",
+    intro: t("From a past campaign where some people got an offer and some didn't, the model says how much the offer changes each person's chance of buying. Send it to those it moves, not to those who would buy anyway."),
+    learn: { amount: t("a few thousand rows, with a few hundred who got it and a few hundred who didn't"), time: t("seconds to teach"), answer: t("“+18 points: 52% with the coupon, 34% without”"), data: t("Upload a table with one row per person: what you know about them, a yes or no column saying who got the offer, and how it turned out (yes and no, or a number like spend). Say which column is how it turned out.") },
+    sample: { name: "campaign.csv", columns: ["orders_12m", "member", "region", "got_coupon", "bought"], rows: [["3", "yes", "north", "yes", "yes"], ["0", "no", "south", "no", "no"], ["11", "yes", "west", "yes", "yes"], ["1", "no", "north", "yes", "no"], ["7", "yes", "south", "no", "yes"]] },
+  },
+  {
+    id: "unusual_days", title: t("Spot unusual days"), example: t("A sudden drop in sign-ups"), ready: "ready", arch: "unusual-days",
+    intro: t("The model learns how a number usually goes from day to day, with its weekly ups and downs, and flags the days that don't fit, like a sudden drop or spike. It needs no answers to learn from."),
+    learn: { amount: t("3 months of days or more"), time: t("seconds to teach"), answer: t("“0.97: unusual, about 140 is usual”"), data: t("Upload a table with one row per day (or hour, week or month): the date and the value. A column like store learns each one apart. Say which column is the value.") },
+    sample: { name: "daily-signups.csv", columns: ["day", "store", "signups"], rows: [["2026-09-01", "north", "102"], ["2026-09-01", "south", "41"], ["2026-09-02", "north", "97"], ["2026-09-02", "south", "18"], ["2026-09-03", "north", "104"]] },
   },
   {
     id: "find_in_photo", title: t("Find it in a photo"), example: t("Where is the scratch?"), ready: "ready", arch: "find-things", data: "boxes",

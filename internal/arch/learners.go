@@ -547,6 +547,18 @@ var learned = []Architecture{
 		Input:       Table, AnyText: true, Learner: naiveBayes,
 	},
 	{
+		Name:        "few-answers",
+		Title:       "Learn from a few answers",
+		Description: "For a table where only some rows have an answer yet, like 300 tickets sorted out of 20,000. Boosted trees learn from the rows with answers, then answer the rows without one they are surest of and learn from those too, a few rounds over. Rows it kept aside, which always have a real answer, decide how many rounds help, so it never does worse than learning from the answered rows alone. Leave the answer cell empty in rows that have none.",
+		Input:       Table, AnyText: true, Unanswered: true, Learner: fewAnswers,
+	},
+	{
+		Name:        "rating-scale",
+		Title:       "Ratings on a scale",
+		Description: "For answers that come in an order, like 1 to 5 stars, low, medium and high, or small to extra large. Boosted trees learn where on the scale each row falls, so a 4 for a 5 counts as nearly right and a 1 as far off, and every step gets a chance, the near ones likelier than the far. It is scored by the share of rows it didn't learn from that it put on the right step, and by how many steps it is off on average.",
+		Input:       Table, AnyText: true, Scale: true, Learner: rating,
+	},
+	{
 		Name:        "find-groups",
 		Title:       "Find groups",
 		Description: "Sorts the rows into a few groups of similar ones, like kinds of customers, with no answers to learn from. It picks how many groups fit best, from 2 to 8, and names each after what sets it apart.",
@@ -589,6 +601,12 @@ var learned = []Architecture{
 		Input:       Table, AnyText: true, Output: Ranked, Items: decideTop, Target: ActionTarget, Learner: decider,
 	},
 	{
+		Name:        "who-to-target",
+		Title:       "Who to target",
+		Description: "Learns from a past campaign who changes their mind because of an action, like a coupon, a call or an email, and who would have bought anyway or won't either way. Pick the column of how each one turned out, like bought or spend; another column, like got_coupon, says who got the action. For anyone it says how much the action changes their chance or amount, so you can send it only to those it moves. Works best when who got it was picked at random, as in a test with a control group. It is scored by how well it ranks those the action helps above the rest: 0.5 is guessing and 1 is always right.",
+		Input:       Table, AnyText: true, Output: Several, Outcome: true, Learner: uplift,
+	},
+	{
 		Name:        "time-to-event",
 		Title:       "Time until it happens",
 		Description: "Learns how soon something happens, such as a customer's next order or its leaving, from a yes or no answer and a column of how many days each row was watched, counting the rows where it hasn't happened yet. Says how likely it is within any number of days you ask. It is scored by how often it puts which of two rows happens first in the right order: 0.5 is guessing and 1 is always right.",
@@ -623,6 +641,12 @@ var learned = []Architecture{
 		Title:       "Find duplicate accounts",
 		Description: "Reads a table of accounts, each with an id and a name, and finds for any account or new lead the ones that are likely the same business written another way, like PT Maju Jaya and Maju Jaya, PT. It ignores case, word order, punctuation and legal forms, counts rare words more than common ones, and compares addresses, phones and emails too when there are columns for them.",
 		Input:       Table, AnyText: true, Output: Ranked, Items: recommendTop, Target: NoTarget, Learner: duplicates,
+	},
+	{
+		Name:        "unusual-days",
+		Title:       "Spot unusual days",
+		Description: "Learns how a value measured over time usually goes, like sign-ups a day or kWh an hour, with its weekly or yearly ups and downs, and says how unusual a value is on a day, from 0 to 1: about 0.6 or more is unusual, like a sudden drop or spike. It also gives the usual value for that day and the range it usually stays in. With a column like store, it learns each one apart. Score your whole table to see every unusual day in it, or ask about a new day as it comes.",
+		Input:       Table, AnyText: true, Output: Several, Target: ValueTarget, Learner: unusualDays,
 	},
 	{
 		Name:        "forecast",

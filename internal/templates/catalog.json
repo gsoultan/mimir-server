@@ -9696,6 +9696,294 @@
      ]
     }
    ]
+  },
+  {
+   "id": "tickets-from-a-few",
+   "category": "sup",
+   "kind": "group",
+   "data": "table",
+   "architecture": "few-answers",
+   "name": "Sort tickets from a few sorted by hand",
+   "question": "You have sorted a few hundred support tickets by topic, but thousands more are waiting. Which topic is each of the rest?",
+   "predicts": "The topic of each ticket, and how sure, learned from the few sorted ones and the many that aren't.",
+   "row_means": "One support ticket.",
+   "source": "Your help desk, with the topic filled in where an agent set it",
+   "source_short": "help desk tickets",
+   "rows_min": 1000,
+   "rows_good": 10000,
+   "rows_great": 100000,
+   "balance": "Sort at least 20 tickets of each topic by hand; leave the topic empty on the rest.",
+   "table": "tickets",
+   "tips": [
+    "Leave the topic cell empty for tickets nobody has sorted yet; don't write unknown.",
+    "Sort a few of every topic, not only the common ones.",
+    "Upload all the tickets, sorted and not: the unsorted ones help it learn too."
+   ],
+   "columns": [
+    {
+     "name": "channel",
+     "kind": "category",
+     "meaning": "How the ticket came in.",
+     "examples": [
+      "email",
+      "chat",
+      "phone"
+     ]
+    },
+    {
+     "name": "order_value",
+     "kind": "number",
+     "meaning": "Value of the order the ticket is about.",
+     "examples": [
+      "45.00",
+      "120.50",
+      "9.90"
+     ]
+    },
+    {
+     "name": "days_since_order",
+     "kind": "number",
+     "meaning": "Days between the order and the ticket.",
+     "examples": [
+      "2",
+      "14",
+      "30"
+     ]
+    },
+    {
+     "name": "has_tracking_number",
+     "kind": "yesno",
+     "meaning": "Does the ticket mention a tracking number?",
+     "examples": [
+      "yes",
+      "no",
+      "no"
+     ]
+    },
+    {
+     "name": "customer_tier",
+     "kind": "category",
+     "meaning": "The customer's plan.",
+     "examples": [
+      "basic",
+      "plus",
+      "basic"
+     ]
+    },
+    {
+     "name": "previous_tickets",
+     "kind": "number",
+     "meaning": "Tickets from this customer before.",
+     "examples": [
+      "0",
+      "3",
+      "1"
+     ]
+    },
+    {
+     "name": "topic",
+     "kind": "category",
+     "meaning": "The topic an agent gave it; empty if nobody has yet.",
+     "examples": [
+      "delivery",
+      "billing",
+      "returns",
+      "account"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "coupon-who-to-send",
+   "category": "b2c",
+   "kind": "yes_no",
+   "data": "table",
+   "architecture": "who-to-target",
+   "name": "Who to send a coupon to",
+   "question": "Which customers buy because of a coupon, so you send it to them and not to those who would buy anyway?",
+   "predicts": "For each customer, how much a coupon changes their chance of buying, with their chance with and without it.",
+   "row_means": "One customer in a past campaign where some got the coupon and some didn't.",
+   "source": "Your last campaign's send list and the orders after it",
+   "source_short": "campaign and orders",
+   "rows_min": 2000,
+   "rows_good": 20000,
+   "rows_great": 200000,
+   "balance": "Have at least a few hundred customers who got the coupon and a few hundred who didn't.",
+   "table": "campaign_customers",
+   "tips": [
+    "Pick who gets the coupon at random in a test first; the model learns best from that.",
+    "Keep a control group that gets nothing, even 10 to 20 of every 100.",
+    "Count a purchase within the coupon's time only, like 14 days."
+   ],
+   "columns": [
+    {
+     "name": "orders_12m",
+     "kind": "number",
+     "meaning": "Orders in the past 12 months.",
+     "examples": [
+      "3",
+      "0",
+      "11"
+     ]
+    },
+    {
+     "name": "days_since_last_order",
+     "kind": "number",
+     "meaning": "Days since their last order.",
+     "examples": [
+      "12",
+      "90",
+      "200"
+     ]
+    },
+    {
+     "name": "avg_basket",
+     "kind": "number",
+     "meaning": "Their usual order value.",
+     "examples": [
+      "35.00",
+      "80.00",
+      "22.50"
+     ]
+    },
+    {
+     "name": "member",
+     "kind": "yesno",
+     "meaning": "Are they in the loyalty program?",
+     "examples": [
+      "yes",
+      "no",
+      "yes"
+     ]
+    },
+    {
+     "name": "region",
+     "kind": "category",
+     "meaning": "Where they live.",
+     "examples": [
+      "north",
+      "south",
+      "west"
+     ]
+    },
+    {
+     "name": "got_coupon",
+     "kind": "yesno",
+     "meaning": "Did they get the coupon?",
+     "examples": [
+      "yes",
+      "no",
+      "yes"
+     ]
+    },
+    {
+     "name": "bought",
+     "kind": "yesno",
+     "meaning": "Did they buy within 14 days?",
+     "examples": [
+      "yes",
+      "no",
+      "no"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "review-stars",
+   "category": "b2c",
+   "kind": "group",
+   "data": "table",
+   "architecture": "rating-scale",
+   "name": "Stars a customer will give",
+   "question": "How many stars, 1 to 5, will a customer likely give their order, so you can reach out before a low review?",
+   "predicts": "The likeliest number of stars, and the chance of each from 1 to 5.",
+   "row_means": "One order that got a review.",
+   "source": "Your orders and their reviews",
+   "source_short": "orders and reviews",
+   "rows_min": 1000,
+   "rows_good": 10000,
+   "rows_great": 100000,
+   "balance": "Low ratings are often rare. Try to have at least 50 orders with 1 or 2 stars.",
+   "table": "reviewed_orders",
+   "tips": [
+    "Use what was known when the order arrived, not the review's text.",
+    "Keep the stars as numbers, 1 to 5.",
+    "Late deliveries and damaged items matter most; include them."
+   ],
+   "columns": [
+    {
+     "name": "delivery_days",
+     "kind": "number",
+     "meaning": "Days from order to delivery.",
+     "examples": [
+      "2",
+      "5",
+      "9"
+     ]
+    },
+    {
+     "name": "days_late",
+     "kind": "number",
+     "meaning": "Days later than promised; 0 if on time.",
+     "examples": [
+      "0",
+      "2",
+      "0"
+     ]
+    },
+    {
+     "name": "price",
+     "kind": "number",
+     "meaning": "Price of the order.",
+     "examples": [
+      "25.00",
+      "140.00",
+      "60.00"
+     ]
+    },
+    {
+     "name": "damaged",
+     "kind": "yesno",
+     "meaning": "Did the item arrive damaged?",
+     "examples": [
+      "no",
+      "no",
+      "yes"
+     ]
+    },
+    {
+     "name": "first_order",
+     "kind": "yesno",
+     "meaning": "Is it their first order?",
+     "examples": [
+      "yes",
+      "no",
+      "no"
+     ]
+    },
+    {
+     "name": "category",
+     "kind": "category",
+     "meaning": "What was ordered.",
+     "examples": [
+      "home",
+      "fashion",
+      "electronics"
+     ]
+    },
+    {
+     "name": "stars",
+     "kind": "number",
+     "meaning": "Stars given, 1 to 5.",
+     "examples": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5"
+     ]
+    }
+   ]
   }
  ]
 }
