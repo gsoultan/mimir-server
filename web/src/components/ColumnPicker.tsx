@@ -16,6 +16,7 @@ const words: Record<Role, { label: string; hint: string }> = {
   watch: { label: t("Which column holds the value to watch?"), hint: t("A number in every row, like sign-ups a day. A date column says when, and a column like store says which series.") },
   outcome: { label: t("Which column says how it turned out?"), hint: t("Yes and no, like bought, or a number, like spend. Another column, like got_coupon, says who got the action.") },
   relevance: { label: t("Which column says how good each row turned out?"), hint: t("A number, like clicks or a grade, or yes and no, like bought. Another column, like search_id or session, says which list each row was in.") },
+  detail: { label: t("Which detail should it pull out first?"), hint: t("A column that holds a detail copied from the text, like an order number, or empty when the text doesn't say. You can pick more details next.") },
   action: { label: t("Which column is the action taken?"), hint: t("What was tried each time, like the offer shown. A column like reward, revenue or converted says how it turned out.") },
 };
 

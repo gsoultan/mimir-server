@@ -26,7 +26,7 @@ import (
 
 func TestCatalog(t *testing.T) {
 	cats, tpls := All()
-	if len(tpls) != 98 || len(cats) != 8 {
+	if len(tpls) != 99 || len(cats) != 8 {
 		t.Fatalf("%d templates in %d categories", len(tpls), len(cats))
 	}
 	seen := map[string]bool{}
@@ -204,6 +204,8 @@ func TestTeach(t *testing.T) {
 		{id: "shipment-cost-and-time", epoch: 1, want: 0.25, mae: 700},
 		// How close its order of a held-out search comes to the best.
 		{id: "search-results-order", epoch: 1, want: 0.8},
+		// Exact matches, or rightly none, of three details.
+		{id: "order-details-from-messages", epoch: 1, want: 0.9},
 	} {
 		t.Run(c.id, func(t *testing.T) {
 			tp, ok := Get(c.id)

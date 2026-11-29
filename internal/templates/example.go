@@ -80,6 +80,8 @@ func Example(t Template) (name, contentType string, data []byte, err error) {
 		err = g.lists(&buf, ExampleRows)
 	case severalArch:
 		err = g.several(&buf, ExampleRows)
+	case detailsArch:
+		err = g.messages(&buf, ExampleRows)
 	default:
 		err = g.table(&buf, ExampleRows, nil)
 	}
@@ -109,6 +111,7 @@ const (
 	ratingArch     = "rating-scale"
 	severalArch    = "several-numbers"
 	orderArch      = "put-in-order"
+	detailsArch    = "pull-details"
 )
 
 type gen struct {
@@ -1031,6 +1034,85 @@ func (g *gen) lists(w *bytes.Buffer, rows int) error {
 			score += shift + 0.3*g.r.NormFloat64()
 			cw.Write(append(rec, formatNumber((lo+hi)/2+score*(hi-lo)/2, whole, positive)))
 		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// messages writes customer messages in English and Indonesian, each
+// naming an order number, most an amount and an email address, among
+// dates, phone numbers and other numbers written alike. The columns
+// named email, amount and order_no hold each as the message writes it,
+// or nothing when it doesn't; any other column holds the message.
+func (g *gen) messages(w *bytes.Buffer, rows int) error {
+	r := g.r
+	names := []string{"sari", "budi", "dewi", "agus", "maria", "john", "lina", "rina", "tom", "putri", "andi", "nina"}
+	hosts := []string{"gmail.com", "yahoo.co.id", "outlook.com", "mail.com", "kantor.co.id"}
+	cw := csv.NewWriter(w)
+	g.header(cw)
+	for range rows {
+		order := ""
+		switch r.IntN(10) {
+		case 0:
+		case 1, 2, 3:
+			order = fmt.Sprintf("SO%d", 100000+r.IntN(900000))
+		default:
+			order = fmt.Sprintf("INV-%05d", r.IntN(100000))
+		}
+		email := ""
+		if r.IntN(4) != 0 {
+			sep := []string{"", ".", "_"}[r.IntN(3)]
+			email = names[r.IntN(len(names))] + sep + fmt.Sprint(r.IntN(100)) + "@" + hosts[r.IntN(len(hosts))]
+			if r.IntN(3) == 0 {
+				email = names[r.IntN(len(names))] + "." + names[r.IntN(len(names))][:1] + "@" + hosts[r.IntN(len(hosts))]
+			}
+		}
+		amount := ""
+		if r.IntN(3) != 0 {
+			amount = fmt.Sprintf("Rp %d.%03d", 5+r.IntN(995), 500*r.IntN(2))
+		}
+		phone := fmt.Sprintf("08%d%08d", 11+r.IntN(9), r.IntN(100000000))
+		date := fmt.Sprintf("%d/%d/2026", 1+r.IntN(28), 1+r.IntN(12))
+		var parts []string
+		en := r.IntN(2) == 0
+		switch {
+		case order == "" && en:
+			parts = append(parts, fmt.Sprintf("Hello, I can't log in since %s.", date))
+		case order == "":
+			parts = append(parts, fmt.Sprintf("Halo, saya tidak bisa masuk sejak %s.", date))
+		case en:
+			parts = append(parts, fmt.Sprintf([]string{"Hi, my order %s placed on %s hasn't arrived.", "Order #%s came damaged, the box was open.", "Where is order %s? It's been a week."}[r.IntN(3)], order, date))
+		default:
+			parts = append(parts, fmt.Sprintf([]string{"Halo, pesanan saya %s dari tanggal %s belum sampai.", "Tolong cek invoice %s, barangnya rusak.", "Nomor pesanan %s salah kirim, mohon dibantu."}[r.IntN(3)], order, date))
+		}
+		if amount != "" {
+			if en {
+				parts = append(parts, []string{"I paid " + amount + " for it.", "Please refund " + amount + "."}[r.IntN(2)])
+			} else {
+				parts = append(parts, []string{"Total " + amount + " sudah saya transfer.", "Mohon refund " + amount + "."}[r.IntN(2)])
+			}
+		}
+		if r.IntN(2) == 0 {
+			parts = append(parts, []string{"Call me at " + phone + ".", "WA " + phone, "Ticket " + fmt.Sprint(1000+r.IntN(9000)) + " from last week."}[r.IntN(3)])
+		}
+		if email != "" {
+			parts = append(parts, []string{"Reply to " + email, "Email saya: " + email, "You can reach me at " + email + "."}[r.IntN(3)])
+		}
+		parts = append(parts, []string{"Thanks", "Terima kasih", "Thank you!", "Salam"}[r.IntN(4)])
+		rec := make([]string, len(g.t.Columns))
+		for j, c := range g.t.Columns {
+			switch c.Name {
+			case "order_no":
+				rec[j] = order
+			case "email":
+				rec[j] = email
+			case "amount":
+				rec[j] = amount
+			default:
+				rec[j] = strings.Join(parts, " ")
+			}
+		}
+		cw.Write(rec)
 	}
 	cw.Flush()
 	return cw.Error()

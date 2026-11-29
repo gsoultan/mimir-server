@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/gsoultan/mimir-server/internal/arch"
+	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 )
@@ -616,5 +617,147 @@ func TestTextTopicsRefuses(t *testing.T) {
 	}
 	if slices.Contains(Architectures(store.Dataset{Kind: store.DatasetTable, Labels: []string{"a", "b"}, Columns: []schema.Column{{Name: "spend", Kind: schema.Number}}}), "text-topics") {
 		t.Errorf("offered with no text")
+	}
+}
+
+// orderMessages writes n customer messages, each with an order number,
+// most with an email and an amount, among dates, phone numbers and other
+// numbers that look alike, in English and Indonesian.
+func orderMessages(n int) string {
+	r := rand.New(rand.NewPCG(131, 137))
+	var csv strings.Builder
+	csv.WriteString("message,order_no,email,amount\n")
+	names := []string{"budi", "sari", "john", "maria", "ahmad", "lina", "tom", "dewi", "rina", "agus"}
+	hosts := []string{"gmail.com", "yahoo.co.id", "mail.com", "outlook.com"}
+	for i := range n {
+		order := fmt.Sprintf("INV-%05d", r.IntN(100000))
+		if r.IntN(3) == 0 {
+			order = fmt.Sprintf("SO%d", 100000+r.IntN(900000))
+		}
+		email := fmt.Sprintf("%s%d@%s", names[r.IntN(len(names))], r.IntN(100), hosts[r.IntN(len(hosts))])
+		amount := fmt.Sprintf("Rp %d.%03d", 10+r.IntN(990), r.IntN(1000))
+		phone := fmt.Sprintf("0812%08d", r.IntN(100000000))
+		date := fmt.Sprintf("%d/%d/2026", 1+r.IntN(28), 1+r.IntN(12))
+		hasEmail, hasAmount := r.IntN(5) != 0, r.IntN(4) != 0
+		var parts []string
+		switch r.IntN(4) {
+		case 0:
+			parts = append(parts, fmt.Sprintf("Hi, my order %s placed on %s hasn't arrived.", order, date))
+		case 1:
+			parts = append(parts, fmt.Sprintf("Halo, pesanan saya nomor %s belum sampai sejak %s.", order, date))
+		case 2:
+			parts = append(parts, fmt.Sprintf("Order #%s: the box came damaged, please call %s.", order, phone))
+		default:
+			parts = append(parts, fmt.Sprintf("Tolong cek invoice %s, saya bayar tanggal %s. HP %s", order, date, phone))
+		}
+		if hasAmount {
+			parts = append(parts, []string{"I paid " + amount + " for it.", "Total " + amount + " sudah ditransfer.", "Refund of " + amount + " please."}[r.IntN(3)])
+		}
+		parts = append(parts, []string{"Thanks", "Terima kasih", "Waiting for 3 days now", "Ref 4471 from the call center"}[r.IntN(4)])
+		if hasEmail {
+			parts = append(parts, []string{"Reply to " + email, "Email saya: " + email, "You can reach me at " + email + "."}[r.IntN(3)])
+		}
+		e, a := "", ""
+		if hasEmail {
+			e = email
+		}
+		if hasAmount {
+			a = amount
+		}
+		_ = i
+		fmt.Fprintf(&csv, "%q,%s,%s,%s\n", strings.Join(parts, " "), order, e, a)
+	}
+	return csv.String()
+}
+
+func TestPullDetails(t *testing.T) {
+	a, _ := arch.Lookup("pull-details")
+	res, err := Fit(context.Background(), Task{Arch: a, Source: Source{Kind: store.DatasetTable, CSV: []byte(orderMessages(600)), Target: "order_no"}, Settings: store.Settings{Also: arch.FormatAlso([]string{"email", "amount"})}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("labels %q, score %.3f", res.Spec.Labels, res.History[0].Accuracy)
+	if !slices.Equal(res.Spec.Labels, []string{"order_no", "email", "amount"}) {
+		t.Errorf("labels %q", res.Spec.Labels)
+	}
+	if len(res.Columns) != 1 || res.Columns[0].Name != "message" {
+		t.Errorf("columns %v", res.Columns)
+	}
+	if res.History[0].Accuracy < 0.95 {
+		t.Errorf("score %v", res.History[0].Accuracy)
+	}
+	d, err := runtime.OpenDetails(res.Weights)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Build(a, res.Spec, res.Weights); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		text  string
+		want  []string
+		start int
+	}{
+		{"Halo, pesanan saya nomor INV-77812 belum sampai sejak 3/4/2026. Total Rp 125.500 sudah ditransfer. Email saya: dewi7@gmail.com", []string{"INV-77812", "dewi7@gmail.com", "Rp 125.500"}, 25},
+		{"Order #SO551234: the box came damaged, please call 081299887766. Thanks", []string{"SO551234", "", ""}, 7},
+	} {
+		got := d.Pull(c.text)
+		for k, w := range c.want {
+			if got[k].Text != w {
+				t.Errorf("%s in %q: %q (%.2f), want %q", got[k].Label, c.text, got[k].Text, got[k].Chance, w)
+			}
+		}
+		if got[0].Start != c.start || got[0].End != c.start+len([]rune(c.want[0])) {
+			t.Errorf("order at %d-%d, want %d", got[0].Start, got[0].End, c.start)
+		}
+		t.Logf("%v", got)
+	}
+	// Characters past the ASCII ones count as one each.
+	got := d.Pull("Pesanan “INV-00042” rusak. Total Rp 15.000")
+	if got[0].Text != "INV-00042" || got[0].Start != 9 {
+		t.Errorf("unicode: %+v", got[0])
+	}
+}
+
+func TestPullDetailsRefuses(t *testing.T) {
+	csv := orderMessages(200)
+	set := func(also ...string) store.Settings { return store.Settings{Also: arch.FormatAlso(also)} }
+	fails := func(target string, s store.Settings, csv string) error {
+		t.Helper()
+		a, _ := arch.Lookup("pull-details")
+		_, err := Fit(context.Background(), Task{Arch: a, Source: Source{Kind: store.DatasetTable, CSV: []byte(csv), Target: target}, Settings: s}, nil)
+		if err == nil {
+			t.Fatal("no error")
+		}
+		return err
+	}
+	if err := fails("order_no", set("nope"), csv); !strings.Contains(err.Error(), `no column called "nope"`) {
+		t.Errorf("missing column: %v", err)
+	}
+	if err := fails("order_no", set("order_no"), csv); !strings.Contains(err.Error(), "picked twice") {
+		t.Errorf("twice: %v", err)
+	}
+	// Values not copied from the text.
+	var bad strings.Builder
+	bad.WriteString("message,order_no\n")
+	for i := range 100 {
+		fmt.Fprintf(&bad, "\"Please check my order, it is late and I am waiting at home today\",ORD%d\n", i)
+	}
+	if err := fails("order_no", set(), bad.String()); !strings.Contains(err.Error(), "as they are") {
+		t.Errorf("not in text: %v", err)
+	}
+	// No text to read.
+	var short strings.Builder
+	short.WriteString("code,order_no\n")
+	for i := range 100 {
+		fmt.Fprintf(&short, "A%d,A%d\n", i, i)
+	}
+	if err := fails("order_no", set(), short.String()); !strings.Contains(err.Error(), "no column holds text") {
+		t.Errorf("no text: %v", err)
+	}
+	// Too few texts that hold it.
+	lines := strings.Split(strings.TrimSpace(orderMessages(15)), "\n")
+	if err := fails("order_no", set(), strings.Join(lines, "\n")); !strings.Contains(err.Error(), "at least 20") {
+		t.Errorf("few: %v", err)
 	}
 }

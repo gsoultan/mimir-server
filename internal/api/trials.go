@@ -136,6 +136,8 @@ func trialable(m store.Model, a arch.Architecture) string {
 	switch {
 	case m.FineTune() || a.Answers() == arch.Written:
 		return "Language models can't be tried on part of their questions."
+	case a.Answers() == arch.Details:
+		return "Models that pull details out of text can't be tried on part of their questions yet."
 	case a.Answers() == arch.Boxes:
 		return "Models that find things in photos can't be tried on part of their questions yet."
 	}

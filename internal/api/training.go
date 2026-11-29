@@ -803,7 +803,7 @@ func rulesOf(a arch.Architecture, d store.Dataset, rs []*mimirv1.ColumnRule) (st
 // model of a learning from d, and writes them as arch.FormatAlso does.
 func alsoOf(a arch.Architecture, d store.Dataset, also []string) (string, error) {
 	if !a.Also {
-		return "", invalid("%s answers one column. Pick Several numbers at once to answer more.", a.Title)
+		return "", invalid("%s answers one column. Pick Several numbers at once to answer more numbers, or Pull details out of text for more details.", a.Title)
 	}
 	if len(also) > arch.MaxAlso {
 		return "", invalid("A model can answer at most %d more columns at once.", arch.MaxAlso)
@@ -821,7 +821,7 @@ func alsoOf(a arch.Architecture, d store.Dataset, also []string) (string, error)
 		if i < 0 {
 			return "", invalid("%s has no column called %s.", d.Name, name)
 		}
-		if d.Columns[i].Kind != schema.Number {
+		if d.Columns[i].Kind != schema.Number && a.Answers() != arch.Details {
 			return "", invalid("%s isn't a number column, and only numbers can be answered beside the answer.", name)
 		}
 	}

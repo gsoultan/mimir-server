@@ -240,8 +240,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
     setCheck(c);
     // A rule belongs to these examples' columns and answers.
     setRules({});
-    const numbers = d.columns.filter((c) => c.kind === "number").map((c) => c.name);
-    setAlso((tpl?.also ?? []).filter((c) => numbers.includes(c)));
+    const names = d.columns.map((c) => c.name);
+    setAlso((tpl?.also ?? []).filter((c) => names.includes(c)));
     const allowed = archs.architectures.filter((a) => d.architectures.includes(a.name) && (role ? a.name === search.arch : !a.target));
     setArch((cur) => {
       if (tpl && d.architectures.includes(tpl.architecture)) return tpl.architecture;
@@ -371,10 +371,15 @@ function Wizard({ data: dataType }: { data: DataType }) {
     : [];
   const chosenRules = ruleColumns.filter((c) => rules[c]).map((c) => ({ column: c, direction: rules[c]! }));
   const ruleAnswer = dataset?.numberTarget ? t("the answer") : t("the chance of \"{label}\"", { label: dataset?.labels[1] ?? "" });
-  // Several numbers at once answers more number columns beside the answer.
-  const alsoColumns = chosenArch?.also && dataset ? dataset.columns.filter((c) => c.kind === "number").map((c) => c.name) : [];
+  // Several numbers at once answers more number columns beside the
+  // answer; pulling details out of text pulls out more columns, any but
+  // the text, and needs none.
+  const pulls = chosenArch?.output === "details";
+  const alsoColumns = chosenArch?.also && dataset
+    ? dataset.columns.filter((c) => c.name !== dataset.target && (pulls ? c.kind !== "text" : c.kind === "number")).map((c) => c.name)
+    : [];
   const chosenAlso = alsoColumns.length > 0 ? also.filter((c) => alsoColumns.includes(c)) : [];
-  const needsAlso = alsoColumns.length > 0 && chosenAlso.length === 0;
+  const needsAlso = !pulls && alsoColumns.length > 0 && chosenAlso.length === 0;
   const chosenEpochs = expert ? Number(epochs) : presets.find((p) => p.value === preset)!.epochs;
   // Rows of rarer answers can be made up for a table model that picks
   // one answer from a few.
@@ -604,15 +609,17 @@ function Wizard({ data: dataType }: { data: DataType }) {
             {alsoColumns.length > 0 && (
               <MultiSelect
                 mt="md"
-                label={t("Which other numbers should it answer?")}
-                description={t("It answers {answer} and these, all from one question. A question then leaves them out, so pick only numbers you won't know when you ask.", { answer: dataset?.target ?? "" })}
-                placeholder={chosenAlso.length === 0 ? t("Pick at least one") : undefined}
+                label={pulls ? t("Which other details should it pull out?") : t("Which other numbers should it answer?")}
+                description={pulls
+                  ? t("It pulls out {answer} and these from each text. Each column holds the detail as its text writes it, or nothing when the text doesn't say.", { answer: dataset?.target ?? "" })
+                  : t("It answers {answer} and these, all from one question. A question then leaves them out, so pick only numbers you won't know when you ask.", { answer: dataset?.target ?? "" })}
+                placeholder={chosenAlso.length === 0 ? (pulls ? t("None, only {answer}", { answer: dataset?.target ?? "" }) : t("Pick at least one")) : undefined}
                 data={alsoColumns}
                 value={chosenAlso}
                 onChange={setAlso}
                 maxValues={8}
                 searchable
-                required
+                required={!pulls}
                 error={needsAlso ? t("Pick at least one more number to answer.") : undefined}
               />
             )}

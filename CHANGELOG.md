@@ -27,6 +27,37 @@
 - Training results for model types scored by ranking (look-alike,
   several answers, discount, time until, who to target) now say so,
   rather than "gets N of 100 right"; a range says how many fell inside.
+### Five more kinds of problem
+
+- **Several numbers at once** (`several-numbers`): answers more than one
+  number about a row from one question, like a shipment's cost, CO2 and
+  days, with boosted trees for each. The extra columns are a new run
+  setting, `TrainingSettings.also` (at most 8); a template can preset
+  them (`Template.also`). Database: training jobs gain `also`
+  (migration 0028, through storm). Template: Shipment cost, CO2 and days.
+- **Put in order** (`put-in-order`): learns to put the rows of a list in
+  order, best first, like search results, from how good each turned out
+  and a column naming the list (search_id, session, shortlist). Scored
+  by NDCG over the first ten rows of lists it didn't learn from.
+  Template: Order products on a search page.
+- **Draw your rows on a map** (`map-rows`): puts every row on a flat map
+  so alike rows fall together, names each side by the columns that move
+  a row that way and colours the dots by the column that separates them
+  most. New report kind `map` (`RunReport.spots`, `across`, `up`, `tag`,
+  `shown`).
+- **What the text is about** (`text-topics`): finds the 2 to 10 topics a
+  column of text keeps coming back to, with no answers to learn from,
+  names each by its commonest words, and says how much a new text is
+  about each.
+- **Pull details out of text** (`pull-details`): pulls details like an
+  order number, an email address and an amount out of a column of text,
+  from columns that hold each as the text writes it. It learns how each
+  is written and the words around it, and says when a text doesn't hold
+  one. Questions are answered on the server (`PredictResponse.details`,
+  with where each is in the text), a whole file can be scored, and MCP
+  tools return them too. Template: Order details from customer
+  messages.
+
 ### Would more examples help?
 
 - **Find out** on a finished run's page teaches its model again in the

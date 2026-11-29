@@ -55,8 +55,11 @@ const maxTopK = 100
 
 // Service implements ModelService and PredictService.
 type Service struct {
-	store   *store.Store
-	cache   *runtime.Cache
+	store *store.Store
+	cache *runtime.Cache
+	// pullers are the extractors of models that pull details out of
+	// text, by model id and weights version (see pullDetails).
+	pullers sync.Map
 	meter   *meter
 	log     *slog.Logger
 	setupMu sync.Mutex   // serialises Setup so only one first owner is made
@@ -600,6 +603,7 @@ func (s *Service) DeleteModel(ctx context.Context, req *connect.Request[mimirv1.
 	// Let the model go first: its weights file is mapped while it is
 	// loaded, and some systems refuse to delete a mapped file.
 	s.cache.Forget(id)
+	s.forgetPuller(id)
 	s.forgetTrial(id)
 	err = s.store.Delete(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
@@ -636,6 +640,8 @@ func (s *Service) Predict(ctx context.Context, req *connect.Request[mimirv1.Pred
 		return nil, invalid("%s writes down speech: send it a recording with Transcribe.", m.Name)
 	case arch.Matches:
 		return nil, invalid("%s matches photos and words: send them with MatchPhotos.", m.Name)
+	case arch.Details:
+		return s.pullDetails(ctx, m, msg)
 	}
 	topK := int(msg.GetTopK())
 	switch {

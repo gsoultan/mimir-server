@@ -52,6 +52,7 @@ var algorithms = map[string]string{
 	"look-alike":        "Weighted k-nearest-neighbour similarity to the positive rows, with features weighted by how much they set them apart",
 	"multi-label":       "One gradient-boosted tree classifier per label (binary relevance)",
 	"discount-response": "Gradient-boosted tree classifier of the outcome given the situation and discount, swept over discount levels and kept non-decreasing",
+	"pull-details":      "Information extraction: candidate spans from the character shapes of the values seen, scored by a softmax over each text's spans and none, on clues of the words and signs around them (AdaGrad, L2)",
 	"text-topics":       "Topic modelling: non-negative matrix factorization (multiplicative updates) of TF-IDF over a stop-word-filtered vocabulary, 2 to 10 topics picked for coverage and distinct top words, served by a ridge regression from hashed bag-of-words to topic shares",
 	"map-rows":          "Dimensionality reduction: principal component analysis to two components on standardized, one-hot encoded columns, with each component's sign set so its largest loading is positive",
 	"put-in-order":      "Learning to rank: gradient-boosted regression on each row's relevance standardized within its list (a pointwise ranker with per-query normalization), scored by NDCG@10 on held-out lists",

@@ -9185,6 +9185,77 @@
    ]
   },
   {
+   "id": "order-details-from-messages",
+   "category": "sup",
+   "kind": "group",
+   "data": "text",
+   "architecture": "pull-details",
+   "also": [
+    "email",
+    "amount"
+   ],
+   "name": "Order details from customer messages",
+   "question": "Which order, email address and amount is a customer's message about?",
+   "predicts": "The order number, the email address and the amount, each as the message writes it, or none when it doesn't say.",
+   "row_means": "One message from a customer.",
+   "source": "Your helpdesk or inbox, with the details someone already copied out",
+   "source_short": "helpdesk",
+   "rows_min": 200,
+   "rows_good": 2000,
+   "rows_great": 20000,
+   "balance": "Messages in every language and channel you get, and some that don't name an order or an amount.",
+   "table": "messages",
+   "tips": [
+    "Copy each detail exactly as the message writes it, so INV-20391 stays INV-20391.",
+    "Leave a detail empty when the message doesn't hold it; the model learns to say so.",
+    "Keep the whole message in one cell, up to a few paragraphs."
+   ],
+   "columns": [
+    {
+     "name": "message",
+     "kind": "text",
+     "meaning": "The customer's message, as they wrote it.",
+     "examples": [
+      "Hi, my order INV-20391 hasn't arrived. Reply to sari12@gmail.com",
+      "Pesanan SO482211 rusak, total Rp 350.000",
+      "Refund of Rp 89.000 for order INV-00412 please"
+     ]
+    },
+    {
+     "name": "email",
+     "kind": "category",
+     "meaning": "The email address in the message, or empty.",
+     "examples": [
+      "sari12@gmail.com",
+      "",
+      "budi.s@yahoo.co.id"
+     ],
+     "optional": true
+    },
+    {
+     "name": "amount",
+     "kind": "category",
+     "meaning": "The amount in the message, as written, or empty.",
+     "examples": [
+      "",
+      "Rp 350.000",
+      "Rp 89.000"
+     ],
+     "optional": true
+    },
+    {
+     "name": "order_no",
+     "kind": "category",
+     "meaning": "The order number in the message, as written, or empty.",
+     "examples": [
+      "INV-20391",
+      "SO482211",
+      "INV-00412"
+     ]
+    }
+   ]
+  },
+  {
    "id": "stockout",
    "category": "log",
    "kind": "yes_no",

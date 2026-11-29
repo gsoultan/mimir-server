@@ -637,6 +637,12 @@ var learned = []Architecture{
 		Input:       Table, AnyText: true, Output: Several, NumberTarget: true, Learner: numberRange,
 	},
 	{
+		Name:        "pull-details",
+		Title:       "Pull details out of text",
+		Description: "Pulls details out of a column of text, like the order number, email address and amount in a customer's message. Pick a column that holds each detail as the text writes it, copied from it, and empty when the text doesn't say; pick more details beside it. It learns how each detail is written, like INV-20391, and the words around it, like Order # or Total:, and says when a text doesn't hold it. It is scored by the share of details it got exactly right, or rightly found missing, on texts it didn't learn from.",
+		Input:       Table, AnyText: true, Output: Details, Also: true, Learner: details,
+	},
+	{
 		Name:        "text-topics",
 		Title:       "What the text is about",
 		Description: "Finds the few topics a column of text, like messages, reviews or notes, keeps coming back to, with no answers to learn from, and names each by its commonest words. It tries 2 to 10 topics and keeps the most that each cover enough texts and share few words. For a new text it says how much it is about each topic. It is scored by how often, on texts it didn't learn from, its quick answer picks the same main topic the texts were found to be about.",

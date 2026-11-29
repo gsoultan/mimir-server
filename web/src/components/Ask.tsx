@@ -19,7 +19,11 @@ export type Question = { input?: { shape: bigint[]; values: number[] }; fields?:
 // boxes, for a model that finds things, are what it found, where as shares
 // of the photo.
 export type Found = { label: string; score: number; left: number; top: number; width: number; height: number };
-export type Answer = { number?: boolean; value?: number; guesses?: { label: string; probability: number }[]; values?: number[]; boxes?: Found[]; ms: number };
+// details, for a model that pulls details out of text, are each detail
+// as the text writes it ("" when the text doesn't hold it), and where:
+// start and end count characters, end one past the last.
+export type Detail = { label: string; text: string; start: number; end: number; probability: number };
+export type Answer = { number?: boolean; value?: number; guesses?: { label: string; probability: number }[]; values?: number[]; boxes?: Found[]; details?: Detail[]; ms: number };
 
 // How sure the model is, in words.
 function sureness(p: number) {
@@ -28,10 +32,40 @@ function sureness(p: number) {
   return t("Not sure");
 }
 
+// Marked shows text with each detail found in it marked, by where it is.
+function Marked({ text, details }: { text: string; details: Detail[] }) {
+  const chars = Array.from(text);
+  const found = details.filter((d) => d.text && d.end > d.start && d.end <= chars.length).sort((a, b) => a.start - b.start);
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const d of found) {
+    if (d.start < at) continue; // overlaps one already marked
+    if (d.start > at) parts.push(chars.slice(at, d.start).join(""));
+    parts.push(
+      <mark key={d.label} title={d.label} className="rounded px-0.5 bg-[var(--mantine-color-teal-light)] text-[var(--mantine-color-teal-light-color)]">
+        {chars.slice(d.start, d.end).join("")}
+      </mark>,
+    );
+    at = d.end;
+  }
+  if (at < chars.length) parts.push(chars.slice(at).join(""));
+  if (found.length === 0) return null;
+  return <Text size="sm" mt="md" p="sm" className="whitespace-pre-wrap break-words rounded-md bg-[var(--mantine-color-default-hover)]">{parts}</Text>;
+}
+
+// sureOfDetails says how sure a details model is of its least sure answer.
+function sureOfDetails(details: Detail[]) {
+  const least = details.reduce((a, b) => (b.probability < a.probability ? b : a));
+  const n = Math.round(least.probability * 100);
+  if (least.probability >= 0.9) return t("It is very sure of every answer.");
+  return t("It is least sure of {label}: {n} out of 100.", { label: least.label, n });
+}
+
 // intro says what Ask asks for, for the page's intro.
 export function askIntro(arch?: Architecture) {
   const draw = arch?.input === "image" && arch.inputShape.length > 0;
   const wantsPhoto = (arch?.input === "image" && !draw) || arch?.input === "photo_table" || arch?.input === "scene";
+  if (arch?.output === "details") return t("Paste a text and see which details the model pulls out of it.");
   return draw ? t("Draw a number and see what the model thinks it is.") : t("{n1} and see what the model answers.", { n1: wantsPhoto ? t("Pick a photo") : arch?.input === "sound" ? t("Pick a sound") : t("Fill in one example") });
 }
 
@@ -86,6 +120,8 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
   const several = arch?.output === "numbers";
   // A topics model's chances are how much of a text is about each topic.
   const topics = arch?.name === "text-topics";
+  // A details model answers with the pieces of the text it pulled out.
+  const pulls = arch?.output === "details";
   // A who-to-target model of a yes or no outcome answers a difference of
   // chances, shown in percentage points.
   const chanceGap = arch?.name === "who-to-target" && /^extra chance/.test(model.labels[0] ?? "");
@@ -215,6 +251,25 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
             )}
             {took}
           </Card>
+        ) : pulls && predict.data?.details ? (
+          <Card withBorder radius="lg" padding="lg" aria-live="polite">
+            <Text size="xs" fw={700} c="dimmed" tt="uppercase" style={{ letterSpacing: ".06em" }}>{t("Details found")}</Text>
+            <Stack gap="sm" mt="xs">
+              {predict.data.details.map((d) => (
+                <Group key={d.label} justify="space-between" wrap="nowrap" gap="sm" align="baseline">
+                  <Text size="sm" c="dimmed" className="shrink-0">{d.label}</Text>
+                  {d.text ? (
+                    <Text fw={650} ff="monospace" ta="right" className="break-all">{d.text}</Text>
+                  ) : (
+                    <Text size="sm" c="dimmed" fs="italic" ta="right">{t("Not in the text")}</Text>
+                  )}
+                </Group>
+              ))}
+            </Stack>
+            {asked && columns[0] && <Marked text={asked[columns[0].name] ?? ""} details={predict.data.details} />}
+            <Text size="sm" c="dimmed" mt="sm">{sureOfDetails(predict.data.details)}</Text>
+            {took}
+          </Card>
         ) : predict.data?.number ? (
           <Card withBorder radius="lg" padding="lg" aria-live="polite">
             <Text size="xs" fw={700} c="dimmed" tt="uppercase" style={{ letterSpacing: ".06em" }}>{several ? model.labels[0] : t("Answer")}</Text>
@@ -275,7 +330,7 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
           </Card>
         ) : (
           <Card withBorder radius="lg" padding="lg" className="border-dashed">
-            <Text c="dimmed">{table ? t("{n1}, then press Ask. {n2}", { n1: wantsPhoto ? t("Pick a photo") : wantsSound ? t("Pick a sound") : t("Fill in the details"), n2: finds ? t("The answer draws a box around each {n1} it finds.", { n1: model.labels.slice(0, 12).join(", ") }) : arch?.output === "number" ? t("The answer will be a number.") : several ? t("The answer will be a number for each of: {n1}{n2}.", { n1: model.labels.slice(0, 12).join(", "), n2: model.labels.length > 12 ? "…" : "" }) : ranked ? t("The answer lists the {topK} that fit best{n2}.", { topK, n2: model.labels.length <= 12 ? ` of: ${model.labels.join(", ")}` : "" }) : t("The answer will be one of: {n1}{n2}.", { n1: model.labels.slice(0, 12).join(", "), n2: model.labels.length > 12 ? "…" : "" }) }) : t("Draw one digit, 0 to 9, as big as the box. Then press \"What number is this?\"")}</Text>
+            <Text c="dimmed">{table ? t("{n1}, then press Ask. {n2}", { n1: wantsPhoto ? t("Pick a photo") : wantsSound ? t("Pick a sound") : t("Fill in the details"), n2: finds ? t("The answer draws a box around each {n1} it finds.", { n1: model.labels.slice(0, 12).join(", ") }) : arch?.output === "number" ? t("The answer will be a number.") : pulls ? t("Paste a text. The answer pulls out each of: {n1}.", { n1: model.labels.join(", ") }) : several ? t("The answer will be a number for each of: {n1}{n2}.", { n1: model.labels.slice(0, 12).join(", "), n2: model.labels.length > 12 ? "…" : "" }) : ranked ? t("The answer lists the {topK} that fit best{n2}.", { topK, n2: model.labels.length <= 12 ? ` of: ${model.labels.join(", ")}` : "" }) : t("The answer will be one of: {n1}{n2}.", { n1: model.labels.slice(0, 12).join(", "), n2: model.labels.length > 12 ? "…" : "" }) }) : t("Draw one digit, 0 to 9, as big as the box. Then press \"What number is this?\"")}</Text>
           </Card>
         )}
       </Stack>

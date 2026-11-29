@@ -738,6 +738,21 @@ message PredictResponse {
   // values are every number of a model that answers with several, in
   // the order of its labels; value is the first.
   repeated NamedValue values = 9;
+  // details are what a model that pulls details out of text found, one
+  // per label in order; a detail the text doesn't hold has empty text.
+  repeated Detail details = 10;
+}
+
+// Detail is one detail pulled out of a text. start and end count
+// characters (Unicode code points) from the start of the text, end one
+// past the last; probability is how sure the model is of this answer,
+// the text or that there is none.
+message Detail {
+  string label = 1;
+  string text = 2;
+  int32 start = 3;
+  int32 end = 4;
+  float probability = 5;
 }
 
 // NamedValue is one of several numbers a model answers with.

@@ -1018,6 +1018,11 @@ func Architectures(d store.Dataset) []string {
 				if (d.NumberTarget || len(d.Labels) == 2) && arch.ListColumn(names) != "" {
 					out = append(out, a.Name)
 				}
+			case a.Answers() == arch.Details:
+				// Free text, and a column beside it to pull out of it.
+				if schema.HasText(d.Columns) && len(d.Columns) >= 2 {
+					out = append(out, a.Name)
+				}
 			case a.Also:
 				if d.NumberTarget && slices.ContainsFunc(d.Columns, func(c schema.Column) bool { return c.Kind == schema.Number }) {
 					out = append(out, a.Name)
