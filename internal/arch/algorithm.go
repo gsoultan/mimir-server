@@ -61,6 +61,7 @@ var algorithms = map[string]string{
 	"goes-together":     "Association rules by Apriori: items that appear in the same orders, ranked by lift over the item's own share of orders",
 	"find-duplicates":   "TF-IDF cosine similarity over the words of names and other details, ignoring case, word order and legal forms",
 	"find-things":       "CenterNet object detection on a ResNet backbone, trained by gradient descent",
+	"outline-things":    "Semantic segmentation: a U-Net (encoder-decoder with skip connections) trained by Adam on cross-entropy plus Dice loss, with left-right flips",
 	"photo-resnet":      "ResNet-18 convolutional neural network, trained by gradient descent, optionally fine-tuned from another ResNet",
 	"photo-mobilenet":   "MobileNet convolutional neural network (depthwise separable convolutions), trained by gradient descent",
 	"sound":             "Convolutional neural network over a mel spectrogram of each second of sound",

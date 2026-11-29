@@ -27,7 +27,7 @@
 - Training results for model types scored by ranking (look-alike,
   several answers, discount, time until, who to target) now say so,
   rather than "gets N of 100 right"; a range says how many fell inside.
-### Five more kinds of problem
+### Six more kinds of problem
 
 - **Several numbers at once** (`several-numbers`): answers more than one
   number about a row from one question, like a shipment's cost, CO2 and
@@ -57,6 +57,16 @@
   with where each is in the text), a whole file can be scored, and MCP
   tools return them too. Template: Order details from customer
   messages.
+- **Outline it in a photo** (`outline-things`): outlines each kind of
+  thing in a photo pixel by pixel, like a crack or a damp patch on a
+  wall, and says how much of the photo each covers. A U-Net learns it
+  from photos zipped with a `masks/` folder, a picture of the same name
+  for each with every kind of thing painted in its own colour, and a
+  `labels.csv` (colour, what) naming the colours. Masks of the wrong size
+  or with an unnamed colour are refused with the file's name. Scored by
+  how much its outlines overlap the real ones on photos it didn't learn
+  from (intersection over union, leaving out the background).
+  `PredictResponse.outline` holds the outline and each thing's share.
 
 ### Would more examples help?
 

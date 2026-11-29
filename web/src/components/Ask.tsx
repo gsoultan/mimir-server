@@ -23,13 +23,40 @@ export type Found = { label: string; score: number; left: number; top: number; w
 // as the text writes it ("" when the text doesn't hold it), and where:
 // start and end count characters, end one past the last.
 export type Detail = { label: string; text: string; start: number; end: number; probability: number };
-export type Answer = { number?: boolean; value?: number; guesses?: { label: string; probability: number }[]; values?: number[]; boxes?: Found[]; details?: Detail[]; ms: number };
+// outline, for a model that outlines things in photos, is each pixel's
+// class (0 for nothing, else its label's place from 1), row by row, over
+// the photo stretched to width by height, and the share of the photo
+// each label covers.
+export type OutlineAnswer = { width: number; height: number; classes: Uint8Array; shares: { label: string; value: number }[] };
+export type Answer = { number?: boolean; value?: number; guesses?: { label: string; probability: number }[]; values?: number[]; boxes?: Found[]; details?: Detail[]; outline?: OutlineAnswer; ms: number };
 
 // How sure the model is, in words.
 function sureness(p: number) {
   if (p >= 0.9) return t("Very sure");
   if (p >= 0.6) return t("Fairly sure");
   return t("Not sure");
+}
+
+// outlineColours paint each label of an outline, in turn; they read on
+// light and dark photos alike.
+const outlineColours: [number, number, number][] = [[255, 64, 64], [40, 140, 255], [255, 196, 0], [170, 80, 255], [0, 200, 120], [255, 120, 200]];
+
+// OutlineOver paints an outline over the photo it was found in, which it
+// covers whole: the photo was stretched to the outline's size to find it.
+function OutlineOver({ outline }: { outline: OutlineAnswer }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const ctx = ref.current?.getContext("2d");
+    if (!ctx) return;
+    const img = ctx.createImageData(outline.width, outline.height);
+    outline.classes.forEach((c, i) => {
+      if (c === 0) return;
+      const [r, g, b] = outlineColours[(c - 1) % outlineColours.length]!;
+      img.data.set([r, g, b, 140], i * 4);
+    });
+    ctx.putImageData(img, 0, 0);
+  }, [outline]);
+  return <canvas ref={ref} width={outline.width} height={outline.height} aria-hidden className="pointer-events-none absolute inset-0 h-full w-full rounded-lg" />;
 }
 
 // Marked shows text with each detail found in it marked, by where it is.
@@ -102,6 +129,7 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
   // model one value per column; photo-and-table models take both.
   const draw = arch?.input === "image" && (arch.inputShape.length > 0);
   const finds = arch?.output === "boxes";
+  const outlines = arch?.output === "outline";
   const wantsPhoto = (arch?.input === "image" && !draw) || arch?.input === "photo_table" || arch?.input === "scene";
   const wantsSound = arch?.input === "sound";
   const columns: Column[] = draw || arch?.input === "image" || arch?.input === "scene" || wantsSound ? [] : model.columns.length > 0
@@ -191,7 +219,7 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
                   clearable
                 />
               )}
-              {preview && !finds && <img src={preview} alt={t("The photo you picked")} className="max-h-48 self-start rounded-lg object-contain" />}
+              {preview && !finds && !outlines && <img src={preview} alt={t("The photo you picked")} className="max-h-48 self-start rounded-lg object-contain" />}
               <SimpleGrid cols={{ base: 1, sm: columns.length > 3 ? 2 : 1 }} spacing="md" verticalSpacing="sm">
                 {columns.map((c) => (
                   <div key={c.name} className={c.kind === "text" ? "sm:col-span-2" : undefined}>
@@ -230,7 +258,7 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
         {finds && preview ? (
           <Card withBorder radius="lg" padding="lg" aria-live="polite">
             <Text c="dimmed" size="sm">{predict.data ? (predict.data.boxes?.length ? t("Found {length}", { length: predict.data.boxes.length }) : t("Found nothing it knows")) : t("The photo")}</Text>
-            <div className="relative mt-2 inline-block">
+            <div className="relative mt-2 self-start">
               <img src={preview} alt={t("The photo you picked")} className="block max-h-96 max-w-full rounded-lg" />
               {predict.data?.boxes?.map((b, i) => (
                 <div
@@ -246,6 +274,28 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
               <Stack gap={4} mt="md">
                 {predict.data.boxes.map((b, i) => (
                   <Text key={i} size="sm"><b>{b.label}</b>{t(", sure about")}{" "}{Math.round(b.score * 100)}{" "}{t("of 100")}</Text>
+                ))}
+              </Stack>
+            )}
+            {took}
+          </Card>
+        ) : outlines && preview ? (
+          <Card withBorder radius="lg" padding="lg" aria-live="polite">
+            <Text c="dimmed" size="sm">{predict.data?.outline ? (predict.data.outline.shares.some((s) => s.value > 0) ? t("Outlined what it found") : t("Found nothing it knows")) : t("The photo")}</Text>
+            <div className="relative mt-2 self-start">
+              <img src={preview} alt={t("The photo you picked")} className="block max-h-96 max-w-full rounded-lg" />
+              {predict.data?.outline && <OutlineOver outline={predict.data.outline} />}
+            </div>
+            {predict.data?.outline && (
+              <Stack gap={6} mt="md">
+                {predict.data.outline.shares.map((s, i) => (
+                  <Group key={s.label} justify="space-between" wrap="nowrap" gap="sm">
+                    <Group gap="xs" wrap="nowrap">
+                      <span aria-hidden className="inline-block h-3 w-3 shrink-0 rounded-sm" style={{ background: `rgb(${outlineColours[i % outlineColours.length]!.join(",")})` }} />
+                      <Text size="sm">{s.label}</Text>
+                    </Group>
+                    <Text size="sm" fw={600}>{s.value > 0 && s.value < 0.005 ? t("under 1% of the photo") : t("{n}% of the photo", { n: Math.round(s.value * 100) })}</Text>
+                  </Group>
                 ))}
               </Stack>
             )}
@@ -330,7 +380,7 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
           </Card>
         ) : (
           <Card withBorder radius="lg" padding="lg" className="border-dashed">
-            <Text c="dimmed">{table ? t("{n1}, then press Ask. {n2}", { n1: wantsPhoto ? t("Pick a photo") : wantsSound ? t("Pick a sound") : t("Fill in the details"), n2: finds ? t("The answer draws a box around each {n1} it finds.", { n1: model.labels.slice(0, 12).join(", ") }) : arch?.output === "number" ? t("The answer will be a number.") : pulls ? t("Paste a text. The answer pulls out each of: {n1}.", { n1: model.labels.join(", ") }) : several ? t("The answer will be a number for each of: {n1}{n2}.", { n1: model.labels.slice(0, 12).join(", "), n2: model.labels.length > 12 ? "…" : "" }) : ranked ? t("The answer lists the {topK} that fit best{n2}.", { topK, n2: model.labels.length <= 12 ? ` of: ${model.labels.join(", ")}` : "" }) : t("The answer will be one of: {n1}{n2}.", { n1: model.labels.slice(0, 12).join(", "), n2: model.labels.length > 12 ? "…" : "" }) }) : t("Draw one digit, 0 to 9, as big as the box. Then press \"What number is this?\"")}</Text>
+            <Text c="dimmed">{table ? t("{n1}, then press Ask. {n2}", { n1: wantsPhoto ? t("Pick a photo") : wantsSound ? t("Pick a sound") : t("Fill in the details"), n2: finds ? t("The answer draws a box around each {n1} it finds.", { n1: model.labels.slice(0, 12).join(", ") }) : outlines ? t("The answer outlines each {n1} it finds and says how much of the photo it covers.", { n1: model.labels.slice(0, 12).join(", ") }) : arch?.output === "number" ? t("The answer will be a number.") : pulls ? t("Paste a text. The answer pulls out each of: {n1}.", { n1: model.labels.join(", ") }) : several ? t("The answer will be a number for each of: {n1}{n2}.", { n1: model.labels.slice(0, 12).join(", "), n2: model.labels.length > 12 ? "…" : "" }) : ranked ? t("The answer lists the {topK} that fit best{n2}.", { topK, n2: model.labels.length <= 12 ? ` of: ${model.labels.join(", ")}` : "" }) : t("The answer will be one of: {n1}{n2}.", { n1: model.labels.slice(0, 12).join(", "), n2: model.labels.length > 12 ? "…" : "" }) }) : t("Draw one digit, 0 to 9, as big as the box. Then press \"What number is this?\"")}</Text>
           </Card>
         )}
       </Stack>

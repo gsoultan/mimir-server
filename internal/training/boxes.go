@@ -218,18 +218,53 @@ var findSeen = 6000
 // findSeen photos seen in all, between 10 and 60 passes.
 func findEpochs(n int) int { return min(max((findSeen+n-1)/max(n, 1), 10), 60) }
 
-// learnBoxes fits a Learner that finds things in photos.
+// outlineSeen is about how many photos an outliner sees as it learns,
+// counting a photo once for each pass. Tests lower it to learn quickly.
+var outlineSeen = 3000
+
+// outlineEpochs is how many passes an outliner makes over n photos:
+// about outlineSeen photos seen in all, between 8 and 60 passes.
+func outlineEpochs(n int) int { return min(max((outlineSeen+n-1)/max(n, 1), 8), 60) }
+
+// SetOutlineSeen sets about how many photos an outliner sees as it
+// learns, for tests in other packages to learn quickly, and returns what
+// puts it back.
+func SetOutlineSeen(n int) (undo func()) {
+	was := outlineSeen
+	outlineSeen = n
+	return func() { outlineSeen = was }
+}
+
+// learnBoxes fits a Learner that finds or outlines things in photos.
 func learnBoxes(ctx context.Context, t Task, progress Progress) (Result, error) {
 	if t.Source.Kind != store.DatasetBoxes {
 		return Result{}, fmt.Errorf("%w: %s learns from photos and their boxes; upload a ZIP of the photos and a boxes.csv", ErrBadTable, t.Arch.Title)
 	}
-	b, _, err := loadBoxed(ctx, t.Source, t.Settings.HoldOut, 42)
+	outline := t.Arch.Answers() == arch.Outline
+	var b arch.Boxed
+	var err error
+	if outline {
+		arc, aerr := OpenArchive(t.Source.CSV)
+		if aerr != nil {
+			return Result{}, aerr
+		}
+		if !arc.HasMasks() {
+			return Result{}, fmt.Errorf("%w: %s learns from photos and a mask for each; add a masks folder and a labels.csv to the ZIP", ErrBadTable, t.Arch.Title)
+		}
+		b, _, err = loadMasked(ctx, arc, t.Settings.HoldOut, 42)
+	} else {
+		b, _, err = loadBoxed(ctx, t.Source, t.Settings.HoldOut, 42)
+	}
 	if err != nil {
 		return Result{}, err
 	}
+	epochs := findEpochs(b.Photos() - b.Held)
+	if outline {
+		epochs = outlineEpochs(b.Photos() - b.Held)
+	}
 	start, last := time.Now(), time.Time{}
 	progress(0, 0, 1, nil)
-	got, err := t.Arch.Learner.Boxes(ctx, b, findEpochs(b.Photos()-b.Held), func(done, total int) {
+	got, err := t.Arch.Learner.Boxes(ctx, b, epochs, func(done, total int) {
 		if time.Since(last) > time.Second {
 			last = time.Now()
 			progress(0, done, total, nil)
@@ -247,7 +282,10 @@ func learnBoxes(ctx context.Context, t Task, progress Progress) (Result, error) 
 	if err := mim.Save(ctx, &buf, got.Module, &mim.SaveOptions{Metadata: map[string]any{arch.ShapeKey: got.Shape}}); err != nil {
 		return Result{}, fmt.Errorf("couldn't save the model: %w", err)
 	}
-	report := boxReport(got.Found, got.Truth, got.Labels)
+	var report *store.Report
+	if !outline {
+		report = boxReport(got.Found, got.Truth, got.Labels)
+	}
 	if report != nil {
 		report.SizeBytes = int64(buf.Len())
 	}

@@ -715,6 +715,19 @@ func (s *Service) Predict(ctx context.Context, req *connect.Request[mimirv1.Pred
 		s.shadowAsk(m, a, questionOf(msg), kept, res.PredictionId)
 		return connect.NewResponse(res), nil
 	}
+	if a.Answers() == arch.Outline {
+		res.Output, res.Probabilities = nil, nil
+		o := &mimirv1.Outline{Width: schema.SceneSize, Height: schema.SceneSize, Classes: make([]byte, len(r.Output))}
+		for i, v := range r.Output {
+			o.Classes[i] = byte(v)
+		}
+		shares := arch.Outlined(r.Output, spec.Labels)
+		for i, l := range spec.Labels {
+			o.Shares = append(o.Shares, &mimirv1.NamedValue{Label: l, Value: shares[i]})
+		}
+		res.Outline = o
+		return connect.NewResponse(res), nil
+	}
 	if a.Answers() == arch.Boxes {
 		res.Probabilities = nil
 		for _, f := range arch.FoundIn(r.Output, spec.Labels) {

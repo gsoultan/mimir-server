@@ -179,6 +179,8 @@ func answers(architecture string) string {
 		return "things found"
 	case arch.Details:
 		return "details from text"
+	case arch.Outline:
+		return "outlines in photos"
 	case arch.Written:
 		return "text"
 	}
@@ -331,6 +333,10 @@ func answerOf(res *mimirv1.PredictResponse) answer {
 		a.Value = &v
 		for _, nv := range res.GetValues() {
 			a.Values = append(a.Values, value{nv.GetLabel(), nv.GetValue()})
+		}
+	case res.GetOutline() != nil:
+		for _, s := range res.GetOutline().GetShares() {
+			a.Values = append(a.Values, value{s.GetLabel(), s.GetValue()})
 		}
 	case len(res.GetDetails()) > 0:
 		for _, d := range res.GetDetails() {

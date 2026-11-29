@@ -396,14 +396,16 @@ function Wizard({ data: dataType }: { data: DataType }) {
   });
   const steps = tpl ? [t("Your data"), t("Name it"), t("How long")] : [t("The examples"), t("What kind"), t("How long")];
   const dt = dataTypeOf(dataType);
-  const uploadTitle = { table: t("Upload a table"), text: t("Upload a table with text"), photos: t("Upload your photos"), photo_table: t("Upload a ZIP"), sounds: t("Upload your sounds"), boxes: t("Upload your photos and boxes") }[dataType];
+  const uploadTitle = { table: t("Upload a table"), text: t("Upload a table with text"), photos: t("Upload your photos"), photo_table: t("Upload a ZIP"), sounds: t("Upload your sounds"), boxes: search.arch === "outline-things" ? t("Upload your photos and masks") : t("Upload your photos and boxes") }[dataType];
   const uploadHint = {
     table: t("A .csv file with a header row, exported from Excel, Google Sheets or your app. One column holds the answer."),
     text: t("A .csv file with a header row. Each text sits in one cell, next to its answer."),
     photos: t("A ZIP file, or drop the top folder with one folder per answer inside."),
     photo_table: t("The table as data.csv and a photos folder, zipped together. Or drop the folder that holds both."),
     sounds: t("A ZIP file of WAV recordings, or drop the top folder with one folder per answer inside."),
-    boxes: t("The photos and a boxes.csv (photo, what, left, top, width, height), zipped together. Or drop the folder that holds both."),
+    boxes: search.arch === "outline-things"
+      ? t("The photos, a masks folder with a mask of the same name for each, and a labels.csv (colour, what), zipped together. Or drop the folder that holds them.")
+      : t("The photos and a boxes.csv (photo, what, left, top, width, height), zipped together. Or drop the folder that holds both. To outline things instead, add a masks folder and a labels.csv."),
   }[dataType];
 
   return (

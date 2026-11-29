@@ -1059,7 +1059,8 @@ func Architectures(d store.Dataset) []string {
 				out = append(out, a.Name)
 			}
 		case store.DatasetBoxes:
-			if a.Input == arch.Scene {
+			// Photos with masks are outlined; photos with boxes, found.
+			if a.Input == arch.Scene && (a.Answers() == arch.Outline) == (d.Target == OutlineTarget) {
 				out = append(out, a.Name)
 			}
 		case store.DatasetPhotoTable:
