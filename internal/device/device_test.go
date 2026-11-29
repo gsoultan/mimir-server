@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -23,6 +24,7 @@ import (
 
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/device"
+	"github.com/gsoultan/mimir-server/internal/runtime"
 )
 
 // TestRunner loads a table model the way the browser does and asks it by
@@ -65,6 +67,29 @@ func TestRunner(t *testing.T) {
 	}
 	if _, err := r.Predict(ctx, "m1", device.Question{Fields: map[string]string{"colour": "red"}}); err == nil || !strings.Contains(err.Error(), "no column") {
 		t.Fatalf("unknown column: %v", err)
+	}
+	// The same model with a cut-off answers the way the server does.
+	for _, pc := range []int{1, 99} {
+		cm := m
+		cm.ID = fmt.Sprintf("cut%d", pc)
+		cm.Cutoff = &device.Cutoff{Label: "leaves", Percent: pc}
+		if err := r.Load(cm, buf.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+		got, err := r.Predict(ctx, cm.ID, device.Question{Fields: map[string]string{"age": "31", "plan": "pro"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var leaves float32
+		for _, g := range got.Guesses {
+			if g.Label == "leaves" {
+				leaves = g.Probability
+			}
+		}
+		if want := (runtime.Cutoff{Label: "leaves", Percent: pc}).Says(leaves); (got.Guesses[0].Label == "leaves") != want {
+			t.Errorf("cut-off %d%%: said %s with leaves at %v", pc, got.Guesses[0].Label, leaves)
+		}
+		r.Unload(cm.ID)
 	}
 	r.Unload("m1")
 	if _, err := r.Predict(ctx, "m1", device.Question{Input: []float32{1, 0, 1}}); !errors.Is(err, device.ErrNotLoaded) {

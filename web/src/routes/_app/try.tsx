@@ -123,7 +123,7 @@ function Try() {
 // ensureSaved saves model m on this device, or its newer version.
 async function ensureSaved(m: Model, arch: Architecture) {
   const saved = await device.get(m.id);
-  if (saved?.model.version !== m.version) await device.save(m, arch);
+  if (!saved || !device.current(saved.model, m)) await device.save(m, arch);
 }
 
 // DeviceNote says whether the model is saved here, and what saving costs.
@@ -131,7 +131,7 @@ function DeviceNote({ model }: { model: Model }) {
   const all = device.useSaved();
   if (!all) return null;
   const saved = all.find((s) => s.model.id === model.id);
-  const current = saved?.model.version === model.version;
+  const current = !!saved && device.current(saved.model, model);
   return (
     <Alert color={current ? "teal" : "blue"} variant="light" icon={current ? <IconDeviceLaptop /> : <IconDownload />} className="max-w-2xl">
       {current

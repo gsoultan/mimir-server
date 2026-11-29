@@ -7,12 +7,14 @@ import { bytes } from "../lib/format";
 import { balanced, number, short } from "../lib/report";
 import { verdict } from "../lib/verdict";
 import { t } from "../i18n";
+import type { Answering } from "./Cutoff";
 import { hasPictures, LookCloser } from "./LookCloser";
 
 // RunReport shows how a finished run's model did on the examples kept
 // aside: one plain headline, the expert numbers, and one picture for its
-// kind of answer; and, under Look closer, pictures of how it behaves.
-export function RunReport({ report: r }: { report: Report }) {
+// kind of answer; and, under Look closer, pictures of how it behaves,
+// where answering lets a yes/no model's cut-off be chosen.
+export function RunReport({ report: r, answering }: { report: Report; answering?: Answering }) {
   if (!hasPictures(r)) return <Scores report={r} />;
   return (
     <Tabs defaultValue="scores" keepMounted={false}>
@@ -21,7 +23,7 @@ export function RunReport({ report: r }: { report: Report }) {
         <Tabs.Tab value="closer" leftSection={<IconChartDots3 size={16} />}>{t("Look closer")}</Tabs.Tab>
       </Tabs.List>
       <Tabs.Panel value="scores"><Scores report={r} /></Tabs.Panel>
-      <Tabs.Panel value="closer"><LookCloser report={r} /></Tabs.Panel>
+      <Tabs.Panel value="closer"><LookCloser report={r} answering={answering} /></Tabs.Panel>
     </Tabs>
   );
 }

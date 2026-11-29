@@ -112,6 +112,24 @@ func (s *Store) SetNewVersionShare(ctx context.Context, modelID string, share in
 	return s.Get(ctx, modelID)
 }
 
+// SetCutoff sets when a yes/no model says a label; the zero Cutoff has it
+// say whichever answer is likelier again.
+func (s *Store) SetCutoff(ctx context.Context, modelID string, c Cutoff) (Model, error) {
+	if c.Percent == 0 {
+		c.Label = ""
+	}
+	u := model.MutateKey(modelID)
+	u.SetCutoffLabel(c.Label)
+	u.SetCutoffPercent(int32(c.Percent))
+	if err := u.Update(ctx, s.ex); err != nil {
+		if errors.Is(err, runtime.ErrNoRow) {
+			return Model{}, ErrNotFound
+		}
+		return Model{}, fmt.Errorf("store: set cut-off: %w", err)
+	}
+	return s.Get(ctx, modelID)
+}
+
 // VersionTally is how the answers one version gave since a time did.
 type VersionTally struct {
 	VersionID string

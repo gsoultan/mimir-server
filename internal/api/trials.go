@@ -118,7 +118,7 @@ func (s *Service) shadowAsk(m store.Model, a arch.Architecture, q question, live
 			}
 			sh.Value = float64(r.Output[0])
 		} else {
-			top := r.Top(spec.Labels, 1)
+			top := r.TopWith(spec.Labels, 1, cutoffFor(tm, a, spec.Labels))
 			if len(top) == 0 {
 				return
 			}

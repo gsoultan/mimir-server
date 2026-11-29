@@ -70,6 +70,45 @@ func (r Result) Top(labels []string, k int) []Guess {
 	return gs[:min(k, len(gs))]
 }
 
+// Cutoff has a yes/no model say Label whenever it gives it a chance of at
+// least Percent in 100, instead of whichever of its two answers is the
+// likelier. Its zero value, or a Percent outside 1 to 99, is off.
+type Cutoff struct {
+	Label   string
+	Percent int
+}
+
+// On reports whether c has a model answer by it.
+func (c Cutoff) On() bool { return c.Label != "" && c.Percent >= 1 && c.Percent <= 99 }
+
+// Fits reports whether c applies to a model answering one of labels: it
+// is on, the model has exactly two answers, and Label is one of them.
+func (c Cutoff) Fits(labels []string) bool {
+	return c.On() && len(labels) == 2 && slices.Contains(labels, c.Label)
+}
+
+// Says reports whether a chance p of the cut-off's label reaches it. It
+// counts p in whole steps of 1% the way a run's report does
+// (store.CurveSteps), so a model answers as the report's cut-off picture
+// showed it would.
+func (c Cutoff) Says(p float32) bool {
+	return min(int(float64(p)*100), 99) >= c.Percent
+}
+
+// TopWith is Top for a model answering by cut-off c: when c fits labels,
+// the first guess is c's label if its chance reaches c, and the other one
+// if not. Every guess keeps its own chance; with c off it is Top.
+func (r Result) TopWith(labels []string, k int, c Cutoff) []Guess {
+	if !c.Fits(labels) || len(r.Probability) != 2 {
+		return r.Top(labels, k)
+	}
+	gs := r.Top(labels, 2)
+	if say := c.Says(r.Probability[slices.Index(labels, c.Label)]); say != (gs[0].Label == c.Label) {
+		gs[0], gs[1] = gs[1], gs[0]
+	}
+	return gs[:min(k, len(gs))]
+}
+
 // Build loads weights, a Mimir Model file of the parameters as mim.Save
 // writes them, into a new module of architecture a shaped by spec, ready
 // for inference. It fails with ErrBadWeights when the file does not match.

@@ -36,6 +36,16 @@ type Model struct {
 	Labels       []string        `json:"labels"`
 	Features     []string        `json:"features"`
 	Columns      []schema.Column `json:"columns"`
+	// Cutoff is when a yes/no model says one of its labels, as the server
+	// has it answer (store.Cutoff); none when it says the likelier.
+	Cutoff *Cutoff `json:"cutoff,omitempty"`
+}
+
+// Cutoff has a yes/no model say Label whenever its chance of it is at
+// least Percent in 100.
+type Cutoff struct {
+	Label   string `json:"label"`
+	Percent int    `json:"percent"`
 }
 
 // Question is one thing to ask: fields by column name, a photo, a sound,
@@ -168,8 +178,12 @@ func (r *Runner) Predict(ctx context.Context, id string, q Question) (Answer, er
 			k = l.a.Items
 		}
 	}
+	var cut runtime.Cutoff
+	if c := l.m.Cutoff; c != nil && l.a.Answers() == arch.Class {
+		cut = runtime.Cutoff{Label: c.Label, Percent: c.Percent}
+	}
 	var out Answer
-	for _, g := range res.Top(l.spec.Labels, k) {
+	for _, g := range res.TopWith(l.spec.Labels, k, cut) {
 		out.Guesses = append(out.Guesses, Guess{Label: g.Label, Probability: g.Probability})
 	}
 	if l.a.Target == arch.ActionTarget {

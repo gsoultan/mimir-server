@@ -87,6 +87,7 @@ var Required = map[string]Permission{
 	"/mimir.v1.ModelService/StopModelTrial":        ModelsWrite,
 	"/mimir.v1.ModelService/GetModelTrial":         ModelsRead,
 	"/mimir.v1.ModelService/SetNewVersionShare":    ModelsWrite,
+	"/mimir.v1.ModelService/SetModelCutoff":        ModelsWrite,
 	"/mimir.v1.PredictService/SendFeedback":        ModelsPredict,
 	"/mimir.v1.PredictService/Predict":             ModelsPredict,
 	"/mimir.v1.VisitService/PlanVisits":            ModelsPredict,

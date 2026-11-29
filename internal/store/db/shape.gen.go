@@ -259,6 +259,8 @@ func _assertModelShape(m m0.Model) {
 		m.TrialShadow,
 		m.TrialStart,
 		m.NewVersionShare,
+		m.CutoffLabel,
+		m.CutoffPercent,
 	}
 }
 

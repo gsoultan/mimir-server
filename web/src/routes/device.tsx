@@ -79,7 +79,7 @@ function OnThisDevice() {
           <Stack gap="sm">
             {saved.map((s) => {
               const now = server.data?.models.find((m) => m.id === s.model.id);
-              const newer = now && now.onDevice && now.version !== s.model.version;
+              const newer = now && now.onDevice && !device.current(s.model, now);
               const gone = server.isSuccess && (!now || !now.onDevice);
               return (
                 <Card key={s.model.id} withBorder radius="lg" padding="md">

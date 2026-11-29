@@ -771,6 +771,30 @@ In the API: `ModelService.StartModelTrial` (a version, and a `share` or
 is on trial. Feedback (`SendFeedback`) on a live answer also judges the
 shadow answer to the same question.
 
+#### Say yes more or less readily
+
+A yes/no model (one that picks one of two answers) says whichever is
+likelier, which is the same as saying "yes" from a 50% chance. When a
+missed "yes" costs more than a false alarm, such as a customer about to
+leave, it can say it sooner; when false alarms cost more, later. Under
+**Look closer** on the run that made the live version, the **How sure it
+must be** picture shows what every cut-off would have done on the examples
+scored; **Answer with 30%** (after a check that says what changes) makes
+the model say that answer whenever its chance is at least 30%, and the
+other one otherwise. Its chances stay the same; only the answer changes.
+
+The cut-off holds everywhere the model answers: `Predict` (and the apps,
+Try page and MCP tools that use it), scoring a list, trials, explanations
+of an answer and copies in people's browsers, which update to it. It is
+kept on the model, so a new version keeps it; a version whose two answers
+are different ones leaves it unused until it fits again. The model's
+settings show it, with **Back to the likelier answer**.
+
+In the API: `ModelService.SetModelCutoff` with a `label` and a `percent`
+from 1 to 99, or 0 to turn it off; a model's `cutoff` field says what it
+answers by. The change is in the audit log and sends a `model.updated`
+webhook.
+
 ### How a model does in use
 
 A held-out score says how a model did on examples it was trained with;

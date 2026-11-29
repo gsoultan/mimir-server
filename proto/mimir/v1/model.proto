@@ -74,6 +74,11 @@ service ModelService {
   // does at least as well, goes live at once or is first tried on a share
   // of the questions.
   rpc SetNewVersionShare(SetNewVersionShareRequest) returns (SetNewVersionShareResponse);
+  // SetModelCutoff has a yes/no model (a class model with two labels) say
+  // one label whenever its chance of it reaches a percent, instead of
+  // whichever is likelier: everywhere it answers, from Predict, batch
+  // scoring and trials to browsers it runs in. A percent of 0 turns it off.
+  rpc SetModelCutoff(SetModelCutoffRequest) returns (SetModelCutoffResponse);
 }
 
 // ModelTrial is a version of a model tried on some of its questions.
@@ -154,6 +159,26 @@ message SetNewVersionShareRequest {
 }
 
 message SetNewVersionShareResponse {
+  Model model = 1;
+}
+
+// Cutoff is when a yes/no model says label: whenever it gives it a chance
+// of at least percent in 100.
+message Cutoff {
+  string label = 1;
+  // percent is from 1 to 99.
+  int32 percent = 2;
+}
+
+message SetModelCutoffRequest {
+  string model_id = 1;
+  // label is one of the model's two labels; ignored when percent is 0.
+  string label = 2;
+  // percent is 1 to 99, or 0 to say whichever answer is likelier again.
+  int32 percent = 3;
+}
+
+message SetModelCutoffResponse {
   Model model = 1;
 }
 
@@ -529,6 +554,10 @@ message Model {
   // new_version_share is the percent of questions a version keep-learning
   // makes is tried on before it goes live; 0 puts it live at once.
   int32 new_version_share = 24;
+  // cutoff is when a yes/no model says one of its labels
+  // (SetModelCutoff); unset when it says whichever is likelier, or when
+  // the cut-off saved no longer fits the labels it answers now.
+  Cutoff cutoff = 25;
 }
 
 // LanguageSettings are how a language model answers when a chat or an app

@@ -843,7 +843,7 @@ func (s *Service) score1(ctx context.Context, sc store.Scoring) (store.ScoringRe
 			}
 			return asked{cells: []string{top[0].Label, strings.Join(labels, "; "), ""}}
 		}
-		top := out.Top(spec.Labels, 1)
+		top := out.TopWith(spec.Labels, 1, cutoffFor(m, a, spec.Labels))
 		if len(top) == 0 {
 			return problem(len(added), "the model gave no answer")
 		}

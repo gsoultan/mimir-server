@@ -63,6 +63,11 @@ type Model struct {
 	// NewVersionShare is the share of questions a version keep-learning
 	// makes tries first; 0 puts a better version live at once.
 	NewVersionShare int32
+	// A yes/no model's cut-off: it says CutoffLabel whenever it gives it a
+	// chance of at least CutoffPercent in 100, instead of whichever of its
+	// two answers is likelier. "" and 0 when it answers the likelier.
+	CutoffLabel   string
+	CutoffPercent int32
 }
 
 // Aggregates: how many models each team has, and how many are placed on
@@ -96,6 +101,8 @@ func (m *Model) Schema(t *storm.Table) {
 	t.Col(&m.TrialShare).Default("0")
 	t.Col(&m.TrialShadow).Default("false")
 	t.Col(&m.NewVersionShare).Default("0")
+	t.Col(&m.CutoffLabel).Default("''")
+	t.Col(&m.CutoffPercent).Default("0")
 	// A team's models, newest first; also the team key's index.
 	t.Col(&m.Team).NoIndex()
 	t.Index(&m.Team, storm.Desc(&m.CreateTime), storm.Desc(&m.ID))
@@ -113,4 +120,5 @@ func (m *Model) Schema(t *storm.Table) {
 	t.Check(storm.RawSQL(`max_tokens >= 1 AND max_tokens <= 1024`))
 	t.Check(storm.RawSQL(`trial_share >= 0 AND trial_share <= 100`))
 	t.Check(storm.RawSQL(`new_version_share >= 0 AND new_version_share <= 100`))
+	t.Check(storm.RawSQL(`(cutoff_label = '' AND cutoff_percent = 0) OR (cutoff_label <> '' AND cutoff_percent >= 1 AND cutoff_percent <= 99)`))
 }
