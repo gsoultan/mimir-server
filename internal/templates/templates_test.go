@@ -26,7 +26,7 @@ import (
 
 func TestCatalog(t *testing.T) {
 	cats, tpls := All()
-	if len(tpls) != 93 || len(cats) != 8 {
+	if len(tpls) != 94 || len(cats) != 8 {
 		t.Fatalf("%d templates in %d categories", len(tpls), len(cats))
 	}
 	seen := map[string]bool{}
@@ -182,6 +182,8 @@ func TestTeach(t *testing.T) {
 		// Guessing the usual success rate for every step is off by about
 		// 0.46.
 		{id: "lead-next-step", epoch: 1, mae: 0.42},
+		// Scored by what following it would bring a subscriber, below.
+		{id: "subscriber-next-step", epoch: 1},
 		// How often a best customer scores above another row.
 		{id: "lookalike-leads", epoch: 1, want: 0.7},
 		// How well each product line's chance ranks the rows with it.
@@ -214,6 +216,11 @@ func TestTeach(t *testing.T) {
 			}
 			if c.mae > 0 && last.MAE > c.mae {
 				t.Errorf("typical error %.3f, want at most %.2f", last.MAE, c.mae)
+			}
+			if r := res.Report; a.Name == "plan-ahead" && (r == nil || r.PlanLow <= r.PlanLogged) {
+				t.Errorf("following it doesn't clearly beat what was done: %+v", r)
+			} else if a.Name == "plan-ahead" {
+				t.Logf("a subscriber brought %.1f as done; following it, %.1f (%.1f to %.1f)", r.PlanLogged, r.PlanValue, r.PlanLow, r.PlanHigh)
 			}
 		})
 	}

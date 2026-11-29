@@ -235,7 +235,7 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
             <Text size="xs" fw={700} c="dimmed" tt="uppercase" style={{ letterSpacing: ".06em" }}>{ranked ? t("First pick") : t("Answer")}</Text>
             <Group align="baseline" gap="md" mt={4} wrap="wrap">
               <Text component="p" ff="var(--font-display)" fw={750} fz={table ? 40 : 56} lh={1.05} c="var(--mantine-primary-color-light-color)" className="break-words">{best.label}</Text>
-              <Text c="dimmed">{predict.data.values ? t("Expected to bring about {n1}, the most of any action.", { n1: reward(expected(best.label)) }) : t("{sureness}: {n} out of 100.", { sureness: sureness(best.probability), n: Math.round(best.probability * 100) })}</Text>
+              <Text c="dimmed">{predict.data.values ? (arch?.name === "plan-ahead" ? t("Expected to bring about {n1} in all from here on, the most of any step.", { n1: reward(expected(best.label)) }) : t("Expected to bring about {n1}, the most of any action.", { n1: reward(expected(best.label)) })) : t("{sureness}: {n} out of 100.", { sureness: sureness(best.probability), n: Math.round(best.probability * 100) })}</Text>
             </Group>
             <Stack gap="xs" mt="lg">
               <Text size="sm" fw={600}>{ranked ? t("Top {length}, best first", { length: predict.data.guesses!.length }) : t("Top guesses")}</Text>
@@ -243,7 +243,7 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
                 <Group key={g.label} wrap="nowrap" gap="sm">
                   <Text w={table ? 96 : 24} fw={600} truncate>{ranked ? `${i + 1}. ${g.label}` : g.label}</Text>
                   {predict.data!.values ? (
-                    <Text size="sm" c="dimmed" className="flex-1">{t("about")}{" "}{reward(expected(g.label))}{" "}{t("expected")}</Text>
+                    <Text size="sm" c="dimmed" className="flex-1">{arch?.name === "plan-ahead" ? t("about {n1} from here on", { n1: reward(expected(g.label)) }) : <>{t("about")}{" "}{reward(expected(g.label))}{" "}{t("expected")}</>}</Text>
                   ) : (
                     <>
                       <Progress value={g.probability * 100} className="flex-1" size="lg" radius="xl" aria-label={`${g.label}: ${percent(g.probability)}`} />

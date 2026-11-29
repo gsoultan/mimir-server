@@ -178,9 +178,17 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 		return Result{}, fmt.Errorf("couldn't save the model: %w", err)
 	}
 	features := schema.Features(got.Columns)
+	var report *store.Report
+	if p := got.Plan; p != nil {
+		report = &store.Report{
+			Kind: "plan", Examples: p.Journeys, SizeBytes: int64(buf.Len()),
+			PlanLogged: p.Logged, PlanValue: p.Plan, PlanLow: p.Low, PlanHigh: p.High,
+			PlanEffective: p.Effective, PlanAgrees: p.Agrees, PlanSteps: p.Steps,
+		}
+	}
 	return Result{
 		Weights: buf.Bytes(), History: history, Features: features, Columns: got.Columns,
-		Spec: arch.Spec{InputShape: []int{len(features)}, Labels: got.Labels},
+		Spec: arch.Spec{InputShape: []int{len(features)}, Labels: got.Labels}, Report: report,
 	}, nil
 }
 

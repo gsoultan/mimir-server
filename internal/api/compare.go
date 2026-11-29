@@ -115,7 +115,9 @@ func reportProto(r *store.Report) *mimirv1.RunReport {
 		AccuracyLow: r.AccuracyLow, AccuracyHigh: r.AccuracyHigh, MaeLow: r.MAELow, MaeHigh: r.MAEHigh,
 		Baseline: r.Baseline, BaselineLabel: r.BaselineLabel, Copies: int64(r.Copies),
 		Ap50: r.AP50, Ap75: r.AP75, Tokens: r.Tokens, BeforeAccuracy: r.BeforeAccuracy, BeforeLoss: r.BeforeLoss,
-		Learned: r.Learned,
+		Learned:    r.Learned,
+		PlanLogged: r.PlanLogged, PlanValue: r.PlanValue, PlanLow: r.PlanLow, PlanHigh: r.PlanHigh,
+		PlanEffective: r.PlanEffective, PlanAgrees: r.PlanAgrees, PlanSteps: r.PlanSteps,
 	}
 	for _, c := range r.Classes {
 		out.Classes = append(out.Classes, &mimirv1.ClassScore{Label: c.Label, Precision: c.Precision, Recall: c.Recall, F1: c.F1, Support: c.Support, Ap: c.AP, Auc: c.AUC})

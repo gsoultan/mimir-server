@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Best next step: plan ahead from a history
+
+- **Best next step** (`plan-ahead`), a new model type, learns from a
+  history of journeys (each customer's offers, calls and reminders in
+  turn, and what each brought) which step to take next to bring the most
+  over the steps that follow, not just at once. It is offline
+  reinforcement learning: fitted Q-iteration with boosted trees, never
+  favoring a step seldom tried in situations like the one asked about.
+- Its run page says what following it would likely have brought on
+  journeys it didn't learn from, against what was done, with a range;
+  the run report's new `plan_*` fields carry the same.
+- A ready-made template, **Keep a subscriber all year**, and the data
+  check suggests it for tables with a who, a when, an action and an
+  outcome.
+
 ### Say yes more or less readily
 
 - **Answer with X%:** a yes/no model's cut-off picture under Look closer

@@ -143,12 +143,17 @@ function Run() {
           <Alert color="teal" mb="md">{t("The fine-tune is ready. It writes")}{" "}{Math.round(j.accuracy * 100)}{" "}{t("of 100 word pieces of")}{" "}{j.settings && j.settings.holdOut > 0 ? t("examples it never saw while learning") : t("your examples")}{" "}{t("the way they go on.")}{" "}
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>{t(", or chat with it under Try.")}</Alert>
         )}
-        {j.status === JobStatus.SUCCEEDED && j.architecture !== "language-model" && (
+        {j.status === JobStatus.SUCCEEDED && j.report?.kind === "plan" && (
+          <Alert color="teal" mb="md">{t("The model is ready. How it did shows what following it would likely have brought on journeys it never saw while learning, against what was done.")}{" "}
+            <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
+          </Alert>
+        )}
+        {j.status === JobStatus.SUCCEEDED && j.architecture !== "language-model" && j.report?.kind !== "plan" && (
           <Alert color="teal" mb="md">{t("The model is ready. It")}{" "}{score(j.accuracy, number)}{" "}{t("on")}{" "}{j.settings && j.settings.holdOut > 0 ? t("examples it never saw while learning") : t("the examples it learned from")}{number && last && last.typicalError > 0 ? t(", and is usually off by about {typicalError}", { typicalError: round(last.typicalError) }) : ""}.{number && t(" Close means within a tenth of the real answer.")}{" "}
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
           </Alert>
         )}
-        <TrainingChart history={j.history} epochs={epochs} number={number} />
+        {j.report?.kind !== "plan" && <TrainingChart history={j.history} epochs={epochs} number={number} />}
       </Card>
 
       {j.report && (

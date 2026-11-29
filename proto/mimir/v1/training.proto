@@ -584,7 +584,7 @@ message Job {
 // RunReport scores a finished run's model for its kind of answer. Which
 // fields are set depends on kind.
 message RunReport {
-  // kind is "class", "number" or "ranked".
+  // kind is "class", "number", "ranked", "boxes", "text" or "plan".
   string kind = 1;
   int64 examples = 2;
   // on_training says nothing was kept aside, so it was scored on the
@@ -670,6 +670,22 @@ message RunReport {
   // learned counts the real examples it learned from with each label, in
   // classes' order (class and ranked models).
   repeated int64 learned = 34;
+
+  // Models that plan step by step (kind "plan"), per journey kept aside,
+  // which examples counts: plan_logged is the mean total a journey brought
+  // as it was done, plan_value what it would likely have brought following
+  // the model, and plan_low and plan_high the range that falls in 9 times
+  // in 10. plan_effective is how many journeys the estimate rests on after
+  // weighing each by how much it went as the model says, plan_agrees the
+  // share of steps where the model picks what was done, and plan_steps the
+  // steps a journey has on average.
+  double plan_logged = 35;
+  double plan_value = 36;
+  double plan_low = 37;
+  double plan_high = 38;
+  double plan_effective = 39;
+  double plan_agrees = 40;
+  double plan_steps = 41;
 }
 
 // AnswerCurve counts a label's scored examples by the chance the model

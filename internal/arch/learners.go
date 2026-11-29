@@ -589,6 +589,12 @@ var learned = []Architecture{
 		Input:       Table, AnyText: true, Output: Ranked, Items: decideTop, Target: ActionTarget, Learner: decider,
 	},
 	{
+		Name:        "plan-ahead",
+		Title:       "Best next step",
+		Description: "Learns from a history of journeys, such as each customer's offers, calls and reminders in turn and what each brought, which step to take next to bring the most in total over the steps that follow, not just at once: a discount that sells today but costs a customer next month loses to a call that keeps them. It says the best step for a situation, with what each would likely bring from here on, and never favors a step that was seldom tried in situations like it. It is scored by what following it would likely have brought on journeys it didn't learn from, against what was done.",
+		Input:       Table, AnyText: true, Output: Ranked, Items: decideTop, Target: ActionTarget, Learner: planner,
+	},
+	{
 		Name:        "time-to-event",
 		Title:       "Time until it happens",
 		Description: "Learns how soon something happens, such as a customer's next order or its leaving, from a yes or no answer and a column of how many days each row was watched, counting the rows where it hasn't happened yet. Says how likely it is within any number of days you ask. It is scored by how often it puts which of two rows happens first in the right order: 0.5 is guessing and 1 is always right.",
