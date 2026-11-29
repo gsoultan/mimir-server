@@ -554,10 +554,39 @@ message Model {
   // new_version_share is the percent of questions a version keep-learning
   // makes is tried on before it goes live; 0 puts it live at once.
   int32 new_version_share = 24;
+  // renewal says when newer files of the examples are expected, for a
+  // model taught from an uploaded file (SetRenewal).
+  Renewal renewal = 25;
   // cutoff is when a yes/no model says one of its labels
   // (SetModelCutoff); unset when it says whichever is likelier, or when
   // the cut-off saved no longer fits the labels it answers now.
-  Cutoff cutoff = 25;
+  Cutoff cutoff = 26;
+}
+
+// FileUse says how a newer file's rows join a model's examples.
+enum FileUse {
+  // As a model setting: ask each time in the console; a file an app
+  // sends then replaces the examples. In a request: the model's setting.
+  FILE_USE_UNSPECIFIED = 0;
+  // The file has every row; rows not in it are forgotten.
+  FILE_USE_REPLACE = 1;
+  // The file has only the newest rows; they join the examples.
+  FILE_USE_ADD = 2;
+}
+
+// Renewal is when newer files of a model's examples are expected.
+message Renewal {
+  // every_seconds is how often a newer file comes; 0 expects none.
+  int64 every_seconds = 1;
+  // use is how a file sent without saying uses its rows.
+  FileUse use = 2;
+  // last_file_time is when the model last got a file: its first run's,
+  // or the newest renewed one.
+  google.protobuf.Timestamp last_file_time = 3;
+  // due_time is when the next file is due; unset when none is expected.
+  google.protobuf.Timestamp due_time = 4;
+  // late says the file is more than a grace period past due.
+  bool late = 5;
 }
 
 // LanguageSettings are how a language model answers when a chat or an app

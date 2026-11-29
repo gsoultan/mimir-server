@@ -228,6 +228,25 @@ func _assertDocumentShape(m m0.Document) {
 	}
 }
 
+// _assertExampleFileShape fails to compile if m0.ExampleFile gains, loses, renames or
+// reorders a field. Regenerate: `storm generate`.
+func _assertExampleFileShape(m m0.ExampleFile) {
+	type shape m0.ExampleFile
+	_ = shape{
+		m.Record,
+		m.Model,
+		m.DatasetID,
+		m.JobID,
+		m.FileName,
+		m.SHA256,
+		m.Use,
+		m.Rows,
+		m.AddedRows,
+		m.Duplicates,
+		m.CreatedBy,
+	}
+}
+
 // _assertModelShape fails to compile if m0.Model gains, loses, renames or
 // reorders a field. Regenerate: `storm generate`.
 func _assertModelShape(m m0.Model) {
@@ -259,6 +278,9 @@ func _assertModelShape(m m0.Model) {
 		m.TrialShadow,
 		m.TrialStart,
 		m.NewVersionShare,
+		m.RenewEverySeconds,
+		m.RenewUse,
+		m.RenewWarnedFor,
 		m.CutoffLabel,
 		m.CutoffPercent,
 	}

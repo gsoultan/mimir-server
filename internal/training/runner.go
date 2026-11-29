@@ -622,10 +622,25 @@ func (r *Runner) train(ctx context.Context, j store.Job) (string, error) {
 			note = "The columns or answers changed, so it learned from scratch and replaced the model."
 			kept = "Learned from scratch: the columns or answers changed."
 		}
-		if m.Accuracy+1e-9 < base.Accuracy {
+		// Judge both on the same rows kept aside, when the version
+		// answering now can read them: a newer file's rows aren't the
+		// ones its own score came from.
+		was, same := base.Accuracy, false
+		if !res.Fresh {
+			if acc, ok := r.scoreBase(ctx, j, a, task, base, d); ok {
+				was, same = acc, true
+			}
+		}
+		if m.Accuracy+1e-9 < was {
 			live = false
-			note = fmt.Sprintf("Kept the previous version: it got %.0f%% right, this pass %.0f%%.", base.Accuracy*100, m.Accuracy*100)
+			if same {
+				note = fmt.Sprintf("Kept the previous version: on the same examples kept aside it got %.0f%% right, this pass %.0f%%.", was*100, m.Accuracy*100)
+			} else {
+				note = fmt.Sprintf("Kept the previous version: it got %.0f%% right, this pass %.0f%%.", was*100, m.Accuracy*100)
+			}
 			kept = "Not put live: it did worse than the version answering then."
+		} else if same && !res.Fresh {
+			note = fmt.Sprintf("Updated the model with what it learned from the latest examples: %.0f%% right on the examples kept aside, where the previous version got %.0f%%.", m.Accuracy*100, was*100)
 		}
 		// A model set to try new versions first puts a better pass on
 		// trial on a share of its questions, for someone to put live.
@@ -663,6 +678,22 @@ func (r *Runner) train(ctx context.Context, j store.Job) (string, error) {
 		return "", fmt.Errorf("couldn't store the model: %w", err)
 	}
 	return created.ID, nil
+}
+
+// scoreBase scores the version answering now on the rows the pass was
+// scored on (see ScoreBase), when memory allows reading the examples
+// again; ok is false otherwise, and the pass is judged against the score
+// that version had when it was made.
+func (r *Runner) scoreBase(ctx context.Context, j store.Job, a arch.Architecture, task Task, base store.Model, d store.Dataset) (float64, bool) {
+	if !r.admitFetch(refreshNeed(d)) {
+		return 0, false
+	}
+	acc, ok, err := ScoreBase(ctx, task.Source, a, j.Settings, base, task.BaseWeights)
+	if err != nil {
+		r.log.WarnContext(ctx, "training: couldn't score the version answering now on the new examples", "job_id", j.ID, "error", err)
+		return 0, false
+	}
+	return acc, ok
 }
 
 // fineTuneBase fills in task's base model for job j, a fine-tune of a

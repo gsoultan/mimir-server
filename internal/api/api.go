@@ -910,6 +910,7 @@ func toProto(m store.Model) *mimirv1.Model {
 		BaseModelId:  m.BaseModelID,
 
 		NewVersionShare: int32(m.NewVersionShare),
+		Renewal:         &mimirv1.Renewal{EverySeconds: int64(m.Renew.Every / time.Second), Use: mimirv1.FileUse(m.Renew.Use)},
 	}
 	if t := m.Trial; t.On() {
 		out.Trial = &mimirv1.ModelTrial{VersionId: t.VersionID, Share: int32(t.Share), Shadow: t.Shadow, StartTime: timestamppb.New(t.Start)}

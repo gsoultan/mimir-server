@@ -14,7 +14,7 @@
   trials, explaining an answer and copies in browsers, which download it
   again when it changes. Chances are unchanged.
 - API: `ModelService.SetModelCutoff`, and `Model.cutoff`. Database: models
-  gain `cutoff_label` and `cutoff_percent` (migration 0024, through
+  gain `cutoff_label` and `cutoff_percent` (migration 0025, through
   storm).
 
 ### Look closer: pictures of how a model behaves

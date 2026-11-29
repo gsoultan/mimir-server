@@ -63,6 +63,13 @@ type Model struct {
 	// NewVersionShare is the share of questions a version keep-learning
 	// makes tries first; 0 puts a better version live at once.
 	NewVersionShare int32
+	// RenewEverySeconds is how often a newer file of the examples is
+	// expected, for a model taught from an uploaded file; 0 expects none.
+	// RenewUse is how a file sent without saying uses its rows.
+	// RenewWarnedFor is the due time the last "file is late" was sent for.
+	RenewEverySeconds int64
+	RenewUse          FileUse
+	RenewWarnedFor    *time.Time
 	// A yes/no model's cut-off: it says CutoffLabel whenever it gives it a
 	// chance of at least CutoffPercent in 100, instead of whichever of its
 	// two answers is likelier. "" and 0 when it answers the likelier.
@@ -101,6 +108,8 @@ func (m *Model) Schema(t *storm.Table) {
 	t.Col(&m.TrialShare).Default("0")
 	t.Col(&m.TrialShadow).Default("false")
 	t.Col(&m.NewVersionShare).Default("0")
+	t.Col(&m.RenewEverySeconds).Default("0")
+	t.Col(&m.RenewUse).Default("0")
 	t.Col(&m.CutoffLabel).Default("''")
 	t.Col(&m.CutoffPercent).Default("0")
 	// A team's models, newest first; also the team key's index.
@@ -120,5 +129,7 @@ func (m *Model) Schema(t *storm.Table) {
 	t.Check(storm.RawSQL(`max_tokens >= 1 AND max_tokens <= 1024`))
 	t.Check(storm.RawSQL(`trial_share >= 0 AND trial_share <= 100`))
 	t.Check(storm.RawSQL(`new_version_share >= 0 AND new_version_share <= 100`))
+	t.Check(storm.RawSQL(`renew_every_seconds >= 0 AND renew_every_seconds <= 31622400`))
+	t.Check(storm.RawSQL(between("renew_use", FileAsk, FileAdd)))
 	t.Check(storm.RawSQL(`(cutoff_label = '' AND cutoff_percent = 0) OR (cutoff_label <> '' AND cutoff_percent >= 1 AND cutoff_percent <= 99)`))
 }

@@ -61,6 +61,15 @@ const (
 	DatasetServiceCheckDatasetProcedure = "/mimir.v1.DatasetService/CheckDataset"
 	// DatasetServiceMakeRowsProcedure is the fully-qualified name of the DatasetService's MakeRows RPC.
 	DatasetServiceMakeRowsProcedure = "/mimir.v1.DatasetService/MakeRows"
+	// DatasetServiceRenewExamplesProcedure is the fully-qualified name of the DatasetService's
+	// RenewExamples RPC.
+	DatasetServiceRenewExamplesProcedure = "/mimir.v1.DatasetService/RenewExamples"
+	// DatasetServiceListExampleFilesProcedure is the fully-qualified name of the DatasetService's
+	// ListExampleFiles RPC.
+	DatasetServiceListExampleFilesProcedure = "/mimir.v1.DatasetService/ListExampleFiles"
+	// DatasetServiceSetRenewalProcedure is the fully-qualified name of the DatasetService's SetRenewal
+	// RPC.
+	DatasetServiceSetRenewalProcedure = "/mimir.v1.DatasetService/SetRenewal"
 	// TrainingServiceListJobsProcedure is the fully-qualified name of the TrainingService's ListJobs
 	// RPC.
 	TrainingServiceListJobsProcedure = "/mimir.v1.TrainingService/ListJobs"
@@ -112,6 +121,16 @@ type DatasetServiceClient interface {
 	// SDV's GaussianCopulaSynthesizer), then draws new rows. IDs are made
 	// new; text cells are real ones, reused.
 	MakeRows(context.Context, *connect.Request[v1.MakeRowsRequest]) (*connect.Response[v1.MakeRowsResponse], error)
+	// RenewExamples gives a model taught from an uploaded file a newer
+	// version of that file: it checks what changed and, unless check_only,
+	// stores the rows and queues a pass that continues from the model, put
+	// live only if it does at least as well.
+	RenewExamples(context.Context, *connect.Request[v1.RenewExamplesRequest]) (*connect.Response[v1.RenewExamplesResponse], error)
+	// ListExampleFiles lists the files a model learned from, newest first.
+	ListExampleFiles(context.Context, *connect.Request[v1.ListExampleFilesRequest]) (*connect.Response[v1.ListExampleFilesResponse], error)
+	// SetRenewal sets when newer files of a model's examples are expected,
+	// and how a file sent without saying uses its rows.
+	SetRenewal(context.Context, *connect.Request[v1.SetRenewalRequest]) (*connect.Response[v1.SetRenewalResponse], error)
 }
 
 // NewDatasetServiceClient constructs a client for the mimir.v1.DatasetService service. By default,
@@ -181,20 +200,42 @@ func NewDatasetServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(datasetServiceMethods.ByName("MakeRows")),
 			connect.WithClientOptions(opts...),
 		),
+		renewExamples: connect.NewClient[v1.RenewExamplesRequest, v1.RenewExamplesResponse](
+			httpClient,
+			baseURL+DatasetServiceRenewExamplesProcedure,
+			connect.WithSchema(datasetServiceMethods.ByName("RenewExamples")),
+			connect.WithClientOptions(opts...),
+		),
+		listExampleFiles: connect.NewClient[v1.ListExampleFilesRequest, v1.ListExampleFilesResponse](
+			httpClient,
+			baseURL+DatasetServiceListExampleFilesProcedure,
+			connect.WithSchema(datasetServiceMethods.ByName("ListExampleFiles")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		setRenewal: connect.NewClient[v1.SetRenewalRequest, v1.SetRenewalResponse](
+			httpClient,
+			baseURL+DatasetServiceSetRenewalProcedure,
+			connect.WithSchema(datasetServiceMethods.ByName("SetRenewal")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // datasetServiceClient implements DatasetServiceClient.
 type datasetServiceClient struct {
-	listDatasets   *connect.Client[v1.ListDatasetsRequest, v1.ListDatasetsResponse]
-	getDataset     *connect.Client[v1.GetDatasetRequest, v1.GetDatasetResponse]
-	createDataset  *connect.Client[v1.CreateDatasetRequest, v1.CreateDatasetResponse]
-	deleteDataset  *connect.Client[v1.DeleteDatasetRequest, v1.DeleteDatasetResponse]
-	testQuery      *connect.Client[v1.TestQueryRequest, v1.TestQueryResponse]
-	refreshDataset *connect.Client[v1.RefreshDatasetRequest, v1.RefreshDatasetResponse]
-	testBucket     *connect.Client[v1.TestBucketRequest, v1.TestBucketResponse]
-	checkDataset   *connect.Client[v1.CheckDatasetRequest, v1.CheckDatasetResponse]
-	makeRows       *connect.Client[v1.MakeRowsRequest, v1.MakeRowsResponse]
+	listDatasets     *connect.Client[v1.ListDatasetsRequest, v1.ListDatasetsResponse]
+	getDataset       *connect.Client[v1.GetDatasetRequest, v1.GetDatasetResponse]
+	createDataset    *connect.Client[v1.CreateDatasetRequest, v1.CreateDatasetResponse]
+	deleteDataset    *connect.Client[v1.DeleteDatasetRequest, v1.DeleteDatasetResponse]
+	testQuery        *connect.Client[v1.TestQueryRequest, v1.TestQueryResponse]
+	refreshDataset   *connect.Client[v1.RefreshDatasetRequest, v1.RefreshDatasetResponse]
+	testBucket       *connect.Client[v1.TestBucketRequest, v1.TestBucketResponse]
+	checkDataset     *connect.Client[v1.CheckDatasetRequest, v1.CheckDatasetResponse]
+	makeRows         *connect.Client[v1.MakeRowsRequest, v1.MakeRowsResponse]
+	renewExamples    *connect.Client[v1.RenewExamplesRequest, v1.RenewExamplesResponse]
+	listExampleFiles *connect.Client[v1.ListExampleFilesRequest, v1.ListExampleFilesResponse]
+	setRenewal       *connect.Client[v1.SetRenewalRequest, v1.SetRenewalResponse]
 }
 
 // ListDatasets calls mimir.v1.DatasetService.ListDatasets.
@@ -242,6 +283,21 @@ func (c *datasetServiceClient) MakeRows(ctx context.Context, req *connect.Reques
 	return c.makeRows.CallUnary(ctx, req)
 }
 
+// RenewExamples calls mimir.v1.DatasetService.RenewExamples.
+func (c *datasetServiceClient) RenewExamples(ctx context.Context, req *connect.Request[v1.RenewExamplesRequest]) (*connect.Response[v1.RenewExamplesResponse], error) {
+	return c.renewExamples.CallUnary(ctx, req)
+}
+
+// ListExampleFiles calls mimir.v1.DatasetService.ListExampleFiles.
+func (c *datasetServiceClient) ListExampleFiles(ctx context.Context, req *connect.Request[v1.ListExampleFilesRequest]) (*connect.Response[v1.ListExampleFilesResponse], error) {
+	return c.listExampleFiles.CallUnary(ctx, req)
+}
+
+// SetRenewal calls mimir.v1.DatasetService.SetRenewal.
+func (c *datasetServiceClient) SetRenewal(ctx context.Context, req *connect.Request[v1.SetRenewalRequest]) (*connect.Response[v1.SetRenewalResponse], error) {
+	return c.setRenewal.CallUnary(ctx, req)
+}
+
 // DatasetServiceHandler is an implementation of the mimir.v1.DatasetService service.
 type DatasetServiceHandler interface {
 	ListDatasets(context.Context, *connect.Request[v1.ListDatasetsRequest]) (*connect.Response[v1.ListDatasetsResponse], error)
@@ -268,6 +324,16 @@ type DatasetServiceHandler interface {
 	// SDV's GaussianCopulaSynthesizer), then draws new rows. IDs are made
 	// new; text cells are real ones, reused.
 	MakeRows(context.Context, *connect.Request[v1.MakeRowsRequest]) (*connect.Response[v1.MakeRowsResponse], error)
+	// RenewExamples gives a model taught from an uploaded file a newer
+	// version of that file: it checks what changed and, unless check_only,
+	// stores the rows and queues a pass that continues from the model, put
+	// live only if it does at least as well.
+	RenewExamples(context.Context, *connect.Request[v1.RenewExamplesRequest]) (*connect.Response[v1.RenewExamplesResponse], error)
+	// ListExampleFiles lists the files a model learned from, newest first.
+	ListExampleFiles(context.Context, *connect.Request[v1.ListExampleFilesRequest]) (*connect.Response[v1.ListExampleFilesResponse], error)
+	// SetRenewal sets when newer files of a model's examples are expected,
+	// and how a file sent without saying uses its rows.
+	SetRenewal(context.Context, *connect.Request[v1.SetRenewalRequest]) (*connect.Response[v1.SetRenewalResponse], error)
 }
 
 // NewDatasetServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -333,6 +399,25 @@ func NewDatasetServiceHandler(svc DatasetServiceHandler, opts ...connect.Handler
 		connect.WithSchema(datasetServiceMethods.ByName("MakeRows")),
 		connect.WithHandlerOptions(opts...),
 	)
+	datasetServiceRenewExamplesHandler := connect.NewUnaryHandler(
+		DatasetServiceRenewExamplesProcedure,
+		svc.RenewExamples,
+		connect.WithSchema(datasetServiceMethods.ByName("RenewExamples")),
+		connect.WithHandlerOptions(opts...),
+	)
+	datasetServiceListExampleFilesHandler := connect.NewUnaryHandler(
+		DatasetServiceListExampleFilesProcedure,
+		svc.ListExampleFiles,
+		connect.WithSchema(datasetServiceMethods.ByName("ListExampleFiles")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	datasetServiceSetRenewalHandler := connect.NewUnaryHandler(
+		DatasetServiceSetRenewalProcedure,
+		svc.SetRenewal,
+		connect.WithSchema(datasetServiceMethods.ByName("SetRenewal")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.DatasetService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case DatasetServiceListDatasetsProcedure:
@@ -353,6 +438,12 @@ func NewDatasetServiceHandler(svc DatasetServiceHandler, opts ...connect.Handler
 			datasetServiceCheckDatasetHandler.ServeHTTP(w, r)
 		case DatasetServiceMakeRowsProcedure:
 			datasetServiceMakeRowsHandler.ServeHTTP(w, r)
+		case DatasetServiceRenewExamplesProcedure:
+			datasetServiceRenewExamplesHandler.ServeHTTP(w, r)
+		case DatasetServiceListExampleFilesProcedure:
+			datasetServiceListExampleFilesHandler.ServeHTTP(w, r)
+		case DatasetServiceSetRenewalProcedure:
+			datasetServiceSetRenewalHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -396,6 +487,18 @@ func (UnimplementedDatasetServiceHandler) CheckDataset(context.Context, *connect
 
 func (UnimplementedDatasetServiceHandler) MakeRows(context.Context, *connect.Request[v1.MakeRowsRequest]) (*connect.Response[v1.MakeRowsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.MakeRows is not implemented"))
+}
+
+func (UnimplementedDatasetServiceHandler) RenewExamples(context.Context, *connect.Request[v1.RenewExamplesRequest]) (*connect.Response[v1.RenewExamplesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.RenewExamples is not implemented"))
+}
+
+func (UnimplementedDatasetServiceHandler) ListExampleFiles(context.Context, *connect.Request[v1.ListExampleFilesRequest]) (*connect.Response[v1.ListExampleFilesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.ListExampleFiles is not implemented"))
+}
+
+func (UnimplementedDatasetServiceHandler) SetRenewal(context.Context, *connect.Request[v1.SetRenewalRequest]) (*connect.Response[v1.SetRenewalResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.SetRenewal is not implemented"))
 }
 
 // TrainingServiceClient is a client for the mimir.v1.TrainingService service.

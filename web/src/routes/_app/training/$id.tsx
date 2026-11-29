@@ -8,7 +8,8 @@ import { useEffect, useState } from "react";
 
 import { message } from "../../../api/client";
 import { TrainingService, JobStatus, type Job } from "../../../api/gen/mimir/v1/training_pb";
-import { allModelQueries, allTrainingQueries, getJob, listArchitectures, listJobs } from "../../../api/queries";
+import { allModelQueries, allTrainingQueries, exampleFiles, getDataset, getJob, getModel, listArchitectures, listJobs, whoAmI } from "../../../api/queries";
+import { RunNewerFile } from "../../../components/NewerFile";
 import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { StatusPill } from "../../../components/ui";
@@ -67,6 +68,16 @@ function Run() {
   const workers = useWorkerChoices(j.runOn !== "" && j.status === JobStatus.QUEUED);
   const number = arch?.output === "number";
   const waitingFor = workers.find((w) => w.id === j.runOn);
+  // A run taught from an uploaded file can't keep learning on a schedule:
+  // the file only changes when someone uploads a newer one.
+  const { data: ds } = useQuery({ ...getDataset(j.datasetId), enabled: j.datasetId !== "" });
+  const upload = !!ds?.dataset && !ds.dataset.driver && !ds.dataset.storage;
+  const modelId = j.modelId || j.baseModelId;
+  const { data: files } = useQuery({ ...exampleFiles(modelId), enabled: upload && modelId !== "" });
+  const { data: model } = useQuery({ ...getModel(modelId), enabled: !!files?.renewable });
+  const { data: me } = useQuery(whoAmI);
+  const canWrite = !!me?.permissions.includes("models.write");
+  const renewable = !!files?.renewable && (j.status === JobStatus.SUCCEEDED || !!j.file);
   // A yes/no run's pictures can set when its model says each answer.
   const answering = useAnswering(j.status === JobStatus.SUCCEEDED && arch?.output === "class" ? j.modelId : "", j.id);
 
@@ -86,7 +97,7 @@ function Run() {
       }
     >
       {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
-      {chain && (
+      {chain && !renewable && (
         <Card withBorder radius="lg" padding="lg">
           <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
             <Group gap="sm" wrap="nowrap" align="flex-start">
@@ -104,15 +115,16 @@ function Run() {
                 {j.repeatSeconds > 0n && j.checkTime && j.checkNote && <Text size="sm" mt={4}>{t("Looked")}{" "}{ago(j.checkTime)}: {j.checkNote}</Text>}
               </div>
             </Group>
-            <Stack gap="xs" align="flex-start" className="max-w-full">
+            {!upload && <Stack gap="xs" align="flex-start" className="max-w-full">
               <div className="max-w-full overflow-x-auto">
               <SegmentedControl size="xs" value={String(j.repeatSeconds)} onChange={(v) => setRepeat.mutate({ id, repeatSeconds: BigInt(v), minNewRows: j.minNewRows })} data={repeatChoicesFor(j.minNewRows, j.repeatSeconds)} disabled={setRepeat.isPending} />
               </div>
               {j.repeatSeconds > 0n && <WaitForRows key={String(j.minNewRows)} job={j} pending={setRepeat.isPending} onSave={(n) => setRepeat.mutate({ id, repeatSeconds: n === 0n && j.repeatSeconds < 3600n ? 3600n : j.repeatSeconds, minNewRows: n })} />}
-            </Stack>
+            </Stack>}
           </Group>
         </Card>
       )}
+      {renewable && files && <RunNewerFile model={model?.model} file={j.file} kind={files.kind} canWrite={canWrite} note={j.note} firstRun={j.parentId} />}
       {chain && <Passes job={j} number={number} />}
       <Card withBorder radius="lg" padding="lg" aria-live="polite">
         <Group justify="space-between" mb="xs">
@@ -199,7 +211,9 @@ function WaitForRows({ job, pending, onSave }: { job: Job; pending: boolean; onS
 
 // Passes lists every pass of a model that keeps learning, newest first.
 function Passes({ job, number }: { job: Job; number: boolean }) {
-  const { data } = useQuery({ ...listJobs, refetchInterval: 10_000 });
+  const { data, refetch } = useQuery({ ...listJobs, refetchInterval: 10_000 });
+  // The list follows this pass as soon as it finishes, not 10 seconds on.
+  useEffect(() => { void refetch(); }, [job.status, refetch]);
   const root = job.parentId || job.id;
   const passes = (data?.jobs ?? []).filter((p) => p.id === root || p.parentId === root);
   if (passes.length < 2) return null;

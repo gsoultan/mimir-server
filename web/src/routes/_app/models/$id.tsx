@@ -20,6 +20,7 @@ import { OnDevice } from "../../../components/OnDevice";
 import { RunsOn } from "../../../components/Placement";
 import { InUse } from "../../../components/InUse";
 import { Versions } from "../../../components/Versions";
+import { RenewalPill, RenewalSettings, WhereItLearns } from "../../../components/NewerFile";
 import { ago, bytes } from "../../../lib/format";
 import { plansVisits, scores } from "../../../lib/scoring";
 import { explains } from "../../../lib/explain";
@@ -115,7 +116,7 @@ function ModelDetails() {
     <Page
       title={m.name}
       crumbs={[{ label: t("Models"), to: "/models" }, { label: m.name }]}
-      badge={quality?.dropped || quality?.dataChanged ? <StatusPill tone="warn">{t("Needs a look")}</StatusPill> : <StatusPill tone="ok">{t("Ready")}</StatusPill>}
+      badge={<Group gap={6} wrap="wrap">{quality?.dropped || quality?.dataChanged ? <StatusPill tone="warn">{t("Needs a look")}</StatusPill> : <StatusPill tone="ok">{t("Ready")}</StatusPill>}{!plain && <RenewalPill modelId={m.id} />}</Group>}
       intro={t("{n1}{n2} · {sizeBytes} · added {createTime}{n5}", { n1: arch?.title ?? m.architecture, n2: m.baseModelName ? t(", fine-tuned from {name}", { name: m.baseModelName }) : "", sizeBytes: bytes(m.sizeBytes), createTime: ago(m.createTime), n5: m.updateTime && m.createTime && m.updateTime.seconds - m.createTime.seconds > 60n ? t(" · last learned {updateTime}", { updateTime: ago(m.updateTime) }) : "" })}
       actions={
         <Group gap="xs">
@@ -148,6 +149,7 @@ function ModelDetails() {
               {!plain && <InUse model={m} number={number} />}
               {explains(m, arch) && <ColumnsThatMatter model={m} />}
             </SimpleGrid>
+            {!plain && <WhereItLearns model={m} number={number} canWrite={canWrite} />}
             {media && (
               <Card withBorder padding="lg">
                 <Text fw={700} mb={4}>{media === "Transcribe" ? "Turns speech into text" : "Finds photos by what is in them"}</Text>
@@ -230,6 +232,7 @@ function ModelDetails() {
                 </Group>}
               </Stack>
             </Card>
+            {!plain && <RenewalSettings model={m} canWrite={canWrite} />}
             {yesNo(m, arch) && <CutoffCard model={m} canWrite={canWrite} />}
             {canWrite && (
               <Card withBorder padding="lg" style={{ borderColor: "var(--mantine-color-red-light-hover)" }}>

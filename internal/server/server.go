@@ -115,6 +115,7 @@ func Handler(svc *api.Service, st *store.Store, ui fs.FS, log *slog.Logger, opts
 	mux.Handle("GET /api/backup", backupHandler(st, log))
 	mux.Handle("GET "+api.SSOPath, svc.SSOHandler())
 	mux.Handle("POST /api/uploads", svc.UploadHandler(int64(uploadBytes)))
+	mux.Handle("POST "+api.ExamplesPath, svc.ExamplesHandler(maxModelBytes))
 	mux.Handle("GET "+api.ScoringPath, svc.ScoringResultsHandler())
 	mux.Handle("GET "+api.VisitPlanPath, svc.VisitPlanHandler())
 	mux.Handle("GET "+gpucloud.ProgramPath, svc.ProgramHandler())
