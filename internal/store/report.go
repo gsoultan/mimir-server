@@ -99,6 +99,25 @@ type Report struct {
 	Tokens         int64   `json:"tokens,omitempty"`
 	BeforeAccuracy float64 `json:"before_accuracy,omitempty"`
 	BeforeLoss     float64 `json:"before_loss,omitempty"`
+
+	// Curves count, for each label in Classes' order (class and ranked
+	// models with few enough labels), the scored examples by the chance
+	// the model gave that label. Learned counts the real examples it
+	// learned from with each label.
+	Curves  []Curve `json:"curves,omitempty"`
+	Learned []int64 `json:"learned,omitempty"`
+}
+
+// CurveSteps is how many steps of chance a Curve counts in: 1% each.
+const CurveSteps = 100
+
+// Curve counts a label's scored examples by the chance the model gave it:
+// Real[i] those that really had the label with a chance in [i%, i+1%),
+// Other[i] the rest; the last step also holds 100%.
+type Curve struct {
+	Label string  `json:"label"`
+	Real  []int64 `json:"real"`
+	Other []int64 `json:"other"`
 }
 
 // ClassScore is how a model did on one label.
@@ -110,6 +129,10 @@ type ClassScore struct {
 	// AP is a box-finding model's average precision on this label, a box
 	// counting right when it overlaps the real one by half.
 	AP float64 `json:"ap,omitempty"`
+	// AUC is the chance that, of one example with this label and one
+	// without, the model gives this label the higher chance, ties counting
+	// half: 0.5 is guessing, 1 always right.
+	AUC float64 `json:"auc,omitempty"`
 	// Support is how many examples really had this label.
 	Support int64 `json:"support"`
 }

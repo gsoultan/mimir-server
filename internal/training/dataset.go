@@ -1094,6 +1094,22 @@ func (t *Table) balance(train Set, std []float32, seed uint64) (Set, int) {
 
 // realOnly is set without the made-up rows balance added, for scoring a
 // model on the rows it learned from when none were kept aside.
+// labelCounts counts the real examples of set with each of n labels; nil
+// when set doesn't hold labels.
+func labelCounts(set Set, n int) []int64 {
+	e, ok := set.(*examples)
+	if !ok || e.cls == nil || n == 0 {
+		return nil
+	}
+	out := make([]int64, n)
+	for _, i := range e.rows[:len(e.rows)-e.made] {
+		if c := e.cls[i]; c >= 0 && int(c) < n {
+			out[c]++
+		}
+	}
+	return out
+}
+
 func realOnly(set Set) Set {
 	e, ok := set.(*examples)
 	if !ok || e.made == 0 {

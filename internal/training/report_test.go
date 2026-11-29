@@ -84,3 +84,119 @@ func TestScorerNumbers(t *testing.T) {
 		t.Fatalf("R2 %v", r.R2)
 	}
 }
+
+// scoreLabels scores examples of labels whose chance of label 1 is
+// given, against their real answer, with a fresh scorer.
+func scoreLabels(t *testing.T, labels []string, rows [][]float32, real []int32) *scorer {
+	t.Helper()
+	s, err := newScorer(arch.Architecture{Output: arch.Class}, labels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := make([]float32, 0, len(rows)*len(labels))
+	for _, r := range rows {
+		flat = append(flat, r...)
+	}
+	if err := s.Update(context.Background(), tensor.FromSlice(flat, len(rows), len(labels)), tensor.FromSlice(real, len(real))); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestScorerCurves(t *testing.T) {
+	// Every "yes" gets a higher chance of yes than every "no".
+	s := scoreLabels(t, []string{"no", "yes"}, [][]float32{{3, 0}, {1, 0}, {0, 1}, {0, 3}}, []int32{0, 0, 1, 1})
+	r := s.report()
+	if len(r.Curves) != 2 || r.Curves[1].Label != "yes" || len(r.Curves[1].Real) != 100 {
+		t.Fatalf("curves %+v", r.Curves)
+	}
+	var real, other int64
+	for i := range r.Curves[1].Real {
+		real += r.Curves[1].Real[i]
+		other += r.Curves[1].Other[i]
+	}
+	if real != 2 || other != 2 {
+		t.Fatalf("yes curve counts %d real, %d other; want 2 and 2", real, other)
+	}
+	// e^3/(1+e^3) ≈ 95.3%: the surest "yes" sits in step 95.
+	if r.Curves[1].Real[95] != 1 {
+		t.Fatalf("yes real steps %v", r.Curves[1].Real)
+	}
+	if !near(r.Classes[0].AUC, 1) || !near(r.Classes[1].AUC, 1) {
+		t.Fatalf("AUC %v, %v; want 1", r.Classes[0].AUC, r.Classes[1].AUC)
+	}
+
+	// Backwards, it's always wrong.
+	r = scoreLabels(t, []string{"no", "yes"}, [][]float32{{0, 3}, {0, 1}, {1, 0}, {3, 0}}, []int32{0, 0, 1, 1}).report()
+	if !near(r.Classes[1].AUC, 0) {
+		t.Fatalf("backwards AUC %v; want 0", r.Classes[1].AUC)
+	}
+
+	// The same chance for every example tells nothing: a half.
+	r = scoreLabels(t, []string{"no", "yes"}, [][]float32{{0, 0}, {0, 0}, {0, 0}}, []int32{0, 1, 1}).report()
+	if !near(r.Classes[1].AUC, 0.5) {
+		t.Fatalf("tied AUC %v; want 0.5", r.Classes[1].AUC)
+	}
+}
+
+func TestScorerCurvesOneSided(t *testing.T) {
+	// Only "no" was scored: nothing to tell apart, so no AUC, but the
+	// counts are still there to draw.
+	r := scoreLabels(t, []string{"no", "yes"}, [][]float32{{2, 0}, {1, 0}}, []int32{0, 0}).report()
+	if r.Classes[0].AUC != 0 || r.Classes[1].AUC != 0 || len(r.Curves) != 2 {
+		t.Fatalf("one-sided %+v", r)
+	}
+}
+
+func TestScorerCurvesManyLabels(t *testing.T) {
+	labels := make([]string, maxConfusion+1)
+	for i := range labels {
+		labels[i] = string(rune('a'+i%26)) + string(rune('0'+i/26))
+	}
+	row := make([]float32, len(labels))
+	r := scoreLabels(t, labels, [][]float32{row}, []int32{3}).report()
+	if r.Curves != nil || r.Classes[3].AUC != 0 {
+		t.Fatalf("with %d labels it kept curves: %d", len(labels), len(r.Curves))
+	}
+}
+
+func TestScorerPointsSample(t *testing.T) {
+	s, err := newScorer(arch.Architecture{Output: arch.Number}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 5 * maxPoints
+	guess, real := make([]float32, n), make([]float32, n)
+	for i := range n {
+		guess[i], real[i] = float32(i), float32(i)
+	}
+	if err := s.Update(context.Background(), tensor.FromSlice(guess, n, 1), tensor.FromSlice(real, n, 1)); err != nil {
+		t.Fatal(err)
+	}
+	r := s.report()
+	if len(r.Points) != maxPoints {
+		t.Fatalf("%d points; want %d", len(r.Points), maxPoints)
+	}
+	late := 0
+	for _, p := range r.Points {
+		if p.Real >= maxPoints {
+			late++
+		}
+	}
+	// A fair sample keeps about four in five from after the first 200.
+	if late < maxPoints/2 {
+		t.Fatalf("only %d of %d points came after the first %d answers", late, maxPoints, maxPoints)
+	}
+}
+
+func TestLabelCounts(t *testing.T) {
+	// Five source rows; four picked, the last of them made up.
+	e := &examples{rows: []int{0, 1, 3, 4}, cls: []int32{0, 1, 1, 0, 1}, made: 1}
+	got := labelCounts(e, 2)
+	if len(got) != 2 || got[0] != 2 || got[1] != 1 {
+		t.Fatalf("counts %v; want [2 1]", got)
+	}
+	if labelCounts(&examples{rows: []int{0}, num: []float32{1}}, 2) != nil {
+		t.Fatal("a number set has no label counts")
+	}
+}
