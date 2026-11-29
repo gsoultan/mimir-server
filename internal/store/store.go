@@ -431,7 +431,7 @@ func fromModel(r model.Row) Model {
 			Every: time.Duration(r.RenewEverySeconds) * time.Second, Use: FileUse(r.RenewUse),
 			WarnedFor: r.RenewWarnedFor.V.UTC(),
 		},
-		Cutoff:          Cutoff{Label: r.CutoffLabel, Percent: int(r.CutoffPercent)},
+		Cutoff: Cutoff{Label: r.CutoffLabel, Percent: int(r.CutoffPercent)},
 	}
 }
 
