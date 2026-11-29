@@ -51,6 +51,7 @@ export const exampleFiles = (modelId: string) => createQueryOptions(DatasetServi
 export const listJobs = createQueryOptions(TrainingService.method.listJobs, {}, { transport });
 export const getJob = (id: string) => createQueryOptions(TrainingService.method.getJob, { id }, { transport });
 export const compareJobs = (ids: string[]) => createQueryOptions(TrainingService.method.compareJobs, { ids }, { transport });
+export const getStudy = (jobId: string) => createQueryOptions(TrainingService.method.getStudy, { jobId }, { transport });
 
 export const listBenchmarks = createQueryOptions(BenchmarkService.method.listBenchmarks, {}, { transport });
 export const getBenchmark = (id: string) => createQueryOptions(BenchmarkService.method.getBenchmark, { id }, { transport });

@@ -486,7 +486,7 @@ func (r *Runner) run(ctx context.Context, j store.Job) {
 		r.st.SetJobStatus(ctx, j.ID, store.JobFailed, friendly(err), "")
 		log.ErrorContext(ctx, "training: failed", "error", err)
 	}
-	if r.OnDone != nil {
+	if r.OnDone != nil && j.StudyOf == "" {
 		if done, err := r.st.GetJob(ctx, j.ID); err == nil {
 			r.OnDone(ctx, done)
 		}
@@ -554,7 +554,7 @@ func (r *Runner) train(ctx context.Context, j store.Job) (string, error) {
 	ran := false
 	if r.Remote != nil {
 		var name string
-		if g, ok := r.Remote.(GroupRemote); ok && j.RunOn == "" && r.GroupWorkers != nil && a.Learner == nil {
+		if g, ok := r.Remote.(GroupRemote); ok && j.RunOn == "" && r.GroupWorkers != nil && a.Learner == nil && j.StudyOf == "" {
 			// A Learner fits its model in one go; only networks train
 			// as a group.
 			if n := r.GroupWorkers(); n > 1 {
@@ -582,6 +582,14 @@ func (r *Runner) train(ctx context.Context, j store.Job) (string, error) {
 		if err := r.st.SetJobReport(ctx, j.ID, res.Report); err != nil {
 			r.log.Warn("training: couldn't store the run's report", "job_id", j.ID, "err", err)
 		}
+	}
+	if j.StudyOf != "" {
+		// A study's report is all it makes; the run it studies keeps its
+		// model.
+		if res.Report == nil || res.Report.Study == nil {
+			return "", errors.New("the worker that ran it doesn't know how to find out whether more examples would help; update it")
+		}
+		return "", nil
 	}
 	m := store.Model{Name: j.Name, Description: j.Description, Architecture: a.Name, JobID: j.ID, TeamID: j.TeamID, WorkerID: j.RunOn}
 	if tuned.ID != "" {

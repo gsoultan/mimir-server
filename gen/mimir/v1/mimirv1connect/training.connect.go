@@ -93,6 +93,12 @@ const (
 	// TrainingServiceCompareJobsProcedure is the fully-qualified name of the TrainingService's
 	// CompareJobs RPC.
 	TrainingServiceCompareJobsProcedure = "/mimir.v1.TrainingService/CompareJobs"
+	// TrainingServiceStartStudyProcedure is the fully-qualified name of the TrainingService's
+	// StartStudy RPC.
+	TrainingServiceStartStudyProcedure = "/mimir.v1.TrainingService/StartStudy"
+	// TrainingServiceGetStudyProcedure is the fully-qualified name of the TrainingService's GetStudy
+	// RPC.
+	TrainingServiceGetStudyProcedure = "/mimir.v1.TrainingService/GetStudy"
 )
 
 // DatasetServiceClient is a client for the mimir.v1.DatasetService service.
@@ -519,6 +525,13 @@ type TrainingServiceClient interface {
 	// CompareJobs returns two to six runs side by side, with what sets
 	// them apart and which one scored best.
 	CompareJobs(context.Context, *connect.Request[v1.CompareJobsRequest]) (*connect.Response[v1.CompareJobsResponse], error)
+	// StartStudy finds out whether more examples would help a finished
+	// run: in the background it teaches the run's model again on parts of
+	// its examples. The run and its model don't change. Cancel it with
+	// CancelJob on the study's id.
+	StartStudy(context.Context, *connect.Request[v1.StartStudyRequest]) (*connect.Response[v1.StartStudyResponse], error)
+	// GetStudy returns a run's newest study, and whether one can be made.
+	GetStudy(context.Context, *connect.Request[v1.GetStudyRequest]) (*connect.Response[v1.GetStudyResponse], error)
 }
 
 // NewTrainingServiceClient constructs a client for the mimir.v1.TrainingService service. By
@@ -583,6 +596,19 @@ func NewTrainingServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		startStudy: connect.NewClient[v1.StartStudyRequest, v1.StartStudyResponse](
+			httpClient,
+			baseURL+TrainingServiceStartStudyProcedure,
+			connect.WithSchema(trainingServiceMethods.ByName("StartStudy")),
+			connect.WithClientOptions(opts...),
+		),
+		getStudy: connect.NewClient[v1.GetStudyRequest, v1.GetStudyResponse](
+			httpClient,
+			baseURL+TrainingServiceGetStudyProcedure,
+			connect.WithSchema(trainingServiceMethods.ByName("GetStudy")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -596,6 +622,8 @@ type trainingServiceClient struct {
 	deleteJob   *connect.Client[v1.DeleteJobRequest, v1.DeleteJobResponse]
 	setRepeat   *connect.Client[v1.SetRepeatRequest, v1.SetRepeatResponse]
 	compareJobs *connect.Client[v1.CompareJobsRequest, v1.CompareJobsResponse]
+	startStudy  *connect.Client[v1.StartStudyRequest, v1.StartStudyResponse]
+	getStudy    *connect.Client[v1.GetStudyRequest, v1.GetStudyResponse]
 }
 
 // ListJobs calls mimir.v1.TrainingService.ListJobs.
@@ -638,6 +666,16 @@ func (c *trainingServiceClient) CompareJobs(ctx context.Context, req *connect.Re
 	return c.compareJobs.CallUnary(ctx, req)
 }
 
+// StartStudy calls mimir.v1.TrainingService.StartStudy.
+func (c *trainingServiceClient) StartStudy(ctx context.Context, req *connect.Request[v1.StartStudyRequest]) (*connect.Response[v1.StartStudyResponse], error) {
+	return c.startStudy.CallUnary(ctx, req)
+}
+
+// GetStudy calls mimir.v1.TrainingService.GetStudy.
+func (c *trainingServiceClient) GetStudy(ctx context.Context, req *connect.Request[v1.GetStudyRequest]) (*connect.Response[v1.GetStudyResponse], error) {
+	return c.getStudy.CallUnary(ctx, req)
+}
+
 // TrainingServiceHandler is an implementation of the mimir.v1.TrainingService service.
 type TrainingServiceHandler interface {
 	ListJobs(context.Context, *connect.Request[v1.ListJobsRequest]) (*connect.Response[v1.ListJobsResponse], error)
@@ -656,6 +694,13 @@ type TrainingServiceHandler interface {
 	// CompareJobs returns two to six runs side by side, with what sets
 	// them apart and which one scored best.
 	CompareJobs(context.Context, *connect.Request[v1.CompareJobsRequest]) (*connect.Response[v1.CompareJobsResponse], error)
+	// StartStudy finds out whether more examples would help a finished
+	// run: in the background it teaches the run's model again on parts of
+	// its examples. The run and its model don't change. Cancel it with
+	// CancelJob on the study's id.
+	StartStudy(context.Context, *connect.Request[v1.StartStudyRequest]) (*connect.Response[v1.StartStudyResponse], error)
+	// GetStudy returns a run's newest study, and whether one can be made.
+	GetStudy(context.Context, *connect.Request[v1.GetStudyRequest]) (*connect.Response[v1.GetStudyResponse], error)
 }
 
 // NewTrainingServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -716,6 +761,19 @@ func NewTrainingServiceHandler(svc TrainingServiceHandler, opts ...connect.Handl
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	trainingServiceStartStudyHandler := connect.NewUnaryHandler(
+		TrainingServiceStartStudyProcedure,
+		svc.StartStudy,
+		connect.WithSchema(trainingServiceMethods.ByName("StartStudy")),
+		connect.WithHandlerOptions(opts...),
+	)
+	trainingServiceGetStudyHandler := connect.NewUnaryHandler(
+		TrainingServiceGetStudyProcedure,
+		svc.GetStudy,
+		connect.WithSchema(trainingServiceMethods.ByName("GetStudy")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.TrainingService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case TrainingServiceListJobsProcedure:
@@ -734,6 +792,10 @@ func NewTrainingServiceHandler(svc TrainingServiceHandler, opts ...connect.Handl
 			trainingServiceSetRepeatHandler.ServeHTTP(w, r)
 		case TrainingServiceCompareJobsProcedure:
 			trainingServiceCompareJobsHandler.ServeHTTP(w, r)
+		case TrainingServiceStartStudyProcedure:
+			trainingServiceStartStudyHandler.ServeHTTP(w, r)
+		case TrainingServiceGetStudyProcedure:
+			trainingServiceGetStudyHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -773,4 +835,12 @@ func (UnimplementedTrainingServiceHandler) SetRepeat(context.Context, *connect.R
 
 func (UnimplementedTrainingServiceHandler) CompareJobs(context.Context, *connect.Request[v1.CompareJobsRequest]) (*connect.Response[v1.CompareJobsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.TrainingService.CompareJobs is not implemented"))
+}
+
+func (UnimplementedTrainingServiceHandler) StartStudy(context.Context, *connect.Request[v1.StartStudyRequest]) (*connect.Response[v1.StartStudyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.TrainingService.StartStudy is not implemented"))
+}
+
+func (UnimplementedTrainingServiceHandler) GetStudy(context.Context, *connect.Request[v1.GetStudyRequest]) (*connect.Response[v1.GetStudyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.TrainingService.GetStudy is not implemented"))
 }

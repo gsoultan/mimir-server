@@ -113,6 +113,10 @@ type Settings struct {
 	// Groups, from 2 to 8, is how many groups a grouping makes, in place
 	// of the number that fits best; 0 picks the best.
 	Groups int
+	// Study teaches the run's model again on parts of its examples
+	// instead of making a model (see training.study); set for a study
+	// run, one whose StudyOf names the run it studies.
+	Study bool
 }
 
 // Epoch is how one pass over the examples went.
@@ -151,6 +155,9 @@ type Job struct {
 	// StartFrom is a model a new job starts from: it keeps what that model
 	// learned and learns its own answers on top, as a new model.
 	StartFrom string
+	// StudyOf, when set, makes the job a study of that run: it teaches
+	// the run's model again on parts of its examples and makes no model.
+	StudyOf   string
 	Note      string // what a pass did with its result
 	CreatedBy string
 	Created   time.Time
@@ -407,6 +414,7 @@ func fromJob(r trainingjob.Row) Job {
 			Balance:      r.Balance,
 			Rules:        r.Rules,
 			Groups:       int(r.Groups),
+			Study:        r.StudyOf != "",
 		},
 		Status:        JobStatus(r.Status),
 		Error:         r.Error,
@@ -421,6 +429,7 @@ func fromJob(r trainingjob.Row) Job {
 		ParentID:      r.ParentID,
 		BaseModelID:   r.BaseModelID,
 		StartFrom:     r.StartFrom,
+		StudyOf:       r.StudyOf,
 		Note:          r.Note,
 		CreatedBy:     r.CreatedBy,
 		Created:       r.CreateTime.UTC(),
@@ -464,6 +473,7 @@ func (s *Store) CreateJob(ctx context.Context, j Job) (Job, error) {
 	n.SetBalance(j.Settings.Balance)
 	n.SetRules(j.Settings.Rules)
 	n.SetGroups(int64(j.Settings.Groups))
+	n.SetStudyOf(j.StudyOf)
 	n.SetStatus(int32(j.Status))
 	n.SetCreatedBy(j.CreatedBy)
 	n.SetCreateTime(j.Created)
@@ -482,6 +492,22 @@ func (s *Store) CreateJob(ctx context.Context, j Job) (Job, error) {
 	return j, nil
 }
 
+// LatestStudy returns the newest study of job id (see Job.StudyOf);
+// ErrNotFound when it has none.
+func (s *Store) LatestStudy(ctx context.Context, id string) (Job, error) {
+	r, ok, err := trainingjob.New().
+		Where(trainingjob.StudyOf.Eq(id)).
+		Order(trainingjob.CreateTime.Desc(), trainingjob.ID.Desc()).
+		One(ctx, s.ex)
+	if err != nil {
+		return Job{}, fmt.Errorf("store: latest study: %w", err)
+	}
+	if !ok {
+		return Job{}, ErrNotFound
+	}
+	return fromJob(r), nil
+}
+
 // GetJob returns one job.
 func (s *Store) GetJob(ctx context.Context, id string) (Job, error) {
 	r, ok, err := trainingjob.New().Where(trainingjob.ID.Eq(id)).One(ctx, s.ex)
@@ -494,10 +520,10 @@ func (s *Store) GetJob(ctx context.Context, id string) (Job, error) {
 	return fromJob(r), nil
 }
 
-// ListJobs returns a team's jobs, newest first.
+// ListJobs returns a team's jobs, newest first, without studies.
 func (s *Store) ListJobs(ctx context.Context, teamID string) ([]Job, error) {
 	rows, err := trainingjob.New().
-		Where(trainingjob.TeamID.Eq(teamID)).
+		Where(trainingjob.TeamID.Eq(teamID), trainingjob.StudyOf.Eq("")).
 		Order(trainingjob.CreateTime.Desc(), trainingjob.ID.Desc()).
 		Limit(1000).
 		All(ctx, s.ex, nil)
@@ -758,6 +784,10 @@ func (s *Store) DeleteJob(ctx context.Context, id string) error {
 				return ErrNotFound
 			}
 			return fmt.Errorf("store: delete job: %w", err)
+		}
+		// Its studies go with it; one running finishes unseen.
+		if _, err := trainingjob.New().Where(trainingjob.StudyOf.Eq(id), trainingjob.Status.NotEq(int32(JobRunning))).DeleteAll(ctx, ex); err != nil {
+			return fmt.Errorf("store: delete job's studies: %w", err)
 		}
 		return nil
 	})
