@@ -60,6 +60,9 @@ type TrainingJob struct {
 	// Rules keep a boosted-tree model's answer going one way as a number
 	// column rises, as arch.FormatRules writes them; "" is none.
 	Rules string
+	// Groups, from 2 to 8, is how many groups a grouping makes; 0 picks
+	// the number that fits best.
+	Groups int
 	// MinNewRows > 0 makes a keep-learning pass wait until its source has
 	// that many more rows than TrainedRows, the rows the last pass had.
 	MinNewRows  int64
@@ -101,6 +104,8 @@ func (j *TrainingJob) Schema(t *storm.Table) {
 	t.Col(&j.Layers).Default("''").Immutable()
 	t.Col(&j.Balance).Default("false").Immutable()
 	t.Col(&j.Rules).Default("''").Immutable()
+	t.Col(&j.Groups).Default("0").Immutable()
+	t.Check(storm.RawSQL(`groups = 0 OR groups BETWEEN 2 AND 8`))
 	t.Col(&j.MinNewRows).Default("0")
 	t.Col(&j.TrainedRows).Default("0")
 	t.Col(&j.CheckNote).Default("''")

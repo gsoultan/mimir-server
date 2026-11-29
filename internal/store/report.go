@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/gsoultan/mimir-server/internal/picture"
 	"github.com/gsoultan/mimir-server/internal/store/db/trainingjob"
 )
 
@@ -106,6 +107,9 @@ type Report struct {
 	// learned from with each label.
 	Curves  []Curve `json:"curves,omitempty"`
 	Learned []int64 `json:"learned,omitempty"`
+
+	// Grouping models ("groups"): how the groups came out.
+	Groups *picture.Grouping `json:"groups,omitempty"`
 }
 
 // CurveSteps is how many steps of chance a Curve counts in: 1% each.

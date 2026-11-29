@@ -71,8 +71,16 @@ function Runs({ ids }: { ids: string[] }) {
     { label: t("Score"), cell: (j) => (j.status === JobStatus.SUCCEEDED ? score(j.accuracy, isNumber(j)) : <Badge color={statusColor[j.status]} variant="light">{statusWord[j.status]}</Badge>) },
     { label: t("Best pass"), cell: (j) => { const b = bestPass(j); return b ? t("{n1}% at pass {epoch}", { n1: (b.accuracy * 100).toFixed(1), epoch: b.epoch }) : "–"; } },
     ...(anyNumber ? [{ label: t("Usually off by"), cell: (j: Job) => { const e = j.history.at(-1)?.typicalError ?? 0; return isNumber(j) && e > 0 ? round(e) : "–"; } }] : []),
-    ...(jobs.some((j) => j.report && j.report.kind !== "number") ? [
-      { label: t("Balanced score (macro F1)"), cell: (j: Job) => (j.report && j.report.kind !== "number" ? num(j.report.macroF1, 3) : "–") },
+    ...(jobs.some((j) => j.report?.kind === "class" || j.report?.kind === "ranked") ? [
+      { label: t("Balanced score (macro F1)"), cell: (j: Job) => (j.report?.kind === "class" || j.report?.kind === "ranked" ? num(j.report.macroF1, 3) : "–") },
+    ] : []),
+    ...(jobs.some((j) => j.report?.groups) ? [
+      { label: t("Groups"), key: "groups", cell: (j: Job) => {
+        const g = j.report?.groups;
+        if (!g) return "–";
+        const fit = g.fits.find((f) => f.k === g.chosen)?.score ?? 0;
+        return g.forced ? t("{k}, as asked (fit {fit})", { k: g.chosen, fit: num(fit, 2) }) : t("{k}, the best fit ({fit})", { k: g.chosen, fit: num(fit, 2) });
+      } },
     ] : []),
     ...(jobs.some((j) => j.report?.kind === "ranked") ? [
       { label: t("Right one in its top picks"), cell: (j: Job) => (j.report?.kind === "ranked" ? t("{n1}% in top {k}", { n1: Math.round((j.report.hitAt.at(-1) ?? 0) * 100), k: j.report.k }) : "–") },
