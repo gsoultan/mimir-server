@@ -241,31 +241,92 @@ var groups = &Learner{
 	},
 }
 
-// groupNames names each group after the feature that sets it apart most:
-// "Group 2: high temp_c".
+// groupNames names each group after the features that set it apart
+// most: "Group 2: high temp_c". When two groups would share a name, each
+// adds its next feature until they differ, at most three:
+// "Group 1: region north, high spend" and "Group 3: region north, low
+// spend".
 func groupNames(m *cluster.Means, cols []schema.Column) []string {
 	features := schema.Features(cols)
 	kinds := make([]schema.Kind, 0, len(features))
-	for _, c := range cols {
+	owner := make([]int, 0, len(features))
+	for i, c := range cols {
 		for range c.Width() {
 			kinds = append(kinds, c.Kind)
+			owner = append(owner, i)
+		}
+	}
+	words := make([][]string, m.K())
+	for a := range words {
+		center := m.Centers[a*m.Features : (a+1)*m.Features]
+		words[a] = traitWords(center, features, kinds, owner)
+	}
+	used := make([]int, m.K())
+	for a := range used {
+		used[a] = min(1, len(words[a]))
+	}
+	for range 2 {
+		clash := make([]bool, len(words))
+		for a := range words {
+			for b := range a {
+				if used[a] > 0 && slices.Equal(words[a][:used[a]], words[b][:used[b]]) {
+					clash[a], clash[b] = true, true
+				}
+			}
+		}
+		grew := false
+		for a, c := range clash {
+			if c && used[a] < min(3, len(words[a])) {
+				used[a]++
+				grew = true
+			}
+		}
+		if !grew {
+			break
 		}
 	}
 	out := make([]string, m.K())
 	for a := range out {
-		center := m.Centers[a*m.Features : (a+1)*m.Features]
-		best, far := -1, 0.0
-		for j, v := range center {
-			if kinds[j] != schema.Text && math.Abs(float64(v)) > far {
-				best, far = j, math.Abs(float64(v))
-			}
-		}
 		out[a] = fmt.Sprintf("Group %d", a+1)
-		if best < 0 || far < 0.25 {
+		if used[a] > 0 {
+			out[a] += ": " + strings.Join(words[a][:used[a]], ", ")
+		}
+	}
+	return out
+}
+
+// traitWords puts a group's center into words, the column furthest from
+// the average first, one word per column, leaving out text and features
+// under a quarter of a spread away. owner is the column each feature
+// comes from. A category column is named by the value the group holds
+// more often than everyone ("region north") and only by one it holds
+// less often ("not region north") when none stands out.
+func traitWords(center []float32, features []string, kinds []schema.Kind, owner []int) []string {
+	order := make([]int, 0, len(center))
+	for j, v := range center {
+		if kinds[j] != schema.Text && math.Abs(float64(v)) >= 0.25 {
+			order = append(order, j)
+		}
+	}
+	slices.SortStableFunc(order, func(i, j int) int {
+		return cmp.Compare(math.Abs(float64(center[j])), math.Abs(float64(center[i])))
+	})
+	out := make([]string, 0, len(order))
+	said := map[int]bool{}
+	for _, j := range order {
+		if said[owner[j]] {
 			continue
 		}
-		name, high := features[best], center[best] > 0
-		switch kinds[best] {
+		said[owner[j]] = true
+		if kinds[j] == schema.Category && center[j] < 0 {
+			for k := range center {
+				if owner[k] == owner[j] && center[k] >= 0.25 && (center[j] < 0 || center[k] > center[j]) {
+					j = k
+				}
+			}
+		}
+		name, high := features[j], center[j] > 0
+		switch kinds[j] {
 		case schema.Category:
 			name = strings.Replace(name, "=", " ", 1)
 			if !high {
@@ -282,7 +343,7 @@ func groupNames(m *cluster.Means, cols []schema.Column) []string {
 				name = "low " + name
 			}
 		}
-		out[a] += ": " + name
+		out = append(out, name)
 	}
 	return out
 }
