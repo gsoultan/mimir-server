@@ -106,6 +106,24 @@ type Report struct {
 	// learned from with each label.
 	Curves  []Curve `json:"curves,omitempty"`
 	Learned []int64 `json:"learned,omitempty"`
+
+	// Maps of rows ("map"): Spots are some rows on the map, coloured by
+	// their value of Tag, a column, when it is set. Across and Up name
+	// the columns that most move a row right and up, "-" first for those
+	// that move it left or down. Shown is the share of how the rows
+	// differ that the map shows.
+	Spots  []Spot   `json:"spots,omitempty"`
+	Across []string `json:"across,omitempty"`
+	Up     []string `json:"up,omitempty"`
+	Tag    string   `json:"tag,omitempty"`
+	Shown  float64  `json:"shown,omitempty"`
+}
+
+// Spot is one row on a map.
+type Spot struct {
+	X   float64 `json:"x"`
+	Y   float64 `json:"y"`
+	Tag string  `json:"tag,omitempty"`
 }
 
 // CurveSteps is how many steps of chance a Curve counts in: 1% each.

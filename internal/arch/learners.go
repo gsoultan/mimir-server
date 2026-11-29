@@ -637,6 +637,12 @@ var learned = []Architecture{
 		Input:       Table, AnyText: true, Output: Several, NumberTarget: true, Learner: numberRange,
 	},
 	{
+		Name:        "map-rows",
+		Title:       "Draw your rows on a map",
+		Description: "Draws every row as a dot on a flat map, so rows that are alike fall near each other and odd ones stand apart, with no answers to learn from. It reads every column, finds the two directions the rows differ in most, and names each side by the columns that move a row that way. A new row gets its place on the same map. It says how much of the ways the rows differ the map shows: 100 would be all of it.",
+		Input:       Table, AnyText: true, Target: NoTarget, Output: Several, Learner: mapRows,
+	},
+	{
 		Name:        "put-in-order",
 		Title:       "Put in order",
 		Description: "Learns to put the rows of a list in order, best first, like search results, candidates for a job or products on a page. Pick the column of how good each row turned out, like clicks, a grade or bought; another column, like search_id or session, says which list it was in. Each row is judged against the others in its list, and a new row gets a score: higher goes first. It is scored on whole lists it didn't learn from, by how close its order comes to the best one over the first ten: 100 is the best order.",

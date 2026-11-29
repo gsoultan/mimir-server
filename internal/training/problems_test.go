@@ -477,3 +477,62 @@ func TestPutInOrderRefuses(t *testing.T) {
 		t.Errorf("offered with no list column")
 	}
 }
+
+func TestMapRows(t *testing.T) {
+	// Customers of two plans: pro spend more and visit more; age varies
+	// on its own.
+	var csv strings.Builder
+	csv.WriteString("customer,spend,visits,age,plan\n")
+	r := rand.New(rand.NewPCG(21, 22))
+	for i := range 800 {
+		pro := i%3 == 0
+		spend, visits := 20+r.NormFloat64()*8, 2+r.NormFloat64()
+		plan := "basic"
+		if pro {
+			spend, visits, plan = 180+r.NormFloat64()*20, 9+r.NormFloat64()*2, "pro"
+		}
+		fmt.Fprintf(&csv, "c-%04d,%.1f,%.1f,%d,%s\n", i, spend, visits, 20+r.IntN(50), plan)
+	}
+	res, ask := fitCells(t, "map-rows", "", csv.String())
+	if strings.Join(res.Spec.Labels, ",") != "across,up" {
+		t.Fatalf("labels %v", res.Spec.Labels)
+	}
+	m := res.Report
+	if m == nil || m.Kind != "map" || len(m.Spots) != 600 || m.Tag != "plan" || m.Shown < 0.5 || m.Shown > 1 {
+		t.Fatalf("report %+v", m)
+	}
+	t.Logf("across %v, up %v, shown %.2f", m.Across, m.Up, m.Shown)
+	if res.History[0].Accuracy != m.Shown {
+		t.Errorf("score %v, shown %v", res.History[0].Accuracy, m.Shown)
+	}
+	// Spend, visits and plan move a row the same way across.
+	if !slices.ContainsFunc(m.Across, func(s string) bool { return strings.Contains(s, "spend") || strings.Contains(s, "visits") }) {
+		t.Errorf("across %v", m.Across)
+	}
+	pro := ask(map[string]string{"spend": "180", "visits": "9", "age": "40", "plan": "pro"})
+	basic := ask(map[string]string{"spend": "20", "visits": "2", "age": "40", "plan": "basic"})
+	if len(pro) != 2 || math.Abs(float64(pro[0]-basic[0])) < 2 {
+		t.Errorf("pro %v, basic %v: the plans should fall far apart", pro, basic)
+	}
+	// The spots of each plan fall on their own side.
+	var sum = map[string]float64{}
+	var n = map[string]float64{}
+	for _, s := range m.Spots {
+		sum[s.Tag] += s.X
+		n[s.Tag]++
+	}
+	if math.Abs(sum["pro"]/n["pro"]-sum["basic"]/n["basic"]) < 2 {
+		t.Errorf("plans across: pro %v, basic %v", sum["pro"]/n["pro"], sum["basic"]/n["basic"])
+	}
+}
+
+func TestMapRowsRefuses(t *testing.T) {
+	var csv strings.Builder
+	csv.WriteString("customer,spend\n")
+	for i := range 100 {
+		fmt.Fprintf(&csv, "c-%d,%d\n", i, i)
+	}
+	if err := fitFails(t, "map-rows", "", csv.String()); !strings.Contains(err.Error(), "at least 2 columns") {
+		t.Errorf("one column: %v", err)
+	}
+}

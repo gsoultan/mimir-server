@@ -674,6 +674,24 @@ message RunReport {
   // learned counts the real examples it learned from with each label, in
   // classes' order (class and ranked models).
   repeated int64 learned = 34;
+
+  // Maps of rows (kind "map"): spots are some rows on the map, coloured
+  // by their value of tag, a column, when it is set. across and up name
+  // the columns that most move a row right and up, with a leading "-"
+  // for those that move it left or down, the most first. shown is the
+  // share of how the rows differ that the map shows.
+  repeated MapSpot spots = 35;
+  repeated string across = 36;
+  repeated string up = 37;
+  string tag = 38;
+  double shown = 39;
+}
+
+// MapSpot is one row on a map of rows.
+message MapSpot {
+  double x = 1;
+  double y = 2;
+  string tag = 3;
 }
 
 // AnswerCurve counts a label's scored examples by the chance the model

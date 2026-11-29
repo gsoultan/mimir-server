@@ -82,6 +82,9 @@ type Learned struct {
 	// found in each photo kept aside and what is really there, for a
 	// detailed report; empty when no photo was kept aside.
 	Found, Truth [][]vision.Detection
+	// Map is, for a model that draws rows on a map, some rows on it and
+	// what its sides mean; nil otherwise.
+	Map *MapView
 }
 
 // errCells reports a table a Cells learner can't learn from; its message

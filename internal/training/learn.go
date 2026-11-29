@@ -179,10 +179,18 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 		return Result{}, fmt.Errorf("couldn't save the model: %w", err)
 	}
 	features := schema.Features(got.Columns)
-	return Result{
+	res := Result{
 		Weights: buf.Bytes(), History: history, Features: features, Columns: got.Columns,
 		Spec: arch.Spec{InputShape: []int{len(features)}, Labels: got.Labels},
-	}, nil
+	}
+	if m := got.Map; m != nil {
+		r := &store.Report{Kind: "map", Examples: len(c.Rows), OnTraining: true, SizeBytes: int64(buf.Len()), Across: m.Across, Up: m.Up, Tag: m.Tag, Shown: m.Shown}
+		for _, s := range m.Spots {
+			r.Spots = append(r.Spots, store.Spot{X: s.X, Y: s.Y, Tag: s.Tag})
+		}
+		res.Report = r
+	}
+	return res, nil
 }
 
 // readCells reads a source's CSV as text.

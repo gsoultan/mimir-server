@@ -6,7 +6,7 @@ import { t } from "../i18n";
 // elsewhere, or with a developer's own code on a worker.
 export type Ready = "ready" | "file" | "code";
 
-export type GoalId = "yes_no" | "group" | "number" | "several_numbers" | "put_in_order" | "segments" | "write" | "recommend" | "forecast" | "odd_one" | "best_action" | "who_to_target" | "unusual_days" | "find_in_photo";
+export type GoalId = "yes_no" | "group" | "number" | "several_numbers" | "put_in_order" | "segments" | "map_rows" | "write" | "recommend" | "forecast" | "odd_one" | "best_action" | "who_to_target" | "unusual_days" | "find_in_photo";
 
 export type Goal = {
   id: GoalId;
@@ -49,6 +49,12 @@ export const goals: Goal[] = [
     intro: t("The model sorts your rows into a few groups of similar ones and names each after what sets it apart. It needs no answers to learn from."),
     learn: { amount: t("500 rows or more"), time: t("seconds to teach"), answer: t("“Group 2: high spend”"), data: t("Upload a table of the things to group, one row each, with the columns that describe them. No answer column needed.") },
     sample: { name: "customers.csv", columns: ["customer", "spend", "visits", "plan"], rows: [["c-1042", "12.40", "1", "basic"], ["c-2210", "210.00", "4", "pro"], ["c-3307", "48.90", "19", "basic"], ["c-4120", "9.80", "2", "basic"], ["c-5031", "189.50", "5", "pro"]] },
+  },
+  {
+    id: "map_rows", title: t("Draw your rows on a map"), example: t("Which customers are alike?"), ready: "ready", arch: "map-rows",
+    intro: t("The model draws every row as a dot on a flat map, so rows that are alike fall near each other and odd ones stand apart. Each side of the map says which columns move a row that way. It needs no answers to learn from."),
+    learn: { amount: t("200 rows or more"), time: t("seconds to teach"), answer: t("“across 1.4, up -0.3” and a map of all your rows"), data: t("Upload a table of the things to draw, one row each, with the columns that describe them. No answer column needed; a column of a few values, like plan, colours the dots.") },
+    sample: { name: "customers.csv", columns: ["customer", "spend", "visits", "age", "plan"], rows: [["c-1042", "12.40", "1", "34", "basic"], ["c-2210", "210.00", "4", "51", "pro"], ["c-3307", "48.90", "19", "27", "basic"], ["c-4120", "9.80", "2", "63", "basic"], ["c-5031", "189.50", "5", "45", "pro"]] },
   },
   {
     id: "recommend", title: t("Recommend"), example: t("What else will they like?"), ready: "ready", arch: "recommend",

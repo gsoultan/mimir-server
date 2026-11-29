@@ -52,6 +52,7 @@ var algorithms = map[string]string{
 	"look-alike":        "Weighted k-nearest-neighbour similarity to the positive rows, with features weighted by how much they set them apart",
 	"multi-label":       "One gradient-boosted tree classifier per label (binary relevance)",
 	"discount-response": "Gradient-boosted tree classifier of the outcome given the situation and discount, swept over discount levels and kept non-decreasing",
+	"map-rows":          "Dimensionality reduction: principal component analysis to two components on standardized, one-hot encoded columns, with each component's sign set so its largest loading is positive",
 	"put-in-order":      "Learning to rank: gradient-boosted regression on each row's relevance standardized within its list (a pointwise ranker with per-query normalization), scored by NDCG@10 on held-out lists",
 	"several-numbers":   "Multi-output regression: one gradient-boosted regression tree ensemble per answered column, each with early stopping on held-out rows",
 	"number-range":      "Gradient-boosted quantile regression (pinball loss at 0.1 and 0.9) for the range and squared error for the likeliest value, calibrated by conformalized quantile regression",

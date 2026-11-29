@@ -230,6 +230,9 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
             {arch?.name === "who-to-target" && (
               <Text c="dimmed">{uplift(predict.data.value ?? 0, chanceGap)}</Text>
             )}
+            {arch?.name === "map-rows" && (
+              <Text c="dimmed">{t("Where this row falls on the map: across goes left to right and up goes bottom to top. The model's page shows the map, and rows near each other are alike.")}</Text>
+            )}
             {arch?.name === "put-in-order" && (
               <Text c="dimmed">{t("The score only means something next to other rows of the same list: higher goes first. Score a whole list at once to see them in order.")}</Text>
             )}
