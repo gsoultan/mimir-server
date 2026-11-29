@@ -669,9 +669,12 @@ type DataCheck struct {
 	// number_answer says every answer is a number.
 	NumberAnswer bool `protobuf:"varint,12,opt,name=number_answer,json=numberAnswer,proto3" json:"number_answer,omitempty"`
 	// rows_min, rows_good and rows_great are the template's targets.
-	RowsMin       int64 `protobuf:"varint,13,opt,name=rows_min,json=rowsMin,proto3" json:"rows_min,omitempty"`
-	RowsGood      int64 `protobuf:"varint,14,opt,name=rows_good,json=rowsGood,proto3" json:"rows_good,omitempty"`
-	RowsGreat     int64 `protobuf:"varint,15,opt,name=rows_great,json=rowsGreat,proto3" json:"rows_great,omitempty"`
+	RowsMin   int64 `protobuf:"varint,13,opt,name=rows_min,json=rowsMin,proto3" json:"rows_min,omitempty"`
+	RowsGood  int64 `protobuf:"varint,14,opt,name=rows_good,json=rowsGood,proto3" json:"rows_good,omitempty"`
+	RowsGreat int64 `protobuf:"varint,15,opt,name=rows_great,json=rowsGreat,proto3" json:"rows_great,omitempty"`
+	// pictures draw a table's columns and answers before any model learns
+	// from them; unset for photos and sounds, or a table under 20 rows.
+	Pictures      *DataPictures `protobuf:"bytes,16,opt,name=pictures,proto3" json:"pictures,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -811,6 +814,387 @@ func (x *DataCheck) GetRowsGreat() int64 {
 	return 0
 }
 
+func (x *DataCheck) GetPictures() *DataPictures {
+	if x != nil {
+		return x.Pictures
+	}
+	return nil
+}
+
+// DataPictures are worked out from the rows of an uploaded table, or from
+// a sample of them when there are many.
+type DataPictures struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// rows is how many rows they come from.
+	Rows int64 `protobuf:"varint,1,opt,name=rows,proto3" json:"rows,omitempty"`
+	// signals say how much each column on its own says about the answer,
+	// most first. Text, photo and ID columns aren't scored.
+	Signals []*ColumnSignal `protobuf:"bytes,2,rep,name=signals,proto3" json:"signals,omitempty"`
+	// together names the number and yes-or-no columns that are compared
+	// with each other, at most 12, those that say most about the answer
+	// first; matrix holds how closely each pair rises and falls together,
+	// -1 to 1, row by row (len(together) squared).
+	Together []string  `protobuf:"bytes,3,rep,name=together,proto3" json:"together,omitempty"`
+	Matrix   []float32 `protobuf:"fixed32,4,rep,packed,name=matrix,proto3" json:"matrix,omitempty"`
+	// points place a sample of rows on two sides, the two that keep the
+	// most of how rows differ (principal components), at most 400.
+	Points []*MapPoint `protobuf:"bytes,5,rep,name=points,proto3" json:"points,omitempty"`
+	// map_answers are the answers points are coloured by, most common
+	// first, at most 6; a point of any other answer has answer -1. Empty
+	// when the answer is a number, which colours points by value.
+	MapAnswers []string `protobuf:"bytes,6,rep,name=map_answers,json=mapAnswers,proto3" json:"map_answers,omitempty"`
+	// map_kept is the share of how the rows differ that the two sides
+	// keep, 0 to 1.
+	MapKept float32 `protobuf:"fixed32,7,opt,name=map_kept,json=mapKept,proto3" json:"map_kept,omitempty"`
+	// map_neighbours is how often a point's nearest neighbours on the map
+	// share its answer, and map_chance how often they would by chance. For
+	// a number answer, map_neighbours is how closely a point's value
+	// follows its neighbours', -1 to 1, and map_chance is 0.
+	MapNeighbours float32 `protobuf:"fixed32,8,opt,name=map_neighbours,json=mapNeighbours,proto3" json:"map_neighbours,omitempty"`
+	MapChance     float32 `protobuf:"fixed32,9,opt,name=map_chance,json=mapChance,proto3" json:"map_chance,omitempty"`
+	// answer_bins count a number answer's values in 20 even steps; when
+	// answer_clipped, the first and last also hold the few rows beyond
+	// them, so a handful of very large or small values don't flatten the
+	// rest.
+	AnswerBins    []*AnswerBin `protobuf:"bytes,10,rep,name=answer_bins,json=answerBins,proto3" json:"answer_bins,omitempty"`
+	AnswerClipped bool         `protobuf:"varint,11,opt,name=answer_clipped,json=answerClipped,proto3" json:"answer_clipped,omitempty"`
+	// left_out names columns that aren't drawn: text, photos and IDs.
+	LeftOut []string `protobuf:"bytes,12,rep,name=left_out,json=leftOut,proto3" json:"left_out,omitempty"`
+	// rising_answer is the answer a column's with_answer rises towards,
+	// when the answer is one of two; empty otherwise.
+	RisingAnswer  string `protobuf:"bytes,13,opt,name=rising_answer,json=risingAnswer,proto3" json:"rising_answer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DataPictures) Reset() {
+	*x = DataPictures{}
+	mi := &file_mimir_v1_template_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DataPictures) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DataPictures) ProtoMessage() {}
+
+func (x *DataPictures) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_template_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DataPictures.ProtoReflect.Descriptor instead.
+func (*DataPictures) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *DataPictures) GetRows() int64 {
+	if x != nil {
+		return x.Rows
+	}
+	return 0
+}
+
+func (x *DataPictures) GetSignals() []*ColumnSignal {
+	if x != nil {
+		return x.Signals
+	}
+	return nil
+}
+
+func (x *DataPictures) GetTogether() []string {
+	if x != nil {
+		return x.Together
+	}
+	return nil
+}
+
+func (x *DataPictures) GetMatrix() []float32 {
+	if x != nil {
+		return x.Matrix
+	}
+	return nil
+}
+
+func (x *DataPictures) GetPoints() []*MapPoint {
+	if x != nil {
+		return x.Points
+	}
+	return nil
+}
+
+func (x *DataPictures) GetMapAnswers() []string {
+	if x != nil {
+		return x.MapAnswers
+	}
+	return nil
+}
+
+func (x *DataPictures) GetMapKept() float32 {
+	if x != nil {
+		return x.MapKept
+	}
+	return 0
+}
+
+func (x *DataPictures) GetMapNeighbours() float32 {
+	if x != nil {
+		return x.MapNeighbours
+	}
+	return 0
+}
+
+func (x *DataPictures) GetMapChance() float32 {
+	if x != nil {
+		return x.MapChance
+	}
+	return 0
+}
+
+func (x *DataPictures) GetAnswerBins() []*AnswerBin {
+	if x != nil {
+		return x.AnswerBins
+	}
+	return nil
+}
+
+func (x *DataPictures) GetAnswerClipped() bool {
+	if x != nil {
+		return x.AnswerClipped
+	}
+	return false
+}
+
+func (x *DataPictures) GetLeftOut() []string {
+	if x != nil {
+		return x.LeftOut
+	}
+	return nil
+}
+
+func (x *DataPictures) GetRisingAnswer() string {
+	if x != nil {
+		return x.RisingAnswer
+	}
+	return ""
+}
+
+type ColumnSignal struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Column string                 `protobuf:"bytes,1,opt,name=column,proto3" json:"column,omitempty"`
+	// score is the share of the guesswork about the answer the column
+	// takes away on its own, 0 to 1 (uncertainty coefficient, less what
+	// chance alone would give).
+	Score float32 `protobuf:"fixed32,2,opt,name=score,proto3" json:"score,omitempty"`
+	// gives_away marks a column each of whose values goes with exactly one
+	// answer.
+	GivesAway bool `protobuf:"varint,3,opt,name=gives_away,json=givesAway,proto3" json:"gives_away,omitempty"`
+	// with_answer, for a number or yes-or-no column and an answer that is
+	// a number or one of two, says how closely the answer rises (towards 1)
+	// or falls (towards -1) as the column rises; for one of two answers,
+	// rising means more of DataPictures.rising_answer.
+	WithAnswer    *float32 `protobuf:"fixed32,4,opt,name=with_answer,json=withAnswer,proto3,oneof" json:"with_answer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ColumnSignal) Reset() {
+	*x = ColumnSignal{}
+	mi := &file_mimir_v1_template_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ColumnSignal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ColumnSignal) ProtoMessage() {}
+
+func (x *ColumnSignal) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_template_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ColumnSignal.ProtoReflect.Descriptor instead.
+func (*ColumnSignal) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ColumnSignal) GetColumn() string {
+	if x != nil {
+		return x.Column
+	}
+	return ""
+}
+
+func (x *ColumnSignal) GetScore() float32 {
+	if x != nil {
+		return x.Score
+	}
+	return 0
+}
+
+func (x *ColumnSignal) GetGivesAway() bool {
+	if x != nil {
+		return x.GivesAway
+	}
+	return false
+}
+
+func (x *ColumnSignal) GetWithAnswer() float32 {
+	if x != nil && x.WithAnswer != nil {
+		return *x.WithAnswer
+	}
+	return 0
+}
+
+type MapPoint struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	X     float32                `protobuf:"fixed32,1,opt,name=x,proto3" json:"x,omitempty"`
+	Y     float32                `protobuf:"fixed32,2,opt,name=y,proto3" json:"y,omitempty"`
+	// answer is the point's place in map_answers, -1 for any other.
+	Answer int32 `protobuf:"varint,3,opt,name=answer,proto3" json:"answer,omitempty"`
+	// value is the answer, when it is a number.
+	Value         float64 `protobuf:"fixed64,4,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MapPoint) Reset() {
+	*x = MapPoint{}
+	mi := &file_mimir_v1_template_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MapPoint) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MapPoint) ProtoMessage() {}
+
+func (x *MapPoint) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_template_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MapPoint.ProtoReflect.Descriptor instead.
+func (*MapPoint) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *MapPoint) GetX() float32 {
+	if x != nil {
+		return x.X
+	}
+	return 0
+}
+
+func (x *MapPoint) GetY() float32 {
+	if x != nil {
+		return x.Y
+	}
+	return 0
+}
+
+func (x *MapPoint) GetAnswer() int32 {
+	if x != nil {
+		return x.Answer
+	}
+	return 0
+}
+
+func (x *MapPoint) GetValue() float64 {
+	if x != nil {
+		return x.Value
+	}
+	return 0
+}
+
+type AnswerBin struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	From          float64                `protobuf:"fixed64,1,opt,name=from,proto3" json:"from,omitempty"`
+	To            float64                `protobuf:"fixed64,2,opt,name=to,proto3" json:"to,omitempty"`
+	Count         int64                  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnswerBin) Reset() {
+	*x = AnswerBin{}
+	mi := &file_mimir_v1_template_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnswerBin) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnswerBin) ProtoMessage() {}
+
+func (x *AnswerBin) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_template_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnswerBin.ProtoReflect.Descriptor instead.
+func (*AnswerBin) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *AnswerBin) GetFrom() float64 {
+	if x != nil {
+		return x.From
+	}
+	return 0
+}
+
+func (x *AnswerBin) GetTo() float64 {
+	if x != nil {
+		return x.To
+	}
+	return 0
+}
+
+func (x *AnswerBin) GetCount() int64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
 type ColumnCheck struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// name is the template's name for the column, or the column's own.
@@ -844,7 +1228,7 @@ type ColumnCheck struct {
 
 func (x *ColumnCheck) Reset() {
 	*x = ColumnCheck{}
-	mi := &file_mimir_v1_template_proto_msgTypes[9]
+	mi := &file_mimir_v1_template_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -856,7 +1240,7 @@ func (x *ColumnCheck) String() string {
 func (*ColumnCheck) ProtoMessage() {}
 
 func (x *ColumnCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[9]
+	mi := &file_mimir_v1_template_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -869,7 +1253,7 @@ func (x *ColumnCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ColumnCheck.ProtoReflect.Descriptor instead.
 func (*ColumnCheck) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{9}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ColumnCheck) GetName() string {
@@ -968,7 +1352,7 @@ type FolderCheck struct {
 
 func (x *FolderCheck) Reset() {
 	*x = FolderCheck{}
-	mi := &file_mimir_v1_template_proto_msgTypes[10]
+	mi := &file_mimir_v1_template_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -980,7 +1364,7 @@ func (x *FolderCheck) String() string {
 func (*FolderCheck) ProtoMessage() {}
 
 func (x *FolderCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[10]
+	mi := &file_mimir_v1_template_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -993,7 +1377,7 @@ func (x *FolderCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FolderCheck.ProtoReflect.Descriptor instead.
 func (*FolderCheck) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{10}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *FolderCheck) GetName() string {
@@ -1027,7 +1411,7 @@ type AnswerCount struct {
 
 func (x *AnswerCount) Reset() {
 	*x = AnswerCount{}
-	mi := &file_mimir_v1_template_proto_msgTypes[11]
+	mi := &file_mimir_v1_template_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1039,7 +1423,7 @@ func (x *AnswerCount) String() string {
 func (*AnswerCount) ProtoMessage() {}
 
 func (x *AnswerCount) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[11]
+	mi := &file_mimir_v1_template_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1052,7 +1436,7 @@ func (x *AnswerCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerCount.ProtoReflect.Descriptor instead.
 func (*AnswerCount) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{11}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *AnswerCount) GetValue() string {
@@ -1081,7 +1465,7 @@ type CheckNote struct {
 
 func (x *CheckNote) Reset() {
 	*x = CheckNote{}
-	mi := &file_mimir_v1_template_proto_msgTypes[12]
+	mi := &file_mimir_v1_template_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1093,7 +1477,7 @@ func (x *CheckNote) String() string {
 func (*CheckNote) ProtoMessage() {}
 
 func (x *CheckNote) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[12]
+	mi := &file_mimir_v1_template_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1106,7 +1490,7 @@ func (x *CheckNote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckNote.ProtoReflect.Descriptor instead.
 func (*CheckNote) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{12}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *CheckNote) GetLevel() string {
@@ -1185,7 +1569,7 @@ const file_mimir_v1_template_proto_rawDesc = "" +
 	"\x1aGetTemplateExampleResponse\x12\x1b\n" +
 	"\tfile_name\x18\x01 \x01(\tR\bfileName\x12!\n" +
 	"\fcontent_type\x18\x02 \x01(\tR\vcontentType\x12\x12\n" +
-	"\x04data\x18\x03 \x01(\fR\x04data\"\xae\x04\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\"\xe2\x04\n" +
 	"\tDataCheck\x12\x12\n" +
 	"\x04rows\x18\x01 \x01(\x03R\x04rows\x12\x18\n" +
 	"\askipped\x18\x02 \x01(\x03R\askipped\x12#\n" +
@@ -1203,7 +1587,43 @@ const file_mimir_v1_template_proto_rawDesc = "" +
 	"\brows_min\x18\r \x01(\x03R\arowsMin\x12\x1b\n" +
 	"\trows_good\x18\x0e \x01(\x03R\browsGood\x12\x1d\n" +
 	"\n" +
-	"rows_great\x18\x0f \x01(\x03R\trowsGreat\"\xc1\x02\n" +
+	"rows_great\x18\x0f \x01(\x03R\trowsGreat\x122\n" +
+	"\bpictures\x18\x10 \x01(\v2\x16.mimir.v1.DataPicturesR\bpictures\"\xd3\x03\n" +
+	"\fDataPictures\x12\x12\n" +
+	"\x04rows\x18\x01 \x01(\x03R\x04rows\x120\n" +
+	"\asignals\x18\x02 \x03(\v2\x16.mimir.v1.ColumnSignalR\asignals\x12\x1a\n" +
+	"\btogether\x18\x03 \x03(\tR\btogether\x12\x16\n" +
+	"\x06matrix\x18\x04 \x03(\x02R\x06matrix\x12*\n" +
+	"\x06points\x18\x05 \x03(\v2\x12.mimir.v1.MapPointR\x06points\x12\x1f\n" +
+	"\vmap_answers\x18\x06 \x03(\tR\n" +
+	"mapAnswers\x12\x19\n" +
+	"\bmap_kept\x18\a \x01(\x02R\amapKept\x12%\n" +
+	"\x0emap_neighbours\x18\b \x01(\x02R\rmapNeighbours\x12\x1d\n" +
+	"\n" +
+	"map_chance\x18\t \x01(\x02R\tmapChance\x124\n" +
+	"\vanswer_bins\x18\n" +
+	" \x03(\v2\x13.mimir.v1.AnswerBinR\n" +
+	"answerBins\x12%\n" +
+	"\x0eanswer_clipped\x18\v \x01(\bR\ranswerClipped\x12\x19\n" +
+	"\bleft_out\x18\f \x03(\tR\aleftOut\x12#\n" +
+	"\rrising_answer\x18\r \x01(\tR\frisingAnswer\"\x91\x01\n" +
+	"\fColumnSignal\x12\x16\n" +
+	"\x06column\x18\x01 \x01(\tR\x06column\x12\x14\n" +
+	"\x05score\x18\x02 \x01(\x02R\x05score\x12\x1d\n" +
+	"\n" +
+	"gives_away\x18\x03 \x01(\bR\tgivesAway\x12$\n" +
+	"\vwith_answer\x18\x04 \x01(\x02H\x00R\n" +
+	"withAnswer\x88\x01\x01B\x0e\n" +
+	"\f_with_answer\"T\n" +
+	"\bMapPoint\x12\f\n" +
+	"\x01x\x18\x01 \x01(\x02R\x01x\x12\f\n" +
+	"\x01y\x18\x02 \x01(\x02R\x01y\x12\x16\n" +
+	"\x06answer\x18\x03 \x01(\x05R\x06answer\x12\x14\n" +
+	"\x05value\x18\x04 \x01(\x01R\x05value\"E\n" +
+	"\tAnswerBin\x12\x12\n" +
+	"\x04from\x18\x01 \x01(\x01R\x04from\x12\x0e\n" +
+	"\x02to\x18\x02 \x01(\x01R\x02to\x12\x14\n" +
+	"\x05count\x18\x03 \x01(\x03R\x05count\"\xc1\x02\n" +
 	"\vColumnCheck\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
@@ -1248,7 +1668,7 @@ func file_mimir_v1_template_proto_rawDescGZIP() []byte {
 	return file_mimir_v1_template_proto_rawDescData
 }
 
-var file_mimir_v1_template_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_mimir_v1_template_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_mimir_v1_template_proto_goTypes = []any{
 	(*TemplateCategory)(nil),           // 0: mimir.v1.TemplateCategory
 	(*TemplateColumn)(nil),             // 1: mimir.v1.TemplateColumn
@@ -1259,29 +1679,37 @@ var file_mimir_v1_template_proto_goTypes = []any{
 	(*GetTemplateExampleRequest)(nil),  // 6: mimir.v1.GetTemplateExampleRequest
 	(*GetTemplateExampleResponse)(nil), // 7: mimir.v1.GetTemplateExampleResponse
 	(*DataCheck)(nil),                  // 8: mimir.v1.DataCheck
-	(*ColumnCheck)(nil),                // 9: mimir.v1.ColumnCheck
-	(*FolderCheck)(nil),                // 10: mimir.v1.FolderCheck
-	(*AnswerCount)(nil),                // 11: mimir.v1.AnswerCount
-	(*CheckNote)(nil),                  // 12: mimir.v1.CheckNote
+	(*DataPictures)(nil),               // 9: mimir.v1.DataPictures
+	(*ColumnSignal)(nil),               // 10: mimir.v1.ColumnSignal
+	(*MapPoint)(nil),                   // 11: mimir.v1.MapPoint
+	(*AnswerBin)(nil),                  // 12: mimir.v1.AnswerBin
+	(*ColumnCheck)(nil),                // 13: mimir.v1.ColumnCheck
+	(*FolderCheck)(nil),                // 14: mimir.v1.FolderCheck
+	(*AnswerCount)(nil),                // 15: mimir.v1.AnswerCount
+	(*CheckNote)(nil),                  // 16: mimir.v1.CheckNote
 }
 var file_mimir_v1_template_proto_depIdxs = []int32{
 	1,  // 0: mimir.v1.Template.columns:type_name -> mimir.v1.TemplateColumn
 	2,  // 1: mimir.v1.Template.folders:type_name -> mimir.v1.TemplateFolder
 	0,  // 2: mimir.v1.ListTemplatesResponse.categories:type_name -> mimir.v1.TemplateCategory
 	3,  // 3: mimir.v1.ListTemplatesResponse.templates:type_name -> mimir.v1.Template
-	9,  // 4: mimir.v1.DataCheck.columns:type_name -> mimir.v1.ColumnCheck
-	11, // 5: mimir.v1.DataCheck.answers:type_name -> mimir.v1.AnswerCount
-	12, // 6: mimir.v1.DataCheck.notes:type_name -> mimir.v1.CheckNote
-	10, // 7: mimir.v1.DataCheck.folders:type_name -> mimir.v1.FolderCheck
-	4,  // 8: mimir.v1.TemplateService.ListTemplates:input_type -> mimir.v1.ListTemplatesRequest
-	6,  // 9: mimir.v1.TemplateService.GetTemplateExample:input_type -> mimir.v1.GetTemplateExampleRequest
-	5,  // 10: mimir.v1.TemplateService.ListTemplates:output_type -> mimir.v1.ListTemplatesResponse
-	7,  // 11: mimir.v1.TemplateService.GetTemplateExample:output_type -> mimir.v1.GetTemplateExampleResponse
-	10, // [10:12] is the sub-list for method output_type
-	8,  // [8:10] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	13, // 4: mimir.v1.DataCheck.columns:type_name -> mimir.v1.ColumnCheck
+	15, // 5: mimir.v1.DataCheck.answers:type_name -> mimir.v1.AnswerCount
+	16, // 6: mimir.v1.DataCheck.notes:type_name -> mimir.v1.CheckNote
+	14, // 7: mimir.v1.DataCheck.folders:type_name -> mimir.v1.FolderCheck
+	9,  // 8: mimir.v1.DataCheck.pictures:type_name -> mimir.v1.DataPictures
+	10, // 9: mimir.v1.DataPictures.signals:type_name -> mimir.v1.ColumnSignal
+	11, // 10: mimir.v1.DataPictures.points:type_name -> mimir.v1.MapPoint
+	12, // 11: mimir.v1.DataPictures.answer_bins:type_name -> mimir.v1.AnswerBin
+	4,  // 12: mimir.v1.TemplateService.ListTemplates:input_type -> mimir.v1.ListTemplatesRequest
+	6,  // 13: mimir.v1.TemplateService.GetTemplateExample:input_type -> mimir.v1.GetTemplateExampleRequest
+	5,  // 14: mimir.v1.TemplateService.ListTemplates:output_type -> mimir.v1.ListTemplatesResponse
+	7,  // 15: mimir.v1.TemplateService.GetTemplateExample:output_type -> mimir.v1.GetTemplateExampleResponse
+	14, // [14:16] is the sub-list for method output_type
+	12, // [12:14] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_template_proto_init() }
@@ -1289,13 +1717,14 @@ func file_mimir_v1_template_proto_init() {
 	if File_mimir_v1_template_proto != nil {
 		return
 	}
+	file_mimir_v1_template_proto_msgTypes[10].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_template_proto_rawDesc), len(file_mimir_v1_template_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

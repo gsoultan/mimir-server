@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mimir/v1/template.proto.
  */
 export const file_mimir_v1_template: GenFile = /*@__PURE__*/
-  fileDesc("ChdtaW1pci92MS90ZW1wbGF0ZS5wcm90bxIIbWltaXIudjEiSgoQVGVtcGxhdGVDYXRlZ29yeRIKCgJpZBgBIAEoCRINCgVsYWJlbBgCIAEoCRINCgVibHVyYhgDIAEoCRIMCgRpY29uGAQgASgJImEKDlRlbXBsYXRlQ29sdW1uEgwKBG5hbWUYASABKAkSDAoEa2luZBgCIAEoCRIPCgdtZWFuaW5nGAMgASgJEhAKCGV4YW1wbGVzGAQgAygJEhAKCG9wdGlvbmFsGAUgASgIIj4KDlRlbXBsYXRlRm9sZGVyEgwKBG5hbWUYASABKAkSDwoHbWVhbmluZxgCIAEoCRINCgVjb3VudBgDIAEoAyKRAwoIVGVtcGxhdGUSCgoCaWQYASABKAkSEAoIY2F0ZWdvcnkYAiABKAkSDAoEa2luZBgDIAEoCRIMCgRkYXRhGAQgASgJEgwKBG5hbWUYBSABKAkSEAoIcXVlc3Rpb24YBiABKAkSEAoIcHJlZGljdHMYByABKAkSEQoJcm93X21lYW5zGAggASgJEg4KBnNvdXJjZRgJIAEoCRIUCgxzb3VyY2Vfc2hvcnQYCiABKAkSEAoIcm93c19taW4YCyABKAMSEQoJcm93c19nb29kGAwgASgDEhIKCnJvd3NfZ3JlYXQYDSABKAMSDwoHYmFsYW5jZRgOIAEoCRINCgV0YWJsZRgPIAEoCRIMCgR0aXBzGBAgAygJEikKB2NvbHVtbnMYESADKAsyGC5taW1pci52MS5UZW1wbGF0ZUNvbHVtbhIpCgdmb2xkZXJzGBIgAygLMhgubWltaXIudjEuVGVtcGxhdGVGb2xkZXISFAoMYXJjaGl0ZWN0dXJlGBMgASgJEg0KBXF1ZXJ5GBQgASgJIhYKFExpc3RUZW1wbGF0ZXNSZXF1ZXN0Im4KFUxpc3RUZW1wbGF0ZXNSZXNwb25zZRIuCgpjYXRlZ29yaWVzGAEgAygLMhoubWltaXIudjEuVGVtcGxhdGVDYXRlZ29yeRIlCgl0ZW1wbGF0ZXMYAiADKAsyEi5taW1pci52MS5UZW1wbGF0ZSIwChlHZXRUZW1wbGF0ZUV4YW1wbGVSZXF1ZXN0EhMKC3RlbXBsYXRlX2lkGAEgASgJIlMKGkdldFRlbXBsYXRlRXhhbXBsZVJlc3BvbnNlEhEKCWZpbGVfbmFtZRgBIAEoCRIUCgxjb250ZW50X3R5cGUYAiABKAkSDAoEZGF0YRgDIAEoDCKKAwoJRGF0YUNoZWNrEgwKBHJvd3MYASABKAMSDwoHc2tpcHBlZBgCIAEoAxIVCg1hbnN3ZXJfY29sdW1uGAMgASgJEiYKB2NvbHVtbnMYBCADKAsyFS5taW1pci52MS5Db2x1bW5DaGVjaxIVCg1leHRyYV9jb2x1bW5zGAUgAygJEiYKB2Fuc3dlcnMYBiADKAsyFS5taW1pci52MS5BbnN3ZXJDb3VudBIiCgVub3RlcxgHIAMoCzITLm1pbWlyLnYxLkNoZWNrTm90ZRIWCg5taXNzaW5nX3Bob3RvcxgIIAMoCRIbChNtaXNzaW5nX3Bob3RvX2NvdW50GAkgASgDEiYKB2ZvbGRlcnMYCiADKAsyFS5taW1pci52MS5Gb2xkZXJDaGVjaxIPCgd2ZXJkaWN0GAsgASgJEhUKDW51bWJlcl9hbnN3ZXIYDCABKAgSEAoIcm93c19taW4YDSABKAMSEQoJcm93c19nb29kGA4gASgDEhIKCnJvd3NfZ3JlYXQYDyABKAMi2AEKC0NvbHVtbkNoZWNrEgwKBG5hbWUYASABKAkSDAoEa2luZBgCIAEoCRINCgVmb3VuZBgDIAEoCRISCgpmb3VuZF9raW5kGAQgASgJEg0KBWVtcHR5GAUgASgDEhIKCnVucmVhZGFibGUYBiABKAMSDQoFd29yZHMYByABKAESDgoGc3RhdHVzGAggASgJEg4KBmFuc3dlchgJIAEoCBIQCghvcHRpb25hbBgKIAEoCBIQCghkaXN0aW5jdBgLIAEoAxIUCgx0ZWxsc19hbnN3ZXIYDCABKAgiPQoLRm9sZGVyQ2hlY2sSDAoEbmFtZRgBIAEoCRIOCgZwaG90b3MYAiABKAMSEAoIZXhwZWN0ZWQYAyABKAgiKwoLQW5zd2VyQ291bnQSDQoFdmFsdWUYASABKAkSDQoFY291bnQYAiABKAMiNwoJQ2hlY2tOb3RlEg0KBWxldmVsGAEgASgJEg0KBXRpdGxlGAIgASgJEgwKBGJvZHkYAyABKAkyzgEKD1RlbXBsYXRlU2VydmljZRJVCg1MaXN0VGVtcGxhdGVzEh4ubWltaXIudjEuTGlzdFRlbXBsYXRlc1JlcXVlc3QaHy5taW1pci52MS5MaXN0VGVtcGxhdGVzUmVzcG9uc2UiA5ACARJkChJHZXRUZW1wbGF0ZUV4YW1wbGUSIy5taW1pci52MS5HZXRUZW1wbGF0ZUV4YW1wbGVSZXF1ZXN0GiQubWltaXIudjEuR2V0VGVtcGxhdGVFeGFtcGxlUmVzcG9uc2UiA5ACAUI3WjVnaXRodWIuY29tL2dzb3VsdGFuL21pbWlyLXNlcnZlci9nZW4vbWltaXIvdjE7bWltaXJ2MWIGcHJvdG8z");
+  fileDesc("ChdtaW1pci92MS90ZW1wbGF0ZS5wcm90bxIIbWltaXIudjEiSgoQVGVtcGxhdGVDYXRlZ29yeRIKCgJpZBgBIAEoCRINCgVsYWJlbBgCIAEoCRINCgVibHVyYhgDIAEoCRIMCgRpY29uGAQgASgJImEKDlRlbXBsYXRlQ29sdW1uEgwKBG5hbWUYASABKAkSDAoEa2luZBgCIAEoCRIPCgdtZWFuaW5nGAMgASgJEhAKCGV4YW1wbGVzGAQgAygJEhAKCG9wdGlvbmFsGAUgASgIIj4KDlRlbXBsYXRlRm9sZGVyEgwKBG5hbWUYASABKAkSDwoHbWVhbmluZxgCIAEoCRINCgVjb3VudBgDIAEoAyKRAwoIVGVtcGxhdGUSCgoCaWQYASABKAkSEAoIY2F0ZWdvcnkYAiABKAkSDAoEa2luZBgDIAEoCRIMCgRkYXRhGAQgASgJEgwKBG5hbWUYBSABKAkSEAoIcXVlc3Rpb24YBiABKAkSEAoIcHJlZGljdHMYByABKAkSEQoJcm93X21lYW5zGAggASgJEg4KBnNvdXJjZRgJIAEoCRIUCgxzb3VyY2Vfc2hvcnQYCiABKAkSEAoIcm93c19taW4YCyABKAMSEQoJcm93c19nb29kGAwgASgDEhIKCnJvd3NfZ3JlYXQYDSABKAMSDwoHYmFsYW5jZRgOIAEoCRINCgV0YWJsZRgPIAEoCRIMCgR0aXBzGBAgAygJEikKB2NvbHVtbnMYESADKAsyGC5taW1pci52MS5UZW1wbGF0ZUNvbHVtbhIpCgdmb2xkZXJzGBIgAygLMhgubWltaXIudjEuVGVtcGxhdGVGb2xkZXISFAoMYXJjaGl0ZWN0dXJlGBMgASgJEg0KBXF1ZXJ5GBQgASgJIhYKFExpc3RUZW1wbGF0ZXNSZXF1ZXN0Im4KFUxpc3RUZW1wbGF0ZXNSZXNwb25zZRIuCgpjYXRlZ29yaWVzGAEgAygLMhoubWltaXIudjEuVGVtcGxhdGVDYXRlZ29yeRIlCgl0ZW1wbGF0ZXMYAiADKAsyEi5taW1pci52MS5UZW1wbGF0ZSIwChlHZXRUZW1wbGF0ZUV4YW1wbGVSZXF1ZXN0EhMKC3RlbXBsYXRlX2lkGAEgASgJIlMKGkdldFRlbXBsYXRlRXhhbXBsZVJlc3BvbnNlEhEKCWZpbGVfbmFtZRgBIAEoCRIUCgxjb250ZW50X3R5cGUYAiABKAkSDAoEZGF0YRgDIAEoDCK0AwoJRGF0YUNoZWNrEgwKBHJvd3MYASABKAMSDwoHc2tpcHBlZBgCIAEoAxIVCg1hbnN3ZXJfY29sdW1uGAMgASgJEiYKB2NvbHVtbnMYBCADKAsyFS5taW1pci52MS5Db2x1bW5DaGVjaxIVCg1leHRyYV9jb2x1bW5zGAUgAygJEiYKB2Fuc3dlcnMYBiADKAsyFS5taW1pci52MS5BbnN3ZXJDb3VudBIiCgVub3RlcxgHIAMoCzITLm1pbWlyLnYxLkNoZWNrTm90ZRIWCg5taXNzaW5nX3Bob3RvcxgIIAMoCRIbChNtaXNzaW5nX3Bob3RvX2NvdW50GAkgASgDEiYKB2ZvbGRlcnMYCiADKAsyFS5taW1pci52MS5Gb2xkZXJDaGVjaxIPCgd2ZXJkaWN0GAsgASgJEhUKDW51bWJlcl9hbnN3ZXIYDCABKAgSEAoIcm93c19taW4YDSABKAMSEQoJcm93c19nb29kGA4gASgDEhIKCnJvd3NfZ3JlYXQYDyABKAMSKAoIcGljdHVyZXMYECABKAsyFi5taW1pci52MS5EYXRhUGljdHVyZXMiyQIKDERhdGFQaWN0dXJlcxIMCgRyb3dzGAEgASgDEicKB3NpZ25hbHMYAiADKAsyFi5taW1pci52MS5Db2x1bW5TaWduYWwSEAoIdG9nZXRoZXIYAyADKAkSDgoGbWF0cml4GAQgAygCEiIKBnBvaW50cxgFIAMoCzISLm1pbWlyLnYxLk1hcFBvaW50EhMKC21hcF9hbnN3ZXJzGAYgAygJEhAKCG1hcF9rZXB0GAcgASgCEhYKDm1hcF9uZWlnaGJvdXJzGAggASgCEhIKCm1hcF9jaGFuY2UYCSABKAISKAoLYW5zd2VyX2JpbnMYCiADKAsyEy5taW1pci52MS5BbnN3ZXJCaW4SFgoOYW5zd2VyX2NsaXBwZWQYCyABKAgSEAoIbGVmdF9vdXQYDCADKAkSFQoNcmlzaW5nX2Fuc3dlchgNIAEoCSJrCgxDb2x1bW5TaWduYWwSDgoGY29sdW1uGAEgASgJEg0KBXNjb3JlGAIgASgCEhIKCmdpdmVzX2F3YXkYAyABKAgSGAoLd2l0aF9hbnN3ZXIYBCABKAJIAIgBAUIOCgxfd2l0aF9hbnN3ZXIiPwoITWFwUG9pbnQSCQoBeBgBIAEoAhIJCgF5GAIgASgCEg4KBmFuc3dlchgDIAEoBRINCgV2YWx1ZRgEIAEoASI0CglBbnN3ZXJCaW4SDAoEZnJvbRgBIAEoARIKCgJ0bxgCIAEoARINCgVjb3VudBgDIAEoAyLYAQoLQ29sdW1uQ2hlY2sSDAoEbmFtZRgBIAEoCRIMCgRraW5kGAIgASgJEg0KBWZvdW5kGAMgASgJEhIKCmZvdW5kX2tpbmQYBCABKAkSDQoFZW1wdHkYBSABKAMSEgoKdW5yZWFkYWJsZRgGIAEoAxINCgV3b3JkcxgHIAEoARIOCgZzdGF0dXMYCCABKAkSDgoGYW5zd2VyGAkgASgIEhAKCG9wdGlvbmFsGAogASgIEhAKCGRpc3RpbmN0GAsgASgDEhQKDHRlbGxzX2Fuc3dlchgMIAEoCCI9CgtGb2xkZXJDaGVjaxIMCgRuYW1lGAEgASgJEg4KBnBob3RvcxgCIAEoAxIQCghleHBlY3RlZBgDIAEoCCIrCgtBbnN3ZXJDb3VudBINCgV2YWx1ZRgBIAEoCRINCgVjb3VudBgCIAEoAyI3CglDaGVja05vdGUSDQoFbGV2ZWwYASABKAkSDQoFdGl0bGUYAiABKAkSDAoEYm9keRgDIAEoCTLOAQoPVGVtcGxhdGVTZXJ2aWNlElUKDUxpc3RUZW1wbGF0ZXMSHi5taW1pci52MS5MaXN0VGVtcGxhdGVzUmVxdWVzdBofLm1pbWlyLnYxLkxpc3RUZW1wbGF0ZXNSZXNwb25zZSIDkAIBEmQKEkdldFRlbXBsYXRlRXhhbXBsZRIjLm1pbWlyLnYxLkdldFRlbXBsYXRlRXhhbXBsZVJlcXVlc3QaJC5taW1pci52MS5HZXRUZW1wbGF0ZUV4YW1wbGVSZXNwb25zZSIDkAIBQjdaNWdpdGh1Yi5jb20vZ3NvdWx0YW4vbWltaXItc2VydmVyL2dlbi9taW1pci92MTttaW1pcnYxYgZwcm90bzM");
 
 /**
  * TemplateCategory groups templates by line of business.
@@ -453,6 +453,14 @@ export type DataCheck = Message<"mimir.v1.DataCheck"> & {
    * @generated from field: int64 rows_great = 15;
    */
   rowsGreat: bigint;
+
+  /**
+   * pictures draw a table's columns and answers before any model learns
+   * from them; unset for photos and sounds, or a table under 20 rows.
+   *
+   * @generated from field: mimir.v1.DataPictures pictures = 16;
+   */
+  pictures?: DataPictures | undefined;
 };
 
 /**
@@ -461,6 +469,228 @@ export type DataCheck = Message<"mimir.v1.DataCheck"> & {
  */
 export const DataCheckSchema: GenMessage<DataCheck> = /*@__PURE__*/
   messageDesc(file_mimir_v1_template, 8);
+
+/**
+ * DataPictures are worked out from the rows of an uploaded table, or from
+ * a sample of them when there are many.
+ *
+ * @generated from message mimir.v1.DataPictures
+ */
+export type DataPictures = Message<"mimir.v1.DataPictures"> & {
+  /**
+   * rows is how many rows they come from.
+   *
+   * @generated from field: int64 rows = 1;
+   */
+  rows: bigint;
+
+  /**
+   * signals say how much each column on its own says about the answer,
+   * most first. Text, photo and ID columns aren't scored.
+   *
+   * @generated from field: repeated mimir.v1.ColumnSignal signals = 2;
+   */
+  signals: ColumnSignal[];
+
+  /**
+   * together names the number and yes-or-no columns that are compared
+   * with each other, at most 12, those that say most about the answer
+   * first; matrix holds how closely each pair rises and falls together,
+   * -1 to 1, row by row (len(together) squared).
+   *
+   * @generated from field: repeated string together = 3;
+   */
+  together: string[];
+
+  /**
+   * @generated from field: repeated float matrix = 4;
+   */
+  matrix: number[];
+
+  /**
+   * points place a sample of rows on two sides, the two that keep the
+   * most of how rows differ (principal components), at most 400.
+   *
+   * @generated from field: repeated mimir.v1.MapPoint points = 5;
+   */
+  points: MapPoint[];
+
+  /**
+   * map_answers are the answers points are coloured by, most common
+   * first, at most 6; a point of any other answer has answer -1. Empty
+   * when the answer is a number, which colours points by value.
+   *
+   * @generated from field: repeated string map_answers = 6;
+   */
+  mapAnswers: string[];
+
+  /**
+   * map_kept is the share of how the rows differ that the two sides
+   * keep, 0 to 1.
+   *
+   * @generated from field: float map_kept = 7;
+   */
+  mapKept: number;
+
+  /**
+   * map_neighbours is how often a point's nearest neighbours on the map
+   * share its answer, and map_chance how often they would by chance. For
+   * a number answer, map_neighbours is how closely a point's value
+   * follows its neighbours', -1 to 1, and map_chance is 0.
+   *
+   * @generated from field: float map_neighbours = 8;
+   */
+  mapNeighbours: number;
+
+  /**
+   * @generated from field: float map_chance = 9;
+   */
+  mapChance: number;
+
+  /**
+   * answer_bins count a number answer's values in 20 even steps; when
+   * answer_clipped, the first and last also hold the few rows beyond
+   * them, so a handful of very large or small values don't flatten the
+   * rest.
+   *
+   * @generated from field: repeated mimir.v1.AnswerBin answer_bins = 10;
+   */
+  answerBins: AnswerBin[];
+
+  /**
+   * @generated from field: bool answer_clipped = 11;
+   */
+  answerClipped: boolean;
+
+  /**
+   * left_out names columns that aren't drawn: text, photos and IDs.
+   *
+   * @generated from field: repeated string left_out = 12;
+   */
+  leftOut: string[];
+
+  /**
+   * rising_answer is the answer a column's with_answer rises towards,
+   * when the answer is one of two; empty otherwise.
+   *
+   * @generated from field: string rising_answer = 13;
+   */
+  risingAnswer: string;
+};
+
+/**
+ * Describes the message mimir.v1.DataPictures.
+ * Use `create(DataPicturesSchema)` to create a new message.
+ */
+export const DataPicturesSchema: GenMessage<DataPictures> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_template, 9);
+
+/**
+ * @generated from message mimir.v1.ColumnSignal
+ */
+export type ColumnSignal = Message<"mimir.v1.ColumnSignal"> & {
+  /**
+   * @generated from field: string column = 1;
+   */
+  column: string;
+
+  /**
+   * score is the share of the guesswork about the answer the column
+   * takes away on its own, 0 to 1 (uncertainty coefficient, less what
+   * chance alone would give).
+   *
+   * @generated from field: float score = 2;
+   */
+  score: number;
+
+  /**
+   * gives_away marks a column each of whose values goes with exactly one
+   * answer.
+   *
+   * @generated from field: bool gives_away = 3;
+   */
+  givesAway: boolean;
+
+  /**
+   * with_answer, for a number or yes-or-no column and an answer that is
+   * a number or one of two, says how closely the answer rises (towards 1)
+   * or falls (towards -1) as the column rises; for one of two answers,
+   * rising means more of DataPictures.rising_answer.
+   *
+   * @generated from field: optional float with_answer = 4;
+   */
+  withAnswer?: number | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.ColumnSignal.
+ * Use `create(ColumnSignalSchema)` to create a new message.
+ */
+export const ColumnSignalSchema: GenMessage<ColumnSignal> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_template, 10);
+
+/**
+ * @generated from message mimir.v1.MapPoint
+ */
+export type MapPoint = Message<"mimir.v1.MapPoint"> & {
+  /**
+   * @generated from field: float x = 1;
+   */
+  x: number;
+
+  /**
+   * @generated from field: float y = 2;
+   */
+  y: number;
+
+  /**
+   * answer is the point's place in map_answers, -1 for any other.
+   *
+   * @generated from field: int32 answer = 3;
+   */
+  answer: number;
+
+  /**
+   * value is the answer, when it is a number.
+   *
+   * @generated from field: double value = 4;
+   */
+  value: number;
+};
+
+/**
+ * Describes the message mimir.v1.MapPoint.
+ * Use `create(MapPointSchema)` to create a new message.
+ */
+export const MapPointSchema: GenMessage<MapPoint> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_template, 11);
+
+/**
+ * @generated from message mimir.v1.AnswerBin
+ */
+export type AnswerBin = Message<"mimir.v1.AnswerBin"> & {
+  /**
+   * @generated from field: double from = 1;
+   */
+  from: number;
+
+  /**
+   * @generated from field: double to = 2;
+   */
+  to: number;
+
+  /**
+   * @generated from field: int64 count = 3;
+   */
+  count: bigint;
+};
+
+/**
+ * Describes the message mimir.v1.AnswerBin.
+ * Use `create(AnswerBinSchema)` to create a new message.
+ */
+export const AnswerBinSchema: GenMessage<AnswerBin> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_template, 12);
 
 /**
  * @generated from message mimir.v1.ColumnCheck
@@ -556,7 +786,7 @@ export type ColumnCheck = Message<"mimir.v1.ColumnCheck"> & {
  * Use `create(ColumnCheckSchema)` to create a new message.
  */
 export const ColumnCheckSchema: GenMessage<ColumnCheck> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 9);
+  messageDesc(file_mimir_v1_template, 13);
 
 /**
  * @generated from message mimir.v1.FolderCheck
@@ -585,7 +815,7 @@ export type FolderCheck = Message<"mimir.v1.FolderCheck"> & {
  * Use `create(FolderCheckSchema)` to create a new message.
  */
 export const FolderCheckSchema: GenMessage<FolderCheck> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 10);
+  messageDesc(file_mimir_v1_template, 14);
 
 /**
  * @generated from message mimir.v1.AnswerCount
@@ -607,7 +837,7 @@ export type AnswerCount = Message<"mimir.v1.AnswerCount"> & {
  * Use `create(AnswerCountSchema)` to create a new message.
  */
 export const AnswerCountSchema: GenMessage<AnswerCount> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 11);
+  messageDesc(file_mimir_v1_template, 15);
 
 /**
  * @generated from message mimir.v1.CheckNote
@@ -636,7 +866,7 @@ export type CheckNote = Message<"mimir.v1.CheckNote"> & {
  * Use `create(CheckNoteSchema)` to create a new message.
  */
 export const CheckNoteSchema: GenMessage<CheckNote> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 12);
+  messageDesc(file_mimir_v1_template, 16);
 
 /**
  * TemplateService lists ready-made starting points for common questions:

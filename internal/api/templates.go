@@ -186,7 +186,9 @@ func describeTable(b []byte, target string, tpl *templates.Template, given map[s
 	}
 	d := store.Dataset{Kind: store.DatasetTable}
 	t.Describe(&d)
-	return d, templates.CheckTable(tpl, t, match, nil), nil
+	check := templates.CheckTable(tpl, t, match, nil)
+	check.Pictures = templates.Pictures(t)
+	return d, check, nil
 }
 
 // describePhotoTable reads a ZIP of a data.csv and its photos.
@@ -228,6 +230,7 @@ func describePhotoTable(b []byte, target string, tpl *templates.Template, given 
 	d.Skipped += int64(len(missing))
 	check := templates.CheckTable(tpl, t, match, missing)
 	check.Rows = d.Rows
+	check.Pictures = templates.Pictures(t)
 	return d, check, nil
 }
 

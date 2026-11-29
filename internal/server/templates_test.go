@@ -107,6 +107,12 @@ func TestTemplates(t *testing.T) {
 	if err != nil || cr.Msg.GetCheck().GetVerdict() == "bad" || cr.Msg.GetDataset().GetTarget() != "broke" || cr.Msg.GetCheck().GetColumns()[3].GetFound() != "speed" {
 		t.Fatalf("CheckDataset = %v, %v", cr, err)
 	}
+	// Both checks draw the table; Machine Type and speed say who breaks.
+	for _, pc := range []*mimirv1.DataPictures{ck.GetPictures(), cr.Msg.GetCheck().GetPictures()} {
+		if pc.GetRows() != 60 || len(pc.GetSignals()) != 7 || pc.GetSignals()[0].GetScore() < 0.9 || pc.GetRisingAnswer() != "yes" || len(pc.GetMapAnswers()) != 2 || len(pc.GetPoints()) != 60 {
+			t.Fatalf("pictures %v", pc)
+		}
+	}
 
 	// A picture model from photo folders, asked with a photo.
 	ds, err = own.datasets.CreateDataset(ctx, connect.NewRequest(&mimirv1.CreateDatasetRequest{Name: "Surfaces", TemplateId: "surface-defect", Example: true}))
@@ -116,6 +122,9 @@ func TestTemplates(t *testing.T) {
 	d = ds.Msg.GetDataset()
 	if d.GetKind() != mimirv1.DatasetKind_DATASET_KIND_PHOTOS || len(ds.Msg.GetCheck().GetFolders()) != 4 || !slices.Contains(d.GetArchitectures(), "photo-cnn") {
 		t.Fatalf("photo dataset %v, check %v", d, ds.Msg.GetCheck())
+	}
+	if ds.Msg.GetCheck().GetPictures() != nil {
+		t.Fatal("photo folders have no table to draw")
 	}
 	m = teach(t, own, d.GetId(), "photo-cnn", 2)
 	ex, _ = tpls.GetTemplateExample(ctx, connect.NewRequest(&mimirv1.GetTemplateExampleRequest{TemplateId: "surface-defect"}))

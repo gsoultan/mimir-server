@@ -136,6 +136,83 @@ message DataCheck {
   int64 rows_min = 13;
   int64 rows_good = 14;
   int64 rows_great = 15;
+  // pictures draw a table's columns and answers before any model learns
+  // from them; unset for photos and sounds, or a table under 20 rows.
+  DataPictures pictures = 16;
+}
+
+// DataPictures are worked out from the rows of an uploaded table, or from
+// a sample of them when there are many.
+message DataPictures {
+  // rows is how many rows they come from.
+  int64 rows = 1;
+  // signals say how much each column on its own says about the answer,
+  // most first. Text, photo and ID columns aren't scored.
+  repeated ColumnSignal signals = 2;
+  // together names the number and yes-or-no columns that are compared
+  // with each other, at most 12, those that say most about the answer
+  // first; matrix holds how closely each pair rises and falls together,
+  // -1 to 1, row by row (len(together) squared).
+  repeated string together = 3;
+  repeated float matrix = 4;
+  // points place a sample of rows on two sides, the two that keep the
+  // most of how rows differ (principal components), at most 400.
+  repeated MapPoint points = 5;
+  // map_answers are the answers points are coloured by, most common
+  // first, at most 6; a point of any other answer has answer -1. Empty
+  // when the answer is a number, which colours points by value.
+  repeated string map_answers = 6;
+  // map_kept is the share of how the rows differ that the two sides
+  // keep, 0 to 1.
+  float map_kept = 7;
+  // map_neighbours is how often a point's nearest neighbours on the map
+  // share its answer, and map_chance how often they would by chance. For
+  // a number answer, map_neighbours is how closely a point's value
+  // follows its neighbours', -1 to 1, and map_chance is 0.
+  float map_neighbours = 8;
+  float map_chance = 9;
+  // answer_bins count a number answer's values in 20 even steps; when
+  // answer_clipped, the first and last also hold the few rows beyond
+  // them, so a handful of very large or small values don't flatten the
+  // rest.
+  repeated AnswerBin answer_bins = 10;
+  bool answer_clipped = 11;
+  // left_out names columns that aren't drawn: text, photos and IDs.
+  repeated string left_out = 12;
+  // rising_answer is the answer a column's with_answer rises towards,
+  // when the answer is one of two; empty otherwise.
+  string rising_answer = 13;
+}
+
+message ColumnSignal {
+  string column = 1;
+  // score is the share of the guesswork about the answer the column
+  // takes away on its own, 0 to 1 (uncertainty coefficient, less what
+  // chance alone would give).
+  float score = 2;
+  // gives_away marks a column each of whose values goes with exactly one
+  // answer.
+  bool gives_away = 3;
+  // with_answer, for a number or yes-or-no column and an answer that is
+  // a number or one of two, says how closely the answer rises (towards 1)
+  // or falls (towards -1) as the column rises; for one of two answers,
+  // rising means more of DataPictures.rising_answer.
+  optional float with_answer = 4;
+}
+
+message MapPoint {
+  float x = 1;
+  float y = 2;
+  // answer is the point's place in map_answers, -1 for any other.
+  int32 answer = 3;
+  // value is the answer, when it is a number.
+  double value = 4;
+}
+
+message AnswerBin {
+  double from = 1;
+  double to = 2;
+  int64 count = 3;
 }
 
 message ColumnCheck {
