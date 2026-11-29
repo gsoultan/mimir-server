@@ -117,7 +117,7 @@ func reportProto(r *store.Report) *mimirv1.RunReport {
 		Baseline: r.Baseline, BaselineLabel: r.BaselineLabel, Copies: int64(r.Copies),
 		Ap50: r.AP50, Ap75: r.AP75, Tokens: r.Tokens, BeforeAccuracy: r.BeforeAccuracy, BeforeLoss: r.BeforeLoss,
 		Learned: r.Learned,
-		Across: r.Across, Up: r.Up, Tag: r.Tag, Shown: r.Shown,
+		Across:  r.Across, Up: r.Up, Tag: r.Tag, Shown: r.Shown,
 	}
 	for _, s := range r.Spots {
 		out.Spots = append(out.Spots, &mimirv1.MapSpot{X: s.X, Y: s.Y, Tag: s.Tag})
