@@ -19,6 +19,7 @@ import (
 	"slices"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
+	"github.com/gsoultan/mimir-server/internal/picture"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/training"
 )
@@ -309,15 +310,8 @@ func placeRows(p *mimirv1.DataPictures, tab *training.Table, rows []int, cols []
 		z = z[:n*cz]
 		d = cz
 	}
-	total := 0.0
-	for _, v := range z {
-		total += v * v
-	}
-	v1, l1 := topDirection(z, n, d, nil, rng)
-	v2, l2 := topDirection(z, n, d, v1, rng)
-	if total > 0 {
-		p.MapKept = float32(clamp((l1+l2)/total, 0, 1))
-	}
+	v1, v2, share := picture.Plane(z, n, d, rng)
+	p.MapKept = float32(share)
 
 	// Which answers get a colour of their own.
 	place := map[int32]int32{}
@@ -377,7 +371,7 @@ func placeRows(p *mimirv1.DataPictures, tab *training.Table, rows []int, cols []
 	slices.Sort(chosen)
 	for _, i := range chosen {
 		row := z[i*d : (i+1)*d]
-		pt := &mimirv1.MapPoint{X: float32(dot(row, v1)), Y: float32(dot(row, v2)), Answer: answerOf(rows[i])}
+		pt := &mimirv1.MapPoint{X: float32(picture.Dot(row, v1)), Y: float32(picture.Dot(row, v2)), Answer: answerOf(rows[i])}
 		if number || tab.Numeric && len(tab.V) == tab.Rows {
 			pt.Value = float64(tab.V[rows[i]])
 		}
@@ -468,82 +462,6 @@ func answerSpread(p *mimirv1.DataPictures, v []float32) {
 		i := int((x - lo) / step)
 		p.AnswerBins[min(max(i, 0), answerBins-1)].Count++
 	}
-}
-
-// topDirection finds the direction along which the rows of z (n × d)
-// spread the most, other than along not, by power iteration; it returns
-// it with the spread along it (the sum of squares).
-func topDirection(z []float64, n, d int, not []float64, rng *rand.Rand) ([]float64, float64) {
-	v := make([]float64, d)
-	for i := range v {
-		v[i] = rng.Float64() - 0.5
-	}
-	u := make([]float64, n)
-	l := 0.0
-	for range 100 {
-		if not != nil {
-			axpy(-dot(v, not), not, v)
-		}
-		if !normalize(v) {
-			return v, 0
-		}
-		for i := range n {
-			u[i] = dot(z[i*d:(i+1)*d], v)
-		}
-		w := make([]float64, d)
-		for i := range n {
-			axpy(u[i], z[i*d:(i+1)*d], w)
-		}
-		next := math.Sqrt(dot(w, w))
-		v = w
-		if math.Abs(next-l) <= 1e-9*max(next, 1) {
-			l = next
-			break
-		}
-		l = next
-	}
-	if not != nil {
-		axpy(-dot(v, not), not, v)
-	}
-	normalize(v)
-	// Point it the same way every time: its largest part positive.
-	big := 0
-	for i := range v {
-		if math.Abs(v[i]) > math.Abs(v[big]) {
-			big = i
-		}
-	}
-	if v[big] < 0 {
-		for i := range v {
-			v[i] = -v[i]
-		}
-	}
-	return v, l
-}
-
-func dot(a, b []float64) float64 {
-	s := 0.0
-	for i := range a {
-		s += a[i] * b[i]
-	}
-	return s
-}
-
-func axpy(a float64, x, y []float64) {
-	for i := range x {
-		y[i] += a * x[i]
-	}
-}
-
-func normalize(v []float64) bool {
-	n := math.Sqrt(dot(v, v))
-	if n == 0 || math.IsNaN(n) {
-		return false
-	}
-	for i := range v {
-		v[i] /= n
-	}
-	return true
 }
 
 // steps cuts numbers into at most k steps of about as many rows each;

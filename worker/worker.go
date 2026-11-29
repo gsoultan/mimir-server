@@ -110,6 +110,9 @@ type Settings struct {
 	// Rules, when set, keep a boosted-tree model's answer going one way
 	// as a number column rises.
 	Rules []Rule
+	// Groups, from 2 to 8, is how many groups a grouping makes, in place
+	// of the number that fits best; 0 picks the best.
+	Groups int
 }
 
 // Rule says which way a model's answer goes as a number column rises:
@@ -858,7 +861,7 @@ func (w *worker) train(ctx context.Context, t *mimirv1.TrainTask) {
 	}
 	task := TrainTask{
 		JobID: t.JobId, Architecture: t.Architecture,
-		Settings:    Settings{Epochs: int(t.GetSettings().GetEpochs()), BatchSize: int(t.GetSettings().GetBatchSize()), LearningRate: t.GetSettings().GetLearningRate(), HoldOut: t.GetSettings().GetHoldOut(), Layers: layersFromProto(t.GetSettings().GetLayers()), Balance: t.GetSettings().GetBalance(), Rules: rulesFromProto(t.GetSettings().GetRules())},
+		Settings:    Settings{Epochs: int(t.GetSettings().GetEpochs()), BatchSize: int(t.GetSettings().GetBatchSize()), LearningRate: t.GetSettings().GetLearningRate(), HoldOut: t.GetSettings().GetHoldOut(), Layers: layersFromProto(t.GetSettings().GetLayers()), Balance: t.GetSettings().GetBalance(), Rules: rulesFromProto(t.GetSettings().GetRules()), Groups: int(t.GetSettings().GetGroups())},
 		Dataset:     Dataset{Kind: kind, CSV: t.Csv, Target: t.Target, Archive: t.Archive, Text: t.Text, Columns: columnsFromProto(t.Columns)},
 		History:     epochsFromProto(t.History),
 		BaseWeights: t.BaseWeights, BaseLabels: t.BaseLabels, BaseFeatures: t.BaseFeatures, BaseAdapter: t.BaseAdapter,

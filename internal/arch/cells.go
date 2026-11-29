@@ -32,6 +32,7 @@ import (
 	"github.com/gsoultan/mimir/tree"
 	"github.com/gsoultan/mimir/vision"
 
+	"github.com/gsoultan/mimir-server/internal/picture"
 	"github.com/gsoultan/mimir-server/internal/schema"
 )
 
@@ -62,6 +63,9 @@ type Cells struct {
 	Target string
 	// Kinds are the column kinds the table was first read with.
 	Kinds map[string]schema.Kind
+	// Groups, when 2 or more, is how many groups a grouping makes, in
+	// place of the number that fits best.
+	Groups int
 }
 
 // Learned is what a Learner's Cells made.
@@ -79,6 +83,8 @@ type Learned struct {
 	// found in each photo kept aside and what is really there, for a
 	// detailed report; empty when no photo was kept aside.
 	Found, Truth [][]vision.Detection
+	// Grouping sums up a grouping model's groups for its pictures.
+	Grouping *picture.Grouping
 }
 
 // errCells reports a table a Cells learner can't learn from; its message
@@ -158,11 +164,16 @@ var groups = &Learner{
 			return Learned{}, cellsError("no column holds numbers, categories or text to group by")
 		}
 		most := min(8, n-1)
-		var best *cluster.Means
-		score := math.Inf(-1)
-		consider := func(m *cluster.Means) {
-			if s := m.Silhouette(x, 1); s > score {
-				best, score = m, s
+		// The best grouping of each number of groups, and how it was found.
+		type tried struct {
+			m      *cluster.Means
+			score  float64
+			method string
+		}
+		byK := map[int]tried{}
+		consider := func(k int, m *cluster.Means, method string) {
+			if s := m.Silhouette(x, 1); byK[k].m == nil || s > byK[k].score {
+				byK[k] = tried{m, s, method}
 			}
 		}
 		steps := most - 1
@@ -174,7 +185,7 @@ var groups = &Learner{
 			if err != nil {
 				return Learned{}, err
 			}
-			consider(m)
+			consider(k, m, "k-means")
 			if progress != nil {
 				progress(k-1, steps)
 			}
@@ -183,23 +194,43 @@ var groups = &Learner{
 		// finds groups of uneven size that k-means splits or merges. It
 		// holds the distance between every pair of rows, so only tables
 		// small enough.
-		if n <= wardRows {
+		if n <= wardRows && most >= 2 {
 			l, err := cluster.Agglomerative(ctx, x, f, 2)
 			if err != nil {
 				return Learned{}, err
 			}
 			for k := 2; k <= most; k++ {
-				consider(l.Centers(x, k))
+				consider(k, l.Centers(x, k), "ward")
 				if progress != nil {
 					progress(most-1+k-1, steps)
 				}
 			}
 		}
-		if best == nil {
+		if len(byK) == 0 {
 			return Learned{}, cellsError("at least 3 rows are needed to find groups")
 		}
+		chosen, forced := 0, false
+		if c.Groups >= 2 {
+			if c.Groups > most {
+				return Learned{}, cellsError("%d groups need at least %d rows; there are %d", c.Groups, c.Groups+1, n)
+			}
+			chosen, forced = c.Groups, true
+		} else {
+			for k := 2; k <= most; k++ {
+				if chosen == 0 || byK[k].score > byK[chosen].score {
+					chosen = k
+				}
+			}
+		}
+		best := byK[chosen].m
+		names := groupNames(best, cols)
+		g := picture.Describe(x, best.Scaler.Transform(x), f, best.Assign(x), best.K(), cols, names)
+		g.Chosen, g.Forced = chosen, forced
+		for k := 2; k <= most; k++ {
+			g.Fits = append(g.Fits, picture.Fit{K: k, Score: byK[k].score, Method: byK[k].method})
+		}
 		s, err := shapeJSON(best.Shape())
-		return Learned{Module: best.Module(), Shape: s, Columns: cols, Labels: groupNames(best, cols)}, err
+		return Learned{Module: best.Module(), Shape: s, Columns: cols, Labels: names, Grouping: &g}, err
 	},
 	Build: func(shape string) (nn.Module, error) {
 		var s cluster.Shape

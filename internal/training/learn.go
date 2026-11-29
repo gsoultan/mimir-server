@@ -157,6 +157,7 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 	if err != nil {
 		return Result{}, err
 	}
+	c.Groups = t.Settings.Groups
 	start, last := time.Now(), time.Time{}
 	progress(0, 0, 1, nil)
 	got, err := t.Arch.Learner.Cells(ctx, c, func(done, total int) {
@@ -178,9 +179,15 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 		return Result{}, fmt.Errorf("couldn't save the model: %w", err)
 	}
 	features := schema.Features(got.Columns)
+	var report *store.Report
+	if got.Grouping != nil {
+		// A grouping has no answers to score; its report says how the
+		// groups came out, for the run's pictures.
+		report = &store.Report{Kind: "groups", Examples: got.Grouping.Rows, OnTraining: true, SizeBytes: int64(buf.Len()), Groups: got.Grouping}
+	}
 	return Result{
 		Weights: buf.Bytes(), History: history, Features: features, Columns: got.Columns,
-		Spec: arch.Spec{InputShape: []int{len(features)}, Labels: got.Labels},
+		Spec: arch.Spec{InputShape: []int{len(features)}, Labels: got.Labels}, Report: report,
 	}, nil
 }
 
