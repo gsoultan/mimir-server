@@ -228,6 +228,78 @@ service TrainingService {
   rpc CompareJobs(CompareJobsRequest) returns (CompareJobsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // StartStudy finds out whether more examples would help a finished
+  // run: in the background it teaches the run's model again on parts of
+  // its examples. The run and its model don't change. Cancel it with
+  // CancelJob on the study's id.
+  rpc StartStudy(StartStudyRequest) returns (StartStudyResponse);
+  // GetStudy returns a run's newest study, and whether one can be made.
+  rpc GetStudy(GetStudyRequest) returns (GetStudyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message StartStudyRequest {
+  // job_id is the finished run to study.
+  string job_id = 1;
+}
+
+message StartStudyResponse {
+  Job study = 1;
+}
+
+message GetStudyRequest {
+  string job_id = 1;
+}
+
+message GetStudyResponse {
+  // study is the run's newest study, unset when it has none. Its progress
+  // is step out of steps_per_epoch; its report.study holds what it found.
+  Job study = 1;
+  // can_study says a study can be made of the run; why_not says why not.
+  bool can_study = 2;
+  string why_not = 3;
+  // fits is how many times a study teaches the model.
+  int32 fits = 4;
+}
+
+// StudyReport is what teaching a run's model again on parts of its
+// examples showed. Scores are the share of right answers, or for a number
+// model the share within 10% of the real one, from 0 to 1.
+message StudyReport {
+  // fits is how many times it was taught.
+  int32 fits = 1;
+  // curve scores it after learning from more and more of the run's
+  // examples, fewest first.
+  repeated StudyPoint curve = 2;
+  // splits score it taught on all but a fifth of the examples and scored
+  // on that fifth, each fifth in turn.
+  repeated double splits = 3;
+  // passes score a network after each pass over its examples; ran is how
+  // many passes the run made.
+  repeated StudyPass passes = 4;
+  int32 ran = 5;
+  // unbalanced says the run made up rows of rare answers and the study
+  // learned from the real rows alone.
+  bool unbalanced = 6;
+  // by_date names the date column the run kept its latest examples aside
+  // by; the splits are still picked at random.
+  string by_date = 7;
+}
+
+// StudyPoint scores a model taught on rows examples: test on the examples
+// kept aside, learned on those it learned from.
+message StudyPoint {
+  int64 rows = 1;
+  double test = 2;
+  double learned = 3;
+}
+
+// StudyPass scores a network after pass passes over its examples.
+message StudyPass {
+  int32 pass = 1;
+  double test = 2;
+  double learned = 3;
 }
 
 message CompareJobsRequest {
@@ -488,10 +560,16 @@ message TrainingSettings {
   // types whose rules flag is set, and for yes-or-no answers the chance
   // of the second label.
   repeated ColumnRule rules = 7;
+  // groups, from 2 to 8, is how many groups a grouping model makes, in
+  // place of the number that fits best. 0 picks the best.
+  int32 groups = 8;
+  // study, set by the server for a study run (StartStudy), teaches the
+  // model again on parts of its examples instead of making a model.
+  bool study = 9;
   // also, for model types whose also flag is set, names more number
   // columns the model learns to answer beside the dataset's answer
   // column, all from the same row: at most 8, none of them the answer.
-  repeated string also = 8;
+  repeated string also = 10;
 }
 
 // ColumnRule says which way a model's answer goes as a number column
@@ -675,16 +753,24 @@ message RunReport {
   // classes' order (class and ranked models).
   repeated int64 learned = 34;
 
+  // Grouping models (kind "groups"): how its groups came out. They were
+  // found in every row, so examples counts them all and on_training is set.
+  GroupReport groups = 35;
+
+  // Studies (kind "study"): what teaching it again on parts of its
+  // examples showed. examples counts those kept aside.
+  StudyReport study = 36;
+
   // Maps of rows (kind "map"): spots are some rows on the map, coloured
   // by their value of tag, a column, when it is set. across and up name
   // the columns that most move a row right and up, with a leading "-"
   // for those that move it left or down, the most first. shown is the
   // share of how the rows differ that the map shows.
-  repeated MapSpot spots = 35;
-  repeated string across = 36;
-  repeated string up = 37;
-  string tag = 38;
-  double shown = 39;
+  repeated MapSpot spots = 37;
+  repeated string across = 38;
+  repeated string up = 39;
+  string tag = 40;
+  double shown = 41;
 }
 
 // MapSpot is one row on a map of rows.
@@ -692,6 +778,67 @@ message MapSpot {
   double x = 1;
   double y = 2;
   string tag = 3;
+}
+
+// GroupReport is what a grouping's pictures show.
+message GroupReport {
+  // rows is how many rows were grouped.
+  int64 rows = 1;
+  // fits score each number of groups tried, 2 to 8, by the mean
+  // silhouette of its best grouping: how much nearer each row is to its
+  // own group than to the next nearest, -1 to 1.
+  repeated GroupFit fits = 2;
+  // chosen is how many groups the model makes; forced says that number
+  // was set when teaching, rather than picked as the best fit.
+  int32 chosen = 3;
+  bool forced = 4;
+  // groups describe each group, in the model's order.
+  repeated GroupSummary groups = 5;
+  // points place a sample of rows, at most 400, on the two sides they
+  // spread most on (principal components); kept is the share of the
+  // spread those two keep, 0 to 1.
+  repeated GroupPoint points = 6;
+  double kept = 7;
+}
+
+message GroupFit {
+  int32 k = 1;
+  double score = 2;
+  // method is "k-means" or "ward" (Ward's hierarchy).
+  string method = 3;
+}
+
+message GroupSummary {
+  string name = 1;
+  int64 rows = 2;
+  // fit is its rows' mean silhouette; fit_bins count a sample of them by
+  // silhouette in 20 even steps from -1 to 1.
+  double fit = 3;
+  repeated int64 fit_bins = 4;
+  // traits are what sets it apart most, most first, at most 4.
+  repeated GroupTrait traits = 5;
+}
+
+// GroupTrait is a column whose values differ in a group from all the
+// rows: a number column's average in the group and everywhere, or the
+// share of rows saying yes (a yes-or-no column) or holding value (a
+// category column). z is how far the group lies from everyone, in
+// standard deviations.
+message GroupTrait {
+  string column = 1;
+  string kind = 2;
+  string value = 3;
+  double group = 4;
+  double all = 5;
+  double z = 6;
+}
+
+message GroupPoint {
+  float x = 1;
+  float y = 2;
+  int32 group = 3;
+  // fit is the row's silhouette.
+  float fit = 4;
 }
 
 // AnswerCurve counts a label's scored examples by the chance the model

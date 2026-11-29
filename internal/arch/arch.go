@@ -227,6 +227,9 @@ type Architecture struct {
 	// Also says it can learn more number columns beside the answer, all
 	// at once (Cells.Also).
 	Also bool
+	// Groups says it sorts rows into groups and can be told how many
+	// (Cells.Groups).
+	Groups bool
 	// Spec is the fixed shape and labels, or zero when they come from the
 	// dataset.
 	Spec Spec

@@ -450,11 +450,13 @@ func _assertTrainingJobShape(m m0.TrainingJob) {
 		m.Balance,
 		m.Rules,
 		m.Also,
+		m.Groups,
 		m.MinNewRows,
 		m.TrainedRows,
 		m.CheckTime,
 		m.CheckNote,
 		m.Report,
+		m.StudyOf,
 	}
 }
 

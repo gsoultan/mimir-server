@@ -32,6 +32,7 @@ import (
 	"github.com/gsoultan/mimir/tree"
 	"github.com/gsoultan/mimir/vision"
 
+	"github.com/gsoultan/mimir-server/internal/picture"
 	"github.com/gsoultan/mimir-server/internal/schema"
 )
 
@@ -65,6 +66,9 @@ type Cells struct {
 	Also []string
 	// Kinds are the column kinds the table was first read with.
 	Kinds map[string]schema.Kind
+	// Groups, when 2 or more, is how many groups a grouping makes, in
+	// place of the number that fits best.
+	Groups int
 }
 
 // Learned is what a Learner's Cells made.
@@ -85,6 +89,8 @@ type Learned struct {
 	// Map is, for a model that draws rows on a map, some rows on it and
 	// what its sides mean; nil otherwise.
 	Map *MapView
+	// Grouping sums up a grouping model's groups for its pictures.
+	Grouping *picture.Grouping
 }
 
 // errCells reports a table a Cells learner can't learn from; its message
@@ -164,11 +170,16 @@ var groups = &Learner{
 			return Learned{}, cellsError("no column holds numbers, categories or text to group by")
 		}
 		most := min(8, n-1)
-		var best *cluster.Means
-		score := math.Inf(-1)
-		consider := func(m *cluster.Means) {
-			if s := m.Silhouette(x, 1); s > score {
-				best, score = m, s
+		// The best grouping of each number of groups, and how it was found.
+		type tried struct {
+			m      *cluster.Means
+			score  float64
+			method string
+		}
+		byK := map[int]tried{}
+		consider := func(k int, m *cluster.Means, method string) {
+			if s := m.Silhouette(x, 1); byK[k].m == nil || s > byK[k].score {
+				byK[k] = tried{m, s, method}
 			}
 		}
 		steps := most - 1
@@ -180,7 +191,7 @@ var groups = &Learner{
 			if err != nil {
 				return Learned{}, err
 			}
-			consider(m)
+			consider(k, m, "k-means")
 			if progress != nil {
 				progress(k-1, steps)
 			}
@@ -189,23 +200,43 @@ var groups = &Learner{
 		// finds groups of uneven size that k-means splits or merges. It
 		// holds the distance between every pair of rows, so only tables
 		// small enough.
-		if n <= wardRows {
+		if n <= wardRows && most >= 2 {
 			l, err := cluster.Agglomerative(ctx, x, f, 2)
 			if err != nil {
 				return Learned{}, err
 			}
 			for k := 2; k <= most; k++ {
-				consider(l.Centers(x, k))
+				consider(k, l.Centers(x, k), "ward")
 				if progress != nil {
 					progress(most-1+k-1, steps)
 				}
 			}
 		}
-		if best == nil {
+		if len(byK) == 0 {
 			return Learned{}, cellsError("at least 3 rows are needed to find groups")
 		}
+		chosen, forced := 0, false
+		if c.Groups >= 2 {
+			if c.Groups > most {
+				return Learned{}, cellsError("%d groups need at least %d rows; there are %d", c.Groups, c.Groups+1, n)
+			}
+			chosen, forced = c.Groups, true
+		} else {
+			for k := 2; k <= most; k++ {
+				if chosen == 0 || byK[k].score > byK[chosen].score {
+					chosen = k
+				}
+			}
+		}
+		best := byK[chosen].m
+		names := groupNames(best, cols)
+		g := picture.Describe(x, best.Scaler.Transform(x), f, best.Assign(x), best.K(), cols, names)
+		g.Chosen, g.Forced = chosen, forced
+		for k := 2; k <= most; k++ {
+			g.Fits = append(g.Fits, picture.Fit{K: k, Score: byK[k].score, Method: byK[k].method})
+		}
 		s, err := shapeJSON(best.Shape())
-		return Learned{Module: best.Module(), Shape: s, Columns: cols, Labels: groupNames(best, cols)}, err
+		return Learned{Module: best.Module(), Shape: s, Columns: cols, Labels: names, Grouping: &g}, err
 	},
 	Build: func(shape string) (nn.Module, error) {
 		var s cluster.Shape
@@ -216,31 +247,92 @@ var groups = &Learner{
 	},
 }
 
-// groupNames names each group after the feature that sets it apart most:
-// "Group 2: high temp_c".
+// groupNames names each group after the features that set it apart
+// most: "Group 2: high temp_c". When two groups would share a name, each
+// adds its next feature until they differ, at most three:
+// "Group 1: region north, high spend" and "Group 3: region north, low
+// spend".
 func groupNames(m *cluster.Means, cols []schema.Column) []string {
 	features := schema.Features(cols)
 	kinds := make([]schema.Kind, 0, len(features))
-	for _, c := range cols {
+	owner := make([]int, 0, len(features))
+	for i, c := range cols {
 		for range c.Width() {
 			kinds = append(kinds, c.Kind)
+			owner = append(owner, i)
+		}
+	}
+	words := make([][]string, m.K())
+	for a := range words {
+		center := m.Centers[a*m.Features : (a+1)*m.Features]
+		words[a] = traitWords(center, features, kinds, owner)
+	}
+	used := make([]int, m.K())
+	for a := range used {
+		used[a] = min(1, len(words[a]))
+	}
+	for range 2 {
+		clash := make([]bool, len(words))
+		for a := range words {
+			for b := range a {
+				if used[a] > 0 && slices.Equal(words[a][:used[a]], words[b][:used[b]]) {
+					clash[a], clash[b] = true, true
+				}
+			}
+		}
+		grew := false
+		for a, c := range clash {
+			if c && used[a] < min(3, len(words[a])) {
+				used[a]++
+				grew = true
+			}
+		}
+		if !grew {
+			break
 		}
 	}
 	out := make([]string, m.K())
 	for a := range out {
-		center := m.Centers[a*m.Features : (a+1)*m.Features]
-		best, far := -1, 0.0
-		for j, v := range center {
-			if kinds[j] != schema.Text && math.Abs(float64(v)) > far {
-				best, far = j, math.Abs(float64(v))
-			}
-		}
 		out[a] = fmt.Sprintf("Group %d", a+1)
-		if best < 0 || far < 0.25 {
+		if used[a] > 0 {
+			out[a] += ": " + strings.Join(words[a][:used[a]], ", ")
+		}
+	}
+	return out
+}
+
+// traitWords puts a group's center into words, the column furthest from
+// the average first, one word per column, leaving out text and features
+// under a quarter of a spread away. owner is the column each feature
+// comes from. A category column is named by the value the group holds
+// more often than everyone ("region north") and only by one it holds
+// less often ("not region north") when none stands out.
+func traitWords(center []float32, features []string, kinds []schema.Kind, owner []int) []string {
+	order := make([]int, 0, len(center))
+	for j, v := range center {
+		if kinds[j] != schema.Text && math.Abs(float64(v)) >= 0.25 {
+			order = append(order, j)
+		}
+	}
+	slices.SortStableFunc(order, func(i, j int) int {
+		return cmp.Compare(math.Abs(float64(center[j])), math.Abs(float64(center[i])))
+	})
+	out := make([]string, 0, len(order))
+	said := map[int]bool{}
+	for _, j := range order {
+		if said[owner[j]] {
 			continue
 		}
-		name, high := features[best], center[best] > 0
-		switch kinds[best] {
+		said[owner[j]] = true
+		if kinds[j] == schema.Category && center[j] < 0 {
+			for k := range center {
+				if owner[k] == owner[j] && center[k] >= 0.25 && (center[j] < 0 || center[k] > center[j]) {
+					j = k
+				}
+			}
+		}
+		name, high := features[j], center[j] > 0
+		switch kinds[j] {
 		case schema.Category:
 			name = strings.Replace(name, "=", " ", 1)
 			if !high {
@@ -257,7 +349,7 @@ func groupNames(m *cluster.Means, cols []schema.Column) []string {
 				name = "low " + name
 			}
 		}
-		out[a] += ": " + name
+		out = append(out, name)
 	}
 	return out
 }

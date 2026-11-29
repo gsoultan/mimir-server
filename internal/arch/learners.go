@@ -562,7 +562,7 @@ var learned = []Architecture{
 		Name:        "find-groups",
 		Title:       "Find groups",
 		Description: "Sorts the rows into a few groups of similar ones, like kinds of customers, with no answers to learn from. It picks how many groups fit best, from 2 to 8, and names each after what sets it apart.",
-		Input:       Table, AnyText: true, Target: NoTarget, Learner: groups,
+		Input:       Table, AnyText: true, Target: NoTarget, Learner: groups, Groups: true,
 	},
 	{
 		Name:        "odd-one",

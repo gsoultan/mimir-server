@@ -167,6 +167,8 @@ var Required = map[string]Permission{
 	"/mimir.v1.DatasetService/RefreshDataset":      ModelsWrite,
 	"/mimir.v1.TrainingService/SetRepeat":          ModelsWrite,
 	"/mimir.v1.TrainingService/CompareJobs":        ModelsWrite,
+	"/mimir.v1.TrainingService/StartStudy":         ModelsWrite,
+	"/mimir.v1.TrainingService/GetStudy":           ModelsWrite,
 	"/mimir.v1.BenchmarkService/ListBenchmarks":    ModelsWrite,
 	"/mimir.v1.BenchmarkService/GetBenchmark":      ModelsWrite,
 	"/mimir.v1.BenchmarkService/CreateBenchmark":   ModelsWrite,

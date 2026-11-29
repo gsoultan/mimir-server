@@ -37,7 +37,9 @@ import (
 
 // learn fits a Learner architecture's model to the whole training table at
 // once, then scores it as Fit scores a network, as one epoch.
-func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progress) (Result, error) {
+// passed, when set, is told the model once it has learned, as Fit tells
+// it after each pass.
+func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progress, passed func(model nn.Module, epoch int) error) (Result, error) {
 	d, err := collect(ctx, l.Train)
 	if err != nil {
 		return Result{}, err
@@ -73,6 +75,11 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 		lossFn, scores = numberLoss(spec.TargetStd), numberScores(spec.TargetStd)
 	}
 	ep := store.Epoch{Epoch: 1, Millis: time.Since(start).Milliseconds()}
+	if passed != nil {
+		if err := passed(mod, 1); err != nil {
+			return Result{}, err
+		}
+	}
 	if m, err := train.Evaluate(ctx, mod, l.Train, lossFn); err == nil {
 		ep.Loss = m["val_loss"]
 	}
@@ -158,6 +165,7 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 		return Result{}, err
 	}
 	c.Also = arch.ParseAlso(t.Settings.Also)
+	c.Groups = t.Settings.Groups
 	start, last := time.Now(), time.Time{}
 	progress(0, 0, 1, nil)
 	got, err := t.Arch.Learner.Cells(ctx, c, func(done, total int) {
@@ -179,18 +187,22 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 		return Result{}, fmt.Errorf("couldn't save the model: %w", err)
 	}
 	features := schema.Features(got.Columns)
-	res := Result{
-		Weights: buf.Bytes(), History: history, Features: features, Columns: got.Columns,
-		Spec: arch.Spec{InputShape: []int{len(features)}, Labels: got.Labels},
+	var report *store.Report
+	if got.Grouping != nil {
+		// A grouping has no answers to score; its report says how the
+		// groups came out, for the run's pictures.
+		report = &store.Report{Kind: "groups", Examples: got.Grouping.Rows, OnTraining: true, SizeBytes: int64(buf.Len()), Groups: got.Grouping}
 	}
 	if m := got.Map; m != nil {
-		r := &store.Report{Kind: "map", Examples: len(c.Rows), OnTraining: true, SizeBytes: int64(buf.Len()), Across: m.Across, Up: m.Up, Tag: m.Tag, Shown: m.Shown}
+		report = &store.Report{Kind: "map", Examples: len(c.Rows), OnTraining: true, SizeBytes: int64(buf.Len()), Across: m.Across, Up: m.Up, Tag: m.Tag, Shown: m.Shown}
 		for _, s := range m.Spots {
-			r.Spots = append(r.Spots, store.Spot{X: s.X, Y: s.Y, Tag: s.Tag})
+			report.Spots = append(report.Spots, store.Spot{X: s.X, Y: s.Y, Tag: s.Tag})
 		}
-		res.Report = r
 	}
-	return res, nil
+	return Result{
+		Weights: buf.Bytes(), History: history, Features: features, Columns: got.Columns,
+		Spec: arch.Spec{InputShape: []int{len(features)}, Labels: got.Labels}, Report: report,
+	}, nil
 }
 
 // readCells reads a source's CSV as text.

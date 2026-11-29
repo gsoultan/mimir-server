@@ -13,6 +13,7 @@
 package training
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/ask"
+	"github.com/gsoultan/mimir-server/internal/picture"
 	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/store"
 )
@@ -96,6 +98,67 @@ func TestFindGroups(t *testing.T) {
 	}
 	if len(seen) != 3 {
 		t.Errorf("the three centers fall in groups %v", seen)
+	}
+
+	// The report says how the groups came out, for the run's pictures.
+	rep := res.Report
+	if rep == nil || rep.Kind != "groups" || rep.Groups == nil || rep.Examples != 600 || !rep.OnTraining || rep.SizeBytes == 0 {
+		t.Fatalf("report %+v", rep)
+	}
+	g := rep.Groups
+	if g.Rows != 600 || g.Chosen != 3 || g.Forced || len(g.Fits) != 7 || g.Fits[0].K != 2 || g.Fits[6].K != 8 {
+		t.Fatalf("grouping rows %d chosen %d forced %v fits %v", g.Rows, g.Chosen, g.Forced, g.Fits)
+	}
+	for _, f := range g.Fits {
+		if f.K != 3 && f.Score >= g.Fits[1].Score || f.Method != "k-means" && f.Method != "ward" {
+			t.Errorf("fit %+v beats or matches 3 groups (%v)", f, g.Fits[1])
+		}
+	}
+	if len(g.Groups) != 3 || len(g.Points) != 400 || g.Kept < 0.6 {
+		t.Fatalf("%d groups, %d points, kept %.2f", len(g.Groups), len(g.Points), g.Kept)
+	}
+	total := 0
+	for a, gr := range g.Groups {
+		total += gr.Rows
+		if gr.Name != res.Spec.Labels[a] || gr.Rows != 200 || gr.Fit < 0.5 || len(gr.Traits) == 0 {
+			t.Errorf("group %d: %+v", a, gr)
+		}
+	}
+	if total != 600 {
+		t.Errorf("groups hold %d rows", total)
+	}
+}
+
+// A grouping told how many groups to make makes that many, and still
+// scores every number it tried.
+func TestFindGroupsForced(t *testing.T) {
+	var csv strings.Builder
+	csv.WriteString("spend,visits\n")
+	r := rand.New(rand.NewPCG(5, 6))
+	for i := range 300 {
+		c := [][2]float64{{10, 1}, {200, 4}, {50, 20}}[i%3]
+		fmt.Fprintf(&csv, "%.2f,%.1f\n", c[0]*(1+0.08*r.NormFloat64()), c[1]*(1+0.08*r.NormFloat64()))
+	}
+	a, _ := arch.Lookup("find-groups")
+	src := Source{Kind: store.DatasetTable, CSV: []byte(csv.String())}
+	res, err := Fit(context.Background(), Task{Arch: a, Source: src, Settings: store.Settings{Epochs: 1, Groups: 5}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := res.Report.Groups
+	if len(res.Spec.Labels) != 5 || g.Chosen != 5 || !g.Forced || len(g.Groups) != 5 || len(g.Fits) != 7 {
+		t.Fatalf("labels %v, grouping chosen %d forced %v, %d groups, fits %v", res.Spec.Labels, g.Chosen, g.Forced, len(g.Groups), g.Fits)
+	}
+	best := slices.MaxFunc(g.Fits, func(a, b picture.Fit) int { return cmp.Compare(a.Score, b.Score) })
+	if best.K != 3 {
+		t.Errorf("best fit %+v, want 3 groups", best)
+	}
+
+	// The fewest rows a table may have still make 8 groups.
+	src.CSV = []byte("spend,visits\n1,2\n3,4\n5,6\n7,8\n9,10\n11,12\n13,14\n15,16\n17,18\n19,20\n")
+	res, err = Fit(context.Background(), Task{Arch: a, Source: src, Settings: store.Settings{Epochs: 1, Groups: 8}}, nil)
+	if err != nil || len(res.Spec.Labels) != 8 || len(res.Report.Groups.Points) != 10 {
+		t.Errorf("8 groups of 10 rows: %v, %v", res.Spec.Labels, err)
 	}
 }
 

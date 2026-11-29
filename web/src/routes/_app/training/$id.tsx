@@ -16,6 +16,8 @@ import { StatusPill } from "../../../components/ui";
 import { useWorkerChoices } from "../../../components/Placement";
 import { useAnswering } from "../../../components/Cutoff";
 import { RunReport } from "../../../components/RunReport";
+import { useRegroup } from "../../../components/GroupPictures";
+import { StudyCard } from "../../../components/StudyPictures";
 import { TrainingChart } from "../../../components/TrainingChart";
 import { maxCompare } from "../../../lib/compare";
 import { ago } from "../../../lib/format";
@@ -85,6 +87,7 @@ function Run() {
   const renewable = !!files?.renewable && (j.status === JobStatus.SUCCEEDED || !!j.file);
   // A yes/no run's pictures can set when its model says each answer.
   const answering = useAnswering(j.status === JobStatus.SUCCEEDED && arch?.output === "class" ? j.modelId : "", j.id);
+  const regroup = useRegroup(j);
 
   return (
     <Page
@@ -148,7 +151,12 @@ function Run() {
           <Alert color="teal" mb="md">{t("The fine-tune is ready. It writes")}{" "}{Math.round(j.accuracy * 100)}{" "}{t("of 100 word pieces of")}{" "}{j.settings && j.settings.holdOut > 0 ? t("examples it never saw while learning") : t("your examples")}{" "}{t("the way they go on.")}{" "}
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>{t(", or chat with it under Try.")}</Alert>
         )}
-        {j.status === JobStatus.SUCCEEDED && usualOff && (
+        {j.status === JobStatus.SUCCEEDED && j.report?.groups && (
+          <Alert color="teal" mb="md">{t("The model is ready. It sorts rows into {k} groups; see how they came out below.", { k: j.report.groups.chosen })}{" "}
+            <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
+          </Alert>
+        )}
+        {j.status === JobStatus.SUCCEEDED && usualOff && !j.report?.groups && (
           <Alert color="teal" mb="md">{t("The model is ready. What it takes as usual is off by about {typicalError} on a typical step, and steps much further off than that are the unusual ones.", { typicalError: round(last!.typicalError) })}{" "}
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
           </Alert>
@@ -158,7 +166,7 @@ function Run() {
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
           </Alert>
         )}
-        {j.status === JobStatus.SUCCEEDED && j.architecture !== "language-model" && j.architecture !== "map-rows" && !usualOff && (
+        {j.status === JobStatus.SUCCEEDED && j.architecture !== "language-model" && j.architecture !== "map-rows" && !usualOff && !j.report?.groups && (
           <Alert color="teal" mb="md">{t("The model is ready. It")}{" "}{score(j.accuracy, number, j.architecture)}{" "}{t("on")}{" "}{j.settings && j.settings.holdOut > 0 ? t("examples it never saw while learning") : t("the examples it learned from")}{number && last && last.typicalError > 0 ? several && ds?.dataset ? t(", and its {answer} is usually off by about {typicalError}", { answer: ds.dataset.target, typicalError: round(last.typicalError) }) : t(", and is usually off by about {typicalError}", { typicalError: round(last.typicalError) }) : ""}.{number && (several ? t(" It answers {columns} together; close means within a tenth of the real number.", { columns: [ds?.dataset?.target ?? "", ...(j.settings?.also ?? [])].filter(Boolean).join(", ") }) : t(" Close means within a tenth of the real answer."))}{rankScored.has(j.architecture) && t(" 50 would be guessing, and 100 always right.")}{j.architecture === "put-in-order" && t(" It is scored on whole lists, over the first ten rows of each, and 100 would be the best order.")}{j.architecture === "text-topics" && t(" The topics it found are listed on the model's page, each named by its commonest words.")}{" "}
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
           </Alert>
@@ -168,10 +176,12 @@ function Run() {
 
       {j.report && (
         <Card withBorder radius="lg" padding="lg">
-          <Title order={3} fz="lg" mb="sm">{t("How it did")}</Title>
-          <RunReport report={j.report} answering={answering} />
+          <Title order={3} fz="lg" mb="sm">{j.report.kind === "groups" ? t("How the groups came out") : t("How it did")}</Title>
+          <RunReport report={j.report} answering={answering} regroup={regroup} />
         </Card>
       )}
+
+      {j.status === JobStatus.SUCCEEDED && j.report?.kind !== "groups" && <StudyCard job={j} canWrite={canWrite} number={number} run={j.accuracy} />}
 
       <SimpleGrid cols={{ base: 1, md: 2 }}>
         <Card withBorder radius="lg" padding="lg">

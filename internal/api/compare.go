@@ -77,6 +77,7 @@ func differs(js []store.Job) []string {
 		{"balance", func(j store.Job) any { return j.Settings.Balance }},
 		{"rules", func(j store.Job) any { return j.Settings.Rules }},
 		{"also", func(j store.Job) any { return j.Settings.Also }},
+		{"groups", func(j store.Job) any { return j.Settings.Groups }},
 		{"worker", func(j store.Job) any { return j.Worker }},
 	}
 	var out []string
@@ -133,6 +134,33 @@ func reportProto(r *store.Report) *mimirv1.RunReport {
 	}
 	for _, c := range r.Curves {
 		out.Curves = append(out.Curves, &mimirv1.AnswerCurve{Label: c.Label, Real: c.Real, Other: c.Other})
+	}
+	if g := r.Groups; g != nil {
+		gr := &mimirv1.GroupReport{Rows: int64(g.Rows), Chosen: int32(g.Chosen), Forced: g.Forced, Kept: g.Kept}
+		for _, f := range g.Fits {
+			gr.Fits = append(gr.Fits, &mimirv1.GroupFit{K: int32(f.K), Score: f.Score, Method: f.Method})
+		}
+		for _, s := range g.Groups {
+			gs := &mimirv1.GroupSummary{Name: s.Name, Rows: int64(s.Rows), Fit: s.Fit, FitBins: s.FitBins}
+			for _, t := range s.Traits {
+				gs.Traits = append(gs.Traits, &mimirv1.GroupTrait{Column: t.Column, Kind: t.Kind, Value: t.Value, Group: t.Group, All: t.All, Z: t.Z})
+			}
+			gr.Groups = append(gr.Groups, gs)
+		}
+		for _, p := range g.Points {
+			gr.Points = append(gr.Points, &mimirv1.GroupPoint{X: p.X, Y: p.Y, Group: int32(p.Group), Fit: p.Fit})
+		}
+		out.Groups = gr
+	}
+	if st := r.Study; st != nil {
+		sr := &mimirv1.StudyReport{Fits: int32(st.Fits), Splits: st.Splits, Ran: int32(st.Ran), Unbalanced: st.Unbalanced, ByDate: st.ByDate}
+		for _, p := range st.Curve {
+			sr.Curve = append(sr.Curve, &mimirv1.StudyPoint{Rows: int64(p.Rows), Test: p.Test, Learned: p.Learned})
+		}
+		for _, p := range st.Passes {
+			sr.Passes = append(sr.Passes, &mimirv1.StudyPass{Pass: int32(p.Pass), Test: p.Test, Learned: p.Learned})
+		}
+		out.Study = sr
 	}
 	return out
 }

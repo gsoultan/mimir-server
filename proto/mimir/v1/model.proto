@@ -481,9 +481,12 @@ message Architecture {
   // that its answer only goes up or only goes down as the column rises
   // (TrainingSettings.rules).
   bool rules = 15;
+  // groups says a model of this shape sorts rows into groups, and can be
+  // told how many (TrainingSettings.groups).
+  bool groups = 16;
   // also says a model of this shape can learn more number columns beside
   // the answer, all at once (TrainingSettings.also).
-  bool also = 16;
+  bool also = 17;
 }
 
 // Column is one column a model reads and how it becomes numbers.

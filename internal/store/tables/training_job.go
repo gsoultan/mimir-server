@@ -63,6 +63,9 @@ type TrainingJob struct {
 	// Also names more number columns a model learns to answer beside the
 	// dataset's answer column, one per line; "" is none.
 	Also string
+	// Groups, from 2 to 8, is how many groups a grouping makes; 0 picks
+	// the number that fits best.
+	Groups int
 	// MinNewRows > 0 makes a keep-learning pass wait until its source has
 	// that many more rows than TrainedRows, the rows the last pass had.
 	MinNewRows  int64
@@ -74,6 +77,10 @@ type TrainingJob struct {
 	// Report is the store.Report a finished run's model got on the
 	// examples kept aside, as jsonb; {} until it has one.
 	Report storm.JSON
+	// StudyOf, when set, makes this a study of that run: it teaches the
+	// run's model again on parts of its examples and makes no model.
+	// Studies aren't listed among the runs.
+	StudyOf string
 }
 
 // Aggregates: how many runs wait for each worker.
@@ -105,10 +112,15 @@ func (j *TrainingJob) Schema(t *storm.Table) {
 	t.Col(&j.Balance).Default("false").Immutable()
 	t.Col(&j.Rules).Default("''").Immutable()
 	t.Col(&j.Also).Default("''").Immutable()
+	t.Col(&j.Groups).Default("0").Immutable()
+	t.Check(storm.RawSQL(`groups = 0 OR groups BETWEEN 2 AND 8`))
 	t.Col(&j.MinNewRows).Default("0")
 	t.Col(&j.TrainedRows).Default("0")
 	t.Col(&j.CheckNote).Default("''")
 	t.Col(&j.Report).Default("'{}'")
+	t.Col(&j.StudyOf).Default("''").Immutable().NoIndex()
+	// A run's studies, newest first. Partial: most runs are not studies.
+	t.Index(&j.StudyOf, storm.Desc(&j.CreateTime), storm.Desc(&j.ID)).Where(storm.RawSQL(`study_of <> ''`))
 	// A team's runs, newest first; also the team key's index.
 	t.Col(&j.Team).NoIndex()
 	t.Index(&j.Team, storm.Desc(&j.CreateTime), storm.Desc(&j.ID))

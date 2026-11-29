@@ -27,6 +27,24 @@
 - Training results for model types scored by ranking (look-alike,
   several answers, discount, time until, who to target) now say so,
   rather than "gets N of 100 right"; a range says how many fell inside.
+### Would more examples help?
+
+- **Find out** on a finished run's page teaches its model again in the
+  background on parts of its examples (10 or 11 more times) and shows
+  three pictures: the score as it learns from 10% to 100% of the
+  examples, with a band for how far each score could be off and a plain
+  answer on whether more rows would help; **Is the score steady?**, from
+  five splits each keeping a different fifth aside; and, for a network,
+  **Which setting works best**, the score after each pass with a button
+  to teach it again with the best number of passes. The run and its model
+  don't change.
+- It runs as a background run on this server or a worker, can be stopped,
+  and isn't listed among the runs. Models that learn from a table, photos
+  or sounds can be studied; groupings, forecasts, finding things in
+  photos and language models can't.
+- API: `TrainingService.StartStudy` and `GetStudy`, `RunReport.study`,
+  `TrainingSettings.study` (for workers). Database: training jobs gain
+  `study_of` (migration 0027, through storm).
 
 ### Say yes more or less readily
 
