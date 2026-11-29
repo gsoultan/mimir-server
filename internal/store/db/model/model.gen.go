@@ -52,9 +52,11 @@ type Row struct {
 	RenewEverySeconds int64
 	RenewUse          int32
 	RenewWarnedFor    runtime.Null[time.Time]
+	CutoffLabel       string
+	CutoffPercent     int32
 }
 
-const nCols = 30
+const nCols = 32
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -176,6 +178,10 @@ func (q *Query) cursor(col uint32, r Row) {
 		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.RenewUse))
 	case 29:
 		ok = runtime.Stash(q.tims[:], &q.ntm, r.RenewWarnedFor.V)
+	case 30:
+		ok = runtime.Stash(q.strs[:], &q.ns, r.CutoffLabel)
+	case 31:
+		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.CutoffPercent))
 	}
 	q.over = q.over || !ok
 }
@@ -363,6 +369,8 @@ var (
 	RenewEverySeconds = Int64Col{27}
 	RenewUse          = Int32Col{28}
 	RenewWarnedFor    = NullTimeCol{29}
+	CutoffLabel       = TextCol{30}
+	CutoffPercent     = Int32Col{31}
 )
 
 // TextCol addresses a text column.
@@ -742,20 +750,20 @@ func (q *Query) leaf(p Pred) {
 	case runtime.ArglessOp(p.op):
 	case runtime.ListOp(p.op):
 		switch p.col {
-		case 0, 2, 3, 4, 5, 7, 10, 11, 12, 13, 15, 16, 20, 21, 22:
+		case 0, 2, 3, 4, 5, 7, 10, 11, 12, 13, 15, 16, 20, 21, 22, 30:
 			ok = runtime.Stash(q.anyStr[:], &q.nas, p.anyStr)
 		case 6, 9, 27:
 			ok = runtime.Stash(q.anyI64[:], &q.nai64, p.anyI64)
-		case 18, 23, 26, 28:
+		case 18, 23, 26, 28, 31:
 			ok = runtime.Stash(q.anyI32[:], &q.nai32, p.anyI32)
 		}
 	default:
 		switch p.col {
-		case 0, 2, 3, 4, 5, 7, 13, 15, 16, 20, 21, 22:
+		case 0, 2, 3, 4, 5, 7, 13, 15, 16, 20, 21, 22, 30:
 			ok = runtime.Stash(q.strs[:], &q.ns, p.str)
 		case 1, 8, 25, 29:
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
-		case 6, 18, 23, 26, 27, 28:
+		case 6, 18, 23, 26, 27, 28, 31:
 			ok = runtime.Stash(q.nums[:], &q.nn, p.num)
 		case 12:
 			ok = runtime.Stash(q.jsns[:], &q.njs, p.jsn)
@@ -1053,8 +1061,30 @@ func (q Query) RenewWarnedForLt(v time.Time) Query    { return q.Where(RenewWarn
 func (q Query) RenewWarnedForLte(v time.Time) Query   { return q.Where(RenewWarnedFor.Lte(v)) }
 func (q Query) RenewWarnedForIsNull() Query           { return q.Where(RenewWarnedFor.IsNull()) }
 func (q Query) RenewWarnedForIsNotNull() Query        { return q.Where(RenewWarnedFor.IsNotNull()) }
+func (q Query) CutoffLabelEq(v string) Query          { return q.Where(CutoffLabel.Eq(v)) }
+func (q Query) CutoffLabelNotEq(v string) Query       { return q.Where(CutoffLabel.NotEq(v)) }
+func (q Query) CutoffLabelGt(v string) Query          { return q.Where(CutoffLabel.Gt(v)) }
+func (q Query) CutoffLabelGte(v string) Query         { return q.Where(CutoffLabel.Gte(v)) }
+func (q Query) CutoffLabelLt(v string) Query          { return q.Where(CutoffLabel.Lt(v)) }
+func (q Query) CutoffLabelLte(v string) Query         { return q.Where(CutoffLabel.Lte(v)) }
+func (q Query) CutoffLabelEqLower(v string) Query     { return q.Where(CutoffLabel.EqLower(v)) }
+func (q Query) CutoffLabelLike(v string) Query        { return q.Where(CutoffLabel.Like(v)) }
+func (q Query) CutoffLabelILike(v string) Query       { return q.Where(CutoffLabel.ILike(v)) }
+func (q Query) CutoffLabelIn(v ...string) Query       { return q.Where(CutoffLabel.In(v...)) }
+func (q Query) CutoffLabelNotIn(v ...string) Query    { return q.Where(CutoffLabel.NotIn(v...)) }
+func (q Query) CutoffLabelHasPrefix(v string) Query   { return q.Where(CutoffLabel.HasPrefix(v)) }
+func (q Query) CutoffLabelHasSuffix(v string) Query   { return q.Where(CutoffLabel.HasSuffix(v)) }
+func (q Query) CutoffLabelContains(v string) Query    { return q.Where(CutoffLabel.Contains(v)) }
+func (q Query) CutoffPercentEq(v int32) Query         { return q.Where(CutoffPercent.Eq(v)) }
+func (q Query) CutoffPercentNotEq(v int32) Query      { return q.Where(CutoffPercent.NotEq(v)) }
+func (q Query) CutoffPercentGt(v int32) Query         { return q.Where(CutoffPercent.Gt(v)) }
+func (q Query) CutoffPercentGte(v int32) Query        { return q.Where(CutoffPercent.Gte(v)) }
+func (q Query) CutoffPercentLt(v int32) Query         { return q.Where(CutoffPercent.Lt(v)) }
+func (q Query) CutoffPercentLte(v int32) Query        { return q.Where(CutoffPercent.Lte(v)) }
+func (q Query) CutoffPercentIn(v ...int32) Query      { return q.Where(CutoffPercent.In(v...)) }
+func (q Query) CutoffPercentNotIn(v ...int32) Query   { return q.Where(CutoffPercent.NotIn(v...)) }
 
-const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for" FROM "models"`
+const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for", "cutoff_label", "cutoff_percent" FROM "models"`
 const countPrefix = `SELECT count(*) FROM "models"`
 const existsPrefix = `SELECT 1 FROM "models"`
 const existsSuffix = ` LIMIT 1`
@@ -1119,6 +1149,8 @@ var orderTable = [nCols][4]string{
 	{"\"renew_every_seconds\"", "\"renew_every_seconds\" DESC", "\"renew_every_seconds\" ASC NULLS FIRST", "\"renew_every_seconds\" DESC NULLS LAST"},
 	{"\"renew_use\"", "\"renew_use\" DESC", "\"renew_use\" ASC NULLS FIRST", "\"renew_use\" DESC NULLS LAST"},
 	{"\"renew_warned_for\"", "\"renew_warned_for\" DESC", "\"renew_warned_for\" ASC NULLS FIRST", "\"renew_warned_for\" DESC NULLS LAST"},
+	{"\"cutoff_label\"", "\"cutoff_label\" DESC", "\"cutoff_label\" ASC NULLS FIRST", "\"cutoff_label\" DESC NULLS LAST"},
+	{"\"cutoff_percent\"", "\"cutoff_percent\" DESC", "\"cutoff_percent\" ASC NULLS FIRST", "\"cutoff_percent\" DESC NULLS LAST"},
 }
 
 // identTable is each column's bare quoted name, for the left side of a
@@ -1154,6 +1186,8 @@ var identTable = [nCols]string{
 	"\"renew_every_seconds\"",
 	"\"renew_use\"",
 	"\"renew_warned_for\"",
+	"\"cutoff_label\"",
+	"\"cutoff_percent\"",
 }
 
 var lowering = runtime.Lowering{
@@ -1176,7 +1210,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [30][34]runtime.Frag{
+var fragTable = [32][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -1515,6 +1549,32 @@ var fragTable = [30][34]runtime.Frag{
 		runtime.OpIsNull:    {A: "\"renew_warned_for\" IS NULL"},
 		runtime.OpIsNotNull: {A: "\"renew_warned_for\" IS NOT NULL"},
 	},
+	{ // cutoff_label
+		runtime.OpEq:            {A: "\"cutoff_label\" = $"},
+		runtime.OpNotEq:         {A: "\"cutoff_label\" <> $"},
+		runtime.OpGt:            {A: "\"cutoff_label\" > $"},
+		runtime.OpGte:           {A: "\"cutoff_label\" >= $"},
+		runtime.OpLt:            {A: "\"cutoff_label\" < $"},
+		runtime.OpLte:           {A: "\"cutoff_label\" <= $"},
+		runtime.OpEqLower:       {A: "lower(\"cutoff_label\") = lower($", B: ")"},
+		runtime.OpLike:          {A: "\"cutoff_label\" LIKE $"},
+		runtime.OpILike:         {A: "\"cutoff_label\" ILIKE $"},
+		runtime.OpIn:            {A: "\"cutoff_label\" = ANY($", B: ")"},
+		runtime.OpNotIn:         {A: "\"cutoff_label\" <> ALL($", B: ")"},
+		runtime.OpTextHasPrefix: {A: "\"cutoff_label\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+		runtime.OpTextHasSuffix: {A: "\"cutoff_label\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
+		runtime.OpTextContains:  {A: "\"cutoff_label\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+	},
+	{ // cutoff_percent
+		runtime.OpEq:    {A: "\"cutoff_percent\" = $"},
+		runtime.OpNotEq: {A: "\"cutoff_percent\" <> $"},
+		runtime.OpGt:    {A: "\"cutoff_percent\" > $"},
+		runtime.OpGte:   {A: "\"cutoff_percent\" >= $"},
+		runtime.OpLt:    {A: "\"cutoff_percent\" < $"},
+		runtime.OpLte:   {A: "\"cutoff_percent\" <= $"},
+		runtime.OpIn:    {A: "\"cutoff_percent\" = ANY($", B: ")"},
+		runtime.OpNotIn: {A: "\"cutoff_percent\" <> ALL($", B: ")"},
+	},
 }
 
 func fragOf(op, col uint32) runtime.Frag {
@@ -1596,7 +1656,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"size_bytes\", \"sha256\", \"update_time\", \"input_shape\", \"labels\", \"features\", \"columns\", \"job_id\", \"accuracy\", \"worker_id\", \"instructions\", \"temperature\", \"max_tokens\", \"on_device\", \"version_id\", \"base_model_id\", \"trial_version_id\", \"trial_share\", \"trial_shadow\", \"trial_start\", \"new_version_share\", \"renew_every_seconds\", \"renew_use\", \"renew_warned_for\" FROM \"models\""
+	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"size_bytes\", \"sha256\", \"update_time\", \"input_shape\", \"labels\", \"features\", \"columns\", \"job_id\", \"accuracy\", \"worker_id\", \"instructions\", \"temperature\", \"max_tokens\", \"on_device\", \"version_id\", \"base_model_id\", \"trial_version_id\", \"trial_share\", \"trial_shadow\", \"trial_start\", \"new_version_share\", \"renew_every_seconds\", \"renew_use\", \"renew_warned_for\", \"cutoff_label\", \"cutoff_percent\" FROM \"models\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1835,6 +1895,11 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 		return runtime.ShapeErr("renew_warned_for", "timestamptz", 8, b)
 	}
 	r.RenewWarnedFor = runtime.Nullable(rv[29], runtime.Timestamptz)
+	r.CutoffLabel = sl.Str(rv[30])
+	if len(rv[31]) != 4 {
+		return runtime.ShapeErr("cutoff_percent", "int4", 4, rv[31])
+	}
+	r.CutoffPercent = runtime.Int4(rv[31])
 	return decErr
 }
 
@@ -1888,21 +1953,21 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		case runtime.ListOp(op):
 			switch t.Col() {
-			case 0, 2, 3, 4, 5, 7, 10, 11, 12, 13, 15, 16, 20, 21, 22:
+			case 0, 2, 3, 4, 5, 7, 10, 11, 12, 13, 15, 16, 20, 21, 22, 30:
 				v = runtime.Bind(v, b.anyStr[:], q.anyStr[:], &nas)
 			case 6, 9, 27:
 				v = runtime.Bind(v, b.anyI64[:], q.anyI64[:], &nai64)
-			case 18, 23, 26, 28:
+			case 18, 23, 26, 28, 31:
 				v = runtime.Bind(v, b.anyI32[:], q.anyI32[:], &nai32)
 			}
 			continue
 		}
 		switch t.Col() {
-		case 0, 2, 3, 4, 5, 7, 13, 15, 16, 20, 21, 22:
+		case 0, 2, 3, 4, 5, 7, 13, 15, 16, 20, 21, 22, 30:
 			v = runtime.Bind(v, b.strs[:], q.strs[:], &ns)
 		case 1, 8, 25, 29:
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
-		case 6, 18, 23, 26, 27, 28:
+		case 6, 18, 23, 26, 27, 28, 31:
 			v = runtime.Bind(v, b.nums[:], q.nums[:], &nn)
 		case 12:
 			v = runtime.Bind(v, b.jsns[:], q.jsns[:], &njs)
@@ -2315,7 +2380,7 @@ var errPerWorkerOrdered = errors.New(
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "models" ("id", "create_time", "name", "team_id", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30) RETURNING "id", "create_time", "name", "team_id", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for"`
+const insertSQL = `INSERT INTO "models" ("id", "create_time", "name", "team_id", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for", "cutoff_label", "cutoff_percent") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32) RETURNING "id", "create_time", "name", "team_id", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for", "cutoff_label", "cutoff_percent"`
 
 const updatePrefix = `UPDATE "models" SET `
 const deletePrefix = `DELETE FROM "models"`
@@ -2350,9 +2415,11 @@ const (
 	dRenewEverySeconds uint64 = 1 << 24
 	dRenewUse          uint64 = 1 << 25
 	dRenewWarnedFor    uint64 = 1 << 26
+	dCutoffLabel       uint64 = 1 << 27
+	dCutoffPercent     uint64 = 1 << 28
 )
 
-const nUpdatable = 27
+const nUpdatable = 29
 
 // setFrags is every assignment this table can make, lowered at build time.
 var setFrags = [nUpdatable]runtime.Frag{
@@ -2383,6 +2450,8 @@ var setFrags = [nUpdatable]runtime.Frag{
 	{A: "\"renew_every_seconds\" = $", B: ""}, // renew_every_seconds
 	{A: "\"renew_use\" = $", B: ""},           // renew_use
 	{A: "\"renew_warned_for\" = $", B: ""},    // renew_warned_for
+	{A: "\"cutoff_label\" = $", B: ""},        // cutoff_label
+	{A: "\"cutoff_percent\" = $", B: ""},      // cutoff_percent
 }
 
 // exprFrags is the SERVER-side assignment each column may take instead
@@ -2416,6 +2485,8 @@ var exprFrags = [nUpdatable]runtime.Frag{
 	{A: "\"renew_every_seconds\" = \"renew_every_seconds\" + 1", B: ""}, // renew_every_seconds = its own value plus one
 	{A: "\"renew_use\" = \"renew_use\" + 1", B: ""},                     // renew_use = its own value plus one
 	{A: "\"renew_warned_for\" = now()", B: ""},                          // renew_warned_for = the database's clock
+	{}, // cutoff_label has no server-side form
+	{A: "\"cutoff_percent\" = \"cutoff_percent\" + 1", B: ""}, // cutoff_percent = its own value plus one
 }
 
 // addFrags adds a bound amount to a counter's own value. A column set
@@ -2451,6 +2522,8 @@ var addFrags = [nUpdatable]runtime.Frag{
 	{A: "\"renew_every_seconds\" = \"renew_every_seconds\" + $", B: ""}, // renew_every_seconds = its own value plus an amount
 	{A: "\"renew_use\" = \"renew_use\" + $", B: ""},                     // renew_use = its own value plus an amount
 	{}, // renew_warned_for cannot be added to
+	{}, // cutoff_label cannot be added to
+	{A: "\"cutoff_percent\" = \"cutoff_percent\" + $", B: ""}, // cutoff_percent = its own value plus an amount
 }
 
 // pkFrags addresses one row.
@@ -2492,9 +2565,11 @@ const (
 	iRenewEverySeconds uint64 = 1 << 27
 	iRenewUse          uint64 = 1 << 28
 	iRenewWarnedFor    uint64 = 1 << 29
+	iCutoffLabel       uint64 = 1 << 30
+	iCutoffPercent     uint64 = 1 << 31
 )
 
-const nInsertable = 30
+const nInsertable = 32
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -2528,6 +2603,8 @@ var insCols = [nInsertable]string{
 	"\"renew_every_seconds\"",
 	"\"renew_use\"",
 	"\"renew_warned_for\"",
+	"\"cutoff_label\"",
+	"\"cutoff_percent\"",
 }
 
 // insParts and insPlaceholder come from the back end at build time; the
@@ -2536,7 +2613,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"models\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"size_bytes\", \"sha256\", \"update_time\", \"input_shape\", \"labels\", \"features\", \"columns\", \"job_id\", \"accuracy\", \"worker_id\", \"instructions\", \"temperature\", \"max_tokens\", \"on_device\", \"version_id\", \"base_model_id\", \"trial_version_id\", \"trial_share\", \"trial_shadow\", \"trial_start\", \"new_version_share\", \"renew_every_seconds\", \"renew_use\", \"renew_warned_for\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"size_bytes\", \"sha256\", \"update_time\", \"input_shape\", \"labels\", \"features\", \"columns\", \"job_id\", \"accuracy\", \"worker_id\", \"instructions\", \"temperature\", \"max_tokens\", \"on_device\", \"version_id\", \"base_model_id\", \"trial_version_id\", \"trial_share\", \"trial_shadow\", \"trial_start\", \"new_version_share\", \"renew_every_seconds\", \"renew_use\", \"renew_warned_for\", \"cutoff_label\", \"cutoff_percent\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -2555,7 +2632,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"size_bytes\", \"sha256\", \"update_time\", \"input_shape\", \"labels\", \"features\", \"columns\", \"job_id\", \"accuracy\", \"worker_id\", \"instructions\", \"temperature\", \"max_tokens\", \"on_device\", \"version_id\", \"base_model_id\", \"trial_version_id\", \"trial_share\", \"trial_shadow\", \"trial_start\", \"new_version_share\", \"renew_every_seconds\", \"renew_use\", \"renew_warned_for\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"size_bytes\", \"sha256\", \"update_time\", \"input_shape\", \"labels\", \"features\", \"columns\", \"job_id\", \"accuracy\", \"worker_id\", \"instructions\", \"temperature\", \"max_tokens\", \"on_device\", \"version_id\", \"base_model_id\", \"trial_version_id\", \"trial_share\", \"trial_shadow\", \"trial_start\", \"new_version_share\", \"renew_every_seconds\", \"renew_use\", \"renew_warned_for\", \"cutoff_label\", \"cutoff_percent\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -2906,6 +2983,35 @@ func (m *Mut) SetRenewWarnedForNull() {
 	m.expr &^= dRenewWarnedFor
 }
 
+func (m *Mut) SetCutoffLabel(v string) {
+	m.row.CutoffLabel = v
+	m.dirty |= dCutoffLabel
+	m.expr &^= dCutoffLabel
+}
+
+func (m *Mut) SetCutoffPercent(v int32) {
+	m.row.CutoffPercent = v
+	m.dirty |= dCutoffPercent
+	m.expr &^= dCutoffPercent
+}
+
+// IncCutoffPercent adds one to the column's own value, in the database.
+func (m *Mut) IncCutoffPercent() {
+	m.expr |= dCutoffPercent
+	m.dirty &^= dCutoffPercent
+}
+
+// AddCutoffPercent adds n to the column's OWN value, in the database, for
+// the same reason IncCutoffPercent does. It replaces any other assignment
+// to the column staged on m, as every setter does.
+//
+// Until the write, Row() holds n, not the column's value.
+func (m *Mut) AddCutoffPercent(n int32) {
+	m.row.CutoffPercent = n
+	m.dirty |= dCutoffPercent
+	m.expr |= dCutoffPercent
+}
+
 // Ins stages a new row, with a setter for every insertable column. A column
 // left unset is absent from the statement, so the database default applies;
 // a zero value that was set is written.
@@ -2997,6 +3103,10 @@ func (n *Ins) insertArgs(args []any) []any {
 			args = append(args, n.row.RenewUse)
 		case 29:
 			args = append(args, n.row.RenewWarnedFor.Arg())
+		case 30:
+			args = append(args, n.row.CutoffLabel)
+		case 31:
+			args = append(args, n.row.CutoffPercent)
 		}
 	}
 	return args
@@ -3253,6 +3363,26 @@ func (n *Ins) SetRenewWarnedForNull() {
 	n.set |= iRenewWarnedFor
 }
 
+func (n *Ins) SetCutoffLabel(v string) {
+	n.row.CutoffLabel = v
+	n.set |= iCutoffLabel
+}
+
+func (n *Ins) SetCutoffPercent(v int32) {
+	n.row.CutoffPercent = v
+	n.set |= iCutoffPercent
+	n.add &^= iCutoffPercent
+}
+
+// AddCutoffPercentOnConflict inserts v or, when an OnConflict target updates the
+// existing row, adds v to it in the same statement. Without a target, or
+// with DoNothing, it is SetCutoffPercent.
+func (n *Ins) AddCutoffPercentOnConflict(v int32) {
+	n.row.CutoffPercent = v
+	n.set |= iCutoffPercent
+	n.add |= iCutoffPercent
+}
+
 // The conflict encoding: 0 none, 1 DO NOTHING on any unique index,
 // 2+2*i target i DO UPDATE, 3+2*i target i DO NOTHING.
 const conflictAny = 1
@@ -3288,7 +3418,7 @@ var conflictSpecs = []string{
 
 // assignable is the columns target i may overwrite, given the mask.
 func assignable(i uint8, mask uint64) []string {
-	set := make([]string, 0, 27)
+	set := make([]string, 0, 29)
 	for j, bit := range assignBits[i] {
 		if mask&(1<<bit) != 0 {
 			set = append(set, assignNames[i][j])
@@ -3301,11 +3431,11 @@ func assignable(i uint8, mask uint64) []string {
 // of each column it may overwrite. An empty row is a target whose key
 // covers every updatable column.
 var assignBits = [1][]uint8{
-	{2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29},
+	{2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31},
 }
 
 var assignNames = [1][]string{
-	{"name", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for"},
+	{"name", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for", "cutoff_label", "cutoff_percent"},
 }
 
 // OnConflictID upserts on the unique index over (id).
@@ -3366,6 +3496,8 @@ func assignAdded(c string, add uint64) (string, bool) {
 		return "\"renew_every_seconds\" = \"models\".\"renew_every_seconds\" + EXCLUDED.\"renew_every_seconds\"", add&iRenewEverySeconds != 0
 	case "renew_use":
 		return "\"renew_use\" = \"models\".\"renew_use\" + EXCLUDED.\"renew_use\"", add&iRenewUse != 0
+	case "cutoff_percent":
+		return "\"cutoff_percent\" = \"models\".\"cutoff_percent\" + EXCLUDED.\"cutoff_percent\"", add&iCutoffPercent != 0
 	}
 	return "", false
 }
@@ -3398,6 +3530,8 @@ var assignFor = map[string]string{
 	"renew_every_seconds": "\"renew_every_seconds\" = EXCLUDED.\"renew_every_seconds\"",
 	"renew_use":           "\"renew_use\" = EXCLUDED.\"renew_use\"",
 	"renew_warned_for":    "\"renew_warned_for\" = EXCLUDED.\"renew_warned_for\"",
+	"cutoff_label":        "\"cutoff_label\" = EXCLUDED.\"cutoff_label\"",
+	"cutoff_percent":      "\"cutoff_percent\" = EXCLUDED.\"cutoff_percent\"",
 }
 
 func assignExcluded(c string) string { return assignFor[c] }
@@ -3485,7 +3619,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0x3fffffff}
+		n := Ins{row: *r, set: 0xffffffff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -3498,7 +3632,7 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 30)
+	args := make([]any, 0, 32)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -3529,6 +3663,8 @@ func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
 	args = append(args, r.RenewEverySeconds)
 	args = append(args, r.RenewUse)
 	args = append(args, r.RenewWarnedFor.Arg())
+	args = append(args, r.CutoffLabel)
+	args = append(args, r.CutoffPercent)
 	rows, err := ex.Query(ctx, insertSQL, args)
 	if err != nil {
 		return err
@@ -3585,13 +3721,15 @@ var copyCols = []string{
 	"renew_every_seconds",
 	"renew_use",
 	"renew_warned_for",
+	"cutoff_label",
+	"cutoff_percent",
 }
 
 // rowSource walks a []Row for CopyFrom without copying any of it.
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [30]any
+	buf  [32]any
 }
 
 func (s *rowSource) Next() bool {
@@ -3633,6 +3771,8 @@ func (s *rowSource) Values() []any {
 	s.buf[27] = &r.RenewEverySeconds
 	s.buf[28] = &r.RenewUse
 	s.buf[29] = r.RenewWarnedFor.Ptr()
+	s.buf[30] = &r.CutoffLabel
+	s.buf[31] = &r.CutoffPercent
 	return s.buf[:]
 }
 
@@ -3653,7 +3793,7 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0, 0)
-	args := make([]any, 0, 30)
+	args := make([]any, 0, 32)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -3684,6 +3824,8 @@ func InsertOp(r Row) runtime.BatchOp {
 	args = append(args, r.RenewEverySeconds)
 	args = append(args, r.RenewUse)
 	args = append(args, r.RenewWarnedFor.Arg())
+	args = append(args, r.CutoffLabel)
+	args = append(args, r.CutoffPercent)
 	return runtime.BatchOp{SQL: st.SQL, Args: args}
 }
 
@@ -3977,6 +4119,10 @@ func (m Mut) updateArgs(args []any) []any {
 			args = append(args, m.row.RenewUse)
 		case 26:
 			args = append(args, m.row.RenewWarnedFor.Arg())
+		case 27:
+			args = append(args, m.row.CutoffLabel)
+		case 28:
+			args = append(args, m.row.CutoffPercent)
 		}
 	}
 	return args

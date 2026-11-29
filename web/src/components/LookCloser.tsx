@@ -1,11 +1,12 @@
 import { ActionIcon, Alert, Button, Chip, Group, Paper, SegmentedControl, Select, SimpleGrid, Slider, Stack, Text, Title, Tooltip } from "@mantine/core";
 import { IconAlertTriangle, IconDownload, IconInfoCircle } from "@tabler/icons-react";
-import { useMediaQuery } from "@mantine/hooks";
+import { useDisclosure, useMediaQuery } from "@mantine/hooks";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 
 import type { AnswerCurve, RunReport as Report } from "../api/gen/mimir/v1/training_pb";
 import { locale, t } from "../i18n";
 import { number, short } from "../lib/report";
+import { type Answering, ConfirmCutoff } from "./Cutoff";
 import { atCut, bestCut, catches, closeness, cutCurve, exampleBin, focus, type Guess, honestVerdict, honesty, lean, pairWins, ranges, rightWhenSaid, sureness, within, worstRange } from "../lib/pictures";
 
 // hasPictures says whether a report has anything to look closer at: a
@@ -21,8 +22,10 @@ const n = (v: number | bigint) => Number(v).toLocaleString(locale);
 // LookCloser is the pictures of a finished run's report: for a label
 // model, what it mixes up, how honest its chances are, how well it tells
 // the labels apart, what other cut-offs would do and how the answers are
-// spread; for a number model, where and how far it misses.
-export function LookCloser({ report: r }: { report: Report }) {
+// spread; for a number model, where and how far it misses. With
+// answering, a yes/no model's cut-off picture also shows the cut-off it
+// answers by and, for someone who may, saves a new one.
+export function LookCloser({ report: r, answering }: { report: Report; answering?: Answering }) {
   return (
     <Stack gap="md">
       {r.onTraining && (
@@ -35,7 +38,7 @@ export function LookCloser({ report: r }: { report: Report }) {
           {t("Only {n1} examples were scored, so these pictures could look quite different with more.", { n1: n(r.examples) })}
         </Alert>
       )}
-      {r.kind === "number" ? <NumberPictures r={r} /> : <LabelPictures r={r} />}
+      {r.kind === "number" ? <NumberPictures r={r} /> : <LabelPictures r={r} answering={r.kind === "class" ? answering : undefined} />}
     </Stack>
   );
 }
@@ -129,10 +132,12 @@ const shares = [0, 0.25, 0.5, 0.75, 1];
 
 type View = "all" | "mix" | "sure" | "apart" | "cut" | "spread";
 
-function LabelPictures({ r }: { r: Report }) {
+function LabelPictures({ r, answering }: { r: Report; answering?: Answering }) {
   const labels = r.classes.map((c) => c.label);
   const support = r.classes.map((c) => c.support);
-  const [about, setAbout] = useState(() => focus(support));
+  // A model answering by a cut-off starts on the label it is for.
+  const saved = answering?.cutoff && labels.length === 2 ? labels.indexOf(answering.cutoff.label) : -1;
+  const [about, setAbout] = useState(() => (saved >= 0 ? saved : focus(support)));
   const [view, setView] = useState<View>("all");
   const curve: AnswerCurve | undefined = r.curves[about];
   const two = labels.length === 2;
@@ -161,7 +166,7 @@ function LabelPictures({ r }: { r: Report }) {
         {show("mix") && <MixUps r={r} labels={labels} about={about} />}
         {show("sure") && curve && <Sureness c={curve} />}
         {show("apart") && curve && <Apart c={curve} two={two} />}
-        {show("cut") && curve && two && <CutOff c={curve} other={labels[1 - about] ?? ""} />}
+        {show("cut") && curve && two && <CutOff key={about} c={curve} other={labels[1 - about] ?? ""} answering={answering} />}
         {show("spread") && <Spread r={r} labels={labels} />}
       </SimpleGrid>
     </>
@@ -298,8 +303,13 @@ function Apart({ c, two }: { c: AnswerCurve; two: boolean }) {
   );
 }
 
-function CutOff({ c, other }: { c: AnswerCurve; other: string }) {
-  const [cut, setCut] = useState(50);
+function CutOff({ c, other, answering }: { c: AnswerCurve; other: string; answering?: Answering }) {
+  // The cut-off it answers by: the one saved for this label, 50% when it
+  // says the likelier, none when it is saved for the other label.
+  const saved = answering?.cutoff;
+  const now = !saved ? 50 : saved.label === c.label ? saved.percent : undefined;
+  const [cut, setCut] = useState(now ?? 50);
+  const [asking, ask] = useDisclosure();
   const phone = useMediaQuery("(max-width: 48em)");
   const curve = useMemo(() => cutCurve(c), [c]);
   const best = useMemo(() => bestCut(c), [c]);
@@ -319,6 +329,12 @@ function CutOff({ c, other }: { c: AnswerCurve; other: string }) {
   return (
     <Picture title={t("How sure it must be to say {label}", { label: c.label })} say={say} wide>
       <Frame a={a} label={t("Finds and right answers at each cut-off")}>
+        {saved && now !== undefined && now !== cut && (
+          <g>
+            <line x1={a.X(now)} x2={a.X(now)} y1={a.pt} y2={a.Y(0)} stroke="var(--mantine-color-dimmed)" strokeWidth="1.25" strokeDasharray="3 3" />
+            <text x={Math.min(a.X(now) + 6, a.w - 110)} y={a.pt + 12} fontSize="11" fill="var(--mantine-color-dimmed)">{t("answers at {cut}%", { cut: now })}</text>
+          </g>
+        )}
         <rect x={a.X(cut) - 0.75} y={a.pt} width="1.5" height={a.Y(0) - a.pt} fill="var(--mantine-color-teal-7)" />
         <polyline points={a.path(prec)} fill="none" stroke="var(--run-1)" strokeWidth="2.25" />
         <polyline points={a.path(rec)} fill="none" stroke="var(--run-2)" strokeWidth="2.25" />
@@ -331,7 +347,7 @@ function CutOff({ c, other }: { c: AnswerCurve; other: string }) {
         )}
       </Frame>
       <Slider value={cut} onChange={setCut} min={1} max={99} label={(v) => `${v}%`} color="teal" mx={4} aria-label={t("How sure it must be to say {label}", { label: c.label })}
-        marks={[{ value: 50, label: "50%" }, ...(best && best.cut !== 50 && best.cut >= 1 && best.cut <= 99 ? [{ value: best.cut, label: t("best") }] : [])]} mb="md" />
+        marks={cutMarks(now, best?.cut)} mb="md" />
       <Key items={[["var(--run-2)", t("{label} it finds", { label: c.label })], ["var(--run-1)", t("Right when it says {label}", { label: c.label })], ["var(--run-3)", t("Balance of the two (F1)")]]} />
       <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
         <Count label={t("Said {label}, and it was", { label: c.label })} value={at.caught} />
@@ -340,14 +356,41 @@ function CutOff({ c, other }: { c: AnswerCurve; other: string }) {
         <Count label={t("Rightly said {other}", { other })} value={at.rightlyLeft} />
       </SimpleGrid>
       <Group justify="space-between" gap="xs">
-        <Text size="xs" c="dimmed">{t("The model answers at 50%. This shows what other cut-offs would do on the examples it was scored on.")}</Text>
+        <Text size="xs" c="dimmed">
+          {!saved
+            ? t("The model answers at 50%. This shows what other cut-offs would do on the examples it was scored on.")
+            : now !== undefined
+            ? t("The model says {label} from {cut}%. This shows what other cut-offs would do on the examples it was scored on.", { label: c.label, cut: now })
+            : t("The model answers by a cut-off on {label}. Pick {label} above to see it.", { label: saved.label })}
+          {answering?.can === "other" && <>{" "}{t("This run made an earlier version, not the one answering now, so a cut-off can't be chosen from it.")}</>}
+        </Text>
         <Group gap="xs">
           {best && best.cut !== cut && <Button size="xs" variant="default" onClick={() => setCut(Math.min(99, Math.max(1, best.cut)))}>{t("Show the best balance")}</Button>}
-          {cut !== 50 && <Button size="xs" variant="default" onClick={() => setCut(50)}>{t("Back to 50%")}</Button>}
+          {cut !== (now ?? 50) && <Button size="xs" variant="default" onClick={() => setCut(now ?? 50)}>{now !== undefined && now !== 50 ? t("Back to {cut}%", { cut: now }) : t("Back to 50%")}</Button>}
+          {answering?.can === "save" && saved && <Button size="xs" variant="default" loading={answering.saving} onClick={() => answering.save("", 0)}>{t("Back to the likelier answer")}</Button>}
+          {answering?.can === "save" && cut !== (now ?? 50) && <Button size="xs" color="teal" onClick={ask.open}>{t("Answer with {cut}%", { cut })}</Button>}
         </Group>
       </Group>
+      {answering?.error && <Alert color="red" variant="light">{answering.error}</Alert>}
+      {answering?.can === "save" && (
+        <ConfirmCutoff opened={asking} onClose={ask.close} saving={answering.saving} label={c.label} other={other} cut={cut}
+          found={n(at.caught)} real={n(real)} wrong={n(at.falseAlarms)} said={said}
+          onConfirm={() => { answering.save(c.label, cut); ask.close(); }} />
+      )}
     </Picture>
   );
+}
+
+// cutMarks marks the cut-off it answers by, 50% and the best balance on
+// the slider, naming each only where its name has room beside the others.
+function cutMarks(now: number | undefined, best: number | undefined) {
+  const want: [number | undefined, string][] = [[now !== 50 ? now : undefined, t("now")], [50, "50%"], [best, t("best")]];
+  const out: { value: number; label?: string }[] = [];
+  for (const [value, label] of want) {
+    if (value === undefined || value < 1 || value > 99 || out.some((m) => m.value === value)) continue;
+    out.push({ value, label: out.some((m) => m.label && Math.abs(m.value - value) < 7) ? undefined : label });
+  }
+  return out;
 }
 
 function Count({ label, value }: { label: string; value: number }) {

@@ -6,10 +6,10 @@ import { useEffect, useState } from "react";
 
 import { transport } from "../api/client";
 import { ArchitectureSchema, ModelSchema, ModelService, type Architecture, type Model } from "../api/gen/mimir/v1/model_pb";
-import { device, modelsCache, runtimeCache, type Ask, type Reply, type Request } from "./device-shared";
+import { current, device, modelsCache, runtimeCache, type Ask, type Reply, type Request } from "./device-shared";
 import { t } from "../i18n";
 
-export { device };
+export { current, device };
 
 export type Saved = { model: Model; arch: Architecture; bytes: number; saved: Date };
 export type Answer = Exclude<Reply, { error: string }>;

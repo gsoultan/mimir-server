@@ -36,5 +36,13 @@ export function device(m: Model) {
     labels: m.labels,
     features: m.features,
     columns: m.columns.map((c) => ({ name: c.name, kind: c.kind, values: c.values, fill: c.fill })),
+    ...(m.cutoff ? { cutoff: { label: m.cutoff.label, percent: m.cutoff.percent } } : {}),
   };
+}
+
+// current says whether a model saved on a device answers as the server's
+// model m does now: the same weights, and the same cut-off for a yes/no
+// model.
+export function current(saved: Model, m: Model) {
+  return saved.version === m.version && saved.cutoff?.label === m.cutoff?.label && saved.cutoff?.percent === m.cutoff?.percent;
 }

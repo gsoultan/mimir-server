@@ -281,6 +281,8 @@ func _assertModelShape(m m0.Model) {
 		m.RenewEverySeconds,
 		m.RenewUse,
 		m.RenewWarnedFor,
+		m.CutoffLabel,
+		m.CutoffPercent,
 	}
 }
 

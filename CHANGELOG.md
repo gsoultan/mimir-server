@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Say yes more or less readily
+
+- **Answer with X%:** a yes/no model's cut-off picture under Look closer
+  now has a button to make the model say that answer whenever its chance
+  is at least X%, after a check that says what changes and what it would
+  have done on the examples scored. **Back to the likelier answer** undoes
+  it, there or on the model's settings, which show the cut-off it answers
+  by.
+- It holds everywhere the model answers: `Predict`, scoring a list,
+  trials, explaining an answer and copies in browsers, which download it
+  again when it changes. Chances are unchanged.
+- API: `ModelService.SetModelCutoff`, and `Model.cutoff`. Database: models
+  gain `cutoff_label` and `cutoff_percent` (migration 0025, through
+  storm).
+
 ### Look closer: pictures of how a model behaves
 
 - **A Look closer tab** on a run's report, and on a benchmark score, next to

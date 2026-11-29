@@ -178,6 +178,11 @@ func (e *explainer) explain(ctx context.Context, fields map[string]string, label
 		}
 		if label == "" {
 			k = argmax(probs)
+			// A yes/no model answering by a cut-off explains the answer
+			// it gives, which needn't be the likelier one.
+			if c := cutoffFor(e.m, e.a, e.spec.Labels); c.On() && len(probs) == 2 {
+				k = slices.Index(e.spec.Labels, runtime.Result{Probability: probs}.TopWith(e.spec.Labels, 1, c)[0].Label)
+			}
 		} else if k = slices.Index(e.spec.Labels, label); k < 0 {
 			return explained{}, invalid("%s doesn't answer %q; it answers %s.", e.m.Name, label, joinFew(e.spec.Labels, 8))
 		}

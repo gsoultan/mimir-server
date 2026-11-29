@@ -714,7 +714,7 @@ func (s *Service) Predict(ctx context.Context, req *connect.Request[mimirv1.Pred
 		}
 		return connect.NewResponse(res), nil
 	}
-	for _, g := range r.Top(spec.Labels, topK) {
+	for _, g := range r.TopWith(spec.Labels, topK, cutoffFor(m, a, spec.Labels)) {
 		res.Guesses = append(res.Guesses, &mimirv1.Guess{Label: g.Label, Probability: g.Probability})
 	}
 	if len(res.Guesses) > 0 {
@@ -920,6 +920,11 @@ func toProto(m store.Model) *mimirv1.Model {
 		spec = arch.Resolve(a, spec)
 	}
 	out.InputShape, out.Labels = int64s(spec.InputShape), spec.Labels
+	if a, ok := arch.Lookup(m.Architecture); ok {
+		if c := cutoffFor(m, a, spec.Labels); c.On() {
+			out.Cutoff = &mimirv1.Cutoff{Label: c.Label, Percent: int32(c.Percent)}
+		}
+	}
 	return out
 }
 

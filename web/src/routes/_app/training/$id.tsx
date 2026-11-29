@@ -14,6 +14,7 @@ import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { StatusPill } from "../../../components/ui";
 import { useWorkerChoices } from "../../../components/Placement";
+import { useAnswering } from "../../../components/Cutoff";
 import { RunReport } from "../../../components/RunReport";
 import { TrainingChart } from "../../../components/TrainingChart";
 import { maxCompare } from "../../../lib/compare";
@@ -77,6 +78,8 @@ function Run() {
   const { data: me } = useQuery(whoAmI);
   const canWrite = !!me?.permissions.includes("models.write");
   const renewable = !!files?.renewable && (j.status === JobStatus.SUCCEEDED || !!j.file);
+  // A yes/no run's pictures can set when its model says each answer.
+  const answering = useAnswering(j.status === JobStatus.SUCCEEDED && arch?.output === "class" ? j.modelId : "", j.id);
 
   return (
     <Page
@@ -151,7 +154,7 @@ function Run() {
       {j.report && (
         <Card withBorder radius="lg" padding="lg">
           <Title order={3} fz="lg" mb="sm">{t("How it did")}</Title>
-          <RunReport report={j.report} />
+          <RunReport report={j.report} answering={answering} />
         </Card>
       )}
 

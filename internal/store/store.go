@@ -113,6 +113,16 @@ type Model struct {
 	// Renew is when newer files of the examples are expected, for a model
 	// taught from an uploaded file.
 	Renew Renewal
+	// Cutoff is when a yes/no model says its label; off when it says
+	// whichever answer is likelier.
+	Cutoff Cutoff
+}
+
+// Cutoff has a yes/no model say Label whenever it gives it a chance of at
+// least Percent in 100 (1 to 99). The zero value is off.
+type Cutoff struct {
+	Label   string
+	Percent int
 }
 
 // FineTune reports whether the model is a fine-tune of another.
@@ -421,6 +431,7 @@ func fromModel(r model.Row) Model {
 			Every: time.Duration(r.RenewEverySeconds) * time.Second, Use: FileUse(r.RenewUse),
 			WarnedFor: r.RenewWarnedFor.V.UTC(),
 		},
+		Cutoff: Cutoff{Label: r.CutoffLabel, Percent: int(r.CutoffPercent)},
 	}
 }
 

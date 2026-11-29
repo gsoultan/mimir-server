@@ -84,6 +84,9 @@ const (
 	// ModelServiceSetNewVersionShareProcedure is the fully-qualified name of the ModelService's
 	// SetNewVersionShare RPC.
 	ModelServiceSetNewVersionShareProcedure = "/mimir.v1.ModelService/SetNewVersionShare"
+	// ModelServiceSetModelCutoffProcedure is the fully-qualified name of the ModelService's
+	// SetModelCutoff RPC.
+	ModelServiceSetModelCutoffProcedure = "/mimir.v1.ModelService/SetModelCutoff"
 	// PredictServicePredictProcedure is the fully-qualified name of the PredictService's Predict RPC.
 	PredictServicePredictProcedure = "/mimir.v1.PredictService/Predict"
 	// PredictServiceGenerateProcedure is the fully-qualified name of the PredictService's Generate RPC.
@@ -157,6 +160,11 @@ type ModelServiceClient interface {
 	// does at least as well, goes live at once or is first tried on a share
 	// of the questions.
 	SetNewVersionShare(context.Context, *connect.Request[v1.SetNewVersionShareRequest]) (*connect.Response[v1.SetNewVersionShareResponse], error)
+	// SetModelCutoff has a yes/no model (a class model with two labels) say
+	// one label whenever its chance of it reaches a percent, instead of
+	// whichever is likelier: everywhere it answers, from Predict, batch
+	// scoring and trials to browsers it runs in. A percent of 0 turns it off.
+	SetModelCutoff(context.Context, *connect.Request[v1.SetModelCutoffRequest]) (*connect.Response[v1.SetModelCutoffResponse], error)
 }
 
 // NewModelServiceClient constructs a client for the mimir.v1.ModelService service. By default, it
@@ -279,6 +287,12 @@ func NewModelServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(modelServiceMethods.ByName("SetNewVersionShare")),
 			connect.WithClientOptions(opts...),
 		),
+		setModelCutoff: connect.NewClient[v1.SetModelCutoffRequest, v1.SetModelCutoffResponse](
+			httpClient,
+			baseURL+ModelServiceSetModelCutoffProcedure,
+			connect.WithSchema(modelServiceMethods.ByName("SetModelCutoff")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -301,6 +315,7 @@ type modelServiceClient struct {
 	stopModelTrial     *connect.Client[v1.StopModelTrialRequest, v1.StopModelTrialResponse]
 	getModelTrial      *connect.Client[v1.GetModelTrialRequest, v1.GetModelTrialResponse]
 	setNewVersionShare *connect.Client[v1.SetNewVersionShareRequest, v1.SetNewVersionShareResponse]
+	setModelCutoff     *connect.Client[v1.SetModelCutoffRequest, v1.SetModelCutoffResponse]
 }
 
 // ListArchitectures calls mimir.v1.ModelService.ListArchitectures.
@@ -388,6 +403,11 @@ func (c *modelServiceClient) SetNewVersionShare(ctx context.Context, req *connec
 	return c.setNewVersionShare.CallUnary(ctx, req)
 }
 
+// SetModelCutoff calls mimir.v1.ModelService.SetModelCutoff.
+func (c *modelServiceClient) SetModelCutoff(ctx context.Context, req *connect.Request[v1.SetModelCutoffRequest]) (*connect.Response[v1.SetModelCutoffResponse], error) {
+	return c.setModelCutoff.CallUnary(ctx, req)
+}
+
 // ModelServiceHandler is an implementation of the mimir.v1.ModelService service.
 type ModelServiceHandler interface {
 	// ListArchitectures returns the model architectures this server can build.
@@ -442,6 +462,11 @@ type ModelServiceHandler interface {
 	// does at least as well, goes live at once or is first tried on a share
 	// of the questions.
 	SetNewVersionShare(context.Context, *connect.Request[v1.SetNewVersionShareRequest]) (*connect.Response[v1.SetNewVersionShareResponse], error)
+	// SetModelCutoff has a yes/no model (a class model with two labels) say
+	// one label whenever its chance of it reaches a percent, instead of
+	// whichever is likelier: everywhere it answers, from Predict, batch
+	// scoring and trials to browsers it runs in. A percent of 0 turns it off.
+	SetModelCutoff(context.Context, *connect.Request[v1.SetModelCutoffRequest]) (*connect.Response[v1.SetModelCutoffResponse], error)
 }
 
 // NewModelServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -560,6 +585,12 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(modelServiceMethods.ByName("SetNewVersionShare")),
 		connect.WithHandlerOptions(opts...),
 	)
+	modelServiceSetModelCutoffHandler := connect.NewUnaryHandler(
+		ModelServiceSetModelCutoffProcedure,
+		svc.SetModelCutoff,
+		connect.WithSchema(modelServiceMethods.ByName("SetModelCutoff")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.ModelService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ModelServiceListArchitecturesProcedure:
@@ -596,6 +627,8 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 			modelServiceGetModelTrialHandler.ServeHTTP(w, r)
 		case ModelServiceSetNewVersionShareProcedure:
 			modelServiceSetNewVersionShareHandler.ServeHTTP(w, r)
+		case ModelServiceSetModelCutoffProcedure:
+			modelServiceSetModelCutoffHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -671,6 +704,10 @@ func (UnimplementedModelServiceHandler) GetModelTrial(context.Context, *connect.
 
 func (UnimplementedModelServiceHandler) SetNewVersionShare(context.Context, *connect.Request[v1.SetNewVersionShareRequest]) (*connect.Response[v1.SetNewVersionShareResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.SetNewVersionShare is not implemented"))
+}
+
+func (UnimplementedModelServiceHandler) SetModelCutoff(context.Context, *connect.Request[v1.SetModelCutoffRequest]) (*connect.Response[v1.SetModelCutoffResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.SetModelCutoff is not implemented"))
 }
 
 // PredictServiceClient is a client for the mimir.v1.PredictService service.

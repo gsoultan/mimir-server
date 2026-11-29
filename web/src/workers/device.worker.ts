@@ -13,7 +13,7 @@ type Mimir = {
 };
 
 let started: Promise<Mimir> | undefined;
-const loaded = new Map<string, string>(); // model id to the version loaded
+const loaded = new Map<string, string>(); // model id to what it was loaded as (device JSON)
 
 // runtime finds the browser runtime's name: from the server when it can be
 // reached, otherwise the one downloaded last.
@@ -64,10 +64,11 @@ async function load(mimir: Mimir, id: string): Promise<void> {
   const res = await (await caches.open(modelsCache)).match(`/device/models/${id}`);
   if (!res) throw new Error("This model isn't saved on this device anymore.");
   const model = decodeURIComponent(res.headers.get("x-mimir-device") ?? "");
-  const { version } = JSON.parse(model) as { version: string };
-  if (loaded.get(id) === version) return;
+  // Loaded again when anything it answers by changes: new weights, or a
+  // new cut-off saved with the same ones.
+  if (loaded.get(id) === model) return;
   parse(mimir.load(model, new Uint8Array(await res.arrayBuffer())));
-  loaded.set(id, version);
+  loaded.set(id, model);
 }
 
 async function ask(q: Ask): Promise<Reply> {

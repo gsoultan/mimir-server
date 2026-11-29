@@ -14,6 +14,7 @@ import { allModelQueries, getModel, listArchitectures, modelQuality, whoAmI } fr
 import { ButtonLink } from "../../../components/links";
 import { CodeBlock } from "../../../components/CodeBlock";
 import { Page } from "../../../components/Page";
+import { CutoffCard, yesNo } from "../../../components/Cutoff";
 import { LanguageDefaults } from "../../../components/LanguageDefaults";
 import { OnDevice } from "../../../components/OnDevice";
 import { RunsOn } from "../../../components/Placement";
@@ -232,6 +233,7 @@ function ModelDetails() {
               </Stack>
             </Card>
             {!plain && <RenewalSettings model={m} canWrite={canWrite} />}
+            {yesNo(m, arch) && <CutoffCard model={m} canWrite={canWrite} />}
             {canWrite && (
               <Card withBorder padding="lg" style={{ borderColor: "var(--mantine-color-red-light-hover)" }}>
                 <Group justify="space-between" wrap="wrap" gap="sm">
