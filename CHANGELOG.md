@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Look closer: pictures of how a model behaves
+
+- **A Look closer tab** on a run's report, and on a benchmark score, next to
+  the scores. Each picture opens with one plain sentence about this model.
+- **Models that pick a label:** where it gets mixed up (what it said for each
+  real answer), whether its chances are honest, how well it tells an answer
+  apart from the rest (with a "when it says X, is it right?" view), a cut-off
+  slider for yes/no models with live counts and the best balance, and how
+  the answers are spread between what it learned from and what it was
+  scored on. A picker chooses which answer the pictures are about.
+- **Models that answer a number:** where it misses and which way, how close
+  it gets (half within, 8 in 10 within, 19 in 20 within) and misses by range
+  of the real answer, with the range it does worst on called out.
+- Each picture saves as an SVG. Works on phones, in dark mode and in
+  Indonesian.
+- The scorer now keeps, for label models with up to 30 labels, each label's
+  examples by the chance given in 1% steps, an AUC per label and how many of
+  each label it learned from; a number model's 200 kept guesses are now a
+  fair random sample instead of the first 200. All of it lives in the run
+  report already stored, so there is no database change. Runs scored before
+  this show the pictures they can and say what teaching again adds.
+
 ### Reachable from a tunnel, set up in the browser
 
 - **Packages listen on every interface.** The .deb, .rpm, Arch and Alpine

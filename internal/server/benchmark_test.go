@@ -84,6 +84,10 @@ func TestBenchmarkLeaderboard(t *testing.T) {
 	if got := job.Msg.GetJob().GetReport().GetExamples(); got != 48 {
 		t.Fatalf("scored on %d examples, want 48 of the 240 left", got)
 	}
+	// The report keeps what the run page's pictures draw: each label's
+	// examples by the chance it gave, how well it tells them apart, and
+	// how many of each it learned from.
+	checkPictures(t, "run", job.Msg.GetJob().GetReport(), 48, 192)
 	modelID := job.Msg.GetJob().GetModelId()
 
 	// The run's model is scored on the benchmark on its own, and leads it.
@@ -94,6 +98,7 @@ func TestBenchmarkLeaderboard(t *testing.T) {
 	if r := score.GetReport(); r.GetExamples() != 60 || r.GetAccuracy() < 0.9 || len(r.GetClasses()) != 2 {
 		t.Fatalf("report %v", score.GetReport())
 	}
+	checkPictures(t, "benchmark", score.GetReport(), 60, 0)
 	if score.GetHeadline() != score.GetReport().GetAccuracy() {
 		t.Fatalf("headline %v, report %v", score.GetHeadline(), score.GetReport())
 	}
@@ -219,5 +224,35 @@ func TestBenchmarkFromUploadedRows(t *testing.T) {
 	s := waitScore(t, own, b.Msg.GetBenchmark().GetId(), job.Msg.GetJob().GetModelId())
 	if s.GetStatus() != mimirv1.JobStatus_JOB_STATUS_SUCCEEDED || s.GetReport().GetExamples() != 3 {
 		t.Fatalf("score %v", s)
+	}
+}
+
+// checkPictures checks a two-label report counts every scored example once
+// in each label's curve, as really that label or not, tells the labels
+// apart well, and, when learned is set, counts the examples it learned from.
+func checkPictures(t *testing.T, what string, r *mimirv1.RunReport, scored, learned int64) {
+	t.Helper()
+	if len(r.GetCurves()) != 2 {
+		t.Fatalf("%s report has %d curves, want 2", what, len(r.GetCurves()))
+	}
+	for i, c := range r.GetCurves() {
+		var real, other int64
+		for k := range c.GetReal() {
+			real += c.GetReal()[k]
+			other += c.GetOther()[k]
+		}
+		if len(c.GetReal()) != 100 || real+other != scored || real != r.GetClasses()[i].GetSupport() || c.GetLabel() != r.GetClasses()[i].GetLabel() {
+			t.Fatalf("%s curve %d: %d steps, %d real and %d other of %d scored", what, i, len(c.GetReal()), real, other, scored)
+		}
+		if auc := r.GetClasses()[i].GetAuc(); auc < 0.9 || auc > 1 {
+			t.Fatalf("%s label %s tells apart %v, want at least 0.9", what, c.GetLabel(), auc)
+		}
+	}
+	var sum int64
+	for _, n := range r.GetLearned() {
+		sum += n
+	}
+	if sum != learned || (learned > 0 && len(r.GetLearned()) != 2) {
+		t.Fatalf("%s learned from %v, want %d in all", what, r.GetLearned(), learned)
 	}
 }

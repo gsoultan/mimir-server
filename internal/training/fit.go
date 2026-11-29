@@ -236,6 +236,9 @@ func Fit(ctx context.Context, t Task, progress Progress) (Result, error) {
 		if report, err = Score(ctx, model, set, t.Arch, spec.Labels); err == nil {
 			report.OnTraining = testSet == nil
 			report.Made, report.Copies = l.Made, l.Copies
+			if len(report.Curves) > 0 {
+				report.Learned = labelCounts(trainSet, len(spec.Labels))
+			}
 		} else if ctx.Err() != nil {
 			return Result{}, context.Cause(ctx)
 		}

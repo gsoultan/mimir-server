@@ -1,5 +1,5 @@
-import { Alert, Group, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
-import { IconAlertTriangle, IconBulb, IconCheck } from "@tabler/icons-react";
+import { Alert, Group, SimpleGrid, Stack, Table, Tabs, Text, Title } from "@mantine/core";
+import { IconAlertTriangle, IconBulb, IconChartDots3, IconCheck, IconListNumbers } from "@tabler/icons-react";
 import { useState } from "react";
 
 import type { RunReport as Report } from "../api/gen/mimir/v1/training_pb";
@@ -7,11 +7,26 @@ import { bytes } from "../lib/format";
 import { balanced, number, short } from "../lib/report";
 import { verdict } from "../lib/verdict";
 import { t } from "../i18n";
+import { hasPictures, LookCloser } from "./LookCloser";
 
 // RunReport shows how a finished run's model did on the examples kept
 // aside: one plain headline, the expert numbers, and one picture for its
-// kind of answer.
+// kind of answer; and, under Look closer, pictures of how it behaves.
 export function RunReport({ report: r }: { report: Report }) {
+  if (!hasPictures(r)) return <Scores report={r} />;
+  return (
+    <Tabs defaultValue="scores" keepMounted={false}>
+      <Tabs.List mb="md">
+        <Tabs.Tab value="scores" leftSection={<IconListNumbers size={16} />}>{t("Scores")}</Tabs.Tab>
+        <Tabs.Tab value="closer" leftSection={<IconChartDots3 size={16} />}>{t("Look closer")}</Tabs.Tab>
+      </Tabs.List>
+      <Tabs.Panel value="scores"><Scores report={r} /></Tabs.Panel>
+      <Tabs.Panel value="closer"><LookCloser report={r} /></Tabs.Panel>
+    </Tabs>
+  );
+}
+
+function Scores({ report: r }: { report: Report }) {
   const on = r.onTraining
     ? t("the examples it learned from, since none were kept aside")
     : r.kind === "boxes"
