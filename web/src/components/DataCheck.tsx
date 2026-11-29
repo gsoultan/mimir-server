@@ -1,10 +1,11 @@
-import { Badge, Button, Card, Group, Select, SimpleGrid, Stack, Table, Text } from "@mantine/core";
+import { Badge, Button, Card, Group, Select, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { IconDownload } from "@tabler/icons-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import type { DataCheck as Check } from "../api/gen/mimir/v1/template_pb";
 import { count, download } from "../lib/templates";
 import { t } from "../i18n";
+import { DataPictures } from "./DataPictures";
 
 const marks = {
   ok: { sign: "✓", cls: "bg-[var(--mantine-color-teal-light)] text-[var(--mantine-color-teal-8)]" },
@@ -58,6 +59,8 @@ export function DataCheck({ check, template, photos, sounds, onMatch, busy }: {
     : tips > 0 ? { color: "orange", text: t("Ready, {tips} to look at", { tips: count(tips, "thing") }) } : { color: "teal", text: t("Ready") };
   const all = [...check.columns.filter((c) => c.found).map((c) => c.found), ...check.extraColumns];
   const choices = (keep: string) => [...new Set([...check.extraColumns, keep].filter(Boolean))];
+  const pictures = !photos && !sounds && !!check.pictures;
+  const [tab, setTab] = useState<string | null>("check");
 
   return (
     <Card withBorder radius="lg" padding="lg" aria-live="polite">
@@ -65,78 +68,88 @@ export function DataCheck({ check, template, photos, sounds, onMatch, busy }: {
         <Text fw={700}>{template ? t("Checking your data against the template") : t("Checking your data")}</Text>
         <Badge size="lg" radius="xl" variant="light" color={pill.color}>{pill.text}</Badge>
       </Group>
-      <Stack gap="sm">
-        {photos || sounds ? (
-          <>
-            <Row level="ok"><b>{count(check.folders.length, "folder")}{" "}{t("found.")}</b>{" "}{t("Each folder becomes one answer.")}</Row>
-            <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
-              {check.folders.map((f) => {
-                const low = f.photos < (check.rowsMin > 0 ? check.rowsMin : 20);
-                return (
-                  <div key={f.name} className={`rounded-lg border px-3 py-2 ${low ? "border-[var(--mantine-color-orange-3)] bg-[var(--mantine-color-orange-light)]" : "border-[var(--mantine-color-default-border)]"}`}>
-                    <Text ff="monospace" size="sm" fw={600} truncate>{f.name}/</Text>
-                    <Text size="xs" c="dimmed">{count(f.photos, unit)}{template && !f.expected ? t(" · new answer") : ""}</Text>
-                  </div>
-                );
-              })}
-            </SimpleGrid>
-            <Row level="ok"><b>{count(check.rows, unit)}{" "}{t("in all.")}</b> {sounds ? t("Each is heard as one second, from its middle; we convert every rate for you.") : t("They come in different sizes; we resize them for you.")}</Row>
-          </>
-        ) : (
-          <>
-            {template && <Row level={lost.some((c) => !c.optional) ? "warn" : "ok"}><b>{found}{" "}{t("of")}{" "}{check.columns.length}{" "}{t("columns found")}</b>{lost.length || check.columns.some((c) => c.status === "renamed") ? "." : t(" by name.")}</Row>}
-            {template && check.columns.filter((c) => c.status === "renamed" && !c.answer).map((c) => (
-              <Row key={c.name} level="ok"><b>{c.found}</b>{" "}{t("is used as")}{" "}<code>{c.name}</code>.</Row>
-            ))}
-            {template && lost.filter((c) => c.name !== check.columns[check.columns.length - 1]?.name).map((c) => (
-              <Row key={c.name} level={c.optional ? "info" : "warn"}>
-                <div><b><code>{c.name}</code>{" "}{t("isn't in your file by that name.")}</b> {c.optional ? t("It's optional and makes answers more specific. Is it there under another one?") : t("Is it there under another one?")}</div>
-                <Select
-                  mt={6}
-                  className="max-w-xs"
-                  size="sm"
-                  aria-label={t("Your column for {name}", { name: c.name })}
-                  placeholder={t("Not in my file")}
-                  data={choices("")}
-                  value={null}
-                  disabled={busy || check.extraColumns.length === 0}
-                  onChange={(v) => v && onMatch?.(c.name, v)}
-                />
-              </Row>
-            ))}
-            {missingAnswer ? (
-              <Row level="bad">
-                <div><b>{t("Which column is the answer?")}</b>{" "}{t("We couldn't find")}{" "}<code>{check.columns[check.columns.length - 1]?.name}</code>{t(", so")}{" "}<code>{check.answerColumn}</code>{" "}{t("is the answer for now.")}</div>
-                <Select
-                  mt={6}
-                  className="max-w-xs"
-                  size="sm"
-                  aria-label={t("The answer column")}
-                  data={[...new Set([check.answerColumn, ...all])]}
-                  value={check.answerColumn}
-                  disabled={busy}
-                  onChange={(v) => v && onMatch?.(check.columns[check.columns.length - 1]!.name, v)}
-                />
-                {onMatch && <Button mt={6} size="xs" variant="light" loading={busy} onClick={() => onMatch(check.columns[check.columns.length - 1]!.name, check.answerColumn)}>{t("Yes,")}{" "}{check.answerColumn}{" "}{t("is the answer")}</Button>}
-              </Row>
-            ) : (
-              <Row level="ok"><b>{t("The answer column is")}{" "}{check.answerColumn}.</b> {answers(check)}</Row>
-            )}
-            {!check.notes.some((n) => /, (enough to start|fewer than)/.test(n.title)) && <Row level="ok"><b>{count(check.rows, "row")}.</b></Row>}
-            {!template && <Columns check={check} />}
-          </>
-        )}
-        {notes.map((n, i) => (
-          <Row key={i} level={n.level as Level}>
-            <b>{n.title}</b> {n.body}
-            {check.missingPhotos.length > 0 && /no photo/.test(n.title) && (
-              <div className="mt-1">
-                <Button size="compact-sm" variant="subtle" leftSection={<IconDownload size={14} />} onClick={() => download("missing-photos.txt", "text/plain", check.missingPhotos.join("\n") + "\n")}>{t("Download the list")}</Button>
-              </div>
-            )}
-          </Row>
-        ))}
-      </Stack>
+      {pictures && (
+        <Tabs value={tab} onChange={setTab} mb="md">
+          <Tabs.List>
+            <Tabs.Tab value="check">{t("What we found")}</Tabs.Tab>
+            <Tabs.Tab value="pictures">{t("Pictures")}</Tabs.Tab>
+          </Tabs.List>
+        </Tabs>
+      )}
+      {pictures && tab === "pictures" ? <DataPictures check={check} /> : (
+        <Stack gap="sm">
+          {photos || sounds ? (
+            <>
+              <Row level="ok"><b>{count(check.folders.length, "folder")}{" "}{t("found.")}</b>{" "}{t("Each folder becomes one answer.")}</Row>
+              <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
+                {check.folders.map((f) => {
+                  const low = f.photos < (check.rowsMin > 0 ? check.rowsMin : 20);
+                  return (
+                    <div key={f.name} className={`rounded-lg border px-3 py-2 ${low ? "border-[var(--mantine-color-orange-3)] bg-[var(--mantine-color-orange-light)]" : "border-[var(--mantine-color-default-border)]"}`}>
+                      <Text ff="monospace" size="sm" fw={600} truncate>{f.name}/</Text>
+                      <Text size="xs" c="dimmed">{count(f.photos, unit)}{template && !f.expected ? t(" · new answer") : ""}</Text>
+                    </div>
+                  );
+                })}
+              </SimpleGrid>
+              <Row level="ok"><b>{count(check.rows, unit)}{" "}{t("in all.")}</b> {sounds ? t("Each is heard as one second, from its middle; we convert every rate for you.") : t("They come in different sizes; we resize them for you.")}</Row>
+            </>
+          ) : (
+            <>
+              {template && <Row level={lost.some((c) => !c.optional) ? "warn" : "ok"}><b>{found}{" "}{t("of")}{" "}{check.columns.length}{" "}{t("columns found")}</b>{lost.length || check.columns.some((c) => c.status === "renamed") ? "." : t(" by name.")}</Row>}
+              {template && check.columns.filter((c) => c.status === "renamed" && !c.answer).map((c) => (
+                <Row key={c.name} level="ok"><b>{c.found}</b>{" "}{t("is used as")}{" "}<code>{c.name}</code>.</Row>
+              ))}
+              {template && lost.filter((c) => c.name !== check.columns[check.columns.length - 1]?.name).map((c) => (
+                <Row key={c.name} level={c.optional ? "info" : "warn"}>
+                  <div><b><code>{c.name}</code>{" "}{t("isn't in your file by that name.")}</b> {c.optional ? t("It's optional and makes answers more specific. Is it there under another one?") : t("Is it there under another one?")}</div>
+                  <Select
+                    mt={6}
+                    className="max-w-xs"
+                    size="sm"
+                    aria-label={t("Your column for {name}", { name: c.name })}
+                    placeholder={t("Not in my file")}
+                    data={choices("")}
+                    value={null}
+                    disabled={busy || check.extraColumns.length === 0}
+                    onChange={(v) => v && onMatch?.(c.name, v)}
+                  />
+                </Row>
+              ))}
+              {missingAnswer ? (
+                <Row level="bad">
+                  <div><b>{t("Which column is the answer?")}</b>{" "}{t("We couldn't find")}{" "}<code>{check.columns[check.columns.length - 1]?.name}</code>{t(", so")}{" "}<code>{check.answerColumn}</code>{" "}{t("is the answer for now.")}</div>
+                  <Select
+                    mt={6}
+                    className="max-w-xs"
+                    size="sm"
+                    aria-label={t("The answer column")}
+                    data={[...new Set([check.answerColumn, ...all])]}
+                    value={check.answerColumn}
+                    disabled={busy}
+                    onChange={(v) => v && onMatch?.(check.columns[check.columns.length - 1]!.name, v)}
+                  />
+                  {onMatch && <Button mt={6} size="xs" variant="light" loading={busy} onClick={() => onMatch(check.columns[check.columns.length - 1]!.name, check.answerColumn)}>{t("Yes,")}{" "}{check.answerColumn}{" "}{t("is the answer")}</Button>}
+                </Row>
+              ) : (
+                <Row level="ok"><b>{t("The answer column is")}{" "}{check.answerColumn}.</b> {answers(check)}</Row>
+              )}
+              {!check.notes.some((n) => /, (enough to start|fewer than)/.test(n.title)) && <Row level="ok"><b>{count(check.rows, "row")}.</b></Row>}
+              {!template && <Columns check={check} />}
+            </>
+          )}
+          {notes.map((n, i) => (
+            <Row key={i} level={n.level as Level}>
+              <b>{n.title}</b> {n.body}
+              {check.missingPhotos.length > 0 && /no photo/.test(n.title) && (
+                <div className="mt-1">
+                  <Button size="compact-sm" variant="subtle" leftSection={<IconDownload size={14} />} onClick={() => download("missing-photos.txt", "text/plain", check.missingPhotos.join("\n") + "\n")}>{t("Download the list")}</Button>
+                </div>
+              )}
+            </Row>
+          ))}
+        </Stack>
+      )}
     </Card>
   );
 }

@@ -47,7 +47,7 @@ export function LookCloser({ report: r, answering }: { report: Report; answering
 // A small chart kit: a picture card with a sentence, and axes in data
 // units drawn in SVG with the app's colors, so dark mode follows.
 
-function Picture({ title, say, wide, children }: { title: string; say?: ReactNode; wide?: boolean; children: ReactNode }) {
+export function Picture({ title, say, wide, children }: { title: string; say?: ReactNode; wide?: boolean; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   return (
     <Paper withBorder radius="md" p="md" ref={box} style={wide ? { gridColumn: "1 / -1" } : undefined}>
@@ -84,7 +84,7 @@ function save(box: HTMLElement | null, title: string) {
 
 type Axes = { x: [number, number]; y: [number, number]; xt?: number[]; yt?: number[]; fx?: (v: number) => string; fy?: (v: number) => string; xl?: string; yl?: string; w?: number; h?: number; pl?: number; pr?: number };
 
-function axes(o: Axes) {
+export function axes(o: Axes) {
   const w = o.w ?? 360, h = o.h ?? 260, pl = o.pl ?? 44, pr = o.pr ?? 14, pt = 18, pb = 38;
   const sx = o.x[1] - o.x[0] || 1, sy = o.y[1] - o.y[0] || 1;
   const X = (v: number) => pl + ((v - o.x[0]) / sx) * (w - pl - pr);
@@ -93,7 +93,7 @@ function axes(o: Axes) {
   return { X, Y, w, h, pl, pr, pt, pb, path, o };
 }
 
-function Frame({ a, label, children }: { a: ReturnType<typeof axes>; label: string; children: ReactNode }) {
+export function Frame({ a, label, children }: { a: ReturnType<typeof axes>; label: string; children: ReactNode }) {
   const { o, X, Y, w, h, pl, pr, pt, pb } = a;
   const fx = o.fx ?? String, fy = o.fy ?? String;
   return (
@@ -112,7 +112,7 @@ function Frame({ a, label, children }: { a: ReturnType<typeof axes>; label: stri
   );
 }
 
-function Key({ items }: { items: [string, string, boolean?][] }) {
+export function Key({ items }: { items: [string, string, boolean?][] }) {
   return (
     <Group gap="md">
       {items.map(([color, label, line]) => (
@@ -444,7 +444,7 @@ function Spread({ r, labels }: { r: Report; labels: string[] }) {
   );
 }
 
-function Bar({ share, color }: { share: number; color: string }) {
+export function Bar({ share, color }: { share: number; color: string }) {
   return (
     <div className="h-2.5 overflow-hidden rounded-full bg-[var(--mantine-color-default-hover)]">
       <span className="block h-full rounded-full" style={{ width: `${Math.max(share * 100, share > 0 ? 1 : 0)}%`, background: color }} />
