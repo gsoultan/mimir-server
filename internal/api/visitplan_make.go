@@ -227,7 +227,11 @@ func checkCustomerHeader(header []string, model *store.Model, people int) string
 		missing = append(missing, "priority or order_value (there is no model to rank them)")
 	}
 	if len(missing) > 0 {
-		return "The customers have no " + strings.Join(missing, ", ") + " column."
+		why := "The customers have no " + strings.Join(missing, ", ") + " column."
+		if columnIndex(header, []string{"start_latitude", "start_longitude", "day_start_minute", "max_visits"}) >= 0 {
+			why = "This looks like the salespeople file, not the customers: it has start_latitude or day_start_minute. " + why
+		}
+		return why
 	}
 	if model != nil && !slices.ContainsFunc(header, func(h string) bool { return reads(*model, h) }) {
 		return fmt.Sprintf("None of the customers' columns is one %s reads. It reads %s.", model.Name, strings.Join(modelColumns(*model, 8), ", "))
@@ -241,9 +245,25 @@ func readSalespeople(b []byte) ([]store.PlanSalesperson, error) {
 	if err != nil {
 		return nil, err
 	}
+	if columnIndex(header, []string{"customer_id", "customer", "customer_code", "customer_name"}) >= 0 {
+		return nil, planFailure("This looks like the customers file, not the salespeople: it has a customer_id column. The salespeople file has one row per salesperson, with id, start_latitude and start_longitude.")
+	}
 	id, lat, lon := columnIndex(header, spID), columnIndex(header, spLat), columnIndex(header, spLon)
 	if id < 0 || lat < 0 || lon < 0 {
-		return nil, planFailure("The salespeople need id, start_latitude and start_longitude columns.")
+		var missing []string
+		for _, c := range []struct {
+			i    int
+			name string
+		}{{id, "id"}, {lat, "start_latitude"}, {lon, "start_longitude"}} {
+			if c.i < 0 {
+				missing = append(missing, c.name)
+			}
+		}
+		col := " column"
+		if len(missing) > 1 {
+			col = " columns"
+		}
+		return nil, planFailure(fmt.Sprintf("The salespeople have no %s"+col+". They need id, start_latitude and start_longitude; the file has %s.", strings.Join(missing, ", "), strings.Join(firstN(header, 8), ", ")))
 	}
 	name, area, start, end, maxv := columnIndex(header, spName), columnIndex(header, spArea), columnIndex(header, spStart), columnIndex(header, spEnd), columnIndex(header, spMax)
 	var out []store.PlanSalesperson
@@ -252,8 +272,12 @@ func readSalespeople(b []byte) ([]store.PlanSalesperson, error) {
 		if sp.ID == "" {
 			continue
 		}
-		sp.Lat, _ = strconv.ParseFloat(cell(row, lat), 64)
-		sp.Lon, _ = strconv.ParseFloat(cell(row, lon), 64)
+		var err1, err2 error
+		sp.Lat, err1 = strconv.ParseFloat(cell(row, lat), 64)
+		sp.Lon, err2 = strconv.ParseFloat(cell(row, lon), 64)
+		if err1 != nil || err2 != nil {
+			sp.Lat, sp.Lon = math.NaN(), math.NaN() // checkSalespeople names them
+		}
 		sp.Start, sp.End = max(minuteOf(cell(row, start)), 0), max(minuteOf(cell(row, end)), 0)
 		sp.MaxVisits, _ = strconv.Atoi(cell(row, maxv))
 		out = append(out, sp)
@@ -273,6 +297,7 @@ func checkSalespeople(people []store.PlanSalesperson, most int) ([]store.PlanSal
 		return nil, planFailure(fmt.Sprintf("%d salespeople; at most %d can be planned at once.", len(people), most))
 	}
 	seen := map[string]bool{}
+	var noPlace, badHours []string
 	for _, sp := range people {
 		if sp.ID == "" {
 			return nil, planFailure("Every salesperson needs an id.")
@@ -281,6 +306,26 @@ func checkSalespeople(people []store.PlanSalesperson, most int) ([]store.PlanSal
 			return nil, planFailure(fmt.Sprintf("Salesperson %q is there twice.", sp.ID))
 		}
 		seen[sp.ID] = true
+		if !onEarth(sp.Lat, sp.Lon) {
+			noPlace = append(noPlace, sp.ID)
+		}
+		if (sp.Start != 0 || sp.End != 0) && sp.End <= sp.Start {
+			badHours = append(badHours, sp.ID)
+		}
+	}
+	if len(noPlace) > 0 {
+		who := fmt.Sprintf("Salesperson %q has", noPlace[0])
+		if len(noPlace) > 1 {
+			who = fmt.Sprintf("%d salespeople (%s) have", len(noPlace), strings.Join(firstN(noPlace, 5), ", "))
+		}
+		return nil, planFailure(who + " no start place. Give each one start_latitude and start_longitude in degrees, such as -6.2 and 106.8.")
+	}
+	if len(badHours) > 0 {
+		who := fmt.Sprintf("Salesperson %q has", badHours[0])
+		if len(badHours) > 1 {
+			who = fmt.Sprintf("%d salespeople (%s) have", len(badHours), strings.Join(firstN(badHours, 5), ", "))
+		}
+		return nil, planFailure(who + " a working day that ends before it starts. Use day_start_minute and day_end_minute like 08:00 and 17:00.")
 	}
 	return people, nil
 }
@@ -345,6 +390,7 @@ type planModel struct {
 	number   bool // answers days until the next order
 	positive int  // the label that means they order
 	window   bool // reads visit_window_days
+	within   bool // reads within_days: a time-to-event model
 }
 
 func newPlanModel(m store.Model) (planModel, error) {
@@ -352,7 +398,7 @@ func newPlanModel(m store.Model) (planModel, error) {
 	if err != nil {
 		return planModel{}, planFailure(fmt.Sprintf("%s can't plan visits: %v.", m.Name, err))
 	}
-	pm := planModel{m: m, a: a, spec: arch.Resolve(a, arch.Spec{InputShape: m.InputShape, Labels: m.Labels}), window: reads(m, windowColumn)}
+	pm := planModel{m: m, a: a, spec: arch.Resolve(a, arch.Spec{InputShape: m.InputShape, Labels: m.Labels}), window: reads(m, windowColumn), within: reads(m, arch.WithinColumn)}
 	switch a.Answers() {
 	case arch.Number:
 		pm.number = true
@@ -382,7 +428,7 @@ func (pm *planModel) likely() float64 {
 func (s *Service) chances(ctx context.Context, pm planModel, header []string, cs []customer, days int, progress func(int64) bool) error {
 	use := []int{}
 	for i, h := range header {
-		if reads(pm.m, h) && !slices.Contains(header[:i], h) && h != windowColumn {
+		if reads(pm.m, h) && !slices.Contains(header[:i], h) && h != windowColumn && !(pm.within && h == arch.WithinColumn) {
 			use = append(use, i)
 		}
 	}
@@ -399,6 +445,11 @@ func (s *Service) chances(ctx context.Context, pm planModel, header []string, cs
 		}
 		if pm.window {
 			fields[windowColumn] = window
+		}
+		if pm.within {
+			// The chance they order within the plan's days, not the
+			// model's usual time.
+			fields[arch.WithinColumn] = window
 		}
 		input, err := ask.Encode(pm.a, pm.m.Columns, pm.m.Features, fields, nil, nil)
 		if err != nil {
@@ -511,6 +562,7 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 	}
 	seen := make(map[string]bool, len(rows))
 	twice := 0
+	var strangers []string // salesperson ids of customers that match no salesperson
 	var cs []customer
 	for _, row := range rows {
 		c := customer{row: row, sinceVisit: -1, open: -1, close: -1}
@@ -538,6 +590,9 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 		}
 		if _, ok := idx[c.salesperson]; !ok {
 			sum.Unassigned++
+			if len(strangers) < 3 && !slices.Contains(strangers, c.salesperson) {
+				strangers = append(strangers, c.salesperson)
+			}
 			continue
 		}
 		c.Must = yes(cell(row, cMust))
@@ -576,7 +631,16 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 		sum.Warnings = append(sum.Warnings, plural(int(sum.Unplaced), "customer has", "customers have")+" no id or no place (latitude and longitude) and were left out.")
 	}
 	if sum.Unassigned > 0 {
-		sum.Warnings = append(sum.Warnings, plural(int(sum.Unassigned), "customer's salesperson isn't", "customers' salespeople aren't")+" on the list of salespeople; they were left out.")
+		if len(cs) == 0 {
+			ids := make([]string, 0, 3)
+			for _, sp := range people[:min(3, len(people))] {
+				ids = append(ids, sp.ID)
+			}
+			return planOutcome{}, planFailure(fmt.Sprintf("No customer's salesperson_id matches a salesperson. The customers have %s; the salespeople's ids are %s. Use the same ids in both.",
+				quoteList(strangers), quoteList(ids)))
+		}
+		sum.Warnings = append(sum.Warnings, plural(int(sum.Unassigned), "customer's salesperson isn't", "customers' salespeople aren't")+
+			" on the list of salespeople, such as "+quoteList(strangers)+"; they were left out.")
 	}
 
 	if pm != nil {
@@ -777,4 +841,30 @@ func plural(n int, one, many string) string {
 		return "1 " + one
 	}
 	return strconv.Itoa(n) + " " + many
+}
+
+// firstN returns up to n of list, with "…" when there are more.
+func firstN(list []string, n int) []string {
+	if len(list) > n {
+		return append(slices.Clone(list[:n]), "…")
+	}
+	return list
+}
+
+// quoteList writes ids for a message: "A", "B" and "C".
+func quoteList(ids []string) string {
+	q := make([]string, len(ids))
+	for i, id := range ids {
+		q[i] = strconv.Quote(id)
+		if id == "" {
+			q[i] = "a blank one"
+		}
+	}
+	switch len(q) {
+	case 0:
+		return "none"
+	case 1:
+		return q[0]
+	}
+	return strings.Join(q[:len(q)-1], ", ") + " and " + q[len(q)-1]
 }

@@ -14,6 +14,7 @@ package api
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -33,7 +34,9 @@ import (
 	"github.com/gsoultan/mimir-server/gen/mimir/v1/mimirv1connect"
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/dbsource"
+	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/visit"
 )
 
 // VisitPlanPath is where a plan's visits are downloaded as a CSV, with
@@ -937,4 +940,60 @@ func (s *Service) runVisitPlan(ctx context.Context, plan store.VisitPlan) {
 	s.auditIn(done, plan.TeamID, "server", "visit_plan.failed", plan.Name, failure)
 	s.emitIn(done, plan.TeamID, "visit_plan.failed", visitPlanEvent(plan))
 	s.Notifier.Notify(done, "Visit plan failed: "+plan.Name, failure)
+}
+
+// GetVisitPlanExample returns made-up customers and salespeople that fit
+// each other, with the columns a model reads when one is named.
+func (s *Service) GetVisitPlanExample(ctx context.Context, req *connect.Request[mimirv1.GetVisitPlanExampleRequest]) (*connect.Response[mimirv1.GetVisitPlanExampleResponse], error) {
+	seed, name := "", "example"
+	var extra []schema.Column
+	if id := req.Msg.GetModelId(); id != "" {
+		m, err := s.get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := newPlanModel(m); err != nil {
+			return nil, invalid("%v", err)
+		}
+		extra = m.Columns
+		if len(extra) == 0 {
+			// A model of plain numbers names them in Features.
+			for _, f := range m.Features {
+				extra = append(extra, schema.Column{Name: f, Kind: schema.Number})
+			}
+		}
+		seed, name = m.ID, "example-for-"+fileSafe(m.Name)
+	}
+	customers, people, team, err := visit.Example(seed, extra)
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	res := &mimirv1.GetVisitPlanExampleResponse{
+		CustomersCsv: customers, SalespeopleCsv: people,
+		CustomersName: name + "-customers.csv", SalespeopleName: "example-salespeople.csv",
+	}
+	for _, sp := range team {
+		res.Salespeople = append(res.Salespeople, &mimirv1.Salesperson{
+			Id: sp.ID, Name: sp.Name, Area: sp.Area, StartLatitude: sp.Lat, StartLongitude: sp.Lon,
+			DayStartMinute: int32(sp.Start), DayEndMinute: int32(sp.End), MaxVisits: int32(sp.MaxVisits),
+		})
+	}
+	return connect.NewResponse(res), nil
+}
+
+// fileSafe turns a name into lowercase letters, digits and dashes, for a
+// file name.
+func fileSafe(name string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(name) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+			dash = false
+		} else if !dash && b.Len() > 0 {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	return cmp.Or(strings.TrimSuffix(b.String(), "-"), "model")
 }

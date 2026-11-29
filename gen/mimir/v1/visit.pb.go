@@ -2688,6 +2688,132 @@ func (*DeleteVisitPlanResponse) Descriptor() ([]byte, []int) {
 	return file_mimir_v1_visit_proto_rawDescGZIP(), []int{34}
 }
 
+type GetVisitPlanExampleRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// model_id, when set, adds the columns that model reads to the
+	// customers; empty gives a priority column to rank them by instead.
+	ModelId       string `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetVisitPlanExampleRequest) Reset() {
+	*x = GetVisitPlanExampleRequest{}
+	mi := &file_mimir_v1_visit_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetVisitPlanExampleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetVisitPlanExampleRequest) ProtoMessage() {}
+
+func (x *GetVisitPlanExampleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_visit_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetVisitPlanExampleRequest.ProtoReflect.Descriptor instead.
+func (*GetVisitPlanExampleRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_visit_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *GetVisitPlanExampleRequest) GetModelId() string {
+	if x != nil {
+		return x.ModelId
+	}
+	return ""
+}
+
+type GetVisitPlanExampleResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// customers_csv has one row per customer, each with the salesperson_id
+	// of one of the salespeople in salespeople_csv.
+	CustomersCsv   []byte `protobuf:"bytes,1,opt,name=customers_csv,json=customersCsv,proto3" json:"customers_csv,omitempty"`
+	SalespeopleCsv []byte `protobuf:"bytes,2,opt,name=salespeople_csv,json=salespeopleCsv,proto3" json:"salespeople_csv,omitempty"`
+	// salespeople are the same salespeople as salespeople_csv, to type in.
+	Salespeople []*Salesperson `protobuf:"bytes,3,rep,name=salespeople,proto3" json:"salespeople,omitempty"`
+	// customers_name and salespeople_name are file names to save them as.
+	CustomersName   string `protobuf:"bytes,4,opt,name=customers_name,json=customersName,proto3" json:"customers_name,omitempty"`
+	SalespeopleName string `protobuf:"bytes,5,opt,name=salespeople_name,json=salespeopleName,proto3" json:"salespeople_name,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *GetVisitPlanExampleResponse) Reset() {
+	*x = GetVisitPlanExampleResponse{}
+	mi := &file_mimir_v1_visit_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetVisitPlanExampleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetVisitPlanExampleResponse) ProtoMessage() {}
+
+func (x *GetVisitPlanExampleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_visit_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetVisitPlanExampleResponse.ProtoReflect.Descriptor instead.
+func (*GetVisitPlanExampleResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_visit_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *GetVisitPlanExampleResponse) GetCustomersCsv() []byte {
+	if x != nil {
+		return x.CustomersCsv
+	}
+	return nil
+}
+
+func (x *GetVisitPlanExampleResponse) GetSalespeopleCsv() []byte {
+	if x != nil {
+		return x.SalespeopleCsv
+	}
+	return nil
+}
+
+func (x *GetVisitPlanExampleResponse) GetSalespeople() []*Salesperson {
+	if x != nil {
+		return x.Salespeople
+	}
+	return nil
+}
+
+func (x *GetVisitPlanExampleResponse) GetCustomersName() string {
+	if x != nil {
+		return x.CustomersName
+	}
+	return ""
+}
+
+func (x *GetVisitPlanExampleResponse) GetSalespeopleName() string {
+	if x != nil {
+		return x.SalespeopleName
+	}
+	return ""
+}
+
 var File_mimir_v1_visit_proto protoreflect.FileDescriptor
 
 const file_mimir_v1_visit_proto_rawDesc = "" +
@@ -2911,7 +3037,15 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x04plan\x18\x01 \x01(\v2\x13.mimir.v1.VisitPlanR\x04plan\"(\n" +
 	"\x16DeleteVisitPlanRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x19\n" +
-	"\x17DeleteVisitPlanResponse2\xef\a\n" +
+	"\x17DeleteVisitPlanResponse\"7\n" +
+	"\x1aGetVisitPlanExampleRequest\x12\x19\n" +
+	"\bmodel_id\x18\x01 \x01(\tR\amodelId\"\xf6\x01\n" +
+	"\x1bGetVisitPlanExampleResponse\x12#\n" +
+	"\rcustomers_csv\x18\x01 \x01(\fR\fcustomersCsv\x12'\n" +
+	"\x0fsalespeople_csv\x18\x02 \x01(\fR\x0esalespeopleCsv\x127\n" +
+	"\vsalespeople\x18\x03 \x03(\v2\x15.mimir.v1.SalespersonR\vsalespeople\x12%\n" +
+	"\x0ecustomers_name\x18\x04 \x01(\tR\rcustomersName\x12)\n" +
+	"\x10salespeople_name\x18\x05 \x01(\tR\x0fsalespeopleName2\xd8\b\n" +
 	"\fVisitService\x12L\n" +
 	"\n" +
 	"PlanVisits\x12\x1b.mimir.v1.PlanVisitsRequest\x1a\x1c.mimir.v1.PlanVisitsResponse\"\x03\x90\x02\x01\x12\\\n" +
@@ -2924,7 +3058,8 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\fRunVisitPlan\x12\x1d.mimir.v1.RunVisitPlanRequest\x1a\x1e.mimir.v1.RunVisitPlanResponse\x12V\n" +
 	"\x0fCancelVisitPlan\x12 .mimir.v1.CancelVisitPlanRequest\x1a!.mimir.v1.CancelVisitPlanResponse\x12_\n" +
 	"\x12SetVisitPlanRepeat\x12#.mimir.v1.SetVisitPlanRepeatRequest\x1a$.mimir.v1.SetVisitPlanRepeatResponse\x12V\n" +
-	"\x0fDeleteVisitPlan\x12 .mimir.v1.DeleteVisitPlanRequest\x1a!.mimir.v1.DeleteVisitPlanResponseB7Z5github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1b\x06proto3"
+	"\x0fDeleteVisitPlan\x12 .mimir.v1.DeleteVisitPlanRequest\x1a!.mimir.v1.DeleteVisitPlanResponse\x12g\n" +
+	"\x13GetVisitPlanExample\x12$.mimir.v1.GetVisitPlanExampleRequest\x1a%.mimir.v1.GetVisitPlanExampleResponse\"\x03\x90\x02\x01B7Z5github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1b\x06proto3"
 
 var (
 	file_mimir_v1_visit_proto_rawDescOnce sync.Once
@@ -2938,7 +3073,7 @@ func file_mimir_v1_visit_proto_rawDescGZIP() []byte {
 	return file_mimir_v1_visit_proto_rawDescData
 }
 
-var file_mimir_v1_visit_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
+var file_mimir_v1_visit_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
 var file_mimir_v1_visit_proto_goTypes = []any{
 	(*VisitStop)(nil),                   // 0: mimir.v1.VisitStop
 	(*Salesperson)(nil),                 // 1: mimir.v1.Salesperson
@@ -2975,23 +3110,25 @@ var file_mimir_v1_visit_proto_goTypes = []any{
 	(*SetVisitPlanRepeatResponse)(nil),  // 32: mimir.v1.SetVisitPlanRepeatResponse
 	(*DeleteVisitPlanRequest)(nil),      // 33: mimir.v1.DeleteVisitPlanRequest
 	(*DeleteVisitPlanResponse)(nil),     // 34: mimir.v1.DeleteVisitPlanResponse
-	(*Connection)(nil),                  // 35: mimir.v1.Connection
-	(JobStatus)(0),                      // 36: mimir.v1.JobStatus
-	(*timestamppb.Timestamp)(nil),       // 37: google.protobuf.Timestamp
+	(*GetVisitPlanExampleRequest)(nil),  // 35: mimir.v1.GetVisitPlanExampleRequest
+	(*GetVisitPlanExampleResponse)(nil), // 36: mimir.v1.GetVisitPlanExampleResponse
+	(*Connection)(nil),                  // 37: mimir.v1.Connection
+	(JobStatus)(0),                      // 38: mimir.v1.JobStatus
+	(*timestamppb.Timestamp)(nil),       // 39: google.protobuf.Timestamp
 }
 var file_mimir_v1_visit_proto_depIdxs = []int32{
 	0,  // 0: mimir.v1.PlanVisitsRequest.stops:type_name -> mimir.v1.VisitStop
 	1,  // 1: mimir.v1.PlanVisitsRequest.salespeople:type_name -> mimir.v1.Salesperson
 	3,  // 2: mimir.v1.Route.visits:type_name -> mimir.v1.PlannedVisit
 	4,  // 3: mimir.v1.PlanVisitsResponse.routes:type_name -> mimir.v1.Route
-	35, // 4: mimir.v1.VisitPlanSettings.connection:type_name -> mimir.v1.Connection
+	37, // 4: mimir.v1.VisitPlanSettings.connection:type_name -> mimir.v1.Connection
 	1,  // 5: mimir.v1.VisitPlanSettings.salespeople:type_name -> mimir.v1.Salesperson
-	36, // 6: mimir.v1.VisitPlan.status:type_name -> mimir.v1.JobStatus
+	38, // 6: mimir.v1.VisitPlan.status:type_name -> mimir.v1.JobStatus
 	8,  // 7: mimir.v1.VisitPlan.areas:type_name -> mimir.v1.AreaCount
-	37, // 8: mimir.v1.VisitPlan.create_time:type_name -> google.protobuf.Timestamp
-	37, // 9: mimir.v1.VisitPlan.start_time:type_name -> google.protobuf.Timestamp
-	37, // 10: mimir.v1.VisitPlan.end_time:type_name -> google.protobuf.Timestamp
-	37, // 11: mimir.v1.VisitPlan.next_run_time:type_name -> google.protobuf.Timestamp
+	39, // 8: mimir.v1.VisitPlan.create_time:type_name -> google.protobuf.Timestamp
+	39, // 9: mimir.v1.VisitPlan.start_time:type_name -> google.protobuf.Timestamp
+	39, // 10: mimir.v1.VisitPlan.end_time:type_name -> google.protobuf.Timestamp
+	39, // 11: mimir.v1.VisitPlan.next_run_time:type_name -> google.protobuf.Timestamp
 	17, // 12: mimir.v1.VisitPlan.schedule:type_name -> mimir.v1.PlanSchedule
 	10, // 13: mimir.v1.DayVisit.customer:type_name -> mimir.v1.PlannedCustomer
 	11, // 14: mimir.v1.PlanDay.visits:type_name -> mimir.v1.DayVisit
@@ -3013,33 +3150,36 @@ var file_mimir_v1_visit_proto_depIdxs = []int32{
 	7,  // 30: mimir.v1.CancelVisitPlanResponse.plan:type_name -> mimir.v1.VisitPlan
 	17, // 31: mimir.v1.SetVisitPlanRepeatRequest.schedule:type_name -> mimir.v1.PlanSchedule
 	7,  // 32: mimir.v1.SetVisitPlanRepeatResponse.plan:type_name -> mimir.v1.VisitPlan
-	2,  // 33: mimir.v1.VisitService.PlanVisits:input_type -> mimir.v1.PlanVisitsRequest
-	14, // 34: mimir.v1.VisitService.SimulateVisitPlan:input_type -> mimir.v1.SimulateVisitPlanRequest
-	16, // 35: mimir.v1.VisitService.CreateVisitPlan:input_type -> mimir.v1.CreateVisitPlanRequest
-	19, // 36: mimir.v1.VisitService.ListVisitPlans:input_type -> mimir.v1.ListVisitPlansRequest
-	21, // 37: mimir.v1.VisitService.GetVisitPlan:input_type -> mimir.v1.GetVisitPlanRequest
-	23, // 38: mimir.v1.VisitService.ListPlanSalespeople:input_type -> mimir.v1.ListPlanSalespeopleRequest
-	25, // 39: mimir.v1.VisitService.GetSalespersonPlan:input_type -> mimir.v1.GetSalespersonPlanRequest
-	27, // 40: mimir.v1.VisitService.RunVisitPlan:input_type -> mimir.v1.RunVisitPlanRequest
-	29, // 41: mimir.v1.VisitService.CancelVisitPlan:input_type -> mimir.v1.CancelVisitPlanRequest
-	31, // 42: mimir.v1.VisitService.SetVisitPlanRepeat:input_type -> mimir.v1.SetVisitPlanRepeatRequest
-	33, // 43: mimir.v1.VisitService.DeleteVisitPlan:input_type -> mimir.v1.DeleteVisitPlanRequest
-	5,  // 44: mimir.v1.VisitService.PlanVisits:output_type -> mimir.v1.PlanVisitsResponse
-	15, // 45: mimir.v1.VisitService.SimulateVisitPlan:output_type -> mimir.v1.SimulateVisitPlanResponse
-	18, // 46: mimir.v1.VisitService.CreateVisitPlan:output_type -> mimir.v1.CreateVisitPlanResponse
-	20, // 47: mimir.v1.VisitService.ListVisitPlans:output_type -> mimir.v1.ListVisitPlansResponse
-	22, // 48: mimir.v1.VisitService.GetVisitPlan:output_type -> mimir.v1.GetVisitPlanResponse
-	24, // 49: mimir.v1.VisitService.ListPlanSalespeople:output_type -> mimir.v1.ListPlanSalespeopleResponse
-	26, // 50: mimir.v1.VisitService.GetSalespersonPlan:output_type -> mimir.v1.GetSalespersonPlanResponse
-	28, // 51: mimir.v1.VisitService.RunVisitPlan:output_type -> mimir.v1.RunVisitPlanResponse
-	30, // 52: mimir.v1.VisitService.CancelVisitPlan:output_type -> mimir.v1.CancelVisitPlanResponse
-	32, // 53: mimir.v1.VisitService.SetVisitPlanRepeat:output_type -> mimir.v1.SetVisitPlanRepeatResponse
-	34, // 54: mimir.v1.VisitService.DeleteVisitPlan:output_type -> mimir.v1.DeleteVisitPlanResponse
-	44, // [44:55] is the sub-list for method output_type
-	33, // [33:44] is the sub-list for method input_type
-	33, // [33:33] is the sub-list for extension type_name
-	33, // [33:33] is the sub-list for extension extendee
-	0,  // [0:33] is the sub-list for field type_name
+	1,  // 33: mimir.v1.GetVisitPlanExampleResponse.salespeople:type_name -> mimir.v1.Salesperson
+	2,  // 34: mimir.v1.VisitService.PlanVisits:input_type -> mimir.v1.PlanVisitsRequest
+	14, // 35: mimir.v1.VisitService.SimulateVisitPlan:input_type -> mimir.v1.SimulateVisitPlanRequest
+	16, // 36: mimir.v1.VisitService.CreateVisitPlan:input_type -> mimir.v1.CreateVisitPlanRequest
+	19, // 37: mimir.v1.VisitService.ListVisitPlans:input_type -> mimir.v1.ListVisitPlansRequest
+	21, // 38: mimir.v1.VisitService.GetVisitPlan:input_type -> mimir.v1.GetVisitPlanRequest
+	23, // 39: mimir.v1.VisitService.ListPlanSalespeople:input_type -> mimir.v1.ListPlanSalespeopleRequest
+	25, // 40: mimir.v1.VisitService.GetSalespersonPlan:input_type -> mimir.v1.GetSalespersonPlanRequest
+	27, // 41: mimir.v1.VisitService.RunVisitPlan:input_type -> mimir.v1.RunVisitPlanRequest
+	29, // 42: mimir.v1.VisitService.CancelVisitPlan:input_type -> mimir.v1.CancelVisitPlanRequest
+	31, // 43: mimir.v1.VisitService.SetVisitPlanRepeat:input_type -> mimir.v1.SetVisitPlanRepeatRequest
+	33, // 44: mimir.v1.VisitService.DeleteVisitPlan:input_type -> mimir.v1.DeleteVisitPlanRequest
+	35, // 45: mimir.v1.VisitService.GetVisitPlanExample:input_type -> mimir.v1.GetVisitPlanExampleRequest
+	5,  // 46: mimir.v1.VisitService.PlanVisits:output_type -> mimir.v1.PlanVisitsResponse
+	15, // 47: mimir.v1.VisitService.SimulateVisitPlan:output_type -> mimir.v1.SimulateVisitPlanResponse
+	18, // 48: mimir.v1.VisitService.CreateVisitPlan:output_type -> mimir.v1.CreateVisitPlanResponse
+	20, // 49: mimir.v1.VisitService.ListVisitPlans:output_type -> mimir.v1.ListVisitPlansResponse
+	22, // 50: mimir.v1.VisitService.GetVisitPlan:output_type -> mimir.v1.GetVisitPlanResponse
+	24, // 51: mimir.v1.VisitService.ListPlanSalespeople:output_type -> mimir.v1.ListPlanSalespeopleResponse
+	26, // 52: mimir.v1.VisitService.GetSalespersonPlan:output_type -> mimir.v1.GetSalespersonPlanResponse
+	28, // 53: mimir.v1.VisitService.RunVisitPlan:output_type -> mimir.v1.RunVisitPlanResponse
+	30, // 54: mimir.v1.VisitService.CancelVisitPlan:output_type -> mimir.v1.CancelVisitPlanResponse
+	32, // 55: mimir.v1.VisitService.SetVisitPlanRepeat:output_type -> mimir.v1.SetVisitPlanRepeatResponse
+	34, // 56: mimir.v1.VisitService.DeleteVisitPlan:output_type -> mimir.v1.DeleteVisitPlanResponse
+	36, // 57: mimir.v1.VisitService.GetVisitPlanExample:output_type -> mimir.v1.GetVisitPlanExampleResponse
+	46, // [46:58] is the sub-list for method output_type
+	34, // [34:46] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_visit_proto_init() }
@@ -3054,7 +3194,7 @@ func file_mimir_v1_visit_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_visit_proto_rawDesc), len(file_mimir_v1_visit_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   35,
+			NumMessages:   37,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

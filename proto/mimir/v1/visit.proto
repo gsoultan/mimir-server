@@ -52,6 +52,13 @@ service VisitService {
   // SetVisitPlanRepeat changes how often a plan is made again; 0 stops it.
   rpc SetVisitPlanRepeat(SetVisitPlanRepeatRequest) returns (SetVisitPlanRepeatResponse);
   rpc DeleteVisitPlan(DeleteVisitPlanRequest) returns (DeleteVisitPlanResponse);
+  // GetVisitPlanExample returns made-up customers and salespeople that
+  // fit each other, to try a plan before using real rows or to see what
+  // the tables look like. With a model, the customers also have the
+  // columns it reads.
+  rpc GetVisitPlanExample(GetVisitPlanExampleRequest) returns (GetVisitPlanExampleResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // VisitStop is a customer or lead to visit.
@@ -442,3 +449,21 @@ message DeleteVisitPlanRequest {
 }
 
 message DeleteVisitPlanResponse {}
+
+message GetVisitPlanExampleRequest {
+  // model_id, when set, adds the columns that model reads to the
+  // customers; empty gives a priority column to rank them by instead.
+  string model_id = 1;
+}
+
+message GetVisitPlanExampleResponse {
+  // customers_csv has one row per customer, each with the salesperson_id
+  // of one of the salespeople in salespeople_csv.
+  bytes customers_csv = 1;
+  bytes salespeople_csv = 2;
+  // salespeople are the same salespeople as salespeople_csv, to type in.
+  repeated Salesperson salespeople = 3;
+  // customers_name and salespeople_name are file names to save them as.
+  string customers_name = 4;
+  string salespeople_name = 5;
+}

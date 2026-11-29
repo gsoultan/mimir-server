@@ -100,6 +100,7 @@ var Required = map[string]Permission{
 	"/mimir.v1.VisitService/RunVisitPlan":          ModelsWrite,
 	"/mimir.v1.VisitService/CancelVisitPlan":       ModelsWrite,
 	"/mimir.v1.VisitService/SetVisitPlanRepeat":    ModelsWrite,
+	"/mimir.v1.VisitService/GetVisitPlanExample":   ModelsRead,
 	"/mimir.v1.VisitService/DeleteVisitPlan":       ModelsWrite,
 	"/mimir.v1.PredictService/Generate":            ModelsPredict,
 	"/mimir.v1.PredictService/GenerateStream":      ModelsPredict,
