@@ -110,6 +110,52 @@ type Report struct {
 
 	// Grouping models ("groups"): how the groups came out.
 	Groups *picture.Grouping `json:"groups,omitempty"`
+
+	// Studies ("study"): what teaching the run's model again on parts of
+	// its examples showed.
+	Study *Study `json:"study,omitempty"`
+}
+
+// Study is what teaching a run's model again on parts of its examples
+// showed, for the "Would more examples help?" pictures. Scores are the
+// share of right answers, or for a number model the share within 10% of
+// the real one, as a run's accuracy is.
+type Study struct {
+	// Fits is how many times it was taught.
+	Fits int `json:"fits"`
+	// Curve is the score after learning from more and more of the run's
+	// examples, on the same examples kept aside (Test) and on those it
+	// learned from (Learned), fewest first.
+	Curve []StudyPoint `json:"curve,omitempty"`
+	// Splits are the scores of teaching it on all the examples but one
+	// fifth and scoring it on that fifth, each fifth in turn.
+	Splits []float64 `json:"splits,omitempty"`
+	// Passes is the score after each pass over the examples, for a
+	// network: Test on the examples kept aside, Learned on those it
+	// learned from; Ran is the passes the run made.
+	Passes []StudyPass `json:"passes,omitempty"`
+	Ran    int         `json:"ran,omitempty"`
+	// Unbalanced says the run made up rows of rare answers to learn from
+	// (see Settings.Balance) and the study didn't, so its scores are of
+	// the real rows alone.
+	Unbalanced bool `json:"unbalanced,omitempty"`
+	// ByDate names the date column the run kept its latest examples aside
+	// by; the splits are still picked at random.
+	ByDate string `json:"by_date,omitempty"`
+}
+
+// StudyPoint is a score after learning from Rows examples.
+type StudyPoint struct {
+	Rows    int     `json:"rows"`
+	Test    float64 `json:"test"`
+	Learned float64 `json:"learned"`
+}
+
+// StudyPass is a score after Pass passes over the examples.
+type StudyPass struct {
+	Pass    int     `json:"pass"`
+	Test    float64 `json:"test"`
+	Learned float64 `json:"learned"`
 }
 
 // CurveSteps is how many steps of chance a Curve counts in: 1% each.

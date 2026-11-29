@@ -89,6 +89,9 @@ func Fit(ctx context.Context, t Task, progress Progress) (Result, error) {
 	if progress == nil {
 		progress = func(int, int, int, []store.Epoch) {}
 	}
+	if t.Settings.Study {
+		return study(ctx, t, progress)
+	}
 	if t.Arch.Answers() == arch.Written {
 		return fitLoRA(ctx, t, progress)
 	}
@@ -98,11 +101,19 @@ func Fit(ctx context.Context, t Task, progress Progress) (Result, error) {
 	if t.Arch.Learner != nil && t.Arch.Learner.Boxes != nil {
 		return learnBoxes(ctx, t, progress)
 	}
-	s := t.Settings
-	l, err := Load(ctx, t.Source, t.Arch, s, 42)
+	l, err := Load(ctx, t.Source, t.Arch, t.Settings, 42)
 	if err != nil {
 		return Result{}, err
 	}
+	return fitLoaded(ctx, t, l, progress, nil)
+}
+
+// fitLoaded trains a task on examples already loaded. passed, when set,
+// is told the model after every pass over the examples, so a study can
+// score it on what it learned from.
+func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed func(model nn.Module, epoch int) error) (Result, error) {
+	s := t.Settings
+	var err error
 	trainSet, testSet, features := l.Train, l.Test, l.Features
 	if t.grouped() {
 		trainSet = shardOf(trainSet, t.Group.Rank(), t.Group.Size())
@@ -114,7 +125,7 @@ func Fit(ctx context.Context, t Task, progress Progress) (Result, error) {
 	}
 	spec := arch.Resolve(t.Arch, l.Spec)
 	if t.Arch.Learner != nil {
-		return learn(ctx, t, l, spec, progress)
+		return learn(ctx, t, l, spec, progress, passed)
 	}
 	if t.Arch.Designable {
 		if spec.Layers, err = arch.ParseLayers(s.Layers); err != nil {
@@ -182,6 +193,9 @@ func Fit(ctx context.Context, t Task, progress Progress) (Result, error) {
 			}
 			history = append(history, ep)
 			progress(e.Epoch, 0, steps, history)
+			if passed != nil {
+				return passed(model, e.Epoch)
+			}
 			return nil
 		}),
 	}
