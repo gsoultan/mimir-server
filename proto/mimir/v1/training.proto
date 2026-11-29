@@ -488,6 +488,10 @@ message TrainingSettings {
   // types whose rules flag is set, and for yes-or-no answers the chance
   // of the second label.
   repeated ColumnRule rules = 7;
+  // also, for model types whose also flag is set, names more number
+  // columns the model learns to answer beside the dataset's answer
+  // column, all from the same row: at most 8, none of them the answer.
+  repeated string also = 8;
 }
 
 // ColumnRule says which way a model's answer goes as a number column

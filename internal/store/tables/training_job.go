@@ -60,6 +60,9 @@ type TrainingJob struct {
 	// Rules keep a boosted-tree model's answer going one way as a number
 	// column rises, as arch.FormatRules writes them; "" is none.
 	Rules string
+	// Also names more number columns a model learns to answer beside the
+	// dataset's answer column, one per line; "" is none.
+	Also string
 	// MinNewRows > 0 makes a keep-learning pass wait until its source has
 	// that many more rows than TrainedRows, the rows the last pass had.
 	MinNewRows  int64
@@ -101,6 +104,7 @@ func (j *TrainingJob) Schema(t *storm.Table) {
 	t.Col(&j.Layers).Default("''").Immutable()
 	t.Col(&j.Balance).Default("false").Immutable()
 	t.Col(&j.Rules).Default("''").Immutable()
+	t.Col(&j.Also).Default("''").Immutable()
 	t.Col(&j.MinNewRows).Default("0")
 	t.Col(&j.TrainedRows).Default("0")
 	t.Col(&j.CheckNote).Default("''")
@@ -120,5 +124,6 @@ func (j *TrainingJob) Schema(t *storm.Table) {
 	t.Check(storm.RawSQL(between("status", JobQueued, JobCancelled)))
 	t.Check(storm.RawSQL(`length(layers) <= 200`))
 	t.Check(storm.RawSQL(`length(rules) <= 4000`))
+	t.Check(storm.RawSQL(`length(also) <= 4000`))
 	t.Check(storm.RawSQL(`min_new_rows >= 0`))
 }

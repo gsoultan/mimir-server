@@ -52,6 +52,7 @@ var algorithms = map[string]string{
 	"look-alike":        "Weighted k-nearest-neighbour similarity to the positive rows, with features weighted by how much they set them apart",
 	"multi-label":       "One gradient-boosted tree classifier per label (binary relevance)",
 	"discount-response": "Gradient-boosted tree classifier of the outcome given the situation and discount, swept over discount levels and kept non-decreasing",
+	"several-numbers":   "Multi-output regression: one gradient-boosted regression tree ensemble per answered column, each with early stopping on held-out rows",
 	"number-range":      "Gradient-boosted quantile regression (pinball loss at 0.1 and 0.9) for the range and squared error for the likeliest value, calibrated by conformalized quantile regression",
 	"goes-together":     "Association rules by Apriori: items that appear in the same orders, ranked by lift over the item's own share of orders",
 	"find-duplicates":   "TF-IDF cosine similarity over the words of names and other details, ignoring case, word order and legal forms",

@@ -157,6 +157,7 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 	if err != nil {
 		return Result{}, err
 	}
+	c.Also = arch.ParseAlso(t.Settings.Also)
 	start, last := time.Now(), time.Time{}
 	progress(0, 0, 1, nil)
 	got, err := t.Arch.Learner.Cells(ctx, c, func(done, total int) {

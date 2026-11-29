@@ -1010,6 +1010,10 @@ func Architectures(d store.Dataset) []string {
 				if arch.Ordered(d.Labels) != nil {
 					out = append(out, a.Name)
 				}
+			case a.Also:
+				if d.NumberTarget && slices.ContainsFunc(d.Columns, func(c schema.Column) bool { return c.Kind == schema.Number }) {
+					out = append(out, a.Name)
+				}
 			case a.Outcome:
 				if d.NumberTarget || len(d.Labels) == 2 {
 					out = append(out, a.Name)

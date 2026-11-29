@@ -2664,7 +2664,11 @@ type TrainingSettings struct {
 	// a number column rises: up or down, the rest free. Only for model
 	// types whose rules flag is set, and for yes-or-no answers the chance
 	// of the second label.
-	Rules         []*ColumnRule `protobuf:"bytes,7,rep,name=rules,proto3" json:"rules,omitempty"`
+	Rules []*ColumnRule `protobuf:"bytes,7,rep,name=rules,proto3" json:"rules,omitempty"`
+	// also, for model types whose also flag is set, names more number
+	// columns the model learns to answer beside the dataset's answer
+	// column, all from the same row: at most 8, none of them the answer.
+	Also          []string `protobuf:"bytes,8,rep,name=also,proto3" json:"also,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2744,6 +2748,13 @@ func (x *TrainingSettings) GetBalance() bool {
 func (x *TrainingSettings) GetRules() []*ColumnRule {
 	if x != nil {
 		return x.Rules
+	}
+	return nil
+}
+
+func (x *TrainingSettings) GetAlso() []string {
+	if x != nil {
+		return x.Also
 	}
 	return nil
 }
@@ -4703,7 +4714,7 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x05check\x18\x02 \x01(\v2\x13.mimir.v1.DataCheckR\x05check\"&\n" +
 	"\x14DeleteDatasetRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x17\n" +
-	"\x15DeleteDatasetResponse\"\xf8\x01\n" +
+	"\x15DeleteDatasetResponse\"\x8c\x02\n" +
 	"\x10TrainingSettings\x12\x16\n" +
 	"\x06epochs\x18\x01 \x01(\x05R\x06epochs\x12\x1d\n" +
 	"\n" +
@@ -4712,7 +4723,8 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\bhold_out\x18\x04 \x01(\x01R\aholdOut\x12'\n" +
 	"\x06layers\x18\x05 \x03(\v2\x0f.mimir.v1.LayerR\x06layers\x12\x18\n" +
 	"\abalance\x18\x06 \x01(\bR\abalance\x12*\n" +
-	"\x05rules\x18\a \x03(\v2\x14.mimir.v1.ColumnRuleR\x05rules\"B\n" +
+	"\x05rules\x18\a \x03(\v2\x14.mimir.v1.ColumnRuleR\x05rules\x12\x12\n" +
+	"\x04also\x18\b \x03(\tR\x04also\"B\n" +
 	"\n" +
 	"ColumnRule\x12\x16\n" +
 	"\x06column\x18\x01 \x01(\tR\x06column\x12\x1c\n" +

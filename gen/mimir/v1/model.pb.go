@@ -2462,7 +2462,10 @@ type Architecture struct {
 	// rules says a model of this shape can be told, per number column,
 	// that its answer only goes up or only goes down as the column rises
 	// (TrainingSettings.rules).
-	Rules         bool `protobuf:"varint,15,opt,name=rules,proto3" json:"rules,omitempty"`
+	Rules bool `protobuf:"varint,15,opt,name=rules,proto3" json:"rules,omitempty"`
+	// also says a model of this shape can learn more number columns beside
+	// the answer, all at once (TrainingSettings.also).
+	Also          bool `protobuf:"varint,16,opt,name=also,proto3" json:"also,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2598,6 +2601,13 @@ func (x *Architecture) GetAlgorithm() string {
 func (x *Architecture) GetRules() bool {
 	if x != nil {
 		return x.Rules
+	}
+	return false
+}
+
+func (x *Architecture) GetAlso() bool {
+	if x != nil {
+		return x.Also
 	}
 	return false
 }
@@ -5006,7 +5016,7 @@ const file_mimir_v1_model_proto_rawDesc = "" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x14\n" +
 	"\x05value\x18\x03 \x01(\x01R\x05value\"0\n" +
 	"\x14SendFeedbackResponse\x12\x18\n" +
-	"\acorrect\x18\x01 \x01(\bR\acorrect\"\x93\x03\n" +
+	"\acorrect\x18\x01 \x01(\bR\acorrect\"\xa7\x03\n" +
 	"\fArchitecture\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
@@ -5026,7 +5036,8 @@ const file_mimir_v1_model_proto_rawDesc = "" +
 	"\alearned\x18\f \x01(\bR\alearned\x12\x16\n" +
 	"\x06target\x18\r \x01(\tR\x06target\x12\x1c\n" +
 	"\talgorithm\x18\x0e \x01(\tR\talgorithm\x12\x14\n" +
-	"\x05rules\x18\x0f \x01(\bR\x05rules\"\\\n" +
+	"\x05rules\x18\x0f \x01(\bR\x05rules\x12\x12\n" +
+	"\x04also\x18\x10 \x01(\bR\x04also\"\\\n" +
 	"\x06Column\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +

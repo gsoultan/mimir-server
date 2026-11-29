@@ -9076,6 +9076,115 @@
    ]
   },
   {
+   "id": "shipment-cost-and-time",
+   "category": "log",
+   "kind": "number",
+   "data": "table",
+   "architecture": "several-numbers",
+   "also": [
+    "co2_kg",
+    "transit_days"
+   ],
+   "name": "Shipment cost, CO2 and days",
+   "question": "What will a shipment cost, how much CO2 will it make and how many days will it take, all from one quote request?",
+   "predicts": "The cost, the kilograms of CO2 and the days on the road, together.",
+   "row_means": "One shipment that has been delivered.",
+   "source": "Your TMS or carrier invoices",
+   "source_short": "shipments and invoices",
+   "rows_min": 500,
+   "rows_good": 5000,
+   "rows_great": 50000,
+   "balance": "Short and long trips, light and heavy loads, and every mode you use.",
+   "table": "shipments",
+   "tips": [
+    "Use what was known when the shipment was booked, not what happened on the road.",
+    "Keep cost in one currency, and CO2 in kilograms.",
+    "A shipment with an unknown CO2 can stay; leave that cell empty."
+   ],
+   "columns": [
+    {
+     "name": "distance_km",
+     "kind": "number",
+     "meaning": "Distance from pickup to delivery, in km.",
+     "examples": [
+      "120",
+      "650",
+      "1400"
+     ]
+    },
+    {
+     "name": "weight_kg",
+     "kind": "number",
+     "meaning": "Weight of the load, in kg.",
+     "examples": [
+      "300",
+      "2500",
+      "9000"
+     ]
+    },
+    {
+     "name": "mode",
+     "kind": "category",
+     "meaning": "How it travels.",
+     "examples": [
+      "road",
+      "rail",
+      "sea"
+     ]
+    },
+    {
+     "name": "pallets",
+     "kind": "number",
+     "meaning": "Number of pallets.",
+     "examples": [
+      "1",
+      "6",
+      "20"
+     ]
+    },
+    {
+     "name": "refrigerated",
+     "kind": "yesno",
+     "meaning": "Does it need to stay cold?",
+     "examples": [
+      "no",
+      "no",
+      "yes"
+     ]
+    },
+    {
+     "name": "co2_kg",
+     "kind": "number",
+     "meaning": "CO2 the trip made, in kg.",
+     "examples": [
+      "40",
+      "350",
+      "1100"
+     ]
+    },
+    {
+     "name": "transit_days",
+     "kind": "number",
+     "meaning": "Days from pickup to delivery.",
+     "examples": [
+      "1",
+      "3",
+      "8"
+     ]
+    },
+    {
+     "name": "cost",
+     "kind": "number",
+     "meaning": "What the shipment cost.",
+     "examples": [
+      "180.00",
+      "950.00",
+      "3200.00"
+     ]
+    }
+   ]
+  },
+  {
    "id": "stockout",
    "category": "log",
    "kind": "yes_no",

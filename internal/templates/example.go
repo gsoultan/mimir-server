@@ -76,6 +76,8 @@ func Example(t Template) (name, contentType string, data []byte, err error) {
 		err = g.campaign(&buf, ExampleRows*2)
 	case ratingArch:
 		err = g.ratings(&buf, ExampleRows)
+	case severalArch:
+		err = g.several(&buf, ExampleRows)
 	default:
 		err = g.table(&buf, ExampleRows, nil)
 	}
@@ -103,6 +105,7 @@ const (
 	fewAnswersArch = "few-answers"
 	upliftArch     = "who-to-target"
 	ratingArch     = "rating-scale"
+	severalArch    = "several-numbers"
 )
 
 type gen struct {
@@ -942,6 +945,54 @@ func (g *gen) ratings(w *bytes.Buffer, rows int) error {
 		}
 		at := int(math.Round((k-1)/2 + (score+0.3*g.r.NormFloat64())*(k-1)/3))
 		cw.Write(append(rec, steps[max(0, min(len(steps)-1, at))]))
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// several writes rows whose answer and Also columns are each a weighted
+// mix of the other columns, so all of them can be learned at once.
+func (g *gen) several(w *bytes.Buffer, rows int) error {
+	answered := func(c Column) bool { return c.Name == g.t.Answer().Name || slices.Contains(g.t.Also, c.Name) }
+	var reads []int // the columns the answers follow from
+	for j, c := range g.t.Columns {
+		if !answered(c) {
+			reads = append(reads, j)
+		}
+	}
+	weights := make([][]float64, len(g.t.Columns))
+	for j, c := range g.t.Columns {
+		if answered(c) {
+			weights[j] = make([]float64, len(reads))
+			for k := range reads {
+				weights[j][k] = (0.5 + g.r.Float64()) * float64(1-2*g.r.IntN(2))
+			}
+		}
+	}
+	cw := csv.NewWriter(w)
+	g.header(cw)
+	for i := range rows {
+		z := make([]float64, len(g.t.Columns))
+		for _, j := range reads {
+			z[j] = g.r.NormFloat64()
+		}
+		rec := make([]string, len(g.t.Columns))
+		for j, c := range g.t.Columns {
+			if !answered(c) {
+				rec[j] = g.cell(c, z[j], "", i, 0, nil)
+				continue
+			}
+			score := 0.0
+			for k, r := range reads {
+				if t := g.t.Columns[r].Kind; t != schema.Text && t != schema.Photo {
+					score += weights[j][k] * z[r]
+				}
+			}
+			score = score/math.Sqrt(float64(max(1, len(reads)))) + 0.1*g.r.NormFloat64()
+			lo, hi, whole, positive := numberRange(c.Examples)
+			rec[j] = formatNumber((lo+hi)/2+score*(hi-lo)/2, whole, positive)
+		}
+		cw.Write(rec)
 	}
 	cw.Flush()
 	return cw.Error()

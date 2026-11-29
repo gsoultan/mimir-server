@@ -481,6 +481,9 @@ message Architecture {
   // that its answer only goes up or only goes down as the column rises
   // (TrainingSettings.rules).
   bool rules = 15;
+  // also says a model of this shape can learn more number columns beside
+  // the answer, all at once (TrainingSettings.also).
+  bool also = 16;
 }
 
 // Column is one column a model reads and how it becomes numbers.

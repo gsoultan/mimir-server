@@ -1,7 +1,7 @@
 import { Badge, Card, Group, Text, ThemeIcon } from "@mantine/core";
 import {
   IconArrowRight, IconBooks, IconBrandGolang, IconCategory, IconChartDots3, IconChartLine, IconFileUpload, IconHeartHandshake, IconListNumbers,
-  IconMessageChatbot, IconScan, IconTable, IconToggleRight, IconTargetArrow, IconZoomExclamation, IconUserDollar, IconActivity, type Icon,
+  IconMessageChatbot, IconScan, IconTable, IconToggleRight, IconTargetArrow, IconZoomExclamation, IconUserDollar, IconActivity, IconAdjustmentsHorizontal, type Icon,
 } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 
@@ -18,6 +18,7 @@ export const goalIcons: Record<GoalId, Icon> = {
   forecast: IconChartLine,
   odd_one: IconZoomExclamation,
   best_action: IconTargetArrow,
+  several_numbers: IconAdjustmentsHorizontal,
   who_to_target: IconUserDollar,
   unusual_days: IconActivity,
   find_in_photo: IconScan,

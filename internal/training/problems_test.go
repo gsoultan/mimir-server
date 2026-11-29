@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/gsoultan/mimir-server/internal/arch"
+	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 )
 
@@ -111,7 +112,6 @@ func TestFewAnswersOffered(t *testing.T) {
 		t.Errorf("not offered for a table with %d rows without an answer", d.Skipped)
 	}
 }
-
 
 func TestWhoToTarget(t *testing.T) {
 	// Students buy because of the coupon; retirees buy anyway; workers
@@ -319,5 +319,98 @@ func TestUnusualDaysRefuses(t *testing.T) {
 	}
 	if err := fitFails(t, "unusual-days", "signups", csv.String()); !strings.Contains(err.Error(), "at least 14 steps") {
 		t.Errorf("too short: %v", err)
+	}
+}
+
+func TestSeveralNumbers(t *testing.T) {
+	// A parcel's cost, weight and days on the road, from its size, the
+	// distance and the service; some rows lack the days.
+	var csv strings.Builder
+	csv.WriteString("size_l,distance_km,service,cost,weight_kg,days\n")
+	r := rand.New(rand.NewPCG(17, 18))
+	for i := range 1500 {
+		size, dist := 1+r.Float64()*60, 10+r.Float64()*900
+		express := r.IntN(3) == 0
+		weight := 0.2*size + r.NormFloat64()*0.5
+		cost := 3 + 0.05*size + 0.01*dist
+		days := 1 + dist/200
+		service := "standard"
+		if express {
+			cost, days, service = cost*1.8, math.Max(1, days/2), "express"
+		}
+		cost += r.NormFloat64() * 0.3
+		day := fmt.Sprintf("%.0f", math.Round(days+r.NormFloat64()*0.3))
+		if i%10 == 0 {
+			day = ""
+		}
+		fmt.Fprintf(&csv, "%.1f,%.0f,%s,%.2f,%.2f,%s\n", size, dist, service, cost, math.Max(0.1, weight), day)
+	}
+	res, ask := fitCellsWith(t, "several-numbers", "cost", csv.String(), store.Settings{Epochs: 1, Also: "weight_kg\ndays"})
+	if strings.Join(res.Spec.Labels, ",") != "cost,weight_kg,days" {
+		t.Fatalf("labels %v", res.Spec.Labels)
+	}
+	for _, c := range res.Columns {
+		if c.Name == "weight_kg" || c.Name == "days" || c.Name == "cost" {
+			t.Errorf("it reads its own answer %s", c.Name)
+		}
+	}
+	t.Logf("close %v, cost off by %v", res.History[0].Accuracy, res.History[0].MAE)
+	if h := res.History[0]; h.Accuracy < 0.6 || h.MAE > 1 {
+		t.Errorf("close %v, cost off by %v", h.Accuracy, h.MAE)
+	}
+	near := ask(map[string]string{"size_l": "10", "distance_km": "100", "service": "standard"})
+	far := ask(map[string]string{"size_l": "50", "distance_km": "800", "service": "express"})
+	if len(near) != 3 {
+		t.Fatalf("answers %v", near)
+	}
+	// cost 3+0.5+1 = 4.5 and 1.8*(3+2.5+8) = 24.3; weight 2 and 10;
+	// days 1.5 and 2.5.
+	if math.Abs(float64(near[0])-4.5) > 1 || math.Abs(float64(far[0])-24.3) > 3 {
+		t.Errorf("costs %v and %v", near[0], far[0])
+	}
+	if math.Abs(float64(near[1])-2) > 1 || math.Abs(float64(far[1])-10) > 1.5 {
+		t.Errorf("weights %v and %v", near[1], far[1])
+	}
+	if near[2] > 2.5 || far[2] < 1.8 || far[2] > 3.5 {
+		t.Errorf("days %v and %v", near[2], far[2])
+	}
+}
+
+func TestSeveralNumbersRefuses(t *testing.T) {
+	var csv strings.Builder
+	csv.WriteString("x,colour,price,rent\n")
+	for i := range 200 {
+		fmt.Fprintf(&csv, "%d,%s,%d,%d\n", i, []string{"red", "green"}[i%2], 100+i, 10+i)
+	}
+	a, _ := arch.Lookup("several-numbers")
+	fails := func(also string) error {
+		_, err := Fit(context.Background(), Task{Arch: a, Source: Source{Kind: store.DatasetTable, CSV: []byte(csv.String()), Target: "price"}, Settings: store.Settings{Epochs: 1, Also: also}}, nil)
+		if !errors.Is(err, ErrBadTable) {
+			t.Fatalf("also %q: %v", also, err)
+		}
+		return err
+	}
+	if err := fails(""); !strings.Contains(err.Error(), "at least one more") {
+		t.Errorf("nothing beside: %v", err)
+	}
+	if err := fails("colour"); !strings.Contains(err.Error(), "needs numbers") {
+		t.Errorf("words: %v", err)
+	}
+	if err := fails("size"); !strings.Contains(err.Error(), "no column called") {
+		t.Errorf("missing: %v", err)
+	}
+	if err := fails("rent\nrent"); !strings.Contains(err.Error(), "twice") {
+		t.Errorf("twice: %v", err)
+	}
+	if got := arch.ParseAlso(arch.FormatAlso([]string{"a", "b c"})); strings.Join(got, "|") != "a|b c" || arch.ParseAlso("") != nil {
+		t.Errorf("ParseAlso %v", got)
+	}
+	nums := store.Dataset{Kind: store.DatasetTable, NumberTarget: true, Columns: []schema.Column{{Name: "rent", Kind: schema.Number}}}
+	if !slices.Contains(Architectures(nums), "several-numbers") {
+		t.Errorf("not offered beside a number column")
+	}
+	nums.Columns[0].Kind = schema.Category
+	if slices.Contains(Architectures(nums), "several-numbers") {
+		t.Errorf("offered with no other number column")
 	}
 }

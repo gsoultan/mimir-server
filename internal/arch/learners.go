@@ -637,6 +637,12 @@ var learned = []Architecture{
 		Input:       Table, AnyText: true, Output: Several, NumberTarget: true, Learner: numberRange,
 	},
 	{
+		Name:        "several-numbers",
+		Title:       "Several numbers at once",
+		Description: "Answers more than one number about each row at once, like a parcel's cost, weight and days on the road, or a flat's price and rent. Pick the first number as the answer and the others beside it; each gets boosted trees of its own, and a question names none of them. It is scored by the share of answers it got close, within a tenth, on rows it didn't learn from, and by how far the first one is off on average.",
+		Input:       Table, AnyText: true, Output: Several, Also: true, Learner: several,
+	},
+	{
 		Name:        "find-duplicates",
 		Title:       "Find duplicate accounts",
 		Description: "Reads a table of accounts, each with an id and a name, and finds for any account or new lead the ones that are likely the same business written another way, like PT Maju Jaya and Maju Jaya, PT. It ignores case, word order, punctuation and legal forms, counts rare words more than common ones, and compares addresses, phones and emails too when there are columns for them.",

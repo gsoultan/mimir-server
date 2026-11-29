@@ -60,6 +60,9 @@ type Cells struct {
 	// Target is the column picked as the answer, which Target says the
 	// meaning of.
 	Target string
+	// Also are more columns to answer beside Target, for a Learner that
+	// answers several at once; nil otherwise.
+	Also []string
 	// Kinds are the column kinds the table was first read with.
 	Kinds map[string]schema.Kind
 }

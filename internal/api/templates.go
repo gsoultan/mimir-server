@@ -302,7 +302,7 @@ func templateProto(t templates.Template) *mimirv1.Template {
 		Id: t.ID, Category: t.Category, Kind: t.Kind, Data: t.Data, Name: t.Name, Question: t.Question,
 		Predicts: t.Predicts, RowMeans: t.RowMeans, Source: t.Source, SourceShort: t.SourceShort,
 		RowsMin: t.RowsMin, RowsGood: t.RowsGood, RowsGreat: t.RowsGreat, Balance: t.Balance, Table: t.Table,
-		Tips: t.Tips, Architecture: t.Architecture(), Query: t.Query(),
+		Tips: t.Tips, Architecture: t.Architecture(), Query: t.Query(), Also: t.Also,
 	}
 	for _, c := range t.Columns {
 		out.Columns = append(out.Columns, &mimirv1.TemplateColumn{Name: c.Name, Kind: string(c.Kind), Meaning: c.Meaning, Examples: c.Examples, Optional: c.Optional})

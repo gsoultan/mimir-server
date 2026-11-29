@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Collapse, Group, NumberInput, PasswordInput, Radio, SegmentedControl, Select, SimpleGrid, Stack, Stepper, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
+import { Alert, Badge, Button, Card, Collapse, Group, MultiSelect, NumberInput, PasswordInput, Radio, SegmentedControl, Select, SimpleGrid, Stack, Stepper, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -184,6 +184,9 @@ function Wizard({ data: dataType }: { data: DataType }) {
   // or free when a column has none.
   const [rules, setRules] = useState<Record<string, string>>({});
   const [showRules, { toggle: toggleRules }] = useDisclosure(false);
+  // More number columns to answer beside the answer, for a model of
+  // several numbers at once.
+  const [also, setAlso] = useState<string[]>([]);
   const [epochs, setEpochs] = useState<number | string>(10);
   const [batch, setBatch] = useState<number | string>(32);
   const [rate, setRate] = useState<number | string>(0.005);
@@ -237,6 +240,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
     setCheck(c);
     // A rule belongs to these examples' columns and answers.
     setRules({});
+    const numbers = d.columns.filter((c) => c.kind === "number").map((c) => c.name);
+    setAlso((tpl?.also ?? []).filter((c) => numbers.includes(c)));
     const allowed = archs.architectures.filter((a) => d.architectures.includes(a.name) && (role ? a.name === search.arch : !a.target));
     setArch((cur) => {
       if (tpl && d.architectures.includes(tpl.architecture)) return tpl.architecture;
@@ -366,6 +371,10 @@ function Wizard({ data: dataType }: { data: DataType }) {
     : [];
   const chosenRules = ruleColumns.filter((c) => rules[c]).map((c) => ({ column: c, direction: rules[c]! }));
   const ruleAnswer = dataset?.numberTarget ? t("the answer") : t("the chance of \"{label}\"", { label: dataset?.labels[1] ?? "" });
+  // Several numbers at once answers more number columns beside the answer.
+  const alsoColumns = chosenArch?.also && dataset ? dataset.columns.filter((c) => c.kind === "number").map((c) => c.name) : [];
+  const chosenAlso = alsoColumns.length > 0 ? also.filter((c) => alsoColumns.includes(c)) : [];
+  const needsAlso = alsoColumns.length > 0 && chosenAlso.length === 0;
   const chosenEpochs = expert ? Number(epochs) : presets.find((p) => p.value === preset)!.epochs;
   // Rows of rarer answers can be made up for a table model that picks
   // one answer from a few.
@@ -377,6 +386,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
       epochs: chosenEpochs, batchSize: expert ? Number(batch) : 0, learningRate: expert ? Number(rate) : 0, holdOut: expert ? Number(holdOut) / 100 : 0.2, balance: balanceable && balance,
       layers: chosenArch?.designable ? layersOf(size, shapeSteps, inputs) : [],
       rules: chosenRules,
+      also: chosenAlso,
     },
   });
   const steps = tpl ? [t("Your data"), t("Name it"), t("How long")] : [t("The examples"), t("What kind"), t("How long")];
@@ -591,6 +601,21 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 onChange={(sz, st) => { setSize(sz); setShapeSteps(st); }}
               />
             )}
+            {alsoColumns.length > 0 && (
+              <MultiSelect
+                mt="md"
+                label={t("Which other numbers should it answer?")}
+                description={t("It answers {answer} and these, all from one question. A question then leaves them out, so pick only numbers you won't know when you ask.", { answer: dataset?.target ?? "" })}
+                placeholder={chosenAlso.length === 0 ? t("Pick at least one") : undefined}
+                data={alsoColumns}
+                value={chosenAlso}
+                onChange={setAlso}
+                maxValues={8}
+                searchable
+                required
+                error={needsAlso ? t("Pick at least one more number to answer.") : undefined}
+              />
+            )}
             {ruleColumns.length > 0 && (
               <Stack gap={4} mt="md">
                 <UnstyledButton onClick={toggleRules} className="self-start text-sm text-[var(--mantine-color-teal-7)] underline">
@@ -716,8 +741,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
               {dataset ? (check?.verdict === "bad" ? t("Fix the data first") : t("Continue")) : source === "existing" && !tpl ? t("Next") : t("Check my data")}
             </Button>
           )}
-          {step === 1 && <Button onClick={() => setStep(2)} disabled={!arch || !name.trim()}>{t("Continue")}</Button>}
-          {step === 2 && <Button loading={createJob.isPending} disabled={!dataset || !arch || !name.trim()} onClick={start}>{t("Start teaching")}</Button>}
+          {step === 1 && <Button onClick={() => setStep(2)} disabled={!arch || !name.trim() || needsAlso}>{t("Continue")}</Button>}
+          {step === 2 && <Button loading={createJob.isPending} disabled={!dataset || !arch || !name.trim() || needsAlso} onClick={start}>{t("Start teaching")}</Button>}
         </Group>
       </Card>
       {!tpl && (

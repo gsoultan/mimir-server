@@ -26,7 +26,7 @@ import (
 
 func TestCatalog(t *testing.T) {
 	cats, tpls := All()
-	if len(tpls) != 96 || len(cats) != 8 {
+	if len(tpls) != 97 || len(cats) != 8 {
 		t.Fatalf("%d templates in %d categories", len(tpls), len(cats))
 	}
 	seen := map[string]bool{}
@@ -198,6 +198,10 @@ func TestTeach(t *testing.T) {
 		{id: "coupon-who-to-send", epoch: 1, want: 0.53},
 		// Right step about half the time, and within one step.
 		{id: "review-stars", epoch: 1, want: 0.4, mae: 0.8},
+		// The share of cost, CO2 and days it got within a tenth; the
+		// examples' noise keeps it under a half. Guessing the usual cost
+		// for every shipment is off by about 1200.
+		{id: "shipment-cost-and-time", epoch: 1, want: 0.25, mae: 700},
 	} {
 		t.Run(c.id, func(t *testing.T) {
 			tp, ok := Get(c.id)
@@ -209,7 +213,7 @@ func TestTeach(t *testing.T) {
 			res, err := training.Fit(context.Background(), training.Task{
 				Arch:     a,
 				Source:   training.Source{Kind: d.Kind, CSV: b, Target: d.Target, Columns: d.Columns},
-				Settings: store.Settings{Epochs: c.epoch, BatchSize: 32, LearningRate: 0.003, HoldOut: 0.2},
+				Settings: store.Settings{Epochs: c.epoch, BatchSize: 32, LearningRate: 0.003, HoldOut: 0.2, Also: arch.FormatAlso(tp.Also)},
 			}, nil)
 			if err != nil {
 				t.Fatal(err)

@@ -224,6 +224,9 @@ type Architecture struct {
 	// Rules says its answer can be kept going one way as a number column
 	// rises (Inputs.Rules).
 	Rules bool
+	// Also says it can learn more number columns beside the answer, all
+	// at once (Cells.Also).
+	Also bool
 	// Spec is the fixed shape and labels, or zero when they come from the
 	// dataset.
 	Spec Spec

@@ -98,6 +98,9 @@ type Template struct {
 	// "recommend", whose answer column is the item each person picked,
 	// or "best-action", whose answer column is the action taken.
 	Arch string `json:"architecture"`
+	// Also names number columns, among the inputs, that a model answers
+	// beside the answer, for a template of several numbers at once.
+	Also []string `json:"also,omitempty"`
 }
 
 var catalog struct {
