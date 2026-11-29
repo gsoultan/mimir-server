@@ -61,6 +61,9 @@ type Cells struct {
 	// Target is the column picked as the answer, which Target says the
 	// meaning of.
 	Target string
+	// Also are more columns to answer beside Target, for a Learner that
+	// answers several at once; nil otherwise.
+	Also []string
 	// Kinds are the column kinds the table was first read with.
 	Kinds map[string]schema.Kind
 	// Groups, when 2 or more, is how many groups a grouping makes, in
@@ -83,6 +86,9 @@ type Learned struct {
 	// found in each photo kept aside and what is really there, for a
 	// detailed report; empty when no photo was kept aside.
 	Found, Truth [][]vision.Detection
+	// Map is, for a model that draws rows on a map, some rows on it and
+	// what its sides mean; nil otherwise.
+	Map *MapView
 	// Grouping sums up a grouping model's groups for its pictures.
 	Grouping *picture.Grouping
 }

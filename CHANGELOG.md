@@ -2,6 +2,72 @@
 
 ## Unreleased
 
+### Four more kinds of problem
+
+- **Learn from a few answers** (`few-answers`): for a table where only
+  some rows have an answer. Boosted trees label the unanswered rows they
+  are surest of and learn again, for up to five rounds; answered rows
+  kept aside pick how many rounds help. Offered only when some rows have
+  no answer. Template: Sort tickets from a few sorted by hand.
+- **Who to target** (`who-to-target`): uplift from a past campaign, one
+  model with the action and one without; answers how much the action
+  changes a yes/no chance or a number, with both sides. The action column
+  is found by name (got_coupon, contacted, treated, or a test and control
+  group). Goal on Build a model, and template Who to send a coupon to.
+- **Ratings on a scale** (`rating-scale`): answers that come in an
+  order, numbers or words like low, medium, high (English and
+  Indonesian scales), with near steps likelier than far ones. Offered
+  only when the answers are a known scale. Template: Stars a customer
+  will give.
+- **Spot unusual days** (`unusual-days`): how unusual a value is on a
+  day, per series, against a seasonal robust baseline, with the usual
+  value and range. Goal on Build a model. Models that answer several
+  numbers can now be scored a whole list at a time from the web app, so
+  a history can be scored to list every unusual day.
+- Training results for model types scored by ranking (look-alike,
+  several answers, discount, time until, who to target) now say so,
+  rather than "gets N of 100 right"; a range says how many fell inside.
+### Six more kinds of problem
+
+- **Several numbers at once** (`several-numbers`): answers more than one
+  number about a row from one question, like a shipment's cost, CO2 and
+  days, with boosted trees for each. The extra columns are a new run
+  setting, `TrainingSettings.also` (at most 8); a template can preset
+  them (`Template.also`). Database: training jobs gain `also`
+  (migration 0028, through storm). Template: Shipment cost, CO2 and days.
+- **Put in order** (`put-in-order`): learns to put the rows of a list in
+  order, best first, like search results, from how good each turned out
+  and a column naming the list (search_id, session, shortlist). Scored
+  by NDCG over the first ten rows of lists it didn't learn from.
+  Template: Order products on a search page.
+- **Draw your rows on a map** (`map-rows`): puts every row on a flat map
+  so alike rows fall together, names each side by the columns that move
+  a row that way and colours the dots by the column that separates them
+  most. New report kind `map` (`RunReport.spots`, `across`, `up`, `tag`,
+  `shown`).
+- **What the text is about** (`text-topics`): finds the 2 to 10 topics a
+  column of text keeps coming back to, with no answers to learn from,
+  names each by its commonest words, and says how much a new text is
+  about each.
+- **Pull details out of text** (`pull-details`): pulls details like an
+  order number, an email address and an amount out of a column of text,
+  from columns that hold each as the text writes it. It learns how each
+  is written and the words around it, and says when a text doesn't hold
+  one. Questions are answered on the server (`PredictResponse.details`,
+  with where each is in the text), a whole file can be scored, and MCP
+  tools return them too. Template: Order details from customer
+  messages.
+- **Outline it in a photo** (`outline-things`): outlines each kind of
+  thing in a photo pixel by pixel, like a crack or a damp patch on a
+  wall, and says how much of the photo each covers. A U-Net learns it
+  from photos zipped with a `masks/` folder, a picture of the same name
+  for each with every kind of thing painted in its own colour, and a
+  `labels.csv` (colour, what) naming the colours. Masks of the wrong size
+  or with an unnamed colour are refused with the file's name. Scored by
+  how much its outlines overlap the real ones on photos it didn't learn
+  from (intersection over union, leaving out the background).
+  `PredictResponse.outline` holds the outline and each thing's share.
+
 ### Would more examples help?
 
 - **Find out** on a finished run's page teaches its model again in the

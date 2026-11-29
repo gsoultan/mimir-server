@@ -43,6 +43,10 @@ type Boxed struct {
 	Pixels []uint8
 	Truth  [][]vision.Detection
 	Labels []string // what each class is
+	// Masks, for a model that outlines things, are each photo's mask:
+	// SceneSize·SceneSize classes, row by row, 0 for nothing, else 1
+	// more than the place of its label. Nil for boxes alone.
+	Masks []uint8
 	// Held is how many of the photos, the last, are kept aside to score
 	// the model on.
 	Held int

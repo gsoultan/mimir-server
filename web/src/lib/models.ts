@@ -8,6 +8,8 @@ export function answerWord(arch?: Architecture, m?: Model) {
     case "number": return t("A number");
     case "text": return t("Writes text");
     case "boxes": return t("Finds things in photos");
+    case "details": return t("Pulls details out of text");
+    case "outline": return t("Outlines things in photos");
     case "ranked": return t("A ranked list");
     default: return arch?.input === "image" || arch?.input === "photo_table" ? t("Photo · pick a group") : t("Pick an answer");
   }

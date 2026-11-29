@@ -1005,6 +1005,38 @@ func Architectures(d store.Dataset) []string {
 				continue
 			}
 			switch {
+			case a.Unanswered && d.Skipped == 0:
+			case a.Scale:
+				if arch.Ordered(d.Labels) != nil {
+					out = append(out, a.Name)
+				}
+			case a.Order:
+				names := make([]string, len(d.Columns))
+				for i, c := range d.Columns {
+					names[i] = c.Name
+				}
+				if (d.NumberTarget || len(d.Labels) == 2) && arch.ListColumn(names) != "" {
+					out = append(out, a.Name)
+				}
+			case a.Answers() == arch.Details:
+				// Free text, and a column beside it to pull out of it.
+				if schema.HasText(d.Columns) && len(d.Columns) >= 2 {
+					out = append(out, a.Name)
+				}
+			case a.Also:
+				if d.NumberTarget && slices.ContainsFunc(d.Columns, func(c schema.Column) bool { return c.Kind == schema.Number }) {
+					out = append(out, a.Name)
+				}
+			case a.Outcome:
+				if d.NumberTarget || len(d.Labels) == 2 {
+					out = append(out, a.Name)
+				}
+			case a.Target == arch.NoTarget && a.Text:
+				// Free text beside the answer, or as many answers as
+				// there are rows, as a column of messages has.
+				if schema.HasText(d.Columns) || !d.NumberTarget && len(d.Labels) > 50 {
+					out = append(out, a.Name)
+				}
 			case a.Target == arch.NoTarget || a.Target == arch.ItemTarget || a.Target == arch.ActionTarget:
 				out = append(out, a.Name)
 			case a.Target == arch.ValueTarget:
@@ -1027,7 +1059,8 @@ func Architectures(d store.Dataset) []string {
 				out = append(out, a.Name)
 			}
 		case store.DatasetBoxes:
-			if a.Input == arch.Scene {
+			// Photos with masks are outlined; photos with boxes, found.
+			if a.Input == arch.Scene && (a.Answers() == arch.Outline) == (d.Target == OutlineTarget) {
 				out = append(out, a.Name)
 			}
 		case store.DatasetPhotoTable:

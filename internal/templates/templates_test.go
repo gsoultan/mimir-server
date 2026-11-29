@@ -26,7 +26,7 @@ import (
 
 func TestCatalog(t *testing.T) {
 	cats, tpls := All()
-	if len(tpls) != 93 || len(cats) != 8 {
+	if len(tpls) != 99 || len(cats) != 8 {
 		t.Fatalf("%d templates in %d categories", len(tpls), len(cats))
 	}
 	seen := map[string]bool{}
@@ -191,6 +191,21 @@ func TestTeach(t *testing.T) {
 		// The share of held-out orders inside their range, aiming at 0.8.
 		{id: "order-range", epoch: 1, want: 0.72},
 		{id: "duplicate-accounts", epoch: 1},
+		// Its examples sort 1 ticket in 10; guessing the commonest
+		// topic is right about a third of the time.
+		{id: "tickets-from-a-few", epoch: 1, want: 0.55},
+		// How well it ranks those the coupon helps above the rest.
+		{id: "coupon-who-to-send", epoch: 1, want: 0.53},
+		// Right step about half the time, and within one step.
+		{id: "review-stars", epoch: 1, want: 0.4, mae: 0.8},
+		// The share of cost, CO2 and days it got within a tenth; the
+		// examples' noise keeps it under a half. Guessing the usual cost
+		// for every shipment is off by about 1200.
+		{id: "shipment-cost-and-time", epoch: 1, want: 0.25, mae: 700},
+		// How close its order of a held-out search comes to the best.
+		{id: "search-results-order", epoch: 1, want: 0.8},
+		// Exact matches, or rightly none, of three details.
+		{id: "order-details-from-messages", epoch: 1, want: 0.9},
 	} {
 		t.Run(c.id, func(t *testing.T) {
 			tp, ok := Get(c.id)
@@ -202,7 +217,7 @@ func TestTeach(t *testing.T) {
 			res, err := training.Fit(context.Background(), training.Task{
 				Arch:     a,
 				Source:   training.Source{Kind: d.Kind, CSV: b, Target: d.Target, Columns: d.Columns},
-				Settings: store.Settings{Epochs: c.epoch, BatchSize: 32, LearningRate: 0.003, HoldOut: 0.2},
+				Settings: store.Settings{Epochs: c.epoch, BatchSize: 32, LearningRate: 0.003, HoldOut: 0.2, Also: arch.FormatAlso(tp.Also)},
 			}, nil)
 			if err != nil {
 				t.Fatal(err)

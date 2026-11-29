@@ -76,6 +76,7 @@ func differs(js []store.Job) []string {
 		{"layers", func(j store.Job) any { return j.Settings.Layers }},
 		{"balance", func(j store.Job) any { return j.Settings.Balance }},
 		{"rules", func(j store.Job) any { return j.Settings.Rules }},
+		{"also", func(j store.Job) any { return j.Settings.Also }},
 		{"groups", func(j store.Job) any { return j.Settings.Groups }},
 		{"worker", func(j store.Job) any { return j.Worker }},
 	}
@@ -117,6 +118,10 @@ func reportProto(r *store.Report) *mimirv1.RunReport {
 		Baseline: r.Baseline, BaselineLabel: r.BaselineLabel, Copies: int64(r.Copies),
 		Ap50: r.AP50, Ap75: r.AP75, Tokens: r.Tokens, BeforeAccuracy: r.BeforeAccuracy, BeforeLoss: r.BeforeLoss,
 		Learned: r.Learned,
+		Across:  r.Across, Up: r.Up, Tag: r.Tag, Shown: r.Shown,
+	}
+	for _, s := range r.Spots {
+		out.Spots = append(out.Spots, &mimirv1.MapSpot{X: s.X, Y: s.Y, Tag: s.Tag})
 	}
 	for _, c := range r.Classes {
 		out.Classes = append(out.Classes, &mimirv1.ClassScore{Label: c.Label, Precision: c.Precision, Recall: c.Recall, F1: c.F1, Support: c.Support, Ap: c.AP, Auc: c.AUC})

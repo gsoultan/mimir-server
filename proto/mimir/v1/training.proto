@@ -566,6 +566,10 @@ message TrainingSettings {
   // study, set by the server for a study run (StartStudy), teaches the
   // model again on parts of its examples instead of making a model.
   bool study = 9;
+  // also, for model types whose also flag is set, names more number
+  // columns the model learns to answer beside the dataset's answer
+  // column, all from the same row: at most 8, none of them the answer.
+  repeated string also = 10;
 }
 
 // ColumnRule says which way a model's answer goes as a number column
@@ -756,6 +760,24 @@ message RunReport {
   // Studies (kind "study"): what teaching it again on parts of its
   // examples showed. examples counts those kept aside.
   StudyReport study = 36;
+
+  // Maps of rows (kind "map"): spots are some rows on the map, coloured
+  // by their value of tag, a column, when it is set. across and up name
+  // the columns that most move a row right and up, with a leading "-"
+  // for those that move it left or down, the most first. shown is the
+  // share of how the rows differ that the map shows.
+  repeated MapSpot spots = 37;
+  repeated string across = 38;
+  repeated string up = 39;
+  string tag = 40;
+  double shown = 41;
+}
+
+// MapSpot is one row on a map of rows.
+message MapSpot {
+  double x = 1;
+  double y = 2;
+  string tag = 3;
 }
 
 // GroupReport is what a grouping's pictures show.

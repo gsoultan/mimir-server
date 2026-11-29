@@ -93,7 +93,7 @@ function Try() {
       return device.answer({ id: model.id, fields: q.fields, photo: q.photo, sound: q.sound, input: q.input?.values, topK: q.topK });
     }
     const r = await predict.mutateAsync({ modelId: model.id, ...q, photo: q.photo ?? new Uint8Array(), sound: q.sound ?? new Uint8Array() });
-    return { number: r.number, value: r.value, guesses: r.guesses, values: arch?.target === "action" || arch?.output === "numbers" ? r.output?.values : undefined, boxes: r.boxes, ms: Number(r.durationMicros) / 1000 };
+    return { number: r.number, value: r.value, guesses: r.guesses, values: arch?.target === "action" || arch?.output === "numbers" ? r.output?.values : undefined, boxes: r.boxes, details: r.details, outline: r.outline ? { width: r.outline.width, height: r.outline.height, classes: r.outline.classes, shares: r.outline.shares } : undefined, ms: Number(r.durationMicros) / 1000 };
   };
   return (
     <Page title={t("Try a model")} intro={askIntro(arch)}

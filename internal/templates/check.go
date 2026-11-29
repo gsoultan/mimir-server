@@ -221,7 +221,7 @@ func CheckTable(t *Template, tab *training.Table, match map[string]string, missi
 	}
 	// A ranked answer is a list of many items or actions, each rarer than
 	// a class would be, so only a class answer is checked for balance.
-	if t == nil || t.Kind != Number && t.Kind != Ranked && t.Architecture() != "multi-label" {
+	if t == nil || t.Kind != Number && t.Kind != Ranked && t.Architecture() != "multi-label" && t.Architecture() != "pull-details" {
 		if tab.Classes != nil {
 			low := counts[len(counts)-1]
 			switch {
@@ -353,6 +353,36 @@ func CheckBoxes(photos int, things map[string]int, missing []string) *mimirv1.Da
 	}
 	if len(missing) > 0 {
 		c.note(warn, plural(len(missing), "photo the table names isn't", "photos the table names aren't")+" in the ZIP.", "Their rows are left out.")
+		c.MissingPhotos = missing[:min(len(missing), MaxMissingPhotos)]
+	}
+	return c.finish()
+}
+
+// CheckMasks checks a ZIP of photos and masks: covered counts the photos
+// each kind of thing is painted in, and missing names photos with no mask.
+func CheckMasks(photos int, covered map[string]int, missing []string) *mimirv1.DataCheck {
+	c := check{&mimirv1.DataCheck{Rows: int64(photos)}}
+	var names []string
+	for name := range covered {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		c.Answers = append(c.Answers, &mimirv1.AnswerCount{Value: name, Count: int64(covered[name])})
+	}
+	for _, name := range names {
+		switch n := covered[name]; {
+		case n == 0:
+			c.note(warn, fmt.Sprintf("No mask is painted with %s.", name), "Its colour isn't in any mask, so the model can't learn to outline it. Check the colour in labels.csv matches the masks.")
+		case n < 30:
+			c.note(warn, fmt.Sprintf("%s is in only %s.", name, plural(n, "photo", "photos")), "Aim for 30 or more photos of every kind of thing, or that kind will be outlined poorly.")
+		}
+	}
+	if photos < 50 {
+		c.note(warn, fmt.Sprintf("Only %s.", plural(photos, "photo", "photos")), "200 photos or more works well.")
+	}
+	if len(missing) > 0 {
+		c.note(warn, plural(len(missing), "photo has no mask", "photos have no mask")+".", "They are left out. A mask has its photo's name in the masks folder, like masks/photo1.png for photo1.jpg.")
 		c.MissingPhotos = missing[:min(len(missing), MaxMissingPhotos)]
 	}
 	return c.finish()

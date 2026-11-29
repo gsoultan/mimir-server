@@ -164,6 +164,7 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 	if err != nil {
 		return Result{}, err
 	}
+	c.Also = arch.ParseAlso(t.Settings.Also)
 	c.Groups = t.Settings.Groups
 	start, last := time.Now(), time.Time{}
 	progress(0, 0, 1, nil)
@@ -191,6 +192,12 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 		// A grouping has no answers to score; its report says how the
 		// groups came out, for the run's pictures.
 		report = &store.Report{Kind: "groups", Examples: got.Grouping.Rows, OnTraining: true, SizeBytes: int64(buf.Len()), Groups: got.Grouping}
+	}
+	if m := got.Map; m != nil {
+		report = &store.Report{Kind: "map", Examples: len(c.Rows), OnTraining: true, SizeBytes: int64(buf.Len()), Across: m.Across, Up: m.Up, Tag: m.Tag, Shown: m.Shown}
+		for _, s := range m.Spots {
+			report.Spots = append(report.Spots, store.Spot{X: s.X, Y: s.Y, Tag: s.Tag})
+		}
 	}
 	return Result{
 		Weights: buf.Bytes(), History: history, Features: features, Columns: got.Columns,

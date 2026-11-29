@@ -9076,6 +9076,186 @@
    ]
   },
   {
+   "id": "shipment-cost-and-time",
+   "category": "log",
+   "kind": "number",
+   "data": "table",
+   "architecture": "several-numbers",
+   "also": [
+    "co2_kg",
+    "transit_days"
+   ],
+   "name": "Shipment cost, CO2 and days",
+   "question": "What will a shipment cost, how much CO2 will it make and how many days will it take, all from one quote request?",
+   "predicts": "The cost, the kilograms of CO2 and the days on the road, together.",
+   "row_means": "One shipment that has been delivered.",
+   "source": "Your TMS or carrier invoices",
+   "source_short": "shipments and invoices",
+   "rows_min": 500,
+   "rows_good": 5000,
+   "rows_great": 50000,
+   "balance": "Short and long trips, light and heavy loads, and every mode you use.",
+   "table": "shipments",
+   "tips": [
+    "Use what was known when the shipment was booked, not what happened on the road.",
+    "Keep cost in one currency, and CO2 in kilograms.",
+    "A shipment with an unknown CO2 can stay; leave that cell empty."
+   ],
+   "columns": [
+    {
+     "name": "distance_km",
+     "kind": "number",
+     "meaning": "Distance from pickup to delivery, in km.",
+     "examples": [
+      "120",
+      "650",
+      "1400"
+     ]
+    },
+    {
+     "name": "weight_kg",
+     "kind": "number",
+     "meaning": "Weight of the load, in kg.",
+     "examples": [
+      "300",
+      "2500",
+      "9000"
+     ]
+    },
+    {
+     "name": "mode",
+     "kind": "category",
+     "meaning": "How it travels.",
+     "examples": [
+      "road",
+      "rail",
+      "sea"
+     ]
+    },
+    {
+     "name": "pallets",
+     "kind": "number",
+     "meaning": "Number of pallets.",
+     "examples": [
+      "1",
+      "6",
+      "20"
+     ]
+    },
+    {
+     "name": "refrigerated",
+     "kind": "yesno",
+     "meaning": "Does it need to stay cold?",
+     "examples": [
+      "no",
+      "no",
+      "yes"
+     ]
+    },
+    {
+     "name": "co2_kg",
+     "kind": "number",
+     "meaning": "CO2 the trip made, in kg.",
+     "examples": [
+      "40",
+      "350",
+      "1100"
+     ]
+    },
+    {
+     "name": "transit_days",
+     "kind": "number",
+     "meaning": "Days from pickup to delivery.",
+     "examples": [
+      "1",
+      "3",
+      "8"
+     ]
+    },
+    {
+     "name": "cost",
+     "kind": "number",
+     "meaning": "What the shipment cost.",
+     "examples": [
+      "180.00",
+      "950.00",
+      "3200.00"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "order-details-from-messages",
+   "category": "sup",
+   "kind": "group",
+   "data": "text",
+   "architecture": "pull-details",
+   "also": [
+    "email",
+    "amount"
+   ],
+   "name": "Order details from customer messages",
+   "question": "Which order, email address and amount is a customer's message about?",
+   "predicts": "The order number, the email address and the amount, each as the message writes it, or none when it doesn't say.",
+   "row_means": "One message from a customer.",
+   "source": "Your helpdesk or inbox, with the details someone already copied out",
+   "source_short": "helpdesk",
+   "rows_min": 200,
+   "rows_good": 2000,
+   "rows_great": 20000,
+   "balance": "Messages in every language and channel you get, and some that don't name an order or an amount.",
+   "table": "messages",
+   "tips": [
+    "Copy each detail exactly as the message writes it, so INV-20391 stays INV-20391.",
+    "Leave a detail empty when the message doesn't hold it; the model learns to say so.",
+    "Keep the whole message in one cell, up to a few paragraphs."
+   ],
+   "columns": [
+    {
+     "name": "message",
+     "kind": "text",
+     "meaning": "The customer's message, as they wrote it.",
+     "examples": [
+      "Hi, my order INV-20391 hasn't arrived. Reply to sari12@gmail.com",
+      "Pesanan SO482211 rusak, total Rp 350.000",
+      "Refund of Rp 89.000 for order INV-00412 please"
+     ]
+    },
+    {
+     "name": "email",
+     "kind": "category",
+     "meaning": "The email address in the message, or empty.",
+     "examples": [
+      "sari12@gmail.com",
+      "",
+      "budi.s@yahoo.co.id"
+     ],
+     "optional": true
+    },
+    {
+     "name": "amount",
+     "kind": "category",
+     "meaning": "The amount in the message, as written, or empty.",
+     "examples": [
+      "",
+      "Rp 350.000",
+      "Rp 89.000"
+     ],
+     "optional": true
+    },
+    {
+     "name": "order_no",
+     "kind": "category",
+     "meaning": "The order number in the message, as written, or empty.",
+     "examples": [
+      "INV-20391",
+      "SO482211",
+      "INV-00412"
+     ]
+    }
+   ]
+  },
+  {
    "id": "stockout",
    "category": "log",
    "kind": "yes_no",
@@ -9693,6 +9873,399 @@
       "no",
       "yes",
       "no"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "tickets-from-a-few",
+   "category": "sup",
+   "kind": "group",
+   "data": "table",
+   "architecture": "few-answers",
+   "name": "Sort tickets from a few sorted by hand",
+   "question": "You have sorted a few hundred support tickets by topic, but thousands more are waiting. Which topic is each of the rest?",
+   "predicts": "The topic of each ticket, and how sure, learned from the few sorted ones and the many that aren't.",
+   "row_means": "One support ticket.",
+   "source": "Your help desk, with the topic filled in where an agent set it",
+   "source_short": "help desk tickets",
+   "rows_min": 1000,
+   "rows_good": 10000,
+   "rows_great": 100000,
+   "balance": "Sort at least 20 tickets of each topic by hand; leave the topic empty on the rest.",
+   "table": "tickets",
+   "tips": [
+    "Leave the topic cell empty for tickets nobody has sorted yet; don't write unknown.",
+    "Sort a few of every topic, not only the common ones.",
+    "Upload all the tickets, sorted and not: the unsorted ones help it learn too."
+   ],
+   "columns": [
+    {
+     "name": "channel",
+     "kind": "category",
+     "meaning": "How the ticket came in.",
+     "examples": [
+      "email",
+      "chat",
+      "phone"
+     ]
+    },
+    {
+     "name": "order_value",
+     "kind": "number",
+     "meaning": "Value of the order the ticket is about.",
+     "examples": [
+      "45.00",
+      "120.50",
+      "9.90"
+     ]
+    },
+    {
+     "name": "days_since_order",
+     "kind": "number",
+     "meaning": "Days between the order and the ticket.",
+     "examples": [
+      "2",
+      "14",
+      "30"
+     ]
+    },
+    {
+     "name": "has_tracking_number",
+     "kind": "yesno",
+     "meaning": "Does the ticket mention a tracking number?",
+     "examples": [
+      "yes",
+      "no",
+      "no"
+     ]
+    },
+    {
+     "name": "customer_tier",
+     "kind": "category",
+     "meaning": "The customer's plan.",
+     "examples": [
+      "basic",
+      "plus",
+      "basic"
+     ]
+    },
+    {
+     "name": "previous_tickets",
+     "kind": "number",
+     "meaning": "Tickets from this customer before.",
+     "examples": [
+      "0",
+      "3",
+      "1"
+     ]
+    },
+    {
+     "name": "topic",
+     "kind": "category",
+     "meaning": "The topic an agent gave it; empty if nobody has yet.",
+     "examples": [
+      "delivery",
+      "billing",
+      "returns",
+      "account"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "coupon-who-to-send",
+   "category": "b2c",
+   "kind": "yes_no",
+   "data": "table",
+   "architecture": "who-to-target",
+   "name": "Who to send a coupon to",
+   "question": "Which customers buy because of a coupon, so you send it to them and not to those who would buy anyway?",
+   "predicts": "For each customer, how much a coupon changes their chance of buying, with their chance with and without it.",
+   "row_means": "One customer in a past campaign where some got the coupon and some didn't.",
+   "source": "Your last campaign's send list and the orders after it",
+   "source_short": "campaign and orders",
+   "rows_min": 2000,
+   "rows_good": 20000,
+   "rows_great": 200000,
+   "balance": "Have at least a few hundred customers who got the coupon and a few hundred who didn't.",
+   "table": "campaign_customers",
+   "tips": [
+    "Pick who gets the coupon at random in a test first; the model learns best from that.",
+    "Keep a control group that gets nothing, even 10 to 20 of every 100.",
+    "Count a purchase within the coupon's time only, like 14 days."
+   ],
+   "columns": [
+    {
+     "name": "orders_12m",
+     "kind": "number",
+     "meaning": "Orders in the past 12 months.",
+     "examples": [
+      "3",
+      "0",
+      "11"
+     ]
+    },
+    {
+     "name": "days_since_last_order",
+     "kind": "number",
+     "meaning": "Days since their last order.",
+     "examples": [
+      "12",
+      "90",
+      "200"
+     ]
+    },
+    {
+     "name": "avg_basket",
+     "kind": "number",
+     "meaning": "Their usual order value.",
+     "examples": [
+      "35.00",
+      "80.00",
+      "22.50"
+     ]
+    },
+    {
+     "name": "member",
+     "kind": "yesno",
+     "meaning": "Are they in the loyalty program?",
+     "examples": [
+      "yes",
+      "no",
+      "yes"
+     ]
+    },
+    {
+     "name": "region",
+     "kind": "category",
+     "meaning": "Where they live.",
+     "examples": [
+      "north",
+      "south",
+      "west"
+     ]
+    },
+    {
+     "name": "got_coupon",
+     "kind": "yesno",
+     "meaning": "Did they get the coupon?",
+     "examples": [
+      "yes",
+      "no",
+      "yes"
+     ]
+    },
+    {
+     "name": "bought",
+     "kind": "yesno",
+     "meaning": "Did they buy within 14 days?",
+     "examples": [
+      "yes",
+      "no",
+      "no"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "review-stars",
+   "category": "b2c",
+   "kind": "group",
+   "data": "table",
+   "architecture": "rating-scale",
+   "name": "Stars a customer will give",
+   "question": "How many stars, 1 to 5, will a customer likely give their order, so you can reach out before a low review?",
+   "predicts": "The likeliest number of stars, and the chance of each from 1 to 5.",
+   "row_means": "One order that got a review.",
+   "source": "Your orders and their reviews",
+   "source_short": "orders and reviews",
+   "rows_min": 1000,
+   "rows_good": 10000,
+   "rows_great": 100000,
+   "balance": "Low ratings are often rare. Try to have at least 50 orders with 1 or 2 stars.",
+   "table": "reviewed_orders",
+   "tips": [
+    "Use what was known when the order arrived, not the review's text.",
+    "Keep the stars as numbers, 1 to 5.",
+    "Late deliveries and damaged items matter most; include them."
+   ],
+   "columns": [
+    {
+     "name": "delivery_days",
+     "kind": "number",
+     "meaning": "Days from order to delivery.",
+     "examples": [
+      "2",
+      "5",
+      "9"
+     ]
+    },
+    {
+     "name": "days_late",
+     "kind": "number",
+     "meaning": "Days later than promised; 0 if on time.",
+     "examples": [
+      "0",
+      "2",
+      "0"
+     ]
+    },
+    {
+     "name": "price",
+     "kind": "number",
+     "meaning": "Price of the order.",
+     "examples": [
+      "25.00",
+      "140.00",
+      "60.00"
+     ]
+    },
+    {
+     "name": "damaged",
+     "kind": "yesno",
+     "meaning": "Did the item arrive damaged?",
+     "examples": [
+      "no",
+      "no",
+      "yes"
+     ]
+    },
+    {
+     "name": "first_order",
+     "kind": "yesno",
+     "meaning": "Is it their first order?",
+     "examples": [
+      "yes",
+      "no",
+      "no"
+     ]
+    },
+    {
+     "name": "category",
+     "kind": "category",
+     "meaning": "What was ordered.",
+     "examples": [
+      "home",
+      "fashion",
+      "electronics"
+     ]
+    },
+    {
+     "name": "stars",
+     "kind": "number",
+     "meaning": "Stars given, 1 to 5.",
+     "examples": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "search-results-order",
+   "category": "b2c",
+   "kind": "number",
+   "data": "table",
+   "architecture": "put-in-order",
+   "name": "Order products on a search page",
+   "question": "Which products should come first when a customer searches, so they find what they'll buy sooner?",
+   "predicts": "A score for each product shown for a search: put the highest first.",
+   "row_means": "One product shown for one search.",
+   "source": "Your shop's search log, with what was clicked or bought",
+   "source_short": "search log",
+   "rows_min": 2000,
+   "rows_good": 20000,
+   "rows_great": 200000,
+   "balance": "Searches where shoppers clicked some products and not others. A search with no clicks at all teaches nothing.",
+   "table": "search_results",
+   "tips": [
+    "Give every product shown for the same search the same search_id.",
+    "Use what was known when the page was shown, like price and rating, not what came after.",
+    "Clicks, add-to-carts or purchases all work as how good a product turned out."
+   ],
+   "columns": [
+    {
+     "name": "search_id",
+     "kind": "category",
+     "meaning": "Which search the product was shown for; the same for every product on that page.",
+     "examples": [
+      "S-10001",
+      "S-10001",
+      "S-10002"
+     ]
+    },
+    {
+     "name": "price",
+     "kind": "number",
+     "meaning": "The product's price.",
+     "examples": [
+      "12.90",
+      "45.00",
+      "129.00"
+     ]
+    },
+    {
+     "name": "rating",
+     "kind": "number",
+     "meaning": "Average stars from reviews, 1 to 5.",
+     "examples": [
+      "4.6",
+      "3.9",
+      "4.2"
+     ]
+    },
+    {
+     "name": "reviews",
+     "kind": "number",
+     "meaning": "How many reviews it has.",
+     "examples": [
+      "12",
+      "340",
+      "58"
+     ]
+    },
+    {
+     "name": "in_stock",
+     "kind": "yesno",
+     "meaning": "Was it in stock?",
+     "examples": [
+      "yes",
+      "yes",
+      "no"
+     ]
+    },
+    {
+     "name": "free_delivery",
+     "kind": "yesno",
+     "meaning": "Does it ship free?",
+     "examples": [
+      "no",
+      "yes",
+      "yes"
+     ]
+    },
+    {
+     "name": "category",
+     "kind": "category",
+     "meaning": "What kind of product it is.",
+     "examples": [
+      "kitchen",
+      "garden",
+      "toys"
+     ]
+    },
+    {
+     "name": "clicks",
+     "kind": "number",
+     "meaning": "How many times it was clicked on that page.",
+     "examples": [
+      "0",
+      "1",
+      "3"
      ]
     }
    ]

@@ -484,6 +484,9 @@ message Architecture {
   // groups says a model of this shape sorts rows into groups, and can be
   // told how many (TrainingSettings.groups).
   bool groups = 16;
+  // also says a model of this shape can learn more number columns beside
+  // the answer, all at once (TrainingSettings.also).
+  bool also = 17;
 }
 
 // Column is one column a model reads and how it becomes numbers.
@@ -735,6 +738,34 @@ message PredictResponse {
   // values are every number of a model that answers with several, in
   // the order of its labels; value is the first.
   repeated NamedValue values = 9;
+  // details are what a model that pulls details out of text found, one
+  // per label in order; a detail the text doesn't hold has empty text.
+  repeated Detail details = 10;
+  // outline is what a model that outlines things in photos found.
+  Outline outline = 11;
+}
+
+// Outline is, for each pixel of the photo stretched to width by height,
+// row by row, what is there: 0 for nothing, else 1 more than the place
+// of its label among the model's labels. shares say how much of the
+// photo each label covers, 0 to 1, in the labels' order.
+message Outline {
+  int32 width = 1;
+  int32 height = 2;
+  bytes classes = 3;
+  repeated NamedValue shares = 4;
+}
+
+// Detail is one detail pulled out of a text. start and end count
+// characters (Unicode code points) from the start of the text, end one
+// past the last; probability is how sure the model is of this answer,
+// the text or that there is none.
+message Detail {
+  string label = 1;
+  string text = 2;
+  int32 start = 3;
+  int32 end = 4;
+  float probability = 5;
 }
 
 // NamedValue is one of several numbers a model answers with.

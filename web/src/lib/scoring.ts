@@ -5,10 +5,10 @@ import { t } from "../i18n";
 
 // scores says whether a model of this architecture can answer the rows of
 // a table: it reads a row and answers with a label, a number or a ranked
-// list, as the server's scorable does.
+// list, or pulls details out of text, as the server's scorable does.
 export function scores(a: Architecture | undefined): boolean {
   if (!a || a.input !== "table" || a.inputShape.length > 0) return false;
-  return a.output === "" || a.output === "class" || a.output === "number" || a.output === "ranked";
+  return a.output === "" || a.output === "class" || a.output === "number" || a.output === "ranked" || a.output === "numbers" || a.output === "details";
 }
 
 // plansVisits says whether a model can rank customers for a visit plan:

@@ -131,10 +131,14 @@ export function DataCheck({ check, template, photos, sounds, onMatch, busy }: {
                   />
                   {onMatch && <Button mt={6} size="xs" variant="light" loading={busy} onClick={() => onMatch(check.columns[check.columns.length - 1]!.name, check.answerColumn)}>{t("Yes,")}{" "}{check.answerColumn}{" "}{t("is the answer")}</Button>}
                 </Row>
-              ) : (
+              ) : check.answerColumn ? (
                 <Row level="ok"><b>{t("The answer column is")}{" "}{check.answerColumn}.</b> {answers(check)}</Row>
+              ) : (
+                // Photos with boxes or masks have no answer column: the
+                // answers are the things painted or boxed in them.
+                <Row level="ok"><b>{t("What it learns to find.")}</b> {answers(check)}</Row>
               )}
-              {!check.notes.some((n) => /, (enough to start|fewer than)/.test(n.title)) && <Row level="ok"><b>{count(check.rows, "row")}.</b></Row>}
+              {!check.notes.some((n) => /, (enough to start|fewer than)/.test(n.title)) && <Row level="ok"><b>{count(check.rows, check.answerColumn ? "row" : "photo")}.</b></Row>}
               {!template && <Columns check={check} />}
             </>
           )}

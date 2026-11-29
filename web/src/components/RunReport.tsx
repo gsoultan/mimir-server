@@ -10,6 +10,7 @@ import { t } from "../i18n";
 import type { Answering } from "./Cutoff";
 import { GroupPictures, type Regroup } from "./GroupPictures";
 import { hasPictures, LookCloser } from "./LookCloser";
+import { RowMap } from "./RowMap";
 
 // RunReport shows how a finished run's model did on the examples kept
 // aside: one plain headline, the expert numbers, and one picture for its
@@ -33,6 +34,7 @@ export function RunReport({ report: r, answering, regroup }: { report: Report; a
 }
 
 function Scores({ report: r }: { report: Report }) {
+  if (r.kind === "map") return <MapScores r={r} />;
   const on = r.onTraining
     ? t("the examples it learned from, since none were kept aside")
     : r.kind === "boxes"
@@ -66,6 +68,25 @@ function Scores({ report: r }: { report: Report }) {
         {r.millisPerExample > 0 && <Stat label={t("Answer time")} value={`${number(r.millisPerExample, 2)} ms`} hint={t("per example, while scoring")} />}
         <Stat label={t("Model size")} value={bytes(r.sizeBytes)} />
         <Stat label={t("Examples scored")} value={r.examples.toLocaleString()} />
+      </SimpleGrid>
+    </Stack>
+  );
+}
+
+// MapScores is a map of rows: how much of how the rows differ it shows,
+// and the map itself.
+function MapScores({ r }: { r: Report }) {
+  const n = Math.round(r.shown * 100);
+  return (
+    <Stack gap="md">
+      <Text size="sm">{n >= 50
+        ? t("The map shows {n} of 100 parts of how your rows differ, so rows near each other on it really are alike.", { n })
+        : t("The map shows only {n} of 100 parts of how your rows differ. Rows near each other are often alike, but some rows that differ in other ways can land together too.", { n })}</Text>
+      {r.spots.length > 1 && <RowMap r={r} />}
+      <SimpleGrid cols={{ base: 2, sm: 3 }} spacing="xs">
+        <Stat label={t("Rows drawn")} value={r.spots.length.toLocaleString()} hint={t("of {n1}", { n1: r.examples.toLocaleString() })} />
+        <Stat label={t("Explained variance")} value={`${(r.shown * 100).toFixed(1)}%`} hint={t("by the two sides together")} />
+        <Stat label={t("Model size")} value={bytes(r.sizeBytes)} />
       </SimpleGrid>
     </Stack>
   );

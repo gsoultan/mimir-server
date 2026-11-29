@@ -177,6 +177,10 @@ func answers(architecture string) string {
 		return "numbers"
 	case arch.Boxes:
 		return "things found"
+	case arch.Details:
+		return "details from text"
+	case arch.Outline:
+		return "outlines in photos"
 	case arch.Written:
 		return "text"
 	}
@@ -299,6 +303,16 @@ type found struct {
 	Height float32 `json:"height"`
 }
 
+// detail is one detail pulled out of a text; text is "" when the text
+// doesn't hold it, and start and end count characters.
+type detail struct {
+	Label  string  `json:"label"`
+	Text   string  `json:"text"`
+	Start  int32   `json:"start"`
+	End    int32   `json:"end"`
+	Chance float32 `json:"chance"`
+}
+
 // answer is one prediction, as tools return it.
 type answer struct {
 	Label        string   `json:"label,omitempty"`
@@ -307,6 +321,7 @@ type answer struct {
 	Value        *float64 `json:"value,omitempty"`
 	Values       []value  `json:"values,omitempty"`
 	Found        []found  `json:"found,omitempty"`
+	Details      []detail `json:"details,omitempty"`
 	PredictionID string   `json:"prediction_id,omitempty"`
 }
 
@@ -318,6 +333,14 @@ func answerOf(res *mimirv1.PredictResponse) answer {
 		a.Value = &v
 		for _, nv := range res.GetValues() {
 			a.Values = append(a.Values, value{nv.GetLabel(), nv.GetValue()})
+		}
+	case res.GetOutline() != nil:
+		for _, s := range res.GetOutline().GetShares() {
+			a.Values = append(a.Values, value{s.GetLabel(), s.GetValue()})
+		}
+	case len(res.GetDetails()) > 0:
+		for _, d := range res.GetDetails() {
+			a.Details = append(a.Details, detail{d.GetLabel(), d.GetText(), d.GetStart(), d.GetEnd(), d.GetProbability()})
 		}
 	case len(res.GetBoxes()) > 0:
 		a.Found = []found{}
