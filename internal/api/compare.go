@@ -149,5 +149,15 @@ func reportProto(r *store.Report) *mimirv1.RunReport {
 		}
 		out.Groups = gr
 	}
+	if st := r.Study; st != nil {
+		sr := &mimirv1.StudyReport{Fits: int32(st.Fits), Splits: st.Splits, Ran: int32(st.Ran), Unbalanced: st.Unbalanced, ByDate: st.ByDate}
+		for _, p := range st.Curve {
+			sr.Curve = append(sr.Curve, &mimirv1.StudyPoint{Rows: int64(p.Rows), Test: p.Test, Learned: p.Learned})
+		}
+		for _, p := range st.Passes {
+			sr.Passes = append(sr.Passes, &mimirv1.StudyPass{Pass: int32(p.Pass), Test: p.Test, Learned: p.Learned})
+		}
+		out.Study = sr
+	}
 	return out
 }

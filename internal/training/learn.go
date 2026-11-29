@@ -37,7 +37,9 @@ import (
 
 // learn fits a Learner architecture's model to the whole training table at
 // once, then scores it as Fit scores a network, as one epoch.
-func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progress) (Result, error) {
+// passed, when set, is told the model once it has learned, as Fit tells
+// it after each pass.
+func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progress, passed func(model nn.Module, epoch int) error) (Result, error) {
 	d, err := collect(ctx, l.Train)
 	if err != nil {
 		return Result{}, err
@@ -73,6 +75,11 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 		lossFn, scores = numberLoss(spec.TargetStd), numberScores(spec.TargetStd)
 	}
 	ep := store.Epoch{Epoch: 1, Millis: time.Since(start).Milliseconds()}
+	if passed != nil {
+		if err := passed(mod, 1); err != nil {
+			return Result{}, err
+		}
+	}
 	if m, err := train.Evaluate(ctx, mod, l.Train, lossFn); err == nil {
 		ep.Loss = m["val_loss"]
 	}

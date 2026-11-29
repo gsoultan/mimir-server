@@ -228,6 +228,78 @@ service TrainingService {
   rpc CompareJobs(CompareJobsRequest) returns (CompareJobsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // StartStudy finds out whether more examples would help a finished
+  // run: in the background it teaches the run's model again on parts of
+  // its examples. The run and its model don't change. Cancel it with
+  // CancelJob on the study's id.
+  rpc StartStudy(StartStudyRequest) returns (StartStudyResponse);
+  // GetStudy returns a run's newest study, and whether one can be made.
+  rpc GetStudy(GetStudyRequest) returns (GetStudyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message StartStudyRequest {
+  // job_id is the finished run to study.
+  string job_id = 1;
+}
+
+message StartStudyResponse {
+  Job study = 1;
+}
+
+message GetStudyRequest {
+  string job_id = 1;
+}
+
+message GetStudyResponse {
+  // study is the run's newest study, unset when it has none. Its progress
+  // is step out of steps_per_epoch; its report.study holds what it found.
+  Job study = 1;
+  // can_study says a study can be made of the run; why_not says why not.
+  bool can_study = 2;
+  string why_not = 3;
+  // fits is how many times a study teaches the model.
+  int32 fits = 4;
+}
+
+// StudyReport is what teaching a run's model again on parts of its
+// examples showed. Scores are the share of right answers, or for a number
+// model the share within 10% of the real one, from 0 to 1.
+message StudyReport {
+  // fits is how many times it was taught.
+  int32 fits = 1;
+  // curve scores it after learning from more and more of the run's
+  // examples, fewest first.
+  repeated StudyPoint curve = 2;
+  // splits score it taught on all but a fifth of the examples and scored
+  // on that fifth, each fifth in turn.
+  repeated double splits = 3;
+  // passes score a network after each pass over its examples; ran is how
+  // many passes the run made.
+  repeated StudyPass passes = 4;
+  int32 ran = 5;
+  // unbalanced says the run made up rows of rare answers and the study
+  // learned from the real rows alone.
+  bool unbalanced = 6;
+  // by_date names the date column the run kept its latest examples aside
+  // by; the splits are still picked at random.
+  string by_date = 7;
+}
+
+// StudyPoint scores a model taught on rows examples: test on the examples
+// kept aside, learned on those it learned from.
+message StudyPoint {
+  int64 rows = 1;
+  double test = 2;
+  double learned = 3;
+}
+
+// StudyPass scores a network after pass passes over its examples.
+message StudyPass {
+  int32 pass = 1;
+  double test = 2;
+  double learned = 3;
 }
 
 message CompareJobsRequest {
@@ -491,6 +563,9 @@ message TrainingSettings {
   // groups, from 2 to 8, is how many groups a grouping model makes, in
   // place of the number that fits best. 0 picks the best.
   int32 groups = 8;
+  // study, set by the server for a study run (StartStudy), teaches the
+  // model again on parts of its examples instead of making a model.
+  bool study = 9;
 }
 
 // ColumnRule says which way a model's answer goes as a number column
@@ -677,6 +752,11 @@ message RunReport {
   // Grouping models (kind "groups"): how its groups came out. They were
   // found in every row, so examples counts them all and on_training is set.
   GroupReport groups = 35;
+
+  // Studies (kind "study"): what teaching it again on parts of its
+  // examples showed. examples counts those kept aside.
+  StudyReport study = 36;
+
   // Models that plan step by step (kind "plan"), per journey kept aside,
   // which examples counts: plan_logged is the mean total a journey brought
   // as it was done, plan_value what it would likely have brought following
@@ -685,13 +765,13 @@ message RunReport {
   // weighing each by how much it went as the model says, plan_agrees the
   // share of steps where the model picks what was done, and plan_steps the
   // steps a journey has on average.
-  double plan_logged = 36;
-  double plan_value = 37;
-  double plan_low = 38;
-  double plan_high = 39;
-  double plan_effective = 40;
-  double plan_agrees = 41;
-  double plan_steps = 42;
+  double plan_logged = 37;
+  double plan_value = 38;
+  double plan_low = 39;
+  double plan_high = 40;
+  double plan_effective = 41;
+  double plan_agrees = 42;
+  double plan_steps = 43;
 }
 
 // GroupReport is what a grouping's pictures show.

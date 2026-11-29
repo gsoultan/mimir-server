@@ -17,6 +17,7 @@ import { useWorkerChoices } from "../../../components/Placement";
 import { useAnswering } from "../../../components/Cutoff";
 import { RunReport } from "../../../components/RunReport";
 import { useRegroup } from "../../../components/GroupPictures";
+import { StudyCard } from "../../../components/StudyPictures";
 import { TrainingChart } from "../../../components/TrainingChart";
 import { maxCompare } from "../../../lib/compare";
 import { ago } from "../../../lib/format";
@@ -169,6 +170,8 @@ function Run() {
           <RunReport report={j.report} answering={answering} regroup={regroup} />
         </Card>
       )}
+
+      {j.status === JobStatus.SUCCEEDED && j.report?.kind !== "groups" && <StudyCard job={j} canWrite={canWrite} number={number} run={j.accuracy} />}
 
       <SimpleGrid cols={{ base: 1, md: 2 }}>
         <Card withBorder radius="lg" padding="lg">
