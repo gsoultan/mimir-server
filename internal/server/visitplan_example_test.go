@@ -151,13 +151,13 @@ func TestVisitPlanMistakes(t *testing.T) {
 		set  *mimirv1.VisitPlanSettings
 		says string
 	}{
-		"files swapped": {&mimirv1.VisitPlanSettings{CustomersCsv: people, SalespeopleCsv: customers, Days: 1}, "looks like the customers file"},
+		"files swapped":            {&mimirv1.VisitPlanSettings{CustomersCsv: people, SalespeopleCsv: customers, Days: 1}, "looks like the customers file"},
 		"salespeople as customers": {&mimirv1.VisitPlanSettings{CustomersCsv: people, SalespeopleCsv: people, Days: 1}, "looks like the salespeople file"},
-		"no start place": {&mimirv1.VisitPlanSettings{CustomersCsv: customers, SalespeopleCsv: []byte("id,name,start_latitude,start_longitude\nS-01,Andi,,\nS-02,Budi,-6.2,106.8\n"), Days: 1}, `Salesperson "S-01" has no start place`},
-		"no start columns": {&mimirv1.VisitPlanSettings{CustomersCsv: customers, SalespeopleCsv: []byte("id,name,city\nS-01,Andi,Jakarta\n"), Days: 1}, "no start_latitude, start_longitude columns"},
-		"typed at 0,0": {&mimirv1.VisitPlanSettings{CustomersCsv: customers, Salespeople: []*mimirv1.Salesperson{{Id: "S-01"}, {Id: "S-02"}}, Days: 1}, "2 salespeople (S-01, S-02) have no start place"},
-		"day ends first": {&mimirv1.VisitPlanSettings{CustomersCsv: customers, SalespeopleCsv: []byte("id,start_latitude,start_longitude,day_start_minute,day_end_minute\nS-01,-6.2,106.8,17:00,08:00\n"), Days: 1}, "ends before it starts"},
-		"ids don't match": {&mimirv1.VisitPlanSettings{CustomersCsv: customers, SalespeopleCsv: []byte("id,start_latitude,start_longitude\nA1,-6.2,106.8\nA2,-6.3,106.8\n"), Days: 1}, `The customers have "S-01"`},
+		"no start place":           {&mimirv1.VisitPlanSettings{CustomersCsv: customers, SalespeopleCsv: []byte("id,name,start_latitude,start_longitude\nS-01,Andi,,\nS-02,Budi,-6.2,106.8\n"), Days: 1}, `Salesperson "S-01" has no start place`},
+		"no start columns":         {&mimirv1.VisitPlanSettings{CustomersCsv: customers, SalespeopleCsv: []byte("id,name,city\nS-01,Andi,Jakarta\n"), Days: 1}, "no start_latitude, start_longitude columns"},
+		"typed at 0,0":             {&mimirv1.VisitPlanSettings{CustomersCsv: customers, Salespeople: []*mimirv1.Salesperson{{Id: "S-01"}, {Id: "S-02"}}, Days: 1}, "2 salespeople (S-01, S-02) have no start place"},
+		"day ends first":           {&mimirv1.VisitPlanSettings{CustomersCsv: customers, SalespeopleCsv: []byte("id,start_latitude,start_longitude,day_start_minute,day_end_minute\nS-01,-6.2,106.8,17:00,08:00\n"), Days: 1}, "ends before it starts"},
+		"ids don't match":          {&mimirv1.VisitPlanSettings{CustomersCsv: customers, SalespeopleCsv: []byte("id,start_latitude,start_longitude\nA1,-6.2,106.8\nA2,-6.3,106.8\n"), Days: 1}, `The customers have "S-01"`},
 	} {
 		_, err := simulate(vc, c.set)
 		if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), c.says) {
