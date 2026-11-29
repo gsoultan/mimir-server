@@ -431,6 +431,9 @@ func (s *Service) GetJob(ctx context.Context, req *connect.Request[mimirv1.GetJo
 	}
 	jp := s.jobWithDataset(ctx, j)
 	jp.Report = reportProto(j.Report)
+	if f, ok, err := s.store.ExampleFileOf(ctx, j.BaseModelID, j.ID); err == nil && ok {
+		jp.File = fileProto(f, store.Version{}, store.Model{})
+	}
 	return connect.NewResponse(&mimirv1.GetJobResponse{Job: jp}), nil
 }
 
@@ -520,6 +523,9 @@ func (s *Service) CreateJob(ctx context.Context, req *connect.Request[mimirv1.Cr
 	if from != "" && repeat > 0 {
 		return nil, invalid("A fine-tune runs once; it doesn't keep learning on a schedule.")
 	}
+	if repeat > 0 && !d.FromQuery() {
+		return nil, uploadSchedule()
+	}
 	runOn := req.Msg.GetWorkerId()
 	if runOn != "" {
 		if _, err := s.worker(ctx, runOn); err != nil {
@@ -586,6 +592,12 @@ func describeText(b []byte) (store.Dataset, error) {
 	return d, nil
 }
 
+// uploadSchedule refuses a keep-learning schedule on uploaded examples,
+// which change only when someone gives a newer file.
+func uploadSchedule() error {
+	return invalid("A file you upload only changes when you upload a newer one, so it can't keep learning on a schedule. Upload newer files from the model's page instead.")
+}
+
 // MaxMinNewRows bounds how many new rows a keep-learning pass may wait for.
 const MaxMinNewRows = 1_000_000_000
 
@@ -615,6 +627,11 @@ func (s *Service) SetRepeat(ctx context.Context, req *connect.Request[mimirv1.Se
 	seconds, minRows := req.Msg.GetRepeatSeconds(), req.Msg.GetMinNewRows()
 	if err := checkRepeat(seconds, minRows); err != nil {
 		return nil, err
+	}
+	if seconds > 0 {
+		if d, err := s.store.GetDataset(ctx, j.DatasetID); err == nil && !d.FromQuery() {
+			return nil, uploadSchedule()
+		}
 	}
 	if seconds == 0 {
 		minRows = 0

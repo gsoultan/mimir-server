@@ -15,6 +15,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -37,7 +38,19 @@ const smallUpload = 1 << 20
 var uploadProcedures = map[string]bool{
 	mimirv1connect.ModelServiceCreateModelProcedure:     true,
 	mimirv1connect.DatasetServiceCreateDatasetProcedure: true,
+	mimirv1connect.DatasetServiceRenewExamplesProcedure: true,
 	"/api/uploads": true,
+}
+
+// carriesFile reports whether a request's path is one of the
+// uploadProcedures, or an app sending a newer file of a model's examples
+// (api.ExamplesPath).
+func carriesFile(path string) bool {
+	if uploadProcedures[path] {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, "/api/models/")
+	return ok && strings.HasSuffix(rest, "/examples")
 }
 
 // An upload holding a slot must keep sending: it gets uploadGrace plus a
@@ -80,7 +93,7 @@ func uploadPatience(size int64) time.Duration {
 
 func (g *uploadGate) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !uploadProcedures[r.URL.Path] || (r.ContentLength >= 0 && r.ContentLength <= g.small) {
+		if !carriesFile(r.URL.Path) || (r.ContentLength >= 0 && r.ContentLength <= g.small) {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -470,6 +470,7 @@ func (s *Store) CreateJob(ctx context.Context, j Job) (Job, error) {
 	n.SetRunOn(j.RunOn)
 	n.SetMinNewRows(j.MinNewRows)
 	n.SetTrainedRows(j.TrainedRows)
+	n.SetNote(j.Note)
 	if _, err := n.Insert(ctx, s.ex); err != nil {
 		return Job{}, fmt.Errorf("store: insert job: %w", err)
 	}

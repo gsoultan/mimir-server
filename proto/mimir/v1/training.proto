@@ -38,6 +38,137 @@ service DatasetService {
   // SDV's GaussianCopulaSynthesizer), then draws new rows. IDs are made
   // new; text cells are real ones, reused.
   rpc MakeRows(MakeRowsRequest) returns (MakeRowsResponse);
+  // RenewExamples gives a model taught from an uploaded file a newer
+  // version of that file: it checks what changed and, unless check_only,
+  // stores the rows and queues a pass that continues from the model, put
+  // live only if it does at least as well.
+  rpc RenewExamples(RenewExamplesRequest) returns (RenewExamplesResponse);
+  // ListExampleFiles lists the files a model learned from, newest first.
+  rpc ListExampleFiles(ListExampleFilesRequest) returns (ListExampleFilesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // SetRenewal sets when newer files of a model's examples are expected,
+  // and how a file sent without saying uses its rows.
+  rpc SetRenewal(SetRenewalRequest) returns (SetRenewalResponse);
+}
+
+message RenewExamplesRequest {
+  string model_id = 1;
+  // file is the newer file: a CSV for a table model, a ZIP for photos or
+  // sounds.
+  bytes file = 2;
+  // file_name is what the file was called, for the list of files.
+  string file_name = 3;
+  // use is how its rows join the examples; unspecified takes the model's
+  // setting, and replaces when that is to ask.
+  FileUse use = 4;
+  // check_only says what changed without storing anything.
+  bool check_only = 5;
+}
+
+// RenewCheck says what changed between the examples a model learned from
+// and a newer file.
+message RenewCheck {
+  // rows is how many rows the file has with an answer; previous_rows how
+  // many the examples have now.
+  int64 rows = 1;
+  int64 previous_rows = 2;
+  // overlap_rows counts the file's rows already in the examples.
+  int64 overlap_rows = 3;
+  // The input columns the file adds or lacks, against the examples.
+  repeated string added_columns = 4;
+  repeated string removed_columns = 5;
+  // new_answers are answers the model has never given.
+  repeated string new_answers = 6;
+  string answer_column = 7;
+  int32 columns = 8;
+  // suggested is the use that fits the file best: replace when most of
+  // its rows were in the examples, add when few were.
+  FileUse suggested = 9;
+  // use is the one asked for, or the model's, or replace.
+  FileUse use = 10;
+  // learn_rows is how many rows it learns from with use.
+  int64 learn_rows = 11;
+  // duplicates counts the file's rows left out when adding, because the
+  // examples have them already.
+  int64 duplicates = 12;
+  // fewer_rows says replacing keeps less than half the rows.
+  bool fewer_rows = 13;
+  // relearns says the columns or answers changed, so the model learns
+  // from scratch rather than carrying on.
+  bool relearns = 14;
+  // can_add says adding works: the file has the same columns.
+  bool can_add = 15;
+  // data_check is the same check a first upload gets.
+  DataCheck data_check = 16;
+  // previous_file_name is the file the model learned from last.
+  string previous_file_name = 17;
+}
+
+message RenewExamplesResponse {
+  RenewCheck check = 1;
+  // job is the queued pass; unset for check_only.
+  Job job = 2;
+  // after_running says a pass is running now: this one follows it.
+  bool after_running = 3;
+  // replaced_waiting says a pass that was waiting for an earlier file
+  // was cancelled; this one learns from the newest.
+  bool replaced_waiting = 4;
+  // own_copy says the examples were shared with another model or run, so
+  // this model now has its own copy and the other is untouched.
+  bool own_copy = 5;
+}
+
+message ListExampleFilesRequest {
+  string model_id = 1;
+}
+
+// ExampleFile is one file a model learned from.
+message ExampleFile {
+  // id is empty for the model's first file, its first run's examples.
+  string id = 1;
+  string file_name = 2;
+  FileUse use = 3;
+  int64 rows = 4;
+  int64 added_rows = 5;
+  int64 duplicates = 6;
+  string created_by = 7;
+  google.protobuf.Timestamp create_time = 8;
+  // job_id is the pass that learned from it.
+  string job_id = 9;
+  JobStatus job_status = 10;
+  // version_number is the model version that pass made, 0 until it has
+  // one; live says it answers now; accuracy is how it scored.
+  int32 version_number = 11;
+  bool live = 12;
+  double accuracy = 13;
+  // note is what the pass did with its result, in words.
+  string note = 14;
+}
+
+message ListExampleFilesResponse {
+  repeated ExampleFile files = 1;
+  // renewable says newer files can be given: the model was taught here
+  // from an uploaded table, photos or sounds.
+  bool renewable = 2;
+  // reason says why not, when not renewable.
+  string reason = 3;
+  // source is "upload", "database", "storage" or "" for a model not
+  // taught here.
+  string source = 4;
+  // kind is the examples' kind, for the file types the dialog asks for.
+  DatasetKind kind = 5;
+  Renewal renewal = 6;
+}
+
+message SetRenewalRequest {
+  string model_id = 1;
+  int64 every_seconds = 2;
+  FileUse use = 3;
+}
+
+message SetRenewalResponse {
+  Model model = 1;
 }
 
 message MakeRowsRequest {
@@ -445,6 +576,9 @@ message Job {
   RunReport report = 31;
   // start_from_model_id is the model the run started from, if any.
   string start_from_model_id = 32;
+  // file is the newer file this pass learns from, when someone renewed
+  // the model's examples (RenewExamples). Set by GetJob.
+  ExampleFile file = 33;
 }
 
 // RunReport scores a finished run's model for its kind of answer. Which

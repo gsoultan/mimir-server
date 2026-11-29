@@ -110,6 +110,9 @@ type Model struct {
 	// NewVersionShare is the percent of questions a version keep-learning
 	// makes is tried on first; 0 puts a better one live at once.
 	NewVersionShare int
+	// Renew is when newer files of the examples are expected, for a model
+	// taught from an uploaded file.
+	Renew Renewal
 }
 
 // FineTune reports whether the model is a fine-tune of another.
@@ -414,6 +417,10 @@ func fromModel(r model.Row) Model {
 			Start: r.TrialStart.V.UTC(),
 		},
 		NewVersionShare: int(r.NewVersionShare),
+		Renew: Renewal{
+			Every: time.Duration(r.RenewEverySeconds) * time.Second, Use: FileUse(r.RenewUse),
+			WarnedFor: r.RenewWarnedFor.V.UTC(),
+		},
 	}
 }
 
