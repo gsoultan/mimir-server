@@ -1026,6 +1026,12 @@ func Architectures(d store.Dataset) []string {
 				if d.NumberTarget || len(d.Labels) == 2 {
 					out = append(out, a.Name)
 				}
+			case a.Target == arch.NoTarget && a.Text:
+				// Free text beside the answer, or as many answers as
+				// there are rows, as a column of messages has.
+				if schema.HasText(d.Columns) || !d.NumberTarget && len(d.Labels) > 50 {
+					out = append(out, a.Name)
+				}
 			case a.Target == arch.NoTarget || a.Target == arch.ItemTarget || a.Target == arch.ActionTarget:
 				out = append(out, a.Name)
 			case a.Target == arch.ValueTarget:

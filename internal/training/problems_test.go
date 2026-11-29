@@ -536,3 +536,85 @@ func TestMapRowsRefuses(t *testing.T) {
 		t.Errorf("one column: %v", err)
 	}
 }
+
+// messages makes support messages about four themes, each a few of its
+// own words among words any message may use.
+func messages(n int, seed uint64) (string, [][]string) {
+	themes := [][]string{
+		{"delivery", "courier", "late", "parcel", "tracking", "shipped", "arrived", "address"},
+		{"refund", "money", "charged", "twice", "payment", "card", "invoice", "bank"},
+		{"password", "login", "account", "locked", "email", "reset", "code", "sign"},
+		{"broken", "damaged", "screen", "crack", "defect", "replace", "faulty", "warranty"},
+	}
+	common := []string{"order", "help", "today", "please", "need", "customer", "service", "week", "still", "waiting"}
+	r := rand.New(rand.NewPCG(seed, 23))
+	var csv strings.Builder
+	csv.WriteString("ticket,channel,message\n")
+	for i := range n {
+		th := themes[i%4]
+		var ws []string
+		for range 4 + r.IntN(4) {
+			ws = append(ws, th[r.IntN(len(th))])
+		}
+		for range 2 + r.IntN(3) {
+			ws = append(ws, common[r.IntN(len(common))])
+		}
+		r.Shuffle(len(ws), func(a, b int) { ws[a], ws[b] = ws[b], ws[a] })
+		fmt.Fprintf(&csv, "t-%d,%s,\"I %s and the %s.\"\n", i, []string{"email", "chat"}[r.IntN(2)], strings.Join(ws[:len(ws)/2], " "), strings.Join(ws[len(ws)/2:], " "))
+	}
+	return csv.String(), themes
+}
+
+func TestTextTopics(t *testing.T) {
+	csv, themes := messages(1200, 24)
+	res, ask := fitCells(t, "text-topics", "", csv)
+	t.Logf("topics %q, score %.3f", res.Spec.Labels, res.History[0].Accuracy)
+	if len(res.Spec.Labels) != 4 {
+		t.Fatalf("topics %q, want 4", res.Spec.Labels)
+	}
+	if len(res.Columns) != 1 || res.Columns[0].Name != "message" {
+		t.Errorf("columns %v", res.Columns)
+	}
+	if res.History[0].Accuracy < 0.8 {
+		t.Errorf("score %v", res.History[0].Accuracy)
+	}
+	// Each topic is named by one theme's words.
+	for _, l := range res.Spec.Labels {
+		hits := 0
+		for _, th := range themes {
+			if slices.ContainsFunc(th, func(w string) bool { return strings.Contains(l, w) }) {
+				hits++
+			}
+		}
+		if hits != 1 {
+			t.Errorf("topic %q mixes themes", l)
+		}
+	}
+	got := ask(map[string]string{"message": "My parcel is late, the courier tracking says it shipped last week"})
+	t.Logf("delivery message: %v", got)
+	top := slices.Index(got, slices.Max(got))
+	if l := res.Spec.Labels[top]; !strings.Contains(l, "courier") && !strings.Contains(l, "parcel") && !strings.Contains(l, "late") && !strings.Contains(l, "tracking") && !strings.Contains(l, "delivery") {
+		t.Errorf("a delivery message is about %q: %v", l, got)
+	}
+}
+
+func TestTextTopicsRefuses(t *testing.T) {
+	var csv strings.Builder
+	csv.WriteString("spend,plan\n")
+	for i := range 200 {
+		fmt.Fprintf(&csv, "%d,%s\n", i, []string{"basic", "pro"}[i%2])
+	}
+	if err := fitFails(t, "text-topics", "", csv.String()); !strings.Contains(err.Error(), "free text") {
+		t.Errorf("no text: %v", err)
+	}
+	few, _ := messages(40, 1)
+	if err := fitFails(t, "text-topics", "", few); !strings.Contains(err.Error(), "at least 100") {
+		t.Errorf("few: %v", err)
+	}
+	if !slices.Contains(Architectures(store.Dataset{Kind: store.DatasetTable, Labels: []string{"a", "b"}, Columns: []schema.Column{{Name: "message", Kind: schema.Text}}}), "text-topics") {
+		t.Errorf("not offered for text")
+	}
+	if slices.Contains(Architectures(store.Dataset{Kind: store.DatasetTable, Labels: []string{"a", "b"}, Columns: []schema.Column{{Name: "spend", Kind: schema.Number}}}), "text-topics") {
+		t.Errorf("offered with no text")
+	}
+}

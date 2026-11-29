@@ -6,7 +6,7 @@ import { t } from "../i18n";
 // elsewhere, or with a developer's own code on a worker.
 export type Ready = "ready" | "file" | "code";
 
-export type GoalId = "yes_no" | "group" | "number" | "several_numbers" | "put_in_order" | "segments" | "map_rows" | "write" | "recommend" | "forecast" | "odd_one" | "best_action" | "who_to_target" | "unusual_days" | "find_in_photo";
+export type GoalId = "yes_no" | "group" | "number" | "several_numbers" | "put_in_order" | "segments" | "map_rows" | "text_topics" | "write" | "recommend" | "forecast" | "odd_one" | "best_action" | "who_to_target" | "unusual_days" | "find_in_photo";
 
 export type Goal = {
   id: GoalId;
@@ -55,6 +55,12 @@ export const goals: Goal[] = [
     intro: t("The model draws every row as a dot on a flat map, so rows that are alike fall near each other and odd ones stand apart. Each side of the map says which columns move a row that way. It needs no answers to learn from."),
     learn: { amount: t("200 rows or more"), time: t("seconds to teach"), answer: t("“across 1.4, up -0.3” and a map of all your rows"), data: t("Upload a table of the things to draw, one row each, with the columns that describe them. No answer column needed; a column of a few values, like plan, colours the dots.") },
     sample: { name: "customers.csv", columns: ["customer", "spend", "visits", "age", "plan"], rows: [["c-1042", "12.40", "1", "34", "basic"], ["c-2210", "210.00", "4", "51", "pro"], ["c-3307", "48.90", "19", "27", "basic"], ["c-4120", "9.80", "2", "63", "basic"], ["c-5031", "189.50", "5", "45", "pro"]] },
+  },
+  {
+    id: "text_topics", title: t("What the text is about"), example: t("What do customers write to us about?"), ready: "ready", arch: "text-topics",
+    intro: t("The model reads a column of text, like messages, reviews or notes, and finds the few topics it keeps coming back to, each named by its commonest words. For a new text it says how much it is about each topic. It needs no answers to learn from."),
+    learn: { amount: t("500 texts or more"), time: t("seconds to a minute to teach"), answer: t("“refund, charged, card: 78%”"), data: t("Upload a table with one row per text, like each support message or review. Other columns can stay; the model reads the column with the most text.") },
+    sample: { name: "messages.csv", columns: ["ticket", "channel", "message"], rows: [["t-1042", "email", "My parcel is late and the courier tracking hasn't moved"], ["t-1043", "chat", "I was charged twice for one order, please refund"], ["t-1044", "email", "Can't log in, the reset code never arrives"], ["t-1045", "chat", "The screen arrived cracked, can I get a replacement?"], ["t-1046", "email", "Where is my parcel? It shipped a week ago"]] },
   },
   {
     id: "recommend", title: t("Recommend"), example: t("What else will they like?"), ready: "ready", arch: "recommend",

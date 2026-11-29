@@ -637,6 +637,12 @@ var learned = []Architecture{
 		Input:       Table, AnyText: true, Output: Several, NumberTarget: true, Learner: numberRange,
 	},
 	{
+		Name:        "text-topics",
+		Title:       "What the text is about",
+		Description: "Finds the few topics a column of text, like messages, reviews or notes, keeps coming back to, with no answers to learn from, and names each by its commonest words. It tries 2 to 10 topics and keeps the most that each cover enough texts and share few words. For a new text it says how much it is about each topic. It is scored by how often, on texts it didn't learn from, its quick answer picks the same main topic the texts were found to be about.",
+		Input:       Table, Text: true, Target: NoTarget, Learner: topics,
+	},
+	{
 		Name:        "map-rows",
 		Title:       "Draw your rows on a map",
 		Description: "Draws every row as a dot on a flat map, so rows that are alike fall near each other and odd ones stand apart, with no answers to learn from. It reads every column, finds the two directions the rows differ in most, and names each side by the columns that move a row that way. A new row gets its place on the same map. It says how much of the ways the rows differ the map shows: 100 would be all of it.",
