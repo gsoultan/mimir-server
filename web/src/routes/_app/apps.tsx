@@ -17,11 +17,12 @@ import { Page } from "../../components/Page";
 import { StatusPill } from "../../components/ui";
 import { CodeBlock } from "../../components/CodeBlock";
 import { Usage } from "../../components/Usage";
+import { VisitPlansAPI } from "../../components/VisitPlansAPI";
 import { Webhooks } from "../../components/Webhooks";
 import { ago } from "../../lib/format";
 import { t } from "../../i18n";
 
-const tabNames = ["keys", "openai", "usage", "webhooks"] as const;
+const tabNames = ["keys", "openai", "visits", "usage", "webhooks"] as const;
 type Tab = (typeof tabNames)[number];
 
 export const Route = createFileRoute("/_app/apps")({
@@ -61,7 +62,7 @@ function Apps() {
   -d '{"model_id": "${example?.id ?? t("<model id>")}", "input": {"values": [...]}}' \\
   ${location.host} mimir.v1.PredictService/Predict`;
 
-  const tabs = [["keys", t("Keys")], ["openai", t("Use it like OpenAI")], ["usage", t("Usage")], ...(me.permissions.includes("webhooks.manage") ? [["webhooks", t("Webhooks")]] : [])] as const;
+  const tabs = [["keys", t("Keys")], ["openai", t("Use it like OpenAI")], ["visits", t("Visit plans")], ["usage", t("Usage")], ...(me.permissions.includes("webhooks.manage") ? [["webhooks", t("Webhooks")]] : [])] as const;
   const shown = tabs.some(([t]) => t === tab) ? tab : "keys";
 
   return (
@@ -127,6 +128,7 @@ function Apps() {
         </Tabs.Panel>
 
         <Tabs.Panel value="openai" pt="lg"><OpenAICard models={models.models.filter((m) => m.language)} /></Tabs.Panel>
+        <Tabs.Panel value="visits" pt="lg"><VisitPlansAPI /></Tabs.Panel>
         <Tabs.Panel value="usage" pt="lg"><Usage userId={me.user?.id ?? ""} /></Tabs.Panel>
         {me.permissions.includes("webhooks.manage") && <Tabs.Panel value="webhooks" pt="lg"><Webhooks /></Tabs.Panel>}
       </Tabs>

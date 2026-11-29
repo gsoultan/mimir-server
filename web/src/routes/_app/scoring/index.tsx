@@ -4,7 +4,7 @@ import {
 } from "@mantine/core";
 import { Dropzone } from "@mantine/dropzone";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconDownload, IconListCheck } from "@tabler/icons-react";
+import { IconAlertCircle, IconDownload, IconListCheck, IconRoute } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -14,7 +14,7 @@ import { message } from "../../../api/client";
 import { ScoringService } from "../../../api/gen/mimir/v1/scoring_pb";
 import { DatasetKind, JobStatus } from "../../../api/gen/mimir/v1/training_pb";
 import { allScoringQueries, listArchitectures, listDatasets, listModels, listScorings, whoAmI } from "../../../api/queries";
-import { AnchorLink } from "../../../components/links";
+import { AnchorLink, ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { Row, RowList } from "../../../components/ui";
 import { ago, bytes } from "../../../lib/format";
@@ -45,7 +45,13 @@ function Scorings() {
       title={t("Score a list")}
       crumbs={[{ label: t("Try a model"), to: "/try" }, { label: t("Score a list") }]}
       intro={t("Answer every row of a list at once, from a file, your database or storage. You get each row back with its answer, and a list from a database can be scored again on a schedule.")}
-      actions={data.scorings.length > 0 && <Button leftSection={<IconListCheck size={18} />} disabled={fit.length === 0} onClick={() => setAdding(true)}>{t("Score a list")}</Button>}
+      actions={
+        <Group gap="xs">
+          {/* Plan visits also works without a model, from a priority column. */}
+          <ButtonLink variant="default" to="/visits/new" leftSection={<IconRoute size={18} />}>{t("Plan visits")}</ButtonLink>
+          {data.scorings.length > 0 && <Button leftSection={<IconListCheck size={18} />} disabled={fit.length === 0} onClick={() => setAdding(true)}>{t("Score a list")}</Button>}
+        </Group>
+      }
     >
       {data.scorings.length === 0 ? (
         <Card withBorder padding="xl" className="text-center">
