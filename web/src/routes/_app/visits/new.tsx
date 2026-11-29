@@ -1,11 +1,11 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useMutation } from "@connectrpc/connect-query";
 import {
-  Alert, Button, Card, Chip, Group, NumberInput, PasswordInput, SegmentedControl, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title,
+  ActionIcon, Alert, Anchor, Button, Card, Chip, Group, NumberInput, Paper, PasswordInput, SegmentedControl, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title,
 } from "@mantine/core";
 import { Dropzone } from "@mantine/dropzone";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconFlask, IconRoute } from "@tabler/icons-react";
+import { IconAlertCircle, IconDownload, IconFlask, IconPlus, IconRoute, IconSparkles, IconTrash } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -13,13 +13,14 @@ import { z } from "zod";
 
 import { message } from "../../../api/client";
 import { DatasetKind } from "../../../api/gen/mimir/v1/training_pb";
-import { VisitService, type SimulateVisitPlanResponse, type VisitPlanSettingsSchema } from "../../../api/gen/mimir/v1/visit_pb";
+import { VisitService, type GetVisitPlanExampleResponse, type SalespersonSchema, type SimulateVisitPlanResponse, type VisitPlanSettingsSchema } from "../../../api/gen/mimir/v1/visit_pb";
 import { allVisitQueries, listArchitectures, listDatasets, listModels, whoAmI } from "../../../api/queries";
 import { Page } from "../../../components/Page";
 import { PlanRepeat } from "../../../components/PlanRepeat";
 import { StatTile, StatusPill } from "../../../components/ui";
 import { bytes, percent } from "../../../lib/format";
-import { scores } from "../../../lib/scoring";
+import { isVisitModel, scores } from "../../../lib/scoring";
+import { download } from "../../../lib/templates";
 import { once, planDays, repeatRequest, weekdays, type Repeat } from "../../../lib/visits";
 import { t } from "../../../i18n";
 
@@ -54,6 +55,80 @@ function Upload({ file, onFile, hint }: { file?: File; onFile: (f: File) => void
   );
 }
 
+// Typed is a salesperson typed in on the page, as the fields hold them.
+type Typed = { id: string; name: string; area: string; lat: string; lon: string; start: string; end: string; max: number | string };
+
+const blankPerson = (n: number): Typed => ({ id: `S-${String(n).padStart(2, "0")}`, name: "", area: "", lat: "", lon: "", start: "08:00", end: "17:00", max: "" });
+
+// minutes reads HH:MM as minutes after midnight; -1 when it can't.
+function minutes(s: string): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(s.trim());
+  if (!m) return -1;
+  const v = Number(m[1]) * 60 + Number(m[2]);
+  return v <= 24 * 60 ? v : -1;
+}
+
+const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+// typedProblem says what is wrong with salespeople typed in; "" when they
+// can be planned.
+function typedProblem(people: Typed[]): string {
+  if (people.length === 0) return t("Add at least one salesperson.");
+  const seen = new Set<string>();
+  for (const p of people) {
+    const id = p.id.trim();
+    if (!id) return t("Every salesperson needs an id.");
+    if (seen.has(id)) return t("{id} is there twice; give each salesperson their own id.", { id });
+    seen.add(id);
+    const lat = Number(p.lat), lon = Number(p.lon);
+    if (p.lat.trim() === "" || p.lon.trim() === "" || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0)) {
+      return t("{id} needs a start place: a latitude and longitude in degrees, such as -6.2 and 106.8.", { id });
+    }
+    const a = minutes(p.start), b = minutes(p.end);
+    if (a < 0 || b < 0) return t("{id} needs a working day, such as 08:00 to 17:00.", { id });
+    if (b <= a) return t("{id}'s working day ends before it starts.", { id });
+  }
+  return "";
+}
+
+function toSalesperson(p: Typed): MessageInitShape<typeof SalespersonSchema> {
+  return {
+    id: p.id.trim(), name: p.name.trim(), area: p.area.trim(), startLatitude: Number(p.lat), startLongitude: Number(p.lon),
+    dayStartMinute: minutes(p.start), dayEndMinute: minutes(p.end), maxVisits: typeof p.max === "number" ? p.max : 0,
+  };
+}
+
+// TypeIn lets people type salespeople in, one card each.
+function TypeIn({ people, onChange }: { people: Typed[]; onChange: (p: Typed[]) => void }) {
+  const set = (i: number, part: Partial<Typed>) => onChange(people.map((p, j) => (j === i ? { ...p, ...part } : p)));
+  return (
+    <Stack gap="sm">
+      {people.map((p, i) => (
+        <Paper key={i} withBorder p="sm" radius="md">
+          <Group justify="space-between" mb={6}>
+            <Text size="sm" fw={600}>{p.name.trim() || p.id.trim() || t("Salesperson {n}", { n: i + 1 })}</Text>
+            <ActionIcon variant="subtle" color="gray" aria-label={t("Remove this salesperson")} onClick={() => onChange(people.filter((_, j) => j !== i))}><IconTrash size={16} /></ActionIcon>
+          </Group>
+          <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs" verticalSpacing="xs">
+            <TextInput size="sm" label={t("Id")} value={p.id} onChange={(e) => set(i, { id: e.currentTarget.value })} />
+            <TextInput size="sm" label={t("Name")} value={p.name} onChange={(e) => set(i, { name: e.currentTarget.value })} />
+            <TextInput size="sm" label={t("Start latitude")} placeholder="-6.2" inputMode="decimal" value={p.lat} onChange={(e) => set(i, { lat: e.currentTarget.value })} />
+            <TextInput size="sm" label={t("Start longitude")} placeholder="106.8" inputMode="decimal" value={p.lon} onChange={(e) => set(i, { lon: e.currentTarget.value })} />
+            <TextInput size="sm" type="time" label={t("Starts work")} value={p.start} onChange={(e) => set(i, { start: e.currentTarget.value })} />
+            <TextInput size="sm" type="time" label={t("Stops work")} value={p.end} onChange={(e) => set(i, { end: e.currentTarget.value })} />
+            <NumberInput size="sm" label={t("Visits a day")} placeholder={t("No limit")} min={1} max={100} value={p.max} onChange={(v) => set(i, { max: v })} />
+            <TextInput size="sm" label={t("Area")} placeholder={t("Optional")} value={p.area} onChange={(e) => set(i, { area: e.currentTarget.value })} />
+          </SimpleGrid>
+        </Paper>
+      ))}
+      <Group justify="space-between" gap="xs">
+        <Button variant="default" size="sm" leftSection={<IconPlus size={16} />} disabled={people.length >= 100} onClick={() => onChange([...people, blankPerson(people.length + 1)])}>{t("Add a salesperson")}</Button>
+        <Text size="xs" c="dimmed">{t("To find a start place, right-click it on an online map and copy the two numbers it shows.")}</Text>
+      </Group>
+    </Stack>
+  );
+}
+
 function NewVisitPlan() {
   const { model: modelParam } = Route.useSearch();
   const navigate = useNavigate();
@@ -63,9 +138,17 @@ function NewVisitPlan() {
   const { data: archs } = useSuspenseQuery(listArchitectures);
   const { data: datasets } = useSuspenseQuery(listDatasets);
   const canConnect = me.permissions.includes("databases.query");
-  const fit = models.models
-    .filter((m) => scores(archs.architectures.find((a) => a.name === m.architecture)))
-    .map((m) => ({ value: m.id, label: m.name }));
+  const archOf = (m: (typeof models.models)[number]) => archs.architectures.find((a) => a.name === m.architecture);
+  const fitModels = models.models.filter((m) => scores(archOf(m)));
+  const visitModels = fitModels.filter((m) => isVisitModel(m, archOf(m)));
+  const otherModels = fitModels.filter((m) => !visitModels.includes(m));
+  const fit = fitModels.map((m) => ({ value: m.id, label: m.name }));
+  // Visit models first; others may still rank customers when their rows
+  // have the columns they read.
+  const modelChoices = [
+    ...(visitModels.length > 0 ? [{ group: t("Visit models"), items: visitModels.map((m) => ({ value: m.id, label: m.name })) }] : []),
+    ...(otherModels.length > 0 ? [{ group: t("Other models"), items: otherModels.map((m) => ({ value: m.id, label: m.name })) }] : []),
+  ];
   const tables = datasets.datasets.filter((d) => d.kind === DatasetKind.TABLE).map((d) => ({ value: d.id, label: t("{name} ({n2} rows)", { name: d.name, n2: Number(d.rows).toLocaleString() }) }));
 
   const [model, setModel] = useState<string>(fit.find((m) => m.value === modelParam)?.value ?? "");
@@ -78,6 +161,8 @@ function NewVisitPlan() {
   const [peopleSource, setPeopleSource] = useState(canConnect ? "database" : "upload");
   const [people, setPeople] = useState<File>();
   const [peopleQuery, setPeopleQuery] = useState("");
+  const [typed, setTyped] = useState<Typed[]>([blankPerson(1)]);
+  const [example, setExample] = useState(false);
   const [days, setDays] = useState("7");
   const [startDate, setStartDate] = useState("");
   const [timeZone, setTimeZone] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -91,7 +176,7 @@ function NewVisitPlan() {
   const usesDB = source === "database" || peopleSource === "database";
   const peopleDB = source === "database" && peopleSource === "database";
   const ready = (source === "upload" ? !!customers : source === "dataset" ? !!dataset : !!customersQuery.trim())
-    && (peopleSource === "upload" ? !!people : !!peopleQuery.trim())
+    && (peopleSource === "upload" ? !!people : peopleSource === "typed" ? typedProblem(typed) === "" : !!peopleQuery.trim())
     && (!usesDB || !!dsn.trim());
 
   const settings = (): MessageInitShape<typeof VisitPlanSettingsSchema> => ({
@@ -101,6 +186,7 @@ function NewVisitPlan() {
     connection: usesDB ? { driver, dsn } : undefined,
     customersQuery: source === "database" ? customersQuery.trim() : "",
     salespeopleCsv: peopleSource === "upload" ? people?.csv : undefined,
+    salespeople: peopleSource === "typed" ? typed.map(toSalesperson) : [],
     salespeopleQuery: peopleSource === "database" ? peopleQuery.trim() : "",
     days: Number(days),
     startDate: repeat.mode === "0" || source !== "database" ? startDate : "",
@@ -117,7 +203,28 @@ function NewVisitPlan() {
       await navigate({ to: "/visits/$id", params: { id: res.plan!.id } });
     },
   });
-  const error = simulate.error ?? create.error;
+  // Made-up customers and salespeople that go together, with the columns
+  // the chosen model reads.
+  const exampleData = useMutation(VisitService.method.getVisitPlanExample);
+  const fillExample = async (forModel = model) => {
+    const res = await exampleData.mutateAsync({ modelId: forModel });
+    setCustomers({ name: res.customersName, csv: res.customersCsv });
+    setPeople({ name: res.salespeopleName, csv: res.salespeopleCsv });
+    setTyped(res.salespeople.map((sp) => ({
+      id: sp.id, name: sp.name, area: sp.area, lat: String(sp.startLatitude), lon: String(sp.startLongitude),
+      start: clock(sp.dayStartMinute), end: clock(sp.dayEndMinute), max: sp.maxVisits || "",
+    })));
+    setSource("upload");
+    if (peopleSource === "database") setPeopleSource("upload");
+    setExample(true);
+    changed();
+  };
+  const saveExample = async (which: "customers" | "salespeople") => {
+    const res: GetVisitPlanExampleResponse = await exampleData.mutateAsync({ modelId: model });
+    if (which === "customers") download(res.customersName, "text/csv", res.customersCsv);
+    else download(res.salespeopleName, "text/csv", res.salespeopleCsv);
+  };
+  const error = simulate.error ?? create.error ?? exampleData.error;
   const changed = () => { setPreview(undefined); simulate.reset(); create.reset(); };
 
   return (
@@ -126,16 +233,48 @@ function NewVisitPlan() {
       crumbs={[{ label: t("Plan visits"), to: "/visits" }, { label: t("New plan") }]}
       intro={t("Who visits whom, and in what order, for the next days. Try the plan on your data first; nothing is kept until you make it.")}
     >
+      {example ? (
+        <Alert color="teal" icon={<IconSparkles />} title={t("Using made-up example data")}>
+          <Stack gap="xs">
+            <Text size="sm">{t("180 customers around Jakarta and the 4 salespeople they belong to. Press Try it to see a plan, then swap in your own files.")}</Text>
+            <Group gap="xs">
+              <Button size="xs" variant="default" onClick={() => { setCustomers(undefined); setPeople(undefined); setTyped([blankPerson(1)]); setExample(false); changed(); }}>{t("Clear the example")}</Button>
+            </Group>
+          </Stack>
+        </Alert>
+      ) : (
+        <Card withBorder padding="lg">
+          <Group justify="space-between" gap="md" wrap="wrap">
+            <Stack gap={2} className="min-w-0 flex-1 basis-72">
+              <Text fw={650}>{t("New to visit plans?")}</Text>
+              <Text size="sm" c="dimmed">{t("Fill in made-up customers and salespeople that go together, and see a plan before you bring your own.")}</Text>
+            </Stack>
+            <Button variant="light" leftSection={<IconSparkles size={18} />} loading={exampleData.isPending} onClick={() => void fillExample()}>{t("Use example data")}</Button>
+          </Group>
+        </Card>
+      )}
+
       <Card withBorder padding="lg">
         <Stack gap="md">
           <Title order={2}>{t("Customers")}</Title>
-          <Text size="sm" c="dimmed">{t("One row per customer with")}{" "}<b>{t("customer_id")}</b>, <b>{t("latitude")}</b>{" "}{t("and")}{" "}<b>{t("longitude")}</b>{t(", and")}{" "}<b>{t("salesperson_id")}</b>{" "}{t("when there is more than one salesperson. Without a model, add a")}{" "}<b>{t("priority")}</b>{" "}{t("column. With an")}{" "}<b>{t("order_value")}</b>{" "}{t("column (such as the average order amount), customers rank by chance times order value. Optional: name, must_visit, open_minute, close_minute, visit_minutes, days_since_last_visit.")}</Text>
-          <SegmentedControl value={source} onChange={(v) => { setSource(v); if (v !== "database") setPeopleSource("upload"); changed(); }} data={[
+          <Stack gap={4}>
+            <Text size="sm" c="dimmed">{t("One row per customer, with customer_id, latitude and longitude. Add salesperson_id when there is more than one salesperson; it must match a salesperson's id.")}</Text>
+            <Text size="sm" c="dimmed">{t("Without a model, add a priority column: higher is visited first. With an order_value column, such as the average order amount, customers rank by their chance times that value.")}</Text>
+            <Text size="sm" c="dimmed">{t("Optional: name, must_visit, open_minute, close_minute, visit_minutes and days_since_last_visit.")}</Text>
+          </Stack>
+          <SegmentedControl value={source} onChange={(v) => { setSource(v); if (v !== "database" && peopleSource === "database") setPeopleSource("upload"); changed(); }} data={[
             ...(canConnect ? [{ value: "database", label: t("Database") }] : []),
             { value: "upload", label: t("A file") },
             { value: "dataset", label: t("Examples") },
           ]} />
-          {source === "upload" && <Upload file={customers} onFile={(f) => { setCustomers(f); changed(); }} hint={t("up to 64 MB; for more customers, read them from a database")} />}
+          {source === "upload" && (
+            <Stack gap={6}>
+              <Upload file={customers} onFile={(f) => { setCustomers(f); setExample(false); changed(); }} hint={t("up to 64 MB; for more customers, read them from a database")} />
+              <Anchor component="button" type="button" size="sm" className="self-start" onClick={() => void saveExample("customers")}>
+                <Group gap={4} component="span"><IconDownload size={14} />{model ? t("Download an example file with the model's columns") : t("Download an example file")}</Group>
+              </Anchor>
+            </Stack>
+          )}
           {source === "dataset" && (tables.length === 0
             ? <Text size="sm" c="dimmed">{t("No tables of examples yet.")}</Text>
             : <Select label={t("Examples")} data={tables} value={dataset} onChange={(v) => { setDataset(v); changed(); }} allowDeselect={false} />)}
@@ -152,20 +291,40 @@ function NewVisitPlan() {
               placeholder={"SELECT c.id AS customer_id, c.name, c.lat AS latitude, c.lon AS longitude,\n  a.salesperson_id, current_date - c.last_visit AS days_since_last_visit, ...\nFROM customers c JOIN assignments a ON a.customer_id = c.id AND a.month = date_trunc('month', current_date)"}
               description={t("Join this month's salesperson to each customer, so a rotation shows up the day it starts.")} />
           )}
-          <Select label={t("Model")} placeholder={t("None: use the priority column")} clearable data={fit} value={model || null} onChange={(v) => { setModel(v ?? ""); changed(); }}
-            description={t("A model that answers whether a customer orders soon, or in how many days, ranks the customers. The customers need the columns it reads.")} />
+          <Select label={t("Model")} placeholder={t("None: use the priority column")} clearable data={modelChoices} value={model || null}
+            onChange={(v) => { setModel(v ?? ""); changed(); if (example) void fillExample(v ?? ""); }}
+            description={fit.length === 0
+              ? t("No model can rank customers yet. Plan from the priority column, or build one from the Who to visit next template.")
+              : t("A model that answers whether a customer orders soon, or in how many days, ranks the customers. The customers need the columns it reads.")} />
         </Stack>
       </Card>
 
       <Card withBorder padding="lg">
         <Stack gap="md">
           <Title order={2}>{t("Salespeople")}</Title>
-          <Text size="sm" c="dimmed">{t("One row per salesperson with")}{" "}<b>{t("id")}</b>{" "}{t("and where they start each day,")}{" "}<b>{t("start_latitude")}</b>{" "}{t("and")}{" "}<b>{t("start_longitude")}</b>{t(". Optional: name, area, day_start_minute, day_end_minute, max_visits.")}</Text>
+          <Stack gap={4}>
+            <Text size="sm" c="dimmed">{t("Who visits, and where each one starts and ends the day. Each salesperson's id is what the customers' salesperson_id points to.")}</Text>
+            {peopleSource !== "typed" && <Text size="sm" c="dimmed">{t("One row per salesperson, with id, start_latitude and start_longitude. Optional: name, area, day_start_minute and day_end_minute (such as 08:00 and 17:00), and max_visits.")}</Text>}
+          </Stack>
           <SegmentedControl value={peopleSource} onChange={(v) => { setPeopleSource(v); changed(); }} data={[
             ...(source === "database" ? [{ value: "database", label: t("Same database") }] : []),
             { value: "upload", label: t("A file") },
+            { value: "typed", label: t("Type them in") },
           ]} />
-          {peopleSource === "upload" && <Upload file={people} onFile={(f) => { setPeople(f); changed(); }} hint={t("up to 5,000 salespeople")} />}
+          {peopleSource === "upload" && (
+            <Stack gap={6}>
+              <Upload file={people} onFile={(f) => { setPeople(f); setExample(false); changed(); }} hint={t("up to 5,000 salespeople")} />
+              <Anchor component="button" type="button" size="sm" className="self-start" onClick={() => void saveExample("salespeople")}>
+                <Group gap={4} component="span"><IconDownload size={14} />{t("Download an example file")}</Group>
+              </Anchor>
+            </Stack>
+          )}
+          {peopleSource === "typed" && (
+            <>
+              <TypeIn people={typed} onChange={(p) => { setTyped(p); setExample(false); changed(); }} />
+              {typedProblem(typed) && <Text size="sm" c="orange">{typedProblem(typed)}</Text>}
+            </>
+          )}
           {peopleDB && (
             <Textarea label={t("Salespeople query")} autosize minRows={2} classNames={{ input: "font-mono" }} value={peopleQuery} onChange={(e) => { setPeopleQuery(e.currentTarget.value); changed(); }}
               placeholder="SELECT id, name, area, home_lat AS start_latitude, home_lon AS start_longitude FROM salespeople WHERE active" />

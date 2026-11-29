@@ -17,7 +17,7 @@ import { Writer } from "../../components/Writer";
 import * as device from "../../lib/device";
 import { explains } from "../../lib/explain";
 import { bytes } from "../../lib/format";
-import { plansVisits } from "../../lib/scoring";
+import { isVisitModel } from "../../lib/scoring";
 import { t } from "../../i18n";
 
 export const Route = createFileRoute("/_app/try")({
@@ -99,7 +99,7 @@ function Try() {
     <Page title={t("Try a model")} intro={askIntro(arch)}
       actions={me.permissions.includes("models.write") && <Group gap="xs">
         <ButtonLink variant="default" leftSection={<IconListCheck size={18} />} to="/scoring" search={{ model: model.id }}>{t("Score a whole list")}</ButtonLink>
-        {plansVisits(arch) && <ButtonLink variant="default" leftSection={<IconRoute size={18} />} to="/visits/new" search={{ model: model.id }}>{t("Plan visits")}</ButtonLink>}
+        {isVisitModel(model, arch) && <ButtonLink variant="default" leftSection={<IconRoute size={18} />} to="/visits/new" search={{ model: model.id }}>{t("Plan visits")}</ButtonLink>}
       </Group>}>
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-full sm:w-80">{pickModel}</div>

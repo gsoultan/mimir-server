@@ -1,4 +1,4 @@
-import type { Architecture } from "../api/gen/mimir/v1/model_pb";
+import type { Architecture, Model } from "../api/gen/mimir/v1/model_pb";
 import { JobStatus } from "../api/gen/mimir/v1/training_pb";
 import type { Scoring } from "../api/gen/mimir/v1/scoring_pb";
 import { t } from "../i18n";
@@ -16,6 +16,21 @@ export function scores(a: Architecture | undefined): boolean {
 // (days until they order).
 export function plansVisits(a: Architecture | undefined): boolean {
   return scores(a) && (a!.output === "" || a!.output === "class" || a!.output === "number");
+}
+
+// visitColumns are columns that say a model is about customers' orders and
+// visits, as the "Who to visit next", "Chance they order within N days" and
+// "Days until the next order" templates are.
+const visitColumns = ["visit_window_days", "days_since_last_visit", "days_since_last_order", "avg_days_between_orders"];
+
+// isVisitModel says whether Plan visits makes sense for model m: it can rank
+// customers and reads at least one column about their orders or visits.
+// Other yes/no or number models, such as an insurance price model, can
+// still be picked on the Plan visits page, but aren't offered it.
+export function isVisitModel(m: Model | undefined, a: Architecture | undefined): boolean {
+  if (!m || !plansVisits(a)) return false;
+  const names = m.columns.length > 0 ? m.columns.map((c) => c.name) : m.features;
+  return names.some((n) => visitColumns.includes(n.toLowerCase()));
 }
 
 // How often a scoring from a database or storage can run again.

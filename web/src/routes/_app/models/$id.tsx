@@ -22,7 +22,7 @@ import { InUse } from "../../../components/InUse";
 import { Versions } from "../../../components/Versions";
 import { RenewalPill, RenewalSettings, WhereItLearns } from "../../../components/NewerFile";
 import { ago, bytes } from "../../../lib/format";
-import { plansVisits, scores } from "../../../lib/scoring";
+import { isVisitModel, scores } from "../../../lib/scoring";
 import { explains } from "../../../lib/explain";
 import { ColumnsThatMatter } from "../../../components/Why";
 import { StatTile, StatusPill } from "../../../components/ui";
@@ -121,7 +121,7 @@ function ModelDetails() {
       actions={
         <Group gap="xs">
           {canWrite && scores(arch) && <ButtonLink variant="default" to="/scoring" search={{ model: m.id }} leftSection={<IconListCheck size={18} />}>{t("Score a list")}</ButtonLink>}
-          {canWrite && plansVisits(arch) && <ButtonLink variant="default" to="/visits/new" search={{ model: m.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits")}</ButtonLink>}
+          {canWrite && isVisitModel(m, arch) && <ButtonLink variant="default" to="/visits/new" search={{ model: m.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits")}</ButtonLink>}
           <ButtonLink to="/try" search={{ model: m.id }} leftSection={<IconPlayerPlay size={18} />}>{writes ? t("Chat with it") : t("Try it")}</ButtonLink>
         </Group>
       }
