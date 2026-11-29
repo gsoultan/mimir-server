@@ -119,6 +119,9 @@ function NoCode({ goal, kind }: { goal: Goal; kind: "yes_no" | "group" | "number
           <Text size="sm">{t("A model can't learn")}{" "}{answers}{" "}{t("it has never seen. Write down the answer for")}{" "}{kind === "group" ? t("about 100 examples per group") : t("a few hundred past examples")}{" "}{t("first, in a column next to each one")}{shape === "photos" ? t(", or sort the photos into one folder per group") : ""}.
             {" "}{t("Without answers, a model can still")}{" "}<AnchorLink to="/models/build/$goal" params={{ goal: "segments" }} size="sm">{t("find groups")}</AnchorLink>{" "}{t("of similar examples or")}{" "}<AnchorLink to="/models/build/$goal" params={{ goal: "odd_one" }} size="sm">{t("spot the odd one")}</AnchorLink>.
           </Text>
+          {shape === "table" && (kind === "group" || kind === "yes_no") && (
+            <Text size="sm" mt="xs">{t("Have answers for only some of them, like 300 sorted out of 20,000? Leave the rest empty and")}{" "}<AnchorLink to="/models/teach" search={{ data: "table", arch: "few-answers" }} size="sm">{t("learn from a few answers")}</AnchorLink>{t(": it learns from the empty rows too.")}</Text>
+          )}
         </Alert>
       )}
       <Title order={2} fz="lg">{t("Ways to build it")}</Title>

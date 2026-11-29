@@ -547,6 +547,18 @@ var learned = []Architecture{
 		Input:       Table, AnyText: true, Learner: naiveBayes,
 	},
 	{
+		Name:        "few-answers",
+		Title:       "Learn from a few answers",
+		Description: "For a table where only some rows have an answer yet, like 300 tickets sorted out of 20,000. Boosted trees learn from the rows with answers, then answer the rows without one they are surest of and learn from those too, a few rounds over. Rows it kept aside, which always have a real answer, decide how many rounds help, so it never does worse than learning from the answered rows alone. Leave the answer cell empty in rows that have none.",
+		Input:       Table, AnyText: true, Unanswered: true, Learner: fewAnswers,
+	},
+	{
+		Name:        "rating-scale",
+		Title:       "Ratings on a scale",
+		Description: "For answers that come in an order, like 1 to 5 stars, low, medium and high, or small to extra large. Boosted trees learn where on the scale each row falls, so a 4 for a 5 counts as nearly right and a 1 as far off, and every step gets a chance, the near ones likelier than the far. It is scored by the share of rows it didn't learn from that it put on the right step, and by how many steps it is off on average.",
+		Input:       Table, AnyText: true, Scale: true, Learner: rating,
+	},
+	{
 		Name:        "find-groups",
 		Title:       "Find groups",
 		Description: "Sorts the rows into a few groups of similar ones, like kinds of customers, with no answers to learn from. It picks how many groups fit best, from 2 to 8, and names each after what sets it apart.",
@@ -589,6 +601,12 @@ var learned = []Architecture{
 		Input:       Table, AnyText: true, Output: Ranked, Items: decideTop, Target: ActionTarget, Learner: decider,
 	},
 	{
+		Name:        "who-to-target",
+		Title:       "Who to target",
+		Description: "Learns from a past campaign who changes their mind because of an action, like a coupon, a call or an email, and who would have bought anyway or won't either way. Pick the column of how each one turned out, like bought or spend; another column, like got_coupon, says who got the action. For anyone it says how much the action changes their chance or amount, so you can send it only to those it moves. Works best when who got it was picked at random, as in a test with a control group. It is scored by how well it ranks those the action helps above the rest: 0.5 is guessing and 1 is always right.",
+		Input:       Table, AnyText: true, Output: Several, Outcome: true, Learner: uplift,
+	},
+	{
 		Name:        "plan-ahead",
 		Title:       "Best next step",
 		Description: "Learns from a history of journeys, such as each customer's offers, calls and reminders in turn and what each brought, which step to take next to bring the most in total over the steps that follow, not just at once: a discount that sells today but costs a customer next month loses to a call that keeps them. It says the best step for a situation, with what each would likely bring from here on, and never favors a step that was seldom tried in situations like it. It is scored by what following it would likely have brought on journeys it didn't learn from, against what was done.",
@@ -625,10 +643,46 @@ var learned = []Architecture{
 		Input:       Table, AnyText: true, Output: Several, NumberTarget: true, Learner: numberRange,
 	},
 	{
+		Name:        "pull-details",
+		Title:       "Pull details out of text",
+		Description: "Pulls details out of a column of text, like the order number, email address and amount in a customer's message. Pick a column that holds each detail as the text writes it, copied from it, and empty when the text doesn't say; pick more details beside it. It learns how each detail is written, like INV-20391, and the words around it, like Order # or Total:, and says when a text doesn't hold it. It is scored by the share of details it got exactly right, or rightly found missing, on texts it didn't learn from.",
+		Input:       Table, AnyText: true, Output: Details, Also: true, Learner: details,
+	},
+	{
+		Name:        "text-topics",
+		Title:       "What the text is about",
+		Description: "Finds the few topics a column of text, like messages, reviews or notes, keeps coming back to, with no answers to learn from, and names each by its commonest words. It tries 2 to 10 topics and keeps the most that each cover enough texts and share few words. For a new text it says how much it is about each topic. It is scored by how often, on texts it didn't learn from, its quick answer picks the same main topic the texts were found to be about.",
+		Input:       Table, Text: true, Target: NoTarget, Learner: topics,
+	},
+	{
+		Name:        "map-rows",
+		Title:       "Draw your rows on a map",
+		Description: "Draws every row as a dot on a flat map, so rows that are alike fall near each other and odd ones stand apart, with no answers to learn from. It reads every column, finds the two directions the rows differ in most, and names each side by the columns that move a row that way. A new row gets its place on the same map. It says how much of the ways the rows differ the map shows: 100 would be all of it.",
+		Input:       Table, AnyText: true, Target: NoTarget, Output: Several, Learner: mapRows,
+	},
+	{
+		Name:        "put-in-order",
+		Title:       "Put in order",
+		Description: "Learns to put the rows of a list in order, best first, like search results, candidates for a job or products on a page. Pick the column of how good each row turned out, like clicks, a grade or bought; another column, like search_id or session, says which list it was in. Each row is judged against the others in its list, and a new row gets a score: higher goes first. It is scored on whole lists it didn't learn from, by how close its order comes to the best one over the first ten: 100 is the best order.",
+		Input:       Table, AnyText: true, Output: Several, Order: true, Learner: order,
+	},
+	{
+		Name:        "several-numbers",
+		Title:       "Several numbers at once",
+		Description: "Answers more than one number about each row at once, like a parcel's cost, weight and days on the road, or a flat's price and rent. Pick the first number as the answer and the others beside it; each gets boosted trees of its own, and a question names none of them. It is scored by the share of answers it got close, within a tenth, on rows it didn't learn from, and by how far the first one is off on average.",
+		Input:       Table, AnyText: true, Output: Several, Also: true, Learner: several,
+	},
+	{
 		Name:        "find-duplicates",
 		Title:       "Find duplicate accounts",
 		Description: "Reads a table of accounts, each with an id and a name, and finds for any account or new lead the ones that are likely the same business written another way, like PT Maju Jaya and Maju Jaya, PT. It ignores case, word order, punctuation and legal forms, counts rare words more than common ones, and compares addresses, phones and emails too when there are columns for them.",
 		Input:       Table, AnyText: true, Output: Ranked, Items: recommendTop, Target: NoTarget, Learner: duplicates,
+	},
+	{
+		Name:        "unusual-days",
+		Title:       "Spot unusual days",
+		Description: "Learns how a value measured over time usually goes, like sign-ups a day or kWh an hour, with its weekly or yearly ups and downs, and says how unusual a value is on a day, from 0 to 1: about 0.6 or more is unusual, like a sudden drop or spike. It also gives the usual value for that day and the range it usually stays in. With a column like store, it learns each one apart. Score your whole table to see every unusual day in it, or ask about a new day as it comes.",
+		Input:       Table, AnyText: true, Output: Several, Target: ValueTarget, Learner: unusualDays,
 	},
 	{
 		Name:        "forecast",

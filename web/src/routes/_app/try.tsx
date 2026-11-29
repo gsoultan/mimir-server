@@ -17,7 +17,7 @@ import { Writer } from "../../components/Writer";
 import * as device from "../../lib/device";
 import { explains } from "../../lib/explain";
 import { bytes } from "../../lib/format";
-import { plansVisits } from "../../lib/scoring";
+import { isVisitModel } from "../../lib/scoring";
 import { t } from "../../i18n";
 
 export const Route = createFileRoute("/_app/try")({
@@ -93,13 +93,13 @@ function Try() {
       return device.answer({ id: model.id, fields: q.fields, photo: q.photo, sound: q.sound, input: q.input?.values, topK: q.topK });
     }
     const r = await predict.mutateAsync({ modelId: model.id, ...q, photo: q.photo ?? new Uint8Array(), sound: q.sound ?? new Uint8Array() });
-    return { number: r.number, value: r.value, guesses: r.guesses, values: arch?.target === "action" || arch?.output === "numbers" ? r.output?.values : undefined, boxes: r.boxes, ms: Number(r.durationMicros) / 1000 };
+    return { number: r.number, value: r.value, guesses: r.guesses, values: arch?.target === "action" || arch?.output === "numbers" ? r.output?.values : undefined, boxes: r.boxes, details: r.details, outline: r.outline ? { width: r.outline.width, height: r.outline.height, classes: r.outline.classes, shares: r.outline.shares } : undefined, ms: Number(r.durationMicros) / 1000 };
   };
   return (
     <Page title={t("Try a model")} intro={askIntro(arch)}
       actions={me.permissions.includes("models.write") && <Group gap="xs">
         <ButtonLink variant="default" leftSection={<IconListCheck size={18} />} to="/scoring" search={{ model: model.id }}>{t("Score a whole list")}</ButtonLink>
-        {plansVisits(arch) && <ButtonLink variant="default" leftSection={<IconRoute size={18} />} to="/visits/new" search={{ model: model.id }}>{t("Plan visits")}</ButtonLink>}
+        {isVisitModel(model, arch) && <ButtonLink variant="default" leftSection={<IconRoute size={18} />} to="/visits/new" search={{ model: model.id }}>{t("Plan visits")}</ButtonLink>}
       </Group>}>
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-full sm:w-80">{pickModel}</div>

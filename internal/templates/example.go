@@ -72,6 +72,18 @@ func Example(t Template) (name, contentType string, data []byte, err error) {
 		err = g.accounts(&buf, ExampleRows/4)
 	case togetherArch:
 		err = g.baskets(&buf, ExampleRows)
+	case fewAnswersArch:
+		err = g.fewAnswers(&buf, ExampleRows*2)
+	case upliftArch:
+		err = g.campaign(&buf, ExampleRows*2)
+	case ratingArch:
+		err = g.ratings(&buf, ExampleRows)
+	case orderArch:
+		err = g.lists(&buf, ExampleRows)
+	case severalArch:
+		err = g.several(&buf, ExampleRows)
+	case detailsArch:
+		err = g.messages(&buf, ExampleRows)
 	default:
 		err = g.table(&buf, ExampleRows, nil)
 	}
@@ -97,6 +109,12 @@ const (
 	duplicatesArch = "find-duplicates"
 	togetherArch   = "goes-together"
 	discountArch   = "discount-response"
+	fewAnswersArch = "few-answers"
+	upliftArch     = "who-to-target"
+	ratingArch     = "rating-scale"
+	severalArch    = "several-numbers"
+	orderArch      = "put-in-order"
+	detailsArch    = "pull-details"
 )
 
 type gen struct {
@@ -935,6 +953,265 @@ func (g *gen) accounts(w *bytes.Buffer, rows int) error {
 			}
 		}
 		cw.Write(append(rec, ids[i]))
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// fewAnswers writes a table template's rows with only one answer in ten
+// filled in, as when a few have been sorted by hand.
+func (g *gen) fewAnswers(w *bytes.Buffer, rows int) error {
+	var all bytes.Buffer
+	if err := g.table(&all, rows, nil); err != nil {
+		return err
+	}
+	recs, err := csv.NewReader(&all).ReadAll()
+	if err != nil {
+		return err
+	}
+	for i, r := range recs[1:] {
+		if i%10 != 0 {
+			r[len(r)-1] = ""
+		}
+	}
+	cw := csv.NewWriter(w)
+	cw.WriteAll(recs)
+	return cw.Error()
+}
+
+// campaign writes the rows of a who-to-target template: the situation,
+// whether each got the action, picked at random, and whether it turned
+// out well. The action helps rows high on the first situation column,
+// does nothing for the middle and puts the lowest a little off.
+func (g *gen) campaign(w *bytes.Buffer, rows int) error {
+	inputs := g.t.Inputs()
+	situation := inputs[:len(inputs)-1]
+	weights := make([]float64, len(situation))
+	for j := range weights {
+		weights[j] = (0.5 + g.r.Float64()) * float64(1-2*g.r.IntN(2))
+	}
+	yes, no := "yes", "no"
+	cw := csv.NewWriter(w)
+	g.header(cw)
+	for i := range rows {
+		rec := make([]string, 0, len(g.t.Columns))
+		base, lift := 0.0, 0.0
+		for j, in := range situation {
+			z := g.r.NormFloat64()
+			if in.Kind != schema.Text && in.Kind != schema.Photo {
+				base += weights[j] * z / math.Sqrt(float64(max(1, len(situation))))
+				if j == 0 {
+					lift = z
+				}
+			}
+			rec = append(rec, g.cell(in, z, "", i, 0, nil))
+		}
+		got := g.r.IntN(2) == 0
+		p := 1 / (1 + math.Exp(-(base - 1)))
+		if got {
+			p += 0.25 * math.Tanh(lift)
+		}
+		out := no
+		if g.r.Float64() < p {
+			out = yes
+		}
+		gave := no
+		if got {
+			gave = yes
+		}
+		cw.Write(append(rec, gave, out))
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// ratings writes the rows of a rating template, whose answers come in
+// the order the examples list them, lowest first: a row's step follows
+// a weighted mix of its columns.
+func (g *gen) ratings(w *bytes.Buffer, rows int) error {
+	inputs := g.t.Inputs()
+	steps := g.answers()
+	weights := make([]float64, len(inputs))
+	for j := range weights {
+		weights[j] = (0.5 + g.r.Float64()) * float64(1-2*g.r.IntN(2))
+	}
+	cw := csv.NewWriter(w)
+	g.header(cw)
+	k := float64(len(steps))
+	for i := range rows {
+		rec := make([]string, 0, len(g.t.Columns))
+		score := 0.0
+		for j, in := range inputs {
+			z := g.r.NormFloat64()
+			if in.Kind != schema.Text && in.Kind != schema.Photo {
+				score += weights[j] * z / math.Sqrt(float64(max(1, len(inputs))))
+			}
+			rec = append(rec, g.cell(in, z, "", i, 0, nil))
+		}
+		at := int(math.Round((k-1)/2 + (score+0.3*g.r.NormFloat64())*(k-1)/3))
+		cw.Write(append(rec, steps[max(0, min(len(steps)-1, at))]))
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// several writes rows whose answer and Also columns are each a weighted
+// mix of the other columns, so all of them can be learned at once.
+func (g *gen) several(w *bytes.Buffer, rows int) error {
+	answered := func(c Column) bool { return c.Name == g.t.Answer().Name || slices.Contains(g.t.Also, c.Name) }
+	var reads []int // the columns the answers follow from
+	for j, c := range g.t.Columns {
+		if !answered(c) {
+			reads = append(reads, j)
+		}
+	}
+	weights := make([][]float64, len(g.t.Columns))
+	for j, c := range g.t.Columns {
+		if answered(c) {
+			weights[j] = make([]float64, len(reads))
+			for k := range reads {
+				weights[j][k] = (0.5 + g.r.Float64()) * float64(1-2*g.r.IntN(2))
+			}
+		}
+	}
+	cw := csv.NewWriter(w)
+	g.header(cw)
+	for i := range rows {
+		z := make([]float64, len(g.t.Columns))
+		for _, j := range reads {
+			z[j] = g.r.NormFloat64()
+		}
+		rec := make([]string, len(g.t.Columns))
+		for j, c := range g.t.Columns {
+			if !answered(c) {
+				rec[j] = g.cell(c, z[j], "", i, 0, nil)
+				continue
+			}
+			score := 0.0
+			for k, r := range reads {
+				if t := g.t.Columns[r].Kind; t != schema.Text && t != schema.Photo {
+					score += weights[j][k] * z[r]
+				}
+			}
+			score = score/math.Sqrt(float64(max(1, len(reads)))) + 0.1*g.r.NormFloat64()
+			lo, hi, whole, positive := numberRange(c.Examples)
+			rec[j] = formatNumber((lo+hi)/2+score*(hi-lo)/2, whole, positive)
+		}
+		cw.Write(rec)
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// lists writes rows shown together in lists of 8 to 12, the first column
+// naming the list: how good each row turned out follows from the other
+// columns, plus a shift for each list, as some searches are busier.
+func (g *gen) lists(w *bytes.Buffer, rows int) error {
+	inputs := g.t.Inputs()
+	reads := inputs[1:]
+	weights := make([]float64, len(reads))
+	for j := range weights {
+		weights[j] = (0.5 + g.r.Float64()) * float64(1-2*g.r.IntN(2))
+	}
+	answer := g.t.Answer()
+	lo, hi, whole, positive := numberRange(answer.Examples)
+	cw := csv.NewWriter(w)
+	g.header(cw)
+	for list, i := 0, 0; i < rows; list++ {
+		shift := g.r.NormFloat64() * 0.5
+		size := 8 + g.r.IntN(5)
+		for k := 0; k < size && i < rows; k, i = k+1, i+1 {
+			rec := []string{fmt.Sprintf("S-%05d", 10001+list)}
+			score := 0.0
+			for j, in := range reads {
+				z := g.r.NormFloat64()
+				if in.Kind != schema.Text && in.Kind != schema.Photo {
+					score += weights[j] * z / math.Sqrt(float64(max(1, len(reads))))
+				}
+				rec = append(rec, g.cell(in, z, "", i, 0, nil))
+			}
+			score += shift + 0.3*g.r.NormFloat64()
+			cw.Write(append(rec, formatNumber((lo+hi)/2+score*(hi-lo)/2, whole, positive)))
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// messages writes customer messages in English and Indonesian, each
+// naming an order number, most an amount and an email address, among
+// dates, phone numbers and other numbers written alike. The columns
+// named email, amount and order_no hold each as the message writes it,
+// or nothing when it doesn't; any other column holds the message.
+func (g *gen) messages(w *bytes.Buffer, rows int) error {
+	r := g.r
+	names := []string{"sari", "budi", "dewi", "agus", "maria", "john", "lina", "rina", "tom", "putri", "andi", "nina"}
+	hosts := []string{"gmail.com", "yahoo.co.id", "outlook.com", "mail.com", "kantor.co.id"}
+	cw := csv.NewWriter(w)
+	g.header(cw)
+	for range rows {
+		order := ""
+		switch r.IntN(10) {
+		case 0:
+		case 1, 2, 3:
+			order = fmt.Sprintf("SO%d", 100000+r.IntN(900000))
+		default:
+			order = fmt.Sprintf("INV-%05d", r.IntN(100000))
+		}
+		email := ""
+		if r.IntN(4) != 0 {
+			sep := []string{"", ".", "_"}[r.IntN(3)]
+			email = names[r.IntN(len(names))] + sep + fmt.Sprint(r.IntN(100)) + "@" + hosts[r.IntN(len(hosts))]
+			if r.IntN(3) == 0 {
+				email = names[r.IntN(len(names))] + "." + names[r.IntN(len(names))][:1] + "@" + hosts[r.IntN(len(hosts))]
+			}
+		}
+		amount := ""
+		if r.IntN(3) != 0 {
+			amount = fmt.Sprintf("Rp %d.%03d", 5+r.IntN(995), 500*r.IntN(2))
+		}
+		phone := fmt.Sprintf("08%d%08d", 11+r.IntN(9), r.IntN(100000000))
+		date := fmt.Sprintf("%d/%d/2026", 1+r.IntN(28), 1+r.IntN(12))
+		var parts []string
+		en := r.IntN(2) == 0
+		switch {
+		case order == "" && en:
+			parts = append(parts, fmt.Sprintf("Hello, I can't log in since %s.", date))
+		case order == "":
+			parts = append(parts, fmt.Sprintf("Halo, saya tidak bisa masuk sejak %s.", date))
+		case en:
+			parts = append(parts, fmt.Sprintf([]string{"Hi, my order %s placed on %s hasn't arrived.", "Order #%s came damaged, the box was open.", "Where is order %s? It's been a week."}[r.IntN(3)], order, date))
+		default:
+			parts = append(parts, fmt.Sprintf([]string{"Halo, pesanan saya %s dari tanggal %s belum sampai.", "Tolong cek invoice %s, barangnya rusak.", "Nomor pesanan %s salah kirim, mohon dibantu."}[r.IntN(3)], order, date))
+		}
+		if amount != "" {
+			if en {
+				parts = append(parts, []string{"I paid " + amount + " for it.", "Please refund " + amount + "."}[r.IntN(2)])
+			} else {
+				parts = append(parts, []string{"Total " + amount + " sudah saya transfer.", "Mohon refund " + amount + "."}[r.IntN(2)])
+			}
+		}
+		if r.IntN(2) == 0 {
+			parts = append(parts, []string{"Call me at " + phone + ".", "WA " + phone, "Ticket " + fmt.Sprint(1000+r.IntN(9000)) + " from last week."}[r.IntN(3)])
+		}
+		if email != "" {
+			parts = append(parts, []string{"Reply to " + email, "Email saya: " + email, "You can reach me at " + email + "."}[r.IntN(3)])
+		}
+		parts = append(parts, []string{"Thanks", "Terima kasih", "Thank you!", "Salam"}[r.IntN(4)])
+		rec := make([]string, len(g.t.Columns))
+		for j, c := range g.t.Columns {
+			switch c.Name {
+			case "order_no":
+				rec[j] = order
+			case "email":
+				rec[j] = email
+			case "amount":
+				rec[j] = amount
+			default:
+				rec[j] = strings.Join(parts, " ")
+			}
+		}
+		cw.Write(rec)
 	}
 	cw.Flush()
 	return cw.Error()

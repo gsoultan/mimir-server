@@ -908,3 +908,24 @@ func (c *Cache) Forget(id string) {
 	// it and closes once the last has let go (see get).
 	delete(c.pending, id)
 }
+
+// OpenDetails reads the extractor of a model that pulls details out of
+// text from its weights, a Mimir Model file: the model is all in the
+// file's shape, and a question is answered by its Pull.
+func OpenDetails(weights []byte) (*arch.DetailsShape, error) {
+	f, err := mim.Parse(weights)
+	if err != nil {
+		return nil, fmt.Errorf("%w: not a Mimir Model file: %v", ErrBadWeights, err)
+	}
+	defer f.Close()
+	md, err := f.Metadata()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBadWeights, err)
+	}
+	s, _ := md[arch.ShapeKey].(string)
+	d, err := arch.ParseDetails(s)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBadWeights, err)
+	}
+	return d, nil
+}

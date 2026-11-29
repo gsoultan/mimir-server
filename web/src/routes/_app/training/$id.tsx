@@ -21,7 +21,7 @@ import { StudyCard } from "../../../components/StudyPictures";
 import { TrainingChart } from "../../../components/TrainingChart";
 import { maxCompare } from "../../../lib/compare";
 import { ago } from "../../../lib/format";
-import { active, jobTone, keepWord, progress, repeatChoicesFor, repeatWord, score, statusColor, statusWord } from "../../../lib/training";
+import { active, jobTone, keepWord, progress, rankScored, repeatChoicesFor, repeatWord, score, statusColor, statusWord } from "../../../lib/training";
 import { locale, t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/training/$id")({
@@ -68,7 +68,12 @@ function Run() {
   const error = cancel.error ?? resume.error ?? remove.error ?? setRepeat.error;
   const chain = j.parentId !== "" || j.repeatSeconds > 0n;
   const workers = useWorkerChoices(j.runOn !== "" && j.status === JobStatus.QUEUED);
-  const number = arch?.output === "number";
+  // Several numbers at once is scored as a number is: close answers,
+  // and how far its first number is off.
+  const several = j.architecture === "several-numbers";
+  // Unusual days is scored by how far its usual value is off.
+  const usualOff = j.architecture === "unusual-days" && !!last && last.typicalError > 0;
+  const number = arch?.output === "number" || several;
   const waitingFor = workers.find((w) => w.id === j.runOn);
   // A run taught from an uploaded file can't keep learning on a schedule:
   // the file only changes when someone uploads a newer one.
@@ -138,7 +143,7 @@ function Run() {
             {j.status === JobStatus.CANCELLED && <Text size="sm" c="dimmed">{t("Stopped after")}{" "}{j.epoch}{" "}{t("of")}{" "}{epochs}{" "}{t("passes. Resume to carry on from there.")}</Text>}
             {j.status === JobStatus.SUCCEEDED && <Text size="sm" c="dimmed">{t("Finished")}{" "}{ago(j.endTime)}{" "}{t("after")}{" "}{epochs}{" "}{t("passes.")}</Text>}
           </Group>
-          {last && last.accuracy > 0 && <Title order={3} fz="lg">{score(last.accuracy, number)}</Title>}
+          {last && last.accuracy > 0 && <Title order={3} fz="lg">{score(last.accuracy, number, j.architecture)}</Title>}
         </Group>
         {active(j) && <Progress value={progress(j)} size="lg" radius="xl" animated={j.status === JobStatus.RUNNING} aria-label={t("Progress")} mb="md" />}
         {j.status === JobStatus.FAILED && <Alert color="red" icon={<IconAlertCircle />} mb="md">{j.error}</Alert>}
@@ -156,8 +161,18 @@ function Run() {
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
           </Alert>
         )}
-        {j.status === JobStatus.SUCCEEDED && j.architecture !== "language-model" && j.report?.kind !== "plan" && !j.report?.groups && (
-          <Alert color="teal" mb="md">{t("The model is ready. It")}{" "}{score(j.accuracy, number)}{" "}{t("on")}{" "}{j.settings && j.settings.holdOut > 0 ? t("examples it never saw while learning") : t("the examples it learned from")}{number && last && last.typicalError > 0 ? t(", and is usually off by about {typicalError}", { typicalError: round(last.typicalError) }) : ""}.{number && t(" Close means within a tenth of the real answer.")}{" "}
+        {j.status === JobStatus.SUCCEEDED && usualOff && !j.report?.groups && (
+          <Alert color="teal" mb="md">{t("The model is ready. What it takes as usual is off by about {typicalError} on a typical step, and steps much further off than that are the unusual ones.", { typicalError: round(last!.typicalError) })}{" "}
+            <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
+          </Alert>
+        )}
+        {j.status === JobStatus.SUCCEEDED && j.architecture === "map-rows" && (
+          <Alert color="teal" mb="md">{t("The model is ready. Its map shows {n} of 100 parts of how your rows differ; the map is below.", { n: Math.round(j.accuracy * 100) })}{" "}
+            <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
+          </Alert>
+        )}
+        {j.status === JobStatus.SUCCEEDED && j.architecture !== "language-model" && j.architecture !== "map-rows" && !usualOff && j.report?.kind !== "plan" && !j.report?.groups && (
+          <Alert color="teal" mb="md">{t("The model is ready. It")}{" "}{score(j.accuracy, number, j.architecture)}{" "}{t("on")}{" "}{j.settings && j.settings.holdOut > 0 ? t("examples it never saw while learning") : t("the examples it learned from")}{number && last && last.typicalError > 0 ? several && ds?.dataset ? t(", and its {answer} is usually off by about {typicalError}", { answer: ds.dataset.target, typicalError: round(last.typicalError) }) : t(", and is usually off by about {typicalError}", { typicalError: round(last.typicalError) }) : ""}.{number && (several ? t(" It answers {columns} together; close means within a tenth of the real number.", { columns: [ds?.dataset?.target ?? "", ...(j.settings?.also ?? [])].filter(Boolean).join(", ") }) : t(" Close means within a tenth of the real answer."))}{rankScored.has(j.architecture) && t(" 50 would be guessing, and 100 always right.")}{j.architecture === "put-in-order" && t(" It is scored on whole lists, over the first ten rows of each, and 100 would be the best order.")}{j.architecture === "text-topics" && t(" The topics it found are listed on the model's page, each named by its commonest words.")}{" "}
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
           </Alert>
         )}
@@ -200,6 +215,7 @@ function Run() {
             <Fact label={t("Examples per step")} value={String(j.settings?.batchSize)} />
             <Fact label={t("Learning rate")} value={String(j.settings?.learningRate)} />
             <Fact label={t("Kept aside for scoring")} value={`${Math.round((j.settings?.holdOut ?? 0) * 100)}%`} />
+            {(j.settings?.also.length ?? 0) > 0 && <Fact label={t("Also answers")} value={j.settings!.also.join(", ")} />}
             {(j.settings?.layers.length ?? 0) > 0 && (
               <Fact label={t("Shape, designed")} value={j.settings!.layers.map((l) => (l.kind === "dense" ? `${l.units} units` : `forget ${Math.round(l.rate * 100)}%`)).join(" → ")} />
             )}

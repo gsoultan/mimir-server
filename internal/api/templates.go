@@ -276,11 +276,24 @@ func describeSounds(b []byte) (store.Dataset, *mimirv1.DataCheck, error) {
 // them.
 func describeBoxes(b []byte) (store.Dataset, *mimirv1.DataCheck, error) {
 	if len(b) == 0 {
-		return store.Dataset{}, nil, invalid("The file is empty. Upload a ZIP of photos and a boxes.csv saying where each thing is.")
+		return store.Dataset{}, nil, invalid("The file is empty. Upload a ZIP of photos and a boxes.csv saying where each thing is, or a masks folder and a labels.csv to outline them.")
 	}
 	arc, err := training.OpenArchive(b)
 	if err != nil {
 		return store.Dataset{}, nil, badTable(err)
+	}
+	if arc.HasMasks() {
+		// Photos and a mask for each: things to outline.
+		t, err := training.ReadMasks(context.Background(), arc)
+		if err != nil {
+			return store.Dataset{}, nil, badTable(err)
+		}
+		covered := map[string]int{}
+		for i, l := range t.Labels {
+			covered[l] = t.Covered[i]
+		}
+		return store.Dataset{Kind: store.DatasetBoxes, Rows: int64(len(t.Photos)), Labels: t.Labels, Skipped: int64(len(t.Missing)), Target: training.OutlineTarget,
+			InputShape: []int{3, schema.SceneSize, schema.SceneSize}}, templates.CheckMasks(len(t.Photos), covered, t.Missing), nil
 	}
 	t, err := training.ReadBoxes(arc)
 	if err != nil {
@@ -302,7 +315,7 @@ func templateProto(t templates.Template) *mimirv1.Template {
 		Id: t.ID, Category: t.Category, Kind: t.Kind, Data: t.Data, Name: t.Name, Question: t.Question,
 		Predicts: t.Predicts, RowMeans: t.RowMeans, Source: t.Source, SourceShort: t.SourceShort,
 		RowsMin: t.RowsMin, RowsGood: t.RowsGood, RowsGreat: t.RowsGreat, Balance: t.Balance, Table: t.Table,
-		Tips: t.Tips, Architecture: t.Architecture(), Query: t.Query(),
+		Tips: t.Tips, Architecture: t.Architecture(), Query: t.Query(), Also: t.Also,
 	}
 	for _, c := range t.Columns {
 		out.Columns = append(out.Columns, &mimirv1.TemplateColumn{Name: c.Name, Kind: string(c.Kind), Meaning: c.Meaning, Examples: c.Examples, Optional: c.Optional})

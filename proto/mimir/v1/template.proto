@@ -84,6 +84,9 @@ message Template {
   // query is a starting database query that gives the columns, when the
   // data is a table.
   string query = 20;
+  // also names number columns a model answers beside the answer, for a
+  // template of several numbers at once (TrainingSettings.also).
+  repeated string also = 21;
 }
 
 message ListTemplatesRequest {}

@@ -271,7 +271,10 @@ type Template struct {
 	Architecture string `protobuf:"bytes,19,opt,name=architecture,proto3" json:"architecture,omitempty"`
 	// query is a starting database query that gives the columns, when the
 	// data is a table.
-	Query         string `protobuf:"bytes,20,opt,name=query,proto3" json:"query,omitempty"`
+	Query string `protobuf:"bytes,20,opt,name=query,proto3" json:"query,omitempty"`
+	// also names number columns a model answers beside the answer, for a
+	// template of several numbers at once (TrainingSettings.also).
+	Also          []string `protobuf:"bytes,21,rep,name=also,proto3" json:"also,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -444,6 +447,13 @@ func (x *Template) GetQuery() string {
 		return x.Query
 	}
 	return ""
+}
+
+func (x *Template) GetAlso() []string {
+	if x != nil {
+		return x.Also
+	}
+	return nil
 }
 
 type ListTemplatesRequest struct {
@@ -1533,7 +1543,7 @@ const file_mimir_v1_template_proto_rawDesc = "" +
 	"\x0eTemplateFolder\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\ameaning\x18\x02 \x01(\tR\ameaning\x12\x14\n" +
-	"\x05count\x18\x03 \x01(\x03R\x05count\"\xbf\x04\n" +
+	"\x05count\x18\x03 \x01(\x03R\x05count\"\xd3\x04\n" +
 	"\bTemplate\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
 	"\bcategory\x18\x02 \x01(\tR\bcategory\x12\x12\n" +
@@ -1556,7 +1566,8 @@ const file_mimir_v1_template_proto_rawDesc = "" +
 	"\acolumns\x18\x11 \x03(\v2\x18.mimir.v1.TemplateColumnR\acolumns\x122\n" +
 	"\afolders\x18\x12 \x03(\v2\x18.mimir.v1.TemplateFolderR\afolders\x12\"\n" +
 	"\farchitecture\x18\x13 \x01(\tR\farchitecture\x12\x14\n" +
-	"\x05query\x18\x14 \x01(\tR\x05query\"\x16\n" +
+	"\x05query\x18\x14 \x01(\tR\x05query\x12\x12\n" +
+	"\x04also\x18\x15 \x03(\tR\x04also\"\x16\n" +
 	"\x14ListTemplatesRequest\"\x85\x01\n" +
 	"\x15ListTemplatesResponse\x12:\n" +
 	"\n" +

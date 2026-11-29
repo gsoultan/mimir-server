@@ -566,6 +566,10 @@ message TrainingSettings {
   // study, set by the server for a study run (StartStudy), teaches the
   // model again on parts of its examples instead of making a model.
   bool study = 9;
+  // also, for model types whose also flag is set, names more number
+  // columns the model learns to answer beside the dataset's answer
+  // column, all from the same row: at most 8, none of them the answer.
+  repeated string also = 10;
 }
 
 // ColumnRule says which way a model's answer goes as a number column
@@ -757,6 +761,16 @@ message RunReport {
   // examples showed. examples counts those kept aside.
   StudyReport study = 36;
 
+  // Maps of rows (kind "map"): spots are some rows on the map, coloured
+  // by their value of tag, a column, when it is set. across and up name
+  // the columns that most move a row right and up, with a leading "-"
+  // for those that move it left or down, the most first. shown is the
+  // share of how the rows differ that the map shows.
+  repeated MapSpot spots = 37;
+  repeated string across = 38;
+  repeated string up = 39;
+  string tag = 40;
+  double shown = 41;
   // Models that plan step by step (kind "plan"), per journey kept aside,
   // which examples counts: plan_logged is the mean total a journey brought
   // as it was done, plan_value what it would likely have brought following
@@ -765,13 +779,20 @@ message RunReport {
   // weighing each by how much it went as the model says, plan_agrees the
   // share of steps where the model picks what was done, and plan_steps the
   // steps a journey has on average.
-  double plan_logged = 37;
-  double plan_value = 38;
-  double plan_low = 39;
-  double plan_high = 40;
-  double plan_effective = 41;
-  double plan_agrees = 42;
-  double plan_steps = 43;
+  double plan_logged = 42;
+  double plan_value = 43;
+  double plan_low = 44;
+  double plan_high = 45;
+  double plan_effective = 46;
+  double plan_agrees = 47;
+  double plan_steps = 48;
+}
+
+// MapSpot is one row on a map of rows.
+message MapSpot {
+  double x = 1;
+  double y = 2;
+  string tag = 3;
 }
 
 // GroupReport is what a grouping's pictures show.

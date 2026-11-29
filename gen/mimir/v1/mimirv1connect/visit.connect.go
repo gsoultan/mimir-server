@@ -65,6 +65,9 @@ const (
 	// VisitServiceDeleteVisitPlanProcedure is the fully-qualified name of the VisitService's
 	// DeleteVisitPlan RPC.
 	VisitServiceDeleteVisitPlanProcedure = "/mimir.v1.VisitService/DeleteVisitPlan"
+	// VisitServiceGetVisitPlanExampleProcedure is the fully-qualified name of the VisitService's
+	// GetVisitPlanExample RPC.
+	VisitServiceGetVisitPlanExampleProcedure = "/mimir.v1.VisitService/GetVisitPlanExample"
 )
 
 // VisitServiceClient is a client for the mimir.v1.VisitService service.
@@ -93,6 +96,11 @@ type VisitServiceClient interface {
 	// SetVisitPlanRepeat changes how often a plan is made again; 0 stops it.
 	SetVisitPlanRepeat(context.Context, *connect.Request[v1.SetVisitPlanRepeatRequest]) (*connect.Response[v1.SetVisitPlanRepeatResponse], error)
 	DeleteVisitPlan(context.Context, *connect.Request[v1.DeleteVisitPlanRequest]) (*connect.Response[v1.DeleteVisitPlanResponse], error)
+	// GetVisitPlanExample returns made-up customers and salespeople that
+	// fit each other, to try a plan before using real rows or to see what
+	// the tables look like. With a model, the customers also have the
+	// columns it reads.
+	GetVisitPlanExample(context.Context, *connect.Request[v1.GetVisitPlanExampleRequest]) (*connect.Response[v1.GetVisitPlanExampleResponse], error)
 }
 
 // NewVisitServiceClient constructs a client for the mimir.v1.VisitService service. By default, it
@@ -177,6 +185,13 @@ func NewVisitServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(visitServiceMethods.ByName("DeleteVisitPlan")),
 			connect.WithClientOptions(opts...),
 		),
+		getVisitPlanExample: connect.NewClient[v1.GetVisitPlanExampleRequest, v1.GetVisitPlanExampleResponse](
+			httpClient,
+			baseURL+VisitServiceGetVisitPlanExampleProcedure,
+			connect.WithSchema(visitServiceMethods.ByName("GetVisitPlanExample")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -193,6 +208,7 @@ type visitServiceClient struct {
 	cancelVisitPlan     *connect.Client[v1.CancelVisitPlanRequest, v1.CancelVisitPlanResponse]
 	setVisitPlanRepeat  *connect.Client[v1.SetVisitPlanRepeatRequest, v1.SetVisitPlanRepeatResponse]
 	deleteVisitPlan     *connect.Client[v1.DeleteVisitPlanRequest, v1.DeleteVisitPlanResponse]
+	getVisitPlanExample *connect.Client[v1.GetVisitPlanExampleRequest, v1.GetVisitPlanExampleResponse]
 }
 
 // PlanVisits calls mimir.v1.VisitService.PlanVisits.
@@ -250,6 +266,11 @@ func (c *visitServiceClient) DeleteVisitPlan(ctx context.Context, req *connect.R
 	return c.deleteVisitPlan.CallUnary(ctx, req)
 }
 
+// GetVisitPlanExample calls mimir.v1.VisitService.GetVisitPlanExample.
+func (c *visitServiceClient) GetVisitPlanExample(ctx context.Context, req *connect.Request[v1.GetVisitPlanExampleRequest]) (*connect.Response[v1.GetVisitPlanExampleResponse], error) {
+	return c.getVisitPlanExample.CallUnary(ctx, req)
+}
+
 // VisitServiceHandler is an implementation of the mimir.v1.VisitService service.
 type VisitServiceHandler interface {
 	PlanVisits(context.Context, *connect.Request[v1.PlanVisitsRequest]) (*connect.Response[v1.PlanVisitsResponse], error)
@@ -276,6 +297,11 @@ type VisitServiceHandler interface {
 	// SetVisitPlanRepeat changes how often a plan is made again; 0 stops it.
 	SetVisitPlanRepeat(context.Context, *connect.Request[v1.SetVisitPlanRepeatRequest]) (*connect.Response[v1.SetVisitPlanRepeatResponse], error)
 	DeleteVisitPlan(context.Context, *connect.Request[v1.DeleteVisitPlanRequest]) (*connect.Response[v1.DeleteVisitPlanResponse], error)
+	// GetVisitPlanExample returns made-up customers and salespeople that
+	// fit each other, to try a plan before using real rows or to see what
+	// the tables look like. With a model, the customers also have the
+	// columns it reads.
+	GetVisitPlanExample(context.Context, *connect.Request[v1.GetVisitPlanExampleRequest]) (*connect.Response[v1.GetVisitPlanExampleResponse], error)
 }
 
 // NewVisitServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -356,6 +382,13 @@ func NewVisitServiceHandler(svc VisitServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(visitServiceMethods.ByName("DeleteVisitPlan")),
 		connect.WithHandlerOptions(opts...),
 	)
+	visitServiceGetVisitPlanExampleHandler := connect.NewUnaryHandler(
+		VisitServiceGetVisitPlanExampleProcedure,
+		svc.GetVisitPlanExample,
+		connect.WithSchema(visitServiceMethods.ByName("GetVisitPlanExample")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.VisitService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case VisitServicePlanVisitsProcedure:
@@ -380,6 +413,8 @@ func NewVisitServiceHandler(svc VisitServiceHandler, opts ...connect.HandlerOpti
 			visitServiceSetVisitPlanRepeatHandler.ServeHTTP(w, r)
 		case VisitServiceDeleteVisitPlanProcedure:
 			visitServiceDeleteVisitPlanHandler.ServeHTTP(w, r)
+		case VisitServiceGetVisitPlanExampleProcedure:
+			visitServiceGetVisitPlanExampleHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -431,4 +466,8 @@ func (UnimplementedVisitServiceHandler) SetVisitPlanRepeat(context.Context, *con
 
 func (UnimplementedVisitServiceHandler) DeleteVisitPlan(context.Context, *connect.Request[v1.DeleteVisitPlanRequest]) (*connect.Response[v1.DeleteVisitPlanResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.VisitService.DeleteVisitPlan is not implemented"))
+}
+
+func (UnimplementedVisitServiceHandler) GetVisitPlanExample(context.Context, *connect.Request[v1.GetVisitPlanExampleRequest]) (*connect.Response[v1.GetVisitPlanExampleResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.VisitService.GetVisitPlanExample is not implemented"))
 }

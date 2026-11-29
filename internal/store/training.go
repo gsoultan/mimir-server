@@ -110,6 +110,9 @@ type Settings struct {
 	// Rules keep a boosted-tree model's answer going one way as a number
 	// column rises, as arch.FormatRules writes them; "" is none.
 	Rules string
+	// Also names more number columns a model learns to answer beside the
+	// dataset's answer column, one per line; "" is none.
+	Also string
 	// Groups, from 2 to 8, is how many groups a grouping makes, in place
 	// of the number that fits best; 0 picks the best.
 	Groups int
@@ -413,6 +416,7 @@ func fromJob(r trainingjob.Row) Job {
 			Layers:       r.Layers,
 			Balance:      r.Balance,
 			Rules:        r.Rules,
+			Also:         r.Also,
 			Groups:       int(r.Groups),
 			Study:        r.StudyOf != "",
 		},
@@ -472,6 +476,7 @@ func (s *Store) CreateJob(ctx context.Context, j Job) (Job, error) {
 	n.SetLayers(j.Settings.Layers)
 	n.SetBalance(j.Settings.Balance)
 	n.SetRules(j.Settings.Rules)
+	n.SetAlso(j.Settings.Also)
 	n.SetGroups(int64(j.Settings.Groups))
 	n.SetStudyOf(j.StudyOf)
 	n.SetStatus(int32(j.Status))

@@ -122,12 +122,30 @@ type Report struct {
 	PlanEffective float64 `json:"plan_effective,omitempty"`
 	PlanAgrees    float64 `json:"plan_agrees,omitempty"`
 	PlanSteps     float64 `json:"plan_steps,omitempty"`
+	// Maps of rows ("map"): Spots are some rows on the map, coloured by
+	// their value of Tag, a column, when it is set. Across and Up name
+	// the columns that most move a row right and up, "-" first for those
+	// that move it left or down. Shown is the share of how the rows
+	// differ that the map shows.
+	Spots  []Spot   `json:"spots,omitempty"`
+	Across []string `json:"across,omitempty"`
+	Up     []string `json:"up,omitempty"`
+	Tag    string   `json:"tag,omitempty"`
+	Shown  float64  `json:"shown,omitempty"`
+
 	// Grouping models ("groups"): how the groups came out.
 	Groups *picture.Grouping `json:"groups,omitempty"`
 
 	// Studies ("study"): what teaching the run's model again on parts of
 	// its examples showed.
 	Study *Study `json:"study,omitempty"`
+}
+
+// Spot is one row on a map.
+type Spot struct {
+	X   float64 `json:"x"`
+	Y   float64 `json:"y"`
+	Tag string  `json:"tag,omitempty"`
 }
 
 // Study is what teaching a run's model again on parts of its examples

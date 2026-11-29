@@ -37,13 +37,19 @@ import (
 // does.
 func fitCells(t *testing.T, name, target string, csv string) (Result, func(fields map[string]string) []float32) {
 	t.Helper()
+	return fitCellsWith(t, name, target, csv, store.Settings{Epochs: 1})
+}
+
+// fitCellsWith is fitCells with settings of the test's own.
+func fitCellsWith(t *testing.T, name, target string, csv string, set store.Settings) (Result, func(fields map[string]string) []float32) {
+	t.Helper()
 	ctx := context.Background()
 	a, ok := arch.Lookup(name)
 	if !ok || a.Learner == nil || a.Learner.Cells == nil {
 		t.Fatalf("no cells learner %q", name)
 	}
 	src := Source{Kind: store.DatasetTable, CSV: []byte(csv), Target: target}
-	res, err := Fit(ctx, Task{Arch: a, Source: src, Settings: store.Settings{Epochs: 1}}, nil)
+	res, err := Fit(ctx, Task{Arch: a, Source: src, Settings: set}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

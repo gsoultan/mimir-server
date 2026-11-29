@@ -379,7 +379,7 @@ func scorable(m store.Model) (arch.Architecture, error) {
 		return a, errors.New("it doesn't read table rows")
 	}
 	switch a.Answers() {
-	case arch.Class, arch.Number, arch.Ranked, arch.Several:
+	case arch.Class, arch.Number, arch.Ranked, arch.Several, arch.Details:
 		return a, nil
 	}
 	return a, errors.New("it doesn't answer with a label or a number")
@@ -757,9 +757,9 @@ func (s *Service) score1(ctx context.Context, sc store.Scoring) (store.ScoringRe
 		added = append(added, colConfidence)
 	case arch.Ranked:
 		added = append(added, colSuggestions)
-	case arch.Several:
-		// The first number is the answer; each other has a column of its
-		// own, named after it.
+	case arch.Several, arch.Details:
+		// The first number or detail is the answer; each other has a
+		// column of its own, named after it.
 		for _, l := range spec.Labels[min(1, len(spec.Labels)):] {
 			added = append(added, l)
 		}
@@ -789,12 +789,28 @@ func (s *Service) score1(ctx context.Context, sc store.Scoring) (store.ScoringRe
 	if timeout <= 0 {
 		timeout = DefaultPredictTimeout
 	}
+	// A details model's extractor runs here, on each row's text.
+	var puller *arch.DetailsShape
+	if a.Answers() == arch.Details {
+		if puller, err = s.puller(ctx, m); err != nil {
+			return store.ScoringResult{}, "The model couldn't be read."
+		}
+	}
 	ask1 := func(row []string) asked {
 		fields := make(map[string]string, len(use))
 		for _, i := range use {
 			if i < len(row) {
 				fields[header[i]] = row[i]
 			}
+		}
+		if puller != nil {
+			cells := make([]string, len(added))
+			for i, d := range puller.Pull(fields[puller.Text]) {
+				if i < len(added)-1 {
+					cells[i] = d.Text
+				}
+			}
+			return asked{cells: cells}
 		}
 		input, err := ask.Encode(a, m.Columns, m.Features, fields, nil, nil)
 		if err != nil {

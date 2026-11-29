@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -492,6 +493,11 @@ func (s *Service) CreateJob(ctx context.Context, req *connect.Request[mimirv1.Cr
 			return nil, err
 		}
 	}
+	if also := st.GetAlso(); len(also) > 0 {
+		if set.Also, err = alsoOf(a, d, also); err != nil {
+			return nil, err
+		}
+	}
 	def := training.SettingsFor(d)
 	if set.Epochs == 0 {
 		set.Epochs = def.Epochs
@@ -793,6 +799,35 @@ func rulesOf(a arch.Architecture, d store.Dataset, rs []*mimirv1.ColumnRule) (st
 	return arch.FormatRules(rules), nil
 }
 
+// alsoOf checks the more number columns a new run is to answer, for a
+// model of a learning from d, and writes them as arch.FormatAlso does.
+func alsoOf(a arch.Architecture, d store.Dataset, also []string) (string, error) {
+	if !a.Also {
+		return "", invalid("%s answers one column. Pick Several numbers at once to answer more numbers, or Pull details out of text for more details.", a.Title)
+	}
+	if len(also) > arch.MaxAlso {
+		return "", invalid("A model can answer at most %d more columns at once.", arch.MaxAlso)
+	}
+	seen := map[string]bool{}
+	for _, name := range also {
+		switch {
+		case name == d.Target:
+			return "", invalid("%s is already the answer. Pick other columns to answer beside it.", name)
+		case seen[name]:
+			return "", invalid("%s is picked twice.", name)
+		}
+		seen[name] = true
+		i := slices.IndexFunc(d.Columns, func(c schema.Column) bool { return c.Name == name })
+		if i < 0 {
+			return "", invalid("%s has no column called %s.", d.Name, name)
+		}
+		if d.Columns[i].Kind != schema.Number && a.Answers() != arch.Details {
+			return "", invalid("%s isn't a number column, and only numbers can be answered beside the answer.", name)
+		}
+	}
+	return arch.FormatAlso(also), nil
+}
+
 func (s *Service) getDataset(ctx context.Context, id string) (store.Dataset, error) {
 	if !store.ValidID(id) {
 		return store.Dataset{}, connect.NewError(connect.CodeNotFound, errors.New("No such dataset."))
@@ -886,7 +921,7 @@ func datasetProto(d store.Dataset) *mimirv1.Dataset {
 func jobProto(j store.Job, datasetName string) *mimirv1.Job {
 	out := &mimirv1.Job{
 		Id: j.ID, Name: j.Name, Description: j.Description, Architecture: j.Architecture, DatasetId: j.DatasetID, DatasetName: datasetName,
-		Settings: &mimirv1.TrainingSettings{Epochs: int32(j.Settings.Epochs), BatchSize: int32(j.Settings.BatchSize), LearningRate: j.Settings.LearningRate, HoldOut: j.Settings.HoldOut, Layers: cluster.LayersToProto(j.Settings.Layers), Balance: j.Settings.Balance, Rules: cluster.RulesToProto(j.Settings.Rules), Groups: int32(j.Settings.Groups)},
+		Settings: &mimirv1.TrainingSettings{Epochs: int32(j.Settings.Epochs), BatchSize: int32(j.Settings.BatchSize), LearningRate: j.Settings.LearningRate, HoldOut: j.Settings.HoldOut, Layers: cluster.LayersToProto(j.Settings.Layers), Balance: j.Settings.Balance, Rules: cluster.RulesToProto(j.Settings.Rules), Groups: int32(j.Settings.Groups), Also: arch.ParseAlso(j.Settings.Also)},
 		Status:   mimirv1.JobStatus(j.Status), Error: j.Error, Epoch: int32(j.Epoch), ModelId: j.ModelID, Worker: j.Worker, CreatedBy: j.CreatedBy,
 		RepeatSeconds: j.RepeatSeconds, ParentId: j.ParentID, BaseModelId: j.BaseModelID, Note: j.Note, RunOn: j.RunOn,
 		MinNewRows: j.MinNewRows, TrainedRows: j.TrainedRows, CheckNote: j.CheckNote, StartFromModelId: j.StartFrom,

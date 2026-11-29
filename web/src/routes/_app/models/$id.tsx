@@ -22,7 +22,7 @@ import { InUse } from "../../../components/InUse";
 import { Versions } from "../../../components/Versions";
 import { RenewalPill, RenewalSettings, WhereItLearns } from "../../../components/NewerFile";
 import { ago, bytes } from "../../../lib/format";
-import { plansVisits, scores } from "../../../lib/scoring";
+import { isVisitModel, scores } from "../../../lib/scoring";
 import { explains } from "../../../lib/explain";
 import { ColumnsThatMatter } from "../../../components/Why";
 import { StatTile, StatusPill } from "../../../components/ui";
@@ -105,7 +105,7 @@ function ModelDetails() {
   const grpc = `grpcurl -plaintext -H 'Authorization: Bearer mimir_...' \\
   -d '${request("model_id")}' \\
   ${location.host} mimir.v1.${method}`;
-  const answer = arch?.output === "boxes" ? t("You get back boxes: each thing found, its score, and where it is as shares of the photo (left, top, width, height).") : number ? t("You get back a number in value.") : arch?.output === "numbers" ? t("You get back a number for each of {n1}, in that order, in output; value is the first.", { n1: m.labels.join(", ") }) : t("You get back the likeliest of: {n1}.", { n1: m.labels.join(", ") });
+  const answer = arch?.output === "outline" ? t("You get back an outline: for each pixel of the photo stretched to width by height, row by row, 0 for nothing or the place of its label among {n1}, counting from 1, and how much of the photo each covers.", { n1: m.labels.join(", ") }) : arch?.output === "details" ? t("You get back details: for each of {n1}, the text as the message writes it (empty when it doesn't hold it), where it starts and ends in characters, and how sure the model is.", { n1: m.labels.join(", ") }) : arch?.output === "boxes" ? t("You get back boxes: each thing found, its score, and where it is as shares of the photo (left, top, width, height).") : number ? t("You get back a number in value.") : arch?.output === "numbers" ? t("You get back a number for each of {n1}, in that order, in output; value is the first.", { n1: m.labels.join(", ") }) : t("You get back the likeliest of: {n1}.", { n1: m.labels.join(", ") });
 
   const { data: quality } = useQuery(modelQuality(m.id));
   const tab = search.tab ?? "overview";
@@ -121,7 +121,7 @@ function ModelDetails() {
       actions={
         <Group gap="xs">
           {canWrite && scores(arch) && <ButtonLink variant="default" to="/scoring" search={{ model: m.id }} leftSection={<IconListCheck size={18} />}>{t("Score a list")}</ButtonLink>}
-          {canWrite && plansVisits(arch) && <ButtonLink variant="default" to="/visits/new" search={{ model: m.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits")}</ButtonLink>}
+          {canWrite && isVisitModel(m, arch) && <ButtonLink variant="default" to="/visits/new" search={{ model: m.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits")}</ButtonLink>}
           <ButtonLink to="/try" search={{ model: m.id }} leftSection={<IconPlayerPlay size={18} />}>{writes ? t("Chat with it") : t("Try it")}</ButtonLink>
         </Group>
       }
