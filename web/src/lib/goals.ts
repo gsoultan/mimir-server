@@ -6,7 +6,7 @@ import { t } from "../i18n";
 // elsewhere, or with a developer's own code on a worker.
 export type Ready = "ready" | "file" | "code";
 
-export type GoalId = "yes_no" | "group" | "number" | "several_numbers" | "segments" | "write" | "recommend" | "forecast" | "odd_one" | "best_action" | "who_to_target" | "unusual_days" | "find_in_photo";
+export type GoalId = "yes_no" | "group" | "number" | "several_numbers" | "put_in_order" | "segments" | "write" | "recommend" | "forecast" | "odd_one" | "best_action" | "who_to_target" | "unusual_days" | "find_in_photo";
 
 export type Goal = {
   id: GoalId;
@@ -36,6 +36,12 @@ export const goals: Goal[] = [
     intro: t("The model reads one example and answers more than one number about it at once, like a shipment's cost, its CO2 and how many days it takes."),
     learn: { amount: t("500 rows or more"), time: t("seconds to teach"), answer: t("“cost about 950, CO2 about 350 kg, 3 days”"), data: t("Upload a table with one row per example: what you know up front, and a column for each number to answer. Say which is the main one; you pick the others next.") },
     sample: { name: "shipments.csv", columns: ["distance_km", "weight_kg", "mode", "co2_kg", "transit_days", "cost"], rows: [["120", "300", "road", "40", "1", "180.00"], ["650", "2500", "road", "350", "3", "950.00"], ["1400", "9000", "rail", "1100", "8", "3200.00"], ["80", "150", "road", "22", "1", "95.00"], ["900", "4000", "sea", "260", "12", "1400.00"]] },
+  },
+  {
+    id: "put_in_order", title: t("Put in order"), example: t("Which products go first for a search?"), ready: "ready", arch: "put-in-order",
+    intro: t("The model learns to put the rows of a list in order, best first, like search results, job candidates or products on a page. Each new row gets a score; higher goes first."),
+    learn: { amount: t("a few hundred lists, with rows that turned out differently"), time: t("seconds to teach"), answer: t("“order score 1.8: put it near the top”"), data: t("Upload a table with one row per thing shown in a list: a column like search_id that says which list, what you knew about it, and how good it turned out (clicks, a grade, or yes and no). Say which column is how good it turned out.") },
+    sample: { name: "search-results.csv", columns: ["search_id", "price", "rating", "in_stock", "clicks"], rows: [["S-10001", "12.90", "4.6", "yes", "3"], ["S-10001", "45.00", "3.9", "yes", "0"], ["S-10001", "29.00", "4.2", "no", "1"], ["S-10002", "129.00", "4.8", "yes", "2"], ["S-10002", "99.00", "3.1", "yes", "0"]] },
   },
   { id: "write", title: t("Write or chat"), example: t("Answer support emails"), ready: "file", intro: t("A language model writes text: it answers questions, drafts replies and carries on a chat. These are trained elsewhere on a great deal of text; you bring one as a GGUF file.") },
   {

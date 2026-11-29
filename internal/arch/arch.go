@@ -259,6 +259,9 @@ type Architecture struct {
 	// Scale says its answers come in an order, like 1 to 5 stars, so it
 	// is offered only when they do.
 	Scale bool
+	// Order says it puts the rows of a list in order, so it is offered
+	// only when a column says which list each row was in.
+	Order bool
 }
 
 // Answers returns what the architecture answers.

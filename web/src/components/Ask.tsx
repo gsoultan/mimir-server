@@ -230,6 +230,9 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
             {arch?.name === "who-to-target" && (
               <Text c="dimmed">{uplift(predict.data.value ?? 0, chanceGap)}</Text>
             )}
+            {arch?.name === "put-in-order" && (
+              <Text c="dimmed">{t("The score only means something next to other rows of the same list: higher goes first. Score a whole list at once to see them in order.")}</Text>
+            )}
             {arch?.name === "unusual-days" && (
               <Text c="dimmed">{(predict.data.value ?? 0) >= 0.6 ? t("Unusual: far from what is usual for that day.") : t("Usual for that day.")}{" "}{t("Scores run from 0 to 1.")}</Text>
             )}

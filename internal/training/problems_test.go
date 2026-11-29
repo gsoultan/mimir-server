@@ -414,3 +414,66 @@ func TestSeveralNumbersRefuses(t *testing.T) {
 		t.Errorf("offered with no other number column")
 	}
 }
+
+func TestPutInOrder(t *testing.T) {
+	// Hotels shown for a search: guests click well-rated, near ones;
+	// some searches are busier and get more clicks on every hotel.
+	var csv strings.Builder
+	csv.WriteString("search_id,rating,distance_km,price,sponsored,clicks\n")
+	r := rand.New(rand.NewPCG(19, 20))
+	for s := range 400 {
+		busy := r.Float64() * 3
+		for range 10 {
+			rating, dist, price := 1+r.Float64()*4, r.Float64()*20, 40+r.Float64()*200
+			good := 0.9*rating - 0.15*dist - 0.004*price + r.NormFloat64()*0.5
+			clicks := math.Max(0, math.Round(busy+good))
+			fmt.Fprintf(&csv, "s%d,%.1f,%.1f,%.0f,%s,%.0f\n", s, rating, dist, price, []string{"yes", "no"}[r.IntN(2)], clicks)
+		}
+	}
+	res, ask := fitCells(t, "put-in-order", "clicks", csv.String())
+	for _, c := range res.Columns {
+		if c.Name == "search_id" || c.Name == "clicks" {
+			t.Errorf("it reads %s", c.Name)
+		}
+	}
+	t.Logf("ndcg@10 %.3f", res.History[0].Accuracy)
+	if h := res.History[0]; h.Accuracy < 0.8 {
+		t.Errorf("ndcg %v", h.Accuracy)
+	}
+	near := ask(map[string]string{"rating": "4.8", "distance_km": "1", "price": "120", "sponsored": "no"})
+	far := ask(map[string]string{"rating": "2", "distance_km": "18", "price": "120", "sponsored": "no"})
+	if len(near) != 1 || near[0] <= far[0] {
+		t.Errorf("near %v, far %v", near, far)
+	}
+	if res.Spec.Labels[0] != "order score" {
+		t.Errorf("labels %v", res.Spec.Labels)
+	}
+}
+
+func TestPutInOrderRefuses(t *testing.T) {
+	var csv strings.Builder
+	csv.WriteString("rating,price,bought\n")
+	for i := range 200 {
+		fmt.Fprintf(&csv, "%d,%d,%s\n", i%5, i, []string{"yes", "no"}[i%2])
+	}
+	if err := fitFails(t, "put-in-order", "bought", csv.String()); !strings.Contains(err.Error(), "which list") {
+		t.Errorf("no list: %v", err)
+	}
+	// Every list alike: nothing to learn an order from.
+	csv.Reset()
+	csv.WriteString("session,rating,bought\n")
+	for i := range 200 {
+		fmt.Fprintf(&csv, "s%d,%d,no\n", i/4, i%5)
+	}
+	if err := fitFails(t, "put-in-order", "bought", csv.String()); !strings.Contains(err.Error(), "lists") {
+		t.Errorf("alike: %v", err)
+	}
+	ds := store.Dataset{Kind: store.DatasetTable, NumberTarget: true, Columns: []schema.Column{{Name: "search_id", Kind: schema.Key}, {Name: "price", Kind: schema.Number}}}
+	if !slices.Contains(Architectures(ds), "put-in-order") {
+		t.Errorf("not offered with a search column")
+	}
+	ds.Columns = ds.Columns[1:]
+	if slices.Contains(Architectures(ds), "put-in-order") {
+		t.Errorf("offered with no list column")
+	}
+}

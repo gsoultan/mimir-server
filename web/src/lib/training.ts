@@ -49,6 +49,7 @@ export const rankScored = new Set(["look-alike", "multi-label", "discount-respon
 export function score(accuracy: number, number = false, arch = "") {
   const n = Math.round(accuracy * 100);
   if (rankScored.has(arch)) return t("ranks {n} of 100 pairs the right way round", { n });
+  if (arch === "put-in-order") return t("scores {n} of 100 at putting lists in order", { n });
   if (arch === "number-range") return t("gets {n} of 100 inside its range", { n });
   return number ? t("gets {n} of 100 close", { n: Math.round(accuracy * 100) }) : t("gets {n} of 100 right", { n: Math.round(accuracy * 100) });
 }

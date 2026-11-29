@@ -637,6 +637,12 @@ var learned = []Architecture{
 		Input:       Table, AnyText: true, Output: Several, NumberTarget: true, Learner: numberRange,
 	},
 	{
+		Name:        "put-in-order",
+		Title:       "Put in order",
+		Description: "Learns to put the rows of a list in order, best first, like search results, candidates for a job or products on a page. Pick the column of how good each row turned out, like clicks, a grade or bought; another column, like search_id or session, says which list it was in. Each row is judged against the others in its list, and a new row gets a score: higher goes first. It is scored on whole lists it didn't learn from, by how close its order comes to the best one over the first ten: 100 is the best order.",
+		Input:       Table, AnyText: true, Output: Several, Order: true, Learner: order,
+	},
+	{
 		Name:        "several-numbers",
 		Title:       "Several numbers at once",
 		Description: "Answers more than one number about each row at once, like a parcel's cost, weight and days on the road, or a flat's price and rent. Pick the first number as the answer and the others beside it; each gets boosted trees of its own, and a question names none of them. It is scored by the share of answers it got close, within a tenth, on rows it didn't learn from, and by how far the first one is off on average.",

@@ -10093,6 +10093,111 @@
      ]
     }
    ]
+  },
+  {
+   "id": "search-results-order",
+   "category": "b2c",
+   "kind": "number",
+   "data": "table",
+   "architecture": "put-in-order",
+   "name": "Order products on a search page",
+   "question": "Which products should come first when a customer searches, so they find what they'll buy sooner?",
+   "predicts": "A score for each product shown for a search: put the highest first.",
+   "row_means": "One product shown for one search.",
+   "source": "Your shop's search log, with what was clicked or bought",
+   "source_short": "search log",
+   "rows_min": 2000,
+   "rows_good": 20000,
+   "rows_great": 200000,
+   "balance": "Searches where shoppers clicked some products and not others. A search with no clicks at all teaches nothing.",
+   "table": "search_results",
+   "tips": [
+    "Give every product shown for the same search the same search_id.",
+    "Use what was known when the page was shown, like price and rating, not what came after.",
+    "Clicks, add-to-carts or purchases all work as how good a product turned out."
+   ],
+   "columns": [
+    {
+     "name": "search_id",
+     "kind": "category",
+     "meaning": "Which search the product was shown for; the same for every product on that page.",
+     "examples": [
+      "S-10001",
+      "S-10001",
+      "S-10002"
+     ]
+    },
+    {
+     "name": "price",
+     "kind": "number",
+     "meaning": "The product's price.",
+     "examples": [
+      "12.90",
+      "45.00",
+      "129.00"
+     ]
+    },
+    {
+     "name": "rating",
+     "kind": "number",
+     "meaning": "Average stars from reviews, 1 to 5.",
+     "examples": [
+      "4.6",
+      "3.9",
+      "4.2"
+     ]
+    },
+    {
+     "name": "reviews",
+     "kind": "number",
+     "meaning": "How many reviews it has.",
+     "examples": [
+      "12",
+      "340",
+      "58"
+     ]
+    },
+    {
+     "name": "in_stock",
+     "kind": "yesno",
+     "meaning": "Was it in stock?",
+     "examples": [
+      "yes",
+      "yes",
+      "no"
+     ]
+    },
+    {
+     "name": "free_delivery",
+     "kind": "yesno",
+     "meaning": "Does it ship free?",
+     "examples": [
+      "no",
+      "yes",
+      "yes"
+     ]
+    },
+    {
+     "name": "category",
+     "kind": "category",
+     "meaning": "What kind of product it is.",
+     "examples": [
+      "kitchen",
+      "garden",
+      "toys"
+     ]
+    },
+    {
+     "name": "clicks",
+     "kind": "number",
+     "meaning": "How many times it was clicked on that page.",
+     "examples": [
+      "0",
+      "1",
+      "3"
+     ]
+    }
+   ]
   }
  ]
 }

@@ -76,6 +76,8 @@ func Example(t Template) (name, contentType string, data []byte, err error) {
 		err = g.campaign(&buf, ExampleRows*2)
 	case ratingArch:
 		err = g.ratings(&buf, ExampleRows)
+	case orderArch:
+		err = g.lists(&buf, ExampleRows)
 	case severalArch:
 		err = g.several(&buf, ExampleRows)
 	default:
@@ -106,6 +108,7 @@ const (
 	upliftArch     = "who-to-target"
 	ratingArch     = "rating-scale"
 	severalArch    = "several-numbers"
+	orderArch      = "put-in-order"
 )
 
 type gen struct {
@@ -993,6 +996,41 @@ func (g *gen) several(w *bytes.Buffer, rows int) error {
 			rec[j] = formatNumber((lo+hi)/2+score*(hi-lo)/2, whole, positive)
 		}
 		cw.Write(rec)
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// lists writes rows shown together in lists of 8 to 12, the first column
+// naming the list: how good each row turned out follows from the other
+// columns, plus a shift for each list, as some searches are busier.
+func (g *gen) lists(w *bytes.Buffer, rows int) error {
+	inputs := g.t.Inputs()
+	reads := inputs[1:]
+	weights := make([]float64, len(reads))
+	for j := range weights {
+		weights[j] = (0.5 + g.r.Float64()) * float64(1-2*g.r.IntN(2))
+	}
+	answer := g.t.Answer()
+	lo, hi, whole, positive := numberRange(answer.Examples)
+	cw := csv.NewWriter(w)
+	g.header(cw)
+	for list, i := 0, 0; i < rows; list++ {
+		shift := g.r.NormFloat64() * 0.5
+		size := 8 + g.r.IntN(5)
+		for k := 0; k < size && i < rows; k, i = k+1, i+1 {
+			rec := []string{fmt.Sprintf("S-%05d", 10001+list)}
+			score := 0.0
+			for j, in := range reads {
+				z := g.r.NormFloat64()
+				if in.Kind != schema.Text && in.Kind != schema.Photo {
+					score += weights[j] * z / math.Sqrt(float64(max(1, len(reads))))
+				}
+				rec = append(rec, g.cell(in, z, "", i, 0, nil))
+			}
+			score += shift + 0.3*g.r.NormFloat64()
+			cw.Write(append(rec, formatNumber((lo+hi)/2+score*(hi-lo)/2, whole, positive)))
+		}
 	}
 	cw.Flush()
 	return cw.Error()
