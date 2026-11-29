@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/gsoultan/mimir-server/internal/picture"
 	"github.com/gsoultan/mimir-server/internal/store/db/trainingjob"
 )
 
@@ -121,6 +122,8 @@ type Report struct {
 	PlanEffective float64 `json:"plan_effective,omitempty"`
 	PlanAgrees    float64 `json:"plan_agrees,omitempty"`
 	PlanSteps     float64 `json:"plan_steps,omitempty"`
+	// Grouping models ("groups"): how the groups came out.
+	Groups *picture.Grouping `json:"groups,omitempty"`
 }
 
 // CurveSteps is how many steps of chance a Curve counts in: 1% each.

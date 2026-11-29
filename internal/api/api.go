@@ -258,6 +258,7 @@ func archProto(a arch.Architecture) *mimirv1.Architecture {
 		Target:      string(a.Target),
 		Algorithm:   a.Algorithm(),
 		Rules:       a.Rules,
+		Groups:      a.Groups,
 	}
 }
 

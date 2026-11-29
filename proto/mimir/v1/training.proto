@@ -488,6 +488,9 @@ message TrainingSettings {
   // types whose rules flag is set, and for yes-or-no answers the chance
   // of the second label.
   repeated ColumnRule rules = 7;
+  // groups, from 2 to 8, is how many groups a grouping model makes, in
+  // place of the number that fits best. 0 picks the best.
+  int32 groups = 8;
 }
 
 // ColumnRule says which way a model's answer goes as a number column
@@ -671,6 +674,9 @@ message RunReport {
   // classes' order (class and ranked models).
   repeated int64 learned = 34;
 
+  // Grouping models (kind "groups"): how its groups came out. They were
+  // found in every row, so examples counts them all and on_training is set.
+  GroupReport groups = 35;
   // Models that plan step by step (kind "plan"), per journey kept aside,
   // which examples counts: plan_logged is the mean total a journey brought
   // as it was done, plan_value what it would likely have brought following
@@ -679,13 +685,74 @@ message RunReport {
   // weighing each by how much it went as the model says, plan_agrees the
   // share of steps where the model picks what was done, and plan_steps the
   // steps a journey has on average.
-  double plan_logged = 35;
-  double plan_value = 36;
-  double plan_low = 37;
-  double plan_high = 38;
-  double plan_effective = 39;
-  double plan_agrees = 40;
-  double plan_steps = 41;
+  double plan_logged = 36;
+  double plan_value = 37;
+  double plan_low = 38;
+  double plan_high = 39;
+  double plan_effective = 40;
+  double plan_agrees = 41;
+  double plan_steps = 42;
+}
+
+// GroupReport is what a grouping's pictures show.
+message GroupReport {
+  // rows is how many rows were grouped.
+  int64 rows = 1;
+  // fits score each number of groups tried, 2 to 8, by the mean
+  // silhouette of its best grouping: how much nearer each row is to its
+  // own group than to the next nearest, -1 to 1.
+  repeated GroupFit fits = 2;
+  // chosen is how many groups the model makes; forced says that number
+  // was set when teaching, rather than picked as the best fit.
+  int32 chosen = 3;
+  bool forced = 4;
+  // groups describe each group, in the model's order.
+  repeated GroupSummary groups = 5;
+  // points place a sample of rows, at most 400, on the two sides they
+  // spread most on (principal components); kept is the share of the
+  // spread those two keep, 0 to 1.
+  repeated GroupPoint points = 6;
+  double kept = 7;
+}
+
+message GroupFit {
+  int32 k = 1;
+  double score = 2;
+  // method is "k-means" or "ward" (Ward's hierarchy).
+  string method = 3;
+}
+
+message GroupSummary {
+  string name = 1;
+  int64 rows = 2;
+  // fit is its rows' mean silhouette; fit_bins count a sample of them by
+  // silhouette in 20 even steps from -1 to 1.
+  double fit = 3;
+  repeated int64 fit_bins = 4;
+  // traits are what sets it apart most, most first, at most 4.
+  repeated GroupTrait traits = 5;
+}
+
+// GroupTrait is a column whose values differ in a group from all the
+// rows: a number column's average in the group and everywhere, or the
+// share of rows saying yes (a yes-or-no column) or holding value (a
+// category column). z is how far the group lies from everyone, in
+// standard deviations.
+message GroupTrait {
+  string column = 1;
+  string kind = 2;
+  string value = 3;
+  double group = 4;
+  double all = 5;
+  double z = 6;
+}
+
+message GroupPoint {
+  float x = 1;
+  float y = 2;
+  int32 group = 3;
+  // fit is the row's silhouette.
+  float fit = 4;
 }
 
 // AnswerCurve counts a label's scored examples by the chance the model

@@ -8,13 +8,17 @@ import { balanced, number, short } from "../lib/report";
 import { verdict } from "../lib/verdict";
 import { t } from "../i18n";
 import type { Answering } from "./Cutoff";
+import { GroupPictures, type Regroup } from "./GroupPictures";
 import { hasPictures, LookCloser } from "./LookCloser";
 
 // RunReport shows how a finished run's model did on the examples kept
 // aside: one plain headline, the expert numbers, and one picture for its
 // kind of answer; and, under Look closer, pictures of how it behaves,
-// where answering lets a yes/no model's cut-off be chosen.
-export function RunReport({ report: r, answering }: { report: Report; answering?: Answering }) {
+// where answering lets a yes/no model's cut-off be chosen. A grouping has
+// no answers to score, so it shows how its groups came out, where regroup
+// lets it be taught again with another number of groups.
+export function RunReport({ report: r, answering, regroup }: { report: Report; answering?: Answering; regroup?: Regroup }) {
+  if (r.kind === "groups") return r.groups ? <GroupPictures g={r.groups} regroup={regroup} /> : null;
   if (!hasPictures(r)) return <Scores report={r} />;
   return (
     <Tabs defaultValue="scores" keepMounted={false}>

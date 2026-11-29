@@ -157,6 +157,7 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 	if err != nil {
 		return Result{}, err
 	}
+	c.Groups = t.Settings.Groups
 	start, last := time.Now(), time.Time{}
 	progress(0, 0, 1, nil)
 	got, err := t.Arch.Learner.Cells(ctx, c, func(done, total int) {
@@ -185,6 +186,10 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 			PlanLogged: p.Logged, PlanValue: p.Plan, PlanLow: p.Low, PlanHigh: p.High,
 			PlanEffective: p.Effective, PlanAgrees: p.Agrees, PlanSteps: p.Steps,
 		}
+	} else if got.Grouping != nil {
+		// A grouping has no answers to score; its report says how the
+		// groups came out, for the run's pictures.
+		report = &store.Report{Kind: "groups", Examples: got.Grouping.Rows, OnTraining: true, SizeBytes: int64(buf.Len()), Groups: got.Grouping}
 	}
 	return Result{
 		Weights: buf.Bytes(), History: history, Features: features, Columns: got.Columns,

@@ -110,6 +110,9 @@ type Settings struct {
 	// Rules keep a boosted-tree model's answer going one way as a number
 	// column rises, as arch.FormatRules writes them; "" is none.
 	Rules string
+	// Groups, from 2 to 8, is how many groups a grouping makes, in place
+	// of the number that fits best; 0 picks the best.
+	Groups int
 }
 
 // Epoch is how one pass over the examples went.
@@ -403,6 +406,7 @@ func fromJob(r trainingjob.Row) Job {
 			Layers:       r.Layers,
 			Balance:      r.Balance,
 			Rules:        r.Rules,
+			Groups:       int(r.Groups),
 		},
 		Status:        JobStatus(r.Status),
 		Error:         r.Error,
@@ -459,6 +463,7 @@ func (s *Store) CreateJob(ctx context.Context, j Job) (Job, error) {
 	n.SetLayers(j.Settings.Layers)
 	n.SetBalance(j.Settings.Balance)
 	n.SetRules(j.Settings.Rules)
+	n.SetGroups(int64(j.Settings.Groups))
 	n.SetStatus(int32(j.Status))
 	n.SetCreatedBy(j.CreatedBy)
 	n.SetCreateTime(j.Created)

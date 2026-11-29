@@ -16,6 +16,7 @@ import { StatusPill } from "../../../components/ui";
 import { useWorkerChoices } from "../../../components/Placement";
 import { useAnswering } from "../../../components/Cutoff";
 import { RunReport } from "../../../components/RunReport";
+import { useRegroup } from "../../../components/GroupPictures";
 import { TrainingChart } from "../../../components/TrainingChart";
 import { maxCompare } from "../../../lib/compare";
 import { ago } from "../../../lib/format";
@@ -80,6 +81,7 @@ function Run() {
   const renewable = !!files?.renewable && (j.status === JobStatus.SUCCEEDED || !!j.file);
   // A yes/no run's pictures can set when its model says each answer.
   const answering = useAnswering(j.status === JobStatus.SUCCEEDED && arch?.output === "class" ? j.modelId : "", j.id);
+  const regroup = useRegroup(j);
 
   return (
     <Page
@@ -148,7 +150,12 @@ function Run() {
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
           </Alert>
         )}
-        {j.status === JobStatus.SUCCEEDED && j.architecture !== "language-model" && j.report?.kind !== "plan" && (
+        {j.status === JobStatus.SUCCEEDED && j.report?.groups && (
+          <Alert color="teal" mb="md">{t("The model is ready. It sorts rows into {k} groups; see how they came out below.", { k: j.report.groups.chosen })}{" "}
+            <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
+          </Alert>
+        )}
+        {j.status === JobStatus.SUCCEEDED && j.architecture !== "language-model" && j.report?.kind !== "plan" && !j.report?.groups && (
           <Alert color="teal" mb="md">{t("The model is ready. It")}{" "}{score(j.accuracy, number)}{" "}{t("on")}{" "}{j.settings && j.settings.holdOut > 0 ? t("examples it never saw while learning") : t("the examples it learned from")}{number && last && last.typicalError > 0 ? t(", and is usually off by about {typicalError}", { typicalError: round(last.typicalError) }) : ""}.{number && t(" Close means within a tenth of the real answer.")}{" "}
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
           </Alert>
@@ -158,8 +165,8 @@ function Run() {
 
       {j.report && (
         <Card withBorder radius="lg" padding="lg">
-          <Title order={3} fz="lg" mb="sm">{t("How it did")}</Title>
-          <RunReport report={j.report} answering={answering} />
+          <Title order={3} fz="lg" mb="sm">{j.report.kind === "groups" ? t("How the groups came out") : t("How it did")}</Title>
+          <RunReport report={j.report} answering={answering} regroup={regroup} />
         </Card>
       )}
 

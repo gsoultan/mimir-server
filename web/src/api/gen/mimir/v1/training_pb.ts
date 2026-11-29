@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mimir/v1/training.proto.
  */
 export const file_mimir_v1_training: GenFile = /*@__PURE__*/
-  fileDesc("ChdtaW1pci92MS90cmFpbmluZy5wcm90bxIIbWltaXIudjEifQoUUmVuZXdFeGFtcGxlc1JlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkSDAoEZmlsZRgCIAEoDBIRCglmaWxlX25hbWUYAyABKAkSHgoDdXNlGAQgASgOMhEubWltaXIudjEuRmlsZVVzZRISCgpjaGVja19vbmx5GAUgASgIIp4DCgpSZW5ld0NoZWNrEgwKBHJvd3MYASABKAMSFQoNcHJldmlvdXNfcm93cxgCIAEoAxIUCgxvdmVybGFwX3Jvd3MYAyABKAMSFQoNYWRkZWRfY29sdW1ucxgEIAMoCRIXCg9yZW1vdmVkX2NvbHVtbnMYBSADKAkSEwoLbmV3X2Fuc3dlcnMYBiADKAkSFQoNYW5zd2VyX2NvbHVtbhgHIAEoCRIPCgdjb2x1bW5zGAggASgFEiQKCXN1Z2dlc3RlZBgJIAEoDjIRLm1pbWlyLnYxLkZpbGVVc2USHgoDdXNlGAogASgOMhEubWltaXIudjEuRmlsZVVzZRISCgpsZWFybl9yb3dzGAsgASgDEhIKCmR1cGxpY2F0ZXMYDCABKAMSEgoKZmV3ZXJfcm93cxgNIAEoCBIQCghyZWxlYXJucxgOIAEoCBIPCgdjYW5fYWRkGA8gASgIEicKCmRhdGFfY2hlY2sYECABKAsyEy5taW1pci52MS5EYXRhQ2hlY2sSGgoScHJldmlvdXNfZmlsZV9uYW1lGBEgASgJIpsBChVSZW5ld0V4YW1wbGVzUmVzcG9uc2USIwoFY2hlY2sYASABKAsyFC5taW1pci52MS5SZW5ld0NoZWNrEhoKA2pvYhgCIAEoCzINLm1pbWlyLnYxLkpvYhIVCg1hZnRlcl9ydW5uaW5nGAMgASgIEhgKEHJlcGxhY2VkX3dhaXRpbmcYBCABKAgSEAoIb3duX2NvcHkYBSABKAgiKwoXTGlzdEV4YW1wbGVGaWxlc1JlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkixgIKC0V4YW1wbGVGaWxlEgoKAmlkGAEgASgJEhEKCWZpbGVfbmFtZRgCIAEoCRIeCgN1c2UYAyABKA4yES5taW1pci52MS5GaWxlVXNlEgwKBHJvd3MYBCABKAMSEgoKYWRkZWRfcm93cxgFIAEoAxISCgpkdXBsaWNhdGVzGAYgASgDEhIKCmNyZWF0ZWRfYnkYByABKAkSLwoLY3JlYXRlX3RpbWUYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBmpvYl9pZBgJIAEoCRInCgpqb2Jfc3RhdHVzGAogASgOMhMubWltaXIudjEuSm9iU3RhdHVzEhYKDnZlcnNpb25fbnVtYmVyGAsgASgFEgwKBGxpdmUYDCABKAgSEAoIYWNjdXJhY3kYDSABKAESDAoEbm90ZRgOIAEoCSK8AQoYTGlzdEV4YW1wbGVGaWxlc1Jlc3BvbnNlEiQKBWZpbGVzGAEgAygLMhUubWltaXIudjEuRXhhbXBsZUZpbGUSEQoJcmVuZXdhYmxlGAIgASgIEg4KBnJlYXNvbhgDIAEoCRIOCgZzb3VyY2UYBCABKAkSIwoEa2luZBgFIAEoDjIVLm1pbWlyLnYxLkRhdGFzZXRLaW5kEiIKB3JlbmV3YWwYBiABKAsyES5taW1pci52MS5SZW5ld2FsIlwKEVNldFJlbmV3YWxSZXF1ZXN0EhAKCG1vZGVsX2lkGAEgASgJEhUKDWV2ZXJ5X3NlY29uZHMYAiABKAMSHgoDdXNlGAMgASgOMhEubWltaXIudjEuRmlsZVVzZSI0ChJTZXRSZW5ld2FsUmVzcG9uc2USHgoFbW9kZWwYASABKAsyDy5taW1pci52MS5Nb2RlbCJBCg9NYWtlUm93c1JlcXVlc3QSEgoKZGF0YXNldF9pZBgBIAEoCRIMCgRyb3dzGAIgASgDEgwKBG5hbWUYAyABKAkiWgoQTWFrZVJvd3NSZXNwb25zZRIiCgdkYXRhc2V0GAEgASgLMhEubWltaXIudjEuRGF0YXNldBIiCgVjaGVjaxgCIAEoCzITLm1pbWlyLnYxLkRhdGFDaGVjayK0AQoTQ2hlY2tEYXRhc2V0UmVxdWVzdBISCgpkYXRhc2V0X2lkGAEgASgJEhMKC3RlbXBsYXRlX2lkGAIgASgJEjcKBW1hdGNoGAMgAygLMigubWltaXIudjEuQ2hlY2tEYXRhc2V0UmVxdWVzdC5NYXRjaEVudHJ5Eg0KBWFwcGx5GAQgASgIGiwKCk1hdGNoRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJeChRDaGVja0RhdGFzZXRSZXNwb25zZRIiCgVjaGVjaxgBIAEoCzITLm1pbWlyLnYxLkRhdGFDaGVjaxIiCgdkYXRhc2V0GAIgASgLMhEubWltaXIudjEuRGF0YXNldCIhChJDb21wYXJlSm9ic1JlcXVlc3QSCwoDaWRzGAEgAygJIlQKE0NvbXBhcmVKb2JzUmVzcG9uc2USGwoEam9icxgBIAMoCzINLm1pbWlyLnYxLkpvYhIPCgdkaWZmZXJzGAIgAygJEg8KB2Jlc3RfaWQYAyABKAkiTAoQU2V0UmVwZWF0UmVxdWVzdBIKCgJpZBgBIAEoCRIWCg5yZXBlYXRfc2Vjb25kcxgCIAEoAxIUCgxtaW5fbmV3X3Jvd3MYAyABKAMiLwoRU2V0UmVwZWF0UmVzcG9uc2USGgoDam9iGAEgASgLMg0ubWltaXIudjEuSm9iItIDCgdEYXRhc2V0EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSIwoEa2luZBgDIAEoDjIVLm1pbWlyLnYxLkRhdGFzZXRLaW5kEgwKBHJvd3MYBCABKAMSEAoIZmVhdHVyZXMYBSADKAkSDgoGbGFiZWxzGAYgAygJEhMKC2lucHV0X3NoYXBlGAcgAygDEg4KBnRhcmdldBgIIAEoCRISCgpzaXplX2J5dGVzGAkgASgDEi8KC2NyZWF0ZV90aW1lGAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZkcml2ZXIYDCABKAkSDQoFcXVlcnkYDSABKAkSMAoMcmVmcmVzaF90aW1lGA4gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIVCg1hcmNoaXRlY3R1cmVzGAsgAygJEiEKB2NvbHVtbnMYDyADKAsyEC5taW1pci52MS5Db2x1bW4SFQoNbnVtYmVyX3RhcmdldBgQIAEoCBIPCgdza2lwcGVkGBEgASgDEigKB3N0b3JhZ2UYEiABKAsyFy5taW1pci52MS5TdG9yYWdlU291cmNlEhEKCW1hZGVfZnJvbRgTIAEoCSJRCg1TdG9yYWdlU291cmNlEhAKCHByb3ZpZGVyGAEgASgJEhAKCGVuZHBvaW50GAIgASgJEg4KBmJ1Y2tldBgDIAEoCRIMCgRwYXRoGAQgASgJIhUKE0xpc3REYXRhc2V0c1JlcXVlc3QiOwoUTGlzdERhdGFzZXRzUmVzcG9uc2USIwoIZGF0YXNldHMYASADKAsyES5taW1pci52MS5EYXRhc2V0Ih8KEUdldERhdGFzZXRSZXF1ZXN0EgoKAmlkGAEgASgJIlcKEkdldERhdGFzZXRSZXNwb25zZRIiCgdkYXRhc2V0GAEgASgLMhEubWltaXIudjEuRGF0YXNldBIdCgZzYW1wbGUYAiADKAsyDS5taW1pci52MS5Sb3ciFQoDUm93Eg4KBnZhbHVlcxgBIAMoCSKUAgoUQ3JlYXRlRGF0YXNldFJlcXVlc3QSDAoEbmFtZRgBIAEoCRIjCgRraW5kGAIgASgOMhUubWltaXIudjEuRGF0YXNldEtpbmQSCwoDY3N2GAMgASgMEg4KBnRhcmdldBgEIAEoCRIoCgpjb25uZWN0aW9uGAUgASgLMhQubWltaXIudjEuQ29ubmVjdGlvbhINCgVxdWVyeRgGIAEoCRIPCgdhcmNoaXZlGAcgASgMEhMKC3RlbXBsYXRlX2lkGAggASgJEg8KB2V4YW1wbGUYCSABKAgSIAoGYnVja2V0GAogASgLMhAubWltaXIudjEuQnVja2V0EgwKBHBhdGgYCyABKAkSDAoEdGV4dBgMIAEoDCKSAQoGQnVja2V0EhAKCHByb3ZpZGVyGAEgASgJEhAKCGVuZHBvaW50GAIgASgJEg4KBnJlZ2lvbhgDIAEoCRISCgphY2NvdW50X2lkGAQgASgJEg4KBmJ1Y2tldBgFIAEoCRIVCg1hY2Nlc3Nfa2V5X2lkGAYgASgJEhkKEXNlY3JldF9hY2Nlc3Nfa2V5GAcgASgJImgKEVRlc3RCdWNrZXRSZXF1ZXN0EiAKBmJ1Y2tldBgBIAEoCzIQLm1pbWlyLnYxLkJ1Y2tldBIMCgRwYXRoGAIgASgJEiMKBGtpbmQYAyABKA4yFS5taW1pci52MS5EYXRhc2V0S2luZCKEAQoSVGVzdEJ1Y2tldFJlc3BvbnNlEg0KBWZpbGVzGAEgASgDEhIKCnNpemVfYnl0ZXMYAiABKAMSDQoFbmFtZXMYAyADKAkSDwoHY29sdW1ucxgEIAMoCRIdCgZzYW1wbGUYBSADKAsyDS5taW1pci52MS5Sb3cSDAoEcm93cxgGIAEoAyIpCgpDb25uZWN0aW9uEg4KBmRyaXZlchgBIAEoCRILCgNkc24YAiABKAkiSwoQVGVzdFF1ZXJ5UmVxdWVzdBIoCgpjb25uZWN0aW9uGAEgASgLMhQubWltaXIudjEuQ29ubmVjdGlvbhINCgVxdWVyeRgCIAEoCSJRChFUZXN0UXVlcnlSZXNwb25zZRIPCgdjb2x1bW5zGAEgAygJEh0KBnNhbXBsZRgCIAMoCzINLm1pbWlyLnYxLlJvdxIMCgRyb3dzGAMgASgDIiMKFVJlZnJlc2hEYXRhc2V0UmVxdWVzdBIKCgJpZBgBIAEoCSI8ChZSZWZyZXNoRGF0YXNldFJlc3BvbnNlEiIKB2RhdGFzZXQYASABKAsyES5taW1pci52MS5EYXRhc2V0Il8KFUNyZWF0ZURhdGFzZXRSZXNwb25zZRIiCgdkYXRhc2V0GAEgASgLMhEubWltaXIudjEuRGF0YXNldBIiCgVjaGVjaxgCIAEoCzITLm1pbWlyLnYxLkRhdGFDaGVjayIiChREZWxldGVEYXRhc2V0UmVxdWVzdBIKCgJpZBgBIAEoCSIXChVEZWxldGVEYXRhc2V0UmVzcG9uc2UitgEKEFRyYWluaW5nU2V0dGluZ3MSDgoGZXBvY2hzGAEgASgFEhIKCmJhdGNoX3NpemUYAiABKAUSFQoNbGVhcm5pbmdfcmF0ZRgDIAEoARIQCghob2xkX291dBgEIAEoARIfCgZsYXllcnMYBSADKAsyDy5taW1pci52MS5MYXllchIPCgdiYWxhbmNlGAYgASgIEiMKBXJ1bGVzGAcgAygLMhQubWltaXIudjEuQ29sdW1uUnVsZSIvCgpDb2x1bW5SdWxlEg4KBmNvbHVtbhgBIAEoCRIRCglkaXJlY3Rpb24YAiABKAkiMgoFTGF5ZXISDAoEa2luZBgBIAEoCRINCgV1bml0cxgCIAEoBRIMCgRyYXRlGAMgASgBIn4KC0Vwb2NoUmVzdWx0Eg0KBWVwb2NoGAEgASgFEgwKBGxvc3MYAiABKAESEAoIYWNjdXJhY3kYAyABKAESEAoIdmFsX2xvc3MYBCABKAESFwoPZHVyYXRpb25fbWlsbGlzGAUgASgDEhUKDXR5cGljYWxfZXJyb3IYBiABKAEi9QYKA0pvYhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhMKC2Rlc2NyaXB0aW9uGAMgASgJEhQKDGFyY2hpdGVjdHVyZRgEIAEoCRISCgpkYXRhc2V0X2lkGAUgASgJEhQKDGRhdGFzZXRfbmFtZRgGIAEoCRIsCghzZXR0aW5ncxgHIAEoCzIaLm1pbWlyLnYxLlRyYWluaW5nU2V0dGluZ3MSIwoGc3RhdHVzGAggASgOMhMubWltaXIudjEuSm9iU3RhdHVzEg0KBWVycm9yGAkgASgJEg0KBWVwb2NoGAogASgFEiYKB2hpc3RvcnkYCyADKAsyFS5taW1pci52MS5FcG9jaFJlc3VsdBIQCghtb2RlbF9pZBgMIAEoCRISCgpjcmVhdGVkX2J5GA0gASgJEi8KC2NyZWF0ZV90aW1lGA4gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpzdGFydF90aW1lGA8gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRfdGltZRgQIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIYWNjdXJhY3kYESABKAESFwoPc3RlcHNfcGVyX2Vwb2NoGBIgASgFEgwKBHN0ZXAYEyABKAUSDgoGd29ya2VyGBQgASgJEhYKDnJlcGVhdF9zZWNvbmRzGBUgASgDEjEKDW5leHRfcnVuX3RpbWUYFiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXBhcmVudF9pZBgXIAEoCRIVCg1iYXNlX21vZGVsX2lkGBggASgJEgwKBG5vdGUYGSABKAkSDgoGcnVuX29uGBogASgJEhQKDG1pbl9uZXdfcm93cxgbIAEoAxIUCgx0cmFpbmVkX3Jvd3MYHCABKAMSLgoKY2hlY2tfdGltZRgdIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKY2hlY2tfbm90ZRgeIAEoCRIjCgZyZXBvcnQYHyABKAsyEy5taW1pci52MS5SdW5SZXBvcnQSGwoTc3RhcnRfZnJvbV9tb2RlbF9pZBggIAEoCRIjCgRmaWxlGCEgASgLMhUubWltaXIudjEuRXhhbXBsZUZpbGUixgYKCVJ1blJlcG9ydBIMCgRraW5kGAEgASgJEhAKCGV4YW1wbGVzGAIgASgDEhMKC29uX3RyYWluaW5nGAMgASgIEhoKEm1pbGxpc19wZXJfZXhhbXBsZRgEIAEoARISCgpzaXplX2J5dGVzGAUgASgDEhAKCGFjY3VyYWN5GAYgASgBEhAKCG1hY3JvX2YxGAcgASgBEhAKCGxvZ19sb3NzGAggASgBEiUKB2NsYXNzZXMYCSADKAsyFC5taW1pci52MS5DbGFzc1Njb3JlEikKCWNvbmZ1c2lvbhgKIAMoCzIWLm1pbWlyLnYxLkNvbmZ1c2lvblJvdxILCgNtYWUYCyABKAESDAoEcm1zZRgMIAEoARIKCgJyMhgNIAEoARIQCgh3aXRoaW4xMBgOIAEoARIkCgZwb2ludHMYDyADKAsyFC5taW1pci52MS5HdWVzc1BvaW50EgkKAWsYECABKAUSDgoGaGl0X2F0GBEgAygBEgsKA21ychgSIAEoARIMCgRuZGNnGBMgASgBEgwKBG1hZGUYFCABKAMSFAoMYWNjdXJhY3lfbG93GBUgASgBEhUKDWFjY3VyYWN5X2hpZ2gYFiABKAESDwoHbWFlX2xvdxgXIAEoARIQCghtYWVfaGlnaBgYIAEoARIQCghiYXNlbGluZRgZIAEoARIWCg5iYXNlbGluZV9sYWJlbBgaIAEoCRIOCgZjb3BpZXMYGyABKAMSDAoEYXA1MBgcIAEoARIMCgRhcDc1GB0gASgBEg4KBnRva2VucxgeIAEoAxIXCg9iZWZvcmVfYWNjdXJhY3kYHyABKAESEwoLYmVmb3JlX2xvc3MYICABKAESJQoGY3VydmVzGCEgAygLMhUubWltaXIudjEuQW5zd2VyQ3VydmUSDwoHbGVhcm5lZBgiIAMoAxITCgtwbGFuX2xvZ2dlZBgjIAEoARISCgpwbGFuX3ZhbHVlGCQgASgBEhAKCHBsYW5fbG93GCUgASgBEhEKCXBsYW5faGlnaBgmIAEoARIWCg5wbGFuX2VmZmVjdGl2ZRgnIAEoARITCgtwbGFuX2FncmVlcxgoIAEoARISCgpwbGFuX3N0ZXBzGCkgASgBIjkKC0Fuc3dlckN1cnZlEg0KBWxhYmVsGAEgASgJEgwKBHJlYWwYAiADKAMSDQoFb3RoZXIYAyADKAMidAoKQ2xhc3NTY29yZRINCgVsYWJlbBgBIAEoCRIRCglwcmVjaXNpb24YAiABKAESDgoGcmVjYWxsGAMgASgBEgoKAmYxGAQgASgBEg8KB3N1cHBvcnQYBSABKAMSCgoCYXAYBiABKAESCwoDYXVjGAcgASgBIh4KDENvbmZ1c2lvblJvdxIOCgZjb3VudHMYASADKAMiKQoKR3Vlc3NQb2ludBIMCgRyZWFsGAEgASgBEg0KBWd1ZXNzGAIgASgBIhEKD0xpc3RKb2JzUmVxdWVzdCIvChBMaXN0Sm9ic1Jlc3BvbnNlEhsKBGpvYnMYASADKAsyDS5taW1pci52MS5Kb2IiGwoNR2V0Sm9iUmVxdWVzdBIKCgJpZBgBIAEoCSIsCg5HZXRKb2JSZXNwb25zZRIaCgNqb2IYASABKAsyDS5taW1pci52MS5Kb2IiggIKEENyZWF0ZUpvYlJlcXVlc3QSDAoEbmFtZRgBIAEoCRITCgtkZXNjcmlwdGlvbhgCIAEoCRIUCgxhcmNoaXRlY3R1cmUYAyABKAkSEgoKZGF0YXNldF9pZBgEIAEoCRIsCghzZXR0aW5ncxgFIAEoCzIaLm1pbWlyLnYxLlRyYWluaW5nU2V0dGluZ3MSFgoOcmVwZWF0X3NlY29uZHMYBiABKAMSEQoJd29ya2VyX2lkGAcgASgJEhQKDG1pbl9uZXdfcm93cxgIIAEoAxIVCg1iYXNlX21vZGVsX2lkGAkgASgJEhsKE3N0YXJ0X2Zyb21fbW9kZWxfaWQYCiABKAkiLwoRQ3JlYXRlSm9iUmVzcG9uc2USGgoDam9iGAEgASgLMg0ubWltaXIudjEuSm9iIh4KEENhbmNlbEpvYlJlcXVlc3QSCgoCaWQYASABKAkiLwoRQ2FuY2VsSm9iUmVzcG9uc2USGgoDam9iGAEgASgLMg0ubWltaXIudjEuSm9iIh4KEFJlc3VtZUpvYlJlcXVlc3QSCgoCaWQYASABKAkiLwoRUmVzdW1lSm9iUmVzcG9uc2USGgoDam9iGAEgASgLMg0ubWltaXIudjEuSm9iIh4KEERlbGV0ZUpvYlJlcXVlc3QSCgoCaWQYASABKAkiEwoRRGVsZXRlSm9iUmVzcG9uc2Uq2gEKC0RhdGFzZXRLaW5kEhwKGERBVEFTRVRfS0lORF9VTlNQRUNJRklFRBAAEhYKEkRBVEFTRVRfS0lORF9UQUJMRRABEhYKEkRBVEFTRVRfS0lORF9NTklTVBACEhcKE0RBVEFTRVRfS0lORF9QSE9UT1MQAxIcChhEQVRBU0VUX0tJTkRfUEhPVE9fVEFCTEUQBBIVChFEQVRBU0VUX0tJTkRfVEVYVBAFEhcKE0RBVEFTRVRfS0lORF9TT1VORFMQBhIWChJEQVRBU0VUX0tJTkRfQk9YRVMQByqhAQoJSm9iU3RhdHVzEhoKFkpPQl9TVEFUVVNfVU5TUEVDSUZJRUQQABIVChFKT0JfU1RBVFVTX1FVRVVFRBABEhYKEkpPQl9TVEFUVVNfUlVOTklORxACEhgKFEpPQl9TVEFUVVNfU1VDQ0VFREVEEAMSFQoRSk9CX1NUQVRVU19GQUlMRUQQBBIYChRKT0JfU1RBVFVTX0NBTkNFTExFRBAFMscHCg5EYXRhc2V0U2VydmljZRJSCgxMaXN0RGF0YXNldHMSHS5taW1pci52MS5MaXN0RGF0YXNldHNSZXF1ZXN0Gh4ubWltaXIudjEuTGlzdERhdGFzZXRzUmVzcG9uc2UiA5ACARJMCgpHZXREYXRhc2V0EhsubWltaXIudjEuR2V0RGF0YXNldFJlcXVlc3QaHC5taW1pci52MS5HZXREYXRhc2V0UmVzcG9uc2UiA5ACARJQCg1DcmVhdGVEYXRhc2V0Eh4ubWltaXIudjEuQ3JlYXRlRGF0YXNldFJlcXVlc3QaHy5taW1pci52MS5DcmVhdGVEYXRhc2V0UmVzcG9uc2USUAoNRGVsZXRlRGF0YXNldBIeLm1pbWlyLnYxLkRlbGV0ZURhdGFzZXRSZXF1ZXN0Gh8ubWltaXIudjEuRGVsZXRlRGF0YXNldFJlc3BvbnNlEkQKCVRlc3RRdWVyeRIaLm1pbWlyLnYxLlRlc3RRdWVyeVJlcXVlc3QaGy5taW1pci52MS5UZXN0UXVlcnlSZXNwb25zZRJTCg5SZWZyZXNoRGF0YXNldBIfLm1pbWlyLnYxLlJlZnJlc2hEYXRhc2V0UmVxdWVzdBogLm1pbWlyLnYxLlJlZnJlc2hEYXRhc2V0UmVzcG9uc2USRwoKVGVzdEJ1Y2tldBIbLm1pbWlyLnYxLlRlc3RCdWNrZXRSZXF1ZXN0GhwubWltaXIudjEuVGVzdEJ1Y2tldFJlc3BvbnNlEk0KDENoZWNrRGF0YXNldBIdLm1pbWlyLnYxLkNoZWNrRGF0YXNldFJlcXVlc3QaHi5taW1pci52MS5DaGVja0RhdGFzZXRSZXNwb25zZRJBCghNYWtlUm93cxIZLm1pbWlyLnYxLk1ha2VSb3dzUmVxdWVzdBoaLm1pbWlyLnYxLk1ha2VSb3dzUmVzcG9uc2USUAoNUmVuZXdFeGFtcGxlcxIeLm1pbWlyLnYxLlJlbmV3RXhhbXBsZXNSZXF1ZXN0Gh8ubWltaXIudjEuUmVuZXdFeGFtcGxlc1Jlc3BvbnNlEl4KEExpc3RFeGFtcGxlRmlsZXMSIS5taW1pci52MS5MaXN0RXhhbXBsZUZpbGVzUmVxdWVzdBoiLm1pbWlyLnYxLkxpc3RFeGFtcGxlRmlsZXNSZXNwb25zZSIDkAIBEkcKClNldFJlbmV3YWwSGy5taW1pci52MS5TZXRSZW5ld2FsUmVxdWVzdBocLm1pbWlyLnYxLlNldFJlbmV3YWxSZXNwb25zZTLKBAoPVHJhaW5pbmdTZXJ2aWNlEkYKCExpc3RKb2JzEhkubWltaXIudjEuTGlzdEpvYnNSZXF1ZXN0GhoubWltaXIudjEuTGlzdEpvYnNSZXNwb25zZSIDkAIBEkAKBkdldEpvYhIXLm1pbWlyLnYxLkdldEpvYlJlcXVlc3QaGC5taW1pci52MS5HZXRKb2JSZXNwb25zZSIDkAIBEkQKCUNyZWF0ZUpvYhIaLm1pbWlyLnYxLkNyZWF0ZUpvYlJlcXVlc3QaGy5taW1pci52MS5DcmVhdGVKb2JSZXNwb25zZRJECglDYW5jZWxKb2ISGi5taW1pci52MS5DYW5jZWxKb2JSZXF1ZXN0GhsubWltaXIudjEuQ2FuY2VsSm9iUmVzcG9uc2USRAoJUmVzdW1lSm9iEhoubWltaXIudjEuUmVzdW1lSm9iUmVxdWVzdBobLm1pbWlyLnYxLlJlc3VtZUpvYlJlc3BvbnNlEkQKCURlbGV0ZUpvYhIaLm1pbWlyLnYxLkRlbGV0ZUpvYlJlcXVlc3QaGy5taW1pci52MS5EZWxldGVKb2JSZXNwb25zZRJECglTZXRSZXBlYXQSGi5taW1pci52MS5TZXRSZXBlYXRSZXF1ZXN0GhsubWltaXIudjEuU2V0UmVwZWF0UmVzcG9uc2USTwoLQ29tcGFyZUpvYnMSHC5taW1pci52MS5Db21wYXJlSm9ic1JlcXVlc3QaHS5taW1pci52MS5Db21wYXJlSm9ic1Jlc3BvbnNlIgOQAgFCN1o1Z2l0aHViLmNvbS9nc291bHRhbi9taW1pci1zZXJ2ZXIvZ2VuL21pbWlyL3YxO21pbWlydjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_mimir_v1_model, file_mimir_v1_template]);
+  fileDesc("ChdtaW1pci92MS90cmFpbmluZy5wcm90bxIIbWltaXIudjEifQoUUmVuZXdFeGFtcGxlc1JlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkSDAoEZmlsZRgCIAEoDBIRCglmaWxlX25hbWUYAyABKAkSHgoDdXNlGAQgASgOMhEubWltaXIudjEuRmlsZVVzZRISCgpjaGVja19vbmx5GAUgASgIIp4DCgpSZW5ld0NoZWNrEgwKBHJvd3MYASABKAMSFQoNcHJldmlvdXNfcm93cxgCIAEoAxIUCgxvdmVybGFwX3Jvd3MYAyABKAMSFQoNYWRkZWRfY29sdW1ucxgEIAMoCRIXCg9yZW1vdmVkX2NvbHVtbnMYBSADKAkSEwoLbmV3X2Fuc3dlcnMYBiADKAkSFQoNYW5zd2VyX2NvbHVtbhgHIAEoCRIPCgdjb2x1bW5zGAggASgFEiQKCXN1Z2dlc3RlZBgJIAEoDjIRLm1pbWlyLnYxLkZpbGVVc2USHgoDdXNlGAogASgOMhEubWltaXIudjEuRmlsZVVzZRISCgpsZWFybl9yb3dzGAsgASgDEhIKCmR1cGxpY2F0ZXMYDCABKAMSEgoKZmV3ZXJfcm93cxgNIAEoCBIQCghyZWxlYXJucxgOIAEoCBIPCgdjYW5fYWRkGA8gASgIEicKCmRhdGFfY2hlY2sYECABKAsyEy5taW1pci52MS5EYXRhQ2hlY2sSGgoScHJldmlvdXNfZmlsZV9uYW1lGBEgASgJIpsBChVSZW5ld0V4YW1wbGVzUmVzcG9uc2USIwoFY2hlY2sYASABKAsyFC5taW1pci52MS5SZW5ld0NoZWNrEhoKA2pvYhgCIAEoCzINLm1pbWlyLnYxLkpvYhIVCg1hZnRlcl9ydW5uaW5nGAMgASgIEhgKEHJlcGxhY2VkX3dhaXRpbmcYBCABKAgSEAoIb3duX2NvcHkYBSABKAgiKwoXTGlzdEV4YW1wbGVGaWxlc1JlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkixgIKC0V4YW1wbGVGaWxlEgoKAmlkGAEgASgJEhEKCWZpbGVfbmFtZRgCIAEoCRIeCgN1c2UYAyABKA4yES5taW1pci52MS5GaWxlVXNlEgwKBHJvd3MYBCABKAMSEgoKYWRkZWRfcm93cxgFIAEoAxISCgpkdXBsaWNhdGVzGAYgASgDEhIKCmNyZWF0ZWRfYnkYByABKAkSLwoLY3JlYXRlX3RpbWUYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBmpvYl9pZBgJIAEoCRInCgpqb2Jfc3RhdHVzGAogASgOMhMubWltaXIudjEuSm9iU3RhdHVzEhYKDnZlcnNpb25fbnVtYmVyGAsgASgFEgwKBGxpdmUYDCABKAgSEAoIYWNjdXJhY3kYDSABKAESDAoEbm90ZRgOIAEoCSK8AQoYTGlzdEV4YW1wbGVGaWxlc1Jlc3BvbnNlEiQKBWZpbGVzGAEgAygLMhUubWltaXIudjEuRXhhbXBsZUZpbGUSEQoJcmVuZXdhYmxlGAIgASgIEg4KBnJlYXNvbhgDIAEoCRIOCgZzb3VyY2UYBCABKAkSIwoEa2luZBgFIAEoDjIVLm1pbWlyLnYxLkRhdGFzZXRLaW5kEiIKB3JlbmV3YWwYBiABKAsyES5taW1pci52MS5SZW5ld2FsIlwKEVNldFJlbmV3YWxSZXF1ZXN0EhAKCG1vZGVsX2lkGAEgASgJEhUKDWV2ZXJ5X3NlY29uZHMYAiABKAMSHgoDdXNlGAMgASgOMhEubWltaXIudjEuRmlsZVVzZSI0ChJTZXRSZW5ld2FsUmVzcG9uc2USHgoFbW9kZWwYASABKAsyDy5taW1pci52MS5Nb2RlbCJBCg9NYWtlUm93c1JlcXVlc3QSEgoKZGF0YXNldF9pZBgBIAEoCRIMCgRyb3dzGAIgASgDEgwKBG5hbWUYAyABKAkiWgoQTWFrZVJvd3NSZXNwb25zZRIiCgdkYXRhc2V0GAEgASgLMhEubWltaXIudjEuRGF0YXNldBIiCgVjaGVjaxgCIAEoCzITLm1pbWlyLnYxLkRhdGFDaGVjayK0AQoTQ2hlY2tEYXRhc2V0UmVxdWVzdBISCgpkYXRhc2V0X2lkGAEgASgJEhMKC3RlbXBsYXRlX2lkGAIgASgJEjcKBW1hdGNoGAMgAygLMigubWltaXIudjEuQ2hlY2tEYXRhc2V0UmVxdWVzdC5NYXRjaEVudHJ5Eg0KBWFwcGx5GAQgASgIGiwKCk1hdGNoRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJeChRDaGVja0RhdGFzZXRSZXNwb25zZRIiCgVjaGVjaxgBIAEoCzITLm1pbWlyLnYxLkRhdGFDaGVjaxIiCgdkYXRhc2V0GAIgASgLMhEubWltaXIudjEuRGF0YXNldCIhChJDb21wYXJlSm9ic1JlcXVlc3QSCwoDaWRzGAEgAygJIlQKE0NvbXBhcmVKb2JzUmVzcG9uc2USGwoEam9icxgBIAMoCzINLm1pbWlyLnYxLkpvYhIPCgdkaWZmZXJzGAIgAygJEg8KB2Jlc3RfaWQYAyABKAkiTAoQU2V0UmVwZWF0UmVxdWVzdBIKCgJpZBgBIAEoCRIWCg5yZXBlYXRfc2Vjb25kcxgCIAEoAxIUCgxtaW5fbmV3X3Jvd3MYAyABKAMiLwoRU2V0UmVwZWF0UmVzcG9uc2USGgoDam9iGAEgASgLMg0ubWltaXIudjEuSm9iItIDCgdEYXRhc2V0EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSIwoEa2luZBgDIAEoDjIVLm1pbWlyLnYxLkRhdGFzZXRLaW5kEgwKBHJvd3MYBCABKAMSEAoIZmVhdHVyZXMYBSADKAkSDgoGbGFiZWxzGAYgAygJEhMKC2lucHV0X3NoYXBlGAcgAygDEg4KBnRhcmdldBgIIAEoCRISCgpzaXplX2J5dGVzGAkgASgDEi8KC2NyZWF0ZV90aW1lGAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZkcml2ZXIYDCABKAkSDQoFcXVlcnkYDSABKAkSMAoMcmVmcmVzaF90aW1lGA4gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIVCg1hcmNoaXRlY3R1cmVzGAsgAygJEiEKB2NvbHVtbnMYDyADKAsyEC5taW1pci52MS5Db2x1bW4SFQoNbnVtYmVyX3RhcmdldBgQIAEoCBIPCgdza2lwcGVkGBEgASgDEigKB3N0b3JhZ2UYEiABKAsyFy5taW1pci52MS5TdG9yYWdlU291cmNlEhEKCW1hZGVfZnJvbRgTIAEoCSJRCg1TdG9yYWdlU291cmNlEhAKCHByb3ZpZGVyGAEgASgJEhAKCGVuZHBvaW50GAIgASgJEg4KBmJ1Y2tldBgDIAEoCRIMCgRwYXRoGAQgASgJIhUKE0xpc3REYXRhc2V0c1JlcXVlc3QiOwoUTGlzdERhdGFzZXRzUmVzcG9uc2USIwoIZGF0YXNldHMYASADKAsyES5taW1pci52MS5EYXRhc2V0Ih8KEUdldERhdGFzZXRSZXF1ZXN0EgoKAmlkGAEgASgJIlcKEkdldERhdGFzZXRSZXNwb25zZRIiCgdkYXRhc2V0GAEgASgLMhEubWltaXIudjEuRGF0YXNldBIdCgZzYW1wbGUYAiADKAsyDS5taW1pci52MS5Sb3ciFQoDUm93Eg4KBnZhbHVlcxgBIAMoCSKUAgoUQ3JlYXRlRGF0YXNldFJlcXVlc3QSDAoEbmFtZRgBIAEoCRIjCgRraW5kGAIgASgOMhUubWltaXIudjEuRGF0YXNldEtpbmQSCwoDY3N2GAMgASgMEg4KBnRhcmdldBgEIAEoCRIoCgpjb25uZWN0aW9uGAUgASgLMhQubWltaXIudjEuQ29ubmVjdGlvbhINCgVxdWVyeRgGIAEoCRIPCgdhcmNoaXZlGAcgASgMEhMKC3RlbXBsYXRlX2lkGAggASgJEg8KB2V4YW1wbGUYCSABKAgSIAoGYnVja2V0GAogASgLMhAubWltaXIudjEuQnVja2V0EgwKBHBhdGgYCyABKAkSDAoEdGV4dBgMIAEoDCKSAQoGQnVja2V0EhAKCHByb3ZpZGVyGAEgASgJEhAKCGVuZHBvaW50GAIgASgJEg4KBnJlZ2lvbhgDIAEoCRISCgphY2NvdW50X2lkGAQgASgJEg4KBmJ1Y2tldBgFIAEoCRIVCg1hY2Nlc3Nfa2V5X2lkGAYgASgJEhkKEXNlY3JldF9hY2Nlc3Nfa2V5GAcgASgJImgKEVRlc3RCdWNrZXRSZXF1ZXN0EiAKBmJ1Y2tldBgBIAEoCzIQLm1pbWlyLnYxLkJ1Y2tldBIMCgRwYXRoGAIgASgJEiMKBGtpbmQYAyABKA4yFS5taW1pci52MS5EYXRhc2V0S2luZCKEAQoSVGVzdEJ1Y2tldFJlc3BvbnNlEg0KBWZpbGVzGAEgASgDEhIKCnNpemVfYnl0ZXMYAiABKAMSDQoFbmFtZXMYAyADKAkSDwoHY29sdW1ucxgEIAMoCRIdCgZzYW1wbGUYBSADKAsyDS5taW1pci52MS5Sb3cSDAoEcm93cxgGIAEoAyIpCgpDb25uZWN0aW9uEg4KBmRyaXZlchgBIAEoCRILCgNkc24YAiABKAkiSwoQVGVzdFF1ZXJ5UmVxdWVzdBIoCgpjb25uZWN0aW9uGAEgASgLMhQubWltaXIudjEuQ29ubmVjdGlvbhINCgVxdWVyeRgCIAEoCSJRChFUZXN0UXVlcnlSZXNwb25zZRIPCgdjb2x1bW5zGAEgAygJEh0KBnNhbXBsZRgCIAMoCzINLm1pbWlyLnYxLlJvdxIMCgRyb3dzGAMgASgDIiMKFVJlZnJlc2hEYXRhc2V0UmVxdWVzdBIKCgJpZBgBIAEoCSI8ChZSZWZyZXNoRGF0YXNldFJlc3BvbnNlEiIKB2RhdGFzZXQYASABKAsyES5taW1pci52MS5EYXRhc2V0Il8KFUNyZWF0ZURhdGFzZXRSZXNwb25zZRIiCgdkYXRhc2V0GAEgASgLMhEubWltaXIudjEuRGF0YXNldBIiCgVjaGVjaxgCIAEoCzITLm1pbWlyLnYxLkRhdGFDaGVjayIiChREZWxldGVEYXRhc2V0UmVxdWVzdBIKCgJpZBgBIAEoCSIXChVEZWxldGVEYXRhc2V0UmVzcG9uc2UixgEKEFRyYWluaW5nU2V0dGluZ3MSDgoGZXBvY2hzGAEgASgFEhIKCmJhdGNoX3NpemUYAiABKAUSFQoNbGVhcm5pbmdfcmF0ZRgDIAEoARIQCghob2xkX291dBgEIAEoARIfCgZsYXllcnMYBSADKAsyDy5taW1pci52MS5MYXllchIPCgdiYWxhbmNlGAYgASgIEiMKBXJ1bGVzGAcgAygLMhQubWltaXIudjEuQ29sdW1uUnVsZRIOCgZncm91cHMYCCABKAUiLwoKQ29sdW1uUnVsZRIOCgZjb2x1bW4YASABKAkSEQoJZGlyZWN0aW9uGAIgASgJIjIKBUxheWVyEgwKBGtpbmQYASABKAkSDQoFdW5pdHMYAiABKAUSDAoEcmF0ZRgDIAEoASJ+CgtFcG9jaFJlc3VsdBINCgVlcG9jaBgBIAEoBRIMCgRsb3NzGAIgASgBEhAKCGFjY3VyYWN5GAMgASgBEhAKCHZhbF9sb3NzGAQgASgBEhcKD2R1cmF0aW9uX21pbGxpcxgFIAEoAxIVCg10eXBpY2FsX2Vycm9yGAYgASgBIvUGCgNKb2ISCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCRIUCgxhcmNoaXRlY3R1cmUYBCABKAkSEgoKZGF0YXNldF9pZBgFIAEoCRIUCgxkYXRhc2V0X25hbWUYBiABKAkSLAoIc2V0dGluZ3MYByABKAsyGi5taW1pci52MS5UcmFpbmluZ1NldHRpbmdzEiMKBnN0YXR1cxgIIAEoDjITLm1pbWlyLnYxLkpvYlN0YXR1cxINCgVlcnJvchgJIAEoCRINCgVlcG9jaBgKIAEoBRImCgdoaXN0b3J5GAsgAygLMhUubWltaXIudjEuRXBvY2hSZXN1bHQSEAoIbW9kZWxfaWQYDCABKAkSEgoKY3JlYXRlZF9ieRgNIAEoCRIvCgtjcmVhdGVfdGltZRgOIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKc3RhcnRfdGltZRgPIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kX3RpbWUYECABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCGFjY3VyYWN5GBEgASgBEhcKD3N0ZXBzX3Blcl9lcG9jaBgSIAEoBRIMCgRzdGVwGBMgASgFEg4KBndvcmtlchgUIAEoCRIWCg5yZXBlYXRfc2Vjb25kcxgVIAEoAxIxCg1uZXh0X3J1bl90aW1lGBYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCglwYXJlbnRfaWQYFyABKAkSFQoNYmFzZV9tb2RlbF9pZBgYIAEoCRIMCgRub3RlGBkgASgJEg4KBnJ1bl9vbhgaIAEoCRIUCgxtaW5fbmV3X3Jvd3MYGyABKAMSFAoMdHJhaW5lZF9yb3dzGBwgASgDEi4KCmNoZWNrX3RpbWUYHSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhIKCmNoZWNrX25vdGUYHiABKAkSIwoGcmVwb3J0GB8gASgLMhMubWltaXIudjEuUnVuUmVwb3J0EhsKE3N0YXJ0X2Zyb21fbW9kZWxfaWQYICABKAkSIwoEZmlsZRghIAEoCzIVLm1pbWlyLnYxLkV4YW1wbGVGaWxlIu0GCglSdW5SZXBvcnQSDAoEa2luZBgBIAEoCRIQCghleGFtcGxlcxgCIAEoAxITCgtvbl90cmFpbmluZxgDIAEoCBIaChJtaWxsaXNfcGVyX2V4YW1wbGUYBCABKAESEgoKc2l6ZV9ieXRlcxgFIAEoAxIQCghhY2N1cmFjeRgGIAEoARIQCghtYWNyb19mMRgHIAEoARIQCghsb2dfbG9zcxgIIAEoARIlCgdjbGFzc2VzGAkgAygLMhQubWltaXIudjEuQ2xhc3NTY29yZRIpCgljb25mdXNpb24YCiADKAsyFi5taW1pci52MS5Db25mdXNpb25Sb3cSCwoDbWFlGAsgASgBEgwKBHJtc2UYDCABKAESCgoCcjIYDSABKAESEAoId2l0aGluMTAYDiABKAESJAoGcG9pbnRzGA8gAygLMhQubWltaXIudjEuR3Vlc3NQb2ludBIJCgFrGBAgASgFEg4KBmhpdF9hdBgRIAMoARILCgNtcnIYEiABKAESDAoEbmRjZxgTIAEoARIMCgRtYWRlGBQgASgDEhQKDGFjY3VyYWN5X2xvdxgVIAEoARIVCg1hY2N1cmFjeV9oaWdoGBYgASgBEg8KB21hZV9sb3cYFyABKAESEAoIbWFlX2hpZ2gYGCABKAESEAoIYmFzZWxpbmUYGSABKAESFgoOYmFzZWxpbmVfbGFiZWwYGiABKAkSDgoGY29waWVzGBsgASgDEgwKBGFwNTAYHCABKAESDAoEYXA3NRgdIAEoARIOCgZ0b2tlbnMYHiABKAMSFwoPYmVmb3JlX2FjY3VyYWN5GB8gASgBEhMKC2JlZm9yZV9sb3NzGCAgASgBEiUKBmN1cnZlcxghIAMoCzIVLm1pbWlyLnYxLkFuc3dlckN1cnZlEg8KB2xlYXJuZWQYIiADKAMSJQoGZ3JvdXBzGCMgASgLMhUubWltaXIudjEuR3JvdXBSZXBvcnQSEwoLcGxhbl9sb2dnZWQYJCABKAESEgoKcGxhbl92YWx1ZRglIAEoARIQCghwbGFuX2xvdxgmIAEoARIRCglwbGFuX2hpZ2gYJyABKAESFgoOcGxhbl9lZmZlY3RpdmUYKCABKAESEwoLcGxhbl9hZ3JlZXMYKSABKAESEgoKcGxhbl9zdGVwcxgqIAEoASK5AQoLR3JvdXBSZXBvcnQSDAoEcm93cxgBIAEoAxIgCgRmaXRzGAIgAygLMhIubWltaXIudjEuR3JvdXBGaXQSDgoGY2hvc2VuGAMgASgFEg4KBmZvcmNlZBgEIAEoCBImCgZncm91cHMYBSADKAsyFi5taW1pci52MS5Hcm91cFN1bW1hcnkSJAoGcG9pbnRzGAYgAygLMhQubWltaXIudjEuR3JvdXBQb2ludBIMCgRrZXB0GAcgASgBIjQKCEdyb3VwRml0EgkKAWsYASABKAUSDQoFc2NvcmUYAiABKAESDgoGbWV0aG9kGAMgASgJIm8KDEdyb3VwU3VtbWFyeRIMCgRuYW1lGAEgASgJEgwKBHJvd3MYAiABKAMSCwoDZml0GAMgASgBEhAKCGZpdF9iaW5zGAQgAygDEiQKBnRyYWl0cxgFIAMoCzIULm1pbWlyLnYxLkdyb3VwVHJhaXQiYAoKR3JvdXBUcmFpdBIOCgZjb2x1bW4YASABKAkSDAoEa2luZBgCIAEoCRINCgV2YWx1ZRgDIAEoCRINCgVncm91cBgEIAEoARILCgNhbGwYBSABKAESCQoBehgGIAEoASI+CgpHcm91cFBvaW50EgkKAXgYASABKAISCQoBeRgCIAEoAhINCgVncm91cBgDIAEoBRILCgNmaXQYBCABKAIiOQoLQW5zd2VyQ3VydmUSDQoFbGFiZWwYASABKAkSDAoEcmVhbBgCIAMoAxINCgVvdGhlchgDIAMoAyJ0CgpDbGFzc1Njb3JlEg0KBWxhYmVsGAEgASgJEhEKCXByZWNpc2lvbhgCIAEoARIOCgZyZWNhbGwYAyABKAESCgoCZjEYBCABKAESDwoHc3VwcG9ydBgFIAEoAxIKCgJhcBgGIAEoARILCgNhdWMYByABKAEiHgoMQ29uZnVzaW9uUm93Eg4KBmNvdW50cxgBIAMoAyIpCgpHdWVzc1BvaW50EgwKBHJlYWwYASABKAESDQoFZ3Vlc3MYAiABKAEiEQoPTGlzdEpvYnNSZXF1ZXN0Ii8KEExpc3RKb2JzUmVzcG9uc2USGwoEam9icxgBIAMoCzINLm1pbWlyLnYxLkpvYiIbCg1HZXRKb2JSZXF1ZXN0EgoKAmlkGAEgASgJIiwKDkdldEpvYlJlc3BvbnNlEhoKA2pvYhgBIAEoCzINLm1pbWlyLnYxLkpvYiKCAgoQQ3JlYXRlSm9iUmVxdWVzdBIMCgRuYW1lGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJEhQKDGFyY2hpdGVjdHVyZRgDIAEoCRISCgpkYXRhc2V0X2lkGAQgASgJEiwKCHNldHRpbmdzGAUgASgLMhoubWltaXIudjEuVHJhaW5pbmdTZXR0aW5ncxIWCg5yZXBlYXRfc2Vjb25kcxgGIAEoAxIRCgl3b3JrZXJfaWQYByABKAkSFAoMbWluX25ld19yb3dzGAggASgDEhUKDWJhc2VfbW9kZWxfaWQYCSABKAkSGwoTc3RhcnRfZnJvbV9tb2RlbF9pZBgKIAEoCSIvChFDcmVhdGVKb2JSZXNwb25zZRIaCgNqb2IYASABKAsyDS5taW1pci52MS5Kb2IiHgoQQ2FuY2VsSm9iUmVxdWVzdBIKCgJpZBgBIAEoCSIvChFDYW5jZWxKb2JSZXNwb25zZRIaCgNqb2IYASABKAsyDS5taW1pci52MS5Kb2IiHgoQUmVzdW1lSm9iUmVxdWVzdBIKCgJpZBgBIAEoCSIvChFSZXN1bWVKb2JSZXNwb25zZRIaCgNqb2IYASABKAsyDS5taW1pci52MS5Kb2IiHgoQRGVsZXRlSm9iUmVxdWVzdBIKCgJpZBgBIAEoCSITChFEZWxldGVKb2JSZXNwb25zZSraAQoLRGF0YXNldEtpbmQSHAoYREFUQVNFVF9LSU5EX1VOU1BFQ0lGSUVEEAASFgoSREFUQVNFVF9LSU5EX1RBQkxFEAESFgoSREFUQVNFVF9LSU5EX01OSVNUEAISFwoTREFUQVNFVF9LSU5EX1BIT1RPUxADEhwKGERBVEFTRVRfS0lORF9QSE9UT19UQUJMRRAEEhUKEURBVEFTRVRfS0lORF9URVhUEAUSFwoTREFUQVNFVF9LSU5EX1NPVU5EUxAGEhYKEkRBVEFTRVRfS0lORF9CT1hFUxAHKqEBCglKb2JTdGF0dXMSGgoWSk9CX1NUQVRVU19VTlNQRUNJRklFRBAAEhUKEUpPQl9TVEFUVVNfUVVFVUVEEAESFgoSSk9CX1NUQVRVU19SVU5OSU5HEAISGAoUSk9CX1NUQVRVU19TVUNDRUVERUQQAxIVChFKT0JfU1RBVFVTX0ZBSUxFRBAEEhgKFEpPQl9TVEFUVVNfQ0FOQ0VMTEVEEAUyxwcKDkRhdGFzZXRTZXJ2aWNlElIKDExpc3REYXRhc2V0cxIdLm1pbWlyLnYxLkxpc3REYXRhc2V0c1JlcXVlc3QaHi5taW1pci52MS5MaXN0RGF0YXNldHNSZXNwb25zZSIDkAIBEkwKCkdldERhdGFzZXQSGy5taW1pci52MS5HZXREYXRhc2V0UmVxdWVzdBocLm1pbWlyLnYxLkdldERhdGFzZXRSZXNwb25zZSIDkAIBElAKDUNyZWF0ZURhdGFzZXQSHi5taW1pci52MS5DcmVhdGVEYXRhc2V0UmVxdWVzdBofLm1pbWlyLnYxLkNyZWF0ZURhdGFzZXRSZXNwb25zZRJQCg1EZWxldGVEYXRhc2V0Eh4ubWltaXIudjEuRGVsZXRlRGF0YXNldFJlcXVlc3QaHy5taW1pci52MS5EZWxldGVEYXRhc2V0UmVzcG9uc2USRAoJVGVzdFF1ZXJ5EhoubWltaXIudjEuVGVzdFF1ZXJ5UmVxdWVzdBobLm1pbWlyLnYxLlRlc3RRdWVyeVJlc3BvbnNlElMKDlJlZnJlc2hEYXRhc2V0Eh8ubWltaXIudjEuUmVmcmVzaERhdGFzZXRSZXF1ZXN0GiAubWltaXIudjEuUmVmcmVzaERhdGFzZXRSZXNwb25zZRJHCgpUZXN0QnVja2V0EhsubWltaXIudjEuVGVzdEJ1Y2tldFJlcXVlc3QaHC5taW1pci52MS5UZXN0QnVja2V0UmVzcG9uc2USTQoMQ2hlY2tEYXRhc2V0Eh0ubWltaXIudjEuQ2hlY2tEYXRhc2V0UmVxdWVzdBoeLm1pbWlyLnYxLkNoZWNrRGF0YXNldFJlc3BvbnNlEkEKCE1ha2VSb3dzEhkubWltaXIudjEuTWFrZVJvd3NSZXF1ZXN0GhoubWltaXIudjEuTWFrZVJvd3NSZXNwb25zZRJQCg1SZW5ld0V4YW1wbGVzEh4ubWltaXIudjEuUmVuZXdFeGFtcGxlc1JlcXVlc3QaHy5taW1pci52MS5SZW5ld0V4YW1wbGVzUmVzcG9uc2USXgoQTGlzdEV4YW1wbGVGaWxlcxIhLm1pbWlyLnYxLkxpc3RFeGFtcGxlRmlsZXNSZXF1ZXN0GiIubWltaXIudjEuTGlzdEV4YW1wbGVGaWxlc1Jlc3BvbnNlIgOQAgESRwoKU2V0UmVuZXdhbBIbLm1pbWlyLnYxLlNldFJlbmV3YWxSZXF1ZXN0GhwubWltaXIudjEuU2V0UmVuZXdhbFJlc3BvbnNlMsoECg9UcmFpbmluZ1NlcnZpY2USRgoITGlzdEpvYnMSGS5taW1pci52MS5MaXN0Sm9ic1JlcXVlc3QaGi5taW1pci52MS5MaXN0Sm9ic1Jlc3BvbnNlIgOQAgESQAoGR2V0Sm9iEhcubWltaXIudjEuR2V0Sm9iUmVxdWVzdBoYLm1pbWlyLnYxLkdldEpvYlJlc3BvbnNlIgOQAgESRAoJQ3JlYXRlSm9iEhoubWltaXIudjEuQ3JlYXRlSm9iUmVxdWVzdBobLm1pbWlyLnYxLkNyZWF0ZUpvYlJlc3BvbnNlEkQKCUNhbmNlbEpvYhIaLm1pbWlyLnYxLkNhbmNlbEpvYlJlcXVlc3QaGy5taW1pci52MS5DYW5jZWxKb2JSZXNwb25zZRJECglSZXN1bWVKb2ISGi5taW1pci52MS5SZXN1bWVKb2JSZXF1ZXN0GhsubWltaXIudjEuUmVzdW1lSm9iUmVzcG9uc2USRAoJRGVsZXRlSm9iEhoubWltaXIudjEuRGVsZXRlSm9iUmVxdWVzdBobLm1pbWlyLnYxLkRlbGV0ZUpvYlJlc3BvbnNlEkQKCVNldFJlcGVhdBIaLm1pbWlyLnYxLlNldFJlcGVhdFJlcXVlc3QaGy5taW1pci52MS5TZXRSZXBlYXRSZXNwb25zZRJPCgtDb21wYXJlSm9icxIcLm1pbWlyLnYxLkNvbXBhcmVKb2JzUmVxdWVzdBodLm1pbWlyLnYxLkNvbXBhcmVKb2JzUmVzcG9uc2UiA5ACAUI3WjVnaXRodWIuY29tL2dzb3VsdGFuL21pbWlyLXNlcnZlci9nZW4vbWltaXIvdjE7bWltaXJ2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_mimir_v1_model, file_mimir_v1_template]);
 
 /**
  * @generated from message mimir.v1.RenewExamplesRequest
@@ -1386,6 +1386,14 @@ export type TrainingSettings = Message<"mimir.v1.TrainingSettings"> & {
    * @generated from field: repeated mimir.v1.ColumnRule rules = 7;
    */
   rules: ColumnRule[];
+
+  /**
+   * groups, from 2 to 8, is how many groups a grouping model makes, in
+   * place of the number that fits best. 0 picks the best.
+   *
+   * @generated from field: int32 groups = 8;
+   */
+  groups: number;
 };
 
 /**
@@ -1961,6 +1969,14 @@ export type RunReport = Message<"mimir.v1.RunReport"> & {
   learned: bigint[];
 
   /**
+   * Grouping models (kind "groups"): how its groups came out. They were
+   * found in every row, so examples counts them all and on_training is set.
+   *
+   * @generated from field: mimir.v1.GroupReport groups = 35;
+   */
+  groups?: GroupReport | undefined;
+
+  /**
    * Models that plan step by step (kind "plan"), per journey kept aside,
    * which examples counts: plan_logged is the mean total a journey brought
    * as it was done, plan_value what it would likely have brought following
@@ -1970,37 +1986,37 @@ export type RunReport = Message<"mimir.v1.RunReport"> & {
    * share of steps where the model picks what was done, and plan_steps the
    * steps a journey has on average.
    *
-   * @generated from field: double plan_logged = 35;
+   * @generated from field: double plan_logged = 36;
    */
   planLogged: number;
 
   /**
-   * @generated from field: double plan_value = 36;
+   * @generated from field: double plan_value = 37;
    */
   planValue: number;
 
   /**
-   * @generated from field: double plan_low = 37;
+   * @generated from field: double plan_low = 38;
    */
   planLow: number;
 
   /**
-   * @generated from field: double plan_high = 38;
+   * @generated from field: double plan_high = 39;
    */
   planHigh: number;
 
   /**
-   * @generated from field: double plan_effective = 39;
+   * @generated from field: double plan_effective = 40;
    */
   planEffective: number;
 
   /**
-   * @generated from field: double plan_agrees = 40;
+   * @generated from field: double plan_agrees = 41;
    */
   planAgrees: number;
 
   /**
-   * @generated from field: double plan_steps = 41;
+   * @generated from field: double plan_steps = 42;
    */
   planSteps: number;
 };
@@ -2011,6 +2027,223 @@ export type RunReport = Message<"mimir.v1.RunReport"> & {
  */
 export const RunReportSchema: GenMessage<RunReport> = /*@__PURE__*/
   messageDesc(file_mimir_v1_training, 40);
+
+/**
+ * GroupReport is what a grouping's pictures show.
+ *
+ * @generated from message mimir.v1.GroupReport
+ */
+export type GroupReport = Message<"mimir.v1.GroupReport"> & {
+  /**
+   * rows is how many rows were grouped.
+   *
+   * @generated from field: int64 rows = 1;
+   */
+  rows: bigint;
+
+  /**
+   * fits score each number of groups tried, 2 to 8, by the mean
+   * silhouette of its best grouping: how much nearer each row is to its
+   * own group than to the next nearest, -1 to 1.
+   *
+   * @generated from field: repeated mimir.v1.GroupFit fits = 2;
+   */
+  fits: GroupFit[];
+
+  /**
+   * chosen is how many groups the model makes; forced says that number
+   * was set when teaching, rather than picked as the best fit.
+   *
+   * @generated from field: int32 chosen = 3;
+   */
+  chosen: number;
+
+  /**
+   * @generated from field: bool forced = 4;
+   */
+  forced: boolean;
+
+  /**
+   * groups describe each group, in the model's order.
+   *
+   * @generated from field: repeated mimir.v1.GroupSummary groups = 5;
+   */
+  groups: GroupSummary[];
+
+  /**
+   * points place a sample of rows, at most 400, on the two sides they
+   * spread most on (principal components); kept is the share of the
+   * spread those two keep, 0 to 1.
+   *
+   * @generated from field: repeated mimir.v1.GroupPoint points = 6;
+   */
+  points: GroupPoint[];
+
+  /**
+   * @generated from field: double kept = 7;
+   */
+  kept: number;
+};
+
+/**
+ * Describes the message mimir.v1.GroupReport.
+ * Use `create(GroupReportSchema)` to create a new message.
+ */
+export const GroupReportSchema: GenMessage<GroupReport> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_training, 41);
+
+/**
+ * @generated from message mimir.v1.GroupFit
+ */
+export type GroupFit = Message<"mimir.v1.GroupFit"> & {
+  /**
+   * @generated from field: int32 k = 1;
+   */
+  k: number;
+
+  /**
+   * @generated from field: double score = 2;
+   */
+  score: number;
+
+  /**
+   * method is "k-means" or "ward" (Ward's hierarchy).
+   *
+   * @generated from field: string method = 3;
+   */
+  method: string;
+};
+
+/**
+ * Describes the message mimir.v1.GroupFit.
+ * Use `create(GroupFitSchema)` to create a new message.
+ */
+export const GroupFitSchema: GenMessage<GroupFit> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_training, 42);
+
+/**
+ * @generated from message mimir.v1.GroupSummary
+ */
+export type GroupSummary = Message<"mimir.v1.GroupSummary"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: int64 rows = 2;
+   */
+  rows: bigint;
+
+  /**
+   * fit is its rows' mean silhouette; fit_bins count a sample of them by
+   * silhouette in 20 even steps from -1 to 1.
+   *
+   * @generated from field: double fit = 3;
+   */
+  fit: number;
+
+  /**
+   * @generated from field: repeated int64 fit_bins = 4;
+   */
+  fitBins: bigint[];
+
+  /**
+   * traits are what sets it apart most, most first, at most 4.
+   *
+   * @generated from field: repeated mimir.v1.GroupTrait traits = 5;
+   */
+  traits: GroupTrait[];
+};
+
+/**
+ * Describes the message mimir.v1.GroupSummary.
+ * Use `create(GroupSummarySchema)` to create a new message.
+ */
+export const GroupSummarySchema: GenMessage<GroupSummary> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_training, 43);
+
+/**
+ * GroupTrait is a column whose values differ in a group from all the
+ * rows: a number column's average in the group and everywhere, or the
+ * share of rows saying yes (a yes-or-no column) or holding value (a
+ * category column). z is how far the group lies from everyone, in
+ * standard deviations.
+ *
+ * @generated from message mimir.v1.GroupTrait
+ */
+export type GroupTrait = Message<"mimir.v1.GroupTrait"> & {
+  /**
+   * @generated from field: string column = 1;
+   */
+  column: string;
+
+  /**
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string value = 3;
+   */
+  value: string;
+
+  /**
+   * @generated from field: double group = 4;
+   */
+  group: number;
+
+  /**
+   * @generated from field: double all = 5;
+   */
+  all: number;
+
+  /**
+   * @generated from field: double z = 6;
+   */
+  z: number;
+};
+
+/**
+ * Describes the message mimir.v1.GroupTrait.
+ * Use `create(GroupTraitSchema)` to create a new message.
+ */
+export const GroupTraitSchema: GenMessage<GroupTrait> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_training, 44);
+
+/**
+ * @generated from message mimir.v1.GroupPoint
+ */
+export type GroupPoint = Message<"mimir.v1.GroupPoint"> & {
+  /**
+   * @generated from field: float x = 1;
+   */
+  x: number;
+
+  /**
+   * @generated from field: float y = 2;
+   */
+  y: number;
+
+  /**
+   * @generated from field: int32 group = 3;
+   */
+  group: number;
+
+  /**
+   * fit is the row's silhouette.
+   *
+   * @generated from field: float fit = 4;
+   */
+  fit: number;
+};
+
+/**
+ * Describes the message mimir.v1.GroupPoint.
+ * Use `create(GroupPointSchema)` to create a new message.
+ */
+export const GroupPointSchema: GenMessage<GroupPoint> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_training, 45);
 
 /**
  * AnswerCurve counts a label's scored examples by the chance the model
@@ -2041,7 +2274,7 @@ export type AnswerCurve = Message<"mimir.v1.AnswerCurve"> & {
  * Use `create(AnswerCurveSchema)` to create a new message.
  */
 export const AnswerCurveSchema: GenMessage<AnswerCurve> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 41);
+  messageDesc(file_mimir_v1_training, 46);
 
 /**
  * @generated from message mimir.v1.ClassScore
@@ -2096,7 +2329,7 @@ export type ClassScore = Message<"mimir.v1.ClassScore"> & {
  * Use `create(ClassScoreSchema)` to create a new message.
  */
 export const ClassScoreSchema: GenMessage<ClassScore> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 42);
+  messageDesc(file_mimir_v1_training, 47);
 
 /**
  * @generated from message mimir.v1.ConfusionRow
@@ -2113,7 +2346,7 @@ export type ConfusionRow = Message<"mimir.v1.ConfusionRow"> & {
  * Use `create(ConfusionRowSchema)` to create a new message.
  */
 export const ConfusionRowSchema: GenMessage<ConfusionRow> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 43);
+  messageDesc(file_mimir_v1_training, 48);
 
 /**
  * GuessPoint is one real answer and the model's guess.
@@ -2137,7 +2370,7 @@ export type GuessPoint = Message<"mimir.v1.GuessPoint"> & {
  * Use `create(GuessPointSchema)` to create a new message.
  */
 export const GuessPointSchema: GenMessage<GuessPoint> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 44);
+  messageDesc(file_mimir_v1_training, 49);
 
 /**
  * @generated from message mimir.v1.ListJobsRequest
@@ -2150,7 +2383,7 @@ export type ListJobsRequest = Message<"mimir.v1.ListJobsRequest"> & {
  * Use `create(ListJobsRequestSchema)` to create a new message.
  */
 export const ListJobsRequestSchema: GenMessage<ListJobsRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 45);
+  messageDesc(file_mimir_v1_training, 50);
 
 /**
  * @generated from message mimir.v1.ListJobsResponse
@@ -2167,7 +2400,7 @@ export type ListJobsResponse = Message<"mimir.v1.ListJobsResponse"> & {
  * Use `create(ListJobsResponseSchema)` to create a new message.
  */
 export const ListJobsResponseSchema: GenMessage<ListJobsResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 46);
+  messageDesc(file_mimir_v1_training, 51);
 
 /**
  * @generated from message mimir.v1.GetJobRequest
@@ -2184,7 +2417,7 @@ export type GetJobRequest = Message<"mimir.v1.GetJobRequest"> & {
  * Use `create(GetJobRequestSchema)` to create a new message.
  */
 export const GetJobRequestSchema: GenMessage<GetJobRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 47);
+  messageDesc(file_mimir_v1_training, 52);
 
 /**
  * @generated from message mimir.v1.GetJobResponse
@@ -2201,7 +2434,7 @@ export type GetJobResponse = Message<"mimir.v1.GetJobResponse"> & {
  * Use `create(GetJobResponseSchema)` to create a new message.
  */
 export const GetJobResponseSchema: GenMessage<GetJobResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 48);
+  messageDesc(file_mimir_v1_training, 53);
 
 /**
  * @generated from message mimir.v1.CreateJobRequest
@@ -2283,7 +2516,7 @@ export type CreateJobRequest = Message<"mimir.v1.CreateJobRequest"> & {
  * Use `create(CreateJobRequestSchema)` to create a new message.
  */
 export const CreateJobRequestSchema: GenMessage<CreateJobRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 49);
+  messageDesc(file_mimir_v1_training, 54);
 
 /**
  * @generated from message mimir.v1.CreateJobResponse
@@ -2300,7 +2533,7 @@ export type CreateJobResponse = Message<"mimir.v1.CreateJobResponse"> & {
  * Use `create(CreateJobResponseSchema)` to create a new message.
  */
 export const CreateJobResponseSchema: GenMessage<CreateJobResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 50);
+  messageDesc(file_mimir_v1_training, 55);
 
 /**
  * @generated from message mimir.v1.CancelJobRequest
@@ -2317,7 +2550,7 @@ export type CancelJobRequest = Message<"mimir.v1.CancelJobRequest"> & {
  * Use `create(CancelJobRequestSchema)` to create a new message.
  */
 export const CancelJobRequestSchema: GenMessage<CancelJobRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 51);
+  messageDesc(file_mimir_v1_training, 56);
 
 /**
  * @generated from message mimir.v1.CancelJobResponse
@@ -2334,7 +2567,7 @@ export type CancelJobResponse = Message<"mimir.v1.CancelJobResponse"> & {
  * Use `create(CancelJobResponseSchema)` to create a new message.
  */
 export const CancelJobResponseSchema: GenMessage<CancelJobResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 52);
+  messageDesc(file_mimir_v1_training, 57);
 
 /**
  * @generated from message mimir.v1.ResumeJobRequest
@@ -2351,7 +2584,7 @@ export type ResumeJobRequest = Message<"mimir.v1.ResumeJobRequest"> & {
  * Use `create(ResumeJobRequestSchema)` to create a new message.
  */
 export const ResumeJobRequestSchema: GenMessage<ResumeJobRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 53);
+  messageDesc(file_mimir_v1_training, 58);
 
 /**
  * @generated from message mimir.v1.ResumeJobResponse
@@ -2368,7 +2601,7 @@ export type ResumeJobResponse = Message<"mimir.v1.ResumeJobResponse"> & {
  * Use `create(ResumeJobResponseSchema)` to create a new message.
  */
 export const ResumeJobResponseSchema: GenMessage<ResumeJobResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 54);
+  messageDesc(file_mimir_v1_training, 59);
 
 /**
  * @generated from message mimir.v1.DeleteJobRequest
@@ -2385,7 +2618,7 @@ export type DeleteJobRequest = Message<"mimir.v1.DeleteJobRequest"> & {
  * Use `create(DeleteJobRequestSchema)` to create a new message.
  */
 export const DeleteJobRequestSchema: GenMessage<DeleteJobRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 55);
+  messageDesc(file_mimir_v1_training, 60);
 
 /**
  * @generated from message mimir.v1.DeleteJobResponse
@@ -2398,7 +2631,7 @@ export type DeleteJobResponse = Message<"mimir.v1.DeleteJobResponse"> & {
  * Use `create(DeleteJobResponseSchema)` to create a new message.
  */
 export const DeleteJobResponseSchema: GenMessage<DeleteJobResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_training, 56);
+  messageDesc(file_mimir_v1_training, 61);
 
 /**
  * DatasetKind says where a dataset's examples come from.
