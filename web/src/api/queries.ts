@@ -47,6 +47,7 @@ export const databaseInfo = createQueryOptions(SettingsService.method.getDatabas
 
 export const listDatasets = createQueryOptions(DatasetService.method.listDatasets, {}, { transport });
 export const getDataset = (id: string) => createQueryOptions(DatasetService.method.getDataset, { id }, { transport });
+export const exampleFiles = (modelId: string) => createQueryOptions(DatasetService.method.listExampleFiles, { modelId }, { transport });
 export const listJobs = createQueryOptions(TrainingService.method.listJobs, {}, { transport });
 export const getJob = (id: string) => createQueryOptions(TrainingService.method.getJob, { id }, { transport });
 export const compareJobs = (ids: string[]) => createQueryOptions(TrainingService.method.compareJobs, { ids }, { transport });

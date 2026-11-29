@@ -22,6 +22,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store/db/dataset"
 	"github.com/gsoultan/mimir-server/internal/store/db/delivery"
 	"github.com/gsoultan/mimir-server/internal/store/db/document"
+	"github.com/gsoultan/mimir-server/internal/store/db/examplefile"
 	"github.com/gsoultan/mimir-server/internal/store/db/model"
 	"github.com/gsoultan/mimir-server/internal/store/db/modelversion"
 	"github.com/gsoultan/mimir-server/internal/store/db/passage"
@@ -76,8 +77,9 @@ var FlushOrder = map[string]int{
 	"collections":             26,
 	"data_checks":             27,
 	"documents":               28,
-	"model_versions":          29,
-	"passages":                30,
+	"example_files":           29,
+	"model_versions":          30,
+	"passages":                31,
 }
 
 // NewUnit stages writes across this context and flushes them in foreign-key
@@ -1985,6 +1987,123 @@ func (p DocumentWithTeamQuery) All(ctx context.Context, ex runtime.Executor) ([]
 			return nil, fmt.Errorf("storm: %s references a missing %s row", "documents", "teams")
 		}
 		out[i].Team = &targets[j]
+	}
+	return out, nil
+}
+
+// ExampleFileWithModelRow is example_files with its Model loaded.
+type ExampleFileWithModelRow struct {
+	examplefile.Row
+	Model model.Row
+}
+
+type ExampleFileWithModelQuery struct {
+	q examplefile.Query
+}
+
+// ExampleFileWithModel starts the plan.
+func ExampleFileWithModel() ExampleFileWithModelQuery {
+	return ExampleFileWithModelQuery{q: examplefile.New()}
+}
+
+func (p ExampleFileWithModelQuery) Where(ps ...examplefile.Pred) ExampleFileWithModelQuery {
+	p.q = p.q.Where(ps...)
+	return p
+}
+
+func (p ExampleFileWithModelQuery) WhereIf(cond bool, pr examplefile.Pred) ExampleFileWithModelQuery {
+	p.q = p.q.WhereIf(cond, pr)
+	return p
+}
+
+func (p ExampleFileWithModelQuery) Any(ps ...examplefile.Pred) ExampleFileWithModelQuery {
+	p.q = p.q.Any(ps...)
+	return p
+}
+
+func (p ExampleFileWithModelQuery) Not(pr examplefile.Pred) ExampleFileWithModelQuery {
+	p.q = p.q.Not(pr)
+	return p
+}
+
+func (p ExampleFileWithModelQuery) NotAny(ps ...examplefile.Pred) ExampleFileWithModelQuery {
+	p.q = p.q.NotAny(ps...)
+	return p
+}
+
+func (p ExampleFileWithModelQuery) Order(ts ...examplefile.Sort) ExampleFileWithModelQuery {
+	p.q = p.q.Order(ts...)
+	return p
+}
+
+func (p ExampleFileWithModelQuery) Limit(n int64) ExampleFileWithModelQuery {
+	p.q = p.q.Limit(n)
+	return p
+}
+
+func (p ExampleFileWithModelQuery) Offset(n int64) ExampleFileWithModelQuery {
+	p.q = p.q.Offset(n)
+	return p
+}
+
+// After pages the PARENTS past one already seen — keyset pagination over
+// the plan. It takes the plan's row type, so the cursor is a row you
+// actually received rather than one you had to unwrap.
+func (p ExampleFileWithModelQuery) After(r ExampleFileWithModelRow) ExampleFileWithModelQuery {
+	p.q = p.q.After(r.Row)
+	return p
+}
+
+// Err reports a parent query that outgrew its buffers or was given a
+// mixed ordering to page. Terminals return it too; this is for checking
+// a composed plan before running it.
+func (p ExampleFileWithModelQuery) Err() error { return p.q.Err() }
+
+// All runs the plan in exactly TWO round trips. Distinct parent keys are
+// de-duplicated before the second, so a thousand rows pointing at three
+// orgs fetch three orgs.
+func (p ExampleFileWithModelQuery) All(ctx context.Context, ex runtime.Executor) ([]ExampleFileWithModelRow, error) {
+	parents, err := p.q.All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(parents) == 0 {
+		return nil, nil
+	}
+	out := make([]ExampleFileWithModelRow, len(parents))
+	seen := make(map[string]bool, len(parents))
+	ids := make([]string, 0, len(parents))
+	for i, r := range parents {
+		out[i] = ExampleFileWithModelRow{Row: r}
+		key := r.ModelID
+		if !seen[key] {
+			seen[key] = true
+			ids = append(ids, key)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	targets, err := model.New().Unordered().
+		Where(model.ID.In(ids...)).
+		Limit(int64(len(ids))).
+		All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	by := make(map[string]int, len(targets))
+	for i := range targets {
+		by[targets[i].ID] = i
+	}
+	for i := range out {
+		key := out[i].Row.ModelID
+		j, ok := by[key]
+		if !ok {
+			// A foreign key pointing at a row that is not there. The database
+			// forbids it, so reaching this means the constraint was dropped.
+			return nil, fmt.Errorf("storm: %s references a missing %s row", "example_files", "models")
+		}
+		out[i].Model = targets[j]
 	}
 	return out, nil
 }

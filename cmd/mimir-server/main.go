@@ -537,6 +537,9 @@ func run() error {
 		safe.Loop(bgCtx, log, "visit plan runner", func() { svc.RunVisitPlans(bgCtx, 30*time.Second) })
 	})
 	bg.Go(func() { safe.Loop(bgCtx, log, "document reader", func() { svc.RunDocuments(bgCtx, 30*time.Second) }) })
+	bg.Go(func() {
+		safe.Loop(bgCtx, log, "file reminders", func() { svc.RunFileReminders(bgCtx, 15*time.Minute) })
+	})
 	bg.Go(func() { safe.Loop(bgCtx, log, "automatic updates", func() { svc.RunUpdates(bgCtx, 6*time.Hour) }) })
 	// A version an update kept is kept for good once it has served for a
 	// minute; until then, one that keeps failing to start is set aside.

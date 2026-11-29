@@ -125,6 +125,27 @@ func (v VersionSource) Valid() bool { return v >= VersionUploaded && v <= Versio
 
 func (v VersionSource) String() string { return name(versionSourceNames[:], int32(v)) }
 
+// FileUse says how a newer file's rows join a model's examples.
+type FileUse int32
+
+const (
+	FileAsk     FileUse = iota // a model's setting: ask each time
+	FileReplace                // the file has every row; the old ones go
+	FileAdd                    // the file has only new rows; they join the old
+)
+
+var fileUseNames = [...]string{"ask", "replace", "add"}
+
+// Valid reports whether u is one of the uses, asking included.
+func (u FileUse) Valid() bool { return u >= FileAsk && u <= FileAdd }
+
+func (u FileUse) String() string {
+	if u >= 0 && int(u) < len(fileUseNames) {
+		return fileUseNames[u]
+	}
+	return name(nil, int32(u))
+}
+
 // name is the word for v, or the number when v is outside the set.
 func name(names []string, v int32) string {
 	if v > 0 && int(v) < len(names) {
