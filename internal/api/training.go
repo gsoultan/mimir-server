@@ -476,6 +476,17 @@ func (s *Service) CreateJob(ctx context.Context, req *connect.Request[mimirv1.Cr
 		}
 		set.Layers = arch.FormatLayers(design)
 	}
+	if g := int(st.GetGroups()); g != 0 {
+		switch {
+		case !a.Groups:
+			return nil, invalid("Only a grouping model can be told how many groups to make.")
+		case g < 2 || g > 8:
+			return nil, invalid("A grouping makes 2 to 8 groups.")
+		case d.Rows > 0 && int64(g) >= d.Rows:
+			return nil, invalid("%d groups need at least %d rows, and %s has %d.", g, g+1, d.Name, d.Rows)
+		}
+		set.Groups = g
+	}
 	if rs := st.GetRules(); len(rs) > 0 {
 		if set.Rules, err = rulesOf(a, d, rs); err != nil {
 			return nil, err
@@ -875,7 +886,7 @@ func datasetProto(d store.Dataset) *mimirv1.Dataset {
 func jobProto(j store.Job, datasetName string) *mimirv1.Job {
 	out := &mimirv1.Job{
 		Id: j.ID, Name: j.Name, Description: j.Description, Architecture: j.Architecture, DatasetId: j.DatasetID, DatasetName: datasetName,
-		Settings: &mimirv1.TrainingSettings{Epochs: int32(j.Settings.Epochs), BatchSize: int32(j.Settings.BatchSize), LearningRate: j.Settings.LearningRate, HoldOut: j.Settings.HoldOut, Layers: cluster.LayersToProto(j.Settings.Layers), Balance: j.Settings.Balance, Rules: cluster.RulesToProto(j.Settings.Rules)},
+		Settings: &mimirv1.TrainingSettings{Epochs: int32(j.Settings.Epochs), BatchSize: int32(j.Settings.BatchSize), LearningRate: j.Settings.LearningRate, HoldOut: j.Settings.HoldOut, Layers: cluster.LayersToProto(j.Settings.Layers), Balance: j.Settings.Balance, Rules: cluster.RulesToProto(j.Settings.Rules), Groups: int32(j.Settings.Groups)},
 		Status:   mimirv1.JobStatus(j.Status), Error: j.Error, Epoch: int32(j.Epoch), ModelId: j.ModelID, Worker: j.Worker, CreatedBy: j.CreatedBy,
 		RepeatSeconds: j.RepeatSeconds, ParentId: j.ParentID, BaseModelId: j.BaseModelID, Note: j.Note, RunOn: j.RunOn,
 		MinNewRows: j.MinNewRows, TrainedRows: j.TrainedRows, CheckNote: j.CheckNote, StartFromModelId: j.StartFrom,

@@ -224,6 +224,9 @@ type Architecture struct {
 	// Rules says its answer can be kept going one way as a number column
 	// rises (Inputs.Rules).
 	Rules bool
+	// Groups says it sorts rows into groups and can be told how many
+	// (Cells.Groups).
+	Groups bool
 	// Spec is the fixed shape and labels, or zero when they come from the
 	// dataset.
 	Spec Spec

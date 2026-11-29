@@ -449,6 +449,7 @@ func _assertTrainingJobShape(m m0.TrainingJob) {
 		m.Layers,
 		m.Balance,
 		m.Rules,
+		m.Groups,
 		m.MinNewRows,
 		m.TrainedRows,
 		m.CheckTime,
