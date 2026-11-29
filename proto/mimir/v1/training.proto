@@ -525,6 +525,26 @@ message RunReport {
   int64 tokens = 30;
   double before_accuracy = 31;
   double before_loss = 32;
+
+  // curves (class and ranked models with at most 30 labels) count, for
+  // each label in classes' order, the examples by the chance the model gave
+  // that label, in 100 steps of 1%: real those whose answer was the label,
+  // other the rest. The run page draws from them how well it tells the
+  // labels apart, how sure it must be to say one, and how honest its
+  // chances are.
+  repeated AnswerCurve curves = 33;
+  // learned counts the real examples it learned from with each label, in
+  // classes' order (class and ranked models).
+  repeated int64 learned = 34;
+}
+
+// AnswerCurve counts a label's scored examples by the chance the model
+// gave it: real[i] those really with the label whose chance was in
+// [i%, i+1%), other[i] the rest; the last step holds 99% to 100%.
+message AnswerCurve {
+  string label = 1;
+  repeated int64 real = 2;
+  repeated int64 other = 3;
 }
 
 message ClassScore {
@@ -536,6 +556,10 @@ message ClassScore {
   int64 support = 5;
   // ap is a box-finding model's average precision on this label.
   double ap = 6;
+  // auc is the chance that, given one example with this label and one
+  // without, the model gives this label the higher chance (ties count
+  // half): 0.5 is guessing, 1 always right. 0 when not known.
+  double auc = 7;
 }
 
 message ConfusionRow {

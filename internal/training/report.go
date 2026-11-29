@@ -16,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"time"
 
@@ -78,6 +79,12 @@ func newScorer(a arch.Architecture, labels []string) (*scorer, error) {
 		}
 		sc.k = min(sc.k, n)
 		sc.hits = make([]float64, sc.k)
+		if n >= 2 && n <= maxConfusion {
+			sc.real, sc.other = make([][]int64, n), make([][]int64, n)
+			for i := range n {
+				sc.real[i], sc.other[i] = make([]int64, store.CurveSteps), make([]int64, store.CurveSteps)
+			}
+		}
 	default:
 		return nil, fmt.Errorf("training: no report for %s models", a.Answers())
 	}
@@ -142,12 +149,18 @@ type scorer struct {
 	k         int
 	hits      []float64 // hits[i]: right answer in the first i+1
 	rr, ndcg  float64
+	// real and other count, per label, the examples by the chance it
+	// gave that label (see store.Curve); nil with too many labels.
+	real, other [][]int64
 
 	// number
 	absSum, sqSum   float64
 	realSum, realSq float64
 	within          float64
 	points          []store.Point
+	// pick chooses which answers points keeps, so they are a fair sample
+	// of all of them rather than the first.
+	pick *rand.Rand
 }
 
 func (s *scorer) Name() string   { return "report" }
@@ -164,8 +177,17 @@ func (s *scorer) Update(ctx context.Context, pred, target *tensor.Tensor) error 
 			if math.Abs(d) <= 0.1*math.Abs(t) {
 				s.within++
 			}
+			// Keep every answer with the same chance: the first maxPoints,
+			// then each later one in place of a random kept one.
 			if len(s.points) < maxPoints {
 				s.points = append(s.points, store.Point{Real: t, Guess: p})
+			} else {
+				if s.pick == nil {
+					s.pick = rand.New(rand.NewPCG(1, 2))
+				}
+				if j := s.pick.Int64N(s.n + 1); j < maxPoints {
+					s.points[j] = store.Point{Real: t, Guess: p}
+				}
 			}
 			s.n++
 		})
@@ -191,6 +213,9 @@ func (s *scorer) Update(ctx context.Context, pred, target *tensor.Tensor) error 
 		guess := argmax(row)
 		s.confusion[real][guess]++
 		s.logLoss -= logSoftmax(row, int(real))
+		if s.real != nil {
+			s.chances(row, int(real))
+		}
 		if s.k > 0 {
 			for j := range order {
 				order[j] = j
@@ -291,6 +316,14 @@ func (s *scorer) report() *store.Report {
 	if len(s.labels) <= maxConfusion {
 		r.Confusion = s.confusion
 	}
+	if s.real != nil {
+		for i, label := range s.labels {
+			r.Curves = append(r.Curves, store.Curve{Label: label, Real: s.real[i], Other: s.other[i]})
+			if i < len(r.Classes) {
+				r.Classes[i].AUC = auc(s.real[i], s.other[i])
+			}
+		}
+	}
 	if s.kind == string(arch.Ranked) {
 		r.K, r.MRR, r.NDCG = s.k, s.rr/n, s.ndcg/n
 		for _, h := range s.hits {
@@ -298,6 +331,44 @@ func (s *scorer) report() *store.Report {
 		}
 	}
 	return r
+}
+
+// chances counts an example with each label's chance in the steps of its
+// curve, as real for the example's answer and other for the rest.
+func (s *scorer) chances(row []float32, real int) {
+	top := float64(row[argmax(row)])
+	var sum float64
+	for _, v := range row {
+		sum += math.Exp(float64(v) - top)
+	}
+	for j, v := range row {
+		step := min(int(math.Exp(float64(v)-top)/sum*store.CurveSteps), store.CurveSteps-1)
+		if j == real {
+			s.real[j][max(step, 0)]++
+		} else {
+			s.other[j][max(step, 0)]++
+		}
+	}
+}
+
+// auc is the chance that, of one example counted in real and one in
+// other, the real one had the higher chance, those in the same step
+// counting half; 0 when either is empty.
+func auc(real, other []int64) float64 {
+	var pos, neg, below, area float64
+	for i := range real {
+		pos += float64(real[i])
+		neg += float64(other[i])
+	}
+	if pos == 0 || neg == 0 {
+		return 0
+	}
+	for i := range real {
+		r, o := float64(real[i]), float64(other[i])
+		area += r * (below + o/2)
+		below += o
+	}
+	return area / (pos * neg)
 }
 
 // z95 is how many standard errors either side of a score hold the real

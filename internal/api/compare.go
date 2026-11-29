@@ -115,15 +115,19 @@ func reportProto(r *store.Report) *mimirv1.RunReport {
 		AccuracyLow: r.AccuracyLow, AccuracyHigh: r.AccuracyHigh, MaeLow: r.MAELow, MaeHigh: r.MAEHigh,
 		Baseline: r.Baseline, BaselineLabel: r.BaselineLabel, Copies: int64(r.Copies),
 		Ap50: r.AP50, Ap75: r.AP75, Tokens: r.Tokens, BeforeAccuracy: r.BeforeAccuracy, BeforeLoss: r.BeforeLoss,
+		Learned: r.Learned,
 	}
 	for _, c := range r.Classes {
-		out.Classes = append(out.Classes, &mimirv1.ClassScore{Label: c.Label, Precision: c.Precision, Recall: c.Recall, F1: c.F1, Support: c.Support, Ap: c.AP})
+		out.Classes = append(out.Classes, &mimirv1.ClassScore{Label: c.Label, Precision: c.Precision, Recall: c.Recall, F1: c.F1, Support: c.Support, Ap: c.AP, Auc: c.AUC})
 	}
 	for _, row := range r.Confusion {
 		out.Confusion = append(out.Confusion, &mimirv1.ConfusionRow{Counts: row})
 	}
 	for _, p := range r.Points {
 		out.Points = append(out.Points, &mimirv1.GuessPoint{Real: p.Real, Guess: p.Guess})
+	}
+	for _, c := range r.Curves {
+		out.Curves = append(out.Curves, &mimirv1.AnswerCurve{Label: c.Label, Real: c.Real, Other: c.Other})
 	}
 	return out
 }
