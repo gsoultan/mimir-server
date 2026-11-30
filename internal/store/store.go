@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/netip"
 	"net/url"
@@ -265,7 +266,7 @@ func (s *Store) openLog(ctx context.Context, databaseURL string) error {
 		pool.Close()
 		return fmt.Errorf("store: log model: %w", err)
 	}
-	res, err := migrate.AutoPool(ctx, pool, want, migrate.AutoOptions{Accept: acceptReplaced})
+	res, err := migrate.AutoPool(ctx, pool, want, migrateOptions())
 	if err != nil {
 		pool.Close()
 		return fmt.Errorf("store: migrate log database: %w", err)
@@ -314,6 +315,23 @@ func poolDefaults(cfg *caduceusdrv.PoolConfig, databaseURL string) {
 	if !set("connect_timeout") {
 		cfg.Conn.ConnectTimeout = defaultConnectTimeout
 	}
+	// Name the connections, so pg_stat_activity (and storm's report of who
+	// holds the migration lock) tells mimir-server's sessions apart.
+	if !set("application_name") {
+		if cfg.RuntimeParams == nil {
+			cfg.RuntimeParams = map[string]string{}
+		}
+		cfg.RuntimeParams["application_name"] = "mimir-server"
+	}
+}
+
+// migrateOptions are the options both databases migrate with: replaced
+// indexes and checks accepted, and storm's own lines (a step applied, a wait
+// for another process's migration lock and who holds it) in the log.
+func migrateOptions() migrate.AutoOptions {
+	return migrate.AutoOptions{Accept: acceptReplaced, Logf: func(format string, args ...any) {
+		slog.Info(fmt.Sprintf(format, args...))
+	}}
 }
 
 // migrate applies the model to the database and makes sure the first team
@@ -323,7 +341,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("store: model: %w", err)
 	}
-	res, err := migrate.AutoPool(ctx, s.pool, want, migrate.AutoOptions{Accept: acceptReplaced})
+	res, err := migrate.AutoPool(ctx, s.pool, want, migrateOptions())
 	if err != nil {
 		return fmt.Errorf("store: migrate: %w", err)
 	}
