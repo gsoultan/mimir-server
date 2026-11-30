@@ -60,6 +60,8 @@ func Example(t Template) (name, contentType string, data []byte, err error) {
 		err = g.picks(&buf, ExampleRows)
 	case bestActionArch:
 		err = g.actions(&buf, ExampleRows)
+	case planArch:
+		err = g.journeys(&buf, ExampleRows)
 	case nearbyArch:
 		err = g.nearby(&buf, ExampleRows)
 	case survivalArch:
@@ -100,6 +102,7 @@ func Example(t Template) (name, contentType string, data []byte, err error) {
 const (
 	recommendArch  = "recommend"
 	bestActionArch = "best-action"
+	planArch       = "plan-ahead"
 	nearbyArch     = "recommend-nearby"
 	survivalArch   = "time-to-event"
 	multiLabelArch = "multi-label"
@@ -352,6 +355,102 @@ func (g *gen) actions(w *bytes.Buffer, rows int) error {
 	}
 	cw.Flush()
 	return cw.Error()
+}
+
+// journeys writes made-up journeys for a plan-ahead template, whose
+// inputs are who, when, the situation, what each step brought and
+// whether the journey ended there, and whose answer is the step taken.
+// A hidden mood, shown as the first category of the situation, sets
+// what each step brings: the first step brings more at once but sours
+// the mood, the second costs a little but lifts it, and the rest leave
+// it be or let it slip. A journey whose mood sinks below the lowest
+// ends. Steps are picked at random, as when people try different ones,
+// so only looking ahead shows that the second pays.
+func (g *gen) journeys(w *bytes.Buffer, rows int) error {
+	inputs := g.t.Inputs()
+	if len(inputs) < 5 {
+		return g.table(w, rows, nil)
+	}
+	situation, reward := inputs[2:len(inputs)-2], inputs[len(inputs)-2]
+	acts := g.answers()
+	moodAt := slices.IndexFunc(situation, func(c Column) bool { return c.Kind == schema.Category && len(distinctExamples(c)) >= 2 })
+	levels := 3
+	var moods []string
+	if moodAt >= 0 {
+		moods = distinctExamples(situation[moodAt])
+		levels = len(moods)
+	}
+	lo, hi, whole, positive := numberRange(reward.Examples)
+	cw := csv.NewWriter(w)
+	g.header(cw)
+	who := distinctExamples(inputs[0])
+	prefix := "c-"
+	if len(who) > 0 {
+		prefix = strings.TrimRight(who[0], "0123456789")
+	}
+	const months = 12
+	for c, written := 0, 0; written < rows; c++ {
+		mood := 1 + g.r.IntN(levels)
+		zs := make([]float64, len(situation))
+		for j := range zs {
+			zs[j] = g.r.NormFloat64()
+		}
+		for month := 1; month <= months && written < rows; month++ {
+			a := g.r.IntN(len(acts))
+			share := float64(mood) / float64(levels)
+			next := mood
+			switch a {
+			case 0:
+				share += 0.2
+				if g.r.Float64() < 0.7 {
+					next--
+				}
+			case 1:
+				share -= 0.1
+				if g.r.Float64() < 0.7 {
+					next++
+				}
+			default:
+				if g.r.Float64() < 0.2 {
+					next--
+				}
+			}
+			next = min(next, levels)
+			rec := []string{fmt.Sprintf("%s%d", prefix, 1000+c), strconv.Itoa(month)}
+			for j, in := range situation {
+				if j == moodAt {
+					rec = append(rec, moods[mood-1])
+					continue
+				}
+				zs[j] = 0.8*zs[j] + 0.6*g.r.NormFloat64()
+				rec = append(rec, g.cell(in, zs[j], acts[a], written, a, nil))
+			}
+			got := lo + max(0, share+0.05*g.r.NormFloat64())*(hi-lo)/1.2
+			ended := "no"
+			if next <= 0 {
+				ended = "yes"
+			}
+			cw.Write(append(rec, formatNumber(got, whole, positive), ended, acts[a]))
+			written++
+			if ended == "yes" {
+				break
+			}
+			mood = next
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// distinctExamples returns c's examples, each once.
+func distinctExamples(c Column) []string {
+	var out []string
+	for _, e := range c.Examples {
+		if e != "" && !slices.Contains(out, e) {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // nearby writes made-up order lines for a recommend-nearby template,

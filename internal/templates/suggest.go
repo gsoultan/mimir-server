@@ -32,6 +32,7 @@ var (
 	latName      = regexp.MustCompile(`^lat$|latitude|^lat_|_lat$`)
 	lonName      = regexp.MustCompile(`^lon$|^lng$|longitude|^lon_|^lng_|_lon$|_lng$`)
 	categoryName = regexp.MustCompile(`categor|segment|type|class|industry|tier|channel|group|kind`)
+	stepName     = regexp.MustCompile(`^(step|turn|visit|seq|sequence|period|round|stage|week|month|day)s?([_ ]?(no|nr|number|num|index))?$`)
 	dateName     = regexp.MustCompile(`date|^day$|^week$|^month$|period|^time$|timestamp`)
 	amountName   = regexp.MustCompile(`quantity|qty|units|amount|revenue|sales|total|value|volume|orders`)
 	actionName   = regexp.MustCompile(`action|step|offer|treatment|campaign|channel|activity`)
@@ -120,6 +121,9 @@ func suggest(c check, t *Template, tab *training.Table) {
 			by = " for each " + readable(who)
 		}
 		idea(fmt.Sprintf("How much %s comes next, day by day or week by week%s. Pick %s and make %s the answer.", amount, by, title("forecast"), amount))
+	}
+	if action != "" && outcome != "" && who != "" && (date != "" || find(stepName, number) != "") {
+		idea(fmt.Sprintf("Which %s to take next with each %s to bring the most %s over the steps that follow, not just at once. Pick %s and make %s the answer.", action, readable(who), outcome, title("plan-ahead"), action))
 	}
 	if action != "" && outcome != "" {
 		idea(fmt.Sprintf("Which %s works best in each situation, with the %s each would likely bring. Pick %s and make %s the answer.", action, outcome, title("best-action"), action))

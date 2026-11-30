@@ -45,6 +45,7 @@ var algorithms = map[string]string{
 	"recommend":         "Matrix factorization for implicit feedback (collaborative filtering)",
 	"recommend-nearby":  "Neighbourhood collaborative filtering: purchases of same-category customers within a haversine (great-circle) distance",
 	"best-action":       "Contextual bandit by the direct method: gradient-boosted trees learn the outcome of each situation and action",
+	"plan-ahead":        "Offline reinforcement learning by fitted Q-iteration with gradient-boosted trees, discounted by 0.9 a step, keeping to actions the log took often in similar situations (as batch-constrained Q-learning does), scored on held-out journeys by weighted doubly robust off-policy evaluation over fitted Q evaluation",
 	"who-to-target":     "Uplift modelling by a T-learner: one gradient-boosted tree model of the outcome with the action and one without, their difference the uplift, scored by a propensity-weighted AUC on the transformed outcome",
 	"time-to-event":     "Discrete-time survival analysis with gradient-boosted trees, counting censored rows",
 	"unusual-days":      "Time series anomaly detection: a robust baseline per series (the median of nearby steps plus the median seasonal offset), scored by the distance from it in units of the median absolute deviation",

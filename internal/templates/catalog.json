@@ -3144,6 +3144,112 @@
    ]
   },
   {
+   "id": "subscriber-next-step",
+   "category": "b2c",
+   "kind": "ranked",
+   "data": "table",
+   "architecture": "plan-ahead",
+   "name": "Keep a subscriber all year",
+   "question": "Each month, what should we do for each subscriber: offer a discount, call them, send a reminder, or leave them be, to earn the most from them over the coming months, not just this one?",
+   "predicts": "The steps ranked by what each would likely bring from this subscriber from now on, the best first.",
+   "row_means": "One month of one subscriber: how they were then, the step taken, what they paid that month, and whether they left.",
+   "source": "Subscription and CRM history",
+   "source_short": "subscriptions",
+   "rows_min": 2000,
+   "rows_good": 20000,
+   "rows_great": 200000,
+   "balance": "Have each step tried in every kind of situation, at least a few hundred times in all; a step only ever tried on happy subscribers can't be judged for unhappy ones.",
+   "table": "subscriber_months",
+   "tips": [
+    "Keep every month of every subscriber, including the month they left, so it sees what each step led to later.",
+    "It learns best when steps were sometimes tried differently in similar situations, not always the same one.",
+    "Count what each month really brought, after the cost of the step, such as a discount given or a call's time."
+   ],
+   "columns": [
+    {
+     "name": "customer",
+     "kind": "category",
+     "meaning": "Who the subscriber is: their ID, the same on each of their months.",
+     "examples": [
+      "c-1042",
+      "c-2210",
+      "c-3307"
+     ]
+    },
+    {
+     "name": "month",
+     "kind": "number",
+     "meaning": "Which month of the subscription this is, from 1.",
+     "examples": [
+      "1",
+      "6",
+      "12"
+     ]
+    },
+    {
+     "name": "plan",
+     "kind": "category",
+     "meaning": "The plan they're on.",
+     "examples": [
+      "basic",
+      "pro",
+      "basic"
+     ]
+    },
+    {
+     "name": "mood",
+     "kind": "category",
+     "meaning": "How happy they seem: from surveys, support tickets or use.",
+     "examples": [
+      "unhappy",
+      "ok",
+      "happy"
+     ]
+    },
+    {
+     "name": "orders_last_month",
+     "kind": "number",
+     "meaning": "How many orders they placed the month before.",
+     "examples": [
+      "0",
+      "3",
+      "8"
+     ]
+    },
+    {
+     "name": "revenue",
+     "kind": "number",
+     "meaning": "What they brought this month, after the cost of the step taken.",
+     "examples": [
+      "7.5",
+      "24.0",
+      "41.0"
+     ]
+    },
+    {
+     "name": "left",
+     "kind": "yesno",
+     "meaning": "Whether they cancelled at the end of this month.",
+     "examples": [
+      "no",
+      "no",
+      "yes"
+     ]
+    },
+    {
+     "name": "action",
+     "kind": "category",
+     "meaning": "The step taken this month.",
+     "examples": [
+      "discount",
+      "call",
+      "reminder",
+      "nothing"
+     ]
+    }
+   ]
+  },
+  {
    "id": "lead-first-product",
    "category": "b2b",
    "kind": "group",

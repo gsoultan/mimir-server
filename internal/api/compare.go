@@ -117,8 +117,10 @@ func reportProto(r *store.Report) *mimirv1.RunReport {
 		AccuracyLow: r.AccuracyLow, AccuracyHigh: r.AccuracyHigh, MaeLow: r.MAELow, MaeHigh: r.MAEHigh,
 		Baseline: r.Baseline, BaselineLabel: r.BaselineLabel, Copies: int64(r.Copies),
 		Ap50: r.AP50, Ap75: r.AP75, Tokens: r.Tokens, BeforeAccuracy: r.BeforeAccuracy, BeforeLoss: r.BeforeLoss,
-		Learned: r.Learned,
-		Across:  r.Across, Up: r.Up, Tag: r.Tag, Shown: r.Shown,
+		Learned:    r.Learned,
+		PlanLogged: r.PlanLogged, PlanValue: r.PlanValue, PlanLow: r.PlanLow, PlanHigh: r.PlanHigh,
+		PlanEffective: r.PlanEffective, PlanAgrees: r.PlanAgrees, PlanSteps: r.PlanSteps,
+		Across: r.Across, Up: r.Up, Tag: r.Tag, Shown: r.Shown,
 	}
 	for _, s := range r.Spots {
 		out.Spots = append(out.Spots, &mimirv1.MapSpot{X: s.X, Y: s.Y, Tag: s.Tag})

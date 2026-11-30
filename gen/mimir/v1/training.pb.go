@@ -3748,7 +3748,7 @@ func (x *Job) GetFile() *ExampleFile {
 // fields are set depends on kind.
 type RunReport struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// kind is "class", "number" or "ranked".
+	// kind is "class", "number", "ranked", "boxes", "text" or "plan".
 	Kind     string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	Examples int64  `protobuf:"varint,2,opt,name=examples,proto3" json:"examples,omitempty"`
 	// on_training says nothing was kept aside, so it was scored on the
@@ -3837,11 +3837,26 @@ type RunReport struct {
 	// the columns that most move a row right and up, with a leading "-"
 	// for those that move it left or down, the most first. shown is the
 	// share of how the rows differ that the map shows.
-	Spots         []*MapSpot `protobuf:"bytes,37,rep,name=spots,proto3" json:"spots,omitempty"`
-	Across        []string   `protobuf:"bytes,38,rep,name=across,proto3" json:"across,omitempty"`
-	Up            []string   `protobuf:"bytes,39,rep,name=up,proto3" json:"up,omitempty"`
-	Tag           string     `protobuf:"bytes,40,opt,name=tag,proto3" json:"tag,omitempty"`
-	Shown         float64    `protobuf:"fixed64,41,opt,name=shown,proto3" json:"shown,omitempty"`
+	Spots  []*MapSpot `protobuf:"bytes,37,rep,name=spots,proto3" json:"spots,omitempty"`
+	Across []string   `protobuf:"bytes,38,rep,name=across,proto3" json:"across,omitempty"`
+	Up     []string   `protobuf:"bytes,39,rep,name=up,proto3" json:"up,omitempty"`
+	Tag    string     `protobuf:"bytes,40,opt,name=tag,proto3" json:"tag,omitempty"`
+	Shown  float64    `protobuf:"fixed64,41,opt,name=shown,proto3" json:"shown,omitempty"`
+	// Models that plan step by step (kind "plan"), per journey kept aside,
+	// which examples counts: plan_logged is the mean total a journey brought
+	// as it was done, plan_value what it would likely have brought following
+	// the model, and plan_low and plan_high the range that falls in 9 times
+	// in 10. plan_effective is how many journeys the estimate rests on after
+	// weighing each by how much it went as the model says, plan_agrees the
+	// share of steps where the model picks what was done, and plan_steps the
+	// steps a journey has on average.
+	PlanLogged    float64 `protobuf:"fixed64,42,opt,name=plan_logged,json=planLogged,proto3" json:"plan_logged,omitempty"`
+	PlanValue     float64 `protobuf:"fixed64,43,opt,name=plan_value,json=planValue,proto3" json:"plan_value,omitempty"`
+	PlanLow       float64 `protobuf:"fixed64,44,opt,name=plan_low,json=planLow,proto3" json:"plan_low,omitempty"`
+	PlanHigh      float64 `protobuf:"fixed64,45,opt,name=plan_high,json=planHigh,proto3" json:"plan_high,omitempty"`
+	PlanEffective float64 `protobuf:"fixed64,46,opt,name=plan_effective,json=planEffective,proto3" json:"plan_effective,omitempty"`
+	PlanAgrees    float64 `protobuf:"fixed64,47,opt,name=plan_agrees,json=planAgrees,proto3" json:"plan_agrees,omitempty"`
+	PlanSteps     float64 `protobuf:"fixed64,48,opt,name=plan_steps,json=planSteps,proto3" json:"plan_steps,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4159,6 +4174,55 @@ func (x *RunReport) GetTag() string {
 func (x *RunReport) GetShown() float64 {
 	if x != nil {
 		return x.Shown
+	}
+	return 0
+}
+
+func (x *RunReport) GetPlanLogged() float64 {
+	if x != nil {
+		return x.PlanLogged
+	}
+	return 0
+}
+
+func (x *RunReport) GetPlanValue() float64 {
+	if x != nil {
+		return x.PlanValue
+	}
+	return 0
+}
+
+func (x *RunReport) GetPlanLow() float64 {
+	if x != nil {
+		return x.PlanLow
+	}
+	return 0
+}
+
+func (x *RunReport) GetPlanHigh() float64 {
+	if x != nil {
+		return x.PlanHigh
+	}
+	return 0
+}
+
+func (x *RunReport) GetPlanEffective() float64 {
+	if x != nil {
+		return x.PlanEffective
+	}
+	return 0
+}
+
+func (x *RunReport) GetPlanAgrees() float64 {
+	if x != nil {
+		return x.PlanAgrees
+	}
+	return 0
+}
+
+func (x *RunReport) GetPlanSteps() float64 {
+	if x != nil {
+		return x.PlanSteps
 	}
 	return 0
 }
@@ -5795,7 +5859,7 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"check_note\x18\x1e \x01(\tR\tcheckNote\x12+\n" +
 	"\x06report\x18\x1f \x01(\v2\x13.mimir.v1.RunReportR\x06report\x12-\n" +
 	"\x13start_from_model_id\x18  \x01(\tR\x10startFromModelId\x12)\n" +
-	"\x04file\x18! \x01(\v2\x15.mimir.v1.ExampleFileR\x04file\"\xbf\t\n" +
+	"\x04file\x18! \x01(\v2\x15.mimir.v1.ExampleFileR\x04file\"\x9e\v\n" +
 	"\tRunReport\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1a\n" +
 	"\bexamples\x18\x02 \x01(\x03R\bexamples\x12\x1f\n" +
@@ -5841,7 +5905,18 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x06across\x18& \x03(\tR\x06across\x12\x0e\n" +
 	"\x02up\x18' \x03(\tR\x02up\x12\x10\n" +
 	"\x03tag\x18( \x01(\tR\x03tag\x12\x14\n" +
-	"\x05shown\x18) \x01(\x01R\x05shown\"7\n" +
+	"\x05shown\x18) \x01(\x01R\x05shown\x12\x1f\n" +
+	"\vplan_logged\x18* \x01(\x01R\n" +
+	"planLogged\x12\x1d\n" +
+	"\n" +
+	"plan_value\x18+ \x01(\x01R\tplanValue\x12\x19\n" +
+	"\bplan_low\x18, \x01(\x01R\aplanLow\x12\x1b\n" +
+	"\tplan_high\x18- \x01(\x01R\bplanHigh\x12%\n" +
+	"\x0eplan_effective\x18. \x01(\x01R\rplanEffective\x12\x1f\n" +
+	"\vplan_agrees\x18/ \x01(\x01R\n" +
+	"planAgrees\x12\x1d\n" +
+	"\n" +
+	"plan_steps\x180 \x01(\x01R\tplanSteps\"7\n" +
 	"\aMapSpot\x12\f\n" +
 	"\x01x\x18\x01 \x01(\x01R\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\x01R\x01y\x12\x10\n" +

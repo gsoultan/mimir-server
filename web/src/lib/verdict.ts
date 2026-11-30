@@ -23,6 +23,7 @@ export function verdict(r: RunReport): Verdict | undefined {
   if (r.kind === "number" && r.examples > 0n) return numbers(r);
   if (r.kind === "boxes" && r.classes.length > 0) return boxes(r);
   if (r.kind === "text" && r.beforeLoss > 0 && !r.onTraining) return writing(r);
+  if (r.kind === "plan" && r.examples > 0n) return plan(r);
   return undefined;
 }
 
@@ -72,6 +73,42 @@ function classes(r: RunReport): Verdict {
     title: t("It gets {acc} of 100 right", { acc: pct(acc) }),
     body: several ? t("{always}, so the model has clearly learned from the columns.", { always }) : "",
     next,
+  };
+}
+
+// plan says whether following a step-by-step model would likely have
+// brought more than what was done, on the journeys it didn't learn from.
+function plan(r: RunReport): Verdict {
+  const was = t("Journeys it didn't learn from brought about {logged} each as they were done; following it, about {value} (likely {low} to {high}).", {
+    logged: number(r.planLogged), value: number(r.planValue), low: number(r.planLow), high: number(r.planHigh),
+  });
+  const most = r.planAgrees >= 0.85;
+  if (r.planLow > r.planLogged) {
+    const more = r.planLogged !== 0 ? Math.round(((r.planValue - r.planLogged) / Math.abs(r.planLogged)) * 100) : 0;
+    return {
+      level: "good",
+      title: r.planLogged > 0 && more > 0
+        ? t("Following it would likely bring about {more}% more a journey", { more })
+        : t("Following it would likely bring about {gain} more a journey", { gain: number(r.planValue - r.planLogged) }),
+      body: was,
+      next: t("Use it on some journeys first and keep the rest as they are, then teach it again on what happened: it learns best from steps it has seen tried."),
+    };
+  }
+  if (r.planHigh < r.planLogged) {
+    return {
+      level: "none",
+      title: t("Following it would likely bring less than what was done"),
+      body: was,
+      next: t("The history may not show enough of each step. Try every step now and then in all kinds of situations, then teach it again."),
+    };
+  }
+  return {
+    level: "weak",
+    title: t("It can't tell yet whether following it beats what was done"),
+    body: was,
+    next: most
+      ? t("It mostly picks what was already done, so the history shows little of what else would happen. Trying other steps now and then would show it more.")
+      : t("More journeys, or trying each step more evenly, would narrow the range."),
   };
 }
 

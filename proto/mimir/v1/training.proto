@@ -666,7 +666,7 @@ message Job {
 // RunReport scores a finished run's model for its kind of answer. Which
 // fields are set depends on kind.
 message RunReport {
-  // kind is "class", "number" or "ranked".
+  // kind is "class", "number", "ranked", "boxes", "text" or "plan".
   string kind = 1;
   int64 examples = 2;
   // on_training says nothing was kept aside, so it was scored on the
@@ -771,6 +771,21 @@ message RunReport {
   repeated string up = 39;
   string tag = 40;
   double shown = 41;
+  // Models that plan step by step (kind "plan"), per journey kept aside,
+  // which examples counts: plan_logged is the mean total a journey brought
+  // as it was done, plan_value what it would likely have brought following
+  // the model, and plan_low and plan_high the range that falls in 9 times
+  // in 10. plan_effective is how many journeys the estimate rests on after
+  // weighing each by how much it went as the model says, plan_agrees the
+  // share of steps where the model picks what was done, and plan_steps the
+  // steps a journey has on average.
+  double plan_logged = 42;
+  double plan_value = 43;
+  double plan_low = 44;
+  double plan_high = 45;
+  double plan_effective = 46;
+  double plan_agrees = 47;
+  double plan_steps = 48;
 }
 
 // MapSpot is one row on a map of rows.

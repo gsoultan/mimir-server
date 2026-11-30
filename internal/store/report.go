@@ -108,6 +108,20 @@ type Report struct {
 	Curves  []Curve `json:"curves,omitempty"`
 	Learned []int64 `json:"learned,omitempty"`
 
+	// Models that plan step by step ("plan"), per journey kept aside, of
+	// which Examples counts: PlanLogged is the mean total a journey
+	// brought as it was done, PlanValue what it would likely have brought
+	// following the model, and PlanLow and PlanHigh the range that falls
+	// in 9 times in 10. PlanEffective is how many journeys that rests on,
+	// PlanAgrees the share of steps where the model picks what was done,
+	// and PlanSteps the steps a journey has on average.
+	PlanLogged    float64 `json:"plan_logged,omitempty"`
+	PlanValue     float64 `json:"plan_value,omitempty"`
+	PlanLow       float64 `json:"plan_low,omitempty"`
+	PlanHigh      float64 `json:"plan_high,omitempty"`
+	PlanEffective float64 `json:"plan_effective,omitempty"`
+	PlanAgrees    float64 `json:"plan_agrees,omitempty"`
+	PlanSteps     float64 `json:"plan_steps,omitempty"`
 	// Maps of rows ("map"): Spots are some rows on the map, coloured by
 	// their value of Tag, a column, when it is set. Across and Up name
 	// the columns that most move a row right and up, "-" first for those

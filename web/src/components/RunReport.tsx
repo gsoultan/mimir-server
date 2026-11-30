@@ -39,6 +39,8 @@ function Scores({ report: r }: { report: Report }) {
     ? t("the examples it learned from, since none were kept aside")
     : r.kind === "boxes"
       ? t("{n1} photos it never saw while learning", { n1: r.examples.toLocaleString() })
+      : r.kind === "plan"
+        ? t("{n1} journeys it never saw while learning", { n1: r.examples.toLocaleString() })
       : t("{n1} examples it never saw while learning", { n1: r.examples.toLocaleString() });
   const v = verdict(r);
   return (
@@ -64,12 +66,58 @@ function Scores({ report: r }: { report: Report }) {
       {(r.kind === "class" || r.kind === "ranked") && <Labels r={r} />}
       {r.kind === "boxes" && <Boxes r={r} />}
       {r.kind === "text" && <Writing r={r} />}
+      {r.kind === "plan" && <Plan r={r} />}
       <SimpleGrid cols={{ base: 2, sm: 3 }} spacing="xs">
         {r.millisPerExample > 0 && <Stat label={t("Answer time")} value={`${number(r.millisPerExample, 2)} ms`} hint={t("per example, while scoring")} />}
         <Stat label={t("Model size")} value={bytes(r.sizeBytes)} />
-        <Stat label={t("Examples scored")} value={r.examples.toLocaleString()} />
+        <Stat label={r.kind === "plan" ? t("Journeys scored") : t("Examples scored")} value={r.examples.toLocaleString()} />
       </SimpleGrid>
     </Stack>
+  );
+}
+
+// Plan shows, for a model that plans step by step, what journeys it
+// didn't learn from brought as they were done against what following it
+// would likely have brought, and how much that rests on.
+function Plan({ r }: { r: Report }) {
+  const hi = Math.max(r.planHigh, r.planValue, r.planLogged, 1e-9);
+  const lo = Math.min(0, r.planLow, r.planLogged);
+  const w = 360, pl = 4, pr = 4, bar = 22;
+  const x = (v: number) => pl + ((v - lo) / (hi - lo)) * (w - pl - pr);
+  const rows = [
+    { label: t("As it was done"), value: r.planLogged, color: "var(--mantine-color-gray-5)" },
+    { label: t("Following the model"), value: r.planValue, low: r.planLow, high: r.planHigh, color: "var(--run-1)" },
+  ];
+  return (
+    <>
+      <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
+        <Stat label={t("A journey brought, as done")} value={number(r.planLogged)} hint={t("on average")} />
+        <Stat label={t("Following it, likely")} value={number(r.planValue)} hint={t("likely {low} to {high}", { low: number(r.planLow), high: number(r.planHigh) })} />
+        <Stat label={t("Picks what was done")} value={`${Math.round(r.planAgrees * 100)}%`} hint={t("of the steps")} />
+        <Stat label={t("Steps per journey")} value={number(r.planSteps, 1)} hint={t("on average")} />
+      </SimpleGrid>
+      <div className="w-full max-w-md">
+        <svg viewBox={`0 0 ${w} ${rows.length * (bar + 26)}`} className="w-full" role="img" aria-label={t("What a journey brought as it was done, against following the model")}>
+          {rows.map((row, i) => {
+            const y = i * (bar + 26) + 16;
+            return (
+              <g key={row.label}>
+                <text x={pl} y={y - 4} fontSize="11" fill="var(--mantine-color-dimmed)">{row.label}: {number(row.value)}</text>
+                <rect x={x(Math.min(0, row.value))} y={y} width={Math.max(1, Math.abs(x(row.value) - x(0)))} height={bar} rx={4} fill={row.color} />
+                {row.low !== undefined && row.high !== undefined && (
+                  <g stroke="var(--mantine-color-text)" strokeWidth="1.5">
+                    <line x1={x(row.low)} x2={x(row.high)} y1={y + bar / 2} y2={y + bar / 2} />
+                    <line x1={x(row.low)} x2={x(row.low)} y1={y + 5} y2={y + bar - 5} />
+                    <line x1={x(row.high)} x2={x(row.high)} y1={y + 5} y2={y + bar - 5} />
+                  </g>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+        <Text size="xs" c="dimmed">{t("The line across the bar is the range it likely falls in, 9 times in 10. The estimate rests on about {n} journeys that went the way it says, and on its own view of the rest.", { n: Math.max(1, Math.round(r.planEffective)).toLocaleString() })}</Text>
+      </div>
+    </>
   );
 }
 

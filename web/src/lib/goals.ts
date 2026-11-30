@@ -6,7 +6,7 @@ import { t } from "../i18n";
 // elsewhere, or with a developer's own code on a worker.
 export type Ready = "ready" | "file" | "code";
 
-export type GoalId = "yes_no" | "group" | "number" | "several_numbers" | "put_in_order" | "segments" | "map_rows" | "text_topics" | "pull_details" | "write" | "recommend" | "forecast" | "odd_one" | "best_action" | "who_to_target" | "unusual_days" | "find_in_photo" | "outline_photo";
+export type GoalId = "yes_no" | "group" | "number" | "several_numbers" | "put_in_order" | "segments" | "map_rows" | "text_topics" | "pull_details" | "write" | "recommend" | "forecast" | "odd_one" | "best_action" | "next_step" | "who_to_target" | "unusual_days" | "find_in_photo" | "outline_photo";
 
 export type Goal = {
   id: GoalId;
@@ -91,6 +91,12 @@ export const goals: Goal[] = [
     intro: t("From a log of what was tried and how it turned out, the model says which action is likely to turn out best for a new case, and what each one is expected to bring."),
     learn: { amount: t("a few thousand rows, with each action tried often"), time: t("seconds to a minute to teach"), answer: t("“1. free-delivery: about 0.42 expected”"), data: t("Upload a table with one row per time something was tried: who or what it was for, which action was taken, and how it turned out (a number, or yes and no). Say which column is the action.") },
     sample: { name: "offers.csv", columns: ["customer_age", "plan", "offer", "converted"], rows: [["24", "basic", "discount", "yes"], ["58", "pro", "free-delivery", "yes"], ["31", "basic", "newsletter", "no"], ["63", "basic", "discount", "no"], ["27", "pro", "free-delivery", "no"]] },
+  },
+  {
+    id: "next_step", title: t("Best next step"), example: t("What should we do next to keep this customer all year?"), ready: "ready", arch: "plan-ahead",
+    intro: t("From a history of what was done, step after step, and what each step brought, the model says which step to take next to bring the most over the steps that follow, not just right now. A discount that sells today but loses the customer next month loses to a call that keeps them."),
+    learn: { amount: t("a few hundred journeys of several steps each"), time: t("a minute or two to teach"), answer: t("“1. call: about 310 from here on”"), data: t("Upload a table with one row per step: whose journey it is (like a customer or machine), when it happened, the situation then, the step taken, and what it brought (a number, like revenue). A yes or no column like left can say where a journey ended for good. Say which column is the step.") },
+    sample: { name: "journeys.csv", columns: ["customer", "month", "mood", "orders_last_month", "action", "revenue", "left"], rows: [["c-1042", "1", "ok", "2", "discount", "26.1", "no"], ["c-1042", "2", "unhappy", "2", "call", "7.2", "no"], ["c-1042", "3", "ok", "3", "nothing", "19.8", "no"], ["c-2210", "1", "unhappy", "1", "discount", "15.9", "yes"], ["c-3307", "1", "happy", "4", "nothing", "30.4", "no"]] },
   },
   {
     id: "who_to_target", title: t("Who to target"), example: t("Who buys because of the coupon?"), ready: "ready", arch: "who-to-target",

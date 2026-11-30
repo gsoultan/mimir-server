@@ -86,6 +86,9 @@ type Learned struct {
 	// found in each photo kept aside and what is really there, for a
 	// detailed report; empty when no photo was kept aside.
 	Found, Truth [][]vision.Detection
+	// Plan is, for a model that plans step by step, how following it
+	// would likely have done on the journeys it didn't learn from.
+	Plan *PlanScore
 	// Map is, for a model that draws rows on a map, some rows on it and
 	// what its sides mean; nil otherwise.
 	Map *MapView

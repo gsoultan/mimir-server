@@ -188,7 +188,13 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 	}
 	features := schema.Features(got.Columns)
 	var report *store.Report
-	if got.Grouping != nil {
+	if p := got.Plan; p != nil {
+		report = &store.Report{
+			Kind: "plan", Examples: p.Journeys, SizeBytes: int64(buf.Len()),
+			PlanLogged: p.Logged, PlanValue: p.Plan, PlanLow: p.Low, PlanHigh: p.High,
+			PlanEffective: p.Effective, PlanAgrees: p.Agrees, PlanSteps: p.Steps,
+		}
+	} else if got.Grouping != nil {
 		// A grouping has no answers to score; its report says how the
 		// groups came out, for the run's pictures.
 		report = &store.Report{Kind: "groups", Examples: got.Grouping.Rows, OnTraining: true, SizeBytes: int64(buf.Len()), Groups: got.Grouping}
