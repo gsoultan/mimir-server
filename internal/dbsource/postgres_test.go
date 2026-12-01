@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gsoultan/caduceus"
+
 	"github.com/gsoultan/mimir-server/internal/testdb"
 )
 
@@ -56,5 +58,68 @@ func TestFetchPostgres(t *testing.T) {
 	_, err = Fetch(ctx, "postgres", url, "SELECT 1, 2", 10, func(network, address, database string) error { return refuse })
 	if err == nil || !strings.Contains(err.Error(), "not there") {
 		t.Fatalf("guard: %v, want the guard's refusal", err)
+	}
+}
+
+// TestInspectPostgres reads the catalog and a plan from a real server.
+func TestInspectPostgres(t *testing.T) {
+	url := testdb.URL(t)
+	ctx := context.Background()
+	conn, err := caduceus.Connect(ctx, url, caduceus.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{
+		"CREATE SCHEMA sales",
+		"CREATE TABLE farms (id int PRIMARY KEY, region text NOT NULL)",
+		"CREATE TABLE harvest (id bigint PRIMARY KEY, farm_id int REFERENCES farms(id), weight_grams real, picked_at timestamptz, notes jsonb, fruit text)",
+		"CREATE TABLE sales.orders (id int, total numeric)",
+		"CREATE INDEX ON sales.orders (total)",
+		"INSERT INTO farms VALUES (1, 'north')",
+		"INSERT INTO harvest SELECT g, 1, g % 50, now() - g * interval '1 hour', '{}', 'apple' FROM generate_series(1, 30000) g",
+		"ANALYZE",
+	} {
+		if _, err := conn.Exec(ctx, s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	conn.Close(ctx)
+
+	tabs, err := Tables(ctx, "postgres", url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]Table{}
+	for _, tb := range tabs {
+		byName[tb.Name] = tb
+	}
+	h, orders := byName["harvest"], byName["sales.orders"]
+	if h.Rows < 29000 || len(h.Columns) != 6 || orders.Name == "" {
+		t.Fatalf("tables = %+v", tabs)
+	}
+	id, _ := h.Column("id")
+	farm, _ := h.Column("farm_id")
+	notes, _ := h.Column("notes")
+	picked, _ := h.Column("picked_at")
+	total, _ := orders.Column("total")
+	if !id.Key || !id.Indexed || farm.RefTable != "farms" || farm.Indexed || !notes.Large || picked.Kind != "time" || !total.Indexed {
+		t.Errorf("columns: id %+v farm %+v notes %+v picked %+v total %+v", id, farm, notes, picked, total)
+	}
+
+	q := "SELECT weight_grams, fruit FROM harvest WHERE weight_grams > 40"
+	p, err := Explain(ctx, "postgres", url, q, tabs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Steps) == 0 || p.Steps[0].Kind != "scan" || p.Steps[0].Table != "harvest" || len(p.Steps[0].Columns) != 1 || p.Steps[0].Columns[0] != "weight_grams" || p.RowsOut <= 0 {
+		t.Fatalf("plan = %+v", p)
+	}
+	tips := Advise(Advice{Driver: "postgres", Query: q, Plan: p, Tables: tabs})
+	if len(tips) == 0 || tips[0].SQL != "CREATE INDEX CONCURRENTLY harvest_weight_grams ON harvest (weight_grams);" {
+		t.Errorf("tips = %+v", tips)
+	}
+	// Only reads are planned.
+	if _, err := Explain(ctx, "postgres", url, "DELETE FROM farms", tabs, nil); !errors.Is(err, ErrBadQuery) {
+		t.Errorf("explaining a DELETE: %v", err)
 	}
 }

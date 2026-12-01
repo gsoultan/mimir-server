@@ -18,6 +18,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store/db/benchmark"
 	"github.com/gsoultan/mimir-server/internal/store/db/benchmarkscore"
 	"github.com/gsoultan/mimir-server/internal/store/db/collection"
+	"github.com/gsoultan/mimir-server/internal/store/db/connection"
 	"github.com/gsoultan/mimir-server/internal/store/db/datacheck"
 	"github.com/gsoultan/mimir-server/internal/store/db/dataset"
 	"github.com/gsoultan/mimir-server/internal/store/db/delivery"
@@ -60,28 +61,29 @@ var FlushOrder = map[string]int{
 	"api_keys":                8,
 	"audit_events":            9,
 	"benchmarks":              10,
-	"datasets":                11,
-	"deliveries":              12,
-	"models":                  13,
-	"recovery_codes":          14,
-	"scorings":                15,
-	"sessions":                16,
-	"sign_in_identities":      17,
-	"training_jobs":           18,
-	"usage":                   19,
-	"user_models":             20,
-	"visit_plan_salespersons": 21,
-	"worker_samples":          22,
-	"answer_days":             23,
-	"answers":                 24,
-	"api_key_models":          25,
-	"benchmark_scores":        26,
-	"collections":             27,
-	"data_checks":             28,
-	"documents":               29,
-	"example_files":           30,
-	"model_versions":          31,
-	"passages":                32,
+	"connections":             11,
+	"datasets":                12,
+	"deliveries":              13,
+	"models":                  14,
+	"recovery_codes":          15,
+	"scorings":                16,
+	"sessions":                17,
+	"sign_in_identities":      18,
+	"training_jobs":           19,
+	"usage":                   20,
+	"user_models":             21,
+	"visit_plan_salespersons": 22,
+	"worker_samples":          23,
+	"answer_days":             24,
+	"answers":                 25,
+	"api_key_models":          26,
+	"benchmark_scores":        27,
+	"collections":             28,
+	"data_checks":             29,
+	"documents":               30,
+	"example_files":           31,
+	"model_versions":          32,
+	"passages":                33,
 }
 
 // NewUnit stages writes across this context and flushes them in foreign-key
@@ -1392,6 +1394,131 @@ func (p CollectionWithTeamQuery) All(ctx context.Context, ex runtime.Executor) (
 			// A foreign key pointing at a row that is not there. The database
 			// forbids it, so reaching this means the constraint was dropped.
 			return nil, fmt.Errorf("storm: %s references a missing %s row", "collections", "teams")
+		}
+		out[i].Team = &targets[j]
+	}
+	return out, nil
+}
+
+// ConnectionWithTeamRow is connections with its Team loaded.
+type ConnectionWithTeamRow struct {
+	connection.Row
+	// A pointer because the link is optional. nil means the row has no
+	// Team, which is different from having one that failed to load.
+	Team *team.Row
+}
+
+type ConnectionWithTeamQuery struct {
+	q connection.Query
+}
+
+// ConnectionWithTeam starts the plan.
+func ConnectionWithTeam() ConnectionWithTeamQuery {
+	return ConnectionWithTeamQuery{q: connection.New()}
+}
+
+func (p ConnectionWithTeamQuery) Where(ps ...connection.Pred) ConnectionWithTeamQuery {
+	p.q = p.q.Where(ps...)
+	return p
+}
+
+func (p ConnectionWithTeamQuery) WhereIf(cond bool, pr connection.Pred) ConnectionWithTeamQuery {
+	p.q = p.q.WhereIf(cond, pr)
+	return p
+}
+
+func (p ConnectionWithTeamQuery) Any(ps ...connection.Pred) ConnectionWithTeamQuery {
+	p.q = p.q.Any(ps...)
+	return p
+}
+
+func (p ConnectionWithTeamQuery) Not(pr connection.Pred) ConnectionWithTeamQuery {
+	p.q = p.q.Not(pr)
+	return p
+}
+
+func (p ConnectionWithTeamQuery) NotAny(ps ...connection.Pred) ConnectionWithTeamQuery {
+	p.q = p.q.NotAny(ps...)
+	return p
+}
+
+func (p ConnectionWithTeamQuery) Order(ts ...connection.Sort) ConnectionWithTeamQuery {
+	p.q = p.q.Order(ts...)
+	return p
+}
+
+func (p ConnectionWithTeamQuery) Limit(n int64) ConnectionWithTeamQuery {
+	p.q = p.q.Limit(n)
+	return p
+}
+
+func (p ConnectionWithTeamQuery) Offset(n int64) ConnectionWithTeamQuery {
+	p.q = p.q.Offset(n)
+	return p
+}
+
+// After pages the PARENTS past one already seen — keyset pagination over
+// the plan. It takes the plan's row type, so the cursor is a row you
+// actually received rather than one you had to unwrap.
+func (p ConnectionWithTeamQuery) After(r ConnectionWithTeamRow) ConnectionWithTeamQuery {
+	p.q = p.q.After(r.Row)
+	return p
+}
+
+// Err reports a parent query that outgrew its buffers or was given a
+// mixed ordering to page. Terminals return it too; this is for checking
+// a composed plan before running it.
+func (p ConnectionWithTeamQuery) Err() error { return p.q.Err() }
+
+// All runs the plan in exactly TWO round trips. Distinct parent keys are
+// de-duplicated before the second, so a thousand rows pointing at three
+// orgs fetch three orgs.
+func (p ConnectionWithTeamQuery) All(ctx context.Context, ex runtime.Executor) ([]ConnectionWithTeamRow, error) {
+	parents, err := p.q.All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(parents) == 0 {
+		return nil, nil
+	}
+	out := make([]ConnectionWithTeamRow, len(parents))
+	seen := make(map[string]bool, len(parents))
+	ids := make([]string, 0, len(parents))
+	for i, r := range parents {
+		out[i] = ConnectionWithTeamRow{Row: r}
+		key, ok := r.TeamID.Get()
+		if !ok {
+			continue
+		}
+		if !seen[key] {
+			seen[key] = true
+			ids = append(ids, key)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	targets, err := team.New().Unordered().
+		Where(team.ID.In(ids...)).
+		Limit(int64(len(ids))).
+		All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	by := make(map[string]int, len(targets))
+	for i := range targets {
+		by[targets[i].ID] = i
+	}
+	for i := range out {
+		key, ok := out[i].Row.TeamID.Get()
+		if !ok {
+			continue
+		}
+		j, ok := by[key]
+		if !ok {
+			// A foreign key pointing at a row that is not there. The database
+			// forbids it, so reaching this means the constraint was dropped.
+			return nil, fmt.Errorf("storm: %s references a missing %s row", "connections", "teams")
 		}
 		out[i].Team = &targets[j]
 	}

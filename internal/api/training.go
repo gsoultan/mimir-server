@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -99,7 +98,15 @@ func (s *Service) CreateDataset(ctx context.Context, req *connect.Request[mimirv
 	}
 	kind := store.DatasetKind(req.Msg.GetKind())
 	var file []byte
-	conn, query := req.Msg.GetConnection(), strings.TrimSpace(req.Msg.GetQuery())
+	query := strings.TrimSpace(req.Msg.GetQuery())
+	conn, connID, err := s.useConnection(ctx, req.Msg.GetConnection())
+	if err != nil {
+		return nil, err
+	}
+	bucket, bucketID, err := s.useBucket(ctx, req.Msg.GetBucket())
+	if err != nil {
+		return nil, err
+	}
 	var stored *s3source.Client
 	path := strings.TrimSpace(req.Msg.GetPath())
 	switch {
@@ -123,14 +130,14 @@ func (s *Service) CreateDataset(ctx context.Context, req *connect.Request[mimirv
 			return nil, err
 		}
 		file = r.CSV()
-	case req.Msg.GetBucket() != nil:
+	case bucket != nil:
 		if !p.Can(auth.DatabaseQuery) {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("Only admins can connect storage."))
 		}
 		if tpl != nil && kind == store.DatasetKind(0) {
 			kind = kindOf(*tpl)
 		}
-		if stored, err = openBucket(req.Msg.GetBucket()); err != nil {
+		if stored, err = openBucket(bucket); err != nil {
 			return nil, err
 		}
 		if file, err = s.readBucket(ctx, stored, path, kind); err != nil {
@@ -156,11 +163,11 @@ func (s *Service) CreateDataset(ctx context.Context, req *connect.Request[mimirv
 		}
 		d, check, err = describeTable(file, strings.TrimSpace(req.Msg.GetTarget()), tpl, nil)
 		if query != "" {
-			d.Driver, d.DSN, d.Query = conn.GetDriver(), conn.GetDsn(), query
+			d.Driver, d.DSN, d.Query, d.ConnectionID = conn.GetDriver(), conn.GetDsn(), query, connID
 		}
 		if stored != nil {
 			// Kept so the tables can be fetched again. Photos are read once.
-			d.Driver, d.DSN, d.Query = s3source.Driver, stored.Conn().JSON(), path
+			d.Driver, d.DSN, d.Query, d.ConnectionID = s3source.Driver, stored.Conn().JSON(), path, bucketID
 		}
 	case store.DatasetPhotos:
 		d, check, err = describePhotos(file, tpl)
@@ -199,30 +206,8 @@ func (s *Service) fetch(ctx context.Context, conn *mimirv1.Connection, query str
 // fetchUpTo is fetch with a bound on the rows other than training's.
 func (s *Service) fetchUpTo(ctx context.Context, conn *mimirv1.Connection, query string, limit int) (dbsource.Result, error) {
 	driver, dsn := conn.GetDriver(), strings.TrimSpace(conn.GetDsn())
-	if driver == "sqlite" {
-		// The server's own database and files are off limits: they hold
-		// password hashes and sessions.
-		path, ok := sqlitePath(dsn)
-		if !ok {
-			return dbsource.Result{}, invalid("That file path isn't valid.")
-		}
-		abs, err := filepath.Abs(path)
-		if err != nil {
-			return dbsource.Result{}, invalid("That file path isn't valid.")
-		}
-		if real, err := filepath.EvalSymlinks(abs); err == nil {
-			abs = real
-		}
-		data, _ := filepath.Abs(s.store.Dir())
-		if real, err := filepath.EvalSymlinks(data); err == nil {
-			data = real
-		}
-		if abs == data || strings.HasPrefix(abs, data+string(filepath.Separator)) {
-			return dbsource.Result{}, invalid("That file is part of this server's own data. Point at another database.")
-		}
-	}
-	if driver == "postgres" && s.store.IsOwnDatabase(dsn) {
-		return dbsource.Result{}, invalid("That is this server's own database. Point at another database.")
+	if err := s.checkSource(driver, dsn); err != nil {
+		return dbsource.Result{}, err
 	}
 	r, err := dbsource.Fetch(ctx, driver, dsn, query, limit, s.store.RefuseOwnDatabase)
 	if errors.Is(err, dbsource.ErrBadQuery) {
@@ -313,7 +298,11 @@ func badBucket(err error) error {
 }
 
 func (s *Service) TestBucket(ctx context.Context, req *connect.Request[mimirv1.TestBucketRequest]) (*connect.Response[mimirv1.TestBucketResponse], error) {
-	cl, err := openBucket(req.Msg.GetBucket())
+	b, _, err := s.useBucket(ctx, req.Msg.GetBucket())
+	if err != nil {
+		return nil, err
+	}
+	cl, err := openBucket(b)
 	if err != nil {
 		return nil, err
 	}
@@ -355,7 +344,11 @@ func (s *Service) mapBucket(ctx context.Context, err error) error {
 }
 
 func (s *Service) TestQuery(ctx context.Context, req *connect.Request[mimirv1.TestQueryRequest]) (*connect.Response[mimirv1.TestQueryResponse], error) {
-	r, err := s.fetch(ctx, req.Msg.GetConnection(), strings.TrimSpace(req.Msg.GetQuery()))
+	conn, _, err := s.useConnection(ctx, req.Msg.GetConnection())
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.fetch(ctx, conn, strings.TrimSpace(req.Msg.GetQuery()))
 	if err != nil {
 		return nil, err
 	}

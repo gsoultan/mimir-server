@@ -39,12 +39,15 @@ import (
 // settings, an uploaded file or SalespeopleQuery on the same database.
 // DSN is a secret and never leaves the server.
 type VisitPlan struct {
-	ID               string
-	Name             string
-	ModelID          string // "" plans by the customers' own priority column
-	DatasetID        string
-	Driver           string
-	DSN              string
+	ID        string
+	Name      string
+	ModelID   string // "" plans by the customers' own priority column
+	DatasetID string
+	Driver    string
+	DSN       string
+	// ConnectionID is the saved connection Driver and DSN came from;
+	// "" when they were typed in.
+	ConnectionID     string
 	CustomersQuery   string
 	SalespeopleQuery string
 	Settings         VisitPlanSettings
@@ -298,7 +301,7 @@ func (s *Store) fromVisitPlan(r visitplan.Row) (VisitPlan, error) {
 	json.Unmarshal(r.Areas, &areas) // a bad one only loses the counts
 	return VisitPlan{
 		ID: r.ID, Name: r.Name, ModelID: r.ModelID, DatasetID: r.DatasetID,
-		Driver: r.Driver, DSN: dsn, CustomersQuery: r.CustomersQuery, SalespeopleQuery: r.SalespeopleQuery,
+		Driver: r.Driver, DSN: dsn, ConnectionID: r.ConnectionID, CustomersQuery: r.CustomersQuery, SalespeopleQuery: r.SalespeopleQuery,
 		Settings: set, Status: JobStatus(r.Status), Error: r.Error, Stage: r.Stage, Done: r.Done, Total: r.Total,
 		Summary: VisitPlanSummary{
 			StartDate: r.StartDate, EndDate: r.EndDate, Customers: r.Customers, LeftOut: r.LeftOut,
@@ -352,6 +355,7 @@ func (s *Store) CreateVisitPlan(ctx context.Context, p VisitPlan, customers, sal
 	n.SetDatasetID(p.DatasetID)
 	n.SetDriver(p.Driver)
 	n.SetDsn(dsn)
+	n.SetConnectionID(p.ConnectionID)
 	n.SetCustomersQuery(p.CustomersQuery)
 	n.SetSalespeopleQuery(p.SalespeopleQuery)
 	n.SetSettings(set)

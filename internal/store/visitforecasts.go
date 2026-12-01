@@ -32,12 +32,15 @@ import (
 // (Driver, DSN, OrdersQuery and VisitsQuery). DSN is a secret and never
 // leaves the server.
 type VisitForecast struct {
-	ID          string
-	Name        string
-	Driver      string
-	DSN         string
-	OrdersQuery string
-	VisitsQuery string
+	ID     string
+	Name   string
+	Driver string
+	DSN    string
+	// ConnectionID is the saved connection Driver and DSN came from;
+	// "" when they were typed in.
+	ConnectionID string
+	OrdersQuery  string
+	VisitsQuery  string
 	// Findings are what the history showed, as JSON.
 	Findings []byte
 	// ChanceJobID and AmountJobID are the last teaching's runs;
@@ -83,7 +86,7 @@ func (s *Store) fromVisitForecast(r visitforecast.Row) (VisitForecast, error) {
 		return VisitForecast{}, err
 	}
 	return VisitForecast{
-		ID: r.ID, Name: r.Name, Driver: r.Driver, DSN: dsn, OrdersQuery: r.OrdersQuery, VisitsQuery: r.VisitsQuery,
+		ID: r.ID, Name: r.Name, Driver: r.Driver, DSN: dsn, ConnectionID: r.ConnectionID, OrdersQuery: r.OrdersQuery, VisitsQuery: r.VisitsQuery,
 		Findings: r.Findings, ChanceJobID: r.ChanceJobID, AmountJobID: r.AmountJobID,
 		ChanceModelID: r.ChanceModelID, AmountModelID: r.AmountModelID, Error: r.Error, CreatedBy: r.CreatedBy,
 		Created: r.CreateTime.UTC(), TaughtAt: timeOf(r.TaughtAt), Teaches: r.Teaches,
@@ -130,6 +133,7 @@ func (s *Store) CreateVisitForecast(ctx context.Context, f VisitForecast, orders
 	n.SetTeamID(f.TeamID)
 	n.SetDriver(f.Driver)
 	n.SetDsn(dsn)
+	n.SetConnectionID(f.ConnectionID)
 	n.SetOrdersQuery(f.OrdersQuery)
 	n.SetVisitsQuery(f.VisitsQuery)
 	n.SetFindings(f.Findings)

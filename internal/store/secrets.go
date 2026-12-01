@@ -20,6 +20,7 @@ import (
 	"github.com/gsoultan/storm/v2"
 
 	"github.com/gsoultan/mimir-server/internal/secret"
+	"github.com/gsoultan/mimir-server/internal/store/db/connection"
 	"github.com/gsoultan/mimir-server/internal/store/db/dataset"
 	"github.com/gsoultan/mimir-server/internal/store/db/scoring"
 	"github.com/gsoultan/mimir-server/internal/store/db/setting"
@@ -141,6 +142,19 @@ var sealedColumns = []sealedColumn{{
 		var m setting.Mut
 		m.SetValue(sealed)
 		n, err := setting.New().Where(setting.Key.Eq(key), setting.Value.Eq(plain)).UpdateAll(ctx, ex, m)
+		return n > 0, err
+	},
+}, {
+	name:    "connections.secret",
+	context: connectionContext,
+	rows: func(ctx context.Context, ex storm.Executor) ([]secretRow, error) {
+		rs, err := connection.New().Where(connection.Secret.NotEq("")).All(ctx, ex, nil)
+		return collect(rs, func(r connection.Row) secretRow { return secretRow{r.ID, r.Secret} }), err
+	},
+	replace: func(ctx context.Context, ex storm.Executor, key, plain, sealed string) (bool, error) {
+		var m connection.Mut
+		m.SetSecret(sealed)
+		n, err := connection.New().Where(connection.ID.Eq(key), connection.Secret.Eq(plain)).UpdateAll(ctx, ex, m)
 		return n > 0, err
 	},
 }, {

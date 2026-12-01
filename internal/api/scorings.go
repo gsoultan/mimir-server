@@ -135,9 +135,17 @@ func (s *Service) CreateScoring(ctx context.Context, req *connect.Request[mimirv
 		return nil, invalid("%s can't score a table: %v.", m.Name, err)
 	}
 	sc := store.Scoring{ModelID: m.ID, CreatedBy: p.Actor(), TeamID: p.Team(), RepeatSeconds: msg.GetRepeatSeconds()}
-	conn, query, path := msg.GetConnection(), strings.TrimSpace(msg.GetQuery()), strings.TrimSpace(msg.GetPath())
+	query, path := strings.TrimSpace(msg.GetQuery()), strings.TrimSpace(msg.GetPath())
+	conn, connID, err := s.useConnection(ctx, msg.GetConnection())
+	if err != nil {
+		return nil, err
+	}
+	bucket, bucketID, err := s.useBucket(ctx, msg.GetBucket())
+	if err != nil {
+		return nil, err
+	}
 	sources := 0
-	for _, set := range []bool{len(msg.GetCsv()) > 0, conn != nil || query != "", msg.GetBucket() != nil, msg.GetDatasetId() != ""} {
+	for _, set := range []bool{len(msg.GetCsv()) > 0, conn != nil || query != "", bucket != nil, msg.GetDatasetId() != ""} {
 		if set {
 			sources++
 		}
@@ -163,12 +171,12 @@ func (s *Service) CreateScoring(ctx context.Context, req *connect.Request[mimirv
 			return nil, err
 		}
 		rows, source = r.CSV(), conn.GetDriver()+" query"
-		sc.Driver, sc.DSN, sc.Query = conn.GetDriver(), strings.TrimSpace(conn.GetDsn()), query
-	case msg.GetBucket() != nil:
+		sc.Driver, sc.DSN, sc.Query, sc.ConnectionID = conn.GetDriver(), strings.TrimSpace(conn.GetDsn()), query, connID
+	case bucket != nil:
 		if !p.Can(auth.DatabaseQuery) {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("Only admins can connect storage."))
 		}
-		cl, err := openBucket(msg.GetBucket())
+		cl, err := openBucket(bucket)
 		if err != nil {
 			return nil, err
 		}
@@ -176,7 +184,7 @@ func (s *Service) CreateScoring(ctx context.Context, req *connect.Request[mimirv
 			return nil, err
 		}
 		source = cl.Conn().Bucket + "/" + path
-		sc.Driver, sc.DSN, sc.Query = s3source.Driver, cl.Conn().JSON(), path
+		sc.Driver, sc.DSN, sc.Query, sc.ConnectionID = s3source.Driver, cl.Conn().JSON(), path, bucketID
 	default:
 		d, err := s.getDataset(ctx, msg.GetDatasetId())
 		if err != nil {

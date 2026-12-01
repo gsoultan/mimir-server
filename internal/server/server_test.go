@@ -156,6 +156,7 @@ type clients struct {
 	workers  mimirv1connect.WorkerServiceClient
 	teams    mimirv1connect.TeamServiceClient
 	bench    mimirv1connect.BenchmarkServiceClient
+	conns    mimirv1connect.ConnectionServiceClient
 }
 
 func newClients(srv *httptest.Server, opts ...connect.ClientOption) clients {
@@ -177,6 +178,7 @@ func newClients(srv *httptest.Server, opts ...connect.ClientOption) clients {
 		workers:  mimirv1connect.NewWorkerServiceClient(srv.Client(), srv.URL, opts...),
 		teams:    mimirv1connect.NewTeamServiceClient(srv.Client(), srv.URL, opts...),
 		bench:    mimirv1connect.NewBenchmarkServiceClient(srv.Client(), srv.URL, opts...),
+		conns:    mimirv1connect.NewConnectionServiceClient(srv.Client(), srv.URL, opts...),
 	}
 }
 

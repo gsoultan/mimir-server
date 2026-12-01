@@ -28,6 +28,7 @@ type Row struct {
 	TeamID        runtime.Null[string]
 	Driver        string
 	Dsn           string
+	ConnectionID  string
 	OrdersQuery   string
 	VisitsQuery   string
 	Findings      runtime.JSON
@@ -44,7 +45,7 @@ type Row struct {
 	HistoryMonths int64
 }
 
-const nCols = 20
+const nCols = 21
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -124,30 +125,32 @@ func (q *Query) cursor(col uint32, r Row) {
 	case 5:
 		ok = runtime.Stash(q.strs[:], &q.ns, r.Dsn)
 	case 6:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.OrdersQuery)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.ConnectionID)
 	case 7:
+		ok = runtime.Stash(q.strs[:], &q.ns, r.OrdersQuery)
+	case 8:
 		ok = runtime.Stash(q.strs[:], &q.ns, r.VisitsQuery)
-	case 9:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.ChanceJobID)
 	case 10:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.AmountJobID)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.ChanceJobID)
 	case 11:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.ChanceModelID)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.AmountJobID)
 	case 12:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.AmountModelID)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.ChanceModelID)
 	case 13:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.Error)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.AmountModelID)
 	case 14:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.CreatedBy)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.Error)
 	case 15:
-		ok = runtime.Stash(q.tims[:], &q.ntm, r.TaughtAt.V)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.CreatedBy)
 	case 16:
-		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.Teaches))
+		ok = runtime.Stash(q.tims[:], &q.ntm, r.TaughtAt.V)
 	case 17:
-		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.RepeatSeconds))
+		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.Teaches))
 	case 18:
-		ok = runtime.Stash(q.tims[:], &q.ntm, r.NextRun.V)
+		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.RepeatSeconds))
 	case 19:
+		ok = runtime.Stash(q.tims[:], &q.ntm, r.NextRun.V)
+	case 20:
 		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.HistoryMonths))
 	}
 	q.over = q.over || !ok
@@ -301,20 +304,21 @@ var (
 	TeamID        = NullTextCol{3}
 	Driver        = TextCol{4}
 	Dsn           = TextCol{5}
-	OrdersQuery   = TextCol{6}
-	VisitsQuery   = TextCol{7}
-	Findings      = JSONCol{8}
-	ChanceJobID   = TextCol{9}
-	AmountJobID   = TextCol{10}
-	ChanceModelID = TextCol{11}
-	AmountModelID = TextCol{12}
-	Error         = TextCol{13}
-	CreatedBy     = TextCol{14}
-	TaughtAt      = NullTimeCol{15}
-	Teaches       = Int64Col{16}
-	RepeatSeconds = Int64Col{17}
-	NextRun       = NullTimeCol{18}
-	HistoryMonths = Int64Col{19}
+	ConnectionID  = TextCol{6}
+	OrdersQuery   = TextCol{7}
+	VisitsQuery   = TextCol{8}
+	Findings      = JSONCol{9}
+	ChanceJobID   = TextCol{10}
+	AmountJobID   = TextCol{11}
+	ChanceModelID = TextCol{12}
+	AmountModelID = TextCol{13}
+	Error         = TextCol{14}
+	CreatedBy     = TextCol{15}
+	TaughtAt      = NullTimeCol{16}
+	Teaches       = Int64Col{17}
+	RepeatSeconds = Int64Col{18}
+	NextRun       = NullTimeCol{19}
+	HistoryMonths = Int64Col{20}
 )
 
 // TextCol addresses a text column.
@@ -593,20 +597,20 @@ func (q *Query) leaf(p Pred) {
 	case runtime.ArglessOp(p.op):
 	case runtime.ListOp(p.op):
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15:
 			ok = runtime.Stash(q.anyStr[:], &q.nas, p.anyStr)
-		case 16, 17, 19:
+		case 17, 18, 20:
 			ok = runtime.Stash(q.anyI64[:], &q.nai64, p.anyI64)
 		}
 	default:
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15:
 			ok = runtime.Stash(q.strs[:], &q.ns, p.str)
-		case 1, 15, 18:
+		case 1, 16, 19:
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
-		case 8:
+		case 9:
 			ok = runtime.Stash(q.jsns[:], &q.njs, p.jsn)
-		case 16, 17, 19:
+		case 17, 18, 20:
 			ok = runtime.Stash(q.nums[:], &q.nn, p.num)
 		}
 	}
@@ -697,6 +701,20 @@ func (q Query) DsnNotIn(v ...string) Query               { return q.Where(Dsn.No
 func (q Query) DsnHasPrefix(v string) Query              { return q.Where(Dsn.HasPrefix(v)) }
 func (q Query) DsnHasSuffix(v string) Query              { return q.Where(Dsn.HasSuffix(v)) }
 func (q Query) DsnContains(v string) Query               { return q.Where(Dsn.Contains(v)) }
+func (q Query) ConnectionIDEq(v string) Query            { return q.Where(ConnectionID.Eq(v)) }
+func (q Query) ConnectionIDNotEq(v string) Query         { return q.Where(ConnectionID.NotEq(v)) }
+func (q Query) ConnectionIDGt(v string) Query            { return q.Where(ConnectionID.Gt(v)) }
+func (q Query) ConnectionIDGte(v string) Query           { return q.Where(ConnectionID.Gte(v)) }
+func (q Query) ConnectionIDLt(v string) Query            { return q.Where(ConnectionID.Lt(v)) }
+func (q Query) ConnectionIDLte(v string) Query           { return q.Where(ConnectionID.Lte(v)) }
+func (q Query) ConnectionIDEqLower(v string) Query       { return q.Where(ConnectionID.EqLower(v)) }
+func (q Query) ConnectionIDLike(v string) Query          { return q.Where(ConnectionID.Like(v)) }
+func (q Query) ConnectionIDILike(v string) Query         { return q.Where(ConnectionID.ILike(v)) }
+func (q Query) ConnectionIDIn(v ...string) Query         { return q.Where(ConnectionID.In(v...)) }
+func (q Query) ConnectionIDNotIn(v ...string) Query      { return q.Where(ConnectionID.NotIn(v...)) }
+func (q Query) ConnectionIDHasPrefix(v string) Query     { return q.Where(ConnectionID.HasPrefix(v)) }
+func (q Query) ConnectionIDHasSuffix(v string) Query     { return q.Where(ConnectionID.HasSuffix(v)) }
+func (q Query) ConnectionIDContains(v string) Query      { return q.Where(ConnectionID.Contains(v)) }
 func (q Query) OrdersQueryEq(v string) Query             { return q.Where(OrdersQuery.Eq(v)) }
 func (q Query) OrdersQueryNotEq(v string) Query          { return q.Where(OrdersQuery.NotEq(v)) }
 func (q Query) OrdersQueryGt(v string) Query             { return q.Where(OrdersQuery.Gt(v)) }
@@ -856,7 +874,7 @@ func (q Query) HistoryMonthsLte(v int64) Query           { return q.Where(Histor
 func (q Query) HistoryMonthsIn(v ...int64) Query         { return q.Where(HistoryMonths.In(v...)) }
 func (q Query) HistoryMonthsNotIn(v ...int64) Query      { return q.Where(HistoryMonths.NotIn(v...)) }
 
-const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "driver", "dsn", "orders_query", "visits_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months" FROM "visit_forecasts"`
+const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months" FROM "visit_forecasts"`
 const countPrefix = `SELECT count(*) FROM "visit_forecasts"`
 const existsPrefix = `SELECT 1 FROM "visit_forecasts"`
 const existsSuffix = ` LIMIT 1`
@@ -897,6 +915,7 @@ var orderTable = [nCols][4]string{
 	{"\"team_id\"", "\"team_id\" DESC", "\"team_id\" ASC NULLS FIRST", "\"team_id\" DESC NULLS LAST"},
 	{"\"driver\"", "\"driver\" DESC", "\"driver\" ASC NULLS FIRST", "\"driver\" DESC NULLS LAST"},
 	{"\"dsn\"", "\"dsn\" DESC", "\"dsn\" ASC NULLS FIRST", "\"dsn\" DESC NULLS LAST"},
+	{"\"connection_id\"", "\"connection_id\" DESC", "\"connection_id\" ASC NULLS FIRST", "\"connection_id\" DESC NULLS LAST"},
 	{"\"orders_query\"", "\"orders_query\" DESC", "\"orders_query\" ASC NULLS FIRST", "\"orders_query\" DESC NULLS LAST"},
 	{"\"visits_query\"", "\"visits_query\" DESC", "\"visits_query\" ASC NULLS FIRST", "\"visits_query\" DESC NULLS LAST"},
 	{"\"findings\"", "\"findings\" DESC", "\"findings\" ASC NULLS FIRST", "\"findings\" DESC NULLS LAST"},
@@ -922,6 +941,7 @@ var identTable = [nCols]string{
 	"\"team_id\"",
 	"\"driver\"",
 	"\"dsn\"",
+	"\"connection_id\"",
 	"\"orders_query\"",
 	"\"visits_query\"",
 	"\"findings\"",
@@ -958,7 +978,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [20][34]runtime.Frag{
+var fragTable = [21][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -1049,6 +1069,22 @@ var fragTable = [20][34]runtime.Frag{
 		runtime.OpTextHasPrefix: {A: "\"dsn\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
 		runtime.OpTextHasSuffix: {A: "\"dsn\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
 		runtime.OpTextContains:  {A: "\"dsn\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+	},
+	{ // connection_id
+		runtime.OpEq:            {A: "\"connection_id\" = $"},
+		runtime.OpNotEq:         {A: "\"connection_id\" <> $"},
+		runtime.OpGt:            {A: "\"connection_id\" > $"},
+		runtime.OpGte:           {A: "\"connection_id\" >= $"},
+		runtime.OpLt:            {A: "\"connection_id\" < $"},
+		runtime.OpLte:           {A: "\"connection_id\" <= $"},
+		runtime.OpEqLower:       {A: "lower(\"connection_id\") = lower($", B: ")"},
+		runtime.OpLike:          {A: "\"connection_id\" LIKE $"},
+		runtime.OpILike:         {A: "\"connection_id\" ILIKE $"},
+		runtime.OpIn:            {A: "\"connection_id\" = ANY($", B: ")"},
+		runtime.OpNotIn:         {A: "\"connection_id\" <> ALL($", B: ")"},
+		runtime.OpTextHasPrefix: {A: "\"connection_id\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+		runtime.OpTextHasSuffix: {A: "\"connection_id\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
+		runtime.OpTextContains:  {A: "\"connection_id\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
 	},
 	{ // orders_query
 		runtime.OpEq:            {A: "\"orders_query\" = $"},
@@ -1317,7 +1353,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"orders_query\", \"visits_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\" FROM \"visit_forecasts\""
+	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\" FROM \"visit_forecasts\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1483,35 +1519,36 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 	r.TeamID = runtime.NullText(rv[3], sl)
 	r.Driver = sl.Str(rv[4])
 	r.Dsn = sl.Str(rv[5])
-	r.OrdersQuery = sl.Str(rv[6])
-	r.VisitsQuery = sl.Str(rv[7])
-	r.Findings = runtime.JSON(runtime.JSONB(rv[8], sl))
-	r.ChanceJobID = sl.Str(rv[9])
-	r.AmountJobID = sl.Str(rv[10])
-	r.ChanceModelID = sl.Str(rv[11])
-	r.AmountModelID = sl.Str(rv[12])
-	r.Error = sl.Str(rv[13])
-	r.CreatedBy = sl.Str(rv[14])
-	if b := rv[15]; b != nil && len(b) != 8 {
+	r.ConnectionID = sl.Str(rv[6])
+	r.OrdersQuery = sl.Str(rv[7])
+	r.VisitsQuery = sl.Str(rv[8])
+	r.Findings = runtime.JSON(runtime.JSONB(rv[9], sl))
+	r.ChanceJobID = sl.Str(rv[10])
+	r.AmountJobID = sl.Str(rv[11])
+	r.ChanceModelID = sl.Str(rv[12])
+	r.AmountModelID = sl.Str(rv[13])
+	r.Error = sl.Str(rv[14])
+	r.CreatedBy = sl.Str(rv[15])
+	if b := rv[16]; b != nil && len(b) != 8 {
 		return runtime.ShapeErr("taught_at", "timestamptz", 8, b)
 	}
-	r.TaughtAt = runtime.Nullable(rv[15], runtime.Timestamptz)
-	if len(rv[16]) != 8 {
-		return runtime.ShapeErr("teaches", "int8", 8, rv[16])
-	}
-	r.Teaches = runtime.Int8(rv[16])
+	r.TaughtAt = runtime.Nullable(rv[16], runtime.Timestamptz)
 	if len(rv[17]) != 8 {
-		return runtime.ShapeErr("repeat_seconds", "int8", 8, rv[17])
+		return runtime.ShapeErr("teaches", "int8", 8, rv[17])
 	}
-	r.RepeatSeconds = runtime.Int8(rv[17])
-	if b := rv[18]; b != nil && len(b) != 8 {
+	r.Teaches = runtime.Int8(rv[17])
+	if len(rv[18]) != 8 {
+		return runtime.ShapeErr("repeat_seconds", "int8", 8, rv[18])
+	}
+	r.RepeatSeconds = runtime.Int8(rv[18])
+	if b := rv[19]; b != nil && len(b) != 8 {
 		return runtime.ShapeErr("next_run", "timestamptz", 8, b)
 	}
-	r.NextRun = runtime.Nullable(rv[18], runtime.Timestamptz)
-	if len(rv[19]) != 8 {
-		return runtime.ShapeErr("history_months", "int8", 8, rv[19])
+	r.NextRun = runtime.Nullable(rv[19], runtime.Timestamptz)
+	if len(rv[20]) != 8 {
+		return runtime.ShapeErr("history_months", "int8", 8, rv[20])
 	}
-	r.HistoryMonths = runtime.Int8(rv[19])
+	r.HistoryMonths = runtime.Int8(rv[20])
 	return nil
 }
 
@@ -1561,21 +1598,21 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		case runtime.ListOp(op):
 			switch t.Col() {
-			case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14:
+			case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15:
 				v = runtime.Bind(v, b.anyStr[:], q.anyStr[:], &nas)
-			case 16, 17, 19:
+			case 17, 18, 20:
 				v = runtime.Bind(v, b.anyI64[:], q.anyI64[:], &nai64)
 			}
 			continue
 		}
 		switch t.Col() {
-		case 0, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15:
 			v = runtime.Bind(v, b.strs[:], q.strs[:], &ns)
-		case 1, 15, 18:
+		case 1, 16, 19:
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
-		case 8:
+		case 9:
 			v = runtime.Bind(v, b.jsns[:], q.jsns[:], &njs)
-		case 16, 17, 19:
+		case 17, 18, 20:
 			v = runtime.Bind(v, b.nums[:], q.nums[:], &nn)
 		}
 	}
@@ -1784,7 +1821,7 @@ func (q Query) Prepare(b *Binder) (string, []any) {
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "visit_forecasts" ("id", "create_time", "name", "team_id", "driver", "dsn", "orders_query", "visits_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING "id", "create_time", "name", "team_id", "driver", "dsn", "orders_query", "visits_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months"`
+const insertSQL = `INSERT INTO "visit_forecasts" ("id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) RETURNING "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months"`
 
 const updatePrefix = `UPDATE "visit_forecasts" SET `
 const deletePrefix = `DELETE FROM "visit_forecasts"`
@@ -1794,25 +1831,27 @@ const deletePrefix = `DELETE FROM "visit_forecasts"`
 const (
 	dName          uint64 = 1 << 0
 	dDsn           uint64 = 1 << 1
-	dFindings      uint64 = 1 << 2
-	dChanceJobID   uint64 = 1 << 3
-	dAmountJobID   uint64 = 1 << 4
-	dChanceModelID uint64 = 1 << 5
-	dAmountModelID uint64 = 1 << 6
-	dError         uint64 = 1 << 7
-	dTaughtAt      uint64 = 1 << 8
-	dTeaches       uint64 = 1 << 9
-	dRepeatSeconds uint64 = 1 << 10
-	dNextRun       uint64 = 1 << 11
-	dHistoryMonths uint64 = 1 << 12
+	dConnectionID  uint64 = 1 << 2
+	dFindings      uint64 = 1 << 3
+	dChanceJobID   uint64 = 1 << 4
+	dAmountJobID   uint64 = 1 << 5
+	dChanceModelID uint64 = 1 << 6
+	dAmountModelID uint64 = 1 << 7
+	dError         uint64 = 1 << 8
+	dTaughtAt      uint64 = 1 << 9
+	dTeaches       uint64 = 1 << 10
+	dRepeatSeconds uint64 = 1 << 11
+	dNextRun       uint64 = 1 << 12
+	dHistoryMonths uint64 = 1 << 13
 )
 
-const nUpdatable = 13
+const nUpdatable = 14
 
 // setFrags is every assignment this table can make, lowered at build time.
 var setFrags = [nUpdatable]runtime.Frag{
 	{A: "\"name\" = $", B: ""},            // name
 	{A: "\"dsn\" = $", B: ""},             // dsn
+	{A: "\"connection_id\" = $", B: ""},   // connection_id
 	{A: "\"findings\" = $", B: ""},        // findings
 	{A: "\"chance_job_id\" = $", B: ""},   // chance_job_id
 	{A: "\"amount_job_id\" = $", B: ""},   // amount_job_id
@@ -1832,6 +1871,7 @@ var setFrags = [nUpdatable]runtime.Frag{
 var exprFrags = [nUpdatable]runtime.Frag{
 	{},                                  // name has no server-side form
 	{},                                  // dsn has no server-side form
+	{},                                  // connection_id has no server-side form
 	{},                                  // findings has no server-side form
 	{},                                  // chance_job_id has no server-side form
 	{},                                  // amount_job_id has no server-side form
@@ -1853,6 +1893,7 @@ var exprFrags = [nUpdatable]runtime.Frag{
 var addFrags = [nUpdatable]runtime.Frag{
 	{}, // name cannot be added to
 	{}, // dsn cannot be added to
+	{}, // connection_id cannot be added to
 	{}, // findings cannot be added to
 	{}, // chance_job_id cannot be added to
 	{}, // amount_job_id cannot be added to
@@ -1881,23 +1922,24 @@ const (
 	iTeamID        uint64 = 1 << 3
 	iDriver        uint64 = 1 << 4
 	iDsn           uint64 = 1 << 5
-	iOrdersQuery   uint64 = 1 << 6
-	iVisitsQuery   uint64 = 1 << 7
-	iFindings      uint64 = 1 << 8
-	iChanceJobID   uint64 = 1 << 9
-	iAmountJobID   uint64 = 1 << 10
-	iChanceModelID uint64 = 1 << 11
-	iAmountModelID uint64 = 1 << 12
-	iError         uint64 = 1 << 13
-	iCreatedBy     uint64 = 1 << 14
-	iTaughtAt      uint64 = 1 << 15
-	iTeaches       uint64 = 1 << 16
-	iRepeatSeconds uint64 = 1 << 17
-	iNextRun       uint64 = 1 << 18
-	iHistoryMonths uint64 = 1 << 19
+	iConnectionID  uint64 = 1 << 6
+	iOrdersQuery   uint64 = 1 << 7
+	iVisitsQuery   uint64 = 1 << 8
+	iFindings      uint64 = 1 << 9
+	iChanceJobID   uint64 = 1 << 10
+	iAmountJobID   uint64 = 1 << 11
+	iChanceModelID uint64 = 1 << 12
+	iAmountModelID uint64 = 1 << 13
+	iError         uint64 = 1 << 14
+	iCreatedBy     uint64 = 1 << 15
+	iTaughtAt      uint64 = 1 << 16
+	iTeaches       uint64 = 1 << 17
+	iRepeatSeconds uint64 = 1 << 18
+	iNextRun       uint64 = 1 << 19
+	iHistoryMonths uint64 = 1 << 20
 )
 
-const nInsertable = 20
+const nInsertable = 21
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -1907,6 +1949,7 @@ var insCols = [nInsertable]string{
 	"\"team_id\"",
 	"\"driver\"",
 	"\"dsn\"",
+	"\"connection_id\"",
 	"\"orders_query\"",
 	"\"visits_query\"",
 	"\"findings\"",
@@ -1929,7 +1972,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"visit_forecasts\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"orders_query\", \"visits_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -1948,7 +1991,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"orders_query\", \"visits_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -2011,6 +2054,12 @@ func (m *Mut) SetDsn(v string) {
 	m.row.Dsn = v
 	m.dirty |= dDsn
 	m.expr &^= dDsn
+}
+
+func (m *Mut) SetConnectionID(v string) {
+	m.row.ConnectionID = v
+	m.dirty |= dConnectionID
+	m.expr &^= dConnectionID
 }
 
 func (m *Mut) SetFindings(v runtime.JSON) {
@@ -2202,32 +2251,34 @@ func (n *Ins) insertArgs(args []any) []any {
 		case 5:
 			args = append(args, n.row.Dsn)
 		case 6:
-			args = append(args, n.row.OrdersQuery)
+			args = append(args, n.row.ConnectionID)
 		case 7:
-			args = append(args, n.row.VisitsQuery)
+			args = append(args, n.row.OrdersQuery)
 		case 8:
-			args = append(args, n.row.Findings.OrNull())
+			args = append(args, n.row.VisitsQuery)
 		case 9:
-			args = append(args, n.row.ChanceJobID)
+			args = append(args, n.row.Findings.OrNull())
 		case 10:
-			args = append(args, n.row.AmountJobID)
+			args = append(args, n.row.ChanceJobID)
 		case 11:
-			args = append(args, n.row.ChanceModelID)
+			args = append(args, n.row.AmountJobID)
 		case 12:
-			args = append(args, n.row.AmountModelID)
+			args = append(args, n.row.ChanceModelID)
 		case 13:
-			args = append(args, n.row.Error)
+			args = append(args, n.row.AmountModelID)
 		case 14:
-			args = append(args, n.row.CreatedBy)
+			args = append(args, n.row.Error)
 		case 15:
-			args = append(args, n.row.TaughtAt.Arg())
+			args = append(args, n.row.CreatedBy)
 		case 16:
-			args = append(args, n.row.Teaches)
+			args = append(args, n.row.TaughtAt.Arg())
 		case 17:
-			args = append(args, n.row.RepeatSeconds)
+			args = append(args, n.row.Teaches)
 		case 18:
-			args = append(args, n.row.NextRun.Arg())
+			args = append(args, n.row.RepeatSeconds)
 		case 19:
+			args = append(args, n.row.NextRun.Arg())
+		case 20:
 			args = append(args, n.row.HistoryMonths)
 		}
 	}
@@ -2269,6 +2320,11 @@ func (n *Ins) SetDriver(v string) {
 func (n *Ins) SetDsn(v string) {
 	n.row.Dsn = v
 	n.set |= iDsn
+}
+
+func (n *Ins) SetConnectionID(v string) {
+	n.row.ConnectionID = v
+	n.set |= iConnectionID
 }
 
 func (n *Ins) SetOrdersQuery(v string) {
@@ -2420,7 +2476,7 @@ var conflictSpecs = []string{
 
 // assignable is the columns target i may overwrite, given the mask.
 func assignable(i uint8, mask uint64) []string {
-	set := make([]string, 0, 13)
+	set := make([]string, 0, 14)
 	for j, bit := range assignBits[i] {
 		if mask&(1<<bit) != 0 {
 			set = append(set, assignNames[i][j])
@@ -2433,11 +2489,11 @@ func assignable(i uint8, mask uint64) []string {
 // of each column it may overwrite. An empty row is a target whose key
 // covers every updatable column.
 var assignBits = [1][]uint8{
-	{2, 5, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19},
+	{2, 5, 6, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20},
 }
 
 var assignNames = [1][]string{
-	{"name", "dsn", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months"},
+	{"name", "dsn", "connection_id", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months"},
 }
 
 // OnConflictID upserts on the unique index over (id).
@@ -2495,6 +2551,7 @@ func assignAdded(c string, add uint64) (string, bool) {
 var assignFor = map[string]string{
 	"name":            "\"name\" = EXCLUDED.\"name\"",
 	"dsn":             "\"dsn\" = EXCLUDED.\"dsn\"",
+	"connection_id":   "\"connection_id\" = EXCLUDED.\"connection_id\"",
 	"findings":        "\"findings\" = EXCLUDED.\"findings\"",
 	"chance_job_id":   "\"chance_job_id\" = EXCLUDED.\"chance_job_id\"",
 	"amount_job_id":   "\"amount_job_id\" = EXCLUDED.\"amount_job_id\"",
@@ -2593,7 +2650,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0xfffff}
+		n := Ins{row: *r, set: 0x1fffff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -2606,13 +2663,14 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 20)
+	args := make([]any, 0, 21)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
 	args = append(args, r.TeamID.Arg())
 	args = append(args, r.Driver)
 	args = append(args, r.Dsn)
+	args = append(args, r.ConnectionID)
 	args = append(args, r.OrdersQuery)
 	args = append(args, r.VisitsQuery)
 	args = append(args, r.Findings.OrNull())
@@ -2659,6 +2717,7 @@ var copyCols = []string{
 	"team_id",
 	"driver",
 	"dsn",
+	"connection_id",
 	"orders_query",
 	"visits_query",
 	"findings",
@@ -2679,7 +2738,7 @@ var copyCols = []string{
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [20]any
+	buf  [21]any
 }
 
 func (s *rowSource) Next() bool {
@@ -2697,20 +2756,21 @@ func (s *rowSource) Values() []any {
 	s.buf[3] = r.TeamID.Ptr()
 	s.buf[4] = &r.Driver
 	s.buf[5] = &r.Dsn
-	s.buf[6] = &r.OrdersQuery
-	s.buf[7] = &r.VisitsQuery
-	s.buf[8] = &r.Findings
-	s.buf[9] = &r.ChanceJobID
-	s.buf[10] = &r.AmountJobID
-	s.buf[11] = &r.ChanceModelID
-	s.buf[12] = &r.AmountModelID
-	s.buf[13] = &r.Error
-	s.buf[14] = &r.CreatedBy
-	s.buf[15] = r.TaughtAt.Ptr()
-	s.buf[16] = &r.Teaches
-	s.buf[17] = &r.RepeatSeconds
-	s.buf[18] = r.NextRun.Ptr()
-	s.buf[19] = &r.HistoryMonths
+	s.buf[6] = &r.ConnectionID
+	s.buf[7] = &r.OrdersQuery
+	s.buf[8] = &r.VisitsQuery
+	s.buf[9] = &r.Findings
+	s.buf[10] = &r.ChanceJobID
+	s.buf[11] = &r.AmountJobID
+	s.buf[12] = &r.ChanceModelID
+	s.buf[13] = &r.AmountModelID
+	s.buf[14] = &r.Error
+	s.buf[15] = &r.CreatedBy
+	s.buf[16] = r.TaughtAt.Ptr()
+	s.buf[17] = &r.Teaches
+	s.buf[18] = &r.RepeatSeconds
+	s.buf[19] = r.NextRun.Ptr()
+	s.buf[20] = &r.HistoryMonths
 	return s.buf[:]
 }
 
@@ -2731,13 +2791,14 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0, 0)
-	args := make([]any, 0, 20)
+	args := make([]any, 0, 21)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
 	args = append(args, r.TeamID.Arg())
 	args = append(args, r.Driver)
 	args = append(args, r.Dsn)
+	args = append(args, r.ConnectionID)
 	args = append(args, r.OrdersQuery)
 	args = append(args, r.VisitsQuery)
 	args = append(args, r.Findings.OrNull())
@@ -2996,26 +3057,28 @@ func (m Mut) updateArgs(args []any) []any {
 		case 1:
 			args = append(args, m.row.Dsn)
 		case 2:
-			args = append(args, m.row.Findings.OrNull())
+			args = append(args, m.row.ConnectionID)
 		case 3:
-			args = append(args, m.row.ChanceJobID)
+			args = append(args, m.row.Findings.OrNull())
 		case 4:
-			args = append(args, m.row.AmountJobID)
+			args = append(args, m.row.ChanceJobID)
 		case 5:
-			args = append(args, m.row.ChanceModelID)
+			args = append(args, m.row.AmountJobID)
 		case 6:
-			args = append(args, m.row.AmountModelID)
+			args = append(args, m.row.ChanceModelID)
 		case 7:
-			args = append(args, m.row.Error)
+			args = append(args, m.row.AmountModelID)
 		case 8:
-			args = append(args, m.row.TaughtAt.Arg())
+			args = append(args, m.row.Error)
 		case 9:
-			args = append(args, m.row.Teaches)
+			args = append(args, m.row.TaughtAt.Arg())
 		case 10:
-			args = append(args, m.row.RepeatSeconds)
+			args = append(args, m.row.Teaches)
 		case 11:
-			args = append(args, m.row.NextRun.Arg())
+			args = append(args, m.row.RepeatSeconds)
 		case 12:
+			args = append(args, m.row.NextRun.Arg())
+		case 13:
 			args = append(args, m.row.HistoryMonths)
 		}
 	}
