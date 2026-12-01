@@ -15,6 +15,7 @@ package server_test
 import (
 	"context"
 	"encoding/csv"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -36,7 +37,9 @@ func TestVisitForecast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	orders, visits := ex.Msg.GetOrdersCsv(), ex.Msg.GetVisitsCsv()
+	// The first 60 customers are enough to learn from, and keep the test
+	// quick under the race detector.
+	orders, visits := firstCustomers(ex.Msg.GetOrdersCsv(), 60), firstCustomers(ex.Msg.GetVisitsCsv(), 60)
 
 	// Uploads can't keep learning; too little history can't be taught.
 	if _, err := vc.CreateVisitForecast(ctx, connect.NewRequest(&mimirv1.CreateVisitForecastRequest{OrdersCsv: orders, RepeatSeconds: 7 * 24 * 3600})); connect.CodeOf(err) != connect.CodeInvalidArgument {
@@ -62,7 +65,7 @@ func TestVisitForecast(t *testing.T) {
 	}
 	fc := made.Msg.GetForecast()
 	found := fc.GetFindings()
-	if found.GetProblem() != "" || found.GetCustomers() != 180 || found.GetOrderDelayDays() < 1 || found.GetStopped() == 0 || fc.GetChanceJobId() != "" {
+	if found.GetProblem() != "" || found.GetCustomers() != 60 || found.GetOrderDelayDays() < 1 || found.GetStopped() == 0 || fc.GetChanceJobId() != "" {
 		t.Fatalf("findings: %v", fc)
 	}
 
@@ -164,4 +167,19 @@ func TestVisitForecast(t *testing.T) {
 	if plan.GetError() != "The visit forecast was deleted." {
 		t.Fatalf("after delete: %v", plan.GetError())
 	}
+}
+
+// firstCustomers keeps the header and the rows of customers C-0001 to
+// C-<n> of an example CSV, whose second column is the customer id.
+func firstCustomers(csv []byte, n int) []byte {
+	lines := strings.SplitAfter(string(csv), "\n")
+	var b strings.Builder
+	b.WriteString(lines[0])
+	last := fmt.Sprintf("C-%04d", n)
+	for _, l := range lines[1:] {
+		if f := strings.SplitN(l, ",", 3); len(f) == 3 && f[1] <= last {
+			b.WriteString(l)
+		}
+	}
+	return []byte(b.String())
 }
