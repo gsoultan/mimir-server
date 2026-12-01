@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gsoultan/mimir-server/internal/forecast"
+	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 )
 
@@ -75,5 +76,34 @@ func TestPaceOf(t *testing.T) {
 	}
 	if p := paceOf(store.PlanSalesperson{ID: "S-02"}, cs, nil, time.Now()); p != (targetPace{}) {
 		t.Fatalf("no target: %+v", p)
+	}
+}
+
+func TestAboutVisits(t *testing.T) {
+	cols := func(names ...string) []schema.Column {
+		var out []schema.Column
+		for _, n := range names {
+			out = append(out, schema.Column{Name: n})
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		m    store.Model
+		want bool
+	}{
+		{"who to visit next", store.Model{Columns: cols("segment", "visit_window_days", "days_since_last_visit")}, true},
+		{"will they buy again", store.Model{Columns: cols("days_since_last_order", "orders_last_year")}, false},
+		{"chance within days", store.Model{Columns: cols("industry", "within_days")}, true},
+		{"days until next order", store.Model{Columns: cols("segment", "avg_days_between_orders", "days_since_last_visit")}, true},
+		{"plain numbers", store.Model{Features: []string{"Days_Since_Last_Visit", "x"}}, true},
+		{"insurance premium", store.Model{Columns: cols("age", "bmi", "smoker", "region")}, false},
+		{"insurance yes or no", store.Model{Columns: cols("age", "bmi", "smoker", "region")}, false},
+		{"spend next year", store.Model{Columns: cols("orders_last_12m", "spend_last_12m", "days_since_last_order")}, false},
+	}
+	for _, c := range cases {
+		if got := aboutVisits(c.m); got != c.want {
+			t.Errorf("%s: aboutVisits = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

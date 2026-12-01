@@ -121,8 +121,8 @@ func (s *Service) planSettings(ctx context.Context, msg *mimirv1.VisitPlanSettin
 		if err != nil {
 			return planSources{}, err
 		}
-		if _, err := newPlanModel(m); err != nil {
-			return planSources{}, invalid("%v", err)
+		if err := s.pickedPlanModel(ctx, m); err != nil {
+			return planSources{}, s.planModelErr(ctx, err)
 		}
 		out.model, out.plan.ModelID = &m, m.ID
 	}
@@ -1037,8 +1037,8 @@ func (s *Service) GetVisitPlanExample(ctx context.Context, req *connect.Request[
 		if err != nil {
 			return nil, err
 		}
-		if _, err := newPlanModel(m); err != nil {
-			return nil, invalid("%v", err)
+		if err := s.pickedPlanModel(ctx, m); err != nil {
+			return nil, s.planModelErr(ctx, err)
 		}
 		extra = m.Columns
 		if len(extra) == 0 {
@@ -1081,4 +1081,14 @@ func fileSafe(name string) string {
 		}
 	}
 	return cmp.Or(strings.TrimSuffix(b.String(), "-"), "model")
+}
+
+// planModelErr is the error for a model pickedPlanModel refused: what is
+// wrong with it, or an internal error when the store failed.
+func (s *Service) planModelErr(ctx context.Context, err error) error {
+	var f planFailure
+	if errors.As(err, &f) {
+		return invalid("%v", err)
+	}
+	return s.internal(ctx, err)
 }

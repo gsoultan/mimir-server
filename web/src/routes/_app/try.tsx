@@ -1,12 +1,13 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { Alert, Anchor, Card, Group, SegmentedControl, Select, Stack, Text } from "@mantine/core";
 import { IconDeviceLaptop, IconDownload, IconListCheck, IconRoute } from "@tabler/icons-react";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { PredictService, type Architecture, type Model } from "../../api/gen/mimir/v1/model_pb";
-import { listArchitectures, listModels, whoAmI } from "../../api/queries";
+import { listArchitectures, listModels, listVisitForecasts, whoAmI } from "../../api/queries";
+import { forecastModels } from "../../lib/forecasts";
 import { Ask, askIntro, type Answer, type Question } from "../../components/Ask";
 import { Chat } from "../../components/Chat";
 import { Listen } from "../../components/Listen";
@@ -36,6 +37,7 @@ function Try() {
   const navigate = Route.useNavigate();
   const { data } = useSuspenseQuery(listModels);
   const { data: archs } = useSuspenseQuery(listArchitectures);
+  const { data: forecasts } = useQuery(listVisitForecasts);
   const predict = useMutation(PredictService.method.predict);
 
   const model = data.models.find((m) => m.id === selected) ?? data.models[0];
@@ -99,7 +101,7 @@ function Try() {
     <Page title={t("Try a model")} intro={askIntro(arch)}
       actions={me.permissions.includes("models.write") && <Group gap="xs">
         <ButtonLink variant="default" leftSection={<IconListCheck size={18} />} to="/scoring" search={{ model: model.id }}>{t("Score a whole list")}</ButtonLink>
-        {isVisitModel(model, arch) && <ButtonLink variant="default" leftSection={<IconRoute size={18} />} to="/visits/new" search={{ model: model.id }}>{t("Plan visits")}</ButtonLink>}
+        {forecasts && !forecastModels(forecasts.forecasts).has(model.id) && isVisitModel(model, arch) && <ButtonLink variant="default" leftSection={<IconRoute size={18} />} to="/visits/new" search={{ model: model.id }}>{t("Plan visits")}</ButtonLink>}
       </Group>}>
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-full sm:w-80">{pickModel}</div>

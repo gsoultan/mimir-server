@@ -460,6 +460,53 @@ func newPlanModel(m store.Model) (planModel, error) {
 	return pm, nil
 }
 
+// pickedPlanModel checks a model someone picked to rank a plan's
+// customers: one that can rank them (newPlanModel) and is about visiting
+// customers. A sales forecast's own models are picked through the
+// forecast, which reads its amount model's answer as money, not days.
+func (s *Service) pickedPlanModel(ctx context.Context, m store.Model) error {
+	if _, err := newPlanModel(m); err != nil {
+		return err
+	}
+	if !aboutVisits(m) {
+		return planFailure(fmt.Sprintf("%s isn't about visiting customers, so it can't rank them for a visit plan. Pick a model made from the Who to visit next, Days until the next order or Chance they order within N days template, or plan without a model from the priority column.", m.Name))
+	}
+	fs, err := s.store.ListVisitForecasts(ctx, m.TeamID)
+	if err != nil {
+		return err
+	}
+	for _, f := range fs {
+		if m.ID == f.ChanceModelID || m.ID == f.AmountModelID {
+			return planFailure(fmt.Sprintf("%s was taught by the sales forecast %s; pick that forecast instead.", m.Name, f.Name))
+		}
+	}
+	return nil
+}
+
+// visitColumns are columns only a model about salespeople's visits
+// reads, as the "Who to visit next", "Chance they order within N days"
+// and "Days until the next order" templates do. Order columns alone,
+// such as days_since_last_order, aren't enough: a shop's "Will they buy
+// again" or a model of next year's spend reads them too.
+var visitColumns = []string{windowColumn, "days_since_last_visit", arch.WithinColumn}
+
+// aboutVisits says whether model m is about visiting customers, so its
+// answer can rank them for a plan: a model of something else, such as an
+// insurance premium, would give a plan in a meaningless order. The web
+// app's isVisitModel follows the same rule.
+func aboutVisits(m store.Model) bool {
+	names := m.Features
+	if len(m.Columns) > 0 {
+		names = names[:0:0]
+		for _, c := range m.Columns {
+			names = append(names, c.Name)
+		}
+	}
+	return slices.ContainsFunc(names, func(n string) bool {
+		return slices.Contains(visitColumns, strings.ToLower(strings.TrimSpace(n)))
+	})
+}
+
 // likely is the chance from which a customer that didn't fit counts as
 // likely: a 60% chance, or for a model of days, due within the plan.
 func (pm *planModel) likely() float64 {
