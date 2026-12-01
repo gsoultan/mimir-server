@@ -1,17 +1,17 @@
 import {
-  IconBox, IconDeviceLaptop, IconInfoCircle, IconFileText, IconHome, IconListCheck, IconMessageCircle, IconPlugConnected, IconRoute, IconSchool, IconSettings, IconSparkles, IconTrophy, IconUsers,
+  IconBox, IconDatabase, IconDeviceLaptop, IconInfoCircle, IconFileText, IconHome, IconListCheck, IconMessageCircle, IconPlugConnected, IconRoute, IconSchool, IconSettings, IconSparkles, IconTrophy, IconUsers,
   type Icon,
 } from "@tabler/icons-react";
 import { t } from "../i18n";
 
-export type NavTo = "/" | "/models" | "/try" | "/device" | "/training" | "/scoring" | "/visits" | "/documents" | "/benchmarks" | "/models/build" | "/apps" | "/users" | "/settings" | "/about";
+export type NavTo = "/" | "/models" | "/try" | "/device" | "/training" | "/connections" | "/scoring" | "/visits" | "/documents" | "/benchmarks" | "/models/build" | "/apps" | "/users" | "/settings" | "/about";
 
 // needs is the permission a person must have to see the item. also lists
 // other paths that light the item up, like templates under Build.
 export type NavItem = { to: NavTo; label: string; short: string; icon: Icon; needs?: string; also?: string[] };
 export type NavGroup = { label?: string; items: NavItem[] };
 
-// The menu: seven places, no headings. Everything else opens from the page
+// The menu: eight places, no headings. Everything else opens from the page
 // it belongs to (Build and Benchmarks from Models, Score a list from Try,
 // People from Settings) and from search. People see only what they may open.
 export const groups: NavGroup[] = [
@@ -23,6 +23,7 @@ export const groups: NavGroup[] = [
       { to: "/visits", label: t("Plan visits"), short: t("Visits"), icon: IconRoute, needs: "models.read" },
       { to: "/documents", label: t("Documents"), short: t("Docs"), icon: IconFileText },
       { to: "/training", label: t("Training"), short: t("Train"), icon: IconSchool, needs: "models.write" },
+      { to: "/connections", label: t("Connections"), short: t("Connect"), icon: IconDatabase, needs: "databases.query" },
       { to: "/apps", label: t("Connect apps"), short: t("Apps"), icon: IconPlugConnected },
     ],
   },

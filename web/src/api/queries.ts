@@ -5,6 +5,7 @@ import { ModelService } from "./gen/mimir/v1/model_pb";
 import { SettingsService } from "./gen/mimir/v1/settings_pb";
 import { SignInService } from "./gen/mimir/v1/signin_pb";
 import { BenchmarkService } from "./gen/mimir/v1/benchmark_pb";
+import { ConnectionService } from "./gen/mimir/v1/connection_pb";
 import { ScoringService } from "./gen/mimir/v1/scoring_pb";
 import { VisitService } from "./gen/mimir/v1/visit_pb";
 import { DocumentService } from "./gen/mimir/v1/document_pb";
@@ -97,3 +98,8 @@ export const salespersonPlan = (planId: string, salespersonId: string) =>
 export const listVisitForecasts = createQueryOptions(VisitService.method.listVisitForecasts, {}, { transport });
 export const getVisitForecast = (id: string) => createQueryOptions(VisitService.method.getVisitForecast, { id }, { transport });
 export const allVisitQueries = createConnectQueryKey({ schema: VisitService, cardinality: undefined });
+
+export const listConnections = createQueryOptions(ConnectionService.method.listConnections, {}, { transport });
+export const getConnection = (id: string) => createQueryOptions(ConnectionService.method.getConnection, { id }, { transport });
+export const listTables = (connectionId: string) => createQueryOptions(ConnectionService.method.listTables, { connectionId }, { transport });
+export const allConnectionQueries = createConnectQueryKey({ schema: ConnectionService, cardinality: undefined });

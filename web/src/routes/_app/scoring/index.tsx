@@ -1,6 +1,6 @@
 import { useMutation } from "@connectrpc/connect-query";
 import {
-  Alert, Badge, Button, Card, Group, Modal, PasswordInput, Progress, SegmentedControl, Select, SimpleGrid, Stack, Text, Textarea, TextInput, ThemeIcon,
+  Alert, Badge, Button, Card, Group, Modal, Progress, SegmentedControl, Select, Stack, Text, TextInput, ThemeIcon,
 } from "@mantine/core";
 import { Dropzone } from "@mantine/dropzone";
 import { notifications } from "@mantine/notifications";
@@ -11,11 +11,14 @@ import { useState } from "react";
 import { z } from "zod";
 
 import { message } from "../../../api/client";
+import type { SavedConnection } from "../../../api/gen/mimir/v1/connection_pb";
 import { ScoringService } from "../../../api/gen/mimir/v1/scoring_pb";
 import { DatasetKind, JobStatus } from "../../../api/gen/mimir/v1/training_pb";
 import { allScoringQueries, listArchitectures, listDatasets, listModels, listScorings, whoAmI } from "../../../api/queries";
 import { AnchorLink, ButtonLink } from "../../../components/links";
+import { ConnectionPicker } from "../../../components/Connections";
 import { Page } from "../../../components/Page";
+import { QueryEditor } from "../../../components/QueryBuilder";
 import { Row, RowList } from "../../../components/ui";
 import { ago, bytes } from "../../../lib/format";
 import { progress, repeats, resultsURL, scores, statusText, waiting } from "../../../lib/scoring";
@@ -88,21 +91,6 @@ function Scorings() {
   );
 }
 
-const drivers = [
-  { value: "postgres", label: "PostgreSQL", example: "postgres://user:password@db.example.com:5432/shop" },
-  { value: "mysql", label: "MySQL", example: "user:password@tcp(db.example.com:3306)/shop" },
-  { value: "sqlite", label: "SQLite", example: "/srv/data/shop.db" },
-];
-const providers = [
-  { value: "r2", label: t("Cloudflare R2") },
-  { value: "s3", label: t("AWS S3") },
-  { value: "other", label: t("Other S3-compatible") },
-];
-type Bucket = { provider: string; accountId: string; region: string; endpoint: string; bucket: string; accessKeyId: string; secretAccessKey: string };
-const noBucket: Bucket = { provider: "r2", accountId: "", region: "", endpoint: "", bucket: "", accessKeyId: "", secretAccessKey: "" };
-const bucketFilled = (b: Bucket) => !!b.bucket.trim() && !!b.accessKeyId.trim() && !!b.secretAccessKey.trim()
-  && (b.provider !== "r2" || !!b.accountId.trim()) && (b.provider !== "other" || !!b.endpoint.trim());
-
 function NewScoring({ open, onClose, modelId, models }: { open: boolean; onClose: () => void; modelId?: string; models: { value: string; label: string }[] }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -114,10 +102,9 @@ function NewScoring({ open, onClose, modelId, models }: { open: boolean; onClose
   const [source, setSource] = useState("upload");
   const [file, setFile] = useState<{ name: string; csv: Uint8Array }>();
   const [dataset, setDataset] = useState<string | null>(tables.at(0)?.value ?? null);
-  const [driver, setDriver] = useState("postgres");
-  const [dsn, setDsn] = useState("");
+  const [conn, setConn] = useState<SavedConnection>();
   const [query, setQuery] = useState("");
-  const [bucket, setBucket] = useState<Bucket>(noBucket);
+  const [bucket, setBucket] = useState<SavedConnection>();
   const [path, setPath] = useState("");
   const [repeat, setRepeat] = useState("0");
   const [name, setName] = useState("");
@@ -133,28 +120,27 @@ function NewScoring({ open, onClose, modelId, models }: { open: boolean; onClose
     setFile(undefined); setName(""); setRepeat("0"); create.reset();
     onClose();
   };
-  const editBucket = (b: Partial<Bucket>) => setBucket({ ...bucket, ...b });
   const fetched = source === "database" || source === "storage";
   const ready = !!model && (
     (source === "upload" && !!file)
     || (source === "dataset" && !!dataset)
-    || (source === "database" && !!dsn.trim() && !!query.trim())
-    || (source === "storage" && bucketFilled(bucket)));
+    || (source === "database" && !!conn && !!query.trim())
+    || (source === "storage" && !!bucket));
   const submit = () => create.mutate({
     modelId: model!,
     name: name.trim(),
     csv: source === "upload" ? file?.csv : undefined,
     datasetId: source === "dataset" ? dataset! : "",
-    connection: source === "database" ? { driver, dsn } : undefined,
+    connection: source === "database" ? { connectionId: conn?.id ?? "" } : undefined,
     query: source === "database" ? query.trim() : "",
-    bucket: source === "storage" ? bucket : undefined,
+    bucket: source === "storage" ? { connectionId: bucket?.id ?? "" } : undefined,
     path: source === "storage" ? path.trim() : "",
     repeatSeconds: fetched ? BigInt(repeat) : 0n,
   });
   const sources = [
     { value: "upload", label: t("A file") },
     { value: "dataset", label: t("Examples") },
-    ...(canConnect ? [{ value: "database", label: t("Database") }, { value: "storage", label: t("Storage") }] : []),
+    ...(canConnect ? [{ value: "database", label: t("Database or API") }, { value: "storage", label: t("Storage") }] : []),
   ];
 
   return (
@@ -185,24 +171,16 @@ function NewScoring({ open, onClose, modelId, models }: { open: boolean; onClose
         )}
         {source === "database" && (
           <Stack gap="sm">
-            <SegmentedControl value={driver} onChange={setDriver} data={drivers.map((d) => ({ value: d.value, label: d.label }))} />
-            {driver === "sqlite"
-              ? <TextInput label={t("Database file")} description={t("The path to the file on the server.")} value={dsn} onChange={(e) => setDsn(e.currentTarget.value)} />
-              : <PasswordInput label={t("Connection")} description={t("For example {example}. Kept on the server; never shown again.", { example: drivers.find((d) => d.value === driver)!.example })} value={dsn} onChange={(e) => setDsn(e.currentTarget.value)} />}
-            <Textarea label={t("Query")} description={t("One row per thing to score, with the columns the model reads.")} placeholder="SELECT id, plan, monthly_bill, tenure_months FROM customers WHERE active" autosize minRows={3} value={query} onChange={(e) => setQuery(e.currentTarget.value)} classNames={{ input: "font-mono" }} />
+            <ConnectionPicker only={["database", "webapi"]} value={conn?.id ?? ""} onChange={(_, c) => setConn(c)} />
+            {conn && (conn.kind === "webapi"
+              ? <TextInput label={t("Path")} description={t("Added to the connection's address. The answer can be JSON or CSV; mimir finds the list of rows in it.")} placeholder="/customers?active=true" value={query} onChange={(e) => setQuery(e.currentTarget.value)} classNames={{ input: "font-mono" }} />
+              : <QueryEditor connectionId={conn.id} query={query} onQuery={setQuery} keepLearning={repeat !== "0"} stacked
+                  description={t("One row per thing to score, with the columns the model reads.")} placeholder="SELECT id, plan, monthly_bill, tenure_months FROM customers WHERE active" />)}
           </Stack>
         )}
         {source === "storage" && (
           <Stack gap="sm">
-            <SegmentedControl value={bucket.provider} onChange={(v) => editBucket({ provider: v })} data={providers} />
-            <SimpleGrid cols={{ base: 1, sm: 2 }}>
-              {bucket.provider === "r2" && <TextInput label={t("Account ID")} value={bucket.accountId} onChange={(e) => editBucket({ accountId: e.currentTarget.value })} />}
-              {bucket.provider === "s3" && <TextInput label={t("Region")} placeholder="us-east-1" value={bucket.region} onChange={(e) => editBucket({ region: e.currentTarget.value })} />}
-              {bucket.provider === "other" && <TextInput label={t("Address")} placeholder="https://minio.example.com" value={bucket.endpoint} onChange={(e) => editBucket({ endpoint: e.currentTarget.value })} />}
-              <TextInput label={t("Bucket")} value={bucket.bucket} onChange={(e) => editBucket({ bucket: e.currentTarget.value })} />
-              <TextInput label={t("Access key ID")} value={bucket.accessKeyId} onChange={(e) => editBucket({ accessKeyId: e.currentTarget.value })} autoComplete="off" />
-              <PasswordInput label={t("Secret access key")} description={t("Kept on the server; never shown again.")} value={bucket.secretAccessKey} onChange={(e) => editBucket({ secretAccessKey: e.currentTarget.value })} autoComplete="off" />
-            </SimpleGrid>
+            <ConnectionPicker only={["storage"]} value={bucket?.id ?? ""} onChange={(_, c) => setBucket(c)} />
             <TextInput label={t("File or folder")} placeholder="customers/2026-10.csv" description={t("A .csv file, or a folder of .csv files with the same header row.")}
               value={path} onChange={(e) => setPath(e.currentTarget.value)} />
           </Stack>

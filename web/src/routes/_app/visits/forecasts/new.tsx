@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Anchor, Button, Card, Group, PasswordInput, SegmentedControl, Select, Stack, Switch, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Alert, Anchor, Button, Card, Group, SegmentedControl, Select, Stack, Switch, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { Dropzone } from "@mantine/dropzone";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconChartLine, IconDownload, IconSparkles } from "@tabler/icons-react";
@@ -10,7 +10,9 @@ import { useState } from "react";
 import { message } from "../../../../api/client";
 import { VisitService } from "../../../../api/gen/mimir/v1/visit_pb";
 import { allVisitQueries, whoAmI } from "../../../../api/queries";
+import { ConnectionPicker } from "../../../../components/Connections";
 import { Page } from "../../../../components/Page";
+import { QueryEditor } from "../../../../components/QueryBuilder";
 import { bytes } from "../../../../lib/format";
 import { download } from "../../../../lib/templates";
 import { historyChoices } from "../../../../lib/visits";
@@ -19,12 +21,6 @@ import { t } from "../../../../i18n";
 export const Route = createFileRoute("/_app/visits/forecasts/new")({
   component: NewForecast,
 });
-
-const drivers = [
-  { value: "postgres", label: "PostgreSQL", example: "postgres://user:password@db.example.com:5432/shop" },
-  { value: "mysql", label: "MySQL", example: "user:password@tcp(db.example.com:3306)/shop" },
-  { value: "sqlite", label: "SQLite", example: "/srv/data/shop.db" },
-];
 
 type File = { name: string; csv: Uint8Array };
 
@@ -51,8 +47,7 @@ function NewForecast() {
   const [source, setSource] = useState(canConnect ? "database" : "upload");
   const [orders, setOrders] = useState<File>();
   const [visits, setVisits] = useState<File>();
-  const [driver, setDriver] = useState("postgres");
-  const [dsn, setDsn] = useState("");
+  const [connId, setConnId] = useState("");
   const [ordersQuery, setOrdersQuery] = useState("");
   const [visitsQuery, setVisitsQuery] = useState("");
   const [weekly, setWeekly] = useState(true);
@@ -79,11 +74,11 @@ function NewForecast() {
     if (which === "orders") download(res.ordersName, "text/csv", res.ordersCsv);
     else download(res.visitsName, "text/csv", res.visitsCsv);
   };
-  const ready = source === "upload" ? !!orders : !!dsn.trim() && !!ordersQuery.trim();
+  const ready = source === "upload" ? !!orders : !!connId && !!ordersQuery.trim();
   const error = create.error ?? exampleData.error;
   const submit = () => create.mutate(source === "upload"
     ? { name: name.trim(), ordersCsv: orders?.csv, visitsCsv: visits?.csv, historyMonths: Number(months) }
-    : { name: name.trim(), connection: { driver, dsn }, ordersQuery: ordersQuery.trim(), visitsQuery: visitsQuery.trim(), repeatSeconds: weekly ? 7n * 24n * 3600n : 0n, historyMonths: Number(months) });
+    : { name: name.trim(), connection: { connectionId: connId }, ordersQuery: ordersQuery.trim(), visitsQuery: visitsQuery.trim(), repeatSeconds: weekly ? 7n * 24n * 3600n : 0n, historyMonths: Number(months) });
 
   return (
     <Page
@@ -135,12 +130,9 @@ function NewForecast() {
             </Stack>
           ) : (
             <Stack gap="sm">
-              <SegmentedControl value={driver} onChange={setDriver} data={drivers.map((d) => ({ value: d.value, label: d.label }))} />
-              {driver === "sqlite"
-                ? <TextInput label={t("Database file")} description={t("The path to the file on the server.")} value={dsn} onChange={(e) => setDsn(e.currentTarget.value)} />
-                : <PasswordInput label={t("Connection")} description={t("For example {example}. Kept on the server; never shown again.", { example: drivers.find((d) => d.value === driver)!.example })} value={dsn} onChange={(e) => setDsn(e.currentTarget.value)} />}
-              <Textarea label={t("Orders query")} autosize minRows={3} classNames={{ input: "font-mono" }} value={ordersQuery} onChange={(e) => setOrdersQuery(e.currentTarget.value)}
-                placeholder={"SELECT customer_id, order_date, total AS amount\nFROM orders\nWHERE order_date >= current_date - interval '2 years' AND status <> 'cancelled'"} />
+              <ConnectionPicker only={["database"]} value={connId} onChange={setConnId} />
+              {connId && <QueryEditor connectionId={connId} label={t("Orders query")} minRows={3} query={ordersQuery} onQuery={setOrdersQuery} keepLearning={weekly} stacked
+                placeholder={"SELECT customer_id, order_date, total AS amount\nFROM orders\nWHERE order_date >= current_date - interval '2 years' AND status <> 'cancelled'"} />}
               <Textarea label={t("Visits query (optional)")} autosize minRows={2} classNames={{ input: "font-mono" }} value={visitsQuery} onChange={(e) => setVisitsQuery(e.currentTarget.value)}
                 placeholder={"SELECT customer_id, visit_date, outcome FROM visits WHERE visit_date >= current_date - interval '2 years'"} />
               <Switch label={t("Learn again every week from fresh rows")} checked={weekly} onChange={(e) => setWeekly(e.currentTarget.checked)}
