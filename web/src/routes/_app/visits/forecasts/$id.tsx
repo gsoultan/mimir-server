@@ -10,9 +10,11 @@ import { VisitService, type VisitForecast } from "../../../../api/gen/mimir/v1/v
 import { allVisitQueries, getVisitForecast, whoAmI } from "../../../../api/queries";
 import { AnchorLink, ButtonLink } from "../../../../components/links";
 import { Page } from "../../../../components/Page";
+import { UsedBy } from "../../../../components/UsedBy";
 import { StatTile, StatusPill } from "../../../../components/ui";
 import { ago, percent } from "../../../../lib/format";
 import { forecastState, forecastTeaching, forecastTone } from "../../../../lib/forecasts";
+import { forecastKey, useUsedBy } from "../../../../lib/usedby";
 import { historyChoices } from "../../../../lib/visits";
 import { t } from "../../../../i18n";
 
@@ -32,6 +34,7 @@ const days = (n: number) => (n === 1 ? t("1 day") : t("{n} days", { n }));
 function ForecastPage() {
   const { id } = Route.useParams();
   const navigate = useNavigate();
+  const usedBy = useUsedBy();
   const queryClient = useQueryClient();
   const { data: me } = useSuspenseQuery(whoAmI);
   const canChange = me.permissions.includes("models.write");
@@ -44,7 +47,7 @@ function ForecastPage() {
   const history = useMutation(VisitService.method.setVisitForecastHistory, { onSuccess: refresh });
   const remove = useMutation(VisitService.method.deleteVisitForecast, {
     onSuccess: async () => {
-      await navigate({ to: "/visits" });
+      await navigate({ to: "/models" });
       queryClient.removeQueries({ queryKey: getVisitForecast(id).queryKey });
       await refresh();
       notifications.show({ message: t("{name} was deleted.", { name: f.name }) });
@@ -57,9 +60,9 @@ function ForecastPage() {
   return (
     <Page
       title={f.name}
-      crumbs={[{ label: t("Plan visits"), to: "/visits" }, { label: f.name }]}
+      crumbs={[{ label: t("Models"), to: "/models" }, { label: f.name }]}
       badge={<StatusPill tone={forecastTone(f)}>{f.ready && !busy ? t("Ready") : busy ? t("Learning") : t("Not taught")}</StatusPill>}
-      intro={<>{t("Sales forecast from {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") })}{found.from ? t(" · orders from {from} to {to}", { from: found.from, to: found.to }) : ""}</>}
+      intro={<>{t("Order forecast from {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") })}{found.from ? t(" · orders from {from} to {to}", { from: found.from, to: found.to }) : ""}</>}
       actions={canChange && (
         <Group gap="xs">
           {f.ready && <ButtonLink to="/visits/new" search={{ forecast: f.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits with it")}</ButtonLink>}
@@ -88,6 +91,7 @@ function ForecastPage() {
         </Card>
       )}
       {!fromDB && <Text size="sm" c="dimmed">{t("Uploaded files don't change. To keep learning every week, read the orders from a database, or make a new forecast with newer files.")}</Text>}
+      <UsedBy uses={usedBy.get(forecastKey(f.id)) ?? []} />
     </Page>
   );
 }
@@ -148,6 +152,8 @@ function Teaching({ f, busy }: { f: VisitForecast; busy: boolean }) {
           <Group gap="md">
             {f.chanceJobId && <AnchorLink size="sm" to="/training/$id" params={{ id: f.chanceJobId }}>{t("Chance run")}</AnchorLink>}
             {f.amountJobId && <AnchorLink size="sm" to="/training/$id" params={{ id: f.amountJobId }}>{t("Amount run")}</AnchorLink>}
+            {f.chanceModelId && <AnchorLink size="sm" to="/models/$id" params={{ id: f.chanceModelId }}>{t("Will they order: the model")}</AnchorLink>}
+            {f.amountModelId && <AnchorLink size="sm" to="/models/$id" params={{ id: f.amountModelId }}>{t("How much: the model")}</AnchorLink>}
             {f.taughtTime && <Text size="sm" c="dimmed">{t("Taught {when}", { when: ago(f.taughtTime) })}</Text>}
           </Group>
         )}
