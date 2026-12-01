@@ -11,15 +11,16 @@ export type NavTo = "/" | "/models" | "/try" | "/device" | "/training" | "/scori
 export type NavItem = { to: NavTo; label: string; short: string; icon: Icon; needs?: string; also?: string[] };
 export type NavGroup = { label?: string; items: NavItem[] };
 
-// The menu: six places, no headings. Everything else opens from the page
-// it belongs to (Build and Benchmarks from Models, Score a list and Plan visits from Try,
+// The menu: seven places, no headings. Everything else opens from the page
+// it belongs to (Build and Benchmarks from Models, Score a list from Try,
 // People from Settings) and from search. People see only what they may open.
 export const groups: NavGroup[] = [
   {
     items: [
       { to: "/", label: t("Home"), short: t("Home"), icon: IconHome },
       { to: "/models", label: t("Models"), short: t("Models"), icon: IconBox, also: ["/templates", "/benchmarks"] },
-      { to: "/try", label: t("Try a model"), short: t("Try"), icon: IconMessageCircle, also: ["/scoring", "/visits"] },
+      { to: "/try", label: t("Try a model"), short: t("Try"), icon: IconMessageCircle, also: ["/scoring"] },
+      { to: "/visits", label: t("Plan visits"), short: t("Visits"), icon: IconRoute, needs: "models.read" },
       { to: "/documents", label: t("Documents"), short: t("Docs"), icon: IconFileText },
       { to: "/training", label: t("Training"), short: t("Train"), icon: IconSchool, needs: "models.write" },
       { to: "/apps", label: t("Connect apps"), short: t("Apps"), icon: IconPlugConnected },
@@ -34,7 +35,6 @@ export const settingsItem: NavItem = { to: "/settings", label: t("Settings"), sh
 const extra: NavItem[] = [
   { to: "/models/build", label: t("Build a model"), short: t("Build"), icon: IconSparkles, needs: "models.write" },
   { to: "/scoring", label: t("Score a list"), short: t("Score"), icon: IconListCheck, needs: "models.write" },
-  { to: "/visits", label: t("Plan visits"), short: t("Visits"), icon: IconRoute, needs: "models.read" },
   { to: "/benchmarks", label: t("Benchmarks"), short: t("Tests"), icon: IconTrophy, needs: "models.write" },
   { to: "/users", label: t("People"), short: t("People"), icon: IconUsers, needs: "users.read" },
 ];

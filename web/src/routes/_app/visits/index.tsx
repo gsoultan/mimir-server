@@ -28,7 +28,6 @@ function VisitPlans() {
   return (
     <Page
       title={t("Plan visits")}
-      crumbs={[{ label: t("Try a model"), to: "/try" }, { label: t("Plan visits") }]}
       intro={t("Give each salesperson a route for the next 1 to 7 days: the customers most likely to order, in a sensible order, each day. Plans from a database can be made again every morning.")}
       actions={data.plans.length > 0 && make}
     >
