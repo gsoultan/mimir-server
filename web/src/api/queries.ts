@@ -94,4 +94,6 @@ export const planSalespeople = (q: { planId: string; area: string; search: strin
   createQueryOptions(VisitService.method.listPlanSalespeople, q, { transport });
 export const salespersonPlan = (planId: string, salespersonId: string) =>
   createQueryOptions(VisitService.method.getSalespersonPlan, { planId, salespersonId }, { transport });
+export const listVisitForecasts = createQueryOptions(VisitService.method.listVisitForecasts, {}, { transport });
+export const getVisitForecast = (id: string) => createQueryOptions(VisitService.method.getVisitForecast, { id }, { transport });
 export const allVisitQueries = createConnectQueryKey({ schema: VisitService, cardinality: undefined });

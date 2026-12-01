@@ -503,6 +503,32 @@ func _assertUserModelShape(m m0.UserModel) {
 	}
 }
 
+// _assertVisitForecastShape fails to compile if m0.VisitForecast gains, loses, renames or
+// reorders a field. Regenerate: `storm generate`.
+func _assertVisitForecastShape(m m0.VisitForecast) {
+	type shape m0.VisitForecast
+	_ = shape{
+		m.Record,
+		m.Named,
+		m.TeamOwned,
+		m.Driver,
+		m.DSN,
+		m.OrdersQuery,
+		m.VisitsQuery,
+		m.Findings,
+		m.ChanceJobID,
+		m.AmountJobID,
+		m.ChanceModelID,
+		m.AmountModelID,
+		m.Error,
+		m.CreatedBy,
+		m.TaughtAt,
+		m.Teaches,
+		m.RepeatSeconds,
+		m.NextRun,
+	}
+}
+
 // _assertVisitPlanShape fails to compile if m0.VisitPlan gains, loses, renames or
 // reorders a field. Regenerate: `storm generate`.
 func _assertVisitPlanShape(m m0.VisitPlan) {

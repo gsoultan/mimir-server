@@ -286,6 +286,33 @@ func TestVisitPlanJob(t *testing.T) {
 	if err != nil || rows[0][0] != "salesperson_id" || len(rows)-1 != int(p.GetVisits()) {
 		t.Fatalf("download %d rows for %d visits: %v", len(rows)-1, p.GetVisits(), err)
 	}
+	// One salesperson's visits download on their own.
+	get := func(q string) (int, [][]string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/visit-plans/"+id+"/visits.csv?"+q, nil)
+		req.Header.Set("Cookie", own.jar.cookie)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		rows, _ := csv.NewReader(strings.NewReader(string(b))).ReadAll()
+		return resp.StatusCode, rows
+	}
+	status, s2rows := get("salesperson_id=s-2")
+	if status != http.StatusOK || len(s2rows)-1 != visits {
+		t.Fatalf("s-2 download %d: %d rows for %d visits", status, len(s2rows)-1, visits)
+	}
+	for _, r := range s2rows[1:] {
+		if r[0] != "s-2" {
+			t.Fatalf("s-2 download has %v", r)
+		}
+	}
+	if status, _ := get("salesperson_id=nobody"); status != http.StatusNotFound {
+		t.Fatalf("unknown salesperson download %d", status)
+	}
+
 	anon, _ := http.Get(srv.URL + "/api/visit-plans/" + id + "/visits.csv")
 	if anon.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("download without signing in: %d", anon.StatusCode)

@@ -1,0 +1,154 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server, a server that trains, serves and manages mimir models,
+// created and owned by Gembit Soultan Shirazi.
+// It is free to use for personal and other noncommercial purposes, for
+// nonprofits, and for companies with fewer than 100 people and under
+// 1,000,000 USD in yearly revenue, under the PolyForm Noncommercial and
+// PolyForm Small Business licenses. Any other use needs a commercial
+// license from Gembit Soultan Shirazi. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+package forecast
+
+import (
+	"bytes"
+	"encoding/csv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func day(s string) int {
+	t, err := time.Parse(time.DateOnly, s)
+	if err != nil {
+		panic(err)
+	}
+	return Day(t)
+}
+
+func TestFeaturesAndWindows(t *testing.T) {
+	orders := "customer_id,order_date,amount\n" +
+		"A,2026-01-01,100\nA,2026-01-11,100\nA,2026-01-21,200\n" +
+		"A,2026-02-10 09:30:00,300\n"
+	visits := "customer_id,visit_date,outcome\nA,2026-02-08,no_order\nA,2026-02-10,ordered\n"
+	h, err := Read([]byte(orders), []byte(visits))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := h.Customers["A"]
+	f := c.At(day("2026-02-15"))
+	if f.SinceOrder != 5 || f.Gap != 40.0/3 || f.Orders30 != 2 || f.Orders90 != 4 || f.Total90 != 700 {
+		t.Fatalf("features = %+v", f)
+	}
+	if f.SinceVisit != 5 || f.VisitNoOrder != 1 {
+		t.Fatalf("visits: since %v, without order %v", f.SinceVisit, f.VisitNoOrder)
+	}
+	// What happens on the day isn't known on it.
+	if g := c.At(day("2026-02-10")); g.SinceOrder != 20 || g.Orders90 != 3 {
+		t.Fatalf("on the order's day = %+v", g)
+	}
+	if n, sum := c.window(day("2026-01-11"), 11); n != 2 || sum != 300 {
+		t.Fatalf("window = %d, %v", n, sum)
+	}
+	if n, _ := c.window(day("2026-01-12"), 9); n != 0 {
+		t.Fatalf("window that ends the day before an order = %d", n)
+	}
+}
+
+func TestReadNeedsColumns(t *testing.T) {
+	_, err := Read([]byte("customer,when\nA,2026-01-01\n"), nil)
+	if err == nil || !strings.Contains(err.Error(), "order_date") || !strings.Contains(err.Error(), "amount") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestExampleTeaches(t *testing.T) {
+	today := day("2026-12-01")
+	o, v := Example(today)
+	h, err := Read(o, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := h.Find(today)
+	if f.Problem != "" || f.Customers != ExampleCustomers || f.Days < 360 {
+		t.Fatalf("findings = %+v", f)
+	}
+	if f.OrderDelay < 1 || f.OrderDelay > 3 {
+		t.Fatalf("order delay = %d, want 1 to 3", f.OrderDelay)
+	}
+	if f.Stopped == 0 || f.Dropping == 0 || f.Growing == 0 {
+		t.Fatalf("trends = %+v", f)
+	}
+	ex, err := h.Examples(today, f.OrderDelay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ex.Step != 7 || ex.Bought < 0.1 || ex.Bought > 0.9 || ex.AmountRows == 0 {
+		t.Fatalf("examples = %d rows, bought %.2f, step %d", ex.ChanceRows, ex.Bought, ex.Step)
+	}
+	rows, err := csv.NewReader(bytes.NewReader(ex.Chance)).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[0][2] != ColWindow || rows[0][len(rows[0])-1] != ColBuys || len(rows)-1 != ex.ChanceRows {
+		t.Fatalf("header = %v", rows[0])
+	}
+	last := Date(today - f.OrderDelay)
+	for _, r := range rows[1:] {
+		if r[1] >= last {
+			t.Fatalf("a snapshot on %s is within the order delay", r[1])
+		}
+	}
+	// Longer windows buy more often.
+	short, long := rate(rows, "1"), rate(rows, "31")
+	if !(long > short) {
+		t.Fatalf("bought within 1 day %.2f, within 31 days %.2f", short, long)
+	}
+}
+
+func rate(rows [][]string, window string) float64 {
+	yes, n := 0, 0
+	for _, r := range rows[1:] {
+		if r[2] == window {
+			n++
+			if r[len(r)-1] == "yes" {
+				yes++
+			}
+		}
+	}
+	return float64(yes) / float64(max(n, 1))
+}
+
+func TestOutlookBoostsAndReasons(t *testing.T) {
+	orders := "customer_id,order_date,amount\n"
+	add := func(id string, days []string) {
+		for _, d := range days {
+			orders += id + "," + d + ",100\n"
+		}
+	}
+	// Stopped: every 10 days until mid-September.
+	add("stop", []string{"2026-07-01", "2026-07-11", "2026-07-21", "2026-07-31", "2026-08-10", "2026-08-20", "2026-08-30", "2026-09-09", "2026-09-19"})
+	// Due: every 10 days, last 12 days ago.
+	add("due", []string{"2026-10-10", "2026-10-20", "2026-10-30", "2026-11-09", "2026-11-19"})
+	// Soon: every 10 days, last 4 days ago.
+	add("soon", []string{"2026-10-07", "2026-10-17", "2026-10-27", "2026-11-06", "2026-11-16", "2026-11-27"})
+	h, err := Read([]byte(orders), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	today := day("2026-12-01")
+	if o := h.Outlook("stop", today, 5); o.Boost != BoostStopped || !strings.HasPrefix(o.Reason, "Stopped ordering") {
+		t.Fatalf("stopped = %+v", o)
+	}
+	if o := h.Outlook("due", today, 5); o.Boost != 1 || o.LikelyDay != 1 || !strings.HasPrefix(o.Reason, "Due:") {
+		t.Fatalf("due = %+v", o)
+	}
+	if o := h.Outlook("soon", today, 10); o.LikelyDay != 7 || !strings.HasPrefix(o.Reason, "Next order likely on day 7") {
+		t.Fatalf("soon = %+v", o)
+	}
+	if o := h.Outlook("nobody", today, 5); o.Reason != "No orders yet." || o.SinceOrder != never {
+		t.Fatalf("new = %+v", o)
+	}
+}

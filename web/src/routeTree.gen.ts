@@ -44,6 +44,8 @@ import { Route as AppModelsBuildGoalRouteImport } from './routes/_app/models/bui
 import { Route as AppModelsBuildCodeRouteImport } from './routes/_app/models/build/code'
 import { Route as AppVisitsIdIndexRouteImport } from './routes/_app/visits/$id/index'
 import { Route as AppVisitsIdSalespersonRouteImport } from './routes/_app/visits/$id/$salesperson'
+import { Route as AppVisitsForecastsIdRouteImport } from './routes/_app/visits/forecasts/$id'
+import { Route as AppVisitsForecastsNewRouteImport } from './routes/_app/visits/forecasts/new'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -219,6 +221,16 @@ const AppVisitsIdSalespersonRoute = AppVisitsIdSalespersonRouteImport.update({
   path: '/visits/$id/$salesperson',
   getParentRoute: () => AppRoute,
 } as any)
+const AppVisitsForecastsIdRoute = AppVisitsForecastsIdRouteImport.update({
+  id: '/visits/forecasts/$id',
+  path: '/visits/forecasts/$id',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppVisitsForecastsNewRoute = AppVisitsForecastsNewRouteImport.update({
+  id: '/visits/forecasts/new',
+  path: '/visits/forecasts/new',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -253,6 +265,8 @@ export interface FileRoutesByFullPath {
   '/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/models/build/code': typeof AppModelsBuildCodeRoute
   '/visits/$id/$salesperson': typeof AppVisitsIdSalespersonRoute
+  '/visits/forecasts/$id': typeof AppVisitsForecastsIdRoute
+  '/visits/forecasts/new': typeof AppVisitsForecastsNewRoute
   '/models/build/': typeof AppModelsBuildIndexRoute
   '/visits/$id/': typeof AppVisitsIdIndexRoute
 }
@@ -289,6 +303,8 @@ export interface FileRoutesByTo {
   '/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/models/build/code': typeof AppModelsBuildCodeRoute
   '/visits/$id/$salesperson': typeof AppVisitsIdSalespersonRoute
+  '/visits/forecasts/$id': typeof AppVisitsForecastsIdRoute
+  '/visits/forecasts/new': typeof AppVisitsForecastsNewRoute
   '/models/build': typeof AppModelsBuildIndexRoute
   '/visits/$id': typeof AppVisitsIdIndexRoute
 }
@@ -327,6 +343,8 @@ export interface FileRoutesById {
   '/_app/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/_app/models/build/code': typeof AppModelsBuildCodeRoute
   '/_app/visits/$id/$salesperson': typeof AppVisitsIdSalespersonRoute
+  '/_app/visits/forecasts/$id': typeof AppVisitsForecastsIdRoute
+  '/_app/visits/forecasts/new': typeof AppVisitsForecastsNewRoute
   '/_app/models/build/': typeof AppModelsBuildIndexRoute
   '/_app/visits/$id/': typeof AppVisitsIdIndexRoute
 }
@@ -365,6 +383,8 @@ export interface FileRouteTypes {
     | '/models/build/$goal'
     | '/models/build/code'
     | '/visits/$id/$salesperson'
+    | '/visits/forecasts/$id'
+    | '/visits/forecasts/new'
     | '/models/build/'
     | '/visits/$id/'
   fileRoutesByTo: FileRoutesByTo
@@ -401,6 +421,8 @@ export interface FileRouteTypes {
     | '/models/build/$goal'
     | '/models/build/code'
     | '/visits/$id/$salesperson'
+    | '/visits/forecasts/$id'
+    | '/visits/forecasts/new'
     | '/models/build'
     | '/visits/$id'
   id:
@@ -438,6 +460,8 @@ export interface FileRouteTypes {
     | '/_app/models/build/$goal'
     | '/_app/models/build/code'
     | '/_app/visits/$id/$salesperson'
+    | '/_app/visits/forecasts/$id'
+    | '/_app/visits/forecasts/new'
     | '/_app/models/build/'
     | '/_app/visits/$id/'
   fileRoutesById: FileRoutesById
@@ -696,6 +720,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppVisitsIdSalespersonRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/visits/forecasts/$id': {
+      id: '/_app/visits/forecasts/$id'
+      path: '/visits/forecasts/$id'
+      fullPath: '/visits/forecasts/$id'
+      preLoaderRoute: typeof AppVisitsForecastsIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/visits/forecasts/new': {
+      id: '/_app/visits/forecasts/new'
+      path: '/visits/forecasts/new'
+      fullPath: '/visits/forecasts/new'
+      preLoaderRoute: typeof AppVisitsForecastsNewRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -729,6 +767,8 @@ interface AppRouteChildren {
   AppModelsBuildGoalRoute: typeof AppModelsBuildGoalRoute
   AppModelsBuildCodeRoute: typeof AppModelsBuildCodeRoute
   AppVisitsIdSalespersonRoute: typeof AppVisitsIdSalespersonRoute
+  AppVisitsForecastsIdRoute: typeof AppVisitsForecastsIdRoute
+  AppVisitsForecastsNewRoute: typeof AppVisitsForecastsNewRoute
   AppModelsBuildIndexRoute: typeof AppModelsBuildIndexRoute
   AppVisitsIdIndexRoute: typeof AppVisitsIdIndexRoute
 }
@@ -763,6 +803,8 @@ const AppRouteChildren: AppRouteChildren = {
   AppModelsBuildGoalRoute: AppModelsBuildGoalRoute,
   AppModelsBuildCodeRoute: AppModelsBuildCodeRoute,
   AppVisitsIdSalespersonRoute: AppVisitsIdSalespersonRoute,
+  AppVisitsForecastsIdRoute: AppVisitsForecastsIdRoute,
+  AppVisitsForecastsNewRoute: AppVisitsForecastsNewRoute,
   AppModelsBuildIndexRoute: AppModelsBuildIndexRoute,
   AppVisitsIdIndexRoute: AppVisitsIdIndexRoute,
 }

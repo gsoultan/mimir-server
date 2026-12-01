@@ -147,6 +147,9 @@ type VisitPlanSettings struct {
 	// them from the database.
 	Salespeople       []PlanSalesperson `json:"salespeople,omitempty"`
 	SalespeopleUpload bool              `json:"salespeople_upload,omitempty"`
+	// ForecastID ranks the customers by a visit forecast, in place of a
+	// model.
+	ForecastID string `json:"forecast_id,omitempty"`
 }
 
 // PlanSalesperson is a salesperson a plan is made for.
@@ -235,9 +238,16 @@ type PlanStop struct {
 	Lat        float64 `json:"lat"`
 	Lon        float64 `json:"lon"`
 	Priority   float64 `json:"priority"`
-	// Value is the customer's order value, when the customers have one.
+	// Value is the customer's order value, when the customers have one,
+	// or the amount a forecast says they would likely order.
 	Value float64 `json:"value,omitempty"`
 	Must  bool    `json:"must,omitempty"`
+	// With a forecast: Reason says why they are worth a visit, Trend how
+	// their last 90 days of orders compare with the 90 before (percent),
+	// and LikelyDay the plan day their next order is due (0 unknown).
+	Reason    string  `json:"reason,omitempty"`
+	Trend     float64 `json:"trend,omitempty"`
+	LikelyDay int     `json:"likely_day,omitempty"`
 }
 
 func visitPlanContext(id string) string { return "visit_plans.dsn:" + id }
