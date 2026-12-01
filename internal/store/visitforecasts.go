@@ -228,6 +228,21 @@ func (s *Store) SetVisitForecastRepeat(ctx context.Context, id string, seconds i
 	return forecastUpdate(ctx, s, m)
 }
 
+// RenewVisitForecastFiles replaces an uploaded forecast's orders, and its
+// visits when given (nil keeps the old ones), and records the findings
+// read from them.
+func (s *Store) RenewVisitForecastFiles(ctx context.Context, id string, orders, visits, findings []byte) error {
+	for path, b := range map[string][]byte{s.VisitForecastOrdersPath(id): orders, s.VisitForecastVisitsPath(id): visits} {
+		if b == nil {
+			continue
+		}
+		if err := writeFileAtomic(path, b); err != nil {
+			return fmt.Errorf("store: write visit forecast rows: %w", err)
+		}
+	}
+	return s.SetVisitForecastFindings(ctx, id, findings)
+}
+
 // SetVisitForecastHistory sets how many months back a forecast learns
 // from, with the findings read again over that window; 0 means all.
 func (s *Store) SetVisitForecastHistory(ctx context.Context, id string, months int64, findings []byte) error {

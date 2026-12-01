@@ -82,6 +82,10 @@ service VisitService {
   // learns from, and reads its findings again over that window. It
   // takes effect at the next teaching.
   rpc SetVisitForecastHistory(SetVisitForecastHistoryRequest) returns (SetVisitForecastHistoryResponse);
+  // RenewVisitForecast gives a forecast made from uploaded files newer
+  // ones, reads its findings again and, with teach, teaches it again. Its
+  // plans keep using it.
+  rpc RenewVisitForecast(RenewVisitForecastRequest) returns (RenewVisitForecastResponse);
   rpc DeleteVisitForecast(DeleteVisitForecastRequest) returns (DeleteVisitForecastResponse);
   // GetVisitForecastExample returns a made-up year of orders and visits
   // for the customers of GetVisitPlanExample, to try a forecast with.
@@ -679,6 +683,18 @@ message SetVisitForecastHistoryRequest {
 }
 
 message SetVisitForecastHistoryResponse {
+  VisitForecast forecast = 1;
+}
+
+message RenewVisitForecastRequest {
+  string id = 1;
+  // orders_csv replaces the orders; visits_csv, when given, the visits.
+  bytes orders_csv = 2;
+  bytes visits_csv = 3;
+  bool teach = 4;
+}
+
+message RenewVisitForecastResponse {
   VisitForecast forecast = 1;
 }
 

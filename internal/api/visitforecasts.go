@@ -234,6 +234,58 @@ func (s *Service) SetVisitForecastHistory(ctx context.Context, req *connect.Requ
 	return connect.NewResponse(&mimirv1.SetVisitForecastHistoryResponse{Forecast: s.visitForecastProto(ctx, fc)}), nil
 }
 
+func (s *Service) RenewVisitForecast(ctx context.Context, req *connect.Request[mimirv1.RenewVisitForecastRequest]) (*connect.Response[mimirv1.RenewVisitForecastResponse], error) {
+	p, _ := auth.From(ctx)
+	msg := req.Msg
+	fc, err := s.getVisitForecast(ctx, msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	if !fc.Upload() {
+		return nil, invalid("This forecast reads its orders from a database, so it gets newer ones by itself. Teach it again, or let it learn every week.")
+	}
+	if len(msg.GetOrdersCsv()) == 0 {
+		return nil, invalid("Give the newer orders as a CSV file.")
+	}
+	if len(msg.GetOrdersCsv()) > maxCSVBytes || len(msg.GetVisitsCsv()) > maxCSVBytes {
+		return nil, invalid("That file is too big. Tables up to %d MB work here; for more, read them from a database.", maxCSVBytes>>20)
+	}
+	if st := s.forecastStatus(ctx, fc); st == store.JobQueued || st == store.JobRunning {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("It is being taught now; wait for that to finish."))
+	}
+	orders, visits := msg.GetOrdersCsv(), msg.GetVisitsCsv()
+	read := visits
+	if len(read) == 0 {
+		visits = nil
+		read, _ = os.ReadFile(s.store.VisitForecastVisitsPath(fc.ID)) // the old visits, if any
+	}
+	h, err := readRecent(orders, read, fc.HistoryMonths)
+	if err != nil {
+		return nil, invalid("%s.", capital(err.Error()))
+	}
+	found := forecastFindings{Findings: h.Find(forecast.Day(time.Now()))}
+	b, _ := json.Marshal(found)
+	if err := s.store.RenewVisitForecastFiles(ctx, fc.ID, orders, visits, b); err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	s.audit(ctx, p.Actor(), "visit_forecast.renewed", fc.Name, fmt.Sprintf("%d orders of %d customers", found.Orders, found.Customers))
+	if fc, err = s.store.GetVisitForecast(ctx, fc.ID); err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	if msg.GetTeach() && found.Problem == "" {
+		if err := s.checkTrainingLimit(ctx, p); err != nil {
+			if connect.CodeOf(err) == connect.CodeResourceExhausted {
+				return nil, err
+			}
+			return nil, s.internal(ctx, err)
+		}
+		if fc, err = s.teachForecast(ctx, fc, h, p.Actor()); err != nil {
+			return nil, err
+		}
+	}
+	return connect.NewResponse(&mimirv1.RenewVisitForecastResponse{Forecast: s.visitForecastProto(ctx, fc)}), nil
+}
+
 func historyWords(months int64) string {
 	if months == 0 {
 		return "learns from all of the history"
@@ -318,6 +370,10 @@ func (s *Service) forecastHistory(ctx context.Context, fc store.VisitForecast) (
 	return h, ""
 }
 
+// forecastTaught starts the description of the models a sales forecast
+// teaches, which learn again only through their forecast.
+const forecastTaught = "Taught by the visit forecast "
+
 // readRecent reads the history and keeps its last months months; 0
 // keeps it all.
 func readRecent(orders, visits []byte, months int64) (*forecast.History, error) {
@@ -380,7 +436,7 @@ func (s *Service) teachForecast(ctx context.Context, fc store.VisitForecast, h *
 		set := training.SettingsFor(d)
 		set.Epochs, set.HoldOut = 1, hold // boosted trees learn in one go
 		return s.store.CreateJob(ctx, store.Job{
-			Name: trimName(fmt.Sprintf("%s: %s", fc.Name, what)), Description: "Taught by the visit forecast " + fc.Name + ".",
+			Name: trimName(fmt.Sprintf("%s: %s", fc.Name, what)), Description: forecastTaught + fc.Name + ".",
 			Architecture: archName, DatasetID: d.ID, Settings: set, CreatedBy: actor, TeamID: fc.TeamID, TrainedRows: d.Rows,
 		})
 	}

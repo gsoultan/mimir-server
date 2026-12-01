@@ -17,6 +17,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +90,26 @@ func TestVisitForecast(t *testing.T) {
 		t.Fatalf("all of it again: %v", f.GetFindings())
 	}
 
+	// Uploaded forecasts take newer files; the old visits stay when none
+	// are given.
+	if _, err := vc.RenewVisitForecast(ctx, connect.NewRequest(&mimirv1.RenewVisitForecastRequest{Id: fc.GetId()})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("renewing with no orders: %v", err)
+	}
+	fewer, err := vc.RenewVisitForecast(ctx, connect.NewRequest(&mimirv1.RenewVisitForecastRequest{Id: fc.GetId(), OrdersCsv: firstCustomers(orders, 30)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := fewer.Msg.GetForecast().GetFindings(); f.GetOrders() >= found.GetOrders() || f.GetVisits() != found.GetVisits() {
+		t.Fatalf("newer orders: %d orders (was %d), %d visits (was %d)", f.GetOrders(), found.GetOrders(), f.GetVisits(), found.GetVisits())
+	}
+	back, err := vc.RenewVisitForecast(ctx, connect.NewRequest(&mimirv1.RenewVisitForecastRequest{Id: fc.GetId(), OrdersCsv: orders, VisitsCsv: visits}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := back.Msg.GetForecast().GetFindings(); f.GetOrders() != found.GetOrders() {
+		t.Fatalf("orders again: %d of %d", f.GetOrders(), found.GetOrders())
+	}
+
 	// A plan can't rank by a forecast that isn't taught.
 	cex, err := vc.GetVisitPlanExample(ctx, connect.NewRequest(&mimirv1.GetVisitPlanExampleRequest{}))
 	if err != nil {
@@ -127,6 +148,17 @@ func TestVisitForecast(t *testing.T) {
 	}
 	if res.Msg.GetPlan().GetVisits() == 0 || res.Msg.GetPlan().GetFailed() != 0 {
 		t.Fatalf("plan: %v", res.Msg.GetPlan())
+	}
+	// Without a days_since_last_visit column, the forecast's own visits
+	// leave out customers visited lately.
+	lately := proto.Clone(set).(*mimirv1.VisitPlanSettings)
+	lately.CustomersCsv, lately.SkipVisitedDays = dropColumn(t, set.GetCustomersCsv(), "days_since_last_visit"), 14
+	skipped, err := vc.SimulateVisitPlan(ctx, connect.NewRequest(&mimirv1.SimulateVisitPlanRequest{Settings: lately}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skipped.Msg.GetPlan().GetLeftOut() == 0 {
+		t.Fatalf("none left out by the forecast's visits: %v", skipped.Msg.GetPlan())
 	}
 	// The forecast's amount model answers money, so it is picked through
 	// the forecast, never alone as days until the next order.
@@ -225,5 +257,25 @@ func firstCustomers(csv []byte, n int) []byte {
 			b.WriteString(l)
 		}
 	}
+	return []byte(b.String())
+}
+
+// dropColumn returns the table without the column name.
+func dropColumn(t *testing.T, table []byte, name string) []byte {
+	t.Helper()
+	rows, err := csv.NewReader(strings.NewReader(string(table))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.Index(rows[0], name)
+	if at < 0 {
+		t.Fatalf("no column %s", name)
+	}
+	var b strings.Builder
+	w := csv.NewWriter(&b)
+	for _, r := range rows {
+		w.Write(slices.Delete(r, at, at+1))
+	}
+	w.Flush()
 	return []byte(b.String())
 }

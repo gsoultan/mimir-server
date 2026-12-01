@@ -674,6 +674,7 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 		pm = &m
 	}
 	today := forecast.Day(dates[0])
+	now := forecast.Day(time.Now().In(dates[0].Location()))
 
 	idx := map[string]int{}
 	for i, sp := range people {
@@ -728,6 +729,12 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 		if v := cell(row, cSince); v != "" {
 			if f, err := strconv.ParseFloat(v, 64); err == nil && f >= 0 {
 				c.sinceVisit = f
+			}
+		}
+		// Without the column, a forecast knows the visits it read.
+		if c.sinceVisit < 0 && in.forecast != nil {
+			if d, ok := in.forecast.history.LastVisit(c.CustomerID); ok && d <= now {
+				c.sinceVisit = float64(now - d)
 			}
 		}
 		if set.SkipVisitedDays > 0 && !c.Must && c.sinceVisit >= 0 && c.sinceVisit < float64(set.SkipVisitedDays) {

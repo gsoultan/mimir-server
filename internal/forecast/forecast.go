@@ -522,3 +522,13 @@ func (h *History) Recent(months int) error {
 	h.pairs = nil
 	return nil
 }
+
+// LastVisit is the last day customer id was visited, and false when no
+// visit of theirs is known.
+func (h *History) LastVisit(id string) (int, bool) {
+	c := h.Customers[id]
+	if c == nil || len(c.Visits) == 0 {
+		return 0, false
+	}
+	return c.Visits[len(c.Visits)-1].Day, true
+}

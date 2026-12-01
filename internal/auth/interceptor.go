@@ -108,6 +108,7 @@ var Required = map[string]Permission{
 	"/mimir.v1.VisitService/TeachVisitForecast":      ModelsWrite,
 	"/mimir.v1.VisitService/SetVisitForecastRepeat":  ModelsWrite,
 	"/mimir.v1.VisitService/SetVisitForecastHistory": ModelsWrite,
+	"/mimir.v1.VisitService/RenewVisitForecast":      ModelsWrite,
 	"/mimir.v1.VisitService/DeleteVisitForecast":     ModelsWrite,
 	"/mimir.v1.VisitService/GetVisitForecastExample": ModelsRead,
 	"/mimir.v1.PredictService/Generate":              ModelsPredict,
