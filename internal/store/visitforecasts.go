@@ -56,6 +56,9 @@ type VisitForecast struct {
 	// HistoryMonths keeps teaching to the last that many months of
 	// orders and visits; 0 uses them all.
 	HistoryMonths int64
+	// Proof is how it did on weeks it never learned from, and each
+	// teaching's scores, as JSON.
+	Proof []byte
 }
 
 // Upload reports whether the forecast's rows were uploaded, so they can't
@@ -88,7 +91,7 @@ func (s *Store) fromVisitForecast(r visitforecast.Row) (VisitForecast, error) {
 		ChanceModelID: r.ChanceModelID, AmountModelID: r.AmountModelID, Error: r.Error, CreatedBy: r.CreatedBy,
 		Created: r.CreateTime.UTC(), TaughtAt: timeOf(r.TaughtAt), Teaches: r.Teaches,
 		RepeatSeconds: r.RepeatSeconds, NextRun: timeOf(r.NextRun), TeamID: r.TeamID.V,
-		HistoryMonths: r.HistoryMonths,
+		HistoryMonths: r.HistoryMonths, Proof: r.Proof,
 	}, nil
 }
 
@@ -241,6 +244,13 @@ func (s *Store) RenewVisitForecastFiles(ctx context.Context, id string, orders, 
 		}
 	}
 	return s.SetVisitForecastFindings(ctx, id, findings)
+}
+
+// SetVisitForecastProof records how a forecast did, as JSON.
+func (s *Store) SetVisitForecastProof(ctx context.Context, id string, proof []byte) error {
+	m := visitforecast.MutateKey(id)
+	m.SetProof(proof)
+	return forecastUpdate(ctx, s, m)
 }
 
 // SetVisitForecastHistory sets how many months back a forecast learns

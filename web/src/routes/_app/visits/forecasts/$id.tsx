@@ -10,6 +10,7 @@ import { message } from "../../../../api/client";
 import { VisitService, type VisitForecast } from "../../../../api/gen/mimir/v1/visit_pb";
 import { allVisitQueries, getVisitForecast, whoAmI } from "../../../../api/queries";
 import { CsvDrop, type CsvFile } from "../../../../components/CsvDrop";
+import { ForecastProof } from "../../../../components/ForecastProof";
 import { AnchorLink, ButtonLink } from "../../../../components/links";
 import { Page } from "../../../../components/Page";
 import { StatTile, StatusPill } from "../../../../components/ui";
@@ -75,6 +76,7 @@ function ForecastPage() {
       {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
       <Found f={f} />
       <Teaching f={f} busy={busy} />
+      {f.ready && <ForecastProof key={f.chanceModelId} id={f.id} />}
       {canChange && (
         <Card withBorder padding="lg">
           <Stack gap="lg">

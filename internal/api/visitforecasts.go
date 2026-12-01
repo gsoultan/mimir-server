@@ -524,6 +524,7 @@ func (s *Service) settleForecast(ctx context.Context, fc store.VisitForecast) st
 		return fc
 	}
 	fc.ChanceModelID, fc.AmountModelID = c.ModelID, a.ModelID
+	s.noteTeaching(ctx, fc)
 	return fc
 }
 

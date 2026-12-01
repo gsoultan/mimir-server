@@ -149,6 +149,28 @@ func TestVisitForecast(t *testing.T) {
 	if res.Msg.GetPlan().GetVisits() == 0 || res.Msg.GetPlan().GetFailed() != 0 {
 		t.Fatalf("plan: %v", res.Msg.GetPlan())
 	}
+	// Its proof: the latest weeks it never learned from.
+	pr, err := vc.GetVisitForecastProof(ctx, connect.NewRequest(&mimirv1.GetVisitForecastProofRequest{Id: fc.GetId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := pr.Msg.GetProof()
+	if proof.GetProblem() != "" || len(proof.GetGain()) != 10 || proof.GetAuc() <= 0.6 || len(proof.GetCalibration()) == 0 || len(proof.GetSizes()) != 3 || len(proof.GetLeans()) == 0 || len(proof.GetTeachings()) != 1 {
+		t.Fatalf("proof: %v", proof)
+	}
+	top := proof.GetGain()[1]
+	t.Logf("proof on %d rows from %s: AUC %.2f; top 20%% reach %.0f%% of orders, %.0f%% of sales; most overdue %.0f%%", proof.GetRows(), proof.GetFrom(), proof.GetAuc(), top.GetOrders()*100, top.GetSales()*100, top.GetOverdue()*100)
+	if top.GetOrders() <= 0.2 {
+		t.Fatalf("the top fifth reach only %.2f of orders", top.GetOrders())
+	}
+	again, err := vc.GetVisitForecastProof(ctx, connect.NewRequest(&mimirv1.GetVisitForecastProofRequest{Id: fc.GetId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(again.Msg.GetProof(), proof) {
+		t.Fatal("the proof wasn't kept")
+	}
+
 	// Without a days_since_last_visit column, the forecast's own visits
 	// leave out customers visited lately.
 	lately := proto.Clone(set).(*mimirv1.VisitPlanSettings)
