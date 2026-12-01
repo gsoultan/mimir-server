@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Connections
+
+- A **Connections** menu: databases (PostgreSQL, MySQL, SQLite), storage
+  (Cloudflare R2, AWS S3, other S3-compatible) and web APIs are set up
+  once, with plain fields instead of a connection string, tested, and
+  picked wherever data is read. **New** beside each picker makes one in
+  place and saves it under Connections. Each connection lists what reads
+  through it, and a changed password reaches all of them at once.
+  Connection strings typed in before are moved into saved connections
+  when the server starts.
+- Rows can be read from a **web API** (JSON or CSV, with an API key,
+  bearer token or user and password), for teaching and scoring.
+- A **query builder**: pick a table, columns, a linked table, conditions
+  and how many rows, or write SQL. **How fast it is** plans the query
+  and suggests indexes to copy for a database admin, naming columns,
+  leaving out rows with no answer and reading only recent rows.
+
 ### Four more kinds of problem
 
 - **Learn from a few answers** (`few-answers`): for a table where only
