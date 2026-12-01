@@ -1,0 +1,501 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server, a server that trains, serves and manages mimir models,
+// created and owned by Gembit Soultan Shirazi.
+// It is free to use for personal and other noncommercial purposes, for
+// nonprofits, and for companies with fewer than 100 people and under
+// 1,000,000 USD in yearly revenue, under the PolyForm Noncommercial and
+// PolyForm Small Business licenses. Any other use needs a commercial
+// license from Gembit Soultan Shirazi. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+package api
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
+	"github.com/gsoultan/mimir-server/internal/auth"
+	"github.com/gsoultan/mimir-server/internal/dbsource"
+	"github.com/gsoultan/mimir-server/internal/forecast"
+	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/training"
+)
+
+// The model types a forecast teaches: boosted trees for the chance of an
+// order and for its amount.
+const (
+	forecastChanceArch = "table-boost"
+	forecastAmountArch = "number-boost"
+)
+
+// forecastFindings are a forecast's findings as kept: what the history
+// showed, and the last teaching's examples.
+type forecastFindings struct {
+	forecast.Findings
+	Examples int64   `json:"examples,omitempty"`
+	Bought   float64 `json:"bought,omitempty"`
+}
+
+func noVisitForecast() error {
+	return connect.NewError(connect.CodeNotFound, errors.New("That visit forecast doesn't exist."))
+}
+
+func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[mimirv1.CreateVisitForecastRequest]) (*connect.Response[mimirv1.CreateVisitForecastResponse], error) {
+	p, _ := auth.From(ctx)
+	msg := req.Msg
+	name, err := cleanName("forecast", cmp.Or(strings.TrimSpace(msg.GetName()), "Sales forecast"))
+	if err != nil {
+		return nil, err
+	}
+	conn, oq, vq := msg.GetConnection(), strings.TrimSpace(msg.GetOrdersQuery()), strings.TrimSpace(msg.GetVisitsQuery())
+	fc := store.VisitForecast{Name: name, CreatedBy: p.Actor(), TeamID: p.Team(), RepeatSeconds: msg.GetRepeatSeconds()}
+	var orders, visits []byte
+	switch {
+	case len(msg.GetOrdersCsv()) > 0 && oq != "":
+		return nil, invalid("Give the orders one way: a CSV file or a database query.")
+	case len(msg.GetOrdersCsv()) > 0:
+		if len(msg.GetOrdersCsv()) > maxCSVBytes || len(msg.GetVisitsCsv()) > maxCSVBytes {
+			return nil, invalid("That file is too big. Tables up to %d MB work here; for more, read them from a database.", maxCSVBytes>>20)
+		}
+		orders, visits = msg.GetOrdersCsv(), msg.GetVisitsCsv()
+	case oq != "":
+		if conn == nil {
+			return nil, invalid("Pick the database to query.")
+		}
+		if !p.Can(auth.DatabaseQuery) {
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("Only admins can connect a database."))
+		}
+		if orders, err = s.fetchRows(ctx, conn, oq, training.MaxRows); err != nil {
+			return nil, err
+		}
+		if vq != "" {
+			if visits, err = s.fetchRows(ctx, conn, vq, training.MaxRows); err != nil {
+				return nil, err
+			}
+		}
+		fc.Driver, fc.DSN, fc.OrdersQuery, fc.VisitsQuery = conn.GetDriver(), strings.TrimSpace(conn.GetDsn()), oq, vq
+	default:
+		return nil, invalid("Give the orders: a CSV file or a database query.")
+	}
+	if fc.RepeatSeconds != 0 {
+		if fc.Upload() {
+			return nil, invalid("Uploaded files don't change, so they can't be taught again on a schedule. Read the orders from a database to keep learning.")
+		}
+		if err := checkRepeat(fc.RepeatSeconds, 0); err != nil {
+			return nil, err
+		}
+	}
+	h, err := forecast.Read(orders, visits)
+	if err != nil {
+		return nil, invalid("%s.", capital(err.Error()))
+	}
+	found := forecastFindings{Findings: h.Find(forecast.Day(time.Now()))}
+	fc.Findings, _ = json.Marshal(found)
+	keepOrders, keepVisits := orders, visits
+	if !fc.Upload() {
+		keepOrders, keepVisits = nil, nil
+	}
+	if fc, err = s.store.CreateVisitForecast(ctx, fc, keepOrders, keepVisits); err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	s.audit(ctx, p.Actor(), "visit_forecast.created", fc.Name, fmt.Sprintf("%d orders of %d customers", found.Orders, found.Customers))
+	if msg.GetTeach() && found.Problem == "" {
+		if err := s.checkTrainingLimit(ctx, p); err != nil {
+			if connect.CodeOf(err) == connect.CodeResourceExhausted {
+				return nil, err
+			}
+			return nil, s.internal(ctx, err)
+		}
+		if fc, err = s.teachForecast(ctx, fc, h, p.Actor()); err != nil {
+			return nil, err
+		}
+	}
+	return connect.NewResponse(&mimirv1.CreateVisitForecastResponse{Forecast: s.visitForecastProto(ctx, fc)}), nil
+}
+
+// capital starts s with a capital letter.
+func capital(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+func (s *Service) ListVisitForecasts(ctx context.Context, _ *connect.Request[mimirv1.ListVisitForecastsRequest]) (*connect.Response[mimirv1.ListVisitForecastsResponse], error) {
+	p, _ := auth.From(ctx)
+	list, err := s.store.ListVisitForecasts(ctx, p.Team())
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	out := &mimirv1.ListVisitForecastsResponse{}
+	for _, fc := range list {
+		out.Forecasts = append(out.Forecasts, s.visitForecastProto(ctx, fc))
+	}
+	return connect.NewResponse(out), nil
+}
+
+func (s *Service) GetVisitForecast(ctx context.Context, req *connect.Request[mimirv1.GetVisitForecastRequest]) (*connect.Response[mimirv1.GetVisitForecastResponse], error) {
+	fc, err := s.getVisitForecast(ctx, req.Msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&mimirv1.GetVisitForecastResponse{Forecast: s.visitForecastProto(ctx, fc)}), nil
+}
+
+func (s *Service) TeachVisitForecast(ctx context.Context, req *connect.Request[mimirv1.TeachVisitForecastRequest]) (*connect.Response[mimirv1.TeachVisitForecastResponse], error) {
+	p, _ := auth.From(ctx)
+	fc, err := s.getVisitForecast(ctx, req.Msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	if st := s.forecastStatus(ctx, fc); st == store.JobQueued || st == store.JobRunning {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("It is being taught now; wait for that to finish."))
+	}
+	if err := s.checkTrainingLimit(ctx, p); err != nil {
+		if connect.CodeOf(err) == connect.CodeResourceExhausted {
+			return nil, err
+		}
+		return nil, s.internal(ctx, err)
+	}
+	h, why := s.forecastHistory(ctx, fc)
+	if why != "" {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(why))
+	}
+	if fc, err = s.teachForecast(ctx, fc, h, p.Actor()); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&mimirv1.TeachVisitForecastResponse{Forecast: s.visitForecastProto(ctx, fc)}), nil
+}
+
+func (s *Service) SetVisitForecastRepeat(ctx context.Context, req *connect.Request[mimirv1.SetVisitForecastRepeatRequest]) (*connect.Response[mimirv1.SetVisitForecastRepeatResponse], error) {
+	p, _ := auth.From(ctx)
+	fc, err := s.getVisitForecast(ctx, req.Msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	seconds := req.Msg.GetRepeatSeconds()
+	if seconds != 0 {
+		if fc.Upload() {
+			return nil, invalid("Uploaded files don't change, so they can't be taught again on a schedule. Read the orders from a database to keep learning.")
+		}
+		if err := checkRepeat(seconds, 0); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.store.SetVisitForecastRepeat(ctx, fc.ID, seconds); err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	s.audit(ctx, p.Actor(), "visit_forecast.repeat", fc.Name, repeatWords(seconds))
+	if fc, err = s.store.GetVisitForecast(ctx, fc.ID); err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	return connect.NewResponse(&mimirv1.SetVisitForecastRepeatResponse{Forecast: s.visitForecastProto(ctx, fc)}), nil
+}
+
+func repeatWords(seconds int64) string {
+	if seconds == 0 {
+		return "taught only when asked"
+	}
+	return "taught again every " + (time.Duration(seconds) * time.Second).String()
+}
+
+func (s *Service) DeleteVisitForecast(ctx context.Context, req *connect.Request[mimirv1.DeleteVisitForecastRequest]) (*connect.Response[mimirv1.DeleteVisitForecastResponse], error) {
+	p, _ := auth.From(ctx)
+	fc, err := s.getVisitForecast(ctx, req.Msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.DeleteVisitForecast(ctx, fc.ID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, noVisitForecast()
+		}
+		return nil, s.internal(ctx, err)
+	}
+	s.audit(ctx, p.Actor(), "visit_forecast.deleted", fc.Name, "")
+	return connect.NewResponse(&mimirv1.DeleteVisitForecastResponse{}), nil
+}
+
+func (s *Service) GetVisitForecastExample(_ context.Context, _ *connect.Request[mimirv1.GetVisitForecastExampleRequest]) (*connect.Response[mimirv1.GetVisitForecastExampleResponse], error) {
+	orders, visits := forecast.Example(forecast.Day(time.Now()))
+	return connect.NewResponse(&mimirv1.GetVisitForecastExampleResponse{OrdersCsv: orders, VisitsCsv: visits, OrdersName: "example-orders.csv", VisitsName: "example-visits.csv"}), nil
+}
+
+// getVisitForecast returns a forecast of the caller's team.
+func (s *Service) getVisitForecast(ctx context.Context, id string) (store.VisitForecast, error) {
+	if !store.ValidID(id) {
+		return store.VisitForecast{}, noVisitForecast()
+	}
+	fc, err := s.store.GetVisitForecast(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.VisitForecast{}, noVisitForecast()
+	}
+	if err != nil {
+		return store.VisitForecast{}, s.internal(ctx, err)
+	}
+	if p, _ := auth.From(ctx); fc.TeamID != p.Team() {
+		return store.VisitForecast{}, noVisitForecast()
+	}
+	return fc, nil
+}
+
+// forecastHistory reads a forecast's orders and visits: kept from the
+// upload, or fetched again. It returns why it can't, for people.
+func (s *Service) forecastHistory(ctx context.Context, fc store.VisitForecast) (*forecast.History, string) {
+	var orders, visits []byte
+	if fc.Upload() {
+		var err error
+		if orders, err = os.ReadFile(s.store.VisitForecastOrdersPath(fc.ID)); err != nil {
+			return nil, "The uploaded orders are gone. Make a new forecast with the files."
+		}
+		visits, _ = os.ReadFile(s.store.VisitForecastVisitsPath(fc.ID)) // they may have been left out
+	} else {
+		r, err := dbsource.Fetch(ctx, fc.Driver, fc.DSN, fc.OrdersQuery, training.MaxRows, s.store.RefuseOwnDatabase)
+		if err != nil {
+			return nil, fmt.Sprintf("The orders query didn't give rows: %v", strings.TrimPrefix(err.Error(), "dbsource: bad query: "))
+		}
+		orders = r.CSV()
+		if fc.VisitsQuery != "" {
+			r, err := dbsource.Fetch(ctx, fc.Driver, fc.DSN, fc.VisitsQuery, training.MaxRows, s.store.RefuseOwnDatabase)
+			if err != nil {
+				return nil, fmt.Sprintf("The visits query didn't give rows: %v", strings.TrimPrefix(err.Error(), "dbsource: bad query: "))
+			}
+			visits = r.CSV()
+		}
+	}
+	h, err := forecast.Read(orders, visits)
+	if err != nil {
+		return nil, capital(err.Error()) + "."
+	}
+	return h, ""
+}
+
+// teachForecast makes the two tables of examples from h and starts a run
+// on each. A history that can't be taught is recorded on the forecast and
+// returned as an error for people.
+func (s *Service) teachForecast(ctx context.Context, fc store.VisitForecast, h *forecast.History, actor string) (store.VisitForecast, error) {
+	today := forecast.Day(time.Now())
+	found := forecastFindings{Findings: h.Find(today)}
+	fail := func(why string) (store.VisitForecast, error) {
+		b, _ := json.Marshal(found)
+		if err := s.store.TaughtVisitForecast(ctx, fc, b, "", "", why); err != nil {
+			return fc, s.internal(ctx, err)
+		}
+		return fc, connect.NewError(connect.CodeFailedPrecondition, errors.New(why))
+	}
+	if found.Problem != "" {
+		return fail(found.Problem)
+	}
+	ex, err := h.Examples(today, found.OrderDelay)
+	if err != nil {
+		return fail(capital(err.Error()) + ".")
+	}
+	found.Examples, found.Bought = int64(ex.ChanceRows), ex.Bought
+	// Score on the latest eight weeks or so: the rows are dated, so the
+	// latest are kept aside.
+	weeks := float64(max(found.Days-forecast.MinHistoryDays-found.OrderDelay, 7)) / 7
+	hold := math.Min(0.3, math.Max(0.1, 8/weeks))
+	date := time.Now().UTC().Format("2 Jan 2006")
+	start := func(table []byte, target, archName, what string) (store.Job, error) {
+		d, _, err := describeTable(table, target, nil, nil)
+		if err != nil {
+			return store.Job{}, err
+		}
+		d.Name, d.TeamID = trimName(fmt.Sprintf("%s: %s, %s", fc.Name, what, date)), fc.TeamID
+		if d, err = s.store.CreateDataset(ctx, d, table); err != nil {
+			return store.Job{}, err
+		}
+		set := training.SettingsFor(d)
+		set.Epochs, set.HoldOut = 1, hold // boosted trees learn in one go
+		return s.store.CreateJob(ctx, store.Job{
+			Name: trimName(fmt.Sprintf("%s: %s", fc.Name, what)), Description: "Taught by the visit forecast " + fc.Name + ".",
+			Architecture: archName, DatasetID: d.ID, Settings: set, CreatedBy: actor, TeamID: fc.TeamID, TrainedRows: d.Rows,
+		})
+	}
+	chance, err := start(ex.Chance, forecast.ColBuys, forecastChanceArch, "chance of an order")
+	if err != nil {
+		return fc, s.internal(ctx, err)
+	}
+	amount, err := start(ex.Amount, forecast.ColAmount, forecastAmountArch, "order amount")
+	if err != nil {
+		return fc, s.internal(ctx, err)
+	}
+	b, _ := json.Marshal(found)
+	if err := s.store.TaughtVisitForecast(ctx, fc, b, chance.ID, amount.ID, ""); err != nil {
+		return fc, s.internal(ctx, err)
+	}
+	s.auditIn(ctx, fc.TeamID, actor, "visit_forecast.taught", fc.Name, fmt.Sprintf("%d examples", ex.ChanceRows))
+	if s.KickTraining != nil {
+		s.KickTraining()
+	}
+	if fc, err = s.store.GetVisitForecast(ctx, fc.ID); err != nil {
+		return fc, s.internal(ctx, err)
+	}
+	return fc, nil
+}
+
+// trimName keeps a name within 100 characters.
+func trimName(s string) string {
+	if r := []rune(s); len(r) > 100 {
+		return string(r[:99]) + "…"
+	}
+	return s
+}
+
+// forecastJobs returns a forecast's last teaching runs; a missing one is
+// the zero Job.
+func (s *Service) forecastJobs(ctx context.Context, fc store.VisitForecast) (chance, amount store.Job) {
+	if fc.ChanceJobID != "" {
+		chance, _ = s.store.GetJob(ctx, fc.ChanceJobID)
+	}
+	if fc.AmountJobID != "" {
+		amount, _ = s.store.GetJob(ctx, fc.AmountJobID)
+	}
+	return chance, amount
+}
+
+// forecastStatus is the status of a forecast's teaching: failed when
+// either run failed, then running, then queued; succeeded when both did.
+// A forecast never taught is cancelled (idle).
+func (s *Service) forecastStatus(ctx context.Context, fc store.VisitForecast) store.JobStatus {
+	if fc.ChanceJobID == "" {
+		return store.JobCancelled
+	}
+	c, a := s.forecastJobs(ctx, fc)
+	return teachingStatus(c, a)
+}
+
+func teachingStatus(c, a store.Job) store.JobStatus {
+	switch {
+	case c.ID == "" || a.ID == "":
+		return store.JobFailed // a run was deleted
+	case c.Status == store.JobFailed || a.Status == store.JobFailed:
+		return store.JobFailed
+	case c.Status == store.JobCancelled || a.Status == store.JobCancelled:
+		return store.JobCancelled
+	case c.Status == store.JobRunning || a.Status == store.JobRunning:
+		return store.JobRunning
+	case c.Status == store.JobQueued || a.Status == store.JobQueued:
+		return store.JobQueued
+	}
+	return store.JobSucceeded
+}
+
+// settleForecast puts the models of a finished teaching in use, once both
+// runs made one, and returns the forecast as it now is.
+func (s *Service) settleForecast(ctx context.Context, fc store.VisitForecast) store.VisitForecast {
+	c, a := s.forecastJobs(ctx, fc)
+	if teachingStatus(c, a) != store.JobSucceeded || c.ModelID == "" || a.ModelID == "" {
+		return fc
+	}
+	if c.ModelID == fc.ChanceModelID && a.ModelID == fc.AmountModelID {
+		return fc
+	}
+	if err := s.store.SetVisitForecastModels(ctx, fc.ID, c.ModelID, a.ModelID); err != nil {
+		s.log.WarnContext(ctx, "visit forecast: set models", "forecast_id", fc.ID, "error", err)
+		return fc
+	}
+	fc.ChanceModelID, fc.AmountModelID = c.ModelID, a.ModelID
+	return fc
+}
+
+func (s *Service) visitForecastProto(ctx context.Context, fc store.VisitForecast) *mimirv1.VisitForecast {
+	fc = s.settleForecast(ctx, fc)
+	c, a := s.forecastJobs(ctx, fc)
+	status := store.JobCancelled
+	if fc.ChanceJobID != "" {
+		status = teachingStatus(c, a)
+	}
+	var found forecastFindings
+	json.Unmarshal(fc.Findings, &found) // a bad one only loses the findings
+	out := &mimirv1.VisitForecast{
+		Id: fc.ID, Name: fc.Name, Source: "upload", SourceDetail: "uploaded files",
+		Status: mimirv1.JobStatus(status), Ready: fc.ChanceModelID != "" && fc.AmountModelID != "",
+		ChanceJobId: fc.ChanceJobID, AmountJobId: fc.AmountJobID, ChanceModelId: fc.ChanceModelID, AmountModelId: fc.AmountModelID,
+		Error: fc.Error, CreatedBy: fc.CreatedBy, CreateTime: timestamppb.New(fc.Created), Teaches: int32(fc.Teaches),
+		RepeatSeconds: fc.RepeatSeconds,
+		Findings: &mimirv1.VisitForecastFindings{
+			From: found.From, To: found.To, Days: int32(found.Days), Customers: int32(found.Customers), Orders: int32(found.Orders),
+			Visits: int32(found.Visits), Skipped: int32(found.Skipped), OrderDelayDays: int32(found.OrderDelay), SameDay: found.SameDay,
+			Visited: found.Visited, MedianGapDays: found.MedianGap, Growing: int32(found.Growing), Dropping: int32(found.Dropping),
+			Stopped: int32(found.Stopped), Problem: found.Problem, Examples: found.Examples, Bought: found.Bought,
+		},
+	}
+	if !fc.Upload() {
+		out.Source, out.SourceDetail = "database", fc.Driver+": "+fc.OrdersQuery
+	}
+	if r := c.Report; r != nil {
+		out.ChanceScore, out.ChanceBaseline = r.Accuracy, r.Baseline
+	}
+	if r := a.Report; r != nil {
+		out.AmountMae = r.MAE
+	}
+	if !fc.TaughtAt.IsZero() {
+		out.TaughtTime = timestamppb.New(fc.TaughtAt)
+	}
+	if fc.RepeatSeconds > 0 && !fc.NextRun.IsZero() {
+		out.NextRunTime = timestamppb.New(fc.NextRun)
+	}
+	return out
+}
+
+// teachDueForecasts teaches again the forecasts due, on fresh rows.
+func (s *Service) teachDueForecasts(ctx context.Context) {
+	due, err := s.store.DueVisitForecasts(ctx, time.Now())
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log.ErrorContext(ctx, "visit forecast: due", "error", err)
+		}
+		return
+	}
+	for _, fc := range due {
+		if st := s.forecastStatus(ctx, fc); st == store.JobQueued || st == store.JobRunning {
+			continue // the last teaching is still going; next time
+		}
+		h, why := s.forecastHistory(ctx, fc)
+		if why != "" {
+			if err := s.store.TaughtVisitForecast(ctx, fc, nil, "", "", why); err != nil {
+				s.log.ErrorContext(ctx, "visit forecast: record", "forecast_id", fc.ID, "error", err)
+			}
+			s.Notifier.Notify(ctx, "Visit forecast couldn't learn: "+fc.Name, why)
+			continue
+		}
+		if _, err := s.teachForecast(ctx, fc, h, "server"); err != nil {
+			s.log.WarnContext(ctx, "visit forecast: teach", "forecast_id", fc.ID, "error", err)
+		}
+	}
+}
+
+// planForecastOf readies a forecast for a plan: its models in use and its
+// history read fresh. It returns why it can't, for people.
+func (s *Service) planForecastOf(ctx context.Context, fc store.VisitForecast) (*planForecast, string) {
+	fc = s.settleForecast(ctx, fc)
+	if fc.ChanceModelID == "" || fc.AmountModelID == "" {
+		return nil, fmt.Sprintf("The visit forecast %s isn't taught yet. Teach it, and plan once both of its models are made.", fc.Name)
+	}
+	chance, err := s.store.Get(ctx, fc.ChanceModelID)
+	if err != nil {
+		return nil, fmt.Sprintf("A model of the visit forecast %s was deleted. Teach it again.", fc.Name)
+	}
+	amount, err := s.store.Get(ctx, fc.AmountModelID)
+	if err != nil {
+		return nil, fmt.Sprintf("A model of the visit forecast %s was deleted. Teach it again.", fc.Name)
+	}
+	h, why := s.forecastHistory(ctx, fc)
+	if why != "" {
+		return nil, why
+	}
+	return &planForecast{name: fc.Name, history: h, chance: chance, amount: amount}, ""
+}

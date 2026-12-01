@@ -1,0 +1,74 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server, a server that trains, serves and manages mimir models,
+// created and owned by Gembit Soultan Shirazi.
+// It is free to use for personal and other noncommercial purposes, for
+// nonprofits, and for companies with fewer than 100 people and under
+// 1,000,000 USD in yearly revenue, under the PolyForm Noncommercial and
+// PolyForm Small Business licenses. Any other use needs a commercial
+// license from Gembit Soultan Shirazi. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+package tables
+
+import (
+	"time"
+
+	"github.com/gsoultan/storm/v2"
+)
+
+// VisitForecast learns from a sales team's orders and visits which
+// customers will likely order in the coming days, and how much, so visit
+// plans can rank by it. Orders and visits come from uploads (files kept
+// beside the database) or queries on a database the team connected
+// (Driver, DSN, OrdersQuery and VisitsQuery). Teaching makes two training
+// runs: ChanceJobID (will they order within N days) and AmountJobID (how
+// much, when they do); the models in use change only once both succeed.
+type VisitForecast struct {
+	Record
+	Named
+	TeamOwned
+	Driver      string
+	DSN         string
+	OrdersQuery string
+	VisitsQuery string
+	// Findings are what the history showed when it was last read, as
+	// forecast.Findings.
+	Findings      storm.JSON
+	ChanceJobID   string
+	AmountJobID   string
+	ChanceModelID string
+	AmountModelID string
+	// Error is why the last teaching couldn't start; "" when it did.
+	Error     string
+	CreatedBy string
+	TaughtAt  *time.Time
+	Teaches   int64
+	// RepeatSeconds > 0 teaches it again on fresh rows that often.
+	RepeatSeconds int64
+	NextRun       *time.Time
+}
+
+func (f *VisitForecast) Schema(t *storm.Table) {
+	t.Col(&f.Driver).Default("''").Immutable()
+	// Not Immutable: the store seals a plaintext one in place.
+	t.Col(&f.DSN).Named("dsn").Default("''")
+	t.Col(&f.OrdersQuery).Default("''").Immutable()
+	t.Col(&f.VisitsQuery).Default("''").Immutable()
+	t.Col(&f.Findings).Default("'{}'")
+	t.Col(&f.ChanceJobID).Default("''")
+	t.Col(&f.AmountJobID).Default("''")
+	t.Col(&f.ChanceModelID).Default("''")
+	t.Col(&f.AmountModelID).Default("''")
+	t.Col(&f.Error).Default("''")
+	t.Col(&f.CreatedBy).Default("''").Immutable()
+	t.Col(&f.Teaches).Default("0")
+	t.Col(&f.RepeatSeconds).Default("0")
+	// A team's forecasts, newest first; also the team key's index.
+	t.Col(&f.Team).NoIndex()
+	t.Index(&f.Team, storm.Desc(&f.CreateTime), storm.Desc(&f.ID))
+	// Forecasts due to be taught again. Partial: most don't repeat.
+	t.Index(&f.NextRun, &f.ID).Where(storm.RawSQL(`repeat_seconds > 0`))
+	t.Check(storm.RawSQL(`teaches >= 0 AND repeat_seconds >= 0`))
+}

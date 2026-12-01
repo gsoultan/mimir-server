@@ -41,6 +41,7 @@ export function VisitPlansAPI() {
     ["GetSalespersonPlan", t("One salesperson's days of visits, in order, with arrival times and the map points. Leave out planId to get their newest plan."), t("Viewer")],
     ["ListVisitPlans · GetVisitPlan", t("The saved plans, or one plan's totals and status."), t("Viewer")],
     ["ListPlanSalespeople", t("A plan's salespeople a page at a time, by area, search or those that need a look."), t("Viewer")],
+    ["GET /api/visit-plans/{id}/visits.csv", t("Every visit in a plan as a CSV file. Add ?salesperson_id= for one salesperson's visits."), t("Viewer")],
     ["SimulateVisitPlan", t("Makes a plan now and returns it, saving nothing. Up to 20,000 customers and 100 salespeople."), t("Editor")],
     ["CreateVisitPlan", t("Saves a plan and makes it in the background, once or on a schedule."), t("Editor")],
     ["RunVisitPlan · CancelVisitPlan · SetVisitPlanRepeat · DeleteVisitPlan", t("Make a saved plan again now, stop it, change when it repeats, or delete it."), t("Editor")],

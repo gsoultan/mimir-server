@@ -14,7 +14,7 @@ import { z } from "zod";
 import { message } from "../../../api/client";
 import { DatasetKind } from "../../../api/gen/mimir/v1/training_pb";
 import { VisitService, type GetVisitPlanExampleResponse, type SalespersonSchema, type SimulateVisitPlanResponse, type VisitPlanSettingsSchema } from "../../../api/gen/mimir/v1/visit_pb";
-import { allVisitQueries, listArchitectures, listDatasets, listModels, whoAmI } from "../../../api/queries";
+import { allVisitQueries, listArchitectures, listDatasets, listModels, listVisitForecasts, whoAmI } from "../../../api/queries";
 import { Page } from "../../../components/Page";
 import { PlanRepeat } from "../../../components/PlanRepeat";
 import { StatTile, StatusPill } from "../../../components/ui";
@@ -25,9 +25,10 @@ import { once, planDays, repeatRequest, weekdays, type Repeat } from "../../../l
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/visits/new")({
-  validateSearch: z.object({ model: z.string().optional() }),
+  validateSearch: z.object({ model: z.string().optional(), forecast: z.string().optional() }),
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(listModels),
+    context.queryClient.ensureQueryData(listVisitForecasts),
     context.queryClient.ensureQueryData(listArchitectures),
     context.queryClient.ensureQueryData(listDatasets),
   ]),
@@ -130,13 +131,15 @@ function TypeIn({ people, onChange }: { people: Typed[]; onChange: (p: Typed[]) 
 }
 
 function NewVisitPlan() {
-  const { model: modelParam } = Route.useSearch();
+  const { model: modelParam, forecast: forecastParam } = Route.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: me } = useSuspenseQuery(whoAmI);
   const { data: models } = useSuspenseQuery(listModels);
   const { data: archs } = useSuspenseQuery(listArchitectures);
   const { data: datasets } = useSuspenseQuery(listDatasets);
+  const { data: forecasts } = useSuspenseQuery(listVisitForecasts);
+  const readyForecasts = forecasts.forecasts.filter((f) => f.ready);
   const canConnect = me.permissions.includes("databases.query");
   const archOf = (m: (typeof models.models)[number]) => archs.architectures.find((a) => a.name === m.architecture);
   const fitModels = models.models.filter((m) => scores(archOf(m)));
@@ -145,13 +148,17 @@ function NewVisitPlan() {
   const fit = fitModels.map((m) => ({ value: m.id, label: m.name }));
   // Visit models first; others may still rank customers when their rows
   // have the columns they read.
+  // A forecast's value starts with "forecast:", so one list picks either.
   const modelChoices = [
+    ...(readyForecasts.length > 0 ? [{ group: t("Sales forecasts"), items: readyForecasts.map((f) => ({ value: `forecast:${f.id}`, label: f.name })) }] : []),
     ...(visitModels.length > 0 ? [{ group: t("Visit models"), items: visitModels.map((m) => ({ value: m.id, label: m.name })) }] : []),
     ...(otherModels.length > 0 ? [{ group: t("Other models"), items: otherModels.map((m) => ({ value: m.id, label: m.name })) }] : []),
   ];
   const tables = datasets.datasets.filter((d) => d.kind === DatasetKind.TABLE).map((d) => ({ value: d.id, label: t("{name} ({n2} rows)", { name: d.name, n2: Number(d.rows).toLocaleString() }) }));
 
-  const [model, setModel] = useState<string>(fit.find((m) => m.value === modelParam)?.value ?? "");
+  const [model, setModel] = useState<string>(
+    readyForecasts.some((f) => f.id === forecastParam) ? `forecast:${forecastParam}` : fit.find((m) => m.value === modelParam)?.value ?? "");
+  const forecastId = model.startsWith("forecast:") ? model.slice("forecast:".length) : "";
   const [source, setSource] = useState(canConnect ? "database" : "upload");
   const [customers, setCustomers] = useState<File>();
   const [dataset, setDataset] = useState<string | null>(tables.at(0)?.value ?? null);
@@ -180,7 +187,8 @@ function NewVisitPlan() {
     && (!usesDB || !!dsn.trim());
 
   const settings = (): MessageInitShape<typeof VisitPlanSettingsSchema> => ({
-    modelId: model,
+    modelId: forecastId ? "" : model,
+    forecastId,
     customersCsv: source === "upload" ? customers?.csv : undefined,
     customersDatasetId: source === "dataset" ? dataset ?? "" : "",
     connection: usesDB ? { driver, dsn } : undefined,
@@ -207,7 +215,7 @@ function NewVisitPlan() {
   // the chosen model reads.
   const exampleData = useMutation(VisitService.method.getVisitPlanExample);
   const fillExample = async (forModel = model) => {
-    const res = await exampleData.mutateAsync({ modelId: forModel });
+    const res = await exampleData.mutateAsync({ modelId: forModel.startsWith("forecast:") ? "" : forModel });
     setCustomers({ name: res.customersName, csv: res.customersCsv });
     setPeople({ name: res.salespeopleName, csv: res.salespeopleCsv });
     setTyped(res.salespeople.map((sp) => ({
@@ -220,7 +228,7 @@ function NewVisitPlan() {
     changed();
   };
   const saveExample = async (which: "customers" | "salespeople") => {
-    const res: GetVisitPlanExampleResponse = await exampleData.mutateAsync({ modelId: model });
+    const res: GetVisitPlanExampleResponse = await exampleData.mutateAsync({ modelId: forecastId ? "" : model });
     if (which === "customers") download(res.customersName, "text/csv", res.customersCsv);
     else download(res.salespeopleName, "text/csv", res.salespeopleCsv);
   };
@@ -271,7 +279,7 @@ function NewVisitPlan() {
             <Stack gap={6}>
               <Upload file={customers} onFile={(f) => { setCustomers(f); setExample(false); changed(); }} hint={t("up to 64 MB; for more customers, read them from a database")} />
               <Anchor component="button" type="button" size="sm" className="self-start" onClick={() => void saveExample("customers")}>
-                <Group gap={4} component="span"><IconDownload size={14} />{model ? t("Download an example file with the model's columns") : t("Download an example file")}</Group>
+                <Group gap={4} component="span"><IconDownload size={14} />{model && !forecastId ? t("Download an example file with the model's columns") : t("Download an example file")}</Group>
               </Anchor>
             </Stack>
           )}
@@ -291,11 +299,13 @@ function NewVisitPlan() {
               placeholder={"SELECT c.id AS customer_id, c.name, c.lat AS latitude, c.lon AS longitude,\n  a.salesperson_id, current_date - c.last_visit AS days_since_last_visit, ...\nFROM customers c JOIN assignments a ON a.customer_id = c.id AND a.month = date_trunc('month', current_date)"}
               description={t("Join this month's salesperson to each customer, so a rotation shows up the day it starts.")} />
           )}
-          <Select label={t("Model")} placeholder={t("None: use the priority column")} clearable data={modelChoices} value={model || null}
+          <Select label={t("Rank by")} placeholder={t("None: use the priority column")} clearable data={modelChoices} value={model || null}
             onChange={(v) => { setModel(v ?? ""); changed(); if (example) void fillExample(v ?? ""); }}
-            description={fit.length === 0
-              ? t("No model can rank customers yet. Plan from the priority column, or build one from the Who to visit next template.")
-              : t("A model that answers whether a customer orders soon, or in how many days, ranks the customers. The customers need the columns it reads.")} />
+            description={forecastId
+              ? t("The forecast ranks each customer by their chance of ordering in the plan's days times how much, matched by customer_id to its orders, and says why.")
+              : fit.length === 0 && readyForecasts.length === 0
+                ? t("No model can rank customers yet. Plan from the priority column, or teach a sales forecast from your orders.")
+                : t("A sales forecast, or a model that answers whether a customer orders soon, or in how many days, ranks the customers. A model needs the columns it reads.")} />
         </Stack>
       </Card>
 

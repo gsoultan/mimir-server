@@ -31,6 +31,7 @@ import (
 
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/ask"
+	"github.com/gsoultan/mimir-server/internal/forecast"
 	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/visit"
@@ -60,14 +61,24 @@ const (
 
 // planInput is what a plan is made from.
 type planInput struct {
-	settings    store.VisitPlanSettings
-	model       *store.Model // nil plans by the customers' priority column
-	customers   []byte       // CSV with a header row
+	settings store.VisitPlanSettings
+	model    *store.Model // nil plans by the customers' priority column
+	// forecast, when set, ranks by a visit forecast in place of model.
+	forecast    *planForecast
+	customers   []byte // CSV with a header row
 	salespeople []store.PlanSalesperson
 	now         time.Time
 	// progress, when set, hears what the plan is doing; it returns false
 	// to stop.
 	progress func(stage string, done, total int64) bool
+}
+
+// planForecast is a taught visit forecast a plan ranks by: the history
+// it reads each customer's numbers from, and its two models.
+type planForecast struct {
+	name           string
+	history        *forecast.History
+	chance, amount store.Model
 }
 
 // planOutcome is a made plan.
@@ -96,6 +107,10 @@ type customer struct {
 	worth  float64
 	failed bool
 	row    []string
+	// fields are values the models read beside the row's, from a
+	// forecast; boost multiplies the worth.
+	fields map[string]string
+	boost  float64
 }
 
 // header columns a plan reads, by the names people use for them.
@@ -209,7 +224,10 @@ func readTable(b []byte) ([]string, [][]string, error) {
 
 // checkCustomerHeader says what a customers table lacks; "" when it has
 // what a plan needs.
-func checkCustomerHeader(header []string, model *store.Model, people int) string {
+//
+// forecasted says a forecast ranks them: model is its chance model, whose
+// columns the forecast fills in.
+func checkCustomerHeader(header []string, model *store.Model, people int, forecasted bool) string {
 	var missing []string
 	if columnIndex(header, colCustomerID) < 0 {
 		missing = append(missing, "customer_id")
@@ -233,7 +251,7 @@ func checkCustomerHeader(header []string, model *store.Model, people int) string
 		}
 		return why
 	}
-	if model != nil && !slices.ContainsFunc(header, func(h string) bool { return reads(*model, h) }) {
+	if model != nil && !forecasted && !slices.ContainsFunc(header, func(h string) bool { return reads(*model, h) }) {
 		return fmt.Sprintf("None of the customers' columns is one %s reads. It reads %s.", model.Name, strings.Join(modelColumns(*model, 8), ", "))
 	}
 	return ""
@@ -426,6 +444,41 @@ func (pm *planModel) likely() float64 {
 // chances asks the model about every customer, filling in Priority, or
 // marking failed.
 func (s *Service) chances(ctx context.Context, pm planModel, header []string, cs []customer, days int, progress func(int64) bool) error {
+	return s.askAll(ctx, pm, header, cs, days, progress, func(c *customer, out runtime.Result) {
+		if pm.number {
+			if len(out.Output) == 0 {
+				c.failed = true
+				return
+			}
+			// Days until the next order: due on the first day is 1, at
+			// the end of the plan 0.5, and less the later after it.
+			d := math.Max(float64(out.Output[0]), 0)
+			c.Priority = float64(days) / (float64(days) + d)
+			return
+		}
+		if pm.positive >= len(out.Probability) {
+			c.failed = true
+			return
+		}
+		c.Priority = float64(out.Probability[pm.positive])
+	})
+}
+
+// amounts asks a forecast's amount model what each customer would order,
+// filling in Value; one it can't answer for keeps the value it has.
+func (s *Service) amounts(ctx context.Context, am planModel, header []string, cs []customer, days int, progress func(int64) bool) error {
+	return s.askAll(ctx, am, header, cs, days, progress, func(c *customer, out runtime.Result) {
+		if len(out.Output) > 0 {
+			if v := float64(out.Output[0]); v > 0 && !math.IsInf(v, 0) && !math.IsNaN(v) {
+				c.Value = math.Round(v)
+			}
+		}
+	})
+}
+
+// askAll asks model pm about every customer, giving each answer to use,
+// or marking the customer failed.
+func (s *Service) askAll(ctx context.Context, pm planModel, header []string, cs []customer, days int, progress func(int64) bool, use1 func(c *customer, out runtime.Result)) error {
 	use := []int{}
 	for i, h := range header {
 		if reads(pm.m, h) && !slices.Contains(header[:i], h) && h != windowColumn && !(pm.within && h == arch.WithinColumn) {
@@ -451,6 +504,11 @@ func (s *Service) chances(ctx context.Context, pm planModel, header []string, cs
 			// model's usual time.
 			fields[arch.WithinColumn] = window
 		}
+		for k, v := range c.fields {
+			if reads(pm.m, k) {
+				fields[k] = v
+			}
+		}
 		input, err := ask.Encode(pm.a, pm.m.Columns, pm.m.Features, fields, nil, nil)
 		if err != nil {
 			c.failed = true
@@ -463,22 +521,7 @@ func (s *Service) chances(ctx context.Context, pm planModel, header []string, cs
 			c.failed = true
 			return
 		}
-		if pm.number {
-			if len(out.Output) == 0 {
-				c.failed = true
-				return
-			}
-			// Days until the next order: due on the first day is 1, at
-			// the end of the plan 0.5, and less the later after it.
-			d := math.Max(float64(out.Output[0]), 0)
-			c.Priority = float64(days) / (float64(days) + d)
-			return
-		}
-		if pm.positive >= len(out.Probability) {
-			c.failed = true
-			return
-		}
-		c.Priority = float64(out.Probability[pm.positive])
+		use1(c, out)
 	}
 	const chunk = 512
 	for start := 0; start < len(cs); start += chunk {
@@ -534,17 +577,28 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 	if len(rows) > MaxPlanCustomers {
 		return planOutcome{}, planFailure(fmt.Sprintf("%d customers; at most %d can be planned at once. Make a plan for each area.", len(rows), MaxPlanCustomers))
 	}
-	if why := checkCustomerHeader(header, in.model, len(people)); why != "" {
+	model := in.model
+	var am *planModel // the forecast's amount model
+	if in.forecast != nil {
+		model = &in.forecast.chance
+		m, err := newPlanModel(in.forecast.amount)
+		if err != nil {
+			return planOutcome{}, err
+		}
+		am = &m
+	}
+	if why := checkCustomerHeader(header, model, len(people), in.forecast != nil); why != "" {
 		return planOutcome{}, planFailure(why)
 	}
 	var pm *planModel
-	if in.model != nil {
-		m, err := newPlanModel(*in.model)
+	if model != nil {
+		m, err := newPlanModel(*model)
 		if err != nil {
 			return planOutcome{}, err
 		}
 		pm = &m
 	}
+	today := forecast.Day(dates[0])
 
 	idx := map[string]int{}
 	for i, sp := range people {
@@ -622,6 +676,13 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 				c.Value = v
 			}
 		}
+		if f := in.forecast; f != nil {
+			o := f.history.Outlook(c.CustomerID, today, set.Days)
+			c.fields = o.Map()
+			c.fields[forecast.ColSnapshot] = forecast.Date(today)
+			c.boost, c.Reason, c.Trend, c.LikelyDay = o.Boost, o.Reason, math.Round(o.Trend), o.LikelyDay
+			c.Value = math.Round(o.AvgAmount) // until the amount model answers
+		}
 		cs = append(cs, c)
 	}
 	if twice > 0 {
@@ -651,13 +712,25 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 		if err := s.chances(ctx, *pm, header, cs, set.Days, func(done int64) bool { return report("scoring", done, total) }); err != nil {
 			return planOutcome{}, err
 		}
+		if am != nil {
+			if !report("amounts", 0, total) {
+				return planOutcome{}, errPlanStopped
+			}
+			if err := s.amounts(ctx, *am, header, cs, set.Days, func(done int64) bool { return report("amounts", done, total) }); err != nil {
+				return planOutcome{}, err
+			}
+		}
 		for _, c := range cs {
 			if c.failed {
 				sum.Failed++
 			}
 		}
 		if sum.Failed > 0 {
-			sum.Warnings = append(sum.Warnings, fmt.Sprintf("%s couldn't answer for %s; they are planned last.", pm.m.Name, plural(int(sum.Failed), "customer", "customers")))
+			who := pm.m.Name
+			if in.forecast != nil {
+				who = in.forecast.name
+			}
+			sum.Warnings = append(sum.Warnings, fmt.Sprintf("%s couldn't answer for %s; they are planned last.", who, plural(int(sum.Failed), "customer", "customers")))
 		}
 	}
 
@@ -681,7 +754,7 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 	for range min(max(goruntime.NumCPU(), 1), 4, len(people)) {
 		done.Go(func() {
 			for i := range next {
-				out[i], chance[i][0], chance[i][1] = planOne(people[i], byPerson[i], dates, set, pm.likely(), cValue >= 0)
+				out[i], chance[i][0], chance[i][1] = planOne(people[i], byPerson[i], dates, set, pm.likely(), cValue >= 0 || in.forecast != nil)
 				byPerson[i] = nil
 				mu.Lock()
 				finished++
@@ -747,6 +820,9 @@ func planOne(sp store.PlanSalesperson, cs []customer, dates []time.Time, set sto
 		cs[i].worth = cs[i].Priority
 		if valued {
 			cs[i].worth *= cs[i].Value
+		}
+		if cs[i].boost > 0 {
+			cs[i].worth *= cs[i].boost // a forecast's: falling or stopped orders
 		}
 		total += cs[i].worth
 	}

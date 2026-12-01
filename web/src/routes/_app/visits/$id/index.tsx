@@ -1,10 +1,10 @@
 import { useMutation } from "@connectrpc/connect-query";
 import {
-  Alert, Button, Card, Chip, Group, Pagination, Progress, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput,
+  ActionIcon, Alert, Button, Card, Chip, Group, Pagination, Progress, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Tooltip,
 } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconDownload, IconPlayerPlay, IconPlayerStop, IconSearch, IconTrash } from "@tabler/icons-react";
+import { IconAlertCircle, IconApi, IconDownload, IconPlayerPlay, IconPlayerStop, IconSearch, IconTrash } from "@tabler/icons-react";
 import { keepPreviousData, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -16,6 +16,7 @@ import { allVisitQueries, getVisitPlan, planSalespeople, whoAmI } from "../../..
 import { AnchorLink } from "../../../../components/links";
 import { Page } from "../../../../components/Page";
 import { PlanRepeat } from "../../../../components/PlanRepeat";
+import { TryVisitAPI } from "../../../../components/TryVisitAPI";
 import { StatTile, StatusPill } from "../../../../components/ui";
 import { ago, percent } from "../../../../lib/format";
 import { planDays, planProgress, planStatus, planWaiting, repeatOf, repeatRequest, repeatText, visitsURL, weekdays, type Repeat } from "../../../../lib/visits";
@@ -54,6 +55,7 @@ function VisitPlanPage() {
   const [needLook, setNeedLook] = useState(false);
   const [order, setOrder] = useState("name");
   const [page, setPage] = useState(1);
+  const [tryAPI, setTryAPI] = useState<{ open: boolean; who?: string }>({ open: false });
   const [q] = useDebouncedValue(search, 250);
   const people = useQuery({
     ...planSalespeople({ planId: id, area, search: q.trim(), needLook, order, pageSize, offset: (page - 1) * pageSize }),
@@ -85,11 +87,12 @@ function VisitPlanPage() {
       intro={<>
         {planDays(p) || count(p.days, "day")}
         {p.skipWeekdays.length > 0 ? t(", not on {n1}", { n1: p.skipWeekdays.map((d) => weekdays[d]).join(t(" or ")) }) : ""}{" "}{t("· customers from")}{" "}{p.sourceDetail}
-        {" · "}{p.modelId ? <>{t("ranked by")}{" "}<AnchorLink to="/models/$id" params={{ id: p.modelId }}>{p.modelName || t("a deleted model")}</AnchorLink></> : t("ranked by priority")}
+        {" · "}{p.forecastId ? <>{t("ranked by")}{" "}<AnchorLink to="/visits/forecasts/$id" params={{ id: p.forecastId }}>{p.forecastName || t("a deleted sales forecast")}</AnchorLink></> : p.modelId ? <>{t("ranked by")}{" "}<AnchorLink to="/models/$id" params={{ id: p.modelId }}>{p.modelName || t("a deleted model")}</AnchorLink></> : t("ranked by priority")}
         {p.skipVisitedDays > 0 ? t(" · leaves out customers visited in the last {skipVisitedDays} days", { skipVisitedDays: p.skipVisitedDays }) : ""}
       </>}
       actions={
         <Group gap="xs">
+          {p.runs > 0 && <Button variant="default" leftSection={<IconApi size={18} />} onClick={() => setTryAPI({ open: true })}>{t("Try the API")}</Button>}
           {p.runs > 0 && <Button component="a" href={visitsURL(p.id)} download leftSection={<IconDownload size={18} />}>{t("Download visits")}</Button>}
           {canChange && (busy
             ? <Button variant="default" color="red" leftSection={<IconPlayerStop size={18} />} loading={cancel.isPending} onClick={() => cancel.mutate({ id })}>{t("Stop")}</Button>
@@ -144,7 +147,7 @@ function VisitPlanPage() {
               <Table.ScrollContainer minWidth={560}>
                 <Table fz="sm" highlightOnHover>
                   <Table.Thead>
-                    <Table.Tr><Table.Th>{t("Salesperson")}</Table.Th><Table.Th>{t("Area")}</Table.Th><Table.Th ta="right">{t("Customers")}</Table.Th><Table.Th ta="right">{t("Visits")}</Table.Th><Table.Th ta="right">{t("Km")}</Table.Th><Table.Th ta="right">{t("Covered")}</Table.Th><Table.Th>{t("Note")}</Table.Th></Table.Tr>
+                    <Table.Tr><Table.Th>{t("Salesperson")}</Table.Th><Table.Th>{t("Area")}</Table.Th><Table.Th ta="right">{t("Customers")}</Table.Th><Table.Th ta="right">{t("Visits")}</Table.Th><Table.Th ta="right">{t("Km")}</Table.Th><Table.Th ta="right">{t("Covered")}</Table.Th><Table.Th>{t("Note")}</Table.Th><Table.Th w={44} /></Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
                     {(people.data?.salespeople ?? []).map((sp) => (
@@ -156,6 +159,11 @@ function VisitPlanPage() {
                         <Table.Td ta="right">{Math.round(sp.km).toLocaleString()}</Table.Td>
                         <Table.Td ta="right">{sp.customers > 0 ? percent(sp.covered) : ""}</Table.Td>
                         <Table.Td>{sp.problem && <StatusPill tone="warn">{sp.problem}</StatusPill>}</Table.Td>
+                        <Table.Td>
+                          <Tooltip label={t("Try the API for {name}", { name: sp.name || sp.id })} withArrow>
+                            <ActionIcon variant="subtle" color="gray" aria-label={t("Try the API for {name}", { name: sp.name || sp.id })} onClick={() => setTryAPI({ open: true, who: sp.id })}><IconApi size={18} /></ActionIcon>
+                          </Tooltip>
+                        </Table.Td>
                       </Table.Tr>
                     ))}
                   </Table.Tbody>
@@ -168,6 +176,7 @@ function VisitPlanPage() {
               </Group>
             </Stack>
           </Card>
+          <TryVisitAPI planId={id} opened={tryAPI.open} salesperson={tryAPI.who} onClose={() => setTryAPI((s) => ({ ...s, open: false }))} />
         </>
       )}
     </Page>
