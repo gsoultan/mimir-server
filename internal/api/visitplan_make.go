@@ -411,7 +411,34 @@ func newPlanModel(m store.Model) (planModel, error) {
 	default:
 		return planModel{}, planFailure(fmt.Sprintf("%s doesn't answer yes or no, or a number of days; pick another model.", m.Name))
 	}
+	if !aboutVisits(m) {
+		return planModel{}, planFailure(fmt.Sprintf("%s isn't about visiting customers, so it can't rank them for a visit plan. Pick a model made from the Who to visit next, Days until the next order or Chance they order within N days template, or plan without a model from the priority column.", m.Name))
+	}
 	return pm, nil
+}
+
+// visitColumns are columns only a model about salespeople's visits
+// reads, as the "Who to visit next", "Chance they order within N days"
+// and "Days until the next order" templates do. Order columns alone,
+// such as days_since_last_order, aren't enough: a shop's "Will they buy
+// again" or a model of next year's spend reads them too.
+var visitColumns = []string{windowColumn, "days_since_last_visit", arch.WithinColumn}
+
+// aboutVisits says whether model m is about visiting customers, so its
+// answer can rank them for a plan: a model of something else, such as an
+// insurance premium, would give a plan in a meaningless order. The web
+// app's isVisitModel follows the same rule.
+func aboutVisits(m store.Model) bool {
+	names := m.Features
+	if len(m.Columns) > 0 {
+		names = names[:0:0]
+		for _, c := range m.Columns {
+			names = append(names, c.Name)
+		}
+	}
+	return slices.ContainsFunc(names, func(n string) bool {
+		return slices.Contains(visitColumns, strings.ToLower(strings.TrimSpace(n)))
+	})
 }
 
 // likely is the chance from which a customer that didn't fit counts as

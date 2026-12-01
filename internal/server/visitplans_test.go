@@ -334,7 +334,7 @@ func TestVisitPlanWithModel(t *testing.T) {
 	// A model of whether a customer orders, from two numbers.
 	r := rand.New(rand.NewPCG(5, 6))
 	var b strings.Builder
-	b.WriteString("recency,frequency,orders\n")
+	b.WriteString("days_since_last_order,visit_window_days,orders\n")
 	for i := range 200 {
 		c, ans := 1.0, "yes"
 		if i%2 == 1 {
@@ -363,7 +363,7 @@ func TestVisitPlanWithModel(t *testing.T) {
 	for i, l := range strings.Split(strings.TrimSpace(csvText), "\n") {
 		f := strings.Split(l, ",")
 		if i == 0 {
-			lines = append(lines, l+",recency,frequency")
+			lines = append(lines, l+",days_since_last_order,visit_window_days")
 			continue
 		}
 		c := 1.0
