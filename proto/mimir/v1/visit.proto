@@ -126,6 +126,13 @@ message Salesperson {
   int32 max_visits = 7;
   // area is the salesperson's area or branch, to find them by in a plan.
   string area = 8;
+  // monthly_target is their sales target for the plan's month; 0 means
+  // none. A plan ranked by a forecast puts the biggest customers first
+  // for salespeople behind the pace to reach it.
+  double monthly_target = 9;
+  // sold_this_month is what they have sold in the month so far; 0 with a
+  // forecast works it out from the orders of their customers.
+  double sold_this_month = 10;
 }
 
 message PlanVisitsRequest {
@@ -230,6 +237,11 @@ message VisitPlanSettings {
   // days times the amount they would likely order, with a reason. The
   // customers are matched to its orders by customer_id.
   string forecast_id = 17;
+  // use_customer_columns, with a forecast, also weighs each customer by
+  // the customers' own priority column (against their average) and takes
+  // their own order_value, when given, in place of the forecast's
+  // amount.
+  bool use_customer_columns = 18;
 }
 
 // VisitPlan is a saved plan and the summary of its last run.
@@ -293,6 +305,8 @@ message VisitPlan {
   // customers, when one does.
   string forecast_id = 39;
   string forecast_name = 40;
+  // use_customer_columns is the setting of the same name.
+  bool use_customer_columns = 41;
 }
 
 message AreaCount {
@@ -342,6 +356,10 @@ message PlannedCustomer {
   string reason = 9;
   double trend_pct = 10;
   int32 likely_day = 11;
+  // suggest_products are up to three products they don't buy yet that
+  // customers who buy what they buy often do, when the orders name
+  // products.
+  repeated string suggest_products = 12;
 }
 
 message DayVisit {
@@ -373,6 +391,13 @@ message SalespersonPlan {
   // likely_left are the likeliest customers that didn't fit, likeliest
   // first, up to 20.
   repeated PlannedCustomer likely_left = 7;
+  // monthly_target and sold_this_month are their month's target and
+  // sales so far, when the salespeople have a target; behind_target says
+  // they are behind the pace to reach it, so their biggest customers
+  // came first.
+  double monthly_target = 8;
+  double sold_this_month = 9;
+  bool behind_target = 10;
 }
 
 message SimulateVisitPlanRequest {
@@ -577,6 +602,12 @@ message VisitForecastFindings {
   // them where the customer ordered.
   int64 examples = 16;
   double bought = 17;
+  // products is how many different products the orders name, 0 when
+  // they name none; with them, plans suggest products to each customer.
+  int32 products = 18;
+  // seasonal is how many customers ordered half again their usual in
+  // the coming four weeks a year ago.
+  int32 seasonal = 19;
 }
 
 message CreateVisitForecastRequest {

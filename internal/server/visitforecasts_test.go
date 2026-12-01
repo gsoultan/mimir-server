@@ -108,11 +108,22 @@ func TestVisitForecast(t *testing.T) {
 	if res.Msg.GetPlan().GetVisits() == 0 || res.Msg.GetPlan().GetFailed() != 0 {
 		t.Fatalf("plan: %v", res.Msg.GetPlan())
 	}
-	reasons := 0
+	reasons, suggested, early := 0, 0, 0
 	for _, sp := range res.Msg.GetSalespeople() {
+		if sp.GetMonthlyTarget() <= 0 {
+			t.Fatalf("no target: %v", sp.GetSalesperson())
+		}
 		for _, d := range sp.GetDays() {
 			for _, v := range d.GetVisits() {
 				c := v.GetCustomer()
+				if len(c.GetSuggestProducts()) > 0 {
+					suggested++
+				}
+				// Visited the day before their likely order, or sooner
+				// when the plan is full.
+				if c.GetLikelyDay() > 1 && !c.GetMustVisit() && d.GetDay() >= c.GetLikelyDay() {
+					early++
+				}
 				if c.GetOrderValue() <= 0 || c.GetExpectedSales() <= 0 || c.GetChance() <= 0 || c.GetChance() > 1 {
 					t.Fatalf("visit: %v", c)
 				}
@@ -125,6 +136,12 @@ func TestVisitForecast(t *testing.T) {
 	first := res.Msg.GetSalespeople()[0].GetDays()[0].GetVisits()
 	for _, v := range first[:min(3, len(first))] {
 		t.Logf("%s: %.2f × %.0f — %s", v.GetCustomer().GetId(), v.GetCustomer().GetChance(), v.GetCustomer().GetOrderValue(), v.GetCustomer().GetReason())
+	}
+	if suggested == 0 {
+		t.Fatal("no visit suggests a product")
+	}
+	if early > int(res.Msg.GetPlan().GetVisits())/10 {
+		t.Fatalf("%d of %d visits are on or after the likely order day", early, res.Msg.GetPlan().GetVisits())
 	}
 	if reasons != int(res.Msg.GetPlan().GetVisits()) {
 		t.Fatalf("%d of %d visits have a reason", reasons, res.Msg.GetPlan().GetVisits())
@@ -151,7 +168,7 @@ func TestVisitForecast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := strings.Join(rows[0], ","); !strings.HasSuffix(h, "order_value,expected_sales,reason,trend_pct,likely_day") || len(rows) < 2 || rows[1][17] == "" {
+	if h := strings.Join(rows[0], ","); !strings.HasSuffix(h, "order_value,expected_sales,reason,trend_pct,likely_day,suggest_products") || len(rows) < 2 || rows[1][17] == "" {
 		t.Fatalf("csv: %v / %v", rows[0], rows[1])
 	}
 

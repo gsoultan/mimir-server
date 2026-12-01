@@ -105,6 +105,10 @@ function Found({ f }: { f: VisitForecast }) {
         <List size="sm" c="dimmed" spacing={4}>
           {found.visits > 0 && <List.Item>{t("Orders often come in {n} after a visit, so the last {n} aren't used to learn from: their orders may not be in yet.", { n: days(found.orderDelayDays) })}</List.Item>}
           {found.visits > 0 && <List.Item>{t("{pct} of orders had a visit in the week before.", { pct: percent(found.visited) })}</List.Item>}
+          {found.seasonal > 0 && <List.Item>{found.seasonal === 1 ? t("1 customer ordered more than usual in the coming four weeks a year ago; plans say so.") : t("{n} customers ordered more than usual in the coming four weeks a year ago; plans say so.", { n: found.seasonal.toLocaleString() })}</List.Item>}
+          {found.products > 0
+            ? <List.Item>{t("The orders name {n} products, so each visit suggests up to three that customers like them buy and they don't yet.", { n: found.products.toLocaleString() })}</List.Item>
+            : <List.Item>{t("Add a product column to the orders, one row per product, and each visit will suggest products the customer doesn't buy yet.")}</List.Item>}
           {found.skipped > 0 && <List.Item>{t("{n} rows couldn't be read (no customer or no date) and were left out.", { n: found.skipped.toLocaleString() })}</List.Item>}
         </List>
       </Stack>

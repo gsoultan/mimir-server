@@ -431,6 +431,7 @@ func (s *Service) visitForecastProto(ctx context.Context, fc store.VisitForecast
 			Visits: int32(found.Visits), Skipped: int32(found.Skipped), OrderDelayDays: int32(found.OrderDelay), SameDay: found.SameDay,
 			Visited: found.Visited, MedianGapDays: found.MedianGap, Growing: int32(found.Growing), Dropping: int32(found.Dropping),
 			Stopped: int32(found.Stopped), Problem: found.Problem, Examples: found.Examples, Bought: found.Bought,
+			Products: int32(found.Products), Seasonal: int32(found.Seasonal),
 		},
 	}
 	if !fc.Upload() {

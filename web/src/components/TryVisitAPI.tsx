@@ -17,7 +17,7 @@ const methods: Record<Call, string> = { plan: "GetVisitPlan", people: "ListPlanS
 
 // Shapes of the JSON answers the records tab reads. Connect's JSON leaves
 // out empty fields, so every field may be missing.
-type JCustomer = { id?: string; name?: string; latitude?: number; longitude?: number; chance?: number; mustVisit?: boolean; orderValue?: number; expectedSales?: number; reason?: string };
+type JCustomer = { id?: string; name?: string; latitude?: number; longitude?: number; chance?: number; mustVisit?: boolean; orderValue?: number; expectedSales?: number; reason?: string; suggestProducts?: string[] };
 type JVisit = { customer?: JCustomer; arriveMinute?: number; leaveMinute?: number; kmFromPrevious?: number };
 type JDay = { day?: number; date?: string; visits?: JVisit[] };
 type JPerson = { id?: string; name?: string; area?: string; customers?: number; visits?: number; km?: number; covered?: number; problem?: string };
@@ -204,7 +204,7 @@ function Visits({ json }: { json: unknown }) {
                   <Table.Td ta="right">{(v.kmFromPrevious ?? 0).toFixed(1)}</Table.Td>
                   <Table.Td ta="right">{percent(c.chance ?? 0)}</Table.Td>
                   {valued && <Table.Td ta="right">{(c.orderValue ?? 0).toLocaleString()}</Table.Td>}
-                  {reasoned && <Table.Td miw={220}><Text size="xs">{c.reason}</Text></Table.Td>}
+                  {reasoned && <Table.Td miw={220}><Text size="xs">{c.reason}</Text>{c.suggestProducts?.length ? <Text size="xs" c="teal">{t("Offer too: {products}", { products: c.suggestProducts.join(", ") })}</Text> : null}</Table.Td>}
                 </Table.Tr>
               );
             }))}

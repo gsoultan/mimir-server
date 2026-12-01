@@ -53,6 +53,9 @@ type Stop struct {
 	Open, Close int     // minutes after midnight a visit may start; both 0 means any time
 	Salesperson string  // when set, the only one who may visit
 	Must        bool
+	// Day is the day, from 1, the visit is best on; 0 means the earliest.
+	// A day away from it costs as much as a day later does.
+	Day int
 }
 
 // Salesperson is someone who visits, starting and ending each day at
@@ -218,6 +221,9 @@ func Make(req Request) (Plan, error) {
 		if s.Priority == 0 {
 			s.Priority = 1
 		}
+		if s.Day < 0 || s.Day > days {
+			s.Day = 0
+		}
 		p.stops = append(p.stops, s)
 	}
 	pts := make([][2]float64, 0, len(p.stops)+len(p.people))
@@ -300,7 +306,8 @@ func Make(req Request) (Plan, error) {
 }
 
 // dayCost is the minutes a day later costs, so the most valuable stops,
-// placed first, land on the earliest days.
+// placed first, land on the earliest days; or a day away from a stop's
+// own best day.
 const dayCost = 20
 
 // insertAll puts each stop of order, in turn, where it adds the least
@@ -320,7 +327,11 @@ func (p *planner) insertAll(routes []*route, order []int) (left []int) {
 				if !ok {
 					continue
 				}
-				cost := end - float64(p.people[r.person].Start) - before + dayCost*float64(r.day-1)
+				off := r.day - 1
+				if s.Day > 0 {
+					off = abs(r.day - s.Day)
+				}
+				cost := end - float64(p.people[r.person].Start) - before + dayCost*float64(off)
 				if cost < bestCost {
 					best, bestAt, bestCost = r, at, cost
 				}
@@ -359,6 +370,8 @@ func (p *planner) improve(r *route) {
 func place(lat, lon float64) bool {
 	return math.Abs(lat) <= 90 && math.Abs(lon) <= 180 && !math.IsNaN(lat) && !math.IsNaN(lon)
 }
+
+func abs(n int) int { return max(n, -n) }
 
 func has(m map[string]int, k string) bool { _, ok := m[k]; return ok }
 

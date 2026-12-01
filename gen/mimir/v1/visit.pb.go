@@ -165,7 +165,14 @@ type Salesperson struct {
 	// max_visits bounds visits per day; 0 means no limit beyond time.
 	MaxVisits int32 `protobuf:"varint,7,opt,name=max_visits,json=maxVisits,proto3" json:"max_visits,omitempty"`
 	// area is the salesperson's area or branch, to find them by in a plan.
-	Area          string `protobuf:"bytes,8,opt,name=area,proto3" json:"area,omitempty"`
+	Area string `protobuf:"bytes,8,opt,name=area,proto3" json:"area,omitempty"`
+	// monthly_target is their sales target for the plan's month; 0 means
+	// none. A plan ranked by a forecast puts the biggest customers first
+	// for salespeople behind the pace to reach it.
+	MonthlyTarget float64 `protobuf:"fixed64,9,opt,name=monthly_target,json=monthlyTarget,proto3" json:"monthly_target,omitempty"`
+	// sold_this_month is what they have sold in the month so far; 0 with a
+	// forecast works it out from the orders of their customers.
+	SoldThisMonth float64 `protobuf:"fixed64,10,opt,name=sold_this_month,json=soldThisMonth,proto3" json:"sold_this_month,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -254,6 +261,20 @@ func (x *Salesperson) GetArea() string {
 		return x.Area
 	}
 	return ""
+}
+
+func (x *Salesperson) GetMonthlyTarget() float64 {
+	if x != nil {
+		return x.MonthlyTarget
+	}
+	return 0
+}
+
+func (x *Salesperson) GetSoldThisMonth() float64 {
+	if x != nil {
+		return x.SoldThisMonth
+	}
+	return 0
 }
 
 type PlanVisitsRequest struct {
@@ -623,9 +644,14 @@ type VisitPlanSettings struct {
 	// of model_id: each customer's chance of ordering within the plan's
 	// days times the amount they would likely order, with a reason. The
 	// customers are matched to its orders by customer_id.
-	ForecastId    string `protobuf:"bytes,17,opt,name=forecast_id,json=forecastId,proto3" json:"forecast_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ForecastId string `protobuf:"bytes,17,opt,name=forecast_id,json=forecastId,proto3" json:"forecast_id,omitempty"`
+	// use_customer_columns, with a forecast, also weighs each customer by
+	// the customers' own priority column (against their average) and takes
+	// their own order_value, when given, in place of the forecast's
+	// amount.
+	UseCustomerColumns bool `protobuf:"varint,18,opt,name=use_customer_columns,json=useCustomerColumns,proto3" json:"use_customer_columns,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *VisitPlanSettings) Reset() {
@@ -777,6 +803,13 @@ func (x *VisitPlanSettings) GetForecastId() string {
 	return ""
 }
 
+func (x *VisitPlanSettings) GetUseCustomerColumns() bool {
+	if x != nil {
+		return x.UseCustomerColumns
+	}
+	return false
+}
+
 // VisitPlan is a saved plan and the summary of its last run.
 type VisitPlan struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -837,10 +870,12 @@ type VisitPlan struct {
 	Schedule *PlanSchedule `protobuf:"bytes,38,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	// forecast_id and forecast_name are the visit forecast that ranks the
 	// customers, when one does.
-	ForecastId    string `protobuf:"bytes,39,opt,name=forecast_id,json=forecastId,proto3" json:"forecast_id,omitempty"`
-	ForecastName  string `protobuf:"bytes,40,opt,name=forecast_name,json=forecastName,proto3" json:"forecast_name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ForecastId   string `protobuf:"bytes,39,opt,name=forecast_id,json=forecastId,proto3" json:"forecast_id,omitempty"`
+	ForecastName string `protobuf:"bytes,40,opt,name=forecast_name,json=forecastName,proto3" json:"forecast_name,omitempty"`
+	// use_customer_columns is the setting of the same name.
+	UseCustomerColumns bool `protobuf:"varint,41,opt,name=use_customer_columns,json=useCustomerColumns,proto3" json:"use_customer_columns,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *VisitPlan) Reset() {
@@ -1153,6 +1188,13 @@ func (x *VisitPlan) GetForecastName() string {
 	return ""
 }
 
+func (x *VisitPlan) GetUseCustomerColumns() bool {
+	if x != nil {
+		return x.UseCustomerColumns
+	}
+	return false
+}
+
 type AreaCount struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Area          string                 `protobuf:"bytes,1,opt,name=area,proto3" json:"area,omitempty"`
@@ -1344,8 +1386,12 @@ type PlannedCustomer struct {
 	Reason        string  `protobuf:"bytes,9,opt,name=reason,proto3" json:"reason,omitempty"`
 	TrendPct      float64 `protobuf:"fixed64,10,opt,name=trend_pct,json=trendPct,proto3" json:"trend_pct,omitempty"`
 	LikelyDay     int32   `protobuf:"varint,11,opt,name=likely_day,json=likelyDay,proto3" json:"likely_day,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// suggest_products are up to three products they don't buy yet that
+	// customers who buy what they buy often do, when the orders name
+	// products.
+	SuggestProducts []string `protobuf:"bytes,12,rep,name=suggest_products,json=suggestProducts,proto3" json:"suggest_products,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *PlannedCustomer) Reset() {
@@ -1453,6 +1499,13 @@ func (x *PlannedCustomer) GetLikelyDay() int32 {
 		return x.LikelyDay
 	}
 	return 0
+}
+
+func (x *PlannedCustomer) GetSuggestProducts() []string {
+	if x != nil {
+		return x.SuggestProducts
+	}
+	return nil
 }
 
 type DayVisit struct {
@@ -1613,7 +1666,14 @@ type SalespersonPlan struct {
 	Days           []*PlanDay             `protobuf:"bytes,6,rep,name=days,proto3" json:"days,omitempty"`
 	// likely_left are the likeliest customers that didn't fit, likeliest
 	// first, up to 20.
-	LikelyLeft    []*PlannedCustomer `protobuf:"bytes,7,rep,name=likely_left,json=likelyLeft,proto3" json:"likely_left,omitempty"`
+	LikelyLeft []*PlannedCustomer `protobuf:"bytes,7,rep,name=likely_left,json=likelyLeft,proto3" json:"likely_left,omitempty"`
+	// monthly_target and sold_this_month are their month's target and
+	// sales so far, when the salespeople have a target; behind_target says
+	// they are behind the pace to reach it, so their biggest customers
+	// came first.
+	MonthlyTarget float64 `protobuf:"fixed64,8,opt,name=monthly_target,json=monthlyTarget,proto3" json:"monthly_target,omitempty"`
+	SoldThisMonth float64 `protobuf:"fixed64,9,opt,name=sold_this_month,json=soldThisMonth,proto3" json:"sold_this_month,omitempty"`
+	BehindTarget  bool    `protobuf:"varint,10,opt,name=behind_target,json=behindTarget,proto3" json:"behind_target,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1695,6 +1755,27 @@ func (x *SalespersonPlan) GetLikelyLeft() []*PlannedCustomer {
 		return x.LikelyLeft
 	}
 	return nil
+}
+
+func (x *SalespersonPlan) GetMonthlyTarget() float64 {
+	if x != nil {
+		return x.MonthlyTarget
+	}
+	return 0
+}
+
+func (x *SalespersonPlan) GetSoldThisMonth() float64 {
+	if x != nil {
+		return x.SoldThisMonth
+	}
+	return 0
+}
+
+func (x *SalespersonPlan) GetBehindTarget() bool {
+	if x != nil {
+		return x.BehindTarget
+	}
+	return false
 }
 
 type SimulateVisitPlanRequest struct {
@@ -3126,8 +3207,14 @@ type VisitForecastFindings struct {
 	Problem string `protobuf:"bytes,15,opt,name=problem,proto3" json:"problem,omitempty"`
 	// examples and bought are the last teaching's rows and the share of
 	// them where the customer ordered.
-	Examples      int64   `protobuf:"varint,16,opt,name=examples,proto3" json:"examples,omitempty"`
-	Bought        float64 `protobuf:"fixed64,17,opt,name=bought,proto3" json:"bought,omitempty"`
+	Examples int64   `protobuf:"varint,16,opt,name=examples,proto3" json:"examples,omitempty"`
+	Bought   float64 `protobuf:"fixed64,17,opt,name=bought,proto3" json:"bought,omitempty"`
+	// products is how many different products the orders name, 0 when
+	// they name none; with them, plans suggest products to each customer.
+	Products int32 `protobuf:"varint,18,opt,name=products,proto3" json:"products,omitempty"`
+	// seasonal is how many customers ordered half again their usual in
+	// the coming four weeks a year ago.
+	Seasonal      int32 `protobuf:"varint,19,opt,name=seasonal,proto3" json:"seasonal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3277,6 +3364,20 @@ func (x *VisitForecastFindings) GetExamples() int64 {
 func (x *VisitForecastFindings) GetBought() float64 {
 	if x != nil {
 		return x.Bought
+	}
+	return 0
+}
+
+func (x *VisitForecastFindings) GetProducts() int32 {
+	if x != nil {
+		return x.Products
+	}
+	return 0
+}
+
+func (x *VisitForecastFindings) GetSeasonal() int32 {
+	if x != nil {
+		return x.Seasonal
 	}
 	return 0
 }
@@ -3986,7 +4087,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x0esalesperson_id\x18\t \x01(\tR\rsalespersonId\x12\x1d\n" +
 	"\n" +
 	"must_visit\x18\n" +
-	" \x01(\bR\tmustVisit\"\x84\x02\n" +
+	" \x01(\bR\tmustVisit\"\xd3\x02\n" +
 	"\vSalesperson\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12%\n" +
@@ -3996,7 +4097,10 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x0eday_end_minute\x18\x06 \x01(\x05R\fdayEndMinute\x12\x1d\n" +
 	"\n" +
 	"max_visits\x18\a \x01(\x05R\tmaxVisits\x12\x12\n" +
-	"\x04area\x18\b \x01(\tR\x04area\"\xc9\x01\n" +
+	"\x04area\x18\b \x01(\tR\x04area\x12%\n" +
+	"\x0emonthly_target\x18\t \x01(\x01R\rmonthlyTarget\x12&\n" +
+	"\x0fsold_this_month\x18\n" +
+	" \x01(\x01R\rsoldThisMonth\"\xc9\x01\n" +
 	"\x11PlanVisitsRequest\x12)\n" +
 	"\x05stops\x18\x01 \x03(\v2\x13.mimir.v1.VisitStopR\x05stops\x127\n" +
 	"\vsalespeople\x18\x02 \x03(\v2\x15.mimir.v1.SalespersonR\vsalespeople\x12\x12\n" +
@@ -4021,7 +4125,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x12unplanned_stop_ids\x18\x02 \x03(\tR\x10unplannedStopIds\x12\x19\n" +
 	"\btotal_km\x18\x03 \x01(\x01R\atotalKm\x12)\n" +
 	"\x10planned_priority\x18\x04 \x01(\x01R\x0fplannedPriority\x12%\n" +
-	"\x0etotal_priority\x18\x05 \x01(\x01R\rtotalPriority\"\x98\x05\n" +
+	"\x0etotal_priority\x18\x05 \x01(\x01R\rtotalPriority\"\xca\x05\n" +
 	"\x11VisitPlanSettings\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12#\n" +
 	"\rcustomers_csv\x18\x02 \x01(\fR\fcustomersCsv\x124\n" +
@@ -4045,7 +4149,8 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"roadFactor\x12#\n" +
 	"\rvisit_minutes\x18\x10 \x01(\x05R\fvisitMinutes\x12\x1f\n" +
 	"\vforecast_id\x18\x11 \x01(\tR\n" +
-	"forecastId\"\xac\n" +
+	"forecastId\x120\n" +
+	"\x14use_customer_columns\x18\x12 \x01(\bR\x12useCustomerColumns\"\xde\n" +
 	"\n" +
 	"\tVisitPlan\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -4096,7 +4201,8 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\bschedule\x18& \x01(\v2\x16.mimir.v1.PlanScheduleR\bschedule\x12\x1f\n" +
 	"\vforecast_id\x18' \x01(\tR\n" +
 	"forecastId\x12#\n" +
-	"\rforecast_name\x18( \x01(\tR\fforecastName\"A\n" +
+	"\rforecast_name\x18( \x01(\tR\fforecastName\x120\n" +
+	"\x14use_customer_columns\x18) \x01(\bR\x12useCustomerColumns\"A\n" +
 	"\tAreaCount\x12\x12\n" +
 	"\x04area\x18\x01 \x01(\tR\x04area\x12 \n" +
 	"\vsalespeople\x18\x02 \x01(\x05R\vsalespeople\"\xe4\x01\n" +
@@ -4110,7 +4216,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\acovered\x18\a \x01(\x01R\acovered\x12\x1f\n" +
 	"\vlikely_left\x18\b \x01(\x05R\n" +
 	"likelyLeft\x12\x18\n" +
-	"\aproblem\x18\t \x01(\tR\aproblem\"\xc2\x02\n" +
+	"\aproblem\x18\t \x01(\tR\aproblem\"\xed\x02\n" +
 	"\x0fPlannedCustomer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -4126,7 +4232,8 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\ttrend_pct\x18\n" +
 	" \x01(\x01R\btrendPct\x12\x1d\n" +
 	"\n" +
-	"likely_day\x18\v \x01(\x05R\tlikelyDay\"\xb3\x01\n" +
+	"likely_day\x18\v \x01(\x05R\tlikelyDay\x12)\n" +
+	"\x10suggest_products\x18\f \x03(\tR\x0fsuggestProducts\"\xb3\x01\n" +
 	"\bDayVisit\x125\n" +
 	"\bcustomer\x18\x01 \x01(\v2\x19.mimir.v1.PlannedCustomerR\bcustomer\x12#\n" +
 	"\rarrive_minute\x18\x02 \x01(\x05R\farriveMinute\x12!\n" +
@@ -4138,7 +4245,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x06visits\x18\x03 \x03(\v2\x12.mimir.v1.DayVisitR\x06visits\x12\x0e\n" +
 	"\x02km\x18\x04 \x01(\x01R\x02km\x12\x1d\n" +
 	"\n" +
-	"end_minute\x18\x05 \x01(\x05R\tendMinute\"\xd1\x02\n" +
+	"end_minute\x18\x05 \x01(\x05R\tendMinute\"\xc5\x03\n" +
 	"\x0fSalespersonPlan\x12;\n" +
 	"\vsalesperson\x18\x01 \x01(\v2\x19.mimir.v1.PlanSalespersonR\vsalesperson\x12%\n" +
 	"\x0estart_latitude\x18\x02 \x01(\x01R\rstartLatitude\x12'\n" +
@@ -4147,7 +4254,11 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x0eday_end_minute\x18\x05 \x01(\x05R\fdayEndMinute\x12%\n" +
 	"\x04days\x18\x06 \x03(\v2\x11.mimir.v1.PlanDayR\x04days\x12:\n" +
 	"\vlikely_left\x18\a \x03(\v2\x19.mimir.v1.PlannedCustomerR\n" +
-	"likelyLeft\"S\n" +
+	"likelyLeft\x12%\n" +
+	"\x0emonthly_target\x18\b \x01(\x01R\rmonthlyTarget\x12&\n" +
+	"\x0fsold_this_month\x18\t \x01(\x01R\rsoldThisMonth\x12#\n" +
+	"\rbehind_target\x18\n" +
+	" \x01(\bR\fbehindTarget\"S\n" +
 	"\x18SimulateVisitPlanRequest\x127\n" +
 	"\bsettings\x18\x01 \x01(\v2\x1b.mimir.v1.VisitPlanSettingsR\bsettings\"\x81\x01\n" +
 	"\x19SimulateVisitPlanResponse\x12'\n" +
@@ -4238,7 +4349,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"taughtTime\x12\x18\n" +
 	"\ateaches\x18\x12 \x01(\x05R\ateaches\x12%\n" +
 	"\x0erepeat_seconds\x18\x13 \x01(\x03R\rrepeatSeconds\x12>\n" +
-	"\rnext_run_time\x18\x14 \x01(\v2\x1a.google.protobuf.TimestampR\vnextRunTime\"\xdc\x03\n" +
+	"\rnext_run_time\x18\x14 \x01(\v2\x1a.google.protobuf.TimestampR\vnextRunTime\"\x94\x04\n" +
 	"\x15VisitForecastFindings\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x12\n" +
@@ -4257,7 +4368,9 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\astopped\x18\x0e \x01(\x05R\astopped\x12\x18\n" +
 	"\aproblem\x18\x0f \x01(\tR\aproblem\x12\x1a\n" +
 	"\bexamples\x18\x10 \x01(\x03R\bexamples\x12\x16\n" +
-	"\x06bought\x18\x11 \x01(\x01R\x06bought\"\xa7\x02\n" +
+	"\x06bought\x18\x11 \x01(\x01R\x06bought\x12\x1a\n" +
+	"\bproducts\x18\x12 \x01(\x05R\bproducts\x12\x1a\n" +
+	"\bseasonal\x18\x13 \x01(\x05R\bseasonal\"\xa7\x02\n" +
 	"\x1aCreateVisitForecastRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
