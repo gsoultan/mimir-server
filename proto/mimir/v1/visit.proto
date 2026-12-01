@@ -82,6 +82,25 @@ service VisitService {
   // learns from, and reads its findings again over that window. It
   // takes effect at the next teaching.
   rpc SetVisitForecastHistory(SetVisitForecastHistoryRequest) returns (SetVisitForecastHistoryResponse);
+  // RenewVisitForecast gives a forecast made from uploaded files newer
+  // ones, reads its findings again and, with teach, teaches it again. Its
+  // plans keep using it.
+  rpc RenewVisitForecast(RenewVisitForecastRequest) returns (RenewVisitForecastResponse);
+  // GetVisitForecastProof is how a taught forecast did on the latest
+  // weeks its models never learned from. It is worked out on the first
+  // ask after each teaching (a few seconds), then kept; again works it
+  // out afresh.
+  rpc GetVisitForecastProof(GetVisitForecastProofRequest) returns (GetVisitForecastProofResponse);
+  // GetForecastCustomer is one customer's last year of orders and visits
+  // as a forecast reads them, and how it sees them today.
+  rpc GetForecastCustomer(GetForecastCustomerRequest) returns (GetForecastCustomerResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // GetVisitPlanResults compares a plan made with a forecast against the
+  // orders that came in on its days so far.
+  rpc GetVisitPlanResults(GetVisitPlanResultsRequest) returns (GetVisitPlanResultsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   rpc DeleteVisitForecast(DeleteVisitForecastRequest) returns (DeleteVisitForecastResponse);
   // GetVisitForecastExample returns a made-up year of orders and visits
   // for the customers of GetVisitPlanExample, to try a forecast with.
@@ -682,6 +701,105 @@ message SetVisitForecastHistoryResponse {
   VisitForecast forecast = 1;
 }
 
+message RenewVisitForecastRequest {
+  string id = 1;
+  // orders_csv replaces the orders; visits_csv, when given, the visits.
+  bytes orders_csv = 2;
+  bytes visits_csv = 3;
+  bool teach = 4;
+}
+
+message RenewVisitForecastResponse {
+  VisitForecast forecast = 1;
+}
+
+message GetVisitForecastProofRequest {
+  string id = 1;
+  bool again = 2;
+}
+
+message GetVisitForecastProofResponse {
+  VisitForecastProof proof = 1;
+}
+
+// VisitForecastProof is how a forecast did on weekly snapshots of every
+// customer, from the latest weeks its models never learned from: who it
+// said would order in the window_days after each, and who did.
+message VisitForecastProof {
+  string from = 1;
+  string to = 2;
+  int32 rows = 3;
+  int32 ordered = 4;
+  double sales = 5;
+  // rate is the share of rows that ordered.
+  double rate = 6;
+  // auc is the chance a customer who ordered was ranked above one who
+  // didn't; 0.5 is guessing, 1 always right.
+  double auc = 7;
+  // gain is, for each tenth of the customers by the forecast's ranking
+  // (chance times amount, as plans rank), the share of orders and sales
+  // reached by visiting that many; overdue the same for the simple rule
+  // of visiting the most overdue first.
+  repeated ProofGain gain = 8;
+  // calibration bins customers by the chance given.
+  repeated ProofBin calibration = 9;
+  // sizes are the amount's errors on small, medium and large orders.
+  repeated ProofSize sizes = 10;
+  // points are a sample of guessed and real amounts on orders.
+  repeated ProofPoint points = 11;
+  // leans are the columns the chance leans on: how far the ranking (auc)
+  // falls when one column is shuffled between customers.
+  repeated ProofLean leans = 12;
+  int32 window_days = 13;
+  // problem says why it couldn't be checked, for people.
+  string problem = 14;
+  // teachings are each teaching's scores, oldest first.
+  repeated VisitForecastTeaching teachings = 15;
+}
+
+message ProofGain {
+  double share = 1;
+  double orders = 2;
+  double sales = 3;
+  double overdue = 4;
+  double overdue_sales = 5;
+}
+
+message ProofBin {
+  double from = 1;
+  double to = 2;
+  int32 customers = 3;
+  double given = 4;
+  double ordered = 5;
+}
+
+message ProofSize {
+  string name = 1; // small, medium or large
+  int32 orders = 2;
+  double real = 3; // the typical real amount
+  double off = 4; // how far the guess was off on average
+}
+
+message ProofPoint {
+  double guess = 1;
+  double real = 2;
+}
+
+message ProofLean {
+  string column = 1;
+  double drop = 2;
+}
+
+// VisitForecastTeaching is one teaching's scores on the weeks it kept
+// aside.
+message VisitForecastTeaching {
+  google.protobuf.Timestamp time = 1;
+  double chance_score = 2;
+  double chance_baseline = 3;
+  double amount_mae = 4;
+  int64 examples = 5;
+}
+
 message DeleteVisitForecastRequest {
   string id = 1;
 }
@@ -695,4 +813,105 @@ message GetVisitForecastExampleResponse {
   bytes visits_csv = 2;
   string orders_name = 3;
   string visits_name = 4;
+}
+
+message GetForecastCustomerRequest {
+  string forecast_id = 1;
+  string customer_id = 2;
+}
+
+// StoryOrder is one order in a customer's story.
+message StoryOrder {
+  string date = 1;
+  double amount = 2;
+}
+
+// StoryVisit is one visit in a customer's story: ordered says an order
+// was taken on it, known that the visits say how it went.
+message StoryVisit {
+  string date = 1;
+  bool ordered = 2;
+  bool known = 3;
+}
+
+// ForecastCustomer is one customer's last year as a forecast reads it.
+message ForecastCustomer {
+  string id = 1;
+  // from and to are the days the story covers, YYYY-MM-DD.
+  string from = 2;
+  string to = 3;
+  repeated StoryOrder orders = 4;
+  repeated StoryVisit visits = 5;
+  // usual_gap_days is the days between their orders, usually; 0 when
+  // not known. next_due is when their next order is due by it.
+  double usual_gap_days = 6;
+  string next_due = 7;
+  double avg_amount = 8;
+  double trend_pct = 9;
+  // reason says in words why they are worth a visit today.
+  string reason = 10;
+  // found is false when the forecast has no orders or visits of theirs.
+  bool found = 11;
+}
+
+message GetForecastCustomerResponse {
+  ForecastCustomer customer = 1;
+}
+
+message GetVisitPlanResultsRequest {
+  string plan_id = 1;
+}
+
+// ResultCustomer is a customer in a plan's results.
+message ResultCustomer {
+  string id = 1;
+  string name = 2;
+  // date is the day they ordered first in the plan's days.
+  string date = 3;
+  double amount = 4;
+  double chance = 5;
+}
+
+// ResultSalesperson is how one salesperson's plan went.
+message ResultSalesperson {
+  string id = 1;
+  string name = 2;
+  // planned is visits planned on the days so far; ordered how many of
+  // those customers ordered on the visit's day or within order_days
+  // after; sales their orders' money.
+  int32 planned = 3;
+  int32 ordered = 4;
+  double sales = 5;
+  // expected is the orders the plan expected from those visits.
+  double expected = 6;
+  // missed are likely customers left out of the plan who ordered anyway.
+  repeated ResultCustomer missed = 7;
+}
+
+// VisitPlanResults is a plan against the orders that came in.
+message VisitPlanResults {
+  // from and through are the plan's days whose orders are in so far.
+  string from = 1;
+  string through = 2;
+  int32 days = 3;
+  int32 order_days = 4;
+  int32 planned = 5;
+  int32 ordered = 6;
+  double sales = 7;
+  double expected = 8;
+  // others are customers of the forecast that no salesperson was planned
+  // to visit; others_ordered how many of them ordered in the same days.
+  int32 others = 9;
+  int32 others_ordered = 10;
+  repeated ResultSalesperson salespeople = 11;
+  // problem says in words why there are no results yet.
+  string problem = 12;
+  // visited are the customers planned on those days; visited_ordered how
+  // many of them ordered in the same days as others_ordered counts.
+  int32 visited = 13;
+  int32 visited_ordered = 14;
+}
+
+message GetVisitPlanResultsResponse {
+  VisitPlanResults results = 1;
 }

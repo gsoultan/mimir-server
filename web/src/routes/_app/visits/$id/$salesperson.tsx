@@ -1,12 +1,13 @@
-import { Alert, Badge, Card, Group, Progress, SegmentedControl, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Card, Group, Progress, SegmentedControl, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
 import { IconAlertCircle } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { message } from "../../../../api/client";
-import type { PlanDay, SalespersonPlan } from "../../../../api/gen/mimir/v1/visit_pb";
+import type { PlanDay, PlannedCustomer, SalespersonPlan } from "../../../../api/gen/mimir/v1/visit_pb";
 import { salespersonPlan } from "../../../../api/queries";
+import { CustomerStory } from "../../../../components/CustomerStory";
 import { Page } from "../../../../components/Page";
 import { StatTile, StatusPill } from "../../../../components/ui";
 import { percent } from "../../../../lib/format";
@@ -35,6 +36,12 @@ function SalespersonPage() {
   const valued = sp.days.some((d) => d.visits.some((v) => (v.customer?.orderValue ?? 0) > 0));
   // A forecast's plan says why each customer is worth a visit.
   const reasoned = sp.days.some((d) => d.visits.some((v) => !!v.customer?.reason));
+  // With a forecast, a customer opens their story.
+  const [story, setStory] = useState<PlannedCustomer>();
+  const open = plan.forecastId ? setStory : undefined;
+  const name = (c: PlannedCustomer) => open
+    ? <Anchor component="button" type="button" size="sm" fw={600} onClick={() => open(c)}>{c.name || c.id}</Anchor>
+    : <Text size="sm" fw={600}>{c.name || c.id}</Text>;
 
   return (
     <Page
@@ -67,7 +74,7 @@ function SalespersonPage() {
                       <Table.Td>{i + 1}</Table.Td>
                       <Table.Td>{clock(v.arriveMinute)}</Table.Td>
                       <Table.Td>
-                        <Text size="sm" fw={600}>{v.customer!.name || v.customer!.id}</Text>
+                        {name(v.customer!)}
                         <Group gap={4}>{v.customer!.name && <Text size="xs" c="dimmed">{v.customer!.id}</Text>}{v.customer!.mustVisit && <StatusPill tone="busy">{t("Must visit")}</StatusPill>}</Group>
                         {v.customer!.reason && <Text size="xs" c="dimmed" mt={2}>{v.customer!.reason}</Text>}
                         {v.customer!.suggestProducts.length > 0 && (
@@ -89,7 +96,7 @@ function SalespersonPage() {
               ? <Text size="sm" c="dimmed" ta="center" py="md">{t("No visits this day.")}</Text>
               : <Text size="sm" c="dimmed" p="sm">{t("Back by")}{" "}{clock(today.endMinute)} · {today.km.toFixed(1)}{" "}{t("km")}</Text>}
           </Card>
-          <RouteMap sp={sp} day={today} />
+          <RouteMap sp={sp} day={today} onPick={open} />
         </SimpleGrid>
       )}
       {sp.likelyLeft.length > 0 && (
@@ -100,41 +107,55 @@ function SalespersonPage() {
             <Table fz="sm">
               <Table.Tbody>
                 {sp.likelyLeft.map((c) => (
-                  <Table.Tr key={c.id}><Table.Td>{c.name || c.id}</Table.Td><Table.Td c="dimmed">{c.name ? c.id : ""}</Table.Td><Table.Td ta="right">{percent(c.chance)}</Table.Td></Table.Tr>
+                  <Table.Tr key={c.id}><Table.Td>{name(c)}</Table.Td><Table.Td c="dimmed">{c.name ? c.id : ""}</Table.Td><Table.Td ta="right">{percent(c.chance)}</Table.Td></Table.Tr>
                 ))}
               </Table.Tbody>
             </Table>
           </Card>
         </section>
       )}
+      {plan.forecastId && <CustomerStory forecastId={plan.forecastId} customer={story} onClose={() => setStory(undefined)} />}
     </Page>
   );
 }
 
 // RouteMap draws a day's route from the salesperson's start, north up.
-function RouteMap({ sp, day }: { sp: SalespersonPlan; day: PlanDay }) {
+function RouteMap({ sp, day, onPick }: { sp: SalespersonPlan; day: PlanDay; onPick?: (c: PlannedCustomer) => void }) {
+  const [hover, setHover] = useState<number>();
   const w = 480, h = 340;
   const start = { lat: sp.startLatitude, lon: sp.startLongitude };
   const stops = day.visits.map((v) => ({ lat: v.customer!.latitude, lon: v.customer!.longitude }));
   const at = fitPoints([start, ...stops], w, h, 24);
   const path = [start, ...stops, start].map((p) => at(p).join(",")).join(" ");
   const [sx, sy] = at(start);
+  const shown = hover !== undefined ? day.visits[hover] : undefined;
   return (
     <Card withBorder padding="xs" className="self-start">
-      <svg viewBox={`0 0 ${w} ${h}`} className="h-auto w-full" role="img" aria-label={t("Route with {stops} visits", { stops: stops.length })}>
-        <polyline points={path} fill="none" stroke="var(--mantine-color-violet-5)" strokeWidth={2} strokeLinejoin="round" opacity={0.7} />
-        {stops.map((p, i) => {
-          const [x, y] = at(p);
-          return (
-            <g key={i}>
-              <circle cx={x} cy={y} r={9} fill="var(--mantine-color-body)" stroke="var(--mantine-color-violet-6)" strokeWidth={2} />
-              <text x={x} y={y + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--mantine-color-text)">{i + 1}</text>
-            </g>
-          );
-        })}
-        <rect x={sx - 7} y={sy - 7} width={14} height={14} rx={3} fill="var(--mantine-color-teal-6)" />
-      </svg>
-      <Text size="xs" c="dimmed" px="xs">{t("Green square: where the day starts and ends. Lines are straight; roads add about a third.")}</Text>
+      <div className="relative">
+        <svg viewBox={`0 0 ${w} ${h}`} className="h-auto w-full" role="img" aria-label={t("Route with {stops} visits", { stops: stops.length })} onMouseLeave={() => setHover(undefined)}>
+          <polyline points={path} fill="none" stroke="var(--mantine-color-gray-5)" strokeWidth={2} strokeLinejoin="round" opacity={0.8} />
+          {stops.map((p, i) => {
+            const [x, y] = at(p);
+            const c = day.visits[i]!.customer!;
+            // Likelier customers are darker teal.
+            const step = Math.min(9, Math.max(3, 3 + Math.round(Math.min(Math.max(c.chance, 0), 1) * 6)));
+            return (
+              <g key={i} onMouseEnter={() => setHover(i)} onClick={() => onPick?.(c)} className={onPick ? "cursor-pointer" : undefined}>
+                <circle cx={x} cy={y} r={hover === i ? 12 : 10} fill={`var(--mantine-color-teal-${step})`} stroke="var(--mantine-color-body)" strokeWidth={2} />
+                <text x={x} y={y + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill={step >= 6 ? "white" : "var(--mantine-color-dark-9)"}>{i + 1}</text>
+              </g>
+            );
+          })}
+          <rect x={sx - 7} y={sy - 7} width={14} height={14} rx={3} fill="var(--mantine-color-violet-6)" stroke="var(--mantine-color-body)" strokeWidth={2} />
+        </svg>
+        {shown && (
+          <div className="pointer-events-none absolute left-2 top-2 rounded-md border border-[var(--mantine-color-default-border)] bg-[var(--mantine-color-body)] px-2 py-1 text-xs shadow-sm">
+            <Text size="xs" fw={600}>{t("{n}. {name}", { n: hover! + 1, name: shown.customer!.name || shown.customer!.id })}</Text>
+            <Text size="xs">{t("Arrive {time} · {chance} chance", { time: clock(shown.arriveMinute), chance: percent(shown.customer!.chance) })}</Text>
+          </div>
+        )}
+      </div>
+      <Text size="xs" c="dimmed" px="xs">{t("Violet square: where the day starts and ends. Darker stops are likelier to order. Lines are straight; roads add about a third.")}</Text>
     </Card>
   );
 }

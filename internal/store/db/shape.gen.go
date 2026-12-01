@@ -527,6 +527,7 @@ func _assertVisitForecastShape(m m0.VisitForecast) {
 		m.RepeatSeconds,
 		m.NextRun,
 		m.HistoryMonths,
+		m.Proof,
 	}
 }
 

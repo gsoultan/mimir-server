@@ -86,6 +86,18 @@ const (
 	// VisitServiceSetVisitForecastHistoryProcedure is the fully-qualified name of the VisitService's
 	// SetVisitForecastHistory RPC.
 	VisitServiceSetVisitForecastHistoryProcedure = "/mimir.v1.VisitService/SetVisitForecastHistory"
+	// VisitServiceRenewVisitForecastProcedure is the fully-qualified name of the VisitService's
+	// RenewVisitForecast RPC.
+	VisitServiceRenewVisitForecastProcedure = "/mimir.v1.VisitService/RenewVisitForecast"
+	// VisitServiceGetVisitForecastProofProcedure is the fully-qualified name of the VisitService's
+	// GetVisitForecastProof RPC.
+	VisitServiceGetVisitForecastProofProcedure = "/mimir.v1.VisitService/GetVisitForecastProof"
+	// VisitServiceGetForecastCustomerProcedure is the fully-qualified name of the VisitService's
+	// GetForecastCustomer RPC.
+	VisitServiceGetForecastCustomerProcedure = "/mimir.v1.VisitService/GetForecastCustomer"
+	// VisitServiceGetVisitPlanResultsProcedure is the fully-qualified name of the VisitService's
+	// GetVisitPlanResults RPC.
+	VisitServiceGetVisitPlanResultsProcedure = "/mimir.v1.VisitService/GetVisitPlanResults"
 	// VisitServiceDeleteVisitForecastProcedure is the fully-qualified name of the VisitService's
 	// DeleteVisitForecast RPC.
 	VisitServiceDeleteVisitForecastProcedure = "/mimir.v1.VisitService/DeleteVisitForecast"
@@ -143,6 +155,21 @@ type VisitServiceClient interface {
 	// learns from, and reads its findings again over that window. It
 	// takes effect at the next teaching.
 	SetVisitForecastHistory(context.Context, *connect.Request[v1.SetVisitForecastHistoryRequest]) (*connect.Response[v1.SetVisitForecastHistoryResponse], error)
+	// RenewVisitForecast gives a forecast made from uploaded files newer
+	// ones, reads its findings again and, with teach, teaches it again. Its
+	// plans keep using it.
+	RenewVisitForecast(context.Context, *connect.Request[v1.RenewVisitForecastRequest]) (*connect.Response[v1.RenewVisitForecastResponse], error)
+	// GetVisitForecastProof is how a taught forecast did on the latest
+	// weeks its models never learned from. It is worked out on the first
+	// ask after each teaching (a few seconds), then kept; again works it
+	// out afresh.
+	GetVisitForecastProof(context.Context, *connect.Request[v1.GetVisitForecastProofRequest]) (*connect.Response[v1.GetVisitForecastProofResponse], error)
+	// GetForecastCustomer is one customer's last year of orders and visits
+	// as a forecast reads them, and how it sees them today.
+	GetForecastCustomer(context.Context, *connect.Request[v1.GetForecastCustomerRequest]) (*connect.Response[v1.GetForecastCustomerResponse], error)
+	// GetVisitPlanResults compares a plan made with a forecast against the
+	// orders that came in on its days so far.
+	GetVisitPlanResults(context.Context, *connect.Request[v1.GetVisitPlanResultsRequest]) (*connect.Response[v1.GetVisitPlanResultsResponse], error)
 	DeleteVisitForecast(context.Context, *connect.Request[v1.DeleteVisitForecastRequest]) (*connect.Response[v1.DeleteVisitForecastResponse], error)
 	// GetVisitForecastExample returns a made-up year of orders and visits
 	// for the customers of GetVisitPlanExample, to try a forecast with.
@@ -276,6 +303,32 @@ func NewVisitServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(visitServiceMethods.ByName("SetVisitForecastHistory")),
 			connect.WithClientOptions(opts...),
 		),
+		renewVisitForecast: connect.NewClient[v1.RenewVisitForecastRequest, v1.RenewVisitForecastResponse](
+			httpClient,
+			baseURL+VisitServiceRenewVisitForecastProcedure,
+			connect.WithSchema(visitServiceMethods.ByName("RenewVisitForecast")),
+			connect.WithClientOptions(opts...),
+		),
+		getVisitForecastProof: connect.NewClient[v1.GetVisitForecastProofRequest, v1.GetVisitForecastProofResponse](
+			httpClient,
+			baseURL+VisitServiceGetVisitForecastProofProcedure,
+			connect.WithSchema(visitServiceMethods.ByName("GetVisitForecastProof")),
+			connect.WithClientOptions(opts...),
+		),
+		getForecastCustomer: connect.NewClient[v1.GetForecastCustomerRequest, v1.GetForecastCustomerResponse](
+			httpClient,
+			baseURL+VisitServiceGetForecastCustomerProcedure,
+			connect.WithSchema(visitServiceMethods.ByName("GetForecastCustomer")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		getVisitPlanResults: connect.NewClient[v1.GetVisitPlanResultsRequest, v1.GetVisitPlanResultsResponse](
+			httpClient,
+			baseURL+VisitServiceGetVisitPlanResultsProcedure,
+			connect.WithSchema(visitServiceMethods.ByName("GetVisitPlanResults")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		deleteVisitForecast: connect.NewClient[v1.DeleteVisitForecastRequest, v1.DeleteVisitForecastResponse](
 			httpClient,
 			baseURL+VisitServiceDeleteVisitForecastProcedure,
@@ -312,6 +365,10 @@ type visitServiceClient struct {
 	teachVisitForecast      *connect.Client[v1.TeachVisitForecastRequest, v1.TeachVisitForecastResponse]
 	setVisitForecastRepeat  *connect.Client[v1.SetVisitForecastRepeatRequest, v1.SetVisitForecastRepeatResponse]
 	setVisitForecastHistory *connect.Client[v1.SetVisitForecastHistoryRequest, v1.SetVisitForecastHistoryResponse]
+	renewVisitForecast      *connect.Client[v1.RenewVisitForecastRequest, v1.RenewVisitForecastResponse]
+	getVisitForecastProof   *connect.Client[v1.GetVisitForecastProofRequest, v1.GetVisitForecastProofResponse]
+	getForecastCustomer     *connect.Client[v1.GetForecastCustomerRequest, v1.GetForecastCustomerResponse]
+	getVisitPlanResults     *connect.Client[v1.GetVisitPlanResultsRequest, v1.GetVisitPlanResultsResponse]
 	deleteVisitForecast     *connect.Client[v1.DeleteVisitForecastRequest, v1.DeleteVisitForecastResponse]
 	getVisitForecastExample *connect.Client[v1.GetVisitForecastExampleRequest, v1.GetVisitForecastExampleResponse]
 }
@@ -406,6 +463,26 @@ func (c *visitServiceClient) SetVisitForecastHistory(ctx context.Context, req *c
 	return c.setVisitForecastHistory.CallUnary(ctx, req)
 }
 
+// RenewVisitForecast calls mimir.v1.VisitService.RenewVisitForecast.
+func (c *visitServiceClient) RenewVisitForecast(ctx context.Context, req *connect.Request[v1.RenewVisitForecastRequest]) (*connect.Response[v1.RenewVisitForecastResponse], error) {
+	return c.renewVisitForecast.CallUnary(ctx, req)
+}
+
+// GetVisitForecastProof calls mimir.v1.VisitService.GetVisitForecastProof.
+func (c *visitServiceClient) GetVisitForecastProof(ctx context.Context, req *connect.Request[v1.GetVisitForecastProofRequest]) (*connect.Response[v1.GetVisitForecastProofResponse], error) {
+	return c.getVisitForecastProof.CallUnary(ctx, req)
+}
+
+// GetForecastCustomer calls mimir.v1.VisitService.GetForecastCustomer.
+func (c *visitServiceClient) GetForecastCustomer(ctx context.Context, req *connect.Request[v1.GetForecastCustomerRequest]) (*connect.Response[v1.GetForecastCustomerResponse], error) {
+	return c.getForecastCustomer.CallUnary(ctx, req)
+}
+
+// GetVisitPlanResults calls mimir.v1.VisitService.GetVisitPlanResults.
+func (c *visitServiceClient) GetVisitPlanResults(ctx context.Context, req *connect.Request[v1.GetVisitPlanResultsRequest]) (*connect.Response[v1.GetVisitPlanResultsResponse], error) {
+	return c.getVisitPlanResults.CallUnary(ctx, req)
+}
+
 // DeleteVisitForecast calls mimir.v1.VisitService.DeleteVisitForecast.
 func (c *visitServiceClient) DeleteVisitForecast(ctx context.Context, req *connect.Request[v1.DeleteVisitForecastRequest]) (*connect.Response[v1.DeleteVisitForecastResponse], error) {
 	return c.deleteVisitForecast.CallUnary(ctx, req)
@@ -465,6 +542,21 @@ type VisitServiceHandler interface {
 	// learns from, and reads its findings again over that window. It
 	// takes effect at the next teaching.
 	SetVisitForecastHistory(context.Context, *connect.Request[v1.SetVisitForecastHistoryRequest]) (*connect.Response[v1.SetVisitForecastHistoryResponse], error)
+	// RenewVisitForecast gives a forecast made from uploaded files newer
+	// ones, reads its findings again and, with teach, teaches it again. Its
+	// plans keep using it.
+	RenewVisitForecast(context.Context, *connect.Request[v1.RenewVisitForecastRequest]) (*connect.Response[v1.RenewVisitForecastResponse], error)
+	// GetVisitForecastProof is how a taught forecast did on the latest
+	// weeks its models never learned from. It is worked out on the first
+	// ask after each teaching (a few seconds), then kept; again works it
+	// out afresh.
+	GetVisitForecastProof(context.Context, *connect.Request[v1.GetVisitForecastProofRequest]) (*connect.Response[v1.GetVisitForecastProofResponse], error)
+	// GetForecastCustomer is one customer's last year of orders and visits
+	// as a forecast reads them, and how it sees them today.
+	GetForecastCustomer(context.Context, *connect.Request[v1.GetForecastCustomerRequest]) (*connect.Response[v1.GetForecastCustomerResponse], error)
+	// GetVisitPlanResults compares a plan made with a forecast against the
+	// orders that came in on its days so far.
+	GetVisitPlanResults(context.Context, *connect.Request[v1.GetVisitPlanResultsRequest]) (*connect.Response[v1.GetVisitPlanResultsResponse], error)
 	DeleteVisitForecast(context.Context, *connect.Request[v1.DeleteVisitForecastRequest]) (*connect.Response[v1.DeleteVisitForecastResponse], error)
 	// GetVisitForecastExample returns a made-up year of orders and visits
 	// for the customers of GetVisitPlanExample, to try a forecast with.
@@ -594,6 +686,32 @@ func NewVisitServiceHandler(svc VisitServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(visitServiceMethods.ByName("SetVisitForecastHistory")),
 		connect.WithHandlerOptions(opts...),
 	)
+	visitServiceRenewVisitForecastHandler := connect.NewUnaryHandler(
+		VisitServiceRenewVisitForecastProcedure,
+		svc.RenewVisitForecast,
+		connect.WithSchema(visitServiceMethods.ByName("RenewVisitForecast")),
+		connect.WithHandlerOptions(opts...),
+	)
+	visitServiceGetVisitForecastProofHandler := connect.NewUnaryHandler(
+		VisitServiceGetVisitForecastProofProcedure,
+		svc.GetVisitForecastProof,
+		connect.WithSchema(visitServiceMethods.ByName("GetVisitForecastProof")),
+		connect.WithHandlerOptions(opts...),
+	)
+	visitServiceGetForecastCustomerHandler := connect.NewUnaryHandler(
+		VisitServiceGetForecastCustomerProcedure,
+		svc.GetForecastCustomer,
+		connect.WithSchema(visitServiceMethods.ByName("GetForecastCustomer")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	visitServiceGetVisitPlanResultsHandler := connect.NewUnaryHandler(
+		VisitServiceGetVisitPlanResultsProcedure,
+		svc.GetVisitPlanResults,
+		connect.WithSchema(visitServiceMethods.ByName("GetVisitPlanResults")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	visitServiceDeleteVisitForecastHandler := connect.NewUnaryHandler(
 		VisitServiceDeleteVisitForecastProcedure,
 		svc.DeleteVisitForecast,
@@ -645,6 +763,14 @@ func NewVisitServiceHandler(svc VisitServiceHandler, opts ...connect.HandlerOpti
 			visitServiceSetVisitForecastRepeatHandler.ServeHTTP(w, r)
 		case VisitServiceSetVisitForecastHistoryProcedure:
 			visitServiceSetVisitForecastHistoryHandler.ServeHTTP(w, r)
+		case VisitServiceRenewVisitForecastProcedure:
+			visitServiceRenewVisitForecastHandler.ServeHTTP(w, r)
+		case VisitServiceGetVisitForecastProofProcedure:
+			visitServiceGetVisitForecastProofHandler.ServeHTTP(w, r)
+		case VisitServiceGetForecastCustomerProcedure:
+			visitServiceGetForecastCustomerHandler.ServeHTTP(w, r)
+		case VisitServiceGetVisitPlanResultsProcedure:
+			visitServiceGetVisitPlanResultsHandler.ServeHTTP(w, r)
 		case VisitServiceDeleteVisitForecastProcedure:
 			visitServiceDeleteVisitForecastHandler.ServeHTTP(w, r)
 		case VisitServiceGetVisitForecastExampleProcedure:
@@ -728,6 +854,22 @@ func (UnimplementedVisitServiceHandler) SetVisitForecastRepeat(context.Context, 
 
 func (UnimplementedVisitServiceHandler) SetVisitForecastHistory(context.Context, *connect.Request[v1.SetVisitForecastHistoryRequest]) (*connect.Response[v1.SetVisitForecastHistoryResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.VisitService.SetVisitForecastHistory is not implemented"))
+}
+
+func (UnimplementedVisitServiceHandler) RenewVisitForecast(context.Context, *connect.Request[v1.RenewVisitForecastRequest]) (*connect.Response[v1.RenewVisitForecastResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.VisitService.RenewVisitForecast is not implemented"))
+}
+
+func (UnimplementedVisitServiceHandler) GetVisitForecastProof(context.Context, *connect.Request[v1.GetVisitForecastProofRequest]) (*connect.Response[v1.GetVisitForecastProofResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.VisitService.GetVisitForecastProof is not implemented"))
+}
+
+func (UnimplementedVisitServiceHandler) GetForecastCustomer(context.Context, *connect.Request[v1.GetForecastCustomerRequest]) (*connect.Response[v1.GetForecastCustomerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.VisitService.GetForecastCustomer is not implemented"))
+}
+
+func (UnimplementedVisitServiceHandler) GetVisitPlanResults(context.Context, *connect.Request[v1.GetVisitPlanResultsRequest]) (*connect.Response[v1.GetVisitPlanResultsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.VisitService.GetVisitPlanResults is not implemented"))
 }
 
 func (UnimplementedVisitServiceHandler) DeleteVisitForecast(context.Context, *connect.Request[v1.DeleteVisitForecastRequest]) (*connect.Response[v1.DeleteVisitForecastResponse], error) {
