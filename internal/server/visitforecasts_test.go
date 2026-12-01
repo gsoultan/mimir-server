@@ -238,6 +238,19 @@ func TestVisitForecast(t *testing.T) {
 	if plan.GetStatus() != mimirv1.JobStatus_JOB_STATUS_SUCCEEDED || plan.GetForecastName() != "Jakarta orders" {
 		t.Fatalf("saved plan: %v", plan)
 	}
+	// Its days are still to come, so it has no results yet; a customer's
+	// story reads the forecast's orders.
+	rr, err := vc.GetVisitPlanResults(ctx, connect.NewRequest(&mimirv1.GetVisitPlanResultsRequest{PlanId: plan.GetId()}))
+	if err != nil || !strings.Contains(rr.Msg.GetResults().GetProblem(), "haven't come yet") {
+		t.Fatalf("results: %v %v", rr, err)
+	}
+	story, err := vc.GetForecastCustomer(ctx, connect.NewRequest(&mimirv1.GetForecastCustomerRequest{ForecastId: fc.GetId(), CustomerId: "C-0001"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := story.Msg.GetCustomer(); !st.GetFound() || len(st.GetOrders()) == 0 || st.GetReason() == "" {
+		t.Fatalf("story: %v", st)
+	}
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/visit-plans/"+plan.GetId()+"/visits.csv", nil)
 	req.Header.Set("Cookie", own.jar.cookie)
 	resp, err := srv.Client().Do(req)

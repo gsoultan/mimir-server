@@ -91,6 +91,16 @@ service VisitService {
   // ask after each teaching (a few seconds), then kept; again works it
   // out afresh.
   rpc GetVisitForecastProof(GetVisitForecastProofRequest) returns (GetVisitForecastProofResponse);
+  // GetForecastCustomer is one customer's last year of orders and visits
+  // as a forecast reads them, and how it sees them today.
+  rpc GetForecastCustomer(GetForecastCustomerRequest) returns (GetForecastCustomerResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // GetVisitPlanResults compares a plan made with a forecast against the
+  // orders that came in on its days so far.
+  rpc GetVisitPlanResults(GetVisitPlanResultsRequest) returns (GetVisitPlanResultsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   rpc DeleteVisitForecast(DeleteVisitForecastRequest) returns (DeleteVisitForecastResponse);
   // GetVisitForecastExample returns a made-up year of orders and visits
   // for the customers of GetVisitPlanExample, to try a forecast with.
@@ -803,4 +813,105 @@ message GetVisitForecastExampleResponse {
   bytes visits_csv = 2;
   string orders_name = 3;
   string visits_name = 4;
+}
+
+message GetForecastCustomerRequest {
+  string forecast_id = 1;
+  string customer_id = 2;
+}
+
+// StoryOrder is one order in a customer's story.
+message StoryOrder {
+  string date = 1;
+  double amount = 2;
+}
+
+// StoryVisit is one visit in a customer's story: ordered says an order
+// was taken on it, known that the visits say how it went.
+message StoryVisit {
+  string date = 1;
+  bool ordered = 2;
+  bool known = 3;
+}
+
+// ForecastCustomer is one customer's last year as a forecast reads it.
+message ForecastCustomer {
+  string id = 1;
+  // from and to are the days the story covers, YYYY-MM-DD.
+  string from = 2;
+  string to = 3;
+  repeated StoryOrder orders = 4;
+  repeated StoryVisit visits = 5;
+  // usual_gap_days is the days between their orders, usually; 0 when
+  // not known. next_due is when their next order is due by it.
+  double usual_gap_days = 6;
+  string next_due = 7;
+  double avg_amount = 8;
+  double trend_pct = 9;
+  // reason says in words why they are worth a visit today.
+  string reason = 10;
+  // found is false when the forecast has no orders or visits of theirs.
+  bool found = 11;
+}
+
+message GetForecastCustomerResponse {
+  ForecastCustomer customer = 1;
+}
+
+message GetVisitPlanResultsRequest {
+  string plan_id = 1;
+}
+
+// ResultCustomer is a customer in a plan's results.
+message ResultCustomer {
+  string id = 1;
+  string name = 2;
+  // date is the day they ordered first in the plan's days.
+  string date = 3;
+  double amount = 4;
+  double chance = 5;
+}
+
+// ResultSalesperson is how one salesperson's plan went.
+message ResultSalesperson {
+  string id = 1;
+  string name = 2;
+  // planned is visits planned on the days so far; ordered how many of
+  // those customers ordered on the visit's day or within order_days
+  // after; sales their orders' money.
+  int32 planned = 3;
+  int32 ordered = 4;
+  double sales = 5;
+  // expected is the orders the plan expected from those visits.
+  double expected = 6;
+  // missed are likely customers left out of the plan who ordered anyway.
+  repeated ResultCustomer missed = 7;
+}
+
+// VisitPlanResults is a plan against the orders that came in.
+message VisitPlanResults {
+  // from and through are the plan's days whose orders are in so far.
+  string from = 1;
+  string through = 2;
+  int32 days = 3;
+  int32 order_days = 4;
+  int32 planned = 5;
+  int32 ordered = 6;
+  double sales = 7;
+  double expected = 8;
+  // others are customers of the forecast that no salesperson was planned
+  // to visit; others_ordered how many of them ordered in the same days.
+  int32 others = 9;
+  int32 others_ordered = 10;
+  repeated ResultSalesperson salespeople = 11;
+  // problem says in words why there are no results yet.
+  string problem = 12;
+  // visited are the customers planned on those days; visited_ordered how
+  // many of them ordered in the same days as others_ordered counts.
+  int32 visited = 13;
+  int32 visited_ordered = 14;
+}
+
+message GetVisitPlanResultsResponse {
+  VisitPlanResults results = 1;
 }
