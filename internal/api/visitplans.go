@@ -76,7 +76,7 @@ func (s *Service) planSettings(ctx context.Context, msg *mimirv1.VisitPlanSettin
 	set := store.VisitPlanSettings{
 		Days: int(msg.GetDays()), StartDate: strings.TrimSpace(msg.GetStartDate()), TimeZone: strings.TrimSpace(msg.GetTimeZone()),
 		SkipVisitedDays: int(msg.GetSkipVisitedDays()), SpeedKmh: msg.GetSpeedKmh(), RoadFactor: msg.GetRoadFactor(),
-		VisitMinutes: int(msg.GetVisitMinutes()),
+		VisitMinutes: int(msg.GetVisitMinutes()), UseCustomerColumns: msg.GetUseCustomerColumns(),
 	}
 	switch {
 	case set.Days < 1 || set.Days > maxPlanDays:
@@ -189,7 +189,7 @@ func (s *Service) planSettings(ctx context.Context, msg *mimirv1.VisitPlanSettin
 			set.Salespeople = append(set.Salespeople, store.PlanSalesperson{
 				ID: strings.TrimSpace(sp.GetId()), Name: strings.TrimSpace(sp.GetName()), Area: strings.TrimSpace(sp.GetArea()),
 				Lat: sp.GetStartLatitude(), Lon: sp.GetStartLongitude(), Start: int(sp.GetDayStartMinute()), End: int(sp.GetDayEndMinute()),
-				MaxVisits: int(sp.GetMaxVisits()),
+				MaxVisits: int(sp.GetMaxVisits()), Target: max(sp.GetMonthlyTarget(), 0), Sold: sp.GetSoldThisMonth(),
 			})
 		}
 		out.salespeople = set.Salespeople
@@ -648,6 +648,7 @@ func visitPlanProto(plan store.VisitPlan, modelName, sourceDetail string) *mimir
 		Unassigned: sum.Unassigned, Unplaced: sum.Unplaced, Failed: sum.Failed, Salespeople: sum.Salespeople,
 		Visits: sum.Visits, Km: sum.Km, Covered: sum.Covered, NeedLook: sum.NeedLook, Warnings: sum.Warnings,
 		CreatedBy: plan.CreatedBy, CreateTime: timestamppb.New(plan.Created), RepeatSeconds: plan.RepeatSeconds, Runs: int32(plan.Runs),
+		UseCustomerColumns: set.UseCustomerColumns,
 	}
 	for _, d := range set.SkipWeekdays {
 		out.SkipWeekdays = append(out.SkipWeekdays, int32(d))
@@ -698,7 +699,8 @@ func planSalespersonProto(sp store.SalespersonPlan) *mimirv1.PlanSalesperson {
 
 func plannedCustomer(c store.PlanStop) *mimirv1.PlannedCustomer {
 	return &mimirv1.PlannedCustomer{Id: c.CustomerID, Name: c.Name, Latitude: c.Lat, Longitude: c.Lon, Chance: c.Priority, MustVisit: c.Must, OrderValue: c.Value,
-		ExpectedSales: math.Round(c.Priority * c.Value), Reason: c.Reason, TrendPct: c.Trend, LikelyDay: int32(c.LikelyDay)}
+		ExpectedSales: math.Round(c.Priority * c.Value), Reason: c.Reason, TrendPct: c.Trend, LikelyDay: int32(c.LikelyDay),
+		SuggestProducts: c.Suggest}
 }
 
 func salespersonPlanProto(sp store.SalespersonPlan) *mimirv1.SalespersonPlan {
@@ -706,6 +708,7 @@ func salespersonPlanProto(sp store.SalespersonPlan) *mimirv1.SalespersonPlan {
 	out := &mimirv1.SalespersonPlan{
 		Salesperson: planSalespersonProto(sp), StartLatitude: d.Lat, StartLongitude: d.Lon,
 		DayStartMinute: int32(d.Start), DayEndMinute: int32(d.End),
+		MonthlyTarget: d.Target, SoldThisMonth: d.Sold, BehindTarget: d.Behind,
 	}
 	for _, day := range d.Days {
 		pd := &mimirv1.PlanDay{Day: int32(day.Day), Date: day.Date, Km: day.Km, EndMinute: int32(day.End)}
@@ -772,7 +775,7 @@ func (s *Service) VisitPlanHandler() http.Handler {
 		// A forecast's plan also says what each visit is worth and why.
 		forecasted := plan.Settings.ForecastID != ""
 		if forecasted {
-			header = append(header, "expected_sales", "reason", "trend_pct", "likely_day")
+			header = append(header, "expected_sales", "reason", "trend_pct", "likely_day", "suggest_products")
 		}
 		cw.Write(header)
 		f := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
@@ -791,7 +794,7 @@ func (s *Service) VisitPlanHandler() http.Handler {
 						if v.LikelyDay > 0 {
 							likely = strconv.Itoa(v.LikelyDay)
 						}
-						row = append(row, f(math.Round(v.Priority*v.Value)), v.Reason, f(v.Trend), likely)
+						row = append(row, f(math.Round(v.Priority*v.Value)), v.Reason, f(v.Trend), likely, strings.Join(v.Suggest, "; "))
 					}
 					cw.Write(row)
 				}
@@ -1057,7 +1060,7 @@ func (s *Service) GetVisitPlanExample(ctx context.Context, req *connect.Request[
 	for _, sp := range team {
 		res.Salespeople = append(res.Salespeople, &mimirv1.Salesperson{
 			Id: sp.ID, Name: sp.Name, Area: sp.Area, StartLatitude: sp.Lat, StartLongitude: sp.Lon,
-			DayStartMinute: int32(sp.Start), DayEndMinute: int32(sp.End), MaxVisits: int32(sp.MaxVisits),
+			DayStartMinute: int32(sp.Start), DayEndMinute: int32(sp.End), MaxVisits: int32(sp.MaxVisits), MonthlyTarget: sp.Target,
 		})
 	}
 	return connect.NewResponse(res), nil

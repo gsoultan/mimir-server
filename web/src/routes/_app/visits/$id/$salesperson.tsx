@@ -1,4 +1,4 @@
-import { Alert, Badge, Card, Group, SegmentedControl, SimpleGrid, Table, Text, Title } from "@mantine/core";
+import { Alert, Badge, Card, Group, Progress, SegmentedControl, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
 import { IconAlertCircle } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -50,6 +50,7 @@ function SalespersonPage() {
         <StatTile value={who.customers > 0 ? percent(who.covered) : "–"} label={t("of likely orders visited")} />
         <StatTile value={who.likelyLeft.toLocaleString()} label={t("likely to order, not visited")} />
       </SimpleGrid>
+      {sp.monthlyTarget > 0 && <Target sp={sp} />}
       {sp.days.length > 0 && (
         <SegmentedControl fullWidth value={day} onChange={setDay}
           data={sp.days.map((d, i) => ({ value: String(i), label: `${dayLabel(d)} · ${d.visits.length}` }))} />
@@ -69,6 +70,12 @@ function SalespersonPage() {
                         <Text size="sm" fw={600}>{v.customer!.name || v.customer!.id}</Text>
                         <Group gap={4}>{v.customer!.name && <Text size="xs" c="dimmed">{v.customer!.id}</Text>}{v.customer!.mustVisit && <StatusPill tone="busy">{t("Must visit")}</StatusPill>}</Group>
                         {v.customer!.reason && <Text size="xs" c="dimmed" mt={2}>{v.customer!.reason}</Text>}
+                        {v.customer!.suggestProducts.length > 0 && (
+                          <Group gap={4} mt={4}>
+                            <Text size="xs" c="dimmed">{t("Offer too:")}</Text>
+                            {v.customer!.suggestProducts.map((p) => <Badge key={p} size="xs" variant="light" color="teal">{p}</Badge>)}
+                          </Group>
+                        )}
                       </Table.Td>
                       <Table.Td ta="right">{percent(v.customer!.chance)}</Table.Td>
                       {valued && <Table.Td ta="right">{v.customer!.orderValue.toLocaleString()}</Table.Td>}
@@ -128,6 +135,28 @@ function RouteMap({ sp, day }: { sp: SalespersonPlan; day: PlanDay }) {
         <rect x={sx - 7} y={sy - 7} width={14} height={14} rx={3} fill="var(--mantine-color-teal-6)" />
       </svg>
       <Text size="xs" c="dimmed" px="xs">{t("Green square: where the day starts and ends. Lines are straight; roads add about a third.")}</Text>
+    </Card>
+  );
+}
+
+// Target is how a salesperson's month is going against their target.
+function Target({ sp }: { sp: SalespersonPlan }) {
+  const share = sp.soldThisMonth / sp.monthlyTarget;
+  const vals = { sold: Math.round(sp.soldThisMonth).toLocaleString(), target: Math.round(sp.monthlyTarget).toLocaleString(), pct: percent(share) };
+  return (
+    <Card withBorder padding="md">
+      <Stack gap={6}>
+        <Group justify="space-between" gap="xs">
+          <Text fw={650}>{t("This month's target")}</Text>
+          {sp.behindTarget && <StatusPill tone="warn">{t("Behind the pace")}</StatusPill>}
+        </Group>
+        <Progress value={Math.min(share, 1) * 100} color={sp.behindTarget ? "orange" : "teal"} aria-label={t("Sold this month")} />
+        <Text size="sm" c="dimmed">
+          {sp.behindTarget
+            ? t("{sold} sold of {target} ({pct}). Their customers with the biggest likely orders come first.", vals)
+            : t("{sold} sold of {target} ({pct}).", vals)}
+        </Text>
+      </Stack>
     </Card>
   );
 }

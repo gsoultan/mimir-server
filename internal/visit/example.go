@@ -31,15 +31,16 @@ type ExampleSalesperson struct {
 	Lat, Lon       float64
 	Start, End     int // minutes after midnight
 	MaxVisits      int
+	Target         float64 // sales target for the month
 }
 
 // exampleTeam works around central Jakarta, each from their own part of
 // the city.
 var exampleTeam = []ExampleSalesperson{
-	{ID: "S-01", Name: "Andi", Area: "North", Lat: -6.1380, Lon: 106.8650, Start: 8 * 60, End: 17 * 60, MaxVisits: 8},
-	{ID: "S-02", Name: "Budi", Area: "South", Lat: -6.2615, Lon: 106.8106, Start: 8 * 60, End: 17 * 60, MaxVisits: 8},
-	{ID: "S-03", Name: "Citra", Area: "West", Lat: -6.1680, Lon: 106.7590, Start: 9 * 60, End: 18 * 60, MaxVisits: 7},
-	{ID: "S-04", Name: "Dewi", Area: "East", Lat: -6.2250, Lon: 106.9000, Start: 8 * 60, End: 16 * 60, MaxVisits: 6},
+	{ID: "S-01", Name: "Andi", Area: "North", Lat: -6.1380, Lon: 106.8650, Start: 8 * 60, End: 17 * 60, MaxVisits: 8, Target: 32_000_000},
+	{ID: "S-02", Name: "Budi", Area: "South", Lat: -6.2615, Lon: 106.8106, Start: 8 * 60, End: 17 * 60, MaxVisits: 8, Target: 40_000_000},
+	{ID: "S-03", Name: "Citra", Area: "West", Lat: -6.1680, Lon: 106.7590, Start: 9 * 60, End: 18 * 60, MaxVisits: 7, Target: 28_000_000},
+	{ID: "S-04", Name: "Dewi", Area: "East", Lat: -6.2250, Lon: 106.9000, Start: 8 * 60, End: 16 * 60, MaxVisits: 6, Target: 36_000_000},
 }
 
 // ExampleCustomersEach is how many made-up customers each salesperson has.
@@ -131,12 +132,12 @@ func Example(seed string, extra []schema.Column) (customers []byte, salespeople 
 
 	var sb bytes.Buffer
 	sw := csv.NewWriter(&sb)
-	sw.Write([]string{"id", "name", "area", "start_latitude", "start_longitude", "day_start_minute", "day_end_minute", "max_visits"})
+	sw.Write([]string{"id", "name", "area", "start_latitude", "start_longitude", "day_start_minute", "day_end_minute", "max_visits", "monthly_target"})
 	for _, sp := range exampleTeam {
 		sw.Write([]string{
 			sp.ID, sp.Name, sp.Area,
 			strconv.FormatFloat(sp.Lat, 'f', 4, 64), strconv.FormatFloat(sp.Lon, 'f', 4, 64),
-			clock(sp.Start), clock(sp.End), strconv.Itoa(sp.MaxVisits),
+			clock(sp.Start), clock(sp.End), strconv.Itoa(sp.MaxVisits), strconv.FormatFloat(sp.Target, 'f', 0, 64),
 		})
 	}
 	sw.Flush()

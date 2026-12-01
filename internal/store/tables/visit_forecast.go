@@ -48,6 +48,9 @@ type VisitForecast struct {
 	// RepeatSeconds > 0 teaches it again on fresh rows that often.
 	RepeatSeconds int64
 	NextRun       *time.Time
+	// HistoryMonths learns only from the last that many months of
+	// orders and visits; 0 means all of them.
+	HistoryMonths int64
 }
 
 func (f *VisitForecast) Schema(t *storm.Table) {
@@ -65,10 +68,12 @@ func (f *VisitForecast) Schema(t *storm.Table) {
 	t.Col(&f.CreatedBy).Default("''").Immutable()
 	t.Col(&f.Teaches).Default("0")
 	t.Col(&f.RepeatSeconds).Default("0")
+	t.Col(&f.HistoryMonths).Default("0")
 	// A team's forecasts, newest first; also the team key's index.
 	t.Col(&f.Team).NoIndex()
 	t.Index(&f.Team, storm.Desc(&f.CreateTime), storm.Desc(&f.ID))
 	// Forecasts due to be taught again. Partial: most don't repeat.
 	t.Index(&f.NextRun, &f.ID).Where(storm.RawSQL(`repeat_seconds > 0`))
 	t.Check(storm.RawSQL(`teaches >= 0 AND repeat_seconds >= 0`))
+	t.Check(storm.RawSQL(`history_months >= 0`))
 }

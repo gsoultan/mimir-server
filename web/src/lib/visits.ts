@@ -10,6 +10,18 @@ export const planRepeats = [
   { value: "604800", label: t("Every week, from now") },
 ];
 
+// historyChoices are how far back a sales forecast learns from, in
+// months; "0" is all of the history.
+export const historyChoices = [
+  { value: "0", label: t("All of the history") },
+  { value: "6", label: t("The last 6 months") },
+  { value: "12", label: t("The last 12 months") },
+  { value: "18", label: t("The last 18 months") },
+  { value: "24", label: t("The last 2 years") },
+  { value: "36", label: t("The last 3 years") },
+  { value: "60", label: t("The last 5 years") },
+];
+
 // Repeat is how a plan is made again: a planRepeats value, and for
 // "schedule" the time of day (minutes after midnight) and weekdays
 // (none is every day).

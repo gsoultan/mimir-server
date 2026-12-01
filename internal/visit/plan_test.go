@@ -112,3 +112,28 @@ func TestPlanRefuses(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanKeepsAStopsDay(t *testing.T) {
+	var stops []Stop
+	for i := range 12 {
+		stops = append(stops, Stop{ID: fmt.Sprintf("c-%d", i), Lat: -6.2 + 0.01*float64(i%4), Lon: 106.8 + 0.01*float64(i/4), Priority: float64(12 - i)})
+	}
+	stops[0].Day, stops[1].Day = 3, 2
+	stops[2].Day = 9 // past the plan: any day, the earliest
+	plan, err := Make(Request{Stops: stops, Salespeople: []Salesperson{{ID: "ana", Lat: -6.2, Lon: 106.8}}, Days: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"c-0": 3, "c-1": 2, "c-2": 1}
+	for _, rt := range plan.Routes {
+		for _, v := range rt.Visits {
+			if d, ok := want[v.Stop]; ok && rt.Day != d {
+				t.Errorf("%s is on day %d, not %d", v.Stop, rt.Day, d)
+			}
+			delete(want, v.Stop)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("not planned: %v", want)
+	}
+}

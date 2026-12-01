@@ -53,6 +53,9 @@ type VisitForecast struct {
 	RepeatSeconds                int64
 	NextRun                      time.Time
 	TeamID                       string
+	// HistoryMonths keeps teaching to the last that many months of
+	// orders and visits; 0 uses them all.
+	HistoryMonths int64
 }
 
 // Upload reports whether the forecast's rows were uploaded, so they can't
@@ -85,6 +88,7 @@ func (s *Store) fromVisitForecast(r visitforecast.Row) (VisitForecast, error) {
 		ChanceModelID: r.ChanceModelID, AmountModelID: r.AmountModelID, Error: r.Error, CreatedBy: r.CreatedBy,
 		Created: r.CreateTime.UTC(), TaughtAt: timeOf(r.TaughtAt), Teaches: r.Teaches,
 		RepeatSeconds: r.RepeatSeconds, NextRun: timeOf(r.NextRun), TeamID: r.TeamID.V,
+		HistoryMonths: r.HistoryMonths,
 	}, nil
 }
 
@@ -131,6 +135,7 @@ func (s *Store) CreateVisitForecast(ctx context.Context, f VisitForecast, orders
 	n.SetFindings(f.Findings)
 	n.SetCreatedBy(f.CreatedBy)
 	n.SetRepeatSeconds(f.RepeatSeconds)
+	n.SetHistoryMonths(f.HistoryMonths)
 	if f.RepeatSeconds > 0 {
 		f.NextRun = f.Created.Add(time.Duration(f.RepeatSeconds) * time.Second)
 		n.SetNextRun(f.NextRun)
@@ -220,6 +225,15 @@ func (s *Store) SetVisitForecastRepeat(ctx context.Context, id string, seconds i
 	} else {
 		m.SetNextRunNull()
 	}
+	return forecastUpdate(ctx, s, m)
+}
+
+// SetVisitForecastHistory sets how many months back a forecast learns
+// from, with the findings read again over that window; 0 means all.
+func (s *Store) SetVisitForecastHistory(ctx context.Context, id string, months int64, findings []byte) error {
+	m := visitforecast.MutateKey(id)
+	m.SetHistoryMonths(months)
+	m.SetFindings(findings)
 	return forecastUpdate(ctx, s, m)
 }
 
