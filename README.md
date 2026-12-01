@@ -669,7 +669,9 @@ through the salespeople by area, name or id, and those that need a
 look; `GetSalespersonPlan` gives one salesperson's days, route and the
 likely customers that didn't fit (without a `plan_id`, from the latest
 plan that has them, so a salesperson's app needs only their id); `GET /api/visit-plans/{id}/visits.csv`
-downloads every visit. `RunVisitPlan`, `CancelVisitPlan`,
+downloads every visit, or one salesperson's with `?salesperson_id=`. On a
+plan's page, **Try the API** makes these calls as you and shows the
+records, the JSON and the curl for an app. `RunVisitPlan`, `CancelVisitPlan`,
 `SetVisitPlanRepeat` and `DeleteVisitPlan` manage it. Reading plans needs
 the permission to view models; trying and making them, the permission to
 change models, and a database source, the permission to query databases.

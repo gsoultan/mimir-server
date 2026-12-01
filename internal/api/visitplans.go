@@ -697,7 +697,8 @@ func visitPlanEvent(plan store.VisitPlan) map[string]any {
 }
 
 // VisitPlanHandler serves GET VisitPlanPath: every visit of a plan's last
-// run, as a CSV file, for a caller who may see the plan.
+// run, as a CSV file, for a caller who may see the plan. ?salesperson_id=
+// keeps one salesperson's visits.
 func (s *Service) VisitPlanHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, err := auth.Check(r.Context(), s.store, s.MustEnroll, mimirv1connect.VisitServiceGetVisitPlanProcedure, r.Header, r.RemoteAddr)
@@ -714,15 +715,31 @@ func (s *Service) VisitPlanHandler() http.Handler {
 			uploadError(w, connect.NewError(connect.CodeNotFound, errors.New("This plan hasn't been made yet.")))
 			return
 		}
+		// salesperson_id keeps one salesperson's visits.
+		var one *store.SalespersonPlan
+		name := plan.Name
+		if who := strings.TrimSpace(r.URL.Query().Get("salesperson_id")); who != "" {
+			sp, err := s.store.GetPlanSalesperson(ctx, plan.ID, who)
+			if errors.Is(err, store.ErrNotFound) {
+				uploadError(w, connect.NewError(connect.CodeNotFound, errors.New("That salesperson isn't in this plan.")))
+				return
+			}
+			if err != nil {
+				uploadError(w, s.internal(ctx, err))
+				return
+			}
+			one = &sp
+			name += " " + who
+		}
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+downloadName(plan.Name)+`.csv"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="`+downloadName(name)+`.csv"`)
 		w.Header().Set("Cache-Control", "no-store")
 		bw := bufio.NewWriterSize(w, 1<<16)
 		cw := csv.NewWriter(bw)
 		cw.Write([]string{"salesperson_id", "salesperson", "area", "date", "day", "order", "customer_id", "customer", "latitude", "longitude", "arrive", "leave", "km_from_previous", "chance", "must_visit", "order_value"})
 		f := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 		hm := func(m int) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) }
-		err = s.store.AllPlanSalespeople(ctx, plan.ID, func(sp store.SalespersonPlan) error {
+		write := func(sp store.SalespersonPlan) error {
 			for _, d := range sp.Detail.Days {
 				for i, v := range d.Visits {
 					must := "no"
@@ -734,7 +751,12 @@ func (s *Service) VisitPlanHandler() http.Handler {
 				}
 			}
 			return cw.Error()
-		})
+		}
+		if one != nil {
+			err = write(*one)
+		} else {
+			err = s.store.AllPlanSalespeople(ctx, plan.ID, write)
+		}
 		cw.Flush()
 		if err == nil {
 			err = bw.Flush()
