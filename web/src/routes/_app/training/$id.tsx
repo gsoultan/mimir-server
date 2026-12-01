@@ -1,14 +1,14 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { Alert, Badge, Button, Card, Group, NumberInput, Progress, SegmentedControl, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconPlayerPlay, IconRefresh } from "@tabler/icons-react";
+import { IconAlertCircle, IconChartLine, IconPlayerPlay, IconRefresh } from "@tabler/icons-react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { message } from "../../../api/client";
 import { TrainingService, JobStatus, type Job } from "../../../api/gen/mimir/v1/training_pb";
-import { allModelQueries, allTrainingQueries, exampleFiles, getDataset, getJob, getModel, listArchitectures, listJobs, whoAmI } from "../../../api/queries";
+import { allModelQueries, allTrainingQueries, exampleFiles, getDataset, getJob, getModel, listArchitectures, listJobs, listVisitForecasts, whoAmI } from "../../../api/queries";
 import { RunNewerFile } from "../../../components/NewerFile";
 import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
@@ -88,6 +88,10 @@ function Run() {
   // A yes/no run's pictures can set when its model says each answer.
   const answering = useAnswering(j.status === JobStatus.SUCCEEDED && arch?.output === "class" ? j.modelId : "", j.id);
   const regroup = useRegroup(j);
+  // A sales forecast's runs learn again through the forecast, not here.
+  const taughtByForecast = j.description.startsWith("Taught by the visit forecast ");
+  const { data: forecasts } = useQuery({ ...listVisitForecasts, enabled: taughtByForecast });
+  const forecast = forecasts?.forecasts.find((f) => [f.chanceJobId, f.amountJobId].includes(j.id) || (j.modelId !== "" && [f.chanceModelId, f.amountModelId].includes(j.modelId)));
 
   return (
     <Page
@@ -132,7 +136,21 @@ function Run() {
           </Group>
         </Card>
       )}
-      {renewable && files && <RunNewerFile model={model?.model} file={j.file} kind={files.kind} canWrite={canWrite} note={j.note} firstRun={j.parentId} />}
+      {taughtByForecast && (
+        <Card withBorder radius="lg" padding="lg">
+          <Group gap="sm" wrap="nowrap" align="flex-start">
+            <IconChartLine size={22} className="mt-0.5 shrink-0" />
+            <div>
+              <Text fw={600}>{t("A sales forecast taught this model")}</Text>
+              <Text size="sm" c="dimmed">{t("It learns again through its forecast, from newer orders and visits: give the forecast newer files, or let it read them from its database every week.")}</Text>
+              {forecast
+                ? <Link to="/visits/forecasts/$id" params={{ id: forecast.id }}>{t("Open {name}", { name: forecast.name })}</Link>
+                : forecasts && <Text size="sm" mt={4}>{t("This run is from an earlier teaching; the forecast now uses newer models.")}</Text>}
+            </div>
+          </Group>
+        </Card>
+      )}
+      {!taughtByForecast && renewable && files && <RunNewerFile model={model?.model} file={j.file} kind={files.kind} canWrite={canWrite} note={j.note} firstRun={j.parentId} />}
       {chain && <Passes job={j} number={number} />}
       <Card withBorder radius="lg" padding="lg" aria-live="polite">
         <Group justify="space-between" mb="xs">
@@ -176,7 +194,7 @@ function Run() {
             <Link to="/models/$id" params={{ id: j.modelId }}>{t("See the model")}</Link>.
           </Alert>
         )}
-        {j.report?.kind !== "plan" && <TrainingChart history={j.history} epochs={epochs} number={number} />}
+        {j.report?.kind !== "plan" && (active(j) || j.history.length > 1) && <TrainingChart history={j.history} epochs={epochs} number={number} />}
       </Card>
 
       {j.report && (

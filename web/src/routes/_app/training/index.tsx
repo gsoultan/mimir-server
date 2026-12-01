@@ -7,7 +7,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { TrainingService, JobStatus } from "../../../api/gen/mimir/v1/training_pb";
-import { allTrainingQueries, listArchitectures, listJobs } from "../../../api/queries";
+import { allTrainingQueries, listArchitectures, listJobs, listVisitForecasts, listVisitPlans, whoAmI } from "../../../api/queries";
+import { KeepsLearning } from "../../../components/KeepsLearning";
 import { AnchorLink, ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { maxCompare } from "../../../lib/compare";
@@ -20,6 +21,9 @@ export const Route = createFileRoute("/_app/training/")({
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(listJobs),
     context.queryClient.ensureQueryData(listArchitectures),
+    context.queryClient.ensureQueryData(listVisitForecasts),
+    context.queryClient.ensureQueryData(listVisitPlans),
+    context.queryClient.ensureQueryData(whoAmI),
   ]),
   component: Training,
 });
@@ -53,6 +57,7 @@ function Training() {
         </Group>
       }
     >
+      <KeepsLearning jobs={data.jobs} numbers={numbers} />
       {data.jobs.length === 0 ? (
         <Card withBorder radius="lg" padding="xl" className="text-center">
           <Text fw={600}>{t("Nothing has been taught yet")}</Text>

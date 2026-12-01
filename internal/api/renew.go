@@ -94,6 +94,8 @@ func (s *Service) renewable(ctx context.Context, m store.Model) (renewSource, er
 		return no("This model's type isn't available on this server.")
 	case a.Answers() == arch.Written:
 		return no("A language model keeps learning when you fine-tune it again. Use Fine-tune it on the model's page.")
+	case strings.HasPrefix(m.Description, forecastTaught):
+		return no("A sales forecast taught this model from its orders and visits. It learns again through the forecast: give the forecast newer orders, or let it read them from its database every week.")
 	}
 	j, err := s.store.GetJob(ctx, m.JobID)
 	if errors.Is(err, store.ErrNotFound) {
