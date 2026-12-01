@@ -28,9 +28,9 @@ func TestAboutVisits(t *testing.T) {
 		return out
 	}
 	cases := []struct {
-		name   string
-		m      store.Model
-		want   bool
+		name string
+		m    store.Model
+		want bool
 	}{
 		{"who to visit next", store.Model{Columns: cols("segment", "visit_window_days", "days_since_last_visit")}, true},
 		{"will they buy again", store.Model{Columns: cols("days_since_last_order", "orders_last_year")}, false},

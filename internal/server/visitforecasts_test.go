@@ -16,13 +16,13 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
-	"google.golang.org/protobuf/proto"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
 	"github.com/gsoultan/mimir-server/gen/mimir/v1/mimirv1connect"
