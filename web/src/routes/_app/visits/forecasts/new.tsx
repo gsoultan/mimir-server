@@ -1,7 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { Alert, Anchor, Button, Card, Group, PasswordInput, SegmentedControl, Select, Stack, Switch, Text, Textarea, TextInput, Title } from "@mantine/core";
-import { Dropzone } from "@mantine/dropzone";
-import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconChartLine, IconDownload, IconSparkles } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -10,8 +8,8 @@ import { useState } from "react";
 import { message } from "../../../../api/client";
 import { VisitService } from "../../../../api/gen/mimir/v1/visit_pb";
 import { allVisitQueries, whoAmI } from "../../../../api/queries";
+import { CsvDrop, type CsvFile } from "../../../../components/CsvDrop";
 import { Page } from "../../../../components/Page";
-import { bytes } from "../../../../lib/format";
 import { download } from "../../../../lib/templates";
 import { historyChoices } from "../../../../lib/visits";
 import { t } from "../../../../i18n";
@@ -26,20 +24,7 @@ const drivers = [
   { value: "sqlite", label: "SQLite", example: "/srv/data/shop.db" },
 ];
 
-type File = { name: string; csv: Uint8Array };
-
-function Upload({ file, onFile, hint }: { file?: File; onFile: (f: File) => void; hint: string }) {
-  return (
-    <Dropzone accept={["text/csv", ".csv"]} multiple={false} maxSize={64 << 20}
-      onDrop={async ([f]) => f && onFile({ name: f.name, csv: new Uint8Array(await f.arrayBuffer()) })}
-      onReject={() => notifications.show({ color: "red", message: t("Choose a .csv file of up to 64 MB.") })}>
-      <Stack align="center" gap={2} py="md" className="pointer-events-none">
-        <Text fw={600}>{file ? file.name : t("Drop your .csv file here")}</Text>
-        <Text size="sm" c="dimmed" ta="center">{file ? bytes(file.csv.length) : hint}</Text>
-      </Stack>
-    </Dropzone>
-  );
-}
+type File = CsvFile;
 
 // NewForecast reads a team's orders and visits, from files or a
 // database, and says what they show before anything is taught.
@@ -125,9 +110,9 @@ function NewForecast() {
           {source === "upload" ? (
             <Stack gap="sm">
               <Text size="sm" fw={500}>{t("Orders")}</Text>
-              <Upload file={orders} onFile={(f) => { setOrders(f); setExample(false); }} hint={t("customer_id, order_date, amount")} />
+              <CsvDrop file={orders} onFile={(f) => { setOrders(f); setExample(false); }} hint={t("customer_id, order_date, amount")} />
               <Text size="sm" fw={500}>{t("Visits (optional)")}</Text>
-              <Upload file={visits} onFile={(f) => { setVisits(f); setExample(false); }} hint={t("customer_id, visit_date, outcome")} />
+              <CsvDrop file={visits} onFile={(f) => { setVisits(f); setExample(false); }} hint={t("customer_id, visit_date, outcome")} />
               <Group gap="md">
                 <Anchor component="button" type="button" size="sm" onClick={() => void saveExample("orders")}><Group gap={4} component="span"><IconDownload size={14} />{t("Example orders")}</Group></Anchor>
                 <Anchor component="button" type="button" size="sm" onClick={() => void saveExample("visits")}><Group gap={4} component="span"><IconDownload size={14} />{t("Example visits")}</Group></Anchor>

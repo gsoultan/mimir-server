@@ -34,3 +34,34 @@ export function forecastTone(f: VisitForecast): "ok" | "busy" | "bad" | "warn" |
 // picked alone, it would be read as days until the next order.
 export const forecastModels = (fs: VisitForecast[]) =>
   new Set(fs.flatMap((f) => [f.chanceModelId, f.amountModelId]).filter((id) => id !== ""));
+
+// leanWords names a forecast column in plain words.
+export function leanWords(column: string): string {
+  switch (column) {
+    case "days_since_last_order":
+      return t("Days since their last order");
+    case "avg_days_between_orders":
+      return t("How often they usually order");
+    case "orders_last_30d":
+      return t("Orders in the last 30 days");
+    case "orders_last_90d":
+      return t("Orders in the last 90 days");
+    case "order_total_last_90d":
+      return t("Money spent in the last 90 days");
+    case "avg_order_amount":
+      return t("Their usual order size");
+    case "trend_pct":
+      return t("Whether they are buying more or less lately");
+    case "due_ratio":
+      return t("How overdue they are");
+    case "days_since_last_visit":
+      return t("Days since the last visit");
+    case "visits_last_30d":
+      return t("Visits in the last 30 days");
+    case "visits_without_order_90d":
+      return t("Visits without an order in the last 90 days");
+    case "orders_same_weeks_last_year":
+      return t("Orders in the same weeks last year");
+  }
+  return column;
+}

@@ -16,6 +16,7 @@ import { allVisitQueries, getVisitPlan, planSalespeople, whoAmI } from "../../..
 import { AnchorLink } from "../../../../components/links";
 import { Page } from "../../../../components/Page";
 import { PlanRepeat } from "../../../../components/PlanRepeat";
+import { PlanResults } from "../../../../components/PlanResults";
 import { TryVisitAPI } from "../../../../components/TryVisitAPI";
 import { StatTile, StatusPill } from "../../../../components/ui";
 import { ago, percent } from "../../../../lib/format";
@@ -176,6 +177,7 @@ function VisitPlanPage() {
               </Group>
             </Stack>
           </Card>
+          {p.forecastId && p.id && <PlanResults planId={p.id} />}
           <TryVisitAPI planId={id} opened={tryAPI.open} salesperson={tryAPI.who} onClose={() => setTryAPI((s) => ({ ...s, open: false }))} />
         </>
       )}

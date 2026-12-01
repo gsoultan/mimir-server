@@ -51,6 +51,9 @@ type VisitForecast struct {
 	// HistoryMonths learns only from the last that many months of
 	// orders and visits; 0 means all of them.
 	HistoryMonths int64
+	// Proof is how the forecast did on weeks it never learned from, and
+	// the scores of each teaching, as JSON; it outlives a new teaching.
+	Proof storm.JSON
 }
 
 func (f *VisitForecast) Schema(t *storm.Table) {
@@ -69,6 +72,7 @@ func (f *VisitForecast) Schema(t *storm.Table) {
 	t.Col(&f.Teaches).Default("0")
 	t.Col(&f.RepeatSeconds).Default("0")
 	t.Col(&f.HistoryMonths).Default("0")
+	t.Col(&f.Proof).Default("'{}'")
 	// A team's forecasts, newest first; also the team key's index.
 	t.Col(&f.Team).NoIndex()
 	t.Index(&f.Team, storm.Desc(&f.CreateTime), storm.Desc(&f.ID))

@@ -1,13 +1,16 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { Alert, Button, Card, Group, List, Progress, Select, SimpleGrid, Stack, Switch, Text, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconRoute, IconSchool, IconTrash } from "@tabler/icons-react";
+import { IconAlertCircle, IconRoute, IconSchool, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 
 import { message } from "../../../../api/client";
 import { VisitService, type VisitForecast } from "../../../../api/gen/mimir/v1/visit_pb";
 import { allVisitQueries, getVisitForecast, whoAmI } from "../../../../api/queries";
+import { CsvDrop, type CsvFile } from "../../../../components/CsvDrop";
+import { ForecastProof } from "../../../../components/ForecastProof";
 import { AnchorLink, ButtonLink } from "../../../../components/links";
 import { Page } from "../../../../components/Page";
 import { UsedBy } from "../../../../components/UsedBy";
@@ -76,6 +79,7 @@ function ForecastPage() {
       {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
       <Found f={f} />
       <Teaching f={f} busy={busy} />
+      {f.ready && <ForecastProof key={f.chanceModelId} id={f.id} />}
       {canChange && (
         <Card withBorder padding="lg">
           <Stack gap="lg">
@@ -90,9 +94,49 @@ function ForecastPage() {
           </Stack>
         </Card>
       )}
-      {!fromDB && <Text size="sm" c="dimmed">{t("Uploaded files don't change. To keep learning every week, read the orders from a database, or make a new forecast with newer files.")}</Text>}
+      {!fromDB && canChange && <NewerOrders f={f} busy={busy} onDone={refresh} />}
       <UsedBy uses={usedBy.get(forecastKey(f.id)) ?? []} />
     </Page>
+  );
+}
+
+// NewerOrders gives a forecast made from files newer ones, and can teach
+// it again on them; its plans keep using it.
+function NewerOrders({ f, busy, onDone }: { f: VisitForecast; busy: boolean; onDone: () => Promise<void> }) {
+  const [orders, setOrders] = useState<CsvFile>();
+  const [visits, setVisits] = useState<CsvFile>();
+  const [teach, setTeach] = useState(true);
+  const renew = useMutation(VisitService.method.renewVisitForecast, {
+    onSuccess: async () => {
+      setOrders(undefined);
+      setVisits(undefined);
+      await onDone();
+      notifications.show({ message: teach ? t("Read the newer files. It is learning from them now.") : t("Read the newer files. Teach it again to use them.") });
+    },
+  });
+  return (
+    <Card withBorder padding="lg">
+      <Stack gap="sm">
+        <Title order={2}>{t("Newer orders")}</Title>
+        <Text size="sm" c="dimmed">{t("This forecast learned from files you uploaded. When you have newer ones, upload them here: it reads them, learns again, and its plans keep using it. To learn every week on its own, read the orders from a database instead.")}</Text>
+        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+          <Stack gap={4}>
+            <Text size="sm" fw={500}>{t("Orders")}</Text>
+            <CsvDrop file={orders} onFile={setOrders} hint={t("customer_id, order_date, amount")} />
+          </Stack>
+          <Stack gap={4}>
+            <Text size="sm" fw={500}>{t("Visits (optional; the old ones stay if left out)")}</Text>
+            <CsvDrop file={visits} onFile={setVisits} hint={t("customer_id, visit_date, outcome")} />
+          </Stack>
+        </SimpleGrid>
+        <Switch label={t("Teach it again on them")} checked={teach} onChange={(e) => setTeach(e.currentTarget.checked)} />
+        {renew.error && <Alert color="red" icon={<IconAlertCircle />}>{message(renew.error)}</Alert>}
+        <Group justify="flex-end">
+          <Button leftSection={<IconUpload size={18} />} disabled={!orders || busy} loading={renew.isPending}
+            onClick={() => renew.mutate({ id: f.id, ordersCsv: orders?.csv, visitsCsv: visits?.csv, teach })}>{t("Upload newer files")}</Button>
+        </Group>
+      </Stack>
+    </Card>
   );
 }
 
