@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
+	"google.golang.org/protobuf/proto"
 	"net/http"
 	"strings"
 	"testing"
@@ -107,6 +108,13 @@ func TestVisitForecast(t *testing.T) {
 	}
 	if res.Msg.GetPlan().GetVisits() == 0 || res.Msg.GetPlan().GetFailed() != 0 {
 		t.Fatalf("plan: %v", res.Msg.GetPlan())
+	}
+	// The forecast's amount model answers money, so it is picked through
+	// the forecast, never alone as days until the next order.
+	alone := proto.Clone(set).(*mimirv1.VisitPlanSettings)
+	alone.ForecastId, alone.ModelId = "", fc.GetAmountModelId()
+	if _, err := vc.SimulateVisitPlan(ctx, connect.NewRequest(&mimirv1.SimulateVisitPlanRequest{Settings: alone})); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "Jakarta orders") {
+		t.Fatalf("the amount model alone: %v", err)
 	}
 	reasons := 0
 	for _, sp := range res.Msg.GetSalespeople() {

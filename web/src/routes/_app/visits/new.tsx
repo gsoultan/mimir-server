@@ -19,7 +19,8 @@ import { Page } from "../../../components/Page";
 import { PlanRepeat } from "../../../components/PlanRepeat";
 import { StatTile, StatusPill } from "../../../components/ui";
 import { bytes, percent } from "../../../lib/format";
-import { isVisitModel, scores } from "../../../lib/scoring";
+import { forecastModels } from "../../../lib/forecasts";
+import { isVisitModel } from "../../../lib/scoring";
 import { download } from "../../../lib/templates";
 import { once, planDays, repeatRequest, weekdays, type Repeat } from "../../../lib/visits";
 import { t } from "../../../i18n";
@@ -142,17 +143,15 @@ function NewVisitPlan() {
   const readyForecasts = forecasts.forecasts.filter((f) => f.ready);
   const canConnect = me.permissions.includes("databases.query");
   const archOf = (m: (typeof models.models)[number]) => archs.architectures.find((a) => a.name === m.architecture);
-  const fitModels = models.models.filter((m) => scores(archOf(m)));
-  const visitModels = fitModels.filter((m) => isVisitModel(m, archOf(m)));
-  const otherModels = fitModels.filter((m) => !visitModels.includes(m));
-  const fit = fitModels.map((m) => ({ value: m.id, label: m.name }));
-  // Visit models first; others may still rank customers when their rows
-  // have the columns they read.
+  // Only models about visiting customers rank them; a forecast's own
+  // models are picked through the forecast.
+  const taught = forecastModels(forecasts.forecasts);
+  const visitModels = models.models.filter((m) => !taught.has(m.id) && isVisitModel(m, archOf(m)));
+  const fit = visitModels.map((m) => ({ value: m.id, label: m.name }));
   // A forecast's value starts with "forecast:", so one list picks either.
   const modelChoices = [
     ...(readyForecasts.length > 0 ? [{ group: t("Sales forecasts"), items: readyForecasts.map((f) => ({ value: `forecast:${f.id}`, label: f.name })) }] : []),
-    ...(visitModels.length > 0 ? [{ group: t("Visit models"), items: visitModels.map((m) => ({ value: m.id, label: m.name })) }] : []),
-    ...(otherModels.length > 0 ? [{ group: t("Other models"), items: otherModels.map((m) => ({ value: m.id, label: m.name })) }] : []),
+    ...(fit.length > 0 ? [{ group: t("Visit models"), items: fit }] : []),
   ];
   const tables = datasets.datasets.filter((d) => d.kind === DatasetKind.TABLE).map((d) => ({ value: d.id, label: t("{name} ({n2} rows)", { name: d.name, n2: Number(d.rows).toLocaleString() }) }));
 

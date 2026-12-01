@@ -18,19 +18,30 @@ export function plansVisits(a: Architecture | undefined): boolean {
   return scores(a) && (a!.output === "" || a!.output === "class" || a!.output === "number");
 }
 
-// visitColumns are columns that say a model is about customers' orders and
-// visits, as the "Who to visit next", "Chance they order within N days" and
-// "Days until the next order" templates are.
-const visitColumns = ["visit_window_days", "days_since_last_visit", "days_since_last_order", "avg_days_between_orders"];
+// visitColumns are columns only a model about salespeople's visits reads,
+// as the "Who to visit next", "Chance they order within N days" and "Days
+// until the next order" templates do. Order columns alone, such as
+// days_since_last_order, aren't enough: a shop's "Will they buy again" or
+// a model of next year's spend reads them too.
+const visitColumns = ["visit_window_days", "days_since_last_visit", "within_days"];
 
-// isVisitModel says whether Plan visits makes sense for model m: it can rank
-// customers and reads at least one column about their orders or visits.
-// Other yes/no or number models, such as an insurance price model, can
-// still be picked on the Plan visits page, but aren't offered it.
+// yesLabels are answers that mean the customer orders, as the server's
+// positiveLabel reads them.
+const yesLabels = ["yes", "y", "true", "1", "ya", "order", "ordered", "buy", "buys", "bought"];
+const noLabels = ["no", "n", "false", "0", "tidak"];
+
+// isVisitModel says whether Plan visits makes sense for model m: it
+// answers whether a customer orders or in how many days, and it is about
+// visiting customers. A model of anything else, such as an insurance
+// premium, would rank them in a meaningless order, so it isn't offered.
+// The server's aboutVisits follows the same rule.
 export function isVisitModel(m: Model | undefined, a: Architecture | undefined): boolean {
   if (!m || !plansVisits(a)) return false;
   const names = m.columns.length > 0 ? m.columns.map((c) => c.name) : m.features;
-  return names.some((n) => visitColumns.includes(n.toLowerCase()));
+  if (!names.some((n) => visitColumns.includes(n.trim().toLowerCase()))) return false;
+  if (a!.output === "number" || m.labels.length === 0) return true;
+  const labels = m.labels.map((l) => l.trim().toLowerCase());
+  return labels.some((l) => yesLabels.includes(l)) || (labels.length === 2 && labels.some((l) => noLabels.includes(l)));
 }
 
 // How often a scoring from a database or storage can run again.

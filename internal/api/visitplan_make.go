@@ -429,10 +429,30 @@ func newPlanModel(m store.Model) (planModel, error) {
 	default:
 		return planModel{}, planFailure(fmt.Sprintf("%s doesn't answer yes or no, or a number of days; pick another model.", m.Name))
 	}
-	if !aboutVisits(m) {
-		return planModel{}, planFailure(fmt.Sprintf("%s isn't about visiting customers, so it can't rank them for a visit plan. Pick a model made from the Who to visit next, Days until the next order or Chance they order within N days template, or plan without a model from the priority column.", m.Name))
-	}
 	return pm, nil
+}
+
+// pickedPlanModel checks a model someone picked to rank a plan's
+// customers: one that can rank them (newPlanModel) and is about visiting
+// customers. A sales forecast's own models are picked through the
+// forecast, which reads its amount model's answer as money, not days.
+func (s *Service) pickedPlanModel(ctx context.Context, m store.Model) error {
+	if _, err := newPlanModel(m); err != nil {
+		return err
+	}
+	if !aboutVisits(m) {
+		return planFailure(fmt.Sprintf("%s isn't about visiting customers, so it can't rank them for a visit plan. Pick a model made from the Who to visit next, Days until the next order or Chance they order within N days template, or plan without a model from the priority column.", m.Name))
+	}
+	fs, err := s.store.ListVisitForecasts(ctx, m.TeamID)
+	if err != nil {
+		return err
+	}
+	for _, f := range fs {
+		if m.ID == f.ChanceModelID || m.ID == f.AmountModelID {
+			return planFailure(fmt.Sprintf("%s was taught by the sales forecast %s; pick that forecast instead.", m.Name, f.Name))
+		}
+	}
+	return nil
 }
 
 // visitColumns are columns only a model about salespeople's visits

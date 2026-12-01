@@ -28,3 +28,9 @@ export function forecastTone(f: VisitForecast): "ok" | "busy" | "bad" | "warn" |
   if (f.ready) return "ok";
   return f.findings?.problem ? "warn" : "idle";
 }
+
+// forecastModels are the models sales forecasts taught. Plans pick them
+// through their forecast, which reads the amount model's answer as money;
+// picked alone, it would be read as days until the next order.
+export const forecastModels = (fs: VisitForecast[]) =>
+  new Set(fs.flatMap((f) => [f.chanceModelId, f.amountModelId]).filter((id) => id !== ""));

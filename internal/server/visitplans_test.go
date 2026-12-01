@@ -426,6 +426,37 @@ func TestVisitPlanWithModel(t *testing.T) {
 	if _, err := vc.SimulateVisitPlan(ctx, connect.NewRequest(&mimirv1.SimulateVisitPlanRequest{Settings: set})); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("columns the model doesn't read: %v", err)
 	}
+
+	// A model about something else, such as an insurance premium, is
+	// refused even when the customers have its columns: its answer would
+	// rank them in a meaningless order.
+	b.Reset()
+	b.WriteString("age,bmi,claims\n")
+	for i := range 200 {
+		ans := "yes"
+		if i%2 == 1 {
+			ans = "no"
+		}
+		fmt.Fprintf(&b, "%d,%.1f,%s\n", 20+i%50, 18+r.Float64()*15, ans)
+	}
+	other, err := own.datasets.CreateDataset(ctx, connect.NewRequest(&mimirv1.CreateDatasetRequest{Name: "Insurance", Kind: mimirv1.DatasetKind_DATASET_KIND_TABLE, Csv: []byte(b.String())}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oj, err := own.training.CreateJob(ctx, connect.NewRequest(&mimirv1.CreateJobRequest{Name: "Insurance claims", Architecture: "table-mlp", DatasetId: other.Msg.GetDataset().GetId(), Settings: &mimirv1.TrainingSettings{Epochs: 2, LearningRate: 0.01}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.Tick(ctx)
+	ojob, err := own.training.GetJob(ctx, connect.NewRequest(&mimirv1.GetJobRequest{Id: oj.Msg.GetJob().GetId()}))
+	if err != nil || ojob.Msg.GetJob().GetModelId() == "" {
+		t.Fatalf("job %v, %v", ojob, err)
+	}
+	set.ModelId = ojob.Msg.GetJob().GetModelId()
+	set.CustomersCsv = []byte(planCustomers(1, 5, ",age,bmi"))
+	if _, err := vc.SimulateVisitPlan(ctx, connect.NewRequest(&mimirv1.SimulateVisitPlanRequest{Settings: set})); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "isn't about visiting customers") {
+		t.Fatalf("an insurance model: %v", err)
+	}
 }
 
 // planDB is a SQLite file with customers and salespeople tables.

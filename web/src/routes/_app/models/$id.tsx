@@ -10,7 +10,8 @@ import { z } from "zod";
 
 import { message } from "../../../api/client";
 import { ModelService } from "../../../api/gen/mimir/v1/model_pb";
-import { allModelQueries, getModel, listArchitectures, modelQuality, whoAmI } from "../../../api/queries";
+import { allModelQueries, getModel, listArchitectures, listVisitForecasts, modelQuality, whoAmI } from "../../../api/queries";
+import { forecastModels } from "../../../lib/forecasts";
 import { ButtonLink } from "../../../components/links";
 import { CodeBlock } from "../../../components/CodeBlock";
 import { Page } from "../../../components/Page";
@@ -108,6 +109,7 @@ function ModelDetails() {
   const answer = arch?.output === "outline" ? t("You get back an outline: for each pixel of the photo stretched to width by height, row by row, 0 for nothing or the place of its label among {n1}, counting from 1, and how much of the photo each covers.", { n1: m.labels.join(", ") }) : arch?.output === "details" ? t("You get back details: for each of {n1}, the text as the message writes it (empty when it doesn't hold it), where it starts and ends in characters, and how sure the model is.", { n1: m.labels.join(", ") }) : arch?.output === "boxes" ? t("You get back boxes: each thing found, its score, and where it is as shares of the photo (left, top, width, height).") : number ? t("You get back a number in value.") : arch?.output === "numbers" ? t("You get back a number for each of {n1}, in that order, in output; value is the first.", { n1: m.labels.join(", ") }) : t("You get back the likeliest of: {n1}.", { n1: m.labels.join(", ") });
 
   const { data: quality } = useQuery(modelQuality(m.id));
+  const { data: forecasts } = useQuery(listVisitForecasts);
   const tab = search.tab ?? "overview";
   const setTab = (t: string | null) => void navigate({ to: "/models/$id", params: { id }, search: { tab: (t ?? "overview") as Tab }, replace: true });
   const checked = Number(quality?.weekFeedback ?? 0n);
@@ -121,7 +123,7 @@ function ModelDetails() {
       actions={
         <Group gap="xs">
           {canWrite && scores(arch) && <ButtonLink variant="default" to="/scoring" search={{ model: m.id }} leftSection={<IconListCheck size={18} />}>{t("Score a list")}</ButtonLink>}
-          {canWrite && isVisitModel(m, arch) && <ButtonLink variant="default" to="/visits/new" search={{ model: m.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits")}</ButtonLink>}
+          {canWrite && forecasts && !forecastModels(forecasts.forecasts).has(m.id) && isVisitModel(m, arch) && <ButtonLink variant="default" to="/visits/new" search={{ model: m.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits")}</ButtonLink>}
           <ButtonLink to="/try" search={{ model: m.id }} leftSection={<IconPlayerPlay size={18} />}>{writes ? t("Chat with it") : t("Try it")}</ButtonLink>
         </Group>
       }

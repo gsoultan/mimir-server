@@ -3004,7 +3004,6 @@ export const id: Record<string, string> = {
   "Add a salesperson": "Tambah sales",
   "To find a start place, right-click it on an online map and copy the two numbers it shows.": "Untuk mencari tempat mulai, klik kanan tempat itu di peta online lalu salin dua angka yang muncul.",
   "Visit models": "Model kunjungan",
-  "Other models": "Model lain",
   "Using made-up example data": "Memakai data contoh buatan",
   "180 customers around Jakarta and the 4 salespeople they belong to. Press Try it to see a plan, then swap in your own files.": "180 pelanggan di sekitar Jakarta dan 4 sales yang menangani mereka. Tekan Coba untuk melihat rencananya, lalu ganti dengan file Anda sendiri.",
   "Clear the example": "Hapus contohnya",
