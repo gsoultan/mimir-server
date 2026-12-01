@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Button, Card, Group, List, Progress, SimpleGrid, Stack, Switch, Text, Title } from "@mantine/core";
+import { Alert, Button, Card, Group, List, Progress, Select, SimpleGrid, Stack, Switch, Text, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconRoute, IconSchool, IconTrash } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
@@ -13,6 +13,7 @@ import { Page } from "../../../../components/Page";
 import { StatTile, StatusPill } from "../../../../components/ui";
 import { ago, percent } from "../../../../lib/format";
 import { forecastState, forecastTeaching, forecastTone } from "../../../../lib/forecasts";
+import { historyChoices } from "../../../../lib/visits";
 import { t } from "../../../../i18n";
 
 export const Route = createFileRoute("/_app/visits/forecasts/$id")({
@@ -40,6 +41,7 @@ function ForecastPage() {
   const refresh = () => queryClient.invalidateQueries({ queryKey: allVisitQueries });
   const teach = useMutation(VisitService.method.teachVisitForecast, { onSuccess: refresh });
   const repeat = useMutation(VisitService.method.setVisitForecastRepeat, { onSuccess: refresh });
+  const history = useMutation(VisitService.method.setVisitForecastHistory, { onSuccess: refresh });
   const remove = useMutation(VisitService.method.deleteVisitForecast, {
     onSuccess: async () => {
       await navigate({ to: "/visits" });
@@ -49,7 +51,7 @@ function ForecastPage() {
     },
   });
   const busy = forecastTeaching(f);
-  const error = teach.error ?? repeat.error ?? remove.error;
+  const error = teach.error ?? repeat.error ?? history.error ?? remove.error;
   const fromDB = f.source === "database";
 
   return (
@@ -71,11 +73,18 @@ function ForecastPage() {
       {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
       <Found f={f} />
       <Teaching f={f} busy={busy} />
-      {fromDB && canChange && (
+      {canChange && (
         <Card withBorder padding="lg">
-          <Switch label={t("Learn again every week from fresh rows")} checked={f.repeatSeconds > 0n} disabled={repeat.isPending}
-            description={f.repeatSeconds > 0n && f.nextRunTime ? t("Next {when}. The models plans use change only once both new ones are made.", { when: ago(f.nextRunTime) }) : t("So it keeps up with new orders and with customers who change.")}
-            onChange={(e) => repeat.mutate({ id, repeatSeconds: e.currentTarget.checked ? week : 0n })} />
+          <Stack gap="lg">
+            <Select label={t("Learn from")} data={historyChoices} value={String(f.historyMonths)} allowDeselect={false} disabled={history.isPending || busy} className="max-w-xs"
+              description={f.teaches > 0 ? t("Older orders can mislead when customers or prices have changed. A change is used from the next teaching.") : t("Older orders can mislead when customers or prices have changed.")}
+              onChange={(v) => v !== null && history.mutate({ id, historyMonths: Number(v) })} />
+            {fromDB && (
+              <Switch label={t("Learn again every week from fresh rows")} checked={f.repeatSeconds > 0n} disabled={repeat.isPending}
+                description={f.repeatSeconds > 0n && f.nextRunTime ? t("Next {when}. The models plans use change only once both new ones are made.", { when: ago(f.nextRunTime) }) : t("So it keeps up with new orders and with customers who change.")}
+                onChange={(e) => repeat.mutate({ id, repeatSeconds: e.currentTarget.checked ? week : 0n })} />
+            )}
+          </Stack>
         </Card>
       )}
       {!fromDB && <Text size="sm" c="dimmed">{t("Uploaded files don't change. To keep learning every week, read the orders from a database, or make a new forecast with newer files.")}</Text>}

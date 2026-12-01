@@ -2996,6 +2996,8 @@ type VisitForecast struct {
 	Teaches       int32                  `protobuf:"varint,18,opt,name=teaches,proto3" json:"teaches,omitempty"`
 	RepeatSeconds int64                  `protobuf:"varint,19,opt,name=repeat_seconds,json=repeatSeconds,proto3" json:"repeat_seconds,omitempty"`
 	NextRunTime   *timestamppb.Timestamp `protobuf:"bytes,20,opt,name=next_run_time,json=nextRunTime,proto3" json:"next_run_time,omitempty"`
+	// history_months is how many months back it learns from; 0 all.
+	HistoryMonths int32 `protobuf:"varint,22,opt,name=history_months,json=historyMonths,proto3" json:"history_months,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3175,6 +3177,13 @@ func (x *VisitForecast) GetNextRunTime() *timestamppb.Timestamp {
 		return x.NextRunTime
 	}
 	return nil
+}
+
+func (x *VisitForecast) GetHistoryMonths() int32 {
+	if x != nil {
+		return x.HistoryMonths
+	}
+	return 0
 }
 
 // VisitForecastFindings are what the orders and visits show.
@@ -3399,6 +3408,9 @@ type CreateVisitForecastRequest struct {
 	// repeat_seconds teaches it again that often on fresh rows from the
 	// database, such as 604800 for every week; 0 never.
 	RepeatSeconds int64 `protobuf:"varint,8,opt,name=repeat_seconds,json=repeatSeconds,proto3" json:"repeat_seconds,omitempty"`
+	// history_months learns only from the last that many months of orders
+	// and visits, 6 to 60; 0 uses them all.
+	HistoryMonths int32 `protobuf:"varint,9,opt,name=history_months,json=historyMonths,proto3" json:"history_months,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3485,6 +3497,13 @@ func (x *CreateVisitForecastRequest) GetTeach() bool {
 func (x *CreateVisitForecastRequest) GetRepeatSeconds() int64 {
 	if x != nil {
 		return x.RepeatSeconds
+	}
+	return 0
+}
+
+func (x *CreateVisitForecastRequest) GetHistoryMonths() int32 {
+	if x != nil {
+		return x.HistoryMonths
 	}
 	return 0
 }
@@ -3885,6 +3904,103 @@ func (x *SetVisitForecastRepeatResponse) GetForecast() *VisitForecast {
 	return nil
 }
 
+type SetVisitForecastHistoryRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// history_months is 6 to 60, or 0 for all of it.
+	HistoryMonths int32 `protobuf:"varint,2,opt,name=history_months,json=historyMonths,proto3" json:"history_months,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetVisitForecastHistoryRequest) Reset() {
+	*x = SetVisitForecastHistoryRequest{}
+	mi := &file_mimir_v1_visit_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetVisitForecastHistoryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetVisitForecastHistoryRequest) ProtoMessage() {}
+
+func (x *SetVisitForecastHistoryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_visit_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetVisitForecastHistoryRequest.ProtoReflect.Descriptor instead.
+func (*SetVisitForecastHistoryRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_visit_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *SetVisitForecastHistoryRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SetVisitForecastHistoryRequest) GetHistoryMonths() int32 {
+	if x != nil {
+		return x.HistoryMonths
+	}
+	return 0
+}
+
+type SetVisitForecastHistoryResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Forecast      *VisitForecast         `protobuf:"bytes,1,opt,name=forecast,proto3" json:"forecast,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetVisitForecastHistoryResponse) Reset() {
+	*x = SetVisitForecastHistoryResponse{}
+	mi := &file_mimir_v1_visit_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetVisitForecastHistoryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetVisitForecastHistoryResponse) ProtoMessage() {}
+
+func (x *SetVisitForecastHistoryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_visit_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetVisitForecastHistoryResponse.ProtoReflect.Descriptor instead.
+func (*SetVisitForecastHistoryResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_visit_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *SetVisitForecastHistoryResponse) GetForecast() *VisitForecast {
+	if x != nil {
+		return x.Forecast
+	}
+	return nil
+}
+
 type DeleteVisitForecastRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -3894,7 +4010,7 @@ type DeleteVisitForecastRequest struct {
 
 func (x *DeleteVisitForecastRequest) Reset() {
 	*x = DeleteVisitForecastRequest{}
-	mi := &file_mimir_v1_visit_proto_msgTypes[49]
+	mi := &file_mimir_v1_visit_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3906,7 +4022,7 @@ func (x *DeleteVisitForecastRequest) String() string {
 func (*DeleteVisitForecastRequest) ProtoMessage() {}
 
 func (x *DeleteVisitForecastRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_visit_proto_msgTypes[49]
+	mi := &file_mimir_v1_visit_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3919,7 +4035,7 @@ func (x *DeleteVisitForecastRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteVisitForecastRequest.ProtoReflect.Descriptor instead.
 func (*DeleteVisitForecastRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_visit_proto_rawDescGZIP(), []int{49}
+	return file_mimir_v1_visit_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *DeleteVisitForecastRequest) GetId() string {
@@ -3937,7 +4053,7 @@ type DeleteVisitForecastResponse struct {
 
 func (x *DeleteVisitForecastResponse) Reset() {
 	*x = DeleteVisitForecastResponse{}
-	mi := &file_mimir_v1_visit_proto_msgTypes[50]
+	mi := &file_mimir_v1_visit_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3949,7 +4065,7 @@ func (x *DeleteVisitForecastResponse) String() string {
 func (*DeleteVisitForecastResponse) ProtoMessage() {}
 
 func (x *DeleteVisitForecastResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_visit_proto_msgTypes[50]
+	mi := &file_mimir_v1_visit_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3962,7 +4078,7 @@ func (x *DeleteVisitForecastResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteVisitForecastResponse.ProtoReflect.Descriptor instead.
 func (*DeleteVisitForecastResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_visit_proto_rawDescGZIP(), []int{50}
+	return file_mimir_v1_visit_proto_rawDescGZIP(), []int{52}
 }
 
 type GetVisitForecastExampleRequest struct {
@@ -3973,7 +4089,7 @@ type GetVisitForecastExampleRequest struct {
 
 func (x *GetVisitForecastExampleRequest) Reset() {
 	*x = GetVisitForecastExampleRequest{}
-	mi := &file_mimir_v1_visit_proto_msgTypes[51]
+	mi := &file_mimir_v1_visit_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3985,7 +4101,7 @@ func (x *GetVisitForecastExampleRequest) String() string {
 func (*GetVisitForecastExampleRequest) ProtoMessage() {}
 
 func (x *GetVisitForecastExampleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_visit_proto_msgTypes[51]
+	mi := &file_mimir_v1_visit_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3998,7 +4114,7 @@ func (x *GetVisitForecastExampleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetVisitForecastExampleRequest.ProtoReflect.Descriptor instead.
 func (*GetVisitForecastExampleRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_visit_proto_rawDescGZIP(), []int{51}
+	return file_mimir_v1_visit_proto_rawDescGZIP(), []int{53}
 }
 
 type GetVisitForecastExampleResponse struct {
@@ -4013,7 +4129,7 @@ type GetVisitForecastExampleResponse struct {
 
 func (x *GetVisitForecastExampleResponse) Reset() {
 	*x = GetVisitForecastExampleResponse{}
-	mi := &file_mimir_v1_visit_proto_msgTypes[52]
+	mi := &file_mimir_v1_visit_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4025,7 +4141,7 @@ func (x *GetVisitForecastExampleResponse) String() string {
 func (*GetVisitForecastExampleResponse) ProtoMessage() {}
 
 func (x *GetVisitForecastExampleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_visit_proto_msgTypes[52]
+	mi := &file_mimir_v1_visit_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4038,7 +4154,7 @@ func (x *GetVisitForecastExampleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetVisitForecastExampleResponse.ProtoReflect.Descriptor instead.
 func (*GetVisitForecastExampleResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_visit_proto_rawDescGZIP(), []int{52}
+	return file_mimir_v1_visit_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *GetVisitForecastExampleResponse) GetOrdersCsv() []byte {
@@ -4322,7 +4438,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x0fsalespeople_csv\x18\x02 \x01(\fR\x0esalespeopleCsv\x127\n" +
 	"\vsalespeople\x18\x03 \x03(\v2\x15.mimir.v1.SalespersonR\vsalespeople\x12%\n" +
 	"\x0ecustomers_name\x18\x04 \x01(\tR\rcustomersName\x12)\n" +
-	"\x10salespeople_name\x18\x05 \x01(\tR\x0fsalespeopleName\"\xa3\x06\n" +
+	"\x10salespeople_name\x18\x05 \x01(\tR\x0fsalespeopleName\"\xca\x06\n" +
 	"\rVisitForecast\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -4349,7 +4465,8 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"taughtTime\x12\x18\n" +
 	"\ateaches\x18\x12 \x01(\x05R\ateaches\x12%\n" +
 	"\x0erepeat_seconds\x18\x13 \x01(\x03R\rrepeatSeconds\x12>\n" +
-	"\rnext_run_time\x18\x14 \x01(\v2\x1a.google.protobuf.TimestampR\vnextRunTime\"\x94\x04\n" +
+	"\rnext_run_time\x18\x14 \x01(\v2\x1a.google.protobuf.TimestampR\vnextRunTime\x12%\n" +
+	"\x0ehistory_months\x18\x16 \x01(\x05R\rhistoryMonths\"\x94\x04\n" +
 	"\x15VisitForecastFindings\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x12\n" +
@@ -4370,7 +4487,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\bexamples\x18\x10 \x01(\x03R\bexamples\x12\x16\n" +
 	"\x06bought\x18\x11 \x01(\x01R\x06bought\x12\x1a\n" +
 	"\bproducts\x18\x12 \x01(\x05R\bproducts\x12\x1a\n" +
-	"\bseasonal\x18\x13 \x01(\x05R\bseasonal\"\xa7\x02\n" +
+	"\bseasonal\x18\x13 \x01(\x05R\bseasonal\"\xce\x02\n" +
 	"\x1aCreateVisitForecastRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
@@ -4383,7 +4500,8 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\forders_query\x18\x05 \x01(\tR\vordersQuery\x12!\n" +
 	"\fvisits_query\x18\x06 \x01(\tR\vvisitsQuery\x12\x14\n" +
 	"\x05teach\x18\a \x01(\bR\x05teach\x12%\n" +
-	"\x0erepeat_seconds\x18\b \x01(\x03R\rrepeatSeconds\"R\n" +
+	"\x0erepeat_seconds\x18\b \x01(\x03R\rrepeatSeconds\x12%\n" +
+	"\x0ehistory_months\x18\t \x01(\x05R\rhistoryMonths\"R\n" +
 	"\x1bCreateVisitForecastResponse\x123\n" +
 	"\bforecast\x18\x01 \x01(\v2\x17.mimir.v1.VisitForecastR\bforecast\"\x1b\n" +
 	"\x19ListVisitForecastsRequest\"S\n" +
@@ -4401,6 +4519,11 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
 	"\x0erepeat_seconds\x18\x02 \x01(\x03R\rrepeatSeconds\"U\n" +
 	"\x1eSetVisitForecastRepeatResponse\x123\n" +
+	"\bforecast\x18\x01 \x01(\v2\x17.mimir.v1.VisitForecastR\bforecast\"W\n" +
+	"\x1eSetVisitForecastHistoryRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
+	"\x0ehistory_months\x18\x02 \x01(\x05R\rhistoryMonths\"V\n" +
+	"\x1fSetVisitForecastHistoryResponse\x123\n" +
 	"\bforecast\x18\x01 \x01(\v2\x17.mimir.v1.VisitForecastR\bforecast\",\n" +
 	"\x1aDeleteVisitForecastRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x1d\n" +
@@ -4414,7 +4537,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\vorders_name\x18\x03 \x01(\tR\n" +
 	"ordersName\x12\x1f\n" +
 	"\vvisits_name\x18\x04 \x01(\tR\n" +
-	"visitsName2\xa9\x0e\n" +
+	"visitsName2\x99\x0f\n" +
 	"\fVisitService\x12L\n" +
 	"\n" +
 	"PlanVisits\x12\x1b.mimir.v1.PlanVisitsRequest\x1a\x1c.mimir.v1.PlanVisitsResponse\"\x03\x90\x02\x01\x12\\\n" +
@@ -4433,7 +4556,8 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x12ListVisitForecasts\x12#.mimir.v1.ListVisitForecastsRequest\x1a$.mimir.v1.ListVisitForecastsResponse\"\x03\x90\x02\x01\x12^\n" +
 	"\x10GetVisitForecast\x12!.mimir.v1.GetVisitForecastRequest\x1a\".mimir.v1.GetVisitForecastResponse\"\x03\x90\x02\x01\x12_\n" +
 	"\x12TeachVisitForecast\x12#.mimir.v1.TeachVisitForecastRequest\x1a$.mimir.v1.TeachVisitForecastResponse\x12k\n" +
-	"\x16SetVisitForecastRepeat\x12'.mimir.v1.SetVisitForecastRepeatRequest\x1a(.mimir.v1.SetVisitForecastRepeatResponse\x12b\n" +
+	"\x16SetVisitForecastRepeat\x12'.mimir.v1.SetVisitForecastRepeatRequest\x1a(.mimir.v1.SetVisitForecastRepeatResponse\x12n\n" +
+	"\x17SetVisitForecastHistory\x12(.mimir.v1.SetVisitForecastHistoryRequest\x1a).mimir.v1.SetVisitForecastHistoryResponse\x12b\n" +
 	"\x13DeleteVisitForecast\x12$.mimir.v1.DeleteVisitForecastRequest\x1a%.mimir.v1.DeleteVisitForecastResponse\x12s\n" +
 	"\x17GetVisitForecastExample\x12(.mimir.v1.GetVisitForecastExampleRequest\x1a).mimir.v1.GetVisitForecastExampleResponse\"\x03\x90\x02\x01B7Z5github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1b\x06proto3"
 
@@ -4449,7 +4573,7 @@ func file_mimir_v1_visit_proto_rawDescGZIP() []byte {
 	return file_mimir_v1_visit_proto_rawDescData
 }
 
-var file_mimir_v1_visit_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
+var file_mimir_v1_visit_proto_msgTypes = make([]protoimpl.MessageInfo, 55)
 var file_mimir_v1_visit_proto_goTypes = []any{
 	(*VisitStop)(nil),                       // 0: mimir.v1.VisitStop
 	(*Salesperson)(nil),                     // 1: mimir.v1.Salesperson
@@ -4500,27 +4624,29 @@ var file_mimir_v1_visit_proto_goTypes = []any{
 	(*TeachVisitForecastResponse)(nil),      // 46: mimir.v1.TeachVisitForecastResponse
 	(*SetVisitForecastRepeatRequest)(nil),   // 47: mimir.v1.SetVisitForecastRepeatRequest
 	(*SetVisitForecastRepeatResponse)(nil),  // 48: mimir.v1.SetVisitForecastRepeatResponse
-	(*DeleteVisitForecastRequest)(nil),      // 49: mimir.v1.DeleteVisitForecastRequest
-	(*DeleteVisitForecastResponse)(nil),     // 50: mimir.v1.DeleteVisitForecastResponse
-	(*GetVisitForecastExampleRequest)(nil),  // 51: mimir.v1.GetVisitForecastExampleRequest
-	(*GetVisitForecastExampleResponse)(nil), // 52: mimir.v1.GetVisitForecastExampleResponse
-	(*Connection)(nil),                      // 53: mimir.v1.Connection
-	(JobStatus)(0),                          // 54: mimir.v1.JobStatus
-	(*timestamppb.Timestamp)(nil),           // 55: google.protobuf.Timestamp
+	(*SetVisitForecastHistoryRequest)(nil),  // 49: mimir.v1.SetVisitForecastHistoryRequest
+	(*SetVisitForecastHistoryResponse)(nil), // 50: mimir.v1.SetVisitForecastHistoryResponse
+	(*DeleteVisitForecastRequest)(nil),      // 51: mimir.v1.DeleteVisitForecastRequest
+	(*DeleteVisitForecastResponse)(nil),     // 52: mimir.v1.DeleteVisitForecastResponse
+	(*GetVisitForecastExampleRequest)(nil),  // 53: mimir.v1.GetVisitForecastExampleRequest
+	(*GetVisitForecastExampleResponse)(nil), // 54: mimir.v1.GetVisitForecastExampleResponse
+	(*Connection)(nil),                      // 55: mimir.v1.Connection
+	(JobStatus)(0),                          // 56: mimir.v1.JobStatus
+	(*timestamppb.Timestamp)(nil),           // 57: google.protobuf.Timestamp
 }
 var file_mimir_v1_visit_proto_depIdxs = []int32{
 	0,  // 0: mimir.v1.PlanVisitsRequest.stops:type_name -> mimir.v1.VisitStop
 	1,  // 1: mimir.v1.PlanVisitsRequest.salespeople:type_name -> mimir.v1.Salesperson
 	3,  // 2: mimir.v1.Route.visits:type_name -> mimir.v1.PlannedVisit
 	4,  // 3: mimir.v1.PlanVisitsResponse.routes:type_name -> mimir.v1.Route
-	53, // 4: mimir.v1.VisitPlanSettings.connection:type_name -> mimir.v1.Connection
+	55, // 4: mimir.v1.VisitPlanSettings.connection:type_name -> mimir.v1.Connection
 	1,  // 5: mimir.v1.VisitPlanSettings.salespeople:type_name -> mimir.v1.Salesperson
-	54, // 6: mimir.v1.VisitPlan.status:type_name -> mimir.v1.JobStatus
+	56, // 6: mimir.v1.VisitPlan.status:type_name -> mimir.v1.JobStatus
 	8,  // 7: mimir.v1.VisitPlan.areas:type_name -> mimir.v1.AreaCount
-	55, // 8: mimir.v1.VisitPlan.create_time:type_name -> google.protobuf.Timestamp
-	55, // 9: mimir.v1.VisitPlan.start_time:type_name -> google.protobuf.Timestamp
-	55, // 10: mimir.v1.VisitPlan.end_time:type_name -> google.protobuf.Timestamp
-	55, // 11: mimir.v1.VisitPlan.next_run_time:type_name -> google.protobuf.Timestamp
+	57, // 8: mimir.v1.VisitPlan.create_time:type_name -> google.protobuf.Timestamp
+	57, // 9: mimir.v1.VisitPlan.start_time:type_name -> google.protobuf.Timestamp
+	57, // 10: mimir.v1.VisitPlan.end_time:type_name -> google.protobuf.Timestamp
+	57, // 11: mimir.v1.VisitPlan.next_run_time:type_name -> google.protobuf.Timestamp
 	17, // 12: mimir.v1.VisitPlan.schedule:type_name -> mimir.v1.PlanSchedule
 	10, // 13: mimir.v1.DayVisit.customer:type_name -> mimir.v1.PlannedCustomer
 	11, // 14: mimir.v1.PlanDay.visits:type_name -> mimir.v1.DayVisit
@@ -4544,59 +4670,62 @@ var file_mimir_v1_visit_proto_depIdxs = []int32{
 	7,  // 32: mimir.v1.SetVisitPlanRepeatResponse.plan:type_name -> mimir.v1.VisitPlan
 	1,  // 33: mimir.v1.GetVisitPlanExampleResponse.salespeople:type_name -> mimir.v1.Salesperson
 	38, // 34: mimir.v1.VisitForecast.findings:type_name -> mimir.v1.VisitForecastFindings
-	54, // 35: mimir.v1.VisitForecast.status:type_name -> mimir.v1.JobStatus
-	55, // 36: mimir.v1.VisitForecast.create_time:type_name -> google.protobuf.Timestamp
-	55, // 37: mimir.v1.VisitForecast.taught_time:type_name -> google.protobuf.Timestamp
-	55, // 38: mimir.v1.VisitForecast.next_run_time:type_name -> google.protobuf.Timestamp
-	53, // 39: mimir.v1.CreateVisitForecastRequest.connection:type_name -> mimir.v1.Connection
+	56, // 35: mimir.v1.VisitForecast.status:type_name -> mimir.v1.JobStatus
+	57, // 36: mimir.v1.VisitForecast.create_time:type_name -> google.protobuf.Timestamp
+	57, // 37: mimir.v1.VisitForecast.taught_time:type_name -> google.protobuf.Timestamp
+	57, // 38: mimir.v1.VisitForecast.next_run_time:type_name -> google.protobuf.Timestamp
+	55, // 39: mimir.v1.CreateVisitForecastRequest.connection:type_name -> mimir.v1.Connection
 	37, // 40: mimir.v1.CreateVisitForecastResponse.forecast:type_name -> mimir.v1.VisitForecast
 	37, // 41: mimir.v1.ListVisitForecastsResponse.forecasts:type_name -> mimir.v1.VisitForecast
 	37, // 42: mimir.v1.GetVisitForecastResponse.forecast:type_name -> mimir.v1.VisitForecast
 	37, // 43: mimir.v1.TeachVisitForecastResponse.forecast:type_name -> mimir.v1.VisitForecast
 	37, // 44: mimir.v1.SetVisitForecastRepeatResponse.forecast:type_name -> mimir.v1.VisitForecast
-	2,  // 45: mimir.v1.VisitService.PlanVisits:input_type -> mimir.v1.PlanVisitsRequest
-	14, // 46: mimir.v1.VisitService.SimulateVisitPlan:input_type -> mimir.v1.SimulateVisitPlanRequest
-	16, // 47: mimir.v1.VisitService.CreateVisitPlan:input_type -> mimir.v1.CreateVisitPlanRequest
-	19, // 48: mimir.v1.VisitService.ListVisitPlans:input_type -> mimir.v1.ListVisitPlansRequest
-	21, // 49: mimir.v1.VisitService.GetVisitPlan:input_type -> mimir.v1.GetVisitPlanRequest
-	23, // 50: mimir.v1.VisitService.ListPlanSalespeople:input_type -> mimir.v1.ListPlanSalespeopleRequest
-	25, // 51: mimir.v1.VisitService.GetSalespersonPlan:input_type -> mimir.v1.GetSalespersonPlanRequest
-	27, // 52: mimir.v1.VisitService.RunVisitPlan:input_type -> mimir.v1.RunVisitPlanRequest
-	29, // 53: mimir.v1.VisitService.CancelVisitPlan:input_type -> mimir.v1.CancelVisitPlanRequest
-	31, // 54: mimir.v1.VisitService.SetVisitPlanRepeat:input_type -> mimir.v1.SetVisitPlanRepeatRequest
-	33, // 55: mimir.v1.VisitService.DeleteVisitPlan:input_type -> mimir.v1.DeleteVisitPlanRequest
-	35, // 56: mimir.v1.VisitService.GetVisitPlanExample:input_type -> mimir.v1.GetVisitPlanExampleRequest
-	39, // 57: mimir.v1.VisitService.CreateVisitForecast:input_type -> mimir.v1.CreateVisitForecastRequest
-	41, // 58: mimir.v1.VisitService.ListVisitForecasts:input_type -> mimir.v1.ListVisitForecastsRequest
-	43, // 59: mimir.v1.VisitService.GetVisitForecast:input_type -> mimir.v1.GetVisitForecastRequest
-	45, // 60: mimir.v1.VisitService.TeachVisitForecast:input_type -> mimir.v1.TeachVisitForecastRequest
-	47, // 61: mimir.v1.VisitService.SetVisitForecastRepeat:input_type -> mimir.v1.SetVisitForecastRepeatRequest
-	49, // 62: mimir.v1.VisitService.DeleteVisitForecast:input_type -> mimir.v1.DeleteVisitForecastRequest
-	51, // 63: mimir.v1.VisitService.GetVisitForecastExample:input_type -> mimir.v1.GetVisitForecastExampleRequest
-	5,  // 64: mimir.v1.VisitService.PlanVisits:output_type -> mimir.v1.PlanVisitsResponse
-	15, // 65: mimir.v1.VisitService.SimulateVisitPlan:output_type -> mimir.v1.SimulateVisitPlanResponse
-	18, // 66: mimir.v1.VisitService.CreateVisitPlan:output_type -> mimir.v1.CreateVisitPlanResponse
-	20, // 67: mimir.v1.VisitService.ListVisitPlans:output_type -> mimir.v1.ListVisitPlansResponse
-	22, // 68: mimir.v1.VisitService.GetVisitPlan:output_type -> mimir.v1.GetVisitPlanResponse
-	24, // 69: mimir.v1.VisitService.ListPlanSalespeople:output_type -> mimir.v1.ListPlanSalespeopleResponse
-	26, // 70: mimir.v1.VisitService.GetSalespersonPlan:output_type -> mimir.v1.GetSalespersonPlanResponse
-	28, // 71: mimir.v1.VisitService.RunVisitPlan:output_type -> mimir.v1.RunVisitPlanResponse
-	30, // 72: mimir.v1.VisitService.CancelVisitPlan:output_type -> mimir.v1.CancelVisitPlanResponse
-	32, // 73: mimir.v1.VisitService.SetVisitPlanRepeat:output_type -> mimir.v1.SetVisitPlanRepeatResponse
-	34, // 74: mimir.v1.VisitService.DeleteVisitPlan:output_type -> mimir.v1.DeleteVisitPlanResponse
-	36, // 75: mimir.v1.VisitService.GetVisitPlanExample:output_type -> mimir.v1.GetVisitPlanExampleResponse
-	40, // 76: mimir.v1.VisitService.CreateVisitForecast:output_type -> mimir.v1.CreateVisitForecastResponse
-	42, // 77: mimir.v1.VisitService.ListVisitForecasts:output_type -> mimir.v1.ListVisitForecastsResponse
-	44, // 78: mimir.v1.VisitService.GetVisitForecast:output_type -> mimir.v1.GetVisitForecastResponse
-	46, // 79: mimir.v1.VisitService.TeachVisitForecast:output_type -> mimir.v1.TeachVisitForecastResponse
-	48, // 80: mimir.v1.VisitService.SetVisitForecastRepeat:output_type -> mimir.v1.SetVisitForecastRepeatResponse
-	50, // 81: mimir.v1.VisitService.DeleteVisitForecast:output_type -> mimir.v1.DeleteVisitForecastResponse
-	52, // 82: mimir.v1.VisitService.GetVisitForecastExample:output_type -> mimir.v1.GetVisitForecastExampleResponse
-	64, // [64:83] is the sub-list for method output_type
-	45, // [45:64] is the sub-list for method input_type
-	45, // [45:45] is the sub-list for extension type_name
-	45, // [45:45] is the sub-list for extension extendee
-	0,  // [0:45] is the sub-list for field type_name
+	37, // 45: mimir.v1.SetVisitForecastHistoryResponse.forecast:type_name -> mimir.v1.VisitForecast
+	2,  // 46: mimir.v1.VisitService.PlanVisits:input_type -> mimir.v1.PlanVisitsRequest
+	14, // 47: mimir.v1.VisitService.SimulateVisitPlan:input_type -> mimir.v1.SimulateVisitPlanRequest
+	16, // 48: mimir.v1.VisitService.CreateVisitPlan:input_type -> mimir.v1.CreateVisitPlanRequest
+	19, // 49: mimir.v1.VisitService.ListVisitPlans:input_type -> mimir.v1.ListVisitPlansRequest
+	21, // 50: mimir.v1.VisitService.GetVisitPlan:input_type -> mimir.v1.GetVisitPlanRequest
+	23, // 51: mimir.v1.VisitService.ListPlanSalespeople:input_type -> mimir.v1.ListPlanSalespeopleRequest
+	25, // 52: mimir.v1.VisitService.GetSalespersonPlan:input_type -> mimir.v1.GetSalespersonPlanRequest
+	27, // 53: mimir.v1.VisitService.RunVisitPlan:input_type -> mimir.v1.RunVisitPlanRequest
+	29, // 54: mimir.v1.VisitService.CancelVisitPlan:input_type -> mimir.v1.CancelVisitPlanRequest
+	31, // 55: mimir.v1.VisitService.SetVisitPlanRepeat:input_type -> mimir.v1.SetVisitPlanRepeatRequest
+	33, // 56: mimir.v1.VisitService.DeleteVisitPlan:input_type -> mimir.v1.DeleteVisitPlanRequest
+	35, // 57: mimir.v1.VisitService.GetVisitPlanExample:input_type -> mimir.v1.GetVisitPlanExampleRequest
+	39, // 58: mimir.v1.VisitService.CreateVisitForecast:input_type -> mimir.v1.CreateVisitForecastRequest
+	41, // 59: mimir.v1.VisitService.ListVisitForecasts:input_type -> mimir.v1.ListVisitForecastsRequest
+	43, // 60: mimir.v1.VisitService.GetVisitForecast:input_type -> mimir.v1.GetVisitForecastRequest
+	45, // 61: mimir.v1.VisitService.TeachVisitForecast:input_type -> mimir.v1.TeachVisitForecastRequest
+	47, // 62: mimir.v1.VisitService.SetVisitForecastRepeat:input_type -> mimir.v1.SetVisitForecastRepeatRequest
+	49, // 63: mimir.v1.VisitService.SetVisitForecastHistory:input_type -> mimir.v1.SetVisitForecastHistoryRequest
+	51, // 64: mimir.v1.VisitService.DeleteVisitForecast:input_type -> mimir.v1.DeleteVisitForecastRequest
+	53, // 65: mimir.v1.VisitService.GetVisitForecastExample:input_type -> mimir.v1.GetVisitForecastExampleRequest
+	5,  // 66: mimir.v1.VisitService.PlanVisits:output_type -> mimir.v1.PlanVisitsResponse
+	15, // 67: mimir.v1.VisitService.SimulateVisitPlan:output_type -> mimir.v1.SimulateVisitPlanResponse
+	18, // 68: mimir.v1.VisitService.CreateVisitPlan:output_type -> mimir.v1.CreateVisitPlanResponse
+	20, // 69: mimir.v1.VisitService.ListVisitPlans:output_type -> mimir.v1.ListVisitPlansResponse
+	22, // 70: mimir.v1.VisitService.GetVisitPlan:output_type -> mimir.v1.GetVisitPlanResponse
+	24, // 71: mimir.v1.VisitService.ListPlanSalespeople:output_type -> mimir.v1.ListPlanSalespeopleResponse
+	26, // 72: mimir.v1.VisitService.GetSalespersonPlan:output_type -> mimir.v1.GetSalespersonPlanResponse
+	28, // 73: mimir.v1.VisitService.RunVisitPlan:output_type -> mimir.v1.RunVisitPlanResponse
+	30, // 74: mimir.v1.VisitService.CancelVisitPlan:output_type -> mimir.v1.CancelVisitPlanResponse
+	32, // 75: mimir.v1.VisitService.SetVisitPlanRepeat:output_type -> mimir.v1.SetVisitPlanRepeatResponse
+	34, // 76: mimir.v1.VisitService.DeleteVisitPlan:output_type -> mimir.v1.DeleteVisitPlanResponse
+	36, // 77: mimir.v1.VisitService.GetVisitPlanExample:output_type -> mimir.v1.GetVisitPlanExampleResponse
+	40, // 78: mimir.v1.VisitService.CreateVisitForecast:output_type -> mimir.v1.CreateVisitForecastResponse
+	42, // 79: mimir.v1.VisitService.ListVisitForecasts:output_type -> mimir.v1.ListVisitForecastsResponse
+	44, // 80: mimir.v1.VisitService.GetVisitForecast:output_type -> mimir.v1.GetVisitForecastResponse
+	46, // 81: mimir.v1.VisitService.TeachVisitForecast:output_type -> mimir.v1.TeachVisitForecastResponse
+	48, // 82: mimir.v1.VisitService.SetVisitForecastRepeat:output_type -> mimir.v1.SetVisitForecastRepeatResponse
+	50, // 83: mimir.v1.VisitService.SetVisitForecastHistory:output_type -> mimir.v1.SetVisitForecastHistoryResponse
+	52, // 84: mimir.v1.VisitService.DeleteVisitForecast:output_type -> mimir.v1.DeleteVisitForecastResponse
+	54, // 85: mimir.v1.VisitService.GetVisitForecastExample:output_type -> mimir.v1.GetVisitForecastExampleResponse
+	66, // [66:86] is the sub-list for method output_type
+	46, // [46:66] is the sub-list for method input_type
+	46, // [46:46] is the sub-list for extension type_name
+	46, // [46:46] is the sub-list for extension extendee
+	0,  // [0:46] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_visit_proto_init() }
@@ -4611,7 +4740,7 @@ func file_mimir_v1_visit_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_visit_proto_rawDesc), len(file_mimir_v1_visit_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   53,
+			NumMessages:   55,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -69,6 +69,25 @@ func TestVisitForecast(t *testing.T) {
 		t.Fatalf("findings: %v", fc)
 	}
 
+	// It can learn from the last months only; three are too few.
+	if _, err := vc.SetVisitForecastHistory(ctx, connect.NewRequest(&mimirv1.SetVisitForecastHistoryRequest{Id: fc.GetId(), HistoryMonths: 3})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("3 months: %v", err)
+	}
+	recent, err := vc.SetVisitForecastHistory(ctx, connect.NewRequest(&mimirv1.SetVisitForecastHistoryRequest{Id: fc.GetId(), HistoryMonths: 6}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := recent.Msg.GetForecast(); f.GetHistoryMonths() != 6 || f.GetFindings().GetDays() > 184 || f.GetFindings().GetOrders() >= found.GetOrders() {
+		t.Fatalf("6 months: %d months, %d days, %d of %d orders", f.GetHistoryMonths(), f.GetFindings().GetDays(), f.GetFindings().GetOrders(), found.GetOrders())
+	}
+	all, err := vc.SetVisitForecastHistory(ctx, connect.NewRequest(&mimirv1.SetVisitForecastHistoryRequest{Id: fc.GetId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := all.Msg.GetForecast(); f.GetHistoryMonths() != 0 || f.GetFindings().GetOrders() != found.GetOrders() {
+		t.Fatalf("all of it again: %v", f.GetFindings())
+	}
+
 	// A plan can't rank by a forecast that isn't taught.
 	cex, err := vc.GetVisitPlanExample(ctx, connect.NewRequest(&mimirv1.GetVisitPlanExampleRequest{}))
 	if err != nil {

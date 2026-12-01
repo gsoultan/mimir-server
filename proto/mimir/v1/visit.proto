@@ -78,6 +78,10 @@ service VisitService {
   }
   rpc TeachVisitForecast(TeachVisitForecastRequest) returns (TeachVisitForecastResponse);
   rpc SetVisitForecastRepeat(SetVisitForecastRepeatRequest) returns (SetVisitForecastRepeatResponse);
+  // SetVisitForecastHistory sets how many months back the forecast
+  // learns from, and reads its findings again over that window. It
+  // takes effect at the next teaching.
+  rpc SetVisitForecastHistory(SetVisitForecastHistoryRequest) returns (SetVisitForecastHistoryResponse);
   rpc DeleteVisitForecast(DeleteVisitForecastRequest) returns (DeleteVisitForecastResponse);
   // GetVisitForecastExample returns a made-up year of orders and visits
   // for the customers of GetVisitPlanExample, to try a forecast with.
@@ -569,6 +573,8 @@ message VisitForecast {
   int32 teaches = 18;
   int64 repeat_seconds = 19;
   google.protobuf.Timestamp next_run_time = 20;
+  // history_months is how many months back it learns from; 0 all.
+  int32 history_months = 22;
 }
 
 // VisitForecastFindings are what the orders and visits show.
@@ -626,6 +632,9 @@ message CreateVisitForecastRequest {
   // repeat_seconds teaches it again that often on fresh rows from the
   // database, such as 604800 for every week; 0 never.
   int64 repeat_seconds = 8;
+  // history_months learns only from the last that many months of orders
+  // and visits, 6 to 60; 0 uses them all.
+  int32 history_months = 9;
 }
 
 message CreateVisitForecastResponse {
@@ -660,6 +669,16 @@ message SetVisitForecastRepeatRequest {
 }
 
 message SetVisitForecastRepeatResponse {
+  VisitForecast forecast = 1;
+}
+
+message SetVisitForecastHistoryRequest {
+  string id = 1;
+  // history_months is 6 to 60, or 0 for all of it.
+  int32 history_months = 2;
+}
+
+message SetVisitForecastHistoryResponse {
   VisitForecast forecast = 1;
 }
 

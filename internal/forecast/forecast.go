@@ -482,3 +482,43 @@ func (h *History) Sold(id string, from, to int) float64 {
 	_, amount := c.window(from, to-from)
 	return amount
 }
+
+// MonthDays is the length of an average month, in days.
+const MonthDays = 30.44
+
+// Recent keeps only the last months months of h, counted back from its
+// last day, and drops customers left with nothing. months <= 0 keeps it
+// all. It returns an error when no order is left.
+func (h *History) Recent(months int) error {
+	if months <= 0 {
+		return nil
+	}
+	from := h.Last - int(float64(months)*MonthDays)
+	if from <= h.First {
+		return nil
+	}
+	first, orders, visits := math.MaxInt, 0, 0
+	products := map[string]bool{}
+	for id, c := range h.Customers {
+		c.Orders = slices.DeleteFunc(c.Orders, func(o Order) bool { return o.Day < from })
+		c.Visits = slices.DeleteFunc(c.Visits, func(v Visit) bool { return v.Day < from })
+		if len(c.Orders) == 0 && len(c.Visits) == 0 {
+			delete(h.Customers, id)
+			continue
+		}
+		first = min(first, c.start())
+		orders += len(c.Orders)
+		visits += len(c.Visits)
+		for _, o := range c.Orders {
+			for _, p := range o.Products {
+				products[p] = true
+			}
+		}
+	}
+	if orders == 0 {
+		return fmt.Errorf("no order in the last %d months", months)
+	}
+	h.First, h.Orders, h.Visits, h.Products = first, orders, visits, len(products)
+	h.pairs = nil
+	return nil
+}
