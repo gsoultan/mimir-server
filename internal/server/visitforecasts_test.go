@@ -1,0 +1,167 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server, a server that trains, serves and manages mimir models,
+// created and owned by Gembit Soultan Shirazi.
+// It is free to use for personal and other noncommercial purposes, for
+// nonprofits, and for companies with fewer than 100 people and under
+// 1,000,000 USD in yearly revenue, under the PolyForm Noncommercial and
+// PolyForm Small Business licenses. Any other use needs a commercial
+// license from Gembit Soultan Shirazi. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+package server_test
+
+import (
+	"context"
+	"encoding/csv"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
+	"github.com/gsoultan/mimir-server/gen/mimir/v1/mimirv1connect"
+)
+
+func TestVisitForecast(t *testing.T) {
+	ctx := context.Background()
+	srv := newServer(t)
+	own := owner(t, srv)
+	vc := mimirv1connect.NewVisitServiceClient(srv.Client(), srv.URL, connect.WithInterceptors(own.jar))
+
+	ex, err := vc.GetVisitForecastExample(ctx, connect.NewRequest(&mimirv1.GetVisitForecastExampleRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	orders, visits := ex.Msg.GetOrdersCsv(), ex.Msg.GetVisitsCsv()
+
+	// Uploads can't keep learning; too little history can't be taught.
+	if _, err := vc.CreateVisitForecast(ctx, connect.NewRequest(&mimirv1.CreateVisitForecastRequest{OrdersCsv: orders, RepeatSeconds: 7 * 24 * 3600})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("uploads on a schedule: %v", err)
+	}
+	if _, err := vc.CreateVisitForecast(ctx, connect.NewRequest(&mimirv1.CreateVisitForecastRequest{OrdersCsv: []byte("customer_id,when\nA,2026-01-01\n")})); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "order_date") {
+		t.Fatalf("orders without the columns: %v", err)
+	}
+	short, err := vc.CreateVisitForecast(ctx, connect.NewRequest(&mimirv1.CreateVisitForecastRequest{Name: "Short", OrdersCsv: []byte("customer_id,order_date,amount\nA,2026-11-01,10\nB,2026-11-20,20\n"), Teach: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := short.Msg.GetForecast(); f.GetFindings().GetProblem() == "" || f.GetChanceJobId() != "" || f.GetReady() {
+		t.Fatalf("a short history: %v", f)
+	}
+	if _, err := vc.TeachVisitForecast(ctx, connect.NewRequest(&mimirv1.TeachVisitForecastRequest{Id: short.Msg.GetForecast().GetId()})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("teaching a short history: %v", err)
+	}
+
+	made, err := vc.CreateVisitForecast(ctx, connect.NewRequest(&mimirv1.CreateVisitForecastRequest{Name: "Jakarta orders", OrdersCsv: orders, VisitsCsv: visits}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := made.Msg.GetForecast()
+	found := fc.GetFindings()
+	if found.GetProblem() != "" || found.GetCustomers() != 180 || found.GetOrderDelayDays() < 1 || found.GetStopped() == 0 || fc.GetChanceJobId() != "" {
+		t.Fatalf("findings: %v", fc)
+	}
+
+	// A plan can't rank by a forecast that isn't taught.
+	cex, err := vc.GetVisitPlanExample(ctx, connect.NewRequest(&mimirv1.GetVisitPlanExampleRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := &mimirv1.VisitPlanSettings{ForecastId: fc.GetId(), CustomersCsv: cex.Msg.GetCustomersCsv(), SalespeopleCsv: cex.Msg.GetSalespeopleCsv(), Days: 3}
+	if _, err := vc.SimulateVisitPlan(ctx, connect.NewRequest(&mimirv1.SimulateVisitPlanRequest{Settings: set})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("an untaught forecast: %v", err)
+	}
+
+	taught, err := vc.TeachVisitForecast(ctx, connect.NewRequest(&mimirv1.TeachVisitForecastRequest{Id: fc.GetId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := taught.Msg.GetForecast(); f.GetChanceJobId() == "" || f.GetAmountJobId() == "" || f.GetFindings().GetExamples() == 0 || f.GetTeaches() != 1 {
+		t.Fatalf("taught: %v", f)
+	}
+	if _, err := vc.TeachVisitForecast(ctx, connect.NewRequest(&mimirv1.TeachVisitForecastRequest{Id: fc.GetId()})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("teaching twice at once: %v", err)
+	}
+	runner.Tick(ctx)
+	runner.Tick(ctx)
+	got, err := vc.GetVisitForecast(ctx, connect.NewRequest(&mimirv1.GetVisitForecastRequest{Id: fc.GetId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc = got.Msg.GetForecast()
+	if !fc.GetReady() || fc.GetStatus() != mimirv1.JobStatus_JOB_STATUS_SUCCEEDED || fc.GetChanceScore() <= fc.GetChanceBaseline() || fc.GetAmountMae() <= 0 {
+		t.Fatalf("after teaching: %v", fc)
+	}
+
+	t.Logf("chance right %.3f (baseline %.3f), amount off by %.0f, %d examples", fc.GetChanceScore(), fc.GetChanceBaseline(), fc.GetAmountMae(), fc.GetFindings().GetExamples())
+	res, err := vc.SimulateVisitPlan(ctx, connect.NewRequest(&mimirv1.SimulateVisitPlanRequest{Settings: set}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Msg.GetPlan().GetVisits() == 0 || res.Msg.GetPlan().GetFailed() != 0 {
+		t.Fatalf("plan: %v", res.Msg.GetPlan())
+	}
+	reasons := 0
+	for _, sp := range res.Msg.GetSalespeople() {
+		for _, d := range sp.GetDays() {
+			for _, v := range d.GetVisits() {
+				c := v.GetCustomer()
+				if c.GetOrderValue() <= 0 || c.GetExpectedSales() <= 0 || c.GetChance() <= 0 || c.GetChance() > 1 {
+					t.Fatalf("visit: %v", c)
+				}
+				if c.GetReason() != "" {
+					reasons++
+				}
+			}
+		}
+	}
+	first := res.Msg.GetSalespeople()[0].GetDays()[0].GetVisits()
+	for _, v := range first[:min(3, len(first))] {
+		t.Logf("%s: %.2f × %.0f — %s", v.GetCustomer().GetId(), v.GetCustomer().GetChance(), v.GetCustomer().GetOrderValue(), v.GetCustomer().GetReason())
+	}
+	if reasons != int(res.Msg.GetPlan().GetVisits()) {
+		t.Fatalf("%d of %d visits have a reason", reasons, res.Msg.GetPlan().GetVisits())
+	}
+
+	// A saved plan says which forecast ranks it, and its CSV why.
+	runVisitPlans(t)
+	cp, err := vc.CreateVisitPlan(ctx, connect.NewRequest(&mimirv1.CreateVisitPlanRequest{Name: "By forecast", Settings: set}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := waitVisitPlan(t, vc, cp.Msg.GetPlan().GetId())
+	if plan.GetStatus() != mimirv1.JobStatus_JOB_STATUS_SUCCEEDED || plan.GetForecastName() != "Jakarta orders" {
+		t.Fatalf("saved plan: %v", plan)
+	}
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/visit-plans/"+plan.GetId()+"/visits.csv", nil)
+	req.Header.Set("Cookie", own.jar.cookie)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(resp.Body).ReadAll()
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := strings.Join(rows[0], ","); !strings.HasSuffix(h, "order_value,expected_sales,reason,trend_pct,likely_day") || len(rows) < 2 || rows[1][17] == "" {
+		t.Fatalf("csv: %v / %v", rows[0], rows[1])
+	}
+
+	// Deleting the forecast leaves the plan to say why it can't be made.
+	if _, err := vc.DeleteVisitForecast(ctx, connect.NewRequest(&mimirv1.DeleteVisitForecastRequest{Id: fc.GetId()})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vc.RunVisitPlan(ctx, connect.NewRequest(&mimirv1.RunVisitPlanRequest{Id: plan.GetId()})); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	plan = waitVisitPlan(t, vc, plan.GetId())
+	if plan.GetError() != "The visit forecast was deleted." {
+		t.Fatalf("after delete: %v", plan.GetError())
+	}
+}

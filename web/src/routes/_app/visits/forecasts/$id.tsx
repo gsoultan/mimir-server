@@ -1,0 +1,144 @@
+import { useMutation } from "@connectrpc/connect-query";
+import { Alert, Button, Card, Group, List, Progress, SimpleGrid, Stack, Switch, Text, Title } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
+import { IconAlertCircle, IconRoute, IconSchool, IconTrash } from "@tabler/icons-react";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+
+import { message } from "../../../../api/client";
+import { VisitService, type VisitForecast } from "../../../../api/gen/mimir/v1/visit_pb";
+import { allVisitQueries, getVisitForecast, whoAmI } from "../../../../api/queries";
+import { AnchorLink, ButtonLink } from "../../../../components/links";
+import { Page } from "../../../../components/Page";
+import { StatTile, StatusPill } from "../../../../components/ui";
+import { ago, percent } from "../../../../lib/format";
+import { forecastState, forecastTeaching, forecastTone } from "../../../../lib/forecasts";
+import { t } from "../../../../i18n";
+
+export const Route = createFileRoute("/_app/visits/forecasts/$id")({
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(getVisitForecast(params.id)),
+  errorComponent: ({ error }) => (
+    <Alert color="red" icon={<IconAlertCircle />} className="mx-auto max-w-5xl">
+      {message(error)} <Link to="/visits">{t("Back to visit plans")}</Link>
+    </Alert>
+  ),
+  component: ForecastPage,
+});
+
+const week = 7n * 24n * 3600n;
+const days = (n: number) => (n === 1 ? t("1 day") : t("{n} days", { n }));
+
+function ForecastPage() {
+  const { id } = Route.useParams();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { data: me } = useSuspenseQuery(whoAmI);
+  const canChange = me.permissions.includes("models.write");
+  const { data } = useSuspenseQuery({ ...getVisitForecast(id), refetchInterval: (q) => (q.state.data?.forecast && forecastTeaching(q.state.data.forecast) ? 2000 : false) });
+  const f = data.forecast!;
+  const found = f.findings!;
+  const refresh = () => queryClient.invalidateQueries({ queryKey: allVisitQueries });
+  const teach = useMutation(VisitService.method.teachVisitForecast, { onSuccess: refresh });
+  const repeat = useMutation(VisitService.method.setVisitForecastRepeat, { onSuccess: refresh });
+  const remove = useMutation(VisitService.method.deleteVisitForecast, {
+    onSuccess: async () => {
+      await navigate({ to: "/visits" });
+      queryClient.removeQueries({ queryKey: getVisitForecast(id).queryKey });
+      await refresh();
+      notifications.show({ message: t("{name} was deleted.", { name: f.name }) });
+    },
+  });
+  const busy = forecastTeaching(f);
+  const error = teach.error ?? repeat.error ?? remove.error;
+  const fromDB = f.source === "database";
+
+  return (
+    <Page
+      title={f.name}
+      crumbs={[{ label: t("Plan visits"), to: "/visits" }, { label: f.name }]}
+      badge={<StatusPill tone={forecastTone(f)}>{f.ready && !busy ? t("Ready") : busy ? t("Learning") : t("Not taught")}</StatusPill>}
+      intro={<>{t("Sales forecast from {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") })}{found.from ? t(" · orders from {from} to {to}", { from: found.from, to: found.to }) : ""}</>}
+      actions={canChange && (
+        <Group gap="xs">
+          {f.ready && <ButtonLink to="/visits/new" search={{ forecast: f.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits with it")}</ButtonLink>}
+          <Button variant={f.ready ? "default" : "filled"} leftSection={<IconSchool size={18} />} disabled={busy || !!found.problem} loading={teach.isPending}
+            onClick={() => teach.mutate({ id })}>{f.teaches > 0 ? t("Teach again") : t("Teach it")}</Button>
+          <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} loading={remove.isPending}
+            onClick={() => window.confirm(t("Delete {name}? Plans ranked by it will stop until you pick another.", { name: f.name })) && remove.mutate({ id })}>{t("Delete")}</Button>
+        </Group>
+      )}
+    >
+      {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
+      <Found f={f} />
+      <Teaching f={f} busy={busy} />
+      {fromDB && canChange && (
+        <Card withBorder padding="lg">
+          <Switch label={t("Learn again every week from fresh rows")} checked={f.repeatSeconds > 0n} disabled={repeat.isPending}
+            description={f.repeatSeconds > 0n && f.nextRunTime ? t("Next {when}. The models plans use change only once both new ones are made.", { when: ago(f.nextRunTime) }) : t("So it keeps up with new orders and with customers who change.")}
+            onChange={(e) => repeat.mutate({ id, repeatSeconds: e.currentTarget.checked ? week : 0n })} />
+        </Card>
+      )}
+      {!fromDB && <Text size="sm" c="dimmed">{t("Uploaded files don't change. To keep learning every week, read the orders from a database, or make a new forecast with newer files.")}</Text>}
+    </Page>
+  );
+}
+
+// Found is what the orders and visits show.
+function Found({ f }: { f: VisitForecast }) {
+  const found = f.findings!;
+  return (
+    <Card withBorder padding="lg">
+      <Stack gap="md">
+        <Title order={2}>{t("What we found")}</Title>
+        {found.problem && <Alert color="orange" icon={<IconAlertCircle />}>{found.problem}</Alert>}
+        <SimpleGrid cols={{ base: 2, sm: 4 }} spacing={{ base: "xs", sm: "md" }}>
+          <StatTile value={found.customers.toLocaleString()} label={t("customers")} hint={t("{orders} orders, {visits} visits", { orders: found.orders.toLocaleString(), visits: found.visits.toLocaleString() })} />
+          <StatTile value={days(found.days)} label={t("of history")} hint={found.from ? `${found.from} – ${found.to}` : undefined} />
+          <StatTile value={found.medianGapDays ? t("{n} days", { n: Math.round(found.medianGapDays) }) : "–"} label={t("between orders, usually")} />
+          <StatTile value={found.visits > 0 ? days(found.orderDelayDays) : "–"} label={t("from a visit to its order")} hint={found.visits > 0 ? t("{pct} on the same day", { pct: percent(found.sameDay) }) : t("No visits given")} />
+        </SimpleGrid>
+        <SimpleGrid cols={{ base: 1, sm: 3 }} spacing={{ base: "xs", sm: "md" }}>
+          <StatTile value={found.growing.toLocaleString()} label={t("customers ordering more")} hint={t("30% or more up on the 3 months before")} />
+          <StatTile value={found.dropping.toLocaleString()} label={t("customers ordering less")} hint={t("30% or more down; visited sooner (×1.4)")} />
+          <StatTile value={found.stopped.toLocaleString()} label={t("customers who stopped")} hint={t("Past twice their usual gap; visited sooner (×1.6)")} />
+        </SimpleGrid>
+        <List size="sm" c="dimmed" spacing={4}>
+          {found.visits > 0 && <List.Item>{t("Orders often come in {n} after a visit, so the last {n} aren't used to learn from: their orders may not be in yet.", { n: days(found.orderDelayDays) })}</List.Item>}
+          {found.visits > 0 && <List.Item>{t("{pct} of orders had a visit in the week before.", { pct: percent(found.visited) })}</List.Item>}
+          {found.skipped > 0 && <List.Item>{t("{n} rows couldn't be read (no customer or no date) and were left out.", { n: found.skipped.toLocaleString() })}</List.Item>}
+        </List>
+      </Stack>
+    </Card>
+  );
+}
+
+// Teaching is how the two models are coming along, and how they did.
+function Teaching({ f, busy }: { f: VisitForecast; busy: boolean }) {
+  const found = f.findings!;
+  return (
+    <Card withBorder padding="lg">
+      <Stack gap="md">
+        <Group justify="space-between">
+          <Title order={2}>{t("What it learns")}</Title>
+          <StatusPill tone={forecastTone(f)}>{forecastState(f)}</StatusPill>
+        </Group>
+        <Text size="sm" c="dimmed">{t("Two models, from snapshots of every customer each week: will they order within the next 1 to 31 days, and how much when they do. A plan asks both for its own days, from tomorrow, and visits first the customers worth the most: chance times amount, more for customers ordering less or who stopped.")}</Text>
+        {busy && <Progress value={100} color="violet" animated aria-label={t("Learning")} />}
+        {f.teaches > 0 && (
+          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing={{ base: "xs", sm: "md" }}>
+            <StatTile value={found.examples.toLocaleString()} label={t("examples learned from")} hint={t("{pct} of them ordered", { pct: percent(found.bought) })} />
+            <StatTile value={f.chanceScore ? percent(f.chanceScore) : "–"} label={t("order or not, right")} hint={f.chanceScore ? t("on the latest weeks; always no gets {pct}", { pct: percent(f.chanceBaseline) }) : undefined} />
+            <StatTile value={f.amountMae ? Math.round(f.amountMae).toLocaleString() : "–"} label={t("amount off by, on average")} hint={f.amountMae ? t("on the latest weeks") : undefined} />
+          </SimpleGrid>
+        )}
+        {f.teaches > 0 && (
+          <Group gap="md">
+            {f.chanceJobId && <AnchorLink size="sm" to="/training/$id" params={{ id: f.chanceJobId }}>{t("Chance run")}</AnchorLink>}
+            {f.amountJobId && <AnchorLink size="sm" to="/training/$id" params={{ id: f.amountJobId }}>{t("Amount run")}</AnchorLink>}
+            {f.taughtTime && <Text size="sm" c="dimmed">{t("Taught {when}", { when: ago(f.taughtTime) })}</Text>}
+          </Group>
+        )}
+      </Stack>
+    </Card>
+  );
+}

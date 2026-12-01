@@ -1,0 +1,288 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server, a server that trains, serves and manages mimir models,
+// created and owned by Gembit Soultan Shirazi.
+// It is free to use for personal and other noncommercial purposes, for
+// nonprofits, and for companies with fewer than 100 people and under
+// 1,000,000 USD in yearly revenue, under the PolyForm Noncommercial and
+// PolyForm Small Business licenses. Any other use needs a commercial
+// license from Gembit Soultan Shirazi. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/gsoultan/storm/v2/runtime"
+
+	"github.com/gsoultan/mimir-server/internal/store/db/visitforecast"
+)
+
+// VisitForecast learns from a team's orders and visits who will likely
+// order in the coming days, and how much, for visit plans to rank by.
+// Orders and visits are uploads, kept as files, or queries on a database
+// (Driver, DSN, OrdersQuery and VisitsQuery). DSN is a secret and never
+// leaves the server.
+type VisitForecast struct {
+	ID          string
+	Name        string
+	Driver      string
+	DSN         string
+	OrdersQuery string
+	VisitsQuery string
+	// Findings are what the history showed, as JSON.
+	Findings []byte
+	// ChanceJobID and AmountJobID are the last teaching's runs;
+	// ChanceModelID and AmountModelID the models plans use, changed only
+	// once both runs of a teaching succeed.
+	ChanceJobID, AmountJobID     string
+	ChanceModelID, AmountModelID string
+	Error                        string
+	CreatedBy                    string
+	Created                      time.Time
+	TaughtAt                     time.Time
+	Teaches                      int64
+	RepeatSeconds                int64
+	NextRun                      time.Time
+	TeamID                       string
+}
+
+// Upload reports whether the forecast's rows were uploaded, so they can't
+// be fetched again.
+func (f VisitForecast) Upload() bool { return f.Driver == "" }
+
+func visitForecastContext(id string) string { return "visit_forecasts.dsn:" + id }
+
+// VisitForecastDir is where forecasts' uploads live.
+func (s *Store) VisitForecastDir() string { return filepath.Join(s.Dir(), "visit_forecasts") }
+
+// VisitForecastOrdersPath and VisitForecastVisitsPath are where an
+// uploaded forecast's orders and visits are kept.
+func (s *Store) VisitForecastOrdersPath(id string) string {
+	return filepath.Join(s.VisitForecastDir(), id+".orders.csv")
+}
+
+func (s *Store) VisitForecastVisitsPath(id string) string {
+	return filepath.Join(s.VisitForecastDir(), id+".visits.csv")
+}
+
+func (s *Store) fromVisitForecast(r visitforecast.Row) (VisitForecast, error) {
+	dsn, err := s.openSecret(r.Dsn, visitForecastContext(r.ID))
+	if err != nil {
+		return VisitForecast{}, err
+	}
+	return VisitForecast{
+		ID: r.ID, Name: r.Name, Driver: r.Driver, DSN: dsn, OrdersQuery: r.OrdersQuery, VisitsQuery: r.VisitsQuery,
+		Findings: r.Findings, ChanceJobID: r.ChanceJobID, AmountJobID: r.AmountJobID,
+		ChanceModelID: r.ChanceModelID, AmountModelID: r.AmountModelID, Error: r.Error, CreatedBy: r.CreatedBy,
+		Created: r.CreateTime.UTC(), TaughtAt: timeOf(r.TaughtAt), Teaches: r.Teaches,
+		RepeatSeconds: r.RepeatSeconds, NextRun: timeOf(r.NextRun), TeamID: r.TeamID.V,
+	}, nil
+}
+
+// CreateVisitForecast saves a forecast, filling in ID and Created.
+// orders and visits, when set, are uploads kept as files.
+func (s *Store) CreateVisitForecast(ctx context.Context, f VisitForecast, orders, visits []byte) (VisitForecast, error) {
+	id, err := newID()
+	if err != nil {
+		return VisitForecast{}, err
+	}
+	f.ID, f.Created = id, now()
+	if f.TeamID == "" {
+		f.TeamID = DefaultTeam
+	}
+	if len(f.Findings) == 0 {
+		f.Findings = []byte("{}")
+	}
+	if err := os.MkdirAll(s.VisitForecastDir(), 0o700); err != nil {
+		return VisitForecast{}, fmt.Errorf("store: visit forecast folder: %w", err)
+	}
+	for path, b := range map[string][]byte{s.VisitForecastOrdersPath(id): orders, s.VisitForecastVisitsPath(id): visits} {
+		if b == nil {
+			continue
+		}
+		if err := writeFileAtomic(path, b); err != nil {
+			s.removeVisitForecastFiles(id)
+			return VisitForecast{}, fmt.Errorf("store: write visit forecast rows: %w", err)
+		}
+	}
+	dsn, err := s.box.Seal(f.DSN, visitForecastContext(id))
+	if err != nil {
+		s.removeVisitForecastFiles(id)
+		return VisitForecast{}, err
+	}
+	n := visitforecast.Create()
+	n.SetID(id)
+	n.SetCreateTime(f.Created)
+	n.SetName(f.Name)
+	n.SetTeamID(f.TeamID)
+	n.SetDriver(f.Driver)
+	n.SetDsn(dsn)
+	n.SetOrdersQuery(f.OrdersQuery)
+	n.SetVisitsQuery(f.VisitsQuery)
+	n.SetFindings(f.Findings)
+	n.SetCreatedBy(f.CreatedBy)
+	n.SetRepeatSeconds(f.RepeatSeconds)
+	if f.RepeatSeconds > 0 {
+		f.NextRun = f.Created.Add(time.Duration(f.RepeatSeconds) * time.Second)
+		n.SetNextRun(f.NextRun)
+	}
+	if _, err := n.Insert(ctx, s.ex); err != nil {
+		s.removeVisitForecastFiles(id)
+		return VisitForecast{}, fmt.Errorf("store: insert visit forecast: %w", err)
+	}
+	return f, nil
+}
+
+// GetVisitForecast returns one forecast.
+func (s *Store) GetVisitForecast(ctx context.Context, id string) (VisitForecast, error) {
+	r, ok, err := visitforecast.New().Where(visitforecast.ID.Eq(id)).One(ctx, s.ex)
+	if err != nil {
+		return VisitForecast{}, err
+	}
+	if !ok {
+		return VisitForecast{}, ErrNotFound
+	}
+	return s.fromVisitForecast(r)
+}
+
+// ListVisitForecasts returns a team's forecasts, newest first.
+func (s *Store) ListVisitForecasts(ctx context.Context, teamID string) ([]VisitForecast, error) {
+	rows, err := visitforecast.New().
+		Where(visitforecast.TeamID.Eq(teamID)).
+		Order(visitforecast.CreateTime.Desc(), visitforecast.ID.Desc()).
+		Limit(1000).
+		All(ctx, s.ex, nil)
+	if err != nil {
+		return nil, fmt.Errorf("store: list visit forecasts: %w", err)
+	}
+	out := make([]VisitForecast, 0, len(rows))
+	for _, r := range rows {
+		f, err := s.fromVisitForecast(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+// SetVisitForecastFindings records what the history showed.
+func (s *Store) SetVisitForecastFindings(ctx context.Context, id string, findings []byte) error {
+	m := visitforecast.MutateKey(id)
+	m.SetFindings(findings)
+	return forecastUpdate(ctx, s, m)
+}
+
+// TaughtVisitForecast records a teaching that started its two runs, or,
+// with failure set, why it couldn't start; and when it is next taught.
+func (s *Store) TaughtVisitForecast(ctx context.Context, f VisitForecast, findings []byte, chanceJob, amountJob, failure string) error {
+	m := visitforecast.MutateKey(f.ID)
+	if findings != nil {
+		m.SetFindings(findings)
+	}
+	m.SetError(failure)
+	if failure == "" {
+		m.SetChanceJobID(chanceJob)
+		m.SetAmountJobID(amountJob)
+		m.SetTaughtAt(now())
+		m.SetTeaches(f.Teaches + 1)
+	}
+	if f.RepeatSeconds > 0 {
+		m.SetNextRun(now().Add(time.Duration(f.RepeatSeconds) * time.Second))
+	}
+	return forecastUpdate(ctx, s, m)
+}
+
+// SetVisitForecastModels sets the models plans use.
+func (s *Store) SetVisitForecastModels(ctx context.Context, id, chance, amount string) error {
+	m := visitforecast.MutateKey(id)
+	m.SetChanceModelID(chance)
+	m.SetAmountModelID(amount)
+	return forecastUpdate(ctx, s, m)
+}
+
+// SetVisitForecastRepeat sets how often a forecast is taught again; 0
+// stops it.
+func (s *Store) SetVisitForecastRepeat(ctx context.Context, id string, seconds int64) error {
+	m := visitforecast.MutateKey(id)
+	m.SetRepeatSeconds(seconds)
+	if seconds > 0 {
+		m.SetNextRun(now().Add(time.Duration(seconds) * time.Second))
+	} else {
+		m.SetNextRunNull()
+	}
+	return forecastUpdate(ctx, s, m)
+}
+
+// DueVisitForecasts returns the forecasts due to be taught again at at,
+// and moves each one's next time on by its interval, so another server
+// doesn't take it too. A forecast another server moved first is left out.
+func (s *Store) DueVisitForecasts(ctx context.Context, at time.Time) ([]VisitForecast, error) {
+	rows, err := visitforecast.New().
+		Where(visitforecast.RepeatSeconds.Gt(0), visitforecast.NextRun.IsNotNull(), visitforecast.NextRun.Lte(at)).
+		Order(visitforecast.NextRun.Asc(), visitforecast.ID.Asc()).
+		Limit(20).
+		All(ctx, s.ex, nil)
+	if err != nil {
+		return nil, fmt.Errorf("store: due visit forecasts: %w", err)
+	}
+	var out []VisitForecast
+	for _, r := range rows {
+		var m visitforecast.Mut
+		m.SetNextRun(at.Add(time.Duration(r.RepeatSeconds) * time.Second))
+		n, err := visitforecast.New().Where(visitforecast.ID.Eq(r.ID), visitforecast.NextRun.Eq(r.NextRun.V)).UpdateAll(ctx, s.ex, m)
+		if err != nil {
+			return nil, fmt.Errorf("store: due visit forecasts: %w", err)
+		}
+		if n == 0 {
+			continue
+		}
+		f, err := s.fromVisitForecast(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+// DeleteVisitForecast removes a forecast and its files. Its runs and
+// models stay, as any run's do.
+func (s *Store) DeleteVisitForecast(ctx context.Context, id string) error {
+	n, err := visitforecast.New().Where(visitforecast.ID.Eq(id)).DeleteAll(ctx, s.ex)
+	if err != nil {
+		return fmt.Errorf("store: delete visit forecast: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return s.removeVisitForecastFiles(id)
+}
+
+func (s *Store) removeVisitForecastFiles(id string) error {
+	for _, p := range []string{s.VisitForecastOrdersPath(id), s.VisitForecastVisitsPath(id)} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+func forecastUpdate(ctx context.Context, s *Store, m visitforecast.Mut) error {
+	if err := m.Update(ctx, s.ex); err != nil {
+		if errors.Is(err, runtime.ErrNoRow) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("store: update visit forecast: %w", err)
+	}
+	return nil
+}

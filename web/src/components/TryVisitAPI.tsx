@@ -17,7 +17,7 @@ const methods: Record<Call, string> = { plan: "GetVisitPlan", people: "ListPlanS
 
 // Shapes of the JSON answers the records tab reads. Connect's JSON leaves
 // out empty fields, so every field may be missing.
-type JCustomer = { id?: string; name?: string; latitude?: number; longitude?: number; chance?: number; mustVisit?: boolean; orderValue?: number };
+type JCustomer = { id?: string; name?: string; latitude?: number; longitude?: number; chance?: number; mustVisit?: boolean; orderValue?: number; expectedSales?: number; reason?: string };
 type JVisit = { customer?: JCustomer; arriveMinute?: number; leaveMinute?: number; kmFromPrevious?: number };
 type JDay = { day?: number; date?: string; visits?: JVisit[] };
 type JPerson = { id?: string; name?: string; area?: string; customers?: number; visits?: number; km?: number; covered?: number; problem?: string };
@@ -172,6 +172,7 @@ function Visits({ json }: { json: unknown }) {
   const days = ((json as { salesperson?: { days?: JDay[] } })?.salesperson?.days ?? []).filter((d) => (d.visits ?? []).length > 0);
   if (days.length === 0) return <Text size="sm" c="dimmed">{t("No visits for this salesperson in this plan.")}</Text>;
   const valued = days.some((d) => d.visits!.some((v) => (v.customer?.orderValue ?? 0) > 0));
+  const reasoned = days.some((d) => d.visits!.some((v) => !!v.customer?.reason));
   const n = days.reduce((s, d) => s + d.visits!.length, 0);
   return (
     <Stack gap="xs">
@@ -182,7 +183,8 @@ function Visits({ json }: { json: unknown }) {
             <Table.Tr>
               <Table.Th>{t("Day")}</Table.Th><Table.Th ta="right">#</Table.Th><Table.Th>{t("Time")}</Table.Th><Table.Th>{t("Customer")}</Table.Th>
               <Table.Th>{t("Location")}</Table.Th><Table.Th ta="right">{t("Km")}</Table.Th><Table.Th ta="right">{t("Chance")}</Table.Th>
-              {valued && <Table.Th ta="right">{t("Order value")}</Table.Th>}
+              {valued && <Table.Th ta="right">{reasoned ? t("Likely amount") : t("Order value")}</Table.Th>}
+              {reasoned && <Table.Th>{t("Why")}</Table.Th>}
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -202,6 +204,7 @@ function Visits({ json }: { json: unknown }) {
                   <Table.Td ta="right">{(v.kmFromPrevious ?? 0).toFixed(1)}</Table.Td>
                   <Table.Td ta="right">{percent(c.chance ?? 0)}</Table.Td>
                   {valued && <Table.Td ta="right">{(c.orderValue ?? 0).toLocaleString()}</Table.Td>}
+                  {reasoned && <Table.Td miw={220}><Text size="xs">{c.reason}</Text></Table.Td>}
                 </Table.Tr>
               );
             }))}

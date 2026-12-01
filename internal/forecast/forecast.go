@@ -1,0 +1,425 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server, a server that trains, serves and manages mimir models,
+// created and owned by Gembit Soultan Shirazi.
+// It is free to use for personal and other noncommercial purposes, for
+// nonprofits, and for companies with fewer than 100 people and under
+// 1,000,000 USD in yearly revenue, under the PolyForm Noncommercial and
+// PolyForm Small Business licenses. Any other use needs a commercial
+// license from Gembit Soultan Shirazi. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+// Package forecast turns a sales team's order and visit history into what
+// visit planning needs: the examples two models learn from (will a
+// customer order within the next N days, and how much), and, for today,
+// each customer's numbers, how their orders are moving, and a reason a
+// salesperson can read.
+//
+// Days are whole days counted from 1970-01-01, so a customer's history is
+// a list of numbers and the package needs no time zone.
+package forecast
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Column names the models read. The window and the yes-or-no label use
+// the names of the "Who to visit next" template, so plan making fills in
+// the window for a model taught here as it does for one taught there.
+const (
+	ColCustomer     = "customer_id"
+	ColSnapshot     = "snapshot_date"
+	ColWindow       = "visit_window_days"
+	ColBuys         = "buys_in_window"
+	ColAmount       = "amount_in_window"
+	ColSinceOrder   = "days_since_last_order"
+	ColGap          = "avg_days_between_orders"
+	ColOrders30     = "orders_last_30d"
+	ColOrders90     = "orders_last_90d"
+	ColTotal90      = "order_total_last_90d"
+	ColAvgAmount    = "avg_order_amount"
+	ColTrend        = "trend_pct"
+	ColDue          = "due_ratio"
+	ColSinceVisit   = "days_since_last_visit"
+	ColVisits30     = "visits_last_30d"
+	ColVisitNoOrder = "visits_without_order_90d"
+)
+
+// FeatureColumns are the columns a customer is described by, in order.
+var FeatureColumns = []string{ColSinceOrder, ColGap, ColOrders30, ColOrders90, ColTotal90, ColAvgAmount, ColTrend, ColDue, ColSinceVisit, ColVisits30, ColVisitNoOrder}
+
+// Windows are the window lengths examples are made for, in days; a model
+// taught on them answers for any window from 1 to 31 days.
+var Windows = []int{1, 2, 3, 5, 7, 10, 14, 21, 31}
+
+const (
+	// MaxWindow is the longest window, in days.
+	MaxWindow = 31
+	// never stands for "no order yet" or "no visit yet", in days.
+	never = 365
+	// MinHistoryDays is how much order history teaching needs: three
+	// months, so a customer's last 90 days can be seen whole.
+	MinHistoryDays = 90
+	// Boosts for customers whose orders are falling or stopped, so a
+	// visit can win them back before they're gone.
+	BoostDropping = 1.4
+	BoostStopped  = 1.6
+)
+
+// Order is one order: the day it was placed and its amount.
+type Order struct {
+	Day    int
+	Amount float64
+}
+
+// Visit is one visit: its day, and whether an order was taken on it.
+type Visit struct {
+	Day     int
+	Ordered bool
+	// Known is false when the visits table doesn't say how it went.
+	Known bool
+}
+
+// Customer is one customer's history, oldest first.
+type Customer struct {
+	ID     string
+	Orders []Order
+	Visits []Visit
+}
+
+// History is everyone's orders and visits.
+type History struct {
+	Customers map[string]*Customer
+	// First and Last are the first and last days with an order or visit.
+	First, Last int
+	Orders      int
+	Visits      int
+	// Skipped counts rows that couldn't be read, such as no customer or
+	// no date.
+	Skipped int
+}
+
+// Day is the whole day t falls on.
+func Day(t time.Time) int {
+	y, m, d := t.Date()
+	return int(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400)
+}
+
+// Date is the date of day d, as YYYY-MM-DD.
+func Date(d int) string { return time.Unix(int64(d)*86400, 0).UTC().Format(time.DateOnly) }
+
+// Column names people use, first match wins.
+var (
+	colCustomer = []string{"customer_id", "customer", "customer_code", "outlet_id", "store_id", "account_id"}
+	colOrderDay = []string{"order_date", "date", "ordered_at", "created_at", "invoice_date", "order_time"}
+	colAmount   = []string{"amount", "total", "order_total", "order_amount", "value", "net_amount", "revenue"}
+	colVisitDay = []string{"visit_date", "date", "visited_at", "visit_time", "check_in", "created_at"}
+	colOutcome  = []string{"outcome", "result", "status"}
+)
+
+func columnIndex(header []string, names []string) int {
+	for _, n := range names {
+		for i, h := range header {
+			if strings.EqualFold(strings.TrimSpace(h), n) {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func cell(row []string, i int) string {
+	if i < 0 || i >= len(row) {
+		return ""
+	}
+	return strings.TrimSpace(row[i])
+}
+
+var dateLayouts = []string{time.DateOnly, time.RFC3339, time.DateTime, "2006-01-02T15:04:05", "2006-01-02 15:04:05.999999", "2006/01/02", "02/01/2006", "2/1/2006", "02-01-2006"}
+
+// parseDay reads a date the ways tables and databases write them.
+func parseDay(s string) (int, bool) {
+	if s == "" {
+		return 0, false
+	}
+	for _, l := range dateLayouts {
+		if t, err := time.Parse(l, s); err == nil {
+			return Day(t), true
+		}
+	}
+	// A timestamp with a zone name or more digits: the date part is enough.
+	if len(s) >= 10 {
+		if t, err := time.Parse(time.DateOnly, s[:10]); err == nil {
+			return Day(t), true
+		}
+	}
+	return 0, false
+}
+
+// ordered reads an outcome: true when it says an order was taken.
+func ordered(s string) (yes, known bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	switch s {
+	case "":
+		return false, false
+	case "ordered", "order", "yes", "y", "true", "1", "sold", "sale", "pesan", "order_taken", "closed_won", "won":
+		return true, true
+	}
+	return false, true
+}
+
+func readCSV(b []byte) ([]string, [][]string, error) {
+	r := csv.NewReader(bytes.NewReader(b))
+	r.FieldsPerRecord = -1
+	r.ReuseRecord = false
+	header, err := r.Read()
+	if errors.Is(err, io.EOF) {
+		return nil, nil, errors.New("the table is empty")
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("the table can't be read: %w", err)
+	}
+	if len(header) > 0 {
+		header[0] = strings.TrimPrefix(header[0], "\ufeff")
+	}
+	var rows [][]string
+	for {
+		row, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("the table can't be read: %w", err)
+		}
+		rows = append(rows, row)
+	}
+	return header, rows, nil
+}
+
+// Read reads the orders and visits tables (CSV with a header row). The
+// orders need a customer id, a date and an amount; the visits a customer
+// id and a date, and an outcome column ("ordered" or not) when it is
+// known. Visits may be nil.
+func Read(orders, visits []byte) (*History, error) {
+	h := &History{Customers: map[string]*Customer{}, First: math.MaxInt, Last: math.MinInt}
+	get := func(id string) *Customer {
+		c := h.Customers[id]
+		if c == nil {
+			c = &Customer{ID: id}
+			h.Customers[id] = c
+		}
+		return c
+	}
+	see := func(d int) { h.First, h.Last = min(h.First, d), max(h.Last, d) }
+
+	header, rows, err := readCSV(orders)
+	if err != nil {
+		return nil, fmt.Errorf("orders: %w", err)
+	}
+	cc, cd, ca := columnIndex(header, colCustomer), columnIndex(header, colOrderDay), columnIndex(header, colAmount)
+	var missing []string
+	if cc < 0 {
+		missing = append(missing, "customer_id")
+	}
+	if cd < 0 {
+		missing = append(missing, "order_date")
+	}
+	if ca < 0 {
+		missing = append(missing, "amount")
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("the orders need the columns %s", strings.Join(missing, ", "))
+	}
+	for _, row := range rows {
+		id := cell(row, cc)
+		d, ok := parseDay(cell(row, cd))
+		a, err := strconv.ParseFloat(strings.ReplaceAll(cell(row, ca), ",", ""), 64)
+		if id == "" || !ok || err != nil || math.IsNaN(a) || math.IsInf(a, 0) {
+			h.Skipped++
+			continue
+		}
+		c := get(id)
+		c.Orders = append(c.Orders, Order{Day: d, Amount: a})
+		h.Orders++
+		see(d)
+	}
+	if h.Orders == 0 {
+		return nil, errors.New("no order could be read: each needs a customer_id, an order_date and an amount")
+	}
+
+	if len(visits) > 0 {
+		header, rows, err := readCSV(visits)
+		if err != nil {
+			return nil, fmt.Errorf("visits: %w", err)
+		}
+		cc, cd, co := columnIndex(header, colCustomer), columnIndex(header, colVisitDay), columnIndex(header, colOutcome)
+		if cc < 0 || cd < 0 {
+			return nil, errors.New("the visits need the columns customer_id and visit_date")
+		}
+		for _, row := range rows {
+			id := cell(row, cc)
+			d, ok := parseDay(cell(row, cd))
+			if id == "" || !ok {
+				h.Skipped++
+				continue
+			}
+			yes, known := ordered(cell(row, co))
+			c := get(id)
+			c.Visits = append(c.Visits, Visit{Day: d, Ordered: yes, Known: known})
+			h.Visits++
+			see(d)
+		}
+	}
+	for _, c := range h.Customers {
+		slices.SortStableFunc(c.Orders, func(a, b Order) int { return cmp.Compare(a.Day, b.Day) })
+		slices.SortStableFunc(c.Visits, func(a, b Visit) int { return cmp.Compare(a.Day, b.Day) })
+	}
+	return h, nil
+}
+
+// Features are one customer's numbers on a day, from what happened before
+// it.
+type Features struct {
+	SinceOrder   float64 // days since the last order; never with none
+	Gap          float64 // average days between orders over the last year; never with fewer than two
+	Orders30     float64
+	Orders90     float64
+	Total90      float64
+	AvgAmount    float64 // average order over the last year
+	Trend        float64 // percent change of the last 90 days' total on the 90 days before
+	Due          float64 // SinceOrder / Gap: past 1 means an order is overdue
+	SinceVisit   float64
+	Visits30     float64
+	VisitNoOrder float64 // visits in the last 90 days without an order on the day
+	// Before90 is the total of the 90 days before the last 90; Orders180
+	// the orders in the last 180 days. Not read by the models.
+	Before90  float64
+	Orders180 float64
+}
+
+// Values are f's numbers in the order of FeatureColumns.
+func (f Features) Values() []float64 {
+	return []float64{f.SinceOrder, f.Gap, f.Orders30, f.Orders90, f.Total90, f.AvgAmount, f.Trend, f.Due, f.SinceVisit, f.Visits30, f.VisitNoOrder}
+}
+
+// Map is f by column name, as text, for asking a model.
+func (f Features) Map() map[string]string {
+	out := make(map[string]string, len(FeatureColumns))
+	for i, v := range f.Values() {
+		out[FeatureColumns[i]] = num(v)
+	}
+	return out
+}
+
+func num(v float64) string { return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64) }
+
+// At describes c on day day, from orders and visits before it.
+func (c *Customer) At(day int) Features {
+	f := Features{SinceOrder: never, Gap: never, SinceVisit: never}
+	last, count, sum := -1, 0, 0.0
+	firstYear := -1
+	for _, o := range c.Orders {
+		if o.Day >= day {
+			break
+		}
+		ago := day - o.Day
+		if ago <= 30 {
+			f.Orders30++
+		}
+		if ago <= 90 {
+			f.Orders90++
+			f.Total90 += o.Amount
+		} else if ago <= 180 {
+			f.Before90 += o.Amount
+		}
+		if ago <= 180 {
+			f.Orders180++
+		}
+		if ago <= 365 {
+			count++
+			sum += o.Amount
+			if firstYear < 0 {
+				firstYear = o.Day
+			}
+		}
+		last = o.Day
+	}
+	if last >= 0 {
+		f.SinceOrder = float64(min(day-last, never))
+	}
+	if count > 0 {
+		f.AvgAmount = sum / float64(count)
+	}
+	if count >= 2 && last > firstYear {
+		f.Gap = float64(last-firstYear) / float64(count-1)
+	}
+	if f.Gap < never {
+		f.Due = f.SinceOrder / math.Max(f.Gap, 1)
+	}
+	switch {
+	case f.Before90 > 0:
+		f.Trend = math.Max(-100, math.Min(300, (f.Total90-f.Before90)/f.Before90*100))
+	case f.Total90 > 0 && c.ordersBefore(day-90):
+		f.Trend = 100
+	}
+	for _, v := range c.Visits {
+		if v.Day >= day {
+			break
+		}
+		ago := day - v.Day
+		f.SinceVisit = float64(min(ago, never))
+		if ago <= 30 {
+			f.Visits30++
+		}
+		if ago <= 90 && !c.orderedOn(v) {
+			f.VisitNoOrder++
+		}
+	}
+	return f
+}
+
+// ordersBefore says whether c ordered before day.
+func (c *Customer) ordersBefore(day int) bool { return len(c.Orders) > 0 && c.Orders[0].Day < day }
+
+// orderedOn says whether a visit took an order: as the visit says, or an
+// order the same day.
+func (c *Customer) orderedOn(v Visit) bool {
+	if v.Known {
+		return v.Ordered
+	}
+	_, found := slices.BinarySearchFunc(c.Orders, v.Day, func(o Order, d int) int { return cmp.Compare(o.Day, d) })
+	return found
+}
+
+// window sums c's orders in [day, day+n).
+func (c *Customer) window(day, n int) (orders int, amount float64) {
+	i, _ := slices.BinarySearchFunc(c.Orders, day, func(o Order, d int) int { return cmp.Compare(o.Day, d) })
+	for ; i < len(c.Orders) && c.Orders[i].Day < day+n; i++ {
+		orders++
+		amount += c.Orders[i].Amount
+	}
+	return orders, amount
+}
+
+// start is the first day c was seen.
+func (c *Customer) start() int {
+	s := math.MaxInt
+	if len(c.Orders) > 0 {
+		s = c.Orders[0].Day
+	}
+	if len(c.Visits) > 0 {
+		s = min(s, c.Visits[0].Day)
+	}
+	return s
+}

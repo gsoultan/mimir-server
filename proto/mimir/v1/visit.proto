@@ -59,6 +59,31 @@ service VisitService {
   rpc GetVisitPlanExample(GetVisitPlanExampleRequest) returns (GetVisitPlanExampleResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+
+  // A visit forecast learns from the team's orders and visits which
+  // customers will likely order in the coming days, and how much, and
+  // why. A plan with a forecast_id ranks its customers by it: the chance
+  // they order within the plan's days times the amount they'd likely
+  // order, more for customers whose orders are falling or stopped.
+  //
+  // CreateVisitForecast reads the orders and visits and says what they
+  // show, without teaching; TeachVisitForecast starts the two training
+  // runs; repeat_seconds teaches it again on fresh rows that often.
+  rpc CreateVisitForecast(CreateVisitForecastRequest) returns (CreateVisitForecastResponse);
+  rpc ListVisitForecasts(ListVisitForecastsRequest) returns (ListVisitForecastsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetVisitForecast(GetVisitForecastRequest) returns (GetVisitForecastResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc TeachVisitForecast(TeachVisitForecastRequest) returns (TeachVisitForecastResponse);
+  rpc SetVisitForecastRepeat(SetVisitForecastRepeatRequest) returns (SetVisitForecastRepeatResponse);
+  rpc DeleteVisitForecast(DeleteVisitForecastRequest) returns (DeleteVisitForecastResponse);
+  // GetVisitForecastExample returns a made-up year of orders and visits
+  // for the customers of GetVisitPlanExample, to try a forecast with.
+  rpc GetVisitForecastExample(GetVisitForecastExampleRequest) returns (GetVisitForecastExampleResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // VisitStop is a customer or lead to visit.
@@ -200,6 +225,11 @@ message VisitPlanSettings {
   double speed_kmh = 14;
   double road_factor = 15;
   int32 visit_minutes = 16;
+  // forecast_id ranks the customers by a taught visit forecast in place
+  // of model_id: each customer's chance of ordering within the plan's
+  // days times the amount they would likely order, with a reason. The
+  // customers are matched to its orders by customer_id.
+  string forecast_id = 17;
 }
 
 // VisitPlan is a saved plan and the summary of its last run.
@@ -259,6 +289,10 @@ message VisitPlan {
   string salespeople_source = 37;
   // schedule is when it is made again, when on a schedule.
   PlanSchedule schedule = 38;
+  // forecast_id and forecast_name are the visit forecast that ranks the
+  // customers, when one does.
+  string forecast_id = 39;
+  string forecast_name = 40;
 }
 
 message AreaCount {
@@ -296,8 +330,18 @@ message PlannedCustomer {
   double chance = 5;
   bool must_visit = 6;
   // order_value is the customer's order value, from an order_value
-  // column; with one, customers rank by chance times order value.
+  // column; with one, customers rank by chance times order value. With a
+  // forecast it is the amount they would likely order.
   double order_value = 7;
+  // With a forecast: expected_sales is chance times order_value; reason
+  // says why they are worth a visit; trend_pct is how their last 90 days
+  // of orders compare with the 90 before, in percent; likely_day is the
+  // day of the plan, from 1, their next order is due by their usual gap,
+  // 0 when not known or later.
+  double expected_sales = 8;
+  string reason = 9;
+  double trend_pct = 10;
+  int32 likely_day = 11;
 }
 
 message DayVisit {
@@ -466,4 +510,139 @@ message GetVisitPlanExampleResponse {
   // customers_name and salespeople_name are file names to save them as.
   string customers_name = 4;
   string salespeople_name = 5;
+}
+
+// VisitForecast learns who will likely order soon, and how much.
+message VisitForecast {
+  string id = 1;
+  string name = 2;
+  // source is "upload" or "database"; source_detail says which, in words.
+  string source = 3;
+  string source_detail = 4;
+  VisitForecastFindings findings = 5;
+  // status is the teaching's: the two runs together. ready says plans can
+  // use it: both models of a teaching were made.
+  JobStatus status = 6;
+  bool ready = 7;
+  string chance_job_id = 8;
+  string amount_job_id = 9;
+  string chance_model_id = 10;
+  string amount_model_id = 11;
+  // chance_score and amount_mae are how the models did on the latest
+  // weeks, kept aside while they learned: the share of yes and no answered
+  // right, and how far off the amounts were on average, in the orders'
+  // own money. chance_baseline is the share always answering the most
+  // common answer gets right: the score to beat.
+  double chance_score = 12;
+  double amount_mae = 13;
+  double chance_baseline = 21;
+  // error is why the last teaching couldn't start.
+  string error = 14;
+  string created_by = 15;
+  google.protobuf.Timestamp create_time = 16;
+  google.protobuf.Timestamp taught_time = 17;
+  int32 teaches = 18;
+  int64 repeat_seconds = 19;
+  google.protobuf.Timestamp next_run_time = 20;
+}
+
+// VisitForecastFindings are what the orders and visits show.
+message VisitForecastFindings {
+  // from and to are the first and last dates, YYYY-MM-DD.
+  string from = 1;
+  string to = 2;
+  int32 days = 3;
+  int32 customers = 4;
+  int32 orders = 5;
+  int32 visits = 6;
+  // skipped counts rows that couldn't be read.
+  int32 skipped = 7;
+  // order_delay_days is how many days after a visit its order usually
+  // shows up (90th percentile); teaching leaves out the last that many
+  // days, whose orders may not be in yet. same_day is the share of
+  // orders after a visit that came on the visit's day; visited the share
+  // of orders with a visit in the week before.
+  int32 order_delay_days = 8;
+  double same_day = 9;
+  double visited = 10;
+  // median_gap_days is the median of customers' average days between
+  // orders.
+  double median_gap_days = 11;
+  int32 growing = 12;
+  int32 dropping = 13;
+  int32 stopped = 14;
+  // problem says why it can't be taught yet; empty when it can.
+  string problem = 15;
+  // examples and bought are the last teaching's rows and the share of
+  // them where the customer ordered.
+  int64 examples = 16;
+  double bought = 17;
+}
+
+message CreateVisitForecastRequest {
+  string name = 1;
+  // One source: orders_csv and visits_csv, tables; or connection with
+  // orders_query and visits_query (admins only). Orders need customer_id,
+  // order_date and amount; visits customer_id, visit_date and, when it
+  // is known, outcome ("ordered" or not). Visits may be left out.
+  bytes orders_csv = 2;
+  bytes visits_csv = 3;
+  Connection connection = 4;
+  string orders_query = 5;
+  string visits_query = 6;
+  // teach starts teaching at once when the history is enough.
+  bool teach = 7;
+  // repeat_seconds teaches it again that often on fresh rows from the
+  // database, such as 604800 for every week; 0 never.
+  int64 repeat_seconds = 8;
+}
+
+message CreateVisitForecastResponse {
+  VisitForecast forecast = 1;
+}
+
+message ListVisitForecastsRequest {}
+
+message ListVisitForecastsResponse {
+  repeated VisitForecast forecasts = 1;
+}
+
+message GetVisitForecastRequest {
+  string id = 1;
+}
+
+message GetVisitForecastResponse {
+  VisitForecast forecast = 1;
+}
+
+message TeachVisitForecastRequest {
+  string id = 1;
+}
+
+message TeachVisitForecastResponse {
+  VisitForecast forecast = 1;
+}
+
+message SetVisitForecastRepeatRequest {
+  string id = 1;
+  int64 repeat_seconds = 2;
+}
+
+message SetVisitForecastRepeatResponse {
+  VisitForecast forecast = 1;
+}
+
+message DeleteVisitForecastRequest {
+  string id = 1;
+}
+
+message DeleteVisitForecastResponse {}
+
+message GetVisitForecastExampleRequest {}
+
+message GetVisitForecastExampleResponse {
+  bytes orders_csv = 1;
+  bytes visits_csv = 2;
+  string orders_name = 3;
+  string visits_name = 4;
 }

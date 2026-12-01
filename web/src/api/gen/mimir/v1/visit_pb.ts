@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mimir/v1/visit.proto.
  */
 export const file_mimir_v1_visit: GenFile = /*@__PURE__*/
-  fileDesc("ChRtaW1pci92MS92aXNpdC5wcm90bxIIbWltaXIudjEiygEKCVZpc2l0U3RvcBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGxhdGl0dWRlGAMgASgBEhEKCWxvbmdpdHVkZRgEIAEoARIQCghwcmlvcml0eRgFIAEoARIVCg12aXNpdF9taW51dGVzGAYgASgFEhMKC29wZW5fbWludXRlGAcgASgFEhQKDGNsb3NlX21pbnV0ZRgIIAEoBRIWCg5zYWxlc3BlcnNvbl9pZBgJIAEoCRISCgptdXN0X3Zpc2l0GAogASgIIqwBCgtTYWxlc3BlcnNvbhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhYKDnN0YXJ0X2xhdGl0dWRlGAMgASgBEhcKD3N0YXJ0X2xvbmdpdHVkZRgEIAEoARIYChBkYXlfc3RhcnRfbWludXRlGAUgASgFEhYKDmRheV9lbmRfbWludXRlGAYgASgFEhIKCm1heF92aXNpdHMYByABKAUSDAoEYXJlYRgIIAEoCSKZAQoRUGxhblZpc2l0c1JlcXVlc3QSIgoFc3RvcHMYASADKAsyEy5taW1pci52MS5WaXNpdFN0b3ASKgoLc2FsZXNwZW9wbGUYAiADKAsyFS5taW1pci52MS5TYWxlc3BlcnNvbhIMCgRkYXlzGAMgASgFEhEKCXNwZWVkX2ttaBgEIAEoARITCgtyb2FkX2ZhY3RvchgFIAEoASJmCgxQbGFubmVkVmlzaXQSDwoHc3RvcF9pZBgBIAEoCRIVCg1hcnJpdmVfbWludXRlGAIgASgFEhQKDGxlYXZlX21pbnV0ZRgDIAEoBRIYChBrbV9mcm9tX3ByZXZpb3VzGAQgASgBInQKBVJvdXRlEhYKDnNhbGVzcGVyc29uX2lkGAEgASgJEgsKA2RheRgCIAEoBRImCgZ2aXNpdHMYAyADKAsyFi5taW1pci52MS5QbGFubmVkVmlzaXQSCgoCa20YBCABKAESEgoKZW5kX21pbnV0ZRgFIAEoBSKVAQoSUGxhblZpc2l0c1Jlc3BvbnNlEh8KBnJvdXRlcxgBIAMoCzIPLm1pbWlyLnYxLlJvdXRlEhoKEnVucGxhbm5lZF9zdG9wX2lkcxgCIAMoCRIQCgh0b3RhbF9rbRgDIAEoARIYChBwbGFubmVkX3ByaW9yaXR5GAQgASgBEhYKDnRvdGFsX3ByaW9yaXR5GAUgASgBIqMDChFWaXNpdFBsYW5TZXR0aW5ncxIQCghtb2RlbF9pZBgBIAEoCRIVCg1jdXN0b21lcnNfY3N2GAIgASgMEigKCmNvbm5lY3Rpb24YAyABKAsyFC5taW1pci52MS5Db25uZWN0aW9uEhcKD2N1c3RvbWVyc19xdWVyeRgEIAEoCRIcChRjdXN0b21lcnNfZGF0YXNldF9pZBgFIAEoCRIqCgtzYWxlc3Blb3BsZRgGIAMoCzIVLm1pbWlyLnYxLlNhbGVzcGVyc29uEhcKD3NhbGVzcGVvcGxlX2NzdhgHIAEoDBIZChFzYWxlc3Blb3BsZV9xdWVyeRgIIAEoCRIMCgRkYXlzGAkgASgFEhIKCnN0YXJ0X2RhdGUYCiABKAkSEQoJdGltZV96b25lGAsgASgJEhUKDXNraXBfd2Vla2RheXMYDCADKAUSGQoRc2tpcF92aXNpdGVkX2RheXMYDSABKAUSEQoJc3BlZWRfa21oGA4gASgBEhMKC3JvYWRfZmFjdG9yGA8gASgBEhUKDXZpc2l0X21pbnV0ZXMYECABKAUi8wYKCVZpc2l0UGxhbhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCG1vZGVsX2lkGAMgASgJEhIKCm1vZGVsX25hbWUYBCABKAkSDgoGc291cmNlGAUgASgJEhUKDXNvdXJjZV9kZXRhaWwYBiABKAkSIwoGc3RhdHVzGAcgASgOMhMubWltaXIudjEuSm9iU3RhdHVzEg0KBWVycm9yGAggASgJEg0KBXN0YWdlGAkgASgJEgwKBGRvbmUYCiABKAMSDQoFdG90YWwYCyABKAMSDAoEZGF5cxgMIAEoBRIVCg1za2lwX3dlZWtkYXlzGA0gAygFEhkKEXNraXBfdmlzaXRlZF9kYXlzGA4gASgFEhEKCXRpbWVfem9uZRgPIAEoCRISCgpzdGFydF9kYXRlGBAgASgJEhAKCGVuZF9kYXRlGBEgASgJEhEKCWN1c3RvbWVycxgSIAEoAxIQCghsZWZ0X291dBgTIAEoAxISCgp1bmFzc2lnbmVkGBQgASgDEhAKCHVucGxhY2VkGBUgASgDEg4KBmZhaWxlZBgWIAEoAxITCgtzYWxlc3Blb3BsZRgXIAEoAxIOCgZ2aXNpdHMYGCABKAMSCgoCa20YGSABKAESDwoHY292ZXJlZBgaIAEoARIRCgluZWVkX2xvb2sYGyABKAMSEAoId2FybmluZ3MYHCADKAkSIgoFYXJlYXMYHSADKAsyEy5taW1pci52MS5BcmVhQ291bnQSEgoKY3JlYXRlZF9ieRgeIAEoCRIvCgtjcmVhdGVfdGltZRgfIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKc3RhcnRfdGltZRggIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kX3RpbWUYISABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKDnJlcGVhdF9zZWNvbmRzGCIgASgDEjEKDW5leHRfcnVuX3RpbWUYIyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBHJ1bnMYJCABKAUSGgoSc2FsZXNwZW9wbGVfc291cmNlGCUgASgJEigKCHNjaGVkdWxlGCYgASgLMhYubWltaXIudjEuUGxhblNjaGVkdWxlIi4KCUFyZWFDb3VudBIMCgRhcmVhGAEgASgJEhMKC3NhbGVzcGVvcGxlGAIgASgFIp8BCg9QbGFuU2FsZXNwZXJzb24SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIMCgRhcmVhGAMgASgJEhEKCWN1c3RvbWVycxgEIAEoBRIOCgZ2aXNpdHMYBSABKAUSCgoCa20YBiABKAESDwoHY292ZXJlZBgHIAEoARITCgtsaWtlbHlfbGVmdBgIIAEoBRIPCgdwcm9ibGVtGAkgASgJIokBCg9QbGFubmVkQ3VzdG9tZXISCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIQCghsYXRpdHVkZRgDIAEoARIRCglsb25naXR1ZGUYBCABKAESDgoGY2hhbmNlGAUgASgBEhIKCm11c3RfdmlzaXQYBiABKAgSEwoLb3JkZXJfdmFsdWUYByABKAEifgoIRGF5VmlzaXQSKwoIY3VzdG9tZXIYASABKAsyGS5taW1pci52MS5QbGFubmVkQ3VzdG9tZXISFQoNYXJyaXZlX21pbnV0ZRgCIAEoBRIUCgxsZWF2ZV9taW51dGUYAyABKAUSGAoQa21fZnJvbV9wcmV2aW91cxgEIAEoASJoCgdQbGFuRGF5EgsKA2RheRgBIAEoBRIMCgRkYXRlGAIgASgJEiIKBnZpc2l0cxgDIAMoCzISLm1pbWlyLnYxLkRheVZpc2l0EgoKAmttGAQgASgBEhIKCmVuZF9taW51dGUYBSABKAUi9QEKD1NhbGVzcGVyc29uUGxhbhIuCgtzYWxlc3BlcnNvbhgBIAEoCzIZLm1pbWlyLnYxLlBsYW5TYWxlc3BlcnNvbhIWCg5zdGFydF9sYXRpdHVkZRgCIAEoARIXCg9zdGFydF9sb25naXR1ZGUYAyABKAESGAoQZGF5X3N0YXJ0X21pbnV0ZRgEIAEoBRIWCg5kYXlfZW5kX21pbnV0ZRgFIAEoBRIfCgRkYXlzGAYgAygLMhEubWltaXIudjEuUGxhbkRheRIuCgtsaWtlbHlfbGVmdBgHIAMoCzIZLm1pbWlyLnYxLlBsYW5uZWRDdXN0b21lciJJChhTaW11bGF0ZVZpc2l0UGxhblJlcXVlc3QSLQoIc2V0dGluZ3MYASABKAsyGy5taW1pci52MS5WaXNpdFBsYW5TZXR0aW5ncyJuChlTaW11bGF0ZVZpc2l0UGxhblJlc3BvbnNlEiEKBHBsYW4YASABKAsyEy5taW1pci52MS5WaXNpdFBsYW4SLgoLc2FsZXNwZW9wbGUYAiADKAsyGS5taW1pci52MS5TYWxlc3BlcnNvblBsYW4ilwEKFkNyZWF0ZVZpc2l0UGxhblJlcXVlc3QSDAoEbmFtZRgBIAEoCRItCghzZXR0aW5ncxgCIAEoCzIbLm1pbWlyLnYxLlZpc2l0UGxhblNldHRpbmdzEhYKDnJlcGVhdF9zZWNvbmRzGAMgASgDEigKCHNjaGVkdWxlGAQgASgLMhYubWltaXIudjEuUGxhblNjaGVkdWxlIjMKDFBsYW5TY2hlZHVsZRIRCglhdF9taW51dGUYASABKAUSEAoId2Vla2RheXMYAiADKAUiPAoXQ3JlYXRlVmlzaXRQbGFuUmVzcG9uc2USIQoEcGxhbhgBIAEoCzITLm1pbWlyLnYxLlZpc2l0UGxhbiIXChVMaXN0VmlzaXRQbGFuc1JlcXVlc3QiPAoWTGlzdFZpc2l0UGxhbnNSZXNwb25zZRIiCgVwbGFucxgBIAMoCzITLm1pbWlyLnYxLlZpc2l0UGxhbiIhChNHZXRWaXNpdFBsYW5SZXF1ZXN0EgoKAmlkGAEgASgJIjkKFEdldFZpc2l0UGxhblJlc3BvbnNlEiEKBHBsYW4YASABKAsyEy5taW1pci52MS5WaXNpdFBsYW4ikAEKGkxpc3RQbGFuU2FsZXNwZW9wbGVSZXF1ZXN0Eg8KB3BsYW5faWQYASABKAkSDAoEYXJlYRgCIAEoCRIOCgZzZWFyY2gYAyABKAkSEQoJbmVlZF9sb29rGAQgASgIEg0KBW9yZGVyGAUgASgJEhEKCXBhZ2Vfc2l6ZRgGIAEoBRIOCgZvZmZzZXQYByABKAUiXAobTGlzdFBsYW5TYWxlc3Blb3BsZVJlc3BvbnNlEi4KC3NhbGVzcGVvcGxlGAEgAygLMhkubWltaXIudjEuUGxhblNhbGVzcGVyc29uEg0KBXRvdGFsGAIgASgFIkQKGUdldFNhbGVzcGVyc29uUGxhblJlcXVlc3QSDwoHcGxhbl9pZBgBIAEoCRIWCg5zYWxlc3BlcnNvbl9pZBgCIAEoCSJvChpHZXRTYWxlc3BlcnNvblBsYW5SZXNwb25zZRIhCgRwbGFuGAEgASgLMhMubWltaXIudjEuVmlzaXRQbGFuEi4KC3NhbGVzcGVyc29uGAIgASgLMhkubWltaXIudjEuU2FsZXNwZXJzb25QbGFuIiEKE1J1blZpc2l0UGxhblJlcXVlc3QSCgoCaWQYASABKAkiOQoUUnVuVmlzaXRQbGFuUmVzcG9uc2USIQoEcGxhbhgBIAEoCzITLm1pbWlyLnYxLlZpc2l0UGxhbiIkChZDYW5jZWxWaXNpdFBsYW5SZXF1ZXN0EgoKAmlkGAEgASgJIjwKF0NhbmNlbFZpc2l0UGxhblJlc3BvbnNlEiEKBHBsYW4YASABKAsyEy5taW1pci52MS5WaXNpdFBsYW4iaQoZU2V0VmlzaXRQbGFuUmVwZWF0UmVxdWVzdBIKCgJpZBgBIAEoCRIWCg5yZXBlYXRfc2Vjb25kcxgCIAEoAxIoCghzY2hlZHVsZRgDIAEoCzIWLm1pbWlyLnYxLlBsYW5TY2hlZHVsZSI/ChpTZXRWaXNpdFBsYW5SZXBlYXRSZXNwb25zZRIhCgRwbGFuGAEgASgLMhMubWltaXIudjEuVmlzaXRQbGFuIiQKFkRlbGV0ZVZpc2l0UGxhblJlcXVlc3QSCgoCaWQYASABKAkiGQoXRGVsZXRlVmlzaXRQbGFuUmVzcG9uc2UiLgoaR2V0VmlzaXRQbGFuRXhhbXBsZVJlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkiqwEKG0dldFZpc2l0UGxhbkV4YW1wbGVSZXNwb25zZRIVCg1jdXN0b21lcnNfY3N2GAEgASgMEhcKD3NhbGVzcGVvcGxlX2NzdhgCIAEoDBIqCgtzYWxlc3Blb3BsZRgDIAMoCzIVLm1pbWlyLnYxLlNhbGVzcGVyc29uEhYKDmN1c3RvbWVyc19uYW1lGAQgASgJEhgKEHNhbGVzcGVvcGxlX25hbWUYBSABKAky2AgKDFZpc2l0U2VydmljZRJMCgpQbGFuVmlzaXRzEhsubWltaXIudjEuUGxhblZpc2l0c1JlcXVlc3QaHC5taW1pci52MS5QbGFuVmlzaXRzUmVzcG9uc2UiA5ACARJcChFTaW11bGF0ZVZpc2l0UGxhbhIiLm1pbWlyLnYxLlNpbXVsYXRlVmlzaXRQbGFuUmVxdWVzdBojLm1pbWlyLnYxLlNpbXVsYXRlVmlzaXRQbGFuUmVzcG9uc2USVgoPQ3JlYXRlVmlzaXRQbGFuEiAubWltaXIudjEuQ3JlYXRlVmlzaXRQbGFuUmVxdWVzdBohLm1pbWlyLnYxLkNyZWF0ZVZpc2l0UGxhblJlc3BvbnNlElgKDkxpc3RWaXNpdFBsYW5zEh8ubWltaXIudjEuTGlzdFZpc2l0UGxhbnNSZXF1ZXN0GiAubWltaXIudjEuTGlzdFZpc2l0UGxhbnNSZXNwb25zZSIDkAIBElIKDEdldFZpc2l0UGxhbhIdLm1pbWlyLnYxLkdldFZpc2l0UGxhblJlcXVlc3QaHi5taW1pci52MS5HZXRWaXNpdFBsYW5SZXNwb25zZSIDkAIBEmcKE0xpc3RQbGFuU2FsZXNwZW9wbGUSJC5taW1pci52MS5MaXN0UGxhblNhbGVzcGVvcGxlUmVxdWVzdBolLm1pbWlyLnYxLkxpc3RQbGFuU2FsZXNwZW9wbGVSZXNwb25zZSIDkAIBEmQKEkdldFNhbGVzcGVyc29uUGxhbhIjLm1pbWlyLnYxLkdldFNhbGVzcGVyc29uUGxhblJlcXVlc3QaJC5taW1pci52MS5HZXRTYWxlc3BlcnNvblBsYW5SZXNwb25zZSIDkAIBEk0KDFJ1blZpc2l0UGxhbhIdLm1pbWlyLnYxLlJ1blZpc2l0UGxhblJlcXVlc3QaHi5taW1pci52MS5SdW5WaXNpdFBsYW5SZXNwb25zZRJWCg9DYW5jZWxWaXNpdFBsYW4SIC5taW1pci52MS5DYW5jZWxWaXNpdFBsYW5SZXF1ZXN0GiEubWltaXIudjEuQ2FuY2VsVmlzaXRQbGFuUmVzcG9uc2USXwoSU2V0VmlzaXRQbGFuUmVwZWF0EiMubWltaXIudjEuU2V0VmlzaXRQbGFuUmVwZWF0UmVxdWVzdBokLm1pbWlyLnYxLlNldFZpc2l0UGxhblJlcGVhdFJlc3BvbnNlElYKD0RlbGV0ZVZpc2l0UGxhbhIgLm1pbWlyLnYxLkRlbGV0ZVZpc2l0UGxhblJlcXVlc3QaIS5taW1pci52MS5EZWxldGVWaXNpdFBsYW5SZXNwb25zZRJnChNHZXRWaXNpdFBsYW5FeGFtcGxlEiQubWltaXIudjEuR2V0VmlzaXRQbGFuRXhhbXBsZVJlcXVlc3QaJS5taW1pci52MS5HZXRWaXNpdFBsYW5FeGFtcGxlUmVzcG9uc2UiA5ACAUI3WjVnaXRodWIuY29tL2dzb3VsdGFuL21pbWlyLXNlcnZlci9nZW4vbWltaXIvdjE7bWltaXJ2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_mimir_v1_training]);
+  fileDesc("ChRtaW1pci92MS92aXNpdC5wcm90bxIIbWltaXIudjEiygEKCVZpc2l0U3RvcBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGxhdGl0dWRlGAMgASgBEhEKCWxvbmdpdHVkZRgEIAEoARIQCghwcmlvcml0eRgFIAEoARIVCg12aXNpdF9taW51dGVzGAYgASgFEhMKC29wZW5fbWludXRlGAcgASgFEhQKDGNsb3NlX21pbnV0ZRgIIAEoBRIWCg5zYWxlc3BlcnNvbl9pZBgJIAEoCRISCgptdXN0X3Zpc2l0GAogASgIIqwBCgtTYWxlc3BlcnNvbhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhYKDnN0YXJ0X2xhdGl0dWRlGAMgASgBEhcKD3N0YXJ0X2xvbmdpdHVkZRgEIAEoARIYChBkYXlfc3RhcnRfbWludXRlGAUgASgFEhYKDmRheV9lbmRfbWludXRlGAYgASgFEhIKCm1heF92aXNpdHMYByABKAUSDAoEYXJlYRgIIAEoCSKZAQoRUGxhblZpc2l0c1JlcXVlc3QSIgoFc3RvcHMYASADKAsyEy5taW1pci52MS5WaXNpdFN0b3ASKgoLc2FsZXNwZW9wbGUYAiADKAsyFS5taW1pci52MS5TYWxlc3BlcnNvbhIMCgRkYXlzGAMgASgFEhEKCXNwZWVkX2ttaBgEIAEoARITCgtyb2FkX2ZhY3RvchgFIAEoASJmCgxQbGFubmVkVmlzaXQSDwoHc3RvcF9pZBgBIAEoCRIVCg1hcnJpdmVfbWludXRlGAIgASgFEhQKDGxlYXZlX21pbnV0ZRgDIAEoBRIYChBrbV9mcm9tX3ByZXZpb3VzGAQgASgBInQKBVJvdXRlEhYKDnNhbGVzcGVyc29uX2lkGAEgASgJEgsKA2RheRgCIAEoBRImCgZ2aXNpdHMYAyADKAsyFi5taW1pci52MS5QbGFubmVkVmlzaXQSCgoCa20YBCABKAESEgoKZW5kX21pbnV0ZRgFIAEoBSKVAQoSUGxhblZpc2l0c1Jlc3BvbnNlEh8KBnJvdXRlcxgBIAMoCzIPLm1pbWlyLnYxLlJvdXRlEhoKEnVucGxhbm5lZF9zdG9wX2lkcxgCIAMoCRIQCgh0b3RhbF9rbRgDIAEoARIYChBwbGFubmVkX3ByaW9yaXR5GAQgASgBEhYKDnRvdGFsX3ByaW9yaXR5GAUgASgBIrgDChFWaXNpdFBsYW5TZXR0aW5ncxIQCghtb2RlbF9pZBgBIAEoCRIVCg1jdXN0b21lcnNfY3N2GAIgASgMEigKCmNvbm5lY3Rpb24YAyABKAsyFC5taW1pci52MS5Db25uZWN0aW9uEhcKD2N1c3RvbWVyc19xdWVyeRgEIAEoCRIcChRjdXN0b21lcnNfZGF0YXNldF9pZBgFIAEoCRIqCgtzYWxlc3Blb3BsZRgGIAMoCzIVLm1pbWlyLnYxLlNhbGVzcGVyc29uEhcKD3NhbGVzcGVvcGxlX2NzdhgHIAEoDBIZChFzYWxlc3Blb3BsZV9xdWVyeRgIIAEoCRIMCgRkYXlzGAkgASgFEhIKCnN0YXJ0X2RhdGUYCiABKAkSEQoJdGltZV96b25lGAsgASgJEhUKDXNraXBfd2Vla2RheXMYDCADKAUSGQoRc2tpcF92aXNpdGVkX2RheXMYDSABKAUSEQoJc3BlZWRfa21oGA4gASgBEhMKC3JvYWRfZmFjdG9yGA8gASgBEhUKDXZpc2l0X21pbnV0ZXMYECABKAUSEwoLZm9yZWNhc3RfaWQYESABKAkinwcKCVZpc2l0UGxhbhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCG1vZGVsX2lkGAMgASgJEhIKCm1vZGVsX25hbWUYBCABKAkSDgoGc291cmNlGAUgASgJEhUKDXNvdXJjZV9kZXRhaWwYBiABKAkSIwoGc3RhdHVzGAcgASgOMhMubWltaXIudjEuSm9iU3RhdHVzEg0KBWVycm9yGAggASgJEg0KBXN0YWdlGAkgASgJEgwKBGRvbmUYCiABKAMSDQoFdG90YWwYCyABKAMSDAoEZGF5cxgMIAEoBRIVCg1za2lwX3dlZWtkYXlzGA0gAygFEhkKEXNraXBfdmlzaXRlZF9kYXlzGA4gASgFEhEKCXRpbWVfem9uZRgPIAEoCRISCgpzdGFydF9kYXRlGBAgASgJEhAKCGVuZF9kYXRlGBEgASgJEhEKCWN1c3RvbWVycxgSIAEoAxIQCghsZWZ0X291dBgTIAEoAxISCgp1bmFzc2lnbmVkGBQgASgDEhAKCHVucGxhY2VkGBUgASgDEg4KBmZhaWxlZBgWIAEoAxITCgtzYWxlc3Blb3BsZRgXIAEoAxIOCgZ2aXNpdHMYGCABKAMSCgoCa20YGSABKAESDwoHY292ZXJlZBgaIAEoARIRCgluZWVkX2xvb2sYGyABKAMSEAoId2FybmluZ3MYHCADKAkSIgoFYXJlYXMYHSADKAsyEy5taW1pci52MS5BcmVhQ291bnQSEgoKY3JlYXRlZF9ieRgeIAEoCRIvCgtjcmVhdGVfdGltZRgfIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKc3RhcnRfdGltZRggIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kX3RpbWUYISABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKDnJlcGVhdF9zZWNvbmRzGCIgASgDEjEKDW5leHRfcnVuX3RpbWUYIyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBHJ1bnMYJCABKAUSGgoSc2FsZXNwZW9wbGVfc291cmNlGCUgASgJEigKCHNjaGVkdWxlGCYgASgLMhYubWltaXIudjEuUGxhblNjaGVkdWxlEhMKC2ZvcmVjYXN0X2lkGCcgASgJEhUKDWZvcmVjYXN0X25hbWUYKCABKAkiLgoJQXJlYUNvdW50EgwKBGFyZWEYASABKAkSEwoLc2FsZXNwZW9wbGUYAiABKAUinwEKD1BsYW5TYWxlc3BlcnNvbhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBGFyZWEYAyABKAkSEQoJY3VzdG9tZXJzGAQgASgFEg4KBnZpc2l0cxgFIAEoBRIKCgJrbRgGIAEoARIPCgdjb3ZlcmVkGAcgASgBEhMKC2xpa2VseV9sZWZ0GAggASgFEg8KB3Byb2JsZW0YCSABKAki2AEKD1BsYW5uZWRDdXN0b21lchIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGxhdGl0dWRlGAMgASgBEhEKCWxvbmdpdHVkZRgEIAEoARIOCgZjaGFuY2UYBSABKAESEgoKbXVzdF92aXNpdBgGIAEoCBITCgtvcmRlcl92YWx1ZRgHIAEoARIWCg5leHBlY3RlZF9zYWxlcxgIIAEoARIOCgZyZWFzb24YCSABKAkSEQoJdHJlbmRfcGN0GAogASgBEhIKCmxpa2VseV9kYXkYCyABKAUifgoIRGF5VmlzaXQSKwoIY3VzdG9tZXIYASABKAsyGS5taW1pci52MS5QbGFubmVkQ3VzdG9tZXISFQoNYXJyaXZlX21pbnV0ZRgCIAEoBRIUCgxsZWF2ZV9taW51dGUYAyABKAUSGAoQa21fZnJvbV9wcmV2aW91cxgEIAEoASJoCgdQbGFuRGF5EgsKA2RheRgBIAEoBRIMCgRkYXRlGAIgASgJEiIKBnZpc2l0cxgDIAMoCzISLm1pbWlyLnYxLkRheVZpc2l0EgoKAmttGAQgASgBEhIKCmVuZF9taW51dGUYBSABKAUi9QEKD1NhbGVzcGVyc29uUGxhbhIuCgtzYWxlc3BlcnNvbhgBIAEoCzIZLm1pbWlyLnYxLlBsYW5TYWxlc3BlcnNvbhIWCg5zdGFydF9sYXRpdHVkZRgCIAEoARIXCg9zdGFydF9sb25naXR1ZGUYAyABKAESGAoQZGF5X3N0YXJ0X21pbnV0ZRgEIAEoBRIWCg5kYXlfZW5kX21pbnV0ZRgFIAEoBRIfCgRkYXlzGAYgAygLMhEubWltaXIudjEuUGxhbkRheRIuCgtsaWtlbHlfbGVmdBgHIAMoCzIZLm1pbWlyLnYxLlBsYW5uZWRDdXN0b21lciJJChhTaW11bGF0ZVZpc2l0UGxhblJlcXVlc3QSLQoIc2V0dGluZ3MYASABKAsyGy5taW1pci52MS5WaXNpdFBsYW5TZXR0aW5ncyJuChlTaW11bGF0ZVZpc2l0UGxhblJlc3BvbnNlEiEKBHBsYW4YASABKAsyEy5taW1pci52MS5WaXNpdFBsYW4SLgoLc2FsZXNwZW9wbGUYAiADKAsyGS5taW1pci52MS5TYWxlc3BlcnNvblBsYW4ilwEKFkNyZWF0ZVZpc2l0UGxhblJlcXVlc3QSDAoEbmFtZRgBIAEoCRItCghzZXR0aW5ncxgCIAEoCzIbLm1pbWlyLnYxLlZpc2l0UGxhblNldHRpbmdzEhYKDnJlcGVhdF9zZWNvbmRzGAMgASgDEigKCHNjaGVkdWxlGAQgASgLMhYubWltaXIudjEuUGxhblNjaGVkdWxlIjMKDFBsYW5TY2hlZHVsZRIRCglhdF9taW51dGUYASABKAUSEAoId2Vla2RheXMYAiADKAUiPAoXQ3JlYXRlVmlzaXRQbGFuUmVzcG9uc2USIQoEcGxhbhgBIAEoCzITLm1pbWlyLnYxLlZpc2l0UGxhbiIXChVMaXN0VmlzaXRQbGFuc1JlcXVlc3QiPAoWTGlzdFZpc2l0UGxhbnNSZXNwb25zZRIiCgVwbGFucxgBIAMoCzITLm1pbWlyLnYxLlZpc2l0UGxhbiIhChNHZXRWaXNpdFBsYW5SZXF1ZXN0EgoKAmlkGAEgASgJIjkKFEdldFZpc2l0UGxhblJlc3BvbnNlEiEKBHBsYW4YASABKAsyEy5taW1pci52MS5WaXNpdFBsYW4ikAEKGkxpc3RQbGFuU2FsZXNwZW9wbGVSZXF1ZXN0Eg8KB3BsYW5faWQYASABKAkSDAoEYXJlYRgCIAEoCRIOCgZzZWFyY2gYAyABKAkSEQoJbmVlZF9sb29rGAQgASgIEg0KBW9yZGVyGAUgASgJEhEKCXBhZ2Vfc2l6ZRgGIAEoBRIOCgZvZmZzZXQYByABKAUiXAobTGlzdFBsYW5TYWxlc3Blb3BsZVJlc3BvbnNlEi4KC3NhbGVzcGVvcGxlGAEgAygLMhkubWltaXIudjEuUGxhblNhbGVzcGVyc29uEg0KBXRvdGFsGAIgASgFIkQKGUdldFNhbGVzcGVyc29uUGxhblJlcXVlc3QSDwoHcGxhbl9pZBgBIAEoCRIWCg5zYWxlc3BlcnNvbl9pZBgCIAEoCSJvChpHZXRTYWxlc3BlcnNvblBsYW5SZXNwb25zZRIhCgRwbGFuGAEgASgLMhMubWltaXIudjEuVmlzaXRQbGFuEi4KC3NhbGVzcGVyc29uGAIgASgLMhkubWltaXIudjEuU2FsZXNwZXJzb25QbGFuIiEKE1J1blZpc2l0UGxhblJlcXVlc3QSCgoCaWQYASABKAkiOQoUUnVuVmlzaXRQbGFuUmVzcG9uc2USIQoEcGxhbhgBIAEoCzITLm1pbWlyLnYxLlZpc2l0UGxhbiIkChZDYW5jZWxWaXNpdFBsYW5SZXF1ZXN0EgoKAmlkGAEgASgJIjwKF0NhbmNlbFZpc2l0UGxhblJlc3BvbnNlEiEKBHBsYW4YASABKAsyEy5taW1pci52MS5WaXNpdFBsYW4iaQoZU2V0VmlzaXRQbGFuUmVwZWF0UmVxdWVzdBIKCgJpZBgBIAEoCRIWCg5yZXBlYXRfc2Vjb25kcxgCIAEoAxIoCghzY2hlZHVsZRgDIAEoCzIWLm1pbWlyLnYxLlBsYW5TY2hlZHVsZSI/ChpTZXRWaXNpdFBsYW5SZXBlYXRSZXNwb25zZRIhCgRwbGFuGAEgASgLMhMubWltaXIudjEuVmlzaXRQbGFuIiQKFkRlbGV0ZVZpc2l0UGxhblJlcXVlc3QSCgoCaWQYASABKAkiGQoXRGVsZXRlVmlzaXRQbGFuUmVzcG9uc2UiLgoaR2V0VmlzaXRQbGFuRXhhbXBsZVJlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkiqwEKG0dldFZpc2l0UGxhbkV4YW1wbGVSZXNwb25zZRIVCg1jdXN0b21lcnNfY3N2GAEgASgMEhcKD3NhbGVzcGVvcGxlX2NzdhgCIAEoDBIqCgtzYWxlc3Blb3BsZRgDIAMoCzIVLm1pbWlyLnYxLlNhbGVzcGVyc29uEhYKDmN1c3RvbWVyc19uYW1lGAQgASgJEhgKEHNhbGVzcGVvcGxlX25hbWUYBSABKAkiuwQKDVZpc2l0Rm9yZWNhc3QSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZzb3VyY2UYAyABKAkSFQoNc291cmNlX2RldGFpbBgEIAEoCRIxCghmaW5kaW5ncxgFIAEoCzIfLm1pbWlyLnYxLlZpc2l0Rm9yZWNhc3RGaW5kaW5ncxIjCgZzdGF0dXMYBiABKA4yEy5taW1pci52MS5Kb2JTdGF0dXMSDQoFcmVhZHkYByABKAgSFQoNY2hhbmNlX2pvYl9pZBgIIAEoCRIVCg1hbW91bnRfam9iX2lkGAkgASgJEhcKD2NoYW5jZV9tb2RlbF9pZBgKIAEoCRIXCg9hbW91bnRfbW9kZWxfaWQYCyABKAkSFAoMY2hhbmNlX3Njb3JlGAwgASgBEhIKCmFtb3VudF9tYWUYDSABKAESFwoPY2hhbmNlX2Jhc2VsaW5lGBUgASgBEg0KBWVycm9yGA4gASgJEhIKCmNyZWF0ZWRfYnkYDyABKAkSLwoLY3JlYXRlX3RpbWUYECABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC3RhdWdodF90aW1lGBEgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIPCgd0ZWFjaGVzGBIgASgFEhYKDnJlcGVhdF9zZWNvbmRzGBMgASgDEjEKDW5leHRfcnVuX3RpbWUYFCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIsACChVWaXNpdEZvcmVjYXN0RmluZGluZ3MSDAoEZnJvbRgBIAEoCRIKCgJ0bxgCIAEoCRIMCgRkYXlzGAMgASgFEhEKCWN1c3RvbWVycxgEIAEoBRIOCgZvcmRlcnMYBSABKAUSDgoGdmlzaXRzGAYgASgFEg8KB3NraXBwZWQYByABKAUSGAoQb3JkZXJfZGVsYXlfZGF5cxgIIAEoBRIQCghzYW1lX2RheRgJIAEoARIPCgd2aXNpdGVkGAogASgBEhcKD21lZGlhbl9nYXBfZGF5cxgLIAEoARIPCgdncm93aW5nGAwgASgFEhAKCGRyb3BwaW5nGA0gASgFEg8KB3N0b3BwZWQYDiABKAUSDwoHcHJvYmxlbRgPIAEoCRIQCghleGFtcGxlcxgQIAEoAxIOCgZib3VnaHQYESABKAEizwEKGkNyZWF0ZVZpc2l0Rm9yZWNhc3RSZXF1ZXN0EgwKBG5hbWUYASABKAkSEgoKb3JkZXJzX2NzdhgCIAEoDBISCgp2aXNpdHNfY3N2GAMgASgMEigKCmNvbm5lY3Rpb24YBCABKAsyFC5taW1pci52MS5Db25uZWN0aW9uEhQKDG9yZGVyc19xdWVyeRgFIAEoCRIUCgx2aXNpdHNfcXVlcnkYBiABKAkSDQoFdGVhY2gYByABKAgSFgoOcmVwZWF0X3NlY29uZHMYCCABKAMiSAobQ3JlYXRlVmlzaXRGb3JlY2FzdFJlc3BvbnNlEikKCGZvcmVjYXN0GAEgASgLMhcubWltaXIudjEuVmlzaXRGb3JlY2FzdCIbChlMaXN0VmlzaXRGb3JlY2FzdHNSZXF1ZXN0IkgKGkxpc3RWaXNpdEZvcmVjYXN0c1Jlc3BvbnNlEioKCWZvcmVjYXN0cxgBIAMoCzIXLm1pbWlyLnYxLlZpc2l0Rm9yZWNhc3QiJQoXR2V0VmlzaXRGb3JlY2FzdFJlcXVlc3QSCgoCaWQYASABKAkiRQoYR2V0VmlzaXRGb3JlY2FzdFJlc3BvbnNlEikKCGZvcmVjYXN0GAEgASgLMhcubWltaXIudjEuVmlzaXRGb3JlY2FzdCInChlUZWFjaFZpc2l0Rm9yZWNhc3RSZXF1ZXN0EgoKAmlkGAEgASgJIkcKGlRlYWNoVmlzaXRGb3JlY2FzdFJlc3BvbnNlEikKCGZvcmVjYXN0GAEgASgLMhcubWltaXIudjEuVmlzaXRGb3JlY2FzdCJDCh1TZXRWaXNpdEZvcmVjYXN0UmVwZWF0UmVxdWVzdBIKCgJpZBgBIAEoCRIWCg5yZXBlYXRfc2Vjb25kcxgCIAEoAyJLCh5TZXRWaXNpdEZvcmVjYXN0UmVwZWF0UmVzcG9uc2USKQoIZm9yZWNhc3QYASABKAsyFy5taW1pci52MS5WaXNpdEZvcmVjYXN0IigKGkRlbGV0ZVZpc2l0Rm9yZWNhc3RSZXF1ZXN0EgoKAmlkGAEgASgJIh0KG0RlbGV0ZVZpc2l0Rm9yZWNhc3RSZXNwb25zZSIgCh5HZXRWaXNpdEZvcmVjYXN0RXhhbXBsZVJlcXVlc3QicwofR2V0VmlzaXRGb3JlY2FzdEV4YW1wbGVSZXNwb25zZRISCgpvcmRlcnNfY3N2GAEgASgMEhIKCnZpc2l0c19jc3YYAiABKAwSEwoLb3JkZXJzX25hbWUYAyABKAkSEwoLdmlzaXRzX25hbWUYBCABKAkyqQ4KDFZpc2l0U2VydmljZRJMCgpQbGFuVmlzaXRzEhsubWltaXIudjEuUGxhblZpc2l0c1JlcXVlc3QaHC5taW1pci52MS5QbGFuVmlzaXRzUmVzcG9uc2UiA5ACARJcChFTaW11bGF0ZVZpc2l0UGxhbhIiLm1pbWlyLnYxLlNpbXVsYXRlVmlzaXRQbGFuUmVxdWVzdBojLm1pbWlyLnYxLlNpbXVsYXRlVmlzaXRQbGFuUmVzcG9uc2USVgoPQ3JlYXRlVmlzaXRQbGFuEiAubWltaXIudjEuQ3JlYXRlVmlzaXRQbGFuUmVxdWVzdBohLm1pbWlyLnYxLkNyZWF0ZVZpc2l0UGxhblJlc3BvbnNlElgKDkxpc3RWaXNpdFBsYW5zEh8ubWltaXIudjEuTGlzdFZpc2l0UGxhbnNSZXF1ZXN0GiAubWltaXIudjEuTGlzdFZpc2l0UGxhbnNSZXNwb25zZSIDkAIBElIKDEdldFZpc2l0UGxhbhIdLm1pbWlyLnYxLkdldFZpc2l0UGxhblJlcXVlc3QaHi5taW1pci52MS5HZXRWaXNpdFBsYW5SZXNwb25zZSIDkAIBEmcKE0xpc3RQbGFuU2FsZXNwZW9wbGUSJC5taW1pci52MS5MaXN0UGxhblNhbGVzcGVvcGxlUmVxdWVzdBolLm1pbWlyLnYxLkxpc3RQbGFuU2FsZXNwZW9wbGVSZXNwb25zZSIDkAIBEmQKEkdldFNhbGVzcGVyc29uUGxhbhIjLm1pbWlyLnYxLkdldFNhbGVzcGVyc29uUGxhblJlcXVlc3QaJC5taW1pci52MS5HZXRTYWxlc3BlcnNvblBsYW5SZXNwb25zZSIDkAIBEk0KDFJ1blZpc2l0UGxhbhIdLm1pbWlyLnYxLlJ1blZpc2l0UGxhblJlcXVlc3QaHi5taW1pci52MS5SdW5WaXNpdFBsYW5SZXNwb25zZRJWCg9DYW5jZWxWaXNpdFBsYW4SIC5taW1pci52MS5DYW5jZWxWaXNpdFBsYW5SZXF1ZXN0GiEubWltaXIudjEuQ2FuY2VsVmlzaXRQbGFuUmVzcG9uc2USXwoSU2V0VmlzaXRQbGFuUmVwZWF0EiMubWltaXIudjEuU2V0VmlzaXRQbGFuUmVwZWF0UmVxdWVzdBokLm1pbWlyLnYxLlNldFZpc2l0UGxhblJlcGVhdFJlc3BvbnNlElYKD0RlbGV0ZVZpc2l0UGxhbhIgLm1pbWlyLnYxLkRlbGV0ZVZpc2l0UGxhblJlcXVlc3QaIS5taW1pci52MS5EZWxldGVWaXNpdFBsYW5SZXNwb25zZRJnChNHZXRWaXNpdFBsYW5FeGFtcGxlEiQubWltaXIudjEuR2V0VmlzaXRQbGFuRXhhbXBsZVJlcXVlc3QaJS5taW1pci52MS5HZXRWaXNpdFBsYW5FeGFtcGxlUmVzcG9uc2UiA5ACARJiChNDcmVhdGVWaXNpdEZvcmVjYXN0EiQubWltaXIudjEuQ3JlYXRlVmlzaXRGb3JlY2FzdFJlcXVlc3QaJS5taW1pci52MS5DcmVhdGVWaXNpdEZvcmVjYXN0UmVzcG9uc2USZAoSTGlzdFZpc2l0Rm9yZWNhc3RzEiMubWltaXIudjEuTGlzdFZpc2l0Rm9yZWNhc3RzUmVxdWVzdBokLm1pbWlyLnYxLkxpc3RWaXNpdEZvcmVjYXN0c1Jlc3BvbnNlIgOQAgESXgoQR2V0VmlzaXRGb3JlY2FzdBIhLm1pbWlyLnYxLkdldFZpc2l0Rm9yZWNhc3RSZXF1ZXN0GiIubWltaXIudjEuR2V0VmlzaXRGb3JlY2FzdFJlc3BvbnNlIgOQAgESXwoSVGVhY2hWaXNpdEZvcmVjYXN0EiMubWltaXIudjEuVGVhY2hWaXNpdEZvcmVjYXN0UmVxdWVzdBokLm1pbWlyLnYxLlRlYWNoVmlzaXRGb3JlY2FzdFJlc3BvbnNlEmsKFlNldFZpc2l0Rm9yZWNhc3RSZXBlYXQSJy5taW1pci52MS5TZXRWaXNpdEZvcmVjYXN0UmVwZWF0UmVxdWVzdBooLm1pbWlyLnYxLlNldFZpc2l0Rm9yZWNhc3RSZXBlYXRSZXNwb25zZRJiChNEZWxldGVWaXNpdEZvcmVjYXN0EiQubWltaXIudjEuRGVsZXRlVmlzaXRGb3JlY2FzdFJlcXVlc3QaJS5taW1pci52MS5EZWxldGVWaXNpdEZvcmVjYXN0UmVzcG9uc2UScwoXR2V0VmlzaXRGb3JlY2FzdEV4YW1wbGUSKC5taW1pci52MS5HZXRWaXNpdEZvcmVjYXN0RXhhbXBsZVJlcXVlc3QaKS5taW1pci52MS5HZXRWaXNpdEZvcmVjYXN0RXhhbXBsZVJlc3BvbnNlIgOQAgFCN1o1Z2l0aHViLmNvbS9nc291bHRhbi9taW1pci1zZXJ2ZXIvZ2VuL21pbWlyL3YxO21pbWlydjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_mimir_v1_training]);
 
 /**
  * VisitStop is a customer or lead to visit.
@@ -457,6 +457,16 @@ export type VisitPlanSettings = Message<"mimir.v1.VisitPlanSettings"> & {
    * @generated from field: int32 visit_minutes = 16;
    */
   visitMinutes: number;
+
+  /**
+   * forecast_id ranks the customers by a taught visit forecast in place
+   * of model_id: each customer's chance of ordering within the plan's
+   * days times the amount they would likely order, with a reason. The
+   * customers are matched to its orders by customer_id.
+   *
+   * @generated from field: string forecast_id = 17;
+   */
+  forecastId: string;
 };
 
 /**
@@ -687,6 +697,19 @@ export type VisitPlan = Message<"mimir.v1.VisitPlan"> & {
    * @generated from field: mimir.v1.PlanSchedule schedule = 38;
    */
   schedule?: PlanSchedule | undefined;
+
+  /**
+   * forecast_id and forecast_name are the visit forecast that ranks the
+   * customers, when one does.
+   *
+   * @generated from field: string forecast_id = 39;
+   */
+  forecastId: string;
+
+  /**
+   * @generated from field: string forecast_name = 40;
+   */
+  forecastName: string;
 };
 
 /**
@@ -828,11 +851,38 @@ export type PlannedCustomer = Message<"mimir.v1.PlannedCustomer"> & {
 
   /**
    * order_value is the customer's order value, from an order_value
-   * column; with one, customers rank by chance times order value.
+   * column; with one, customers rank by chance times order value. With a
+   * forecast it is the amount they would likely order.
    *
    * @generated from field: double order_value = 7;
    */
   orderValue: number;
+
+  /**
+   * With a forecast: expected_sales is chance times order_value; reason
+   * says why they are worth a visit; trend_pct is how their last 90 days
+   * of orders compare with the 90 before, in percent; likely_day is the
+   * day of the plan, from 1, their next order is due by their usual gap,
+   * 0 when not known or later.
+   *
+   * @generated from field: double expected_sales = 8;
+   */
+  expectedSales: number;
+
+  /**
+   * @generated from field: string reason = 9;
+   */
+  reason: string;
+
+  /**
+   * @generated from field: double trend_pct = 10;
+   */
+  trendPct: number;
+
+  /**
+   * @generated from field: int32 likely_day = 11;
+   */
+  likelyDay: number;
 };
 
 /**
@@ -1502,6 +1552,546 @@ export const GetVisitPlanExampleResponseSchema: GenMessage<GetVisitPlanExampleRe
   messageDesc(file_mimir_v1_visit, 36);
 
 /**
+ * VisitForecast learns who will likely order soon, and how much.
+ *
+ * @generated from message mimir.v1.VisitForecast
+ */
+export type VisitForecast = Message<"mimir.v1.VisitForecast"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * source is "upload" or "database"; source_detail says which, in words.
+   *
+   * @generated from field: string source = 3;
+   */
+  source: string;
+
+  /**
+   * @generated from field: string source_detail = 4;
+   */
+  sourceDetail: string;
+
+  /**
+   * @generated from field: mimir.v1.VisitForecastFindings findings = 5;
+   */
+  findings?: VisitForecastFindings | undefined;
+
+  /**
+   * status is the teaching's: the two runs together. ready says plans can
+   * use it: both models of a teaching were made.
+   *
+   * @generated from field: mimir.v1.JobStatus status = 6;
+   */
+  status: JobStatus;
+
+  /**
+   * @generated from field: bool ready = 7;
+   */
+  ready: boolean;
+
+  /**
+   * @generated from field: string chance_job_id = 8;
+   */
+  chanceJobId: string;
+
+  /**
+   * @generated from field: string amount_job_id = 9;
+   */
+  amountJobId: string;
+
+  /**
+   * @generated from field: string chance_model_id = 10;
+   */
+  chanceModelId: string;
+
+  /**
+   * @generated from field: string amount_model_id = 11;
+   */
+  amountModelId: string;
+
+  /**
+   * chance_score and amount_mae are how the models did on the latest
+   * weeks, kept aside while they learned: the share of yes and no answered
+   * right, and how far off the amounts were on average, in the orders'
+   * own money. chance_baseline is the share always answering the most
+   * common answer gets right: the score to beat.
+   *
+   * @generated from field: double chance_score = 12;
+   */
+  chanceScore: number;
+
+  /**
+   * @generated from field: double amount_mae = 13;
+   */
+  amountMae: number;
+
+  /**
+   * @generated from field: double chance_baseline = 21;
+   */
+  chanceBaseline: number;
+
+  /**
+   * error is why the last teaching couldn't start.
+   *
+   * @generated from field: string error = 14;
+   */
+  error: string;
+
+  /**
+   * @generated from field: string created_by = 15;
+   */
+  createdBy: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp create_time = 16;
+   */
+  createTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp taught_time = 17;
+   */
+  taughtTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: int32 teaches = 18;
+   */
+  teaches: number;
+
+  /**
+   * @generated from field: int64 repeat_seconds = 19;
+   */
+  repeatSeconds: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp next_run_time = 20;
+   */
+  nextRunTime?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.VisitForecast.
+ * Use `create(VisitForecastSchema)` to create a new message.
+ */
+export const VisitForecastSchema: GenMessage<VisitForecast> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 37);
+
+/**
+ * VisitForecastFindings are what the orders and visits show.
+ *
+ * @generated from message mimir.v1.VisitForecastFindings
+ */
+export type VisitForecastFindings = Message<"mimir.v1.VisitForecastFindings"> & {
+  /**
+   * from and to are the first and last dates, YYYY-MM-DD.
+   *
+   * @generated from field: string from = 1;
+   */
+  from: string;
+
+  /**
+   * @generated from field: string to = 2;
+   */
+  to: string;
+
+  /**
+   * @generated from field: int32 days = 3;
+   */
+  days: number;
+
+  /**
+   * @generated from field: int32 customers = 4;
+   */
+  customers: number;
+
+  /**
+   * @generated from field: int32 orders = 5;
+   */
+  orders: number;
+
+  /**
+   * @generated from field: int32 visits = 6;
+   */
+  visits: number;
+
+  /**
+   * skipped counts rows that couldn't be read.
+   *
+   * @generated from field: int32 skipped = 7;
+   */
+  skipped: number;
+
+  /**
+   * order_delay_days is how many days after a visit its order usually
+   * shows up (90th percentile); teaching leaves out the last that many
+   * days, whose orders may not be in yet. same_day is the share of
+   * orders after a visit that came on the visit's day; visited the share
+   * of orders with a visit in the week before.
+   *
+   * @generated from field: int32 order_delay_days = 8;
+   */
+  orderDelayDays: number;
+
+  /**
+   * @generated from field: double same_day = 9;
+   */
+  sameDay: number;
+
+  /**
+   * @generated from field: double visited = 10;
+   */
+  visited: number;
+
+  /**
+   * median_gap_days is the median of customers' average days between
+   * orders.
+   *
+   * @generated from field: double median_gap_days = 11;
+   */
+  medianGapDays: number;
+
+  /**
+   * @generated from field: int32 growing = 12;
+   */
+  growing: number;
+
+  /**
+   * @generated from field: int32 dropping = 13;
+   */
+  dropping: number;
+
+  /**
+   * @generated from field: int32 stopped = 14;
+   */
+  stopped: number;
+
+  /**
+   * problem says why it can't be taught yet; empty when it can.
+   *
+   * @generated from field: string problem = 15;
+   */
+  problem: string;
+
+  /**
+   * examples and bought are the last teaching's rows and the share of
+   * them where the customer ordered.
+   *
+   * @generated from field: int64 examples = 16;
+   */
+  examples: bigint;
+
+  /**
+   * @generated from field: double bought = 17;
+   */
+  bought: number;
+};
+
+/**
+ * Describes the message mimir.v1.VisitForecastFindings.
+ * Use `create(VisitForecastFindingsSchema)` to create a new message.
+ */
+export const VisitForecastFindingsSchema: GenMessage<VisitForecastFindings> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 38);
+
+/**
+ * @generated from message mimir.v1.CreateVisitForecastRequest
+ */
+export type CreateVisitForecastRequest = Message<"mimir.v1.CreateVisitForecastRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * One source: orders_csv and visits_csv, tables; or connection with
+   * orders_query and visits_query (admins only). Orders need customer_id,
+   * order_date and amount; visits customer_id, visit_date and, when it
+   * is known, outcome ("ordered" or not). Visits may be left out.
+   *
+   * @generated from field: bytes orders_csv = 2;
+   */
+  ordersCsv: Uint8Array;
+
+  /**
+   * @generated from field: bytes visits_csv = 3;
+   */
+  visitsCsv: Uint8Array;
+
+  /**
+   * @generated from field: mimir.v1.Connection connection = 4;
+   */
+  connection?: Connection | undefined;
+
+  /**
+   * @generated from field: string orders_query = 5;
+   */
+  ordersQuery: string;
+
+  /**
+   * @generated from field: string visits_query = 6;
+   */
+  visitsQuery: string;
+
+  /**
+   * teach starts teaching at once when the history is enough.
+   *
+   * @generated from field: bool teach = 7;
+   */
+  teach: boolean;
+
+  /**
+   * repeat_seconds teaches it again that often on fresh rows from the
+   * database, such as 604800 for every week; 0 never.
+   *
+   * @generated from field: int64 repeat_seconds = 8;
+   */
+  repeatSeconds: bigint;
+};
+
+/**
+ * Describes the message mimir.v1.CreateVisitForecastRequest.
+ * Use `create(CreateVisitForecastRequestSchema)` to create a new message.
+ */
+export const CreateVisitForecastRequestSchema: GenMessage<CreateVisitForecastRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 39);
+
+/**
+ * @generated from message mimir.v1.CreateVisitForecastResponse
+ */
+export type CreateVisitForecastResponse = Message<"mimir.v1.CreateVisitForecastResponse"> & {
+  /**
+   * @generated from field: mimir.v1.VisitForecast forecast = 1;
+   */
+  forecast?: VisitForecast | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.CreateVisitForecastResponse.
+ * Use `create(CreateVisitForecastResponseSchema)` to create a new message.
+ */
+export const CreateVisitForecastResponseSchema: GenMessage<CreateVisitForecastResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 40);
+
+/**
+ * @generated from message mimir.v1.ListVisitForecastsRequest
+ */
+export type ListVisitForecastsRequest = Message<"mimir.v1.ListVisitForecastsRequest"> & {
+};
+
+/**
+ * Describes the message mimir.v1.ListVisitForecastsRequest.
+ * Use `create(ListVisitForecastsRequestSchema)` to create a new message.
+ */
+export const ListVisitForecastsRequestSchema: GenMessage<ListVisitForecastsRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 41);
+
+/**
+ * @generated from message mimir.v1.ListVisitForecastsResponse
+ */
+export type ListVisitForecastsResponse = Message<"mimir.v1.ListVisitForecastsResponse"> & {
+  /**
+   * @generated from field: repeated mimir.v1.VisitForecast forecasts = 1;
+   */
+  forecasts: VisitForecast[];
+};
+
+/**
+ * Describes the message mimir.v1.ListVisitForecastsResponse.
+ * Use `create(ListVisitForecastsResponseSchema)` to create a new message.
+ */
+export const ListVisitForecastsResponseSchema: GenMessage<ListVisitForecastsResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 42);
+
+/**
+ * @generated from message mimir.v1.GetVisitForecastRequest
+ */
+export type GetVisitForecastRequest = Message<"mimir.v1.GetVisitForecastRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message mimir.v1.GetVisitForecastRequest.
+ * Use `create(GetVisitForecastRequestSchema)` to create a new message.
+ */
+export const GetVisitForecastRequestSchema: GenMessage<GetVisitForecastRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 43);
+
+/**
+ * @generated from message mimir.v1.GetVisitForecastResponse
+ */
+export type GetVisitForecastResponse = Message<"mimir.v1.GetVisitForecastResponse"> & {
+  /**
+   * @generated from field: mimir.v1.VisitForecast forecast = 1;
+   */
+  forecast?: VisitForecast | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.GetVisitForecastResponse.
+ * Use `create(GetVisitForecastResponseSchema)` to create a new message.
+ */
+export const GetVisitForecastResponseSchema: GenMessage<GetVisitForecastResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 44);
+
+/**
+ * @generated from message mimir.v1.TeachVisitForecastRequest
+ */
+export type TeachVisitForecastRequest = Message<"mimir.v1.TeachVisitForecastRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message mimir.v1.TeachVisitForecastRequest.
+ * Use `create(TeachVisitForecastRequestSchema)` to create a new message.
+ */
+export const TeachVisitForecastRequestSchema: GenMessage<TeachVisitForecastRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 45);
+
+/**
+ * @generated from message mimir.v1.TeachVisitForecastResponse
+ */
+export type TeachVisitForecastResponse = Message<"mimir.v1.TeachVisitForecastResponse"> & {
+  /**
+   * @generated from field: mimir.v1.VisitForecast forecast = 1;
+   */
+  forecast?: VisitForecast | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.TeachVisitForecastResponse.
+ * Use `create(TeachVisitForecastResponseSchema)` to create a new message.
+ */
+export const TeachVisitForecastResponseSchema: GenMessage<TeachVisitForecastResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 46);
+
+/**
+ * @generated from message mimir.v1.SetVisitForecastRepeatRequest
+ */
+export type SetVisitForecastRepeatRequest = Message<"mimir.v1.SetVisitForecastRepeatRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: int64 repeat_seconds = 2;
+   */
+  repeatSeconds: bigint;
+};
+
+/**
+ * Describes the message mimir.v1.SetVisitForecastRepeatRequest.
+ * Use `create(SetVisitForecastRepeatRequestSchema)` to create a new message.
+ */
+export const SetVisitForecastRepeatRequestSchema: GenMessage<SetVisitForecastRepeatRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 47);
+
+/**
+ * @generated from message mimir.v1.SetVisitForecastRepeatResponse
+ */
+export type SetVisitForecastRepeatResponse = Message<"mimir.v1.SetVisitForecastRepeatResponse"> & {
+  /**
+   * @generated from field: mimir.v1.VisitForecast forecast = 1;
+   */
+  forecast?: VisitForecast | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.SetVisitForecastRepeatResponse.
+ * Use `create(SetVisitForecastRepeatResponseSchema)` to create a new message.
+ */
+export const SetVisitForecastRepeatResponseSchema: GenMessage<SetVisitForecastRepeatResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 48);
+
+/**
+ * @generated from message mimir.v1.DeleteVisitForecastRequest
+ */
+export type DeleteVisitForecastRequest = Message<"mimir.v1.DeleteVisitForecastRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message mimir.v1.DeleteVisitForecastRequest.
+ * Use `create(DeleteVisitForecastRequestSchema)` to create a new message.
+ */
+export const DeleteVisitForecastRequestSchema: GenMessage<DeleteVisitForecastRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 49);
+
+/**
+ * @generated from message mimir.v1.DeleteVisitForecastResponse
+ */
+export type DeleteVisitForecastResponse = Message<"mimir.v1.DeleteVisitForecastResponse"> & {
+};
+
+/**
+ * Describes the message mimir.v1.DeleteVisitForecastResponse.
+ * Use `create(DeleteVisitForecastResponseSchema)` to create a new message.
+ */
+export const DeleteVisitForecastResponseSchema: GenMessage<DeleteVisitForecastResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 50);
+
+/**
+ * @generated from message mimir.v1.GetVisitForecastExampleRequest
+ */
+export type GetVisitForecastExampleRequest = Message<"mimir.v1.GetVisitForecastExampleRequest"> & {
+};
+
+/**
+ * Describes the message mimir.v1.GetVisitForecastExampleRequest.
+ * Use `create(GetVisitForecastExampleRequestSchema)` to create a new message.
+ */
+export const GetVisitForecastExampleRequestSchema: GenMessage<GetVisitForecastExampleRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 51);
+
+/**
+ * @generated from message mimir.v1.GetVisitForecastExampleResponse
+ */
+export type GetVisitForecastExampleResponse = Message<"mimir.v1.GetVisitForecastExampleResponse"> & {
+  /**
+   * @generated from field: bytes orders_csv = 1;
+   */
+  ordersCsv: Uint8Array;
+
+  /**
+   * @generated from field: bytes visits_csv = 2;
+   */
+  visitsCsv: Uint8Array;
+
+  /**
+   * @generated from field: string orders_name = 3;
+   */
+  ordersName: string;
+
+  /**
+   * @generated from field: string visits_name = 4;
+   */
+  visitsName: string;
+};
+
+/**
+ * Describes the message mimir.v1.GetVisitForecastExampleResponse.
+ * Use `create(GetVisitForecastExampleResponseSchema)` to create a new message.
+ */
+export const GetVisitForecastExampleResponseSchema: GenMessage<GetVisitForecastExampleResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_visit, 52);
+
+/**
  * VisitService plans salespeople's visits: which customers each one sees
  * on which day, in what order, and when they arrive. Give each stop a
  * priority, such as a model's chance that the customer orders soon from
@@ -1635,6 +2225,75 @@ export const VisitService: GenService<{
     methodKind: "unary";
     input: typeof GetVisitPlanExampleRequestSchema;
     output: typeof GetVisitPlanExampleResponseSchema;
+  },
+  /**
+   * A visit forecast learns from the team's orders and visits which
+   * customers will likely order in the coming days, and how much, and
+   * why. A plan with a forecast_id ranks its customers by it: the chance
+   * they order within the plan's days times the amount they'd likely
+   * order, more for customers whose orders are falling or stopped.
+   *
+   * CreateVisitForecast reads the orders and visits and says what they
+   * show, without teaching; TeachVisitForecast starts the two training
+   * runs; repeat_seconds teaches it again on fresh rows that often.
+   *
+   * @generated from rpc mimir.v1.VisitService.CreateVisitForecast
+   */
+  createVisitForecast: {
+    methodKind: "unary";
+    input: typeof CreateVisitForecastRequestSchema;
+    output: typeof CreateVisitForecastResponseSchema;
+  },
+  /**
+   * @generated from rpc mimir.v1.VisitService.ListVisitForecasts
+   */
+  listVisitForecasts: {
+    methodKind: "unary";
+    input: typeof ListVisitForecastsRequestSchema;
+    output: typeof ListVisitForecastsResponseSchema;
+  },
+  /**
+   * @generated from rpc mimir.v1.VisitService.GetVisitForecast
+   */
+  getVisitForecast: {
+    methodKind: "unary";
+    input: typeof GetVisitForecastRequestSchema;
+    output: typeof GetVisitForecastResponseSchema;
+  },
+  /**
+   * @generated from rpc mimir.v1.VisitService.TeachVisitForecast
+   */
+  teachVisitForecast: {
+    methodKind: "unary";
+    input: typeof TeachVisitForecastRequestSchema;
+    output: typeof TeachVisitForecastResponseSchema;
+  },
+  /**
+   * @generated from rpc mimir.v1.VisitService.SetVisitForecastRepeat
+   */
+  setVisitForecastRepeat: {
+    methodKind: "unary";
+    input: typeof SetVisitForecastRepeatRequestSchema;
+    output: typeof SetVisitForecastRepeatResponseSchema;
+  },
+  /**
+   * @generated from rpc mimir.v1.VisitService.DeleteVisitForecast
+   */
+  deleteVisitForecast: {
+    methodKind: "unary";
+    input: typeof DeleteVisitForecastRequestSchema;
+    output: typeof DeleteVisitForecastResponseSchema;
+  },
+  /**
+   * GetVisitForecastExample returns a made-up year of orders and visits
+   * for the customers of GetVisitPlanExample, to try a forecast with.
+   *
+   * @generated from rpc mimir.v1.VisitService.GetVisitForecastExample
+   */
+  getVisitForecastExample: {
+    methodKind: "unary";
+    input: typeof GetVisitForecastExampleRequestSchema;
+    output: typeof GetVisitForecastExampleResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_mimir_v1_visit, 0);

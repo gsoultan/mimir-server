@@ -33,6 +33,8 @@ function SalespersonPage() {
   const [day, setDay] = useState(String(sp.days.findIndex((d) => d.visits.length > 0) >= 0 ? sp.days.findIndex((d) => d.visits.length > 0) : 0));
   const today = sp.days[Number(day)];
   const valued = sp.days.some((d) => d.visits.some((v) => (v.customer?.orderValue ?? 0) > 0));
+  // A forecast's plan says why each customer is worth a visit.
+  const reasoned = sp.days.some((d) => d.visits.some((v) => !!v.customer?.reason));
 
   return (
     <Page
@@ -57,7 +59,7 @@ function SalespersonPage() {
           <Card withBorder padding={0}>
             <Table.ScrollContainer minWidth={360}>
               <Table fz="sm" highlightOnHover>
-                <Table.Thead><Table.Tr><Table.Th>#</Table.Th><Table.Th>{t("Arrive")}</Table.Th><Table.Th>{t("Customer")}</Table.Th><Table.Th ta="right">{t("Chance")}</Table.Th>{valued && <Table.Th ta="right">{t("Order value")}</Table.Th>}<Table.Th ta="right">{t("Km")}</Table.Th></Table.Tr></Table.Thead>
+                <Table.Thead><Table.Tr><Table.Th>#</Table.Th><Table.Th>{t("Arrive")}</Table.Th><Table.Th>{t("Customer")}</Table.Th><Table.Th ta="right">{t("Chance")}</Table.Th>{valued && <Table.Th ta="right">{reasoned ? t("Likely amount") : t("Order value")}</Table.Th>}<Table.Th ta="right">{t("Km")}</Table.Th></Table.Tr></Table.Thead>
                 <Table.Tbody>
                   {today.visits.map((v, i) => (
                     <Table.Tr key={v.customer!.id}>
@@ -66,6 +68,7 @@ function SalespersonPage() {
                       <Table.Td>
                         <Text size="sm" fw={600}>{v.customer!.name || v.customer!.id}</Text>
                         <Group gap={4}>{v.customer!.name && <Text size="xs" c="dimmed">{v.customer!.id}</Text>}{v.customer!.mustVisit && <StatusPill tone="busy">{t("Must visit")}</StatusPill>}</Group>
+                        {v.customer!.reason && <Text size="xs" c="dimmed" mt={2}>{v.customer!.reason}</Text>}
                       </Table.Td>
                       <Table.Td ta="right">{percent(v.customer!.chance)}</Table.Td>
                       {valued && <Table.Td ta="right">{v.customer!.orderValue.toLocaleString()}</Table.Td>}

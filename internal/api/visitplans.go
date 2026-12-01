@@ -19,6 +19,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"slices"
@@ -55,6 +56,7 @@ func noVisitPlan() error {
 type planSources struct {
 	plan        store.VisitPlan
 	model       *store.Model
+	forecast    *planForecast
 	customers   []byte
 	salespeople []store.PlanSalesperson
 	// keepSalespeople is the salespeople table to keep for a run, when
@@ -99,6 +101,20 @@ func (s *Service) planSettings(ctx context.Context, msg *mimirv1.VisitPlanSettin
 	slices.Sort(set.SkipWeekdays)
 	if _, err := planDates(set, time.Now()); err != nil {
 		return planSources{}, invalid("%v", err)
+	}
+	if id := msg.GetForecastId(); id != "" {
+		if msg.GetModelId() != "" {
+			return planSources{}, invalid("Rank by a model or by a forecast, not both.")
+		}
+		fc, err := s.getVisitForecast(ctx, id)
+		if err != nil {
+			return planSources{}, err
+		}
+		f, why := s.planForecastOf(ctx, fc)
+		if why != "" {
+			return planSources{}, connect.NewError(connect.CodeFailedPrecondition, errors.New(why))
+		}
+		out.forecast, set.ForecastID = f, fc.ID
 	}
 	if id := msg.GetModelId(); id != "" {
 		m, err := s.get(ctx, id)
@@ -203,7 +219,11 @@ func (s *Service) planSettings(ctx context.Context, msg *mimirv1.VisitPlanSettin
 	if err != nil {
 		return planSources{}, invalid("%v", err)
 	}
-	if why := checkCustomerHeader(header, out.model, len(out.salespeople)); why != "" {
+	model := out.model
+	if out.forecast != nil {
+		model = &out.forecast.chance
+	}
+	if why := checkCustomerHeader(header, model, len(out.salespeople), out.forecast != nil); why != "" {
 		return planSources{}, invalid("%s", why)
 	}
 	out.plan.Settings = set
@@ -237,7 +257,7 @@ func (s *Service) SimulateVisitPlan(ctx context.Context, req *connect.Request[mi
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.makePlan(ctx, planInput{settings: src.plan.Settings, model: src.model, customers: src.customers, salespeople: src.salespeople, now: time.Now()})
+	out, err := s.makePlan(ctx, planInput{settings: src.plan.Settings, model: src.model, forecast: src.forecast, customers: src.customers, salespeople: src.salespeople, now: time.Now()})
 	var pf planFailure
 	switch {
 	case errors.As(err, &pf):
@@ -578,6 +598,17 @@ func (s *Service) getVisitPlan(ctx context.Context, id string) (store.VisitPlan,
 }
 
 func (s *Service) visitPlanProto(ctx context.Context, plan store.VisitPlan) *mimirv1.VisitPlan {
+	out := s.visitPlanProtoBase(ctx, plan)
+	if id := plan.Settings.ForecastID; id != "" {
+		out.ForecastId, out.ForecastName = id, "a deleted forecast"
+		if fc, err := s.store.GetVisitForecast(ctx, id); err == nil {
+			out.ForecastName = fc.Name
+		}
+	}
+	return out
+}
+
+func (s *Service) visitPlanProtoBase(ctx context.Context, plan store.VisitPlan) *mimirv1.VisitPlan {
 	name := ""
 	if plan.ModelID != "" {
 		if m, err := s.store.Get(ctx, plan.ModelID); err == nil {
@@ -666,7 +697,8 @@ func planSalespersonProto(sp store.SalespersonPlan) *mimirv1.PlanSalesperson {
 }
 
 func plannedCustomer(c store.PlanStop) *mimirv1.PlannedCustomer {
-	return &mimirv1.PlannedCustomer{Id: c.CustomerID, Name: c.Name, Latitude: c.Lat, Longitude: c.Lon, Chance: c.Priority, MustVisit: c.Must, OrderValue: c.Value}
+	return &mimirv1.PlannedCustomer{Id: c.CustomerID, Name: c.Name, Latitude: c.Lat, Longitude: c.Lon, Chance: c.Priority, MustVisit: c.Must, OrderValue: c.Value,
+		ExpectedSales: math.Round(c.Priority * c.Value), Reason: c.Reason, TrendPct: c.Trend, LikelyDay: int32(c.LikelyDay)}
 }
 
 func salespersonPlanProto(sp store.SalespersonPlan) *mimirv1.SalespersonPlan {
@@ -736,7 +768,13 @@ func (s *Service) VisitPlanHandler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		bw := bufio.NewWriterSize(w, 1<<16)
 		cw := csv.NewWriter(bw)
-		cw.Write([]string{"salesperson_id", "salesperson", "area", "date", "day", "order", "customer_id", "customer", "latitude", "longitude", "arrive", "leave", "km_from_previous", "chance", "must_visit", "order_value"})
+		header := []string{"salesperson_id", "salesperson", "area", "date", "day", "order", "customer_id", "customer", "latitude", "longitude", "arrive", "leave", "km_from_previous", "chance", "must_visit", "order_value"}
+		// A forecast's plan also says what each visit is worth and why.
+		forecasted := plan.Settings.ForecastID != ""
+		if forecasted {
+			header = append(header, "expected_sales", "reason", "trend_pct", "likely_day")
+		}
+		cw.Write(header)
 		f := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 		hm := func(m int) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) }
 		write := func(sp store.SalespersonPlan) error {
@@ -746,8 +784,16 @@ func (s *Service) VisitPlanHandler() http.Handler {
 					if v.Must {
 						must = "yes"
 					}
-					cw.Write([]string{sp.SalespersonID, sp.Name, sp.Area, d.Date, strconv.Itoa(d.Day), strconv.Itoa(i + 1), v.CustomerID, v.Name,
-						f(v.Lat), f(v.Lon), hm(v.Arrive), hm(v.Leave), f(v.Km), strconv.FormatFloat(v.Priority, 'f', 4, 64), must, f(v.Value)})
+					row := []string{sp.SalespersonID, sp.Name, sp.Area, d.Date, strconv.Itoa(d.Day), strconv.Itoa(i + 1), v.CustomerID, v.Name,
+						f(v.Lat), f(v.Lon), hm(v.Arrive), hm(v.Leave), f(v.Km), strconv.FormatFloat(v.Priority, 'f', 4, 64), must, f(v.Value)}
+					if forecasted {
+						likely := ""
+						if v.LikelyDay > 0 {
+							likely = strconv.Itoa(v.LikelyDay)
+						}
+						row = append(row, f(math.Round(v.Priority*v.Value)), v.Reason, f(v.Trend), likely)
+					}
+					cw.Write(row)
 				}
 			}
 			return cw.Error()
@@ -790,6 +836,7 @@ func (s *Service) RunVisitPlans(ctx context.Context, every time.Duration) {
 		if _, err := s.store.QueueDueVisitPlans(ctx, time.Now()); err != nil && ctx.Err() == nil {
 			s.log.ErrorContext(ctx, "visit plan: queue due", "error", err)
 		}
+		s.teachDueForecasts(ctx)
 	claim:
 		for {
 			select {
@@ -899,12 +946,25 @@ func (s *Service) runVisitPlan(ctx context.Context, plan store.VisitPlan) {
 		failure = why
 	} else {
 		var model *store.Model
+		var fcast *planForecast
 		if plan.ModelID != "" {
 			m, err := s.store.Get(ctx, plan.ModelID)
 			if err != nil {
 				failure = "The model was deleted."
 			} else {
 				model = &m
+			}
+		}
+		if id := plan.Settings.ForecastID; id != "" {
+			fc, err := s.store.GetVisitForecast(ctx, id)
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+				failure = "The visit forecast was deleted."
+			case err != nil:
+				s.log.ErrorContext(ctx, "visit plan: forecast", "plan_id", plan.ID, "error", err)
+				failure = "Something went wrong reading the visit forecast."
+			default:
+				fcast, failure = s.planForecastOf(ctx, fc)
 			}
 		}
 		if failure == "" {
@@ -923,7 +983,7 @@ func (s *Service) runVisitPlan(ctx context.Context, plan store.VisitPlan) {
 				return true
 			}
 			var err error
-			out, err = s.makePlan(ctx, planInput{settings: plan.Settings, model: model, customers: customers, salespeople: people, now: time.Now(), progress: progress})
+			out, err = s.makePlan(ctx, planInput{settings: plan.Settings, model: model, forecast: fcast, customers: customers, salespeople: people, now: time.Now(), progress: progress})
 			var pf planFailure
 			switch {
 			case errors.As(err, &pf):
