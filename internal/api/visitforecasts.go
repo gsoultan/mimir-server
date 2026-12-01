@@ -61,7 +61,10 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 		return nil, err
 	}
 	conn, oq, vq := msg.GetConnection(), strings.TrimSpace(msg.GetOrdersQuery()), strings.TrimSpace(msg.GetVisitsQuery())
-	fc := store.VisitForecast{Name: name, CreatedBy: p.Actor(), TeamID: p.Team(), RepeatSeconds: msg.GetRepeatSeconds()}
+	fc := store.VisitForecast{Name: name, CreatedBy: p.Actor(), TeamID: p.Team(), RepeatSeconds: msg.GetRepeatSeconds(), HistoryMonths: int64(msg.GetHistoryMonths())}
+	if err := checkHistoryMonths(fc.HistoryMonths); err != nil {
+		return nil, err
+	}
 	var orders, visits []byte
 	switch {
 	case len(msg.GetOrdersCsv()) > 0 && oq != "":
@@ -98,7 +101,7 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 			return nil, err
 		}
 	}
-	h, err := forecast.Read(orders, visits)
+	h, err := readRecent(orders, visits, fc.HistoryMonths)
 	if err != nil {
 		return nil, invalid("%s.", capital(err.Error()))
 	}
@@ -205,6 +208,39 @@ func (s *Service) SetVisitForecastRepeat(ctx context.Context, req *connect.Reque
 	return connect.NewResponse(&mimirv1.SetVisitForecastRepeatResponse{Forecast: s.visitForecastProto(ctx, fc)}), nil
 }
 
+func (s *Service) SetVisitForecastHistory(ctx context.Context, req *connect.Request[mimirv1.SetVisitForecastHistoryRequest]) (*connect.Response[mimirv1.SetVisitForecastHistoryResponse], error) {
+	p, _ := auth.From(ctx)
+	fc, err := s.getVisitForecast(ctx, req.Msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	months := int64(req.Msg.GetHistoryMonths())
+	if err := checkHistoryMonths(months); err != nil {
+		return nil, err
+	}
+	fc.HistoryMonths = months
+	h, why := s.forecastHistory(ctx, fc)
+	if why != "" {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(why))
+	}
+	found, _ := json.Marshal(forecastFindings{Findings: h.Find(forecast.Day(time.Now()))})
+	if err := s.store.SetVisitForecastHistory(ctx, fc.ID, months, found); err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	s.audit(ctx, p.Actor(), "visit_forecast.history", fc.Name, historyWords(months))
+	if fc, err = s.store.GetVisitForecast(ctx, fc.ID); err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	return connect.NewResponse(&mimirv1.SetVisitForecastHistoryResponse{Forecast: s.visitForecastProto(ctx, fc)}), nil
+}
+
+func historyWords(months int64) string {
+	if months == 0 {
+		return "learns from all of the history"
+	}
+	return fmt.Sprintf("learns from the last %d months", months)
+}
+
 func repeatWords(seconds int64) string {
 	if seconds == 0 {
 		return "taught only when asked"
@@ -275,11 +311,35 @@ func (s *Service) forecastHistory(ctx context.Context, fc store.VisitForecast) (
 			visits = r.CSV()
 		}
 	}
-	h, err := forecast.Read(orders, visits)
+	h, err := readRecent(orders, visits, fc.HistoryMonths)
 	if err != nil {
 		return nil, capital(err.Error()) + "."
 	}
 	return h, ""
+}
+
+// readRecent reads the history and keeps its last months months; 0
+// keeps it all.
+func readRecent(orders, visits []byte, months int64) (*forecast.History, error) {
+	h, err := forecast.Read(orders, visits)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.Recent(int(months)); err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+// Learning windows: shorter than half a year leaves too few weeks to
+// learn from once the last weeks are held back to check the guesses.
+const minHistoryMonths, maxHistoryMonths = 6, 60
+
+func checkHistoryMonths(months int64) error {
+	if months != 0 && (months < minHistoryMonths || months > maxHistoryMonths) {
+		return invalid("Learn from %d to %d months back, or from all of the history.", minHistoryMonths, maxHistoryMonths)
+	}
+	return nil
 }
 
 // teachForecast makes the two tables of examples from h and starts a run
@@ -425,12 +485,13 @@ func (s *Service) visitForecastProto(ctx context.Context, fc store.VisitForecast
 		Status: mimirv1.JobStatus(status), Ready: fc.ChanceModelID != "" && fc.AmountModelID != "",
 		ChanceJobId: fc.ChanceJobID, AmountJobId: fc.AmountJobID, ChanceModelId: fc.ChanceModelID, AmountModelId: fc.AmountModelID,
 		Error: fc.Error, CreatedBy: fc.CreatedBy, CreateTime: timestamppb.New(fc.Created), Teaches: int32(fc.Teaches),
-		RepeatSeconds: fc.RepeatSeconds,
+		RepeatSeconds: fc.RepeatSeconds, HistoryMonths: int32(fc.HistoryMonths),
 		Findings: &mimirv1.VisitForecastFindings{
 			From: found.From, To: found.To, Days: int32(found.Days), Customers: int32(found.Customers), Orders: int32(found.Orders),
 			Visits: int32(found.Visits), Skipped: int32(found.Skipped), OrderDelayDays: int32(found.OrderDelay), SameDay: found.SameDay,
 			Visited: found.Visited, MedianGapDays: found.MedianGap, Growing: int32(found.Growing), Dropping: int32(found.Dropping),
 			Stopped: int32(found.Stopped), Problem: found.Problem, Examples: found.Examples, Bought: found.Bought,
+			Products: int32(found.Products), Seasonal: int32(found.Seasonal),
 		},
 	}
 	if !fc.Upload() {

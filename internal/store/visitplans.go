@@ -150,6 +150,10 @@ type VisitPlanSettings struct {
 	// ForecastID ranks the customers by a visit forecast, in place of a
 	// model.
 	ForecastID string `json:"forecast_id,omitempty"`
+	// UseCustomerColumns, with a forecast, also weighs customers by their
+	// own priority column and takes their own order_value in place of the
+	// forecast's amount.
+	UseCustomerColumns bool `json:"use_customer_columns,omitempty"`
 }
 
 // PlanSalesperson is a salesperson a plan is made for.
@@ -162,6 +166,11 @@ type PlanSalesperson struct {
 	Start     int     `json:"start,omitempty"` // minutes after midnight
 	End       int     `json:"end,omitempty"`
 	MaxVisits int     `json:"max_visits,omitempty"`
+	// Target is their sales target for the plan's month, 0 for none; Sold
+	// what they have sold in it so far, which a forecast works out from
+	// the orders when it is 0.
+	Target float64 `json:"target,omitempty"`
+	Sold   float64 `json:"sold,omitempty"`
 }
 
 // VisitPlanSummary is what a plan's last run made, for the whole team.
@@ -212,6 +221,12 @@ type SalespersonDetail struct {
 	End   int        `json:"end"`
 	Days  []PlanDay  `json:"days"`
 	Left  []PlanStop `json:"left,omitempty"`
+	// Target and Sold are their month's target and sales so far, when
+	// the salespeople have a target; Behind says they are behind the
+	// pace to reach it, so their biggest customers came first.
+	Target float64 `json:"target,omitempty"`
+	Sold   float64 `json:"sold,omitempty"`
+	Behind bool    `json:"behind,omitempty"`
 }
 
 // PlanDay is one day of a salesperson's visits.
@@ -248,6 +263,9 @@ type PlanStop struct {
 	Reason    string  `json:"reason,omitempty"`
 	Trend     float64 `json:"trend,omitempty"`
 	LikelyDay int     `json:"likely_day,omitempty"`
+	// Suggest names products they don't buy yet that customers like them
+	// do, when the orders name products.
+	Suggest []string `json:"suggest,omitempty"`
 }
 
 func visitPlanContext(id string) string { return "visit_plans.dsn:" + id }

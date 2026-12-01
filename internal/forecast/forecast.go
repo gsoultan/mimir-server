@@ -31,6 +31,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -54,10 +55,11 @@ const (
 	ColSinceVisit   = "days_since_last_visit"
 	ColVisits30     = "visits_last_30d"
 	ColVisitNoOrder = "visits_without_order_90d"
+	ColLastYear     = "orders_same_weeks_last_year"
 )
 
 // FeatureColumns are the columns a customer is described by, in order.
-var FeatureColumns = []string{ColSinceOrder, ColGap, ColOrders30, ColOrders90, ColTotal90, ColAvgAmount, ColTrend, ColDue, ColSinceVisit, ColVisits30, ColVisitNoOrder}
+var FeatureColumns = []string{ColSinceOrder, ColGap, ColOrders30, ColOrders90, ColTotal90, ColAvgAmount, ColTrend, ColDue, ColSinceVisit, ColVisits30, ColVisitNoOrder, ColLastYear}
 
 // Windows are the window lengths examples are made for, in days; a model
 // taught on them answers for any window from 1 to 31 days.
@@ -77,10 +79,12 @@ const (
 	BoostStopped  = 1.6
 )
 
-// Order is one order: the day it was placed and its amount.
+// Order is one order: the day it was placed, its amount, and the
+// products on it when the orders say.
 type Order struct {
-	Day    int
-	Amount float64
+	Day      int
+	Amount   float64
+	Products []string
 }
 
 // Visit is one visit: its day, and whether an order was taken on it.
@@ -108,6 +112,12 @@ type History struct {
 	// Skipped counts rows that couldn't be read, such as no customer or
 	// no date.
 	Skipped int
+	// Products counts the different products the orders name; 0 when
+	// they name none.
+	Products int
+
+	mu    sync.Mutex
+	pairs *together // made on the first Suggest
 }
 
 // Day is the whole day t falls on.
@@ -126,6 +136,8 @@ var (
 	colAmount   = []string{"amount", "total", "order_total", "order_amount", "value", "net_amount", "revenue"}
 	colVisitDay = []string{"visit_date", "date", "visited_at", "visit_time", "check_in", "created_at"}
 	colOutcome  = []string{"outcome", "result", "status"}
+	colOrderID  = []string{"order_id", "order_no", "order_number", "invoice_id", "invoice_no"}
+	colProduct  = []string{"product", "product_name", "product_id", "sku", "item", "item_name"}
 )
 
 func columnIndex(header []string, names []string) int {
@@ -211,6 +223,10 @@ func readCSV(b []byte) ([]string, [][]string, error) {
 // orders need a customer id, a date and an amount; the visits a customer
 // id and a date, and an outcome column ("ordered" or not) when it is
 // known. Visits may be nil.
+//
+// Orders may have a product column, one row per product of an order;
+// rows with the same order id are then one order, whose amount is their
+// sum.
 func Read(orders, visits []byte) (*History, error) {
 	h := &History{Customers: map[string]*Customer{}, First: math.MaxInt, Last: math.MinInt}
 	get := func(id string) *Customer {
@@ -228,6 +244,10 @@ func Read(orders, visits []byte) (*History, error) {
 		return nil, fmt.Errorf("orders: %w", err)
 	}
 	cc, cd, ca := columnIndex(header, colCustomer), columnIndex(header, colOrderDay), columnIndex(header, colAmount)
+	co, cp := columnIndex(header, colOrderID), columnIndex(header, colProduct)
+	type key struct{ customer, order string }
+	lines := map[key]int{} // an order's index in its customer's orders
+	products := map[string]bool{}
 	var missing []string
 	if cc < 0 {
 		missing = append(missing, "customer_id")
@@ -250,10 +270,30 @@ func Read(orders, visits []byte) (*History, error) {
 			continue
 		}
 		c := get(id)
-		c.Orders = append(c.Orders, Order{Day: d, Amount: a})
+		product := cell(row, cp)
+		if product != "" {
+			products[product] = true
+		}
+		if oid := cell(row, co); oid != "" && cp >= 0 {
+			if i, ok := lines[key{id, oid}]; ok {
+				o := &c.Orders[i]
+				o.Amount += a
+				if product != "" && !slices.Contains(o.Products, product) {
+					o.Products = append(o.Products, product)
+				}
+				continue
+			}
+			lines[key{id, oid}] = len(c.Orders)
+		}
+		o := Order{Day: d, Amount: a}
+		if product != "" {
+			o.Products = []string{product}
+		}
+		c.Orders = append(c.Orders, o)
 		h.Orders++
 		see(d)
 	}
+	h.Products = len(products)
 	if h.Orders == 0 {
 		return nil, errors.New("no order could be read: each needs a customer_id, an order_date and an amount")
 	}
@@ -302,15 +342,19 @@ type Features struct {
 	SinceVisit   float64
 	Visits30     float64
 	VisitNoOrder float64 // visits in the last 90 days without an order on the day
+	// LastYear is the orders in the four weeks from this day a year ago:
+	// a season the models can learn.
+	LastYear float64
 	// Before90 is the total of the 90 days before the last 90; Orders180
 	// the orders in the last 180 days. Not read by the models.
 	Before90  float64
 	Orders180 float64
+	Orders365 float64
 }
 
 // Values are f's numbers in the order of FeatureColumns.
 func (f Features) Values() []float64 {
-	return []float64{f.SinceOrder, f.Gap, f.Orders30, f.Orders90, f.Total90, f.AvgAmount, f.Trend, f.Due, f.SinceVisit, f.Visits30, f.VisitNoOrder}
+	return []float64{f.SinceOrder, f.Gap, f.Orders30, f.Orders90, f.Total90, f.AvgAmount, f.Trend, f.Due, f.SinceVisit, f.Visits30, f.VisitNoOrder, f.LastYear}
 }
 
 // Map is f by column name, as text, for asking a model.
@@ -346,7 +390,11 @@ func (c *Customer) At(day int) Features {
 		if ago <= 180 {
 			f.Orders180++
 		}
+		if ago >= 337 && ago <= 364 {
+			f.LastYear++ // in [day-364, day-336]: the next four weeks, a year ago
+		}
 		if ago <= 365 {
+			f.Orders365++
 			count++
 			sum += o.Amount
 			if firstYear < 0 {
@@ -422,4 +470,55 @@ func (c *Customer) start() int {
 		s = min(s, c.Visits[0].Day)
 	}
 	return s
+}
+
+// Sold is what customer id ordered from day from up to, not including,
+// day to.
+func (h *History) Sold(id string, from, to int) float64 {
+	c := h.Customers[id]
+	if c == nil || to <= from {
+		return 0
+	}
+	_, amount := c.window(from, to-from)
+	return amount
+}
+
+// MonthDays is the length of an average month, in days.
+const MonthDays = 30.44
+
+// Recent keeps only the last months months of h, counted back from its
+// last day, and drops customers left with nothing. months <= 0 keeps it
+// all. It returns an error when no order is left.
+func (h *History) Recent(months int) error {
+	if months <= 0 {
+		return nil
+	}
+	from := h.Last - int(float64(months)*MonthDays)
+	if from <= h.First {
+		return nil
+	}
+	first, orders, visits := math.MaxInt, 0, 0
+	products := map[string]bool{}
+	for id, c := range h.Customers {
+		c.Orders = slices.DeleteFunc(c.Orders, func(o Order) bool { return o.Day < from })
+		c.Visits = slices.DeleteFunc(c.Visits, func(v Visit) bool { return v.Day < from })
+		if len(c.Orders) == 0 && len(c.Visits) == 0 {
+			delete(h.Customers, id)
+			continue
+		}
+		first = min(first, c.start())
+		orders += len(c.Orders)
+		visits += len(c.Visits)
+		for _, o := range c.Orders {
+			for _, p := range o.Products {
+				products[p] = true
+			}
+		}
+	}
+	if orders == 0 {
+		return fmt.Errorf("no order in the last %d months", months)
+	}
+	h.First, h.Orders, h.Visits, h.Products = first, orders, visits, len(products)
+	h.pairs = nil
+	return nil
 }

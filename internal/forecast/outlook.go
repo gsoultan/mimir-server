@@ -103,6 +103,9 @@ func reason(f Features, st trend, likelyDay int) string {
 	case statusGrowing:
 		parts = append(parts, fmt.Sprintf("Orders up %d%% on the 3 months before.", int(math.Round(f.Trend))))
 	}
+	if season(f) {
+		parts = append(parts, fmt.Sprintf("Season: last year they ordered %d times in these weeks.", int(f.LastYear)))
+	}
 	if st != statusStopped && f.Gap < never {
 		switch {
 		case f.Due >= 1:
@@ -120,6 +123,12 @@ func reason(f Features, st trend, likelyDay int) string {
 		parts = append(parts, fmt.Sprintf("Last order %d days ago.", int(f.SinceOrder)))
 	}
 	return strings.Join(parts[:min(2, len(parts))], " ")
+}
+
+// season says whether the coming four weeks were busy for a customer a
+// year ago: at least two orders, and half again their usual four weeks.
+func season(f Features) bool {
+	return f.LastYear >= 2 && f.LastYear >= 1.5*f.Orders365*28/365
 }
 
 func days(v float64) string {

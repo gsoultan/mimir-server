@@ -46,13 +46,17 @@ type Findings struct {
 	Growing, Dropping, Stopped int
 	// Visited is the share of orders with a visit in the week before.
 	Visited float64
+	// Products is how many different products the orders name; Seasonal
+	// how many customers had a busy season in the coming four weeks a
+	// year ago.
+	Products, Seasonal int
 	// Problem says why teaching can't start, for people; "" when it can.
 	Problem string
 }
 
 // Find looks over h as of day today.
 func (h *History) Find(today int) Findings {
-	f := Findings{From: Date(h.First), To: Date(h.Last), Days: h.Last - h.First + 1, Customers: len(h.Customers), Orders: h.Orders, Visits: h.Visits, Skipped: h.Skipped}
+	f := Findings{From: Date(h.First), To: Date(h.Last), Days: h.Last - h.First + 1, Customers: len(h.Customers), Orders: h.Orders, Visits: h.Visits, Skipped: h.Skipped, Products: h.Products}
 	var delays []int
 	afterVisit, gaps := 0, []float64{}
 	for _, c := range h.Customers {
@@ -70,6 +74,9 @@ func (h *History) Find(today int) Findings {
 		at := c.At(today)
 		if at.Gap < never {
 			gaps = append(gaps, at.Gap)
+		}
+		if season(at) {
+			f.Seasonal++
 		}
 		switch status(at) {
 		case statusGrowing:

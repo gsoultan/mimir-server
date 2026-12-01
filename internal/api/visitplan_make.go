@@ -111,6 +111,13 @@ type customer struct {
 	// forecast; boost multiplies the worth.
 	fields map[string]string
 	boost  float64
+	// day is the plan day, from 1, best to visit on: the day before the
+	// order a forecast expects; 0 means the earliest.
+	day int
+	// weight and own are the customer's own priority and order_value,
+	// when a forecast plan uses the customers' columns; weight is 1 and
+	// own 0 when they aren't given.
+	weight, own float64
 }
 
 // header columns a plan reads, by the names people use for them.
@@ -136,6 +143,15 @@ var (
 	spStart = []string{"day_start_minute", "day_start", "start_minute", "start"}
 	spEnd   = []string{"day_end_minute", "day_end", "end_minute", "end"}
 	spMax   = []string{"max_visits", "visits_per_day"}
+	spGoal  = []string{"monthly_target", "target", "sales_target", "month_target"}
+	spSold  = []string{"sold_this_month", "sold", "sales_this_month", "month_to_date"}
+)
+
+// Favouring salespeople behind their month's target: their customers
+// with the top fifth of expected sales are worth this much more.
+const (
+	targetTop   = 0.2
+	targetBoost = 1.3
 )
 
 // columnIndex finds the first of names in header, ignoring case; -1 when
@@ -284,6 +300,7 @@ func readSalespeople(b []byte) ([]store.PlanSalesperson, error) {
 		return nil, planFailure(fmt.Sprintf("The salespeople have no %s"+col+". They need id, start_latitude and start_longitude; the file has %s.", strings.Join(missing, ", "), strings.Join(firstN(header, 8), ", ")))
 	}
 	name, area, start, end, maxv := columnIndex(header, spName), columnIndex(header, spArea), columnIndex(header, spStart), columnIndex(header, spEnd), columnIndex(header, spMax)
+	goal, sold := columnIndex(header, spGoal), columnIndex(header, spSold)
 	var out []store.PlanSalesperson
 	for _, row := range rows {
 		sp := store.PlanSalesperson{ID: cell(row, id), Name: cell(row, name), Area: cell(row, area)}
@@ -298,12 +315,23 @@ func readSalespeople(b []byte) ([]store.PlanSalesperson, error) {
 		}
 		sp.Start, sp.End = max(minuteOf(cell(row, start)), 0), max(minuteOf(cell(row, end)), 0)
 		sp.MaxVisits, _ = strconv.Atoi(cell(row, maxv))
+		sp.Target, sp.Sold = money(cell(row, goal)), money(cell(row, sold))
 		out = append(out, sp)
 	}
 	if len(out) == 0 {
 		return nil, planFailure("There are no salespeople in the table.")
 	}
 	return out, nil
+}
+
+// money reads an amount such as 35000000 or 35,000,000; 0 when it is
+// blank, bad or below 0.
+func money(s string) float64 {
+	v, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", ""), 64)
+	if err != nil || v < 0 || math.IsInf(v, 0) || math.IsNaN(v) {
+		return 0
+	}
+	return v
 }
 
 // checkSalespeople cleans salespeople: no id twice, at most the bound.
@@ -619,7 +647,7 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 	var strangers []string // salesperson ids of customers that match no salesperson
 	var cs []customer
 	for _, row := range rows {
-		c := customer{row: row, sinceVisit: -1, open: -1, close: -1}
+		c := customer{row: row, sinceVisit: -1, open: -1, close: -1, weight: 1}
 		c.CustomerID, c.Name = cell(row, cID), cell(row, cName)
 		if c.CustomerID == "" {
 			sum.Unplaced++
@@ -682,6 +710,20 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 			c.fields[forecast.ColSnapshot] = forecast.Date(today)
 			c.boost, c.Reason, c.Trend, c.LikelyDay = o.Boost, o.Reason, math.Round(o.Trend), o.LikelyDay
 			c.Value = math.Round(o.AvgAmount) // until the amount model answers
+			c.Suggest = f.history.Suggest(c.CustomerID)
+			c.day = visitDay(dates, today, o.LikelyDay)
+			if set.UseCustomerColumns {
+				if cPri >= 0 {
+					if v, err := strconv.ParseFloat(cell(row, cPri), 64); err == nil && v >= 0 && !math.IsInf(v, 0) {
+						c.weight = v
+					}
+				}
+				if cValue >= 0 {
+					if v := money(cell(row, cValue)); v > 0 {
+						c.own = v
+					}
+				}
+			}
 		}
 		cs = append(cs, c)
 	}
@@ -725,6 +767,9 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 				sum.Failed++
 			}
 		}
+		if in.forecast != nil {
+			ownColumns(cs)
+		}
 		if sum.Failed > 0 {
 			who := pm.m.Name
 			if in.forecast != nil {
@@ -740,6 +785,10 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 		byPerson[i] = append(byPerson[i], c)
 	}
 	cs = nil
+	targets := make([]targetPace, len(people))
+	for i, sp := range people {
+		targets[i] = paceOf(sp, byPerson[i], in.forecast, dates[0])
+	}
 	out := make([]store.SalespersonPlan, len(people))
 	chance := make([][2]float64, len(people)) // each one's planned and total chance
 	total := int64(len(people))
@@ -755,6 +804,7 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 		done.Go(func() {
 			for i := range next {
 				out[i], chance[i][0], chance[i][1] = planOne(people[i], byPerson[i], dates, set, pm.likely(), cValue >= 0 || in.forecast != nil)
+				out[i].Detail.Target, out[i].Detail.Sold, out[i].Detail.Behind = targets[i].target, targets[i].sold, targets[i].behind
 				byPerson[i] = nil
 				mu.Lock()
 				finished++
@@ -801,6 +851,97 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 	slices.SortFunc(sum.Areas, func(a, b store.AreaCount) int { return cmp.Compare(a.Area, b.Area) })
 	sum.Km = math.Round(sum.Km*10) / 10
 	return planOutcome{summary: sum, people: out}, nil
+}
+
+// visitDay is the plan day, from 1, to visit a customer whose next order
+// a forecast expects on plan day likely: the last plan date before that
+// order's day, or the first; 0 when likely is 0.
+func visitDay(dates []time.Time, today, likely int) int {
+	if likely <= 0 {
+		return 0
+	}
+	before := today + likely - 2 // the day before the order
+	day := 1
+	for i, d := range dates {
+		if forecast.Day(d) <= before {
+			day = i + 1
+		}
+	}
+	return day
+}
+
+// ownColumns applies the customers' own columns to a forecast plan: their
+// own order_value in place of the forecast's amount, and their priority
+// against the average priority as a weight.
+func ownColumns(cs []customer) {
+	sum, n := 0.0, 0
+	for _, c := range cs {
+		if c.weight != 1 {
+			sum += c.weight
+			n++
+		}
+	}
+	avg := 1.0
+	if n > 0 {
+		// Customers without a priority count as average.
+		avg = (sum + float64(len(cs)-n)) / float64(len(cs))
+	}
+	for i := range cs {
+		c := &cs[i]
+		if c.own > 0 {
+			c.Value = c.own
+		}
+		if avg > 0 && c.weight != 1 {
+			c.boost = cmp.Or(c.boost, 1) * c.weight / avg
+		}
+	}
+}
+
+// targetPace is a salesperson's month target and sales so far.
+type targetPace struct {
+	target, sold float64
+	behind       bool
+}
+
+// paceOf works out whether sp is behind the pace to reach their month's
+// target on the plan's first day, and if so makes their customers with
+// the top fifth of expected sales worth more, so they come first. With a
+// forecast and no sales given, their sales are their customers' orders
+// in the month before the first day.
+func paceOf(sp store.PlanSalesperson, cs []customer, f *planForecast, first time.Time) targetPace {
+	p := targetPace{target: sp.Target, sold: sp.Sold}
+	if p.target <= 0 || len(cs) == 0 {
+		return targetPace{}
+	}
+	y, m, d := first.Date()
+	start := time.Date(y, m, 1, 0, 0, 0, 0, time.UTC)
+	if p.sold == 0 && f != nil {
+		from, to := forecast.Day(start), forecast.Day(first)
+		for _, c := range cs {
+			p.sold += f.history.Sold(c.CustomerID, from, to)
+		}
+	}
+	p.sold = math.Round(p.sold)
+	monthDays := start.AddDate(0, 1, -1).Day()
+	gone := float64(d-1) / float64(monthDays)
+	p.behind = p.sold < p.target*gone
+	if !p.behind {
+		return p
+	}
+	worth := make([]float64, len(cs))
+	for i, c := range cs {
+		worth[i] = c.Priority * max(c.Value, 1) * cmp.Or(c.boost, 1)
+	}
+	sorted := slices.Clone(worth)
+	slices.Sort(sorted)
+	cut := sorted[int(float64(len(sorted))*(1-targetTop))]
+	for i := range cs {
+		if worth[i] >= cut && worth[i] > 0 {
+			cs[i].boost = cmp.Or(cs[i].boost, 1) * targetBoost
+			cs[i].Reason = strings.TrimSpace("Big likely order, toward this month's target. " + cs[i].Reason)
+		}
+	}
+	return p
 }
 
 // planOne plans one salesperson's days. It also returns the chance the
@@ -865,7 +1006,7 @@ func planOne(sp store.PlanSalesperson, cs []customer, dates []time.Time, set sto
 	for i := range consider {
 		c := &consider[i]
 		byID[c.CustomerID] = c
-		st := visit.Stop{ID: c.CustomerID, Name: c.Name, Lat: c.Lat, Lon: c.Lon, Minutes: min(c.minutes, 12*60), Salesperson: sp.ID, Must: c.Must,
+		st := visit.Stop{ID: c.CustomerID, Name: c.Name, Lat: c.Lat, Lon: c.Lon, Minutes: min(c.minutes, 12*60), Salesperson: sp.ID, Must: c.Must, Day: c.day,
 			// The planner reads 0 as 1; a customer with no chance comes last.
 			Priority: math.Max(c.worth/top, 1e-9)}
 		if c.open >= 0 && c.close >= c.open {

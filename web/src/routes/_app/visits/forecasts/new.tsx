@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Anchor, Button, Card, Group, PasswordInput, SegmentedControl, Stack, Switch, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Alert, Anchor, Button, Card, Group, PasswordInput, SegmentedControl, Select, Stack, Switch, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { Dropzone } from "@mantine/dropzone";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconChartLine, IconDownload, IconSparkles } from "@tabler/icons-react";
@@ -13,6 +13,7 @@ import { allVisitQueries, whoAmI } from "../../../../api/queries";
 import { Page } from "../../../../components/Page";
 import { bytes } from "../../../../lib/format";
 import { download } from "../../../../lib/templates";
+import { historyChoices } from "../../../../lib/visits";
 import { t } from "../../../../i18n";
 
 export const Route = createFileRoute("/_app/visits/forecasts/new")({
@@ -55,6 +56,7 @@ function NewForecast() {
   const [ordersQuery, setOrdersQuery] = useState("");
   const [visitsQuery, setVisitsQuery] = useState("");
   const [weekly, setWeekly] = useState(true);
+  const [months, setMonths] = useState("0");
   const [name, setName] = useState("");
   const [example, setExample] = useState(false);
 
@@ -80,8 +82,8 @@ function NewForecast() {
   const ready = source === "upload" ? !!orders : !!dsn.trim() && !!ordersQuery.trim();
   const error = create.error ?? exampleData.error;
   const submit = () => create.mutate(source === "upload"
-    ? { name: name.trim(), ordersCsv: orders?.csv, visitsCsv: visits?.csv }
-    : { name: name.trim(), connection: { driver, dsn }, ordersQuery: ordersQuery.trim(), visitsQuery: visitsQuery.trim(), repeatSeconds: weekly ? 7n * 24n * 3600n : 0n });
+    ? { name: name.trim(), ordersCsv: orders?.csv, visitsCsv: visits?.csv, historyMonths: Number(months) }
+    : { name: name.trim(), connection: { driver, dsn }, ordersQuery: ordersQuery.trim(), visitsQuery: visitsQuery.trim(), repeatSeconds: weekly ? 7n * 24n * 3600n : 0n, historyMonths: Number(months) });
 
   return (
     <Page
@@ -145,6 +147,8 @@ function NewForecast() {
                 description={t("So it keeps up with new orders and with customers who change.")} />
             </Stack>
           )}
+          <Select label={t("Learn from")} data={historyChoices} value={months} onChange={(v) => setMonths(v ?? "0")} allowDeselect={false} className="max-w-xs"
+            description={t("Older orders can mislead when customers or prices have changed. You can change this later.")} />
           <TextInput label={t("Name")} placeholder={t("Sales forecast")} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
         </Stack>
       </Card>

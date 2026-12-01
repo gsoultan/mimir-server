@@ -1,7 +1,7 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useMutation } from "@connectrpc/connect-query";
 import {
-  ActionIcon, Alert, Anchor, Button, Card, Chip, Group, NumberInput, Paper, PasswordInput, SegmentedControl, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title,
+  ActionIcon, Alert, Anchor, Button, Card, Chip, Group, NumberInput, Paper, PasswordInput, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Textarea, TextInput, Title,
 } from "@mantine/core";
 import { Dropzone } from "@mantine/dropzone";
 import { notifications } from "@mantine/notifications";
@@ -57,9 +57,9 @@ function Upload({ file, onFile, hint }: { file?: File; onFile: (f: File) => void
 }
 
 // Typed is a salesperson typed in on the page, as the fields hold them.
-type Typed = { id: string; name: string; area: string; lat: string; lon: string; start: string; end: string; max: number | string };
+type Typed = { id: string; name: string; area: string; lat: string; lon: string; start: string; end: string; max: number | string; target: number | string };
 
-const blankPerson = (n: number): Typed => ({ id: `S-${String(n).padStart(2, "0")}`, name: "", area: "", lat: "", lon: "", start: "08:00", end: "17:00", max: "" });
+const blankPerson = (n: number): Typed => ({ id: `S-${String(n).padStart(2, "0")}`, name: "", area: "", lat: "", lon: "", start: "08:00", end: "17:00", max: "", target: "" });
 
 // minutes reads HH:MM as minutes after midnight; -1 when it can't.
 function minutes(s: string): number {
@@ -96,6 +96,7 @@ function toSalesperson(p: Typed): MessageInitShape<typeof SalespersonSchema> {
   return {
     id: p.id.trim(), name: p.name.trim(), area: p.area.trim(), startLatitude: Number(p.lat), startLongitude: Number(p.lon),
     dayStartMinute: minutes(p.start), dayEndMinute: minutes(p.end), maxVisits: typeof p.max === "number" ? p.max : 0,
+    monthlyTarget: typeof p.target === "number" ? p.target : 0,
   };
 }
 
@@ -119,6 +120,7 @@ function TypeIn({ people, onChange }: { people: Typed[]; onChange: (p: Typed[]) 
             <TextInput size="sm" type="time" label={t("Stops work")} value={p.end} onChange={(e) => set(i, { end: e.currentTarget.value })} />
             <NumberInput size="sm" label={t("Visits a day")} placeholder={t("No limit")} min={1} max={100} value={p.max} onChange={(v) => set(i, { max: v })} />
             <TextInput size="sm" label={t("Area")} placeholder={t("Optional")} value={p.area} onChange={(e) => set(i, { area: e.currentTarget.value })} />
+            <NumberInput size="sm" label={t("Target this month")} placeholder={t("Optional")} min={0} thousandSeparator="," value={p.target} onChange={(v) => set(i, { target: v })} />
           </SimpleGrid>
         </Paper>
       ))}
@@ -178,6 +180,7 @@ function NewVisitPlan() {
   const [visitMinutes, setVisitMinutes] = useState<number>(30);
   const [repeat, setRepeat] = useState<Repeat>(once);
   const [name, setName] = useState("");
+  const [ownColumns, setOwnColumns] = useState(false);
   const [preview, setPreview] = useState<SimulateVisitPlanResponse>();
 
   const usesDB = source === "database" || peopleSource === "database";
@@ -189,6 +192,7 @@ function NewVisitPlan() {
   const settings = (): MessageInitShape<typeof VisitPlanSettingsSchema> => ({
     modelId: forecastId ? "" : model,
     forecastId,
+    useCustomerColumns: !!forecastId && ownColumns,
     customersCsv: source === "upload" ? customers?.csv : undefined,
     customersDatasetId: source === "dataset" ? dataset ?? "" : "",
     connection: usesDB ? { driver, dsn } : undefined,
@@ -220,7 +224,7 @@ function NewVisitPlan() {
     setPeople({ name: res.salespeopleName, csv: res.salespeopleCsv });
     setTyped(res.salespeople.map((sp) => ({
       id: sp.id, name: sp.name, area: sp.area, lat: String(sp.startLatitude), lon: String(sp.startLongitude),
-      start: clock(sp.dayStartMinute), end: clock(sp.dayEndMinute), max: sp.maxVisits || "",
+      start: clock(sp.dayStartMinute), end: clock(sp.dayEndMinute), max: sp.maxVisits || "", target: sp.monthlyTarget || "",
     })));
     setSource("upload");
     if (peopleSource === "database") setPeopleSource("upload");
@@ -306,6 +310,11 @@ function NewVisitPlan() {
               : fit.length === 0 && readyForecasts.length === 0
                 ? t("No model can rank customers yet. Plan from the priority column, or teach a sales forecast from your orders.")
                 : t("A sales forecast, or a model that answers whether a customer orders soon, or in how many days, ranks the customers. A model needs the columns it reads.")} />
+          {forecastId && (
+            <Switch label={t("Also use the customers' own priority and order_value")} checked={ownColumns}
+              onChange={(e) => { setOwnColumns(e.currentTarget.checked); changed(); }}
+              description={t("A priority column weighs each customer against the average priority, and an order_value replaces the forecast's amount where you give one.")} />
+          )}
         </Stack>
       </Card>
 
@@ -314,7 +323,7 @@ function NewVisitPlan() {
           <Title order={2}>{t("Salespeople")}</Title>
           <Stack gap={4}>
             <Text size="sm" c="dimmed">{t("Who visits, and where each one starts and ends the day. Each salesperson's id is what the customers' salesperson_id points to.")}</Text>
-            {peopleSource !== "typed" && <Text size="sm" c="dimmed">{t("One row per salesperson, with id, start_latitude and start_longitude. Optional: name, area, day_start_minute and day_end_minute (such as 08:00 and 17:00), and max_visits.")}</Text>}
+            {peopleSource !== "typed" && <Text size="sm" c="dimmed">{t("One row per salesperson, with id, start_latitude and start_longitude. Optional: name, area, day_start_minute and day_end_minute (such as 08:00 and 17:00), max_visits, and monthly_target with a sales forecast.")}</Text>}
           </Stack>
           <SegmentedControl value={peopleSource} onChange={(v) => { setPeopleSource(v); changed(); }} data={[
             ...(source === "database" ? [{ value: "database", label: t("Same database") }] : []),

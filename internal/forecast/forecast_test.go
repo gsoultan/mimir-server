@@ -15,6 +15,7 @@ package forecast
 import (
 	"bytes"
 	"encoding/csv"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -150,5 +151,87 @@ func TestOutlookBoostsAndReasons(t *testing.T) {
 	}
 	if o := h.Outlook("nobody", today, 5); o.Reason != "No orders yet." || o.SinceOrder != never {
 		t.Fatalf("new = %+v", o)
+	}
+}
+
+func TestExampleProductsAndSeasons(t *testing.T) {
+	today := Day(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	orders, visits := Example(today)
+	h, err := Read(orders, visits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Products < 10 {
+		t.Fatalf("%d products", h.Products)
+	}
+	// Rows of one order are one order.
+	lines := bytes.Count(orders, []byte("\n")) - 1
+	if h.Orders >= lines {
+		t.Fatalf("%d orders from %d rows", h.Orders, lines)
+	}
+	suggested, seasons := 0, 0
+	for id, c := range h.Customers {
+		got := h.Suggest(id)
+		if len(got) > MaxSuggestions {
+			t.Fatalf("%s: %v", id, got)
+		}
+		for _, p := range got {
+			for _, o := range c.Orders {
+				if slices.Contains(o.Products, p) {
+					t.Fatalf("%s already buys %s", id, p)
+				}
+			}
+		}
+		if len(got) > 0 {
+			suggested++
+		}
+		if o := h.Outlook(id, today, 7); strings.Contains(o.Reason, "Season") {
+			seasons++
+		}
+	}
+	if suggested < 50 || seasons == 0 {
+		t.Fatalf("%d customers with suggestions, %d with a season", suggested, seasons)
+	}
+	if got := (&History{}).Suggest("C-0001"); got != nil {
+		t.Fatalf("no products: %v", got)
+	}
+	t.Logf("%d products, %d orders from %d rows, %d customers with suggestions, %d in season; C-0001: %v", h.Products, h.Orders, lines, suggested, seasons, h.Suggest("C-0001"))
+}
+
+func TestRecentKeepsTheLastMonths(t *testing.T) {
+	today := Day(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	orders, visits := Example(today)
+	h, err := Read(orders, visits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, last := h.Orders, h.Last
+	if err := h.Recent(0); err != nil || h.Orders != all {
+		t.Fatalf("0 months changed it: %v, %d orders", err, h.Orders)
+	}
+	if err := h.Recent(6); err != nil {
+		t.Fatal(err)
+	}
+	months := 6.0
+	from := last - int(months*MonthDays)
+	if h.Orders >= all || h.Orders == 0 || h.First < from || h.Last != last {
+		t.Fatalf("6 months: %d of %d orders, days %d..%d, from %d", h.Orders, all, h.First, h.Last, from)
+	}
+	n := 0
+	for _, c := range h.Customers {
+		for _, o := range c.Orders {
+			if o.Day < from {
+				t.Fatalf("order on day %d kept", o.Day)
+			}
+		}
+		n += len(c.Orders)
+	}
+	if n != h.Orders {
+		t.Fatalf("counted %d, h says %d", n, h.Orders)
+	}
+	// A window longer than the history keeps it all.
+	before := h.Orders
+	if err := h.Recent(60); err != nil || h.Orders != before {
+		t.Fatalf("60 months: %v, %d of %d", err, h.Orders, before)
 	}
 }
