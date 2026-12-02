@@ -67,8 +67,8 @@ function NewForecast() {
 
   return (
     <Page
-      title={t("New sales forecast")}
-      crumbs={[{ label: t("Plan visits"), to: "/visits" }, { label: t("New sales forecast") }]}
+      title={t("New order forecast")}
+      crumbs={[{ label: t("Models"), to: "/models" }, { label: t("Build a model"), to: "/models/build" }, { label: t("New order forecast") }]}
       intro={t("Bring your orders and visits. mimir finds how often each customer orders and how that is changing, then learns who will likely order in the coming days and how much, so plans visit those first.")}
     >
       {example ? (
@@ -82,7 +82,7 @@ function NewForecast() {
         <Card withBorder padding="lg">
           <Group justify="space-between" gap="md" wrap="wrap">
             <Stack gap={2} className="min-w-0 flex-1 basis-72">
-              <Text fw={650}>{t("New to sales forecasts?")}</Text>
+              <Text fw={650}>{t("New to order forecasts?")}</Text>
               <Text size="sm" c="dimmed">{t("Fill in a made-up year of orders and visits, and see what mimir finds before you bring your own.")}</Text>
             </Stack>
             <Button variant="light" leftSection={<IconSparkles size={18} />} loading={exampleData.isPending} onClick={() => void fillExample()}>{t("Use example data")}</Button>
@@ -126,7 +126,7 @@ function NewForecast() {
           )}
           <Select label={t("Learn from")} data={historyChoices} value={months} onChange={(v) => setMonths(v ?? "0")} allowDeselect={false} className="max-w-xs"
             description={t("Older orders can mislead when customers or prices have changed. You can change this later.")} />
-          <TextInput label={t("Name")} placeholder={t("Sales forecast")} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
+          <TextInput label={t("Name")} placeholder={t("Order forecast")} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
         </Stack>
       </Card>
 

@@ -15,7 +15,7 @@ import { t } from "../i18n";
 import { AnchorLink } from "./links";
 
 // KeepsLearning lists, in one place, everything that learns or is made
-// again on its own: models, sales forecasts and visit plans, with when
+// again on its own: models, order forecasts and visit plans, with when
 // next and how the last one went, and a switch to stop each.
 export function KeepsLearning({ jobs, numbers }: { jobs: Job[]; numbers: Set<string> }) {
   const { data: me } = useSuspenseQuery(whoAmI);
@@ -42,11 +42,11 @@ export function KeepsLearning({ jobs, numbers }: { jobs: Job[]; numbers: Set<str
       <Stack gap="sm">
         <Stack gap={2}>
           <Title order={2}>{t("Keeps learning")}</Title>
-          <Text size="sm" c="dimmed">{t("Models, sales forecasts and visit plans that run again on their own, so they keep up with new rows.")}</Text>
+          <Text size="sm" c="dimmed">{t("Models, order forecasts and visit plans that run again on their own, so they keep up with new rows.")}</Text>
         </Stack>
         {none && (
           <Text size="sm" c="dimmed">
-            {t("Nothing runs on its own yet. Turn it on from a model's run (Keep learning), a sales forecast that reads a database (Learn again every week), or a visit plan that reads a database (Make it again).")}
+            {t("Nothing runs on its own yet. Turn it on from a model's run (Keep learning), an order forecast that reads a database (Learn again every week), or a visit plan that reads a database (Make it again).")}
           </Text>
         )}
         {models.map((j) => (
@@ -57,7 +57,7 @@ export function KeepsLearning({ jobs, numbers }: { jobs: Job[]; numbers: Set<str
             onStop={() => stopJob.mutate({ id: j.id, repeatSeconds: 0n }, { onSuccess: () => done(j.name) })} />
         ))}
         {forecasts.map((f) => (
-          <Item key={`f${f.id}`} kind={t("Sales forecast")} name={<AnchorLink to="/visits/forecasts/$id" params={{ id: f.id }} fw={600}>{f.name}</AnchorLink>}
+          <Item key={`f${f.id}`} kind={t("Order forecast")} name={<AnchorLink to="/visits/forecasts/$id" params={{ id: f.id }} fw={600}>{f.name}</AnchorLink>}
             when={repeatWord(f.repeatSeconds)} next={f.nextRunTime ? ago(f.nextRunTime) : ""} last={forecastLast(f)}
             canStop={canChange} stopping={stopForecast.isPending}
             onStop={() => stopForecast.mutate({ id: f.id, repeatSeconds: 0n }, { onSuccess: () => done(f.name) })} />

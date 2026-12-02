@@ -88,7 +88,7 @@ function Run() {
   // A yes/no run's pictures can set when its model says each answer.
   const answering = useAnswering(j.status === JobStatus.SUCCEEDED && arch?.output === "class" ? j.modelId : "", j.id);
   const regroup = useRegroup(j);
-  // A sales forecast's runs learn again through the forecast, not here.
+  // An order forecast's runs learn again through the forecast, not here.
   const taughtByForecast = j.description.startsWith("Taught by the visit forecast ");
   const { data: forecasts } = useQuery({ ...listVisitForecasts, enabled: taughtByForecast });
   const forecast = forecasts?.forecasts.find((f) => [f.chanceJobId, f.amountJobId].includes(j.id) || (j.modelId !== "" && [f.chanceModelId, f.amountModelId].includes(j.modelId)));
@@ -141,7 +141,7 @@ function Run() {
           <Group gap="sm" wrap="nowrap" align="flex-start">
             <IconChartLine size={22} className="mt-0.5 shrink-0" />
             <div>
-              <Text fw={600}>{t("A sales forecast taught this model")}</Text>
+              <Text fw={600}>{t("An order forecast taught this model")}</Text>
               <Text size="sm" c="dimmed">{t("It learns again through its forecast, from newer orders and visits: give the forecast newer files, or let it read them from its database every week.")}</Text>
               {forecast
                 ? <Link to="/visits/forecasts/$id" params={{ id: forecast.id }}>{t("Open {name}", { name: forecast.name })}</Link>

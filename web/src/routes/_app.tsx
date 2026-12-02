@@ -11,7 +11,7 @@ import { useMemo } from "react";
 import { message } from "../api/client";
 import { AuthService } from "../api/gen/mimir/v1/access_pb";
 import { listModels, setupState, whoAmI } from "../api/queries";
-import { aboutItem, deviceItem, groups, isActive, nav, settingsItem, type NavItem } from "../components/nav";
+import { aboutItem, deviceItem, groups, isActive, nav, navItem, settingsItem, type NavItem } from "../components/nav";
 import { ChangePasswordModal } from "../components/ChangePasswordModal";
 import { roleLabel } from "../lib/roles";
 import { lang, languages, setLang, t } from "../i18n";
@@ -116,13 +116,17 @@ function Layout() {
 
   const links = (onPick?: () => void) => (
     <Stack gap={2}>
-      {shown.flatMap((g) => g.items).map((n) => <SideLink key={n.to} item={n} active={isActive(path, n)} onClick={onPick} />)}
+      {shown.map((g, i) => (
+        <div key={g.label ?? i} role="group" aria-label={g.label}>
+          {g.label && <div className="side-group" aria-hidden>{g.label}</div>}
+          {g.items.map((n) => <SideLink key={n.to} item={n} active={isActive(path, n)} onClick={onPick} />)}
+        </div>
+      ))}
     </Stack>
   );
 
   // The phone bar holds the four things people do most and More.
-  const first = groups[0]!.items;
-  const bar: (NavItem | "build")[] = [first[0]!, first[1]!, ...(canBuild ? ["build" as const] : []), first[2]!];
+  const bar: (NavItem | "build")[] = [navItem("/"), navItem("/models"), ...(canBuild ? ["build" as const] : []), navItem("/try")];
 
   return (
     <AppShell

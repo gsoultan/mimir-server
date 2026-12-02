@@ -10,7 +10,7 @@ export const planRepeats = [
   { value: "604800", label: t("Every week, from now") },
 ];
 
-// historyChoices are how far back a sales forecast learns from, in
+// historyChoices are how far back an order forecast learns from, in
 // months; "0" is all of the history.
 export const historyChoices = [
   { value: "0", label: t("All of the history") },

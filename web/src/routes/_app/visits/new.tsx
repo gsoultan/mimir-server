@@ -16,6 +16,7 @@ import { DatasetKind } from "../../../api/gen/mimir/v1/training_pb";
 import { VisitService, type GetVisitPlanExampleResponse, type SalespersonSchema, type SimulateVisitPlanResponse, type VisitPlanSettingsSchema } from "../../../api/gen/mimir/v1/visit_pb";
 import { allVisitQueries, listArchitectures, listDatasets, listModels, listVisitForecasts, whoAmI } from "../../../api/queries";
 import { ConnectionPicker } from "../../../components/Connections";
+import { AnchorLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { QueryEditor } from "../../../components/QueryBuilder";
 import { PlanRepeat } from "../../../components/PlanRepeat";
@@ -148,7 +149,7 @@ function NewVisitPlan() {
   const fit = visitModels.map((m) => ({ value: m.id, label: m.name }));
   // A forecast's value starts with "forecast:", so one list picks either.
   const modelChoices = [
-    ...(readyForecasts.length > 0 ? [{ group: t("Sales forecasts"), items: readyForecasts.map((f) => ({ value: `forecast:${f.id}`, label: f.name })) }] : []),
+    ...(readyForecasts.length > 0 ? [{ group: t("Order forecasts"), items: readyForecasts.map((f) => ({ value: `forecast:${f.id}`, label: f.name })) }] : []),
     ...(fit.length > 0 ? [{ group: t("Visit models"), items: fit }] : []),
   ];
   const tables = datasets.datasets.filter((d) => d.kind === DatasetKind.TABLE).map((d) => ({ value: d.id, label: t("{name} ({n2} rows)", { name: d.name, n2: Number(d.rows).toLocaleString() }) }));
@@ -299,8 +300,11 @@ function NewVisitPlan() {
             description={forecastId
               ? t("The forecast ranks each customer by their chance of ordering in the plan's days times how much, matched by customer_id to its orders, and says why.")
               : fit.length === 0 && readyForecasts.length === 0
-                ? t("No model can rank customers yet. Plan from the priority column, or teach a sales forecast from your orders.")
-                : t("A sales forecast, or a model that answers whether a customer orders soon, or in how many days, ranks the customers. A model needs the columns it reads.")} />
+                ? t("No model can rank customers yet. Plan from the priority column, or teach an order forecast from your orders.")
+                : t("An order forecast, or a model that answers whether a customer orders soon, or in how many days, ranks the customers. A model needs the columns it reads.")} />
+          {readyForecasts.length === 0 && (
+            <Text size="sm" c="dimmed">{t("No order forecast yet?")}{" "}<AnchorLink size="sm" to="/visits/forecasts/new">{t("Build one from your orders and visits")}</AnchorLink></Text>
+          )}
           {forecastId && (
             <Switch label={t("Also use the customers' own priority and order_value")} checked={ownColumns}
               onChange={(e) => { setOwnColumns(e.currentTarget.checked); changed(); }}
@@ -314,7 +318,7 @@ function NewVisitPlan() {
           <Title order={2}>{t("Salespeople")}</Title>
           <Stack gap={4}>
             <Text size="sm" c="dimmed">{t("Who visits, and where each one starts and ends the day. Each salesperson's id is what the customers' salesperson_id points to.")}</Text>
-            {peopleSource !== "typed" && <Text size="sm" c="dimmed">{t("One row per salesperson, with id, start_latitude and start_longitude. Optional: name, area, day_start_minute and day_end_minute (such as 08:00 and 17:00), max_visits, and monthly_target with a sales forecast.")}</Text>}
+            {peopleSource !== "typed" && <Text size="sm" c="dimmed">{t("One row per salesperson, with id, start_latitude and start_longitude. Optional: name, area, day_start_minute and day_end_minute (such as 08:00 and 17:00), max_visits, and monthly_target with an order forecast.")}</Text>}
           </Stack>
           <SegmentedControl value={peopleSource} onChange={(v) => { setPeopleSource(v); changed(); }} data={[
             ...(source === "database" ? [{ value: "database", label: t("Same database") }] : []),
