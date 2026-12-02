@@ -60,7 +60,11 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, err
 	}
-	conn, oq, vq := msg.GetConnection(), strings.TrimSpace(msg.GetOrdersQuery()), strings.TrimSpace(msg.GetVisitsQuery())
+	oq, vq := strings.TrimSpace(msg.GetOrdersQuery()), strings.TrimSpace(msg.GetVisitsQuery())
+	conn, connID, err := s.useConnection(ctx, msg.GetConnection())
+	if err != nil {
+		return nil, err
+	}
 	fc := store.VisitForecast{Name: name, CreatedBy: p.Actor(), TeamID: p.Team(), RepeatSeconds: msg.GetRepeatSeconds(), HistoryMonths: int64(msg.GetHistoryMonths())}
 	if err := checkHistoryMonths(fc.HistoryMonths); err != nil {
 		return nil, err
@@ -89,7 +93,7 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 				return nil, err
 			}
 		}
-		fc.Driver, fc.DSN, fc.OrdersQuery, fc.VisitsQuery = conn.GetDriver(), strings.TrimSpace(conn.GetDsn()), oq, vq
+		fc.Driver, fc.DSN, fc.OrdersQuery, fc.VisitsQuery, fc.ConnectionID = conn.GetDriver(), strings.TrimSpace(conn.GetDsn()), oq, vq, connID
 	default:
 		return nil, invalid("Give the orders: a CSV file or a database query.")
 	}

@@ -2455,8 +2455,11 @@ type Bucket struct {
 	AccessKeyId string `protobuf:"bytes,6,opt,name=access_key_id,json=accessKeyId,proto3" json:"access_key_id,omitempty"`
 	// secret_access_key is kept on the server and never returned.
 	SecretAccessKey string `protobuf:"bytes,7,opt,name=secret_access_key,json=secretAccessKey,proto3" json:"secret_access_key,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// connection_id names a saved storage connection to use instead of the
+	// fields above.
+	ConnectionId  string `protobuf:"bytes,8,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Bucket) Reset() {
@@ -2534,6 +2537,13 @@ func (x *Bucket) GetAccessKeyId() string {
 func (x *Bucket) GetSecretAccessKey() string {
 	if x != nil {
 		return x.SecretAccessKey
+	}
+	return ""
+}
+
+func (x *Bucket) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
 	}
 	return ""
 }
@@ -2694,7 +2704,10 @@ type Connection struct {
 	// driver is "postgres", "mysql" or "sqlite".
 	Driver string `protobuf:"bytes,1,opt,name=driver,proto3" json:"driver,omitempty"`
 	// dsn is the connection string, or the file path for sqlite.
-	Dsn           string `protobuf:"bytes,2,opt,name=dsn,proto3" json:"dsn,omitempty"`
+	Dsn string `protobuf:"bytes,2,opt,name=dsn,proto3" json:"dsn,omitempty"`
+	// connection_id names a saved connection to use instead of driver and
+	// dsn. A saved web API connection takes the path to call as the query.
+	ConnectionId  string `protobuf:"bytes,3,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2739,6 +2752,13 @@ func (x *Connection) GetDriver() string {
 func (x *Connection) GetDsn() string {
 	if x != nil {
 		return x.Dsn
+	}
+	return ""
+}
+
+func (x *Connection) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
 	}
 	return ""
 }
@@ -5745,7 +5765,7 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x06bucket\x18\n" +
 	" \x01(\v2\x10.mimir.v1.BucketR\x06bucket\x12\x12\n" +
 	"\x04path\x18\v \x01(\tR\x04path\x12\x12\n" +
-	"\x04text\x18\f \x01(\fR\x04text\"\xdf\x01\n" +
+	"\x04text\x18\f \x01(\fR\x04text\"\x84\x02\n" +
 	"\x06Bucket\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1a\n" +
 	"\bendpoint\x18\x02 \x01(\tR\bendpoint\x12\x16\n" +
@@ -5754,7 +5774,8 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"account_id\x18\x04 \x01(\tR\taccountId\x12\x16\n" +
 	"\x06bucket\x18\x05 \x01(\tR\x06bucket\x12\"\n" +
 	"\raccess_key_id\x18\x06 \x01(\tR\vaccessKeyId\x12*\n" +
-	"\x11secret_access_key\x18\a \x01(\tR\x0fsecretAccessKey\"|\n" +
+	"\x11secret_access_key\x18\a \x01(\tR\x0fsecretAccessKey\x12#\n" +
+	"\rconnection_id\x18\b \x01(\tR\fconnectionId\"|\n" +
 	"\x11TestBucketRequest\x12(\n" +
 	"\x06bucket\x18\x01 \x01(\v2\x10.mimir.v1.BucketR\x06bucket\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12)\n" +
@@ -5766,11 +5787,12 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x05names\x18\x03 \x03(\tR\x05names\x12\x18\n" +
 	"\acolumns\x18\x04 \x03(\tR\acolumns\x12%\n" +
 	"\x06sample\x18\x05 \x03(\v2\r.mimir.v1.RowR\x06sample\x12\x12\n" +
-	"\x04rows\x18\x06 \x01(\x03R\x04rows\"6\n" +
+	"\x04rows\x18\x06 \x01(\x03R\x04rows\"[\n" +
 	"\n" +
 	"Connection\x12\x16\n" +
 	"\x06driver\x18\x01 \x01(\tR\x06driver\x12\x10\n" +
-	"\x03dsn\x18\x02 \x01(\tR\x03dsn\"^\n" +
+	"\x03dsn\x18\x02 \x01(\tR\x03dsn\x12#\n" +
+	"\rconnection_id\x18\x03 \x01(\tR\fconnectionId\"^\n" +
 	"\x10TestQueryRequest\x124\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\v2\x14.mimir.v1.ConnectionR\n" +

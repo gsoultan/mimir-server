@@ -23,17 +23,20 @@ type Dataset struct {
 	Record
 	Named
 	TeamOwned
-	Kind        DatasetKind
-	Rows        int64
-	Features    []string
-	Labels      []string
-	InputShape  []int64
-	Target      string
-	SizeBytes   int64
-	Driver      string
-	DSN         string
-	SourceQuery string // column source_query since 0001; renaming it would drop and re-add the column
-	RefreshTime *time.Time
+	Kind       DatasetKind
+	Rows       int64
+	Features   []string
+	Labels     []string
+	InputShape []int64
+	Target     string
+	SizeBytes  int64
+	Driver     string
+	DSN        string
+	// ConnectionID is the saved connection DSN came from, or "" when it
+	// was typed in. Changing that connection rewrites DSN here.
+	ConnectionID string
+	SourceQuery  string // column source_query since 0001; renaming it would drop and re-add the column
+	RefreshTime  *time.Time
 	// Columns is the []schema.Column the rows were read with, as jsonb.
 	Columns      storm.JSON
 	NumberTarget bool
@@ -61,6 +64,8 @@ func (d *Dataset) Schema(t *storm.Table) {
 	// Not Immutable, as Webhook.Secret is not: the store seals a
 	// plaintext one in place.
 	t.Col(&d.DSN).Named("dsn").Default("''")
+	t.Col(&d.ConnectionID).Default("''").NoIndex()
+	t.Index(&d.ConnectionID)
 	t.Col(&d.SourceQuery).Default("''").Immutable()
 	t.Col(&d.Columns).Default("'[]'").ConvertFrom(storm.JSONText)
 	t.Col(&d.NumberTarget).Default("false")

@@ -553,15 +553,47 @@ Every answer then has as many rows as the most common one. The rows kept
 aside for scoring stay real, and the run's report says how many were
 made (`TrainingSettings.balance`).
 
+### Connections
+
+Databases, storage and web APIs are set up once under **Connections** and
+then picked wherever data is read: teaching a model, scoring a list,
+planning visits and sales forecasts. Adding one asks what to connect
+first (PostgreSQL, MySQL, a SQLite file, Cloudflare R2, AWS S3, other
+S3-compatible storage, or a web API), then only the fields that kind
+needs, such as server, port, database, user and password, with **Paste a
+connection string instead** for those who have one. **Test the
+connection** says whether it works, how many tables the user can read, or
+what a web API answered. A connection can also be made from the picker on
+any of those pages with **New**; it is saved under Connections too.
+
+Passwords and keys are sealed on the server and never sent back. Each
+connection lists what reads through it, and editing it (a new password,
+say) reaches all of them at once; it can be deleted once nothing uses
+it. Connection strings typed in before Connections existed are moved
+into saved connections when the server starts, one per team and string.
+
+A web API connection has an address and a way to sign in (none, an API
+key in a header or the address, a bearer token, or a user and password),
+plus any headers it needs. Reading from it takes a path; the answer can
+be CSV or JSON, and in JSON mimir finds the first list of objects, such
+as `data.orders`, and flattens nested fields to `customer.city`.
+
 ### From a database, and keeping it learning
 
-Admins can also pick **From a database** in the first step: choose
-PostgreSQL, MySQL or SQLite, give the connection and a `SELECT`, and **Try
-the query** to see the columns and pick the answer. The query runs in a
-read-only transaction (SQLite files open read-only, with `ATTACH` turned
-off so a query can't reach other files), returns up to a
-million rows, and can't point at the server's own data folder. The
-connection string stays on the server and is never sent back.
+Admins can also pick **From a database or web API** in the first step,
+pick a connection, and give a `SELECT`: **Pick it** builds one from the
+tables (columns, a linked table, conditions, order and how many rows),
+and **Write SQL** takes it as typed. Beside it, **How fast it is** plans
+the query without running it, says about how many rows it reads and
+returns, and lists ways to make it faster: an index for a filter, sort
+or link that reads a whole large table (as a `CREATE INDEX` to copy for
+whoever runs the database; mimir never changes it), naming columns
+instead of `*`, leaving out rows with no answer, and reading only recent
+rows when it keeps learning. **Try the query** shows the columns to pick
+the answer from. The query runs in a read-only transaction (SQLite files
+open read-only, with `ATTACH` turned off so a query can't reach other
+files), returns up to a million rows, and can't point at the server's
+own data folder or database.
 
 Examples from a query can **keep learning** every hour, day or week. When
 a pass is due the server runs the query again, then teaches the same

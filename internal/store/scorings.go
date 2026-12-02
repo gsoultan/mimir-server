@@ -38,9 +38,12 @@ type Scoring struct {
 	DatasetID string
 	Driver    string
 	DSN       string
-	Query     string
-	Status    JobStatus
-	Error     string
+	// ConnectionID is the saved connection Driver and DSN came from;
+	// "" when they were typed in.
+	ConnectionID string
+	Query        string
+	Status       JobStatus
+	Error        string
 	// Rows is how many rows the last run read; Done how many it has
 	// answered so far, Failed how many of those it couldn't.
 	Rows   int64
@@ -98,6 +101,7 @@ func (s *Store) fromScoring(r scoring.Row) (Scoring, error) {
 		DatasetID:     r.DatasetID,
 		Driver:        r.Driver,
 		DSN:           dsn,
+		ConnectionID:  r.ConnectionID,
 		Query:         r.SourceQuery,
 		Status:        JobStatus(r.Status),
 		Error:         r.Error,
@@ -163,6 +167,7 @@ func (s *Store) CreateScoring(ctx context.Context, sc Scoring, upload []byte) (S
 		return Scoring{}, err
 	}
 	n.SetDsn(dsn)
+	n.SetConnectionID(sc.ConnectionID)
 	n.SetSourceQuery(sc.Query)
 	n.SetStatus(int32(sc.Status))
 	n.SetCreatedBy(sc.CreatedBy)

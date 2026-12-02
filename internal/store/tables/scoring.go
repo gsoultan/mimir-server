@@ -28,16 +28,19 @@ type Scoring struct {
 	Record
 	Named
 	TeamOwned
-	Model       Model
-	DatasetID   string
-	Driver      string
-	DSN         string
-	SourceQuery string
-	Status      JobStatus
-	Error       string
-	Rows        int64
-	Done        int64
-	Failed      int64
+	Model     Model
+	DatasetID string
+	Driver    string
+	DSN       string
+	// ConnectionID is the saved connection DSN came from, or "" when it
+	// was typed in. Changing that connection rewrites DSN here.
+	ConnectionID string
+	SourceQuery  string
+	Status       JobStatus
+	Error        string
+	Rows         int64
+	Done         int64
+	Failed       int64
 	// Columns are the result file's header.
 	Columns     []string
 	ResultBytes int64
@@ -59,6 +62,8 @@ func (s *Scoring) Schema(t *storm.Table) {
 	// Not Immutable, as Dataset.DSN is not: the store seals a plaintext
 	// one in place.
 	t.Col(&s.DSN).Named("dsn").Default("''")
+	t.Col(&s.ConnectionID).Default("''").NoIndex()
+	t.Index(&s.ConnectionID)
 	t.Col(&s.SourceQuery).Default("''").Immutable()
 	t.Col(&s.Error).Default("''")
 	t.Col(&s.Rows).Default("0")

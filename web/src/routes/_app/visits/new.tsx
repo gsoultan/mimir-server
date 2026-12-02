@@ -1,7 +1,7 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useMutation } from "@connectrpc/connect-query";
 import {
-  ActionIcon, Alert, Anchor, Button, Card, Chip, Group, NumberInput, Paper, PasswordInput, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Textarea, TextInput, Title,
+  ActionIcon, Alert, Anchor, Button, Card, Chip, Group, NumberInput, Paper, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Textarea, TextInput, Title,
 } from "@mantine/core";
 import { Dropzone } from "@mantine/dropzone";
 import { notifications } from "@mantine/notifications";
@@ -15,8 +15,10 @@ import { message } from "../../../api/client";
 import { DatasetKind } from "../../../api/gen/mimir/v1/training_pb";
 import { VisitService, type GetVisitPlanExampleResponse, type SalespersonSchema, type SimulateVisitPlanResponse, type VisitPlanSettingsSchema } from "../../../api/gen/mimir/v1/visit_pb";
 import { allVisitQueries, listArchitectures, listDatasets, listModels, listVisitForecasts, whoAmI } from "../../../api/queries";
+import { ConnectionPicker } from "../../../components/Connections";
 import { AnchorLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
+import { QueryEditor } from "../../../components/QueryBuilder";
 import { PlanRepeat } from "../../../components/PlanRepeat";
 import { StatTile, StatusPill } from "../../../components/ui";
 import { bytes, percent } from "../../../lib/format";
@@ -36,12 +38,6 @@ export const Route = createFileRoute("/_app/visits/new")({
   ]),
   component: NewVisitPlan,
 });
-
-const drivers = [
-  { value: "postgres", label: "PostgreSQL", example: "postgres://user:password@db.example.com:5432/shop" },
-  { value: "mysql", label: "MySQL", example: "user:password@tcp(db.example.com:3306)/shop" },
-  { value: "sqlite", label: "SQLite", example: "/srv/data/shop.db" },
-];
 
 type File = { name: string; csv: Uint8Array };
 
@@ -164,8 +160,7 @@ function NewVisitPlan() {
   const [source, setSource] = useState(canConnect ? "database" : "upload");
   const [customers, setCustomers] = useState<File>();
   const [dataset, setDataset] = useState<string | null>(tables.at(0)?.value ?? null);
-  const [driver, setDriver] = useState("postgres");
-  const [dsn, setDsn] = useState("");
+  const [connId, setConnId] = useState("");
   const [customersQuery, setCustomersQuery] = useState("");
   const [peopleSource, setPeopleSource] = useState(canConnect ? "database" : "upload");
   const [people, setPeople] = useState<File>();
@@ -187,7 +182,7 @@ function NewVisitPlan() {
   const peopleDB = source === "database" && peopleSource === "database";
   const ready = (source === "upload" ? !!customers : source === "dataset" ? !!dataset : !!customersQuery.trim())
     && (peopleSource === "upload" ? !!people : peopleSource === "typed" ? typedProblem(typed) === "" : !!peopleQuery.trim())
-    && (!usesDB || !!dsn.trim());
+    && (!usesDB || !!connId);
 
   const settings = (): MessageInitShape<typeof VisitPlanSettingsSchema> => ({
     modelId: forecastId ? "" : model,
@@ -195,7 +190,7 @@ function NewVisitPlan() {
     useCustomerColumns: !!forecastId && ownColumns,
     customersCsv: source === "upload" ? customers?.csv : undefined,
     customersDatasetId: source === "dataset" ? dataset ?? "" : "",
-    connection: usesDB ? { driver, dsn } : undefined,
+    connection: usesDB ? { connectionId: connId } : undefined,
     customersQuery: source === "database" ? customersQuery.trim() : "",
     salespeopleCsv: peopleSource === "upload" ? people?.csv : undefined,
     salespeople: peopleSource === "typed" ? typed.map(toSalesperson) : [],
@@ -292,14 +287,11 @@ function NewVisitPlan() {
             : <Select label={t("Examples")} data={tables} value={dataset} onChange={(v) => { setDataset(v); changed(); }} allowDeselect={false} />)}
           {usesDB && (
             <Stack gap="sm">
-              <SegmentedControl value={driver} onChange={(v) => { setDriver(v); changed(); }} data={drivers.map((d) => ({ value: d.value, label: d.label }))} />
-              {driver === "sqlite"
-                ? <TextInput label={t("Database file")} description={t("The path to the file on the server.")} value={dsn} onChange={(e) => { setDsn(e.currentTarget.value); changed(); }} />
-                : <PasswordInput label={t("Connection")} description={t("For example {example}. Kept on the server; never shown again.", { example: drivers.find((d) => d.value === driver)!.example })} value={dsn} onChange={(e) => { setDsn(e.currentTarget.value); changed(); }} />}
+              <ConnectionPicker only={["database"]} value={connId} onChange={(id) => { setConnId(id); changed(); }} />
             </Stack>
           )}
-          {source === "database" && (
-            <Textarea label={t("Customers query")} autosize minRows={3} classNames={{ input: "font-mono" }} value={customersQuery} onChange={(e) => { setCustomersQuery(e.currentTarget.value); changed(); }}
+          {source === "database" && connId && (
+            <QueryEditor connectionId={connId} label={t("Customers query")} minRows={3} query={customersQuery} onQuery={(q) => { setCustomersQuery(q); changed(); }} stacked
               placeholder={"SELECT c.id AS customer_id, c.name, c.lat AS latitude, c.lon AS longitude,\n  a.salesperson_id, current_date - c.last_visit AS days_since_last_visit, ...\nFROM customers c JOIN assignments a ON a.customer_id = c.id AND a.month = date_trunc('month', current_date)"}
               description={t("Join this month's salesperson to each customer, so a rotation shows up the day it starts.")} />
           )}

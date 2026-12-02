@@ -90,6 +90,7 @@ func newHealthChecker(ping func(context.Context) error) *healthChecker {
 		mimirv1connect.WebhookServiceName,
 		mimirv1connect.SettingsServiceName,
 		mimirv1connect.DatasetServiceName,
+		mimirv1connect.ConnectionServiceName,
 		mimirv1connect.TemplateServiceName,
 		mimirv1connect.TrainingServiceName,
 		mimirv1connect.BenchmarkServiceName,

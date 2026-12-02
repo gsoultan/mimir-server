@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Collapse, Group, MultiSelect, NumberInput, PasswordInput, Radio, SegmentedControl, Select, SimpleGrid, Stack, Stepper, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
+import { Alert, Badge, Button, Card, Collapse, Group, MultiSelect, NumberInput, Radio, SegmentedControl, Select, SimpleGrid, Stack, Stepper, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -10,10 +10,13 @@ import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 
 import { message } from "../../../api/client";
+import type { SavedConnection } from "../../../api/gen/mimir/v1/connection_pb";
 import type { DataCheck as Check } from "../../../api/gen/mimir/v1/template_pb";
 import { DatasetKind, DatasetService, TrainingService, type Dataset } from "../../../api/gen/mimir/v1/training_pb";
 import { allDatasetQueries, allTrainingQueries, listArchitectures, listDatasets, listModels, listTemplates, whoAmI } from "../../../api/queries";
 import { ColumnPicker } from "../../../components/ColumnPicker";
+import { ConnectionPicker } from "../../../components/Connections";
+import { QueryEditor } from "../../../components/QueryBuilder";
 import { DataCheck } from "../../../components/DataCheck";
 import { MakeRows } from "../../../components/MakeRows";
 import { ModelShape } from "../../../components/ModelShape";
@@ -58,21 +61,6 @@ const presets = [
 
 type Source = "existing" | "upload" | "database" | "storage" | "digits" | "example";
 
-const drivers = [
-  { value: "postgres", label: "PostgreSQL", example: "postgres://user:password@db.example.com:5432/shop" },
-  { value: "mysql", label: "MySQL", example: "user:password@tcp(db.example.com:3306)/shop" },
-  { value: "sqlite", label: "SQLite", example: "/srv/data/shop.db" },
-];
-// Where the examples live in S3-compatible storage. AWS and R2 fill in the address.
-const providers = [
-  { value: "r2", label: t("Cloudflare R2") },
-  { value: "s3", label: t("AWS S3") },
-  { value: "other", label: t("Other S3-compatible") },
-];
-type Bucket = { provider: string; accountId: string; region: string; endpoint: string; bucket: string; accessKeyId: string; secretAccessKey: string };
-const noBucket: Bucket = { provider: "r2", accountId: "", region: "", endpoint: "", bucket: "", accessKeyId: "", secretAccessKey: "" };
-const bucketFilled = (b: Bucket) => !!b.bucket.trim() && !!b.accessKeyId.trim() && !!b.secretAccessKey.trim()
-  && (b.provider !== "r2" || !!b.accountId.trim()) && (b.provider !== "other" || !!b.endpoint.trim());
 // rows are the first rows of a table, enough to say what each column
 // holds; total is how many the file has when all of it was read.
 type Upload = { name: string; size: number; bytes: Uint8Array; columns: string[]; rows: string[][]; total?: number; summary: string; zip: boolean };
@@ -192,11 +180,12 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const [rate, setRate] = useState<number | string>(0.005);
   const [holdOut, setHoldOut] = useState<number | string>(20);
   const [balance, setBalance] = useState(false);
-  const [driver, setDriver] = useState("postgres");
-  const [dsn, setDsn] = useState("");
+  // The saved connection the rows are read through, and its kind.
+  const [connId, setConnId] = useState("");
+  const [connKind, setConnKind] = useState("");
   const [query, setQuery] = useState(tpl?.query ?? "");
   const [examplesName, setExamplesName] = useState("");
-  const [bucket, setBucket] = useState<Bucket>(noBucket);
+  const [bucketConn, setBucketConn] = useState<SavedConnection>();
   const [bucketPath, setBucketPath] = useState("");
   const [repeat, setRepeat] = useState("0");
   const [minRows, setMinRows] = useState<number | string>(0);
@@ -211,7 +200,6 @@ function Wizard({ data: dataType }: { data: DataType }) {
     onSuccess: (res) => setTarget(guessTarget(res.columns, res.sample.map((r) => r.values), role)),
   });
   const kindToMake = tpl ? datasetKindOf(tpl) : dataType === "photos" ? DatasetKind.PHOTOS : dataType === "photo_table" ? DatasetKind.PHOTO_TABLE : dataType === "sounds" ? DatasetKind.SOUNDS : dataType === "boxes" ? DatasetKind.BOXES : DatasetKind.TABLE;
-  const editBucket = (b: Partial<Bucket>) => { setBucket((cur) => ({ ...cur, ...b })); looked.reset(); reset(); };
 
   const createDataset = useMutation(DatasetService.method.createDataset, {
     onSuccess: async (res) => {
@@ -313,10 +301,10 @@ function Wizard({ data: dataType }: { data: DataType }) {
       if (d && tpl) checkDataset.mutate({ datasetId: d.id, templateId });
       else if (d) chose(d);
     } else if (source === "database" && (tested.data || tpl)) {
-      createDataset.mutate({ name: examplesName.trim() || (tpl ? t("{name} data", { name: tpl.name }) : t("Examples from a query")), kind: DatasetKind.TABLE, connection: { driver, dsn }, query, target: tpl ? "" : target, templateId });
+      createDataset.mutate({ name: examplesName.trim() || (tpl ? t("{name} data", { name: tpl.name }) : t("Examples from a query")), kind: DatasetKind.TABLE, connection: { connectionId: connId }, query, target: tpl ? "" : target, templateId });
     } else if (source === "storage") {
-      const where = `${bucket.bucket.trim()}/${bucketPath.trim().replace(/^\/+/, "")}`.replace(/\/+$/, "");
-      createDataset.mutate({ name: examplesName.trim() || where, kind: kindToMake, bucket, path: bucketPath.trim(), target: tpl || archive ? "" : target, templateId });
+      const where = `${bucketConn?.settings?.bucket ?? ""}/${bucketPath.trim().replace(/^\/+/, "")}`.replace(/\/+$/, "");
+      createDataset.mutate({ name: examplesName.trim() || where, kind: kindToMake, bucket: { connectionId: bucketConn?.id ?? "" }, path: bucketPath.trim(), target: tpl || archive ? "" : target, templateId });
     } else if (source === "upload" && upload) {
       const kind = kindToMake;
       createDataset.mutate(archive
@@ -358,8 +346,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const busy = createDataset.isPending || checkDataset.isPending;
   const ready0 = !!dataset
     ? check?.verdict !== "bad"
-    : source === "digits" || source === "example" || (source === "existing" && !!existing) || (source === "upload" && !!upload && (archive || !!tpl || canAnswer(upload.columns, upload.rows, target, role))) || (source === "database" && !!dsn.trim() && !!query.trim() && (!!tpl || (!!tested.data && canAnswer(tested.data.columns, tested.data.sample.map((r) => r.values), target, role))))
-      || (source === "storage" && bucketFilled(bucket) && (archive || !!tpl || (!!looked.data && canAnswer(looked.data.columns, looked.data.sample.map((r) => r.values), target, role))));
+    : source === "digits" || source === "example" || (source === "existing" && !!existing) || (source === "upload" && !!upload && (archive || !!tpl || canAnswer(upload.columns, upload.rows, target, role))) || (source === "database" && !!connId && !!query.trim() && (!!tpl || (!!tested.data && canAnswer(tested.data.columns, tested.data.sample.map((r) => r.values), target, role))))
+      || (source === "storage" && !!bucketConn && (archive || !!tpl || (!!looked.data && canAnswer(looked.data.columns, looked.data.sample.map((r) => r.values), target, role))));
   const fromQuery = !!dataset?.query || !!dataset?.storage;
   const inputs = Number((dataset?.inputShape ?? []).reduce((n, d) => n * d, 1n));
   const answers = dataset?.numberTarget
@@ -465,15 +453,18 @@ function Wizard({ data: dataType }: { data: DataType }) {
                   )}
                 </Choice>
                 {canConnect && (
-                  <Choice value="database" icon={<IconDatabase size={22} />} title={t("From a database")} hint={tpl ? t("We start the query for you. It can keep learning as rows change.") : t("Run a query on PostgreSQL, MySQL or SQLite. The rows become the examples, and the model can keep learning as they change.")}>
+                  <Choice value="database" icon={<IconDatabase size={22} />} title={t("From a database or web API")} hint={tpl ? t("We start the query for you. It can keep learning as rows change.") : t("Pick the rows from a saved connection. They become the examples, and the model can keep learning as they change.")}>
                     {source === "database" && (
                       <Stack mt="sm" gap="sm">
-                        <SegmentedControl value={driver} onChange={(v) => { setDriver(v); tested.reset(); }} data={drivers.map((d) => ({ value: d.value, label: d.label }))} />
-                        {driver === "sqlite" ? (
-                          <TextInput label={t("Database file")} description={t("The path to the file on the server, for example /srv/data/shop.db.")} value={dsn} onChange={(e) => { setDsn(e.currentTarget.value); tested.reset(); }} />
-                        ) : <PasswordInput label={t("Connection")} description={t("For example {example}. Kept on the server; never shown again.", { example: drivers.find((d) => d.value === driver)!.example })} value={dsn} onChange={(e) => { setDsn(e.currentTarget.value); tested.reset(); }} />}
-                        <Textarea label={tpl ? t("Query, started from the template") : t("Query")} description={tpl ? t("Change the table and column names to match your database.") : t("One row per example: the columns to learn from, plus the answer column.")} placeholder="SELECT weight_grams, height_cm, sweetness, fruit FROM harvest" autosize minRows={3} value={query} onChange={(e) => { setQuery(e.currentTarget.value); tested.reset(); reset(); }} classNames={{ input: "font-mono" }} />
-                        <Group><Button variant="default" loading={tested.isPending} disabled={!dsn.trim() || !query.trim()} onClick={() => tested.mutate({ connection: { driver, dsn }, query })}>{t("Try the query")}</Button></Group>
+                        <ConnectionPicker only={["database", "webapi"]} value={connId} onChange={(id, c) => { setConnId(id); setConnKind(c?.kind ?? ""); tested.reset(); reset(); }} />
+                        {connId && (connKind === "webapi" ? (
+                          <TextInput label={t("Path")} description={t("Added to the connection's address. The answer can be JSON or CSV; mimir finds the list of rows in it.")} placeholder="/orders?status=done" value={query} onChange={(e) => { setQuery(e.currentTarget.value); tested.reset(); reset(); }} classNames={{ input: "font-mono" }} />
+                        ) : (
+                          <QueryEditor connectionId={connId} query={query} onQuery={(q) => { setQuery(q); tested.reset(); reset(); }} target={target} keepLearning={repeat !== "0"}
+                            label={tpl ? t("Query, started from the template") : t("Query")} description={tpl ? t("Change the table and column names to match your database.") : t("One row per example: the columns to learn from, plus the answer column.")}
+                            placeholder="SELECT weight_grams, height_cm, sweetness, fruit FROM harvest" />
+                        ))}
+                        <Group><Button variant="default" loading={tested.isPending} disabled={!connId || !query.trim()} onClick={() => tested.mutate({ connection: { connectionId: connId }, query })}>{connKind === "webapi" ? t("Read it") : t("Try the query")}</Button></Group>
                         {tested.error && <Alert color="red" icon={<IconAlertCircle />}>{message(tested.error)}</Alert>}
                         {tested.data && (
                           <>
@@ -492,16 +483,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                   <Choice value="storage" icon={<IconBucket size={22} />} title={t("From storage")} hint={archive ? (dataType === "sounds" ? t("Read a .zip, or a folder of sounds, from Cloudflare R2, AWS S3 or other S3-compatible storage.") : t("Read a .zip, or a folder of photos, from Cloudflare R2, AWS S3 or other S3-compatible storage.")) : t("Read a .csv, or a folder of them, from Cloudflare R2, AWS S3 or other S3-compatible storage. The model can keep learning as new files land.")}>
                     {source === "storage" && (
                       <Stack mt="sm" gap="sm">
-                        <SegmentedControl value={bucket.provider} onChange={(v) => editBucket({ provider: v })} data={providers} />
-                        <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                          {bucket.provider === "r2" && <TextInput label={t("Account ID")} description={t("On the R2 page of your Cloudflare dashboard.")} value={bucket.accountId} onChange={(e) => editBucket({ accountId: e.currentTarget.value })} />}
-                          {bucket.provider === "s3" && <TextInput label={t("Region")} placeholder="us-east-1" description={t("Where the bucket lives.")} value={bucket.region} onChange={(e) => editBucket({ region: e.currentTarget.value })} />}
-                          {bucket.provider === "other" && <TextInput label={t("Address")} placeholder="https://minio.example.com" description={t("The storage's S3 address.")} value={bucket.endpoint} onChange={(e) => editBucket({ endpoint: e.currentTarget.value })} />}
-                          <TextInput label={t("Bucket")} placeholder="training-data" value={bucket.bucket} onChange={(e) => editBucket({ bucket: e.currentTarget.value })} />
-                          {bucket.provider === "other" && <TextInput label={t("Region")} placeholder="us-east-1" description={t("Leave empty if the storage doesn't use one.")} value={bucket.region} onChange={(e) => editBucket({ region: e.currentTarget.value })} />}
-                          <TextInput label={t("Access key ID")} value={bucket.accessKeyId} onChange={(e) => editBucket({ accessKeyId: e.currentTarget.value })} autoComplete="off" />
-                          <PasswordInput label={t("Secret access key")} description={t("Kept on the server; never shown again. Read access is enough.")} value={bucket.secretAccessKey} onChange={(e) => editBucket({ secretAccessKey: e.currentTarget.value })} autoComplete="off" />
-                        </SimpleGrid>
+                        <ConnectionPicker only={["storage"]} value={bucketConn?.id ?? ""} onChange={(_, c) => { setBucketConn(c); looked.reset(); reset(); }} />
                         <TextInput
                           label={t("File or folder")}
                           placeholder={dataType === "sounds" ? "sounds/machines/" : archive ? "photos/pets/" : "exports/sales.csv"}
@@ -512,7 +494,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                           onChange={(e) => { setBucketPath(e.currentTarget.value); looked.reset(); reset(); }}
                           classNames={{ input: "font-mono" }}
                         />
-                        <Group><Button variant="default" loading={looked.isPending} disabled={!bucketFilled(bucket)} onClick={() => looked.mutate({ bucket, path: bucketPath.trim(), kind: kindToMake })}>{t("Look in the bucket")}</Button></Group>
+                        <Group><Button variant="default" loading={looked.isPending} disabled={!bucketConn} onClick={() => looked.mutate({ bucket: { connectionId: bucketConn?.id ?? "" }, path: bucketPath.trim(), kind: kindToMake })}>{t("Look in the bucket")}</Button></Group>
                         {looked.error && <Alert color="red" icon={<IconAlertCircle />}>{message(looked.error)}</Alert>}
                         {looked.data && (
                           <>
@@ -527,7 +509,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                                   : <ColumnPicker columns={looked.data.columns} rows={looked.data.sample.map((r) => r.values)} total={Number(looked.data.rows)} role={role} value={target} onChange={setTarget} />}
                               </>
                             )}
-                            <TextInput label={t("Name these examples")} placeholder={`${bucket.bucket || "bucket"}/${bucketPath}`.replace(/\/+$/, "")} maxLength={100} value={examplesName} onChange={(e) => setExamplesName(e.currentTarget.value)} />
+                            <TextInput label={t("Name these examples")} placeholder={`${bucketConn?.settings?.bucket || "bucket"}/${bucketPath}`.replace(/\/+$/, "")} maxLength={100} value={examplesName} onChange={(e) => setExamplesName(e.currentTarget.value)} />
                           </>
                         )}
                       </Stack>

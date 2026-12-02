@@ -30,10 +30,13 @@ type VisitPlan struct {
 	Record
 	Named
 	TeamOwned
-	ModelID          string
-	DatasetID        string
-	Driver           string
-	DSN              string
+	ModelID   string
+	DatasetID string
+	Driver    string
+	DSN       string
+	// ConnectionID is the saved connection DSN came from, or "" when it
+	// was typed in. Changing that connection rewrites DSN here.
+	ConnectionID     string
 	CustomersQuery   string
 	SalespeopleQuery string
 	Settings         storm.JSON
@@ -78,6 +81,8 @@ func (p *VisitPlan) Schema(t *storm.Table) {
 	t.Col(&p.Driver).Default("''").Immutable()
 	// Not Immutable: the store seals a plaintext one in place.
 	t.Col(&p.DSN).Named("dsn").Default("''")
+	t.Col(&p.ConnectionID).Default("''").NoIndex()
+	t.Index(&p.ConnectionID)
 	t.Col(&p.CustomersQuery).Default("''").Immutable()
 	t.Col(&p.SalespeopleQuery).Default("''").Immutable()
 	t.Col(&p.Settings).Default("'{}'").Immutable()

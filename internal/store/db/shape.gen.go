@@ -148,6 +148,24 @@ func _assertCollectionShape(m m0.Collection) {
 	}
 }
 
+// _assertConnectionShape fails to compile if m0.Connection gains, loses, renames or
+// reorders a field. Regenerate: `storm generate`.
+func _assertConnectionShape(m m0.Connection) {
+	type shape m0.Connection
+	_ = shape{
+		m.Record,
+		m.Named,
+		m.TeamOwned,
+		m.Kind,
+		m.Settings,
+		m.Secret,
+		m.CheckTime,
+		m.CheckOK,
+		m.CheckMessage,
+		m.CreatedBy,
+	}
+}
+
 // _assertDataCheckShape fails to compile if m0.DataCheck gains, loses, renames or
 // reorders a field. Regenerate: `storm generate`.
 func _assertDataCheckShape(m m0.DataCheck) {
@@ -181,6 +199,7 @@ func _assertDatasetShape(m m0.Dataset) {
 		m.SizeBytes,
 		m.Driver,
 		m.DSN,
+		m.ConnectionID,
 		m.SourceQuery,
 		m.RefreshTime,
 		m.Columns,
@@ -344,6 +363,7 @@ func _assertScoringShape(m m0.Scoring) {
 		m.DatasetID,
 		m.Driver,
 		m.DSN,
+		m.ConnectionID,
 		m.SourceQuery,
 		m.Status,
 		m.Error,
@@ -513,6 +533,7 @@ func _assertVisitForecastShape(m m0.VisitForecast) {
 		m.TeamOwned,
 		m.Driver,
 		m.DSN,
+		m.ConnectionID,
 		m.OrdersQuery,
 		m.VisitsQuery,
 		m.Findings,
@@ -543,6 +564,7 @@ func _assertVisitPlanShape(m m0.VisitPlan) {
 		m.DatasetID,
 		m.Driver,
 		m.DSN,
+		m.ConnectionID,
 		m.CustomersQuery,
 		m.SalespeopleQuery,
 		m.Settings,

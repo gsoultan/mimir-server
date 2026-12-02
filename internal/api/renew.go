@@ -490,7 +490,7 @@ func (s *Service) renew(ctx context.Context, req *mimirv1.RenewExamplesRequest) 
 	}
 	if shared {
 		nd := d
-		nd.ID, nd.Driver, nd.DSN, nd.Query, nd.MadeFrom, nd.TeamID = "", "", "", "", "", m.TeamID
+		nd.ID, nd.Driver, nd.DSN, nd.Query, nd.MadeFrom, nd.TeamID, nd.ConnectionID = "", "", "", "", "", m.TeamID, ""
 		nd.Name = copyName(m.Name)
 		if d, err = s.store.CreateDataset(ctx, nd, r.file); err != nil {
 			return nil, s.internal(ctx, err)

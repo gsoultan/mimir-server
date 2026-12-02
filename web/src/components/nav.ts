@@ -1,10 +1,10 @@
 import {
-  IconBox, IconDeviceLaptop, IconInfoCircle, IconFileText, IconHome, IconListCheck, IconMessageCircle, IconPlugConnected, IconRoute, IconSchool, IconSettings, IconSparkles, IconTrophy, IconUsers,
+  IconBox, IconDatabase, IconDeviceLaptop, IconInfoCircle, IconFileText, IconHome, IconListCheck, IconMessageCircle, IconPlugConnected, IconRoute, IconSchool, IconSettings, IconSparkles, IconTrophy, IconUsers,
   type Icon,
 } from "@tabler/icons-react";
 import { t } from "../i18n";
 
-export type NavTo = "/" | "/models" | "/try" | "/device" | "/training" | "/scoring" | "/visits" | "/documents" | "/benchmarks" | "/models/build" | "/apps" | "/users" | "/settings" | "/about";
+export type NavTo = "/" | "/models" | "/try" | "/device" | "/training" | "/connections" | "/scoring" | "/visits" | "/documents" | "/benchmarks" | "/models/build" | "/apps" | "/users" | "/settings" | "/about";
 
 // needs is the permission a person must have to see the item. also lists
 // other paths that light the item up, like templates under Build.
@@ -42,6 +42,7 @@ export const groups: NavGroup[] = [
   {
     label: t("Connect"),
     items: [
+      { to: "/connections", label: t("Connections"), short: t("Data"), icon: IconDatabase, needs: "databases.query" },
       { to: "/apps", label: t("Connect apps"), short: t("Apps"), icon: IconPlugConnected },
     ],
   },

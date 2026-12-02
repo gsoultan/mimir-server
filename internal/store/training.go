@@ -60,11 +60,14 @@ type Dataset struct {
 	// For S3-compatible storage, Driver is "s3", DSN the bucket connection
 	// and Query the path in the bucket. DSN is a secret and never leaves
 	// the server.
-	Driver    string
-	DSN       string
-	Query     string
-	Refreshed time.Time // when the query last ran; zero for uploads
-	TeamID    string
+	Driver string
+	DSN    string
+	// ConnectionID is the saved connection Driver and DSN came from;
+	// "" when they were typed in.
+	ConnectionID string
+	Query        string
+	Refreshed    time.Time // when the query last ran; zero for uploads
+	TeamID       string
 	// Columns are the input columns and their kinds, as first found;
 	// empty when every column is a number.
 	Columns []schema.Column
@@ -238,6 +241,7 @@ func (s *Store) fromDataset(r dataset.Row) (Dataset, error) {
 		Created:      r.CreateTime.UTC(),
 		Driver:       r.Driver,
 		DSN:          dsn,
+		ConnectionID: r.ConnectionID,
 		Query:        r.SourceQuery,
 		Refreshed:    timeOf(r.RefreshTime),
 		TeamID:       r.TeamID.V,
@@ -288,6 +292,7 @@ func (s *Store) CreateDataset(ctx context.Context, d Dataset, csv []byte) (Datas
 		return Dataset{}, err
 	}
 	n.SetDsn(dsn)
+	n.SetConnectionID(d.ConnectionID)
 	n.SetSourceQuery(d.Query)
 	n.SetTeamID(d.TeamID)
 	n.SetColumns(doc(d.Columns))

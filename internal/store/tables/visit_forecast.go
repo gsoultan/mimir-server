@@ -29,10 +29,13 @@ type VisitForecast struct {
 	Record
 	Named
 	TeamOwned
-	Driver      string
-	DSN         string
-	OrdersQuery string
-	VisitsQuery string
+	Driver string
+	DSN    string
+	// ConnectionID is the saved connection DSN came from, or "" when it
+	// was typed in. Changing that connection rewrites DSN here.
+	ConnectionID string
+	OrdersQuery  string
+	VisitsQuery  string
 	// Findings are what the history showed when it was last read, as
 	// forecast.Findings.
 	Findings      storm.JSON
@@ -60,6 +63,8 @@ func (f *VisitForecast) Schema(t *storm.Table) {
 	t.Col(&f.Driver).Default("''").Immutable()
 	// Not Immutable: the store seals a plaintext one in place.
 	t.Col(&f.DSN).Named("dsn").Default("''")
+	t.Col(&f.ConnectionID).Default("''").NoIndex()
+	t.Index(&f.ConnectionID)
 	t.Col(&f.OrdersQuery).Default("''").Immutable()
 	t.Col(&f.VisitsQuery).Default("''").Immutable()
 	t.Col(&f.Findings).Default("'{}'")

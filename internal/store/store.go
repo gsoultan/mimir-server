@@ -165,6 +165,7 @@ type Store struct {
 	applied int    // migration steps Open applied
 	box     *secret.Box
 	sealed  int // plaintext secrets Open sealed in place
+	adopted int // saved connections Open made for typed-in ones
 }
 
 // Pool limits used unless the database URL sets its own pool_* options.
@@ -226,6 +227,15 @@ func Open(ctx context.Context, databaseURL, dir string, opts ...Option) (*Store,
 	if s.sealed, err = s.sealLegacy(ctx); err != nil {
 		pool.Close()
 		return nil, err
+	}
+	if s.adopted, err = s.adoptConnections(ctx); errors.Is(err, ErrConnectionTaken) {
+		// Another server starting now named one the same; its rows are
+		// claimed, so a second look finds what is left.
+		s.adopted, err = s.adoptConnections(ctx)
+	}
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("store: save connections: %w", err)
 	}
 	if o.logURL != "" {
 		if err := s.openLog(ctx, o.logURL); err != nil {

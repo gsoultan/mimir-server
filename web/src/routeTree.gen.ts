@@ -22,6 +22,9 @@ import { Route as AppTryRouteImport } from './routes/_app/try'
 import { Route as AppUsersRouteImport } from './routes/_app/users'
 import { Route as AppBenchmarksIndexRouteImport } from './routes/_app/benchmarks/index'
 import { Route as AppBenchmarksIdRouteImport } from './routes/_app/benchmarks/$id'
+import { Route as AppConnectionsIndexRouteImport } from './routes/_app/connections/index'
+import { Route as AppConnectionsIdRouteImport } from './routes/_app/connections/$id'
+import { Route as AppConnectionsNewRouteImport } from './routes/_app/connections/new'
 import { Route as AppDocumentsIndexRouteImport } from './routes/_app/documents/index'
 import { Route as AppDocumentsIdRouteImport } from './routes/_app/documents/$id'
 import { Route as AppModelsIndexRouteImport } from './routes/_app/models/index'
@@ -109,6 +112,21 @@ const AppBenchmarksIndexRoute = AppBenchmarksIndexRouteImport.update({
 const AppBenchmarksIdRoute = AppBenchmarksIdRouteImport.update({
   id: '/benchmarks/$id',
   path: '/benchmarks/$id',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppConnectionsIndexRoute = AppConnectionsIndexRouteImport.update({
+  id: '/connections/',
+  path: '/connections/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppConnectionsIdRoute = AppConnectionsIdRouteImport.update({
+  id: '/connections/$id',
+  path: '/connections/$id',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppConnectionsNewRoute = AppConnectionsNewRouteImport.update({
+  id: '/connections/new',
+  path: '/connections/new',
   getParentRoute: () => AppRoute,
 } as any)
 const AppDocumentsIndexRoute = AppDocumentsIndexRouteImport.update({
@@ -244,6 +262,8 @@ export interface FileRoutesByFullPath {
   '/try': typeof AppTryRoute
   '/users': typeof AppUsersRoute
   '/benchmarks/$id': typeof AppBenchmarksIdRoute
+  '/connections/$id': typeof AppConnectionsIdRoute
+  '/connections/new': typeof AppConnectionsNewRoute
   '/documents/$id': typeof AppDocumentsIdRoute
   '/models/$id': typeof AppModelsIdRoute
   '/models/finetune': typeof AppModelsFinetuneRoute
@@ -256,6 +276,7 @@ export interface FileRoutesByFullPath {
   '/visits/new': typeof AppVisitsNewRoute
   '/workers/$id': typeof AppWorkersIdRoute
   '/benchmarks/': typeof AppBenchmarksIndexRoute
+  '/connections/': typeof AppConnectionsIndexRoute
   '/documents/': typeof AppDocumentsIndexRoute
   '/models/': typeof AppModelsIndexRoute
   '/scoring/': typeof AppScoringIndexRoute
@@ -282,6 +303,8 @@ export interface FileRoutesByTo {
   '/users': typeof AppUsersRoute
   '/': typeof AppIndexRoute
   '/benchmarks/$id': typeof AppBenchmarksIdRoute
+  '/connections/$id': typeof AppConnectionsIdRoute
+  '/connections/new': typeof AppConnectionsNewRoute
   '/documents/$id': typeof AppDocumentsIdRoute
   '/models/$id': typeof AppModelsIdRoute
   '/models/finetune': typeof AppModelsFinetuneRoute
@@ -294,6 +317,7 @@ export interface FileRoutesByTo {
   '/visits/new': typeof AppVisitsNewRoute
   '/workers/$id': typeof AppWorkersIdRoute
   '/benchmarks': typeof AppBenchmarksIndexRoute
+  '/connections': typeof AppConnectionsIndexRoute
   '/documents': typeof AppDocumentsIndexRoute
   '/models': typeof AppModelsIndexRoute
   '/scoring': typeof AppScoringIndexRoute
@@ -322,6 +346,8 @@ export interface FileRoutesById {
   '/_app/users': typeof AppUsersRoute
   '/_app/': typeof AppIndexRoute
   '/_app/benchmarks/$id': typeof AppBenchmarksIdRoute
+  '/_app/connections/$id': typeof AppConnectionsIdRoute
+  '/_app/connections/new': typeof AppConnectionsNewRoute
   '/_app/documents/$id': typeof AppDocumentsIdRoute
   '/_app/models/$id': typeof AppModelsIdRoute
   '/_app/models/finetune': typeof AppModelsFinetuneRoute
@@ -334,6 +360,7 @@ export interface FileRoutesById {
   '/_app/visits/new': typeof AppVisitsNewRoute
   '/_app/workers/$id': typeof AppWorkersIdRoute
   '/_app/benchmarks/': typeof AppBenchmarksIndexRoute
+  '/_app/connections/': typeof AppConnectionsIndexRoute
   '/_app/documents/': typeof AppDocumentsIndexRoute
   '/_app/models/': typeof AppModelsIndexRoute
   '/_app/scoring/': typeof AppScoringIndexRoute
@@ -362,6 +389,8 @@ export interface FileRouteTypes {
     | '/try'
     | '/users'
     | '/benchmarks/$id'
+    | '/connections/$id'
+    | '/connections/new'
     | '/documents/$id'
     | '/models/$id'
     | '/models/finetune'
@@ -374,6 +403,7 @@ export interface FileRouteTypes {
     | '/visits/new'
     | '/workers/$id'
     | '/benchmarks/'
+    | '/connections/'
     | '/documents/'
     | '/models/'
     | '/scoring/'
@@ -400,6 +430,8 @@ export interface FileRouteTypes {
     | '/users'
     | '/'
     | '/benchmarks/$id'
+    | '/connections/$id'
+    | '/connections/new'
     | '/documents/$id'
     | '/models/$id'
     | '/models/finetune'
@@ -412,6 +444,7 @@ export interface FileRouteTypes {
     | '/visits/new'
     | '/workers/$id'
     | '/benchmarks'
+    | '/connections'
     | '/documents'
     | '/models'
     | '/scoring'
@@ -439,6 +472,8 @@ export interface FileRouteTypes {
     | '/_app/users'
     | '/_app/'
     | '/_app/benchmarks/$id'
+    | '/_app/connections/$id'
+    | '/_app/connections/new'
     | '/_app/documents/$id'
     | '/_app/models/$id'
     | '/_app/models/finetune'
@@ -451,6 +486,7 @@ export interface FileRouteTypes {
     | '/_app/visits/new'
     | '/_app/workers/$id'
     | '/_app/benchmarks/'
+    | '/_app/connections/'
     | '/_app/documents/'
     | '/_app/models/'
     | '/_app/scoring/'
@@ -564,6 +600,27 @@ declare module '@tanstack/react-router' {
       path: '/benchmarks/$id'
       fullPath: '/benchmarks/$id'
       preLoaderRoute: typeof AppBenchmarksIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/connections/': {
+      id: '/_app/connections/'
+      path: '/connections'
+      fullPath: '/connections/'
+      preLoaderRoute: typeof AppConnectionsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/connections/$id': {
+      id: '/_app/connections/$id'
+      path: '/connections/$id'
+      fullPath: '/connections/$id'
+      preLoaderRoute: typeof AppConnectionsIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/connections/new': {
+      id: '/_app/connections/new'
+      path: '/connections/new'
+      fullPath: '/connections/new'
+      preLoaderRoute: typeof AppConnectionsNewRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/documents/': {
@@ -746,6 +803,8 @@ interface AppRouteChildren {
   AppUsersRoute: typeof AppUsersRoute
   AppIndexRoute: typeof AppIndexRoute
   AppBenchmarksIdRoute: typeof AppBenchmarksIdRoute
+  AppConnectionsIdRoute: typeof AppConnectionsIdRoute
+  AppConnectionsNewRoute: typeof AppConnectionsNewRoute
   AppDocumentsIdRoute: typeof AppDocumentsIdRoute
   AppModelsIdRoute: typeof AppModelsIdRoute
   AppModelsFinetuneRoute: typeof AppModelsFinetuneRoute
@@ -758,6 +817,7 @@ interface AppRouteChildren {
   AppVisitsNewRoute: typeof AppVisitsNewRoute
   AppWorkersIdRoute: typeof AppWorkersIdRoute
   AppBenchmarksIndexRoute: typeof AppBenchmarksIndexRoute
+  AppConnectionsIndexRoute: typeof AppConnectionsIndexRoute
   AppDocumentsIndexRoute: typeof AppDocumentsIndexRoute
   AppModelsIndexRoute: typeof AppModelsIndexRoute
   AppScoringIndexRoute: typeof AppScoringIndexRoute
@@ -782,6 +842,8 @@ const AppRouteChildren: AppRouteChildren = {
   AppUsersRoute: AppUsersRoute,
   AppIndexRoute: AppIndexRoute,
   AppBenchmarksIdRoute: AppBenchmarksIdRoute,
+  AppConnectionsIdRoute: AppConnectionsIdRoute,
+  AppConnectionsNewRoute: AppConnectionsNewRoute,
   AppDocumentsIdRoute: AppDocumentsIdRoute,
   AppModelsIdRoute: AppModelsIdRoute,
   AppModelsFinetuneRoute: AppModelsFinetuneRoute,
@@ -794,6 +856,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppVisitsNewRoute: AppVisitsNewRoute,
   AppWorkersIdRoute: AppWorkersIdRoute,
   AppBenchmarksIndexRoute: AppBenchmarksIndexRoute,
+  AppConnectionsIndexRoute: AppConnectionsIndexRoute,
   AppDocumentsIndexRoute: AppDocumentsIndexRoute,
   AppModelsIndexRoute: AppModelsIndexRoute,
   AppScoringIndexRoute: AppScoringIndexRoute,

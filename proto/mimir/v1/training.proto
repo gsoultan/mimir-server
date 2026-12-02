@@ -467,6 +467,9 @@ message Bucket {
   string access_key_id = 6;
   // secret_access_key is kept on the server and never returned.
   string secret_access_key = 7;
+  // connection_id names a saved storage connection to use instead of the
+  // fields above.
+  string connection_id = 8;
 }
 
 message TestBucketRequest {
@@ -496,6 +499,9 @@ message Connection {
   string driver = 1;
   // dsn is the connection string, or the file path for sqlite.
   string dsn = 2;
+  // connection_id names a saved connection to use instead of driver and
+  // dsn. A saved web API connection takes the path to call as the query.
+  string connection_id = 3;
 }
 
 message TestQueryRequest {

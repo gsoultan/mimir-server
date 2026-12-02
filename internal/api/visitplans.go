@@ -127,7 +127,11 @@ func (s *Service) planSettings(ctx context.Context, msg *mimirv1.VisitPlanSettin
 		out.model, out.plan.ModelID = &m, m.ID
 	}
 
-	conn, cq, sq := msg.GetConnection(), strings.TrimSpace(msg.GetCustomersQuery()), strings.TrimSpace(msg.GetSalespeopleQuery())
+	cq, sq := strings.TrimSpace(msg.GetCustomersQuery()), strings.TrimSpace(msg.GetSalespeopleQuery())
+	conn, connID, err := s.useConnection(ctx, msg.GetConnection())
+	if err != nil {
+		return planSources{}, err
+	}
 	sources := 0
 	for _, set := range []bool{len(msg.GetCustomersCsv()) > 0, cq != "", msg.GetCustomersDatasetId() != ""} {
 		if set {
@@ -155,7 +159,7 @@ func (s *Service) planSettings(ctx context.Context, msg *mimirv1.VisitPlanSettin
 			return planSources{}, err
 		}
 		out.customers, out.source = r, conn.GetDriver()+" query"
-		out.plan.Driver, out.plan.DSN, out.plan.CustomersQuery = conn.GetDriver(), strings.TrimSpace(conn.GetDsn()), cq
+		out.plan.Driver, out.plan.DSN, out.plan.CustomersQuery, out.plan.ConnectionID = conn.GetDriver(), strings.TrimSpace(conn.GetDsn()), cq, connID
 	default:
 		d, err := s.getDataset(ctx, msg.GetCustomersDatasetId())
 		if err != nil {
@@ -182,7 +186,6 @@ func (s *Service) planSettings(ctx context.Context, msg *mimirv1.VisitPlanSettin
 	if people != 1 {
 		return planSources{}, invalid("Give the salespeople one way: a list, a CSV file or a database query.")
 	}
-	var err error
 	switch {
 	case len(msg.GetSalespeople()) > 0:
 		for _, sp := range msg.GetSalespeople() {
@@ -205,7 +208,7 @@ func (s *Service) planSettings(ctx context.Context, msg *mimirv1.VisitPlanSettin
 		}
 		out.plan.SalespeopleQuery = sq
 		if out.plan.Driver == "" {
-			out.plan.Driver, out.plan.DSN = conn.GetDriver(), strings.TrimSpace(conn.GetDsn())
+			out.plan.Driver, out.plan.DSN, out.plan.ConnectionID = conn.GetDriver(), strings.TrimSpace(conn.GetDsn()), connID
 		}
 		out.salespeople, err = readSalespeople(out.keepSalespeople)
 	}

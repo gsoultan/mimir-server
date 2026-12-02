@@ -27,7 +27,7 @@ import (
 // fetchPostgres is Fetch for PostgreSQL, through caduceus. The query runs
 // in a read-only transaction, and every address dialled, after names are
 // resolved and for each fallback host, is put to guard first.
-func fetchPostgres(ctx context.Context, dsn, query string, limit int, guard Guard) (Result, error) {
+func fetchPostgres(ctx context.Context, dsn, query string, limit int, guard Guard, need int) (Result, error) {
 	cfg, err := wire.ParseConfig(dsn)
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: %v", ErrBadQuery, err)
@@ -58,8 +58,8 @@ func fetchPostgres(ctx context.Context, dsn, query string, limit int, guard Guar
 	}
 	defer rows.Close()
 	fields := rows.Fields()
-	if len(fields) < 2 {
-		return Result{}, fmt.Errorf("%w: the query should return at least two columns: the answer and something to learn from", ErrBadQuery)
+	if len(fields) < need {
+		return Result{}, fewColumns
 	}
 	if len(fields) > MaxColumns {
 		return Result{}, fmt.Errorf("%w: at most %d columns", ErrBadQuery, MaxColumns)

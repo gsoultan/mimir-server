@@ -47,7 +47,13 @@ var Drivers = map[string]string{"postgres": "postgres", "mysql": "mysql", "sqlit
 type Result struct {
 	Columns []string
 	Rows    [][]string
+	// Found says where in a web API's JSON answer the rows were, like
+	// "data.orders"; "" when the answer was the list itself, or CSV.
+	Found string
 }
+
+// fewColumns refuses a query that gives too little to learn from.
+var fewColumns = fmt.Errorf("%w: the query should return at least two columns: the answer and something to learn from", ErrBadQuery)
 
 // CSV returns the result with a header row.
 func (r Result) CSV() []byte {
@@ -70,6 +76,14 @@ type Guard func(network, address, database string) error
 // A PostgreSQL connection goes only where guard, when set, allows. A
 // MySQL server never gets to read files from this machine.
 func Fetch(ctx context.Context, driver, dsn, query string, limit int, guard Guard) (Result, error) {
+	if driver == WebAPI {
+		return fetchAPI(ctx, dsn, query, limit, 2)
+	}
+	return run(ctx, driver, dsn, query, limit, guard, 2)
+}
+
+// run is Fetch for a database, wanting at least need columns back.
+func run(ctx context.Context, driver, dsn, query string, limit int, guard Guard, need int) (Result, error) {
 	name, ok := Drivers[driver]
 	if !ok {
 		return Result{}, fmt.Errorf("%w: choose postgres, mysql or sqlite", ErrBadQuery)
@@ -96,7 +110,7 @@ func Fetch(ctx context.Context, driver, dsn, query string, limit int, guard Guar
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	if driver == "postgres" {
-		return fetchPostgres(ctx, dsn, query, limit, guard)
+		return fetchPostgres(ctx, dsn, query, limit, guard, need)
 	}
 
 	db, err := open(name, dsn)
@@ -131,8 +145,8 @@ func Fetch(ctx context.Context, driver, dsn, query string, limit int, guard Guar
 	if err != nil {
 		return Result{}, err
 	}
-	if len(cols) < 2 {
-		return Result{}, fmt.Errorf("%w: the query should return at least two columns: the answer and something to learn from", ErrBadQuery)
+	if len(cols) < need {
+		return Result{}, fewColumns
 	}
 	if len(cols) > MaxColumns {
 		return Result{}, fmt.Errorf("%w: at most %d columns", ErrBadQuery, MaxColumns)
