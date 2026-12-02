@@ -27,6 +27,8 @@ import { isVisitModel, scores } from "../../../lib/scoring";
 import { explains } from "../../../lib/explain";
 import { ColumnsThatMatter } from "../../../components/Why";
 import { StatTile, StatusPill } from "../../../components/ui";
+import { UsedBy } from "../../../components/UsedBy";
+import { useUsedBy } from "../../../lib/usedby";
 import { t } from "../../../i18n";
 
 const tabs = ["overview", "use", "versions", "runs", "settings"] as const;
@@ -55,6 +57,7 @@ function ModelDetails() {
   const { data: archs } = useSuspenseQuery(listArchitectures);
   const { data: me } = useSuspenseQuery(whoAmI);
   const canWrite = me.permissions.includes("models.write");
+  const usedBy = useUsedBy();
   const m = data.model!;
   const arch = archs.architectures.find((a) => a.name === m.architecture);
   const [name, setName] = useState(m.name);
@@ -152,6 +155,7 @@ function ModelDetails() {
               {explains(m, arch) && <ColumnsThatMatter model={m} />}
             </SimpleGrid>
             {!plain && <WhereItLearns model={m} number={number} canWrite={canWrite} />}
+            <UsedBy uses={usedBy.get(m.id) ?? []} />
             {media && (
               <Card withBorder padding="lg">
                 <Text fw={700} mb={4}>{media === "Transcribe" ? "Turns speech into text" : "Finds photos by what is in them"}</Text>

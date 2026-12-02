@@ -11,22 +11,47 @@ export type NavTo = "/" | "/models" | "/try" | "/device" | "/training" | "/scori
 export type NavItem = { to: NavTo; label: string; short: string; icon: Icon; needs?: string; also?: string[] };
 export type NavGroup = { label?: string; items: NavItem[] };
 
-// The menu: seven places, no headings. Everything else opens from the page
-// it belongs to (Build and Benchmarks from Models, Score a list from Try,
-// People from Settings) and from search. People see only what they may open.
+// The menu: Home, then three groups. Models are everything that learns;
+// Solutions use models' answers to do a job and never learn; Connect is
+// how data comes in and answers go out. Anything new that learns from data
+// is a model, and anything that only uses a model's answers is a solution.
+// Everything else opens from the page it belongs to (Build and Benchmarks
+// from Models, Score a list from Try, People from Settings) and from
+// search. People see only what they may open.
 export const groups: NavGroup[] = [
   {
     items: [
       { to: "/", label: t("Home"), short: t("Home"), icon: IconHome },
-      { to: "/models", label: t("Models"), short: t("Models"), icon: IconBox, also: ["/templates", "/benchmarks"] },
+    ],
+  },
+  {
+    label: t("Models"),
+    items: [
+      { to: "/models", label: t("Models"), short: t("Models"), icon: IconBox, also: ["/templates", "/benchmarks", "/visits/forecasts"] },
       { to: "/try", label: t("Try a model"), short: t("Try"), icon: IconMessageCircle, also: ["/scoring"] },
+      { to: "/training", label: t("Training"), short: t("Train"), icon: IconSchool, needs: "models.write" },
+    ],
+  },
+  {
+    label: t("Solutions"),
+    items: [
       { to: "/visits", label: t("Plan visits"), short: t("Visits"), icon: IconRoute, needs: "models.read" },
       { to: "/documents", label: t("Documents"), short: t("Docs"), icon: IconFileText },
-      { to: "/training", label: t("Training"), short: t("Train"), icon: IconSchool, needs: "models.write" },
+    ],
+  },
+  {
+    label: t("Connect"),
+    items: [
       { to: "/apps", label: t("Connect apps"), short: t("Apps"), icon: IconPlugConnected },
     ],
   },
 ];
+
+// The flat menu, in order.
+export const menuItems: NavItem[] = groups.flatMap((g) => g.items);
+
+// navItem finds a menu item by where it goes.
+export const navItem = (to: NavTo) => menuItems.find((n) => n.to === to)!;
 
 // Pinned at the bottom of the menu, above the account.
 export const settingsItem: NavItem = { to: "/settings", label: t("Settings"), short: t("Settings"), icon: IconSettings, also: ["/users", "/workers"] };
@@ -45,9 +70,11 @@ export const deviceItem: NavItem = { to: "/device", label: t("On this device"), 
 export const aboutItem: NavItem = { to: "/about", label: t("About mimir"), short: t("About"), icon: IconInfoCircle };
 
 // The flat list, for search.
-export const nav: NavItem[] = [...groups.flatMap((g) => g.items), ...extra, settingsItem, deviceItem, aboutItem];
+export const nav: NavItem[] = [...menuItems, ...extra, settingsItem, deviceItem, aboutItem];
 
 export function isActive(path: string, item: NavItem) {
+  // Order forecasts are models; their pages sit under /visits/forecasts.
+  if (item.to === "/visits" && path.startsWith("/visits/forecasts")) return false;
   const match = (to: string) => (to === "/" ? path === "/" : path === to || path.startsWith(to + "/"));
   if (item.to === "/models" && ["/models/build", "/models/teach", "/models/new", "/models/finetune"].some((p) => path.startsWith(p))) return false;
   return match(item.to) || (item.also ?? []).some(match);
