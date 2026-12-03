@@ -740,6 +740,29 @@ in `proto/mimir/v1/document.proto`), including `Search`, which returns the
 matching passages without an answer. Deleting the model that reads a
 collection's documents deletes the collection.
 
+**Recordings.** Choose a speech to text model in a collection's settings
+(or when making it) and it takes recordings too: calls, meetings, voice
+notes. WAV and MP3 go up as they are; the page turns M4A, AAC, OGG, Opus,
+WebM and FLAC into a 16 kHz WAV in the browser first. The speech model
+writes each down in the language spoken, and its stretches are grouped
+into passages of about the same size as a document's, cut at long pauses,
+each knowing when it was said. Searches and answers then find them like
+any other passage, and a source from a recording says when it was said
+("at 1:02"). Click a recording to read what was written down, and play it
+from any passage.
+
+**Photo collections.** A collection can hold photos instead (JPG, PNG or
+GIF, up to 20 MB each), with a photo search model (CLIP) as the model
+that looks at them. Each photo is embedded when it is added, and a small
+thumbnail kept. **Find photos** shows the best matches for a few words,
+such as "a cracked phone screen"; **Sort into labels** gives every photo
+the label that fits it best, from labels you type, with how sure the
+model is, without teaching it first. A photo collection is searched, not
+asked: it has no language model and isn't offered to the OpenAI API. In
+the API, `Search` returns its photos with their similarity as the score,
+`SortPhotos` sorts them, and `GetThumbnails` and `GetDocumentFile` return
+the photos to show.
+
 ### Why did it answer that
 
 For a model taught on a table, the Try page has **Why this answer?** under
@@ -952,7 +975,9 @@ print(client.chat.completions.create(model="tiny-llama", messages=[{"role": "use
 ```
 
 It serves `GET /v1/models`, `POST /v1/chat/completions`,
-`POST /v1/completions` and `POST /v1/embeddings`. Completions take
+`POST /v1/completions`, `POST /v1/embeddings`,
+`POST /v1/audio/transcriptions` and `POST /v1/audio/translations`.
+Completions take
 `stream` (server-sent events, ending in `data: [DONE]`, and
 `stream_options.include_usage`), `max_tokens` or
 `max_completion_tokens`, `temperature`, `seed` and `stop` (up to four
@@ -986,6 +1011,22 @@ curl localhost:8080/v1/embeddings \
   -H 'Authorization: Bearer mimir_...' \
   -H 'Content-Type: application/json' \
   -d '{"model": "tiny-llama", "input": ["Where is my order?", "Shipping times"]}'
+```
+
+`/v1/audio/transcriptions` writes down a recording with a speech to text
+model, and `/v1/audio/translations` translates it into English. Send a
+multipart form with the recording as `file` (WAV or MP3, up to 64 MB;
+convert others first, such as with `ffmpeg -i call.m4a -ar 16000 -ac 1
+call.wav`) and the model's name or id as `model`. `language` (such as
+`id`) skips detecting it. `response_format` is `json` (the default:
+`text`, and `usage` in seconds), `text`, `verbose_json` (with `language`,
+`duration` and `segments` with their times), `srt` or `vtt`. `prompt` and
+`temperature` are taken and left unused.
+
+```sh
+curl localhost:8080/v1/audio/transcriptions \
+  -H 'Authorization: Bearer mimir_...' \
+  -F file=@call.mp3 -F model=whisper-small -F response_format=verbose_json
 ```
 
 ### MCP: models for AI assistants

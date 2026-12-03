@@ -28,19 +28,31 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store/db/passage"
 )
 
-// Collection is a team's set of documents to answer questions from.
-// EmbeddingModelID makes its passages' embeddings and is fixed;
-// LanguageModelID writes the answers.
+// Collection is a team's set of documents to answer questions from, or
+// of photos to find by words. EmbeddingModelID makes its passages'
+// embeddings and is fixed; LanguageModelID writes the answers, and
+// SpeechModelID writes down the recordings added to it.
 type Collection struct {
 	ID               string
 	Name             string
+	Kind             string // CollectionDocuments or CollectionPhotos
 	EmbeddingModelID string
 	LanguageModelID  string
+	SpeechModelID    string
 	Instructions     string
 	CreatedBy        string
 	Created          time.Time
 	TeamID           string
 }
+
+// Kinds of collection.
+const (
+	CollectionDocuments = "documents"
+	CollectionPhotos    = "photos"
+)
+
+// Photos says the collection holds photos, found by words.
+func (c Collection) Photos() bool { return c.Kind == CollectionPhotos }
 
 // Document is a file in a collection, read into passages in the
 // background.
@@ -67,6 +79,10 @@ type Passage struct {
 	Number       int32
 	Text         string
 	Vector       []byte
+	// StartSeconds and EndSeconds are when a recording's passage is
+	// said; both 0 for other files.
+	StartSeconds float64
+	EndSeconds   float64
 	// DocumentName and Score are filled in by a search.
 	DocumentName string
 	Score        float64
@@ -86,10 +102,15 @@ func (s *Store) DocumentPath(collectionID, id string) string {
 	return filepath.Join(s.DocumentDir(collectionID), id)
 }
 
+// ThumbnailPath is where a photo's small JPG lives, made when it's read.
+func (s *Store) ThumbnailPath(collectionID, id string) string {
+	return filepath.Join(s.DocumentDir(collectionID), id+".jpg")
+}
+
 func fromCollection(r collection.Row) Collection {
 	return Collection{
-		ID: r.ID, Name: r.Name, EmbeddingModelID: r.EmbeddingModelID, LanguageModelID: r.LanguageModelID,
-		Instructions: r.Instructions, CreatedBy: r.CreatedBy, Created: r.CreateTime.UTC(), TeamID: r.TeamID.V,
+		ID: r.ID, Name: r.Name, Kind: r.Kind, EmbeddingModelID: r.EmbeddingModelID, LanguageModelID: r.LanguageModelID,
+		SpeechModelID: r.SpeechModelID, Instructions: r.Instructions, CreatedBy: r.CreatedBy, Created: r.CreateTime.UTC(), TeamID: r.TeamID.V,
 	}
 }
 
@@ -111,6 +132,9 @@ func (s *Store) CreateCollection(ctx context.Context, c Collection) (Collection,
 	if c.TeamID == "" {
 		c.TeamID = DefaultTeam
 	}
+	if c.Kind == "" {
+		c.Kind = CollectionDocuments
+	}
 	n := collection.Create()
 	n.SetID(c.ID)
 	n.SetCreateTime(c.Created)
@@ -118,6 +142,8 @@ func (s *Store) CreateCollection(ctx context.Context, c Collection) (Collection,
 	n.SetTeamID(c.TeamID)
 	n.SetEmbeddingModelID(c.EmbeddingModelID)
 	n.SetLanguageModelID(c.LanguageModelID)
+	n.SetSpeechModelID(c.SpeechModelID)
+	n.SetKind(c.Kind)
 	n.SetInstructions(c.Instructions)
 	n.SetCreatedBy(c.CreatedBy)
 	if _, err := n.Insert(ctx, s.ex); err != nil {
@@ -155,12 +181,13 @@ func (s *Store) ListCollections(ctx context.Context, teamID string) ([]Collectio
 	return out, nil
 }
 
-// UpdateCollection changes a collection's name, language model and
-// instructions.
+// UpdateCollection changes a collection's name, language and speech
+// models and instructions.
 func (s *Store) UpdateCollection(ctx context.Context, c Collection) error {
 	m := collection.MutateKey(c.ID)
 	m.SetName(c.Name)
 	m.SetLanguageModelID(c.LanguageModelID)
+	m.SetSpeechModelID(c.SpeechModelID)
 	m.SetInstructions(c.Instructions)
 	if err := m.Update(ctx, s.ex); err != nil {
 		if errors.Is(err, runtime.ErrNoRow) {
@@ -287,10 +314,30 @@ func (s *Store) DeleteDocument(ctx context.Context, d Document) error {
 	if n == 0 {
 		return ErrNotFound
 	}
+	if err := os.Remove(s.ThumbnailPath(d.CollectionID, d.ID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	if err := os.Remove(s.DocumentPath(d.CollectionID, d.ID)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
+}
+
+// DocumentPassages returns a document's passages in order.
+func (s *Store) DocumentPassages(ctx context.Context, documentID string) ([]Passage, error) {
+	rows, err := passage.New().
+		Where(passage.DocumentID.Eq(documentID)).
+		Order(passage.Number.Asc()).
+		Limit(MaxPassages).
+		All(ctx, s.ex, nil)
+	if err != nil {
+		return nil, fmt.Errorf("store: document passages: %w", err)
+	}
+	out := make([]Passage, len(rows))
+	for i, r := range rows {
+		out[i] = Passage{ID: r.ID, DocumentID: r.DocumentID, CollectionID: r.CollectionID, Number: r.Number, Text: r.Text, StartSeconds: r.StartSeconds, EndSeconds: r.EndSeconds}
+	}
+	return out, nil
 }
 
 // ClaimDocument takes the oldest queued document and marks it running.
@@ -348,7 +395,7 @@ func (s *Store) FinishDocument(ctx context.Context, id string, passages []Passag
 				if err != nil {
 					return err
 				}
-				rows[i] = passage.Row{ID: pid, CreateTime: t, DocumentID: id, CollectionID: r.CollectionID, Number: p.Number, Text: p.Text, Vector: p.Vector}
+				rows[i] = passage.Row{ID: pid, CreateTime: t, DocumentID: id, CollectionID: r.CollectionID, Number: p.Number, Text: p.Text, Vector: p.Vector, StartSeconds: p.StartSeconds, EndSeconds: p.EndSeconds}
 			}
 			if _, err := passage.InsertAll(ctx, ex, rows); err != nil {
 				return err
@@ -388,7 +435,7 @@ func (s *Store) AllPassages(ctx context.Context, collectionID string) ([]Passage
 	}
 	out := make([]Passage, len(rows))
 	for i, r := range rows {
-		out[i] = Passage{ID: r.ID, DocumentID: r.DocumentID, CollectionID: r.CollectionID, Number: r.Number, Text: r.Text, Vector: r.Vector}
+		out[i] = Passage{ID: r.ID, DocumentID: r.DocumentID, CollectionID: r.CollectionID, Number: r.Number, Text: r.Text, Vector: r.Vector, StartSeconds: r.StartSeconds, EndSeconds: r.EndSeconds}
 	}
 	return out, nil
 }
@@ -419,6 +466,14 @@ func (s *Store) ResetRunningDocuments(ctx context.Context) error {
 	m.SetStatus(int32(JobQueued))
 	if _, err := document.New().Where(document.Status.Eq(int32(JobRunning))).UpdateAll(ctx, s.ex, m); err != nil {
 		return fmt.Errorf("store: reset running documents: %w", err)
+	}
+	return nil
+}
+
+// SaveThumbnail keeps a photo's small JPG.
+func (s *Store) SaveThumbnail(collectionID, id string, jpg []byte) error {
+	if err := writeFileAtomic(s.ThumbnailPath(collectionID, id), jpg); err != nil {
+		return fmt.Errorf("store: write thumbnail: %w", err)
 	}
 	return nil
 }
