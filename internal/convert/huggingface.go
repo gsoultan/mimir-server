@@ -62,7 +62,9 @@ func huggingFace(b []byte) (src *importer.Source, done func(), err error) {
 	if !found {
 		return nil, nil, unsupported("the ZIP has no config.json; ZIP the whole Hugging Face model folder")
 	}
-	in := func(f *zip.File) bool { return path.Dir(f.Name) == dir || path.Dir(f.Name) == path.Join(dir, "1_Pooling") }
+	in := func(f *zip.File) bool {
+		return path.Dir(f.Name) == dir || path.Dir(f.Name) == path.Join(dir, "1_Pooling")
+	}
 	var files importer.HFFiles
 	var weights []*zip.File
 	for _, f := range zr.File {
