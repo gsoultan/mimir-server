@@ -23,7 +23,8 @@ export type TranscribeRequest = Message<"mimir.v1.TranscribeRequest"> & {
 
   /**
    * recording is a WAV file of 8 to 32-bit integer or float samples, at
-   * any rate, of up to two hours. Its channels are mixed into one.
+   * any rate, or an MP3 file, of up to two hours. Its channels are mixed
+   * into one.
    *
    * @generated from field: bytes recording = 2;
    */

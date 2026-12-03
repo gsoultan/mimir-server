@@ -28,6 +28,10 @@ type Passage struct {
 	Number     int32
 	Text       string
 	Vector     []byte
+	// StartSeconds and EndSeconds are when a recording's passage is said,
+	// from the recording's start; both 0 for other files.
+	StartSeconds float64
+	EndSeconds   float64
 	// Search is last: a zero-size field anywhere else shares its address
 	// with the next one, and Schema tells columns apart by address.
 	Search storm.TSVector
@@ -39,9 +43,12 @@ func (p *Passage) Schema(t *storm.Table) {
 	t.Col(&p.Number).Immutable()
 	t.Col(&p.Text).Immutable()
 	t.Col(&p.Vector).Immutable()
+	t.Col(&p.StartSeconds).Default("0").Immutable()
+	t.Col(&p.EndSeconds).Default("0").Immutable()
 	// English, as PostgreSQL reads a search by default: a query's words
 	// are cut to their stems by the same rules as the passage's.
 	t.Col(&p.Search).Generated(storm.RawSQL(`to_tsvector('english', text)`))
 	t.Index(&p.Search).Using("gin")
 	t.Check(storm.RawSQL(`number >= 1`))
+	t.Check(storm.RawSQL(`start_seconds >= 0 AND end_seconds >= start_seconds`))
 }

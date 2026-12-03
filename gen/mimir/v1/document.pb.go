@@ -29,21 +29,30 @@ type Collection struct {
 	// api_name is what apps send as the model to the OpenAI-compatible API.
 	ApiName string `protobuf:"bytes,3,opt,name=api_name,json=apiName,proto3" json:"api_name,omitempty"`
 	// embedding_model makes the passages' embeddings; language_model
-	// writes the answers. Both are language models on this server.
+	// writes the answers. Both are language models on this server, except
+	// in a photo collection, whose embedding model is a photo search model
+	// and which has no language model.
 	EmbeddingModelId   string `protobuf:"bytes,4,opt,name=embedding_model_id,json=embeddingModelId,proto3" json:"embedding_model_id,omitempty"`
 	EmbeddingModelName string `protobuf:"bytes,5,opt,name=embedding_model_name,json=embeddingModelName,proto3" json:"embedding_model_name,omitempty"`
 	LanguageModelId    string `protobuf:"bytes,6,opt,name=language_model_id,json=languageModelId,proto3" json:"language_model_id,omitempty"`
 	LanguageModelName  string `protobuf:"bytes,7,opt,name=language_model_name,json=languageModelName,proto3" json:"language_model_name,omitempty"`
 	// instructions are added to the language model's, such as who the
 	// answers are for.
-	Instructions  string                 `protobuf:"bytes,8,opt,name=instructions,proto3" json:"instructions,omitempty"`
-	Documents     int32                  `protobuf:"varint,9,opt,name=documents,proto3" json:"documents,omitempty"`
-	Passages      int64                  `protobuf:"varint,10,opt,name=passages,proto3" json:"passages,omitempty"`
-	Bytes         int64                  `protobuf:"varint,11,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	CreatedBy     string                 `protobuf:"bytes,12,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
-	CreateTime    *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Instructions string                 `protobuf:"bytes,8,opt,name=instructions,proto3" json:"instructions,omitempty"`
+	Documents    int32                  `protobuf:"varint,9,opt,name=documents,proto3" json:"documents,omitempty"`
+	Passages     int64                  `protobuf:"varint,10,opt,name=passages,proto3" json:"passages,omitempty"`
+	Bytes        int64                  `protobuf:"varint,11,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	CreatedBy    string                 `protobuf:"bytes,12,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	CreateTime   *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	// kind is "documents", to search and ask, or "photos", to find photos
+	// by words and sort them into labels.
+	Kind string `protobuf:"bytes,14,opt,name=kind,proto3" json:"kind,omitempty"`
+	// speech_model writes down the recordings added (WAV or MP3); empty
+	// when the collection takes none.
+	SpeechModelId   string `protobuf:"bytes,15,opt,name=speech_model_id,json=speechModelId,proto3" json:"speech_model_id,omitempty"`
+	SpeechModelName string `protobuf:"bytes,16,opt,name=speech_model_name,json=speechModelName,proto3" json:"speech_model_name,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Collection) Reset() {
@@ -167,13 +176,35 @@ func (x *Collection) GetCreateTime() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Collection) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Collection) GetSpeechModelId() string {
+	if x != nil {
+		return x.SpeechModelId
+	}
+	return ""
+}
+
+func (x *Collection) GetSpeechModelName() string {
+	if x != nil {
+		return x.SpeechModelName
+	}
+	return ""
+}
+
 type Document struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	CollectionId string                 `protobuf:"bytes,2,opt,name=collection_id,json=collectionId,proto3" json:"collection_id,omitempty"`
 	// name is the file's name.
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// kind is "text", "markdown", "html", "docx" or "pdf".
+	// kind is "text", "markdown", "html", "docx", "pdf", "audio" (a
+	// recording, written down) or "photo".
 	Kind   string    `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
 	Bytes  int64     `protobuf:"varint,5,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	Status JobStatus `protobuf:"varint,6,opt,name=status,proto3,enum=mimir.v1.JobStatus" json:"status,omitempty"`
@@ -304,8 +335,13 @@ type Passage struct {
 	Number int32  `protobuf:"varint,4,opt,name=number,proto3" json:"number,omitempty"`
 	Text   string `protobuf:"bytes,5,opt,name=text,proto3" json:"text,omitempty"`
 	// score says how well it matched, higher is better; only the order
-	// means anything.
-	Score         float64 `protobuf:"fixed64,6,opt,name=score,proto3" json:"score,omitempty"`
+	// means anything. For a photo it is the similarity, -1 to 1; a good
+	// match is often above 0.25.
+	Score float64 `protobuf:"fixed64,6,opt,name=score,proto3" json:"score,omitempty"`
+	// start_seconds and end_seconds are when a recording's passage is
+	// said; both 0 for other files.
+	StartSeconds  float64 `protobuf:"fixed64,7,opt,name=start_seconds,json=startSeconds,proto3" json:"start_seconds,omitempty"`
+	EndSeconds    float64 `protobuf:"fixed64,8,opt,name=end_seconds,json=endSeconds,proto3" json:"end_seconds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -378,6 +414,20 @@ func (x *Passage) GetText() string {
 func (x *Passage) GetScore() float64 {
 	if x != nil {
 		return x.Score
+	}
+	return 0
+}
+
+func (x *Passage) GetStartSeconds() float64 {
+	if x != nil {
+		return x.StartSeconds
+	}
+	return 0
+}
+
+func (x *Passage) GetEndSeconds() float64 {
+	if x != nil {
+		return x.EndSeconds
 	}
 	return 0
 }
@@ -560,13 +610,20 @@ func (x *GetCollectionResponse) GetDocuments() []*Document {
 }
 
 type CreateCollectionRequest struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	Name             string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	EmbeddingModelId string                 `protobuf:"bytes,2,opt,name=embedding_model_id,json=embeddingModelId,proto3" json:"embedding_model_id,omitempty"`
-	LanguageModelId  string                 `protobuf:"bytes,3,opt,name=language_model_id,json=languageModelId,proto3" json:"language_model_id,omitempty"`
-	Instructions     string                 `protobuf:"bytes,4,opt,name=instructions,proto3" json:"instructions,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// embedding_model_id is a language model for a documents collection,
+	// or a photo search model for a photo collection.
+	EmbeddingModelId string `protobuf:"bytes,2,opt,name=embedding_model_id,json=embeddingModelId,proto3" json:"embedding_model_id,omitempty"`
+	LanguageModelId  string `protobuf:"bytes,3,opt,name=language_model_id,json=languageModelId,proto3" json:"language_model_id,omitempty"`
+	Instructions     string `protobuf:"bytes,4,opt,name=instructions,proto3" json:"instructions,omitempty"`
+	// kind is "documents" (the default) or "photos".
+	Kind string `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
+	// speech_model_id is a speech to text model that writes down the
+	// recordings added; empty for none.
+	SpeechModelId string `protobuf:"bytes,6,opt,name=speech_model_id,json=speechModelId,proto3" json:"speech_model_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateCollectionRequest) Reset() {
@@ -627,6 +684,20 @@ func (x *CreateCollectionRequest) GetInstructions() string {
 	return ""
 }
 
+func (x *CreateCollectionRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *CreateCollectionRequest) GetSpeechModelId() string {
+	if x != nil {
+		return x.SpeechModelId
+	}
+	return ""
+}
+
 type CreateCollectionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Collection    *Collection            `protobuf:"bytes,1,opt,name=collection,proto3" json:"collection,omitempty"`
@@ -677,8 +748,12 @@ type UpdateCollectionRequest struct {
 	Name            string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	LanguageModelId string                 `protobuf:"bytes,3,opt,name=language_model_id,json=languageModelId,proto3" json:"language_model_id,omitempty"`
 	Instructions    string                 `protobuf:"bytes,4,opt,name=instructions,proto3" json:"instructions,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// speech_model_id, when set, changes the model that writes down the
+	// recordings added; "" for none. Recordings already added keep their
+	// transcripts.
+	SpeechModelId *string `protobuf:"bytes,5,opt,name=speech_model_id,json=speechModelId,proto3,oneof" json:"speech_model_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdateCollectionRequest) Reset() {
@@ -735,6 +810,13 @@ func (x *UpdateCollectionRequest) GetLanguageModelId() string {
 func (x *UpdateCollectionRequest) GetInstructions() string {
 	if x != nil {
 		return x.Instructions
+	}
+	return ""
+}
+
+func (x *UpdateCollectionRequest) GetSpeechModelId() string {
+	if x != nil && x.SpeechModelId != nil {
+		return *x.SpeechModelId
 	}
 	return ""
 }
@@ -866,8 +948,9 @@ func (*DeleteCollectionResponse) Descriptor() ([]byte, []int) {
 type AddDocumentRequest struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	CollectionId string                 `protobuf:"bytes,1,opt,name=collection_id,json=collectionId,proto3" json:"collection_id,omitempty"`
-	// name is the file's name; its extension says how to read it
-	// (.txt, .md, .html, .docx or .pdf).
+	// name is the file's name; its extension says how to read it (.txt,
+	// .md, .html, .docx or .pdf; .wav or .mp3 for a recording; .jpg, .png
+	// or .gif in a photo collection).
 	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Data          []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -970,8 +1053,11 @@ func (x *AddDocumentResponse) GetDocument() *Document {
 }
 
 type GetDocumentRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// passages asks for its passages too, in order: a recording's
+	// transcript.
+	Passages      bool `protobuf:"varint,2,opt,name=passages,proto3" json:"passages,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1013,9 +1099,17 @@ func (x *GetDocumentRequest) GetId() string {
 	return ""
 }
 
+func (x *GetDocumentRequest) GetPassages() bool {
+	if x != nil {
+		return x.Passages
+	}
+	return false
+}
+
 type GetDocumentResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Document      *Document              `protobuf:"bytes,1,opt,name=document,proto3" json:"document,omitempty"`
+	Passages      []*Passage             `protobuf:"bytes,2,rep,name=passages,proto3" json:"passages,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1057,6 +1151,439 @@ func (x *GetDocumentResponse) GetDocument() *Document {
 	return nil
 }
 
+func (x *GetDocumentResponse) GetPassages() []*Passage {
+	if x != nil {
+		return x.Passages
+	}
+	return nil
+}
+
+type GetDocumentFileRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetDocumentFileRequest) Reset() {
+	*x = GetDocumentFileRequest{}
+	mi := &file_mimir_v1_document_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetDocumentFileRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetDocumentFileRequest) ProtoMessage() {}
+
+func (x *GetDocumentFileRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_document_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetDocumentFileRequest.ProtoReflect.Descriptor instead.
+func (*GetDocumentFileRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *GetDocumentFileRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type GetDocumentFileResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// content_type is the file's media type, such as image/jpeg.
+	ContentType   string `protobuf:"bytes,2,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	Data          []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetDocumentFileResponse) Reset() {
+	*x = GetDocumentFileResponse{}
+	mi := &file_mimir_v1_document_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetDocumentFileResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetDocumentFileResponse) ProtoMessage() {}
+
+func (x *GetDocumentFileResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_document_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetDocumentFileResponse.ProtoReflect.Descriptor instead.
+func (*GetDocumentFileResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *GetDocumentFileResponse) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *GetDocumentFileResponse) GetContentType() string {
+	if x != nil {
+		return x.ContentType
+	}
+	return ""
+}
+
+func (x *GetDocumentFileResponse) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type GetThumbnailsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// document_ids are photos of one or more collections, at most 100.
+	DocumentIds   []string `protobuf:"bytes,1,rep,name=document_ids,json=documentIds,proto3" json:"document_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetThumbnailsRequest) Reset() {
+	*x = GetThumbnailsRequest{}
+	mi := &file_mimir_v1_document_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetThumbnailsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetThumbnailsRequest) ProtoMessage() {}
+
+func (x *GetThumbnailsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_document_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetThumbnailsRequest.ProtoReflect.Descriptor instead.
+func (*GetThumbnailsRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *GetThumbnailsRequest) GetDocumentIds() []string {
+	if x != nil {
+		return x.DocumentIds
+	}
+	return nil
+}
+
+type Thumbnail struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	DocumentId string                 `protobuf:"bytes,1,opt,name=document_id,json=documentId,proto3" json:"document_id,omitempty"`
+	// jpg is at most 320 pixels on its longer side.
+	Jpg           []byte `protobuf:"bytes,2,opt,name=jpg,proto3" json:"jpg,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Thumbnail) Reset() {
+	*x = Thumbnail{}
+	mi := &file_mimir_v1_document_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Thumbnail) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Thumbnail) ProtoMessage() {}
+
+func (x *Thumbnail) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_document_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Thumbnail.ProtoReflect.Descriptor instead.
+func (*Thumbnail) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *Thumbnail) GetDocumentId() string {
+	if x != nil {
+		return x.DocumentId
+	}
+	return ""
+}
+
+func (x *Thumbnail) GetJpg() []byte {
+	if x != nil {
+		return x.Jpg
+	}
+	return nil
+}
+
+type GetThumbnailsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// thumbnails are of the photos that have one, in the order asked.
+	Thumbnails    []*Thumbnail `protobuf:"bytes,1,rep,name=thumbnails,proto3" json:"thumbnails,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetThumbnailsResponse) Reset() {
+	*x = GetThumbnailsResponse{}
+	mi := &file_mimir_v1_document_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetThumbnailsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetThumbnailsResponse) ProtoMessage() {}
+
+func (x *GetThumbnailsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_document_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetThumbnailsResponse.ProtoReflect.Descriptor instead.
+func (*GetThumbnailsResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *GetThumbnailsResponse) GetThumbnails() []*Thumbnail {
+	if x != nil {
+		return x.Thumbnails
+	}
+	return nil
+}
+
+type SortPhotosRequest struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	CollectionId string                 `protobuf:"bytes,1,opt,name=collection_id,json=collectionId,proto3" json:"collection_id,omitempty"`
+	// labels are two or more short texts, such as "a dress" and "a
+	// shirt", at most 64.
+	Labels        []string `protobuf:"bytes,2,rep,name=labels,proto3" json:"labels,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SortPhotosRequest) Reset() {
+	*x = SortPhotosRequest{}
+	mi := &file_mimir_v1_document_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SortPhotosRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SortPhotosRequest) ProtoMessage() {}
+
+func (x *SortPhotosRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_document_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SortPhotosRequest.ProtoReflect.Descriptor instead.
+func (*SortPhotosRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *SortPhotosRequest) GetCollectionId() string {
+	if x != nil {
+		return x.CollectionId
+	}
+	return ""
+}
+
+func (x *SortPhotosRequest) GetLabels() []string {
+	if x != nil {
+		return x.Labels
+	}
+	return nil
+}
+
+type SortedPhoto struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	DocumentId   string                 `protobuf:"bytes,1,opt,name=document_id,json=documentId,proto3" json:"document_id,omitempty"`
+	DocumentName string                 `protobuf:"bytes,2,opt,name=document_name,json=documentName,proto3" json:"document_name,omitempty"`
+	// label is the index of the label that fits best.
+	Label int32 `protobuf:"varint,3,opt,name=label,proto3" json:"label,omitempty"`
+	// chance is how sure the model is of it, 0 to 1: the labels share the
+	// photo out.
+	Chance        float32 `protobuf:"fixed32,4,opt,name=chance,proto3" json:"chance,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SortedPhoto) Reset() {
+	*x = SortedPhoto{}
+	mi := &file_mimir_v1_document_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SortedPhoto) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SortedPhoto) ProtoMessage() {}
+
+func (x *SortedPhoto) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_document_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SortedPhoto.ProtoReflect.Descriptor instead.
+func (*SortedPhoto) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *SortedPhoto) GetDocumentId() string {
+	if x != nil {
+		return x.DocumentId
+	}
+	return ""
+}
+
+func (x *SortedPhoto) GetDocumentName() string {
+	if x != nil {
+		return x.DocumentName
+	}
+	return ""
+}
+
+func (x *SortedPhoto) GetLabel() int32 {
+	if x != nil {
+		return x.Label
+	}
+	return 0
+}
+
+func (x *SortedPhoto) GetChance() float32 {
+	if x != nil {
+		return x.Chance
+	}
+	return 0
+}
+
+type SortPhotosResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// photos are the collection's read photos, by name.
+	Photos         []*SortedPhoto `protobuf:"bytes,1,rep,name=photos,proto3" json:"photos,omitempty"`
+	DurationMicros int64          `protobuf:"varint,2,opt,name=duration_micros,json=durationMicros,proto3" json:"duration_micros,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *SortPhotosResponse) Reset() {
+	*x = SortPhotosResponse{}
+	mi := &file_mimir_v1_document_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SortPhotosResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SortPhotosResponse) ProtoMessage() {}
+
+func (x *SortPhotosResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_document_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SortPhotosResponse.ProtoReflect.Descriptor instead.
+func (*SortPhotosResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *SortPhotosResponse) GetPhotos() []*SortedPhoto {
+	if x != nil {
+		return x.Photos
+	}
+	return nil
+}
+
+func (x *SortPhotosResponse) GetDurationMicros() int64 {
+	if x != nil {
+		return x.DurationMicros
+	}
+	return 0
+}
+
 type DeleteDocumentRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1066,7 +1593,7 @@ type DeleteDocumentRequest struct {
 
 func (x *DeleteDocumentRequest) Reset() {
 	*x = DeleteDocumentRequest{}
-	mi := &file_mimir_v1_document_proto_msgTypes[17]
+	mi := &file_mimir_v1_document_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1078,7 +1605,7 @@ func (x *DeleteDocumentRequest) String() string {
 func (*DeleteDocumentRequest) ProtoMessage() {}
 
 func (x *DeleteDocumentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_document_proto_msgTypes[17]
+	mi := &file_mimir_v1_document_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1091,7 +1618,7 @@ func (x *DeleteDocumentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteDocumentRequest.ProtoReflect.Descriptor instead.
 func (*DeleteDocumentRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_document_proto_rawDescGZIP(), []int{17}
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *DeleteDocumentRequest) GetId() string {
@@ -1109,7 +1636,7 @@ type DeleteDocumentResponse struct {
 
 func (x *DeleteDocumentResponse) Reset() {
 	*x = DeleteDocumentResponse{}
-	mi := &file_mimir_v1_document_proto_msgTypes[18]
+	mi := &file_mimir_v1_document_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1121,7 +1648,7 @@ func (x *DeleteDocumentResponse) String() string {
 func (*DeleteDocumentResponse) ProtoMessage() {}
 
 func (x *DeleteDocumentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_document_proto_msgTypes[18]
+	mi := &file_mimir_v1_document_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1134,14 +1661,15 @@ func (x *DeleteDocumentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteDocumentResponse.ProtoReflect.Descriptor instead.
 func (*DeleteDocumentResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_document_proto_rawDescGZIP(), []int{18}
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{26}
 }
 
 type SearchRequest struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	CollectionId string                 `protobuf:"bytes,1,opt,name=collection_id,json=collectionId,proto3" json:"collection_id,omitempty"`
 	Query        string                 `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
-	// limit is how many passages to return; 0 means 5, at most 20.
+	// limit is how many passages to return; 0 means 5, at most 20, or 60
+	// photos in a photo collection.
 	Limit         int32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1149,7 +1677,7 @@ type SearchRequest struct {
 
 func (x *SearchRequest) Reset() {
 	*x = SearchRequest{}
-	mi := &file_mimir_v1_document_proto_msgTypes[19]
+	mi := &file_mimir_v1_document_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1161,7 +1689,7 @@ func (x *SearchRequest) String() string {
 func (*SearchRequest) ProtoMessage() {}
 
 func (x *SearchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_document_proto_msgTypes[19]
+	mi := &file_mimir_v1_document_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1174,7 +1702,7 @@ func (x *SearchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchRequest.ProtoReflect.Descriptor instead.
 func (*SearchRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_document_proto_rawDescGZIP(), []int{19}
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SearchRequest) GetCollectionId() string {
@@ -1207,7 +1735,7 @@ type SearchResponse struct {
 
 func (x *SearchResponse) Reset() {
 	*x = SearchResponse{}
-	mi := &file_mimir_v1_document_proto_msgTypes[20]
+	mi := &file_mimir_v1_document_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1219,7 +1747,7 @@ func (x *SearchResponse) String() string {
 func (*SearchResponse) ProtoMessage() {}
 
 func (x *SearchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_document_proto_msgTypes[20]
+	mi := &file_mimir_v1_document_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1232,7 +1760,7 @@ func (x *SearchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchResponse.ProtoReflect.Descriptor instead.
 func (*SearchResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_document_proto_rawDescGZIP(), []int{20}
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *SearchResponse) GetPassages() []*Passage {
@@ -1258,7 +1786,7 @@ type AskRequest struct {
 
 func (x *AskRequest) Reset() {
 	*x = AskRequest{}
-	mi := &file_mimir_v1_document_proto_msgTypes[21]
+	mi := &file_mimir_v1_document_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1270,7 +1798,7 @@ func (x *AskRequest) String() string {
 func (*AskRequest) ProtoMessage() {}
 
 func (x *AskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_document_proto_msgTypes[21]
+	mi := &file_mimir_v1_document_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1283,7 +1811,7 @@ func (x *AskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AskRequest.ProtoReflect.Descriptor instead.
 func (*AskRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_document_proto_rawDescGZIP(), []int{21}
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *AskRequest) GetCollectionId() string {
@@ -1339,7 +1867,7 @@ type AskResponse struct {
 
 func (x *AskResponse) Reset() {
 	*x = AskResponse{}
-	mi := &file_mimir_v1_document_proto_msgTypes[22]
+	mi := &file_mimir_v1_document_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1351,7 +1879,7 @@ func (x *AskResponse) String() string {
 func (*AskResponse) ProtoMessage() {}
 
 func (x *AskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_document_proto_msgTypes[22]
+	mi := &file_mimir_v1_document_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1364,7 +1892,7 @@ func (x *AskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AskResponse.ProtoReflect.Descriptor instead.
 func (*AskResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_document_proto_rawDescGZIP(), []int{22}
+	return file_mimir_v1_document_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *AskResponse) GetSources() []*Passage {
@@ -1420,7 +1948,7 @@ var File_mimir_v1_document_proto protoreflect.FileDescriptor
 
 const file_mimir_v1_document_proto_rawDesc = "" +
 	"\n" +
-	"\x17mimir/v1/document.proto\x12\bmimir.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14mimir/v1/model.proto\x1a\x17mimir/v1/training.proto\"\xd7\x03\n" +
+	"\x17mimir/v1/document.proto\x12\bmimir.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14mimir/v1/model.proto\x1a\x17mimir/v1/training.proto\"\xbf\x04\n" +
 	"\n" +
 	"Collection\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -1438,7 +1966,10 @@ const file_mimir_v1_document_proto_rawDesc = "" +
 	"\n" +
 	"created_by\x18\f \x01(\tR\tcreatedBy\x12;\n" +
 	"\vcreate_time\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"createTime\"\xef\x02\n" +
+	"createTime\x12\x12\n" +
+	"\x04kind\x18\x0e \x01(\tR\x04kind\x12&\n" +
+	"\x0fspeech_model_id\x18\x0f \x01(\tR\rspeechModelId\x12*\n" +
+	"\x11speech_model_name\x18\x10 \x01(\tR\x0fspeechModelName\"\xef\x02\n" +
 	"\bDocument\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcollection_id\x18\x02 \x01(\tR\fcollectionId\x12\x12\n" +
@@ -1453,7 +1984,7 @@ const file_mimir_v1_document_proto_rawDesc = "" +
 	"\vcreate_time\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"createTime\x125\n" +
-	"\bend_time\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\"\xa1\x01\n" +
+	"\bend_time\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\"\xe7\x01\n" +
 	"\aPassage\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vdocument_id\x18\x02 \x01(\tR\n" +
@@ -1461,7 +1992,10 @@ const file_mimir_v1_document_proto_rawDesc = "" +
 	"\rdocument_name\x18\x03 \x01(\tR\fdocumentName\x12\x16\n" +
 	"\x06number\x18\x04 \x01(\x05R\x06number\x12\x12\n" +
 	"\x04text\x18\x05 \x01(\tR\x04text\x12\x14\n" +
-	"\x05score\x18\x06 \x01(\x01R\x05score\"\x18\n" +
+	"\x05score\x18\x06 \x01(\x01R\x05score\x12#\n" +
+	"\rstart_seconds\x18\a \x01(\x01R\fstartSeconds\x12\x1f\n" +
+	"\vend_seconds\x18\b \x01(\x01R\n" +
+	"endSeconds\"\x18\n" +
 	"\x16ListCollectionsRequest\"Q\n" +
 	"\x17ListCollectionsResponse\x126\n" +
 	"\vcollections\x18\x01 \x03(\v2\x14.mimir.v1.CollectionR\vcollections\"&\n" +
@@ -1471,21 +2005,25 @@ const file_mimir_v1_document_proto_rawDesc = "" +
 	"\n" +
 	"collection\x18\x01 \x01(\v2\x14.mimir.v1.CollectionR\n" +
 	"collection\x120\n" +
-	"\tdocuments\x18\x02 \x03(\v2\x12.mimir.v1.DocumentR\tdocuments\"\xab\x01\n" +
+	"\tdocuments\x18\x02 \x03(\v2\x12.mimir.v1.DocumentR\tdocuments\"\xe7\x01\n" +
 	"\x17CreateCollectionRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12,\n" +
 	"\x12embedding_model_id\x18\x02 \x01(\tR\x10embeddingModelId\x12*\n" +
 	"\x11language_model_id\x18\x03 \x01(\tR\x0flanguageModelId\x12\"\n" +
-	"\finstructions\x18\x04 \x01(\tR\finstructions\"P\n" +
+	"\finstructions\x18\x04 \x01(\tR\finstructions\x12\x12\n" +
+	"\x04kind\x18\x05 \x01(\tR\x04kind\x12&\n" +
+	"\x0fspeech_model_id\x18\x06 \x01(\tR\rspeechModelId\"P\n" +
 	"\x18CreateCollectionResponse\x124\n" +
 	"\n" +
 	"collection\x18\x01 \x01(\v2\x14.mimir.v1.CollectionR\n" +
-	"collection\"\x8d\x01\n" +
+	"collection\"\xce\x01\n" +
 	"\x17UpdateCollectionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12*\n" +
 	"\x11language_model_id\x18\x03 \x01(\tR\x0flanguageModelId\x12\"\n" +
-	"\finstructions\x18\x04 \x01(\tR\finstructions\"P\n" +
+	"\finstructions\x18\x04 \x01(\tR\finstructions\x12+\n" +
+	"\x0fspeech_model_id\x18\x05 \x01(\tH\x00R\rspeechModelId\x88\x01\x01B\x12\n" +
+	"\x10_speech_model_id\"P\n" +
 	"\x18UpdateCollectionResponse\x124\n" +
 	"\n" +
 	"collection\x18\x01 \x01(\v2\x14.mimir.v1.CollectionR\n" +
@@ -1498,11 +2036,41 @@ const file_mimir_v1_document_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\fR\x04data\"E\n" +
 	"\x13AddDocumentResponse\x12.\n" +
-	"\bdocument\x18\x01 \x01(\v2\x12.mimir.v1.DocumentR\bdocument\"$\n" +
+	"\bdocument\x18\x01 \x01(\v2\x12.mimir.v1.DocumentR\bdocument\"@\n" +
 	"\x12GetDocumentRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"E\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
+	"\bpassages\x18\x02 \x01(\bR\bpassages\"t\n" +
 	"\x13GetDocumentResponse\x12.\n" +
-	"\bdocument\x18\x01 \x01(\v2\x12.mimir.v1.DocumentR\bdocument\"'\n" +
+	"\bdocument\x18\x01 \x01(\v2\x12.mimir.v1.DocumentR\bdocument\x12-\n" +
+	"\bpassages\x18\x02 \x03(\v2\x11.mimir.v1.PassageR\bpassages\"(\n" +
+	"\x16GetDocumentFileRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"d\n" +
+	"\x17GetDocumentFileResponse\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12!\n" +
+	"\fcontent_type\x18\x02 \x01(\tR\vcontentType\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\"9\n" +
+	"\x14GetThumbnailsRequest\x12!\n" +
+	"\fdocument_ids\x18\x01 \x03(\tR\vdocumentIds\">\n" +
+	"\tThumbnail\x12\x1f\n" +
+	"\vdocument_id\x18\x01 \x01(\tR\n" +
+	"documentId\x12\x10\n" +
+	"\x03jpg\x18\x02 \x01(\fR\x03jpg\"L\n" +
+	"\x15GetThumbnailsResponse\x123\n" +
+	"\n" +
+	"thumbnails\x18\x01 \x03(\v2\x13.mimir.v1.ThumbnailR\n" +
+	"thumbnails\"P\n" +
+	"\x11SortPhotosRequest\x12#\n" +
+	"\rcollection_id\x18\x01 \x01(\tR\fcollectionId\x12\x16\n" +
+	"\x06labels\x18\x02 \x03(\tR\x06labels\"\x81\x01\n" +
+	"\vSortedPhoto\x12\x1f\n" +
+	"\vdocument_id\x18\x01 \x01(\tR\n" +
+	"documentId\x12#\n" +
+	"\rdocument_name\x18\x02 \x01(\tR\fdocumentName\x12\x14\n" +
+	"\x05label\x18\x03 \x01(\x05R\x05label\x12\x16\n" +
+	"\x06chance\x18\x04 \x01(\x02R\x06chance\"l\n" +
+	"\x12SortPhotosResponse\x12-\n" +
+	"\x06photos\x18\x01 \x03(\v2\x15.mimir.v1.SortedPhotoR\x06photos\x12'\n" +
+	"\x0fduration_micros\x18\x02 \x01(\x03R\x0edurationMicros\"'\n" +
 	"\x15DeleteDocumentRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x18\n" +
 	"\x16DeleteDocumentResponse\"`\n" +
@@ -1528,7 +2096,7 @@ const file_mimir_v1_document_proto_rawDesc = "" +
 	"\rprompt_tokens\x18\x04 \x01(\x05R\fpromptTokens\x12)\n" +
 	"\x10generated_tokens\x18\x05 \x01(\x05R\x0fgeneratedTokens\x12\x1a\n" +
 	"\bfinished\x18\x06 \x01(\bR\bfinished\x12'\n" +
-	"\x0fduration_micros\x18\a \x01(\x03R\x0edurationMicros2\xc0\x06\n" +
+	"\x0fduration_micros\x18\a \x01(\x03R\x0edurationMicros2\xc2\b\n" +
 	"\x0fDocumentService\x12[\n" +
 	"\x0fListCollections\x12 .mimir.v1.ListCollectionsRequest\x1a!.mimir.v1.ListCollectionsResponse\"\x03\x90\x02\x01\x12U\n" +
 	"\rGetCollection\x12\x1e.mimir.v1.GetCollectionRequest\x1a\x1f.mimir.v1.GetCollectionResponse\"\x03\x90\x02\x01\x12Y\n" +
@@ -1536,10 +2104,14 @@ const file_mimir_v1_document_proto_rawDesc = "" +
 	"\x10UpdateCollection\x12!.mimir.v1.UpdateCollectionRequest\x1a\".mimir.v1.UpdateCollectionResponse\x12Y\n" +
 	"\x10DeleteCollection\x12!.mimir.v1.DeleteCollectionRequest\x1a\".mimir.v1.DeleteCollectionResponse\x12J\n" +
 	"\vAddDocument\x12\x1c.mimir.v1.AddDocumentRequest\x1a\x1d.mimir.v1.AddDocumentResponse\x12O\n" +
-	"\vGetDocument\x12\x1c.mimir.v1.GetDocumentRequest\x1a\x1d.mimir.v1.GetDocumentResponse\"\x03\x90\x02\x01\x12S\n" +
+	"\vGetDocument\x12\x1c.mimir.v1.GetDocumentRequest\x1a\x1d.mimir.v1.GetDocumentResponse\"\x03\x90\x02\x01\x12[\n" +
+	"\x0fGetDocumentFile\x12 .mimir.v1.GetDocumentFileRequest\x1a!.mimir.v1.GetDocumentFileResponse\"\x03\x90\x02\x01\x12U\n" +
+	"\rGetThumbnails\x12\x1e.mimir.v1.GetThumbnailsRequest\x1a\x1f.mimir.v1.GetThumbnailsResponse\"\x03\x90\x02\x01\x12S\n" +
 	"\x0eDeleteDocument\x12\x1f.mimir.v1.DeleteDocumentRequest\x1a .mimir.v1.DeleteDocumentResponse\x12@\n" +
 	"\x06Search\x12\x17.mimir.v1.SearchRequest\x1a\x18.mimir.v1.SearchResponse\"\x03\x90\x02\x01\x124\n" +
-	"\x03Ask\x12\x14.mimir.v1.AskRequest\x1a\x15.mimir.v1.AskResponse0\x01B7Z5github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1b\x06proto3"
+	"\x03Ask\x12\x14.mimir.v1.AskRequest\x1a\x15.mimir.v1.AskResponse0\x01\x12L\n" +
+	"\n" +
+	"SortPhotos\x12\x1b.mimir.v1.SortPhotosRequest\x1a\x1c.mimir.v1.SortPhotosResponse\"\x03\x90\x02\x01B7Z5github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1b\x06proto3"
 
 var (
 	file_mimir_v1_document_proto_rawDescOnce sync.Once
@@ -1553,7 +2125,7 @@ func file_mimir_v1_document_proto_rawDescGZIP() []byte {
 	return file_mimir_v1_document_proto_rawDescData
 }
 
-var file_mimir_v1_document_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_mimir_v1_document_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_mimir_v1_document_proto_goTypes = []any{
 	(*Collection)(nil),               // 0: mimir.v1.Collection
 	(*Document)(nil),                 // 1: mimir.v1.Document
@@ -1572,21 +2144,29 @@ var file_mimir_v1_document_proto_goTypes = []any{
 	(*AddDocumentResponse)(nil),      // 14: mimir.v1.AddDocumentResponse
 	(*GetDocumentRequest)(nil),       // 15: mimir.v1.GetDocumentRequest
 	(*GetDocumentResponse)(nil),      // 16: mimir.v1.GetDocumentResponse
-	(*DeleteDocumentRequest)(nil),    // 17: mimir.v1.DeleteDocumentRequest
-	(*DeleteDocumentResponse)(nil),   // 18: mimir.v1.DeleteDocumentResponse
-	(*SearchRequest)(nil),            // 19: mimir.v1.SearchRequest
-	(*SearchResponse)(nil),           // 20: mimir.v1.SearchResponse
-	(*AskRequest)(nil),               // 21: mimir.v1.AskRequest
-	(*AskResponse)(nil),              // 22: mimir.v1.AskResponse
-	(*timestamppb.Timestamp)(nil),    // 23: google.protobuf.Timestamp
-	(JobStatus)(0),                   // 24: mimir.v1.JobStatus
-	(*ChatMessage)(nil),              // 25: mimir.v1.ChatMessage
+	(*GetDocumentFileRequest)(nil),   // 17: mimir.v1.GetDocumentFileRequest
+	(*GetDocumentFileResponse)(nil),  // 18: mimir.v1.GetDocumentFileResponse
+	(*GetThumbnailsRequest)(nil),     // 19: mimir.v1.GetThumbnailsRequest
+	(*Thumbnail)(nil),                // 20: mimir.v1.Thumbnail
+	(*GetThumbnailsResponse)(nil),    // 21: mimir.v1.GetThumbnailsResponse
+	(*SortPhotosRequest)(nil),        // 22: mimir.v1.SortPhotosRequest
+	(*SortedPhoto)(nil),              // 23: mimir.v1.SortedPhoto
+	(*SortPhotosResponse)(nil),       // 24: mimir.v1.SortPhotosResponse
+	(*DeleteDocumentRequest)(nil),    // 25: mimir.v1.DeleteDocumentRequest
+	(*DeleteDocumentResponse)(nil),   // 26: mimir.v1.DeleteDocumentResponse
+	(*SearchRequest)(nil),            // 27: mimir.v1.SearchRequest
+	(*SearchResponse)(nil),           // 28: mimir.v1.SearchResponse
+	(*AskRequest)(nil),               // 29: mimir.v1.AskRequest
+	(*AskResponse)(nil),              // 30: mimir.v1.AskResponse
+	(*timestamppb.Timestamp)(nil),    // 31: google.protobuf.Timestamp
+	(JobStatus)(0),                   // 32: mimir.v1.JobStatus
+	(*ChatMessage)(nil),              // 33: mimir.v1.ChatMessage
 }
 var file_mimir_v1_document_proto_depIdxs = []int32{
-	23, // 0: mimir.v1.Collection.create_time:type_name -> google.protobuf.Timestamp
-	24, // 1: mimir.v1.Document.status:type_name -> mimir.v1.JobStatus
-	23, // 2: mimir.v1.Document.create_time:type_name -> google.protobuf.Timestamp
-	23, // 3: mimir.v1.Document.end_time:type_name -> google.protobuf.Timestamp
+	31, // 0: mimir.v1.Collection.create_time:type_name -> google.protobuf.Timestamp
+	32, // 1: mimir.v1.Document.status:type_name -> mimir.v1.JobStatus
+	31, // 2: mimir.v1.Document.create_time:type_name -> google.protobuf.Timestamp
+	31, // 3: mimir.v1.Document.end_time:type_name -> google.protobuf.Timestamp
 	0,  // 4: mimir.v1.ListCollectionsResponse.collections:type_name -> mimir.v1.Collection
 	0,  // 5: mimir.v1.GetCollectionResponse.collection:type_name -> mimir.v1.Collection
 	1,  // 6: mimir.v1.GetCollectionResponse.documents:type_name -> mimir.v1.Document
@@ -1594,34 +2174,43 @@ var file_mimir_v1_document_proto_depIdxs = []int32{
 	0,  // 8: mimir.v1.UpdateCollectionResponse.collection:type_name -> mimir.v1.Collection
 	1,  // 9: mimir.v1.AddDocumentResponse.document:type_name -> mimir.v1.Document
 	1,  // 10: mimir.v1.GetDocumentResponse.document:type_name -> mimir.v1.Document
-	2,  // 11: mimir.v1.SearchResponse.passages:type_name -> mimir.v1.Passage
-	25, // 12: mimir.v1.AskRequest.messages:type_name -> mimir.v1.ChatMessage
-	2,  // 13: mimir.v1.AskResponse.sources:type_name -> mimir.v1.Passage
-	3,  // 14: mimir.v1.DocumentService.ListCollections:input_type -> mimir.v1.ListCollectionsRequest
-	5,  // 15: mimir.v1.DocumentService.GetCollection:input_type -> mimir.v1.GetCollectionRequest
-	7,  // 16: mimir.v1.DocumentService.CreateCollection:input_type -> mimir.v1.CreateCollectionRequest
-	9,  // 17: mimir.v1.DocumentService.UpdateCollection:input_type -> mimir.v1.UpdateCollectionRequest
-	11, // 18: mimir.v1.DocumentService.DeleteCollection:input_type -> mimir.v1.DeleteCollectionRequest
-	13, // 19: mimir.v1.DocumentService.AddDocument:input_type -> mimir.v1.AddDocumentRequest
-	15, // 20: mimir.v1.DocumentService.GetDocument:input_type -> mimir.v1.GetDocumentRequest
-	17, // 21: mimir.v1.DocumentService.DeleteDocument:input_type -> mimir.v1.DeleteDocumentRequest
-	19, // 22: mimir.v1.DocumentService.Search:input_type -> mimir.v1.SearchRequest
-	21, // 23: mimir.v1.DocumentService.Ask:input_type -> mimir.v1.AskRequest
-	4,  // 24: mimir.v1.DocumentService.ListCollections:output_type -> mimir.v1.ListCollectionsResponse
-	6,  // 25: mimir.v1.DocumentService.GetCollection:output_type -> mimir.v1.GetCollectionResponse
-	8,  // 26: mimir.v1.DocumentService.CreateCollection:output_type -> mimir.v1.CreateCollectionResponse
-	10, // 27: mimir.v1.DocumentService.UpdateCollection:output_type -> mimir.v1.UpdateCollectionResponse
-	12, // 28: mimir.v1.DocumentService.DeleteCollection:output_type -> mimir.v1.DeleteCollectionResponse
-	14, // 29: mimir.v1.DocumentService.AddDocument:output_type -> mimir.v1.AddDocumentResponse
-	16, // 30: mimir.v1.DocumentService.GetDocument:output_type -> mimir.v1.GetDocumentResponse
-	18, // 31: mimir.v1.DocumentService.DeleteDocument:output_type -> mimir.v1.DeleteDocumentResponse
-	20, // 32: mimir.v1.DocumentService.Search:output_type -> mimir.v1.SearchResponse
-	22, // 33: mimir.v1.DocumentService.Ask:output_type -> mimir.v1.AskResponse
-	24, // [24:34] is the sub-list for method output_type
-	14, // [14:24] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	2,  // 11: mimir.v1.GetDocumentResponse.passages:type_name -> mimir.v1.Passage
+	20, // 12: mimir.v1.GetThumbnailsResponse.thumbnails:type_name -> mimir.v1.Thumbnail
+	23, // 13: mimir.v1.SortPhotosResponse.photos:type_name -> mimir.v1.SortedPhoto
+	2,  // 14: mimir.v1.SearchResponse.passages:type_name -> mimir.v1.Passage
+	33, // 15: mimir.v1.AskRequest.messages:type_name -> mimir.v1.ChatMessage
+	2,  // 16: mimir.v1.AskResponse.sources:type_name -> mimir.v1.Passage
+	3,  // 17: mimir.v1.DocumentService.ListCollections:input_type -> mimir.v1.ListCollectionsRequest
+	5,  // 18: mimir.v1.DocumentService.GetCollection:input_type -> mimir.v1.GetCollectionRequest
+	7,  // 19: mimir.v1.DocumentService.CreateCollection:input_type -> mimir.v1.CreateCollectionRequest
+	9,  // 20: mimir.v1.DocumentService.UpdateCollection:input_type -> mimir.v1.UpdateCollectionRequest
+	11, // 21: mimir.v1.DocumentService.DeleteCollection:input_type -> mimir.v1.DeleteCollectionRequest
+	13, // 22: mimir.v1.DocumentService.AddDocument:input_type -> mimir.v1.AddDocumentRequest
+	15, // 23: mimir.v1.DocumentService.GetDocument:input_type -> mimir.v1.GetDocumentRequest
+	17, // 24: mimir.v1.DocumentService.GetDocumentFile:input_type -> mimir.v1.GetDocumentFileRequest
+	19, // 25: mimir.v1.DocumentService.GetThumbnails:input_type -> mimir.v1.GetThumbnailsRequest
+	25, // 26: mimir.v1.DocumentService.DeleteDocument:input_type -> mimir.v1.DeleteDocumentRequest
+	27, // 27: mimir.v1.DocumentService.Search:input_type -> mimir.v1.SearchRequest
+	29, // 28: mimir.v1.DocumentService.Ask:input_type -> mimir.v1.AskRequest
+	22, // 29: mimir.v1.DocumentService.SortPhotos:input_type -> mimir.v1.SortPhotosRequest
+	4,  // 30: mimir.v1.DocumentService.ListCollections:output_type -> mimir.v1.ListCollectionsResponse
+	6,  // 31: mimir.v1.DocumentService.GetCollection:output_type -> mimir.v1.GetCollectionResponse
+	8,  // 32: mimir.v1.DocumentService.CreateCollection:output_type -> mimir.v1.CreateCollectionResponse
+	10, // 33: mimir.v1.DocumentService.UpdateCollection:output_type -> mimir.v1.UpdateCollectionResponse
+	12, // 34: mimir.v1.DocumentService.DeleteCollection:output_type -> mimir.v1.DeleteCollectionResponse
+	14, // 35: mimir.v1.DocumentService.AddDocument:output_type -> mimir.v1.AddDocumentResponse
+	16, // 36: mimir.v1.DocumentService.GetDocument:output_type -> mimir.v1.GetDocumentResponse
+	18, // 37: mimir.v1.DocumentService.GetDocumentFile:output_type -> mimir.v1.GetDocumentFileResponse
+	21, // 38: mimir.v1.DocumentService.GetThumbnails:output_type -> mimir.v1.GetThumbnailsResponse
+	26, // 39: mimir.v1.DocumentService.DeleteDocument:output_type -> mimir.v1.DeleteDocumentResponse
+	28, // 40: mimir.v1.DocumentService.Search:output_type -> mimir.v1.SearchResponse
+	30, // 41: mimir.v1.DocumentService.Ask:output_type -> mimir.v1.AskResponse
+	24, // 42: mimir.v1.DocumentService.SortPhotos:output_type -> mimir.v1.SortPhotosResponse
+	30, // [30:43] is the sub-list for method output_type
+	17, // [17:30] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_document_proto_init() }
@@ -1631,14 +2220,15 @@ func file_mimir_v1_document_proto_init() {
 	}
 	file_mimir_v1_model_proto_init()
 	file_mimir_v1_training_proto_init()
-	file_mimir_v1_document_proto_msgTypes[21].OneofWrappers = []any{}
+	file_mimir_v1_document_proto_msgTypes[9].OneofWrappers = []any{}
+	file_mimir_v1_document_proto_msgTypes[29].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_document_proto_rawDesc), len(file_mimir_v1_document_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   23,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

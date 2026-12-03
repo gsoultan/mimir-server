@@ -25,7 +25,8 @@ type TranscribeRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	ModelId string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
 	// recording is a WAV file of 8 to 32-bit integer or float samples, at
-	// any rate, of up to two hours. Its channels are mixed into one.
+	// any rate, or an MP3 file, of up to two hours. Its channels are mixed
+	// into one.
 	Recording []byte `protobuf:"bytes,2,opt,name=recording,proto3" json:"recording,omitempty"`
 	// language is the code of the spoken language, such as "en", "de" or
 	// "id"; empty to detect it.

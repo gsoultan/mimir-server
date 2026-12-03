@@ -15,10 +15,14 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
+	"io"
 	"time"
+
+	"github.com/hajimehoshi/go-mp3"
 
 	mimfile "github.com/gsoultan/mimir-model"
 	"github.com/gsoultan/mimir/audio"
@@ -121,13 +125,13 @@ type Heard struct {
 	Seconds float64
 }
 
-// Transcribe writes down the speech in wav, a WAV file. A recording that
-// isn't a WAV file, or is longer than MaxRecording, fails with
+// Transcribe writes down the speech in rec, a WAV or MP3 file. A
+// recording that is neither, or is longer than MaxRecording, fails with
 // ErrBadInput, as does a language the model doesn't know.
-func (s *Speech) Transcribe(ctx context.Context, wav []byte, h Hearing) (Heard, error) {
-	clip, err := audio.ReadWAV(bytes.NewReader(wav))
+func (s *Speech) Transcribe(ctx context.Context, rec []byte, h Hearing) (Heard, error) {
+	clip, err := ReadRecording(rec)
 	if err != nil {
-		return Heard{}, fmt.Errorf("%w: the recording isn't a WAV file of plain samples", ErrBadInput)
+		return Heard{}, err
 	}
 	if clip.Seconds() > MaxRecording.Seconds() {
 		return Heard{}, fmt.Errorf("%w: the recording is %.0f minutes; send at most %.0f at once", ErrBadInput, clip.Seconds()/60, MaxRecording.Minutes())
@@ -153,6 +157,55 @@ func (s *Speech) Transcribe(ctx context.Context, wav []byte, h Hearing) (Heard, 
 		return Heard{}, err
 	}
 	return Heard{Transcript: t, Seconds: clip.Seconds()}, nil
+}
+
+// ReadRecording reads a WAV file of plain samples or an MP3 file, its
+// channels mixed into one. Anything else, or a recording longer than
+// MaxRecording, fails with ErrBadInput.
+func ReadRecording(b []byte) (audio.Clip, error) {
+	clip, err := audio.ReadWAV(bytes.NewReader(b))
+	if err != nil {
+		if clip, err = readMP3(b); err != nil {
+			return audio.Clip{}, fmt.Errorf("%w: the recording isn't a WAV file of plain samples or an MP3 file", ErrBadInput)
+		}
+	}
+	return clip, nil
+}
+
+// readMP3 decodes an MP3 file into one channel. The decoder gives 16-bit
+// stereo; its two channels are averaged. It stops at MaxRecording and a
+// bit, which Transcribe then turns down, so a huge file can't take the
+// memory.
+func readMP3(b []byte) (audio.Clip, error) {
+	d, err := mp3.NewDecoder(bytes.NewReader(b))
+	if err != nil {
+		return audio.Clip{}, err
+	}
+	rate := d.SampleRate()
+	if rate <= 0 {
+		return audio.Clip{}, errors.New("no sample rate")
+	}
+	limit := int(MaxRecording.Seconds()+1) * rate
+	out := make([]float32, 0, min(int(d.Length()/4), limit+1))
+	buf := make([]byte, 4096*4)
+	for len(out) <= limit {
+		n, err := io.ReadFull(d, buf)
+		for i := 0; i+4 <= n; i += 4 {
+			l := int16(binary.LittleEndian.Uint16(buf[i:]))
+			r := int16(binary.LittleEndian.Uint16(buf[i+2:]))
+			out = append(out, (float32(l)+float32(r))/(2*32768))
+		}
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			break
+		}
+		if err != nil {
+			return audio.Clip{}, err
+		}
+	}
+	if len(out) == 0 {
+		return audio.Clip{}, errors.New("no samples")
+	}
+	return audio.Clip{Samples: out, Rate: rate}, nil
 }
 
 // Photos is a loaded photo search model (CLIP).
@@ -194,16 +247,9 @@ func (p *Photos) Match(ctx context.Context, photos []image.Image, texts []string
 		return Matched{}, err
 	}
 	defer p.turn.give()
-	// Photos go through the image encoder a few at a time, so a long list
-	// doesn't hold all their activations at once.
-	const batch = 16
-	var ie [][]float32
-	for lo := 0; lo < len(photos); lo += batch {
-		e, err := p.c.EmbedImages(ctx, photos[lo:min(lo+batch, len(photos))])
-		if err != nil {
-			return Matched{}, err
-		}
-		ie = append(ie, e...)
+	ie, err := p.embedImages(ctx, photos)
+	if err != nil {
+		return Matched{}, err
 	}
 	te, err := p.c.EmbedTexts(ctx, texts)
 	if err != nil {
@@ -216,6 +262,53 @@ func (p *Photos) Match(ctx context.Context, photos []image.Image, texts []string
 			out.Similarity[i][j] = clip.Similarity(e, t)
 		}
 		out.Chance[i] = p.c.Scores(e, te)
+	}
+	return out, nil
+}
+
+// EmbedImages returns the unit-length embeddings of photos, a few at a
+// time, so a long list doesn't hold all their activations at once.
+func (p *Photos) EmbedImages(ctx context.Context, photos []image.Image) ([][]float32, error) {
+	if err := p.turn.take(ctx); err != nil {
+		return nil, err
+	}
+	defer p.turn.give()
+	return p.embedImages(ctx, photos)
+}
+
+func (p *Photos) embedImages(ctx context.Context, photos []image.Image) ([][]float32, error) {
+	const batch = 16
+	var out [][]float32
+	for lo := 0; lo < len(photos); lo += batch {
+		e, err := p.c.EmbedImages(ctx, photos[lo:min(lo+batch, len(photos))])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e...)
+	}
+	return out, nil
+}
+
+// EmbedTexts returns the unit-length embeddings of texts, which compare
+// with the photos' by their dot product.
+func (p *Photos) EmbedTexts(ctx context.Context, texts []string) ([][]float32, error) {
+	if err := p.turn.take(ctx); err != nil {
+		return nil, err
+	}
+	defer p.turn.give()
+	return p.c.EmbedTexts(ctx, texts)
+}
+
+// Sort gives each photo, by its embedding, the chance of each label, as
+// CLIP sorts photos with no training: the labels share each photo out.
+func (p *Photos) Sort(ctx context.Context, photos [][]float32, labels []string) ([][]float64, error) {
+	te, err := p.EmbedTexts(ctx, labels)
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]float64, len(photos))
+	for i, e := range photos {
+		out[i] = p.c.Scores(e, te)
 	}
 	return out, nil
 }
@@ -246,6 +339,21 @@ func (c *Cache) MatchPhotos(ctx context.Context, id, ver string, load Loader, ph
 		return Matched{}, fmt.Errorf("%w: only a photo search model matches photos and words", ErrBadInput)
 	}
 	return e.photos.Match(ctx, photos, texts)
+}
+
+// PhotoModel runs f with version ver of the photo search model with id,
+// loading it with load on first use, for the embeddings of a collection
+// of photos.
+func (c *Cache) PhotoModel(ctx context.Context, id, ver string, load Loader, f func(*Photos) error) error {
+	e, err := c.media(id, ver, load)
+	if err != nil {
+		return err
+	}
+	defer c.release(e)
+	if e.photos == nil {
+		return fmt.Errorf("%w: only a photo search model finds photos by words", ErrBadInput)
+	}
+	return f(e.photos)
 }
 
 // media returns version ver of the speech or photo model with id, held
