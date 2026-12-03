@@ -16,6 +16,7 @@ import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppAboutRouteImport } from './routes/_app/about'
 import { Route as AppAppsRouteImport } from './routes/_app/apps'
+import { Route as AppAskRouteImport } from './routes/_app/ask'
 import { Route as AppSecurityRouteImport } from './routes/_app/security'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppTryRouteImport } from './routes/_app/try'
@@ -82,6 +83,11 @@ const AppAboutRoute = AppAboutRouteImport.update({
 const AppAppsRoute = AppAppsRouteImport.update({
   id: '/apps',
   path: '/apps',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAskRoute = AppAskRouteImport.update({
+  id: '/ask',
+  path: '/ask',
   getParentRoute: () => AppRoute,
 } as any)
 const AppSecurityRoute = AppSecurityRouteImport.update({
@@ -257,6 +263,7 @@ export interface FileRoutesByFullPath {
   '/sign-in': typeof SignInRoute
   '/about': typeof AppAboutRoute
   '/apps': typeof AppAppsRoute
+  '/ask': typeof AppAskRoute
   '/security': typeof AppSecurityRoute
   '/settings': typeof AppSettingsRoute
   '/try': typeof AppTryRoute
@@ -297,6 +304,7 @@ export interface FileRoutesByTo {
   '/sign-in': typeof SignInRoute
   '/about': typeof AppAboutRoute
   '/apps': typeof AppAppsRoute
+  '/ask': typeof AppAskRoute
   '/security': typeof AppSecurityRoute
   '/settings': typeof AppSettingsRoute
   '/try': typeof AppTryRoute
@@ -340,6 +348,7 @@ export interface FileRoutesById {
   '/sign-in': typeof SignInRoute
   '/_app/about': typeof AppAboutRoute
   '/_app/apps': typeof AppAppsRoute
+  '/_app/ask': typeof AppAskRoute
   '/_app/security': typeof AppSecurityRoute
   '/_app/settings': typeof AppSettingsRoute
   '/_app/try': typeof AppTryRoute
@@ -384,6 +393,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/about'
     | '/apps'
+    | '/ask'
     | '/security'
     | '/settings'
     | '/try'
@@ -424,6 +434,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/about'
     | '/apps'
+    | '/ask'
     | '/security'
     | '/settings'
     | '/try'
@@ -466,6 +477,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/_app/about'
     | '/_app/apps'
+    | '/_app/ask'
     | '/_app/security'
     | '/_app/settings'
     | '/_app/try'
@@ -558,6 +570,13 @@ declare module '@tanstack/react-router' {
       path: '/apps'
       fullPath: '/apps'
       preLoaderRoute: typeof AppAppsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/ask': {
+      id: '/_app/ask'
+      path: '/ask'
+      fullPath: '/ask'
+      preLoaderRoute: typeof AppAskRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/security': {
@@ -797,6 +816,7 @@ declare module '@tanstack/react-router' {
 interface AppRouteChildren {
   AppAboutRoute: typeof AppAboutRoute
   AppAppsRoute: typeof AppAppsRoute
+  AppAskRoute: typeof AppAskRoute
   AppSecurityRoute: typeof AppSecurityRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppTryRoute: typeof AppTryRoute
@@ -836,6 +856,7 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppAboutRoute: AppAboutRoute,
   AppAppsRoute: AppAppsRoute,
+  AppAskRoute: AppAskRoute,
   AppSecurityRoute: AppSecurityRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppTryRoute: AppTryRoute,

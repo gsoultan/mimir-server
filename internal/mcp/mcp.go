@@ -25,6 +25,7 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -219,8 +220,8 @@ func (h *handler) handle(r *http.Request, b []byte) (res response, ok bool) {
 		if len(params.Arguments) == 0 || string(params.Arguments) == "null" {
 			params.Arguments = json.RawMessage("{}")
 		}
-		out, err := run(h, r, params.Arguments)
-		res.Result = h.result(r, out, err)
+		out, err := run(h, r.Context(), params.Arguments)
+		res.Result = h.result(r.Context(), out, err)
 	default:
 		res.Error = &rpcError{noMethod, "This server doesn't answer " + req.Method + "."}
 	}
@@ -230,7 +231,7 @@ func (h *handler) handle(r *http.Request, b []byte) (res response, ok bool) {
 // result is a tool's answer as MCP sends it: as JSON text for every client,
 // and as structured content for those that read it. A failed call is a
 // result too, so the assistant reads why and can try again.
-func (h *handler) result(r *http.Request, out any, err error) map[string]any {
+func (h *handler) result(ctx context.Context, out any, err error) map[string]any {
 	if err != nil {
 		var ce *connect.Error
 		msg := "Something went wrong on the server."
@@ -240,7 +241,7 @@ func (h *handler) result(r *http.Request, out any, err error) map[string]any {
 		case errors.Is(err, errBadArgs):
 			msg = err.Error()
 		default:
-			h.log.ErrorContext(r.Context(), "mcp", "error", err)
+			h.log.ErrorContext(ctx, "mcp", "error", err)
 		}
 		return map[string]any{"content": []any{map[string]any{"type": "text", "text": msg}}, "isError": true}
 	}
@@ -263,4 +264,51 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
+}
+
+// Toolbox runs the MCP tools in the server itself, for the app's own chat
+// about the user's data, with the caller in the context.
+type Toolbox struct{ h *handler }
+
+// NewToolbox returns the tools of Handler, to call in-process.
+func NewToolbox(svc *api.Service, st *store.Store, log *slog.Logger) *Toolbox {
+	return &Toolbox{&handler{svc: svc, st: st, log: log}}
+}
+
+// ToolInfo describes a tool: its name, what it does and its arguments as
+// a JSON Schema.
+type ToolInfo struct {
+	Name        string
+	Title       string
+	Description string
+	InputSchema map[string]any
+}
+
+// Tools lists the tools.
+func (t *Toolbox) Tools() []ToolInfo {
+	out := make([]ToolInfo, len(tools))
+	for i, tl := range tools {
+		out[i] = ToolInfo{tl.Name, tl.Title, tl.Description, tl.InputSchema}
+	}
+	return out
+}
+
+// Call runs the tool name on args and returns its answer as JSON, out, or
+// why it failed in words, with failed set; a failure is an answer too, so
+// the caller can read it and try again.
+func (t *Toolbox) Call(ctx context.Context, name string, args json.RawMessage) (out any, text string, failed bool) {
+	run, known := calls[name]
+	if !known {
+		return nil, "There's no tool called " + name + ".", true
+	}
+	if len(args) == 0 || string(args) == "null" {
+		args = json.RawMessage("{}")
+	}
+	res, err := run(t.h, ctx, args)
+	r := t.h.result(ctx, res, err)
+	text = r["content"].([]any)[0].(map[string]any)["text"].(string)
+	if err != nil {
+		return nil, text, true
+	}
+	return res, text, false
 }

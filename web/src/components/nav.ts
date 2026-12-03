@@ -1,10 +1,10 @@
 import {
-  IconBox, IconDatabase, IconDeviceLaptop, IconInfoCircle, IconFileText, IconHome, IconListCheck, IconMessageCircle, IconPlugConnected, IconRoute, IconSchool, IconSettings, IconSparkles, IconTrophy, IconUsers,
+  IconBox, IconDatabase, IconMessageQuestion, IconDeviceLaptop, IconInfoCircle, IconFileText, IconHome, IconListCheck, IconMessageCircle, IconPlugConnected, IconRoute, IconSchool, IconSettings, IconSparkles, IconTrophy, IconUsers,
   type Icon,
 } from "@tabler/icons-react";
 import { t } from "../i18n";
 
-export type NavTo = "/" | "/models" | "/try" | "/device" | "/training" | "/connections" | "/scoring" | "/visits" | "/documents" | "/benchmarks" | "/models/build" | "/apps" | "/users" | "/settings" | "/about";
+export type NavTo = "/" | "/models" | "/try" | "/ask" | "/device" | "/training" | "/connections" | "/scoring" | "/visits" | "/documents" | "/benchmarks" | "/models/build" | "/apps" | "/users" | "/settings" | "/about";
 
 // needs is the permission a person must have to see the item. also lists
 // other paths that light the item up, like templates under Build.
@@ -35,6 +35,7 @@ export const groups: NavGroup[] = [
   {
     label: t("Solutions"),
     items: [
+      { to: "/ask", label: t("Ask your data"), short: t("Ask"), icon: IconMessageQuestion },
       { to: "/visits", label: t("Plan visits"), short: t("Visits"), icon: IconRoute, needs: "models.read" },
       { to: "/documents", label: t("Documents"), short: t("Docs"), icon: IconFileText },
     ],

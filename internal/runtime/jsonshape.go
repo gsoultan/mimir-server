@@ -64,6 +64,7 @@ type shape struct {
 	items    *shape
 	minItems int
 	maxItems int      // -1 for no limit
+	maxLen   int      // a string's most characters; -1 for no limit
 	enum     []string // the allowed values, written as compact JSON
 	anyOf    []*shape
 }
@@ -77,13 +78,13 @@ type prop struct {
 
 // anyShape is any JSON value: an object of any properties, a list of any
 // values, and so on.
-var anyShape = &shape{types: tAny, maxItems: -1}
+var anyShape = &shape{types: tAny, maxItems: -1, maxLen: -1}
 
 func init() { anyShape.extra, anyShape.items = anyShape, anyShape }
 
 // AnyJSONObject is the shape of any JSON object, as OpenAI's json_object
 // response format asks for.
-var AnyJSONObject = &JSONShape{root: &shape{types: tObject, extra: anyShape, maxItems: -1}}
+var AnyJSONObject = &JSONShape{root: &shape{types: tObject, extra: anyShape, maxItems: -1, maxLen: -1}}
 
 // NewJSONShape compiles a JSON Schema whose top is an object. It fails
 // with ErrBadInput, saying why, for a schema it can't hold an answer to.
@@ -132,7 +133,7 @@ func (c *compiler) object(m map[string]any, depth int) (*shape, error) {
 	if ref, ok := m["$ref"].(string); ok {
 		return c.ref(ref, depth)
 	}
-	s := &shape{types: tAny, maxItems: -1}
+	s := &shape{types: tAny, maxItems: -1, maxLen: -1}
 	if t, ok := m["type"]; ok {
 		s.types = 0
 		names := []any{t}
@@ -226,6 +227,10 @@ func (c *compiler) object(m map[string]any, depth int) (*shape, error) {
 			s.extra = e
 		}
 	}
+	if n, ok := m["maxLength"].(json.Number); ok && s.types&tString != 0 {
+		v, _ := n.Int64()
+		s.maxLen = int(max(v, 0))
+	}
 	if s.types&tArray != 0 {
 		s.items = anyShape
 		if it, ok := m["items"]; ok {
@@ -265,7 +270,7 @@ func (c *compiler) ref(ref string, depth int) (*shape, error) {
 		defs, _ = c.doc["definitions"].(map[string]any)
 		name = strings.TrimPrefix(ref, "#/definitions/")
 	case ref == "#":
-		s := &shape{}
+		s := &shape{maxItems: -1, maxLen: -1}
 		c.refs[ref] = s
 		r, err := c.object(c.doc, depth+1)
 		if err != nil {
@@ -280,7 +285,7 @@ func (c *compiler) ref(ref string, depth int) (*shape, error) {
 	if !ok {
 		return nil, fmt.Errorf("$ref %q isn't defined", ref)
 	}
-	s := &shape{}
+	s := &shape{maxItems: -1, maxLen: -1}
 	c.refs[ref] = s
 	r, err := c.compile(def, depth+1)
 	if err != nil {
@@ -382,6 +387,7 @@ type frame struct {
 	key    bool
 	cands  uint64
 	n      int
+	chars  int // characters written, each escape counting as one
 	free   bool
 	escape int
 
@@ -411,6 +417,8 @@ const (
 const (
 	maxWhite  = 16
 	maxNumber = 32
+	// maxKey is the most characters of a key.
+	maxKey = 256
 )
 
 // jsonState is how far an answer is into its shape.
@@ -650,6 +658,14 @@ var (
 
 // str writes b inside a string.
 func (st *jsonState) str(f *frame, b byte) bool {
+	// A byte that starts a character, counted against the most a value
+	// may hold, or a key's longest name.
+	if f.escape == 0 && b != '"' && b&0xC0 != 0x80 {
+		if f.key && f.chars >= maxKey || !f.key && f.shape.maxLen >= 0 && f.chars >= f.shape.maxLen {
+			return false
+		}
+		f.chars++
+	}
 	switch {
 	case f.escape == 1:
 		if !strings.ContainsRune(`"\/bfnrtu`, rune(b)) {

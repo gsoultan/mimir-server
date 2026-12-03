@@ -14,6 +14,7 @@ package runtime
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -94,6 +95,24 @@ func TestJSONShape(t *testing.T) {
 	st := sh.start()
 	if !st.feed([]byte(`{"na`)) || st.complete() {
 		t.Error("a partial key")
+	}
+}
+
+func TestJSONShapeMaxLength(t *testing.T) {
+	sh, err := NewJSONShape([]byte(`{"type":"object","properties":{"city":{"type":"string","maxLength":4}},"additionalProperties":{"type":"string"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range []string{`{"city":"Bali"}`, `{"city":"é\nüx"}`, `{"city":"Abcd"}`, `{"city":""}`} {
+		if st := sh.start(); !st.feed([]byte(g)) || !st.complete() {
+			t.Errorf("refused %s", g)
+		}
+	}
+	long := `{"` + strings.Repeat("k", maxKey+1) + `":"v"}`
+	for _, b := range []string{`{"city":"Jakarta"}`, `{"city":"Abcde"}`, long} {
+		if st := sh.start(); st.feed([]byte(b)) && st.complete() {
+			t.Errorf("took %s", b)
+		}
 	}
 }
 

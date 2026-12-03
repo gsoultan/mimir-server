@@ -740,6 +740,24 @@ in `proto/mimir/v1/document.proto`), including `Search`, which returns the
 matching passages without an answer. Deleting the model that reads a
 collection's documents deletes the collection.
 
+### Ask your data
+
+**Ask your data** (under Solutions) answers questions such as "Which
+customers in Surabaya will likely leave?" in plain words. A language
+model on the server reads the question and uses the same tools as MCP,
+in the same process: it looks at the models and datasets the person may
+use, picks a tool, writes its arguments, reads the result and answers.
+Every step is shown, with the rows it found as a table.
+
+Each step is written in a JSON shape, so a small model can't make up a
+tool, a model, a dataset or a label: the choices are the ones
+`list_models` found. It stops after six tools, and a step the model
+doesn't finish ends with the table found so far. Qwen 2.5 1.5B answers
+simple questions on a CPU in under a minute; a bigger model picks better
+steps. The page posts to `POST /api/ask-data`, which streams each step
+and the answer as lines of JSON; it needs a signed-in person who can
+chat with the language model.
+
 ### Why did it answer that
 
 For a model taught on a table, the Try page has **Why this answer?** under
@@ -1018,6 +1036,10 @@ per-model access and limits apply as for every other call. The tools are:
   photo, in base64, for a model that looks at photos).
 - `score_table`: ask a model about up to 1,000 rows at once; a row it
   can't read gets an error of its own.
+- `score_dataset`: ask a model about the rows of a saved dataset, with
+  filters on its columns (`where`), a label to keep (`answer`), and the
+  surest answers first; up to 5,000 rows are scored and 100 returned.
+  The key needs to be able to edit datasets.
 - `search_documents`: the passages of a collection that best match a query.
 - `ask_documents`: an answer written from a collection, with its sources.
 
