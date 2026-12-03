@@ -14,10 +14,10 @@ require (
 	github.com/go-jose/go-jose/v4 v4.1.4
 	github.com/go-sql-driver/mysql v1.10.1
 	github.com/google/uuid v1.6.0
-	github.com/gsoultan/caduceus v0.2.0
+	github.com/gsoultan/caduceus v0.2.3
 	github.com/gsoultan/mimir v0.4.6-0.20261203112153-b23ab36df316
 	github.com/gsoultan/mimir-model v0.5.0
-	github.com/gsoultan/storm/v2 v2.1.2-0.20261130051729-edcdd2fc8994
+	github.com/gsoultan/storm/v2 v2.1.3
 	github.com/ledongthuc/pdf v0.0.0-20261020125853-5e46805f718e
 	github.com/modal-labs/modal-client/go v0.11.1
 	github.com/prometheus/client_golang v1.25.0
