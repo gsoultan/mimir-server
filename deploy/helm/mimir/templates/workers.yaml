@@ -1,0 +1,128 @@
+{{- if include "mimir.workersOn" . }}
+{{- range $pool := .Values.workers.pools }}
+{{- $name := printf "%s-worker-%s" (include "mimir.fullname" $) $pool.name | trunc 63 | trimSuffix "-" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "mimir.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker
+    mimir.io/pool: {{ $pool.name }}
+spec:
+  {{- if not (and $pool.autoscaling $pool.autoscaling.enabled) }}
+  replicas: {{ $pool.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "mimir.selector" $ | nindent 6 }}
+      app.kubernetes.io/component: worker
+      mimir.io/pool: {{ $pool.name }}
+  template:
+    metadata:
+      labels:
+        {{- include "mimir.selector" $ | nindent 8 }}
+        app.kubernetes.io/component: worker
+        mimir.io/pool: {{ $pool.name }}
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") $ | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "mimir.serviceAccountName" $ }}
+      automountServiceAccountToken: false
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $.Values.podSecurityContext | nindent 8 }}
+      # A worker finishing a training run goes back to the queue when it
+      # stops; give a prediction time to finish.
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: worker
+          image: {{ include "mimir.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args:
+            - -role=worker
+            - -tasks={{ $pool.tasks | default "all" }}
+            - -server=http://{{ include "mimir.fullname" $ }}:{{ $.Values.console.service.port }}
+            # The console is inside the cluster, over plain HTTP.
+            - -insecure
+            - -data=/data
+            {{- range $pool.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            - name: MIMIR_WORKER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.workers.existingSecret | default (include "mimir.secretName" $) }}
+                  key: MIMIR_WORKER_TOKEN
+            # One key for every pod, so they share the token.
+            - name: MIMIR_WORKER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "mimir.secretName" $ }}
+                  key: MIMIR_WORKER_KEY
+            - name: OTEL_SERVICE_NAME
+              value: {{ printf "%s-worker-%s" (include "mimir.fullname" $) $pool.name | quote }}
+            {{- include "mimir.env" $ | nindent 12 }}
+          resources:
+            {{- toYaml $pool.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # Loaded models and the downloads cache: made again on start.
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+      {{- with $pool.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pool.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pool.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- if and $pool.autoscaling $pool.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "mimir.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker
+    mimir.io/pool: {{ $pool.name }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}
+  minReplicas: {{ $pool.autoscaling.minReplicas }}
+  maxReplicas: {{ $pool.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $pool.autoscaling.targetCPUUtilizationPercentage }}
+  behavior:
+    # Scale down slowly: a worker that goes loses the models it loaded.
+    scaleDown:
+      stabilizationWindowSeconds: 600
+{{- end }}
+{{- end }}
+{{- end }}

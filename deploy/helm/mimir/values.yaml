@@ -1,0 +1,157 @@
+# mimir-server on Kubernetes. See README.md next to this file.
+
+image:
+  # Build it with the Dockerfile at the root of the repository and push it
+  # to a registry the cluster can pull from.
+  repository: mimir-server
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# The PostgreSQL database for the console's records. Give the URL here, or
+# name a Secret that holds it under the key MIMIR_DATABASE_URL.
+database:
+  url: ""
+  existingSecret: ""
+  # A second database for the audit log; empty keeps it in the main one.
+  logUrl: ""
+
+# The key stored secrets (connection passwords, webhook secrets) are
+# encrypted with: 32 bytes as base64. Empty makes one at the first install
+# and keeps it on upgrades. Keep a copy: without it those secrets can't be
+# read back. Or name a Secret holding it under MIMIR_SECRET_KEY.
+secretKey: ""
+existingSecretKeySecret: ""
+
+# Extra environment for every pod, such as tracing:
+#   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.observability:4318
+env: {}
+
+console:
+  # One console: it keeps uploads and datasets in its data volume.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      memory: 4Gi
+  # Extra command-line flags, such as ["-predict-timeout", "30s"].
+  extraArgs: []
+  # Bearer token required to read /metrics; empty serves them to anyone
+  # who can reach the service.
+  metricsToken: ""
+  # Reverse proxies (an ingress controller) whose X-Forwarded-For and
+  # X-Forwarded-Proto to believe, as CIDR ranges.
+  trustedProxies: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ""
+    accessMode: ReadWriteOnce
+    existingClaim: ""
+  service:
+    type: ClusterIP
+    port: 8080
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # Uploads of models and datasets are large; for ingress-nginx:
+  #   nginx.ingress.kubernetes.io/proxy-body-size: "0"
+  #   nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  hosts:
+    - host: mimir.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: mimir-tls
+  #    hosts: [mimir.example.com]
+
+# Workers run and teach the models. Make a worker token under Settings ->
+# Workers -> Add a worker once the console is set up, then set it here (or
+# in a Secret under MIMIR_WORKER_TOKEN) and upgrade. With no token, no
+# workers start and the console answers and trains itself (standalone).
+workers:
+  token: ""
+  existingSecret: ""
+  # Every worker pod of the release presents this key, so they can share
+  # one token (the console ties a token to the first key it sees). Empty
+  # makes one at the first install and keeps it.
+  key: ""
+  # Each pool is a Deployment of workers that take the same work:
+  # tasks all, serve (predictions only) or train (training runs only).
+  pools:
+    - name: serve
+      tasks: serve
+      replicas: 2
+      # Scales on CPU between minReplicas and maxReplicas.
+      autoscaling:
+        enabled: true
+        minReplicas: 2
+        maxReplicas: 10
+        targetCPUUtilizationPercentage: 70
+      resources:
+        requests:
+          cpu: "1"
+          memory: 2Gi
+        limits:
+          memory: 8Gi
+      extraArgs: []
+      nodeSelector: {}
+      tolerations: []
+      affinity: {}
+    - name: train
+      tasks: train
+      replicas: 1
+      autoscaling:
+        enabled: false
+        minReplicas: 1
+        maxReplicas: 4
+        targetCPUUtilizationPercentage: 80
+      resources:
+        requests:
+          cpu: "2"
+          memory: 4Gi
+        limits:
+          memory: 16Gi
+          # For a GPU: nvidia.com/gpu: 1, with an image built with the
+          # GPU backends (the Dockerfile's image has none).
+      extraArgs: []
+      nodeSelector: {}
+      tolerations: []
+      affinity: {}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+# A Prometheus Operator ServiceMonitor for the console's /metrics.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  labels: {}

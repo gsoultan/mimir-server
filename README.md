@@ -255,6 +255,16 @@ docker run -p 8080:8080 -v mimir-data:/data \
 The image has no `pg_dump`, so download backups with `pg_dump` from
 elsewhere.
 
+On Kubernetes, the Helm chart in [deploy/helm/mimir](deploy/helm/mimir)
+runs the console and pools of workers (answering and training) that
+scale on CPU:
+
+```sh
+helm install mimir deploy/helm/mimir \
+  --set image.repository=registry.example.com/mimir-server \
+  --set database.url='postgres://mimir:secret@postgres:5432/mimir'
+```
+
 Pushing a `v*` tag runs [GoReleaser](https://goreleaser.com)
 (`.goreleaser.yaml`): it builds release archives for Linux, macOS and
 Windows on amd64 and arm64, with SHA-256 sums, and attaches them to a

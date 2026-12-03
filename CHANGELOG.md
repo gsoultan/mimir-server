@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Kubernetes
+
+- A **Helm chart** (`deploy/helm/mimir`): the console with its data
+  volume, probes and an optional ingress and ServiceMonitor, and pools of
+  workers (answering and training by default) that share one token and
+  key and scale on CPU with a HorizontalPodAutoscaler. The keys it makes
+  are kept across upgrades. CI lints and renders it and checks it
+  against Kubernetes' schemas.
+
 ### Tracing
 
 - **OpenTelemetry traces** across the console, workers and rented GPUs,
