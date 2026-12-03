@@ -87,6 +87,9 @@ const (
 	// ModelServiceSetModelCutoffProcedure is the fully-qualified name of the ModelService's
 	// SetModelCutoff RPC.
 	ModelServiceSetModelCutoffProcedure = "/mimir.v1.ModelService/SetModelCutoff"
+	// ModelServiceCheckGroupsProcedure is the fully-qualified name of the ModelService's CheckGroups
+	// RPC.
+	ModelServiceCheckGroupsProcedure = "/mimir.v1.ModelService/CheckGroups"
 	// PredictServicePredictProcedure is the fully-qualified name of the PredictService's Predict RPC.
 	PredictServicePredictProcedure = "/mimir.v1.PredictService/Predict"
 	// PredictServiceGenerateProcedure is the fully-qualified name of the PredictService's Generate RPC.
@@ -165,6 +168,12 @@ type ModelServiceClient interface {
 	// whichever is likelier: everywhere it answers, from Predict, batch
 	// scoring and trials to browsers it runs in. A percent of 0 turns it off.
 	SetModelCutoff(context.Context, *connect.Request[v1.SetModelCutoffRequest]) (*connect.Response[v1.SetModelCutoffResponse], error)
+	// CheckGroups splits how often a model that reads table rows is right by
+	// the groups in one column of its examples (a region, a branch, an age
+	// band), on the rows its run kept aside for scoring, and says which
+	// groups it does much worse on. The column need not be one the model
+	// reads.
+	CheckGroups(context.Context, *connect.Request[v1.CheckGroupsRequest]) (*connect.Response[v1.CheckGroupsResponse], error)
 }
 
 // NewModelServiceClient constructs a client for the mimir.v1.ModelService service. By default, it
@@ -293,6 +302,13 @@ func NewModelServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(modelServiceMethods.ByName("SetModelCutoff")),
 			connect.WithClientOptions(opts...),
 		),
+		checkGroups: connect.NewClient[v1.CheckGroupsRequest, v1.CheckGroupsResponse](
+			httpClient,
+			baseURL+ModelServiceCheckGroupsProcedure,
+			connect.WithSchema(modelServiceMethods.ByName("CheckGroups")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -316,6 +332,7 @@ type modelServiceClient struct {
 	getModelTrial      *connect.Client[v1.GetModelTrialRequest, v1.GetModelTrialResponse]
 	setNewVersionShare *connect.Client[v1.SetNewVersionShareRequest, v1.SetNewVersionShareResponse]
 	setModelCutoff     *connect.Client[v1.SetModelCutoffRequest, v1.SetModelCutoffResponse]
+	checkGroups        *connect.Client[v1.CheckGroupsRequest, v1.CheckGroupsResponse]
 }
 
 // ListArchitectures calls mimir.v1.ModelService.ListArchitectures.
@@ -408,6 +425,11 @@ func (c *modelServiceClient) SetModelCutoff(ctx context.Context, req *connect.Re
 	return c.setModelCutoff.CallUnary(ctx, req)
 }
 
+// CheckGroups calls mimir.v1.ModelService.CheckGroups.
+func (c *modelServiceClient) CheckGroups(ctx context.Context, req *connect.Request[v1.CheckGroupsRequest]) (*connect.Response[v1.CheckGroupsResponse], error) {
+	return c.checkGroups.CallUnary(ctx, req)
+}
+
 // ModelServiceHandler is an implementation of the mimir.v1.ModelService service.
 type ModelServiceHandler interface {
 	// ListArchitectures returns the model architectures this server can build.
@@ -467,6 +489,12 @@ type ModelServiceHandler interface {
 	// whichever is likelier: everywhere it answers, from Predict, batch
 	// scoring and trials to browsers it runs in. A percent of 0 turns it off.
 	SetModelCutoff(context.Context, *connect.Request[v1.SetModelCutoffRequest]) (*connect.Response[v1.SetModelCutoffResponse], error)
+	// CheckGroups splits how often a model that reads table rows is right by
+	// the groups in one column of its examples (a region, a branch, an age
+	// band), on the rows its run kept aside for scoring, and says which
+	// groups it does much worse on. The column need not be one the model
+	// reads.
+	CheckGroups(context.Context, *connect.Request[v1.CheckGroupsRequest]) (*connect.Response[v1.CheckGroupsResponse], error)
 }
 
 // NewModelServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -591,6 +619,13 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(modelServiceMethods.ByName("SetModelCutoff")),
 		connect.WithHandlerOptions(opts...),
 	)
+	modelServiceCheckGroupsHandler := connect.NewUnaryHandler(
+		ModelServiceCheckGroupsProcedure,
+		svc.CheckGroups,
+		connect.WithSchema(modelServiceMethods.ByName("CheckGroups")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.ModelService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ModelServiceListArchitecturesProcedure:
@@ -629,6 +664,8 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 			modelServiceSetNewVersionShareHandler.ServeHTTP(w, r)
 		case ModelServiceSetModelCutoffProcedure:
 			modelServiceSetModelCutoffHandler.ServeHTTP(w, r)
+		case ModelServiceCheckGroupsProcedure:
+			modelServiceCheckGroupsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -708,6 +745,10 @@ func (UnimplementedModelServiceHandler) SetNewVersionShare(context.Context, *con
 
 func (UnimplementedModelServiceHandler) SetModelCutoff(context.Context, *connect.Request[v1.SetModelCutoffRequest]) (*connect.Response[v1.SetModelCutoffResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.SetModelCutoff is not implemented"))
+}
+
+func (UnimplementedModelServiceHandler) CheckGroups(context.Context, *connect.Request[v1.CheckGroupsRequest]) (*connect.Response[v1.CheckGroupsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.CheckGroups is not implemented"))
 }
 
 // PredictServiceClient is a client for the mimir.v1.PredictService service.

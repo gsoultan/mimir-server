@@ -42,6 +42,7 @@ import { Route as AppTrainingCompareRouteImport } from './routes/_app/training/c
 import { Route as AppVisitsIndexRouteImport } from './routes/_app/visits/index'
 import { Route as AppVisitsNewRouteImport } from './routes/_app/visits/new'
 import { Route as AppWorkersIdRouteImport } from './routes/_app/workers/$id'
+import { Route as AppModelsIdReportRouteImport } from './routes/_app/models/$id_.report'
 import { Route as AppModelsBuildIndexRouteImport } from './routes/_app/models/build/index'
 import { Route as AppModelsBuildGoalRouteImport } from './routes/_app/models/build/$goal'
 import { Route as AppModelsBuildCodeRouteImport } from './routes/_app/models/build/code'
@@ -214,6 +215,11 @@ const AppWorkersIdRoute = AppWorkersIdRouteImport.update({
   path: '/workers/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppModelsIdReportRoute = AppModelsIdReportRouteImport.update({
+  id: '/models/$id_/report',
+  path: '/models/$id/report',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppModelsBuildIndexRoute = AppModelsBuildIndexRouteImport.update({
   id: '/models/build/',
   path: '/models/build/',
@@ -283,6 +289,7 @@ export interface FileRoutesByFullPath {
   '/templates/': typeof AppTemplatesIndexRoute
   '/training/': typeof AppTrainingIndexRoute
   '/visits/': typeof AppVisitsIndexRoute
+  '/models/$id/report': typeof AppModelsIdReportRoute
   '/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/models/build/code': typeof AppModelsBuildCodeRoute
   '/visits/$id/$salesperson': typeof AppVisitsIdSalespersonRoute
@@ -324,6 +331,7 @@ export interface FileRoutesByTo {
   '/templates': typeof AppTemplatesIndexRoute
   '/training': typeof AppTrainingIndexRoute
   '/visits': typeof AppVisitsIndexRoute
+  '/models/$id/report': typeof AppModelsIdReportRoute
   '/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/models/build/code': typeof AppModelsBuildCodeRoute
   '/visits/$id/$salesperson': typeof AppVisitsIdSalespersonRoute
@@ -367,6 +375,7 @@ export interface FileRoutesById {
   '/_app/templates/': typeof AppTemplatesIndexRoute
   '/_app/training/': typeof AppTrainingIndexRoute
   '/_app/visits/': typeof AppVisitsIndexRoute
+  '/_app/models/$id_/report': typeof AppModelsIdReportRoute
   '/_app/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/_app/models/build/code': typeof AppModelsBuildCodeRoute
   '/_app/visits/$id/$salesperson': typeof AppVisitsIdSalespersonRoute
@@ -410,6 +419,7 @@ export interface FileRouteTypes {
     | '/templates/'
     | '/training/'
     | '/visits/'
+    | '/models/$id/report'
     | '/models/build/$goal'
     | '/models/build/code'
     | '/visits/$id/$salesperson'
@@ -451,6 +461,7 @@ export interface FileRouteTypes {
     | '/templates'
     | '/training'
     | '/visits'
+    | '/models/$id/report'
     | '/models/build/$goal'
     | '/models/build/code'
     | '/visits/$id/$salesperson'
@@ -493,6 +504,7 @@ export interface FileRouteTypes {
     | '/_app/templates/'
     | '/_app/training/'
     | '/_app/visits/'
+    | '/_app/models/$id_/report'
     | '/_app/models/build/$goal'
     | '/_app/models/build/code'
     | '/_app/visits/$id/$salesperson'
@@ -742,6 +754,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppWorkersIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/models/$id_/report': {
+      id: '/_app/models/$id_/report'
+      path: '/models/$id/report'
+      fullPath: '/models/$id/report'
+      preLoaderRoute: typeof AppModelsIdReportRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/models/build/': {
       id: '/_app/models/build/'
       path: '/models/build'
@@ -824,6 +843,7 @@ interface AppRouteChildren {
   AppTemplatesIndexRoute: typeof AppTemplatesIndexRoute
   AppTrainingIndexRoute: typeof AppTrainingIndexRoute
   AppVisitsIndexRoute: typeof AppVisitsIndexRoute
+  AppModelsIdReportRoute: typeof AppModelsIdReportRoute
   AppModelsBuildGoalRoute: typeof AppModelsBuildGoalRoute
   AppModelsBuildCodeRoute: typeof AppModelsBuildCodeRoute
   AppVisitsIdSalespersonRoute: typeof AppVisitsIdSalespersonRoute
@@ -863,6 +883,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppTemplatesIndexRoute: AppTemplatesIndexRoute,
   AppTrainingIndexRoute: AppTrainingIndexRoute,
   AppVisitsIndexRoute: AppVisitsIndexRoute,
+  AppModelsIdReportRoute: AppModelsIdReportRoute,
   AppModelsBuildGoalRoute: AppModelsBuildGoalRoute,
   AppModelsBuildCodeRoute: AppModelsBuildCodeRoute,
   AppVisitsIdSalespersonRoute: AppVisitsIdSalespersonRoute,

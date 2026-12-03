@@ -79,6 +79,14 @@ service ModelService {
   // whichever is likelier: everywhere it answers, from Predict, batch
   // scoring and trials to browsers it runs in. A percent of 0 turns it off.
   rpc SetModelCutoff(SetModelCutoffRequest) returns (SetModelCutoffResponse);
+  // CheckGroups splits how often a model that reads table rows is right by
+  // the groups in one column of its examples (a region, a branch, an age
+  // band), on the rows its run kept aside for scoring, and says which
+  // groups it does much worse on. The column need not be one the model
+  // reads.
+  rpc CheckGroups(CheckGroupsRequest) returns (CheckGroupsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // ModelTrial is a version of a model tried on some of its questions.
@@ -180,6 +188,61 @@ message SetModelCutoffRequest {
 
 message SetModelCutoffResponse {
   Model model = 1;
+}
+
+message CheckGroupsRequest {
+  string model_id = 1;
+  // column is the examples' column to split by; empty picks a likely one.
+  string column = 2;
+}
+
+message CheckGroupsResponse {
+  // column is the column split by; columns are every column it can be
+  // split by, the answer column left out.
+  string column = 1;
+  repeated string columns = 2;
+  // number says the model answers with a number: right then means within
+  // 10% of the real answer.
+  bool number = 3;
+  // rows is how many held-out rows were scored; at most 2,000 are.
+  int32 rows = 4;
+  // The share right over all rows, with the range it likely falls in on
+  // new rows, 95% of the time.
+  double right = 5;
+  double right_low = 6;
+  double right_high = 7;
+  // groups are the column's groups, most rows first. A number column is
+  // split into four bands of about as many rows each.
+  repeated GroupScore groups = 8;
+  // banded says the groups are bands of a number column.
+  bool banded = 9;
+  // held_out_by names the date column whose latest rows were kept aside;
+  // empty when they were picked at random.
+  string held_out_by = 10;
+}
+
+// GroupScore is how often a model is right for one group of rows.
+message GroupScore {
+  // name is the group's value; empty for rows with nothing in the column.
+  // A band of a number column is from low up to, but not including, high
+  // (low_open or high_open when that side has no end); name is then
+  // empty.
+  string name = 1;
+  double low = 2;
+  double high = 3;
+  bool low_open = 4;
+  bool high_open = 5;
+  // other says this group gathers the less common values.
+  bool other = 6;
+  int32 rows = 7;
+  double right = 8;
+  double right_low = 9;
+  double right_high = 10;
+  // few says there are too few rows (under 20) to tell how it does.
+  bool few = 11;
+  // worse says it does much worse than the other rows: at least 10 points
+  // lower, by more than chance with this many rows explains.
+  bool worse = 12;
 }
 
 message GetModelQualityRequest {

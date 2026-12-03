@@ -2,7 +2,7 @@ import { useMutation } from "@connectrpc/connect-query";
 import { Alert, Button, Card, Group, Modal, SimpleGrid, Stack, Tabs, Text, Textarea, TextInput } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconListCheck, IconPlayerPlay, IconRoute, IconSparkles, IconTrash } from "@tabler/icons-react";
+import { IconAlertCircle, IconFileDescription, IconListCheck, IconPlayerPlay, IconRoute, IconSparkles, IconTrash } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -26,6 +26,7 @@ import { ago, bytes } from "../../../lib/format";
 import { isVisitModel, scores } from "../../../lib/scoring";
 import { explains } from "../../../lib/explain";
 import { ColumnsThatMatter } from "../../../components/Why";
+import { FairAcrossGroups } from "../../../components/Fairness";
 import { StatTile, StatusPill } from "../../../components/ui";
 import { UsedBy } from "../../../components/UsedBy";
 import { useUsedBy } from "../../../lib/usedby";
@@ -125,6 +126,7 @@ function ModelDetails() {
       intro={t("{n1}{n2} · {sizeBytes} · added {createTime}{n5}", { n1: arch?.title ?? m.architecture, n2: m.baseModelName ? t(", fine-tuned from {name}", { name: m.baseModelName }) : "", sizeBytes: bytes(m.sizeBytes), createTime: ago(m.createTime), n5: m.updateTime && m.createTime && m.updateTime.seconds - m.createTime.seconds > 60n ? t(" · last learned {updateTime}", { updateTime: ago(m.updateTime) }) : "" })}
       actions={
         <Group gap="xs">
+          {!plain && <ButtonLink variant="default" to="/models/$id/report" params={{ id: m.id }} leftSection={<IconFileDescription size={18} />}>{t("Model report")}</ButtonLink>}
           {canWrite && scores(arch) && <ButtonLink variant="default" to="/scoring" search={{ model: m.id }} leftSection={<IconListCheck size={18} />}>{t("Score a list")}</ButtonLink>}
           {canWrite && forecasts && !forecastModels(forecasts.forecasts).has(m.id) && isVisitModel(m, arch) && <ButtonLink variant="default" to="/visits/new" search={{ model: m.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits")}</ButtonLink>}
           <ButtonLink to="/try" search={{ model: m.id }} leftSection={<IconPlayerPlay size={18} />}>{writes ? t("Chat with it") : t("Try it")}</ButtonLink>
@@ -154,6 +156,7 @@ function ModelDetails() {
               {!plain && <InUse model={m} number={number} />}
               {explains(m, arch) && <ColumnsThatMatter model={m} />}
             </SimpleGrid>
+            {explains(m, arch) && m.jobId !== "" && <FairAcrossGroups model={m} />}
             {!plain && <WhereItLearns model={m} number={number} canWrite={canWrite} />}
             <UsedBy uses={usedBy.get(m.id) ?? []} />
             {media && (
