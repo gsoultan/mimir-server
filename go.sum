@@ -72,6 +72,8 @@ github.com/gsoultan/mimir v0.4.5-0.20261129171854-dd7af3598040 h1:/Ai+1yU2narnzB
 github.com/gsoultan/mimir v0.4.5-0.20261129171854-dd7af3598040/go.mod h1:TcchnOAC5b++PHa7HwPTdOAauaVjgZkXX/G8Mt6ieR4=
 github.com/gsoultan/mimir-model v0.5.0 h1:IPuReyTDy0h38LTWyetMx+t1dR/kc7ozH+xqZwqYBw4=
 github.com/gsoultan/mimir-model v0.5.0/go.mod h1:VpI+gj4GV7T7E6MXyWIwp8X+a1RAfDW4ldNYracFp4M=
+github.com/gsoultan/mimir-model v0.5.1-0.20261203111653-2d5a7a9b4141 h1:EUw3ekIXCqSBQhmeBalngBtNMj86boRkCUdeP2MvKHI=
+github.com/gsoultan/mimir-model v0.5.1-0.20261203111653-2d5a7a9b4141/go.mod h1:VpI+gj4GV7T7E6MXyWIwp8X+a1RAfDW4ldNYracFp4M=
 github.com/gsoultan/storm/v2 v2.1.2-0.20261130051729-edcdd2fc8994 h1:qchl9i5DL4+rtULSZPc83++WOsZb5zBNLbZh0tu4oXE=
 github.com/gsoultan/storm/v2 v2.1.2-0.20261130051729-edcdd2fc8994/go.mod h1:YmHJ3IHUnU3Q5SuPZPygnWC8N8TweH3T7fENQzDWcxs=
 github.com/hashicorp/golang-lru/v2 v2.0.7 h1:a+bsQ5rvGLjzHuww6tVxozPZFVghXaHOwFs4luLUK2k=

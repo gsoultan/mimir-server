@@ -190,6 +190,17 @@ a recurrent or quantized ONNX model, a GGUF file of another architecture
 or with RoPE scaling, or a safetensors file, is refused when you add it,
 with a message that names what isn't supported.
 
+To take only models from people you trust, sign .mim files with
+mimir-model's `mim-sign` (`mim-sign -keygen team` once, then
+`mim-sign -key team.key model.mim`) and start the console with
+`-trusted-model-keys team.pub` (`$MIMIR_TRUSTED_MODEL_KEYS`), a file of
+one or more public keys. A signed file is then refused when another key
+signed it or when it was changed after signing, and the audit log records
+which key signed each model added. Add `-require-signed-models`
+(`$MIMIR_REQUIRE_SIGNED_MODELS=true`) to refuse unsigned files too,
+including ONNX, GGUF and Hugging Face uploads, which can't carry a
+signature: convert those to .mim with mim-import and sign that.
+
 Uploads are limited to 256 MB by default, which fits ONNX models and small
 language models. Start the console with `-max-model-mb 2048`, say, to take
 bigger GGUF files. The console sends a file straight from disk and the
