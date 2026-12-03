@@ -54,19 +54,31 @@ func TestReviewQueue(t *testing.T) {
 	if err != nil || set.Msg.GetModel().GetReviewBelow() != 99 {
 		t.Fatalf("set review: %v, %v", set, err)
 	}
-	unsure := ask("0.02", "0.01") // in between: unsure
-	ask("1.5", "1.4")             // clearly an apple
-	sure := ask("-1.6", "-1.5")   // clearly a pear
-	if sure.GetGuesses()[0].GetProbability() < 0.99 {
-		t.Logf("a clear pear is only %v sure", sure.GetGuesses()[0].GetProbability())
+	// Points near the line between apples and pears; how sure the model
+	// is of each depends on how it learned, so the queue is checked
+	// against what it said.
+	var unsure []*mimirv1.PredictResponse
+	for _, q := range [][2]string{{"0.05", "-0.02"}, {"0.02", "0.01"}, {"-0.03", "0.04"}, {"0.2", "-0.25"}, {"-0.1", "0.08"}, {"1.5", "1.4"}} {
+		p := ask(q[0], q[1])
+		if q[0] != "1.5" && p.GetGuesses()[0].GetProbability() < 0.99 {
+			unsure = append(unsure, p)
+		}
+	}
+	if len(unsure) == 0 {
+		t.Fatal("the model is sure of every point on the line between apples and pears")
 	}
 	l := list()
-	if l.GetWaiting() < 2 || len(l.GetAnswers()) != int(l.GetWaiting()) || l.GetChecked() != 0 {
-		t.Fatalf("waiting %d, listed %d, checked %d", l.GetWaiting(), len(l.GetAnswers()), l.GetChecked())
+	if l.GetWaiting() < int64(len(unsure)) || len(l.GetAnswers()) != int(l.GetWaiting()) || l.GetChecked() != 0 {
+		t.Fatalf("waiting %d for %d unsure answers, listed %d, checked %d", l.GetWaiting(), len(unsure), len(l.GetAnswers()), l.GetChecked())
+	}
+	for _, a := range l.GetAnswers() {
+		if a.GetConfidence() >= 0.99 || a.GetLabel() == "" || a.GetFields()["width"] == "" {
+			t.Fatalf("waiting %v", a)
+		}
 	}
 	first := l.GetAnswers()[0]
-	if first.GetId() != unsure.GetPredictionId() || first.GetFields()["width"] != "0.02" || first.GetConfidence() >= 0.99 || first.GetLabel() == "" {
-		t.Fatalf("newest waiting %v", first)
+	if newest := unsure[len(unsure)-1]; first.GetId() != newest.GetPredictionId() {
+		t.Fatalf("newest waiting is %v, want %s", first, newest.GetPredictionId())
 	}
 
 	// Correct it: it leaves the queue and counts as checked.
