@@ -43,6 +43,11 @@ service DatasetService {
   // stores the rows and queues a pass that continues from the model, put
   // live only if it does at least as well.
   rpc RenewExamples(RenewExamplesRequest) returns (RenewExamplesResponse);
+  // TeachCheckedAnswers adds the model's answers that have feedback (sent
+  // by apps or given in its review queue) to its examples as rows, the
+  // right answer in the answer column, and queues a pass as RenewExamples
+  // does with use add. Rows already in the examples are left out.
+  rpc TeachCheckedAnswers(TeachCheckedAnswersRequest) returns (TeachCheckedAnswersResponse);
   // ListExampleFiles lists the files a model learned from, newest first.
   rpc ListExampleFiles(ListExampleFilesRequest) returns (ListExampleFilesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -116,6 +121,22 @@ message RenewExamplesResponse {
   bool replaced_waiting = 4;
   // own_copy says the examples were shared with another model or run, so
   // this model now has its own copy and the other is untouched.
+  bool own_copy = 5;
+}
+
+message TeachCheckedAnswersRequest {
+  string model_id = 1;
+}
+
+message TeachCheckedAnswersResponse {
+  // job is the queued pass.
+  Job job = 1;
+  // answers counts the checked answers sent, added_rows the rows of them
+  // that were new to the examples.
+  int64 answers = 2;
+  int64 added_rows = 3;
+  // after_running and own_copy are as in RenewExamplesResponse.
+  bool after_running = 4;
   bool own_copy = 5;
 }
 

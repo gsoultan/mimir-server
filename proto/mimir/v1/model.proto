@@ -87,6 +87,15 @@ service ModelService {
   rpc CheckGroups(CheckGroupsRequest) returns (CheckGroupsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // SetReviewBelow has a model that picks a label send the answers it is
+  // less sure of than a percent (1 to 99) to its review queue, where
+  // people confirm or correct them with SendFeedback. 0 turns it off.
+  rpc SetReviewBelow(SetReviewBelowRequest) returns (SetReviewBelowResponse);
+  // ListReviews lists a model's review queue, newest first: answers under
+  // its review_below percent with no feedback yet, kept 30 days.
+  rpc ListReviews(ListReviewsRequest) returns (ListReviewsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // ModelTrial is a version of a model tried on some of its questions.
@@ -188,6 +197,41 @@ message SetModelCutoffRequest {
 
 message SetModelCutoffResponse {
   Model model = 1;
+}
+
+message SetReviewBelowRequest {
+  string model_id = 1;
+  int32 percent = 2;
+}
+
+message SetReviewBelowResponse {
+  Model model = 1;
+}
+
+message ListReviewsRequest {
+  string model_id = 1;
+}
+
+message ListReviewsResponse {
+  // answers are up to 50 answers waiting, newest first; waiting counts
+  // them all.
+  repeated ReviewAnswer answers = 1;
+  int64 waiting = 2;
+  // checked counts the kept answers with feedback and their questions by
+  // column: the rows TeachCheckedAnswers adds to its examples.
+  int64 checked = 3;
+}
+
+// ReviewAnswer is an answer waiting for someone to confirm or correct it.
+message ReviewAnswer {
+  // id is the prediction's id, for SendFeedback.
+  string id = 1;
+  google.protobuf.Timestamp time = 2;
+  string label = 3;
+  // confidence is how sure it was, from 0 to 1.
+  double confidence = 4;
+  // fields are the question by column name.
+  map<string, string> fields = 5;
 }
 
 message CheckGroupsRequest {
@@ -630,6 +674,9 @@ message Model {
   // (SetModelCutoff); unset when it says whichever is likelier, or when
   // the cut-off saved no longer fits the labels it answers now.
   Cutoff cutoff = 26;
+  // review_below is the percent sure under which its answers wait in its
+  // review queue (ListReviews); 0 when it has none.
+  int32 review_below = 27;
 }
 
 // FileUse says how a newer file's rows join a model's examples.

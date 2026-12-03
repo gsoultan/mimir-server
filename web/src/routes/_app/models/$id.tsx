@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Button, Card, Group, Modal, SimpleGrid, Stack, Tabs, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Badge, Button, Card, Group, Modal, SimpleGrid, Stack, Tabs, Text, Textarea, TextInput } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconFileDescription, IconListCheck, IconPlayerPlay, IconRoute, IconSparkles, IconTrash } from "@tabler/icons-react";
@@ -10,7 +10,7 @@ import { z } from "zod";
 
 import { message } from "../../../api/client";
 import { ModelService } from "../../../api/gen/mimir/v1/model_pb";
-import { allModelQueries, getModel, listArchitectures, listVisitForecasts, modelQuality, whoAmI } from "../../../api/queries";
+import { allModelQueries, getModel, listArchitectures, listVisitForecasts, modelQuality, modelReviews, whoAmI } from "../../../api/queries";
 import { forecastModels } from "../../../lib/forecasts";
 import { ButtonLink } from "../../../components/links";
 import { CodeBlock } from "../../../components/CodeBlock";
@@ -27,12 +27,13 @@ import { isVisitModel, scores } from "../../../lib/scoring";
 import { explains } from "../../../lib/explain";
 import { ColumnsThatMatter } from "../../../components/Why";
 import { FairAcrossGroups } from "../../../components/Fairness";
+import { ReviewQueue } from "../../../components/Review";
 import { StatTile, StatusPill } from "../../../components/ui";
 import { UsedBy } from "../../../components/UsedBy";
 import { useUsedBy } from "../../../lib/usedby";
 import { t } from "../../../i18n";
 
-const tabs = ["overview", "use", "versions", "runs", "settings"] as const;
+const tabs = ["overview", "review", "use", "versions", "runs", "settings"] as const;
 type Tab = (typeof tabs)[number];
 
 export const Route = createFileRoute("/_app/models/$id")({
@@ -117,6 +118,12 @@ function ModelDetails() {
   const tab = search.tab ?? "overview";
   const setTab = (t: string | null) => void navigate({ to: "/models/$id", params: { id }, search: { tab: (t ?? "overview") as Tab }, replace: true });
   const checked = Number(quality?.weekFeedback ?? 0n);
+  // A model that picks a label says how sure it is, so its unsure answers
+  // can wait for people to check them.
+  const picks = !plain && (arch?.output === "" || arch?.output === "class" || arch?.output === "ranked");
+  const canAnswer = me.permissions.includes("models.predict");
+  const { data: reviews } = useQuery({ ...modelReviews(m.id), enabled: picks && canAnswer && m.reviewBelow > 0 });
+  const waiting = Number(reviews?.waiting ?? 0n);
 
   return (
     <Page
@@ -136,6 +143,7 @@ function ModelDetails() {
       <Tabs value={tab} onChange={setTab} keepMounted={false}>
         <Tabs.List mb="lg">
           <Tabs.Tab value="overview">{t("Overview")}</Tabs.Tab>
+          {picks && <Tabs.Tab value="review" rightSection={waiting > 0 ? <Badge size="sm" variant="light" circle={waiting < 10}>{waiting > 99 ? "99+" : waiting}</Badge> : undefined}>{t("Check answers")}</Tabs.Tab>}
           <Tabs.Tab value="use">{t("Use from your app")}</Tabs.Tab>
           <Tabs.Tab value="versions">{t("Versions")}</Tabs.Tab>
           {!plain && <Tabs.Tab value="runs">{t("Where it runs")}</Tabs.Tab>}
@@ -184,6 +192,12 @@ function ModelDetails() {
             )}
           </Stack>
         </Tabs.Panel>
+
+        {picks && (
+          <Tabs.Panel value="review">
+            <ReviewQueue model={m} canWrite={canWrite} canAnswer={canAnswer} />
+          </Tabs.Panel>
+        )}
 
         <Tabs.Panel value="use">
           <Card withBorder padding="lg">
