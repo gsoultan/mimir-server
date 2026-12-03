@@ -145,6 +145,14 @@ any other, so nothing downstream sees the original format.
   chat, which apps get when they don't send their own. Chats in **Try a
   model** are kept for 30 days in the browser, not on the server.
 
+- **A ZIP of a Hugging Face folder** of one of the same language model
+  families (Llama, Mistral, Qwen 2 and 3, Gemma 2 and 3, Phi 3), with its
+  `config.json`, `tokenizer.json`, `tokenizer_config.json` and
+  `.safetensors` weights, becomes the same language model a GGUF file
+  would, without converting it to GGUF first. The weights keep their
+  float32, float16 or bfloat16, and the chat format is picked from
+  `tokenizer_config.json`'s chat template as it is for GGUF.
+
 The server goes by what the file holds: a GGUF file added as a Mimir Model
 file still becomes a language model.
 

@@ -62,7 +62,7 @@ func huggingFace(b []byte) (src *importer.Source, done func(), err error) {
 	if !found {
 		return nil, nil, unsupported("the ZIP has no config.json; ZIP the whole Hugging Face model folder")
 	}
-	in := func(f *zip.File) bool { return path.Dir(f.Name) == dir }
+	in := func(f *zip.File) bool { return path.Dir(f.Name) == dir || path.Dir(f.Name) == path.Join(dir, "1_Pooling") }
 	var files importer.HFFiles
 	var weights []*zip.File
 	for _, f := range zr.File {
@@ -70,15 +70,27 @@ func huggingFace(b []byte) (src *importer.Source, done func(), err error) {
 			continue
 		}
 		var dst *[]byte
-		switch path.Base(f.Name) {
-		case "config.json":
+		if path.Dir(f.Name) != dir {
+			// 1_Pooling/config.json of a sentence-transformers model.
+			if path.Base(f.Name) != "config.json" {
+				continue
+			}
+			dst = &files.Pooling
+		}
+		switch base := path.Base(f.Name); {
+		case dst != nil:
+		case base == "config.json":
 			dst = &files.Config
-		case "generation_config.json":
+		case base == "generation_config.json":
 			dst = &files.GenerationConfig
-		case "preprocessor_config.json":
+		case base == "preprocessor_config.json":
 			dst = &files.Preprocessor
-		case "tokenizer.json":
+		case base == "tokenizer.json":
 			dst = &files.Tokenizer
+		case base == "tokenizer_config.json":
+			dst = &files.TokenizerConfig
+		case base == "config_sentence_transformers.json":
+			dst = &files.SentenceTransformers
 		default:
 			if strings.HasSuffix(f.Name, ".safetensors") {
 				weights = append(weights, f)
@@ -131,8 +143,15 @@ func huggingFace(b []byte) (src *importer.Source, done func(), err error) {
 	if src, err = importer.Merge(srcs...); err != nil {
 		return nil, nil, unsupported("%s", trim(err))
 	}
-	if _, err = importer.FromHuggingFace(src, files); err != nil {
+	arch, err := importer.FromHuggingFace(src, files)
+	if err != nil {
 		return nil, nil, unsupported("%s", strings.TrimPrefix(trim(err), "huggingface: "))
+	}
+	if slices.Contains(importer.LlamaArchitectures, arch) {
+		// A language model gets the forward pass a GGUF one does.
+		if err = buildLanguage(src, arch); err != nil {
+			return nil, nil, err
+		}
 	}
 	return src, release, nil
 }
