@@ -169,8 +169,17 @@ func TestGGUF(t *testing.T) {
 	if g.PromptTokens == 0 || g.GeneratedTokens == 0 || g.GeneratedTokens > 8 || (g.Text == "" && !g.Finished) {
 		t.Fatalf("generation %+v", g)
 	}
+	if lm.Batched() != (convert.LanguageSlots() > 1) || (lm.Batched() && lm.Slots() != convert.LanguageSlots()) {
+		t.Errorf("%d slots, batched %v", lm.Slots(), lm.Batched())
+	}
+	// The second time, the model has read all of the prompt but its last
+	// token already, and writes the same.
 	same, err := lm.Generate(ctx, "Once upon a time", runtime.Sampling{MaxTokens: 8})
-	if err != nil || same != g {
+	if err != nil || same.CachedTokens != g.PromptTokens-1 {
+		t.Fatalf("the prompt wasn't cached: %+v (%v)", same, err)
+	}
+	same.CachedTokens = g.CachedTokens
+	if same != g {
 		t.Fatalf("greedy generation isn't repeatable: %+v, %+v (%v)", g, same, err)
 	}
 	if _, err := lm.Generate(ctx, "Once upon a time", runtime.Sampling{MaxTokens: 8, Temperature: 0.8, Seed: 3}); err != nil {

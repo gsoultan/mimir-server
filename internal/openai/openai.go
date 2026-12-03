@@ -586,8 +586,14 @@ func finish(res api.Written) string {
 	return "length"
 }
 
-func usage(res api.Written) map[string]int {
-	return map[string]int{"prompt_tokens": res.PromptTokens, "completion_tokens": res.GeneratedTokens, "total_tokens": res.PromptTokens + res.GeneratedTokens}
+// usage counts the tokens of an answer as OpenAI does, with the prompt's
+// tokens the model had already read for an earlier answer as cached
+// tokens.
+func usage(res api.Written) map[string]any {
+	return map[string]any{
+		"prompt_tokens": res.PromptTokens, "completion_tokens": res.GeneratedTokens, "total_tokens": res.PromptTokens + res.GeneratedTokens,
+		"prompt_tokens_details": map[string]int{"cached_tokens": res.CachedTokens},
+	}
 }
 
 func newID(object string) string {
