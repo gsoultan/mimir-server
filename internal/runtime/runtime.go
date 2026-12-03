@@ -413,6 +413,10 @@ type Cache struct {
 	batching atomic.Pointer[Batching]
 	observer atomic.Pointer[Observer]
 	gate     atomic.Pointer[func() error]
+
+	// badHelpers remembers helper models that write with other tokens
+	// than the model they were offered to.
+	badHelpers sync.Map
 }
 
 // SetGate makes gate asked before each model is loaded: a load it returns
@@ -690,7 +694,47 @@ func (c *Cache) Generate(ctx context.Context, id, ver string, files LanguageFile
 		return Generation{}, err
 	}
 	defer c.release(e)
+	defer c.withHelper(lm, &s)()
 	return lm.Generate(ctx, prompt, s)
+}
+
+// Helper is a small language model for a bigger one to answer faster
+// with: it guesses the next few tokens, which the bigger one checks at
+// once (see Sampling.Helper).
+type Helper struct {
+	ID, Version string
+	Files       LanguageFiles
+	// Guesses is how many tokens it guesses ahead; 0 means 4.
+	Guesses int
+}
+
+// withHelper loads the helper s.HelperModel names and sets s.Helper to
+// it, if it writes with the same tokens as lm, and returns a function
+// that lets it go. A helper that can't help is skipped, and remembered
+// as such: the answer is only slower.
+func (c *Cache) withHelper(lm *LanguageModel, s *Sampling) func() {
+	h := s.HelperModel
+	if h == nil || s.Helper != nil {
+		return func() {}
+	}
+	key := h.ID + "@" + h.Version + " for " + lm.vocabKey()
+	if _, bad := c.badHelpers.Load(key); bad {
+		return func() {}
+	}
+	e, hl, err := c.language(h.ID, h.Version, h.Files)
+	if err != nil {
+		return func() {}
+	}
+	if hl.vocabKey() != lm.vocabKey() || hl == lm {
+		c.badHelpers.Store(key, true)
+		c.release(e)
+		return func() {}
+	}
+	s.Helper, s.Guesses = hl, h.Guesses
+	if s.Guesses <= 0 {
+		s.Guesses = 4
+	}
+	return func() { c.release(e) }
 }
 
 // Chat writes the next turn of a chat with version ver of the language
@@ -701,6 +745,7 @@ func (c *Cache) Chat(ctx context.Context, id, ver string, files LanguageFiles, m
 		return Generation{}, err
 	}
 	defer c.release(e)
+	defer c.withHelper(lm, &s)()
 	return lm.Chat(ctx, msgs, s)
 }
 

@@ -24,9 +24,9 @@ import (
 	"github.com/gsoultan/mimir-model/importer"
 )
 
-// tinyModel converts the tiny GGUF language model with a cache of the
-// given slots.
-func tinyModel(t *testing.T, slots int) *LanguageModel {
+// tinyFile converts the tiny GGUF language model with a cache of the
+// given slots, as a Mimir Model file.
+func tinyFile(t *testing.T, slots int) []byte {
 	t.Helper()
 	b, err := os.ReadFile("../convert/testdata/tiny-llama.gguf")
 	if err != nil {
@@ -47,7 +47,14 @@ func tinyModel(t *testing.T, slots int) *LanguageModel {
 	if _, err := w.WriteTo(&buf); err != nil {
 		t.Fatal(err)
 	}
-	lm, err := OpenLanguageModel(buf.Bytes())
+	return buf.Bytes()
+}
+
+// tinyModel converts the tiny GGUF language model with a cache of the
+// given slots.
+func tinyModel(t *testing.T, slots int) *LanguageModel {
+	t.Helper()
+	lm, err := OpenLanguageModel(tinyFile(t, slots))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,5 +147,89 @@ func TestCancelWhileWaiting(t *testing.T) {
 	}
 	if _, err := lm.Generate(context.Background(), "Once upon a time", Sampling{MaxTokens: 4}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestJSONAnswers checks that answers in a JSON shape are JSON of that
+// shape, however the model would write otherwise.
+func TestJSONAnswers(t *testing.T) {
+	ctx := context.Background()
+	lm := tinyModel(t, 1)
+	sh, err := NewJSONShape([]byte(`{"type":"object","properties":{"ok":{"type":"boolean"},"n":{"type":"integer"}},"required":["ok","n"],"additionalProperties":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		shape *JSONShape
+		temp  float64
+	}{{sh, 0}, {sh, 0.9}, {AnyJSONObject, 0}, {AnyJSONObject, 1.2}} {
+		g, err := lm.Generate(ctx, "Once upon a time", Sampling{MaxTokens: 60, JSON: c.shape, Temperature: c.temp, Seed: 7})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := c.shape.start()
+		if !st.feed([]byte(g.Text)) {
+			t.Fatalf("wrote %q, not of the shape", g.Text)
+		}
+		if g.Finished != st.complete() {
+			t.Errorf("%q: finished %v, complete %v", g.Text, g.Finished, st.complete())
+		}
+		if c.shape == sh && c.temp == 0 && !g.Finished {
+			t.Errorf("%q: a small object didn't end in 60 tokens", g.Text)
+		}
+		t.Logf("%q", g.Text)
+	}
+}
+
+// TestHelperGuesses checks that a helper model's guesses change nothing
+// in an answer but how it is computed.
+func TestHelperGuesses(t *testing.T) {
+	ctx := context.Background()
+	lm, helper := tinyModel(t, 4), tinyModel(t, 1)
+	for _, temp := range []float64{0, 0.8} {
+		for _, p := range []string{"Once upon a time", "The cat"} {
+			s := Sampling{MaxTokens: 20, Temperature: temp, Seed: 11}
+			want, err := tinyModel(t, 1).Generate(ctx, p, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Helper, s.Guesses = helper, 4
+			got, err := lm.Generate(ctx, p, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Text != want.Text || got.GeneratedTokens != want.GeneratedTokens || got.Finished != want.Finished {
+				t.Errorf("temperature %v, %q: with a helper %+v, without %+v", temp, p, got, want)
+			}
+			if got.GuessedTokens == 0 || (temp == 0 && got.AcceptedTokens != got.GuessedTokens) {
+				t.Errorf("temperature %v: %d of %d guesses taken", temp, got.AcceptedTokens, got.GuessedTokens)
+			}
+			t.Logf("temperature %v: %d of %d guesses taken", temp, got.AcceptedTokens, got.GuessedTokens)
+		}
+	}
+}
+
+// TestCacheHelper checks that the cache loads a helper that writes with
+// the model's tokens, and skips one that is the model itself.
+func TestCacheHelper(t *testing.T) {
+	ctx := context.Background()
+	c := NewCache(0)
+	files := LanguageFiles{Model: InMemory(func() ([]byte, error) { return tinyFile(t, 4), nil })}
+	helper := &Helper{ID: "small", Version: "1", Files: LanguageFiles{Model: InMemory(func() ([]byte, error) { return tinyFile(t, 1), nil })}}
+	msgs := []Message{{Role: RoleUser, Content: "Hi"}}
+	alone, err := c.Chat(ctx, "big", "1", files, msgs, Sampling{MaxTokens: 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	helped, err := c.Chat(ctx, "big", "1", files, msgs, Sampling{MaxTokens: 12, HelperModel: helper})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if helped.Text != alone.Text || helped.GuessedTokens == 0 {
+		t.Errorf("helped %+v, alone %+v", helped, alone)
+	}
+	self := &Helper{ID: "big", Version: "1", Files: files}
+	if g, err := c.Chat(ctx, "big", "1", files, msgs, Sampling{MaxTokens: 12, HelperModel: self}); err != nil || g.GuessedTokens != 0 {
+		t.Errorf("the model helped itself: %+v, %v", g, err)
 	}
 }

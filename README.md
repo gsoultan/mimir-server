@@ -973,6 +973,23 @@ and Llama 3.1 and later do it well; small models often don't. Collections
 call no tools: they leave offered tools unused and refuse a chat that
 requires one.
 
+Chats take `response_format` too: `{"type": "json_object"}` for any JSON
+object, or `{"type": "json_schema", "json_schema": {"name": ..., "schema":
+{...}}}` for an object of that JSON Schema. The model is told the shape,
+and while it writes, every token that would break the shape is left out,
+so the answer is always valid JSON of that shape (unless it runs into
+`max_tokens`, when `finish_reason` is `length`). Schemas may use `type`
+(one or a list), `properties`, `required`, `additionalProperties`,
+`items`, `minItems`, `maxItems`, `enum`, `const`, `anyOf` whose choices
+start differently (an object or a string, say) and `$ref` to `$defs`;
+formats, patterns, lengths and ranges aren't enforced. A chat can't ask
+for both tools and a JSON shape.
+
+Each answer reports in `usage.prompt_tokens_details.cached_tokens` how many
+of its prompt's tokens the model had already read for an earlier answer:
+a model keeps what each of its four chat slots read, so the next turn of a
+chat reads only the new message (see docs/capacity.md).
+
 `/v1/embeddings` turns `input`, a string or a list of up to 256, into an
 embedding each, for search and grouping: the mean of the model's last
 hidden states over the text's first 512 tokens, scaled to length 1, so
@@ -1038,6 +1055,20 @@ anything public.
   require `Authorization: Bearer <token>`; without it anyone who can reach
   the port can read them, and the console warns at start when it listens
   beyond loopback.
+
+### Helper models for faster chat
+
+A language model can answer faster with a helper: a much smaller language
+model of the same team (at most a quarter of its size, not a fine-tune)
+that writes with the same tokens, such as Qwen 2.5 0.5B beside Qwen 2.5
+7B. The helper guesses the next four tokens and the model checks them in
+one run, keeping the ones it would have written itself, so answers are the
+same as without it, only sooner. Upload the small model to the same team
+and the server finds it. On a GPU, where checking four tokens costs about
+as much as writing one, this is on by default. On processors it made a
+1.5B model slower (19.5 tokens a second alone, 15.3 with 0.5B guessing), so
+it is off there; `-helper-models` (`MIMIR_HELPER_MODELS`) is `auto` (the
+default), `on` or `off`.
 
 ### Batching predictions
 

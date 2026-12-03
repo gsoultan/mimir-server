@@ -14,6 +14,8 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -83,6 +85,13 @@ type LanguageModel struct {
 	embedMu  sync.Mutex
 	embed    *llm.Model
 	embedErr error
+
+	// pieces holds the bytes of each token, for answers in a JSON shape;
+	// see pieceTable.
+	piecesOnce sync.Once
+	pieces     [][]byte
+	vocabOnce  sync.Once
+	vocab      string
 }
 
 // OpenLanguageModel loads a Mimir Model file of a language model and its
@@ -354,6 +363,18 @@ type Sampling struct {
 	// the pieces add up to Generation.Text. An error from it ends the
 	// generation with that error.
 	OnText func(string) error
+	// JSON, when set, makes the answer a JSON value of this shape: each
+	// token that would break it is left out, and the answer ends when
+	// the value does. Stop is then not looked for.
+	JSON *JSONShape
+	// Helper, when set, is a small model with the same tokenizer that
+	// guesses up to Guesses tokens ahead, which the model checks all at
+	// once: speculative decoding. The answer is the same as without it,
+	// for the same Seed, and comes sooner the more guesses are right.
+	Helper  *LanguageModel
+	Guesses int
+	// HelperModel names a helper for Cache to load and set Helper to.
+	HelperModel *Helper
 	// special reads control tokens written in the prompt as those tokens.
 	special bool
 }
@@ -366,6 +387,9 @@ type Generation struct {
 	// already read, for an earlier answer, and didn't read again.
 	CachedTokens    int
 	GeneratedTokens int
+	// GuessedTokens is how many tokens a helper model guessed, and
+	// AcceptedTokens how many of them the model wrote.
+	GuessedTokens, AcceptedTokens int
 	// Finished says the model ended the text itself, rather than running
 	// into MaxTokens or the end of its context.
 	Finished bool
@@ -419,35 +443,102 @@ func (lm *LanguageModel) Generate(ctx context.Context, prompt string, s Sampling
 		}
 		return nil
 	}
-	rows, err := seq.feed(ctx, ids[seq.cached():], false)
-	var logits []float32
-	if err == nil {
-		logits = rows[0]
+	var js *jsonState
+	stop := s.Stop
+	if s.JSON != nil {
+		// The shape decides where the answer ends; a stop string in a
+		// JSON string would cut it short.
+		js, stop = s.JSON.start(), nil
 	}
-	pos := len(ids)
-	for err == nil && g.GeneratedTokens < s.MaxTokens {
-		next := pick(logits, s, rng)
-		if next == lm.tok.EOS() || lm.control[next] {
-			g.Finished = true
-			break
+	helper := s.Helper
+	var hseq *sequence
+	if helper != nil {
+		if hseq, err = helper.seqs.acquire(ctx, ids); err != nil {
+			return Generation{}, err
 		}
-		text = append(text, lm.tok.Piece(next)...)
+		defer hseq.release()
+	}
+	hist := slices.Clone(ids) // the prompt and the tokens written
+	// emit adds token t to the answer and reports whether the answer
+	// ends there.
+	emit := func(t int32) (bool, error) {
+		if t == lm.tok.EOS() || lm.control[t] {
+			g.Finished = true
+			return true, nil
+		}
+		text = append(text, lm.tok.Piece(t)...)
+		hist = append(hist, t)
 		g.GeneratedTokens++
-		if cut, ok := stopAt(text, s.Stop); ok {
+		if js != nil {
+			js.feed(lm.tok.Piece(t))
+			if js.complete() {
+				g.Finished = true
+				return true, nil
+			}
+		}
+		if cut, ok := stopAt(text, stop); ok {
 			text = text[:cut]
 			g.Finished = true
+			return true, nil
+		}
+		if err := flush(settled(text, stop)); err != nil {
+			return true, err
+		}
+		return len(hist)-1 >= lm.context || g.GeneratedTokens == s.MaxTokens, nil
+	}
+	// choose picks the next token from logits.
+	choose := func(logits []float32) (int32, error) {
+		if js == nil {
+			return pick(logits, s, rng), nil
+		}
+		t, ok := lm.pickJSON(logits, s, rng, js)
+		if !ok {
+			return 0, fmt.Errorf("runtime: no token continues the JSON answer %q", text)
+		}
+		return t, nil
+	}
+	// Each round reads the tokens not yet read, and the helper's guesses
+	// at the ones after them, in one run. The model's own choice after
+	// each guess it agrees with is that guess, so those tokens cost no
+	// run of their own; the first choice it doesn't agree with, or the
+	// one after the last guess, is read in the next round.
+	feed := ids[seq.cached():]
+	for done := g.GeneratedTokens >= s.MaxTokens; !done && err == nil; {
+		var guesses []int32
+		if hseq != nil && len(hist) > len(ids) {
+			room := min(s.Guesses, lm.context-len(hist)-1, s.MaxTokens-g.GeneratedTokens-1)
+			if guesses, err = helper.guess(ctx, hseq, hist, room); err != nil {
+				// The helper failing only slows the answer down.
+				hseq, guesses, err = nil, nil, nil
+			}
+		}
+		var rows [][]float32
+		if rows, err = seq.feed(ctx, append(slices.Clone(feed), guesses...), guesses != nil); err != nil {
 			break
 		}
-		if err = flush(settled(text, s.Stop)); err != nil {
+		at := 0
+		if guesses != nil {
+			at = len(feed) - 1
+		}
+		g.GuessedTokens += len(guesses)
+		for i := 0; ; i++ {
+			var t int32
+			if t, err = choose(rows[at+i]); err != nil {
+				break
+			}
+			if done, err = emit(t); done || err != nil {
+				break
+			}
+			if i < len(guesses) && t == guesses[i] {
+				g.AcceptedTokens++
+				continue
+			}
+			feed = []int32{t}
 			break
 		}
-		if pos >= lm.context || g.GeneratedTokens == s.MaxTokens {
-			break
-		}
-		if rows, err = seq.feed(ctx, []int32{next}, false); err == nil {
-			logits = rows[0]
-		}
-		pos++
+		// The cache holds the guesses past the first the model didn't
+		// agree with; the next round reads over them.
+		seq.rewind(len(hist) - 1)
 	}
 	if err == nil {
 		err = flush(len(trimPartial(text)))
@@ -554,4 +645,47 @@ func clean(b []byte) string {
 		}
 		return r
 	}, strings.ToValidUTF8(string(b), "\uFFFD"))
+}
+
+// guess writes up to n tokens after hist with the likeliest token each
+// time, as a helper model's guesses at what another model writes next.
+// seq is the helper's sequence, which it brings up to hist first.
+func (lm *LanguageModel) guess(ctx context.Context, seq *sequence, hist []int32, n int) ([]int32, error) {
+	if n <= 0 || len(hist)+n > lm.context {
+		return nil, nil
+	}
+	seq.rewind(min(common(seq.tokens, hist), len(hist)-1))
+	rows, err := seq.feed(ctx, hist[seq.cached():], false)
+	if err != nil {
+		return nil, err
+	}
+	var out []int32
+	for {
+		t := pick(rows[0], Sampling{}, nil)
+		if t == lm.tok.EOS() || lm.control[t] {
+			return out, nil
+		}
+		if out = append(out, t); len(out) == n {
+			return out, nil
+		}
+		if rows, err = seq.feed(ctx, []int32{t}, false); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// vocabKey names the model's tokens: two models with the same key write
+// the same text with the same token ids, so one can guess for the other.
+func (lm *LanguageModel) vocabKey() string {
+	lm.vocabOnce.Do(func() {
+		h := sha256.New()
+		fmt.Fprintf(h, "%d %d %d\n", lm.tok.VocabSize(), lm.tok.BOS(), lm.tok.EOS())
+		for i := range lm.tok.VocabSize() {
+			p := lm.tok.Piece(int32(i))
+			fmt.Fprintf(h, "%d:", len(p))
+			h.Write(p)
+		}
+		lm.vocab = hex.EncodeToString(h.Sum(nil))
+	})
+	return lm.vocab
 }

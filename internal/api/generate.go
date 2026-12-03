@@ -57,6 +57,8 @@ type Writing struct {
 	Stop []string
 	// OnText gets the text as it is written.
 	OnText func(string) error
+	// JSON, when set, makes the answer a JSON object of this shape.
+	JSON *runtime.JSONShape
 }
 
 // Written is what a language model wrote, and how long it took.
@@ -167,7 +169,8 @@ func (s *Service) Write(ctx context.Context, m store.Model, w Writing) (Written,
 			return Written{}, err
 		}
 	}
-	sampling := runtime.Sampling{MaxTokens: w.MaxTokens, Temperature: w.Temperature, Seed: w.Seed, Stop: w.Stop, OnText: w.OnText}
+	sampling := runtime.Sampling{MaxTokens: w.MaxTokens, Temperature: w.Temperature, Seed: w.Seed, Stop: w.Stop, OnText: w.OnText, JSON: w.JSON}
+	sampling.HelperModel = s.helperFor(ctx, m)
 	start := time.Now()
 	files, ver, err := s.languageFiles(ctx, m)
 	if err != nil {
