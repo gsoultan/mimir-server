@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Known answers and test questions
+
+- **Known answers** (model page → Settings): answers a business already
+  knows for some questions, such as "customer 1042 is always VIP". A
+  question whose fields match one gets it at once, without asking the
+  model, from every version and trial; Predict says which one with
+  `known_answer_id`. Each counts how often it was used. They take effect
+  as soon as they are saved, with no retraining. API: `ListKnownAnswers`,
+  `SaveKnownAnswer`, `DeleteKnownAnswer`.
+- **Test questions** (model page → Versions): questions with the answer
+  people expect. **Run them now** shows how the version answering now
+  does on each. A version keep-learning makes that gets fewer of them
+  right than the version answering then is kept aside, and is neither put
+  live nor tried on part of the questions. API: `ListTestQuestions`,
+  `SaveTestQuestion`, `DeleteTestQuestion`, `RunTestQuestions`.
+- Fixed: a keep-learning pass trained here was compared with itself
+  rather than with the version answering then, because it learned in the
+  bytes of that version's weights; the earlier version is now read again
+  before it is scored.
+
 ### Connections
 
 - A **Connections** menu: databases (PostgreSQL, MySQL, SQLite), storage

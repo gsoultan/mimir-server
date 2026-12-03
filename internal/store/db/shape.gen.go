@@ -266,6 +266,23 @@ func _assertExampleFileShape(m m0.ExampleFile) {
 	}
 }
 
+// _assertKnownAnswerShape fails to compile if m0.KnownAnswer gains, loses, renames or
+// reorders a field. Regenerate: `storm generate`.
+func _assertKnownAnswerShape(m m0.KnownAnswer) {
+	type shape m0.KnownAnswer
+	_ = shape{
+		m.Record,
+		m.Model,
+		m.Match,
+		m.Label,
+		m.Value,
+		m.Note,
+		m.Hits,
+		m.LastHitTime,
+		m.CreatedBy,
+	}
+}
+
 // _assertModelShape fails to compile if m0.Model gains, loses, renames or
 // reorders a field. Regenerate: `storm generate`.
 func _assertModelShape(m m0.Model) {
@@ -430,6 +447,21 @@ func _assertTeamShape(m m0.Team) {
 	_ = shape{
 		m.Record,
 		m.Named,
+	}
+}
+
+// _assertTestQuestionShape fails to compile if m0.TestQuestion gains, loses, renames or
+// reorders a field. Regenerate: `storm generate`.
+func _assertTestQuestionShape(m m0.TestQuestion) {
+	type shape m0.TestQuestion
+	_ = shape{
+		m.Record,
+		m.Model,
+		m.Fields,
+		m.Label,
+		m.Value,
+		m.Note,
+		m.CreatedBy,
 	}
 }
 

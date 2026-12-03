@@ -24,7 +24,9 @@ import (
 	"time"
 
 	"github.com/gsoultan/mimir-server/internal/arch"
+	"github.com/gsoultan/mimir-server/internal/exam"
 	"github.com/gsoultan/mimir-server/internal/memguard"
+	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/store"
 )
@@ -650,6 +652,16 @@ func (r *Runner) train(ctx context.Context, j store.Job) (string, error) {
 		} else if same && !res.Fresh {
 			note = fmt.Sprintf("Updated the model with what it learned from the latest examples: %.0f%% right on the examples kept aside, where the previous version got %.0f%%.", m.Accuracy*100, was*100)
 		}
+		// A pass that does at least as well must also get as many of the
+		// model's test questions right as the version answering now.
+		if live {
+			if why, how := r.examine(ctx, a, base, m, res.Weights); why != "" {
+				live, note = false, why
+				kept = "Not put live: it got fewer of its test questions right than the version answering then."
+			} else if how != "" {
+				note += " " + how
+			}
+		}
 		// A model set to try new versions first puts a better pass on
 		// trial on a share of its questions, for someone to put live.
 		try := live && base.NewVersionShare > 0
@@ -688,6 +700,42 @@ func (r *Runner) train(ctx context.Context, j store.Job) (string, error) {
 	return created.ID, nil
 }
 
+// examine has the pass, with weights, and the version answering now
+// answer the test questions saved for base. why says
+// why the pass may not go live, "" when it may; how says how it did, for
+// the run's note, "" when the model has no test questions.
+func (r *Runner) examine(ctx context.Context, a arch.Architecture, base, pass store.Model, weights []byte) (why, how string) {
+	if exam.Supported(base, a) != "" || exam.Supported(pass, a) != "" || len(weights) == 0 {
+		return "", ""
+	}
+	qs, err := r.st.ListTestQuestions(ctx, base.ID)
+	if err != nil {
+		r.log.WarnContext(ctx, "training: couldn't read the model's test questions", "model_id", base.ID, "error", err)
+		return "", ""
+	}
+	if len(qs) == 0 {
+		return "", ""
+	}
+	cutoff := runtime.Cutoff(base.Cutoff)
+	run, done := exam.FromWeights(a, pass, weights)
+	now := exam.Take(ctx, a, pass, cutoff, qs, run)
+	done()
+	how = fmt.Sprintf("It got %d of its %d test questions right.", now.Right, now.Total)
+	// Read again: the pass may have learned in the bytes it started from.
+	baseWeights, err := r.st.Weights(base.ID)
+	if err != nil {
+		r.log.WarnContext(ctx, "training: couldn't read the version answering now for its test questions", "model_id", base.ID, "error", err)
+		return "", how
+	}
+	run, done = exam.FromWeights(a, base, baseWeights)
+	was := exam.Take(ctx, a, base, cutoff, qs, run)
+	done()
+	if now.Fewer(was) {
+		return fmt.Sprintf("Kept the previous version: it got %d of the %d test questions right, this pass %d.", was.Right, was.Total, now.Right), how
+	}
+	return "", how
+}
+
 // scoreBase scores the version answering now on the rows the pass was
 // scored on (see ScoreBase), when memory allows reading the examples
 // again; ok is false otherwise, and the pass is judged against the score
@@ -696,7 +744,15 @@ func (r *Runner) scoreBase(ctx context.Context, j store.Job, a arch.Architecture
 	if !r.admitFetch(refreshNeed(d)) {
 		return 0, false
 	}
-	acc, ok, err := ScoreBase(ctx, task.Source, a, j.Settings, base, task.BaseWeights)
+	// Read the weights again: a pass that learned here did so in the
+	// bytes of task.BaseWeights, which now hold the pass, not the version
+	// answering now.
+	weights, err := r.st.Weights(base.ID)
+	if err != nil {
+		r.log.WarnContext(ctx, "training: couldn't read the version answering now to score it", "job_id", j.ID, "error", err)
+		return 0, false
+	}
+	acc, ok, err := ScoreBase(ctx, task.Source, a, j.Settings, base, weights)
 	if err != nil {
 		r.log.WarnContext(ctx, "training: couldn't score the version answering now on the new examples", "job_id", j.ID, "error", err)
 		return 0, false

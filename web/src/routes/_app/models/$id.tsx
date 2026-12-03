@@ -16,6 +16,7 @@ import { ButtonLink } from "../../../components/links";
 import { CodeBlock } from "../../../components/CodeBlock";
 import { Page } from "../../../components/Page";
 import { CutoffCard, yesNo } from "../../../components/Cutoff";
+import { hasCases, KnownAnswersCard, TestQuestionsCard } from "../../../components/Cases";
 import { LanguageDefaults } from "../../../components/LanguageDefaults";
 import { OnDevice } from "../../../components/OnDevice";
 import { RunsOn } from "../../../components/Placement";
@@ -210,7 +211,10 @@ function ModelDetails() {
         </Tabs.Panel>
 
         <Tabs.Panel value="versions">
-          <Versions model={m} number={number} canWrite={canWrite} trialable={!plain && arch?.output !== "boxes"} />
+          <Stack gap="lg">
+            <Versions model={m} number={number} canWrite={canWrite} trialable={!plain && arch?.output !== "boxes"} />
+            {hasCases(m, arch) && <TestQuestionsCard model={m} arch={arch} canWrite={canWrite} />}
+          </Stack>
         </Tabs.Panel>
 
         {!plain && (
@@ -240,6 +244,7 @@ function ModelDetails() {
             </Card>
             {!plain && <RenewalSettings model={m} canWrite={canWrite} />}
             {yesNo(m, arch) && <CutoffCard model={m} canWrite={canWrite} />}
+            {hasCases(m, arch) && <KnownAnswersCard model={m} arch={arch} canWrite={canWrite} />}
             {canWrite && (
               <Card withBorder padding="lg" style={{ borderColor: "var(--mantine-color-red-light-hover)" }}>
                 <Group justify="space-between" wrap="wrap" gap="sm">

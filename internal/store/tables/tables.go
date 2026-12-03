@@ -41,6 +41,6 @@ func All() []any {
 		&Architecture{}, &ModelVersion{}, &Benchmark{}, &BenchmarkScore{}, &SignInIdentity{},
 		&Answer{}, &AnswerDay{}, &Scoring{}, &Collection{}, &Document{}, &Passage{},
 		&VisitPlan{}, &VisitPlanSalesperson{}, &DataCheck{}, &ExampleFile{}, &VisitForecast{},
-		&Connection{},
+		&Connection{}, &KnownAnswer{}, &TestQuestion{},
 	}
 }

@@ -76,6 +76,9 @@ func (s *Service) keepAnswer(a store.Answer) string {
 // FlushAnswers writes queued answers to the store. The server calls it
 // every few seconds and on shutdown.
 func (s *Service) FlushAnswers(ctx context.Context) error {
+	if err := s.flushKnownHits(ctx); err != nil {
+		s.log.WarnContext(ctx, "known answers: couldn't count their hits", "error", err)
+	}
 	l := &s.answers
 	l.mu.Lock()
 	batch, dropped := l.pending, l.dropped

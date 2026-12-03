@@ -87,6 +87,27 @@ const (
 	// ModelServiceSetModelCutoffProcedure is the fully-qualified name of the ModelService's
 	// SetModelCutoff RPC.
 	ModelServiceSetModelCutoffProcedure = "/mimir.v1.ModelService/SetModelCutoff"
+	// ModelServiceListKnownAnswersProcedure is the fully-qualified name of the ModelService's
+	// ListKnownAnswers RPC.
+	ModelServiceListKnownAnswersProcedure = "/mimir.v1.ModelService/ListKnownAnswers"
+	// ModelServiceSaveKnownAnswerProcedure is the fully-qualified name of the ModelService's
+	// SaveKnownAnswer RPC.
+	ModelServiceSaveKnownAnswerProcedure = "/mimir.v1.ModelService/SaveKnownAnswer"
+	// ModelServiceDeleteKnownAnswerProcedure is the fully-qualified name of the ModelService's
+	// DeleteKnownAnswer RPC.
+	ModelServiceDeleteKnownAnswerProcedure = "/mimir.v1.ModelService/DeleteKnownAnswer"
+	// ModelServiceListTestQuestionsProcedure is the fully-qualified name of the ModelService's
+	// ListTestQuestions RPC.
+	ModelServiceListTestQuestionsProcedure = "/mimir.v1.ModelService/ListTestQuestions"
+	// ModelServiceSaveTestQuestionProcedure is the fully-qualified name of the ModelService's
+	// SaveTestQuestion RPC.
+	ModelServiceSaveTestQuestionProcedure = "/mimir.v1.ModelService/SaveTestQuestion"
+	// ModelServiceDeleteTestQuestionProcedure is the fully-qualified name of the ModelService's
+	// DeleteTestQuestion RPC.
+	ModelServiceDeleteTestQuestionProcedure = "/mimir.v1.ModelService/DeleteTestQuestion"
+	// ModelServiceRunTestQuestionsProcedure is the fully-qualified name of the ModelService's
+	// RunTestQuestions RPC.
+	ModelServiceRunTestQuestionsProcedure = "/mimir.v1.ModelService/RunTestQuestions"
 	// PredictServicePredictProcedure is the fully-qualified name of the PredictService's Predict RPC.
 	PredictServicePredictProcedure = "/mimir.v1.PredictService/Predict"
 	// PredictServiceGenerateProcedure is the fully-qualified name of the PredictService's Generate RPC.
@@ -165,6 +186,27 @@ type ModelServiceClient interface {
 	// whichever is likelier: everywhere it answers, from Predict, batch
 	// scoring and trials to browsers it runs in. A percent of 0 turns it off.
 	SetModelCutoff(context.Context, *connect.Request[v1.SetModelCutoffRequest]) (*connect.Response[v1.SetModelCutoffResponse], error)
+	// ListKnownAnswers returns a table model's known answers: answers it
+	// gives without being asked, to every question whose fields hold the
+	// values each one matches.
+	ListKnownAnswers(context.Context, *connect.Request[v1.ListKnownAnswersRequest]) (*connect.Response[v1.ListKnownAnswersResponse], error)
+	// SaveKnownAnswer adds a known answer, or changes one when its id is
+	// set. It takes effect at once, on every Predict.
+	SaveKnownAnswer(context.Context, *connect.Request[v1.SaveKnownAnswerRequest]) (*connect.Response[v1.SaveKnownAnswerResponse], error)
+	// DeleteKnownAnswer removes a known answer.
+	DeleteKnownAnswer(context.Context, *connect.Request[v1.DeleteKnownAnswerRequest]) (*connect.Response[v1.DeleteKnownAnswerResponse], error)
+	// ListTestQuestions returns a table model's test questions: questions
+	// with the answer its people expect, which every new version answers
+	// before it may go live.
+	ListTestQuestions(context.Context, *connect.Request[v1.ListTestQuestionsRequest]) (*connect.Response[v1.ListTestQuestionsResponse], error)
+	// SaveTestQuestion adds a test question, or changes one when its id is
+	// set.
+	SaveTestQuestion(context.Context, *connect.Request[v1.SaveTestQuestionRequest]) (*connect.Response[v1.SaveTestQuestionResponse], error)
+	// DeleteTestQuestion removes a test question.
+	DeleteTestQuestion(context.Context, *connect.Request[v1.DeleteTestQuestionRequest]) (*connect.Response[v1.DeleteTestQuestionResponse], error)
+	// RunTestQuestions has one of a model's versions answer its test
+	// questions, without known answers, and says which it got right.
+	RunTestQuestions(context.Context, *connect.Request[v1.RunTestQuestionsRequest]) (*connect.Response[v1.RunTestQuestionsResponse], error)
 }
 
 // NewModelServiceClient constructs a client for the mimir.v1.ModelService service. By default, it
@@ -293,6 +335,50 @@ func NewModelServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(modelServiceMethods.ByName("SetModelCutoff")),
 			connect.WithClientOptions(opts...),
 		),
+		listKnownAnswers: connect.NewClient[v1.ListKnownAnswersRequest, v1.ListKnownAnswersResponse](
+			httpClient,
+			baseURL+ModelServiceListKnownAnswersProcedure,
+			connect.WithSchema(modelServiceMethods.ByName("ListKnownAnswers")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		saveKnownAnswer: connect.NewClient[v1.SaveKnownAnswerRequest, v1.SaveKnownAnswerResponse](
+			httpClient,
+			baseURL+ModelServiceSaveKnownAnswerProcedure,
+			connect.WithSchema(modelServiceMethods.ByName("SaveKnownAnswer")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteKnownAnswer: connect.NewClient[v1.DeleteKnownAnswerRequest, v1.DeleteKnownAnswerResponse](
+			httpClient,
+			baseURL+ModelServiceDeleteKnownAnswerProcedure,
+			connect.WithSchema(modelServiceMethods.ByName("DeleteKnownAnswer")),
+			connect.WithClientOptions(opts...),
+		),
+		listTestQuestions: connect.NewClient[v1.ListTestQuestionsRequest, v1.ListTestQuestionsResponse](
+			httpClient,
+			baseURL+ModelServiceListTestQuestionsProcedure,
+			connect.WithSchema(modelServiceMethods.ByName("ListTestQuestions")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		saveTestQuestion: connect.NewClient[v1.SaveTestQuestionRequest, v1.SaveTestQuestionResponse](
+			httpClient,
+			baseURL+ModelServiceSaveTestQuestionProcedure,
+			connect.WithSchema(modelServiceMethods.ByName("SaveTestQuestion")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteTestQuestion: connect.NewClient[v1.DeleteTestQuestionRequest, v1.DeleteTestQuestionResponse](
+			httpClient,
+			baseURL+ModelServiceDeleteTestQuestionProcedure,
+			connect.WithSchema(modelServiceMethods.ByName("DeleteTestQuestion")),
+			connect.WithClientOptions(opts...),
+		),
+		runTestQuestions: connect.NewClient[v1.RunTestQuestionsRequest, v1.RunTestQuestionsResponse](
+			httpClient,
+			baseURL+ModelServiceRunTestQuestionsProcedure,
+			connect.WithSchema(modelServiceMethods.ByName("RunTestQuestions")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -316,6 +402,13 @@ type modelServiceClient struct {
 	getModelTrial      *connect.Client[v1.GetModelTrialRequest, v1.GetModelTrialResponse]
 	setNewVersionShare *connect.Client[v1.SetNewVersionShareRequest, v1.SetNewVersionShareResponse]
 	setModelCutoff     *connect.Client[v1.SetModelCutoffRequest, v1.SetModelCutoffResponse]
+	listKnownAnswers   *connect.Client[v1.ListKnownAnswersRequest, v1.ListKnownAnswersResponse]
+	saveKnownAnswer    *connect.Client[v1.SaveKnownAnswerRequest, v1.SaveKnownAnswerResponse]
+	deleteKnownAnswer  *connect.Client[v1.DeleteKnownAnswerRequest, v1.DeleteKnownAnswerResponse]
+	listTestQuestions  *connect.Client[v1.ListTestQuestionsRequest, v1.ListTestQuestionsResponse]
+	saveTestQuestion   *connect.Client[v1.SaveTestQuestionRequest, v1.SaveTestQuestionResponse]
+	deleteTestQuestion *connect.Client[v1.DeleteTestQuestionRequest, v1.DeleteTestQuestionResponse]
+	runTestQuestions   *connect.Client[v1.RunTestQuestionsRequest, v1.RunTestQuestionsResponse]
 }
 
 // ListArchitectures calls mimir.v1.ModelService.ListArchitectures.
@@ -408,6 +501,41 @@ func (c *modelServiceClient) SetModelCutoff(ctx context.Context, req *connect.Re
 	return c.setModelCutoff.CallUnary(ctx, req)
 }
 
+// ListKnownAnswers calls mimir.v1.ModelService.ListKnownAnswers.
+func (c *modelServiceClient) ListKnownAnswers(ctx context.Context, req *connect.Request[v1.ListKnownAnswersRequest]) (*connect.Response[v1.ListKnownAnswersResponse], error) {
+	return c.listKnownAnswers.CallUnary(ctx, req)
+}
+
+// SaveKnownAnswer calls mimir.v1.ModelService.SaveKnownAnswer.
+func (c *modelServiceClient) SaveKnownAnswer(ctx context.Context, req *connect.Request[v1.SaveKnownAnswerRequest]) (*connect.Response[v1.SaveKnownAnswerResponse], error) {
+	return c.saveKnownAnswer.CallUnary(ctx, req)
+}
+
+// DeleteKnownAnswer calls mimir.v1.ModelService.DeleteKnownAnswer.
+func (c *modelServiceClient) DeleteKnownAnswer(ctx context.Context, req *connect.Request[v1.DeleteKnownAnswerRequest]) (*connect.Response[v1.DeleteKnownAnswerResponse], error) {
+	return c.deleteKnownAnswer.CallUnary(ctx, req)
+}
+
+// ListTestQuestions calls mimir.v1.ModelService.ListTestQuestions.
+func (c *modelServiceClient) ListTestQuestions(ctx context.Context, req *connect.Request[v1.ListTestQuestionsRequest]) (*connect.Response[v1.ListTestQuestionsResponse], error) {
+	return c.listTestQuestions.CallUnary(ctx, req)
+}
+
+// SaveTestQuestion calls mimir.v1.ModelService.SaveTestQuestion.
+func (c *modelServiceClient) SaveTestQuestion(ctx context.Context, req *connect.Request[v1.SaveTestQuestionRequest]) (*connect.Response[v1.SaveTestQuestionResponse], error) {
+	return c.saveTestQuestion.CallUnary(ctx, req)
+}
+
+// DeleteTestQuestion calls mimir.v1.ModelService.DeleteTestQuestion.
+func (c *modelServiceClient) DeleteTestQuestion(ctx context.Context, req *connect.Request[v1.DeleteTestQuestionRequest]) (*connect.Response[v1.DeleteTestQuestionResponse], error) {
+	return c.deleteTestQuestion.CallUnary(ctx, req)
+}
+
+// RunTestQuestions calls mimir.v1.ModelService.RunTestQuestions.
+func (c *modelServiceClient) RunTestQuestions(ctx context.Context, req *connect.Request[v1.RunTestQuestionsRequest]) (*connect.Response[v1.RunTestQuestionsResponse], error) {
+	return c.runTestQuestions.CallUnary(ctx, req)
+}
+
 // ModelServiceHandler is an implementation of the mimir.v1.ModelService service.
 type ModelServiceHandler interface {
 	// ListArchitectures returns the model architectures this server can build.
@@ -467,6 +595,27 @@ type ModelServiceHandler interface {
 	// whichever is likelier: everywhere it answers, from Predict, batch
 	// scoring and trials to browsers it runs in. A percent of 0 turns it off.
 	SetModelCutoff(context.Context, *connect.Request[v1.SetModelCutoffRequest]) (*connect.Response[v1.SetModelCutoffResponse], error)
+	// ListKnownAnswers returns a table model's known answers: answers it
+	// gives without being asked, to every question whose fields hold the
+	// values each one matches.
+	ListKnownAnswers(context.Context, *connect.Request[v1.ListKnownAnswersRequest]) (*connect.Response[v1.ListKnownAnswersResponse], error)
+	// SaveKnownAnswer adds a known answer, or changes one when its id is
+	// set. It takes effect at once, on every Predict.
+	SaveKnownAnswer(context.Context, *connect.Request[v1.SaveKnownAnswerRequest]) (*connect.Response[v1.SaveKnownAnswerResponse], error)
+	// DeleteKnownAnswer removes a known answer.
+	DeleteKnownAnswer(context.Context, *connect.Request[v1.DeleteKnownAnswerRequest]) (*connect.Response[v1.DeleteKnownAnswerResponse], error)
+	// ListTestQuestions returns a table model's test questions: questions
+	// with the answer its people expect, which every new version answers
+	// before it may go live.
+	ListTestQuestions(context.Context, *connect.Request[v1.ListTestQuestionsRequest]) (*connect.Response[v1.ListTestQuestionsResponse], error)
+	// SaveTestQuestion adds a test question, or changes one when its id is
+	// set.
+	SaveTestQuestion(context.Context, *connect.Request[v1.SaveTestQuestionRequest]) (*connect.Response[v1.SaveTestQuestionResponse], error)
+	// DeleteTestQuestion removes a test question.
+	DeleteTestQuestion(context.Context, *connect.Request[v1.DeleteTestQuestionRequest]) (*connect.Response[v1.DeleteTestQuestionResponse], error)
+	// RunTestQuestions has one of a model's versions answer its test
+	// questions, without known answers, and says which it got right.
+	RunTestQuestions(context.Context, *connect.Request[v1.RunTestQuestionsRequest]) (*connect.Response[v1.RunTestQuestionsResponse], error)
 }
 
 // NewModelServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -591,6 +740,50 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(modelServiceMethods.ByName("SetModelCutoff")),
 		connect.WithHandlerOptions(opts...),
 	)
+	modelServiceListKnownAnswersHandler := connect.NewUnaryHandler(
+		ModelServiceListKnownAnswersProcedure,
+		svc.ListKnownAnswers,
+		connect.WithSchema(modelServiceMethods.ByName("ListKnownAnswers")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	modelServiceSaveKnownAnswerHandler := connect.NewUnaryHandler(
+		ModelServiceSaveKnownAnswerProcedure,
+		svc.SaveKnownAnswer,
+		connect.WithSchema(modelServiceMethods.ByName("SaveKnownAnswer")),
+		connect.WithHandlerOptions(opts...),
+	)
+	modelServiceDeleteKnownAnswerHandler := connect.NewUnaryHandler(
+		ModelServiceDeleteKnownAnswerProcedure,
+		svc.DeleteKnownAnswer,
+		connect.WithSchema(modelServiceMethods.ByName("DeleteKnownAnswer")),
+		connect.WithHandlerOptions(opts...),
+	)
+	modelServiceListTestQuestionsHandler := connect.NewUnaryHandler(
+		ModelServiceListTestQuestionsProcedure,
+		svc.ListTestQuestions,
+		connect.WithSchema(modelServiceMethods.ByName("ListTestQuestions")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	modelServiceSaveTestQuestionHandler := connect.NewUnaryHandler(
+		ModelServiceSaveTestQuestionProcedure,
+		svc.SaveTestQuestion,
+		connect.WithSchema(modelServiceMethods.ByName("SaveTestQuestion")),
+		connect.WithHandlerOptions(opts...),
+	)
+	modelServiceDeleteTestQuestionHandler := connect.NewUnaryHandler(
+		ModelServiceDeleteTestQuestionProcedure,
+		svc.DeleteTestQuestion,
+		connect.WithSchema(modelServiceMethods.ByName("DeleteTestQuestion")),
+		connect.WithHandlerOptions(opts...),
+	)
+	modelServiceRunTestQuestionsHandler := connect.NewUnaryHandler(
+		ModelServiceRunTestQuestionsProcedure,
+		svc.RunTestQuestions,
+		connect.WithSchema(modelServiceMethods.ByName("RunTestQuestions")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.ModelService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ModelServiceListArchitecturesProcedure:
@@ -629,6 +822,20 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 			modelServiceSetNewVersionShareHandler.ServeHTTP(w, r)
 		case ModelServiceSetModelCutoffProcedure:
 			modelServiceSetModelCutoffHandler.ServeHTTP(w, r)
+		case ModelServiceListKnownAnswersProcedure:
+			modelServiceListKnownAnswersHandler.ServeHTTP(w, r)
+		case ModelServiceSaveKnownAnswerProcedure:
+			modelServiceSaveKnownAnswerHandler.ServeHTTP(w, r)
+		case ModelServiceDeleteKnownAnswerProcedure:
+			modelServiceDeleteKnownAnswerHandler.ServeHTTP(w, r)
+		case ModelServiceListTestQuestionsProcedure:
+			modelServiceListTestQuestionsHandler.ServeHTTP(w, r)
+		case ModelServiceSaveTestQuestionProcedure:
+			modelServiceSaveTestQuestionHandler.ServeHTTP(w, r)
+		case ModelServiceDeleteTestQuestionProcedure:
+			modelServiceDeleteTestQuestionHandler.ServeHTTP(w, r)
+		case ModelServiceRunTestQuestionsProcedure:
+			modelServiceRunTestQuestionsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -708,6 +915,34 @@ func (UnimplementedModelServiceHandler) SetNewVersionShare(context.Context, *con
 
 func (UnimplementedModelServiceHandler) SetModelCutoff(context.Context, *connect.Request[v1.SetModelCutoffRequest]) (*connect.Response[v1.SetModelCutoffResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.SetModelCutoff is not implemented"))
+}
+
+func (UnimplementedModelServiceHandler) ListKnownAnswers(context.Context, *connect.Request[v1.ListKnownAnswersRequest]) (*connect.Response[v1.ListKnownAnswersResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.ListKnownAnswers is not implemented"))
+}
+
+func (UnimplementedModelServiceHandler) SaveKnownAnswer(context.Context, *connect.Request[v1.SaveKnownAnswerRequest]) (*connect.Response[v1.SaveKnownAnswerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.SaveKnownAnswer is not implemented"))
+}
+
+func (UnimplementedModelServiceHandler) DeleteKnownAnswer(context.Context, *connect.Request[v1.DeleteKnownAnswerRequest]) (*connect.Response[v1.DeleteKnownAnswerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.DeleteKnownAnswer is not implemented"))
+}
+
+func (UnimplementedModelServiceHandler) ListTestQuestions(context.Context, *connect.Request[v1.ListTestQuestionsRequest]) (*connect.Response[v1.ListTestQuestionsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.ListTestQuestions is not implemented"))
+}
+
+func (UnimplementedModelServiceHandler) SaveTestQuestion(context.Context, *connect.Request[v1.SaveTestQuestionRequest]) (*connect.Response[v1.SaveTestQuestionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.SaveTestQuestion is not implemented"))
+}
+
+func (UnimplementedModelServiceHandler) DeleteTestQuestion(context.Context, *connect.Request[v1.DeleteTestQuestionRequest]) (*connect.Response[v1.DeleteTestQuestionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.DeleteTestQuestion is not implemented"))
+}
+
+func (UnimplementedModelServiceHandler) RunTestQuestions(context.Context, *connect.Request[v1.RunTestQuestionsRequest]) (*connect.Response[v1.RunTestQuestionsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.RunTestQuestions is not implemented"))
 }
 
 // PredictServiceClient is a client for the mimir.v1.PredictService service.
