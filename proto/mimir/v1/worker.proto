@@ -343,6 +343,9 @@ message PredictTask {
   ModelSpec spec = 4;
   bytes weights = 5;
   Tensor input = 6;
+  // trace is the W3C trace context (traceparent, tracestate) of the
+  // request the task is part of, so the worker's spans join its trace.
+  map<string, string> trace = 7;
 }
 
 message PredictResult {
@@ -390,6 +393,9 @@ message TrainTask {
   // it continues a fine-tune, that one's LoRA adapter in base_adapter.
   bytes text = 16;
   bytes base_adapter = 17;
+  // trace is the W3C trace context of the training run, as on
+  // PredictTask.
+  map<string, string> trace = 18;
 }
 
 // GroupShare is one member's weights for a group's next average. round

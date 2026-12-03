@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Tracing
+
+- **OpenTelemetry traces** across the console, workers and rented GPUs,
+  sent over OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set: a span
+  per request (continuing a caller's `traceparent`), the worker that
+  answered a prediction or trained a run in the same trace, renting a
+  GPU, and `trace_id` on log lines. See README, Tracing.
+
 ### Known answers and test questions
 
 - **Known answers** (model page → Settings): answers a business already

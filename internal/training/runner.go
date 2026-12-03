@@ -26,9 +26,12 @@ import (
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/exam"
 	"github.com/gsoultan/mimir-server/internal/memguard"
+	"github.com/gsoultan/mimir-server/internal/obs"
 	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/store"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Defaults apply where a job leaves a setting at zero. Tables are usually
@@ -497,7 +500,14 @@ func (r *Runner) run(ctx context.Context, j store.Job) {
 
 // train runs the job, here or on a worker, and returns the id of the
 // model it made.
-func (r *Runner) train(ctx context.Context, j store.Job) (string, error) {
+func (r *Runner) train(ctx context.Context, j store.Job) (modelID string, err error) {
+	// A run is a trace of its own: reading the examples, the workers or
+	// rented GPUs it ran on, and keeping the model.
+	ctx, span := obs.Start(ctx, "training run", attribute.String("mimir.job_id", j.ID), attribute.String("mimir.architecture", j.Architecture))
+	defer func() {
+		span.SetAttributes(attribute.String("mimir.model_id", modelID))
+		obs.End(span, err)
+	}()
 	a, ok := arch.Lookup(j.Architecture)
 	if !ok {
 		return "", fmt.Errorf("the model type %q isn't available on this server", j.Architecture)
@@ -788,6 +798,8 @@ func (r *Runner) fineTuneBase(ctx context.Context, j store.Job, task *Task) (sto
 // fitHere trains task in this process, when memory allows, as one of the
 // runs WatchMemory stops when memory stays critical.
 func (r *Runner) fitHere(ctx context.Context, id string, task Task, progress Progress) (res Result, err error) {
+	ctx, span := obs.Start(ctx, "train here", attribute.String("mimir.job_id", id))
+	defer func() { obs.End(span, err) }()
 	select {
 	case r.local <- struct{}{}:
 	case <-ctx.Done():

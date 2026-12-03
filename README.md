@@ -1057,6 +1057,33 @@ batch sizes and waits show in the metrics above.
   UUID. Log lines written while handling the request carry it as
   `request_id`.
 
+### Tracing
+
+The console, its workers and rented GPUs send OpenTelemetry traces when
+an OTLP/HTTP collector is named with the standard variables (Jaeger,
+Grafana Tempo, Honeycomb, Datadog and the OpenTelemetry Collector all
+take them):
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318   # or ..._TRACES_ENDPOINT
+OTEL_EXPORTER_OTLP_HEADERS="x-honeycomb-team=..."         # optional
+OTEL_TRACES_SAMPLER_ARG=0.1                              # optional: keep 1 in 10
+```
+
+Each request is a span named by its method and route, continuing the
+caller's trace when it sends a `traceparent` header; the response's
+`Traceresponse` header names the trace. A prediction a worker answers
+adds `worker predict` on the console and `predict on worker` on the
+worker, in the same trace, and a training run is a trace of its own
+(`training run`, then `train here`, `worker train` or `worker train
+group`, and `train on worker` on each worker). Renting a GPU is a `rent
+a GPU` span, and a rented GPU sends its own spans to the same collector
+as `mimir-rented-gpu`, so the collector must be reachable from the
+provider's network. Services are named `mimir-standalone`,
+`mimir-console` and `mimir-worker` unless `OTEL_SERVICE_NAME` says
+otherwise. With tracing on, log lines also carry `trace_id` and
+`span_id`. `OTEL_SDK_DISABLED=true` turns it off.
+
 ### Webhooks
 
 Under **Connect your apps** you can add a webhook: an address of yours

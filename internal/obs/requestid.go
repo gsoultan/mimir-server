@@ -21,6 +21,7 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // RequestIDHeader is the header a request id arrives and leaves in.
@@ -77,7 +78,8 @@ func RequestIDs(next http.Handler) http.Handler {
 }
 
 // LogHandler adds a request_id attribute to each record logged with a
-// context that carries one (InfoContext, ErrorContext and so on).
+// context that carries one (InfoContext, ErrorContext and so on), and the
+// trace_id and span_id of a traced one.
 type LogHandler struct {
 	slog.Handler
 }
@@ -87,9 +89,17 @@ func NewLogHandler(h slog.Handler) *LogHandler { return &LogHandler{Handler: h} 
 
 // Handle implements slog.Handler.
 func (h *LogHandler) Handle(ctx context.Context, r slog.Record) error {
-	if id := RequestID(ctx); id != "" {
+	id := RequestID(ctx)
+	sc := trace.SpanContextFromContext(ctx)
+	if id != "" || sc.IsValid() {
 		r = r.Clone()
+	}
+	if id != "" {
 		r.AddAttrs(slog.String("request_id", id))
+	}
+	// With tracing, a log line names its trace, to find one from the other.
+	if sc.IsValid() {
+		r.AddAttrs(slog.String("trace_id", sc.TraceID().String()), slog.String("span_id", sc.SpanID().String()))
 	}
 	return h.Handler.Handle(ctx, r)
 }

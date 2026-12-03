@@ -36,6 +36,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+
+	"github.com/gsoultan/mimir-server/internal/obs"
 )
 
 // Config is how the console rents a GPU. It is stored as one setting,
@@ -482,7 +486,10 @@ func (l *Launcher) Step(ctx context.Context) {
 	l.setLocked(StateStarting, "")
 	l.mu.Unlock()
 	l.Log.InfoContext(ctx, "gpucloud: starting a GPU", "provider", p.ID, "gpu", c.GPU, "worker_id", c.WorkerID)
-	newID, err := cl.Start(ctx, c, m)
+	sctx, span := obs.Start(ctx, "rent a GPU", attribute.String("mimir.gpu_provider", p.ID), attribute.String("mimir.gpu", c.GPU))
+	newID, err := cl.Start(sctx, c, m)
+	span.SetAttributes(attribute.String("mimir.machine", newID))
+	obs.End(span, err)
 	if err != nil {
 		l.fail(fmt.Errorf("%s didn't start the machine: %w", p.Name, err))
 		return
@@ -656,6 +663,17 @@ func (l *Launcher) machineFor(c Config) (Machine, error) {
 	gpus := machineGPUs(c)
 	run := fmt.Sprintf("%s -role=worker -tasks=train -server %s -data %s -capacity %d -exit-when-idle %dm -name %s",
 		programPath, shellQuote(strings.TrimRight(c.ConsoleURL, "/")), dataDir, c.Capacity, c.IdleMinutes, shellQuote(workerName(c)))
+	// A console that sends traces has the GPU send its own to the same
+	// collector, as the rented GPU's service.
+	env, secrets := obs.TracingEnv()
+	if len(env) > 0 {
+		env["OTEL_SERVICE_NAME"] = "mimir-rented-gpu"
+	}
+	env["MIMIR_DEVICE"] = "gpu"
+	env["MIMIR_CACHE_DIR"] = dataDir + "/cache"
+	secrets["MIMIR_WORKER_TOKEN"] = c.Token
+	secrets["MIMIR_WORKER_SECRET"] = secret
+	secrets["MIMIR_WORKER_KEY"] = c.Key
 	return Machine{
 		WorkerID: c.WorkerID,
 		Name:     machineName(c.WorkerID),
@@ -670,15 +688,8 @@ func (l *Launcher) machineFor(c Config) (Machine, error) {
 		Timeout:   time.Duration(c.MaxHours) * time.Hour,
 		Setup:     setup,
 		Run:       run,
-		Env: map[string]string{
-			"MIMIR_DEVICE":    "gpu",
-			"MIMIR_CACHE_DIR": dataDir + "/cache",
-		},
-		Secrets: map[string]string{
-			"MIMIR_WORKER_TOKEN":  c.Token,
-			"MIMIR_WORKER_SECRET": secret,
-			"MIMIR_WORKER_KEY":    c.Key,
-		},
+		Env:       env,
+		Secrets:   secrets,
 	}, nil
 }
 

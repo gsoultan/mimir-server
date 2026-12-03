@@ -24,7 +24,10 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
+	"github.com/gsoultan/mimir-server/internal/obs"
 	"github.com/gsoultan/mimir-server/internal/training"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // groupGrace is how long the members of a group that is stopping have to
@@ -58,7 +61,10 @@ func (p *Pool) TrainGroup(ctx context.Context, jobID string, most int, t trainin
 	}
 	workers = strings.Join(names, ", ")
 	g := &group{members: members, rounds: map[int64]*round{}}
+	ctx, span := obs.Start(ctx, "worker train group", attribute.String("mimir.job_id", jobID), attribute.String("mimir.architecture", t.Arch.Name))
+	defer func() { endTask(span, workers, ran, err) }()
 	base := trainTask("", jobID, t)
+	base.Trace = obs.Inject(ctx)
 	base.GroupSize = int32(len(members))
 	for i, m := range members {
 		task := proto.CloneOf(base)

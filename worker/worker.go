@@ -50,6 +50,9 @@ import (
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
 	"github.com/gsoultan/mimir-server/gen/mimir/v1/mimirv1connect"
 	"github.com/gsoultan/mimir-server/internal/memguard"
+	"github.com/gsoultan/mimir-server/internal/obs"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Model is a stored model the server asks a worker to run. Weights are the
@@ -737,7 +740,11 @@ func (w *worker) send(msg *mimirv1.LinkRequest) error {
 }
 
 func (w *worker) predict(ctx context.Context, t *mimirv1.PredictTask) {
+	// The span joins the trace of the request the console is answering.
+	ctx, span := obs.Start(obs.Extract(ctx, t.Trace), "predict on worker", attribute.String("mimir.model_id", t.ModelId), attribute.String("mimir.architecture", t.Architecture), attribute.Bool("mimir.weights_sent", len(t.Weights) > 0))
+	defer span.End()
 	reply := func(r *mimirv1.PredictResult) {
+		obs.Fail(span, r.Error)
 		r.TaskId = t.TaskId
 		w.send(&mimirv1.LinkRequest{Body: &mimirv1.LinkRequest_PredictResult{PredictResult: r}})
 	}
@@ -837,7 +844,10 @@ func (w *worker) load(ctx context.Context, t *mimirv1.LoadTask) {
 }
 
 func (w *worker) train(ctx context.Context, t *mimirv1.TrainTask) {
+	ctx, span := obs.Start(obs.Extract(ctx, t.Trace), "train on worker", attribute.String("mimir.job_id", t.JobId), attribute.String("mimir.architecture", t.Architecture), attribute.Int("mimir.group_rank", int(t.GroupRank)), attribute.Int("mimir.group_size", int(t.GroupSize)))
+	defer span.End()
 	reply := func(r *mimirv1.TrainResult) {
+		obs.Fail(span, r.Error)
 		r.TaskId = t.TaskId
 		w.send(&mimirv1.LinkRequest{Body: &mimirv1.LinkRequest_TrainResult{TrainResult: r}})
 	}
