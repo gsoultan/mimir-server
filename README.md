@@ -145,6 +145,14 @@ any other, so nothing downstream sees the original format.
   chat, which apps get when they don't send their own. Chats in **Try a
   model** are kept for 30 days in the browser, not on the server.
 
+- **A ZIP of a Hugging Face folder** of one of the same language model
+  families (Llama, Mistral, Qwen 2 and 3, Gemma 2 and 3, Phi 3), with its
+  `config.json`, `tokenizer.json`, `tokenizer_config.json` and
+  `.safetensors` weights, becomes the same language model a GGUF file
+  would, without converting it to GGUF first. The weights keep their
+  float32, float16 or bfloat16, and the chat format is picked from
+  `tokenizer_config.json`'s chat template as it is for GGUF.
+
 The server goes by what the file holds: a GGUF file added as a Mimir Model
 file still becomes a language model.
 
@@ -189,6 +197,17 @@ Anything else, such as an ONNX model with an operator outside that list,
 a recurrent or quantized ONNX model, a GGUF file of another architecture
 or with RoPE scaling, or a safetensors file, is refused when you add it,
 with a message that names what isn't supported.
+
+To take only models from people you trust, sign .mim files with
+mimir-model's `mim-sign` (`mim-sign -keygen team` once, then
+`mim-sign -key team.key model.mim`) and start the console with
+`-trusted-model-keys team.pub` (`$MIMIR_TRUSTED_MODEL_KEYS`), a file of
+one or more public keys. A signed file is then refused when another key
+signed it or when it was changed after signing, and the audit log records
+which key signed each model added. Add `-require-signed-models`
+(`$MIMIR_REQUIRE_SIGNED_MODELS=true`) to refuse unsigned files too,
+including ONNX, GGUF and Hugging Face uploads, which can't carry a
+signature: convert those to .mim with mim-import and sign that.
 
 Uploads are limited to 256 MB by default, which fits ONNX models and small
 language models. Start the console with `-max-model-mb 2048`, say, to take
