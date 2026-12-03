@@ -18,6 +18,7 @@ import { Page } from "../../../components/Page";
 import { CutoffCard, yesNo } from "../../../components/Cutoff";
 import { LanguageDefaults } from "../../../components/LanguageDefaults";
 import { OnDevice } from "../../../components/OnDevice";
+import { RunOnItsOwn } from "../../../components/RunOnItsOwn";
 import { RunsOn } from "../../../components/Placement";
 import { InUse } from "../../../components/InUse";
 import { Versions } from "../../../components/Versions";
@@ -218,6 +219,7 @@ function ModelDetails() {
             <SimpleGrid cols={{ base: 1, md: 2 }}>
               <RunsOn model={m} canWrite={canWrite} />
               <OnDevice model={m} arch={arch} canWrite={canWrite} />
+              {canWrite && <RunOnItsOwn model={m} arch={arch} />}
             </SimpleGrid>
           </Tabs.Panel>
         )}

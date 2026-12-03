@@ -119,6 +119,7 @@ func Handler(svc *api.Service, st *store.Store, ui fs.FS, log *slog.Logger, opts
 	mux.Handle("POST "+api.ExamplesPath, svc.ExamplesHandler(maxModelBytes))
 	mux.Handle("GET "+api.ScoringPath, svc.ScoringResultsHandler())
 	mux.Handle("GET "+api.VisitPlanPath, svc.VisitPlanHandler())
+	mux.Handle("GET "+api.StandalonePath, svc.StandaloneHandler())
 	mux.Handle("GET "+gpucloud.ProgramPath, svc.ProgramHandler())
 	mux.Handle("/v1/", openai.Handler(svc, st, log))
 	mux.Handle(mcp.Path, mcp.Handler(svc, st, log))
