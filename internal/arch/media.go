@@ -58,10 +58,10 @@ func init() { builtin = append(builtin, mediaModels...) }
 
 // OnConsole reports whether the architecture's models run on the console
 // itself, loaded on first use, rather than on workers or in a browser:
-// language models, speech to text and photo search.
+// language models, speech to text, photo search and document search.
 func (a Architecture) OnConsole() bool {
 	switch a.Answers() {
-	case Written, Transcript, Matches:
+	case Written, Transcript, Matches, Embeddings, Relevance:
 		return true
 	}
 	return false

@@ -13,9 +13,12 @@
 package api
 
 import (
+	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/gsoultan/mimir-server/internal/store"
 )
@@ -66,5 +69,71 @@ func TestRankByWords(t *testing.T) {
 	got := top(rankByWords(ps, []string{"damaged", "item", "refund"}), 3)
 	if got[0].id != "a" || got[2].id != "c" || got[2].score != 0 {
 		t.Errorf("ranked %v", got)
+	}
+}
+
+// TestIndexGraph checks that a large collection's graph is built over the
+// embeddings of the length most passages have, and finds the passages
+// comparing every one would.
+func TestIndexGraph(t *testing.T) {
+	r := rand.New(rand.NewPCG(5, 6))
+	ix := &index{}
+	vec := func(d int) []float32 {
+		v := make([]float32, d)
+		for i := range v {
+			v[i] = float32(r.NormFloat64())
+		}
+		return v
+	}
+	for i := range graphFrom + 500 {
+		d := 48
+		if i%100 == 0 {
+			d = 16 // left by a model the collection used before
+		}
+		b := quantize(vec(d))
+		p := indexed{Passage: store.Passage{ID: fmt.Sprint("p", i)}, vec: make([]int8, d)}
+		var sum float64
+		for k, x := range b[4:] {
+			p.vec[k] = int8(x)
+			sum += float64(p.vec[k]) * float64(p.vec[k])
+		}
+		p.norm = float32(math.Sqrt(sum))
+		ix.passages = append(ix.passages, p)
+	}
+	ix.buildGraph()
+	defer ix.stop()
+	deadline := time.Now().Add(time.Minute)
+	for ix.graph.Load() == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("no graph after a minute")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := ix.graph.Load().Len(); n != len(ix.inGraph) || n != graphFrom+500-25 {
+		t.Fatalf("a graph of %d, of %d passages", n, len(ix.inGraph))
+	}
+	q := vec(48)
+	var all []scored
+	for _, p := range ix.passages {
+		if len(p.vec) != 48 {
+			continue
+		}
+		var d float32
+		for k, x := range p.vec {
+			d += float32(x) * q[k]
+		}
+		all = append(all, scored{p.ID, float64(d / p.norm)})
+	}
+	want := top(all, 10)
+	got := ix.graph.Load().Search(q, 10, graphSearch)
+	found := 0
+	for _, h := range got {
+		id := ix.passages[ix.inGraph[h.Index]].ID
+		if slices.ContainsFunc(want, func(s scored) bool { return s.id == id }) {
+			found++
+		}
+	}
+	if found < 9 {
+		t.Errorf("the graph found %d of the 10 nearest", found)
 	}
 }

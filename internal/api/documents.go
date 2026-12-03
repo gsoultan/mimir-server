@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -37,6 +38,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/docread"
 	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/vecindex"
 )
 
 var _ mimirv1connect.DocumentServiceHandler = (*Service)(nil)
@@ -63,6 +65,20 @@ const (
 	askHistory = 6
 	// indexes is how many collections' embeddings stay in memory.
 	indexes = 4
+	// graphFrom is the fewest passages a collection is searched through
+	// a graph for; below it, comparing every passage takes no time.
+	graphFrom = 2000
+	// graphSearch is how many passages a search through the graph looks
+	// at on its widest layer: more finds the nearest more surely.
+	graphSearch = 128
+	// reranked is how many of the passages found a collection's
+	// re-ranker reads with the question, at least.
+	reranked = 20
+	// minRelevance is the least chance a re-ranker gives a passage of
+	// answering the question for it to be kept: below it, the passage is
+	// about something else, and leaving it out lets the language model say
+	// the documents don't hold the answer rather than guess from it.
+	minRelevance = 0.1
 )
 
 // groundRules are what the language model is told before the sources.
@@ -145,22 +161,33 @@ func (s *Service) CreateCollection(ctx context.Context, req *connect.Request[mim
 	if err != nil {
 		return nil, err
 	}
-	emb, err := s.LanguageModel(ctx, msg.GetEmbeddingModelId())
+	emb, err := s.EmbeddingModel(ctx, msg.GetEmbeddingModelId())
 	if err != nil {
 		return nil, err
+	}
+	if msg.GetLanguageModelId() == "" && !isLanguage(emb) {
+		return nil, invalid("Choose a language model to write the answers; %s only finds the passages.", emb.Name)
 	}
 	lm, err := s.LanguageModel(ctx, cmp.Or(msg.GetLanguageModelId(), emb.ID))
 	if err != nil {
 		return nil, err
 	}
+	names := map[string]string{emb.ID: emb.Name, lm.ID: lm.Name}
+	rerank := ""
+	if id := msg.GetRerankModelId(); id != "" {
+		r, err := s.RerankModel(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		rerank, names[r.ID] = r.ID, r.Name
+	}
 	c, err := s.store.CreateCollection(ctx, store.Collection{
-		Name: name.String(), EmbeddingModelID: emb.ID, LanguageModelID: lm.ID, Instructions: instructions, CreatedBy: p.Actor(), TeamID: p.Team(),
+		Name: name.String(), EmbeddingModelID: emb.ID, LanguageModelID: lm.ID, RerankModelID: rerank, Instructions: instructions, CreatedBy: p.Actor(), TeamID: p.Team(),
 	})
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
 	s.audit(ctx, p.Actor(), "collection.create", c.Name, "")
-	names := map[string]string{emb.ID: emb.Name, lm.ID: lm.Name}
 	return connect.NewResponse(&mimirv1.CreateCollectionResponse{Collection: collectionProto(c, names)}), nil
 }
 
@@ -184,6 +211,16 @@ func (s *Service) UpdateCollection(ctx context.Context, req *connect.Request[mim
 		return nil, err
 	}
 	c.Name, c.LanguageModelID, c.Instructions = name.String(), lm.ID, instructions
+	if msg.RerankModelId != nil && msg.GetRerankModelId() != c.RerankModelID {
+		c.RerankModelID = ""
+		if id := msg.GetRerankModelId(); id != "" {
+			r, err := s.RerankModel(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			c.RerankModelID = r.ID
+		}
+	}
 	if err := s.store.UpdateCollection(ctx, c); errors.Is(err, store.ErrNotFound) {
 		return nil, noCollection()
 	} else if err != nil {
@@ -284,7 +321,7 @@ func (s *Service) Search(ctx context.Context, req *connect.Request[mimirv1.Searc
 	if q == "" || !utf8.ValidString(q) || len(q) > maxPrompt {
 		return nil, invalid("Write what to search for, up to %d KB.", maxPrompt>>10)
 	}
-	emb, err := s.LanguageModel(ctx, c.EmbeddingModelID)
+	emb, err := s.EmbeddingModel(ctx, c.EmbeddingModelID)
 	if err != nil {
 		return nil, err
 	}
@@ -371,7 +408,7 @@ func (s *Service) Ground(ctx context.Context, c store.Collection, chat []runtime
 			return Grounding{}, invalid("Only the user and the assistant speak in a chat with documents.")
 		}
 	}
-	emb, err := s.LanguageModel(ctx, c.EmbeddingModelID)
+	emb, err := s.EmbeddingModel(ctx, c.EmbeddingModelID)
 	if err != nil {
 		return Grounding{}, err
 	}
@@ -557,6 +594,7 @@ func collectionProto(c store.Collection, names map[string]string) *mimirv1.Colle
 		Id: c.ID, Name: c.Name, ApiName: APIName(c.Name),
 		EmbeddingModelId: c.EmbeddingModelID, EmbeddingModelName: names[c.EmbeddingModelID],
 		LanguageModelId: c.LanguageModelID, LanguageModelName: names[c.LanguageModelID],
+		RerankModelId: c.RerankModelID, RerankModelName: names[c.RerankModelID],
 		Instructions: c.Instructions, CreatedBy: c.CreatedBy, CreateTime: timestamppb.New(c.Created),
 	}
 }
@@ -619,6 +657,47 @@ type index struct {
 	passages []indexed
 	docs     map[string]string // document names by id
 	used     time.Time
+	// graph finds the passages nearest in meaning without comparing the
+	// question with all of them, once built (see buildGraph); until then,
+	// and for a small collection, every passage is compared.
+	graph   atomic.Pointer[vecindex.Graph]
+	inGraph []int // the passage of each of the graph's vectors
+	stop    context.CancelFunc
+}
+
+// buildGraph builds ix's graph in the background, for a collection large
+// enough for comparing every passage to take a while.
+func (ix *index) buildGraph() {
+	if len(ix.passages) < graphFrom {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ix.stop = cancel
+	// The graph holds the embeddings of the length most have: the others
+	// were made by a model the collection no longer uses.
+	lengths := map[int]int{}
+	for _, p := range ix.passages {
+		lengths[len(p.vec)]++
+	}
+	most := 0
+	for n, k := range lengths {
+		if k > lengths[most] {
+			most = n
+		}
+	}
+	var vecs [][]int8
+	var norms []float32
+	for i, p := range ix.passages {
+		if len(p.vec) == most {
+			vecs, norms = append(vecs, p.vec), append(norms, p.norm)
+			ix.inGraph = append(ix.inGraph, i)
+		}
+	}
+	go func() {
+		if g := vecindex.Build(ctx, vecs, norms); g != nil {
+			ix.graph.Store(g)
+		}
+	}()
 }
 
 // indexCache keeps the embeddings of the collections searched last.
@@ -630,6 +709,13 @@ type indexCache struct {
 func (c *indexCache) forget(id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.dropLocked(id)
+}
+
+func (c *indexCache) dropLocked(id string) {
+	if ix := c.m[id]; ix != nil && ix.stop != nil {
+		ix.stop()
+	}
 	delete(c.m, id)
 }
 
@@ -658,7 +744,7 @@ func (c *indexCache) put(id string, ix *index) {
 				oldest = k
 			}
 		}
-		delete(c.m, oldest)
+		c.dropLocked(oldest)
 	}
 }
 
@@ -693,6 +779,7 @@ func (s *Service) loadIndex(ctx context.Context, c store.Collection) (*index, er
 		p.Vector = nil
 		ix.passages = append(ix.passages, indexed{Passage: p, vec: vec, norm: float32(math.Sqrt(sum))})
 	}
+	ix.buildGraph()
 	s.indexes.put(c.ID, ix)
 	return ix, nil
 }
@@ -707,13 +794,23 @@ func (s *Service) search(ctx context.Context, c store.Collection, emb store.Mode
 	if len(ix.passages) == 0 {
 		return nil, nil
 	}
-	e, err := s.Embed(ctx, emb, []string{query})
+	e, err := s.Embed(ctx, emb, []string{query}, runtime.Query)
 	if err != nil {
 		return nil, err
 	}
 	q := e.Vectors[0]
 	byMeaning := make([]scored, 0, len(ix.passages))
+	var hits []vecindex.Hit
+	if g := ix.graph.Load(); g != nil {
+		hits = g.Search(q, candidates, graphSearch)
+	}
+	for _, h := range hits {
+		byMeaning = append(byMeaning, scored{ix.passages[ix.inGraph[h.Index]].ID, float64(h.Similarity)})
+	}
 	for i := range ix.passages {
+		if hits != nil {
+			break // the graph found them
+		}
 		p := &ix.passages[i]
 		if len(p.vec) != len(q) || p.norm == 0 {
 			continue // made by another model's embedding, or empty
@@ -746,11 +843,15 @@ func (s *Service) search(ctx context.Context, c store.Collection, emb store.Mode
 	for id, sc := range merged {
 		all = append(all, scored{id, sc})
 	}
-	all = top(all, n)
 	byID := make(map[string]*indexed, len(ix.passages))
 	for i := range ix.passages {
 		byID[ix.passages[i].ID] = &ix.passages[i]
 	}
+	keep := n
+	if c.RerankModelID != "" {
+		keep = max(n, reranked)
+	}
+	all = top(all, keep)
 	out := make([]store.Passage, 0, len(all))
 	for _, h := range all {
 		p, ok := byID[h.id]
@@ -761,7 +862,36 @@ func (s *Service) search(ctx context.Context, c store.Collection, emb store.Mode
 		hit.DocumentName, hit.Score = ix.docs[p.DocumentID], h.score
 		out = append(out, hit)
 	}
-	return out, nil
+	if c.RerankModelID == "" || len(out) == 0 {
+		return out, nil
+	}
+	return s.rerank(ctx, c, query, out, n)
+}
+
+// rerank has collection c's re-ranker score hits against query and
+// returns up to n of them, best first, leaving out those unlikely to
+// answer it; each one's Score is its chance of answering.
+func (s *Service) rerank(ctx context.Context, c store.Collection, query string, hits []store.Passage, n int) ([]store.Passage, error) {
+	r, err := s.RerankModel(ctx, c.RerankModelID)
+	if connect.CodeOf(err) == connect.CodeNotFound {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("The re-ranker for "+c.Name+" is gone; choose another in its settings, or none."))
+	} else if err != nil {
+		return nil, err
+	}
+	texts := make([]string, len(hits))
+	for i, h := range hits {
+		texts[i] = h.Text
+	}
+	sc, err := s.Rank(ctx, r, query, texts)
+	if err != nil {
+		return nil, err
+	}
+	for i := range hits {
+		hits[i].Score = sc[i]
+	}
+	slices.SortStableFunc(hits, func(a, b store.Passage) int { return cmp.Compare(b.Score, a.Score) })
+	hits = slices.DeleteFunc(hits, func(p store.Passage) bool { return p.Score < minRelevance })
+	return hits[:min(n, len(hits))], nil
 }
 
 type scored struct {
@@ -951,7 +1081,7 @@ func (s *Service) read1(ctx context.Context, d store.Document) ([]store.Passage,
 	out := make([]store.Passage, 0, len(pieces))
 	for i := 0; i < len(pieces); i += embedBatch {
 		batch := pieces[i:min(i+embedBatch, len(pieces))]
-		e, err := s.Embed(ctx, emb, batch)
+		e, err := s.Embed(ctx, emb, batch, runtime.Document)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, "stopped"

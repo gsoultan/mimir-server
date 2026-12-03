@@ -30,12 +30,14 @@ import (
 
 // Collection is a team's set of documents to answer questions from.
 // EmbeddingModelID makes its passages' embeddings and is fixed;
-// LanguageModelID writes the answers.
+// LanguageModelID writes the answers; RerankModelID, when set, puts the
+// passages found in order.
 type Collection struct {
 	ID               string
 	Name             string
 	EmbeddingModelID string
 	LanguageModelID  string
+	RerankModelID    string
 	Instructions     string
 	CreatedBy        string
 	Created          time.Time
@@ -89,7 +91,7 @@ func (s *Store) DocumentPath(collectionID, id string) string {
 func fromCollection(r collection.Row) Collection {
 	return Collection{
 		ID: r.ID, Name: r.Name, EmbeddingModelID: r.EmbeddingModelID, LanguageModelID: r.LanguageModelID,
-		Instructions: r.Instructions, CreatedBy: r.CreatedBy, Created: r.CreateTime.UTC(), TeamID: r.TeamID.V,
+		RerankModelID: r.RerankModelID, Instructions: r.Instructions, CreatedBy: r.CreatedBy, Created: r.CreateTime.UTC(), TeamID: r.TeamID.V,
 	}
 }
 
@@ -118,6 +120,7 @@ func (s *Store) CreateCollection(ctx context.Context, c Collection) (Collection,
 	n.SetTeamID(c.TeamID)
 	n.SetEmbeddingModelID(c.EmbeddingModelID)
 	n.SetLanguageModelID(c.LanguageModelID)
+	n.SetRerankModelID(c.RerankModelID)
 	n.SetInstructions(c.Instructions)
 	n.SetCreatedBy(c.CreatedBy)
 	if _, err := n.Insert(ctx, s.ex); err != nil {
@@ -155,12 +158,13 @@ func (s *Store) ListCollections(ctx context.Context, teamID string) ([]Collectio
 	return out, nil
 }
 
-// UpdateCollection changes a collection's name, language model and
-// instructions.
+// UpdateCollection changes a collection's name, language model,
+// re-ranker and instructions.
 func (s *Store) UpdateCollection(ctx context.Context, c Collection) error {
 	m := collection.MutateKey(c.ID)
 	m.SetName(c.Name)
 	m.SetLanguageModelID(c.LanguageModelID)
+	m.SetRerankModelID(c.RerankModelID)
 	m.SetInstructions(c.Instructions)
 	if err := m.Update(ctx, s.ex); err != nil {
 		if errors.Is(err, runtime.ErrNoRow) {

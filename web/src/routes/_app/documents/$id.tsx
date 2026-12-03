@@ -267,6 +267,8 @@ function Settings({ collection: c, open, onClose }: { collection: Collection; op
   const queryClient = useQueryClient();
   const { data: models } = useSuspenseQuery(listModels);
   const language = models.models.filter((m) => m.language).map((m) => ({ value: m.id, label: m.name }));
+  const rerankers = models.models.filter((m) => m.architecture === "reranker").map((m) => ({ value: m.id, label: m.name }));
+  const [rerank, setRerank] = useState<string | null>(c.rerankModelId || null);
   const [name, setName] = useState(c.name);
   const [model, setModel] = useState<string | null>(c.languageModelId || null);
   const [instructions, setInstructions] = useState(c.instructions);
@@ -285,11 +287,13 @@ function Settings({ collection: c, open, onClose }: { collection: Collection; op
         <Select label={t("Model that answers")} data={language} value={model} onChange={setModel} allowDeselect={false} searchable />
         <TextInput label={t("Model that reads the documents")} value={c.embeddingModelName} disabled
           description={t("Fixed: the passages were read by it. Make a new collection to use another.")} />
+        {(rerankers.length > 0 || c.rerankModelId) && <Select label={t("Re-ranker")} placeholder={t("None: keep the order found")} clearable data={rerankers} value={rerank} onChange={setRerank} searchable
+          description={t("Optional: it reads the question with each passage found and keeps the ones that answer it, so answers rest on the right passages.")} />}
         <Textarea label={t("Instructions")} autosize minRows={2} maxLength={8000} value={instructions} onChange={(e) => setInstructions(e.currentTarget.value)} />
         <Group justify="flex-end">
           <Button variant="default" onClick={onClose}>{t("Cancel")}</Button>
           <Button loading={save.isPending} disabled={!name.trim() || !model}
-            onClick={() => save.mutate({ id: c.id, name: name.trim(), languageModelId: model!, instructions })}>{t("Save")}</Button>
+            onClick={() => save.mutate({ id: c.id, name: name.trim(), languageModelId: model!, rerankModelId: rerank ?? "", instructions })}>{t("Save")}</Button>
         </Group>
       </Stack>
     </Modal>

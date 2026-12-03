@@ -715,17 +715,31 @@ Webhooks fire `visit_plan.finished` and `visit_plan.failed`.
 policies, notes. Make a collection, pick the language model that answers
 and the one that reads the documents (it makes an embedding of each
 passage; it can't change later, as the passages were read by it), and drop
-in files: PDF (with text, not scans), Word (.docx), Markdown, web pages
+in files. The one that reads is best a **document search** model, a small
+embedding model made for finding passages (upload a ZIP of a Hugging Face
+folder such as `BAAI/bge-small-en-v1.5`, or `intfloat/multilingual-e5-small`
+for Indonesian): it is many times quicker than a language model and finds
+better passages, and the server puts the model's own query and passage
+prompts before each text. A language model can read too. Files can be
+PDF (with text, not scans), Word (.docx), Markdown, web pages
 (.html) or plain text, up to 64 MB each. The server reads them in the
 background: it cuts each into passages of a few paragraphs (a Markdown
 passage starts with its heading) and keeps them in PostgreSQL with their
 embeddings and a full-text index.
 
-A question is matched two ways, by meaning (its embedding against every
-passage's, held in memory for the four collections asked last; a
-collection holds up to 50,000 passages) and by words (PostgreSQL's
+A question is matched two ways, by meaning (its embedding against the
+passages', held in memory for the four collections asked last; a
+collection holds up to 50,000 passages, and one of 2,000 or more is
+searched through an HNSW graph built in the background, which finds the
+nearest without comparing every passage) and by words (PostgreSQL's
 full-text search, English stems), and the two rankings are merged by
-reciprocal rank fusion. The best five passages go to the language model
+reciprocal rank fusion. A collection can also have a **search re-ranker**
+(a cross-encoder such as `cross-encoder/ms-marco-MiniLM-L6-v2`, or
+`BAAI/bge-reranker-v2-m3` for Indonesian), which reads the question
+with each of the best 20 passages, puts them in order of how likely each
+answers it, and leaves out those under a 10% chance, so the language model
+says the documents don't hold the answer rather than guessing from
+passages about something else. The best five passages go to the language model
 with the collection's instructions and the rule to answer only from them,
 citing each as [1], [2]; a question too long for the model with all five
 is asked with fewer. The page streams the answer with each citation
@@ -952,7 +966,7 @@ print(client.chat.completions.create(model="tiny-llama", messages=[{"role": "use
 ```
 
 It serves `GET /v1/models`, `POST /v1/chat/completions`,
-`POST /v1/completions` and `POST /v1/embeddings`. Completions take
+`POST /v1/completions`, `POST /v1/embeddings` and `POST /v1/rerank`. Completions take
 `stream` (server-sent events, ending in `data: [DONE]`, and
 `stream_options.include_usage`), `max_tokens` or
 `max_completion_tokens`, `temperature`, `seed` and `stop` (up to four
@@ -974,9 +988,11 @@ call no tools: they leave offered tools unused and refuse a chat that
 requires one.
 
 `/v1/embeddings` turns `input`, a string or a list of up to 256, into an
-embedding each, for search and grouping: the mean of the model's last
-hidden states over the text's first 512 tokens, scaled to length 1, so
-the dot product of two says how alike they are. A fine-tune embeds with
+embedding each, for search and grouping, scaled to length 1, so the dot
+product of two says how alike they are: from a document search model, as
+the model makes it (texts go as they are, so add the prompts the model
+wants, such as E5's `query: `), or from a language model, the mean of its
+last hidden states over the text's first 512 tokens. A fine-tune embeds with
 its adapter. It takes `encoding_format` `float` or `base64`; `dimensions`
 must be left out or match the model's width, and lists of tokens aren't
 taken.
@@ -986,6 +1002,20 @@ curl localhost:8080/v1/embeddings \
   -H 'Authorization: Bearer mimir_...' \
   -H 'Content-Type: application/json' \
   -d '{"model": "tiny-llama", "input": ["Where is my order?", "Shipping times"]}'
+```
+
+`/v1/rerank` takes a search re-ranker's `model`, a `query` and up to 100
+`documents` (strings, or objects with a `text`), as Cohere's, Jina's and
+vLLM's do, and returns `results` best first: each document's `index`, its
+`relevance_score` (the chance it answers the query, from 0 to 1) and,
+unless `return_documents` is false, the `document`. `top_n` keeps the
+best few.
+
+```sh
+curl localhost:8080/v1/rerank \
+  -H 'Authorization: Bearer mimir_...' \
+  -H 'Content-Type: application/json' \
+  -d '{"model": "ms-marco-minilm", "query": "How long does delivery take?", "documents": ["Orders arrive in 3 to 5 days.", "We are closed on holidays."], "top_n": 1}'
 ```
 
 ### MCP: models for AI assistants

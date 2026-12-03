@@ -20,13 +20,15 @@ import (
 // passages' embeddings are made by EmbeddingModel, so deleting that model
 // deletes the collection; LanguageModelID, which writes the answers, is a
 // plain-text reference that can be changed, and asking fails while it
-// names a deleted model.
+// names a deleted model. RerankModelID, also plain text, is a re-ranker
+// that orders the passages found, or empty.
 type Collection struct {
 	Record
 	Named
 	TeamOwned
 	EmbeddingModel  Model
 	LanguageModelID string
+	RerankModelID   string
 	Instructions    string
 	CreatedBy       string
 }
@@ -34,6 +36,7 @@ type Collection struct {
 func (c *Collection) Schema(t *storm.Table) {
 	t.Col(&c.EmbeddingModel).OnDelete(storm.Cascade).Immutable() // indexed, for the cascade
 	t.Col(&c.LanguageModelID).Default("''")
+	t.Col(&c.RerankModelID).Default("''")
 	t.Col(&c.Instructions).Default("''")
 	t.Col(&c.CreatedBy).Default("''").Immutable()
 	// A team's collections, by name; also the team key's index.

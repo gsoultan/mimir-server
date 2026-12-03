@@ -57,8 +57,8 @@ message Collection {
   string name = 2;
   // api_name is what apps send as the model to the OpenAI-compatible API.
   string api_name = 3;
-  // embedding_model makes the passages' embeddings; language_model
-  // writes the answers. Both are language models on this server.
+  // embedding_model makes the passages' embeddings: an embedding model,
+  // or a language model. language_model writes the answers.
   string embedding_model_id = 4;
   string embedding_model_name = 5;
   string language_model_id = 6;
@@ -71,6 +71,11 @@ message Collection {
   int64 bytes = 11;
   string created_by = 12;
   google.protobuf.Timestamp create_time = 13;
+  // rerank_model, when set, is a re-ranker that reads the question with
+  // each passage found and puts the ones that answer it first, leaving
+  // out those that don't.
+  string rerank_model_id = 14;
+  string rerank_model_name = 15;
 }
 
 message Document {
@@ -98,8 +103,9 @@ message Passage {
   // number is the passage's place in its document, from 1.
   int32 number = 4;
   string text = 5;
-  // score says how well it matched, higher is better; only the order
-  // means anything.
+  // score says how well it matched, higher is better. In a collection
+  // with a re-ranker it is how likely the passage answers the question,
+  // from 0 to 1; otherwise only the order means anything.
   double score = 6;
 }
 
@@ -122,8 +128,11 @@ message GetCollectionResponse {
 message CreateCollectionRequest {
   string name = 1;
   string embedding_model_id = 2;
+  // language_model_id may be left out when the embedding model is a
+  // language model, which then writes the answers too.
   string language_model_id = 3;
   string instructions = 4;
+  string rerank_model_id = 5;
 }
 
 message CreateCollectionResponse {
@@ -135,6 +144,8 @@ message UpdateCollectionRequest {
   string name = 2;
   string language_model_id = 3;
   string instructions = 4;
+  // rerank_model_id changes the re-ranker when sent: "" for none.
+  optional string rerank_model_id = 5;
 }
 
 message UpdateCollectionResponse {

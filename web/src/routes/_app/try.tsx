@@ -86,6 +86,19 @@ function Try() {
       </Page>
     );
   }
+  if (arch?.output === "embeddings" || arch?.output === "relevance") {
+    return (
+      <Page title={t("Try a model")} intro={t("Document search models and re-rankers work inside a collection of documents.")}>
+        <div className="w-full sm:w-80">{pickModel}</div>
+        <Card withBorder padding="xl">
+          <Text mb="md">{arch.output === "embeddings"
+            ? t("Choose it as the model that reads the documents when you make a collection, then ask the collection a question to see which passages it finds.")
+            : t("Choose it as the re-ranker when you make a collection, or in a collection's settings, then ask the collection a question to see which passages it keeps.")}</Text>
+          <ButtonLink to="/documents">{t("Go to your documents")}</ButtonLink>
+        </Card>
+      </Page>
+    );
+  }
   // A model someone let run on devices can answer here, in the browser.
   const canDevice = device.supported && model.onDevice && !!arch;
   const onDevice = canDevice && where === "device";

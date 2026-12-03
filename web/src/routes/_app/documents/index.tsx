@@ -28,6 +28,9 @@ function Collections() {
   const { data: me } = useSuspenseQuery(whoAmI);
   const canWrite = me.permissions.includes("models.write");
   const language = models.models.filter((m) => m.language).map((m) => ({ value: m.id, label: m.name }));
+  const choice = (m: { id: string; name: string }) => ({ value: m.id, label: m.name });
+  const embedders = models.models.filter((m) => m.architecture === "text-embedding").map(choice);
+  const rerankers = models.models.filter((m) => m.architecture === "reranker").map(choice);
   const [adding, setAdding] = useState(false);
 
   return (
@@ -62,17 +65,24 @@ function Collections() {
           ))}
         </RowList>
       )}
-      <NewCollection open={adding} onClose={() => setAdding(false)} models={language} />
+      <NewCollection open={adding} onClose={() => setAdding(false)} models={language} embedders={embedders} rerankers={rerankers} />
     </Page>
   );
 }
 
-function NewCollection({ open, onClose, models }: { open: boolean; onClose: () => void; models: { value: string; label: string }[] }) {
+type Choice = { value: string; label: string };
+
+function NewCollection({ open, onClose, models, embedders, rerankers }: { open: boolean; onClose: () => void; models: Choice[]; embedders: Choice[]; rerankers: Choice[] }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [name, setName] = useState("");
-  const [embedding, setEmbedding] = useState<string | null>(models.at(0)?.value ?? null);
+  // Embedding models made for search come first: they find better
+  // passages, and faster, than a language model does.
+  const readers = [...embedders, ...models];
+  const [embedding, setEmbedding] = useState<string | null>(readers.at(0)?.value ?? null);
   const [answering, setAnswering] = useState<string | null>(null);
+  const [rerank, setRerank] = useState<string | null>(null);
+  const answerer = answering ?? (models.some((m) => m.value === embedding) ? embedding : models.at(0)?.value ?? null);
   const [instructions, setInstructions] = useState("");
   const create = useMutation(DocumentService.method.createCollection, {
     onSuccess: async (res) => {
@@ -82,7 +92,7 @@ function NewCollection({ open, onClose, models }: { open: boolean; onClose: () =
     },
   });
   const close = () => {
-    setName(""); setInstructions(""); setAnswering(null); create.reset();
+    setName(""); setInstructions(""); setAnswering(null); setRerank(null); create.reset();
     onClose();
   };
 
@@ -92,16 +102,18 @@ function NewCollection({ open, onClose, models }: { open: boolean; onClose: () =
         {create.error && <Alert color="red" icon={<IconAlertCircle />}>{message(create.error)}</Alert>}
         <TextInput label={t("Name")} placeholder={t("Shop handbook")} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)}
           description={t("Apps that speak the OpenAI API ask it by this name.")} data-autofocus />
-        <Select label={t("Model that answers")} data={models} value={answering ?? embedding} onChange={setAnswering} allowDeselect={false} searchable
+        <Select label={t("Model that answers")} data={models} value={answerer} onChange={setAnswering} allowDeselect={false} searchable
           description={t("It writes the answers from the passages found. You can change it later.")} />
-        <Select label={t("Model that reads the documents")} data={models} value={embedding} onChange={setEmbedding} allowDeselect={false} searchable
-          description={t("It turns each passage into numbers for finding it by meaning. It can't be changed later; a small model is quicker.")} />
+        <Select label={t("Model that reads the documents")} data={readers} value={embedding} onChange={setEmbedding} allowDeselect={false} searchable
+          description={t("It turns each passage into numbers for finding it by meaning. It can't be changed later; a document search model is quicker and finds better passages than a language model.")} />
+        {rerankers.length > 0 && <Select label={t("Re-ranker")} placeholder={t("None: keep the order found")} clearable data={rerankers} value={rerank} onChange={setRerank} searchable
+          description={t("Optional: it reads the question with each passage found and keeps the ones that answer it, so answers rest on the right passages.")} />}
         <Textarea label={t("Instructions")} placeholder={t("Answer our shop's customers in a friendly tone.")} autosize minRows={2} maxLength={8000}
           value={instructions} onChange={(e) => setInstructions(e.currentTarget.value)} description={t("Optional: who the answers are for, and how to write them.")} />
         <Group justify="flex-end">
           <Button variant="default" onClick={close}>{t("Cancel")}</Button>
-          <Button loading={create.isPending} disabled={!name.trim() || !embedding}
-            onClick={() => create.mutate({ name: name.trim(), embeddingModelId: embedding!, languageModelId: answering ?? embedding!, instructions })}>{t("Make it")}</Button>
+          <Button loading={create.isPending} disabled={!name.trim() || !embedding || !answerer}
+            onClick={() => create.mutate({ name: name.trim(), embeddingModelId: embedding!, languageModelId: answerer!, rerankModelId: rerank ?? "", instructions })}>{t("Make it")}</Button>
         </Group>
       </Stack>
     </Modal>

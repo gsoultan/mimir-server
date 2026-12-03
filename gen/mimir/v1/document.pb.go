@@ -28,22 +28,27 @@ type Collection struct {
 	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// api_name is what apps send as the model to the OpenAI-compatible API.
 	ApiName string `protobuf:"bytes,3,opt,name=api_name,json=apiName,proto3" json:"api_name,omitempty"`
-	// embedding_model makes the passages' embeddings; language_model
-	// writes the answers. Both are language models on this server.
+	// embedding_model makes the passages' embeddings: an embedding model,
+	// or a language model. language_model writes the answers.
 	EmbeddingModelId   string `protobuf:"bytes,4,opt,name=embedding_model_id,json=embeddingModelId,proto3" json:"embedding_model_id,omitempty"`
 	EmbeddingModelName string `protobuf:"bytes,5,opt,name=embedding_model_name,json=embeddingModelName,proto3" json:"embedding_model_name,omitempty"`
 	LanguageModelId    string `protobuf:"bytes,6,opt,name=language_model_id,json=languageModelId,proto3" json:"language_model_id,omitempty"`
 	LanguageModelName  string `protobuf:"bytes,7,opt,name=language_model_name,json=languageModelName,proto3" json:"language_model_name,omitempty"`
 	// instructions are added to the language model's, such as who the
 	// answers are for.
-	Instructions  string                 `protobuf:"bytes,8,opt,name=instructions,proto3" json:"instructions,omitempty"`
-	Documents     int32                  `protobuf:"varint,9,opt,name=documents,proto3" json:"documents,omitempty"`
-	Passages      int64                  `protobuf:"varint,10,opt,name=passages,proto3" json:"passages,omitempty"`
-	Bytes         int64                  `protobuf:"varint,11,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	CreatedBy     string                 `protobuf:"bytes,12,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
-	CreateTime    *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Instructions string                 `protobuf:"bytes,8,opt,name=instructions,proto3" json:"instructions,omitempty"`
+	Documents    int32                  `protobuf:"varint,9,opt,name=documents,proto3" json:"documents,omitempty"`
+	Passages     int64                  `protobuf:"varint,10,opt,name=passages,proto3" json:"passages,omitempty"`
+	Bytes        int64                  `protobuf:"varint,11,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	CreatedBy    string                 `protobuf:"bytes,12,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	CreateTime   *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	// rerank_model, when set, is a re-ranker that reads the question with
+	// each passage found and puts the ones that answer it first, leaving
+	// out those that don't.
+	RerankModelId   string `protobuf:"bytes,14,opt,name=rerank_model_id,json=rerankModelId,proto3" json:"rerank_model_id,omitempty"`
+	RerankModelName string `protobuf:"bytes,15,opt,name=rerank_model_name,json=rerankModelName,proto3" json:"rerank_model_name,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Collection) Reset() {
@@ -165,6 +170,20 @@ func (x *Collection) GetCreateTime() *timestamppb.Timestamp {
 		return x.CreateTime
 	}
 	return nil
+}
+
+func (x *Collection) GetRerankModelId() string {
+	if x != nil {
+		return x.RerankModelId
+	}
+	return ""
+}
+
+func (x *Collection) GetRerankModelName() string {
+	if x != nil {
+		return x.RerankModelName
+	}
+	return ""
 }
 
 type Document struct {
@@ -303,8 +322,9 @@ type Passage struct {
 	// number is the passage's place in its document, from 1.
 	Number int32  `protobuf:"varint,4,opt,name=number,proto3" json:"number,omitempty"`
 	Text   string `protobuf:"bytes,5,opt,name=text,proto3" json:"text,omitempty"`
-	// score says how well it matched, higher is better; only the order
-	// means anything.
+	// score says how well it matched, higher is better. In a collection
+	// with a re-ranker it is how likely the passage answers the question,
+	// from 0 to 1; otherwise only the order means anything.
 	Score         float64 `protobuf:"fixed64,6,opt,name=score,proto3" json:"score,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -563,10 +583,13 @@ type CreateCollectionRequest struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Name             string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	EmbeddingModelId string                 `protobuf:"bytes,2,opt,name=embedding_model_id,json=embeddingModelId,proto3" json:"embedding_model_id,omitempty"`
-	LanguageModelId  string                 `protobuf:"bytes,3,opt,name=language_model_id,json=languageModelId,proto3" json:"language_model_id,omitempty"`
-	Instructions     string                 `protobuf:"bytes,4,opt,name=instructions,proto3" json:"instructions,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// language_model_id may be left out when the embedding model is a
+	// language model, which then writes the answers too.
+	LanguageModelId string `protobuf:"bytes,3,opt,name=language_model_id,json=languageModelId,proto3" json:"language_model_id,omitempty"`
+	Instructions    string `protobuf:"bytes,4,opt,name=instructions,proto3" json:"instructions,omitempty"`
+	RerankModelId   string `protobuf:"bytes,5,opt,name=rerank_model_id,json=rerankModelId,proto3" json:"rerank_model_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CreateCollectionRequest) Reset() {
@@ -627,6 +650,13 @@ func (x *CreateCollectionRequest) GetInstructions() string {
 	return ""
 }
 
+func (x *CreateCollectionRequest) GetRerankModelId() string {
+	if x != nil {
+		return x.RerankModelId
+	}
+	return ""
+}
+
 type CreateCollectionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Collection    *Collection            `protobuf:"bytes,1,opt,name=collection,proto3" json:"collection,omitempty"`
@@ -677,8 +707,10 @@ type UpdateCollectionRequest struct {
 	Name            string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	LanguageModelId string                 `protobuf:"bytes,3,opt,name=language_model_id,json=languageModelId,proto3" json:"language_model_id,omitempty"`
 	Instructions    string                 `protobuf:"bytes,4,opt,name=instructions,proto3" json:"instructions,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// rerank_model_id changes the re-ranker when sent: "" for none.
+	RerankModelId *string `protobuf:"bytes,5,opt,name=rerank_model_id,json=rerankModelId,proto3,oneof" json:"rerank_model_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdateCollectionRequest) Reset() {
@@ -735,6 +767,13 @@ func (x *UpdateCollectionRequest) GetLanguageModelId() string {
 func (x *UpdateCollectionRequest) GetInstructions() string {
 	if x != nil {
 		return x.Instructions
+	}
+	return ""
+}
+
+func (x *UpdateCollectionRequest) GetRerankModelId() string {
+	if x != nil && x.RerankModelId != nil {
+		return *x.RerankModelId
 	}
 	return ""
 }
@@ -1420,7 +1459,7 @@ var File_mimir_v1_document_proto protoreflect.FileDescriptor
 
 const file_mimir_v1_document_proto_rawDesc = "" +
 	"\n" +
-	"\x17mimir/v1/document.proto\x12\bmimir.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14mimir/v1/model.proto\x1a\x17mimir/v1/training.proto\"\xd7\x03\n" +
+	"\x17mimir/v1/document.proto\x12\bmimir.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14mimir/v1/model.proto\x1a\x17mimir/v1/training.proto\"\xab\x04\n" +
 	"\n" +
 	"Collection\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -1438,7 +1477,9 @@ const file_mimir_v1_document_proto_rawDesc = "" +
 	"\n" +
 	"created_by\x18\f \x01(\tR\tcreatedBy\x12;\n" +
 	"\vcreate_time\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"createTime\"\xef\x02\n" +
+	"createTime\x12&\n" +
+	"\x0frerank_model_id\x18\x0e \x01(\tR\rrerankModelId\x12*\n" +
+	"\x11rerank_model_name\x18\x0f \x01(\tR\x0frerankModelName\"\xef\x02\n" +
 	"\bDocument\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcollection_id\x18\x02 \x01(\tR\fcollectionId\x12\x12\n" +
@@ -1471,21 +1512,24 @@ const file_mimir_v1_document_proto_rawDesc = "" +
 	"\n" +
 	"collection\x18\x01 \x01(\v2\x14.mimir.v1.CollectionR\n" +
 	"collection\x120\n" +
-	"\tdocuments\x18\x02 \x03(\v2\x12.mimir.v1.DocumentR\tdocuments\"\xab\x01\n" +
+	"\tdocuments\x18\x02 \x03(\v2\x12.mimir.v1.DocumentR\tdocuments\"\xd3\x01\n" +
 	"\x17CreateCollectionRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12,\n" +
 	"\x12embedding_model_id\x18\x02 \x01(\tR\x10embeddingModelId\x12*\n" +
 	"\x11language_model_id\x18\x03 \x01(\tR\x0flanguageModelId\x12\"\n" +
-	"\finstructions\x18\x04 \x01(\tR\finstructions\"P\n" +
+	"\finstructions\x18\x04 \x01(\tR\finstructions\x12&\n" +
+	"\x0frerank_model_id\x18\x05 \x01(\tR\rrerankModelId\"P\n" +
 	"\x18CreateCollectionResponse\x124\n" +
 	"\n" +
 	"collection\x18\x01 \x01(\v2\x14.mimir.v1.CollectionR\n" +
-	"collection\"\x8d\x01\n" +
+	"collection\"\xce\x01\n" +
 	"\x17UpdateCollectionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12*\n" +
 	"\x11language_model_id\x18\x03 \x01(\tR\x0flanguageModelId\x12\"\n" +
-	"\finstructions\x18\x04 \x01(\tR\finstructions\"P\n" +
+	"\finstructions\x18\x04 \x01(\tR\finstructions\x12+\n" +
+	"\x0frerank_model_id\x18\x05 \x01(\tH\x00R\rrerankModelId\x88\x01\x01B\x12\n" +
+	"\x10_rerank_model_id\"P\n" +
 	"\x18UpdateCollectionResponse\x124\n" +
 	"\n" +
 	"collection\x18\x01 \x01(\v2\x14.mimir.v1.CollectionR\n" +
@@ -1631,6 +1675,7 @@ func file_mimir_v1_document_proto_init() {
 	}
 	file_mimir_v1_model_proto_init()
 	file_mimir_v1_training_proto_init()
+	file_mimir_v1_document_proto_msgTypes[9].OneofWrappers = []any{}
 	file_mimir_v1_document_proto_msgTypes[21].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

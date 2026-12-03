@@ -210,11 +210,14 @@ type Embedded struct {
 	Tokens  int
 }
 
-// Embed has language model m make an embedding of each text: a list of
-// numbers whose dot product with another text's says how alike the two
-// are, for search and grouping. Each text counts up to
-// runtime.MaxEmbedTokens tokens; the rest is left out.
-func (s *Service) Embed(ctx context.Context, m store.Model, texts []string) (Embedded, error) {
+// Embed has model m, an embedding model or a language model, make an
+// embedding of each text: a list of numbers whose dot product with
+// another text's says how alike the two are, for search and grouping.
+// purpose picks the prompt an embedding model puts before the texts,
+// such as E5's "query: "; a language model takes none. Each text counts up
+// to the model's limit of tokens (runtime.MaxEmbedTokens for a language
+// model); the rest is left out.
+func (s *Service) Embed(ctx context.Context, m store.Model, texts []string, purpose runtime.Purpose) (Embedded, error) {
 	switch {
 	case len(texts) == 0:
 		return Embedded{}, invalid("Send at least one text to embed.")
@@ -239,11 +242,19 @@ func (s *Service) Embed(ctx context.Context, m store.Model, texts []string) (Emb
 			return Embedded{}, err
 		}
 	}
-	files, ver, err := s.languageFiles(ctx, m)
-	if err != nil {
-		return Embedded{}, err
+	var vecs [][]float32
+	var tokens int
+	var err error
+	if isEmbedding(m) {
+		vecs, tokens, err = s.cache.EmbedTexts(ctx, m.ID, m.WeightsVersion(), s.weightsOf(m), texts, purpose)
+	} else {
+		var files runtime.LanguageFiles
+		var ver string
+		if files, ver, err = s.languageFiles(ctx, m); err != nil {
+			return Embedded{}, err
+		}
+		vecs, tokens, err = s.cache.Embed(ctx, m.ID, ver, files, texts)
 	}
-	vecs, tokens, err := s.cache.Embed(ctx, m.ID, ver, files, texts)
 	switch {
 	case errors.Is(err, runtime.ErrBadInput):
 		return Embedded{}, invalid("%s.", strings.TrimPrefix(err.Error(), runtime.ErrBadInput.Error()+": "))
