@@ -99,3 +99,17 @@ func TestEncodeRowReportsUnreadableNumbers(t *testing.T) {
 		t.Fatal("Encode and EncodeRow differ")
 	}
 }
+
+func TestDetectKeepsNumberRange(t *testing.T) {
+	cols := Detect([]string{"n", "c"}, [][]string{{"3", "-1.5", "", "10"}, {"a", "b", "a", "a"}}, nil)
+	if c := cols[0]; c.Kind != Number || c.Min != -1.5 || c.Max != 10 {
+		t.Errorf("number column %+v: want range -1.5 to 10", c)
+	}
+	if c := cols[1]; c.Min != 0 || c.Max != 0 {
+		t.Errorf("category column %+v has a range", c)
+	}
+	hinted := Detect([]string{"n"}, [][]string{{"7", "x", "2"}}, map[string]Kind{"n": Number})
+	if c := hinted[0]; c.Min != 2 || c.Max != 7 {
+		t.Errorf("hinted number column %+v: want range 2 to 7", c)
+	}
+}

@@ -356,6 +356,45 @@ service PredictService {
   rpc ExplainModel(ExplainModelRequest) returns (ExplainModelResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // FindFlips looks for the smallest changes to a table row that would
+  // change the label a model picks for it: first one column at a time,
+  // then a few together. It suits models that read table rows and pick a
+  // label.
+  rpc FindFlips(FindFlipsRequest) returns (FindFlipsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message FindFlipsRequest {
+  string model_id = 1;
+  // fields are the row by column name, as for Predict.
+  map<string, string> fields = 2;
+}
+
+message FindFlipsResponse {
+  // label is the model's answer to the row as it is, and chance how sure
+  // it is of it, from 0 to 1.
+  string label = 1;
+  double chance = 2;
+  // flips are the changes found that give another answer, smallest
+  // first; empty when none was found within the columns' usual ranges.
+  repeated Flip flips = 3;
+}
+
+// Flip is a change to a row that gives another answer.
+message Flip {
+  repeated CellChange changes = 1;
+  // label is the answer after the change, and chance how sure the model
+  // is of it.
+  string label = 2;
+  double chance = 3;
+}
+
+// CellChange is one cell changed: column from the row's value to another.
+message CellChange {
+  string column = 1;
+  string from = 2;
+  string to = 3;
 }
 
 message ExplainRequest {
@@ -498,6 +537,10 @@ message Column {
   repeated string values = 3;
   // fill is what an empty cell of a number column reads as.
   double fill = 4;
+  // min and max are the smallest and largest numbers a number column held
+  // in the examples; both 0 for models taught before they were kept.
+  double min = 5;
+  double max = 6;
 }
 
 // ModelStatus says whether a model can answer.

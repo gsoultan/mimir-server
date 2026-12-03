@@ -7,7 +7,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { message } from "../api/client";
 import type { Architecture, Column, Model } from "../api/gen/mimir/v1/model_pb";
 import { percent } from "../lib/format";
+import { columnLabel as label } from "../lib/whatif";
 import { DrawPad, type DrawPadHandle } from "./DrawPad";
+import { WhatIf } from "./WhatIf";
 import { WhyAnswer } from "./Why";
 import { locale, t } from "../i18n";
 
@@ -383,15 +385,12 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
             <Text c="dimmed">{table ? t("{n1}, then press Ask. {n2}", { n1: wantsPhoto ? t("Pick a photo") : wantsSound ? t("Pick a sound") : t("Fill in the details"), n2: finds ? t("The answer draws a box around each {n1} it finds.", { n1: model.labels.slice(0, 12).join(", ") }) : outlines ? t("The answer outlines each {n1} it finds and says how much of the photo it covers.", { n1: model.labels.slice(0, 12).join(", ") }) : arch?.output === "number" ? t("The answer will be a number.") : pulls ? t("Paste a text. The answer pulls out each of: {n1}.", { n1: model.labels.join(", ") }) : several ? t("The answer will be a number for each of: {n1}{n2}.", { n1: model.labels.slice(0, 12).join(", "), n2: model.labels.length > 12 ? "…" : "" }) : ranked ? t("The answer lists the {topK} that fit best{n2}.", { topK, n2: model.labels.length <= 12 ? ` of: ${model.labels.join(", ")}` : "" }) : t("The answer will be one of: {n1}{n2}.", { n1: model.labels.slice(0, 12).join(", "), n2: model.labels.length > 12 ? "…" : "" }) }) : t("Draw one digit, 0 to 9, as big as the box. Then press \"What number is this?\"")}</Text>
           </Card>
         )}
+        {explainable && asked && predict.data && (predict.data.number || (best && !predict.data.values)) && (
+          <WhatIf key={JSON.stringify(asked)} model={model} columns={columns} asked={asked} first={predict.data} answer={answer} flips={!predict.data.number} />
+        )}
       </Stack>
     </div>
   );
-}
-
-// label turns a column name like air_temp_c into "Air temp c".
-function label(name: string) {
-  const s = name.replace(/[_-]+/g, " ").trim();
-  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 // Field is one column's input, shaped by what the column holds.
