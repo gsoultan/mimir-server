@@ -796,6 +796,24 @@ the API, `Search` returns its photos with their similarity as the score,
 `SortPhotos` sorts them, and `GetThumbnails` and `GetDocumentFile` return
 the photos to show.
 
+### Ask your data
+
+**Ask your data** (under Solutions) answers questions such as "Which
+customers in Surabaya will likely leave?" in plain words. A language
+model on the server reads the question and uses the same tools as MCP,
+in the same process: it looks at the models and datasets the person may
+use, picks a tool, writes its arguments, reads the result and answers.
+Every step is shown, with the rows it found as a table.
+
+Each step is written in a JSON shape, so a small model can't make up a
+tool, a model, a dataset or a label: the choices are the ones
+`list_models` found. It stops after six tools, and a step the model
+doesn't finish ends with the table found so far. Qwen 2.5 1.5B answers
+simple questions on a CPU in under a minute; a bigger model picks better
+steps. The page posts to `POST /api/ask-data`, which streams each step
+and the answer as lines of JSON; it needs a signed-in person who can
+chat with the language model.
+
 ### Why did it answer that
 
 For a model taught on a table, the Try page has **Why this answer?** under
@@ -1031,6 +1049,23 @@ and Llama 3.1 and later do it well; small models often don't. Collections
 call no tools: they leave offered tools unused and refuse a chat that
 requires one.
 
+Chats take `response_format` too: `{"type": "json_object"}` for any JSON
+object, or `{"type": "json_schema", "json_schema": {"name": ..., "schema":
+{...}}}` for an object of that JSON Schema. The model is told the shape,
+and while it writes, every token that would break the shape is left out,
+so the answer is always valid JSON of that shape (unless it runs into
+`max_tokens`, when `finish_reason` is `length`). Schemas may use `type`
+(one or a list), `properties`, `required`, `additionalProperties`,
+`items`, `minItems`, `maxItems`, `enum`, `const`, `anyOf` whose choices
+start differently (an object or a string, say) and `$ref` to `$defs`;
+formats, patterns, lengths and ranges aren't enforced. A chat can't ask
+for both tools and a JSON shape.
+
+Each answer reports in `usage.prompt_tokens_details.cached_tokens` how many
+of its prompt's tokens the model had already read for an earlier answer:
+a model keeps what each of its four chat slots read, so the next turn of a
+chat reads only the new message (see docs/capacity.md).
+
 `/v1/embeddings` turns `input`, a string or a list of up to 256, into an
 embedding each, for search and grouping, scaled to length 1, so the dot
 product of two says how alike they are: from a document search model, as
@@ -1091,6 +1126,10 @@ per-model access and limits apply as for every other call. The tools are:
   photo, in base64, for a model that looks at photos).
 - `score_table`: ask a model about up to 1,000 rows at once; a row it
   can't read gets an error of its own.
+- `score_dataset`: ask a model about the rows of a saved dataset, with
+  filters on its columns (`where`), a label to keep (`answer`), and the
+  surest answers first; up to 5,000 rows are scored and 100 returned.
+  The key needs to be able to edit datasets.
 - `search_documents`: the passages of a collection that best match a query.
 - `ask_documents`: an answer written from a collection, with its sources.
 
@@ -1128,6 +1167,20 @@ anything public.
   require `Authorization: Bearer <token>`; without it anyone who can reach
   the port can read them, and the console warns at start when it listens
   beyond loopback.
+
+### Helper models for faster chat
+
+A language model can answer faster with a helper: a much smaller language
+model of the same team (at most a quarter of its size, not a fine-tune)
+that writes with the same tokens, such as Qwen 2.5 0.5B beside Qwen 2.5
+7B. The helper guesses the next four tokens and the model checks them in
+one run, keeping the ones it would have written itself, so answers are the
+same as without it, only sooner. Upload the small model to the same team
+and the server finds it. On a GPU, where checking four tokens costs about
+as much as writing one, this is on by default. On processors it made a
+1.5B model slower (19.5 tokens a second alone, 15.3 with 0.5B guessing), so
+it is off there; `-helper-models` (`MIMIR_HELPER_MODELS`) is `auto` (the
+default), `on` or `off`.
 
 ### Batching predictions
 

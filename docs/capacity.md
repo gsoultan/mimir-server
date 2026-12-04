@@ -59,7 +59,23 @@ tokens:
 This is the limit that matters: **one console streams a 1B model's
 answers at about 2 tokens a second in total**, so it suits a few people
 trying a model, not a chat product. Up to four answers per model are
-written at once and the rest wait their turn. The same file runs at 14
+written at once and the rest wait their turn.
+
+Each of those four keeps what it read after its answer is done (the prompt
+cache), and a new answer takes the one whose conversation starts like its
+own. So the next turn of a chat reads only the new message, and questions
+that share instructions or document passages read them once. On a 4-core
+machine with Qwen 2.5 0.5B, the second turn of a 110-token chat had 99 of
+its tokens cached and wrote its first word in 0.13 s instead of 0.66 s.
+OpenAI-style answers count those tokens in
+`usage.prompt_tokens_details.cached_tokens`.
+
+On a GPU, a model is converted with four slots in one cache and the
+server reads the next token of every chat being answered in one run
+(continuous batching), which a GPU does in about the time of one. On
+processors that was slower (28 tokens a second in all for four chats,
+against 35 for four separate caches), so there each chat keeps a cache of
+its own. The same file runs at 14
 tokens/s in `mim-run` from mimir-model; the gap is in mimir's runtime,
 which rewrites the whole key-value cache for every token (see below).
 Run language models on workers to keep them off the console.
