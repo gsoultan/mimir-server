@@ -75,6 +75,10 @@ type Model struct {
 	// two answers is likelier. "" and 0 when it answers the likelier.
 	CutoffLabel   string
 	CutoffPercent int32
+	// ReviewBelow sends the answers a model is less than this percent
+	// sure of to its review queue, where people confirm or correct them;
+	// 0 sends none.
+	ReviewBelow int32
 }
 
 // Aggregates: how many models each team has, and how many are placed on
@@ -112,6 +116,7 @@ func (m *Model) Schema(t *storm.Table) {
 	t.Col(&m.RenewUse).Default("0")
 	t.Col(&m.CutoffLabel).Default("''")
 	t.Col(&m.CutoffPercent).Default("0")
+	t.Col(&m.ReviewBelow).Default("0")
 	// A team's models, newest first; also the team key's index.
 	t.Col(&m.Team).NoIndex()
 	t.Index(&m.Team, storm.Desc(&m.CreateTime), storm.Desc(&m.ID))
@@ -131,5 +136,6 @@ func (m *Model) Schema(t *storm.Table) {
 	t.Check(storm.RawSQL(`new_version_share >= 0 AND new_version_share <= 100`))
 	t.Check(storm.RawSQL(`renew_every_seconds >= 0 AND renew_every_seconds <= 31622400`))
 	t.Check(storm.RawSQL(between("renew_use", FileAsk, FileAdd)))
+	t.Check(storm.RawSQL(`review_below >= 0 AND review_below <= 99`))
 	t.Check(storm.RawSQL(`(cutoff_label = '' AND cutoff_percent = 0) OR (cutoff_label <> '' AND cutoff_percent >= 1 AND cutoff_percent <= 99)`))
 }

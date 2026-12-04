@@ -64,6 +64,9 @@ const (
 	// DatasetServiceRenewExamplesProcedure is the fully-qualified name of the DatasetService's
 	// RenewExamples RPC.
 	DatasetServiceRenewExamplesProcedure = "/mimir.v1.DatasetService/RenewExamples"
+	// DatasetServiceTeachCheckedAnswersProcedure is the fully-qualified name of the DatasetService's
+	// TeachCheckedAnswers RPC.
+	DatasetServiceTeachCheckedAnswersProcedure = "/mimir.v1.DatasetService/TeachCheckedAnswers"
 	// DatasetServiceListExampleFilesProcedure is the fully-qualified name of the DatasetService's
 	// ListExampleFiles RPC.
 	DatasetServiceListExampleFilesProcedure = "/mimir.v1.DatasetService/ListExampleFiles"
@@ -132,6 +135,11 @@ type DatasetServiceClient interface {
 	// stores the rows and queues a pass that continues from the model, put
 	// live only if it does at least as well.
 	RenewExamples(context.Context, *connect.Request[v1.RenewExamplesRequest]) (*connect.Response[v1.RenewExamplesResponse], error)
+	// TeachCheckedAnswers adds the model's answers that have feedback (sent
+	// by apps or given in its review queue) to its examples as rows, the
+	// right answer in the answer column, and queues a pass as RenewExamples
+	// does with use add. Rows already in the examples are left out.
+	TeachCheckedAnswers(context.Context, *connect.Request[v1.TeachCheckedAnswersRequest]) (*connect.Response[v1.TeachCheckedAnswersResponse], error)
 	// ListExampleFiles lists the files a model learned from, newest first.
 	ListExampleFiles(context.Context, *connect.Request[v1.ListExampleFilesRequest]) (*connect.Response[v1.ListExampleFilesResponse], error)
 	// SetRenewal sets when newer files of a model's examples are expected,
@@ -212,6 +220,12 @@ func NewDatasetServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(datasetServiceMethods.ByName("RenewExamples")),
 			connect.WithClientOptions(opts...),
 		),
+		teachCheckedAnswers: connect.NewClient[v1.TeachCheckedAnswersRequest, v1.TeachCheckedAnswersResponse](
+			httpClient,
+			baseURL+DatasetServiceTeachCheckedAnswersProcedure,
+			connect.WithSchema(datasetServiceMethods.ByName("TeachCheckedAnswers")),
+			connect.WithClientOptions(opts...),
+		),
 		listExampleFiles: connect.NewClient[v1.ListExampleFilesRequest, v1.ListExampleFilesResponse](
 			httpClient,
 			baseURL+DatasetServiceListExampleFilesProcedure,
@@ -230,18 +244,19 @@ func NewDatasetServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 
 // datasetServiceClient implements DatasetServiceClient.
 type datasetServiceClient struct {
-	listDatasets     *connect.Client[v1.ListDatasetsRequest, v1.ListDatasetsResponse]
-	getDataset       *connect.Client[v1.GetDatasetRequest, v1.GetDatasetResponse]
-	createDataset    *connect.Client[v1.CreateDatasetRequest, v1.CreateDatasetResponse]
-	deleteDataset    *connect.Client[v1.DeleteDatasetRequest, v1.DeleteDatasetResponse]
-	testQuery        *connect.Client[v1.TestQueryRequest, v1.TestQueryResponse]
-	refreshDataset   *connect.Client[v1.RefreshDatasetRequest, v1.RefreshDatasetResponse]
-	testBucket       *connect.Client[v1.TestBucketRequest, v1.TestBucketResponse]
-	checkDataset     *connect.Client[v1.CheckDatasetRequest, v1.CheckDatasetResponse]
-	makeRows         *connect.Client[v1.MakeRowsRequest, v1.MakeRowsResponse]
-	renewExamples    *connect.Client[v1.RenewExamplesRequest, v1.RenewExamplesResponse]
-	listExampleFiles *connect.Client[v1.ListExampleFilesRequest, v1.ListExampleFilesResponse]
-	setRenewal       *connect.Client[v1.SetRenewalRequest, v1.SetRenewalResponse]
+	listDatasets        *connect.Client[v1.ListDatasetsRequest, v1.ListDatasetsResponse]
+	getDataset          *connect.Client[v1.GetDatasetRequest, v1.GetDatasetResponse]
+	createDataset       *connect.Client[v1.CreateDatasetRequest, v1.CreateDatasetResponse]
+	deleteDataset       *connect.Client[v1.DeleteDatasetRequest, v1.DeleteDatasetResponse]
+	testQuery           *connect.Client[v1.TestQueryRequest, v1.TestQueryResponse]
+	refreshDataset      *connect.Client[v1.RefreshDatasetRequest, v1.RefreshDatasetResponse]
+	testBucket          *connect.Client[v1.TestBucketRequest, v1.TestBucketResponse]
+	checkDataset        *connect.Client[v1.CheckDatasetRequest, v1.CheckDatasetResponse]
+	makeRows            *connect.Client[v1.MakeRowsRequest, v1.MakeRowsResponse]
+	renewExamples       *connect.Client[v1.RenewExamplesRequest, v1.RenewExamplesResponse]
+	teachCheckedAnswers *connect.Client[v1.TeachCheckedAnswersRequest, v1.TeachCheckedAnswersResponse]
+	listExampleFiles    *connect.Client[v1.ListExampleFilesRequest, v1.ListExampleFilesResponse]
+	setRenewal          *connect.Client[v1.SetRenewalRequest, v1.SetRenewalResponse]
 }
 
 // ListDatasets calls mimir.v1.DatasetService.ListDatasets.
@@ -294,6 +309,11 @@ func (c *datasetServiceClient) RenewExamples(ctx context.Context, req *connect.R
 	return c.renewExamples.CallUnary(ctx, req)
 }
 
+// TeachCheckedAnswers calls mimir.v1.DatasetService.TeachCheckedAnswers.
+func (c *datasetServiceClient) TeachCheckedAnswers(ctx context.Context, req *connect.Request[v1.TeachCheckedAnswersRequest]) (*connect.Response[v1.TeachCheckedAnswersResponse], error) {
+	return c.teachCheckedAnswers.CallUnary(ctx, req)
+}
+
 // ListExampleFiles calls mimir.v1.DatasetService.ListExampleFiles.
 func (c *datasetServiceClient) ListExampleFiles(ctx context.Context, req *connect.Request[v1.ListExampleFilesRequest]) (*connect.Response[v1.ListExampleFilesResponse], error) {
 	return c.listExampleFiles.CallUnary(ctx, req)
@@ -335,6 +355,11 @@ type DatasetServiceHandler interface {
 	// stores the rows and queues a pass that continues from the model, put
 	// live only if it does at least as well.
 	RenewExamples(context.Context, *connect.Request[v1.RenewExamplesRequest]) (*connect.Response[v1.RenewExamplesResponse], error)
+	// TeachCheckedAnswers adds the model's answers that have feedback (sent
+	// by apps or given in its review queue) to its examples as rows, the
+	// right answer in the answer column, and queues a pass as RenewExamples
+	// does with use add. Rows already in the examples are left out.
+	TeachCheckedAnswers(context.Context, *connect.Request[v1.TeachCheckedAnswersRequest]) (*connect.Response[v1.TeachCheckedAnswersResponse], error)
 	// ListExampleFiles lists the files a model learned from, newest first.
 	ListExampleFiles(context.Context, *connect.Request[v1.ListExampleFilesRequest]) (*connect.Response[v1.ListExampleFilesResponse], error)
 	// SetRenewal sets when newer files of a model's examples are expected,
@@ -411,6 +436,12 @@ func NewDatasetServiceHandler(svc DatasetServiceHandler, opts ...connect.Handler
 		connect.WithSchema(datasetServiceMethods.ByName("RenewExamples")),
 		connect.WithHandlerOptions(opts...),
 	)
+	datasetServiceTeachCheckedAnswersHandler := connect.NewUnaryHandler(
+		DatasetServiceTeachCheckedAnswersProcedure,
+		svc.TeachCheckedAnswers,
+		connect.WithSchema(datasetServiceMethods.ByName("TeachCheckedAnswers")),
+		connect.WithHandlerOptions(opts...),
+	)
 	datasetServiceListExampleFilesHandler := connect.NewUnaryHandler(
 		DatasetServiceListExampleFilesProcedure,
 		svc.ListExampleFiles,
@@ -446,6 +477,8 @@ func NewDatasetServiceHandler(svc DatasetServiceHandler, opts ...connect.Handler
 			datasetServiceMakeRowsHandler.ServeHTTP(w, r)
 		case DatasetServiceRenewExamplesProcedure:
 			datasetServiceRenewExamplesHandler.ServeHTTP(w, r)
+		case DatasetServiceTeachCheckedAnswersProcedure:
+			datasetServiceTeachCheckedAnswersHandler.ServeHTTP(w, r)
 		case DatasetServiceListExampleFilesProcedure:
 			datasetServiceListExampleFilesHandler.ServeHTTP(w, r)
 		case DatasetServiceSetRenewalProcedure:
@@ -497,6 +530,10 @@ func (UnimplementedDatasetServiceHandler) MakeRows(context.Context, *connect.Req
 
 func (UnimplementedDatasetServiceHandler) RenewExamples(context.Context, *connect.Request[v1.RenewExamplesRequest]) (*connect.Response[v1.RenewExamplesResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.RenewExamples is not implemented"))
+}
+
+func (UnimplementedDatasetServiceHandler) TeachCheckedAnswers(context.Context, *connect.Request[v1.TeachCheckedAnswersRequest]) (*connect.Response[v1.TeachCheckedAnswersResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.TeachCheckedAnswers is not implemented"))
 }
 
 func (UnimplementedDatasetServiceHandler) ListExampleFiles(context.Context, *connect.Request[v1.ListExampleFilesRequest]) (*connect.Response[v1.ListExampleFilesResponse], error) {

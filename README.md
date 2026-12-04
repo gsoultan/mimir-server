@@ -835,6 +835,25 @@ when it has none, from the examples it learned from. In the API these are
 ask the model. Models that rank, and models of photos, sound or text,
 aren't explained.
 
+### Fair across groups, and the model report
+
+A table model's page has **Fair across groups**: pick a column of its
+examples (a region, a branch, an age band; it need not be one the model
+reads) and see how often the model was right for each group, on the rows
+its run kept aside for scoring, with the range each share likely falls in.
+The server splits the examples again exactly as the run did, so these are
+the same rows the run's score came from, and scores up to 2,000 of them. A
+number column is split into four bands of about as many rows each, and
+values past the twelve most common are gathered as others. A group of at
+least 20 rows that gets at least 10 points fewer right than the other
+rows, by more than chance explains, is called out. In the API this is
+`ModelService.CheckGroups`, which needs permission to ask the model.
+
+**Model report** on a model's page puts on one printable page what the
+model does, what it learned from, its scores with their ranges, the group
+check, whether its recent questions look different, and its limits.
+**Save as PDF** prints it without the app's menus.
+
 ### Versions
 
 Every model keeps the weights it has had as numbered versions: version 1
@@ -928,6 +947,18 @@ once a day per model; its versions and the keep-learning schedule are the
 places to act. `ModelService.GetModelQuality` returns the same counts.
 Answers are written in batches every few seconds; daily counts are kept
 for 400 days.
+
+A model that picks a label can also have its unsure answers checked by
+people: on its **Check answers** tab, turn on the review queue and set how
+sure it must be (say 70%). Answers it was less sure of wait there for up
+to 30 days, and **Right** or **It should be…** sends the same feedback an
+app would. **Teach it these answers** adds every checked answer, from the
+queue or from apps, to its examples as rows (the right answer in the
+answer column) and queues a keep-learning pass, put live only if it does
+at least as well; rows already in the examples are added once. In the API
+these are `ModelService.SetReviewBelow` and `ListReviews`, and
+`DatasetService.TeachCheckedAnswers`. A model that reads its examples from
+a database learns from the rows added there instead.
 
 Most apps never send the right answers back, so the server also watches
 the questions themselves. Every hour it compares the last 7 days'
