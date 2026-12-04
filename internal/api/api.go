@@ -946,6 +946,7 @@ func toProto(m store.Model) *mimirv1.Model {
 		BaseModelId:  m.BaseModelID,
 
 		NewVersionShare: int32(m.NewVersionShare),
+		ReviewBelow:     int32(m.ReviewBelow),
 		Renewal:         &mimirv1.Renewal{EverySeconds: int64(m.Renew.Every / time.Second), Use: mimirv1.FileUse(m.Renew.Use)},
 	}
 	if t := m.Trial; t.On() {
