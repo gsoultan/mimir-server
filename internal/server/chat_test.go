@@ -231,6 +231,24 @@ func TestOpenAI(t *testing.T) {
 		t.Fatalf("streamed chat with tools: %d %s", res.StatusCode, b)
 	}
 
+	// An answer in a JSON shape is JSON of that shape, whatever the tiny
+	// model would write; a shape it can't hold is refused.
+	res = call("POST", "/v1/chat/completions", key, `{"model":"tiny-llama","max_tokens":40,"messages":[{"role":"user","content":"Is it on?"}],"response_format":{"type":"json_schema","json_schema":{"name":"answer","schema":{"type":"object","properties":{"on":{"type":"boolean"}},"required":["on"],"additionalProperties":false}}}}`)
+	body = decode(res)
+	if res.StatusCode != 200 {
+		t.Fatalf("json answer: %d %v", res.StatusCode, body)
+	}
+	choice := body["choices"].([]any)[0].(map[string]any)
+	var shaped struct{ On *bool }
+	if err := json.Unmarshal([]byte(choice["message"].(map[string]any)["content"].(string)), &shaped); err != nil || shaped.On == nil || choice["finish_reason"] != "stop" {
+		t.Fatalf("json answer %v: %v", choice, err)
+	}
+	res = call("POST", "/v1/chat/completions", key, `{"model":"tiny-llama","messages":[{"role":"user","content":"Hi"}],"response_format":{"type":"json_schema","json_schema":{"schema":{"type":"string"}}}}`)
+	if res.StatusCode != 400 {
+		t.Errorf("a schema of a string: %d", res.StatusCode)
+	}
+	res.Body.Close()
+
 	res = call("POST", "/v1/completions", key, `{"model":"`+m.GetId()+`","prompt":"Once upon a time","max_tokens":4,"temperature":0}`)
 	body = decode(res)
 	if res.StatusCode != 200 || body["object"] != "text_completion" {

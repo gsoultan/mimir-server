@@ -106,7 +106,7 @@ func TestMCP(t *testing.T) {
 	if res := post(key, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); res.StatusCode != http.StatusAccepted {
 		t.Errorf("notification: %d", res.StatusCode)
 	}
-	if r := rpc("tools/list", `{}`); len(r.Result.Tools) != 5 {
+	if r := rpc("tools/list", `{}`); len(r.Result.Tools) != 6 {
 		t.Errorf("tools: %d", len(r.Result.Tools))
 	}
 
