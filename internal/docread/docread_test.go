@@ -23,7 +23,7 @@ import (
 
 func TestKindOf(t *testing.T) {
 	for name, want := range map[string]string{
-		"a.TXT": Text, "notes.md": Markdown, "page.htm": HTML, "Policy.docx": Docx, "x.pdf": PDF, "photo.png": "", "noext": "",
+		"a.TXT": Text, "notes.md": Markdown, "page.htm": HTML, "Policy.docx": Docx, "x.pdf": PDF, "photo.png": Photo, "clip.webm": "", "noext": "",
 	} {
 		if got := KindOf(name); got != want {
 			t.Errorf("KindOf(%q) = %q, want %q", name, got, want)
@@ -159,5 +159,36 @@ func TestSplit(t *testing.T) {
 	}
 	if got := Split("  \n\n ", Text); len(got) != 0 {
 		t.Errorf("passages of nothing: %q", got)
+	}
+}
+
+func TestSplitSaid(t *testing.T) {
+	long := strings.Repeat("word ", Target/5)
+	got := SplitSaid([]Said{
+		{0, 2, " Hello there. "},
+		{2, 4, "How are you?"},
+		{4, 5, "  "},
+		{11, 13, "After a pause."},
+		{13, 20, long},
+		{20, 21, "The end."},
+	})
+	want := []Said{
+		{0, 4, "Hello there. How are you?"},
+		{11, 13, "After a pause."},
+		{13, 20, strings.TrimSpace(long)},
+		{20, 21, "The end."},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d passages: %+v", len(got), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("passage %d: %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	for _, k := range []struct{ name, kind string }{{"call.WAV", Audio}, {"a.mp3", Audio}, {"p.jpeg", Photo}, {"p.PNG", Photo}, {"p.webp", ""}} {
+		if got := KindOf(k.name); got != k.kind {
+			t.Errorf("KindOf(%s) = %q, want %q", k.name, got, k.kind)
+		}
 	}
 }

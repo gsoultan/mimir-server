@@ -26,18 +26,28 @@ service DocumentService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
   rpc CreateCollection(CreateCollectionRequest) returns (CreateCollectionResponse);
-  // UpdateCollection changes a collection's name, language model and
-  // instructions. Its embedding model is fixed: the passages' embeddings
-  // were made by it.
+  // UpdateCollection changes a collection's name, language and speech
+  // models and instructions. Its embedding model is fixed: the passages'
+  // embeddings were made by it.
   rpc UpdateCollection(UpdateCollectionRequest) returns (UpdateCollectionResponse);
   // DeleteCollection removes a collection with its documents.
   rpc DeleteCollection(DeleteCollectionRequest) returns (DeleteCollectionResponse);
 
   // AddDocument adds a file to a collection. The server reads it in the
   // background: it is queued, then running, then succeeded (ready to
-  // answer from) or failed.
+  // answer from) or failed. A recording is written down by the
+  // collection's speech model first; a photo goes in a photo collection.
   rpc AddDocument(AddDocumentRequest) returns (AddDocumentResponse);
   rpc GetDocument(GetDocumentRequest) returns (GetDocumentResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // GetDocumentFile returns the file as it was added, to show a photo or
+  // play a recording.
+  rpc GetDocumentFile(GetDocumentFileRequest) returns (GetDocumentFileResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // GetThumbnails returns small JPGs of a photo collection's photos.
+  rpc GetThumbnails(GetThumbnailsRequest) returns (GetThumbnailsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
   rpc DeleteDocument(DeleteDocumentRequest) returns (DeleteDocumentResponse);
@@ -50,6 +60,12 @@ service DocumentService {
   // documents. The first message carries the sources, the next ones the
   // answer as it is written, and the last one has done set.
   rpc Ask(AskRequest) returns (stream AskResponse);
+  // SortPhotos gives each photo of a photo collection the label that
+  // fits it best, with no training: the photo search model compares the
+  // photos with the labels' words.
+  rpc SortPhotos(SortPhotosRequest) returns (SortPhotosResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 message Collection {
@@ -58,7 +74,9 @@ message Collection {
   // api_name is what apps send as the model to the OpenAI-compatible API.
   string api_name = 3;
   // embedding_model makes the passages' embeddings; language_model
-  // writes the answers. Both are language models on this server.
+  // writes the answers. Both are language models on this server, except
+  // in a photo collection, whose embedding model is a photo search model
+  // and which has no language model.
   string embedding_model_id = 4;
   string embedding_model_name = 5;
   string language_model_id = 6;
@@ -71,6 +89,13 @@ message Collection {
   int64 bytes = 11;
   string created_by = 12;
   google.protobuf.Timestamp create_time = 13;
+  // kind is "documents", to search and ask, or "photos", to find photos
+  // by words and sort them into labels.
+  string kind = 14;
+  // speech_model writes down the recordings added (WAV or MP3); empty
+  // when the collection takes none.
+  string speech_model_id = 15;
+  string speech_model_name = 16;
 }
 
 message Document {
@@ -78,7 +103,8 @@ message Document {
   string collection_id = 2;
   // name is the file's name.
   string name = 3;
-  // kind is "text", "markdown", "html", "docx" or "pdf".
+  // kind is "text", "markdown", "html", "docx", "pdf", "audio" (a
+  // recording, written down) or "photo".
   string kind = 4;
   int64 bytes = 5;
   JobStatus status = 6;
@@ -99,8 +125,13 @@ message Passage {
   int32 number = 4;
   string text = 5;
   // score says how well it matched, higher is better; only the order
-  // means anything.
+  // means anything. For a photo it is the similarity, -1 to 1; a good
+  // match is often above 0.25.
   double score = 6;
+  // start_seconds and end_seconds are when a recording's passage is
+  // said; both 0 for other files.
+  double start_seconds = 7;
+  double end_seconds = 8;
 }
 
 message ListCollectionsRequest {}
@@ -121,9 +152,16 @@ message GetCollectionResponse {
 
 message CreateCollectionRequest {
   string name = 1;
+  // embedding_model_id is a language model for a documents collection,
+  // or a photo search model for a photo collection.
   string embedding_model_id = 2;
   string language_model_id = 3;
   string instructions = 4;
+  // kind is "documents" (the default) or "photos".
+  string kind = 5;
+  // speech_model_id is a speech to text model that writes down the
+  // recordings added; empty for none.
+  string speech_model_id = 6;
 }
 
 message CreateCollectionResponse {
@@ -135,6 +173,10 @@ message UpdateCollectionRequest {
   string name = 2;
   string language_model_id = 3;
   string instructions = 4;
+  // speech_model_id, when set, changes the model that writes down the
+  // recordings added; "" for none. Recordings already added keep their
+  // transcripts.
+  optional string speech_model_id = 5;
 }
 
 message UpdateCollectionResponse {
@@ -149,8 +191,9 @@ message DeleteCollectionResponse {}
 
 message AddDocumentRequest {
   string collection_id = 1;
-  // name is the file's name; its extension says how to read it
-  // (.txt, .md, .html, .docx or .pdf).
+  // name is the file's name; its extension says how to read it (.txt,
+  // .md, .html, .docx or .pdf; .wav or .mp3 for a recording; .jpg, .png
+  // or .gif in a photo collection).
   string name = 2;
   bytes data = 3;
 }
@@ -161,10 +204,64 @@ message AddDocumentResponse {
 
 message GetDocumentRequest {
   string id = 1;
+  // passages asks for its passages too, in order: a recording's
+  // transcript.
+  bool passages = 2;
 }
 
 message GetDocumentResponse {
   Document document = 1;
+  repeated Passage passages = 2;
+}
+
+message GetDocumentFileRequest {
+  string id = 1;
+}
+
+message GetDocumentFileResponse {
+  string name = 1;
+  // content_type is the file's media type, such as image/jpeg.
+  string content_type = 2;
+  bytes data = 3;
+}
+
+message GetThumbnailsRequest {
+  // document_ids are photos of one or more collections, at most 100.
+  repeated string document_ids = 1;
+}
+
+message Thumbnail {
+  string document_id = 1;
+  // jpg is at most 320 pixels on its longer side.
+  bytes jpg = 2;
+}
+
+message GetThumbnailsResponse {
+  // thumbnails are of the photos that have one, in the order asked.
+  repeated Thumbnail thumbnails = 1;
+}
+
+message SortPhotosRequest {
+  string collection_id = 1;
+  // labels are two or more short texts, such as "a dress" and "a
+  // shirt", at most 64.
+  repeated string labels = 2;
+}
+
+message SortedPhoto {
+  string document_id = 1;
+  string document_name = 2;
+  // label is the index of the label that fits best.
+  int32 label = 3;
+  // chance is how sure the model is of it, 0 to 1: the labels share the
+  // photo out.
+  float chance = 4;
+}
+
+message SortPhotosResponse {
+  // photos are the collection's read photos, by name.
+  repeated SortedPhoto photos = 1;
+  int64 duration_micros = 2;
 }
 
 message DeleteDocumentRequest {
@@ -176,7 +273,8 @@ message DeleteDocumentResponse {}
 message SearchRequest {
   string collection_id = 1;
   string query = 2;
-  // limit is how many passages to return; 0 means 5, at most 20.
+  // limit is how many passages to return; 0 means 5, at most 20, or 60
+  // photos in a photo collection.
   int32 limit = 3;
 }
 

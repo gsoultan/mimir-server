@@ -21,7 +21,8 @@ service MediaService {
 message TranscribeRequest {
   string model_id = 1;
   // recording is a WAV file of 8 to 32-bit integer or float samples, at
-  // any rate, of up to two hours. Its channels are mixed into one.
+  // any rate, or an MP3 file, of up to two hours. Its channels are mixed
+  // into one.
   bytes recording = 2;
   // language is the code of the spoken language, such as "en", "de" or
   // "id"; empty to detect it.
