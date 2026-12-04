@@ -22,6 +22,7 @@ export const getModel = (id: string) => createQueryOptions(ModelService.method.g
 export const modelQuality = (modelId: string) => createQueryOptions(ModelService.method.getModelQuality, { modelId }, { transport });
 export const modelVersions = (modelId: string) => createQueryOptions(ModelService.method.listModelVersions, { modelId }, { transport });
 export const modelTrial = (modelId: string) => createQueryOptions(ModelService.method.getModelTrial, { modelId }, { transport });
+export const modelReviews = (modelId: string) => createQueryOptions(ModelService.method.listReviews, { modelId }, { transport });
 
 export const getAbout = createQueryOptions(SettingsService.method.getAbout, {}, { transport });
 export const getUpdates = createQueryOptions(SettingsService.method.getUpdates, {}, { transport });

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Fairness, a model report and a review queue
+
+- **Fair across groups** on a table model's page: how often it is right
+  for each group of a column you pick (region, branch, age band), on the
+  rows kept aside when it was taught, with a warning when a group does
+  much worse.
+- A one-page **Model report** to print or save as a PDF: what it does,
+  what it learned from, scores with their ranges, groups, changed
+  questions and limits.
+- A **review queue** for unsure answers: answers under a percent sure you
+  set wait on the model's **Check answers** tab to be confirmed or
+  corrected, which counts as feedback, and **Teach it these answers**
+  adds every checked answer to its examples and starts a pass.
+
 ### Recordings and photos
 
 - Documents collections take **recordings** (WAV, MP3, and in the web app

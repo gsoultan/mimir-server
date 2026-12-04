@@ -117,6 +117,9 @@ type Model struct {
 	// Cutoff is when a yes/no model says its label; off when it says
 	// whichever answer is likelier.
 	Cutoff Cutoff
+	// ReviewBelow is the percent sure under which its answers wait in the
+	// review queue for someone to confirm or correct; 0 queues none.
+	ReviewBelow int
 }
 
 // Cutoff has a yes/no model say Label whenever it gives it a chance of at
@@ -459,7 +462,8 @@ func fromModel(r model.Row) Model {
 			Every: time.Duration(r.RenewEverySeconds) * time.Second, Use: FileUse(r.RenewUse),
 			WarnedFor: r.RenewWarnedFor.V.UTC(),
 		},
-		Cutoff: Cutoff{Label: r.CutoffLabel, Percent: int(r.CutoffPercent)},
+		Cutoff:      Cutoff{Label: r.CutoffLabel, Percent: int(r.CutoffPercent)},
+		ReviewBelow: int(r.ReviewBelow),
 	}
 }
 

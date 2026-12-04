@@ -44,10 +44,14 @@ const (
 
 // answerLog holds answers until FlushAnswers writes them.
 type answerLog struct {
-	mu      sync.Mutex
-	pending []store.Answer
-	ids     map[string]bool
-	dropped int64
+	// flushing is held while a batch is written, so a flush returns only
+	// once every answer queued before it is in the store, even those
+	// another flush took first.
+	flushing sync.Mutex
+	mu       sync.Mutex
+	pending  []store.Answer
+	ids      map[string]bool
+	dropped  int64
 }
 
 // keepAnswer queues a for the store and returns its id, or "" when the
@@ -77,6 +81,8 @@ func (s *Service) keepAnswer(a store.Answer) string {
 // every few seconds and on shutdown.
 func (s *Service) FlushAnswers(ctx context.Context) error {
 	l := &s.answers
+	l.flushing.Lock()
+	defer l.flushing.Unlock()
 	l.mu.Lock()
 	batch, dropped := l.pending, l.dropped
 	l.pending, l.ids, l.dropped = nil, nil, 0
