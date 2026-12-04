@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"strconv"
 	"strings"
 
@@ -47,6 +46,7 @@ func badArgs(format string, a ...any) error {
 const instructions = `This server holds machine learning models trained on the user's own data, and collections of documents.
 Call list_models first to see the models and collections this key may use, and each model's columns.
 Ask a model about one case with predict, or about many at once with score_table, giving values by column name.
+Ask a model about the rows of a table dataset, filtered by column values, with score_dataset.
 Find passages in a collection with search_documents, or get an answer written from them, with numbered sources, with ask_documents.`
 
 // tool describes one tool to clients.
@@ -81,7 +81,7 @@ var (
 var tools = []tool{
 	{
 		Name: "list_models", Title: "List models",
-		Description: "Lists the models and document collections this key may use: for each model what it answers (a label, a number, several numbers, things found in a photo, or text) and the columns to give it.",
+		Description: "Lists the models, table datasets and document collections this key may use: for each model what it answers (a label, a number, several numbers, things found in a photo, or text) and the columns to give it, and each dataset's columns.",
 		InputSchema: object(nil, map[string]any{}), Annotations: readOnly,
 	},
 	{
@@ -99,6 +99,19 @@ var tools = []tool{
 		InputSchema: object([]string{"model", "rows"}, map[string]any{
 			"model": modelArg, "top_k": topKArg,
 			"rows": map[string]any{"type": "array", "maxItems": maxRows, "items": fieldsArg, "description": "The rows, each its values by column name."},
+		}),
+		Annotations: readOnly,
+	},
+	{
+		Name: "score_dataset", Title: "Score a dataset",
+		Description: fmt.Sprintf("Asks a model about the rows of a table dataset, up to %d after the filter, and returns the most telling ones with all their values: those the model gives the answer asked for, likeliest first, or the highest or lowest numbers. Use it for questions such as which customers in a city will likely leave.", maxScoredRows),
+		InputSchema: object([]string{"model", "dataset"}, map[string]any{
+			"model":   modelArg,
+			"dataset": map[string]any{"type": "string", "description": "The dataset's name or id, as list_models gives them."},
+			"where":   map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string", "maxLength": 100}, "description": "Keep only rows whose columns hold these values, by column name, such as {\"city\": \"Surabaya\"}."},
+			"answer":  map[string]any{"type": "string", "description": "Keep only rows the model gives this label, such as yes or will leave."},
+			"order":   map[string]any{"type": "string", "enum": []string{"most_likely", "highest", "lowest"}, "description": "most_likely (the default) puts the surest answers first; highest and lowest sort a number the model answers."},
+			"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "How many rows to return, up to 100; 20 when left out."},
 		}),
 		Annotations: readOnly,
 	},
@@ -125,10 +138,11 @@ var tools = []tool{
 }
 
 // calls runs each tool on its arguments.
-var calls = map[string]func(*handler, *http.Request, json.RawMessage) (any, error){
+var calls = map[string]func(*handler, context.Context, json.RawMessage) (any, error){
 	"list_models":      (*handler).listModels,
 	"predict":          (*handler).predict,
 	"score_table":      (*handler).scoreTable,
+	"score_dataset":    (*handler).scoreDataset,
 	"search_documents": (*handler).searchDocuments,
 	"ask_documents":    (*handler).askDocuments,
 }
@@ -187,8 +201,7 @@ func answers(architecture string) string {
 	return "label"
 }
 
-func (h *handler) listModels(r *http.Request, args json.RawMessage) (any, error) {
-	ctx := r.Context()
+func (h *handler) listModels(ctx context.Context, args json.RawMessage) (any, error) {
 	if err := decode(args, &struct{}{}); err != nil {
 		return nil, err
 	}
@@ -201,6 +214,7 @@ func (h *handler) listModels(r *http.Request, args json.RawMessage) (any, error)
 	}
 	out := struct {
 		Models      []modelInfo      `json:"models"`
+		Datasets    []datasetInfo    `json:"datasets"`
 		Collections []collectionInfo `json:"collections"`
 	}{Models: []modelInfo{}, Collections: []collectionInfo{}}
 	for _, m := range res.Msg.GetModels() {
@@ -222,6 +236,9 @@ func (h *handler) listModels(r *http.Request, args json.RawMessage) (any, error)
 			mi.Note = "A language model: use it through the OpenAI-compatible API at /v1, not predict."
 		}
 		out.Models = append(out.Models, mi)
+	}
+	if out.Datasets, err = h.datasets(ctx); err != nil {
+		return nil, err
 	}
 	cs, err := h.svc.Collections(ctx)
 	if err != nil {
@@ -368,8 +385,7 @@ func checkTopK(k int) error {
 	return nil
 }
 
-func (h *handler) predict(r *http.Request, args json.RawMessage) (any, error) {
-	ctx := r.Context()
+func (h *handler) predict(ctx context.Context, args json.RawMessage) (any, error) {
 	var in struct {
 		Model       string         `json:"model"`
 		Fields      map[string]any `json:"fields"`
@@ -409,8 +425,7 @@ type rowAnswer struct {
 	Error string `json:"error,omitempty"`
 }
 
-func (h *handler) scoreTable(r *http.Request, args json.RawMessage) (any, error) {
-	ctx := r.Context()
+func (h *handler) scoreTable(ctx context.Context, args json.RawMessage) (any, error) {
 	var in struct {
 		Model string           `json:"model"`
 		Rows  []map[string]any `json:"rows"`
@@ -498,8 +513,7 @@ type passage struct {
 	Score    float64 `json:"score,omitempty"`
 }
 
-func (h *handler) searchDocuments(r *http.Request, args json.RawMessage) (any, error) {
-	ctx := r.Context()
+func (h *handler) searchDocuments(ctx context.Context, args json.RawMessage) (any, error) {
 	var in struct {
 		Collection string `json:"collection"`
 		Query      string `json:"query"`
@@ -525,8 +539,7 @@ func (h *handler) searchDocuments(r *http.Request, args json.RawMessage) (any, e
 	return out, nil
 }
 
-func (h *handler) askDocuments(r *http.Request, args json.RawMessage) (any, error) {
-	ctx := r.Context()
+func (h *handler) askDocuments(ctx context.Context, args json.RawMessage) (any, error) {
 	var in struct {
 		Collection string `json:"collection"`
 		Question   string `json:"question"`

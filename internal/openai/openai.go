@@ -20,6 +20,7 @@
 package openai
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -242,6 +243,46 @@ type chatRequest struct {
 	Tools             []tool          `json:"tools"`
 	ToolChoice        json.RawMessage `json:"tool_choice"`
 	ParallelToolCalls *bool           `json:"parallel_tool_calls"`
+	ResponseFormat    *responseFormat `json:"response_format"`
+}
+
+// responseFormat is the shape a chat's answer must take: text, any JSON
+// object, or a JSON object of a schema.
+type responseFormat struct {
+	Type       string `json:"type"`
+	JSONSchema *struct {
+		Name   string          `json:"name"`
+		Schema json.RawMessage `json:"schema"`
+		Strict *bool           `json:"strict"`
+	} `json:"json_schema"`
+}
+
+// shape compiles the format, and returns what to tell the model so that
+// it means to write that shape too; nil for text.
+func (f *responseFormat) shape() (*runtime.JSONShape, string, error) {
+	if f == nil {
+		return nil, "", nil
+	}
+	switch f.Type {
+	case "", "text":
+		return nil, "", nil
+	case "json_object":
+		return runtime.AnyJSONObject, "Answer with one JSON object and nothing else.", nil
+	case "json_schema":
+		if f.JSONSchema == nil || len(f.JSONSchema.Schema) == 0 {
+			return nil, "", errors.New("response_format json_schema needs json_schema.schema")
+		}
+		sh, err := runtime.NewJSONShape(f.JSONSchema.Schema)
+		if err != nil {
+			return nil, "", errors.New(strings.TrimPrefix(err.Error(), runtime.ErrBadInput.Error()+": "))
+		}
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, f.JSONSchema.Schema); err != nil {
+			return nil, "", err
+		}
+		return sh, "Answer with one JSON object and nothing else, matching this JSON Schema:\n" + compact.String(), nil
+	}
+	return nil, "", fmt.Errorf("response_format type is text, json_object or json_schema, not %q", f.Type)
 }
 
 func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
@@ -270,6 +311,16 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
+	shape, shapeNote, err := req.ResponseFormat.shape()
+	if err != nil {
+		fail(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return
+	}
+	if shape != nil && tu != nil {
+		fail(w, http.StatusBadRequest, "invalid_request_error", "Use tools or a JSON response_format, not both: an answer that calls a tool isn't the JSON asked for.")
+		return
+	}
+	wr.JSON = shape
 	// System and developer messages, wherever they are, become the
 	// instructions; without any, the model's own apply. Earlier tool calls
 	// and their answers are written as the model writes and reads them,
@@ -307,6 +358,12 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 			system += "\n\n"
 		}
 		system += tu.instructions()
+	}
+	if shapeNote != "" {
+		if strings.TrimSpace(system) != "" {
+			system += "\n\n"
+		}
+		system += shapeNote
 	}
 	if strings.TrimSpace(system) != "" {
 		wr.Messages = append([]runtime.Message{{Role: runtime.RoleSystem, Content: system}}, wr.Messages...)
@@ -601,8 +658,14 @@ func finish(res api.Written) string {
 	return "length"
 }
 
-func usage(res api.Written) map[string]int {
-	return map[string]int{"prompt_tokens": res.PromptTokens, "completion_tokens": res.GeneratedTokens, "total_tokens": res.PromptTokens + res.GeneratedTokens}
+// usage counts the tokens of an answer as OpenAI does, with the prompt's
+// tokens the model had already read for an earlier answer as cached
+// tokens.
+func usage(res api.Written) map[string]any {
+	return map[string]any{
+		"prompt_tokens": res.PromptTokens, "completion_tokens": res.GeneratedTokens, "total_tokens": res.PromptTokens + res.GeneratedTokens,
+		"prompt_tokens_details": map[string]int{"cached_tokens": res.CachedTokens},
+	}
 }
 
 func newID(object string) string {

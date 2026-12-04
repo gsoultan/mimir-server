@@ -39,6 +39,7 @@ import (
 	"github.com/gsoultan/mimir-model/importer"
 
 	"github.com/gsoultan/mimir-server/internal/mapfile"
+	"github.com/gsoultan/mimir/tensor"
 )
 
 // Format is the kind of file an upload is.
@@ -58,6 +59,26 @@ const (
 // for more is cut to this, so its key-value cache stays a reasonable size
 // (about 100 MB for a 1B model).
 const Context = 4096
+
+// Slots is how many conversations a converted language model's key-value
+// cache holds at once on a GPU, each up to Context tokens long. The
+// server then writes the answers of that many chats in one run per
+// token, which a GPU does in about the time of one, so its cache is Slots
+// times the size of one conversation's. On processors, where a run of
+// several answers costs about as much as running them one after another,
+// and the slots' bigger cache makes every token slower, a model has one
+// slot and the server gives each chat a cache of its own instead (see
+// LanguageSlots).
+const Slots = 4
+
+// LanguageSlots is the number of slots a language model converted here
+// gets: Slots on a GPU, 1 on processors.
+func LanguageSlots() int {
+	if tensor.DefaultDevice().Name() == "cpu" {
+		return 1
+	}
+	return Slots
+}
 
 // ErrUnsupported reports a file that is not a model this package converts.
 // Its message says why, in words fit to show the person who uploaded it.
@@ -191,7 +212,7 @@ func buildLanguage(src *importer.Source, arch string) error {
 	if err != nil {
 		return unsupported("it doesn't describe a whole %s model: %s", arch, trim(err))
 	}
-	opts := importer.LlamaOptions{Context: min(c.MaxContext, Context), A8: true, Cache: mim.F16}
+	opts := importer.LlamaOptions{Context: min(c.MaxContext, Context), A8: true, Cache: mim.F16, Slots: LanguageSlots()}
 	if _, err := importer.BuildLlama(src, opts); err != nil {
 		return unsupported("%s", trim(err))
 	}

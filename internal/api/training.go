@@ -952,3 +952,50 @@ func canBalance(d store.Dataset, a arch.Architecture) bool {
 	cells := a.Learner != nil && (a.Learner.Cells != nil || a.Learner.Boxes != nil)
 	return d.Kind == store.DatasetTable && a.Target == arch.AnswerTarget && a.Answers() == arch.Class && !a.NumberTarget && len(d.Labels) >= 2 && !cells
 }
+
+// TableDatasets returns the caller's team's datasets that are tables, for
+// tools that read their rows; nil if the caller may not read datasets.
+func (s *Service) TableDatasets(ctx context.Context) ([]store.Dataset, error) {
+	p, _ := auth.From(ctx)
+	if !p.Can(auth.Required[mimirv1connect.DatasetServiceGetDatasetProcedure]) {
+		return nil, nil
+	}
+	ds, err := s.store.ListDatasets(ctx, p.Team())
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	out := ds[:0]
+	for _, d := range ds {
+		if d.Kind == store.DatasetTable || d.Kind == store.DatasetPhotoTable {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+// DatasetTable returns the rows of a table dataset of the caller's team,
+// as CSV with a header row.
+func (s *Service) DatasetTable(ctx context.Context, id string) (store.Dataset, []byte, error) {
+	p, _ := auth.From(ctx)
+	if !p.Can(auth.Required[mimirv1connect.DatasetServiceGetDatasetProcedure]) {
+		return store.Dataset{}, nil, connect.NewError(connect.CodePermissionDenied, errors.New("Only editors can read datasets."))
+	}
+	d, err := s.getDataset(ctx, id)
+	if err != nil {
+		return store.Dataset{}, nil, err
+	}
+	if d.Kind != store.DatasetTable && d.Kind != store.DatasetPhotoTable {
+		return store.Dataset{}, nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s isn't a table.", d.Name))
+	}
+	b, err := s.store.ReadDataset(d.ID)
+	if err == nil && d.Kind == store.DatasetPhotoTable {
+		var arc *training.Archive
+		if arc, err = training.OpenArchive(b); err == nil {
+			_, b, err = arc.Table()
+		}
+	}
+	if err != nil {
+		return store.Dataset{}, nil, s.internal(ctx, err)
+	}
+	return d, b, nil
+}
