@@ -30,6 +30,7 @@ import (
 
 	"github.com/gsoultan/mimir-server/gen/mimir/v1/mimirv1connect"
 	"github.com/gsoultan/mimir-server/internal/api"
+	"github.com/gsoultan/mimir-server/internal/askdata"
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/gpucloud"
 	"github.com/gsoultan/mimir-server/internal/mcp"
@@ -123,6 +124,7 @@ func Handler(svc *api.Service, st *store.Store, ui fs.FS, log *slog.Logger, opts
 	mux.Handle("GET "+gpucloud.ProgramPath, svc.ProgramHandler())
 	mux.Handle("/v1/", openai.Handler(svc, st, log))
 	mux.Handle(mcp.Path, mcp.Handler(svc, st, log))
+	mux.Handle(askdata.Path, askdata.New(svc, st, log).Handler())
 	mux.Handle(grpchealth.NewHandler(newHealthChecker(st.Ping), connect.WithInterceptors(metrics.Interceptor())))
 	mux.Handle("GET /healthz", liveHandler())
 	mux.Handle("GET /readyz", readyHandler(st.Ping, svc.Memory(), log))
@@ -185,6 +187,8 @@ func route(r *http.Request) string {
 		return "openai"
 	case p == mcp.Path:
 		return "mcp"
+	case p == "/api/ask-data":
+		return "ask-data"
 	case strings.HasPrefix(p, api.SSOPath):
 		return "sso"
 	}

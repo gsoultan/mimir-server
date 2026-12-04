@@ -138,6 +138,7 @@ func run() error {
 	env := envDefaults{}
 	exitWhenIdle := flag.Duration("exit-when-idle", env.duration("MIMIR_WORKER_EXIT_WHEN_IDLE", 0), "worker: stop once nothing has run for this long, such as 5m, for a machine rented by the minute; 0 keeps it running ($MIMIR_WORKER_EXIT_WHEN_IDLE). $"+worker.KeyEnv+", when set, is the worker's key, in place of the key file in -data")
 	predictTimeout := flag.Duration("predict-timeout", env.duration("MIMIR_PREDICT_TIMEOUT", api.DefaultPredictTimeout), "console: the longest one prediction may take, loading the model included, here or on a worker ($MIMIR_PREDICT_TIMEOUT)")
+	helperModels := flag.String("helper-models", envOr("MIMIR_HELPER_MODELS", string(api.HelpersAuto)), "console: whether a language model answers with a much smaller one of its team that writes with the same tokens guessing ahead: auto (on a GPU, where it is faster), on or off ($MIMIR_HELPER_MODELS)")
 	predictBatch := flag.Int("predict-batch", env.int("MIMIR_PREDICT_BATCH", runtime.DefaultBatching.Max), "console and worker: the most predictions to one model to run together as one batch when they queue up; 1 runs each alone ($MIMIR_PREDICT_BATCH)")
 	predictBatchWait := flag.Duration("predict-batch-wait", env.duration("MIMIR_PREDICT_BATCH_WAIT", runtime.DefaultBatching.Wait), "console and worker: how long a runner that found fewer than -predict-batch predictions waiting holds them for more before it runs; 0 runs at once ($MIMIR_PREDICT_BATCH_WAIT)")
 	workerIdle := flag.Duration("worker-idle-timeout", env.duration("MIMIR_WORKER_IDLE_TIMEOUT", cluster.DefaultIdleTimeout), "console: how long a worker may go silent (it heartbeats every 15s) before its link is dropped and its tasks fail ($MIMIR_WORKER_IDLE_TIMEOUT)")
@@ -365,6 +366,10 @@ func run() error {
 		os.Exit(2)
 	}
 	runtime.SetDefaultBatching(runtime.Batching{Max: *predictBatch, Wait: *predictBatchWait})
+	if err := api.SetHelperModels(api.HelperModels(*helperModels)); err != nil {
+		log.Error("-helper-models: " + err.Error())
+		os.Exit(2)
+	}
 	// The console keeps within a memory budget, so it slows down and sheds
 	// work rather than running out (see memguard).
 	memory := memguard.New(memguard.Config{Limit: memLimit, Log: log, Name: "console"})
