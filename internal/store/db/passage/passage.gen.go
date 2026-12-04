@@ -29,9 +29,11 @@ type Row struct {
 	Number       int32
 	Text         string
 	Vector       []byte
+	StartSeconds float64
+	EndSeconds   float64
 }
 
-const nCols = 8
+const nCols = 10
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -41,11 +43,12 @@ type Query struct {
 	nt   uint8
 	top  uint8 // top-level conjuncts, ANDed at compile time
 
-	strs             [6]string
-	nums             [6]int64
-	tims             [4]time.Time
-	byts             [2][]byte
-	ns, nn, ntm, nby uint8
+	strs                 [6]string
+	nums                 [6]int64
+	tims                 [4]time.Time
+	f64s                 [4]float64
+	byts                 [2][]byte
+	ns, nn, ntm, nf, nby uint8
 
 	anyStr     [3][]string
 	anyI32     [3][]int32
@@ -112,6 +115,10 @@ func (q *Query) cursor(col uint32, r Row) {
 		ok = runtime.Stash(q.strs[:], &q.ns, r.Text)
 	case 6:
 		ok = runtime.Stash(q.byts[:], &q.nby, r.Vector)
+	case 7:
+		ok = runtime.Stash(q.f64s[:], &q.nf, float64(r.StartSeconds))
+	case 8:
+		ok = runtime.Stash(q.f64s[:], &q.nf, float64(r.EndSeconds))
 	}
 	q.over = q.over || !ok
 }
@@ -247,6 +254,7 @@ type Pred struct {
 	num    int64
 	str    string
 	tim    time.Time
+	f64    float64
 	byt    []byte
 	anyStr []string
 	anyI32 []int32
@@ -265,7 +273,9 @@ var (
 	Number       = Int32Col{4}
 	Text         = TextCol{5}
 	Vector       = NullBytesCol{6}
-	Search       = TSVectorCol{7}
+	StartSeconds = Float64Col{7}
+	EndSeconds   = Float64Col{8}
+	Search       = TSVectorCol{9}
 )
 
 // TextCol addresses a text column.
@@ -350,6 +360,23 @@ func (h NullBytesCol) Eq(v []byte) Pred    { return Pred{col: h.c, op: runtime.O
 func (h NullBytesCol) NotEq(v []byte) Pred { return Pred{col: h.c, op: runtime.OpNotEq, byt: v} }
 func (h NullBytesCol) IsNull() Pred        { return Pred{col: h.c, op: runtime.OpIsNull} }
 func (h NullBytesCol) IsNotNull() Pred     { return Pred{col: h.c, op: runtime.OpIsNotNull} }
+
+// Float64Col addresses a float8 column.
+type Float64Col struct{ c uint8 }
+
+func (h Float64Col) Asc() Sort           { return ord(runtime.Asc, h.c) }
+func (h Float64Col) Desc() Sort          { return ord(runtime.Desc, h.c) }
+func (h Float64Col) AscNullsFirst() Sort { return ord(runtime.AscNullsFirst, h.c) }
+func (h Float64Col) DescNullsLast() Sort { return ord(runtime.DescNullsLast, h.c) }
+
+func (h Float64Col) Eq(v float64) Pred { return Pred{col: h.c, op: runtime.OpEq, f64: float64(v)} }
+func (h Float64Col) NotEq(v float64) Pred {
+	return Pred{col: h.c, op: runtime.OpNotEq, f64: float64(v)}
+}
+func (h Float64Col) Gt(v float64) Pred  { return Pred{col: h.c, op: runtime.OpGt, f64: float64(v)} }
+func (h Float64Col) Gte(v float64) Pred { return Pred{col: h.c, op: runtime.OpGte, f64: float64(v)} }
+func (h Float64Col) Lt(v float64) Pred  { return Pred{col: h.c, op: runtime.OpLt, f64: float64(v)} }
+func (h Float64Col) Lte(v float64) Pred { return Pred{col: h.c, op: runtime.OpLte, f64: float64(v)} }
 
 // TSVectorCol addresses a tsvector column.
 type TSVectorCol struct{ c uint8 }
@@ -487,7 +514,7 @@ func (q *Query) leaf(p Pred) {
 		}
 	default:
 		switch p.col {
-		case 0, 2, 3, 5, 7:
+		case 0, 2, 3, 5, 9:
 			ok = runtime.Stash(q.strs[:], &q.ns, p.str)
 		case 1:
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
@@ -495,6 +522,8 @@ func (q *Query) leaf(p Pred) {
 			ok = runtime.Stash(q.nums[:], &q.nn, p.num)
 		case 6:
 			ok = runtime.Stash(q.byts[:], &q.nby, p.byt)
+		case 7, 8:
+			ok = runtime.Stash(q.f64s[:], &q.nf, p.f64)
 		}
 	}
 	if !ok {
@@ -579,10 +608,22 @@ func (q Query) VectorEq(v []byte) Query              { return q.Where(Vector.Eq(
 func (q Query) VectorNotEq(v []byte) Query           { return q.Where(Vector.NotEq(v)) }
 func (q Query) VectorIsNull() Query                  { return q.Where(Vector.IsNull()) }
 func (q Query) VectorIsNotNull() Query               { return q.Where(Vector.IsNotNull()) }
+func (q Query) StartSecondsEq(v float64) Query       { return q.Where(StartSeconds.Eq(v)) }
+func (q Query) StartSecondsNotEq(v float64) Query    { return q.Where(StartSeconds.NotEq(v)) }
+func (q Query) StartSecondsGt(v float64) Query       { return q.Where(StartSeconds.Gt(v)) }
+func (q Query) StartSecondsGte(v float64) Query      { return q.Where(StartSeconds.Gte(v)) }
+func (q Query) StartSecondsLt(v float64) Query       { return q.Where(StartSeconds.Lt(v)) }
+func (q Query) StartSecondsLte(v float64) Query      { return q.Where(StartSeconds.Lte(v)) }
+func (q Query) EndSecondsEq(v float64) Query         { return q.Where(EndSeconds.Eq(v)) }
+func (q Query) EndSecondsNotEq(v float64) Query      { return q.Where(EndSeconds.NotEq(v)) }
+func (q Query) EndSecondsGt(v float64) Query         { return q.Where(EndSeconds.Gt(v)) }
+func (q Query) EndSecondsGte(v float64) Query        { return q.Where(EndSeconds.Gte(v)) }
+func (q Query) EndSecondsLt(v float64) Query         { return q.Where(EndSeconds.Lt(v)) }
+func (q Query) EndSecondsLte(v float64) Query        { return q.Where(EndSeconds.Lte(v)) }
 func (q Query) SearchMatches(v string) Query         { return q.Where(Search.Matches(v)) }
 func (q Query) SearchWebSearch(v string) Query       { return q.Where(Search.WebSearch(v)) }
 
-const selectPrefix = `SELECT "id", "create_time", "document_id", "collection_id", "number", "text", "vector" FROM "passages"`
+const selectPrefix = `SELECT "id", "create_time", "document_id", "collection_id", "number", "text", "vector", "start_seconds", "end_seconds" FROM "passages"`
 const countPrefix = `SELECT count(*) FROM "passages"`
 const existsPrefix = `SELECT 1 FROM "passages"`
 const existsSuffix = ` LIMIT 1`
@@ -624,6 +665,8 @@ var orderTable = [nCols][4]string{
 	{"\"number\"", "\"number\" DESC", "\"number\" ASC NULLS FIRST", "\"number\" DESC NULLS LAST"},
 	{"\"text\"", "\"text\" DESC", "\"text\" ASC NULLS FIRST", "\"text\" DESC NULLS LAST"},
 	{"\"vector\"", "\"vector\" DESC", "\"vector\" ASC NULLS FIRST", "\"vector\" DESC NULLS LAST"},
+	{"\"start_seconds\"", "\"start_seconds\" DESC", "\"start_seconds\" ASC NULLS FIRST", "\"start_seconds\" DESC NULLS LAST"},
+	{"\"end_seconds\"", "\"end_seconds\" DESC", "\"end_seconds\" ASC NULLS FIRST", "\"end_seconds\" DESC NULLS LAST"},
 	{"\"search\"", "\"search\" DESC", "\"search\" ASC NULLS FIRST", "\"search\" DESC NULLS LAST"},
 }
 
@@ -637,6 +680,8 @@ var identTable = [nCols]string{
 	"\"number\"",
 	"\"text\"",
 	"\"vector\"",
+	"\"start_seconds\"",
+	"\"end_seconds\"",
 	"\"search\"",
 }
 
@@ -660,7 +705,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [8][34]runtime.Frag{
+var fragTable = [10][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -749,6 +794,22 @@ var fragTable = [8][34]runtime.Frag{
 		runtime.OpIsNull:    {A: "\"vector\" IS NULL"},
 		runtime.OpIsNotNull: {A: "\"vector\" IS NOT NULL"},
 	},
+	{ // start_seconds
+		runtime.OpEq:    {A: "\"start_seconds\" = $"},
+		runtime.OpNotEq: {A: "\"start_seconds\" <> $"},
+		runtime.OpGt:    {A: "\"start_seconds\" > $"},
+		runtime.OpGte:   {A: "\"start_seconds\" >= $"},
+		runtime.OpLt:    {A: "\"start_seconds\" < $"},
+		runtime.OpLte:   {A: "\"start_seconds\" <= $"},
+	},
+	{ // end_seconds
+		runtime.OpEq:    {A: "\"end_seconds\" = $"},
+		runtime.OpNotEq: {A: "\"end_seconds\" <> $"},
+		runtime.OpGt:    {A: "\"end_seconds\" > $"},
+		runtime.OpGte:   {A: "\"end_seconds\" >= $"},
+		runtime.OpLt:    {A: "\"end_seconds\" < $"},
+		runtime.OpLte:   {A: "\"end_seconds\" <= $"},
+	},
 	{ // search
 		runtime.OpMatches:   {A: "\"search\" @@ plainto_tsquery($", B: ")"},
 		runtime.OpWebSearch: {A: "\"search\" @@ websearch_to_tsquery($", B: ")"},
@@ -834,7 +895,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"document_id\", \"collection_id\", \"number\", \"text\", \"vector\" FROM \"passages\""
+	distinctTail = ") \"id\", \"create_time\", \"document_id\", \"collection_id\", \"number\", \"text\", \"vector\", \"start_seconds\", \"end_seconds\" FROM \"passages\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1004,6 +1065,14 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 	r.Number = runtime.Int4(rv[4])
 	r.Text = sl.Str(rv[5])
 	r.Vector = runtime.Bytes(rv[6])
+	if len(rv[7]) != 8 {
+		return runtime.ShapeErr("start_seconds", "float8", 8, rv[7])
+	}
+	r.StartSeconds = runtime.Float8(rv[7])
+	if len(rv[8]) != 8 {
+		return runtime.ShapeErr("end_seconds", "float8", 8, rv[8])
+	}
+	r.EndSeconds = runtime.Float8(rv[8])
 	return nil
 }
 
@@ -1012,6 +1081,7 @@ type binder struct {
 	strs   [6]string
 	nums   [6]int64
 	tims   [4]time.Time
+	f64s   [4]float64
 	byts   [2][]byte
 	anyStr [3][]string
 	anyI32 [3][]int32
@@ -1041,7 +1111,7 @@ func putBinder(b *binder) {
 // own copies. Count and Exists stop here: they have no LIMIT or OFFSET.
 func (q Query) bindPreds(b *binder) []any {
 	v := b.vals[:0]
-	var ns, nn, ntm, nby, nas, nai32 uint8
+	var ns, nn, ntm, nf, nby, nas, nai32 uint8
 	for i := uint8(0); i < q.nt; i++ {
 		t := q.toks[i]
 		// A predicate's value or a keyset cursor's: both use the arenas.
@@ -1061,7 +1131,7 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		}
 		switch t.Col() {
-		case 0, 2, 3, 5, 7:
+		case 0, 2, 3, 5, 9:
 			v = runtime.Bind(v, b.strs[:], q.strs[:], &ns)
 		case 1:
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
@@ -1069,6 +1139,8 @@ func (q Query) bindPreds(b *binder) []any {
 			v = runtime.Bind(v, b.nums[:], q.nums[:], &nn)
 		case 6:
 			v = runtime.Bind(v, b.byts[:], q.byts[:], &nby)
+		case 7, 8:
+			v = runtime.Bind(v, b.f64s[:], q.f64s[:], &nf)
 		}
 	}
 	b.vals = v
@@ -1276,7 +1348,7 @@ func (q Query) Prepare(b *Binder) (string, []any) {
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "passages" ("id", "create_time", "document_id", "collection_id", "number", "text", "vector") VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING "id", "create_time", "document_id", "collection_id", "number", "text", "vector", "search"`
+const insertSQL = `INSERT INTO "passages" ("id", "create_time", "document_id", "collection_id", "number", "text", "vector", "start_seconds", "end_seconds") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING "id", "create_time", "document_id", "collection_id", "number", "text", "vector", "start_seconds", "end_seconds", "search"`
 
 const updatePrefix = `UPDATE "passages" SET `
 const deletePrefix = `DELETE FROM "passages"`
@@ -1311,9 +1383,11 @@ const (
 	iNumber       uint64 = 1 << 4
 	iText         uint64 = 1 << 5
 	iVector       uint64 = 1 << 6
+	iStartSeconds uint64 = 1 << 7
+	iEndSeconds   uint64 = 1 << 8
 )
 
-const nInsertable = 7
+const nInsertable = 9
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -1324,6 +1398,8 @@ var insCols = [nInsertable]string{
 	"\"number\"",
 	"\"text\"",
 	"\"vector\"",
+	"\"start_seconds\"",
+	"\"end_seconds\"",
 }
 
 // insParts and insPlaceholder come from the back end at build time; the
@@ -1332,7 +1408,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"passages\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"document_id\", \"collection_id\", \"number\", \"text\", \"vector\", \"search\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"document_id\", \"collection_id\", \"number\", \"text\", \"vector\", \"start_seconds\", \"end_seconds\", \"search\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -1351,7 +1427,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"document_id\", \"collection_id\", \"number\", \"text\", \"vector\", \"search\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"document_id\", \"collection_id\", \"number\", \"text\", \"vector\", \"start_seconds\", \"end_seconds\", \"search\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -1445,6 +1521,10 @@ func (n *Ins) insertArgs(args []any) []any {
 			args = append(args, n.row.Text)
 		case 6:
 			args = append(args, n.row.Vector)
+		case 7:
+			args = append(args, n.row.StartSeconds)
+		case 8:
+			args = append(args, n.row.EndSeconds)
 		}
 	}
 	return args
@@ -1483,6 +1563,16 @@ func (n *Ins) SetText(v string) {
 func (n *Ins) SetVector(v []byte) {
 	n.row.Vector = v
 	n.set |= iVector
+}
+
+func (n *Ins) SetStartSeconds(v float64) {
+	n.row.StartSeconds = v
+	n.set |= iStartSeconds
+}
+
+func (n *Ins) SetEndSeconds(v float64) {
+	n.row.EndSeconds = v
+	n.set |= iEndSeconds
 }
 
 // The conflict encoding: 0 none, 1 DO NOTHING on any unique index,
@@ -1648,7 +1738,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0x7f}
+		n := Ins{row: *r, set: 0x1ff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -1661,7 +1751,7 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 7)
+	args := make([]any, 0, 9)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.DocumentID)
@@ -1669,6 +1759,8 @@ func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
 	args = append(args, r.Number)
 	args = append(args, r.Text)
 	args = append(args, r.Vector)
+	args = append(args, r.StartSeconds)
+	args = append(args, r.EndSeconds)
 	rows, err := ex.Query(ctx, insertSQL, args)
 	if err != nil {
 		return err
@@ -1702,13 +1794,15 @@ var copyCols = []string{
 	"number",
 	"text",
 	"vector",
+	"start_seconds",
+	"end_seconds",
 }
 
 // rowSource walks a []Row for CopyFrom without copying any of it.
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [7]any
+	buf  [9]any
 }
 
 func (s *rowSource) Next() bool {
@@ -1727,6 +1821,8 @@ func (s *rowSource) Values() []any {
 	s.buf[4] = &r.Number
 	s.buf[5] = &r.Text
 	s.buf[6] = &r.Vector
+	s.buf[7] = &r.StartSeconds
+	s.buf[8] = &r.EndSeconds
 	return s.buf[:]
 }
 
@@ -1747,7 +1843,7 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0)
-	args := make([]any, 0, 7)
+	args := make([]any, 0, 9)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.DocumentID)
@@ -1755,6 +1851,8 @@ func InsertOp(r Row) runtime.BatchOp {
 	args = append(args, r.Number)
 	args = append(args, r.Text)
 	args = append(args, r.Vector)
+	args = append(args, r.StartSeconds)
+	args = append(args, r.EndSeconds)
 	return runtime.BatchOp{SQL: st.SQL, Args: args}
 }
 

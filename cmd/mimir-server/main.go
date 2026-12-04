@@ -36,6 +36,7 @@ import (
 	"syscall"
 	"time"
 
+	mim "github.com/gsoultan/mimir-model"
 	"github.com/gsoultan/mimir/backend/cpu"
 	"github.com/gsoultan/mimir/tensor"
 
@@ -148,9 +149,27 @@ func run() error {
 	memoryLimit := flag.String("memory-limit", os.Getenv("MIMIR_MEMORY_LIMIT"), "console and worker: the most memory this process lets itself use, such as 6GiB or 75% (of the container's or machine's memory), or off; as it nears it, loaded models are let go, training here waits or stops and goes back in the queue, and new model loads and uploads are turned away, so the process slows down instead of running out. Default: $GOMEMLIMIT, else 85% of the container's memory limit, else of the machine's ($MIMIR_MEMORY_LIMIT)")
 	updates := flag.Bool("updates", env.bool("MIMIR_UPDATES", true), "console: let admins check for new versions and install them from the About page, by hand or automatically; the server asks GitHub only when someone checks or automatic updates are on. false turns both off, for a server whose upgrades come from a package manager or a new image only ($MIMIR_UPDATES)")
 	bf16 := flag.Bool("bf16", env.bool("MIMIR_BF16", false), "console and worker: train and run models with bfloat16 matrix products on CPUs with Intel AMX (Xeon from Sapphire Rapids on), about 1.6 times faster training of deep table models for a tenth of a point of accuracy or less; elsewhere it changes nothing ($MIMIR_BF16)")
+	modelKeys := flag.String("trusted-model-keys", os.Getenv("MIMIR_TRUSTED_MODEL_KEYS"), "console: file of the public keys whose signed .mim files uploads may be, as mim-sign -keygen writes them (PEM, or one base64 key per line); a signed file by any other key, or one changed since it was signed, is refused ($MIMIR_TRUSTED_MODEL_KEYS)")
+	requireSigned := flag.Bool("require-signed-models", env.bool("MIMIR_REQUIRE_SIGNED_MODELS", false), "console: refuse every uploaded model that isn't a .mim file signed by one of -trusted-model-keys ($MIMIR_REQUIRE_SIGNED_MODELS)")
 	flag.Parse()
 	if err := env.err(); err != nil {
 		return err
+	}
+	signing := api.ModelSigning{Required: *requireSigned}
+	if *modelKeys != "" {
+		b, err := os.ReadFile(*modelKeys)
+		if err != nil {
+			return fmt.Errorf("-trusted-model-keys: %w", err)
+		}
+		if signing.Keys, err = mim.ParsePublicKeys(b); err != nil {
+			return fmt.Errorf("-trusted-model-keys: %w", err)
+		}
+		if len(signing.Keys) == 0 {
+			return fmt.Errorf("-trusted-model-keys: %s holds no keys", *modelKeys)
+		}
+	}
+	if err := signing.Validate(); err != nil {
+		return fmt.Errorf("-require-signed-models: %w", err)
 	}
 	if *trainingJobs < 0 || *webhookWorkers < 0 {
 		return errors.New("-training-jobs and -webhook-workers can't be negative")
@@ -397,6 +416,7 @@ func run() error {
 	svc.Pool.IdleTimeout = *workerIdle
 	svc.PredictTimeout = *predictTimeout
 	svc.MaxUploads = *maxUploads
+	svc.ModelSigning = signing
 	svc.SetModelCacheBytes(int64(max(*cacheMB, 0)) << 20)
 	svc.WatchMemory(memory)
 	svc.Pool.OnSample = svc.KeepSample

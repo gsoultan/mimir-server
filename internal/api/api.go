@@ -135,6 +135,9 @@ type Service struct {
 	// PredictTimeout bounds one prediction, here or on a worker, on top
 	// of the caller's own deadline; 0 means DefaultPredictTimeout.
 	PredictTimeout time.Duration
+	// ModelSigning says which signed and unsigned model files uploads
+	// may be (signing.go).
+	ModelSigning ModelSigning
 
 	memory      *memguard.Guard
 	memoryAlert atomic.Int64 // unix seconds of the last low-memory alert
@@ -363,6 +366,12 @@ func (s *Service) CreateModel(ctx context.Context, req *connect.Request[mimirv1.
 		if err != nil {
 			return nil, s.internal(ctx, err)
 		}
+		signed, err := s.checkSignature(mf.Bytes(), from)
+		if err != nil {
+			mf.Close()
+			s.log.InfoContext(ctx, "model file refused by its signature", "format", from, "error", err)
+			return nil, err
+		}
 		// The file says itself whether it holds a language model; one
 		// from GGUF always does.
 		kind := "mim"
@@ -381,13 +390,19 @@ func (s *Service) CreateModel(ctx context.Context, req *connect.Request[mimirv1.
 		} else if from != convert.Mim {
 			detail += ", converted from " + strings.ToUpper(string(from))
 		}
+		if signed != "" {
+			detail += ", " + signed
+		}
 		err = checkFile(&m, a, mf.Bytes())
 		mf.Close()
 		if err != nil {
 			s.log.InfoContext(ctx, "model file rejected", "architecture", a.Name, "format", from, "error", err)
 			return nil, invalid("This %s can't run here: %s.", fileName(from), strings.TrimPrefix(err.Error(), runtime.ErrBadWeights.Error()+": "))
 		}
-	} else if a.Custom {
+	} else if signed, err := s.checkWeightsSignature(weights, path); err != nil {
+		s.log.InfoContext(ctx, "weights refused by their signature", "architecture", a.Name, "error", err)
+		return nil, err
+	} else if detail += signed; a.Custom {
 		// Only its own code can read the weights; keep them as they are
 		// with what the uploader says the model reads and answers.
 		if err := customSpec(&m, a, msg.GetInputShape(), msg.GetLabels()); err != nil {

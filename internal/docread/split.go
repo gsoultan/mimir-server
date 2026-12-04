@@ -133,3 +133,45 @@ func atSpace(s string, n int) (string, string) {
 	}
 	return s[:i], s[i:]
 }
+
+// Said is a stretch of a recording and what was said in it, from
+// seconds Start to End.
+type Said struct {
+	Start, End float64
+	Text       string
+}
+
+// SplitSaid groups the stretches of a transcript into passages of about
+// Target characters, never splitting a stretch, each with when it starts
+// and ends. A passage also ends at a pause of more than a few seconds,
+// which often means a new topic.
+func SplitSaid(parts []Said) []Said {
+	const pause = 4 // seconds
+	var out []Said
+	var cur strings.Builder
+	var start, end float64
+	flush := func() {
+		if t := strings.TrimSpace(cur.String()); t != "" {
+			out = append(out, Said{Start: start, End: max(end, start), Text: t})
+		}
+		cur.Reset()
+	}
+	for _, p := range parts {
+		t := strings.Join(strings.Fields(p.Text), " ")
+		if t == "" {
+			continue
+		}
+		if cur.Len() > 0 && (cur.Len()+1+len(t) > Target || p.Start-end > pause) {
+			flush()
+		}
+		if cur.Len() == 0 {
+			start = max(p.Start, 0)
+		} else {
+			cur.WriteByte(' ')
+		}
+		cur.WriteString(t)
+		end = p.End
+	}
+	flush()
+	return out
+}

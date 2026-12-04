@@ -145,6 +145,8 @@ func _assertCollectionShape(m m0.Collection) {
 		m.LanguageModelID,
 		m.Instructions,
 		m.CreatedBy,
+		m.Kind,
+		m.SpeechModelID,
 	}
 }
 
@@ -354,6 +356,8 @@ func _assertPassageShape(m m0.Passage) {
 		m.Number,
 		m.Text,
 		m.Vector,
+		m.StartSeconds,
+		m.EndSeconds,
 		m.Search,
 	}
 }

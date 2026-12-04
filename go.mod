@@ -16,8 +16,9 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gsoultan/caduceus v0.2.3
 	github.com/gsoultan/mimir v0.4.5-0.20261129171854-dd7af3598040
-	github.com/gsoultan/mimir-model v0.5.0
+	github.com/gsoultan/mimir-model v0.5.1-0.20261203135136-f33cdb0904fb
 	github.com/gsoultan/storm/v2 v2.1.3
+	github.com/hajimehoshi/go-mp3 v0.3.4
 	github.com/ledongthuc/pdf v0.0.0-20261020125853-5e46805f718e
 	github.com/modal-labs/modal-client/go v0.11.1
 	github.com/prometheus/client_golang v1.25.0
