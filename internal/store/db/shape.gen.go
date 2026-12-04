@@ -321,6 +321,7 @@ func _assertModelShape(m m0.Model) {
 		m.RenewWarnedFor,
 		m.CutoffLabel,
 		m.CutoffPercent,
+		m.ReviewBelow,
 	}
 }
 

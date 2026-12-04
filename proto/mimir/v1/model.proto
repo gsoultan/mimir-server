@@ -104,6 +104,23 @@ service ModelService {
   // RunTestQuestions has one of a model's versions answer its test
   // questions, without known answers, and says which it got right.
   rpc RunTestQuestions(RunTestQuestionsRequest) returns (RunTestQuestionsResponse);
+  // CheckGroups splits how often a model that reads table rows is right by
+  // the groups in one column of its examples (a region, a branch, an age
+  // band), on the rows its run kept aside for scoring, and says which
+  // groups it does much worse on. The column need not be one the model
+  // reads.
+  rpc CheckGroups(CheckGroupsRequest) returns (CheckGroupsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // SetReviewBelow has a model that picks a label send the answers it is
+  // less sure of than a percent (1 to 99) to its review queue, where
+  // people confirm or correct them with SendFeedback. 0 turns it off.
+  rpc SetReviewBelow(SetReviewBelowRequest) returns (SetReviewBelowResponse);
+  // ListReviews lists a model's review queue, newest first: answers under
+  // its review_below percent with no feedback yet, kept 30 days.
+  rpc ListReviews(ListReviewsRequest) returns (ListReviewsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // KnownAnswer is an answer a table model gives without being asked, to
@@ -317,6 +334,96 @@ message SetModelCutoffRequest {
 
 message SetModelCutoffResponse {
   Model model = 1;
+}
+
+message SetReviewBelowRequest {
+  string model_id = 1;
+  int32 percent = 2;
+}
+
+message SetReviewBelowResponse {
+  Model model = 1;
+}
+
+message ListReviewsRequest {
+  string model_id = 1;
+}
+
+message ListReviewsResponse {
+  // answers are up to 50 answers waiting, newest first; waiting counts
+  // them all.
+  repeated ReviewAnswer answers = 1;
+  int64 waiting = 2;
+  // checked counts the kept answers with feedback and their questions by
+  // column: the rows TeachCheckedAnswers adds to its examples.
+  int64 checked = 3;
+}
+
+// ReviewAnswer is an answer waiting for someone to confirm or correct it.
+message ReviewAnswer {
+  // id is the prediction's id, for SendFeedback.
+  string id = 1;
+  google.protobuf.Timestamp time = 2;
+  string label = 3;
+  // confidence is how sure it was, from 0 to 1.
+  double confidence = 4;
+  // fields are the question by column name.
+  map<string, string> fields = 5;
+}
+
+message CheckGroupsRequest {
+  string model_id = 1;
+  // column is the examples' column to split by; empty picks a likely one.
+  string column = 2;
+}
+
+message CheckGroupsResponse {
+  // column is the column split by; columns are every column it can be
+  // split by, the answer column left out.
+  string column = 1;
+  repeated string columns = 2;
+  // number says the model answers with a number: right then means within
+  // 10% of the real answer.
+  bool number = 3;
+  // rows is how many held-out rows were scored; at most 2,000 are.
+  int32 rows = 4;
+  // The share right over all rows, with the range it likely falls in on
+  // new rows, 95% of the time.
+  double right = 5;
+  double right_low = 6;
+  double right_high = 7;
+  // groups are the column's groups, most rows first. A number column is
+  // split into four bands of about as many rows each.
+  repeated GroupScore groups = 8;
+  // banded says the groups are bands of a number column.
+  bool banded = 9;
+  // held_out_by names the date column whose latest rows were kept aside;
+  // empty when they were picked at random.
+  string held_out_by = 10;
+}
+
+// GroupScore is how often a model is right for one group of rows.
+message GroupScore {
+  // name is the group's value; empty for rows with nothing in the column.
+  // A band of a number column is from low up to, but not including, high
+  // (low_open or high_open when that side has no end); name is then
+  // empty.
+  string name = 1;
+  double low = 2;
+  double high = 3;
+  bool low_open = 4;
+  bool high_open = 5;
+  // other says this group gathers the less common values.
+  bool other = 6;
+  int32 rows = 7;
+  double right = 8;
+  double right_low = 9;
+  double right_high = 10;
+  // few says there are too few rows (under 20) to tell how it does.
+  bool few = 11;
+  // worse says it does much worse than the other rows: at least 10 points
+  // lower, by more than chance with this many rows explains.
+  bool worse = 12;
 }
 
 message GetModelQualityRequest {
@@ -704,6 +811,9 @@ message Model {
   // (SetModelCutoff); unset when it says whichever is likelier, or when
   // the cut-off saved no longer fits the labels it answers now.
   Cutoff cutoff = 26;
+  // review_below is the percent sure under which its answers wait in its
+  // review queue (ListReviews); 0 when it has none.
+  int32 review_below = 27;
 }
 
 // FileUse says how a newer file's rows join a model's examples.
