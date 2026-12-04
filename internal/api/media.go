@@ -51,13 +51,8 @@ func (s *Service) mediaModel(ctx context.Context, id string, want arch.Output) (
 	if err != nil {
 		return store.Model{}, err
 	}
-	a, ok := arch.Lookup(m.Architecture)
-	if !ok || a.Answers() != want {
-		what := map[arch.Output]string{arch.Transcript: "a speech to text model", arch.Matches: "a photo search model"}[want]
-		return store.Model{}, invalid("%s isn't %s.", m.Name, what)
-	}
-	if !s.Local {
-		return store.Model{}, connect.NewError(connect.CodeUnavailable, errors.New(a.Title+" models run on the console itself, and this server leaves running models to workers. Start it as standalone to use them."))
+	if err := s.checkMedia(m, want); err != nil {
+		return store.Model{}, err
 	}
 	if p, ok := auth.From(ctx); ok {
 		if err := s.admit(ctx, p); err != nil {
@@ -65,6 +60,71 @@ func (s *Service) mediaModel(ctx context.Context, id string, want arch.Output) (
 		}
 	}
 	return m, nil
+}
+
+// checkMedia says why model m can't be asked for want here, if it can't.
+func (s *Service) checkMedia(m store.Model, want arch.Output) error {
+	a, ok := arch.Lookup(m.Architecture)
+	if !ok || a.Answers() != want {
+		what := map[arch.Output]string{arch.Transcript: "a speech to text model", arch.Matches: "a photo search model"}[want]
+		return invalid("%s isn't %s.", m.Name, what)
+	}
+	if !s.Local {
+		return connect.NewError(connect.CodeUnavailable, errors.New(a.Title+" models run on the console itself, and this server leaves running models to workers. Start it as standalone to use them."))
+	}
+	return nil
+}
+
+// SpeechModel returns the speech to text model with id, or with API
+// name ref, that the caller may ask.
+func (s *Service) SpeechModel(ctx context.Context, ref string) (store.Model, error) {
+	if store.ValidID(ref) {
+		return s.mediaModel(ctx, ref, arch.Transcript)
+	}
+	p, _ := auth.From(ctx)
+	all, err := s.store.List(ctx, p.Team())
+	if err != nil {
+		return store.Model{}, s.internal(ctx, err)
+	}
+	var found []store.Model
+	for _, m := range all {
+		if a, ok := arch.Lookup(m.Architecture); ok && a.Answers() == arch.Transcript && p.Access.Allows(m.ID) && APIName(m.Name) == ref {
+			found = append(found, m)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return store.Model{}, connect.NewError(connect.CodeNotFound, errors.New("There's no speech to text model called "+ref+" that this key may use."))
+	case 1:
+		return s.mediaModel(ctx, found[0].ID, arch.Transcript)
+	}
+	return store.Model{}, invalid("Several speech to text models are called %s; send the model's id instead.", ref)
+}
+
+// Heard is what a speech model wrote down, and how long it took.
+type Heard struct {
+	runtime.Heard
+	Duration time.Duration
+}
+
+// Listen has speech model m write down a WAV or MP3 recording.
+func (s *Service) Listen(ctx context.Context, m store.Model, rec []byte, lang string, translate bool) (Heard, error) {
+	lang = strings.ToLower(strings.TrimSpace(lang))
+	switch {
+	case len(rec) == 0:
+		return Heard{}, invalid("Send a recording to write down.")
+	case len(lang) > 16:
+		return Heard{}, invalid("A language is a short code such as en or de.")
+	}
+	start := time.Now()
+	h, err := s.cache.Transcribe(ctx, m.ID, m.WeightsVersion(), s.weightsOf(m), rec, runtime.Hearing{Language: lang, Translate: translate})
+	if err != nil {
+		return Heard{}, s.mediaError(ctx, err)
+	}
+	for i := range h.Segments {
+		h.Segments[i].End = min(h.Segments[i].End, h.Seconds)
+	}
+	return Heard{Heard: h, Duration: time.Since(start)}, nil
 }
 
 // mediaError turns a failed run into what to tell the caller.
@@ -97,25 +157,20 @@ func (s *Service) weightsOf(m store.Model) runtime.Loader {
 // Transcribe writes down what is said in a recording.
 func (s *Service) Transcribe(ctx context.Context, req *connect.Request[mimirv1.TranscribeRequest]) (*connect.Response[mimirv1.TranscribeResponse], error) {
 	msg := req.Msg
-	lang := strings.ToLower(strings.TrimSpace(msg.GetLanguage()))
-	switch {
-	case len(msg.GetRecording()) == 0:
+	if len(msg.GetRecording()) == 0 {
 		return nil, invalid("Send a recording to write down.")
-	case len(lang) > 16:
-		return nil, invalid("A language is a short code such as en or de.")
 	}
 	m, err := s.mediaModel(ctx, msg.GetModelId(), arch.Transcript)
 	if err != nil {
 		return nil, err
 	}
-	start := time.Now()
-	h, err := s.cache.Transcribe(ctx, m.ID, m.WeightsVersion(), s.weightsOf(m), msg.GetRecording(), runtime.Hearing{Language: lang, Translate: msg.GetTranslate()})
+	h, err := s.Listen(ctx, m, msg.GetRecording(), msg.GetLanguage(), msg.GetTranslate())
 	if err != nil {
-		return nil, s.mediaError(ctx, err)
+		return nil, err
 	}
-	out := &mimirv1.TranscribeResponse{Text: h.Text(), Language: h.Language, Seconds: h.Seconds, DurationMicros: time.Since(start).Microseconds()}
+	out := &mimirv1.TranscribeResponse{Text: h.Text(), Language: h.Language, Seconds: h.Seconds, DurationMicros: h.Duration.Microseconds()}
 	for _, p := range h.Segments {
-		out.Parts = append(out.Parts, &mimirv1.TranscriptPart{Start: p.Start, End: min(p.End, h.Seconds), Text: p.Text})
+		out.Parts = append(out.Parts, &mimirv1.TranscriptPart{Start: p.Start, End: p.End, Text: p.Text})
 	}
 	return connect.NewResponse(out), nil
 }

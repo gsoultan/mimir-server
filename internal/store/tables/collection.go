@@ -31,6 +31,12 @@ type Collection struct {
 	RerankModelID   string
 	Instructions    string
 	CreatedBy       string
+	// Kind is "documents", searched and asked, or "photos", searched by
+	// words with a photo search model as its EmbeddingModel.
+	Kind string
+	// SpeechModelID writes down the recordings added to a documents
+	// collection; "" when it takes none.
+	SpeechModelID string
 }
 
 func (c *Collection) Schema(t *storm.Table) {
@@ -39,6 +45,9 @@ func (c *Collection) Schema(t *storm.Table) {
 	t.Col(&c.RerankModelID).Default("''")
 	t.Col(&c.Instructions).Default("''")
 	t.Col(&c.CreatedBy).Default("''").Immutable()
+	t.Col(&c.Kind).Default("'documents'").Immutable()
+	t.Col(&c.SpeechModelID).Default("''")
+	t.Check(storm.RawSQL(`kind IN ('documents', 'photos')`))
 	// A team's collections, by name; also the team key's index.
 	t.Col(&c.Team).NoIndex()
 	t.Index(&c.Team, &c.Name, &c.ID)

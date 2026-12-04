@@ -31,9 +31,11 @@ type Row struct {
 	RerankModelID    string
 	Instructions     string
 	CreatedBy        string
+	Kind             string
+	SpeechModelID    string
 }
 
-const nCols = 9
+const nCols = 11
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -115,6 +117,10 @@ func (q *Query) cursor(col uint32, r Row) {
 		ok = runtime.Stash(q.strs[:], &q.ns, r.Instructions)
 	case 8:
 		ok = runtime.Stash(q.strs[:], &q.ns, r.CreatedBy)
+	case 9:
+		ok = runtime.Stash(q.strs[:], &q.ns, r.Kind)
+	case 10:
+		ok = runtime.Stash(q.strs[:], &q.ns, r.SpeechModelID)
 	}
 	q.over = q.over || !ok
 }
@@ -267,6 +273,8 @@ var (
 	RerankModelID    = TextCol{6}
 	Instructions     = TextCol{7}
 	CreatedBy        = TextCol{8}
+	Kind             = TextCol{9}
+	SpeechModelID    = TextCol{10}
 )
 
 // TextCol addresses a text column.
@@ -475,12 +483,12 @@ func (q *Query) leaf(p Pred) {
 	case runtime.ArglessOp(p.op):
 	case runtime.ListOp(p.op):
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 7, 8:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10:
 			ok = runtime.Stash(q.anyStr[:], &q.nas, p.anyStr)
 		}
 	default:
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 7, 8:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10:
 			ok = runtime.Stash(q.strs[:], &q.ns, p.str)
 		case 1:
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
@@ -619,8 +627,36 @@ func (q Query) CreatedByNotIn(v ...string) Query        { return q.Where(Created
 func (q Query) CreatedByHasPrefix(v string) Query       { return q.Where(CreatedBy.HasPrefix(v)) }
 func (q Query) CreatedByHasSuffix(v string) Query       { return q.Where(CreatedBy.HasSuffix(v)) }
 func (q Query) CreatedByContains(v string) Query        { return q.Where(CreatedBy.Contains(v)) }
+func (q Query) KindEq(v string) Query                   { return q.Where(Kind.Eq(v)) }
+func (q Query) KindNotEq(v string) Query                { return q.Where(Kind.NotEq(v)) }
+func (q Query) KindGt(v string) Query                   { return q.Where(Kind.Gt(v)) }
+func (q Query) KindGte(v string) Query                  { return q.Where(Kind.Gte(v)) }
+func (q Query) KindLt(v string) Query                   { return q.Where(Kind.Lt(v)) }
+func (q Query) KindLte(v string) Query                  { return q.Where(Kind.Lte(v)) }
+func (q Query) KindEqLower(v string) Query              { return q.Where(Kind.EqLower(v)) }
+func (q Query) KindLike(v string) Query                 { return q.Where(Kind.Like(v)) }
+func (q Query) KindILike(v string) Query                { return q.Where(Kind.ILike(v)) }
+func (q Query) KindIn(v ...string) Query                { return q.Where(Kind.In(v...)) }
+func (q Query) KindNotIn(v ...string) Query             { return q.Where(Kind.NotIn(v...)) }
+func (q Query) KindHasPrefix(v string) Query            { return q.Where(Kind.HasPrefix(v)) }
+func (q Query) KindHasSuffix(v string) Query            { return q.Where(Kind.HasSuffix(v)) }
+func (q Query) KindContains(v string) Query             { return q.Where(Kind.Contains(v)) }
+func (q Query) SpeechModelIDEq(v string) Query          { return q.Where(SpeechModelID.Eq(v)) }
+func (q Query) SpeechModelIDNotEq(v string) Query       { return q.Where(SpeechModelID.NotEq(v)) }
+func (q Query) SpeechModelIDGt(v string) Query          { return q.Where(SpeechModelID.Gt(v)) }
+func (q Query) SpeechModelIDGte(v string) Query         { return q.Where(SpeechModelID.Gte(v)) }
+func (q Query) SpeechModelIDLt(v string) Query          { return q.Where(SpeechModelID.Lt(v)) }
+func (q Query) SpeechModelIDLte(v string) Query         { return q.Where(SpeechModelID.Lte(v)) }
+func (q Query) SpeechModelIDEqLower(v string) Query     { return q.Where(SpeechModelID.EqLower(v)) }
+func (q Query) SpeechModelIDLike(v string) Query        { return q.Where(SpeechModelID.Like(v)) }
+func (q Query) SpeechModelIDILike(v string) Query       { return q.Where(SpeechModelID.ILike(v)) }
+func (q Query) SpeechModelIDIn(v ...string) Query       { return q.Where(SpeechModelID.In(v...)) }
+func (q Query) SpeechModelIDNotIn(v ...string) Query    { return q.Where(SpeechModelID.NotIn(v...)) }
+func (q Query) SpeechModelIDHasPrefix(v string) Query   { return q.Where(SpeechModelID.HasPrefix(v)) }
+func (q Query) SpeechModelIDHasSuffix(v string) Query   { return q.Where(SpeechModelID.HasSuffix(v)) }
+func (q Query) SpeechModelIDContains(v string) Query    { return q.Where(SpeechModelID.Contains(v)) }
 
-const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "embedding_model_id", "language_model_id", "rerank_model_id", "instructions", "created_by" FROM "collections"`
+const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "embedding_model_id", "language_model_id", "rerank_model_id", "instructions", "created_by", "kind", "speech_model_id" FROM "collections"`
 const countPrefix = `SELECT count(*) FROM "collections"`
 const existsPrefix = `SELECT 1 FROM "collections"`
 const existsSuffix = ` LIMIT 1`
@@ -664,6 +700,8 @@ var orderTable = [nCols][4]string{
 	{"\"rerank_model_id\"", "\"rerank_model_id\" DESC", "\"rerank_model_id\" ASC NULLS FIRST", "\"rerank_model_id\" DESC NULLS LAST"},
 	{"\"instructions\"", "\"instructions\" DESC", "\"instructions\" ASC NULLS FIRST", "\"instructions\" DESC NULLS LAST"},
 	{"\"created_by\"", "\"created_by\" DESC", "\"created_by\" ASC NULLS FIRST", "\"created_by\" DESC NULLS LAST"},
+	{"\"kind\"", "\"kind\" DESC", "\"kind\" ASC NULLS FIRST", "\"kind\" DESC NULLS LAST"},
+	{"\"speech_model_id\"", "\"speech_model_id\" DESC", "\"speech_model_id\" ASC NULLS FIRST", "\"speech_model_id\" DESC NULLS LAST"},
 }
 
 // identTable is each column's bare quoted name, for the left side of a
@@ -678,6 +716,8 @@ var identTable = [nCols]string{
 	"\"rerank_model_id\"",
 	"\"instructions\"",
 	"\"created_by\"",
+	"\"kind\"",
+	"\"speech_model_id\"",
 }
 
 var lowering = runtime.Lowering{
@@ -700,7 +740,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [9][34]runtime.Frag{
+var fragTable = [11][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -840,6 +880,38 @@ var fragTable = [9][34]runtime.Frag{
 		runtime.OpTextHasSuffix: {A: "\"created_by\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
 		runtime.OpTextContains:  {A: "\"created_by\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
 	},
+	{ // kind
+		runtime.OpEq:            {A: "\"kind\" = $"},
+		runtime.OpNotEq:         {A: "\"kind\" <> $"},
+		runtime.OpGt:            {A: "\"kind\" > $"},
+		runtime.OpGte:           {A: "\"kind\" >= $"},
+		runtime.OpLt:            {A: "\"kind\" < $"},
+		runtime.OpLte:           {A: "\"kind\" <= $"},
+		runtime.OpEqLower:       {A: "lower(\"kind\") = lower($", B: ")"},
+		runtime.OpLike:          {A: "\"kind\" LIKE $"},
+		runtime.OpILike:         {A: "\"kind\" ILIKE $"},
+		runtime.OpIn:            {A: "\"kind\" = ANY($", B: ")"},
+		runtime.OpNotIn:         {A: "\"kind\" <> ALL($", B: ")"},
+		runtime.OpTextHasPrefix: {A: "\"kind\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+		runtime.OpTextHasSuffix: {A: "\"kind\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
+		runtime.OpTextContains:  {A: "\"kind\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+	},
+	{ // speech_model_id
+		runtime.OpEq:            {A: "\"speech_model_id\" = $"},
+		runtime.OpNotEq:         {A: "\"speech_model_id\" <> $"},
+		runtime.OpGt:            {A: "\"speech_model_id\" > $"},
+		runtime.OpGte:           {A: "\"speech_model_id\" >= $"},
+		runtime.OpLt:            {A: "\"speech_model_id\" < $"},
+		runtime.OpLte:           {A: "\"speech_model_id\" <= $"},
+		runtime.OpEqLower:       {A: "lower(\"speech_model_id\") = lower($", B: ")"},
+		runtime.OpLike:          {A: "\"speech_model_id\" LIKE $"},
+		runtime.OpILike:         {A: "\"speech_model_id\" ILIKE $"},
+		runtime.OpIn:            {A: "\"speech_model_id\" = ANY($", B: ")"},
+		runtime.OpNotIn:         {A: "\"speech_model_id\" <> ALL($", B: ")"},
+		runtime.OpTextHasPrefix: {A: "\"speech_model_id\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+		runtime.OpTextHasSuffix: {A: "\"speech_model_id\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
+		runtime.OpTextContains:  {A: "\"speech_model_id\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+	},
 }
 
 func fragOf(op, col uint32) runtime.Frag {
@@ -921,7 +993,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"embedding_model_id\", \"language_model_id\", \"rerank_model_id\", \"instructions\", \"created_by\" FROM \"collections\""
+	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"embedding_model_id\", \"language_model_id\", \"rerank_model_id\", \"instructions\", \"created_by\", \"kind\", \"speech_model_id\" FROM \"collections\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1090,6 +1162,8 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 	r.RerankModelID = sl.Str(rv[6])
 	r.Instructions = sl.Str(rv[7])
 	r.CreatedBy = sl.Str(rv[8])
+	r.Kind = sl.Str(rv[9])
+	r.SpeechModelID = sl.Str(rv[10])
 	return nil
 }
 
@@ -1135,13 +1209,13 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		case runtime.ListOp(op):
 			switch t.Col() {
-			case 0, 2, 3, 4, 5, 6, 7, 8:
+			case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10:
 				v = runtime.Bind(v, b.anyStr[:], q.anyStr[:], &nas)
 			}
 			continue
 		}
 		switch t.Col() {
-		case 0, 2, 3, 4, 5, 6, 7, 8:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10:
 			v = runtime.Bind(v, b.strs[:], q.strs[:], &ns)
 		case 1:
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
@@ -1352,7 +1426,7 @@ func (q Query) Prepare(b *Binder) (string, []any) {
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "collections" ("id", "create_time", "name", "team_id", "embedding_model_id", "language_model_id", "rerank_model_id", "instructions", "created_by") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING "id", "create_time", "name", "team_id", "embedding_model_id", "language_model_id", "rerank_model_id", "instructions", "created_by"`
+const insertSQL = `INSERT INTO "collections" ("id", "create_time", "name", "team_id", "embedding_model_id", "language_model_id", "rerank_model_id", "instructions", "created_by", "kind", "speech_model_id") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING "id", "create_time", "name", "team_id", "embedding_model_id", "language_model_id", "rerank_model_id", "instructions", "created_by", "kind", "speech_model_id"`
 
 const updatePrefix = `UPDATE "collections" SET `
 const deletePrefix = `DELETE FROM "collections"`
@@ -1364,9 +1438,10 @@ const (
 	dLanguageModelID uint64 = 1 << 1
 	dRerankModelID   uint64 = 1 << 2
 	dInstructions    uint64 = 1 << 3
+	dSpeechModelID   uint64 = 1 << 4
 )
 
-const nUpdatable = 4
+const nUpdatable = 5
 
 // setFrags is every assignment this table can make, lowered at build time.
 var setFrags = [nUpdatable]runtime.Frag{
@@ -1374,6 +1449,7 @@ var setFrags = [nUpdatable]runtime.Frag{
 	{A: "\"language_model_id\" = $", B: ""}, // language_model_id
 	{A: "\"rerank_model_id\" = $", B: ""},   // rerank_model_id
 	{A: "\"instructions\" = $", B: ""},      // instructions
+	{A: "\"speech_model_id\" = $", B: ""},   // speech_model_id
 }
 
 // exprFrags is the SERVER-side assignment each column may take instead
@@ -1384,6 +1460,7 @@ var exprFrags = [nUpdatable]runtime.Frag{
 	{}, // language_model_id has no server-side form
 	{}, // rerank_model_id has no server-side form
 	{}, // instructions has no server-side form
+	{}, // speech_model_id has no server-side form
 }
 
 // pkFrags addresses one row.
@@ -1404,9 +1481,11 @@ const (
 	iRerankModelID    uint64 = 1 << 6
 	iInstructions     uint64 = 1 << 7
 	iCreatedBy        uint64 = 1 << 8
+	iKind             uint64 = 1 << 9
+	iSpeechModelID    uint64 = 1 << 10
 )
 
-const nInsertable = 9
+const nInsertable = 11
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -1419,6 +1498,8 @@ var insCols = [nInsertable]string{
 	"\"rerank_model_id\"",
 	"\"instructions\"",
 	"\"created_by\"",
+	"\"kind\"",
+	"\"speech_model_id\"",
 }
 
 // insParts and insPlaceholder come from the back end at build time; the
@@ -1427,7 +1508,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"collections\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"embedding_model_id\", \"language_model_id\", \"rerank_model_id\", \"instructions\", \"created_by\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"embedding_model_id\", \"language_model_id\", \"rerank_model_id\", \"instructions\", \"created_by\", \"kind\", \"speech_model_id\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -1446,7 +1527,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"embedding_model_id\", \"language_model_id\", \"rerank_model_id\", \"instructions\", \"created_by\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"embedding_model_id\", \"language_model_id\", \"rerank_model_id\", \"instructions\", \"created_by\", \"kind\", \"speech_model_id\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -1523,6 +1604,12 @@ func (m *Mut) SetInstructions(v string) {
 	m.expr &^= dInstructions
 }
 
+func (m *Mut) SetSpeechModelID(v string) {
+	m.row.SpeechModelID = v
+	m.dirty |= dSpeechModelID
+	m.expr &^= dSpeechModelID
+}
+
 // Ins stages a new row, with a setter for every insertable column. A column
 // left unset is absent from the statement, so the database default applies;
 // a zero value that was set is written.
@@ -1568,6 +1655,10 @@ func (n *Ins) insertArgs(args []any) []any {
 			args = append(args, n.row.Instructions)
 		case 8:
 			args = append(args, n.row.CreatedBy)
+		case 9:
+			args = append(args, n.row.Kind)
+		case 10:
+			args = append(args, n.row.SpeechModelID)
 		}
 	}
 	return args
@@ -1625,6 +1716,16 @@ func (n *Ins) SetCreatedBy(v string) {
 	n.set |= iCreatedBy
 }
 
+func (n *Ins) SetKind(v string) {
+	n.row.Kind = v
+	n.set |= iKind
+}
+
+func (n *Ins) SetSpeechModelID(v string) {
+	n.row.SpeechModelID = v
+	n.set |= iSpeechModelID
+}
+
 // The conflict encoding: 0 none, 1 DO NOTHING on any unique index,
 // 2+2*i target i DO UPDATE, 3+2*i target i DO NOTHING.
 const conflictAny = 1
@@ -1656,7 +1757,7 @@ var conflictSpecs = []string{
 
 // assignable is the columns target i may overwrite, given the mask.
 func assignable(i uint8, mask uint64) []string {
-	set := make([]string, 0, 4)
+	set := make([]string, 0, 5)
 	for j, bit := range assignBits[i] {
 		if mask&(1<<bit) != 0 {
 			set = append(set, assignNames[i][j])
@@ -1669,11 +1770,11 @@ func assignable(i uint8, mask uint64) []string {
 // of each column it may overwrite. An empty row is a target whose key
 // covers every updatable column.
 var assignBits = [1][]uint8{
-	{2, 5, 6, 7},
+	{2, 5, 6, 7, 10},
 }
 
 var assignNames = [1][]string{
-	{"name", "language_model_id", "rerank_model_id", "instructions"},
+	{"name", "language_model_id", "rerank_model_id", "instructions", "speech_model_id"},
 }
 
 // OnConflictID upserts on the unique index over (id).
@@ -1713,6 +1814,7 @@ var assignFor = map[string]string{
 	"language_model_id": "\"language_model_id\" = EXCLUDED.\"language_model_id\"",
 	"rerank_model_id":   "\"rerank_model_id\" = EXCLUDED.\"rerank_model_id\"",
 	"instructions":      "\"instructions\" = EXCLUDED.\"instructions\"",
+	"speech_model_id":   "\"speech_model_id\" = EXCLUDED.\"speech_model_id\"",
 }
 
 func assignExcluded(c string) string { return assignFor[c] }
@@ -1793,7 +1895,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0x1ff}
+		n := Ins{row: *r, set: 0x7ff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -1806,7 +1908,7 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 9)
+	args := make([]any, 0, 11)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -1816,6 +1918,8 @@ func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
 	args = append(args, r.RerankModelID)
 	args = append(args, r.Instructions)
 	args = append(args, r.CreatedBy)
+	args = append(args, r.Kind)
+	args = append(args, r.SpeechModelID)
 	rows, err := ex.Query(ctx, insertSQL, args)
 	if err != nil {
 		return err
@@ -1851,13 +1955,15 @@ var copyCols = []string{
 	"rerank_model_id",
 	"instructions",
 	"created_by",
+	"kind",
+	"speech_model_id",
 }
 
 // rowSource walks a []Row for CopyFrom without copying any of it.
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [9]any
+	buf  [11]any
 }
 
 func (s *rowSource) Next() bool {
@@ -1878,6 +1984,8 @@ func (s *rowSource) Values() []any {
 	s.buf[6] = &r.RerankModelID
 	s.buf[7] = &r.Instructions
 	s.buf[8] = &r.CreatedBy
+	s.buf[9] = &r.Kind
+	s.buf[10] = &r.SpeechModelID
 	return s.buf[:]
 }
 
@@ -1898,7 +2006,7 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0)
-	args := make([]any, 0, 9)
+	args := make([]any, 0, 11)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -1908,6 +2016,8 @@ func InsertOp(r Row) runtime.BatchOp {
 	args = append(args, r.RerankModelID)
 	args = append(args, r.Instructions)
 	args = append(args, r.CreatedBy)
+	args = append(args, r.Kind)
+	args = append(args, r.SpeechModelID)
 	return runtime.BatchOp{SQL: st.SQL, Args: args}
 }
 
@@ -2144,6 +2254,8 @@ func (m Mut) updateArgs(args []any) []any {
 			args = append(args, m.row.RerankModelID)
 		case 3:
 			args = append(args, m.row.Instructions)
+		case 4:
+			args = append(args, m.row.SpeechModelID)
 		}
 	}
 	return args

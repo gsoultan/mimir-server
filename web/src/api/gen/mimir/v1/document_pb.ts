@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mimir/v1/document.proto.
  */
 export const file_mimir_v1_document: GenFile = /*@__PURE__*/
-  fileDesc("ChdtaW1pci92MS9kb2N1bWVudC5wcm90bxIIbWltaXIudjEi7QIKCkNvbGxlY3Rpb24SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIQCghhcGlfbmFtZRgDIAEoCRIaChJlbWJlZGRpbmdfbW9kZWxfaWQYBCABKAkSHAoUZW1iZWRkaW5nX21vZGVsX25hbWUYBSABKAkSGQoRbGFuZ3VhZ2VfbW9kZWxfaWQYBiABKAkSGwoTbGFuZ3VhZ2VfbW9kZWxfbmFtZRgHIAEoCRIUCgxpbnN0cnVjdGlvbnMYCCABKAkSEQoJZG9jdW1lbnRzGAkgASgFEhAKCHBhc3NhZ2VzGAogASgDEg0KBWJ5dGVzGAsgASgDEhIKCmNyZWF0ZWRfYnkYDCABKAkSLwoLY3JlYXRlX3RpbWUYDSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhcKD3JlcmFua19tb2RlbF9pZBgOIAEoCRIZChFyZXJhbmtfbW9kZWxfbmFtZRgPIAEoCSKRAgoIRG9jdW1lbnQSCgoCaWQYASABKAkSFQoNY29sbGVjdGlvbl9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEgwKBGtpbmQYBCABKAkSDQoFYnl0ZXMYBSABKAMSIwoGc3RhdHVzGAYgASgOMhMubWltaXIudjEuSm9iU3RhdHVzEg0KBWVycm9yGAcgASgJEhAKCHBhc3NhZ2VzGAggASgDEhIKCmNyZWF0ZWRfYnkYCSABKAkSLwoLY3JlYXRlX3RpbWUYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZF90aW1lGAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJuCgdQYXNzYWdlEgoKAmlkGAEgASgJEhMKC2RvY3VtZW50X2lkGAIgASgJEhUKDWRvY3VtZW50X25hbWUYAyABKAkSDgoGbnVtYmVyGAQgASgFEgwKBHRleHQYBSABKAkSDQoFc2NvcmUYBiABKAEiGAoWTGlzdENvbGxlY3Rpb25zUmVxdWVzdCJEChdMaXN0Q29sbGVjdGlvbnNSZXNwb25zZRIpCgtjb2xsZWN0aW9ucxgBIAMoCzIULm1pbWlyLnYxLkNvbGxlY3Rpb24iIgoUR2V0Q29sbGVjdGlvblJlcXVlc3QSCgoCaWQYASABKAkiaAoVR2V0Q29sbGVjdGlvblJlc3BvbnNlEigKCmNvbGxlY3Rpb24YASABKAsyFC5taW1pci52MS5Db2xsZWN0aW9uEiUKCWRvY3VtZW50cxgCIAMoCzISLm1pbWlyLnYxLkRvY3VtZW50Io0BChdDcmVhdGVDb2xsZWN0aW9uUmVxdWVzdBIMCgRuYW1lGAEgASgJEhoKEmVtYmVkZGluZ19tb2RlbF9pZBgCIAEoCRIZChFsYW5ndWFnZV9tb2RlbF9pZBgDIAEoCRIUCgxpbnN0cnVjdGlvbnMYBCABKAkSFwoPcmVyYW5rX21vZGVsX2lkGAUgASgJIkQKGENyZWF0ZUNvbGxlY3Rpb25SZXNwb25zZRIoCgpjb2xsZWN0aW9uGAEgASgLMhQubWltaXIudjEuQ29sbGVjdGlvbiKWAQoXVXBkYXRlQ29sbGVjdGlvblJlcXVlc3QSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIZChFsYW5ndWFnZV9tb2RlbF9pZBgDIAEoCRIUCgxpbnN0cnVjdGlvbnMYBCABKAkSHAoPcmVyYW5rX21vZGVsX2lkGAUgASgJSACIAQFCEgoQX3JlcmFua19tb2RlbF9pZCJEChhVcGRhdGVDb2xsZWN0aW9uUmVzcG9uc2USKAoKY29sbGVjdGlvbhgBIAEoCzIULm1pbWlyLnYxLkNvbGxlY3Rpb24iJQoXRGVsZXRlQ29sbGVjdGlvblJlcXVlc3QSCgoCaWQYASABKAkiGgoYRGVsZXRlQ29sbGVjdGlvblJlc3BvbnNlIkcKEkFkZERvY3VtZW50UmVxdWVzdBIVCg1jb2xsZWN0aW9uX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSDAoEZGF0YRgDIAEoDCI7ChNBZGREb2N1bWVudFJlc3BvbnNlEiQKCGRvY3VtZW50GAEgASgLMhIubWltaXIudjEuRG9jdW1lbnQiIAoSR2V0RG9jdW1lbnRSZXF1ZXN0EgoKAmlkGAEgASgJIjsKE0dldERvY3VtZW50UmVzcG9uc2USJAoIZG9jdW1lbnQYASABKAsyEi5taW1pci52MS5Eb2N1bWVudCIjChVEZWxldGVEb2N1bWVudFJlcXVlc3QSCgoCaWQYASABKAkiGAoWRGVsZXRlRG9jdW1lbnRSZXNwb25zZSJECg1TZWFyY2hSZXF1ZXN0EhUKDWNvbGxlY3Rpb25faWQYASABKAkSDQoFcXVlcnkYAiABKAkSDQoFbGltaXQYAyABKAUiNQoOU2VhcmNoUmVzcG9uc2USIwoIcGFzc2FnZXMYASADKAsyES5taW1pci52MS5QYXNzYWdlIpsBCgpBc2tSZXF1ZXN0EhUKDWNvbGxlY3Rpb25faWQYASABKAkSJwoIbWVzc2FnZXMYAiADKAsyFS5taW1pci52MS5DaGF0TWVzc2FnZRISCgptYXhfdG9rZW5zGAMgASgFEhgKC3RlbXBlcmF0dXJlGAQgASgCSACIAQESDwoHc291cmNlcxgFIAEoBUIOCgxfdGVtcGVyYXR1cmUiqQEKC0Fza1Jlc3BvbnNlEiIKB3NvdXJjZXMYASADKAsyES5taW1pci52MS5QYXNzYWdlEgwKBHRleHQYAiABKAkSDAoEZG9uZRgDIAEoCBIVCg1wcm9tcHRfdG9rZW5zGAQgASgFEhgKEGdlbmVyYXRlZF90b2tlbnMYBSABKAUSEAoIZmluaXNoZWQYBiABKAgSFwoPZHVyYXRpb25fbWljcm9zGAcgASgDMsAGCg9Eb2N1bWVudFNlcnZpY2USWwoPTGlzdENvbGxlY3Rpb25zEiAubWltaXIudjEuTGlzdENvbGxlY3Rpb25zUmVxdWVzdBohLm1pbWlyLnYxLkxpc3RDb2xsZWN0aW9uc1Jlc3BvbnNlIgOQAgESVQoNR2V0Q29sbGVjdGlvbhIeLm1pbWlyLnYxLkdldENvbGxlY3Rpb25SZXF1ZXN0Gh8ubWltaXIudjEuR2V0Q29sbGVjdGlvblJlc3BvbnNlIgOQAgESWQoQQ3JlYXRlQ29sbGVjdGlvbhIhLm1pbWlyLnYxLkNyZWF0ZUNvbGxlY3Rpb25SZXF1ZXN0GiIubWltaXIudjEuQ3JlYXRlQ29sbGVjdGlvblJlc3BvbnNlElkKEFVwZGF0ZUNvbGxlY3Rpb24SIS5taW1pci52MS5VcGRhdGVDb2xsZWN0aW9uUmVxdWVzdBoiLm1pbWlyLnYxLlVwZGF0ZUNvbGxlY3Rpb25SZXNwb25zZRJZChBEZWxldGVDb2xsZWN0aW9uEiEubWltaXIudjEuRGVsZXRlQ29sbGVjdGlvblJlcXVlc3QaIi5taW1pci52MS5EZWxldGVDb2xsZWN0aW9uUmVzcG9uc2USSgoLQWRkRG9jdW1lbnQSHC5taW1pci52MS5BZGREb2N1bWVudFJlcXVlc3QaHS5taW1pci52MS5BZGREb2N1bWVudFJlc3BvbnNlEk8KC0dldERvY3VtZW50EhwubWltaXIudjEuR2V0RG9jdW1lbnRSZXF1ZXN0Gh0ubWltaXIudjEuR2V0RG9jdW1lbnRSZXNwb25zZSIDkAIBElMKDkRlbGV0ZURvY3VtZW50Eh8ubWltaXIudjEuRGVsZXRlRG9jdW1lbnRSZXF1ZXN0GiAubWltaXIudjEuRGVsZXRlRG9jdW1lbnRSZXNwb25zZRJACgZTZWFyY2gSFy5taW1pci52MS5TZWFyY2hSZXF1ZXN0GhgubWltaXIudjEuU2VhcmNoUmVzcG9uc2UiA5ACARI0CgNBc2sSFC5taW1pci52MS5Bc2tSZXF1ZXN0GhUubWltaXIudjEuQXNrUmVzcG9uc2UwAUI3WjVnaXRodWIuY29tL2dzb3VsdGFuL21pbWlyLXNlcnZlci9nZW4vbWltaXIvdjE7bWltaXJ2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_mimir_v1_model, file_mimir_v1_training]);
+  fileDesc("ChdtaW1pci92MS9kb2N1bWVudC5wcm90bxIIbWltaXIudjEirwMKCkNvbGxlY3Rpb24SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIQCghhcGlfbmFtZRgDIAEoCRIaChJlbWJlZGRpbmdfbW9kZWxfaWQYBCABKAkSHAoUZW1iZWRkaW5nX21vZGVsX25hbWUYBSABKAkSGQoRbGFuZ3VhZ2VfbW9kZWxfaWQYBiABKAkSGwoTbGFuZ3VhZ2VfbW9kZWxfbmFtZRgHIAEoCRIUCgxpbnN0cnVjdGlvbnMYCCABKAkSEQoJZG9jdW1lbnRzGAkgASgFEhAKCHBhc3NhZ2VzGAogASgDEg0KBWJ5dGVzGAsgASgDEhIKCmNyZWF0ZWRfYnkYDCABKAkSLwoLY3JlYXRlX3RpbWUYDSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBGtpbmQYDiABKAkSFwoPc3BlZWNoX21vZGVsX2lkGA8gASgJEhkKEXNwZWVjaF9tb2RlbF9uYW1lGBAgASgJEhcKD3JlcmFua19tb2RlbF9pZBgRIAEoCRIZChFyZXJhbmtfbW9kZWxfbmFtZRgSIAEoCSKRAgoIRG9jdW1lbnQSCgoCaWQYASABKAkSFQoNY29sbGVjdGlvbl9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEgwKBGtpbmQYBCABKAkSDQoFYnl0ZXMYBSABKAMSIwoGc3RhdHVzGAYgASgOMhMubWltaXIudjEuSm9iU3RhdHVzEg0KBWVycm9yGAcgASgJEhAKCHBhc3NhZ2VzGAggASgDEhIKCmNyZWF0ZWRfYnkYCSABKAkSLwoLY3JlYXRlX3RpbWUYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZF90aW1lGAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKaAQoHUGFzc2FnZRIKCgJpZBgBIAEoCRITCgtkb2N1bWVudF9pZBgCIAEoCRIVCg1kb2N1bWVudF9uYW1lGAMgASgJEg4KBm51bWJlchgEIAEoBRIMCgR0ZXh0GAUgASgJEg0KBXNjb3JlGAYgASgBEhUKDXN0YXJ0X3NlY29uZHMYByABKAESEwoLZW5kX3NlY29uZHMYCCABKAEiGAoWTGlzdENvbGxlY3Rpb25zUmVxdWVzdCJEChdMaXN0Q29sbGVjdGlvbnNSZXNwb25zZRIpCgtjb2xsZWN0aW9ucxgBIAMoCzIULm1pbWlyLnYxLkNvbGxlY3Rpb24iIgoUR2V0Q29sbGVjdGlvblJlcXVlc3QSCgoCaWQYASABKAkiaAoVR2V0Q29sbGVjdGlvblJlc3BvbnNlEigKCmNvbGxlY3Rpb24YASABKAsyFC5taW1pci52MS5Db2xsZWN0aW9uEiUKCWRvY3VtZW50cxgCIAMoCzISLm1pbWlyLnYxLkRvY3VtZW50IrQBChdDcmVhdGVDb2xsZWN0aW9uUmVxdWVzdBIMCgRuYW1lGAEgASgJEhoKEmVtYmVkZGluZ19tb2RlbF9pZBgCIAEoCRIZChFsYW5ndWFnZV9tb2RlbF9pZBgDIAEoCRIUCgxpbnN0cnVjdGlvbnMYBCABKAkSDAoEa2luZBgFIAEoCRIXCg9zcGVlY2hfbW9kZWxfaWQYBiABKAkSFwoPcmVyYW5rX21vZGVsX2lkGAcgASgJIkQKGENyZWF0ZUNvbGxlY3Rpb25SZXNwb25zZRIoCgpjb2xsZWN0aW9uGAEgASgLMhQubWltaXIudjEuQ29sbGVjdGlvbiLIAQoXVXBkYXRlQ29sbGVjdGlvblJlcXVlc3QSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIZChFsYW5ndWFnZV9tb2RlbF9pZBgDIAEoCRIUCgxpbnN0cnVjdGlvbnMYBCABKAkSHAoPc3BlZWNoX21vZGVsX2lkGAUgASgJSACIAQESHAoPcmVyYW5rX21vZGVsX2lkGAYgASgJSAGIAQFCEgoQX3NwZWVjaF9tb2RlbF9pZEISChBfcmVyYW5rX21vZGVsX2lkIkQKGFVwZGF0ZUNvbGxlY3Rpb25SZXNwb25zZRIoCgpjb2xsZWN0aW9uGAEgASgLMhQubWltaXIudjEuQ29sbGVjdGlvbiIlChdEZWxldGVDb2xsZWN0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCSIaChhEZWxldGVDb2xsZWN0aW9uUmVzcG9uc2UiRwoSQWRkRG9jdW1lbnRSZXF1ZXN0EhUKDWNvbGxlY3Rpb25faWQYASABKAkSDAoEbmFtZRgCIAEoCRIMCgRkYXRhGAMgASgMIjsKE0FkZERvY3VtZW50UmVzcG9uc2USJAoIZG9jdW1lbnQYASABKAsyEi5taW1pci52MS5Eb2N1bWVudCIyChJHZXREb2N1bWVudFJlcXVlc3QSCgoCaWQYASABKAkSEAoIcGFzc2FnZXMYAiABKAgiYAoTR2V0RG9jdW1lbnRSZXNwb25zZRIkCghkb2N1bWVudBgBIAEoCzISLm1pbWlyLnYxLkRvY3VtZW50EiMKCHBhc3NhZ2VzGAIgAygLMhEubWltaXIudjEuUGFzc2FnZSIkChZHZXREb2N1bWVudEZpbGVSZXF1ZXN0EgoKAmlkGAEgASgJIksKF0dldERvY3VtZW50RmlsZVJlc3BvbnNlEgwKBG5hbWUYASABKAkSFAoMY29udGVudF90eXBlGAIgASgJEgwKBGRhdGEYAyABKAwiLAoUR2V0VGh1bWJuYWlsc1JlcXVlc3QSFAoMZG9jdW1lbnRfaWRzGAEgAygJIi0KCVRodW1ibmFpbBITCgtkb2N1bWVudF9pZBgBIAEoCRILCgNqcGcYAiABKAwiQAoVR2V0VGh1bWJuYWlsc1Jlc3BvbnNlEicKCnRodW1ibmFpbHMYASADKAsyEy5taW1pci52MS5UaHVtYm5haWwiOgoRU29ydFBob3Rvc1JlcXVlc3QSFQoNY29sbGVjdGlvbl9pZBgBIAEoCRIOCgZsYWJlbHMYAiADKAkiWAoLU29ydGVkUGhvdG8SEwoLZG9jdW1lbnRfaWQYASABKAkSFQoNZG9jdW1lbnRfbmFtZRgCIAEoCRINCgVsYWJlbBgDIAEoBRIOCgZjaGFuY2UYBCABKAIiVAoSU29ydFBob3Rvc1Jlc3BvbnNlEiUKBnBob3RvcxgBIAMoCzIVLm1pbWlyLnYxLlNvcnRlZFBob3RvEhcKD2R1cmF0aW9uX21pY3JvcxgCIAEoAyIjChVEZWxldGVEb2N1bWVudFJlcXVlc3QSCgoCaWQYASABKAkiGAoWRGVsZXRlRG9jdW1lbnRSZXNwb25zZSJECg1TZWFyY2hSZXF1ZXN0EhUKDWNvbGxlY3Rpb25faWQYASABKAkSDQoFcXVlcnkYAiABKAkSDQoFbGltaXQYAyABKAUiNQoOU2VhcmNoUmVzcG9uc2USIwoIcGFzc2FnZXMYASADKAsyES5taW1pci52MS5QYXNzYWdlIpsBCgpBc2tSZXF1ZXN0EhUKDWNvbGxlY3Rpb25faWQYASABKAkSJwoIbWVzc2FnZXMYAiADKAsyFS5taW1pci52MS5DaGF0TWVzc2FnZRISCgptYXhfdG9rZW5zGAMgASgFEhgKC3RlbXBlcmF0dXJlGAQgASgCSACIAQESDwoHc291cmNlcxgFIAEoBUIOCgxfdGVtcGVyYXR1cmUiqQEKC0Fza1Jlc3BvbnNlEiIKB3NvdXJjZXMYASADKAsyES5taW1pci52MS5QYXNzYWdlEgwKBHRleHQYAiABKAkSDAoEZG9uZRgDIAEoCBIVCg1wcm9tcHRfdG9rZW5zGAQgASgFEhgKEGdlbmVyYXRlZF90b2tlbnMYBSABKAUSEAoIZmluaXNoZWQYBiABKAgSFwoPZHVyYXRpb25fbWljcm9zGAcgASgDMsIICg9Eb2N1bWVudFNlcnZpY2USWwoPTGlzdENvbGxlY3Rpb25zEiAubWltaXIudjEuTGlzdENvbGxlY3Rpb25zUmVxdWVzdBohLm1pbWlyLnYxLkxpc3RDb2xsZWN0aW9uc1Jlc3BvbnNlIgOQAgESVQoNR2V0Q29sbGVjdGlvbhIeLm1pbWlyLnYxLkdldENvbGxlY3Rpb25SZXF1ZXN0Gh8ubWltaXIudjEuR2V0Q29sbGVjdGlvblJlc3BvbnNlIgOQAgESWQoQQ3JlYXRlQ29sbGVjdGlvbhIhLm1pbWlyLnYxLkNyZWF0ZUNvbGxlY3Rpb25SZXF1ZXN0GiIubWltaXIudjEuQ3JlYXRlQ29sbGVjdGlvblJlc3BvbnNlElkKEFVwZGF0ZUNvbGxlY3Rpb24SIS5taW1pci52MS5VcGRhdGVDb2xsZWN0aW9uUmVxdWVzdBoiLm1pbWlyLnYxLlVwZGF0ZUNvbGxlY3Rpb25SZXNwb25zZRJZChBEZWxldGVDb2xsZWN0aW9uEiEubWltaXIudjEuRGVsZXRlQ29sbGVjdGlvblJlcXVlc3QaIi5taW1pci52MS5EZWxldGVDb2xsZWN0aW9uUmVzcG9uc2USSgoLQWRkRG9jdW1lbnQSHC5taW1pci52MS5BZGREb2N1bWVudFJlcXVlc3QaHS5taW1pci52MS5BZGREb2N1bWVudFJlc3BvbnNlEk8KC0dldERvY3VtZW50EhwubWltaXIudjEuR2V0RG9jdW1lbnRSZXF1ZXN0Gh0ubWltaXIudjEuR2V0RG9jdW1lbnRSZXNwb25zZSIDkAIBElsKD0dldERvY3VtZW50RmlsZRIgLm1pbWlyLnYxLkdldERvY3VtZW50RmlsZVJlcXVlc3QaIS5taW1pci52MS5HZXREb2N1bWVudEZpbGVSZXNwb25zZSIDkAIBElUKDUdldFRodW1ibmFpbHMSHi5taW1pci52MS5HZXRUaHVtYm5haWxzUmVxdWVzdBofLm1pbWlyLnYxLkdldFRodW1ibmFpbHNSZXNwb25zZSIDkAIBElMKDkRlbGV0ZURvY3VtZW50Eh8ubWltaXIudjEuRGVsZXRlRG9jdW1lbnRSZXF1ZXN0GiAubWltaXIudjEuRGVsZXRlRG9jdW1lbnRSZXNwb25zZRJACgZTZWFyY2gSFy5taW1pci52MS5TZWFyY2hSZXF1ZXN0GhgubWltaXIudjEuU2VhcmNoUmVzcG9uc2UiA5ACARI0CgNBc2sSFC5taW1pci52MS5Bc2tSZXF1ZXN0GhUubWltaXIudjEuQXNrUmVzcG9uc2UwARJMCgpTb3J0UGhvdG9zEhsubWltaXIudjEuU29ydFBob3Rvc1JlcXVlc3QaHC5taW1pci52MS5Tb3J0UGhvdG9zUmVzcG9uc2UiA5ACAUI3WjVnaXRodWIuY29tL2dzb3VsdGFuL21pbWlyLXNlcnZlci9nZW4vbWltaXIvdjE7bWltaXJ2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_mimir_v1_model, file_mimir_v1_training]);
 
 /**
  * @generated from message mimir.v1.Collection
@@ -40,8 +40,10 @@ export type Collection = Message<"mimir.v1.Collection"> & {
   apiName: string;
 
   /**
-   * embedding_model makes the passages' embeddings: an embedding model,
-   * or a language model. language_model writes the answers.
+   * embedding_model makes the passages' embeddings: an embedding model
+   * or a language model; language_model writes the answers. In a photo
+   * collection the embedding model is a photo search model and there is
+   * no language model.
    *
    * @generated from field: string embedding_model_id = 4;
    */
@@ -96,16 +98,37 @@ export type Collection = Message<"mimir.v1.Collection"> & {
   createTime?: Timestamp | undefined;
 
   /**
+   * kind is "documents", to search and ask, or "photos", to find photos
+   * by words and sort them into labels.
+   *
+   * @generated from field: string kind = 14;
+   */
+  kind: string;
+
+  /**
+   * speech_model writes down the recordings added (WAV or MP3); empty
+   * when the collection takes none.
+   *
+   * @generated from field: string speech_model_id = 15;
+   */
+  speechModelId: string;
+
+  /**
+   * @generated from field: string speech_model_name = 16;
+   */
+  speechModelName: string;
+
+  /**
    * rerank_model, when set, is a re-ranker that reads the question with
    * each passage found and puts the ones that answer it first, leaving
    * out those that don't.
    *
-   * @generated from field: string rerank_model_id = 14;
+   * @generated from field: string rerank_model_id = 17;
    */
   rerankModelId: string;
 
   /**
-   * @generated from field: string rerank_model_name = 15;
+   * @generated from field: string rerank_model_name = 18;
    */
   rerankModelName: string;
 };
@@ -139,7 +162,8 @@ export type Document = Message<"mimir.v1.Document"> & {
   name: string;
 
   /**
-   * kind is "text", "markdown", "html", "docx" or "pdf".
+   * kind is "text", "markdown", "html", "docx", "pdf", "audio" (a
+   * recording, written down) or "photo".
    *
    * @generated from field: string kind = 4;
    */
@@ -226,11 +250,25 @@ export type Passage = Message<"mimir.v1.Passage"> & {
   /**
    * score says how well it matched, higher is better. In a collection
    * with a re-ranker it is how likely the passage answers the question,
-   * from 0 to 1; otherwise only the order means anything.
+   * from 0 to 1; otherwise only the order means anything. For a photo it
+   * is the similarity, -1 to 1; a good match is often above 0.25.
    *
    * @generated from field: double score = 6;
    */
   score: number;
+
+  /**
+   * start_seconds and end_seconds are when a recording's passage is
+   * said; both 0 for other files.
+   *
+   * @generated from field: double start_seconds = 7;
+   */
+  startSeconds: number;
+
+  /**
+   * @generated from field: double end_seconds = 8;
+   */
+  endSeconds: number;
 };
 
 /**
@@ -321,6 +359,9 @@ export type CreateCollectionRequest = Message<"mimir.v1.CreateCollectionRequest"
   name: string;
 
   /**
+   * embedding_model_id is a language model for a documents collection,
+   * or a photo search model for a photo collection.
+   *
    * @generated from field: string embedding_model_id = 2;
    */
   embeddingModelId: string;
@@ -339,7 +380,25 @@ export type CreateCollectionRequest = Message<"mimir.v1.CreateCollectionRequest"
   instructions: string;
 
   /**
-   * @generated from field: string rerank_model_id = 5;
+   * kind is "documents" (the default) or "photos".
+   *
+   * @generated from field: string kind = 5;
+   */
+  kind: string;
+
+  /**
+   * speech_model_id is a speech to text model that writes down the
+   * recordings added; empty for none.
+   *
+   * @generated from field: string speech_model_id = 6;
+   */
+  speechModelId: string;
+
+  /**
+   * rerank_model_id is a re-ranker for a documents collection; empty for
+   * none.
+   *
+   * @generated from field: string rerank_model_id = 7;
    */
   rerankModelId: string;
 };
@@ -393,9 +452,18 @@ export type UpdateCollectionRequest = Message<"mimir.v1.UpdateCollectionRequest"
   instructions: string;
 
   /**
+   * speech_model_id, when set, changes the model that writes down the
+   * recordings added; "" for none. Recordings already added keep their
+   * transcripts.
+   *
+   * @generated from field: optional string speech_model_id = 5;
+   */
+  speechModelId?: string | undefined;
+
+  /**
    * rerank_model_id changes the re-ranker when sent: "" for none.
    *
-   * @generated from field: optional string rerank_model_id = 5;
+   * @generated from field: optional string rerank_model_id = 6;
    */
   rerankModelId?: string | undefined;
 };
@@ -464,8 +532,9 @@ export type AddDocumentRequest = Message<"mimir.v1.AddDocumentRequest"> & {
   collectionId: string;
 
   /**
-   * name is the file's name; its extension says how to read it
-   * (.txt, .md, .html, .docx or .pdf).
+   * name is the file's name; its extension says how to read it (.txt,
+   * .md, .html, .docx or .pdf; .wav or .mp3 for a recording; .jpg, .png
+   * or .gif in a photo collection).
    *
    * @generated from field: string name = 2;
    */
@@ -509,6 +578,14 @@ export type GetDocumentRequest = Message<"mimir.v1.GetDocumentRequest"> & {
    * @generated from field: string id = 1;
    */
   id: string;
+
+  /**
+   * passages asks for its passages too, in order: a recording's
+   * transcript.
+   *
+   * @generated from field: bool passages = 2;
+   */
+  passages: boolean;
 };
 
 /**
@@ -526,6 +603,11 @@ export type GetDocumentResponse = Message<"mimir.v1.GetDocumentResponse"> & {
    * @generated from field: mimir.v1.Document document = 1;
    */
   document?: Document | undefined;
+
+  /**
+   * @generated from field: repeated mimir.v1.Passage passages = 2;
+   */
+  passages: Passage[];
 };
 
 /**
@@ -534,6 +616,200 @@ export type GetDocumentResponse = Message<"mimir.v1.GetDocumentResponse"> & {
  */
 export const GetDocumentResponseSchema: GenMessage<GetDocumentResponse> = /*@__PURE__*/
   messageDesc(file_mimir_v1_document, 16);
+
+/**
+ * @generated from message mimir.v1.GetDocumentFileRequest
+ */
+export type GetDocumentFileRequest = Message<"mimir.v1.GetDocumentFileRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message mimir.v1.GetDocumentFileRequest.
+ * Use `create(GetDocumentFileRequestSchema)` to create a new message.
+ */
+export const GetDocumentFileRequestSchema: GenMessage<GetDocumentFileRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_document, 17);
+
+/**
+ * @generated from message mimir.v1.GetDocumentFileResponse
+ */
+export type GetDocumentFileResponse = Message<"mimir.v1.GetDocumentFileResponse"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * content_type is the file's media type, such as image/jpeg.
+   *
+   * @generated from field: string content_type = 2;
+   */
+  contentType: string;
+
+  /**
+   * @generated from field: bytes data = 3;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * Describes the message mimir.v1.GetDocumentFileResponse.
+ * Use `create(GetDocumentFileResponseSchema)` to create a new message.
+ */
+export const GetDocumentFileResponseSchema: GenMessage<GetDocumentFileResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_document, 18);
+
+/**
+ * @generated from message mimir.v1.GetThumbnailsRequest
+ */
+export type GetThumbnailsRequest = Message<"mimir.v1.GetThumbnailsRequest"> & {
+  /**
+   * document_ids are photos of one or more collections, at most 100.
+   *
+   * @generated from field: repeated string document_ids = 1;
+   */
+  documentIds: string[];
+};
+
+/**
+ * Describes the message mimir.v1.GetThumbnailsRequest.
+ * Use `create(GetThumbnailsRequestSchema)` to create a new message.
+ */
+export const GetThumbnailsRequestSchema: GenMessage<GetThumbnailsRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_document, 19);
+
+/**
+ * @generated from message mimir.v1.Thumbnail
+ */
+export type Thumbnail = Message<"mimir.v1.Thumbnail"> & {
+  /**
+   * @generated from field: string document_id = 1;
+   */
+  documentId: string;
+
+  /**
+   * jpg is at most 320 pixels on its longer side.
+   *
+   * @generated from field: bytes jpg = 2;
+   */
+  jpg: Uint8Array;
+};
+
+/**
+ * Describes the message mimir.v1.Thumbnail.
+ * Use `create(ThumbnailSchema)` to create a new message.
+ */
+export const ThumbnailSchema: GenMessage<Thumbnail> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_document, 20);
+
+/**
+ * @generated from message mimir.v1.GetThumbnailsResponse
+ */
+export type GetThumbnailsResponse = Message<"mimir.v1.GetThumbnailsResponse"> & {
+  /**
+   * thumbnails are of the photos that have one, in the order asked.
+   *
+   * @generated from field: repeated mimir.v1.Thumbnail thumbnails = 1;
+   */
+  thumbnails: Thumbnail[];
+};
+
+/**
+ * Describes the message mimir.v1.GetThumbnailsResponse.
+ * Use `create(GetThumbnailsResponseSchema)` to create a new message.
+ */
+export const GetThumbnailsResponseSchema: GenMessage<GetThumbnailsResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_document, 21);
+
+/**
+ * @generated from message mimir.v1.SortPhotosRequest
+ */
+export type SortPhotosRequest = Message<"mimir.v1.SortPhotosRequest"> & {
+  /**
+   * @generated from field: string collection_id = 1;
+   */
+  collectionId: string;
+
+  /**
+   * labels are two or more short texts, such as "a dress" and "a
+   * shirt", at most 64.
+   *
+   * @generated from field: repeated string labels = 2;
+   */
+  labels: string[];
+};
+
+/**
+ * Describes the message mimir.v1.SortPhotosRequest.
+ * Use `create(SortPhotosRequestSchema)` to create a new message.
+ */
+export const SortPhotosRequestSchema: GenMessage<SortPhotosRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_document, 22);
+
+/**
+ * @generated from message mimir.v1.SortedPhoto
+ */
+export type SortedPhoto = Message<"mimir.v1.SortedPhoto"> & {
+  /**
+   * @generated from field: string document_id = 1;
+   */
+  documentId: string;
+
+  /**
+   * @generated from field: string document_name = 2;
+   */
+  documentName: string;
+
+  /**
+   * label is the index of the label that fits best.
+   *
+   * @generated from field: int32 label = 3;
+   */
+  label: number;
+
+  /**
+   * chance is how sure the model is of it, 0 to 1: the labels share the
+   * photo out.
+   *
+   * @generated from field: float chance = 4;
+   */
+  chance: number;
+};
+
+/**
+ * Describes the message mimir.v1.SortedPhoto.
+ * Use `create(SortedPhotoSchema)` to create a new message.
+ */
+export const SortedPhotoSchema: GenMessage<SortedPhoto> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_document, 23);
+
+/**
+ * @generated from message mimir.v1.SortPhotosResponse
+ */
+export type SortPhotosResponse = Message<"mimir.v1.SortPhotosResponse"> & {
+  /**
+   * photos are the collection's read photos, by name.
+   *
+   * @generated from field: repeated mimir.v1.SortedPhoto photos = 1;
+   */
+  photos: SortedPhoto[];
+
+  /**
+   * @generated from field: int64 duration_micros = 2;
+   */
+  durationMicros: bigint;
+};
+
+/**
+ * Describes the message mimir.v1.SortPhotosResponse.
+ * Use `create(SortPhotosResponseSchema)` to create a new message.
+ */
+export const SortPhotosResponseSchema: GenMessage<SortPhotosResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_document, 24);
 
 /**
  * @generated from message mimir.v1.DeleteDocumentRequest
@@ -550,7 +826,7 @@ export type DeleteDocumentRequest = Message<"mimir.v1.DeleteDocumentRequest"> & 
  * Use `create(DeleteDocumentRequestSchema)` to create a new message.
  */
 export const DeleteDocumentRequestSchema: GenMessage<DeleteDocumentRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_document, 17);
+  messageDesc(file_mimir_v1_document, 25);
 
 /**
  * @generated from message mimir.v1.DeleteDocumentResponse
@@ -563,7 +839,7 @@ export type DeleteDocumentResponse = Message<"mimir.v1.DeleteDocumentResponse"> 
  * Use `create(DeleteDocumentResponseSchema)` to create a new message.
  */
 export const DeleteDocumentResponseSchema: GenMessage<DeleteDocumentResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_document, 18);
+  messageDesc(file_mimir_v1_document, 26);
 
 /**
  * @generated from message mimir.v1.SearchRequest
@@ -580,7 +856,8 @@ export type SearchRequest = Message<"mimir.v1.SearchRequest"> & {
   query: string;
 
   /**
-   * limit is how many passages to return; 0 means 5, at most 20.
+   * limit is how many passages to return; 0 means 5, at most 20, or 60
+   * photos in a photo collection.
    *
    * @generated from field: int32 limit = 3;
    */
@@ -592,7 +869,7 @@ export type SearchRequest = Message<"mimir.v1.SearchRequest"> & {
  * Use `create(SearchRequestSchema)` to create a new message.
  */
 export const SearchRequestSchema: GenMessage<SearchRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_document, 19);
+  messageDesc(file_mimir_v1_document, 27);
 
 /**
  * @generated from message mimir.v1.SearchResponse
@@ -609,7 +886,7 @@ export type SearchResponse = Message<"mimir.v1.SearchResponse"> & {
  * Use `create(SearchResponseSchema)` to create a new message.
  */
 export const SearchResponseSchema: GenMessage<SearchResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_document, 20);
+  messageDesc(file_mimir_v1_document, 28);
 
 /**
  * @generated from message mimir.v1.AskRequest
@@ -652,7 +929,7 @@ export type AskRequest = Message<"mimir.v1.AskRequest"> & {
  * Use `create(AskRequestSchema)` to create a new message.
  */
 export const AskRequestSchema: GenMessage<AskRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_document, 21);
+  messageDesc(file_mimir_v1_document, 29);
 
 /**
  * @generated from message mimir.v1.AskResponse
@@ -704,7 +981,7 @@ export type AskResponse = Message<"mimir.v1.AskResponse"> & {
  * Use `create(AskResponseSchema)` to create a new message.
  */
 export const AskResponseSchema: GenMessage<AskResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_document, 22);
+  messageDesc(file_mimir_v1_document, 30);
 
 /**
  * DocumentService answers questions from a team's own documents. A
@@ -747,9 +1024,9 @@ export const DocumentService: GenService<{
     output: typeof CreateCollectionResponseSchema;
   },
   /**
-   * UpdateCollection changes a collection's name, language model and
-   * instructions. Its embedding model is fixed: the passages' embeddings
-   * were made by it.
+   * UpdateCollection changes a collection's name, language and speech
+   * models and instructions. Its embedding model is fixed: the passages'
+   * embeddings were made by it.
    *
    * @generated from rpc mimir.v1.DocumentService.UpdateCollection
    */
@@ -771,7 +1048,8 @@ export const DocumentService: GenService<{
   /**
    * AddDocument adds a file to a collection. The server reads it in the
    * background: it is queued, then running, then succeeded (ready to
-   * answer from) or failed.
+   * answer from) or failed. A recording is written down by the
+   * collection's speech model first; a photo goes in a photo collection.
    *
    * @generated from rpc mimir.v1.DocumentService.AddDocument
    */
@@ -787,6 +1065,27 @@ export const DocumentService: GenService<{
     methodKind: "unary";
     input: typeof GetDocumentRequestSchema;
     output: typeof GetDocumentResponseSchema;
+  },
+  /**
+   * GetDocumentFile returns the file as it was added, to show a photo or
+   * play a recording.
+   *
+   * @generated from rpc mimir.v1.DocumentService.GetDocumentFile
+   */
+  getDocumentFile: {
+    methodKind: "unary";
+    input: typeof GetDocumentFileRequestSchema;
+    output: typeof GetDocumentFileResponseSchema;
+  },
+  /**
+   * GetThumbnails returns small JPGs of a photo collection's photos.
+   *
+   * @generated from rpc mimir.v1.DocumentService.GetThumbnails
+   */
+  getThumbnails: {
+    methodKind: "unary";
+    input: typeof GetThumbnailsRequestSchema;
+    output: typeof GetThumbnailsResponseSchema;
   },
   /**
    * @generated from rpc mimir.v1.DocumentService.DeleteDocument
@@ -817,6 +1116,18 @@ export const DocumentService: GenService<{
     methodKind: "server_streaming";
     input: typeof AskRequestSchema;
     output: typeof AskResponseSchema;
+  },
+  /**
+   * SortPhotos gives each photo of a photo collection the label that
+   * fits it best, with no training: the photo search model compares the
+   * photos with the labels' words.
+   *
+   * @generated from rpc mimir.v1.DocumentService.SortPhotos
+   */
+  sortPhotos: {
+    methodKind: "unary";
+    input: typeof SortPhotosRequestSchema;
+    output: typeof SortPhotosResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_mimir_v1_document, 0);

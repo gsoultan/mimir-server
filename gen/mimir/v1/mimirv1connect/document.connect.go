@@ -54,6 +54,12 @@ const (
 	// DocumentServiceGetDocumentProcedure is the fully-qualified name of the DocumentService's
 	// GetDocument RPC.
 	DocumentServiceGetDocumentProcedure = "/mimir.v1.DocumentService/GetDocument"
+	// DocumentServiceGetDocumentFileProcedure is the fully-qualified name of the DocumentService's
+	// GetDocumentFile RPC.
+	DocumentServiceGetDocumentFileProcedure = "/mimir.v1.DocumentService/GetDocumentFile"
+	// DocumentServiceGetThumbnailsProcedure is the fully-qualified name of the DocumentService's
+	// GetThumbnails RPC.
+	DocumentServiceGetThumbnailsProcedure = "/mimir.v1.DocumentService/GetThumbnails"
 	// DocumentServiceDeleteDocumentProcedure is the fully-qualified name of the DocumentService's
 	// DeleteDocument RPC.
 	DocumentServiceDeleteDocumentProcedure = "/mimir.v1.DocumentService/DeleteDocument"
@@ -61,6 +67,9 @@ const (
 	DocumentServiceSearchProcedure = "/mimir.v1.DocumentService/Search"
 	// DocumentServiceAskProcedure is the fully-qualified name of the DocumentService's Ask RPC.
 	DocumentServiceAskProcedure = "/mimir.v1.DocumentService/Ask"
+	// DocumentServiceSortPhotosProcedure is the fully-qualified name of the DocumentService's
+	// SortPhotos RPC.
+	DocumentServiceSortPhotosProcedure = "/mimir.v1.DocumentService/SortPhotos"
 )
 
 // DocumentServiceClient is a client for the mimir.v1.DocumentService service.
@@ -69,17 +78,23 @@ type DocumentServiceClient interface {
 	// GetCollection returns a collection with its documents.
 	GetCollection(context.Context, *connect.Request[v1.GetCollectionRequest]) (*connect.Response[v1.GetCollectionResponse], error)
 	CreateCollection(context.Context, *connect.Request[v1.CreateCollectionRequest]) (*connect.Response[v1.CreateCollectionResponse], error)
-	// UpdateCollection changes a collection's name, language model and
-	// instructions. Its embedding model is fixed: the passages' embeddings
-	// were made by it.
+	// UpdateCollection changes a collection's name, language and speech
+	// models and instructions. Its embedding model is fixed: the passages'
+	// embeddings were made by it.
 	UpdateCollection(context.Context, *connect.Request[v1.UpdateCollectionRequest]) (*connect.Response[v1.UpdateCollectionResponse], error)
 	// DeleteCollection removes a collection with its documents.
 	DeleteCollection(context.Context, *connect.Request[v1.DeleteCollectionRequest]) (*connect.Response[v1.DeleteCollectionResponse], error)
 	// AddDocument adds a file to a collection. The server reads it in the
 	// background: it is queued, then running, then succeeded (ready to
-	// answer from) or failed.
+	// answer from) or failed. A recording is written down by the
+	// collection's speech model first; a photo goes in a photo collection.
 	AddDocument(context.Context, *connect.Request[v1.AddDocumentRequest]) (*connect.Response[v1.AddDocumentResponse], error)
 	GetDocument(context.Context, *connect.Request[v1.GetDocumentRequest]) (*connect.Response[v1.GetDocumentResponse], error)
+	// GetDocumentFile returns the file as it was added, to show a photo or
+	// play a recording.
+	GetDocumentFile(context.Context, *connect.Request[v1.GetDocumentFileRequest]) (*connect.Response[v1.GetDocumentFileResponse], error)
+	// GetThumbnails returns small JPGs of a photo collection's photos.
+	GetThumbnails(context.Context, *connect.Request[v1.GetThumbnailsRequest]) (*connect.Response[v1.GetThumbnailsResponse], error)
 	DeleteDocument(context.Context, *connect.Request[v1.DeleteDocumentRequest]) (*connect.Response[v1.DeleteDocumentResponse], error)
 	// Search returns the passages that best match a query, best first.
 	Search(context.Context, *connect.Request[v1.SearchRequest]) (*connect.Response[v1.SearchResponse], error)
@@ -87,6 +102,10 @@ type DocumentServiceClient interface {
 	// documents. The first message carries the sources, the next ones the
 	// answer as it is written, and the last one has done set.
 	Ask(context.Context, *connect.Request[v1.AskRequest]) (*connect.ServerStreamForClient[v1.AskResponse], error)
+	// SortPhotos gives each photo of a photo collection the label that
+	// fits it best, with no training: the photo search model compares the
+	// photos with the labels' words.
+	SortPhotos(context.Context, *connect.Request[v1.SortPhotosRequest]) (*connect.Response[v1.SortPhotosResponse], error)
 }
 
 // NewDocumentServiceClient constructs a client for the mimir.v1.DocumentService service. By
@@ -145,6 +164,20 @@ func NewDocumentServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		getDocumentFile: connect.NewClient[v1.GetDocumentFileRequest, v1.GetDocumentFileResponse](
+			httpClient,
+			baseURL+DocumentServiceGetDocumentFileProcedure,
+			connect.WithSchema(documentServiceMethods.ByName("GetDocumentFile")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		getThumbnails: connect.NewClient[v1.GetThumbnailsRequest, v1.GetThumbnailsResponse](
+			httpClient,
+			baseURL+DocumentServiceGetThumbnailsProcedure,
+			connect.WithSchema(documentServiceMethods.ByName("GetThumbnails")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		deleteDocument: connect.NewClient[v1.DeleteDocumentRequest, v1.DeleteDocumentResponse](
 			httpClient,
 			baseURL+DocumentServiceDeleteDocumentProcedure,
@@ -164,6 +197,13 @@ func NewDocumentServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(documentServiceMethods.ByName("Ask")),
 			connect.WithClientOptions(opts...),
 		),
+		sortPhotos: connect.NewClient[v1.SortPhotosRequest, v1.SortPhotosResponse](
+			httpClient,
+			baseURL+DocumentServiceSortPhotosProcedure,
+			connect.WithSchema(documentServiceMethods.ByName("SortPhotos")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -176,9 +216,12 @@ type documentServiceClient struct {
 	deleteCollection *connect.Client[v1.DeleteCollectionRequest, v1.DeleteCollectionResponse]
 	addDocument      *connect.Client[v1.AddDocumentRequest, v1.AddDocumentResponse]
 	getDocument      *connect.Client[v1.GetDocumentRequest, v1.GetDocumentResponse]
+	getDocumentFile  *connect.Client[v1.GetDocumentFileRequest, v1.GetDocumentFileResponse]
+	getThumbnails    *connect.Client[v1.GetThumbnailsRequest, v1.GetThumbnailsResponse]
 	deleteDocument   *connect.Client[v1.DeleteDocumentRequest, v1.DeleteDocumentResponse]
 	search           *connect.Client[v1.SearchRequest, v1.SearchResponse]
 	ask              *connect.Client[v1.AskRequest, v1.AskResponse]
+	sortPhotos       *connect.Client[v1.SortPhotosRequest, v1.SortPhotosResponse]
 }
 
 // ListCollections calls mimir.v1.DocumentService.ListCollections.
@@ -216,6 +259,16 @@ func (c *documentServiceClient) GetDocument(ctx context.Context, req *connect.Re
 	return c.getDocument.CallUnary(ctx, req)
 }
 
+// GetDocumentFile calls mimir.v1.DocumentService.GetDocumentFile.
+func (c *documentServiceClient) GetDocumentFile(ctx context.Context, req *connect.Request[v1.GetDocumentFileRequest]) (*connect.Response[v1.GetDocumentFileResponse], error) {
+	return c.getDocumentFile.CallUnary(ctx, req)
+}
+
+// GetThumbnails calls mimir.v1.DocumentService.GetThumbnails.
+func (c *documentServiceClient) GetThumbnails(ctx context.Context, req *connect.Request[v1.GetThumbnailsRequest]) (*connect.Response[v1.GetThumbnailsResponse], error) {
+	return c.getThumbnails.CallUnary(ctx, req)
+}
+
 // DeleteDocument calls mimir.v1.DocumentService.DeleteDocument.
 func (c *documentServiceClient) DeleteDocument(ctx context.Context, req *connect.Request[v1.DeleteDocumentRequest]) (*connect.Response[v1.DeleteDocumentResponse], error) {
 	return c.deleteDocument.CallUnary(ctx, req)
@@ -231,23 +284,34 @@ func (c *documentServiceClient) Ask(ctx context.Context, req *connect.Request[v1
 	return c.ask.CallServerStream(ctx, req)
 }
 
+// SortPhotos calls mimir.v1.DocumentService.SortPhotos.
+func (c *documentServiceClient) SortPhotos(ctx context.Context, req *connect.Request[v1.SortPhotosRequest]) (*connect.Response[v1.SortPhotosResponse], error) {
+	return c.sortPhotos.CallUnary(ctx, req)
+}
+
 // DocumentServiceHandler is an implementation of the mimir.v1.DocumentService service.
 type DocumentServiceHandler interface {
 	ListCollections(context.Context, *connect.Request[v1.ListCollectionsRequest]) (*connect.Response[v1.ListCollectionsResponse], error)
 	// GetCollection returns a collection with its documents.
 	GetCollection(context.Context, *connect.Request[v1.GetCollectionRequest]) (*connect.Response[v1.GetCollectionResponse], error)
 	CreateCollection(context.Context, *connect.Request[v1.CreateCollectionRequest]) (*connect.Response[v1.CreateCollectionResponse], error)
-	// UpdateCollection changes a collection's name, language model and
-	// instructions. Its embedding model is fixed: the passages' embeddings
-	// were made by it.
+	// UpdateCollection changes a collection's name, language and speech
+	// models and instructions. Its embedding model is fixed: the passages'
+	// embeddings were made by it.
 	UpdateCollection(context.Context, *connect.Request[v1.UpdateCollectionRequest]) (*connect.Response[v1.UpdateCollectionResponse], error)
 	// DeleteCollection removes a collection with its documents.
 	DeleteCollection(context.Context, *connect.Request[v1.DeleteCollectionRequest]) (*connect.Response[v1.DeleteCollectionResponse], error)
 	// AddDocument adds a file to a collection. The server reads it in the
 	// background: it is queued, then running, then succeeded (ready to
-	// answer from) or failed.
+	// answer from) or failed. A recording is written down by the
+	// collection's speech model first; a photo goes in a photo collection.
 	AddDocument(context.Context, *connect.Request[v1.AddDocumentRequest]) (*connect.Response[v1.AddDocumentResponse], error)
 	GetDocument(context.Context, *connect.Request[v1.GetDocumentRequest]) (*connect.Response[v1.GetDocumentResponse], error)
+	// GetDocumentFile returns the file as it was added, to show a photo or
+	// play a recording.
+	GetDocumentFile(context.Context, *connect.Request[v1.GetDocumentFileRequest]) (*connect.Response[v1.GetDocumentFileResponse], error)
+	// GetThumbnails returns small JPGs of a photo collection's photos.
+	GetThumbnails(context.Context, *connect.Request[v1.GetThumbnailsRequest]) (*connect.Response[v1.GetThumbnailsResponse], error)
 	DeleteDocument(context.Context, *connect.Request[v1.DeleteDocumentRequest]) (*connect.Response[v1.DeleteDocumentResponse], error)
 	// Search returns the passages that best match a query, best first.
 	Search(context.Context, *connect.Request[v1.SearchRequest]) (*connect.Response[v1.SearchResponse], error)
@@ -255,6 +319,10 @@ type DocumentServiceHandler interface {
 	// documents. The first message carries the sources, the next ones the
 	// answer as it is written, and the last one has done set.
 	Ask(context.Context, *connect.Request[v1.AskRequest], *connect.ServerStream[v1.AskResponse]) error
+	// SortPhotos gives each photo of a photo collection the label that
+	// fits it best, with no training: the photo search model compares the
+	// photos with the labels' words.
+	SortPhotos(context.Context, *connect.Request[v1.SortPhotosRequest]) (*connect.Response[v1.SortPhotosResponse], error)
 }
 
 // NewDocumentServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -309,6 +377,20 @@ func NewDocumentServiceHandler(svc DocumentServiceHandler, opts ...connect.Handl
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	documentServiceGetDocumentFileHandler := connect.NewUnaryHandler(
+		DocumentServiceGetDocumentFileProcedure,
+		svc.GetDocumentFile,
+		connect.WithSchema(documentServiceMethods.ByName("GetDocumentFile")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	documentServiceGetThumbnailsHandler := connect.NewUnaryHandler(
+		DocumentServiceGetThumbnailsProcedure,
+		svc.GetThumbnails,
+		connect.WithSchema(documentServiceMethods.ByName("GetThumbnails")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	documentServiceDeleteDocumentHandler := connect.NewUnaryHandler(
 		DocumentServiceDeleteDocumentProcedure,
 		svc.DeleteDocument,
@@ -328,6 +410,13 @@ func NewDocumentServiceHandler(svc DocumentServiceHandler, opts ...connect.Handl
 		connect.WithSchema(documentServiceMethods.ByName("Ask")),
 		connect.WithHandlerOptions(opts...),
 	)
+	documentServiceSortPhotosHandler := connect.NewUnaryHandler(
+		DocumentServiceSortPhotosProcedure,
+		svc.SortPhotos,
+		connect.WithSchema(documentServiceMethods.ByName("SortPhotos")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.DocumentService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case DocumentServiceListCollectionsProcedure:
@@ -344,12 +433,18 @@ func NewDocumentServiceHandler(svc DocumentServiceHandler, opts ...connect.Handl
 			documentServiceAddDocumentHandler.ServeHTTP(w, r)
 		case DocumentServiceGetDocumentProcedure:
 			documentServiceGetDocumentHandler.ServeHTTP(w, r)
+		case DocumentServiceGetDocumentFileProcedure:
+			documentServiceGetDocumentFileHandler.ServeHTTP(w, r)
+		case DocumentServiceGetThumbnailsProcedure:
+			documentServiceGetThumbnailsHandler.ServeHTTP(w, r)
 		case DocumentServiceDeleteDocumentProcedure:
 			documentServiceDeleteDocumentHandler.ServeHTTP(w, r)
 		case DocumentServiceSearchProcedure:
 			documentServiceSearchHandler.ServeHTTP(w, r)
 		case DocumentServiceAskProcedure:
 			documentServiceAskHandler.ServeHTTP(w, r)
+		case DocumentServiceSortPhotosProcedure:
+			documentServiceSortPhotosHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -387,6 +482,14 @@ func (UnimplementedDocumentServiceHandler) GetDocument(context.Context, *connect
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DocumentService.GetDocument is not implemented"))
 }
 
+func (UnimplementedDocumentServiceHandler) GetDocumentFile(context.Context, *connect.Request[v1.GetDocumentFileRequest]) (*connect.Response[v1.GetDocumentFileResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DocumentService.GetDocumentFile is not implemented"))
+}
+
+func (UnimplementedDocumentServiceHandler) GetThumbnails(context.Context, *connect.Request[v1.GetThumbnailsRequest]) (*connect.Response[v1.GetThumbnailsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DocumentService.GetThumbnails is not implemented"))
+}
+
 func (UnimplementedDocumentServiceHandler) DeleteDocument(context.Context, *connect.Request[v1.DeleteDocumentRequest]) (*connect.Response[v1.DeleteDocumentResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DocumentService.DeleteDocument is not implemented"))
 }
@@ -397,4 +500,8 @@ func (UnimplementedDocumentServiceHandler) Search(context.Context, *connect.Requ
 
 func (UnimplementedDocumentServiceHandler) Ask(context.Context, *connect.Request[v1.AskRequest], *connect.ServerStream[v1.AskResponse]) error {
 	return connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DocumentService.Ask is not implemented"))
+}
+
+func (UnimplementedDocumentServiceHandler) SortPhotos(context.Context, *connect.Request[v1.SortPhotosRequest]) (*connect.Response[v1.SortPhotosResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DocumentService.SortPhotos is not implemented"))
 }

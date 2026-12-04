@@ -12,7 +12,9 @@
 
 // Package openai serves the server's language models over the HTTP API
 // OpenAI's clients speak, under /v1: chat completions, completions,
-// embeddings and the model list, with answers streamed as server-sent events on request. Apps
+// embeddings and the model list, with answers streamed as server-sent
+// events on request, and its speech to text models as audio
+// transcriptions and translations. Apps
 // and libraries made for OpenAI point their base URL here and send a mimir
 // API key; keys, per-model access and limits apply as for any other call.
 package openai
@@ -43,11 +45,18 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store"
 )
 
-// maxBody is the largest request body read.
+// maxBody is the largest request body read, but for a recording.
 const maxBody = 1 << 20
 
+// Paths of the speech to text calls, which carry a whole recording.
+const (
+	TranscriptionsPath = "/v1/audio/transcriptions"
+	TranslationsPath   = "/v1/audio/translations"
+)
+
 // Handler serves /v1/models, /v1/chat/completions, /v1/completions,
-// /v1/embeddings and /v1/rerank.
+// /v1/embeddings, /v1/rerank, /v1/audio/transcriptions and
+// /v1/audio/translations.
 func Handler(svc *api.Service, st *store.Store, log *slog.Logger) http.Handler {
 	h := &handler{svc: svc, st: st, log: log}
 	mux := http.NewServeMux()
@@ -56,8 +65,10 @@ func Handler(svc *api.Service, st *store.Store, log *slog.Logger) http.Handler {
 	mux.HandleFunc("POST /v1/completions", h.signedIn(h.completions))
 	mux.HandleFunc("POST /v1/embeddings", h.signedIn(h.embeddings))
 	mux.HandleFunc("POST /v1/rerank", h.signedIn(h.rerank))
+	mux.HandleFunc("POST "+TranscriptionsPath, h.signedInWith(maxRecordingBody, h.transcriptions))
+	mux.HandleFunc("POST "+TranslationsPath, h.signedInWith(maxRecordingBody, h.translations))
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
-		fail(w, http.StatusNotFound, "not_found", "This server answers /v1/models, /v1/chat/completions, /v1/completions, /v1/embeddings and /v1/rerank.")
+		fail(w, http.StatusNotFound, "not_found", "This server answers /v1/models, /v1/chat/completions, /v1/completions, /v1/embeddings, /v1/rerank, /v1/audio/transcriptions and /v1/audio/translations.")
 	})
 	return mux
 }
@@ -71,6 +82,11 @@ type handler struct {
 // signedIn lets through requests with a valid mimir API key that may ask
 // models, carrying who sent them.
 func (h *handler) signedIn(next func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
+	return h.signedInWith(maxBody, next)
+}
+
+// signedInWith is signedIn for requests of up to limit bytes.
+func (h *handler) signedInWith(limit int64, next func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			fail(w, http.StatusUnauthorized, "invalid_api_key", "Send a mimir API key: Authorization: Bearer mimir_...")
@@ -89,7 +105,7 @@ func (h *handler) signedIn(next func(http.ResponseWriter, *http.Request)) http.H
 			fail(w, http.StatusForbidden, "permission_denied", "This key may not ask models.")
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next(w, r.WithContext(auth.WithPrincipal(r.Context(), *p)))
 	}
 }
