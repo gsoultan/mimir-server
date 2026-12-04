@@ -17,7 +17,7 @@ package arch
 // of a Hugging Face folder or made by mim-import, and run on the console
 // itself, loaded on first use, like language models.
 const (
-	// Recording is speech to write down: a WAV file of any length.
+	// Recording is speech to write down: a WAV or MP3 file.
 	Recording Input = "recording"
 	// PhotosAndWords are photos and words to match against each other.
 	PhotosAndWords Input = "photos_words"

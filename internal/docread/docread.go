@@ -38,6 +38,12 @@ const (
 	HTML     = "html"
 	Docx     = "docx"
 	PDF      = "pdf"
+	// Audio is a recording (WAV or MP3), written down by a speech model
+	// rather than read here.
+	Audio = "audio"
+	// Photo is a photo (JPG, PNG or GIF), which goes in a photo
+	// collection and is looked at by a photo search model.
+	Photo = "photo"
 )
 
 // MaxText bounds the text read from one file, so a small file that
@@ -62,6 +68,10 @@ func KindOf(name string) string {
 		return Docx
 	case ".pdf":
 		return PDF
+	case ".wav", ".mp3":
+		return Audio
+	case ".jpg", ".jpeg", ".png", ".gif":
+		return Photo
 	}
 	return ""
 }

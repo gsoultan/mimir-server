@@ -26,7 +26,8 @@ type Document struct {
 	Named
 	TeamOwned
 	Collection Collection
-	// Kind is how the file is read: text, markdown, html, docx or pdf.
+	// Kind is how the file is read: text, markdown, html, docx, pdf,
+	// audio (written down by a speech model) or photo.
 	Kind      string
 	Bytes     int64
 	Status    JobStatus

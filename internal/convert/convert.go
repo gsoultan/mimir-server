@@ -20,10 +20,11 @@
 // importer.LlamaArchitectures (Llama 1 to 3, TinyLlama, Mistral, SmolLM,
 // Qwen 2, 2.5 and 3, Gemma 2 and 3, Phi 3 and 4) gets the forward pass mim
 // builds for it, with its weights kept byte for byte in their
-// quantization. A ZIP of a Hugging Face Transformers folder of Whisper
-// (speech to text) or CLIP (photo search by words), its config.json,
-// tokenizer.json and safetensors weights, gets the metadata mimir runs it
-// by. Anything else fails with an error that says why.
+// quantization. A ZIP of a Hugging Face Transformers folder, its
+// config.json, tokenizer.json and safetensors weights, gets the metadata
+// mimir runs it by: Whisper (speech to text), CLIP (photo search by
+// words), text encoders (BERT, XLM-RoBERTa, Nomic BERT), and the same
+// language model families as GGUF, which also get their forward pass. Anything else fails with an error that says why.
 package convert
 
 import (
@@ -198,15 +199,24 @@ func gguf(b []byte) (*importer.Source, error) {
 		}
 		return nil, unsupported("GGUF models of the %q architecture can't be converted yet; llama (Llama, TinyLlama, Mistral, SmolLM), qwen2 and qwen3 (Qwen 2, 2.5 and 3), gemma2 and gemma3 (Gemma 2 and 3) and phi3 (Phi 3 and 4) can", arch)
 	}
+	if err := buildLanguage(src, arch); err != nil {
+		return nil, err
+	}
+	return src, nil
+}
+
+// buildLanguage builds the forward pass of src, a language model of arch,
+// one of importer.LlamaArchitectures, from GGUF or Hugging Face.
+func buildLanguage(src *importer.Source, arch string) error {
 	c, err := importer.LlamaConfigOf(src, 0)
 	if err != nil {
-		return nil, unsupported("it doesn't describe a whole %s model: %s", arch, trim(err))
+		return unsupported("it doesn't describe a whole %s model: %s", arch, trim(err))
 	}
 	opts := importer.LlamaOptions{Context: min(c.MaxContext, Context), A8: true, Cache: mim.F16, Slots: LanguageSlots()}
 	if _, err := importer.BuildLlama(src, opts); err != nil {
-		return nil, unsupported("%s", trim(err))
+		return unsupported("%s", trim(err))
 	}
-	return src, nil
+	return nil
 }
 
 // trim drops the package prefixes the importer puts on its messages.

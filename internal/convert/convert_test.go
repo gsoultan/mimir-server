@@ -21,10 +21,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -327,7 +329,7 @@ func TestHuggingFaceZipRejects(t *testing.T) {
 	}{
 		{map[string]string{"model.safetensors": "x"}, "no config.json"},
 		{map[string]string{"config.json": "{}", "tokenizer.json": "{}"}, "no .safetensors"},
-		{map[string]string{"config.json": `{"model_type":"bert"}`, "model.safetensors": "\x08\x00\x00\x00\x00\x00\x00\x00{}      "}, "only Whisper and CLIP"},
+		{map[string]string{"config.json": `{"model_type":"gpt2"}`, "model.safetensors": "\x08\x00\x00\x00\x00\x00\x00\x00{}      "}, "only Whisper, CLIP"},
 	} {
 		_, _, err := convert.ToMim(zipOf(tc.files))
 		if !errors.Is(err, convert.ErrUnsupported) || !strings.Contains(err.Error(), tc.want) {
@@ -336,5 +338,125 @@ func TestHuggingFaceZipRejects(t *testing.T) {
 	}
 	if _, _, err := convert.ToMim([]byte("PK\x03\x04 not really")); !errors.Is(err, convert.ErrUnsupported) {
 		t.Errorf("a broken ZIP: %v", err)
+	}
+}
+
+// qwen2Zip returns a ZIP of a tiny Qwen 2 Hugging Face folder with random
+// bf16 weights: config.json, tokenizer.json (byte-level BPE over the 256
+// byte tokens and two merges) and model.safetensors.
+func qwen2Zip(t *testing.T) []byte {
+	t.Helper()
+	const (
+		embed, heads, kvHeads, ffn = 64, 2, 1, 128
+		vocab                      = 259
+	)
+	headDim := embed / heads
+	shapes := map[string][]int{
+		"model.embed_tokens.weight": {vocab, embed},
+		"model.norm.weight":         {embed},
+		"lm_head.weight":            {vocab, embed},
+	}
+	for l := 0; l < 2; l++ {
+		p := "model.layers." + string(rune('0'+l)) + "."
+		shapes[p+"input_layernorm.weight"] = []int{embed}
+		shapes[p+"post_attention_layernorm.weight"] = []int{embed}
+		shapes[p+"self_attn.q_proj.weight"] = []int{heads * headDim, embed}
+		shapes[p+"self_attn.k_proj.weight"] = []int{kvHeads * headDim, embed}
+		shapes[p+"self_attn.v_proj.weight"] = []int{kvHeads * headDim, embed}
+		shapes[p+"self_attn.q_proj.bias"] = []int{heads * headDim}
+		shapes[p+"self_attn.k_proj.bias"] = []int{kvHeads * headDim}
+		shapes[p+"self_attn.v_proj.bias"] = []int{kvHeads * headDim}
+		shapes[p+"self_attn.o_proj.weight"] = []int{embed, heads * headDim}
+		shapes[p+"mlp.gate_proj.weight"] = []int{ffn, embed}
+		shapes[p+"mlp.up_proj.weight"] = []int{ffn, embed}
+		shapes[p+"mlp.down_proj.weight"] = []int{embed, ffn}
+	}
+	header := map[string]any{}
+	var data []byte
+	seed := uint32(1)
+	for _, name := range sortedKeys(shapes) {
+		shape := shapes[name]
+		n := 1
+		for _, d := range shape {
+			n *= d
+		}
+		start := len(data)
+		for i := 0; i < n; i++ {
+			seed = seed*1664525 + 1013904223
+			x := (float32(seed>>8)/float32(1<<24) - 0.5) * 0.2
+			if strings.HasSuffix(name, "norm.weight") {
+				x = 1
+			}
+			bits := math.Float32bits(x) >> 16
+			data = append(data, byte(bits), byte(bits>>8))
+		}
+		header[name] = map[string]any{"dtype": "BF16", "shape": shape, "data_offsets": []int{start, len(data)}}
+	}
+	hj, _ := json.Marshal(header)
+	for len(hj)%8 != 0 {
+		hj = append(hj, ' ')
+	}
+	st := binary.LittleEndian.AppendUint64(nil, uint64(len(hj)))
+	st = append(append(st, hj...), data...)
+
+	// GPT-2's byte-to-character table: printable bytes map to themselves,
+	// the others to code points from 256 up.
+	toks := map[string]int{}
+	next := 0
+	for b := 0; b < 256; b++ {
+		if b >= '!' && b <= '~' || b >= 0xA1 && b <= 0xAC || b >= 0xAE {
+			toks[string(rune(b))] = b
+		} else {
+			toks[string(rune(256+next))] = b
+			next++
+		}
+	}
+	toks["he"], toks["ll"] = 257, 258
+	tj, _ := json.Marshal(map[string]any{
+		"model":         map[string]any{"type": "BPE", "vocab": toks, "merges": []string{"h e", "l l"}},
+		"pre_tokenizer": map[string]any{"type": "ByteLevel"},
+		"added_tokens":  []any{map[string]any{"id": 256, "content": "<|endoftext|>", "special": true}},
+	})
+	cfg, _ := json.Marshal(map[string]any{
+		"architectures": []string{"Qwen2ForCausalLM"}, "model_type": "qwen2", "hidden_size": embed,
+		"num_attention_heads": heads, "num_key_value_heads": kvHeads, "num_hidden_layers": 2,
+		"intermediate_size": ffn, "max_position_embeddings": 256, "vocab_size": vocab,
+		"rms_norm_eps": 1e-6, "rope_theta": 1e6, "eos_token_id": 256,
+	})
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for name, body := range map[string][]byte{"qwen/config.json": cfg, "qwen/tokenizer.json": tj, "qwen/model.safetensors": st} {
+		w, _ := z.Create(name)
+		w.Write(body)
+	}
+	z.Close()
+	return b.Bytes()
+}
+
+func sortedKeys(m map[string][]int) []string {
+	return slices.Sorted(maps.Keys(m))
+}
+
+// TestHuggingFaceLanguageZip converts a ZIP of a Qwen 2 folder into a
+// language model with its forward pass, which then writes text.
+func TestHuggingFaceLanguageZip(t *testing.T) {
+	out, f, err := convert.ToMim(qwen2Zip(t))
+	if err != nil || f != convert.Zip {
+		t.Fatalf("%v, %s", err, f)
+	}
+	if !runtime.IsLanguageModel(out) {
+		t.Fatal("not a language model")
+	}
+	lm, err := runtime.OpenLanguageModel(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lm.Close()
+	g, err := lm.Generate(context.Background(), "hello", runtime.Sampling{MaxTokens: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.PromptTokens != 3 || g.GeneratedTokens == 0 {
+		t.Errorf("generation %+v", g)
 	}
 }

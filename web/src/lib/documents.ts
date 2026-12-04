@@ -1,12 +1,32 @@
 import type { Document } from "../api/gen/mimir/v1/document_pb";
 import { JobStatus } from "../api/gen/mimir/v1/training_pb";
 import { t } from "../i18n";
+import { clock } from "./media";
 
 // The files a collection can read, as the server's docread.KindOf does.
 export const documentTypes = [".txt", ".md", ".markdown", ".html", ".htm", ".docx", ".pdf", ".csv", ".json"];
 export const maxDocumentBytes = 64 << 20;
 
-export const readable = (name: string) => documentTypes.some((ext) => name.toLowerCase().endsWith(ext));
+// Recordings the server writes down as they are, and those this browser
+// turns into a WAV file first.
+export const recordingTypes = [".wav", ".mp3"];
+export const convertedRecordingTypes = [".m4a", ".aac", ".ogg", ".oga", ".opus", ".webm", ".flac"];
+// Photos a photo collection takes, and how big each may be.
+export const photoTypes = [".jpg", ".jpeg", ".png", ".gif"];
+export const maxPhotoBytes = 20 << 20;
+
+const endsWith = (name: string, exts: string[]) => exts.some((ext) => name.toLowerCase().endsWith(ext));
+
+export const readable = (name: string) => endsWith(name, documentTypes);
+export const isRecording = (name: string) => endsWith(name, recordingTypes) || endsWith(name, convertedRecordingTypes);
+export const needsConverting = (name: string) => endsWith(name, convertedRecordingTypes);
+export const isPhoto = (name: string) => endsWith(name, photoTypes);
+
+// at says when a recording's passage is said, as "at 1:02"; "" for a
+// passage of any other file.
+export function at(p: { startSeconds: number; endSeconds: number }): string {
+  return p.endSeconds > 0 ? t("at {time}", { time: clock(p.startSeconds) }) : "";
+}
 
 export const reading = (d: Document) => d.status === JobStatus.QUEUED || d.status === JobStatus.RUNNING;
 
@@ -14,8 +34,10 @@ export const reading = (d: Document) => d.status === JobStatus.QUEUED || d.statu
 export function documentStatus(d: Document): string {
   switch (d.status) {
     case JobStatus.QUEUED: return t("Waiting to be read");
-    case JobStatus.RUNNING: return t("Reading");
-    case JobStatus.SUCCEEDED: return d.passages === 1n ? t("1 passage") : t("{n} passages", { n: Number(d.passages).toLocaleString() });
+    case JobStatus.RUNNING: return d.kind === "audio" ? t("Writing it down") : t("Reading");
+    case JobStatus.SUCCEEDED:
+      if (d.kind === "photo") return t("Ready");
+      return d.passages === 1n ? t("1 passage") : t("{n} passages", { n: Number(d.passages).toLocaleString() });
     case JobStatus.FAILED: return t("Couldn't be read");
     default: return t("Stopped");
   }
