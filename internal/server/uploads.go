@@ -21,6 +21,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/gsoultan/mimir-server/gen/mimir/v1/mimirv1connect"
+	"github.com/gsoultan/mimir-server/internal/openai"
 )
 
 // DefaultMaxUploads is how many large uploads the server takes at once
@@ -40,6 +41,9 @@ var uploadProcedures = map[string]bool{
 	mimirv1connect.DatasetServiceCreateDatasetProcedure: true,
 	mimirv1connect.DatasetServiceRenewExamplesProcedure: true,
 	"/api/uploads": true,
+	// Recordings sent to the OpenAI-compatible API to write down.
+	openai.TranscriptionsPath: true,
+	openai.TranslationsPath:   true,
 }
 
 // carriesFile reports whether a request's path is one of the

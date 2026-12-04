@@ -33,9 +33,11 @@ import (
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
 	"github.com/gsoultan/mimir-server/gen/mimir/v1/mimirv1connect"
+	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/docread"
 	"github.com/gsoultan/mimir-server/internal/runtime"
+	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 )
 
@@ -50,6 +52,7 @@ const (
 	// default and at most.
 	defaultSearch  = 5
 	maxSearch      = 20
+	maxPhotoSearch = 60
 	defaultSources = 5
 	maxSources     = 10
 	// candidates is how many passages each way of matching (meaning and
@@ -145,22 +148,44 @@ func (s *Service) CreateCollection(ctx context.Context, req *connect.Request[mim
 	if err != nil {
 		return nil, err
 	}
-	emb, err := s.LanguageModel(ctx, msg.GetEmbeddingModelId())
-	if err != nil {
-		return nil, err
+	c := store.Collection{Name: name.String(), Kind: cmp.Or(msg.GetKind(), store.CollectionDocuments), Instructions: instructions, CreatedBy: p.Actor(), TeamID: p.Team()}
+	names := map[string]string{}
+	switch c.Kind {
+	case store.CollectionDocuments:
+		emb, err := s.LanguageModel(ctx, msg.GetEmbeddingModelId())
+		if err != nil {
+			return nil, err
+		}
+		lm, err := s.LanguageModel(ctx, cmp.Or(msg.GetLanguageModelId(), emb.ID))
+		if err != nil {
+			return nil, err
+		}
+		speech, err := s.collectionSpeech(ctx, msg.GetSpeechModelId())
+		if err != nil {
+			return nil, err
+		}
+		c.EmbeddingModelID, c.LanguageModelID, c.SpeechModelID = emb.ID, lm.ID, speech.ID
+		names[emb.ID], names[lm.ID], names[speech.ID] = emb.Name, lm.Name, speech.Name
+	case store.CollectionPhotos:
+		if msg.GetLanguageModelId() != "" || msg.GetSpeechModelId() != "" || instructions != "" {
+			return nil, invalid("A photo collection is found by words; it has no model that answers or writes down recordings, and no instructions.")
+		}
+		emb, err := s.get(ctx, msg.GetEmbeddingModelId())
+		if err != nil {
+			return nil, err
+		}
+		if err := s.checkMedia(emb, arch.Matches); err != nil {
+			return nil, err
+		}
+		c.EmbeddingModelID, names[emb.ID] = emb.ID, emb.Name
+	default:
+		return nil, invalid("A collection holds documents or photos.")
 	}
-	lm, err := s.LanguageModel(ctx, cmp.Or(msg.GetLanguageModelId(), emb.ID))
-	if err != nil {
-		return nil, err
-	}
-	c, err := s.store.CreateCollection(ctx, store.Collection{
-		Name: name.String(), EmbeddingModelID: emb.ID, LanguageModelID: lm.ID, Instructions: instructions, CreatedBy: p.Actor(), TeamID: p.Team(),
-	})
+	c, err = s.store.CreateCollection(ctx, c)
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
 	s.audit(ctx, p.Actor(), "collection.create", c.Name, "")
-	names := map[string]string{emb.ID: emb.Name, lm.ID: lm.Name}
 	return connect.NewResponse(&mimirv1.CreateCollectionResponse{Collection: collectionProto(c, names)}), nil
 }
 
@@ -179,11 +204,25 @@ func (s *Service) UpdateCollection(ctx context.Context, req *connect.Request[mim
 	if err != nil {
 		return nil, err
 	}
-	lm, err := s.LanguageModel(ctx, cmp.Or(msg.GetLanguageModelId(), c.LanguageModelID))
-	if err != nil {
-		return nil, err
+	c.Name = name.String()
+	if c.Photos() {
+		if msg.GetLanguageModelId() != "" || msg.GetSpeechModelId() != "" || instructions != "" {
+			return nil, invalid("A photo collection is found by words; it has no model that answers or writes down recordings, and no instructions.")
+		}
+	} else {
+		lm, err := s.LanguageModel(ctx, cmp.Or(msg.GetLanguageModelId(), c.LanguageModelID))
+		if err != nil {
+			return nil, err
+		}
+		c.LanguageModelID, c.Instructions = lm.ID, instructions
+		if msg.SpeechModelId != nil {
+			speech, err := s.collectionSpeech(ctx, msg.GetSpeechModelId())
+			if err != nil {
+				return nil, err
+			}
+			c.SpeechModelID = speech.ID
+		}
 	}
-	c.Name, c.LanguageModelID, c.Instructions = name.String(), lm.ID, instructions
 	if err := s.store.UpdateCollection(ctx, c); errors.Is(err, store.ErrNotFound) {
 		return nil, noCollection()
 	} else if err != nil {
@@ -225,10 +264,18 @@ func (s *Service) AddDocument(ctx context.Context, req *connect.Request[mimirv1.
 	switch {
 	case name == "." || name == "/" || !utf8.ValidString(name):
 		return nil, invalid("Give the file's name, with its extension.")
+	case c.Photos() && kind != docread.Photo:
+		return nil, invalid("%s isn't a photo: a photo collection takes JPG, PNG and GIF files.", name)
+	case !c.Photos() && kind == docread.Photo:
+		return nil, invalid("%s is a photo: put photos in a photo collection, which finds them by words.", name)
 	case kind == "":
-		return nil, invalid("%s can't be read: add text (.txt, .md), web pages (.html), Word documents (.docx) or PDFs.", name)
+		return nil, invalid("%s can't be read: add text (.txt, .md), web pages (.html), Word documents (.docx), PDFs or recordings (.wav, .mp3).", name)
+	case kind == docread.Audio && c.SpeechModelID == "":
+		return nil, invalid("%s is a recording: choose a model that writes down recordings in the collection's settings first.", name)
 	case len(msg.GetData()) == 0:
 		return nil, invalid("%s is empty.", name)
+	case kind == docread.Photo && len(msg.GetData()) > schema.MaxPhotoBytes:
+		return nil, invalid("%s is more than %d MB.", name, schema.MaxPhotoBytes>>20)
 	case len(msg.GetData()) > MaxDocumentBytes:
 		return nil, invalid("%s is more than %d MB.", name, MaxDocumentBytes>>20)
 	}
@@ -248,7 +295,18 @@ func (s *Service) GetDocument(ctx context.Context, req *connect.Request[mimirv1.
 	if err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&mimirv1.GetDocumentResponse{Document: documentProto(d)}), nil
+	res := &mimirv1.GetDocumentResponse{Document: documentProto(d)}
+	if req.Msg.GetPassages() {
+		ps, err := s.store.DocumentPassages(ctx, d.ID)
+		if err != nil {
+			return nil, s.internal(ctx, err)
+		}
+		for i := range ps {
+			ps[i].DocumentName = d.Name
+		}
+		res.Passages = s.passageProtos(ctx, ps)
+	}
+	return connect.NewResponse(res), nil
 }
 
 func (s *Service) DeleteDocument(ctx context.Context, req *connect.Request[mimirv1.DeleteDocumentRequest]) (*connect.Response[mimirv1.DeleteDocumentResponse], error) {
@@ -276,13 +334,23 @@ func (s *Service) Search(ctx context.Context, req *connect.Request[mimirv1.Searc
 	if err != nil {
 		return nil, err
 	}
-	limit := int(msg.GetLimit())
-	if limit < 0 || limit > maxSearch {
-		return nil, invalid("limit must be between 1 and %d.", maxSearch)
+	limit, most := int(msg.GetLimit()), maxSearch
+	if c.Photos() {
+		most = maxPhotoSearch
+	}
+	if limit < 0 || limit > most {
+		return nil, invalid("limit must be between 1 and %d.", most)
 	}
 	q := strings.TrimSpace(msg.GetQuery())
 	if q == "" || !utf8.ValidString(q) || len(q) > maxPrompt {
 		return nil, invalid("Write what to search for, up to %d KB.", maxPrompt>>10)
+	}
+	if c.Photos() {
+		hits, err := s.searchPhotos(ctx, c, q, cmp.Or(limit, defaultSearch))
+		if err != nil {
+			return nil, err
+		}
+		return connect.NewResponse(&mimirv1.SearchResponse{Passages: s.passageProtos(ctx, hits)}), nil
 	}
 	emb, err := s.LanguageModel(ctx, c.EmbeddingModelID)
 	if err != nil {
@@ -363,6 +431,9 @@ type Grounding struct {
 // question of chat, for its language model to answer from. extra are
 // instructions to add to the collection's, such as an app's.
 func (s *Service) Ground(ctx context.Context, c store.Collection, chat []runtime.Message, extra string, n int) (Grounding, error) {
+	if c.Photos() {
+		return Grounding{}, connect.NewError(connect.CodeFailedPrecondition, errors.New(c.Name+" holds photos: search it by words instead of asking it."))
+	}
 	if err := checkChat(chat); err != nil {
 		return Grounding{}, err
 	}
@@ -423,7 +494,11 @@ func (g Grounding) Messages(sources []store.Passage) []runtime.Message {
 		b.WriteString("\n(none were found)")
 	}
 	for i, p := range sources {
-		fmt.Fprintf(&b, "\n\n[%d] From %s:\n%s", i+1, p.DocumentName, p.Text)
+		if p.EndSeconds > 0 {
+			fmt.Fprintf(&b, "\n\n[%d] Said in %s at %s:\n%s", i+1, p.DocumentName, clock(p.StartSeconds), p.Text)
+		} else {
+			fmt.Fprintf(&b, "\n\n[%d] From %s:\n%s", i+1, p.DocumentName, p.Text)
+		}
 	}
 	return append([]runtime.Message{{Role: runtime.RoleSystem, Content: b.String()}}, g.Chat...)
 }
@@ -470,8 +545,8 @@ func (s *Service) CollectionByAPIName(ctx context.Context, name string) (store.C
 	return store.Collection{}, invalid("Several collections are called %s; rename one.", name)
 }
 
-// Collections lists the collections the caller may ask: those whose
-// models they may use.
+// Collections lists the collections the caller may ask: those of
+// documents whose models they may use.
 func (s *Service) Collections(ctx context.Context) ([]store.Collection, error) {
 	p, _ := auth.From(ctx)
 	cs, err := s.store.ListCollections(ctx, p.Team())
@@ -480,7 +555,7 @@ func (s *Service) Collections(ctx context.Context) ([]store.Collection, error) {
 	}
 	var out []store.Collection
 	for _, c := range cs {
-		if p.Access.Allows(c.EmbeddingModelID) && p.Access.Allows(c.LanguageModelID) {
+		if !c.Photos() && p.Access.Allows(c.EmbeddingModelID) && p.Access.Allows(c.LanguageModelID) {
 			out = append(out, c)
 		}
 	}
@@ -557,6 +632,7 @@ func collectionProto(c store.Collection, names map[string]string) *mimirv1.Colle
 		Id: c.ID, Name: c.Name, ApiName: APIName(c.Name),
 		EmbeddingModelId: c.EmbeddingModelID, EmbeddingModelName: names[c.EmbeddingModelID],
 		LanguageModelId: c.LanguageModelID, LanguageModelName: names[c.LanguageModelID],
+		Kind: c.Kind, SpeechModelId: c.SpeechModelID, SpeechModelName: names[c.SpeechModelID],
 		Instructions: c.Instructions, CreatedBy: c.CreatedBy, CreateTime: timestamppb.New(c.Created),
 	}
 }
@@ -576,7 +652,10 @@ func documentProto(d store.Document) *mimirv1.Document {
 func (s *Service) passageProtos(ctx context.Context, ps []store.Passage) []*mimirv1.Passage {
 	out := make([]*mimirv1.Passage, len(ps))
 	for i, p := range ps {
-		out[i] = &mimirv1.Passage{Id: p.ID, DocumentId: p.DocumentID, DocumentName: p.DocumentName, Number: p.Number, Text: p.Text, Score: p.Score}
+		out[i] = &mimirv1.Passage{
+			Id: p.ID, DocumentId: p.DocumentID, DocumentName: p.DocumentName, Number: p.Number, Text: p.Text, Score: p.Score,
+			StartSeconds: p.StartSeconds, EndSeconds: p.EndSeconds,
+		}
 	}
 	return out
 }
@@ -936,22 +1015,43 @@ func (s *Service) read1(ctx context.Context, d store.Document) ([]store.Passage,
 	if err != nil {
 		return nil, "Its file is gone."
 	}
-	text, err := docread.Read(d.Kind, data)
-	if err != nil {
-		return nil, fmt.Sprintf("It couldn't be read: %v.", err)
+	if d.Kind == docread.Photo {
+		return s.readPhoto(ctx, c, emb, d, data)
 	}
-	pieces := docread.Split(text, d.Kind)
+	var said []docread.Said
+	if d.Kind == docread.Audio {
+		heard, failure := s.hear(ctx, c, data)
+		if failure != "" {
+			return nil, failure
+		}
+		said = docread.SplitSaid(heard)
+	} else {
+		text, err := docread.Read(d.Kind, data)
+		if err != nil {
+			return nil, fmt.Sprintf("It couldn't be read: %v.", err)
+		}
+		for _, p := range docread.Split(text, d.Kind) {
+			said = append(said, docread.Said{Text: p})
+		}
+	}
+	if len(said) == 0 {
+		return nil, "Nothing is said in it."
+	}
 	have, err := s.store.CollectionPassages(ctx, c.ID)
 	if err != nil {
 		return nil, "Something went wrong on the server; add it again."
 	}
-	if have+int64(len(pieces)) > store.MaxPassages {
-		return nil, fmt.Sprintf("Its %d passages would take the collection past %d; make another collection for more.", len(pieces), store.MaxPassages)
+	if have+int64(len(said)) > store.MaxPassages {
+		return nil, fmt.Sprintf("Its %d passages would take the collection past %d; make another collection for more.", len(said), store.MaxPassages)
 	}
-	out := make([]store.Passage, 0, len(pieces))
-	for i := 0; i < len(pieces); i += embedBatch {
-		batch := pieces[i:min(i+embedBatch, len(pieces))]
-		e, err := s.Embed(ctx, emb, batch)
+	out := make([]store.Passage, 0, len(said))
+	for i := 0; i < len(said); i += embedBatch {
+		batch := said[i:min(i+embedBatch, len(said))]
+		texts := make([]string, len(batch))
+		for k, p := range batch {
+			texts[k] = p.Text
+		}
+		e, err := s.Embed(ctx, emb, texts)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, "stopped"
@@ -959,7 +1059,7 @@ func (s *Service) read1(ctx context.Context, d store.Document) ([]store.Passage,
 			return nil, fmt.Sprintf("Its passages couldn't be embedded: %v", connectMessage(err))
 		}
 		for k, v := range e.Vectors {
-			out = append(out, store.Passage{Number: int32(i + k + 1), Text: batch[k], Vector: quantize(v)})
+			out = append(out, store.Passage{Number: int32(i + k + 1), Text: batch[k].Text, Vector: quantize(v), StartSeconds: batch[k].Start, EndSeconds: batch[k].End})
 		}
 	}
 	return out, ""

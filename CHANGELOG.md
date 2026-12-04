@@ -16,6 +16,20 @@
   corrected, which counts as feedback, and **Teach it these answers**
   adds every checked answer to its examples and starts a pass.
 
+### Recordings and photos
+
+- Documents collections take **recordings** (WAV, MP3, and in the web app
+  M4A, OGG, WebM and FLAC too) once a speech to text model is chosen for
+  them: it writes them down, and their passages are searched and answer
+  questions like a document's, saying when they were said. Click a
+  recording to read the transcript and play it from any passage.
+- **Photo collections**: add photos and find them by describing them, or
+  sort them all into labels you type, without teaching a model first.
+  `SortPhotos`, `GetThumbnails` and `GetDocumentFile` in the API.
+- The OpenAI-compatible API serves **`/v1/audio/transcriptions`** and
+  **`/v1/audio/translations`** (json, text, verbose_json, srt and vtt).
+- Speech to text reads MP3 as well as WAV everywhere.
+
 ### Connections
 
 - A **Connections** menu: databases (PostgreSQL, MySQL, SQLite), storage
