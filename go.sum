@@ -70,8 +70,8 @@ github.com/gsoultan/caduceus v0.2.3 h1:1iFF/E1hFPKkHde8GtDQv0R20xlBzuIXU62gf0P4+
 github.com/gsoultan/caduceus v0.2.3/go.mod h1:joA4Xx9UohbKpWFMLg6f8+diy4r7vQj4SJTCVuFDJTw=
 github.com/gsoultan/mimir v0.4.5-0.20261129171854-dd7af3598040 h1:/Ai+1yU2narnzB7qNEDfRO/4OMWYAju5xVwM6O0BZDU=
 github.com/gsoultan/mimir v0.4.5-0.20261129171854-dd7af3598040/go.mod h1:TcchnOAC5b++PHa7HwPTdOAauaVjgZkXX/G8Mt6ieR4=
-github.com/gsoultan/mimir-model v0.5.1-0.20261203135136-f33cdb0904fb h1:KU5ZriGcjCId1PuKWgZG6iBm8IRQcjfUBIkTlx+DNdA=
-github.com/gsoultan/mimir-model v0.5.1-0.20261203135136-f33cdb0904fb/go.mod h1:VpI+gj4GV7T7E6MXyWIwp8X+a1RAfDW4ldNYracFp4M=
+github.com/gsoultan/mimir-model v0.5.1 h1:lPhReDvrqgo+65wi5KK235ja6LQYeZ628Co9X8b6bUc=
+github.com/gsoultan/mimir-model v0.5.1/go.mod h1:VpI+gj4GV7T7E6MXyWIwp8X+a1RAfDW4ldNYracFp4M=
 github.com/gsoultan/storm/v2 v2.1.3 h1:KlQEkP9p0CkVi4N2rqCkjtmvbb9ogFOJXj1cU9mg9x0=
 github.com/gsoultan/storm/v2 v2.1.3/go.mod h1:K3Pgrv5ATpMPI2FPJsRI8H7y0Lu40BP2v0wJdFYdkJg=
 github.com/hajimehoshi/go-mp3 v0.3.4 h1:NUP7pBYH8OguP4diaTZ9wJbUbk3tC0KlfzsEpWmYj68=
