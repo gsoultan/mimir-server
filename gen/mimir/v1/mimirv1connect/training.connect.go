@@ -81,6 +81,9 @@ const (
 	// TrainingServiceCreateJobProcedure is the fully-qualified name of the TrainingService's CreateJob
 	// RPC.
 	TrainingServiceCreateJobProcedure = "/mimir.v1.TrainingService/CreateJob"
+	// TrainingServiceEstimateJobProcedure is the fully-qualified name of the TrainingService's
+	// EstimateJob RPC.
+	TrainingServiceEstimateJobProcedure = "/mimir.v1.TrainingService/EstimateJob"
 	// TrainingServiceCancelJobProcedure is the fully-qualified name of the TrainingService's CancelJob
 	// RPC.
 	TrainingServiceCancelJobProcedure = "/mimir.v1.TrainingService/CancelJob"
@@ -550,6 +553,10 @@ type TrainingServiceClient interface {
 	GetJob(context.Context, *connect.Request[v1.GetJobRequest]) (*connect.Response[v1.GetJobResponse], error)
 	// CreateJob queues a training run. The server runs queued jobs in order.
 	CreateJob(context.Context, *connect.Request[v1.CreateJobRequest]) (*connect.Response[v1.CreateJobResponse], error)
+	// EstimateJob guesses how long a run would take, and what it would cost
+	// on a rented GPU, from how long earlier runs of the same model type
+	// took for their number of examples, wherever they ran.
+	EstimateJob(context.Context, *connect.Request[v1.EstimateJobRequest]) (*connect.Response[v1.EstimateJobResponse], error)
 	// CancelJob stops a queued or running job. Its progress is kept, so it
 	// can be resumed.
 	CancelJob(context.Context, *connect.Request[v1.CancelJobRequest]) (*connect.Response[v1.CancelJobResponse], error)
@@ -600,6 +607,13 @@ func NewTrainingServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			httpClient,
 			baseURL+TrainingServiceCreateJobProcedure,
 			connect.WithSchema(trainingServiceMethods.ByName("CreateJob")),
+			connect.WithClientOptions(opts...),
+		),
+		estimateJob: connect.NewClient[v1.EstimateJobRequest, v1.EstimateJobResponse](
+			httpClient,
+			baseURL+TrainingServiceEstimateJobProcedure,
+			connect.WithSchema(trainingServiceMethods.ByName("EstimateJob")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
 		cancelJob: connect.NewClient[v1.CancelJobRequest, v1.CancelJobResponse](
@@ -654,6 +668,7 @@ type trainingServiceClient struct {
 	listJobs    *connect.Client[v1.ListJobsRequest, v1.ListJobsResponse]
 	getJob      *connect.Client[v1.GetJobRequest, v1.GetJobResponse]
 	createJob   *connect.Client[v1.CreateJobRequest, v1.CreateJobResponse]
+	estimateJob *connect.Client[v1.EstimateJobRequest, v1.EstimateJobResponse]
 	cancelJob   *connect.Client[v1.CancelJobRequest, v1.CancelJobResponse]
 	resumeJob   *connect.Client[v1.ResumeJobRequest, v1.ResumeJobResponse]
 	deleteJob   *connect.Client[v1.DeleteJobRequest, v1.DeleteJobResponse]
@@ -676,6 +691,11 @@ func (c *trainingServiceClient) GetJob(ctx context.Context, req *connect.Request
 // CreateJob calls mimir.v1.TrainingService.CreateJob.
 func (c *trainingServiceClient) CreateJob(ctx context.Context, req *connect.Request[v1.CreateJobRequest]) (*connect.Response[v1.CreateJobResponse], error) {
 	return c.createJob.CallUnary(ctx, req)
+}
+
+// EstimateJob calls mimir.v1.TrainingService.EstimateJob.
+func (c *trainingServiceClient) EstimateJob(ctx context.Context, req *connect.Request[v1.EstimateJobRequest]) (*connect.Response[v1.EstimateJobResponse], error) {
+	return c.estimateJob.CallUnary(ctx, req)
 }
 
 // CancelJob calls mimir.v1.TrainingService.CancelJob.
@@ -719,6 +739,10 @@ type TrainingServiceHandler interface {
 	GetJob(context.Context, *connect.Request[v1.GetJobRequest]) (*connect.Response[v1.GetJobResponse], error)
 	// CreateJob queues a training run. The server runs queued jobs in order.
 	CreateJob(context.Context, *connect.Request[v1.CreateJobRequest]) (*connect.Response[v1.CreateJobResponse], error)
+	// EstimateJob guesses how long a run would take, and what it would cost
+	// on a rented GPU, from how long earlier runs of the same model type
+	// took for their number of examples, wherever they ran.
+	EstimateJob(context.Context, *connect.Request[v1.EstimateJobRequest]) (*connect.Response[v1.EstimateJobResponse], error)
 	// CancelJob stops a queued or running job. Its progress is kept, so it
 	// can be resumed.
 	CancelJob(context.Context, *connect.Request[v1.CancelJobRequest]) (*connect.Response[v1.CancelJobResponse], error)
@@ -765,6 +789,13 @@ func NewTrainingServiceHandler(svc TrainingServiceHandler, opts ...connect.Handl
 		TrainingServiceCreateJobProcedure,
 		svc.CreateJob,
 		connect.WithSchema(trainingServiceMethods.ByName("CreateJob")),
+		connect.WithHandlerOptions(opts...),
+	)
+	trainingServiceEstimateJobHandler := connect.NewUnaryHandler(
+		TrainingServiceEstimateJobProcedure,
+		svc.EstimateJob,
+		connect.WithSchema(trainingServiceMethods.ByName("EstimateJob")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
 	trainingServiceCancelJobHandler := connect.NewUnaryHandler(
@@ -819,6 +850,8 @@ func NewTrainingServiceHandler(svc TrainingServiceHandler, opts ...connect.Handl
 			trainingServiceGetJobHandler.ServeHTTP(w, r)
 		case TrainingServiceCreateJobProcedure:
 			trainingServiceCreateJobHandler.ServeHTTP(w, r)
+		case TrainingServiceEstimateJobProcedure:
+			trainingServiceEstimateJobHandler.ServeHTTP(w, r)
 		case TrainingServiceCancelJobProcedure:
 			trainingServiceCancelJobHandler.ServeHTTP(w, r)
 		case TrainingServiceResumeJobProcedure:
@@ -852,6 +885,10 @@ func (UnimplementedTrainingServiceHandler) GetJob(context.Context, *connect.Requ
 
 func (UnimplementedTrainingServiceHandler) CreateJob(context.Context, *connect.Request[v1.CreateJobRequest]) (*connect.Response[v1.CreateJobResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.TrainingService.CreateJob is not implemented"))
+}
+
+func (UnimplementedTrainingServiceHandler) EstimateJob(context.Context, *connect.Request[v1.EstimateJobRequest]) (*connect.Response[v1.EstimateJobResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.TrainingService.EstimateJob is not implemented"))
 }
 
 func (UnimplementedTrainingServiceHandler) CancelJob(context.Context, *connect.Request[v1.CancelJobRequest]) (*connect.Response[v1.CancelJobResponse], error) {

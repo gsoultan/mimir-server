@@ -42,8 +42,24 @@ builds:
     goos: [linux]
     goarch: [amd64, arm64]
 
+  # mimir-one answers with one model on its own. Each archive carries the
+  # build for its system beside mimir-server, so a server hands it out in
+  # a model's "Run it on its own" download.
+  - id: mimir-one
+    main: ./cmd/mimir-one
+    binary: mimir-one_{{ .Os }}_{{ .Arch }}
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    tags: [nocuda, norocm]
+    ldflags:
+      - -s -w
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+
 archives:
-  - ids: [mimir-server]
+  - ids: [mimir-server, mimir-one]
     formats: [tar.gz]
     format_overrides:
       - goos: windows
@@ -61,7 +77,7 @@ archives:
   # glibc. A server running a static build (the container image, the
   # Alpine package) updates itself from these.
   - id: static
-    ids: [mimir-server-static]
+    ids: [mimir-server-static, mimir-one]
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Tag }}_{{ .Os }}_{{ .Arch }}_static"
     wrap_in_directory: true

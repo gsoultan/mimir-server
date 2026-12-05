@@ -23,6 +23,7 @@ import { ModelShape } from "../../../components/ModelShape";
 import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { useWorkerChoices, WorkerSelect } from "../../../components/Placement";
+import { RunEstimate } from "../../../components/RunEstimate";
 import { answer, guess, parse, profile, roleOf, type Role } from "../../../lib/csv";
 import { bytes } from "../../../lib/format";
 import { dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, kindLabel, type DataType } from "../../../lib/templates";
@@ -712,6 +713,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 )}
               </Stack>
             )}
+            {dataset && arch && <RunEstimate architecture={arch} datasetId={dataset.id} epochs={chosenArch?.learned ? 0 : Math.max(0, Math.round(Number(chosenEpochs) || 0))} />}
             <Text size="sm" c="dimmed" mt="md">
               {t("{name} will learn from {rows} examples {how}{repeat}.", {
                 name: name || t("The model"),

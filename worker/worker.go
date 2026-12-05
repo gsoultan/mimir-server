@@ -176,6 +176,8 @@ type Column struct {
 	Kind   string
 	Values []string // a category's values, in encoding order
 	Fill   float64  // what an empty number cell reads as
+	// Min and Max are a number column's range in the examples.
+	Min, Max float64
 }
 
 // TrainTask asks for a model to be trained.
@@ -954,7 +956,7 @@ func epochsFromProto(h []*mimirv1.EpochResult) []Epoch {
 func columnsToProto(cols []Column) []*mimirv1.Column {
 	out := make([]*mimirv1.Column, len(cols))
 	for i, c := range cols {
-		out[i] = &mimirv1.Column{Name: c.Name, Kind: c.Kind, Values: c.Values, Fill: c.Fill}
+		out[i] = &mimirv1.Column{Name: c.Name, Kind: c.Kind, Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max}
 	}
 	return out
 }
@@ -962,7 +964,7 @@ func columnsToProto(cols []Column) []*mimirv1.Column {
 func columnsFromProto(cols []*mimirv1.Column) []Column {
 	out := make([]Column, len(cols))
 	for i, c := range cols {
-		out[i] = Column{Name: c.GetName(), Kind: c.GetKind(), Values: c.GetValues(), Fill: c.GetFill()}
+		out[i] = Column{Name: c.GetName(), Kind: c.GetKind(), Values: c.GetValues(), Fill: c.GetFill(), Min: c.GetMin(), Max: c.GetMax()}
 	}
 	return out
 }

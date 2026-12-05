@@ -122,7 +122,7 @@ func (h *handler) Train(ctx context.Context, t worker.TrainTask, progress func(w
 		src = training.Source{Kind: store.DatasetText, CSV: t.Dataset.Text}
 	}
 	for _, c := range t.Dataset.Columns {
-		src.Columns = append(src.Columns, schema.Column{Name: c.Name, Kind: schema.Kind(c.Kind), Values: c.Values, Fill: c.Fill})
+		src.Columns = append(src.Columns, schema.Column{Name: c.Name, Kind: schema.Kind(c.Kind), Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max})
 	}
 	task := training.Task{
 		Arch:          h.a,
@@ -147,7 +147,7 @@ func (h *handler) Train(ctx context.Context, t worker.TrainTask, progress func(w
 		out.Report, _ = json.Marshal(res.Report)
 	}
 	for _, c := range res.Columns {
-		out.Columns = append(out.Columns, worker.Column{Name: c.Name, Kind: string(c.Kind), Values: c.Values, Fill: c.Fill})
+		out.Columns = append(out.Columns, worker.Column{Name: c.Name, Kind: string(c.Kind), Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max})
 	}
 	return out, nil
 }

@@ -28,10 +28,10 @@ type Collection struct {
 	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// api_name is what apps send as the model to the OpenAI-compatible API.
 	ApiName string `protobuf:"bytes,3,opt,name=api_name,json=apiName,proto3" json:"api_name,omitempty"`
-	// embedding_model makes the passages' embeddings; language_model
-	// writes the answers. Both are language models on this server, except
-	// in a photo collection, whose embedding model is a photo search model
-	// and which has no language model.
+	// embedding_model makes the passages' embeddings: an embedding model
+	// or a language model; language_model writes the answers. In a photo
+	// collection the embedding model is a photo search model and there is
+	// no language model.
 	EmbeddingModelId   string `protobuf:"bytes,4,opt,name=embedding_model_id,json=embeddingModelId,proto3" json:"embedding_model_id,omitempty"`
 	EmbeddingModelName string `protobuf:"bytes,5,opt,name=embedding_model_name,json=embeddingModelName,proto3" json:"embedding_model_name,omitempty"`
 	LanguageModelId    string `protobuf:"bytes,6,opt,name=language_model_id,json=languageModelId,proto3" json:"language_model_id,omitempty"`
@@ -51,6 +51,11 @@ type Collection struct {
 	// when the collection takes none.
 	SpeechModelId   string `protobuf:"bytes,15,opt,name=speech_model_id,json=speechModelId,proto3" json:"speech_model_id,omitempty"`
 	SpeechModelName string `protobuf:"bytes,16,opt,name=speech_model_name,json=speechModelName,proto3" json:"speech_model_name,omitempty"`
+	// rerank_model, when set, is a re-ranker that reads the question with
+	// each passage found and puts the ones that answer it first, leaving
+	// out those that don't.
+	RerankModelId   string `protobuf:"bytes,17,opt,name=rerank_model_id,json=rerankModelId,proto3" json:"rerank_model_id,omitempty"`
+	RerankModelName string `protobuf:"bytes,18,opt,name=rerank_model_name,json=rerankModelName,proto3" json:"rerank_model_name,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -197,6 +202,20 @@ func (x *Collection) GetSpeechModelName() string {
 	return ""
 }
 
+func (x *Collection) GetRerankModelId() string {
+	if x != nil {
+		return x.RerankModelId
+	}
+	return ""
+}
+
+func (x *Collection) GetRerankModelName() string {
+	if x != nil {
+		return x.RerankModelName
+	}
+	return ""
+}
+
 type Document struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -334,9 +353,10 @@ type Passage struct {
 	// number is the passage's place in its document, from 1.
 	Number int32  `protobuf:"varint,4,opt,name=number,proto3" json:"number,omitempty"`
 	Text   string `protobuf:"bytes,5,opt,name=text,proto3" json:"text,omitempty"`
-	// score says how well it matched, higher is better; only the order
-	// means anything. For a photo it is the similarity, -1 to 1; a good
-	// match is often above 0.25.
+	// score says how well it matched, higher is better. In a collection
+	// with a re-ranker it is how likely the passage answers the question,
+	// from 0 to 1; otherwise only the order means anything. For a photo it
+	// is the similarity, -1 to 1; a good match is often above 0.25.
 	Score float64 `protobuf:"fixed64,6,opt,name=score,proto3" json:"score,omitempty"`
 	// start_seconds and end_seconds are when a recording's passage is
 	// said; both 0 for other files.
@@ -615,13 +635,18 @@ type CreateCollectionRequest struct {
 	// embedding_model_id is a language model for a documents collection,
 	// or a photo search model for a photo collection.
 	EmbeddingModelId string `protobuf:"bytes,2,opt,name=embedding_model_id,json=embeddingModelId,proto3" json:"embedding_model_id,omitempty"`
-	LanguageModelId  string `protobuf:"bytes,3,opt,name=language_model_id,json=languageModelId,proto3" json:"language_model_id,omitempty"`
-	Instructions     string `protobuf:"bytes,4,opt,name=instructions,proto3" json:"instructions,omitempty"`
+	// language_model_id may be left out when the embedding model is a
+	// language model, which then writes the answers too.
+	LanguageModelId string `protobuf:"bytes,3,opt,name=language_model_id,json=languageModelId,proto3" json:"language_model_id,omitempty"`
+	Instructions    string `protobuf:"bytes,4,opt,name=instructions,proto3" json:"instructions,omitempty"`
 	// kind is "documents" (the default) or "photos".
 	Kind string `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
 	// speech_model_id is a speech to text model that writes down the
 	// recordings added; empty for none.
 	SpeechModelId string `protobuf:"bytes,6,opt,name=speech_model_id,json=speechModelId,proto3" json:"speech_model_id,omitempty"`
+	// rerank_model_id is a re-ranker for a documents collection; empty for
+	// none.
+	RerankModelId string `protobuf:"bytes,7,opt,name=rerank_model_id,json=rerankModelId,proto3" json:"rerank_model_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -698,6 +723,13 @@ func (x *CreateCollectionRequest) GetSpeechModelId() string {
 	return ""
 }
 
+func (x *CreateCollectionRequest) GetRerankModelId() string {
+	if x != nil {
+		return x.RerankModelId
+	}
+	return ""
+}
+
 type CreateCollectionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Collection    *Collection            `protobuf:"bytes,1,opt,name=collection,proto3" json:"collection,omitempty"`
@@ -752,6 +784,8 @@ type UpdateCollectionRequest struct {
 	// recordings added; "" for none. Recordings already added keep their
 	// transcripts.
 	SpeechModelId *string `protobuf:"bytes,5,opt,name=speech_model_id,json=speechModelId,proto3,oneof" json:"speech_model_id,omitempty"`
+	// rerank_model_id changes the re-ranker when sent: "" for none.
+	RerankModelId *string `protobuf:"bytes,6,opt,name=rerank_model_id,json=rerankModelId,proto3,oneof" json:"rerank_model_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -817,6 +851,13 @@ func (x *UpdateCollectionRequest) GetInstructions() string {
 func (x *UpdateCollectionRequest) GetSpeechModelId() string {
 	if x != nil && x.SpeechModelId != nil {
 		return *x.SpeechModelId
+	}
+	return ""
+}
+
+func (x *UpdateCollectionRequest) GetRerankModelId() string {
+	if x != nil && x.RerankModelId != nil {
+		return *x.RerankModelId
 	}
 	return ""
 }
@@ -1948,7 +1989,7 @@ var File_mimir_v1_document_proto protoreflect.FileDescriptor
 
 const file_mimir_v1_document_proto_rawDesc = "" +
 	"\n" +
-	"\x17mimir/v1/document.proto\x12\bmimir.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14mimir/v1/model.proto\x1a\x17mimir/v1/training.proto\"\xbf\x04\n" +
+	"\x17mimir/v1/document.proto\x12\bmimir.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14mimir/v1/model.proto\x1a\x17mimir/v1/training.proto\"\x93\x05\n" +
 	"\n" +
 	"Collection\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -1969,7 +2010,9 @@ const file_mimir_v1_document_proto_rawDesc = "" +
 	"createTime\x12\x12\n" +
 	"\x04kind\x18\x0e \x01(\tR\x04kind\x12&\n" +
 	"\x0fspeech_model_id\x18\x0f \x01(\tR\rspeechModelId\x12*\n" +
-	"\x11speech_model_name\x18\x10 \x01(\tR\x0fspeechModelName\"\xef\x02\n" +
+	"\x11speech_model_name\x18\x10 \x01(\tR\x0fspeechModelName\x12&\n" +
+	"\x0frerank_model_id\x18\x11 \x01(\tR\rrerankModelId\x12*\n" +
+	"\x11rerank_model_name\x18\x12 \x01(\tR\x0frerankModelName\"\xef\x02\n" +
 	"\bDocument\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12#\n" +
 	"\rcollection_id\x18\x02 \x01(\tR\fcollectionId\x12\x12\n" +
@@ -2005,25 +2048,28 @@ const file_mimir_v1_document_proto_rawDesc = "" +
 	"\n" +
 	"collection\x18\x01 \x01(\v2\x14.mimir.v1.CollectionR\n" +
 	"collection\x120\n" +
-	"\tdocuments\x18\x02 \x03(\v2\x12.mimir.v1.DocumentR\tdocuments\"\xe7\x01\n" +
+	"\tdocuments\x18\x02 \x03(\v2\x12.mimir.v1.DocumentR\tdocuments\"\x8f\x02\n" +
 	"\x17CreateCollectionRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12,\n" +
 	"\x12embedding_model_id\x18\x02 \x01(\tR\x10embeddingModelId\x12*\n" +
 	"\x11language_model_id\x18\x03 \x01(\tR\x0flanguageModelId\x12\"\n" +
 	"\finstructions\x18\x04 \x01(\tR\finstructions\x12\x12\n" +
 	"\x04kind\x18\x05 \x01(\tR\x04kind\x12&\n" +
-	"\x0fspeech_model_id\x18\x06 \x01(\tR\rspeechModelId\"P\n" +
+	"\x0fspeech_model_id\x18\x06 \x01(\tR\rspeechModelId\x12&\n" +
+	"\x0frerank_model_id\x18\a \x01(\tR\rrerankModelId\"P\n" +
 	"\x18CreateCollectionResponse\x124\n" +
 	"\n" +
 	"collection\x18\x01 \x01(\v2\x14.mimir.v1.CollectionR\n" +
-	"collection\"\xce\x01\n" +
+	"collection\"\x8f\x02\n" +
 	"\x17UpdateCollectionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12*\n" +
 	"\x11language_model_id\x18\x03 \x01(\tR\x0flanguageModelId\x12\"\n" +
 	"\finstructions\x18\x04 \x01(\tR\finstructions\x12+\n" +
-	"\x0fspeech_model_id\x18\x05 \x01(\tH\x00R\rspeechModelId\x88\x01\x01B\x12\n" +
-	"\x10_speech_model_id\"P\n" +
+	"\x0fspeech_model_id\x18\x05 \x01(\tH\x00R\rspeechModelId\x88\x01\x01\x12+\n" +
+	"\x0frerank_model_id\x18\x06 \x01(\tH\x01R\rrerankModelId\x88\x01\x01B\x12\n" +
+	"\x10_speech_model_idB\x12\n" +
+	"\x10_rerank_model_id\"P\n" +
 	"\x18UpdateCollectionResponse\x124\n" +
 	"\n" +
 	"collection\x18\x01 \x01(\v2\x14.mimir.v1.CollectionR\n" +

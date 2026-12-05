@@ -19,6 +19,7 @@ import { CutoffCard, yesNo } from "../../../components/Cutoff";
 import { hasCases, KnownAnswersCard, TestQuestionsCard } from "../../../components/Cases";
 import { LanguageDefaults } from "../../../components/LanguageDefaults";
 import { OnDevice } from "../../../components/OnDevice";
+import { RunOnItsOwn } from "../../../components/RunOnItsOwn";
 import { RunsOn } from "../../../components/Placement";
 import { InUse } from "../../../components/InUse";
 import { Versions } from "../../../components/Versions";
@@ -96,7 +97,10 @@ function ModelDetails() {
   // Speech and photo search models answer through their own calls, and
   // have no answers to count or devices to run on.
   const media = arch?.output === "transcript" ? "Transcribe" : arch?.output === "matches" ? "MatchPhotos" : undefined;
-  const plain = writes || !!media;
+  // Document search models and re-rankers answer through the
+  // OpenAI-style /v1/embeddings and /v1/rerank.
+  const searchApi = arch?.output === "embeddings" ? "embeddings" : arch?.output === "relevance" ? "rerank" : undefined;
+  const plain = writes || !!media || !!searchApi;
   const method = media ? `MediaService/${media}` : `PredictService/${writes ? "Generate" : "Predict"}`;
   const request = (id: string) => writes
     ? `{"${id}": "${m.id}", "prompt": "Once upon a time", "${id === "modelId" ? "maxTokens" : "max_tokens"}": 128}`
@@ -105,7 +109,12 @@ function ModelDetails() {
     : media
     ? `{"${id}": "${m.id}", "photos": ["${t("<a JPG or PNG, base64>")}"], "texts": ["a dog", "a cat"]}`
     : body(id);
-  const curl = `curl ${location.origin}/mimir.v1.${method} \\
+  const curl = searchApi
+    ? `curl ${location.origin}/v1/${searchApi} \\
+  -H 'Authorization: Bearer mimir_...' \\
+  -H 'Content-Type: application/json' \\
+  -d '${searchApi === "embeddings" ? `{"model": "${m.id}", "input": ["How long does delivery take?"]}` : `{"model": "${m.id}", "query": "How long does delivery take?", "documents": ["Orders arrive in 3 to 5 days.", "We are closed on holidays."]}`}'`
+    : `curl ${location.origin}/mimir.v1.${method} \\
   -H 'Authorization: Bearer mimir_...' \\
   -H 'Content-Type: application/json' \\
   -d '${request("modelId")}'`;
@@ -206,6 +215,10 @@ function ModelDetails() {
             <Text size="sm" c="dimmed" mb="sm">
               {writes
                 ? t("Send the start of a text as prompt; get back how the model carries on, in text.")
+                : searchApi === "embeddings"
+                ? t("Send texts as input; get back a list of numbers for each, whose products with another's say how alike they are, as OpenAI's embeddings API does. Collections use it to find passages when you choose it as the model that reads the documents.")
+                : searchApi
+                ? t("Send a question and passages; get back each passage's chance of answering the question, from 0 to 1, best first. Collections use it when you choose it as their re-ranker.")
                 : media === "Transcribe"
                 ? t("Send a WAV recording of up to 2 hours, and the code of the language spoken if you know it (such as en or de; leave it empty to have it found). Set translate to get English instead. You get back the text, and each 30-second part with its start and end in seconds.")
                 : media
@@ -216,14 +229,16 @@ function ModelDetails() {
                 ? t("Send the {n1} its code reads; get back {n2}.", { n1: input.toString() === "1" ? t("number") : t("{n} numbers", { n: input.toString() }), n2: number ? t("a number in value") : arch.output === "ranked" ? t("the top {items}, best first, in guesses", { items: arch.items }) : t("the likeliest answers") })
                 : t("Send {n1} numbers between 0 and 1; get back the likeliest answers.", { n1: input.toString() })}{" "}{t("Your app needs a key:")}{" "}<Link to="/apps">{t("make one under Connect your apps")}</Link>.
             </Text>
-            <Tabs defaultValue="http">
-              <Tabs.List>
-                <Tabs.Tab value="http">{t("HTTP")}</Tabs.Tab>
-                <Tabs.Tab value="grpc">{t("gRPC")}</Tabs.Tab>
-              </Tabs.List>
-              <Tabs.Panel value="http" pt="sm"><CodeBlock code={curl} /></Tabs.Panel>
-              <Tabs.Panel value="grpc" pt="sm"><CodeBlock code={grpc} /></Tabs.Panel>
-            </Tabs>
+            {searchApi ? <CodeBlock code={curl} /> : (
+              <Tabs defaultValue="http">
+                <Tabs.List>
+                  <Tabs.Tab value="http">{t("HTTP")}</Tabs.Tab>
+                  <Tabs.Tab value="grpc">{t("gRPC")}</Tabs.Tab>
+                </Tabs.List>
+                <Tabs.Panel value="http" pt="sm"><CodeBlock code={curl} /></Tabs.Panel>
+                <Tabs.Panel value="grpc" pt="sm"><CodeBlock code={grpc} /></Tabs.Panel>
+              </Tabs>
+            )}
           </Card>
         </Tabs.Panel>
 
@@ -239,6 +254,7 @@ function ModelDetails() {
             <SimpleGrid cols={{ base: 1, md: 2 }}>
               <RunsOn model={m} canWrite={canWrite} />
               <OnDevice model={m} arch={arch} canWrite={canWrite} />
+              {canWrite && <RunOnItsOwn model={m} arch={arch} />}
             </SimpleGrid>
           </Tabs.Panel>
         )}

@@ -1,0 +1,243 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server, a server that trains, serves and manages mimir models,
+// created and owned by Gembit Soultan Shirazi.
+// It is free to use for personal and other noncommercial purposes, for
+// nonprofits, and for companies with fewer than 100 people and under
+// 1,000,000 USD in yearly revenue, under the PolyForm Noncommercial and
+// PolyForm Small Business licenses. Any other use needs a commercial
+// license from Gembit Soultan Shirazi. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+package api
+
+import (
+	"cmp"
+	"context"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"time"
+
+	"connectrpc.com/connect"
+
+	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
+	"github.com/gsoultan/mimir-server/internal/auth"
+	"github.com/gsoultan/mimir-server/internal/gpucloud"
+	"github.com/gsoultan/mimir-server/internal/store"
+)
+
+// Guessing how long a run takes. Each finished run gives a pace: the
+// time it trained for, per example and pass. A new run's guess in a place
+// is the middle pace of the latest runs of the same model type there,
+// times its examples and passes. A place with no run of that type is
+// guessed from a place that has one, scaled by how the two compare on the
+// model types both have run (marked rough); with nothing to compare, it
+// has no guess.
+
+const (
+	// paceRuns is how many of the latest runs a pace is taken from.
+	paceRuns = 10
+	// cloudStart is about how long a rented GPU takes to start and join,
+	// which is paid for too.
+	cloudStart = 4 * time.Minute
+)
+
+// pace is one finished run's speed.
+type pace struct {
+	place, arch string
+	millis      float64 // per example and pass
+	epochs      int
+}
+
+// paces are the speeds of jobs' finished runs, latest first. rows has
+// each dataset's examples, by id.
+func paces(jobs []store.Job, rows map[string]int64) []pace {
+	slices.SortStableFunc(jobs, func(a, b store.Job) int { return b.Ended.Compare(a.Ended) })
+	var out []pace
+	for _, j := range jobs {
+		if j.Status != store.JobSucceeded || j.StudyOf != "" {
+			continue
+		}
+		n := j.TrainedRows
+		if n <= 0 {
+			n = rows[j.DatasetID]
+		}
+		epochs := len(j.History)
+		var ms int64
+		for _, e := range j.History {
+			ms += e.Millis
+		}
+		if ms <= 0 && !j.Started.IsZero() && j.Ended.After(j.Started) {
+			ms = j.Ended.Sub(j.Started).Milliseconds()
+		}
+		if n <= 0 || epochs == 0 || ms <= 0 {
+			continue
+		}
+		out = append(out, pace{place: j.Worker, arch: j.Architecture, millis: float64(ms) / float64(n) / float64(epochs), epochs: epochs})
+	}
+	return out
+}
+
+func median(xs []float64) float64 {
+	if len(xs) == 0 {
+		return 0
+	}
+	xs = slices.Clone(xs)
+	slices.Sort(xs)
+	if len(xs)%2 == 1 {
+		return xs[len(xs)/2]
+	}
+	return (xs[len(xs)/2-1] + xs[len(xs)/2]) / 2
+}
+
+// paceTable is the middle pace of each model type in each place, from its
+// latest runs.
+type paceTable map[string]map[string][]float64 // place, then arch
+
+func tableOf(ps []pace) paceTable {
+	t := paceTable{}
+	for _, p := range ps {
+		if t[p.place] == nil {
+			t[p.place] = map[string][]float64{}
+		}
+		if len(t[p.place][p.arch]) < paceRuns {
+			t[p.place][p.arch] = append(t[p.place][p.arch], p.millis)
+		}
+	}
+	return t
+}
+
+// guess is a pace for model type a in place, from how many runs, and
+// whether it was scaled from another place.
+func (t paceTable) guess(place, a string) (millis float64, runs int, rough bool, ok bool) {
+	if xs := t[place][a]; len(xs) > 0 {
+		return median(xs), len(xs), false, true
+	}
+	// The place with most runs of this type, scaled by how this place
+	// compares with it on other types.
+	best, found := "", false
+	for q, archs := range t {
+		if q != place && len(archs[a]) > 0 && (!found || len(archs[a]) > len(t[best][a]) || len(archs[a]) == len(t[best][a]) && q < best) {
+			best, found = q, true
+		}
+	}
+	if !found {
+		return 0, 0, false, false
+	}
+	var ratios []float64
+	for other, xs := range t[place] {
+		if ys := t[best][other]; other != a && len(ys) > 0 {
+			ratios = append(ratios, median(xs)/median(ys))
+		}
+	}
+	if len(ratios) == 0 {
+		return 0, 0, false, false
+	}
+	return median(t[best][a]) * median(ratios), len(t[best][a]), true, true
+}
+
+// hourly reads about what an hour costs from a GPU's label, such as
+// "L4, 24 GB · about $0.80/h".
+var hourly = regexp.MustCompile(`\$([0-9]+(?:\.[0-9]+)?)\s*/\s*h`)
+
+// gpuPrice is about what an hour of the provider's machine gpu costs in
+// US dollars, and its label; 0 when the price isn't known.
+func gpuPrice(provider, gpu string) (float64, string) {
+	p, ok := gpucloud.ProviderByID(provider)
+	if !ok {
+		return 0, gpu
+	}
+	for _, g := range p.GPUs {
+		if g.ID != gpu {
+			continue
+		}
+		if m := hourly.FindStringSubmatch(g.Label); m != nil {
+			v, _ := strconv.ParseFloat(m[1], 64)
+			return v, g.Label
+		}
+		return 0, g.Label
+	}
+	return 0, gpu
+}
+
+func (s *Service) EstimateJob(ctx context.Context, req *connect.Request[mimirv1.EstimateJobRequest]) (*connect.Response[mimirv1.EstimateJobResponse], error) {
+	msg := req.Msg
+	p, _ := auth.From(ctx)
+	ds, err := s.store.ListDatasets(ctx, p.Team())
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	rows := map[string]int64{}
+	for _, d := range ds {
+		rows[d.ID] = d.Rows
+	}
+	d, err := s.getDataset(ctx, msg.GetDatasetId())
+	if err != nil {
+		return nil, err
+	}
+	n := d.Rows
+	res := &mimirv1.EstimateJobResponse{Rows: n}
+	jobs, err := s.store.ListJobs(ctx, p.Team())
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	ps := paces(jobs, rows)
+	t := tableOf(ps)
+	epochs := int(msg.GetEpochs())
+	if epochs <= 0 {
+		var es []float64
+		for _, p := range ps {
+			if p.arch == msg.GetArchitecture() {
+				es = append(es, float64(p.epochs))
+			}
+		}
+		epochs = max(1, int(math.Round(median(es))))
+	}
+
+	// Where the run could train: this server, each worker, the rented GPU.
+	type place struct{ key, where, name string }
+	places := []place{{"", "here", ""}}
+	var cloud gpucloud.Config
+	if s.GPU != nil {
+		cloud = s.GPU.Config()
+	}
+	cloudName := ""
+	if cloud.Enabled && cloud.WorkerID != "" {
+		if w, err := s.store.GetWorker(ctx, cloud.WorkerID); err == nil {
+			cloudName = w.Name
+		}
+	}
+	ws, err := s.store.ListWorkers(ctx)
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	for _, w := range ws {
+		switch w.Name {
+		case "", cloudName:
+		default:
+			places = append(places, place{w.Name, "worker", w.Name})
+		}
+	}
+	price, label := 0.0, ""
+	if cloudName != "" {
+		price, label = gpuPrice(cloud.Provider, cloud.GPU)
+		places = append(places, place{cloudName, "cloud", label})
+	}
+	for _, pl := range places {
+		ms, runs, rough, ok := t.guess(pl.key, msg.GetArchitecture())
+		if !ok {
+			continue
+		}
+		secs := ms * float64(n) * float64(epochs) / 1000
+		e := &mimirv1.JobEstimate{Where: pl.where, Name: pl.name, Seconds: int64(math.Ceil(secs)), Runs: int32(runs), Rough: rough}
+		if pl.where == "cloud" && price > 0 {
+			e.CostUsd = math.Round((secs+cloudStart.Seconds())/3600*price*100) / 100
+		}
+		res.Estimates = append(res.Estimates, e)
+	}
+	slices.SortStableFunc(res.Estimates, func(a, b *mimirv1.JobEstimate) int { return cmp.Compare(a.Seconds, b.Seconds) })
+	return connect.NewResponse(res), nil
+}

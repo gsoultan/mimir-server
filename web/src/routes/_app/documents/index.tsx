@@ -28,8 +28,11 @@ function Collections() {
   const { data: me } = useSuspenseQuery(whoAmI);
   const canWrite = me.permissions.includes("models.write");
   const language = models.models.filter((m) => m.language).map((m) => ({ value: m.id, label: m.name }));
-  const speech = models.models.filter((m) => m.architecture === "speech-to-text").map((m) => ({ value: m.id, label: m.name }));
-  const photo = models.models.filter((m) => m.architecture === "photo-search").map((m) => ({ value: m.id, label: m.name }));
+  const choice = (m: { id: string; name: string }) => ({ value: m.id, label: m.name });
+  const embedders = models.models.filter((m) => m.architecture === "text-embedding").map(choice);
+  const rerankers = models.models.filter((m) => m.architecture === "reranker").map(choice);
+  const speech = models.models.filter((m) => m.architecture === "speech-to-text").map(choice);
+  const photo = models.models.filter((m) => m.architecture === "photo-search").map(choice);
   const canMake = language.length > 0 || photo.length > 0;
   const [adding, setAdding] = useState(false);
 
@@ -74,20 +77,27 @@ function Collections() {
           ))}
         </RowList>
       )}
-      <NewCollection open={adding} onClose={() => setAdding(false)} models={language} speech={speech} photo={photo} />
+      <NewCollection open={adding} onClose={() => setAdding(false)} models={language} embedders={embedders} rerankers={rerankers} speech={speech} photo={photo} />
     </Page>
   );
 }
 
 type Choice = { value: string; label: string };
 
-function NewCollection({ open, onClose, models, speech, photo }: { open: boolean; onClose: () => void; models: Choice[]; speech: Choice[]; photo: Choice[] }) {
+function NewCollection({ open, onClose, models, embedders, rerankers, speech, photo }: {
+  open: boolean; onClose: () => void; models: Choice[]; embedders: Choice[]; rerankers: Choice[]; speech: Choice[]; photo: Choice[];
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [kind, setKind] = useState<"documents" | "photos">(models.length === 0 && photo.length > 0 ? "photos" : "documents");
   const [name, setName] = useState("");
-  const [embedding, setEmbedding] = useState<string | null>(models.at(0)?.value ?? null);
+  // Embedding models made for search come first: they find better
+  // passages, and faster, than a language model does.
+  const readers = [...embedders, ...models];
+  const [embedding, setEmbedding] = useState<string | null>(readers.at(0)?.value ?? null);
   const [answering, setAnswering] = useState<string | null>(null);
+  const [rerank, setRerank] = useState<string | null>(null);
+  const answerer = answering ?? (models.some((m) => m.value === embedding) ? embedding : models.at(0)?.value ?? null);
   const [listening, setListening] = useState<string | null>(null);
   const [looking, setLooking] = useState<string | null>(photo.at(0)?.value ?? null);
   const [instructions, setInstructions] = useState("");
@@ -99,7 +109,7 @@ function NewCollection({ open, onClose, models, speech, photo }: { open: boolean
     },
   });
   const close = () => {
-    setName(""); setInstructions(""); setAnswering(null); setListening(null); create.reset();
+    setName(""); setInstructions(""); setAnswering(null); setRerank(null); setListening(null); create.reset();
     onClose();
   };
 
@@ -125,10 +135,12 @@ function NewCollection({ open, onClose, models, speech, photo }: { open: boolean
         {models.length === 0 && <Alert color="blue" variant="light">{t("Add a language model first, such as a Llama, Qwen or Gemma file. It reads your documents and writes the answers.")}</Alert>}
         <TextInput label={t("Name")} placeholder={t("Shop handbook")} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)}
           description={t("Apps that speak the OpenAI API ask it by this name.")} data-autofocus />
-        <Select label={t("Model that answers")} data={models} value={answering ?? embedding} onChange={setAnswering} allowDeselect={false} searchable
+        <Select label={t("Model that answers")} data={models} value={answerer} onChange={setAnswering} allowDeselect={false} searchable
           description={t("It writes the answers from the passages found. You can change it later.")} />
-        <Select label={t("Model that reads the documents")} data={models} value={embedding} onChange={setEmbedding} allowDeselect={false} searchable
-          description={t("It turns each passage into numbers for finding it by meaning. It can't be changed later; a small model is quicker.")} />
+        <Select label={t("Model that reads the documents")} data={readers} value={embedding} onChange={setEmbedding} allowDeselect={false} searchable
+          description={t("It turns each passage into numbers for finding it by meaning. It can't be changed later; a document search model is quicker and finds better passages than a language model.")} />
+        {rerankers.length > 0 && <Select label={t("Re-ranker")} placeholder={t("None: keep the order found")} clearable data={rerankers} value={rerank} onChange={setRerank} searchable
+          description={t("Optional: it reads the question with each passage found and keeps the ones that answer it, so answers rest on the right passages.")} />}
         <Select label={t("Model that writes down recordings")} data={speech} value={listening} onChange={setListening} clearable searchable
           placeholder={speech.length === 0 ? t("No speech to text model yet") : t("None: no recordings")} disabled={speech.length === 0}
           description={t("Optional: add calls and meetings (WAV, MP3 and more) and it writes them down, so you can ask about them too.")} />
@@ -141,8 +153,8 @@ function NewCollection({ open, onClose, models, speech, photo }: { open: boolean
           {kind === "photos"
             ? <Button loading={create.isPending} disabled={!name.trim() || !looking}
                 onClick={() => create.mutate({ name: name.trim(), kind: "photos", embeddingModelId: looking! })}>{t("Make it")}</Button>
-            : <Button loading={create.isPending} disabled={!name.trim() || !embedding}
-                onClick={() => create.mutate({ name: name.trim(), embeddingModelId: embedding!, languageModelId: answering ?? embedding!, speechModelId: listening ?? "", instructions })}>{t("Make it")}</Button>}
+            : <Button loading={create.isPending} disabled={!name.trim() || !embedding || !answerer}
+                onClick={() => create.mutate({ name: name.trim(), embeddingModelId: embedding!, languageModelId: answerer!, rerankModelId: rerank ?? "", speechModelId: listening ?? "", instructions })}>{t("Make it")}</Button>}
         </Group>
       </Stack>
     </Modal>

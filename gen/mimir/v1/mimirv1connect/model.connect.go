@@ -134,6 +134,9 @@ const (
 	// PredictServiceExplainModelProcedure is the fully-qualified name of the PredictService's
 	// ExplainModel RPC.
 	PredictServiceExplainModelProcedure = "/mimir.v1.PredictService/ExplainModel"
+	// PredictServiceFindFlipsProcedure is the fully-qualified name of the PredictService's FindFlips
+	// RPC.
+	PredictServiceFindFlipsProcedure = "/mimir.v1.PredictService/FindFlips"
 )
 
 // ModelServiceClient is a client for the mimir.v1.ModelService service.
@@ -1082,6 +1085,11 @@ type PredictServiceClient interface {
 	// the questions it was asked lately or, before any, the examples it
 	// learned from.
 	ExplainModel(context.Context, *connect.Request[v1.ExplainModelRequest]) (*connect.Response[v1.ExplainModelResponse], error)
+	// FindFlips looks for the smallest changes to a table row that would
+	// change the label a model picks for it: first one column at a time,
+	// then a few together. It suits models that read table rows and pick a
+	// label.
+	FindFlips(context.Context, *connect.Request[v1.FindFlipsRequest]) (*connect.Response[v1.FindFlipsResponse], error)
 }
 
 // NewPredictServiceClient constructs a client for the mimir.v1.PredictService service. By default,
@@ -1139,6 +1147,13 @@ func NewPredictServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		findFlips: connect.NewClient[v1.FindFlipsRequest, v1.FindFlipsResponse](
+			httpClient,
+			baseURL+PredictServiceFindFlipsProcedure,
+			connect.WithSchema(predictServiceMethods.ByName("FindFlips")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -1151,6 +1166,7 @@ type predictServiceClient struct {
 	sendFeedback   *connect.Client[v1.SendFeedbackRequest, v1.SendFeedbackResponse]
 	explain        *connect.Client[v1.ExplainRequest, v1.ExplainResponse]
 	explainModel   *connect.Client[v1.ExplainModelRequest, v1.ExplainModelResponse]
+	findFlips      *connect.Client[v1.FindFlipsRequest, v1.FindFlipsResponse]
 }
 
 // Predict calls mimir.v1.PredictService.Predict.
@@ -1188,6 +1204,11 @@ func (c *predictServiceClient) ExplainModel(ctx context.Context, req *connect.Re
 	return c.explainModel.CallUnary(ctx, req)
 }
 
+// FindFlips calls mimir.v1.PredictService.FindFlips.
+func (c *predictServiceClient) FindFlips(ctx context.Context, req *connect.Request[v1.FindFlipsRequest]) (*connect.Response[v1.FindFlipsResponse], error) {
+	return c.findFlips.CallUnary(ctx, req)
+}
+
 // PredictServiceHandler is an implementation of the mimir.v1.PredictService service.
 type PredictServiceHandler interface {
 	// Predict runs one input through a model.
@@ -1214,6 +1235,11 @@ type PredictServiceHandler interface {
 	// the questions it was asked lately or, before any, the examples it
 	// learned from.
 	ExplainModel(context.Context, *connect.Request[v1.ExplainModelRequest]) (*connect.Response[v1.ExplainModelResponse], error)
+	// FindFlips looks for the smallest changes to a table row that would
+	// change the label a model picks for it: first one column at a time,
+	// then a few together. It suits models that read table rows and pick a
+	// label.
+	FindFlips(context.Context, *connect.Request[v1.FindFlipsRequest]) (*connect.Response[v1.FindFlipsResponse], error)
 }
 
 // NewPredictServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -1267,6 +1293,13 @@ func NewPredictServiceHandler(svc PredictServiceHandler, opts ...connect.Handler
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	predictServiceFindFlipsHandler := connect.NewUnaryHandler(
+		PredictServiceFindFlipsProcedure,
+		svc.FindFlips,
+		connect.WithSchema(predictServiceMethods.ByName("FindFlips")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.PredictService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case PredictServicePredictProcedure:
@@ -1283,6 +1316,8 @@ func NewPredictServiceHandler(svc PredictServiceHandler, opts ...connect.Handler
 			predictServiceExplainHandler.ServeHTTP(w, r)
 		case PredictServiceExplainModelProcedure:
 			predictServiceExplainModelHandler.ServeHTTP(w, r)
+		case PredictServiceFindFlipsProcedure:
+			predictServiceFindFlipsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1318,4 +1353,8 @@ func (UnimplementedPredictServiceHandler) Explain(context.Context, *connect.Requ
 
 func (UnimplementedPredictServiceHandler) ExplainModel(context.Context, *connect.Request[v1.ExplainModelRequest]) (*connect.Response[v1.ExplainModelResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.PredictService.ExplainModel is not implemented"))
+}
+
+func (UnimplementedPredictServiceHandler) FindFlips(context.Context, *connect.Request[v1.FindFlipsRequest]) (*connect.Response[v1.FindFlipsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.PredictService.FindFlips is not implemented"))
 }

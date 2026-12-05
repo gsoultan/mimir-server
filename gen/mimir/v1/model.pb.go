@@ -3461,6 +3461,247 @@ func (x *SetModelWorkerResponse) GetModel() *Model {
 	return nil
 }
 
+type FindFlipsRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	ModelId string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	// fields are the row by column name, as for Predict.
+	Fields        map[string]string `protobuf:"bytes,2,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FindFlipsRequest) Reset() {
+	*x = FindFlipsRequest{}
+	mi := &file_mimir_v1_model_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FindFlipsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FindFlipsRequest) ProtoMessage() {}
+
+func (x *FindFlipsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_model_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FindFlipsRequest.ProtoReflect.Descriptor instead.
+func (*FindFlipsRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *FindFlipsRequest) GetModelId() string {
+	if x != nil {
+		return x.ModelId
+	}
+	return ""
+}
+
+func (x *FindFlipsRequest) GetFields() map[string]string {
+	if x != nil {
+		return x.Fields
+	}
+	return nil
+}
+
+type FindFlipsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// label is the model's answer to the row as it is, and chance how sure
+	// it is of it, from 0 to 1.
+	Label  string  `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
+	Chance float64 `protobuf:"fixed64,2,opt,name=chance,proto3" json:"chance,omitempty"`
+	// flips are the changes found that give another answer, smallest
+	// first; empty when none was found within the columns' usual ranges.
+	Flips         []*Flip `protobuf:"bytes,3,rep,name=flips,proto3" json:"flips,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FindFlipsResponse) Reset() {
+	*x = FindFlipsResponse{}
+	mi := &file_mimir_v1_model_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FindFlipsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FindFlipsResponse) ProtoMessage() {}
+
+func (x *FindFlipsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_model_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FindFlipsResponse.ProtoReflect.Descriptor instead.
+func (*FindFlipsResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *FindFlipsResponse) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *FindFlipsResponse) GetChance() float64 {
+	if x != nil {
+		return x.Chance
+	}
+	return 0
+}
+
+func (x *FindFlipsResponse) GetFlips() []*Flip {
+	if x != nil {
+		return x.Flips
+	}
+	return nil
+}
+
+// Flip is a change to a row that gives another answer.
+type Flip struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Changes []*CellChange          `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
+	// label is the answer after the change, and chance how sure the model
+	// is of it.
+	Label         string  `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Chance        float64 `protobuf:"fixed64,3,opt,name=chance,proto3" json:"chance,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Flip) Reset() {
+	*x = Flip{}
+	mi := &file_mimir_v1_model_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Flip) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Flip) ProtoMessage() {}
+
+func (x *Flip) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_model_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Flip.ProtoReflect.Descriptor instead.
+func (*Flip) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *Flip) GetChanges() []*CellChange {
+	if x != nil {
+		return x.Changes
+	}
+	return nil
+}
+
+func (x *Flip) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *Flip) GetChance() float64 {
+	if x != nil {
+		return x.Chance
+	}
+	return 0
+}
+
+// CellChange is one cell changed: column from the row's value to another.
+type CellChange struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Column        string                 `protobuf:"bytes,1,opt,name=column,proto3" json:"column,omitempty"`
+	From          string                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
+	To            string                 `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CellChange) Reset() {
+	*x = CellChange{}
+	mi := &file_mimir_v1_model_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CellChange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CellChange) ProtoMessage() {}
+
+func (x *CellChange) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_model_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CellChange.ProtoReflect.Descriptor instead.
+func (*CellChange) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *CellChange) GetColumn() string {
+	if x != nil {
+		return x.Column
+	}
+	return ""
+}
+
+func (x *CellChange) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+func (x *CellChange) GetTo() string {
+	if x != nil {
+		return x.To
+	}
+	return ""
+}
+
 type ExplainRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	ModelId string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
@@ -3475,7 +3716,7 @@ type ExplainRequest struct {
 
 func (x *ExplainRequest) Reset() {
 	*x = ExplainRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[53]
+	mi := &file_mimir_v1_model_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3487,7 +3728,7 @@ func (x *ExplainRequest) String() string {
 func (*ExplainRequest) ProtoMessage() {}
 
 func (x *ExplainRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[53]
+	mi := &file_mimir_v1_model_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3500,7 +3741,7 @@ func (x *ExplainRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExplainRequest.ProtoReflect.Descriptor instead.
 func (*ExplainRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{53}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ExplainRequest) GetModelId() string {
@@ -3546,7 +3787,7 @@ type ExplainResponse struct {
 
 func (x *ExplainResponse) Reset() {
 	*x = ExplainResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[54]
+	mi := &file_mimir_v1_model_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3558,7 +3799,7 @@ func (x *ExplainResponse) String() string {
 func (*ExplainResponse) ProtoMessage() {}
 
 func (x *ExplainResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[54]
+	mi := &file_mimir_v1_model_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3571,7 +3812,7 @@ func (x *ExplainResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExplainResponse.ProtoReflect.Descriptor instead.
 func (*ExplainResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{54}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *ExplainResponse) GetLabel() string {
@@ -3632,7 +3873,7 @@ type Contribution struct {
 
 func (x *Contribution) Reset() {
 	*x = Contribution{}
-	mi := &file_mimir_v1_model_proto_msgTypes[55]
+	mi := &file_mimir_v1_model_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3644,7 +3885,7 @@ func (x *Contribution) String() string {
 func (*Contribution) ProtoMessage() {}
 
 func (x *Contribution) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[55]
+	mi := &file_mimir_v1_model_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3657,7 +3898,7 @@ func (x *Contribution) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Contribution.ProtoReflect.Descriptor instead.
 func (*Contribution) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{55}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *Contribution) GetColumn() string {
@@ -3697,7 +3938,7 @@ type ExplainModelRequest struct {
 
 func (x *ExplainModelRequest) Reset() {
 	*x = ExplainModelRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[56]
+	mi := &file_mimir_v1_model_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3709,7 +3950,7 @@ func (x *ExplainModelRequest) String() string {
 func (*ExplainModelRequest) ProtoMessage() {}
 
 func (x *ExplainModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[56]
+	mi := &file_mimir_v1_model_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3722,7 +3963,7 @@ func (x *ExplainModelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExplainModelRequest.ProtoReflect.Descriptor instead.
 func (*ExplainModelRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{56}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *ExplainModelRequest) GetModelId() string {
@@ -3747,7 +3988,7 @@ type ExplainModelResponse struct {
 
 func (x *ExplainModelResponse) Reset() {
 	*x = ExplainModelResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[57]
+	mi := &file_mimir_v1_model_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3759,7 +4000,7 @@ func (x *ExplainModelResponse) String() string {
 func (*ExplainModelResponse) ProtoMessage() {}
 
 func (x *ExplainModelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[57]
+	mi := &file_mimir_v1_model_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3772,7 +4013,7 @@ func (x *ExplainModelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExplainModelResponse.ProtoReflect.Descriptor instead.
 func (*ExplainModelResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{57}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *ExplainModelResponse) GetColumns() []*ColumnImportance {
@@ -3817,7 +4058,7 @@ type ColumnImportance struct {
 
 func (x *ColumnImportance) Reset() {
 	*x = ColumnImportance{}
-	mi := &file_mimir_v1_model_proto_msgTypes[58]
+	mi := &file_mimir_v1_model_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3829,7 +4070,7 @@ func (x *ColumnImportance) String() string {
 func (*ColumnImportance) ProtoMessage() {}
 
 func (x *ColumnImportance) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[58]
+	mi := &file_mimir_v1_model_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3842,7 +4083,7 @@ func (x *ColumnImportance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ColumnImportance.ProtoReflect.Descriptor instead.
 func (*ColumnImportance) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{58}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *ColumnImportance) GetColumn() string {
@@ -3880,7 +4121,7 @@ type SendFeedbackRequest struct {
 
 func (x *SendFeedbackRequest) Reset() {
 	*x = SendFeedbackRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[59]
+	mi := &file_mimir_v1_model_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3892,7 +4133,7 @@ func (x *SendFeedbackRequest) String() string {
 func (*SendFeedbackRequest) ProtoMessage() {}
 
 func (x *SendFeedbackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[59]
+	mi := &file_mimir_v1_model_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3905,7 +4146,7 @@ func (x *SendFeedbackRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendFeedbackRequest.ProtoReflect.Descriptor instead.
 func (*SendFeedbackRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{59}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *SendFeedbackRequest) GetPredictionId() string {
@@ -3940,7 +4181,7 @@ type SendFeedbackResponse struct {
 
 func (x *SendFeedbackResponse) Reset() {
 	*x = SendFeedbackResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[60]
+	mi := &file_mimir_v1_model_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3952,7 +4193,7 @@ func (x *SendFeedbackResponse) String() string {
 func (*SendFeedbackResponse) ProtoMessage() {}
 
 func (x *SendFeedbackResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[60]
+	mi := &file_mimir_v1_model_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3965,7 +4206,7 @@ func (x *SendFeedbackResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendFeedbackResponse.ProtoReflect.Descriptor instead.
 func (*SendFeedbackResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{60}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *SendFeedbackResponse) GetCorrect() bool {
@@ -4036,7 +4277,7 @@ type Architecture struct {
 
 func (x *Architecture) Reset() {
 	*x = Architecture{}
-	mi := &file_mimir_v1_model_proto_msgTypes[61]
+	mi := &file_mimir_v1_model_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4048,7 +4289,7 @@ func (x *Architecture) String() string {
 func (*Architecture) ProtoMessage() {}
 
 func (x *Architecture) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[61]
+	mi := &file_mimir_v1_model_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4061,7 +4302,7 @@ func (x *Architecture) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Architecture.ProtoReflect.Descriptor instead.
 func (*Architecture) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{61}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *Architecture) GetName() string {
@@ -4192,14 +4433,18 @@ type Column struct {
 	// values are a category column's known values, most common first.
 	Values []string `protobuf:"bytes,3,rep,name=values,proto3" json:"values,omitempty"`
 	// fill is what an empty cell of a number column reads as.
-	Fill          float64 `protobuf:"fixed64,4,opt,name=fill,proto3" json:"fill,omitempty"`
+	Fill float64 `protobuf:"fixed64,4,opt,name=fill,proto3" json:"fill,omitempty"`
+	// min and max are the smallest and largest numbers a number column held
+	// in the examples; both 0 for models taught before they were kept.
+	Min           float64 `protobuf:"fixed64,5,opt,name=min,proto3" json:"min,omitempty"`
+	Max           float64 `protobuf:"fixed64,6,opt,name=max,proto3" json:"max,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Column) Reset() {
 	*x = Column{}
-	mi := &file_mimir_v1_model_proto_msgTypes[62]
+	mi := &file_mimir_v1_model_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4211,7 +4456,7 @@ func (x *Column) String() string {
 func (*Column) ProtoMessage() {}
 
 func (x *Column) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[62]
+	mi := &file_mimir_v1_model_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4224,7 +4469,7 @@ func (x *Column) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Column.ProtoReflect.Descriptor instead.
 func (*Column) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{62}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *Column) GetName() string {
@@ -4251,6 +4496,20 @@ func (x *Column) GetValues() []string {
 func (x *Column) GetFill() float64 {
 	if x != nil {
 		return x.Fill
+	}
+	return 0
+}
+
+func (x *Column) GetMin() float64 {
+	if x != nil {
+		return x.Min
+	}
+	return 0
+}
+
+func (x *Column) GetMax() float64 {
+	if x != nil {
+		return x.Max
 	}
 	return 0
 }
@@ -4325,7 +4584,7 @@ type Model struct {
 
 func (x *Model) Reset() {
 	*x = Model{}
-	mi := &file_mimir_v1_model_proto_msgTypes[63]
+	mi := &file_mimir_v1_model_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4337,7 +4596,7 @@ func (x *Model) String() string {
 func (*Model) ProtoMessage() {}
 
 func (x *Model) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[63]
+	mi := &file_mimir_v1_model_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4350,7 +4609,7 @@ func (x *Model) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Model.ProtoReflect.Descriptor instead.
 func (*Model) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{63}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *Model) GetId() string {
@@ -4562,7 +4821,7 @@ type Renewal struct {
 
 func (x *Renewal) Reset() {
 	*x = Renewal{}
-	mi := &file_mimir_v1_model_proto_msgTypes[64]
+	mi := &file_mimir_v1_model_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4574,7 +4833,7 @@ func (x *Renewal) String() string {
 func (*Renewal) ProtoMessage() {}
 
 func (x *Renewal) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[64]
+	mi := &file_mimir_v1_model_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4587,7 +4846,7 @@ func (x *Renewal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Renewal.ProtoReflect.Descriptor instead.
 func (*Renewal) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{64}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *Renewal) GetEverySeconds() int64 {
@@ -4645,7 +4904,7 @@ type LanguageSettings struct {
 
 func (x *LanguageSettings) Reset() {
 	*x = LanguageSettings{}
-	mi := &file_mimir_v1_model_proto_msgTypes[65]
+	mi := &file_mimir_v1_model_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4657,7 +4916,7 @@ func (x *LanguageSettings) String() string {
 func (*LanguageSettings) ProtoMessage() {}
 
 func (x *LanguageSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[65]
+	mi := &file_mimir_v1_model_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4670,7 +4929,7 @@ func (x *LanguageSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LanguageSettings.ProtoReflect.Descriptor instead.
 func (*LanguageSettings) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{65}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *LanguageSettings) GetInstructions() string {
@@ -4712,7 +4971,7 @@ type Tensor struct {
 
 func (x *Tensor) Reset() {
 	*x = Tensor{}
-	mi := &file_mimir_v1_model_proto_msgTypes[66]
+	mi := &file_mimir_v1_model_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4724,7 +4983,7 @@ func (x *Tensor) String() string {
 func (*Tensor) ProtoMessage() {}
 
 func (x *Tensor) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[66]
+	mi := &file_mimir_v1_model_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4737,7 +4996,7 @@ func (x *Tensor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Tensor.ProtoReflect.Descriptor instead.
 func (*Tensor) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{66}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *Tensor) GetShape() []int64 {
@@ -4765,7 +5024,7 @@ type Guess struct {
 
 func (x *Guess) Reset() {
 	*x = Guess{}
-	mi := &file_mimir_v1_model_proto_msgTypes[67]
+	mi := &file_mimir_v1_model_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4777,7 +5036,7 @@ func (x *Guess) String() string {
 func (*Guess) ProtoMessage() {}
 
 func (x *Guess) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[67]
+	mi := &file_mimir_v1_model_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4790,7 +5049,7 @@ func (x *Guess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Guess.ProtoReflect.Descriptor instead.
 func (*Guess) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{67}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *Guess) GetLabel() string {
@@ -4823,7 +5082,7 @@ type Box struct {
 
 func (x *Box) Reset() {
 	*x = Box{}
-	mi := &file_mimir_v1_model_proto_msgTypes[68]
+	mi := &file_mimir_v1_model_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4835,7 +5094,7 @@ func (x *Box) String() string {
 func (*Box) ProtoMessage() {}
 
 func (x *Box) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[68]
+	mi := &file_mimir_v1_model_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4848,7 +5107,7 @@ func (x *Box) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Box.ProtoReflect.Descriptor instead.
 func (*Box) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{68}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *Box) GetLabel() string {
@@ -4901,7 +5160,7 @@ type ListArchitecturesRequest struct {
 
 func (x *ListArchitecturesRequest) Reset() {
 	*x = ListArchitecturesRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[69]
+	mi := &file_mimir_v1_model_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4913,7 +5172,7 @@ func (x *ListArchitecturesRequest) String() string {
 func (*ListArchitecturesRequest) ProtoMessage() {}
 
 func (x *ListArchitecturesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[69]
+	mi := &file_mimir_v1_model_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4926,7 +5185,7 @@ func (x *ListArchitecturesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListArchitecturesRequest.ProtoReflect.Descriptor instead.
 func (*ListArchitecturesRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{69}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{73}
 }
 
 type ListArchitecturesResponse struct {
@@ -4938,7 +5197,7 @@ type ListArchitecturesResponse struct {
 
 func (x *ListArchitecturesResponse) Reset() {
 	*x = ListArchitecturesResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[70]
+	mi := &file_mimir_v1_model_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4950,7 +5209,7 @@ func (x *ListArchitecturesResponse) String() string {
 func (*ListArchitecturesResponse) ProtoMessage() {}
 
 func (x *ListArchitecturesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[70]
+	mi := &file_mimir_v1_model_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4963,7 +5222,7 @@ func (x *ListArchitecturesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListArchitecturesResponse.ProtoReflect.Descriptor instead.
 func (*ListArchitecturesResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{70}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *ListArchitecturesResponse) GetArchitectures() []*Architecture {
@@ -4981,7 +5240,7 @@ type ListModelsRequest struct {
 
 func (x *ListModelsRequest) Reset() {
 	*x = ListModelsRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[71]
+	mi := &file_mimir_v1_model_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4993,7 +5252,7 @@ func (x *ListModelsRequest) String() string {
 func (*ListModelsRequest) ProtoMessage() {}
 
 func (x *ListModelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[71]
+	mi := &file_mimir_v1_model_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5006,7 +5265,7 @@ func (x *ListModelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListModelsRequest.ProtoReflect.Descriptor instead.
 func (*ListModelsRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{71}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{75}
 }
 
 type ListModelsResponse struct {
@@ -5018,7 +5277,7 @@ type ListModelsResponse struct {
 
 func (x *ListModelsResponse) Reset() {
 	*x = ListModelsResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[72]
+	mi := &file_mimir_v1_model_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5030,7 +5289,7 @@ func (x *ListModelsResponse) String() string {
 func (*ListModelsResponse) ProtoMessage() {}
 
 func (x *ListModelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[72]
+	mi := &file_mimir_v1_model_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5043,7 +5302,7 @@ func (x *ListModelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListModelsResponse.ProtoReflect.Descriptor instead.
 func (*ListModelsResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{72}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ListModelsResponse) GetModels() []*Model {
@@ -5062,7 +5321,7 @@ type GetModelRequest struct {
 
 func (x *GetModelRequest) Reset() {
 	*x = GetModelRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[73]
+	mi := &file_mimir_v1_model_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5074,7 +5333,7 @@ func (x *GetModelRequest) String() string {
 func (*GetModelRequest) ProtoMessage() {}
 
 func (x *GetModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[73]
+	mi := &file_mimir_v1_model_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5087,7 +5346,7 @@ func (x *GetModelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetModelRequest.ProtoReflect.Descriptor instead.
 func (*GetModelRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{73}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *GetModelRequest) GetId() string {
@@ -5106,7 +5365,7 @@ type GetModelResponse struct {
 
 func (x *GetModelResponse) Reset() {
 	*x = GetModelResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[74]
+	mi := &file_mimir_v1_model_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5118,7 +5377,7 @@ func (x *GetModelResponse) String() string {
 func (*GetModelResponse) ProtoMessage() {}
 
 func (x *GetModelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[74]
+	mi := &file_mimir_v1_model_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5131,7 +5390,7 @@ func (x *GetModelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetModelResponse.ProtoReflect.Descriptor instead.
 func (*GetModelResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{74}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *GetModelResponse) GetModel() *Model {
@@ -5170,7 +5429,7 @@ type CreateModelRequest struct {
 
 func (x *CreateModelRequest) Reset() {
 	*x = CreateModelRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[75]
+	mi := &file_mimir_v1_model_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5182,7 +5441,7 @@ func (x *CreateModelRequest) String() string {
 func (*CreateModelRequest) ProtoMessage() {}
 
 func (x *CreateModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[75]
+	mi := &file_mimir_v1_model_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5195,7 +5454,7 @@ func (x *CreateModelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateModelRequest.ProtoReflect.Descriptor instead.
 func (*CreateModelRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{75}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *CreateModelRequest) GetName() string {
@@ -5256,7 +5515,7 @@ type CreateModelResponse struct {
 
 func (x *CreateModelResponse) Reset() {
 	*x = CreateModelResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[76]
+	mi := &file_mimir_v1_model_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5268,7 +5527,7 @@ func (x *CreateModelResponse) String() string {
 func (*CreateModelResponse) ProtoMessage() {}
 
 func (x *CreateModelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[76]
+	mi := &file_mimir_v1_model_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5281,7 +5540,7 @@ func (x *CreateModelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateModelResponse.ProtoReflect.Descriptor instead.
 func (*CreateModelResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{76}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *CreateModelResponse) GetModel() *Model {
@@ -5308,7 +5567,7 @@ type UpdateModelRequest struct {
 
 func (x *UpdateModelRequest) Reset() {
 	*x = UpdateModelRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[77]
+	mi := &file_mimir_v1_model_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5320,7 +5579,7 @@ func (x *UpdateModelRequest) String() string {
 func (*UpdateModelRequest) ProtoMessage() {}
 
 func (x *UpdateModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[77]
+	mi := &file_mimir_v1_model_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5333,7 +5592,7 @@ func (x *UpdateModelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateModelRequest.ProtoReflect.Descriptor instead.
 func (*UpdateModelRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{77}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *UpdateModelRequest) GetId() string {
@@ -5380,7 +5639,7 @@ type UpdateModelResponse struct {
 
 func (x *UpdateModelResponse) Reset() {
 	*x = UpdateModelResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[78]
+	mi := &file_mimir_v1_model_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5392,7 +5651,7 @@ func (x *UpdateModelResponse) String() string {
 func (*UpdateModelResponse) ProtoMessage() {}
 
 func (x *UpdateModelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[78]
+	mi := &file_mimir_v1_model_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5405,7 +5664,7 @@ func (x *UpdateModelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateModelResponse.ProtoReflect.Descriptor instead.
 func (*UpdateModelResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{78}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *UpdateModelResponse) GetModel() *Model {
@@ -5424,7 +5683,7 @@ type DeleteModelRequest struct {
 
 func (x *DeleteModelRequest) Reset() {
 	*x = DeleteModelRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[79]
+	mi := &file_mimir_v1_model_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5436,7 +5695,7 @@ func (x *DeleteModelRequest) String() string {
 func (*DeleteModelRequest) ProtoMessage() {}
 
 func (x *DeleteModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[79]
+	mi := &file_mimir_v1_model_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5449,7 +5708,7 @@ func (x *DeleteModelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteModelRequest.ProtoReflect.Descriptor instead.
 func (*DeleteModelRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{79}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *DeleteModelRequest) GetId() string {
@@ -5467,7 +5726,7 @@ type DeleteModelResponse struct {
 
 func (x *DeleteModelResponse) Reset() {
 	*x = DeleteModelResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[80]
+	mi := &file_mimir_v1_model_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5479,7 +5738,7 @@ func (x *DeleteModelResponse) String() string {
 func (*DeleteModelResponse) ProtoMessage() {}
 
 func (x *DeleteModelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[80]
+	mi := &file_mimir_v1_model_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5492,7 +5751,7 @@ func (x *DeleteModelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteModelResponse.ProtoReflect.Descriptor instead.
 func (*DeleteModelResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{80}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{84}
 }
 
 type PredictRequest struct {
@@ -5516,7 +5775,7 @@ type PredictRequest struct {
 
 func (x *PredictRequest) Reset() {
 	*x = PredictRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[81]
+	mi := &file_mimir_v1_model_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5528,7 +5787,7 @@ func (x *PredictRequest) String() string {
 func (*PredictRequest) ProtoMessage() {}
 
 func (x *PredictRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[81]
+	mi := &file_mimir_v1_model_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5541,7 +5800,7 @@ func (x *PredictRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PredictRequest.ProtoReflect.Descriptor instead.
 func (*PredictRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{81}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *PredictRequest) GetModelId() string {
@@ -5621,7 +5880,7 @@ type PredictResponse struct {
 
 func (x *PredictResponse) Reset() {
 	*x = PredictResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[82]
+	mi := &file_mimir_v1_model_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5633,7 +5892,7 @@ func (x *PredictResponse) String() string {
 func (*PredictResponse) ProtoMessage() {}
 
 func (x *PredictResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[82]
+	mi := &file_mimir_v1_model_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5646,7 +5905,7 @@ func (x *PredictResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PredictResponse.ProtoReflect.Descriptor instead.
 func (*PredictResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{82}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *PredictResponse) GetOutput() *Tensor {
@@ -5749,7 +6008,7 @@ type Outline struct {
 
 func (x *Outline) Reset() {
 	*x = Outline{}
-	mi := &file_mimir_v1_model_proto_msgTypes[83]
+	mi := &file_mimir_v1_model_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5761,7 +6020,7 @@ func (x *Outline) String() string {
 func (*Outline) ProtoMessage() {}
 
 func (x *Outline) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[83]
+	mi := &file_mimir_v1_model_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5774,7 +6033,7 @@ func (x *Outline) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Outline.ProtoReflect.Descriptor instead.
 func (*Outline) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{83}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *Outline) GetWidth() int32 {
@@ -5822,7 +6081,7 @@ type Detail struct {
 
 func (x *Detail) Reset() {
 	*x = Detail{}
-	mi := &file_mimir_v1_model_proto_msgTypes[84]
+	mi := &file_mimir_v1_model_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5834,7 +6093,7 @@ func (x *Detail) String() string {
 func (*Detail) ProtoMessage() {}
 
 func (x *Detail) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[84]
+	mi := &file_mimir_v1_model_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5847,7 +6106,7 @@ func (x *Detail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Detail.ProtoReflect.Descriptor instead.
 func (*Detail) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{84}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *Detail) GetLabel() string {
@@ -5896,7 +6155,7 @@ type NamedValue struct {
 
 func (x *NamedValue) Reset() {
 	*x = NamedValue{}
-	mi := &file_mimir_v1_model_proto_msgTypes[85]
+	mi := &file_mimir_v1_model_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5908,7 +6167,7 @@ func (x *NamedValue) String() string {
 func (*NamedValue) ProtoMessage() {}
 
 func (x *NamedValue) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[85]
+	mi := &file_mimir_v1_model_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5921,7 +6180,7 @@ func (x *NamedValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NamedValue.ProtoReflect.Descriptor instead.
 func (*NamedValue) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{85}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *NamedValue) GetLabel() string {
@@ -5957,7 +6216,7 @@ type GenerateRequest struct {
 
 func (x *GenerateRequest) Reset() {
 	*x = GenerateRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[86]
+	mi := &file_mimir_v1_model_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5969,7 +6228,7 @@ func (x *GenerateRequest) String() string {
 func (*GenerateRequest) ProtoMessage() {}
 
 func (x *GenerateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[86]
+	mi := &file_mimir_v1_model_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5982,7 +6241,7 @@ func (x *GenerateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateRequest.ProtoReflect.Descriptor instead.
 func (*GenerateRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{86}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *GenerateRequest) GetModelId() string {
@@ -6032,7 +6291,7 @@ type ChatMessage struct {
 
 func (x *ChatMessage) Reset() {
 	*x = ChatMessage{}
-	mi := &file_mimir_v1_model_proto_msgTypes[87]
+	mi := &file_mimir_v1_model_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6044,7 +6303,7 @@ func (x *ChatMessage) String() string {
 func (*ChatMessage) ProtoMessage() {}
 
 func (x *ChatMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[87]
+	mi := &file_mimir_v1_model_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6057,7 +6316,7 @@ func (x *ChatMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatMessage.ProtoReflect.Descriptor instead.
 func (*ChatMessage) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{87}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *ChatMessage) GetRole() string {
@@ -6094,7 +6353,7 @@ type ChatRequest struct {
 
 func (x *ChatRequest) Reset() {
 	*x = ChatRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[88]
+	mi := &file_mimir_v1_model_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6106,7 +6365,7 @@ func (x *ChatRequest) String() string {
 func (*ChatRequest) ProtoMessage() {}
 
 func (x *ChatRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[88]
+	mi := &file_mimir_v1_model_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6119,7 +6378,7 @@ func (x *ChatRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatRequest.ProtoReflect.Descriptor instead.
 func (*ChatRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{88}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *ChatRequest) GetModelId() string {
@@ -6185,7 +6444,7 @@ type ChatResponse struct {
 
 func (x *ChatResponse) Reset() {
 	*x = ChatResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[89]
+	mi := &file_mimir_v1_model_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6197,7 +6456,7 @@ func (x *ChatResponse) String() string {
 func (*ChatResponse) ProtoMessage() {}
 
 func (x *ChatResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[89]
+	mi := &file_mimir_v1_model_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6210,7 +6469,7 @@ func (x *ChatResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatResponse.ProtoReflect.Descriptor instead.
 func (*ChatResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{89}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *ChatResponse) GetText() string {
@@ -6277,7 +6536,7 @@ type GenerateStreamRequest struct {
 
 func (x *GenerateStreamRequest) Reset() {
 	*x = GenerateStreamRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[90]
+	mi := &file_mimir_v1_model_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6289,7 +6548,7 @@ func (x *GenerateStreamRequest) String() string {
 func (*GenerateStreamRequest) ProtoMessage() {}
 
 func (x *GenerateStreamRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[90]
+	mi := &file_mimir_v1_model_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6302,7 +6561,7 @@ func (x *GenerateStreamRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateStreamRequest.ProtoReflect.Descriptor instead.
 func (*GenerateStreamRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{90}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *GenerateStreamRequest) GetModelId() string {
@@ -6361,7 +6620,7 @@ type GenerateStreamResponse struct {
 
 func (x *GenerateStreamResponse) Reset() {
 	*x = GenerateStreamResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[91]
+	mi := &file_mimir_v1_model_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6373,7 +6632,7 @@ func (x *GenerateStreamResponse) String() string {
 func (*GenerateStreamResponse) ProtoMessage() {}
 
 func (x *GenerateStreamResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[91]
+	mi := &file_mimir_v1_model_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6386,7 +6645,7 @@ func (x *GenerateStreamResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateStreamResponse.ProtoReflect.Descriptor instead.
 func (*GenerateStreamResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{91}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *GenerateStreamResponse) GetText() string {
@@ -6455,7 +6714,7 @@ type GenerateResponse struct {
 
 func (x *GenerateResponse) Reset() {
 	*x = GenerateResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[92]
+	mi := &file_mimir_v1_model_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6467,7 +6726,7 @@ func (x *GenerateResponse) String() string {
 func (*GenerateResponse) ProtoMessage() {}
 
 func (x *GenerateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[92]
+	mi := &file_mimir_v1_model_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6480,7 +6739,7 @@ func (x *GenerateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateResponse.ProtoReflect.Descriptor instead.
 func (*GenerateResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{92}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *GenerateResponse) GetText() string {
@@ -6527,7 +6786,7 @@ type GetDeviceModelRequest struct {
 
 func (x *GetDeviceModelRequest) Reset() {
 	*x = GetDeviceModelRequest{}
-	mi := &file_mimir_v1_model_proto_msgTypes[93]
+	mi := &file_mimir_v1_model_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6539,7 +6798,7 @@ func (x *GetDeviceModelRequest) String() string {
 func (*GetDeviceModelRequest) ProtoMessage() {}
 
 func (x *GetDeviceModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[93]
+	mi := &file_mimir_v1_model_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6552,7 +6811,7 @@ func (x *GetDeviceModelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDeviceModelRequest.ProtoReflect.Descriptor instead.
 func (*GetDeviceModelRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{93}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *GetDeviceModelRequest) GetId() string {
@@ -6574,7 +6833,7 @@ type GetDeviceModelResponse struct {
 
 func (x *GetDeviceModelResponse) Reset() {
 	*x = GetDeviceModelResponse{}
-	mi := &file_mimir_v1_model_proto_msgTypes[94]
+	mi := &file_mimir_v1_model_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6586,7 +6845,7 @@ func (x *GetDeviceModelResponse) String() string {
 func (*GetDeviceModelResponse) ProtoMessage() {}
 
 func (x *GetDeviceModelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_model_proto_msgTypes[94]
+	mi := &file_mimir_v1_model_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6599,7 +6858,7 @@ func (x *GetDeviceModelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDeviceModelResponse.ProtoReflect.Descriptor instead.
 func (*GetDeviceModelResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_model_proto_rawDescGZIP(), []int{94}
+	return file_mimir_v1_model_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *GetDeviceModelResponse) GetModel() *Model {
@@ -6864,7 +7123,26 @@ const file_mimir_v1_model_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tworker_id\x18\x02 \x01(\tR\bworkerId\"?\n" +
 	"\x16SetModelWorkerResponse\x12%\n" +
-	"\x05model\x18\x01 \x01(\v2\x0f.mimir.v1.ModelR\x05model\"\xba\x01\n" +
+	"\x05model\x18\x01 \x01(\v2\x0f.mimir.v1.ModelR\x05model\"\xa8\x01\n" +
+	"\x10FindFlipsRequest\x12\x19\n" +
+	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12>\n" +
+	"\x06fields\x18\x02 \x03(\v2&.mimir.v1.FindFlipsRequest.FieldsEntryR\x06fields\x1a9\n" +
+	"\vFieldsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"g\n" +
+	"\x11FindFlipsResponse\x12\x14\n" +
+	"\x05label\x18\x01 \x01(\tR\x05label\x12\x16\n" +
+	"\x06chance\x18\x02 \x01(\x01R\x06chance\x12$\n" +
+	"\x05flips\x18\x03 \x03(\v2\x0e.mimir.v1.FlipR\x05flips\"d\n" +
+	"\x04Flip\x12.\n" +
+	"\achanges\x18\x01 \x03(\v2\x14.mimir.v1.CellChangeR\achanges\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x16\n" +
+	"\x06chance\x18\x03 \x01(\x01R\x06chance\"H\n" +
+	"\n" +
+	"CellChange\x12\x16\n" +
+	"\x06column\x18\x01 \x01(\tR\x06column\x12\x12\n" +
+	"\x04from\x18\x02 \x01(\tR\x04from\x12\x0e\n" +
+	"\x02to\x18\x03 \x01(\tR\x02to\"\xba\x01\n" +
 	"\x0eExplainRequest\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12<\n" +
 	"\x06fields\x18\x02 \x03(\v2$.mimir.v1.ExplainRequest.FieldsEntryR\x06fields\x12\x14\n" +
@@ -6924,12 +7202,14 @@ const file_mimir_v1_model_proto_rawDesc = "" +
 	"\talgorithm\x18\x0e \x01(\tR\talgorithm\x12\x14\n" +
 	"\x05rules\x18\x0f \x01(\bR\x05rules\x12\x16\n" +
 	"\x06groups\x18\x10 \x01(\bR\x06groups\x12\x12\n" +
-	"\x04also\x18\x11 \x01(\bR\x04also\"\\\n" +
+	"\x04also\x18\x11 \x01(\bR\x04also\"\x80\x01\n" +
 	"\x06Column\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06values\x18\x03 \x03(\tR\x06values\x12\x12\n" +
-	"\x04fill\x18\x04 \x01(\x01R\x04fill\"\xdb\a\n" +
+	"\x04fill\x18\x04 \x01(\x01R\x04fill\x12\x10\n" +
+	"\x03min\x18\x05 \x01(\x01R\x03min\x12\x10\n" +
+	"\x03max\x18\x06 \x01(\x01R\x03max\"\xdb\a\n" +
 	"\x05Model\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -7158,7 +7438,7 @@ const file_mimir_v1_model_proto_rawDesc = "" +
 	"\x10RunTestQuestions\x12!.mimir.v1.RunTestQuestionsRequest\x1a\".mimir.v1.RunTestQuestionsResponse\x12O\n" +
 	"\vCheckGroups\x12\x1c.mimir.v1.CheckGroupsRequest\x1a\x1d.mimir.v1.CheckGroupsResponse\"\x03\x90\x02\x01\x12S\n" +
 	"\x0eSetReviewBelow\x12\x1f.mimir.v1.SetReviewBelowRequest\x1a .mimir.v1.SetReviewBelowResponse\x12O\n" +
-	"\vListReviews\x12\x1c.mimir.v1.ListReviewsRequest\x1a\x1d.mimir.v1.ListReviewsResponse\"\x03\x90\x02\x012\x8b\x04\n" +
+	"\vListReviews\x12\x1c.mimir.v1.ListReviewsRequest\x1a\x1d.mimir.v1.ListReviewsResponse\"\x03\x90\x02\x012\xd6\x04\n" +
 	"\x0ePredictService\x12>\n" +
 	"\aPredict\x12\x18.mimir.v1.PredictRequest\x1a\x19.mimir.v1.PredictResponse\x12A\n" +
 	"\bGenerate\x12\x19.mimir.v1.GenerateRequest\x1a\x1a.mimir.v1.GenerateResponse\x12U\n" +
@@ -7166,7 +7446,8 @@ const file_mimir_v1_model_proto_rawDesc = "" +
 	"\x04Chat\x12\x15.mimir.v1.ChatRequest\x1a\x16.mimir.v1.ChatResponse0\x01\x12M\n" +
 	"\fSendFeedback\x12\x1d.mimir.v1.SendFeedbackRequest\x1a\x1e.mimir.v1.SendFeedbackResponse\x12C\n" +
 	"\aExplain\x12\x18.mimir.v1.ExplainRequest\x1a\x19.mimir.v1.ExplainResponse\"\x03\x90\x02\x01\x12R\n" +
-	"\fExplainModel\x12\x1d.mimir.v1.ExplainModelRequest\x1a\x1e.mimir.v1.ExplainModelResponse\"\x03\x90\x02\x01B7Z5github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1b\x06proto3"
+	"\fExplainModel\x12\x1d.mimir.v1.ExplainModelRequest\x1a\x1e.mimir.v1.ExplainModelResponse\"\x03\x90\x02\x01\x12I\n" +
+	"\tFindFlips\x12\x1a.mimir.v1.FindFlipsRequest\x1a\x1b.mimir.v1.FindFlipsResponse\"\x03\x90\x02\x01B7Z5github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1b\x06proto3"
 
 var (
 	file_mimir_v1_model_proto_rawDescOnce sync.Once
@@ -7181,7 +7462,7 @@ func file_mimir_v1_model_proto_rawDescGZIP() []byte {
 }
 
 var file_mimir_v1_model_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_mimir_v1_model_proto_msgTypes = make([]protoimpl.MessageInfo, 100)
+var file_mimir_v1_model_proto_msgTypes = make([]protoimpl.MessageInfo, 105)
 var file_mimir_v1_model_proto_goTypes = []any{
 	(ModelVersionSource)(0),            // 0: mimir.v1.ModelVersionSource
 	(ModelStatus)(0),                   // 1: mimir.v1.ModelStatus
@@ -7239,198 +7520,208 @@ var file_mimir_v1_model_proto_goTypes = []any{
 	(*DeleteArchitectureResponse)(nil), // 53: mimir.v1.DeleteArchitectureResponse
 	(*SetModelWorkerRequest)(nil),      // 54: mimir.v1.SetModelWorkerRequest
 	(*SetModelWorkerResponse)(nil),     // 55: mimir.v1.SetModelWorkerResponse
-	(*ExplainRequest)(nil),             // 56: mimir.v1.ExplainRequest
-	(*ExplainResponse)(nil),            // 57: mimir.v1.ExplainResponse
-	(*Contribution)(nil),               // 58: mimir.v1.Contribution
-	(*ExplainModelRequest)(nil),        // 59: mimir.v1.ExplainModelRequest
-	(*ExplainModelResponse)(nil),       // 60: mimir.v1.ExplainModelResponse
-	(*ColumnImportance)(nil),           // 61: mimir.v1.ColumnImportance
-	(*SendFeedbackRequest)(nil),        // 62: mimir.v1.SendFeedbackRequest
-	(*SendFeedbackResponse)(nil),       // 63: mimir.v1.SendFeedbackResponse
-	(*Architecture)(nil),               // 64: mimir.v1.Architecture
-	(*Column)(nil),                     // 65: mimir.v1.Column
-	(*Model)(nil),                      // 66: mimir.v1.Model
-	(*Renewal)(nil),                    // 67: mimir.v1.Renewal
-	(*LanguageSettings)(nil),           // 68: mimir.v1.LanguageSettings
-	(*Tensor)(nil),                     // 69: mimir.v1.Tensor
-	(*Guess)(nil),                      // 70: mimir.v1.Guess
-	(*Box)(nil),                        // 71: mimir.v1.Box
-	(*ListArchitecturesRequest)(nil),   // 72: mimir.v1.ListArchitecturesRequest
-	(*ListArchitecturesResponse)(nil),  // 73: mimir.v1.ListArchitecturesResponse
-	(*ListModelsRequest)(nil),          // 74: mimir.v1.ListModelsRequest
-	(*ListModelsResponse)(nil),         // 75: mimir.v1.ListModelsResponse
-	(*GetModelRequest)(nil),            // 76: mimir.v1.GetModelRequest
-	(*GetModelResponse)(nil),           // 77: mimir.v1.GetModelResponse
-	(*CreateModelRequest)(nil),         // 78: mimir.v1.CreateModelRequest
-	(*CreateModelResponse)(nil),        // 79: mimir.v1.CreateModelResponse
-	(*UpdateModelRequest)(nil),         // 80: mimir.v1.UpdateModelRequest
-	(*UpdateModelResponse)(nil),        // 81: mimir.v1.UpdateModelResponse
-	(*DeleteModelRequest)(nil),         // 82: mimir.v1.DeleteModelRequest
-	(*DeleteModelResponse)(nil),        // 83: mimir.v1.DeleteModelResponse
-	(*PredictRequest)(nil),             // 84: mimir.v1.PredictRequest
-	(*PredictResponse)(nil),            // 85: mimir.v1.PredictResponse
-	(*Outline)(nil),                    // 86: mimir.v1.Outline
-	(*Detail)(nil),                     // 87: mimir.v1.Detail
-	(*NamedValue)(nil),                 // 88: mimir.v1.NamedValue
-	(*GenerateRequest)(nil),            // 89: mimir.v1.GenerateRequest
-	(*ChatMessage)(nil),                // 90: mimir.v1.ChatMessage
-	(*ChatRequest)(nil),                // 91: mimir.v1.ChatRequest
-	(*ChatResponse)(nil),               // 92: mimir.v1.ChatResponse
-	(*GenerateStreamRequest)(nil),      // 93: mimir.v1.GenerateStreamRequest
-	(*GenerateStreamResponse)(nil),     // 94: mimir.v1.GenerateStreamResponse
-	(*GenerateResponse)(nil),           // 95: mimir.v1.GenerateResponse
-	(*GetDeviceModelRequest)(nil),      // 96: mimir.v1.GetDeviceModelRequest
-	(*GetDeviceModelResponse)(nil),     // 97: mimir.v1.GetDeviceModelResponse
-	nil,                                // 98: mimir.v1.KnownAnswer.MatchEntry
-	nil,                                // 99: mimir.v1.TestQuestion.FieldsEntry
-	nil,                                // 100: mimir.v1.ReviewAnswer.FieldsEntry
-	nil,                                // 101: mimir.v1.ExplainRequest.FieldsEntry
-	nil,                                // 102: mimir.v1.PredictRequest.FieldsEntry
-	(*timestamppb.Timestamp)(nil),      // 103: google.protobuf.Timestamp
+	(*FindFlipsRequest)(nil),           // 56: mimir.v1.FindFlipsRequest
+	(*FindFlipsResponse)(nil),          // 57: mimir.v1.FindFlipsResponse
+	(*Flip)(nil),                       // 58: mimir.v1.Flip
+	(*CellChange)(nil),                 // 59: mimir.v1.CellChange
+	(*ExplainRequest)(nil),             // 60: mimir.v1.ExplainRequest
+	(*ExplainResponse)(nil),            // 61: mimir.v1.ExplainResponse
+	(*Contribution)(nil),               // 62: mimir.v1.Contribution
+	(*ExplainModelRequest)(nil),        // 63: mimir.v1.ExplainModelRequest
+	(*ExplainModelResponse)(nil),       // 64: mimir.v1.ExplainModelResponse
+	(*ColumnImportance)(nil),           // 65: mimir.v1.ColumnImportance
+	(*SendFeedbackRequest)(nil),        // 66: mimir.v1.SendFeedbackRequest
+	(*SendFeedbackResponse)(nil),       // 67: mimir.v1.SendFeedbackResponse
+	(*Architecture)(nil),               // 68: mimir.v1.Architecture
+	(*Column)(nil),                     // 69: mimir.v1.Column
+	(*Model)(nil),                      // 70: mimir.v1.Model
+	(*Renewal)(nil),                    // 71: mimir.v1.Renewal
+	(*LanguageSettings)(nil),           // 72: mimir.v1.LanguageSettings
+	(*Tensor)(nil),                     // 73: mimir.v1.Tensor
+	(*Guess)(nil),                      // 74: mimir.v1.Guess
+	(*Box)(nil),                        // 75: mimir.v1.Box
+	(*ListArchitecturesRequest)(nil),   // 76: mimir.v1.ListArchitecturesRequest
+	(*ListArchitecturesResponse)(nil),  // 77: mimir.v1.ListArchitecturesResponse
+	(*ListModelsRequest)(nil),          // 78: mimir.v1.ListModelsRequest
+	(*ListModelsResponse)(nil),         // 79: mimir.v1.ListModelsResponse
+	(*GetModelRequest)(nil),            // 80: mimir.v1.GetModelRequest
+	(*GetModelResponse)(nil),           // 81: mimir.v1.GetModelResponse
+	(*CreateModelRequest)(nil),         // 82: mimir.v1.CreateModelRequest
+	(*CreateModelResponse)(nil),        // 83: mimir.v1.CreateModelResponse
+	(*UpdateModelRequest)(nil),         // 84: mimir.v1.UpdateModelRequest
+	(*UpdateModelResponse)(nil),        // 85: mimir.v1.UpdateModelResponse
+	(*DeleteModelRequest)(nil),         // 86: mimir.v1.DeleteModelRequest
+	(*DeleteModelResponse)(nil),        // 87: mimir.v1.DeleteModelResponse
+	(*PredictRequest)(nil),             // 88: mimir.v1.PredictRequest
+	(*PredictResponse)(nil),            // 89: mimir.v1.PredictResponse
+	(*Outline)(nil),                    // 90: mimir.v1.Outline
+	(*Detail)(nil),                     // 91: mimir.v1.Detail
+	(*NamedValue)(nil),                 // 92: mimir.v1.NamedValue
+	(*GenerateRequest)(nil),            // 93: mimir.v1.GenerateRequest
+	(*ChatMessage)(nil),                // 94: mimir.v1.ChatMessage
+	(*ChatRequest)(nil),                // 95: mimir.v1.ChatRequest
+	(*ChatResponse)(nil),               // 96: mimir.v1.ChatResponse
+	(*GenerateStreamRequest)(nil),      // 97: mimir.v1.GenerateStreamRequest
+	(*GenerateStreamResponse)(nil),     // 98: mimir.v1.GenerateStreamResponse
+	(*GenerateResponse)(nil),           // 99: mimir.v1.GenerateResponse
+	(*GetDeviceModelRequest)(nil),      // 100: mimir.v1.GetDeviceModelRequest
+	(*GetDeviceModelResponse)(nil),     // 101: mimir.v1.GetDeviceModelResponse
+	nil,                                // 102: mimir.v1.KnownAnswer.MatchEntry
+	nil,                                // 103: mimir.v1.TestQuestion.FieldsEntry
+	nil,                                // 104: mimir.v1.ReviewAnswer.FieldsEntry
+	nil,                                // 105: mimir.v1.FindFlipsRequest.FieldsEntry
+	nil,                                // 106: mimir.v1.ExplainRequest.FieldsEntry
+	nil,                                // 107: mimir.v1.PredictRequest.FieldsEntry
+	(*timestamppb.Timestamp)(nil),      // 108: google.protobuf.Timestamp
 }
 var file_mimir_v1_model_proto_depIdxs = []int32{
-	98,  // 0: mimir.v1.KnownAnswer.match:type_name -> mimir.v1.KnownAnswer.MatchEntry
-	103, // 1: mimir.v1.KnownAnswer.last_hit_time:type_name -> google.protobuf.Timestamp
-	103, // 2: mimir.v1.KnownAnswer.create_time:type_name -> google.protobuf.Timestamp
+	102, // 0: mimir.v1.KnownAnswer.match:type_name -> mimir.v1.KnownAnswer.MatchEntry
+	108, // 1: mimir.v1.KnownAnswer.last_hit_time:type_name -> google.protobuf.Timestamp
+	108, // 2: mimir.v1.KnownAnswer.create_time:type_name -> google.protobuf.Timestamp
 	3,   // 3: mimir.v1.ListKnownAnswersResponse.known_answers:type_name -> mimir.v1.KnownAnswer
 	3,   // 4: mimir.v1.SaveKnownAnswerRequest.known_answer:type_name -> mimir.v1.KnownAnswer
 	3,   // 5: mimir.v1.SaveKnownAnswerResponse.known_answer:type_name -> mimir.v1.KnownAnswer
-	99,  // 6: mimir.v1.TestQuestion.fields:type_name -> mimir.v1.TestQuestion.FieldsEntry
-	103, // 7: mimir.v1.TestQuestion.create_time:type_name -> google.protobuf.Timestamp
+	103, // 6: mimir.v1.TestQuestion.fields:type_name -> mimir.v1.TestQuestion.FieldsEntry
+	108, // 7: mimir.v1.TestQuestion.create_time:type_name -> google.protobuf.Timestamp
 	10,  // 8: mimir.v1.ListTestQuestionsResponse.test_questions:type_name -> mimir.v1.TestQuestion
 	10,  // 9: mimir.v1.SaveTestQuestionRequest.test_question:type_name -> mimir.v1.TestQuestion
 	10,  // 10: mimir.v1.SaveTestQuestionResponse.test_question:type_name -> mimir.v1.TestQuestion
 	18,  // 11: mimir.v1.RunTestQuestionsResponse.results:type_name -> mimir.v1.TestResult
-	103, // 12: mimir.v1.ModelTrial.start_time:type_name -> google.protobuf.Timestamp
-	66,  // 13: mimir.v1.StartModelTrialResponse.model:type_name -> mimir.v1.Model
-	66,  // 14: mimir.v1.StopModelTrialResponse.model:type_name -> mimir.v1.Model
+	108, // 12: mimir.v1.ModelTrial.start_time:type_name -> google.protobuf.Timestamp
+	70,  // 13: mimir.v1.StartModelTrialResponse.model:type_name -> mimir.v1.Model
+	70,  // 14: mimir.v1.StopModelTrialResponse.model:type_name -> mimir.v1.Model
 	20,  // 15: mimir.v1.GetModelTrialResponse.trial:type_name -> mimir.v1.ModelTrial
 	26,  // 16: mimir.v1.GetModelTrialResponse.live:type_name -> mimir.v1.TrialSide
 	26,  // 17: mimir.v1.GetModelTrialResponse.tried:type_name -> mimir.v1.TrialSide
-	66,  // 18: mimir.v1.SetNewVersionShareResponse.model:type_name -> mimir.v1.Model
-	66,  // 19: mimir.v1.SetModelCutoffResponse.model:type_name -> mimir.v1.Model
-	66,  // 20: mimir.v1.SetReviewBelowResponse.model:type_name -> mimir.v1.Model
+	70,  // 18: mimir.v1.SetNewVersionShareResponse.model:type_name -> mimir.v1.Model
+	70,  // 19: mimir.v1.SetModelCutoffResponse.model:type_name -> mimir.v1.Model
+	70,  // 20: mimir.v1.SetReviewBelowResponse.model:type_name -> mimir.v1.Model
 	37,  // 21: mimir.v1.ListReviewsResponse.answers:type_name -> mimir.v1.ReviewAnswer
-	103, // 22: mimir.v1.ReviewAnswer.time:type_name -> google.protobuf.Timestamp
-	100, // 23: mimir.v1.ReviewAnswer.fields:type_name -> mimir.v1.ReviewAnswer.FieldsEntry
+	108, // 22: mimir.v1.ReviewAnswer.time:type_name -> google.protobuf.Timestamp
+	104, // 23: mimir.v1.ReviewAnswer.fields:type_name -> mimir.v1.ReviewAnswer.FieldsEntry
 	40,  // 24: mimir.v1.CheckGroupsResponse.groups:type_name -> mimir.v1.GroupScore
-	103, // 25: mimir.v1.QualityDay.day:type_name -> google.protobuf.Timestamp
+	108, // 25: mimir.v1.QualityDay.day:type_name -> google.protobuf.Timestamp
 	42,  // 26: mimir.v1.GetModelQualityResponse.days:type_name -> mimir.v1.QualityDay
-	103, // 27: mimir.v1.GetModelQualityResponse.data_check_time:type_name -> google.protobuf.Timestamp
+	108, // 27: mimir.v1.GetModelQualityResponse.data_check_time:type_name -> google.protobuf.Timestamp
 	44,  // 28: mimir.v1.GetModelQualityResponse.data_changes:type_name -> mimir.v1.DataChange
 	0,   // 29: mimir.v1.ModelVersion.source:type_name -> mimir.v1.ModelVersionSource
-	103, // 30: mimir.v1.ModelVersion.create_time:type_name -> google.protobuf.Timestamp
+	108, // 30: mimir.v1.ModelVersion.create_time:type_name -> google.protobuf.Timestamp
 	45,  // 31: mimir.v1.ListModelVersionsResponse.versions:type_name -> mimir.v1.ModelVersion
-	66,  // 32: mimir.v1.UseModelVersionResponse.model:type_name -> mimir.v1.Model
-	64,  // 33: mimir.v1.SaveArchitectureResponse.architecture:type_name -> mimir.v1.Architecture
-	66,  // 34: mimir.v1.SetModelWorkerResponse.model:type_name -> mimir.v1.Model
-	101, // 35: mimir.v1.ExplainRequest.fields:type_name -> mimir.v1.ExplainRequest.FieldsEntry
-	58,  // 36: mimir.v1.ExplainResponse.contributions:type_name -> mimir.v1.Contribution
-	61,  // 37: mimir.v1.ExplainModelResponse.columns:type_name -> mimir.v1.ColumnImportance
-	1,   // 38: mimir.v1.Model.status:type_name -> mimir.v1.ModelStatus
-	103, // 39: mimir.v1.Model.create_time:type_name -> google.protobuf.Timestamp
-	103, // 40: mimir.v1.Model.update_time:type_name -> google.protobuf.Timestamp
-	65,  // 41: mimir.v1.Model.columns:type_name -> mimir.v1.Column
-	68,  // 42: mimir.v1.Model.language:type_name -> mimir.v1.LanguageSettings
-	20,  // 43: mimir.v1.Model.trial:type_name -> mimir.v1.ModelTrial
-	67,  // 44: mimir.v1.Model.renewal:type_name -> mimir.v1.Renewal
-	30,  // 45: mimir.v1.Model.cutoff:type_name -> mimir.v1.Cutoff
-	2,   // 46: mimir.v1.Renewal.use:type_name -> mimir.v1.FileUse
-	103, // 47: mimir.v1.Renewal.last_file_time:type_name -> google.protobuf.Timestamp
-	103, // 48: mimir.v1.Renewal.due_time:type_name -> google.protobuf.Timestamp
-	64,  // 49: mimir.v1.ListArchitecturesResponse.architectures:type_name -> mimir.v1.Architecture
-	66,  // 50: mimir.v1.ListModelsResponse.models:type_name -> mimir.v1.Model
-	66,  // 51: mimir.v1.GetModelResponse.model:type_name -> mimir.v1.Model
-	66,  // 52: mimir.v1.CreateModelResponse.model:type_name -> mimir.v1.Model
-	68,  // 53: mimir.v1.UpdateModelRequest.language:type_name -> mimir.v1.LanguageSettings
-	66,  // 54: mimir.v1.UpdateModelResponse.model:type_name -> mimir.v1.Model
-	69,  // 55: mimir.v1.PredictRequest.input:type_name -> mimir.v1.Tensor
-	102, // 56: mimir.v1.PredictRequest.fields:type_name -> mimir.v1.PredictRequest.FieldsEntry
-	69,  // 57: mimir.v1.PredictResponse.output:type_name -> mimir.v1.Tensor
-	70,  // 58: mimir.v1.PredictResponse.guesses:type_name -> mimir.v1.Guess
-	69,  // 59: mimir.v1.PredictResponse.probabilities:type_name -> mimir.v1.Tensor
-	71,  // 60: mimir.v1.PredictResponse.boxes:type_name -> mimir.v1.Box
-	88,  // 61: mimir.v1.PredictResponse.values:type_name -> mimir.v1.NamedValue
-	87,  // 62: mimir.v1.PredictResponse.details:type_name -> mimir.v1.Detail
-	86,  // 63: mimir.v1.PredictResponse.outline:type_name -> mimir.v1.Outline
-	88,  // 64: mimir.v1.Outline.shares:type_name -> mimir.v1.NamedValue
-	90,  // 65: mimir.v1.ChatRequest.messages:type_name -> mimir.v1.ChatMessage
-	66,  // 66: mimir.v1.GetDeviceModelResponse.model:type_name -> mimir.v1.Model
-	72,  // 67: mimir.v1.ModelService.ListArchitectures:input_type -> mimir.v1.ListArchitecturesRequest
-	74,  // 68: mimir.v1.ModelService.ListModels:input_type -> mimir.v1.ListModelsRequest
-	76,  // 69: mimir.v1.ModelService.GetModel:input_type -> mimir.v1.GetModelRequest
-	78,  // 70: mimir.v1.ModelService.CreateModel:input_type -> mimir.v1.CreateModelRequest
-	80,  // 71: mimir.v1.ModelService.UpdateModel:input_type -> mimir.v1.UpdateModelRequest
-	82,  // 72: mimir.v1.ModelService.DeleteModel:input_type -> mimir.v1.DeleteModelRequest
-	54,  // 73: mimir.v1.ModelService.SetModelWorker:input_type -> mimir.v1.SetModelWorkerRequest
-	50,  // 74: mimir.v1.ModelService.SaveArchitecture:input_type -> mimir.v1.SaveArchitectureRequest
-	96,  // 75: mimir.v1.ModelService.GetDeviceModel:input_type -> mimir.v1.GetDeviceModelRequest
-	52,  // 76: mimir.v1.ModelService.DeleteArchitecture:input_type -> mimir.v1.DeleteArchitectureRequest
-	46,  // 77: mimir.v1.ModelService.ListModelVersions:input_type -> mimir.v1.ListModelVersionsRequest
-	48,  // 78: mimir.v1.ModelService.UseModelVersion:input_type -> mimir.v1.UseModelVersionRequest
-	41,  // 79: mimir.v1.ModelService.GetModelQuality:input_type -> mimir.v1.GetModelQualityRequest
-	21,  // 80: mimir.v1.ModelService.StartModelTrial:input_type -> mimir.v1.StartModelTrialRequest
-	23,  // 81: mimir.v1.ModelService.StopModelTrial:input_type -> mimir.v1.StopModelTrialRequest
-	25,  // 82: mimir.v1.ModelService.GetModelTrial:input_type -> mimir.v1.GetModelTrialRequest
-	28,  // 83: mimir.v1.ModelService.SetNewVersionShare:input_type -> mimir.v1.SetNewVersionShareRequest
-	31,  // 84: mimir.v1.ModelService.SetModelCutoff:input_type -> mimir.v1.SetModelCutoffRequest
-	4,   // 85: mimir.v1.ModelService.ListKnownAnswers:input_type -> mimir.v1.ListKnownAnswersRequest
-	6,   // 86: mimir.v1.ModelService.SaveKnownAnswer:input_type -> mimir.v1.SaveKnownAnswerRequest
-	8,   // 87: mimir.v1.ModelService.DeleteKnownAnswer:input_type -> mimir.v1.DeleteKnownAnswerRequest
-	11,  // 88: mimir.v1.ModelService.ListTestQuestions:input_type -> mimir.v1.ListTestQuestionsRequest
-	13,  // 89: mimir.v1.ModelService.SaveTestQuestion:input_type -> mimir.v1.SaveTestQuestionRequest
-	15,  // 90: mimir.v1.ModelService.DeleteTestQuestion:input_type -> mimir.v1.DeleteTestQuestionRequest
-	17,  // 91: mimir.v1.ModelService.RunTestQuestions:input_type -> mimir.v1.RunTestQuestionsRequest
-	38,  // 92: mimir.v1.ModelService.CheckGroups:input_type -> mimir.v1.CheckGroupsRequest
-	33,  // 93: mimir.v1.ModelService.SetReviewBelow:input_type -> mimir.v1.SetReviewBelowRequest
-	35,  // 94: mimir.v1.ModelService.ListReviews:input_type -> mimir.v1.ListReviewsRequest
-	84,  // 95: mimir.v1.PredictService.Predict:input_type -> mimir.v1.PredictRequest
-	89,  // 96: mimir.v1.PredictService.Generate:input_type -> mimir.v1.GenerateRequest
-	93,  // 97: mimir.v1.PredictService.GenerateStream:input_type -> mimir.v1.GenerateStreamRequest
-	91,  // 98: mimir.v1.PredictService.Chat:input_type -> mimir.v1.ChatRequest
-	62,  // 99: mimir.v1.PredictService.SendFeedback:input_type -> mimir.v1.SendFeedbackRequest
-	56,  // 100: mimir.v1.PredictService.Explain:input_type -> mimir.v1.ExplainRequest
-	59,  // 101: mimir.v1.PredictService.ExplainModel:input_type -> mimir.v1.ExplainModelRequest
-	73,  // 102: mimir.v1.ModelService.ListArchitectures:output_type -> mimir.v1.ListArchitecturesResponse
-	75,  // 103: mimir.v1.ModelService.ListModels:output_type -> mimir.v1.ListModelsResponse
-	77,  // 104: mimir.v1.ModelService.GetModel:output_type -> mimir.v1.GetModelResponse
-	79,  // 105: mimir.v1.ModelService.CreateModel:output_type -> mimir.v1.CreateModelResponse
-	81,  // 106: mimir.v1.ModelService.UpdateModel:output_type -> mimir.v1.UpdateModelResponse
-	83,  // 107: mimir.v1.ModelService.DeleteModel:output_type -> mimir.v1.DeleteModelResponse
-	55,  // 108: mimir.v1.ModelService.SetModelWorker:output_type -> mimir.v1.SetModelWorkerResponse
-	51,  // 109: mimir.v1.ModelService.SaveArchitecture:output_type -> mimir.v1.SaveArchitectureResponse
-	97,  // 110: mimir.v1.ModelService.GetDeviceModel:output_type -> mimir.v1.GetDeviceModelResponse
-	53,  // 111: mimir.v1.ModelService.DeleteArchitecture:output_type -> mimir.v1.DeleteArchitectureResponse
-	47,  // 112: mimir.v1.ModelService.ListModelVersions:output_type -> mimir.v1.ListModelVersionsResponse
-	49,  // 113: mimir.v1.ModelService.UseModelVersion:output_type -> mimir.v1.UseModelVersionResponse
-	43,  // 114: mimir.v1.ModelService.GetModelQuality:output_type -> mimir.v1.GetModelQualityResponse
-	22,  // 115: mimir.v1.ModelService.StartModelTrial:output_type -> mimir.v1.StartModelTrialResponse
-	24,  // 116: mimir.v1.ModelService.StopModelTrial:output_type -> mimir.v1.StopModelTrialResponse
-	27,  // 117: mimir.v1.ModelService.GetModelTrial:output_type -> mimir.v1.GetModelTrialResponse
-	29,  // 118: mimir.v1.ModelService.SetNewVersionShare:output_type -> mimir.v1.SetNewVersionShareResponse
-	32,  // 119: mimir.v1.ModelService.SetModelCutoff:output_type -> mimir.v1.SetModelCutoffResponse
-	5,   // 120: mimir.v1.ModelService.ListKnownAnswers:output_type -> mimir.v1.ListKnownAnswersResponse
-	7,   // 121: mimir.v1.ModelService.SaveKnownAnswer:output_type -> mimir.v1.SaveKnownAnswerResponse
-	9,   // 122: mimir.v1.ModelService.DeleteKnownAnswer:output_type -> mimir.v1.DeleteKnownAnswerResponse
-	12,  // 123: mimir.v1.ModelService.ListTestQuestions:output_type -> mimir.v1.ListTestQuestionsResponse
-	14,  // 124: mimir.v1.ModelService.SaveTestQuestion:output_type -> mimir.v1.SaveTestQuestionResponse
-	16,  // 125: mimir.v1.ModelService.DeleteTestQuestion:output_type -> mimir.v1.DeleteTestQuestionResponse
-	19,  // 126: mimir.v1.ModelService.RunTestQuestions:output_type -> mimir.v1.RunTestQuestionsResponse
-	39,  // 127: mimir.v1.ModelService.CheckGroups:output_type -> mimir.v1.CheckGroupsResponse
-	34,  // 128: mimir.v1.ModelService.SetReviewBelow:output_type -> mimir.v1.SetReviewBelowResponse
-	36,  // 129: mimir.v1.ModelService.ListReviews:output_type -> mimir.v1.ListReviewsResponse
-	85,  // 130: mimir.v1.PredictService.Predict:output_type -> mimir.v1.PredictResponse
-	95,  // 131: mimir.v1.PredictService.Generate:output_type -> mimir.v1.GenerateResponse
-	94,  // 132: mimir.v1.PredictService.GenerateStream:output_type -> mimir.v1.GenerateStreamResponse
-	92,  // 133: mimir.v1.PredictService.Chat:output_type -> mimir.v1.ChatResponse
-	63,  // 134: mimir.v1.PredictService.SendFeedback:output_type -> mimir.v1.SendFeedbackResponse
-	57,  // 135: mimir.v1.PredictService.Explain:output_type -> mimir.v1.ExplainResponse
-	60,  // 136: mimir.v1.PredictService.ExplainModel:output_type -> mimir.v1.ExplainModelResponse
-	102, // [102:137] is the sub-list for method output_type
-	67,  // [67:102] is the sub-list for method input_type
-	67,  // [67:67] is the sub-list for extension type_name
-	67,  // [67:67] is the sub-list for extension extendee
-	0,   // [0:67] is the sub-list for field type_name
+	70,  // 32: mimir.v1.UseModelVersionResponse.model:type_name -> mimir.v1.Model
+	68,  // 33: mimir.v1.SaveArchitectureResponse.architecture:type_name -> mimir.v1.Architecture
+	70,  // 34: mimir.v1.SetModelWorkerResponse.model:type_name -> mimir.v1.Model
+	105, // 35: mimir.v1.FindFlipsRequest.fields:type_name -> mimir.v1.FindFlipsRequest.FieldsEntry
+	58,  // 36: mimir.v1.FindFlipsResponse.flips:type_name -> mimir.v1.Flip
+	59,  // 37: mimir.v1.Flip.changes:type_name -> mimir.v1.CellChange
+	106, // 38: mimir.v1.ExplainRequest.fields:type_name -> mimir.v1.ExplainRequest.FieldsEntry
+	62,  // 39: mimir.v1.ExplainResponse.contributions:type_name -> mimir.v1.Contribution
+	65,  // 40: mimir.v1.ExplainModelResponse.columns:type_name -> mimir.v1.ColumnImportance
+	1,   // 41: mimir.v1.Model.status:type_name -> mimir.v1.ModelStatus
+	108, // 42: mimir.v1.Model.create_time:type_name -> google.protobuf.Timestamp
+	108, // 43: mimir.v1.Model.update_time:type_name -> google.protobuf.Timestamp
+	69,  // 44: mimir.v1.Model.columns:type_name -> mimir.v1.Column
+	72,  // 45: mimir.v1.Model.language:type_name -> mimir.v1.LanguageSettings
+	20,  // 46: mimir.v1.Model.trial:type_name -> mimir.v1.ModelTrial
+	71,  // 47: mimir.v1.Model.renewal:type_name -> mimir.v1.Renewal
+	30,  // 48: mimir.v1.Model.cutoff:type_name -> mimir.v1.Cutoff
+	2,   // 49: mimir.v1.Renewal.use:type_name -> mimir.v1.FileUse
+	108, // 50: mimir.v1.Renewal.last_file_time:type_name -> google.protobuf.Timestamp
+	108, // 51: mimir.v1.Renewal.due_time:type_name -> google.protobuf.Timestamp
+	68,  // 52: mimir.v1.ListArchitecturesResponse.architectures:type_name -> mimir.v1.Architecture
+	70,  // 53: mimir.v1.ListModelsResponse.models:type_name -> mimir.v1.Model
+	70,  // 54: mimir.v1.GetModelResponse.model:type_name -> mimir.v1.Model
+	70,  // 55: mimir.v1.CreateModelResponse.model:type_name -> mimir.v1.Model
+	72,  // 56: mimir.v1.UpdateModelRequest.language:type_name -> mimir.v1.LanguageSettings
+	70,  // 57: mimir.v1.UpdateModelResponse.model:type_name -> mimir.v1.Model
+	73,  // 58: mimir.v1.PredictRequest.input:type_name -> mimir.v1.Tensor
+	107, // 59: mimir.v1.PredictRequest.fields:type_name -> mimir.v1.PredictRequest.FieldsEntry
+	73,  // 60: mimir.v1.PredictResponse.output:type_name -> mimir.v1.Tensor
+	74,  // 61: mimir.v1.PredictResponse.guesses:type_name -> mimir.v1.Guess
+	73,  // 62: mimir.v1.PredictResponse.probabilities:type_name -> mimir.v1.Tensor
+	75,  // 63: mimir.v1.PredictResponse.boxes:type_name -> mimir.v1.Box
+	92,  // 64: mimir.v1.PredictResponse.values:type_name -> mimir.v1.NamedValue
+	91,  // 65: mimir.v1.PredictResponse.details:type_name -> mimir.v1.Detail
+	90,  // 66: mimir.v1.PredictResponse.outline:type_name -> mimir.v1.Outline
+	92,  // 67: mimir.v1.Outline.shares:type_name -> mimir.v1.NamedValue
+	94,  // 68: mimir.v1.ChatRequest.messages:type_name -> mimir.v1.ChatMessage
+	70,  // 69: mimir.v1.GetDeviceModelResponse.model:type_name -> mimir.v1.Model
+	76,  // 70: mimir.v1.ModelService.ListArchitectures:input_type -> mimir.v1.ListArchitecturesRequest
+	78,  // 71: mimir.v1.ModelService.ListModels:input_type -> mimir.v1.ListModelsRequest
+	80,  // 72: mimir.v1.ModelService.GetModel:input_type -> mimir.v1.GetModelRequest
+	82,  // 73: mimir.v1.ModelService.CreateModel:input_type -> mimir.v1.CreateModelRequest
+	84,  // 74: mimir.v1.ModelService.UpdateModel:input_type -> mimir.v1.UpdateModelRequest
+	86,  // 75: mimir.v1.ModelService.DeleteModel:input_type -> mimir.v1.DeleteModelRequest
+	54,  // 76: mimir.v1.ModelService.SetModelWorker:input_type -> mimir.v1.SetModelWorkerRequest
+	50,  // 77: mimir.v1.ModelService.SaveArchitecture:input_type -> mimir.v1.SaveArchitectureRequest
+	100, // 78: mimir.v1.ModelService.GetDeviceModel:input_type -> mimir.v1.GetDeviceModelRequest
+	52,  // 79: mimir.v1.ModelService.DeleteArchitecture:input_type -> mimir.v1.DeleteArchitectureRequest
+	46,  // 80: mimir.v1.ModelService.ListModelVersions:input_type -> mimir.v1.ListModelVersionsRequest
+	48,  // 81: mimir.v1.ModelService.UseModelVersion:input_type -> mimir.v1.UseModelVersionRequest
+	41,  // 82: mimir.v1.ModelService.GetModelQuality:input_type -> mimir.v1.GetModelQualityRequest
+	21,  // 83: mimir.v1.ModelService.StartModelTrial:input_type -> mimir.v1.StartModelTrialRequest
+	23,  // 84: mimir.v1.ModelService.StopModelTrial:input_type -> mimir.v1.StopModelTrialRequest
+	25,  // 85: mimir.v1.ModelService.GetModelTrial:input_type -> mimir.v1.GetModelTrialRequest
+	28,  // 86: mimir.v1.ModelService.SetNewVersionShare:input_type -> mimir.v1.SetNewVersionShareRequest
+	31,  // 87: mimir.v1.ModelService.SetModelCutoff:input_type -> mimir.v1.SetModelCutoffRequest
+	4,   // 88: mimir.v1.ModelService.ListKnownAnswers:input_type -> mimir.v1.ListKnownAnswersRequest
+	6,   // 89: mimir.v1.ModelService.SaveKnownAnswer:input_type -> mimir.v1.SaveKnownAnswerRequest
+	8,   // 90: mimir.v1.ModelService.DeleteKnownAnswer:input_type -> mimir.v1.DeleteKnownAnswerRequest
+	11,  // 91: mimir.v1.ModelService.ListTestQuestions:input_type -> mimir.v1.ListTestQuestionsRequest
+	13,  // 92: mimir.v1.ModelService.SaveTestQuestion:input_type -> mimir.v1.SaveTestQuestionRequest
+	15,  // 93: mimir.v1.ModelService.DeleteTestQuestion:input_type -> mimir.v1.DeleteTestQuestionRequest
+	17,  // 94: mimir.v1.ModelService.RunTestQuestions:input_type -> mimir.v1.RunTestQuestionsRequest
+	38,  // 95: mimir.v1.ModelService.CheckGroups:input_type -> mimir.v1.CheckGroupsRequest
+	33,  // 96: mimir.v1.ModelService.SetReviewBelow:input_type -> mimir.v1.SetReviewBelowRequest
+	35,  // 97: mimir.v1.ModelService.ListReviews:input_type -> mimir.v1.ListReviewsRequest
+	88,  // 98: mimir.v1.PredictService.Predict:input_type -> mimir.v1.PredictRequest
+	93,  // 99: mimir.v1.PredictService.Generate:input_type -> mimir.v1.GenerateRequest
+	97,  // 100: mimir.v1.PredictService.GenerateStream:input_type -> mimir.v1.GenerateStreamRequest
+	95,  // 101: mimir.v1.PredictService.Chat:input_type -> mimir.v1.ChatRequest
+	66,  // 102: mimir.v1.PredictService.SendFeedback:input_type -> mimir.v1.SendFeedbackRequest
+	60,  // 103: mimir.v1.PredictService.Explain:input_type -> mimir.v1.ExplainRequest
+	63,  // 104: mimir.v1.PredictService.ExplainModel:input_type -> mimir.v1.ExplainModelRequest
+	56,  // 105: mimir.v1.PredictService.FindFlips:input_type -> mimir.v1.FindFlipsRequest
+	77,  // 106: mimir.v1.ModelService.ListArchitectures:output_type -> mimir.v1.ListArchitecturesResponse
+	79,  // 107: mimir.v1.ModelService.ListModels:output_type -> mimir.v1.ListModelsResponse
+	81,  // 108: mimir.v1.ModelService.GetModel:output_type -> mimir.v1.GetModelResponse
+	83,  // 109: mimir.v1.ModelService.CreateModel:output_type -> mimir.v1.CreateModelResponse
+	85,  // 110: mimir.v1.ModelService.UpdateModel:output_type -> mimir.v1.UpdateModelResponse
+	87,  // 111: mimir.v1.ModelService.DeleteModel:output_type -> mimir.v1.DeleteModelResponse
+	55,  // 112: mimir.v1.ModelService.SetModelWorker:output_type -> mimir.v1.SetModelWorkerResponse
+	51,  // 113: mimir.v1.ModelService.SaveArchitecture:output_type -> mimir.v1.SaveArchitectureResponse
+	101, // 114: mimir.v1.ModelService.GetDeviceModel:output_type -> mimir.v1.GetDeviceModelResponse
+	53,  // 115: mimir.v1.ModelService.DeleteArchitecture:output_type -> mimir.v1.DeleteArchitectureResponse
+	47,  // 116: mimir.v1.ModelService.ListModelVersions:output_type -> mimir.v1.ListModelVersionsResponse
+	49,  // 117: mimir.v1.ModelService.UseModelVersion:output_type -> mimir.v1.UseModelVersionResponse
+	43,  // 118: mimir.v1.ModelService.GetModelQuality:output_type -> mimir.v1.GetModelQualityResponse
+	22,  // 119: mimir.v1.ModelService.StartModelTrial:output_type -> mimir.v1.StartModelTrialResponse
+	24,  // 120: mimir.v1.ModelService.StopModelTrial:output_type -> mimir.v1.StopModelTrialResponse
+	27,  // 121: mimir.v1.ModelService.GetModelTrial:output_type -> mimir.v1.GetModelTrialResponse
+	29,  // 122: mimir.v1.ModelService.SetNewVersionShare:output_type -> mimir.v1.SetNewVersionShareResponse
+	32,  // 123: mimir.v1.ModelService.SetModelCutoff:output_type -> mimir.v1.SetModelCutoffResponse
+	5,   // 124: mimir.v1.ModelService.ListKnownAnswers:output_type -> mimir.v1.ListKnownAnswersResponse
+	7,   // 125: mimir.v1.ModelService.SaveKnownAnswer:output_type -> mimir.v1.SaveKnownAnswerResponse
+	9,   // 126: mimir.v1.ModelService.DeleteKnownAnswer:output_type -> mimir.v1.DeleteKnownAnswerResponse
+	12,  // 127: mimir.v1.ModelService.ListTestQuestions:output_type -> mimir.v1.ListTestQuestionsResponse
+	14,  // 128: mimir.v1.ModelService.SaveTestQuestion:output_type -> mimir.v1.SaveTestQuestionResponse
+	16,  // 129: mimir.v1.ModelService.DeleteTestQuestion:output_type -> mimir.v1.DeleteTestQuestionResponse
+	19,  // 130: mimir.v1.ModelService.RunTestQuestions:output_type -> mimir.v1.RunTestQuestionsResponse
+	39,  // 131: mimir.v1.ModelService.CheckGroups:output_type -> mimir.v1.CheckGroupsResponse
+	34,  // 132: mimir.v1.ModelService.SetReviewBelow:output_type -> mimir.v1.SetReviewBelowResponse
+	36,  // 133: mimir.v1.ModelService.ListReviews:output_type -> mimir.v1.ListReviewsResponse
+	89,  // 134: mimir.v1.PredictService.Predict:output_type -> mimir.v1.PredictResponse
+	99,  // 135: mimir.v1.PredictService.Generate:output_type -> mimir.v1.GenerateResponse
+	98,  // 136: mimir.v1.PredictService.GenerateStream:output_type -> mimir.v1.GenerateStreamResponse
+	96,  // 137: mimir.v1.PredictService.Chat:output_type -> mimir.v1.ChatResponse
+	67,  // 138: mimir.v1.PredictService.SendFeedback:output_type -> mimir.v1.SendFeedbackResponse
+	61,  // 139: mimir.v1.PredictService.Explain:output_type -> mimir.v1.ExplainResponse
+	64,  // 140: mimir.v1.PredictService.ExplainModel:output_type -> mimir.v1.ExplainModelResponse
+	57,  // 141: mimir.v1.PredictService.FindFlips:output_type -> mimir.v1.FindFlipsResponse
+	106, // [106:142] is the sub-list for method output_type
+	70,  // [70:106] is the sub-list for method input_type
+	70,  // [70:70] is the sub-list for extension type_name
+	70,  // [70:70] is the sub-list for extension extendee
+	0,   // [0:70] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_model_proto_init() }
@@ -7438,15 +7729,15 @@ func file_mimir_v1_model_proto_init() {
 	if File_mimir_v1_model_proto != nil {
 		return
 	}
-	file_mimir_v1_model_proto_msgTypes[77].OneofWrappers = []any{}
-	file_mimir_v1_model_proto_msgTypes[88].OneofWrappers = []any{}
+	file_mimir_v1_model_proto_msgTypes[81].OneofWrappers = []any{}
+	file_mimir_v1_model_proto_msgTypes[92].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_model_proto_rawDesc), len(file_mimir_v1_model_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   100,
+			NumMessages:   105,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

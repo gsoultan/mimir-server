@@ -143,6 +143,7 @@ func _assertCollectionShape(m m0.Collection) {
 		m.TeamOwned,
 		m.EmbeddingModel,
 		m.LanguageModelID,
+		m.RerankModelID,
 		m.Instructions,
 		m.CreatedBy,
 		m.Kind,

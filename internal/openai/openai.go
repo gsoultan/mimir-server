@@ -21,6 +21,7 @@ package openai
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -33,6 +34,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,7 +56,8 @@ const (
 )
 
 // Handler serves /v1/models, /v1/chat/completions, /v1/completions,
-// /v1/embeddings, /v1/audio/transcriptions and /v1/audio/translations.
+// /v1/embeddings, /v1/rerank, /v1/audio/transcriptions and
+// /v1/audio/translations.
 func Handler(svc *api.Service, st *store.Store, log *slog.Logger) http.Handler {
 	h := &handler{svc: svc, st: st, log: log}
 	mux := http.NewServeMux()
@@ -62,10 +65,11 @@ func Handler(svc *api.Service, st *store.Store, log *slog.Logger) http.Handler {
 	mux.HandleFunc("POST /v1/chat/completions", h.signedIn(h.chat))
 	mux.HandleFunc("POST /v1/completions", h.signedIn(h.completions))
 	mux.HandleFunc("POST /v1/embeddings", h.signedIn(h.embeddings))
+	mux.HandleFunc("POST /v1/rerank", h.signedIn(h.rerank))
 	mux.HandleFunc("POST "+TranscriptionsPath, h.signedInWith(maxRecordingBody, h.transcriptions))
 	mux.HandleFunc("POST "+TranslationsPath, h.signedInWith(maxRecordingBody, h.translations))
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
-		fail(w, http.StatusNotFound, "not_found", "This server answers /v1/models, /v1/chat/completions, /v1/completions, /v1/embeddings, /v1/audio/transcriptions and /v1/audio/translations.")
+		fail(w, http.StatusNotFound, "not_found", "This server answers /v1/models, /v1/chat/completions, /v1/completions, /v1/embeddings, /v1/rerank, /v1/audio/transcriptions and /v1/audio/translations.")
 	})
 	return mux
 }
@@ -125,6 +129,16 @@ func (h *handler) models(w http.ResponseWriter, r *http.Request) {
 		Data   []model `json:"data"`
 	}{Object: "list", Data: []model{}}
 	for _, m := range ms {
+		out.Data = append(out.Data, model{ID: api.APIName(m.Name), Object: "model", Created: m.Created.Unix(), OwnedBy: "mimir"})
+	}
+	// Embedding models and re-rankers answer /v1/embeddings and
+	// /v1/rerank.
+	sm, err := h.svc.SearchModels(r.Context())
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	for _, m := range sm {
 		out.Data = append(out.Data, model{ID: api.APIName(m.Name), Object: "model", Created: m.Created.Unix(), OwnedBy: "mimir"})
 	}
 	// Collections answer chats from their documents, under their own
@@ -457,8 +471,10 @@ type embeddingRequest struct {
 	Dimensions     *int            `json:"dimensions"`
 }
 
-// embeddings answers /v1/embeddings: an embedding of each input text, from
-// the mean of the model's last hidden states, of length 1.
+// embeddings answers /v1/embeddings: an embedding of each input text, of
+// length 1, from an embedding model, or from the mean of a language
+// model's last hidden states. Texts go to an embedding model as they are:
+// an app adds the prompts the model wants, such as E5's "query: ".
 func (h *handler) embeddings(w http.ResponseWriter, r *http.Request) {
 	var req embeddingRequest
 	if !h.read(w, r, &req) {
@@ -478,12 +494,12 @@ func (h *handler) embeddings(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "invalid_request_error", fmt.Sprintf("encoding_format is float or base64, not %q.", req.EncodingFormat))
 		return
 	}
-	m, err := h.svc.LanguageModel(r.Context(), req.Model)
+	m, err := h.svc.EmbeddingModel(r.Context(), req.Model)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	res, err := h.svc.Embed(r.Context(), m, texts)
+	res, err := h.svc.Embed(r.Context(), m, texts, runtime.AsIs)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -504,6 +520,67 @@ func (h *handler) embeddings(w http.ResponseWriter, r *http.Request) {
 		"object": "list", "data": data, "model": api.APIName(m.Name),
 		"usage": map[string]int{"prompt_tokens": res.Tokens, "total_tokens": res.Tokens},
 	})
+}
+
+type rerankRequest struct {
+	Model           string            `json:"model"`
+	Query           string            `json:"query"`
+	Documents       []json.RawMessage `json:"documents"`
+	TopN            *int              `json:"top_n"`
+	ReturnDocuments *bool             `json:"return_documents"`
+}
+
+// rerank answers /v1/rerank, as Cohere's, Jina's and vLLM's do: a
+// re-ranker's score of how well each document answers the query, from 0
+// to 1, best first. A document is a string or an object with a text.
+func (h *handler) rerank(w http.ResponseWriter, r *http.Request) {
+	var req rerankRequest
+	if !h.read(w, r, &req) {
+		return
+	}
+	docs := make([]string, len(req.Documents))
+	for i, d := range req.Documents {
+		var obj struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(d, &docs[i]) != nil && json.Unmarshal(d, &obj) != nil {
+			fail(w, http.StatusBadRequest, "invalid_request_error", "documents must be a list of strings, or of objects with a text.")
+			return
+		} else if docs[i] == "" {
+			docs[i] = obj.Text
+		}
+	}
+	if req.TopN != nil && *req.TopN < 1 {
+		fail(w, http.StatusBadRequest, "invalid_request_error", "top_n must be at least 1.")
+		return
+	}
+	m, err := h.svc.RerankModel(r.Context(), req.Model)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	sc, err := h.svc.Rank(r.Context(), m, req.Query, docs)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	order := make([]int, len(sc))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(sc[b], sc[a]) })
+	if req.TopN != nil {
+		order = order[:min(*req.TopN, len(order))]
+	}
+	results := make([]map[string]any, len(order))
+	for k, i := range order {
+		res := map[string]any{"index": i, "relevance_score": sc[i]}
+		if req.ReturnDocuments == nil || *req.ReturnDocuments {
+			res["document"] = map[string]string{"text": docs[i]}
+		}
+		results[k] = res
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "model": api.APIName(m.Name), "results": results})
 }
 
 // encodeFloats writes v as OpenAI's base64 encoding does: little-endian
