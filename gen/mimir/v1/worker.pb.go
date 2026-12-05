@@ -2280,13 +2280,16 @@ func (x *ModelSpec) GetColumns() []*Column {
 // PredictTask asks for one prediction. weights travel only the first time
 // a link sees a model; the worker keeps them.
 type PredictTask struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TaskId        string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
-	ModelId       string                 `protobuf:"bytes,2,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
-	Architecture  string                 `protobuf:"bytes,3,opt,name=architecture,proto3" json:"architecture,omitempty"`
-	Spec          *ModelSpec             `protobuf:"bytes,4,opt,name=spec,proto3" json:"spec,omitempty"`
-	Weights       []byte                 `protobuf:"bytes,5,opt,name=weights,proto3" json:"weights,omitempty"`
-	Input         *Tensor                `protobuf:"bytes,6,opt,name=input,proto3" json:"input,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	TaskId       string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	ModelId      string                 `protobuf:"bytes,2,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	Architecture string                 `protobuf:"bytes,3,opt,name=architecture,proto3" json:"architecture,omitempty"`
+	Spec         *ModelSpec             `protobuf:"bytes,4,opt,name=spec,proto3" json:"spec,omitempty"`
+	Weights      []byte                 `protobuf:"bytes,5,opt,name=weights,proto3" json:"weights,omitempty"`
+	Input        *Tensor                `protobuf:"bytes,6,opt,name=input,proto3" json:"input,omitempty"`
+	// trace is the W3C trace context (traceparent, tracestate) of the
+	// request the task is part of, so the worker's spans join its trace.
+	Trace         map[string]string `protobuf:"bytes,7,rep,name=trace,proto3" json:"trace,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2359,6 +2362,13 @@ func (x *PredictTask) GetWeights() []byte {
 func (x *PredictTask) GetInput() *Tensor {
 	if x != nil {
 		return x.Input
+	}
+	return nil
+}
+
+func (x *PredictTask) GetTrace() map[string]string {
+	if x != nil {
+		return x.Trace
 	}
 	return nil
 }
@@ -2475,8 +2485,11 @@ type TrainTask struct {
 	// text holds the file of a DATASET_KIND_TEXT dataset. A fine-tune of a
 	// language model gets the base model's file in base_weights and, when
 	// it continues a fine-tune, that one's LoRA adapter in base_adapter.
-	Text          []byte `protobuf:"bytes,16,opt,name=text,proto3" json:"text,omitempty"`
-	BaseAdapter   []byte `protobuf:"bytes,17,opt,name=base_adapter,json=baseAdapter,proto3" json:"base_adapter,omitempty"`
+	Text        []byte `protobuf:"bytes,16,opt,name=text,proto3" json:"text,omitempty"`
+	BaseAdapter []byte `protobuf:"bytes,17,opt,name=base_adapter,json=baseAdapter,proto3" json:"base_adapter,omitempty"`
+	// trace is the W3C trace context of the training run, as on
+	// PredictTask.
+	Trace         map[string]string `protobuf:"bytes,18,rep,name=trace,proto3" json:"trace,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2626,6 +2639,13 @@ func (x *TrainTask) GetText() []byte {
 func (x *TrainTask) GetBaseAdapter() []byte {
 	if x != nil {
 		return x.BaseAdapter
+	}
+	return nil
+}
+
+func (x *TrainTask) GetTrace() map[string]string {
+	if x != nil {
+		return x.Trace
 	}
 	return nil
 }
@@ -3865,20 +3885,25 @@ const file_mimir_v1_worker_proto_rawDesc = "" +
 	"inputShape\x12\x16\n" +
 	"\x06labels\x18\x02 \x03(\tR\x06labels\x12\x1a\n" +
 	"\bfeatures\x18\x03 \x03(\tR\bfeatures\x12*\n" +
-	"\acolumns\x18\x04 \x03(\v2\x10.mimir.v1.ColumnR\acolumns\"\xd0\x01\n" +
+	"\acolumns\x18\x04 \x03(\v2\x10.mimir.v1.ColumnR\acolumns\"\xc2\x02\n" +
 	"\vPredictTask\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x19\n" +
 	"\bmodel_id\x18\x02 \x01(\tR\amodelId\x12\"\n" +
 	"\farchitecture\x18\x03 \x01(\tR\farchitecture\x12'\n" +
 	"\x04spec\x18\x04 \x01(\v2\x13.mimir.v1.ModelSpecR\x04spec\x12\x18\n" +
 	"\aweights\x18\x05 \x01(\fR\aweights\x12&\n" +
-	"\x05input\x18\x06 \x01(\v2\x10.mimir.v1.TensorR\x05input\"\xc3\x01\n" +
+	"\x05input\x18\x06 \x01(\v2\x10.mimir.v1.TensorR\x05input\x126\n" +
+	"\x05trace\x18\a \x03(\v2 .mimir.v1.PredictTask.TraceEntryR\x05trace\x1a8\n" +
+	"\n" +
+	"TraceEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc3\x01\n" +
 	"\rPredictResult\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12(\n" +
 	"\x06output\x18\x02 \x01(\v2\x10.mimir.v1.TensorR\x06output\x126\n" +
 	"\rprobabilities\x18\x03 \x01(\v2\x10.mimir.v1.TensorR\rprobabilities\x12\x14\n" +
 	"\x05error\x18\x04 \x01(\tR\x05error\x12!\n" +
-	"\fneed_weights\x18\x05 \x01(\bR\vneedWeights\"\xd0\x04\n" +
+	"\fneed_weights\x18\x05 \x01(\bR\vneedWeights\"\xc0\x05\n" +
 	"\tTrainTask\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x15\n" +
 	"\x06job_id\x18\x02 \x01(\tR\x05jobId\x12\"\n" +
@@ -3900,7 +3925,12 @@ const file_mimir_v1_worker_proto_rawDesc = "" +
 	"\n" +
 	"group_size\x18\x0f \x01(\x05R\tgroupSize\x12\x12\n" +
 	"\x04text\x18\x10 \x01(\fR\x04text\x12!\n" +
-	"\fbase_adapter\x18\x11 \x01(\fR\vbaseAdapter\"k\n" +
+	"\fbase_adapter\x18\x11 \x01(\fR\vbaseAdapter\x124\n" +
+	"\x05trace\x18\x12 \x03(\v2\x1e.mimir.v1.TrainTask.TraceEntryR\x05trace\x1a8\n" +
+	"\n" +
+	"TraceEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"k\n" +
 	"\n" +
 	"GroupShare\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x14\n" +
@@ -4016,7 +4046,7 @@ func file_mimir_v1_worker_proto_rawDescGZIP() []byte {
 	return file_mimir_v1_worker_proto_rawDescData
 }
 
-var file_mimir_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
+var file_mimir_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 49)
 var file_mimir_v1_worker_proto_goTypes = []any{
 	(*Worker)(nil),                     // 0: mimir.v1.Worker
 	(*Stats)(nil),                      // 1: mimir.v1.Stats
@@ -4065,21 +4095,23 @@ var file_mimir_v1_worker_proto_goTypes = []any{
 	(*UpdateCloudGpuResponse)(nil),     // 44: mimir.v1.UpdateCloudGpuResponse
 	(*StopCloudGpuRequest)(nil),        // 45: mimir.v1.StopCloudGpuRequest
 	(*StopCloudGpuResponse)(nil),       // 46: mimir.v1.StopCloudGpuResponse
-	(*timestamppb.Timestamp)(nil),      // 47: google.protobuf.Timestamp
-	(*Column)(nil),                     // 48: mimir.v1.Column
-	(*Tensor)(nil),                     // 49: mimir.v1.Tensor
-	(*TrainingSettings)(nil),           // 50: mimir.v1.TrainingSettings
-	(DatasetKind)(0),                   // 51: mimir.v1.DatasetKind
-	(*EpochResult)(nil),                // 52: mimir.v1.EpochResult
+	nil,                                // 47: mimir.v1.PredictTask.TraceEntry
+	nil,                                // 48: mimir.v1.TrainTask.TraceEntry
+	(*timestamppb.Timestamp)(nil),      // 49: google.protobuf.Timestamp
+	(*Column)(nil),                     // 50: mimir.v1.Column
+	(*Tensor)(nil),                     // 51: mimir.v1.Tensor
+	(*TrainingSettings)(nil),           // 52: mimir.v1.TrainingSettings
+	(DatasetKind)(0),                   // 53: mimir.v1.DatasetKind
+	(*EpochResult)(nil),                // 54: mimir.v1.EpochResult
 }
 var file_mimir_v1_worker_proto_depIdxs = []int32{
-	47, // 0: mimir.v1.Worker.last_seen:type_name -> google.protobuf.Timestamp
-	47, // 1: mimir.v1.Worker.create_time:type_name -> google.protobuf.Timestamp
+	49, // 0: mimir.v1.Worker.last_seen:type_name -> google.protobuf.Timestamp
+	49, // 1: mimir.v1.Worker.create_time:type_name -> google.protobuf.Timestamp
 	1,  // 2: mimir.v1.Worker.stats:type_name -> mimir.v1.Stats
-	47, // 3: mimir.v1.Worker.connect_time:type_name -> google.protobuf.Timestamp
-	47, // 4: mimir.v1.WorkerSample.time:type_name -> google.protobuf.Timestamp
-	47, // 5: mimir.v1.WorkerTask.start_time:type_name -> google.protobuf.Timestamp
-	47, // 6: mimir.v1.WorkerItem.time:type_name -> google.protobuf.Timestamp
+	49, // 3: mimir.v1.Worker.connect_time:type_name -> google.protobuf.Timestamp
+	49, // 4: mimir.v1.WorkerSample.time:type_name -> google.protobuf.Timestamp
+	49, // 5: mimir.v1.WorkerTask.start_time:type_name -> google.protobuf.Timestamp
+	49, // 6: mimir.v1.WorkerItem.time:type_name -> google.protobuf.Timestamp
 	0,  // 7: mimir.v1.GetWorkerResponse.worker:type_name -> mimir.v1.Worker
 	2,  // 8: mimir.v1.GetWorkerResponse.samples:type_name -> mimir.v1.WorkerSample
 	3,  // 9: mimir.v1.GetWorkerResponse.tasks:type_name -> mimir.v1.WorkerTask
@@ -4109,51 +4141,53 @@ var file_mimir_v1_worker_proto_depIdxs = []int32{
 	29, // 33: mimir.v1.LoadTask.spec:type_name -> mimir.v1.ModelSpec
 	1,  // 34: mimir.v1.Hello.stats:type_name -> mimir.v1.Stats
 	1,  // 35: mimir.v1.Heartbeat.stats:type_name -> mimir.v1.Stats
-	48, // 36: mimir.v1.ModelSpec.columns:type_name -> mimir.v1.Column
+	50, // 36: mimir.v1.ModelSpec.columns:type_name -> mimir.v1.Column
 	29, // 37: mimir.v1.PredictTask.spec:type_name -> mimir.v1.ModelSpec
-	49, // 38: mimir.v1.PredictTask.input:type_name -> mimir.v1.Tensor
-	49, // 39: mimir.v1.PredictResult.output:type_name -> mimir.v1.Tensor
-	49, // 40: mimir.v1.PredictResult.probabilities:type_name -> mimir.v1.Tensor
-	50, // 41: mimir.v1.TrainTask.settings:type_name -> mimir.v1.TrainingSettings
-	51, // 42: mimir.v1.TrainTask.dataset_kind:type_name -> mimir.v1.DatasetKind
-	52, // 43: mimir.v1.TrainTask.history:type_name -> mimir.v1.EpochResult
-	48, // 44: mimir.v1.TrainTask.columns:type_name -> mimir.v1.Column
-	52, // 45: mimir.v1.TrainProgress.history:type_name -> mimir.v1.EpochResult
-	52, // 46: mimir.v1.TrainResult.history:type_name -> mimir.v1.EpochResult
-	29, // 47: mimir.v1.TrainResult.spec:type_name -> mimir.v1.ModelSpec
-	47, // 48: mimir.v1.CloudGpu.state_time:type_name -> google.protobuf.Timestamp
-	38, // 49: mimir.v1.GetCloudGpuResponse.cloud_gpu:type_name -> mimir.v1.CloudGpu
-	41, // 50: mimir.v1.GetCloudGpuResponse.providers:type_name -> mimir.v1.CloudGpuProvider
-	42, // 51: mimir.v1.CloudGpuProvider.gpus:type_name -> mimir.v1.CloudGpuChoice
-	38, // 52: mimir.v1.UpdateCloudGpuResponse.cloud_gpu:type_name -> mimir.v1.CloudGpu
-	38, // 53: mimir.v1.StopCloudGpuResponse.cloud_gpu:type_name -> mimir.v1.CloudGpu
-	13, // 54: mimir.v1.WorkerService.ListWorkers:input_type -> mimir.v1.ListWorkersRequest
-	15, // 55: mimir.v1.WorkerService.CreateWorker:input_type -> mimir.v1.CreateWorkerRequest
-	17, // 56: mimir.v1.WorkerService.DeleteWorker:input_type -> mimir.v1.DeleteWorkerRequest
-	5,  // 57: mimir.v1.WorkerService.GetWorker:input_type -> mimir.v1.GetWorkerRequest
-	7,  // 58: mimir.v1.WorkerService.ReplaceWorkerToken:input_type -> mimir.v1.ReplaceWorkerTokenRequest
-	9,  // 59: mimir.v1.WorkerService.SetWorkerTasks:input_type -> mimir.v1.SetWorkerTasksRequest
-	11, // 60: mimir.v1.WorkerService.ListWorkerChoices:input_type -> mimir.v1.ListWorkerChoicesRequest
-	19, // 61: mimir.v1.WorkerService.Link:input_type -> mimir.v1.LinkRequest
-	39, // 62: mimir.v1.WorkerService.GetCloudGpu:input_type -> mimir.v1.GetCloudGpuRequest
-	43, // 63: mimir.v1.WorkerService.UpdateCloudGpu:input_type -> mimir.v1.UpdateCloudGpuRequest
-	45, // 64: mimir.v1.WorkerService.StopCloudGpu:input_type -> mimir.v1.StopCloudGpuRequest
-	14, // 65: mimir.v1.WorkerService.ListWorkers:output_type -> mimir.v1.ListWorkersResponse
-	16, // 66: mimir.v1.WorkerService.CreateWorker:output_type -> mimir.v1.CreateWorkerResponse
-	18, // 67: mimir.v1.WorkerService.DeleteWorker:output_type -> mimir.v1.DeleteWorkerResponse
-	6,  // 68: mimir.v1.WorkerService.GetWorker:output_type -> mimir.v1.GetWorkerResponse
-	8,  // 69: mimir.v1.WorkerService.ReplaceWorkerToken:output_type -> mimir.v1.ReplaceWorkerTokenResponse
-	10, // 70: mimir.v1.WorkerService.SetWorkerTasks:output_type -> mimir.v1.SetWorkerTasksResponse
-	12, // 71: mimir.v1.WorkerService.ListWorkerChoices:output_type -> mimir.v1.ListWorkerChoicesResponse
-	20, // 72: mimir.v1.WorkerService.Link:output_type -> mimir.v1.LinkResponse
-	40, // 73: mimir.v1.WorkerService.GetCloudGpu:output_type -> mimir.v1.GetCloudGpuResponse
-	44, // 74: mimir.v1.WorkerService.UpdateCloudGpu:output_type -> mimir.v1.UpdateCloudGpuResponse
-	46, // 75: mimir.v1.WorkerService.StopCloudGpu:output_type -> mimir.v1.StopCloudGpuResponse
-	65, // [65:76] is the sub-list for method output_type
-	54, // [54:65] is the sub-list for method input_type
-	54, // [54:54] is the sub-list for extension type_name
-	54, // [54:54] is the sub-list for extension extendee
-	0,  // [0:54] is the sub-list for field type_name
+	51, // 38: mimir.v1.PredictTask.input:type_name -> mimir.v1.Tensor
+	47, // 39: mimir.v1.PredictTask.trace:type_name -> mimir.v1.PredictTask.TraceEntry
+	51, // 40: mimir.v1.PredictResult.output:type_name -> mimir.v1.Tensor
+	51, // 41: mimir.v1.PredictResult.probabilities:type_name -> mimir.v1.Tensor
+	52, // 42: mimir.v1.TrainTask.settings:type_name -> mimir.v1.TrainingSettings
+	53, // 43: mimir.v1.TrainTask.dataset_kind:type_name -> mimir.v1.DatasetKind
+	54, // 44: mimir.v1.TrainTask.history:type_name -> mimir.v1.EpochResult
+	50, // 45: mimir.v1.TrainTask.columns:type_name -> mimir.v1.Column
+	48, // 46: mimir.v1.TrainTask.trace:type_name -> mimir.v1.TrainTask.TraceEntry
+	54, // 47: mimir.v1.TrainProgress.history:type_name -> mimir.v1.EpochResult
+	54, // 48: mimir.v1.TrainResult.history:type_name -> mimir.v1.EpochResult
+	29, // 49: mimir.v1.TrainResult.spec:type_name -> mimir.v1.ModelSpec
+	49, // 50: mimir.v1.CloudGpu.state_time:type_name -> google.protobuf.Timestamp
+	38, // 51: mimir.v1.GetCloudGpuResponse.cloud_gpu:type_name -> mimir.v1.CloudGpu
+	41, // 52: mimir.v1.GetCloudGpuResponse.providers:type_name -> mimir.v1.CloudGpuProvider
+	42, // 53: mimir.v1.CloudGpuProvider.gpus:type_name -> mimir.v1.CloudGpuChoice
+	38, // 54: mimir.v1.UpdateCloudGpuResponse.cloud_gpu:type_name -> mimir.v1.CloudGpu
+	38, // 55: mimir.v1.StopCloudGpuResponse.cloud_gpu:type_name -> mimir.v1.CloudGpu
+	13, // 56: mimir.v1.WorkerService.ListWorkers:input_type -> mimir.v1.ListWorkersRequest
+	15, // 57: mimir.v1.WorkerService.CreateWorker:input_type -> mimir.v1.CreateWorkerRequest
+	17, // 58: mimir.v1.WorkerService.DeleteWorker:input_type -> mimir.v1.DeleteWorkerRequest
+	5,  // 59: mimir.v1.WorkerService.GetWorker:input_type -> mimir.v1.GetWorkerRequest
+	7,  // 60: mimir.v1.WorkerService.ReplaceWorkerToken:input_type -> mimir.v1.ReplaceWorkerTokenRequest
+	9,  // 61: mimir.v1.WorkerService.SetWorkerTasks:input_type -> mimir.v1.SetWorkerTasksRequest
+	11, // 62: mimir.v1.WorkerService.ListWorkerChoices:input_type -> mimir.v1.ListWorkerChoicesRequest
+	19, // 63: mimir.v1.WorkerService.Link:input_type -> mimir.v1.LinkRequest
+	39, // 64: mimir.v1.WorkerService.GetCloudGpu:input_type -> mimir.v1.GetCloudGpuRequest
+	43, // 65: mimir.v1.WorkerService.UpdateCloudGpu:input_type -> mimir.v1.UpdateCloudGpuRequest
+	45, // 66: mimir.v1.WorkerService.StopCloudGpu:input_type -> mimir.v1.StopCloudGpuRequest
+	14, // 67: mimir.v1.WorkerService.ListWorkers:output_type -> mimir.v1.ListWorkersResponse
+	16, // 68: mimir.v1.WorkerService.CreateWorker:output_type -> mimir.v1.CreateWorkerResponse
+	18, // 69: mimir.v1.WorkerService.DeleteWorker:output_type -> mimir.v1.DeleteWorkerResponse
+	6,  // 70: mimir.v1.WorkerService.GetWorker:output_type -> mimir.v1.GetWorkerResponse
+	8,  // 71: mimir.v1.WorkerService.ReplaceWorkerToken:output_type -> mimir.v1.ReplaceWorkerTokenResponse
+	10, // 72: mimir.v1.WorkerService.SetWorkerTasks:output_type -> mimir.v1.SetWorkerTasksResponse
+	12, // 73: mimir.v1.WorkerService.ListWorkerChoices:output_type -> mimir.v1.ListWorkerChoicesResponse
+	20, // 74: mimir.v1.WorkerService.Link:output_type -> mimir.v1.LinkResponse
+	40, // 75: mimir.v1.WorkerService.GetCloudGpu:output_type -> mimir.v1.GetCloudGpuResponse
+	44, // 76: mimir.v1.WorkerService.UpdateCloudGpu:output_type -> mimir.v1.UpdateCloudGpuResponse
+	46, // 77: mimir.v1.WorkerService.StopCloudGpu:output_type -> mimir.v1.StopCloudGpuResponse
+	67, // [67:78] is the sub-list for method output_type
+	56, // [56:67] is the sub-list for method input_type
+	56, // [56:56] is the sub-list for extension type_name
+	56, // [56:56] is the sub-list for extension extendee
+	0,  // [0:56] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_worker_proto_init() }
@@ -4189,7 +4223,7 @@ func file_mimir_v1_worker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_worker_proto_rawDesc), len(file_mimir_v1_worker_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   47,
+			NumMessages:   49,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

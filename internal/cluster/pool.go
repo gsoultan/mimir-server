@@ -32,10 +32,14 @@ import (
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
 	"github.com/gsoultan/mimir-server/internal/arch"
+	"github.com/gsoultan/mimir-server/internal/obs"
 	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/training"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // ErrLinkLost means the worker went away while it had a task. A training
@@ -633,6 +637,8 @@ func (p *Pool) Statuses() []Status {
 // nothing, so asking twice is safe, and the caller sees an answer rather
 // than an error for a worker that was restarted or lost.
 func (p *Pool) Predict(ctx context.Context, modelID, ver, workerID string, a arch.Architecture, spec arch.Spec, load func() ([]byte, error), input []float32) (res runtime.Result, worker string, ran bool, err error) {
+	ctx, span := obs.Start(ctx, "worker predict", attribute.String("mimir.model_id", modelID), attribute.String("mimir.architecture", a.Name))
+	defer func() { endTask(span, worker, ran, err) }()
 	res, worker, ran, err = p.predict(ctx, modelID, ver, workerID, a, spec, load, input)
 	if errors.Is(err, ErrLinkLost) && workerID == "" && ctx.Err() == nil {
 		p.log.WarnContext(ctx, "predict: worker dropped off, asking another", "worker", worker, "model_id", modelID)
@@ -657,6 +663,7 @@ func (p *Pool) predict(ctx context.Context, modelID, ver, workerID string, a arc
 		TaskId: id, ModelId: modelID, Architecture: a.Name,
 		Spec:  &mimirv1.ModelSpec{InputShape: int64s(spec.InputShape), Labels: spec.Labels},
 		Input: &mimirv1.Tensor{Shape: int64s(spec.InputShape), Values: input},
+		Trace: obs.Inject(ctx),
 	}
 	// The weights ride along when the link hasn't got this version, unless
 	// Warm is sending them now: then the worker answers with the version
@@ -823,6 +830,8 @@ func (p *Pool) warm(ctx context.Context, l *link, modelID string, a arch.Archite
 // ran is false when no worker can train the architecture. When ctx ends
 // the worker is told to stop and the error is ctx's cause.
 func (p *Pool) Train(ctx context.Context, jobID, workerID string, t training.Task, progress training.Progress) (res training.Result, worker string, ran bool, err error) {
+	ctx, span := obs.Start(ctx, "worker train", attribute.String("mimir.job_id", jobID), attribute.String("mimir.architecture", t.Arch.Name))
+	defer func() { endTask(span, worker, ran, err) }()
 	if tooBigToSend(t) {
 		return res, "", false, nil
 	}
@@ -832,6 +841,7 @@ func (p *Pool) Train(ctx context.Context, jobID, workerID string, t training.Tas
 	}
 	defer l.finish(id)
 	task := trainTask(id, jobID, t)
+	task.Trace = obs.Inject(ctx)
 	if err := l.send(&mimirv1.LinkResponse{Body: &mimirv1.LinkResponse_Train{Train: task}}); err != nil {
 		return res, l.worker.Name, true, ErrLinkLost
 	}
@@ -876,6 +886,16 @@ func (p *Pool) Train(ctx context.Context, jobID, workerID string, t training.Tas
 }
 
 // trainTask is the message that asks a worker to train t.
+// endTask ends the span of a task handed to a worker, naming the worker
+// that took it, if one did.
+func endTask(span trace.Span, worker string, ran bool, err error) {
+	span.SetAttributes(attribute.Bool("mimir.ran_on_worker", ran))
+	if worker != "" {
+		span.SetAttributes(attribute.String("mimir.worker", worker))
+	}
+	obs.End(span, err)
+}
+
 func trainTask(id, jobID string, t training.Task) *mimirv1.TrainTask {
 	task := &mimirv1.TrainTask{
 		TaskId: id, JobId: jobID, Architecture: t.Arch.Name,

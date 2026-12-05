@@ -1,0 +1,31 @@
+{{- if not (or .Values.database.url .Values.database.existingSecret) }}
+WARNING: no database. Set database.url or database.existingSecret; the
+console won't start without one.
+{{- end }}
+
+mimir is starting. Open it with:
+{{- if .Values.ingress.enabled }}
+{{- range .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ .host }}
+{{- end }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "mimir.fullname" . }} 8080:{{ .Values.console.service.port }}
+  then http://localhost:8080
+{{- end }}
+
+The first visit asks for a setup token, which the console prints at start:
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "mimir.fullname" . }}-console | grep setup_token
+
+{{- if include "mimir.workersOn" . }}
+
+Workers: {{ range $i, $p := .Values.workers.pools }}{{ if $i }}, {{ end }}{{ $p.name }} ({{ $p.tasks }}){{ end }}. They show under Settings -> Workers.
+{{- else }}
+
+No workers yet: the console answers and teaches models itself. To add
+workers, make a token under Settings -> Workers -> Add a worker, then:
+  helm upgrade {{ .Release.Name }} <chart> --reuse-values --set workers.token=mimirw_...
+{{- end }}
+
+Keep a copy of the secret key, which secrets in the database are
+encrypted with:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "mimir.secretName" . }} -o jsonpath='{.data.MIMIR_SECRET_KEY}' | base64 -d

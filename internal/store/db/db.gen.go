@@ -24,6 +24,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store/db/delivery"
 	"github.com/gsoultan/mimir-server/internal/store/db/document"
 	"github.com/gsoultan/mimir-server/internal/store/db/examplefile"
+	"github.com/gsoultan/mimir-server/internal/store/db/knownanswer"
 	"github.com/gsoultan/mimir-server/internal/store/db/model"
 	"github.com/gsoultan/mimir-server/internal/store/db/modelversion"
 	"github.com/gsoultan/mimir-server/internal/store/db/passage"
@@ -32,6 +33,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store/db/session"
 	"github.com/gsoultan/mimir-server/internal/store/db/signinidentity"
 	"github.com/gsoultan/mimir-server/internal/store/db/team"
+	"github.com/gsoultan/mimir-server/internal/store/db/testquestion"
 	"github.com/gsoultan/mimir-server/internal/store/db/trainingjob"
 	"github.com/gsoultan/mimir-server/internal/store/db/usage"
 	"github.com/gsoultan/mimir-server/internal/store/db/user"
@@ -69,21 +71,23 @@ var FlushOrder = map[string]int{
 	"scorings":                16,
 	"sessions":                17,
 	"sign_in_identities":      18,
-	"training_jobs":           19,
-	"usage":                   20,
-	"user_models":             21,
-	"visit_plan_salespersons": 22,
-	"worker_samples":          23,
-	"answer_days":             24,
-	"answers":                 25,
-	"api_key_models":          26,
-	"benchmark_scores":        27,
-	"collections":             28,
-	"data_checks":             29,
-	"documents":               30,
-	"example_files":           31,
-	"model_versions":          32,
-	"passages":                33,
+	"test_questions":          19,
+	"training_jobs":           20,
+	"usage":                   21,
+	"user_models":             22,
+	"visit_plan_salespersons": 23,
+	"worker_samples":          24,
+	"answer_days":             25,
+	"answers":                 26,
+	"api_key_models":          27,
+	"benchmark_scores":        28,
+	"collections":             29,
+	"data_checks":             30,
+	"documents":               31,
+	"example_files":           32,
+	"known_answers":           33,
+	"model_versions":          34,
+	"passages":                35,
 }
 
 // NewUnit stages writes across this context and flushes them in foreign-key
@@ -2237,6 +2241,123 @@ func (p ExampleFileWithModelQuery) All(ctx context.Context, ex runtime.Executor)
 	return out, nil
 }
 
+// KnownAnswerWithModelRow is known_answers with its Model loaded.
+type KnownAnswerWithModelRow struct {
+	knownanswer.Row
+	Model model.Row
+}
+
+type KnownAnswerWithModelQuery struct {
+	q knownanswer.Query
+}
+
+// KnownAnswerWithModel starts the plan.
+func KnownAnswerWithModel() KnownAnswerWithModelQuery {
+	return KnownAnswerWithModelQuery{q: knownanswer.New()}
+}
+
+func (p KnownAnswerWithModelQuery) Where(ps ...knownanswer.Pred) KnownAnswerWithModelQuery {
+	p.q = p.q.Where(ps...)
+	return p
+}
+
+func (p KnownAnswerWithModelQuery) WhereIf(cond bool, pr knownanswer.Pred) KnownAnswerWithModelQuery {
+	p.q = p.q.WhereIf(cond, pr)
+	return p
+}
+
+func (p KnownAnswerWithModelQuery) Any(ps ...knownanswer.Pred) KnownAnswerWithModelQuery {
+	p.q = p.q.Any(ps...)
+	return p
+}
+
+func (p KnownAnswerWithModelQuery) Not(pr knownanswer.Pred) KnownAnswerWithModelQuery {
+	p.q = p.q.Not(pr)
+	return p
+}
+
+func (p KnownAnswerWithModelQuery) NotAny(ps ...knownanswer.Pred) KnownAnswerWithModelQuery {
+	p.q = p.q.NotAny(ps...)
+	return p
+}
+
+func (p KnownAnswerWithModelQuery) Order(ts ...knownanswer.Sort) KnownAnswerWithModelQuery {
+	p.q = p.q.Order(ts...)
+	return p
+}
+
+func (p KnownAnswerWithModelQuery) Limit(n int64) KnownAnswerWithModelQuery {
+	p.q = p.q.Limit(n)
+	return p
+}
+
+func (p KnownAnswerWithModelQuery) Offset(n int64) KnownAnswerWithModelQuery {
+	p.q = p.q.Offset(n)
+	return p
+}
+
+// After pages the PARENTS past one already seen — keyset pagination over
+// the plan. It takes the plan's row type, so the cursor is a row you
+// actually received rather than one you had to unwrap.
+func (p KnownAnswerWithModelQuery) After(r KnownAnswerWithModelRow) KnownAnswerWithModelQuery {
+	p.q = p.q.After(r.Row)
+	return p
+}
+
+// Err reports a parent query that outgrew its buffers or was given a
+// mixed ordering to page. Terminals return it too; this is for checking
+// a composed plan before running it.
+func (p KnownAnswerWithModelQuery) Err() error { return p.q.Err() }
+
+// All runs the plan in exactly TWO round trips. Distinct parent keys are
+// de-duplicated before the second, so a thousand rows pointing at three
+// orgs fetch three orgs.
+func (p KnownAnswerWithModelQuery) All(ctx context.Context, ex runtime.Executor) ([]KnownAnswerWithModelRow, error) {
+	parents, err := p.q.All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(parents) == 0 {
+		return nil, nil
+	}
+	out := make([]KnownAnswerWithModelRow, len(parents))
+	seen := make(map[string]bool, len(parents))
+	ids := make([]string, 0, len(parents))
+	for i, r := range parents {
+		out[i] = KnownAnswerWithModelRow{Row: r}
+		key := r.ModelID
+		if !seen[key] {
+			seen[key] = true
+			ids = append(ids, key)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	targets, err := model.New().Unordered().
+		Where(model.ID.In(ids...)).
+		Limit(int64(len(ids))).
+		All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	by := make(map[string]int, len(targets))
+	for i := range targets {
+		by[targets[i].ID] = i
+	}
+	for i := range out {
+		key := out[i].Row.ModelID
+		j, ok := by[key]
+		if !ok {
+			// A foreign key pointing at a row that is not there. The database
+			// forbids it, so reaching this means the constraint was dropped.
+			return nil, fmt.Errorf("storm: %s references a missing %s row", "known_answers", "models")
+		}
+		out[i].Model = targets[j]
+	}
+	return out, nil
+}
+
 // ModelVersionWithModelRow is model_versions with its Model loaded.
 type ModelVersionWithModelRow struct {
 	modelversion.Row
@@ -3294,6 +3415,123 @@ func (p SignInIdentityWithUserQuery) All(ctx context.Context, ex runtime.Executo
 			return nil, fmt.Errorf("storm: %s references a missing %s row", "sign_in_identities", "users")
 		}
 		out[i].User = targets[j]
+	}
+	return out, nil
+}
+
+// TestQuestionWithModelRow is test_questions with its Model loaded.
+type TestQuestionWithModelRow struct {
+	testquestion.Row
+	Model model.Row
+}
+
+type TestQuestionWithModelQuery struct {
+	q testquestion.Query
+}
+
+// TestQuestionWithModel starts the plan.
+func TestQuestionWithModel() TestQuestionWithModelQuery {
+	return TestQuestionWithModelQuery{q: testquestion.New()}
+}
+
+func (p TestQuestionWithModelQuery) Where(ps ...testquestion.Pred) TestQuestionWithModelQuery {
+	p.q = p.q.Where(ps...)
+	return p
+}
+
+func (p TestQuestionWithModelQuery) WhereIf(cond bool, pr testquestion.Pred) TestQuestionWithModelQuery {
+	p.q = p.q.WhereIf(cond, pr)
+	return p
+}
+
+func (p TestQuestionWithModelQuery) Any(ps ...testquestion.Pred) TestQuestionWithModelQuery {
+	p.q = p.q.Any(ps...)
+	return p
+}
+
+func (p TestQuestionWithModelQuery) Not(pr testquestion.Pred) TestQuestionWithModelQuery {
+	p.q = p.q.Not(pr)
+	return p
+}
+
+func (p TestQuestionWithModelQuery) NotAny(ps ...testquestion.Pred) TestQuestionWithModelQuery {
+	p.q = p.q.NotAny(ps...)
+	return p
+}
+
+func (p TestQuestionWithModelQuery) Order(ts ...testquestion.Sort) TestQuestionWithModelQuery {
+	p.q = p.q.Order(ts...)
+	return p
+}
+
+func (p TestQuestionWithModelQuery) Limit(n int64) TestQuestionWithModelQuery {
+	p.q = p.q.Limit(n)
+	return p
+}
+
+func (p TestQuestionWithModelQuery) Offset(n int64) TestQuestionWithModelQuery {
+	p.q = p.q.Offset(n)
+	return p
+}
+
+// After pages the PARENTS past one already seen — keyset pagination over
+// the plan. It takes the plan's row type, so the cursor is a row you
+// actually received rather than one you had to unwrap.
+func (p TestQuestionWithModelQuery) After(r TestQuestionWithModelRow) TestQuestionWithModelQuery {
+	p.q = p.q.After(r.Row)
+	return p
+}
+
+// Err reports a parent query that outgrew its buffers or was given a
+// mixed ordering to page. Terminals return it too; this is for checking
+// a composed plan before running it.
+func (p TestQuestionWithModelQuery) Err() error { return p.q.Err() }
+
+// All runs the plan in exactly TWO round trips. Distinct parent keys are
+// de-duplicated before the second, so a thousand rows pointing at three
+// orgs fetch three orgs.
+func (p TestQuestionWithModelQuery) All(ctx context.Context, ex runtime.Executor) ([]TestQuestionWithModelRow, error) {
+	parents, err := p.q.All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(parents) == 0 {
+		return nil, nil
+	}
+	out := make([]TestQuestionWithModelRow, len(parents))
+	seen := make(map[string]bool, len(parents))
+	ids := make([]string, 0, len(parents))
+	for i, r := range parents {
+		out[i] = TestQuestionWithModelRow{Row: r}
+		key := r.ModelID
+		if !seen[key] {
+			seen[key] = true
+			ids = append(ids, key)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	targets, err := model.New().Unordered().
+		Where(model.ID.In(ids...)).
+		Limit(int64(len(ids))).
+		All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	by := make(map[string]int, len(targets))
+	for i := range targets {
+		by[targets[i].ID] = i
+	}
+	for i := range out {
+		key := out[i].Row.ModelID
+		j, ok := by[key]
+		if !ok {
+			// A foreign key pointing at a row that is not there. The database
+			// forbids it, so reaching this means the constraint was dropped.
+			return nil, fmt.Errorf("storm: %s references a missing %s row", "test_questions", "models")
+		}
+		out[i].Model = targets[j]
 	}
 	return out, nil
 }

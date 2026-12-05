@@ -195,6 +195,23 @@ func run() error {
 
 	spread := useGPUs(*gpus, log)
 
+	// Traces go to an OpenTelemetry collector when OTEL_EXPORTER_OTLP_ENDPOINT
+	// names one; see package obs.
+	endTracing, err := obs.SetupTracing(ctx, "mimir-"+*role, *role, version)
+	if err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
+	defer func() {
+		flush, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := endTracing(flush); err != nil {
+			log.Warn("tracing: couldn't send the last spans", "error", err)
+		}
+	}()
+	if obs.TracingOn() {
+		log.Info("tracing: sending spans over OTLP", "service", "mimir-"+*role)
+	}
+
 	switch *role {
 	case "worker":
 		if *serverURL == "" || *token == "" {
