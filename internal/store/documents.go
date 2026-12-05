@@ -31,13 +31,15 @@ import (
 // Collection is a team's set of documents to answer questions from, or
 // of photos to find by words. EmbeddingModelID makes its passages'
 // embeddings and is fixed; LanguageModelID writes the answers, and
-// SpeechModelID writes down the recordings added to it.
+// SpeechModelID writes down the recordings added to it, and RerankModelID,
+// when set, puts the passages found in order.
 type Collection struct {
 	ID               string
 	Name             string
 	Kind             string // CollectionDocuments or CollectionPhotos
 	EmbeddingModelID string
 	LanguageModelID  string
+	RerankModelID    string
 	SpeechModelID    string
 	Instructions     string
 	CreatedBy        string
@@ -110,7 +112,7 @@ func (s *Store) ThumbnailPath(collectionID, id string) string {
 func fromCollection(r collection.Row) Collection {
 	return Collection{
 		ID: r.ID, Name: r.Name, Kind: r.Kind, EmbeddingModelID: r.EmbeddingModelID, LanguageModelID: r.LanguageModelID,
-		SpeechModelID: r.SpeechModelID, Instructions: r.Instructions, CreatedBy: r.CreatedBy, Created: r.CreateTime.UTC(), TeamID: r.TeamID.V,
+		SpeechModelID: r.SpeechModelID, RerankModelID: r.RerankModelID, Instructions: r.Instructions, CreatedBy: r.CreatedBy, Created: r.CreateTime.UTC(), TeamID: r.TeamID.V,
 	}
 }
 
@@ -142,6 +144,7 @@ func (s *Store) CreateCollection(ctx context.Context, c Collection) (Collection,
 	n.SetTeamID(c.TeamID)
 	n.SetEmbeddingModelID(c.EmbeddingModelID)
 	n.SetLanguageModelID(c.LanguageModelID)
+	n.SetRerankModelID(c.RerankModelID)
 	n.SetSpeechModelID(c.SpeechModelID)
 	n.SetKind(c.Kind)
 	n.SetInstructions(c.Instructions)
@@ -181,12 +184,13 @@ func (s *Store) ListCollections(ctx context.Context, teamID string) ([]Collectio
 	return out, nil
 }
 
-// UpdateCollection changes a collection's name, language and speech
-// models and instructions.
+// UpdateCollection changes a collection's name, language, speech and
+// re-ranking models and instructions.
 func (s *Store) UpdateCollection(ctx context.Context, c Collection) error {
 	m := collection.MutateKey(c.ID)
 	m.SetName(c.Name)
 	m.SetLanguageModelID(c.LanguageModelID)
+	m.SetRerankModelID(c.RerankModelID)
 	m.SetSpeechModelID(c.SpeechModelID)
 	m.SetInstructions(c.Instructions)
 	if err := m.Update(ctx, s.ex); err != nil {

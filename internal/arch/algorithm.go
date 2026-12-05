@@ -69,6 +69,8 @@ var algorithms = map[string]string{
 	"language-model":    "Transformer language model, writing one token at a time",
 	"speech-to-text":    "Whisper encoder-decoder transformer over a log-mel spectrogram, decoding greedily in 30-second windows",
 	"photo-search":      "CLIP contrastive image and text encoders (a vision transformer and a text transformer), ranked by cosine similarity",
+	"text-embedding":    "Transformer text encoder (BERT, XLM-RoBERTa or Nomic BERT) trained for retrieval, pooled into one unit-length vector per text and compared by cosine similarity",
+	"reranker":          "Transformer cross-encoder (BERT or XLM-RoBERTa) reading the question and a passage together, scored by a classification head",
 	"mim":               "The model in the file, as it was built",
 }
 

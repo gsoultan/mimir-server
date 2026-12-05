@@ -297,6 +297,8 @@ function Settings({ collection: c, open, onClose }: { collection: Collection; op
   const { data: models } = useSuspenseQuery(listModels);
   const language = models.models.filter((m) => m.language).map((m) => ({ value: m.id, label: m.name }));
   const speech = models.models.filter((m) => m.architecture === "speech-to-text").map((m) => ({ value: m.id, label: m.name }));
+  const rerankers = models.models.filter((m) => m.architecture === "reranker").map((m) => ({ value: m.id, label: m.name }));
+  const [rerank, setRerank] = useState<string | null>(c.rerankModelId || null);
   const photos = c.kind === "photos";
   const [name, setName] = useState(c.name);
   const [model, setModel] = useState<string | null>(c.languageModelId || null);
@@ -322,6 +324,8 @@ function Settings({ collection: c, open, onClose }: { collection: Collection; op
             <Select label={t("Model that answers")} data={language} value={model} onChange={setModel} allowDeselect={false} searchable />
             <TextInput label={t("Model that reads the documents")} value={c.embeddingModelName} disabled
               description={t("Fixed: the passages were read by it. Make a new collection to use another.")} />
+            {(rerankers.length > 0 || c.rerankModelId) && <Select label={t("Re-ranker")} placeholder={t("None: keep the order found")} clearable data={rerankers} value={rerank} onChange={setRerank} searchable
+              description={t("Optional: it reads the question with each passage found and keeps the ones that answer it, so answers rest on the right passages.")} />}
             <Select label={t("Model that writes down recordings")} data={speech} value={listening} onChange={setListening} clearable searchable
               placeholder={speech.length === 0 ? t("No speech to text model yet") : t("None: no recordings")} disabled={speech.length === 0 && !listening}
               description={t("Recordings already added keep what was written down.")} />
@@ -333,7 +337,7 @@ function Settings({ collection: c, open, onClose }: { collection: Collection; op
           <Button loading={save.isPending} disabled={!name.trim() || (!photos && !model)}
             onClick={() => save.mutate(photos
               ? { id: c.id, name: name.trim() }
-              : { id: c.id, name: name.trim(), languageModelId: model!, speechModelId: listening ?? "", instructions })}>{t("Save")}</Button>
+              : { id: c.id, name: name.trim(), languageModelId: model!, rerankModelId: rerank ?? "", speechModelId: listening ?? "", instructions })}>{t("Save")}</Button>
         </Group>
       </Stack>
     </Modal>

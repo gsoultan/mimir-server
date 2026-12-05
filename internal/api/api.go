@@ -379,6 +379,10 @@ func (s *Service) CreateModel(ctx context.Context, req *connect.Request[mimirv1.
 			kind = arch.SpeechToText
 		case runtime.MediaKind(mf.Bytes()) == "clip":
 			kind = arch.PhotoSearch
+		case runtime.EncoderKind(mf.Bytes()) == "embedding":
+			kind = arch.TextEmbedding
+		case runtime.EncoderKind(mf.Bytes()) == "reranker":
+			kind = arch.Reranker
 		}
 		a, _ = arch.Lookup(kind)
 		m.Architecture, detail = a.Name, a.Title
@@ -508,6 +512,12 @@ func checkFile(m *store.Model, a arch.Architecture, weights []byte) error {
 			return err
 		}
 		return p.Close()
+	case arch.Embeddings, arch.Relevance:
+		t, err := runtime.OpenTextEncoder(weights)
+		if err != nil {
+			return err
+		}
+		return t.Close()
 	}
 	f, err := runtime.OpenFile(weights)
 	if err != nil {
@@ -655,6 +665,10 @@ func (s *Service) Predict(ctx context.Context, req *connect.Request[mimirv1.Pred
 		return nil, invalid("%s writes down speech: send it a recording with Transcribe.", m.Name)
 	case arch.Matches:
 		return nil, invalid("%s matches photos and words: send them with MatchPhotos.", m.Name)
+	case arch.Embeddings:
+		return nil, invalid("%s finds passages in documents: choose it for a collection, or send texts to /v1/embeddings.", m.Name)
+	case arch.Relevance:
+		return nil, invalid("%s puts passages in order: choose it for a collection, or send them to /v1/rerank.", m.Name)
 	case arch.Details:
 		return s.pullDetails(ctx, m, msg)
 	}

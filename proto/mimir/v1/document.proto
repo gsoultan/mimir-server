@@ -73,10 +73,10 @@ message Collection {
   string name = 2;
   // api_name is what apps send as the model to the OpenAI-compatible API.
   string api_name = 3;
-  // embedding_model makes the passages' embeddings; language_model
-  // writes the answers. Both are language models on this server, except
-  // in a photo collection, whose embedding model is a photo search model
-  // and which has no language model.
+  // embedding_model makes the passages' embeddings: an embedding model
+  // or a language model; language_model writes the answers. In a photo
+  // collection the embedding model is a photo search model and there is
+  // no language model.
   string embedding_model_id = 4;
   string embedding_model_name = 5;
   string language_model_id = 6;
@@ -96,6 +96,11 @@ message Collection {
   // when the collection takes none.
   string speech_model_id = 15;
   string speech_model_name = 16;
+  // rerank_model, when set, is a re-ranker that reads the question with
+  // each passage found and puts the ones that answer it first, leaving
+  // out those that don't.
+  string rerank_model_id = 17;
+  string rerank_model_name = 18;
 }
 
 message Document {
@@ -124,9 +129,10 @@ message Passage {
   // number is the passage's place in its document, from 1.
   int32 number = 4;
   string text = 5;
-  // score says how well it matched, higher is better; only the order
-  // means anything. For a photo it is the similarity, -1 to 1; a good
-  // match is often above 0.25.
+  // score says how well it matched, higher is better. In a collection
+  // with a re-ranker it is how likely the passage answers the question,
+  // from 0 to 1; otherwise only the order means anything. For a photo it
+  // is the similarity, -1 to 1; a good match is often above 0.25.
   double score = 6;
   // start_seconds and end_seconds are when a recording's passage is
   // said; both 0 for other files.
@@ -155,6 +161,8 @@ message CreateCollectionRequest {
   // embedding_model_id is a language model for a documents collection,
   // or a photo search model for a photo collection.
   string embedding_model_id = 2;
+  // language_model_id may be left out when the embedding model is a
+  // language model, which then writes the answers too.
   string language_model_id = 3;
   string instructions = 4;
   // kind is "documents" (the default) or "photos".
@@ -162,6 +170,9 @@ message CreateCollectionRequest {
   // speech_model_id is a speech to text model that writes down the
   // recordings added; empty for none.
   string speech_model_id = 6;
+  // rerank_model_id is a re-ranker for a documents collection; empty for
+  // none.
+  string rerank_model_id = 7;
 }
 
 message CreateCollectionResponse {
@@ -177,6 +188,8 @@ message UpdateCollectionRequest {
   // recordings added; "" for none. Recordings already added keep their
   // transcripts.
   optional string speech_model_id = 5;
+  // rerank_model_id changes the re-ranker when sent: "" for none.
+  optional string rerank_model_id = 6;
 }
 
 message UpdateCollectionResponse {
