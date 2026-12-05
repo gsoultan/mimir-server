@@ -77,6 +77,11 @@ type Column struct {
 	// Fill is the number an empty cell of a number column reads as: the
 	// column's average.
 	Fill float64 `json:"fill,omitempty"`
+	// Min and Max are the smallest and largest numbers a number column
+	// held when it was read, so a person can be offered its range. Both
+	// are 0 for columns read before they were kept.
+	Min float64 `json:"min,omitempty"`
+	Max float64 `json:"max,omitempty"`
 }
 
 // Width is how many numbers the column becomes. A photo is read
@@ -187,7 +192,7 @@ type detected struct {
 	numbers, yesno, photos  bool
 	seen                    map[string]bool
 	sentences, sentenceLong int // cells looked at for wordy, and long ones
-	sum                     float64
+	sum, min, max           float64
 	nums                    int
 	count                   map[string]int
 	overflow                bool // count stopped at countCap
@@ -214,8 +219,7 @@ func (d *Detector) Add(j int, v string) {
 	v = strings.TrimSpace(v)
 	if c.kind == Number {
 		if f, ok := parseNumber(v); ok {
-			c.sum += f
-			c.nums++
+			c.number(f)
 		}
 	}
 	if v == "" {
@@ -243,8 +247,7 @@ func (d *Detector) Add(j int, v string) {
 		case err != nil:
 			c.numbers = false
 		case !math.IsNaN(f) && !math.IsInf(f, 0):
-			c.sum += f
-			c.nums++
+			c.number(f)
 		}
 	}
 	if c.yesno {
@@ -266,6 +269,18 @@ func (d *Detector) Add(j int, v string) {
 	}
 }
 
+// number counts number f toward the column's average and range.
+func (c *detected) number(f float64) {
+	if c.nums == 0 || f < c.min {
+		c.min = f
+	}
+	if c.nums == 0 || f > c.max {
+		c.max = f
+	}
+	c.sum += f
+	c.nums++
+}
+
 // Columns returns the columns of every cell added. replay adds the cells
 // again, in any order, to count the values of a category column with too
 // many to count the first time; it is not called otherwise.
@@ -282,6 +297,7 @@ func (d *Detector) Columns(replay func(add func(j int, v string))) []Column {
 		switch {
 		case k == Number && c.nums > 0:
 			cols[j].Fill = c.sum / float64(c.nums)
+			cols[j].Min, cols[j].Max = c.min, c.max
 		case k == Category && c.overflow:
 			recount = append(recount, j)
 		case k == Category:

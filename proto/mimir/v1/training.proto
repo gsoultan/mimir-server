@@ -235,6 +235,12 @@ service TrainingService {
   }
   // CreateJob queues a training run. The server runs queued jobs in order.
   rpc CreateJob(CreateJobRequest) returns (CreateJobResponse);
+  // EstimateJob guesses how long a run would take, and what it would cost
+  // on a rented GPU, from how long earlier runs of the same model type
+  // took for their number of examples, wherever they ran.
+  rpc EstimateJob(EstimateJobRequest) returns (EstimateJobResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // CancelJob stops a queued or running job. Its progress is kept, so it
   // can be resumed.
   rpc CancelJob(CancelJobRequest) returns (CancelJobResponse);
@@ -960,6 +966,39 @@ message CreateJobRequest {
 
 message CreateJobResponse {
   Job job = 1;
+}
+
+message EstimateJobRequest {
+  string architecture = 1;
+  string dataset_id = 2;
+  // epochs is how many passes the run makes; 0 for a model type that
+  // learns in one go, or as many as earlier runs made.
+  int32 epochs = 3;
+}
+
+message EstimateJobResponse {
+  // estimates are one per place the run could train that has a guess,
+  // quickest first. Empty until a run of this type has finished.
+  repeated JobEstimate estimates = 1;
+  // rows is the number of examples the guess is for.
+  int64 rows = 2;
+}
+
+// JobEstimate is a guess of how long a run takes in one place.
+message JobEstimate {
+  // where is "here" for this server, "worker" for a worker and "cloud"
+  // for the rented GPU; name is the worker's name or the GPU.
+  string where = 1;
+  string name = 2;
+  int64 seconds = 3;
+  // cost_usd is about what the rented GPU costs for that time, machine
+  // start included; 0 elsewhere.
+  double cost_usd = 4;
+  // runs is how many earlier runs of this model type the guess comes
+  // from. rough says none of them ran here, so the guess is scaled from
+  // how this place compares with the others on other model types.
+  int32 runs = 5;
+  bool rough = 6;
 }
 
 message CancelJobRequest {
