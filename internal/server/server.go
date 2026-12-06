@@ -139,7 +139,7 @@ func Handler(svc *api.Service, st *store.Store, ui fs.FS, log *slog.Logger, opts
 	metrics.WatchPanics(safe.Panics)
 	// A handler that panics answers 500 and the server carries on; the
 	// recovery sits inside the metrics, so the 500 is counted.
-	return obs.RequestIDs(metrics.HTTP(safe.HTTP(logRequests(harden(uploads.wrap(svc.WithConn(mux)), func() auth.Proxies { return svc.Proxies }), log), log), route))
+	return obs.RequestIDs(obs.TraceHTTP(metrics.HTTP(safe.HTTP(logRequests(harden(uploads.wrap(svc.WithConn(mux)), func() auth.Proxies { return svc.Proxies }), log), log), route), route))
 }
 
 // SetupHandler serves a console that has no configuration yet: the web UI,

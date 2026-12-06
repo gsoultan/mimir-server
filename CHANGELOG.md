@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+### Kubernetes
+
+- A **Helm chart** (`deploy/helm/mimir`): the console with its data
+  volume, probes and an optional ingress and ServiceMonitor, and pools of
+  workers (answering and training by default) that share one token and
+  key and scale on CPU with a HorizontalPodAutoscaler. The keys it makes
+  are kept across upgrades. CI lints and renders it and checks it
+  against Kubernetes' schemas.
+
+### Tracing
+
+- **OpenTelemetry traces** across the console, workers and rented GPUs,
+  sent over OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set: a span
+  per request (continuing a caller's `traceparent`), the worker that
+  answered a prediction or trained a run in the same trace, renting a
+  GPU, and `trace_id` on log lines. See README, Tracing.
+
+### Known answers and test questions
+
+- **Known answers** (model page → Settings): answers a business already
+  knows for some questions, such as "customer 1042 is always VIP". A
+  question whose fields match one gets it at once, without asking the
+  model, from every version and trial; Predict says which one with
+  `known_answer_id`. Each counts how often it was used. They take effect
+  as soon as they are saved, with no retraining. API: `ListKnownAnswers`,
+  `SaveKnownAnswer`, `DeleteKnownAnswer`.
+- **Test questions** (model page → Versions): questions with the answer
+  people expect. **Run them now** shows how the version answering now
+  does on each. A version keep-learning makes that gets fewer of them
+  right than the version answering then is kept aside, and is neither put
+  live nor tried on part of the questions. API: `ListTestQuestions`,
+  `SaveTestQuestion`, `DeleteTestQuestion`, `RunTestQuestions`.
+- Fixed: a keep-learning pass trained here was compared with itself
+  rather than with the version answering then, because it learned in the
+  bytes of that version's weights; the earlier version is now read again
+  before it is scored.
+
 ### Fairness, a model report and a review queue
 
 - **Fair across groups** on a table model's page: how often it is right

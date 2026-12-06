@@ -143,6 +143,9 @@ type Service struct {
 	memoryAlert atomic.Int64 // unix seconds of the last low-memory alert
 	// answers holds predictions until FlushAnswers keeps them for feedback.
 	answers answerLog
+	// known holds models' known answers for Predict and counts their hits
+	// until FlushAnswers writes them (see cases.go).
+	known knownCache
 	// scorer runs scorings (RunScorings).
 	scorer scorer
 	// planner runs visit plans (RunVisitPlans).
@@ -697,6 +700,13 @@ func (s *Service) Predict(ctx context.Context, req *connect.Request[mimirv1.Pred
 	if p, ok := auth.From(ctx); ok {
 		if err := s.admit(ctx, p); err != nil {
 			return nil, err
+		}
+	}
+	// A question a known answer matches gets it, and the model isn't
+	// asked: not the live version, nor one on trial.
+	if len(msg.GetInput().GetValues()) == 0 {
+		if k, ok := s.knownAnswer(ctx, m, a, msg.GetFields()); ok {
+			return connect.NewResponse(knownResponse(k, a.Answers() == arch.Number, start)), nil
 		}
 	}
 	// A version on trial answers its share of the questions; the rest,

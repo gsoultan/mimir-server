@@ -274,6 +274,16 @@ docker run -p 8080:8080 -v mimir-data:/data \
 The image has no `pg_dump`, so download backups with `pg_dump` from
 elsewhere.
 
+On Kubernetes, the Helm chart in [deploy/helm/mimir](deploy/helm/mimir)
+runs the console and pools of workers (answering and training) that
+scale on CPU:
+
+```sh
+helm install mimir deploy/helm/mimir \
+  --set image.repository=registry.example.com/mimir-server \
+  --set database.url='postgres://mimir:secret@postgres:5432/mimir'
+```
+
 Pushing a `v*` tag runs [GoReleaser](https://goreleaser.com)
 (`.goreleaser.yaml`): it builds release archives for Linux, macOS and
 Windows on amd64 and arm64, with SHA-256 sums, and attaches them to a
@@ -1230,6 +1240,33 @@ batch sizes and waits show in the metrics above.
   sensible one (up to 128 letters, digits and `-_.:+/=`), otherwise a new
   UUID. Log lines written while handling the request carry it as
   `request_id`.
+
+### Tracing
+
+The console, its workers and rented GPUs send OpenTelemetry traces when
+an OTLP/HTTP collector is named with the standard variables (Jaeger,
+Grafana Tempo, Honeycomb, Datadog and the OpenTelemetry Collector all
+take them):
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318   # or ..._TRACES_ENDPOINT
+OTEL_EXPORTER_OTLP_HEADERS="x-honeycomb-team=..."         # optional
+OTEL_TRACES_SAMPLER_ARG=0.1                              # optional: keep 1 in 10
+```
+
+Each request is a span named by its method and route, continuing the
+caller's trace when it sends a `traceparent` header; the response's
+`Traceresponse` header names the trace. A prediction a worker answers
+adds `worker predict` on the console and `predict on worker` on the
+worker, in the same trace, and a training run is a trace of its own
+(`training run`, then `train here`, `worker train` or `worker train
+group`, and `train on worker` on each worker). Renting a GPU is a `rent
+a GPU` span, and a rented GPU sends its own spans to the same collector
+as `mimir-rented-gpu`, so the collector must be reachable from the
+provider's network. Services are named `mimir-standalone`,
+`mimir-console` and `mimir-worker` unless `OTEL_SERVICE_NAME` says
+otherwise. With tracing on, log lines also carry `trace_id` and
+`span_id`. `OTEL_SDK_DISABLED=true` turns it off.
 
 ### Webhooks
 

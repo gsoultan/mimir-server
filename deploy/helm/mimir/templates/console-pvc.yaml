@@ -1,0 +1,19 @@
+{{- if and .Values.console.persistence.enabled (not .Values.console.persistence.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "mimir.fullname" . }}-data
+  labels:
+    {{- include "mimir.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - {{ .Values.console.persistence.accessMode }}
+  {{- with .Values.console.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.console.persistence.size }}
+{{- end }}

@@ -1,0 +1,10 @@
+apiVersion: v2
+name: mimir
+description: mimir-server on Kubernetes - the console (web app and API) and workers that run and teach models, with worker autoscaling.
+type: application
+version: 0.1.0
+# The mimir-server release the chart was written for; image.tag defaults to it.
+appVersion: "0.4.1"
+home: https://github.com/gsoultan/mimir-server
+sources:
+  - https://github.com/gsoultan/mimir-server

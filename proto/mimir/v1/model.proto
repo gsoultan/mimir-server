@@ -79,6 +79,31 @@ service ModelService {
   // whichever is likelier: everywhere it answers, from Predict, batch
   // scoring and trials to browsers it runs in. A percent of 0 turns it off.
   rpc SetModelCutoff(SetModelCutoffRequest) returns (SetModelCutoffResponse);
+  // ListKnownAnswers returns a table model's known answers: answers it
+  // gives without being asked, to every question whose fields hold the
+  // values each one matches.
+  rpc ListKnownAnswers(ListKnownAnswersRequest) returns (ListKnownAnswersResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // SaveKnownAnswer adds a known answer, or changes one when its id is
+  // set. It takes effect at once, on every Predict.
+  rpc SaveKnownAnswer(SaveKnownAnswerRequest) returns (SaveKnownAnswerResponse);
+  // DeleteKnownAnswer removes a known answer.
+  rpc DeleteKnownAnswer(DeleteKnownAnswerRequest) returns (DeleteKnownAnswerResponse);
+  // ListTestQuestions returns a table model's test questions: questions
+  // with the answer its people expect, which every new version answers
+  // before it may go live.
+  rpc ListTestQuestions(ListTestQuestionsRequest) returns (ListTestQuestionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // SaveTestQuestion adds a test question, or changes one when its id is
+  // set.
+  rpc SaveTestQuestion(SaveTestQuestionRequest) returns (SaveTestQuestionResponse);
+  // DeleteTestQuestion removes a test question.
+  rpc DeleteTestQuestion(DeleteTestQuestionRequest) returns (DeleteTestQuestionResponse);
+  // RunTestQuestions has one of a model's versions answer its test
+  // questions, without known answers, and says which it got right.
+  rpc RunTestQuestions(RunTestQuestionsRequest) returns (RunTestQuestionsResponse);
   // CheckGroups splits how often a model that reads table rows is right by
   // the groups in one column of its examples (a region, a branch, an age
   // band), on the rows its run kept aside for scoring, and says which
@@ -96,6 +121,118 @@ service ModelService {
   rpc ListReviews(ListReviewsRequest) returns (ListReviewsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+}
+
+// KnownAnswer is an answer a table model gives without being asked, to
+// every question whose fields hold each of match's values (compared
+// without case or the spaces around them). When several match, the one
+// naming the most columns wins.
+message KnownAnswer {
+  string id = 1;
+  // match is column name to value; at least one.
+  map<string, string> match = 2;
+  // label is the answer of a model that picks one; a number model's is
+  // value.
+  string label = 3;
+  double value = 4;
+  // note says why, for the people who look after the model.
+  string note = 5;
+  // hits is how many questions it answered; last_hit_time when it last
+  // did, unset when never.
+  int64 hits = 6;
+  google.protobuf.Timestamp last_hit_time = 7;
+  google.protobuf.Timestamp create_time = 8;
+}
+
+message ListKnownAnswersRequest {
+  string model_id = 1;
+}
+
+message ListKnownAnswersResponse {
+  repeated KnownAnswer known_answers = 1;
+}
+
+message SaveKnownAnswerRequest {
+  string model_id = 1;
+  // known_answer is added when its id is empty, and changed otherwise;
+  // its hits are kept.
+  KnownAnswer known_answer = 2;
+}
+
+message SaveKnownAnswerResponse {
+  KnownAnswer known_answer = 1;
+}
+
+message DeleteKnownAnswerRequest {
+  string model_id = 1;
+  string id = 2;
+}
+
+message DeleteKnownAnswerResponse {}
+
+// TestQuestion is a question for a table model with the answer its
+// people expect: label for a model that picks one, value for a number
+// model, right when within 10% of it.
+message TestQuestion {
+  string id = 1;
+  map<string, string> fields = 2;
+  string label = 3;
+  double value = 4;
+  string note = 5;
+  google.protobuf.Timestamp create_time = 6;
+}
+
+message ListTestQuestionsRequest {
+  string model_id = 1;
+}
+
+message ListTestQuestionsResponse {
+  repeated TestQuestion test_questions = 1;
+}
+
+message SaveTestQuestionRequest {
+  string model_id = 1;
+  // test_question is added when its id is empty, and changed otherwise.
+  TestQuestion test_question = 2;
+}
+
+message SaveTestQuestionResponse {
+  TestQuestion test_question = 1;
+}
+
+message DeleteTestQuestionRequest {
+  string model_id = 1;
+  string id = 2;
+}
+
+message DeleteTestQuestionResponse {}
+
+message RunTestQuestionsRequest {
+  string model_id = 1;
+  // version_id is the version to ask (ListModelVersions); empty means the
+  // one answering now.
+  string version_id = 2;
+}
+
+// TestResult is how a version answered one test question.
+message TestResult {
+  string test_question_id = 1;
+  // label or value is the version's answer.
+  string label = 2;
+  double value = 3;
+  bool right = 4;
+  // error says why it couldn't answer; right is false then.
+  string error = 5;
+}
+
+message RunTestQuestionsResponse {
+  string version_id = 1;
+  int32 version_number = 2;
+  // right of total questions it got right, results one per question in
+  // the order ListTestQuestions gives.
+  int32 right = 3;
+  int32 total = 4;
+  repeated TestResult results = 5;
 }
 
 // ModelTrial is a version of a model tried on some of its questions.
@@ -896,6 +1033,10 @@ message PredictResponse {
   repeated Detail details = 10;
   // outline is what a model that outlines things in photos found.
   Outline outline = 11;
+  // known_answer_id is set when the answer is one of the model's known
+  // answers (ModelService.ListKnownAnswers) rather than the model's own:
+  // the model wasn't asked, and the answer's probability is 1.
+  string known_answer_id = 12;
 }
 
 // Outline is, for each pixel of the photo stretched to width by height,
