@@ -235,6 +235,15 @@ service TrainingService {
   }
   // CreateJob queues a training run. The server runs queued jobs in order.
   rpc CreateJob(CreateJobRequest) returns (CreateJobResponse);
+  // AdviseKind recommends a kind of model for a table, from what its
+  // columns and answers look like and what matters most to the person.
+  rpc AdviseKind(AdviseKindRequest) returns (AdviseKindResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // QuickTest teaches each kind of table model on a sample of a table and
+  // ranks them, in about a minute. The result is kept, so asking again
+  // returns it at once.
+  rpc QuickTest(QuickTestRequest) returns (QuickTestResponse);
   // EstimateJob guesses how long a run would take, and what it would cost
   // on a rented GPU, from how long earlier runs of the same model type
   // took for their number of examples, wherever they ran.
@@ -1085,3 +1094,97 @@ message DeleteJobRequest {
 }
 
 message DeleteJobResponse {}
+
+message AdviseKindRequest {
+  string dataset_id = 1;
+  // goal is "best" (the most right answers, the default), "explain"
+  // (answers people can see the reasons for) or "small" (small and fast).
+  string goal = 2;
+  // number says the model answers the answer column as a number.
+  bool number = 3;
+}
+
+message AdviseKindResponse {
+  TableProfile profile = 1;
+  // kinds are the table kinds, the recommended one first.
+  repeated KindAdvice kinds = 2;
+  // test is the quick test, when one was run on this dataset.
+  QuickTestResult test = 3;
+}
+
+// TableProfile is what the recommendation read from a table.
+message TableProfile {
+  int64 rows = 1;
+  int32 inputs = 2;
+  int32 categories = 3;
+  int32 texts = 4;
+  int32 numbers = 5;
+  // empty is the share of input cells with nothing in them.
+  double empty = 6;
+  bool number = 7;
+  // labels counts the answers; rare is the share of the least common,
+  // rare_label.
+  int32 labels = 8;
+  double rare = 9;
+  string rare_label = 10;
+  // gives_away names columns each of whose values goes with one answer.
+  repeated string gives_away = 11;
+  // dated names the column rows are dated by, if any.
+  string dated = 12;
+}
+
+// KindAdvice is one kind of model and how well it fits a table.
+message KindAdvice {
+  string architecture = 1;
+  // family is "boost", "forest", "linear", "svm", "knn" or "bayes".
+  string family = 2;
+  repeated KindReason reasons = 3;
+  repeated KindReason warnings = 4;
+  // poor says it is a bad fit for this table.
+  bool poor = 5;
+}
+
+// KindReason is one sentence for or against a kind: a code the web app
+// words in the person's language, and the values it needs.
+message KindReason {
+  string code = 1;
+  int64 n = 2;
+  int64 of = 3;
+  double share = 4;
+  string name = 5;
+}
+
+message QuickTestRequest {
+  string dataset_id = 1;
+  bool number = 2;
+}
+
+message QuickTestResponse {
+  QuickTestResult test = 1;
+}
+
+message QuickTestResult {
+  // rows is how many of the table's of rows it was taught on.
+  int64 rows = 1;
+  int64 of = 2;
+  // number says scores are R²; else baseline is the share always giving
+  // baseline_label gets right.
+  bool number = 3;
+  double baseline = 4;
+  string baseline_label = 5;
+  repeated QuickTry tries = 6;
+  // close says the best two are too close to call.
+  bool close = 7;
+}
+
+// QuickTry is one kind in a quick test: plain is the share right (or R²)
+// on rows it didn't learn from, low and high the range it likely falls in.
+message QuickTry {
+  string family = 1;
+  string architecture = 2;
+  double plain = 3;
+  double low = 4;
+  double high = 5;
+  int64 millis = 6;
+  bool failed = 7;
+}

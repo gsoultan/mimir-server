@@ -148,6 +148,8 @@ var Required = map[string]Permission{
 	"/mimir.v1.TrainingService/GetJob":                  ModelsWrite,
 	"/mimir.v1.TrainingService/CreateJob":               ModelsWrite,
 	"/mimir.v1.TrainingService/EstimateJob":             ModelsWrite,
+	"/mimir.v1.TrainingService/AdviseKind":              ModelsWrite,
+	"/mimir.v1.TrainingService/QuickTest":               ModelsWrite,
 	"/mimir.v1.TrainingService/CancelJob":               ModelsWrite,
 	"/mimir.v1.TrainingService/ResumeJob":               ModelsWrite,
 	"/mimir.v1.TrainingService/DeleteJob":               ModelsWrite,

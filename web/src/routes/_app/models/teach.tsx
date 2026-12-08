@@ -4,7 +4,7 @@ import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconBucket, IconCheck, IconDatabase, IconFileSpreadsheet, IconFileZip, IconFolder, IconNumbers, IconSparkles, IconTable } from "@tabler/icons-react";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
@@ -13,12 +13,13 @@ import { message } from "../../../api/client";
 import type { SavedConnection } from "../../../api/gen/mimir/v1/connection_pb";
 import type { DataCheck as Check } from "../../../api/gen/mimir/v1/template_pb";
 import { DatasetKind, DatasetService, TrainingService, type Dataset } from "../../../api/gen/mimir/v1/training_pb";
-import { allDatasetQueries, allTrainingQueries, listArchitectures, listDatasets, listModels, listTemplates, whoAmI } from "../../../api/queries";
+import { adviseKind, allDatasetQueries, allTrainingQueries, listArchitectures, listDatasets, listModels, listTemplates, whoAmI } from "../../../api/queries";
 import { ColumnPicker } from "../../../components/ColumnPicker";
 import { ConnectionPicker } from "../../../components/Connections";
 import { QueryEditor } from "../../../components/QueryBuilder";
 import { DataCheck } from "../../../components/DataCheck";
 import { MakeRows } from "../../../components/MakeRows";
+import { adviceScores, KindAdvice, reasonText, type Goal } from "../../../components/KindAdvice";
 import { ModelShape } from "../../../components/ModelShape";
 import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
@@ -159,6 +160,10 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const [dataset, setDataset] = useState<Dataset>();
   const [check, setCheck] = useState<Check>();
   const [arch, setArch] = useState("");
+  // goal is what matters most when picking a kind for a table; touched
+  // says the person picked a kind, so the recommendation no longer moves it.
+  const [goal, setGoal] = useState<Goal>("best");
+  const [touched, setTouched] = useState(false);
   const [startFrom, setStartFrom] = useState("");
   const [size, setSize] = useState<Size>("medium");
   const [shapeSteps, setShapeSteps] = useState<Step[]>([]);
@@ -336,9 +341,19 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const allowed = archs.architectures.filter((a) => dataset?.architectures.includes(a.name) && (role ? a.name === search.arch : !a.target));
   // The kind to suggest, first in the list: trying several and keeping
   // the best, else what the server offers first.
-  const suggested = (allowed.find((a) => a.name.endsWith("-auto")) ?? allowed[0])?.name ?? "";
+  // For a table taught from scratch, the kind the data and the goal
+  // point to, settled by a quick test when one was run.
+  const advisable = dataset?.kind === DatasetKind.TABLE && !tpl && !role && allowed.some((a) => /^(table|number)-(boost|forest|linear|svm|knn|bayes)$/.test(a.name));
+  const { data: advice } = useQuery({ ...adviseKind(dataset?.id ?? "", goal, !!dataset?.numberTarget), enabled: advisable });
+  const advised = advisable ? advice?.kinds.find((k) => allowed.some((a) => a.name === k.architecture)) : undefined;
+  const quick = adviceScores(advisable ? advice : undefined);
+  useEffect(() => {
+    if (advised && !touched) setArch(advised.architecture);
+  }, [advised?.architecture, touched]); // eslint-disable-line react-hooks/exhaustive-deps
+  const suggested = advised?.architecture ?? (allowed.find((a) => a.name.endsWith("-auto")) ?? allowed[0])?.name ?? "";
   const ordered = [...allowed].sort((a, b) => Number(b.name === suggested) - Number(a.name === suggested));
   const why = (a: typeof allowed[number]) => a.name !== suggested ? undefined
+    : advised && advised.reasons[0] ? reasonText(advised.reasons[0], !!dataset?.numberTarget)
     : a.name.endsWith("-auto") ? t("Tries several kinds on your rows and keeps the one that scores best. The safe choice when you're not sure; it takes a little longer.")
     : allowed.length > 1 ? t("The usual choice for this kind of data.") : undefined;
   const chosenArch = archs.architectures.find((a) => a.name === arch);
@@ -547,15 +562,20 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 <Text size="sm">{t("The template picked the kind of model for you:")}{" "}<b>{chosenArch?.title}</b>. {chosenArch?.description}</Text>
               </Card>
             ) : (
-              <Radio.Group value={arch} onChange={setArch} label={t("What kind of model?")} description={allowed.length > 1 ? t("The recommended one suits most tables. The others are for when you know what you want, or want to see why it answers as it does.") : undefined} mt="md">
+              <>
+              {advisable && dataset && (
+                <KindAdvice datasetId={dataset.id} number={!!dataset.numberTarget} goal={goal} onGoal={(g) => { setGoal(g); setTouched(false); }} advice={advice} chosen={arch}
+                  onUse={(a) => { setArch(a); setTouched(true); }} />
+              )}
+              <Radio.Group value={arch} onChange={(v) => { setArch(v); setTouched(true); }} label={advisable ? t("The kind it will learn with") : t("What kind of model?")} description={advisable ? t("Change it here if you like. Best of several tries every kind while it teaches, and takes longer.") : allowed.length > 1 ? t("The recommended one suits most tables. The others are for when you know what you want, or want to see why it answers as it does.") : undefined} mt="md">
                 <Stack gap="sm" mt="sm">
                   {ordered.filter((a) => moreKinds || allowed.length <= 2 || a.name === suggested || a.name === arch).map((a) => (
                     <Radio.Card key={a.name} value={a.name} radius="md" p="md">
                       <Group wrap="nowrap" align="flex-start">
                         <Radio.Indicator />
                         <div>
-                          <Group gap="xs"><Text fw={600}>{a.title}</Text>{a.name === suggested && allowed.length > 1 && <Badge size="sm">{t("Recommended")}</Badge>}{a.output === "number" && <Badge size="sm" variant="light" color="orange">{t("Answers a number")}</Badge>}{a.custom && <Badge size="sm" variant="light" color="grape">{t("Your own code")}</Badge>}</Group>
-                          {why(a) && <Text size="sm" fw={500} c="teal.8">{why(a)}</Text>}
+                          <Group gap="xs"><Text fw={600}>{a.title}</Text>{a.name === suggested && allowed.length > 1 && <Badge size="sm">{t("Recommended")}</Badge>}{a.output === "number" && <Badge size="sm" variant="light" color="orange">{t("Answers a number")}</Badge>}{a.custom && <Badge size="sm" variant="light" color="grape">{t("Your own code")}</Badge>}{quick.has(a.name) && <Badge size="sm" variant="default">{dataset?.numberTarget ? t("Quick test: R² {v}", { v: quick.get(a.name)!.toFixed(2) }) : t("Quick test: {n} in 100", { n: Math.round(quick.get(a.name)! * 100) })}</Badge>}</Group>
+                          {why(a) && <Text size="sm" fw={500} c="var(--mantine-color-teal-text)">{why(a)}</Text>}
                           <Text size="sm" c="dimmed">{a.description}</Text>
                         </div>
                       </Group>
@@ -568,6 +588,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                   )}
                 </Stack>
               </Radio.Group>
+              </>
             )}
             {chosenArch && !chosenArch.learned && earlier.length > 0 && (
               <Select

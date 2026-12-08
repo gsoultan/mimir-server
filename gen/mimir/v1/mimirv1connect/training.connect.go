@@ -81,6 +81,12 @@ const (
 	// TrainingServiceCreateJobProcedure is the fully-qualified name of the TrainingService's CreateJob
 	// RPC.
 	TrainingServiceCreateJobProcedure = "/mimir.v1.TrainingService/CreateJob"
+	// TrainingServiceAdviseKindProcedure is the fully-qualified name of the TrainingService's
+	// AdviseKind RPC.
+	TrainingServiceAdviseKindProcedure = "/mimir.v1.TrainingService/AdviseKind"
+	// TrainingServiceQuickTestProcedure is the fully-qualified name of the TrainingService's QuickTest
+	// RPC.
+	TrainingServiceQuickTestProcedure = "/mimir.v1.TrainingService/QuickTest"
 	// TrainingServiceEstimateJobProcedure is the fully-qualified name of the TrainingService's
 	// EstimateJob RPC.
 	TrainingServiceEstimateJobProcedure = "/mimir.v1.TrainingService/EstimateJob"
@@ -553,6 +559,13 @@ type TrainingServiceClient interface {
 	GetJob(context.Context, *connect.Request[v1.GetJobRequest]) (*connect.Response[v1.GetJobResponse], error)
 	// CreateJob queues a training run. The server runs queued jobs in order.
 	CreateJob(context.Context, *connect.Request[v1.CreateJobRequest]) (*connect.Response[v1.CreateJobResponse], error)
+	// AdviseKind recommends a kind of model for a table, from what its
+	// columns and answers look like and what matters most to the person.
+	AdviseKind(context.Context, *connect.Request[v1.AdviseKindRequest]) (*connect.Response[v1.AdviseKindResponse], error)
+	// QuickTest teaches each kind of table model on a sample of a table and
+	// ranks them, in about a minute. The result is kept, so asking again
+	// returns it at once.
+	QuickTest(context.Context, *connect.Request[v1.QuickTestRequest]) (*connect.Response[v1.QuickTestResponse], error)
 	// EstimateJob guesses how long a run would take, and what it would cost
 	// on a rented GPU, from how long earlier runs of the same model type
 	// took for their number of examples, wherever they ran.
@@ -607,6 +620,19 @@ func NewTrainingServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			httpClient,
 			baseURL+TrainingServiceCreateJobProcedure,
 			connect.WithSchema(trainingServiceMethods.ByName("CreateJob")),
+			connect.WithClientOptions(opts...),
+		),
+		adviseKind: connect.NewClient[v1.AdviseKindRequest, v1.AdviseKindResponse](
+			httpClient,
+			baseURL+TrainingServiceAdviseKindProcedure,
+			connect.WithSchema(trainingServiceMethods.ByName("AdviseKind")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		quickTest: connect.NewClient[v1.QuickTestRequest, v1.QuickTestResponse](
+			httpClient,
+			baseURL+TrainingServiceQuickTestProcedure,
+			connect.WithSchema(trainingServiceMethods.ByName("QuickTest")),
 			connect.WithClientOptions(opts...),
 		),
 		estimateJob: connect.NewClient[v1.EstimateJobRequest, v1.EstimateJobResponse](
@@ -668,6 +694,8 @@ type trainingServiceClient struct {
 	listJobs    *connect.Client[v1.ListJobsRequest, v1.ListJobsResponse]
 	getJob      *connect.Client[v1.GetJobRequest, v1.GetJobResponse]
 	createJob   *connect.Client[v1.CreateJobRequest, v1.CreateJobResponse]
+	adviseKind  *connect.Client[v1.AdviseKindRequest, v1.AdviseKindResponse]
+	quickTest   *connect.Client[v1.QuickTestRequest, v1.QuickTestResponse]
 	estimateJob *connect.Client[v1.EstimateJobRequest, v1.EstimateJobResponse]
 	cancelJob   *connect.Client[v1.CancelJobRequest, v1.CancelJobResponse]
 	resumeJob   *connect.Client[v1.ResumeJobRequest, v1.ResumeJobResponse]
@@ -691,6 +719,16 @@ func (c *trainingServiceClient) GetJob(ctx context.Context, req *connect.Request
 // CreateJob calls mimir.v1.TrainingService.CreateJob.
 func (c *trainingServiceClient) CreateJob(ctx context.Context, req *connect.Request[v1.CreateJobRequest]) (*connect.Response[v1.CreateJobResponse], error) {
 	return c.createJob.CallUnary(ctx, req)
+}
+
+// AdviseKind calls mimir.v1.TrainingService.AdviseKind.
+func (c *trainingServiceClient) AdviseKind(ctx context.Context, req *connect.Request[v1.AdviseKindRequest]) (*connect.Response[v1.AdviseKindResponse], error) {
+	return c.adviseKind.CallUnary(ctx, req)
+}
+
+// QuickTest calls mimir.v1.TrainingService.QuickTest.
+func (c *trainingServiceClient) QuickTest(ctx context.Context, req *connect.Request[v1.QuickTestRequest]) (*connect.Response[v1.QuickTestResponse], error) {
+	return c.quickTest.CallUnary(ctx, req)
 }
 
 // EstimateJob calls mimir.v1.TrainingService.EstimateJob.
@@ -739,6 +777,13 @@ type TrainingServiceHandler interface {
 	GetJob(context.Context, *connect.Request[v1.GetJobRequest]) (*connect.Response[v1.GetJobResponse], error)
 	// CreateJob queues a training run. The server runs queued jobs in order.
 	CreateJob(context.Context, *connect.Request[v1.CreateJobRequest]) (*connect.Response[v1.CreateJobResponse], error)
+	// AdviseKind recommends a kind of model for a table, from what its
+	// columns and answers look like and what matters most to the person.
+	AdviseKind(context.Context, *connect.Request[v1.AdviseKindRequest]) (*connect.Response[v1.AdviseKindResponse], error)
+	// QuickTest teaches each kind of table model on a sample of a table and
+	// ranks them, in about a minute. The result is kept, so asking again
+	// returns it at once.
+	QuickTest(context.Context, *connect.Request[v1.QuickTestRequest]) (*connect.Response[v1.QuickTestResponse], error)
 	// EstimateJob guesses how long a run would take, and what it would cost
 	// on a rented GPU, from how long earlier runs of the same model type
 	// took for their number of examples, wherever they ran.
@@ -789,6 +834,19 @@ func NewTrainingServiceHandler(svc TrainingServiceHandler, opts ...connect.Handl
 		TrainingServiceCreateJobProcedure,
 		svc.CreateJob,
 		connect.WithSchema(trainingServiceMethods.ByName("CreateJob")),
+		connect.WithHandlerOptions(opts...),
+	)
+	trainingServiceAdviseKindHandler := connect.NewUnaryHandler(
+		TrainingServiceAdviseKindProcedure,
+		svc.AdviseKind,
+		connect.WithSchema(trainingServiceMethods.ByName("AdviseKind")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	trainingServiceQuickTestHandler := connect.NewUnaryHandler(
+		TrainingServiceQuickTestProcedure,
+		svc.QuickTest,
+		connect.WithSchema(trainingServiceMethods.ByName("QuickTest")),
 		connect.WithHandlerOptions(opts...),
 	)
 	trainingServiceEstimateJobHandler := connect.NewUnaryHandler(
@@ -850,6 +908,10 @@ func NewTrainingServiceHandler(svc TrainingServiceHandler, opts ...connect.Handl
 			trainingServiceGetJobHandler.ServeHTTP(w, r)
 		case TrainingServiceCreateJobProcedure:
 			trainingServiceCreateJobHandler.ServeHTTP(w, r)
+		case TrainingServiceAdviseKindProcedure:
+			trainingServiceAdviseKindHandler.ServeHTTP(w, r)
+		case TrainingServiceQuickTestProcedure:
+			trainingServiceQuickTestHandler.ServeHTTP(w, r)
 		case TrainingServiceEstimateJobProcedure:
 			trainingServiceEstimateJobHandler.ServeHTTP(w, r)
 		case TrainingServiceCancelJobProcedure:
@@ -885,6 +947,14 @@ func (UnimplementedTrainingServiceHandler) GetJob(context.Context, *connect.Requ
 
 func (UnimplementedTrainingServiceHandler) CreateJob(context.Context, *connect.Request[v1.CreateJobRequest]) (*connect.Response[v1.CreateJobResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.TrainingService.CreateJob is not implemented"))
+}
+
+func (UnimplementedTrainingServiceHandler) AdviseKind(context.Context, *connect.Request[v1.AdviseKindRequest]) (*connect.Response[v1.AdviseKindResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.TrainingService.AdviseKind is not implemented"))
+}
+
+func (UnimplementedTrainingServiceHandler) QuickTest(context.Context, *connect.Request[v1.QuickTestRequest]) (*connect.Response[v1.QuickTestResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.TrainingService.QuickTest is not implemented"))
 }
 
 func (UnimplementedTrainingServiceHandler) EstimateJob(context.Context, *connect.Request[v1.EstimateJobRequest]) (*connect.Response[v1.EstimateJobResponse], error) {
