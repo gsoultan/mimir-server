@@ -10,6 +10,7 @@ import { message } from "../../../../api/client";
 import { VisitService, type VisitForecast } from "../../../../api/gen/mimir/v1/visit_pb";
 import { allVisitQueries, getVisitForecast, whoAmI } from "../../../../api/queries";
 import { CsvDrop, type CsvFile } from "../../../../components/CsvDrop";
+import { andList, DaysOffPreview } from "../../../../components/DaysOff";
 import { ForecastProof } from "../../../../components/ForecastProof";
 import { AnchorLink, ButtonLink } from "../../../../components/links";
 import { Page } from "../../../../components/Page";
@@ -19,7 +20,7 @@ import { ago, percent } from "../../../../lib/format";
 import { forecastState, forecastTeaching, forecastTone } from "../../../../lib/forecasts";
 import { forecastKey, useUsedBy } from "../../../../lib/usedby";
 import { historyChoices } from "../../../../lib/visits";
-import { t } from "../../../../i18n";
+import { locale, t } from "../../../../i18n";
 
 export const Route = createFileRoute("/_app/visits/forecasts/$id")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(getVisitForecast(params.id)),
@@ -94,7 +95,7 @@ function ForecastPage() {
           </Stack>
         </Card>
       )}
-      {canChange && (!fromDB || !f.promosQuery) && <NewerOrders f={f} busy={busy} files={!fromDB} onDone={refresh} />}
+      {canChange && (!fromDB || !f.promosQuery || !f.daysOffQuery) && <NewerOrders f={f} busy={busy} files={!fromDB} onDone={refresh} />}
       <UsedBy uses={usedBy.get(forecastKey(f.id)) ?? []} />
     </Page>
   );
@@ -106,12 +107,17 @@ function NewerOrders({ f, busy, files, onDone }: { f: VisitForecast; busy: boole
   const [orders, setOrders] = useState<CsvFile>();
   const [visits, setVisits] = useState<CsvFile>();
   const [promos, setPromos] = useState<CsvFile>();
+  const [daysOff, setDaysOff] = useState<CsvFile>();
   const [teach, setTeach] = useState(true);
+  // A forecast that reads promos or days off from its database changes
+  // them there.
+  const promoFile = files || !f.promosQuery, daysOffFile = files || !f.daysOffQuery;
   const renew = useMutation(VisitService.method.renewVisitForecast, {
     onSuccess: async () => {
       setOrders(undefined);
       setVisits(undefined);
       setPromos(undefined);
+      setDaysOff(undefined);
       await onDone();
       notifications.show({ message: teach ? t("Read the newer files. It is learning from them now.") : t("Read the newer files. Teach it again to use them.") });
     },
@@ -119,11 +125,12 @@ function NewerOrders({ f, busy, files, onDone }: { f: VisitForecast; busy: boole
   return (
     <Card withBorder padding="lg">
       <Stack gap="sm">
-        <Title order={2}>{files ? t("Newer orders") : t("Promo list")}</Title>
+        <Title order={2}>{files ? t("Newer orders") : promoFile && daysOffFile ? t("Promo list and days off") : promoFile ? t("Promo list") : t("Days off")}</Title>
         <Text size="sm" c="dimmed">{files
           ? t("This forecast learned from files you uploaded. When you have newer ones, upload them here: it reads them, learns again, and its plans keep using it. To learn every week on its own, read the orders from a database instead.")
-          : t("Upload a promo list to learn who joins promos and to offer the next one. Each new list replaces the last.")}</Text>
-        <SimpleGrid cols={{ base: 1, sm: files ? 3 : 1 }} spacing="sm">
+          : promoFile ? t("Upload a promo list to learn who joins promos and to offer the next one. Each new list replaces the last.")
+            : t("Upload the days off: holidays for everyone, and salesperson_id for one person's leave. Each new list replaces the last.")}</Text>
+        <SimpleGrid cols={{ base: 1, sm: (files ? 2 : 0) + (promoFile ? 1 : 0) + (daysOffFile ? 1 : 0) }} spacing="sm">
           {files && (
             <Stack gap={4}>
               <Text size="sm" fw={500}>{t("Orders")}</Text>
@@ -136,16 +143,25 @@ function NewerOrders({ f, busy, files, onDone }: { f: VisitForecast; busy: boole
               <CsvDrop file={visits} onFile={setVisits} hint={t("customer_id, visit_date, outcome")} />
             </Stack>
           )}
-          <Stack gap={4}>
-            <Text size="sm" fw={500}>{f.promos ? t("Promos (optional; the old list stays if left out)") : t("Promos (optional)")}</Text>
-            <CsvDrop file={promos} onFile={setPromos} hint={t("promo, start_date, end_date")} />
-          </Stack>
+          {promoFile && (
+            <Stack gap={4}>
+              <Text size="sm" fw={500}>{f.promos ? t("Promos (optional; the old list stays if left out)") : t("Promos (optional)")}</Text>
+              <CsvDrop file={promos} onFile={setPromos} hint={t("promo, start_date, end_date")} />
+            </Stack>
+          )}
+          {daysOffFile && (
+            <Stack gap={4}>
+              <Text size="sm" fw={500}>{f.daysOff ? t("Days off (optional; the old list stays if left out)") : t("Days off (optional)")}</Text>
+              <CsvDrop file={daysOff} onFile={setDaysOff} hint={t("date, end_date, salesperson_id, name")} />
+            </Stack>
+          )}
         </SimpleGrid>
+        {daysOff && <DaysOffPreview csv={daysOff.csv} />}
         <Switch label={t("Teach it again on them")} checked={teach} onChange={(e) => setTeach(e.currentTarget.checked)} />
         {renew.error && <Alert color="red" icon={<IconAlertCircle />}>{message(renew.error)}</Alert>}
         <Group justify="flex-end">
-          <Button leftSection={<IconUpload size={18} />} disabled={(!orders && !promos) || busy} loading={renew.isPending}
-            onClick={() => renew.mutate({ id: f.id, ordersCsv: orders?.csv, visitsCsv: visits?.csv, promosCsv: promos?.csv, teach })}>{files ? t("Upload newer files") : t("Upload the promo list")}</Button>
+          <Button leftSection={<IconUpload size={18} />} disabled={(!orders && !promos && !daysOff) || busy} loading={renew.isPending}
+            onClick={() => renew.mutate({ id: f.id, ordersCsv: orders?.csv, visitsCsv: visits?.csv, promosCsv: promos?.csv, daysOffCsv: daysOff?.csv, teach })}>{files ? t("Upload newer files") : promoFile && daysOffFile ? t("Upload them") : promoFile ? t("Upload the promo list") : t("Upload the days off")}</Button>
         </Group>
       </Stack>
     </Card>
@@ -185,9 +201,37 @@ function Found({ f }: { f: VisitForecast }) {
           {found.promoLift > 0 && <List.Item>{t("During promos, customers order about {x} times their usual amount.", { x: found.promoLift.toLocaleString() })}</List.Item>}
           {found.promoList === 0 && found.promoNames > 0 && <List.Item>{t("The orders name {n} promos. Add a promo list with start and end dates, and the forecast learns from them too.", { n: found.promoNames.toLocaleString() })}</List.Item>}
           {found.skipped > 0 && <List.Item>{t("{n} rows couldn't be read (no customer or no date) and were left out.", { n: found.skipped.toLocaleString() })}</List.Item>}
+          {!f.daysOff && <List.Item>{t("Add days off, such as holidays and leave, and the forecast learns what the days around them do; plans leave them out.")}</List.Item>}
         </List>
+        {f.daysOff && <DaysOffFound found={found} />}
       </Stack>
     </Card>
+  );
+}
+
+// DaysOffFound is what the days-off list shows: how many days off the
+// history has, how orders move around the biggest one, and what's coming.
+function DaysOffFound({ found }: { found: NonNullable<VisitForecast["findings"]> }) {
+  const soon = found.daysOffSoonDates.map((d) => new Date(d + "T00:00:00").toLocaleDateString(locale, { day: "numeric", month: "short" }));
+  const pct = (x: number) => `${x >= 1 ? "+" : "−"}${Math.round(Math.abs(x - 1) * 100)}%`;
+  return (
+    <Stack gap="sm">
+      <Title order={3}>{t("Days off")}</Title>
+      <SimpleGrid cols={{ base: 1, sm: 3 }} spacing={{ base: "xs", sm: "md" }}>
+        <StatTile value={found.daysOff.toLocaleString()} label={found.daysOff === 1 ? t("day off in the history") : t("days off in the history")}
+          hint={found.leaveDays > 0 ? t("for everyone; {n} more for one person", { n: found.leaveDays.toLocaleString() }) : t("for everyone")} />
+        {found.dayOffName && found.dayOffBefore > 0
+          ? <StatTile value={pct(found.dayOffBefore)} label={t("orders in the 2 weeks before {name}", { name: found.dayOffName })} hint={found.dayOffAfter > 0 ? t("then {pct} the week after", { pct: pct(found.dayOffAfter) }) : undefined} />
+          : <StatTile value="–" label={t("orders around the days off")} hint={t("Not enough history around a named day off to tell yet")} />}
+        <StatTile value={found.daysOffSoon.toLocaleString()} label={found.daysOffSoon === 1 ? t("day off in the next 31 days") : t("days off in the next 31 days")}
+          hint={soon.length > 0 ? andList(soon) : undefined} />
+      </SimpleGrid>
+      <List size="sm" c="dimmed" spacing={4}>
+        <List.Item>{t("The forecast counts the working days in each window and the days to and from the nearest day off, so it learns what holidays do to orders.")}</List.Item>
+        <List.Item>{t("A window with fewer working days expects fewer orders, and plans don't visit anyone on a day off.")}</List.Item>
+        {found.leaveDays > 0 && <List.Item>{t("One person's leave doesn't change what customers order, so it's used only when visits are planned.")}</List.Item>}
+      </List>
+    </Stack>
   );
 }
 
@@ -202,6 +246,7 @@ function Teaching({ f, busy }: { f: VisitForecast; busy: boolean }) {
           <StatusPill tone={forecastTone(f)}>{forecastState(f)}</StatusPill>
         </Group>
         <Text size="sm" c="dimmed">{t("Two models, from snapshots of every customer each week: will they order within the next 1 to 31 days, and how much when they do. A plan asks both for its own days, from tomorrow, and visits first the customers worth the most: chance times amount, more for customers ordering less or who stopped.")}</Text>
+        {f.daysOff && <Text size="sm" c="dimmed">{t("Both also read the days off around each window.")}</Text>}
         {busy && <Progress value={100} color="violet" animated aria-label={t("Learning")} />}
         {f.teaches > 0 && (
           <SimpleGrid cols={{ base: 1, sm: 3 }} spacing={{ base: "xs", sm: "md" }}>

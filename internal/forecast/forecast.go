@@ -133,6 +133,9 @@ type History struct {
 	// PromoList is the promos a promo list gave, past and coming; nil
 	// without one. Plans read them from SetPromos.
 	PromoList []Promo
+	// DaysOff are the days nobody works, and one salesperson's leave, a
+	// days-off list gave, past and coming; nil without one.
+	DaysOff []DayOff
 
 	mu    sync.Mutex
 	pairs *together // made on the first Suggest
@@ -441,15 +444,34 @@ type Features struct {
 	// promos behind most of each. Not read by the models.
 	PromoShare90, PromoShareBefore float64
 	Promo90, PromoBefore           string
+
+	// With a days-off list: WorkDays is how many days of the window
+	// aren't a day off for everyone; ToDayOff the days to the next day
+	// off (0 when today is one) and SinceDayOff the days since the last,
+	// each up to 60.
+	WorkDays, ToDayOff, SinceDayOff float64
+	daysOff                         bool
 }
 
-// Columns are the columns f gives a model: FeatureColumns, and the promo
-// columns with a promo list.
+// Columns are the columns f gives a model: FeatureColumns, the promo
+// columns with a promo list, and the days-off columns with a days-off
+// list.
 func (f Features) Columns() []string {
-	if f.promos {
-		return append(slices.Clone(FeatureColumns), PromoColumns...)
+	return modelColumns(f.promos, f.daysOff)
+}
+
+func modelColumns(promos, daysOff bool) []string {
+	if !promos && !daysOff {
+		return FeatureColumns
 	}
-	return FeatureColumns
+	cols := slices.Clone(FeatureColumns)
+	if promos {
+		cols = append(cols, PromoColumns...)
+	}
+	if daysOff {
+		cols = append(cols, DaysOffColumns...)
+	}
+	return cols
 }
 
 // Values are f's numbers in the order of Columns.
@@ -457,6 +479,9 @@ func (f Features) Values() []float64 {
 	v := []float64{f.SinceOrder, f.Gap, f.Orders30, f.Orders90, f.Total90, f.AvgAmount, f.Trend, f.Due, f.SinceVisit, f.Visits30, f.VisitNoOrder, f.LastYear}
 	if f.promos {
 		v = append(v, f.PromoDays, f.Joined, f.PromoRatio)
+	}
+	if f.daysOff {
+		v = append(v, f.WorkDays, f.ToDayOff, f.SinceDayOff)
 	}
 	return v
 }

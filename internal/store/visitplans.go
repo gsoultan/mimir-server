@@ -167,6 +167,29 @@ type VisitPlanSettings struct {
 	OfferKm       float64 `json:"offer_km,omitempty"`
 	OfferBranch   string  `json:"offer_branch,omitempty"`
 	OfferSameKind bool    `json:"offer_same_kind,omitempty"`
+	// DaysOffFrom says where dates off come from, on top of SkipWeekdays:
+	// "" none, "forecast" ForecastID's days-off list, "query" DaysOffQuery
+	// on the customers' database, read each run, or "upload" DaysOff.
+	DaysOffFrom  string       `json:"days_off_from,omitempty"`
+	DaysOffQuery string       `json:"days_off_query,omitempty"`
+	DaysOff      []PlanDayOff `json:"days_off,omitempty"`
+}
+
+// Where a plan's dates off come from.
+const (
+	DaysOffFromForecast = "forecast"
+	DaysOffFromQuery    = "query"
+	DaysOffFromUpload   = "upload"
+)
+
+// PlanDayOff is a day, or days in a row (End "" for one), nobody works;
+// or, with Salesperson, that one salesperson doesn't. Dates are
+// YYYY-MM-DD.
+type PlanDayOff struct {
+	Date        string `json:"date"`
+	End         string `json:"end,omitempty"`
+	Salesperson string `json:"salesperson,omitempty"`
+	Name        string `json:"name,omitempty"`
 }
 
 // PlanSalesperson is a salesperson a plan is made for.
@@ -202,6 +225,11 @@ type VisitPlanSummary struct {
 	NeedLook int64
 	Warnings []string
 	Areas    []AreaCount
+	// DaysOff are the days off the run kept clear, for everyone or one
+	// salesperson; WorkDays how many of its days were planned for
+	// everyone.
+	DaysOff  []PlanDayOff
+	WorkDays int64
 }
 
 // AreaCount is how many salespeople an area has.
@@ -240,6 +268,10 @@ type SalespersonDetail struct {
 	Target float64 `json:"target,omitempty"`
 	Sold   float64 `json:"sold,omitempty"`
 	Behind bool    `json:"behind,omitempty"`
+	// WorkDays is how many of the plan's days they work, and Off their
+	// own days off in it (leave), not the team's.
+	WorkDays int          `json:"work_days,omitempty"`
+	Off      []PlanDayOff `json:"off,omitempty"`
 }
 
 // PlanDay is one day of a salesperson's visits.
@@ -317,6 +349,8 @@ func (s *Store) fromVisitPlan(r visitplan.Row) (VisitPlan, error) {
 	}
 	var areas []AreaCount
 	json.Unmarshal(r.Areas, &areas) // a bad one only loses the counts
+	var off []PlanDayOff
+	json.Unmarshal(r.DaysOff, &off) // a bad one only loses the days off
 	return VisitPlan{
 		ID: r.ID, Name: r.Name, ModelID: r.ModelID, DatasetID: r.DatasetID,
 		Driver: r.Driver, DSN: dsn, ConnectionID: r.ConnectionID, CustomersQuery: r.CustomersQuery, SalespeopleQuery: r.SalespeopleQuery,
@@ -325,6 +359,7 @@ func (s *Store) fromVisitPlan(r visitplan.Row) (VisitPlan, error) {
 			StartDate: r.StartDate, EndDate: r.EndDate, Customers: r.Customers, LeftOut: r.LeftOut,
 			Unassigned: r.Unassigned, Unplaced: r.Unplaced, Failed: r.Failed, Salespeople: r.Salespeople,
 			Visits: r.Visits, Km: r.Km, Covered: r.Covered, NeedLook: r.NeedLook, Warnings: fromStrs(r.Warnings), Areas: areas,
+			DaysOff: off, WorkDays: r.WorkDays,
 		},
 		CreatedBy: r.CreatedBy, Created: r.CreateTime.UTC(), Started: timeOf(r.StartTime), Ended: timeOf(r.EndTime),
 		TeamID: r.TeamID.V, RepeatSeconds: r.RepeatSeconds, Schedule: scheduleOf(r.Schedule), NextRun: timeOf(r.NextRun), Runs: r.Runs,
@@ -527,11 +562,20 @@ func (s *Store) FinishVisitPlan(ctx context.Context, id string, sum VisitPlanSum
 				if err != nil {
 					return err
 				}
+				leave := sp.Detail.Off
+				if leave == nil {
+					leave = []PlanDayOff{}
+				}
+				off, err := json.Marshal(leave)
+				if err != nil {
+					return err
+				}
 				rows = append(rows, visitplansalesperson.Row{
 					ID: rid, CreateTime: t, PlanID: id, SalespersonID: sp.SalespersonID, Name: sp.Name, Area: sp.Area,
 					SearchText: strings.ToLower(sp.SalespersonID + " " + sp.Name + " " + sp.Area),
 					Customers:  sp.Customers, Visits: sp.Visits, Km: sp.Km, Covered: sp.Covered,
 					LikelyLeft: sp.LikelyLeft, Problem: sp.Problem, NeedLook: sp.NeedLook, Detail: detail,
+					WorkDays: int64(sp.Detail.WorkDays), DaysOff: off,
 				})
 			}
 			for len(rows) > 0 {
@@ -547,6 +591,13 @@ func (s *Store) FinishVisitPlan(ctx context.Context, id string, sum VisitPlanSum
 			}
 			if sum.Areas == nil {
 				areas = []byte("[]")
+			}
+			daysOff, err := json.Marshal(sum.DaysOff)
+			if err != nil {
+				return err
+			}
+			if sum.DaysOff == nil {
+				daysOff = []byte("[]")
 			}
 			m.SetStatus(int32(JobSucceeded))
 			m.SetError("")
@@ -564,6 +615,8 @@ func (s *Store) FinishVisitPlan(ctx context.Context, id string, sum VisitPlanSum
 			m.SetNeedLook(sum.NeedLook)
 			m.SetWarnings(strs(sum.Warnings))
 			m.SetAreas(areas)
+			m.SetDaysOff(daysOff)
+			m.SetWorkDays(sum.WorkDays)
 			m.SetRuns(r.Runs + 1)
 		}
 		if r.RepeatSeconds > 0 {
@@ -678,6 +731,10 @@ func fromPlanSalesperson(r visitplansalesperson.Row, detail bool) SalespersonPla
 	if detail {
 		json.Unmarshal(r.Detail, &sp.Detail) // a bad one reads as no days
 	}
+	// The list reads these from their own columns, without the days.
+	sp.Detail.WorkDays = int(r.WorkDays)
+	sp.Detail.Off = nil
+	json.Unmarshal(r.DaysOff, &sp.Detail.Off)
 	return sp
 }
 

@@ -61,6 +61,7 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 		return nil, err
 	}
 	oq, vq, pq := strings.TrimSpace(msg.GetOrdersQuery()), strings.TrimSpace(msg.GetVisitsQuery()), strings.TrimSpace(msg.GetPromosQuery())
+	dq := strings.TrimSpace(msg.GetDaysOffQuery())
 	conn, connID, err := s.useConnection(ctx, msg.GetConnection())
 	if err != nil {
 		return nil, err
@@ -76,6 +77,13 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 	}
 	if len(promos) > 0 && pq != "" {
 		return nil, invalid("Give the promos one way: a CSV file or a database query.")
+	}
+	daysOff := msg.GetDaysOffCsv()
+	if len(daysOff) > maxCSVBytes {
+		return nil, invalid("That file is too big. Tables up to %d MB work here; for more, read them from a database.", maxCSVBytes>>20)
+	}
+	if len(daysOff) > 0 && dq != "" {
+		return nil, invalid("Give the days off one way: a CSV file or a database query.")
 	}
 	switch {
 	case len(msg.GetOrdersCsv()) > 0 && oq != "":
@@ -105,6 +113,12 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 				return nil, err
 			}
 		}
+		if dq != "" {
+			if daysOff, err = s.fetchRows(ctx, conn, dq, forecast.MaxDaysOff); err != nil {
+				return nil, err
+			}
+		}
+		fc.DaysOffQuery = dq
 		fc.Driver, fc.DSN, fc.OrdersQuery, fc.VisitsQuery, fc.PromosQuery, fc.ConnectionID = conn.GetDriver(), strings.TrimSpace(conn.GetDsn()), oq, vq, pq, connID
 	default:
 		return nil, invalid("Give the orders: a CSV file or a database query.")
@@ -120,7 +134,13 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 	if pq != "" && conn == nil {
 		return nil, invalid("Read the promos from the same database as the orders, or upload them as a file.")
 	}
+	if dq != "" && conn == nil {
+		return nil, invalid("Read the days off from the same database as the orders, or upload them as a file.")
+	}
 	h, err := readRecent(orders, visits, promos, fc.HistoryMonths)
+	if err == nil {
+		err = addDaysOff(h, daysOff, dq != "")
+	}
 	if err != nil {
 		return nil, invalid("%s.", capital(err.Error()))
 	}
@@ -135,6 +155,11 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 	}
 	if fc, err = s.store.CreateVisitForecast(ctx, fc, keepOrders, keepVisits, keepPromos); err != nil {
 		return nil, s.internal(ctx, err)
+	}
+	if len(msg.GetDaysOffCsv()) > 0 {
+		if err := s.store.SetVisitForecastDaysOff(fc.ID, msg.GetDaysOffCsv()); err != nil {
+			return nil, s.internal(ctx, err)
+		}
 	}
 	s.audit(ctx, p.Actor(), "visit_forecast.created", fc.Name, fmt.Sprintf("%d orders of %d customers", found.Orders, found.Customers))
 	if msg.GetTeach() && found.Problem == "" {
@@ -263,12 +288,24 @@ func (s *Service) RenewVisitForecast(ctx context.Context, req *connect.Request[m
 	if err != nil {
 		return nil, err
 	}
-	onlyPromos := len(msg.GetOrdersCsv()) == 0 && len(msg.GetVisitsCsv()) == 0 && len(msg.GetPromosCsv()) > 0
+	// onlyPromos: only the promo list or the days-off list is new.
+	onlyPromos := len(msg.GetOrdersCsv()) == 0 && len(msg.GetVisitsCsv()) == 0 && (len(msg.GetPromosCsv()) > 0 || len(msg.GetDaysOffCsv()) > 0)
 	if !fc.Upload() && !onlyPromos {
 		return nil, invalid("This forecast reads its orders from a database, so it gets newer ones by itself. Teach it again, or let it learn every week.")
 	}
-	if !fc.Upload() && fc.PromosQuery != "" {
+	if !fc.Upload() && fc.PromosQuery != "" && len(msg.GetPromosCsv()) > 0 {
 		return nil, invalid("This forecast reads its promos from the database. Change them there.")
+	}
+	if !fc.Upload() && fc.DaysOffQuery != "" && len(msg.GetDaysOffCsv()) > 0 {
+		return nil, invalid("This forecast reads its days off from the database. Change them there.")
+	}
+	if len(msg.GetDaysOffCsv()) > maxCSVBytes {
+		return nil, invalid("That file is too big. Tables up to %d MB work here; for more, read them from a database.", maxCSVBytes>>20)
+	}
+	if b := msg.GetDaysOffCsv(); len(b) > 0 {
+		if _, err := forecast.ReadDaysOff(b); err != nil {
+			return nil, invalid("%s.", capital(err.Error()))
+		}
 	}
 	if len(msg.GetOrdersCsv()) == 0 && !onlyPromos {
 		return nil, invalid("Give the newer orders as a CSV file.")
@@ -284,6 +321,11 @@ func (s *Service) RenewVisitForecast(ctx context.Context, req *connect.Request[m
 		promos = nil
 	} else if _, err := forecast.ReadPromos(promos); err != nil {
 		return nil, invalid("%s.", capital(err.Error()))
+	}
+	if b := msg.GetDaysOffCsv(); len(b) > 0 {
+		if err := s.store.SetVisitForecastDaysOff(fc.ID, b); err != nil {
+			return nil, s.internal(ctx, err)
+		}
 	}
 	var h *forecast.History
 	if onlyPromos {
@@ -306,7 +348,12 @@ func (s *Service) RenewVisitForecast(ctx context.Context, req *connect.Request[m
 		if readPromos == nil {
 			readPromos, _ = os.ReadFile(s.store.VisitForecastPromosPath(fc.ID)) // the old promos, if any
 		}
-		if h, err = readRecent(orders, read, readPromos, fc.HistoryMonths); err != nil {
+		h, err = readRecent(orders, read, readPromos, fc.HistoryMonths)
+		if err == nil {
+			daysOff, _ := os.ReadFile(s.store.VisitForecastDaysOffPath(fc.ID)) // the days off, if any
+			err = addDaysOff(h, daysOff, false)
+		}
+		if err != nil {
 			return nil, invalid("%s.", capital(err.Error()))
 		}
 	}
@@ -366,7 +413,8 @@ func (s *Service) DeleteVisitForecast(ctx context.Context, req *connect.Request[
 func (s *Service) GetVisitForecastExample(_ context.Context, _ *connect.Request[mimirv1.GetVisitForecastExampleRequest]) (*connect.Response[mimirv1.GetVisitForecastExampleResponse], error) {
 	orders, visits, promos := forecast.Example(forecast.Day(time.Now()))
 	return connect.NewResponse(&mimirv1.GetVisitForecastExampleResponse{OrdersCsv: orders, VisitsCsv: visits, PromosCsv: promos,
-		OrdersName: "example-orders.csv", VisitsName: "example-visits.csv", PromosName: "example-promos.csv"}), nil
+		OrdersName: "example-orders.csv", VisitsName: "example-visits.csv", PromosName: "example-promos.csv",
+		DaysOffCsv: forecast.ExampleDaysOff(forecast.Day(time.Now())), DaysOffName: "example-days-off.csv"}), nil
 }
 
 // getVisitForecast returns a forecast of the caller's team.
@@ -391,7 +439,8 @@ func (s *Service) getVisitForecast(ctx context.Context, id string) (store.VisitF
 // upload, or fetched again. It returns why it can't, for people.
 func (s *Service) forecastHistory(ctx context.Context, fc store.VisitForecast) (*forecast.History, string) {
 	var orders, visits, promos []byte
-	promos, _ = os.ReadFile(s.store.VisitForecastPromosPath(fc.ID)) // an uploaded promo list, if any
+	promos, _ = os.ReadFile(s.store.VisitForecastPromosPath(fc.ID))    // an uploaded promo list, if any
+	daysOff, _ := os.ReadFile(s.store.VisitForecastDaysOffPath(fc.ID)) // an uploaded days-off list, if any
 	if fc.Upload() {
 		var err error
 		if orders, err = os.ReadFile(s.store.VisitForecastOrdersPath(fc.ID)); err != nil {
@@ -418,12 +467,40 @@ func (s *Service) forecastHistory(ctx context.Context, fc store.VisitForecast) (
 			}
 			promos = r.CSV()
 		}
+		if fc.DaysOffQuery != "" {
+			r, err := dbsource.Fetch(ctx, fc.Driver, fc.DSN, fc.DaysOffQuery, forecast.MaxDaysOff, s.store.RefuseOwnDatabase)
+			if err != nil {
+				return nil, fmt.Sprintf("The days off query didn't give rows: %v", strings.TrimPrefix(err.Error(), "dbsource: bad query: "))
+			}
+			daysOff = r.CSV()
+		}
 	}
 	h, err := readRecent(orders, visits, promos, fc.HistoryMonths)
+	if err == nil {
+		err = addDaysOff(h, daysOff, fc.DaysOffQuery != "")
+	}
 	if err != nil {
 		return nil, capital(err.Error()) + "."
 	}
 	return h, ""
+}
+
+// addDaysOff gives h the days-off list b, when there is one. A query
+// that gives no rows is still a days-off list, of none: the forecast was
+// taught to read them.
+func addDaysOff(h *forecast.History, b []byte, asked bool) error {
+	if len(b) == 0 {
+		if asked {
+			h.SetDaysOff([]forecast.DayOff{})
+		}
+		return nil
+	}
+	ds, err := forecast.ReadDaysOff(b)
+	if err != nil {
+		return err
+	}
+	h.SetDaysOff(ds)
+	return nil
 }
 
 // forecastTaught starts the description of the models a sales forecast
@@ -616,6 +693,15 @@ func (s *Service) visitForecastProto(ctx context.Context, fc store.VisitForecast
 			PromoNames: int32(found.PromoNames), PromoList: int32(found.Promos), PromosSoon: int32(found.PromosSoon), PromoLift: found.PromoLift,
 		},
 		PromosQuery: fc.PromosQuery, Promos: found.Promos > 0,
+		DaysOffQuery: fc.DaysOffQuery, DaysOff: found.DaysOff != nil,
+	}
+	if d := found.DaysOff; d != nil {
+		f := out.Findings
+		f.DaysOff, f.LeaveDays, f.DaysOffSoon, f.DaysOffSoonDates = int32(d.Days), int32(d.Leave), int32(d.SoonCount), d.Soon
+		f.DayOffName, f.DayOffBefore, f.DayOffAfter = d.Name, d.Before, d.After
+		for _, c := range d.Coming {
+			f.DaysOffComing = append(f.DaysOffComing, dayOffProto(storeDayOff(c)))
+		}
 	}
 	if !fc.Upload() {
 		out.Source, out.SourceDetail = "database", fc.Driver+": "+fc.OrdersQuery

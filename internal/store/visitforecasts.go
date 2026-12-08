@@ -44,6 +44,9 @@ type VisitForecast struct {
 	// PromosQuery reads the promo list from the database; an uploaded
 	// one is a file (VisitForecastPromosPath).
 	PromosQuery string
+	// DaysOffQuery reads the days-off list from the database; an
+	// uploaded one is a file (VisitForecastDaysOffPath).
+	DaysOffQuery string
 	// Findings are what the history showed, as JSON.
 	Findings []byte
 	// ChanceJobID and AmountJobID are the last teaching's runs;
@@ -86,6 +89,24 @@ func (s *Store) VisitForecastVisitsPath(id string) string {
 	return filepath.Join(s.VisitForecastDir(), id+".visits.csv")
 }
 
+// VisitForecastDaysOffPath is where a forecast's uploaded days-off list
+// is kept.
+func (s *Store) VisitForecastDaysOffPath(id string) string {
+	return filepath.Join(s.VisitForecastDir(), id+".daysoff.csv")
+}
+
+// SetVisitForecastDaysOff keeps an uploaded days-off list for a forecast,
+// in place of the one before.
+func (s *Store) SetVisitForecastDaysOff(id string, daysOff []byte) error {
+	if err := os.MkdirAll(s.VisitForecastDir(), 0o700); err != nil {
+		return fmt.Errorf("store: visit forecast folder: %w", err)
+	}
+	if err := writeFileAtomic(s.VisitForecastDaysOffPath(id), daysOff); err != nil {
+		return fmt.Errorf("store: write visit forecast days off: %w", err)
+	}
+	return nil
+}
+
 // VisitForecastPromosPath is where a forecast's uploaded promo list is
 // kept.
 func (s *Store) VisitForecastPromosPath(id string) string {
@@ -98,7 +119,7 @@ func (s *Store) fromVisitForecast(r visitforecast.Row) (VisitForecast, error) {
 		return VisitForecast{}, err
 	}
 	return VisitForecast{
-		ID: r.ID, Name: r.Name, Driver: r.Driver, DSN: dsn, ConnectionID: r.ConnectionID, OrdersQuery: r.OrdersQuery, VisitsQuery: r.VisitsQuery, PromosQuery: r.PromosQuery,
+		ID: r.ID, Name: r.Name, Driver: r.Driver, DSN: dsn, ConnectionID: r.ConnectionID, OrdersQuery: r.OrdersQuery, VisitsQuery: r.VisitsQuery, PromosQuery: r.PromosQuery, DaysOffQuery: r.DaysOffQuery,
 		Findings: r.Findings, ChanceJobID: r.ChanceJobID, AmountJobID: r.AmountJobID,
 		ChanceModelID: r.ChanceModelID, AmountModelID: r.AmountModelID, Error: r.Error, CreatedBy: r.CreatedBy,
 		Created: r.CreateTime.UTC(), TaughtAt: timeOf(r.TaughtAt), Teaches: r.Teaches,
@@ -149,6 +170,7 @@ func (s *Store) CreateVisitForecast(ctx context.Context, f VisitForecast, orders
 	n.SetOrdersQuery(f.OrdersQuery)
 	n.SetVisitsQuery(f.VisitsQuery)
 	n.SetPromosQuery(f.PromosQuery)
+	n.SetDaysOffQuery(f.DaysOffQuery)
 	n.SetFindings(f.Findings)
 	n.SetCreatedBy(f.CreatedBy)
 	n.SetRepeatSeconds(f.RepeatSeconds)
@@ -328,7 +350,7 @@ func (s *Store) DeleteVisitForecast(ctx context.Context, id string) error {
 }
 
 func (s *Store) removeVisitForecastFiles(id string) error {
-	for _, p := range []string{s.VisitForecastOrdersPath(id), s.VisitForecastVisitsPath(id), s.VisitForecastPromosPath(id)} {
+	for _, p := range []string{s.VisitForecastOrdersPath(id), s.VisitForecastVisitsPath(id), s.VisitForecastPromosPath(id), s.VisitForecastDaysOffPath(id)} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

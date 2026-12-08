@@ -32,6 +32,7 @@ type Row struct {
 	OrdersQuery   string
 	VisitsQuery   string
 	PromosQuery   string
+	DaysOffQuery  string
 	Findings      runtime.JSON
 	ChanceJobID   string
 	AmountJobID   string
@@ -47,7 +48,7 @@ type Row struct {
 	Proof         runtime.JSON
 }
 
-const nCols = 23
+const nCols = 24
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -134,27 +135,29 @@ func (q *Query) cursor(col uint32, r Row) {
 		ok = runtime.Stash(q.strs[:], &q.ns, r.VisitsQuery)
 	case 9:
 		ok = runtime.Stash(q.strs[:], &q.ns, r.PromosQuery)
-	case 11:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.ChanceJobID)
+	case 10:
+		ok = runtime.Stash(q.strs[:], &q.ns, r.DaysOffQuery)
 	case 12:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.AmountJobID)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.ChanceJobID)
 	case 13:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.ChanceModelID)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.AmountJobID)
 	case 14:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.AmountModelID)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.ChanceModelID)
 	case 15:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.Error)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.AmountModelID)
 	case 16:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.CreatedBy)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.Error)
 	case 17:
-		ok = runtime.Stash(q.tims[:], &q.ntm, r.TaughtAt.V)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.CreatedBy)
 	case 18:
-		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.Teaches))
+		ok = runtime.Stash(q.tims[:], &q.ntm, r.TaughtAt.V)
 	case 19:
-		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.RepeatSeconds))
+		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.Teaches))
 	case 20:
-		ok = runtime.Stash(q.tims[:], &q.ntm, r.NextRun.V)
+		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.RepeatSeconds))
 	case 21:
+		ok = runtime.Stash(q.tims[:], &q.ntm, r.NextRun.V)
+	case 22:
 		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.HistoryMonths))
 	}
 	q.over = q.over || !ok
@@ -312,19 +315,20 @@ var (
 	OrdersQuery   = TextCol{7}
 	VisitsQuery   = TextCol{8}
 	PromosQuery   = TextCol{9}
-	Findings      = JSONCol{10}
-	ChanceJobID   = TextCol{11}
-	AmountJobID   = TextCol{12}
-	ChanceModelID = TextCol{13}
-	AmountModelID = TextCol{14}
-	Error         = TextCol{15}
-	CreatedBy     = TextCol{16}
-	TaughtAt      = NullTimeCol{17}
-	Teaches       = Int64Col{18}
-	RepeatSeconds = Int64Col{19}
-	NextRun       = NullTimeCol{20}
-	HistoryMonths = Int64Col{21}
-	Proof         = JSONCol{22}
+	DaysOffQuery  = TextCol{10}
+	Findings      = JSONCol{11}
+	ChanceJobID   = TextCol{12}
+	AmountJobID   = TextCol{13}
+	ChanceModelID = TextCol{14}
+	AmountModelID = TextCol{15}
+	Error         = TextCol{16}
+	CreatedBy     = TextCol{17}
+	TaughtAt      = NullTimeCol{18}
+	Teaches       = Int64Col{19}
+	RepeatSeconds = Int64Col{20}
+	NextRun       = NullTimeCol{21}
+	HistoryMonths = Int64Col{22}
+	Proof         = JSONCol{23}
 )
 
 // TextCol addresses a text column.
@@ -603,20 +607,20 @@ func (q *Query) leaf(p Pred) {
 	case runtime.ArglessOp(p.op):
 	case runtime.ListOp(p.op):
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 22:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23:
 			ok = runtime.Stash(q.anyStr[:], &q.nas, p.anyStr)
-		case 18, 19, 21:
+		case 19, 20, 22:
 			ok = runtime.Stash(q.anyI64[:], &q.nai64, p.anyI64)
 		}
 	default:
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17:
 			ok = runtime.Stash(q.strs[:], &q.ns, p.str)
-		case 1, 17, 20:
+		case 1, 18, 21:
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
-		case 10, 22:
+		case 11, 23:
 			ok = runtime.Stash(q.jsns[:], &q.njs, p.jsn)
-		case 18, 19, 21:
+		case 19, 20, 22:
 			ok = runtime.Stash(q.nums[:], &q.nn, p.num)
 		}
 	}
@@ -763,6 +767,20 @@ func (q Query) PromosQueryNotIn(v ...string) Query       { return q.Where(Promos
 func (q Query) PromosQueryHasPrefix(v string) Query      { return q.Where(PromosQuery.HasPrefix(v)) }
 func (q Query) PromosQueryHasSuffix(v string) Query      { return q.Where(PromosQuery.HasSuffix(v)) }
 func (q Query) PromosQueryContains(v string) Query       { return q.Where(PromosQuery.Contains(v)) }
+func (q Query) DaysOffQueryEq(v string) Query            { return q.Where(DaysOffQuery.Eq(v)) }
+func (q Query) DaysOffQueryNotEq(v string) Query         { return q.Where(DaysOffQuery.NotEq(v)) }
+func (q Query) DaysOffQueryGt(v string) Query            { return q.Where(DaysOffQuery.Gt(v)) }
+func (q Query) DaysOffQueryGte(v string) Query           { return q.Where(DaysOffQuery.Gte(v)) }
+func (q Query) DaysOffQueryLt(v string) Query            { return q.Where(DaysOffQuery.Lt(v)) }
+func (q Query) DaysOffQueryLte(v string) Query           { return q.Where(DaysOffQuery.Lte(v)) }
+func (q Query) DaysOffQueryEqLower(v string) Query       { return q.Where(DaysOffQuery.EqLower(v)) }
+func (q Query) DaysOffQueryLike(v string) Query          { return q.Where(DaysOffQuery.Like(v)) }
+func (q Query) DaysOffQueryILike(v string) Query         { return q.Where(DaysOffQuery.ILike(v)) }
+func (q Query) DaysOffQueryIn(v ...string) Query         { return q.Where(DaysOffQuery.In(v...)) }
+func (q Query) DaysOffQueryNotIn(v ...string) Query      { return q.Where(DaysOffQuery.NotIn(v...)) }
+func (q Query) DaysOffQueryHasPrefix(v string) Query     { return q.Where(DaysOffQuery.HasPrefix(v)) }
+func (q Query) DaysOffQueryHasSuffix(v string) Query     { return q.Where(DaysOffQuery.HasSuffix(v)) }
+func (q Query) DaysOffQueryContains(v string) Query      { return q.Where(DaysOffQuery.Contains(v)) }
 func (q Query) FindingsContains(v runtime.JSON) Query    { return q.Where(Findings.Contains(v)) }
 func (q Query) FindingsContainedBy(v runtime.JSON) Query { return q.Where(Findings.ContainedBy(v)) }
 func (q Query) FindingsHasAnyKey(v ...string) Query      { return q.Where(Findings.HasAnyKey(v...)) }
@@ -900,7 +918,7 @@ func (q Query) ProofHasAllKeys(v ...string) Query        { return q.Where(Proof.
 func (q Query) ProofTextLikeAny(v ...string) Query       { return q.Where(Proof.TextLikeAny(v...)) }
 func (q Query) ProofIsEmpty() Query                      { return q.Where(Proof.IsEmpty()) }
 
-const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof" FROM "visit_forecasts"`
+const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof" FROM "visit_forecasts"`
 const countPrefix = `SELECT count(*) FROM "visit_forecasts"`
 const existsPrefix = `SELECT 1 FROM "visit_forecasts"`
 const existsSuffix = ` LIMIT 1`
@@ -945,6 +963,7 @@ var orderTable = [nCols][4]string{
 	{"\"orders_query\"", "\"orders_query\" DESC", "\"orders_query\" ASC NULLS FIRST", "\"orders_query\" DESC NULLS LAST"},
 	{"\"visits_query\"", "\"visits_query\" DESC", "\"visits_query\" ASC NULLS FIRST", "\"visits_query\" DESC NULLS LAST"},
 	{"\"promos_query\"", "\"promos_query\" DESC", "\"promos_query\" ASC NULLS FIRST", "\"promos_query\" DESC NULLS LAST"},
+	{"\"days_off_query\"", "\"days_off_query\" DESC", "\"days_off_query\" ASC NULLS FIRST", "\"days_off_query\" DESC NULLS LAST"},
 	{"\"findings\"", "\"findings\" DESC", "\"findings\" ASC NULLS FIRST", "\"findings\" DESC NULLS LAST"},
 	{"\"chance_job_id\"", "\"chance_job_id\" DESC", "\"chance_job_id\" ASC NULLS FIRST", "\"chance_job_id\" DESC NULLS LAST"},
 	{"\"amount_job_id\"", "\"amount_job_id\" DESC", "\"amount_job_id\" ASC NULLS FIRST", "\"amount_job_id\" DESC NULLS LAST"},
@@ -973,6 +992,7 @@ var identTable = [nCols]string{
 	"\"orders_query\"",
 	"\"visits_query\"",
 	"\"promos_query\"",
+	"\"days_off_query\"",
 	"\"findings\"",
 	"\"chance_job_id\"",
 	"\"amount_job_id\"",
@@ -1008,7 +1028,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [23][34]runtime.Frag{
+var fragTable = [24][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -1163,6 +1183,22 @@ var fragTable = [23][34]runtime.Frag{
 		runtime.OpTextHasPrefix: {A: "\"promos_query\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
 		runtime.OpTextHasSuffix: {A: "\"promos_query\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
 		runtime.OpTextContains:  {A: "\"promos_query\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+	},
+	{ // days_off_query
+		runtime.OpEq:            {A: "\"days_off_query\" = $"},
+		runtime.OpNotEq:         {A: "\"days_off_query\" <> $"},
+		runtime.OpGt:            {A: "\"days_off_query\" > $"},
+		runtime.OpGte:           {A: "\"days_off_query\" >= $"},
+		runtime.OpLt:            {A: "\"days_off_query\" < $"},
+		runtime.OpLte:           {A: "\"days_off_query\" <= $"},
+		runtime.OpEqLower:       {A: "lower(\"days_off_query\") = lower($", B: ")"},
+		runtime.OpLike:          {A: "\"days_off_query\" LIKE $"},
+		runtime.OpILike:         {A: "\"days_off_query\" ILIKE $"},
+		runtime.OpIn:            {A: "\"days_off_query\" = ANY($", B: ")"},
+		runtime.OpNotIn:         {A: "\"days_off_query\" <> ALL($", B: ")"},
+		runtime.OpTextHasPrefix: {A: "\"days_off_query\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+		runtime.OpTextHasSuffix: {A: "\"days_off_query\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
+		runtime.OpTextContains:  {A: "\"days_off_query\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
 	},
 	{ // findings
 		runtime.OpJSONContains:    {A: "\"findings\" @> $"},
@@ -1407,7 +1443,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\" FROM \"visit_forecasts\""
+	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\" FROM \"visit_forecasts\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1577,34 +1613,35 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 	r.OrdersQuery = sl.Str(rv[7])
 	r.VisitsQuery = sl.Str(rv[8])
 	r.PromosQuery = sl.Str(rv[9])
-	r.Findings = runtime.JSON(runtime.JSONB(rv[10], sl))
-	r.ChanceJobID = sl.Str(rv[11])
-	r.AmountJobID = sl.Str(rv[12])
-	r.ChanceModelID = sl.Str(rv[13])
-	r.AmountModelID = sl.Str(rv[14])
-	r.Error = sl.Str(rv[15])
-	r.CreatedBy = sl.Str(rv[16])
-	if b := rv[17]; b != nil && len(b) != 8 {
+	r.DaysOffQuery = sl.Str(rv[10])
+	r.Findings = runtime.JSON(runtime.JSONB(rv[11], sl))
+	r.ChanceJobID = sl.Str(rv[12])
+	r.AmountJobID = sl.Str(rv[13])
+	r.ChanceModelID = sl.Str(rv[14])
+	r.AmountModelID = sl.Str(rv[15])
+	r.Error = sl.Str(rv[16])
+	r.CreatedBy = sl.Str(rv[17])
+	if b := rv[18]; b != nil && len(b) != 8 {
 		return runtime.ShapeErr("taught_at", "timestamptz", 8, b)
 	}
-	r.TaughtAt = runtime.Nullable(rv[17], runtime.Timestamptz)
-	if len(rv[18]) != 8 {
-		return runtime.ShapeErr("teaches", "int8", 8, rv[18])
-	}
-	r.Teaches = runtime.Int8(rv[18])
+	r.TaughtAt = runtime.Nullable(rv[18], runtime.Timestamptz)
 	if len(rv[19]) != 8 {
-		return runtime.ShapeErr("repeat_seconds", "int8", 8, rv[19])
+		return runtime.ShapeErr("teaches", "int8", 8, rv[19])
 	}
-	r.RepeatSeconds = runtime.Int8(rv[19])
-	if b := rv[20]; b != nil && len(b) != 8 {
+	r.Teaches = runtime.Int8(rv[19])
+	if len(rv[20]) != 8 {
+		return runtime.ShapeErr("repeat_seconds", "int8", 8, rv[20])
+	}
+	r.RepeatSeconds = runtime.Int8(rv[20])
+	if b := rv[21]; b != nil && len(b) != 8 {
 		return runtime.ShapeErr("next_run", "timestamptz", 8, b)
 	}
-	r.NextRun = runtime.Nullable(rv[20], runtime.Timestamptz)
-	if len(rv[21]) != 8 {
-		return runtime.ShapeErr("history_months", "int8", 8, rv[21])
+	r.NextRun = runtime.Nullable(rv[21], runtime.Timestamptz)
+	if len(rv[22]) != 8 {
+		return runtime.ShapeErr("history_months", "int8", 8, rv[22])
 	}
-	r.HistoryMonths = runtime.Int8(rv[21])
-	r.Proof = runtime.JSON(runtime.JSONB(rv[22], sl))
+	r.HistoryMonths = runtime.Int8(rv[22])
+	r.Proof = runtime.JSON(runtime.JSONB(rv[23], sl))
 	return nil
 }
 
@@ -1654,21 +1691,21 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		case runtime.ListOp(op):
 			switch t.Col() {
-			case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 22:
+			case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23:
 				v = runtime.Bind(v, b.anyStr[:], q.anyStr[:], &nas)
-			case 18, 19, 21:
+			case 19, 20, 22:
 				v = runtime.Bind(v, b.anyI64[:], q.anyI64[:], &nai64)
 			}
 			continue
 		}
 		switch t.Col() {
-		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17:
 			v = runtime.Bind(v, b.strs[:], q.strs[:], &ns)
-		case 1, 17, 20:
+		case 1, 18, 21:
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
-		case 10, 22:
+		case 11, 23:
 			v = runtime.Bind(v, b.jsns[:], q.jsns[:], &njs)
-		case 18, 19, 21:
+		case 19, 20, 22:
 			v = runtime.Bind(v, b.nums[:], q.nums[:], &nn)
 		}
 	}
@@ -1877,7 +1914,7 @@ func (q Query) Prepare(b *Binder) (string, []any) {
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "visit_forecasts" ("id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23) RETURNING "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof"`
+const insertSQL = `INSERT INTO "visit_forecasts" ("id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24) RETURNING "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof"`
 
 const updatePrefix = `UPDATE "visit_forecasts" SET `
 const deletePrefix = `DELETE FROM "visit_forecasts"`
@@ -1986,22 +2023,23 @@ const (
 	iOrdersQuery   uint64 = 1 << 7
 	iVisitsQuery   uint64 = 1 << 8
 	iPromosQuery   uint64 = 1 << 9
-	iFindings      uint64 = 1 << 10
-	iChanceJobID   uint64 = 1 << 11
-	iAmountJobID   uint64 = 1 << 12
-	iChanceModelID uint64 = 1 << 13
-	iAmountModelID uint64 = 1 << 14
-	iError         uint64 = 1 << 15
-	iCreatedBy     uint64 = 1 << 16
-	iTaughtAt      uint64 = 1 << 17
-	iTeaches       uint64 = 1 << 18
-	iRepeatSeconds uint64 = 1 << 19
-	iNextRun       uint64 = 1 << 20
-	iHistoryMonths uint64 = 1 << 21
-	iProof         uint64 = 1 << 22
+	iDaysOffQuery  uint64 = 1 << 10
+	iFindings      uint64 = 1 << 11
+	iChanceJobID   uint64 = 1 << 12
+	iAmountJobID   uint64 = 1 << 13
+	iChanceModelID uint64 = 1 << 14
+	iAmountModelID uint64 = 1 << 15
+	iError         uint64 = 1 << 16
+	iCreatedBy     uint64 = 1 << 17
+	iTaughtAt      uint64 = 1 << 18
+	iTeaches       uint64 = 1 << 19
+	iRepeatSeconds uint64 = 1 << 20
+	iNextRun       uint64 = 1 << 21
+	iHistoryMonths uint64 = 1 << 22
+	iProof         uint64 = 1 << 23
 )
 
-const nInsertable = 23
+const nInsertable = 24
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -2015,6 +2053,7 @@ var insCols = [nInsertable]string{
 	"\"orders_query\"",
 	"\"visits_query\"",
 	"\"promos_query\"",
+	"\"days_off_query\"",
 	"\"findings\"",
 	"\"chance_job_id\"",
 	"\"amount_job_id\"",
@@ -2036,7 +2075,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"visit_forecasts\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -2055,7 +2094,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -2329,30 +2368,32 @@ func (n *Ins) insertArgs(args []any) []any {
 		case 9:
 			args = append(args, n.row.PromosQuery)
 		case 10:
-			args = append(args, n.row.Findings.OrNull())
+			args = append(args, n.row.DaysOffQuery)
 		case 11:
-			args = append(args, n.row.ChanceJobID)
+			args = append(args, n.row.Findings.OrNull())
 		case 12:
-			args = append(args, n.row.AmountJobID)
+			args = append(args, n.row.ChanceJobID)
 		case 13:
-			args = append(args, n.row.ChanceModelID)
+			args = append(args, n.row.AmountJobID)
 		case 14:
-			args = append(args, n.row.AmountModelID)
+			args = append(args, n.row.ChanceModelID)
 		case 15:
-			args = append(args, n.row.Error)
+			args = append(args, n.row.AmountModelID)
 		case 16:
-			args = append(args, n.row.CreatedBy)
+			args = append(args, n.row.Error)
 		case 17:
-			args = append(args, n.row.TaughtAt.Arg())
+			args = append(args, n.row.CreatedBy)
 		case 18:
-			args = append(args, n.row.Teaches)
+			args = append(args, n.row.TaughtAt.Arg())
 		case 19:
-			args = append(args, n.row.RepeatSeconds)
+			args = append(args, n.row.Teaches)
 		case 20:
-			args = append(args, n.row.NextRun.Arg())
+			args = append(args, n.row.RepeatSeconds)
 		case 21:
-			args = append(args, n.row.HistoryMonths)
+			args = append(args, n.row.NextRun.Arg())
 		case 22:
+			args = append(args, n.row.HistoryMonths)
+		case 23:
 			args = append(args, n.row.Proof.OrNull())
 		}
 	}
@@ -2414,6 +2455,11 @@ func (n *Ins) SetVisitsQuery(v string) {
 func (n *Ins) SetPromosQuery(v string) {
 	n.row.PromosQuery = v
 	n.set |= iPromosQuery
+}
+
+func (n *Ins) SetDaysOffQuery(v string) {
+	n.row.DaysOffQuery = v
+	n.set |= iDaysOffQuery
 }
 
 func (n *Ins) SetFindings(v runtime.JSON) {
@@ -2573,7 +2619,7 @@ func assignable(i uint8, mask uint64) []string {
 // of each column it may overwrite. An empty row is a target whose key
 // covers every updatable column.
 var assignBits = [1][]uint8{
-	{2, 5, 6, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22},
+	{2, 5, 6, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23},
 }
 
 var assignNames = [1][]string{
@@ -2735,7 +2781,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0x7fffff}
+		n := Ins{row: *r, set: 0xffffff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -2748,7 +2794,7 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 23)
+	args := make([]any, 0, 24)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -2759,6 +2805,7 @@ func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
 	args = append(args, r.OrdersQuery)
 	args = append(args, r.VisitsQuery)
 	args = append(args, r.PromosQuery)
+	args = append(args, r.DaysOffQuery)
 	args = append(args, r.Findings.OrNull())
 	args = append(args, r.ChanceJobID)
 	args = append(args, r.AmountJobID)
@@ -2808,6 +2855,7 @@ var copyCols = []string{
 	"orders_query",
 	"visits_query",
 	"promos_query",
+	"days_off_query",
 	"findings",
 	"chance_job_id",
 	"amount_job_id",
@@ -2827,7 +2875,7 @@ var copyCols = []string{
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [23]any
+	buf  [24]any
 }
 
 func (s *rowSource) Next() bool {
@@ -2849,19 +2897,20 @@ func (s *rowSource) Values() []any {
 	s.buf[7] = &r.OrdersQuery
 	s.buf[8] = &r.VisitsQuery
 	s.buf[9] = &r.PromosQuery
-	s.buf[10] = &r.Findings
-	s.buf[11] = &r.ChanceJobID
-	s.buf[12] = &r.AmountJobID
-	s.buf[13] = &r.ChanceModelID
-	s.buf[14] = &r.AmountModelID
-	s.buf[15] = &r.Error
-	s.buf[16] = &r.CreatedBy
-	s.buf[17] = r.TaughtAt.Ptr()
-	s.buf[18] = &r.Teaches
-	s.buf[19] = &r.RepeatSeconds
-	s.buf[20] = r.NextRun.Ptr()
-	s.buf[21] = &r.HistoryMonths
-	s.buf[22] = &r.Proof
+	s.buf[10] = &r.DaysOffQuery
+	s.buf[11] = &r.Findings
+	s.buf[12] = &r.ChanceJobID
+	s.buf[13] = &r.AmountJobID
+	s.buf[14] = &r.ChanceModelID
+	s.buf[15] = &r.AmountModelID
+	s.buf[16] = &r.Error
+	s.buf[17] = &r.CreatedBy
+	s.buf[18] = r.TaughtAt.Ptr()
+	s.buf[19] = &r.Teaches
+	s.buf[20] = &r.RepeatSeconds
+	s.buf[21] = r.NextRun.Ptr()
+	s.buf[22] = &r.HistoryMonths
+	s.buf[23] = &r.Proof
 	return s.buf[:]
 }
 
@@ -2882,7 +2931,7 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0, 0)
-	args := make([]any, 0, 23)
+	args := make([]any, 0, 24)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -2893,6 +2942,7 @@ func InsertOp(r Row) runtime.BatchOp {
 	args = append(args, r.OrdersQuery)
 	args = append(args, r.VisitsQuery)
 	args = append(args, r.PromosQuery)
+	args = append(args, r.DaysOffQuery)
 	args = append(args, r.Findings.OrNull())
 	args = append(args, r.ChanceJobID)
 	args = append(args, r.AmountJobID)

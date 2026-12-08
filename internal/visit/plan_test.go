@@ -137,3 +137,29 @@ func TestPlanKeepsAStopsDay(t *testing.T) {
 		t.Errorf("not planned: %v", want)
 	}
 }
+
+// A salesperson's days off get no route, and their must-visit stops move
+// to the days they work.
+func TestPlanSkipsDaysOff(t *testing.T) {
+	var stops []Stop
+	for i := range 6 {
+		stops = append(stops, Stop{ID: fmt.Sprintf("c-%d", i), Lat: -6.2 + 0.01*float64(i), Lon: 106.8, Salesperson: "ana", Must: i < 3, Day: 1})
+	}
+	plan, err := Make(Request{Stops: stops, Salespeople: []Salesperson{{ID: "ana", Lat: -6.2, Lon: 106.8, Off: []int{1, 2}}}, Days: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Unplanned) != 0 {
+		t.Fatalf("left out %v", plan.Unplanned)
+	}
+	for _, rt := range plan.Routes {
+		if rt.Day != 3 {
+			t.Fatalf("a route on day %d, a day off", rt.Day)
+		}
+	}
+	// Off every day, nothing is planned.
+	plan, err = Make(Request{Stops: stops, Salespeople: []Salesperson{{ID: "ana", Lat: -6.2, Lon: 106.8, Off: []int{1}}}, Days: 1})
+	if err != nil || len(plan.Routes) != 0 || len(plan.Unplanned) != len(stops) {
+		t.Fatalf("off the only day: %+v, %v", plan, err)
+	}
+}

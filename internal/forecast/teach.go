@@ -63,6 +63,8 @@ type Findings struct {
 	Promos     int     `json:",omitempty"`
 	PromosSoon int     `json:",omitempty"`
 	PromoLift  float64 `json:",omitempty"`
+	// DaysOff is what the days-off list shows; nil without one.
+	DaysOff *DaysOffFound `json:",omitempty"`
 	// Problem says why teaching can't start, for people; "" when it can.
 	Problem string
 }
@@ -73,6 +75,10 @@ func (h *History) Find(today int) Findings {
 		Kinds: h.Kinds, KindColumn: h.KindColumn, KindIgnored: h.KindIgnored, PromoNames: h.PromoNames}
 	if h.Promoted() {
 		f.Promos, f.PromosSoon, f.PromoLift = h.promoNames(), h.PromosSoon(today, 30), h.PromoLift(today)
+	}
+	if h.HasDaysOff() {
+		d := h.FindDaysOff(today)
+		f.DaysOff = &d
 	}
 	var delays []int
 	afterVisit, gaps := 0, []float64{}
@@ -177,10 +183,7 @@ func (h *History) Examples(today, delay int) (Examples, error) {
 
 	var chance, amount bytes.Buffer
 	cw, aw := csv.NewWriter(&chance), csv.NewWriter(&amount)
-	cols := FeatureColumns
-	if h.Promoted() {
-		cols = append(slices.Clone(FeatureColumns), PromoColumns...)
-	}
+	cols := modelColumns(h.Promoted(), h.HasDaysOff())
 	header := append(append([]string{ColCustomer, ColSnapshot, ColWindow}, cols...), ColBuys)
 	cw.Write(header)
 	header[len(header)-1] = ColAmount
@@ -199,7 +202,7 @@ func (h *History) Examples(today, delay int) (Examples, error) {
 				if day+n > end {
 					continue
 				}
-				vals := h.withPromos(c, day, n, f).Values()
+				vals := h.describe(c, day, n, f).Values()
 				orders, sum := c.window(day, n)
 				row = row[:0]
 				row = append(row, id, Date(day), strconv.Itoa(n))
