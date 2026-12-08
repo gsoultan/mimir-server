@@ -3252,7 +3252,16 @@ type TrainingSettings struct {
 	// also, for model types whose also flag is set, names more number
 	// columns the model learns to answer beside the dataset's answer
 	// column, all from the same row: at most 8, none of them the answer.
-	Also          []string `protobuf:"bytes,10,rep,name=also,proto3" json:"also,omitempty"`
+	Also []string `protobuf:"bytes,10,rep,name=also,proto3" json:"also,omitempty"`
+	// days_off, for model types whose days_off flag is set (a forecast over
+	// time), are days nobody works, such as holidays, past and coming: each
+	// step of the series also reads how much of it is off and how far the
+	// nearest day off is. Rows with a salesperson_id are left out. Empty is
+	// none.
+	DaysOff []*DayOff `protobuf:"bytes,11,rep,name=days_off,json=daysOff,proto3" json:"days_off,omitempty"`
+	// days_off_csv, when set, gives days_off as a CSV file instead: date,
+	// and optionally end_date and name. Only read when a run starts.
+	DaysOffCsv    []byte `protobuf:"bytes,12,opt,name=days_off_csv,json=daysOffCsv,proto3" json:"days_off_csv,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3357,6 +3366,91 @@ func (x *TrainingSettings) GetAlso() []string {
 	return nil
 }
 
+func (x *TrainingSettings) GetDaysOff() []*DayOff {
+	if x != nil {
+		return x.DaysOff
+	}
+	return nil
+}
+
+func (x *TrainingSettings) GetDaysOffCsv() []byte {
+	if x != nil {
+		return x.DaysOffCsv
+	}
+	return nil
+}
+
+// DayOff is a day, or days in a row, nobody works; or, with
+// salesperson_id, that one salesperson doesn't.
+type DayOff struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// date and end_date are YYYY-MM-DD; end_date is empty for one day.
+	Date          string `protobuf:"bytes,1,opt,name=date,proto3" json:"date,omitempty"`
+	EndDate       string `protobuf:"bytes,2,opt,name=end_date,json=endDate,proto3" json:"end_date,omitempty"`
+	SalespersonId string `protobuf:"bytes,3,opt,name=salesperson_id,json=salespersonId,proto3" json:"salesperson_id,omitempty"`
+	Name          string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DayOff) Reset() {
+	*x = DayOff{}
+	mi := &file_mimir_v1_training_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DayOff) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DayOff) ProtoMessage() {}
+
+func (x *DayOff) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_training_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DayOff.ProtoReflect.Descriptor instead.
+func (*DayOff) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *DayOff) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *DayOff) GetEndDate() string {
+	if x != nil {
+		return x.EndDate
+	}
+	return ""
+}
+
+func (x *DayOff) GetSalespersonId() string {
+	if x != nil {
+		return x.SalespersonId
+	}
+	return ""
+}
+
+func (x *DayOff) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
 // ColumnRule says which way a model's answer goes as a number column
 // rises, all else the same.
 type ColumnRule struct {
@@ -3370,7 +3464,7 @@ type ColumnRule struct {
 
 func (x *ColumnRule) Reset() {
 	*x = ColumnRule{}
-	mi := &file_mimir_v1_training_proto_msgTypes[45]
+	mi := &file_mimir_v1_training_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3382,7 +3476,7 @@ func (x *ColumnRule) String() string {
 func (*ColumnRule) ProtoMessage() {}
 
 func (x *ColumnRule) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[45]
+	mi := &file_mimir_v1_training_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3395,7 +3489,7 @@ func (x *ColumnRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ColumnRule.ProtoReflect.Descriptor instead.
 func (*ColumnRule) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{45}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ColumnRule) GetColumn() string {
@@ -3426,7 +3520,7 @@ type Layer struct {
 
 func (x *Layer) Reset() {
 	*x = Layer{}
-	mi := &file_mimir_v1_training_proto_msgTypes[46]
+	mi := &file_mimir_v1_training_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3438,7 +3532,7 @@ func (x *Layer) String() string {
 func (*Layer) ProtoMessage() {}
 
 func (x *Layer) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[46]
+	mi := &file_mimir_v1_training_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3451,7 +3545,7 @@ func (x *Layer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Layer.ProtoReflect.Descriptor instead.
 func (*Layer) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{46}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *Layer) GetKind() string {
@@ -3494,7 +3588,7 @@ type EpochResult struct {
 
 func (x *EpochResult) Reset() {
 	*x = EpochResult{}
-	mi := &file_mimir_v1_training_proto_msgTypes[47]
+	mi := &file_mimir_v1_training_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3506,7 +3600,7 @@ func (x *EpochResult) String() string {
 func (*EpochResult) ProtoMessage() {}
 
 func (x *EpochResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[47]
+	mi := &file_mimir_v1_training_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3519,7 +3613,7 @@ func (x *EpochResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EpochResult.ProtoReflect.Descriptor instead.
 func (*EpochResult) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{47}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *EpochResult) GetEpoch() int32 {
@@ -3629,7 +3723,7 @@ type Job struct {
 
 func (x *Job) Reset() {
 	*x = Job{}
-	mi := &file_mimir_v1_training_proto_msgTypes[48]
+	mi := &file_mimir_v1_training_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3641,7 +3735,7 @@ func (x *Job) String() string {
 func (*Job) ProtoMessage() {}
 
 func (x *Job) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[48]
+	mi := &file_mimir_v1_training_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3654,7 +3748,7 @@ func (x *Job) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Job.ProtoReflect.Descriptor instead.
 func (*Job) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{48}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *Job) GetId() string {
@@ -4033,7 +4127,7 @@ type RunReport struct {
 
 func (x *RunReport) Reset() {
 	*x = RunReport{}
-	mi := &file_mimir_v1_training_proto_msgTypes[49]
+	mi := &file_mimir_v1_training_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4045,7 +4139,7 @@ func (x *RunReport) String() string {
 func (*RunReport) ProtoMessage() {}
 
 func (x *RunReport) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[49]
+	mi := &file_mimir_v1_training_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4058,7 +4152,7 @@ func (x *RunReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunReport.ProtoReflect.Descriptor instead.
 func (*RunReport) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{49}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *RunReport) GetKind() string {
@@ -4514,7 +4608,7 @@ type RunStory struct {
 
 func (x *RunStory) Reset() {
 	*x = RunStory{}
-	mi := &file_mimir_v1_training_proto_msgTypes[50]
+	mi := &file_mimir_v1_training_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4526,7 +4620,7 @@ func (x *RunStory) String() string {
 func (*RunStory) ProtoMessage() {}
 
 func (x *RunStory) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[50]
+	mi := &file_mimir_v1_training_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4539,7 +4633,7 @@ func (x *RunStory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunStory.ProtoReflect.Descriptor instead.
 func (*RunStory) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{50}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *RunStory) GetRows() int64 {
@@ -4664,7 +4758,7 @@ type StoryColumn struct {
 
 func (x *StoryColumn) Reset() {
 	*x = StoryColumn{}
-	mi := &file_mimir_v1_training_proto_msgTypes[51]
+	mi := &file_mimir_v1_training_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4676,7 +4770,7 @@ func (x *StoryColumn) String() string {
 func (*StoryColumn) ProtoMessage() {}
 
 func (x *StoryColumn) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[51]
+	mi := &file_mimir_v1_training_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4689,7 +4783,7 @@ func (x *StoryColumn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoryColumn.ProtoReflect.Descriptor instead.
 func (*StoryColumn) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{51}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *StoryColumn) GetName() string {
@@ -4718,7 +4812,7 @@ type StoryTree struct {
 
 func (x *StoryTree) Reset() {
 	*x = StoryTree{}
-	mi := &file_mimir_v1_training_proto_msgTypes[52]
+	mi := &file_mimir_v1_training_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4730,7 +4824,7 @@ func (x *StoryTree) String() string {
 func (*StoryTree) ProtoMessage() {}
 
 func (x *StoryTree) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[52]
+	mi := &file_mimir_v1_training_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4743,7 +4837,7 @@ func (x *StoryTree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoryTree.ProtoReflect.Descriptor instead.
 func (*StoryTree) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{52}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *StoryTree) GetNodes() []*StoryNode {
@@ -4781,7 +4875,7 @@ type StoryNode struct {
 
 func (x *StoryNode) Reset() {
 	*x = StoryNode{}
-	mi := &file_mimir_v1_training_proto_msgTypes[53]
+	mi := &file_mimir_v1_training_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4793,7 +4887,7 @@ func (x *StoryNode) String() string {
 func (*StoryNode) ProtoMessage() {}
 
 func (x *StoryNode) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[53]
+	mi := &file_mimir_v1_training_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4806,7 +4900,7 @@ func (x *StoryNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoryNode.ProtoReflect.Descriptor instead.
 func (*StoryNode) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{53}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *StoryNode) GetColumn() string {
@@ -4879,7 +4973,7 @@ type StoryWeight struct {
 
 func (x *StoryWeight) Reset() {
 	*x = StoryWeight{}
-	mi := &file_mimir_v1_training_proto_msgTypes[54]
+	mi := &file_mimir_v1_training_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4891,7 +4985,7 @@ func (x *StoryWeight) String() string {
 func (*StoryWeight) ProtoMessage() {}
 
 func (x *StoryWeight) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[54]
+	mi := &file_mimir_v1_training_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4904,7 +4998,7 @@ func (x *StoryWeight) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoryWeight.ProtoReflect.Descriptor instead.
 func (*StoryWeight) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{54}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *StoryWeight) GetColumn() string {
@@ -4946,7 +5040,7 @@ type StoryMap struct {
 
 func (x *StoryMap) Reset() {
 	*x = StoryMap{}
-	mi := &file_mimir_v1_training_proto_msgTypes[55]
+	mi := &file_mimir_v1_training_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4958,7 +5052,7 @@ func (x *StoryMap) String() string {
 func (*StoryMap) ProtoMessage() {}
 
 func (x *StoryMap) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[55]
+	mi := &file_mimir_v1_training_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4971,7 +5065,7 @@ func (x *StoryMap) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoryMap.ProtoReflect.Descriptor instead.
 func (*StoryMap) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{55}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *StoryMap) GetX() string {
@@ -5008,7 +5102,7 @@ type StoryPoint struct {
 
 func (x *StoryPoint) Reset() {
 	*x = StoryPoint{}
-	mi := &file_mimir_v1_training_proto_msgTypes[56]
+	mi := &file_mimir_v1_training_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5020,7 +5114,7 @@ func (x *StoryPoint) String() string {
 func (*StoryPoint) ProtoMessage() {}
 
 func (x *StoryPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[56]
+	mi := &file_mimir_v1_training_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5033,7 +5127,7 @@ func (x *StoryPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoryPoint.ProtoReflect.Descriptor instead.
 func (*StoryPoint) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{56}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *StoryPoint) GetX() float64 {
@@ -5073,7 +5167,7 @@ type StoryClue struct {
 
 func (x *StoryClue) Reset() {
 	*x = StoryClue{}
-	mi := &file_mimir_v1_training_proto_msgTypes[57]
+	mi := &file_mimir_v1_training_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5085,7 +5179,7 @@ func (x *StoryClue) String() string {
 func (*StoryClue) ProtoMessage() {}
 
 func (x *StoryClue) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[57]
+	mi := &file_mimir_v1_training_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5098,7 +5192,7 @@ func (x *StoryClue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoryClue.ProtoReflect.Descriptor instead.
 func (*StoryClue) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{57}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *StoryClue) GetColumn() string {
@@ -5149,7 +5243,7 @@ type StoryRow struct {
 
 func (x *StoryRow) Reset() {
 	*x = StoryRow{}
-	mi := &file_mimir_v1_training_proto_msgTypes[58]
+	mi := &file_mimir_v1_training_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5161,7 +5255,7 @@ func (x *StoryRow) String() string {
 func (*StoryRow) ProtoMessage() {}
 
 func (x *StoryRow) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[58]
+	mi := &file_mimir_v1_training_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5174,7 +5268,7 @@ func (x *StoryRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoryRow.ProtoReflect.Descriptor instead.
 func (*StoryRow) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{58}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *StoryRow) GetCells() []string {
@@ -5213,7 +5307,7 @@ type TaughtScores struct {
 
 func (x *TaughtScores) Reset() {
 	*x = TaughtScores{}
-	mi := &file_mimir_v1_training_proto_msgTypes[59]
+	mi := &file_mimir_v1_training_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5225,7 +5319,7 @@ func (x *TaughtScores) String() string {
 func (*TaughtScores) ProtoMessage() {}
 
 func (x *TaughtScores) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[59]
+	mi := &file_mimir_v1_training_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5238,7 +5332,7 @@ func (x *TaughtScores) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaughtScores.ProtoReflect.Descriptor instead.
 func (*TaughtScores) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{59}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *TaughtScores) GetExamples() int64 {
@@ -5295,7 +5389,7 @@ type SearchMethod struct {
 
 func (x *SearchMethod) Reset() {
 	*x = SearchMethod{}
-	mi := &file_mimir_v1_training_proto_msgTypes[60]
+	mi := &file_mimir_v1_training_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5307,7 +5401,7 @@ func (x *SearchMethod) String() string {
 func (*SearchMethod) ProtoMessage() {}
 
 func (x *SearchMethod) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[60]
+	mi := &file_mimir_v1_training_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5320,7 +5414,7 @@ func (x *SearchMethod) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchMethod.ProtoReflect.Descriptor instead.
 func (*SearchMethod) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{60}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *SearchMethod) GetKind() string {
@@ -5369,7 +5463,7 @@ type SearchPart struct {
 
 func (x *SearchPart) Reset() {
 	*x = SearchPart{}
-	mi := &file_mimir_v1_training_proto_msgTypes[61]
+	mi := &file_mimir_v1_training_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5381,7 +5475,7 @@ func (x *SearchPart) String() string {
 func (*SearchPart) ProtoMessage() {}
 
 func (x *SearchPart) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[61]
+	mi := &file_mimir_v1_training_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5394,7 +5488,7 @@ func (x *SearchPart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchPart.ProtoReflect.Descriptor instead.
 func (*SearchPart) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{61}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *SearchPart) GetKind() string {
@@ -5432,7 +5526,7 @@ type SearchTrial struct {
 
 func (x *SearchTrial) Reset() {
 	*x = SearchTrial{}
-	mi := &file_mimir_v1_training_proto_msgTypes[62]
+	mi := &file_mimir_v1_training_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5444,7 +5538,7 @@ func (x *SearchTrial) String() string {
 func (*SearchTrial) ProtoMessage() {}
 
 func (x *SearchTrial) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[62]
+	mi := &file_mimir_v1_training_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5457,7 +5551,7 @@ func (x *SearchTrial) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchTrial.ProtoReflect.Descriptor instead.
 func (*SearchTrial) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{62}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *SearchTrial) GetKind() string {
@@ -5514,7 +5608,7 @@ type MapSpot struct {
 
 func (x *MapSpot) Reset() {
 	*x = MapSpot{}
-	mi := &file_mimir_v1_training_proto_msgTypes[63]
+	mi := &file_mimir_v1_training_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5526,7 +5620,7 @@ func (x *MapSpot) String() string {
 func (*MapSpot) ProtoMessage() {}
 
 func (x *MapSpot) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[63]
+	mi := &file_mimir_v1_training_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5539,7 +5633,7 @@ func (x *MapSpot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MapSpot.ProtoReflect.Descriptor instead.
 func (*MapSpot) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{63}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *MapSpot) GetX() float64 {
@@ -5589,7 +5683,7 @@ type GroupReport struct {
 
 func (x *GroupReport) Reset() {
 	*x = GroupReport{}
-	mi := &file_mimir_v1_training_proto_msgTypes[64]
+	mi := &file_mimir_v1_training_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5601,7 +5695,7 @@ func (x *GroupReport) String() string {
 func (*GroupReport) ProtoMessage() {}
 
 func (x *GroupReport) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[64]
+	mi := &file_mimir_v1_training_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5614,7 +5708,7 @@ func (x *GroupReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupReport.ProtoReflect.Descriptor instead.
 func (*GroupReport) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{64}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *GroupReport) GetRows() int64 {
@@ -5678,7 +5772,7 @@ type GroupFit struct {
 
 func (x *GroupFit) Reset() {
 	*x = GroupFit{}
-	mi := &file_mimir_v1_training_proto_msgTypes[65]
+	mi := &file_mimir_v1_training_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5690,7 +5784,7 @@ func (x *GroupFit) String() string {
 func (*GroupFit) ProtoMessage() {}
 
 func (x *GroupFit) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[65]
+	mi := &file_mimir_v1_training_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5703,7 +5797,7 @@ func (x *GroupFit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupFit.ProtoReflect.Descriptor instead.
 func (*GroupFit) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{65}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *GroupFit) GetK() int32 {
@@ -5743,7 +5837,7 @@ type GroupSummary struct {
 
 func (x *GroupSummary) Reset() {
 	*x = GroupSummary{}
-	mi := &file_mimir_v1_training_proto_msgTypes[66]
+	mi := &file_mimir_v1_training_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5755,7 +5849,7 @@ func (x *GroupSummary) String() string {
 func (*GroupSummary) ProtoMessage() {}
 
 func (x *GroupSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[66]
+	mi := &file_mimir_v1_training_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5768,7 +5862,7 @@ func (x *GroupSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupSummary.ProtoReflect.Descriptor instead.
 func (*GroupSummary) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{66}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *GroupSummary) GetName() string {
@@ -5825,7 +5919,7 @@ type GroupTrait struct {
 
 func (x *GroupTrait) Reset() {
 	*x = GroupTrait{}
-	mi := &file_mimir_v1_training_proto_msgTypes[67]
+	mi := &file_mimir_v1_training_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5837,7 +5931,7 @@ func (x *GroupTrait) String() string {
 func (*GroupTrait) ProtoMessage() {}
 
 func (x *GroupTrait) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[67]
+	mi := &file_mimir_v1_training_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5850,7 +5944,7 @@ func (x *GroupTrait) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupTrait.ProtoReflect.Descriptor instead.
 func (*GroupTrait) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{67}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *GroupTrait) GetColumn() string {
@@ -5908,7 +6002,7 @@ type GroupPoint struct {
 
 func (x *GroupPoint) Reset() {
 	*x = GroupPoint{}
-	mi := &file_mimir_v1_training_proto_msgTypes[68]
+	mi := &file_mimir_v1_training_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5920,7 +6014,7 @@ func (x *GroupPoint) String() string {
 func (*GroupPoint) ProtoMessage() {}
 
 func (x *GroupPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[68]
+	mi := &file_mimir_v1_training_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5933,7 +6027,7 @@ func (x *GroupPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupPoint.ProtoReflect.Descriptor instead.
 func (*GroupPoint) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{68}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *GroupPoint) GetX() float32 {
@@ -5978,7 +6072,7 @@ type AnswerCurve struct {
 
 func (x *AnswerCurve) Reset() {
 	*x = AnswerCurve{}
-	mi := &file_mimir_v1_training_proto_msgTypes[69]
+	mi := &file_mimir_v1_training_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5990,7 +6084,7 @@ func (x *AnswerCurve) String() string {
 func (*AnswerCurve) ProtoMessage() {}
 
 func (x *AnswerCurve) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[69]
+	mi := &file_mimir_v1_training_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6003,7 +6097,7 @@ func (x *AnswerCurve) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerCurve.ProtoReflect.Descriptor instead.
 func (*AnswerCurve) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{69}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *AnswerCurve) GetLabel() string {
@@ -6047,7 +6141,7 @@ type ClassScore struct {
 
 func (x *ClassScore) Reset() {
 	*x = ClassScore{}
-	mi := &file_mimir_v1_training_proto_msgTypes[70]
+	mi := &file_mimir_v1_training_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6059,7 +6153,7 @@ func (x *ClassScore) String() string {
 func (*ClassScore) ProtoMessage() {}
 
 func (x *ClassScore) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[70]
+	mi := &file_mimir_v1_training_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6072,7 +6166,7 @@ func (x *ClassScore) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClassScore.ProtoReflect.Descriptor instead.
 func (*ClassScore) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{70}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *ClassScore) GetLabel() string {
@@ -6133,7 +6227,7 @@ type ConfusionRow struct {
 
 func (x *ConfusionRow) Reset() {
 	*x = ConfusionRow{}
-	mi := &file_mimir_v1_training_proto_msgTypes[71]
+	mi := &file_mimir_v1_training_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6145,7 +6239,7 @@ func (x *ConfusionRow) String() string {
 func (*ConfusionRow) ProtoMessage() {}
 
 func (x *ConfusionRow) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[71]
+	mi := &file_mimir_v1_training_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6158,7 +6252,7 @@ func (x *ConfusionRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfusionRow.ProtoReflect.Descriptor instead.
 func (*ConfusionRow) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{71}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *ConfusionRow) GetCounts() []int64 {
@@ -6179,7 +6273,7 @@ type GuessPoint struct {
 
 func (x *GuessPoint) Reset() {
 	*x = GuessPoint{}
-	mi := &file_mimir_v1_training_proto_msgTypes[72]
+	mi := &file_mimir_v1_training_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6191,7 +6285,7 @@ func (x *GuessPoint) String() string {
 func (*GuessPoint) ProtoMessage() {}
 
 func (x *GuessPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[72]
+	mi := &file_mimir_v1_training_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6204,7 +6298,7 @@ func (x *GuessPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GuessPoint.ProtoReflect.Descriptor instead.
 func (*GuessPoint) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{72}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *GuessPoint) GetReal() float64 {
@@ -6229,7 +6323,7 @@ type ListJobsRequest struct {
 
 func (x *ListJobsRequest) Reset() {
 	*x = ListJobsRequest{}
-	mi := &file_mimir_v1_training_proto_msgTypes[73]
+	mi := &file_mimir_v1_training_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6241,7 +6335,7 @@ func (x *ListJobsRequest) String() string {
 func (*ListJobsRequest) ProtoMessage() {}
 
 func (x *ListJobsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[73]
+	mi := &file_mimir_v1_training_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6254,7 +6348,7 @@ func (x *ListJobsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListJobsRequest.ProtoReflect.Descriptor instead.
 func (*ListJobsRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{73}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{74}
 }
 
 type ListJobsResponse struct {
@@ -6266,7 +6360,7 @@ type ListJobsResponse struct {
 
 func (x *ListJobsResponse) Reset() {
 	*x = ListJobsResponse{}
-	mi := &file_mimir_v1_training_proto_msgTypes[74]
+	mi := &file_mimir_v1_training_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6278,7 +6372,7 @@ func (x *ListJobsResponse) String() string {
 func (*ListJobsResponse) ProtoMessage() {}
 
 func (x *ListJobsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[74]
+	mi := &file_mimir_v1_training_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6291,7 +6385,7 @@ func (x *ListJobsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListJobsResponse.ProtoReflect.Descriptor instead.
 func (*ListJobsResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{74}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ListJobsResponse) GetJobs() []*Job {
@@ -6310,7 +6404,7 @@ type GetJobRequest struct {
 
 func (x *GetJobRequest) Reset() {
 	*x = GetJobRequest{}
-	mi := &file_mimir_v1_training_proto_msgTypes[75]
+	mi := &file_mimir_v1_training_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6322,7 +6416,7 @@ func (x *GetJobRequest) String() string {
 func (*GetJobRequest) ProtoMessage() {}
 
 func (x *GetJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[75]
+	mi := &file_mimir_v1_training_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6335,7 +6429,7 @@ func (x *GetJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetJobRequest.ProtoReflect.Descriptor instead.
 func (*GetJobRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{75}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *GetJobRequest) GetId() string {
@@ -6354,7 +6448,7 @@ type GetJobResponse struct {
 
 func (x *GetJobResponse) Reset() {
 	*x = GetJobResponse{}
-	mi := &file_mimir_v1_training_proto_msgTypes[76]
+	mi := &file_mimir_v1_training_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6366,7 +6460,7 @@ func (x *GetJobResponse) String() string {
 func (*GetJobResponse) ProtoMessage() {}
 
 func (x *GetJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[76]
+	mi := &file_mimir_v1_training_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6379,7 +6473,7 @@ func (x *GetJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetJobResponse.ProtoReflect.Descriptor instead.
 func (*GetJobResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{76}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *GetJobResponse) GetJob() *Job {
@@ -6421,7 +6515,7 @@ type CreateJobRequest struct {
 
 func (x *CreateJobRequest) Reset() {
 	*x = CreateJobRequest{}
-	mi := &file_mimir_v1_training_proto_msgTypes[77]
+	mi := &file_mimir_v1_training_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6433,7 +6527,7 @@ func (x *CreateJobRequest) String() string {
 func (*CreateJobRequest) ProtoMessage() {}
 
 func (x *CreateJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[77]
+	mi := &file_mimir_v1_training_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6446,7 +6540,7 @@ func (x *CreateJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateJobRequest.ProtoReflect.Descriptor instead.
 func (*CreateJobRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{77}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *CreateJobRequest) GetName() string {
@@ -6528,7 +6622,7 @@ type CreateJobResponse struct {
 
 func (x *CreateJobResponse) Reset() {
 	*x = CreateJobResponse{}
-	mi := &file_mimir_v1_training_proto_msgTypes[78]
+	mi := &file_mimir_v1_training_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6540,7 +6634,7 @@ func (x *CreateJobResponse) String() string {
 func (*CreateJobResponse) ProtoMessage() {}
 
 func (x *CreateJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[78]
+	mi := &file_mimir_v1_training_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6553,7 +6647,7 @@ func (x *CreateJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateJobResponse.ProtoReflect.Descriptor instead.
 func (*CreateJobResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{78}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *CreateJobResponse) GetJob() *Job {
@@ -6576,7 +6670,7 @@ type EstimateJobRequest struct {
 
 func (x *EstimateJobRequest) Reset() {
 	*x = EstimateJobRequest{}
-	mi := &file_mimir_v1_training_proto_msgTypes[79]
+	mi := &file_mimir_v1_training_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6588,7 +6682,7 @@ func (x *EstimateJobRequest) String() string {
 func (*EstimateJobRequest) ProtoMessage() {}
 
 func (x *EstimateJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[79]
+	mi := &file_mimir_v1_training_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6601,7 +6695,7 @@ func (x *EstimateJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EstimateJobRequest.ProtoReflect.Descriptor instead.
 func (*EstimateJobRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{79}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *EstimateJobRequest) GetArchitecture() string {
@@ -6638,7 +6732,7 @@ type EstimateJobResponse struct {
 
 func (x *EstimateJobResponse) Reset() {
 	*x = EstimateJobResponse{}
-	mi := &file_mimir_v1_training_proto_msgTypes[80]
+	mi := &file_mimir_v1_training_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6650,7 +6744,7 @@ func (x *EstimateJobResponse) String() string {
 func (*EstimateJobResponse) ProtoMessage() {}
 
 func (x *EstimateJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[80]
+	mi := &file_mimir_v1_training_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6663,7 +6757,7 @@ func (x *EstimateJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EstimateJobResponse.ProtoReflect.Descriptor instead.
 func (*EstimateJobResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{80}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *EstimateJobResponse) GetEstimates() []*JobEstimate {
@@ -6702,7 +6796,7 @@ type JobEstimate struct {
 
 func (x *JobEstimate) Reset() {
 	*x = JobEstimate{}
-	mi := &file_mimir_v1_training_proto_msgTypes[81]
+	mi := &file_mimir_v1_training_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6714,7 +6808,7 @@ func (x *JobEstimate) String() string {
 func (*JobEstimate) ProtoMessage() {}
 
 func (x *JobEstimate) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[81]
+	mi := &file_mimir_v1_training_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6727,7 +6821,7 @@ func (x *JobEstimate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobEstimate.ProtoReflect.Descriptor instead.
 func (*JobEstimate) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{81}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *JobEstimate) GetWhere() string {
@@ -6781,7 +6875,7 @@ type CancelJobRequest struct {
 
 func (x *CancelJobRequest) Reset() {
 	*x = CancelJobRequest{}
-	mi := &file_mimir_v1_training_proto_msgTypes[82]
+	mi := &file_mimir_v1_training_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6793,7 +6887,7 @@ func (x *CancelJobRequest) String() string {
 func (*CancelJobRequest) ProtoMessage() {}
 
 func (x *CancelJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[82]
+	mi := &file_mimir_v1_training_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6806,7 +6900,7 @@ func (x *CancelJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelJobRequest.ProtoReflect.Descriptor instead.
 func (*CancelJobRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{82}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *CancelJobRequest) GetId() string {
@@ -6825,7 +6919,7 @@ type CancelJobResponse struct {
 
 func (x *CancelJobResponse) Reset() {
 	*x = CancelJobResponse{}
-	mi := &file_mimir_v1_training_proto_msgTypes[83]
+	mi := &file_mimir_v1_training_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6837,7 +6931,7 @@ func (x *CancelJobResponse) String() string {
 func (*CancelJobResponse) ProtoMessage() {}
 
 func (x *CancelJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[83]
+	mi := &file_mimir_v1_training_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6850,7 +6944,7 @@ func (x *CancelJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelJobResponse.ProtoReflect.Descriptor instead.
 func (*CancelJobResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{83}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *CancelJobResponse) GetJob() *Job {
@@ -6869,7 +6963,7 @@ type ResumeJobRequest struct {
 
 func (x *ResumeJobRequest) Reset() {
 	*x = ResumeJobRequest{}
-	mi := &file_mimir_v1_training_proto_msgTypes[84]
+	mi := &file_mimir_v1_training_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6881,7 +6975,7 @@ func (x *ResumeJobRequest) String() string {
 func (*ResumeJobRequest) ProtoMessage() {}
 
 func (x *ResumeJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[84]
+	mi := &file_mimir_v1_training_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6894,7 +6988,7 @@ func (x *ResumeJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeJobRequest.ProtoReflect.Descriptor instead.
 func (*ResumeJobRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{84}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *ResumeJobRequest) GetId() string {
@@ -6913,7 +7007,7 @@ type ResumeJobResponse struct {
 
 func (x *ResumeJobResponse) Reset() {
 	*x = ResumeJobResponse{}
-	mi := &file_mimir_v1_training_proto_msgTypes[85]
+	mi := &file_mimir_v1_training_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6925,7 +7019,7 @@ func (x *ResumeJobResponse) String() string {
 func (*ResumeJobResponse) ProtoMessage() {}
 
 func (x *ResumeJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[85]
+	mi := &file_mimir_v1_training_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6938,7 +7032,7 @@ func (x *ResumeJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeJobResponse.ProtoReflect.Descriptor instead.
 func (*ResumeJobResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{85}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *ResumeJobResponse) GetJob() *Job {
@@ -6957,7 +7051,7 @@ type DeleteJobRequest struct {
 
 func (x *DeleteJobRequest) Reset() {
 	*x = DeleteJobRequest{}
-	mi := &file_mimir_v1_training_proto_msgTypes[86]
+	mi := &file_mimir_v1_training_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6969,7 +7063,7 @@ func (x *DeleteJobRequest) String() string {
 func (*DeleteJobRequest) ProtoMessage() {}
 
 func (x *DeleteJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[86]
+	mi := &file_mimir_v1_training_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6982,7 +7076,7 @@ func (x *DeleteJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteJobRequest.ProtoReflect.Descriptor instead.
 func (*DeleteJobRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{86}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *DeleteJobRequest) GetId() string {
@@ -7000,7 +7094,7 @@ type DeleteJobResponse struct {
 
 func (x *DeleteJobResponse) Reset() {
 	*x = DeleteJobResponse{}
-	mi := &file_mimir_v1_training_proto_msgTypes[87]
+	mi := &file_mimir_v1_training_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7012,7 +7106,7 @@ func (x *DeleteJobResponse) String() string {
 func (*DeleteJobResponse) ProtoMessage() {}
 
 func (x *DeleteJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[87]
+	mi := &file_mimir_v1_training_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7025,7 +7119,7 @@ func (x *DeleteJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteJobResponse.ProtoReflect.Descriptor instead.
 func (*DeleteJobResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{87}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{88}
 }
 
 type AdviseKindRequest struct {
@@ -7042,7 +7136,7 @@ type AdviseKindRequest struct {
 
 func (x *AdviseKindRequest) Reset() {
 	*x = AdviseKindRequest{}
-	mi := &file_mimir_v1_training_proto_msgTypes[88]
+	mi := &file_mimir_v1_training_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7054,7 +7148,7 @@ func (x *AdviseKindRequest) String() string {
 func (*AdviseKindRequest) ProtoMessage() {}
 
 func (x *AdviseKindRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[88]
+	mi := &file_mimir_v1_training_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7067,7 +7161,7 @@ func (x *AdviseKindRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdviseKindRequest.ProtoReflect.Descriptor instead.
 func (*AdviseKindRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{88}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *AdviseKindRequest) GetDatasetId() string {
@@ -7104,7 +7198,7 @@ type AdviseKindResponse struct {
 
 func (x *AdviseKindResponse) Reset() {
 	*x = AdviseKindResponse{}
-	mi := &file_mimir_v1_training_proto_msgTypes[89]
+	mi := &file_mimir_v1_training_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7116,7 +7210,7 @@ func (x *AdviseKindResponse) String() string {
 func (*AdviseKindResponse) ProtoMessage() {}
 
 func (x *AdviseKindResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[89]
+	mi := &file_mimir_v1_training_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7129,7 +7223,7 @@ func (x *AdviseKindResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdviseKindResponse.ProtoReflect.Descriptor instead.
 func (*AdviseKindResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{89}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *AdviseKindResponse) GetProfile() *TableProfile {
@@ -7179,7 +7273,7 @@ type TableProfile struct {
 
 func (x *TableProfile) Reset() {
 	*x = TableProfile{}
-	mi := &file_mimir_v1_training_proto_msgTypes[90]
+	mi := &file_mimir_v1_training_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7191,7 +7285,7 @@ func (x *TableProfile) String() string {
 func (*TableProfile) ProtoMessage() {}
 
 func (x *TableProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[90]
+	mi := &file_mimir_v1_training_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7204,7 +7298,7 @@ func (x *TableProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TableProfile.ProtoReflect.Descriptor instead.
 func (*TableProfile) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{90}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *TableProfile) GetRows() int64 {
@@ -7307,7 +7401,7 @@ type KindAdvice struct {
 
 func (x *KindAdvice) Reset() {
 	*x = KindAdvice{}
-	mi := &file_mimir_v1_training_proto_msgTypes[91]
+	mi := &file_mimir_v1_training_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7319,7 +7413,7 @@ func (x *KindAdvice) String() string {
 func (*KindAdvice) ProtoMessage() {}
 
 func (x *KindAdvice) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[91]
+	mi := &file_mimir_v1_training_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7332,7 +7426,7 @@ func (x *KindAdvice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KindAdvice.ProtoReflect.Descriptor instead.
 func (*KindAdvice) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{91}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *KindAdvice) GetArchitecture() string {
@@ -7385,7 +7479,7 @@ type KindReason struct {
 
 func (x *KindReason) Reset() {
 	*x = KindReason{}
-	mi := &file_mimir_v1_training_proto_msgTypes[92]
+	mi := &file_mimir_v1_training_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7397,7 +7491,7 @@ func (x *KindReason) String() string {
 func (*KindReason) ProtoMessage() {}
 
 func (x *KindReason) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[92]
+	mi := &file_mimir_v1_training_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7410,7 +7504,7 @@ func (x *KindReason) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KindReason.ProtoReflect.Descriptor instead.
 func (*KindReason) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{92}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *KindReason) GetCode() string {
@@ -7458,7 +7552,7 @@ type QuickTestRequest struct {
 
 func (x *QuickTestRequest) Reset() {
 	*x = QuickTestRequest{}
-	mi := &file_mimir_v1_training_proto_msgTypes[93]
+	mi := &file_mimir_v1_training_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7470,7 +7564,7 @@ func (x *QuickTestRequest) String() string {
 func (*QuickTestRequest) ProtoMessage() {}
 
 func (x *QuickTestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[93]
+	mi := &file_mimir_v1_training_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7483,7 +7577,7 @@ func (x *QuickTestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuickTestRequest.ProtoReflect.Descriptor instead.
 func (*QuickTestRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{93}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *QuickTestRequest) GetDatasetId() string {
@@ -7509,7 +7603,7 @@ type QuickTestResponse struct {
 
 func (x *QuickTestResponse) Reset() {
 	*x = QuickTestResponse{}
-	mi := &file_mimir_v1_training_proto_msgTypes[94]
+	mi := &file_mimir_v1_training_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7521,7 +7615,7 @@ func (x *QuickTestResponse) String() string {
 func (*QuickTestResponse) ProtoMessage() {}
 
 func (x *QuickTestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[94]
+	mi := &file_mimir_v1_training_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7534,7 +7628,7 @@ func (x *QuickTestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuickTestResponse.ProtoReflect.Descriptor instead.
 func (*QuickTestResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{94}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *QuickTestResponse) GetTest() *QuickTestResult {
@@ -7563,7 +7657,7 @@ type QuickTestResult struct {
 
 func (x *QuickTestResult) Reset() {
 	*x = QuickTestResult{}
-	mi := &file_mimir_v1_training_proto_msgTypes[95]
+	mi := &file_mimir_v1_training_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7575,7 +7669,7 @@ func (x *QuickTestResult) String() string {
 func (*QuickTestResult) ProtoMessage() {}
 
 func (x *QuickTestResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[95]
+	mi := &file_mimir_v1_training_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7588,7 +7682,7 @@ func (x *QuickTestResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuickTestResult.ProtoReflect.Descriptor instead.
 func (*QuickTestResult) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{95}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *QuickTestResult) GetRows() int64 {
@@ -7657,7 +7751,7 @@ type QuickTry struct {
 
 func (x *QuickTry) Reset() {
 	*x = QuickTry{}
-	mi := &file_mimir_v1_training_proto_msgTypes[96]
+	mi := &file_mimir_v1_training_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7669,7 +7763,7 @@ func (x *QuickTry) String() string {
 func (*QuickTry) ProtoMessage() {}
 
 func (x *QuickTry) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_training_proto_msgTypes[96]
+	mi := &file_mimir_v1_training_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7682,7 +7776,7 @@ func (x *QuickTry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuickTry.ProtoReflect.Descriptor instead.
 func (*QuickTry) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_training_proto_rawDescGZIP(), []int{96}
+	return file_mimir_v1_training_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *QuickTry) GetFamily() string {
@@ -7990,7 +8084,7 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x05check\x18\x02 \x01(\v2\x13.mimir.v1.DataCheckR\x05check\"&\n" +
 	"\x14DeleteDatasetRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x17\n" +
-	"\x15DeleteDatasetResponse\"\xba\x02\n" +
+	"\x15DeleteDatasetResponse\"\x89\x03\n" +
 	"\x10TrainingSettings\x12\x16\n" +
 	"\x06epochs\x18\x01 \x01(\x05R\x06epochs\x12\x1d\n" +
 	"\n" +
@@ -8003,7 +8097,15 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x06groups\x18\b \x01(\x05R\x06groups\x12\x14\n" +
 	"\x05study\x18\t \x01(\bR\x05study\x12\x12\n" +
 	"\x04also\x18\n" +
-	" \x03(\tR\x04also\"B\n" +
+	" \x03(\tR\x04also\x12+\n" +
+	"\bdays_off\x18\v \x03(\v2\x10.mimir.v1.DayOffR\adaysOff\x12 \n" +
+	"\fdays_off_csv\x18\f \x01(\fR\n" +
+	"daysOffCsv\"r\n" +
+	"\x06DayOff\x12\x12\n" +
+	"\x04date\x18\x01 \x01(\tR\x04date\x12\x19\n" +
+	"\bend_date\x18\x02 \x01(\tR\aendDate\x12%\n" +
+	"\x0esalesperson_id\x18\x03 \x01(\tR\rsalespersonId\x12\x12\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\"B\n" +
 	"\n" +
 	"ColumnRule\x12\x16\n" +
 	"\x06column\x18\x01 \x01(\tR\x06column\x12\x1c\n" +
@@ -8443,7 +8545,7 @@ func file_mimir_v1_training_proto_rawDescGZIP() []byte {
 }
 
 var file_mimir_v1_training_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_mimir_v1_training_proto_msgTypes = make([]protoimpl.MessageInfo, 99)
+var file_mimir_v1_training_proto_msgTypes = make([]protoimpl.MessageInfo, 100)
 var file_mimir_v1_training_proto_goTypes = []any{
 	(DatasetKind)(0),                    // 0: mimir.v1.DatasetKind
 	(JobStatus)(0),                      // 1: mimir.v1.JobStatus
@@ -8492,98 +8594,99 @@ var file_mimir_v1_training_proto_goTypes = []any{
 	(*DeleteDatasetRequest)(nil),        // 44: mimir.v1.DeleteDatasetRequest
 	(*DeleteDatasetResponse)(nil),       // 45: mimir.v1.DeleteDatasetResponse
 	(*TrainingSettings)(nil),            // 46: mimir.v1.TrainingSettings
-	(*ColumnRule)(nil),                  // 47: mimir.v1.ColumnRule
-	(*Layer)(nil),                       // 48: mimir.v1.Layer
-	(*EpochResult)(nil),                 // 49: mimir.v1.EpochResult
-	(*Job)(nil),                         // 50: mimir.v1.Job
-	(*RunReport)(nil),                   // 51: mimir.v1.RunReport
-	(*RunStory)(nil),                    // 52: mimir.v1.RunStory
-	(*StoryColumn)(nil),                 // 53: mimir.v1.StoryColumn
-	(*StoryTree)(nil),                   // 54: mimir.v1.StoryTree
-	(*StoryNode)(nil),                   // 55: mimir.v1.StoryNode
-	(*StoryWeight)(nil),                 // 56: mimir.v1.StoryWeight
-	(*StoryMap)(nil),                    // 57: mimir.v1.StoryMap
-	(*StoryPoint)(nil),                  // 58: mimir.v1.StoryPoint
-	(*StoryClue)(nil),                   // 59: mimir.v1.StoryClue
-	(*StoryRow)(nil),                    // 60: mimir.v1.StoryRow
-	(*TaughtScores)(nil),                // 61: mimir.v1.TaughtScores
-	(*SearchMethod)(nil),                // 62: mimir.v1.SearchMethod
-	(*SearchPart)(nil),                  // 63: mimir.v1.SearchPart
-	(*SearchTrial)(nil),                 // 64: mimir.v1.SearchTrial
-	(*MapSpot)(nil),                     // 65: mimir.v1.MapSpot
-	(*GroupReport)(nil),                 // 66: mimir.v1.GroupReport
-	(*GroupFit)(nil),                    // 67: mimir.v1.GroupFit
-	(*GroupSummary)(nil),                // 68: mimir.v1.GroupSummary
-	(*GroupTrait)(nil),                  // 69: mimir.v1.GroupTrait
-	(*GroupPoint)(nil),                  // 70: mimir.v1.GroupPoint
-	(*AnswerCurve)(nil),                 // 71: mimir.v1.AnswerCurve
-	(*ClassScore)(nil),                  // 72: mimir.v1.ClassScore
-	(*ConfusionRow)(nil),                // 73: mimir.v1.ConfusionRow
-	(*GuessPoint)(nil),                  // 74: mimir.v1.GuessPoint
-	(*ListJobsRequest)(nil),             // 75: mimir.v1.ListJobsRequest
-	(*ListJobsResponse)(nil),            // 76: mimir.v1.ListJobsResponse
-	(*GetJobRequest)(nil),               // 77: mimir.v1.GetJobRequest
-	(*GetJobResponse)(nil),              // 78: mimir.v1.GetJobResponse
-	(*CreateJobRequest)(nil),            // 79: mimir.v1.CreateJobRequest
-	(*CreateJobResponse)(nil),           // 80: mimir.v1.CreateJobResponse
-	(*EstimateJobRequest)(nil),          // 81: mimir.v1.EstimateJobRequest
-	(*EstimateJobResponse)(nil),         // 82: mimir.v1.EstimateJobResponse
-	(*JobEstimate)(nil),                 // 83: mimir.v1.JobEstimate
-	(*CancelJobRequest)(nil),            // 84: mimir.v1.CancelJobRequest
-	(*CancelJobResponse)(nil),           // 85: mimir.v1.CancelJobResponse
-	(*ResumeJobRequest)(nil),            // 86: mimir.v1.ResumeJobRequest
-	(*ResumeJobResponse)(nil),           // 87: mimir.v1.ResumeJobResponse
-	(*DeleteJobRequest)(nil),            // 88: mimir.v1.DeleteJobRequest
-	(*DeleteJobResponse)(nil),           // 89: mimir.v1.DeleteJobResponse
-	(*AdviseKindRequest)(nil),           // 90: mimir.v1.AdviseKindRequest
-	(*AdviseKindResponse)(nil),          // 91: mimir.v1.AdviseKindResponse
-	(*TableProfile)(nil),                // 92: mimir.v1.TableProfile
-	(*KindAdvice)(nil),                  // 93: mimir.v1.KindAdvice
-	(*KindReason)(nil),                  // 94: mimir.v1.KindReason
-	(*QuickTestRequest)(nil),            // 95: mimir.v1.QuickTestRequest
-	(*QuickTestResponse)(nil),           // 96: mimir.v1.QuickTestResponse
-	(*QuickTestResult)(nil),             // 97: mimir.v1.QuickTestResult
-	(*QuickTry)(nil),                    // 98: mimir.v1.QuickTry
-	nil,                                 // 99: mimir.v1.CheckDatasetRequest.MatchEntry
-	nil,                                 // 100: mimir.v1.SearchTrial.SettingsEntry
-	(FileUse)(0),                        // 101: mimir.v1.FileUse
-	(*DataCheck)(nil),                   // 102: mimir.v1.DataCheck
-	(*timestamppb.Timestamp)(nil),       // 103: google.protobuf.Timestamp
-	(*Renewal)(nil),                     // 104: mimir.v1.Renewal
-	(*Model)(nil),                       // 105: mimir.v1.Model
-	(*Column)(nil),                      // 106: mimir.v1.Column
+	(*DayOff)(nil),                      // 47: mimir.v1.DayOff
+	(*ColumnRule)(nil),                  // 48: mimir.v1.ColumnRule
+	(*Layer)(nil),                       // 49: mimir.v1.Layer
+	(*EpochResult)(nil),                 // 50: mimir.v1.EpochResult
+	(*Job)(nil),                         // 51: mimir.v1.Job
+	(*RunReport)(nil),                   // 52: mimir.v1.RunReport
+	(*RunStory)(nil),                    // 53: mimir.v1.RunStory
+	(*StoryColumn)(nil),                 // 54: mimir.v1.StoryColumn
+	(*StoryTree)(nil),                   // 55: mimir.v1.StoryTree
+	(*StoryNode)(nil),                   // 56: mimir.v1.StoryNode
+	(*StoryWeight)(nil),                 // 57: mimir.v1.StoryWeight
+	(*StoryMap)(nil),                    // 58: mimir.v1.StoryMap
+	(*StoryPoint)(nil),                  // 59: mimir.v1.StoryPoint
+	(*StoryClue)(nil),                   // 60: mimir.v1.StoryClue
+	(*StoryRow)(nil),                    // 61: mimir.v1.StoryRow
+	(*TaughtScores)(nil),                // 62: mimir.v1.TaughtScores
+	(*SearchMethod)(nil),                // 63: mimir.v1.SearchMethod
+	(*SearchPart)(nil),                  // 64: mimir.v1.SearchPart
+	(*SearchTrial)(nil),                 // 65: mimir.v1.SearchTrial
+	(*MapSpot)(nil),                     // 66: mimir.v1.MapSpot
+	(*GroupReport)(nil),                 // 67: mimir.v1.GroupReport
+	(*GroupFit)(nil),                    // 68: mimir.v1.GroupFit
+	(*GroupSummary)(nil),                // 69: mimir.v1.GroupSummary
+	(*GroupTrait)(nil),                  // 70: mimir.v1.GroupTrait
+	(*GroupPoint)(nil),                  // 71: mimir.v1.GroupPoint
+	(*AnswerCurve)(nil),                 // 72: mimir.v1.AnswerCurve
+	(*ClassScore)(nil),                  // 73: mimir.v1.ClassScore
+	(*ConfusionRow)(nil),                // 74: mimir.v1.ConfusionRow
+	(*GuessPoint)(nil),                  // 75: mimir.v1.GuessPoint
+	(*ListJobsRequest)(nil),             // 76: mimir.v1.ListJobsRequest
+	(*ListJobsResponse)(nil),            // 77: mimir.v1.ListJobsResponse
+	(*GetJobRequest)(nil),               // 78: mimir.v1.GetJobRequest
+	(*GetJobResponse)(nil),              // 79: mimir.v1.GetJobResponse
+	(*CreateJobRequest)(nil),            // 80: mimir.v1.CreateJobRequest
+	(*CreateJobResponse)(nil),           // 81: mimir.v1.CreateJobResponse
+	(*EstimateJobRequest)(nil),          // 82: mimir.v1.EstimateJobRequest
+	(*EstimateJobResponse)(nil),         // 83: mimir.v1.EstimateJobResponse
+	(*JobEstimate)(nil),                 // 84: mimir.v1.JobEstimate
+	(*CancelJobRequest)(nil),            // 85: mimir.v1.CancelJobRequest
+	(*CancelJobResponse)(nil),           // 86: mimir.v1.CancelJobResponse
+	(*ResumeJobRequest)(nil),            // 87: mimir.v1.ResumeJobRequest
+	(*ResumeJobResponse)(nil),           // 88: mimir.v1.ResumeJobResponse
+	(*DeleteJobRequest)(nil),            // 89: mimir.v1.DeleteJobRequest
+	(*DeleteJobResponse)(nil),           // 90: mimir.v1.DeleteJobResponse
+	(*AdviseKindRequest)(nil),           // 91: mimir.v1.AdviseKindRequest
+	(*AdviseKindResponse)(nil),          // 92: mimir.v1.AdviseKindResponse
+	(*TableProfile)(nil),                // 93: mimir.v1.TableProfile
+	(*KindAdvice)(nil),                  // 94: mimir.v1.KindAdvice
+	(*KindReason)(nil),                  // 95: mimir.v1.KindReason
+	(*QuickTestRequest)(nil),            // 96: mimir.v1.QuickTestRequest
+	(*QuickTestResponse)(nil),           // 97: mimir.v1.QuickTestResponse
+	(*QuickTestResult)(nil),             // 98: mimir.v1.QuickTestResult
+	(*QuickTry)(nil),                    // 99: mimir.v1.QuickTry
+	nil,                                 // 100: mimir.v1.CheckDatasetRequest.MatchEntry
+	nil,                                 // 101: mimir.v1.SearchTrial.SettingsEntry
+	(FileUse)(0),                        // 102: mimir.v1.FileUse
+	(*DataCheck)(nil),                   // 103: mimir.v1.DataCheck
+	(*timestamppb.Timestamp)(nil),       // 104: google.protobuf.Timestamp
+	(*Renewal)(nil),                     // 105: mimir.v1.Renewal
+	(*Model)(nil),                       // 106: mimir.v1.Model
+	(*Column)(nil),                      // 107: mimir.v1.Column
 }
 var file_mimir_v1_training_proto_depIdxs = []int32{
-	101, // 0: mimir.v1.RenewExamplesRequest.use:type_name -> mimir.v1.FileUse
-	101, // 1: mimir.v1.RenewCheck.suggested:type_name -> mimir.v1.FileUse
-	101, // 2: mimir.v1.RenewCheck.use:type_name -> mimir.v1.FileUse
-	102, // 3: mimir.v1.RenewCheck.data_check:type_name -> mimir.v1.DataCheck
+	102, // 0: mimir.v1.RenewExamplesRequest.use:type_name -> mimir.v1.FileUse
+	102, // 1: mimir.v1.RenewCheck.suggested:type_name -> mimir.v1.FileUse
+	102, // 2: mimir.v1.RenewCheck.use:type_name -> mimir.v1.FileUse
+	103, // 3: mimir.v1.RenewCheck.data_check:type_name -> mimir.v1.DataCheck
 	3,   // 4: mimir.v1.RenewExamplesResponse.check:type_name -> mimir.v1.RenewCheck
-	50,  // 5: mimir.v1.RenewExamplesResponse.job:type_name -> mimir.v1.Job
-	50,  // 6: mimir.v1.TeachCheckedAnswersResponse.job:type_name -> mimir.v1.Job
-	101, // 7: mimir.v1.ExampleFile.use:type_name -> mimir.v1.FileUse
-	103, // 8: mimir.v1.ExampleFile.create_time:type_name -> google.protobuf.Timestamp
+	51,  // 5: mimir.v1.RenewExamplesResponse.job:type_name -> mimir.v1.Job
+	51,  // 6: mimir.v1.TeachCheckedAnswersResponse.job:type_name -> mimir.v1.Job
+	102, // 7: mimir.v1.ExampleFile.use:type_name -> mimir.v1.FileUse
+	104, // 8: mimir.v1.ExampleFile.create_time:type_name -> google.protobuf.Timestamp
 	1,   // 9: mimir.v1.ExampleFile.job_status:type_name -> mimir.v1.JobStatus
 	8,   // 10: mimir.v1.ListExampleFilesResponse.files:type_name -> mimir.v1.ExampleFile
 	0,   // 11: mimir.v1.ListExampleFilesResponse.kind:type_name -> mimir.v1.DatasetKind
-	104, // 12: mimir.v1.ListExampleFilesResponse.renewal:type_name -> mimir.v1.Renewal
-	101, // 13: mimir.v1.SetRenewalRequest.use:type_name -> mimir.v1.FileUse
-	105, // 14: mimir.v1.SetRenewalResponse.model:type_name -> mimir.v1.Model
+	105, // 12: mimir.v1.ListExampleFilesResponse.renewal:type_name -> mimir.v1.Renewal
+	102, // 13: mimir.v1.SetRenewalRequest.use:type_name -> mimir.v1.FileUse
+	106, // 14: mimir.v1.SetRenewalResponse.model:type_name -> mimir.v1.Model
 	27,  // 15: mimir.v1.MakeRowsResponse.dataset:type_name -> mimir.v1.Dataset
-	102, // 16: mimir.v1.MakeRowsResponse.check:type_name -> mimir.v1.DataCheck
-	99,  // 17: mimir.v1.CheckDatasetRequest.match:type_name -> mimir.v1.CheckDatasetRequest.MatchEntry
-	102, // 18: mimir.v1.CheckDatasetResponse.check:type_name -> mimir.v1.DataCheck
+	103, // 16: mimir.v1.MakeRowsResponse.check:type_name -> mimir.v1.DataCheck
+	100, // 17: mimir.v1.CheckDatasetRequest.match:type_name -> mimir.v1.CheckDatasetRequest.MatchEntry
+	103, // 18: mimir.v1.CheckDatasetResponse.check:type_name -> mimir.v1.DataCheck
 	27,  // 19: mimir.v1.CheckDatasetResponse.dataset:type_name -> mimir.v1.Dataset
-	50,  // 20: mimir.v1.StartStudyResponse.study:type_name -> mimir.v1.Job
-	50,  // 21: mimir.v1.GetStudyResponse.study:type_name -> mimir.v1.Job
+	51,  // 20: mimir.v1.StartStudyResponse.study:type_name -> mimir.v1.Job
+	51,  // 21: mimir.v1.GetStudyResponse.study:type_name -> mimir.v1.Job
 	21,  // 22: mimir.v1.StudyReport.curve:type_name -> mimir.v1.StudyPoint
 	22,  // 23: mimir.v1.StudyReport.passes:type_name -> mimir.v1.StudyPass
-	50,  // 24: mimir.v1.CompareJobsResponse.jobs:type_name -> mimir.v1.Job
-	50,  // 25: mimir.v1.SetRepeatResponse.job:type_name -> mimir.v1.Job
+	51,  // 24: mimir.v1.CompareJobsResponse.jobs:type_name -> mimir.v1.Job
+	51,  // 25: mimir.v1.SetRepeatResponse.job:type_name -> mimir.v1.Job
 	0,   // 26: mimir.v1.Dataset.kind:type_name -> mimir.v1.DatasetKind
-	103, // 27: mimir.v1.Dataset.create_time:type_name -> google.protobuf.Timestamp
-	103, // 28: mimir.v1.Dataset.refresh_time:type_name -> google.protobuf.Timestamp
-	106, // 29: mimir.v1.Dataset.columns:type_name -> mimir.v1.Column
+	104, // 27: mimir.v1.Dataset.create_time:type_name -> google.protobuf.Timestamp
+	104, // 28: mimir.v1.Dataset.refresh_time:type_name -> google.protobuf.Timestamp
+	107, // 29: mimir.v1.Dataset.columns:type_name -> mimir.v1.Column
 	28,  // 30: mimir.v1.Dataset.storage:type_name -> mimir.v1.StorageSource
 	27,  // 31: mimir.v1.ListDatasetsResponse.datasets:type_name -> mimir.v1.Dataset
 	27,  // 32: mimir.v1.GetDatasetResponse.dataset:type_name -> mimir.v1.Dataset
@@ -8598,115 +8701,116 @@ var file_mimir_v1_training_proto_depIdxs = []int32{
 	33,  // 41: mimir.v1.TestQueryResponse.sample:type_name -> mimir.v1.Row
 	27,  // 42: mimir.v1.RefreshDatasetResponse.dataset:type_name -> mimir.v1.Dataset
 	27,  // 43: mimir.v1.CreateDatasetResponse.dataset:type_name -> mimir.v1.Dataset
-	102, // 44: mimir.v1.CreateDatasetResponse.check:type_name -> mimir.v1.DataCheck
-	48,  // 45: mimir.v1.TrainingSettings.layers:type_name -> mimir.v1.Layer
-	47,  // 46: mimir.v1.TrainingSettings.rules:type_name -> mimir.v1.ColumnRule
-	46,  // 47: mimir.v1.Job.settings:type_name -> mimir.v1.TrainingSettings
-	1,   // 48: mimir.v1.Job.status:type_name -> mimir.v1.JobStatus
-	49,  // 49: mimir.v1.Job.history:type_name -> mimir.v1.EpochResult
-	103, // 50: mimir.v1.Job.create_time:type_name -> google.protobuf.Timestamp
-	103, // 51: mimir.v1.Job.start_time:type_name -> google.protobuf.Timestamp
-	103, // 52: mimir.v1.Job.end_time:type_name -> google.protobuf.Timestamp
-	103, // 53: mimir.v1.Job.next_run_time:type_name -> google.protobuf.Timestamp
-	103, // 54: mimir.v1.Job.check_time:type_name -> google.protobuf.Timestamp
-	51,  // 55: mimir.v1.Job.report:type_name -> mimir.v1.RunReport
-	8,   // 56: mimir.v1.Job.file:type_name -> mimir.v1.ExampleFile
-	72,  // 57: mimir.v1.RunReport.classes:type_name -> mimir.v1.ClassScore
-	73,  // 58: mimir.v1.RunReport.confusion:type_name -> mimir.v1.ConfusionRow
-	74,  // 59: mimir.v1.RunReport.points:type_name -> mimir.v1.GuessPoint
-	71,  // 60: mimir.v1.RunReport.curves:type_name -> mimir.v1.AnswerCurve
-	66,  // 61: mimir.v1.RunReport.groups:type_name -> mimir.v1.GroupReport
-	20,  // 62: mimir.v1.RunReport.study:type_name -> mimir.v1.StudyReport
-	65,  // 63: mimir.v1.RunReport.spots:type_name -> mimir.v1.MapSpot
-	61,  // 64: mimir.v1.RunReport.taught:type_name -> mimir.v1.TaughtScores
-	62,  // 65: mimir.v1.RunReport.method:type_name -> mimir.v1.SearchMethod
-	52,  // 66: mimir.v1.RunReport.story:type_name -> mimir.v1.RunStory
-	53,  // 67: mimir.v1.RunStory.columns:type_name -> mimir.v1.StoryColumn
-	54,  // 68: mimir.v1.RunStory.drawn:type_name -> mimir.v1.StoryTree
-	56,  // 69: mimir.v1.RunStory.weights:type_name -> mimir.v1.StoryWeight
-	57,  // 70: mimir.v1.RunStory.map:type_name -> mimir.v1.StoryMap
-	59,  // 71: mimir.v1.RunStory.clues:type_name -> mimir.v1.StoryClue
-	60,  // 72: mimir.v1.RunStory.examples:type_name -> mimir.v1.StoryRow
-	55,  // 73: mimir.v1.StoryTree.nodes:type_name -> mimir.v1.StoryNode
-	58,  // 74: mimir.v1.StoryMap.points:type_name -> mimir.v1.StoryPoint
-	63,  // 75: mimir.v1.SearchMethod.parts:type_name -> mimir.v1.SearchPart
-	64,  // 76: mimir.v1.SearchMethod.trials:type_name -> mimir.v1.SearchTrial
-	100, // 77: mimir.v1.SearchTrial.settings:type_name -> mimir.v1.SearchTrial.SettingsEntry
-	67,  // 78: mimir.v1.GroupReport.fits:type_name -> mimir.v1.GroupFit
-	68,  // 79: mimir.v1.GroupReport.groups:type_name -> mimir.v1.GroupSummary
-	70,  // 80: mimir.v1.GroupReport.points:type_name -> mimir.v1.GroupPoint
-	69,  // 81: mimir.v1.GroupSummary.traits:type_name -> mimir.v1.GroupTrait
-	50,  // 82: mimir.v1.ListJobsResponse.jobs:type_name -> mimir.v1.Job
-	50,  // 83: mimir.v1.GetJobResponse.job:type_name -> mimir.v1.Job
-	46,  // 84: mimir.v1.CreateJobRequest.settings:type_name -> mimir.v1.TrainingSettings
-	50,  // 85: mimir.v1.CreateJobResponse.job:type_name -> mimir.v1.Job
-	83,  // 86: mimir.v1.EstimateJobResponse.estimates:type_name -> mimir.v1.JobEstimate
-	50,  // 87: mimir.v1.CancelJobResponse.job:type_name -> mimir.v1.Job
-	50,  // 88: mimir.v1.ResumeJobResponse.job:type_name -> mimir.v1.Job
-	92,  // 89: mimir.v1.AdviseKindResponse.profile:type_name -> mimir.v1.TableProfile
-	93,  // 90: mimir.v1.AdviseKindResponse.kinds:type_name -> mimir.v1.KindAdvice
-	97,  // 91: mimir.v1.AdviseKindResponse.test:type_name -> mimir.v1.QuickTestResult
-	94,  // 92: mimir.v1.KindAdvice.reasons:type_name -> mimir.v1.KindReason
-	94,  // 93: mimir.v1.KindAdvice.warnings:type_name -> mimir.v1.KindReason
-	97,  // 94: mimir.v1.QuickTestResponse.test:type_name -> mimir.v1.QuickTestResult
-	98,  // 95: mimir.v1.QuickTestResult.tries:type_name -> mimir.v1.QuickTry
-	29,  // 96: mimir.v1.DatasetService.ListDatasets:input_type -> mimir.v1.ListDatasetsRequest
-	31,  // 97: mimir.v1.DatasetService.GetDataset:input_type -> mimir.v1.GetDatasetRequest
-	34,  // 98: mimir.v1.DatasetService.CreateDataset:input_type -> mimir.v1.CreateDatasetRequest
-	44,  // 99: mimir.v1.DatasetService.DeleteDataset:input_type -> mimir.v1.DeleteDatasetRequest
-	39,  // 100: mimir.v1.DatasetService.TestQuery:input_type -> mimir.v1.TestQueryRequest
-	41,  // 101: mimir.v1.DatasetService.RefreshDataset:input_type -> mimir.v1.RefreshDatasetRequest
-	36,  // 102: mimir.v1.DatasetService.TestBucket:input_type -> mimir.v1.TestBucketRequest
-	14,  // 103: mimir.v1.DatasetService.CheckDataset:input_type -> mimir.v1.CheckDatasetRequest
-	12,  // 104: mimir.v1.DatasetService.MakeRows:input_type -> mimir.v1.MakeRowsRequest
-	2,   // 105: mimir.v1.DatasetService.RenewExamples:input_type -> mimir.v1.RenewExamplesRequest
-	5,   // 106: mimir.v1.DatasetService.TeachCheckedAnswers:input_type -> mimir.v1.TeachCheckedAnswersRequest
-	7,   // 107: mimir.v1.DatasetService.ListExampleFiles:input_type -> mimir.v1.ListExampleFilesRequest
-	10,  // 108: mimir.v1.DatasetService.SetRenewal:input_type -> mimir.v1.SetRenewalRequest
-	75,  // 109: mimir.v1.TrainingService.ListJobs:input_type -> mimir.v1.ListJobsRequest
-	77,  // 110: mimir.v1.TrainingService.GetJob:input_type -> mimir.v1.GetJobRequest
-	79,  // 111: mimir.v1.TrainingService.CreateJob:input_type -> mimir.v1.CreateJobRequest
-	90,  // 112: mimir.v1.TrainingService.AdviseKind:input_type -> mimir.v1.AdviseKindRequest
-	95,  // 113: mimir.v1.TrainingService.QuickTest:input_type -> mimir.v1.QuickTestRequest
-	81,  // 114: mimir.v1.TrainingService.EstimateJob:input_type -> mimir.v1.EstimateJobRequest
-	84,  // 115: mimir.v1.TrainingService.CancelJob:input_type -> mimir.v1.CancelJobRequest
-	86,  // 116: mimir.v1.TrainingService.ResumeJob:input_type -> mimir.v1.ResumeJobRequest
-	88,  // 117: mimir.v1.TrainingService.DeleteJob:input_type -> mimir.v1.DeleteJobRequest
-	25,  // 118: mimir.v1.TrainingService.SetRepeat:input_type -> mimir.v1.SetRepeatRequest
-	23,  // 119: mimir.v1.TrainingService.CompareJobs:input_type -> mimir.v1.CompareJobsRequest
-	16,  // 120: mimir.v1.TrainingService.StartStudy:input_type -> mimir.v1.StartStudyRequest
-	18,  // 121: mimir.v1.TrainingService.GetStudy:input_type -> mimir.v1.GetStudyRequest
-	30,  // 122: mimir.v1.DatasetService.ListDatasets:output_type -> mimir.v1.ListDatasetsResponse
-	32,  // 123: mimir.v1.DatasetService.GetDataset:output_type -> mimir.v1.GetDatasetResponse
-	43,  // 124: mimir.v1.DatasetService.CreateDataset:output_type -> mimir.v1.CreateDatasetResponse
-	45,  // 125: mimir.v1.DatasetService.DeleteDataset:output_type -> mimir.v1.DeleteDatasetResponse
-	40,  // 126: mimir.v1.DatasetService.TestQuery:output_type -> mimir.v1.TestQueryResponse
-	42,  // 127: mimir.v1.DatasetService.RefreshDataset:output_type -> mimir.v1.RefreshDatasetResponse
-	37,  // 128: mimir.v1.DatasetService.TestBucket:output_type -> mimir.v1.TestBucketResponse
-	15,  // 129: mimir.v1.DatasetService.CheckDataset:output_type -> mimir.v1.CheckDatasetResponse
-	13,  // 130: mimir.v1.DatasetService.MakeRows:output_type -> mimir.v1.MakeRowsResponse
-	4,   // 131: mimir.v1.DatasetService.RenewExamples:output_type -> mimir.v1.RenewExamplesResponse
-	6,   // 132: mimir.v1.DatasetService.TeachCheckedAnswers:output_type -> mimir.v1.TeachCheckedAnswersResponse
-	9,   // 133: mimir.v1.DatasetService.ListExampleFiles:output_type -> mimir.v1.ListExampleFilesResponse
-	11,  // 134: mimir.v1.DatasetService.SetRenewal:output_type -> mimir.v1.SetRenewalResponse
-	76,  // 135: mimir.v1.TrainingService.ListJobs:output_type -> mimir.v1.ListJobsResponse
-	78,  // 136: mimir.v1.TrainingService.GetJob:output_type -> mimir.v1.GetJobResponse
-	80,  // 137: mimir.v1.TrainingService.CreateJob:output_type -> mimir.v1.CreateJobResponse
-	91,  // 138: mimir.v1.TrainingService.AdviseKind:output_type -> mimir.v1.AdviseKindResponse
-	96,  // 139: mimir.v1.TrainingService.QuickTest:output_type -> mimir.v1.QuickTestResponse
-	82,  // 140: mimir.v1.TrainingService.EstimateJob:output_type -> mimir.v1.EstimateJobResponse
-	85,  // 141: mimir.v1.TrainingService.CancelJob:output_type -> mimir.v1.CancelJobResponse
-	87,  // 142: mimir.v1.TrainingService.ResumeJob:output_type -> mimir.v1.ResumeJobResponse
-	89,  // 143: mimir.v1.TrainingService.DeleteJob:output_type -> mimir.v1.DeleteJobResponse
-	26,  // 144: mimir.v1.TrainingService.SetRepeat:output_type -> mimir.v1.SetRepeatResponse
-	24,  // 145: mimir.v1.TrainingService.CompareJobs:output_type -> mimir.v1.CompareJobsResponse
-	17,  // 146: mimir.v1.TrainingService.StartStudy:output_type -> mimir.v1.StartStudyResponse
-	19,  // 147: mimir.v1.TrainingService.GetStudy:output_type -> mimir.v1.GetStudyResponse
-	122, // [122:148] is the sub-list for method output_type
-	96,  // [96:122] is the sub-list for method input_type
-	96,  // [96:96] is the sub-list for extension type_name
-	96,  // [96:96] is the sub-list for extension extendee
-	0,   // [0:96] is the sub-list for field type_name
+	103, // 44: mimir.v1.CreateDatasetResponse.check:type_name -> mimir.v1.DataCheck
+	49,  // 45: mimir.v1.TrainingSettings.layers:type_name -> mimir.v1.Layer
+	48,  // 46: mimir.v1.TrainingSettings.rules:type_name -> mimir.v1.ColumnRule
+	47,  // 47: mimir.v1.TrainingSettings.days_off:type_name -> mimir.v1.DayOff
+	46,  // 48: mimir.v1.Job.settings:type_name -> mimir.v1.TrainingSettings
+	1,   // 49: mimir.v1.Job.status:type_name -> mimir.v1.JobStatus
+	50,  // 50: mimir.v1.Job.history:type_name -> mimir.v1.EpochResult
+	104, // 51: mimir.v1.Job.create_time:type_name -> google.protobuf.Timestamp
+	104, // 52: mimir.v1.Job.start_time:type_name -> google.protobuf.Timestamp
+	104, // 53: mimir.v1.Job.end_time:type_name -> google.protobuf.Timestamp
+	104, // 54: mimir.v1.Job.next_run_time:type_name -> google.protobuf.Timestamp
+	104, // 55: mimir.v1.Job.check_time:type_name -> google.protobuf.Timestamp
+	52,  // 56: mimir.v1.Job.report:type_name -> mimir.v1.RunReport
+	8,   // 57: mimir.v1.Job.file:type_name -> mimir.v1.ExampleFile
+	73,  // 58: mimir.v1.RunReport.classes:type_name -> mimir.v1.ClassScore
+	74,  // 59: mimir.v1.RunReport.confusion:type_name -> mimir.v1.ConfusionRow
+	75,  // 60: mimir.v1.RunReport.points:type_name -> mimir.v1.GuessPoint
+	72,  // 61: mimir.v1.RunReport.curves:type_name -> mimir.v1.AnswerCurve
+	67,  // 62: mimir.v1.RunReport.groups:type_name -> mimir.v1.GroupReport
+	20,  // 63: mimir.v1.RunReport.study:type_name -> mimir.v1.StudyReport
+	66,  // 64: mimir.v1.RunReport.spots:type_name -> mimir.v1.MapSpot
+	62,  // 65: mimir.v1.RunReport.taught:type_name -> mimir.v1.TaughtScores
+	63,  // 66: mimir.v1.RunReport.method:type_name -> mimir.v1.SearchMethod
+	53,  // 67: mimir.v1.RunReport.story:type_name -> mimir.v1.RunStory
+	54,  // 68: mimir.v1.RunStory.columns:type_name -> mimir.v1.StoryColumn
+	55,  // 69: mimir.v1.RunStory.drawn:type_name -> mimir.v1.StoryTree
+	57,  // 70: mimir.v1.RunStory.weights:type_name -> mimir.v1.StoryWeight
+	58,  // 71: mimir.v1.RunStory.map:type_name -> mimir.v1.StoryMap
+	60,  // 72: mimir.v1.RunStory.clues:type_name -> mimir.v1.StoryClue
+	61,  // 73: mimir.v1.RunStory.examples:type_name -> mimir.v1.StoryRow
+	56,  // 74: mimir.v1.StoryTree.nodes:type_name -> mimir.v1.StoryNode
+	59,  // 75: mimir.v1.StoryMap.points:type_name -> mimir.v1.StoryPoint
+	64,  // 76: mimir.v1.SearchMethod.parts:type_name -> mimir.v1.SearchPart
+	65,  // 77: mimir.v1.SearchMethod.trials:type_name -> mimir.v1.SearchTrial
+	101, // 78: mimir.v1.SearchTrial.settings:type_name -> mimir.v1.SearchTrial.SettingsEntry
+	68,  // 79: mimir.v1.GroupReport.fits:type_name -> mimir.v1.GroupFit
+	69,  // 80: mimir.v1.GroupReport.groups:type_name -> mimir.v1.GroupSummary
+	71,  // 81: mimir.v1.GroupReport.points:type_name -> mimir.v1.GroupPoint
+	70,  // 82: mimir.v1.GroupSummary.traits:type_name -> mimir.v1.GroupTrait
+	51,  // 83: mimir.v1.ListJobsResponse.jobs:type_name -> mimir.v1.Job
+	51,  // 84: mimir.v1.GetJobResponse.job:type_name -> mimir.v1.Job
+	46,  // 85: mimir.v1.CreateJobRequest.settings:type_name -> mimir.v1.TrainingSettings
+	51,  // 86: mimir.v1.CreateJobResponse.job:type_name -> mimir.v1.Job
+	84,  // 87: mimir.v1.EstimateJobResponse.estimates:type_name -> mimir.v1.JobEstimate
+	51,  // 88: mimir.v1.CancelJobResponse.job:type_name -> mimir.v1.Job
+	51,  // 89: mimir.v1.ResumeJobResponse.job:type_name -> mimir.v1.Job
+	93,  // 90: mimir.v1.AdviseKindResponse.profile:type_name -> mimir.v1.TableProfile
+	94,  // 91: mimir.v1.AdviseKindResponse.kinds:type_name -> mimir.v1.KindAdvice
+	98,  // 92: mimir.v1.AdviseKindResponse.test:type_name -> mimir.v1.QuickTestResult
+	95,  // 93: mimir.v1.KindAdvice.reasons:type_name -> mimir.v1.KindReason
+	95,  // 94: mimir.v1.KindAdvice.warnings:type_name -> mimir.v1.KindReason
+	98,  // 95: mimir.v1.QuickTestResponse.test:type_name -> mimir.v1.QuickTestResult
+	99,  // 96: mimir.v1.QuickTestResult.tries:type_name -> mimir.v1.QuickTry
+	29,  // 97: mimir.v1.DatasetService.ListDatasets:input_type -> mimir.v1.ListDatasetsRequest
+	31,  // 98: mimir.v1.DatasetService.GetDataset:input_type -> mimir.v1.GetDatasetRequest
+	34,  // 99: mimir.v1.DatasetService.CreateDataset:input_type -> mimir.v1.CreateDatasetRequest
+	44,  // 100: mimir.v1.DatasetService.DeleteDataset:input_type -> mimir.v1.DeleteDatasetRequest
+	39,  // 101: mimir.v1.DatasetService.TestQuery:input_type -> mimir.v1.TestQueryRequest
+	41,  // 102: mimir.v1.DatasetService.RefreshDataset:input_type -> mimir.v1.RefreshDatasetRequest
+	36,  // 103: mimir.v1.DatasetService.TestBucket:input_type -> mimir.v1.TestBucketRequest
+	14,  // 104: mimir.v1.DatasetService.CheckDataset:input_type -> mimir.v1.CheckDatasetRequest
+	12,  // 105: mimir.v1.DatasetService.MakeRows:input_type -> mimir.v1.MakeRowsRequest
+	2,   // 106: mimir.v1.DatasetService.RenewExamples:input_type -> mimir.v1.RenewExamplesRequest
+	5,   // 107: mimir.v1.DatasetService.TeachCheckedAnswers:input_type -> mimir.v1.TeachCheckedAnswersRequest
+	7,   // 108: mimir.v1.DatasetService.ListExampleFiles:input_type -> mimir.v1.ListExampleFilesRequest
+	10,  // 109: mimir.v1.DatasetService.SetRenewal:input_type -> mimir.v1.SetRenewalRequest
+	76,  // 110: mimir.v1.TrainingService.ListJobs:input_type -> mimir.v1.ListJobsRequest
+	78,  // 111: mimir.v1.TrainingService.GetJob:input_type -> mimir.v1.GetJobRequest
+	80,  // 112: mimir.v1.TrainingService.CreateJob:input_type -> mimir.v1.CreateJobRequest
+	91,  // 113: mimir.v1.TrainingService.AdviseKind:input_type -> mimir.v1.AdviseKindRequest
+	96,  // 114: mimir.v1.TrainingService.QuickTest:input_type -> mimir.v1.QuickTestRequest
+	82,  // 115: mimir.v1.TrainingService.EstimateJob:input_type -> mimir.v1.EstimateJobRequest
+	85,  // 116: mimir.v1.TrainingService.CancelJob:input_type -> mimir.v1.CancelJobRequest
+	87,  // 117: mimir.v1.TrainingService.ResumeJob:input_type -> mimir.v1.ResumeJobRequest
+	89,  // 118: mimir.v1.TrainingService.DeleteJob:input_type -> mimir.v1.DeleteJobRequest
+	25,  // 119: mimir.v1.TrainingService.SetRepeat:input_type -> mimir.v1.SetRepeatRequest
+	23,  // 120: mimir.v1.TrainingService.CompareJobs:input_type -> mimir.v1.CompareJobsRequest
+	16,  // 121: mimir.v1.TrainingService.StartStudy:input_type -> mimir.v1.StartStudyRequest
+	18,  // 122: mimir.v1.TrainingService.GetStudy:input_type -> mimir.v1.GetStudyRequest
+	30,  // 123: mimir.v1.DatasetService.ListDatasets:output_type -> mimir.v1.ListDatasetsResponse
+	32,  // 124: mimir.v1.DatasetService.GetDataset:output_type -> mimir.v1.GetDatasetResponse
+	43,  // 125: mimir.v1.DatasetService.CreateDataset:output_type -> mimir.v1.CreateDatasetResponse
+	45,  // 126: mimir.v1.DatasetService.DeleteDataset:output_type -> mimir.v1.DeleteDatasetResponse
+	40,  // 127: mimir.v1.DatasetService.TestQuery:output_type -> mimir.v1.TestQueryResponse
+	42,  // 128: mimir.v1.DatasetService.RefreshDataset:output_type -> mimir.v1.RefreshDatasetResponse
+	37,  // 129: mimir.v1.DatasetService.TestBucket:output_type -> mimir.v1.TestBucketResponse
+	15,  // 130: mimir.v1.DatasetService.CheckDataset:output_type -> mimir.v1.CheckDatasetResponse
+	13,  // 131: mimir.v1.DatasetService.MakeRows:output_type -> mimir.v1.MakeRowsResponse
+	4,   // 132: mimir.v1.DatasetService.RenewExamples:output_type -> mimir.v1.RenewExamplesResponse
+	6,   // 133: mimir.v1.DatasetService.TeachCheckedAnswers:output_type -> mimir.v1.TeachCheckedAnswersResponse
+	9,   // 134: mimir.v1.DatasetService.ListExampleFiles:output_type -> mimir.v1.ListExampleFilesResponse
+	11,  // 135: mimir.v1.DatasetService.SetRenewal:output_type -> mimir.v1.SetRenewalResponse
+	77,  // 136: mimir.v1.TrainingService.ListJobs:output_type -> mimir.v1.ListJobsResponse
+	79,  // 137: mimir.v1.TrainingService.GetJob:output_type -> mimir.v1.GetJobResponse
+	81,  // 138: mimir.v1.TrainingService.CreateJob:output_type -> mimir.v1.CreateJobResponse
+	92,  // 139: mimir.v1.TrainingService.AdviseKind:output_type -> mimir.v1.AdviseKindResponse
+	97,  // 140: mimir.v1.TrainingService.QuickTest:output_type -> mimir.v1.QuickTestResponse
+	83,  // 141: mimir.v1.TrainingService.EstimateJob:output_type -> mimir.v1.EstimateJobResponse
+	86,  // 142: mimir.v1.TrainingService.CancelJob:output_type -> mimir.v1.CancelJobResponse
+	88,  // 143: mimir.v1.TrainingService.ResumeJob:output_type -> mimir.v1.ResumeJobResponse
+	90,  // 144: mimir.v1.TrainingService.DeleteJob:output_type -> mimir.v1.DeleteJobResponse
+	26,  // 145: mimir.v1.TrainingService.SetRepeat:output_type -> mimir.v1.SetRepeatResponse
+	24,  // 146: mimir.v1.TrainingService.CompareJobs:output_type -> mimir.v1.CompareJobsResponse
+	17,  // 147: mimir.v1.TrainingService.StartStudy:output_type -> mimir.v1.StartStudyResponse
+	19,  // 148: mimir.v1.TrainingService.GetStudy:output_type -> mimir.v1.GetStudyResponse
+	123, // [123:149] is the sub-list for method output_type
+	97,  // [97:123] is the sub-list for method input_type
+	97,  // [97:97] is the sub-list for extension type_name
+	97,  // [97:97] is the sub-list for extension extendee
+	0,   // [0:97] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_training_proto_init() }
@@ -8722,7 +8826,7 @@ func file_mimir_v1_training_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_training_proto_rawDesc), len(file_mimir_v1_training_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   99,
+			NumMessages:   100,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

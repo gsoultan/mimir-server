@@ -290,16 +290,6 @@ message VisitPlanSettings {
   string days_off_query = 25;
 }
 
-// DayOff is a day, or days in a row, nobody works; or, with
-// salesperson_id, that one salesperson doesn't.
-message DayOff {
-  // date and end_date are YYYY-MM-DD; end_date is empty for one day.
-  string date = 1;
-  string end_date = 2;
-  string salesperson_id = 3;
-  string name = 4;
-}
-
 // VisitPlan is a saved plan and the summary of its last run.
 message VisitPlan {
   string id = 1;

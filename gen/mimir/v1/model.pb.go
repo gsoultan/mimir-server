@@ -4270,7 +4270,10 @@ type Architecture struct {
 	Groups bool `protobuf:"varint,16,opt,name=groups,proto3" json:"groups,omitempty"`
 	// also says a model of this shape can learn more number columns beside
 	// the answer, all at once (TrainingSettings.also).
-	Also          bool `protobuf:"varint,17,opt,name=also,proto3" json:"also,omitempty"`
+	Also bool `protobuf:"varint,17,opt,name=also,proto3" json:"also,omitempty"`
+	// days_off says a model of this shape can learn around days nobody
+	// works, such as holidays (TrainingSettings.days_off).
+	DaysOff       bool `protobuf:"varint,18,opt,name=days_off,json=daysOff,proto3" json:"days_off,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4420,6 +4423,13 @@ func (x *Architecture) GetGroups() bool {
 func (x *Architecture) GetAlso() bool {
 	if x != nil {
 		return x.Also
+	}
+	return false
+}
+
+func (x *Architecture) GetDaysOff() bool {
+	if x != nil {
+		return x.DaysOff
 	}
 	return false
 }
@@ -7180,7 +7190,7 @@ const file_mimir_v1_model_proto_rawDesc = "" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x14\n" +
 	"\x05value\x18\x03 \x01(\x01R\x05value\"0\n" +
 	"\x14SendFeedbackResponse\x12\x18\n" +
-	"\acorrect\x18\x01 \x01(\bR\acorrect\"\xbf\x03\n" +
+	"\acorrect\x18\x01 \x01(\bR\acorrect\"\xda\x03\n" +
 	"\fArchitecture\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
@@ -7202,7 +7212,8 @@ const file_mimir_v1_model_proto_rawDesc = "" +
 	"\talgorithm\x18\x0e \x01(\tR\talgorithm\x12\x14\n" +
 	"\x05rules\x18\x0f \x01(\bR\x05rules\x12\x16\n" +
 	"\x06groups\x18\x10 \x01(\bR\x06groups\x12\x12\n" +
-	"\x04also\x18\x11 \x01(\bR\x04also\"\x80\x01\n" +
+	"\x04also\x18\x11 \x01(\bR\x04also\x12\x19\n" +
+	"\bdays_off\x18\x12 \x01(\bR\adaysOff\"\x80\x01\n" +
 	"\x06Column\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +

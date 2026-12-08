@@ -770,6 +770,9 @@ message Architecture {
   // also says a model of this shape can learn more number columns beside
   // the answer, all at once (TrainingSettings.also).
   bool also = 17;
+  // days_off says a model of this shape can learn around days nobody
+  // works, such as holidays (TrainingSettings.days_off).
+  bool days_off = 18;
 }
 
 // Column is one column a model reads and how it becomes numbers.

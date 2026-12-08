@@ -19,6 +19,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -587,5 +588,50 @@ func TestForecastPatchyDemand(t *testing.T) {
 	}
 	if math.Abs(float64(sum)-14) > 5 {
 		t.Errorf("14 days sum to %v, want about 14", sum)
+	}
+}
+
+// A forecast told the days off learns that sales drop on them, and
+// forecasts the drop on one to come; without them it can't know.
+func TestForecastDaysOff(t *testing.T) {
+	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	const days = 400
+	var off []store.DayOff
+	isOff := map[int]bool{}
+	for d := 17; d < days+30; d += 23 + d%7 {
+		isOff[d] = true
+		off = append(off, store.DayOff{Date: start.AddDate(0, 0, d).Format(time.DateOnly), Name: "Holiday"})
+	}
+	var csv strings.Builder
+	csv.WriteString("date,sales\n")
+	r := rand.New(rand.NewPCG(5, 6))
+	for d := range days {
+		v := 100 + 5*r.NormFloat64()
+		if isOff[d] {
+			v = 10 + r.NormFloat64()
+		}
+		fmt.Fprintf(&csv, "%s,%.1f\n", start.AddDate(0, 0, d).Format(time.DateOnly), v)
+	}
+	ahead := 0
+	for d := days; d < days+30; d++ {
+		if isOff[d] {
+			ahead = d - days + 1
+			break
+		}
+	}
+	if ahead == 0 {
+		t.Fatal("no day off to come")
+	}
+	step := map[string]string{"days ahead": strconv.Itoa(ahead)}
+	_, with := fitCellsWith(t, "forecast", "sales", csv.String(), store.Settings{Epochs: 1, DaysOff: off})
+	_, without := fitCells(t, "forecast", "sales", csv.String())
+	if got := with(step)[0]; got > 50 {
+		t.Errorf("with days off, %d days ahead (a day off) forecasts %v; want under 50", ahead, got)
+	}
+	if got := without(step)[0]; got < 70 {
+		t.Errorf("without days off, %d days ahead forecasts %v; want about 100", ahead, got)
+	}
+	if got := with(map[string]string{"days ahead": strconv.Itoa(ahead + 1)})[0]; got < 70 {
+		t.Errorf("the day after the day off forecasts %v; want about 100", got)
 	}
 }

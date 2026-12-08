@@ -25,6 +25,7 @@ import { maxCompare } from "../../../lib/compare";
 import { ago } from "../../../lib/format";
 import { active, jobTone, keepWord, progress, rankScored, repeatChoicesFor, repeatWord, score, statusColor, statusWord } from "../../../lib/training";
 import { locale, t } from "../../../i18n";
+import { andList, offDates } from "../../../components/DaysOff";
 
 export const Route = createFileRoute("/_app/training/$id")({
   loader: ({ context, params }) => Promise.all([
@@ -241,6 +242,7 @@ function Run() {
             <Fact label={t("Learning rate")} value={String(j.settings?.learningRate)} />
             <Fact label={t("Kept aside for scoring")} value={`${Math.round((j.settings?.holdOut ?? 0) * 100)}%`} />
             {(j.settings?.also.length ?? 0) > 0 && <Fact label={t("Also answers")} value={j.settings!.also.join(", ")} />}
+            {(j.settings?.daysOff.length ?? 0) > 0 && <Fact label={t("Days off")} value={daysOffText(j.settings!.daysOff)} />}
             {(j.settings?.layers.length ?? 0) > 0 && (
               <Fact label={t("Shape, designed")} value={j.settings!.layers.map((l) => (l.kind === "dense" ? `${l.units} units` : `forget ${Math.round(l.rate * 100)}%`)).join(" → ")} />
             )}
@@ -307,4 +309,13 @@ function Fact({ label, value }: { label: string; value: string }) {
       <Text size="sm" fw={600} ta="right">{value}</Text>
     </Group>
   );
+}
+
+// daysOffText says a run's days off: the first few, then how many more.
+function daysOffText(ds: { date: string; endDate: string; name: string }[]): string {
+  const shown = ds.slice(0, 3).map((d) => {
+    const when = offDates({ date: d.date, endDate: d.endDate, salespersonId: "", name: d.name });
+    return d.name ? t("{dates} ({name})", { dates: when, name: d.name }) : when;
+  });
+  return ds.length > shown.length ? t("{first} and {n} more", { first: shown.join(", "), n: ds.length - shown.length }) : andList(shown);
 }

@@ -4481,4 +4481,6 @@ export const id: Record<string, string> = {
   "{name}.": "{name}.",
   "On rows it never saw: {plain} {value}.": "Pada baris yang belum pernah ia lihat: {plain} {value}.",
   "Try it with one row": "Coba dengan satu baris",
+  "Holidays and other days nobody works, past and coming: one row per day off with date, and end_date for several days in a row. It learns what the days around them do, and forecasts the ones to come with that.": "Hari libur dan hari lain saat tidak ada yang bekerja, yang sudah lewat maupun yang akan datang: satu baris per hari libur dengan date, dan end_date untuk beberapa hari berturut-turut. Model mempelajari pengaruh hari-hari di sekitarnya, lalu memakai itu untuk meramal hari libur yang akan datang.",
+  "date, end_date, name": "date, end_date, name",
 };

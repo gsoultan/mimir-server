@@ -899,7 +899,7 @@ func endTask(span trace.Span, worker string, ran bool, err error) {
 func trainTask(id, jobID string, t training.Task) *mimirv1.TrainTask {
 	task := &mimirv1.TrainTask{
 		TaskId: id, JobId: jobID, Architecture: t.Arch.Name,
-		Settings:    &mimirv1.TrainingSettings{Epochs: int32(t.Settings.Epochs), BatchSize: int32(t.Settings.BatchSize), LearningRate: t.Settings.LearningRate, HoldOut: t.Settings.HoldOut, Layers: LayersToProto(t.Settings.Layers), Balance: t.Settings.Balance, Rules: RulesToProto(t.Settings.Rules), Groups: int32(t.Settings.Groups), Study: t.Settings.Study, Also: arch.ParseAlso(t.Settings.Also)},
+		Settings:    &mimirv1.TrainingSettings{Epochs: int32(t.Settings.Epochs), BatchSize: int32(t.Settings.BatchSize), LearningRate: t.Settings.LearningRate, HoldOut: t.Settings.HoldOut, Layers: LayersToProto(t.Settings.Layers), Balance: t.Settings.Balance, Rules: RulesToProto(t.Settings.Rules), Groups: int32(t.Settings.Groups), Study: t.Settings.Study, Also: arch.ParseAlso(t.Settings.Also), DaysOff: DaysOffToProto(t.Settings.DaysOff)},
 		DatasetKind: mimirv1.DatasetKind(t.Source.Kind),
 		Target:      t.Source.Target, Columns: ColumnsToProto(t.Source.Columns),
 		History:     EpochsToProto(t.History),
@@ -987,6 +987,15 @@ func RulesToProto(s string) []*mimirv1.ColumnRule {
 	var out []*mimirv1.ColumnRule
 	for _, c := range slices.Sorted(maps.Keys(rs)) {
 		out = append(out, &mimirv1.ColumnRule{Column: c, Direction: arch.Direction(rs[c])})
+	}
+	return out
+}
+
+// DaysOffToProto converts a run's days off for the wire.
+func DaysOffToProto(ds []store.DayOff) []*mimirv1.DayOff {
+	var out []*mimirv1.DayOff
+	for _, d := range ds {
+		out = append(out, &mimirv1.DayOff{Date: d.Date, EndDate: d.End, Name: d.Name})
 	}
 	return out
 }

@@ -612,7 +612,27 @@ message TrainingSettings {
   // columns the model learns to answer beside the dataset's answer
   // column, all from the same row: at most 8, none of them the answer.
   repeated string also = 10;
+  // days_off, for model types whose days_off flag is set (a forecast over
+  // time), are days nobody works, such as holidays, past and coming: each
+  // step of the series also reads how much of it is off and how far the
+  // nearest day off is. Rows with a salesperson_id are left out. Empty is
+  // none.
+  repeated DayOff days_off = 11;
+  // days_off_csv, when set, gives days_off as a CSV file instead: date,
+  // and optionally end_date and name. Only read when a run starts.
+  bytes days_off_csv = 12;
 }
+
+// DayOff is a day, or days in a row, nobody works; or, with
+// salesperson_id, that one salesperson doesn't.
+message DayOff {
+  // date and end_date are YYYY-MM-DD; end_date is empty for one day.
+  string date = 1;
+  string end_date = 2;
+  string salesperson_id = 3;
+  string name = 4;
+}
+
 
 // ColumnRule says which way a model's answer goes as a number column
 // rises, all else the same.

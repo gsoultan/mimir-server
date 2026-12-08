@@ -127,7 +127,7 @@ func (h *handler) Train(ctx context.Context, t worker.TrainTask, progress func(w
 	task := training.Task{
 		Arch:          h.a,
 		Source:        src,
-		Settings:      store.Settings{Epochs: t.Settings.Epochs, BatchSize: t.Settings.BatchSize, LearningRate: t.Settings.LearningRate, HoldOut: t.Settings.HoldOut, Layers: arch.FormatLayers(layersOf(t.Settings.Layers)), Balance: t.Settings.Balance, Rules: rulesOf(t.Settings.Rules), Groups: t.Settings.Groups, Study: t.Settings.Study, Also: arch.FormatAlso(t.Settings.Also)},
+		Settings:      store.Settings{Epochs: t.Settings.Epochs, BatchSize: t.Settings.BatchSize, LearningRate: t.Settings.LearningRate, HoldOut: t.Settings.HoldOut, Layers: arch.FormatLayers(layersOf(t.Settings.Layers)), Balance: t.Settings.Balance, Rules: rulesOf(t.Settings.Rules), Groups: t.Settings.Groups, Study: t.Settings.Study, Also: arch.FormatAlso(t.Settings.Also), DaysOff: daysOffOf(t.Settings.DaysOff)},
 		History:       fromSDK(t.History),
 		CheckpointDir: filepath.Join(h.data, "training", t.JobID),
 		BaseWeights:   t.BaseWeights, BaseLabels: t.BaseLabels, BaseFeatures: t.BaseFeatures,
@@ -179,6 +179,14 @@ func fromSDK(h []worker.Epoch) []store.Epoch {
 
 // rulesOf writes a task's rules as arch.FormatRules does, skipping any
 // that aren't up or down; the server checked them.
+func daysOffOf(ds []worker.DayOff) []store.DayOff {
+	var out []store.DayOff
+	for _, d := range ds {
+		out = append(out, store.DayOff{Date: d.Date, End: d.End, Name: d.Name})
+	}
+	return out
+}
+
 func rulesOf(rs []worker.Rule) string {
 	out := map[string]int{}
 	for _, r := range rs {
