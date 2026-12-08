@@ -253,6 +253,7 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 			if len(report.Curves) > 0 {
 				report.Learned = labelCounts(trainSet, len(spec.Labels))
 			}
+			ScoreTaught(ctx, report, model, realOnly(trainSet), t.Arch, spec.Labels)
 		} else if ctx.Err() != nil {
 			return Result{}, context.Cause(ctx)
 		}

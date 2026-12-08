@@ -819,6 +819,69 @@ message RunReport {
   double plan_effective = 46;
   double plan_agrees = 47;
   double plan_steps = 48;
+
+  // Number models: mape is the average miss as a share of the real
+  // answer, 0 when some real answers are 0. base_mae, base_rmse,
+  // base_mape and base_within10 are the same scores for always answering
+  // the average: doing nothing, to judge it against.
+  double mape = 49;
+  double base_mae = 50;
+  double base_rmse = 51;
+  double base_mape = 52;
+  double base_within10 = 53;
+  // Class and ranked models: balanced_accuracy averages the share right
+  // over the real labels; auc is how often, of one example with a label
+  // and one without, it gives the label the higher chance (the second
+  // label's for two labels, else the average); base_log_loss is the log
+  // loss of always giving each label its share.
+  double balanced_accuracy = 54;
+  double auc = 55;
+  double base_log_loss = 56;
+  // taught is the headline scores on the examples it learned from, when
+  // others were kept aside; unset otherwise.
+  TaughtScores taught = 57;
+  // method is what an automatic search ("Best of several") kept and
+  // tried; unset for other models and runs from before it was noted.
+  SearchMethod method = 58;
+}
+
+// TaughtScores are a model's headline scores on the examples it learned
+// from.
+message TaughtScores {
+  int64 examples = 1;
+  double accuracy = 2;
+  double balanced_accuracy = 3;
+  double mae = 4;
+  double r2 = 5;
+}
+
+// SearchMethod is what an automatic search kept and what it tried.
+message SearchMethod {
+  // kind is the kind kept: "boost", "forest", "linear", "svm",
+  // "knn", "bayes", or "stack" for a blend of parts. trees counts a
+  // tree model's trees.
+  string kind = 1;
+  repeated SearchPart parts = 2;
+  int32 trees = 3;
+  // trials are every way it tried, best first, scored by metric ("log
+  // loss" or "rmse", lower better) and plain (share right or R²).
+  repeated SearchTrial trials = 4;
+  string metric = 5;
+}
+
+message SearchPart {
+  string kind = 1;
+  double weight = 2;
+  int32 trees = 3;
+}
+
+message SearchTrial {
+  string kind = 1;
+  map<string, double> settings = 2;
+  double score = 3;
+  double plain = 4;
+  int64 millis = 5;
+  bool failed = 6;
 }
 
 // MapSpot is one row on a map of rows.

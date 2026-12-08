@@ -200,3 +200,56 @@ func TestLabelCounts(t *testing.T) {
 		t.Fatal("a number set has no label counts")
 	}
 }
+
+func TestScorerBases(t *testing.T) {
+	ctx := context.Background()
+	s := &scorer{kind: string(arch.Number)}
+	// Real 10, 20, 30; guesses 11, 18, 30. The average is 20.
+	pred := tensor.FromSlice([]float32{11, 18, 30}, 3, 1)
+	target := tensor.FromSlice([]float32{10, 20, 30}, 3, 1)
+	if err := s.Update(ctx, pred, target); err != nil {
+		t.Fatal(err)
+	}
+	r := s.report()
+	if !near(r.MAPE, (0.1+0.1+0)/3) {
+		t.Errorf("MAPE %v", r.MAPE)
+	}
+	if !near(r.BaseMAE, 20.0/3) || !near(r.BaseRMSE, math.Sqrt(200.0/3)) {
+		t.Errorf("base MAE %v, base RMSE %v", r.BaseMAE, r.BaseRMSE)
+	}
+	if !near(r.BaseMAPE, (1+0+1.0/3)/3) || !near(r.BaseWithin10, 1.0/3) {
+		t.Errorf("base MAPE %v, base within 10%% %v", r.BaseMAPE, r.BaseWithin10)
+	}
+	// R² and the base RMSE agree, as the API works one from the other.
+	if got := r.RMSE / math.Sqrt(1-r.R2); !near(got, r.BaseRMSE) {
+		t.Errorf("RMSE/√(1−R²) %v, base RMSE %v", got, r.BaseRMSE)
+	}
+
+	// A real answer of 0 has no share to miss by.
+	z := &scorer{kind: string(arch.Number)}
+	if err := z.Update(ctx, tensor.FromSlice([]float32{1, 2}, 2, 1), tensor.FromSlice([]float32{0, 2}, 2, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if r := z.report(); r.MAPE != 0 || r.BaseMAPE != 0 {
+		t.Errorf("MAPE %v, base MAPE %v with a real 0", r.MAPE, r.BaseMAPE)
+	}
+}
+
+func TestScorerClassBases(t *testing.T) {
+	ctx := context.Background()
+	c := &scorer{kind: string(arch.Class), labels: []string{"stays", "leaves"}, confusion: [][]int64{{0, 0}, {0, 0}}}
+	// Three stay and one leaves; it gets every stayer and misses the leaver.
+	pred := tensor.FromSlice([]float32{2, 0, 2, 0, 2, 0, 2, 0}, 4, 2)
+	target := tensor.FromSlice([]int32{0, 0, 0, 1}, 4)
+	if err := c.Update(ctx, pred, target); err != nil {
+		t.Fatal(err)
+	}
+	r := c.report()
+	if !near(r.Accuracy, 0.75) || !near(r.BalancedAccuracy, 0.5) {
+		t.Errorf("accuracy %v, balanced %v", r.Accuracy, r.BalancedAccuracy)
+	}
+	want := -(0.75*math.Log(0.75) + 0.25*math.Log(0.25))
+	if !near(r.BaseLogLoss, want) {
+		t.Errorf("base log loss %v, want %v", r.BaseLogLoss, want)
+	}
+}

@@ -73,8 +73,8 @@ github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 h1:/Tnpcb2E0Pz/tN9s3bfEY2Q8ePC
 github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0/go.mod h1:zOBXOsUaBSjKgmH4OGzV1esUpR3oUSCPYVd2cUBjKYY=
 github.com/gsoultan/caduceus v0.2.5 h1:Lu37IPX1wurFTcMNFsV77LpEFKH3DbzQ5YnE1pMwUHU=
 github.com/gsoultan/caduceus v0.2.5/go.mod h1:joA4Xx9UohbKpWFMLg6f8+diy4r7vQj4SJTCVuFDJTw=
-github.com/gsoultan/mimir v0.4.6-0.20261204134129-ef0d72187254 h1:FAwc+nixt0ZNzcSeQiaOLhOw9qoKyTHl0RehtyrW93M=
-github.com/gsoultan/mimir v0.4.6-0.20261204134129-ef0d72187254/go.mod h1:TcchnOAC5b++PHa7HwPTdOAauaVjgZkXX/G8Mt6ieR4=
+github.com/gsoultan/mimir v0.4.6-0.20261208135706-25cb1d7b6d7f h1:4Fw9qBVtbfgdvQG+j4veGP2N+VAaCS51Hy0CQv3t4XU=
+github.com/gsoultan/mimir v0.4.6-0.20261208135706-25cb1d7b6d7f/go.mod h1:bcKTKRB+1T2xKkxWROxmyD/RrMk2tJ/zOuaYEOgYoPU=
 github.com/gsoultan/mimir-model v0.5.1 h1:lPhReDvrqgo+65wi5KK235ja6LQYeZ628Co9X8b6bUc=
 github.com/gsoultan/mimir-model v0.5.1/go.mod h1:VpI+gj4GV7T7E6MXyWIwp8X+a1RAfDW4ldNYracFp4M=
 github.com/gsoultan/storm/v2 v2.1.5 h1:QLcLk/NtnPmIhA/wnHlk9i8f3Kej2k4Vui/JFJkWyH4=

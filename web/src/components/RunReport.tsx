@@ -1,11 +1,11 @@
-import { Alert, Group, SimpleGrid, Stack, Table, Tabs, Text, Title } from "@mantine/core";
-import { IconAlertTriangle, IconBulb, IconChartDots3, IconCheck, IconListNumbers } from "@tabler/icons-react";
+import { Group, SimpleGrid, Stack, Table, Tabs, Text, Title } from "@mantine/core";
+import { IconChartDots3, IconListNumbers } from "@tabler/icons-react";
 import { useState } from "react";
 
 import type { RunReport as Report } from "../api/gen/mimir/v1/training_pb";
 import { bytes } from "../lib/format";
-import { balanced, number, short } from "../lib/report";
-import { verdict } from "../lib/verdict";
+import { number, short } from "../lib/report";
+import { ScoresCard, VerdictCard } from "./TestScores";
 import { t } from "../i18n";
 import type { Answering } from "./Cutoff";
 import { GroupPictures, type Regroup } from "./GroupPictures";
@@ -19,7 +19,7 @@ import { RowMap } from "./RowMap";
 // no answers to score, so it shows how its groups came out, where regroup
 // lets it be taught again with another number of groups.
 export function RunReport({ report: r, answering, regroup }: { report: Report; answering?: Answering; regroup?: Regroup }) {
-  if (r.kind === "groups") return r.groups ? <GroupPictures g={r.groups} regroup={regroup} /> : null;
+  if (r.kind === "groups") return r.groups ? <Stack gap="md"><VerdictCard report={r} /><GroupPictures g={r.groups} regroup={regroup} /></Stack> : null;
   if (!hasPictures(r)) return <Scores report={r} />;
   return (
     <Tabs defaultValue="scores" keepMounted={false}>
@@ -42,30 +42,19 @@ function Scores({ report: r }: { report: Report }) {
       : r.kind === "plan"
         ? t("{n1} journeys it never saw while learning", { n1: r.examples.toLocaleString() })
       : t("{n1} examples it never saw while learning", { n1: r.examples.toLocaleString() });
-  const v = verdict(r);
   return (
     <Stack gap="md">
-      {v && (
-        <Alert
-          color={v.level === "good" ? "teal" : v.level === "weak" ? "orange" : "red"}
-          variant="light"
-          icon={v.level === "good" ? <IconCheck /> : <IconAlertTriangle />}
-          title={v.title}
-        >
-          {v.body && <Text size="sm">{v.body}</Text>}
-          {v.next && <Text size="sm" mt={v.body ? 6 : 0}><IconBulb size={14} className="mr-1 inline-block align-[-2px]" aria-hidden="true" /><b>{t("What would help:")}</b> {v.next}</Text>}
-        </Alert>
-      )}
+      <VerdictCard report={r} />
       <Text size="sm" c="dimmed">{t("Scored on")}{" "}{on}.</Text>
       {r.copies > 0n && <Text size="sm" c="dimmed">{r.copies === 1n
         ? t("1 row picked for scoring was an exact copy of a row it learned from, so it wasn't scored.")
         : t("{n1} rows picked for scoring were exact copies of rows it learned from, so they weren't scored.", { n1: r.copies.toLocaleString() })}</Text>}
       {unsure(r) && <Text size="sm" c="dimmed">{t("Only {n1} examples were scored, so on new ones the score could be quite different. More rows, or keeping more of them aside, makes it surer.", { n1: r.examples.toLocaleString() })}</Text>}
       {r.made > 0n && <Text size="sm" c="dimmed">{t("It also learned from {n1} made-up rows of the rarer answers. None of them were scored.", { n1: r.made.toLocaleString() })}</Text>}
-      {r.kind === "number" && <Numbers r={r} />}
+      <ScoresCard report={r} />
+      {r.kind === "number" && r.points.length > 1 && <Scatter r={r} />}
       {(r.kind === "class" || r.kind === "ranked") && <Labels r={r} />}
       {r.kind === "boxes" && <Boxes r={r} />}
-      {r.kind === "text" && <Writing r={r} />}
       {r.kind === "plan" && <Plan r={r} />}
       <SimpleGrid cols={{ base: 2, sm: 3 }} spacing="xs">
         {r.millisPerExample > 0 && <Stat label={t("Answer time")} value={`${number(r.millisPerExample, 2)} ms`} hint={t("per example, while scoring")} />}
@@ -158,20 +147,6 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
   );
 }
 
-function Numbers({ r }: { r: Report }) {
-  return (
-    <>
-      <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
-        <Stat label={t("Usually off by (MAE)")} value={number(r.mae)} hint={r.maeHigh > 0 ? t("likely {low} to {high} on new examples", { low: number(r.maeLow), high: number(r.maeHigh) }) : undefined} />
-        <Stat label={t("Big misses count more (RMSE)")} value={number(r.rmse)} />
-        <Stat label={t("Explains the answers (R²)")} value={number(r.r2, 3)} hint={t("1 is perfect, 0 is no better than the average")} />
-        <Stat label={t("Within 10%")} value={`${(r.within10 * 100).toFixed(1)}%`} />
-      </SimpleGrid>
-      {r.points.length > 1 && <Scatter r={r} />}
-    </>
-  );
-}
-
 // Scatter puts each guess against the real answer; on the diagonal is
 // exactly right.
 function Scatter({ r }: { r: Report }) {
@@ -212,17 +187,10 @@ function Scatter({ r }: { r: Report }) {
 }
 
 function Labels({ r }: { r: Report }) {
-  const uneven = balanced(r);
   return (
     <>
-      <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
-        <Stat label={t("Right answers")} value={`${(r.accuracy * 100).toFixed(1)}%`} hint={r.accuracyHigh > 0 ? t("likely {low}% to {high}% on new examples", { low: (r.accuracyLow * 100).toFixed(1), high: (r.accuracyHigh * 100).toFixed(1) }) : undefined} />
-        <Stat label={t("Balanced score (macro F1)")} value={number(r.macroF1, 3)} hint={uneven ? t("the fairer score here: one answer is rare") : t("every answer counts the same")} />
-        <Stat label={t("Sureness (log loss)")} value={number(r.logLoss, 3)} hint={t("lower is better")} />
-        {r.kind === "ranked" && <Stat label={t("Right one in top {k}", { k: r.k })} value={`${((r.hitAt.at(-1) ?? 0) * 100).toFixed(1)}%`} />}
-      </SimpleGrid>
       {r.kind === "ranked" && r.hitAt.length > 0 && <Ranked r={r} />}
-      {r.confusion.length > 0 && <Confusion r={r} />}
+      {r.confusion.length > 2 && <Confusion r={r} />}
       {r.classes.length > 0 && (
         <Table.ScrollContainer minWidth={420}>
           <Table verticalSpacing={4} fz="sm">
@@ -250,10 +218,6 @@ function Labels({ r }: { r: Report }) {
 function Boxes({ r }: { r: Report }) {
   return (
     <>
-      <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
-        <Stat label={t("Finds things (AP50)")} value={number(r.ap50, 3)} hint={t("1 is perfect; a box counts when it covers half the real one")} />
-        <Stat label={t("Finds them closely (AP75)")} value={number(r.ap75, 3)} hint={t("a box counts when it covers three quarters")} />
-      </SimpleGrid>
       {r.classes.length > 0 && (
         <Table.ScrollContainer minWidth={420}>
           <Table verticalSpacing={4} fz="sm">
@@ -274,19 +238,6 @@ function Boxes({ r }: { r: Report }) {
       )}
       <Text size="xs" c="dimmed">{t("Precision and recall count what it answers with, things it is at least 30% sure of.")}</Text>
     </>
-  );
-}
-
-// Writing scores a fine-tuned language model on the answers of the
-// examples kept aside, against how it did before this run taught it.
-function Writing({ r }: { r: Report }) {
-  const before = r.beforeLoss > 0;
-  return (
-    <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
-      <Stat label={t("Word pieces guessed right")} value={`${(r.accuracy * 100).toFixed(1)}%`} hint={before ? t("{pct}% before this run", { pct: (r.beforeAccuracy * 100).toFixed(1) }) : t("its first guess at each word piece of the answers")} />
-      <Stat label={t("Surprise (perplexity)")} value={number(Math.exp(r.logLoss), 2)} hint={before ? t("{n} before this run; lower is better", { n: number(Math.exp(r.beforeLoss), 2) }) : t("lower is better")} />
-      <Stat label={t("Word pieces scored")} value={r.tokens.toLocaleString()} />
-    </SimpleGrid>
   );
 }
 

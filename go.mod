@@ -15,7 +15,7 @@ require (
 	github.com/go-sql-driver/mysql v1.10.1
 	github.com/google/uuid v1.6.0
 	github.com/gsoultan/caduceus v0.2.5
-	github.com/gsoultan/mimir v0.4.6-0.20261204134129-ef0d72187254
+	github.com/gsoultan/mimir v0.4.6-0.20261208135706-25cb1d7b6d7f
 	github.com/gsoultan/mimir-model v0.5.1
 	github.com/gsoultan/storm/v2 v2.1.5
 	github.com/hajimehoshi/go-mp3 v0.3.4

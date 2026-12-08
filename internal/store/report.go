@@ -49,6 +49,15 @@ type Report struct {
 	// Confusion counts each real label (row) against each guess (column),
 	// in Classes' order; left out when there are too many labels to show.
 	Confusion [][]int64 `json:"confusion,omitempty"`
+	// BalancedAccuracy averages the share right over the real labels, so
+	// a rare one counts as much as a common one. AUC is how often, of one
+	// example with a label and one without, it gives the label the higher
+	// chance: the positive label's for two labels, else the average over
+	// them. BaseLogLoss is the log loss of always giving each label its
+	// share of the examples: doing nothing.
+	BalancedAccuracy float64 `json:"balanced_accuracy,omitempty"`
+	AUC              float64 `json:"auc,omitempty"`
+	BaseLogLoss      float64 `json:"base_log_loss,omitempty"`
 
 	// Number models, in the answer's units.
 	MAE      float64 `json:"mae,omitempty"`
@@ -57,6 +66,15 @@ type Report struct {
 	Within10 float64 `json:"within10,omitempty"`
 	// Points are some real answers and the model's guesses, for a chart.
 	Points []Point `json:"points,omitempty"`
+	// MAPE is the average miss as a share of the real answer, left out
+	// when some real answers are 0. BaseMAE, BaseRMSE, BaseMAPE and
+	// BaseWithin10 are the same scores for always answering the average
+	// of the real answers: what doing nothing gets, to judge it against.
+	MAPE         float64 `json:"mape,omitempty"`
+	BaseMAE      float64 `json:"base_mae,omitempty"`
+	BaseRMSE     float64 `json:"base_rmse,omitempty"`
+	BaseMAPE     float64 `json:"base_mape,omitempty"`
+	BaseWithin10 float64 `json:"base_within10,omitempty"`
 
 	// Ranked models: HitAt[i] is the share whose right answer was in the
 	// first i+1 suggestions; MRR and NDCG reward it nearer the top.
@@ -133,12 +151,60 @@ type Report struct {
 	Tag    string   `json:"tag,omitempty"`
 	Shown  float64  `json:"shown,omitempty"`
 
+	// Taught is the headline scores on the examples it learned from,
+	// when others were kept aside to score it on: far better there than
+	// on those says it learned its examples by heart.
+	Taught *Taught `json:"taught,omitempty"`
+	// Method is what an automatic search kept and tried, for "Best of
+	// several" models.
+	Method *Method `json:"method,omitempty"`
+
 	// Grouping models ("groups"): how the groups came out.
 	Groups *picture.Grouping `json:"groups,omitempty"`
 
 	// Studies ("study"): what teaching the run's model again on parts of
 	// its examples showed.
 	Study *Study `json:"study,omitempty"`
+}
+
+// Taught is a model's headline scores on the examples it learned from.
+type Taught struct {
+	Examples         int     `json:"examples"`
+	Accuracy         float64 `json:"accuracy,omitempty"`
+	BalancedAccuracy float64 `json:"balanced_accuracy,omitempty"`
+	MAE              float64 `json:"mae,omitempty"`
+	R2               float64 `json:"r2,omitempty"`
+}
+
+// Method is what an automatic search kept and what it tried.
+type Method struct {
+	// Kind is the kind kept: "boost", "forest", "linear", "svm",
+	// "knn", "bayes", or "stack" for a blend of Parts. Trees is how
+	// many trees a tree model kept has.
+	Kind  string       `json:"kind"`
+	Parts []MethodPart `json:"parts,omitempty"`
+	Trees int          `json:"trees,omitempty"`
+	// Trials are every way it tried, best first, scored by Metric ("log
+	// loss" or "rmse", lower better) and Plain (share right or R²).
+	Trials []MethodTrial `json:"trials,omitempty"`
+	Metric string        `json:"metric,omitempty"`
+}
+
+// MethodPart is one kind in a blend and its share of the answer.
+type MethodPart struct {
+	Kind   string  `json:"kind"`
+	Weight float64 `json:"weight"`
+	Trees  int     `json:"trees,omitempty"`
+}
+
+// MethodTrial is one way an automatic search tried and how it scored.
+type MethodTrial struct {
+	Kind     string             `json:"kind"`
+	Settings map[string]float64 `json:"settings,omitempty"`
+	Score    float64            `json:"score"`
+	Plain    float64            `json:"plain"`
+	Millis   int64              `json:"ms"`
+	Failed   bool               `json:"failed,omitempty"`
 }
 
 // Spot is one row on a map.
