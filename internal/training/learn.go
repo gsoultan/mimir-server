@@ -179,6 +179,7 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 	}
 	c.Also = arch.ParseAlso(t.Settings.Also)
 	c.Groups = t.Settings.Groups
+	c.DaysOff = cellsDaysOff(t.Settings.DaysOff)
 	start, last := time.Now(), time.Time{}
 	progress(0, 0, 1, nil)
 	got, err := t.Arch.Learner.Cells(ctx, c, func(done, total int) {
@@ -256,4 +257,24 @@ func readCells(src Source) (arch.Cells, error) {
 		return arch.Cells{}, fmt.Errorf("%w: at least %d rows are needed to learn anything", ErrBadTable, MinRows)
 	}
 	return c, nil
+}
+
+// cellsDaysOff converts a run's days off for a Learner; a bad date is
+// left out, as it was checked when the run was made.
+func cellsDaysOff(ds []store.DayOff) []arch.DayOff {
+	var out []arch.DayOff
+	for _, d := range ds {
+		first, err := time.Parse(time.DateOnly, d.Date)
+		if err != nil {
+			continue
+		}
+		last := first
+		if d.End != "" {
+			if e, err := time.Parse(time.DateOnly, d.End); err == nil && !e.Before(first) {
+				last = e
+			}
+		}
+		out = append(out, arch.DayOff{First: first, Last: last, Name: d.Name})
+	}
+	return out
 }

@@ -119,10 +119,27 @@ type Settings struct {
 	// Groups, from 2 to 8, is how many groups a grouping makes, in place
 	// of the number that fits best; 0 picks the best.
 	Groups int
+	// DaysOff are days nobody works, such as holidays, past and coming,
+	// that a forecast over time learns around.
+	DaysOff []DayOff
 	// Study teaches the model again on parts of its examples instead of
 	// making one, for a study run (see TrainTask); Trained then carries
 	// only a Report.
 	Study bool
+}
+
+// DayOff is a day, or days in a row to End, nobody works. Dates are
+// YYYY-MM-DD; End is "" for one day.
+type DayOff struct {
+	Date, End, Name string
+}
+
+func daysOffFromProto(ds []*mimirv1.DayOff) []DayOff {
+	var out []DayOff
+	for _, d := range ds {
+		out = append(out, DayOff{Date: d.GetDate(), End: d.GetEndDate(), Name: d.GetName()})
+	}
+	return out
 }
 
 // Rule says which way a model's answer goes as a number column rises:
@@ -880,7 +897,7 @@ func (w *worker) train(ctx context.Context, t *mimirv1.TrainTask) {
 	}
 	task := TrainTask{
 		JobID: t.JobId, Architecture: t.Architecture,
-		Settings:    Settings{Epochs: int(t.GetSettings().GetEpochs()), BatchSize: int(t.GetSettings().GetBatchSize()), LearningRate: t.GetSettings().GetLearningRate(), HoldOut: t.GetSettings().GetHoldOut(), Layers: layersFromProto(t.GetSettings().GetLayers()), Balance: t.GetSettings().GetBalance(), Rules: rulesFromProto(t.GetSettings().GetRules()), Groups: int(t.GetSettings().GetGroups()), Study: t.GetSettings().GetStudy(), Also: t.GetSettings().GetAlso()},
+		Settings:    Settings{Epochs: int(t.GetSettings().GetEpochs()), BatchSize: int(t.GetSettings().GetBatchSize()), LearningRate: t.GetSettings().GetLearningRate(), HoldOut: t.GetSettings().GetHoldOut(), Layers: layersFromProto(t.GetSettings().GetLayers()), Balance: t.GetSettings().GetBalance(), Rules: rulesFromProto(t.GetSettings().GetRules()), Groups: int(t.GetSettings().GetGroups()), Study: t.GetSettings().GetStudy(), Also: t.GetSettings().GetAlso(), DaysOff: daysOffFromProto(t.GetSettings().GetDaysOff())},
 		Dataset:     Dataset{Kind: kind, CSV: t.Csv, Target: t.Target, Archive: t.Archive, Text: t.Text, Columns: columnsFromProto(t.Columns)},
 		History:     epochsFromProto(t.History),
 		BaseWeights: t.BaseWeights, BaseLabels: t.BaseLabels, BaseFeatures: t.BaseFeatures, BaseAdapter: t.BaseAdapter,

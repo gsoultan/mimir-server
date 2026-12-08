@@ -269,6 +269,7 @@ func archProto(a arch.Architecture) *mimirv1.Architecture {
 		Rules:       a.Rules,
 		Also:        a.Also,
 		Groups:      a.Groups,
+		DaysOff:     a.DaysOff,
 	}
 }
 

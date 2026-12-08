@@ -119,6 +119,9 @@ type Settings struct {
 	// Groups, from 2 to 8, is how many groups a grouping makes, in place
 	// of the number that fits best; 0 picks the best.
 	Groups int
+	// DaysOff are the days nobody works, such as holidays, past and
+	// coming, that a forecast over time learns around; nil is none.
+	DaysOff []DayOff
 	// Study teaches the run's model again on parts of its examples
 	// instead of making a model (see training.study); set for a study
 	// run, one whose StudyOf names the run it studies.
@@ -423,6 +426,7 @@ func fromJob(r trainingjob.Row) Job {
 			Rules:        r.Rules,
 			Also:         r.Also,
 			Groups:       int(r.Groups),
+			DaysOff:      readDaysOff(r.DaysOff),
 			Study:        r.StudyOf != "",
 		},
 		Status:        JobStatus(r.Status),
@@ -483,6 +487,7 @@ func (s *Store) CreateJob(ctx context.Context, j Job) (Job, error) {
 	n.SetRules(j.Settings.Rules)
 	n.SetAlso(j.Settings.Also)
 	n.SetGroups(int64(j.Settings.Groups))
+	n.SetDaysOff(daysOffJSON(j.Settings.DaysOff))
 	n.SetStudyOf(j.StudyOf)
 	n.SetStatus(int32(j.Status))
 	n.SetCreatedBy(j.CreatedBy)

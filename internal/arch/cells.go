@@ -69,6 +69,15 @@ type Cells struct {
 	// Groups, when 2 or more, is how many groups a grouping makes, in
 	// place of the number that fits best.
 	Groups int
+	// DaysOff are days nobody works, such as holidays, past and coming,
+	// for a Learner that forecasts over time; nil when none were given.
+	DaysOff []DayOff
+}
+
+// DayOff is a day, or days in a row from First to Last, nobody works.
+type DayOff struct {
+	First, Last time.Time
+	Name        string
 }
 
 // Learned is what a Learner's Cells made.
@@ -670,16 +679,27 @@ type cadence struct {
 	season  int    // steps in a cycle
 	horizon int    // steps to forecast
 	slot    func(t time.Time) int
+	// days returns the calendar days a slot covers: the first, as days
+	// from 1 January 1970, and how many.
+	days func(slot int) (first, n int)
 }
 
 var cadences = []struct {
 	every time.Duration
 	cadence
 }{
-	{time.Hour, cadence{name: "hours", season: 24, horizon: 48, slot: func(t time.Time) int { return int(t.Unix() / 3600) }}},
-	{24 * time.Hour, cadence{name: "days", season: 7, horizon: 30, slot: func(t time.Time) int { return int(t.Unix() / 86400) }}},
-	{7 * 24 * time.Hour, cadence{name: "weeks", season: 52, horizon: 13, slot: func(t time.Time) int { return int(t.Unix() / (7 * 86400)) }}},
-	{30 * 24 * time.Hour, cadence{name: "months", season: 12, horizon: 12, slot: func(t time.Time) int { return t.Year()*12 + int(t.Month()) }}},
+	{time.Hour, cadence{name: "hours", season: 24, horizon: 48, slot: func(t time.Time) int { return int(t.Unix() / 3600) },
+		days: func(s int) (int, int) { return floorDiv(s, 24), 1 }}},
+	{24 * time.Hour, cadence{name: "days", season: 7, horizon: 30, slot: func(t time.Time) int { return int(t.Unix() / 86400) },
+		days: func(s int) (int, int) { return s, 1 }}},
+	{7 * 24 * time.Hour, cadence{name: "weeks", season: 52, horizon: 13, slot: func(t time.Time) int { return int(t.Unix() / (7 * 86400)) },
+		days: func(s int) (int, int) { return s * 7, 7 }}},
+	{30 * 24 * time.Hour, cadence{name: "months", season: 12, horizon: 12, slot: func(t time.Time) int { return t.Year()*12 + int(t.Month()) },
+		days: func(s int) (int, int) {
+			y, m := floorDiv(s-1, 12), time.Month((s-1)%12+1)
+			first := time.Date(y, m, 1, 0, 0, 0, 0, time.UTC)
+			return int(first.Unix() / 86400), int(first.AddDate(0, 1, 0).Sub(first).Hours() / 24)
+		}}},
 }
 
 // cadenceOf returns the cadence of times: the one nearest their usual
@@ -777,19 +797,40 @@ var forecaster = &Learner{
 		}
 		lags := max(4, min(max(2*season, 14), longest/3))
 		opts := []forecast.Option{forecast.Lags(lags), forecast.Season(season)}
+		// With days off and dates, each step also reads its days-off
+		// columns, for every series' steps so far and to come.
+		var inputs [][][]float32
+		if len(c.DaysOff) > 0 && when >= 0 {
+			inputs = offInputs(c.DaysOff, hist, lastSlot(times, cad), cad.horizon, cad)
+		}
+		// next returns the days-off columns of series i's steps after its
+		// first n, or nil without days off.
+		next := func(i, n int) [][]float32 {
+			if inputs == nil {
+				return nil
+			}
+			return inputs[i][n:]
+		}
 		// Boosted trees learn from every series long enough at once, or
 		// are nil when none is; a series is smoothed on its own when
 		// that forecast its last steps better, or it is too short for
 		// the trees.
 		fit := func(series [][]float32) (*forecast.Model, error) {
 			var long [][]float32
-			for _, s := range series {
+			var in [][][]float32
+			for i, s := range series {
 				if len(s) >= lags+2 {
 					long = append(long, s)
+					if inputs != nil {
+						in = append(in, inputs[i])
+					}
 				}
 			}
 			if len(long) == 0 {
 				return nil, nil
+			}
+			if in != nil {
+				return forecast.Fit(ctx, long, append(opts, forecast.Inputs(in))...)
 			}
 			return forecast.Fit(ctx, long, opts...)
 		}
@@ -845,7 +886,7 @@ var forecaster = &Learner{
 				}
 				te, tn := 0.0, 0
 				if trees != nil && len(short[i]) >= lags+2 {
-					te, tn = score(trees.Forecast(short[i], len(held)))
+					te, tn = score(trees.ForecastWith(short[i], next(i, len(short[i])), len(held)))
 				}
 				se, sn := 0.0, 0
 				if sm := smooth(short[i]); sm != nil {
@@ -880,7 +921,7 @@ var forecaster = &Learner{
 			case sm != nil && (smoothed[i] || trees == nil || len(s) < lags+2 || forecast.Sparse(s)):
 				f = sm.Forecast(h)
 			case trees != nil:
-				f = trees.Forecast(s, h)
+				f = trees.ForecastWith(s, next(i, len(s)), h)
 			default:
 				f = make([]float32, h)
 				forecasts--

@@ -230,6 +230,9 @@ type Architecture struct {
 	// Groups says it sorts rows into groups and can be told how many
 	// (Cells.Groups).
 	Groups bool
+	// DaysOff says it forecasts over time and can learn around days
+	// nobody works (Cells.DaysOff).
+	DaysOff bool
 	// Spec is the fixed shape and labels, or zero when they come from the
 	// dataset.
 	Spec Spec

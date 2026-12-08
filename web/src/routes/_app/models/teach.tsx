@@ -16,6 +16,8 @@ import { DatasetKind, DatasetService, TrainingService, type Dataset } from "../.
 import { adviseKind, allDatasetQueries, allTrainingQueries, listArchitectures, listDatasets, listModels, listTemplates, whoAmI } from "../../../api/queries";
 import { ColumnPicker } from "../../../components/ColumnPicker";
 import { ConnectionPicker } from "../../../components/Connections";
+import { CsvDrop, type CsvFile } from "../../../components/CsvDrop";
+import { DaysOffPreview } from "../../../components/DaysOff";
 import { QueryEditor } from "../../../components/QueryBuilder";
 import { DataCheck } from "../../../components/DataCheck";
 import { MakeRows } from "../../../components/MakeRows";
@@ -181,6 +183,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
   // More number columns to answer beside the answer, for a model of
   // several numbers at once.
   const [also, setAlso] = useState<string[]>([]);
+  // Days off a forecast over time learns around, such as holidays.
+  const [daysOff, setDaysOff] = useState<CsvFile>();
   const [epochs, setEpochs] = useState<number | string>(10);
   const [batch, setBatch] = useState<number | string>(32);
   const [rate, setRate] = useState<number | string>(0.005);
@@ -396,6 +400,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
       layers: chosenArch?.designable ? layersOf(size, shapeSteps, inputs) : [],
       rules: chosenRules,
       also: chosenAlso,
+      daysOffCsv: chosenArch?.daysOff ? daysOff?.csv : undefined,
     },
   });
   const steps = tpl ? [t("Your data"), t("Name it"), t("How long")] : [t("The examples"), t("What kind"), t("How long")];
@@ -628,6 +633,16 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 required={!pulls}
                 error={needsAlso ? t("Pick at least one more number to answer.") : undefined}
               />
+            )}
+            {chosenArch?.daysOff && (
+              <Stack gap={6} mt="md">
+                <div>
+                  <Text size="sm" fw={500}>{t("Days off (optional)")}</Text>
+                  <Text size="xs" c="dimmed">{t("Holidays and other days nobody works, past and coming: one row per day off with date, and end_date for several days in a row. It learns what the days around them do, and forecasts the ones to come with that.")}</Text>
+                </div>
+                <CsvDrop file={daysOff} onFile={setDaysOff} hint={t("date, end_date, name")} />
+                {daysOff && <DaysOffPreview csv={daysOff.csv} />}
+              </Stack>
             )}
             {ruleColumns.length > 0 && (
               <Stack gap={4} mt="md">

@@ -775,6 +775,6 @@ var learned = []Architecture{
 		Name:        "forecast",
 		Title:       "Forecast over time",
 		Description: "Learns from a value's history, one row per day, hour, week or month, and says what comes next, up to a month of days ahead. With a column like store, it forecasts each one, and their total. Something that sells only now and then, like a spare part, gets a steady amount per day to plan stock for.",
-		Input:       Table, AnyText: true, Output: Number, Target: ValueTarget, Learner: forecaster,
+		Input:       Table, AnyText: true, Output: Number, Target: ValueTarget, Learner: forecaster, DaysOff: true,
 	},
 }
