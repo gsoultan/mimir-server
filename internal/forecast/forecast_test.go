@@ -67,7 +67,7 @@ func TestReadNeedsColumns(t *testing.T) {
 
 func TestExampleTeaches(t *testing.T) {
 	today := day("2026-12-01")
-	o, v := Example(today)
+	o, v, _ := Example(today)
 	h, err := Read(o, v)
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func TestOutlookBoostsAndReasons(t *testing.T) {
 
 func TestExampleProductsAndSeasons(t *testing.T) {
 	today := Day(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
-	orders, visits := Example(today)
+	orders, visits, _ := Example(today)
 	h, err := Read(orders, visits)
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +200,7 @@ func TestExampleProductsAndSeasons(t *testing.T) {
 
 func TestRecentKeepsTheLastMonths(t *testing.T) {
 	today := Day(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
-	orders, visits := Example(today)
+	orders, visits, _ := Example(today)
 	h, err := Read(orders, visits)
 	if err != nil {
 		t.Fatal(err)

@@ -26,28 +26,59 @@ import (
 // the visit plan example's customers, C-0001 on.
 const ExampleCustomers = 180
 
-// exampleShelves are the example's products, by the kind of shop that
-// buys them together.
-var exampleShelves = [][]string{
-	{"Rice 5 kg", "Cooking oil 2 L", "Sugar 1 kg", "Flour 1 kg"},
-	{"Coffee sachets", "Tea bags", "Sweetened milk", "Biscuits"},
-	{"Bath soap", "Shampoo sachets", "Toothpaste", "Detergent"},
-	{"Instant noodles", "Soy sauce", "Chili sauce", "Biscuits"},
+// exampleKinds are the kinds of the example's customers, and the
+// products each kind buys: a customer buys some of their kind's.
+var exampleKinds = []struct {
+	name     string
+	products []string
+}{
+	{"minimarket", []string{"Instant noodles", "Bath soap", "Shampoo sachets", "Toothpaste", "Sugar 1 kg", "Biscuits"}},
+	{"warung", []string{"Instant noodles", "Coffee sachets", "Soy sauce", "Chili sauce", "Sugar 1 kg", "Tea bags"}},
+	{"wholesaler", []string{"Rice 5 kg", "Cooking oil 2 L", "Sugar 1 kg", "Flour 1 kg", "Detergent", "Instant noodles"}},
+	{"cafe", []string{"Coffee sachets", "Tea bags", "Sweetened milk", "Biscuits", "Sugar 1 kg", "Flour 1 kg"}},
+}
+
+// examplePromos are the example's promos, by days from today: five past
+// ones and one starting in three days. Kind "" is open to everyone.
+var examplePromos = []struct {
+	name, product, kind string
+	from, to            int
+}{
+	{"New Year Promo", "", "", -320, -300},
+	{"Noodle Week", "Instant noodles", "", -240, -226},
+	{"Mid-year Promo", "", "", -170, -150},
+	{"Coffee Days", "Coffee sachets", "cafe", -90, -76},
+	{"Payday Promo", "", "", -40, -26},
+	{"Year-end Promo", "", "", 3, 16},
 }
 
 // Example makes up a year of orders and visits up to the day before
-// today, for the visit plan example's customers. Each customer orders
-// every week to every six weeks; some order more as time goes on, some
-// less, and some stop; some order twice as often in the same four weeks
-// each year. A visit often brings an order the same day or a day or two
-// later. Each order has one to three products, a row each, mostly from
-// one shelf. The same today gives the same rows.
-func Example(today int) (orders, visits []byte) {
+// today, for the visit plan example's customers, and a promo list. Each
+// customer orders every week to every six weeks; some order more as time
+// goes on, some less, and some stop; some order twice as often in the
+// same four weeks each year. A visit often brings an order the same day
+// or a day or two later. Each customer is a minimarket, warung,
+// wholesaler or cafe, and buys some of what their kind buys: one to three
+// products an order, a row each. Some join most promos, some few; a promo
+// order is bigger and names its promo. The same today gives the same rows.
+func Example(today int) (orders, visits, promos []byte) {
 	r := rand.New(rand.NewPCG(uint64(today/7), 23))
-	var ob, vb bytes.Buffer
-	ow, vw := csv.NewWriter(&ob), csv.NewWriter(&vb)
-	ow.Write([]string{"order_id", "customer_id", "salesperson_id", "order_date", "product", "amount"})
+	var ob, vb, pb bytes.Buffer
+	ow, vw, pw := csv.NewWriter(&ob), csv.NewWriter(&vb), csv.NewWriter(&pb)
+	ow.Write([]string{"order_id", "customer_id", "salesperson_id", "order_date", "product", "amount", "customer_category", "promo"})
 	vw.Write([]string{"visit_id", "customer_id", "salesperson_id", "visit_date", "purpose", "outcome"})
+	pw.Write([]string{"promo", "start_date", "end_date", "product", "customer_category"})
+	for _, p := range examplePromos {
+		pw.Write([]string{p.name, Date(today + p.from), Date(today + p.to), p.product, p.kind})
+	}
+	promoOn := func(day int, kind string) string {
+		for _, p := range examplePromos {
+			if day >= today+p.from && day <= today+p.to && (p.kind == "" || p.kind == kind) {
+				return p.name
+			}
+		}
+		return ""
+	}
 	first := today - 365
 	no, nv := 0, 0
 	for n := 1; n <= ExampleCustomers; n++ {
@@ -66,8 +97,11 @@ func Example(today int) (orders, visits []byte) {
 		// from now, a year ago.
 		seasonal := r.IntN(6) == 0
 		peak := today - 365 + 7
-		shelf := exampleShelves[r.IntN(len(exampleShelves))]
-		mine := slices.Clone(shelf[:2+r.IntN(len(shelf)-1)])
+		kd := exampleKinds[r.IntN(len(exampleKinds))]
+		shelf := slices.Clone(kd.products)
+		r.Shuffle(len(shelf), func(i, j int) { shelf[i], shelf[j] = shelf[j], shelf[i] })
+		mine := shelf[:2+r.IntN(3)]
+		joins := r.Float64() // how often they join a promo
 		day := first + r.IntN(int(gap)+1)
 		for day < today {
 			at := float64(day-first) / 365
@@ -81,6 +115,12 @@ func Example(today int) (orders, visits []byte) {
 			if seasonal && day >= peak && day < peak+28 {
 				g = math.Min(g, 6) / 2
 			}
+			promo := promoOn(day, kd.name)
+			if promo != "" && r.Float64() < joins {
+				g, s = g*0.7, s*1.4
+			} else {
+				promo = ""
+			}
 			visited := r.IntN(3) > 0
 			delay := 0
 			if visited {
@@ -93,12 +133,12 @@ func Example(today int) (orders, visits []byte) {
 			if day < stop {
 				no++
 				amount := math.Max(50000, math.Round(s*(1+0.25*r.NormFloat64())/1000)*1000)
-				// One to three products; now and then one from another shelf.
+				// One to three products; now and then one another kind buys.
 				lines := slices.Clone(mine)
 				r.Shuffle(len(lines), func(i, j int) { lines[i], lines[j] = lines[j], lines[i] })
 				lines = lines[:1+r.IntN(min(3, len(lines)))]
 				if r.IntN(8) == 0 {
-					other := exampleShelves[r.IntN(len(exampleShelves))]
+					other := exampleKinds[r.IntN(len(exampleKinds))].products
 					if p := other[r.IntN(len(other))]; !slices.Contains(lines, p) {
 						lines = append(lines, p)
 					}
@@ -110,7 +150,7 @@ func Example(today int) (orders, visits []byte) {
 						part = left
 					}
 					left -= part
-					ow.Write([]string{fmt.Sprintf("O-%06d", no), id, sp, Date(day), p, strconv.FormatFloat(part, 'f', 0, 64)})
+					ow.Write([]string{fmt.Sprintf("O-%06d", no), id, sp, Date(day), p, strconv.FormatFloat(part, 'f', 0, 64), kd.name, promo})
 				}
 			}
 			// A visit that doesn't sell, now and then.
@@ -125,5 +165,6 @@ func Example(today int) (orders, visits []byte) {
 	}
 	ow.Flush()
 	vw.Flush()
-	return ob.Bytes(), vb.Bytes()
+	pw.Flush()
+	return ob.Bytes(), vb.Bytes(), pb.Bytes()
 }

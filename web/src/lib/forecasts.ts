@@ -62,6 +62,12 @@ export function leanWords(column: string): string {
       return t("Visits without an order in the last 90 days");
     case "orders_same_weeks_last_year":
       return t("Orders in the same weeks last year");
+    case "promo_days_in_window":
+      return t("Promo days coming up for them");
+    case "joined_promos_share":
+      return t("How many past promos they joined");
+    case "promo_order_ratio":
+      return t("How much more they order in promos");
   }
   return column;
 }

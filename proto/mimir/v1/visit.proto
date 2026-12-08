@@ -265,6 +265,18 @@ message VisitPlanSettings {
   // their own order_value, when given, in place of the forecast's
   // amount.
   bool use_customer_columns = 18;
+  // offer_scope says whom Offer too compares each customer with, to
+  // suggest what they don't buy yet: "" everyone, "near" the customers
+  // within offer_km kilometres of them (1 to 200; 0 is 5), "branch" the
+  // customers of offer_branch, or of their own branch when it is empty
+  // (from the customers' branch column, else their salesperson's area).
+  // offer_same_kind counts only customers of the same kind (the orders'
+  // customer_category column, else the customers'). With too few to
+  // compare with, it widens to everyone of that kind, and says so.
+  string offer_scope = 19;
+  double offer_km = 20;
+  string offer_branch = 21;
+  bool offer_same_kind = 22;
 }
 
 // VisitPlan is a saved plan and the summary of its last run.
@@ -330,6 +342,12 @@ message VisitPlan {
   string forecast_name = 40;
   // use_customer_columns is the setting of the same name.
   bool use_customer_columns = 41;
+  // offer_scope, offer_km, offer_branch and offer_same_kind are the
+  // settings of the same names.
+  string offer_scope = 42;
+  double offer_km = 43;
+  string offer_branch = 44;
+  bool offer_same_kind = 45;
 }
 
 message AreaCount {
@@ -383,6 +401,39 @@ message PlannedCustomer {
   // customers who buy what they buy often do, when the orders name
   // products.
   repeated string suggest_products = 12;
+  // reason_parts are the reason as codes and values, to word in any
+  // language (web/src/i18n/reasons); reason is them in English, or in
+  // the language asked for.
+  repeated ReasonPart reason_parts = 13;
+  // suggestions are what Offer too offers: the products of
+  // suggest_products and the promos of suggest_promos, each with how many
+  // of the customers compared with buy it. offer_parts say why.
+  repeated Suggestion suggestions = 14;
+  repeated string suggest_promos = 15;
+  repeated ReasonPart offer_parts = 16;
+  // kind is what kind of customer they are, when the orders or the
+  // customers say.
+  string kind = 17;
+}
+
+// ReasonPart is one sentence or phrase of a reason: its code, the values
+// its wording fills in, phrases it holds by name, and a list worded one
+// by one and joined.
+message ReasonPart {
+  string code = 1;
+  map<string, string> values = 2;
+  map<string, ReasonPart> parts = 3;
+  repeated ReasonPart items = 4;
+}
+
+// Suggestion is one item Offer too offers: a product, or a promo, and how
+// many of how many customers compared with buy it (0 when it comes from
+// what goes together with what they buy).
+message Suggestion {
+  string item = 1;
+  bool promo = 2;
+  int32 buyers = 3;
+  int32 peers = 4;
 }
 
 message DayVisit {
@@ -501,6 +552,9 @@ message GetSalespersonPlanRequest {
   // app needs only their own id.
   string plan_id = 1;
   string salesperson_id = 2;
+  // language words each reason in it, such as "id"; empty or one reasons
+  // have no wording in is English. reason_parts are there either way.
+  string language = 3;
 }
 
 message GetSalespersonPlanResponse {
@@ -594,6 +648,10 @@ message VisitForecast {
   google.protobuf.Timestamp next_run_time = 20;
   // history_months is how many months back it learns from; 0 all.
   int32 history_months = 22;
+  // promos_query reads the promo list from the database; promos says it
+  // has one, uploaded or read.
+  string promos_query = 23;
+  bool promos = 24;
 }
 
 // VisitForecastFindings are what the orders and visits show.
@@ -633,6 +691,20 @@ message VisitForecastFindings {
   // seasonal is how many customers ordered half again their usual in
   // the coming four weeks a year ago.
   int32 seasonal = 19;
+  // kinds is how many kinds of customer the orders' kind_column names
+  // (such as customer_category); kind_ignored says it named too many to
+  // be kinds, so it isn't used.
+  int32 kinds = 20;
+  string kind_column = 21;
+  bool kind_ignored = 22;
+  // promo_names is how many promos the orders' promo column names;
+  // promo_list how many the promo list has, promos_soon how many of them
+  // run in the next 30 days, and promo_lift how much more customers
+  // order during promos (1.6 is 60% more; 0 unknown).
+  int32 promo_names = 23;
+  int32 promo_list = 24;
+  int32 promos_soon = 25;
+  double promo_lift = 26;
 }
 
 message CreateVisitForecastRequest {
@@ -654,6 +726,12 @@ message CreateVisitForecastRequest {
   // history_months learns only from the last that many months of orders
   // and visits, 6 to 60; 0 uses them all.
   int32 history_months = 9;
+  // promos_csv or promos_query, optional, is a promo list: promo,
+  // start_date and end_date, and optionally product, customer_category
+  // and branch. Past promos teach the models what promos do; coming ones
+  // are read by plans.
+  bytes promos_csv = 10;
+  string promos_query = 11;
 }
 
 message CreateVisitForecastResponse {
@@ -707,6 +785,8 @@ message RenewVisitForecastRequest {
   bytes orders_csv = 2;
   bytes visits_csv = 3;
   bool teach = 4;
+  // promos_csv, when given, replaces the promo list.
+  bytes promos_csv = 5;
 }
 
 message RenewVisitForecastResponse {
@@ -755,6 +835,11 @@ message VisitForecastProof {
   string problem = 14;
   // teachings are each teaching's scores, oldest first.
   repeated VisitForecastTeaching teachings = 15;
+  // promo_drop, with a promo list, is how far the ranking (auc) falls
+  // when the promo columns are shuffled between customers together: how
+  // much the promos help. promos says the forecast reads promos.
+  double promo_drop = 16;
+  bool promos = 17;
 }
 
 message ProofGain {
@@ -813,17 +898,24 @@ message GetVisitForecastExampleResponse {
   bytes visits_csv = 2;
   string orders_name = 3;
   string visits_name = 4;
+  // promos_csv is a promo list that goes with the orders.
+  bytes promos_csv = 5;
+  string promos_name = 6;
 }
 
 message GetForecastCustomerRequest {
   string forecast_id = 1;
   string customer_id = 2;
+  // language words the reason in it; empty is English.
+  string language = 3;
 }
 
 // StoryOrder is one order in a customer's story.
 message StoryOrder {
   string date = 1;
   double amount = 2;
+  // promo names the promo it was bought under, when the orders say.
+  string promo = 3;
 }
 
 // StoryVisit is one visit in a customer's story: ordered says an order
@@ -852,6 +944,10 @@ message ForecastCustomer {
   string reason = 10;
   // found is false when the forecast has no orders or visits of theirs.
   bool found = 11;
+  // reason_parts are the reason as codes and values; kind is what kind
+  // of customer they are, when the orders say.
+  repeated ReasonPart reason_parts = 12;
+  string kind = 13;
 }
 
 message GetForecastCustomerResponse {

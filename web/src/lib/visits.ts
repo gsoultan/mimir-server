@@ -1,6 +1,6 @@
 import { JobStatus } from "../api/gen/mimir/v1/training_pb";
 import type { VisitPlan } from "../api/gen/mimir/v1/visit_pb";
-import { locale, t } from "../i18n";
+import { lang, locale, t } from "../i18n";
 
 // How often a plan whose customers come from a database is made again.
 export const planRepeats = [
@@ -87,8 +87,15 @@ export function clock(minute: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
-// visitsURL is where a plan's visits download from, as a table.
-export const visitsURL = (id: string) => `/api/visit-plans/${encodeURIComponent(id)}/visits.csv`;
+// visitsURL is where a plan's visits download from, as a table, with its
+// reasons in the app's language; salespersonId narrows it to one of them.
+export function visitsURL(id: string, salespersonId?: string) {
+  const q = new URLSearchParams();
+  if (salespersonId) q.set("salesperson_id", salespersonId);
+  if (lang !== "en") q.set("language", lang);
+  const s = q.toString();
+  return `/api/visit-plans/${encodeURIComponent(id)}/visits.csv${s ? "?" + s : ""}`;
+}
 
 // fitPoints scales places into a w×h box with a margin, keeping their shape.
 export function fitPoints(points: { lat: number; lon: number }[], w: number, h: number, margin = 16): (p: { lat: number; lon: number }) => [number, number] {

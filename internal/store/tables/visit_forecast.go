@@ -36,6 +36,9 @@ type VisitForecast struct {
 	ConnectionID string
 	OrdersQuery  string
 	VisitsQuery  string
+	// PromosQuery reads an optional promo list from the same database;
+	// an uploaded promo list is kept as a file instead.
+	PromosQuery string
 	// Findings are what the history showed when it was last read, as
 	// forecast.Findings.
 	Findings      storm.JSON
@@ -67,6 +70,7 @@ func (f *VisitForecast) Schema(t *storm.Table) {
 	t.Index(&f.ConnectionID)
 	t.Col(&f.OrdersQuery).Default("''").Immutable()
 	t.Col(&f.VisitsQuery).Default("''").Immutable()
+	t.Col(&f.PromosQuery).Default("''").Immutable()
 	t.Col(&f.Findings).Default("'{}'")
 	t.Col(&f.ChanceJobID).Default("''")
 	t.Col(&f.AmountJobID).Default("''")

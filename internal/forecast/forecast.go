@@ -79,12 +79,13 @@ const (
 	BoostStopped  = 1.6
 )
 
-// Order is one order: the day it was placed, its amount, and the
-// products on it when the orders say.
+// Order is one order: the day it was placed, its amount, the products on
+// it and the promos it was bought under, when the orders say.
 type Order struct {
 	Day      int
 	Amount   float64
 	Products []string
+	Promos   []string
 }
 
 // Visit is one visit: its day, and whether an order was taken on it.
@@ -100,6 +101,10 @@ type Customer struct {
 	ID     string
 	Orders []Order
 	Visits []Visit
+	// Kind is what kind of customer they are, such as minimarket, and
+	// Branch the branch or area they belong to, when the orders say; the
+	// latest order's value wins.
+	Kind, Branch string
 }
 
 // History is everyone's orders and visits.
@@ -115,6 +120,19 @@ type History struct {
 	// Products counts the different products the orders name; 0 when
 	// they name none.
 	Products int
+	// KindColumn is the orders' column saying what kind of customer each
+	// is, and Kinds how many kinds it names; "" and 0 without one, or
+	// when it names so many it can't be a kind (KindIgnored).
+	KindColumn  string
+	Kinds       int
+	KindIgnored bool
+	// PromoColumn is the orders' column naming the promo each line was
+	// bought under, and PromoNames how many promos it names.
+	PromoColumn string
+	PromoNames  int
+	// PromoList is the promos a promo list gave, past and coming; nil
+	// without one. Plans read them from SetPromos.
+	PromoList []Promo
 
 	mu    sync.Mutex
 	pairs *together // made on the first Suggest
@@ -138,7 +156,15 @@ var (
 	colOutcome  = []string{"outcome", "result", "status"}
 	colOrderID  = []string{"order_id", "order_no", "order_number", "invoice_id", "invoice_no"}
 	colProduct  = []string{"product", "product_name", "product_id", "sku", "item", "item_name"}
+	// ColKinds name a customer's kind in the orders. Plain category and
+	// type are left out: in orders they usually describe the product.
+	ColKinds  = []string{"customer_category", "customer_type", "customer_segment", "customer_group", "segment", "channel", "outlet_type", "store_type", "business_type"}
+	colBranch = []string{"branch", "customer_branch", "area", "territory", "region"}
+	colPromo  = []string{"promo", "promo_name", "promo_code", "promotion", "campaign"}
 )
+
+// Too many kinds means the column is an id or a name, not a kind.
+const maxKinds = 50
 
 func columnIndex(header []string, names []string) int {
 	for _, n := range names {
@@ -245,6 +271,15 @@ func Read(orders, visits []byte) (*History, error) {
 	}
 	cc, cd, ca := columnIndex(header, colCustomer), columnIndex(header, colOrderDay), columnIndex(header, colAmount)
 	co, cp := columnIndex(header, colOrderID), columnIndex(header, colProduct)
+	ck, cb, cpr := columnIndex(header, ColKinds), columnIndex(header, colBranch), columnIndex(header, colPromo)
+	if ck >= 0 {
+		h.KindColumn = strings.TrimSpace(header[ck])
+	}
+	if cpr >= 0 {
+		h.PromoColumn = strings.TrimSpace(header[cpr])
+	}
+	promos := map[string]bool{}
+	kindDay, branchDay := map[string]int{}, map[string]int{} // the day each customer's kind and branch were read on
 	type key struct{ customer, order string }
 	lines := map[key]int{} // an order's index in its customer's orders
 	products := map[string]bool{}
@@ -270,16 +305,28 @@ func Read(orders, visits []byte) (*History, error) {
 			continue
 		}
 		c := get(id)
-		product := cell(row, cp)
+		if k := cell(row, ck); k != "" && (c.Kind == "" || d >= kindDay[id]) {
+			c.Kind, kindDay[id] = k, d
+		}
+		if b := cell(row, cb); b != "" && (c.Branch == "" || d >= branchDay[id]) {
+			c.Branch, branchDay[id] = b, d
+		}
+		product, promo := cell(row, cp), cell(row, cpr)
 		if product != "" {
 			products[product] = true
 		}
-		if oid := cell(row, co); oid != "" && cp >= 0 {
+		if promo != "" {
+			promos[promo] = true
+		}
+		if oid := cell(row, co); oid != "" && (cp >= 0 || cpr >= 0) {
 			if i, ok := lines[key{id, oid}]; ok {
 				o := &c.Orders[i]
 				o.Amount += a
 				if product != "" && !slices.Contains(o.Products, product) {
 					o.Products = append(o.Products, product)
+				}
+				if promo != "" && !slices.Contains(o.Promos, promo) {
+					o.Promos = append(o.Promos, promo)
 				}
 				continue
 			}
@@ -289,11 +336,14 @@ func Read(orders, visits []byte) (*History, error) {
 		if product != "" {
 			o.Products = []string{product}
 		}
+		if promo != "" {
+			o.Promos = []string{promo}
+		}
 		c.Orders = append(c.Orders, o)
 		h.Orders++
 		see(d)
 	}
-	h.Products = len(products)
+	h.Products, h.PromoNames = len(products), len(promos)
 	if h.Orders == 0 {
 		return nil, errors.New("no order could be read: each needs a customer_id, an order_date and an amount")
 	}
@@ -325,7 +375,30 @@ func Read(orders, visits []byte) (*History, error) {
 		slices.SortStableFunc(c.Orders, func(a, b Order) int { return cmp.Compare(a.Day, b.Day) })
 		slices.SortStableFunc(c.Visits, func(a, b Visit) int { return cmp.Compare(a.Day, b.Day) })
 	}
+	h.countKinds()
 	return h, nil
+}
+
+// countKinds counts the kinds the orders name, and drops them when there
+// are so many the column must be an id or a name: over maxKinds, or more
+// than half the customers once there are 20.
+func (h *History) countKinds() {
+	if h.KindColumn == "" {
+		return
+	}
+	kinds := map[string]bool{}
+	for _, c := range h.Customers {
+		if c.Kind != "" {
+			kinds[strings.ToLower(c.Kind)] = true
+		}
+	}
+	h.Kinds = len(kinds)
+	if h.Kinds > maxKinds || (len(h.Customers) >= 20 && h.Kinds*2 > len(h.Customers)) {
+		h.KindIgnored, h.Kinds = true, 0
+		for _, c := range h.Customers {
+			c.Kind = ""
+		}
+	}
 }
 
 // Features are one customer's numbers on a day, from what happened before
@@ -350,18 +423,50 @@ type Features struct {
 	Before90  float64
 	Orders180 float64
 	Orders365 float64
+
+	// With a promo list (promos): PromoDays is how many days of the
+	// window have a promo open to them; Joined the share of the past
+	// year's promos open to them that they joined (PromosJoined of
+	// PromosOpen; -1 with none); PromoRatio their average order during
+	// promos against outside them (1 when it can't be told); NextPromo
+	// the first promo open to them in the window, from NextPromoDay.
+	PromoDays                float64
+	Joined, PromoRatio       float64
+	PromosOpen, PromosJoined int
+	NextPromo                string
+	NextPromoDay             int
+	promos                   bool
+	// PromoShare90 and PromoShareBefore are the shares of Total90 and
+	// Before90 bought under promos, and Promo90 and PromoBefore the
+	// promos behind most of each. Not read by the models.
+	PromoShare90, PromoShareBefore float64
+	Promo90, PromoBefore           string
 }
 
-// Values are f's numbers in the order of FeatureColumns.
+// Columns are the columns f gives a model: FeatureColumns, and the promo
+// columns with a promo list.
+func (f Features) Columns() []string {
+	if f.promos {
+		return append(slices.Clone(FeatureColumns), PromoColumns...)
+	}
+	return FeatureColumns
+}
+
+// Values are f's numbers in the order of Columns.
 func (f Features) Values() []float64 {
-	return []float64{f.SinceOrder, f.Gap, f.Orders30, f.Orders90, f.Total90, f.AvgAmount, f.Trend, f.Due, f.SinceVisit, f.Visits30, f.VisitNoOrder, f.LastYear}
+	v := []float64{f.SinceOrder, f.Gap, f.Orders30, f.Orders90, f.Total90, f.AvgAmount, f.Trend, f.Due, f.SinceVisit, f.Visits30, f.VisitNoOrder, f.LastYear}
+	if f.promos {
+		v = append(v, f.PromoDays, f.Joined, f.PromoRatio)
+	}
+	return v
 }
 
 // Map is f by column name, as text, for asking a model.
 func (f Features) Map() map[string]string {
-	out := make(map[string]string, len(FeatureColumns))
+	cols := f.Columns()
+	out := make(map[string]string, len(cols))
 	for i, v := range f.Values() {
-		out[FeatureColumns[i]] = num(v)
+		out[cols[i]] = num(v)
 	}
 	return out
 }
@@ -498,7 +603,7 @@ func (h *History) Recent(months int) error {
 		return nil
 	}
 	first, orders, visits := math.MaxInt, 0, 0
-	products := map[string]bool{}
+	products, promos := map[string]bool{}, map[string]bool{}
 	for id, c := range h.Customers {
 		c.Orders = slices.DeleteFunc(c.Orders, func(o Order) bool { return o.Day < from })
 		c.Visits = slices.DeleteFunc(c.Visits, func(v Visit) bool { return v.Day < from })
@@ -513,13 +618,17 @@ func (h *History) Recent(months int) error {
 			for _, p := range o.Products {
 				products[p] = true
 			}
+			for _, p := range o.Promos {
+				promos[p] = true
+			}
 		}
 	}
 	if orders == 0 {
 		return fmt.Errorf("no order in the last %d months", months)
 	}
-	h.First, h.Orders, h.Visits, h.Products = first, orders, visits, len(products)
+	h.First, h.Orders, h.Visits, h.Products, h.PromoNames = first, orders, visits, len(products), len(promos)
 	h.pairs = nil
+	h.countKinds()
 	return nil
 }
 

@@ -32,6 +32,8 @@ function NewForecast() {
   const [source, setSource] = useState(canConnect ? "database" : "upload");
   const [orders, setOrders] = useState<File>();
   const [visits, setVisits] = useState<File>();
+  const [promos, setPromos] = useState<File>();
+  const [promosQuery, setPromosQuery] = useState("");
   const [connId, setConnId] = useState("");
   const [ordersQuery, setOrdersQuery] = useState("");
   const [visitsQuery, setVisitsQuery] = useState("");
@@ -51,19 +53,21 @@ function NewForecast() {
     const res = await exampleData.mutateAsync({});
     setOrders({ name: res.ordersName, csv: res.ordersCsv });
     setVisits({ name: res.visitsName, csv: res.visitsCsv });
+    setPromos(res.promosCsv.length > 0 ? { name: res.promosName, csv: res.promosCsv } : undefined);
     setSource("upload");
     setExample(true);
   };
-  const saveExample = async (which: "orders" | "visits") => {
+  const saveExample = async (which: "orders" | "visits" | "promos") => {
     const res = await exampleData.mutateAsync({});
     if (which === "orders") download(res.ordersName, "text/csv", res.ordersCsv);
+    else if (which === "promos") download(res.promosName, "text/csv", res.promosCsv);
     else download(res.visitsName, "text/csv", res.visitsCsv);
   };
   const ready = source === "upload" ? !!orders : !!connId && !!ordersQuery.trim();
   const error = create.error ?? exampleData.error;
   const submit = () => create.mutate(source === "upload"
-    ? { name: name.trim(), ordersCsv: orders?.csv, visitsCsv: visits?.csv, historyMonths: Number(months) }
-    : { name: name.trim(), connection: { connectionId: connId }, ordersQuery: ordersQuery.trim(), visitsQuery: visitsQuery.trim(), repeatSeconds: weekly ? 7n * 24n * 3600n : 0n, historyMonths: Number(months) });
+    ? { name: name.trim(), ordersCsv: orders?.csv, visitsCsv: visits?.csv, promosCsv: promos?.csv, historyMonths: Number(months) }
+    : { name: name.trim(), connection: { connectionId: connId }, ordersQuery: ordersQuery.trim(), visitsQuery: visitsQuery.trim(), promosQuery: promosQuery.trim(), repeatSeconds: weekly ? 7n * 24n * 3600n : 0n, historyMonths: Number(months) });
 
   return (
     <Page
@@ -75,7 +79,7 @@ function NewForecast() {
         <Alert color="teal" icon={<IconSparkles />} title={t("Using made-up example data")}>
           <Stack gap="xs">
             <Text size="sm">{t("A year of orders and visits for the 180 example customers around Jakarta. They go with the example customers of a visit plan.")}</Text>
-            <Group gap="xs"><Button size="xs" variant="default" onClick={() => { setOrders(undefined); setVisits(undefined); setExample(false); }}>{t("Clear the example")}</Button></Group>
+            <Group gap="xs"><Button size="xs" variant="default" onClick={() => { setOrders(undefined); setVisits(undefined); setPromos(undefined); setExample(false); }}>{t("Clear the example")}</Button></Group>
           </Stack>
         </Alert>
       ) : (
@@ -97,6 +101,8 @@ function NewForecast() {
             <Text size="sm" c="dimmed">{t("Orders: one row per order, with customer_id, order_date and amount. At least three months; a year shows the seasons too.")}</Text>
             <Text size="sm" c="dimmed">{t("Visits, if you have them: one row per visit, with customer_id, visit_date and outcome (ordered or not). They show how long after a visit the order comes in.")}</Text>
             <Text size="sm" c="dimmed">{t("You don't need the salesperson: customers are matched to this month's salesperson when the plan is made.")}</Text>
+            <Text size="sm" c="dimmed">{t("Optional in the orders: product, so plans can suggest what to offer; customer_category (such as minimarket or warung) and branch, to compare customers with their own kind or branch; promo, the promo each line was bought in.")}</Text>
+            <Text size="sm" c="dimmed">{t("Promos, if you run them: one row per promo, with promo, start_date and end_date, and optionally product, customer_category and branch. The forecast learns who joins promos, and plans can offer the next one.")}</Text>
           </Stack>
           <SegmentedControl value={source} onChange={setSource} data={[
             ...(canConnect ? [{ value: "database", label: t("Database") }] : []),
@@ -108,9 +114,12 @@ function NewForecast() {
               <CsvDrop file={orders} onFile={(f) => { setOrders(f); setExample(false); }} hint={t("customer_id, order_date, amount")} />
               <Text size="sm" fw={500}>{t("Visits (optional)")}</Text>
               <CsvDrop file={visits} onFile={(f) => { setVisits(f); setExample(false); }} hint={t("customer_id, visit_date, outcome")} />
+              <Text size="sm" fw={500}>{t("Promos (optional)")}</Text>
+              <CsvDrop file={promos} onFile={(f) => { setPromos(f); setExample(false); }} hint={t("promo, start_date, end_date")} />
               <Group gap="md">
                 <Anchor component="button" type="button" size="sm" onClick={() => void saveExample("orders")}><Group gap={4} component="span"><IconDownload size={14} />{t("Example orders")}</Group></Anchor>
                 <Anchor component="button" type="button" size="sm" onClick={() => void saveExample("visits")}><Group gap={4} component="span"><IconDownload size={14} />{t("Example visits")}</Group></Anchor>
+                <Anchor component="button" type="button" size="sm" onClick={() => void saveExample("promos")}><Group gap={4} component="span"><IconDownload size={14} />{t("Example promos")}</Group></Anchor>
               </Group>
             </Stack>
           ) : (
@@ -120,6 +129,8 @@ function NewForecast() {
                 placeholder={"SELECT customer_id, order_date, total AS amount\nFROM orders\nWHERE order_date >= current_date - interval '2 years' AND status <> 'cancelled'"} />}
               <Textarea label={t("Visits query (optional)")} autosize minRows={2} classNames={{ input: "font-mono" }} value={visitsQuery} onChange={(e) => setVisitsQuery(e.currentTarget.value)}
                 placeholder={"SELECT customer_id, visit_date, outcome FROM visits WHERE visit_date >= current_date - interval '2 years'"} />
+              <Textarea label={t("Promos query (optional)")} autosize minRows={2} classNames={{ input: "font-mono" }} value={promosQuery} onChange={(e) => setPromosQuery(e.currentTarget.value)}
+                placeholder={"SELECT name AS promo, start_date, end_date, customer_category FROM promos WHERE end_date >= current_date - interval '2 years'"} />
               <Switch label={t("Learn again every week from fresh rows")} checked={weekly} onChange={(e) => setWeekly(e.currentTarget.checked)}
                 description={t("So it keeps up with new orders and with customers who change.")} />
             </Stack>

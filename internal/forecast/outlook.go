@@ -15,7 +15,7 @@ package forecast
 import (
 	"fmt"
 	"math"
-	"strings"
+	"strconv"
 )
 
 type trend int
@@ -55,7 +55,9 @@ type Outlook struct {
 	// LikelyDay is the day of the plan, from 1, their next order is due
 	// by their usual gap; 0 when it isn't known or falls after the window.
 	LikelyDay int
-	// Reason says in a few words why they are worth a visit.
+	// Parts say in a few words why they are worth a visit, to be worded
+	// in any language; Reason is them in English.
+	Parts  []ReasonPart
 	Reason string
 	// Trend is the percent change used in the reason; 0 when unknown.
 	Trend float64
@@ -68,14 +70,16 @@ func (h *History) Outlook(id string, today, days int) Outlook {
 	if c == nil {
 		c = &Customer{ID: id}
 	}
-	f := c.At(today)
+	f := h.withPromos(c, today, max(days, 1), c.At(today))
 	o := Outlook{Features: f, Boost: 1, Trend: f.Trend}
 	st := status(f)
 	switch st {
 	case statusStopped:
 		o.Boost = BoostStopped
 	case statusDropping:
-		o.Boost = BoostDropping
+		if !afterPromo(f) {
+			o.Boost = BoostDropping
+		}
 	}
 	if f.Gap < never {
 		due := int(math.Round(f.Gap - f.SinceOrder))
@@ -86,43 +90,77 @@ func (h *History) Outlook(id string, today, days int) Outlook {
 			o.LikelyDay = due + 1
 		}
 	}
-	o.Reason = reason(f, st, o.LikelyDay)
+	o.Parts = reasonParts(f, st, o.LikelyDay, today)
+	o.Reason = Word(English, o.Parts)
 	return o
 }
 
-// reason is up to two short sentences on why to visit.
-func reason(f Features, st trend, likelyDay int) string {
-	var parts []string
+// afterPromo says whether a drop is only a promo ending: most of the 90
+// days before were promo orders, and without them the drop is under 30%.
+func afterPromo(f Features) bool {
+	if f.PromoShareBefore < 0.5 || f.Before90 <= 0 {
+		return false
+	}
+	usual := f.Before90 * (1 - f.PromoShareBefore)
+	now := f.Total90 * (1 - f.PromoShare90)
+	return usual <= 0 || (now-usual)/usual > -0.3
+}
+
+func itoa(v float64) string { return strconv.Itoa(int(math.Round(v))) }
+
+// reasonParts is up to two short sentences on why to visit.
+func reasonParts(f Features, st trend, likelyDay, today int) []ReasonPart {
+	var parts []ReasonPart
+	// A promo coming that they usually join comes first: it is what to
+	// talk about.
+	if f.NextPromo != "" && f.PromosOpen > 0 && f.Joined >= 0.5 {
+		joined, open := strconv.Itoa(f.PromosJoined), strconv.Itoa(f.PromosOpen)
+		if in := f.NextPromoDay - today; in > 0 {
+			parts = append(parts, Part("promo_soon", "promo", f.NextPromo, "days", strconv.Itoa(in), "n", strconv.Itoa(in), "joined", joined, "open", open))
+		} else {
+			parts = append(parts, Part("promo_now", "promo", f.NextPromo, "joined", joined, "open", open))
+		}
+	}
 	switch st {
 	case statusNew:
-		return "No orders yet."
+		return append(parts, Part("new"))
 	case statusStopped:
-		parts = append(parts, fmt.Sprintf("Stopped ordering: last order %d days ago, usually every %s days.", int(f.SinceOrder), days(f.Gap)))
+		parts = append(parts, Part("stopped", "since", itoa(f.SinceOrder), "gap", days(f.Gap)))
 	case statusDropping:
-		parts = append(parts, fmt.Sprintf("Orders down %d%% on the 3 months before.", int(math.Round(-f.Trend))))
+		if afterPromo(f) {
+			parts = append(parts, Part("after_promo", "pct", itoa(-f.Trend), "promo", f.PromoBefore))
+		} else {
+			parts = append(parts, Part("dropping", "pct", itoa(-f.Trend)))
+		}
 	case statusGrowing:
-		parts = append(parts, fmt.Sprintf("Orders up %d%% on the 3 months before.", int(math.Round(f.Trend))))
+		if f.PromoShare90 >= 0.5 && f.Promo90 != "" {
+			parts = append(parts, Part("growing_promo", "pct", itoa(f.Trend), "promo", f.Promo90))
+		} else {
+			parts = append(parts, Part("growing", "pct", itoa(f.Trend)))
+		}
 	}
 	if season(f) {
-		parts = append(parts, fmt.Sprintf("Season: last year they ordered %d times in these weeks.", int(f.LastYear)))
+		parts = append(parts, Part("season", "n", itoa(f.LastYear)))
 	}
 	if st != statusStopped && f.Gap < never {
+		since := itoa(f.SinceOrder)
 		switch {
 		case f.Due >= 1:
-			parts = append(parts, fmt.Sprintf("Due: orders every %s days, last %d days ago.", days(f.Gap), int(f.SinceOrder)))
+			parts = append(parts, Part("due", "gap", days(f.Gap), "since", since, "n", since))
 		case likelyDay > 0:
-			parts = append(parts, fmt.Sprintf("Next order likely on day %d: orders every %s days.", likelyDay, days(f.Gap)))
+			parts = append(parts, Part("likely_day", "day", strconv.Itoa(likelyDay), "gap", days(f.Gap)))
 		default:
-			parts = append(parts, fmt.Sprintf("Orders every %s days, last %d days ago.", days(f.Gap), int(f.SinceOrder)))
+			parts = append(parts, Part("every", "gap", days(f.Gap), "since", since, "n", since))
 		}
 	}
 	if f.VisitNoOrder >= 3 {
-		parts = append(parts, fmt.Sprintf("%d visits without an order lately.", int(f.VisitNoOrder)))
+		parts = append(parts, Part("no_order_visits", "n", itoa(f.VisitNoOrder)))
 	}
 	if len(parts) == 0 {
-		parts = append(parts, fmt.Sprintf("Last order %d days ago.", int(f.SinceOrder)))
+		since := itoa(f.SinceOrder)
+		parts = append(parts, Part("last_order", "since", since, "n", since))
 	}
-	return strings.Join(parts[:min(2, len(parts))], " ")
+	return parts[:min(2, len(parts))]
 }
 
 // season says whether the coming four weeks were busy for a customer a

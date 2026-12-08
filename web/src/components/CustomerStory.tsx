@@ -7,10 +7,13 @@ import { message } from "../api/client";
 import type { ForecastCustomer, PlannedCustomer } from "../api/gen/mimir/v1/visit_pb";
 import { forecastCustomer } from "../api/queries";
 import { percent } from "../lib/format";
+import { reasonText } from "../lib/reasons";
 import { locale, t } from "../i18n";
+import { OfferToo } from "./OfferToo";
 import { StatTile } from "./ui";
 
 const orderInk = "var(--mantine-color-teal-7)";
+const promoInk = "var(--mantine-color-yellow-6)";
 const visitInk = "var(--mantine-color-violet-6)";
 const dimInk = "var(--mantine-color-dimmed)";
 const gridInk = "var(--mantine-color-default-border)";
@@ -26,7 +29,7 @@ export function CustomerStory({ forecastId, customer, onClose }: { forecastId: s
   const { data, error, isPending } = useQuery({ ...forecastCustomer(forecastId, customer?.id ?? ""), enabled: !!customer, staleTime: 60_000 });
   const c = data?.customer;
   return (
-    <Drawer opened={!!customer} onClose={onClose} position="right" size="xl" title={<Text fw={700}>{customer?.name || customer?.id}</Text>}>
+    <Drawer opened={!!customer} onClose={onClose} position="right" size="xl" title={<Group gap="xs"><Text fw={700}>{customer?.name || customer?.id}</Text>{customer?.kind && <Badge size="sm" variant="outline" color="gray">{customer.kind}</Badge>}</Group>}>
       {customer && (
         <Stack gap="lg">
           {isPending && <Group gap="xs"><Loader size="sm" /><Text size="sm" c="dimmed">{t("Reading their orders and visits.")}</Text></Group>}
@@ -42,7 +45,7 @@ export function CustomerStory({ forecastId, customer, onClose }: { forecastId: s
 function Story({ c, planned }: { c: ForecastCustomer; planned: PlannedCustomer }) {
   return (
     <>
-      {c.reason && <Alert color="teal" variant="light">{c.reason}</Alert>}
+      {c.reason && <Alert color="teal" variant="light">{reasonText(c.reasonParts, c.reason)}</Alert>}
       <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
         <StatTile value={percent(planned.chance)} label={t("chance they order")} />
         <StatTile value={planned.orderValue > 0 ? Math.round(planned.orderValue).toLocaleString() : "–"} label={t("likely amount")} />
@@ -54,12 +57,7 @@ function Story({ c, planned }: { c: ForecastCustomer; planned: PlannedCustomer }
         {c.orders.length === 1 ? t("1 order and {visits} visits in the last year.", { visits: c.visits.length }) : t("{orders} orders and {visits} visits in the last year.", { orders: c.orders.length, visits: c.visits.length })}
         {" "}{c.avgAmount > 0 ? t("Their orders are usually about {amount}.", { amount: c.avgAmount.toLocaleString() }) : ""}
       </Text>
-      {planned.suggestProducts.length > 0 && (
-        <Group gap={4}>
-          <Text size="sm" c="dimmed">{t("Offer too:")}</Text>
-          {planned.suggestProducts.map((p) => <Badge key={p} size="sm" variant="light" color="teal">{p}</Badge>)}
-        </Group>
-      )}
+      <OfferToo c={planned} size="sm" />
     </>
   );
 }
@@ -93,9 +91,9 @@ function Timeline({ c }: { c: ForecastCustomer }) {
           {c.orders.map((o, i) => {
             const bx = x(dayOf(o.date)), bh = Math.max(3, ((base - top) * o.amount) / most);
             return (
-              <g key={`o${i}`} onMouseEnter={() => setHover(t("Ordered {amount} on {date}", { amount: Math.round(o.amount).toLocaleString(), date: shortDate(o.date) }))}>
+              <g key={`o${i}`} onMouseEnter={() => setHover(o.promo ? t("Ordered {amount} on {date}, in {promo}", { amount: Math.round(o.amount).toLocaleString(), date: shortDate(o.date), promo: o.promo }) : t("Ordered {amount} on {date}", { amount: Math.round(o.amount).toLocaleString(), date: shortDate(o.date) }))}>
                 <rect x={bx - 5} y={top} width={10} height={base - top} fill="transparent" />
-                <rect x={bx - 2} y={base - bh} width={4} height={bh} rx={2} fill={orderInk} />
+                <rect x={bx - 2} y={base - bh} width={4} height={bh} rx={2} fill={o.promo ? promoInk : orderInk} />
               </g>
             );
           })}
@@ -119,6 +117,7 @@ function Timeline({ c }: { c: ForecastCustomer }) {
       </div>
       <Group gap="lg">
         <Group gap={6}><span className="inline-block h-3 w-1 rounded" style={{ background: orderInk }} /><Text size="xs" c="dimmed">{t("Orders, taller when bigger")}</Text></Group>
+        {c.orders.some((o) => o.promo) && <Group gap={6}><span className="inline-block h-3 w-1 rounded" style={{ background: promoInk }} /><Text size="xs" c="dimmed">{t("Orders in a promo")}</Text></Group>}
         <Group gap={6}><span className="inline-block h-2 w-2 rounded-full" style={{ background: visitInk }} /><Text size="xs" c="dimmed">{t("Visit with an order")}</Text></Group>
         <Group gap={6}><span className="inline-block h-2 w-2 rounded-full border" style={{ borderColor: visitInk }} /><Text size="xs" c="dimmed">{t("Visit without one")}</Text></Group>
       </Group>

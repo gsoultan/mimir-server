@@ -73,7 +73,7 @@ func (h *History) Backtest(today, delay int) ([]BackRow, error) {
 				continue
 			}
 			orders, amount := c.window(day, ProofWindow)
-			rows = append(rows, BackRow{ID: id, Day: day, F: c.At(day), Ordered: orders > 0, Amount: amount})
+			rows = append(rows, BackRow{ID: id, Day: day, F: h.withPromos(c, day, ProofWindow, c.At(day)), Ordered: orders > 0, Amount: amount})
 		}
 	}
 	if len(rows) < 50 {
@@ -273,6 +273,12 @@ func AUC(rows []BackRow, score []float64) float64 {
 // Shuffled is rows with feature column k's values moved between rows in a
 // steady order, to see how much the forecast leans on that column.
 func Shuffled(rows []BackRow, k int) []map[string]string {
+	return ShuffledSet(rows, []int{k})
+}
+
+// ShuffledSet is rows with the values of columns ks moved between rows
+// together, to see how much the forecast leans on them as a group.
+func ShuffledSet(rows []BackRow, ks []int) []map[string]string {
 	n := len(rows)
 	perm := make([]int, n)
 	for i := range perm {
@@ -286,7 +292,12 @@ func Shuffled(rows []BackRow, k int) []map[string]string {
 	out := make([]map[string]string, n)
 	for i, r := range rows {
 		m := r.F.Map()
-		m[FeatureColumns[k]] = num(rows[perm[i]].F.Values()[k])
+		cols, other := r.F.Columns(), rows[perm[i]].F.Values()
+		for _, k := range ks {
+			if k < len(cols) && k < len(other) {
+				m[cols[k]] = num(other[k])
+			}
+		}
 		m[ColSnapshot] = Date(r.Day)
 		out[i] = m
 	}
