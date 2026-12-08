@@ -124,6 +124,12 @@ func TestLearnersFitAndServe(t *testing.T) {
 				t.Errorf("method %+v for %s", r.Method, tc.name)
 			}
 
+			// The training page's story: what it read, and the pictures
+			// of how its kind learned.
+			if r := res.Report; r != nil {
+				checkStory(t, tc.name, r.Story)
+			}
+
 			// The saved weights rebuild into a model that answers alike.
 			mod, err := runtime.Build(a, res.Spec, res.Weights)
 			if err != nil {
@@ -193,5 +199,55 @@ func TestLearnersReadText(t *testing.T) {
 	}
 	if acc := res.History[0].Accuracy; acc < 0.85 {
 		t.Errorf("accuracy %v with a text column", acc)
+	}
+}
+
+// checkStory checks a table run's story has what its kind draws.
+func checkStory(t *testing.T, name string, s *store.Story) {
+	t.Helper()
+	if s == nil {
+		t.Fatal("no story")
+	}
+	if s.Rows < 1000 || s.Kept < 200 || len(s.Columns) != 3 || len(s.Examples) != storyExamples || s.Family == "" {
+		t.Fatalf("story rows %d, kept %d, %d columns, %d examples, family %q", s.Rows, s.Kept, len(s.Columns), len(s.Examples), s.Family)
+	}
+	for _, e := range s.Examples {
+		if len(e.Cells) != 3 || e.Answer == "" {
+			t.Errorf("example %+v", e)
+		}
+	}
+	switch s.Family {
+	case "boost", "forest":
+		if s.Trees == 0 || len(s.Drawn) == 0 {
+			t.Fatalf("%d trees, %d drawn", s.Trees, len(s.Drawn))
+		}
+		root := s.Drawn[0].Nodes[0]
+		if root.Column == "" || root.Rows == 0 || root.Left < 0 || len(s.Drawn[0].Paths) != storyExamples {
+			t.Errorf("tree 1 root %+v, paths %v", root, s.Drawn[0].Paths)
+		}
+		if l, r := s.Drawn[0].Nodes[root.Left], s.Drawn[0].Nodes[root.Right]; l.Rows+r.Rows != root.Rows {
+			t.Errorf("%d + %d rows below a node of %d", l.Rows, r.Rows, root.Rows)
+		}
+	case "linear":
+		if len(s.Weights) == 0 {
+			t.Error("no weights")
+		}
+	case "knn", "svm":
+		if s.Map == nil || len(s.Map.Points) < 100 || s.Map.X == s.Map.Y {
+			t.Errorf("map %+v", s.Map)
+		} else if s.Map.X == "noise" || s.Map.Y == "noise" {
+			t.Errorf("the map uses noise: %s and %s", s.Map.X, s.Map.Y)
+		}
+	case "bayes":
+		if len(s.Clues) == 0 {
+			t.Error("no clues")
+		}
+	}
+	if strings.HasPrefix(name, "number-") {
+		if s.Answer != "amount" || len(s.Labels) != 0 {
+			t.Errorf("answer %q, labels %v", s.Answer, s.Labels)
+		}
+	} else if len(s.Labels) != 2 || len(s.Shares) != 2 {
+		t.Errorf("labels %v shares %v", s.Labels, s.Shares)
 	}
 }

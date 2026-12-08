@@ -110,6 +110,17 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 		}
 		ScoreTaught(ctx, report, mod, realOnly(l.Train), t.Arch, spec.Labels)
 		report.Method = MethodOf(shape)
+		real := d
+		if l.Made > 0 {
+			if r, err := collect(ctx, realOnly(l.Train)); err == nil {
+				real = r
+			}
+		}
+		var kept int
+		if l.Test != nil {
+			kept = setRows(l.Test)
+		}
+		report.Story = Story(ctx, real, t.Arch.Answers() == arch.Number, l.Columns, spec.Labels, kept, l.HeldOutBy, t.Arch.Name, shape, mod)
 	} else if ctx.Err() != nil {
 		return Result{}, context.Cause(ctx)
 	}

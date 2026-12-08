@@ -852,6 +852,114 @@ message RunReport {
   // method is what an automatic search ("Best of several") kept and
   // tried; unset for other models and runs from before it was noted.
   SearchMethod method = 58;
+  // story is what the training page draws of a table run, step by step;
+  // unset for other runs and runs from before it was kept.
+  RunStory story = 59;
+}
+
+// RunStory is what the training page draws of a table run, from its own
+// rows and model: what it read, how it split them, and how its kind of
+// model learned.
+message RunStory {
+  // rows it learned from, and kept aside for scoring, the latest by
+  // kept_by when that names a date column.
+  int64 rows = 1;
+  int64 kept = 2;
+  string kept_by = 3;
+  repeated StoryColumn columns = 4;
+  // answer names a number answer and mean is its average; else labels are
+  // the answers, shares how common each is in the learning rows, and focus
+  // the one the pictures follow.
+  string answer = 5;
+  double mean = 6;
+  repeated string labels = 7;
+  repeated double shares = 8;
+  int32 focus = 9;
+  // family is the kind of model it kept: boost, forest, linear, svm, knn,
+  // bayes or stack.
+  string family = 10;
+  // trees counts a tree model's trees; drawn are the top of its first few.
+  int32 trees = 11;
+  repeated StoryTree drawn = 12;
+  // weights are a weighted sum's biggest pulls.
+  repeated StoryWeight weights = 13;
+  // map places learning rows on the two number columns it leans on most.
+  StoryMap map = 14;
+  // clues are how the first example's values change the chance of the
+  // focus answer.
+  repeated StoryClue clues = 15;
+  // examples are a few learning rows the pictures follow.
+  repeated StoryRow examples = 16;
+}
+
+message StoryColumn {
+  string name = 1;
+  string kind = 2;
+}
+
+// StoryTree is the top of one tree; node 0 is the root, and paths are the
+// node each example ends at.
+message StoryTree {
+  repeated StoryNode nodes = 1;
+  repeated int32 paths = 2;
+}
+
+// StoryNode is one question of a tree, or an end (left and right -1). A
+// row goes left when column is at most at; for a category, when its value
+// is one of in, or when it isn't is.
+message StoryNode {
+  string column = 1;
+  double at = 2;
+  repeated string in = 3;
+  string is = 4;
+  int32 left = 5;
+  int32 right = 6;
+  // rows counts the learning rows that reach it, of a sample, and value is
+  // their average answer, or share with the focus answer.
+  int64 rows = 7;
+  double value = 8;
+}
+
+// StoryWeight is how much a column pulls the answer: for a number, weight
+// for a change of per; for a category, for being value.
+message StoryWeight {
+  string column = 1;
+  string value = 2;
+  string per = 3;
+  double weight = 4;
+}
+
+message StoryMap {
+  string x = 1;
+  string y = 2;
+  repeated StoryPoint points = 3;
+}
+
+// StoryPoint is one row on a map, with its answer, or 1 for the focus
+// answer and 0 for another.
+message StoryPoint {
+  double x = 1;
+  double y = 2;
+  double a = 3;
+}
+
+// StoryClue is one value of a row and how many times as likely the focus
+// answer is among rows like it; a number is like it when on the same side
+// of the column's mean (above).
+message StoryClue {
+  string column = 1;
+  string value = 2;
+  bool above = 3;
+  string mean = 4;
+  double times = 5;
+}
+
+// StoryRow is one example: a cell for each column, its real answer, and
+// the model's: the number, or the chance of the focus answer.
+message StoryRow {
+  repeated string cells = 1;
+  string answer = 2;
+  double guess = 3;
 }
 
 // TaughtScores are a model's headline scores on the examples it learned
