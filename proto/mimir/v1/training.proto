@@ -235,6 +235,15 @@ service TrainingService {
   }
   // CreateJob queues a training run. The server runs queued jobs in order.
   rpc CreateJob(CreateJobRequest) returns (CreateJobResponse);
+  // AdviseKind recommends a kind of model for a table, from what its
+  // columns and answers look like and what matters most to the person.
+  rpc AdviseKind(AdviseKindRequest) returns (AdviseKindResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // QuickTest teaches each kind of table model on a sample of a table and
+  // ranks them, in about a minute. The result is kept, so asking again
+  // returns it at once.
+  rpc QuickTest(QuickTestRequest) returns (QuickTestResponse);
   // EstimateJob guesses how long a run would take, and what it would cost
   // on a rented GPU, from how long earlier runs of the same model type
   // took for their number of examples, wherever they ran.
@@ -843,6 +852,114 @@ message RunReport {
   // method is what an automatic search ("Best of several") kept and
   // tried; unset for other models and runs from before it was noted.
   SearchMethod method = 58;
+  // story is what the training page draws of a table run, step by step;
+  // unset for other runs and runs from before it was kept.
+  RunStory story = 59;
+}
+
+// RunStory is what the training page draws of a table run, from its own
+// rows and model: what it read, how it split them, and how its kind of
+// model learned.
+message RunStory {
+  // rows it learned from, and kept aside for scoring, the latest by
+  // kept_by when that names a date column.
+  int64 rows = 1;
+  int64 kept = 2;
+  string kept_by = 3;
+  repeated StoryColumn columns = 4;
+  // answer names a number answer and mean is its average; else labels are
+  // the answers, shares how common each is in the learning rows, and focus
+  // the one the pictures follow.
+  string answer = 5;
+  double mean = 6;
+  repeated string labels = 7;
+  repeated double shares = 8;
+  int32 focus = 9;
+  // family is the kind of model it kept: boost, forest, linear, svm, knn,
+  // bayes or stack.
+  string family = 10;
+  // trees counts a tree model's trees; drawn are the top of its first few.
+  int32 trees = 11;
+  repeated StoryTree drawn = 12;
+  // weights are a weighted sum's biggest pulls.
+  repeated StoryWeight weights = 13;
+  // map places learning rows on the two number columns it leans on most.
+  StoryMap map = 14;
+  // clues are how the first example's values change the chance of the
+  // focus answer.
+  repeated StoryClue clues = 15;
+  // examples are a few learning rows the pictures follow.
+  repeated StoryRow examples = 16;
+}
+
+message StoryColumn {
+  string name = 1;
+  string kind = 2;
+}
+
+// StoryTree is the top of one tree; node 0 is the root, and paths are the
+// node each example ends at.
+message StoryTree {
+  repeated StoryNode nodes = 1;
+  repeated int32 paths = 2;
+}
+
+// StoryNode is one question of a tree, or an end (left and right -1). A
+// row goes left when column is at most at; for a category, when its value
+// is one of in, or when it isn't is.
+message StoryNode {
+  string column = 1;
+  double at = 2;
+  repeated string in = 3;
+  string is = 4;
+  int32 left = 5;
+  int32 right = 6;
+  // rows counts the learning rows that reach it, of a sample, and value is
+  // their average answer, or share with the focus answer.
+  int64 rows = 7;
+  double value = 8;
+}
+
+// StoryWeight is how much a column pulls the answer: for a number, weight
+// for a change of per; for a category, for being value.
+message StoryWeight {
+  string column = 1;
+  string value = 2;
+  string per = 3;
+  double weight = 4;
+}
+
+message StoryMap {
+  string x = 1;
+  string y = 2;
+  repeated StoryPoint points = 3;
+}
+
+// StoryPoint is one row on a map, with its answer, or 1 for the focus
+// answer and 0 for another.
+message StoryPoint {
+  double x = 1;
+  double y = 2;
+  double a = 3;
+}
+
+// StoryClue is one value of a row and how many times as likely the focus
+// answer is among rows like it; a number is like it when on the same side
+// of the column's mean (above).
+message StoryClue {
+  string column = 1;
+  string value = 2;
+  bool above = 3;
+  string mean = 4;
+  double times = 5;
+}
+
+// StoryRow is one example: a cell for each column, its real answer, and
+// the model's: the number, or the chance of the focus answer.
+message StoryRow {
+  repeated string cells = 1;
+  string answer = 2;
+  double guess = 3;
 }
 
 // TaughtScores are a model's headline scores on the examples it learned
@@ -1085,3 +1202,97 @@ message DeleteJobRequest {
 }
 
 message DeleteJobResponse {}
+
+message AdviseKindRequest {
+  string dataset_id = 1;
+  // goal is "best" (the most right answers, the default), "explain"
+  // (answers people can see the reasons for) or "small" (small and fast).
+  string goal = 2;
+  // number says the model answers the answer column as a number.
+  bool number = 3;
+}
+
+message AdviseKindResponse {
+  TableProfile profile = 1;
+  // kinds are the table kinds, the recommended one first.
+  repeated KindAdvice kinds = 2;
+  // test is the quick test, when one was run on this dataset.
+  QuickTestResult test = 3;
+}
+
+// TableProfile is what the recommendation read from a table.
+message TableProfile {
+  int64 rows = 1;
+  int32 inputs = 2;
+  int32 categories = 3;
+  int32 texts = 4;
+  int32 numbers = 5;
+  // empty is the share of input cells with nothing in them.
+  double empty = 6;
+  bool number = 7;
+  // labels counts the answers; rare is the share of the least common,
+  // rare_label.
+  int32 labels = 8;
+  double rare = 9;
+  string rare_label = 10;
+  // gives_away names columns each of whose values goes with one answer.
+  repeated string gives_away = 11;
+  // dated names the column rows are dated by, if any.
+  string dated = 12;
+}
+
+// KindAdvice is one kind of model and how well it fits a table.
+message KindAdvice {
+  string architecture = 1;
+  // family is "boost", "forest", "linear", "svm", "knn" or "bayes".
+  string family = 2;
+  repeated KindReason reasons = 3;
+  repeated KindReason warnings = 4;
+  // poor says it is a bad fit for this table.
+  bool poor = 5;
+}
+
+// KindReason is one sentence for or against a kind: a code the web app
+// words in the person's language, and the values it needs.
+message KindReason {
+  string code = 1;
+  int64 n = 2;
+  int64 of = 3;
+  double share = 4;
+  string name = 5;
+}
+
+message QuickTestRequest {
+  string dataset_id = 1;
+  bool number = 2;
+}
+
+message QuickTestResponse {
+  QuickTestResult test = 1;
+}
+
+message QuickTestResult {
+  // rows is how many of the table's of rows it was taught on.
+  int64 rows = 1;
+  int64 of = 2;
+  // number says scores are R²; else baseline is the share always giving
+  // baseline_label gets right.
+  bool number = 3;
+  double baseline = 4;
+  string baseline_label = 5;
+  repeated QuickTry tries = 6;
+  // close says the best two are too close to call.
+  bool close = 7;
+}
+
+// QuickTry is one kind in a quick test: plain is the share right (or R²)
+// on rows it didn't learn from, low and high the range it likely falls in.
+message QuickTry {
+  string family = 1;
+  string architecture = 2;
+  double plain = 3;
+  double low = 4;
+  double high = 5;
+  int64 millis = 6;
+  bool failed = 7;
+}

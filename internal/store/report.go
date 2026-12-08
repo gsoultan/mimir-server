@@ -158,6 +158,9 @@ type Report struct {
 	// Method is what an automatic search kept and tried, for "Best of
 	// several" models.
 	Method *Method `json:"method,omitempty"`
+	// Story is what the training page draws of a table run, step by step;
+	// nil for other runs and runs taught before it was kept.
+	Story *Story `json:"story,omitempty"`
 
 	// Grouping models ("groups"): how the groups came out.
 	Groups *picture.Grouping `json:"groups,omitempty"`
@@ -316,4 +319,113 @@ func reportOf(b []byte) *Report {
 		return nil
 	}
 	return &r
+}
+
+// Story is what the training page draws of a table run, from its own rows
+// and model: what it read, how it split them, and how its kind of model
+// learned.
+type Story struct {
+	// Rows it learned from, and Kept aside for scoring, the latest by
+	// KeptBy when that names a date column.
+	Rows   int    `json:"rows"`
+	Kept   int    `json:"kept,omitempty"`
+	KeptBy string `json:"keptBy,omitempty"`
+	// Columns it learned from.
+	Columns []StoryColumn `json:"columns"`
+	// Answer names a number answer, and Mean is its average; else Labels
+	// are the answers, Shares how common each is in the learning rows, and
+	// Focus the one the pictures follow.
+	Answer string    `json:"answer,omitempty"`
+	Mean   float64   `json:"mean,omitempty"`
+	Labels []string  `json:"labels,omitempty"`
+	Shares []float64 `json:"shares,omitempty"`
+	Focus  int       `json:"focus,omitempty"`
+	// Family is the kind of model it kept: "boost", "forest", "linear",
+	// "svm", "knn", "bayes" or "stack".
+	Family string `json:"family,omitempty"`
+	// Trees counts a tree model's trees, and Drawn are its first few, the
+	// top levels of each.
+	Trees int         `json:"trees,omitempty"`
+	Drawn []StoryTree `json:"drawn,omitempty"`
+	// Weights are a weighted sum's biggest pulls.
+	Weights []StoryWeight `json:"weights,omitempty"`
+	// Map places learning rows on two number columns.
+	Map *StoryMap `json:"map,omitempty"`
+	// Clues are how the first example's values change the chance of the
+	// focus answer.
+	Clues []StoryClue `json:"clues,omitempty"`
+	// Examples are a few learning rows the pictures follow.
+	Examples []StoryRow `json:"examples,omitempty"`
+}
+
+// StoryColumn is a column a model learned from.
+type StoryColumn struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
+// StoryTree is the top of one tree. Node 0 is the root; Paths are the
+// node each example ends at.
+type StoryTree struct {
+	Nodes []StoryNode `json:"nodes"`
+	Paths []int       `json:"paths,omitempty"`
+}
+
+// StoryNode is one question of a tree, or an end (Left and Right -1). A
+// row goes Left when Column is at most At; for a category, when its
+// value is one of In, or when it isn't Is.
+type StoryNode struct {
+	Column string   `json:"column,omitempty"`
+	At     float64  `json:"at,omitempty"`
+	In     []string `json:"in,omitempty"`
+	Is     string   `json:"is,omitempty"`
+	Left   int      `json:"left"`
+	Right  int      `json:"right"`
+	// Rows counts the learning rows that reach it, of a sample, and Value
+	// is their average answer, or share with the focus answer.
+	Rows  int     `json:"rows"`
+	Value float64 `json:"value"`
+}
+
+// StoryWeight is how much a column pulls the answer: for a number, Weight
+// for a change of Per; for a category, for being Value.
+type StoryWeight struct {
+	Column string  `json:"column"`
+	Value  string  `json:"value,omitempty"`
+	Per    string  `json:"per,omitempty"`
+	Weight float64 `json:"weight"`
+}
+
+// StoryMap places rows on columns X and Y.
+type StoryMap struct {
+	X      string       `json:"x"`
+	Y      string       `json:"y"`
+	Points []StoryPoint `json:"points"`
+}
+
+// StoryPoint is one row on a map, with its answer, or 1 for the focus
+// answer and 0 for another.
+type StoryPoint struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	A float64 `json:"a"`
+}
+
+// StoryClue is one value of a row and how many times as likely the focus
+// answer is among rows like it. A number is "like it" when on the same
+// side of the column's Mean (Above).
+type StoryClue struct {
+	Column string  `json:"column"`
+	Value  string  `json:"value"`
+	Above  bool    `json:"above,omitempty"`
+	Mean   string  `json:"mean,omitempty"`
+	Times  float64 `json:"times"`
+}
+
+// StoryRow is one example: its cells, one per column, its real answer,
+// and the model's: the number, or the chance of the focus answer.
+type StoryRow struct {
+	Cells  []string `json:"cells"`
+	Answer string   `json:"answer"`
+	Guess  float64  `json:"guess"`
 }
