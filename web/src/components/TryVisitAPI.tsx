@@ -9,7 +9,8 @@ import { CodeBlock } from "./CodeBlock";
 import { AnchorLink } from "./links";
 import { clock, visitsURL } from "../lib/visits";
 import { percent } from "../lib/format";
-import { locale, t } from "../i18n";
+import { reasonText, type ReasonPartLike } from "../lib/reasons";
+import { lang, locale, t } from "../i18n";
 
 // The calls the panel can try, each one POST to the visit service.
 type Call = "plan" | "people" | "one";
@@ -17,16 +18,18 @@ const methods: Record<Call, string> = { plan: "GetVisitPlan", people: "ListPlanS
 
 // Shapes of the JSON answers the records tab reads. Connect's JSON leaves
 // out empty fields, so every field may be missing.
-type JCustomer = { id?: string; name?: string; latitude?: number; longitude?: number; chance?: number; mustVisit?: boolean; orderValue?: number; expectedSales?: number; reason?: string; suggestProducts?: string[] };
+type JCustomer = { id?: string; name?: string; latitude?: number; longitude?: number; chance?: number; mustVisit?: boolean; orderValue?: number; expectedSales?: number; reason?: string; reasonParts?: ReasonPartLike[]; suggestProducts?: string[]; suggestPromos?: string[]; offerParts?: ReasonPartLike[] };
 type JVisit = { customer?: JCustomer; arriveMinute?: number; leaveMinute?: number; kmFromPrevious?: number };
 type JDay = { day?: number; date?: string; visits?: JVisit[] };
 type JPerson = { id?: string; name?: string; area?: string; customers?: number; visits?: number; km?: number; covered?: number; problem?: string };
 type Answer = { status: number; ms: number; body: string; json?: unknown };
 
 function requestFor(call: Call, planId: string, who: string, newest: boolean): string {
+  // language words each reason in the app's language; English is the default.
+  const said = lang === "en" ? {} : { language: lang };
   const body = call === "plan" ? { id: planId }
     : call === "people" ? { planId, pageSize: 20 }
-    : newest ? { salespersonId: who } : { planId, salespersonId: who };
+    : newest ? { salespersonId: who, ...said } : { planId, salespersonId: who, ...said };
   return JSON.stringify(body, null, 2);
 }
 
@@ -89,7 +92,7 @@ export function TryVisitAPI({ planId, opened, onClose, salesperson }: { planId: 
 
   const oneLine = body.replace(/\s*\n\s*/g, " ");
   const curl = `curl ${url} \\\n  -H 'Authorization: Bearer mimir_...' \\\n  -H 'Content-Type: application/json' \\\n  -d '${oneLine}'`;
-  const csvPath = `${visitsURL(planId)}${call === "one" && who ? `?salesperson_id=${encodeURIComponent(who)}` : ""}`;
+  const csvPath = visitsURL(planId, call === "one" && who ? who : undefined);
   const csvCurl = `curl -o visits.csv '${location.origin}${csvPath}' \\\n  -H 'Authorization: Bearer mimir_...'`;
   const err = answer && answer.status !== 200 ? (answer.json as { message?: string } | undefined)?.message : undefined;
 
@@ -204,7 +207,14 @@ function Visits({ json }: { json: unknown }) {
                   <Table.Td ta="right">{(v.kmFromPrevious ?? 0).toFixed(1)}</Table.Td>
                   <Table.Td ta="right">{percent(c.chance ?? 0)}</Table.Td>
                   {valued && <Table.Td ta="right">{(c.orderValue ?? 0).toLocaleString()}</Table.Td>}
-                  {reasoned && <Table.Td miw={220}><Text size="xs">{c.reason}</Text>{c.suggestProducts?.length ? <Text size="xs" c="teal">{t("Offer too: {products}", { products: c.suggestProducts.join(", ") })}</Text> : null}</Table.Td>}
+                  {reasoned && (
+                    <Table.Td miw={220}>
+                      <Text size="xs">{reasonText(c.reasonParts, c.reason)}</Text>
+                      {c.suggestProducts?.length ? <Text size="xs" c="teal">{t("Offer too: {products}", { products: c.suggestProducts.join(", ") })}</Text> : null}
+                      {c.suggestPromos?.length ? <Text size="xs" c="yellow.8">{t("Promo to offer: {promos}", { promos: c.suggestPromos.join(", ") })}</Text> : null}
+                      {c.offerParts?.length ? <Text size="xs" c="dimmed">{reasonText(c.offerParts)}</Text> : null}
+                    </Table.Td>
+                  )}
                 </Table.Tr>
               );
             }))}
