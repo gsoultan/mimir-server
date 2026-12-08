@@ -19,6 +19,8 @@ import { RunReport } from "../../../components/RunReport";
 import { useRegroup } from "../../../components/GroupPictures";
 import { StudyCard } from "../../../components/StudyPictures";
 import { TrainingChart } from "../../../components/TrainingChart";
+import { WhatsHappening } from "../../../components/WhatsHappening";
+import { familyOf, isAuto } from "../../../lib/algorithms";
 import { maxCompare } from "../../../lib/compare";
 import { ago } from "../../../lib/format";
 import { active, jobTone, keepWord, progress, rankScored, repeatChoicesFor, repeatWord, score, statusColor, statusWord } from "../../../lib/training";
@@ -152,6 +154,11 @@ function Run() {
       )}
       {!taughtByForecast && renewable && files && <RunNewerFile model={model?.model} file={j.file} kind={files.kind} canWrite={canWrite} note={j.note} firstRun={j.parentId} />}
       {chain && <Passes job={j} number={number} />}
+      {(familyOf(j.architecture) || isAuto(j.architecture)) && j.status !== JobStatus.FAILED && j.status !== JobStatus.CANCELLED && (
+        <WhatsHappening story={j.report?.story} report={j.report} running={active(j)} progress={progress(j)} family={familyOf(j.architecture)} number={number}
+          onTry={j.status === JobStatus.SUCCEEDED ? () => void navigate({ to: "/try", search: { model: j.modelId } }) : undefined}
+          onModel={j.status === JobStatus.SUCCEEDED ? () => void navigate({ to: "/models/$id", params: { id: j.modelId } }) : undefined} />
+      )}
       <Card withBorder radius="lg" padding="lg" aria-live="polite">
         <Group justify="space-between" mb="xs">
           <Group gap="xs">
