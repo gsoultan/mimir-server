@@ -218,6 +218,13 @@ function Leans({ p }: { p: VisitForecastProof }) {
             : t("The promo list doesn't help the ranking yet. It may once there are more promos to learn from.")}
         </Text>
       )}
+      {p.daysOff && (
+        <Text size="sm">
+          {p.daysOffDrop > 0.005
+            ? t("Days off help: hiding them makes its ranking {pct} worse.", { pct: percent(p.daysOffDrop / Math.max(p.auc, 0.01)) })
+            : t("The days off don't help the ranking yet. They may once the history has more of them.")}
+        </Text>
+      )}
       {leans.length === 0 ? <Text size="sm" c="dimmed">{t("No single thing stands out; it weighs them together.")}</Text> : (
         <Stack gap={8} mt={4}>
           {leans.map((l) => (

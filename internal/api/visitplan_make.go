@@ -67,7 +67,10 @@ type planInput struct {
 	forecast    *planForecast
 	customers   []byte // CSV with a header row
 	salespeople []store.PlanSalesperson
-	now         time.Time
+	// daysOff are the days nobody works and each salesperson's leave,
+	// on top of the weekdays the settings skip; nil for none.
+	daysOff []forecast.DayOff
+	now     time.Time
 	// progress, when set, hears what the plan is doing; it returns false
 	// to stop.
 	progress func(stage string, done, total int64) bool
@@ -643,6 +646,12 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 	if err != nil {
 		return planOutcome{}, err
 	}
+	calendar := dates // before the days off
+	off := applyDaysOff(dates, in.daysOff, people)
+	if len(off.dates) == 0 {
+		return planOutcome{}, planFailure("Every day of the plan is a day off. Plan more days, or check the days off.")
+	}
+	dates = off.dates
 	if !report("reading", 0, 0) {
 		return planOutcome{}, errPlanStopped
 	}
@@ -695,8 +704,9 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 	// to compare with, planned or not.
 	places := map[string]forecast.Place{}
 	sum := store.VisitPlanSummary{
-		StartDate: dates[0].Format(time.DateOnly), EndDate: dates[len(dates)-1].Format(time.DateOnly),
+		StartDate: calendar[0].Format(time.DateOnly), EndDate: calendar[len(calendar)-1].Format(time.DateOnly),
 		Customers: int64(len(rows)), Salespeople: int64(len(people)),
+		DaysOff: off.kept, WorkDays: int64(len(dates)),
 	}
 	seen := make(map[string]bool, len(rows))
 	twice := 0
@@ -874,7 +884,7 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 	for range min(max(goruntime.NumCPU(), 1), 4, len(people)) {
 		done.Go(func() {
 			for i := range next {
-				out[i], chance[i][0], chance[i][1] = planOne(people[i], byPerson[i], dates, set, pm.likely(), cValue >= 0 || in.forecast != nil)
+				out[i], chance[i][0], chance[i][1] = planOne(people[i], byPerson[i], dates, off.leave[people[i].ID], set, pm.likely(), cValue >= 0 || in.forecast != nil)
 				out[i].Detail.Target, out[i].Detail.Sold, out[i].Detail.Behind = targets[i].target, targets[i].sold, targets[i].behind
 				byPerson[i] = nil
 				mu.Lock()
@@ -1020,11 +1030,12 @@ func paceOf(sp store.PlanSalesperson, cs []customer, f *planForecast, first time
 // visits reach and all their customers' chance.
 //
 // valued ranks the customers by chance times order value, rather than
-// by chance alone.
-func planOne(sp store.PlanSalesperson, cs []customer, dates []time.Time, set store.VisitPlanSettings, likely float64, valued bool) (_ store.SalespersonPlan, covered, total float64) {
+// by chance alone. leave are their own days off among dates.
+func planOne(sp store.PlanSalesperson, cs []customer, dates []time.Time, leave planLeave, set store.VisitPlanSettings, likely float64, valued bool) (_ store.SalespersonPlan, covered, total float64) {
 	out := store.SalespersonPlan{
 		SalespersonID: sp.ID, Name: cmp.Or(sp.Name, sp.ID), Area: sp.Area, Customers: int64(len(cs)),
-		Detail: store.SalespersonDetail{Lat: sp.Lat, Lon: sp.Lon, Start: sp.Start, End: sp.End, Days: []store.PlanDay{}},
+		Detail: store.SalespersonDetail{Lat: sp.Lat, Lon: sp.Lon, Start: sp.Start, End: sp.End, Days: []store.PlanDay{},
+			WorkDays: len(dates) - len(leave.days), Off: leave.rows},
 	}
 	if out.Detail.Start == 0 && out.Detail.End == 0 {
 		out.Detail.Start, out.Detail.End = 8*60, 17*60
@@ -1049,6 +1060,9 @@ func planOne(sp store.PlanSalesperson, cs []customer, dates []time.Time, set sto
 	case out.Detail.End <= out.Detail.Start:
 		out.Problem, out.NeedLook = "Their working day ends before it starts", true
 		return out, 0, total
+	case out.Detail.WorkDays <= 0:
+		out.Problem, out.NeedLook = "Off for the whole plan", true
+		return out, 0, total
 	}
 	// Must-visit first, then likeliest; the planner takes at most
 	// visit.MaxStops at once, and the rest wouldn't fit in a week anyway.
@@ -1063,7 +1077,7 @@ func planOne(sp store.PlanSalesperson, cs []customer, dates []time.Time, set sto
 	})
 	consider := cs[:min(len(cs), visit.MaxStops)]
 	req := visit.Request{
-		Salespeople: []visit.Salesperson{{ID: sp.ID, Name: sp.Name, Lat: sp.Lat, Lon: sp.Lon, Start: out.Detail.Start, End: out.Detail.End, MaxVisits: sp.MaxVisits}},
+		Salespeople: []visit.Salesperson{{ID: sp.ID, Name: sp.Name, Lat: sp.Lat, Lon: sp.Lon, Start: out.Detail.Start, End: out.Detail.End, MaxVisits: sp.MaxVisits, Off: leave.days}},
 		Days:        len(dates), SpeedKmh: set.SpeedKmh, RoadFactor: set.RoadFactor,
 	}
 	// The planner weighs stops from 0 to 1.

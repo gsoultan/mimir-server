@@ -575,6 +575,7 @@ func _assertVisitForecastShape(m m0.VisitForecast) {
 		m.OrdersQuery,
 		m.VisitsQuery,
 		m.PromosQuery,
+		m.DaysOffQuery,
 		m.Findings,
 		m.ChanceJobID,
 		m.AmountJobID,
@@ -626,6 +627,8 @@ func _assertVisitPlanShape(m m0.VisitPlan) {
 		m.NeedLook,
 		m.Warnings,
 		m.Areas,
+		m.DaysOff,
+		m.WorkDays,
 		m.CreatedBy,
 		m.StartTime,
 		m.EndTime,
@@ -654,6 +657,8 @@ func _assertVisitPlanSalespersonShape(m m0.VisitPlanSalesperson) {
 		m.LikelyLeft,
 		m.Problem,
 		m.NeedLook,
+		m.WorkDays,
+		m.DaysOff,
 		m.Detail,
 	}
 }

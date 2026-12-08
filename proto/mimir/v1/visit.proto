@@ -277,6 +277,27 @@ message VisitPlanSettings {
   double offer_km = 20;
   string offer_branch = 21;
   bool offer_same_kind = 22;
+  // days_off_from says where the plan's dates off come from, on top of
+  // skip_weekdays: "" none, "forecast" the days-off list of forecast_id,
+  // "query" days_off_query on the same connection as the customers, read
+  // each time the plan is made, or "upload" days_off_csv. A days-off list
+  // has date, and optionally end_date, salesperson_id (empty is everyone;
+  // set, only that salesperson's plan skips it) and name. Nobody is
+  // planned on a day off for everyone; a salesperson gets no visits on
+  // their own days off.
+  string days_off_from = 23;
+  bytes days_off_csv = 24;
+  string days_off_query = 25;
+}
+
+// DayOff is a day, or days in a row, nobody works; or, with
+// salesperson_id, that one salesperson doesn't.
+message DayOff {
+  // date and end_date are YYYY-MM-DD; end_date is empty for one day.
+  string date = 1;
+  string end_date = 2;
+  string salesperson_id = 3;
+  string name = 4;
 }
 
 // VisitPlan is a saved plan and the summary of its last run.
@@ -348,6 +369,14 @@ message VisitPlan {
   double offer_km = 43;
   string offer_branch = 44;
   bool offer_same_kind = 45;
+  // days_off_from and days_off_query are the settings of the same names.
+  string days_off_from = 46;
+  string days_off_query = 47;
+  // days_off are the days off the last run kept clear between start_date
+  // and end_date, for everyone or for one salesperson; work_days is how
+  // many of its days were planned for everyone.
+  repeated DayOff days_off = 48;
+  int32 work_days = 49;
 }
 
 message AreaCount {
@@ -372,6 +401,10 @@ message PlanSalesperson {
   int32 likely_left = 8;
   // problem says in words why they need a look; empty when they don't.
   string problem = 9;
+  // work_days is how many days of the plan they work; days_off their own
+  // days off in the plan (leave), not the team's.
+  int32 work_days = 10;
+  repeated DayOff days_off = 11;
 }
 
 // PlannedCustomer is a customer as a plan sees them.
@@ -652,6 +685,10 @@ message VisitForecast {
   // has one, uploaded or read.
   string promos_query = 23;
   bool promos = 24;
+  // days_off_query reads the days-off list from the database; days_off
+  // says it has one, uploaded or read.
+  string days_off_query = 25;
+  bool days_off = 26;
 }
 
 // VisitForecastFindings are what the orders and visits show.
@@ -705,6 +742,24 @@ message VisitForecastFindings {
   int32 promo_list = 24;
   int32 promos_soon = 25;
   double promo_lift = 26;
+  // With a days-off list: days_off is how many days off for everyone fall
+  // in the history and leave_days how many days of one salesperson's
+  // leave; days_off_soon how many days off for everyone fall in the next
+  // 31 days, the first of them in days_off_soon_dates (YYYY-MM-DD).
+  // day_off_name is the day off orders move most around: day_off_before
+  // is the orders a day in the two weeks before it against usual (1.38 is
+  // 38% more) and day_off_after the week after it; 0 unknown.
+  int32 days_off = 27;
+  int32 leave_days = 28;
+  int32 days_off_soon = 29;
+  repeated string days_off_soon_dates = 30;
+  string day_off_name = 31;
+  double day_off_before = 32;
+  double day_off_after = 33;
+  // days_off_coming are the rows of the days-off list from the day it
+  // was read to two months on, for everyone and for one salesperson, up
+  // to 200: what a plan would keep clear.
+  repeated DayOff days_off_coming = 34;
 }
 
 message CreateVisitForecastRequest {
@@ -732,6 +787,14 @@ message CreateVisitForecastRequest {
   // are read by plans.
   bytes promos_csv = 10;
   string promos_query = 11;
+  // days_off_csv or days_off_query, optional, is a days-off list: date,
+  // and optionally end_date, salesperson_id (empty is everyone) and name.
+  // Days off for everyone, past and coming, teach the models how many
+  // working days a window has and what the days around a holiday do;
+  // plans that read the forecast's days off leave them out, and leave
+  // out one salesperson's leave for that salesperson.
+  bytes days_off_csv = 12;
+  string days_off_query = 13;
 }
 
 message CreateVisitForecastResponse {
@@ -787,6 +850,8 @@ message RenewVisitForecastRequest {
   bool teach = 4;
   // promos_csv, when given, replaces the promo list.
   bytes promos_csv = 5;
+  // days_off_csv, when given, replaces the days-off list.
+  bytes days_off_csv = 6;
 }
 
 message RenewVisitForecastResponse {
@@ -840,6 +905,10 @@ message VisitForecastProof {
   // much the promos help. promos says the forecast reads promos.
   double promo_drop = 16;
   bool promos = 17;
+  // days_off_drop, with a days-off list, is the same for the days-off
+  // columns: how much the days off help. days_off says it reads them.
+  double days_off_drop = 18;
+  bool days_off = 19;
 }
 
 message ProofGain {
@@ -901,6 +970,9 @@ message GetVisitForecastExampleResponse {
   // promos_csv is a promo list that goes with the orders.
   bytes promos_csv = 5;
   string promos_name = 6;
+  // days_off_csv is a days-off list that goes with the orders.
+  bytes days_off_csv = 7;
+  string days_off_name = 8;
 }
 
 message GetForecastCustomerRequest {

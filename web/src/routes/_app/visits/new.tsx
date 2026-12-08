@@ -16,6 +16,7 @@ import { DatasetKind } from "../../../api/gen/mimir/v1/training_pb";
 import { VisitService, type GetVisitPlanExampleResponse, type SalespersonSchema, type SimulateVisitPlanResponse, type VisitPlanSettingsSchema } from "../../../api/gen/mimir/v1/visit_pb";
 import { allVisitQueries, listArchitectures, listDatasets, listModels, listVisitForecasts, whoAmI } from "../../../api/queries";
 import { ConnectionPicker } from "../../../components/Connections";
+import { DaysOffPreview, DaysStrip, LeavePill, localToday, PlanDaysOffNote, readDaysOff, type DayOffRow } from "../../../components/DaysOff";
 import { AnchorLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { QueryEditor } from "../../../components/QueryBuilder";
@@ -182,12 +183,25 @@ function NewVisitPlan() {
   const [offerKm, setOfferKm] = useState<number>(30);
   const [offerBranch, setOfferBranch] = useState("");
   const [offerSameKind, setOfferSameKind] = useState(false);
+  // Dates off: "" none, or from the forecast, a query, or a file.
+  const [daysOffFrom, setDaysOffFrom] = useState("");
+  const [daysOffQuery, setDaysOffQuery] = useState("");
+  const [daysOffFile, setDaysOffFile] = useState<File>();
 
   const usesDB = source === "database" || peopleSource === "database";
   const peopleDB = source === "database" && peopleSource === "database";
   const ready = (source === "upload" ? !!customers : source === "dataset" ? !!dataset : !!customersQuery.trim())
     && (peopleSource === "upload" ? !!people : peopleSource === "typed" ? typedProblem(typed) === "" : !!peopleQuery.trim())
-    && (!usesDB || !!connId);
+    && (!usesDB || !!connId)
+    && (daysOffFrom !== "query" || (usesDB && !!daysOffQuery.trim()))
+    && (daysOffFrom !== "upload" || !!daysOffFile)
+    && (daysOffFrom !== "forecast" || !!forecastId);
+  const forecast = readyForecasts.find((f) => f.id === forecastId);
+  const forecastHasDaysOff = !!forecast?.daysOff;
+  // The days off the strip can show before the plan is tried: the
+  // forecast's coming ones, or the file's. A query's show once tried.
+  const stripRows: DayOffRow[] | undefined = daysOffFrom === "forecast" ? forecast?.findings?.daysOffComing
+    : daysOffFrom === "upload" && daysOffFile ? readDaysOff(daysOffFile.csv).rows : undefined;
 
   const settings = (): MessageInitShape<typeof VisitPlanSettingsSchema> => ({
     modelId: forecastId ? "" : model,
@@ -210,6 +224,9 @@ function NewVisitPlan() {
     offerKm: forecastId && offerScope === "near" ? offerKm : 0,
     offerBranch: forecastId && offerScope === "branch" ? offerBranch.trim() : "",
     offerSameKind: !!forecastId && offerSameKind,
+    daysOffFrom,
+    daysOffQuery: daysOffFrom === "query" ? daysOffQuery.trim() : "",
+    daysOffCsv: daysOffFrom === "upload" ? daysOffFile?.csv : undefined,
   });
   const simulate = useMutation(VisitService.method.simulateVisitPlan, { onSuccess: setPreview });
   const create = useMutation(VisitService.method.createVisitPlan, {
@@ -383,11 +400,41 @@ function NewVisitPlan() {
             <TextInput label={t("Time zone")} description={t("Whose day it is.")} value={timeZone} onChange={(e) => { setTimeZone(e.currentTarget.value); changed(); }} />
           </SimpleGrid>
           <div>
-            <Text size="sm" fw={500} mb={6}>{t("Days off")}</Text>
+            <Text size="sm" fw={500} mb={6}>{t("Days off every week")}</Text>
             <Chip.Group multiple value={skip} onChange={(v) => { setSkip(v); changed(); }}>
               <Group gap="xs">{weekdays.map((d, i) => <Chip key={d} value={String(i)} size="sm">{d}</Chip>)}</Group>
             </Chip.Group>
           </div>
+          <Stack gap="xs">
+            <div>
+              <Text size="sm" fw={500}>{t("Dates off (optional)")}</Text>
+              <Text size="xs" c="dimmed">{t("Holidays nobody works, and leave for one salesperson when the row has a salesperson_id. Nobody is planned on them.")}</Text>
+            </div>
+            <SegmentedControl value={daysOffFrom} onChange={(v) => { setDaysOffFrom(v); changed(); }} data={[
+              { value: "", label: t("None") },
+              ...(forecastId ? [{ value: "forecast", label: t("From the sales forecast") }] : []),
+              ...(usesDB ? [{ value: "query", label: t("Same database") }] : []),
+              { value: "upload", label: t("A file") },
+            ]} />
+            {daysOffFrom === "forecast" && !forecastHasDaysOff && (
+              <Alert color="orange" icon={<IconAlertCircle />}>{t("This sales forecast has no days off. Add them to the forecast, or give them here as a file.")}</Alert>
+            )}
+            {daysOffFrom === "query" && (
+              <QueryEditor connectionId={connId} label={t("Days off query")} minRows={3} query={daysOffQuery} onQuery={(q) => { setDaysOffQuery(q); changed(); }} stacked
+                description={t("date, and optionally end_date, salesperson_id and name.")} />
+            )}
+            {daysOffFrom === "upload" && (
+              <>
+                <Upload file={daysOffFile} onFile={(f) => { setDaysOffFile(f); changed(); }} hint={t("date, end_date, salesperson_id, name")} />
+                {daysOffFile && <DaysOffPreview csv={daysOffFile.csv} />}
+              </>
+            )}
+            {stripRows && (daysOffFrom !== "forecast" || forecastHasDaysOff) && (
+              <DaysStrip start={startDate || localToday()} days={Number(days)} skipWeekdays={skip.map(Number)} rows={stripRows}
+                names={peopleSource === "typed" ? new Map(typed.map((p) => [p.id.trim(), p.name.trim()])) : undefined} />
+            )}
+            {daysOffFrom === "query" && <Text size="xs" c="dimmed">{t("Try it to see which days the query gives.")}</Text>}
+          </Stack>
           <SimpleGrid cols={{ base: 1, sm: 2 }}>
             <NumberInput label={t("Leave out customers visited in the last")} rightSection={<Text size="sm" c="dimmed" pr="sm">{t("days")}</Text>} rightSectionWidth={56} min={0} max={90}
               description={t("By any salesperson, from days_since_last_visit. 0 plans everyone. A must_visit customer is always planned.")}
@@ -460,12 +507,13 @@ function OfferTooCard({ kinds, areas, scope, km, branch, sameKind, onChange }: {
 function Preview({ res }: { res: SimulateVisitPlanResponse }) {
   const p = res.plan!;
   const shown = res.salespeople.slice(0, 50);
+  const offDays = p.daysOffFrom !== "";
   return (
     <Card withBorder padding="lg">
       <Stack gap="md">
         <Group justify="space-between">
           <Title order={2}>{t("The plan, tried")}</Title>
-          <Text size="sm" c="dimmed">{planDays(p)}</Text>
+          <Text size="sm" c="dimmed">{offDays ? t("{days}, {n} working days", { days: planDays(p), n: p.workDays }) : planDays(p)}</Text>
         </Group>
         <SimpleGrid cols={{ base: 2, sm: 4 }} spacing={{ base: "xs", sm: "md" }}>
           <StatTile value={Number(p.salespeople).toLocaleString()} label={t("salespeople")} />
@@ -474,9 +522,10 @@ function Preview({ res }: { res: SimulateVisitPlanResponse }) {
           <StatTile value={Number(p.needLook).toLocaleString()} label={t("need a look")} />
         </SimpleGrid>
         {p.warnings.map((w) => <Alert key={w} color="orange" icon={<IconAlertCircle />}>{w}</Alert>)}
+        {offDays && <PlanDaysOffNote rows={p.daysOff} workDays={p.workDays} />}
         <Table.ScrollContainer minWidth={520}>
           <Table fz="sm">
-            <Table.Thead><Table.Tr><Table.Th>{t("Salesperson")}</Table.Th><Table.Th>{t("Area")}</Table.Th><Table.Th ta="right">{t("Customers")}</Table.Th><Table.Th ta="right">{t("Visits")}</Table.Th><Table.Th ta="right">{t("Km")}</Table.Th><Table.Th>{t("Note")}</Table.Th></Table.Tr></Table.Thead>
+            <Table.Thead><Table.Tr><Table.Th>{t("Salesperson")}</Table.Th><Table.Th>{t("Area")}</Table.Th><Table.Th ta="right">{t("Customers")}</Table.Th><Table.Th ta="right">{t("Visits")}</Table.Th><Table.Th ta="right">{t("Km")}</Table.Th>{offDays && <Table.Th ta="right">{t("Days")}</Table.Th>}<Table.Th>{t("Note")}</Table.Th></Table.Tr></Table.Thead>
             <Table.Tbody>
               {shown.map((s) => {
                 const sp = s.salesperson!;
@@ -487,7 +536,8 @@ function Preview({ res }: { res: SimulateVisitPlanResponse }) {
                     <Table.Td ta="right">{sp.customers.toLocaleString()}</Table.Td>
                     <Table.Td ta="right">{sp.visits.toLocaleString()}</Table.Td>
                     <Table.Td ta="right">{Math.round(sp.km).toLocaleString()}</Table.Td>
-                    <Table.Td>{sp.problem ? <StatusPill tone="warn">{sp.problem}</StatusPill> : ""}</Table.Td>
+                    {offDays && <Table.Td ta="right">{t("{w} of {n}", { w: sp.workDays, n: p.workDays })}</Table.Td>}
+                    <Table.Td>{sp.problem ? <StatusPill tone="warn">{sp.problem}</StatusPill> : <LeavePill rows={sp.daysOff} />}</Table.Td>
                   </Table.Tr>
                 );
               })}

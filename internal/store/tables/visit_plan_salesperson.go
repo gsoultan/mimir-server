@@ -32,7 +32,12 @@ type VisitPlanSalesperson struct {
 	LikelyLeft    int64
 	Problem       string
 	NeedLook      bool
-	Detail        storm.JSON
+	// WorkDays is how many of the plan's days they work, and DaysOff
+	// their own days off in it (leave), as jsonb, so the list shows them
+	// without reading Detail.
+	WorkDays int64
+	DaysOff  storm.JSON
+	Detail   storm.JSON
 }
 
 func (s *VisitPlanSalesperson) Schema(t *storm.Table) {
@@ -44,6 +49,8 @@ func (s *VisitPlanSalesperson) Schema(t *storm.Table) {
 	t.Col(&s.Area).Default("''")
 	t.Col(&s.SearchText).Default("''")
 	t.Col(&s.Problem).Default("''")
+	t.Col(&s.WorkDays).Default("0")
+	t.Col(&s.DaysOff).Default("'[]'")
 	t.Col(&s.Detail).Default("'{}'")
 	t.Check(storm.RawSQL(`customers >= 0 AND visits >= 0 AND likely_left >= 0`))
 }

@@ -65,6 +65,9 @@ type Salesperson struct {
 	Lat, Lon   float64
 	Start, End int // minutes after midnight; both 0 means 08:00 to 17:00
 	MaxVisits  int // 0 means no limit beyond time
+	// Off are the days, from 1, they don't work, such as leave: they get
+	// no route those days.
+	Off []int
 }
 
 // Request is what to plan.
@@ -245,6 +248,9 @@ func Make(req Request) (Plan, error) {
 	var routes []*route
 	for d := range days {
 		for s := range p.people {
+			if slices.Contains(p.people[s].Off, d+1) {
+				continue
+			}
 			routes = append(routes, &route{person: s, day: d + 1})
 		}
 	}

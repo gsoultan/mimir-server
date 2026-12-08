@@ -68,6 +68,12 @@ export function leanWords(column: string): string {
       return t("How many past promos they joined");
     case "promo_order_ratio":
       return t("How much more they order in promos");
+    case "working_days_in_window":
+      return t("How many working days the window has");
+    case "days_to_next_day_off":
+      return t("How soon the next day off is");
+    case "days_since_last_day_off":
+      return t("How long since the last day off");
   }
   return column;
 }

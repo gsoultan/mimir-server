@@ -36,10 +36,12 @@ type Row struct {
 	LikelyLeft    int64
 	Problem       string
 	NeedLook      bool
+	WorkDays      int64
+	DaysOff       runtime.JSON
 	Detail        runtime.JSON
 }
 
-const nCols = 15
+const nCols = 17
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -136,6 +138,8 @@ func (q *Query) cursor(col uint32, r Row) {
 		ok = runtime.Stash(q.strs[:], &q.ns, r.Problem)
 	case 13:
 		ok = runtime.Stash(q.bools[:], &q.nbo, r.NeedLook)
+	case 14:
+		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.WorkDays))
 	}
 	q.over = q.over || !ok
 }
@@ -306,7 +310,9 @@ var (
 	LikelyLeft    = Int64Col{11}
 	Problem       = TextCol{12}
 	NeedLook      = BoolCol{13}
-	Detail        = JSONCol{14}
+	WorkDays      = Int64Col{14}
+	DaysOff       = JSONCol{15}
+	Detail        = JSONCol{16}
 )
 
 // TextCol addresses a text column.
@@ -555,9 +561,9 @@ func (q *Query) leaf(p Pred) {
 	case runtime.ArglessOp(p.op):
 	case runtime.ListOp(p.op):
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 12, 14:
+		case 0, 2, 3, 4, 5, 6, 12, 15, 16:
 			ok = runtime.Stash(q.anyStr[:], &q.nas, p.anyStr)
-		case 7, 8, 11:
+		case 7, 8, 11, 14:
 			ok = runtime.Stash(q.anyI64[:], &q.nai64, p.anyI64)
 		}
 	default:
@@ -566,13 +572,13 @@ func (q *Query) leaf(p Pred) {
 			ok = runtime.Stash(q.strs[:], &q.ns, p.str)
 		case 1:
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
-		case 7, 8, 11:
+		case 7, 8, 11, 14:
 			ok = runtime.Stash(q.nums[:], &q.nn, p.num)
 		case 9, 10:
 			ok = runtime.Stash(q.f64s[:], &q.nf, p.f64)
 		case 13:
 			ok = runtime.Stash(q.bools[:], &q.nbo, p.bol)
-		case 14:
+		case 15, 16:
 			ok = runtime.Stash(q.jsns[:], &q.njs, p.jsn)
 		}
 	}
@@ -584,156 +590,170 @@ func (q *Query) leaf(p Pred) {
 }
 
 // Chained predicate sugar. Identical to Where(Col.Op(v)).
-func (q Query) IDEq(v string) Query                    { return q.Where(ID.Eq(v)) }
-func (q Query) IDNotEq(v string) Query                 { return q.Where(ID.NotEq(v)) }
-func (q Query) IDGt(v string) Query                    { return q.Where(ID.Gt(v)) }
-func (q Query) IDGte(v string) Query                   { return q.Where(ID.Gte(v)) }
-func (q Query) IDLt(v string) Query                    { return q.Where(ID.Lt(v)) }
-func (q Query) IDLte(v string) Query                   { return q.Where(ID.Lte(v)) }
-func (q Query) IDEqLower(v string) Query               { return q.Where(ID.EqLower(v)) }
-func (q Query) IDLike(v string) Query                  { return q.Where(ID.Like(v)) }
-func (q Query) IDILike(v string) Query                 { return q.Where(ID.ILike(v)) }
-func (q Query) IDIn(v ...string) Query                 { return q.Where(ID.In(v...)) }
-func (q Query) IDNotIn(v ...string) Query              { return q.Where(ID.NotIn(v...)) }
-func (q Query) IDHasPrefix(v string) Query             { return q.Where(ID.HasPrefix(v)) }
-func (q Query) IDHasSuffix(v string) Query             { return q.Where(ID.HasSuffix(v)) }
-func (q Query) IDContains(v string) Query              { return q.Where(ID.Contains(v)) }
-func (q Query) CreateTimeEq(v time.Time) Query         { return q.Where(CreateTime.Eq(v)) }
-func (q Query) CreateTimeNotEq(v time.Time) Query      { return q.Where(CreateTime.NotEq(v)) }
-func (q Query) CreateTimeGt(v time.Time) Query         { return q.Where(CreateTime.Gt(v)) }
-func (q Query) CreateTimeGte(v time.Time) Query        { return q.Where(CreateTime.Gte(v)) }
-func (q Query) CreateTimeLt(v time.Time) Query         { return q.Where(CreateTime.Lt(v)) }
-func (q Query) CreateTimeLte(v time.Time) Query        { return q.Where(CreateTime.Lte(v)) }
-func (q Query) PlanIDEq(v string) Query                { return q.Where(PlanID.Eq(v)) }
-func (q Query) PlanIDNotEq(v string) Query             { return q.Where(PlanID.NotEq(v)) }
-func (q Query) PlanIDGt(v string) Query                { return q.Where(PlanID.Gt(v)) }
-func (q Query) PlanIDGte(v string) Query               { return q.Where(PlanID.Gte(v)) }
-func (q Query) PlanIDLt(v string) Query                { return q.Where(PlanID.Lt(v)) }
-func (q Query) PlanIDLte(v string) Query               { return q.Where(PlanID.Lte(v)) }
-func (q Query) PlanIDEqLower(v string) Query           { return q.Where(PlanID.EqLower(v)) }
-func (q Query) PlanIDLike(v string) Query              { return q.Where(PlanID.Like(v)) }
-func (q Query) PlanIDILike(v string) Query             { return q.Where(PlanID.ILike(v)) }
-func (q Query) PlanIDIn(v ...string) Query             { return q.Where(PlanID.In(v...)) }
-func (q Query) PlanIDNotIn(v ...string) Query          { return q.Where(PlanID.NotIn(v...)) }
-func (q Query) PlanIDHasPrefix(v string) Query         { return q.Where(PlanID.HasPrefix(v)) }
-func (q Query) PlanIDHasSuffix(v string) Query         { return q.Where(PlanID.HasSuffix(v)) }
-func (q Query) PlanIDContains(v string) Query          { return q.Where(PlanID.Contains(v)) }
-func (q Query) SalespersonIDEq(v string) Query         { return q.Where(SalespersonID.Eq(v)) }
-func (q Query) SalespersonIDNotEq(v string) Query      { return q.Where(SalespersonID.NotEq(v)) }
-func (q Query) SalespersonIDGt(v string) Query         { return q.Where(SalespersonID.Gt(v)) }
-func (q Query) SalespersonIDGte(v string) Query        { return q.Where(SalespersonID.Gte(v)) }
-func (q Query) SalespersonIDLt(v string) Query         { return q.Where(SalespersonID.Lt(v)) }
-func (q Query) SalespersonIDLte(v string) Query        { return q.Where(SalespersonID.Lte(v)) }
-func (q Query) SalespersonIDEqLower(v string) Query    { return q.Where(SalespersonID.EqLower(v)) }
-func (q Query) SalespersonIDLike(v string) Query       { return q.Where(SalespersonID.Like(v)) }
-func (q Query) SalespersonIDILike(v string) Query      { return q.Where(SalespersonID.ILike(v)) }
-func (q Query) SalespersonIDIn(v ...string) Query      { return q.Where(SalespersonID.In(v...)) }
-func (q Query) SalespersonIDNotIn(v ...string) Query   { return q.Where(SalespersonID.NotIn(v...)) }
-func (q Query) SalespersonIDHasPrefix(v string) Query  { return q.Where(SalespersonID.HasPrefix(v)) }
-func (q Query) SalespersonIDHasSuffix(v string) Query  { return q.Where(SalespersonID.HasSuffix(v)) }
-func (q Query) SalespersonIDContains(v string) Query   { return q.Where(SalespersonID.Contains(v)) }
-func (q Query) NameEq(v string) Query                  { return q.Where(Name.Eq(v)) }
-func (q Query) NameNotEq(v string) Query               { return q.Where(Name.NotEq(v)) }
-func (q Query) NameGt(v string) Query                  { return q.Where(Name.Gt(v)) }
-func (q Query) NameGte(v string) Query                 { return q.Where(Name.Gte(v)) }
-func (q Query) NameLt(v string) Query                  { return q.Where(Name.Lt(v)) }
-func (q Query) NameLte(v string) Query                 { return q.Where(Name.Lte(v)) }
-func (q Query) NameEqLower(v string) Query             { return q.Where(Name.EqLower(v)) }
-func (q Query) NameLike(v string) Query                { return q.Where(Name.Like(v)) }
-func (q Query) NameILike(v string) Query               { return q.Where(Name.ILike(v)) }
-func (q Query) NameIn(v ...string) Query               { return q.Where(Name.In(v...)) }
-func (q Query) NameNotIn(v ...string) Query            { return q.Where(Name.NotIn(v...)) }
-func (q Query) NameHasPrefix(v string) Query           { return q.Where(Name.HasPrefix(v)) }
-func (q Query) NameHasSuffix(v string) Query           { return q.Where(Name.HasSuffix(v)) }
-func (q Query) NameContains(v string) Query            { return q.Where(Name.Contains(v)) }
-func (q Query) AreaEq(v string) Query                  { return q.Where(Area.Eq(v)) }
-func (q Query) AreaNotEq(v string) Query               { return q.Where(Area.NotEq(v)) }
-func (q Query) AreaGt(v string) Query                  { return q.Where(Area.Gt(v)) }
-func (q Query) AreaGte(v string) Query                 { return q.Where(Area.Gte(v)) }
-func (q Query) AreaLt(v string) Query                  { return q.Where(Area.Lt(v)) }
-func (q Query) AreaLte(v string) Query                 { return q.Where(Area.Lte(v)) }
-func (q Query) AreaEqLower(v string) Query             { return q.Where(Area.EqLower(v)) }
-func (q Query) AreaLike(v string) Query                { return q.Where(Area.Like(v)) }
-func (q Query) AreaILike(v string) Query               { return q.Where(Area.ILike(v)) }
-func (q Query) AreaIn(v ...string) Query               { return q.Where(Area.In(v...)) }
-func (q Query) AreaNotIn(v ...string) Query            { return q.Where(Area.NotIn(v...)) }
-func (q Query) AreaHasPrefix(v string) Query           { return q.Where(Area.HasPrefix(v)) }
-func (q Query) AreaHasSuffix(v string) Query           { return q.Where(Area.HasSuffix(v)) }
-func (q Query) AreaContains(v string) Query            { return q.Where(Area.Contains(v)) }
-func (q Query) SearchTextEq(v string) Query            { return q.Where(SearchText.Eq(v)) }
-func (q Query) SearchTextNotEq(v string) Query         { return q.Where(SearchText.NotEq(v)) }
-func (q Query) SearchTextGt(v string) Query            { return q.Where(SearchText.Gt(v)) }
-func (q Query) SearchTextGte(v string) Query           { return q.Where(SearchText.Gte(v)) }
-func (q Query) SearchTextLt(v string) Query            { return q.Where(SearchText.Lt(v)) }
-func (q Query) SearchTextLte(v string) Query           { return q.Where(SearchText.Lte(v)) }
-func (q Query) SearchTextEqLower(v string) Query       { return q.Where(SearchText.EqLower(v)) }
-func (q Query) SearchTextLike(v string) Query          { return q.Where(SearchText.Like(v)) }
-func (q Query) SearchTextILike(v string) Query         { return q.Where(SearchText.ILike(v)) }
-func (q Query) SearchTextIn(v ...string) Query         { return q.Where(SearchText.In(v...)) }
-func (q Query) SearchTextNotIn(v ...string) Query      { return q.Where(SearchText.NotIn(v...)) }
-func (q Query) SearchTextHasPrefix(v string) Query     { return q.Where(SearchText.HasPrefix(v)) }
-func (q Query) SearchTextHasSuffix(v string) Query     { return q.Where(SearchText.HasSuffix(v)) }
-func (q Query) SearchTextContains(v string) Query      { return q.Where(SearchText.Contains(v)) }
-func (q Query) CustomersEq(v int64) Query              { return q.Where(Customers.Eq(v)) }
-func (q Query) CustomersNotEq(v int64) Query           { return q.Where(Customers.NotEq(v)) }
-func (q Query) CustomersGt(v int64) Query              { return q.Where(Customers.Gt(v)) }
-func (q Query) CustomersGte(v int64) Query             { return q.Where(Customers.Gte(v)) }
-func (q Query) CustomersLt(v int64) Query              { return q.Where(Customers.Lt(v)) }
-func (q Query) CustomersLte(v int64) Query             { return q.Where(Customers.Lte(v)) }
-func (q Query) CustomersIn(v ...int64) Query           { return q.Where(Customers.In(v...)) }
-func (q Query) CustomersNotIn(v ...int64) Query        { return q.Where(Customers.NotIn(v...)) }
-func (q Query) VisitsEq(v int64) Query                 { return q.Where(Visits.Eq(v)) }
-func (q Query) VisitsNotEq(v int64) Query              { return q.Where(Visits.NotEq(v)) }
-func (q Query) VisitsGt(v int64) Query                 { return q.Where(Visits.Gt(v)) }
-func (q Query) VisitsGte(v int64) Query                { return q.Where(Visits.Gte(v)) }
-func (q Query) VisitsLt(v int64) Query                 { return q.Where(Visits.Lt(v)) }
-func (q Query) VisitsLte(v int64) Query                { return q.Where(Visits.Lte(v)) }
-func (q Query) VisitsIn(v ...int64) Query              { return q.Where(Visits.In(v...)) }
-func (q Query) VisitsNotIn(v ...int64) Query           { return q.Where(Visits.NotIn(v...)) }
-func (q Query) KmEq(v float64) Query                   { return q.Where(Km.Eq(v)) }
-func (q Query) KmNotEq(v float64) Query                { return q.Where(Km.NotEq(v)) }
-func (q Query) KmGt(v float64) Query                   { return q.Where(Km.Gt(v)) }
-func (q Query) KmGte(v float64) Query                  { return q.Where(Km.Gte(v)) }
-func (q Query) KmLt(v float64) Query                   { return q.Where(Km.Lt(v)) }
-func (q Query) KmLte(v float64) Query                  { return q.Where(Km.Lte(v)) }
-func (q Query) CoveredEq(v float64) Query              { return q.Where(Covered.Eq(v)) }
-func (q Query) CoveredNotEq(v float64) Query           { return q.Where(Covered.NotEq(v)) }
-func (q Query) CoveredGt(v float64) Query              { return q.Where(Covered.Gt(v)) }
-func (q Query) CoveredGte(v float64) Query             { return q.Where(Covered.Gte(v)) }
-func (q Query) CoveredLt(v float64) Query              { return q.Where(Covered.Lt(v)) }
-func (q Query) CoveredLte(v float64) Query             { return q.Where(Covered.Lte(v)) }
-func (q Query) LikelyLeftEq(v int64) Query             { return q.Where(LikelyLeft.Eq(v)) }
-func (q Query) LikelyLeftNotEq(v int64) Query          { return q.Where(LikelyLeft.NotEq(v)) }
-func (q Query) LikelyLeftGt(v int64) Query             { return q.Where(LikelyLeft.Gt(v)) }
-func (q Query) LikelyLeftGte(v int64) Query            { return q.Where(LikelyLeft.Gte(v)) }
-func (q Query) LikelyLeftLt(v int64) Query             { return q.Where(LikelyLeft.Lt(v)) }
-func (q Query) LikelyLeftLte(v int64) Query            { return q.Where(LikelyLeft.Lte(v)) }
-func (q Query) LikelyLeftIn(v ...int64) Query          { return q.Where(LikelyLeft.In(v...)) }
-func (q Query) LikelyLeftNotIn(v ...int64) Query       { return q.Where(LikelyLeft.NotIn(v...)) }
-func (q Query) ProblemEq(v string) Query               { return q.Where(Problem.Eq(v)) }
-func (q Query) ProblemNotEq(v string) Query            { return q.Where(Problem.NotEq(v)) }
-func (q Query) ProblemGt(v string) Query               { return q.Where(Problem.Gt(v)) }
-func (q Query) ProblemGte(v string) Query              { return q.Where(Problem.Gte(v)) }
-func (q Query) ProblemLt(v string) Query               { return q.Where(Problem.Lt(v)) }
-func (q Query) ProblemLte(v string) Query              { return q.Where(Problem.Lte(v)) }
-func (q Query) ProblemEqLower(v string) Query          { return q.Where(Problem.EqLower(v)) }
-func (q Query) ProblemLike(v string) Query             { return q.Where(Problem.Like(v)) }
-func (q Query) ProblemILike(v string) Query            { return q.Where(Problem.ILike(v)) }
-func (q Query) ProblemIn(v ...string) Query            { return q.Where(Problem.In(v...)) }
-func (q Query) ProblemNotIn(v ...string) Query         { return q.Where(Problem.NotIn(v...)) }
-func (q Query) ProblemHasPrefix(v string) Query        { return q.Where(Problem.HasPrefix(v)) }
-func (q Query) ProblemHasSuffix(v string) Query        { return q.Where(Problem.HasSuffix(v)) }
-func (q Query) ProblemContains(v string) Query         { return q.Where(Problem.Contains(v)) }
-func (q Query) NeedLookEq(v bool) Query                { return q.Where(NeedLook.Eq(v)) }
-func (q Query) NeedLookNotEq(v bool) Query             { return q.Where(NeedLook.NotEq(v)) }
-func (q Query) DetailContains(v runtime.JSON) Query    { return q.Where(Detail.Contains(v)) }
-func (q Query) DetailContainedBy(v runtime.JSON) Query { return q.Where(Detail.ContainedBy(v)) }
-func (q Query) DetailHasAnyKey(v ...string) Query      { return q.Where(Detail.HasAnyKey(v...)) }
-func (q Query) DetailHasAllKeys(v ...string) Query     { return q.Where(Detail.HasAllKeys(v...)) }
-func (q Query) DetailTextLikeAny(v ...string) Query    { return q.Where(Detail.TextLikeAny(v...)) }
-func (q Query) DetailIsEmpty() Query                   { return q.Where(Detail.IsEmpty()) }
+func (q Query) IDEq(v string) Query                     { return q.Where(ID.Eq(v)) }
+func (q Query) IDNotEq(v string) Query                  { return q.Where(ID.NotEq(v)) }
+func (q Query) IDGt(v string) Query                     { return q.Where(ID.Gt(v)) }
+func (q Query) IDGte(v string) Query                    { return q.Where(ID.Gte(v)) }
+func (q Query) IDLt(v string) Query                     { return q.Where(ID.Lt(v)) }
+func (q Query) IDLte(v string) Query                    { return q.Where(ID.Lte(v)) }
+func (q Query) IDEqLower(v string) Query                { return q.Where(ID.EqLower(v)) }
+func (q Query) IDLike(v string) Query                   { return q.Where(ID.Like(v)) }
+func (q Query) IDILike(v string) Query                  { return q.Where(ID.ILike(v)) }
+func (q Query) IDIn(v ...string) Query                  { return q.Where(ID.In(v...)) }
+func (q Query) IDNotIn(v ...string) Query               { return q.Where(ID.NotIn(v...)) }
+func (q Query) IDHasPrefix(v string) Query              { return q.Where(ID.HasPrefix(v)) }
+func (q Query) IDHasSuffix(v string) Query              { return q.Where(ID.HasSuffix(v)) }
+func (q Query) IDContains(v string) Query               { return q.Where(ID.Contains(v)) }
+func (q Query) CreateTimeEq(v time.Time) Query          { return q.Where(CreateTime.Eq(v)) }
+func (q Query) CreateTimeNotEq(v time.Time) Query       { return q.Where(CreateTime.NotEq(v)) }
+func (q Query) CreateTimeGt(v time.Time) Query          { return q.Where(CreateTime.Gt(v)) }
+func (q Query) CreateTimeGte(v time.Time) Query         { return q.Where(CreateTime.Gte(v)) }
+func (q Query) CreateTimeLt(v time.Time) Query          { return q.Where(CreateTime.Lt(v)) }
+func (q Query) CreateTimeLte(v time.Time) Query         { return q.Where(CreateTime.Lte(v)) }
+func (q Query) PlanIDEq(v string) Query                 { return q.Where(PlanID.Eq(v)) }
+func (q Query) PlanIDNotEq(v string) Query              { return q.Where(PlanID.NotEq(v)) }
+func (q Query) PlanIDGt(v string) Query                 { return q.Where(PlanID.Gt(v)) }
+func (q Query) PlanIDGte(v string) Query                { return q.Where(PlanID.Gte(v)) }
+func (q Query) PlanIDLt(v string) Query                 { return q.Where(PlanID.Lt(v)) }
+func (q Query) PlanIDLte(v string) Query                { return q.Where(PlanID.Lte(v)) }
+func (q Query) PlanIDEqLower(v string) Query            { return q.Where(PlanID.EqLower(v)) }
+func (q Query) PlanIDLike(v string) Query               { return q.Where(PlanID.Like(v)) }
+func (q Query) PlanIDILike(v string) Query              { return q.Where(PlanID.ILike(v)) }
+func (q Query) PlanIDIn(v ...string) Query              { return q.Where(PlanID.In(v...)) }
+func (q Query) PlanIDNotIn(v ...string) Query           { return q.Where(PlanID.NotIn(v...)) }
+func (q Query) PlanIDHasPrefix(v string) Query          { return q.Where(PlanID.HasPrefix(v)) }
+func (q Query) PlanIDHasSuffix(v string) Query          { return q.Where(PlanID.HasSuffix(v)) }
+func (q Query) PlanIDContains(v string) Query           { return q.Where(PlanID.Contains(v)) }
+func (q Query) SalespersonIDEq(v string) Query          { return q.Where(SalespersonID.Eq(v)) }
+func (q Query) SalespersonIDNotEq(v string) Query       { return q.Where(SalespersonID.NotEq(v)) }
+func (q Query) SalespersonIDGt(v string) Query          { return q.Where(SalespersonID.Gt(v)) }
+func (q Query) SalespersonIDGte(v string) Query         { return q.Where(SalespersonID.Gte(v)) }
+func (q Query) SalespersonIDLt(v string) Query          { return q.Where(SalespersonID.Lt(v)) }
+func (q Query) SalespersonIDLte(v string) Query         { return q.Where(SalespersonID.Lte(v)) }
+func (q Query) SalespersonIDEqLower(v string) Query     { return q.Where(SalespersonID.EqLower(v)) }
+func (q Query) SalespersonIDLike(v string) Query        { return q.Where(SalespersonID.Like(v)) }
+func (q Query) SalespersonIDILike(v string) Query       { return q.Where(SalespersonID.ILike(v)) }
+func (q Query) SalespersonIDIn(v ...string) Query       { return q.Where(SalespersonID.In(v...)) }
+func (q Query) SalespersonIDNotIn(v ...string) Query    { return q.Where(SalespersonID.NotIn(v...)) }
+func (q Query) SalespersonIDHasPrefix(v string) Query   { return q.Where(SalespersonID.HasPrefix(v)) }
+func (q Query) SalespersonIDHasSuffix(v string) Query   { return q.Where(SalespersonID.HasSuffix(v)) }
+func (q Query) SalespersonIDContains(v string) Query    { return q.Where(SalespersonID.Contains(v)) }
+func (q Query) NameEq(v string) Query                   { return q.Where(Name.Eq(v)) }
+func (q Query) NameNotEq(v string) Query                { return q.Where(Name.NotEq(v)) }
+func (q Query) NameGt(v string) Query                   { return q.Where(Name.Gt(v)) }
+func (q Query) NameGte(v string) Query                  { return q.Where(Name.Gte(v)) }
+func (q Query) NameLt(v string) Query                   { return q.Where(Name.Lt(v)) }
+func (q Query) NameLte(v string) Query                  { return q.Where(Name.Lte(v)) }
+func (q Query) NameEqLower(v string) Query              { return q.Where(Name.EqLower(v)) }
+func (q Query) NameLike(v string) Query                 { return q.Where(Name.Like(v)) }
+func (q Query) NameILike(v string) Query                { return q.Where(Name.ILike(v)) }
+func (q Query) NameIn(v ...string) Query                { return q.Where(Name.In(v...)) }
+func (q Query) NameNotIn(v ...string) Query             { return q.Where(Name.NotIn(v...)) }
+func (q Query) NameHasPrefix(v string) Query            { return q.Where(Name.HasPrefix(v)) }
+func (q Query) NameHasSuffix(v string) Query            { return q.Where(Name.HasSuffix(v)) }
+func (q Query) NameContains(v string) Query             { return q.Where(Name.Contains(v)) }
+func (q Query) AreaEq(v string) Query                   { return q.Where(Area.Eq(v)) }
+func (q Query) AreaNotEq(v string) Query                { return q.Where(Area.NotEq(v)) }
+func (q Query) AreaGt(v string) Query                   { return q.Where(Area.Gt(v)) }
+func (q Query) AreaGte(v string) Query                  { return q.Where(Area.Gte(v)) }
+func (q Query) AreaLt(v string) Query                   { return q.Where(Area.Lt(v)) }
+func (q Query) AreaLte(v string) Query                  { return q.Where(Area.Lte(v)) }
+func (q Query) AreaEqLower(v string) Query              { return q.Where(Area.EqLower(v)) }
+func (q Query) AreaLike(v string) Query                 { return q.Where(Area.Like(v)) }
+func (q Query) AreaILike(v string) Query                { return q.Where(Area.ILike(v)) }
+func (q Query) AreaIn(v ...string) Query                { return q.Where(Area.In(v...)) }
+func (q Query) AreaNotIn(v ...string) Query             { return q.Where(Area.NotIn(v...)) }
+func (q Query) AreaHasPrefix(v string) Query            { return q.Where(Area.HasPrefix(v)) }
+func (q Query) AreaHasSuffix(v string) Query            { return q.Where(Area.HasSuffix(v)) }
+func (q Query) AreaContains(v string) Query             { return q.Where(Area.Contains(v)) }
+func (q Query) SearchTextEq(v string) Query             { return q.Where(SearchText.Eq(v)) }
+func (q Query) SearchTextNotEq(v string) Query          { return q.Where(SearchText.NotEq(v)) }
+func (q Query) SearchTextGt(v string) Query             { return q.Where(SearchText.Gt(v)) }
+func (q Query) SearchTextGte(v string) Query            { return q.Where(SearchText.Gte(v)) }
+func (q Query) SearchTextLt(v string) Query             { return q.Where(SearchText.Lt(v)) }
+func (q Query) SearchTextLte(v string) Query            { return q.Where(SearchText.Lte(v)) }
+func (q Query) SearchTextEqLower(v string) Query        { return q.Where(SearchText.EqLower(v)) }
+func (q Query) SearchTextLike(v string) Query           { return q.Where(SearchText.Like(v)) }
+func (q Query) SearchTextILike(v string) Query          { return q.Where(SearchText.ILike(v)) }
+func (q Query) SearchTextIn(v ...string) Query          { return q.Where(SearchText.In(v...)) }
+func (q Query) SearchTextNotIn(v ...string) Query       { return q.Where(SearchText.NotIn(v...)) }
+func (q Query) SearchTextHasPrefix(v string) Query      { return q.Where(SearchText.HasPrefix(v)) }
+func (q Query) SearchTextHasSuffix(v string) Query      { return q.Where(SearchText.HasSuffix(v)) }
+func (q Query) SearchTextContains(v string) Query       { return q.Where(SearchText.Contains(v)) }
+func (q Query) CustomersEq(v int64) Query               { return q.Where(Customers.Eq(v)) }
+func (q Query) CustomersNotEq(v int64) Query            { return q.Where(Customers.NotEq(v)) }
+func (q Query) CustomersGt(v int64) Query               { return q.Where(Customers.Gt(v)) }
+func (q Query) CustomersGte(v int64) Query              { return q.Where(Customers.Gte(v)) }
+func (q Query) CustomersLt(v int64) Query               { return q.Where(Customers.Lt(v)) }
+func (q Query) CustomersLte(v int64) Query              { return q.Where(Customers.Lte(v)) }
+func (q Query) CustomersIn(v ...int64) Query            { return q.Where(Customers.In(v...)) }
+func (q Query) CustomersNotIn(v ...int64) Query         { return q.Where(Customers.NotIn(v...)) }
+func (q Query) VisitsEq(v int64) Query                  { return q.Where(Visits.Eq(v)) }
+func (q Query) VisitsNotEq(v int64) Query               { return q.Where(Visits.NotEq(v)) }
+func (q Query) VisitsGt(v int64) Query                  { return q.Where(Visits.Gt(v)) }
+func (q Query) VisitsGte(v int64) Query                 { return q.Where(Visits.Gte(v)) }
+func (q Query) VisitsLt(v int64) Query                  { return q.Where(Visits.Lt(v)) }
+func (q Query) VisitsLte(v int64) Query                 { return q.Where(Visits.Lte(v)) }
+func (q Query) VisitsIn(v ...int64) Query               { return q.Where(Visits.In(v...)) }
+func (q Query) VisitsNotIn(v ...int64) Query            { return q.Where(Visits.NotIn(v...)) }
+func (q Query) KmEq(v float64) Query                    { return q.Where(Km.Eq(v)) }
+func (q Query) KmNotEq(v float64) Query                 { return q.Where(Km.NotEq(v)) }
+func (q Query) KmGt(v float64) Query                    { return q.Where(Km.Gt(v)) }
+func (q Query) KmGte(v float64) Query                   { return q.Where(Km.Gte(v)) }
+func (q Query) KmLt(v float64) Query                    { return q.Where(Km.Lt(v)) }
+func (q Query) KmLte(v float64) Query                   { return q.Where(Km.Lte(v)) }
+func (q Query) CoveredEq(v float64) Query               { return q.Where(Covered.Eq(v)) }
+func (q Query) CoveredNotEq(v float64) Query            { return q.Where(Covered.NotEq(v)) }
+func (q Query) CoveredGt(v float64) Query               { return q.Where(Covered.Gt(v)) }
+func (q Query) CoveredGte(v float64) Query              { return q.Where(Covered.Gte(v)) }
+func (q Query) CoveredLt(v float64) Query               { return q.Where(Covered.Lt(v)) }
+func (q Query) CoveredLte(v float64) Query              { return q.Where(Covered.Lte(v)) }
+func (q Query) LikelyLeftEq(v int64) Query              { return q.Where(LikelyLeft.Eq(v)) }
+func (q Query) LikelyLeftNotEq(v int64) Query           { return q.Where(LikelyLeft.NotEq(v)) }
+func (q Query) LikelyLeftGt(v int64) Query              { return q.Where(LikelyLeft.Gt(v)) }
+func (q Query) LikelyLeftGte(v int64) Query             { return q.Where(LikelyLeft.Gte(v)) }
+func (q Query) LikelyLeftLt(v int64) Query              { return q.Where(LikelyLeft.Lt(v)) }
+func (q Query) LikelyLeftLte(v int64) Query             { return q.Where(LikelyLeft.Lte(v)) }
+func (q Query) LikelyLeftIn(v ...int64) Query           { return q.Where(LikelyLeft.In(v...)) }
+func (q Query) LikelyLeftNotIn(v ...int64) Query        { return q.Where(LikelyLeft.NotIn(v...)) }
+func (q Query) ProblemEq(v string) Query                { return q.Where(Problem.Eq(v)) }
+func (q Query) ProblemNotEq(v string) Query             { return q.Where(Problem.NotEq(v)) }
+func (q Query) ProblemGt(v string) Query                { return q.Where(Problem.Gt(v)) }
+func (q Query) ProblemGte(v string) Query               { return q.Where(Problem.Gte(v)) }
+func (q Query) ProblemLt(v string) Query                { return q.Where(Problem.Lt(v)) }
+func (q Query) ProblemLte(v string) Query               { return q.Where(Problem.Lte(v)) }
+func (q Query) ProblemEqLower(v string) Query           { return q.Where(Problem.EqLower(v)) }
+func (q Query) ProblemLike(v string) Query              { return q.Where(Problem.Like(v)) }
+func (q Query) ProblemILike(v string) Query             { return q.Where(Problem.ILike(v)) }
+func (q Query) ProblemIn(v ...string) Query             { return q.Where(Problem.In(v...)) }
+func (q Query) ProblemNotIn(v ...string) Query          { return q.Where(Problem.NotIn(v...)) }
+func (q Query) ProblemHasPrefix(v string) Query         { return q.Where(Problem.HasPrefix(v)) }
+func (q Query) ProblemHasSuffix(v string) Query         { return q.Where(Problem.HasSuffix(v)) }
+func (q Query) ProblemContains(v string) Query          { return q.Where(Problem.Contains(v)) }
+func (q Query) NeedLookEq(v bool) Query                 { return q.Where(NeedLook.Eq(v)) }
+func (q Query) NeedLookNotEq(v bool) Query              { return q.Where(NeedLook.NotEq(v)) }
+func (q Query) WorkDaysEq(v int64) Query                { return q.Where(WorkDays.Eq(v)) }
+func (q Query) WorkDaysNotEq(v int64) Query             { return q.Where(WorkDays.NotEq(v)) }
+func (q Query) WorkDaysGt(v int64) Query                { return q.Where(WorkDays.Gt(v)) }
+func (q Query) WorkDaysGte(v int64) Query               { return q.Where(WorkDays.Gte(v)) }
+func (q Query) WorkDaysLt(v int64) Query                { return q.Where(WorkDays.Lt(v)) }
+func (q Query) WorkDaysLte(v int64) Query               { return q.Where(WorkDays.Lte(v)) }
+func (q Query) WorkDaysIn(v ...int64) Query             { return q.Where(WorkDays.In(v...)) }
+func (q Query) WorkDaysNotIn(v ...int64) Query          { return q.Where(WorkDays.NotIn(v...)) }
+func (q Query) DaysOffContains(v runtime.JSON) Query    { return q.Where(DaysOff.Contains(v)) }
+func (q Query) DaysOffContainedBy(v runtime.JSON) Query { return q.Where(DaysOff.ContainedBy(v)) }
+func (q Query) DaysOffHasAnyKey(v ...string) Query      { return q.Where(DaysOff.HasAnyKey(v...)) }
+func (q Query) DaysOffHasAllKeys(v ...string) Query     { return q.Where(DaysOff.HasAllKeys(v...)) }
+func (q Query) DaysOffTextLikeAny(v ...string) Query    { return q.Where(DaysOff.TextLikeAny(v...)) }
+func (q Query) DaysOffIsEmpty() Query                   { return q.Where(DaysOff.IsEmpty()) }
+func (q Query) DetailContains(v runtime.JSON) Query     { return q.Where(Detail.Contains(v)) }
+func (q Query) DetailContainedBy(v runtime.JSON) Query  { return q.Where(Detail.ContainedBy(v)) }
+func (q Query) DetailHasAnyKey(v ...string) Query       { return q.Where(Detail.HasAnyKey(v...)) }
+func (q Query) DetailHasAllKeys(v ...string) Query      { return q.Where(Detail.HasAllKeys(v...)) }
+func (q Query) DetailTextLikeAny(v ...string) Query     { return q.Where(Detail.TextLikeAny(v...)) }
+func (q Query) DetailIsEmpty() Query                    { return q.Where(Detail.IsEmpty()) }
 
-const selectPrefix = `SELECT "id", "create_time", "plan_id", "salesperson_id", "name", "area", "search_text", "customers", "visits", "km", "covered", "likely_left", "problem", "need_look", "detail" FROM "visit_plan_salespersons"`
+const selectPrefix = `SELECT "id", "create_time", "plan_id", "salesperson_id", "name", "area", "search_text", "customers", "visits", "km", "covered", "likely_left", "problem", "need_look", "work_days", "days_off", "detail" FROM "visit_plan_salespersons"`
 const countPrefix = `SELECT count(*) FROM "visit_plan_salespersons"`
 const existsPrefix = `SELECT 1 FROM "visit_plan_salespersons"`
 const existsSuffix = ` LIMIT 1`
@@ -782,6 +802,8 @@ var orderTable = [nCols][4]string{
 	{"\"likely_left\"", "\"likely_left\" DESC", "\"likely_left\" ASC NULLS FIRST", "\"likely_left\" DESC NULLS LAST"},
 	{"\"problem\"", "\"problem\" DESC", "\"problem\" ASC NULLS FIRST", "\"problem\" DESC NULLS LAST"},
 	{"\"need_look\"", "\"need_look\" DESC", "\"need_look\" ASC NULLS FIRST", "\"need_look\" DESC NULLS LAST"},
+	{"\"work_days\"", "\"work_days\" DESC", "\"work_days\" ASC NULLS FIRST", "\"work_days\" DESC NULLS LAST"},
+	{"\"days_off\"", "\"days_off\" DESC", "\"days_off\" ASC NULLS FIRST", "\"days_off\" DESC NULLS LAST"},
 	{"\"detail\"", "\"detail\" DESC", "\"detail\" ASC NULLS FIRST", "\"detail\" DESC NULLS LAST"},
 }
 
@@ -802,6 +824,8 @@ var identTable = [nCols]string{
 	"\"likely_left\"",
 	"\"problem\"",
 	"\"need_look\"",
+	"\"work_days\"",
+	"\"days_off\"",
 	"\"detail\"",
 }
 
@@ -825,7 +849,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [15][34]runtime.Frag{
+var fragTable = [17][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -996,6 +1020,24 @@ var fragTable = [15][34]runtime.Frag{
 		runtime.OpEq:    {A: "\"need_look\" = $"},
 		runtime.OpNotEq: {A: "\"need_look\" <> $"},
 	},
+	{ // work_days
+		runtime.OpEq:    {A: "\"work_days\" = $"},
+		runtime.OpNotEq: {A: "\"work_days\" <> $"},
+		runtime.OpGt:    {A: "\"work_days\" > $"},
+		runtime.OpGte:   {A: "\"work_days\" >= $"},
+		runtime.OpLt:    {A: "\"work_days\" < $"},
+		runtime.OpLte:   {A: "\"work_days\" <= $"},
+		runtime.OpIn:    {A: "\"work_days\" = ANY($", B: ")"},
+		runtime.OpNotIn: {A: "\"work_days\" <> ALL($", B: ")"},
+	},
+	{ // days_off
+		runtime.OpJSONContains:    {A: "\"days_off\" @> $"},
+		runtime.OpJSONContainedBy: {A: "\"days_off\" <@ $"},
+		runtime.OpHasAnyKey:       {A: "\"days_off\" ?| $"},
+		runtime.OpHasAllKeys:      {A: "\"days_off\" ?& $"},
+		runtime.OpJSONTextLikeAny: {A: "COALESCE(\"days_off\"::text, '') LIKE ANY($", B: ")"},
+		runtime.OpJSONIsEmpty:     {A: "COALESCE(\"days_off\"::text, '') IN ('', 'null', '[]', '{}')"},
+	},
 	{ // detail
 		runtime.OpJSONContains:    {A: "\"detail\" @> $"},
 		runtime.OpJSONContainedBy: {A: "\"detail\" <@ $"},
@@ -1085,7 +1127,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"plan_id\", \"salesperson_id\", \"name\", \"area\", \"search_text\", \"customers\", \"visits\", \"km\", \"covered\", \"likely_left\", \"problem\", \"need_look\", \"detail\" FROM \"visit_plan_salespersons\""
+	distinctTail = ") \"id\", \"create_time\", \"plan_id\", \"salesperson_id\", \"name\", \"area\", \"search_text\", \"customers\", \"visits\", \"km\", \"covered\", \"likely_left\", \"problem\", \"need_look\", \"work_days\", \"days_off\", \"detail\" FROM \"visit_plan_salespersons\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1277,7 +1319,12 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 		return runtime.ShapeErr("need_look", "bool", 1, rv[13])
 	}
 	r.NeedLook = runtime.Bool(rv[13])
-	r.Detail = runtime.JSON(runtime.JSONB(rv[14], sl))
+	if len(rv[14]) != 8 {
+		return runtime.ShapeErr("work_days", "int8", 8, rv[14])
+	}
+	r.WorkDays = runtime.Int8(rv[14])
+	r.DaysOff = runtime.JSON(runtime.JSONB(rv[15], sl))
+	r.Detail = runtime.JSON(runtime.JSONB(rv[16], sl))
 	return nil
 }
 
@@ -1329,9 +1376,9 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		case runtime.ListOp(op):
 			switch t.Col() {
-			case 0, 2, 3, 4, 5, 6, 12, 14:
+			case 0, 2, 3, 4, 5, 6, 12, 15, 16:
 				v = runtime.Bind(v, b.anyStr[:], q.anyStr[:], &nas)
-			case 7, 8, 11:
+			case 7, 8, 11, 14:
 				v = runtime.Bind(v, b.anyI64[:], q.anyI64[:], &nai64)
 			}
 			continue
@@ -1341,13 +1388,13 @@ func (q Query) bindPreds(b *binder) []any {
 			v = runtime.Bind(v, b.strs[:], q.strs[:], &ns)
 		case 1:
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
-		case 7, 8, 11:
+		case 7, 8, 11, 14:
 			v = runtime.Bind(v, b.nums[:], q.nums[:], &nn)
 		case 9, 10:
 			v = runtime.Bind(v, b.f64s[:], q.f64s[:], &nf)
 		case 13:
 			v = runtime.Bind(v, b.bools[:], q.bools[:], &nbo)
-		case 14:
+		case 15, 16:
 			v = runtime.Bind(v, b.jsns[:], q.jsns[:], &njs)
 		}
 	}
@@ -1556,7 +1603,7 @@ func (q Query) Prepare(b *Binder) (string, []any) {
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "visit_plan_salespersons" ("id", "create_time", "plan_id", "salesperson_id", "name", "area", "search_text", "customers", "visits", "km", "covered", "likely_left", "problem", "need_look", "detail") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING "id", "create_time", "plan_id", "salesperson_id", "name", "area", "search_text", "customers", "visits", "km", "covered", "likely_left", "problem", "need_look", "detail"`
+const insertSQL = `INSERT INTO "visit_plan_salespersons" ("id", "create_time", "plan_id", "salesperson_id", "name", "area", "search_text", "customers", "visits", "km", "covered", "likely_left", "problem", "need_look", "work_days", "days_off", "detail") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING "id", "create_time", "plan_id", "salesperson_id", "name", "area", "search_text", "customers", "visits", "km", "covered", "likely_left", "problem", "need_look", "work_days", "days_off", "detail"`
 
 const updatePrefix = `UPDATE "visit_plan_salespersons" SET `
 const deletePrefix = `DELETE FROM "visit_plan_salespersons"`
@@ -1575,10 +1622,12 @@ const (
 	dLikelyLeft    uint64 = 1 << 8
 	dProblem       uint64 = 1 << 9
 	dNeedLook      uint64 = 1 << 10
-	dDetail        uint64 = 1 << 11
+	dWorkDays      uint64 = 1 << 11
+	dDaysOff       uint64 = 1 << 12
+	dDetail        uint64 = 1 << 13
 )
 
-const nUpdatable = 12
+const nUpdatable = 14
 
 // setFrags is every assignment this table can make, lowered at build time.
 var setFrags = [nUpdatable]runtime.Frag{
@@ -1593,6 +1642,8 @@ var setFrags = [nUpdatable]runtime.Frag{
 	{A: "\"likely_left\" = $", B: ""},    // likely_left
 	{A: "\"problem\" = $", B: ""},        // problem
 	{A: "\"need_look\" = $", B: ""},      // need_look
+	{A: "\"work_days\" = $", B: ""},      // work_days
+	{A: "\"days_off\" = $", B: ""},       // days_off
 	{A: "\"detail\" = $", B: ""},         // detail
 }
 
@@ -1611,6 +1662,8 @@ var exprFrags = [nUpdatable]runtime.Frag{
 	{A: "\"likely_left\" = \"likely_left\" + 1", B: ""}, // likely_left = its own value plus one
 	{}, // problem has no server-side form
 	{}, // need_look has no server-side form
+	{A: "\"work_days\" = \"work_days\" + 1", B: ""}, // work_days = its own value plus one
+	{}, // days_off has no server-side form
 	{}, // detail has no server-side form
 }
 
@@ -1631,6 +1684,8 @@ var addFrags = [nUpdatable]runtime.Frag{
 	{A: "\"likely_left\" = \"likely_left\" + $", B: ""}, // likely_left = its own value plus an amount
 	{}, // problem cannot be added to
 	{}, // need_look cannot be added to
+	{A: "\"work_days\" = \"work_days\" + $", B: ""}, // work_days = its own value plus an amount
+	{}, // days_off cannot be added to
 	{}, // detail cannot be added to
 }
 
@@ -1657,10 +1712,12 @@ const (
 	iLikelyLeft    uint64 = 1 << 11
 	iProblem       uint64 = 1 << 12
 	iNeedLook      uint64 = 1 << 13
-	iDetail        uint64 = 1 << 14
+	iWorkDays      uint64 = 1 << 14
+	iDaysOff       uint64 = 1 << 15
+	iDetail        uint64 = 1 << 16
 )
 
-const nInsertable = 15
+const nInsertable = 17
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -1678,6 +1735,8 @@ var insCols = [nInsertable]string{
 	"\"likely_left\"",
 	"\"problem\"",
 	"\"need_look\"",
+	"\"work_days\"",
+	"\"days_off\"",
 	"\"detail\"",
 }
 
@@ -1687,7 +1746,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"visit_plan_salespersons\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"plan_id\", \"salesperson_id\", \"name\", \"area\", \"search_text\", \"customers\", \"visits\", \"km\", \"covered\", \"likely_left\", \"problem\", \"need_look\", \"detail\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"plan_id\", \"salesperson_id\", \"name\", \"area\", \"search_text\", \"customers\", \"visits\", \"km\", \"covered\", \"likely_left\", \"problem\", \"need_look\", \"work_days\", \"days_off\", \"detail\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -1706,7 +1765,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"plan_id\", \"salesperson_id\", \"name\", \"area\", \"search_text\", \"customers\", \"visits\", \"km\", \"covered\", \"likely_left\", \"problem\", \"need_look\", \"detail\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"plan_id\", \"salesperson_id\", \"name\", \"area\", \"search_text\", \"customers\", \"visits\", \"km\", \"covered\", \"likely_left\", \"problem\", \"need_look\", \"work_days\", \"days_off\", \"detail\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -1876,6 +1935,35 @@ func (m *Mut) SetNeedLook(v bool) {
 	m.expr &^= dNeedLook
 }
 
+func (m *Mut) SetWorkDays(v int64) {
+	m.row.WorkDays = v
+	m.dirty |= dWorkDays
+	m.expr &^= dWorkDays
+}
+
+// IncWorkDays adds one to the column's own value, in the database.
+func (m *Mut) IncWorkDays() {
+	m.expr |= dWorkDays
+	m.dirty &^= dWorkDays
+}
+
+// AddWorkDays adds n to the column's OWN value, in the database, for
+// the same reason IncWorkDays does. It replaces any other assignment
+// to the column staged on m, as every setter does.
+//
+// Until the write, Row() holds n, not the column's value.
+func (m *Mut) AddWorkDays(n int64) {
+	m.row.WorkDays = n
+	m.dirty |= dWorkDays
+	m.expr |= dWorkDays
+}
+
+func (m *Mut) SetDaysOff(v runtime.JSON) {
+	m.row.DaysOff = v
+	m.dirty |= dDaysOff
+	m.expr &^= dDaysOff
+}
+
 func (m *Mut) SetDetail(v runtime.JSON) {
 	m.row.Detail = v
 	m.dirty |= dDetail
@@ -1942,6 +2030,10 @@ func (n *Ins) insertArgs(args []any) []any {
 		case 13:
 			args = append(args, n.row.NeedLook)
 		case 14:
+			args = append(args, n.row.WorkDays)
+		case 15:
+			args = append(args, n.row.DaysOff.OrNull())
+		case 16:
 			args = append(args, n.row.Detail.OrNull())
 		}
 	}
@@ -2068,6 +2160,26 @@ func (n *Ins) SetNeedLook(v bool) {
 	n.set |= iNeedLook
 }
 
+func (n *Ins) SetWorkDays(v int64) {
+	n.row.WorkDays = v
+	n.set |= iWorkDays
+	n.add &^= iWorkDays
+}
+
+// AddWorkDaysOnConflict inserts v or, when an OnConflict target updates the
+// existing row, adds v to it in the same statement. Without a target, or
+// with DoNothing, it is SetWorkDays.
+func (n *Ins) AddWorkDaysOnConflict(v int64) {
+	n.row.WorkDays = v
+	n.set |= iWorkDays
+	n.add |= iWorkDays
+}
+
+func (n *Ins) SetDaysOff(v runtime.JSON) {
+	n.row.DaysOff = v
+	n.set |= iDaysOff
+}
+
 func (n *Ins) SetDetail(v runtime.JSON) {
 	n.row.Detail = v
 	n.set |= iDetail
@@ -2109,7 +2221,7 @@ var conflictSpecs = []string{
 
 // assignable is the columns target i may overwrite, given the mask.
 func assignable(i uint8, mask uint64) []string {
-	set := make([]string, 0, 12)
+	set := make([]string, 0, 14)
 	for j, bit := range assignBits[i] {
 		if mask&(1<<bit) != 0 {
 			set = append(set, assignNames[i][j])
@@ -2122,13 +2234,13 @@ func assignable(i uint8, mask uint64) []string {
 // of each column it may overwrite. An empty row is a target whose key
 // covers every updatable column.
 var assignBits = [2][]uint8{
-	{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14},
-	{4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14},
+	{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
+	{4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
 }
 
 var assignNames = [2][]string{
-	{"salesperson_id", "name", "area", "search_text", "customers", "visits", "km", "covered", "likely_left", "problem", "need_look", "detail"},
-	{"name", "area", "search_text", "customers", "visits", "km", "covered", "likely_left", "problem", "need_look", "detail"},
+	{"salesperson_id", "name", "area", "search_text", "customers", "visits", "km", "covered", "likely_left", "problem", "need_look", "work_days", "days_off", "detail"},
+	{"name", "area", "search_text", "customers", "visits", "km", "covered", "likely_left", "problem", "need_look", "work_days", "days_off", "detail"},
 }
 
 // OnConflictID upserts on the unique index over (id).
@@ -2190,6 +2302,8 @@ func assignAdded(c string, add uint64) (string, bool) {
 		return "\"covered\" = \"visit_plan_salespersons\".\"covered\" + EXCLUDED.\"covered\"", add&iCovered != 0
 	case "likely_left":
 		return "\"likely_left\" = \"visit_plan_salespersons\".\"likely_left\" + EXCLUDED.\"likely_left\"", add&iLikelyLeft != 0
+	case "work_days":
+		return "\"work_days\" = \"visit_plan_salespersons\".\"work_days\" + EXCLUDED.\"work_days\"", add&iWorkDays != 0
 	}
 	return "", false
 }
@@ -2206,6 +2320,8 @@ var assignFor = map[string]string{
 	"likely_left":    "\"likely_left\" = EXCLUDED.\"likely_left\"",
 	"problem":        "\"problem\" = EXCLUDED.\"problem\"",
 	"need_look":      "\"need_look\" = EXCLUDED.\"need_look\"",
+	"work_days":      "\"work_days\" = EXCLUDED.\"work_days\"",
+	"days_off":       "\"days_off\" = EXCLUDED.\"days_off\"",
 	"detail":         "\"detail\" = EXCLUDED.\"detail\"",
 }
 
@@ -2294,7 +2410,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0x7fff}
+		n := Ins{row: *r, set: 0x1ffff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -2307,7 +2423,7 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 15)
+	args := make([]any, 0, 17)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.PlanID)
@@ -2322,6 +2438,8 @@ func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
 	args = append(args, r.LikelyLeft)
 	args = append(args, r.Problem)
 	args = append(args, r.NeedLook)
+	args = append(args, r.WorkDays)
+	args = append(args, r.DaysOff.OrNull())
 	args = append(args, r.Detail.OrNull())
 	rows, err := ex.Query(ctx, insertSQL, args)
 	if err != nil {
@@ -2363,6 +2481,8 @@ var copyCols = []string{
 	"likely_left",
 	"problem",
 	"need_look",
+	"work_days",
+	"days_off",
 	"detail",
 }
 
@@ -2370,7 +2490,7 @@ var copyCols = []string{
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [15]any
+	buf  [17]any
 }
 
 func (s *rowSource) Next() bool {
@@ -2396,7 +2516,9 @@ func (s *rowSource) Values() []any {
 	s.buf[11] = &r.LikelyLeft
 	s.buf[12] = &r.Problem
 	s.buf[13] = &r.NeedLook
-	s.buf[14] = &r.Detail
+	s.buf[14] = &r.WorkDays
+	s.buf[15] = &r.DaysOff
+	s.buf[16] = &r.Detail
 	return s.buf[:]
 }
 
@@ -2417,7 +2539,7 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0, 0)
-	args := make([]any, 0, 15)
+	args := make([]any, 0, 17)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.PlanID)
@@ -2432,6 +2554,8 @@ func InsertOp(r Row) runtime.BatchOp {
 	args = append(args, r.LikelyLeft)
 	args = append(args, r.Problem)
 	args = append(args, r.NeedLook)
+	args = append(args, r.WorkDays)
+	args = append(args, r.DaysOff.OrNull())
 	args = append(args, r.Detail.OrNull())
 	return runtime.BatchOp{SQL: st.SQL, Args: args}
 }
@@ -2695,6 +2819,10 @@ func (m Mut) updateArgs(args []any) []any {
 		case 10:
 			args = append(args, m.row.NeedLook)
 		case 11:
+			args = append(args, m.row.WorkDays)
+		case 12:
+			args = append(args, m.row.DaysOff.OrNull())
+		case 13:
 			args = append(args, m.row.Detail.OrNull())
 		}
 	}

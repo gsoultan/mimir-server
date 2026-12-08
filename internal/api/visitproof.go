@@ -41,6 +41,10 @@ type forecastProof struct {
 	// shuffled together; Promos says the chance model reads them.
 	PromoDrop float64 `json:"promo_drop,omitempty"`
 	Promos    bool    `json:"promos,omitempty"`
+	// DaysOffDrop is the same for the days-off columns; DaysOff says the
+	// chance model reads them.
+	DaysOffDrop float64 `json:"days_off_drop,omitempty"`
+	DaysOff     bool    `json:"days_off,omitempty"`
 }
 
 // proofLean is how much the forecast's ranking falls (in AUC) when one
@@ -127,6 +131,7 @@ func (s *Service) GetVisitForecastProof(ctx context.Context, req *connect.Reques
 	p := readProof(fc)
 	if p.ModelID != fc.ChanceModelID || (p.Check == nil && p.Problem == "") || req.Msg.GetAgain() {
 		p.ModelID, p.Check, p.Leans, p.Problem = fc.ChanceModelID, nil, nil, ""
+		p.DaysOff, p.DaysOffDrop = false, 0
 		if err := s.prove(ctx, fc, pf, &p); err != nil {
 			return nil, err
 		}
@@ -210,13 +215,16 @@ func (s *Service) prove(ctx context.Context, fc store.VisitForecast, pf *planFor
 		}
 	}
 	base := forecast.AUC(some, someChance)
-	var promoCols []int
+	var promoCols, offCols []int
 	for k, col := range some[0].F.Columns() {
 		if !reads(pf.chance, col) {
 			continue
 		}
 		if slices.Contains(forecast.PromoColumns, col) {
 			promoCols = append(promoCols, k)
+		}
+		if slices.Contains(forecast.DaysOffColumns, col) {
+			offCols = append(offCols, k)
 		}
 		shuffled, err := ask(forecast.Shuffled(some, k))
 		if err != nil {
@@ -231,6 +239,14 @@ func (s *Service) prove(ctx context.Context, fc store.VisitForecast, pf *planFor
 			return s.internal(ctx, err)
 		}
 		p.Promos, p.PromoDrop = true, math.Max(0, base-forecast.AUC(some, shuffled))
+	}
+	// And the days off.
+	if len(offCols) > 0 {
+		shuffled, err := ask(forecast.ShuffledSet(some, offCols))
+		if err != nil {
+			return s.internal(ctx, err)
+		}
+		p.DaysOff, p.DaysOffDrop = true, math.Max(0, base-forecast.AUC(some, shuffled))
 	}
 	return nil
 }
@@ -257,6 +273,7 @@ func proofProto(p forecastProof) *mimirv1.VisitForecastProof {
 	}
 	out.Teachings = teachingsProto(p.Teachings)
 	out.PromoDrop, out.Promos = p.PromoDrop, p.Promos
+	out.DaysOffDrop, out.DaysOff = p.DaysOffDrop, p.DaysOff
 	return out
 }
 

@@ -20,6 +20,7 @@ import { PlanResults } from "../../../../components/PlanResults";
 import { TryVisitAPI } from "../../../../components/TryVisitAPI";
 import { StatTile, StatusPill } from "../../../../components/ui";
 import { ago, percent } from "../../../../lib/format";
+import { LeavePill, PlanDaysOffNote } from "../../../../components/DaysOff";
 import { planDays, planProgress, planStatus, planWaiting, repeatOf, repeatRequest, repeatText, visitsURL, weekdays, type Repeat } from "../../../../lib/visits";
 import { t } from "../../../../i18n";
 import { count } from "../../../../lib/templates";
@@ -96,6 +97,7 @@ function VisitPlanPage() {
       badge={<StatusPill tone={p.error || p.status === JobStatus.FAILED ? "bad" : busy ? "busy" : p.status === JobStatus.SUCCEEDED ? "ok" : "idle"}>{p.error || p.status === JobStatus.FAILED ? t("Failed") : busy ? t("Planning") : p.status === JobStatus.SUCCEEDED ? t("Ready") : t("Stopped")}</StatusPill>}
       intro={<>
         {planDays(p) || count(p.days, "day")}
+        {p.daysOffFrom && p.workDays > 0 ? " " + (p.workDays === 1 ? t("(1 working day)") : t("({n} working days)", { n: p.workDays })) : ""}
         {p.skipWeekdays.length > 0 ? t(", not on {n1}", { n1: p.skipWeekdays.map((d) => weekdays[d]).join(t(" or ")) }) : ""}{" "}{t("· customers from")}{" "}{p.sourceDetail}
         {" · "}{p.forecastId ? <>{t("ranked by")}{" "}<AnchorLink to="/visits/forecasts/$id" params={{ id: p.forecastId }}>{p.forecastName || t("a deleted order forecast")}</AnchorLink></> : p.modelId ? <>{t("ranked by")}{" "}<AnchorLink to="/models/$id" params={{ id: p.modelId }}>{p.modelName || t("a deleted model")}</AnchorLink></> : t("ranked by priority")}
         {p.skipVisitedDays > 0 ? t(" · leaves out customers visited in the last {skipVisitedDays} days", { skipVisitedDays: p.skipVisitedDays }) : ""}
@@ -139,6 +141,7 @@ function VisitPlanPage() {
             <StatTile value={Number(p.needLook).toLocaleString()} label={t("need a look")} hint={Number(p.needLook) > 0 ? t("Filter them below") : undefined} />
           </SimpleGrid>
           {p.warnings.map((w) => <Alert key={w} color="orange" icon={<IconAlertCircle />}>{w}</Alert>)}
+          {p.daysOffFrom && <PlanDaysOffNote rows={p.daysOff} workDays={p.workDays} />}
           <Card withBorder padding="lg">
             <Stack gap="sm">
               {p.areas.length > 1 && (
@@ -158,7 +161,7 @@ function VisitPlanPage() {
               <Table.ScrollContainer minWidth={560}>
                 <Table fz="sm" highlightOnHover>
                   <Table.Thead>
-                    <Table.Tr><Table.Th>{t("Salesperson")}</Table.Th><Table.Th>{t("Area")}</Table.Th><Table.Th ta="right">{t("Customers")}</Table.Th><Table.Th ta="right">{t("Visits")}</Table.Th><Table.Th ta="right">{t("Km")}</Table.Th><Table.Th ta="right">{t("Covered")}</Table.Th><Table.Th>{t("Note")}</Table.Th><Table.Th w={44} /></Table.Tr>
+                    <Table.Tr><Table.Th>{t("Salesperson")}</Table.Th><Table.Th>{t("Area")}</Table.Th><Table.Th ta="right">{t("Customers")}</Table.Th><Table.Th ta="right">{t("Visits")}</Table.Th><Table.Th ta="right">{t("Km")}</Table.Th><Table.Th ta="right">{t("Covered")}</Table.Th>{p.daysOffFrom && <Table.Th ta="right">{t("Days")}</Table.Th>}<Table.Th>{t("Note")}</Table.Th><Table.Th w={44} /></Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
                     {(people.data?.salespeople ?? []).map((sp) => (
@@ -169,7 +172,8 @@ function VisitPlanPage() {
                         <Table.Td ta="right">{sp.visits.toLocaleString()}</Table.Td>
                         <Table.Td ta="right">{Math.round(sp.km).toLocaleString()}</Table.Td>
                         <Table.Td ta="right">{sp.customers > 0 ? percent(sp.covered) : ""}</Table.Td>
-                        <Table.Td>{sp.problem && <StatusPill tone="warn">{sp.problem}</StatusPill>}</Table.Td>
+                        {p.daysOffFrom && <Table.Td ta="right">{t("{w} of {n}", { w: sp.workDays, n: p.workDays })}</Table.Td>}
+                        <Table.Td>{sp.problem ? <StatusPill tone="warn">{sp.problem}</StatusPill> : <LeavePill rows={sp.daysOff} />}</Table.Td>
                         <Table.Td>
                           <Tooltip label={t("Try the API for {name}", { name: sp.name || sp.id })} withArrow>
                             <ActionIcon variant="subtle" color="gray" aria-label={t("Try the API for {name}", { name: sp.name || sp.id })} onClick={() => setTryAPI({ open: true, who: sp.id })}><IconApi size={18} /></ActionIcon>

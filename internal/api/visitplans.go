@@ -64,6 +64,8 @@ type planSources struct {
 	// they came as a table.
 	keepSalespeople []byte
 	source          string
+	// daysOff are the plan's days off, when it has a days-off list.
+	daysOff []forecast.DayOff
 }
 
 // planSettings reads and checks what a plan is asked to do, fetching its
@@ -237,6 +239,9 @@ func (s *Service) planSettings(ctx context.Context, msg *mimirv1.VisitPlanSettin
 	if why := checkCustomerHeader(header, model, len(out.salespeople), out.forecast != nil); why != "" {
 		return planSources{}, invalid("%s", why)
 	}
+	if out.daysOff, err = s.planDaysOffSettings(ctx, msg, &set, conn, out.forecast); err != nil {
+		return planSources{}, err
+	}
 	out.plan.Settings = set
 	return out, nil
 }
@@ -268,7 +273,7 @@ func (s *Service) SimulateVisitPlan(ctx context.Context, req *connect.Request[mi
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.makePlan(ctx, planInput{settings: src.plan.Settings, model: src.model, forecast: src.forecast, customers: src.customers, salespeople: src.salespeople, now: time.Now()})
+	out, err := s.makePlan(ctx, planInput{settings: src.plan.Settings, model: src.model, forecast: src.forecast, customers: src.customers, salespeople: src.salespeople, daysOff: src.daysOff, now: time.Now()})
 	var pf planFailure
 	switch {
 	case errors.As(err, &pf):
@@ -662,6 +667,7 @@ func visitPlanProto(plan store.VisitPlan, modelName, sourceDetail string) *mimir
 		CreatedBy: plan.CreatedBy, CreateTime: timestamppb.New(plan.Created), RepeatSeconds: plan.RepeatSeconds, Runs: int32(plan.Runs),
 		UseCustomerColumns: set.UseCustomerColumns,
 		OfferScope:         set.OfferScope, OfferKm: set.OfferKm, OfferBranch: set.OfferBranch, OfferSameKind: set.OfferSameKind,
+		DaysOffFrom: set.DaysOffFrom, DaysOffQuery: set.DaysOffQuery, DaysOff: daysOffProto(sum.DaysOff), WorkDays: int32(sum.WorkDays),
 	}
 	for _, d := range set.SkipWeekdays {
 		out.SkipWeekdays = append(out.SkipWeekdays, int32(d))
@@ -707,6 +713,7 @@ func planSalespersonProto(sp store.SalespersonPlan) *mimirv1.PlanSalesperson {
 	return &mimirv1.PlanSalesperson{
 		Id: sp.SalespersonID, Name: sp.Name, Area: sp.Area, Customers: int32(sp.Customers), Visits: int32(sp.Visits),
 		Km: sp.Km, Covered: sp.Covered, LikelyLeft: int32(sp.LikelyLeft), Problem: sp.Problem,
+		WorkDays: int32(sp.Detail.WorkDays), DaysOff: daysOffProto(sp.Detail.Off),
 	}
 }
 
@@ -1023,6 +1030,10 @@ func (s *Service) runVisitPlan(ctx context.Context, plan store.VisitPlan) {
 				fcast, failure = s.planForecastOf(ctx, fc)
 			}
 		}
+		var daysOff []forecast.DayOff
+		if failure == "" {
+			daysOff, failure = s.planDaysOff(ctx, plan, fcast)
+		}
 		if failure == "" {
 			last := time.Now()
 			progress := func(stage string, done, total int64) bool {
@@ -1039,7 +1050,7 @@ func (s *Service) runVisitPlan(ctx context.Context, plan store.VisitPlan) {
 				return true
 			}
 			var err error
-			out, err = s.makePlan(ctx, planInput{settings: plan.Settings, model: model, forecast: fcast, customers: customers, salespeople: people, now: time.Now(), progress: progress})
+			out, err = s.makePlan(ctx, planInput{settings: plan.Settings, model: model, forecast: fcast, customers: customers, salespeople: people, daysOff: daysOff, now: time.Now(), progress: progress})
 			var pf planFailure
 			switch {
 			case errors.As(err, &pf):

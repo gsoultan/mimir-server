@@ -62,7 +62,11 @@ type VisitPlan struct {
 	NeedLook    int64
 	Warnings    []string
 	// Areas is how many salespeople each area has, as jsonb.
-	Areas     storm.JSON
+	Areas storm.JSON
+	// DaysOff are the days off the last run kept clear, as jsonb, and
+	// WorkDays how many of its days were planned for everyone.
+	DaysOff   storm.JSON
+	WorkDays  int64
 	CreatedBy string
 	StartTime *time.Time
 	EndTime   *time.Time
@@ -104,6 +108,8 @@ func (p *VisitPlan) Schema(t *storm.Table) {
 	t.Col(&p.NeedLook).Default("0")
 	t.Col(&p.Warnings).Default("'{}'")
 	t.Col(&p.Areas).Default("'[]'")
+	t.Col(&p.DaysOff).Default("'[]'")
+	t.Col(&p.WorkDays).Default("0")
 	t.Col(&p.CreatedBy).Default("''").Immutable()
 	t.Col(&p.RepeatSeconds).Default("0")
 	t.Col(&p.Schedule).Default("'{}'")
