@@ -138,6 +138,7 @@ func reportProto(r *store.Report) *mimirv1.RunReport {
 		}
 		out.Method = sm
 	}
+	out.Story = storyProto(r.Story)
 	for _, s := range r.Spots {
 		out.Spots = append(out.Spots, &mimirv1.MapSpot{X: s.X, Y: s.Y, Tag: s.Tag})
 	}
@@ -234,4 +235,43 @@ func fillBases(out *mimirv1.RunReport) {
 			}
 		}
 	}
+}
+
+// storyProto is a run's story as the API sends it.
+func storyProto(s *store.Story) *mimirv1.RunStory {
+	if s == nil {
+		return nil
+	}
+	out := &mimirv1.RunStory{Rows: int64(s.Rows), Kept: int64(s.Kept), KeptBy: s.KeptBy, Answer: s.Answer, Mean: s.Mean,
+		Labels: s.Labels, Shares: s.Shares, Focus: int32(s.Focus), Family: s.Family, Trees: int32(s.Trees)}
+	for _, c := range s.Columns {
+		out.Columns = append(out.Columns, &mimirv1.StoryColumn{Name: c.Name, Kind: c.Kind})
+	}
+	for _, t := range s.Drawn {
+		st := &mimirv1.StoryTree{}
+		for _, n := range t.Nodes {
+			st.Nodes = append(st.Nodes, &mimirv1.StoryNode{Column: n.Column, At: n.At, In: n.In, Is: n.Is, Left: int32(n.Left), Right: int32(n.Right), Rows: int64(n.Rows), Value: n.Value})
+		}
+		for _, p := range t.Paths {
+			st.Paths = append(st.Paths, int32(p))
+		}
+		out.Drawn = append(out.Drawn, st)
+	}
+	for _, w := range s.Weights {
+		out.Weights = append(out.Weights, &mimirv1.StoryWeight{Column: w.Column, Value: w.Value, Per: w.Per, Weight: w.Weight})
+	}
+	if m := s.Map; m != nil {
+		sm := &mimirv1.StoryMap{X: m.X, Y: m.Y}
+		for _, p := range m.Points {
+			sm.Points = append(sm.Points, &mimirv1.StoryPoint{X: p.X, Y: p.Y, A: p.A})
+		}
+		out.Map = sm
+	}
+	for _, c := range s.Clues {
+		out.Clues = append(out.Clues, &mimirv1.StoryClue{Column: c.Column, Value: c.Value, Above: c.Above, Mean: c.Mean, Times: c.Times})
+	}
+	for _, e := range s.Examples {
+		out.Examples = append(out.Examples, &mimirv1.StoryRow{Cells: e.Cells, Answer: e.Answer, Guess: e.Guess})
+	}
+	return out
 }
