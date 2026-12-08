@@ -1,7 +1,7 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useMutation } from "@connectrpc/connect-query";
 import {
-  ActionIcon, Alert, Anchor, Button, Card, Chip, Group, NumberInput, Paper, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Textarea, TextInput, Title,
+  ActionIcon, Alert, Anchor, Autocomplete, Button, Card, Checkbox, Chip, Group, NumberInput, Paper, Radio, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Textarea, TextInput, Title,
 } from "@mantine/core";
 import { Dropzone } from "@mantine/dropzone";
 import { notifications } from "@mantine/notifications";
@@ -177,6 +177,11 @@ function NewVisitPlan() {
   const [name, setName] = useState("");
   const [ownColumns, setOwnColumns] = useState(false);
   const [preview, setPreview] = useState<SimulateVisitPlanResponse>();
+  // Offer too: whom each customer is compared with.
+  const [offerScope, setOfferScope] = useState("");
+  const [offerKm, setOfferKm] = useState<number>(30);
+  const [offerBranch, setOfferBranch] = useState("");
+  const [offerSameKind, setOfferSameKind] = useState(false);
 
   const usesDB = source === "database" || peopleSource === "database";
   const peopleDB = source === "database" && peopleSource === "database";
@@ -201,6 +206,10 @@ function NewVisitPlan() {
     skipWeekdays: skip.map(Number),
     skipVisitedDays: skipVisited,
     visitMinutes,
+    offerScope: forecastId ? offerScope : "",
+    offerKm: forecastId && offerScope === "near" ? offerKm : 0,
+    offerBranch: forecastId && offerScope === "branch" ? offerBranch.trim() : "",
+    offerSameKind: !!forecastId && offerSameKind,
   });
   const simulate = useMutation(VisitService.method.simulateVisitPlan, { onSuccess: setPreview });
   const create = useMutation(VisitService.method.createVisitPlan, {
@@ -346,6 +355,20 @@ function NewVisitPlan() {
         </Stack>
       </Card>
 
+      {forecastId && (
+        <OfferTooCard
+          kinds={readyForecasts.find((f) => f.id === forecastId)?.findings}
+          areas={peopleSource === "typed" ? typed.map((p) => p.area.trim()).filter(Boolean) : []}
+          scope={offerScope} km={offerKm} branch={offerBranch} sameKind={offerSameKind}
+          onChange={(o) => {
+            if (o.scope !== undefined) setOfferScope(o.scope);
+            if (o.km !== undefined) setOfferKm(o.km);
+            if (o.branch !== undefined) setOfferBranch(o.branch);
+            if (o.sameKind !== undefined) setOfferSameKind(o.sameKind);
+            changed();
+          }} />
+      )}
+
       <Card withBorder padding="lg">
         <Stack gap="md">
           <Title order={2}>{t("The days")}</Title>
@@ -387,6 +410,50 @@ function NewVisitPlan() {
       </Group>
       <Text size="xs" c="dimmed" ta="right">{t("Try it plans up to 20,000 customers and 100 salespeople and keeps nothing. Make the plan has no such limit and runs in the background.")}</Text>
     </Page>
+  );
+}
+
+type OfferChange = { scope?: string; km?: number; branch?: string; sameKind?: boolean };
+
+// OfferTooCard says whom Offer too compares each customer with: everyone,
+// the customers within some km, or a branch; and whether only customers of
+// the same kind count.
+function OfferTooCard({ kinds, areas, scope, km, branch, sameKind, onChange }: {
+  kinds?: { kinds: number; kindColumn: string; kindIgnored: boolean };
+  areas: string[]; scope: string; km: number; branch: string; sameKind: boolean; onChange: (o: OfferChange) => void;
+}) {
+  const hasKinds = !!kinds && kinds.kinds > 0;
+  return (
+    <Card withBorder padding="lg">
+      <Stack gap="md">
+        <Stack gap={4}>
+          <Title order={2}>{t("Offer too")}</Title>
+          <Text size="sm" c="dimmed">{t("Each visit can suggest products, and promos, the customer doesn't buy yet but customers like them do. Choose whom they are compared with.")}</Text>
+        </Stack>
+        <Radio.Group value={scope} onChange={(v) => onChange({ scope: v })} label={t("Compare with")}>
+          <Stack gap="sm" mt={6}>
+            <Radio value="" label={t("Everyone")} description={t("All customers in the forecast. Without same kind, this suggests what goes together with what they already buy.")} />
+            <Radio value="near" label={t("Customers nearby")} description={t("Those within a distance of each customer, by their latitude and longitude.")} />
+            {scope === "near" && (
+              <NumberInput ml={30} maw={220} label={t("Within")} rightSection={<Text size="sm" c="dimmed" pr="sm">km</Text>} rightSectionWidth={40} min={1} max={200}
+                value={km} onChange={(v) => onChange({ km: typeof v === "number" ? v : 30 })} />
+            )}
+            <Radio value="branch" label={t("Customers in a branch")} description={t("From a branch column in the customers or orders, or the salesperson's area.")} />
+            {scope === "branch" && (
+              <Autocomplete ml={30} maw={320} label={t("Branch")} placeholder={t("Each customer's own branch")} data={[...new Set(areas)]}
+                description={t("Leave it empty to compare each customer with their own branch, or name one, such as Bandung, to compare everyone with it.")}
+                value={branch} onChange={(v) => onChange({ branch: v })} maxLength={100} />
+            )}
+          </Stack>
+        </Radio.Group>
+        <Checkbox checked={sameKind} onChange={(e) => onChange({ sameKind: e.currentTarget.checked })}
+          label={t("Only customers of the same kind")}
+          description={hasKinds
+            ? t("Kinds come from the {column} column of the orders: {n} kinds.", { column: kinds!.kindColumn, n: kinds!.kinds })
+            : t("Add a customer_category column, such as minimarket or warung, to the orders or the customers.")} />
+        <Text size="xs" c="dimmed">{t("With fewer than 5 customers to compare with, the group widens, and the reason says so.")}</Text>
+      </Stack>
+    </Card>
   );
 }
 

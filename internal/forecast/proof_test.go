@@ -33,7 +33,7 @@ func TestAUC(t *testing.T) {
 
 func TestBacktestAndProve(t *testing.T) {
 	today := Day(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
-	orders, visits := Example(today)
+	orders, visits, _ := Example(today)
 	h, err := Read(orders, visits)
 	if err != nil {
 		t.Fatal(err)

@@ -41,6 +41,9 @@ type VisitForecast struct {
 	ConnectionID string
 	OrdersQuery  string
 	VisitsQuery  string
+	// PromosQuery reads the promo list from the database; an uploaded
+	// one is a file (VisitForecastPromosPath).
+	PromosQuery string
 	// Findings are what the history showed, as JSON.
 	Findings []byte
 	// ChanceJobID and AmountJobID are the last teaching's runs;
@@ -83,13 +86,19 @@ func (s *Store) VisitForecastVisitsPath(id string) string {
 	return filepath.Join(s.VisitForecastDir(), id+".visits.csv")
 }
 
+// VisitForecastPromosPath is where a forecast's uploaded promo list is
+// kept.
+func (s *Store) VisitForecastPromosPath(id string) string {
+	return filepath.Join(s.VisitForecastDir(), id+".promos.csv")
+}
+
 func (s *Store) fromVisitForecast(r visitforecast.Row) (VisitForecast, error) {
 	dsn, err := s.openSecret(r.Dsn, visitForecastContext(r.ID))
 	if err != nil {
 		return VisitForecast{}, err
 	}
 	return VisitForecast{
-		ID: r.ID, Name: r.Name, Driver: r.Driver, DSN: dsn, ConnectionID: r.ConnectionID, OrdersQuery: r.OrdersQuery, VisitsQuery: r.VisitsQuery,
+		ID: r.ID, Name: r.Name, Driver: r.Driver, DSN: dsn, ConnectionID: r.ConnectionID, OrdersQuery: r.OrdersQuery, VisitsQuery: r.VisitsQuery, PromosQuery: r.PromosQuery,
 		Findings: r.Findings, ChanceJobID: r.ChanceJobID, AmountJobID: r.AmountJobID,
 		ChanceModelID: r.ChanceModelID, AmountModelID: r.AmountModelID, Error: r.Error, CreatedBy: r.CreatedBy,
 		Created: r.CreateTime.UTC(), TaughtAt: timeOf(r.TaughtAt), Teaches: r.Teaches,
@@ -99,8 +108,8 @@ func (s *Store) fromVisitForecast(r visitforecast.Row) (VisitForecast, error) {
 }
 
 // CreateVisitForecast saves a forecast, filling in ID and Created.
-// orders and visits, when set, are uploads kept as files.
-func (s *Store) CreateVisitForecast(ctx context.Context, f VisitForecast, orders, visits []byte) (VisitForecast, error) {
+// orders, visits and promos, when set, are uploads kept as files.
+func (s *Store) CreateVisitForecast(ctx context.Context, f VisitForecast, orders, visits, promos []byte) (VisitForecast, error) {
 	id, err := newID()
 	if err != nil {
 		return VisitForecast{}, err
@@ -115,7 +124,7 @@ func (s *Store) CreateVisitForecast(ctx context.Context, f VisitForecast, orders
 	if err := os.MkdirAll(s.VisitForecastDir(), 0o700); err != nil {
 		return VisitForecast{}, fmt.Errorf("store: visit forecast folder: %w", err)
 	}
-	for path, b := range map[string][]byte{s.VisitForecastOrdersPath(id): orders, s.VisitForecastVisitsPath(id): visits} {
+	for path, b := range map[string][]byte{s.VisitForecastOrdersPath(id): orders, s.VisitForecastVisitsPath(id): visits, s.VisitForecastPromosPath(id): promos} {
 		if b == nil {
 			continue
 		}
@@ -139,6 +148,7 @@ func (s *Store) CreateVisitForecast(ctx context.Context, f VisitForecast, orders
 	n.SetConnectionID(f.ConnectionID)
 	n.SetOrdersQuery(f.OrdersQuery)
 	n.SetVisitsQuery(f.VisitsQuery)
+	n.SetPromosQuery(f.PromosQuery)
 	n.SetFindings(f.Findings)
 	n.SetCreatedBy(f.CreatedBy)
 	n.SetRepeatSeconds(f.RepeatSeconds)
@@ -235,17 +245,23 @@ func (s *Store) SetVisitForecastRepeat(ctx context.Context, id string, seconds i
 	return forecastUpdate(ctx, s, m)
 }
 
-// RenewVisitForecastFiles replaces an uploaded forecast's orders, and its
-// visits when given (nil keeps the old ones), and records the findings
-// read from them.
-func (s *Store) RenewVisitForecastFiles(ctx context.Context, id string, orders, visits, findings []byte) error {
-	for path, b := range map[string][]byte{s.VisitForecastOrdersPath(id): orders, s.VisitForecastVisitsPath(id): visits} {
+// RenewVisitForecastFiles replaces a forecast's uploaded orders, visits
+// and promo list, each when given (nil keeps the old one), and records
+// the findings read from them.
+func (s *Store) RenewVisitForecastFiles(ctx context.Context, id string, orders, visits, promos, findings []byte) error {
+	if err := os.MkdirAll(s.VisitForecastDir(), 0o700); err != nil {
+		return fmt.Errorf("store: visit forecast folder: %w", err)
+	}
+	for path, b := range map[string][]byte{s.VisitForecastOrdersPath(id): orders, s.VisitForecastVisitsPath(id): visits, s.VisitForecastPromosPath(id): promos} {
 		if b == nil {
 			continue
 		}
 		if err := writeFileAtomic(path, b); err != nil {
 			return fmt.Errorf("store: write visit forecast rows: %w", err)
 		}
+	}
+	if findings == nil {
+		return nil
 	}
 	return s.SetVisitForecastFindings(ctx, id, findings)
 }
@@ -312,7 +328,7 @@ func (s *Store) DeleteVisitForecast(ctx context.Context, id string) error {
 }
 
 func (s *Store) removeVisitForecastFiles(id string) error {
-	for _, p := range []string{s.VisitForecastOrdersPath(id), s.VisitForecastVisitsPath(id)} {
+	for _, p := range []string{s.VisitForecastOrdersPath(id), s.VisitForecastVisitsPath(id), s.VisitForecastPromosPath(id)} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

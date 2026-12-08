@@ -52,10 +52,14 @@ func (s *Service) GetForecastCustomer(ctx context.Context, req *connect.Request[
 	from := today - storyDays
 	out := &mimirv1.ForecastCustomer{Id: id, From: forecast.Date(from), To: forecast.Date(today - 1)}
 	if c := h.Customers[id]; c != nil {
-		out.Found = true
+		out.Found, out.Kind = true, c.Kind
 		for _, o := range c.Orders {
 			if o.Day >= from && o.Day < today {
-				out.Orders = append(out.Orders, &mimirv1.StoryOrder{Date: forecast.Date(o.Day), Amount: o.Amount})
+				so := &mimirv1.StoryOrder{Date: forecast.Date(o.Day), Amount: o.Amount}
+				if len(o.Promos) > 0 {
+					so.Promo = o.Promos[0]
+				}
+				out.Orders = append(out.Orders, so)
 			}
 		}
 		for _, v := range c.Visits {
@@ -65,7 +69,8 @@ func (s *Service) GetForecastCustomer(ctx context.Context, req *connect.Request[
 		}
 	}
 	o := h.Outlook(id, today, forecast.MaxWindow)
-	out.Reason, out.TrendPct, out.AvgAmount = o.Reason, math.Round(o.Trend), math.Round(o.AvgAmount)
+	out.Reason, out.ReasonParts = forecast.Word(req.Msg.GetLanguage(), o.Parts), reasonPartsProto(o.Parts)
+	out.TrendPct, out.AvgAmount = math.Round(o.Trend), math.Round(o.AvgAmount)
 	if o.Gap > 0 && o.Gap < storyDays && o.SinceOrder < storyDays {
 		out.UsualGapDays = math.Round(o.Gap*10) / 10
 		out.NextDue = forecast.Date(today + int(math.Round(o.Gap-o.SinceOrder)))
