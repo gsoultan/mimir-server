@@ -369,6 +369,7 @@ var auto = &Learner{
 		if err != nil {
 			return nil, "", err
 		}
+		noteSearch(&shape, r)
 		s, err := shapeJSON(shape)
 		return mod, s, err
 	},
@@ -401,10 +402,13 @@ func autoModule(best tabular.Model, classes int) (nn.Module, autoShape, error) {
 	case *automl.Blend:
 		s := autoShape{Kind: "stack", Classes: classes}
 		var parts []nn.Module
-		for _, p := range m.Models {
+		for i, p := range m.Models {
 			mod, ps, err := autoModule(p, classes)
 			if err != nil {
 				return nil, s, err
+			}
+			if i < len(m.Members) && i < len(m.Weights) {
+				ps.Family, ps.Weight = m.Members[i].Family, m.Weights[i]
 			}
 			parts, s.Parts = append(parts, mod), append(s.Parts, ps)
 		}
@@ -455,6 +459,89 @@ type autoShape struct {
 	// Classes the categories it picks between, 0 for a number.
 	Parts   []autoShape `json:"parts,omitempty"`
 	Classes int         `json:"classes,omitempty"`
+
+	// What the search found, for people to read; building the module
+	// doesn't need it. Family is the search's name for the kind kept
+	// ("boost", "forest", "linear", "svm", "knn", "bayes" or
+	// "stack"), Weight a blended part's share, Tried every way it scored,
+	// best first, and Metric what Score in Tried is.
+	Family string      `json:"family,omitempty"`
+	Weight float64     `json:"weight,omitempty"`
+	Tried  []AutoTrial `json:"tried,omitempty"`
+	Metric string      `json:"metric,omitempty"`
+}
+
+// AutoTrial is one way an automatic search tried and how it scored on
+// rows it didn't learn from.
+type AutoTrial struct {
+	// Family is "boost", "forest", "linear", "svm", "knn" or
+	// "bayes", and Settings its settings by option name.
+	Family   string             `json:"family"`
+	Settings map[string]float64 `json:"settings,omitempty"`
+	// Score is log loss or RMSE, lower better; Plain the share right
+	// (picking a label) or R² (a number), higher better.
+	Score  float64 `json:"score"`
+	Plain  float64 `json:"plain"`
+	Millis int64   `json:"ms"`
+	// Failed says it couldn't be fit, so it has no score.
+	Failed bool `json:"failed,omitempty"`
+}
+
+// AutoPart is one kind an automatic search kept and its share of the
+// answer.
+type AutoPart struct {
+	Family string
+	Weight float64
+	Trees  int
+}
+
+// AutoPick is what an automatic search kept and what it tried.
+type AutoPick struct {
+	// Family is the kind kept, "stack" for a blend of Parts.
+	Family string
+	Parts  []AutoPart
+	// Trees is how many trees a tree model kept has.
+	Trees  int
+	Tried  []AutoTrial
+	Metric string
+}
+
+// AutoPickOf reads what an automatic search kept from a model's shape;
+// false when the shape isn't one, or is from before searches noted it.
+func AutoPickOf(shape string) (AutoPick, bool) {
+	var s autoShape
+	if err := json.Unmarshal([]byte(shape), &s); err != nil || s.Family == "" {
+		return AutoPick{}, false
+	}
+	p := AutoPick{Family: s.Family, Tried: s.Tried, Metric: s.Metric}
+	if s.Tree != nil {
+		p.Trees = s.Tree.Trees
+	}
+	for _, part := range s.Parts {
+		ap := AutoPart{Family: part.Family, Weight: part.Weight}
+		if part.Tree != nil {
+			ap.Trees = part.Tree.Trees
+		}
+		p.Parts = append(p.Parts, ap)
+	}
+	return p, true
+}
+
+// noteSearch adds what search r found to its kept model's shape.
+func noteSearch(s *autoShape, r *automl.Result) {
+	s.Family, s.Metric = r.Winner.Family, r.Metric
+	for _, t := range r.Trials {
+		at := AutoTrial{Family: t.Family, Settings: t.Settings, Score: finite(t.Score), Plain: finite(t.Plain), Millis: t.Millis, Failed: t.Err != nil}
+		s.Tried = append(s.Tried, at)
+	}
+}
+
+// finite is v, or 0 when JSON can't hold it.
+func finite(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
 }
 
 func ptr[T any](v T) *T { return &v }

@@ -14,6 +14,7 @@ import { ago, bytes } from "../../../lib/format";
 import { forecastModels, forecastState, forecastTone } from "../../../lib/forecasts";
 import { answerWord, rightWord } from "../../../lib/models";
 import { forecastKey, usedBySummary, useUsedBy } from "../../../lib/usedby";
+import { learnsWith } from "../../../lib/algorithms";
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/models/")({
@@ -129,6 +130,7 @@ function Models() {
                     <StatusPill tone={dropped(i) ? "warn" : "ok"}>{dropped(i) ? t("Needs a look") : t("Ready")}</StatusPill>
                   </Group>
                   <Text size="sm" c="dimmed">{answerWord(archOf(m), m)} · {bytes(m.sizeBytes)}</Text>
+                  <Text size="xs" c="dimmed">{t("Learns with: {kind}", { kind: learnsWith(archOf(m)) })}</Text>
                   {m.description && <Text size="sm" mt="xs" lineClamp={2}>{m.description}</Text>}
                   <Text size="xs" c="dimmed" mt="xs">{t("Added")}{" "}{ago(m.createTime)}{usedBySummary(usedBy.get(m.id)) && ` · ${usedBySummary(usedBy.get(m.id))}`}</Text>
                   <Group mt="md" gap="xs" className="mt-auto pt-3">
@@ -145,6 +147,7 @@ function Models() {
                   <Table.Tr>
                     <Table.Th>{t("Name")}</Table.Th>
                     <Table.Th visibleFrom="sm">{t("Answers")}</Table.Th>
+                    <Table.Th visibleFrom="md">{t("How it learns")}</Table.Th>
                     <Table.Th visibleFrom="md">{t("Right")}</Table.Th>
                     <Table.Th visibleFrom="lg">{t("Used by")}</Table.Th>
                     <Table.Th>{t("Status")}</Table.Th>
@@ -160,6 +163,7 @@ function Models() {
                         <Text size="xs" c="dimmed" lineClamp={1}>{t("Who will order in the coming days, and how much")}</Text>
                       </Table.Td>
                       <Table.Td visibleFrom="sm" c="dimmed">{t("Who will order")}</Table.Td>
+                      <Table.Td visibleFrom="md" c="dimmed">{t("Forecast")}</Table.Td>
                       <Table.Td visibleFrom="md">{f.ready && f.chanceScore > 0 ? t("{n} of 100", { n: Math.round(f.chanceScore * 100) }) : <Text c="dimmed" span>–</Text>}</Table.Td>
                       <Table.Td visibleFrom="lg"><UsedCell text={usedBySummary(usedBy.get(forecastKey(f.id)))} /></Table.Td>
                       <Table.Td><StatusPill tone={forecastTone(f)}>{forecastWord(f)}</StatusPill></Table.Td>
@@ -186,6 +190,7 @@ function Models() {
                           <Text size="xs" c="dimmed" lineClamp={1}>{m.description || bytes(m.sizeBytes)}</Text>
                         </Table.Td>
                         <Table.Td visibleFrom="sm" c="dimmed">{answerWord(arch, m)}</Table.Td>
+                        <Table.Td visibleFrom="md" c="dimmed"><Text size="sm" lineClamp={2}>{learnsWith(arch)}</Text></Table.Td>
                         <Table.Td visibleFrom="md">{rightWord(m, arch) || <Text c="dimmed" span>–</Text>}</Table.Td>
                         <Table.Td visibleFrom="lg"><UsedCell text={usedBySummary(usedBy.get(m.id))} /></Table.Td>
                         <Table.Td><StatusPill tone={dropped(i) ? "warn" : "ok"}>{dropped(i) ? t("Needs a look") : t("Ready")}</StatusPill></Table.Td>

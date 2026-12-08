@@ -109,6 +109,20 @@ func TestLearnersFitAndServe(t *testing.T) {
 			} else if r.Kind != "class" || len(r.Classes) < 2 || math.Abs(r.Accuracy-ep.Accuracy) > 1e-3 {
 				t.Errorf("report kind %q, %d classes, accuracy %v for epoch accuracy %v", r.Kind, len(r.Classes), r.Accuracy, ep.Accuracy)
 			}
+			// It says how it did on the rows it learned from too, and an
+			// automatic search what it kept and tried.
+			if r := res.Report; r != nil && (r.Taught == nil || r.Taught.Examples == 0) {
+				t.Errorf("no scores on the rows it learned from: %+v", r.Taught)
+			}
+			if r := res.Report; r != nil && strings.HasSuffix(tc.name, "-auto") {
+				if m := r.Method; m == nil || m.Kind == "" || len(m.Trials) < 2 || m.Metric == "" {
+					t.Errorf("method %+v", m)
+				} else if m.Kind == "stack" && len(m.Parts) < 2 {
+					t.Errorf("a blend of %d parts", len(m.Parts))
+				}
+			} else if r != nil && r.Method != nil {
+				t.Errorf("method %+v for %s", r.Method, tc.name)
+			}
 
 			// The saved weights rebuild into a model that answers alike.
 			mod, err := runtime.Build(a, res.Spec, res.Weights)

@@ -15,6 +15,7 @@ package api
 import (
 	"context"
 	"errors"
+	"math"
 
 	"connectrpc.com/connect"
 
@@ -121,6 +122,21 @@ func reportProto(r *store.Report) *mimirv1.RunReport {
 		PlanLogged: r.PlanLogged, PlanValue: r.PlanValue, PlanLow: r.PlanLow, PlanHigh: r.PlanHigh,
 		PlanEffective: r.PlanEffective, PlanAgrees: r.PlanAgrees, PlanSteps: r.PlanSteps,
 		Across: r.Across, Up: r.Up, Tag: r.Tag, Shown: r.Shown,
+		Mape: r.MAPE, BaseMae: r.BaseMAE, BaseRmse: r.BaseRMSE, BaseMape: r.BaseMAPE, BaseWithin10: r.BaseWithin10,
+		BalancedAccuracy: r.BalancedAccuracy, Auc: r.AUC, BaseLogLoss: r.BaseLogLoss,
+	}
+	if t := r.Taught; t != nil {
+		out.Taught = &mimirv1.TaughtScores{Examples: int64(t.Examples), Accuracy: t.Accuracy, BalancedAccuracy: t.BalancedAccuracy, Mae: t.MAE, R2: t.R2}
+	}
+	if m := r.Method; m != nil {
+		sm := &mimirv1.SearchMethod{Kind: m.Kind, Trees: int32(m.Trees), Metric: m.Metric}
+		for _, p := range m.Parts {
+			sm.Parts = append(sm.Parts, &mimirv1.SearchPart{Kind: p.Kind, Weight: p.Weight, Trees: int32(p.Trees)})
+		}
+		for _, t := range m.Trials {
+			sm.Trials = append(sm.Trials, &mimirv1.SearchTrial{Kind: t.Kind, Settings: t.Settings, Score: t.Score, Plain: t.Plain, Millis: t.Millis, Failed: t.Failed})
+		}
+		out.Method = sm
 	}
 	for _, s := range r.Spots {
 		out.Spots = append(out.Spots, &mimirv1.MapSpot{X: s.X, Y: s.Y, Tag: s.Tag})
@@ -164,5 +180,58 @@ func reportProto(r *store.Report) *mimirv1.RunReport {
 		}
 		out.Study = sr
 	}
+	fillBases(out)
 	return out
+}
+
+// fillBases works out, for runs scored before reports kept them, the
+// scores to judge a model against that its other scores give exactly.
+func fillBases(out *mimirv1.RunReport) {
+	if out.BaseRmse == 0 && out.Rmse > 0 && out.R2 < 1 {
+		// R² = 1 − MSE / the spread, so the spread is MSE / (1 − R²).
+		out.BaseRmse = out.Rmse / math.Sqrt(1-out.R2)
+	}
+	if out.Kind != "class" && out.Kind != "ranked" {
+		return
+	}
+	if out.BalancedAccuracy == 0 {
+		var sum float64
+		var n int
+		for _, c := range out.Classes {
+			if c.Support > 0 {
+				sum, n = sum+c.Recall, n+1
+			}
+		}
+		if n > 0 {
+			out.BalancedAccuracy = sum / float64(n)
+		}
+	}
+	if out.Auc == 0 {
+		if len(out.Classes) == 2 {
+			out.Auc = out.Classes[1].Auc
+		} else {
+			var sum float64
+			var n int
+			for _, c := range out.Classes {
+				if c.Auc > 0 {
+					sum, n = sum+c.Auc, n+1
+				}
+			}
+			if n > 0 {
+				out.Auc = sum / float64(n)
+			}
+		}
+	}
+	if out.BaseLogLoss == 0 {
+		var total float64
+		for _, c := range out.Classes {
+			total += float64(c.Support)
+		}
+		for _, c := range out.Classes {
+			if c.Support > 0 && total > 0 {
+				p := float64(c.Support) / total
+				out.BaseLogLoss -= p * math.Log(p)
+			}
+		}
+	}
 }

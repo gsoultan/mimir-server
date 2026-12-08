@@ -10,7 +10,7 @@ import { z } from "zod";
 
 import { message } from "../../../api/client";
 import { ModelService } from "../../../api/gen/mimir/v1/model_pb";
-import { allModelQueries, getModel, listArchitectures, listVisitForecasts, modelQuality, modelReviews, whoAmI } from "../../../api/queries";
+import { allModelQueries, getJob, getModel, listArchitectures, listVisitForecasts, modelQuality, modelReviews, whoAmI } from "../../../api/queries";
 import { forecastModels } from "../../../lib/forecasts";
 import { ButtonLink } from "../../../components/links";
 import { CodeBlock } from "../../../components/CodeBlock";
@@ -31,11 +31,15 @@ import { ColumnsThatMatter } from "../../../components/Why";
 import { FairAcrossGroups } from "../../../components/Fairness";
 import { ReviewQueue } from "../../../components/Review";
 import { StatTile, StatusPill } from "../../../components/ui";
+import { HowItLearns } from "../../../components/HowItLearns";
+import { RunReport } from "../../../components/RunReport";
+import { GradePill } from "../../../components/TestScores";
+import { gradeWord as gradeWordOf, overall } from "../../../lib/grade";
 import { UsedBy } from "../../../components/UsedBy";
 import { useUsedBy } from "../../../lib/usedby";
 import { t } from "../../../i18n";
 
-const tabs = ["overview", "review", "use", "versions", "runs", "settings"] as const;
+const tabs = ["overview", "scores", "review", "use", "versions", "runs", "settings"] as const;
 type Tab = (typeof tabs)[number];
 
 export const Route = createFileRoute("/_app/models/$id")({
@@ -124,6 +128,11 @@ function ModelDetails() {
   const answer = arch?.output === "outline" ? t("You get back an outline: for each pixel of the photo stretched to width by height, row by row, 0 for nothing or the place of its label among {n1}, counting from 1, and how much of the photo each covers.", { n1: m.labels.join(", ") }) : arch?.output === "details" ? t("You get back details: for each of {n1}, the text as the message writes it (empty when it doesn't hold it), where it starts and ends in characters, and how sure the model is.", { n1: m.labels.join(", ") }) : arch?.output === "boxes" ? t("You get back boxes: each thing found, its score, and where it is as shares of the photo (left, top, width, height).") : number ? t("You get back a number in value.") : arch?.output === "numbers" ? t("You get back a number for each of {n1}, in that order, in output; value is the first.", { n1: m.labels.join(", ") }) : t("You get back the likeliest of: {n1}.", { n1: m.labels.join(", ") });
 
   const { data: quality } = useQuery(modelQuality(m.id));
+  // The run that taught it holds its test scores and, for "Best of
+  // several", what it tried.
+  const { data: job } = useQuery({ ...getJob(m.jobId), enabled: m.jobId !== "" });
+  const report = job?.job?.report;
+  const grade = report ? overall(report) : undefined;
   const { data: forecasts } = useQuery(listVisitForecasts);
   const tab = search.tab ?? "overview";
   const setTab = (t: string | null) => void navigate({ to: "/models/$id", params: { id }, search: { tab: (t ?? "overview") as Tab }, replace: true });
@@ -153,6 +162,7 @@ function ModelDetails() {
       <Tabs value={tab} onChange={setTab} keepMounted={false}>
         <Tabs.List mb="lg">
           <Tabs.Tab value="overview">{t("Overview")}</Tabs.Tab>
+          {report && <Tabs.Tab value="scores" rightSection={grade ? <GradePill grade={grade.grade} /> : undefined}>{report.kind === "groups" ? t("How the groups came out") : t("Test scores")}</Tabs.Tab>}
           {picks && <Tabs.Tab value="review" rightSection={waiting > 0 ? <Badge size="sm" variant="light" circle={waiting < 10}>{waiting > 99 ? "99+" : waiting}</Badge> : undefined}>{t("Check answers")}</Tabs.Tab>}
           <Tabs.Tab value="use">{t("Use from your app")}</Tabs.Tab>
           <Tabs.Tab value="versions">{t("Versions")}</Tabs.Tab>
@@ -160,13 +170,22 @@ function ModelDetails() {
           <Tabs.Tab value="settings">{canWrite ? t("Settings") : t("About")}</Tabs.Tab>
         </Tabs.List>
 
+        {report && (
+          <Tabs.Panel value="scores">
+            <Stack gap="md">
+              <Text size="sm" c="dimmed">{report.kind !== "groups" && report.kind !== "map" && <>{t("How it did on examples it never learned from, kept aside before teaching.")}{" "}</>}{m.jobId && <Link to="/training/$id" params={{ id: m.jobId }}>{t("See how it learned")}</Link>}</Text>
+              <RunReport report={report} />
+            </Stack>
+          </Tabs.Panel>
+        )}
+
         <Tabs.Panel value="overview">
           <Stack gap="lg">
             {!plain && (
               <SimpleGrid cols={{ base: 2, md: 4 }}>
                 <StatTile value={Number(quality?.weekAnswers ?? 0n).toLocaleString()} label={t("answers this week")} />
                 <StatTile value={checked > 0 ? `${Math.round((quality?.weekAccuracy ?? 0) * 100)} of 100` : "–"} label={number ? t("close this week") : t("right this week")} hint={checked > 0 ? t("of {n1} checked", { n1: checked.toLocaleString() }) : t("once apps send answers back")} />
-                <StatTile value={m.accuracy > 0 ? `${Math.round(m.accuracy * 100)} of 100` : "–"} label={t("when taught")} hint={m.jobId ? <Link to="/training/$id" params={{ id: m.jobId }}>{t("See how it learned")}</Link> : undefined} />
+                <StatTile value={m.accuracy > 0 ? `${Math.round(m.accuracy * 100)} of 100` : "–"} label={t("when taught")} hint={report ? <Link to="/models/$id" params={{ id: m.id }} search={{ tab: "scores" }}>{grade ? t("{word}: see the test scores", { word: gradeWordOf(grade.grade) }) : t("See the test scores")}</Link> : m.jobId ? <Link to="/training/$id" params={{ id: m.jobId }}>{t("See how it learned")}</Link> : undefined} />
                 <StatTile value={bytes(m.sizeBytes)} label={t("model size")} hint={arch?.title} />
               </SimpleGrid>
             )}
@@ -174,6 +193,7 @@ function ModelDetails() {
               {!plain && <InUse model={m} number={number} />}
               {explains(m, arch) && <ColumnsThatMatter model={m} />}
             </SimpleGrid>
+            {arch && arch.output !== "transcript" && arch.output !== "matches" && <HowItLearns arch={arch} report={report} />}
             {explains(m, arch) && m.jobId !== "" && <FairAcrossGroups model={m} />}
             {!plain && <WhereItLearns model={m} number={number} canWrite={canWrite} />}
             <UsedBy uses={usedBy.get(m.id) ?? []} />

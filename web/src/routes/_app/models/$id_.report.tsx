@@ -13,6 +13,9 @@ import { GroupScores, groupsIntro, worseText } from "../../../components/Fairnes
 import { Page } from "../../../components/Page";
 import { explains } from "../../../lib/explain";
 import { ago } from "../../../lib/format";
+import { kind, learnsWith } from "../../../lib/algorithms";
+import { gradeWord, overall } from "../../../lib/grade";
+import type { SearchMethod } from "../../../api/gen/mimir/v1/training_pb";
 import { locale, t } from "../../../i18n";
 
 // The model report: one page for a manager or an auditor on what a
@@ -96,6 +99,7 @@ function ModelReport() {
       <Section title={t("What it does")}>
         <Text size="sm">{m.description || t("No description yet. Add one on the model's Settings tab.")}</Text>
         <Text size="sm" c="dimmed" mt={6}>{number ? t("It answers with a number.") : m.labels.length > 0 ? t("It answers with one of: {labels}.", { labels: m.labels.join(", ") }) : arch?.description}</Text>
+        {arch && <Text size="sm" mt={6}>{t("How it learns: {kind}.", { kind: r?.method ? methodName(r.method, number) : learnsWith(arch) })}{arch.algorithm ? " " + t("Technically: {algorithm}.", { algorithm: arch.algorithm.replace(/\.$/, "") }) : ""}</Text>}
       </Section>
 
       {job && (
@@ -111,6 +115,7 @@ function ModelReport() {
 
       <Section title={t("How good it is")}>
         <Stack gap={6}>
+          {r && overall(r) && <Text size="sm" fw={600}>{t("Verdict: {word}, compared with doing nothing.", { word: gradeWord(overall(r)!.grade) })}</Text>}
           {r && r.examples > 0n && (r.kind === "class" || r.kind === "ranked") && <Text size="sm">{t("When taught: {right} right (likely {low} to {high}).", { right: of100(r.accuracy), low: Math.round(r.accuracyLow * 100), high: Math.round(r.accuracyHigh * 100) })}{r.baseline > 0 ? " " + t("Always answering {label} would get {n}.", { label: r.baselineLabel, n: of100(r.baseline) }) : ""}</Text>}
           {r && r.examples > 0n && r.kind === "number" && <Text size="sm">{t("When taught: off by {mae} on average (likely {low} to {high}); {close} within 10% of the real answer.", { mae: num(r.mae), low: num(r.maeLow), high: num(r.maeHigh), close: of100(r.within10) })}</Text>}
           {(!r || r.examples === 0n) && m.accuracy > 0 && <Text size="sm">{t("When taught: {right} right.", { right: of100(m.accuracy) })}</Text>}
@@ -149,4 +154,11 @@ function ModelReport() {
       </Section>
     </Page>
   );
+}
+
+// methodName says what a "Best of several" search kept, in words.
+function methodName(m: SearchMethod, number: boolean) {
+  const name = (k: string) => kind(k, number)?.name ?? k;
+  if (m.kind !== "stack") return t("Best of several, which kept {kind}", { kind: name(m.kind) });
+  return t("Best of several, which kept a mix of {kinds}", { kinds: m.parts.map((p) => `${name(p.kind)} ${Math.round(p.weight * 100)}%`).join(", ") });
 }

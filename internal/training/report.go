@@ -36,8 +36,10 @@ const (
 	maxConfusion = 30
 	maxClasses   = 200
 	// maxPoints is how many real answers and guesses a number model's
-	// report keeps for its chart.
+	// report keeps for its chart; maxReals how many real answers it keeps
+	// to score always answering their average.
 	maxPoints = 200
+	maxReals  = 20_000
 	// defaultK is how many suggestions a ranked model is scored on when
 	// its architecture doesn't say.
 	defaultK = 5
@@ -89,6 +91,46 @@ func newScorer(a arch.Architecture, labels []string) (*scorer, error) {
 		return nil, fmt.Errorf("training: no report for %s models", a.Answers())
 	}
 	return sc, nil
+}
+
+// maxTaught is the most examples a model is scored on again among those it
+// learned from: past it, the time isn't worth the number.
+const maxTaught = 200_000
+
+// ScoreTaught adds to report, made on examples kept aside, the headline
+// scores on the examples in set, those the model learned from, so people
+// can see whether it learned them by heart. It does nothing when nothing
+// was kept aside or set is too big, and leaves report as it was when they
+// can't be scored.
+func ScoreTaught(ctx context.Context, report *store.Report, model nn.Module, set data.Dataset, a arch.Architecture, labels []string) {
+	if report == nil || report.OnTraining || set == nil {
+		return
+	}
+	if l, ok := set.(interface{ Len() int }); ok && l.Len() > maxTaught {
+		return
+	}
+	r, err := Score(ctx, model, set, a, labels)
+	if err != nil || r.Examples == 0 {
+		return
+	}
+	report.Taught = &store.Taught{Examples: r.Examples, Accuracy: r.Accuracy, BalancedAccuracy: r.BalancedAccuracy, MAE: r.MAE, R2: r.R2}
+}
+
+// MethodOf is what an automatic search kept and tried, read from the
+// shape of the model it made; nil for other models.
+func MethodOf(shape string) *store.Method {
+	p, ok := arch.AutoPickOf(shape)
+	if !ok {
+		return nil
+	}
+	m := &store.Method{Kind: p.Family, Trees: p.Trees, Metric: p.Metric}
+	for _, part := range p.Parts {
+		m.Parts = append(m.Parts, store.MethodPart{Kind: part.Family, Weight: part.Weight, Trees: part.Trees})
+	}
+	for _, t := range p.Tried {
+		m.Trials = append(m.Trials, store.MethodTrial{Kind: t.Family, Settings: t.Settings, Score: t.Score, Plain: t.Plain, Millis: t.Millis, Failed: t.Failed})
+	}
+	return m
 }
 
 // Tally scores a model one answer at a time, as a benchmark asks it each
@@ -158,6 +200,12 @@ type scorer struct {
 	realSum, realSq float64
 	within          float64
 	points          []store.Point
+	// pctSum adds up each miss as a share of the real answer; zero says
+	// a real answer was 0, so there is no such share.
+	pctSum float64
+	zero   bool
+	// reals are some real answers, picked as points are.
+	reals []float64
 	// pick chooses which answers points keeps, so they are a fair sample
 	// of all of them rather than the first.
 	pick *rand.Rand
@@ -176,6 +224,21 @@ func (s *scorer) Update(ctx context.Context, pred, target *tensor.Tensor) error 
 			s.realSq += t * t
 			if math.Abs(d) <= 0.1*math.Abs(t) {
 				s.within++
+			}
+			if t == 0 {
+				s.zero = true
+			} else {
+				s.pctSum += math.Abs(d / t)
+			}
+			if len(s.reals) < maxReals {
+				s.reals = append(s.reals, t)
+			} else {
+				if s.pick == nil {
+					s.pick = rand.New(rand.NewPCG(1, 2))
+				}
+				if j := s.pick.Int64N(s.n + 1); j < maxReals {
+					s.reals[j] = t
+				}
 			}
 			// Keep every answer with the same chance: the first maxPoints,
 			// then each later one in place of a random kept one.
@@ -255,7 +318,12 @@ func (s *scorer) report() *store.Report {
 		// R² compares the errors with always answering the average.
 		if spread := s.realSq - s.realSum*s.realSum/n; spread > 0 {
 			r.R2 = 1 - s.sqSum/spread
+			r.BaseRMSE = math.Sqrt(spread / n)
 		}
+		if !s.zero {
+			r.MAPE = s.pctSum / n
+		}
+		s.base(r, s.realSum/n)
 		// How far the average miss on new examples may be from this one:
 		// the spread of the misses over the square root of how many.
 		if n > 1 {
@@ -294,6 +362,13 @@ func (s *scorer) report() *store.Report {
 		}
 	}
 	r.Accuracy = right / n
+	if labelled > 0 {
+		var recall float64
+		for i := range r.Classes {
+			recall += r.Classes[i].Recall
+		}
+		r.BalancedAccuracy = recall / float64(labelled)
+	}
 	r.AccuracyLow, r.AccuracyHigh = wilson(right, n)
 	// The score to beat: always giving the answer most of these have.
 	var most int64
@@ -324,6 +399,8 @@ func (s *scorer) report() *store.Report {
 			}
 		}
 	}
+	r.AUC = overallAUC(r.Classes)
+	r.BaseLogLoss = priorLoss(s.confusion)
 	if s.kind == string(arch.Ranked) {
 		r.K, r.MRR, r.NDCG = s.k, s.rr/n, s.ndcg/n
 		for _, h := range s.hits {
@@ -331,6 +408,72 @@ func (s *scorer) report() *store.Report {
 		}
 	}
 	return r
+}
+
+// base scores always answering mean on the real answers kept.
+func (s *scorer) base(r *store.Report, mean float64) {
+	if len(s.reals) == 0 {
+		return
+	}
+	var abs, pct, within float64
+	for _, t := range s.reals {
+		d := math.Abs(mean - t)
+		abs += d
+		if t != 0 {
+			pct += d / math.Abs(t)
+		}
+		if d <= 0.1*math.Abs(t) {
+			within++
+		}
+	}
+	k := float64(len(s.reals))
+	r.BaseMAE, r.BaseWithin10 = abs/k, within/k
+	if !s.zero {
+		r.BaseMAPE = pct / k
+	}
+}
+
+// overallAUC is the second label's AUC for two labels, as the first's
+// says the same, or the average over labels that have one.
+func overallAUC(classes []store.ClassScore) float64 {
+	if len(classes) == 2 {
+		return classes[1].AUC
+	}
+	var sum float64
+	var n int
+	for _, c := range classes {
+		if c.AUC > 0 {
+			sum, n = sum+c.AUC, n+1
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	return sum / float64(n)
+}
+
+// priorLoss is the log loss of always giving each label its share of the
+// examples in confusion.
+func priorLoss(confusion [][]int64) float64 {
+	var total float64
+	counts := make([]float64, len(confusion))
+	for i, row := range confusion {
+		for _, c := range row {
+			counts[i] += float64(c)
+		}
+		total += counts[i]
+	}
+	if total == 0 {
+		return 0
+	}
+	var loss float64
+	for _, c := range counts {
+		if c > 0 {
+			p := c / total
+			loss -= p * math.Log(p)
+		}
+	}
+	return loss
 }
 
 // chances counts an example with each label's chance in the steps of its
