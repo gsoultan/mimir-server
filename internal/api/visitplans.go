@@ -35,6 +35,7 @@ import (
 	"github.com/gsoultan/mimir-server/gen/mimir/v1/mimirv1connect"
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/dbsource"
+	"github.com/gsoultan/mimir-server/internal/forecast"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/visit"
@@ -77,8 +78,15 @@ func (s *Service) planSettings(ctx context.Context, msg *mimirv1.VisitPlanSettin
 		Days: int(msg.GetDays()), StartDate: strings.TrimSpace(msg.GetStartDate()), TimeZone: strings.TrimSpace(msg.GetTimeZone()),
 		SkipVisitedDays: int(msg.GetSkipVisitedDays()), SpeedKmh: msg.GetSpeedKmh(), RoadFactor: msg.GetRoadFactor(),
 		VisitMinutes: int(msg.GetVisitMinutes()), UseCustomerColumns: msg.GetUseCustomerColumns(),
+		OfferScope: strings.TrimSpace(msg.GetOfferScope()), OfferKm: msg.GetOfferKm(), OfferBranch: strings.TrimSpace(msg.GetOfferBranch()), OfferSameKind: msg.GetOfferSameKind(),
 	}
 	switch {
+	case set.OfferScope != "" && set.OfferScope != forecast.ScopeNear && set.OfferScope != forecast.ScopeBranch:
+		return planSources{}, invalid("Compare Offer too with everyone, the customers nearby, or a branch.")
+	case set.OfferKm != 0 && !(set.OfferKm >= 1 && set.OfferKm <= forecast.MaxKm):
+		return planSources{}, invalid("Look 1 to %d km around each customer.", forecast.MaxKm)
+	case len(set.OfferBranch) > 100:
+		return planSources{}, invalid("That branch name is too long.")
 	case set.Days < 1 || set.Days > maxPlanDays:
 		return planSources{}, invalid("Plan 1 to %d days ahead.", maxPlanDays)
 	case set.SkipVisitedDays < 0 || set.SkipVisitedDays > 90:
@@ -274,7 +282,7 @@ func (s *Service) SimulateVisitPlan(ctx context.Context, req *connect.Request[mi
 	p.Status, p.Summary, p.Created = store.JobSucceeded, out.summary, time.Now()
 	res := &mimirv1.SimulateVisitPlanResponse{Plan: visitPlanProto(p, modelName(src.model), src.source)}
 	for _, sp := range out.people {
-		res.Salespeople = append(res.Salespeople, salespersonPlanProto(sp))
+		res.Salespeople = append(res.Salespeople, salespersonPlanProto(sp, forecast.English))
 	}
 	return connect.NewResponse(res), nil
 }
@@ -387,8 +395,9 @@ func (s *Service) GetSalespersonPlan(ctx context.Context, req *connect.Request[m
 	if who == "" {
 		return nil, invalid("Say which salesperson.")
 	}
+	lang := req.Msg.GetLanguage()
 	if req.Msg.GetPlanId() == "" {
-		return s.latestSalespersonPlan(ctx, who)
+		return s.latestSalespersonPlan(ctx, who, lang)
 	}
 	plan, err := s.getVisitPlan(ctx, req.Msg.GetPlanId())
 	if err != nil {
@@ -401,12 +410,12 @@ func (s *Service) GetSalespersonPlan(ctx context.Context, req *connect.Request[m
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
-	return connect.NewResponse(&mimirv1.GetSalespersonPlanResponse{Plan: s.visitPlanProto(ctx, plan), Salesperson: salespersonPlanProto(sp)}), nil
+	return connect.NewResponse(&mimirv1.GetSalespersonPlanResponse{Plan: s.visitPlanProto(ctx, plan), Salesperson: salespersonPlanProto(sp, lang)}), nil
 }
 
 // latestSalespersonPlan answers a salesperson's plan asked for without a
 // plan: the one of the caller's team made most recently that has them.
-func (s *Service) latestSalespersonPlan(ctx context.Context, who string) (*connect.Response[mimirv1.GetSalespersonPlanResponse], error) {
+func (s *Service) latestSalespersonPlan(ctx context.Context, who, lang string) (*connect.Response[mimirv1.GetSalespersonPlanResponse], error) {
 	p, _ := auth.From(ctx)
 	plans, err := s.store.ListVisitPlans(ctx, p.Team())
 	if err != nil {
@@ -426,7 +435,7 @@ func (s *Service) latestSalespersonPlan(ctx context.Context, who string) (*conne
 		if err != nil {
 			continue // a plan whose model the caller may not see
 		}
-		return connect.NewResponse(&mimirv1.GetSalespersonPlanResponse{Plan: s.visitPlanProto(ctx, plan), Salesperson: salespersonPlanProto(sp)}), nil
+		return connect.NewResponse(&mimirv1.GetSalespersonPlanResponse{Plan: s.visitPlanProto(ctx, plan), Salesperson: salespersonPlanProto(sp, lang)}), nil
 	}
 	return nil, connect.NewError(connect.CodeNotFound, errors.New("No plan made so far has that salesperson."))
 }
@@ -652,6 +661,7 @@ func visitPlanProto(plan store.VisitPlan, modelName, sourceDetail string) *mimir
 		Visits: sum.Visits, Km: sum.Km, Covered: sum.Covered, NeedLook: sum.NeedLook, Warnings: sum.Warnings,
 		CreatedBy: plan.CreatedBy, CreateTime: timestamppb.New(plan.Created), RepeatSeconds: plan.RepeatSeconds, Runs: int32(plan.Runs),
 		UseCustomerColumns: set.UseCustomerColumns,
+		OfferScope:         set.OfferScope, OfferKm: set.OfferKm, OfferBranch: set.OfferBranch, OfferSameKind: set.OfferSameKind,
 	}
 	for _, d := range set.SkipWeekdays {
 		out.SkipWeekdays = append(out.SkipWeekdays, int32(d))
@@ -700,13 +710,50 @@ func planSalespersonProto(sp store.SalespersonPlan) *mimirv1.PlanSalesperson {
 	}
 }
 
-func plannedCustomer(c store.PlanStop) *mimirv1.PlannedCustomer {
-	return &mimirv1.PlannedCustomer{Id: c.CustomerID, Name: c.Name, Latitude: c.Lat, Longitude: c.Lon, Chance: c.Priority, MustVisit: c.Must, OrderValue: c.Value,
-		ExpectedSales: math.Round(c.Priority * c.Value), Reason: c.Reason, TrendPct: c.Trend, LikelyDay: int32(c.LikelyDay),
-		SuggestProducts: c.Suggest}
+// plannedCustomer is c for the API, its reason worded in lang.
+func plannedCustomer(c store.PlanStop, lang string) *mimirv1.PlannedCustomer {
+	out := &mimirv1.PlannedCustomer{Id: c.CustomerID, Name: c.Name, Latitude: c.Lat, Longitude: c.Lon, Chance: c.Priority, MustVisit: c.Must, OrderValue: c.Value,
+		ExpectedSales: math.Round(c.Priority * c.Value), Reason: reasonIn(c, lang), TrendPct: c.Trend, LikelyDay: int32(c.LikelyDay),
+		SuggestProducts: c.Suggest, SuggestPromos: c.SuggestPromos, Kind: c.Kind,
+		ReasonParts: reasonPartsProto(c.ReasonParts), OfferParts: reasonPartsProto(c.OfferParts)}
+	for _, g := range c.Suggestions {
+		out.Suggestions = append(out.Suggestions, &mimirv1.Suggestion{Item: g.Item, Promo: g.Promo, Buyers: int32(g.Buyers), Peers: int32(g.Peers)})
+	}
+	return out
 }
 
-func salespersonPlanProto(sp store.SalespersonPlan) *mimirv1.SalespersonPlan {
+// reasonIn words c's reason in lang; a plan made before reasons had
+// parts keeps its English one.
+func reasonIn(c store.PlanStop, lang string) string {
+	if len(c.ReasonParts) == 0 {
+		return c.Reason
+	}
+	return forecast.Word(lang, c.ReasonParts)
+}
+
+func reasonPartsProto(ps []forecast.ReasonPart) []*mimirv1.ReasonPart {
+	if len(ps) == 0 {
+		return nil
+	}
+	out := make([]*mimirv1.ReasonPart, len(ps))
+	for i, p := range ps {
+		out[i] = reasonPartProto(p)
+	}
+	return out
+}
+
+func reasonPartProto(p forecast.ReasonPart) *mimirv1.ReasonPart {
+	out := &mimirv1.ReasonPart{Code: p.Code, Values: p.Values, Items: reasonPartsProto(p.Items)}
+	if len(p.Parts) > 0 {
+		out.Parts = make(map[string]*mimirv1.ReasonPart, len(p.Parts))
+		for k, q := range p.Parts {
+			out.Parts[k] = reasonPartProto(q)
+		}
+	}
+	return out
+}
+
+func salespersonPlanProto(sp store.SalespersonPlan, lang string) *mimirv1.SalespersonPlan {
 	d := sp.Detail
 	out := &mimirv1.SalespersonPlan{
 		Salesperson: planSalespersonProto(sp), StartLatitude: d.Lat, StartLongitude: d.Lon,
@@ -716,12 +763,12 @@ func salespersonPlanProto(sp store.SalespersonPlan) *mimirv1.SalespersonPlan {
 	for _, day := range d.Days {
 		pd := &mimirv1.PlanDay{Day: int32(day.Day), Date: day.Date, Km: day.Km, EndMinute: int32(day.End)}
 		for _, v := range day.Visits {
-			pd.Visits = append(pd.Visits, &mimirv1.DayVisit{Customer: plannedCustomer(v.PlanStop), ArriveMinute: int32(v.Arrive), LeaveMinute: int32(v.Leave), KmFromPrevious: v.Km})
+			pd.Visits = append(pd.Visits, &mimirv1.DayVisit{Customer: plannedCustomer(v.PlanStop, lang), ArriveMinute: int32(v.Arrive), LeaveMinute: int32(v.Leave), KmFromPrevious: v.Km})
 		}
 		out.Days = append(out.Days, pd)
 	}
 	for _, c := range d.Left {
-		out.LikelyLeft = append(out.LikelyLeft, plannedCustomer(c))
+		out.LikelyLeft = append(out.LikelyLeft, plannedCustomer(c, lang))
 	}
 	return out
 }
@@ -777,8 +824,10 @@ func (s *Service) VisitPlanHandler() http.Handler {
 		header := []string{"salesperson_id", "salesperson", "area", "date", "day", "order", "customer_id", "customer", "latitude", "longitude", "arrive", "leave", "km_from_previous", "chance", "must_visit", "order_value"}
 		// A forecast's plan also says what each visit is worth and why.
 		forecasted := plan.Settings.ForecastID != ""
+		// language words the reasons, such as id; English by default.
+		lang := forecast.Language(r.URL.Query().Get("language"))
 		if forecasted {
-			header = append(header, "expected_sales", "reason", "trend_pct", "likely_day", "suggest_products")
+			header = append(header, "expected_sales", "reason", "trend_pct", "likely_day", "suggest_products", "suggest_promos", "why_offer")
 		}
 		cw.Write(header)
 		f := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
@@ -797,7 +846,8 @@ func (s *Service) VisitPlanHandler() http.Handler {
 						if v.LikelyDay > 0 {
 							likely = strconv.Itoa(v.LikelyDay)
 						}
-						row = append(row, f(math.Round(v.Priority*v.Value)), v.Reason, f(v.Trend), likely, strings.Join(v.Suggest, "; "))
+						row = append(row, f(math.Round(v.Priority*v.Value)), reasonIn(v.PlanStop, lang), f(v.Trend), likely, strings.Join(v.Suggest, "; "),
+							strings.Join(v.SuggestPromos, "; "), forecast.Word(lang, v.OfferParts))
 					}
 					cw.Write(row)
 				}

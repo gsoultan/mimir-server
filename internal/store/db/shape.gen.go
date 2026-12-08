@@ -574,6 +574,7 @@ func _assertVisitForecastShape(m m0.VisitForecast) {
 		m.ConnectionID,
 		m.OrdersQuery,
 		m.VisitsQuery,
+		m.PromosQuery,
 		m.Findings,
 		m.ChanceJobID,
 		m.AmountJobID,

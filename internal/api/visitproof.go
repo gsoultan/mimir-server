@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect"
@@ -36,6 +37,10 @@ type forecastProof struct {
 	Leans     []proofLean     `json:"leans,omitempty"`
 	Problem   string          `json:"problem,omitempty"`
 	Teachings []proofTeaching `json:"teachings,omitempty"`
+	// PromoDrop is how far the ranking falls when the promo columns are
+	// shuffled together; Promos says the chance model reads them.
+	PromoDrop float64 `json:"promo_drop,omitempty"`
+	Promos    bool    `json:"promos,omitempty"`
 }
 
 // proofLean is how much the forecast's ranking falls (in AUC) when one
@@ -205,15 +210,27 @@ func (s *Service) prove(ctx context.Context, fc store.VisitForecast, pf *planFor
 		}
 	}
 	base := forecast.AUC(some, someChance)
-	for k, col := range forecast.FeatureColumns {
+	var promoCols []int
+	for k, col := range some[0].F.Columns() {
 		if !reads(pf.chance, col) {
 			continue
+		}
+		if slices.Contains(forecast.PromoColumns, col) {
+			promoCols = append(promoCols, k)
 		}
 		shuffled, err := ask(forecast.Shuffled(some, k))
 		if err != nil {
 			return s.internal(ctx, err)
 		}
 		p.Leans = append(p.Leans, proofLean{Column: col, Drop: math.Max(0, base-forecast.AUC(some, shuffled))})
+	}
+	// How much the promos help, together.
+	if len(promoCols) > 0 {
+		shuffled, err := ask(forecast.ShuffledSet(some, promoCols))
+		if err != nil {
+			return s.internal(ctx, err)
+		}
+		p.Promos, p.PromoDrop = true, math.Max(0, base-forecast.AUC(some, shuffled))
 	}
 	return nil
 }
@@ -239,6 +256,7 @@ func proofProto(p forecastProof) *mimirv1.VisitForecastProof {
 		out.Leans = append(out.Leans, &mimirv1.ProofLean{Column: l.Column, Drop: l.Drop})
 	}
 	out.Teachings = teachingsProto(p.Teachings)
+	out.PromoDrop, out.Promos = p.PromoDrop, p.Promos
 	return out
 }
 

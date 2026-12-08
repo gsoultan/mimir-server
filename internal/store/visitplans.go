@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"github.com/gsoultan/storm/v2"
+
+	"github.com/gsoultan/mimir-server/internal/forecast"
 	"github.com/gsoultan/storm/v2/runtime"
 
 	"github.com/gsoultan/mimir-server/internal/store/db/visitplan"
@@ -157,6 +159,14 @@ type VisitPlanSettings struct {
 	// own priority column and takes their own order_value in place of the
 	// forecast's amount.
 	UseCustomerColumns bool `json:"use_customer_columns,omitempty"`
+	// OfferScope says whom Offer too compares each customer with: ""
+	// everyone, "near" the customers within OfferKm, "branch" the
+	// customers of OfferBranch (or of their own branch when it is "").
+	// OfferSameKind counts only customers of the same kind.
+	OfferScope    string  `json:"offer_scope,omitempty"`
+	OfferKm       float64 `json:"offer_km,omitempty"`
+	OfferBranch   string  `json:"offer_branch,omitempty"`
+	OfferSameKind bool    `json:"offer_same_kind,omitempty"`
 }
 
 // PlanSalesperson is a salesperson a plan is made for.
@@ -267,8 +277,16 @@ type PlanStop struct {
 	Trend     float64 `json:"trend,omitempty"`
 	LikelyDay int     `json:"likely_day,omitempty"`
 	// Suggest names products they don't buy yet that customers like them
-	// do, when the orders name products.
-	Suggest []string `json:"suggest,omitempty"`
+	// do, when the orders name products; SuggestPromos promos the same
+	// way. Suggestions are both, with counts, and OfferParts say why.
+	Suggest       []string              `json:"suggest,omitempty"`
+	SuggestPromos []string              `json:"suggest_promos,omitempty"`
+	Suggestions   []forecast.Suggestion `json:"suggestions,omitempty"`
+	OfferParts    []forecast.ReasonPart `json:"offer_parts,omitempty"`
+	// ReasonParts are Reason as codes and values, to word in any
+	// language; Kind is what kind of customer they are.
+	ReasonParts []forecast.ReasonPart `json:"reason_parts,omitempty"`
+	Kind        string                `json:"kind,omitempty"`
 }
 
 func visitPlanContext(id string) string { return "visit_plans.dsn:" + id }
