@@ -50,13 +50,30 @@ type Findings struct {
 	// how many customers had a busy season in the coming four weeks a
 	// year ago.
 	Products, Seasonal int
+	// Kinds is how many kinds of customer the orders' KindColumn names;
+	// KindIgnored says it named too many to be kinds.
+	Kinds       int    `json:",omitempty"`
+	KindColumn  string `json:",omitempty"`
+	KindIgnored bool   `json:",omitempty"`
+	// PromoNames is how many promos the orders name; Promos how many the
+	// promo list has, PromosSoon how many of them run in the next 30
+	// days, and PromoLift how much more customers order during promos
+	// (1.6 is 60% more; 0 unknown).
+	PromoNames int     `json:",omitempty"`
+	Promos     int     `json:",omitempty"`
+	PromosSoon int     `json:",omitempty"`
+	PromoLift  float64 `json:",omitempty"`
 	// Problem says why teaching can't start, for people; "" when it can.
 	Problem string
 }
 
 // Find looks over h as of day today.
 func (h *History) Find(today int) Findings {
-	f := Findings{From: Date(h.First), To: Date(h.Last), Days: h.Last - h.First + 1, Customers: len(h.Customers), Orders: h.Orders, Visits: h.Visits, Skipped: h.Skipped, Products: h.Products}
+	f := Findings{From: Date(h.First), To: Date(h.Last), Days: h.Last - h.First + 1, Customers: len(h.Customers), Orders: h.Orders, Visits: h.Visits, Skipped: h.Skipped, Products: h.Products,
+		Kinds: h.Kinds, KindColumn: h.KindColumn, KindIgnored: h.KindIgnored, PromoNames: h.PromoNames}
+	if h.Promoted() {
+		f.Promos, f.PromosSoon, f.PromoLift = h.promoNames(), h.PromosSoon(today, 30), h.PromoLift(today)
+	}
 	var delays []int
 	afterVisit, gaps := 0, []float64{}
 	for _, c := range h.Customers {
@@ -160,7 +177,11 @@ func (h *History) Examples(today, delay int) (Examples, error) {
 
 	var chance, amount bytes.Buffer
 	cw, aw := csv.NewWriter(&chance), csv.NewWriter(&amount)
-	header := append(append([]string{ColCustomer, ColSnapshot, ColWindow}, FeatureColumns...), ColBuys)
+	cols := FeatureColumns
+	if h.Promoted() {
+		cols = append(slices.Clone(FeatureColumns), PromoColumns...)
+	}
+	header := append(append([]string{ColCustomer, ColSnapshot, ColWindow}, cols...), ColBuys)
 	cw.Write(header)
 	header[len(header)-1] = ColAmount
 	aw.Write(header)
@@ -174,11 +195,11 @@ func (h *History) Examples(today, delay int) (Examples, error) {
 				continue
 			}
 			f := c.At(day)
-			vals := f.Values()
 			for _, n := range pickWindows(id, day) {
 				if day+n > end {
 					continue
 				}
+				vals := h.withPromos(c, day, n, f).Values()
 				orders, sum := c.window(day, n)
 				row = row[:0]
 				row = append(row, id, Date(day), strconv.Itoa(n))

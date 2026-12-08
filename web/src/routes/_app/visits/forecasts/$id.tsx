@@ -94,7 +94,7 @@ function ForecastPage() {
           </Stack>
         </Card>
       )}
-      {!fromDB && canChange && <NewerOrders f={f} busy={busy} onDone={refresh} />}
+      {canChange && (!fromDB || !f.promosQuery) && <NewerOrders f={f} busy={busy} files={!fromDB} onDone={refresh} />}
       <UsedBy uses={usedBy.get(forecastKey(f.id)) ?? []} />
     </Page>
   );
@@ -102,14 +102,16 @@ function ForecastPage() {
 
 // NewerOrders gives a forecast made from files newer ones, and can teach
 // it again on them; its plans keep using it.
-function NewerOrders({ f, busy, onDone }: { f: VisitForecast; busy: boolean; onDone: () => Promise<void> }) {
+function NewerOrders({ f, busy, files, onDone }: { f: VisitForecast; busy: boolean; files: boolean; onDone: () => Promise<void> }) {
   const [orders, setOrders] = useState<CsvFile>();
   const [visits, setVisits] = useState<CsvFile>();
+  const [promos, setPromos] = useState<CsvFile>();
   const [teach, setTeach] = useState(true);
   const renew = useMutation(VisitService.method.renewVisitForecast, {
     onSuccess: async () => {
       setOrders(undefined);
       setVisits(undefined);
+      setPromos(undefined);
       await onDone();
       notifications.show({ message: teach ? t("Read the newer files. It is learning from them now.") : t("Read the newer files. Teach it again to use them.") });
     },
@@ -117,23 +119,33 @@ function NewerOrders({ f, busy, onDone }: { f: VisitForecast; busy: boolean; onD
   return (
     <Card withBorder padding="lg">
       <Stack gap="sm">
-        <Title order={2}>{t("Newer orders")}</Title>
-        <Text size="sm" c="dimmed">{t("This forecast learned from files you uploaded. When you have newer ones, upload them here: it reads them, learns again, and its plans keep using it. To learn every week on its own, read the orders from a database instead.")}</Text>
-        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+        <Title order={2}>{files ? t("Newer orders") : t("Promo list")}</Title>
+        <Text size="sm" c="dimmed">{files
+          ? t("This forecast learned from files you uploaded. When you have newer ones, upload them here: it reads them, learns again, and its plans keep using it. To learn every week on its own, read the orders from a database instead.")
+          : t("Upload a promo list to learn who joins promos and to offer the next one. Each new list replaces the last.")}</Text>
+        <SimpleGrid cols={{ base: 1, sm: files ? 3 : 1 }} spacing="sm">
+          {files && (
+            <Stack gap={4}>
+              <Text size="sm" fw={500}>{t("Orders")}</Text>
+              <CsvDrop file={orders} onFile={setOrders} hint={t("customer_id, order_date, amount")} />
+            </Stack>
+          )}
+          {files && (
+            <Stack gap={4}>
+              <Text size="sm" fw={500}>{t("Visits (optional; the old ones stay if left out)")}</Text>
+              <CsvDrop file={visits} onFile={setVisits} hint={t("customer_id, visit_date, outcome")} />
+            </Stack>
+          )}
           <Stack gap={4}>
-            <Text size="sm" fw={500}>{t("Orders")}</Text>
-            <CsvDrop file={orders} onFile={setOrders} hint={t("customer_id, order_date, amount")} />
-          </Stack>
-          <Stack gap={4}>
-            <Text size="sm" fw={500}>{t("Visits (optional; the old ones stay if left out)")}</Text>
-            <CsvDrop file={visits} onFile={setVisits} hint={t("customer_id, visit_date, outcome")} />
+            <Text size="sm" fw={500}>{f.promos ? t("Promos (optional; the old list stays if left out)") : t("Promos (optional)")}</Text>
+            <CsvDrop file={promos} onFile={setPromos} hint={t("promo, start_date, end_date")} />
           </Stack>
         </SimpleGrid>
         <Switch label={t("Teach it again on them")} checked={teach} onChange={(e) => setTeach(e.currentTarget.checked)} />
         {renew.error && <Alert color="red" icon={<IconAlertCircle />}>{message(renew.error)}</Alert>}
         <Group justify="flex-end">
-          <Button leftSection={<IconUpload size={18} />} disabled={!orders || busy} loading={renew.isPending}
-            onClick={() => renew.mutate({ id: f.id, ordersCsv: orders?.csv, visitsCsv: visits?.csv, teach })}>{t("Upload newer files")}</Button>
+          <Button leftSection={<IconUpload size={18} />} disabled={(!orders && !promos) || busy} loading={renew.isPending}
+            onClick={() => renew.mutate({ id: f.id, ordersCsv: orders?.csv, visitsCsv: visits?.csv, promosCsv: promos?.csv, teach })}>{files ? t("Upload newer files") : t("Upload the promo list")}</Button>
         </Group>
       </Stack>
     </Card>
@@ -166,6 +178,12 @@ function Found({ f }: { f: VisitForecast }) {
           {found.products > 0
             ? <List.Item>{t("The orders name {n} products, so each visit suggests up to three that customers like them buy and they don't yet.", { n: found.products.toLocaleString() })}</List.Item>
             : <List.Item>{t("Add a product column to the orders, one row per product, and each visit will suggest products the customer doesn't buy yet.")}</List.Item>}
+          {found.kinds > 0 && <List.Item>{t("The {column} column names {n} kinds of customer, so a plan can compare each customer with their own kind.", { column: found.kindColumn, n: found.kinds.toLocaleString() })}</List.Item>}
+          {found.kindIgnored && <List.Item>{t("The {column} column has a different value for most customers, so it looks like names or ids, not kinds, and was left out.", { column: found.kindColumn })}</List.Item>}
+          {found.promoList > 0 && <List.Item>{t("The promo list has {n} promos. The forecast learns who joins them, and plans offer the next one to customers who haven't joined.", { n: found.promoList.toLocaleString() })}</List.Item>}
+          {found.promoList > 0 && found.promosSoon > 0 && <List.Item>{found.promosSoon === 1 ? t("1 promo runs in the coming 4 weeks.") : t("{n} promos run in the coming 4 weeks.", { n: found.promosSoon })}</List.Item>}
+          {found.promoLift > 0 && <List.Item>{t("During promos, customers order about {x} times their usual amount.", { x: found.promoLift.toLocaleString() })}</List.Item>}
+          {found.promoList === 0 && found.promoNames > 0 && <List.Item>{t("The orders name {n} promos. Add a promo list with start and end dates, and the forecast learns from them too.", { n: found.promoNames.toLocaleString() })}</List.Item>}
           {found.skipped > 0 && <List.Item>{t("{n} rows couldn't be read (no customer or no date) and were left out.", { n: found.skipped.toLocaleString() })}</List.Item>}
         </List>
       </Stack>

@@ -157,6 +157,8 @@ func TestVisitPlanMistakes(t *testing.T) {
 		"no start columns":         {&mimirv1.VisitPlanSettings{CustomersCsv: customers, SalespeopleCsv: []byte("id,name,city\nS-01,Andi,Jakarta\n"), Days: 1}, "no start_latitude, start_longitude columns"},
 		"typed at 0,0":             {&mimirv1.VisitPlanSettings{CustomersCsv: customers, Salespeople: []*mimirv1.Salesperson{{Id: "S-01"}, {Id: "S-02"}}, Days: 1}, "2 salespeople (S-01, S-02) have no start place"},
 		"day ends first":           {&mimirv1.VisitPlanSettings{CustomersCsv: customers, SalespeopleCsv: []byte("id,start_latitude,start_longitude,day_start_minute,day_end_minute\nS-01,-6.2,106.8,17:00,08:00\n"), Days: 1}, "ends before it starts"},
+		"offer scope":              {&mimirv1.VisitPlanSettings{CustomersCsv: customers, SalespeopleCsv: people, Days: 1, OfferScope: "city"}, "Compare Offer too with"},
+		"offer too far":            {&mimirv1.VisitPlanSettings{CustomersCsv: customers, SalespeopleCsv: people, Days: 1, OfferScope: "near", OfferKm: 500}, "1 to 200 km"},
 		"ids don't match":          {&mimirv1.VisitPlanSettings{CustomersCsv: customers, SalespeopleCsv: []byte("id,start_latitude,start_longitude\nA1,-6.2,106.8\nA2,-6.3,106.8\n"), Days: 1}, `The customers have "S-01"`},
 	} {
 		_, err := simulate(vc, c.set)

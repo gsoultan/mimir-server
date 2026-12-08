@@ -24,6 +24,15 @@ import { planDays, planProgress, planStatus, planWaiting, repeatOf, repeatReques
 import { t } from "../../../../i18n";
 import { count } from "../../../../lib/templates";
 
+// offerText says whom Offer too compares each customer with.
+function offerText(p: { offerScope: string; offerKm: number; offerBranch: string; offerSameKind: boolean }) {
+  const km = p.offerKm || 5;
+  if (p.offerScope === "near") return p.offerSameKind ? t("offers what the same kind of customer within {km} km buys", { km }) : t("offers what customers within {km} km buy", { km });
+  if (p.offerScope === "branch" && p.offerBranch) return p.offerSameKind ? t("offers what the same kind of customer in {branch} buys", { branch: p.offerBranch }) : t("offers what customers in {branch} buy", { branch: p.offerBranch });
+  if (p.offerScope === "branch") return p.offerSameKind ? t("offers what the same kind of customer in their branch buys") : t("offers what customers in their branch buy");
+  return p.offerSameKind ? t("offers what the same kind of customer buys") : t("offers what goes with what they buy");
+}
+
 export const Route = createFileRoute("/_app/visits/$id/")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(getVisitPlan(params.id)),
   errorComponent: ({ error }) => (
@@ -90,6 +99,7 @@ function VisitPlanPage() {
         {p.skipWeekdays.length > 0 ? t(", not on {n1}", { n1: p.skipWeekdays.map((d) => weekdays[d]).join(t(" or ")) }) : ""}{" "}{t("· customers from")}{" "}{p.sourceDetail}
         {" · "}{p.forecastId ? <>{t("ranked by")}{" "}<AnchorLink to="/visits/forecasts/$id" params={{ id: p.forecastId }}>{p.forecastName || t("a deleted order forecast")}</AnchorLink></> : p.modelId ? <>{t("ranked by")}{" "}<AnchorLink to="/models/$id" params={{ id: p.modelId }}>{p.modelName || t("a deleted model")}</AnchorLink></> : t("ranked by priority")}
         {p.skipVisitedDays > 0 ? t(" · leaves out customers visited in the last {skipVisitedDays} days", { skipVisitedDays: p.skipVisitedDays }) : ""}
+        {p.forecastId ? " · " + offerText(p) : ""}
       </>}
       actions={
         <Group gap="xs">

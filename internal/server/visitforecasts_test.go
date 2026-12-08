@@ -228,6 +228,41 @@ func TestVisitForecast(t *testing.T) {
 		t.Fatalf("%d of %d visits have a reason", reasons, res.Msg.GetPlan().GetVisits())
 	}
 
+	// Offer too can compare each customer with the same kind of customer
+	// nearby, and says so in its reason parts.
+	near := proto.Clone(set).(*mimirv1.VisitPlanSettings)
+	near.OfferScope, near.OfferKm, near.OfferSameKind = "near", 30, true
+	nr, err := vc.SimulateVisitPlan(ctx, connect.NewRequest(&mimirv1.SimulateVisitPlanRequest{Settings: near}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := nr.Msg.GetPlan(); p.GetOfferScope() != "near" || p.GetOfferKm() != 30 || !p.GetOfferSameKind() {
+		t.Fatalf("near plan settings: %v", p)
+	}
+	offered, kinds := 0, 0
+	for _, sp := range nr.Msg.GetSalespeople() {
+		for _, d := range sp.GetDays() {
+			for _, v := range d.GetVisits() {
+				c := v.GetCustomer()
+				if c.GetKind() != "" {
+					kinds++
+				}
+				if len(c.GetSuggestions()) > 0 {
+					offered++
+					if len(c.GetOfferParts()) == 0 {
+						t.Fatalf("an offer without a reason: %v", c)
+					}
+				}
+				if len(c.GetReasonParts()) == 0 {
+					t.Fatalf("a visit without reason parts: %v", c)
+				}
+			}
+		}
+	}
+	if offered == 0 || kinds == 0 {
+		t.Fatalf("near, same kind: %d offered, %d with a kind", offered, kinds)
+	}
+
 	// A saved plan says which forecast ranks it, and its CSV why.
 	runVisitPlans(t)
 	cp, err := vc.CreateVisitPlan(ctx, connect.NewRequest(&mimirv1.CreateVisitPlanRequest{Name: "By forecast", Settings: set}))
@@ -262,7 +297,7 @@ func TestVisitForecast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := strings.Join(rows[0], ","); !strings.HasSuffix(h, "order_value,expected_sales,reason,trend_pct,likely_day,suggest_products") || len(rows) < 2 || rows[1][17] == "" {
+	if h := strings.Join(rows[0], ","); !strings.HasSuffix(h, "order_value,expected_sales,reason,trend_pct,likely_day,suggest_products,suggest_promos,why_offer") || len(rows) < 2 || rows[1][17] == "" {
 		t.Fatalf("csv: %v / %v", rows[0], rows[1])
 	}
 

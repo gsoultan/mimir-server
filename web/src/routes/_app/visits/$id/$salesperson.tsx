@@ -8,9 +8,11 @@ import { message } from "../../../../api/client";
 import type { PlanDay, PlannedCustomer, SalespersonPlan } from "../../../../api/gen/mimir/v1/visit_pb";
 import { salespersonPlan } from "../../../../api/queries";
 import { CustomerStory } from "../../../../components/CustomerStory";
+import { OfferToo } from "../../../../components/OfferToo";
 import { Page } from "../../../../components/Page";
 import { StatTile, StatusPill } from "../../../../components/ui";
 import { percent } from "../../../../lib/format";
+import { reasonText } from "../../../../lib/reasons";
 import { clock, fitPoints } from "../../../../lib/visits";
 import { locale, t } from "../../../../i18n";
 import { count } from "../../../../lib/templates";
@@ -75,14 +77,9 @@ function SalespersonPage() {
                       <Table.Td>{clock(v.arriveMinute)}</Table.Td>
                       <Table.Td>
                         {name(v.customer!)}
-                        <Group gap={4}>{v.customer!.name && <Text size="xs" c="dimmed">{v.customer!.id}</Text>}{v.customer!.mustVisit && <StatusPill tone="busy">{t("Must visit")}</StatusPill>}</Group>
-                        {v.customer!.reason && <Text size="xs" c="dimmed" mt={2}>{v.customer!.reason}</Text>}
-                        {v.customer!.suggestProducts.length > 0 && (
-                          <Group gap={4} mt={4}>
-                            <Text size="xs" c="dimmed">{t("Offer too:")}</Text>
-                            {v.customer!.suggestProducts.map((p) => <Badge key={p} size="xs" variant="light" color="teal">{p}</Badge>)}
-                          </Group>
-                        )}
+                        <Group gap={4}>{v.customer!.name && <Text size="xs" c="dimmed">{v.customer!.id}</Text>}{v.customer!.kind && <Badge size="xs" variant="outline" color="gray">{v.customer!.kind}</Badge>}{v.customer!.mustVisit && <StatusPill tone="busy">{t("Must visit")}</StatusPill>}</Group>
+                        {v.customer!.reason && <Text size="xs" c="dimmed" mt={2}>{reasonText(v.customer!.reasonParts, v.customer!.reason)}</Text>}
+                        <OfferToo c={v.customer!} />
                       </Table.Td>
                       <Table.Td ta="right">{percent(v.customer!.chance)}</Table.Td>
                       {valued && <Table.Td ta="right">{v.customer!.orderValue.toLocaleString()}</Table.Td>}

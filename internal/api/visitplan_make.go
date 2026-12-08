@@ -134,6 +134,10 @@ var (
 	colPriority    = []string{"priority"}
 	colValue       = []string{"order_value", "avg_order_amount", "average_order_amount", "avg_order_value", "average_order_value", "expected_order_value"}
 	colSinceVisit  = []string{"days_since_last_visit"}
+	// A customer's kind and branch, for Offer too. In the customers
+	// table plain category, type and kind can only describe the customer.
+	colKind   = append(slices.Clone(forecast.ColKinds), "category", "type", "kind")
+	colBranch = []string{"branch", "customer_branch", "area", "territory", "region"}
 
 	spID    = []string{"id", "salesperson_id", "salesman_id"}
 	spName  = []string{"name", "salesperson_name"}
@@ -686,6 +690,10 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 	cOpen, cClose := columnIndex(header, colOpen), columnIndex(header, colClose)
 	cMust, cPri, cSince := columnIndex(header, colMust), columnIndex(header, colPriority), columnIndex(header, colSinceVisit)
 	cValue := columnIndex(header, colValue)
+	cKind, cBranch := columnIndex(header, colKind), columnIndex(header, colBranch)
+	// places are every customer's place, kind and branch, for Offer too
+	// to compare with, planned or not.
+	places := map[string]forecast.Place{}
 	sum := store.VisitPlanSummary{
 		StartDate: dates[0].Format(time.DateOnly), EndDate: dates[len(dates)-1].Format(time.DateOnly),
 		Customers: int64(len(rows)), Salespeople: int64(len(people)),
@@ -717,6 +725,13 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 		c.salesperson = cell(row, cSP)
 		if len(people) == 1 && cSP < 0 {
 			c.salesperson = people[0].ID
+		}
+		if in.forecast != nil {
+			pl := forecast.Place{Lat: c.Lat, Lon: c.Lon, Located: true, Kind: cell(row, cKind), Branch: cell(row, cBranch)}
+			if i, ok := idx[c.salesperson]; ok && pl.Branch == "" {
+				pl.Branch = people[i].Area
+			}
+			places[c.CustomerID] = pl
 		}
 		if _, ok := idx[c.salesperson]; !ok {
 			sum.Unassigned++
@@ -762,9 +777,8 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 			o := f.history.Outlook(c.CustomerID, today, set.Days)
 			c.fields = o.Map()
 			c.fields[forecast.ColSnapshot] = forecast.Date(today)
-			c.boost, c.Reason, c.Trend, c.LikelyDay = o.Boost, o.Reason, math.Round(o.Trend), o.LikelyDay
+			c.boost, c.Reason, c.ReasonParts, c.Trend, c.LikelyDay = o.Boost, o.Reason, o.Parts, math.Round(o.Trend), o.LikelyDay
 			c.Value = math.Round(o.AvgAmount) // until the amount model answers
-			c.Suggest = f.history.Suggest(c.CustomerID)
 			c.day = visitDay(dates, today, o.LikelyDay)
 			if set.UseCustomerColumns {
 				if cPri >= 0 {
@@ -780,6 +794,9 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 			}
 		}
 		cs = append(cs, c)
+	}
+	if f := in.forecast; f != nil {
+		offerAll(f.history, set, places, today, cs)
 	}
 	if twice > 0 {
 		sum.Warnings = append(sum.Warnings, plural(twice, "customer id is", "customer ids are")+" there more than once; the first row of each was used.")
@@ -992,7 +1009,8 @@ func paceOf(sp store.PlanSalesperson, cs []customer, f *planForecast, first time
 	for i := range cs {
 		if worth[i] >= cut && worth[i] > 0 {
 			cs[i].boost = cmp.Or(cs[i].boost, 1) * targetBoost
-			cs[i].Reason = strings.TrimSpace("Big likely order, toward this month's target. " + cs[i].Reason)
+			cs[i].ReasonParts = append([]forecast.ReasonPart{forecast.Part("target")}, cs[i].ReasonParts...)
+			cs[i].Reason = forecast.Word(forecast.English, cs[i].ReasonParts)
 		}
 	}
 	return p
@@ -1138,4 +1156,20 @@ func quoteList(ids []string) string {
 		return q[0]
 	}
 	return strings.Join(q[:len(q)-1], ", ") + " and " + q[len(q)-1]
+}
+
+// offerAll works out Offer too for every customer of a forecast's plan:
+// what they don't buy yet that the customers set compares them with do.
+func offerAll(h *forecast.History, set store.VisitPlanSettings, places map[string]forecast.Place, today int, cs []customer) {
+	scope := forecast.Scope{Mode: set.OfferScope, Km: set.OfferKm, Branch: set.OfferBranch, SameKind: set.OfferSameKind}
+	offers := h.Offers(scope, places, today, set.Days)
+	for i := range cs {
+		c := &cs[i]
+		off := offers.For(c.CustomerID)
+		c.Suggest, c.SuggestPromos, c.Suggestions, c.OfferParts = off.Products, off.Promos, off.Items, off.Parts
+		c.Kind = places[c.CustomerID].Kind
+		if hc := h.Customers[c.CustomerID]; hc != nil && hc.Kind != "" {
+			c.Kind = hc.Kind
+		}
+	}
 }
