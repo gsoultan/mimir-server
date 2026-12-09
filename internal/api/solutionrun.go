@@ -181,7 +181,7 @@ func (s *Service) sourceFor(ctx context.Context, team string) *stepSource {
 		}
 		fc, err := s.store.GetVisitForecast(ctx, id)
 		if err != nil || fc.TeamID != team {
-			src.forecasts[id], src.failures[id] = nil, "The order forecast was deleted. Pick another one."
+			src.forecasts[id], src.failures[id] = nil, "It was deleted. Pick another one."
 			return nil, src.failures[id]
 		}
 		f, why := s.histories.get(fc, func() (*planForecast, string) { return s.planForecastOf(ctx, fc) })
@@ -415,6 +415,9 @@ func (s *Service) solutionAsker(ctx context.Context, q store.SolutionQuestion, k
 // main answer, the expected sales.
 var forecastColumns = []string{"chance", "amount", "why"}
 
+// singleColumns are what a model from orders adds after its answer.
+var singleColumns = []string{"why"}
+
 // forecastAsker asks an order forecast about each row's customer: what
 // they are expected to order in the next forecastQuestionDays days (the
 // chance times the amount), the chance, the amount and why.
@@ -430,17 +433,26 @@ func (s *Service) forecastAsker(ctx context.Context, q store.SolutionQuestion, k
 	if id < 0 {
 		return rowAsker{}, fmt.Sprintf("%s: pick the column with the customer id; the forecast knows customers by it.", q.Label)
 	}
-	chance, err := newPlanModel(f.chance)
-	if err != nil {
-		return rowAsker{}, fmt.Sprintf("%s: %v", q.Label, err)
+	var chance, amount planModel
+	var err error
+	if f.question != store.QuestionAmount {
+		if chance, err = newPlanModel(f.chance); err != nil {
+			return rowAsker{}, fmt.Sprintf("%s: %v", q.Label, err)
+		}
 	}
-	amount, err := newPlanModel(f.amount)
-	if err != nil {
-		return rowAsker{}, fmt.Sprintf("%s: %v", q.Label, err)
+	if f.question != store.QuestionChance {
+		if amount, err = newPlanModel(f.amount); err != nil {
+			return rowAsker{}, fmt.Sprintf("%s: %v", q.Label, err)
+		}
 	}
 	today := forecast.Day(time.Now())
-	window := strconv.Itoa(forecastQuestionDays)
+	ahead := cmp.Or(f.ahead, forecastQuestionDays)
+	window := strconv.Itoa(ahead)
 	added := append([]string{"expected"}, forecastColumns...)
+	if f.question != "" {
+		// A model from orders answers its one number, and why.
+		added = append([]string{colAnswer}, singleColumns...)
+	}
 	added = append(added, colProblem)
 	timeout := cmp.Or(s.PredictTimeout, DefaultPredictTimeout)
 	ask1 := func(pm planModel, fields map[string]string) (runtime.Result, error) {
@@ -474,9 +486,23 @@ func (s *Service) forecastAsker(ctx context.Context, q store.SolutionQuestion, k
 		if cust == "" {
 			return problem(len(added), "no customer id")
 		}
-		o := f.history.Outlook(cust, today, forecastQuestionDays)
+		o := f.history.Outlook(cust, today, ahead)
 		fields := o.Map()
 		fields[forecast.ColSnapshot] = forecast.Date(today)
+		if f.question == store.QuestionAmount {
+			a, err := ask1(amount, fields)
+			if err != nil || len(a.Output) == 0 {
+				if ctx.Err() != nil {
+					return problem(len(added), "stopped")
+				}
+				return problem(len(added), "the model couldn't answer")
+			}
+			amt := math.Round(o.AvgAmount)
+			if v := float64(a.Output[0]); v > 0 && !math.IsInf(v, 0) && !math.IsNaN(v) {
+				amt = math.Round(v)
+			}
+			return asked{cells: []string{roundCell(amt), o.Reason, ""}}
+		}
 		c, err := ask1(chance, fields)
 		if err != nil || chance.positive >= len(c.Probability) {
 			if ctx.Err() != nil {
@@ -485,6 +511,9 @@ func (s *Service) forecastAsker(ctx context.Context, q store.SolutionQuestion, k
 			return problem(len(added), "the forecast couldn't answer")
 		}
 		p := float64(c.Probability[chance.positive])
+		if f.question == store.QuestionChance {
+			return asked{cells: []string{strconv.FormatFloat(p, 'f', 4, 64), o.Reason, ""}}
+		}
 		amt := math.Round(o.AvgAmount)
 		if a, err := ask1(amount, fields); err == nil && len(a.Output) > 0 {
 			if v := float64(a.Output[0]); v > 0 && !math.IsInf(v, 0) && !math.IsNaN(v) {
@@ -887,12 +916,18 @@ func (s *Service) asks(st store.SolutionSteps, id string, src *stepSource, depth
 // fitOfForecast says how order forecast fc fits a list with header.
 func fitOfForecast(fc store.VisitForecast, header []string) *mimirv1.ModelFit {
 	f := &mimirv1.ModelFit{Kind: "forecast", ModelId: fc.ID, ModelName: fc.Name, Answers: "forecast"}
-	if fc.ChanceModelID == "" || fc.AmountModelID == "" {
-		f.Why = "It isn't taught yet. Teach it, and use it once both of its models are made."
+	if fc.Single() {
+		f.Answers = "number"
+	}
+	if !fc.Ready() {
+		f.Why = "It isn't taught yet. Teach it, and use it once its models are made."
 		return f
 	}
 	fitOfColumns(f, []string{forecast.ColCustomer}, header)
 	f.Adds = forecastColumns
+	if fc.Single() {
+		f.Adds = singleColumns
+	}
 	f.Fits = true
 	return f
 }

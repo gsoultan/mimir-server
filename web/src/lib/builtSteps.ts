@@ -17,9 +17,7 @@ export function builtSteps(s: Solution): Step[] {
       title: qs.length === 1 ? t("It asks 1 question") : t("It asks {n} questions", { n: qs.length }),
       body: qs.map((q) => q.solutionId
         ? t("{question}: answered by the solution {name}.", { question: q.label, name: q.modelName || t("a deleted solution") })
-        : q.forecastId
-          ? t("{question}: answered by the order forecast {name}.", { question: q.label, name: q.modelName || t("a deleted order forecast") })
-          : t("{question}: answered by {model}.", { question: q.label, model: q.modelName || t("a deleted model") })).join(" "),
+        : t("{question}: answered by {model}.", { question: q.label, model: q.modelName || t("a deleted model") })).join(" "),
     },
     {
       title: t("It puts the answers together"),

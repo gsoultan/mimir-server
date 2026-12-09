@@ -45,11 +45,6 @@ function Gallery() {
     .map((c) => ({ ...c, items: shown.filter((tm) => tm.category === c.id) }))
     .filter((g) => g.items.length > 0);
 
-  // The order forecast is not a template: it learns from orders and visits
-  // and is built in its own steps. People still look for it here, so it
-  // shows beside the sales templates when nothing filters it out.
-  const orderForecast = !s.kind && (!s.data || s.data === "table") && (!s.cat || s.cat === "b2b") && orderForecastMatches(s.q ?? "");
-
   const kind = kinds.find((k) => k.id === s.kind);
   return (
     <Page
@@ -94,15 +89,7 @@ function Gallery() {
         )}
       </Stack>
 
-      {orderForecast && (
-        <Stack gap="sm">
-          <div><Title order={2}>{t("Order forecast")}</Title><Text size="sm" c="dimmed">{t("Not a template: it learns from your orders and visits, in its own steps.")}</Text></div>
-          <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
-            <OrderForecastTemplateCard />
-          </SimpleGrid>
-        </Stack>
-      )}
-      {groups.length === 0 && !orderForecast && (
+      {groups.length === 0 && (
         <Card withBorder radius="lg" padding="lg"><Text c="dimmed">{t("No template fits all of that. Clear a filter, or start from scratch below.")}</Text></Card>
       )}
       {groups.map((g) => {
@@ -158,38 +145,6 @@ function Chips({ label, items, value, onChange }: { label: string; items: { id?:
         );
       })}
     </div>
-  );
-}
-
-// orderForecastMatches says whether a search is looking for the order
-// forecast, in English or Indonesian.
-function orderForecastMatches(q: string) {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return true;
-  const hay = [
-    "new order forecast reorder customers customer orders visits sales plan how much who will next week",
-    t("Order forecast"), t("Who will order, and how much"), t("Which customers will order this week?"), t("Each customer, from orders and visits"),
-    "pesanan prediksi perkiraan pelanggan kunjungan penjualan",
-  ].join(" ").toLowerCase();
-  return words.every((w) => hay.includes(w));
-}
-
-// OrderForecastTemplateCard looks like a template card but starts a new
-// order forecast.
-function OrderForecastTemplateCard() {
-  return (
-    <Link
-      to="/visits/forecasts/new"
-      className="group flex flex-col gap-1.5 rounded-xl border border-[var(--mimir-line)] bg-[var(--mimir-surface)] p-5 text-left text-inherit no-underline shadow-[var(--mimir-shadow)] transition hover:-translate-y-0.5 hover:border-[var(--mantine-primary-color-filled)]"
-    >
-      <Text size="sm" fw={650} c="var(--mantine-color-teal-light-color)">{t("Order forecast")}</Text>
-      <Text fw={700} fz="lg" lh={1.25}>{t("Who will order, and how much")}</Text>
-      <Text size="sm" c="dimmed" className="flex-1">{t("Which customers will order this week?")}</Text>
-      <Group justify="space-between" wrap="nowrap" mt={6}>
-        <Text size="xs" c="dimmed">{t("Each customer, from orders and visits")}</Text>
-        <IconArrowRight size={16} className="shrink-0 opacity-50 transition group-hover:translate-x-0.5 group-hover:opacity-100" />
-      </Group>
-    </Link>
   );
 }
 

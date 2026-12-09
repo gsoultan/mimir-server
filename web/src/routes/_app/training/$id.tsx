@@ -92,7 +92,8 @@ function Run() {
   const answering = useAnswering(j.status === JobStatus.SUCCEEDED && arch?.output === "class" ? j.modelId : "", j.id);
   const regroup = useRegroup(j);
   // An order forecast's runs learn again through the forecast, not here.
-  const taughtByForecast = j.description.startsWith("Taught by the visit forecast ");
+  const ownOrders = j.description === "Taught from orders; a solution asks it by customer_id.";
+  const taughtByForecast = j.description.startsWith("Taught by the visit forecast ") || ownOrders;
   const { data: forecasts } = useQuery({ ...listVisitForecasts, enabled: taughtByForecast });
   const forecast = forecasts?.forecasts.find((f) => [f.chanceJobId, f.amountJobId].includes(j.id) || (j.modelId !== "" && [f.chanceModelId, f.amountModelId].includes(j.modelId)));
 
@@ -144,8 +145,10 @@ function Run() {
           <Group gap="sm" wrap="nowrap" align="flex-start">
             <IconChartLine size={22} className="mt-0.5 shrink-0" />
             <div>
-              <Text fw={600}>{t("An order forecast taught this model")}</Text>
-              <Text size="sm" c="dimmed">{t("It learns again through its forecast, from newer orders and visits: give the forecast newer files, or let it read them from its database every week.")}</Text>
+              <Text fw={600}>{ownOrders ? t("This model learns from orders") : t("An order forecast taught this model")}</Text>
+              <Text size="sm" c="dimmed">{ownOrders
+                ? t("It learns again from newer orders and visits on its own page: give it newer files, or let it read them from its database every week.")
+                : t("It learns again through its forecast, from newer orders and visits: give the forecast newer files, or let it read them from its database every week.")}</Text>
               {forecast
                 ? <Link to="/visits/forecasts/$id" params={{ id: forecast.id }}>{t("Open {name}", { name: forecast.name })}</Link>
                 : forecasts && <Text size="sm" mt={4}>{t("This run is from an earlier teaching; the forecast now uses newer models.")}</Text>}

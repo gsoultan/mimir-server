@@ -13,6 +13,7 @@ import { StatusPill } from "../../../components/ui";
 import { ago, bytes } from "../../../lib/format";
 import { answerWord, rightWord } from "../../../lib/models";
 import { usedBySummary, useUsedBy } from "../../../lib/usedby";
+import { fromOrders } from "../../../lib/forecasts";
 import { learnsWith } from "../../../lib/algorithms";
 import { t } from "../../../i18n";
 
@@ -178,13 +179,13 @@ function Models() {
   );
 }
 
-// PartOf says a model is one of the two an order forecast taught, with a
-// link to the forecast.
+// PartOf says a model is one of the two an order forecast taught, or was
+// taught from orders on its own, with a link to where it learns.
 function PartOf({ forecast: f }: { forecast?: VisitForecast }) {
   if (!f) return null;
   return (
     <Text size="xs" c="dimmed" lineClamp={1}>
-      {t("Part of the order forecast")}{" "}
+      {fromOrders(f) ? t("Learns from orders:") : t("Part of the order forecast")}{" "}
       <AnchorLink size="xs" to="/visits/forecasts/$id" params={{ id: f.id }}>{f.name}</AnchorLink>
     </Text>
   );

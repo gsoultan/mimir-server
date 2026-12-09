@@ -46,9 +46,14 @@ type Row struct {
 	NextRun       runtime.Null[time.Time]
 	HistoryMonths int64
 	Proof         runtime.JSON
+	Question      string
+	RecentDays    int64
+	LongerDays    int64
+	AverageDays   int64
+	AheadDays     int64
 }
 
-const nCols = 24
+const nCols = 29
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -159,6 +164,16 @@ func (q *Query) cursor(col uint32, r Row) {
 		ok = runtime.Stash(q.tims[:], &q.ntm, r.NextRun.V)
 	case 22:
 		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.HistoryMonths))
+	case 24:
+		ok = runtime.Stash(q.strs[:], &q.ns, r.Question)
+	case 25:
+		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.RecentDays))
+	case 26:
+		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.LongerDays))
+	case 27:
+		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.AverageDays))
+	case 28:
+		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.AheadDays))
 	}
 	q.over = q.over || !ok
 }
@@ -329,6 +344,11 @@ var (
 	NextRun       = NullTimeCol{21}
 	HistoryMonths = Int64Col{22}
 	Proof         = JSONCol{23}
+	Question      = TextCol{24}
+	RecentDays    = Int64Col{25}
+	LongerDays    = Int64Col{26}
+	AverageDays   = Int64Col{27}
+	AheadDays     = Int64Col{28}
 )
 
 // TextCol addresses a text column.
@@ -607,20 +627,20 @@ func (q *Query) leaf(p Pred) {
 	case runtime.ArglessOp(p.op):
 	case runtime.ListOp(p.op):
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24:
 			ok = runtime.Stash(q.anyStr[:], &q.nas, p.anyStr)
-		case 19, 20, 22:
+		case 19, 20, 22, 25, 26, 27, 28:
 			ok = runtime.Stash(q.anyI64[:], &q.nai64, p.anyI64)
 		}
 	default:
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 24:
 			ok = runtime.Stash(q.strs[:], &q.ns, p.str)
 		case 1, 18, 21:
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
 		case 11, 23:
 			ok = runtime.Stash(q.jsns[:], &q.njs, p.jsn)
-		case 19, 20, 22:
+		case 19, 20, 22, 25, 26, 27, 28:
 			ok = runtime.Stash(q.nums[:], &q.nn, p.num)
 		}
 	}
@@ -917,8 +937,54 @@ func (q Query) ProofHasAnyKey(v ...string) Query         { return q.Where(Proof.
 func (q Query) ProofHasAllKeys(v ...string) Query        { return q.Where(Proof.HasAllKeys(v...)) }
 func (q Query) ProofTextLikeAny(v ...string) Query       { return q.Where(Proof.TextLikeAny(v...)) }
 func (q Query) ProofIsEmpty() Query                      { return q.Where(Proof.IsEmpty()) }
+func (q Query) QuestionEq(v string) Query                { return q.Where(Question.Eq(v)) }
+func (q Query) QuestionNotEq(v string) Query             { return q.Where(Question.NotEq(v)) }
+func (q Query) QuestionGt(v string) Query                { return q.Where(Question.Gt(v)) }
+func (q Query) QuestionGte(v string) Query               { return q.Where(Question.Gte(v)) }
+func (q Query) QuestionLt(v string) Query                { return q.Where(Question.Lt(v)) }
+func (q Query) QuestionLte(v string) Query               { return q.Where(Question.Lte(v)) }
+func (q Query) QuestionEqLower(v string) Query           { return q.Where(Question.EqLower(v)) }
+func (q Query) QuestionLike(v string) Query              { return q.Where(Question.Like(v)) }
+func (q Query) QuestionILike(v string) Query             { return q.Where(Question.ILike(v)) }
+func (q Query) QuestionIn(v ...string) Query             { return q.Where(Question.In(v...)) }
+func (q Query) QuestionNotIn(v ...string) Query          { return q.Where(Question.NotIn(v...)) }
+func (q Query) QuestionHasPrefix(v string) Query         { return q.Where(Question.HasPrefix(v)) }
+func (q Query) QuestionHasSuffix(v string) Query         { return q.Where(Question.HasSuffix(v)) }
+func (q Query) QuestionContains(v string) Query          { return q.Where(Question.Contains(v)) }
+func (q Query) RecentDaysEq(v int64) Query               { return q.Where(RecentDays.Eq(v)) }
+func (q Query) RecentDaysNotEq(v int64) Query            { return q.Where(RecentDays.NotEq(v)) }
+func (q Query) RecentDaysGt(v int64) Query               { return q.Where(RecentDays.Gt(v)) }
+func (q Query) RecentDaysGte(v int64) Query              { return q.Where(RecentDays.Gte(v)) }
+func (q Query) RecentDaysLt(v int64) Query               { return q.Where(RecentDays.Lt(v)) }
+func (q Query) RecentDaysLte(v int64) Query              { return q.Where(RecentDays.Lte(v)) }
+func (q Query) RecentDaysIn(v ...int64) Query            { return q.Where(RecentDays.In(v...)) }
+func (q Query) RecentDaysNotIn(v ...int64) Query         { return q.Where(RecentDays.NotIn(v...)) }
+func (q Query) LongerDaysEq(v int64) Query               { return q.Where(LongerDays.Eq(v)) }
+func (q Query) LongerDaysNotEq(v int64) Query            { return q.Where(LongerDays.NotEq(v)) }
+func (q Query) LongerDaysGt(v int64) Query               { return q.Where(LongerDays.Gt(v)) }
+func (q Query) LongerDaysGte(v int64) Query              { return q.Where(LongerDays.Gte(v)) }
+func (q Query) LongerDaysLt(v int64) Query               { return q.Where(LongerDays.Lt(v)) }
+func (q Query) LongerDaysLte(v int64) Query              { return q.Where(LongerDays.Lte(v)) }
+func (q Query) LongerDaysIn(v ...int64) Query            { return q.Where(LongerDays.In(v...)) }
+func (q Query) LongerDaysNotIn(v ...int64) Query         { return q.Where(LongerDays.NotIn(v...)) }
+func (q Query) AverageDaysEq(v int64) Query              { return q.Where(AverageDays.Eq(v)) }
+func (q Query) AverageDaysNotEq(v int64) Query           { return q.Where(AverageDays.NotEq(v)) }
+func (q Query) AverageDaysGt(v int64) Query              { return q.Where(AverageDays.Gt(v)) }
+func (q Query) AverageDaysGte(v int64) Query             { return q.Where(AverageDays.Gte(v)) }
+func (q Query) AverageDaysLt(v int64) Query              { return q.Where(AverageDays.Lt(v)) }
+func (q Query) AverageDaysLte(v int64) Query             { return q.Where(AverageDays.Lte(v)) }
+func (q Query) AverageDaysIn(v ...int64) Query           { return q.Where(AverageDays.In(v...)) }
+func (q Query) AverageDaysNotIn(v ...int64) Query        { return q.Where(AverageDays.NotIn(v...)) }
+func (q Query) AheadDaysEq(v int64) Query                { return q.Where(AheadDays.Eq(v)) }
+func (q Query) AheadDaysNotEq(v int64) Query             { return q.Where(AheadDays.NotEq(v)) }
+func (q Query) AheadDaysGt(v int64) Query                { return q.Where(AheadDays.Gt(v)) }
+func (q Query) AheadDaysGte(v int64) Query               { return q.Where(AheadDays.Gte(v)) }
+func (q Query) AheadDaysLt(v int64) Query                { return q.Where(AheadDays.Lt(v)) }
+func (q Query) AheadDaysLte(v int64) Query               { return q.Where(AheadDays.Lte(v)) }
+func (q Query) AheadDaysIn(v ...int64) Query             { return q.Where(AheadDays.In(v...)) }
+func (q Query) AheadDaysNotIn(v ...int64) Query          { return q.Where(AheadDays.NotIn(v...)) }
 
-const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof" FROM "visit_forecasts"`
+const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof", "question", "recent_days", "longer_days", "average_days", "ahead_days" FROM "visit_forecasts"`
 const countPrefix = `SELECT count(*) FROM "visit_forecasts"`
 const existsPrefix = `SELECT 1 FROM "visit_forecasts"`
 const existsSuffix = ` LIMIT 1`
@@ -977,6 +1043,11 @@ var orderTable = [nCols][4]string{
 	{"\"next_run\"", "\"next_run\" DESC", "\"next_run\" ASC NULLS FIRST", "\"next_run\" DESC NULLS LAST"},
 	{"\"history_months\"", "\"history_months\" DESC", "\"history_months\" ASC NULLS FIRST", "\"history_months\" DESC NULLS LAST"},
 	{"\"proof\"", "\"proof\" DESC", "\"proof\" ASC NULLS FIRST", "\"proof\" DESC NULLS LAST"},
+	{"\"question\"", "\"question\" DESC", "\"question\" ASC NULLS FIRST", "\"question\" DESC NULLS LAST"},
+	{"\"recent_days\"", "\"recent_days\" DESC", "\"recent_days\" ASC NULLS FIRST", "\"recent_days\" DESC NULLS LAST"},
+	{"\"longer_days\"", "\"longer_days\" DESC", "\"longer_days\" ASC NULLS FIRST", "\"longer_days\" DESC NULLS LAST"},
+	{"\"average_days\"", "\"average_days\" DESC", "\"average_days\" ASC NULLS FIRST", "\"average_days\" DESC NULLS LAST"},
+	{"\"ahead_days\"", "\"ahead_days\" DESC", "\"ahead_days\" ASC NULLS FIRST", "\"ahead_days\" DESC NULLS LAST"},
 }
 
 // identTable is each column's bare quoted name, for the left side of a
@@ -1006,6 +1077,11 @@ var identTable = [nCols]string{
 	"\"next_run\"",
 	"\"history_months\"",
 	"\"proof\"",
+	"\"question\"",
+	"\"recent_days\"",
+	"\"longer_days\"",
+	"\"average_days\"",
+	"\"ahead_days\"",
 }
 
 var lowering = runtime.Lowering{
@@ -1028,7 +1104,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [24][34]runtime.Frag{
+var fragTable = [29][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -1362,6 +1438,62 @@ var fragTable = [24][34]runtime.Frag{
 		runtime.OpJSONTextLikeAny: {A: "COALESCE(\"proof\"::text, '') LIKE ANY($", B: ")"},
 		runtime.OpJSONIsEmpty:     {A: "COALESCE(\"proof\"::text, '') IN ('', 'null', '[]', '{}')"},
 	},
+	{ // question
+		runtime.OpEq:            {A: "\"question\" = $"},
+		runtime.OpNotEq:         {A: "\"question\" <> $"},
+		runtime.OpGt:            {A: "\"question\" > $"},
+		runtime.OpGte:           {A: "\"question\" >= $"},
+		runtime.OpLt:            {A: "\"question\" < $"},
+		runtime.OpLte:           {A: "\"question\" <= $"},
+		runtime.OpEqLower:       {A: "lower(\"question\") = lower($", B: ")"},
+		runtime.OpLike:          {A: "\"question\" LIKE $"},
+		runtime.OpILike:         {A: "\"question\" ILIKE $"},
+		runtime.OpIn:            {A: "\"question\" = ANY($", B: ")"},
+		runtime.OpNotIn:         {A: "\"question\" <> ALL($", B: ")"},
+		runtime.OpTextHasPrefix: {A: "\"question\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+		runtime.OpTextHasSuffix: {A: "\"question\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
+		runtime.OpTextContains:  {A: "\"question\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+	},
+	{ // recent_days
+		runtime.OpEq:    {A: "\"recent_days\" = $"},
+		runtime.OpNotEq: {A: "\"recent_days\" <> $"},
+		runtime.OpGt:    {A: "\"recent_days\" > $"},
+		runtime.OpGte:   {A: "\"recent_days\" >= $"},
+		runtime.OpLt:    {A: "\"recent_days\" < $"},
+		runtime.OpLte:   {A: "\"recent_days\" <= $"},
+		runtime.OpIn:    {A: "\"recent_days\" = ANY($", B: ")"},
+		runtime.OpNotIn: {A: "\"recent_days\" <> ALL($", B: ")"},
+	},
+	{ // longer_days
+		runtime.OpEq:    {A: "\"longer_days\" = $"},
+		runtime.OpNotEq: {A: "\"longer_days\" <> $"},
+		runtime.OpGt:    {A: "\"longer_days\" > $"},
+		runtime.OpGte:   {A: "\"longer_days\" >= $"},
+		runtime.OpLt:    {A: "\"longer_days\" < $"},
+		runtime.OpLte:   {A: "\"longer_days\" <= $"},
+		runtime.OpIn:    {A: "\"longer_days\" = ANY($", B: ")"},
+		runtime.OpNotIn: {A: "\"longer_days\" <> ALL($", B: ")"},
+	},
+	{ // average_days
+		runtime.OpEq:    {A: "\"average_days\" = $"},
+		runtime.OpNotEq: {A: "\"average_days\" <> $"},
+		runtime.OpGt:    {A: "\"average_days\" > $"},
+		runtime.OpGte:   {A: "\"average_days\" >= $"},
+		runtime.OpLt:    {A: "\"average_days\" < $"},
+		runtime.OpLte:   {A: "\"average_days\" <= $"},
+		runtime.OpIn:    {A: "\"average_days\" = ANY($", B: ")"},
+		runtime.OpNotIn: {A: "\"average_days\" <> ALL($", B: ")"},
+	},
+	{ // ahead_days
+		runtime.OpEq:    {A: "\"ahead_days\" = $"},
+		runtime.OpNotEq: {A: "\"ahead_days\" <> $"},
+		runtime.OpGt:    {A: "\"ahead_days\" > $"},
+		runtime.OpGte:   {A: "\"ahead_days\" >= $"},
+		runtime.OpLt:    {A: "\"ahead_days\" < $"},
+		runtime.OpLte:   {A: "\"ahead_days\" <= $"},
+		runtime.OpIn:    {A: "\"ahead_days\" = ANY($", B: ")"},
+		runtime.OpNotIn: {A: "\"ahead_days\" <> ALL($", B: ")"},
+	},
 }
 
 func fragOf(op, col uint32) runtime.Frag {
@@ -1443,7 +1575,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\" FROM \"visit_forecasts\""
+	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\", \"question\", \"recent_days\", \"longer_days\", \"average_days\", \"ahead_days\" FROM \"visit_forecasts\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1642,6 +1774,23 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 	}
 	r.HistoryMonths = runtime.Int8(rv[22])
 	r.Proof = runtime.JSON(runtime.JSONB(rv[23], sl))
+	r.Question = sl.Str(rv[24])
+	if len(rv[25]) != 8 {
+		return runtime.ShapeErr("recent_days", "int8", 8, rv[25])
+	}
+	r.RecentDays = runtime.Int8(rv[25])
+	if len(rv[26]) != 8 {
+		return runtime.ShapeErr("longer_days", "int8", 8, rv[26])
+	}
+	r.LongerDays = runtime.Int8(rv[26])
+	if len(rv[27]) != 8 {
+		return runtime.ShapeErr("average_days", "int8", 8, rv[27])
+	}
+	r.AverageDays = runtime.Int8(rv[27])
+	if len(rv[28]) != 8 {
+		return runtime.ShapeErr("ahead_days", "int8", 8, rv[28])
+	}
+	r.AheadDays = runtime.Int8(rv[28])
 	return nil
 }
 
@@ -1691,21 +1840,21 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		case runtime.ListOp(op):
 			switch t.Col() {
-			case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23:
+			case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24:
 				v = runtime.Bind(v, b.anyStr[:], q.anyStr[:], &nas)
-			case 19, 20, 22:
+			case 19, 20, 22, 25, 26, 27, 28:
 				v = runtime.Bind(v, b.anyI64[:], q.anyI64[:], &nai64)
 			}
 			continue
 		}
 		switch t.Col() {
-		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 17, 24:
 			v = runtime.Bind(v, b.strs[:], q.strs[:], &ns)
 		case 1, 18, 21:
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
 		case 11, 23:
 			v = runtime.Bind(v, b.jsns[:], q.jsns[:], &njs)
-		case 19, 20, 22:
+		case 19, 20, 22, 25, 26, 27, 28:
 			v = runtime.Bind(v, b.nums[:], q.nums[:], &nn)
 		}
 	}
@@ -1914,7 +2063,7 @@ func (q Query) Prepare(b *Binder) (string, []any) {
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "visit_forecasts" ("id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24) RETURNING "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof"`
+const insertSQL = `INSERT INTO "visit_forecasts" ("id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof", "question", "recent_days", "longer_days", "average_days", "ahead_days") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29) RETURNING "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof", "question", "recent_days", "longer_days", "average_days", "ahead_days"`
 
 const updatePrefix = `UPDATE "visit_forecasts" SET `
 const deletePrefix = `DELETE FROM "visit_forecasts"`
@@ -2037,9 +2186,14 @@ const (
 	iNextRun       uint64 = 1 << 21
 	iHistoryMonths uint64 = 1 << 22
 	iProof         uint64 = 1 << 23
+	iQuestion      uint64 = 1 << 24
+	iRecentDays    uint64 = 1 << 25
+	iLongerDays    uint64 = 1 << 26
+	iAverageDays   uint64 = 1 << 27
+	iAheadDays     uint64 = 1 << 28
 )
 
-const nInsertable = 24
+const nInsertable = 29
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -2067,6 +2221,11 @@ var insCols = [nInsertable]string{
 	"\"next_run\"",
 	"\"history_months\"",
 	"\"proof\"",
+	"\"question\"",
+	"\"recent_days\"",
+	"\"longer_days\"",
+	"\"average_days\"",
+	"\"ahead_days\"",
 }
 
 // insParts and insPlaceholder come from the back end at build time; the
@@ -2075,7 +2234,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"visit_forecasts\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\", \"question\", \"recent_days\", \"longer_days\", \"average_days\", \"ahead_days\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -2094,7 +2253,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\", \"question\", \"recent_days\", \"longer_days\", \"average_days\", \"ahead_days\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -2395,6 +2554,16 @@ func (n *Ins) insertArgs(args []any) []any {
 			args = append(args, n.row.HistoryMonths)
 		case 23:
 			args = append(args, n.row.Proof.OrNull())
+		case 24:
+			args = append(args, n.row.Question)
+		case 25:
+			args = append(args, n.row.RecentDays)
+		case 26:
+			args = append(args, n.row.LongerDays)
+		case 27:
+			args = append(args, n.row.AverageDays)
+		case 28:
+			args = append(args, n.row.AheadDays)
 		}
 	}
 	return args
@@ -2569,6 +2738,31 @@ func (n *Ins) AddHistoryMonthsOnConflict(v int64) {
 func (n *Ins) SetProof(v runtime.JSON) {
 	n.row.Proof = v
 	n.set |= iProof
+}
+
+func (n *Ins) SetQuestion(v string) {
+	n.row.Question = v
+	n.set |= iQuestion
+}
+
+func (n *Ins) SetRecentDays(v int64) {
+	n.row.RecentDays = v
+	n.set |= iRecentDays
+}
+
+func (n *Ins) SetLongerDays(v int64) {
+	n.row.LongerDays = v
+	n.set |= iLongerDays
+}
+
+func (n *Ins) SetAverageDays(v int64) {
+	n.row.AverageDays = v
+	n.set |= iAverageDays
+}
+
+func (n *Ins) SetAheadDays(v int64) {
+	n.row.AheadDays = v
+	n.set |= iAheadDays
 }
 
 // The conflict encoding: 0 none, 1 DO NOTHING on any unique index,
@@ -2781,7 +2975,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0xffffff}
+		n := Ins{row: *r, set: 0x1fffffff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -2794,7 +2988,7 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 24)
+	args := make([]any, 0, 29)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -2819,6 +3013,11 @@ func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
 	args = append(args, r.NextRun.Arg())
 	args = append(args, r.HistoryMonths)
 	args = append(args, r.Proof.OrNull())
+	args = append(args, r.Question)
+	args = append(args, r.RecentDays)
+	args = append(args, r.LongerDays)
+	args = append(args, r.AverageDays)
+	args = append(args, r.AheadDays)
 	rows, err := ex.Query(ctx, insertSQL, args)
 	if err != nil {
 		return err
@@ -2869,13 +3068,18 @@ var copyCols = []string{
 	"next_run",
 	"history_months",
 	"proof",
+	"question",
+	"recent_days",
+	"longer_days",
+	"average_days",
+	"ahead_days",
 }
 
 // rowSource walks a []Row for CopyFrom without copying any of it.
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [24]any
+	buf  [29]any
 }
 
 func (s *rowSource) Next() bool {
@@ -2911,6 +3115,11 @@ func (s *rowSource) Values() []any {
 	s.buf[21] = r.NextRun.Ptr()
 	s.buf[22] = &r.HistoryMonths
 	s.buf[23] = &r.Proof
+	s.buf[24] = &r.Question
+	s.buf[25] = &r.RecentDays
+	s.buf[26] = &r.LongerDays
+	s.buf[27] = &r.AverageDays
+	s.buf[28] = &r.AheadDays
 	return s.buf[:]
 }
 
@@ -2931,7 +3140,7 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0, 0)
-	args := make([]any, 0, 24)
+	args := make([]any, 0, 29)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -2956,6 +3165,11 @@ func InsertOp(r Row) runtime.BatchOp {
 	args = append(args, r.NextRun.Arg())
 	args = append(args, r.HistoryMonths)
 	args = append(args, r.Proof.OrNull())
+	args = append(args, r.Question)
+	args = append(args, r.RecentDays)
+	args = append(args, r.LongerDays)
+	args = append(args, r.AverageDays)
+	args = append(args, r.AheadDays)
 	return runtime.BatchOp{SQL: st.SQL, Args: args}
 }
 

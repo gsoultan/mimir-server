@@ -163,9 +163,10 @@ const MaxExampleRows = 400_000
 // their orders may not be in yet.
 func (h *History) Examples(today, delay int) (Examples, error) {
 	end := min(h.Last+1, today) - delay // the first day whose orders may be missing
-	start := h.First + MinHistoryDays
+	need := max(MinHistoryDays, h.Look.Days().Longer)
+	start := h.First + need
 	if end-start < 14 {
-		return Examples{}, fmt.Errorf("too little history to learn from: teaching needs more than %d days of orders", MinHistoryDays+14+delay)
+		return Examples{}, fmt.Errorf("too little history to learn from: teaching needs more than %d days of orders", need+14+delay)
 	}
 	ids := make([]string, 0, len(h.Customers))
 	for id := range h.Customers {
@@ -183,7 +184,7 @@ func (h *History) Examples(today, delay int) (Examples, error) {
 
 	var chance, amount bytes.Buffer
 	cw, aw := csv.NewWriter(&chance), csv.NewWriter(&amount)
-	cols := modelColumns(h.Promoted(), h.HasDaysOff())
+	cols := modelColumns(h.Promoted(), h.HasDaysOff(), h.Look)
 	header := append(append([]string{ColCustomer, ColSnapshot, ColWindow}, cols...), ColBuys)
 	cw.Write(header)
 	header[len(header)-1] = ColAmount
@@ -197,7 +198,7 @@ func (h *History) Examples(today, delay int) (Examples, error) {
 			if c.start() >= day {
 				continue
 			}
-			f := c.At(day)
+			f := c.AtWith(day, h.Look)
 			for _, n := range pickWindows(id, day) {
 				if day+n > end {
 					continue

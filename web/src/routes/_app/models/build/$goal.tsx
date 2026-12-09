@@ -126,6 +126,16 @@ function NoCode({ goal, kind }: { goal: Goal; kind: "yes_no" | "group" | "number
       )}
       <Title order={2} fz="lg">{t("Ways to build it")}</Title>
       {matching.length > 0 ? [template, own] : [own, template]}
+      {shape === "table" && kind !== "group" && (
+        // Raw orders aren't one row per example yet: mimir makes the
+        // examples, a weekly snapshot of each customer, and teaches one
+        // model a solution asks by customer_id.
+        <PathOption
+          title={kind === "yes_no" ? t("From your orders: will a customer order?") : t("From your orders: how much will a customer order?")}
+          hint={t("Have a list of orders, one row each with customer_id, order_date and amount? mimir turns it into examples for you, so you don't have to build the table. A solution then asks the model about each customer by id.")}
+          action={<ButtonLink variant="default" to="/visits/forecasts/new" search={{ question: kind === "yes_no" ? "chance" : "amount" }}>{t("Start")}</ButtonLink>}
+        />
+      )}
       <PathOption
         title={t("Bring a trained model")}
         hint={t("Trained it in PyTorch or elsewhere? Export it to ONNX and upload it.")}
