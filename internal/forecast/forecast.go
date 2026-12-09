@@ -799,3 +799,10 @@ func (h *History) LastVisit(id string) (int, bool) {
 	}
 	return c.Visits[len(c.Visits)-1].Day, true
 }
+
+// ParseDay reads a date the ways tables and databases write them, as a
+// whole day; false when it can't.
+func ParseDay(s string) (int, bool) { return parseDay(strings.TrimSpace(s)) }
+
+// ReadCSV reads a table with a header row: the header and every row.
+func ReadCSV(b []byte) ([]string, [][]string, error) { return readCSV(b) }

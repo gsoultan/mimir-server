@@ -10,6 +10,7 @@ import { PathOption, Stat } from "../../../../components/Goals";
 import { AnchorLink, ButtonLink } from "../../../../components/links";
 import { Page } from "../../../../components/Page";
 import { csv, goalOf, isTemplateKind, needs, ownData, shapes, type Goal } from "../../../../lib/goals";
+import { starts } from "../../../../lib/history";
 import { download, type DataType } from "../../../../lib/templates";
 import { t } from "../../../../i18n";
 
@@ -127,14 +128,20 @@ function NoCode({ goal, kind }: { goal: Goal; kind: "yes_no" | "group" | "number
       <Title order={2} fz="lg">{t("Ways to build it")}</Title>
       {matching.length > 0 ? [template, own] : [own, template]}
       {shape === "table" && kind !== "group" && (
-        // Raw orders aren't one row per example yet: mimir makes the
-        // examples, a weekly snapshot of each customer, and teaches one
-        // model a solution asks by customer_id.
+        // Raw records aren't one row per example yet: mimir makes the
+        // examples, a weekly look at each id, and teaches one model that a
+        // solution asks by id.
         <PathOption
-          title={kind === "yes_no" ? t("From your orders: will a customer order?") : t("From your orders: how much will a customer order?")}
-          hint={t("Have a list of orders, one row each with customer_id, order_date and amount? mimir turns it into examples for you, so you don't have to build the table. A solution then asks the model about each customer by id.")}
-          action={<ButtonLink variant="default" to="/visits/forecasts/new" search={{ question: kind === "yes_no" ? "chance" : "amount" }}>{t("Start")}</ButtonLink>}
-        />
+          title={t("From a history")}
+          hint={t("Have raw records, one row per thing that happened, such as invoices, visits or readings? mimir adds them up over the recent past for you, so you don't have to build the table or write any adding up. A solution then asks the model by id.")}
+          action={<ButtonLink variant="default" to="/models/build/history" search={{ kind: kind === "yes_no" ? "yes_no" : "number" }}>{t("Start")}</ButtonLink>}
+        >
+          <Group gap="xs" mt="xs">
+            {starts.map((s) => (
+              <ButtonLink key={s.value} size="xs" variant="light" radius="xl" to="/models/build/history" search={{ kind: kind === "yes_no" ? "yes_no" : "number", start: s.value }}>{s.label}</ButtonLink>
+            ))}
+          </Group>
+        </PathOption>
       )}
       <PathOption
         title={t("Bring a trained model")}
