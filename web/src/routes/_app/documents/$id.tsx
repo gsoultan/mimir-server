@@ -14,6 +14,7 @@ import { message, transport } from "../../../api/client";
 import { DocumentService, type Collection, type Document, type Passage } from "../../../api/gen/mimir/v1/document_pb";
 import { JobStatus } from "../../../api/gen/mimir/v1/training_pb";
 import { allDocumentQueries, getCollection, listModels, whoAmI } from "../../../api/queries";
+import { HowItWorks } from "../../../components/HowItWorks";
 import { Page } from "../../../components/Page";
 import { PhotoCollection } from "../../../components/PhotoCollection";
 import { ago, bytes } from "../../../lib/format";
@@ -89,15 +90,18 @@ function CollectionPage() {
   return (
     <Page
       title={c.name}
-      crumbs={[{ label: t("Documents"), to: "/documents" }, { label: c.name }]}
+      crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: t("Ask your documents"), to: "/documents" }, { label: c.name }]}
       intro={photos
         ? t("{photos} · found by {model}", { photos: c.documents === 1 ? t("1 photo") : t("{n} photos", { n: c.documents }), model: c.embeddingModelName || t("a deleted model") })
         : <>{c.documents} {c.documents === 1 ? "document" : "documents"}{" "}{t("· answered by")}{" "}{c.languageModelName || t("a deleted model")}{listens && <>{" "}{t("· recordings written down by {model}", { model: c.speechModelName || t("a deleted model") })}</>}{" "}{t("· apps ask it as")}{" "}<Text span ff="monospace" fz="inherit">{c.apiName}</Text></>}
-      actions={canWrite && (
+      actions={(
         <Group gap="xs">
+          <HowItWorks kind="documents" />
+          {canWrite && <>
           <Button variant="default" leftSection={<IconSettings size={18} />} onClick={() => setEditing(true)}>{t("Settings")}</Button>
           <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} loading={remove.isPending}
             onClick={() => window.confirm(t("Delete {name} and its {n} documents?", { name: c.name, n: c.documents })) && remove.mutate({ id })}>{t("Delete")}</Button>
+          </>}
         </Group>
       )}
     >

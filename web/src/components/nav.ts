@@ -1,10 +1,10 @@
 import {
-  IconBox, IconDatabase, IconMessageQuestion, IconDeviceLaptop, IconInfoCircle, IconFileText, IconHome, IconListCheck, IconMessageCircle, IconPlugConnected, IconRoute, IconSchool, IconSettings, IconSparkles, IconTrophy, IconUsers,
+  IconBox, IconLayoutGrid, IconDatabase, IconMessageQuestion, IconDeviceLaptop, IconInfoCircle, IconFileText, IconHome, IconListCheck, IconMessageCircle, IconPlugConnected, IconRoute, IconSchool, IconSettings, IconSparkles, IconTrophy, IconUsers,
   type Icon,
 } from "@tabler/icons-react";
 import { t } from "../i18n";
 
-export type NavTo = "/" | "/models" | "/try" | "/ask" | "/device" | "/training" | "/connections" | "/scoring" | "/visits" | "/documents" | "/benchmarks" | "/models/build" | "/apps" | "/users" | "/settings" | "/about";
+export type NavTo = "/" | "/models" | "/try" | "/ask" | "/device" | "/training" | "/connections" | "/scoring" | "/visits" | "/documents" | "/solutions" | "/benchmarks" | "/models/build" | "/apps" | "/users" | "/settings" | "/about";
 
 // needs is the permission a person must have to see the item. also lists
 // other paths that light the item up, like templates under Build.
@@ -12,7 +12,9 @@ export type NavItem = { to: NavTo; label: string; short: string; icon: Icon; nee
 export type NavGroup = { label?: string; items: NavItem[] };
 
 // The menu: Home, then three groups. Models are everything that learns;
-// Solutions use models' answers to do a job and never learn; Connect is
+// Solutions use models' answers to do a job and never learn (visit plans,
+// document collections, Ask your data, each opened from All solutions or
+// pinned to the menu); Connect is
 // how data comes in and answers go out. Anything new that learns from data
 // is a model, and anything that only uses a model's answers is a solution.
 // Everything else opens from the page it belongs to (Build and Benchmarks
@@ -33,11 +35,11 @@ export const groups: NavGroup[] = [
     ],
   },
   {
+    // The menu shows each person's pinned solutions first; the shell adds
+    // them above this item.
     label: t("Solutions"),
     items: [
-      { to: "/ask", label: t("Ask your data"), short: t("Ask"), icon: IconMessageQuestion },
-      { to: "/visits", label: t("Plan visits"), short: t("Visits"), icon: IconRoute, needs: "models.read" },
-      { to: "/documents", label: t("Documents"), short: t("Docs"), icon: IconFileText },
+      { to: "/solutions", label: t("All solutions"), short: t("Solutions"), icon: IconLayoutGrid, needs: "models.read", also: ["/visits", "/documents", "/ask"] },
     ],
   },
   {
@@ -64,6 +66,9 @@ const extra: NavItem[] = [
   { to: "/scoring", label: t("Score a list"), short: t("Score"), icon: IconListCheck, needs: "models.write" },
   { to: "/benchmarks", label: t("Benchmarks"), short: t("Tests"), icon: IconTrophy, needs: "models.write" },
   { to: "/users", label: t("People"), short: t("People"), icon: IconUsers, needs: "users.read" },
+  { to: "/visits", label: t("Plan visits"), short: t("Visits"), icon: IconRoute, needs: "models.read" },
+  { to: "/documents", label: t("Ask your documents"), short: t("Docs"), icon: IconFileText },
+  { to: "/ask", label: t("Ask your data"), short: t("Ask"), icon: IconMessageQuestion },
 ];
 
 export const deviceItem: NavItem = { to: "/device", label: t("On this device"), short: t("Device"), icon: IconDeviceLaptop };
@@ -76,7 +81,7 @@ export const nav: NavItem[] = [...menuItems, ...extra, settingsItem, deviceItem,
 
 export function isActive(path: string, item: NavItem) {
   // Order forecasts are models; their pages sit under /visits/forecasts.
-  if (item.to === "/visits" && path.startsWith("/visits/forecasts")) return false;
+  if ((item.to === "/visits" || item.to === "/solutions") && path.startsWith("/visits/forecasts")) return false;
   const match = (to: string) => (to === "/" ? path === "/" : path === to || path.startsWith(to + "/"));
   if (item.to === "/models" && ["/models/build", "/models/teach", "/models/new", "/models/finetune"].some((p) => path.startsWith(p))) return false;
   return match(item.to) || (item.also ?? []).some(match);

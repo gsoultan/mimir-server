@@ -23,7 +23,6 @@ import (
 	"net/http"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,10 +33,8 @@ import (
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
 	"github.com/gsoultan/mimir-server/gen/mimir/v1/mimirv1connect"
 	"github.com/gsoultan/mimir-server/internal/arch"
-	"github.com/gsoultan/mimir-server/internal/ask"
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/dbsource"
-	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/s3source"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/training"
@@ -731,10 +728,6 @@ func (s *Service) score1(ctx context.Context, sc store.Scoring) (store.ScoringRe
 	if err != nil {
 		return store.ScoringResult{}, "The model was deleted."
 	}
-	a, err := scorable(m)
-	if err != nil {
-		return store.ScoringResult{}, fmt.Sprintf("%s can't score a table: %v.", m.Name, err)
-	}
 	rows, failure := s.scoringRows(ctx, sc)
 	if failure != "" {
 		return store.ScoringResult{}, failure
@@ -749,30 +742,11 @@ func (s *Service) score1(ctx context.Context, sc store.Scoring) (store.ScoringRe
 	for i := range header {
 		header[i] = cleanHeader(header[i])
 	}
-	var use []int // the columns the model reads, by index
-	for i, h := range header {
-		if reads(m, h) && !slices.Contains(header[:i], h) {
-			use = append(use, i)
-		}
+	q, failure := s.newRowAsker(ctx, m, header, nil)
+	if failure != "" {
+		return store.ScoringResult{}, failure
 	}
-	if len(use) == 0 {
-		return store.ScoringResult{}, fmt.Sprintf("None of the columns is one %s reads. It reads %s.", m.Name, strings.Join(modelColumns(m, 8), ", "))
-	}
-	spec := arch.Resolve(a, arch.Spec{InputShape: m.InputShape, Labels: m.Labels})
-	added := []string{colAnswer}
-	switch a.Answers() {
-	case arch.Class:
-		added = append(added, colConfidence)
-	case arch.Ranked:
-		added = append(added, colSuggestions)
-	case arch.Several, arch.Details:
-		// The first number or detail is the answer; each other has a
-		// column of its own, named after it.
-		for _, l := range spec.Labels[min(1, len(spec.Labels)):] {
-			added = append(added, l)
-		}
-	}
-	added = append(added, colProblem)
+	added := q.added
 	columns := slices.Clone(header)
 	for _, c := range added {
 		columns = append(columns, unique(columns, c))
@@ -791,89 +765,6 @@ func (s *Service) score1(ctx context.Context, sc store.Scoring) (store.ScoringRe
 	cw := csv.NewWriter(bw)
 	cw.Write(columns)
 
-	load := func() ([]byte, error) { return s.store.Weights(m.ID) }
-	open := func() (runtime.Weights, error) { return s.store.OpenWeights(m.ID) }
-	timeout := s.PredictTimeout
-	if timeout <= 0 {
-		timeout = DefaultPredictTimeout
-	}
-	// A details model's extractor runs here, on each row's text.
-	var puller *arch.DetailsShape
-	if a.Answers() == arch.Details {
-		if puller, err = s.puller(ctx, m); err != nil {
-			return store.ScoringResult{}, "The model couldn't be read."
-		}
-	}
-	ask1 := func(row []string) asked {
-		fields := make(map[string]string, len(use))
-		for _, i := range use {
-			if i < len(row) {
-				fields[header[i]] = row[i]
-			}
-		}
-		if puller != nil {
-			cells := make([]string, len(added))
-			for i, d := range puller.Pull(fields[puller.Text]) {
-				if i < len(added)-1 {
-					cells[i] = d.Text
-				}
-			}
-			return asked{cells: cells}
-		}
-		input, err := ask.Encode(a, m.Columns, m.Features, fields, nil, nil)
-		if err != nil {
-			return problem(len(added), ask.Reason(err))
-		}
-		actx, cancel := context.WithTimeout(ctx, timeout)
-		defer cancel()
-		out, err := s.answer(actx, m, a, spec, load, open, input)
-		switch {
-		case err != nil && ctx.Err() != nil:
-			return problem(len(added), "stopped")
-		case err != nil && actx.Err() != nil:
-			return problem(len(added), fmt.Sprintf("took longer than %v", timeout))
-		case err != nil:
-			return problem(len(added), fmt.Sprintf("the model couldn't answer: %v", err))
-		}
-		switch a.Answers() {
-		case arch.Number:
-			if len(out.Output) == 0 {
-				return problem(len(added), "the model gave no answer")
-			}
-			return asked{cells: []string{strconv.FormatFloat(float64(out.Output[0]), 'g', 6, 64), ""}}
-		case arch.Several:
-			if len(out.Output) == 0 {
-				return problem(len(added), "the model gave no answer")
-			}
-			cells := make([]string, len(added))
-			for i := range len(added) - 1 {
-				if i < len(out.Output) {
-					cells[i] = strconv.FormatFloat(float64(out.Output[i]), 'g', 6, 64)
-				}
-			}
-			return asked{cells: cells}
-		case arch.Ranked:
-			k := min(len(spec.Labels), 10)
-			if a.Items > 0 {
-				k = min(a.Items, maxTopK)
-			}
-			top := out.Top(spec.Labels, k)
-			if len(top) == 0 {
-				return problem(len(added), "the model gave no answer")
-			}
-			labels := make([]string, len(top))
-			for i, g := range top {
-				labels[i] = g.Label
-			}
-			return asked{cells: []string{top[0].Label, strings.Join(labels, "; "), ""}}
-		}
-		top := out.TopWith(spec.Labels, 1, cutoffFor(m, a, spec.Labels))
-		if len(top) == 0 {
-			return problem(len(added), "the model gave no answer")
-		}
-		return asked{cells: []string{top[0].Label, strconv.FormatFloat(float64(top[0].Probability), 'f', 4, 32), ""}}
-	}
-
 	var read, done, failed int64
 	last := time.Now()
 	chunk := make([][]string, 0, scoringChunk)
@@ -884,7 +775,7 @@ func (s *Service) score1(ctx context.Context, sc store.Scoring) (store.ScoringRe
 		for range min(scoringAsk, len(chunk)) {
 			wg.Go(func() {
 				for i := range next {
-					answers[i] = ask1(chunk[i])
+					answers[i] = q.ask(chunk[i])
 				}
 			})
 		}

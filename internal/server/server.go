@@ -109,6 +109,7 @@ func Handler(svc *api.Service, st *store.Store, ui fs.FS, log *slog.Logger, opts
 	mux.Handle(mimirv1connect.NewScoringServiceHandler(svc, guard, connect.WithReadMaxBytes(maxModelBytes)))
 	mux.Handle(mimirv1connect.NewVisitServiceHandler(svc, guard, connect.WithReadMaxBytes(maxPredictBytes)))
 	mux.Handle(mimirv1connect.NewDocumentServiceHandler(svc, guard, connect.WithReadMaxBytes(api.MaxDocumentBytes+maxPredictBytes)))
+	mux.Handle(mimirv1connect.NewSolutionServiceHandler(svc, guard, connect.WithReadMaxBytes(maxPredictBytes)))
 	mux.Handle(mimirv1connect.NewTeamServiceHandler(svc, guard, connect.WithReadMaxBytes(maxPredictBytes)))
 	mux.Handle(mimirv1connect.NewSignInServiceHandler(svc, guard, connect.WithReadMaxBytes(maxPredictBytes)))
 	// Workers authenticate inside Link with their token; the interceptor
@@ -119,6 +120,7 @@ func Handler(svc *api.Service, st *store.Store, ui fs.FS, log *slog.Logger, opts
 	mux.Handle("POST /api/uploads", svc.UploadHandler(int64(uploadBytes)))
 	mux.Handle("POST "+api.ExamplesPath, svc.ExamplesHandler(maxModelBytes))
 	mux.Handle("GET "+api.ScoringPath, svc.ScoringResultsHandler())
+	mux.Handle("GET "+api.SolutionPath, svc.SolutionResultsHandler())
 	mux.Handle("GET "+api.VisitPlanPath, svc.VisitPlanHandler())
 	mux.Handle("GET "+api.StandalonePath, svc.StandaloneHandler())
 	mux.Handle("GET "+gpucloud.ProgramPath, svc.ProgramHandler())

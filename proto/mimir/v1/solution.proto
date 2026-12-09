@@ -1,0 +1,287 @@
+syntax = "proto3";
+
+package mimir.v1;
+
+import "google/protobuf/timestamp.proto";
+import "mimir/v1/training.proto";
+
+option go_package = "github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1";
+
+// SolutionService runs the solutions people build and keeps the ones each
+// person pins to the menu. A solution is anything that puts models to
+// work. One built here reads a list of rows about anything (machines,
+// invoices, customers), asks each row its questions, each answered by one
+// model, and puts the answers together with math and rules. Visit plans,
+// document collections and Ask your data are ready-made solutions with
+// services of their own.
+service SolutionService {
+  // ListSolutions returns the team's built solutions, newest first.
+  rpc ListSolutions(ListSolutionsRequest) returns (ListSolutionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // GetSolution returns a solution with the first rows of its results.
+  rpc GetSolution(GetSolutionRequest) returns (GetSolutionResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // CheckSolution says, for a list and some models, which columns each
+  // model reads, which the list has, and which list columns might hold
+  // the rest. Nothing is kept.
+  rpc CheckSolution(CheckSolutionRequest) returns (CheckSolutionResponse);
+  // TrySolution answers the first 20 rows of a list with the given steps.
+  // Nothing is kept.
+  rpc TrySolution(TrySolutionRequest) returns (TrySolutionResponse);
+  // CreateSolution saves a solution and queues its first run.
+  rpc CreateSolution(CreateSolutionRequest) returns (CreateSolutionResponse);
+  // UpdateSolution changes a solution and queues it to run again.
+  rpc UpdateSolution(UpdateSolutionRequest) returns (UpdateSolutionResponse);
+  // RunSolution queues a finished, failed or cancelled solution again.
+  rpc RunSolution(RunSolutionRequest) returns (RunSolutionResponse);
+  // CancelSolution stops a queued or running solution.
+  rpc CancelSolution(CancelSolutionRequest) returns (CancelSolutionResponse);
+  rpc DeleteSolution(DeleteSolutionRequest) returns (DeleteSolutionResponse);
+  // AnswerSolution answers rows an app sends, up to 100, with a saved
+  // solution's questions and combined answers, and keeps nothing. Apps
+  // call it with an app key, as they call Predict.
+  rpc AnswerSolution(AnswerSolutionRequest) returns (AnswerSolutionResponse);
+
+  // ListSolutionPins returns the caller's pins, in menu order.
+  rpc ListSolutionPins(ListSolutionPinsRequest) returns (ListSolutionPinsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // PinSolution adds a solution to the end of the caller's pins. Pinning
+  // one already pinned changes nothing; a sixth pin is refused.
+  rpc PinSolution(PinSolutionRequest) returns (PinSolutionResponse);
+  // UnpinSolution takes a solution off the caller's pins.
+  rpc UnpinSolution(UnpinSolutionRequest) returns (UnpinSolutionResponse);
+}
+
+// SolutionPin names one pinned solution. kind is "own" (one built here),
+// "visits" (a visit plan),
+// "documents" (a document collection) or "ask" (Ask your data, whose ref
+// is empty); ref is the solution's, plan's or collection's id. A pin whose solution
+// was deleted is left out of the list.
+message SolutionPin {
+  string kind = 1;
+  string ref = 2;
+}
+
+message ListSolutionPinsRequest {}
+
+message ListSolutionPinsResponse {
+  repeated SolutionPin pins = 1;
+}
+
+message PinSolutionRequest {
+  SolutionPin pin = 1;
+}
+
+message PinSolutionResponse {
+  repeated SolutionPin pins = 1;
+}
+
+message UnpinSolutionRequest {
+  SolutionPin pin = 1;
+}
+
+message UnpinSolutionResponse {
+  repeated SolutionPin pins = 1;
+}
+
+// SolutionQuestion is one question, answered by one model that reads
+// table rows. Its answer is a column named label; later questions and
+// combined answers can read it. matches maps a column the model reads to
+// the list's column, with another name, that holds it.
+message SolutionQuestion {
+  string model_id = 1;
+  string label = 2;
+  map<string, string> matches = 3;
+  // Read only: the model's name, and how it answers: "label", "number",
+  // "ranked", "several" or "details".
+  string model_name = 4;
+  string answers = 5;
+}
+
+// SolutionRule gives label when column is "over", "under" or "equal" to
+// value.
+message SolutionRule {
+  string label = 1;
+  string column = 2;
+  string op = 3;
+  string value = 4;
+}
+
+// SolutionCombine is one combined answer, a column named name: either
+// math over numbers and column names (+ - * / and brackets), or rules,
+// the first that holds giving its label, else otherwise.
+message SolutionCombine {
+  string name = 1;
+  string math = 2;
+  repeated SolutionRule rules = 3;
+  string otherwise = 4;
+}
+
+message SolutionSteps {
+  repeated SolutionQuestion questions = 1;
+  repeated SolutionCombine combines = 2;
+}
+
+message Solution {
+  string id = 1;
+  string name = 2;
+  // about is what each row is, in the person's words: "a machine".
+  string about = 3;
+  // source is "upload" or "dataset"; source_detail says which in words.
+  string source = 4;
+  string source_detail = 5;
+  string dataset_id = 6;
+  SolutionSteps steps = 7;
+  JobStatus status = 8;
+  string error = 9;
+  int64 rows = 10;
+  int64 done = 11;
+  int64 failed = 12;
+  repeated string columns = 13;
+  int64 result_bytes = 14;
+  string created_by = 15;
+  google.protobuf.Timestamp create_time = 16;
+  google.protobuf.Timestamp start_time = 17;
+  google.protobuf.Timestamp end_time = 18;
+  int32 runs = 19;
+}
+
+// SolutionRows is where a solution's rows come from: csv, a table with a
+// header row, or a table dataset.
+message SolutionRows {
+  bytes csv = 1;
+  string dataset_id = 2;
+}
+
+message ListSolutionsRequest {}
+
+message ListSolutionsResponse {
+  repeated Solution solutions = 1;
+}
+
+message GetSolutionRequest {
+  string id = 1;
+}
+
+message GetSolutionResponse {
+  Solution solution = 1;
+  repeated Row sample = 2;
+}
+
+message CheckSolutionRequest {
+  // rows, or solution_id to check against a saved solution's rows.
+  SolutionRows rows = 1;
+  string solution_id = 3;
+  repeated string model_ids = 2;
+}
+
+// ModelFit is how one model fits a list.
+message ModelFit {
+  string model_id = 1;
+  string model_name = 2;
+  // fits is false when the model doesn't read table rows; why says so.
+  bool fits = 3;
+  string why = 4;
+  // reads are the columns the model reads; found those the list has
+  // under that name; missing the rest, each with a suggested list column
+  // in suggestions (same order, "" when none).
+  repeated string reads = 5;
+  repeated string found = 6;
+  repeated string missing = 7;
+  repeated string suggestions = 8;
+  string answers = 9;
+}
+
+message CheckSolutionResponse {
+  // columns are the list's columns; rows how many rows it has.
+  repeated string columns = 1;
+  int64 rows = 2;
+  repeated ModelFit fits = 3;
+}
+
+message TrySolutionRequest {
+  SolutionRows rows = 1;
+  string solution_id = 3;
+  SolutionSteps steps = 2;
+}
+
+message TrySolutionResponse {
+  repeated string columns = 1;
+  repeated Row rows = 2;
+  // added is how many of the last columns the steps added.
+  int32 added = 3;
+}
+
+message CreateSolutionRequest {
+  string name = 1;
+  string about = 2;
+  SolutionRows rows = 3;
+  SolutionSteps steps = 4;
+}
+
+message CreateSolutionResponse {
+  Solution solution = 1;
+}
+
+message UpdateSolutionRequest {
+  string id = 1;
+  string name = 2;
+  string about = 3;
+  // rows, when set, replaces where its rows come from.
+  SolutionRows rows = 4;
+  SolutionSteps steps = 5;
+}
+
+message UpdateSolutionResponse {
+  Solution solution = 1;
+}
+
+message RunSolutionRequest {
+  string id = 1;
+}
+
+message RunSolutionResponse {
+  Solution solution = 1;
+}
+
+message CancelSolutionRequest {
+  string id = 1;
+}
+
+message CancelSolutionResponse {
+  Solution solution = 1;
+}
+
+message DeleteSolutionRequest {
+  string id = 1;
+}
+
+message DeleteSolutionResponse {}
+
+message AnswerSolutionRequest {
+  string id = 1;
+  // rows are the rows to answer, each by column name.
+  repeated SolutionInput rows = 2;
+}
+
+message SolutionInput {
+  map<string, string> fields = 1;
+}
+
+message AnswerSolutionResponse {
+  // columns are the answers' columns, in order: each question's, then
+  // each combined answer's, then "problem".
+  repeated string columns = 1;
+  // answers are one per row sent, in order.
+  repeated SolutionAnswer answers = 2;
+}
+
+message SolutionAnswer {
+  // values are the answers by column name.
+  map<string, string> values = 1;
+  // problem says why a question couldn't be answered; "" when all were.
+  string problem = 2;
+}

@@ -148,6 +148,8 @@ type Service struct {
 	known knownCache
 	// scorer runs scorings (RunScorings).
 	scorer scorer
+	// solver runs solutions people built (RunSolutions).
+	solver solver
 	// planner runs visit plans (RunVisitPlans).
 	planner scorer
 	// indexes keeps collections' embeddings for search; docKicks wakes

@@ -403,6 +403,9 @@ func run() error {
 	if err := st.ResetRunningScorings(ctx); err != nil {
 		log.Warn("couldn't queue unfinished scorings again", "error", err)
 	}
+	if err := st.ResetRunningSolutions(ctx); err != nil {
+		log.Warn("couldn't queue unfinished solutions again", "error", err)
+	}
 	// Visit plans a stopped server left half made are made again.
 	if err := st.ResetRunningVisitPlans(ctx); err != nil {
 		log.Warn("couldn't queue unfinished visit plans again", "error", err)
@@ -575,6 +578,7 @@ func run() error {
 	svc.CancelTraining = runner.Cancel
 	bg.Go(func() { safe.Loop(bgCtx, log, "training runner", func() { runner.Run(bgCtx) }) })
 	bg.Go(func() { safe.Loop(bgCtx, log, "scoring runner", func() { svc.RunScorings(bgCtx, 30*time.Second) }) })
+	bg.Go(func() { safe.Loop(bgCtx, log, "solution runner", func() { svc.RunSolutions(bgCtx, 30*time.Second) }) })
 	bg.Go(func() {
 		safe.Loop(bgCtx, log, "visit plan runner", func() { svc.RunVisitPlans(bgCtx, 30*time.Second) })
 	})
