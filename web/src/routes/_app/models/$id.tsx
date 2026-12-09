@@ -1,8 +1,8 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Group, Modal, SimpleGrid, Stack, Tabs, Text, Textarea, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Card, Group, Menu, Modal, SimpleGrid, Stack, Tabs, Text, Textarea, TextInput } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconFileDescription, IconListCheck, IconPlayerPlay, IconRoute, IconSparkles, IconTrash } from "@tabler/icons-react";
+import { IconAlertCircle, IconDots, IconFileDescription, IconListCheck, IconPlayerPlay, IconRoute, IconSparkles, IconTemplate, IconTrash } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -15,6 +15,7 @@ import { forecastModels } from "../../../lib/forecasts";
 import { ButtonLink } from "../../../components/links";
 import { CodeBlock } from "../../../components/CodeBlock";
 import { Page } from "../../../components/Page";
+import { SaveAsTemplate } from "../../../components/SaveAsTemplate";
 import { CutoffCard, yesNo } from "../../../components/Cutoff";
 import { hasCases, KnownAnswersCard, TestQuestionsCard } from "../../../components/Cases";
 import { LanguageDefaults } from "../../../components/LanguageDefaults";
@@ -71,6 +72,7 @@ function ModelDetails() {
   const [name, setName] = useState(m.name);
   const [description, setDescription] = useState(m.description);
   const [confirming, confirm] = useDisclosure();
+  const [savingTemplate, savingTemplateOn] = useDisclosure();
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: allModelQueries });
   const update = useMutation(ModelService.method.updateModel, {
@@ -105,6 +107,8 @@ function ModelDetails() {
   // OpenAI-style /v1/embeddings and /v1/rerank.
   const searchApi = arch?.output === "embeddings" ? "embeddings" : arch?.output === "relevance" ? "rerank" : undefined;
   const plain = writes || !!media || !!searchApi;
+  // A model taught from a table can become a template for the team.
+  const templatable = !plain && m.jobId !== "" && columns.length > 0 && !wantsPhoto && !wantsSound;
   const method = media ? `MediaService/${media}` : `PredictService/${writes ? "Generate" : "Predict"}`;
   const request = (id: string) => writes
     ? `{"${id}": "${m.id}", "prompt": "Once upon a time", "${id === "modelId" ? "maxTokens" : "max_tokens"}": 128}`
@@ -156,6 +160,14 @@ function ModelDetails() {
           {canWrite && scores(arch) && <ButtonLink variant="default" to="/scoring" search={{ model: m.id }} leftSection={<IconListCheck size={18} />}>{t("Score a list")}</ButtonLink>}
           {canWrite && forecasts && !forecastModels(forecasts.forecasts).has(m.id) && isVisitModel(m, arch) && <ButtonLink variant="default" to="/visits/new" search={{ model: m.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits")}</ButtonLink>}
           <ButtonLink to="/try" search={{ model: m.id }} leftSection={<IconPlayerPlay size={18} />}>{writes ? t("Chat with it") : t("Try it")}</ButtonLink>
+          {canWrite && templatable && (
+            <Menu position="bottom-end" radius="md" shadow="md">
+              <Menu.Target><ActionIcon variant="default" size={36} radius="md" aria-label={t("More")}><IconDots size={18} /></ActionIcon></Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Item leftSection={<IconTemplate size={16} />} onClick={savingTemplateOn.open}>{t("Save as a template")}</Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          )}
         </Group>
       }
     >
@@ -321,6 +333,7 @@ function ModelDetails() {
           <Button color="red" loading={remove.isPending} onClick={() => remove.mutate({ id })}>{t("Delete")}</Button>
         </Group>
       </Modal>
+      {savingTemplate && <SaveAsTemplate modelId={m.id} modelName={m.name} onClose={savingTemplateOn.close} />}
     </Page>
   );
 }

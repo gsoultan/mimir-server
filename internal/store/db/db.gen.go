@@ -38,6 +38,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store/db/usage"
 	"github.com/gsoultan/mimir-server/internal/store/db/user"
 	"github.com/gsoultan/mimir-server/internal/store/db/usermodel"
+	"github.com/gsoultan/mimir-server/internal/store/db/usertemplate"
 	"github.com/gsoultan/mimir-server/internal/store/db/visitforecast"
 	"github.com/gsoultan/mimir-server/internal/store/db/visitplan"
 	"github.com/gsoultan/mimir-server/internal/store/db/visitplansalesperson"
@@ -55,39 +56,40 @@ var FlushOrder = map[string]int{
 	"architectures":           0,
 	"settings":                1,
 	"teams":                   2,
-	"users":                   3,
-	"visit_forecasts":         4,
-	"visit_plans":             5,
-	"webhooks":                6,
-	"workers":                 7,
-	"api_keys":                8,
-	"audit_events":            9,
-	"benchmarks":              10,
-	"connections":             11,
-	"datasets":                12,
-	"deliveries":              13,
-	"models":                  14,
-	"recovery_codes":          15,
-	"scorings":                16,
-	"sessions":                17,
-	"sign_in_identities":      18,
-	"test_questions":          19,
-	"training_jobs":           20,
-	"usage":                   21,
-	"user_models":             22,
-	"visit_plan_salespersons": 23,
-	"worker_samples":          24,
-	"answer_days":             25,
-	"answers":                 26,
-	"api_key_models":          27,
-	"benchmark_scores":        28,
-	"collections":             29,
-	"data_checks":             30,
-	"documents":               31,
-	"example_files":           32,
-	"known_answers":           33,
-	"model_versions":          34,
-	"passages":                35,
+	"user_templates":          3,
+	"users":                   4,
+	"visit_forecasts":         5,
+	"visit_plans":             6,
+	"webhooks":                7,
+	"workers":                 8,
+	"api_keys":                9,
+	"audit_events":            10,
+	"benchmarks":              11,
+	"connections":             12,
+	"datasets":                13,
+	"deliveries":              14,
+	"models":                  15,
+	"recovery_codes":          16,
+	"scorings":                17,
+	"sessions":                18,
+	"sign_in_identities":      19,
+	"test_questions":          20,
+	"training_jobs":           21,
+	"usage":                   22,
+	"user_models":             23,
+	"visit_plan_salespersons": 24,
+	"worker_samples":          25,
+	"answer_days":             26,
+	"answers":                 27,
+	"api_key_models":          28,
+	"benchmark_scores":        29,
+	"collections":             30,
+	"data_checks":             31,
+	"documents":               32,
+	"example_files":           33,
+	"known_answers":           34,
+	"model_versions":          35,
+	"passages":                36,
 }
 
 // NewUnit stages writes across this context and flushes them in foreign-key
@@ -4119,6 +4121,131 @@ func (p UserModelWithUserQuery) All(ctx context.Context, ex runtime.Executor) ([
 			return nil, fmt.Errorf("storm: %s references a missing %s row", "user_models", "users")
 		}
 		out[i].User = targets[j]
+	}
+	return out, nil
+}
+
+// UserTemplateWithTeamRow is user_templates with its Team loaded.
+type UserTemplateWithTeamRow struct {
+	usertemplate.Row
+	// A pointer because the link is optional. nil means the row has no
+	// Team, which is different from having one that failed to load.
+	Team *team.Row
+}
+
+type UserTemplateWithTeamQuery struct {
+	q usertemplate.Query
+}
+
+// UserTemplateWithTeam starts the plan.
+func UserTemplateWithTeam() UserTemplateWithTeamQuery {
+	return UserTemplateWithTeamQuery{q: usertemplate.New()}
+}
+
+func (p UserTemplateWithTeamQuery) Where(ps ...usertemplate.Pred) UserTemplateWithTeamQuery {
+	p.q = p.q.Where(ps...)
+	return p
+}
+
+func (p UserTemplateWithTeamQuery) WhereIf(cond bool, pr usertemplate.Pred) UserTemplateWithTeamQuery {
+	p.q = p.q.WhereIf(cond, pr)
+	return p
+}
+
+func (p UserTemplateWithTeamQuery) Any(ps ...usertemplate.Pred) UserTemplateWithTeamQuery {
+	p.q = p.q.Any(ps...)
+	return p
+}
+
+func (p UserTemplateWithTeamQuery) Not(pr usertemplate.Pred) UserTemplateWithTeamQuery {
+	p.q = p.q.Not(pr)
+	return p
+}
+
+func (p UserTemplateWithTeamQuery) NotAny(ps ...usertemplate.Pred) UserTemplateWithTeamQuery {
+	p.q = p.q.NotAny(ps...)
+	return p
+}
+
+func (p UserTemplateWithTeamQuery) Order(ts ...usertemplate.Sort) UserTemplateWithTeamQuery {
+	p.q = p.q.Order(ts...)
+	return p
+}
+
+func (p UserTemplateWithTeamQuery) Limit(n int64) UserTemplateWithTeamQuery {
+	p.q = p.q.Limit(n)
+	return p
+}
+
+func (p UserTemplateWithTeamQuery) Offset(n int64) UserTemplateWithTeamQuery {
+	p.q = p.q.Offset(n)
+	return p
+}
+
+// After pages the PARENTS past one already seen — keyset pagination over
+// the plan. It takes the plan's row type, so the cursor is a row you
+// actually received rather than one you had to unwrap.
+func (p UserTemplateWithTeamQuery) After(r UserTemplateWithTeamRow) UserTemplateWithTeamQuery {
+	p.q = p.q.After(r.Row)
+	return p
+}
+
+// Err reports a parent query that outgrew its buffers or was given a
+// mixed ordering to page. Terminals return it too; this is for checking
+// a composed plan before running it.
+func (p UserTemplateWithTeamQuery) Err() error { return p.q.Err() }
+
+// All runs the plan in exactly TWO round trips. Distinct parent keys are
+// de-duplicated before the second, so a thousand rows pointing at three
+// orgs fetch three orgs.
+func (p UserTemplateWithTeamQuery) All(ctx context.Context, ex runtime.Executor) ([]UserTemplateWithTeamRow, error) {
+	parents, err := p.q.All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(parents) == 0 {
+		return nil, nil
+	}
+	out := make([]UserTemplateWithTeamRow, len(parents))
+	seen := make(map[string]bool, len(parents))
+	ids := make([]string, 0, len(parents))
+	for i, r := range parents {
+		out[i] = UserTemplateWithTeamRow{Row: r}
+		key, ok := r.TeamID.Get()
+		if !ok {
+			continue
+		}
+		if !seen[key] {
+			seen[key] = true
+			ids = append(ids, key)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	targets, err := team.New().Unordered().
+		Where(team.ID.In(ids...)).
+		Limit(int64(len(ids))).
+		All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	by := make(map[string]int, len(targets))
+	for i := range targets {
+		by[targets[i].ID] = i
+	}
+	for i := range out {
+		key, ok := out[i].Row.TeamID.Get()
+		if !ok {
+			continue
+		}
+		j, ok := by[key]
+		if !ok {
+			// A foreign key pointing at a row that is not there. The database
+			// forbids it, so reaching this means the constraint was dropped.
+			return nil, fmt.Errorf("storm: %s references a missing %s row", "user_templates", "teams")
+		}
+		out[i].Team = &targets[j]
 	}
 	return out, nil
 }

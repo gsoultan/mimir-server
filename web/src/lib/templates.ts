@@ -74,8 +74,21 @@ const categoryColors: Record<string, [string, string]> = {
   hr: ["#FBE5E1", "#8E2F1F"],
   log: ["#E5F0F5", "#1F5F80"],
   sup: ["#EEF2EF", "#33403C"],
+  team: ["#E2F1EC", "#0A5246"],
 };
 export const categoryColor = (id: string) => categoryColors[id] ?? ["#EEF2EF", "#33403C"];
+
+// The category of templates people in a team made. The server lists no
+// such category; the web app shows them as one group, first.
+export const teamCategory = {
+  id: "team",
+  label: t("Your team's templates"),
+  blurb: t("Starting points people in your team made. Only your team sees them."),
+  icon: "M9 7m-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M3 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2M16 3.13a4 4 0 0 1 0 7.75M21 21v-2a4 4 0 0 0 -3 -3.85",
+};
+
+// categoryLabel names a template's category.
+export const categoryLabel = (cats: { id: string; label: string }[], id: string) => id === teamCategory.id ? teamCategory.label : cats.find((c) => c.id === id)?.label ?? id;
 
 // The colour of a column kind's pill.
 export const columnKinds: Record<string, { label: string; color: string; hint: string }> = {

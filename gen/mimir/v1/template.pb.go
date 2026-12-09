@@ -9,6 +9,7 @@ package mimirv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -274,7 +275,19 @@ type Template struct {
 	Query string `protobuf:"bytes,20,opt,name=query,proto3" json:"query,omitempty"`
 	// also names number columns a model answers beside the answer, for a
 	// template of several numbers at once (TrainingSettings.also).
-	Also          []string `protobuf:"bytes,21,rep,name=also,proto3" json:"also,omitempty"`
+	Also []string `protobuf:"bytes,21,rep,name=also,proto3" json:"also,omitempty"`
+	// team marks a template people in the team made, rather than one that
+	// ships with the server. The fields below are set only for those.
+	Team bool `protobuf:"varint,22,opt,name=team,proto3" json:"team,omitempty"`
+	// made_by is the name of the person who made it; mine says it was the
+	// caller.
+	MadeBy string `protobuf:"bytes,23,opt,name=made_by,json=madeBy,proto3" json:"made_by,omitempty"`
+	Mine   bool   `protobuf:"varint,24,opt,name=mine,proto3" json:"mine,omitempty"`
+	// private shows it only to the person who made it.
+	Private    bool                   `protobuf:"varint,25,opt,name=private,proto3" json:"private,omitempty"`
+	CreateTime *timestamppb.Timestamp `protobuf:"bytes,26,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	// can_edit says the caller may change or delete it.
+	CanEdit       bool `protobuf:"varint,27,opt,name=can_edit,json=canEdit,proto3" json:"can_edit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -456,6 +469,48 @@ func (x *Template) GetAlso() []string {
 	return nil
 }
 
+func (x *Template) GetTeam() bool {
+	if x != nil {
+		return x.Team
+	}
+	return false
+}
+
+func (x *Template) GetMadeBy() string {
+	if x != nil {
+		return x.MadeBy
+	}
+	return ""
+}
+
+func (x *Template) GetMine() bool {
+	if x != nil {
+		return x.Mine
+	}
+	return false
+}
+
+func (x *Template) GetPrivate() bool {
+	if x != nil {
+		return x.Private
+	}
+	return false
+}
+
+func (x *Template) GetCreateTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreateTime
+	}
+	return nil
+}
+
+func (x *Template) GetCanEdit() bool {
+	if x != nil {
+		return x.CanEdit
+	}
+	return false
+}
+
 type ListTemplatesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -544,6 +599,469 @@ func (x *ListTemplatesResponse) GetTemplates() []*Template {
 	return nil
 }
 
+// TemplateInput is what a person writes for a template of their own.
+// Columns end with the answer.
+type TemplateInput struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Name     string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Question string                 `protobuf:"bytes,2,opt,name=question,proto3" json:"question,omitempty"`
+	// kind is "yes_no", "group" or "number".
+	Kind          string            `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	RowMeans      string            `protobuf:"bytes,4,opt,name=row_means,json=rowMeans,proto3" json:"row_means,omitempty"`
+	Source        string            `protobuf:"bytes,5,opt,name=source,proto3" json:"source,omitempty"`
+	RowsMin       int64             `protobuf:"varint,6,opt,name=rows_min,json=rowsMin,proto3" json:"rows_min,omitempty"`
+	Tips          []string          `protobuf:"bytes,7,rep,name=tips,proto3" json:"tips,omitempty"`
+	Columns       []*TemplateColumn `protobuf:"bytes,8,rep,name=columns,proto3" json:"columns,omitempty"`
+	Private       bool              `protobuf:"varint,9,opt,name=private,proto3" json:"private,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TemplateInput) Reset() {
+	*x = TemplateInput{}
+	mi := &file_mimir_v1_template_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TemplateInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TemplateInput) ProtoMessage() {}
+
+func (x *TemplateInput) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_template_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TemplateInput.ProtoReflect.Descriptor instead.
+func (*TemplateInput) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *TemplateInput) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *TemplateInput) GetQuestion() string {
+	if x != nil {
+		return x.Question
+	}
+	return ""
+}
+
+func (x *TemplateInput) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *TemplateInput) GetRowMeans() string {
+	if x != nil {
+		return x.RowMeans
+	}
+	return ""
+}
+
+func (x *TemplateInput) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *TemplateInput) GetRowsMin() int64 {
+	if x != nil {
+		return x.RowsMin
+	}
+	return 0
+}
+
+func (x *TemplateInput) GetTips() []string {
+	if x != nil {
+		return x.Tips
+	}
+	return nil
+}
+
+func (x *TemplateInput) GetColumns() []*TemplateColumn {
+	if x != nil {
+		return x.Columns
+	}
+	return nil
+}
+
+func (x *TemplateInput) GetPrivate() bool {
+	if x != nil {
+		return x.Private
+	}
+	return false
+}
+
+type CreateTemplateRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Template      *TemplateInput         `protobuf:"bytes,1,opt,name=template,proto3" json:"template,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateTemplateRequest) Reset() {
+	*x = CreateTemplateRequest{}
+	mi := &file_mimir_v1_template_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateTemplateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateTemplateRequest) ProtoMessage() {}
+
+func (x *CreateTemplateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_template_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateTemplateRequest.ProtoReflect.Descriptor instead.
+func (*CreateTemplateRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *CreateTemplateRequest) GetTemplate() *TemplateInput {
+	if x != nil {
+		return x.Template
+	}
+	return nil
+}
+
+type CreateTemplateResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Template      *Template              `protobuf:"bytes,1,opt,name=template,proto3" json:"template,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateTemplateResponse) Reset() {
+	*x = CreateTemplateResponse{}
+	mi := &file_mimir_v1_template_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateTemplateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateTemplateResponse) ProtoMessage() {}
+
+func (x *CreateTemplateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_template_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateTemplateResponse.ProtoReflect.Descriptor instead.
+func (*CreateTemplateResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *CreateTemplateResponse) GetTemplate() *Template {
+	if x != nil {
+		return x.Template
+	}
+	return nil
+}
+
+type UpdateTemplateRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Template      *TemplateInput         `protobuf:"bytes,2,opt,name=template,proto3" json:"template,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateTemplateRequest) Reset() {
+	*x = UpdateTemplateRequest{}
+	mi := &file_mimir_v1_template_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateTemplateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateTemplateRequest) ProtoMessage() {}
+
+func (x *UpdateTemplateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_template_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateTemplateRequest.ProtoReflect.Descriptor instead.
+func (*UpdateTemplateRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *UpdateTemplateRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *UpdateTemplateRequest) GetTemplate() *TemplateInput {
+	if x != nil {
+		return x.Template
+	}
+	return nil
+}
+
+type UpdateTemplateResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Template      *Template              `protobuf:"bytes,1,opt,name=template,proto3" json:"template,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateTemplateResponse) Reset() {
+	*x = UpdateTemplateResponse{}
+	mi := &file_mimir_v1_template_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateTemplateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateTemplateResponse) ProtoMessage() {}
+
+func (x *UpdateTemplateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_template_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateTemplateResponse.ProtoReflect.Descriptor instead.
+func (*UpdateTemplateResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *UpdateTemplateResponse) GetTemplate() *Template {
+	if x != nil {
+		return x.Template
+	}
+	return nil
+}
+
+type DeleteTemplateRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteTemplateRequest) Reset() {
+	*x = DeleteTemplateRequest{}
+	mi := &file_mimir_v1_template_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteTemplateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteTemplateRequest) ProtoMessage() {}
+
+func (x *DeleteTemplateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_template_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteTemplateRequest.ProtoReflect.Descriptor instead.
+func (*DeleteTemplateRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *DeleteTemplateRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type DeleteTemplateResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteTemplateResponse) Reset() {
+	*x = DeleteTemplateResponse{}
+	mi := &file_mimir_v1_template_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteTemplateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteTemplateResponse) ProtoMessage() {}
+
+func (x *DeleteTemplateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_template_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteTemplateResponse.ProtoReflect.Descriptor instead.
+func (*DeleteTemplateResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{12}
+}
+
+type DraftTemplateRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ModelId       string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DraftTemplateRequest) Reset() {
+	*x = DraftTemplateRequest{}
+	mi := &file_mimir_v1_template_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DraftTemplateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DraftTemplateRequest) ProtoMessage() {}
+
+func (x *DraftTemplateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_template_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DraftTemplateRequest.ProtoReflect.Descriptor instead.
+func (*DraftTemplateRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *DraftTemplateRequest) GetModelId() string {
+	if x != nil {
+		return x.ModelId
+	}
+	return ""
+}
+
+type DraftTemplateResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Template      *TemplateInput         `protobuf:"bytes,1,opt,name=template,proto3" json:"template,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DraftTemplateResponse) Reset() {
+	*x = DraftTemplateResponse{}
+	mi := &file_mimir_v1_template_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DraftTemplateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DraftTemplateResponse) ProtoMessage() {}
+
+func (x *DraftTemplateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_template_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DraftTemplateResponse.ProtoReflect.Descriptor instead.
+func (*DraftTemplateResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *DraftTemplateResponse) GetTemplate() *TemplateInput {
+	if x != nil {
+		return x.Template
+	}
+	return nil
+}
+
 type GetTemplateExampleRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TemplateId    string                 `protobuf:"bytes,1,opt,name=template_id,json=templateId,proto3" json:"template_id,omitempty"`
@@ -553,7 +1071,7 @@ type GetTemplateExampleRequest struct {
 
 func (x *GetTemplateExampleRequest) Reset() {
 	*x = GetTemplateExampleRequest{}
-	mi := &file_mimir_v1_template_proto_msgTypes[6]
+	mi := &file_mimir_v1_template_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -565,7 +1083,7 @@ func (x *GetTemplateExampleRequest) String() string {
 func (*GetTemplateExampleRequest) ProtoMessage() {}
 
 func (x *GetTemplateExampleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[6]
+	mi := &file_mimir_v1_template_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -578,7 +1096,7 @@ func (x *GetTemplateExampleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTemplateExampleRequest.ProtoReflect.Descriptor instead.
 func (*GetTemplateExampleRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{6}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GetTemplateExampleRequest) GetTemplateId() string {
@@ -599,7 +1117,7 @@ type GetTemplateExampleResponse struct {
 
 func (x *GetTemplateExampleResponse) Reset() {
 	*x = GetTemplateExampleResponse{}
-	mi := &file_mimir_v1_template_proto_msgTypes[7]
+	mi := &file_mimir_v1_template_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -611,7 +1129,7 @@ func (x *GetTemplateExampleResponse) String() string {
 func (*GetTemplateExampleResponse) ProtoMessage() {}
 
 func (x *GetTemplateExampleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[7]
+	mi := &file_mimir_v1_template_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -624,7 +1142,7 @@ func (x *GetTemplateExampleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTemplateExampleResponse.ProtoReflect.Descriptor instead.
 func (*GetTemplateExampleResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{7}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetTemplateExampleResponse) GetFileName() string {
@@ -691,7 +1209,7 @@ type DataCheck struct {
 
 func (x *DataCheck) Reset() {
 	*x = DataCheck{}
-	mi := &file_mimir_v1_template_proto_msgTypes[8]
+	mi := &file_mimir_v1_template_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -703,7 +1221,7 @@ func (x *DataCheck) String() string {
 func (*DataCheck) ProtoMessage() {}
 
 func (x *DataCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[8]
+	mi := &file_mimir_v1_template_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -716,7 +1234,7 @@ func (x *DataCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DataCheck.ProtoReflect.Descriptor instead.
 func (*DataCheck) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{8}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *DataCheck) GetRows() int64 {
@@ -879,7 +1397,7 @@ type DataPictures struct {
 
 func (x *DataPictures) Reset() {
 	*x = DataPictures{}
-	mi := &file_mimir_v1_template_proto_msgTypes[9]
+	mi := &file_mimir_v1_template_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -891,7 +1409,7 @@ func (x *DataPictures) String() string {
 func (*DataPictures) ProtoMessage() {}
 
 func (x *DataPictures) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[9]
+	mi := &file_mimir_v1_template_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -904,7 +1422,7 @@ func (x *DataPictures) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DataPictures.ProtoReflect.Descriptor instead.
 func (*DataPictures) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{9}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *DataPictures) GetRows() int64 {
@@ -1019,7 +1537,7 @@ type ColumnSignal struct {
 
 func (x *ColumnSignal) Reset() {
 	*x = ColumnSignal{}
-	mi := &file_mimir_v1_template_proto_msgTypes[10]
+	mi := &file_mimir_v1_template_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1031,7 +1549,7 @@ func (x *ColumnSignal) String() string {
 func (*ColumnSignal) ProtoMessage() {}
 
 func (x *ColumnSignal) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[10]
+	mi := &file_mimir_v1_template_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1044,7 +1562,7 @@ func (x *ColumnSignal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ColumnSignal.ProtoReflect.Descriptor instead.
 func (*ColumnSignal) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{10}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ColumnSignal) GetColumn() string {
@@ -1089,7 +1607,7 @@ type MapPoint struct {
 
 func (x *MapPoint) Reset() {
 	*x = MapPoint{}
-	mi := &file_mimir_v1_template_proto_msgTypes[11]
+	mi := &file_mimir_v1_template_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1101,7 +1619,7 @@ func (x *MapPoint) String() string {
 func (*MapPoint) ProtoMessage() {}
 
 func (x *MapPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[11]
+	mi := &file_mimir_v1_template_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1114,7 +1632,7 @@ func (x *MapPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MapPoint.ProtoReflect.Descriptor instead.
 func (*MapPoint) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{11}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *MapPoint) GetX() float32 {
@@ -1156,7 +1674,7 @@ type AnswerBin struct {
 
 func (x *AnswerBin) Reset() {
 	*x = AnswerBin{}
-	mi := &file_mimir_v1_template_proto_msgTypes[12]
+	mi := &file_mimir_v1_template_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1168,7 +1686,7 @@ func (x *AnswerBin) String() string {
 func (*AnswerBin) ProtoMessage() {}
 
 func (x *AnswerBin) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[12]
+	mi := &file_mimir_v1_template_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1181,7 +1699,7 @@ func (x *AnswerBin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerBin.ProtoReflect.Descriptor instead.
 func (*AnswerBin) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{12}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *AnswerBin) GetFrom() float64 {
@@ -1238,7 +1756,7 @@ type ColumnCheck struct {
 
 func (x *ColumnCheck) Reset() {
 	*x = ColumnCheck{}
-	mi := &file_mimir_v1_template_proto_msgTypes[13]
+	mi := &file_mimir_v1_template_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1250,7 +1768,7 @@ func (x *ColumnCheck) String() string {
 func (*ColumnCheck) ProtoMessage() {}
 
 func (x *ColumnCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[13]
+	mi := &file_mimir_v1_template_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1263,7 +1781,7 @@ func (x *ColumnCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ColumnCheck.ProtoReflect.Descriptor instead.
 func (*ColumnCheck) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{13}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ColumnCheck) GetName() string {
@@ -1362,7 +1880,7 @@ type FolderCheck struct {
 
 func (x *FolderCheck) Reset() {
 	*x = FolderCheck{}
-	mi := &file_mimir_v1_template_proto_msgTypes[14]
+	mi := &file_mimir_v1_template_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1374,7 +1892,7 @@ func (x *FolderCheck) String() string {
 func (*FolderCheck) ProtoMessage() {}
 
 func (x *FolderCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[14]
+	mi := &file_mimir_v1_template_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1387,7 +1905,7 @@ func (x *FolderCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FolderCheck.ProtoReflect.Descriptor instead.
 func (*FolderCheck) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{14}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *FolderCheck) GetName() string {
@@ -1421,7 +1939,7 @@ type AnswerCount struct {
 
 func (x *AnswerCount) Reset() {
 	*x = AnswerCount{}
-	mi := &file_mimir_v1_template_proto_msgTypes[15]
+	mi := &file_mimir_v1_template_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1433,7 +1951,7 @@ func (x *AnswerCount) String() string {
 func (*AnswerCount) ProtoMessage() {}
 
 func (x *AnswerCount) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[15]
+	mi := &file_mimir_v1_template_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1446,7 +1964,7 @@ func (x *AnswerCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerCount.ProtoReflect.Descriptor instead.
 func (*AnswerCount) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{15}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *AnswerCount) GetValue() string {
@@ -1475,7 +1993,7 @@ type CheckNote struct {
 
 func (x *CheckNote) Reset() {
 	*x = CheckNote{}
-	mi := &file_mimir_v1_template_proto_msgTypes[16]
+	mi := &file_mimir_v1_template_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1487,7 +2005,7 @@ func (x *CheckNote) String() string {
 func (*CheckNote) ProtoMessage() {}
 
 func (x *CheckNote) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_template_proto_msgTypes[16]
+	mi := &file_mimir_v1_template_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1500,7 +2018,7 @@ func (x *CheckNote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckNote.ProtoReflect.Descriptor instead.
 func (*CheckNote) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_template_proto_rawDescGZIP(), []int{16}
+	return file_mimir_v1_template_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *CheckNote) GetLevel() string {
@@ -1528,7 +2046,7 @@ var File_mimir_v1_template_proto protoreflect.FileDescriptor
 
 const file_mimir_v1_template_proto_rawDesc = "" +
 	"\n" +
-	"\x17mimir/v1/template.proto\x12\bmimir.v1\"b\n" +
+	"\x17mimir/v1/template.proto\x12\bmimir.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"b\n" +
 	"\x10TemplateCategory\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x14\n" +
@@ -1543,7 +2061,7 @@ const file_mimir_v1_template_proto_rawDesc = "" +
 	"\x0eTemplateFolder\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\ameaning\x18\x02 \x01(\tR\ameaning\x12\x14\n" +
-	"\x05count\x18\x03 \x01(\x03R\x05count\"\xd3\x04\n" +
+	"\x05count\x18\x03 \x01(\x03R\x05count\"\x86\x06\n" +
 	"\bTemplate\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
 	"\bcategory\x18\x02 \x01(\tR\bcategory\x12\x12\n" +
@@ -1567,13 +2085,46 @@ const file_mimir_v1_template_proto_rawDesc = "" +
 	"\afolders\x18\x12 \x03(\v2\x18.mimir.v1.TemplateFolderR\afolders\x12\"\n" +
 	"\farchitecture\x18\x13 \x01(\tR\farchitecture\x12\x14\n" +
 	"\x05query\x18\x14 \x01(\tR\x05query\x12\x12\n" +
-	"\x04also\x18\x15 \x03(\tR\x04also\"\x16\n" +
+	"\x04also\x18\x15 \x03(\tR\x04also\x12\x12\n" +
+	"\x04team\x18\x16 \x01(\bR\x04team\x12\x17\n" +
+	"\amade_by\x18\x17 \x01(\tR\x06madeBy\x12\x12\n" +
+	"\x04mine\x18\x18 \x01(\bR\x04mine\x12\x18\n" +
+	"\aprivate\x18\x19 \x01(\bR\aprivate\x12;\n" +
+	"\vcreate_time\x18\x1a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"createTime\x12\x19\n" +
+	"\bcan_edit\x18\x1b \x01(\bR\acanEdit\"\x16\n" +
 	"\x14ListTemplatesRequest\"\x85\x01\n" +
 	"\x15ListTemplatesResponse\x12:\n" +
 	"\n" +
 	"categories\x18\x01 \x03(\v2\x1a.mimir.v1.TemplateCategoryR\n" +
 	"categories\x120\n" +
-	"\ttemplates\x18\x02 \x03(\v2\x12.mimir.v1.TemplateR\ttemplates\"<\n" +
+	"\ttemplates\x18\x02 \x03(\v2\x12.mimir.v1.TemplateR\ttemplates\"\x85\x02\n" +
+	"\rTemplateInput\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
+	"\bquestion\x18\x02 \x01(\tR\bquestion\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x1b\n" +
+	"\trow_means\x18\x04 \x01(\tR\browMeans\x12\x16\n" +
+	"\x06source\x18\x05 \x01(\tR\x06source\x12\x19\n" +
+	"\brows_min\x18\x06 \x01(\x03R\arowsMin\x12\x12\n" +
+	"\x04tips\x18\a \x03(\tR\x04tips\x122\n" +
+	"\acolumns\x18\b \x03(\v2\x18.mimir.v1.TemplateColumnR\acolumns\x12\x18\n" +
+	"\aprivate\x18\t \x01(\bR\aprivate\"L\n" +
+	"\x15CreateTemplateRequest\x123\n" +
+	"\btemplate\x18\x01 \x01(\v2\x17.mimir.v1.TemplateInputR\btemplate\"H\n" +
+	"\x16CreateTemplateResponse\x12.\n" +
+	"\btemplate\x18\x01 \x01(\v2\x12.mimir.v1.TemplateR\btemplate\"\\\n" +
+	"\x15UpdateTemplateRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x123\n" +
+	"\btemplate\x18\x02 \x01(\v2\x17.mimir.v1.TemplateInputR\btemplate\"H\n" +
+	"\x16UpdateTemplateResponse\x12.\n" +
+	"\btemplate\x18\x01 \x01(\v2\x12.mimir.v1.TemplateR\btemplate\"'\n" +
+	"\x15DeleteTemplateRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\x18\n" +
+	"\x16DeleteTemplateResponse\"1\n" +
+	"\x14DraftTemplateRequest\x12\x19\n" +
+	"\bmodel_id\x18\x01 \x01(\tR\amodelId\"L\n" +
+	"\x15DraftTemplateResponse\x123\n" +
+	"\btemplate\x18\x01 \x01(\v2\x17.mimir.v1.TemplateInputR\btemplate\"<\n" +
 	"\x19GetTemplateExampleRequest\x12\x1f\n" +
 	"\vtemplate_id\x18\x01 \x01(\tR\n" +
 	"templateId\"p\n" +
@@ -1662,10 +2213,14 @@ const file_mimir_v1_template_proto_rawDesc = "" +
 	"\tCheckNote\x12\x14\n" +
 	"\x05level\x18\x01 \x01(\tR\x05level\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
-	"\x04body\x18\x03 \x01(\tR\x04body2\xce\x01\n" +
+	"\x04body\x18\x03 \x01(\tR\x04body2\xaa\x04\n" +
 	"\x0fTemplateService\x12U\n" +
 	"\rListTemplates\x12\x1e.mimir.v1.ListTemplatesRequest\x1a\x1f.mimir.v1.ListTemplatesResponse\"\x03\x90\x02\x01\x12d\n" +
-	"\x12GetTemplateExample\x12#.mimir.v1.GetTemplateExampleRequest\x1a$.mimir.v1.GetTemplateExampleResponse\"\x03\x90\x02\x01B7Z5github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1b\x06proto3"
+	"\x12GetTemplateExample\x12#.mimir.v1.GetTemplateExampleRequest\x1a$.mimir.v1.GetTemplateExampleResponse\"\x03\x90\x02\x01\x12U\n" +
+	"\x0eCreateTemplate\x12\x1f.mimir.v1.CreateTemplateRequest\x1a .mimir.v1.CreateTemplateResponse\"\x00\x12U\n" +
+	"\x0eUpdateTemplate\x12\x1f.mimir.v1.UpdateTemplateRequest\x1a .mimir.v1.UpdateTemplateResponse\"\x00\x12U\n" +
+	"\x0eDeleteTemplate\x12\x1f.mimir.v1.DeleteTemplateRequest\x1a .mimir.v1.DeleteTemplateResponse\"\x00\x12U\n" +
+	"\rDraftTemplate\x12\x1e.mimir.v1.DraftTemplateRequest\x1a\x1f.mimir.v1.DraftTemplateResponse\"\x03\x90\x02\x01B7Z5github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1b\x06proto3"
 
 var (
 	file_mimir_v1_template_proto_rawDescOnce sync.Once
@@ -1679,7 +2234,7 @@ func file_mimir_v1_template_proto_rawDescGZIP() []byte {
 	return file_mimir_v1_template_proto_rawDescData
 }
 
-var file_mimir_v1_template_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_mimir_v1_template_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_mimir_v1_template_proto_goTypes = []any{
 	(*TemplateCategory)(nil),           // 0: mimir.v1.TemplateCategory
 	(*TemplateColumn)(nil),             // 1: mimir.v1.TemplateColumn
@@ -1687,40 +2242,65 @@ var file_mimir_v1_template_proto_goTypes = []any{
 	(*Template)(nil),                   // 3: mimir.v1.Template
 	(*ListTemplatesRequest)(nil),       // 4: mimir.v1.ListTemplatesRequest
 	(*ListTemplatesResponse)(nil),      // 5: mimir.v1.ListTemplatesResponse
-	(*GetTemplateExampleRequest)(nil),  // 6: mimir.v1.GetTemplateExampleRequest
-	(*GetTemplateExampleResponse)(nil), // 7: mimir.v1.GetTemplateExampleResponse
-	(*DataCheck)(nil),                  // 8: mimir.v1.DataCheck
-	(*DataPictures)(nil),               // 9: mimir.v1.DataPictures
-	(*ColumnSignal)(nil),               // 10: mimir.v1.ColumnSignal
-	(*MapPoint)(nil),                   // 11: mimir.v1.MapPoint
-	(*AnswerBin)(nil),                  // 12: mimir.v1.AnswerBin
-	(*ColumnCheck)(nil),                // 13: mimir.v1.ColumnCheck
-	(*FolderCheck)(nil),                // 14: mimir.v1.FolderCheck
-	(*AnswerCount)(nil),                // 15: mimir.v1.AnswerCount
-	(*CheckNote)(nil),                  // 16: mimir.v1.CheckNote
+	(*TemplateInput)(nil),              // 6: mimir.v1.TemplateInput
+	(*CreateTemplateRequest)(nil),      // 7: mimir.v1.CreateTemplateRequest
+	(*CreateTemplateResponse)(nil),     // 8: mimir.v1.CreateTemplateResponse
+	(*UpdateTemplateRequest)(nil),      // 9: mimir.v1.UpdateTemplateRequest
+	(*UpdateTemplateResponse)(nil),     // 10: mimir.v1.UpdateTemplateResponse
+	(*DeleteTemplateRequest)(nil),      // 11: mimir.v1.DeleteTemplateRequest
+	(*DeleteTemplateResponse)(nil),     // 12: mimir.v1.DeleteTemplateResponse
+	(*DraftTemplateRequest)(nil),       // 13: mimir.v1.DraftTemplateRequest
+	(*DraftTemplateResponse)(nil),      // 14: mimir.v1.DraftTemplateResponse
+	(*GetTemplateExampleRequest)(nil),  // 15: mimir.v1.GetTemplateExampleRequest
+	(*GetTemplateExampleResponse)(nil), // 16: mimir.v1.GetTemplateExampleResponse
+	(*DataCheck)(nil),                  // 17: mimir.v1.DataCheck
+	(*DataPictures)(nil),               // 18: mimir.v1.DataPictures
+	(*ColumnSignal)(nil),               // 19: mimir.v1.ColumnSignal
+	(*MapPoint)(nil),                   // 20: mimir.v1.MapPoint
+	(*AnswerBin)(nil),                  // 21: mimir.v1.AnswerBin
+	(*ColumnCheck)(nil),                // 22: mimir.v1.ColumnCheck
+	(*FolderCheck)(nil),                // 23: mimir.v1.FolderCheck
+	(*AnswerCount)(nil),                // 24: mimir.v1.AnswerCount
+	(*CheckNote)(nil),                  // 25: mimir.v1.CheckNote
+	(*timestamppb.Timestamp)(nil),      // 26: google.protobuf.Timestamp
 }
 var file_mimir_v1_template_proto_depIdxs = []int32{
 	1,  // 0: mimir.v1.Template.columns:type_name -> mimir.v1.TemplateColumn
 	2,  // 1: mimir.v1.Template.folders:type_name -> mimir.v1.TemplateFolder
-	0,  // 2: mimir.v1.ListTemplatesResponse.categories:type_name -> mimir.v1.TemplateCategory
-	3,  // 3: mimir.v1.ListTemplatesResponse.templates:type_name -> mimir.v1.Template
-	13, // 4: mimir.v1.DataCheck.columns:type_name -> mimir.v1.ColumnCheck
-	15, // 5: mimir.v1.DataCheck.answers:type_name -> mimir.v1.AnswerCount
-	16, // 6: mimir.v1.DataCheck.notes:type_name -> mimir.v1.CheckNote
-	14, // 7: mimir.v1.DataCheck.folders:type_name -> mimir.v1.FolderCheck
-	9,  // 8: mimir.v1.DataCheck.pictures:type_name -> mimir.v1.DataPictures
-	10, // 9: mimir.v1.DataPictures.signals:type_name -> mimir.v1.ColumnSignal
-	11, // 10: mimir.v1.DataPictures.points:type_name -> mimir.v1.MapPoint
-	12, // 11: mimir.v1.DataPictures.answer_bins:type_name -> mimir.v1.AnswerBin
-	4,  // 12: mimir.v1.TemplateService.ListTemplates:input_type -> mimir.v1.ListTemplatesRequest
-	6,  // 13: mimir.v1.TemplateService.GetTemplateExample:input_type -> mimir.v1.GetTemplateExampleRequest
-	5,  // 14: mimir.v1.TemplateService.ListTemplates:output_type -> mimir.v1.ListTemplatesResponse
-	7,  // 15: mimir.v1.TemplateService.GetTemplateExample:output_type -> mimir.v1.GetTemplateExampleResponse
-	14, // [14:16] is the sub-list for method output_type
-	12, // [12:14] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	26, // 2: mimir.v1.Template.create_time:type_name -> google.protobuf.Timestamp
+	0,  // 3: mimir.v1.ListTemplatesResponse.categories:type_name -> mimir.v1.TemplateCategory
+	3,  // 4: mimir.v1.ListTemplatesResponse.templates:type_name -> mimir.v1.Template
+	1,  // 5: mimir.v1.TemplateInput.columns:type_name -> mimir.v1.TemplateColumn
+	6,  // 6: mimir.v1.CreateTemplateRequest.template:type_name -> mimir.v1.TemplateInput
+	3,  // 7: mimir.v1.CreateTemplateResponse.template:type_name -> mimir.v1.Template
+	6,  // 8: mimir.v1.UpdateTemplateRequest.template:type_name -> mimir.v1.TemplateInput
+	3,  // 9: mimir.v1.UpdateTemplateResponse.template:type_name -> mimir.v1.Template
+	6,  // 10: mimir.v1.DraftTemplateResponse.template:type_name -> mimir.v1.TemplateInput
+	22, // 11: mimir.v1.DataCheck.columns:type_name -> mimir.v1.ColumnCheck
+	24, // 12: mimir.v1.DataCheck.answers:type_name -> mimir.v1.AnswerCount
+	25, // 13: mimir.v1.DataCheck.notes:type_name -> mimir.v1.CheckNote
+	23, // 14: mimir.v1.DataCheck.folders:type_name -> mimir.v1.FolderCheck
+	18, // 15: mimir.v1.DataCheck.pictures:type_name -> mimir.v1.DataPictures
+	19, // 16: mimir.v1.DataPictures.signals:type_name -> mimir.v1.ColumnSignal
+	20, // 17: mimir.v1.DataPictures.points:type_name -> mimir.v1.MapPoint
+	21, // 18: mimir.v1.DataPictures.answer_bins:type_name -> mimir.v1.AnswerBin
+	4,  // 19: mimir.v1.TemplateService.ListTemplates:input_type -> mimir.v1.ListTemplatesRequest
+	15, // 20: mimir.v1.TemplateService.GetTemplateExample:input_type -> mimir.v1.GetTemplateExampleRequest
+	7,  // 21: mimir.v1.TemplateService.CreateTemplate:input_type -> mimir.v1.CreateTemplateRequest
+	9,  // 22: mimir.v1.TemplateService.UpdateTemplate:input_type -> mimir.v1.UpdateTemplateRequest
+	11, // 23: mimir.v1.TemplateService.DeleteTemplate:input_type -> mimir.v1.DeleteTemplateRequest
+	13, // 24: mimir.v1.TemplateService.DraftTemplate:input_type -> mimir.v1.DraftTemplateRequest
+	5,  // 25: mimir.v1.TemplateService.ListTemplates:output_type -> mimir.v1.ListTemplatesResponse
+	16, // 26: mimir.v1.TemplateService.GetTemplateExample:output_type -> mimir.v1.GetTemplateExampleResponse
+	8,  // 27: mimir.v1.TemplateService.CreateTemplate:output_type -> mimir.v1.CreateTemplateResponse
+	10, // 28: mimir.v1.TemplateService.UpdateTemplate:output_type -> mimir.v1.UpdateTemplateResponse
+	12, // 29: mimir.v1.TemplateService.DeleteTemplate:output_type -> mimir.v1.DeleteTemplateResponse
+	14, // 30: mimir.v1.TemplateService.DraftTemplate:output_type -> mimir.v1.DraftTemplateResponse
+	25, // [25:31] is the sub-list for method output_type
+	19, // [19:25] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_template_proto_init() }
@@ -1728,14 +2308,14 @@ func file_mimir_v1_template_proto_init() {
 	if File_mimir_v1_template_proto != nil {
 		return
 	}
-	file_mimir_v1_template_proto_msgTypes[10].OneofWrappers = []any{}
+	file_mimir_v1_template_proto_msgTypes[19].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_template_proto_rawDesc), len(file_mimir_v1_template_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   17,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

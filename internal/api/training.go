@@ -92,7 +92,7 @@ func (s *Service) CreateDataset(ctx context.Context, req *connect.Request[mimirv
 	if err != nil {
 		return nil, err
 	}
-	tpl, err := template(req.Msg.GetTemplateId())
+	tpl, err := s.template(ctx, req.Msg.GetTemplateId())
 	if err != nil {
 		return nil, err
 	}

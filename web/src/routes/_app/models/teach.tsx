@@ -29,7 +29,7 @@ import { useWorkerChoices, WorkerSelect } from "../../../components/Placement";
 import { RunEstimate } from "../../../components/RunEstimate";
 import { answer, guess, parse, profile, roleOf, type Role } from "../../../lib/csv";
 import { bytes } from "../../../lib/format";
-import { dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, kindLabel, type DataType } from "../../../lib/templates";
+import { categoryLabel, dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, kindLabel, type DataType } from "../../../lib/templates";
 import { layersOf, type Size, type Step } from "../../../lib/shape";
 import { repeatChoices, repeatChoicesFor } from "../../../lib/training";
 import { pathOf, zip } from "../../../lib/zip";
@@ -96,7 +96,7 @@ function PickData() {
   const [picked, setPicked] = useState<DataType>("table");
   const d = dataTypeOf(picked);
   const fits = templates.templates.filter((tm) => tm.data === picked);
-  const label = (id: string) => templates.categories.find((c) => c.id === id)?.label ?? id;
+  const label = (id: string) => categoryLabel(templates.categories, id);
   return (
     <Page title={t("Teach a new model")} crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: t("Teach") }]} intro={t("First, what does your data look like? Pick the closest one. You can change it later.")}>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -154,7 +154,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const { queryClient } = Route.useRouteContext();
   const fitting = sets.datasets.filter((d) => dataTypeOfKind(d.kind).includes(dataType));
   const [step, setStep] = useState(0);
-  const [source, setSource] = useState<Source>(search.example && tpl ? "example" : fitting.length > 0 && !tpl ? "existing" : "upload");
+  const [source, setSource] = useState<Source>(search.example && tpl && !tpl.team ? "example" : fitting.length > 0 && !tpl ? "existing" : "upload");
   const [existing, setExisting] = useState(fitting[0]?.id ?? "");
   const [upload, setUpload] = useState<Upload>();
   const [target, setTarget] = useState("");
@@ -537,7 +537,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                     )}
                   </Choice>
                 )}
-                {tpl && (
+                {tpl && !tpl.team && (
                   <Choice value="example" icon={<IconSparkles size={22} />} title={photos ? t("The example photos") : t("The example data")} hint={t("{n1}, made up. Good for a first look.", { n1: photos ? t("{n1} photos", { n1: tpl.folders.length * 60 }) : tpl.data === "photo_table" ? t("600 rows with photos") : t("2,000 rows") })}>{null}</Choice>
                 )}
                 {photos && !tpl && <Choice value="digits" icon={<IconNumbers size={22} />} title={t("Handwritten digits")} hint={t("70,000 pictures of the numbers 0 to 9, built in. Downloaded once on first use.")}>{null}</Choice>}

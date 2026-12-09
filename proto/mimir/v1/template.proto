@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package mimir.v1;
 
+import "google/protobuf/timestamp.proto";
+
 option go_package = "github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1";
 
 // TemplateService lists ready-made starting points for common questions:
@@ -13,6 +15,18 @@ service TemplateService {
   // GetTemplateExample returns a template's made-up example data: a CSV,
   // or a ZIP for templates that read photos.
   rpc GetTemplateExample(GetTemplateExampleRequest) returns (GetTemplateExampleResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // CreateTemplate saves a template people in the caller's team made.
+  rpc CreateTemplate(CreateTemplateRequest) returns (CreateTemplateResponse) {}
+  // UpdateTemplate changes a template the caller made, or any in their
+  // team for admins.
+  rpc UpdateTemplate(UpdateTemplateRequest) returns (UpdateTemplateResponse) {}
+  rpc DeleteTemplate(DeleteTemplateRequest) returns (DeleteTemplateResponse) {}
+  // DraftTemplate fills in a template from a model taught from a table:
+  // its columns, what it answers and how much data it learned from. It
+  // saves nothing and copies no rows.
+  rpc DraftTemplate(DraftTemplateRequest) returns (DraftTemplateResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 }
@@ -87,6 +101,18 @@ message Template {
   // also names number columns a model answers beside the answer, for a
   // template of several numbers at once (TrainingSettings.also).
   repeated string also = 21;
+  // team marks a template people in the team made, rather than one that
+  // ships with the server. The fields below are set only for those.
+  bool team = 22;
+  // made_by is the name of the person who made it; mine says it was the
+  // caller.
+  string made_by = 23;
+  bool mine = 24;
+  // private shows it only to the person who made it.
+  bool private = 25;
+  google.protobuf.Timestamp create_time = 26;
+  // can_edit says the caller may change or delete it.
+  bool can_edit = 27;
 }
 
 message ListTemplatesRequest {}
@@ -94,6 +120,52 @@ message ListTemplatesRequest {}
 message ListTemplatesResponse {
   repeated TemplateCategory categories = 1;
   repeated Template templates = 2;
+}
+
+// TemplateInput is what a person writes for a template of their own.
+// Columns end with the answer.
+message TemplateInput {
+  string name = 1;
+  string question = 2;
+  // kind is "yes_no", "group" or "number".
+  string kind = 3;
+  string row_means = 4;
+  string source = 5;
+  int64 rows_min = 6;
+  repeated string tips = 7;
+  repeated TemplateColumn columns = 8;
+  bool private = 9;
+}
+
+message CreateTemplateRequest {
+  TemplateInput template = 1;
+}
+
+message CreateTemplateResponse {
+  Template template = 1;
+}
+
+message UpdateTemplateRequest {
+  string id = 1;
+  TemplateInput template = 2;
+}
+
+message UpdateTemplateResponse {
+  Template template = 1;
+}
+
+message DeleteTemplateRequest {
+  string id = 1;
+}
+
+message DeleteTemplateResponse {}
+
+message DraftTemplateRequest {
+  string model_id = 1;
+}
+
+message DraftTemplateResponse {
+  TemplateInput template = 1;
 }
 
 message GetTemplateExampleRequest {
