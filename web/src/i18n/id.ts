@@ -3380,6 +3380,8 @@ export const id: Record<string, string> = {
   "Example orders": "Contoh pesanan",
   "Example visits": "Contoh kunjungan",
   "Orders query": "Query pesanan",
+  "customer_id, order_date and amount, one row per order.": "customer_id, order_date dan amount, satu baris per pesanan.",
+  "Pick a connection above first. Then you can pick the orders table or write the SQL.": "Pilih koneksi di atas dulu. Setelah itu Anda bisa memilih tabel pesanan atau menulis SQL-nya.",
   "Visits query (optional)": "Query kunjungan (opsional)",
   "Order forecast": "Perkiraan pesanan",
   "Read the history": "Baca riwayatnya",

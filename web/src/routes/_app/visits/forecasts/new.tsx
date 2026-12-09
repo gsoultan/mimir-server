@@ -25,6 +25,9 @@ type File = CsvFile;
 
 // NewForecast reads a team's orders and visits, from files or a
 // database, and says what they show before anything is taught.
+// An example orders query, shown before and after a connection is picked.
+const ordersPlaceholder = "SELECT customer_id, order_date, total AS amount\nFROM orders\nWHERE order_date >= current_date - interval '2 years' AND status <> 'cancelled'";
+
 function NewForecast() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -135,8 +138,11 @@ function NewForecast() {
           ) : (
             <Stack gap="sm">
               <ConnectionPicker only={["database"]} value={connId} onChange={setConnId} />
-              {connId && <QueryEditor connectionId={connId} label={t("Orders query")} minRows={3} query={ordersQuery} onQuery={setOrdersQuery} keepLearning={weekly} stacked
-                placeholder={"SELECT customer_id, order_date, total AS amount\nFROM orders\nWHERE order_date >= current_date - interval '2 years' AND status <> 'cancelled'"} />}
+              {connId
+                ? <QueryEditor connectionId={connId} label={t("Orders query")} minRows={3} query={ordersQuery} onQuery={setOrdersQuery} keepLearning={weekly} stacked
+                    description={t("customer_id, order_date and amount, one row per order.")} placeholder={ordersPlaceholder} />
+                : <Textarea label={t("Orders query")} autosize minRows={3} classNames={{ input: "font-mono" }} disabled placeholder={ordersPlaceholder}
+                    description={t("Pick a connection above first. Then you can pick the orders table or write the SQL.")} />}
               <Textarea label={t("Visits query (optional)")} autosize minRows={2} classNames={{ input: "font-mono" }} value={visitsQuery} onChange={(e) => setVisitsQuery(e.currentTarget.value)}
                 placeholder={"SELECT customer_id, visit_date, outcome FROM visits WHERE visit_date >= current_date - interval '2 years'"} />
               <Textarea label={t("Promos query (optional)")} autosize minRows={2} classNames={{ input: "font-mono" }} value={promosQuery} onChange={(e) => setPromosQuery(e.currentTarget.value)}
