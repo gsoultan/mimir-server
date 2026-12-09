@@ -127,3 +127,55 @@ func TestSolutionRules(t *testing.T) {
 		t.Fatalf("answer %v", ans.Msg)
 	}
 }
+
+// Debt kept in another list: its invoices are added up for each
+// customer and a rule pushes those owing over a billion to the bottom.
+func TestSolutionJoinAnotherList(t *testing.T) {
+	ctx := context.Background()
+	srv := newServer(t)
+	own := owner(t, srv)
+	sc := mimirv1connect.NewSolutionServiceClient(srv.Client(), srv.URL, connect.WithInterceptors(own.jar))
+	runSolutions(t)
+
+	rows := &mimirv1.SolutionRows{Csv: []byte("customer,value\nc1,500\nc2,900\nc3,100\n")}
+	receivables := &mimirv1.SolutionList{Name: "Receivables", Rows: &mimirv1.SolutionRows{Csv: []byte("cust,outstanding\nc2,600000000\nc2,700000000\nc3,5\n")}}
+	steps := &mimirv1.SolutionSteps{
+		Lists: []*mimirv1.SolutionList{receivables},
+		Joins: []*mimirv1.SolutionJoin{{List: "receivables", Column: "customer", ListColumn: "cust", Bring: []string{"outstanding"}, Several: "sum"}},
+		Combines: []*mimirv1.SolutionCombine{
+			{Name: "value", Replace: true, Rules: []*mimirv1.SolutionRule{{Math: "0", When: []*mimirv1.SolutionCondition{{Column: "outstanding", Op: "over", Value: "1 billion"}}}}},
+		},
+		Result: &mimirv1.SolutionResult{Shape: "ranked", By: "value"},
+	}
+	try, err := sc.TrySolution(ctx, connect.NewRequest(&mimirv1.TrySolutionRequest{Rows: rows, Steps: steps}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(try.Msg.GetColumns(), []string{"customer", "value", "outstanding", "problem"}) {
+		t.Fatalf("columns %v", try.Msg.GetColumns())
+	}
+	got := map[string][]string{}
+	for _, r := range try.Msg.GetRows() {
+		got[r.GetValues()[0]] = r.GetValues()
+	}
+	if got["c1"][2] != "" || got["c2"][2] != "1300000000" || got["c2"][1] != "0" || got["c3"][1] != "100" {
+		t.Fatalf("joined %v", got)
+	}
+	if res := try.Msg.GetResult(); res[len(res)-1].GetValues()[1] != "c2" {
+		t.Fatalf("ranked %v", res)
+	}
+	// Saved, the list is kept with the solution and read on every run.
+	cr, err := sc.CreateSolution(ctx, connect.NewRequest(&mimirv1.CreateSolutionRequest{Name: "Debt check", About: "a customer", Rows: rows, Steps: steps}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := waitSolution(t, sc, cr.Msg.GetSolution().GetId())
+	if r := done.GetSolution().GetResult(); done.GetSolution().GetLatest().GetStatus() != mimirv1.JobStatus_JOB_STATUS_SUCCEEDED || r.GetResults() != 3 || len(done.GetSolution().GetSteps().GetJoins()) != 1 {
+		t.Fatalf("run %v", done)
+	}
+	// A join to a list that isn't there is named.
+	bad := &mimirv1.SolutionSteps{Joins: []*mimirv1.SolutionJoin{{List: "Nope", Bring: []string{"x"}}}, Combines: steps.GetCombines()}
+	if _, err := sc.TrySolution(ctx, connect.NewRequest(&mimirv1.TrySolutionRequest{Rows: rows, Steps: bad})); code(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "Nope") {
+		t.Fatalf("missing list: %v", err)
+	}
+}

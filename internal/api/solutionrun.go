@@ -102,6 +102,20 @@ type stepSource struct {
 	readList func(st store.SolutionSteps, name string) ([]string, [][]string, error)
 }
 
+// useLists makes joins read lists, as loaded for a run or a try.
+func (src *stepSource) useLists(lists map[string]extraList) {
+	src.readList = func(_ store.SolutionSteps, name string) ([]string, [][]string, error) { return listRows(lists, name) }
+}
+
+// listRows finds the list called name among lists.
+func listRows(lists map[string]extraList, name string) ([]string, [][]string, error) {
+	l, ok := lists[listKey(name)]
+	if !ok {
+		return nil, nil, fmt.Errorf("there's no list called %s; add it first", name)
+	}
+	return l.header, l.rows, nil
+}
+
 // nestedAsks counts the questions per row that steps reach through the
 // solutions they ask, all levels down, before any is planned. It stops
 // counting past maxNestedAsks, and leaves cycles and depth to planning,
@@ -299,11 +313,27 @@ func (s *Service) planSolution(ctx context.Context, header []string, st store.So
 			return p, fmt.Sprintf("The solutions this one asks add up to more than %d questions for each row. Ask fewer solutions, or ask their models directly.", maxNestedAsks)
 		}
 	}
-	for _, l := range st.Joins {
-		if src.readList == nil {
-			return p, fmt.Sprintf("The list %s can't be read here.", l.List)
+	read := src.readList
+	if read == nil || depth > 1 {
+		// A solution asked by another, or answering the API, reads its
+		// own saved lists.
+		var loaded map[string]extraList
+		read = func(st store.SolutionSteps, name string) ([]string, [][]string, error) {
+			if loaded == nil {
+				self := ""
+				if len(path) > 0 {
+					self = path[len(path)-1]
+				}
+				var failure string
+				if loaded, failure = s.loadLists(ctx, st.Lists, nil, self, src.team); failure != "" {
+					return nil, nil, errors.New(strings.TrimSuffix(failure, "."))
+				}
+			}
+			return listRows(loaded, name)
 		}
-		lh, lrows, err := src.readList(st, l.List)
+	}
+	for _, l := range st.Joins {
+		lh, lrows, err := read(st, l.List)
 		if err != nil {
 			return p, fmt.Sprintf("The list %s can't be read: %v", l.List, err)
 		}
@@ -1319,6 +1349,7 @@ func (s *Service) solve(ctx context.Context, sol store.Solution, run store.Solut
 		return store.SolutionResults{}, err.Error()
 	}
 	src := s.sourceFor(ctx, sol.TeamID)
+	src.useLists(lists)
 	plan, failure := s.planSolution(ctx, header, sol.Steps, src, 1, []string{sol.ID})
 	if failure != "" {
 		return store.SolutionResults{}, failure

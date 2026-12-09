@@ -368,7 +368,9 @@ func (s *Service) checkPlan(ctx context.Context, rows []byte, st store.SolutionS
 	if self != "" {
 		path = append(path, self)
 	}
-	plan, failure := s.planSolution(ctx, header, st, s.sourceFor(ctx, p.Team()), 1, path)
+	src := s.sourceFor(ctx, p.Team())
+	src.useLists(lists)
+	plan, failure := s.planSolution(ctx, header, st, src, 1, path)
 	if failure != "" {
 		return nil, solutionPlan{}, nil, invalid("%s", failure)
 	}
