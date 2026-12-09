@@ -12,6 +12,8 @@ import { message } from "../api/client";
 import { AuthService } from "../api/gen/mimir/v1/access_pb";
 import { listModels, setupState, whoAmI } from "../api/queries";
 import { aboutItem, deviceItem, groups, isActive, nav, navItem, settingsItem, type NavItem } from "../components/nav";
+import { NavItemLink } from "../components/links";
+import { linkPath, pinKey, usePinnedSolutions, usePins, type Solution } from "../lib/solutions";
 import { ChangePasswordModal } from "../components/ChangePasswordModal";
 import { roleLabel } from "../lib/roles";
 import { lang, languages, setLang, t } from "../i18n";
@@ -114,12 +116,20 @@ function Layout() {
     />
   );
 
+  // Pinned solutions sit at the top of the Solutions group, above All
+  // solutions; an open pinned one lights up instead of All solutions.
+  const pinned = usePinnedSolutions(usePins().pins);
+  const pinOpen = pinned.some((p) => path === linkPath(p.link) || path.startsWith(linkPath(p.link) + "/"));
   const links = (onPick?: () => void) => (
     <Stack gap={2}>
       {shown.map((g, i) => (
         <div key={g.label ?? i} role="group" aria-label={g.label}>
           {g.label && <div className="side-group" aria-hidden>{g.label}</div>}
-          {g.items.map((n) => <SideLink key={n.to} item={n} active={isActive(path, n)} onClick={onPick} />)}
+          {g.items.some((n) => n.to === "/solutions") && pinned.map((p) => {
+            const at = linkPath(p.link);
+            return <PinLink key={pinKey(p.kind, p.ref)} solution={p} active={path === at || path.startsWith(at + "/")} onClick={onPick} />;
+          })}
+          {g.items.map((n) => <SideLink key={n.to} item={n} active={isActive(path, n) && !(n.to === "/solutions" && pinOpen)} onClick={onPick} />)}
         </div>
       ))}
     </Stack>
@@ -225,6 +235,15 @@ function SideLink({ item: n, active, onClick }: { item: NavItem; active: boolean
     <NavLink component={Link} to={n.to} label={n.label} leftSection={<n.icon size={20} stroke={1.8} />}
       active={active} onClick={onClick} className="side-link" py={8} variant="subtle" color="gray" />
   );
+}
+
+// PinLink is a pinned solution in the menu.
+function PinLink({ solution: p, active, onClick }: { solution: Solution; active: boolean; onClick?: () => void }) {
+  const look = { label: p.name, leftSection: <p.icon size={20} stroke={1.8} />, active, onClick, className: "side-link", py: 8, variant: "subtle", color: "gray" } as const;
+  const l = p.link;
+  if (l.to === "/visits/$id") return <NavItemLink to="/visits/$id" params={l.params} {...look} />;
+  if (l.to === "/documents/$id") return <NavItemLink to="/documents/$id" params={l.params} {...look} />;
+  return <NavItemLink to="/ask" {...look} />;
 }
 
 function initial(name?: string) {

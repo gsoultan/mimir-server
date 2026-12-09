@@ -9,6 +9,7 @@ import { ConnectionService } from "./gen/mimir/v1/connection_pb";
 import { ScoringService } from "./gen/mimir/v1/scoring_pb";
 import { VisitService } from "./gen/mimir/v1/visit_pb";
 import { DocumentService } from "./gen/mimir/v1/document_pb";
+import { SolutionService } from "./gen/mimir/v1/solution_pb";
 import { DatasetService, TrainingService } from "./gen/mimir/v1/training_pb";
 import { WebhookService } from "./gen/mimir/v1/webhook_pb";
 import { TeamService } from "./gen/mimir/v1/team_pb";
@@ -93,6 +94,7 @@ export const signInOptions = createQueryOptions(SignInService.method.listSignInO
 export const signInProviders = createQueryOptions(SignInService.method.listSignInProviders, {}, { transport });
 export const allSignInQueries = createConnectQueryKey({ schema: SignInService, cardinality: undefined });
 
+export const listSolutionPins = createQueryOptions(SolutionService.method.listSolutionPins, {}, { transport });
 export const listVisitPlans = createQueryOptions(VisitService.method.listVisitPlans, {}, { transport });
 export const getVisitPlan = (id: string) => createQueryOptions(VisitService.method.getVisitPlan, { id }, { transport });
 export const planSalespeople = (q: { planId: string; area: string; search: string; needLook: boolean; order: string; pageSize: number; offset: number }) =>

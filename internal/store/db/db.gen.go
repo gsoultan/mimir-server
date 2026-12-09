@@ -32,6 +32,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store/db/scoring"
 	"github.com/gsoultan/mimir-server/internal/store/db/session"
 	"github.com/gsoultan/mimir-server/internal/store/db/signinidentity"
+	"github.com/gsoultan/mimir-server/internal/store/db/solutionpin"
 	"github.com/gsoultan/mimir-server/internal/store/db/team"
 	"github.com/gsoultan/mimir-server/internal/store/db/testquestion"
 	"github.com/gsoultan/mimir-server/internal/store/db/trainingjob"
@@ -73,23 +74,24 @@ var FlushOrder = map[string]int{
 	"scorings":                17,
 	"sessions":                18,
 	"sign_in_identities":      19,
-	"test_questions":          20,
-	"training_jobs":           21,
-	"usage":                   22,
-	"user_models":             23,
-	"visit_plan_salespersons": 24,
-	"worker_samples":          25,
-	"answer_days":             26,
-	"answers":                 27,
-	"api_key_models":          28,
-	"benchmark_scores":        29,
-	"collections":             30,
-	"data_checks":             31,
-	"documents":               32,
-	"example_files":           33,
-	"known_answers":           34,
-	"model_versions":          35,
-	"passages":                36,
+	"solution_pins":           20,
+	"test_questions":          21,
+	"training_jobs":           22,
+	"usage":                   23,
+	"user_models":             24,
+	"visit_plan_salespersons": 25,
+	"worker_samples":          26,
+	"answer_days":             27,
+	"answers":                 28,
+	"api_key_models":          29,
+	"benchmark_scores":        30,
+	"collections":             31,
+	"data_checks":             32,
+	"documents":               33,
+	"example_files":           34,
+	"known_answers":           35,
+	"model_versions":          36,
+	"passages":                37,
 }
 
 // NewUnit stages writes across this context and flushes them in foreign-key
@@ -3415,6 +3417,123 @@ func (p SignInIdentityWithUserQuery) All(ctx context.Context, ex runtime.Executo
 			// A foreign key pointing at a row that is not there. The database
 			// forbids it, so reaching this means the constraint was dropped.
 			return nil, fmt.Errorf("storm: %s references a missing %s row", "sign_in_identities", "users")
+		}
+		out[i].User = targets[j]
+	}
+	return out, nil
+}
+
+// SolutionPinWithUserRow is solution_pins with its User loaded.
+type SolutionPinWithUserRow struct {
+	solutionpin.Row
+	User user.Row
+}
+
+type SolutionPinWithUserQuery struct {
+	q solutionpin.Query
+}
+
+// SolutionPinWithUser starts the plan.
+func SolutionPinWithUser() SolutionPinWithUserQuery {
+	return SolutionPinWithUserQuery{q: solutionpin.New()}
+}
+
+func (p SolutionPinWithUserQuery) Where(ps ...solutionpin.Pred) SolutionPinWithUserQuery {
+	p.q = p.q.Where(ps...)
+	return p
+}
+
+func (p SolutionPinWithUserQuery) WhereIf(cond bool, pr solutionpin.Pred) SolutionPinWithUserQuery {
+	p.q = p.q.WhereIf(cond, pr)
+	return p
+}
+
+func (p SolutionPinWithUserQuery) Any(ps ...solutionpin.Pred) SolutionPinWithUserQuery {
+	p.q = p.q.Any(ps...)
+	return p
+}
+
+func (p SolutionPinWithUserQuery) Not(pr solutionpin.Pred) SolutionPinWithUserQuery {
+	p.q = p.q.Not(pr)
+	return p
+}
+
+func (p SolutionPinWithUserQuery) NotAny(ps ...solutionpin.Pred) SolutionPinWithUserQuery {
+	p.q = p.q.NotAny(ps...)
+	return p
+}
+
+func (p SolutionPinWithUserQuery) Order(ts ...solutionpin.Sort) SolutionPinWithUserQuery {
+	p.q = p.q.Order(ts...)
+	return p
+}
+
+func (p SolutionPinWithUserQuery) Limit(n int64) SolutionPinWithUserQuery {
+	p.q = p.q.Limit(n)
+	return p
+}
+
+func (p SolutionPinWithUserQuery) Offset(n int64) SolutionPinWithUserQuery {
+	p.q = p.q.Offset(n)
+	return p
+}
+
+// After pages the PARENTS past one already seen — keyset pagination over
+// the plan. It takes the plan's row type, so the cursor is a row you
+// actually received rather than one you had to unwrap.
+func (p SolutionPinWithUserQuery) After(r SolutionPinWithUserRow) SolutionPinWithUserQuery {
+	p.q = p.q.After(r.Row)
+	return p
+}
+
+// Err reports a parent query that outgrew its buffers or was given a
+// mixed ordering to page. Terminals return it too; this is for checking
+// a composed plan before running it.
+func (p SolutionPinWithUserQuery) Err() error { return p.q.Err() }
+
+// All runs the plan in exactly TWO round trips. Distinct parent keys are
+// de-duplicated before the second, so a thousand rows pointing at three
+// orgs fetch three orgs.
+func (p SolutionPinWithUserQuery) All(ctx context.Context, ex runtime.Executor) ([]SolutionPinWithUserRow, error) {
+	parents, err := p.q.All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(parents) == 0 {
+		return nil, nil
+	}
+	out := make([]SolutionPinWithUserRow, len(parents))
+	seen := make(map[string]bool, len(parents))
+	ids := make([]string, 0, len(parents))
+	for i, r := range parents {
+		out[i] = SolutionPinWithUserRow{Row: r}
+		key := r.UserID
+		if !seen[key] {
+			seen[key] = true
+			ids = append(ids, key)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	targets, err := user.New().Unordered().
+		Where(user.ID.In(ids...)).
+		Limit(int64(len(ids))).
+		All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	by := make(map[string]int, len(targets))
+	for i := range targets {
+		by[targets[i].ID] = i
+	}
+	for i := range out {
+		key := out[i].Row.UserID
+		j, ok := by[key]
+		if !ok {
+			// A foreign key pointing at a row that is not there. The database
+			// forbids it, so reaching this means the constraint was dropped.
+			return nil, fmt.Errorf("storm: %s references a missing %s row", "solution_pins", "users")
 		}
 		out[i].User = targets[j]
 	}

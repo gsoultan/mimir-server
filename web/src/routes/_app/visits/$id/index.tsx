@@ -14,6 +14,7 @@ import { JobStatus } from "../../../../api/gen/mimir/v1/training_pb";
 import { VisitService } from "../../../../api/gen/mimir/v1/visit_pb";
 import { allVisitQueries, getVisitPlan, planSalespeople, whoAmI } from "../../../../api/queries";
 import { AnchorLink } from "../../../../components/links";
+import { HowItWorks } from "../../../../components/HowItWorks";
 import { Page } from "../../../../components/Page";
 import { PlanRepeat } from "../../../../components/PlanRepeat";
 import { PlanResults } from "../../../../components/PlanResults";
@@ -93,7 +94,7 @@ function VisitPlanPage() {
   return (
     <Page
       title={p.name}
-      crumbs={[{ label: t("Plan visits"), to: "/visits" }, { label: p.name }]}
+      crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: t("Plan visits"), to: "/visits" }, { label: p.name }]}
       badge={<StatusPill tone={p.error || p.status === JobStatus.FAILED ? "bad" : busy ? "busy" : p.status === JobStatus.SUCCEEDED ? "ok" : "idle"}>{p.error || p.status === JobStatus.FAILED ? t("Failed") : busy ? t("Planning") : p.status === JobStatus.SUCCEEDED ? t("Ready") : t("Stopped")}</StatusPill>}
       intro={<>
         {planDays(p) || count(p.days, "day")}
@@ -105,6 +106,7 @@ function VisitPlanPage() {
       </>}
       actions={
         <Group gap="xs">
+          <HowItWorks kind="visits" />
           {p.runs > 0 && <Button variant="default" leftSection={<IconApi size={18} />} onClick={() => setTryAPI({ open: true })}>{t("Try the API")}</Button>}
           {p.runs > 0 && <Button component="a" href={visitsURL(p.id)} download leftSection={<IconDownload size={18} />}>{t("Download visits")}</Button>}
           {canChange && (busy

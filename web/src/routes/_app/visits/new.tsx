@@ -263,7 +263,7 @@ function NewVisitPlan() {
   return (
     <Page
       title={t("Plan visits")}
-      crumbs={[{ label: t("Plan visits"), to: "/visits" }, { label: t("New plan") }]}
+      crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: t("Plan visits"), to: "/visits" }, { label: t("New plan") }]}
       intro={t("Who visits whom, and in what order, for the next days. Try the plan on your data first; nothing is kept until you make it.")}
     >
       {example ? (

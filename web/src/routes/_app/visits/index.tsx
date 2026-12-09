@@ -7,6 +7,7 @@ import { JobStatus } from "../../../api/gen/mimir/v1/training_pb";
 import type { VisitPlan } from "../../../api/gen/mimir/v1/visit_pb";
 import { listVisitPlans, whoAmI } from "../../../api/queries";
 import { AnchorLink, ButtonLink } from "../../../components/links";
+import { HowItWorks } from "../../../components/HowItWorks";
 import { Page } from "../../../components/Page";
 import { Row, RowList } from "../../../components/ui";
 import { ago } from "../../../lib/format";
@@ -28,8 +29,9 @@ function VisitPlans() {
   return (
     <Page
       title={t("Plan visits")}
+      crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: t("Plan visits") }]}
       intro={t("Give each salesperson a route for the next 1 to 7 days: the customers most likely to order, in a sensible order, each day. Plans from a database can be made again every morning.")}
-      actions={data.plans.length > 0 && make}
+      actions={<Group gap="xs"><HowItWorks kind="visits" />{data.plans.length > 0 && make}</Group>}
     >
       {data.plans.length === 0 ? (
         <Card withBorder padding="xl" className="text-center">

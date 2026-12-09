@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { listModels } from "../../api/queries";
 import { ButtonLink } from "../../components/links";
+import { HowItWorks } from "../../components/HowItWorks";
 import { Page } from "../../components/Page";
 import { count } from "../../lib/templates";
 import { t } from "../../i18n";
@@ -141,7 +142,7 @@ function AskData() {
   );
 
   return (
-    <Page title={t("Ask your data")} intro={t("Ask about your customers, sales or anything your models and data know, in plain words. It picks the model and the data to use and shows you each step, so you can check how it got there.")}>
+    <Page title={t("Ask your data")} crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: t("Ask your data") }]} actions={<HowItWorks kind="ask" />} intro={t("Ask about your customers, sales or anything your models and data know, in plain words. It picks the model and the data to use and shows you each step, so you can check how it got there.")}>
       <Stack gap="lg">
         {header}
         <Card withBorder={!phone} radius="lg" padding={0} className="flex flex-col" mih={phone ? 380 : 460}>

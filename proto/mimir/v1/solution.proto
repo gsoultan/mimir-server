@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package mimir.v1;
+
+option go_package = "github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1";
+
+// SolutionService keeps the solutions each person pins to the menu. A
+// solution is anything that puts models to work: a visit plan, a document
+// collection or Ask your data. Each keeps its own service; this one only
+// remembers which of them a person wants one click away.
+service SolutionService {
+  // ListSolutionPins returns the caller's pins, in menu order.
+  rpc ListSolutionPins(ListSolutionPinsRequest) returns (ListSolutionPinsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // PinSolution adds a solution to the end of the caller's pins. Pinning
+  // one already pinned changes nothing; a sixth pin is refused.
+  rpc PinSolution(PinSolutionRequest) returns (PinSolutionResponse);
+  // UnpinSolution takes a solution off the caller's pins.
+  rpc UnpinSolution(UnpinSolutionRequest) returns (UnpinSolutionResponse);
+}
+
+// SolutionPin names one pinned solution. kind is "visits" (a visit plan),
+// "documents" (a document collection) or "ask" (Ask your data, whose ref
+// is empty); ref is the plan's or collection's id. A pin whose solution
+// was deleted is left out of the list.
+message SolutionPin {
+  string kind = 1;
+  string ref = 2;
+}
+
+message ListSolutionPinsRequest {}
+
+message ListSolutionPinsResponse {
+  repeated SolutionPin pins = 1;
+}
+
+message PinSolutionRequest {
+  SolutionPin pin = 1;
+}
+
+message PinSolutionResponse {
+  repeated SolutionPin pins = 1;
+}
+
+message UnpinSolutionRequest {
+  SolutionPin pin = 1;
+}
+
+message UnpinSolutionResponse {
+  repeated SolutionPin pins = 1;
+}

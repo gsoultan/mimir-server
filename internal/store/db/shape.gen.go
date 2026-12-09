@@ -446,6 +446,18 @@ func _assertSignInIdentityShape(m m0.SignInIdentity) {
 	}
 }
 
+// _assertSolutionPinShape fails to compile if m0.SolutionPin gains, loses, renames or
+// reorders a field. Regenerate: `storm generate`.
+func _assertSolutionPinShape(m m0.SolutionPin) {
+	type shape m0.SolutionPin
+	_ = shape{
+		m.User,
+		m.Kind,
+		m.Ref,
+		m.Position,
+	}
+}
+
 // _assertTeamShape fails to compile if m0.Team gains, loses, renames or
 // reorders a field. Regenerate: `storm generate`.
 func _assertTeamShape(m m0.Team) {

@@ -4,17 +4,21 @@ import { IconAlertCircle, IconFolder, IconPhoto, IconPlus } from "@tabler/icons-
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { z } from "zod";
 
 import { message } from "../../../api/client";
 import { DocumentService } from "../../../api/gen/mimir/v1/document_pb";
 import { allDocumentQueries, listCollections, listModels, whoAmI } from "../../../api/queries";
 import { AnchorLink, ButtonLink } from "../../../components/links";
 import { Row, RowList } from "../../../components/ui";
+import { HowItWorks } from "../../../components/HowItWorks";
 import { Page } from "../../../components/Page";
 import { bytes } from "../../../lib/format";
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/documents/")({
+  // new opens the New collection dialog, as New solution does.
+  validateSearch: z.object({ new: z.boolean().optional() }),
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(listCollections),
     context.queryClient.ensureQueryData(listModels),
@@ -34,13 +38,14 @@ function Collections() {
   const speech = models.models.filter((m) => m.architecture === "speech-to-text").map(choice);
   const photo = models.models.filter((m) => m.architecture === "photo-search").map(choice);
   const canMake = language.length > 0 || photo.length > 0;
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(Route.useSearch().new === true && canWrite && canMake);
 
   return (
     <Page
       title={t("Ask your documents")}
+      crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: t("Ask your documents") }]}
       intro={t("Put handbooks, policies, notes and call recordings in a collection, then ask questions in plain words. Answers show which passages they came from, and nothing leaves this server. A photo collection finds photos by describing them.")}
-      actions={canWrite && data.collections.length > 0 && <Button leftSection={<IconPlus size={18} />} onClick={() => setAdding(true)}>{t("New collection")}</Button>}
+      actions={<Group gap="xs"><HowItWorks kind="documents" />{canWrite && data.collections.length > 0 && <Button leftSection={<IconPlus size={18} />} onClick={() => setAdding(true)}>{t("New collection")}</Button>}</Group>}
     >
       {data.collections.length === 0 ? (
         <Card withBorder padding="xl" className="text-center">
