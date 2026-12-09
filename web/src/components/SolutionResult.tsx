@@ -8,14 +8,20 @@ import { locale, t } from "../i18n";
 
 // The columns a shape adds, as the server names them.
 const colRank = "Rank", colWhy = "Why", colAssigned = "Assigned to", colPerson = "Person", colDay = "Day", colStop = "Stop", colGroup = "Group";
+const colArrive = "Arrive", colLeave = "Leave", colKm = "Km";
 
 // Colours for groups and people, in the order they are given out.
 const palette = ["teal", "indigo", "orange", "grape", "cyan", "lime", "pink", "yellow", "blue", "red", "violet", "green"];
 
 type Notes = {
   left_out?: number;
-  people?: { name: string; rows: number }[];
+  people?: { name: string; rows: number; km?: number; days_off?: number; work_days?: number }[];
   days?: string[];
+  // A plan by place: each person's day as a route, and rows with no place.
+  routes?: { person: string; day: string; stops: number; km: number; back: string }[];
+  km?: number;
+  no_place?: number;
+  warnings?: string[];
   periods?: string[];
   every?: string;
   value?: string;
@@ -233,6 +239,7 @@ function PeopleBars({ notes }: { notes: Notes }) {
               <div className="h-full rounded-full" style={{ width: `${(p.rows / top) * 100}%`, background: `var(--mantine-color-${palette[i % palette.length]}-6)` }} />
             </div>
             <Text size="sm" fw={600} className="w-14 shrink-0 text-right tabular-nums">{p.rows.toLocaleString()}</Text>
+            {p.km !== undefined && <Text size="xs" c="dimmed" className="w-16 shrink-0 text-right tabular-nums">{t("{n} km", { n: fmt(p.km) })}</Text>}
           </div>
         </Group>
       ))}
@@ -240,6 +247,10 @@ function PeopleBars({ notes }: { notes: Notes }) {
       {(notes.left_out ?? 0) > 0 && (
         <Text size="sm" c="orange">{notes.left_out === 1 ? t("1 row went to no one: everyone who could take it was full.") : t("{n} rows went to no one: everyone who could take them was full.", { n: notes.left_out!.toLocaleString() })}</Text>
       )}
+      {(notes.no_place ?? 0) > 0 && (
+        <Text size="sm" c="orange">{notes.no_place === 1 ? t("1 row has no place on the map, so it isn't planned.") : t("{n} rows have no place on the map, so they aren't planned.", { n: notes.no_place!.toLocaleString() })}</Text>
+      )}
+      {(notes.warnings ?? []).map((w) => <Text key={w} size="sm" c="orange">{w}</Text>)}
     </Stack>
   );
 }
@@ -262,38 +273,50 @@ function Assigned({ r, data, notes, compact }: ShapeProps) {
   );
 }
 
-// PlanByDay shows one person's plan as a column of stops for each day.
+// PlanByDay shows one person's plan as a column of stops for each day;
+// a plan by place also shows when each stop is reached and the km driven.
 function PlanByDay({ r, data, notes, compact }: ShapeProps) {
   const { columns, rows } = data;
   const pc = find(columns, colPerson), dc = find(columns, colDay), sc = find(columns, colStop);
+  const ac = find(columns, colArrive), lc = find(columns, colLeave), kc = find(columns, colKm);
+  const routed = ac >= 0 && lc >= 0;
+  const added = Math.max(sc, ac, lc, kc);
   const people = useMemo(() => [...new Set(rows.map((row) => row[pc] ?? ""))], [rows, pc]);
   const [person, setPerson] = useState<string | null>(null);
   const who = person && people.includes(person) ? person : people[0];
   const key = find(columns, r?.key);
-  const title = key >= 0 ? key : Math.min(sc + 1, columns.length - 1);
+  const title = key >= 0 ? key : Math.min(added + 1, columns.length - 1);
   const main = find(columns, r?.main);
-  const extra = columns.map((_, i) => i).filter((i) => i > sc && i !== title && i !== main).slice(0, 2);
+  const extra = columns.map((_, i) => i).filter((i) => i > added && i !== title && i !== main).slice(0, 2);
   const days = (notes.days ?? [...new Set(rows.map((row) => row[dc] ?? ""))]).filter((d) => rows.some((row) => row[pc] === who && row[dc] === d));
   if (rows.length === 0) return <Empty>{t("No one was given any rows.")}</Empty>;
   return (
     <Stack gap="md">
       {!compact && <PeopleBars notes={notes} />}
-      <Select size="sm" w={260} label={t("Plan for")} searchable allowDeselect={false} data={people} value={who ?? null} onChange={setPerson} />
+      <Group justify="space-between" align="flex-end">
+        <Select size="sm" w={260} label={t("Plan for")} searchable allowDeselect={false} data={people} value={who ?? null} onChange={setPerson} />
+        {routed && notes.km !== undefined && <Badge variant="light" color="teal" size="lg">{t("{n} km in all", { n: fmt(notes.km) })}</Badge>}
+      </Group>
       <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${compact ? 200 : 230}px, 1fr))` }}>
         {days.map((d) => {
           const stops = rows.filter((row) => row[pc] === who && row[dc] === d);
+          const rt = notes.routes?.find((x) => x.person === who && x.day === d);
           return (
             <Card key={d} withBorder padding="sm" radius="md">
-              <Group justify="space-between" mb={6}>
+              <Group justify="space-between" mb={6} wrap="nowrap">
                 <Text fw={650}>{dayName(d)}</Text>
                 <Badge variant="light" color="gray">{stops.length === 1 ? t("1 stop") : t("{n} stops", { n: stops.length })}</Badge>
               </Group>
+              {rt && <Text size="xs" c="dimmed" mb={6}>{t("{km} km, back by {time}", { km: fmt(rt.km), time: rt.back })}</Text>}
               <Stack gap={6}>
                 {stops.map((row, j) => (
                   <Group key={j} gap="xs" wrap="nowrap" align="flex-start">
                     <ThemeIcon size={22} radius="xl" variant="light" className="shrink-0"><Text fz={11} fw={700}>{row[sc]}</Text></ThemeIcon>
-                    <div className="min-w-0">
-                      <Text size="sm" fw={600} truncate>{row[title]}</Text>
+                    <div className="min-w-0 flex-1">
+                      <Group justify="space-between" gap={4} wrap="nowrap">
+                        <Text size="sm" fw={600} truncate>{row[title]}</Text>
+                        {routed && <Text size="xs" c="dimmed" className="shrink-0 tabular-nums">{row[ac]}</Text>}
+                      </Group>
                       <Text size="xs" c="dimmed" truncate>{[main >= 0 && main !== title ? `${columns[main]}: ${row[main]}` : "", ...extra.map((i) => row[i])].filter(Boolean).join(" · ")}</Text>
                     </div>
                   </Group>
