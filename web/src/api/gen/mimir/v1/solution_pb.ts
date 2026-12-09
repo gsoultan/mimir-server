@@ -224,7 +224,7 @@ export const SolutionQuestionSchema: GenMessage<SolutionQuestion> = /*@__PURE__*
  *   words     "equal", "not", "one_of", "not_one_of" (comma separated, or
  *             a column that holds several), "contains", "not_contains",
  *             "starts", "ends"
- *   dates     "before", "after", "days_ago_over", "within_last",
+ *   dates     "before", "after" (a date, or "today"), "days_ago_over", "within_last",
  *             "within_next" (value days), "weekday" (0 is Sunday),
  *             "month" (1 to 12)
  *   any       "empty", "not_empty", "yes", "no"

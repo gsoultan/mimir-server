@@ -70,6 +70,8 @@ func TestSolutionConditions(t *testing.T) {
 		{store.SolutionCondition{Column: "due", Op: "within_next", Value: "7"}, true},
 		{store.SolutionCondition{Column: "last_order", Op: "before", ValueColumn: "due"}, true},
 		{store.SolutionCondition{Column: "last_order", Op: "month", Value: "8"}, true},
+		{store.SolutionCondition{Column: "due", Op: "after", Value: "today"}, true},
+		{store.SolutionCondition{Column: "last_order", Op: "after", Value: "Today"}, false},
 		{store.SolutionCondition{Column: "due", Op: "weekday", Value: "6"}, true},
 		{store.SolutionCondition{Column: "debt", Op: "changed_over", Value: "50", ValueColumn: "was"}, true},
 		{store.SolutionCondition{Column: "debt", Op: "over", ValueColumn: "was"}, true},

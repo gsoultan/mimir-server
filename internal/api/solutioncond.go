@@ -64,8 +64,10 @@ type cond struct {
 	// num, num2 are a number value (between's two); when a date value.
 	num, num2 float64
 	when      float64
-	words     []string
-	set       []int
+	// today compares a date with the day the solution runs.
+	today bool
+	words []string
+	set   []int
 	// list is the whole-list math a "top", "bottom", "above_avg" or
 	// "below_avg" condition compares the cell with.
 	list *mathNode
@@ -157,9 +159,13 @@ func newCond(c store.SolutionCondition, known []string) (cond, error) {
 		if err := needValue(); err != nil {
 			return out, err
 		}
+		if normWord(val) == "today" {
+			out.today = true
+			break
+		}
 		d, ok := parseDate(val)
 		if !ok {
-			return out, fmt.Errorf("%q isn't a date: write it as 2026-12-31", val)
+			return out, fmt.Errorf("%q isn't a date: write it as 2026-12-31, or today", val)
 		}
 		out.when = d
 	case "days", "percent":
@@ -345,6 +351,9 @@ func (c cond) holds(env *mathEnv) bool {
 			return false
 		}
 		want := c.when
+		if c.today {
+			want = env.today()
+		}
 		if c.with != "" {
 			if want, ok = parseDate(other); !ok {
 				return false

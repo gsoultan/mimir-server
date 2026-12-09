@@ -1,13 +1,13 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, NumberInput, Progress, Select, Stack, Stepper, Switch, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
-import { IconAlertCircle, IconArrowLeft, IconDatabase, IconTable, IconUpload, IconArrowRight, IconCheck, IconCircleCheck, IconCircleDashed, IconCube, IconMath, IconPlus, IconSparkles, IconTrash, IconBolt } from "@tabler/icons-react";
+import { IconAlertCircle, IconArrowLeft, IconDatabase, IconTable, IconUpload, IconArrowRight, IconCheck, IconCircleCheck, IconCircleDashed, IconCube, IconPlus, IconSparkles, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { z } from "zod";
 
 import { message } from "../../../api/client";
-import { SolutionService, type CheckSolutionResponse, type ModelFit, type SolutionResult, type TrySolutionResponse } from "../../../api/gen/mimir/v1/solution_pb";
+import { SolutionService, type CheckSolutionResponse, type ModelFit, type SolutionResult, type SolutionSteps, type TrySolutionResponse } from "../../../api/gen/mimir/v1/solution_pb";
 import { DatasetKind } from "../../../api/gen/mimir/v1/training_pb";
 import { getSolution, listConnections, listDatasets, listModels, listSolutions, listVisitForecasts, whoAmI } from "../../../api/queries";
 import { Choices } from "../../../components/Choices";
@@ -20,7 +20,10 @@ import { daysOffHeader, daysOffListName, peopleListName, PlanDays, PlanOrder, Pl
 import { below, emptyResult, guess, ResultShape, resultMissing, shapeIcon, type Result } from "../../../components/ResultShape";
 import { shapeTitle, SolutionResultView } from "../../../components/SolutionResult";
 import { t } from "../../../i18n";
-import { opNames } from "../../../lib/builtSteps";
+import { CombineSteps, sendable, stepColumns, StepsWarning, stepsReady } from "../../../components/solution/CombineSteps";
+import { joinColumns, joinLists, joinReady, Joins, joinsFor, joinsOf } from "../../../components/solution/Joins";
+import { columnsOf, condProblem, condsFor, condsOf, fromTry, stepsFor, stepsOf, type Column, type Cond, type Join, type Match, type Step } from "../../../components/solution/model";
+import { OnlyWhen } from "../../../components/solution/OnlyWhen";
 import { forecastModels, fromOrders } from "../../../lib/forecasts";
 import { weekdays } from "../../../lib/visits";
 
@@ -45,13 +48,12 @@ type Source = "upload" | "dataset" | "query";
 // "model:<id>", "solution:<id>" or "forecast:<id>". An order forecast is
 // a ready-made solution, and a model taught from orders is asked through
 // the orders it learned from, so both go by "forecast:<id>".
-type Question = { key: number; label: string; by: string; matches: Record<string, string> };
+// only are the conditions a row must meet for the question to be asked
+// about it.
+type Question = { key: number; label: string; by: string; matches: Record<string, string>; only?: Cond[]; onlyMatch?: Match };
 type Candidate = { by: string; name: string; group: string };
-type Rule = { label: string; column: string; op: string; value: string };
-type Combine = { key: number; name: string; how: "math" | "rules"; math: string; rules: Rule[]; otherwise: string };
 
 let nextKey = 1;
-const newRule = (): Rule => ({ label: "", column: "", op: "over", value: "" });
 
 function Build() {
   const { id } = Route.useSearch();
@@ -85,11 +87,13 @@ function Build() {
   const changeQuery = (id: string, q: string) => { setConnId(id); setQuery(q); setRead(undefined); };
   const [questions, setQuestions] = useState<Question[]>(() => start?.questions ??
     (editing?.steps?.questions ?? []).map((q) => ({
-      key: nextKey++, label: q.label, matches: { ...q.matches },
+      key: nextKey++, label: q.label, matches: { ...q.matches }, only: condsOf(q.onlyWhen), onlyMatch: (q.match || "all") as Match,
       by: q.solutionId ? `solution:${q.solutionId}` : q.forecastId ? `forecast:${q.forecastId}` : `model:${q.modelId}`,
     })));
-  const [combines, setCombines] = useState<Combine[]>(() =>
-    (editing?.steps?.combines ?? []).map((c) => ({ key: nextKey++, name: c.name, how: c.math ? "math" : "rules", math: c.math, rules: c.rules.map((r) => ({ ...r })), otherwise: c.otherwise })));
+  const [combines, setCombines] = useState<Step[]>(() => stepsOf(editing?.steps?.combines ?? []));
+  // Other lists whose columns join each row, by a key.
+  const [joins, setJoins] = useState<Join[]>(() => joinsOf(editing?.steps?.joins ?? [], editing?.steps?.lists ?? []));
+  const [showProblems, setShowProblems] = useState(false);
   const [result, setResult] = useState<Result>(() => start?.result ?? resultOf(editing?.steps?.result));
   const [tried, setTried] = useState<TrySolutionResponse>();
   const setPlan = (p: Partial<Result>) => setResult((r) => ({ ...r, ...p }));
@@ -108,7 +112,7 @@ function Build() {
   const [moreKind, setMoreKind] = useState(editing?.steps?.adds[0]?.kind ?? start?.moreKind ?? "");
   const moreInfo = useListColumns(adding ? moreL : undefined, []);
   const planOn = result.shape === "plan";
-  const listsReady = (!adding || listReady(moreL, [])) && (!planOn || ((!result.peopleList || listReady(peopleL, [])) && (!result.daysOffList || listReady(offL, daysOffHeader))));
+  const listsReady = joins.every((j) => joinReady(j) || (!j.bring.length && !listReady(j.src, []))) && (!adding || listReady(moreL, [])) && (!planOn || ((!result.peopleList || listReady(peopleL, [])) && (!result.daysOffList || listReady(offL, daysOffHeader))));
 
   // The rows, as the requests send them: new ones, or the saved ones.
   const sameQuery = editing?.source === "query" && read?.connId === editing.connectionId && read.query === editing.query;
@@ -164,9 +168,22 @@ function Build() {
     setResult((r) => ({ ...r, lat: r.lat || guess(listColumns, "lat", "latitude"), lon: r.lon || guess(listColumns, "lon", "lng", "long", "longitude"), minutesColumn: r.minutesColumn || guess(listColumns, "minutes", "visit_minutes", "duration") }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listColumns.join(","), planOn, result.route]);
-  const combineNames = combines.map((c) => c.name.trim()).filter(Boolean);
-  const columnsFor = (upTo: number) => [...listColumns, ...answerColumns, ...combines.slice(0, upTo).map((c) => c.name.trim()).filter(Boolean)];
-  const allColumns = [...listColumns, ...answerColumns, ...combineNames];
+  // What each column holds, so conditions offer only comparisons that
+  // fit and values to pick: the check says for the list's columns, the
+  // preview for the answers and other lists'.
+  const kinds = columnsOf(fit?.kinds ?? []);
+  const listInfo: Column[] = listColumns.map((name) => kinds.find((k) => k.name === name) ?? { name, kind: "", values: [], from: "list" });
+  const joined = joinColumns(joins.filter(joinReady), listColumns);
+  const answerInfo = (q: Question): Column[] => namesOf(q).map((name, i) => {
+    const kind = / (chance|confidence)$/i.test(name) ? "chance" : i === 0 && fits.get(q.by)?.answers === "number" ? "number" : "";
+    return { name, kind, values: [], from: "answer" };
+  });
+  const questionColumns = (i: number) => fromTry([...listInfo, ...joined, ...questions.slice(0, i).flatMap(answerInfo)], tried);
+  const baseColumns = questionColumns(questions.length);
+  const allInfo = stepColumns(baseColumns, combines);
+  const combineNames = allInfo.filter((c) => c.from === "step").map((c) => c.name);
+  const allColumns = allInfo.map((c) => c.name);
+  const onlyOk = (q: Question, i: number) => (q.only ?? []).every((c) => !condProblem(c, questionColumns(i)));
 
   const steps = () => ({
     questions: questions.map((q) => {
@@ -174,16 +191,19 @@ function Build() {
       return {
         label: q.label.trim(), matches: Object.fromEntries(Object.entries(q.matches).filter(([, v]) => v)),
         modelId: kind === "model" ? ref : "", solutionId: kind === "solution" ? ref : "", forecastId: kind === "forecast" ? ref : "",
+        // Conditions still being filled in are skipped, so they don't stop
+        // the preview; saving waits for them.
+        onlyWhen: condsFor((q.only ?? []).filter((c) => !condProblem(c, questionColumns(questions.indexOf(q))))), match: q.onlyMatch ?? "all",
       };
     }),
-    // A card left empty is skipped, so it doesn't stop the preview.
-    combines: combines.filter((c) => c.name.trim() || c.math.trim() || c.rules.some((r) => r.column)).map((c) => c.how === "math"
-      ? { name: c.name.trim(), math: c.math, rules: [], otherwise: "" }
-      : { name: c.name.trim(), math: "", rules: c.rules, otherwise: c.otherwise }),
+    // A step still being filled in is skipped the same way.
+    combines: stepsFor(sendable(combines, baseColumns)),
+    joins: joinsFor(joins),
     schedule: schedule.every || schedule.after ? schedule : undefined,
     adds: adding ? [{ list: moreListName, kind: moreKind.trim() }] : [],
     mainKind: adding ? mainKind.trim() : "",
     lists: [
+      ...joinLists(joins),
       ...(adding ? [{ name: moreListName, rows: listRows(moreL, []) }] : []),
       ...(planOn && result.peopleList ? [{ name: peopleListName, rows: listRows(peopleL, []) }] : []),
       ...(planOn && result.daysOffList ? [{ name: daysOffListName, rows: listRows(offL, daysOffHeader) }] : []),
@@ -212,7 +232,10 @@ function Build() {
   };
 
   const missing = resultMissing(result);
-  const ready = hasRows && name.trim() !== "" && questions.length > 0 && questions.every((q) => q.label.trim() && q.by) && !missing && listsReady;
+  // A solution needs a question, or a step that puts the list's columns
+  // together, and every step complete.
+  const stepsOk = stepsReady(combines, baseColumns) && questions.every(onlyOk);
+  const ready = hasRows && name.trim() !== "" && (questions.length > 0 || combines.length > 0) && questions.every((q) => q.label.trim() && q.by) && !missing && listsReady && stepsOk;
   // "a machine" reads "each machine" in the second step.
   const rowWord = about.trim().replace(/^(a|an|the)\s+/i, "") || t("row");
   // Tables mimir made for itself, such as the examples an order forecast
@@ -237,15 +260,15 @@ function Build() {
   const at = Math.min(active, last);
   const stepDone = [
     hasRows && about.trim() !== "" && name.trim() !== "",
-    questions.length > 0 && questions.every((q) => q.label.trim() && q.by),
-    true,
+    questions.every((q) => q.label.trim() && q.by) && (questions.length > 0 || combines.length > 0 || at < 2),
+    stepsOk,
     !missing || plan,
     ...(plan ? [!!result.peopleList ? listReady(peopleL, []) : result.people.some((p) => p.name.trim()), !result.daysOffList || listReady(offL, daysOffHeader), !missing] : []),
   ];
   const blocked = at < 2 && !stepDone[at];
 
   // The preview tries the steps on 20 rows a moment after each change.
-  const previewKey = ready || (hasRows && questions.length > 0 && questions.every((q) => q.label.trim() && q.by) && !missing)
+  const previewKey = ready || (hasRows && (questions.length > 0 || sendable(combines, baseColumns).length > 0) && questions.every((q) => q.label.trim() && q.by) && !missing)
     ? JSON.stringify([rowsKey, steps(), listKey(peopleL), listKey(offL), listKey(moreL)], (_, v) => v instanceof Uint8Array ? v.length : typeof v === "bigint" ? String(v) : v)
     : "";
   useEffect(() => {
@@ -335,6 +358,8 @@ function Build() {
                       <Text size="xs" c="dimmed" truncate className="min-w-0 flex-1">{fit.columns.join(", ")}</Text>
                     </Group>
                   )}
+                  <Joins joins={joins} onChange={setJoins} columns={listColumns} canConnect={canConnect} self={id}
+                    taken={[moreListName, peopleListName, daysOffListName]} />
                   <Card withBorder radius="md" padding="md">
                     <Stack gap="sm">
                       <Switch checked={adding} onChange={(e) => setAdding(e.currentTarget.checked)} label={t("Add more rows from another list")}
@@ -358,7 +383,8 @@ function Build() {
                 hint={t("Each question is answered by one of your models or another of your solutions. A later question can use an earlier answer.")}>
                 <Stack gap="sm">
                   {questions.map((q, i) => (
-                    <QuestionCard key={q.key} q={q} index={i} fits={fits} candidates={candidates} listColumns={[...listColumns, ...questions.slice(0, i).flatMap(namesOf)]} hasFit={!!fit}
+                    <QuestionCard key={q.key} q={q} index={i} fits={fits} candidates={candidates} listColumns={[...listColumns, ...joined.map((c) => c.name), ...questions.slice(0, i).flatMap(namesOf)]} hasFit={!!fit}
+                      columns={questionColumns(i)} showProblems={showProblems}
                       onChange={(next) => setQuestions((qs) => qs.map((x) => x.key === q.key ? next : x))}
                       onRemove={() => setQuestions((qs) => qs.filter((x) => x.key !== q.key))} />
                   ))}
@@ -372,20 +398,11 @@ function Build() {
 
             {at === 2 && (
               <StepBody n={3} title={t("Put the answers together")}
-                hint={t("Optional. Work out a number with math, or a decision with rules such as Stop now if the chance of failing is over 80%.")}>
+                hint={t("Optional. Work out a number with math, make a decision with if and otherwise, or keep only the rows that matter. Each one is a column the next steps, the result, downloads and the API see.")}>
                 <Stack gap="sm">
-                  {combines.map((c, i) => (
-                    <CombineCard key={c.key} c={c} columns={columnsFor(i)}
-                      onChange={(next) => setCombines((cs) => cs.map((x) => x.key === c.key ? next : x))}
-                      onRemove={() => setCombines((cs) => cs.filter((x) => x.key !== c.key))} />
-                  ))}
+                  {showProblems && <StepsWarning steps={combines} columns={baseColumns} />}
                   {combines.length === 0 && <Text size="sm" c="dimmed">{t("Nothing to put together yet. You can skip this step.")}</Text>}
-                  <Group gap="xs">
-                    <Button variant="default" leftSection={<IconMath size={16} />}
-                      onClick={() => setCombines((cs) => [...cs, { key: nextKey++, name: "", how: "math", math: "", rules: [], otherwise: "" }])}>{t("Add math")}</Button>
-                    <Button variant="default" leftSection={<IconBolt size={16} />}
-                      onClick={() => setCombines((cs) => [...cs, { key: nextKey++, name: "", how: "rules", math: "", rules: [newRule()], otherwise: "" }])}>{t("Add rules")}</Button>
-                  </Group>
+                  <CombineSteps steps={combines} onChange={setCombines} columns={baseColumns} tried={tried} showProblems={showProblems} />
                 </Stack>
               </StepBody>
             )}
@@ -421,7 +438,7 @@ function Build() {
                 <Text size="sm" c="dimmed">{t("Step {n} of {m}", { n: at + 1, m: stepsShown.length })}</Text>
                 {at < last
                   ? <Button rightSection={<IconArrowRight size={16} />} disabled={blocked} onClick={() => setActive(at + 1)}>{t("Next")}</Button>
-                  : <Button disabled={!ready} loading={saving} onClick={save}>{t("Save and run")}</Button>}
+                  : <Button disabled={!ready && !(hasRows && name.trim() && !stepsOk)} loading={saving} onClick={() => ready ? save() : setShowProblems(true)}>{t("Save and run")}</Button>}
               </Group>
             </Group>
           </Stack>
@@ -466,7 +483,7 @@ function Build() {
             ) : trySol.error ? (
               <Alert color="red" variant="light" icon={<IconAlertCircle />}>{message(trySol.error)}</Alert>
             ) : tried ? (
-              <Tried tried={tried} result={steps().result} />
+              <Tried tried={tried} result={steps().result} steps={steps() as unknown as SolutionSteps} />
             ) : (
               <Text size="sm" c="dimmed">{t("Trying it on 20 rows…")}</Text>
             )}
@@ -537,8 +554,9 @@ const split = (by: string) => { const i = by.indexOf(":"); return [by.slice(0, i
 // kindIcon marks what answers a question: a model, or a solution.
 const kindIcon = (c?: Candidate) => !c ? <IconCube size={16} /> : c.group === t("Models") ? <IconCube size={16} /> : <IconSparkles size={16} />;
 
-function QuestionCard({ q, index, fits, candidates, listColumns, hasFit, onChange, onRemove }: {
+function QuestionCard({ q, index, fits, candidates, listColumns, hasFit, columns, showProblems, onChange, onRemove }: {
   q: Question; index: number; fits: Map<string, ModelFit>; candidates: Candidate[]; listColumns: string[]; hasFit: boolean;
+  columns: Column[]; showProblems: boolean;
   onChange: (q: Question) => void; onRemove: () => void;
 }) {
   const f = fits.get(q.by);
@@ -596,56 +614,7 @@ function QuestionCard({ q, index, fits, candidates, listColumns, hasFit, onChang
             )}
           </Stack>
         )}
-      </Stack>
-    </Card>
-  );
-}
-
-function CombineCard({ c, columns, onChange, onRemove }: { c: Combine; columns: string[]; onChange: (c: Combine) => void; onRemove: () => void }) {
-  const ref = (col: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(col) ? col : `[${col}]`;
-  const setRule = (i: number, r: Partial<Rule>) => onChange({ ...c, rules: c.rules.map((x, j) => j === i ? { ...x, ...r } : x) });
-  return (
-    <Card withBorder padding="md" radius="md">
-      <Stack gap="sm">
-        <Group justify="space-between" wrap="nowrap" align="flex-end">
-          <TextInput label={c.how === "math" ? t("Number to work out") : t("Decision to make")} placeholder={c.how === "math" ? t("Cost at risk") : t("Do next")}
-            value={c.name} maxLength={80} onChange={(e) => onChange({ ...c, name: e.currentTarget.value })} className="flex-1" />
-          <Tooltip label={t("Remove this")}>
-            <ActionIcon variant="subtle" color="gray" mb={4} aria-label={t("Remove this")} onClick={onRemove}><IconTrash size={16} /></ActionIcon>
-          </Tooltip>
-        </Group>
-        {c.how === "math" ? (
-          <Stack gap={6}>
-            <TextInput label={t("Math")} placeholder="[Will it fail? confidence] * downtime_cost_per_day" ff="monospace" value={c.math}
-              styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
-              onChange={(e) => onChange({ ...c, math: e.currentTarget.value })}
-              description={t("Use + - * / and brackets. Click a column to add it.")} />
-            <Group gap={4}>
-              {columns.map((col) => (
-                <Badge key={col} variant="light" color="gray" className="cursor-pointer normal-case" component="button" type="button"
-                  onClick={() => onChange({ ...c, math: (c.math ? c.math.trimEnd() + " " : "") + ref(col) })}>{col}</Badge>
-              ))}
-            </Group>
-          </Stack>
-        ) : (
-          <Stack gap={6}>
-            {c.rules.map((r, i) => (
-              <div key={i} className="grid items-end gap-2 sm:grid-cols-[1fr_auto_1fr_auto_0.7fr_auto]">
-                <TextInput size="sm" label={i === 0 ? t("Say") : undefined} placeholder={t("Stop now")} value={r.label} onChange={(e) => setRule(i, { label: e.currentTarget.value })} />
-                <Text size="sm" pb={6}>{t("if")}</Text>
-                <Select size="sm" label={i === 0 ? t("Column") : undefined} placeholder={t("Pick a column")} searchable data={columns} value={r.column || null} onChange={(v) => setRule(i, { column: v ?? "" })} />
-                <Select size="sm" label={i === 0 ? t("Compare") : undefined} data={opNames()} value={r.op} onChange={(v) => setRule(i, { op: v ?? "over" })} allowDeselect={false} w={110} />
-                <TextInput size="sm" label={i === 0 ? t("Value") : undefined} placeholder={r.op === "equal" ? t("yes") : "80%"} value={r.value} onChange={(e) => setRule(i, { value: e.currentTarget.value })} />
-                <ActionIcon variant="subtle" color="gray" mb={4} aria-label={t("Remove this rule")} disabled={c.rules.length === 1}
-                  onClick={() => onChange({ ...c, rules: c.rules.filter((_, j) => j !== i) })}><IconTrash size={14} /></ActionIcon>
-              </div>
-            ))}
-            <Group gap="xs" align="flex-end">
-              <Button variant="subtle" size="compact-sm" leftSection={<IconPlus size={14} />} onClick={() => onChange({ ...c, rules: [...c.rules, newRule()] })}>{t("Add a rule")}</Button>
-              <TextInput size="sm" label={t("Otherwise")} placeholder={t("Keep running")} value={c.otherwise} onChange={(e) => onChange({ ...c, otherwise: e.currentTarget.value })} className="ml-auto w-48" />
-            </Group>
-          </Stack>
-        )}
+        <OnlyWhen conds={q.only ?? []} match={q.onlyMatch ?? "all"} columns={columns} showProblems={showProblems} onChange={(only, onlyMatch) => onChange({ ...q, only, onlyMatch })} />
       </Stack>
     </Card>
   );
@@ -703,7 +672,7 @@ function resultOf(r?: SolutionResult): Result {
 
 // Tried shows a try: the result as it will look, and every answer for
 // each row tried.
-function Tried({ tried, result }: { tried: TrySolutionResponse; result: Result }) {
+function Tried({ tried, result, steps }: { tried: TrySolutionResponse; result: Result; steps: SolutionSteps }) {
   const [tab, setTab] = useState<string | null>("result");
   return (
     <Tabs value={tab} onChange={setTab}>
@@ -712,7 +681,7 @@ function Tried({ tried, result }: { tried: TrySolutionResponse; result: Result }
         <Tabs.Tab value="rows">{tried.rows.length === 1 ? t("1 row answered") : t("{n} rows answered", { n: tried.rows.length })}</Tabs.Tab>
       </Tabs.List>
       <Tabs.Panel value="result">
-        <SolutionResultView result={result as unknown as SolutionResult} data={{ columns: tried.resultColumns, rows: tried.result.map((r) => r.values), notes: tried.notes }} />
+        <SolutionResultView result={result as unknown as SolutionResult} steps={steps} data={{ columns: tried.resultColumns, rows: tried.result.map((r) => r.values), notes: tried.notes }} />
       </Tabs.Panel>
       <Tabs.Panel value="rows"><TryTable tried={tried} /></Tabs.Panel>
     </Tabs>
