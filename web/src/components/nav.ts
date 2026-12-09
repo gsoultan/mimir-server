@@ -1,10 +1,10 @@
 import {
-  IconBox, IconLayoutGrid, IconDatabase, IconMessageQuestion, IconDeviceLaptop, IconInfoCircle, IconFileText, IconHome, IconListCheck, IconMessageCircle, IconPlugConnected, IconRoute, IconSchool, IconSettings, IconSparkles, IconTrophy, IconUsers,
+  IconBox, IconLayoutGrid, IconDatabase, IconMessageQuestion, IconDeviceLaptop, IconInfoCircle, IconFileText, IconHome, IconListCheck, IconMessageCircle, IconPlugConnected, IconRoute, IconSchool, IconSettings, IconSparkles, IconTable, IconTrophy, IconUsers,
   type Icon,
 } from "@tabler/icons-react";
 import { t } from "../i18n";
 
-export type NavTo = "/" | "/models" | "/try" | "/ask" | "/device" | "/training" | "/connections" | "/scoring" | "/visits" | "/documents" | "/solutions" | "/benchmarks" | "/models/build" | "/apps" | "/users" | "/settings" | "/about";
+export type NavTo = "/" | "/models" | "/try" | "/ask" | "/device" | "/training" | "/connections" | "/datasets" | "/scoring" | "/visits" | "/documents" | "/solutions" | "/benchmarks" | "/models/build" | "/apps" | "/users" | "/settings" | "/about";
 
 // needs is the permission a person must have to see the item. also lists
 // other paths that light the item up, like templates under Build.
@@ -15,7 +15,7 @@ export type NavGroup = { label?: string; items: NavItem[] };
 // Solutions use models' answers to do a job and never learn (visit plans,
 // document collections, Ask your data, each opened from All solutions or
 // pinned to the menu); Connect is
-// how data comes in and answers go out. Anything new that learns from data
+// how data comes in (and the datasets it was saved as) and answers go out. Anything new that learns from data
 // is a model, and anything that only uses a model's answers is a solution.
 // Everything else opens from the page it belongs to (Build and Benchmarks
 // from Models, Score a list from Try, People from Settings) and from
@@ -46,6 +46,7 @@ export const groups: NavGroup[] = [
     label: t("Connect"),
     items: [
       { to: "/connections", label: t("Connections"), short: t("Data"), icon: IconDatabase, needs: "databases.query" },
+      { to: "/datasets", label: t("Datasets"), short: t("Datasets"), icon: IconTable, needs: "models.write" },
       { to: "/apps", label: t("Connect apps"), short: t("Apps"), icon: IconPlugConnected },
     ],
   },

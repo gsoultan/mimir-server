@@ -9,7 +9,7 @@ import { id } from "../src/i18n/id";
 
 const root = join(import.meta.dir, "..", "src");
 // Words looked up by count(), duration() and bytes(), not written as t("...").
-const dynamic = new Set(["answer", "answers", "thing", "things", "folder", "folders", "row", "rows", "column", "columns", "person", "people", "model", "models", "example", "examples", "number", "numbers", "day", "days", "salesperson", "salespeople", "set of examples", "sets of examples", "hour", "hours", "minute", "minutes", "photo", "photos", "sound", "sounds", "bytes"]);
+const dynamic = new Set(["answer", "answers", "thing", "things", "folder", "folders", "row", "rows", "column", "columns", "person", "people", "model", "models", "example", "examples", "number", "numbers", "day", "days", "salesperson", "salespeople", "set of examples", "sets of examples", "hour", "hours", "minute", "minutes", "photo", "photos", "sound", "sounds", "training run", "training runs", "solution", "solutions", "order forecast", "order forecasts", "visit plan", "visit plans", "scored list", "scored lists", "benchmark", "benchmarks", "bytes"]);
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

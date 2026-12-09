@@ -136,6 +136,7 @@ var Required = map[string]Permission{
 	"/mimir.v1.DatasetService/GetDataset":               ModelsWrite,
 	"/mimir.v1.DatasetService/CreateDataset":            ModelsWrite,
 	"/mimir.v1.DatasetService/DeleteDataset":            ModelsWrite,
+	"/mimir.v1.DatasetService/ListDatasetRows":          ModelsWrite,
 	"/mimir.v1.DatasetService/CheckDataset":             ModelsWrite,
 	"/mimir.v1.DatasetService/MakeRows":                 ModelsWrite,
 	"/mimir.v1.DatasetService/RenewExamples":            ModelsWrite,

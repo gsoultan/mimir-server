@@ -505,7 +505,7 @@ func addDaysOff(h *forecast.History, b []byte, asked bool) error {
 
 // forecastTaught starts the description of the models a sales forecast
 // teaches, which learn again only through their forecast.
-const forecastTaught = "Taught by the visit forecast "
+const forecastTaught = store.ForecastTaught
 
 // readRecent reads the history, with its promo list when there is one,
 // and keeps its last months months; 0 keeps it all.

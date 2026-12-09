@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -56,9 +57,74 @@ func (s *Service) ListDatasets(ctx context.Context, _ *connect.Request[mimirv1.L
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
-	res := &mimirv1.ListDatasetsResponse{}
+	usage, err := s.store.DatasetUses(ctx, p.Team(), "")
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	res := &mimirv1.ListDatasetsResponse{Uses: datasetUsesProto(usage.Uses)}
 	for _, d := range ds {
-		res.Datasets = append(res.Datasets, datasetProto(d))
+		dp := datasetProto(d)
+		dp.Origin = d.Origin(usage)
+		res.Datasets = append(res.Datasets, dp)
+	}
+	return connect.NewResponse(res), nil
+}
+
+func datasetUsesProto(us []store.DatasetUse) []*mimirv1.DatasetUse {
+	out := make([]*mimirv1.DatasetUse, 0, len(us))
+	for _, u := range us {
+		out = append(out, &mimirv1.DatasetUse{DatasetId: u.DatasetID, Kind: u.Kind, Id: u.ID, Name: u.Name, Busy: u.Busy})
+	}
+	return out
+}
+
+// maxPreviewText bounds the start of a text dataset ListDatasetRows shows.
+const maxPreviewText = 20000
+
+func (s *Service) ListDatasetRows(ctx context.Context, req *connect.Request[mimirv1.ListDatasetRowsRequest]) (*connect.Response[mimirv1.ListDatasetRowsResponse], error) {
+	d, err := s.getDataset(ctx, req.Msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	offset, limit := max(req.Msg.GetOffset(), 0), req.Msg.GetLimit()
+	if limit <= 0 {
+		limit = 50
+	}
+	limit = min(limit, 200)
+	res := &mimirv1.ListDatasetRowsResponse{}
+	switch d.Kind {
+	case store.DatasetTable, store.DatasetPhotoTable, store.DatasetText:
+	default:
+		return connect.NewResponse(res), nil // photos and sounds have no rows to show
+	}
+	b, err := s.store.ReadDataset(d.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("The rows of %s are missing from the server.", d.Name))
+	}
+	if err == nil && d.Kind == store.DatasetPhotoTable {
+		var arc *training.Archive
+		if arc, err = training.OpenArchive(b); err == nil {
+			_, b, err = arc.Table()
+		}
+	}
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	if d.Kind == store.DatasetText {
+		cut := len(b) > maxPreviewText
+		if cut {
+			b = b[:maxPreviewText]
+			for len(b) > 0 && !utf8.Valid(b) {
+				b = b[:len(b)-1]
+			}
+		}
+		res.Text, res.TextCut = string(b), cut
+		return connect.NewResponse(res), nil
+	}
+	header, rows, total := training.Page(b, int(offset), int(limit))
+	res.Columns, res.Total = header, int64(total)
+	for _, r := range rows {
+		res.Rows = append(res.Rows, &mimirv1.Row{Values: r})
 	}
 	return connect.NewResponse(res), nil
 }
@@ -68,7 +134,13 @@ func (s *Service) GetDataset(ctx context.Context, req *connect.Request[mimirv1.G
 	if err != nil {
 		return nil, err
 	}
-	res := &mimirv1.GetDatasetResponse{Dataset: datasetProto(d)}
+	p, _ := auth.From(ctx)
+	usage, err := s.store.DatasetUses(ctx, p.Team(), d.ID)
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	res := &mimirv1.GetDatasetResponse{Dataset: datasetProto(d), Uses: datasetUsesProto(usage.Uses)}
+	res.Dataset.Origin = d.Origin(usage)
 	if d.Kind == store.DatasetTable || d.Kind == store.DatasetPhotoTable {
 		b, err := s.store.ReadDataset(d.ID)
 		if err == nil && d.Kind == store.DatasetPhotoTable {
@@ -388,14 +460,29 @@ func (s *Service) DeleteDataset(ctx context.Context, req *connect.Request[mimirv
 	if err != nil {
 		return nil, err
 	}
-	err = s.store.DeleteDataset(ctx, d.ID)
-	if errors.Is(err, store.ErrDatasetInUse) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Training runs still use these examples. Delete those runs first."))
+	runs := 0
+	if req.Msg.GetDeleteRuns() {
+		runs, err = s.store.DeleteDatasetAndRuns(ctx, d.ID)
+		if errors.Is(err, store.ErrDatasetInUse) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("A training run is still learning from these examples, or an order forecast's latest teaching needs them. Try again once it is done."))
+		}
+	} else {
+		err = s.store.DeleteDataset(ctx, d.ID)
+		if errors.Is(err, store.ErrDatasetInUse) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Training runs still use these examples. Delete those runs first."))
+		}
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("No such dataset."))
 	}
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
-	s.audit(ctx, p.Actor(), "dataset.delete", d.Name, "")
+	detail := ""
+	if runs > 0 {
+		detail = fmt.Sprintf("with %d training runs", runs)
+	}
+	s.audit(ctx, p.Actor(), "dataset.delete", d.Name, detail)
 	return connect.NewResponse(&mimirv1.DeleteDatasetResponse{}), nil
 }
 
