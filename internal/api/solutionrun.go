@@ -299,7 +299,7 @@ func (s *Service) planSolution(ctx context.Context, header []string, st store.So
 			return p, fmt.Sprintf("The solutions this one asks add up to more than %d questions for each row. Ask fewer solutions, or ask their models directly.", maxNestedAsks)
 		}
 	}
-	for _, l := range st.Lookups {
+	for _, l := range st.Joins {
 		if src.readList == nil {
 			return p, fmt.Sprintf("The list %s can't be read here.", l.List)
 		}
@@ -706,7 +706,7 @@ func (s *Service) needs(st store.SolutionSteps, src *stepSource, depth int) []st
 			out = append(out, c)
 		}
 	}
-	for _, l := range st.Lookups {
+	for _, l := range st.Joins {
 		add(l.Column)
 		for _, b := range l.Bring {
 			made = append(made, strings.ToLower(b))
@@ -1083,7 +1083,8 @@ func fitOfForecast(fc store.VisitForecast, header []string) *mimirv1.ModelFit {
 }
 
 // tryRows answers up to n rows of a list with a plan, a few at a time.
-func (s *Service) tryRows(ctx context.Context, cr *csv.Reader, p solutionPlan, n int) ([][]string, error) {
+// read is how many list rows it tried; steps may leave some out.
+func (s *Service) tryRows(ctx context.Context, cr *csv.Reader, p solutionPlan, n int) (out [][]string, read int, err error) {
 	var rows [][]string
 	for len(rows) < n {
 		row, err := cr.Read()
@@ -1095,11 +1096,11 @@ func (s *Service) tryRows(ctx context.Context, cr *csv.Reader, p solutionPlan, n
 			if errors.As(err, &pe) {
 				continue
 			}
-			return nil, invalid("The rows can't be read.")
+			return nil, 0, invalid("The rows can't be read.")
 		}
 		rows = append(rows, row)
 	}
-	return s.answerAll(ctx, p, rows), nil
+	return s.answerAll(ctx, p, rows), len(rows), nil
 }
 
 // answerAll answers rows with plan p, scoringAsk at a time, in order,

@@ -57,9 +57,9 @@ type SolutionSteps struct {
 	// Lists are other lists the steps read, by name, such as the people
 	// a plan gives rows to or their days off.
 	Lists []SolutionList `json:"lists,omitempty"`
-	// Lookups bring columns from another list into each row, before any
+	// Joins bring columns from another list into each row, before any
 	// question is asked.
-	Lookups   []SolutionLookup   `json:"lookups,omitempty"`
+	Joins     []SolutionJoin     `json:"joins,omitempty"`
 	Questions []SolutionQuestion `json:"questions,omitempty"`
 	Combines  []SolutionCombine  `json:"combines,omitempty"`
 	Result    SolutionResult     `json:"result"`
@@ -90,13 +90,17 @@ type SolutionSchedule struct {
 	After    string `json:"after,omitempty"`
 }
 
-// SolutionLookup brings Bring, columns of the list named List, into each
+// Empty reports whether the steps ask nothing and work nothing out: a
+// solution needs a question, or rules and math over its list's columns.
+func (st SolutionSteps) Empty() bool { return len(st.Questions) == 0 && len(st.Combines) == 0 }
+
+// SolutionJoin brings Bring, columns of the list named List, into each
 // row: the list's rows whose ListColumn holds the row's Column. Without
 // Column every row takes the whole list. Several says what to do when
 // more than one list row matches ("first", "sum", "avg", "count", "min"
 // or "max"; first by default); None, when none does ("empty", the
 // default, or "drop" to leave the row out).
-type SolutionLookup struct {
+type SolutionJoin struct {
 	List       string   `json:"list"`
 	Column     string   `json:"column,omitempty"`
 	ListColumn string   `json:"list_column,omitempty"`

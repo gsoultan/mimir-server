@@ -44,7 +44,7 @@ const maxLookupRows = 1_000_000
 
 // newLookup makes a lookup ready, for rows whose columns are known, from
 // the list's header and rows.
-func newLookup(l store.SolutionLookup, known []string, header []string, rows [][]string) (lookupPlan, error) {
+func newLookup(l store.SolutionJoin, known []string, header []string, rows [][]string) (lookupPlan, error) {
 	name := cmpOr(strings.TrimSpace(l.List), "another list")
 	p := lookupPlan{name: name, key: -1, several: cmpOr(strings.ToLower(l.Several), "first")}
 	switch p.several {

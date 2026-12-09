@@ -165,7 +165,7 @@ func TestSolutionPlanSteps(t *testing.T) {
 		return []string{"customer", "debt"}, debts, nil
 	}}
 	st := store.SolutionSteps{
-		Lookups: []store.SolutionLookup{{List: "Receivables", Column: "customer_id", ListColumn: "customer", Bring: []string{"debt"}, Several: "sum"}},
+		Joins: []store.SolutionJoin{{List: "Receivables", Column: "customer_id", ListColumn: "customer", Bring: []string{"debt"}, Several: "sum"}},
 		Combines: []store.SolutionCombine{
 			{Name: "Value", Math: "amount * 2"},
 			{Name: "Value", Replace: true, Rules: []store.SolutionRule{
@@ -225,7 +225,7 @@ func TestSolutionPlanSteps(t *testing.T) {
 func TestSolutionLookup(t *testing.T) {
 	known := []string{"id", "category"}
 	targets := [][]string{{"Retail", "5"}, {"Wholesale", "9"}}
-	l, err := newLookup(store.SolutionLookup{List: "Targets", Column: "category", Bring: []string{"target"}, None: "drop"}, known, []string{"category", "target"}, targets)
+	l, err := newLookup(store.SolutionJoin{List: "Targets", Column: "category", Bring: []string{"target"}, None: "drop"}, known, []string{"category", "target"}, targets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,14 +235,14 @@ func TestSolutionLookup(t *testing.T) {
 	if _, drop := l.cells([]string{"1", "Online"}); !drop {
 		t.Fatal("no match should drop the row")
 	}
-	all, err := newLookup(store.SolutionLookup{List: "Targets", Bring: []string{"target"}, Several: "max"}, known, []string{"category", "target"}, targets)
+	all, err := newLookup(store.SolutionJoin{List: "Targets", Bring: []string{"target"}, Several: "max"}, known, []string{"category", "target"}, targets)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := all.cells([]string{"1", "x"}); c[0] != "9" {
 		t.Fatalf("whole list max %v", c)
 	}
-	for _, bad := range []store.SolutionLookup{
+	for _, bad := range []store.SolutionJoin{
 		{List: "T", Column: "nope", Bring: []string{"target"}},
 		{List: "T", Column: "category", Bring: []string{"nope"}},
 		{List: "T", Bring: nil},
