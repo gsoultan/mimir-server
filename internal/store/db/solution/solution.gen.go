@@ -22,27 +22,17 @@ var (
 // Row is what a full read returns: the model struct with relations
 // replaced by their scalar foreign keys and *T rewritten to Null[T].
 type Row struct {
-	ID          string
-	CreateTime  time.Time
-	Name        string
-	TeamID      runtime.Null[string]
-	About       string
-	DatasetID   string
-	Steps       runtime.JSON
-	Status      int32
-	Error       string
-	Rows        int64
-	Done        int64
-	Failed      int64
-	Columns     []string
-	ResultBytes int64
-	CreatedBy   string
-	StartTime   runtime.Null[time.Time]
-	EndTime     runtime.Null[time.Time]
-	Runs        int64
+	ID         string
+	CreateTime time.Time
+	Name       string
+	TeamID     runtime.Null[string]
+	About      string
+	DatasetID  string
+	Steps      runtime.JSON
+	CreatedBy  string
 }
 
-const nCols = 18
+const nCols = 8
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -52,16 +42,13 @@ type Query struct {
 	nt   uint8
 	top  uint8 // top-level conjuncts, ANDed at compile time
 
-	strs             [6]string
-	nums             [6]int64
-	tims             [4]time.Time
-	jsns             [2]runtime.JSON
-	ns, nn, ntm, njs uint8
+	strs         [6]string
+	tims         [4]time.Time
+	jsns         [2]runtime.JSON
+	ns, ntm, njs uint8
 
-	anyStr            [3][]string
-	anyI32            [3][]int32
-	anyI64            [3][]int64
-	nas, nai32, nai64 uint8
+	anyStr [3][]string
+	nas    uint8
 
 	// Order terms, appended to the stream after the predicate tree.
 	otoks [4]runtime.Tok
@@ -123,25 +110,7 @@ func (q *Query) cursor(col uint32, r Row) {
 	case 5:
 		ok = runtime.Stash(q.strs[:], &q.ns, r.DatasetID)
 	case 7:
-		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.Status))
-	case 8:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.Error)
-	case 9:
-		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.Rows))
-	case 10:
-		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.Done))
-	case 11:
-		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.Failed))
-	case 13:
-		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.ResultBytes))
-	case 14:
 		ok = runtime.Stash(q.strs[:], &q.ns, r.CreatedBy)
-	case 15:
-		ok = runtime.Stash(q.tims[:], &q.ntm, r.StartTime.V)
-	case 16:
-		ok = runtime.Stash(q.tims[:], &q.ntm, r.EndTime.V)
-	case 17:
-		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.Runs))
 	}
 	q.over = q.over || !ok
 }
@@ -274,13 +243,10 @@ func (q Query) stream(buf *[21]runtime.Tok) []runtime.Tok {
 type Pred struct {
 	col    uint8
 	op     runtime.Op
-	num    int64
 	str    string
 	tim    time.Time
 	jsn    runtime.JSON
 	anyStr []string
-	anyI32 []int32
-	anyI64 []int64
 }
 
 // ord is one column handle's ORDER BY term in direction dir.
@@ -289,24 +255,14 @@ func ord(dir uint32, c uint8) Sort { return Sort(runtime.MakeOrder(dir, uint32(c
 // Typed column handles. The type of the handle is what makes
 // Age.Like(...) fail to compile.
 var (
-	ID          = TextCol{0}
-	CreateTime  = TimeCol{1}
-	Name        = TextCol{2}
-	TeamID      = NullTextCol{3}
-	About       = TextCol{4}
-	DatasetID   = TextCol{5}
-	Steps       = JSONCol{6}
-	Status      = Int32Col{7}
-	Error       = TextCol{8}
-	Rows        = Int64Col{9}
-	Done        = Int64Col{10}
-	Failed      = Int64Col{11}
-	Columns     = TextArrayCol{12}
-	ResultBytes = Int64Col{13}
-	CreatedBy   = TextCol{14}
-	StartTime   = NullTimeCol{15}
-	EndTime     = NullTimeCol{16}
-	Runs        = Int64Col{17}
+	ID         = TextCol{0}
+	CreateTime = TimeCol{1}
+	Name       = TextCol{2}
+	TeamID     = NullTextCol{3}
+	About      = TextCol{4}
+	DatasetID  = TextCol{5}
+	Steps      = JSONCol{6}
+	CreatedBy  = TextCol{7}
 )
 
 // TextCol addresses a text column.
@@ -427,94 +383,6 @@ func (h JSONCol) TextLikeAny(v ...string) Pred {
 }
 func (h JSONCol) IsEmpty() Pred { return Pred{col: h.c, op: runtime.OpJSONIsEmpty} }
 
-// Int32Col addresses a int4 column.
-type Int32Col struct{ c uint8 }
-
-func (h Int32Col) Asc() Sort           { return ord(runtime.Asc, h.c) }
-func (h Int32Col) Desc() Sort          { return ord(runtime.Desc, h.c) }
-func (h Int32Col) AscNullsFirst() Sort { return ord(runtime.AscNullsFirst, h.c) }
-func (h Int32Col) DescNullsLast() Sort { return ord(runtime.DescNullsLast, h.c) }
-
-func (h Int32Col) Eq(v int32) Pred    { return Pred{col: h.c, op: runtime.OpEq, num: int64(v)} }
-func (h Int32Col) NotEq(v int32) Pred { return Pred{col: h.c, op: runtime.OpNotEq, num: int64(v)} }
-func (h Int32Col) Gt(v int32) Pred    { return Pred{col: h.c, op: runtime.OpGt, num: int64(v)} }
-func (h Int32Col) Gte(v int32) Pred   { return Pred{col: h.c, op: runtime.OpGte, num: int64(v)} }
-func (h Int32Col) Lt(v int32) Pred    { return Pred{col: h.c, op: runtime.OpLt, num: int64(v)} }
-func (h Int32Col) Lte(v int32) Pred   { return Pred{col: h.c, op: runtime.OpLte, num: int64(v)} }
-func (h Int32Col) In(v ...int32) Pred {
-	return Pred{col: h.c, op: runtime.OpIn, anyI32: runtime.List(v)}
-}
-
-// NotIn is `<> ALL($1)`: a NULL in v matches no row, as NOT IN does.
-func (h Int32Col) NotIn(v ...int32) Pred {
-	return Pred{col: h.c, op: runtime.OpNotIn, anyI32: runtime.List(v)}
-}
-
-// Int64Col addresses a int8 column.
-type Int64Col struct{ c uint8 }
-
-func (h Int64Col) Asc() Sort           { return ord(runtime.Asc, h.c) }
-func (h Int64Col) Desc() Sort          { return ord(runtime.Desc, h.c) }
-func (h Int64Col) AscNullsFirst() Sort { return ord(runtime.AscNullsFirst, h.c) }
-func (h Int64Col) DescNullsLast() Sort { return ord(runtime.DescNullsLast, h.c) }
-
-func (h Int64Col) Eq(v int64) Pred    { return Pred{col: h.c, op: runtime.OpEq, num: int64(v)} }
-func (h Int64Col) NotEq(v int64) Pred { return Pred{col: h.c, op: runtime.OpNotEq, num: int64(v)} }
-func (h Int64Col) Gt(v int64) Pred    { return Pred{col: h.c, op: runtime.OpGt, num: int64(v)} }
-func (h Int64Col) Gte(v int64) Pred   { return Pred{col: h.c, op: runtime.OpGte, num: int64(v)} }
-func (h Int64Col) Lt(v int64) Pred    { return Pred{col: h.c, op: runtime.OpLt, num: int64(v)} }
-func (h Int64Col) Lte(v int64) Pred   { return Pred{col: h.c, op: runtime.OpLte, num: int64(v)} }
-func (h Int64Col) In(v ...int64) Pred {
-	return Pred{col: h.c, op: runtime.OpIn, anyI64: runtime.List(v)}
-}
-
-// NotIn is `<> ALL($1)`: a NULL in v matches no row, as NOT IN does.
-func (h Int64Col) NotIn(v ...int64) Pred {
-	return Pred{col: h.c, op: runtime.OpNotIn, anyI64: runtime.List(v)}
-}
-
-// TextArrayCol addresses a text[] column.
-type TextArrayCol struct{ c uint8 }
-
-func (h TextArrayCol) Asc() Sort           { return ord(runtime.Asc, h.c) }
-func (h TextArrayCol) Desc() Sort          { return ord(runtime.Desc, h.c) }
-func (h TextArrayCol) AscNullsFirst() Sort { return ord(runtime.AscNullsFirst, h.c) }
-func (h TextArrayCol) DescNullsLast() Sort { return ord(runtime.DescNullsLast, h.c) }
-
-// Contains is `@>`: every element of v is in the column.
-// An empty v is true for every row — every array contains
-// the empty one.
-func (h TextArrayCol) Contains(v ...string) Pred {
-	return Pred{col: h.c, op: runtime.OpArrayContains, anyStr: runtime.List(v)}
-}
-
-// ContainedBy is `<@`: every element of the column is in v.
-func (h TextArrayCol) ContainedBy(v ...string) Pred {
-	return Pred{col: h.c, op: runtime.OpArrayContainedBy, anyStr: runtime.List(v)}
-}
-
-// Overlaps is `&&`: the column and v share an element.
-func (h TextArrayCol) Overlaps(v ...string) Pred {
-	return Pred{col: h.c, op: runtime.OpArrayOverlaps, anyStr: runtime.List(v)}
-}
-
-// NullTimeCol addresses a timestamptz column.
-type NullTimeCol struct{ c uint8 }
-
-func (h NullTimeCol) Asc() Sort           { return ord(runtime.Asc, h.c) }
-func (h NullTimeCol) Desc() Sort          { return ord(runtime.Desc, h.c) }
-func (h NullTimeCol) AscNullsFirst() Sort { return ord(runtime.AscNullsFirst, h.c) }
-func (h NullTimeCol) DescNullsLast() Sort { return ord(runtime.DescNullsLast, h.c) }
-
-func (h NullTimeCol) Eq(v time.Time) Pred    { return Pred{col: h.c, op: runtime.OpEq, tim: v} }
-func (h NullTimeCol) NotEq(v time.Time) Pred { return Pred{col: h.c, op: runtime.OpNotEq, tim: v} }
-func (h NullTimeCol) Gt(v time.Time) Pred    { return Pred{col: h.c, op: runtime.OpGt, tim: v} }
-func (h NullTimeCol) Gte(v time.Time) Pred   { return Pred{col: h.c, op: runtime.OpGte, tim: v} }
-func (h NullTimeCol) Lt(v time.Time) Pred    { return Pred{col: h.c, op: runtime.OpLt, tim: v} }
-func (h NullTimeCol) Lte(v time.Time) Pred   { return Pred{col: h.c, op: runtime.OpLte, tim: v} }
-func (h NullTimeCol) IsNull() Pred           { return Pred{col: h.c, op: runtime.OpIsNull} }
-func (h NullTimeCol) IsNotNull() Pred        { return Pred{col: h.c, op: runtime.OpIsNotNull} }
-
 // Where applies predicates, ANDed together.
 func (q Query) Where(ps ...Pred) Query {
 	for i := range ps {
@@ -633,23 +501,17 @@ func (q *Query) leaf(p Pred) {
 	case runtime.ArglessOp(p.op):
 	case runtime.ListOp(p.op):
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 8, 12, 14:
+		case 0, 2, 3, 4, 5, 6, 7:
 			ok = runtime.Stash(q.anyStr[:], &q.nas, p.anyStr)
-		case 7:
-			ok = runtime.Stash(q.anyI32[:], &q.nai32, p.anyI32)
-		case 9, 10, 11, 13, 17:
-			ok = runtime.Stash(q.anyI64[:], &q.nai64, p.anyI64)
 		}
 	default:
 		switch p.col {
-		case 0, 2, 3, 4, 5, 8, 14:
+		case 0, 2, 3, 4, 5, 7:
 			ok = runtime.Stash(q.strs[:], &q.ns, p.str)
-		case 1, 15, 16:
+		case 1:
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
 		case 6:
 			ok = runtime.Stash(q.jsns[:], &q.njs, p.jsn)
-		case 7, 9, 10, 11, 13, 17:
-			ok = runtime.Stash(q.nums[:], &q.nn, p.num)
 		}
 	}
 	if !ok {
@@ -745,63 +607,6 @@ func (q Query) StepsHasAnyKey(v ...string) Query      { return q.Where(Steps.Has
 func (q Query) StepsHasAllKeys(v ...string) Query     { return q.Where(Steps.HasAllKeys(v...)) }
 func (q Query) StepsTextLikeAny(v ...string) Query    { return q.Where(Steps.TextLikeAny(v...)) }
 func (q Query) StepsIsEmpty() Query                   { return q.Where(Steps.IsEmpty()) }
-func (q Query) StatusEq(v int32) Query                { return q.Where(Status.Eq(v)) }
-func (q Query) StatusNotEq(v int32) Query             { return q.Where(Status.NotEq(v)) }
-func (q Query) StatusGt(v int32) Query                { return q.Where(Status.Gt(v)) }
-func (q Query) StatusGte(v int32) Query               { return q.Where(Status.Gte(v)) }
-func (q Query) StatusLt(v int32) Query                { return q.Where(Status.Lt(v)) }
-func (q Query) StatusLte(v int32) Query               { return q.Where(Status.Lte(v)) }
-func (q Query) StatusIn(v ...int32) Query             { return q.Where(Status.In(v...)) }
-func (q Query) StatusNotIn(v ...int32) Query          { return q.Where(Status.NotIn(v...)) }
-func (q Query) ErrorEq(v string) Query                { return q.Where(Error.Eq(v)) }
-func (q Query) ErrorNotEq(v string) Query             { return q.Where(Error.NotEq(v)) }
-func (q Query) ErrorGt(v string) Query                { return q.Where(Error.Gt(v)) }
-func (q Query) ErrorGte(v string) Query               { return q.Where(Error.Gte(v)) }
-func (q Query) ErrorLt(v string) Query                { return q.Where(Error.Lt(v)) }
-func (q Query) ErrorLte(v string) Query               { return q.Where(Error.Lte(v)) }
-func (q Query) ErrorEqLower(v string) Query           { return q.Where(Error.EqLower(v)) }
-func (q Query) ErrorLike(v string) Query              { return q.Where(Error.Like(v)) }
-func (q Query) ErrorILike(v string) Query             { return q.Where(Error.ILike(v)) }
-func (q Query) ErrorIn(v ...string) Query             { return q.Where(Error.In(v...)) }
-func (q Query) ErrorNotIn(v ...string) Query          { return q.Where(Error.NotIn(v...)) }
-func (q Query) ErrorHasPrefix(v string) Query         { return q.Where(Error.HasPrefix(v)) }
-func (q Query) ErrorHasSuffix(v string) Query         { return q.Where(Error.HasSuffix(v)) }
-func (q Query) ErrorContains(v string) Query          { return q.Where(Error.Contains(v)) }
-func (q Query) RowsEq(v int64) Query                  { return q.Where(Rows.Eq(v)) }
-func (q Query) RowsNotEq(v int64) Query               { return q.Where(Rows.NotEq(v)) }
-func (q Query) RowsGt(v int64) Query                  { return q.Where(Rows.Gt(v)) }
-func (q Query) RowsGte(v int64) Query                 { return q.Where(Rows.Gte(v)) }
-func (q Query) RowsLt(v int64) Query                  { return q.Where(Rows.Lt(v)) }
-func (q Query) RowsLte(v int64) Query                 { return q.Where(Rows.Lte(v)) }
-func (q Query) RowsIn(v ...int64) Query               { return q.Where(Rows.In(v...)) }
-func (q Query) RowsNotIn(v ...int64) Query            { return q.Where(Rows.NotIn(v...)) }
-func (q Query) DoneEq(v int64) Query                  { return q.Where(Done.Eq(v)) }
-func (q Query) DoneNotEq(v int64) Query               { return q.Where(Done.NotEq(v)) }
-func (q Query) DoneGt(v int64) Query                  { return q.Where(Done.Gt(v)) }
-func (q Query) DoneGte(v int64) Query                 { return q.Where(Done.Gte(v)) }
-func (q Query) DoneLt(v int64) Query                  { return q.Where(Done.Lt(v)) }
-func (q Query) DoneLte(v int64) Query                 { return q.Where(Done.Lte(v)) }
-func (q Query) DoneIn(v ...int64) Query               { return q.Where(Done.In(v...)) }
-func (q Query) DoneNotIn(v ...int64) Query            { return q.Where(Done.NotIn(v...)) }
-func (q Query) FailedEq(v int64) Query                { return q.Where(Failed.Eq(v)) }
-func (q Query) FailedNotEq(v int64) Query             { return q.Where(Failed.NotEq(v)) }
-func (q Query) FailedGt(v int64) Query                { return q.Where(Failed.Gt(v)) }
-func (q Query) FailedGte(v int64) Query               { return q.Where(Failed.Gte(v)) }
-func (q Query) FailedLt(v int64) Query                { return q.Where(Failed.Lt(v)) }
-func (q Query) FailedLte(v int64) Query               { return q.Where(Failed.Lte(v)) }
-func (q Query) FailedIn(v ...int64) Query             { return q.Where(Failed.In(v...)) }
-func (q Query) FailedNotIn(v ...int64) Query          { return q.Where(Failed.NotIn(v...)) }
-func (q Query) ColumnsContains(v ...string) Query     { return q.Where(Columns.Contains(v...)) }
-func (q Query) ColumnsContainedBy(v ...string) Query  { return q.Where(Columns.ContainedBy(v...)) }
-func (q Query) ColumnsOverlaps(v ...string) Query     { return q.Where(Columns.Overlaps(v...)) }
-func (q Query) ResultBytesEq(v int64) Query           { return q.Where(ResultBytes.Eq(v)) }
-func (q Query) ResultBytesNotEq(v int64) Query        { return q.Where(ResultBytes.NotEq(v)) }
-func (q Query) ResultBytesGt(v int64) Query           { return q.Where(ResultBytes.Gt(v)) }
-func (q Query) ResultBytesGte(v int64) Query          { return q.Where(ResultBytes.Gte(v)) }
-func (q Query) ResultBytesLt(v int64) Query           { return q.Where(ResultBytes.Lt(v)) }
-func (q Query) ResultBytesLte(v int64) Query          { return q.Where(ResultBytes.Lte(v)) }
-func (q Query) ResultBytesIn(v ...int64) Query        { return q.Where(ResultBytes.In(v...)) }
-func (q Query) ResultBytesNotIn(v ...int64) Query     { return q.Where(ResultBytes.NotIn(v...)) }
 func (q Query) CreatedByEq(v string) Query            { return q.Where(CreatedBy.Eq(v)) }
 func (q Query) CreatedByNotEq(v string) Query         { return q.Where(CreatedBy.NotEq(v)) }
 func (q Query) CreatedByGt(v string) Query            { return q.Where(CreatedBy.Gt(v)) }
@@ -816,32 +621,8 @@ func (q Query) CreatedByNotIn(v ...string) Query      { return q.Where(CreatedBy
 func (q Query) CreatedByHasPrefix(v string) Query     { return q.Where(CreatedBy.HasPrefix(v)) }
 func (q Query) CreatedByHasSuffix(v string) Query     { return q.Where(CreatedBy.HasSuffix(v)) }
 func (q Query) CreatedByContains(v string) Query      { return q.Where(CreatedBy.Contains(v)) }
-func (q Query) StartTimeEq(v time.Time) Query         { return q.Where(StartTime.Eq(v)) }
-func (q Query) StartTimeNotEq(v time.Time) Query      { return q.Where(StartTime.NotEq(v)) }
-func (q Query) StartTimeGt(v time.Time) Query         { return q.Where(StartTime.Gt(v)) }
-func (q Query) StartTimeGte(v time.Time) Query        { return q.Where(StartTime.Gte(v)) }
-func (q Query) StartTimeLt(v time.Time) Query         { return q.Where(StartTime.Lt(v)) }
-func (q Query) StartTimeLte(v time.Time) Query        { return q.Where(StartTime.Lte(v)) }
-func (q Query) StartTimeIsNull() Query                { return q.Where(StartTime.IsNull()) }
-func (q Query) StartTimeIsNotNull() Query             { return q.Where(StartTime.IsNotNull()) }
-func (q Query) EndTimeEq(v time.Time) Query           { return q.Where(EndTime.Eq(v)) }
-func (q Query) EndTimeNotEq(v time.Time) Query        { return q.Where(EndTime.NotEq(v)) }
-func (q Query) EndTimeGt(v time.Time) Query           { return q.Where(EndTime.Gt(v)) }
-func (q Query) EndTimeGte(v time.Time) Query          { return q.Where(EndTime.Gte(v)) }
-func (q Query) EndTimeLt(v time.Time) Query           { return q.Where(EndTime.Lt(v)) }
-func (q Query) EndTimeLte(v time.Time) Query          { return q.Where(EndTime.Lte(v)) }
-func (q Query) EndTimeIsNull() Query                  { return q.Where(EndTime.IsNull()) }
-func (q Query) EndTimeIsNotNull() Query               { return q.Where(EndTime.IsNotNull()) }
-func (q Query) RunsEq(v int64) Query                  { return q.Where(Runs.Eq(v)) }
-func (q Query) RunsNotEq(v int64) Query               { return q.Where(Runs.NotEq(v)) }
-func (q Query) RunsGt(v int64) Query                  { return q.Where(Runs.Gt(v)) }
-func (q Query) RunsGte(v int64) Query                 { return q.Where(Runs.Gte(v)) }
-func (q Query) RunsLt(v int64) Query                  { return q.Where(Runs.Lt(v)) }
-func (q Query) RunsLte(v int64) Query                 { return q.Where(Runs.Lte(v)) }
-func (q Query) RunsIn(v ...int64) Query               { return q.Where(Runs.In(v...)) }
-func (q Query) RunsNotIn(v ...int64) Query            { return q.Where(Runs.NotIn(v...)) }
 
-const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "about", "dataset_id", "steps", "status", "error", "rows", "done", "failed", "columns", "result_bytes", "created_by", "start_time", "end_time", "runs" FROM "solutions"`
+const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "about", "dataset_id", "steps", "created_by" FROM "solutions"`
 const countPrefix = `SELECT count(*) FROM "solutions"`
 const existsPrefix = `SELECT 1 FROM "solutions"`
 const existsSuffix = ` LIMIT 1`
@@ -883,17 +664,7 @@ var orderTable = [nCols][4]string{
 	{"\"about\"", "\"about\" DESC", "\"about\" ASC NULLS FIRST", "\"about\" DESC NULLS LAST"},
 	{"\"dataset_id\"", "\"dataset_id\" DESC", "\"dataset_id\" ASC NULLS FIRST", "\"dataset_id\" DESC NULLS LAST"},
 	{"\"steps\"", "\"steps\" DESC", "\"steps\" ASC NULLS FIRST", "\"steps\" DESC NULLS LAST"},
-	{"\"status\"", "\"status\" DESC", "\"status\" ASC NULLS FIRST", "\"status\" DESC NULLS LAST"},
-	{"\"error\"", "\"error\" DESC", "\"error\" ASC NULLS FIRST", "\"error\" DESC NULLS LAST"},
-	{"\"rows\"", "\"rows\" DESC", "\"rows\" ASC NULLS FIRST", "\"rows\" DESC NULLS LAST"},
-	{"\"done\"", "\"done\" DESC", "\"done\" ASC NULLS FIRST", "\"done\" DESC NULLS LAST"},
-	{"\"failed\"", "\"failed\" DESC", "\"failed\" ASC NULLS FIRST", "\"failed\" DESC NULLS LAST"},
-	{"\"columns\"", "\"columns\" DESC", "\"columns\" ASC NULLS FIRST", "\"columns\" DESC NULLS LAST"},
-	{"\"result_bytes\"", "\"result_bytes\" DESC", "\"result_bytes\" ASC NULLS FIRST", "\"result_bytes\" DESC NULLS LAST"},
 	{"\"created_by\"", "\"created_by\" DESC", "\"created_by\" ASC NULLS FIRST", "\"created_by\" DESC NULLS LAST"},
-	{"\"start_time\"", "\"start_time\" DESC", "\"start_time\" ASC NULLS FIRST", "\"start_time\" DESC NULLS LAST"},
-	{"\"end_time\"", "\"end_time\" DESC", "\"end_time\" ASC NULLS FIRST", "\"end_time\" DESC NULLS LAST"},
-	{"\"runs\"", "\"runs\" DESC", "\"runs\" ASC NULLS FIRST", "\"runs\" DESC NULLS LAST"},
 }
 
 // identTable is each column's bare quoted name, for the left side of a
@@ -906,17 +677,7 @@ var identTable = [nCols]string{
 	"\"about\"",
 	"\"dataset_id\"",
 	"\"steps\"",
-	"\"status\"",
-	"\"error\"",
-	"\"rows\"",
-	"\"done\"",
-	"\"failed\"",
-	"\"columns\"",
-	"\"result_bytes\"",
 	"\"created_by\"",
-	"\"start_time\"",
-	"\"end_time\"",
-	"\"runs\"",
 }
 
 var lowering = runtime.Lowering{
@@ -939,7 +700,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [18][34]runtime.Frag{
+var fragTable = [8][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -1039,77 +800,6 @@ var fragTable = [18][34]runtime.Frag{
 		runtime.OpJSONTextLikeAny: {A: "COALESCE(\"steps\"::text, '') LIKE ANY($", B: ")"},
 		runtime.OpJSONIsEmpty:     {A: "COALESCE(\"steps\"::text, '') IN ('', 'null', '[]', '{}')"},
 	},
-	{ // status
-		runtime.OpEq:    {A: "\"status\" = $"},
-		runtime.OpNotEq: {A: "\"status\" <> $"},
-		runtime.OpGt:    {A: "\"status\" > $"},
-		runtime.OpGte:   {A: "\"status\" >= $"},
-		runtime.OpLt:    {A: "\"status\" < $"},
-		runtime.OpLte:   {A: "\"status\" <= $"},
-		runtime.OpIn:    {A: "\"status\" = ANY($", B: ")"},
-		runtime.OpNotIn: {A: "\"status\" <> ALL($", B: ")"},
-	},
-	{ // error
-		runtime.OpEq:            {A: "\"error\" = $"},
-		runtime.OpNotEq:         {A: "\"error\" <> $"},
-		runtime.OpGt:            {A: "\"error\" > $"},
-		runtime.OpGte:           {A: "\"error\" >= $"},
-		runtime.OpLt:            {A: "\"error\" < $"},
-		runtime.OpLte:           {A: "\"error\" <= $"},
-		runtime.OpEqLower:       {A: "lower(\"error\") = lower($", B: ")"},
-		runtime.OpLike:          {A: "\"error\" LIKE $"},
-		runtime.OpILike:         {A: "\"error\" ILIKE $"},
-		runtime.OpIn:            {A: "\"error\" = ANY($", B: ")"},
-		runtime.OpNotIn:         {A: "\"error\" <> ALL($", B: ")"},
-		runtime.OpTextHasPrefix: {A: "\"error\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
-		runtime.OpTextHasSuffix: {A: "\"error\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
-		runtime.OpTextContains:  {A: "\"error\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
-	},
-	{ // rows
-		runtime.OpEq:    {A: "\"rows\" = $"},
-		runtime.OpNotEq: {A: "\"rows\" <> $"},
-		runtime.OpGt:    {A: "\"rows\" > $"},
-		runtime.OpGte:   {A: "\"rows\" >= $"},
-		runtime.OpLt:    {A: "\"rows\" < $"},
-		runtime.OpLte:   {A: "\"rows\" <= $"},
-		runtime.OpIn:    {A: "\"rows\" = ANY($", B: ")"},
-		runtime.OpNotIn: {A: "\"rows\" <> ALL($", B: ")"},
-	},
-	{ // done
-		runtime.OpEq:    {A: "\"done\" = $"},
-		runtime.OpNotEq: {A: "\"done\" <> $"},
-		runtime.OpGt:    {A: "\"done\" > $"},
-		runtime.OpGte:   {A: "\"done\" >= $"},
-		runtime.OpLt:    {A: "\"done\" < $"},
-		runtime.OpLte:   {A: "\"done\" <= $"},
-		runtime.OpIn:    {A: "\"done\" = ANY($", B: ")"},
-		runtime.OpNotIn: {A: "\"done\" <> ALL($", B: ")"},
-	},
-	{ // failed
-		runtime.OpEq:    {A: "\"failed\" = $"},
-		runtime.OpNotEq: {A: "\"failed\" <> $"},
-		runtime.OpGt:    {A: "\"failed\" > $"},
-		runtime.OpGte:   {A: "\"failed\" >= $"},
-		runtime.OpLt:    {A: "\"failed\" < $"},
-		runtime.OpLte:   {A: "\"failed\" <= $"},
-		runtime.OpIn:    {A: "\"failed\" = ANY($", B: ")"},
-		runtime.OpNotIn: {A: "\"failed\" <> ALL($", B: ")"},
-	},
-	{ // columns
-		runtime.OpArrayContains:    {A: "\"columns\" @> $"},
-		runtime.OpArrayContainedBy: {A: "\"columns\" <@ $"},
-		runtime.OpArrayOverlaps:    {A: "\"columns\" && $"},
-	},
-	{ // result_bytes
-		runtime.OpEq:    {A: "\"result_bytes\" = $"},
-		runtime.OpNotEq: {A: "\"result_bytes\" <> $"},
-		runtime.OpGt:    {A: "\"result_bytes\" > $"},
-		runtime.OpGte:   {A: "\"result_bytes\" >= $"},
-		runtime.OpLt:    {A: "\"result_bytes\" < $"},
-		runtime.OpLte:   {A: "\"result_bytes\" <= $"},
-		runtime.OpIn:    {A: "\"result_bytes\" = ANY($", B: ")"},
-		runtime.OpNotIn: {A: "\"result_bytes\" <> ALL($", B: ")"},
-	},
 	{ // created_by
 		runtime.OpEq:            {A: "\"created_by\" = $"},
 		runtime.OpNotEq:         {A: "\"created_by\" <> $"},
@@ -1125,36 +815,6 @@ var fragTable = [18][34]runtime.Frag{
 		runtime.OpTextHasPrefix: {A: "\"created_by\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
 		runtime.OpTextHasSuffix: {A: "\"created_by\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
 		runtime.OpTextContains:  {A: "\"created_by\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
-	},
-	{ // start_time
-		runtime.OpEq:        {A: "\"start_time\" = $"},
-		runtime.OpNotEq:     {A: "\"start_time\" <> $"},
-		runtime.OpGt:        {A: "\"start_time\" > $"},
-		runtime.OpGte:       {A: "\"start_time\" >= $"},
-		runtime.OpLt:        {A: "\"start_time\" < $"},
-		runtime.OpLte:       {A: "\"start_time\" <= $"},
-		runtime.OpIsNull:    {A: "\"start_time\" IS NULL"},
-		runtime.OpIsNotNull: {A: "\"start_time\" IS NOT NULL"},
-	},
-	{ // end_time
-		runtime.OpEq:        {A: "\"end_time\" = $"},
-		runtime.OpNotEq:     {A: "\"end_time\" <> $"},
-		runtime.OpGt:        {A: "\"end_time\" > $"},
-		runtime.OpGte:       {A: "\"end_time\" >= $"},
-		runtime.OpLt:        {A: "\"end_time\" < $"},
-		runtime.OpLte:       {A: "\"end_time\" <= $"},
-		runtime.OpIsNull:    {A: "\"end_time\" IS NULL"},
-		runtime.OpIsNotNull: {A: "\"end_time\" IS NOT NULL"},
-	},
-	{ // runs
-		runtime.OpEq:    {A: "\"runs\" = $"},
-		runtime.OpNotEq: {A: "\"runs\" <> $"},
-		runtime.OpGt:    {A: "\"runs\" > $"},
-		runtime.OpGte:   {A: "\"runs\" >= $"},
-		runtime.OpLt:    {A: "\"runs\" < $"},
-		runtime.OpLte:   {A: "\"runs\" <= $"},
-		runtime.OpIn:    {A: "\"runs\" = ANY($", B: ")"},
-		runtime.OpNotIn: {A: "\"runs\" <> ALL($", B: ")"},
 	},
 }
 
@@ -1237,7 +897,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"about\", \"dataset_id\", \"steps\", \"status\", \"error\", \"rows\", \"done\", \"failed\", \"columns\", \"result_bytes\", \"created_by\", \"start_time\", \"end_time\", \"runs\" FROM \"solutions\""
+	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"about\", \"dataset_id\", \"steps\", \"created_by\" FROM \"solutions\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1394,7 +1054,6 @@ func Scan(rv [][]byte, r *Row, sl *runtime.Slab) error { return scan(rv, r, sl) 
 // scan decodes one row straight from the wire. It errors only for a value
 // the Go type cannot carry, such as a numeric past 18 digits or a NaN.
 func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
-	var decErr error
 	r.ID = sl.Str(rv[0])
 	if len(rv[1]) != 8 {
 		return runtime.ShapeErr("create_time", "timestamptz", 8, rv[1])
@@ -1405,56 +1064,16 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 	r.About = sl.Str(rv[4])
 	r.DatasetID = sl.Str(rv[5])
 	r.Steps = runtime.JSON(runtime.JSONB(rv[6], sl))
-	if len(rv[7]) != 4 {
-		return runtime.ShapeErr("status", "int4", 4, rv[7])
-	}
-	r.Status = runtime.Int4(rv[7])
-	r.Error = sl.Str(rv[8])
-	if len(rv[9]) != 8 {
-		return runtime.ShapeErr("rows", "int8", 8, rv[9])
-	}
-	r.Rows = runtime.Int8(rv[9])
-	if len(rv[10]) != 8 {
-		return runtime.ShapeErr("done", "int8", 8, rv[10])
-	}
-	r.Done = runtime.Int8(rv[10])
-	if len(rv[11]) != 8 {
-		return runtime.ShapeErr("failed", "int8", 8, rv[11])
-	}
-	r.Failed = runtime.Int8(rv[11])
-	r.Columns, decErr = runtime.TextArray(rv[12], sl)
-	if decErr != nil {
-		return decErr
-	}
-	if len(rv[13]) != 8 {
-		return runtime.ShapeErr("result_bytes", "int8", 8, rv[13])
-	}
-	r.ResultBytes = runtime.Int8(rv[13])
-	r.CreatedBy = sl.Str(rv[14])
-	if b := rv[15]; b != nil && len(b) != 8 {
-		return runtime.ShapeErr("start_time", "timestamptz", 8, b)
-	}
-	r.StartTime = runtime.Nullable(rv[15], runtime.Timestamptz)
-	if b := rv[16]; b != nil && len(b) != 8 {
-		return runtime.ShapeErr("end_time", "timestamptz", 8, b)
-	}
-	r.EndTime = runtime.Nullable(rv[16], runtime.Timestamptz)
-	if len(rv[17]) != 8 {
-		return runtime.ShapeErr("runs", "int8", 8, rv[17])
-	}
-	r.Runs = runtime.Int8(rv[17])
-	return decErr
+	r.CreatedBy = sl.Str(rv[7])
+	return nil
 }
 
 type binder struct {
 	vals   []any
 	strs   [6]string
-	nums   [6]int64
 	tims   [4]time.Time
 	jsns   [2]runtime.JSON
 	anyStr [3][]string
-	anyI32 [3][]int32
-	anyI64 [3][]int64
 	limit  int64
 	offset int64
 }
@@ -1473,8 +1092,6 @@ func PutBinder(b *Binder) { putBinder(b) }
 func putBinder(b *binder) {
 	clear(b.strs[:])
 	clear(b.anyStr[:])
-	clear(b.anyI32[:])
-	clear(b.anyI64[:])
 	binders.Put(b)
 }
 
@@ -1482,7 +1099,7 @@ func putBinder(b *binder) {
 // own copies. Count and Exists stop here: they have no LIMIT or OFFSET.
 func (q Query) bindPreds(b *binder) []any {
 	v := b.vals[:0]
-	var ns, nn, ntm, njs, nas, nai32, nai64 uint8
+	var ns, ntm, njs, nas uint8
 	for i := uint8(0); i < q.nt; i++ {
 		t := q.toks[i]
 		// A predicate's value or a keyset cursor's: both use the arenas.
@@ -1494,24 +1111,18 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		case runtime.ListOp(op):
 			switch t.Col() {
-			case 0, 2, 3, 4, 5, 6, 8, 12, 14:
+			case 0, 2, 3, 4, 5, 6, 7:
 				v = runtime.Bind(v, b.anyStr[:], q.anyStr[:], &nas)
-			case 7:
-				v = runtime.Bind(v, b.anyI32[:], q.anyI32[:], &nai32)
-			case 9, 10, 11, 13, 17:
-				v = runtime.Bind(v, b.anyI64[:], q.anyI64[:], &nai64)
 			}
 			continue
 		}
 		switch t.Col() {
-		case 0, 2, 3, 4, 5, 8, 14:
+		case 0, 2, 3, 4, 5, 7:
 			v = runtime.Bind(v, b.strs[:], q.strs[:], &ns)
-		case 1, 15, 16:
+		case 1:
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
 		case 6:
 			v = runtime.Bind(v, b.jsns[:], q.jsns[:], &njs)
-		case 7, 9, 10, 11, 13, 17:
-			v = runtime.Bind(v, b.nums[:], q.nums[:], &nn)
 		}
 	}
 	b.vals = v
@@ -1719,7 +1330,7 @@ func (q Query) Prepare(b *Binder) (string, []any) {
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "solutions" ("id", "create_time", "name", "team_id", "about", "dataset_id", "steps", "status", "error", "rows", "done", "failed", "columns", "result_bytes", "created_by", "start_time", "end_time", "runs") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING "id", "create_time", "name", "team_id", "about", "dataset_id", "steps", "status", "error", "rows", "done", "failed", "columns", "result_bytes", "created_by", "start_time", "end_time", "runs"`
+const insertSQL = `INSERT INTO "solutions" ("id", "create_time", "name", "team_id", "about", "dataset_id", "steps", "created_by") VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING "id", "create_time", "name", "team_id", "about", "dataset_id", "steps", "created_by"`
 
 const updatePrefix = `UPDATE "solutions" SET `
 const deletePrefix = `DELETE FROM "solutions"`
@@ -1727,40 +1338,20 @@ const deletePrefix = `DELETE FROM "solutions"`
 // Dirty bits. One per updatable column; the set of them is an UPDATE's
 // identity, exactly as a token stream is a SELECT's.
 const (
-	dName        uint64 = 1 << 0
-	dAbout       uint64 = 1 << 1
-	dDatasetID   uint64 = 1 << 2
-	dSteps       uint64 = 1 << 3
-	dStatus      uint64 = 1 << 4
-	dError       uint64 = 1 << 5
-	dRows        uint64 = 1 << 6
-	dDone        uint64 = 1 << 7
-	dFailed      uint64 = 1 << 8
-	dColumns     uint64 = 1 << 9
-	dResultBytes uint64 = 1 << 10
-	dStartTime   uint64 = 1 << 11
-	dEndTime     uint64 = 1 << 12
-	dRuns        uint64 = 1 << 13
+	dName      uint64 = 1 << 0
+	dAbout     uint64 = 1 << 1
+	dDatasetID uint64 = 1 << 2
+	dSteps     uint64 = 1 << 3
 )
 
-const nUpdatable = 14
+const nUpdatable = 4
 
 // setFrags is every assignment this table can make, lowered at build time.
 var setFrags = [nUpdatable]runtime.Frag{
-	{A: "\"name\" = $", B: ""},         // name
-	{A: "\"about\" = $", B: ""},        // about
-	{A: "\"dataset_id\" = $", B: ""},   // dataset_id
-	{A: "\"steps\" = $", B: ""},        // steps
-	{A: "\"status\" = $", B: ""},       // status
-	{A: "\"error\" = $", B: ""},        // error
-	{A: "\"rows\" = $", B: ""},         // rows
-	{A: "\"done\" = $", B: ""},         // done
-	{A: "\"failed\" = $", B: ""},       // failed
-	{A: "\"columns\" = $", B: ""},      // columns
-	{A: "\"result_bytes\" = $", B: ""}, // result_bytes
-	{A: "\"start_time\" = $", B: ""},   // start_time
-	{A: "\"end_time\" = $", B: ""},     // end_time
-	{A: "\"runs\" = $", B: ""},         // runs
+	{A: "\"name\" = $", B: ""},       // name
+	{A: "\"about\" = $", B: ""},      // about
+	{A: "\"dataset_id\" = $", B: ""}, // dataset_id
+	{A: "\"steps\" = $", B: ""},      // steps
 }
 
 // exprFrags is the SERVER-side assignment each column may take instead
@@ -1771,38 +1362,6 @@ var exprFrags = [nUpdatable]runtime.Frag{
 	{}, // about has no server-side form
 	{}, // dataset_id has no server-side form
 	{}, // steps has no server-side form
-	{A: "\"status\" = \"status\" + 1", B: ""}, // status = its own value plus one
-	{},                                    // error has no server-side form
-	{A: "\"rows\" = \"rows\" + 1", B: ""}, // rows = its own value plus one
-	{A: "\"done\" = \"done\" + 1", B: ""}, // done = its own value plus one
-	{A: "\"failed\" = \"failed\" + 1", B: ""}, // failed = its own value plus one
-	{}, // columns has no server-side form
-	{A: "\"result_bytes\" = \"result_bytes\" + 1", B: ""}, // result_bytes = its own value plus one
-	{A: "\"start_time\" = now()", B: ""},                  // start_time = the database's clock
-	{A: "\"end_time\" = now()", B: ""},                    // end_time = the database's clock
-	{A: "\"runs\" = \"runs\" + 1", B: ""},                 // runs = its own value plus one
-}
-
-// addFrags adds a bound amount to a counter's own value. A column set
-// this way carries BOTH its dirty and its expr bit — a pair no setter
-// can otherwise produce, because each clears the other's — so the
-// statement key needs no third mask. A zero Frag means the column
-// cannot be added to.
-var addFrags = [nUpdatable]runtime.Frag{
-	{}, // name cannot be added to
-	{}, // about cannot be added to
-	{}, // dataset_id cannot be added to
-	{}, // steps cannot be added to
-	{A: "\"status\" = \"status\" + $", B: ""}, // status = its own value plus an amount
-	{},                                    // error cannot be added to
-	{A: "\"rows\" = \"rows\" + $", B: ""}, // rows = its own value plus an amount
-	{A: "\"done\" = \"done\" + $", B: ""}, // done = its own value plus an amount
-	{A: "\"failed\" = \"failed\" + $", B: ""}, // failed = its own value plus an amount
-	{}, // columns cannot be added to
-	{A: "\"result_bytes\" = \"result_bytes\" + $", B: ""}, // result_bytes = its own value plus an amount
-	{},                                    // start_time cannot be added to
-	{},                                    // end_time cannot be added to
-	{A: "\"runs\" = \"runs\" + $", B: ""}, // runs = its own value plus an amount
 }
 
 // pkFrags addresses one row.
@@ -1814,27 +1373,17 @@ var pkFrags = [1]runtime.Frag{
 // assigned, so every other column takes its database default — which is
 // the only way a DEFAULT gen_random_uuid() can ever fire.
 const (
-	iID          uint64 = 1 << 0
-	iCreateTime  uint64 = 1 << 1
-	iName        uint64 = 1 << 2
-	iTeamID      uint64 = 1 << 3
-	iAbout       uint64 = 1 << 4
-	iDatasetID   uint64 = 1 << 5
-	iSteps       uint64 = 1 << 6
-	iStatus      uint64 = 1 << 7
-	iError       uint64 = 1 << 8
-	iRows        uint64 = 1 << 9
-	iDone        uint64 = 1 << 10
-	iFailed      uint64 = 1 << 11
-	iColumns     uint64 = 1 << 12
-	iResultBytes uint64 = 1 << 13
-	iCreatedBy   uint64 = 1 << 14
-	iStartTime   uint64 = 1 << 15
-	iEndTime     uint64 = 1 << 16
-	iRuns        uint64 = 1 << 17
+	iID         uint64 = 1 << 0
+	iCreateTime uint64 = 1 << 1
+	iName       uint64 = 1 << 2
+	iTeamID     uint64 = 1 << 3
+	iAbout      uint64 = 1 << 4
+	iDatasetID  uint64 = 1 << 5
+	iSteps      uint64 = 1 << 6
+	iCreatedBy  uint64 = 1 << 7
 )
 
-const nInsertable = 18
+const nInsertable = 8
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -1845,17 +1394,7 @@ var insCols = [nInsertable]string{
 	"\"about\"",
 	"\"dataset_id\"",
 	"\"steps\"",
-	"\"status\"",
-	"\"error\"",
-	"\"rows\"",
-	"\"done\"",
-	"\"failed\"",
-	"\"columns\"",
-	"\"result_bytes\"",
 	"\"created_by\"",
-	"\"start_time\"",
-	"\"end_time\"",
-	"\"runs\"",
 }
 
 // insParts and insPlaceholder come from the back end at build time; the
@@ -1864,7 +1403,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"solutions\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"about\", \"dataset_id\", \"steps\", \"status\", \"error\", \"rows\", \"done\", \"failed\", \"columns\", \"result_bytes\", \"created_by\", \"start_time\", \"end_time\", \"runs\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"about\", \"dataset_id\", \"steps\", \"created_by\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -1883,7 +1422,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"about\", \"dataset_id\", \"steps\", \"status\", \"error\", \"rows\", \"done\", \"failed\", \"columns\", \"result_bytes\", \"created_by\", \"start_time\", \"end_time\", \"runs\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"about\", \"dataset_id\", \"steps\", \"created_by\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -1960,196 +1499,6 @@ func (m *Mut) SetSteps(v runtime.JSON) {
 	m.expr &^= dSteps
 }
 
-func (m *Mut) SetStatus(v int32) {
-	m.row.Status = v
-	m.dirty |= dStatus
-	m.expr &^= dStatus
-}
-
-// IncStatus adds one to the column's own value, in the database.
-func (m *Mut) IncStatus() {
-	m.expr |= dStatus
-	m.dirty &^= dStatus
-}
-
-// AddStatus adds n to the column's OWN value, in the database, for
-// the same reason IncStatus does. It replaces any other assignment
-// to the column staged on m, as every setter does.
-//
-// Until the write, Row() holds n, not the column's value.
-func (m *Mut) AddStatus(n int32) {
-	m.row.Status = n
-	m.dirty |= dStatus
-	m.expr |= dStatus
-}
-
-func (m *Mut) SetError(v string) {
-	m.row.Error = v
-	m.dirty |= dError
-	m.expr &^= dError
-}
-
-func (m *Mut) SetRows(v int64) {
-	m.row.Rows = v
-	m.dirty |= dRows
-	m.expr &^= dRows
-}
-
-// IncRows adds one to the column's own value, in the database.
-func (m *Mut) IncRows() {
-	m.expr |= dRows
-	m.dirty &^= dRows
-}
-
-// AddRows adds n to the column's OWN value, in the database, for
-// the same reason IncRows does. It replaces any other assignment
-// to the column staged on m, as every setter does.
-//
-// Until the write, Row() holds n, not the column's value.
-func (m *Mut) AddRows(n int64) {
-	m.row.Rows = n
-	m.dirty |= dRows
-	m.expr |= dRows
-}
-
-func (m *Mut) SetDone(v int64) {
-	m.row.Done = v
-	m.dirty |= dDone
-	m.expr &^= dDone
-}
-
-// IncDone adds one to the column's own value, in the database.
-func (m *Mut) IncDone() {
-	m.expr |= dDone
-	m.dirty &^= dDone
-}
-
-// AddDone adds n to the column's OWN value, in the database, for
-// the same reason IncDone does. It replaces any other assignment
-// to the column staged on m, as every setter does.
-//
-// Until the write, Row() holds n, not the column's value.
-func (m *Mut) AddDone(n int64) {
-	m.row.Done = n
-	m.dirty |= dDone
-	m.expr |= dDone
-}
-
-func (m *Mut) SetFailed(v int64) {
-	m.row.Failed = v
-	m.dirty |= dFailed
-	m.expr &^= dFailed
-}
-
-// IncFailed adds one to the column's own value, in the database.
-func (m *Mut) IncFailed() {
-	m.expr |= dFailed
-	m.dirty &^= dFailed
-}
-
-// AddFailed adds n to the column's OWN value, in the database, for
-// the same reason IncFailed does. It replaces any other assignment
-// to the column staged on m, as every setter does.
-//
-// Until the write, Row() holds n, not the column's value.
-func (m *Mut) AddFailed(n int64) {
-	m.row.Failed = n
-	m.dirty |= dFailed
-	m.expr |= dFailed
-}
-
-func (m *Mut) SetColumns(v []string) {
-	m.row.Columns = v
-	m.dirty |= dColumns
-	m.expr &^= dColumns
-}
-
-func (m *Mut) SetResultBytes(v int64) {
-	m.row.ResultBytes = v
-	m.dirty |= dResultBytes
-	m.expr &^= dResultBytes
-}
-
-// IncResultBytes adds one to the column's own value, in the database.
-func (m *Mut) IncResultBytes() {
-	m.expr |= dResultBytes
-	m.dirty &^= dResultBytes
-}
-
-// AddResultBytes adds n to the column's OWN value, in the database, for
-// the same reason IncResultBytes does. It replaces any other assignment
-// to the column staged on m, as every setter does.
-//
-// Until the write, Row() holds n, not the column's value.
-func (m *Mut) AddResultBytes(n int64) {
-	m.row.ResultBytes = n
-	m.dirty |= dResultBytes
-	m.expr |= dResultBytes
-}
-
-func (m *Mut) SetStartTime(v time.Time) {
-	m.row.StartTime = runtime.Null[time.Time]{V: v, Valid: true}
-	m.dirty |= dStartTime
-	m.expr &^= dStartTime
-}
-
-// SetStartTimeNow assigns the database's clock, not this process's.
-func (m *Mut) SetStartTimeNow() {
-	m.expr |= dStartTime
-	m.dirty &^= dStartTime
-}
-
-// SetStartTimeNull writes SQL NULL. It is a separate method because a
-// zero value and an absent value are different facts.
-func (m *Mut) SetStartTimeNull() {
-	m.row.StartTime = runtime.Null[time.Time]{}
-	m.dirty |= dStartTime
-	m.expr &^= dStartTime
-}
-
-func (m *Mut) SetEndTime(v time.Time) {
-	m.row.EndTime = runtime.Null[time.Time]{V: v, Valid: true}
-	m.dirty |= dEndTime
-	m.expr &^= dEndTime
-}
-
-// SetEndTimeNow assigns the database's clock, not this process's.
-func (m *Mut) SetEndTimeNow() {
-	m.expr |= dEndTime
-	m.dirty &^= dEndTime
-}
-
-// SetEndTimeNull writes SQL NULL. It is a separate method because a
-// zero value and an absent value are different facts.
-func (m *Mut) SetEndTimeNull() {
-	m.row.EndTime = runtime.Null[time.Time]{}
-	m.dirty |= dEndTime
-	m.expr &^= dEndTime
-}
-
-func (m *Mut) SetRuns(v int64) {
-	m.row.Runs = v
-	m.dirty |= dRuns
-	m.expr &^= dRuns
-}
-
-// IncRuns adds one to the column's own value, in the database.
-func (m *Mut) IncRuns() {
-	m.expr |= dRuns
-	m.dirty &^= dRuns
-}
-
-// AddRuns adds n to the column's OWN value, in the database, for
-// the same reason IncRuns does. It replaces any other assignment
-// to the column staged on m, as every setter does.
-//
-// Until the write, Row() holds n, not the column's value.
-func (m *Mut) AddRuns(n int64) {
-	m.row.Runs = n
-	m.dirty |= dRuns
-	m.expr |= dRuns
-}
-
 // Ins stages a new row, with a setter for every insertable column. A column
 // left unset is absent from the statement, so the database default applies;
 // a zero value that was set is written.
@@ -2162,10 +1511,6 @@ type Ins struct {
 	// — which is the right default: silently updating a row you meant to
 	// create is a data-loss bug that looks like success.
 	conflict uint8
-
-	// add marks the assigned columns an upsert ACCUMULATES into rather
-	// than overwrites. Part of the statement key, beside the mask.
-	add uint64
 }
 
 // Create stages a new row.
@@ -2196,27 +1541,7 @@ func (n *Ins) insertArgs(args []any) []any {
 		case 6:
 			args = append(args, n.row.Steps.OrNull())
 		case 7:
-			args = append(args, n.row.Status)
-		case 8:
-			args = append(args, n.row.Error)
-		case 9:
-			args = append(args, n.row.Rows)
-		case 10:
-			args = append(args, n.row.Done)
-		case 11:
-			args = append(args, n.row.Failed)
-		case 12:
-			args = append(args, n.row.Columns)
-		case 13:
-			args = append(args, n.row.ResultBytes)
-		case 14:
 			args = append(args, n.row.CreatedBy)
-		case 15:
-			args = append(args, n.row.StartTime.Arg())
-		case 16:
-			args = append(args, n.row.EndTime.Arg())
-		case 17:
-			args = append(args, n.row.Runs)
 		}
 	}
 	return args
@@ -2264,133 +1589,9 @@ func (n *Ins) SetSteps(v runtime.JSON) {
 	n.set |= iSteps
 }
 
-func (n *Ins) SetStatus(v int32) {
-	n.row.Status = v
-	n.set |= iStatus
-	n.add &^= iStatus
-}
-
-// AddStatusOnConflict inserts v or, when an OnConflict target updates the
-// existing row, adds v to it in the same statement. Without a target, or
-// with DoNothing, it is SetStatus.
-func (n *Ins) AddStatusOnConflict(v int32) {
-	n.row.Status = v
-	n.set |= iStatus
-	n.add |= iStatus
-}
-
-func (n *Ins) SetError(v string) {
-	n.row.Error = v
-	n.set |= iError
-}
-
-func (n *Ins) SetRows(v int64) {
-	n.row.Rows = v
-	n.set |= iRows
-	n.add &^= iRows
-}
-
-// AddRowsOnConflict inserts v or, when an OnConflict target updates the
-// existing row, adds v to it in the same statement. Without a target, or
-// with DoNothing, it is SetRows.
-func (n *Ins) AddRowsOnConflict(v int64) {
-	n.row.Rows = v
-	n.set |= iRows
-	n.add |= iRows
-}
-
-func (n *Ins) SetDone(v int64) {
-	n.row.Done = v
-	n.set |= iDone
-	n.add &^= iDone
-}
-
-// AddDoneOnConflict inserts v or, when an OnConflict target updates the
-// existing row, adds v to it in the same statement. Without a target, or
-// with DoNothing, it is SetDone.
-func (n *Ins) AddDoneOnConflict(v int64) {
-	n.row.Done = v
-	n.set |= iDone
-	n.add |= iDone
-}
-
-func (n *Ins) SetFailed(v int64) {
-	n.row.Failed = v
-	n.set |= iFailed
-	n.add &^= iFailed
-}
-
-// AddFailedOnConflict inserts v or, when an OnConflict target updates the
-// existing row, adds v to it in the same statement. Without a target, or
-// with DoNothing, it is SetFailed.
-func (n *Ins) AddFailedOnConflict(v int64) {
-	n.row.Failed = v
-	n.set |= iFailed
-	n.add |= iFailed
-}
-
-func (n *Ins) SetColumns(v []string) {
-	n.row.Columns = v
-	n.set |= iColumns
-}
-
-func (n *Ins) SetResultBytes(v int64) {
-	n.row.ResultBytes = v
-	n.set |= iResultBytes
-	n.add &^= iResultBytes
-}
-
-// AddResultBytesOnConflict inserts v or, when an OnConflict target updates the
-// existing row, adds v to it in the same statement. Without a target, or
-// with DoNothing, it is SetResultBytes.
-func (n *Ins) AddResultBytesOnConflict(v int64) {
-	n.row.ResultBytes = v
-	n.set |= iResultBytes
-	n.add |= iResultBytes
-}
-
 func (n *Ins) SetCreatedBy(v string) {
 	n.row.CreatedBy = v
 	n.set |= iCreatedBy
-}
-
-func (n *Ins) SetStartTime(v time.Time) {
-	n.row.StartTime = runtime.Null[time.Time]{V: v, Valid: true}
-	n.set |= iStartTime
-}
-
-// SetStartTimeNull writes SQL NULL explicitly, which is not the same as
-// leaving the column unset and taking its default.
-func (n *Ins) SetStartTimeNull() {
-	n.row.StartTime = runtime.Null[time.Time]{}
-	n.set |= iStartTime
-}
-
-func (n *Ins) SetEndTime(v time.Time) {
-	n.row.EndTime = runtime.Null[time.Time]{V: v, Valid: true}
-	n.set |= iEndTime
-}
-
-// SetEndTimeNull writes SQL NULL explicitly, which is not the same as
-// leaving the column unset and taking its default.
-func (n *Ins) SetEndTimeNull() {
-	n.row.EndTime = runtime.Null[time.Time]{}
-	n.set |= iEndTime
-}
-
-func (n *Ins) SetRuns(v int64) {
-	n.row.Runs = v
-	n.set |= iRuns
-	n.add &^= iRuns
-}
-
-// AddRunsOnConflict inserts v or, when an OnConflict target updates the
-// existing row, adds v to it in the same statement. Without a target, or
-// with DoNothing, it is SetRuns.
-func (n *Ins) AddRunsOnConflict(v int64) {
-	n.row.Runs = v
-	n.set |= iRuns
-	n.add |= iRuns
 }
 
 // The conflict encoding: 0 none, 1 DO NOTHING on any unique index,
@@ -2399,11 +1600,7 @@ const conflictAny = 1
 
 // upsertTail builds the ON CONFLICT clause for one encoded conflict and
 // insert mask. Only ASSIGNED columns are overwritten.
-//
-// add marks the assigned columns that ACCUMULATE instead: the row
-// that already exists keeps its value plus the one this insert
-// carried. See the Add…OnConflict setters.
-func upsertTail(conflict uint8, mask uint64, add uint64) string {
+func upsertTail(conflict uint8, mask uint64) string {
 	if conflict == conflictAny {
 		return " ON CONFLICT DO NOTHING"
 	}
@@ -2417,7 +1614,7 @@ func upsertTail(conflict uint8, mask uint64, add uint64) string {
 		// SQL, and leaving the row alone is what the caller asked for.
 		return spec + " DO NOTHING"
 	}
-	return spec + " DO UPDATE SET " + joinAssign(set, add)
+	return spec + " DO UPDATE SET " + joinAssign(set)
 }
 
 // conflictSpecs is one inference specification per target; a partial
@@ -2428,7 +1625,7 @@ var conflictSpecs = []string{
 
 // assignable is the columns target i may overwrite, given the mask.
 func assignable(i uint8, mask uint64) []string {
-	set := make([]string, 0, 14)
+	set := make([]string, 0, 4)
 	for j, bit := range assignBits[i] {
 		if mask&(1<<bit) != 0 {
 			set = append(set, assignNames[i][j])
@@ -2441,11 +1638,11 @@ func assignable(i uint8, mask uint64) []string {
 // of each column it may overwrite. An empty row is a target whose key
 // covers every updatable column.
 var assignBits = [1][]uint8{
-	{2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17},
+	{2, 4, 5, 6},
 }
 
 var assignNames = [1][]string{
-	{"name", "about", "dataset_id", "steps", "status", "error", "rows", "done", "failed", "columns", "result_bytes", "start_time", "end_time", "runs"},
+	{"name", "about", "dataset_id", "steps"},
 }
 
 // OnConflictID upserts on the unique index over (id).
@@ -2469,74 +1666,31 @@ func (n *Ins) DoNothing() *Ins {
 
 // joinAssign renders the DO UPDATE SET list for the columns the caller
 // assigned. The punctuation comes from the back end, never from here.
-func joinAssign(set []string, add uint64) string {
+func joinAssign(set []string) string {
 	out := ""
 	for i, c := range set {
 		if i > 0 {
 			out += ", "
-		}
-		if a, ok := assignAdded(c, add); ok {
-			out += a
-			continue
 		}
 		out += assignExcluded(c)
 	}
 	return out
 }
 
-// assignAdded is the accumulating assignment for column c, when the
-// caller asked for one: the existing row's value plus the rejected
-// row's, added by the database in the same statement, so two
-// concurrent upserts both land rather than one overwriting the other.
-func assignAdded(c string, add uint64) (string, bool) {
-	switch c {
-	case "status":
-		return "\"status\" = \"solutions\".\"status\" + EXCLUDED.\"status\"", add&iStatus != 0
-	case "rows":
-		return "\"rows\" = \"solutions\".\"rows\" + EXCLUDED.\"rows\"", add&iRows != 0
-	case "done":
-		return "\"done\" = \"solutions\".\"done\" + EXCLUDED.\"done\"", add&iDone != 0
-	case "failed":
-		return "\"failed\" = \"solutions\".\"failed\" + EXCLUDED.\"failed\"", add&iFailed != 0
-	case "result_bytes":
-		return "\"result_bytes\" = \"solutions\".\"result_bytes\" + EXCLUDED.\"result_bytes\"", add&iResultBytes != 0
-	case "runs":
-		return "\"runs\" = \"solutions\".\"runs\" + EXCLUDED.\"runs\"", add&iRuns != 0
-	}
-	return "", false
-}
-
 var assignFor = map[string]string{
-	"name":         "\"name\" = EXCLUDED.\"name\"",
-	"about":        "\"about\" = EXCLUDED.\"about\"",
-	"dataset_id":   "\"dataset_id\" = EXCLUDED.\"dataset_id\"",
-	"steps":        "\"steps\" = EXCLUDED.\"steps\"",
-	"status":       "\"status\" = EXCLUDED.\"status\"",
-	"error":        "\"error\" = EXCLUDED.\"error\"",
-	"rows":         "\"rows\" = EXCLUDED.\"rows\"",
-	"done":         "\"done\" = EXCLUDED.\"done\"",
-	"failed":       "\"failed\" = EXCLUDED.\"failed\"",
-	"columns":      "\"columns\" = EXCLUDED.\"columns\"",
-	"result_bytes": "\"result_bytes\" = EXCLUDED.\"result_bytes\"",
-	"start_time":   "\"start_time\" = EXCLUDED.\"start_time\"",
-	"end_time":     "\"end_time\" = EXCLUDED.\"end_time\"",
-	"runs":         "\"runs\" = EXCLUDED.\"runs\"",
+	"name":       "\"name\" = EXCLUDED.\"name\"",
+	"about":      "\"about\" = EXCLUDED.\"about\"",
+	"dataset_id": "\"dataset_id\" = EXCLUDED.\"dataset_id\"",
+	"steps":      "\"steps\" = EXCLUDED.\"steps\"",
 }
 
 func assignExcluded(c string) string { return assignFor[c] }
 
-func stmtForInsert(mask uint64, conflict uint8, add uint64) *runtime.Stmt {
+func stmtForInsert(mask uint64, conflict uint8) *runtime.Stmt {
 	// The conflict clause is part of the statement, so it must be part of
 	// the key. Packing it above the column bits keeps one cache for both.
 	key := mask | uint64(conflict)<<nInsertable
-	// Accumulating only means something in a DO UPDATE (an even code
-	// from 2): anywhere else it is an ordinary insert of the value, and
-	// keying it apart would compile the same statement twice.
-	if conflict < 2 || conflict%2 == 1 {
-		add = 0
-	}
-	add &= mask
-	if st := insCache.Get(runtime.MaskKey{Dirty: key, Expr: add}); st != nil {
+	if st := insCache.Get(runtime.MaskKey{Dirty: key}); st != nil {
 		return st
 	}
 	cols := make([]string, 0, nInsertable)
@@ -2547,9 +1701,9 @@ func stmtForInsert(mask uint64, conflict uint8, add uint64) *runtime.Stmt {
 	}
 	suffix := insReturning
 	if conflict > 0 {
-		suffix = upsertTail(conflict, mask, add) + insReturning
+		suffix = upsertTail(conflict, mask) + insReturning
 	}
-	return insCache.Put(runtime.MaskKey{Dirty: key, Expr: add}, runtime.SpliceInsertWith(insPrefix, insParts, cols, insPlaceholder, suffix))
+	return insCache.Put(runtime.MaskKey{Dirty: key}, runtime.SpliceInsertWith(insPrefix, insParts, cols, insPlaceholder, suffix))
 }
 
 // Insert writes the assigned columns and reads every column back, so
@@ -2570,7 +1724,7 @@ func (n *Ins) insert(ctx context.Context, ex runtime.Executor) (Row, error) {
 	if n.set == 0 {
 		return Row{}, runtime.ErrNothingAssigned
 	}
-	st := stmtForInsert(n.set, n.conflict, n.add)
+	st := stmtForInsert(n.set, n.conflict)
 	if st.Err != nil {
 		// A malformed token stream is a codegen bug: never run it.
 		return Row{}, st.Err
@@ -2608,7 +1762,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0x3ffff}
+		n := Ins{row: *r, set: 0xff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -2621,7 +1775,7 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 18)
+	args := make([]any, 0, 8)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -2629,17 +1783,7 @@ func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
 	args = append(args, r.About)
 	args = append(args, r.DatasetID)
 	args = append(args, r.Steps.OrNull())
-	args = append(args, r.Status)
-	args = append(args, r.Error)
-	args = append(args, r.Rows)
-	args = append(args, r.Done)
-	args = append(args, r.Failed)
-	args = append(args, r.Columns)
-	args = append(args, r.ResultBytes)
 	args = append(args, r.CreatedBy)
-	args = append(args, r.StartTime.Arg())
-	args = append(args, r.EndTime.Arg())
-	args = append(args, r.Runs)
 	rows, err := ex.Query(ctx, insertSQL, args)
 	if err != nil {
 		return err
@@ -2673,24 +1817,14 @@ var copyCols = []string{
 	"about",
 	"dataset_id",
 	"steps",
-	"status",
-	"error",
-	"rows",
-	"done",
-	"failed",
-	"columns",
-	"result_bytes",
 	"created_by",
-	"start_time",
-	"end_time",
-	"runs",
 }
 
 // rowSource walks a []Row for CopyFrom without copying any of it.
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [18]any
+	buf  [8]any
 }
 
 func (s *rowSource) Next() bool {
@@ -2709,17 +1843,7 @@ func (s *rowSource) Values() []any {
 	s.buf[4] = &r.About
 	s.buf[5] = &r.DatasetID
 	s.buf[6] = &r.Steps
-	s.buf[7] = &r.Status
-	s.buf[8] = &r.Error
-	s.buf[9] = &r.Rows
-	s.buf[10] = &r.Done
-	s.buf[11] = &r.Failed
-	s.buf[12] = &r.Columns
-	s.buf[13] = &r.ResultBytes
-	s.buf[14] = &r.CreatedBy
-	s.buf[15] = r.StartTime.Ptr()
-	s.buf[16] = r.EndTime.Ptr()
-	s.buf[17] = &r.Runs
+	s.buf[7] = &r.CreatedBy
 	return s.buf[:]
 }
 
@@ -2739,8 +1863,8 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 // column, so a batch shares one statement, and reports a count, not rows.
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
-	st := stmtForInsertNoReturn(mask, 0, 0)
-	args := make([]any, 0, 18)
+	st := stmtForInsertNoReturn(mask, 0)
+	args := make([]any, 0, 8)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -2748,17 +1872,7 @@ func InsertOp(r Row) runtime.BatchOp {
 	args = append(args, r.About)
 	args = append(args, r.DatasetID)
 	args = append(args, r.Steps.OrNull())
-	args = append(args, r.Status)
-	args = append(args, r.Error)
-	args = append(args, r.Rows)
-	args = append(args, r.Done)
-	args = append(args, r.Failed)
-	args = append(args, r.Columns)
-	args = append(args, r.ResultBytes)
 	args = append(args, r.CreatedBy)
-	args = append(args, r.StartTime.Arg())
-	args = append(args, r.EndTime.Arg())
-	args = append(args, r.Runs)
 	return runtime.BatchOp{SQL: st.SQL, Args: args}
 }
 
@@ -2769,7 +1883,7 @@ func (n *Ins) Op() (runtime.BatchOp, error) {
 	if n.set == 0 {
 		return runtime.BatchOp{}, runtime.ErrNothingAssigned
 	}
-	st := stmtForInsertNoReturn(n.set, n.conflict, n.add)
+	st := stmtForInsertNoReturn(n.set, n.conflict)
 	if st.Err != nil {
 		return runtime.BatchOp{}, st.Err
 	}
@@ -2781,18 +1895,9 @@ func (n *Ins) Op() (runtime.BatchOp, error) {
 // stmtForInsertNoReturn is stmtForInsert without RETURNING, for the
 // batch path. Its own cache: the two differ by a suffix, and sharing
 // one would hand a batch the statement that asks for rows back.
-func stmtForInsertNoReturn(mask uint64, conflict uint8, add uint64) *runtime.Stmt {
-	// The conflict clause is part of the statement, so it must be part of
-	// the key. Packing it above the column bits keeps one cache for both.
+func stmtForInsertNoReturn(mask uint64, conflict uint8) *runtime.Stmt {
 	key := mask | uint64(conflict)<<nInsertable
-	// Accumulating only means something in a DO UPDATE (an even code
-	// from 2): anywhere else it is an ordinary insert of the value, and
-	// keying it apart would compile the same statement twice.
-	if conflict < 2 || conflict%2 == 1 {
-		add = 0
-	}
-	add &= mask
-	if st := insOpCache.Get(runtime.MaskKey{Dirty: key, Expr: add}); st != nil {
+	if st := insOpCache.Get(runtime.MaskKey{Dirty: key}); st != nil {
 		return st
 	}
 	cols := make([]string, 0, nInsertable)
@@ -2803,9 +1908,9 @@ func stmtForInsertNoReturn(mask uint64, conflict uint8, add uint64) *runtime.Stm
 	}
 	suffix := ""
 	if conflict > 0 {
-		suffix = upsertTail(conflict, mask, add)
+		suffix = upsertTail(conflict, mask)
 	}
-	return insOpCache.Put(runtime.MaskKey{Dirty: key, Expr: add}, runtime.SpliceInsertWith(insPrefix, insParts, cols, insPlaceholder, suffix))
+	return insOpCache.Put(runtime.MaskKey{Dirty: key}, runtime.SpliceInsertWith(insPrefix, insParts, cols, insPlaceholder, suffix))
 }
 
 // UpdateOp is this Mut's update as a queueable statement. Check the count the
@@ -2848,8 +1953,6 @@ func stmtForKey(k runtime.MaskKey, ret bool) *runtime.Stmt {
 		// An expression wins: a column set both ways cannot happen,
 		// because each setter clears the other's bit.
 		switch {
-		case k.Expr&k.Dirty&(1<<uint(i)) != 0:
-			set = append(set, addFrags[i])
 		case k.Expr&(1<<uint(i)) != 0:
 			set = append(set, exprFrags[i])
 		case k.Dirty&(1<<uint(i)) != 0:
@@ -3006,26 +2109,6 @@ func (m Mut) updateArgs(args []any) []any {
 			args = append(args, m.row.DatasetID)
 		case 3:
 			args = append(args, m.row.Steps.OrNull())
-		case 4:
-			args = append(args, m.row.Status)
-		case 5:
-			args = append(args, m.row.Error)
-		case 6:
-			args = append(args, m.row.Rows)
-		case 7:
-			args = append(args, m.row.Done)
-		case 8:
-			args = append(args, m.row.Failed)
-		case 9:
-			args = append(args, m.row.Columns)
-		case 10:
-			args = append(args, m.row.ResultBytes)
-		case 11:
-			args = append(args, m.row.StartTime.Arg())
-		case 12:
-			args = append(args, m.row.EndTime.Arg())
-		case 13:
-			args = append(args, m.row.Runs)
 		}
 	}
 	return args
@@ -3062,8 +2145,6 @@ func updHead(k runtime.MaskKey) *runtime.Stmt {
 	set := make([]runtime.Frag, 0, nUpdatable+1)
 	for i := 0; i < nUpdatable; i++ {
 		switch {
-		case k.Expr&k.Dirty&(1<<uint(i)) != 0:
-			set = append(set, addFrags[i])
 		case k.Expr&(1<<uint(i)) != 0:
 			set = append(set, exprFrags[i])
 		case k.Dirty&(1<<uint(i)) != 0:

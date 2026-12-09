@@ -60,20 +60,7 @@ func (s *Service) newRowAsker(ctx context.Context, m store.Model, header []strin
 		return rowAsker{}, fmt.Sprintf("None of the columns is one %s reads. It reads %s.", m.Name, strings.Join(modelColumns(m, 8), ", "))
 	}
 	spec := arch.Resolve(a, arch.Spec{InputShape: m.InputShape, Labels: m.Labels})
-	added := []string{colAnswer}
-	switch a.Answers() {
-	case arch.Class:
-		added = append(added, colConfidence)
-	case arch.Ranked:
-		added = append(added, colSuggestions)
-	case arch.Several, arch.Details:
-		// The first number or detail is the answer; each other has a
-		// column of its own, named after it.
-		for _, l := range spec.Labels[min(1, len(spec.Labels)):] {
-			added = append(added, l)
-		}
-	}
-	added = append(added, colProblem)
+	added := append(answerColumns(a, m), colProblem)
 	load := func() ([]byte, error) { return s.store.Weights(m.ID) }
 	open := func() (runtime.Weights, error) { return s.store.OpenWeights(m.ID) }
 	timeout := s.PredictTimeout
@@ -158,4 +145,23 @@ func (s *Service) newRowAsker(ctx context.Context, m store.Model, header []strin
 	}
 
 	return rowAsker{added: added, ask: ask1}, ""
+}
+
+// answerColumns are the columns model m's answer fills, the answer first.
+func answerColumns(a arch.Architecture, m store.Model) []string {
+	added := []string{colAnswer}
+	switch a.Answers() {
+	case arch.Class:
+		added = append(added, colConfidence)
+	case arch.Ranked:
+		added = append(added, colSuggestions)
+	case arch.Several, arch.Details:
+		// The first number or detail is the answer; each other has a
+		// column of its own, named after it.
+		spec := arch.Resolve(a, arch.Spec{InputShape: m.InputShape, Labels: m.Labels})
+		for _, l := range spec.Labels[min(1, len(spec.Labels)):] {
+			added = append(added, l)
+		}
+	}
+	return added
 }

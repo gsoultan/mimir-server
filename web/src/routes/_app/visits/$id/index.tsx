@@ -100,7 +100,7 @@ function VisitPlanPage() {
         {planDays(p) || count(p.days, "day")}
         {p.daysOffFrom && p.workDays > 0 ? " " + (p.workDays === 1 ? t("(1 working day)") : t("({n} working days)", { n: p.workDays })) : ""}
         {p.skipWeekdays.length > 0 ? t(", not on {n1}", { n1: p.skipWeekdays.map((d) => weekdays[d]).join(t(" or ")) }) : ""}{" "}{t("· customers from")}{" "}{p.sourceDetail}
-        {" · "}{p.forecastId ? <>{t("ranked by")}{" "}<AnchorLink to="/visits/forecasts/$id" params={{ id: p.forecastId }}>{p.forecastName || t("a deleted order forecast")}</AnchorLink></> : p.modelId ? <>{t("ranked by")}{" "}<AnchorLink to="/models/$id" params={{ id: p.modelId }}>{p.modelName || t("a deleted model")}</AnchorLink></> : t("ranked by priority")}
+        {" · "}{p.forecastId ? <>{t("ranked by")}{" "}<AnchorLink to="/visits/forecasts/$id" params={{ id: p.forecastId }}>{p.forecastName || t("a deleted order forecast")}</AnchorLink></> : p.solutionId ? <>{t("ranked by")}{" "}<AnchorLink to="/solutions/$id" params={{ id: p.solutionId }}>{p.solutionName || t("a deleted solution")}</AnchorLink></> : p.modelId ? <>{t("ranked by")}{" "}<AnchorLink to="/models/$id" params={{ id: p.modelId }}>{p.modelName || t("a deleted model")}</AnchorLink></> : t("ranked by priority")}
         {p.skipVisitedDays > 0 ? t(" · leaves out customers visited in the last {skipVisitedDays} days", { skipVisitedDays: p.skipVisitedDays }) : ""}
         {p.forecastId ? " · " + offerText(p) : ""}
       </>}

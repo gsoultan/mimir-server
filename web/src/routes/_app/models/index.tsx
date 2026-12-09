@@ -1,5 +1,5 @@
 import { Card, Chip, Group, Menu, ActionIcon, SegmentedControl, SimpleGrid, Table, Text, TextInput } from "@mantine/core";
-import { IconChartLine, IconDots, IconLayoutGrid, IconList, IconListCheck, IconPlayerPlay, IconPlus, IconSearch, IconTrophy, IconUpload } from "@tabler/icons-react";
+import { IconDots, IconLayoutGrid, IconList, IconListCheck, IconPlayerPlay, IconPlus, IconSearch, IconTrophy, IconUpload } from "@tabler/icons-react";
 import { useQueries, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useDeferredValue, useState } from "react";
@@ -11,9 +11,8 @@ import { AnchorLink, ButtonLink, MenuLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { StatusPill } from "../../../components/ui";
 import { ago, bytes } from "../../../lib/format";
-import { forecastModels, forecastState, forecastTone } from "../../../lib/forecasts";
 import { answerWord, rightWord } from "../../../lib/models";
-import { forecastKey, usedBySummary, useUsedBy } from "../../../lib/usedby";
+import { usedBySummary, useUsedBy } from "../../../lib/usedby";
 import { learnsWith } from "../../../lib/algorithms";
 import { t } from "../../../i18n";
 
@@ -45,17 +44,14 @@ function Models() {
   const [view, setView] = useState<"list" | "grid">(savedView);
   const q = useDeferredValue(query).trim().toLowerCase();
   const archOf = (m: Model) => archs.architectures.find((a) => a.name === m.architecture);
-  // An order forecast is one model made of two; its two parts show on its
-  // page, not here.
-  const parts = forecastModels(fdata.forecasts);
-  const models = data.models.filter((m) => !parts.has(m.id));
-  const forecastLook = (f: VisitForecast) => forecastTone(f) === "warn" || forecastTone(f) === "bad";
+  // An order forecast is a ready-made solution made of two models. Both
+  // show here, each saying which forecast it is part of.
+  const partOf = new Map(fdata.forecasts.flatMap((f) => [[f.chanceModelId, f], [f.amountModelId, f]] as const).filter(([id]) => id !== ""));
+  const models = data.models;
   const quality = useQueries({ queries: models.map((m) => ({ ...modelQuality(m.id), staleTime: 60_000 })) });
   const dropped = (i: number) => !!(quality[i]?.data?.dropped || quality[i]?.data?.dataChanged);
-  const looks = models.filter((_, i) => dropped(i)).length + fdata.forecasts.filter(forecastLook).length;
-  const total = models.length + fdata.forecasts.length;
-  const forecasts = fdata.forecasts.filter((f) => (filter === "all" || (filter === "look") === forecastLook(f)) && (!q || f.name.toLowerCase().includes(q)));
-
+  const looks = models.filter((_, i) => dropped(i)).length;
+  const total = models.length;
   const shown = models
     .map((m, i) => ({ m, i }))
     .filter(({ m, i }) => (filter === "all" || (filter === "look") === dropped(i)) && (!q || m.name.toLowerCase().includes(q) || m.description.toLowerCase().includes(q)));
@@ -105,24 +101,10 @@ function Models() {
             ]} />
           </Group>
 
-          {shown.length + forecasts.length === 0 ? (
+          {shown.length === 0 ? (
             <Text c="dimmed">{t("No model matches")}{query ? ` "${query}"` : t(" this filter")}.</Text>
           ) : view === "grid" ? (
             <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }}>
-              {forecasts.map((f) => (
-                <Card key={f.id} withBorder padding="lg" className="flex flex-col">
-                  <Group justify="space-between" wrap="nowrap" mb={4}>
-                    <AnchorLink fw={650} truncate to="/visits/forecasts/$id" params={{ id: f.id }} c="inherit">{f.name}</AnchorLink>
-                    <StatusPill tone={forecastTone(f)}>{forecastWord(f)}</StatusPill>
-                  </Group>
-                  <Text size="sm" c="dimmed">{t("Who will order")}</Text>
-                  <Text size="sm" mt="xs" lineClamp={2}>{t("Who will order in the coming days, and how much")}</Text>
-                  <Text size="xs" c="dimmed" mt="xs">{usedBySummary(usedBy.get(forecastKey(f.id))) || t("Nothing uses it yet")}</Text>
-                  <Group mt="md" gap="xs" className="mt-auto pt-3">
-                    <ButtonLink size="xs" variant="default" to="/visits/forecasts/$id" params={{ id: f.id }}>{t("Details")}</ButtonLink>
-                  </Group>
-                </Card>
-              ))}
               {shown.map(({ m, i }) => (
                 <Card key={m.id} withBorder padding="lg" className="flex flex-col">
                   <Group justify="space-between" wrap="nowrap" mb={4}>
@@ -131,6 +113,7 @@ function Models() {
                   </Group>
                   <Text size="sm" c="dimmed">{answerWord(archOf(m), m)} · {bytes(m.sizeBytes)}</Text>
                   <Text size="xs" c="dimmed">{t("Learns with: {kind}", { kind: learnsWith(archOf(m)) })}</Text>
+                  <PartOf forecast={partOf.get(m.id)} />
                   {m.description && <Text size="sm" mt="xs" lineClamp={2}>{m.description}</Text>}
                   <Text size="xs" c="dimmed" mt="xs">{t("Added")}{" "}{ago(m.createTime)}{usedBySummary(usedBy.get(m.id)) && ` · ${usedBySummary(usedBy.get(m.id))}`}</Text>
                   <Group mt="md" gap="xs" className="mt-auto pt-3">
@@ -156,38 +139,13 @@ function Models() {
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
-                  {forecasts.map((f) => (
-                    <Table.Tr key={f.id}>
-                      <Table.Td>
-                        <AnchorLink to="/visits/forecasts/$id" params={{ id: f.id }} c="inherit" fw={650}>{f.name}</AnchorLink>
-                        <Text size="xs" c="dimmed" lineClamp={1}>{t("Who will order in the coming days, and how much")}</Text>
-                      </Table.Td>
-                      <Table.Td visibleFrom="sm" c="dimmed">{t("Who will order")}</Table.Td>
-                      <Table.Td visibleFrom="md" c="dimmed">{t("Forecast")}</Table.Td>
-                      <Table.Td visibleFrom="md">{f.ready && f.chanceScore > 0 ? t("{n} of 100", { n: Math.round(f.chanceScore * 100) }) : <Text c="dimmed" span>–</Text>}</Table.Td>
-                      <Table.Td visibleFrom="lg"><UsedCell text={usedBySummary(usedBy.get(forecastKey(f.id)))} /></Table.Td>
-                      <Table.Td><StatusPill tone={forecastTone(f)}>{forecastWord(f)}</StatusPill></Table.Td>
-                      <Table.Td visibleFrom="md" c="dimmed">{ago(f.taughtTime ?? f.createTime)}</Table.Td>
-                      <Table.Td>
-                        <Menu position="bottom-end" withinPortal>
-                          <Menu.Target>
-                            <ActionIcon variant="subtle" color="gray" aria-label={t("More for {name}", { name: f.name })}><IconDots size={18} /></ActionIcon>
-                          </Menu.Target>
-                          <Menu.Dropdown>
-                            {canWrite && <MenuLink to="/visits/new" search={{ forecast: f.id }} leftSection={<IconChartLine size={16} />}>{t("Plan visits with it")}</MenuLink>}
-                            <MenuLink to="/visits/forecasts/$id" params={{ id: f.id }}>{t("Details")}</MenuLink>
-                          </Menu.Dropdown>
-                        </Menu>
-                      </Table.Td>
-                    </Table.Tr>
-                  ))}
                   {shown.map(({ m, i }) => {
                     const arch = archOf(m);
                     return (
                       <Table.Tr key={m.id}>
                         <Table.Td>
                           <AnchorLink to="/models/$id" params={{ id: m.id }} c="inherit" fw={650}>{m.name}</AnchorLink>
-                          <Text size="xs" c="dimmed" lineClamp={1}>{m.description || bytes(m.sizeBytes)}</Text>
+                          {partOf.has(m.id) ? <PartOf forecast={partOf.get(m.id)} /> : <Text size="xs" c="dimmed" lineClamp={1}>{m.description || bytes(m.sizeBytes)}</Text>}
                         </Table.Td>
                         <Table.Td visibleFrom="sm" c="dimmed">{answerWord(arch, m)}</Table.Td>
                         <Table.Td visibleFrom="md" c="dimmed"><Text size="sm" lineClamp={2}>{learnsWith(arch)}</Text></Table.Td>
@@ -220,10 +178,16 @@ function Models() {
   );
 }
 
-// forecastWord is an order forecast's status in a word or two, for the pill.
-function forecastWord(f: VisitForecast) {
-  const tone = forecastTone(f);
-  return tone === "ok" ? t("Ready") : tone === "busy" ? t("Learning") : tone === "idle" ? t("Not taught yet") : forecastState(f) === t("Not enough history yet") ? t("Needs more history") : t("Needs a look");
+// PartOf says a model is one of the two an order forecast taught, with a
+// link to the forecast.
+function PartOf({ forecast: f }: { forecast?: VisitForecast }) {
+  if (!f) return null;
+  return (
+    <Text size="xs" c="dimmed" lineClamp={1}>
+      {t("Part of the order forecast")}{" "}
+      <AnchorLink size="xs" to="/visits/forecasts/$id" params={{ id: f.id }}>{f.name}</AnchorLink>
+    </Text>
+  );
 }
 
 function UsedCell({ text }: { text: string }) {

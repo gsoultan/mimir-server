@@ -21,11 +21,12 @@ import (
 // Solution is one a person built: it reads rows from an upload (kept as a
 // file in the data folder) or a table dataset (DatasetID, a plain-text
 // reference, so deleting the dataset only makes the next run fail), asks
-// each row its questions, each answered by one model, works out its
-// combined answers, and writes the result as a CSV file. Steps holds the
-// questions and combined answers as jsonb; the models are named inside
-// it, not by a foreign key, so deleting a model never deletes a solution
-// and the next run says which model is gone.
+// each row its questions, each answered by a model, another solution or
+// an order forecast, works out its combined answers and shapes the
+// result: a table, a ranked list, a plan and so on. Steps holds all of
+// that as jsonb; what answers each question is named inside it, not by a
+// foreign key, so deleting a model never deletes a solution and the next
+// run says which model is gone. Its runs are SolutionRuns.
 type Solution struct {
 	Record
 	Named
@@ -34,38 +35,70 @@ type Solution struct {
 	About     string
 	DatasetID string
 	Steps     storm.JSON
-	Status    JobStatus
-	Error     string
-	Rows      int64
-	Done      int64
-	Failed    int64
-	// Columns are the result file's header.
-	Columns     []string
-	ResultBytes int64
-	CreatedBy   string
-	StartTime   *time.Time
-	EndTime     *time.Time
-	Runs        int64
+	CreatedBy string
 }
 
 func (s *Solution) Schema(t *storm.Table) {
 	t.Col(&s.About).Default("''")
 	t.Col(&s.DatasetID).Default("''")
 	t.Col(&s.Steps).Default("'{}'").ConvertFrom(storm.JSONText)
-	t.Col(&s.Error).Default("''")
-	t.Col(&s.Rows).Default("0")
-	t.Col(&s.Done).Default("0")
-	t.Col(&s.Failed).Default("0")
-	t.Col(&s.Columns).Default("'{}'")
-	t.Col(&s.ResultBytes).Default("0")
 	t.Col(&s.CreatedBy).Default("''").Immutable()
-	t.Col(&s.Runs).Default("0")
 	// A team's solutions, newest first; also the team key's index.
 	t.Col(&s.Team).NoIndex()
 	t.Index(&s.Team, storm.Desc(&s.CreateTime), storm.Desc(&s.ID))
-	// The queue: the oldest queued solution runs first; also finds what a
+}
+
+// SolutionRun is one run of a solution: over its saved rows, or over a
+// file an app sent for this run alone (Source "upload", kept in the data
+// folder next to its results). Its results are files too: every row with
+// its answers, and the shaped result, whose header is Columns.
+type SolutionRun struct {
+	Record
+	Solution Solution
+	// Source is "saved" (the solution's own rows) or "upload" (a file
+	// sent for this run).
+	Source string
+	Status JobStatus
+	Error  string
+	// Rows is how many rows it read; Done how many it has answered so
+	// far, Failed how many of those had a question it couldn't answer.
+	Rows   int64
+	Done   int64
+	Failed int64
+	// Columns are the result's header; Results how many rows the result
+	// has, Keys how many different ids, when the solution names an id
+	// column.
+	Columns     []string
+	Results     int64
+	Keys        int64
+	ResultBytes int64
+	// Notes are what the result's shape found besides its rows, such as
+	// each group's averages or how many rows a plan left out, as jsonb.
+	Notes     storm.JSON
+	CreatedBy string
+	StartTime *time.Time
+	EndTime   *time.Time
+}
+
+func (r *SolutionRun) Schema(t *storm.Table) {
+	t.Col(&r.Solution).OnDelete(storm.Cascade).NoIndex()
+	t.Col(&r.Source).Default("'saved'")
+	t.Col(&r.Error).Default("''")
+	t.Col(&r.Rows).Default("0")
+	t.Col(&r.Done).Default("0")
+	t.Col(&r.Failed).Default("0")
+	t.Col(&r.Columns).Default("'{}'")
+	t.Col(&r.Results).Default("0")
+	t.Col(&r.Keys).Default("0")
+	t.Col(&r.ResultBytes).Default("0")
+	t.Col(&r.Notes).Default("'{}'").ConvertFrom(storm.JSONText)
+	t.Col(&r.CreatedBy).Default("''").Immutable()
+	// A solution's runs, newest first; also the solution key's index.
+	t.Index(&r.Solution, storm.Desc(&r.CreateTime), storm.Desc(&r.ID))
+	// The queue: the oldest queued run goes first; also finds what a
 	// restart left running.
-	t.Index(&s.Status, &s.CreateTime, &s.ID)
+	t.Index(&r.Status, &r.CreateTime, &r.ID)
 	t.Check(storm.RawSQL(between("status", JobQueued, JobCancelled)))
-	t.Check(storm.RawSQL(`rows >= 0 AND done >= 0 AND failed >= 0`))
+	t.Check(storm.RawSQL(`source IN ('saved', 'upload')`))
+	t.Check(storm.RawSQL(`rows >= 0 AND done >= 0 AND failed >= 0 AND results >= 0 AND keys >= 0`))
 }

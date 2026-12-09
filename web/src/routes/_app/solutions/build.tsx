@@ -1,19 +1,22 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, SegmentedControl, Select, Stack, Table, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
-import { IconAlertCircle, IconCircleCheck, IconCircleDashed, IconCube, IconMath, IconPlayerPlay, IconPlus, IconTrash, IconBolt } from "@tabler/icons-react";
+import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, SegmentedControl, Select, Stack, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
+import { IconAlertCircle, IconChartLine, IconCircleCheck, IconCircleDashed, IconCube, IconMath, IconPlayerPlay, IconPlus, IconSparkles, IconTrash, IconBolt } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { z } from "zod";
 
 import { message } from "../../../api/client";
-import { SolutionService, type CheckSolutionResponse, type ModelFit, type TrySolutionResponse } from "../../../api/gen/mimir/v1/solution_pb";
+import { SolutionService, type CheckSolutionResponse, type ModelFit, type SolutionResult, type TrySolutionResponse } from "../../../api/gen/mimir/v1/solution_pb";
 import { DatasetKind } from "../../../api/gen/mimir/v1/training_pb";
-import { getSolution, listDatasets, listModels, listSolutions } from "../../../api/queries";
+import { getSolution, listDatasets, listModels, listSolutions, listVisitForecasts } from "../../../api/queries";
 import { CsvDrop, type CsvFile } from "../../../components/CsvDrop";
 import { Page } from "../../../components/Page";
+import { emptyResult, ResultShape, resultMissing, shapeIcon, type Result } from "../../../components/ResultShape";
+import { shapeTitle, SolutionResultView } from "../../../components/SolutionResult";
 import { t } from "../../../i18n";
 import { opNames } from "../../../lib/builtSteps";
+import { forecastModels } from "../../../lib/forecasts";
 
 // The builder: the four steps of a solution, about anything. It makes a
 // new one, or changes the one ?id names.
@@ -23,12 +26,17 @@ export const Route = createFileRoute("/_app/solutions/build")({
   loader: ({ context, deps }) => Promise.all([
     context.queryClient.ensureQueryData(listModels),
     context.queryClient.ensureQueryData(listDatasets),
+    context.queryClient.ensureQueryData(listSolutions),
+    context.queryClient.ensureQueryData(listVisitForecasts),
     deps.id ? context.queryClient.ensureQueryData(getSolution(deps.id)) : null,
   ]),
   component: Build,
 });
 
-type Question = { key: number; label: string; modelId: string; matches: Record<string, string> };
+// A question is answered by a model, another solution or an order
+// forecast; by is "model:<id>", "solution:<id>" or "forecast:<id>".
+type Question = { key: number; label: string; by: string; matches: Record<string, string> };
+type Candidate = { by: string; name: string; group: string };
 type Rule = { label: string; column: string; op: string; value: string };
 type Combine = { key: number; name: string; how: "math" | "rules"; math: string; rules: Rule[]; otherwise: string };
 
@@ -41,7 +49,9 @@ function Build() {
   const queryClient = useQueryClient();
   const { data: models } = useSuspenseQuery(listModels);
   const { data: datasets } = useSuspenseQuery(listDatasets);
-  const editing = Route.useLoaderData()[2]?.solution;
+  const { data: built } = useSuspenseQuery(listSolutions);
+  const { data: fdata } = useSuspenseQuery(listVisitForecasts);
+  const editing = Route.useLoaderData()[4]?.solution;
 
   const [name, setName] = useState(editing?.name ?? "");
   const [about, setAbout] = useState(editing?.about ?? "");
@@ -49,9 +59,13 @@ function Build() {
   const [file, setFile] = useState<CsvFile>();
   const [datasetId, setDatasetId] = useState(editing?.datasetId ?? "");
   const [questions, setQuestions] = useState<Question[]>(() =>
-    (editing?.steps?.questions ?? []).map((q) => ({ key: nextKey++, label: q.label, modelId: q.modelId, matches: { ...q.matches } })));
+    (editing?.steps?.questions ?? []).map((q) => ({
+      key: nextKey++, label: q.label, matches: { ...q.matches },
+      by: q.solutionId ? `solution:${q.solutionId}` : q.forecastId ? `forecast:${q.forecastId}` : `model:${q.modelId}`,
+    })));
   const [combines, setCombines] = useState<Combine[]>(() =>
     (editing?.steps?.combines ?? []).map((c) => ({ key: nextKey++, name: c.name, how: c.math ? "math" : "rules", math: c.math, rules: c.rules.map((r) => ({ ...r })), otherwise: c.otherwise })));
+  const [result, setResult] = useState<Result>(() => resultOf(editing?.steps?.result));
   const [tried, setTried] = useState<TrySolutionResponse>();
 
   // The rows, as the requests send them: new ones, or the saved ones.
@@ -60,33 +74,54 @@ function Build() {
   const hasRows = !!rows || savedRows;
   const rowsKey = rows ? (rows.csv ? `f:${file?.name}:${file?.csv.length}` : `d:${rows.datasetId}`) : savedRows ? `s:${id}` : "";
 
-  // Every model but language ones is checked against the rows; those that
-  // don't read table rows come back as not fitting.
-  const candidates = useMemo(() => models.models.filter((m) => !m.language).slice(0, 200), [models]);
+  // Every model but language ones, every other solution and every order
+  // forecast is checked against the rows; those that can't read them come
+  // back as not fitting. An order forecast's own two models are asked
+  // through the forecast.
+  const candidates = useMemo((): Candidate[] => {
+    const parts = forecastModels(fdata.forecasts);
+    return [
+      ...models.models.filter((m) => !m.language && !parts.has(m.id)).slice(0, 200).map((m) => ({ by: `model:${m.id}`, name: m.name, group: t("Models") })),
+      ...built.solutions.filter((x) => x.id !== id).slice(0, 50).map((x) => ({ by: `solution:${x.id}`, name: x.name, group: t("Your solutions") })),
+      ...fdata.forecasts.slice(0, 50).map((f) => ({ by: `forecast:${f.id}`, name: f.name, group: t("Order forecasts") })),
+    ];
+  }, [models, built, fdata, id]);
   const check = useMutation(SolutionService.method.checkSolution);
   const [fit, setFit] = useState<CheckSolutionResponse>();
   useEffect(() => {
     setFit(undefined); setTried(undefined);
     if (!rowsKey) return;
-    check.mutate({ rows, solutionId: savedRows ? id : "", modelIds: candidates.map((m) => m.id) }, { onSuccess: setFit });
+    const ids = (kind: string) => candidates.filter((c) => c.by.startsWith(kind + ":")).map((c) => c.by.slice(kind.length + 1));
+    check.mutate({ rows, solutionId: savedRows ? id : "", modelIds: ids("model"), solutionIds: ids("solution"), forecastIds: ids("forecast") }, { onSuccess: setFit });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowsKey]);
-  const fits = useMemo(() => new Map((fit?.fits ?? []).map((f) => [f.modelId, f])), [fit]);
+  const fits = useMemo(() => new Map((fit?.fits ?? []).map((f) => [`${f.kind || "model"}:${f.modelId}`, f])), [fit]);
   const listColumns = fit?.columns ?? [];
 
   // Columns a combined answer can read: the list's and every answer's.
-  const answerColumns = questions.flatMap((q) => {
-    const f = fits.get(q.modelId);
-    if (!q.label.trim()) return [];
-    return f?.answers === "label" ? [q.label.trim(), `${q.label.trim()} confidence`] : [q.label.trim()];
-  });
+  // The first answer takes the question's name; the rest add theirs.
+  const namesOf = (q: Question) => {
+    const label = q.label.trim();
+    if (!label) return [];
+    return [label, ...(fits.get(q.by)?.adds ?? []).map((a) => `${label} ${a}`)];
+  };
+  const answerColumns = questions.flatMap(namesOf);
+  const combineNames = combines.map((c) => c.name.trim()).filter(Boolean);
   const columnsFor = (upTo: number) => [...listColumns, ...answerColumns, ...combines.slice(0, upTo).map((c) => c.name.trim()).filter(Boolean)];
+  const allColumns = [...listColumns, ...answerColumns, ...combineNames];
 
   const steps = () => ({
-    questions: questions.map((q) => ({ label: q.label.trim(), modelId: q.modelId, matches: Object.fromEntries(Object.entries(q.matches).filter(([, v]) => v)) })),
+    questions: questions.map((q) => {
+      const [kind, ref] = split(q.by);
+      return {
+        label: q.label.trim(), matches: Object.fromEntries(Object.entries(q.matches).filter(([, v]) => v)),
+        modelId: kind === "model" ? ref : "", solutionId: kind === "solution" ? ref : "", forecastId: kind === "forecast" ? ref : "",
+      };
+    }),
     combines: combines.map((c) => c.how === "math"
       ? { name: c.name.trim(), math: c.math, rules: [], otherwise: "" }
       : { name: c.name.trim(), math: "", rules: c.rules, otherwise: c.otherwise }),
+    result: { ...result, sums: result.sums.filter((x) => x.how === "count" || x.column), people: result.people.filter((p) => p.name.trim()), rules: result.rules.filter((r) => r.column) },
   });
   const trySol = useMutation(SolutionService.method.trySolution, { onSuccess: setTried });
   const create = useMutation(SolutionService.method.createSolution);
@@ -103,7 +138,8 @@ function Build() {
     else create.mutate({ name, about, rows, steps: steps() }, { onSuccess: (r) => done(r.solution!.id) });
   };
 
-  const ready = hasRows && name.trim() !== "" && questions.length > 0 && questions.every((q) => q.label.trim() && q.modelId);
+  const missing = resultMissing(result);
+  const ready = hasRows && name.trim() !== "" && questions.length > 0 && questions.every((q) => q.label.trim() && q.by) && !missing;
   // "a machine" reads "each machine" in the second step.
   const rowWord = about.trim().replace(/^(a|an|the)\s+/i, "") || t("row");
   const tables = datasets.datasets.filter((d) => d.kind === DatasetKind.TABLE).map((d) => ({ value: d.id, label: d.name }));
@@ -138,7 +174,7 @@ function Build() {
                 { value: "dataset", label: t("One of your datasets") },
               ]} />
               {source === "upload"
-                ? <CsvDrop file={file} onFile={setFile} hint={editing?.source === "upload" ? t("Keeps the file you uploaded before. Drop a new one to replace it.") : t("A .csv file with a header row.")} />
+                ? <CsvDrop file={file} onFile={setFile} sheets hint={editing?.source === "upload" ? t("Keeps the file you uploaded before. Drop a new one to replace it.") : t("A .csv or .xlsx file with a header row.")} />
                 : <Select placeholder={t("Pick a table dataset")} data={tables} value={datasetId || null} onChange={(v) => setDatasetId(v ?? "")} searchable
                     nothingFoundMessage={t("No table datasets yet.")} />}
               {check.isPending && <Group gap="xs"><Loader size="xs" /><Text size="sm" c="dimmed">{t("Reading the list…")}</Text></Group>}
@@ -152,17 +188,17 @@ function Build() {
             </Stack>
           </StepCard>
 
-          <StepCard n={2} done={questions.length > 0 && questions.every((q) => q.label && q.modelId)} title={t("Ask about each {about}", { about: rowWord })}
-            hint={t("Each question is answered by one of your models. A later question can use an earlier answer.")}>
+          <StepCard n={2} done={questions.length > 0 && questions.every((q) => q.label && q.by)} title={t("Ask about each {about}", { about: rowWord })}
+            hint={t("Each question is answered by one of your models, another of your solutions, or an order forecast. A later question can use an earlier answer.")}>
             <Stack gap="sm">
               {questions.map((q, i) => (
-                <QuestionCard key={q.key} q={q} index={i} fits={fits} candidates={candidates} listColumns={[...listColumns, ...answerColumns.slice(0, i)]} hasFit={!!fit}
+                <QuestionCard key={q.key} q={q} index={i} fits={fits} candidates={candidates} listColumns={[...listColumns, ...questions.slice(0, i).flatMap(namesOf)]} hasFit={!!fit}
                   onChange={(next) => setQuestions((qs) => qs.map((x) => x.key === q.key ? next : x))}
                   onRemove={() => setQuestions((qs) => qs.filter((x) => x.key !== q.key))} />
               ))}
               <Group>
                 <Button variant="default" leftSection={<IconPlus size={16} />}
-                  onClick={() => setQuestions((qs) => [...qs, { key: nextKey++, label: "", modelId: "", matches: {} }])}>{t("Add a question")}</Button>
+                  onClick={() => setQuestions((qs) => [...qs, { key: nextKey++, label: "", by: "", matches: {} }])}>{t("Add a question")}</Button>
               </Group>
             </Stack>
           </StepCard>
@@ -184,8 +220,11 @@ function Build() {
             </Stack>
           </StepCard>
 
-          <StepCard n={4} done={false} title={t("Send it on")}
-            hint={t("Every run's results are on the solution's page, as a file to download, and for apps by API. Webhooks, alerts and running on a schedule come next.")} />
+          <StepCard n={4} done={!missing && questions.length > 0} title={t("Show the result as: {shape}", { shape: shapeTitle(result.shape).toLowerCase() })}
+            hint={t("How the answers come out: every row, a ranked list, a summary, alerts, a plan for people and more. Every result downloads as Excel, CSV, JSON or a PDF report, and apps get it by API.")}>
+            <ResultShape value={result} onChange={setResult} listColumns={listColumns} answers={[...answerColumns, ...combineNames]} all={allColumns} />
+            {missing && questions.length > 0 && <Text size="sm" c="orange">{missing}</Text>}
+          </StepCard>
         </Stack>
 
         <Stack gap="md" className="lg:sticky lg:top-4">
@@ -193,8 +232,8 @@ function Build() {
             <Text fw={650}>{t("How it fits together")}</Text>
             <Text size="sm" c="dimmed" mb="sm">{fit ? t("We checked each model against your list.") : t("Bring a list to check your models against it.")}</Text>
             <Stack gap="xs">
-              {questions.filter((q) => q.modelId).map((q) => {
-                const f = fits.get(q.modelId);
+              {questions.filter((q) => q.by).map((q) => {
+                const f = fits.get(q.by);
                 const missing = (f?.missing ?? []).filter((m) => !q.matches[m]);
                 const ok = f?.fits && missing.length === 0;
                 return (
@@ -209,14 +248,21 @@ function Build() {
               {questions.length === 0 && <Text size="sm" c="dimmed">{t("Add a question to see how it fits.")}</Text>}
             </Stack>
           </Card>
-          {(tried || trySol.error) && (
-            <Card withBorder padding="lg" radius="lg">
-              <Text fw={650} mb="xs">{t("Last try")}</Text>
-              {trySol.error ? <Alert color="red" icon={<IconAlertCircle />}>{message(trySol.error)}</Alert> : tried && <TryTable tried={tried} />}
-            </Card>
-          )}
+          <Card withBorder padding="lg" radius="lg">
+            <Group gap="xs" wrap="nowrap" mb={4}>
+              <ThemeIcon variant="light" size={30} radius="md">{(() => { const I = shapeIcon(result.shape); return <I size={18} />; })()}</ThemeIcon>
+              <Text fw={650}>{shapeTitle(result.shape)}</Text>
+            </Group>
+            <Text size="sm" c="dimmed">{t("Try it on 20 rows to see the result before you save.")}</Text>
+          </Card>
         </Stack>
       </div>
+      {(tried || trySol.error) && (
+        <Card withBorder padding="lg" radius="lg">
+          <Text fw={650} fz="lg" mb="xs">{t("Last try")}</Text>
+          {trySol.error ? <Alert color="red" icon={<IconAlertCircle />}>{message(trySol.error)}</Alert> : tried && <Tried tried={tried} result={steps().result} />}
+        </Card>
+      )}
     </Page>
   );
 }
@@ -240,24 +286,33 @@ function StepCard({ n, done, title, hint, children }: { n: number; done: boolean
   );
 }
 
-const answerWords = (a: string) => a === "label" ? t("Picks a label") : a === "number" ? t("A number") : a === "ranked" ? t("A ranked list") : a === "several" ? t("Several numbers") : a === "details" ? t("Details from text") : "";
+const answerWords = (a: string) => a === "label" ? t("Picks a label") : a === "number" ? t("A number") : a === "ranked" ? t("A ranked list") : a === "several" ? t("Several numbers") : a === "details" ? t("Details from text")
+  : a === "solution" ? t("Another solution's answers") : a === "forecast" ? t("Expected order, chance and amount") : "";
+
+const split = (by: string) => { const i = by.indexOf(":"); return [by.slice(0, i), by.slice(i + 1)] as const; };
+const kindIcon = (by: string) => by.startsWith("solution:") ? <IconSparkles size={16} /> : by.startsWith("forecast:") ? <IconChartLine size={16} /> : <IconCube size={16} />;
 
 function QuestionCard({ q, index, fits, candidates, listColumns, hasFit, onChange, onRemove }: {
-  q: Question; index: number; fits: Map<string, ModelFit>; candidates: { id: string; name: string }[]; listColumns: string[]; hasFit: boolean;
+  q: Question; index: number; fits: Map<string, ModelFit>; candidates: Candidate[]; listColumns: string[]; hasFit: boolean;
   onChange: (q: Question) => void; onRemove: () => void;
 }) {
-  const f = fits.get(q.modelId);
-  // Models that fit come first; those that don't read table rows can't be picked.
-  const options = candidates.map((m) => {
-    const mf = fits.get(m.id);
-    return { value: m.id, label: m.name, disabled: hasFit && !!mf && !mf.fits, fit: mf };
-  }).sort((a, b) => Number(a.disabled) - Number(b.disabled));
-  const pick = (id: string | null) => {
-    const mf = id ? fits.get(id) : undefined;
+  const f = fits.get(q.by);
+  // In each group, what fits comes first; what can't read the list can't
+  // be picked.
+  const groups = [...new Set(candidates.map((c) => c.group))].map((group) => ({
+    group,
+    items: candidates.filter((c) => c.group === group).map((c) => {
+      const cf = fits.get(c.by);
+      const disabled = hasFit && !!cf && !cf.fits;
+      return { value: c.by, label: disabled ? t("{name} · {why}", { name: c.name, why: cf.why ? shortWhy(cf) : t("doesn't fit") }) : c.name, disabled };
+    }).sort((a, b) => Number(a.disabled) - Number(b.disabled)),
+  })).filter((g) => g.items.length > 0);
+  const pick = (by: string | null) => {
+    const cf = by ? fits.get(by) : undefined;
     // A missing column with a likely match starts matched to it.
     const matches: Record<string, string> = {};
-    (mf?.missing ?? []).forEach((m, i) => { if (mf?.suggestions[i]) matches[m] = mf.suggestions[i]; });
-    onChange({ ...q, modelId: id ?? "", matches, label: q.label || (mf?.modelName ?? "") });
+    (cf?.missing ?? []).forEach((m, i) => { if (cf?.suggestions[i]) matches[m] = cf.suggestions[i]; });
+    onChange({ ...q, by: by ?? "", matches, label: q.label || (cf?.modelName ?? candidates.find((c) => c.by === by)?.name ?? "") });
   };
   return (
     <Card withBorder padding="md" radius="md">
@@ -266,9 +321,8 @@ function QuestionCard({ q, index, fits, candidates, listColumns, hasFit, onChang
           <div className="grid min-w-0 flex-1 gap-3 sm:grid-cols-2">
             <TextInput label={t("Question {n}", { n: index + 1 })} placeholder={t("Will it fail in the next 7 days?")} value={q.label} maxLength={80}
               onChange={(e) => onChange({ ...q, label: e.currentTarget.value })} />
-            <Select label={t("Answered by")} placeholder={t("Pick a model")} searchable value={q.modelId || null} onChange={pick}
-              data={options.map(({ value, label, disabled }) => ({ value, label: disabled ? t("{name} · doesn't fit", { name: label }) : label, disabled }))}
-              nothingFoundMessage={t("No models match.")} leftSection={<IconCube size={16} />} />
+            <Select label={t("Answered by")} placeholder={t("A model, solution or forecast")} searchable value={q.by || null} onChange={pick}
+              data={groups} nothingFoundMessage={t("Nothing matches.")} leftSection={kindIcon(q.by)} />
           </div>
           <Tooltip label={t("Remove this question")}>
             <ActionIcon variant="subtle" color="gray" mt={24} aria-label={t("Remove this question")} onClick={onRemove}><IconTrash size={16} /></ActionIcon>
@@ -352,6 +406,45 @@ function CombineCard({ c, columns, onChange, onRemove }: { c: Combine; columns: 
   );
 }
 
+// shortWhy is why something can't answer the list, in a few words for
+// the picker.
+function shortWhy(f: ModelFit): string {
+  if (f.kind === "solution") return t("asks this one");
+  if (f.kind === "forecast") return t("not taught yet");
+  return t("doesn't read table rows");
+}
+
+// resultOf is a saved result's settings, ready to change.
+function resultOf(r?: SolutionResult): Result {
+  const out = emptyResult();
+  if (!r) return out;
+  return {
+    ...out, shape: r.shape || "table", key: r.key, main: r.main, keep: [...r.keep], by: r.by, ascending: r.ascending, top: r.top, groupBy: r.groupBy,
+    sums: r.sums.map((x) => ({ name: x.name, how: x.how, column: x.column })), rules: r.rules.map((x) => ({ label: x.label, column: x.column, op: x.op, value: x.value })),
+    people: r.people.map((p) => ({ name: p.name, match: p.match, limit: p.limit })), matchColumn: r.matchColumn, start: r.start,
+    days: r.days || out.days, weekdays: r.weekdays.length ? [...r.weekdays] : out.weekdays, perDay: r.perDay || out.perDay,
+    item: r.item, date: r.date, every: r.every || out.every, ahead: r.ahead || out.ahead, value: r.value, count: r.count || out.count, using: [...r.using],
+  };
+}
+
+// Tried shows a try: the result as it will look, and every answer for
+// each row tried.
+function Tried({ tried, result }: { tried: TrySolutionResponse; result: Result }) {
+  const [tab, setTab] = useState<string | null>("result");
+  return (
+    <Tabs value={tab} onChange={setTab}>
+      <Tabs.List mb="md">
+        <Tabs.Tab value="result">{t("The result")}</Tabs.Tab>
+        <Tabs.Tab value="rows">{tried.rows.length === 1 ? t("1 row answered") : t("{n} rows answered", { n: tried.rows.length })}</Tabs.Tab>
+      </Tabs.List>
+      <Tabs.Panel value="result">
+        <SolutionResultView result={result as unknown as SolutionResult} data={{ columns: tried.resultColumns, rows: tried.result.map((r) => r.values), notes: tried.notes }} />
+      </Tabs.Panel>
+      <Tabs.Panel value="rows"><TryTable tried={tried} /></Tabs.Panel>
+    </Tabs>
+  );
+}
+
 // TryTable shows a try's rows: a few of the list's columns, then every
 // answer.
 function TryTable({ tried }: { tried: TrySolutionResponse }) {
@@ -359,18 +452,15 @@ function TryTable({ tried }: { tried: TrySolutionResponse }) {
   const own = tried.columns.length - added;
   const show = [...Array(Math.min(own, 2)).keys(), ...Array.from({ length: added }, (_, i) => own + i)];
   return (
-    <Stack gap="xs">
-      <Text size="sm" c="dimmed">{tried.rows.length === 1 ? t("1 row answered") : t("{n} rows answered", { n: tried.rows.length })}</Text>
-      <Table.ScrollContainer minWidth={360} maxHeight={420}>
-        <Table fz="xs" striped stickyHeader>
-          <Table.Thead><Table.Tr>{show.map((i) => <Table.Th key={i} className="whitespace-nowrap">{tried.columns[i]}</Table.Th>)}</Table.Tr></Table.Thead>
-          <Table.Tbody>
-            {tried.rows.map((r, j) => (
-              <Table.Tr key={j}>{show.map((i) => <Table.Td key={i} className={i >= own ? "font-semibold" : undefined}>{r.values[i]}</Table.Td>)}</Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </Table.ScrollContainer>
-    </Stack>
+    <Table.ScrollContainer minWidth={360} maxHeight={480}>
+      <Table fz="xs" striped stickyHeader>
+        <Table.Thead><Table.Tr>{show.map((i) => <Table.Th key={i} className="whitespace-nowrap">{tried.columns[i]}</Table.Th>)}</Table.Tr></Table.Thead>
+        <Table.Tbody>
+          {tried.rows.map((r, j) => (
+            <Table.Tr key={j}>{show.map((i) => <Table.Td key={i} className={i >= own ? "font-semibold" : undefined}>{r.values[i]}</Table.Td>)}</Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Table.ScrollContainer>
   );
 }

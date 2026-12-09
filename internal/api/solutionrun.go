@@ -13,14 +13,17 @@
 package api
 
 import (
-	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,19 +33,28 @@ import (
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
 	"github.com/gsoultan/mimir-server/internal/arch"
+	"github.com/gsoultan/mimir-server/internal/ask"
+	"github.com/gsoultan/mimir-server/internal/forecast"
+	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/store"
 )
 
 // A solution built by a person reads a list of rows, asks each row its
-// questions in order (each answered by one model, through the same
-// rowAsker scorings use), works out its combined answers and writes one
-// CSV of the rows with every answer next to them.
+// questions in order (each answered by a model through the rowAsker
+// scorings use, by another solution, or by an order forecast), works out
+// its combined answers, and then shapes the result (solutionshape.go).
 
 const (
 	// solutionTryRows is how many rows TrySolution answers.
 	solutionTryRows = 20
 	// maxAnswerRows is how many rows one AnswerSolution call may send.
 	maxAnswerRows = 100
+	// maxSolutionDepth is how deep solutions may ask solutions: one that
+	// asks one that asks a third.
+	maxSolutionDepth = 3
+	// forecastQuestionDays is the window an order forecast question asks
+	// about: will they order in the next 30 days, and how much.
+	forecastQuestionDays = 30
 )
 
 // answersOf names how architecture a answers, for people and the builder.
@@ -62,6 +74,93 @@ func answersOf(a arch.Architecture) string {
 	return ""
 }
 
+// stepSource finds what answers a solution's questions, for one team:
+// models, other solutions and order forecasts. Forecasts are read once.
+type stepSource struct {
+	team      string
+	model     func(id string) (store.Model, error)
+	solution  func(id string) (store.Solution, error)
+	forecasts map[string]*planForecast
+	failures  map[string]string
+	forecast  func(id string) (*planForecast, string)
+	mu        sync.Mutex
+}
+
+// sourceFor returns a stepSource for team.
+func (s *Service) sourceFor(ctx context.Context, team string) *stepSource {
+	src := &stepSource{team: team, forecasts: map[string]*planForecast{}, failures: map[string]string{}}
+	src.model = func(id string) (store.Model, error) {
+		m, err := s.store.Get(ctx, id)
+		if err == nil && m.TeamID != team {
+			err = store.ErrNotFound
+		}
+		return m, err
+	}
+	src.solution = func(id string) (store.Solution, error) {
+		sol, err := s.store.GetSolution(ctx, id)
+		if err == nil && sol.TeamID != team {
+			err = store.ErrNotFound
+		}
+		return sol, err
+	}
+	src.forecast = func(id string) (*planForecast, string) {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		if f, ok := src.forecasts[id]; ok {
+			return f, src.failures[id]
+		}
+		fc, err := s.store.GetVisitForecast(ctx, id)
+		if err != nil || fc.TeamID != team {
+			src.forecasts[id], src.failures[id] = nil, "The order forecast was deleted. Pick another one."
+			return nil, src.failures[id]
+		}
+		f, why := s.histories.get(fc, func() (*planForecast, string) { return s.planForecastOf(ctx, fc) })
+		src.forecasts[id], src.failures[id] = f, why
+		return f, why
+	}
+	return src
+}
+
+// historyCache keeps order forecasts made ready to answer for a few
+// minutes, so an app asking about a few rows at a time doesn't read the
+// whole order history each time.
+type historyCache struct {
+	mu   sync.Mutex
+	kept map[string]keptForecast
+}
+
+type keptForecast struct {
+	f      *planForecast
+	taught time.Time
+	at     time.Time
+}
+
+// historyFresh is how long a forecast made ready is kept.
+const historyFresh = 5 * time.Minute
+
+func (c *historyCache) get(fc store.VisitForecast, load func() (*planForecast, string)) (*planForecast, string) {
+	c.mu.Lock()
+	k, ok := c.kept[fc.ID]
+	c.mu.Unlock()
+	if ok && k.taught.Equal(fc.TaughtAt) && time.Since(k.at) < historyFresh {
+		return k.f, ""
+	}
+	f, why := load()
+	if why != "" {
+		return nil, why
+	}
+	c.mu.Lock()
+	if c.kept == nil {
+		c.kept = map[string]keptForecast{}
+	}
+	if len(c.kept) > 16 {
+		clear(c.kept)
+	}
+	c.kept[fc.ID] = keptForecast{f: f, taught: fc.TaughtAt, at: time.Now()}
+	c.mu.Unlock()
+	return f, ""
+}
+
 // planQuestion is one question ready to ask: its rowAsker and the names
 // of the columns its answers fill (without its problem column).
 type planQuestion struct {
@@ -75,28 +174,43 @@ type solutionPlan struct {
 	header    []string
 	questions []planQuestion
 	combines  []combiner
-	// columns is the result's header: the list's columns, every answer's,
+	// columns is every row's header: the list's columns, every answer's,
 	// every combined answer's, then colProblem.
 	columns []string
+	// main is the column that is the answer.
+	main string
 }
 
 // added is how many columns the plan adds after the list's own.
 func (p solutionPlan) added() int { return len(p.columns) - len(p.header) }
 
-// planSolution makes steps ready for a list with header. model returns a
-// question's model; failure says, for people, what's wrong.
-func (s *Service) planSolution(ctx context.Context, header []string, st store.SolutionSteps, model func(id string) (store.Model, error)) (solutionPlan, string) {
+// planSolution makes steps ready for a list with header; depth is how
+// deep it is (1 for a solution itself) and path the solutions above it.
+// failure says, for people, what's wrong.
+func (s *Service) planSolution(ctx context.Context, header []string, st store.SolutionSteps, src *stepSource, depth int, path []string) (solutionPlan, string) {
 	p := solutionPlan{header: header}
 	known := append([]string(nil), header...)
 	for _, q := range st.Questions {
-		m, err := model(q.ModelID)
-		if err != nil {
-			return p, fmt.Sprintf("The model for %q was deleted. Pick another one.", q.Label)
-		}
 		// A later question reads the list and every earlier answer.
-		ra, failure := s.newRowAsker(ctx, m, known, q.Matches)
+		var ra rowAsker
+		var failure string
+		switch {
+		case q.SolutionID != "":
+			ra, failure = s.solutionAsker(ctx, q, known, src, depth, path)
+		case q.ForecastID != "":
+			ra, failure = s.forecastAsker(ctx, q, known, src)
+		default:
+			m, err := src.model(q.ModelID)
+			if err != nil {
+				return p, fmt.Sprintf("The model for %q was deleted. Pick another one.", q.Label)
+			}
+			ra, failure = s.newRowAsker(ctx, m, known, q.Matches)
+			if failure != "" {
+				failure = fmt.Sprintf("%s: %s", q.Label, failure)
+			}
+		}
 		if failure != "" {
-			return p, fmt.Sprintf("%s: %s", q.Label, failure)
+			return p, failure
 		}
 		pq := planQuestion{label: q.Label, q: ra}
 		for i, c := range ra.added[:len(ra.added)-1] {
@@ -122,7 +236,167 @@ func (s *Service) planSolution(ctx context.Context, header []string, st store.So
 		p.combines = append(p.combines, cb)
 	}
 	p.columns = append(known, unique(known, colProblem))
+	p.main = mainColumn(st, p.columns[len(header):len(p.columns)-1])
 	return p, ""
+}
+
+// mainColumn is the column of added that is the answer: the one the
+// result names, else the last combined answer, else the first question's.
+func mainColumn(st store.SolutionSteps, added []string) string {
+	if m := st.Result.Main; m != "" {
+		for _, c := range added {
+			if strings.EqualFold(c, m) {
+				return c
+			}
+		}
+	}
+	if n := len(st.Combines); n > 0 {
+		for _, c := range added {
+			if strings.EqualFold(c, st.Combines[n-1].Name) {
+				return c
+			}
+		}
+	}
+	if len(added) > 0 {
+		return added[0]
+	}
+	return ""
+}
+
+// solutionAsker asks another solution about each row: its answers, with
+// its main answer first, and a problem cell. Its own columns come from the
+// list or earlier answers of the same name, or the ones q matches.
+func (s *Service) solutionAsker(ctx context.Context, q store.SolutionQuestion, known []string, src *stepSource, depth int, path []string) (rowAsker, string) {
+	sub, err := src.solution(q.SolutionID)
+	if err != nil {
+		return rowAsker{}, fmt.Sprintf("The solution for %q was deleted. Pick another one.", q.Label)
+	}
+	if slices.Contains(path, sub.ID) {
+		return rowAsker{}, fmt.Sprintf("%q asks %s, which asks it back. A solution can't ask itself.", q.Label, sub.Name)
+	}
+	if depth >= maxSolutionDepth {
+		return rowAsker{}, fmt.Sprintf("%q asks %s, which goes more than %d solutions deep. Ask its models directly instead.", q.Label, sub.Name, maxSolutionDepth)
+	}
+	// The other solution reads the list's columns under its own names.
+	header := slices.Clone(known)
+	for want, from := range q.Matches {
+		if i := slices.Index(known, from); i >= 0 && want != "" && !slices.Contains(known, want) {
+			header[i] = want
+		}
+	}
+	sp, failure := s.planSolution(ctx, header, sub.Steps, src, depth+1, append(slices.Clone(path), sub.ID))
+	if failure != "" {
+		return rowAsker{}, fmt.Sprintf("%s (in %s): %s", q.Label, sub.Name, failure)
+	}
+	added := sp.columns[len(header) : len(sp.columns)-1]
+	order := make([]int, 0, len(added))
+	for i, c := range added {
+		if c == sp.main {
+			order = append([]int{i}, order...)
+		} else {
+			order = append(order, i)
+		}
+	}
+	names := make([]string, 0, len(added)+1)
+	for _, i := range order {
+		names = append(names, added[i])
+	}
+	names = append(names, colProblem)
+	n := len(header)
+	return rowAsker{added: names, ask: func(row []string) asked {
+		out, bad := sp.answer(row[:min(len(row), n)])
+		cells := make([]string, 0, len(names))
+		for _, i := range order {
+			cells = append(cells, out[n+i])
+		}
+		return asked{cells: append(cells, out[len(out)-1]), bad: bad}
+	}}, ""
+}
+
+// forecastColumns are what an order forecast question adds after its
+// main answer, the expected sales.
+var forecastColumns = []string{"chance", "amount", "why"}
+
+// forecastAsker asks an order forecast about each row's customer: what
+// they are expected to order in the next forecastQuestionDays days (the
+// chance times the amount), the chance, the amount and why.
+func (s *Service) forecastAsker(ctx context.Context, q store.SolutionQuestion, known []string, src *stepSource) (rowAsker, string) {
+	f, why := src.forecast(q.ForecastID)
+	if why != "" {
+		return rowAsker{}, fmt.Sprintf("%s: %s", q.Label, why)
+	}
+	id := slices.Index(known, cmpOr(q.Matches[forecast.ColCustomer], forecast.ColCustomer))
+	if id < 0 {
+		id = slices.Index(known, suggest(known, forecast.ColCustomer))
+	}
+	if id < 0 {
+		return rowAsker{}, fmt.Sprintf("%s: pick the column with the customer id; the forecast knows customers by it.", q.Label)
+	}
+	chance, err := newPlanModel(f.chance)
+	if err != nil {
+		return rowAsker{}, fmt.Sprintf("%s: %v", q.Label, err)
+	}
+	amount, err := newPlanModel(f.amount)
+	if err != nil {
+		return rowAsker{}, fmt.Sprintf("%s: %v", q.Label, err)
+	}
+	today := forecast.Day(time.Now())
+	window := strconv.Itoa(forecastQuestionDays)
+	added := append([]string{"expected"}, forecastColumns...)
+	added = append(added, colProblem)
+	timeout := cmp.Or(s.PredictTimeout, DefaultPredictTimeout)
+	ask1 := func(pm planModel, fields map[string]string) (runtime.Result, error) {
+		in := make(map[string]string, len(fields)+2)
+		for k, v := range fields {
+			if reads(pm.m, k) {
+				in[k] = v
+			}
+		}
+		if pm.window {
+			in[windowColumn] = window
+		}
+		if pm.within {
+			in[arch.WithinColumn] = window
+		}
+		input, err := ask.Encode(pm.a, pm.m.Columns, pm.m.Features, in, nil, nil)
+		if err != nil {
+			return runtime.Result{}, err
+		}
+		actx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		load := func() ([]byte, error) { return s.store.Weights(pm.m.ID) }
+		open := func() (runtime.Weights, error) { return s.store.OpenWeights(pm.m.ID) }
+		return s.answer(actx, pm.m, pm.a, pm.spec, load, open, input)
+	}
+	return rowAsker{added: added, ask: func(row []string) asked {
+		cust := ""
+		if id < len(row) {
+			cust = strings.TrimSpace(row[id])
+		}
+		if cust == "" {
+			return problem(len(added), "no customer id")
+		}
+		o := f.history.Outlook(cust, today, forecastQuestionDays)
+		fields := o.Map()
+		fields[forecast.ColSnapshot] = forecast.Date(today)
+		c, err := ask1(chance, fields)
+		if err != nil || chance.positive >= len(c.Probability) {
+			if ctx.Err() != nil {
+				return problem(len(added), "stopped")
+			}
+			return problem(len(added), "the forecast couldn't answer")
+		}
+		p := float64(c.Probability[chance.positive])
+		amt := math.Round(o.AvgAmount)
+		if a, err := ask1(amount, fields); err == nil && len(a.Output) > 0 {
+			if v := float64(a.Output[0]); v > 0 && !math.IsInf(v, 0) && !math.IsNaN(v) {
+				amt = math.Round(v)
+			}
+		}
+		return asked{cells: []string{
+			roundCell(p * amt * o.Boost), strconv.FormatFloat(p, 'f', 4, 64), roundCell(amt), o.Reason, "",
+		}}
+	}}, ""
 }
 
 // answer answers one row: the row as long as the list's header, then
@@ -159,6 +433,70 @@ func (p solutionPlan) answer(row []string) (out []string, bad bool) {
 	return append(out, strings.Join(problems, "; ")), bad
 }
 
+// needs returns the list columns steps read, in the order first read,
+// mapped through each question's matches: what a question that asks the
+// solution must find in another list.
+func (s *Service) needs(st store.SolutionSteps, src *stepSource, depth int) []string {
+	var out []string
+	// made are the answers' names so far; an answer's other columns
+	// start with its name: "Fruit confidence".
+	var made []string
+	isMade := func(c string) bool {
+		c = strings.ToLower(c)
+		return slices.ContainsFunc(made, func(m string) bool { return c == m || strings.HasPrefix(c, m+" ") })
+	}
+	add := func(c string) {
+		if c != "" && !isMade(c) && !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	for _, q := range st.Questions {
+		switch {
+		case q.SolutionID != "":
+			if sub, err := src.solution(q.SolutionID); err == nil && depth < maxSolutionDepth {
+				for _, c := range s.needs(sub.Steps, src, depth+1) {
+					add(cmpOr(q.Matches[c], c))
+				}
+			}
+		case q.ForecastID != "":
+			add(cmpOr(q.Matches[forecast.ColCustomer], forecast.ColCustomer))
+		default:
+			if m, err := src.model(q.ModelID); err == nil {
+				for _, c := range modelReads(m) {
+					add(cmpOr(q.Matches[c], c))
+				}
+			}
+		}
+		made = append(made, strings.ToLower(q.Label))
+	}
+	for _, c := range st.Combines {
+		if c.Math != "" {
+			if n, err := parseMath(c.Math); err == nil {
+				for _, col := range n.columns(nil) {
+					add(col)
+				}
+			}
+		}
+		for _, r := range c.Rules {
+			add(r.Column)
+		}
+		made = append(made, strings.ToLower(c.Name))
+	}
+	return out
+}
+
+// modelReads are the columns model m reads.
+func modelReads(m store.Model) []string {
+	var names []string
+	for _, c := range m.Columns {
+		names = append(names, c.Name)
+	}
+	if len(names) == 0 {
+		names = m.Features
+	}
+	return names
+}
+
 // readHeader reads a CSV's header, cleaned.
 func readHeader(rows []byte) (*csv.Reader, []string, error) {
 	cr := csv.NewReader(bytes.NewReader(rows))
@@ -176,32 +514,33 @@ func readHeader(rows []byte) (*csv.Reader, []string, error) {
 // storedRows reads a saved solution's rows: its upload or its dataset's.
 func (s *Service) storedRows(sol store.Solution) ([]byte, string) {
 	if sol.Upload() {
-		b, err := os.ReadFile(s.store.SolutionInputPath(sol.ID))
+		b, err := os.ReadFile(s.store.SolutionRowsPath(sol.ID))
 		if err != nil {
-			return nil, "The uploaded rows are gone. Upload the file again in Settings."
+			return nil, "The uploaded rows are gone. Upload the file again under Change."
 		}
 		return b, ""
 	}
 	b, err := s.store.ReadDataset(sol.DatasetID)
 	if err != nil {
-		return nil, "The dataset these rows came from was deleted. Pick other rows in Settings."
+		return nil, "The dataset these rows came from was deleted. Pick other rows under Change."
 	}
 	return b, ""
 }
 
-// requestRows reads the rows a request names: rows sent, a dataset, or a
-// saved solution's. upload is set for rows sent; source says where they
-// came from, in words.
+// requestRows reads the rows a request names: rows sent (CSV or Excel), a
+// dataset, or a saved solution's. upload is set for rows sent, as CSV;
+// source says where they came from, in words.
 func (s *Service) requestRows(ctx context.Context, in *mimirv1.SolutionRows, solutionID string) (rows, upload []byte, datasetID, source string, err error) {
 	switch {
 	case in != nil && len(in.GetCsv()) > 0:
 		if in.GetDatasetId() != "" {
-			return nil, nil, "", "", invalid("Give the rows one way: a CSV file or a dataset.")
+			return nil, nil, "", "", invalid("Give the rows one way: a file or a dataset.")
 		}
-		if len(in.GetCsv()) > maxCSVBytes {
-			return nil, nil, "", "", invalid("That file is too big. Tables up to %d MB work here.", maxCSVBytes>>20)
+		b, err := listFile(in.GetCsv())
+		if err != nil {
+			return nil, nil, "", "", err
 		}
-		return in.GetCsv(), in.GetCsv(), "", "an uploaded file", nil
+		return b, b, "", "an uploaded file", nil
 	case in != nil && in.GetDatasetId() != "":
 		d, err := s.getDataset(ctx, in.GetDatasetId())
 		if err != nil {
@@ -226,7 +565,23 @@ func (s *Service) requestRows(ctx context.Context, in *mimirv1.SolutionRows, sol
 		}
 		return b, nil, sol.DatasetID, "", nil
 	}
-	return nil, nil, "", "", invalid("Give the rows: a CSV file or a table dataset.")
+	return nil, nil, "", "", invalid("Give the rows: a CSV or Excel file, or a table dataset.")
+}
+
+// listFile reads a list sent as CSV or as an Excel workbook (its first
+// sheet), as CSV.
+func listFile(b []byte) ([]byte, error) {
+	if len(b) > maxCSVBytes {
+		return nil, invalid("That file is too big. Lists up to %d MB work here.", maxCSVBytes>>20)
+	}
+	if isWorkbook(b) {
+		out, err := workbookCSV(b)
+		if err != nil {
+			return nil, invalid("That Excel file can't be read: %v. Save it as CSV and send that.", err)
+		}
+		return out, nil
+	}
+	return b, nil
 }
 
 // normal turns a column name into lower-case letters and digits, so
@@ -262,7 +617,7 @@ func suggest(header []string, want string) string {
 
 // fitOf says how model m fits a list with header.
 func fitOf(m store.Model, header []string) *mimirv1.ModelFit {
-	f := &mimirv1.ModelFit{ModelId: m.ID, ModelName: m.Name}
+	f := &mimirv1.ModelFit{Kind: "model", ModelId: m.ID, ModelName: m.Name}
 	a, err := scorable(m)
 	if err != nil {
 		f.Why = fmt.Sprintf("It %v.", err)
@@ -272,16 +627,10 @@ func fitOf(m store.Model, header []string) *mimirv1.ModelFit {
 		return f
 	}
 	f.Answers = answersOf(a)
-	var names []string
-	for _, c := range m.Columns {
-		names = append(names, c.Name)
-	}
-	if len(names) == 0 {
-		names = m.Features
-	}
-	f.Reads = names
-	for _, n := range names {
-		if reads(m, n) && containsString(header, n) {
+	f.Adds = answerColumns(a, m)[1:]
+	f.Reads = modelReads(m)
+	for _, n := range f.Reads {
+		if reads(m, n) && slices.Contains(header, n) {
 			f.Found = append(f.Found, n)
 		} else {
 			f.Missing = append(f.Missing, n)
@@ -292,13 +641,84 @@ func fitOf(m store.Model, header []string) *mimirv1.ModelFit {
 	return f
 }
 
-func containsString(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
+// fitOfColumns fills f with which of reads a list with header has.
+func fitOfColumns(f *mimirv1.ModelFit, reads, header []string) {
+	f.Reads = reads
+	for _, n := range reads {
+		if slices.Contains(header, n) {
+			f.Found = append(f.Found, n)
+		} else {
+			f.Missing = append(f.Missing, n)
+			f.Suggestions = append(f.Suggestions, suggest(header, n))
+		}
+	}
+}
+
+// fitOfSolution says how solution sol fits a list with header, as a
+// question of solution parent ("" for a new one).
+func (s *Service) fitOfSolution(sol store.Solution, header []string, src *stepSource, parent string) *mimirv1.ModelFit {
+	f := &mimirv1.ModelFit{Kind: "solution", ModelId: sol.ID, ModelName: sol.Name, Answers: "solution"}
+	switch {
+	case sol.ID == parent && parent != "":
+		f.Why = "This is the solution you're building; a solution can't ask itself."
+		return f
+	case parent != "" && s.asks(sol.Steps, parent, src, 1):
+		f.Why = "It asks the solution you're building, so this one can't ask it back."
+		return f
+	}
+	fitOfColumns(f, s.needs(sol.Steps, src, 1), header)
+	f.Adds = s.solutionAdds(sol, src)
+	f.Fits = true
+	return f
+}
+
+// solutionAdds names the columns solution sol adds as a question, after
+// its main answer, which takes the question's name.
+func (s *Service) solutionAdds(sol store.Solution, src *stepSource) []string {
+	needs := s.needs(sol.Steps, src, 1)
+	sp, failure := s.planSolution(context.Background(), needs, sol.Steps, src, 2, []string{sol.ID})
+	if failure != "" {
+		return nil
+	}
+	var adds []string
+	for _, c := range sp.columns[len(needs) : len(sp.columns)-1] {
+		if c != sp.main {
+			adds = append(adds, c)
+		}
+	}
+	return adds
+}
+
+// asks reports whether steps ask solution id, directly or deeper down.
+func (s *Service) asks(st store.SolutionSteps, id string, src *stepSource, depth int) bool {
+	if depth > maxSolutionDepth+1 {
+		return false
+	}
+	for _, q := range st.Questions {
+		if q.SolutionID == "" {
+			continue
+		}
+		if q.SolutionID == id {
+			return true
+		}
+		if sub, err := src.solution(q.SolutionID); err == nil && s.asks(sub.Steps, id, src, depth+1) {
 			return true
 		}
 	}
 	return false
+}
+
+// fitOfForecast says how order forecast fc fits a list with header.
+func fitOfForecast(fc store.VisitForecast, header []string) *mimirv1.ModelFit {
+	f := &mimirv1.ModelFit{Kind: "forecast", ModelId: fc.ID, ModelName: fc.Name, Answers: "forecast"}
+	if fc.ChanceModelID == "" || fc.AmountModelID == "" {
+		f.Why = "It isn't taught yet. Teach it, and use it once both of its models are made."
+		return f
+	}
+	fitOfColumns(f, []string{forecast.ColCustomer}, header)
+	f.Adds = forecastColumns
+	f.Fits = true
+	return f
 }
 
 // tryRows answers up to n rows of a list with a plan, a few at a time.
@@ -344,11 +764,11 @@ func (s *Service) answerAll(ctx context.Context, p solutionPlan, rows [][]string
 	return out
 }
 
-// solver runs queued solutions in the background, one at a time.
+// solver runs queued solution runs in the background, one at a time.
 type solver struct {
 	kick    chan struct{}
 	mu      sync.Mutex
-	running map[string]context.CancelFunc
+	running map[string]context.CancelFunc // by run id
 }
 
 func (sv *solver) init() {
@@ -360,11 +780,13 @@ func (sv *solver) init() {
 	}
 }
 
-func (sv *solver) cancel(id string) {
+func (sv *solver) cancel(ids ...string) {
 	sv.mu.Lock()
 	defer sv.mu.Unlock()
-	if c, ok := sv.running[id]; ok {
-		c()
+	for _, id := range ids {
+		if c, ok := sv.running[id]; ok {
+			c()
+		}
 	}
 }
 
@@ -377,14 +799,14 @@ func (s *Service) KickSolutions() {
 	}
 }
 
-// RunSolutions runs queued solutions, one at a time, until ctx ends.
+// RunSolutions runs queued solution runs, one at a time, until ctx ends.
 func (s *Service) RunSolutions(ctx context.Context, every time.Duration) {
 	s.solver.init()
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		for ctx.Err() == nil {
-			sol, err := s.store.ClaimSolution(ctx)
+			run, err := s.store.ClaimSolutionRun(ctx)
 			if err != nil {
 				if !errors.Is(err, store.ErrNotFound) && ctx.Err() == nil {
 					s.log.ErrorContext(ctx, "solution: claim", "error", err)
@@ -393,11 +815,11 @@ func (s *Service) RunSolutions(ctx context.Context, every time.Duration) {
 			}
 			rctx, cancel := context.WithCancel(ctx)
 			s.solver.mu.Lock()
-			s.solver.running[sol.ID] = cancel
+			s.solver.running[run.ID] = cancel
 			s.solver.mu.Unlock()
-			s.runSolution(rctx, sol)
+			s.runSolution(rctx, run)
 			s.solver.mu.Lock()
-			delete(s.solver.running, sol.ID)
+			delete(s.solver.running, run.ID)
 			s.solver.mu.Unlock()
 			cancel()
 		}
@@ -410,94 +832,129 @@ func (s *Service) RunSolutions(ctx context.Context, every time.Duration) {
 	}
 }
 
-// runSolution runs one claimed solution to its end and records how it
-// went.
-func (s *Service) runSolution(ctx context.Context, sol store.Solution) {
+// runSolution runs one claimed run to its end and records how it went.
+func (s *Service) runSolution(ctx context.Context, run store.SolutionRun) {
 	start := time.Now()
-	res, failure := s.solve(ctx, sol)
-	temp, result := s.store.SolutionTempPath(sol.ID), s.store.SolutionResultPath(sol.ID)
-	if ctx.Err() != nil && failure != "" {
-		os.Remove(temp)
-		return
-	}
 	done := context.WithoutCancel(ctx)
-	prev := result + ".prev"
-	placed := false
-	if failure == "" {
-		hadPrev := os.Rename(result, prev) == nil
-		if err := os.Rename(temp, result); err != nil {
-			s.log.ErrorContext(done, "solution: keep results", "solution_id", sol.ID, "error", err)
-			if hadPrev {
-				os.Rename(prev, result)
-			}
-		} else {
-			placed = true
-		}
+	sol, err := s.store.GetSolution(done, run.SolutionID)
+	if err != nil {
+		return // deleted meanwhile; its runs went with it
 	}
-	finished, err := s.store.FinishSolution(done, sol.ID, res, failure)
-	if err != nil || !finished {
-		if err != nil {
-			s.log.ErrorContext(done, "solution: finish", "solution_id", sol.ID, "error", err)
-		}
-		if placed {
-			os.Remove(result)
-			os.Rename(prev, result)
-		}
-		os.Remove(temp)
+	res, failure := s.solve(ctx, sol, run)
+	if ctx.Err() != nil && failure != "" {
+		s.removePartial(run)
 		return
 	}
-	os.Remove(prev)
-	os.Remove(temp)
-	event := map[string]any{"id": sol.ID, "name": sol.Name, "rows": res.Rows, "failed": res.Failed, "error": failure}
 	if failure == "" {
-		s.log.InfoContext(done, "solution finished", "solution_id", sol.ID, "rows", res.Rows, "took", time.Since(start).Round(time.Millisecond))
+		for _, p := range []string{s.store.RunAllPath(run), s.store.RunResultPath(run), s.store.RunKeysPath(run)} {
+			if _, err := os.Stat(p + ".part"); err == nil {
+				if err := os.Rename(p+".part", p); err != nil {
+					s.log.ErrorContext(done, "solution: keep results", "run_id", run.ID, "error", err)
+					failure = "The results couldn't be kept."
+				}
+			}
+		}
+	}
+	finished, err := s.store.FinishSolutionRun(done, run, res, failure)
+	if err != nil {
+		s.log.ErrorContext(done, "solution: finish", "run_id", run.ID, "error", err)
+	}
+	s.removePartial(run)
+	if err != nil || !finished {
+		// Cancelled meanwhile: what it made goes.
+		for _, p := range []string{s.store.RunAllPath(run), s.store.RunResultPath(run), s.store.RunKeysPath(run)} {
+			os.Remove(p)
+		}
+		return
+	}
+	if run.Source == store.RunUpload {
+		os.Remove(s.store.RunInputPath(run)) // its answers keep its rows
+	}
+	event := map[string]any{
+		"id": sol.ID, "name": sol.Name, "run_id": run.ID, "source": run.Source,
+		"rows": res.Rows, "failed": res.Failed, "results": res.Results, "error": failure,
+	}
+	if failure == "" {
+		event["download"] = runResultsURL(sol.ID, run.ID)
+		s.log.InfoContext(done, "solution finished", "solution_id", sol.ID, "run_id", run.ID, "rows", res.Rows, "took", time.Since(start).Round(time.Millisecond))
 		s.auditIn(done, sol.TeamID, "server", "solution.finished", sol.Name, fmt.Sprintf("%d rows, %d with a question not answered", res.Done, res.Failed))
 		s.emitIn(done, sol.TeamID, "solution.finished", event)
 		return
 	}
-	s.log.WarnContext(done, "solution failed", "solution_id", sol.ID, "error", failure)
+	s.log.WarnContext(done, "solution failed", "solution_id", sol.ID, "run_id", run.ID, "error", failure)
 	s.auditIn(done, sol.TeamID, "server", "solution.failed", sol.Name, failure)
 	s.emitIn(done, sol.TeamID, "solution.failed", event)
 	s.Notifier.Notify(done, "Solution failed: "+sol.Name, failure)
 }
 
-// solve answers every row of a solution into its temporary results file.
-func (s *Service) solve(ctx context.Context, sol store.Solution) (store.ScoringResult, string) {
+// removePartial removes what an unfinished run wrote.
+func (s *Service) removePartial(run store.SolutionRun) {
+	for _, p := range []string{s.store.RunAllPath(run), s.store.RunResultPath(run), s.store.RunKeysPath(run)} {
+		os.Remove(p + ".part")
+	}
+}
+
+// runRows reads the rows of one run: what an app sent for it, or the
+// solution's saved rows.
+func (s *Service) runRows(sol store.Solution, run store.SolutionRun) ([]byte, string) {
+	if run.Source == store.RunUpload {
+		b, err := os.ReadFile(s.store.RunInputPath(run))
+		if err != nil {
+			return nil, "The list sent for this run is gone. Send it again."
+		}
+		return b, ""
+	}
+	return s.storedRows(sol)
+}
+
+// solve answers every row of a run into its "all" file, then shapes the
+// result into its result file, both still .part.
+func (s *Service) solve(ctx context.Context, sol store.Solution, run store.SolutionRun) (store.SolutionResults, string) {
 	if len(sol.Steps.Questions) == 0 && len(sol.Steps.Combines) == 0 {
-		return store.ScoringResult{}, "Add a question first."
+		return store.SolutionResults{}, "Add a question first."
 	}
-	rows, failure := s.storedRows(sol)
+	rows, failure := s.runRows(sol, run)
 	if failure != "" {
-		return store.ScoringResult{}, failure
+		return store.SolutionResults{}, failure
 	}
-	total := int64(countRows(rows))
 	cr, header, err := readHeader(rows)
 	if err != nil {
-		return store.ScoringResult{}, err.Error()
+		return store.SolutionResults{}, err.Error()
 	}
-	model := func(id string) (store.Model, error) {
-		m, err := s.store.Get(ctx, id)
-		if err == nil && m.TeamID != sol.TeamID {
-			err = store.ErrNotFound
-		}
-		return m, err
-	}
-	plan, failure := s.planSolution(ctx, header, sol.Steps, model)
+	src := s.sourceFor(ctx, sol.TeamID)
+	plan, failure := s.planSolution(ctx, header, sol.Steps, src, 1, []string{sol.ID})
 	if failure != "" {
-		return store.ScoringResult{}, failure
+		return store.SolutionResults{}, failure
 	}
-	if err := os.MkdirAll(s.store.SolutionDir(), 0o700); err != nil {
-		return store.ScoringResult{}, "The results couldn't be written."
+	shape, err := newShape(sol.Steps.Result, plan)
+	if err != nil {
+		return store.SolutionResults{}, err.Error()
 	}
-	f, err := os.Create(s.store.SolutionTempPath(sol.ID))
+	next := csvRows(cr)
+	total := int64(countRows(rows))
+	if shape.expand != nil {
+		// A timeline asks about rows it makes from each id's latest.
+		all, err := collect(next)
+		if err != nil {
+			return store.SolutionResults{}, err.Error()
+		}
+		made, err := shape.expand(all)
+		if err != nil {
+			return store.SolutionResults{}, err.Error()
+		}
+		total = int64(len(made))
+		next = sliceRows(made)
+	}
+	if err := os.MkdirAll(s.store.SolutionDir(sol.ID), 0o700); err != nil {
+		return store.SolutionResults{}, "The results couldn't be written."
+	}
+	all, err := newCSVFile(s.store.RunAllPath(run) + ".part")
 	if err != nil {
 		s.log.ErrorContext(ctx, "solution: results file", "error", err)
-		return store.ScoringResult{}, "The results couldn't be written."
+		return store.SolutionResults{}, "The results couldn't be written."
 	}
-	defer f.Close()
-	bw := bufio.NewWriterSize(f, 1<<16)
-	cw := csv.NewWriter(bw)
-	cw.Write(plan.columns)
+	defer all.close()
+	all.write(plan.columns)
 
 	var read, done, failed int64
 	last := time.Now()
@@ -508,7 +965,7 @@ func (s *Service) solve(ctx context.Context, sol store.Solution) (store.ScoringR
 			return "stopped"
 		}
 		for _, row := range out {
-			cw.Write(row)
+			all.write(row)
 			done++
 			if row[len(row)-1] != "" {
 				failed++
@@ -517,50 +974,97 @@ func (s *Service) solve(ctx context.Context, sol store.Solution) (store.ScoringR
 		chunk = chunk[:0]
 		if time.Since(last) >= scoringCheck {
 			last = time.Now()
-			if st, err := s.store.SolutionStatus(ctx, sol.ID); err == nil && st != store.JobRunning {
+			if st, err := s.store.SolutionRunStatus(ctx, run.ID); err == nil && st != store.JobRunning {
 				return "stopped"
 			}
-			if err := s.store.SolutionProgress(ctx, sol.ID, total, done, failed); err != nil && ctx.Err() == nil {
-				s.log.WarnContext(ctx, "solution: progress", "solution_id", sol.ID, "error", err)
+			if err := s.store.SolutionRunProgress(ctx, run.ID, total, done, failed); err != nil && ctx.Err() == nil {
+				s.log.WarnContext(ctx, "solution: progress", "run_id", run.ID, "error", err)
 			}
 		}
 		return ""
 	}
 	for {
-		row, err := cr.Read()
+		row, err := next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			var pe *csv.ParseError
-			if errors.As(err, &pe) {
-				continue
-			}
-			return store.ScoringResult{}, "The rows can't be read."
+			return store.SolutionResults{}, err.Error()
 		}
 		read++
 		chunk = append(chunk, row)
 		if len(chunk) == scoringChunk {
 			if f := flush(); f != "" {
-				return store.ScoringResult{}, f
+				return store.SolutionResults{}, f
 			}
 		}
 	}
 	if len(chunk) > 0 {
 		if f := flush(); f != "" {
-			return store.ScoringResult{}, f
+			return store.SolutionResults{}, f
 		}
 	}
-	cw.Flush()
-	if cw.Error() != nil || bw.Flush() != nil {
-		return store.ScoringResult{}, "The results couldn't be written."
-	}
-	size, _ := f.Seek(0, io.SeekCurrent)
-	if err := f.Sync(); err != nil {
-		return store.ScoringResult{}, "The results couldn't be written."
-	}
 	if read == 0 {
-		return store.ScoringResult{}, "There were no rows to answer."
+		return store.SolutionResults{}, "There were no rows to answer."
 	}
-	return store.ScoringResult{Rows: read, Done: done, Failed: failed, Columns: plan.columns, Bytes: size}, ""
+	if _, err := all.finish(); err != nil {
+		return store.SolutionResults{}, "The results couldn't be written."
+	}
+	out, err := shape.applyFile(s.store.RunAllPath(run) + ".part")
+	if err != nil {
+		return store.SolutionResults{}, err.Error()
+	}
+	res, err := s.writeResult(run, out)
+	if err != nil {
+		s.log.ErrorContext(ctx, "solution: result file", "run_id", run.ID, "error", err)
+		return store.SolutionResults{}, "The results couldn't be written."
+	}
+	res.Rows, res.Done, res.Failed = read, done, failed
+	return res, ""
+}
+
+// rowSource gives rows one at a time, io.EOF after the last.
+type rowSource func() ([]string, error)
+
+// csvRows gives the rows of cr, skipping ones that can't be read.
+func csvRows(cr *csv.Reader) rowSource {
+	return func() ([]string, error) {
+		for {
+			row, err := cr.Read()
+			if err == nil || errors.Is(err, io.EOF) {
+				return row, err
+			}
+			var pe *csv.ParseError
+			if !errors.As(err, &pe) {
+				return nil, errors.New("The rows can't be read.")
+			}
+		}
+	}
+}
+
+// sliceRows gives rows.
+func sliceRows(rows [][]string) rowSource {
+	i := 0
+	return func() ([]string, error) {
+		if i >= len(rows) {
+			return nil, io.EOF
+		}
+		i++
+		return rows[i-1], nil
+	}
+}
+
+// collect reads every row of next.
+func collect(next rowSource) ([][]string, error) {
+	var out [][]string
+	for {
+		row, err := next()
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
 }

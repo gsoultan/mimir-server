@@ -15,13 +15,18 @@ package api
 import (
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
@@ -30,15 +35,33 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store"
 )
 
-// SolutionPath is where a built solution's results are downloaded, with
-// {id} for the solution's id.
-const SolutionPath = "/api/solutions/{id}/results"
+// The HTTP paths of a solution's results and runs, with {id} for the
+// solution's id, {key} for an id in its id column and {run} for a run's.
+const (
+	SolutionPath           = "/api/solutions/{id}/results"
+	SolutionKeyPath        = "/api/solutions/{id}/results/{key}"
+	SolutionRunsPath       = "/api/solutions/{id}/runs"
+	SolutionRunPath        = "/api/solutions/{id}/runs/{run}"
+	SolutionRunResultsPath = "/api/solutions/{id}/runs/{run}/results"
+)
+
+// runResultsURL is where run's result downloads.
+func runResultsURL(solID, runID string) string {
+	return strings.NewReplacer("{id}", solID, "{run}", runID).Replace(SolutionRunResultsPath)
+}
 
 // solutionSample is how many result rows GetSolution returns.
-const solutionSample = 20
+const solutionSample = 100
+
+// maxLookupKeys is how many ids one LookupSolution call may ask about.
+const maxLookupKeys = 1000
 
 func noSolution() error {
 	return connect.NewError(connect.CodeNotFound, errors.New("No such solution."))
+}
+
+func noRun() error {
+	return connect.NewError(connect.CodeNotFound, errors.New("No such run."))
 }
 
 // getSolution returns a solution the caller's team owns; others read as
@@ -60,10 +83,33 @@ func (s *Service) getSolution(ctx context.Context, id string) (store.Solution, e
 	return sol, nil
 }
 
-// stepsOf reads steps from a request, checking their shape; the models
-// are checked against the rows by planSolution.
-func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps) (store.SolutionSteps, error) {
+// getRun returns a run of a solution the caller's team owns.
+func (s *Service) getRun(ctx context.Context, id string) (store.Solution, store.SolutionRun, error) {
+	if !store.ValidID(id) {
+		return store.Solution{}, store.SolutionRun{}, noRun()
+	}
+	run, err := s.store.GetSolutionRun(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Solution{}, store.SolutionRun{}, noRun()
+	}
+	if err != nil {
+		return store.Solution{}, store.SolutionRun{}, s.internal(ctx, err)
+	}
+	sol, err := s.getSolution(ctx, run.SolutionID)
+	if err != nil {
+		return store.Solution{}, store.SolutionRun{}, noRun()
+	}
+	return sol, run, nil
+}
+
+// stepsOf reads steps from a request, checking their shape and that what
+// answers each question is the team's; the columns are checked against
+// the rows by checkPlan. self is the solution being changed, "" for a new
+// one.
+func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps, self string) (store.SolutionSteps, error) {
 	var st store.SolutionSteps
+	p, _ := auth.From(ctx)
+	src := s.sourceFor(ctx, p.Team())
 	names := map[string]bool{}
 	name := func(n, what string) (string, error) {
 		n = strings.TrimSpace(n)
@@ -83,20 +129,48 @@ func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps) (store
 		if err != nil {
 			return st, err
 		}
-		m, err := s.get(ctx, q.GetModelId())
-		if err != nil {
-			return st, invalid("The model for %q isn't there. Pick another one.", label)
-		}
-		if _, err := scorable(m); err != nil {
-			return st, invalid("%s can't answer %q: %v.", m.Name, label, err)
-		}
-		matches := map[string]string{}
+		sq := store.SolutionQuestion{Label: label, Matches: map[string]string{}}
 		for k, v := range q.GetMatches() {
 			if k, v = strings.TrimSpace(k), strings.TrimSpace(v); k != "" && v != "" {
-				matches[k] = v
+				sq.Matches[k] = v
 			}
 		}
-		st.Questions = append(st.Questions, store.SolutionQuestion{ModelID: m.ID, Label: label, Matches: matches})
+		set := 0
+		for _, id := range []string{q.GetModelId(), q.GetSolutionId(), q.GetForecastId()} {
+			if id != "" {
+				set++
+			}
+		}
+		if set != 1 {
+			return st, invalid("%q needs one model, solution or order forecast to answer it.", label)
+		}
+		switch {
+		case q.GetSolutionId() != "":
+			sub, err := src.solution(q.GetSolutionId())
+			if err != nil {
+				return st, invalid("The solution for %q isn't there. Pick another one.", label)
+			}
+			if self != "" && (sub.ID == self || s.asks(sub.Steps, self, src, 1)) {
+				return st, invalid("%q asks %s, which is this solution or asks it. A solution can't ask itself.", label, sub.Name)
+			}
+			sq.SolutionID = sub.ID
+		case q.GetForecastId() != "":
+			fc, err := s.store.GetVisitForecast(ctx, q.GetForecastId())
+			if err != nil || fc.TeamID != p.Team() {
+				return st, invalid("The order forecast for %q isn't there. Pick another one.", label)
+			}
+			sq.ForecastID = fc.ID
+		default:
+			m, err := s.get(ctx, q.GetModelId())
+			if err != nil {
+				return st, invalid("The model for %q isn't there. Pick another one.", label)
+			}
+			if _, err := scorable(m); err != nil {
+				return st, invalid("%s can't answer %q: %v.", m.Name, label, err)
+			}
+			sq.ModelID = m.ID
+		}
+		st.Questions = append(st.Questions, sq)
 	}
 	for _, c := range in.GetCombines() {
 		n, err := name(c.GetName(), "combined answer")
@@ -104,33 +178,136 @@ func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps) (store
 			return st, err
 		}
 		sc := store.SolutionCombine{Name: n, Math: strings.TrimSpace(c.GetMath()), Otherwise: strings.TrimSpace(c.GetOtherwise())}
-		for _, r := range c.GetRules() {
-			sc.Rules = append(sc.Rules, store.SolutionRule{Label: strings.TrimSpace(r.GetLabel()), Column: strings.TrimSpace(r.GetColumn()), Op: r.GetOp(), Value: strings.TrimSpace(r.GetValue())})
-		}
+		sc.Rules = solutionRulesOf(c.GetRules())
 		st.Combines = append(st.Combines, sc)
 	}
+	st.Result = resultOf(in.GetResult())
 	return st, nil
 }
 
-// checkPlan checks steps against rows, as a run would.
-func (s *Service) checkPlan(ctx context.Context, rows []byte, st store.SolutionSteps) (*csv.Reader, solutionPlan, error) {
-	cr, header, err := readHeader(rows)
-	if err != nil {
-		return nil, solutionPlan{}, invalid("%v", err)
+func solutionRulesOf(in []*mimirv1.SolutionRule) []store.SolutionRule {
+	var out []store.SolutionRule
+	for _, r := range in {
+		out = append(out, store.SolutionRule{Label: strings.TrimSpace(r.GetLabel()), Column: strings.TrimSpace(r.GetColumn()), Op: r.GetOp(), Value: strings.TrimSpace(r.GetValue())})
 	}
-	plan, failure := s.planSolution(ctx, header, st, func(id string) (store.Model, error) { return s.get(ctx, id) })
-	if failure != "" {
-		return nil, solutionPlan{}, invalid("%s", failure)
-	}
-	return cr, plan, nil
+	return out
 }
 
-func (s *Service) solutionProto(ctx context.Context, sol store.Solution) *mimirv1.Solution {
+// resultOf reads a result's settings from a request.
+func resultOf(in *mimirv1.SolutionResult) store.SolutionResult {
+	if in == nil {
+		return store.SolutionResult{}
+	}
+	trim := func(v []string) []string {
+		var out []string
+		for _, s := range v {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	r := store.SolutionResult{
+		Shape: strings.TrimSpace(in.GetShape()), Key: strings.TrimSpace(in.GetKey()), Main: strings.TrimSpace(in.GetMain()),
+		Keep: trim(in.GetKeep()), By: strings.TrimSpace(in.GetBy()), Ascending: in.GetAscending(), Top: int(in.GetTop()),
+		GroupBy: strings.TrimSpace(in.GetGroupBy()), Rules: solutionRulesOf(in.GetRules()), MatchColumn: strings.TrimSpace(in.GetMatchColumn()),
+		Start: strings.TrimSpace(in.GetStart()), Days: int(in.GetDays()), PerDay: int(in.GetPerDay()), Item: strings.TrimSpace(in.GetItem()),
+		Date: strings.TrimSpace(in.GetDate()), Every: strings.TrimSpace(in.GetEvery()), Ahead: int(in.GetAhead()),
+		Value: strings.TrimSpace(in.GetValue()), Count: int(in.GetCount()), Using: trim(in.GetUsing()),
+	}
+	if r.Shape == store.ShapeTable {
+		r.Shape = ""
+	}
+	for _, d := range in.GetWeekdays() {
+		r.Weekdays = append(r.Weekdays, int(d))
+	}
+	for _, sm := range in.GetSums() {
+		r.Sums = append(r.Sums, store.SolutionSum{Name: strings.TrimSpace(sm.GetName()), How: sm.GetHow(), Column: strings.TrimSpace(sm.GetColumn())})
+	}
+	for _, p := range in.GetPeople() {
+		r.People = append(r.People, store.SolutionPerson{Name: strings.TrimSpace(p.GetName()), Match: strings.TrimSpace(p.GetMatch()), Limit: int(p.GetLimit())})
+	}
+	return r
+}
+
+// resultProto is a result's settings for a reply.
+func resultProto(r store.SolutionResult) *mimirv1.SolutionResult {
+	out := &mimirv1.SolutionResult{
+		Shape: cmpOr(r.Shape, store.ShapeTable), Key: r.Key, Main: r.Main, Keep: r.Keep, By: r.By, Ascending: r.Ascending,
+		Top: int32(r.Top), GroupBy: r.GroupBy, Rules: rulesProto(r.Rules), MatchColumn: r.MatchColumn, Start: r.Start,
+		Days: int32(r.Days), PerDay: int32(r.PerDay), Item: r.Item, Date: r.Date, Every: r.Every, Ahead: int32(r.Ahead),
+		Value: r.Value, Count: int32(r.Count), Using: r.Using,
+	}
+	for _, d := range r.Weekdays {
+		out.Weekdays = append(out.Weekdays, int32(d))
+	}
+	for _, sm := range r.Sums {
+		out.Sums = append(out.Sums, &mimirv1.SolutionSum{Name: sm.Name, How: sm.How, Column: sm.Column})
+	}
+	for _, p := range r.People {
+		out.People = append(out.People, &mimirv1.SolutionPerson{Name: p.Name, Match: p.Match, Limit: int32(p.Limit)})
+	}
+	return out
+}
+
+func rulesProto(rs []store.SolutionRule) []*mimirv1.SolutionRule {
+	var out []*mimirv1.SolutionRule
+	for _, r := range rs {
+		out = append(out, &mimirv1.SolutionRule{Label: r.Label, Column: r.Column, Op: r.Op, Value: r.Value})
+	}
+	return out
+}
+
+// checkPlan checks steps against rows, as a run would, with the result's
+// shape. self is the solution's id, "" for a new one.
+func (s *Service) checkPlan(ctx context.Context, rows []byte, st store.SolutionSteps, self string) (*csv.Reader, solutionPlan, *shape, error) {
+	cr, header, err := readHeader(rows)
+	if err != nil {
+		return nil, solutionPlan{}, nil, invalid("%v", err)
+	}
+	p, _ := auth.From(ctx)
+	path := []string{}
+	if self != "" {
+		path = append(path, self)
+	}
+	plan, failure := s.planSolution(ctx, header, st, s.sourceFor(ctx, p.Team()), 1, path)
+	if failure != "" {
+		return nil, solutionPlan{}, nil, invalid("%s", failure)
+	}
+	sh, err := newShape(st.Result, plan)
+	if err != nil {
+		return nil, solutionPlan{}, nil, invalid("%v.", err)
+	}
+	return cr, plan, sh, nil
+}
+
+func runProto(r store.SolutionRun) *mimirv1.SolutionRun {
+	out := &mimirv1.SolutionRun{
+		Id: r.ID, SolutionId: r.SolutionID, Source: r.Source, Status: mimirv1.JobStatus(r.Status), Error: r.Error,
+		Rows: r.Rows, Done: r.Done, Failed: r.Failed, Columns: r.Columns, Results: r.Results, Keys: r.Keys,
+		ResultBytes: r.ResultBytes, Notes: string(r.Notes), CreatedBy: r.CreatedBy, CreateTime: timestamppb.New(r.Created),
+	}
+	if !r.Started.IsZero() {
+		out.StartTime = timestamppb.New(r.Started)
+	}
+	if !r.Ended.IsZero() {
+		out.EndTime = timestamppb.New(r.Ended)
+	}
+	return out
+}
+
+// solutionProto is a solution for a reply, with its newest run and its
+// newest result when they are known.
+func (s *Service) solutionProto(ctx context.Context, sol store.Solution, latest, result *store.SolutionRun) *mimirv1.Solution {
 	out := &mimirv1.Solution{
 		Id: sol.ID, Name: sol.Name, About: sol.About, DatasetId: sol.DatasetID,
-		Status: mimirv1.JobStatus(sol.Status), Error: sol.Error, Rows: sol.Rows, Done: sol.Done, Failed: sol.Failed,
-		Columns: sol.Columns, ResultBytes: sol.ResultBytes, CreatedBy: sol.CreatedBy,
-		CreateTime: timestamppb.New(sol.Created), Runs: int32(sol.Runs), Steps: &mimirv1.SolutionSteps{},
+		CreatedBy: sol.CreatedBy, CreateTime: timestamppb.New(sol.Created), Steps: &mimirv1.SolutionSteps{},
+	}
+	if latest != nil {
+		out.Latest = runProto(*latest)
+	}
+	if result != nil {
+		out.Result = runProto(*result)
 	}
 	if sol.Upload() {
 		out.Source, out.SourceDetail = "upload", "an uploaded file"
@@ -141,29 +318,54 @@ func (s *Service) solutionProto(ctx context.Context, sol store.Solution) *mimirv
 		}
 	}
 	for _, q := range sol.Steps.Questions {
-		pq := &mimirv1.SolutionQuestion{ModelId: q.ModelID, Label: q.Label, Matches: q.Matches}
-		if m, err := s.store.Get(ctx, q.ModelID); err == nil && m.TeamID == sol.TeamID {
-			pq.ModelName = m.Name
-			if a, err := scorable(m); err == nil {
-				pq.Answers = answersOf(a)
+		pq := &mimirv1.SolutionQuestion{ModelId: q.ModelID, SolutionId: q.SolutionID, ForecastId: q.ForecastID, Label: q.Label, Matches: q.Matches}
+		switch {
+		case q.SolutionID != "":
+			pq.Answers = "solution"
+			if sub, err := s.store.GetSolution(ctx, q.SolutionID); err == nil && sub.TeamID == sol.TeamID {
+				pq.ModelName = sub.Name
+			}
+		case q.ForecastID != "":
+			pq.Answers = "forecast"
+			if fc, err := s.store.GetVisitForecast(ctx, q.ForecastID); err == nil && fc.TeamID == sol.TeamID {
+				pq.ModelName = fc.Name
+			}
+		default:
+			if m, err := s.store.Get(ctx, q.ModelID); err == nil && m.TeamID == sol.TeamID {
+				pq.ModelName = m.Name
+				if a, err := scorable(m); err == nil {
+					pq.Answers = answersOf(a)
+				}
 			}
 		}
 		out.Steps.Questions = append(out.Steps.Questions, pq)
 	}
 	for _, c := range sol.Steps.Combines {
-		pc := &mimirv1.SolutionCombine{Name: c.Name, Math: c.Math, Otherwise: c.Otherwise}
-		for _, r := range c.Rules {
-			pc.Rules = append(pc.Rules, &mimirv1.SolutionRule{Label: r.Label, Column: r.Column, Op: r.Op, Value: r.Value})
-		}
-		out.Steps.Combines = append(out.Steps.Combines, pc)
+		out.Steps.Combines = append(out.Steps.Combines, &mimirv1.SolutionCombine{Name: c.Name, Math: c.Math, Otherwise: c.Otherwise, Rules: rulesProto(c.Rules)})
 	}
-	if !sol.Started.IsZero() {
-		out.StartTime = timestamppb.New(sol.Started)
-	}
-	if !sol.Ended.IsZero() {
-		out.EndTime = timestamppb.New(sol.Ended)
-	}
+	out.Steps.Result = resultProto(sol.Steps.Result)
 	return out
+}
+
+// latestOf returns a solution's newest run, or nil.
+func (s *Service) latestOf(ctx context.Context, id string) *store.SolutionRun {
+	runs, err := s.store.LatestSolutionRuns(ctx, []string{id})
+	if err != nil {
+		return nil
+	}
+	if r, ok := runs[id]; ok {
+		return &r
+	}
+	return nil
+}
+
+// resultOfRun returns a solution's newest finished run, or nil.
+func (s *Service) resultRun(ctx context.Context, id string) *store.SolutionRun {
+	r, err := s.store.LatestSolutionResult(ctx, id)
+	if err != nil {
+		return nil
+	}
+	return &r
 }
 
 func (s *Service) ListSolutions(ctx context.Context, _ *connect.Request[mimirv1.ListSolutionsRequest]) (*connect.Response[mimirv1.ListSolutionsResponse], error) {
@@ -172,9 +374,21 @@ func (s *Service) ListSolutions(ctx context.Context, _ *connect.Request[mimirv1.
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
+	ids := make([]string, len(sols))
+	for i, sol := range sols {
+		ids[i] = sol.ID
+	}
+	latest, err := s.store.LatestSolutionRuns(ctx, ids)
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
 	res := &mimirv1.ListSolutionsResponse{}
 	for _, sol := range sols {
-		res.Solutions = append(res.Solutions, s.solutionProto(ctx, sol))
+		var l *store.SolutionRun
+		if r, ok := latest[sol.ID]; ok {
+			l = &r
+		}
+		res.Solutions = append(res.Solutions, s.solutionProto(ctx, sol, l, nil))
 	}
 	return connect.NewResponse(res), nil
 }
@@ -184,14 +398,13 @@ func (s *Service) GetSolution(ctx context.Context, req *connect.Request[mimirv1.
 	if err != nil {
 		return nil, err
 	}
-	res := &mimirv1.GetSolutionResponse{Solution: s.solutionProto(ctx, sol)}
-	if f, err := os.Open(s.store.SolutionResultPath(sol.ID)); err == nil {
-		defer f.Close()
-		cr := csv.NewReader(f)
-		cr.FieldsPerRecord, cr.LazyQuotes = -1, true
-		if _, err := cr.Read(); err == nil {
+	result := s.resultRun(ctx, sol.ID)
+	res := &mimirv1.GetSolutionResponse{Solution: s.solutionProto(ctx, sol, s.latestOf(ctx, sol.ID), result)}
+	if result != nil {
+		if f, _, next, err := openCSV(s.store.RunResultPath(*result)); err == nil {
+			defer f.Close()
 			for range solutionSample {
-				row, err := cr.Read()
+				row, err := next()
 				if err != nil {
 					break
 				}
@@ -203,18 +416,23 @@ func (s *Service) GetSolution(ctx context.Context, req *connect.Request[mimirv1.
 }
 
 func (s *Service) CheckSolution(ctx context.Context, req *connect.Request[mimirv1.CheckSolutionRequest]) (*connect.Response[mimirv1.CheckSolutionResponse], error) {
-	if len(req.Msg.GetModelIds()) > 200 {
-		return nil, invalid("Check up to 200 models at once.")
+	if len(req.Msg.GetModelIds())+len(req.Msg.GetSolutionIds())+len(req.Msg.GetForecastIds()) > 300 {
+		return nil, invalid("Check up to 300 models, solutions and forecasts at once.")
 	}
 	rows, _, _, _, err := s.requestRows(ctx, req.Msg.GetRows(), req.Msg.GetSolutionId())
 	if err != nil {
 		return nil, err
 	}
-	_, header, err := readHeader(rows)
+	cr, header, err := readHeader(rows)
 	if err != nil {
 		return nil, invalid("%v", err)
 	}
+	p, _ := auth.From(ctx)
+	src := s.sourceFor(ctx, p.Team())
 	res := &mimirv1.CheckSolutionResponse{Columns: header, Rows: int64(countRows(rows))}
+	if first, err := cr.Read(); err == nil {
+		res.First = first
+	}
 	for _, id := range req.Msg.GetModelIds() {
 		m, err := s.get(ctx, id)
 		if err != nil {
@@ -222,29 +440,82 @@ func (s *Service) CheckSolution(ctx context.Context, req *connect.Request[mimirv
 		}
 		res.Fits = append(res.Fits, fitOf(m, header))
 	}
+	for _, id := range req.Msg.GetSolutionIds() {
+		sol, err := src.solution(id)
+		if err != nil {
+			continue
+		}
+		res.Fits = append(res.Fits, s.fitOfSolution(sol, header, src, req.Msg.GetSolutionId()))
+	}
+	for _, id := range req.Msg.GetForecastIds() {
+		fc, err := s.store.GetVisitForecast(ctx, id)
+		if err != nil || fc.TeamID != p.Team() {
+			continue
+		}
+		res.Fits = append(res.Fits, fitOfForecast(s.settleForecast(ctx, fc), header))
+	}
 	return connect.NewResponse(res), nil
 }
+
+// tryTimelineRows is how many list rows a try reads to make a timeline's.
+const tryTimelineRows = 5000
 
 func (s *Service) TrySolution(ctx context.Context, req *connect.Request[mimirv1.TrySolutionRequest]) (*connect.Response[mimirv1.TrySolutionResponse], error) {
 	rows, _, _, _, err := s.requestRows(ctx, req.Msg.GetRows(), req.Msg.GetSolutionId())
 	if err != nil {
 		return nil, err
 	}
-	st, err := s.stepsOf(ctx, req.Msg.GetSteps())
+	st, err := s.stepsOf(ctx, req.Msg.GetSteps(), req.Msg.GetSolutionId())
 	if err != nil {
 		return nil, err
 	}
-	cr, plan, err := s.checkPlan(ctx, rows, st)
+	cr, plan, sh, err := s.checkPlan(ctx, rows, st, req.Msg.GetSolutionId())
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.tryRows(ctx, cr, plan, solutionTryRows)
-	if err != nil {
+	var out [][]string
+	if sh.expand != nil {
+		var list [][]string
+		next := csvRows(cr)
+		for len(list) < tryTimelineRows {
+			row, err := next()
+			if err != nil {
+				break
+			}
+			list = append(list, row)
+		}
+		made, err := sh.expand(list)
+		if err != nil {
+			return nil, invalid("%v.", err)
+		}
+		// A few ids, each with every period.
+		made = made[:min(len(made), max(solutionTryRows, len(sh.periods)*5))]
+		out = s.answerAll(ctx, plan, made)
+	} else if out, err = s.tryRows(ctx, cr, plan, solutionTryRows); err != nil {
 		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, connect.NewError(connect.CodeDeadlineExceeded, errors.New("It took too long."))
 	}
 	res := &mimirv1.TrySolutionResponse{Columns: plan.columns, Added: int32(plan.added())}
 	for _, r := range out {
 		res.Rows = append(res.Rows, &mimirv1.Row{Values: r})
+	}
+	shaped, err := sh.apply(sliceRows(out))
+	if err != nil {
+		return nil, invalid("%v.", err)
+	}
+	res.ResultColumns = shaped.header
+	for {
+		row, err := shaped.rows()
+		if err != nil {
+			break
+		}
+		res.Result = append(res.Result, &mimirv1.Row{Values: row})
+	}
+	if shaped.notes != nil {
+		b, _ := json.Marshal(shaped.notes)
+		res.Notes = string(b)
 	}
 	return connect.NewResponse(res), nil
 }
@@ -269,29 +540,34 @@ func (s *Service) CreateSolution(ctx context.Context, req *connect.Request[mimir
 		return nil, err
 	}
 	if req.Msg.GetRows() == nil {
-		return nil, invalid("Give the rows: a CSV file or a table dataset.")
+		return nil, invalid("Give the rows: a CSV or Excel file, or a table dataset.")
 	}
 	rows, upload, datasetID, source, err := s.requestRows(ctx, req.Msg.GetRows(), "")
 	if err != nil {
 		return nil, err
 	}
-	st, err := s.stepsOf(ctx, req.Msg.GetSteps())
+	st, err := s.stepsOf(ctx, req.Msg.GetSteps(), "")
 	if err != nil {
 		return nil, err
 	}
 	if len(st.Questions) == 0 {
 		return nil, invalid("Add at least one question.")
 	}
-	if _, _, err := s.checkPlan(ctx, rows, st); err != nil {
+	if _, _, _, err := s.checkPlan(ctx, rows, st, ""); err != nil {
 		return nil, err
 	}
-	sol, err := s.store.CreateSolution(ctx, store.Solution{Name: name, About: about, DatasetID: datasetID, Steps: st, CreatedBy: p.Actor(), TeamID: p.Team()}, upload)
+	sol, run, err := s.store.CreateSolution(ctx, store.Solution{Name: name, About: about, DatasetID: datasetID, Steps: st, CreatedBy: p.Actor(), TeamID: p.Team()}, upload)
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
 	s.audit(ctx, p.Actor(), "solution.created", sol.Name, fmt.Sprintf("%d questions on %s", len(st.Questions), source))
 	s.KickSolutions()
-	return connect.NewResponse(&mimirv1.CreateSolutionResponse{Solution: s.solutionProto(ctx, sol)}), nil
+	return connect.NewResponse(&mimirv1.CreateSolutionResponse{Solution: s.solutionProto(ctx, sol, &run, nil)}), nil
+}
+
+// errRunning is a change refused while the solution runs.
+func errRunning() error {
+	return connect.NewError(connect.CodeFailedPrecondition, errors.New("It's running. Stop it first, or wait until it's done."))
 }
 
 func (s *Service) UpdateSolution(ctx context.Context, req *connect.Request[mimirv1.UpdateSolutionRequest]) (*connect.Response[mimirv1.UpdateSolutionResponse], error) {
@@ -299,9 +575,6 @@ func (s *Service) UpdateSolution(ctx context.Context, req *connect.Request[mimir
 	sol, err := s.getSolution(ctx, req.Msg.GetId())
 	if err != nil {
 		return nil, err
-	}
-	if sol.Status == store.JobRunning {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("It's running. Stop it first, or wait until it's done."))
 	}
 	if sol.Name, sol.About, err = solutionFields(req.Msg.GetName(), req.Msg.GetAbout()); err != nil {
 		return nil, err
@@ -318,26 +591,50 @@ func (s *Service) UpdateSolution(ctx context.Context, req *connect.Request[mimir
 			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(failure))
 		}
 	}
-	if sol.Steps, err = s.stepsOf(ctx, req.Msg.GetSteps()); err != nil {
+	if sol.Steps, err = s.stepsOf(ctx, req.Msg.GetSteps(), sol.ID); err != nil {
 		return nil, err
 	}
 	if len(sol.Steps.Questions) == 0 {
 		return nil, invalid("Add at least one question.")
 	}
-	if _, _, err := s.checkPlan(ctx, rows, sol.Steps); err != nil {
+	if _, _, _, err := s.checkPlan(ctx, rows, sol.Steps, sol.ID); err != nil {
 		return nil, err
 	}
-	if err := s.store.UpdateSolution(ctx, sol, newRows, upload); errors.Is(err, store.ErrNotFound) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("It's running. Stop it first, or wait until it's done."))
-	} else if err != nil {
+	run, err := s.store.UpdateSolution(ctx, sol, newRows, upload, p.Actor())
+	switch {
+	case errors.Is(err, store.ErrSolutionRunning):
+		return nil, errRunning()
+	case errors.Is(err, store.ErrNotFound):
+		return nil, noSolution()
+	case err != nil:
 		return nil, s.internal(ctx, err)
 	}
 	s.audit(ctx, p.Actor(), "solution.changed", sol.Name, "")
 	s.KickSolutions()
-	if sol, err = s.getSolution(ctx, sol.ID); err != nil {
-		return nil, err
+	return connect.NewResponse(&mimirv1.UpdateSolutionResponse{Solution: s.solutionProto(ctx, sol, &run, s.resultRun(ctx, sol.ID))}), nil
+}
+
+// startRun queues a run of sol: over upload, or its saved rows when nil.
+func (s *Service) startRun(ctx context.Context, sol store.Solution, upload []byte) (store.SolutionRun, error) {
+	p, _ := auth.From(ctx)
+	run, err := s.store.StartSolutionRun(ctx, sol.ID, upload, p.Actor())
+	switch {
+	case errors.Is(err, store.ErrSolutionRunning):
+		return run, connect.NewError(connect.CodeFailedPrecondition, errors.New("It's already waiting to run."))
+	case errors.Is(err, store.ErrTooManyRuns):
+		return run, connect.NewError(connect.CodeResourceExhausted, errors.New("Ten runs are already waiting; send more once some are done."))
+	case errors.Is(err, store.ErrNotFound):
+		return run, noSolution()
+	case err != nil:
+		return run, s.internal(ctx, err)
 	}
-	return connect.NewResponse(&mimirv1.UpdateSolutionResponse{Solution: s.solutionProto(ctx, sol)}), nil
+	what := "its saved rows"
+	if upload != nil {
+		what = "a list an app sent"
+	}
+	s.audit(ctx, p.Actor(), "solution.run", sol.Name, what)
+	s.KickSolutions()
+	return run, nil
 }
 
 func (s *Service) RunSolution(ctx context.Context, req *connect.Request[mimirv1.RunSolutionRequest]) (*connect.Response[mimirv1.RunSolutionResponse], error) {
@@ -345,20 +642,11 @@ func (s *Service) RunSolution(ctx context.Context, req *connect.Request[mimirv1.
 	if err != nil {
 		return nil, err
 	}
-	ok, err := s.store.RequeueSolution(ctx, sol.ID)
+	run, err := s.startRun(ctx, sol, nil)
 	if err != nil {
-		return nil, s.internal(ctx, err)
-	}
-	if !ok {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("It's already waiting to run or running."))
-	}
-	p, _ := auth.From(ctx)
-	s.audit(ctx, p.Actor(), "solution.run", sol.Name, "")
-	s.KickSolutions()
-	if sol, err = s.getSolution(ctx, sol.ID); err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&mimirv1.RunSolutionResponse{Solution: s.solutionProto(ctx, sol)}), nil
+	return connect.NewResponse(&mimirv1.RunSolutionResponse{Solution: s.solutionProto(ctx, sol, &run, s.resultRun(ctx, sol.ID)), Run: runProto(run)}), nil
 }
 
 func (s *Service) CancelSolution(ctx context.Context, req *connect.Request[mimirv1.CancelSolutionRequest]) (*connect.Response[mimirv1.CancelSolutionResponse], error) {
@@ -366,18 +654,15 @@ func (s *Service) CancelSolution(ctx context.Context, req *connect.Request[mimir
 	if err != nil {
 		return nil, err
 	}
-	ok, err := s.store.CancelSolution(ctx, sol.ID)
+	ids, err := s.store.CancelSolutionRuns(ctx, sol.ID)
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
-	if !ok {
+	if len(ids) == 0 {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("It isn't running."))
 	}
-	s.solver.cancel(sol.ID)
-	if sol, err = s.getSolution(ctx, sol.ID); err != nil {
-		return nil, err
-	}
-	return connect.NewResponse(&mimirv1.CancelSolutionResponse{Solution: s.solutionProto(ctx, sol)}), nil
+	s.solver.cancel(ids...)
+	return connect.NewResponse(&mimirv1.CancelSolutionResponse{Solution: s.solutionProto(ctx, sol, s.latestOf(ctx, sol.ID), s.resultRun(ctx, sol.ID))}), nil
 }
 
 func (s *Service) DeleteSolution(ctx context.Context, req *connect.Request[mimirv1.DeleteSolutionRequest]) (*connect.Response[mimirv1.DeleteSolutionResponse], error) {
@@ -385,14 +670,129 @@ func (s *Service) DeleteSolution(ctx context.Context, req *connect.Request[mimir
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.DeleteSolution(ctx, sol.ID); errors.Is(err, store.ErrNotFound) {
+	switch err := s.store.DeleteSolution(ctx, sol.ID); {
+	case errors.Is(err, store.ErrSolutionRunning):
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("It's running. Stop it first."))
-	} else if err != nil {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, noSolution()
+	case err != nil:
 		return nil, s.internal(ctx, err)
 	}
 	p, _ := auth.From(ctx)
 	s.audit(ctx, p.Actor(), "solution.deleted", sol.Name, "")
 	return connect.NewResponse(&mimirv1.DeleteSolutionResponse{}), nil
+}
+
+func (s *Service) ListSolutionRuns(ctx context.Context, req *connect.Request[mimirv1.ListSolutionRunsRequest]) (*connect.Response[mimirv1.ListSolutionRunsResponse], error) {
+	sol, err := s.getSolution(ctx, req.Msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	runs, err := s.store.ListSolutionRuns(ctx, sol.ID)
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	res := &mimirv1.ListSolutionRunsResponse{}
+	for _, r := range runs {
+		res.Runs = append(res.Runs, runProto(r))
+	}
+	return connect.NewResponse(res), nil
+}
+
+// sentList checks a whole list an app sent against a solution before it
+// is queued, so a list missing a column fails at once.
+func (s *Service) sentList(ctx context.Context, sol store.Solution, file []byte) ([]byte, error) {
+	if len(file) == 0 {
+		return nil, invalid("Send the list: a CSV file with a header row, or an Excel workbook.")
+	}
+	b, err := listFile(file)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, _, err := s.checkPlan(ctx, b, sol.Steps, sol.ID); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func (s *Service) StartSolutionRun(ctx context.Context, req *connect.Request[mimirv1.StartSolutionRunRequest]) (*connect.Response[mimirv1.StartSolutionRunResponse], error) {
+	sol, err := s.getSolution(ctx, req.Msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.sentList(ctx, sol, req.Msg.GetFile())
+	if err != nil {
+		return nil, err
+	}
+	run, err := s.startRun(ctx, sol, b)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&mimirv1.StartSolutionRunResponse{Run: runProto(run)}), nil
+}
+
+func (s *Service) GetSolutionRun(ctx context.Context, req *connect.Request[mimirv1.GetSolutionRunRequest]) (*connect.Response[mimirv1.GetSolutionRunResponse], error) {
+	_, run, err := s.getRun(ctx, req.Msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&mimirv1.GetSolutionRunResponse{Run: runProto(run)}), nil
+}
+
+// lookupKeys finds keys in a solution's newest result.
+func (s *Service) lookupKeys(ctx context.Context, sol store.Solution, keys []string) (*mimirv1.LookupSolutionResponse, error) {
+	if sol.Steps.Result.Key == "" && !slices.Contains([]string{store.ShapeSummary}, sol.Steps.Result.Shape) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("This solution has no id column. Pick one under Change, in Show the result as."))
+	}
+	switch {
+	case len(keys) == 0:
+		return nil, invalid("Give at least one id.")
+	case len(keys) > maxLookupKeys:
+		return nil, invalid("Look up to %d ids at once.", maxLookupKeys)
+	}
+	run, err := s.store.LatestSolutionResult(ctx, sol.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("This solution has no results yet."))
+	} else if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	res := &mimirv1.LookupSolutionResponse{Columns: run.Columns, Run: runProto(run)}
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		rows, err := s.lookup(run, k)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("This result has no ids to look up; run the solution again."))
+		}
+		if err != nil {
+			return nil, s.internal(ctx, err)
+		}
+		if len(rows) == 0 {
+			res.Missing = append(res.Missing, k)
+			continue
+		}
+		f := &mimirv1.SolutionLookup{Key: k}
+		for _, row := range rows {
+			in := &mimirv1.SolutionInput{Fields: map[string]string{}}
+			for i, c := range run.Columns {
+				in.Fields[c] = cell(row, i)
+			}
+			f.Rows = append(f.Rows, in)
+		}
+		res.Found = append(res.Found, f)
+	}
+	return res, nil
+}
+
+func (s *Service) LookupSolution(ctx context.Context, req *connect.Request[mimirv1.LookupSolutionRequest]) (*connect.Response[mimirv1.LookupSolutionResponse], error) {
+	sol, err := s.getSolution(ctx, req.Msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.lookupKeys(ctx, sol, req.Msg.GetKeys())
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(res), nil
 }
 
 func (s *Service) AnswerSolution(ctx context.Context, req *connect.Request[mimirv1.AnswerSolutionRequest]) (*connect.Response[mimirv1.AnswerSolutionResponse], error) {
@@ -411,14 +811,19 @@ func (s *Service) AnswerSolution(ctx context.Context, req *connect.Request[mimir
 	var header []string
 	seen := map[string]bool{}
 	for _, r := range in {
+		keys := make([]string, 0, len(r.GetFields()))
 		for k := range r.GetFields() {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
 			if k = strings.TrimSpace(k); k != "" && !seen[k] {
 				seen[k] = true
 				header = append(header, k)
 			}
 		}
 	}
-	plan, failure := s.planSolution(ctx, header, sol.Steps, func(id string) (store.Model, error) { return s.get(ctx, id) })
+	plan, failure := s.planSolution(ctx, header, sol.Steps, s.sourceFor(ctx, sol.TeamID), 1, []string{sol.ID})
 	if failure != "" {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(failure))
 	}
@@ -434,7 +839,7 @@ func (s *Service) AnswerSolution(ctx context.Context, req *connect.Request[mimir
 		return nil, connect.NewError(connect.CodeDeadlineExceeded, errors.New("It took too long. Send fewer rows at once."))
 	}
 	added := plan.columns[len(header):]
-	res := &mimirv1.AnswerSolutionResponse{Columns: added}
+	res := &mimirv1.AnswerSolutionResponse{Columns: added, Main: plan.main}
 	for _, row := range out {
 		a := &mimirv1.SolutionAnswer{Values: map[string]string{}}
 		for j, c := range added[:len(added)-1] {
@@ -446,11 +851,61 @@ func (s *Service) AnswerSolution(ctx context.Context, req *connect.Request[mimir
 	return connect.NewResponse(res), nil
 }
 
-// SolutionResultsHandler serves GET SolutionPath: the latest results of a
-// solution the caller's team built, as a CSV file.
+// httpCaller signs an HTTP caller in as for proc.
+func (s *Service) httpCaller(r *http.Request, proc string) (context.Context, error) {
+	return auth.Check(r.Context(), s.store, s.MustEnroll, proc, r.Header, r.RemoteAddr)
+}
+
+// writeProtoJSON writes m as JSON.
+func writeProtoJSON(w http.ResponseWriter, status int, m proto.Message) {
+	b, err := protojson.MarshalOptions{EmitUnpopulated: false}.Marshal(m)
+	if err != nil {
+		uploadError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	w.Write(b)
+}
+
+// formatOf reads the format a download asks for: csv when none.
+func formatOf(r *http.Request) (string, error) {
+	f := strings.ToLower(cmpOr(r.URL.Query().Get("format"), "csv"))
+	if _, ok := resultFormats[f]; !ok {
+		return "", invalid("Ask for csv, json, xlsx or pdf.")
+	}
+	return f, nil
+}
+
+// download serves one run's result in the format r asks for.
+func (s *Service) download(w http.ResponseWriter, r *http.Request, sol store.Solution, run store.SolutionRun) {
+	format, err := formatOf(r)
+	if err != nil {
+		uploadError(w, err)
+		return
+	}
+	all := r.URL.Query().Get("rows") == "all"
+	started := false
+	set := func(contentType, name string) {
+		started = true
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	if err := s.serveResult(w, set, sol, run, all, format); err != nil && !started {
+		uploadError(w, err)
+	} else if err != nil {
+		s.log.WarnContext(r.Context(), "solution: download", "run_id", run.ID, "error", err)
+	}
+}
+
+// SolutionResultsHandler serves GET SolutionPath: the newest result of a
+// solution the caller's team built, as ?format=csv (the default), json,
+// xlsx or pdf; ?rows=all gives every row with all its answers.
 func (s *Service) SolutionResultsHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, err := auth.Check(r.Context(), s.store, s.MustEnroll, mimirv1connect.SolutionServiceGetSolutionProcedure, r.Header, r.RemoteAddr)
+		ctx, err := s.httpCaller(r, mimirv1connect.SolutionServiceGetSolutionRunProcedure)
 		if err != nil {
 			uploadError(w, err)
 			return
@@ -460,20 +915,138 @@ func (s *Service) SolutionResultsHandler() http.Handler {
 			uploadError(w, err)
 			return
 		}
-		f, err := os.Open(s.store.SolutionResultPath(sol.ID))
+		run, err := s.store.LatestSolutionResult(ctx, sol.ID)
 		if err != nil {
 			uploadError(w, connect.NewError(connect.CodeNotFound, errors.New("This solution has no results yet.")))
 			return
 		}
-		defer f.Close()
-		st, err := f.Stat()
+		s.download(w, r.WithContext(ctx), sol, run)
+	})
+}
+
+// SolutionKeyHandler serves GET SolutionKeyPath: the newest result's rows
+// for one id, as JSON.
+func (s *Service) SolutionKeyHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, err := s.httpCaller(r, mimirv1connect.SolutionServiceLookupSolutionProcedure)
 		if err != nil {
-			uploadError(w, s.internal(ctx, err))
+			uploadError(w, err)
 			return
 		}
-		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+downloadName(sol.Name)+`.csv"`)
+		sol, err := s.getSolution(ctx, r.PathValue("id"))
+		if err != nil {
+			uploadError(w, err)
+			return
+		}
+		res, err := s.lookupKeys(ctx, sol, []string{r.PathValue("key")})
+		if err != nil {
+			uploadError(w, err)
+			return
+		}
+		if len(res.Found) == 0 {
+			uploadError(w, connect.NewError(connect.CodeNotFound, fmt.Errorf("%q isn't in the latest result.", r.PathValue("key"))))
+			return
+		}
+		rows := make([]orderedRow, 0, len(res.Found[0].Rows))
+		for _, in := range res.Found[0].Rows {
+			obj := make(orderedRow, 0, len(res.Columns))
+			for _, c := range res.Columns {
+				obj = append(obj, [2]any{c, jsonValue(in.Fields[c])})
+			}
+			rows = append(rows, obj)
+		}
+		out := map[string]any{"key": res.Found[0].Key, "rows": rows, "run": res.Run.GetId()}
+		if t := res.Run.GetEndTime(); t != nil {
+			out["finished"] = t.AsTime()
+		}
+		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		http.ServeContent(w, r, "", st.ModTime(), f)
+		json.NewEncoder(w).Encode(out)
+	})
+}
+
+// SolutionRunsHandler serves POST SolutionRunsPath: a whole list (CSV or
+// Excel, as the body or as the multipart field "file") to run the
+// solution on. It answers 202 with the run.
+func (s *Service) SolutionRunsHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, err := s.httpCaller(r, mimirv1connect.SolutionServiceStartSolutionRunProcedure)
+		if err != nil {
+			uploadError(w, err)
+			return
+		}
+		sol, err := s.getSolution(ctx, r.PathValue("id"))
+		if err != nil {
+			uploadError(w, err)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxCSVBytes+1<<20)
+		var body []byte
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+			f, _, err := r.FormFile("file")
+			if err != nil {
+				uploadError(w, invalid("Send the list in a form field called file."))
+				return
+			}
+			defer f.Close()
+			body, err = io.ReadAll(f)
+		} else {
+			body, err = io.ReadAll(r.Body)
+		}
+		if err != nil {
+			uploadError(w, invalid("That file is too big. Lists up to %d MB work here.", maxCSVBytes>>20))
+			return
+		}
+		b, err := s.sentList(ctx, sol, body)
+		if err != nil {
+			uploadError(w, err)
+			return
+		}
+		run, err := s.startRun(ctx, sol, b)
+		if err != nil {
+			uploadError(w, err)
+			return
+		}
+		writeProtoJSON(w, http.StatusAccepted, runProto(run))
+	})
+}
+
+// SolutionRunHandler serves GET SolutionRunPath: how far a run is, as
+// JSON.
+func (s *Service) SolutionRunHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, err := s.httpCaller(r, mimirv1connect.SolutionServiceGetSolutionRunProcedure)
+		if err != nil {
+			uploadError(w, err)
+			return
+		}
+		sol, run, err := s.getRun(ctx, r.PathValue("run"))
+		if err != nil || sol.ID != r.PathValue("id") {
+			uploadError(w, noRun())
+			return
+		}
+		writeProtoJSON(w, http.StatusOK, runProto(run))
+	})
+}
+
+// SolutionRunResultsHandler serves GET SolutionRunResultsPath: one run's
+// result, in a format as SolutionResultsHandler.
+func (s *Service) SolutionRunResultsHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, err := s.httpCaller(r, mimirv1connect.SolutionServiceGetSolutionRunProcedure)
+		if err != nil {
+			uploadError(w, err)
+			return
+		}
+		sol, run, err := s.getRun(ctx, r.PathValue("run"))
+		if err != nil || sol.ID != r.PathValue("id") {
+			uploadError(w, noRun())
+			return
+		}
+		if run.Status != store.JobSucceeded {
+			uploadError(w, connect.NewError(connect.CodeFailedPrecondition, errors.New("This run has no results; it hasn't finished.")))
+			return
+		}
+		s.download(w, r.WithContext(ctx), sol, run)
 	})
 }

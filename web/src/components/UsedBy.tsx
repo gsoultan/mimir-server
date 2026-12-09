@@ -1,12 +1,12 @@
 import { Card, Text } from "@mantine/core";
-import { IconChartLine, IconFileText, IconListCheck, IconRoute, type Icon } from "@tabler/icons-react";
+import { IconChartLine, IconFileText, IconListCheck, IconRoute, IconSparkles, type Icon } from "@tabler/icons-react";
 
 import { t } from "../i18n";
 import { useKind, type Use } from "../lib/usedby";
 import { AnchorLink } from "./links";
 import { Row, RowList } from "./ui";
 
-const icons: Record<Use["kind"], Icon> = { plan: IconRoute, scoring: IconListCheck, collection: IconFileText, forecast: IconChartLine };
+const icons: Record<Use["kind"], Icon> = { plan: IconRoute, scoring: IconListCheck, collection: IconFileText, forecast: IconChartLine, solution: IconSparkles };
 
 // UsedBy lists what asks a model for answers, each linking to its page, so
 // people see what changes when the model does.
@@ -36,5 +36,6 @@ function UseLink({ use: u }: { use: Use }) {
     case "scoring": return <AnchorLink {...p} to="/scoring/$id" params={{ id: u.id }}>{u.name}</AnchorLink>;
     case "collection": return <AnchorLink {...p} to="/documents/$id" params={{ id: u.id }}>{u.name}</AnchorLink>;
     case "forecast": return <AnchorLink {...p} to="/visits/forecasts/$id" params={{ id: u.id }}>{u.name}</AnchorLink>;
+    case "solution": return <AnchorLink {...p} to="/solutions/$id" params={{ id: u.id }}>{u.name}</AnchorLink>;
   }
 }

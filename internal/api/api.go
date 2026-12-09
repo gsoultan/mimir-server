@@ -150,6 +150,10 @@ type Service struct {
 	scorer scorer
 	// solver runs solutions people built (RunSolutions).
 	solver solver
+	// histories keeps order forecasts ready for solutions that ask them.
+	histories historyCache
+	// keyIndex keeps where each id is in a few runs' results.
+	keyIndex keyIndexes
 	// planner runs visit plans (RunVisitPlans).
 	planner scorer
 	// indexes keeps collections' embeddings for search; docKicks wakes

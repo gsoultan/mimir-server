@@ -155,6 +155,10 @@ type VisitPlanSettings struct {
 	// ForecastID ranks the customers by a visit forecast, in place of a
 	// model.
 	ForecastID string `json:"forecast_id,omitempty"`
+	// SolutionID ranks the customers by a solution's answer for each,
+	// SolutionColumn (its main answer when ""), in place of a model.
+	SolutionID     string `json:"solution_id,omitempty"`
+	SolutionColumn string `json:"solution_column,omitempty"`
 	// UseCustomerColumns, with a forecast, also weighs customers by their
 	// own priority column and takes their own order_value in place of the
 	// forecast's amount.

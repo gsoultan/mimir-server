@@ -292,9 +292,9 @@ func newCombiner(c store.SolutionCombine, known []string) (combiner, error) {
 			return out, fmt.Errorf("%s: each rule needs a column to look at", c.Name)
 		case !has(r.Column):
 			return out, fmt.Errorf("%s: there's no column called %s", c.Name, r.Column)
-		case r.Op != "over" && r.Op != "under" && r.Op != "equal":
-			return out, fmt.Errorf("%s: a rule compares with over, under or equal", c.Name)
-		case r.Op != "equal":
+		case r.Op != "over" && r.Op != "under" && r.Op != "equal" && r.Op != "not":
+			return out, fmt.Errorf("%s: a rule compares with over, under, equal or not", c.Name)
+		case r.Op != "equal" && r.Op != "not":
 			if _, ok := ruleNumber(r.Value); !ok {
 				return out, fmt.Errorf("%s: %q isn't a number", c.Name, r.Value)
 			}
@@ -326,8 +326,8 @@ func (c combiner) work(get func(string) string) string {
 	}
 	for _, r := range c.rules {
 		cell := strings.TrimSpace(get(r.Column))
-		if r.Op == "equal" {
-			if strings.EqualFold(cell, strings.TrimSpace(r.Value)) {
+		if r.Op == "equal" || r.Op == "not" {
+			if strings.EqualFold(cell, strings.TrimSpace(r.Value)) == (r.Op == "equal") {
 				return r.Label
 			}
 			continue

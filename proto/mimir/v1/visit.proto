@@ -260,6 +260,12 @@ message VisitPlanSettings {
   // days times the amount they would likely order, with a reason. The
   // customers are matched to its orders by customer_id.
   string forecast_id = 17;
+  // solution_id ranks the customers by a solution in place of model_id or
+  // forecast_id: each customer's answer in solution_column (the
+  // solution's main answer when empty), such as an order forecast's
+  // expected sales. The solution reads the customers' rows.
+  string solution_id = 36;
+  string solution_column = 37;
   // use_customer_columns, with a forecast, also weighs each customer by
   // the customers' own priority column (against their average) and takes
   // their own order_value, when given, in place of the forecast's
@@ -351,6 +357,11 @@ message VisitPlan {
   // customers, when one does.
   string forecast_id = 39;
   string forecast_name = 40;
+  // solution_id, solution_name and solution_column are the solution that
+  // ranks the customers, when one does.
+  string solution_id = 50;
+  string solution_name = 51;
+  string solution_column = 52;
   // use_customer_columns is the setting of the same name.
   bool use_customer_columns = 41;
   // offer_scope, offer_km, offer_branch and offer_same_kind are the

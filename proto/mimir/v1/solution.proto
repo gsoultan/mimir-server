@@ -34,10 +34,30 @@ service SolutionService {
   rpc CreateSolution(CreateSolutionRequest) returns (CreateSolutionResponse);
   // UpdateSolution changes a solution and queues it to run again.
   rpc UpdateSolution(UpdateSolutionRequest) returns (UpdateSolutionResponse);
-  // RunSolution queues a finished, failed or cancelled solution again.
+  // RunSolution queues a run of a solution's saved rows.
   rpc RunSolution(RunSolutionRequest) returns (RunSolutionResponse);
-  // CancelSolution stops a queued or running solution.
+  // CancelSolution stops a solution's queued and running runs.
   rpc CancelSolution(CancelSolutionRequest) returns (CancelSolutionResponse);
+  // ListSolutionRuns returns a solution's latest runs, newest first.
+  rpc ListSolutionRuns(ListSolutionRunsRequest) returns (ListSolutionRunsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // StartSolutionRun queues a run over a whole list an app sends (CSV or
+  // Excel), without changing the solution's saved rows. Its result is
+  // the solution's latest once it's done; GetSolutionRun says how far it
+  // is, and the solution.finished webhook fires when it ends. Apps call
+  // it with an app key.
+  rpc StartSolutionRun(StartSolutionRunRequest) returns (StartSolutionRunResponse);
+  // GetSolutionRun returns one run. Apps call it with an app key.
+  rpc GetSolutionRun(GetSolutionRunRequest) returns (GetSolutionRunResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // LookupSolution returns the latest result rows for some ids, for a
+  // solution with an id column, without sending any data. Apps call it
+  // with an app key.
+  rpc LookupSolution(LookupSolutionRequest) returns (LookupSolutionResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   rpc DeleteSolution(DeleteSolutionRequest) returns (DeleteSolutionResponse);
   // AnswerSolution answers rows an app sends, up to 100, with a saved
   // solution's questions and combined answers, and keeps nothing. Apps
@@ -56,7 +76,7 @@ service SolutionService {
 }
 
 // SolutionPin names one pinned solution. kind is "own" (one built here),
-// "visits" (a visit plan),
+// "forecast" (an order forecast), "visits" (a visit plan),
 // "documents" (a document collection) or "ask" (Ask your data, whose ref
 // is empty); ref is the solution's, plan's or collection's id. A pin whose solution
 // was deleted is left out of the list.
@@ -87,22 +107,28 @@ message UnpinSolutionResponse {
   repeated SolutionPin pins = 1;
 }
 
-// SolutionQuestion is one question, answered by one model that reads
-// table rows. Its answer is a column named label; later questions and
-// combined answers can read it. matches maps a column the model reads to
-// the list's column, with another name, that holds it.
+// SolutionQuestion is one question, answered by one of: a model that
+// reads table rows (model_id), another solution (solution_id; at most 3
+// levels deep, and never itself) or an order forecast (forecast_id, which
+// reads customer_id). Its answer is a column named label; later
+// questions and combined answers can read it. matches maps a column the
+// model, solution or forecast reads to the list's column, with another
+// name, that holds it.
 message SolutionQuestion {
   string model_id = 1;
   string label = 2;
   map<string, string> matches = 3;
-  // Read only: the model's name, and how it answers: "label", "number",
-  // "ranked", "several" or "details".
+  // Read only: the name of what answers it, and how it answers:
+  // "label", "number", "ranked", "several", "details", "solution" or
+  // "forecast".
   string model_name = 4;
   string answers = 5;
+  string solution_id = 6;
+  string forecast_id = 7;
 }
 
-// SolutionRule gives label when column is "over", "under" or "equal" to
-// value.
+// SolutionRule gives label when column is "over", "under", "equal" or
+// "not" (not equal) to value.
 message SolutionRule {
   string label = 1;
   string column = 2;
@@ -123,6 +149,97 @@ message SolutionCombine {
 message SolutionSteps {
   repeated SolutionQuestion questions = 1;
   repeated SolutionCombine combines = 2;
+  SolutionResult result = 3;
+}
+
+// SolutionResult is the shape of a solution's result. shape is one of:
+//   "table"     every row with its answers (the default)
+//   "ranked"    rows sorted by by, the top in each group_by group
+//   "summary"   sums for each group_by group, or for all rows
+//   "alerts"    only the rows one of rules holds for, with why
+//   "assign"    each row, highest by first, given to one of people
+//   "plan"      rows spread over people and working days
+//   "recommend" the top items (item) for each key, by by
+//   "timeline"  value for each key over the next ahead periods
+//   "groups"    rows sorted into count groups by the numbers in using
+// key, when set, is the list's id column: LookupSolution then answers
+// for one id. main is the column that is the answer; keep, when set, the
+// columns a result of rows keeps (key and main always stay).
+message SolutionResult {
+  string shape = 1;
+  string key = 2;
+  string main = 3;
+  repeated string keep = 4;
+  string by = 5;
+  bool ascending = 6;
+  int32 top = 7;
+  string group_by = 8;
+  repeated SolutionSum sums = 9;
+  repeated SolutionRule rules = 10;
+  repeated SolutionPerson people = 11;
+  string match_column = 12;
+  // A plan: days working days from start (YYYY-MM-DD, or "" for the next
+  // working day) on weekdays (0 is Sunday; none means Monday to Friday),
+  // per_day rows a day for each person.
+  string start = 13;
+  int32 days = 14;
+  repeated int32 weekdays = 15;
+  int32 per_day = 16;
+  string item = 17;
+  // A timeline: date is the list's date column, every "day", "week" or
+  // "month", ahead how many periods.
+  string date = 18;
+  string every = 19;
+  int32 ahead = 20;
+  string value = 21;
+  int32 count = 22;
+  repeated string using = 23;
+}
+
+// SolutionSum is one number of a summary: how ("count", "sum", "avg",
+// "min" or "max") of column, named name.
+message SolutionSum {
+  string name = 1;
+  string how = 2;
+  string column = 3;
+}
+
+// SolutionPerson takes rows in an assignment or a plan: at most limit (0
+// for no limit), and only rows whose match_column is match, when the
+// result names one.
+message SolutionPerson {
+  string name = 1;
+  string match = 2;
+  int32 limit = 3;
+}
+
+// SolutionRun is one run of a solution: over its saved rows (source
+// "saved") or over a list an app sent (source "upload").
+message SolutionRun {
+  string id = 1;
+  string solution_id = 2;
+  string source = 3;
+  JobStatus status = 4;
+  string error = 5;
+  // rows is how many rows it read; done how many it answered so far;
+  // failed how many had a question it couldn't answer.
+  int64 rows = 6;
+  int64 done = 7;
+  int64 failed = 8;
+  // columns are the result's header; results how many rows it has; keys
+  // how many different ids it has.
+  repeated string columns = 9;
+  int64 results = 10;
+  int64 keys = 11;
+  int64 result_bytes = 12;
+  // notes are what the shape found besides its rows, as JSON: for
+  // groups, each group's size and averages; for plans and assignments,
+  // how many rows were left out.
+  string notes = 13;
+  string created_by = 14;
+  google.protobuf.Timestamp create_time = 15;
+  google.protobuf.Timestamp start_time = 16;
+  google.protobuf.Timestamp end_time = 17;
 }
 
 message Solution {
@@ -135,18 +252,14 @@ message Solution {
   string source_detail = 5;
   string dataset_id = 6;
   SolutionSteps steps = 7;
-  JobStatus status = 8;
-  string error = 9;
-  int64 rows = 10;
-  int64 done = 11;
-  int64 failed = 12;
-  repeated string columns = 13;
-  int64 result_bytes = 14;
   string created_by = 15;
   google.protobuf.Timestamp create_time = 16;
-  google.protobuf.Timestamp start_time = 17;
-  google.protobuf.Timestamp end_time = 18;
-  int32 runs = 19;
+  // latest is its newest run, in any state; result the newest that
+  // finished, whose result downloads and lookups give. Either is unset
+  // when there is none.
+  SolutionRun latest = 20;
+  SolutionRun result = 21;
+  reserved 8 to 14, 17 to 19;
 }
 
 // SolutionRows is where a solution's rows come from: csv, a table with a
@@ -168,6 +281,7 @@ message GetSolutionRequest {
 
 message GetSolutionResponse {
   Solution solution = 1;
+  // sample is the first rows of its latest result.
   repeated Row sample = 2;
 }
 
@@ -176,10 +290,15 @@ message CheckSolutionRequest {
   SolutionRows rows = 1;
   string solution_id = 3;
   repeated string model_ids = 2;
+  // Solutions and order forecasts to check as questions too.
+  repeated string solution_ids = 4;
+  repeated string forecast_ids = 5;
 }
 
-// ModelFit is how one model fits a list.
+// ModelFit is how one model, solution (kind "solution") or order forecast
+// (kind "forecast") fits a list; model_id is its id.
 message ModelFit {
+  string kind = 10;
   string model_id = 1;
   string model_name = 2;
   // fits is false when the model doesn't read table rows; why says so.
@@ -193,6 +312,10 @@ message ModelFit {
   repeated string missing = 7;
   repeated string suggestions = 8;
   string answers = 9;
+  // adds are the columns an answer adds after its first, which takes the
+  // question's name; each other is named the question, a space, then it:
+  // "Will it fail? confidence".
+  repeated string adds = 11;
 }
 
 message CheckSolutionResponse {
@@ -200,6 +323,8 @@ message CheckSolutionResponse {
   repeated string columns = 1;
   int64 rows = 2;
   repeated ModelFit fits = 3;
+  // first is the list's first row, to show what a row looks like.
+  repeated string first = 4;
 }
 
 message TrySolutionRequest {
@@ -209,10 +334,16 @@ message TrySolutionRequest {
 }
 
 message TrySolutionResponse {
+  // columns and rows are every row tried with all its answers.
   repeated string columns = 1;
   repeated Row rows = 2;
   // added is how many of the last columns the steps added.
   int32 added = 3;
+  // result_columns and result are those rows in the result's shape;
+  // notes what the shape found besides, as JSON.
+  repeated string result_columns = 4;
+  repeated Row result = 5;
+  string notes = 6;
 }
 
 message CreateSolutionRequest {
@@ -245,6 +376,7 @@ message RunSolutionRequest {
 
 message RunSolutionResponse {
   Solution solution = 1;
+  SolutionRun run = 2;
 }
 
 message CancelSolutionRequest {
@@ -261,6 +393,55 @@ message DeleteSolutionRequest {
 
 message DeleteSolutionResponse {}
 
+message ListSolutionRunsRequest {
+  string id = 1;
+}
+
+message ListSolutionRunsResponse {
+  repeated SolutionRun runs = 1;
+}
+
+message StartSolutionRunRequest {
+  string id = 1;
+  // file is the whole list: CSV with a header row, or an Excel workbook,
+  // whose first sheet is read.
+  bytes file = 2;
+}
+
+message StartSolutionRunResponse {
+  SolutionRun run = 1;
+}
+
+message GetSolutionRunRequest {
+  string id = 1;
+}
+
+message GetSolutionRunResponse {
+  SolutionRun run = 1;
+}
+
+message LookupSolutionRequest {
+  string id = 1;
+  // keys are the ids to look up, up to 1000.
+  repeated string keys = 2;
+}
+
+message LookupSolutionResponse {
+  // columns are the result's columns; run the run the rows are from.
+  repeated string columns = 1;
+  repeated SolutionLookup found = 2;
+  // missing are the keys with no result.
+  repeated string missing = 3;
+  SolutionRun run = 4;
+}
+
+message SolutionLookup {
+  string key = 1;
+  // rows are the result's rows for key, each by column name; most
+  // shapes have one, a plan or a recommendation can have several.
+  repeated SolutionInput rows = 2;
+}
+
 message AnswerSolutionRequest {
   string id = 1;
   // rows are the rows to answer, each by column name.
@@ -275,6 +456,8 @@ message AnswerSolutionResponse {
   // columns are the answers' columns, in order: each question's, then
   // each combined answer's, then "problem".
   repeated string columns = 1;
+  // main is the column that is the answer.
+  string main = 3;
   // answers are one per row sent, in order.
   repeated SolutionAnswer answers = 2;
 }

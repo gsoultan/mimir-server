@@ -64,7 +64,9 @@ type planInput struct {
 	settings store.VisitPlanSettings
 	model    *store.Model // nil plans by the customers' priority column
 	// forecast, when set, ranks by a visit forecast in place of model.
-	forecast    *planForecast
+	forecast *planForecast
+	// solution, when set, ranks by a solution's answer in place of model.
+	solution    *store.Solution
 	customers   []byte // CSV with a header row
 	salespeople []store.PlanSalesperson
 	// daysOff are the days nobody works and each salesperson's leave,
@@ -665,6 +667,12 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 	if len(rows) > MaxPlanCustomers {
 		return planOutcome{}, planFailure(fmt.Sprintf("%d customers; at most %d can be planned at once. Make a plan for each area.", len(rows), MaxPlanCustomers))
 	}
+	ranked := 0 // customers a solution couldn't answer for
+	if in.solution != nil {
+		if header, rows, ranked, err = s.rankBySolution(ctx, *in.solution, in.settings.SolutionColumn, header, rows, report); err != nil {
+			return planOutcome{}, err
+		}
+	}
 	model := in.model
 	var am *planModel // the forecast's amount model
 	if in.forecast != nil {
@@ -707,6 +715,9 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 		StartDate: calendar[0].Format(time.DateOnly), EndDate: calendar[len(calendar)-1].Format(time.DateOnly),
 		Customers: int64(len(rows)), Salespeople: int64(len(people)),
 		DaysOff: off.kept, WorkDays: int64(len(dates)),
+	}
+	if ranked > 0 {
+		sum.Warnings = append(sum.Warnings, fmt.Sprintf("%s couldn't answer for %s; they are planned last.", in.solution.Name, plural(ranked, "customer", "customers")))
 	}
 	seen := make(map[string]bool, len(rows))
 	twice := 0
@@ -884,7 +895,7 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 	for range min(max(goruntime.NumCPU(), 1), 4, len(people)) {
 		done.Go(func() {
 			for i := range next {
-				out[i], chance[i][0], chance[i][1] = planOne(people[i], byPerson[i], dates, off.leave[people[i].ID], set, pm.likely(), cValue >= 0 || in.forecast != nil)
+				out[i], chance[i][0], chance[i][1] = planOne(people[i], byPerson[i], dates, off.leave[people[i].ID], set, pm.likely(), (cValue >= 0 && in.solution == nil) || in.forecast != nil)
 				out[i].Detail.Target, out[i].Detail.Sold, out[i].Detail.Behind = targets[i].target, targets[i].sold, targets[i].behind
 				byPerson[i] = nil
 				mu.Lock()
@@ -1186,4 +1197,51 @@ func offerAll(h *forecast.History, set store.VisitPlanSettings, places map[strin
 			c.Kind = hc.Kind
 		}
 	}
+}
+
+// rankBySolution answers every customer row with solution sol and puts
+// its column (its main answer when "") in the customers' priority column,
+// added when they have none. failed counts the rows it couldn't answer
+// with a number, which rank last.
+func (s *Service) rankBySolution(ctx context.Context, sol store.Solution, column string, header []string, rows [][]string, report func(string, int64, int64) bool) ([]string, [][]string, int, error) {
+	plan, failure := s.planSolution(ctx, header, sol.Steps, s.sourceFor(ctx, sol.TeamID), 1, []string{sol.ID})
+	if failure != "" {
+		return nil, nil, 0, planFailure(fmt.Sprintf("%s can't rank these customers: %s", sol.Name, failure))
+	}
+	col := slices.IndexFunc(plan.columns, func(c string) bool { return strings.EqualFold(c, cmp.Or(column, plan.main)) })
+	if col < 0 {
+		return nil, nil, 0, planFailure(fmt.Sprintf("%s has no answer called %q; pick another.", sol.Name, column))
+	}
+	pri := columnIndex(header, colPriority)
+	if pri < 0 {
+		header = append(slices.Clone(header), colPriority[0])
+		pri = len(header) - 1
+	}
+	total := int64(len(rows))
+	failed := 0
+	const chunk = 512
+	for start := 0; start < len(rows); start += chunk {
+		if !report("ranking", int64(start), total) {
+			return nil, nil, 0, errPlanStopped
+		}
+		end := min(start+chunk, len(rows))
+		out := s.answerAll(ctx, plan, rows[start:end])
+		if ctx.Err() != nil {
+			return nil, nil, 0, ctx.Err()
+		}
+		for i, row := range out {
+			v, ok := number(cell(row, col))
+			if !ok || v < 0 {
+				v = 0
+				failed++
+			}
+			r := rows[start+i]
+			for len(r) <= pri {
+				r = append(r, "")
+			}
+			r[pri] = strconv.FormatFloat(v, 'f', -1, 64)
+			rows[start+i] = r
+		}
+	}
+	return header, rows, failed, nil
 }

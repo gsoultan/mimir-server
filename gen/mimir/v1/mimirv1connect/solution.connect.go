@@ -57,6 +57,18 @@ const (
 	// SolutionServiceCancelSolutionProcedure is the fully-qualified name of the SolutionService's
 	// CancelSolution RPC.
 	SolutionServiceCancelSolutionProcedure = "/mimir.v1.SolutionService/CancelSolution"
+	// SolutionServiceListSolutionRunsProcedure is the fully-qualified name of the SolutionService's
+	// ListSolutionRuns RPC.
+	SolutionServiceListSolutionRunsProcedure = "/mimir.v1.SolutionService/ListSolutionRuns"
+	// SolutionServiceStartSolutionRunProcedure is the fully-qualified name of the SolutionService's
+	// StartSolutionRun RPC.
+	SolutionServiceStartSolutionRunProcedure = "/mimir.v1.SolutionService/StartSolutionRun"
+	// SolutionServiceGetSolutionRunProcedure is the fully-qualified name of the SolutionService's
+	// GetSolutionRun RPC.
+	SolutionServiceGetSolutionRunProcedure = "/mimir.v1.SolutionService/GetSolutionRun"
+	// SolutionServiceLookupSolutionProcedure is the fully-qualified name of the SolutionService's
+	// LookupSolution RPC.
+	SolutionServiceLookupSolutionProcedure = "/mimir.v1.SolutionService/LookupSolution"
 	// SolutionServiceDeleteSolutionProcedure is the fully-qualified name of the SolutionService's
 	// DeleteSolution RPC.
 	SolutionServiceDeleteSolutionProcedure = "/mimir.v1.SolutionService/DeleteSolution"
@@ -91,10 +103,24 @@ type SolutionServiceClient interface {
 	CreateSolution(context.Context, *connect.Request[v1.CreateSolutionRequest]) (*connect.Response[v1.CreateSolutionResponse], error)
 	// UpdateSolution changes a solution and queues it to run again.
 	UpdateSolution(context.Context, *connect.Request[v1.UpdateSolutionRequest]) (*connect.Response[v1.UpdateSolutionResponse], error)
-	// RunSolution queues a finished, failed or cancelled solution again.
+	// RunSolution queues a run of a solution's saved rows.
 	RunSolution(context.Context, *connect.Request[v1.RunSolutionRequest]) (*connect.Response[v1.RunSolutionResponse], error)
-	// CancelSolution stops a queued or running solution.
+	// CancelSolution stops a solution's queued and running runs.
 	CancelSolution(context.Context, *connect.Request[v1.CancelSolutionRequest]) (*connect.Response[v1.CancelSolutionResponse], error)
+	// ListSolutionRuns returns a solution's latest runs, newest first.
+	ListSolutionRuns(context.Context, *connect.Request[v1.ListSolutionRunsRequest]) (*connect.Response[v1.ListSolutionRunsResponse], error)
+	// StartSolutionRun queues a run over a whole list an app sends (CSV or
+	// Excel), without changing the solution's saved rows. Its result is
+	// the solution's latest once it's done; GetSolutionRun says how far it
+	// is, and the solution.finished webhook fires when it ends. Apps call
+	// it with an app key.
+	StartSolutionRun(context.Context, *connect.Request[v1.StartSolutionRunRequest]) (*connect.Response[v1.StartSolutionRunResponse], error)
+	// GetSolutionRun returns one run. Apps call it with an app key.
+	GetSolutionRun(context.Context, *connect.Request[v1.GetSolutionRunRequest]) (*connect.Response[v1.GetSolutionRunResponse], error)
+	// LookupSolution returns the latest result rows for some ids, for a
+	// solution with an id column, without sending any data. Apps call it
+	// with an app key.
+	LookupSolution(context.Context, *connect.Request[v1.LookupSolutionRequest]) (*connect.Response[v1.LookupSolutionResponse], error)
 	DeleteSolution(context.Context, *connect.Request[v1.DeleteSolutionRequest]) (*connect.Response[v1.DeleteSolutionResponse], error)
 	// AnswerSolution answers rows an app sends, up to 100, with a saved
 	// solution's questions and combined answers, and keeps nothing. Apps
@@ -170,6 +196,33 @@ func NewSolutionServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(solutionServiceMethods.ByName("CancelSolution")),
 			connect.WithClientOptions(opts...),
 		),
+		listSolutionRuns: connect.NewClient[v1.ListSolutionRunsRequest, v1.ListSolutionRunsResponse](
+			httpClient,
+			baseURL+SolutionServiceListSolutionRunsProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("ListSolutionRuns")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		startSolutionRun: connect.NewClient[v1.StartSolutionRunRequest, v1.StartSolutionRunResponse](
+			httpClient,
+			baseURL+SolutionServiceStartSolutionRunProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("StartSolutionRun")),
+			connect.WithClientOptions(opts...),
+		),
+		getSolutionRun: connect.NewClient[v1.GetSolutionRunRequest, v1.GetSolutionRunResponse](
+			httpClient,
+			baseURL+SolutionServiceGetSolutionRunProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("GetSolutionRun")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		lookupSolution: connect.NewClient[v1.LookupSolutionRequest, v1.LookupSolutionResponse](
+			httpClient,
+			baseURL+SolutionServiceLookupSolutionProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("LookupSolution")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		deleteSolution: connect.NewClient[v1.DeleteSolutionRequest, v1.DeleteSolutionResponse](
 			httpClient,
 			baseURL+SolutionServiceDeleteSolutionProcedure,
@@ -214,6 +267,10 @@ type solutionServiceClient struct {
 	updateSolution   *connect.Client[v1.UpdateSolutionRequest, v1.UpdateSolutionResponse]
 	runSolution      *connect.Client[v1.RunSolutionRequest, v1.RunSolutionResponse]
 	cancelSolution   *connect.Client[v1.CancelSolutionRequest, v1.CancelSolutionResponse]
+	listSolutionRuns *connect.Client[v1.ListSolutionRunsRequest, v1.ListSolutionRunsResponse]
+	startSolutionRun *connect.Client[v1.StartSolutionRunRequest, v1.StartSolutionRunResponse]
+	getSolutionRun   *connect.Client[v1.GetSolutionRunRequest, v1.GetSolutionRunResponse]
+	lookupSolution   *connect.Client[v1.LookupSolutionRequest, v1.LookupSolutionResponse]
 	deleteSolution   *connect.Client[v1.DeleteSolutionRequest, v1.DeleteSolutionResponse]
 	answerSolution   *connect.Client[v1.AnswerSolutionRequest, v1.AnswerSolutionResponse]
 	listSolutionPins *connect.Client[v1.ListSolutionPinsRequest, v1.ListSolutionPinsResponse]
@@ -261,6 +318,26 @@ func (c *solutionServiceClient) CancelSolution(ctx context.Context, req *connect
 	return c.cancelSolution.CallUnary(ctx, req)
 }
 
+// ListSolutionRuns calls mimir.v1.SolutionService.ListSolutionRuns.
+func (c *solutionServiceClient) ListSolutionRuns(ctx context.Context, req *connect.Request[v1.ListSolutionRunsRequest]) (*connect.Response[v1.ListSolutionRunsResponse], error) {
+	return c.listSolutionRuns.CallUnary(ctx, req)
+}
+
+// StartSolutionRun calls mimir.v1.SolutionService.StartSolutionRun.
+func (c *solutionServiceClient) StartSolutionRun(ctx context.Context, req *connect.Request[v1.StartSolutionRunRequest]) (*connect.Response[v1.StartSolutionRunResponse], error) {
+	return c.startSolutionRun.CallUnary(ctx, req)
+}
+
+// GetSolutionRun calls mimir.v1.SolutionService.GetSolutionRun.
+func (c *solutionServiceClient) GetSolutionRun(ctx context.Context, req *connect.Request[v1.GetSolutionRunRequest]) (*connect.Response[v1.GetSolutionRunResponse], error) {
+	return c.getSolutionRun.CallUnary(ctx, req)
+}
+
+// LookupSolution calls mimir.v1.SolutionService.LookupSolution.
+func (c *solutionServiceClient) LookupSolution(ctx context.Context, req *connect.Request[v1.LookupSolutionRequest]) (*connect.Response[v1.LookupSolutionResponse], error) {
+	return c.lookupSolution.CallUnary(ctx, req)
+}
+
 // DeleteSolution calls mimir.v1.SolutionService.DeleteSolution.
 func (c *solutionServiceClient) DeleteSolution(ctx context.Context, req *connect.Request[v1.DeleteSolutionRequest]) (*connect.Response[v1.DeleteSolutionResponse], error) {
 	return c.deleteSolution.CallUnary(ctx, req)
@@ -303,10 +380,24 @@ type SolutionServiceHandler interface {
 	CreateSolution(context.Context, *connect.Request[v1.CreateSolutionRequest]) (*connect.Response[v1.CreateSolutionResponse], error)
 	// UpdateSolution changes a solution and queues it to run again.
 	UpdateSolution(context.Context, *connect.Request[v1.UpdateSolutionRequest]) (*connect.Response[v1.UpdateSolutionResponse], error)
-	// RunSolution queues a finished, failed or cancelled solution again.
+	// RunSolution queues a run of a solution's saved rows.
 	RunSolution(context.Context, *connect.Request[v1.RunSolutionRequest]) (*connect.Response[v1.RunSolutionResponse], error)
-	// CancelSolution stops a queued or running solution.
+	// CancelSolution stops a solution's queued and running runs.
 	CancelSolution(context.Context, *connect.Request[v1.CancelSolutionRequest]) (*connect.Response[v1.CancelSolutionResponse], error)
+	// ListSolutionRuns returns a solution's latest runs, newest first.
+	ListSolutionRuns(context.Context, *connect.Request[v1.ListSolutionRunsRequest]) (*connect.Response[v1.ListSolutionRunsResponse], error)
+	// StartSolutionRun queues a run over a whole list an app sends (CSV or
+	// Excel), without changing the solution's saved rows. Its result is
+	// the solution's latest once it's done; GetSolutionRun says how far it
+	// is, and the solution.finished webhook fires when it ends. Apps call
+	// it with an app key.
+	StartSolutionRun(context.Context, *connect.Request[v1.StartSolutionRunRequest]) (*connect.Response[v1.StartSolutionRunResponse], error)
+	// GetSolutionRun returns one run. Apps call it with an app key.
+	GetSolutionRun(context.Context, *connect.Request[v1.GetSolutionRunRequest]) (*connect.Response[v1.GetSolutionRunResponse], error)
+	// LookupSolution returns the latest result rows for some ids, for a
+	// solution with an id column, without sending any data. Apps call it
+	// with an app key.
+	LookupSolution(context.Context, *connect.Request[v1.LookupSolutionRequest]) (*connect.Response[v1.LookupSolutionResponse], error)
 	DeleteSolution(context.Context, *connect.Request[v1.DeleteSolutionRequest]) (*connect.Response[v1.DeleteSolutionResponse], error)
 	// AnswerSolution answers rows an app sends, up to 100, with a saved
 	// solution's questions and combined answers, and keeps nothing. Apps
@@ -378,6 +469,33 @@ func NewSolutionServiceHandler(svc SolutionServiceHandler, opts ...connect.Handl
 		connect.WithSchema(solutionServiceMethods.ByName("CancelSolution")),
 		connect.WithHandlerOptions(opts...),
 	)
+	solutionServiceListSolutionRunsHandler := connect.NewUnaryHandler(
+		SolutionServiceListSolutionRunsProcedure,
+		svc.ListSolutionRuns,
+		connect.WithSchema(solutionServiceMethods.ByName("ListSolutionRuns")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	solutionServiceStartSolutionRunHandler := connect.NewUnaryHandler(
+		SolutionServiceStartSolutionRunProcedure,
+		svc.StartSolutionRun,
+		connect.WithSchema(solutionServiceMethods.ByName("StartSolutionRun")),
+		connect.WithHandlerOptions(opts...),
+	)
+	solutionServiceGetSolutionRunHandler := connect.NewUnaryHandler(
+		SolutionServiceGetSolutionRunProcedure,
+		svc.GetSolutionRun,
+		connect.WithSchema(solutionServiceMethods.ByName("GetSolutionRun")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	solutionServiceLookupSolutionHandler := connect.NewUnaryHandler(
+		SolutionServiceLookupSolutionProcedure,
+		svc.LookupSolution,
+		connect.WithSchema(solutionServiceMethods.ByName("LookupSolution")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	solutionServiceDeleteSolutionHandler := connect.NewUnaryHandler(
 		SolutionServiceDeleteSolutionProcedure,
 		svc.DeleteSolution,
@@ -427,6 +545,14 @@ func NewSolutionServiceHandler(svc SolutionServiceHandler, opts ...connect.Handl
 			solutionServiceRunSolutionHandler.ServeHTTP(w, r)
 		case SolutionServiceCancelSolutionProcedure:
 			solutionServiceCancelSolutionHandler.ServeHTTP(w, r)
+		case SolutionServiceListSolutionRunsProcedure:
+			solutionServiceListSolutionRunsHandler.ServeHTTP(w, r)
+		case SolutionServiceStartSolutionRunProcedure:
+			solutionServiceStartSolutionRunHandler.ServeHTTP(w, r)
+		case SolutionServiceGetSolutionRunProcedure:
+			solutionServiceGetSolutionRunHandler.ServeHTTP(w, r)
+		case SolutionServiceLookupSolutionProcedure:
+			solutionServiceLookupSolutionHandler.ServeHTTP(w, r)
 		case SolutionServiceDeleteSolutionProcedure:
 			solutionServiceDeleteSolutionHandler.ServeHTTP(w, r)
 		case SolutionServiceAnswerSolutionProcedure:
@@ -476,6 +602,22 @@ func (UnimplementedSolutionServiceHandler) RunSolution(context.Context, *connect
 
 func (UnimplementedSolutionServiceHandler) CancelSolution(context.Context, *connect.Request[v1.CancelSolutionRequest]) (*connect.Response[v1.CancelSolutionResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.CancelSolution is not implemented"))
+}
+
+func (UnimplementedSolutionServiceHandler) ListSolutionRuns(context.Context, *connect.Request[v1.ListSolutionRunsRequest]) (*connect.Response[v1.ListSolutionRunsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.ListSolutionRuns is not implemented"))
+}
+
+func (UnimplementedSolutionServiceHandler) StartSolutionRun(context.Context, *connect.Request[v1.StartSolutionRunRequest]) (*connect.Response[v1.StartSolutionRunResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.StartSolutionRun is not implemented"))
+}
+
+func (UnimplementedSolutionServiceHandler) GetSolutionRun(context.Context, *connect.Request[v1.GetSolutionRunRequest]) (*connect.Response[v1.GetSolutionRunResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.GetSolutionRun is not implemented"))
+}
+
+func (UnimplementedSolutionServiceHandler) LookupSolution(context.Context, *connect.Request[v1.LookupSolutionRequest]) (*connect.Response[v1.LookupSolutionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.LookupSolution is not implemented"))
 }
 
 func (UnimplementedSolutionServiceHandler) DeleteSolution(context.Context, *connect.Request[v1.DeleteSolutionRequest]) (*connect.Response[v1.DeleteSolutionResponse], error) {

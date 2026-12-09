@@ -77,7 +77,7 @@ function NewForecast() {
   return (
     <Page
       title={t("New order forecast")}
-      crumbs={[{ label: t("Models"), to: "/models" }, { label: t("Build a model"), to: "/models/build" }, { label: t("New order forecast") }]}
+      crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: t("New solution"), to: "/solutions/new" }, { label: t("New order forecast") }]}
       intro={t("Bring your orders and visits. mimir finds how often each customer orders and how that is changing, then learns who will likely order in the coming days and how much, so plans visit those first.")}
     >
       {example ? (

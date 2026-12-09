@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -26,48 +25,42 @@ import (
 	stormrt "github.com/gsoultan/storm/v2/runtime"
 
 	"github.com/gsoultan/mimir-server/internal/store/db/solution"
+	"github.com/gsoultan/mimir-server/internal/store/db/solutionrun"
 )
 
-// Solution is one a person built: it reads rows from an upload
-// (InputPath) or a table dataset (DatasetID), asks each row its
-// questions, works out its combined answers and writes one CSV file of
-// results.
+// Solution is one a person built: it reads rows from an upload or a table
+// dataset (DatasetID), asks each row its questions, works out its
+// combined answers and shapes the result. Each run is a SolutionRun.
 type Solution struct {
 	ID        string
 	Name      string
 	About     string // what each row is, in the person's words
 	DatasetID string
 	Steps     SolutionSteps
-	Status    JobStatus
-	Error     string
-	// Rows is how many rows the last run read; Done how many it has
-	// answered so far, Failed how many of those had a question it
-	// couldn't answer.
-	Rows, Done, Failed int64
-	Columns            []string // the result file's header
-	ResultBytes        int64
-	CreatedBy          string
-	Created            time.Time
-	Started            time.Time // zero until it runs
-	Ended              time.Time // zero until it's done
-	TeamID             string
-	Runs               int64
+	CreatedBy string
+	Created   time.Time
+	TeamID    string
 }
 
 // SolutionSteps are a solution's questions and combined answers, in the
-// order they are worked out.
+// order they are worked out, and the shape of its result.
 type SolutionSteps struct {
 	Questions []SolutionQuestion `json:"questions,omitempty"`
 	Combines  []SolutionCombine  `json:"combines,omitempty"`
+	Result    SolutionResult     `json:"result"`
 }
 
-// SolutionQuestion is one question, answered by one model. Its answer is
-// a column named Label. Matches maps a column the model reads to the
-// list's column with another name that holds it.
+// SolutionQuestion is one question, answered by one model (ModelID),
+// another solution (SolutionID) or an order forecast (ForecastID). Its
+// answer is a column named Label. Matches maps a column the model,
+// solution or forecast reads to the list's column, with another name,
+// that holds it.
 type SolutionQuestion struct {
-	ModelID string            `json:"model_id"`
-	Label   string            `json:"label"`
-	Matches map[string]string `json:"matches,omitempty"`
+	ModelID    string            `json:"model_id,omitempty"`
+	SolutionID string            `json:"solution_id,omitempty"`
+	ForecastID string            `json:"forecast_id,omitempty"`
+	Label      string            `json:"label"`
+	Matches    map[string]string `json:"matches,omitempty"`
 }
 
 // SolutionCombine is one combined answer, a column named Name: either
@@ -84,30 +77,165 @@ type SolutionCombine struct {
 type SolutionRule struct {
 	Label  string `json:"label"`
 	Column string `json:"column"`
-	Op     string `json:"op"` // "over", "under" or "equal"
+	Op     string `json:"op"` // "over", "under", "equal" or "not"
 	Value  string `json:"value"`
+}
+
+// The shapes a solution's result can take.
+const (
+	ShapeTable     = "table"     // every row with its answers
+	ShapeRanked    = "ranked"    // sorted by By, the Top in each group
+	ShapeSummary   = "summary"   // Sums per group
+	ShapeAlerts    = "alerts"    // only the rows a rule holds for
+	ShapeAssign    = "assign"    // each row given to one of People
+	ShapePlan      = "plan"      // rows spread over People and days
+	ShapeRecommend = "recommend" // the Top items for each Key
+	ShapeTimeline  = "timeline"  // Value for each Key over the coming periods
+	ShapeGroups    = "groups"    // rows sorted into Count groups
+)
+
+// SolutionResult is the shape of a solution's result and what it needs.
+// Key, when set, is the list's id column: an app can then ask for one
+// id's latest result. Main is the column that is the answer; Keep, when
+// set, the columns a result of rows keeps.
+type SolutionResult struct {
+	Shape string   `json:"shape,omitempty"`
+	Key   string   `json:"key,omitempty"`
+	Main  string   `json:"main,omitempty"`
+	Keep  []string `json:"keep,omitempty"`
+
+	// By sorts (ranked, alerts, assign, plan, recommend), highest first
+	// unless Ascending; Top keeps that many (in each group); GroupBy
+	// groups (ranked, summary).
+	By        string `json:"by,omitempty"`
+	Ascending bool   `json:"ascending,omitempty"`
+	Top       int    `json:"top,omitempty"`
+	GroupBy   string `json:"group_by,omitempty"`
+	// Sums are a summary's numbers.
+	Sums []SolutionSum `json:"sums,omitempty"`
+	// Rules pick an alert's rows; each one's label says why.
+	Rules []SolutionRule `json:"rules,omitempty"`
+	// People take the rows (assign, plan); MatchColumn, when set, gives
+	// a row only to people whose Match is its value there.
+	People      []SolutionPerson `json:"people,omitempty"`
+	MatchColumn string           `json:"match_column,omitempty"`
+	// A plan's days: Days working days from Start (a date, or empty for
+	// the next working day) on Weekdays (0 is Sunday), PerDay rows a day
+	// for each person.
+	Start    string `json:"start,omitempty"`
+	Days     int    `json:"days,omitempty"`
+	Weekdays []int  `json:"weekdays,omitempty"`
+	PerDay   int    `json:"per_day,omitempty"`
+	// Item is what a recommendation recommends.
+	Item string `json:"item,omitempty"`
+	// A timeline asks about each Key's latest row moved Ahead periods of
+	// Every ("day", "week" or "month") along its Date column, and gives
+	// Value for each.
+	Date  string `json:"date,omitempty"`
+	Every string `json:"every,omitempty"`
+	Ahead int    `json:"ahead,omitempty"`
+	Value string `json:"value,omitempty"`
+	// Groups: Count groups, sorted by the numbers in Using.
+	Count int      `json:"count,omitempty"`
+	Using []string `json:"using,omitempty"`
+}
+
+// SolutionSum is one number of a summary: How ("count", "sum", "avg",
+// "min" or "max") of Column, named Name.
+type SolutionSum struct {
+	Name   string `json:"name"`
+	How    string `json:"how"`
+	Column string `json:"column,omitempty"`
+}
+
+// SolutionPerson is one who takes rows in an assignment or a plan: Limit
+// rows at most (0 for no limit), and only rows whose match column is
+// Match, when the result names one.
+type SolutionPerson struct {
+	Name  string `json:"name"`
+	Match string `json:"match,omitempty"`
+	Limit int    `json:"limit,omitempty"`
 }
 
 // Upload reports whether the solution's rows were uploaded.
 func (s Solution) Upload() bool { return s.DatasetID == "" }
 
-// SolutionDir is where solutions' uploads and results live.
-func (s *Store) SolutionDir() string { return filepath.Join(s.Dir(), "solutions") }
-
-// SolutionInputPath is where an uploaded solution's rows live.
-func (s *Store) SolutionInputPath(id string) string {
-	return filepath.Join(s.SolutionDir(), id+".in.csv")
+// SolutionRun is one run of a solution.
+type SolutionRun struct {
+	ID         string
+	SolutionID string
+	Source     string // "saved" or "upload"
+	Status     JobStatus
+	Error      string
+	// Rows is how many rows it read; Done how many it has answered so
+	// far, Failed how many of those had a question it couldn't answer.
+	Rows, Done, Failed int64
+	// Columns are the result's header; Results how many rows it has,
+	// Keys how many different ids.
+	Columns       []string
+	Results, Keys int64
+	ResultBytes   int64
+	Notes         json.RawMessage
+	CreatedBy     string
+	Created       time.Time
+	Started       time.Time // zero until it runs
+	Ended         time.Time // zero until it's done
 }
 
-// SolutionResultPath is where a solution's latest results live.
-func (s *Store) SolutionResultPath(id string) string {
-	return filepath.Join(s.SolutionDir(), id+".csv")
+// Run sources.
+const (
+	RunSaved  = "saved"
+	RunUpload = "upload"
+)
+
+// SolutionResults is what a finished run made.
+type SolutionResults struct {
+	Rows, Done, Failed int64
+	Columns            []string
+	Results, Keys      int64
+	Bytes              int64
+	Notes              json.RawMessage
 }
 
-// SolutionTempPath is where a running solution writes its results until
-// it finishes.
-func (s *Store) SolutionTempPath(id string) string {
-	return filepath.Join(s.SolutionDir(), id+".part")
+// solutionRunsKept is how many runs a solution keeps; older ones go with
+// their files.
+const solutionRunsKept = 20
+
+// SolutionDir is where solution id's rows and results live.
+func (s *Store) SolutionDir(id string) string { return filepath.Join(s.Dir(), "solutions", id) }
+
+// SolutionRowsPath is where an uploaded solution's saved rows live.
+func (s *Store) SolutionRowsPath(id string) string {
+	return filepath.Join(s.SolutionDir(id), "rows.csv")
+}
+
+// RunInputPath is where the rows an app sent for one run live.
+func (s *Store) RunInputPath(r SolutionRun) string {
+	return filepath.Join(s.SolutionDir(r.SolutionID), r.ID+".in.csv")
+}
+
+// RunAllPath is where a run keeps every row with all its answers.
+func (s *Store) RunAllPath(r SolutionRun) string {
+	return filepath.Join(s.SolutionDir(r.SolutionID), r.ID+".all.csv")
+}
+
+// RunResultPath is where a run keeps its shaped result.
+func (s *Store) RunResultPath(r SolutionRun) string {
+	return filepath.Join(s.SolutionDir(r.SolutionID), r.ID+".csv")
+}
+
+// RunKeysPath is where a run keeps where each id is in its result.
+func (s *Store) RunKeysPath(r SolutionRun) string {
+	return filepath.Join(s.SolutionDir(r.SolutionID), r.ID+".keys")
+}
+
+// runFiles are every file a run may have, finished or not.
+func (s *Store) runFiles(r SolutionRun) []string {
+	var out []string
+	for _, p := range []string{s.RunInputPath(r), s.RunAllPath(r), s.RunResultPath(r), s.RunKeysPath(r)} {
+		out = append(out, p, p+".part")
+	}
+	return out
 }
 
 func fromSolution(r solution.Row) Solution {
@@ -115,11 +243,21 @@ func fromSolution(r solution.Row) Solution {
 	json.Unmarshal(r.Steps, &steps)
 	return Solution{
 		ID: r.ID, Name: r.Name, About: r.About, DatasetID: r.DatasetID, Steps: steps,
-		Status: JobStatus(r.Status), Error: r.Error, Rows: r.Rows, Done: r.Done, Failed: r.Failed,
-		Columns: fromStrs(r.Columns), ResultBytes: r.ResultBytes, CreatedBy: r.CreatedBy,
-		Created: r.CreateTime.UTC(), Started: timeOf(r.StartTime), Ended: timeOf(r.EndTime),
-		TeamID: r.TeamID.V, Runs: r.Runs,
+		CreatedBy: r.CreatedBy, Created: r.CreateTime.UTC(), TeamID: r.TeamID.V,
 	}
+}
+
+func fromRun(r solutionrun.Row) SolutionRun {
+	run := SolutionRun{
+		ID: r.ID, SolutionID: r.SolutionID, Source: r.Source, Status: JobStatus(r.Status), Error: r.Error,
+		Rows: r.Rows, Done: r.Done, Failed: r.Failed, Columns: fromStrs(r.Columns), Results: r.Results, Keys: r.Keys,
+		ResultBytes: r.ResultBytes, CreatedBy: r.CreatedBy, Created: r.CreateTime.UTC(),
+		Started: timeOf(r.StartTime), Ended: timeOf(r.EndTime),
+	}
+	if len(r.Notes) > 0 && string(r.Notes) != "{}" {
+		run.Notes = json.RawMessage(r.Notes)
+	}
+	return run
 }
 
 func stepsJSON(st SolutionSteps) (stormrt.JSON, error) {
@@ -130,52 +268,79 @@ func stepsJSON(st SolutionSteps) (stormrt.JSON, error) {
 	return stormrt.JSON(b), nil
 }
 
-// writeSolutionRows keeps an upload as the solution's rows.
-func (s *Store) writeSolutionRows(id string, upload []byte) error {
-	if err := os.MkdirAll(s.SolutionDir(), 0o700); err != nil {
+// writeSolutionFile keeps b at path, in solution id's folder.
+func (s *Store) writeSolutionFile(id, path string, b []byte) error {
+	if err := os.MkdirAll(s.SolutionDir(id), 0o700); err != nil {
 		return fmt.Errorf("store: solution folder: %w", err)
 	}
-	if err := writeFileAtomic(s.SolutionInputPath(id), upload); err != nil {
+	if err := writeFileAtomic(path, b); err != nil {
 		return fmt.Errorf("store: write solution rows: %w", err)
 	}
 	return nil
 }
 
+// insertRun adds a queued run of solution solID.
+func insertRun(ctx context.Context, ex storm.Executor, id, solID, source, by string) (SolutionRun, error) {
+	run := SolutionRun{ID: id, SolutionID: solID, Source: source, Status: JobQueued, CreatedBy: by, Created: now()}
+	n := solutionrun.Create()
+	n.SetID(run.ID)
+	n.SetCreateTime(run.Created)
+	n.SetSolutionID(solID)
+	n.SetSource(source)
+	n.SetStatus(int32(JobQueued))
+	n.SetCreatedBy(by)
+	if _, err := n.Insert(ctx, ex); err != nil {
+		return SolutionRun{}, fmt.Errorf("store: insert solution run: %w", err)
+	}
+	return run, nil
+}
+
 // CreateSolution saves a solution, filling in ID and Created, and queues
 // its first run. upload, when set, is its rows.
-func (s *Store) CreateSolution(ctx context.Context, sol Solution, upload []byte) (Solution, error) {
+func (s *Store) CreateSolution(ctx context.Context, sol Solution, upload []byte) (Solution, SolutionRun, error) {
 	id, err := newID()
 	if err != nil {
-		return Solution{}, err
+		return Solution{}, SolutionRun{}, err
 	}
-	sol.ID, sol.Created, sol.Status = id, now(), JobQueued
+	runID, err := newID()
+	if err != nil {
+		return Solution{}, SolutionRun{}, err
+	}
+	sol.ID, sol.Created = id, now()
 	if sol.TeamID == "" {
 		sol.TeamID = DefaultTeam
 	}
 	if upload != nil {
-		if err := s.writeSolutionRows(id, upload); err != nil {
-			return Solution{}, err
+		if err := s.writeSolutionFile(id, s.SolutionRowsPath(id), upload); err != nil {
+			return Solution{}, SolutionRun{}, err
 		}
 	}
 	steps, err := stepsJSON(sol.Steps)
 	if err != nil {
-		return Solution{}, err
+		return Solution{}, SolutionRun{}, err
 	}
-	n := solution.Create()
-	n.SetID(sol.ID)
-	n.SetCreateTime(sol.Created)
-	n.SetName(sol.Name)
-	n.SetTeamID(sol.TeamID)
-	n.SetAbout(sol.About)
-	n.SetDatasetID(sol.DatasetID)
-	n.SetSteps(steps)
-	n.SetStatus(int32(sol.Status))
-	n.SetCreatedBy(sol.CreatedBy)
-	if _, err := n.Insert(ctx, s.ex); err != nil {
-		os.Remove(s.SolutionInputPath(sol.ID))
-		return Solution{}, fmt.Errorf("store: insert solution: %w", err)
+	var run SolutionRun
+	err = storm.InTx(ctx, s.ex, func(ex storm.Executor) error {
+		n := solution.Create()
+		n.SetID(sol.ID)
+		n.SetCreateTime(sol.Created)
+		n.SetName(sol.Name)
+		n.SetTeamID(sol.TeamID)
+		n.SetAbout(sol.About)
+		n.SetDatasetID(sol.DatasetID)
+		n.SetSteps(steps)
+		n.SetCreatedBy(sol.CreatedBy)
+		if _, err := n.Insert(ctx, ex); err != nil {
+			return fmt.Errorf("store: insert solution: %w", err)
+		}
+		run, err = insertRun(ctx, ex, runID, sol.ID, RunSaved, sol.CreatedBy)
+		return err
+	})
+	if err != nil {
+		os.RemoveAll(s.SolutionDir(sol.ID))
+		return Solution{}, SolutionRun{}, err
 	}
-	return sol, nil
+	return sol, run, nil
 }
 
 // GetSolution returns one solution.
@@ -207,54 +372,210 @@ func (s *Store) ListSolutions(ctx context.Context, teamID string) ([]Solution, e
 	return out, nil
 }
 
-// UpdateSolution changes a solution's name, what each row is and its
-// steps, and, when newRows, where its rows come from: upload (an upload)
-// or datasetID. It is queued to run again with them. A running one can't
-// change.
-func (s *Store) UpdateSolution(ctx context.Context, sol Solution, newRows bool, upload []byte) error {
-	steps, err := stepsJSON(sol.Steps)
-	if err != nil {
-		return err
-	}
-	if newRows && upload != nil {
-		if err := s.writeSolutionRows(sol.ID, upload); err != nil {
-			return err
-		}
-	}
-	var m solution.Mut
-	m.SetName(sol.Name)
-	m.SetAbout(sol.About)
-	m.SetSteps(steps)
-	if newRows {
-		m.SetDatasetID(sol.DatasetID)
-	}
-	m.SetStatus(int32(JobQueued))
-	m.SetError("")
-	m.SetEndTimeNull()
-	n, err := solution.New().
-		Where(solution.ID.Eq(sol.ID), solution.Status.NotEq(int32(JobRunning))).
-		UpdateAll(ctx, s.ex, m)
-	if err != nil {
-		return fmt.Errorf("store: update solution: %w", err)
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	if newRows && upload == nil {
-		os.Remove(s.SolutionInputPath(sol.ID)) // its rows are a dataset's now
-	}
-	return nil
+// running reports whether a run of solution id is running.
+func running(ctx context.Context, ex storm.Executor, id string) (bool, error) {
+	return solutionrun.New().
+		Where(solutionrun.SolutionID.Eq(id), solutionrun.Status.Eq(int32(JobRunning))).
+		Exists(ctx, ex)
 }
 
-// ClaimSolution takes the oldest queued solution not in skip and marks it
+// ErrSolutionRunning is a change refused while a run of the solution is
+// running.
+var ErrSolutionRunning = errors.New("store: solution is running")
+
+// UpdateSolution changes a solution's name, what each row is and its
+// steps, and, when newRows, where its rows come from: upload (an upload)
+// or its DatasetID. It queues a run with them. While one runs it can't
+// change.
+func (s *Store) UpdateSolution(ctx context.Context, sol Solution, newRows bool, upload []byte, by string) (SolutionRun, error) {
+	steps, err := stepsJSON(sol.Steps)
+	if err != nil {
+		return SolutionRun{}, err
+	}
+	runID, err := newID()
+	if err != nil {
+		return SolutionRun{}, err
+	}
+	var run SolutionRun
+	err = storm.InTx(ctx, s.ex, func(ex storm.Executor) error {
+		if _, ok, err := solution.New().Where(solution.ID.Eq(sol.ID)).ForUpdate().One(ctx, ex); err != nil {
+			return err
+		} else if !ok {
+			return ErrNotFound
+		}
+		if busy, err := running(ctx, ex, sol.ID); err != nil {
+			return err
+		} else if busy {
+			return ErrSolutionRunning
+		}
+		if newRows && upload != nil {
+			if err := s.writeSolutionFile(sol.ID, s.SolutionRowsPath(sol.ID), upload); err != nil {
+				return err
+			}
+		}
+		m := solution.MutateKey(sol.ID)
+		m.SetName(sol.Name)
+		m.SetAbout(sol.About)
+		m.SetSteps(steps)
+		if newRows {
+			m.SetDatasetID(sol.DatasetID)
+		}
+		if err := m.Update(ctx, ex); err != nil {
+			return fmt.Errorf("store: update solution: %w", err)
+		}
+		// What is still waiting runs as changed: one run is enough.
+		if _, err := solutionrun.New().
+			Where(solutionrun.SolutionID.Eq(sol.ID), solutionrun.Status.Eq(int32(JobQueued)), solutionrun.Source.Eq(RunSaved)).
+			DeleteAll(ctx, ex); err != nil {
+			return err
+		}
+		run, err = insertRun(ctx, ex, runID, sol.ID, RunSaved, by)
+		return err
+	})
+	if err != nil {
+		return SolutionRun{}, err
+	}
+	if newRows && upload == nil {
+		os.Remove(s.SolutionRowsPath(sol.ID)) // its rows are a dataset's now
+	}
+	return run, nil
+}
+
+// maxQueuedRuns is how many runs of one solution may wait at once.
+const maxQueuedRuns = 10
+
+// ErrTooManyRuns is a run refused because enough are waiting.
+var ErrTooManyRuns = errors.New("store: too many runs waiting")
+
+// StartSolutionRun queues a run of solution solID: over its saved rows,
+// or, when upload is set, over upload alone.
+func (s *Store) StartSolutionRun(ctx context.Context, solID string, upload []byte, by string) (SolutionRun, error) {
+	runID, err := newID()
+	if err != nil {
+		return SolutionRun{}, err
+	}
+	source := RunSaved
+	if upload != nil {
+		source = RunUpload
+	}
+	var run SolutionRun
+	err = storm.InTx(ctx, s.ex, func(ex storm.Executor) error {
+		if _, ok, err := solution.New().Where(solution.ID.Eq(solID)).ForUpdate().One(ctx, ex); err != nil {
+			return err
+		} else if !ok {
+			return ErrNotFound
+		}
+		waiting, err := solutionrun.New().
+			Where(solutionrun.SolutionID.Eq(solID), solutionrun.Status.Eq(int32(JobQueued))).
+			Count(ctx, ex)
+		if err != nil {
+			return err
+		}
+		if waiting >= maxQueuedRuns {
+			return ErrTooManyRuns
+		}
+		if source == RunSaved && waiting > 0 {
+			// One run of the saved rows waiting is enough.
+			if dup, err := solutionrun.New().
+				Where(solutionrun.SolutionID.Eq(solID), solutionrun.Status.Eq(int32(JobQueued)), solutionrun.Source.Eq(RunSaved)).
+				Exists(ctx, ex); err != nil {
+				return err
+			} else if dup {
+				return ErrSolutionRunning
+			}
+		}
+		run = SolutionRun{ID: runID, SolutionID: solID}
+		if upload != nil {
+			if err := s.writeSolutionFile(solID, s.RunInputPath(run), upload); err != nil {
+				return err
+			}
+		}
+		run, err = insertRun(ctx, ex, runID, solID, source, by)
+		return err
+	})
+	if err != nil {
+		if upload != nil {
+			os.Remove(s.RunInputPath(SolutionRun{ID: runID, SolutionID: solID}))
+		}
+		return SolutionRun{}, err
+	}
+	return run, nil
+}
+
+// GetSolutionRun returns one run.
+func (s *Store) GetSolutionRun(ctx context.Context, id string) (SolutionRun, error) {
+	r, ok, err := solutionrun.New().Where(solutionrun.ID.Eq(id)).One(ctx, s.ex)
+	if err != nil {
+		return SolutionRun{}, err
+	}
+	if !ok {
+		return SolutionRun{}, ErrNotFound
+	}
+	return fromRun(r), nil
+}
+
+// ListSolutionRuns returns a solution's runs, newest first.
+func (s *Store) ListSolutionRuns(ctx context.Context, solID string) ([]SolutionRun, error) {
+	rows, err := solutionrun.New().
+		Where(solutionrun.SolutionID.Eq(solID)).
+		Order(solutionrun.CreateTime.Desc(), solutionrun.ID.Desc()).
+		Limit(solutionRunsKept+maxQueuedRuns).
+		All(ctx, s.ex, nil)
+	if err != nil {
+		return nil, fmt.Errorf("store: list solution runs: %w", err)
+	}
+	out := make([]SolutionRun, len(rows))
+	for i, r := range rows {
+		out[i] = fromRun(r)
+	}
+	return out, nil
+}
+
+// LatestSolutionRuns returns the newest run of each solution in ids, by
+// solution id.
+func (s *Store) LatestSolutionRuns(ctx context.Context, ids []string) (map[string]SolutionRun, error) {
+	out := make(map[string]SolutionRun, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := solutionrun.New().
+		Where(solutionrun.SolutionID.In(ids...)).
+		Order(solutionrun.SolutionID.Asc(), solutionrun.CreateTime.Desc(), solutionrun.ID.Desc()).
+		AllDistinctOn(ctx, s.ex, 1, nil)
+	if err != nil {
+		return nil, fmt.Errorf("store: latest solution runs: %w", err)
+	}
+	for _, r := range rows {
+		out[r.SolutionID] = fromRun(r)
+	}
+	return out, nil
+}
+
+// LatestSolutionResult returns the newest run of a solution that
+// finished with results.
+func (s *Store) LatestSolutionResult(ctx context.Context, solID string) (SolutionRun, error) {
+	r, ok, err := solutionrun.New().
+		Where(solutionrun.SolutionID.Eq(solID), solutionrun.Status.Eq(int32(JobSucceeded))).
+		Order(solutionrun.EndTime.Desc(), solutionrun.ID.Desc()).
+		One(ctx, s.ex)
+	if err != nil {
+		return SolutionRun{}, err
+	}
+	if !ok {
+		return SolutionRun{}, ErrNotFound
+	}
+	return fromRun(r), nil
+}
+
+// ClaimSolutionRun takes the oldest queued run not in skip and marks it
 // running. It returns ErrNotFound when there is none.
-func (s *Store) ClaimSolution(ctx context.Context, skip ...string) (Solution, error) {
-	var sol Solution
+func (s *Store) ClaimSolutionRun(ctx context.Context, skip ...string) (SolutionRun, error) {
+	var run SolutionRun
 	err := storm.InTx(ctx, s.ex, func(ex storm.Executor) error {
-		r, ok, err := solution.New().
-			Where(solution.Status.Eq(int32(JobQueued))).
-			WhereIf(len(skip) > 0, solution.ID.NotIn(skip...)).
-			Order(solution.CreateTime.Asc(), solution.ID.Asc()).
+		r, ok, err := solutionrun.New().
+			Where(solutionrun.Status.Eq(int32(JobQueued))).
+			WhereIf(len(skip) > 0, solutionrun.ID.NotIn(skip...)).
+			Order(solutionrun.CreateTime.Asc(), solutionrun.ID.Asc()).
 			ForUpdateSkipLocked().
 			One(ctx, ex)
 		if err != nil {
@@ -264,7 +585,7 @@ func (s *Store) ClaimSolution(ctx context.Context, skip ...string) (Solution, er
 			return ErrNotFound
 		}
 		t := now()
-		m := solution.Mutate(r)
+		m := solutionrun.Mutate(r)
 		m.SetStatus(int32(JobRunning))
 		m.SetStartTime(t)
 		m.SetEndTimeNull()
@@ -275,44 +596,44 @@ func (s *Store) ClaimSolution(ctx context.Context, skip ...string) (Solution, er
 		if err := m.Update(ctx, ex); err != nil {
 			return err
 		}
-		sol = fromSolution(r)
-		sol.Status, sol.Started, sol.Ended, sol.Error = JobRunning, t, time.Time{}, ""
-		sol.Rows, sol.Done, sol.Failed = 0, 0, 0
+		run = fromRun(r)
+		run.Status, run.Started, run.Ended, run.Error = JobRunning, t, time.Time{}, ""
+		run.Rows, run.Done, run.Failed = 0, 0, 0
 		return nil
 	})
 	if err != nil {
-		return Solution{}, err
+		return SolutionRun{}, err
 	}
-	return sol, nil
+	return run, nil
 }
 
-// SolutionProgress records how far a running solution is. One that is
-// gone is not an error.
-func (s *Store) SolutionProgress(ctx context.Context, id string, rows, done, failed int64) error {
-	m := solution.MutateKey(id)
+// SolutionRunProgress records how far a running run is. One that is gone
+// is not an error.
+func (s *Store) SolutionRunProgress(ctx context.Context, id string, rows, done, failed int64) error {
+	m := solutionrun.MutateKey(id)
 	m.SetRows(rows)
 	m.SetDone(done)
 	m.SetFailed(failed)
 	if err := m.Update(ctx, s.ex); err != nil && !errors.Is(err, stormrt.ErrNoRow) {
-		return fmt.Errorf("store: solution progress: %w", err)
+		return fmt.Errorf("store: solution run progress: %w", err)
 	}
 	return nil
 }
 
-// FinishSolution ends a running solution: with its results, or failed
-// with why. One cancelled meanwhile stays cancelled; it then reports
-// false.
-func (s *Store) FinishSolution(ctx context.Context, id string, res ScoringResult, failure string) (bool, error) {
+// FinishSolutionRun ends a running run: with its results, or failed with
+// why. One cancelled meanwhile stays cancelled; it then reports false.
+// Runs past the newest solutionRunsKept go, with their files.
+func (s *Store) FinishSolutionRun(ctx context.Context, run SolutionRun, res SolutionResults, failure string) (bool, error) {
 	finished := false
 	err := storm.InTx(ctx, s.ex, func(ex storm.Executor) error {
-		r, ok, err := solution.New().
-			Where(solution.ID.Eq(id), solution.Status.Eq(int32(JobRunning))).
+		r, ok, err := solutionrun.New().
+			Where(solutionrun.ID.Eq(run.ID), solutionrun.Status.Eq(int32(JobRunning))).
 			ForUpdate().
 			One(ctx, ex)
 		if err != nil || !ok {
 			return err
 		}
-		m := solution.Mutate(r)
+		m := solutionrun.Mutate(r)
 		m.SetEndTime(now())
 		if failure != "" {
 			m.SetStatus(int32(JobFailed))
@@ -324,22 +645,57 @@ func (s *Store) FinishSolution(ctx context.Context, id string, res ScoringResult
 			m.SetDone(res.Done)
 			m.SetFailed(res.Failed)
 			m.SetColumns(strs(res.Columns))
+			m.SetResults(res.Results)
+			m.SetKeys(res.Keys)
 			m.SetResultBytes(res.Bytes)
-			m.SetRuns(r.Runs + 1)
+			notes := stormrt.JSON("{}")
+			if len(res.Notes) > 0 {
+				notes = stormrt.JSON(res.Notes)
+			}
+			m.SetNotes(notes)
 		}
 		finished = true
 		return m.Update(ctx, ex)
 	})
 	if err != nil {
-		return false, fmt.Errorf("store: finish solution: %w", err)
+		return false, fmt.Errorf("store: finish solution run: %w", err)
+	}
+	if finished {
+		s.pruneSolutionRuns(ctx, run.SolutionID)
 	}
 	return finished, nil
 }
 
-// SolutionStatus returns just a solution's status, for a runner polling
-// for cancel.
-func (s *Store) SolutionStatus(ctx context.Context, id string) (JobStatus, error) {
-	r, ok, err := solution.New().Where(solution.ID.Eq(id)).One(ctx, s.ex)
+// pruneSolutionRuns removes a solution's finished runs past the newest
+// solutionRunsKept, with their files. Failing only leaves them a while.
+func (s *Store) pruneSolutionRuns(ctx context.Context, solID string) {
+	old, err := solutionrun.New().
+		Where(solutionrun.SolutionID.Eq(solID), solutionrun.Status.Gte(int32(JobSucceeded))).
+		Order(solutionrun.CreateTime.Desc(), solutionrun.ID.Desc()).
+		Offset(solutionRunsKept).
+		Limit(100).
+		All(ctx, s.ex, nil)
+	if err != nil || len(old) == 0 {
+		return
+	}
+	ids := make([]string, len(old))
+	for i, r := range old {
+		ids[i] = r.ID
+	}
+	if _, err := solutionrun.New().Where(solutionrun.ID.In(ids...)).DeleteAll(ctx, s.ex); err != nil {
+		return
+	}
+	for _, r := range old {
+		for _, p := range s.runFiles(fromRun(r)) {
+			os.Remove(p)
+		}
+	}
+}
+
+// SolutionRunStatus returns just a run's status, for a runner polling for
+// cancel.
+func (s *Store) SolutionRunStatus(ctx context.Context, id string) (JobStatus, error) {
+	r, ok, err := solutionrun.New().Where(solutionrun.ID.Eq(id)).One(ctx, s.ex)
 	if err != nil {
 		return 0, err
 	}
@@ -349,64 +705,61 @@ func (s *Store) SolutionStatus(ctx context.Context, id string) (JobStatus, error
 	return JobStatus(r.Status), nil
 }
 
-// CancelSolution stops a queued or running solution and reports whether
-// it did.
-func (s *Store) CancelSolution(ctx context.Context, id string) (bool, error) {
-	var m solution.Mut
+// CancelSolutionRuns stops a solution's queued and running runs and
+// returns the ones it stopped.
+func (s *Store) CancelSolutionRuns(ctx context.Context, solID string) ([]string, error) {
+	rows, err := solutionrun.New().
+		Where(solutionrun.SolutionID.Eq(solID), solutionrun.Status.In(int32(JobQueued), int32(JobRunning))).
+		All(ctx, s.ex, nil)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	var m solutionrun.Mut
 	m.SetStatus(int32(JobCancelled))
 	m.SetEndTime(now())
-	n, err := solution.New().
-		Where(solution.ID.Eq(id), solution.Status.In(int32(JobQueued), int32(JobRunning))).
-		UpdateAll(ctx, s.ex, m)
-	if err != nil {
-		return false, fmt.Errorf("store: cancel solution: %w", err)
+	if _, err := solutionrun.New().
+		Where(solutionrun.ID.In(ids...), solutionrun.Status.In(int32(JobQueued), int32(JobRunning))).
+		UpdateAll(ctx, s.ex, m); err != nil {
+		return nil, fmt.Errorf("store: cancel solution runs: %w", err)
 	}
-	return n > 0, nil
+	return ids, nil
 }
 
-// RequeueSolution queues a solution that isn't queued or running, and
-// reports whether it did.
-func (s *Store) RequeueSolution(ctx context.Context, id string) (bool, error) {
-	var m solution.Mut
-	m.SetStatus(int32(JobQueued))
-	m.SetError("")
-	m.SetEndTimeNull()
-	n, err := solution.New().
-		Where(solution.ID.Eq(id), solution.Status.Gte(int32(JobSucceeded))).
-		UpdateAll(ctx, s.ex, m)
-	if err != nil {
-		return false, fmt.Errorf("store: requeue solution: %w", err)
-	}
-	return n > 0, nil
-}
-
-// DeleteSolution removes a solution and its files. A running one can't
-// go.
+// DeleteSolution removes a solution, its runs and its files. While one
+// runs it can't go.
 func (s *Store) DeleteSolution(ctx context.Context, id string) error {
-	n, err := solution.New().
-		Where(solution.ID.Eq(id), solution.Status.NotEq(int32(JobRunning))).
-		DeleteAll(ctx, s.ex)
-	if err != nil {
-		return fmt.Errorf("store: delete solution: %w", err)
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	for _, p := range []string{s.SolutionInputPath(id), s.SolutionResultPath(id), s.SolutionTempPath(id)} {
-		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	err := storm.InTx(ctx, s.ex, func(ex storm.Executor) error {
+		if busy, err := running(ctx, ex, id); err != nil {
 			return err
+		} else if busy {
+			return ErrSolutionRunning
 		}
+		n, err := solution.New().Where(solution.ID.Eq(id)).DeleteAll(ctx, ex)
+		if err != nil {
+			return fmt.Errorf("store: delete solution: %w", err)
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	return nil
+	return os.RemoveAll(s.SolutionDir(id))
 }
 
-// ResetRunningSolutions queues again the solutions a previous process
-// left running. They start over.
-func (s *Store) ResetRunningSolutions(ctx context.Context) error {
-	var m solution.Mut
+// ResetRunningSolutionRuns queues again the runs a previous process left
+// running. They start over.
+func (s *Store) ResetRunningSolutionRuns(ctx context.Context) error {
+	var m solutionrun.Mut
 	m.SetStatus(int32(JobQueued))
-	if _, err := solution.New().Where(solution.Status.Eq(int32(JobRunning))).UpdateAll(ctx, s.ex, m); err != nil {
-		return fmt.Errorf("store: reset running solutions: %w", err)
+	if _, err := solutionrun.New().Where(solutionrun.Status.Eq(int32(JobRunning))).UpdateAll(ctx, s.ex, m); err != nil {
+		return fmt.Errorf("store: reset running solution runs: %w", err)
 	}
 	return nil
 }
