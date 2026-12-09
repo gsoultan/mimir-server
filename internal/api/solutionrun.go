@@ -91,8 +91,40 @@ type stepSource struct {
 	failures  map[string]string
 	forecast  func(id string) (*planForecast, string)
 	mu        sync.Mutex
-	// nested counts questions planned inside asked solutions.
-	nested int
+	// reached keeps, by solution id, how many questions per row asking
+	// that solution comes to, all levels down.
+	reached map[string]int
+}
+
+// nestedAsks counts the questions per row that steps reach through the
+// solutions they ask, all levels down, before any is planned. It stops
+// counting past maxNestedAsks, and leaves cycles and depth to planning,
+// which says what is wrong with them.
+func (src *stepSource) nestedAsks(st store.SolutionSteps, depth int) int {
+	n := 0
+	for _, q := range st.Questions {
+		if q.SolutionID == "" || depth >= maxSolutionDepth {
+			continue
+		}
+		src.mu.Lock()
+		got, ok := src.reached[q.SolutionID]
+		src.mu.Unlock()
+		if !ok {
+			sub, err := src.solution(q.SolutionID)
+			if err != nil {
+				continue
+			}
+			got = min(len(sub.Steps.Questions)+src.nestedAsks(sub.Steps, depth+1), maxNestedAsks+1)
+			src.mu.Lock()
+			if src.reached == nil {
+				src.reached = map[string]int{}
+			}
+			src.reached[q.SolutionID] = got
+			src.mu.Unlock()
+		}
+		n = min(n+got, maxNestedAsks+1)
+	}
+	return n
 }
 
 // sourceFor returns a stepSource for team.
@@ -247,12 +279,9 @@ func (p solutionPlan) added() int { return len(p.columns) - len(p.header) }
 func (s *Service) planSolution(ctx context.Context, header []string, st store.SolutionSteps, src *stepSource, depth int, path []string) (solutionPlan, string) {
 	p := solutionPlan{header: header}
 	known := append([]string(nil), header...)
-	if depth > 1 {
-		src.mu.Lock()
-		src.nested += len(st.Questions)
-		over := src.nested > maxNestedAsks
-		src.mu.Unlock()
-		if over {
+	// Counted once, from the top, before anything is planned.
+	if len(path) <= 1 {
+		if src.nestedAsks(st, depth) > maxNestedAsks {
 			return p, fmt.Sprintf("The solutions this one asks add up to more than %d questions for each row. Ask fewer solutions, or ask their models directly.", maxNestedAsks)
 		}
 	}

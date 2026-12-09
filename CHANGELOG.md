@@ -16,8 +16,9 @@
   and now at 0.2 GB, and finish sooner.
 - **Solutions that ask solutions can't multiply without end.** A solution
   may reach at most 10,000 questions per row through the solutions it
-  asks; its own questions stay unlimited. Each model and solution a plan
-  names is read once.
+  asks, counted before anything is planned, so a solution past it is
+  refused at once; its own questions stay unlimited. Each model and
+  solution a plan names is read once.
 - **Faster predictions with API keys.** A key that just signed a call in
   is trusted for 2 seconds instead of read again on every call: about
   48% more predictions per second. Revoking a key, or changing or
