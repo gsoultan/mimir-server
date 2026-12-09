@@ -74,30 +74,28 @@ export function ResultShape({ value: r, onChange, listColumns, answers, all }: {
 
       <Settings>
         {r.shape === "ranked" && <>
-          <Select label={t("Rank by")} placeholder={t("Pick a number")} data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable required />
-          <SegmentedControl value={r.ascending ? "low" : "high"} onChange={(v) => set({ ascending: v === "low" })} className="self-end"
-            data={[{ value: "high", label: t("Highest first") }, { value: "low", label: t("Lowest first") }]} />
-          <Select label={t("Rank within each")} description={t("Optional: a separate ranking for each region, team…")} placeholder={t("One ranking")} clearable data={pick(listColumns)} value={r.groupBy || null} onChange={(v) => set({ groupBy: v ?? "" })} searchable />
-          <NumberInput label={t("Keep the top")} description={t("0 keeps every row.")} min={0} value={r.top} onChange={(v) => set({ top: typeof v === "number" ? v : 0 })} />
+          <Select {...below} label={t("Rank by")} description={t("The number that puts rows in order.")} placeholder={t("Pick a number")} data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable required />
+          <Order value={r.ascending} onChange={(ascending) => set({ ascending })} />
+          <Select {...below} label={t("Rank within each")} description={t("Optional: a separate ranking for each region, team…")} placeholder={t("One ranking")} clearable data={pick(listColumns)} value={r.groupBy || null} onChange={(v) => set({ groupBy: v ?? "" })} searchable />
+          <NumberInput {...below} label={t("Keep the top")} description={t("0 keeps every row.")} min={0} value={r.top} onChange={(v) => set({ top: typeof v === "number" ? v : 0 })} />
         </>}
         {r.shape === "summary" && <>
-          <Select label={t("Sum up for each")} placeholder={t("All rows together")} clearable data={pick(all)} value={r.groupBy || null} onChange={(v) => set({ groupBy: v ?? "" })} searchable />
+          <Select {...below} label={t("Sum up for each")} description={t("Optional: one line of totals for each value, such as each region.")} placeholder={t("All rows together")} clearable data={pick(all)} value={r.groupBy || null} onChange={(v) => set({ groupBy: v ?? "" })} searchable />
           <div />
         </>}
         {r.shape === "alerts" && <>
-          <Select label={t("Most urgent first by")} description={t("Optional")} placeholder={t("In list order")} clearable data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable />
-          <SegmentedControl value={r.ascending ? "low" : "high"} onChange={(v) => set({ ascending: v === "low" })} className="self-end" disabled={!r.by}
-            data={[{ value: "high", label: t("Highest first") }, { value: "low", label: t("Lowest first") }]} />
+          <Select {...below} label={t("Most urgent first by")} description={t("Optional")} placeholder={t("In list order")} clearable data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable />
+          <Order value={r.ascending} disabled={!r.by} onChange={(ascending) => set({ ascending })} />
         </>}
         {(r.shape === "assign" || r.shape === "plan") && <>
-          <Select label={t("Put first")} description={t("Rows with the most of this are given out first.")} placeholder={t("In list order")} clearable data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable />
-          <Select label={t("Match people by")} description={t("Optional: each person only takes rows with their value, such as their region.")} placeholder={t("Anyone takes any row")} clearable data={pick(all)} value={r.matchColumn || null} onChange={(v) => set({ matchColumn: v ?? "" })} searchable />
+          <Select {...below} label={t("Put first")} description={t("Rows with the most of this are given out first.")} placeholder={t("In list order")} clearable data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable />
+          <Select {...below} label={t("Match people by")} description={t("Optional: each person only takes rows with their value, such as their region.")} placeholder={t("Anyone takes any row")} clearable data={pick(all)} value={r.matchColumn || null} onChange={(v) => set({ matchColumn: v ?? "" })} searchable />
         </>}
         {r.shape === "plan" && <>
-          <TextInput type="date" label={t("Start on")} description={t("Empty starts tomorrow.")} value={r.start} onChange={(e) => set({ start: e.currentTarget.value })} />
+          <TextInput {...below} type="date" label={t("Start on")} description={t("Empty starts tomorrow.")} value={r.start} onChange={(e) => set({ start: e.currentTarget.value })} />
           <Group grow gap="sm">
-            <NumberInput label={t("Days")} min={1} max={60} value={r.days} onChange={(v) => set({ days: typeof v === "number" ? v : 5 })} />
-            <NumberInput label={t("Rows a day each")} min={1} max={200} value={r.perDay} onChange={(v) => set({ perDay: typeof v === "number" ? v : 8 })} />
+            <NumberInput {...below} label={t("Days")} description={t("Working days to plan.")} min={1} max={60} value={r.days} onChange={(v) => set({ days: typeof v === "number" ? v : 5 })} />
+            <NumberInput {...below} label={t("Rows a day each")} description={t("The most one person takes in a day.")} min={1} max={200} value={r.perDay} onChange={(v) => set({ perDay: typeof v === "number" ? v : 8 })} />
           </Group>
           <Stack gap={4} className="sm:col-span-2">
             <Text size="sm" fw={500}>{t("Working days")}</Text>
@@ -107,22 +105,22 @@ export function ResultShape({ value: r, onChange, listColumns, answers, all }: {
           </Stack>
         </>}
         {r.shape === "recommend" && <>
-          <Select label={t("What to recommend")} description={t("The column with each item: a product, a course…")} placeholder={t("Pick a column")} data={pick(all)} value={r.item || null} onChange={(v) => set({ item: v ?? "" })} searchable required />
-          <Select label={t("Best by")} placeholder={t("Pick a number")} data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable required />
-          <NumberInput label={t("How many for each")} min={1} max={100} value={r.top || 3} onChange={(v) => set({ top: typeof v === "number" ? v : 3 })} />
+          <Select {...below} label={t("What to recommend")} description={t("The column with each item: a product, a course…")} placeholder={t("Pick a column")} data={pick(all)} value={r.item || null} onChange={(v) => set({ item: v ?? "" })} searchable required />
+          <Select {...below} label={t("Best by")} description={t("The number that says which items are best: higher is better.")} placeholder={t("Pick a number")} data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable required />
+          <NumberInput {...below} label={t("How many for each")} description={t("Items to recommend for each id.")} min={1} max={100} value={r.top || 3} onChange={(v) => set({ top: typeof v === "number" ? v : 3 })} />
         </>}
         {r.shape === "timeline" && <>
-          <Select label={t("Each row's date")} placeholder={t("Pick a column")} data={pick(listColumns)} value={r.date || null} onChange={(v) => set({ date: v ?? "" })} searchable required />
-          <Select label={t("Number to follow")} placeholder={autoMain ? t("The answer: {name}", { name: r.main || autoMain }) : t("Pick a number")} clearable data={pick(all)} value={r.value || null} onChange={(v) => set({ value: v ?? "" })} searchable />
+          <Select {...below} label={t("Each row's date")} description={t("The column with the date each row is about.")} placeholder={t("Pick a column")} data={pick(listColumns)} value={r.date || null} onChange={(v) => set({ date: v ?? "" })} searchable required />
+          <Select {...below} label={t("Number to follow")} description={t("The number shown for each period. Empty follows the answer.")} placeholder={autoMain ? t("The answer: {name}", { name: r.main || autoMain }) : t("Pick a number")} clearable data={pick(all)} value={r.value || null} onChange={(v) => set({ value: v ?? "" })} searchable />
           <Group grow gap="sm">
-            <Select label={t("By")} allowDeselect={false} value={r.every} onChange={(v) => set({ every: v ?? "week" })}
+            <Select {...below} label={t("By")} description={t("How long each period is.")} allowDeselect={false} value={r.every} onChange={(v) => set({ every: v ?? "week" })}
               data={[{ value: "day", label: t("Day") }, { value: "week", label: t("Week") }, { value: "month", label: t("Month") }]} />
-            <NumberInput label={t("How far ahead")} min={1} max={52} value={r.ahead} onChange={(v) => set({ ahead: typeof v === "number" ? v : 4 })} />
+            <NumberInput {...below} label={t("How far ahead")} description={t("How many periods to show.")} min={1} max={52} value={r.ahead} onChange={(v) => set({ ahead: typeof v === "number" ? v : 4 })} />
           </Group>
         </>}
         {r.shape === "groups" && <>
-          <MultiSelect label={t("Group by these numbers")} placeholder={r.using.length ? undefined : t("Pick one or more")} data={pick(all)} value={r.using} onChange={(v) => set({ using: v })} searchable required />
-          <NumberInput label={t("How many groups")} min={2} max={12} value={r.count} onChange={(v) => set({ count: typeof v === "number" ? v : 3 })} />
+          <MultiSelect {...below} label={t("Group by these numbers")} description={t("Rows with similar numbers end up in the same group.")} placeholder={r.using.length ? undefined : t("Pick one or more")} data={pick(all)} value={r.using} onChange={(v) => set({ using: v })} searchable required />
+          <NumberInput {...below} label={t("How many groups")} description={t("Between 2 and 12.")} min={2} max={12} value={r.count} onChange={(v) => set({ count: typeof v === "number" ? v : 3 })} />
         </>}
       </Settings>
 
@@ -131,15 +129,30 @@ export function ResultShape({ value: r, onChange, listColumns, answers, all }: {
       {(r.shape === "assign" || r.shape === "plan") && <People value={r.people} matching={!!r.matchColumn} onChange={(people) => set({ people })} />}
 
       <Settings title={t("For every result")}>
-        <Select label={t("Each row's id")} description={needsKey(r.shape) ? t("Needed for this result.") : t("Optional. Apps and people look rows up by it.")}
+        <Select {...below} label={t("Each row's id")} description={needsKey(r.shape) ? t("Needed for this result.") : t("Optional. Apps and people look rows up by it.")}
           placeholder={t("No id")} clearable={!needsKey(r.shape)} data={pick(listColumns)} value={r.key || null} onChange={(v) => set({ key: v ?? "" })} searchable required={needsKey(r.shape)} />
-        <Select label={t("The answer")} description={t("Shown first, and named for apps.")} placeholder={autoMain ? t("{name} (the last one)", { name: autoMain }) : t("Ask a question first")} clearable
+        <Select {...below} label={t("The answer")} description={t("Shown first, and named for apps.")} placeholder={autoMain ? t("{name} (the last one)", { name: autoMain }) : t("Ask a question first")} clearable
           data={pick(answers)} value={r.main || null} onChange={(v) => set({ main: v ?? "" })} searchable />
         {!["summary", "recommend", "timeline"].includes(r.shape) && (
-          <MultiSelect className="sm:col-span-2" label={t("Columns to keep")} description={t("Empty keeps every column. The id and the answer are always kept.")}
+          <MultiSelect {...below} className="sm:col-span-2" label={t("Columns to keep")} description={t("Empty keeps every column. The id and the answer are always kept.")}
             placeholder={r.keep.length ? undefined : t("Every column")} data={pick(all)} value={r.keep} onChange={(v) => set({ keep: v })} searchable clearable />
         )}
       </Settings>
+    </Stack>
+  );
+}
+
+// below puts a field's explanation under it, so the fields of a row line up
+// whether or not their explanations take more lines.
+const below = { inputWrapperOrder: ["label", "input", "description", "error"] as ("label" | "input" | "description" | "error")[] };
+
+// Order picks highest or lowest first, labelled like the fields beside it.
+function Order({ value, disabled, onChange }: { value: boolean; disabled?: boolean; onChange: (ascending: boolean) => void }) {
+  return (
+    <Stack gap={4}>
+      <Text size="sm" fw={500}>{t("Order")}</Text>
+      <SegmentedControl value={value ? "low" : "high"} onChange={(v) => onChange(v === "low")} disabled={disabled}
+        data={[{ value: "high", label: t("Highest first") }, { value: "low", label: t("Lowest first") }]} />
     </Stack>
   );
 }
