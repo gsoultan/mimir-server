@@ -72,10 +72,26 @@ func ReadPromos(b []byte) ([]Promo, error) {
 	}
 	cp, ck, cb := columnIndex(header, colProduct), columnIndex(header, colPromoKind), columnIndex(header, colBranch)
 	var out []Promo
+	var why unread
+	nn, ns, ne := columnName(header, cn), columnName(header, cs), columnName(header, ce)
 	for _, row := range rows {
 		name := cell(row, cn)
 		start, ok1 := parseDay(cell(row, cs))
 		end, ok2 := parseDay(cell(row, ce))
+		switch {
+		case name == "":
+			why.empty(nn)
+		case cell(row, cs) == "":
+			why.empty(ns)
+		case !ok1:
+			why.bad(ns, cell(row, cs), "a date")
+		case cell(row, ce) == "":
+			why.empty(ne)
+		case !ok2:
+			why.bad(ne, cell(row, ce), "a date")
+		case end < start:
+			why.skip("end before start", fmt.Sprintf("%s %s is before %s %s", ne, cell(row, ce), ns, cell(row, cs)))
+		}
 		if name == "" || !ok1 || !ok2 || end < start {
 			continue
 		}
@@ -85,7 +101,7 @@ func ReadPromos(b []byte) ([]Promo, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("no promo could be read: each needs a promo name, a start_date and an end_date on or after it")
+		return nil, errors.New(why.explain("promo", "promos", len(rows)))
 	}
 	slices.SortStableFunc(out, func(a, b Promo) int { return cmp.Compare(a.Start, b.Start) })
 	return out, nil
