@@ -19,7 +19,7 @@ export function ConditionGroup({ conds, match, columns, onChange, listWide = tru
   return (
     <Stack gap={8}>
       {conds.length > 1 && (
-        <div className="sm:ml-[60px] sm:max-w-[420px]">
+        <div className="sm:ml-[52px] sm:max-w-[420px]">
           <Choices label={t("Which must hold")} min={110} value={match} onChange={(v) => onChange(conds, v as Match)} data={[
             { value: "all", label: t("All of these") },
             { value: "any", label: t("Any of these") },

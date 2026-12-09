@@ -43,21 +43,23 @@ export function ConditionRow({ cond, columns, join, onChange, onRemove, listWide
   const others = columns.filter((c) => c.name !== cond.column && (c.kind === kind || !c.kind || !kind));
   return (
     <div>
-      <div className="grid items-center gap-2 sm:grid-cols-[52px_minmax(0,1.1fr)_minmax(0,0.9fr)_minmax(0,1.2fr)_auto]">
-        <Text size="sm" c="dimmed" className="sm:text-right">{join}</Text>
-        <Select size="sm" placeholder={t("Pick a column")} searchable data={columnData(columns)} value={cond.column || null} onChange={pickColumn}
-          leftSection={<KindIcon kind={kind} />} aria-label={t("Column")} nothingFoundMessage={t("Nothing matches.")} />
-        <Select size="sm" placeholder={t("Compare")} disabled={!cond.column} allowDeselect={false} aria-label={t("Compare")}
+      {/* The parts wrap onto more lines when the card is narrow, so no
+          name or comparison is ever cut short. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Text size="sm" c="dimmed" className="w-[44px] shrink-0 text-right">{join}</Text>
+        <Select size="sm" className="min-w-[150px] flex-[1_1_150px]" placeholder={t("Pick a column")} searchable data={columnData(columns)} value={cond.column || null} onChange={pickColumn}
+          leftSection={<KindIcon kind={kind} />} aria-label={t("Column")} nothingFoundMessage={t("Nothing matches.")} comboboxProps={{ width: "max-content" }} />
+        <Select size="sm" className="min-w-[150px] flex-[1_1_150px]" placeholder={t("Compare")} disabled={!cond.column} allowDeselect={false} aria-label={t("Compare")} comboboxProps={{ width: "max-content" }}
           data={ops.map((o) => ({ value: o.value, label: o.sign ? `${o.label}  ${o.sign}` : o.label }))} value={cond.op || null}
           onChange={(v) => onChange({ ...cond, op: v ?? "", value: opOf(v ?? "")?.needs === op?.needs ? cond.value : "", value2: "", valueColumn: "" })} />
-        <ValuePicker cond={cond} col={col} others={others} onChange={onChange} />
+        <div className="min-w-[170px] flex-[2_1_170px]"><ValuePicker cond={cond} col={col} others={others} onChange={onChange} /></div>
         {onRemove ? (
           <Tooltip label={t("Remove this condition")}>
-            <ActionIcon variant="subtle" color="gray" className="justify-self-end" aria-label={t("Remove this condition")} onClick={onRemove}><IconX size={14} /></ActionIcon>
+            <ActionIcon variant="subtle" color="gray" className="shrink-0" aria-label={t("Remove this condition")} onClick={onRemove}><IconX size={14} /></ActionIcon>
           </Tooltip>
         ) : <div className="w-7" />}
       </div>
-      {problem && <Text size="xs" c="orange" mt={4} className="sm:ml-[60px]">{problem}</Text>}
+      {problem && <Text size="xs" c="orange" mt={4} className="ml-[52px]">{problem}</Text>}
     </div>
   );
 }
