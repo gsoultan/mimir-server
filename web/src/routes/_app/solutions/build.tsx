@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, NumberInput, Progress, Select, Stack, Stepper, Switch, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, NumberInput, Progress, Select, Stack, Switch, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip, UnstyledButton } from "@mantine/core";
 import { IconAlertCircle, IconArrowLeft, IconDatabase, IconTable, IconUpload, IconArrowRight, IconCheck, IconCircleCheck, IconCircleDashed, IconCube, IconMath, IconPlus, IconSparkles, IconTrash, IconBolt } from "@tabler/icons-react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -273,17 +273,7 @@ function Build() {
         <Progress value={((at + 1) / stepsShown.length) * 100} size="sm" aria-label={t("Step {n} of {m}", { n: at + 1, m: stepsShown.length })} />
       </Card>
       <Card withBorder padding="md" radius="lg" className="hidden sm:block">
-        <Stepper active={at} onStepClick={setActive} size="sm" iconSize={32} allowNextStepsSelect={hasRows}
-          // Seven steps don't fit in a row with every name: on narrower
-          // screens only the step you are on shows its name, and the rest
-          // keep theirs as a tooltip, so the row never breaks.
-          styles={{ steps: { flexWrap: "nowrap" }, separator: { minWidth: 8 } }}
-          classNames={stepsShown.length > 4 ? { step: "[&:not([data-progress])_.mantine-Stepper-stepBody]:max-2xl:hidden" } : undefined}>
-          {stepsShown.map((st, i) => (
-            <Stepper.Step key={i} label={st.title} title={st.title} description={stepsShown.length > 4 ? undefined : st.hint} completedIcon={<IconCheck size={16} />}
-              color={i < at && !stepDone[i] ? "orange" : undefined} />
-          ))}
-        </Stepper>
+        <StepTrack steps={stepsShown.map((st) => st.title)} at={at} done={stepDone} canJump={hasRows} onPick={setActive} />
       </Card>
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <Card withBorder padding="lg" radius="lg">
@@ -477,6 +467,36 @@ function Build() {
   );
 }
 
+
+// StepTrack is the row of steps across the top: one equal column each,
+// the number in a circle and the name under it, joined by a line. It never
+// wraps, however many steps there are.
+function StepTrack({ steps, at, done, canJump, onPick }: { steps: string[]; at: number; done: boolean[]; canJump: boolean; onPick: (i: number) => void }) {
+  return (
+    <ol className="grid list-none p-0 m-0" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }} aria-label={t("Steps")}>
+      {steps.map((name, i) => {
+        const current = i === at, past = i < at, warn = past && !done[i];
+        const reach = i <= at || canJump;
+        return (
+          <li key={name} className="relative flex flex-col items-center">
+            {i > 0 && <span aria-hidden className={`absolute top-4 right-1/2 h-0.5 w-full -translate-y-1/2 ${i <= at ? "bg-[var(--mantine-color-teal-6)]" : "bg-[var(--mantine-color-default-border)]"}`} />}
+            <UnstyledButton onClick={() => reach && onPick(i)} disabled={!reach} aria-current={current ? "step" : undefined}
+              className="relative z-[1] flex flex-col items-center gap-1.5 px-1 disabled:cursor-default">
+              <span className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold transition-colors ${
+                current ? "border-2 border-[var(--mantine-color-teal-6)] bg-[var(--mantine-color-body)] text-[var(--mantine-color-teal-7)]"
+                : warn ? "bg-[var(--mantine-color-orange-6)] text-white"
+                : past ? "bg-[var(--mantine-color-teal-6)] text-white"
+                : "bg-[var(--mantine-color-default-hover)] text-[var(--mantine-color-dimmed)]"}`}>
+                {past && !warn ? <IconCheck size={16} /> : i + 1}
+              </span>
+              <Text size="xs" fw={current ? 700 : 500} c={current ? undefined : "dimmed"} ta="center" lh={1.25} className="max-w-full">{name}</Text>
+            </UnstyledButton>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 type Schedule = { every: string; at: string; weekday: number; after: string; timeZone: string };
 
