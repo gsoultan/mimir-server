@@ -56,9 +56,25 @@ func (s *Service) ListDatasets(ctx context.Context, _ *connect.Request[mimirv1.L
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
+	// The examples an order forecast taught its models with are its own,
+	// not lists people brought: say so, so pickers can leave them out.
+	js, err := s.store.ListJobs(ctx, p.Team())
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	forecasts := map[string]bool{}
+	for _, j := range js {
+		if strings.HasPrefix(j.Description, forecastTaught) {
+			forecasts[j.DatasetID] = true
+		}
+	}
 	res := &mimirv1.ListDatasetsResponse{}
 	for _, d := range ds {
-		res.Datasets = append(res.Datasets, datasetProto(d))
+		dp := datasetProto(d)
+		if forecasts[d.ID] {
+			dp.MadeFor = "forecast"
+		}
+		res.Datasets = append(res.Datasets, dp)
 	}
 	return connect.NewResponse(res), nil
 }

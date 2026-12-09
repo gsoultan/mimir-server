@@ -35,10 +35,13 @@ import (
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/ask"
+	"github.com/gsoultan/mimir-server/internal/auth"
+	"github.com/gsoultan/mimir-server/internal/dbsource"
 	"github.com/gsoultan/mimir-server/internal/forecast"
 	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/training"
 )
 
 // A solution built by a person reads a list of rows, asks each row its
@@ -635,9 +638,22 @@ func readHeader(rows []byte) (*csv.Reader, []string, error) {
 	return cr, header, nil
 }
 
-// storedRows reads a saved solution's rows: its upload or its dataset's.
-func (s *Service) storedRows(sol store.Solution) ([]byte, string) {
-	if sol.Upload() {
+// storedRows reads a saved solution's rows: its upload, its dataset's, or
+// its query's, read again through its connection so each run answers
+// about the list as it is now.
+func (s *Service) storedRows(ctx context.Context, sol store.Solution) ([]byte, string) {
+	switch {
+	case sol.FromQuery():
+		r, err := dbsource.Fetch(ctx, sol.Driver, sol.DSN, sol.Query, training.MaxRows, s.store.RefuseOwnDatabase)
+		if err != nil {
+			return nil, fmt.Sprintf("The query didn't give the list: %v", strings.TrimPrefix(err.Error(), "dbsource: bad query: "))
+		}
+		b := r.CSV()
+		if len(b) > maxCSVBytes {
+			return nil, fmt.Sprintf("The query gives more than %d MB. Pick fewer rows or columns under Change.", maxCSVBytes>>20)
+		}
+		return b, ""
+	case sol.Upload():
 		b, err := os.ReadFile(s.store.SolutionRowsPath(sol.ID))
 		if err != nil {
 			return nil, "The uploaded rows are gone. Upload the file again under Change."
@@ -652,20 +668,28 @@ func (s *Service) storedRows(sol store.Solution) ([]byte, string) {
 }
 
 // requestRows reads the rows a request names: rows sent (CSV or Excel), a
-// dataset, or a saved solution's. upload is set for rows sent, as CSV;
-// source says where they came from, in words.
+// dataset, a query through a saved connection, or a saved solution's.
+// upload is set for rows sent, as CSV; source says where they came from,
+// in words. A query's rows are read here; querySource says what a saved
+// solution keeps to read them again.
 func (s *Service) requestRows(ctx context.Context, in *mimirv1.SolutionRows, solutionID string) (rows, upload []byte, datasetID, source string, err error) {
-	switch {
-	case in != nil && len(in.GetCsv()) > 0:
-		if in.GetDatasetId() != "" {
-			return nil, nil, "", "", invalid("Give the rows one way: a file or a dataset.")
+	ways := 0
+	for _, given := range []bool{len(in.GetCsv()) > 0, in.GetDatasetId() != "", fromQuery(in)} {
+		if given {
+			ways++
 		}
+	}
+	if ways > 1 {
+		return nil, nil, "", "", invalid("Give the rows one way: a file, a dataset or a query.")
+	}
+	switch {
+	case len(in.GetCsv()) > 0:
 		b, err := listFile(in.GetCsv())
 		if err != nil {
 			return nil, nil, "", "", err
 		}
 		return b, b, "", "an uploaded file", nil
-	case in != nil && in.GetDatasetId() != "":
+	case in.GetDatasetId() != "":
 		d, err := s.getDataset(ctx, in.GetDatasetId())
 		if err != nil {
 			return nil, nil, "", "", err
@@ -678,18 +702,75 @@ func (s *Service) requestRows(ctx context.Context, in *mimirv1.SolutionRows, sol
 			return nil, nil, "", "", s.internal(ctx, err)
 		}
 		return b, nil, d.ID, d.Name, nil
+	case fromQuery(in):
+		b, err := s.queryRows(ctx, in)
+		return b, nil, "", "a query", err
 	case solutionID != "":
 		sol, err := s.getSolution(ctx, solutionID)
 		if err != nil {
 			return nil, nil, "", "", err
 		}
-		b, failure := s.storedRows(sol)
+		b, failure := s.storedRows(ctx, sol)
 		if failure != "" {
 			return nil, nil, "", "", connect.NewError(connect.CodeFailedPrecondition, errors.New(failure))
 		}
 		return b, nil, sol.DatasetID, "", nil
 	}
-	return nil, nil, "", "", invalid("Give the rows: a CSV or Excel file, or a table dataset.")
+	return nil, nil, "", "", invalid("Give the rows: a CSV or Excel file, a table dataset, or a query.")
+}
+
+// fromQuery says the rows are to be read through a connection.
+func fromQuery(in *mimirv1.SolutionRows) bool {
+	return in.GetConnection() != nil || strings.TrimSpace(in.GetQuery()) != ""
+}
+
+// queryConnection checks a list's query and the saved database or web API
+// connection it reads through.
+func (s *Service) queryConnection(ctx context.Context, in *mimirv1.SolutionRows) (*mimirv1.Connection, string, string, error) {
+	p, _ := auth.From(ctx)
+	if !p.Can(auth.DatabaseQuery) {
+		return nil, "", "", connect.NewError(connect.CodePermissionDenied, errors.New("Only admins can connect a database."))
+	}
+	if in.GetConnection().GetConnectionId() == "" {
+		return nil, "", "", invalid("Pick a saved connection to read the list through.")
+	}
+	query := strings.TrimSpace(in.GetQuery())
+	if query == "" {
+		return nil, "", "", invalid("Write the query that gives the list, or the path to call for a web API.")
+	}
+	conn, connID, err := s.useConnection(ctx, in.GetConnection())
+	if err != nil {
+		return nil, "", "", err
+	}
+	return conn, connID, query, nil
+}
+
+// queryRows reads a list through a saved database or web API connection.
+func (s *Service) queryRows(ctx context.Context, in *mimirv1.SolutionRows) ([]byte, error) {
+	conn, _, query, err := s.queryConnection(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.fetch(ctx, conn, query)
+	if err != nil {
+		return nil, err
+	}
+	b := r.CSV()
+	if len(b) > maxCSVBytes {
+		return nil, invalid("The query gives more than %d MB. Pick fewer rows or columns.", maxCSVBytes>>20)
+	}
+	return b, nil
+}
+
+// querySource sets where sol reads its rows from to the query in, read
+// again on every run.
+func (s *Service) querySource(ctx context.Context, in *mimirv1.SolutionRows, sol *store.Solution) error {
+	conn, connID, query, err := s.queryConnection(ctx, in)
+	if err != nil {
+		return err
+	}
+	sol.DatasetID, sol.Driver, sol.DSN, sol.ConnectionID, sol.Query = "", conn.GetDriver(), strings.TrimSpace(conn.GetDsn()), connID, query
+	return nil
 }
 
 // listFile reads a list sent as CSV or as an Excel workbook (its first
@@ -1030,7 +1111,7 @@ func (s *Service) removePartial(run store.SolutionRun) {
 
 // runRows reads the rows of one run: what an app sent for it, or the
 // solution's saved rows.
-func (s *Service) runRows(sol store.Solution, run store.SolutionRun) ([]byte, string) {
+func (s *Service) runRows(ctx context.Context, sol store.Solution, run store.SolutionRun) ([]byte, string) {
 	if run.Source == store.RunUpload {
 		b, err := os.ReadFile(s.store.RunInputPath(run))
 		if err != nil {
@@ -1038,7 +1119,7 @@ func (s *Service) runRows(sol store.Solution, run store.SolutionRun) ([]byte, st
 		}
 		return b, ""
 	}
-	return s.storedRows(sol)
+	return s.storedRows(ctx, sol)
 }
 
 // solve answers every row of a run into its "all" file, then shapes the
@@ -1047,7 +1128,7 @@ func (s *Service) solve(ctx context.Context, sol store.Solution, run store.Solut
 	if len(sol.Steps.Questions) == 0 && len(sol.Steps.Combines) == 0 {
 		return store.SolutionResults{}, "Add a question first."
 	}
-	rows, failure := s.runRows(sol, run)
+	rows, failure := s.runRows(ctx, sol, run)
 	if failure != "" {
 		return store.SolutionResults{}, failure
 	}

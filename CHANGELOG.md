@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Solutions read their list from a query
+
+- **A solution's list can come from a database or a web API.** Step 1 of
+  Build your own has a third way to bring the list, From a database:
+  pick a saved connection and write (or pick) the query, or the path for
+  a web API, as when teaching a model. The list is read again every time
+  the solution runs, so it always answers about the rows as they are
+  then. The connection lists the solution as reading through it, and a
+  changed password reaches it.
+- **Step 1 says what the list is for.** Its hint now explains that the
+  models already learned, and that this is the rows to answer about now.
+  "One of your datasets" is now "A table already here", with a line on
+  what such a table is, and the tables an order forecast makes to teach
+  its own models are no longer offered there (`made_for` on datasets).
+
 ### Hardening
 
 - A panic while answering a row, scoring a list, running a solution,
