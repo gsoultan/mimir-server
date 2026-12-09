@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 
 	"golang.org/x/crypto/argon2"
@@ -48,6 +49,20 @@ var ErrWeakPassword = fmt.Errorf("auth: password must be at least %d characters"
 // ErrLongPassword reports a password longer than MaxPassword.
 var ErrLongPassword = fmt.Errorf("auth: password must be at most %d characters", MaxPassword)
 
+// hashing lets as many passwords be hashed at once as there are CPUs.
+// Each hash takes argonMemory and a whole CPU, so more at once only adds
+// memory: a burst of sign-ins from many addresses, which no per-address
+// limit stops, would otherwise take 19 MiB each, gigabytes in all, and
+// finish no sooner.
+var hashing = make(chan struct{}, max(runtime.GOMAXPROCS(0), 1))
+
+// idKey is argon2.IDKey, waiting its turn for hashing.
+func idKey(password, salt []byte, time, memory uint32, threads uint8, keyLen uint32) []byte {
+	hashing <- struct{}{}
+	defer func() { <-hashing }()
+	return argon2.IDKey(password, salt, time, memory, threads, keyLen)
+}
+
 // HashPassword returns an encoded argon2id hash of password.
 func HashPassword(password string) (string, error) {
 	if len(password) < MinPassword {
@@ -60,7 +75,7 @@ func HashPassword(password string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	key := idKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	return fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s", argonMemory, argonTime, argonThreads,
 		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
 }
@@ -87,7 +102,7 @@ func CheckPassword(encoded, password string) bool {
 	if err != nil {
 		return false
 	}
-	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want)))
+	got := idKey([]byte(password), salt, t, m, p, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 

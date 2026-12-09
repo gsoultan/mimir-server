@@ -36,6 +36,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/dbsource"
 	"github.com/gsoultan/mimir-server/internal/s3source"
+	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/training"
 )
@@ -615,7 +616,11 @@ func (s *Service) RunScorings(ctx context.Context, every time.Duration) {
 // runScoring runs one claimed scoring to its end and records how it went.
 func (s *Service) runScoring(ctx context.Context, sc store.Scoring) {
 	start := time.Now()
-	res, failure := s.score1(ctx, sc)
+	var res store.ScoringResult
+	failure := ""
+	if err := safe.Run(s.log, "scoring "+sc.ID, func() { res, failure = s.score1(ctx, sc) }); err != nil {
+		failure = panicFailure
+	}
 	if ctx.Err() != nil && failure != "" {
 		// Cancelled, or the server is stopping: a stopping server's
 		// scoring is queued again when it starts.
@@ -775,7 +780,7 @@ func (s *Service) score1(ctx context.Context, sc store.Scoring) (store.ScoringRe
 		for range min(scoringAsk, len(chunk)) {
 			wg.Go(func() {
 				for i := range next {
-					answers[i] = q.ask(chunk[i])
+					answers[i] = askSafely(s.log, q, chunk[i])
 				}
 			})
 		}

@@ -30,12 +30,14 @@ import (
 	"unicode"
 
 	"connectrpc.com/connect"
+	"golang.org/x/sync/singleflight"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/ask"
 	"github.com/gsoultan/mimir-server/internal/forecast"
 	"github.com/gsoultan/mimir-server/internal/runtime"
+	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/store"
 )
 
@@ -52,6 +54,11 @@ const (
 	// maxSolutionDepth is how deep solutions may ask solutions: one that
 	// asks one that asks a third.
 	maxSolutionDepth = 3
+	// maxNestedAsks is how many questions a solution may reach through
+	// the solutions it asks, all levels together. Its own questions have
+	// no limit; this stops a few solutions that each ask the next one
+	// many times from multiplying into billions of questions per row.
+	maxNestedAsks = 10_000
 	// forecastQuestionDays is the window an order forecast question asks
 	// about: will they order in the next 30 days, and how much.
 	forecastQuestionDays = 30
@@ -84,22 +91,82 @@ type stepSource struct {
 	failures  map[string]string
 	forecast  func(id string) (*planForecast, string)
 	mu        sync.Mutex
+	// reached keeps, by solution id, how many questions per row asking
+	// that solution comes to, all levels down.
+	reached map[string]int
+}
+
+// nestedAsks counts the questions per row that steps reach through the
+// solutions they ask, all levels down, before any is planned. It stops
+// counting past maxNestedAsks, and leaves cycles and depth to planning,
+// which says what is wrong with them.
+func (src *stepSource) nestedAsks(st store.SolutionSteps, depth int) int {
+	n := 0
+	for _, q := range st.Questions {
+		if q.SolutionID == "" || depth >= maxSolutionDepth {
+			continue
+		}
+		src.mu.Lock()
+		got, ok := src.reached[q.SolutionID]
+		src.mu.Unlock()
+		if !ok {
+			sub, err := src.solution(q.SolutionID)
+			if err != nil {
+				continue
+			}
+			got = min(len(sub.Steps.Questions)+src.nestedAsks(sub.Steps, depth+1), maxNestedAsks+1)
+			src.mu.Lock()
+			if src.reached == nil {
+				src.reached = map[string]int{}
+			}
+			src.reached[q.SolutionID] = got
+			src.mu.Unlock()
+		}
+		n = min(n+got, maxNestedAsks+1)
+	}
+	return n
 }
 
 // sourceFor returns a stepSource for team.
 func (s *Service) sourceFor(ctx context.Context, team string) *stepSource {
 	src := &stepSource{team: team, forecasts: map[string]*planForecast{}, failures: map[string]string{}}
+	// Each model and solution is read once per plan, however many
+	// questions, here or in the solutions asked, name it.
+	models := map[string]store.Model{}
+	solutions := map[string]store.Solution{}
 	src.model = func(id string) (store.Model, error) {
+		src.mu.Lock()
+		m, ok := models[id]
+		src.mu.Unlock()
+		if ok {
+			return m, nil
+		}
 		m, err := s.store.Get(ctx, id)
 		if err == nil && m.TeamID != team {
 			err = store.ErrNotFound
 		}
+		if err == nil {
+			src.mu.Lock()
+			models[id] = m
+			src.mu.Unlock()
+		}
 		return m, err
 	}
 	src.solution = func(id string) (store.Solution, error) {
+		src.mu.Lock()
+		sol, ok := solutions[id]
+		src.mu.Unlock()
+		if ok {
+			return sol, nil
+		}
 		sol, err := s.store.GetSolution(ctx, id)
 		if err == nil && sol.TeamID != team {
 			err = store.ErrNotFound
+		}
+		if err == nil {
+			src.mu.Lock()
+			solutions[id] = sol
+			src.mu.Unlock()
 		}
 		return sol, err
 	}
@@ -127,6 +194,9 @@ func (s *Service) sourceFor(ctx context.Context, team string) *stepSource {
 type historyCache struct {
 	mu   sync.Mutex
 	kept map[string]keptForecast
+	// loading makes calls that miss together read the history once:
+	// each read holds a whole order history in memory.
+	loading singleflight.Group
 }
 
 type keptForecast struct {
@@ -138,6 +208,11 @@ type keptForecast struct {
 // historyFresh is how long a forecast made ready is kept.
 const historyFresh = 5 * time.Minute
 
+type loadedForecast struct {
+	f   *planForecast
+	why string
+}
+
 func (c *historyCache) get(fc store.VisitForecast, load func() (*planForecast, string)) (*planForecast, string) {
 	c.mu.Lock()
 	k, ok := c.kept[fc.ID]
@@ -145,20 +220,34 @@ func (c *historyCache) get(fc store.VisitForecast, load func() (*planForecast, s
 	if ok && k.taught.Equal(fc.TaughtAt) && time.Since(k.at) < historyFresh {
 		return k.f, ""
 	}
-	f, why := load()
-	if why != "" {
-		return nil, why
-	}
+	v, _, _ := c.loading.Do(fc.ID+"|"+fc.TaughtAt.String(), func() (any, error) {
+		f, why := load()
+		if why == "" {
+			c.keep(fc, f)
+		}
+		return loadedForecast{f, why}, nil
+	})
+	got := v.(loadedForecast)
+	return got.f, got.why
+}
+
+// keep keeps f, dropping the forecasts that are no longer fresh so their
+// histories don't stay in memory until the next one is kept.
+func (c *historyCache) keep(fc store.VisitForecast, f *planForecast) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.kept == nil {
 		c.kept = map[string]keptForecast{}
+	}
+	for id, k := range c.kept {
+		if time.Since(k.at) >= historyFresh {
+			delete(c.kept, id)
+		}
 	}
 	if len(c.kept) > 16 {
 		clear(c.kept)
 	}
 	c.kept[fc.ID] = keptForecast{f: f, taught: fc.TaughtAt, at: time.Now()}
-	c.mu.Unlock()
-	return f, ""
 }
 
 // planQuestion is one question ready to ask: its rowAsker and the names
@@ -190,6 +279,12 @@ func (p solutionPlan) added() int { return len(p.columns) - len(p.header) }
 func (s *Service) planSolution(ctx context.Context, header []string, st store.SolutionSteps, src *stepSource, depth int, path []string) (solutionPlan, string) {
 	p := solutionPlan{header: header}
 	known := append([]string(nil), header...)
+	// Counted once, from the top, before anything is planned.
+	if len(path) <= 1 {
+		if src.nestedAsks(st, depth) > maxNestedAsks {
+			return p, fmt.Sprintf("The solutions this one asks add up to more than %d questions for each row. Ask fewer solutions, or ask their models directly.", maxNestedAsks)
+		}
+	}
 	for _, q := range st.Questions {
 		// A later question reads the list and every earlier answer.
 		var ra rowAsker
@@ -749,7 +844,7 @@ func (s *Service) answerAll(ctx context.Context, p solutionPlan, rows [][]string
 	for range min(scoringAsk, len(rows)) {
 		wg.Go(func() {
 			for i := range next {
-				out[i], _ = p.answer(rows[i])
+				out[i], _ = p.answerSafely(s.log, rows[i])
 			}
 		})
 	}
@@ -840,7 +935,11 @@ func (s *Service) runSolution(ctx context.Context, run store.SolutionRun) {
 	if err != nil {
 		return // deleted meanwhile; its runs went with it
 	}
-	res, failure := s.solve(ctx, sol, run)
+	var res store.SolutionResults
+	failure := ""
+	if err := safe.Run(s.log, "solution run "+run.ID, func() { res, failure = s.solve(ctx, sol, run) }); err != nil {
+		failure = panicFailure
+	}
 	if ctx.Err() != nil && failure != "" {
 		s.removePartial(run)
 		return

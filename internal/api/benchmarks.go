@@ -33,6 +33,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/ask"
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/runtime"
+	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/training"
@@ -284,7 +285,11 @@ func (s *Service) scoreLater(id string, b store.Benchmark, m store.Model) {
 		if err := s.store.SetScoreRunning(ctx, id); err != nil {
 			return // deleted meanwhile
 		}
-		r, failure := s.score(ctx, b, m)
+		var r *store.Report
+		failure := ""
+		if safe.Run(s.log, "scoring a model on a benchmark", func() { r, failure = s.score(ctx, b, m) }) != nil {
+			r, failure = nil, panicFailure
+		}
 		headline := 0.0
 		if r != nil {
 			headline = headlineOf(b, r)

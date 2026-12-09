@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Hardening
+
+- A panic while answering a row, scoring a list, running a solution,
+  planning visits, explaining an answer, scoring a benchmark, warming a
+  model or building a search index no longer stops the whole server: the
+  row or job fails with a message, and the panic is logged and counted.
+- **Email alerts can't hang.** An SMTP server that accepts the connection
+  and then goes quiet used to hold the sender, such as the solution
+  runner reporting a failure, forever. Each email now has 30 seconds.
+- **Sign-in floods use far less memory.** Password checks take turns, as
+  many at once as there are CPUs: 200 sign-ins at once peaked at 3.7 GB
+  and now at 0.2 GB, and finish sooner.
+- **Solutions that ask solutions can't multiply without end.** A solution
+  may reach at most 10,000 questions per row through the solutions it
+  asks, counted before anything is planned, so a solution past it is
+  refused at once; its own questions stay unlimited. Each model and
+  solution a plan names is read once.
+- **Faster predictions with API keys.** A key that just signed a call in
+  is trusted for 2 seconds instead of read again on every call: about
+  48% more predictions per second. Revoking a key, or changing or
+  disabling its owner, takes effect at once on that server.
+- Order histories that solutions use are read once for callers that ask
+  together, and dropped from memory once stale.
+- Web build dependencies updated past known advisories.
+
 ### Kubernetes
 
 - A **Helm chart** (`deploy/helm/mimir`): the console with its data

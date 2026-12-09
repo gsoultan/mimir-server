@@ -24,6 +24,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/ask"
 	"github.com/gsoultan/mimir-server/internal/auth"
+	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/store"
 )
 
@@ -97,7 +98,7 @@ func (s *Service) shadowAsk(m store.Model, a arch.Architecture, q question, live
 		s.shadows.Add(-1)
 		return
 	}
-	go func() {
+	go safe.Run(s.log, "shadow answer", func() {
 		defer s.shadows.Add(-1)
 		ctx, cancel := context.WithTimeout(context.Background(), shadowTimeout)
 		defer cancel()
@@ -126,7 +127,7 @@ func (s *Service) shadowAsk(m store.Model, a arch.Architecture, q question, live
 		}
 		sh.Agrees = live.Judge(sh.Label, sh.Value)
 		s.keepAnswer(sh)
-	}()
+	})
 }
 
 // trialable says why model m's versions can't be tried on its questions,

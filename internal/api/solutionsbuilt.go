@@ -983,8 +983,12 @@ func (s *Service) SolutionRunsHandler() http.Handler {
 		r.Body = http.MaxBytesReader(w, r.Body, maxCSVBytes+1<<20)
 		var body []byte
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
-			f, _, err := r.FormFile("file")
-			if err != nil {
+			f, _, ferr := r.FormFile("file")
+			if ferr != nil {
+				if _, big := errors.AsType[*http.MaxBytesError](ferr); big {
+					uploadError(w, invalid("That file is too big. Lists up to %d MB work here.", maxCSVBytes>>20))
+					return
+				}
 				uploadError(w, invalid("Send the list in a form field called file."))
 				return
 			}

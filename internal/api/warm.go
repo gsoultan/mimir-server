@@ -18,6 +18,7 @@ import (
 
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/runtime"
+	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/store"
 )
 
@@ -61,7 +62,7 @@ func (s *Service) Warm(ctx context.Context, m store.Model) {
 // moments a model appears or changes: a run finishing, an upload, a new
 // placement.
 func (s *Service) WarmModel(id string) {
-	go func() {
+	go safe.Run(s.log, "warming a model", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), warmTimeout)
 		defer cancel()
 		m, err := s.store.Get(ctx, id)
@@ -69,7 +70,7 @@ func (s *Service) WarmModel(id string) {
 			return
 		}
 		s.Warm(ctx, m)
-	}()
+	})
 }
 
 // WorkerLinked hands a worker that just connected the models placed on
