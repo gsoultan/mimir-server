@@ -214,6 +214,14 @@ func columnIndex(header []string, names []string) int {
 	return -1
 }
 
+// columnName is the name the table gives column i, as people wrote it.
+func columnName(header []string, i int) string {
+	if i < 0 || i >= len(header) {
+		return ""
+	}
+	return strings.TrimSpace(header[i])
+}
+
 func cell(row []string, i int) string {
 	if i < 0 || i >= len(row) {
 		return ""
@@ -238,6 +246,26 @@ func parseDay(s string) (int, bool) {
 		if t, err := time.Parse(time.DateOnly, s[:10]); err == nil {
 			return Day(t), true
 		}
+	}
+	return numberDay(s)
+}
+
+// numberDay reads a date a database keeps as a number, as SQLite often
+// does: Unix seconds or milliseconds from 2001 to 2100, or a Julian day
+// number such as 2461383.5.
+func numberDay(s string) (int, bool) {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return 0, false
+	}
+	const from, to = 978307200, 4102444800 // 2001-01-01 and 2100-01-01, in Unix seconds
+	switch {
+	case f >= from && f < to:
+		return Day(time.Unix(int64(f), 0).UTC()), true
+	case f >= from*1000 && f < to*1000:
+		return Day(time.UnixMilli(int64(f)).UTC()), true
+	case f >= 2451910.5 && f < 2488069.5: // the same years as Julian days
+		return int(math.Floor(f - 2440587.5)), true
 	}
 	return 0, false
 }
@@ -333,11 +361,25 @@ func Read(orders, visits []byte) (*History, error) {
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("the orders need the columns %s", strings.Join(missing, ", "))
 	}
+	var why unread
+	nc, nd, na := columnName(header, cc), columnName(header, cd), columnName(header, ca)
 	for _, row := range rows {
 		id := cell(row, cc)
-		d, ok := parseDay(cell(row, cd))
-		a, err := strconv.ParseFloat(strings.ReplaceAll(cell(row, ca), ",", ""), 64)
-		if id == "" || !ok || err != nil || math.IsNaN(a) || math.IsInf(a, 0) {
+		d, okDay := parseDay(cell(row, cd))
+		a, okAmount := parseAmount(cell(row, ca))
+		switch {
+		case id == "":
+			why.empty(nc)
+		case cell(row, cd) == "":
+			why.empty(nd)
+		case !okDay:
+			why.bad(nd, cell(row, cd), "a date")
+		case cell(row, ca) == "":
+			why.empty(na)
+		case !okAmount:
+			why.bad(na, cell(row, ca), "a number")
+		}
+		if id == "" || !okDay || !okAmount {
 			h.Skipped++
 			continue
 		}
@@ -382,7 +424,7 @@ func Read(orders, visits []byte) (*History, error) {
 	}
 	h.Products, h.PromoNames = len(products), len(promos)
 	if h.Orders == 0 {
-		return nil, errors.New("no order could be read: each needs a customer_id, an order_date and an amount")
+		return nil, errors.New(why.explain("order", "orders", len(rows)))
 	}
 
 	if len(visits) > 0 {
@@ -394,9 +436,19 @@ func Read(orders, visits []byte) (*History, error) {
 		if cc < 0 || cd < 0 {
 			return nil, errors.New("the visits need the columns customer_id and visit_date")
 		}
+		var why unread
+		nc, nd := columnName(header, cc), columnName(header, cd)
 		for _, row := range rows {
 			id := cell(row, cc)
 			d, ok := parseDay(cell(row, cd))
+			switch {
+			case id == "":
+				why.empty(nc)
+			case cell(row, cd) == "":
+				why.empty(nd)
+			case !ok:
+				why.bad(nd, cell(row, cd), "a date")
+			}
 			if id == "" || !ok {
 				h.Skipped++
 				continue
@@ -406,6 +458,9 @@ func Read(orders, visits []byte) (*History, error) {
 			c.Visits = append(c.Visits, Visit{Day: d, Ordered: yes, Known: known})
 			h.Visits++
 			see(d)
+		}
+		if h.Visits == 0 && len(rows) > 0 {
+			return nil, errors.New(why.explain("visit", "visits", len(rows)))
 		}
 	}
 	for _, c := range h.Customers {
