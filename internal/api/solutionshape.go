@@ -291,6 +291,13 @@ func newShape(r store.SolutionResult, plan solutionPlan, lists map[string]extraL
 				if sh.lon, err = find(r.Lon, "with each row's longitude", true); err != nil {
 					return nil, err
 				}
+				// A route's places stay in its rows, so it can be drawn.
+				for _, i := range []int{sh.lat, sh.lon} {
+					if !slices.Contains(sh.keep, i) {
+						sh.keep = append(sh.keep, i)
+					}
+				}
+				slices.Sort(sh.keep)
 				if sh.minutes, err = find(r.MinutesColumn, "with each row's minutes", false); err != nil {
 					return nil, err
 				}

@@ -161,8 +161,21 @@ message SolutionList {
   int64 rows_count = 6;
 }
 
+// SolutionSchedule runs a solution again on its own: every hour, day or
+// week (on weekday, 0 is Sunday) at at (HH:MM in time_zone), and each time
+// the solution after names finishes a run. Empty every and after: only
+// when asked.
+message SolutionSchedule {
+  string every = 1;
+  string at = 2;
+  int32 weekday = 3;
+  string time_zone = 4;
+  string after = 5;
+}
+
 message SolutionSteps {
   repeated SolutionList lists = 4;
+  SolutionSchedule schedule = 5;
   repeated SolutionQuestion questions = 1;
   repeated SolutionCombine combines = 2;
   SolutionResult result = 3;

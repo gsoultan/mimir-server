@@ -60,6 +60,20 @@ type SolutionSteps struct {
 	Questions []SolutionQuestion `json:"questions,omitempty"`
 	Combines  []SolutionCombine  `json:"combines,omitempty"`
 	Result    SolutionResult     `json:"result"`
+	// Schedule runs the solution again on its own, if set.
+	Schedule *SolutionSchedule `json:"schedule,omitempty"`
+}
+
+// SolutionSchedule says when a solution runs again on its own: every
+// day, every week on Weekday (0 is Sunday) or every hour, at At (HH:MM in
+// TimeZone, or the server's own zone); and, with After, each time that
+// other solution of the team finishes a run.
+type SolutionSchedule struct {
+	Every    string `json:"every,omitempty"`
+	At       string `json:"at,omitempty"`
+	Weekday  int    `json:"weekday,omitempty"`
+	TimeZone string `json:"time_zone,omitempty"`
+	After    string `json:"after,omitempty"`
 }
 
 // SolutionQuestion is one question, answered by one model (ModelID),
@@ -511,6 +525,29 @@ func (s *Store) ListSolutions(ctx context.Context, teamID string) ([]Solution, e
 	for i, r := range rows {
 		if out[i], err = s.fromSolution(r); err != nil {
 			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// ScheduledSolutions returns every solution, of any team, whose steps
+// say to run again on their own.
+func (s *Store) ScheduledSolutions(ctx context.Context) ([]Solution, error) {
+	rows, err := solution.New().
+		Order(solution.CreateTime.Desc(), solution.ID.Desc()).
+		Limit(20000).
+		All(ctx, s.ex, nil)
+	if err != nil {
+		return nil, fmt.Errorf("store: scheduled solutions: %w", err)
+	}
+	var out []Solution
+	for _, r := range rows {
+		sol, err := s.fromSolution(r)
+		if err != nil {
+			return nil, err
+		}
+		if sol.Steps.Schedule != nil {
+			out = append(out, sol)
 		}
 	}
 	return out, nil

@@ -1015,7 +1015,13 @@ func (s *Service) RunSolutions(ctx context.Context, every time.Duration) {
 	s.solver.init()
 	t := time.NewTicker(every)
 	defer t.Stop()
+	var checked time.Time
 	for {
+		// Schedules are looked at every half minute at most.
+		if now := time.Now(); now.Sub(checked) >= 30*time.Second {
+			checked = now
+			s.runSchedules(ctx, now)
+		}
 		for ctx.Err() == nil {
 			run, err := s.store.ClaimSolutionRun(ctx)
 			if err != nil {
@@ -1094,6 +1100,7 @@ func (s *Service) runSolution(ctx context.Context, run store.SolutionRun) {
 		s.log.InfoContext(done, "solution finished", "solution_id", sol.ID, "run_id", run.ID, "rows", res.Rows, "took", time.Since(start).Round(time.Millisecond))
 		s.auditIn(done, sol.TeamID, "server", "solution.finished", sol.Name, fmt.Sprintf("%d rows, %d with a question not answered", res.Done, res.Failed))
 		s.emitIn(done, sol.TeamID, "solution.finished", event)
+		s.runAfter(done, sol)
 		return
 	}
 	s.log.WarnContext(done, "solution failed", "solution_id", sol.ID, "run_id", run.ID, "error", failure)

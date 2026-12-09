@@ -114,6 +114,9 @@ func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps, self s
 		return st, nil, err
 	}
 	st.Lists = lists
+	if st.Schedule, err = s.scheduleOf(ctx, in.GetSchedule(), self, p.Team()); err != nil {
+		return st, nil, err
+	}
 	src := s.sourceFor(ctx, p.Team())
 	names := map[string]bool{}
 	name := func(n, what string) (string, error) {
@@ -378,6 +381,7 @@ func (s *Service) solutionProto(ctx context.Context, sol store.Solution, latest,
 	}
 	out.Steps.Result = resultProto(sol.Steps.Result)
 	out.Steps.Lists = s.listsProto(ctx, sol)
+	out.Steps.Schedule = scheduleProto(sol.Steps.Schedule)
 	return out
 }
 

@@ -216,6 +216,9 @@ type planShare struct {
 	DaysOff  int     `json:"days_off,omitempty"`
 	Km       float64 `json:"km,omitempty"`
 	WorkDays int     `json:"work_days"`
+	// Lat and Lon are where a plan by place starts their day.
+	Lat float64 `json:"lat,omitempty"`
+	Lon float64 `json:"lon,omitempty"`
 }
 
 // planRoute is one person's day in the notes of a plan by place.
@@ -457,7 +460,8 @@ func (sh *shape) planByPlace(rows []held, days []string) (shaped, error) {
 		routes = append(routes, planRoute{Person: name, Day: day, Stops: len(visits), Km: math.Round(rtKm*10) / 10, Back: clockOf(back)})
 	}
 	notes := sh.planNotes(days, left+over+len(pl.Unplanned), func(i int) planShare {
-		return planShare{Rows: rowsOf[i], Km: math.Round(kmOf[i]*10) / 10}
+		p := sh.people[i]
+		return planShare{Rows: rowsOf[i], Km: math.Round(kmOf[i]*10) / 10, Lat: p.Lat, Lon: p.Lon}
 	})
 	notes["no_place"], notes["km"], notes["routes"] = noPlace, math.Round(km*10)/10, routes
 	header := append([]string{colPerson, colDay, colStop, colArrive, colLeave, colKm}, sh.keptHeader()...)

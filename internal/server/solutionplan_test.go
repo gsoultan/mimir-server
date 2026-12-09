@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/xuri/excelize/v2"
@@ -281,5 +282,68 @@ func TestSolutionListSources(t *testing.T) {
 	// A list must say where its rows come from.
 	if _, err := planTry(t, sc, modelID, []*mimirv1.SolutionList{{Name: "People"}}, nil, plan); code(err) != connect.CodeInvalidArgument {
 		t.Fatalf("no rows: %v", err)
+	}
+}
+
+// TestSolutionRunsAfter runs one solution each time another finishes, and
+// refuses a loop.
+func TestSolutionRunsAfter(t *testing.T) {
+	ctx := context.Background()
+	srv := newServer(t)
+	own := owner(t, srv)
+	sc := mimirv1connect.NewSolutionServiceClient(srv.Client(), srv.URL, connect.WithInterceptors(own.jar))
+	modelID, _ := trainFruit(t, own)
+	runSolutions(t)
+	q := []*mimirv1.SolutionQuestion{{ModelId: modelID, Label: "Fruit"}}
+	rows := &mimirv1.SolutionRows{Csv: []byte(shops)}
+	a, err := sc.CreateSolution(ctx, connect.NewRequest(&mimirv1.CreateSolutionRequest{Name: "Leads", About: "a shop", Rows: rows, Steps: &mimirv1.SolutionSteps{Questions: q}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aID := a.Msg.GetSolution().GetId()
+	waitSolution(t, sc, aID)
+	// B reads its people from A's result and runs after A, every day too.
+	bSteps := &mimirv1.SolutionSteps{Questions: q,
+		Lists:    []*mimirv1.SolutionList{{Name: "People", Rows: &mimirv1.SolutionRows{SolutionId: aID}}},
+		Schedule: &mimirv1.SolutionSchedule{After: aID, Every: "day", At: "06:00", TimeZone: "Asia/Jakarta"},
+		Result:   &mimirv1.SolutionResult{Shape: "plan", PeopleList: "People", PeopleName: "shop", Start: "2026-03-02", Days: 1, PerDay: 2}}
+	b, err := sc.CreateSolution(ctx, connect.NewRequest(&mimirv1.CreateSolutionRequest{Name: "Plan", About: "a shop", Rows: rows, Steps: bSteps}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bID := b.Msg.GetSolution().GetId()
+	got := waitSolution(t, sc, bID).GetSolution()
+	if s := got.GetSteps().GetSchedule(); s.GetAfter() != aID || s.GetEvery() != "day" {
+		t.Fatalf("schedule %v", s)
+	}
+	runs := func() int {
+		r, err := sc.ListSolutionRuns(ctx, connect.NewRequest(&mimirv1.ListSolutionRunsRequest{Id: bID}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(r.Msg.GetRuns())
+	}
+	before := runs()
+	if _, err := sc.RunSolution(ctx, connect.NewRequest(&mimirv1.RunSolutionRequest{Id: aID})); err != nil {
+		t.Fatal(err)
+	}
+	waitSolution(t, sc, aID)
+	for i := 0; i < 500 && runs() == before; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if runs() != before+1 {
+		t.Fatalf("B didn't run after A: %d runs", runs())
+	}
+	if got := waitSolution(t, sc, bID).GetSolution().GetLatest(); got.GetStatus() != mimirv1.JobStatus_JOB_STATUS_SUCCEEDED {
+		t.Fatalf("B's run %v", got)
+	}
+
+	// A after B would run them after each other forever.
+	aSteps := &mimirv1.SolutionSteps{Questions: q, Schedule: &mimirv1.SolutionSchedule{After: bID}}
+	if _, err := sc.UpdateSolution(ctx, connect.NewRequest(&mimirv1.UpdateSolutionRequest{Id: aID, Name: "Leads", About: "a shop", Steps: aSteps})); code(err) != connect.CodeInvalidArgument {
+		t.Fatalf("loop: %v", err)
+	}
+	if _, err := sc.TrySolution(ctx, connect.NewRequest(&mimirv1.TrySolutionRequest{Rows: rows, Steps: &mimirv1.SolutionSteps{Questions: q, Schedule: &mimirv1.SolutionSchedule{Every: "month"}}})); code(err) != connect.CodeInvalidArgument {
+		t.Fatalf("every month: %v", err)
 	}
 }

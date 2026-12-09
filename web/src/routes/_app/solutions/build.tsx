@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, SegmentedControl, Select, Stack, Stepper, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, NumberInput, SegmentedControl, Select, Stack, Stepper, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
 import { IconAlertCircle, IconArrowLeft, IconArrowRight, IconCheck, IconCircleCheck, IconCircleDashed, IconCube, IconMath, IconPlus, IconSparkles, IconTrash, IconBolt } from "@tabler/icons-react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -21,6 +21,7 @@ import { shapeTitle, SolutionResultView } from "../../../components/SolutionResu
 import { t } from "../../../i18n";
 import { opNames } from "../../../lib/builtSteps";
 import { forecastModels, fromOrders } from "../../../lib/forecasts";
+import { weekdays } from "../../../lib/visits";
 
 // The builder: the four steps of a solution, about anything. It makes a
 // new one, or changes the one ?id names.
@@ -87,6 +88,10 @@ function Build() {
   const [result, setResult] = useState<Result>(() => resultOf(editing?.steps?.result));
   const [tried, setTried] = useState<TrySolutionResponse>();
   const setPlan = (p: Partial<Result>) => setResult((r) => ({ ...r, ...p }));
+  const [schedule, setSchedule] = useState<Schedule>(() => {
+    const sc = editing?.steps?.schedule;
+    return { every: sc?.every ?? "", at: sc?.at || "06:00", weekday: sc?.weekday ?? 1, after: sc?.after ?? "", timeZone: sc?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone };
+  });
   // A plan's people and days off can come from lists of their own.
   const savedLists = new Map((editing?.steps?.lists ?? []).map((l) => [l.name, listOf(l)]));
   const [peopleL, setPeopleL] = useState<ExtraList>(() => savedLists.get(peopleListName) ?? newList(peopleListName, "upload"));
@@ -154,6 +159,7 @@ function Build() {
     combines: combines.filter((c) => c.name.trim() || c.math.trim() || c.rules.some((r) => r.column)).map((c) => c.how === "math"
       ? { name: c.name.trim(), math: c.math, rules: [], otherwise: "" }
       : { name: c.name.trim(), math: "", rules: c.rules, otherwise: c.otherwise }),
+    schedule: schedule.every || schedule.after ? schedule : undefined,
     lists: [
       ...(planOn && result.peopleList ? [{ name: peopleListName, rows: listRows(peopleL, []) }] : []),
       ...(planOn && result.daysOffList ? [{ name: daysOffListName, rows: listRows(offL, daysOffHeader) }] : []),
@@ -358,6 +364,7 @@ function Build() {
               </StepBody>
             )}
 
+            {at === last && <ScheduleCard value={schedule} onChange={setSchedule} solutions={built.solutions.filter((x) => x.id !== id).map((x) => ({ value: x.id, label: x.name }))} />}
             {at >= 3 && missing && <Alert variant="light" color="orange" icon={<IconAlertCircle />}>{missing}</Alert>}
             <Group justify="space-between" pt="xs" className="border-t border-[var(--mantine-color-default-border)]">
               <Button variant="default" leftSection={<IconArrowLeft size={16} />} disabled={at === 0} onClick={() => setActive(at - 1)}>{t("Back")}</Button>
@@ -421,6 +428,42 @@ function Build() {
   );
 }
 
+
+type Schedule = { every: string; at: string; weekday: number; after: string; timeZone: string };
+
+// ScheduleCard says when a solution runs again on its own: on the clock,
+// after another solution, or only when asked.
+function ScheduleCard({ value: sc, onChange, solutions }: { value: Schedule; onChange: (s: Schedule) => void; solutions: { value: string; label: string }[] }) {
+  const set = (p: Partial<Schedule>) => onChange({ ...sc, ...p });
+  return (
+    <Card withBorder radius="md" padding="md" className="bg-[var(--mantine-color-default-hover)]">
+      <Stack gap="sm">
+        <div>
+          <Text fw={650}>{t("Keep it up to date")}</Text>
+          <Text size="sm" c="dimmed">{t("Run it again on its own, so its result is fresh when people open it. A list from a database is read again on every run.")}</Text>
+        </div>
+        <SegmentedControl value={sc.every} onChange={(every) => set({ every })} data={[
+          { value: "", label: t("When I ask") }, { value: "hour", label: t("Every hour") }, { value: "day", label: t("Every day") }, { value: "week", label: t("Every week") },
+        ]} />
+        <div className="grid items-start gap-3 sm:grid-cols-2">
+          {sc.every === "week" && (
+            <Select {...below} label={t("On")} description={t("The day of the week it runs.")} allowDeselect={false} data={weekdays.map((d, i) => ({ value: String(i), label: d }))}
+              value={String(sc.weekday)} onChange={(v) => set({ weekday: Number(v ?? 1) })} />
+          )}
+          {(sc.every === "day" || sc.every === "week") && (
+            <TextInput {...below} type="time" label={t("At")} description={t("In your time zone: {zone}.", { zone: sc.timeZone })} value={sc.at} onChange={(e) => set({ at: e.currentTarget.value })} />
+          )}
+          {sc.every === "hour" && (
+            <NumberInput {...below} label={t("Minutes past the hour")} description={t("Such as 0 for on the hour.")} min={0} max={59} value={Number(sc.at.split(":")[1] ?? 0)}
+              onChange={(v) => set({ at: `00:${String(typeof v === "number" ? v : 0).padStart(2, "0")}` })} />
+          )}
+          <Select {...below} label={t("Also run after")} description={t("Optional: each time this other solution finishes, this one runs with its fresh result.")} placeholder={t("No other solution")} clearable searchable
+            data={solutions} value={sc.after || null} onChange={(v) => set({ after: v ?? "" })} nothingFoundMessage={t("No other solutions yet.")} />
+        </div>
+      </Stack>
+    </Card>
+  );
+}
 
 // StepBody is one step's screen: its number, what it does and its fields.
 function StepBody({ n, title, hint, children }: { n: number; title: string; hint: string; children?: ReactNode }) {
