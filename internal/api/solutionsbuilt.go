@@ -117,6 +117,17 @@ func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps, self s
 	if st.Schedule, err = s.scheduleOf(ctx, in.GetSchedule(), self, p.Team()); err != nil {
 		return st, nil, err
 	}
+	st.MainKind = strings.TrimSpace(in.GetMainKind())
+	for _, a := range in.GetAdds() {
+		name := strings.TrimSpace(a.GetList())
+		if !slices.ContainsFunc(st.Lists, func(l store.SolutionList) bool { return listKey(l.Name) == listKey(name) }) {
+			return st, nil, invalid("Add the list %q before adding its rows.", name)
+		}
+		if len([]rune(a.GetKind())) > 60 || len([]rune(st.MainKind)) > 60 {
+			return st, nil, invalid("Keep each kind under 60 letters, such as Customer or Lead.")
+		}
+		st.Adds = append(st.Adds, store.SolutionAdd{List: name, Kind: strings.TrimSpace(a.GetKind())})
+	}
 	src := s.sourceFor(ctx, p.Team())
 	names := map[string]bool{}
 	name := func(n, what string) (string, error) {
@@ -287,20 +298,24 @@ func rulesProto(rs []store.SolutionRule) []*mimirv1.SolutionRule {
 // checkPlan checks steps against rows, as a run would, with the result's
 // shape. self is the solution's id, "" for a new one.
 func (s *Service) checkPlan(ctx context.Context, rows []byte, st store.SolutionSteps, self string, sent map[string][]byte) (*csv.Reader, solutionPlan, *shape, error) {
+	p, _ := auth.From(ctx)
+	lists, failure := s.loadLists(ctx, st.Lists, sent, self, p.Team())
+	if failure != "" {
+		return nil, solutionPlan{}, nil, invalid("%s", failure)
+	}
+	rows, err := unionRows(rows, st, lists)
+	if err != nil {
+		return nil, solutionPlan{}, nil, invalid("%v.", err)
+	}
 	cr, header, err := readHeader(rows)
 	if err != nil {
 		return nil, solutionPlan{}, nil, invalid("%v", err)
 	}
-	p, _ := auth.From(ctx)
 	path := []string{}
 	if self != "" {
 		path = append(path, self)
 	}
 	plan, failure := s.planSolution(ctx, header, st, s.sourceFor(ctx, p.Team()), 1, path)
-	if failure != "" {
-		return nil, solutionPlan{}, nil, invalid("%s", failure)
-	}
-	lists, failure := s.loadLists(ctx, st.Lists, sent, self, p.Team())
 	if failure != "" {
 		return nil, solutionPlan{}, nil, invalid("%s", failure)
 	}
@@ -382,6 +397,10 @@ func (s *Service) solutionProto(ctx context.Context, sol store.Solution, latest,
 	out.Steps.Result = resultProto(sol.Steps.Result)
 	out.Steps.Lists = s.listsProto(ctx, sol)
 	out.Steps.Schedule = scheduleProto(sol.Steps.Schedule)
+	out.Steps.MainKind = sol.Steps.MainKind
+	for _, a := range sol.Steps.Adds {
+		out.Steps.Adds = append(out.Steps.Adds, &mimirv1.SolutionAdd{List: a.List, Kind: a.Kind})
+	}
 	return out
 }
 

@@ -347,3 +347,52 @@ func TestSolutionRunsAfter(t *testing.T) {
 		t.Fatalf("every month: %v", err)
 	}
 }
+
+// TestSolutionAddsRows puts leads from another solution under a list of
+// customers, marks each with its kind, and plans them together.
+func TestSolutionAddsRows(t *testing.T) {
+	ctx := context.Background()
+	srv := newServer(t)
+	own := owner(t, srv)
+	sc := mimirv1connect.NewSolutionServiceClient(srv.Client(), srv.URL, connect.WithInterceptors(own.jar))
+	modelID, _ := trainFruit(t, own)
+	runSolutions(t)
+	q := []*mimirv1.SolutionQuestion{{ModelId: modelID, Label: "Fruit"}}
+	// The leads come out of another solution, with a column of their own.
+	leads, err := sc.CreateSolution(ctx, connect.NewRequest(&mimirv1.CreateSolutionRequest{Name: "Leads", About: "a lead",
+		Rows:  &mimirv1.SolutionRows{Csv: []byte("shop,width,height,region,source\nL1,1,1,north,expo\nL2,-1,-1,north,web\nL3,1,1,north,web\n")},
+		Steps: &mimirv1.SolutionSteps{Questions: q}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leadsID := leads.Msg.GetSolution().GetId()
+	waitSolution(t, sc, leadsID)
+	customers := []byte("shop,width,height,region\nC1,1,1,north\nC2,-1,-1,north\n")
+	steps := &mimirv1.SolutionSteps{Questions: q, MainKind: "customer",
+		Lists:  []*mimirv1.SolutionList{{Name: "Leads", Rows: &mimirv1.SolutionRows{SolutionId: leadsID}}},
+		Adds:   []*mimirv1.SolutionAdd{{List: "Leads", Kind: "lead"}},
+		Result: &mimirv1.SolutionResult{Shape: "plan", People: []*mimirv1.SolutionPerson{{Name: "Ana"}}, Start: "2026-03-02", Days: 2, PerDay: 3, CapColumn: "Kind", CapValue: "lead", CapPerDay: 1, Keep: []string{"shop", "Kind", "source"}}}
+	res, err := sc.TrySolution(ctx, connect.NewRequest(&mimirv1.TrySolutionRequest{Rows: &mimirv1.SolutionRows{Csv: customers}, Steps: steps}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := res.Msg
+	if !slices.Contains(m.GetColumns(), "Kind") || !slices.Contains(m.GetColumns(), "source") || len(m.GetRows()) != 5 {
+		t.Fatalf("rows %v %d", m.GetColumns(), len(m.GetRows()))
+	}
+	kinds, days := column(m, "Kind"), column(m, "Day")
+	leadsADay := map[string]int{}
+	for i, k := range kinds {
+		if k == "lead" {
+			leadsADay[days[i]]++
+		}
+	}
+	if len(m.GetResult()) != 4 || leadsADay["2026-03-02"] != 1 || leadsADay["2026-03-03"] != 1 || slices.Index(kinds, "customer") < 0 {
+		t.Fatalf("plan %v", m.GetResult())
+	}
+	// Rows from a list the steps don't have are refused.
+	steps.Adds = []*mimirv1.SolutionAdd{{List: "Prospects"}}
+	if _, err := sc.TrySolution(ctx, connect.NewRequest(&mimirv1.TrySolutionRequest{Rows: &mimirv1.SolutionRows{Csv: customers}, Steps: steps})); code(err) != connect.CodeInvalidArgument {
+		t.Fatalf("unknown list: %v", err)
+	}
+}

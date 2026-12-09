@@ -1,5 +1,5 @@
 import { Badge, Card, Group, SimpleGrid, Text, ThemeIcon, Title } from "@mantine/core";
-import { IconArrowRight, IconChartLine, IconFileText, IconMessageQuestion, IconRoute, IconSparkles, type Icon } from "@tabler/icons-react";
+import { IconArrowRight, IconChartLine, IconFileText, IconMessageQuestion, IconRoute, IconSparkles, IconUsersPlus, type Icon } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
@@ -38,6 +38,29 @@ function NewSolution() {
           </div>
         </Card>
       )}
+      {canMake && <>
+        <div>
+          <Title order={3} fz="lg">{t("Start from a preset")}</Title>
+          <Text size="sm" c="dimmed">{t("Build your own with the steps already filled in. It is an ordinary solution: change any step, and download or call the result like any other.")}</Text>
+        </div>
+        <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
+          <Link to="/solutions/build" search={{ preset: "visits" }} className="text-inherit no-underline">
+            <ReadyCard icon={IconRoute} title={t("Plan visits")} kind={t("Preset")}
+              hint={t("Who to visit each day and in what order: your customers, your people and their days off, routed by the shortest drive.")}
+              uses={forecasting ? t("Asks your order forecast who is likeliest to order") : t("Works from a priority column; a model makes it better")} />
+          </Link>
+          <Link to="/solutions/build" search={{ preset: "leads" }} className="text-inherit no-underline">
+            <ReadyCard icon={IconUsersPlus} title={t("Visits with new leads")} kind={t("Preset")}
+              hint={t("Your customers and the leads another solution found, planned together with at most 2 leads a day.")}
+              uses={t("Reads the leads from another solution's result")} />
+          </Link>
+          <Link to="/solutions/build" search={{ preset: "orders" }} className="text-inherit no-underline">
+            <ReadyCard icon={IconChartLine} title={t("Who will order")} kind={t("Preset")}
+              hint={t("Your customers ranked by how likely they are to order soon, fresh every morning.")}
+              uses={forecasting ? t("Asks your order forecast") : t("Needs an order forecast first")} />
+          </Link>
+        </SimpleGrid>
+      </>}
       <Title order={3} fz="lg">{t("Ready-made")}</Title>
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
         {canMake && (

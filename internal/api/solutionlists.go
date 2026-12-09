@@ -13,12 +13,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
@@ -283,4 +285,93 @@ func (s *Service) listsProto(ctx context.Context, sol store.Solution) []*mimirv1
 		out = append(out, pl)
 	}
 	return out
+}
+
+// colRowKind is the column that says which list a row came from.
+const colRowKind = "Kind"
+
+// unionRows puts the rows of the lists st adds under rows (a CSV with a
+// header). Columns are matched by name; a column only some lists have is
+// empty in the others' rows. With any kind set, a Kind column says where
+// each row came from.
+func unionRows(rows []byte, st store.SolutionSteps, lists map[string]extraList) ([]byte, error) {
+	if len(st.Adds) == 0 {
+		return rows, nil
+	}
+	header, main, err := readList("The list", rows)
+	if err != nil {
+		return nil, err
+	}
+	marked := strings.TrimSpace(st.MainKind) != ""
+	for _, a := range st.Adds {
+		marked = marked || strings.TrimSpace(a.Kind) != ""
+	}
+	out := slices.Clone(header)
+	at := map[string]int{}
+	for i, h := range header {
+		at[normal(h)] = i
+	}
+	type part struct {
+		l    extraList
+		kind string
+		cols []int // the list's column for each of out's, or -1
+	}
+	var parts []part
+	for _, a := range st.Adds {
+		l, ok := lists[listKey(a.List)]
+		if !ok {
+			return nil, fmt.Errorf("there's no list called %q to add rows from", a.List)
+		}
+		for _, h := range l.header {
+			if _, ok := at[normal(h)]; !ok && normal(h) != "" {
+				at[normal(h)] = len(out)
+				out = append(out, h)
+			}
+		}
+		parts = append(parts, part{l: l, kind: strings.TrimSpace(a.Kind)})
+	}
+	if marked && !slices.ContainsFunc(out, func(h string) bool { return normal(h) == normal(colRowKind) }) {
+		out = append(out, colRowKind)
+	}
+	kindAt := slices.IndexFunc(out, func(h string) bool { return normal(h) == normal(colRowKind) })
+	var b bytes.Buffer
+	w := csv.NewWriter(&b)
+	_ = w.Write(out)
+	put := func(row []string, from []int, kind string) {
+		line := make([]string, len(out))
+		for i, j := range from {
+			if j >= 0 && j < len(row) {
+				line[i] = row[j]
+			}
+		}
+		if marked && kindAt >= 0 && (kindAt >= len(header) || line[kindAt] == "") {
+			line[kindAt] = kind
+		}
+		_ = w.Write(line)
+	}
+	mainFrom := make([]int, len(out))
+	for i := range out {
+		mainFrom[i] = -1
+		if i < len(header) {
+			mainFrom[i] = i
+		}
+	}
+	n := len(main)
+	for _, row := range main {
+		put(row, mainFrom, strings.TrimSpace(st.MainKind))
+	}
+	for _, p := range parts {
+		from := make([]int, len(out))
+		for i, h := range out {
+			from[i] = p.l.col(h)
+		}
+		for _, row := range p.l.rows {
+			if n++; n > maxListRows*2 {
+				return nil, fmt.Errorf("the lists together have more than %d rows", maxListRows*2)
+			}
+			put(row, from, p.kind)
+		}
+	}
+	w.Flush()
+	return b.Bytes(), w.Error()
 }

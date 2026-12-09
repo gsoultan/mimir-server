@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, NumberInput, SegmentedControl, Select, Stack, Stepper, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, NumberInput, SegmentedControl, Select, Stack, Stepper, Switch, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
 import { IconAlertCircle, IconArrowLeft, IconArrowRight, IconCheck, IconCircleCheck, IconCircleDashed, IconCube, IconMath, IconPlus, IconSparkles, IconTrash, IconBolt } from "@tabler/icons-react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -14,9 +14,9 @@ import { ConnectionPicker } from "../../../components/Connections";
 import { CsvDrop, type CsvFile } from "../../../components/CsvDrop";
 import { Page } from "../../../components/Page";
 import { QueryEditor } from "../../../components/QueryBuilder";
-import { listOf, listReady, listRows, newList, type ExtraList } from "../../../components/ListSource";
+import { ListSource, listOf, listReady, listRows, newList, useListColumns, type ExtraList } from "../../../components/ListSource";
 import { daysOffHeader, daysOffListName, peopleListName, PlanDays, PlanOrder, PlanPeople } from "../../../components/PlanSteps";
-import { below, emptyResult, ResultShape, resultMissing, shapeIcon, type Result } from "../../../components/ResultShape";
+import { below, emptyResult, guess, ResultShape, resultMissing, shapeIcon, type Result } from "../../../components/ResultShape";
 import { shapeTitle, SolutionResultView } from "../../../components/SolutionResult";
 import { t } from "../../../i18n";
 import { opNames } from "../../../lib/builtSteps";
@@ -26,7 +26,7 @@ import { weekdays } from "../../../lib/visits";
 // The builder: the four steps of a solution, about anything. It makes a
 // new one, or changes the one ?id names.
 export const Route = createFileRoute("/_app/solutions/build")({
-  validateSearch: z.object({ id: z.string().optional() }),
+  validateSearch: z.object({ id: z.string().optional(), preset: z.enum(["visits", "leads", "orders"]).optional() }),
   loaderDeps: ({ search }) => ({ id: search.id }),
   loader: ({ context, deps }) => Promise.all([
     context.queryClient.ensureQueryData(listModels),
@@ -65,8 +65,12 @@ function Build() {
   // Reading through a connection needs the right to query databases.
   const canConnect = me.permissions.includes("databases.query");
 
-  const [name, setName] = useState(editing?.name ?? "");
-  const [about, setAbout] = useState(editing?.about ?? "");
+  // A preset fills the steps in for a common job; everything stays open
+  // to change.
+  const { preset } = Route.useSearch();
+  const start = useMemo(() => editing ? undefined : presetOf(preset, fdata.forecasts.find((f) => !fromOrders(f)) ?? fdata.forecasts[0]), [editing, preset, fdata]);
+  const [name, setName] = useState(editing?.name ?? start?.name ?? "");
+  const [about, setAbout] = useState(editing?.about ?? start?.about ?? "");
   const [source, setSource] = useState<Source>(editing?.source === "dataset" || editing?.source === "query" ? editing.source : "upload");
   const [file, setFile] = useState<CsvFile>();
   const [datasetId, setDatasetId] = useState(editing?.datasetId ?? "");
@@ -78,26 +82,32 @@ function Build() {
   const conns = useQuery({ ...listConnections, enabled: canConnect });
   const connKind = conns.data?.connections.find((c) => c.id === connId)?.kind ?? "";
   const changeQuery = (id: string, q: string) => { setConnId(id); setQuery(q); setRead(undefined); };
-  const [questions, setQuestions] = useState<Question[]>(() =>
+  const [questions, setQuestions] = useState<Question[]>(() => start?.questions ??
     (editing?.steps?.questions ?? []).map((q) => ({
       key: nextKey++, label: q.label, matches: { ...q.matches },
       by: q.solutionId ? `solution:${q.solutionId}` : q.forecastId ? `forecast:${q.forecastId}` : `model:${q.modelId}`,
     })));
   const [combines, setCombines] = useState<Combine[]>(() =>
     (editing?.steps?.combines ?? []).map((c) => ({ key: nextKey++, name: c.name, how: c.math ? "math" : "rules", math: c.math, rules: c.rules.map((r) => ({ ...r })), otherwise: c.otherwise })));
-  const [result, setResult] = useState<Result>(() => resultOf(editing?.steps?.result));
+  const [result, setResult] = useState<Result>(() => start?.result ?? resultOf(editing?.steps?.result));
   const [tried, setTried] = useState<TrySolutionResponse>();
   const setPlan = (p: Partial<Result>) => setResult((r) => ({ ...r, ...p }));
   const [schedule, setSchedule] = useState<Schedule>(() => {
     const sc = editing?.steps?.schedule;
-    return { every: sc?.every ?? "", at: sc?.at || "06:00", weekday: sc?.weekday ?? 1, after: sc?.after ?? "", timeZone: sc?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone };
+    return { every: sc?.every ?? start?.every ?? "", at: sc?.at || "06:00", weekday: sc?.weekday ?? 1, after: sc?.after ?? "", timeZone: sc?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone };
   });
   // A plan's people and days off can come from lists of their own.
   const savedLists = new Map((editing?.steps?.lists ?? []).map((l) => [l.name, listOf(l)]));
   const [peopleL, setPeopleL] = useState<ExtraList>(() => savedLists.get(peopleListName) ?? newList(peopleListName, "upload"));
   const [offL, setOffL] = useState<ExtraList>(() => savedLists.get(daysOffListName) ?? newList(daysOffListName, "typed"));
+  // More rows put under the list's, such as leads from another solution.
+  const [moreL, setMoreL] = useState<ExtraList>(() => savedLists.get(moreListName) ?? newList(moreListName, "solution"));
+  const [adding, setAdding] = useState(!!editing?.steps?.adds.length || !!start?.adding);
+  const [mainKind, setMainKind] = useState(editing?.steps?.mainKind ?? start?.mainKind ?? "");
+  const [moreKind, setMoreKind] = useState(editing?.steps?.adds[0]?.kind ?? start?.moreKind ?? "");
+  const moreInfo = useListColumns(adding ? moreL : undefined, []);
   const planOn = result.shape === "plan";
-  const listsReady = !planOn || ((!result.peopleList || listReady(peopleL, [])) && (!result.daysOffList || listReady(offL, daysOffHeader)));
+  const listsReady = (!adding || listReady(moreL, [])) && (!planOn || ((!result.peopleList || listReady(peopleL, [])) && (!result.daysOffList || listReady(offL, daysOffHeader))));
 
   // The rows, as the requests send them: new ones, or the saved ones.
   const sameQuery = editing?.source === "query" && read?.connId === editing.connectionId && read.query === editing.query;
@@ -133,7 +143,11 @@ function Build() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowsKey]);
   const fits = useMemo(() => new Map((fit?.fits ?? []).map((f) => [`${f.kind || "model"}:${f.modelId}`, f])), [fit]);
-  const listColumns = fit?.columns ?? [];
+  const mainColumns = fit?.columns ?? [];
+  const kinded = adding && (mainKind.trim() !== "" || moreKind.trim() !== "");
+  const listColumns = adding
+    ? [...new Set([...mainColumns, ...moreInfo.columns, ...(kinded ? ["Kind"] : [])])]
+    : mainColumns;
 
   // Columns a combined answer can read: the list's and every answer's.
   // The first answer takes the question's name; the rest add theirs.
@@ -143,6 +157,12 @@ function Build() {
     return [label, ...(fits.get(q.by)?.adds ?? []).map((a) => `${label} ${a}`)];
   };
   const answerColumns = questions.flatMap(namesOf);
+  // A route with no place columns picked yet takes the ones the list has.
+  useEffect(() => {
+    if (!planOn || !result.route || (result.lat && result.lon) || listColumns.length === 0) return;
+    setResult((r) => ({ ...r, lat: r.lat || guess(listColumns, "lat", "latitude"), lon: r.lon || guess(listColumns, "lon", "lng", "long", "longitude"), minutesColumn: r.minutesColumn || guess(listColumns, "minutes", "visit_minutes", "duration") }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listColumns.join(","), planOn, result.route]);
   const combineNames = combines.map((c) => c.name.trim()).filter(Boolean);
   const columnsFor = (upTo: number) => [...listColumns, ...answerColumns, ...combines.slice(0, upTo).map((c) => c.name.trim()).filter(Boolean)];
   const allColumns = [...listColumns, ...answerColumns, ...combineNames];
@@ -160,7 +180,10 @@ function Build() {
       ? { name: c.name.trim(), math: c.math, rules: [], otherwise: "" }
       : { name: c.name.trim(), math: "", rules: c.rules, otherwise: c.otherwise }),
     schedule: schedule.every || schedule.after ? schedule : undefined,
+    adds: adding ? [{ list: moreListName, kind: moreKind.trim() }] : [],
+    mainKind: adding ? mainKind.trim() : "",
     lists: [
+      ...(adding ? [{ name: moreListName, rows: listRows(moreL, []) }] : []),
       ...(planOn && result.peopleList ? [{ name: peopleListName, rows: listRows(peopleL, []) }] : []),
       ...(planOn && result.daysOffList ? [{ name: daysOffListName, rows: listRows(offL, daysOffHeader) }] : []),
     ],
@@ -222,7 +245,7 @@ function Build() {
 
   // The preview tries the steps on 20 rows a moment after each change.
   const previewKey = ready || (hasRows && questions.length > 0 && questions.every((q) => q.label.trim() && q.by) && !missing)
-    ? JSON.stringify([rowsKey, steps(), listKey(peopleL), listKey(offL)], (_, v) => v instanceof Uint8Array ? v.length : typeof v === "bigint" ? String(v) : v)
+    ? JSON.stringify([rowsKey, steps(), listKey(peopleL), listKey(offL), listKey(moreL)], (_, v) => v instanceof Uint8Array ? v.length : typeof v === "bigint" ? String(v) : v)
     : "";
   useEffect(() => {
     if (!previewKey || !listsReady) return;
@@ -300,6 +323,20 @@ function Build() {
                       <Text size="xs" c="dimmed" truncate className="min-w-0 flex-1">{fit.columns.join(", ")}</Text>
                     </Group>
                   )}
+                  <Card withBorder radius="md" padding="md">
+                    <Stack gap="sm">
+                      <Switch checked={adding} onChange={(e) => setAdding(e.currentTarget.checked)} label={t("Add more rows from another list")}
+                        description={t("Such as new leads from another solution under your customers. Columns with the same name line up; the rest stay empty.")} />
+                      {adding && <>
+                        <ListSource value={moreL} onChange={setMoreL} typedHeader={[]} typedLabels={[]} canConnect={canConnect} exclude={id}
+                          hint={t("A .csv or .xlsx file with a header row.")} />
+                        <div className="grid items-start gap-3 sm:grid-cols-2">
+                          <TextInput {...below} label={t("Rows of your list are")} description={t("Optional: a word for them in a Kind column, such as customer.")} placeholder="customer" value={mainKind} onChange={(e) => setMainKind(e.currentTarget.value)} maxLength={60} />
+                          <TextInput {...below} label={t("Added rows are")} description={t("Optional: a word for them, such as lead. Rules and the daily cap can use it.")} placeholder="lead" value={moreKind} onChange={(e) => setMoreKind(e.currentTarget.value)} maxLength={60} />
+                        </div>
+                      </>}
+                    </Stack>
+                  </Card>
                 </Stack>
               </StepBody>
             )}
@@ -608,6 +645,28 @@ function shortWhy(f: ModelFit): string {
   if (f.kind === "solution") return t("asks this one");
   if (f.kind === "forecast") return t("not taught yet");
   return t("doesn't read table rows");
+}
+
+// The name of the list whose rows are added under the main list's.
+const moreListName = "More rows";
+
+type Preset = { name: string; about: string; questions: Question[]; result: Result; every?: string; adding?: boolean; mainKind?: string; moreKind?: string };
+
+// presetOf fills the steps in for a common job: an ordinary solution, with
+// an order forecast as its question when there is one.
+function presetOf(preset: string | undefined, forecast?: { id: string }): Preset | undefined {
+  if (!preset) return undefined;
+  const ask = (label: string): Question[] => forecast ? [{ key: nextKey++, label, by: `forecast:${forecast.id}`, matches: {} }] : [];
+  const plan = (by: string): Result => ({ ...emptyResult(), shape: "plan", by: forecast ? by : "", route: true, lat: "", lon: "", perDay: 8 });
+  switch (preset) {
+    case "visits": return { name: t("Visit plan"), about: t("a customer"), questions: ask(t("Order chance")), result: plan(t("Order chance")), every: "day" };
+    case "leads": return {
+      name: t("Visits with new leads"), about: t("a customer"), questions: ask(t("Order chance")),
+      result: { ...plan(t("Order chance")), capColumn: "Kind", capValue: "lead", capPerDay: 2 }, every: "day", adding: true, mainKind: "customer", moreKind: "lead",
+    };
+    case "orders": return { name: t("Who will order"), about: t("a customer"), questions: ask(t("Will order")), result: { ...emptyResult(), shape: "ranked", by: forecast ? t("Will order") : "" }, every: "day" };
+  }
+  return undefined;
 }
 
 // listKey says when a list changed, without its file's bytes.

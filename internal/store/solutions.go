@@ -60,8 +60,19 @@ type SolutionSteps struct {
 	Questions []SolutionQuestion `json:"questions,omitempty"`
 	Combines  []SolutionCombine  `json:"combines,omitempty"`
 	Result    SolutionResult     `json:"result"`
+	// Adds are more rows from other lists, put under the main list's:
+	// columns are matched by name, and a Kind column says where each row
+	// came from when any of MainKind and the adds' kinds is set.
+	Adds     []SolutionAdd `json:"adds,omitempty"`
+	MainKind string        `json:"main_kind,omitempty"`
 	// Schedule runs the solution again on its own, if set.
 	Schedule *SolutionSchedule `json:"schedule,omitempty"`
+}
+
+// SolutionAdd adds the rows of the list named List, each marked Kind.
+type SolutionAdd struct {
+	List string `json:"list"`
+	Kind string `json:"kind,omitempty"`
 }
 
 // SolutionSchedule says when a solution runs again on its own: every

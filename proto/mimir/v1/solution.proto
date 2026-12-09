@@ -173,9 +173,20 @@ message SolutionSchedule {
   string after = 5;
 }
 
+// SolutionAdd puts the rows of the list called list under the main
+// list's, marked kind in a Kind column.
+message SolutionAdd {
+  string list = 1;
+  string kind = 2;
+}
+
 message SolutionSteps {
   repeated SolutionList lists = 4;
   SolutionSchedule schedule = 5;
+  // adds are more rows from other lists; main_kind marks the main list's
+  // rows in the Kind column.
+  repeated SolutionAdd adds = 6;
+  string main_kind = 7;
   repeated SolutionQuestion questions = 1;
   repeated SolutionCombine combines = 2;
   SolutionResult result = 3;

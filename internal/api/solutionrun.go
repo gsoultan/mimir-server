@@ -1139,16 +1139,20 @@ func (s *Service) solve(ctx context.Context, sol store.Solution, run store.Solut
 	if failure != "" {
 		return store.SolutionResults{}, failure
 	}
+	lists, failure := s.loadLists(ctx, sol.Steps.Lists, nil, sol.ID, sol.TeamID)
+	if failure != "" {
+		return store.SolutionResults{}, failure
+	}
+	rows, err := unionRows(rows, sol.Steps, lists)
+	if err != nil {
+		return store.SolutionResults{}, err.Error() + "."
+	}
 	cr, header, err := readHeader(rows)
 	if err != nil {
 		return store.SolutionResults{}, err.Error()
 	}
 	src := s.sourceFor(ctx, sol.TeamID)
 	plan, failure := s.planSolution(ctx, header, sol.Steps, src, 1, []string{sol.ID})
-	if failure != "" {
-		return store.SolutionResults{}, failure
-	}
-	lists, failure := s.loadLists(ctx, sol.Steps.Lists, nil, sol.ID, sol.TeamID)
 	if failure != "" {
 		return store.SolutionResults{}, failure
 	}
