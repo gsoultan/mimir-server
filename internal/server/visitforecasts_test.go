@@ -128,6 +128,20 @@ func TestVisitForecast(t *testing.T) {
 	if f := taught.Msg.GetForecast(); f.GetChanceJobId() == "" || f.GetAmountJobId() == "" || f.GetFindings().GetExamples() == 0 || f.GetTeaches() != 1 {
 		t.Fatalf("taught: %v", f)
 	}
+	// Its two tables of examples are listed as made for the forecast.
+	lds, err := own.datasets.ListDatasets(ctx, connect.NewRequest(&mimirv1.ListDatasetsRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	madeFor := 0
+	for _, d := range lds.Msg.GetDatasets() {
+		if d.GetMadeFor() == "forecast" {
+			madeFor++
+		}
+	}
+	if madeFor != 2 {
+		t.Fatalf("%d datasets made for the forecast, want 2", madeFor)
+	}
 	if _, err := vc.TeachVisitForecast(ctx, connect.NewRequest(&mimirv1.TeachVisitForecastRequest{Id: fc.GetId()})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("teaching twice at once: %v", err)
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store/db/connection"
 	"github.com/gsoultan/mimir-server/internal/store/db/dataset"
 	"github.com/gsoultan/mimir-server/internal/store/db/scoring"
+	"github.com/gsoultan/mimir-server/internal/store/db/solution"
 	"github.com/gsoultan/mimir-server/internal/store/db/visitforecast"
 	"github.com/gsoultan/mimir-server/internal/store/db/visitplan"
 )
@@ -52,7 +53,8 @@ func (c Connection) Source() (driver, dsn string) { return conns.Source(c.Kind, 
 
 // ConnectionUse is one thing that reads through a connection.
 type ConnectionUse struct {
-	// Kind is "dataset", "scoring", "visit_plan" or "visit_forecast".
+	// Kind is "dataset", "scoring", "visit_plan", "visit_forecast" or
+	// "solution".
 	Kind string
 	ID   string
 	Name string
@@ -264,6 +266,21 @@ func (s *Store) rewriteDSN(ctx context.Context, ex storm.Executor, id, dsn strin
 			return fmt.Errorf("store: rewrite forecast connection: %w", err)
 		}
 	}
+	sl, err := solution.New().Where(solution.ConnectionID.Eq(id)).All(ctx, ex, nil)
+	if err != nil {
+		return err
+	}
+	for _, r := range sl {
+		v, err := s.box.Seal(dsn, solutionContext(r.ID))
+		if err != nil {
+			return err
+		}
+		m := solution.MutateKey(r.ID)
+		m.SetDsn(v)
+		if err := m.Update(ctx, ex); err != nil {
+			return fmt.Errorf("store: rewrite solution connection: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -315,6 +332,13 @@ func (s *Store) ConnectionUses(ctx context.Context, id string) ([]ConnectionUse,
 	}
 	for _, r := range vf {
 		out = append(out, ConnectionUse{"visit_forecast", r.ID, r.Name})
+	}
+	sl, err := solution.New().Where(solution.ConnectionID.Eq(id)).Order(solution.Name.Asc()).Limit(1000).All(ctx, s.ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range sl {
+		out = append(out, ConnectionUse{"solution", r.ID, r.Name})
 	}
 	return out, nil
 }

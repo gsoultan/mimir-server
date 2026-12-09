@@ -28,18 +28,26 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store/db/solutionrun"
 )
 
-// Solution is one a person built: it reads rows from an upload or a table
-// dataset (DatasetID), asks each row its questions, works out its
-// combined answers and shapes the result. Each run is a SolutionRun.
+// Solution is one a person built: it reads rows from an upload, a table
+// dataset (DatasetID) or a query through a saved database or web API
+// connection (Driver, DSN and Query, read again on every run), asks each
+// row its questions, works out its combined answers and shapes the
+// result. Each run is a SolutionRun.
 type Solution struct {
 	ID        string
 	Name      string
 	About     string // what each row is, in the person's words
 	DatasetID string
-	Steps     SolutionSteps
-	CreatedBy string
-	Created   time.Time
-	TeamID    string
+	// Driver, DSN and Query read the rows from a database or a web API;
+	// ConnectionID is the saved connection DSN came from.
+	Driver       string
+	DSN          string
+	ConnectionID string
+	Query        string
+	Steps        SolutionSteps
+	CreatedBy    string
+	Created      time.Time
+	TeamID       string
 }
 
 // SolutionSteps are a solution's questions and combined answers, in the
@@ -158,7 +166,13 @@ type SolutionPerson struct {
 }
 
 // Upload reports whether the solution's rows were uploaded.
-func (s Solution) Upload() bool { return s.DatasetID == "" }
+func (s Solution) Upload() bool { return s.DatasetID == "" && s.Driver == "" }
+
+// FromQuery reports whether the solution reads its rows through a
+// connection.
+func (s Solution) FromQuery() bool { return s.Driver != "" }
+
+func solutionContext(id string) string { return "solutions.dsn:" + id }
 
 // SolutionRun is one run of a solution.
 type SolutionRun struct {
@@ -238,13 +252,42 @@ func (s *Store) runFiles(r SolutionRun) []string {
 	return out
 }
 
-func fromSolution(r solution.Row) Solution {
+func (s *Store) fromSolution(r solution.Row) (Solution, error) {
 	var steps SolutionSteps
 	json.Unmarshal(r.Steps, &steps)
-	return Solution{
-		ID: r.ID, Name: r.Name, About: r.About, DatasetID: r.DatasetID, Steps: steps,
-		CreatedBy: r.CreatedBy, Created: r.CreateTime.UTC(), TeamID: r.TeamID.V,
+	dsn, err := s.openSecret(r.Dsn, solutionContext(r.ID))
+	if err != nil {
+		return Solution{}, err
 	}
+	return Solution{
+		ID: r.ID, Name: r.Name, About: r.About, DatasetID: r.DatasetID,
+		Driver: r.Driver, DSN: dsn, ConnectionID: r.ConnectionID, Query: r.SourceQuery, Steps: steps,
+		CreatedBy: r.CreatedBy, Created: r.CreateTime.UTC(), TeamID: r.TeamID.V,
+	}, nil
+}
+
+// setSource sets where a solution's rows come from on m: a dataset, a
+// query (its DSN sealed to the solution) or neither, for an upload.
+func (s *Store) setSource(m interface {
+	SetDatasetID(string)
+	SetDriver(string)
+	SetDsn(string)
+	SetConnectionID(string)
+	SetSourceQuery(string)
+}, sol Solution) error {
+	dsn := ""
+	if sol.DSN != "" {
+		var err error
+		if dsn, err = s.box.Seal(sol.DSN, solutionContext(sol.ID)); err != nil {
+			return err
+		}
+	}
+	m.SetDatasetID(sol.DatasetID)
+	m.SetDriver(sol.Driver)
+	m.SetDsn(dsn)
+	m.SetConnectionID(sol.ConnectionID)
+	m.SetSourceQuery(sol.Query)
+	return nil
 }
 
 func fromRun(r solutionrun.Row) SolutionRun {
@@ -327,7 +370,9 @@ func (s *Store) CreateSolution(ctx context.Context, sol Solution, upload []byte)
 		n.SetName(sol.Name)
 		n.SetTeamID(sol.TeamID)
 		n.SetAbout(sol.About)
-		n.SetDatasetID(sol.DatasetID)
+		if err := s.setSource(&n, sol); err != nil {
+			return err
+		}
 		n.SetSteps(steps)
 		n.SetCreatedBy(sol.CreatedBy)
 		if _, err := n.Insert(ctx, ex); err != nil {
@@ -352,7 +397,7 @@ func (s *Store) GetSolution(ctx context.Context, id string) (Solution, error) {
 	if !ok {
 		return Solution{}, ErrNotFound
 	}
-	return fromSolution(r), nil
+	return s.fromSolution(r)
 }
 
 // ListSolutions returns a team's solutions, newest first.
@@ -367,7 +412,9 @@ func (s *Store) ListSolutions(ctx context.Context, teamID string) ([]Solution, e
 	}
 	out := make([]Solution, len(rows))
 	for i, r := range rows {
-		out[i] = fromSolution(r)
+		if out[i], err = s.fromSolution(r); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -384,8 +431,8 @@ func running(ctx context.Context, ex storm.Executor, id string) (bool, error) {
 var ErrSolutionRunning = errors.New("store: solution is running")
 
 // UpdateSolution changes a solution's name, what each row is and its
-// steps, and, when newRows, where its rows come from: upload (an upload)
-// or its DatasetID. It queues a run with them. While one runs it can't
+// steps, and, when newRows, where its rows come from: upload (an upload),
+// its DatasetID or its query. It queues a run with them. While one runs it can't
 // change.
 func (s *Store) UpdateSolution(ctx context.Context, sol Solution, newRows bool, upload []byte, by string) (SolutionRun, error) {
 	steps, err := stepsJSON(sol.Steps)
@@ -418,7 +465,9 @@ func (s *Store) UpdateSolution(ctx context.Context, sol Solution, newRows bool, 
 		m.SetAbout(sol.About)
 		m.SetSteps(steps)
 		if newRows {
-			m.SetDatasetID(sol.DatasetID)
+			if err := s.setSource(&m, sol); err != nil {
+				return err
+			}
 		}
 		if err := m.Update(ctx, ex); err != nil {
 			return fmt.Errorf("store: update solution: %w", err)

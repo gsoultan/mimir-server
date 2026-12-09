@@ -1955,6 +1955,10 @@ type Dataset struct {
 	// made_from is the dataset these rows were made up like (see
 	// MakeRows), by id; empty for real rows.
 	MadeFrom string `protobuf:"bytes,19,opt,name=made_from,json=madeFrom,proto3" json:"made_from,omitempty"`
+	// made_for says the rows were made inside mimir to teach something
+	// rather than brought by a person: "forecast" for the examples an order
+	// forecast taught its two models with. Empty for everything else.
+	MadeFor string `protobuf:"bytes,20,opt,name=made_for,json=madeFor,proto3" json:"made_for,omitempty"`
 	// origin says where the dataset came from, as ListDatasets and
 	// GetDataset work it out (empty elsewhere): "upload", "query",
 	// "storage", "made_up", "built_in", or, for tables mimir made itself,
@@ -2124,6 +2128,13 @@ func (x *Dataset) GetStorage() *StorageSource {
 func (x *Dataset) GetMadeFrom() string {
 	if x != nil {
 		return x.MadeFrom
+	}
+	return ""
+}
+
+func (x *Dataset) GetMadeFor() string {
+	if x != nil {
+		return x.MadeFor
 	}
 	return ""
 }
@@ -8248,7 +8259,7 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\fmin_new_rows\x18\x03 \x01(\x03R\n" +
 	"minNewRows\"4\n" +
 	"\x11SetRepeatResponse\x12\x1f\n" +
-	"\x03job\x18\x01 \x01(\v2\r.mimir.v1.JobR\x03job\"\x9b\x05\n" +
+	"\x03job\x18\x01 \x01(\v2\r.mimir.v1.JobR\x03job\"\xb6\x05\n" +
 	"\aDataset\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12)\n" +
@@ -8272,7 +8283,8 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\rnumber_target\x18\x10 \x01(\bR\fnumberTarget\x12\x18\n" +
 	"\askipped\x18\x11 \x01(\x03R\askipped\x121\n" +
 	"\astorage\x18\x12 \x01(\v2\x17.mimir.v1.StorageSourceR\astorage\x12\x1b\n" +
-	"\tmade_from\x18\x13 \x01(\tR\bmadeFrom\x12\x16\n" +
+	"\tmade_from\x18\x13 \x01(\tR\bmadeFrom\x12\x19\n" +
+	"\bmade_for\x18\x14 \x01(\tR\amadeFor\x12\x16\n" +
 	"\x06origin\x18\x15 \x01(\tR\x06origin\"w\n" +
 	"\n" +
 	"DatasetUse\x12\x1d\n" +

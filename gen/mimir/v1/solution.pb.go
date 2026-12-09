@@ -1190,10 +1190,15 @@ type Solution struct {
 	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// about is what each row is, in the person's words: "a machine".
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// source is "upload" or "dataset"; source_detail says which in words.
+	// source is "upload", "dataset" or "query"; source_detail says which
+	// in words: the dataset's or the connection's name. A "query" solution
+	// reads its rows fresh from a saved database or web API connection
+	// each time it runs; connection_id and query say which.
 	Source       string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
 	SourceDetail string                 `protobuf:"bytes,5,opt,name=source_detail,json=sourceDetail,proto3" json:"source_detail,omitempty"`
 	DatasetId    string                 `protobuf:"bytes,6,opt,name=dataset_id,json=datasetId,proto3" json:"dataset_id,omitempty"`
+	ConnectionId string                 `protobuf:"bytes,22,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	Query        string                 `protobuf:"bytes,23,opt,name=query,proto3" json:"query,omitempty"`
 	Steps        *SolutionSteps         `protobuf:"bytes,7,opt,name=steps,proto3" json:"steps,omitempty"`
 	CreatedBy    string                 `protobuf:"bytes,15,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
 	CreateTime   *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
@@ -1278,6 +1283,20 @@ func (x *Solution) GetDatasetId() string {
 	return ""
 }
 
+func (x *Solution) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return ""
+}
+
+func (x *Solution) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
 func (x *Solution) GetSteps() *SolutionSteps {
 	if x != nil {
 		return x.Steps
@@ -1314,11 +1333,15 @@ func (x *Solution) GetResult() *SolutionRun {
 }
 
 // SolutionRows is where a solution's rows come from: csv, a table with a
-// header row, or a table dataset.
+// header row, a table dataset, or a query through a saved database or web
+// API connection (connection.connection_id), read again on every run. A
+// web API connection takes the path to call as the query.
 type SolutionRows struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Csv           []byte                 `protobuf:"bytes,1,opt,name=csv,proto3" json:"csv,omitempty"`
 	DatasetId     string                 `protobuf:"bytes,2,opt,name=dataset_id,json=datasetId,proto3" json:"dataset_id,omitempty"`
+	Connection    *Connection            `protobuf:"bytes,3,opt,name=connection,proto3" json:"connection,omitempty"`
+	Query         string                 `protobuf:"bytes,4,opt,name=query,proto3" json:"query,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1363,6 +1386,20 @@ func (x *SolutionRows) GetCsv() []byte {
 func (x *SolutionRows) GetDatasetId() string {
 	if x != nil {
 		return x.DatasetId
+	}
+	return ""
+}
+
+func (x *SolutionRows) GetConnection() *Connection {
+	if x != nil {
+		return x.Connection
+	}
+	return nil
+}
+
+func (x *SolutionRows) GetQuery() string {
+	if x != nil {
+		return x.Query
 	}
 	return ""
 }
@@ -3238,7 +3275,7 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"createTime\x129\n" +
 	"\n" +
 	"start_time\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\tstartTime\x125\n" +
-	"\bend_time\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\"\x95\x03\n" +
+	"\bend_time\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\"\xd0\x03\n" +
 	"\bSolution\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -3246,18 +3283,24 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\x06source\x18\x04 \x01(\tR\x06source\x12#\n" +
 	"\rsource_detail\x18\x05 \x01(\tR\fsourceDetail\x12\x1d\n" +
 	"\n" +
-	"dataset_id\x18\x06 \x01(\tR\tdatasetId\x12-\n" +
+	"dataset_id\x18\x06 \x01(\tR\tdatasetId\x12#\n" +
+	"\rconnection_id\x18\x16 \x01(\tR\fconnectionId\x12\x14\n" +
+	"\x05query\x18\x17 \x01(\tR\x05query\x12-\n" +
 	"\x05steps\x18\a \x01(\v2\x17.mimir.v1.SolutionStepsR\x05steps\x12\x1d\n" +
 	"\n" +
 	"created_by\x18\x0f \x01(\tR\tcreatedBy\x12;\n" +
 	"\vcreate_time\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"createTime\x12-\n" +
 	"\x06latest\x18\x14 \x01(\v2\x15.mimir.v1.SolutionRunR\x06latest\x12-\n" +
-	"\x06result\x18\x15 \x01(\v2\x15.mimir.v1.SolutionRunR\x06resultJ\x04\b\b\x10\x0fJ\x04\b\x11\x10\x14\"?\n" +
+	"\x06result\x18\x15 \x01(\v2\x15.mimir.v1.SolutionRunR\x06resultJ\x04\b\b\x10\x0fJ\x04\b\x11\x10\x14\"\x8b\x01\n" +
 	"\fSolutionRows\x12\x10\n" +
 	"\x03csv\x18\x01 \x01(\fR\x03csv\x12\x1d\n" +
 	"\n" +
-	"dataset_id\x18\x02 \x01(\tR\tdatasetId\"\x16\n" +
+	"dataset_id\x18\x02 \x01(\tR\tdatasetId\x124\n" +
+	"\n" +
+	"connection\x18\x03 \x01(\v2\x14.mimir.v1.ConnectionR\n" +
+	"connection\x12\x14\n" +
+	"\x05query\x18\x04 \x01(\tR\x05query\"\x16\n" +
 	"\x14ListSolutionsRequest\"I\n" +
 	"\x15ListSolutionsResponse\x120\n" +
 	"\tsolutions\x18\x01 \x03(\v2\x12.mimir.v1.SolutionR\tsolutions\"$\n" +
@@ -3460,7 +3503,8 @@ var file_mimir_v1_solution_proto_goTypes = []any{
 	nil,                              // 51: mimir.v1.SolutionAnswer.ValuesEntry
 	(JobStatus)(0),                   // 52: mimir.v1.JobStatus
 	(*timestamppb.Timestamp)(nil),    // 53: google.protobuf.Timestamp
-	(*Row)(nil),                      // 54: mimir.v1.Row
+	(*Connection)(nil),               // 54: mimir.v1.Connection
+	(*Row)(nil),                      // 55: mimir.v1.Row
 }
 var file_mimir_v1_solution_proto_depIdxs = []int32{
 	0,  // 0: mimir.v1.ListSolutionPinsResponse.pins:type_name -> mimir.v1.SolutionPin
@@ -3484,73 +3528,74 @@ var file_mimir_v1_solution_proto_depIdxs = []int32{
 	53, // 18: mimir.v1.Solution.create_time:type_name -> google.protobuf.Timestamp
 	14, // 19: mimir.v1.Solution.latest:type_name -> mimir.v1.SolutionRun
 	14, // 20: mimir.v1.Solution.result:type_name -> mimir.v1.SolutionRun
-	15, // 21: mimir.v1.ListSolutionsResponse.solutions:type_name -> mimir.v1.Solution
-	15, // 22: mimir.v1.GetSolutionResponse.solution:type_name -> mimir.v1.Solution
-	54, // 23: mimir.v1.GetSolutionResponse.sample:type_name -> mimir.v1.Row
-	16, // 24: mimir.v1.CheckSolutionRequest.rows:type_name -> mimir.v1.SolutionRows
-	22, // 25: mimir.v1.CheckSolutionResponse.fits:type_name -> mimir.v1.ModelFit
-	16, // 26: mimir.v1.TrySolutionRequest.rows:type_name -> mimir.v1.SolutionRows
-	10, // 27: mimir.v1.TrySolutionRequest.steps:type_name -> mimir.v1.SolutionSteps
-	54, // 28: mimir.v1.TrySolutionResponse.rows:type_name -> mimir.v1.Row
-	54, // 29: mimir.v1.TrySolutionResponse.result:type_name -> mimir.v1.Row
-	16, // 30: mimir.v1.CreateSolutionRequest.rows:type_name -> mimir.v1.SolutionRows
-	10, // 31: mimir.v1.CreateSolutionRequest.steps:type_name -> mimir.v1.SolutionSteps
-	15, // 32: mimir.v1.CreateSolutionResponse.solution:type_name -> mimir.v1.Solution
-	16, // 33: mimir.v1.UpdateSolutionRequest.rows:type_name -> mimir.v1.SolutionRows
-	10, // 34: mimir.v1.UpdateSolutionRequest.steps:type_name -> mimir.v1.SolutionSteps
-	15, // 35: mimir.v1.UpdateSolutionResponse.solution:type_name -> mimir.v1.Solution
-	15, // 36: mimir.v1.RunSolutionResponse.solution:type_name -> mimir.v1.Solution
-	14, // 37: mimir.v1.RunSolutionResponse.run:type_name -> mimir.v1.SolutionRun
-	15, // 38: mimir.v1.CancelSolutionResponse.solution:type_name -> mimir.v1.Solution
-	14, // 39: mimir.v1.ListSolutionRunsResponse.runs:type_name -> mimir.v1.SolutionRun
-	14, // 40: mimir.v1.StartSolutionRunResponse.run:type_name -> mimir.v1.SolutionRun
-	14, // 41: mimir.v1.GetSolutionRunResponse.run:type_name -> mimir.v1.SolutionRun
-	44, // 42: mimir.v1.LookupSolutionResponse.found:type_name -> mimir.v1.SolutionLookup
-	14, // 43: mimir.v1.LookupSolutionResponse.run:type_name -> mimir.v1.SolutionRun
-	46, // 44: mimir.v1.SolutionLookup.rows:type_name -> mimir.v1.SolutionInput
-	46, // 45: mimir.v1.AnswerSolutionRequest.rows:type_name -> mimir.v1.SolutionInput
-	50, // 46: mimir.v1.SolutionInput.fields:type_name -> mimir.v1.SolutionInput.FieldsEntry
-	48, // 47: mimir.v1.AnswerSolutionResponse.answers:type_name -> mimir.v1.SolutionAnswer
-	51, // 48: mimir.v1.SolutionAnswer.values:type_name -> mimir.v1.SolutionAnswer.ValuesEntry
-	17, // 49: mimir.v1.SolutionService.ListSolutions:input_type -> mimir.v1.ListSolutionsRequest
-	19, // 50: mimir.v1.SolutionService.GetSolution:input_type -> mimir.v1.GetSolutionRequest
-	21, // 51: mimir.v1.SolutionService.CheckSolution:input_type -> mimir.v1.CheckSolutionRequest
-	24, // 52: mimir.v1.SolutionService.TrySolution:input_type -> mimir.v1.TrySolutionRequest
-	26, // 53: mimir.v1.SolutionService.CreateSolution:input_type -> mimir.v1.CreateSolutionRequest
-	28, // 54: mimir.v1.SolutionService.UpdateSolution:input_type -> mimir.v1.UpdateSolutionRequest
-	30, // 55: mimir.v1.SolutionService.RunSolution:input_type -> mimir.v1.RunSolutionRequest
-	32, // 56: mimir.v1.SolutionService.CancelSolution:input_type -> mimir.v1.CancelSolutionRequest
-	36, // 57: mimir.v1.SolutionService.ListSolutionRuns:input_type -> mimir.v1.ListSolutionRunsRequest
-	38, // 58: mimir.v1.SolutionService.StartSolutionRun:input_type -> mimir.v1.StartSolutionRunRequest
-	40, // 59: mimir.v1.SolutionService.GetSolutionRun:input_type -> mimir.v1.GetSolutionRunRequest
-	42, // 60: mimir.v1.SolutionService.LookupSolution:input_type -> mimir.v1.LookupSolutionRequest
-	34, // 61: mimir.v1.SolutionService.DeleteSolution:input_type -> mimir.v1.DeleteSolutionRequest
-	45, // 62: mimir.v1.SolutionService.AnswerSolution:input_type -> mimir.v1.AnswerSolutionRequest
-	1,  // 63: mimir.v1.SolutionService.ListSolutionPins:input_type -> mimir.v1.ListSolutionPinsRequest
-	3,  // 64: mimir.v1.SolutionService.PinSolution:input_type -> mimir.v1.PinSolutionRequest
-	5,  // 65: mimir.v1.SolutionService.UnpinSolution:input_type -> mimir.v1.UnpinSolutionRequest
-	18, // 66: mimir.v1.SolutionService.ListSolutions:output_type -> mimir.v1.ListSolutionsResponse
-	20, // 67: mimir.v1.SolutionService.GetSolution:output_type -> mimir.v1.GetSolutionResponse
-	23, // 68: mimir.v1.SolutionService.CheckSolution:output_type -> mimir.v1.CheckSolutionResponse
-	25, // 69: mimir.v1.SolutionService.TrySolution:output_type -> mimir.v1.TrySolutionResponse
-	27, // 70: mimir.v1.SolutionService.CreateSolution:output_type -> mimir.v1.CreateSolutionResponse
-	29, // 71: mimir.v1.SolutionService.UpdateSolution:output_type -> mimir.v1.UpdateSolutionResponse
-	31, // 72: mimir.v1.SolutionService.RunSolution:output_type -> mimir.v1.RunSolutionResponse
-	33, // 73: mimir.v1.SolutionService.CancelSolution:output_type -> mimir.v1.CancelSolutionResponse
-	37, // 74: mimir.v1.SolutionService.ListSolutionRuns:output_type -> mimir.v1.ListSolutionRunsResponse
-	39, // 75: mimir.v1.SolutionService.StartSolutionRun:output_type -> mimir.v1.StartSolutionRunResponse
-	41, // 76: mimir.v1.SolutionService.GetSolutionRun:output_type -> mimir.v1.GetSolutionRunResponse
-	43, // 77: mimir.v1.SolutionService.LookupSolution:output_type -> mimir.v1.LookupSolutionResponse
-	35, // 78: mimir.v1.SolutionService.DeleteSolution:output_type -> mimir.v1.DeleteSolutionResponse
-	47, // 79: mimir.v1.SolutionService.AnswerSolution:output_type -> mimir.v1.AnswerSolutionResponse
-	2,  // 80: mimir.v1.SolutionService.ListSolutionPins:output_type -> mimir.v1.ListSolutionPinsResponse
-	4,  // 81: mimir.v1.SolutionService.PinSolution:output_type -> mimir.v1.PinSolutionResponse
-	6,  // 82: mimir.v1.SolutionService.UnpinSolution:output_type -> mimir.v1.UnpinSolutionResponse
-	66, // [66:83] is the sub-list for method output_type
-	49, // [49:66] is the sub-list for method input_type
-	49, // [49:49] is the sub-list for extension type_name
-	49, // [49:49] is the sub-list for extension extendee
-	0,  // [0:49] is the sub-list for field type_name
+	54, // 21: mimir.v1.SolutionRows.connection:type_name -> mimir.v1.Connection
+	15, // 22: mimir.v1.ListSolutionsResponse.solutions:type_name -> mimir.v1.Solution
+	15, // 23: mimir.v1.GetSolutionResponse.solution:type_name -> mimir.v1.Solution
+	55, // 24: mimir.v1.GetSolutionResponse.sample:type_name -> mimir.v1.Row
+	16, // 25: mimir.v1.CheckSolutionRequest.rows:type_name -> mimir.v1.SolutionRows
+	22, // 26: mimir.v1.CheckSolutionResponse.fits:type_name -> mimir.v1.ModelFit
+	16, // 27: mimir.v1.TrySolutionRequest.rows:type_name -> mimir.v1.SolutionRows
+	10, // 28: mimir.v1.TrySolutionRequest.steps:type_name -> mimir.v1.SolutionSteps
+	55, // 29: mimir.v1.TrySolutionResponse.rows:type_name -> mimir.v1.Row
+	55, // 30: mimir.v1.TrySolutionResponse.result:type_name -> mimir.v1.Row
+	16, // 31: mimir.v1.CreateSolutionRequest.rows:type_name -> mimir.v1.SolutionRows
+	10, // 32: mimir.v1.CreateSolutionRequest.steps:type_name -> mimir.v1.SolutionSteps
+	15, // 33: mimir.v1.CreateSolutionResponse.solution:type_name -> mimir.v1.Solution
+	16, // 34: mimir.v1.UpdateSolutionRequest.rows:type_name -> mimir.v1.SolutionRows
+	10, // 35: mimir.v1.UpdateSolutionRequest.steps:type_name -> mimir.v1.SolutionSteps
+	15, // 36: mimir.v1.UpdateSolutionResponse.solution:type_name -> mimir.v1.Solution
+	15, // 37: mimir.v1.RunSolutionResponse.solution:type_name -> mimir.v1.Solution
+	14, // 38: mimir.v1.RunSolutionResponse.run:type_name -> mimir.v1.SolutionRun
+	15, // 39: mimir.v1.CancelSolutionResponse.solution:type_name -> mimir.v1.Solution
+	14, // 40: mimir.v1.ListSolutionRunsResponse.runs:type_name -> mimir.v1.SolutionRun
+	14, // 41: mimir.v1.StartSolutionRunResponse.run:type_name -> mimir.v1.SolutionRun
+	14, // 42: mimir.v1.GetSolutionRunResponse.run:type_name -> mimir.v1.SolutionRun
+	44, // 43: mimir.v1.LookupSolutionResponse.found:type_name -> mimir.v1.SolutionLookup
+	14, // 44: mimir.v1.LookupSolutionResponse.run:type_name -> mimir.v1.SolutionRun
+	46, // 45: mimir.v1.SolutionLookup.rows:type_name -> mimir.v1.SolutionInput
+	46, // 46: mimir.v1.AnswerSolutionRequest.rows:type_name -> mimir.v1.SolutionInput
+	50, // 47: mimir.v1.SolutionInput.fields:type_name -> mimir.v1.SolutionInput.FieldsEntry
+	48, // 48: mimir.v1.AnswerSolutionResponse.answers:type_name -> mimir.v1.SolutionAnswer
+	51, // 49: mimir.v1.SolutionAnswer.values:type_name -> mimir.v1.SolutionAnswer.ValuesEntry
+	17, // 50: mimir.v1.SolutionService.ListSolutions:input_type -> mimir.v1.ListSolutionsRequest
+	19, // 51: mimir.v1.SolutionService.GetSolution:input_type -> mimir.v1.GetSolutionRequest
+	21, // 52: mimir.v1.SolutionService.CheckSolution:input_type -> mimir.v1.CheckSolutionRequest
+	24, // 53: mimir.v1.SolutionService.TrySolution:input_type -> mimir.v1.TrySolutionRequest
+	26, // 54: mimir.v1.SolutionService.CreateSolution:input_type -> mimir.v1.CreateSolutionRequest
+	28, // 55: mimir.v1.SolutionService.UpdateSolution:input_type -> mimir.v1.UpdateSolutionRequest
+	30, // 56: mimir.v1.SolutionService.RunSolution:input_type -> mimir.v1.RunSolutionRequest
+	32, // 57: mimir.v1.SolutionService.CancelSolution:input_type -> mimir.v1.CancelSolutionRequest
+	36, // 58: mimir.v1.SolutionService.ListSolutionRuns:input_type -> mimir.v1.ListSolutionRunsRequest
+	38, // 59: mimir.v1.SolutionService.StartSolutionRun:input_type -> mimir.v1.StartSolutionRunRequest
+	40, // 60: mimir.v1.SolutionService.GetSolutionRun:input_type -> mimir.v1.GetSolutionRunRequest
+	42, // 61: mimir.v1.SolutionService.LookupSolution:input_type -> mimir.v1.LookupSolutionRequest
+	34, // 62: mimir.v1.SolutionService.DeleteSolution:input_type -> mimir.v1.DeleteSolutionRequest
+	45, // 63: mimir.v1.SolutionService.AnswerSolution:input_type -> mimir.v1.AnswerSolutionRequest
+	1,  // 64: mimir.v1.SolutionService.ListSolutionPins:input_type -> mimir.v1.ListSolutionPinsRequest
+	3,  // 65: mimir.v1.SolutionService.PinSolution:input_type -> mimir.v1.PinSolutionRequest
+	5,  // 66: mimir.v1.SolutionService.UnpinSolution:input_type -> mimir.v1.UnpinSolutionRequest
+	18, // 67: mimir.v1.SolutionService.ListSolutions:output_type -> mimir.v1.ListSolutionsResponse
+	20, // 68: mimir.v1.SolutionService.GetSolution:output_type -> mimir.v1.GetSolutionResponse
+	23, // 69: mimir.v1.SolutionService.CheckSolution:output_type -> mimir.v1.CheckSolutionResponse
+	25, // 70: mimir.v1.SolutionService.TrySolution:output_type -> mimir.v1.TrySolutionResponse
+	27, // 71: mimir.v1.SolutionService.CreateSolution:output_type -> mimir.v1.CreateSolutionResponse
+	29, // 72: mimir.v1.SolutionService.UpdateSolution:output_type -> mimir.v1.UpdateSolutionResponse
+	31, // 73: mimir.v1.SolutionService.RunSolution:output_type -> mimir.v1.RunSolutionResponse
+	33, // 74: mimir.v1.SolutionService.CancelSolution:output_type -> mimir.v1.CancelSolutionResponse
+	37, // 75: mimir.v1.SolutionService.ListSolutionRuns:output_type -> mimir.v1.ListSolutionRunsResponse
+	39, // 76: mimir.v1.SolutionService.StartSolutionRun:output_type -> mimir.v1.StartSolutionRunResponse
+	41, // 77: mimir.v1.SolutionService.GetSolutionRun:output_type -> mimir.v1.GetSolutionRunResponse
+	43, // 78: mimir.v1.SolutionService.LookupSolution:output_type -> mimir.v1.LookupSolutionResponse
+	35, // 79: mimir.v1.SolutionService.DeleteSolution:output_type -> mimir.v1.DeleteSolutionResponse
+	47, // 80: mimir.v1.SolutionService.AnswerSolution:output_type -> mimir.v1.AnswerSolutionResponse
+	2,  // 81: mimir.v1.SolutionService.ListSolutionPins:output_type -> mimir.v1.ListSolutionPinsResponse
+	4,  // 82: mimir.v1.SolutionService.PinSolution:output_type -> mimir.v1.PinSolutionResponse
+	6,  // 83: mimir.v1.SolutionService.UnpinSolution:output_type -> mimir.v1.UnpinSolutionResponse
+	67, // [67:84] is the sub-list for method output_type
+	50, // [50:67] is the sub-list for method input_type
+	50, // [50:50] is the sub-list for extension type_name
+	50, // [50:50] is the sub-list for extension extendee
+	0,  // [0:50] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_solution_proto_init() }

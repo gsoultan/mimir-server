@@ -65,6 +65,12 @@ func (s *Service) ListDatasets(ctx context.Context, _ *connect.Request[mimirv1.L
 	for _, d := range ds {
 		dp := datasetProto(d)
 		dp.Origin = d.Origin(usage)
+		// The examples an order forecast taught its models with are its
+		// own, not lists people brought: say so, so pickers can leave
+		// them out.
+		if dp.Origin == store.OriginForecast {
+			dp.MadeFor = "forecast"
+		}
 		res.Datasets = append(res.Datasets, dp)
 	}
 	return connect.NewResponse(res), nil

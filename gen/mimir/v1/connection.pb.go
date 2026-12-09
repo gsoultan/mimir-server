@@ -355,7 +355,8 @@ func (x *ConnectionSettings) GetHeaders() map[string]string {
 // ConnectionUse is one thing that reads through a connection.
 type ConnectionUse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// kind is "dataset", "scoring", "visit_plan" or "visit_forecast".
+	// kind is "dataset", "scoring", "visit_plan", "visit_forecast" or
+	// "solution".
 	Kind          string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	Name          string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`

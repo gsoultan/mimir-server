@@ -81,7 +81,7 @@ function SolutionPage() {
       badge={<StatusPill tone={st.tone}>{st.text}</StatusPill>}
       intro={<>
         {s.about ? t("Each row is {about}", { about: s.about }) : t("Your own list")}
-        {" · "}{s.source === "dataset" ? t("rows from {name}", { name: s.sourceDetail }) : t("rows from an uploaded file")}
+        {" · "}{s.source === "query" ? t("rows read fresh from {name} each run", { name: s.sourceDetail }) : s.source === "dataset" ? t("rows from {name}", { name: s.sourceDetail }) : t("rows from an uploaded file")}
         {" · "}{qs.length === 1 ? t("1 question") : t("{n} questions", { n: qs.length })}
         {" · "}{t("made by {who} {when}", { who: s.createdBy, when: ago(s.createTime) })}
       </>}

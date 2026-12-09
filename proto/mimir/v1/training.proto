@@ -429,6 +429,10 @@ message Dataset {
   // made_from is the dataset these rows were made up like (see
   // MakeRows), by id; empty for real rows.
   string made_from = 19;
+  // made_for says the rows were made inside mimir to teach something
+  // rather than brought by a person: "forecast" for the examples an order
+  // forecast taught its two models with. Empty for everything else.
+  string made_for = 20;
   // origin says where the dataset came from, as ListDatasets and
   // GetDataset work it out (empty elsewhere): "upload", "query",
   // "storage", "made_up", "built_in", or, for tables mimir made itself,

@@ -247,10 +247,15 @@ message Solution {
   string name = 2;
   // about is what each row is, in the person's words: "a machine".
   string about = 3;
-  // source is "upload" or "dataset"; source_detail says which in words.
+  // source is "upload", "dataset" or "query"; source_detail says which
+  // in words: the dataset's or the connection's name. A "query" solution
+  // reads its rows fresh from a saved database or web API connection
+  // each time it runs; connection_id and query say which.
   string source = 4;
   string source_detail = 5;
   string dataset_id = 6;
+  string connection_id = 22;
+  string query = 23;
   SolutionSteps steps = 7;
   string created_by = 15;
   google.protobuf.Timestamp create_time = 16;
@@ -263,10 +268,14 @@ message Solution {
 }
 
 // SolutionRows is where a solution's rows come from: csv, a table with a
-// header row, or a table dataset.
+// header row, a table dataset, or a query through a saved database or web
+// API connection (connection.connection_id), read again on every run. A
+// web API connection takes the path to call as the query.
 message SolutionRows {
   bytes csv = 1;
   string dataset_id = 2;
+  Connection connection = 3;
+  string query = 4;
 }
 
 message ListSolutionsRequest {}

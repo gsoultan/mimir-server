@@ -1,7 +1,7 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, SegmentedControl, Select, Stack, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
 import { IconAlertCircle, IconCircleCheck, IconCircleDashed, IconCube, IconMath, IconPlayerPlay, IconPlus, IconSparkles, IconTrash, IconBolt } from "@tabler/icons-react";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { z } from "zod";
@@ -9,9 +9,11 @@ import { z } from "zod";
 import { message } from "../../../api/client";
 import { SolutionService, type CheckSolutionResponse, type ModelFit, type SolutionResult, type TrySolutionResponse } from "../../../api/gen/mimir/v1/solution_pb";
 import { DatasetKind } from "../../../api/gen/mimir/v1/training_pb";
-import { getSolution, listDatasets, listModels, listSolutions, listVisitForecasts } from "../../../api/queries";
+import { getSolution, listConnections, listDatasets, listModels, listSolutions, listVisitForecasts, whoAmI } from "../../../api/queries";
+import { ConnectionPicker } from "../../../components/Connections";
 import { CsvDrop, type CsvFile } from "../../../components/CsvDrop";
 import { Page } from "../../../components/Page";
+import { QueryEditor } from "../../../components/QueryBuilder";
 import { emptyResult, ResultShape, resultMissing, shapeIcon, type Result } from "../../../components/ResultShape";
 import { shapeTitle, SolutionResultView } from "../../../components/SolutionResult";
 import { t } from "../../../i18n";
@@ -28,11 +30,13 @@ export const Route = createFileRoute("/_app/solutions/build")({
     context.queryClient.ensureQueryData(listDatasets),
     context.queryClient.ensureQueryData(listSolutions),
     context.queryClient.ensureQueryData(listVisitForecasts),
+    context.queryClient.ensureQueryData(whoAmI),
     deps.id ? context.queryClient.ensureQueryData(getSolution(deps.id)) : null,
   ]),
   component: Build,
 });
 
+type Source = "upload" | "dataset" | "query";
 // A question is answered by a model or another solution; by is
 // "model:<id>", "solution:<id>" or "forecast:<id>". An order forecast is
 // a ready-made solution, and a model taught from orders is asked through
@@ -53,13 +57,24 @@ function Build() {
   const { data: datasets } = useSuspenseQuery(listDatasets);
   const { data: built } = useSuspenseQuery(listSolutions);
   const { data: fdata } = useSuspenseQuery(listVisitForecasts);
-  const editing = Route.useLoaderData()[4]?.solution;
+  const { data: me } = useSuspenseQuery(whoAmI);
+  const editing = Route.useLoaderData()[5]?.solution;
+  // Reading through a connection needs the right to query databases.
+  const canConnect = me.permissions.includes("databases.query");
 
   const [name, setName] = useState(editing?.name ?? "");
   const [about, setAbout] = useState(editing?.about ?? "");
-  const [source, setSource] = useState<"upload" | "dataset">(editing?.source === "dataset" ? "dataset" : "upload");
+  const [source, setSource] = useState<Source>(editing?.source === "dataset" || editing?.source === "query" ? editing.source : "upload");
   const [file, setFile] = useState<CsvFile>();
   const [datasetId, setDatasetId] = useState(editing?.datasetId ?? "");
+  // A query is read once Read the list is pressed: read is the connection
+  // and query last read, so typing doesn't read the list on every key.
+  const [connId, setConnId] = useState(editing?.connectionId ?? "");
+  const [query, setQuery] = useState(editing?.query ?? "");
+  const [read, setRead] = useState<{ connId: string; query: string } | undefined>(editing?.source === "query" ? { connId: editing.connectionId, query: editing.query } : undefined);
+  const conns = useQuery({ ...listConnections, enabled: canConnect });
+  const connKind = conns.data?.connections.find((c) => c.id === connId)?.kind ?? "";
+  const changeQuery = (id: string, q: string) => { setConnId(id); setQuery(q); setRead(undefined); };
   const [questions, setQuestions] = useState<Question[]>(() =>
     (editing?.steps?.questions ?? []).map((q) => ({
       key: nextKey++, label: q.label, matches: { ...q.matches },
@@ -71,10 +86,13 @@ function Build() {
   const [tried, setTried] = useState<TrySolutionResponse>();
 
   // The rows, as the requests send them: new ones, or the saved ones.
-  const rows = source === "upload" ? (file ? { csv: file.csv } : undefined) : (datasetId && datasetId !== editing?.datasetId ? { datasetId } : undefined);
-  const savedRows = !!editing && !rows && (source === "dataset" ? datasetId === editing.datasetId : editing.source === "upload");
+  const sameQuery = editing?.source === "query" && read?.connId === editing.connectionId && read.query === editing.query;
+  const rows = source === "upload" ? (file ? { csv: file.csv } : undefined)
+    : source === "query" ? (read && !sameQuery ? { connection: { connectionId: read.connId }, query: read.query } : undefined)
+    : (datasetId && datasetId !== editing?.datasetId ? { datasetId } : undefined);
+  const savedRows = !!editing && !rows && (source === "dataset" ? editing.source === "dataset" && datasetId === editing.datasetId : source === "query" ? sameQuery : editing.source === "upload");
   const hasRows = !!rows || savedRows;
-  const rowsKey = rows ? (rows.csv ? `f:${file?.name}:${file?.csv.length}` : `d:${rows.datasetId}`) : savedRows ? `s:${id}` : "";
+  const rowsKey = rows ? (rows.csv ? `f:${file?.name}:${file?.csv.length}` : rows.query ? `q:${read?.connId}:${read?.query}` : `d:${rows.datasetId}`) : savedRows ? `s:${id}` : "";
 
   // Every model but language ones and every other solution is checked
   // against the rows; those that can't read them come back as not
@@ -147,7 +165,9 @@ function Build() {
   const ready = hasRows && name.trim() !== "" && questions.length > 0 && questions.every((q) => q.label.trim() && q.by) && !missing;
   // "a machine" reads "each machine" in the second step.
   const rowWord = about.trim().replace(/^(a|an|the)\s+/i, "") || t("row");
-  const tables = datasets.datasets.filter((d) => d.kind === DatasetKind.TABLE).map((d) => ({ value: d.id, label: d.name }));
+  // Tables mimir made for itself, such as the examples an order forecast
+  // teaches its models with, aren't lists to answer about.
+  const tables = datasets.datasets.filter((d) => d.kind === DatasetKind.TABLE && (!d.madeFor || d.id === datasetId)).map((d) => ({ value: d.id, label: d.name }));
 
   return (
     <Page
@@ -168,20 +188,43 @@ function Build() {
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Stack gap="md">
           <StepCard n={1} done={hasRows && about.trim() !== ""} title={about.trim() ? t("Each row is {about}", { about: about.trim() }) : t("What is each row about?")}
-            hint={t("Say it in your own words, then bring the list: one row for each thing you want answers about.")}>
+            hint={t("Your models already learned from past examples. Here you bring the rows you want answers about now, such as today's customers or this month's invoices: one row for each.")}>
             <Stack gap="sm">
               <div className="grid gap-3 sm:grid-cols-2">
                 <TextInput label={t("Each row is")} placeholder={t("a machine, an invoice, a student…")} value={about} onChange={(e) => setAbout(e.currentTarget.value)} maxLength={80} />
                 <TextInput label={t("Name")} placeholder={t("Machine health")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} />
               </div>
-              <SegmentedControl value={source} onChange={(v) => setSource(v as "upload" | "dataset")} data={[
+              <SegmentedControl value={source} onChange={(v) => setSource(v as Source)} data={[
                 { value: "upload", label: t("Upload a file") },
-                { value: "dataset", label: t("One of your datasets") },
+                ...(canConnect || source === "query" ? [{ value: "query", label: t("From a database") }] : []),
+                { value: "dataset", label: t("A table already here") },
               ]} />
-              {source === "upload"
-                ? <CsvDrop file={file} onFile={setFile} sheets hint={editing?.source === "upload" ? t("Keeps the file you uploaded before. Drop a new one to replace it.") : t("A .csv or .xlsx file with a header row.")} />
-                : <Select placeholder={t("Pick a table dataset")} data={tables} value={datasetId || null} onChange={(v) => setDatasetId(v ?? "")} searchable
-                    nothingFoundMessage={t("No table datasets yet.")} />}
+              {source === "upload" && (
+                <CsvDrop file={file} onFile={setFile} sheets hint={editing?.source === "upload" ? t("Keeps the file you uploaded before. Drop a new one to replace it.") : t("A .csv or .xlsx file with a header row.")} />
+              )}
+              {source === "dataset" && (
+                <Select placeholder={t("Pick a table")} data={tables} value={datasetId || null} onChange={(v) => setDatasetId(v ?? "")} searchable
+                  description={t("A table you already added to mimir, for example one you taught a model with. Pick it only if it holds the rows you want answers about.")}
+                  nothingFoundMessage={t("No tables yet.")} />
+              )}
+              {source === "query" && (
+                <Stack gap="sm">
+                  <Text size="sm" c="dimmed">{t("The list is read again every time the solution runs, so it always answers about the rows as they are then.")}</Text>
+                  <ConnectionPicker only={["database", "webapi"]} value={connId} onChange={(cid) => changeQuery(cid, query)} />
+                  {connId && (connKind === "webapi" ? (
+                    <TextInput label={t("Path")} description={t("Added to the connection's address. The answer can be JSON or CSV; mimir finds the list of rows in it.")} placeholder="/customers?active=true"
+                      value={query} onChange={(e) => changeQuery(connId, e.currentTarget.value)} classNames={{ input: "font-mono" }} />
+                  ) : (
+                    <QueryEditor connectionId={connId} query={query} onQuery={(q) => changeQuery(connId, q)}
+                      description={t("One row for each thing you want answers about, with the columns your models read.")}
+                      placeholder="SELECT customer_id, last_order_days, orders_last_year FROM customers WHERE active" />
+                  ))}
+                  <Group>
+                    <Button variant="default" disabled={!connId || !query.trim() || (read?.connId === connId && read.query === query.trim())} loading={check.isPending}
+                      onClick={() => setRead({ connId, query: query.trim() })}>{t("Read the list")}</Button>
+                  </Group>
+                </Stack>
+              )}
               {check.isPending && <Group gap="xs"><Loader size="xs" /><Text size="sm" c="dimmed">{t("Reading the list…")}</Text></Group>}
               {check.error && <Alert color="red" icon={<IconAlertCircle />}>{message(check.error)}</Alert>}
               {fit && (

@@ -22,17 +22,21 @@ var (
 // Row is what a full read returns: the model struct with relations
 // replaced by their scalar foreign keys and *T rewritten to Null[T].
 type Row struct {
-	ID         string
-	CreateTime time.Time
-	Name       string
-	TeamID     runtime.Null[string]
-	About      string
-	DatasetID  string
-	Steps      runtime.JSON
-	CreatedBy  string
+	ID           string
+	CreateTime   time.Time
+	Name         string
+	TeamID       runtime.Null[string]
+	About        string
+	DatasetID    string
+	Driver       string
+	Dsn          string
+	ConnectionID string
+	SourceQuery  string
+	Steps        runtime.JSON
+	CreatedBy    string
 }
 
-const nCols = 8
+const nCols = 12
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -109,7 +113,15 @@ func (q *Query) cursor(col uint32, r Row) {
 		ok = runtime.Stash(q.strs[:], &q.ns, r.About)
 	case 5:
 		ok = runtime.Stash(q.strs[:], &q.ns, r.DatasetID)
+	case 6:
+		ok = runtime.Stash(q.strs[:], &q.ns, r.Driver)
 	case 7:
+		ok = runtime.Stash(q.strs[:], &q.ns, r.Dsn)
+	case 8:
+		ok = runtime.Stash(q.strs[:], &q.ns, r.ConnectionID)
+	case 9:
+		ok = runtime.Stash(q.strs[:], &q.ns, r.SourceQuery)
+	case 11:
 		ok = runtime.Stash(q.strs[:], &q.ns, r.CreatedBy)
 	}
 	q.over = q.over || !ok
@@ -255,14 +267,18 @@ func ord(dir uint32, c uint8) Sort { return Sort(runtime.MakeOrder(dir, uint32(c
 // Typed column handles. The type of the handle is what makes
 // Age.Like(...) fail to compile.
 var (
-	ID         = TextCol{0}
-	CreateTime = TimeCol{1}
-	Name       = TextCol{2}
-	TeamID     = NullTextCol{3}
-	About      = TextCol{4}
-	DatasetID  = TextCol{5}
-	Steps      = JSONCol{6}
-	CreatedBy  = TextCol{7}
+	ID           = TextCol{0}
+	CreateTime   = TimeCol{1}
+	Name         = TextCol{2}
+	TeamID       = NullTextCol{3}
+	About        = TextCol{4}
+	DatasetID    = TextCol{5}
+	Driver       = TextCol{6}
+	Dsn          = TextCol{7}
+	ConnectionID = TextCol{8}
+	SourceQuery  = TextCol{9}
+	Steps        = JSONCol{10}
+	CreatedBy    = TextCol{11}
 )
 
 // TextCol addresses a text column.
@@ -501,16 +517,16 @@ func (q *Query) leaf(p Pred) {
 	case runtime.ArglessOp(p.op):
 	case runtime.ListOp(p.op):
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 7:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11:
 			ok = runtime.Stash(q.anyStr[:], &q.nas, p.anyStr)
 		}
 	default:
 		switch p.col {
-		case 0, 2, 3, 4, 5, 7:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 11:
 			ok = runtime.Stash(q.strs[:], &q.ns, p.str)
 		case 1:
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
-		case 6:
+		case 10:
 			ok = runtime.Stash(q.jsns[:], &q.njs, p.jsn)
 		}
 	}
@@ -601,6 +617,62 @@ func (q Query) DatasetIDNotIn(v ...string) Query      { return q.Where(DatasetID
 func (q Query) DatasetIDHasPrefix(v string) Query     { return q.Where(DatasetID.HasPrefix(v)) }
 func (q Query) DatasetIDHasSuffix(v string) Query     { return q.Where(DatasetID.HasSuffix(v)) }
 func (q Query) DatasetIDContains(v string) Query      { return q.Where(DatasetID.Contains(v)) }
+func (q Query) DriverEq(v string) Query               { return q.Where(Driver.Eq(v)) }
+func (q Query) DriverNotEq(v string) Query            { return q.Where(Driver.NotEq(v)) }
+func (q Query) DriverGt(v string) Query               { return q.Where(Driver.Gt(v)) }
+func (q Query) DriverGte(v string) Query              { return q.Where(Driver.Gte(v)) }
+func (q Query) DriverLt(v string) Query               { return q.Where(Driver.Lt(v)) }
+func (q Query) DriverLte(v string) Query              { return q.Where(Driver.Lte(v)) }
+func (q Query) DriverEqLower(v string) Query          { return q.Where(Driver.EqLower(v)) }
+func (q Query) DriverLike(v string) Query             { return q.Where(Driver.Like(v)) }
+func (q Query) DriverILike(v string) Query            { return q.Where(Driver.ILike(v)) }
+func (q Query) DriverIn(v ...string) Query            { return q.Where(Driver.In(v...)) }
+func (q Query) DriverNotIn(v ...string) Query         { return q.Where(Driver.NotIn(v...)) }
+func (q Query) DriverHasPrefix(v string) Query        { return q.Where(Driver.HasPrefix(v)) }
+func (q Query) DriverHasSuffix(v string) Query        { return q.Where(Driver.HasSuffix(v)) }
+func (q Query) DriverContains(v string) Query         { return q.Where(Driver.Contains(v)) }
+func (q Query) DsnEq(v string) Query                  { return q.Where(Dsn.Eq(v)) }
+func (q Query) DsnNotEq(v string) Query               { return q.Where(Dsn.NotEq(v)) }
+func (q Query) DsnGt(v string) Query                  { return q.Where(Dsn.Gt(v)) }
+func (q Query) DsnGte(v string) Query                 { return q.Where(Dsn.Gte(v)) }
+func (q Query) DsnLt(v string) Query                  { return q.Where(Dsn.Lt(v)) }
+func (q Query) DsnLte(v string) Query                 { return q.Where(Dsn.Lte(v)) }
+func (q Query) DsnEqLower(v string) Query             { return q.Where(Dsn.EqLower(v)) }
+func (q Query) DsnLike(v string) Query                { return q.Where(Dsn.Like(v)) }
+func (q Query) DsnILike(v string) Query               { return q.Where(Dsn.ILike(v)) }
+func (q Query) DsnIn(v ...string) Query               { return q.Where(Dsn.In(v...)) }
+func (q Query) DsnNotIn(v ...string) Query            { return q.Where(Dsn.NotIn(v...)) }
+func (q Query) DsnHasPrefix(v string) Query           { return q.Where(Dsn.HasPrefix(v)) }
+func (q Query) DsnHasSuffix(v string) Query           { return q.Where(Dsn.HasSuffix(v)) }
+func (q Query) DsnContains(v string) Query            { return q.Where(Dsn.Contains(v)) }
+func (q Query) ConnectionIDEq(v string) Query         { return q.Where(ConnectionID.Eq(v)) }
+func (q Query) ConnectionIDNotEq(v string) Query      { return q.Where(ConnectionID.NotEq(v)) }
+func (q Query) ConnectionIDGt(v string) Query         { return q.Where(ConnectionID.Gt(v)) }
+func (q Query) ConnectionIDGte(v string) Query        { return q.Where(ConnectionID.Gte(v)) }
+func (q Query) ConnectionIDLt(v string) Query         { return q.Where(ConnectionID.Lt(v)) }
+func (q Query) ConnectionIDLte(v string) Query        { return q.Where(ConnectionID.Lte(v)) }
+func (q Query) ConnectionIDEqLower(v string) Query    { return q.Where(ConnectionID.EqLower(v)) }
+func (q Query) ConnectionIDLike(v string) Query       { return q.Where(ConnectionID.Like(v)) }
+func (q Query) ConnectionIDILike(v string) Query      { return q.Where(ConnectionID.ILike(v)) }
+func (q Query) ConnectionIDIn(v ...string) Query      { return q.Where(ConnectionID.In(v...)) }
+func (q Query) ConnectionIDNotIn(v ...string) Query   { return q.Where(ConnectionID.NotIn(v...)) }
+func (q Query) ConnectionIDHasPrefix(v string) Query  { return q.Where(ConnectionID.HasPrefix(v)) }
+func (q Query) ConnectionIDHasSuffix(v string) Query  { return q.Where(ConnectionID.HasSuffix(v)) }
+func (q Query) ConnectionIDContains(v string) Query   { return q.Where(ConnectionID.Contains(v)) }
+func (q Query) SourceQueryEq(v string) Query          { return q.Where(SourceQuery.Eq(v)) }
+func (q Query) SourceQueryNotEq(v string) Query       { return q.Where(SourceQuery.NotEq(v)) }
+func (q Query) SourceQueryGt(v string) Query          { return q.Where(SourceQuery.Gt(v)) }
+func (q Query) SourceQueryGte(v string) Query         { return q.Where(SourceQuery.Gte(v)) }
+func (q Query) SourceQueryLt(v string) Query          { return q.Where(SourceQuery.Lt(v)) }
+func (q Query) SourceQueryLte(v string) Query         { return q.Where(SourceQuery.Lte(v)) }
+func (q Query) SourceQueryEqLower(v string) Query     { return q.Where(SourceQuery.EqLower(v)) }
+func (q Query) SourceQueryLike(v string) Query        { return q.Where(SourceQuery.Like(v)) }
+func (q Query) SourceQueryILike(v string) Query       { return q.Where(SourceQuery.ILike(v)) }
+func (q Query) SourceQueryIn(v ...string) Query       { return q.Where(SourceQuery.In(v...)) }
+func (q Query) SourceQueryNotIn(v ...string) Query    { return q.Where(SourceQuery.NotIn(v...)) }
+func (q Query) SourceQueryHasPrefix(v string) Query   { return q.Where(SourceQuery.HasPrefix(v)) }
+func (q Query) SourceQueryHasSuffix(v string) Query   { return q.Where(SourceQuery.HasSuffix(v)) }
+func (q Query) SourceQueryContains(v string) Query    { return q.Where(SourceQuery.Contains(v)) }
 func (q Query) StepsContains(v runtime.JSON) Query    { return q.Where(Steps.Contains(v)) }
 func (q Query) StepsContainedBy(v runtime.JSON) Query { return q.Where(Steps.ContainedBy(v)) }
 func (q Query) StepsHasAnyKey(v ...string) Query      { return q.Where(Steps.HasAnyKey(v...)) }
@@ -622,7 +694,7 @@ func (q Query) CreatedByHasPrefix(v string) Query     { return q.Where(CreatedBy
 func (q Query) CreatedByHasSuffix(v string) Query     { return q.Where(CreatedBy.HasSuffix(v)) }
 func (q Query) CreatedByContains(v string) Query      { return q.Where(CreatedBy.Contains(v)) }
 
-const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "about", "dataset_id", "steps", "created_by" FROM "solutions"`
+const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "about", "dataset_id", "driver", "dsn", "connection_id", "source_query", "steps", "created_by" FROM "solutions"`
 const countPrefix = `SELECT count(*) FROM "solutions"`
 const existsPrefix = `SELECT 1 FROM "solutions"`
 const existsSuffix = ` LIMIT 1`
@@ -663,6 +735,10 @@ var orderTable = [nCols][4]string{
 	{"\"team_id\"", "\"team_id\" DESC", "\"team_id\" ASC NULLS FIRST", "\"team_id\" DESC NULLS LAST"},
 	{"\"about\"", "\"about\" DESC", "\"about\" ASC NULLS FIRST", "\"about\" DESC NULLS LAST"},
 	{"\"dataset_id\"", "\"dataset_id\" DESC", "\"dataset_id\" ASC NULLS FIRST", "\"dataset_id\" DESC NULLS LAST"},
+	{"\"driver\"", "\"driver\" DESC", "\"driver\" ASC NULLS FIRST", "\"driver\" DESC NULLS LAST"},
+	{"\"dsn\"", "\"dsn\" DESC", "\"dsn\" ASC NULLS FIRST", "\"dsn\" DESC NULLS LAST"},
+	{"\"connection_id\"", "\"connection_id\" DESC", "\"connection_id\" ASC NULLS FIRST", "\"connection_id\" DESC NULLS LAST"},
+	{"\"source_query\"", "\"source_query\" DESC", "\"source_query\" ASC NULLS FIRST", "\"source_query\" DESC NULLS LAST"},
 	{"\"steps\"", "\"steps\" DESC", "\"steps\" ASC NULLS FIRST", "\"steps\" DESC NULLS LAST"},
 	{"\"created_by\"", "\"created_by\" DESC", "\"created_by\" ASC NULLS FIRST", "\"created_by\" DESC NULLS LAST"},
 }
@@ -676,6 +752,10 @@ var identTable = [nCols]string{
 	"\"team_id\"",
 	"\"about\"",
 	"\"dataset_id\"",
+	"\"driver\"",
+	"\"dsn\"",
+	"\"connection_id\"",
+	"\"source_query\"",
 	"\"steps\"",
 	"\"created_by\"",
 }
@@ -700,7 +780,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [8][34]runtime.Frag{
+var fragTable = [12][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -791,6 +871,70 @@ var fragTable = [8][34]runtime.Frag{
 		runtime.OpTextHasPrefix: {A: "\"dataset_id\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
 		runtime.OpTextHasSuffix: {A: "\"dataset_id\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
 		runtime.OpTextContains:  {A: "\"dataset_id\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+	},
+	{ // driver
+		runtime.OpEq:            {A: "\"driver\" = $"},
+		runtime.OpNotEq:         {A: "\"driver\" <> $"},
+		runtime.OpGt:            {A: "\"driver\" > $"},
+		runtime.OpGte:           {A: "\"driver\" >= $"},
+		runtime.OpLt:            {A: "\"driver\" < $"},
+		runtime.OpLte:           {A: "\"driver\" <= $"},
+		runtime.OpEqLower:       {A: "lower(\"driver\") = lower($", B: ")"},
+		runtime.OpLike:          {A: "\"driver\" LIKE $"},
+		runtime.OpILike:         {A: "\"driver\" ILIKE $"},
+		runtime.OpIn:            {A: "\"driver\" = ANY($", B: ")"},
+		runtime.OpNotIn:         {A: "\"driver\" <> ALL($", B: ")"},
+		runtime.OpTextHasPrefix: {A: "\"driver\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+		runtime.OpTextHasSuffix: {A: "\"driver\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
+		runtime.OpTextContains:  {A: "\"driver\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+	},
+	{ // dsn
+		runtime.OpEq:            {A: "\"dsn\" = $"},
+		runtime.OpNotEq:         {A: "\"dsn\" <> $"},
+		runtime.OpGt:            {A: "\"dsn\" > $"},
+		runtime.OpGte:           {A: "\"dsn\" >= $"},
+		runtime.OpLt:            {A: "\"dsn\" < $"},
+		runtime.OpLte:           {A: "\"dsn\" <= $"},
+		runtime.OpEqLower:       {A: "lower(\"dsn\") = lower($", B: ")"},
+		runtime.OpLike:          {A: "\"dsn\" LIKE $"},
+		runtime.OpILike:         {A: "\"dsn\" ILIKE $"},
+		runtime.OpIn:            {A: "\"dsn\" = ANY($", B: ")"},
+		runtime.OpNotIn:         {A: "\"dsn\" <> ALL($", B: ")"},
+		runtime.OpTextHasPrefix: {A: "\"dsn\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+		runtime.OpTextHasSuffix: {A: "\"dsn\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
+		runtime.OpTextContains:  {A: "\"dsn\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+	},
+	{ // connection_id
+		runtime.OpEq:            {A: "\"connection_id\" = $"},
+		runtime.OpNotEq:         {A: "\"connection_id\" <> $"},
+		runtime.OpGt:            {A: "\"connection_id\" > $"},
+		runtime.OpGte:           {A: "\"connection_id\" >= $"},
+		runtime.OpLt:            {A: "\"connection_id\" < $"},
+		runtime.OpLte:           {A: "\"connection_id\" <= $"},
+		runtime.OpEqLower:       {A: "lower(\"connection_id\") = lower($", B: ")"},
+		runtime.OpLike:          {A: "\"connection_id\" LIKE $"},
+		runtime.OpILike:         {A: "\"connection_id\" ILIKE $"},
+		runtime.OpIn:            {A: "\"connection_id\" = ANY($", B: ")"},
+		runtime.OpNotIn:         {A: "\"connection_id\" <> ALL($", B: ")"},
+		runtime.OpTextHasPrefix: {A: "\"connection_id\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+		runtime.OpTextHasSuffix: {A: "\"connection_id\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
+		runtime.OpTextContains:  {A: "\"connection_id\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+	},
+	{ // source_query
+		runtime.OpEq:            {A: "\"source_query\" = $"},
+		runtime.OpNotEq:         {A: "\"source_query\" <> $"},
+		runtime.OpGt:            {A: "\"source_query\" > $"},
+		runtime.OpGte:           {A: "\"source_query\" >= $"},
+		runtime.OpLt:            {A: "\"source_query\" < $"},
+		runtime.OpLte:           {A: "\"source_query\" <= $"},
+		runtime.OpEqLower:       {A: "lower(\"source_query\") = lower($", B: ")"},
+		runtime.OpLike:          {A: "\"source_query\" LIKE $"},
+		runtime.OpILike:         {A: "\"source_query\" ILIKE $"},
+		runtime.OpIn:            {A: "\"source_query\" = ANY($", B: ")"},
+		runtime.OpNotIn:         {A: "\"source_query\" <> ALL($", B: ")"},
+		runtime.OpTextHasPrefix: {A: "\"source_query\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+		runtime.OpTextHasSuffix: {A: "\"source_query\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
+		runtime.OpTextContains:  {A: "\"source_query\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
 	},
 	{ // steps
 		runtime.OpJSONContains:    {A: "\"steps\" @> $"},
@@ -897,7 +1041,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"about\", \"dataset_id\", \"steps\", \"created_by\" FROM \"solutions\""
+	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"about\", \"dataset_id\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"steps\", \"created_by\" FROM \"solutions\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1063,8 +1207,12 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 	r.TeamID = runtime.NullText(rv[3], sl)
 	r.About = sl.Str(rv[4])
 	r.DatasetID = sl.Str(rv[5])
-	r.Steps = runtime.JSON(runtime.JSONB(rv[6], sl))
-	r.CreatedBy = sl.Str(rv[7])
+	r.Driver = sl.Str(rv[6])
+	r.Dsn = sl.Str(rv[7])
+	r.ConnectionID = sl.Str(rv[8])
+	r.SourceQuery = sl.Str(rv[9])
+	r.Steps = runtime.JSON(runtime.JSONB(rv[10], sl))
+	r.CreatedBy = sl.Str(rv[11])
 	return nil
 }
 
@@ -1111,17 +1259,17 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		case runtime.ListOp(op):
 			switch t.Col() {
-			case 0, 2, 3, 4, 5, 6, 7:
+			case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11:
 				v = runtime.Bind(v, b.anyStr[:], q.anyStr[:], &nas)
 			}
 			continue
 		}
 		switch t.Col() {
-		case 0, 2, 3, 4, 5, 7:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 11:
 			v = runtime.Bind(v, b.strs[:], q.strs[:], &ns)
 		case 1:
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
-		case 6:
+		case 10:
 			v = runtime.Bind(v, b.jsns[:], q.jsns[:], &njs)
 		}
 	}
@@ -1330,7 +1478,7 @@ func (q Query) Prepare(b *Binder) (string, []any) {
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "solutions" ("id", "create_time", "name", "team_id", "about", "dataset_id", "steps", "created_by") VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING "id", "create_time", "name", "team_id", "about", "dataset_id", "steps", "created_by"`
+const insertSQL = `INSERT INTO "solutions" ("id", "create_time", "name", "team_id", "about", "dataset_id", "driver", "dsn", "connection_id", "source_query", "steps", "created_by") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING "id", "create_time", "name", "team_id", "about", "dataset_id", "driver", "dsn", "connection_id", "source_query", "steps", "created_by"`
 
 const updatePrefix = `UPDATE "solutions" SET `
 const deletePrefix = `DELETE FROM "solutions"`
@@ -1338,20 +1486,28 @@ const deletePrefix = `DELETE FROM "solutions"`
 // Dirty bits. One per updatable column; the set of them is an UPDATE's
 // identity, exactly as a token stream is a SELECT's.
 const (
-	dName      uint64 = 1 << 0
-	dAbout     uint64 = 1 << 1
-	dDatasetID uint64 = 1 << 2
-	dSteps     uint64 = 1 << 3
+	dName         uint64 = 1 << 0
+	dAbout        uint64 = 1 << 1
+	dDatasetID    uint64 = 1 << 2
+	dDriver       uint64 = 1 << 3
+	dDsn          uint64 = 1 << 4
+	dConnectionID uint64 = 1 << 5
+	dSourceQuery  uint64 = 1 << 6
+	dSteps        uint64 = 1 << 7
 )
 
-const nUpdatable = 4
+const nUpdatable = 8
 
 // setFrags is every assignment this table can make, lowered at build time.
 var setFrags = [nUpdatable]runtime.Frag{
-	{A: "\"name\" = $", B: ""},       // name
-	{A: "\"about\" = $", B: ""},      // about
-	{A: "\"dataset_id\" = $", B: ""}, // dataset_id
-	{A: "\"steps\" = $", B: ""},      // steps
+	{A: "\"name\" = $", B: ""},          // name
+	{A: "\"about\" = $", B: ""},         // about
+	{A: "\"dataset_id\" = $", B: ""},    // dataset_id
+	{A: "\"driver\" = $", B: ""},        // driver
+	{A: "\"dsn\" = $", B: ""},           // dsn
+	{A: "\"connection_id\" = $", B: ""}, // connection_id
+	{A: "\"source_query\" = $", B: ""},  // source_query
+	{A: "\"steps\" = $", B: ""},         // steps
 }
 
 // exprFrags is the SERVER-side assignment each column may take instead
@@ -1361,6 +1517,10 @@ var exprFrags = [nUpdatable]runtime.Frag{
 	{}, // name has no server-side form
 	{}, // about has no server-side form
 	{}, // dataset_id has no server-side form
+	{}, // driver has no server-side form
+	{}, // dsn has no server-side form
+	{}, // connection_id has no server-side form
+	{}, // source_query has no server-side form
 	{}, // steps has no server-side form
 }
 
@@ -1373,17 +1533,21 @@ var pkFrags = [1]runtime.Frag{
 // assigned, so every other column takes its database default — which is
 // the only way a DEFAULT gen_random_uuid() can ever fire.
 const (
-	iID         uint64 = 1 << 0
-	iCreateTime uint64 = 1 << 1
-	iName       uint64 = 1 << 2
-	iTeamID     uint64 = 1 << 3
-	iAbout      uint64 = 1 << 4
-	iDatasetID  uint64 = 1 << 5
-	iSteps      uint64 = 1 << 6
-	iCreatedBy  uint64 = 1 << 7
+	iID           uint64 = 1 << 0
+	iCreateTime   uint64 = 1 << 1
+	iName         uint64 = 1 << 2
+	iTeamID       uint64 = 1 << 3
+	iAbout        uint64 = 1 << 4
+	iDatasetID    uint64 = 1 << 5
+	iDriver       uint64 = 1 << 6
+	iDsn          uint64 = 1 << 7
+	iConnectionID uint64 = 1 << 8
+	iSourceQuery  uint64 = 1 << 9
+	iSteps        uint64 = 1 << 10
+	iCreatedBy    uint64 = 1 << 11
 )
 
-const nInsertable = 8
+const nInsertable = 12
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -1393,6 +1557,10 @@ var insCols = [nInsertable]string{
 	"\"team_id\"",
 	"\"about\"",
 	"\"dataset_id\"",
+	"\"driver\"",
+	"\"dsn\"",
+	"\"connection_id\"",
+	"\"source_query\"",
 	"\"steps\"",
 	"\"created_by\"",
 }
@@ -1403,7 +1571,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"solutions\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"about\", \"dataset_id\", \"steps\", \"created_by\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"about\", \"dataset_id\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"steps\", \"created_by\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -1422,7 +1590,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"about\", \"dataset_id\", \"steps\", \"created_by\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"about\", \"dataset_id\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"steps\", \"created_by\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -1493,6 +1661,30 @@ func (m *Mut) SetDatasetID(v string) {
 	m.expr &^= dDatasetID
 }
 
+func (m *Mut) SetDriver(v string) {
+	m.row.Driver = v
+	m.dirty |= dDriver
+	m.expr &^= dDriver
+}
+
+func (m *Mut) SetDsn(v string) {
+	m.row.Dsn = v
+	m.dirty |= dDsn
+	m.expr &^= dDsn
+}
+
+func (m *Mut) SetConnectionID(v string) {
+	m.row.ConnectionID = v
+	m.dirty |= dConnectionID
+	m.expr &^= dConnectionID
+}
+
+func (m *Mut) SetSourceQuery(v string) {
+	m.row.SourceQuery = v
+	m.dirty |= dSourceQuery
+	m.expr &^= dSourceQuery
+}
+
 func (m *Mut) SetSteps(v runtime.JSON) {
 	m.row.Steps = v
 	m.dirty |= dSteps
@@ -1539,8 +1731,16 @@ func (n *Ins) insertArgs(args []any) []any {
 		case 5:
 			args = append(args, n.row.DatasetID)
 		case 6:
-			args = append(args, n.row.Steps.OrNull())
+			args = append(args, n.row.Driver)
 		case 7:
+			args = append(args, n.row.Dsn)
+		case 8:
+			args = append(args, n.row.ConnectionID)
+		case 9:
+			args = append(args, n.row.SourceQuery)
+		case 10:
+			args = append(args, n.row.Steps.OrNull())
+		case 11:
 			args = append(args, n.row.CreatedBy)
 		}
 	}
@@ -1584,6 +1784,26 @@ func (n *Ins) SetDatasetID(v string) {
 	n.set |= iDatasetID
 }
 
+func (n *Ins) SetDriver(v string) {
+	n.row.Driver = v
+	n.set |= iDriver
+}
+
+func (n *Ins) SetDsn(v string) {
+	n.row.Dsn = v
+	n.set |= iDsn
+}
+
+func (n *Ins) SetConnectionID(v string) {
+	n.row.ConnectionID = v
+	n.set |= iConnectionID
+}
+
+func (n *Ins) SetSourceQuery(v string) {
+	n.row.SourceQuery = v
+	n.set |= iSourceQuery
+}
+
 func (n *Ins) SetSteps(v runtime.JSON) {
 	n.row.Steps = v
 	n.set |= iSteps
@@ -1625,7 +1845,7 @@ var conflictSpecs = []string{
 
 // assignable is the columns target i may overwrite, given the mask.
 func assignable(i uint8, mask uint64) []string {
-	set := make([]string, 0, 4)
+	set := make([]string, 0, 8)
 	for j, bit := range assignBits[i] {
 		if mask&(1<<bit) != 0 {
 			set = append(set, assignNames[i][j])
@@ -1638,11 +1858,11 @@ func assignable(i uint8, mask uint64) []string {
 // of each column it may overwrite. An empty row is a target whose key
 // covers every updatable column.
 var assignBits = [1][]uint8{
-	{2, 4, 5, 6},
+	{2, 4, 5, 6, 7, 8, 9, 10},
 }
 
 var assignNames = [1][]string{
-	{"name", "about", "dataset_id", "steps"},
+	{"name", "about", "dataset_id", "driver", "dsn", "connection_id", "source_query", "steps"},
 }
 
 // OnConflictID upserts on the unique index over (id).
@@ -1678,10 +1898,14 @@ func joinAssign(set []string) string {
 }
 
 var assignFor = map[string]string{
-	"name":       "\"name\" = EXCLUDED.\"name\"",
-	"about":      "\"about\" = EXCLUDED.\"about\"",
-	"dataset_id": "\"dataset_id\" = EXCLUDED.\"dataset_id\"",
-	"steps":      "\"steps\" = EXCLUDED.\"steps\"",
+	"name":          "\"name\" = EXCLUDED.\"name\"",
+	"about":         "\"about\" = EXCLUDED.\"about\"",
+	"dataset_id":    "\"dataset_id\" = EXCLUDED.\"dataset_id\"",
+	"driver":        "\"driver\" = EXCLUDED.\"driver\"",
+	"dsn":           "\"dsn\" = EXCLUDED.\"dsn\"",
+	"connection_id": "\"connection_id\" = EXCLUDED.\"connection_id\"",
+	"source_query":  "\"source_query\" = EXCLUDED.\"source_query\"",
+	"steps":         "\"steps\" = EXCLUDED.\"steps\"",
 }
 
 func assignExcluded(c string) string { return assignFor[c] }
@@ -1762,7 +1986,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0xff}
+		n := Ins{row: *r, set: 0xfff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -1775,13 +1999,17 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 8)
+	args := make([]any, 0, 12)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
 	args = append(args, r.TeamID.Arg())
 	args = append(args, r.About)
 	args = append(args, r.DatasetID)
+	args = append(args, r.Driver)
+	args = append(args, r.Dsn)
+	args = append(args, r.ConnectionID)
+	args = append(args, r.SourceQuery)
 	args = append(args, r.Steps.OrNull())
 	args = append(args, r.CreatedBy)
 	rows, err := ex.Query(ctx, insertSQL, args)
@@ -1816,6 +2044,10 @@ var copyCols = []string{
 	"team_id",
 	"about",
 	"dataset_id",
+	"driver",
+	"dsn",
+	"connection_id",
+	"source_query",
 	"steps",
 	"created_by",
 }
@@ -1824,7 +2056,7 @@ var copyCols = []string{
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [8]any
+	buf  [12]any
 }
 
 func (s *rowSource) Next() bool {
@@ -1842,8 +2074,12 @@ func (s *rowSource) Values() []any {
 	s.buf[3] = r.TeamID.Ptr()
 	s.buf[4] = &r.About
 	s.buf[5] = &r.DatasetID
-	s.buf[6] = &r.Steps
-	s.buf[7] = &r.CreatedBy
+	s.buf[6] = &r.Driver
+	s.buf[7] = &r.Dsn
+	s.buf[8] = &r.ConnectionID
+	s.buf[9] = &r.SourceQuery
+	s.buf[10] = &r.Steps
+	s.buf[11] = &r.CreatedBy
 	return s.buf[:]
 }
 
@@ -1864,13 +2100,17 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0)
-	args := make([]any, 0, 8)
+	args := make([]any, 0, 12)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
 	args = append(args, r.TeamID.Arg())
 	args = append(args, r.About)
 	args = append(args, r.DatasetID)
+	args = append(args, r.Driver)
+	args = append(args, r.Dsn)
+	args = append(args, r.ConnectionID)
+	args = append(args, r.SourceQuery)
 	args = append(args, r.Steps.OrNull())
 	args = append(args, r.CreatedBy)
 	return runtime.BatchOp{SQL: st.SQL, Args: args}
@@ -2108,6 +2348,14 @@ func (m Mut) updateArgs(args []any) []any {
 		case 2:
 			args = append(args, m.row.DatasetID)
 		case 3:
+			args = append(args, m.row.Driver)
+		case 4:
+			args = append(args, m.row.Dsn)
+		case 5:
+			args = append(args, m.row.ConnectionID)
+		case 6:
+			args = append(args, m.row.SourceQuery)
+		case 7:
 			args = append(args, m.row.Steps.OrNull())
 		}
 	}
