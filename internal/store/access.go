@@ -318,6 +318,7 @@ func (s *Store) keyGrants(ctx context.Context, keyIDs ...string) (map[string][]s
 // keys are revoked and their sessions end except keepSession, since all
 // were for the old team's models.
 func (s *Store) MoveUser(ctx context.Context, id, teamID, keepSession string) error {
+	defer s.keys.forget()
 	return storm.InTx(ctx, s.ex, func(ex storm.Executor) error {
 		m := user.MutateKey(id)
 		m.SetTeamID(teamID)
@@ -342,6 +343,7 @@ func (s *Store) MoveUser(ctx context.Context, id, teamID, keepSession string) er
 
 // UpdateUser changes a user's name, access and disabled flag.
 func (s *Store) UpdateUser(ctx context.Context, id, name string, access Access, disabled bool) (User, error) {
+	defer s.keys.forget()
 	access = normalize(access)
 	err := storm.InTx(ctx, s.ex, func(ex storm.Executor) error {
 		m := user.MutateKey(id)
@@ -367,6 +369,7 @@ func (s *Store) UpdateUser(ctx context.Context, id, name string, access Access, 
 // With revokeKeys it deletes their API keys too, for an account an admin
 // resets because it may be in someone else's hands.
 func (s *Store) SetPassword(ctx context.Context, id, hash string, revokeKeys bool) error {
+	defer s.keys.forget()
 	return storm.InTx(ctx, s.ex, func(ex storm.Executor) error {
 		m := user.MutateKey(id)
 		m.SetPasswordHash(hash)
@@ -390,6 +393,7 @@ func (s *Store) SetPassword(ctx context.Context, id, hash string, revokeKeys boo
 
 // DeleteUser removes a user with their sessions and keys.
 func (s *Store) DeleteUser(ctx context.Context, id string) error {
+	defer s.keys.forget()
 	if err := user.Delete(ctx, s.ex, id); err != nil {
 		if errors.Is(err, runtime.ErrNoRow) {
 			return ErrNotFound
@@ -772,6 +776,20 @@ const lastUsedEvery = time.Minute
 
 // KeyUser returns the key with secretHash and its owner, and notes the use.
 func (s *Store) KeyUser(ctx context.Context, secretHash string) (APIKey, User, error) {
+	gen, k, u, ok := s.keys.get(secretHash)
+	if ok {
+		s.touchKey(ctx, &k)
+		return k, u, nil
+	}
+	k, u, err := s.keyUser(ctx, secretHash)
+	if err == nil {
+		s.keys.put(secretHash, gen, k, u)
+	}
+	return k, u, err
+}
+
+// keyUser reads an API key and its owner from the database.
+func (s *Store) keyUser(ctx context.Context, secretHash string) (APIKey, User, error) {
 	r, ok, err := apikey.New().Where(apikey.SecretHash.Eq(secretHash)).One(ctx, s.ex)
 	if err != nil {
 		return APIKey{}, User{}, fmt.Errorf("store: key: %w", err)
@@ -791,19 +809,28 @@ func (s *Store) KeyUser(ctx context.Context, secretHash string) (APIKey, User, e
 	if err != nil {
 		return APIKey{}, User{}, err
 	}
-	// Best effort; a failed timestamp shouldn't fail the request. Writing
-	// it on every call would make each prediction a write, and calls on
-	// one key queue for its row's lock, so it moves once a minute at most.
-	if t := now(); t.Sub(k.LastUsed) >= lastUsedEvery {
-		m := apikey.MutateKey(k.ID)
-		m.SetLastUsed(t)
-		m.Update(ctx, s.ex)
-	}
+	s.touchKey(ctx, &k)
 	return k, u, nil
+}
+
+// touchKey moves k's last use to now, at most once every lastUsedEvery.
+// Best effort; a failed timestamp shouldn't fail the request. Writing
+// it on every call would make each prediction a write, and calls on
+// one key queue for its row's lock.
+func (s *Store) touchKey(ctx context.Context, k *APIKey) {
+	t := now()
+	if t.Sub(k.LastUsed) < lastUsedEvery || !s.keys.used(k.ID, t) {
+		return
+	}
+	k.LastUsed = t
+	m := apikey.MutateKey(k.ID)
+	m.SetLastUsed(t)
+	m.Update(ctx, s.ex)
 }
 
 // DeleteAPIKey removes one of userID's keys.
 func (s *Store) DeleteAPIKey(ctx context.Context, userID, id string) error {
+	defer s.keys.forget()
 	ok, err := apikey.New().Where(apikey.ID.Eq(id), apikey.UserID.Eq(userID)).Exists(ctx, s.ex)
 	if err != nil {
 		return fmt.Errorf("store: delete key: %w", err)

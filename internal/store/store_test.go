@@ -217,8 +217,16 @@ func TestUsersSessionsAndKeys(t *testing.T) {
 	if _, err := s.CreateTeam(ctx, "Other"); !errors.Is(err, ErrTeamNameTaken) {
 		t.Fatalf("duplicate team: %v", err)
 	}
+	if _, _, err := s.KeyUser(ctx, "secret-hash"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.MoveUser(ctx, u.ID, tm.ID, keep.ID); err != nil {
 		t.Fatal(err)
+	}
+	// The key was used a moment ago, so it was kept; moving its owner
+	// ends it at once all the same.
+	if _, _, err := s.KeyUser(ctx, "secret-hash"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("key of a moved user: %v", err)
 	}
 	moved, _ := s.GetUser(ctx, u.ID)
 	keys, _ := s.ListAPIKeys(ctx, u.ID)

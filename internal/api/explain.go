@@ -34,6 +34,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/runtime"
+	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 )
@@ -288,7 +289,11 @@ func (e *explainer) values(ctx context.Context, masks []uint64, mix func(uint64)
 	for range min(explainAsk, len(masks)) {
 		wg.Go(func() {
 			for m := range work {
-				v, _, err := e.value(ctx, mix(m), k)
+				var v float64
+				var err error
+				if p := safe.Run(nil, "explaining an answer", func() { v, _, err = e.value(ctx, mix(m), k) }); p != nil {
+					err = p
+				}
 				mu.Lock()
 				if err != nil && first == nil {
 					first = err

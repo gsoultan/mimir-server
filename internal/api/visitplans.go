@@ -36,6 +36,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/dbsource"
 	"github.com/gsoultan/mimir-server/internal/forecast"
+	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/visit"
@@ -1078,7 +1079,11 @@ func (s *Service) runVisitPlan(ctx context.Context, plan store.VisitPlan) {
 				return true
 			}
 			var err error
-			out, err = s.makePlan(ctx, planInput{settings: plan.Settings, model: model, forecast: fcast, solution: sol, customers: customers, salespeople: people, daysOff: daysOff, now: time.Now(), progress: progress})
+			if p := safe.Run(s.log, "visit plan "+plan.ID, func() {
+				out, err = s.makePlan(ctx, planInput{settings: plan.Settings, model: model, forecast: fcast, solution: sol, customers: customers, salespeople: people, daysOff: daysOff, now: time.Now(), progress: progress})
+			}); p != nil {
+				err = planFailure(panicFailure)
+			}
 			var pf planFailure
 			switch {
 			case errors.As(err, &pf):

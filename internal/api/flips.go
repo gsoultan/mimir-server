@@ -28,6 +28,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/runtime"
+	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/schema"
 )
 
@@ -169,7 +170,11 @@ func (e *explainer) chances(ctx context.Context, rows []map[string]string) ([][]
 	for range min(explainAsk, len(rows)) {
 		wg.Go(func() {
 			for i := range work {
-				_, p, err := e.value(ctx, rows[i], -1)
+				var p []float32
+				var err error
+				if r := safe.Run(nil, "explaining an answer", func() { _, p, err = e.value(ctx, rows[i], -1) }); r != nil {
+					err = r
+				}
 				mu.Lock()
 				if err != nil && first == nil {
 					first = err

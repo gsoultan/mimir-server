@@ -169,6 +169,7 @@ type Store struct {
 	box     *secret.Box
 	sealed  int // plaintext secrets Open sealed in place
 	adopted int // saved connections Open made for typed-in ones
+	keys    keyCache
 }
 
 // Pool limits used unless the database URL sets its own pool_* options.

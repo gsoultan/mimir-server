@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	_ "time/tzdata" // plans read dates in the customers' time zone, on any host
 
@@ -33,6 +34,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/ask"
 	"github.com/gsoultan/mimir-server/internal/forecast"
 	"github.com/gsoultan/mimir-server/internal/runtime"
+	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/visit"
 )
@@ -615,7 +617,9 @@ func (s *Service) askAll(ctx context.Context, pm planModel, header []string, cs 
 		for range min(scoringAsk, end-start) {
 			wg.Go(func() {
 				for i := range next {
-					ask1(&cs[i])
+					if safe.Run(s.log, "asking about a customer", func() { ask1(&cs[i]) }) != nil {
+						cs[i].failed = true
+					}
 				}
 			})
 		}
@@ -892,10 +896,15 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 	var mu sync.Mutex
 	finished := int64(0)
 	stopped := false
+	var crashed atomic.Bool
 	for range min(max(goruntime.NumCPU(), 1), 4, len(people)) {
 		done.Go(func() {
 			for i := range next {
-				out[i], chance[i][0], chance[i][1] = planOne(people[i], byPerson[i], dates, off.leave[people[i].ID], set, pm.likely(), (cValue >= 0 && in.solution == nil) || in.forecast != nil)
+				if safe.Run(s.log, "planning a salesperson's visits", func() {
+					out[i], chance[i][0], chance[i][1] = planOne(people[i], byPerson[i], dates, off.leave[people[i].ID], set, pm.likely(), (cValue >= 0 && in.solution == nil) || in.forecast != nil)
+				}) != nil {
+					crashed.Store(true)
+				}
 				out[i].Detail.Target, out[i].Detail.Sold, out[i].Detail.Behind = targets[i].target, targets[i].sold, targets[i].behind
 				byPerson[i] = nil
 				mu.Lock()
@@ -920,6 +929,9 @@ func (s *Service) makePlan(ctx context.Context, in planInput) (planOutcome, erro
 	}
 	if stopped {
 		return planOutcome{}, errPlanStopped
+	}
+	if crashed.Load() {
+		return planOutcome{}, planFailure(panicFailure)
 	}
 
 	var planned, all float64

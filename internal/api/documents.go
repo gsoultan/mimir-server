@@ -38,6 +38,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/docread"
 	"github.com/gsoultan/mimir-server/internal/runtime"
+	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/vecindex"
@@ -774,11 +775,11 @@ func (ix *index) buildGraph() {
 			ix.inGraph = append(ix.inGraph, i)
 		}
 	}
-	go func() {
+	go safe.Run(nil, "building a search index", func() {
 		if g := vecindex.Build(ctx, vecs, norms); g != nil {
 			ix.graph.Store(g)
 		}
-	}()
+	})
 }
 
 // indexCache keeps the embeddings of the collections searched last.

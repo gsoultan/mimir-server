@@ -34,6 +34,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/obs"
 	"github.com/gsoultan/mimir-server/internal/runtime"
+	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/training"
@@ -247,7 +248,7 @@ func (p *Pool) Serve(ctx context.Context, stream *connect.BidiStream[mimirv1.Lin
 		return err
 	}
 	if p.OnLink != nil {
-		go p.OnLink(w.ID)
+		go safe.Run(nil, "handing a worker its models", func() { p.OnLink(w.ID) })
 	}
 	// Receive blocks until the worker says something or the stream ends,
 	// so it runs on its own goroutine and the loop below can give up on a
