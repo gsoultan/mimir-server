@@ -516,7 +516,7 @@ func (s *Service) GetSolution(ctx context.Context, req *connect.Request[mimirv1.
 		return nil, err
 	}
 	// The newest run is read before the newest result, so a run that
-	// finishes in between is never shown as done without its result.
+	// finishes in between never shows as done next to an older result.
 	latest := s.latestOf(ctx, sol.ID)
 	result := s.resultRun(ctx, sol.ID)
 	res := &mimirv1.GetSolutionResponse{Solution: s.solutionProto(ctx, sol, latest, result)}
