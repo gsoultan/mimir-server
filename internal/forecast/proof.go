@@ -73,7 +73,7 @@ func (h *History) Backtest(today, delay int) ([]BackRow, error) {
 				continue
 			}
 			orders, amount := c.window(day, ProofWindow)
-			rows = append(rows, BackRow{ID: id, Day: day, F: h.describe(c, day, ProofWindow, c.At(day)), Ordered: orders > 0, Amount: amount})
+			rows = append(rows, BackRow{ID: id, Day: day, F: h.describe(c, day, ProofWindow, c.AtWith(day, h.Look)), Ordered: orders > 0, Amount: amount})
 		}
 	}
 	if len(rows) < 50 {

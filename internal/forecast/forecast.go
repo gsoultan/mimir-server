@@ -61,6 +61,37 @@ const (
 // FeatureColumns are the columns a customer is described by, in order.
 var FeatureColumns = []string{ColSinceOrder, ColGap, ColOrders30, ColOrders90, ColTotal90, ColAvgAmount, ColTrend, ColDue, ColSinceVisit, ColVisits30, ColVisitNoOrder, ColLastYear}
 
+// Lookback says how many days back a customer's numbers look: Recent
+// for orders_last_30d and visits_last_30d, Longer for orders_last_90d,
+// order_total_last_90d and visits_without_order_90d (and the trend, the
+// Longer days against the Longer before them), and Average for the
+// average order and the days between orders. 0 is the default.
+type Lookback struct {
+	Recent, Longer, Average int
+}
+
+// DefaultLookback is how far back the numbers look unless told.
+var DefaultLookback = Lookback{Recent: 30, Longer: 90, Average: 365}
+
+// Days is l with each 0 as the default.
+func (l Lookback) Days() Lookback {
+	return Lookback{Recent: cmp.Or(l.Recent, 30), Longer: cmp.Or(l.Longer, 90), Average: cmp.Or(l.Average, 365)}
+}
+
+// Check says why l can't be used, for people; nil when it can.
+func (l Lookback) Check() error {
+	d := l.Days()
+	switch {
+	case d.Recent < 7 || d.Recent > 180:
+		return fmt.Errorf("the recent window is %d days; pick 7 to 180", d.Recent)
+	case d.Longer <= d.Recent || d.Longer > 365:
+		return fmt.Errorf("the longer window is %d days; pick more than the recent %d, up to 365", d.Longer, d.Recent)
+	case d.Average < 30 || d.Average > 730:
+		return fmt.Errorf("the average looks back %d days; pick 30 to 730", d.Average)
+	}
+	return nil
+}
+
 // Windows are the window lengths examples are made for, in days; a model
 // taught on them answers for any window from 1 to 31 days.
 var Windows = []int{1, 2, 3, 5, 7, 10, 14, 21, 31}
@@ -136,6 +167,9 @@ type History struct {
 	// DaysOff are the days nobody works, and one salesperson's leave, a
 	// days-off list gave, past and coming; nil without one.
 	DaysOff []DayOff
+
+	// Look is how far back customers' numbers look; zero is the default.
+	Look Lookback
 
 	mu    sync.Mutex
 	pairs *together // made on the first Suggest
@@ -451,20 +485,57 @@ type Features struct {
 	// each up to 60.
 	WorkDays, ToDayOff, SinceDayOff float64
 	daysOff                         bool
+
+	// look is how far back the numbers looked, which names their columns.
+	look Lookback
 }
 
 // Columns are the columns f gives a model: FeatureColumns, the promo
 // columns with a promo list, and the days-off columns with a days-off
 // list.
 func (f Features) Columns() []string {
-	return modelColumns(f.promos, f.daysOff)
+	return modelColumns(f.promos, f.daysOff, f.look)
 }
 
-func modelColumns(promos, daysOff bool) []string {
-	if !promos && !daysOff {
+// LookColumns are FeatureColumns named for l: a window other than the
+// default says its days, as orders_last_45d.
+func LookColumns(l Lookback) []string {
+	l = l.Days()
+	if l == DefaultLookback {
 		return FeatureColumns
 	}
 	cols := slices.Clone(FeatureColumns)
+	for i, c := range cols {
+		switch c {
+		case ColOrders30:
+			cols[i] = fmt.Sprintf("orders_last_%dd", l.Recent)
+		case ColVisits30:
+			cols[i] = fmt.Sprintf("visits_last_%dd", l.Recent)
+		case ColOrders90:
+			cols[i] = fmt.Sprintf("orders_last_%dd", l.Longer)
+		case ColTotal90:
+			cols[i] = fmt.Sprintf("order_total_last_%dd", l.Longer)
+		case ColVisitNoOrder:
+			cols[i] = fmt.Sprintf("visits_without_order_%dd", l.Longer)
+		case ColAvgAmount:
+			if l.Average != DefaultLookback.Average {
+				cols[i] = fmt.Sprintf("avg_order_amount_%dd", l.Average)
+			}
+		case ColGap:
+			if l.Average != DefaultLookback.Average {
+				cols[i] = fmt.Sprintf("avg_days_between_orders_%dd", l.Average)
+			}
+		}
+	}
+	return cols
+}
+
+func modelColumns(promos, daysOff bool, l Lookback) []string {
+	base := LookColumns(l)
+	if !promos && !daysOff {
+		return base
+	}
+	cols := slices.Clone(base)
 	if promos {
 		cols = append(cols, PromoColumns...)
 	}
@@ -498,9 +569,14 @@ func (f Features) Map() map[string]string {
 
 func num(v float64) string { return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64) }
 
-// At describes c on day day, from orders and visits before it.
-func (c *Customer) At(day int) Features {
-	f := Features{SinceOrder: never, Gap: never, SinceVisit: never}
+// At describes c on day day, from orders and visits before it, looking
+// back the default number of days.
+func (c *Customer) At(day int) Features { return c.AtWith(day, DefaultLookback) }
+
+// AtWith describes c on day day, looking back as l says.
+func (c *Customer) AtWith(day int, l Lookback) Features {
+	l = l.Days()
+	f := Features{SinceOrder: never, Gap: never, SinceVisit: never, look: l}
 	last, count, sum := -1, 0, 0.0
 	firstYear := -1
 	for _, o := range c.Orders {
@@ -508,13 +584,13 @@ func (c *Customer) At(day int) Features {
 			break
 		}
 		ago := day - o.Day
-		if ago <= 30 {
+		if ago <= l.Recent {
 			f.Orders30++
 		}
-		if ago <= 90 {
+		if ago <= l.Longer {
 			f.Orders90++
 			f.Total90 += o.Amount
-		} else if ago <= 180 {
+		} else if ago <= 2*l.Longer {
 			f.Before90 += o.Amount
 		}
 		if ago <= 180 {
@@ -525,6 +601,8 @@ func (c *Customer) At(day int) Features {
 		}
 		if ago <= 365 {
 			f.Orders365++
+		}
+		if ago <= l.Average {
 			count++
 			sum += o.Amount
 			if firstYear < 0 {
@@ -548,7 +626,7 @@ func (c *Customer) At(day int) Features {
 	switch {
 	case f.Before90 > 0:
 		f.Trend = math.Max(-100, math.Min(300, (f.Total90-f.Before90)/f.Before90*100))
-	case f.Total90 > 0 && c.ordersBefore(day-90):
+	case f.Total90 > 0 && c.ordersBefore(day-l.Longer):
 		f.Trend = 100
 	}
 	for _, v := range c.Visits {
@@ -557,10 +635,10 @@ func (c *Customer) At(day int) Features {
 		}
 		ago := day - v.Day
 		f.SinceVisit = float64(min(ago, never))
-		if ago <= 30 {
+		if ago <= l.Recent {
 			f.Visits30++
 		}
-		if ago <= 90 && !c.orderedOn(v) {
+		if ago <= l.Longer && !c.orderedOn(v) {
 			f.VisitNoOrder++
 		}
 	}

@@ -1,7 +1,7 @@
 import { Badge, Card, Group, Text, ThemeIcon } from "@mantine/core";
 import {
   IconArrowRight, IconBooks, IconBrandGolang, IconCategory, IconChartDots3, IconChartLine, IconFileUpload, IconHeartHandshake, IconListNumbers,
-  IconMessageChatbot, IconRoute, IconScan, IconShoppingCart, IconTable, IconToggleRight, IconTargetArrow, IconZoomExclamation, IconUserDollar, IconActivity, IconAdjustmentsHorizontal, IconSortDescending, IconMap2, IconMessages, IconTextScan2, IconPolygon, type Icon,
+  IconMessageChatbot, IconRoute, IconScan, IconTable, IconToggleRight, IconTargetArrow, IconZoomExclamation, IconUserDollar, IconActivity, IconAdjustmentsHorizontal, IconSortDescending, IconMap2, IconMessages, IconTextScan2, IconPolygon, type Icon,
 } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 
@@ -51,23 +51,6 @@ export function GoalCard({ id, title, example, ready, how }: { id: GoalId; title
       <Text fw={700}>{title}</Text>
       <Text size="sm" c="dimmed">{example}</Text>
       <Text size="xs" c="teal.8" fw={600} mt="xs" className="hidden sm:block">{how}</Text>
-    </Card>
-  );
-}
-
-// OrderForecastCard is the goal for an order forecast: for each customer,
-// how likely they are to order soon, and how much. It learns from orders
-// and visits and is built in its own steps, not from one table.
-export function OrderForecastCard() {
-  return (
-    <Card withBorder radius="lg" padding="md" className="h-full transition-colors hover:border-[var(--mantine-color-teal-6)]">
-      <Group justify="space-between" align="flex-start" mb="xs" wrap="nowrap">
-        <ThemeIcon variant="light" size={38} radius="md"><IconShoppingCart size={22} /></ThemeIcon>
-        <div className="hidden sm:block"><ReadyBadge ready="ready" /></div>
-      </Group>
-      <Text fw={700}>{t("Who will order, and how much")}</Text>
-      <Text size="sm" c="dimmed">{t("Which customers will order this week?")}</Text>
-      <Text size="xs" c="teal.8" fw={600} mt="xs" className="hidden sm:block">{t("Each customer, from orders and visits")}</Text>
     </Card>
   );
 }

@@ -29,7 +29,7 @@ export const groups: NavGroup[] = [
   {
     label: t("Models"),
     items: [
-      { to: "/models", label: t("Models"), short: t("Models"), icon: IconBox, also: ["/templates", "/benchmarks", "/visits/forecasts"] },
+      { to: "/models", label: t("Models"), short: t("Models"), icon: IconBox, also: ["/templates", "/benchmarks"] },
       { to: "/try", label: t("Try a model"), short: t("Try"), icon: IconMessageCircle, also: ["/scoring"] },
       { to: "/training", label: t("Training"), short: t("Train"), icon: IconSchool, needs: "models.write" },
     ],
@@ -80,8 +80,6 @@ export const aboutItem: NavItem = { to: "/about", label: t("About mimir"), short
 export const nav: NavItem[] = [...menuItems, ...extra, settingsItem, deviceItem, aboutItem];
 
 export function isActive(path: string, item: NavItem) {
-  // Order forecasts are models; their pages sit under /visits/forecasts.
-  if ((item.to === "/visits" || item.to === "/solutions") && path.startsWith("/visits/forecasts")) return false;
   const match = (to: string) => (to === "/" ? path === "/" : path === to || path.startsWith(to + "/"));
   if (item.to === "/models" && ["/models/build", "/models/teach", "/models/new", "/models/finetune"].some((p) => path.startsWith(p))) return false;
   return match(item.to) || (item.also ?? []).some(match);

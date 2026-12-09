@@ -122,6 +122,9 @@ func (s *Service) planSettings(ctx context.Context, msg *mimirv1.VisitPlanSettin
 		if err != nil {
 			return planSources{}, err
 		}
+		if fc.Single() {
+			return planSources{}, invalid("%s is one model taught from orders, not an order forecast. Ask it in a solution, and rank by the solution.", fc.Name)
+		}
 		f, why := s.planForecastOf(ctx, fc)
 		if why != "" {
 			return planSources{}, connect.NewError(connect.CodeFailedPrecondition, errors.New(why))
