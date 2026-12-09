@@ -1,15 +1,16 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Badge, Button, Group, Loader, SegmentedControl, Select, Stack, Text, TextInput } from "@mantine/core";
-import { IconAlertCircle, IconPlus, IconTrash } from "@tabler/icons-react";
+import { ActionIcon, Alert, Badge, Button, Group, Loader, Select, Stack, Text, TextInput } from "@mantine/core";
+import { IconAlertCircle, IconDatabase, IconKeyboard, IconPlus, IconSparkles, IconTable, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 
 import { message } from "../api/client";
 import { SolutionRowsSchema, SolutionService, type SolutionList } from "../api/gen/mimir/v1/solution_pb";
 import { DatasetKind } from "../api/gen/mimir/v1/training_pb";
 import { listDatasets, listSolutions } from "../api/queries";
 import { t } from "../i18n";
+import { Choices } from "./Choices";
 import { ConnectionPicker } from "./Connections";
 import { CsvDrop, type CsvFile } from "./CsvDrop";
 import { QueryEditor } from "./QueryBuilder";
@@ -117,12 +118,12 @@ export function ListSource({ value: l, onChange, typedHeader, typedLabels, canCo
   const solutions = (sols?.solutions ?? []).filter((s) => s.id !== exclude).map((s) => ({ value: s.id, label: s.name }));
   return (
     <Stack gap="sm">
-      <SegmentedControl fullWidth value={l.source} onChange={(v) => set({ source: v as ExtraList["source"] })} data={[
-        ...(typedHeader.length ? [{ value: "typed", label: t("Type them") }] : []),
-        { value: "upload", label: t("Upload a file") },
-        ...(canConnect || l.source === "query" ? [{ value: "query", label: t("From a database") }] : []),
-        { value: "dataset", label: t("A table here") },
-        { value: "solution", label: t("A solution's result") },
+      <Choices label={t("Where the rows come from")} value={l.source} onChange={(v) => set({ source: v as ExtraList["source"] })} data={[
+        ...(typedHeader.length ? [{ value: "typed", label: t("Type them"), icon: IconKeyboard }] : []),
+        { value: "upload", label: t("Upload a file"), icon: IconUpload },
+        ...(canConnect || l.source === "query" ? [{ value: "query", label: t("From a database"), icon: IconDatabase }] : []),
+        { value: "dataset", label: t("A table here"), icon: IconTable },
+        { value: "solution", label: t("A solution's result"), icon: IconSparkles },
       ]} />
       {l.source === "typed" && <TypedRows header={typedLabels} rows={l.typed} onChange={(typed) => set({ typed })} />}
       {l.source === "upload" && (
@@ -171,20 +172,23 @@ function TypedRows({ header, rows, onChange }: { header: string[]; rows: string[
     onChange([...shown.slice(0, i), ...lines.map((c) => header.map((_, m) => c[m] ?? "")), ...shown.slice(i + 1)]);
     return true;
   };
-  const cols = `repeat(${header.length}, minmax(0, 1fr)) auto`;
+  // On a phone each row's fields stack, each saying what it is; wider,
+  // they line up under one header.
+  const cols = { "--cols": `repeat(${header.length}, minmax(0, 1fr)) auto` } as CSSProperties;
+  const grid = "grid gap-2 sm:[grid-template-columns:var(--cols)]";
   return (
     <Stack gap={6}>
-      <div className="grid gap-2" style={{ gridTemplateColumns: cols }}>
+      <div className={`hidden sm:grid ${grid}`} style={cols}>
         {header.map((h) => <Text key={h} size="xs" fw={600} c="dimmed">{h}</Text>)}
         <span />
       </div>
       {shown.map((r, i) => (
-        <div key={i} className="grid items-center gap-2" style={{ gridTemplateColumns: cols }}>
+        <div key={i} className={`${grid} items-center rounded-md max-sm:border max-sm:border-[var(--mantine-color-default-border)] max-sm:p-2`} style={cols}>
           {header.map((h, j) => (
-            <TextInput key={h} size="sm" aria-label={h} value={r[j] ?? ""} onChange={(e) => setAt(i, j, e.currentTarget.value)}
+            <TextInput key={h} size="sm" aria-label={h} placeholder={h} value={r[j] ?? ""} onChange={(e) => setAt(i, j, e.currentTarget.value)}
               onPaste={(e) => { if (paste(i, e.clipboardData.getData("text"))) e.preventDefault(); }} />
           ))}
-          <ActionIcon variant="subtle" color="gray" aria-label={t("Remove this row")} onClick={() => onChange(shown.filter((_, k) => k !== i))}><IconTrash size={14} /></ActionIcon>
+          <ActionIcon variant="subtle" color="gray" className="max-sm:justify-self-end" aria-label={t("Remove this row")} onClick={() => onChange(shown.filter((_, k) => k !== i))}><IconTrash size={14} /></ActionIcon>
         </div>
       ))}
       <Group justify="space-between">

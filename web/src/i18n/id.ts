@@ -5202,4 +5202,5 @@ export const id: Record<string, string> = {
   "a customer": "pelanggan",
   "Order chance": "Peluang pesanan",
   "Will order": "Akan memesan",
+  "Where the rows come from": "Asal baris-barisnya",
 };

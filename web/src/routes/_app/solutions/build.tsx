@@ -1,6 +1,6 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, NumberInput, SegmentedControl, Select, Stack, Stepper, Switch, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
-import { IconAlertCircle, IconArrowLeft, IconArrowRight, IconCheck, IconCircleCheck, IconCircleDashed, IconCube, IconMath, IconPlus, IconSparkles, IconTrash, IconBolt } from "@tabler/icons-react";
+import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, NumberInput, Progress, Select, Stack, Stepper, Switch, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
+import { IconAlertCircle, IconArrowLeft, IconDatabase, IconTable, IconUpload, IconArrowRight, IconCheck, IconCircleCheck, IconCircleDashed, IconCube, IconMath, IconPlus, IconSparkles, IconTrash, IconBolt } from "@tabler/icons-react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -10,6 +10,7 @@ import { message } from "../../../api/client";
 import { SolutionService, type CheckSolutionResponse, type ModelFit, type SolutionResult, type TrySolutionResponse } from "../../../api/gen/mimir/v1/solution_pb";
 import { DatasetKind } from "../../../api/gen/mimir/v1/training_pb";
 import { getSolution, listConnections, listDatasets, listModels, listSolutions, listVisitForecasts, whoAmI } from "../../../api/queries";
+import { Choices } from "../../../components/Choices";
 import { ConnectionPicker } from "../../../components/Connections";
 import { CsvDrop, type CsvFile } from "../../../components/CsvDrop";
 import { Page } from "../../../components/Page";
@@ -264,11 +265,22 @@ function Build() {
       intro={t("A list of anything, your models' answers about each row, and how to put them together. Nothing here assumes sales: machines, invoices, students and shipments all work the same way.")}
     >
       {saveError && <Alert color="red" icon={<IconAlertCircle />}>{message(saveError)}</Alert>}
-      <Card withBorder padding="md" radius="lg">
+      <Card withBorder padding="md" radius="lg" className="sm:hidden">
+        <Group justify="space-between" mb={6}>
+          <Text fw={650}>{stepsShown[at]!.title}</Text>
+          <Text size="sm" c="dimmed">{t("Step {n} of {m}", { n: at + 1, m: stepsShown.length })}</Text>
+        </Group>
+        <Progress value={((at + 1) / stepsShown.length) * 100} size="sm" aria-label={t("Step {n} of {m}", { n: at + 1, m: stepsShown.length })} />
+      </Card>
+      <Card withBorder padding="md" radius="lg" className="hidden sm:block">
         <Stepper active={at} onStepClick={setActive} size="sm" iconSize={32} allowNextStepsSelect={hasRows}
-          styles={{ steps: { flexWrap: "wrap", rowGap: 12 }, separator: { minWidth: 12 } }}>
+          // Seven steps don't fit in a row with every name: on narrower
+          // screens only the step you are on shows its name, and the rest
+          // keep theirs as a tooltip, so the row never breaks.
+          styles={{ steps: { flexWrap: "nowrap" }, separator: { minWidth: 8 } }}
+          classNames={stepsShown.length > 4 ? { step: "[&:not([data-progress])_.mantine-Stepper-stepBody]:max-2xl:hidden" } : undefined}>
           {stepsShown.map((st, i) => (
-            <Stepper.Step key={i} label={st.title} description={stepsShown.length > 4 ? undefined : st.hint} completedIcon={<IconCheck size={16} />}
+            <Stepper.Step key={i} label={st.title} title={st.title} description={stepsShown.length > 4 ? undefined : st.hint} completedIcon={<IconCheck size={16} />}
               color={i < at && !stepDone[i] ? "orange" : undefined} />
           ))}
         </Stepper>
@@ -284,10 +296,10 @@ function Build() {
                     <TextInput {...below} label={t("Each row is")} description={t("A word for one row, used in the steps that follow.")} placeholder={t("a machine, an invoice, a student…")} value={about} onChange={(e) => setAbout(e.currentTarget.value)} maxLength={80} />
                     <TextInput {...below} label={t("Name")} description={t("What the solution is called in your list of solutions.")} placeholder={t("Machine health")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} />
                   </div>
-                  <SegmentedControl value={source} onChange={(v) => setSource(v as Source)} data={[
-                    { value: "upload", label: t("Upload a file") },
-                    ...(canConnect || source === "query" ? [{ value: "query", label: t("From a database") }] : []),
-                    { value: "dataset", label: t("A table already here") },
+                  <Choices label={t("Where the rows come from")} value={source} onChange={(v) => setSource(v as Source)} data={[
+                    { value: "upload", label: t("Upload a file"), icon: IconUpload },
+                    ...(canConnect || source === "query" ? [{ value: "query", label: t("From a database"), icon: IconDatabase }] : []),
+                    { value: "dataset", label: t("A table already here"), icon: IconTable },
                   ]} />
                   {source === "upload" && (
                     <CsvDrop file={file} onFile={setFile} sheets hint={editing?.source === "upload" ? t("Keeps the file you uploaded before. Drop a new one to replace it.") : t("A .csv or .xlsx file with a header row.")} />
@@ -479,7 +491,7 @@ function ScheduleCard({ value: sc, onChange, solutions }: { value: Schedule; onC
           <Text fw={650}>{t("Keep it up to date")}</Text>
           <Text size="sm" c="dimmed">{t("Run it again on its own, so its result is fresh when people open it. A list from a database is read again on every run.")}</Text>
         </div>
-        <SegmentedControl value={sc.every} onChange={(every) => set({ every })} data={[
+        <Choices label={t("Keep it up to date")} value={sc.every} onChange={(every) => set({ every })} min={130} data={[
           { value: "", label: t("When I ask") }, { value: "hour", label: t("Every hour") }, { value: "day", label: t("Every day") }, { value: "week", label: t("Every week") },
         ]} />
         <div className="grid items-start gap-3 sm:grid-cols-2">
