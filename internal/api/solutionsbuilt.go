@@ -309,9 +309,15 @@ func (s *Service) solutionProto(ctx context.Context, sol store.Solution, latest,
 	if result != nil {
 		out.Result = runProto(*result)
 	}
-	if sol.Upload() {
+	switch {
+	case sol.FromQuery():
+		out.Source, out.SourceDetail, out.ConnectionId, out.Query = "query", sol.Driver, sol.ConnectionID, sol.Query
+		if c, err := s.store.GetConnection(ctx, sol.ConnectionID); err == nil {
+			out.SourceDetail = c.Name
+		}
+	case sol.Upload():
 		out.Source, out.SourceDetail = "upload", "an uploaded file"
-	} else {
+	default:
 		out.Source, out.SourceDetail = "dataset", "a deleted dataset"
 		if d, err := s.store.GetDataset(ctx, sol.DatasetID); err == nil {
 			out.SourceDetail = d.Name
@@ -540,7 +546,7 @@ func (s *Service) CreateSolution(ctx context.Context, req *connect.Request[mimir
 		return nil, err
 	}
 	if req.Msg.GetRows() == nil {
-		return nil, invalid("Give the rows: a CSV or Excel file, or a table dataset.")
+		return nil, invalid("Give the rows: a CSV or Excel file, a table dataset, or a query.")
 	}
 	rows, upload, datasetID, source, err := s.requestRows(ctx, req.Msg.GetRows(), "")
 	if err != nil {
@@ -556,7 +562,13 @@ func (s *Service) CreateSolution(ctx context.Context, req *connect.Request[mimir
 	if _, _, _, err := s.checkPlan(ctx, rows, st, ""); err != nil {
 		return nil, err
 	}
-	sol, run, err := s.store.CreateSolution(ctx, store.Solution{Name: name, About: about, DatasetID: datasetID, Steps: st, CreatedBy: p.Actor(), TeamID: p.Team()}, upload)
+	sol := store.Solution{Name: name, About: about, DatasetID: datasetID, Steps: st, CreatedBy: p.Actor(), TeamID: p.Team()}
+	if fromQuery(req.Msg.GetRows()) {
+		if err := s.querySource(ctx, req.Msg.GetRows(), &sol); err != nil {
+			return nil, err
+		}
+	}
+	sol, run, err := s.store.CreateSolution(ctx, sol, upload)
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
@@ -579,15 +591,16 @@ func (s *Service) UpdateSolution(ctx context.Context, req *connect.Request[mimir
 	if sol.Name, sol.About, err = solutionFields(req.Msg.GetName(), req.Msg.GetAbout()); err != nil {
 		return nil, err
 	}
-	newRows := req.Msg.GetRows() != nil && (len(req.Msg.GetRows().GetCsv()) > 0 || req.Msg.GetRows().GetDatasetId() != "")
+	in := req.Msg.GetRows()
+	newRows := len(in.GetCsv()) > 0 || in.GetDatasetId() != "" || fromQuery(in)
 	var rows, upload []byte
 	if newRows {
-		if rows, upload, sol.DatasetID, _, err = s.requestRows(ctx, req.Msg.GetRows(), ""); err != nil {
+		if rows, upload, sol.DatasetID, _, err = s.requestRows(ctx, in, ""); err != nil {
 			return nil, err
 		}
 	} else {
 		var failure string
-		if rows, failure = s.storedRows(sol); failure != "" {
+		if rows, failure = s.storedRows(ctx, sol); failure != "" {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(failure))
 		}
 	}
@@ -599,6 +612,14 @@ func (s *Service) UpdateSolution(ctx context.Context, req *connect.Request[mimir
 	}
 	if _, _, _, err := s.checkPlan(ctx, rows, sol.Steps, sol.ID); err != nil {
 		return nil, err
+	}
+	if newRows {
+		sol.Driver, sol.DSN, sol.ConnectionID, sol.Query = "", "", "", ""
+		if fromQuery(in) {
+			if err := s.querySource(ctx, in, &sol); err != nil {
+				return nil, err
+			}
+		}
 	}
 	run, err := s.store.UpdateSolution(ctx, sol, newRows, upload, p.Actor())
 	switch {

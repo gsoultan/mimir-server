@@ -1954,7 +1954,11 @@ type Dataset struct {
 	Storage *StorageSource `protobuf:"bytes,18,opt,name=storage,proto3" json:"storage,omitempty"`
 	// made_from is the dataset these rows were made up like (see
 	// MakeRows), by id; empty for real rows.
-	MadeFrom      string `protobuf:"bytes,19,opt,name=made_from,json=madeFrom,proto3" json:"made_from,omitempty"`
+	MadeFrom string `protobuf:"bytes,19,opt,name=made_from,json=madeFrom,proto3" json:"made_from,omitempty"`
+	// made_for says the rows were made inside mimir to teach something
+	// rather than brought by a person: "forecast" for the examples an order
+	// forecast taught its two models with. Empty for everything else.
+	MadeFor       string `protobuf:"bytes,20,opt,name=made_for,json=madeFor,proto3" json:"made_for,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2118,6 +2122,13 @@ func (x *Dataset) GetStorage() *StorageSource {
 func (x *Dataset) GetMadeFrom() string {
 	if x != nil {
 		return x.MadeFrom
+	}
+	return ""
+}
+
+func (x *Dataset) GetMadeFor() string {
+	if x != nil {
+		return x.MadeFor
 	}
 	return ""
 }
@@ -7982,7 +7993,7 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\fmin_new_rows\x18\x03 \x01(\x03R\n" +
 	"minNewRows\"4\n" +
 	"\x11SetRepeatResponse\x12\x1f\n" +
-	"\x03job\x18\x01 \x01(\v2\r.mimir.v1.JobR\x03job\"\x83\x05\n" +
+	"\x03job\x18\x01 \x01(\v2\r.mimir.v1.JobR\x03job\"\x9e\x05\n" +
 	"\aDataset\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12)\n" +
@@ -8006,7 +8017,8 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\rnumber_target\x18\x10 \x01(\bR\fnumberTarget\x12\x18\n" +
 	"\askipped\x18\x11 \x01(\x03R\askipped\x121\n" +
 	"\astorage\x18\x12 \x01(\v2\x17.mimir.v1.StorageSourceR\astorage\x12\x1b\n" +
-	"\tmade_from\x18\x13 \x01(\tR\bmadeFrom\"s\n" +
+	"\tmade_from\x18\x13 \x01(\tR\bmadeFrom\x12\x19\n" +
+	"\bmade_for\x18\x14 \x01(\tR\amadeFor\"s\n" +
 	"\rStorageSource\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1a\n" +
 	"\bendpoint\x18\x02 \x01(\tR\bendpoint\x12\x16\n" +

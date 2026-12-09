@@ -109,7 +109,8 @@ message ConnectionSettings {
 
 // ConnectionUse is one thing that reads through a connection.
 message ConnectionUse {
-  // kind is "dataset", "scoring", "visit_plan" or "visit_forecast".
+  // kind is "dataset", "scoring", "visit_plan", "visit_forecast" or
+  // "solution".
   string kind = 1;
   string id = 2;
   string name = 3;

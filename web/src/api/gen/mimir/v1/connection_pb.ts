@@ -228,7 +228,8 @@ export const ConnectionSettingsSchema: GenMessage<ConnectionSettings> = /*@__PUR
  */
 export type ConnectionUse = Message<"mimir.v1.ConnectionUse"> & {
   /**
-   * kind is "dataset", "scoring", "visit_plan" or "visit_forecast".
+   * kind is "dataset", "scoring", "visit_plan", "visit_forecast" or
+   * "solution".
    *
    * @generated from field: string kind = 1;
    */

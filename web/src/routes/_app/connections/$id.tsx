@@ -1,7 +1,7 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { Alert, Badge, Button, Card, Group, Modal, SimpleGrid, Stack, Table, Text, TextInput, ThemeIcon } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconListCheck, IconPencil, IconRoute, IconTable, IconTrendingUp } from "@tabler/icons-react";
+import { IconAlertCircle, IconListCheck, IconPencil, IconRoute, IconSparkles, IconTable, IconTrendingUp } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -57,6 +57,7 @@ const useKinds: Record<string, { label: string; icon: typeof IconTable }> = {
   scoring: { label: t("Score a list"), icon: IconListCheck },
   visit_plan: { label: t("Visit plan"), icon: IconRoute },
   visit_forecast: { label: t("Sales forecast"), icon: IconTrendingUp },
+  solution: { label: t("Solution"), icon: IconSparkles },
 };
 
 function UseLink({ u }: { u: ConnectionUse }) {
@@ -64,6 +65,7 @@ function UseLink({ u }: { u: ConnectionUse }) {
     case "scoring": return <AnchorLink to="/scoring/$id" params={{ id: u.id }} fw={650} size="sm">{u.name}</AnchorLink>;
     case "visit_plan": return <AnchorLink to="/visits/$id" params={{ id: u.id }} fw={650} size="sm">{u.name}</AnchorLink>;
     case "visit_forecast": return <AnchorLink to="/visits/forecasts/$id" params={{ id: u.id }} fw={650} size="sm">{u.name}</AnchorLink>;
+    case "solution": return <AnchorLink to="/solutions/$id" params={{ id: u.id }} fw={650} size="sm">{u.name}</AnchorLink>;
     default: return <AnchorLink to="/training" fw={650} size="sm">{u.name}</AnchorLink>;
   }
 }

@@ -456,6 +456,10 @@ func _assertSolutionShape(m m0.Solution) {
 		m.TeamOwned,
 		m.About,
 		m.DatasetID,
+		m.Driver,
+		m.DSN,
+		m.ConnectionID,
+		m.SourceQuery,
 		m.Steps,
 		m.CreatedBy,
 	}

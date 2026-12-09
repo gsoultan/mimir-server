@@ -19,8 +19,12 @@ import (
 )
 
 // Solution is one a person built: it reads rows from an upload (kept as a
-// file in the data folder) or a table dataset (DatasetID, a plain-text
-// reference, so deleting the dataset only makes the next run fail), asks
+// file in the data folder), a table dataset (DatasetID, a plain-text
+// reference, so deleting the dataset only makes the next run fail) or a
+// query through a saved database or web API connection (Driver, DSN and
+// SourceQuery, as on Scoring, read again on every run; DSN is a secret
+// sealed by package store, and ConnectionID the connection it came from,
+// whose changes rewrite DSN here), asks
 // each row its questions, each answered by a model, another solution or
 // an order forecast, works out its combined answers and shapes the
 // result: a table, a ranked list, a plan and so on. Steps holds all of
@@ -34,13 +38,26 @@ type Solution struct {
 	// About is what each row is, in the person's words: "a machine".
 	About     string
 	DatasetID string
-	Steps     storm.JSON
-	CreatedBy string
+	Driver    string
+	DSN       string
+	// ConnectionID is the saved connection DSN came from. Changing that
+	// connection rewrites DSN here.
+	ConnectionID string
+	SourceQuery  string
+	Steps        storm.JSON
+	CreatedBy    string
 }
 
 func (s *Solution) Schema(t *storm.Table) {
 	t.Col(&s.About).Default("''")
 	t.Col(&s.DatasetID).Default("''")
+	t.Col(&s.Driver).Default("''")
+	// Not Immutable: the store seals a plaintext DSN bound to the row's
+	// id, and a changed connection rewrites it.
+	t.Col(&s.DSN).Named("dsn").Default("''")
+	t.Col(&s.ConnectionID).Default("''").NoIndex()
+	t.Index(&s.ConnectionID)
+	t.Col(&s.SourceQuery).Default("''")
 	t.Col(&s.Steps).Default("'{}'").ConvertFrom(storm.JSONText)
 	t.Col(&s.CreatedBy).Default("''").Immutable()
 	// A team's solutions, newest first; also the team key's index.
