@@ -163,3 +163,50 @@ func TestPlanSkipsDaysOff(t *testing.T) {
 		t.Fatalf("off the only day: %+v, %v", plan, err)
 	}
 }
+
+func TestPlanKindsAndSalespeople(t *testing.T) {
+	var stops []Stop
+	for i := range 12 {
+		s := Stop{ID: fmt.Sprintf("s-%d", i), Lat: -6.9 + 0.005*float64(i), Lon: 107.6, Priority: float64(20 - i), Minutes: 20}
+		if i%2 == 0 {
+			s.Kind = "prospect"
+		}
+		if i < 4 {
+			s.Salespeople = []string{"citra"}
+		}
+		stops = append(stops, s)
+	}
+	plan, err := Make(Request{
+		Stops:       stops,
+		Salespeople: []Salesperson{{ID: "ayu", Lat: -6.9, Lon: 107.6}, {ID: "citra", Lat: -6.9, Lon: 107.61}},
+		Days:        2,
+		KindMax:     map[string]int{"prospect": 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind := map[string]string{}
+	for _, s := range stops {
+		kind[s.ID] = s.Kind
+	}
+	for _, r := range plan.Routes {
+		n := 0
+		for _, v := range r.Visits {
+			if kind[v.Stop] == "prospect" {
+				n++
+			}
+			if i := slices.IndexFunc(stops, func(s Stop) bool { return s.ID == v.Stop }); i < 4 && r.Salesperson != "citra" {
+				t.Errorf("%s went to %s, only citra may visit it", v.Stop, r.Salesperson)
+			}
+		}
+		if n > 1 {
+			t.Errorf("%s day %d has %d prospects, at most 1", r.Salesperson, r.Day, n)
+		}
+	}
+	if len(plan.Unplanned) == 0 {
+		t.Error("with 1 prospect a route and 4 routes, some of the 6 prospects should be left out")
+	}
+	if _, err := Make(Request{Stops: []Stop{{ID: "x", Salespeople: []string{"nobody"}}}, Salespeople: []Salesperson{{ID: "a"}}}); err == nil {
+		t.Error("a stop for someone who isn't in the request should be refused")
+	}
+}

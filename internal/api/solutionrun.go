@@ -1141,7 +1141,11 @@ func (s *Service) solve(ctx context.Context, sol store.Solution, run store.Solut
 	if failure != "" {
 		return store.SolutionResults{}, failure
 	}
-	shape, err := newShape(sol.Steps.Result, plan)
+	lists, failure := s.loadLists(ctx, sol.Steps.Lists, nil, sol.ID, sol.TeamID)
+	if failure != "" {
+		return store.SolutionResults{}, failure
+	}
+	shape, err := newShape(sol.Steps.Result, plan, lists)
 	if err != nil {
 		return store.SolutionResults{}, err.Error()
 	}

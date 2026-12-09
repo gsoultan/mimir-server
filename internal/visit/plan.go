@@ -52,7 +52,12 @@ type Stop struct {
 	Minutes     int     // the visit's length; 0 means 30
 	Open, Close int     // minutes after midnight a visit may start; both 0 means any time
 	Salesperson string  // when set, the only one who may visit
-	Must        bool
+	// Salespeople, when set, are the only ones who may visit: any of them.
+	Salespeople []string
+	// Kind, with the request's KindMax, limits how many stops of one kind
+	// a day may have, such as 2 prospects.
+	Kind string
+	Must bool
 	// Day is the day, from 1, the visit is best on; 0 means the earliest.
 	// A day away from it costs as much as a day later does.
 	Day int
@@ -77,6 +82,8 @@ type Request struct {
 	Days        int     // 0 means 1
 	SpeedKmh    float64 // 0 means 30
 	RoadFactor  float64 // 0 means 1.3
+	// KindMax is the most stops of each kind one route may have.
+	KindMax map[string]int
 }
 
 // Visit is one stop on a route.
@@ -115,10 +122,11 @@ func distanceKm(lat1, lon1, lat2, lon2 float64) float64 {
 // planner holds a request's travel times: point 0..len(stops)-1 are the
 // stops, then each salesperson's start.
 type planner struct {
-	stops  []Stop
-	people []Salesperson
-	km     [][]float64
-	mins   [][]float64
+	kindMax map[string]int
+	stops   []Stop
+	people  []Salesperson
+	km      [][]float64
+	mins    [][]float64
 }
 
 func (p *planner) home(s int) int { return len(p.stops) + s }
@@ -135,6 +143,18 @@ func (p *planner) schedule(person int, order []int) (end float64, ok bool) {
 	sp := p.people[person]
 	if sp.MaxVisits > 0 && len(order) > sp.MaxVisits {
 		return 0, false
+	}
+	if len(p.kindMax) > 0 {
+		n := map[string]int{}
+		for _, i := range order {
+			if k := p.stops[i].Kind; k != "" {
+				if max, ok := p.kindMax[k]; ok {
+					if n[k]++; n[k] > max {
+						return 0, false
+					}
+				}
+			}
+		}
 	}
 	at, t := p.home(person), float64(sp.Start)
 	for _, i := range order {
@@ -180,7 +200,7 @@ func Make(req Request) (Plan, error) {
 	case !(road >= 1 && road <= 3):
 		return Plan{}, bad("a road factor of %g; use 1 to 3", road)
 	}
-	p := &planner{}
+	p := &planner{kindMax: req.KindMax}
 	people := map[string]int{}
 	for i, s := range req.Salespeople {
 		if s.ID == "" {
@@ -216,6 +236,8 @@ func Make(req Request) (Plan, error) {
 			return Plan{}, bad("stop %q opens at minute %d and closes at %d", s.ID, s.Open, s.Close)
 		case s.Salesperson != "" && !has(people, s.Salesperson):
 			return Plan{}, bad("stop %q is for salesperson %q, who isn't in the request", s.ID, s.Salesperson)
+		case slices.ContainsFunc(s.Salespeople, func(id string) bool { return !has(people, id) }):
+			return Plan{}, bad("stop %q is for a salesperson who isn't in the request", s.ID)
 		case math.IsNaN(s.Priority) || math.IsInf(s.Priority, 0) || s.Priority < 0:
 			return Plan{}, bad("stop %q has priority %g; use 0 or more", s.ID, s.Priority)
 		}
@@ -324,6 +346,9 @@ func (p *planner) insertAll(routes []*route, order []int) (left []int) {
 		best, bestAt, bestCost := (*route)(nil), 0, math.Inf(1)
 		for _, r := range routes {
 			if s.Salesperson != "" && p.people[r.person].ID != s.Salesperson {
+				continue
+			}
+			if len(s.Salespeople) > 0 && !slices.Contains(s.Salespeople, p.people[r.person].ID) {
 				continue
 			}
 			before := p.length(r.person, r.order)

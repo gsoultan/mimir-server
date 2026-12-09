@@ -146,7 +146,23 @@ message SolutionCombine {
   string otherwise = 4;
 }
 
+// SolutionList is another list a solution reads besides its rows, by
+// name: the people a plan gives rows to, their days off, and more. Its
+// rows are an upload (kept with the solution; send csv only to replace
+// it), a table dataset, a query through a saved connection, or another
+// solution's latest result (rows.solution_id); a query or a solution is
+// read again on every run. source and source_detail are read only.
+message SolutionList {
+  string name = 1;
+  SolutionRows rows = 2;
+  string source = 3;
+  string source_detail = 4;
+  repeated string columns = 5;
+  int64 rows_count = 6;
+}
+
 message SolutionSteps {
+  repeated SolutionList lists = 4;
   repeated SolutionQuestion questions = 1;
   repeated SolutionCombine combines = 2;
   SolutionResult result = 3;
@@ -194,6 +210,45 @@ message SolutionResult {
   string value = 21;
   int32 count = 22;
   repeated string using = 23;
+  // A plan's or assignment's people from a list instead of people: the
+  // list's name, and its columns with each person's name, the value they
+  // take rows with, where they start the day, when they work (HH:MM) and
+  // the most rows a day.
+  string people_list = 24;
+  string people_name = 25;
+  string people_match = 26;
+  string people_lat = 27;
+  string people_lon = 28;
+  string people_start = 29;
+  string people_end = 30;
+  string people_limit = 31;
+  // Days off from a list: a person (empty is everyone), a date and an
+  // optional last date.
+  string days_off_list = 32;
+  string days_off_person = 33;
+  string days_off_date = 34;
+  string days_off_end = 43;
+  // must: rows where this column is yes always go in first.
+  string must = 39;
+  // route orders each day by place, the shortest drive, from the lat and
+  // lon columns: minutes at each row (or minutes_column), a row starting
+  // between its opens and closes columns (HH:MM). speed_kmh and
+  // road_factor are 0 for 30 km/h and 1.3. A plan by place gives each row
+  // its arrival, leaving time and km from the stop before.
+  bool route = 40;
+  string lat = 35;
+  string lon = 36;
+  int32 minutes = 37;
+  string minutes_column = 38;
+  string opens = 44;
+  string closes = 45;
+  double speed_kmh = 41;
+  double road_factor = 42;
+  // At most cap_per_day rows a day for one person whose cap_column is
+  // cap_value, such as 2 prospects.
+  string cap_column = 46;
+  string cap_value = 47;
+  int32 cap_per_day = 48;
 }
 
 // SolutionSum is one number of a summary: how ("count", "sum", "avg",
@@ -211,6 +266,14 @@ message SolutionPerson {
   string name = 1;
   string match = 2;
   int32 limit = 3;
+  // off are the dates (YYYY-MM-DD) they don't work. A plan by place
+  // starts and ends their day at lat, lon, working from start to end
+  // (HH:MM; empty for 08:00 to 17:00).
+  repeated string off = 4;
+  double lat = 5;
+  double lon = 6;
+  string start = 7;
+  string end = 8;
 }
 
 // SolutionRun is one run of a solution: over its saved rows (source
@@ -276,6 +339,8 @@ message SolutionRows {
   string dataset_id = 2;
   Connection connection = 3;
   string query = 4;
+  // solution_id reads another solution's latest result, for a list.
+  string solution_id = 5;
 }
 
 message ListSolutionsRequest {}
