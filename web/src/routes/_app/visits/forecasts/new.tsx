@@ -4,6 +4,7 @@ import { IconAlertCircle, IconChartLine, IconDownload, IconSparkles } from "@tab
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { z } from "zod";
 
 import { message } from "../../../../api/client";
 import { VisitService } from "../../../../api/gen/mimir/v1/visit_pb";
@@ -17,7 +18,11 @@ import { download } from "../../../../lib/templates";
 import { historyChoices } from "../../../../lib/visits";
 import { t } from "../../../../i18n";
 
+// ?question=chance or amount teaches one model from the orders, a model
+// of its own ("Will they order?" or "How much?"), in place of an order
+// forecast, which is a ready-made solution of both.
 export const Route = createFileRoute("/_app/visits/forecasts/new")({
+  validateSearch: z.object({ question: z.enum(["chance", "amount"]).optional() }),
   component: NewForecast,
 });
 
@@ -26,6 +31,7 @@ type File = CsvFile;
 // NewForecast reads a team's orders and visits, from files or a
 // database, and says what they show before anything is taught.
 function NewForecast() {
+  const { question } = Route.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: me } = useSuspenseQuery(whoAmI);
@@ -71,14 +77,20 @@ function NewForecast() {
   const ready = source === "upload" ? !!orders : !!connId && !!ordersQuery.trim();
   const error = create.error ?? exampleData.error;
   const submit = () => create.mutate(source === "upload"
-    ? { name: name.trim(), ordersCsv: orders?.csv, visitsCsv: visits?.csv, promosCsv: promos?.csv, daysOffCsv: daysOff?.csv, historyMonths: Number(months) }
-    : { name: name.trim(), connection: { connectionId: connId }, ordersQuery: ordersQuery.trim(), visitsQuery: visitsQuery.trim(), promosQuery: promosQuery.trim(), daysOffQuery: daysOffQuery.trim(), repeatSeconds: weekly ? 7n * 24n * 3600n : 0n, historyMonths: Number(months) });
+    ? { question: question ?? "", name: name.trim(), ordersCsv: orders?.csv, visitsCsv: visits?.csv, promosCsv: promos?.csv, daysOffCsv: daysOff?.csv, historyMonths: Number(months) }
+    : { question: question ?? "", name: name.trim(), connection: { connectionId: connId }, ordersQuery: ordersQuery.trim(), visitsQuery: visitsQuery.trim(), promosQuery: promosQuery.trim(), daysOffQuery: daysOffQuery.trim(), repeatSeconds: weekly ? 7n * 24n * 3600n : 0n, historyMonths: Number(months) });
 
   return (
     <Page
-      title={t("New order forecast")}
-      crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: t("New solution"), to: "/solutions/new" }, { label: t("New order forecast") }]}
-      intro={t("Bring your orders and visits. mimir finds how often each customer orders and how that is changing, then learns who will likely order in the coming days and how much, so plans visit those first.")}
+      title={question === "chance" ? t("Will they order? From your orders") : question === "amount" ? t("How much? From your orders") : t("New order forecast")}
+      crumbs={question
+        ? [{ label: t("Models"), to: "/models" }, { label: t("Build a model"), to: "/models/build" }, { label: t("From your orders") }]
+        : [{ label: t("Solutions"), to: "/solutions" }, { label: t("New solution"), to: "/solutions/new" }, { label: t("New order forecast") }]}
+      intro={question === "chance"
+        ? t("Bring your orders, and visits if you have them. mimir turns them into a weekly snapshot of every customer and teaches one model: will this customer order in the coming days? A solution asks it by customer_id and gets the chance, from 0 to 1.")
+        : question === "amount"
+          ? t("Bring your orders, and visits if you have them. mimir turns them into a weekly snapshot of every customer and teaches one model: how much will this customer order in the coming days, when they do? A solution asks it by customer_id.")
+          : t("Bring your orders and visits. mimir finds how often each customer orders and how that is changing, then learns who will likely order in the coming days and how much, so plans visit those first.")}
     >
       {example ? (
         <Alert color="teal" icon={<IconSparkles />} title={t("Using made-up example data")}>
@@ -91,7 +103,7 @@ function NewForecast() {
         <Card withBorder padding="lg">
           <Group justify="space-between" gap="md" wrap="wrap">
             <Stack gap={2} className="min-w-0 flex-1 basis-72">
-              <Text fw={650}>{t("New to order forecasts?")}</Text>
+              <Text fw={650}>{question ? t("Want to see it work first?") : t("New to order forecasts?")}</Text>
               <Text size="sm" c="dimmed">{t("Fill in a made-up year of orders and visits, and see what mimir finds before you bring your own.")}</Text>
             </Stack>
             <Button variant="light" leftSection={<IconSparkles size={18} />} loading={exampleData.isPending} onClick={() => void fillExample()}>{t("Use example data")}</Button>
@@ -150,7 +162,7 @@ function NewForecast() {
           )}
           <Select label={t("Learn from")} data={historyChoices} value={months} onChange={(v) => setMonths(v ?? "0")} allowDeselect={false} className="max-w-xs"
             description={t("Older orders can mislead when customers or prices have changed. You can change this later.")} />
-          <TextInput label={t("Name")} placeholder={t("Order forecast")} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
+          <TextInput label={t("Name")} placeholder={question === "chance" ? t("Will they order?") : question === "amount" ? t("How much?") : t("Order forecast")} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
         </Stack>
       </Card>
 

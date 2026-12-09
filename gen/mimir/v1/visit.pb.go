@@ -3410,8 +3410,11 @@ type VisitForecast struct {
 	Promos      bool   `protobuf:"varint,24,opt,name=promos,proto3" json:"promos,omitempty"`
 	// days_off_query reads the days-off list from the database; days_off
 	// says it has one, uploaded or read.
-	DaysOffQuery  string `protobuf:"bytes,25,opt,name=days_off_query,json=daysOffQuery,proto3" json:"days_off_query,omitempty"`
-	DaysOff       bool   `protobuf:"varint,26,opt,name=days_off,json=daysOff,proto3" json:"days_off,omitempty"`
+	DaysOffQuery string `protobuf:"bytes,25,opt,name=days_off_query,json=daysOffQuery,proto3" json:"days_off_query,omitempty"`
+	DaysOff      bool   `protobuf:"varint,26,opt,name=days_off,json=daysOff,proto3" json:"days_off,omitempty"`
+	// question is "" for an order forecast, or "chance" or "amount" for
+	// one model taught from the orders alone.
+	Question      string `protobuf:"bytes,27,opt,name=question,proto3" json:"question,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3626,6 +3629,13 @@ func (x *VisitForecast) GetDaysOff() bool {
 		return x.DaysOff
 	}
 	return false
+}
+
+func (x *VisitForecast) GetQuestion() string {
+	if x != nil {
+		return x.Question
+	}
+	return ""
 }
 
 // VisitForecastFindings are what the orders and visits show.
@@ -4002,8 +4012,13 @@ type CreateVisitForecastRequest struct {
 	// working days a window has and what the days around a holiday do;
 	// plans that read the forecast's days off leave them out, and leave
 	// out one salesperson's leave for that salesperson.
-	DaysOffCsv    []byte `protobuf:"bytes,12,opt,name=days_off_csv,json=daysOffCsv,proto3" json:"days_off_csv,omitempty"`
-	DaysOffQuery  string `protobuf:"bytes,13,opt,name=days_off_query,json=daysOffQuery,proto3" json:"days_off_query,omitempty"`
+	DaysOffCsv   []byte `protobuf:"bytes,12,opt,name=days_off_csv,json=daysOffCsv,proto3" json:"days_off_csv,omitempty"`
+	DaysOffQuery string `protobuf:"bytes,13,opt,name=days_off_query,json=daysOffQuery,proto3" json:"days_off_query,omitempty"`
+	// question, when set, teaches one model from the orders instead of an
+	// order forecast: "chance" (will a customer order in the coming days)
+	// or "amount" (how much, when they do). A solution asks it by
+	// customer_id.
+	Question      string `protobuf:"bytes,14,opt,name=question,proto3" json:"question,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4125,6 +4140,13 @@ func (x *CreateVisitForecastRequest) GetDaysOffCsv() []byte {
 func (x *CreateVisitForecastRequest) GetDaysOffQuery() string {
 	if x != nil {
 		return x.DaysOffQuery
+	}
+	return ""
+}
+
+func (x *CreateVisitForecastRequest) GetQuestion() string {
+	if x != nil {
+		return x.Question
 	}
 	return ""
 }
@@ -6781,7 +6803,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x0fsalespeople_csv\x18\x02 \x01(\fR\x0esalespeopleCsv\x127\n" +
 	"\vsalespeople\x18\x03 \x03(\v2\x15.mimir.v1.SalespersonR\vsalespeople\x12%\n" +
 	"\x0ecustomers_name\x18\x04 \x01(\tR\rcustomersName\x12)\n" +
-	"\x10salespeople_name\x18\x05 \x01(\tR\x0fsalespeopleName\"\xc6\a\n" +
+	"\x10salespeople_name\x18\x05 \x01(\tR\x0fsalespeopleName\"\xe2\a\n" +
 	"\rVisitForecast\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -6813,7 +6835,8 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\fpromos_query\x18\x17 \x01(\tR\vpromosQuery\x12\x16\n" +
 	"\x06promos\x18\x18 \x01(\bR\x06promos\x12$\n" +
 	"\x0edays_off_query\x18\x19 \x01(\tR\fdaysOffQuery\x12\x19\n" +
-	"\bdays_off\x18\x1a \x01(\bR\adaysOff\"\xa1\b\n" +
+	"\bdays_off\x18\x1a \x01(\bR\adaysOff\x12\x1a\n" +
+	"\bquestion\x18\x1b \x01(\tR\bquestion\"\xa1\b\n" +
 	"\x15VisitForecastFindings\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x12\n" +
@@ -6856,7 +6879,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"dayOffName\x12$\n" +
 	"\x0eday_off_before\x18  \x01(\x01R\fdayOffBefore\x12\"\n" +
 	"\rday_off_after\x18! \x01(\x01R\vdayOffAfter\x128\n" +
-	"\x0fdays_off_coming\x18\" \x03(\v2\x10.mimir.v1.DayOffR\rdaysOffComing\"\xd8\x03\n" +
+	"\x0fdays_off_coming\x18\" \x03(\v2\x10.mimir.v1.DayOffR\rdaysOffComing\"\xf4\x03\n" +
 	"\x1aCreateVisitForecastRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
@@ -6877,7 +6900,8 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\fpromos_query\x18\v \x01(\tR\vpromosQuery\x12 \n" +
 	"\fdays_off_csv\x18\f \x01(\fR\n" +
 	"daysOffCsv\x12$\n" +
-	"\x0edays_off_query\x18\r \x01(\tR\fdaysOffQuery\"R\n" +
+	"\x0edays_off_query\x18\r \x01(\tR\fdaysOffQuery\x12\x1a\n" +
+	"\bquestion\x18\x0e \x01(\tR\bquestion\"R\n" +
 	"\x1bCreateVisitForecastResponse\x123\n" +
 	"\bforecast\x18\x01 \x01(\v2\x17.mimir.v1.VisitForecastR\bforecast\"\x1b\n" +
 	"\x19ListVisitForecastsRequest\"S\n" +

@@ -83,9 +83,12 @@ type planInput struct {
 // planForecast is a taught visit forecast a plan ranks by: the history
 // it reads each customer's numbers from, and its two models.
 type planForecast struct {
-	name           string
-	history        *forecast.History
+	name    string
+	history *forecast.History
+	// chance and amount are the models asked; a model from orders alone
+	// (question set) has only one of them.
 	chance, amount store.Model
+	question       string
 }
 
 // planOutcome is a made plan.
@@ -487,6 +490,9 @@ func (s *Service) pickedPlanModel(ctx context.Context, m store.Model) error {
 		return err
 	}
 	for _, f := range fs {
+		if (m.ID == f.ChanceModelID || m.ID == f.AmountModelID) && f.Single() {
+			return planFailure(fmt.Sprintf("%s learns from orders and is asked by customer_id; ask it in a solution, and rank the plan by the solution.", m.Name))
+		}
 		if m.ID == f.ChanceModelID || m.ID == f.AmountModelID {
 			return planFailure(fmt.Sprintf("%s was taught by the sales forecast %s; pick that forecast instead.", m.Name, f.Name))
 		}

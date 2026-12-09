@@ -63,6 +63,10 @@ type VisitForecast struct {
 	// Proof is how the forecast did on weeks it never learned from, and
 	// the scores of each teaching, as JSON; it outlives a new teaching.
 	Proof storm.JSON
+	// Question is "" for an order forecast, which teaches both models;
+	// "chance" or "amount" for one model taught from the order history
+	// alone, which a solution asks by customer.
+	Question string
 }
 
 func (f *VisitForecast) Schema(t *storm.Table) {
@@ -86,6 +90,7 @@ func (f *VisitForecast) Schema(t *storm.Table) {
 	t.Col(&f.RepeatSeconds).Default("0")
 	t.Col(&f.HistoryMonths).Default("0")
 	t.Col(&f.Proof).Default("'{}'")
+	t.Col(&f.Question).Default("''").Immutable()
 	// A team's forecasts, newest first; also the team key's index.
 	t.Col(&f.Team).NoIndex()
 	t.Index(&f.Team, storm.Desc(&f.CreateTime), storm.Desc(&f.ID))
@@ -93,4 +98,5 @@ func (f *VisitForecast) Schema(t *storm.Table) {
 	t.Index(&f.NextRun, &f.ID).Where(storm.RawSQL(`repeat_seconds > 0`))
 	t.Check(storm.RawSQL(`teaches >= 0 AND repeat_seconds >= 0`))
 	t.Check(storm.RawSQL(`history_months >= 0`))
+	t.Check(storm.RawSQL(`question IN ('', 'chance', 'amount')`))
 }

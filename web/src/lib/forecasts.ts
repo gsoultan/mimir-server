@@ -14,9 +14,10 @@ export function forecastState(f: VisitForecast): string {
     case JobStatus.RUNNING:
       return t("Learning");
     case JobStatus.FAILED:
+      if (f.question !== "") return f.ready ? t("The last teaching failed; solutions use the model before") : t("Teaching failed");
       return f.ready ? t("The last teaching failed; plans use the one before") : t("Teaching failed");
     case JobStatus.SUCCEEDED:
-      return t("Ready for plans");
+      return f.question !== "" ? t("Ready for solutions") : t("Ready for plans");
   }
   return f.findings?.problem ? t("Not enough history yet") : t("Read, not taught yet");
 }
@@ -28,6 +29,10 @@ export function forecastTone(f: VisitForecast): "ok" | "busy" | "bad" | "warn" |
   if (f.ready) return "ok";
   return f.findings?.problem ? "warn" : "idle";
 }
+
+// fromOrders says f is one model taught from orders ("Will they order?"
+// or "How much?"), not an order forecast, which is a solution.
+export const fromOrders = (f: VisitForecast) => f.question !== "";
 
 // forecastModels are the models order forecasts taught. Plans pick them
 // through their forecast, which reads the amount model's answer as money;

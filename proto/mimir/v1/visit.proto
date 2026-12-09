@@ -690,6 +690,9 @@ message VisitForecast {
   // says it has one, uploaded or read.
   string days_off_query = 25;
   bool days_off = 26;
+  // question is "" for an order forecast, or "chance" or "amount" for
+  // one model taught from the orders alone.
+  string question = 27;
 }
 
 // VisitForecastFindings are what the orders and visits show.
@@ -796,6 +799,11 @@ message CreateVisitForecastRequest {
   // out one salesperson's leave for that salesperson.
   bytes days_off_csv = 12;
   string days_off_query = 13;
+  // question, when set, teaches one model from the orders instead of an
+  // order forecast: "chance" (will a customer order in the coming days)
+  // or "amount" (how much, when they do). A solution asks it by
+  // customer_id.
+  string question = 14;
 }
 
 message CreateVisitForecastResponse {

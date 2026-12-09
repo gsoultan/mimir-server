@@ -1,7 +1,7 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { ActionIcon, Alert, Button, Card, Group, List, Progress, Select, SimpleGrid, Stack, Switch, Text, Title, Tooltip } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconPin, IconPinFilled, IconRoute, IconSchool, IconTrash, IconUpload } from "@tabler/icons-react";
+import { IconAlertCircle, IconPin, IconPinFilled, IconRoute, IconSchool, IconSparkles, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -18,7 +18,7 @@ import { Page } from "../../../../components/Page";
 import { UsedBy } from "../../../../components/UsedBy";
 import { StatTile, StatusPill } from "../../../../components/ui";
 import { ago, percent } from "../../../../lib/format";
-import { forecastState, forecastTeaching, forecastTone } from "../../../../lib/forecasts";
+import { forecastState, forecastTeaching, forecastTone, fromOrders } from "../../../../lib/forecasts";
 import { forecastKey, useUsedBy } from "../../../../lib/usedby";
 import { usePins } from "../../../../lib/solutions";
 import { historyChoices } from "../../../../lib/visits";
@@ -53,7 +53,7 @@ function ForecastPage() {
   const history = useMutation(VisitService.method.setVisitForecastHistory, { onSuccess: refresh });
   const remove = useMutation(VisitService.method.deleteVisitForecast, {
     onSuccess: async () => {
-      await navigate({ to: "/solutions" });
+      await navigate({ to: one ? "/models" : "/solutions" });
       queryClient.removeQueries({ queryKey: getVisitForecast(id).queryKey });
       await refresh();
       notifications.show({ message: t("{name} was deleted.", { name: f.name }) });
@@ -64,27 +64,33 @@ function ForecastPage() {
   const busy = forecastTeaching(f);
   const error = teach.error ?? repeat.error ?? history.error ?? remove.error;
   const fromDB = f.source === "database";
+  // A model taught from orders is a model, not an order forecast: no
+  // pin, plan or proof, and it lives under Models.
+  const one = fromOrders(f);
 
   return (
     <Page
       title={f.name}
-      crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: f.name }]}
+      crumbs={one ? [{ label: t("Models"), to: "/models" }, { label: f.name }] : [{ label: t("Solutions"), to: "/solutions" }, { label: f.name }]}
       badge={<StatusPill tone={forecastTone(f)}>{f.ready && !busy ? t("Ready") : busy ? t("Learning") : t("Not taught")}</StatusPill>}
-      intro={<>{t("Order forecast from {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") })}{found.from ? t(" · orders from {from} to {to}", { from: found.from, to: found.to }) : ""}</>}
+      intro={<>{one ? t("A model taught from orders in {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") }) : t("Order forecast from {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") })}{found.from ? t(" · orders from {from} to {to}", { from: found.from, to: found.to }) : ""}</>}
       actions={(
         <Group gap="xs">
+          {!one && <>
           <Tooltip label={pinned ? t("Unpin from the menu") : t("Pin to the menu")}>
             <ActionIcon size={36} variant={pinned ? "light" : "default"} aria-pressed={pinned} loading={pins.busy}
               aria-label={pinned ? t("Unpin {name} from the menu", { name: f.name }) : t("Pin {name} to the menu", { name: f.name })}
               onClick={() => pins.toggle("forecast", f.id)}>{pinned ? <IconPinFilled size={18} /> : <IconPin size={18} />}</ActionIcon>
           </Tooltip>
           <HowItWorks kind="forecast" />
+          </>}
           {canChange && <>
-          {f.ready && <ButtonLink to="/visits/new" search={{ forecast: f.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits with it")}</ButtonLink>}
+          {f.ready && !one && <ButtonLink to="/visits/new" search={{ forecast: f.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits with it")}</ButtonLink>}
+          {f.ready && one && <ButtonLink to="/solutions/build" leftSection={<IconSparkles size={18} />}>{t("Use it in a solution")}</ButtonLink>}
           <Button variant={f.ready ? "default" : "filled"} leftSection={<IconSchool size={18} />} disabled={busy || !!found.problem} loading={teach.isPending}
             onClick={() => teach.mutate({ id })}>{f.teaches > 0 ? t("Teach again") : t("Teach it")}</Button>
           <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} loading={remove.isPending}
-            onClick={() => window.confirm(t("Delete {name}? Plans ranked by it will stop until you pick another.", { name: f.name })) && remove.mutate({ id })}>{t("Delete")}</Button>
+            onClick={() => window.confirm(one ? t("Delete {name}? Solutions that ask it will stop answering it until you pick another.", { name: f.name }) : t("Delete {name}? Plans ranked by it will stop until you pick another.", { name: f.name })) && remove.mutate({ id })}>{t("Delete")}</Button>
           </>}
         </Group>
       )}
@@ -92,7 +98,7 @@ function ForecastPage() {
       {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
       <Found f={f} />
       <Teaching f={f} busy={busy} />
-      {f.ready && <ForecastProof key={f.chanceModelId} id={f.id} />}
+      {f.ready && !one && <ForecastProof key={f.chanceModelId} id={f.id} />}
       {canChange && (
         <Card withBorder padding="lg">
           <Stack gap="lg">
@@ -257,22 +263,26 @@ function Teaching({ f, busy }: { f: VisitForecast; busy: boolean }) {
           <Title order={2}>{t("What it learns")}</Title>
           <StatusPill tone={forecastTone(f)}>{forecastState(f)}</StatusPill>
         </Group>
-        <Text size="sm" c="dimmed">{t("Two models, from snapshots of every customer each week: will they order within the next 1 to 31 days, and how much when they do. A plan asks both for its own days, from tomorrow, and visits first the customers worth the most: chance times amount, more for customers ordering less or who stopped.")}</Text>
-        {f.daysOff && <Text size="sm" c="dimmed">{t("Both also read the days off around each window.")}</Text>}
+        <Text size="sm" c="dimmed">{f.question === "chance"
+          ? t("One model, from snapshots of every customer each week: will they order within the next 1 to 31 days. A solution asks it by customer_id about the next 30 days, and it answers the chance, from 0 to 1, and why.")
+          : f.question === "amount"
+            ? t("One model, from snapshots of every customer each week: how much they order within the next 1 to 31 days, when they do. A solution asks it by customer_id about the next 30 days, and it answers the amount and why.")
+            : t("Two models, from snapshots of every customer each week: will they order within the next 1 to 31 days, and how much when they do. A plan asks both for its own days, from tomorrow, and visits first the customers worth the most: chance times amount, more for customers ordering less or who stopped.")}</Text>
+        {f.daysOff && <Text size="sm" c="dimmed">{fromOrders(f) ? t("It also reads the days off around each window.") : t("Both also read the days off around each window.")}</Text>}
         {busy && <Progress value={100} color="violet" animated aria-label={t("Learning")} />}
         {f.teaches > 0 && (
           <SimpleGrid cols={{ base: 1, sm: 3 }} spacing={{ base: "xs", sm: "md" }}>
             <StatTile value={found.examples.toLocaleString()} label={t("examples learned from")} hint={t("{pct} of them ordered", { pct: percent(found.bought) })} />
-            <StatTile value={f.chanceScore ? percent(f.chanceScore) : "–"} label={t("order or not, right")} hint={f.chanceScore ? t("on the latest weeks; always no gets {pct}", { pct: percent(f.chanceBaseline) }) : undefined} />
-            <StatTile value={f.amountMae ? Math.round(f.amountMae).toLocaleString() : "–"} label={t("amount off by, on average")} hint={f.amountMae ? t("on the latest weeks") : undefined} />
+            {f.question !== "amount" && <StatTile value={f.chanceScore ? percent(f.chanceScore) : "–"} label={t("order or not, right")} hint={f.chanceScore ? t("on the latest weeks; always no gets {pct}", { pct: percent(f.chanceBaseline) }) : undefined} />}
+            {f.question !== "chance" && <StatTile value={f.amountMae ? Math.round(f.amountMae).toLocaleString() : "–"} label={t("amount off by, on average")} hint={f.amountMae ? t("on the latest weeks") : undefined} />}
           </SimpleGrid>
         )}
         {f.teaches > 0 && (
           <Group gap="md">
             {f.chanceJobId && <AnchorLink size="sm" to="/training/$id" params={{ id: f.chanceJobId }}>{t("Chance run")}</AnchorLink>}
             {f.amountJobId && <AnchorLink size="sm" to="/training/$id" params={{ id: f.amountJobId }}>{t("Amount run")}</AnchorLink>}
-            {f.chanceModelId && <AnchorLink size="sm" to="/models/$id" params={{ id: f.chanceModelId }}>{t("Will they order: the model")}</AnchorLink>}
-            {f.amountModelId && <AnchorLink size="sm" to="/models/$id" params={{ id: f.amountModelId }}>{t("How much: the model")}</AnchorLink>}
+            {f.chanceModelId && <AnchorLink size="sm" to="/models/$id" params={{ id: f.chanceModelId }}>{fromOrders(f) ? t("The model") : t("Will they order: the model")}</AnchorLink>}
+            {f.amountModelId && <AnchorLink size="sm" to="/models/$id" params={{ id: f.amountModelId }}>{fromOrders(f) ? t("The model") : t("How much: the model")}</AnchorLink>}
             {f.taughtTime && <Text size="sm" c="dimmed">{t("Taught {when}", { when: ago(f.taughtTime) })}</Text>}
           </Group>
         )}
