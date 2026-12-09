@@ -84,15 +84,30 @@ func ReadDaysOff(b []byte) ([]DayOff, error) {
 	ce, cw, cn := columnIndex(header, colOffEnd), columnIndex(header, colOffWho), columnIndex(header, colOffName)
 	out := []DayOff{}
 	bad := 0
+	var why unread
+	ns, ne := columnName(header, cs), columnName(header, ce)
 	for _, row := range rows {
 		start, ok := parseDay(cell(row, cs))
 		if !ok {
+			if cell(row, cs) == "" {
+				why.empty(ns)
+			} else {
+				why.bad(ns, cell(row, cs), "a date")
+			}
 			bad++
 			continue
 		}
 		end := start
 		if v := cell(row, ce); v != "" {
 			e, ok := parseDay(v)
+			switch {
+			case !ok:
+				why.bad(ne, v, "a date")
+			case e < start:
+				why.skip("end before start", fmt.Sprintf("%s %s is before %s %s", ne, v, ns, cell(row, cs)))
+			case e-start >= MaxDaysOffRun:
+				why.skip("too long", fmt.Sprintf("%s %s is more than %d days after %s %s", ne, v, MaxDaysOffRun-1, ns, cell(row, cs)))
+			}
 			if !ok || e < start || e-start >= MaxDaysOffRun {
 				bad++
 				continue
@@ -105,7 +120,7 @@ func ReadDaysOff(b []byte) ([]DayOff, error) {
 		}
 	}
 	if len(out) == 0 && bad > 0 {
-		return nil, errors.New("no day off could be read: each needs a date, and an end_date on or after it when there is one")
+		return nil, errors.New(why.explain("day off", "days off", len(rows)))
 	}
 	slices.SortStableFunc(out, func(a, b DayOff) int { return cmp.Compare(a.Start, b.Start) })
 	return out, nil

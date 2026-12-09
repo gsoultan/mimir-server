@@ -561,7 +561,7 @@ func addDaysOff(h *forecast.History, b []byte, asked bool) error {
 
 // forecastTaught starts the description of the models a sales forecast
 // teaches, which learn again only through their forecast.
-const forecastTaught = "Taught by the visit forecast "
+const forecastTaught = store.ForecastTaught
 
 // fromOrdersTaught describes a model taught from orders alone.
 const fromOrdersTaught = "Taught from orders; a solution asks it by customer_id."

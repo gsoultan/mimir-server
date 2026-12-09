@@ -47,6 +47,9 @@ const (
 	// DatasetServiceDeleteDatasetProcedure is the fully-qualified name of the DatasetService's
 	// DeleteDataset RPC.
 	DatasetServiceDeleteDatasetProcedure = "/mimir.v1.DatasetService/DeleteDataset"
+	// DatasetServiceListDatasetRowsProcedure is the fully-qualified name of the DatasetService's
+	// ListDatasetRows RPC.
+	DatasetServiceListDatasetRowsProcedure = "/mimir.v1.DatasetService/ListDatasetRows"
 	// DatasetServiceTestQueryProcedure is the fully-qualified name of the DatasetService's TestQuery
 	// RPC.
 	DatasetServiceTestQueryProcedure = "/mimir.v1.DatasetService/TestQuery"
@@ -121,6 +124,9 @@ type DatasetServiceClient interface {
 	// registers a built-in dataset.
 	CreateDataset(context.Context, *connect.Request[v1.CreateDatasetRequest]) (*connect.Response[v1.CreateDatasetResponse], error)
 	DeleteDataset(context.Context, *connect.Request[v1.DeleteDatasetRequest]) (*connect.Response[v1.DeleteDatasetResponse], error)
+	// ListDatasetRows reads a page of a dataset's rows, so people can see
+	// what is in it: a table's rows, or the start of a text dataset.
+	ListDatasetRows(context.Context, *connect.Request[v1.ListDatasetRowsRequest]) (*connect.Response[v1.ListDatasetRowsResponse], error)
 	// TestQuery runs a database query and returns its columns and a few
 	// rows, so the answer column can be picked before anything is saved.
 	TestQuery(context.Context, *connect.Request[v1.TestQueryRequest]) (*connect.Response[v1.TestQueryResponse], error)
@@ -193,6 +199,13 @@ func NewDatasetServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(datasetServiceMethods.ByName("DeleteDataset")),
 			connect.WithClientOptions(opts...),
 		),
+		listDatasetRows: connect.NewClient[v1.ListDatasetRowsRequest, v1.ListDatasetRowsResponse](
+			httpClient,
+			baseURL+DatasetServiceListDatasetRowsProcedure,
+			connect.WithSchema(datasetServiceMethods.ByName("ListDatasetRows")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		testQuery: connect.NewClient[v1.TestQueryRequest, v1.TestQueryResponse](
 			httpClient,
 			baseURL+DatasetServiceTestQueryProcedure,
@@ -257,6 +270,7 @@ type datasetServiceClient struct {
 	getDataset          *connect.Client[v1.GetDatasetRequest, v1.GetDatasetResponse]
 	createDataset       *connect.Client[v1.CreateDatasetRequest, v1.CreateDatasetResponse]
 	deleteDataset       *connect.Client[v1.DeleteDatasetRequest, v1.DeleteDatasetResponse]
+	listDatasetRows     *connect.Client[v1.ListDatasetRowsRequest, v1.ListDatasetRowsResponse]
 	testQuery           *connect.Client[v1.TestQueryRequest, v1.TestQueryResponse]
 	refreshDataset      *connect.Client[v1.RefreshDatasetRequest, v1.RefreshDatasetResponse]
 	testBucket          *connect.Client[v1.TestBucketRequest, v1.TestBucketResponse]
@@ -286,6 +300,11 @@ func (c *datasetServiceClient) CreateDataset(ctx context.Context, req *connect.R
 // DeleteDataset calls mimir.v1.DatasetService.DeleteDataset.
 func (c *datasetServiceClient) DeleteDataset(ctx context.Context, req *connect.Request[v1.DeleteDatasetRequest]) (*connect.Response[v1.DeleteDatasetResponse], error) {
 	return c.deleteDataset.CallUnary(ctx, req)
+}
+
+// ListDatasetRows calls mimir.v1.DatasetService.ListDatasetRows.
+func (c *datasetServiceClient) ListDatasetRows(ctx context.Context, req *connect.Request[v1.ListDatasetRowsRequest]) (*connect.Response[v1.ListDatasetRowsResponse], error) {
+	return c.listDatasetRows.CallUnary(ctx, req)
 }
 
 // TestQuery calls mimir.v1.DatasetService.TestQuery.
@@ -341,6 +360,9 @@ type DatasetServiceHandler interface {
 	// registers a built-in dataset.
 	CreateDataset(context.Context, *connect.Request[v1.CreateDatasetRequest]) (*connect.Response[v1.CreateDatasetResponse], error)
 	DeleteDataset(context.Context, *connect.Request[v1.DeleteDatasetRequest]) (*connect.Response[v1.DeleteDatasetResponse], error)
+	// ListDatasetRows reads a page of a dataset's rows, so people can see
+	// what is in it: a table's rows, or the start of a text dataset.
+	ListDatasetRows(context.Context, *connect.Request[v1.ListDatasetRowsRequest]) (*connect.Response[v1.ListDatasetRowsResponse], error)
 	// TestQuery runs a database query and returns its columns and a few
 	// rows, so the answer column can be picked before anything is saved.
 	TestQuery(context.Context, *connect.Request[v1.TestQueryRequest]) (*connect.Response[v1.TestQueryResponse], error)
@@ -409,6 +431,13 @@ func NewDatasetServiceHandler(svc DatasetServiceHandler, opts ...connect.Handler
 		connect.WithSchema(datasetServiceMethods.ByName("DeleteDataset")),
 		connect.WithHandlerOptions(opts...),
 	)
+	datasetServiceListDatasetRowsHandler := connect.NewUnaryHandler(
+		DatasetServiceListDatasetRowsProcedure,
+		svc.ListDatasetRows,
+		connect.WithSchema(datasetServiceMethods.ByName("ListDatasetRows")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	datasetServiceTestQueryHandler := connect.NewUnaryHandler(
 		DatasetServiceTestQueryProcedure,
 		svc.TestQuery,
@@ -474,6 +503,8 @@ func NewDatasetServiceHandler(svc DatasetServiceHandler, opts ...connect.Handler
 			datasetServiceCreateDatasetHandler.ServeHTTP(w, r)
 		case DatasetServiceDeleteDatasetProcedure:
 			datasetServiceDeleteDatasetHandler.ServeHTTP(w, r)
+		case DatasetServiceListDatasetRowsProcedure:
+			datasetServiceListDatasetRowsHandler.ServeHTTP(w, r)
 		case DatasetServiceTestQueryProcedure:
 			datasetServiceTestQueryHandler.ServeHTTP(w, r)
 		case DatasetServiceRefreshDatasetProcedure:
@@ -515,6 +546,10 @@ func (UnimplementedDatasetServiceHandler) CreateDataset(context.Context, *connec
 
 func (UnimplementedDatasetServiceHandler) DeleteDataset(context.Context, *connect.Request[v1.DeleteDatasetRequest]) (*connect.Response[v1.DeleteDatasetResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.DeleteDataset is not implemented"))
+}
+
+func (UnimplementedDatasetServiceHandler) ListDatasetRows(context.Context, *connect.Request[v1.ListDatasetRowsRequest]) (*connect.Response[v1.ListDatasetRowsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.ListDatasetRows is not implemented"))
 }
 
 func (UnimplementedDatasetServiceHandler) TestQuery(context.Context, *connect.Request[v1.TestQueryRequest]) (*connect.Response[v1.TestQueryResponse], error) {
