@@ -68,6 +68,34 @@ type VisitForecast struct {
 	// Proof is how it did on weeks it never learned from, and each
 	// teaching's scores, as JSON.
 	Proof []byte
+	// Question is "" for an order forecast, which teaches both models,
+	// or QuestionChance or QuestionAmount for one model taught from the
+	// order history alone.
+	Question string
+	// RecentDays, LongerDays and AverageDays are how far back a model
+	// from orders looks at each customer, and AheadDays the coming days a
+	// solution asks it about; 0 is the default for each.
+	RecentDays, LongerDays, AverageDays, AheadDays int64
+}
+
+// The one model an order history can teach on its own.
+const (
+	QuestionChance = "chance" // will they order within the window
+	QuestionAmount = "amount" // how much, when they do
+)
+
+// Single reports whether f teaches one model, not an order forecast.
+func (f VisitForecast) Single() bool { return f.Question != "" }
+
+// Needs reports whether f teaches the chance model, and the amount one.
+func (f VisitForecast) Needs() (chance, amount bool) {
+	return f.Question != QuestionAmount, f.Question != QuestionChance
+}
+
+// Ready reports whether every model f teaches is made.
+func (f VisitForecast) Ready() bool {
+	c, a := f.Needs()
+	return (!c || f.ChanceModelID != "") && (!a || f.AmountModelID != "")
 }
 
 // Upload reports whether the forecast's rows were uploaded, so they can't
@@ -124,7 +152,8 @@ func (s *Store) fromVisitForecast(r visitforecast.Row) (VisitForecast, error) {
 		ChanceModelID: r.ChanceModelID, AmountModelID: r.AmountModelID, Error: r.Error, CreatedBy: r.CreatedBy,
 		Created: r.CreateTime.UTC(), TaughtAt: timeOf(r.TaughtAt), Teaches: r.Teaches,
 		RepeatSeconds: r.RepeatSeconds, NextRun: timeOf(r.NextRun), TeamID: r.TeamID.V,
-		HistoryMonths: r.HistoryMonths, Proof: r.Proof,
+		HistoryMonths: r.HistoryMonths, Proof: r.Proof, Question: r.Question,
+		RecentDays: r.RecentDays, LongerDays: r.LongerDays, AverageDays: r.AverageDays, AheadDays: r.AheadDays,
 	}, nil
 }
 
@@ -175,6 +204,11 @@ func (s *Store) CreateVisitForecast(ctx context.Context, f VisitForecast, orders
 	n.SetCreatedBy(f.CreatedBy)
 	n.SetRepeatSeconds(f.RepeatSeconds)
 	n.SetHistoryMonths(f.HistoryMonths)
+	n.SetQuestion(f.Question)
+	n.SetRecentDays(f.RecentDays)
+	n.SetLongerDays(f.LongerDays)
+	n.SetAverageDays(f.AverageDays)
+	n.SetAheadDays(f.AheadDays)
 	if f.RepeatSeconds > 0 {
 		f.NextRun = f.Created.Add(time.Duration(f.RepeatSeconds) * time.Second)
 		n.SetNextRun(f.NextRun)

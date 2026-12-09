@@ -13,7 +13,7 @@ import type { VisitForecast, VisitPlan } from "../api/gen/mimir/v1/visit_pb";
 import { listCollections, listModels, listSolutionPins, listSolutions, listVisitForecasts, listVisitPlans } from "../api/queries";
 import type { Tone } from "../components/ui";
 import { t } from "../i18n";
-import { forecastState, forecastTeaching, forecastTone } from "./forecasts";
+import { forecastState, forecastTeaching, forecastTone, fromOrders } from "./forecasts";
 import { planStatus, planWaiting, repeatText } from "./visits";
 
 // A solution puts models to work. People build their own (own), about
@@ -167,7 +167,7 @@ export function useSolutions(): { solutions: Solution[]; loading: boolean } {
   const hasLanguage = !!models.data?.models.some((m) => m.language);
   const solutions = [
     ...(built.data?.solutions ?? []).map(builtSolution),
-    ...(forecasts.data?.forecasts ?? []).map(forecastSolution),
+    ...(forecasts.data?.forecasts ?? []).filter((f) => !fromOrders(f)).map(forecastSolution),
     ...(plans.data?.plans ?? []).map(planSolution),
     ...(collections.data?.collections ?? []).map(collectionSolution),
     askSolution(hasLanguage),

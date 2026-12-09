@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { listCollections, listScorings, listSolutions, listVisitForecasts, listVisitPlans, whoAmI } from "../api/queries";
 import { t } from "../i18n";
+import { fromOrders } from "./forecasts";
 
 // Use is one thing that asks a model for answers: a visit plan, a scored
 // list, a document collection, or the order forecast a model is part of.
@@ -40,14 +41,21 @@ export function useUsedBy(): Map<string, Use[]> {
     else if (p.solutionId) add(solutionKey(p.solutionId), u);
     else add(p.modelId, u);
   }
+  // A model taught from orders is its own model, asked through its
+  // orders: what asks it uses the model.
+  const fromOrdersModel = new Map((forecasts.data?.forecasts ?? []).filter(fromOrders).map((f) => [f.id, f.chanceModelId || f.amountModelId]));
   for (const f of forecasts.data?.forecasts ?? []) {
+    if (fromOrders(f)) continue;
     const u: Use = { kind: "forecast", id: f.id, name: f.name };
     add(f.chanceModelId, u);
     add(f.amountModelId, u);
   }
   for (const s of solutions.data?.solutions ?? []) {
     const u: Use = { kind: "solution", id: s.id, name: s.name };
-    for (const q of s.steps?.questions ?? []) add(q.solutionId ? solutionKey(q.solutionId) : q.forecastId ? forecastKey(q.forecastId) : q.modelId, u);
+    for (const q of s.steps?.questions ?? []) {
+      add(q.solutionId ? solutionKey(q.solutionId) : q.forecastId ? forecastKey(q.forecastId) : q.modelId, u);
+      if (q.forecastId) add(fromOrdersModel.get(q.forecastId) ?? "", u);
+    }
   }
   for (const s of scorings.data?.scorings ?? []) add(s.modelId, { kind: "scoring", id: s.id, name: s.name });
   for (const c of collections.data?.collections ?? []) {

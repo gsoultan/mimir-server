@@ -117,6 +117,9 @@ func (s *Service) GetVisitForecastProof(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, err
 	}
+	if fc.Single() {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(fc.Name+" is one model; its scores are on its training run."))
+	}
 	pf, why := s.planForecastOf(ctx, fc)
 	if why != "" {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(why))

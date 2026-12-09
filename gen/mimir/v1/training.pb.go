@@ -1960,7 +1960,7 @@ type Dataset struct {
 	// "storage", "made_up", "built_in", or, for tables mimir made itself,
 	// "forecast" (an order forecast's examples) and "model_copy" (a
 	// model's own copy of examples another model or run shared).
-	Origin        string `protobuf:"bytes,20,opt,name=origin,proto3" json:"origin,omitempty"`
+	Origin        string `protobuf:"bytes,21,opt,name=origin,proto3" json:"origin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8273,7 +8273,7 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\askipped\x18\x11 \x01(\x03R\askipped\x121\n" +
 	"\astorage\x18\x12 \x01(\v2\x17.mimir.v1.StorageSourceR\astorage\x12\x1b\n" +
 	"\tmade_from\x18\x13 \x01(\tR\bmadeFrom\x12\x16\n" +
-	"\x06origin\x18\x14 \x01(\tR\x06origin\"w\n" +
+	"\x06origin\x18\x15 \x01(\tR\x06origin\"w\n" +
 	"\n" +
 	"DatasetUse\x12\x1d\n" +
 	"\n" +

@@ -23,7 +23,7 @@ import { QueryEditor } from "../../../components/QueryBuilder";
 import { PlanRepeat } from "../../../components/PlanRepeat";
 import { StatTile, StatusPill } from "../../../components/ui";
 import { bytes, percent } from "../../../lib/format";
-import { forecastModels } from "../../../lib/forecasts";
+import { forecastModels, fromOrders } from "../../../lib/forecasts";
 import { isVisitModel } from "../../../lib/scoring";
 import { download } from "../../../lib/templates";
 import { once, planDays, repeatRequest, weekdays, type Repeat } from "../../../lib/visits";
@@ -142,7 +142,9 @@ function NewVisitPlan() {
   const { data: datasets } = useSuspenseQuery(listDatasets);
   const { data: forecasts } = useSuspenseQuery(listVisitForecasts);
   const { data: built } = useSuspenseQuery(listSolutions);
-  const readyForecasts = forecasts.forecasts.filter((f) => f.ready);
+  // Order forecasts rank a plan; a model taught from orders is asked in a
+  // solution instead.
+  const readyForecasts = forecasts.forecasts.filter((f) => f.ready && !fromOrders(f));
   const canConnect = me.permissions.includes("databases.query");
   const archOf = (m: (typeof models.models)[number]) => archs.architectures.find((a) => a.name === m.architecture);
   // Only models about visiting customers rank them; a forecast's own
@@ -151,11 +153,15 @@ function NewVisitPlan() {
   const visitModels = models.models.filter((m) => !taught.has(m.id) && isVisitModel(m, archOf(m)));
   const fit = visitModels.map((m) => ({ value: m.id, label: m.name }));
   // A forecast's value starts with "forecast:" and a solution's with
-  // "solution:", so one list picks any of them.
+  // "solution:", so one list picks any of them. An order forecast is a
+  // ready-made solution, so it is listed with the others.
+  const solutionItems = [
+    ...readyForecasts.map((f) => ({ value: `forecast:${f.id}`, label: f.name })),
+    ...built.solutions.map((x) => ({ value: `solution:${x.id}`, label: x.name })),
+  ];
   const modelChoices = [
-    ...(readyForecasts.length > 0 ? [{ group: t("Order forecasts"), items: readyForecasts.map((f) => ({ value: `forecast:${f.id}`, label: f.name })) }] : []),
     ...(fit.length > 0 ? [{ group: t("Visit models"), items: fit }] : []),
-    ...(built.solutions.length > 0 ? [{ group: t("Your solutions"), items: built.solutions.map((x) => ({ value: `solution:${x.id}`, label: x.name })) }] : []),
+    ...(solutionItems.length > 0 ? [{ group: t("Your solutions"), items: solutionItems }] : []),
   ];
   const tables = datasets.datasets.filter((d) => d.kind === DatasetKind.TABLE).map((d) => ({ value: d.id, label: t("{name} ({n2} rows)", { name: d.name, n2: Number(d.rows).toLocaleString() }) }));
 
@@ -167,7 +173,7 @@ function NewVisitPlan() {
   const [solutionColumn, setSolutionColumn] = useState("");
   // A solution ranks by its answer, or by another of its numbers.
   const solutionAnswers = rankSolution ? [
-    ...(rankSolution.steps?.questions ?? []).flatMap((q) => q.forecastId ? [q.label, `${q.label} chance`, `${q.label} amount`] : [q.label]),
+    ...(rankSolution.steps?.questions ?? []).flatMap((q) => q.forecastId && !forecasts.forecasts.some((f) => f.id === q.forecastId && fromOrders(f)) ? [q.label, `${q.label} chance`, `${q.label} amount`] : [q.label]),
     ...(rankSolution.steps?.combines ?? []).map((c) => c.name),
   ] : [];
   const [source, setSource] = useState(canConnect ? "database" : "upload");

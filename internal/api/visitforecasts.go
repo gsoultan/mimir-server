@@ -56,7 +56,14 @@ func noVisitForecast() error {
 func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[mimirv1.CreateVisitForecastRequest]) (*connect.Response[mimirv1.CreateVisitForecastResponse], error) {
 	p, _ := auth.From(ctx)
 	msg := req.Msg
-	name, err := cleanName("forecast", cmp.Or(strings.TrimSpace(msg.GetName()), "Sales forecast"))
+	fallback := "Sales forecast"
+	switch msg.GetQuestion() {
+	case store.QuestionChance:
+		fallback = "Will they order?"
+	case store.QuestionAmount:
+		fallback = "How much?"
+	}
+	name, err := cleanName("forecast", cmp.Or(strings.TrimSpace(msg.GetName()), fallback))
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +73,25 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, err
 	}
-	fc := store.VisitForecast{Name: name, CreatedBy: p.Actor(), TeamID: p.Team(), RepeatSeconds: msg.GetRepeatSeconds(), HistoryMonths: int64(msg.GetHistoryMonths())}
+	fc := store.VisitForecast{Name: name, CreatedBy: p.Actor(), TeamID: p.Team(), RepeatSeconds: msg.GetRepeatSeconds(), HistoryMonths: int64(msg.GetHistoryMonths()), Question: msg.GetQuestion()}
+	if q := fc.Question; q != "" && q != store.QuestionChance && q != store.QuestionAmount {
+		return nil, invalid("A model from orders answers whether a customer orders (chance) or how much (amount), not %q.", q)
+	}
+	fc.RecentDays, fc.LongerDays, fc.AverageDays, fc.AheadDays = int64(msg.GetRecentDays()), int64(msg.GetLongerDays()), int64(msg.GetAverageDays()), int64(msg.GetAheadDays())
+	if fc.RecentDays|fc.LongerDays|fc.AverageDays|fc.AheadDays != 0 {
+		if !fc.Single() {
+			return nil, invalid("How far back to look is set on a model from orders; an order forecast uses the usual 30, 90 and 365 days.")
+		}
+		if fc.RecentDays < 0 || fc.LongerDays < 0 || fc.AverageDays < 0 {
+			return nil, invalid("The days to look back can't be negative.")
+		}
+		if err := lookOf(fc).Check(); err != nil {
+			return nil, invalid("%s.", capital(err.Error()))
+		}
+		if fc.AheadDays < 0 || fc.AheadDays > forecast.MaxWindow {
+			return nil, invalid("A solution can ask about the next 1 to %d days.", forecast.MaxWindow)
+		}
+	}
 	if err := checkHistoryMonths(fc.HistoryMonths); err != nil {
 		return nil, err
 	}
@@ -139,6 +164,7 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 	}
 	h, err := readRecent(orders, visits, promos, fc.HistoryMonths)
 	if err == nil {
+		h.Look = lookOf(fc)
 		err = addDaysOff(h, daysOff, dq != "")
 	}
 	if err != nil {
@@ -350,6 +376,7 @@ func (s *Service) RenewVisitForecast(ctx context.Context, req *connect.Request[m
 		}
 		h, err = readRecent(orders, read, readPromos, fc.HistoryMonths)
 		if err == nil {
+			h.Look = lookOf(fc)
 			daysOff, _ := os.ReadFile(s.store.VisitForecastDaysOffPath(fc.ID)) // the days off, if any
 			err = addDaysOff(h, daysOff, false)
 		}
@@ -477,6 +504,7 @@ func (s *Service) forecastHistory(ctx context.Context, fc store.VisitForecast) (
 	}
 	h, err := readRecent(orders, visits, promos, fc.HistoryMonths)
 	if err == nil {
+		h.Look = lookOf(fc)
 		err = addDaysOff(h, daysOff, fc.DaysOffQuery != "")
 	}
 	if err != nil {
@@ -506,6 +534,9 @@ func addDaysOff(h *forecast.History, b []byte, asked bool) error {
 // forecastTaught starts the description of the models a sales forecast
 // teaches, which learn again only through their forecast.
 const forecastTaught = store.ForecastTaught
+
+// fromOrdersTaught describes a model taught from orders alone.
+const fromOrdersTaught = "Taught from orders; a solution asks it by customer_id."
 
 // readRecent reads the history, with its promo list when there is one,
 // and keeps its last months months; 0 keeps it all.
@@ -570,23 +601,36 @@ func (s *Service) teachForecast(ctx context.Context, fc store.VisitForecast, h *
 			return store.Job{}, err
 		}
 		d.Name, d.TeamID = trimName(fmt.Sprintf("%s: %s, %s", fc.Name, what, date)), fc.TeamID
+		if fc.Single() {
+			d.Name = trimName(fmt.Sprintf("%s, %s", fc.Name, date))
+		}
 		if d, err = s.store.CreateDataset(ctx, d, table); err != nil {
 			return store.Job{}, err
 		}
 		set := training.SettingsFor(d)
 		set.Epochs, set.HoldOut = 1, hold // boosted trees learn in one go
+		job, desc := trimName(fmt.Sprintf("%s: %s", fc.Name, what)), forecastTaught+fc.Name+"."
+		if fc.Single() {
+			job, desc = fc.Name, fromOrdersTaught
+		}
 		return s.store.CreateJob(ctx, store.Job{
-			Name: trimName(fmt.Sprintf("%s: %s", fc.Name, what)), Description: forecastTaught + fc.Name + ".",
+			Name: job, Description: desc,
 			Architecture: archName, DatasetID: d.ID, Settings: set, CreatedBy: actor, TeamID: fc.TeamID, TrainedRows: d.Rows,
 		})
 	}
-	chance, err := start(ex.Chance, forecast.ColBuys, forecastChanceArch, "chance of an order")
-	if err != nil {
-		return fc, s.internal(ctx, err)
+	// A model from orders alone teaches only its own run; its name is
+	// the model's, so it needs nothing added.
+	needChance, needAmount := fc.Needs()
+	var chance, amount store.Job
+	if needChance {
+		if chance, err = start(ex.Chance, forecast.ColBuys, forecastChanceArch, cmp.Or(single(fc), "chance of an order")); err != nil {
+			return fc, s.internal(ctx, err)
+		}
 	}
-	amount, err := start(ex.Amount, forecast.ColAmount, forecastAmountArch, "order amount")
-	if err != nil {
-		return fc, s.internal(ctx, err)
+	if needAmount {
+		if amount, err = start(ex.Amount, forecast.ColAmount, forecastAmountArch, cmp.Or(single(fc), "order amount")); err != nil {
+			return fc, s.internal(ctx, err)
+		}
 	}
 	b, _ := json.Marshal(found)
 	if err := s.store.TaughtVisitForecast(ctx, fc, b, chance.ID, amount.ID, ""); err != nil {
@@ -626,14 +670,22 @@ func (s *Service) forecastJobs(ctx context.Context, fc store.VisitForecast) (cha
 // either run failed, then running, then queued; succeeded when both did.
 // A forecast never taught is cancelled (idle).
 func (s *Service) forecastStatus(ctx context.Context, fc store.VisitForecast) store.JobStatus {
-	if fc.ChanceJobID == "" {
+	if fc.ChanceJobID == "" && fc.AmountJobID == "" {
 		return store.JobCancelled
 	}
 	c, a := s.forecastJobs(ctx, fc)
-	return teachingStatus(c, a)
+	return teachingStatus(fc, c, a)
 }
 
-func teachingStatus(c, a store.Job) store.JobStatus {
+// teachingStatus is the status of fc's runs c and a; a model from orders
+// alone has only the run it needs.
+func teachingStatus(fc store.VisitForecast, c, a store.Job) store.JobStatus {
+	switch needC, needA := fc.Needs(); {
+	case !needA:
+		a = c
+	case !needC:
+		c = a
+	}
 	switch {
 	case c.ID == "" || a.ID == "":
 		return store.JobFailed // a run was deleted
@@ -653,7 +705,8 @@ func teachingStatus(c, a store.Job) store.JobStatus {
 // runs made one, and returns the forecast as it now is.
 func (s *Service) settleForecast(ctx context.Context, fc store.VisitForecast) store.VisitForecast {
 	c, a := s.forecastJobs(ctx, fc)
-	if teachingStatus(c, a) != store.JobSucceeded || c.ModelID == "" || a.ModelID == "" {
+	needC, needA := fc.Needs()
+	if teachingStatus(fc, c, a) != store.JobSucceeded || (needC && c.ModelID == "") || (needA && a.ModelID == "") {
 		return fc
 	}
 	if c.ModelID == fc.ChanceModelID && a.ModelID == fc.AmountModelID {
@@ -672,14 +725,15 @@ func (s *Service) visitForecastProto(ctx context.Context, fc store.VisitForecast
 	fc = s.settleForecast(ctx, fc)
 	c, a := s.forecastJobs(ctx, fc)
 	status := store.JobCancelled
-	if fc.ChanceJobID != "" {
-		status = teachingStatus(c, a)
+	if fc.ChanceJobID != "" || fc.AmountJobID != "" {
+		status = teachingStatus(fc, c, a)
 	}
 	var found forecastFindings
 	json.Unmarshal(fc.Findings, &found) // a bad one only loses the findings
 	out := &mimirv1.VisitForecast{
 		Id: fc.ID, Name: fc.Name, Source: "upload", SourceDetail: "uploaded files",
-		Status: mimirv1.JobStatus(status), Ready: fc.ChanceModelID != "" && fc.AmountModelID != "",
+		Status: mimirv1.JobStatus(status), Ready: fc.Ready(), Question: fc.Question,
+		RecentDays: int32(fc.RecentDays), LongerDays: int32(fc.LongerDays), AverageDays: int32(fc.AverageDays), AheadDays: int32(fc.AheadDays),
 		ChanceJobId: fc.ChanceJobID, AmountJobId: fc.AmountJobID, ChanceModelId: fc.ChanceModelID, AmountModelId: fc.AmountModelID,
 		Error: fc.Error, CreatedBy: fc.CreatedBy, CreateTime: timestamppb.New(fc.Created), Teaches: int32(fc.Teaches),
 		RepeatSeconds: fc.RepeatSeconds, HistoryMonths: int32(fc.HistoryMonths),
@@ -752,6 +806,28 @@ func (s *Service) teachDueForecasts(ctx context.Context) {
 // history read fresh. It returns why it can't, for people.
 func (s *Service) planForecastOf(ctx context.Context, fc store.VisitForecast) (*planForecast, string) {
 	fc = s.settleForecast(ctx, fc)
+	if fc.Single() {
+		if !fc.Ready() {
+			return nil, fmt.Sprintf("%s isn't taught yet. Teach it, and use it once its model is made.", fc.Name)
+		}
+		pf := &planForecast{name: fc.Name, question: fc.Question, ahead: aheadOf(fc)}
+		id := cmp.Or(fc.ChanceModelID, fc.AmountModelID)
+		m, err := s.store.Get(ctx, id)
+		if err != nil {
+			return nil, fmt.Sprintf("The model %s was deleted. Teach it again.", fc.Name)
+		}
+		if fc.Question == store.QuestionChance {
+			pf.chance = m
+		} else {
+			pf.amount = m
+		}
+		h, why := s.forecastHistory(ctx, fc)
+		if why != "" {
+			return nil, why
+		}
+		pf.history = h
+		return pf, ""
+	}
 	if fc.ChanceModelID == "" || fc.AmountModelID == "" {
 		return nil, fmt.Sprintf("The visit forecast %s isn't taught yet. Teach it, and plan once both of its models are made.", fc.Name)
 	}
@@ -768,4 +844,25 @@ func (s *Service) planForecastOf(ctx context.Context, fc store.VisitForecast) (*
 		return nil, why
 	}
 	return &planForecast{name: fc.Name, history: h, chance: chance, amount: amount}, ""
+}
+
+// single is the name a model from orders alone gives its run: its own.
+func single(fc store.VisitForecast) string {
+	if fc.Single() {
+		return fc.Name
+	}
+	return ""
+}
+
+// lookOf is how far back fc looks at each customer.
+func lookOf(fc store.VisitForecast) forecast.Lookback {
+	return forecast.Lookback{Recent: int(fc.RecentDays), Longer: int(fc.LongerDays), Average: int(fc.AverageDays)}
+}
+
+// aheadOf is the coming days a solution asks fc about.
+func aheadOf(fc store.VisitForecast) int {
+	if fc.AheadDays > 0 {
+		return int(fc.AheadDays)
+	}
+	return forecastQuestionDays
 }

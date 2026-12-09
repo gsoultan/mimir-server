@@ -1,6 +1,6 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, SegmentedControl, Select, Stack, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
-import { IconAlertCircle, IconChartLine, IconCircleCheck, IconCircleDashed, IconCube, IconMath, IconPlayerPlay, IconPlus, IconSparkles, IconTrash, IconBolt } from "@tabler/icons-react";
+import { IconAlertCircle, IconCircleCheck, IconCircleDashed, IconCube, IconMath, IconPlayerPlay, IconPlus, IconSparkles, IconTrash, IconBolt } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -16,7 +16,7 @@ import { emptyResult, ResultShape, resultMissing, shapeIcon, type Result } from 
 import { shapeTitle, SolutionResultView } from "../../../components/SolutionResult";
 import { t } from "../../../i18n";
 import { opNames } from "../../../lib/builtSteps";
-import { forecastModels } from "../../../lib/forecasts";
+import { forecastModels, fromOrders } from "../../../lib/forecasts";
 
 // The builder: the four steps of a solution, about anything. It makes a
 // new one, or changes the one ?id names.
@@ -33,8 +33,10 @@ export const Route = createFileRoute("/_app/solutions/build")({
   component: Build,
 });
 
-// A question is answered by a model, another solution or an order
-// forecast; by is "model:<id>", "solution:<id>" or "forecast:<id>".
+// A question is answered by a model or another solution; by is
+// "model:<id>", "solution:<id>" or "forecast:<id>". An order forecast is
+// a ready-made solution, and a model taught from orders is asked through
+// the orders it learned from, so both go by "forecast:<id>".
 type Question = { key: number; label: string; by: string; matches: Record<string, string> };
 type Candidate = { by: string; name: string; group: string };
 type Rule = { label: string; column: string; op: string; value: string };
@@ -74,16 +76,19 @@ function Build() {
   const hasRows = !!rows || savedRows;
   const rowsKey = rows ? (rows.csv ? `f:${file?.name}:${file?.csv.length}` : `d:${rows.datasetId}`) : savedRows ? `s:${id}` : "";
 
-  // Every model but language ones, every other solution and every order
-  // forecast is checked against the rows; those that can't read them come
-  // back as not fitting. An order forecast's own two models are asked
-  // through the forecast.
+  // Every model but language ones and every other solution is checked
+  // against the rows; those that can't read them come back as not
+  // fitting. Models taught from orders, and the two of an order forecast,
+  // are asked through their orders, by customer id.
   const candidates = useMemo((): Candidate[] => {
     const parts = forecastModels(fdata.forecasts);
+    const ordersModels = fdata.forecasts.filter(fromOrders);
+    const readyMade = fdata.forecasts.filter((f) => !fromOrders(f));
     return [
       ...models.models.filter((m) => !m.language && !parts.has(m.id)).slice(0, 200).map((m) => ({ by: `model:${m.id}`, name: m.name, group: t("Models") })),
+      ...ordersModels.slice(0, 50).map((f) => ({ by: `forecast:${f.id}`, name: f.name, group: t("Models") })),
       ...built.solutions.filter((x) => x.id !== id).slice(0, 50).map((x) => ({ by: `solution:${x.id}`, name: x.name, group: t("Your solutions") })),
-      ...fdata.forecasts.slice(0, 50).map((f) => ({ by: `forecast:${f.id}`, name: f.name, group: t("Order forecasts") })),
+      ...readyMade.slice(0, 50).map((f) => ({ by: `forecast:${f.id}`, name: f.name, group: t("Your solutions") })),
     ];
   }, [models, built, fdata, id]);
   const check = useMutation(SolutionService.method.checkSolution);
@@ -189,7 +194,7 @@ function Build() {
           </StepCard>
 
           <StepCard n={2} done={questions.length > 0 && questions.every((q) => q.label && q.by)} title={t("Ask about each {about}", { about: rowWord })}
-            hint={t("Each question is answered by one of your models, another of your solutions, or an order forecast. A later question can use an earlier answer.")}>
+            hint={t("Each question is answered by one of your models or another of your solutions. A later question can use an earlier answer.")}>
             <Stack gap="sm">
               {questions.map((q, i) => (
                 <QuestionCard key={q.key} q={q} index={i} fits={fits} candidates={candidates} listColumns={[...listColumns, ...questions.slice(0, i).flatMap(namesOf)]} hasFit={!!fit}
@@ -290,7 +295,8 @@ const answerWords = (a: string) => a === "label" ? t("Picks a label") : a === "n
   : a === "solution" ? t("Another solution's answers") : a === "forecast" ? t("Expected order, chance and amount") : "";
 
 const split = (by: string) => { const i = by.indexOf(":"); return [by.slice(0, i), by.slice(i + 1)] as const; };
-const kindIcon = (by: string) => by.startsWith("solution:") ? <IconSparkles size={16} /> : by.startsWith("forecast:") ? <IconChartLine size={16} /> : <IconCube size={16} />;
+// kindIcon marks what answers a question: a model, or a solution.
+const kindIcon = (c?: Candidate) => !c ? <IconCube size={16} /> : c.group === t("Models") ? <IconCube size={16} /> : <IconSparkles size={16} />;
 
 function QuestionCard({ q, index, fits, candidates, listColumns, hasFit, onChange, onRemove }: {
   q: Question; index: number; fits: Map<string, ModelFit>; candidates: Candidate[]; listColumns: string[]; hasFit: boolean;
@@ -321,8 +327,8 @@ function QuestionCard({ q, index, fits, candidates, listColumns, hasFit, onChang
           <div className="grid min-w-0 flex-1 gap-3 sm:grid-cols-2">
             <TextInput label={t("Question {n}", { n: index + 1 })} placeholder={t("Will it fail in the next 7 days?")} value={q.label} maxLength={80}
               onChange={(e) => onChange({ ...q, label: e.currentTarget.value })} />
-            <Select label={t("Answered by")} placeholder={t("A model, solution or forecast")} searchable value={q.by || null} onChange={pick}
-              data={groups} nothingFoundMessage={t("Nothing matches.")} leftSection={kindIcon(q.by)} />
+            <Select label={t("Answered by")} placeholder={t("A model or solution")} searchable value={q.by || null} onChange={pick}
+              data={groups} nothingFoundMessage={t("Nothing matches.")} leftSection={kindIcon(candidates.find((c) => c.by === q.by))} />
           </div>
           <Tooltip label={t("Remove this question")}>
             <ActionIcon variant="subtle" color="gray" mt={24} aria-label={t("Remove this question")} onClick={onRemove}><IconTrash size={16} /></ActionIcon>

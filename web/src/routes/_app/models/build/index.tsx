@@ -6,7 +6,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 import { listTemplates } from "../../../../api/queries";
-import { GoalCard, OrderForecastCard, WayCard, ways, type WayId } from "../../../../components/Goals";
+import { GoalCard, WayCard, ways, type WayId } from "../../../../components/Goals";
 import { Page } from "../../../../components/Page";
 import { goals, isTemplateKind, type Goal } from "../../../../lib/goals";
 import { t } from "../../../../i18n";
@@ -36,19 +36,11 @@ function Build() {
       <Stack gap="sm">
         <Title order={2} fz="lg">{t("1. What should the model do?")}</Title>
         <SimpleGrid cols={{ base: 2, md: 4 }} spacing={{ base: "sm", md: "md" }}>
-          {goals.flatMap((g) => [
+          {goals.map((g) => (
             <Link key={g.id} to="/models/build/$goal" params={{ goal: g.id }} className="text-inherit no-underline">
               <GoalCard id={g.id} title={g.title} example={g.example} ready={g.ready} how={how(g)} />
-            </Link>,
-            // An order forecast sits next to forecasting over time, so the
-            // two read as different: one number over time, or each
-            // customer's chance to order and how much.
-            ...(g.id === "forecast" ? [
-              <Link key="order_forecast" to="/visits/forecasts/new" className="text-inherit no-underline">
-                <OrderForecastCard />
-              </Link>,
-            ] : []),
-          ])}
+            </Link>
+          ))}
         </SimpleGrid>
       </Stack>
       <Button variant="default" hiddenFrom="sm" rightSection={<IconArrowRight size={16} className={more ? "rotate-90" : undefined} />} onClick={toggle}>{t("Other ways to build")}</Button>

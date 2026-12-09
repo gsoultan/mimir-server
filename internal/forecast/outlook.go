@@ -70,7 +70,7 @@ func (h *History) Outlook(id string, today, days int) Outlook {
 	if c == nil {
 		c = &Customer{ID: id}
 	}
-	f := h.describe(c, today, max(days, 1), c.At(today))
+	f := h.describe(c, today, max(days, 1), c.AtWith(today, h.Look))
 	o := Outlook{Features: f, Boost: 1, Trend: f.Trend}
 	st := status(f)
 	switch st {

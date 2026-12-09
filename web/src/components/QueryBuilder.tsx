@@ -54,6 +54,14 @@ export function QueryEditor({ connectionId, query, onQuery, target = "", keepLea
   const [mode, setMode] = useState<"build" | "sql">(query.trim() ? "sql" : "build");
   return (
     <Stack gap="xs">
+      {/* A named query shows its name above both ways of writing it, so it
+          reads as its own field while a table is still being picked. */}
+      {label && (
+        <div>
+          <Text size="sm" fw={500}>{label}</Text>
+          {description && <Text size="xs" c="dimmed">{description}</Text>}
+        </div>
+      )}
       <Tabs value={mode} onChange={(v) => setMode(v as "build" | "sql")} variant="pills" radius="md">
         <Tabs.List>
           <Tabs.Tab value="build" leftSection={<IconWand size={16} />}>{t("Pick it")}</Tabs.Tab>
@@ -64,7 +72,7 @@ export function QueryEditor({ connectionId, query, onQuery, target = "", keepLea
         <div className="min-w-0">
           {mode === "build"
             ? <Builder connectionId={connectionId} onQuery={onQuery} />
-            : <Textarea label={label ?? t("Query")} description={description} placeholder={placeholder} autosize minRows={minRows} value={query}
+            : <Textarea label={label ? undefined : t("Query")} aria-label={label} description={label ? undefined : description} placeholder={placeholder} autosize minRows={minRows} value={query}
                 onChange={(e) => onQuery(e.currentTarget.value)} classNames={{ input: "font-mono" }} />}
         </div>
         <Speed connectionId={connectionId} query={query} target={target} keepLearning={keepLearning} onQuery={(q) => { onQuery(q); setMode("sql"); }} />
