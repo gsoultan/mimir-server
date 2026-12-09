@@ -547,9 +547,22 @@ func (s *Service) CheckSolution(ctx context.Context, req *connect.Request[mimirv
 	p, _ := auth.From(ctx)
 	src := s.sourceFor(ctx, p.Team())
 	res := &mimirv1.CheckSolutionResponse{Columns: header, Rows: int64(countRows(rows))}
-	if first, err := cr.Read(); err == nil {
-		res.First = first
+	var sample [][]string
+	for len(sample) < columnSample {
+		row, err := cr.Read()
+		var pe *csv.ParseError
+		if errors.As(err, &pe) {
+			continue
+		}
+		if err != nil {
+			break
+		}
+		sample = append(sample, row)
 	}
+	if len(sample) > 0 {
+		res.First = sample[0]
+	}
+	res.Kinds = profileColumns(header, sample)
 	for _, id := range req.Msg.GetModelIds() {
 		m, err := s.get(ctx, id)
 		if err != nil {

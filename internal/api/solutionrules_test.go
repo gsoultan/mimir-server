@@ -253,3 +253,23 @@ func TestSolutionLookup(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileColumns(t *testing.T) {
+	header := []string{"name", "chance", "amount", "when", "active", "region"}
+	rows := [][]string{
+		{"a", "0.2", "1,000", "2026-01-02", "yes", "North"},
+		{"b", "0.9", "2500000", "2026-02-03", "no", "South"},
+		{"c", "", "300", "2026-03-04", "Yes", "North"},
+	}
+	got := profileColumns(header, rows)
+	kinds := []string{}
+	for _, c := range got {
+		kinds = append(kinds, c.GetKind())
+	}
+	if !slices.Equal(kinds, []string{"words", "chance", "number", "date", "yesno", "words"}) {
+		t.Fatalf("kinds %v", kinds)
+	}
+	if got[2].GetMin() != 300 || got[2].GetMax() != 2500000 || !slices.Equal(got[5].GetValues(), []string{"North", "South"}) {
+		t.Fatalf("columns %v", got)
+	}
+}

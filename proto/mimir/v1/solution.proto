@@ -486,6 +486,23 @@ message CheckSolutionResponse {
   repeated ModelFit fits = 3;
   // first is the list's first row, to show what a row looks like.
   repeated string first = 4;
+  // kinds say what each of columns holds, from the first rows.
+  repeated SolutionColumn kinds = 5;
+}
+
+// SolutionColumn is what a list's column holds, so the builder offers
+// only the comparisons that fit it and values to pick from. kind is
+// "number", "chance" (between 0 and 1, or a percent), "date", "yesno" or
+// "words"; values, for words and yes or no, are its most common values;
+// min and max, for numbers, the smallest and largest seen; distinct how
+// many different values were seen (up to 1000).
+message SolutionColumn {
+  string name = 1;
+  string kind = 2;
+  repeated string values = 3;
+  double min = 4;
+  double max = 5;
+  int32 distinct = 6;
 }
 
 message TrySolutionRequest {
