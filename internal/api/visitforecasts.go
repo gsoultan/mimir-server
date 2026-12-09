@@ -56,6 +56,9 @@ func noVisitForecast() error {
 func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[mimirv1.CreateVisitForecastRequest]) (*connect.Response[mimirv1.CreateVisitForecastResponse], error) {
 	p, _ := auth.From(ctx)
 	msg := req.Msg
+	if msg.GetHistory() != nil {
+		return s.createHistoryModel(ctx, msg)
+	}
 	fallback := "Sales forecast"
 	switch msg.GetQuestion() {
 	case store.QuestionChance:
@@ -246,6 +249,16 @@ func (s *Service) TeachVisitForecast(ctx context.Context, req *connect.Request[m
 		}
 		return nil, s.internal(ctx, err)
 	}
+	if fc.FromHistory() {
+		h, _, why := s.modelHistory(ctx, fc)
+		if why != "" {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(why))
+		}
+		if fc, err = s.teachHistory(ctx, fc, h, p.Actor()); err != nil {
+			return nil, err
+		}
+		return connect.NewResponse(&mimirv1.TeachVisitForecastResponse{Forecast: s.visitForecastProto(ctx, fc)}), nil
+	}
 	h, why := s.forecastHistory(ctx, fc)
 	if why != "" {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(why))
@@ -292,11 +305,20 @@ func (s *Service) SetVisitForecastHistory(ctx context.Context, req *connect.Requ
 		return nil, err
 	}
 	fc.HistoryMonths = months
-	h, why := s.forecastHistory(ctx, fc)
-	if why != "" {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(why))
+	var found []byte
+	if fc.FromHistory() {
+		_, f, why := s.modelHistory(ctx, fc)
+		if why != "" {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(why))
+		}
+		found, _ = json.Marshal(f)
+	} else {
+		h, why := s.forecastHistory(ctx, fc)
+		if why != "" {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(why))
+		}
+		found, _ = json.Marshal(forecastFindings{Findings: h.Find(forecast.Day(time.Now()))})
 	}
-	found, _ := json.Marshal(forecastFindings{Findings: h.Find(forecast.Day(time.Now()))})
 	if err := s.store.SetVisitForecastHistory(ctx, fc.ID, months, found); err != nil {
 		return nil, s.internal(ctx, err)
 	}
@@ -313,6 +335,9 @@ func (s *Service) RenewVisitForecast(ctx context.Context, req *connect.Request[m
 	fc, err := s.getVisitForecast(ctx, msg.GetId())
 	if err != nil {
 		return nil, err
+	}
+	if fc.FromHistory() {
+		return nil, invalid("A model from a history gets newer rows from its database, or is made again from newer files.")
 	}
 	// onlyPromos: only the promo list or the days-off list is new.
 	onlyPromos := len(msg.GetOrdersCsv()) == 0 && len(msg.GetVisitsCsv()) == 0 && (len(msg.GetPromosCsv()) > 0 || len(msg.GetDaysOffCsv()) > 0)
@@ -465,6 +490,9 @@ func (s *Service) getVisitForecast(ctx context.Context, id string) (store.VisitF
 // forecastHistory reads a forecast's orders and visits: kept from the
 // upload, or fetched again. It returns why it can't, for people.
 func (s *Service) forecastHistory(ctx context.Context, fc store.VisitForecast) (*forecast.History, string) {
+	if fc.FromHistory() {
+		return nil, "This is a model from a history, not from orders and visits."
+	}
 	var orders, visits, promos []byte
 	promos, _ = os.ReadFile(s.store.VisitForecastPromosPath(fc.ID))    // an uploaded promo list, if any
 	daysOff, _ := os.ReadFile(s.store.VisitForecastDaysOffPath(fc.ID)) // an uploaded days-off list, if any
@@ -760,6 +788,16 @@ func (s *Service) visitForecastProto(ctx context.Context, fc store.VisitForecast
 	if !fc.Upload() {
 		out.Source, out.SourceDetail = "database", fc.Driver+": "+fc.OrdersQuery
 	}
+	if fc.FromHistory() {
+		spec := specOf(fc)
+		var hf historyFindings
+		json.Unmarshal(fc.Findings, &hf) // a bad one only loses the findings
+		out.History, out.HistoryFindings = historySpecProto(spec), historyFindingsProto(hf, spec)
+		out.Findings = &mimirv1.VisitForecastFindings{From: hf.From, To: hf.To, Days: int32(hf.Days), Customers: int32(hf.Entities), Problem: hf.Problem, Examples: hf.Examples, Bought: hf.Happened}
+		if !fc.Upload() && fc.OrdersQuery == "" {
+			out.SourceDetail = fc.Driver
+		}
+	}
 	if r := c.Report; r != nil {
 		out.ChanceScore, out.ChanceBaseline = r.Accuracy, r.Baseline
 	}
@@ -788,6 +826,20 @@ func (s *Service) teachDueForecasts(ctx context.Context) {
 		if st := s.forecastStatus(ctx, fc); st == store.JobQueued || st == store.JobRunning {
 			continue // the last teaching is still going; next time
 		}
+		if fc.FromHistory() {
+			h, _, why := s.modelHistory(ctx, fc)
+			if why != "" {
+				if err := s.store.TaughtVisitForecast(ctx, fc, nil, "", "", why); err != nil {
+					s.log.ErrorContext(ctx, "history model: record", "forecast_id", fc.ID, "error", err)
+				}
+				s.Notifier.Notify(ctx, "Model couldn't learn: "+fc.Name, why)
+				continue
+			}
+			if _, err := s.teachHistory(ctx, fc, h, "server"); err != nil {
+				s.log.WarnContext(ctx, "history model: teach", "forecast_id", fc.ID, "error", err)
+			}
+			continue
+		}
 		h, why := s.forecastHistory(ctx, fc)
 		if why != "" {
 			if err := s.store.TaughtVisitForecast(ctx, fc, nil, "", "", why); err != nil {
@@ -806,6 +858,9 @@ func (s *Service) teachDueForecasts(ctx context.Context) {
 // history read fresh. It returns why it can't, for people.
 func (s *Service) planForecastOf(ctx context.Context, fc store.VisitForecast) (*planForecast, string) {
 	fc = s.settleForecast(ctx, fc)
+	if fc.FromHistory() {
+		return s.historyForPlan(ctx, fc)
+	}
 	if fc.Single() {
 		if !fc.Ready() {
 			return nil, fmt.Sprintf("%s isn't taught yet. Teach it, and use it once its model is made.", fc.Name)

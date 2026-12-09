@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mimir/v1/connection.proto.
  */
 export const file_mimir_v1_connection: GenFile = /*@__PURE__*/
-  fileDesc("ChltaW1pci92MS9jb25uZWN0aW9uLnByb3RvEghtaW1pci52MSK6AgoPU2F2ZWRDb25uZWN0aW9uEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDAoEa2luZBgDIAEoCRIuCghzZXR0aW5ncxgEIAEoCzIcLm1pbWlyLnYxLkNvbm5lY3Rpb25TZXR0aW5ncxISCgpoYXNfc2VjcmV0GAUgASgIEg8KB3N1bW1hcnkYBiABKAkSLgoKY2hlY2tfdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIY2hlY2tfb2sYCCABKAgSFQoNY2hlY2tfbWVzc2FnZRgJIAEoCRIMCgR1c2VzGAogASgFEhIKCmNyZWF0ZWRfYnkYCyABKAkSLwoLY3JlYXRlX3RpbWUYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIpQDChJDb25uZWN0aW9uU2V0dGluZ3MSDAoEaG9zdBgBIAEoCRIMCgRwb3J0GAIgASgFEhAKCGRhdGFiYXNlGAMgASgJEgwKBHVzZXIYBCABKAkSCwoDc3NsGAUgASgJEgwKBHBhdGgYBiABKAkSCwoDcmF3GAcgASgIEhAKCGVuZHBvaW50GAggASgJEg4KBnJlZ2lvbhgJIAEoCRISCgphY2NvdW50X2lkGAogASgJEg4KBmJ1Y2tldBgLIAEoCRIVCg1hY2Nlc3Nfa2V5X2lkGAwgASgJEg8KB2FkZHJlc3MYDSABKAkSDAoEYXV0aBgOIAEoCRIOCgZrZXlfaW4YDyABKAkSEAoIa2V5X25hbWUYECABKAkSEAoIdXNlcm5hbWUYESABKAkSOgoHaGVhZGVycxgSIAMoCzIpLm1pbWlyLnYxLkNvbm5lY3Rpb25TZXR0aW5ncy5IZWFkZXJzRW50cnkaLgoMSGVhZGVyc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiNwoNQ29ubmVjdGlvblVzZRIMCgRraW5kGAEgASgJEgoKAmlkGAIgASgJEgwKBG5hbWUYAyABKAkiGAoWTGlzdENvbm5lY3Rpb25zUmVxdWVzdCJJChdMaXN0Q29ubmVjdGlvbnNSZXNwb25zZRIuCgtjb25uZWN0aW9ucxgBIAMoCzIZLm1pbWlyLnYxLlNhdmVkQ29ubmVjdGlvbiIiChRHZXRDb25uZWN0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCSJtChVHZXRDb25uZWN0aW9uUmVzcG9uc2USLQoKY29ubmVjdGlvbhgBIAEoCzIZLm1pbWlyLnYxLlNhdmVkQ29ubmVjdGlvbhIlCgR1c2VzGAIgAygLMhcubWltaXIudjEuQ29ubmVjdGlvblVzZSJ1ChdDcmVhdGVDb25uZWN0aW9uUmVxdWVzdBIMCgRuYW1lGAEgASgJEgwKBGtpbmQYAiABKAkSLgoIc2V0dGluZ3MYAyABKAsyHC5taW1pci52MS5Db25uZWN0aW9uU2V0dGluZ3MSDgoGc2VjcmV0GAQgASgJIkkKGENyZWF0ZUNvbm5lY3Rpb25SZXNwb25zZRItCgpjb25uZWN0aW9uGAEgASgLMhkubWltaXIudjEuU2F2ZWRDb25uZWN0aW9uIogBChdVcGRhdGVDb25uZWN0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEi4KCHNldHRpbmdzGAMgASgLMhwubWltaXIudjEuQ29ubmVjdGlvblNldHRpbmdzEg4KBnNlY3JldBgEIAEoCRITCgtrZWVwX3NlY3JldBgFIAEoCCJJChhVcGRhdGVDb25uZWN0aW9uUmVzcG9uc2USLQoKY29ubmVjdGlvbhgBIAEoCzIZLm1pbWlyLnYxLlNhdmVkQ29ubmVjdGlvbiIlChdEZWxldGVDb25uZWN0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCSIaChhEZWxldGVDb25uZWN0aW9uUmVzcG9uc2UilAEKFVRlc3RDb25uZWN0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgRraW5kGAIgASgJEi4KCHNldHRpbmdzGAMgASgLMhwubWltaXIudjEuQ29ubmVjdGlvblNldHRpbmdzEg4KBnNlY3JldBgEIAEoCRITCgtrZWVwX3NlY3JldBgFIAEoCBIMCgRwYXRoGAYgASgJIqEBChZUZXN0Q29ubmVjdGlvblJlc3BvbnNlEgoKAm9rGAEgASgIEg8KB21lc3NhZ2UYAiABKAkSDgoGdGFibGVzGAMgASgFEg8KB2NvbHVtbnMYBCADKAkSHQoGc2FtcGxlGAUgAygLMg0ubWltaXIudjEuUm93EgwKBHJvd3MYBiABKAMSDQoFZm91bmQYByABKAkSDQoFZmlsZXMYCCABKAMiRwocUGFyc2VDb25uZWN0aW9uU3RyaW5nUmVxdWVzdBIMCgRraW5kGAEgASgJEhkKEWNvbm5lY3Rpb25fc3RyaW5nGAIgASgJIl8KHVBhcnNlQ29ubmVjdGlvblN0cmluZ1Jlc3BvbnNlEi4KCHNldHRpbmdzGAEgASgLMhwubWltaXIudjEuQ29ubmVjdGlvblNldHRpbmdzEg4KBnNlY3JldBgCIAEoCSIqChFMaXN0VGFibGVzUmVxdWVzdBIVCg1jb25uZWN0aW9uX2lkGAEgASgJIjcKEkxpc3RUYWJsZXNSZXNwb25zZRIhCgZ0YWJsZXMYASADKAsyES5taW1pci52MS5EYlRhYmxlIkoKB0RiVGFibGUSDAoEbmFtZRgBIAEoCRIMCgRyb3dzGAIgASgDEiMKB2NvbHVtbnMYAyADKAsyEi5taW1pci52MS5EYkNvbHVtbiKaAQoIRGJDb2x1bW4SDAoEbmFtZRgBIAEoCRIMCgR0eXBlGAIgASgJEgwKBGtpbmQYAyABKAkSEAoIbnVsbGFibGUYBCABKAgSCwoDa2V5GAUgASgIEg8KB2luZGV4ZWQYBiABKAgSDQoFbGFyZ2UYByABKAgSEQoJcmVmX3RhYmxlGAggASgJEhIKCnJlZl9jb2x1bW4YCSABKAkipQEKCVF1ZXJ5U3BlYxINCgV0YWJsZRgBIAEoCRIPCgdjb2x1bW5zGAIgAygJEiEKBGpvaW4YAyABKAsyEy5taW1pci52MS5RdWVyeUpvaW4SJgoHZmlsdGVycxgEIAMoCzIVLm1pbWlyLnYxLlF1ZXJ5RmlsdGVyEhAKCG9yZGVyX2J5GAUgASgJEgwKBGRlc2MYBiABKAgSDQoFbGltaXQYByABKAMiSAoJUXVlcnlKb2luEg0KBXRhYmxlGAEgASgJEg4KBmNvbHVtbhgCIAEoCRILCgNyZWYYAyABKAkSDwoHY29sdW1ucxgEIAMoCSJGCgtRdWVyeUZpbHRlchIOCgZjb2x1bW4YASABKAkSCgoCb3AYAiABKAkSDQoFdmFsdWUYAyABKAkSDAoEdW5pdBgEIAEoCSJNChFCdWlsZFF1ZXJ5UmVxdWVzdBIVCg1jb25uZWN0aW9uX2lkGAEgASgJEiEKBHNwZWMYAiABKAsyEy5taW1pci52MS5RdWVyeVNwZWMiIwoSQnVpbGRRdWVyeVJlc3BvbnNlEg0KBXF1ZXJ5GAEgASgJImAKEUNoZWNrUXVlcnlSZXF1ZXN0EhUKDWNvbm5lY3Rpb25faWQYASABKAkSDQoFcXVlcnkYAiABKAkSDgoGdGFyZ2V0GAMgASgJEhUKDWtlZXBfbGVhcm5pbmcYBCABKAgifgoSQ2hlY2tRdWVyeVJlc3BvbnNlEhEKCXJvd3NfcmVhZBgBIAEoAxIQCghyb3dzX291dBgCIAEoAxIhCgVzdGVwcxgDIAMoCzISLm1pbWlyLnYxLlBsYW5TdGVwEiAKBHRpcHMYBCADKAsyEi5taW1pci52MS5RdWVyeVRpcCJGCghQbGFuU3RlcBIMCgRraW5kGAEgASgJEg0KBXRhYmxlGAIgASgJEgwKBHJvd3MYAyABKAMSDwoHY29sdW1ucxgEIAMoCSJfCghRdWVyeVRpcBINCgVsZXZlbBgBIAEoCRIMCgRraW5kGAIgASgJEg0KBXRpdGxlGAMgASgJEgsKA3doeRgEIAEoCRILCgNzcWwYBSABKAkSDQoFcXVlcnkYBiABKAkyhgcKEUNvbm5lY3Rpb25TZXJ2aWNlElsKD0xpc3RDb25uZWN0aW9ucxIgLm1pbWlyLnYxLkxpc3RDb25uZWN0aW9uc1JlcXVlc3QaIS5taW1pci52MS5MaXN0Q29ubmVjdGlvbnNSZXNwb25zZSIDkAIBElUKDUdldENvbm5lY3Rpb24SHi5taW1pci52MS5HZXRDb25uZWN0aW9uUmVxdWVzdBofLm1pbWlyLnYxLkdldENvbm5lY3Rpb25SZXNwb25zZSIDkAIBElkKEENyZWF0ZUNvbm5lY3Rpb24SIS5taW1pci52MS5DcmVhdGVDb25uZWN0aW9uUmVxdWVzdBoiLm1pbWlyLnYxLkNyZWF0ZUNvbm5lY3Rpb25SZXNwb25zZRJZChBVcGRhdGVDb25uZWN0aW9uEiEubWltaXIudjEuVXBkYXRlQ29ubmVjdGlvblJlcXVlc3QaIi5taW1pci52MS5VcGRhdGVDb25uZWN0aW9uUmVzcG9uc2USWQoQRGVsZXRlQ29ubmVjdGlvbhIhLm1pbWlyLnYxLkRlbGV0ZUNvbm5lY3Rpb25SZXF1ZXN0GiIubWltaXIudjEuRGVsZXRlQ29ubmVjdGlvblJlc3BvbnNlElMKDlRlc3RDb25uZWN0aW9uEh8ubWltaXIudjEuVGVzdENvbm5lY3Rpb25SZXF1ZXN0GiAubWltaXIudjEuVGVzdENvbm5lY3Rpb25SZXNwb25zZRJtChVQYXJzZUNvbm5lY3Rpb25TdHJpbmcSJi5taW1pci52MS5QYXJzZUNvbm5lY3Rpb25TdHJpbmdSZXF1ZXN0GicubWltaXIudjEuUGFyc2VDb25uZWN0aW9uU3RyaW5nUmVzcG9uc2UiA5ACARJMCgpMaXN0VGFibGVzEhsubWltaXIudjEuTGlzdFRhYmxlc1JlcXVlc3QaHC5taW1pci52MS5MaXN0VGFibGVzUmVzcG9uc2UiA5ACARJMCgpCdWlsZFF1ZXJ5EhsubWltaXIudjEuQnVpbGRRdWVyeVJlcXVlc3QaHC5taW1pci52MS5CdWlsZFF1ZXJ5UmVzcG9uc2UiA5ACARJMCgpDaGVja1F1ZXJ5EhsubWltaXIudjEuQ2hlY2tRdWVyeVJlcXVlc3QaHC5taW1pci52MS5DaGVja1F1ZXJ5UmVzcG9uc2UiA5ACAUI3WjVnaXRodWIuY29tL2dzb3VsdGFuL21pbWlyLXNlcnZlci9nZW4vbWltaXIvdjE7bWltaXJ2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_mimir_v1_training]);
+  fileDesc("ChltaW1pci92MS9jb25uZWN0aW9uLnByb3RvEghtaW1pci52MSK6AgoPU2F2ZWRDb25uZWN0aW9uEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDAoEa2luZBgDIAEoCRIuCghzZXR0aW5ncxgEIAEoCzIcLm1pbWlyLnYxLkNvbm5lY3Rpb25TZXR0aW5ncxISCgpoYXNfc2VjcmV0GAUgASgIEg8KB3N1bW1hcnkYBiABKAkSLgoKY2hlY2tfdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIY2hlY2tfb2sYCCABKAgSFQoNY2hlY2tfbWVzc2FnZRgJIAEoCRIMCgR1c2VzGAogASgFEhIKCmNyZWF0ZWRfYnkYCyABKAkSLwoLY3JlYXRlX3RpbWUYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIpQDChJDb25uZWN0aW9uU2V0dGluZ3MSDAoEaG9zdBgBIAEoCRIMCgRwb3J0GAIgASgFEhAKCGRhdGFiYXNlGAMgASgJEgwKBHVzZXIYBCABKAkSCwoDc3NsGAUgASgJEgwKBHBhdGgYBiABKAkSCwoDcmF3GAcgASgIEhAKCGVuZHBvaW50GAggASgJEg4KBnJlZ2lvbhgJIAEoCRISCgphY2NvdW50X2lkGAogASgJEg4KBmJ1Y2tldBgLIAEoCRIVCg1hY2Nlc3Nfa2V5X2lkGAwgASgJEg8KB2FkZHJlc3MYDSABKAkSDAoEYXV0aBgOIAEoCRIOCgZrZXlfaW4YDyABKAkSEAoIa2V5X25hbWUYECABKAkSEAoIdXNlcm5hbWUYESABKAkSOgoHaGVhZGVycxgSIAMoCzIpLm1pbWlyLnYxLkNvbm5lY3Rpb25TZXR0aW5ncy5IZWFkZXJzRW50cnkaLgoMSGVhZGVyc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiNwoNQ29ubmVjdGlvblVzZRIMCgRraW5kGAEgASgJEgoKAmlkGAIgASgJEgwKBG5hbWUYAyABKAkiGAoWTGlzdENvbm5lY3Rpb25zUmVxdWVzdCJJChdMaXN0Q29ubmVjdGlvbnNSZXNwb25zZRIuCgtjb25uZWN0aW9ucxgBIAMoCzIZLm1pbWlyLnYxLlNhdmVkQ29ubmVjdGlvbiIiChRHZXRDb25uZWN0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCSJtChVHZXRDb25uZWN0aW9uUmVzcG9uc2USLQoKY29ubmVjdGlvbhgBIAEoCzIZLm1pbWlyLnYxLlNhdmVkQ29ubmVjdGlvbhIlCgR1c2VzGAIgAygLMhcubWltaXIudjEuQ29ubmVjdGlvblVzZSJ1ChdDcmVhdGVDb25uZWN0aW9uUmVxdWVzdBIMCgRuYW1lGAEgASgJEgwKBGtpbmQYAiABKAkSLgoIc2V0dGluZ3MYAyABKAsyHC5taW1pci52MS5Db25uZWN0aW9uU2V0dGluZ3MSDgoGc2VjcmV0GAQgASgJIkkKGENyZWF0ZUNvbm5lY3Rpb25SZXNwb25zZRItCgpjb25uZWN0aW9uGAEgASgLMhkubWltaXIudjEuU2F2ZWRDb25uZWN0aW9uIogBChdVcGRhdGVDb25uZWN0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEi4KCHNldHRpbmdzGAMgASgLMhwubWltaXIudjEuQ29ubmVjdGlvblNldHRpbmdzEg4KBnNlY3JldBgEIAEoCRITCgtrZWVwX3NlY3JldBgFIAEoCCJJChhVcGRhdGVDb25uZWN0aW9uUmVzcG9uc2USLQoKY29ubmVjdGlvbhgBIAEoCzIZLm1pbWlyLnYxLlNhdmVkQ29ubmVjdGlvbiIlChdEZWxldGVDb25uZWN0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCSIaChhEZWxldGVDb25uZWN0aW9uUmVzcG9uc2UilAEKFVRlc3RDb25uZWN0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgRraW5kGAIgASgJEi4KCHNldHRpbmdzGAMgASgLMhwubWltaXIudjEuQ29ubmVjdGlvblNldHRpbmdzEg4KBnNlY3JldBgEIAEoCRITCgtrZWVwX3NlY3JldBgFIAEoCBIMCgRwYXRoGAYgASgJIqEBChZUZXN0Q29ubmVjdGlvblJlc3BvbnNlEgoKAm9rGAEgASgIEg8KB21lc3NhZ2UYAiABKAkSDgoGdGFibGVzGAMgASgFEg8KB2NvbHVtbnMYBCADKAkSHQoGc2FtcGxlGAUgAygLMg0ubWltaXIudjEuUm93EgwKBHJvd3MYBiABKAMSDQoFZm91bmQYByABKAkSDQoFZmlsZXMYCCABKAMiRwocUGFyc2VDb25uZWN0aW9uU3RyaW5nUmVxdWVzdBIMCgRraW5kGAEgASgJEhkKEWNvbm5lY3Rpb25fc3RyaW5nGAIgASgJIl8KHVBhcnNlQ29ubmVjdGlvblN0cmluZ1Jlc3BvbnNlEi4KCHNldHRpbmdzGAEgASgLMhwubWltaXIudjEuQ29ubmVjdGlvblNldHRpbmdzEg4KBnNlY3JldBgCIAEoCSIqChFMaXN0VGFibGVzUmVxdWVzdBIVCg1jb25uZWN0aW9uX2lkGAEgASgJIjcKEkxpc3RUYWJsZXNSZXNwb25zZRIhCgZ0YWJsZXMYASADKAsyES5taW1pci52MS5EYlRhYmxlIkoKB0RiVGFibGUSDAoEbmFtZRgBIAEoCRIMCgRyb3dzGAIgASgDEiMKB2NvbHVtbnMYAyADKAsyEi5taW1pci52MS5EYkNvbHVtbiKaAQoIRGJDb2x1bW4SDAoEbmFtZRgBIAEoCRIMCgR0eXBlGAIgASgJEgwKBGtpbmQYAyABKAkSEAoIbnVsbGFibGUYBCABKAgSCwoDa2V5GAUgASgIEg8KB2luZGV4ZWQYBiABKAgSDQoFbGFyZ2UYByABKAgSEQoJcmVmX3RhYmxlGAggASgJEhIKCnJlZl9jb2x1bW4YCSABKAki9wEKCVF1ZXJ5U3BlYxINCgV0YWJsZRgBIAEoCRIPCgdjb2x1bW5zGAIgAygJEiEKBGpvaW4YAyABKAsyEy5taW1pci52MS5RdWVyeUpvaW4SJgoHZmlsdGVycxgEIAMoCzIVLm1pbWlyLnYxLlF1ZXJ5RmlsdGVyEhAKCG9yZGVyX2J5GAUgASgJEgwKBGRlc2MYBiABKAgSDQoFbGltaXQYByABKAMSJgoHcmVuYW1lcxgIIAMoCzIVLm1pbWlyLnYxLlF1ZXJ5UmVuYW1lEigKCG1lYXN1cmVzGAkgAygLMhYubWltaXIudjEuUXVlcnlNZWFzdXJlIjsKC1F1ZXJ5UmVuYW1lEg4KBmNvbHVtbhgBIAEoCRIOCgZqb2luZWQYAiABKAgSDAoEbmFtZRgDIAEoCSJICgxRdWVyeU1lYXN1cmUSCgoCZm4YASABKAkSDgoGY29sdW1uGAIgASgJEg4KBmpvaW5lZBgDIAEoCBIMCgRuYW1lGAQgASgJIkgKCVF1ZXJ5Sm9pbhINCgV0YWJsZRgBIAEoCRIOCgZjb2x1bW4YAiABKAkSCwoDcmVmGAMgASgJEg8KB2NvbHVtbnMYBCADKAkiRgoLUXVlcnlGaWx0ZXISDgoGY29sdW1uGAEgASgJEgoKAm9wGAIgASgJEg0KBXZhbHVlGAMgASgJEgwKBHVuaXQYBCABKAkiTQoRQnVpbGRRdWVyeVJlcXVlc3QSFQoNY29ubmVjdGlvbl9pZBgBIAEoCRIhCgRzcGVjGAIgASgLMhMubWltaXIudjEuUXVlcnlTcGVjIiMKEkJ1aWxkUXVlcnlSZXNwb25zZRINCgVxdWVyeRgBIAEoCSI7ChNQcmV2aWV3UXVlcnlSZXF1ZXN0EhUKDWNvbm5lY3Rpb25faWQYASABKAkSDQoFcXVlcnkYAiABKAkidAoUUHJldmlld1F1ZXJ5UmVzcG9uc2USKAoHY29sdW1ucxgBIAMoCzIXLm1pbWlyLnYxLlByZXZpZXdDb2x1bW4SJAoGc2FtcGxlGAIgAygLMhQubWltaXIudjEuUHJldmlld1JvdxIMCgRyb3dzGAMgASgDIisKDVByZXZpZXdDb2x1bW4SDAoEbmFtZRgBIAEoCRIMCgRraW5kGAIgASgJIhwKClByZXZpZXdSb3cSDgoGdmFsdWVzGAEgAygJImAKEUNoZWNrUXVlcnlSZXF1ZXN0EhUKDWNvbm5lY3Rpb25faWQYASABKAkSDQoFcXVlcnkYAiABKAkSDgoGdGFyZ2V0GAMgASgJEhUKDWtlZXBfbGVhcm5pbmcYBCABKAgifgoSQ2hlY2tRdWVyeVJlc3BvbnNlEhEKCXJvd3NfcmVhZBgBIAEoAxIQCghyb3dzX291dBgCIAEoAxIhCgVzdGVwcxgDIAMoCzISLm1pbWlyLnYxLlBsYW5TdGVwEiAKBHRpcHMYBCADKAsyEi5taW1pci52MS5RdWVyeVRpcCJGCghQbGFuU3RlcBIMCgRraW5kGAEgASgJEg0KBXRhYmxlGAIgASgJEgwKBHJvd3MYAyABKAMSDwoHY29sdW1ucxgEIAMoCSJfCghRdWVyeVRpcBINCgVsZXZlbBgBIAEoCRIMCgRraW5kGAIgASgJEg0KBXRpdGxlGAMgASgJEgsKA3doeRgEIAEoCRILCgNzcWwYBSABKAkSDQoFcXVlcnkYBiABKAky1QcKEUNvbm5lY3Rpb25TZXJ2aWNlElsKD0xpc3RDb25uZWN0aW9ucxIgLm1pbWlyLnYxLkxpc3RDb25uZWN0aW9uc1JlcXVlc3QaIS5taW1pci52MS5MaXN0Q29ubmVjdGlvbnNSZXNwb25zZSIDkAIBElUKDUdldENvbm5lY3Rpb24SHi5taW1pci52MS5HZXRDb25uZWN0aW9uUmVxdWVzdBofLm1pbWlyLnYxLkdldENvbm5lY3Rpb25SZXNwb25zZSIDkAIBElkKEENyZWF0ZUNvbm5lY3Rpb24SIS5taW1pci52MS5DcmVhdGVDb25uZWN0aW9uUmVxdWVzdBoiLm1pbWlyLnYxLkNyZWF0ZUNvbm5lY3Rpb25SZXNwb25zZRJZChBVcGRhdGVDb25uZWN0aW9uEiEubWltaXIudjEuVXBkYXRlQ29ubmVjdGlvblJlcXVlc3QaIi5taW1pci52MS5VcGRhdGVDb25uZWN0aW9uUmVzcG9uc2USWQoQRGVsZXRlQ29ubmVjdGlvbhIhLm1pbWlyLnYxLkRlbGV0ZUNvbm5lY3Rpb25SZXF1ZXN0GiIubWltaXIudjEuRGVsZXRlQ29ubmVjdGlvblJlc3BvbnNlElMKDlRlc3RDb25uZWN0aW9uEh8ubWltaXIudjEuVGVzdENvbm5lY3Rpb25SZXF1ZXN0GiAubWltaXIudjEuVGVzdENvbm5lY3Rpb25SZXNwb25zZRJtChVQYXJzZUNvbm5lY3Rpb25TdHJpbmcSJi5taW1pci52MS5QYXJzZUNvbm5lY3Rpb25TdHJpbmdSZXF1ZXN0GicubWltaXIudjEuUGFyc2VDb25uZWN0aW9uU3RyaW5nUmVzcG9uc2UiA5ACARJMCgpMaXN0VGFibGVzEhsubWltaXIudjEuTGlzdFRhYmxlc1JlcXVlc3QaHC5taW1pci52MS5MaXN0VGFibGVzUmVzcG9uc2UiA5ACARJMCgpCdWlsZFF1ZXJ5EhsubWltaXIudjEuQnVpbGRRdWVyeVJlcXVlc3QaHC5taW1pci52MS5CdWlsZFF1ZXJ5UmVzcG9uc2UiA5ACARJMCgpDaGVja1F1ZXJ5EhsubWltaXIudjEuQ2hlY2tRdWVyeVJlcXVlc3QaHC5taW1pci52MS5DaGVja1F1ZXJ5UmVzcG9uc2UiA5ACARJNCgxQcmV2aWV3UXVlcnkSHS5taW1pci52MS5QcmV2aWV3UXVlcnlSZXF1ZXN0Gh4ubWltaXIudjEuUHJldmlld1F1ZXJ5UmVzcG9uc2VCN1o1Z2l0aHViLmNvbS9nc291bHRhbi9taW1pci1zZXJ2ZXIvZ2VuL21pbWlyL3YxO21pbWlydjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_mimir_v1_training]);
 
 /**
  * SavedConnection is a connection as people see it: never its secret.
@@ -750,6 +750,8 @@ export const DbColumnSchema: GenMessage<DbColumn> = /*@__PURE__*/
 /**
  * QuerySpec is a query made by picking: a table, its columns, maybe
  * details from one linked table, conditions, an order and how many.
+ * With measures, the rows are added up: one row for each different set
+ * of values in the picked columns.
  *
  * @generated from message mimir.v1.QuerySpec
  */
@@ -775,6 +777,8 @@ export type QuerySpec = Message<"mimir.v1.QuerySpec"> & {
   filters: QueryFilter[];
 
   /**
+   * order_by is a picked column, or a measure's name.
+   *
    * @generated from field: string order_by = 5;
    */
   orderBy: string;
@@ -788,6 +792,18 @@ export type QuerySpec = Message<"mimir.v1.QuerySpec"> & {
    * @generated from field: int64 limit = 7;
    */
   limit: bigint;
+
+  /**
+   * renames give picked columns the names the query returns them by.
+   *
+   * @generated from field: repeated mimir.v1.QueryRename renames = 8;
+   */
+  renames: QueryRename[];
+
+  /**
+   * @generated from field: repeated mimir.v1.QueryMeasure measures = 9;
+   */
+  measures: QueryMeasure[];
 };
 
 /**
@@ -796,6 +812,72 @@ export type QuerySpec = Message<"mimir.v1.QuerySpec"> & {
  */
 export const QuerySpecSchema: GenMessage<QuerySpec> = /*@__PURE__*/
   messageDesc(file_mimir_v1_connection, 21);
+
+/**
+ * QueryRename returns a column under another name. joined says the
+ * column is from the linked table.
+ *
+ * @generated from message mimir.v1.QueryRename
+ */
+export type QueryRename = Message<"mimir.v1.QueryRename"> & {
+  /**
+   * @generated from field: string column = 1;
+   */
+  column: string;
+
+  /**
+   * @generated from field: bool joined = 2;
+   */
+  joined: boolean;
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message mimir.v1.QueryRename.
+ * Use `create(QueryRenameSchema)` to create a new message.
+ */
+export const QueryRenameSchema: GenMessage<QueryRename> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_connection, 22);
+
+/**
+ * QueryMeasure adds up a column over the rows of each group. fn is
+ * "count" (rows; column may be empty), "count_distinct", "sum", "avg",
+ * "min" or "max". name is what the result is called.
+ *
+ * @generated from message mimir.v1.QueryMeasure
+ */
+export type QueryMeasure = Message<"mimir.v1.QueryMeasure"> & {
+  /**
+   * @generated from field: string fn = 1;
+   */
+  fn: string;
+
+  /**
+   * @generated from field: string column = 2;
+   */
+  column: string;
+
+  /**
+   * @generated from field: bool joined = 3;
+   */
+  joined: boolean;
+
+  /**
+   * @generated from field: string name = 4;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message mimir.v1.QueryMeasure.
+ * Use `create(QueryMeasureSchema)` to create a new message.
+ */
+export const QueryMeasureSchema: GenMessage<QueryMeasure> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_connection, 23);
 
 /**
  * @generated from message mimir.v1.QueryJoin
@@ -829,7 +911,7 @@ export type QueryJoin = Message<"mimir.v1.QueryJoin"> & {
  * Use `create(QueryJoinSchema)` to create a new message.
  */
 export const QueryJoinSchema: GenMessage<QueryJoin> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_connection, 22);
+  messageDesc(file_mimir_v1_connection, 24);
 
 /**
  * QueryFilter keeps the rows where column passes op: "eq", "ne", "gt",
@@ -865,7 +947,7 @@ export type QueryFilter = Message<"mimir.v1.QueryFilter"> & {
  * Use `create(QueryFilterSchema)` to create a new message.
  */
 export const QueryFilterSchema: GenMessage<QueryFilter> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_connection, 23);
+  messageDesc(file_mimir_v1_connection, 25);
 
 /**
  * @generated from message mimir.v1.BuildQueryRequest
@@ -887,7 +969,7 @@ export type BuildQueryRequest = Message<"mimir.v1.BuildQueryRequest"> & {
  * Use `create(BuildQueryRequestSchema)` to create a new message.
  */
 export const BuildQueryRequestSchema: GenMessage<BuildQueryRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_connection, 24);
+  messageDesc(file_mimir_v1_connection, 26);
 
 /**
  * @generated from message mimir.v1.BuildQueryResponse
@@ -904,7 +986,103 @@ export type BuildQueryResponse = Message<"mimir.v1.BuildQueryResponse"> & {
  * Use `create(BuildQueryResponseSchema)` to create a new message.
  */
 export const BuildQueryResponseSchema: GenMessage<BuildQueryResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_connection, 25);
+  messageDesc(file_mimir_v1_connection, 27);
+
+/**
+ * @generated from message mimir.v1.PreviewQueryRequest
+ */
+export type PreviewQueryRequest = Message<"mimir.v1.PreviewQueryRequest"> & {
+  /**
+   * @generated from field: string connection_id = 1;
+   */
+  connectionId: string;
+
+  /**
+   * @generated from field: string query = 2;
+   */
+  query: string;
+};
+
+/**
+ * Describes the message mimir.v1.PreviewQueryRequest.
+ * Use `create(PreviewQueryRequestSchema)` to create a new message.
+ */
+export const PreviewQueryRequestSchema: GenMessage<PreviewQueryRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_connection, 28);
+
+/**
+ * @generated from message mimir.v1.PreviewQueryResponse
+ */
+export type PreviewQueryResponse = Message<"mimir.v1.PreviewQueryResponse"> & {
+  /**
+   * @generated from field: repeated mimir.v1.PreviewColumn columns = 1;
+   */
+  columns: PreviewColumn[];
+
+  /**
+   * sample is the first rows, at most 20.
+   *
+   * @generated from field: repeated mimir.v1.PreviewRow sample = 2;
+   */
+  sample: PreviewRow[];
+
+  /**
+   * rows is how many rows the query gives; -1 when counting them took
+   * too long.
+   *
+   * @generated from field: int64 rows = 3;
+   */
+  rows: bigint;
+};
+
+/**
+ * Describes the message mimir.v1.PreviewQueryResponse.
+ * Use `create(PreviewQueryResponseSchema)` to create a new message.
+ */
+export const PreviewQueryResponseSchema: GenMessage<PreviewQueryResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_connection, 29);
+
+/**
+ * @generated from message mimir.v1.PreviewColumn
+ */
+export type PreviewColumn = Message<"mimir.v1.PreviewColumn"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * kind is what the sample's values look like: "number", "time",
+   * "bool", "text", or "empty" when the sample has none.
+   *
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+};
+
+/**
+ * Describes the message mimir.v1.PreviewColumn.
+ * Use `create(PreviewColumnSchema)` to create a new message.
+ */
+export const PreviewColumnSchema: GenMessage<PreviewColumn> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_connection, 30);
+
+/**
+ * @generated from message mimir.v1.PreviewRow
+ */
+export type PreviewRow = Message<"mimir.v1.PreviewRow"> & {
+  /**
+   * @generated from field: repeated string values = 1;
+   */
+  values: string[];
+};
+
+/**
+ * Describes the message mimir.v1.PreviewRow.
+ * Use `create(PreviewRowSchema)` to create a new message.
+ */
+export const PreviewRowSchema: GenMessage<PreviewRow> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_connection, 31);
 
 /**
  * @generated from message mimir.v1.CheckQueryRequest
@@ -940,7 +1118,7 @@ export type CheckQueryRequest = Message<"mimir.v1.CheckQueryRequest"> & {
  * Use `create(CheckQueryRequestSchema)` to create a new message.
  */
 export const CheckQueryRequestSchema: GenMessage<CheckQueryRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_connection, 26);
+  messageDesc(file_mimir_v1_connection, 32);
 
 /**
  * @generated from message mimir.v1.CheckQueryResponse
@@ -974,7 +1152,7 @@ export type CheckQueryResponse = Message<"mimir.v1.CheckQueryResponse"> & {
  * Use `create(CheckQueryResponseSchema)` to create a new message.
  */
 export const CheckQueryResponseSchema: GenMessage<CheckQueryResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_connection, 27);
+  messageDesc(file_mimir_v1_connection, 33);
 
 /**
  * @generated from message mimir.v1.PlanStep
@@ -1009,7 +1187,7 @@ export type PlanStep = Message<"mimir.v1.PlanStep"> & {
  * Use `create(PlanStepSchema)` to create a new message.
  */
 export const PlanStepSchema: GenMessage<PlanStep> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_connection, 28);
+  messageDesc(file_mimir_v1_connection, 34);
 
 /**
  * @generated from message mimir.v1.QueryTip
@@ -1060,7 +1238,7 @@ export type QueryTip = Message<"mimir.v1.QueryTip"> & {
  * Use `create(QueryTipSchema)` to create a new message.
  */
 export const QueryTipSchema: GenMessage<QueryTip> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_connection, 29);
+  messageDesc(file_mimir_v1_connection, 35);
 
 /**
  * ConnectionService keeps saved connections to databases, S3-compatible
@@ -1173,6 +1351,18 @@ export const ConnectionService: GenService<{
     methodKind: "unary";
     input: typeof CheckQueryRequestSchema;
     output: typeof CheckQueryResponseSchema;
+  },
+  /**
+   * PreviewQuery runs a query read-only and gives back its first rows,
+   * what kind of values each column holds and how many rows there are,
+   * with a short time limit.
+   *
+   * @generated from rpc mimir.v1.ConnectionService.PreviewQuery
+   */
+  previewQuery: {
+    methodKind: "unary";
+    input: typeof PreviewQueryRequestSchema;
+    output: typeof PreviewQueryResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_mimir_v1_connection, 0);

@@ -525,6 +525,9 @@ func (s *Service) forecastAsker(ctx context.Context, q store.SolutionQuestion, k
 	if why != "" {
 		return rowAsker{}, fmt.Sprintf("%s: %s", q.Label, why)
 	}
+	if f.general != nil {
+		return s.historyAsker(ctx, q, known, f)
+	}
 	id := slices.Index(known, cmpOr(q.Matches[forecast.ColCustomer], forecast.ColCustomer))
 	if id < 0 {
 		id = slices.Index(known, suggest(known, forecast.ColCustomer))
@@ -1107,7 +1110,11 @@ func fitOfForecast(fc store.VisitForecast, header []string) *mimirv1.ModelFit {
 		f.Why = "It isn't taught yet. Teach it, and use it once its models are made."
 		return f
 	}
-	fitOfColumns(f, []string{forecast.ColCustomer}, header)
+	idColumn := forecast.ColCustomer
+	if fc.FromHistory() {
+		idColumn = specOf(fc).Who()
+	}
+	fitOfColumns(f, []string{idColumn}, header)
 	f.Adds = forecastColumns
 	if fc.Single() {
 		f.Adds = singleColumns

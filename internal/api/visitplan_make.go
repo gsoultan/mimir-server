@@ -33,6 +33,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/ask"
 	"github.com/gsoultan/mimir-server/internal/forecast"
+	"github.com/gsoultan/mimir-server/internal/history"
 	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/store"
@@ -92,6 +93,9 @@ type planForecast struct {
 	// ahead is the coming days a solution asks about; 0 is
 	// forecastQuestionDays.
 	ahead int
+	// general is the records of a model from a history, which is asked
+	// by its own id column in place of history.
+	general *history.History
 }
 
 // planOutcome is a made plan.

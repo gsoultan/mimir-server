@@ -94,6 +94,8 @@ func (s *Service) renewable(ctx context.Context, m store.Model) (renewSource, er
 		return no("This model's type isn't available on this server.")
 	case a.Answers() == arch.Written:
 		return no("A language model keeps learning when you fine-tune it again. Use Fine-tune it on the model's page.")
+	case m.Description == historyTaught:
+		return no("This model was taught from a history. It learns again through its own page: teach it again there, or let it read its database every week.")
 	case strings.HasPrefix(m.Description, forecastTaught), m.Description == fromOrdersTaught:
 		return no("A sales forecast taught this model from its orders and visits. It learns again through the forecast: give the forecast newer orders, or let it read them from its database every week.")
 	}

@@ -21,6 +21,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -205,9 +206,9 @@ func text(v any) string {
 	case string:
 		return x
 	case float64:
-		return strconv.FormatFloat(x, 'g', -1, 64)
+		return float(x, 64)
 	case float32:
-		return strconv.FormatFloat(float64(x), 'g', -1, 32)
+		return float(float64(x), 32)
 	case bool:
 		if x {
 			return "1"
@@ -218,4 +219,13 @@ func text(v any) string {
 	default:
 		return fmt.Sprint(x)
 	}
+}
+
+// float writes a number without an exponent when it's of an everyday
+// size, so a total of 45178500 reads as that and not 4.51785e+07.
+func float(x float64, bits int) string {
+	if a := math.Abs(x); a == 0 || (a >= 1e-6 && a < 1e21) {
+		return strconv.FormatFloat(x, 'f', -1, bits)
+	}
+	return strconv.FormatFloat(x, 'g', -1, bits)
 }

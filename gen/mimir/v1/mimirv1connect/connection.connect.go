@@ -63,6 +63,9 @@ const (
 	// ConnectionServiceCheckQueryProcedure is the fully-qualified name of the ConnectionService's
 	// CheckQuery RPC.
 	ConnectionServiceCheckQueryProcedure = "/mimir.v1.ConnectionService/CheckQuery"
+	// ConnectionServicePreviewQueryProcedure is the fully-qualified name of the ConnectionService's
+	// PreviewQuery RPC.
+	ConnectionServicePreviewQueryProcedure = "/mimir.v1.ConnectionService/PreviewQuery"
 )
 
 // ConnectionServiceClient is a client for the mimir.v1.ConnectionService service.
@@ -90,6 +93,10 @@ type ConnectionServiceClient interface {
 	// faster: indexes, fewer columns or rows, and leaving out rows with no
 	// answer.
 	CheckQuery(context.Context, *connect.Request[v1.CheckQueryRequest]) (*connect.Response[v1.CheckQueryResponse], error)
+	// PreviewQuery runs a query read-only and gives back its first rows,
+	// what kind of values each column holds and how many rows there are,
+	// with a short time limit.
+	PreviewQuery(context.Context, *connect.Request[v1.PreviewQueryRequest]) (*connect.Response[v1.PreviewQueryResponse], error)
 }
 
 // NewConnectionServiceClient constructs a client for the mimir.v1.ConnectionService service. By
@@ -169,6 +176,12 @@ func NewConnectionServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		previewQuery: connect.NewClient[v1.PreviewQueryRequest, v1.PreviewQueryResponse](
+			httpClient,
+			baseURL+ConnectionServicePreviewQueryProcedure,
+			connect.WithSchema(connectionServiceMethods.ByName("PreviewQuery")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -184,6 +197,7 @@ type connectionServiceClient struct {
 	listTables            *connect.Client[v1.ListTablesRequest, v1.ListTablesResponse]
 	buildQuery            *connect.Client[v1.BuildQueryRequest, v1.BuildQueryResponse]
 	checkQuery            *connect.Client[v1.CheckQueryRequest, v1.CheckQueryResponse]
+	previewQuery          *connect.Client[v1.PreviewQueryRequest, v1.PreviewQueryResponse]
 }
 
 // ListConnections calls mimir.v1.ConnectionService.ListConnections.
@@ -236,6 +250,11 @@ func (c *connectionServiceClient) CheckQuery(ctx context.Context, req *connect.R
 	return c.checkQuery.CallUnary(ctx, req)
 }
 
+// PreviewQuery calls mimir.v1.ConnectionService.PreviewQuery.
+func (c *connectionServiceClient) PreviewQuery(ctx context.Context, req *connect.Request[v1.PreviewQueryRequest]) (*connect.Response[v1.PreviewQueryResponse], error) {
+	return c.previewQuery.CallUnary(ctx, req)
+}
+
 // ConnectionServiceHandler is an implementation of the mimir.v1.ConnectionService service.
 type ConnectionServiceHandler interface {
 	ListConnections(context.Context, *connect.Request[v1.ListConnectionsRequest]) (*connect.Response[v1.ListConnectionsResponse], error)
@@ -261,6 +280,10 @@ type ConnectionServiceHandler interface {
 	// faster: indexes, fewer columns or rows, and leaving out rows with no
 	// answer.
 	CheckQuery(context.Context, *connect.Request[v1.CheckQueryRequest]) (*connect.Response[v1.CheckQueryResponse], error)
+	// PreviewQuery runs a query read-only and gives back its first rows,
+	// what kind of values each column holds and how many rows there are,
+	// with a short time limit.
+	PreviewQuery(context.Context, *connect.Request[v1.PreviewQueryRequest]) (*connect.Response[v1.PreviewQueryResponse], error)
 }
 
 // NewConnectionServiceHandler builds an HTTP handler from the service implementation. It returns
@@ -336,6 +359,12 @@ func NewConnectionServiceHandler(svc ConnectionServiceHandler, opts ...connect.H
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	connectionServicePreviewQueryHandler := connect.NewUnaryHandler(
+		ConnectionServicePreviewQueryProcedure,
+		svc.PreviewQuery,
+		connect.WithSchema(connectionServiceMethods.ByName("PreviewQuery")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.ConnectionService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ConnectionServiceListConnectionsProcedure:
@@ -358,6 +387,8 @@ func NewConnectionServiceHandler(svc ConnectionServiceHandler, opts ...connect.H
 			connectionServiceBuildQueryHandler.ServeHTTP(w, r)
 		case ConnectionServiceCheckQueryProcedure:
 			connectionServiceCheckQueryHandler.ServeHTTP(w, r)
+		case ConnectionServicePreviewQueryProcedure:
+			connectionServicePreviewQueryHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -405,4 +436,8 @@ func (UnimplementedConnectionServiceHandler) BuildQuery(context.Context, *connec
 
 func (UnimplementedConnectionServiceHandler) CheckQuery(context.Context, *connect.Request[v1.CheckQueryRequest]) (*connect.Response[v1.CheckQueryResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ConnectionService.CheckQuery is not implemented"))
+}
+
+func (UnimplementedConnectionServiceHandler) PreviewQuery(context.Context, *connect.Request[v1.PreviewQueryRequest]) (*connect.Response[v1.PreviewQueryResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ConnectionService.PreviewQuery is not implemented"))
 }

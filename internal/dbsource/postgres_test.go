@@ -123,3 +123,26 @@ func TestInspectPostgres(t *testing.T) {
 		t.Errorf("explaining a DELETE: %v", err)
 	}
 }
+
+// TestPreviewPostgres runs a built, grouped query on PostgreSQL and counts
+// its rows.
+func TestPreviewPostgres(t *testing.T) {
+	url := testdb.URL(t)
+	ctx := context.Background()
+	query := `WITH orders AS (SELECT g % 3 AS customer_id, g * 1.5 AS "Total Amount", now() - (g || ' days')::interval AS "date" FROM generate_series(1, 90) g)
+SELECT customer_id, COUNT(*) AS row_count, SUM("Total Amount") AS amount, MAX("date") AS last_order FROM orders GROUP BY customer_id ORDER BY customer_id`
+	p, err := PreviewQuery(ctx, "postgres", url, query, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Total != 3 || strings.Join(p.Kinds, ",") != "number,number,number,time" {
+		t.Fatalf("preview = %+v", p)
+	}
+	p, err = PreviewQuery(ctx, "postgres", url, "SELECT g FROM generate_series(1, 500) g", nil)
+	if err != nil || len(p.Rows) != PreviewRows || p.Total != 500 {
+		t.Fatalf("big preview: %d rows of %d, %v", len(p.Rows), p.Total, err)
+	}
+	if _, err := PreviewQuery(ctx, "postgres", url, "CREATE TABLE t (a int)", nil); !errors.Is(err, ErrBadQuery) {
+		t.Fatalf("create: %v", err)
+	}
+}

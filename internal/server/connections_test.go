@@ -96,6 +96,24 @@ func TestSavedConnections(t *testing.T) {
 	if _, err := own.conns.CheckQuery(ctx, connect.NewRequest(&mimirv1.CheckQueryRequest{ConnectionId: c.GetId(), Query: "DELETE FROM fruit"})); code(err) != connect.CodeInvalidArgument {
 		t.Fatalf("CheckQuery delete: %v", err)
 	}
+	// Build a renamed, grouped query, and preview it.
+	bq, err = own.conns.BuildQuery(ctx, connect.NewRequest(&mimirv1.BuildQueryRequest{ConnectionId: c.GetId(), Spec: &mimirv1.QuerySpec{
+		Table: "fruit", Columns: []string{"kind"}, Renames: []*mimirv1.QueryRename{{Column: "kind", Name: "fruit"}},
+		Measures: []*mimirv1.QueryMeasure{{Fn: "count"}, {Fn: "avg", Column: "width", Name: "average width"}}}}))
+	if err != nil {
+		t.Fatalf("BuildQuery grouped = %v", err)
+	}
+	pv, err := own.conns.PreviewQuery(ctx, connect.NewRequest(&mimirv1.PreviewQueryRequest{ConnectionId: c.GetId(), Query: bq.Msg.GetQuery()}))
+	if err != nil || len(pv.Msg.GetColumns()) != 3 || pv.Msg.GetColumns()[0].GetName() != "fruit" || pv.Msg.GetColumns()[1].GetKind() != "number" || pv.Msg.GetRows() != int64(len(pv.Msg.GetSample())) {
+		t.Fatalf("PreviewQuery grouped = %v, %v", pv, err)
+	}
+	pv, err = own.conns.PreviewQuery(ctx, connect.NewRequest(&mimirv1.PreviewQueryRequest{ConnectionId: c.GetId(), Query: "SELECT * FROM fruit"}))
+	if err != nil || pv.Msg.GetRows() != 200 || len(pv.Msg.GetSample()) != 20 {
+		t.Fatalf("PreviewQuery = %v, %v", pv, err)
+	}
+	if _, err := own.conns.PreviewQuery(ctx, connect.NewRequest(&mimirv1.PreviewQueryRequest{ConnectionId: c.GetId(), Query: "DELETE FROM fruit"})); code(err) != connect.CodeInvalidArgument {
+		t.Fatalf("PreviewQuery delete: %v", err)
+	}
 
 	// Use it for a dataset by id; the dataset is listed as using it.
 	conn := &mimirv1.Connection{ConnectionId: c.GetId()}
