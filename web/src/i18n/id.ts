@@ -3601,7 +3601,6 @@ export const id: Record<string, string> = {
   "What asks this model for answers. Changing or deleting it changes these.": "Yang meminta jawaban dari model ini. Kalau model diubah atau dihapus, semua ini ikut berubah.",
   "Nothing uses it yet. Apps can still call it with an API key.": "Belum ada yang memakainya. Aplikasi tetap bisa memanggilnya dengan kunci API.",
   "Who will order, and how much": "Siapa yang akan memesan, dan berapa banyak",
-  "Not a template: it learns from your orders and visits, in its own steps.": "Bukan templat: ia belajar dari pesanan dan kunjungan Anda, dengan langkahnya sendiri.",
   "Which customers will order this week?": "Pelanggan mana yang akan memesan minggu ini?",
   "Each customer, from orders and visits": "Tiap pelanggan, dari pesanan dan kunjungan",
   "Scored list": "Daftar yang dinilai",
