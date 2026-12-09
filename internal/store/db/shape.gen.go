@@ -665,6 +665,7 @@ func _assertVisitForecastShape(m m0.VisitForecast) {
 		m.LongerDays,
 		m.AverageDays,
 		m.AheadDays,
+		m.Spec,
 	}
 }
 

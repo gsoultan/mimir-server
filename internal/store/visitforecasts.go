@@ -76,7 +76,15 @@ type VisitForecast struct {
 	// from orders looks at each customer, and AheadDays the coming days a
 	// solution asks it about; 0 is the default for each.
 	RecentDays, LongerDays, AverageDays, AheadDays int64
+	// Spec is set on a model from a history, as history.Spec JSON; its
+	// uploaded logs are files (VisitForecastLogPath), and so is its
+	// uploaded details table (VisitForecastDetailsPath).
+	Spec []byte
 }
+
+// FromHistory reports whether f is a model from a history: one taught
+// from any raw records as its Spec says.
+func (f VisitForecast) FromHistory() bool { return len(f.Spec) > 2 }
 
 // The one model an order history can teach on its own.
 const (
@@ -141,6 +149,46 @@ func (s *Store) VisitForecastPromosPath(id string) string {
 	return filepath.Join(s.VisitForecastDir(), id+".promos.csv")
 }
 
+// VisitForecastLogPath is where a model from a history keeps its i-th
+// uploaded log.
+func (s *Store) VisitForecastLogPath(id string, i int) string {
+	return filepath.Join(s.VisitForecastDir(), fmt.Sprintf("%s.log-%d.csv", id, i))
+}
+
+// VisitForecastDetailsPath is where a model from a history keeps its
+// uploaded details table.
+func (s *Store) VisitForecastDetailsPath(id string) string {
+	return filepath.Join(s.VisitForecastDir(), id+".details.csv")
+}
+
+// maxLogFiles bounds the logs a model from a history keeps.
+const maxLogFiles = 3
+
+// SetVisitForecastLogs keeps a model from a history's uploaded logs and
+// details table, each when given (nil keeps the one before).
+func (s *Store) SetVisitForecastLogs(id string, logs [][]byte, details []byte) error {
+	if len(logs) > maxLogFiles {
+		return fmt.Errorf("store: %d logs, at most %d", len(logs), maxLogFiles)
+	}
+	if err := os.MkdirAll(s.VisitForecastDir(), 0o700); err != nil {
+		return fmt.Errorf("store: visit forecast folder: %w", err)
+	}
+	for i, b := range logs {
+		if b == nil {
+			continue
+		}
+		if err := writeFileAtomic(s.VisitForecastLogPath(id, i), b); err != nil {
+			return fmt.Errorf("store: write history log: %w", err)
+		}
+	}
+	if details != nil {
+		if err := writeFileAtomic(s.VisitForecastDetailsPath(id), details); err != nil {
+			return fmt.Errorf("store: write history details: %w", err)
+		}
+	}
+	return nil
+}
+
 func (s *Store) fromVisitForecast(r visitforecast.Row) (VisitForecast, error) {
 	dsn, err := s.openSecret(r.Dsn, visitForecastContext(r.ID))
 	if err != nil {
@@ -153,7 +201,7 @@ func (s *Store) fromVisitForecast(r visitforecast.Row) (VisitForecast, error) {
 		Created: r.CreateTime.UTC(), TaughtAt: timeOf(r.TaughtAt), Teaches: r.Teaches,
 		RepeatSeconds: r.RepeatSeconds, NextRun: timeOf(r.NextRun), TeamID: r.TeamID.V,
 		HistoryMonths: r.HistoryMonths, Proof: r.Proof, Question: r.Question,
-		RecentDays: r.RecentDays, LongerDays: r.LongerDays, AverageDays: r.AverageDays, AheadDays: r.AheadDays,
+		RecentDays: r.RecentDays, LongerDays: r.LongerDays, AverageDays: r.AverageDays, AheadDays: r.AheadDays, Spec: r.Spec,
 	}, nil
 }
 
@@ -170,6 +218,9 @@ func (s *Store) CreateVisitForecast(ctx context.Context, f VisitForecast, orders
 	}
 	if len(f.Findings) == 0 {
 		f.Findings = []byte("{}")
+	}
+	if len(f.Spec) == 0 {
+		f.Spec = []byte("{}")
 	}
 	if err := os.MkdirAll(s.VisitForecastDir(), 0o700); err != nil {
 		return VisitForecast{}, fmt.Errorf("store: visit forecast folder: %w", err)
@@ -209,6 +260,7 @@ func (s *Store) CreateVisitForecast(ctx context.Context, f VisitForecast, orders
 	n.SetLongerDays(f.LongerDays)
 	n.SetAverageDays(f.AverageDays)
 	n.SetAheadDays(f.AheadDays)
+	n.SetSpec(f.Spec)
 	if f.RepeatSeconds > 0 {
 		f.NextRun = f.Created.Add(time.Duration(f.RepeatSeconds) * time.Second)
 		n.SetNextRun(f.NextRun)
@@ -384,7 +436,11 @@ func (s *Store) DeleteVisitForecast(ctx context.Context, id string) error {
 }
 
 func (s *Store) removeVisitForecastFiles(id string) error {
-	for _, p := range []string{s.VisitForecastOrdersPath(id), s.VisitForecastVisitsPath(id), s.VisitForecastPromosPath(id), s.VisitForecastDaysOffPath(id)} {
+	paths := []string{s.VisitForecastOrdersPath(id), s.VisitForecastVisitsPath(id), s.VisitForecastPromosPath(id), s.VisitForecastDaysOffPath(id), s.VisitForecastDetailsPath(id)}
+	for i := range maxLogFiles {
+		paths = append(paths, s.VisitForecastLogPath(id, i))
+	}
+	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

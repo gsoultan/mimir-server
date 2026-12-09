@@ -51,9 +51,10 @@ type Row struct {
 	LongerDays    int64
 	AverageDays   int64
 	AheadDays     int64
+	Spec          runtime.JSON
 }
 
-const nCols = 29
+const nCols = 30
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -349,6 +350,7 @@ var (
 	LongerDays    = Int64Col{26}
 	AverageDays   = Int64Col{27}
 	AheadDays     = Int64Col{28}
+	Spec          = JSONCol{29}
 )
 
 // TextCol addresses a text column.
@@ -627,7 +629,7 @@ func (q *Query) leaf(p Pred) {
 	case runtime.ArglessOp(p.op):
 	case runtime.ListOp(p.op):
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24:
+		case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24, 29:
 			ok = runtime.Stash(q.anyStr[:], &q.nas, p.anyStr)
 		case 19, 20, 22, 25, 26, 27, 28:
 			ok = runtime.Stash(q.anyI64[:], &q.nai64, p.anyI64)
@@ -638,7 +640,7 @@ func (q *Query) leaf(p Pred) {
 			ok = runtime.Stash(q.strs[:], &q.ns, p.str)
 		case 1, 18, 21:
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
-		case 11, 23:
+		case 11, 23, 29:
 			ok = runtime.Stash(q.jsns[:], &q.njs, p.jsn)
 		case 19, 20, 22, 25, 26, 27, 28:
 			ok = runtime.Stash(q.nums[:], &q.nn, p.num)
@@ -983,8 +985,14 @@ func (q Query) AheadDaysLt(v int64) Query                { return q.Where(AheadD
 func (q Query) AheadDaysLte(v int64) Query               { return q.Where(AheadDays.Lte(v)) }
 func (q Query) AheadDaysIn(v ...int64) Query             { return q.Where(AheadDays.In(v...)) }
 func (q Query) AheadDaysNotIn(v ...int64) Query          { return q.Where(AheadDays.NotIn(v...)) }
+func (q Query) SpecContains(v runtime.JSON) Query        { return q.Where(Spec.Contains(v)) }
+func (q Query) SpecContainedBy(v runtime.JSON) Query     { return q.Where(Spec.ContainedBy(v)) }
+func (q Query) SpecHasAnyKey(v ...string) Query          { return q.Where(Spec.HasAnyKey(v...)) }
+func (q Query) SpecHasAllKeys(v ...string) Query         { return q.Where(Spec.HasAllKeys(v...)) }
+func (q Query) SpecTextLikeAny(v ...string) Query        { return q.Where(Spec.TextLikeAny(v...)) }
+func (q Query) SpecIsEmpty() Query                       { return q.Where(Spec.IsEmpty()) }
 
-const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof", "question", "recent_days", "longer_days", "average_days", "ahead_days" FROM "visit_forecasts"`
+const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof", "question", "recent_days", "longer_days", "average_days", "ahead_days", "spec" FROM "visit_forecasts"`
 const countPrefix = `SELECT count(*) FROM "visit_forecasts"`
 const existsPrefix = `SELECT 1 FROM "visit_forecasts"`
 const existsSuffix = ` LIMIT 1`
@@ -1048,6 +1056,7 @@ var orderTable = [nCols][4]string{
 	{"\"longer_days\"", "\"longer_days\" DESC", "\"longer_days\" ASC NULLS FIRST", "\"longer_days\" DESC NULLS LAST"},
 	{"\"average_days\"", "\"average_days\" DESC", "\"average_days\" ASC NULLS FIRST", "\"average_days\" DESC NULLS LAST"},
 	{"\"ahead_days\"", "\"ahead_days\" DESC", "\"ahead_days\" ASC NULLS FIRST", "\"ahead_days\" DESC NULLS LAST"},
+	{"\"spec\"", "\"spec\" DESC", "\"spec\" ASC NULLS FIRST", "\"spec\" DESC NULLS LAST"},
 }
 
 // identTable is each column's bare quoted name, for the left side of a
@@ -1082,6 +1091,7 @@ var identTable = [nCols]string{
 	"\"longer_days\"",
 	"\"average_days\"",
 	"\"ahead_days\"",
+	"\"spec\"",
 }
 
 var lowering = runtime.Lowering{
@@ -1104,7 +1114,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [29][34]runtime.Frag{
+var fragTable = [30][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -1494,6 +1504,14 @@ var fragTable = [29][34]runtime.Frag{
 		runtime.OpIn:    {A: "\"ahead_days\" = ANY($", B: ")"},
 		runtime.OpNotIn: {A: "\"ahead_days\" <> ALL($", B: ")"},
 	},
+	{ // spec
+		runtime.OpJSONContains:    {A: "\"spec\" @> $"},
+		runtime.OpJSONContainedBy: {A: "\"spec\" <@ $"},
+		runtime.OpHasAnyKey:       {A: "\"spec\" ?| $"},
+		runtime.OpHasAllKeys:      {A: "\"spec\" ?& $"},
+		runtime.OpJSONTextLikeAny: {A: "COALESCE(\"spec\"::text, '') LIKE ANY($", B: ")"},
+		runtime.OpJSONIsEmpty:     {A: "COALESCE(\"spec\"::text, '') IN ('', 'null', '[]', '{}')"},
+	},
 }
 
 func fragOf(op, col uint32) runtime.Frag {
@@ -1575,7 +1593,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\", \"question\", \"recent_days\", \"longer_days\", \"average_days\", \"ahead_days\" FROM \"visit_forecasts\""
+	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\", \"question\", \"recent_days\", \"longer_days\", \"average_days\", \"ahead_days\", \"spec\" FROM \"visit_forecasts\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1791,6 +1809,7 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 		return runtime.ShapeErr("ahead_days", "int8", 8, rv[28])
 	}
 	r.AheadDays = runtime.Int8(rv[28])
+	r.Spec = runtime.JSON(runtime.JSONB(rv[29], sl))
 	return nil
 }
 
@@ -1840,7 +1859,7 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		case runtime.ListOp(op):
 			switch t.Col() {
-			case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24:
+			case 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24, 29:
 				v = runtime.Bind(v, b.anyStr[:], q.anyStr[:], &nas)
 			case 19, 20, 22, 25, 26, 27, 28:
 				v = runtime.Bind(v, b.anyI64[:], q.anyI64[:], &nai64)
@@ -1852,7 +1871,7 @@ func (q Query) bindPreds(b *binder) []any {
 			v = runtime.Bind(v, b.strs[:], q.strs[:], &ns)
 		case 1, 18, 21:
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
-		case 11, 23:
+		case 11, 23, 29:
 			v = runtime.Bind(v, b.jsns[:], q.jsns[:], &njs)
 		case 19, 20, 22, 25, 26, 27, 28:
 			v = runtime.Bind(v, b.nums[:], q.nums[:], &nn)
@@ -2063,7 +2082,7 @@ func (q Query) Prepare(b *Binder) (string, []any) {
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "visit_forecasts" ("id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof", "question", "recent_days", "longer_days", "average_days", "ahead_days") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29) RETURNING "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof", "question", "recent_days", "longer_days", "average_days", "ahead_days"`
+const insertSQL = `INSERT INTO "visit_forecasts" ("id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof", "question", "recent_days", "longer_days", "average_days", "ahead_days", "spec") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30) RETURNING "id", "create_time", "name", "team_id", "driver", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "created_by", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof", "question", "recent_days", "longer_days", "average_days", "ahead_days", "spec"`
 
 const updatePrefix = `UPDATE "visit_forecasts" SET `
 const deletePrefix = `DELETE FROM "visit_forecasts"`
@@ -2191,9 +2210,10 @@ const (
 	iLongerDays    uint64 = 1 << 26
 	iAverageDays   uint64 = 1 << 27
 	iAheadDays     uint64 = 1 << 28
+	iSpec          uint64 = 1 << 29
 )
 
-const nInsertable = 29
+const nInsertable = 30
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -2226,6 +2246,7 @@ var insCols = [nInsertable]string{
 	"\"longer_days\"",
 	"\"average_days\"",
 	"\"ahead_days\"",
+	"\"spec\"",
 }
 
 // insParts and insPlaceholder come from the back end at build time; the
@@ -2234,7 +2255,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"visit_forecasts\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\", \"question\", \"recent_days\", \"longer_days\", \"average_days\", \"ahead_days\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\", \"question\", \"recent_days\", \"longer_days\", \"average_days\", \"ahead_days\", \"spec\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -2253,7 +2274,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\", \"question\", \"recent_days\", \"longer_days\", \"average_days\", \"ahead_days\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"driver\", \"dsn\", \"connection_id\", \"orders_query\", \"visits_query\", \"promos_query\", \"days_off_query\", \"findings\", \"chance_job_id\", \"amount_job_id\", \"chance_model_id\", \"amount_model_id\", \"error\", \"created_by\", \"taught_at\", \"teaches\", \"repeat_seconds\", \"next_run\", \"history_months\", \"proof\", \"question\", \"recent_days\", \"longer_days\", \"average_days\", \"ahead_days\", \"spec\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -2564,6 +2585,8 @@ func (n *Ins) insertArgs(args []any) []any {
 			args = append(args, n.row.AverageDays)
 		case 28:
 			args = append(args, n.row.AheadDays)
+		case 29:
+			args = append(args, n.row.Spec.OrNull())
 		}
 	}
 	return args
@@ -2763,6 +2786,11 @@ func (n *Ins) SetAverageDays(v int64) {
 func (n *Ins) SetAheadDays(v int64) {
 	n.row.AheadDays = v
 	n.set |= iAheadDays
+}
+
+func (n *Ins) SetSpec(v runtime.JSON) {
+	n.row.Spec = v
+	n.set |= iSpec
 }
 
 // The conflict encoding: 0 none, 1 DO NOTHING on any unique index,
@@ -2975,7 +3003,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0x1fffffff}
+		n := Ins{row: *r, set: 0x3fffffff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -2988,7 +3016,7 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 29)
+	args := make([]any, 0, 30)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -3018,6 +3046,7 @@ func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
 	args = append(args, r.LongerDays)
 	args = append(args, r.AverageDays)
 	args = append(args, r.AheadDays)
+	args = append(args, r.Spec.OrNull())
 	rows, err := ex.Query(ctx, insertSQL, args)
 	if err != nil {
 		return err
@@ -3073,13 +3102,14 @@ var copyCols = []string{
 	"longer_days",
 	"average_days",
 	"ahead_days",
+	"spec",
 }
 
 // rowSource walks a []Row for CopyFrom without copying any of it.
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [29]any
+	buf  [30]any
 }
 
 func (s *rowSource) Next() bool {
@@ -3120,6 +3150,7 @@ func (s *rowSource) Values() []any {
 	s.buf[26] = &r.LongerDays
 	s.buf[27] = &r.AverageDays
 	s.buf[28] = &r.AheadDays
+	s.buf[29] = &r.Spec
 	return s.buf[:]
 }
 
@@ -3140,7 +3171,7 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0, 0)
-	args := make([]any, 0, 29)
+	args := make([]any, 0, 30)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -3170,6 +3201,7 @@ func InsertOp(r Row) runtime.BatchOp {
 	args = append(args, r.LongerDays)
 	args = append(args, r.AverageDays)
 	args = append(args, r.AheadDays)
+	args = append(args, r.Spec.OrNull())
 	return runtime.BatchOp{SQL: st.SQL, Args: args}
 }
 

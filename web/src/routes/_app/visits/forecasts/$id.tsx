@@ -1,12 +1,13 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Button, Card, Group, List, Progress, Select, SimpleGrid, Stack, Switch, Text, Title, Tooltip } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Card, Group, List, Progress, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconPin, IconPinFilled, IconRoute, IconSchool, IconSparkles, IconTrash, IconUpload } from "@tabler/icons-react";
+import { IconAlertCircle, IconAlertTriangle, IconPin, IconPinFilled, IconRoute, IconSchool, IconSparkles, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { message } from "../../../../api/client";
+import { SolutionService, type TrySolutionResponse } from "../../../../api/gen/mimir/v1/solution_pb";
 import { VisitService, type VisitForecast } from "../../../../api/gen/mimir/v1/visit_pb";
 import { allVisitQueries, getVisitForecast, whoAmI } from "../../../../api/queries";
 import { CsvDrop, type CsvFile } from "../../../../components/CsvDrop";
@@ -19,6 +20,7 @@ import { UsedBy } from "../../../../components/UsedBy";
 import { StatTile, StatusPill } from "../../../../components/ui";
 import { ago, percent } from "../../../../lib/format";
 import { forecastState, forecastTeaching, forecastTone, fromOrders } from "../../../../lib/forecasts";
+import { columnWords, fromHistory, questionWords } from "../../../../lib/history";
 import { forecastKey, useUsedBy } from "../../../../lib/usedby";
 import { usePins } from "../../../../lib/solutions";
 import { historyChoices } from "../../../../lib/visits";
@@ -67,13 +69,15 @@ function ForecastPage() {
   // A model taught from orders is a model, not an order forecast: no
   // pin, plan or proof, and it lives under Models.
   const one = fromOrders(f);
+  // A model from a history is taught from any raw records, as its spec says.
+  const general = fromHistory(f);
 
   return (
     <Page
       title={f.name}
       crumbs={one ? [{ label: t("Models"), to: "/models" }, { label: f.name }] : [{ label: t("Solutions"), to: "/solutions" }, { label: f.name }]}
       badge={<StatusPill tone={forecastTone(f)}>{f.ready && !busy ? t("Ready") : busy ? t("Learning") : t("Not taught")}</StatusPill>}
-      intro={<>{one ? t("A model taught from orders in {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") }) : t("Order forecast from {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") })}{found.from ? t(" · orders from {from} to {to}", { from: found.from, to: found.to }) : ""}</>}
+      intro={<>{general ? t("A model taught from a history in {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") }) : one ? t("A model taught from orders in {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") }) : t("Order forecast from {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") })}{found.from ? (general ? t(" · rows from {from} to {to}", { from: found.from, to: found.to }) : t(" · orders from {from} to {to}", { from: found.from, to: found.to })) : ""}</>}
       actions={(
         <Group gap="xs">
           {!one && <>
@@ -96,24 +100,25 @@ function ForecastPage() {
       )}
     >
       {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
-      <Found f={f} />
+      {general ? <HistoryFound f={f} /> : <Found f={f} />}
       <Teaching f={f} busy={busy} />
+      {general && f.ready && canChange && <TryIt f={f} />}
       {f.ready && !one && <ForecastProof key={f.chanceModelId} id={f.id} />}
       {canChange && (
         <Card withBorder padding="lg">
           <Stack gap="lg">
             <Select label={t("Learn from")} data={historyChoices} value={String(f.historyMonths)} allowDeselect={false} disabled={history.isPending || busy} className="max-w-xs"
-              description={f.teaches > 0 ? t("Older orders can mislead when customers or prices have changed. A change is used from the next teaching.") : t("Older orders can mislead when customers or prices have changed.")}
+              description={general ? (f.teaches > 0 ? t("Older rows can mislead when things have changed. A change is used from the next teaching.") : t("Older rows can mislead when things have changed.")) : f.teaches > 0 ? t("Older orders can mislead when customers or prices have changed. A change is used from the next teaching.") : t("Older orders can mislead when customers or prices have changed.")}
               onChange={(v) => v !== null && history.mutate({ id, historyMonths: Number(v) })} />
             {fromDB && (
               <Switch label={t("Learn again every week from fresh rows")} checked={f.repeatSeconds > 0n} disabled={repeat.isPending}
-                description={f.repeatSeconds > 0n && f.nextRunTime ? t("Next {when}. The models plans use change only once both new ones are made.", { when: ago(f.nextRunTime) }) : t("So it keeps up with new orders and with customers who change.")}
+                description={f.repeatSeconds > 0n && f.nextRunTime ? t("Next {when}. The models plans use change only once both new ones are made.", { when: ago(f.nextRunTime) }) : general ? t("So it learns from new rows and from those that change.") : t("So it keeps up with new orders and with customers who change.")}
                 onChange={(e) => repeat.mutate({ id, repeatSeconds: e.currentTarget.checked ? week : 0n })} />
             )}
           </Stack>
         </Card>
       )}
-      {canChange && (!fromDB || !f.promosQuery || !f.daysOffQuery) && <NewerOrders f={f} busy={busy} files={!fromDB} onDone={refresh} />}
+      {canChange && !general && (!fromDB || !f.promosQuery || !f.daysOffQuery) && <NewerOrders f={f} busy={busy} files={!fromDB} onDone={refresh} />}
       <UsedBy uses={usedBy.get(forecastKey(f.id)) ?? []} />
     </Page>
   );
@@ -263,29 +268,110 @@ function Teaching({ f, busy }: { f: VisitForecast; busy: boolean }) {
           <Title order={2}>{t("What it learns")}</Title>
           <StatusPill tone={forecastTone(f)}>{forecastState(f)}</StatusPill>
         </Group>
-        <Text size="sm" c="dimmed">{f.question === "chance"
+        {f.history ? (
+          <Text size="sm" c="dimmed">{t("One model, from a look at every {who} on past dates, a week apart: {question} A solution asks it by {who}, and it answers with why.", { who: f.history.logs[0]?.who ?? "", question: questionWords(f.history) })}</Text>
+        ) : <Text size="sm" c="dimmed">{f.question === "chance"
           ? t("One model, from snapshots of every customer each week: will they order within the next 1 to 31 days. A solution asks it by customer_id, and it answers the chance, from 0 to 1, and why.")
           : f.question === "amount"
             ? t("One model, from snapshots of every customer each week: how much they order within the next 1 to 31 days, when they do. A solution asks it by customer_id, and it answers the amount and why.")
-            : t("Two models, from snapshots of every customer each week: will they order within the next 1 to 31 days, and how much when they do. A plan asks both for its own days, from tomorrow, and visits first the customers worth the most: chance times amount, more for customers ordering less or who stopped.")}</Text>
-        {fromOrders(f) && <Text size="sm" c="dimmed">{t("For each customer it looks at orders in the last {recent} days, orders and money spent in the last {longer} days, and their usual order over {average} days: the short and the longer stretch side by side show whether they are ordering more lately or going quiet. A solution asks it about the next {ahead} days.", { recent: f.recentDays || 30, longer: f.longerDays || 90, average: f.averageDays || 365, ahead: f.aheadDays || 30 })}</Text>}
+            : t("Two models, from snapshots of every customer each week: will they order within the next 1 to 31 days, and how much when they do. A plan asks both for its own days, from tomorrow, and visits first the customers worth the most: chance times amount, more for customers ordering less or who stopped.")}</Text>}
+        {fromOrders(f) && !f.history && <Text size="sm" c="dimmed">{t("For each customer it looks at orders in the last {recent} days, orders and money spent in the last {longer} days, and their usual order over {average} days: the short and the longer stretch side by side show whether they are ordering more lately or going quiet. A solution asks it about the next {ahead} days.", { recent: f.recentDays || 30, longer: f.longerDays || 90, average: f.averageDays || 365, ahead: f.aheadDays || 30 })}</Text>}
         {f.daysOff && <Text size="sm" c="dimmed">{fromOrders(f) ? t("It also reads the days off around each window.") : t("Both also read the days off around each window.")}</Text>}
         {busy && <Progress value={100} color="violet" animated aria-label={t("Learning")} />}
         {f.teaches > 0 && (
           <SimpleGrid cols={{ base: 1, sm: 3 }} spacing={{ base: "xs", sm: "md" }}>
-            <StatTile value={found.examples.toLocaleString()} label={t("examples learned from")} hint={t("{pct} of them ordered", { pct: percent(found.bought) })} />
-            {f.question !== "amount" && <StatTile value={f.chanceScore ? percent(f.chanceScore) : "–"} label={t("order or not, right")} hint={f.chanceScore ? t("on the latest weeks; always no gets {pct}", { pct: percent(f.chanceBaseline) }) : undefined} />}
-            {f.question !== "chance" && <StatTile value={f.amountMae ? Math.round(f.amountMae).toLocaleString() : "–"} label={t("amount off by, on average")} hint={f.amountMae ? t("on the latest weeks") : undefined} />}
+            <StatTile value={found.examples.toLocaleString()} label={t("examples learned from")} hint={f.history ? (f.question === "chance" ? t("{pct} of them answered yes", { pct: percent(found.bought) }) : t("{pct} of them had something happen", { pct: percent(found.bought) })) : t("{pct} of them ordered", { pct: percent(found.bought) })} />
+            {f.question !== "amount" && <StatTile value={f.chanceScore ? percent(f.chanceScore) : "–"} label={f.history ? t("yes or no, right") : t("order or not, right")} hint={f.chanceScore ? t("on the latest weeks; always no gets {pct}", { pct: percent(f.chanceBaseline) }) : undefined} />}
+            {f.question !== "chance" && <StatTile value={f.amountMae ? Math.round(f.amountMae).toLocaleString() : "–"} label={f.history ? t("off by, on average") : t("amount off by, on average")} hint={f.amountMae ? t("on the latest weeks") : undefined} />}
           </SimpleGrid>
         )}
         {f.teaches > 0 && (
           <Group gap="md">
-            {f.chanceJobId && <AnchorLink size="sm" to="/training/$id" params={{ id: f.chanceJobId }}>{t("Chance run")}</AnchorLink>}
-            {f.amountJobId && <AnchorLink size="sm" to="/training/$id" params={{ id: f.amountJobId }}>{t("Amount run")}</AnchorLink>}
+            {f.chanceJobId && <AnchorLink size="sm" to="/training/$id" params={{ id: f.chanceJobId }}>{f.history ? t("The run") : t("Chance run")}</AnchorLink>}
+            {f.amountJobId && <AnchorLink size="sm" to="/training/$id" params={{ id: f.amountJobId }}>{f.history ? t("The run") : t("Amount run")}</AnchorLink>}
             {f.chanceModelId && <AnchorLink size="sm" to="/models/$id" params={{ id: f.chanceModelId }}>{fromOrders(f) ? t("The model") : t("Will they order: the model")}</AnchorLink>}
             {f.amountModelId && <AnchorLink size="sm" to="/models/$id" params={{ id: f.amountModelId }}>{fromOrders(f) ? t("The model") : t("How much: the model")}</AnchorLink>}
             {f.taughtTime && <Text size="sm" c="dimmed">{t("Taught {when}", { when: ago(f.taughtTime) })}</Text>}
           </Group>
+        )}
+      </Stack>
+    </Card>
+  );
+}
+
+// HistoryFound shows what mimir read from a model's history and the
+// columns it makes for each id.
+function HistoryFound({ f }: { f: VisitForecast }) {
+  const h = f.historyFindings;
+  const spec = f.history!;
+  if (!h) return null;
+  return (
+    <Card withBorder padding="lg">
+      <Stack gap="md">
+        <Title order={2}>{t("What it read")}</Title>
+        <SimpleGrid cols={{ base: 2, md: 4 }} spacing={{ base: "xs", sm: "md" }}>
+          <StatTile value={h.entities.toLocaleString()} label={t("ids, each with its own examples")} />
+          <StatTile value={days(h.days)} label={t("of history")} hint={h.from ? t("{from} to {to}", { from: h.from, to: h.to }) : undefined} />
+          <StatTile value={h.dates.toLocaleString()} label={h.stepDays === 7 ? t("past dates, a week apart") : t("past dates, {n} days apart", { n: h.stepDays })} />
+          <StatTile value={Number(h.examples).toLocaleString()} label={t("examples to learn from")} />
+        </SimpleGrid>
+        {h.problem && (
+          <Alert color="orange" variant="light" icon={<IconAlertTriangle />} title={t("There isn't enough history yet")}>
+            <Text size="sm">{h.problem}</Text>
+            {h.readyOn && <Text size="sm" mt={4}>{t("At this pace there will be enough around {date}.", { date: h.readyOn })}</Text>}
+          </Alert>
+        )}
+        {h.leaks.length > 0 && (
+          <Alert color="orange" variant="light" icon={<IconAlertTriangle />} title={t("This may give the answer away")}>
+            <Text size="sm">{t("{columns} alone tells the answer almost every time. That usually means it is written after what you predict. Check it, and remove it if so.", { columns: h.leaks.join(", ") })}</Text>
+          </Alert>
+        )}
+        <div>
+          <Text size="sm" fw={600} mb={6}>{t("What it looks at for each {who}", { who: spec.logs[0]?.who ?? "" })}</Text>
+          <Group gap={6}>
+            {h.columns.filter((c) => c !== "as_of_date" && c !== spec.logs[0]?.who && c !== h.answer).map((c) => (
+              <Tooltip key={c} label={columnWords(c, spec, h.answer)}><Badge variant="light" color="gray" tt="none" ff="monospace" fw={500}>{c}</Badge></Tooltip>
+            ))}
+          </Group>
+        </div>
+      </Stack>
+    </Card>
+  );
+}
+
+// TryIt asks a model from a history about one id, the way a solution does.
+function TryIt({ f }: { f: VisitForecast }) {
+  const who = f.history?.logs[0]?.who ?? "id";
+  const [id, setId] = useState("");
+  const [tried, setTried] = useState<TrySolutionResponse>();
+  const ask = useMutation(SolutionService.method.trySolution, { onSuccess: setTried });
+  const go = () => {
+    const v = id.trim();
+    if (!v) return;
+    const cell = /[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v;
+    ask.mutate({ rows: { csv: new TextEncoder().encode(`${who}\n${cell}\n`) }, steps: { questions: [{ forecastId: f.id, label: "answer" }] } });
+  };
+  const cols = tried?.columns ?? [];
+  const row = tried?.rows[0]?.values ?? [];
+  const answer = row[cols.indexOf("answer")];
+  const why = row[cols.indexOf("answer why")];
+  return (
+    <Card withBorder padding="lg">
+      <Stack gap="sm">
+        <Title order={2}>{t("Try it")}</Title>
+        <Text size="sm" c="dimmed">{t("Type a {who} to see what the model answers today, and why.", { who })}</Text>
+        <Group gap="xs" align="flex-end">
+          <TextInput label={who} value={id} onChange={(e) => setId(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && go()} className="min-w-0 flex-1 basis-60" ff="monospace" />
+          <Button variant="light" loading={ask.isPending} disabled={!id.trim()} onClick={go}>{t("Ask")}</Button>
+        </Group>
+        {ask.error && <Alert color="red" icon={<IconAlertCircle />}>{message(ask.error)}</Alert>}
+        {answer !== undefined && (
+          <Table withTableBorder fz="sm">
+            <Table.Tbody>
+              <Table.Tr><Table.Th w={140}>{t("Answer")}</Table.Th><Table.Td ff="monospace" fw={650}>{f.question === "chance" ? percent(Number(answer)) : Number(answer).toLocaleString(locale, { maximumFractionDigits: 2 })}</Table.Td></Table.Tr>
+              {why && <Table.Tr><Table.Th>{t("Why")}</Table.Th><Table.Td>{why}</Table.Td></Table.Tr>}
+            </Table.Tbody>
+          </Table>
         )}
       </Stack>
     </Card>

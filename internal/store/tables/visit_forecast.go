@@ -72,6 +72,10 @@ type VisitForecast struct {
 	// AheadDays the coming days a solution asks it about; 0 is the
 	// default for each.
 	RecentDays, LongerDays, AverageDays, AheadDays int64
+	// Spec is set on a model from a history, one taught from any raw
+	// records: what it reads and answers, as history.Spec. Its logs
+	// are uploads kept as files, or queries on the database.
+	Spec storm.JSON
 }
 
 func (f *VisitForecast) Schema(t *storm.Table) {
@@ -100,6 +104,7 @@ func (f *VisitForecast) Schema(t *storm.Table) {
 	t.Col(&f.LongerDays).Default("0").Immutable()
 	t.Col(&f.AverageDays).Default("0").Immutable()
 	t.Col(&f.AheadDays).Default("0").Immutable()
+	t.Col(&f.Spec).Default("'{}'").Immutable()
 	// A team's forecasts, newest first; also the team key's index.
 	t.Col(&f.Team).NoIndex()
 	t.Index(&f.Team, storm.Desc(&f.CreateTime), storm.Desc(&f.ID))

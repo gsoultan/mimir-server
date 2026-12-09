@@ -185,7 +185,7 @@ function PartOf({ forecast: f }: { forecast?: VisitForecast }) {
   if (!f) return null;
   return (
     <Text size="xs" c="dimmed" lineClamp={1}>
-      {fromOrders(f) ? t("Learns from orders:") : t("Part of the order forecast")}{" "}
+      {f.history ? t("Learns from a history:") : fromOrders(f) ? t("Learns from orders:") : t("Part of the order forecast")}{" "}
       <AnchorLink size="xs" to="/visits/forecasts/$id" params={{ id: f.id }}>{f.name}</AnchorLink>
     </Text>
   );
