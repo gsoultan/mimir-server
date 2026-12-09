@@ -235,3 +235,31 @@ func TestRecentKeepsTheLastMonths(t *testing.T) {
 		t.Fatalf("60 months: %v, %d of %d", err, h.Orders, before)
 	}
 }
+
+func TestLookback(t *testing.T) {
+	c := &Customer{ID: "A", Orders: []Order{{Day: 100, Amount: 10}, {Day: 140, Amount: 20}, {Day: 180, Amount: 30}}}
+	d := c.At(200)
+	if d.Orders30 != 1 || d.Orders90 != 2 || d.Total90 != 50 {
+		t.Fatalf("default: %+v", d)
+	}
+	l := Lookback{Recent: 70, Longer: 110}
+	f := c.AtWith(200, l)
+	if f.Orders30 != 2 || f.Orders90 != 3 || f.Total90 != 60 || f.Before90 != 0 {
+		t.Fatalf("70 and 110 days: %+v", f)
+	}
+	cols := f.Columns()
+	if cols[2] != "orders_last_70d" || cols[3] != "orders_last_110d" || cols[4] != "order_total_last_110d" || cols[9] != "visits_last_70d" || cols[5] != ColAvgAmount {
+		t.Fatalf("columns %v", cols)
+	}
+	if !slices.Equal(d.Columns(), FeatureColumns) {
+		t.Fatalf("default columns %v", d.Columns())
+	}
+	for _, bad := range []Lookback{{Recent: 3}, {Recent: 60, Longer: 30}, {Average: 1000}} {
+		if bad.Check() == nil {
+			t.Errorf("%+v passed", bad)
+		}
+	}
+	if (Lookback{}).Check() != nil || l.Check() != nil {
+		t.Fatal("good lookbacks refused")
+	}
+}

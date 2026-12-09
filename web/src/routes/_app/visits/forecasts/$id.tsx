@@ -264,10 +264,11 @@ function Teaching({ f, busy }: { f: VisitForecast; busy: boolean }) {
           <StatusPill tone={forecastTone(f)}>{forecastState(f)}</StatusPill>
         </Group>
         <Text size="sm" c="dimmed">{f.question === "chance"
-          ? t("One model, from snapshots of every customer each week: will they order within the next 1 to 31 days. A solution asks it by customer_id about the next 30 days, and it answers the chance, from 0 to 1, and why.")
+          ? t("One model, from snapshots of every customer each week: will they order within the next 1 to 31 days. A solution asks it by customer_id, and it answers the chance, from 0 to 1, and why.")
           : f.question === "amount"
-            ? t("One model, from snapshots of every customer each week: how much they order within the next 1 to 31 days, when they do. A solution asks it by customer_id about the next 30 days, and it answers the amount and why.")
+            ? t("One model, from snapshots of every customer each week: how much they order within the next 1 to 31 days, when they do. A solution asks it by customer_id, and it answers the amount and why.")
             : t("Two models, from snapshots of every customer each week: will they order within the next 1 to 31 days, and how much when they do. A plan asks both for its own days, from tomorrow, and visits first the customers worth the most: chance times amount, more for customers ordering less or who stopped.")}</Text>
+        {fromOrders(f) && <Text size="sm" c="dimmed">{t("For each customer it looks at orders in the last {recent} days, orders and money spent in the last {longer} days, and their usual order over {average} days: the short and the longer stretch side by side show whether they are ordering more lately or going quiet. A solution asks it about the next {ahead} days.", { recent: f.recentDays || 30, longer: f.longerDays || 90, average: f.averageDays || 365, ahead: f.aheadDays || 30 })}</Text>}
         {f.daysOff && <Text size="sm" c="dimmed">{fromOrders(f) ? t("It also reads the days off around each window.") : t("Both also read the days off around each window.")}</Text>}
         {busy && <Progress value={100} color="violet" animated aria-label={t("Learning")} />}
         {f.teaches > 0 && (

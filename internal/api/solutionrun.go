@@ -443,7 +443,8 @@ func (s *Service) forecastAsker(ctx context.Context, q store.SolutionQuestion, k
 		}
 	}
 	today := forecast.Day(time.Now())
-	window := strconv.Itoa(forecastQuestionDays)
+	ahead := cmp.Or(f.ahead, forecastQuestionDays)
+	window := strconv.Itoa(ahead)
 	added := append([]string{"expected"}, forecastColumns...)
 	if f.question != "" {
 		// A model from orders answers its one number, and why.
@@ -482,7 +483,7 @@ func (s *Service) forecastAsker(ctx context.Context, q store.SolutionQuestion, k
 		if cust == "" {
 			return problem(len(added), "no customer id")
 		}
-		o := f.history.Outlook(cust, today, forecastQuestionDays)
+		o := f.history.Outlook(cust, today, ahead)
 		fields := o.Map()
 		fields[forecast.ColSnapshot] = forecast.Date(today)
 		if f.question == store.QuestionAmount {

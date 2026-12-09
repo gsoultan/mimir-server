@@ -693,6 +693,12 @@ message VisitForecast {
   // question is "" for an order forecast, or "chance" or "amount" for
   // one model taught from the orders alone.
   string question = 27;
+  // How far back a model from orders looks, and the coming days a
+  // solution asks it about; 0 is the default.
+  int32 recent_days = 28;
+  int32 longer_days = 29;
+  int32 average_days = 30;
+  int32 ahead_days = 31;
 }
 
 // VisitForecastFindings are what the orders and visits show.
@@ -804,6 +810,18 @@ message CreateVisitForecastRequest {
   // or "amount" (how much, when they do). A solution asks it by
   // customer_id.
   string question = 14;
+  // With a question: how far back the model looks at each customer, in
+  // days (0 is the default): recent_days for orders_last_30d and
+  // visits_last_30d (30), longer_days for orders_last_90d,
+  // order_total_last_90d, visits_without_order_90d and the trend (90),
+  // average_days for the average order and days between orders (365).
+  // A window other than the default names its columns, as
+  // orders_last_45d. ahead_days, 1 to 31 (30), is the coming days a
+  // solution asks it about.
+  int32 recent_days = 15;
+  int32 longer_days = 16;
+  int32 average_days = 17;
+  int32 ahead_days = 18;
 }
 
 message CreateVisitForecastResponse {

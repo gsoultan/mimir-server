@@ -77,6 +77,21 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 	if q := fc.Question; q != "" && q != store.QuestionChance && q != store.QuestionAmount {
 		return nil, invalid("A model from orders answers whether a customer orders (chance) or how much (amount), not %q.", q)
 	}
+	fc.RecentDays, fc.LongerDays, fc.AverageDays, fc.AheadDays = int64(msg.GetRecentDays()), int64(msg.GetLongerDays()), int64(msg.GetAverageDays()), int64(msg.GetAheadDays())
+	if fc.RecentDays|fc.LongerDays|fc.AverageDays|fc.AheadDays != 0 {
+		if !fc.Single() {
+			return nil, invalid("How far back to look is set on a model from orders; an order forecast uses the usual 30, 90 and 365 days.")
+		}
+		if fc.RecentDays < 0 || fc.LongerDays < 0 || fc.AverageDays < 0 {
+			return nil, invalid("The days to look back can't be negative.")
+		}
+		if err := lookOf(fc).Check(); err != nil {
+			return nil, invalid("%s.", capital(err.Error()))
+		}
+		if fc.AheadDays < 0 || fc.AheadDays > forecast.MaxWindow {
+			return nil, invalid("A solution can ask about the next 1 to %d days.", forecast.MaxWindow)
+		}
+	}
 	if err := checkHistoryMonths(fc.HistoryMonths); err != nil {
 		return nil, err
 	}
@@ -149,6 +164,7 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 	}
 	h, err := readRecent(orders, visits, promos, fc.HistoryMonths)
 	if err == nil {
+		h.Look = lookOf(fc)
 		err = addDaysOff(h, daysOff, dq != "")
 	}
 	if err != nil {
@@ -360,6 +376,7 @@ func (s *Service) RenewVisitForecast(ctx context.Context, req *connect.Request[m
 		}
 		h, err = readRecent(orders, read, readPromos, fc.HistoryMonths)
 		if err == nil {
+			h.Look = lookOf(fc)
 			daysOff, _ := os.ReadFile(s.store.VisitForecastDaysOffPath(fc.ID)) // the days off, if any
 			err = addDaysOff(h, daysOff, false)
 		}
@@ -487,6 +504,7 @@ func (s *Service) forecastHistory(ctx context.Context, fc store.VisitForecast) (
 	}
 	h, err := readRecent(orders, visits, promos, fc.HistoryMonths)
 	if err == nil {
+		h.Look = lookOf(fc)
 		err = addDaysOff(h, daysOff, fc.DaysOffQuery != "")
 	}
 	if err != nil {
@@ -715,6 +733,7 @@ func (s *Service) visitForecastProto(ctx context.Context, fc store.VisitForecast
 	out := &mimirv1.VisitForecast{
 		Id: fc.ID, Name: fc.Name, Source: "upload", SourceDetail: "uploaded files",
 		Status: mimirv1.JobStatus(status), Ready: fc.Ready(), Question: fc.Question,
+		RecentDays: int32(fc.RecentDays), LongerDays: int32(fc.LongerDays), AverageDays: int32(fc.AverageDays), AheadDays: int32(fc.AheadDays),
 		ChanceJobId: fc.ChanceJobID, AmountJobId: fc.AmountJobID, ChanceModelId: fc.ChanceModelID, AmountModelId: fc.AmountModelID,
 		Error: fc.Error, CreatedBy: fc.CreatedBy, CreateTime: timestamppb.New(fc.Created), Teaches: int32(fc.Teaches),
 		RepeatSeconds: fc.RepeatSeconds, HistoryMonths: int32(fc.HistoryMonths),
@@ -791,7 +810,7 @@ func (s *Service) planForecastOf(ctx context.Context, fc store.VisitForecast) (*
 		if !fc.Ready() {
 			return nil, fmt.Sprintf("%s isn't taught yet. Teach it, and use it once its model is made.", fc.Name)
 		}
-		pf := &planForecast{name: fc.Name, question: fc.Question}
+		pf := &planForecast{name: fc.Name, question: fc.Question, ahead: aheadOf(fc)}
 		id := cmp.Or(fc.ChanceModelID, fc.AmountModelID)
 		m, err := s.store.Get(ctx, id)
 		if err != nil {
@@ -833,4 +852,17 @@ func single(fc store.VisitForecast) string {
 		return fc.Name
 	}
 	return ""
+}
+
+// lookOf is how far back fc looks at each customer.
+func lookOf(fc store.VisitForecast) forecast.Lookback {
+	return forecast.Lookback{Recent: int(fc.RecentDays), Longer: int(fc.LongerDays), Average: int(fc.AverageDays)}
+}
+
+// aheadOf is the coming days a solution asks fc about.
+func aheadOf(fc store.VisitForecast) int {
+	if fc.AheadDays > 0 {
+		return int(fc.AheadDays)
+	}
+	return forecastQuestionDays
 }

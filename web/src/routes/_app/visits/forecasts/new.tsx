@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Anchor, Button, Card, Group, SegmentedControl, Select, Stack, Switch, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Alert, Anchor, Button, Card, Group, NumberInput, SegmentedControl, SimpleGrid, Select, Stack, Switch, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { IconAlertCircle, IconChartLine, IconDownload, IconSparkles } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -49,6 +49,13 @@ function NewForecast() {
   const [weekly, setWeekly] = useState(true);
   const [months, setMonths] = useState("0");
   const [name, setName] = useState("");
+  // How far back a model from orders looks at each customer, and the
+  // coming days a solution asks it about.
+  const [recent, setRecent] = useState<number | string>(30);
+  const [longer, setLonger] = useState<number | string>(90);
+  const [average, setAverage] = useState<number | string>(365);
+  const [ahead, setAhead] = useState<number | string>(30);
+  const look = question ? { recentDays: Number(recent) || 0, longerDays: Number(longer) || 0, averageDays: Number(average) || 0, aheadDays: Number(ahead) || 0 } : {};
   const [example, setExample] = useState(false);
 
   const exampleData = useMutation(VisitService.method.getVisitForecastExample);
@@ -77,8 +84,8 @@ function NewForecast() {
   const ready = source === "upload" ? !!orders : !!connId && !!ordersQuery.trim();
   const error = create.error ?? exampleData.error;
   const submit = () => create.mutate(source === "upload"
-    ? { question: question ?? "", name: name.trim(), ordersCsv: orders?.csv, visitsCsv: visits?.csv, promosCsv: promos?.csv, daysOffCsv: daysOff?.csv, historyMonths: Number(months) }
-    : { question: question ?? "", name: name.trim(), connection: { connectionId: connId }, ordersQuery: ordersQuery.trim(), visitsQuery: visitsQuery.trim(), promosQuery: promosQuery.trim(), daysOffQuery: daysOffQuery.trim(), repeatSeconds: weekly ? 7n * 24n * 3600n : 0n, historyMonths: Number(months) });
+    ? { ...look, question: question ?? "", name: name.trim(), ordersCsv: orders?.csv, visitsCsv: visits?.csv, promosCsv: promos?.csv, daysOffCsv: daysOff?.csv, historyMonths: Number(months) }
+    : { ...look, question: question ?? "", name: name.trim(), connection: { connectionId: connId }, ordersQuery: ordersQuery.trim(), visitsQuery: visitsQuery.trim(), promosQuery: promosQuery.trim(), daysOffQuery: daysOffQuery.trim(), repeatSeconds: weekly ? 7n * 24n * 3600n : 0n, historyMonths: Number(months) });
 
   return (
     <Page
@@ -158,6 +165,21 @@ function NewForecast() {
                 placeholder={"SELECT off_date AS date, until_date AS end_date, salesperson_id, reason AS name\nFROM days_off WHERE off_date >= current_date - interval '2 years'"} />
               <Switch label={t("Learn again every week from fresh rows")} checked={weekly} onChange={(e) => setWeekly(e.currentTarget.checked)}
                 description={t("So it keeps up with new orders and with customers who change.")} />
+            </Stack>
+          )}
+          {question && (
+            <Stack gap="xs">
+              <Text fw={650}>{t("How far back it looks at each customer")}</Text>
+              <Text size="sm" c="dimmed">{t("For each customer, mimir counts orders over a short recent stretch and a longer one. Side by side they show whether a customer is ordering more lately or going quiet. The days are yours to pick: shorter for customers who order every few days, longer for ones who order every month or two.")}</Text>
+              <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
+                <NumberInput label={t("Recent: the last … days")} description={t("Orders and visits lately. 7 to 180; usually 30.")} min={7} max={180} value={recent} onChange={setRecent} />
+                <NumberInput label={t("Longer: the last … days")} description={t("Orders, money spent and the trend. Up to 365; usually 90.")} min={8} max={365} value={longer} onChange={setLonger} />
+                <NumberInput label={t("Usual order: over … days")} description={t("Their usual order size and how often they order. 30 to 730; usually 365.")} min={30} max={730} value={average} onChange={setAverage} />
+                <NumberInput label={t("It answers for the next … days")} description={t("What a solution asks it about. 1 to 31; usually 30.")} min={1} max={31} value={ahead} onChange={setAhead} />
+              </SimpleGrid>
+              {Number(recent) > 0 && Number(longer) > 0 && (
+                <Text size="sm" c="dimmed">{t("It will look at: orders in the last {recent} days, orders and money spent in the last {longer} days, their usual order over {average} days, and visits.", { recent: Number(recent), longer: Number(longer), average: Number(average) || 365 })}</Text>
+              )}
             </Stack>
           )}
           <Select label={t("Learn from")} data={historyChoices} value={months} onChange={(v) => setMonths(v ?? "0")} allowDeselect={false} className="max-w-xs"

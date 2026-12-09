@@ -72,6 +72,10 @@ type VisitForecast struct {
 	// or QuestionChance or QuestionAmount for one model taught from the
 	// order history alone.
 	Question string
+	// RecentDays, LongerDays and AverageDays are how far back a model
+	// from orders looks at each customer, and AheadDays the coming days a
+	// solution asks it about; 0 is the default for each.
+	RecentDays, LongerDays, AverageDays, AheadDays int64
 }
 
 // The one model an order history can teach on its own.
@@ -149,6 +153,7 @@ func (s *Store) fromVisitForecast(r visitforecast.Row) (VisitForecast, error) {
 		Created: r.CreateTime.UTC(), TaughtAt: timeOf(r.TaughtAt), Teaches: r.Teaches,
 		RepeatSeconds: r.RepeatSeconds, NextRun: timeOf(r.NextRun), TeamID: r.TeamID.V,
 		HistoryMonths: r.HistoryMonths, Proof: r.Proof, Question: r.Question,
+		RecentDays: r.RecentDays, LongerDays: r.LongerDays, AverageDays: r.AverageDays, AheadDays: r.AheadDays,
 	}, nil
 }
 
@@ -200,6 +205,10 @@ func (s *Store) CreateVisitForecast(ctx context.Context, f VisitForecast, orders
 	n.SetRepeatSeconds(f.RepeatSeconds)
 	n.SetHistoryMonths(f.HistoryMonths)
 	n.SetQuestion(f.Question)
+	n.SetRecentDays(f.RecentDays)
+	n.SetLongerDays(f.LongerDays)
+	n.SetAverageDays(f.AverageDays)
+	n.SetAheadDays(f.AheadDays)
 	if f.RepeatSeconds > 0 {
 		f.NextRun = f.Created.Add(time.Duration(f.RepeatSeconds) * time.Second)
 		n.SetNextRun(f.NextRun)

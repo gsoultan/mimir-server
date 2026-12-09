@@ -14,6 +14,7 @@ package server_test
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -42,8 +43,20 @@ func TestModelsFromOrders(t *testing.T) {
 	if _, err := vc.CreateVisitForecast(ctx, connect.NewRequest(&mimirv1.CreateVisitForecastRequest{OrdersCsv: orders, Question: "both"})); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("an unknown question: %v", err)
 	}
+	// How far back it looks is set with a question only, and checked.
+	if _, err := vc.CreateVisitForecast(ctx, connect.NewRequest(&mimirv1.CreateVisitForecastRequest{OrdersCsv: orders, RecentDays: 45})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("a lookback on an order forecast: %v", err)
+	}
+	if _, err := vc.CreateVisitForecast(ctx, connect.NewRequest(&mimirv1.CreateVisitForecastRequest{OrdersCsv: orders, Question: "chance", RecentDays: 120, LongerDays: 60})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("a longer window shorter than the recent one: %v", err)
+	}
 	teach := func(name, question string) *mimirv1.VisitForecast {
-		made, err := vc.CreateVisitForecast(ctx, connect.NewRequest(&mimirv1.CreateVisitForecastRequest{Name: name, OrdersCsv: orders, Question: question, Teach: true}))
+		req := &mimirv1.CreateVisitForecastRequest{Name: name, OrdersCsv: orders, Question: question, Teach: true}
+		if question == "chance" {
+			// Its own windows: the last 45 and 120 days, about the next 14.
+			req.RecentDays, req.LongerDays, req.AheadDays = 45, 120, 14
+		}
+		made, err := vc.CreateVisitForecast(ctx, connect.NewRequest(req))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -66,6 +79,20 @@ func TestModelsFromOrders(t *testing.T) {
 		if !g.GetReady() || g.GetStatus() != mimirv1.JobStatus_JOB_STATUS_SUCCEEDED || (g.GetChanceModelId() != "") != (f.GetQuestion() == "chance") || (g.GetAmountModelId() != "") != (f.GetQuestion() == "amount") {
 			t.Fatalf("after teaching %s: %v", f.GetName(), g)
 		}
+	}
+
+	// The chance model reads its own windows' columns.
+	mc := mimirv1connect.NewModelServiceClient(srv.Client(), srv.URL, connect.WithInterceptors(own.jar))
+	got, err := vc.GetVisitForecast(ctx, connect.NewRequest(&mimirv1.GetVisitForecastRequest{Id: will.GetId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := mc.GetModel(ctx, connect.NewRequest(&mimirv1.GetModelRequest{Id: got.Msg.GetForecast().GetChanceModelId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := m.Msg.GetModel().GetFeatures(); !slices.Contains(f, "orders_last_45d") || !slices.Contains(f, "order_total_last_120d") || slices.Contains(f, "orders_last_30d") || got.Msg.GetForecast().GetAheadDays() != 14 {
+		t.Fatalf("features %v", f)
 	}
 
 	// A list of customer ids is all the two need.

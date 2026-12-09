@@ -3414,7 +3414,13 @@ type VisitForecast struct {
 	DaysOff      bool   `protobuf:"varint,26,opt,name=days_off,json=daysOff,proto3" json:"days_off,omitempty"`
 	// question is "" for an order forecast, or "chance" or "amount" for
 	// one model taught from the orders alone.
-	Question      string `protobuf:"bytes,27,opt,name=question,proto3" json:"question,omitempty"`
+	Question string `protobuf:"bytes,27,opt,name=question,proto3" json:"question,omitempty"`
+	// How far back a model from orders looks, and the coming days a
+	// solution asks it about; 0 is the default.
+	RecentDays    int32 `protobuf:"varint,28,opt,name=recent_days,json=recentDays,proto3" json:"recent_days,omitempty"`
+	LongerDays    int32 `protobuf:"varint,29,opt,name=longer_days,json=longerDays,proto3" json:"longer_days,omitempty"`
+	AverageDays   int32 `protobuf:"varint,30,opt,name=average_days,json=averageDays,proto3" json:"average_days,omitempty"`
+	AheadDays     int32 `protobuf:"varint,31,opt,name=ahead_days,json=aheadDays,proto3" json:"ahead_days,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3636,6 +3642,34 @@ func (x *VisitForecast) GetQuestion() string {
 		return x.Question
 	}
 	return ""
+}
+
+func (x *VisitForecast) GetRecentDays() int32 {
+	if x != nil {
+		return x.RecentDays
+	}
+	return 0
+}
+
+func (x *VisitForecast) GetLongerDays() int32 {
+	if x != nil {
+		return x.LongerDays
+	}
+	return 0
+}
+
+func (x *VisitForecast) GetAverageDays() int32 {
+	if x != nil {
+		return x.AverageDays
+	}
+	return 0
+}
+
+func (x *VisitForecast) GetAheadDays() int32 {
+	if x != nil {
+		return x.AheadDays
+	}
+	return 0
 }
 
 // VisitForecastFindings are what the orders and visits show.
@@ -4018,7 +4052,19 @@ type CreateVisitForecastRequest struct {
 	// order forecast: "chance" (will a customer order in the coming days)
 	// or "amount" (how much, when they do). A solution asks it by
 	// customer_id.
-	Question      string `protobuf:"bytes,14,opt,name=question,proto3" json:"question,omitempty"`
+	Question string `protobuf:"bytes,14,opt,name=question,proto3" json:"question,omitempty"`
+	// With a question: how far back the model looks at each customer, in
+	// days (0 is the default): recent_days for orders_last_30d and
+	// visits_last_30d (30), longer_days for orders_last_90d,
+	// order_total_last_90d, visits_without_order_90d and the trend (90),
+	// average_days for the average order and days between orders (365).
+	// A window other than the default names its columns, as
+	// orders_last_45d. ahead_days, 1 to 31 (30), is the coming days a
+	// solution asks it about.
+	RecentDays    int32 `protobuf:"varint,15,opt,name=recent_days,json=recentDays,proto3" json:"recent_days,omitempty"`
+	LongerDays    int32 `protobuf:"varint,16,opt,name=longer_days,json=longerDays,proto3" json:"longer_days,omitempty"`
+	AverageDays   int32 `protobuf:"varint,17,opt,name=average_days,json=averageDays,proto3" json:"average_days,omitempty"`
+	AheadDays     int32 `protobuf:"varint,18,opt,name=ahead_days,json=aheadDays,proto3" json:"ahead_days,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4149,6 +4195,34 @@ func (x *CreateVisitForecastRequest) GetQuestion() string {
 		return x.Question
 	}
 	return ""
+}
+
+func (x *CreateVisitForecastRequest) GetRecentDays() int32 {
+	if x != nil {
+		return x.RecentDays
+	}
+	return 0
+}
+
+func (x *CreateVisitForecastRequest) GetLongerDays() int32 {
+	if x != nil {
+		return x.LongerDays
+	}
+	return 0
+}
+
+func (x *CreateVisitForecastRequest) GetAverageDays() int32 {
+	if x != nil {
+		return x.AverageDays
+	}
+	return 0
+}
+
+func (x *CreateVisitForecastRequest) GetAheadDays() int32 {
+	if x != nil {
+		return x.AheadDays
+	}
+	return 0
 }
 
 type CreateVisitForecastResponse struct {
@@ -6803,7 +6877,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x0fsalespeople_csv\x18\x02 \x01(\fR\x0esalespeopleCsv\x127\n" +
 	"\vsalespeople\x18\x03 \x03(\v2\x15.mimir.v1.SalespersonR\vsalespeople\x12%\n" +
 	"\x0ecustomers_name\x18\x04 \x01(\tR\rcustomersName\x12)\n" +
-	"\x10salespeople_name\x18\x05 \x01(\tR\x0fsalespeopleName\"\xe2\a\n" +
+	"\x10salespeople_name\x18\x05 \x01(\tR\x0fsalespeopleName\"\xe6\b\n" +
 	"\rVisitForecast\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -6836,7 +6910,14 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x06promos\x18\x18 \x01(\bR\x06promos\x12$\n" +
 	"\x0edays_off_query\x18\x19 \x01(\tR\fdaysOffQuery\x12\x19\n" +
 	"\bdays_off\x18\x1a \x01(\bR\adaysOff\x12\x1a\n" +
-	"\bquestion\x18\x1b \x01(\tR\bquestion\"\xa1\b\n" +
+	"\bquestion\x18\x1b \x01(\tR\bquestion\x12\x1f\n" +
+	"\vrecent_days\x18\x1c \x01(\x05R\n" +
+	"recentDays\x12\x1f\n" +
+	"\vlonger_days\x18\x1d \x01(\x05R\n" +
+	"longerDays\x12!\n" +
+	"\faverage_days\x18\x1e \x01(\x05R\vaverageDays\x12\x1d\n" +
+	"\n" +
+	"ahead_days\x18\x1f \x01(\x05R\taheadDays\"\xa1\b\n" +
 	"\x15VisitForecastFindings\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x12\n" +
@@ -6879,7 +6960,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"dayOffName\x12$\n" +
 	"\x0eday_off_before\x18  \x01(\x01R\fdayOffBefore\x12\"\n" +
 	"\rday_off_after\x18! \x01(\x01R\vdayOffAfter\x128\n" +
-	"\x0fdays_off_coming\x18\" \x03(\v2\x10.mimir.v1.DayOffR\rdaysOffComing\"\xf4\x03\n" +
+	"\x0fdays_off_coming\x18\" \x03(\v2\x10.mimir.v1.DayOffR\rdaysOffComing\"\xf8\x04\n" +
 	"\x1aCreateVisitForecastRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
@@ -6901,7 +6982,14 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\fdays_off_csv\x18\f \x01(\fR\n" +
 	"daysOffCsv\x12$\n" +
 	"\x0edays_off_query\x18\r \x01(\tR\fdaysOffQuery\x12\x1a\n" +
-	"\bquestion\x18\x0e \x01(\tR\bquestion\"R\n" +
+	"\bquestion\x18\x0e \x01(\tR\bquestion\x12\x1f\n" +
+	"\vrecent_days\x18\x0f \x01(\x05R\n" +
+	"recentDays\x12\x1f\n" +
+	"\vlonger_days\x18\x10 \x01(\x05R\n" +
+	"longerDays\x12!\n" +
+	"\faverage_days\x18\x11 \x01(\x05R\vaverageDays\x12\x1d\n" +
+	"\n" +
+	"ahead_days\x18\x12 \x01(\x05R\taheadDays\"R\n" +
 	"\x1bCreateVisitForecastResponse\x123\n" +
 	"\bforecast\x18\x01 \x01(\v2\x17.mimir.v1.VisitForecastR\bforecast\"\x1b\n" +
 	"\x19ListVisitForecastsRequest\"S\n" +

@@ -89,6 +89,9 @@ type planForecast struct {
 	// (question set) has only one of them.
 	chance, amount store.Model
 	question       string
+	// ahead is the coming days a solution asks about; 0 is
+	// forecastQuestionDays.
+	ahead int
 }
 
 // planOutcome is a made plan.
