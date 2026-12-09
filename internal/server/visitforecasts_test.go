@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -226,6 +227,56 @@ func TestVisitForecast(t *testing.T) {
 	}
 	if reasons != int(res.Msg.GetPlan().GetVisits()) {
 		t.Fatalf("%d of %d visits have a reason", reasons, res.Msg.GetPlan().GetVisits())
+	}
+
+	// An order forecast answers a solution's question about each customer
+	// on any list with their id.
+	sc := mimirv1connect.NewSolutionServiceClient(srv.Client(), srv.URL, connect.WithInterceptors(own.jar))
+	custs := &mimirv1.SolutionRows{Csv: cex.Msg.GetCustomersCsv()}
+	fchk, err := sc.CheckSolution(ctx, connect.NewRequest(&mimirv1.CheckSolutionRequest{Rows: custs, ForecastIds: []string{fc.GetId()}}))
+	if f := fchk.Msg.GetFits(); err != nil || len(f) != 1 || f[0].GetKind() != "forecast" || !f[0].GetFits() || !slices.Equal(f[0].GetFound(), []string{"customer_id"}) {
+		t.Fatalf("forecast fit %v %v", fchk, err)
+	}
+	fq := &mimirv1.SolutionSteps{
+		Questions: []*mimirv1.SolutionQuestion{{ForecastId: fc.GetId(), Label: "Sales"}},
+		Result:    &mimirv1.SolutionResult{Shape: "ranked", By: "Sales", Top: 5, Keep: []string{"customer_id"}},
+	}
+	ftry, err := sc.TrySolution(ctx, connect.NewRequest(&mimirv1.TrySolutionRequest{Rows: custs, Steps: fq}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols := ftry.Msg.GetColumns()
+	at := slices.Index(cols, "Sales")
+	if at < 0 || !slices.Contains(cols, "Sales chance") || !slices.Contains(cols, "Sales amount") || !slices.Contains(cols, "Sales why") || len(ftry.Msg.GetResult()) != 5 {
+		t.Fatalf("forecast question %v %v", cols, ftry.Msg.GetResult())
+	}
+	answered := 0
+	for _, r := range ftry.Msg.GetRows() {
+		if v, err := strconv.ParseFloat(r.GetValues()[at], 64); err == nil && v >= 0 {
+			answered++
+		}
+	}
+	if answered == 0 {
+		t.Fatalf("no customer answered: %v", ftry.Msg.GetRows())
+	}
+
+	// Saved, the solution ranks a visit plan's customers by its answer.
+	fsol, err := sc.CreateSolution(ctx, connect.NewRequest(&mimirv1.CreateSolutionRequest{Name: "Order forecast", Rows: custs, Steps: fq}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bySol := proto.Clone(set).(*mimirv1.VisitPlanSettings)
+	bySol.ForecastId, bySol.SolutionId, bySol.SolutionColumn = "", fsol.Msg.GetSolution().GetId(), "Sales"
+	sres, err := vc.SimulateVisitPlan(ctx, connect.NewRequest(&mimirv1.SimulateVisitPlanRequest{Settings: bySol}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := sres.Msg.GetPlan(); p.GetVisits() == 0 || p.GetSolutionName() != "Order forecast" || p.GetSolutionColumn() != "Sales" {
+		t.Fatalf("plan by a solution: %v", p)
+	}
+	bySol.ModelId = fc.GetChanceModelId()
+	if _, err := vc.SimulateVisitPlan(ctx, connect.NewRequest(&mimirv1.SimulateVisitPlanRequest{Settings: bySol})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("a model and a solution: %v", err)
 	}
 
 	// Offer too can compare each customer with the same kind of customer

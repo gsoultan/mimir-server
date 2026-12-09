@@ -97,6 +97,7 @@ export const allSignInQueries = createConnectQueryKey({ schema: SignInService, c
 export const listSolutionPins = createQueryOptions(SolutionService.method.listSolutionPins, {}, { transport });
 export const listSolutions = createQueryOptions(SolutionService.method.listSolutions, {}, { transport });
 export const getSolution = (id: string) => createQueryOptions(SolutionService.method.getSolution, { id }, { transport });
+export const listSolutionRuns = (id: string) => createQueryOptions(SolutionService.method.listSolutionRuns, { id }, { transport });
 export const listVisitPlans = createQueryOptions(VisitService.method.listVisitPlans, {}, { transport });
 export const getVisitPlan = (id: string) => createQueryOptions(VisitService.method.getVisitPlan, { id }, { transport });
 export const planSalespeople = (q: { planId: string; area: string; search: string; needLook: boolean; order: string; pageSize: number; offset: number }) =>

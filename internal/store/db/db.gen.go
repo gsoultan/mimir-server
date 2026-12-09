@@ -34,6 +34,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store/db/signinidentity"
 	"github.com/gsoultan/mimir-server/internal/store/db/solution"
 	"github.com/gsoultan/mimir-server/internal/store/db/solutionpin"
+	"github.com/gsoultan/mimir-server/internal/store/db/solutionrun"
 	"github.com/gsoultan/mimir-server/internal/store/db/team"
 	"github.com/gsoultan/mimir-server/internal/store/db/testquestion"
 	"github.com/gsoultan/mimir-server/internal/store/db/trainingjob"
@@ -94,6 +95,7 @@ var FlushOrder = map[string]int{
 	"known_answers":           36,
 	"model_versions":          37,
 	"passages":                38,
+	"solution_runs":           39,
 }
 
 // NewUnit stages writes across this context and flushes them in foreign-key
@@ -3538,6 +3540,123 @@ func (p SolutionPinWithUserQuery) All(ctx context.Context, ex runtime.Executor) 
 			return nil, fmt.Errorf("storm: %s references a missing %s row", "solution_pins", "users")
 		}
 		out[i].User = targets[j]
+	}
+	return out, nil
+}
+
+// SolutionRunWithSolutionRow is solution_runs with its Solution loaded.
+type SolutionRunWithSolutionRow struct {
+	solutionrun.Row
+	Solution solution.Row
+}
+
+type SolutionRunWithSolutionQuery struct {
+	q solutionrun.Query
+}
+
+// SolutionRunWithSolution starts the plan.
+func SolutionRunWithSolution() SolutionRunWithSolutionQuery {
+	return SolutionRunWithSolutionQuery{q: solutionrun.New()}
+}
+
+func (p SolutionRunWithSolutionQuery) Where(ps ...solutionrun.Pred) SolutionRunWithSolutionQuery {
+	p.q = p.q.Where(ps...)
+	return p
+}
+
+func (p SolutionRunWithSolutionQuery) WhereIf(cond bool, pr solutionrun.Pred) SolutionRunWithSolutionQuery {
+	p.q = p.q.WhereIf(cond, pr)
+	return p
+}
+
+func (p SolutionRunWithSolutionQuery) Any(ps ...solutionrun.Pred) SolutionRunWithSolutionQuery {
+	p.q = p.q.Any(ps...)
+	return p
+}
+
+func (p SolutionRunWithSolutionQuery) Not(pr solutionrun.Pred) SolutionRunWithSolutionQuery {
+	p.q = p.q.Not(pr)
+	return p
+}
+
+func (p SolutionRunWithSolutionQuery) NotAny(ps ...solutionrun.Pred) SolutionRunWithSolutionQuery {
+	p.q = p.q.NotAny(ps...)
+	return p
+}
+
+func (p SolutionRunWithSolutionQuery) Order(ts ...solutionrun.Sort) SolutionRunWithSolutionQuery {
+	p.q = p.q.Order(ts...)
+	return p
+}
+
+func (p SolutionRunWithSolutionQuery) Limit(n int64) SolutionRunWithSolutionQuery {
+	p.q = p.q.Limit(n)
+	return p
+}
+
+func (p SolutionRunWithSolutionQuery) Offset(n int64) SolutionRunWithSolutionQuery {
+	p.q = p.q.Offset(n)
+	return p
+}
+
+// After pages the PARENTS past one already seen — keyset pagination over
+// the plan. It takes the plan's row type, so the cursor is a row you
+// actually received rather than one you had to unwrap.
+func (p SolutionRunWithSolutionQuery) After(r SolutionRunWithSolutionRow) SolutionRunWithSolutionQuery {
+	p.q = p.q.After(r.Row)
+	return p
+}
+
+// Err reports a parent query that outgrew its buffers or was given a
+// mixed ordering to page. Terminals return it too; this is for checking
+// a composed plan before running it.
+func (p SolutionRunWithSolutionQuery) Err() error { return p.q.Err() }
+
+// All runs the plan in exactly TWO round trips. Distinct parent keys are
+// de-duplicated before the second, so a thousand rows pointing at three
+// orgs fetch three orgs.
+func (p SolutionRunWithSolutionQuery) All(ctx context.Context, ex runtime.Executor) ([]SolutionRunWithSolutionRow, error) {
+	parents, err := p.q.All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(parents) == 0 {
+		return nil, nil
+	}
+	out := make([]SolutionRunWithSolutionRow, len(parents))
+	seen := make(map[string]bool, len(parents))
+	ids := make([]string, 0, len(parents))
+	for i, r := range parents {
+		out[i] = SolutionRunWithSolutionRow{Row: r}
+		key := r.SolutionID
+		if !seen[key] {
+			seen[key] = true
+			ids = append(ids, key)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	targets, err := solution.New().Unordered().
+		Where(solution.ID.In(ids...)).
+		Limit(int64(len(ids))).
+		All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	by := make(map[string]int, len(targets))
+	for i := range targets {
+		by[targets[i].ID] = i
+	}
+	for i := range out {
+		key := out[i].Row.SolutionID
+		j, ok := by[key]
+		if !ok {
+			// A foreign key pointing at a row that is not there. The database
+			// forbids it, so reaching this means the constraint was dropped.
+			return nil, fmt.Errorf("storm: %s references a missing %s row", "solution_runs", "solutions")
+		}
+		out[i].Solution = targets[j]
 	}
 	return out, nil
 }

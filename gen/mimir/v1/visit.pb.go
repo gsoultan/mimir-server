@@ -645,6 +645,12 @@ type VisitPlanSettings struct {
 	// days times the amount they would likely order, with a reason. The
 	// customers are matched to its orders by customer_id.
 	ForecastId string `protobuf:"bytes,17,opt,name=forecast_id,json=forecastId,proto3" json:"forecast_id,omitempty"`
+	// solution_id ranks the customers by a solution in place of model_id or
+	// forecast_id: each customer's answer in solution_column (the
+	// solution's main answer when empty), such as an order forecast's
+	// expected sales. The solution reads the customers' rows.
+	SolutionId     string `protobuf:"bytes,36,opt,name=solution_id,json=solutionId,proto3" json:"solution_id,omitempty"`
+	SolutionColumn string `protobuf:"bytes,37,opt,name=solution_column,json=solutionColumn,proto3" json:"solution_column,omitempty"`
 	// use_customer_columns, with a forecast, also weighs each customer by
 	// the customers' own priority column (against their average) and takes
 	// their own order_value, when given, in place of the forecast's
@@ -826,6 +832,20 @@ func (x *VisitPlanSettings) GetForecastId() string {
 	return ""
 }
 
+func (x *VisitPlanSettings) GetSolutionId() string {
+	if x != nil {
+		return x.SolutionId
+	}
+	return ""
+}
+
+func (x *VisitPlanSettings) GetSolutionColumn() string {
+	if x != nil {
+		return x.SolutionColumn
+	}
+	return ""
+}
+
 func (x *VisitPlanSettings) GetUseCustomerColumns() bool {
 	if x != nil {
 		return x.UseCustomerColumns
@@ -944,6 +964,11 @@ type VisitPlan struct {
 	// customers, when one does.
 	ForecastId   string `protobuf:"bytes,39,opt,name=forecast_id,json=forecastId,proto3" json:"forecast_id,omitempty"`
 	ForecastName string `protobuf:"bytes,40,opt,name=forecast_name,json=forecastName,proto3" json:"forecast_name,omitempty"`
+	// solution_id, solution_name and solution_column are the solution that
+	// ranks the customers, when one does.
+	SolutionId     string `protobuf:"bytes,50,opt,name=solution_id,json=solutionId,proto3" json:"solution_id,omitempty"`
+	SolutionName   string `protobuf:"bytes,51,opt,name=solution_name,json=solutionName,proto3" json:"solution_name,omitempty"`
+	SolutionColumn string `protobuf:"bytes,52,opt,name=solution_column,json=solutionColumn,proto3" json:"solution_column,omitempty"`
 	// use_customer_columns is the setting of the same name.
 	UseCustomerColumns bool `protobuf:"varint,41,opt,name=use_customer_columns,json=useCustomerColumns,proto3" json:"use_customer_columns,omitempty"`
 	// offer_scope, offer_km, offer_branch and offer_same_kind are the
@@ -1270,6 +1295,27 @@ func (x *VisitPlan) GetForecastId() string {
 func (x *VisitPlan) GetForecastName() string {
 	if x != nil {
 		return x.ForecastName
+	}
+	return ""
+}
+
+func (x *VisitPlan) GetSolutionId() string {
+	if x != nil {
+		return x.SolutionId
+	}
+	return ""
+}
+
+func (x *VisitPlan) GetSolutionName() string {
+	if x != nil {
+		return x.SolutionName
+	}
+	return ""
+}
+
+func (x *VisitPlan) GetSolutionColumn() string {
+	if x != nil {
+		return x.SolutionColumn
 	}
 	return ""
 }
@@ -6485,7 +6531,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x12unplanned_stop_ids\x18\x02 \x03(\tR\x10unplannedStopIds\x12\x19\n" +
 	"\btotal_km\x18\x03 \x01(\x01R\atotalKm\x12)\n" +
 	"\x10planned_priority\x18\x04 \x01(\x01R\x0fplannedPriority\x12%\n" +
-	"\x0etotal_priority\x18\x05 \x01(\x01R\rtotalPriority\"\xbd\a\n" +
+	"\x0etotal_priority\x18\x05 \x01(\x01R\rtotalPriority\"\x87\b\n" +
 	"\x11VisitPlanSettings\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12#\n" +
 	"\rcustomers_csv\x18\x02 \x01(\fR\fcustomersCsv\x124\n" +
@@ -6509,7 +6555,10 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"roadFactor\x12#\n" +
 	"\rvisit_minutes\x18\x10 \x01(\x05R\fvisitMinutes\x12\x1f\n" +
 	"\vforecast_id\x18\x11 \x01(\tR\n" +
-	"forecastId\x120\n" +
+	"forecastId\x12\x1f\n" +
+	"\vsolution_id\x18$ \x01(\tR\n" +
+	"solutionId\x12'\n" +
+	"\x0fsolution_column\x18% \x01(\tR\x0esolutionColumn\x120\n" +
 	"\x14use_customer_columns\x18\x12 \x01(\bR\x12useCustomerColumns\x12\x1f\n" +
 	"\voffer_scope\x18\x13 \x01(\tR\n" +
 	"offerScope\x12\x19\n" +
@@ -6519,7 +6568,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\rdays_off_from\x18\x17 \x01(\tR\vdaysOffFrom\x12 \n" +
 	"\fdays_off_csv\x18\x18 \x01(\fR\n" +
 	"daysOffCsv\x12$\n" +
-	"\x0edays_off_query\x18\x19 \x01(\tR\fdaysOffQuery\"\xf9\f\n" +
+	"\x0edays_off_query\x18\x19 \x01(\tR\fdaysOffQuery\"\xe8\r\n" +
 	"\tVisitPlan\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
@@ -6569,7 +6618,11 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\bschedule\x18& \x01(\v2\x16.mimir.v1.PlanScheduleR\bschedule\x12\x1f\n" +
 	"\vforecast_id\x18' \x01(\tR\n" +
 	"forecastId\x12#\n" +
-	"\rforecast_name\x18( \x01(\tR\fforecastName\x120\n" +
+	"\rforecast_name\x18( \x01(\tR\fforecastName\x12\x1f\n" +
+	"\vsolution_id\x182 \x01(\tR\n" +
+	"solutionId\x12#\n" +
+	"\rsolution_name\x183 \x01(\tR\fsolutionName\x12'\n" +
+	"\x0fsolution_column\x184 \x01(\tR\x0esolutionColumn\x120\n" +
 	"\x14use_customer_columns\x18) \x01(\bR\x12useCustomerColumns\x12\x1f\n" +
 	"\voffer_scope\x18* \x01(\tR\n" +
 	"offerScope\x12\x19\n" +

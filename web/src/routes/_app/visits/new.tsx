@@ -14,7 +14,7 @@ import { z } from "zod";
 import { message } from "../../../api/client";
 import { DatasetKind } from "../../../api/gen/mimir/v1/training_pb";
 import { VisitService, type GetVisitPlanExampleResponse, type SalespersonSchema, type SimulateVisitPlanResponse, type VisitPlanSettingsSchema } from "../../../api/gen/mimir/v1/visit_pb";
-import { allVisitQueries, listArchitectures, listDatasets, listModels, listVisitForecasts, whoAmI } from "../../../api/queries";
+import { allVisitQueries, listArchitectures, listDatasets, listModels, listSolutions, listVisitForecasts, whoAmI } from "../../../api/queries";
 import { ConnectionPicker } from "../../../components/Connections";
 import { DaysOffPreview, DaysStrip, LeavePill, localToday, PlanDaysOffNote, readDaysOff, type DayOffRow } from "../../../components/DaysOff";
 import { AnchorLink } from "../../../components/links";
@@ -34,6 +34,7 @@ export const Route = createFileRoute("/_app/visits/new")({
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(listModels),
     context.queryClient.ensureQueryData(listVisitForecasts),
+    context.queryClient.ensureQueryData(listSolutions),
     context.queryClient.ensureQueryData(listArchitectures),
     context.queryClient.ensureQueryData(listDatasets),
   ]),
@@ -140,6 +141,7 @@ function NewVisitPlan() {
   const { data: archs } = useSuspenseQuery(listArchitectures);
   const { data: datasets } = useSuspenseQuery(listDatasets);
   const { data: forecasts } = useSuspenseQuery(listVisitForecasts);
+  const { data: built } = useSuspenseQuery(listSolutions);
   const readyForecasts = forecasts.forecasts.filter((f) => f.ready);
   const canConnect = me.permissions.includes("databases.query");
   const archOf = (m: (typeof models.models)[number]) => archs.architectures.find((a) => a.name === m.architecture);
@@ -148,16 +150,26 @@ function NewVisitPlan() {
   const taught = forecastModels(forecasts.forecasts);
   const visitModels = models.models.filter((m) => !taught.has(m.id) && isVisitModel(m, archOf(m)));
   const fit = visitModels.map((m) => ({ value: m.id, label: m.name }));
-  // A forecast's value starts with "forecast:", so one list picks either.
+  // A forecast's value starts with "forecast:" and a solution's with
+  // "solution:", so one list picks any of them.
   const modelChoices = [
     ...(readyForecasts.length > 0 ? [{ group: t("Order forecasts"), items: readyForecasts.map((f) => ({ value: `forecast:${f.id}`, label: f.name })) }] : []),
     ...(fit.length > 0 ? [{ group: t("Visit models"), items: fit }] : []),
+    ...(built.solutions.length > 0 ? [{ group: t("Your solutions"), items: built.solutions.map((x) => ({ value: `solution:${x.id}`, label: x.name })) }] : []),
   ];
   const tables = datasets.datasets.filter((d) => d.kind === DatasetKind.TABLE).map((d) => ({ value: d.id, label: t("{name} ({n2} rows)", { name: d.name, n2: Number(d.rows).toLocaleString() }) }));
 
   const [model, setModel] = useState<string>(
     readyForecasts.some((f) => f.id === forecastParam) ? `forecast:${forecastParam}` : fit.find((m) => m.value === modelParam)?.value ?? "");
   const forecastId = model.startsWith("forecast:") ? model.slice("forecast:".length) : "";
+  const solutionId = model.startsWith("solution:") ? model.slice("solution:".length) : "";
+  const rankSolution = built.solutions.find((x) => x.id === solutionId);
+  const [solutionColumn, setSolutionColumn] = useState("");
+  // A solution ranks by its answer, or by another of its numbers.
+  const solutionAnswers = rankSolution ? [
+    ...(rankSolution.steps?.questions ?? []).flatMap((q) => q.forecastId ? [q.label, `${q.label} chance`, `${q.label} amount`] : [q.label]),
+    ...(rankSolution.steps?.combines ?? []).map((c) => c.name),
+  ] : [];
   const [source, setSource] = useState(canConnect ? "database" : "upload");
   const [customers, setCustomers] = useState<File>();
   const [dataset, setDataset] = useState<string | null>(tables.at(0)?.value ?? null);
@@ -204,8 +216,10 @@ function NewVisitPlan() {
     : daysOffFrom === "upload" && daysOffFile ? readDaysOff(daysOffFile.csv).rows : undefined;
 
   const settings = (): MessageInitShape<typeof VisitPlanSettingsSchema> => ({
-    modelId: forecastId ? "" : model,
+    modelId: forecastId || solutionId ? "" : model,
     forecastId,
+    solutionId,
+    solutionColumn: solutionId ? solutionColumn : "",
     useCustomerColumns: !!forecastId && ownColumns,
     customersCsv: source === "upload" ? customers?.csv : undefined,
     customersDatasetId: source === "dataset" ? dataset ?? "" : "",
@@ -240,7 +254,7 @@ function NewVisitPlan() {
   // the chosen model reads.
   const exampleData = useMutation(VisitService.method.getVisitPlanExample);
   const fillExample = async (forModel = model) => {
-    const res = await exampleData.mutateAsync({ modelId: forModel.startsWith("forecast:") ? "" : forModel });
+    const res = await exampleData.mutateAsync({ modelId: forModel.startsWith("forecast:") || forModel.startsWith("solution:") ? "" : forModel });
     setCustomers({ name: res.customersName, csv: res.customersCsv });
     setPeople({ name: res.salespeopleName, csv: res.salespeopleCsv });
     setTyped(res.salespeople.map((sp) => ({
@@ -253,7 +267,7 @@ function NewVisitPlan() {
     changed();
   };
   const saveExample = async (which: "customers" | "salespeople") => {
-    const res: GetVisitPlanExampleResponse = await exampleData.mutateAsync({ modelId: forecastId ? "" : model });
+    const res: GetVisitPlanExampleResponse = await exampleData.mutateAsync({ modelId: forecastId || solutionId ? "" : model });
     if (which === "customers") download(res.customersName, "text/csv", res.customersCsv);
     else download(res.salespeopleName, "text/csv", res.salespeopleCsv);
   };
@@ -325,11 +339,18 @@ function NewVisitPlan() {
             onChange={(v) => { setModel(v ?? ""); changed(); if (example) void fillExample(v ?? ""); }}
             description={forecastId
               ? t("The forecast ranks each customer by their chance of ordering in the plan's days times how much, matched by customer_id to its orders, and says why.")
+              : solutionId
+                ? t("The solution answers each customer, and its answer is their priority: higher is visited first. The customers need the columns its questions read.")
               : fit.length === 0 && readyForecasts.length === 0
                 ? t("No model can rank customers yet. Plan from the priority column, or teach an order forecast from your orders.")
                 : t("An order forecast, or a model that answers whether a customer orders soon, or in how many days, ranks the customers. A model needs the columns it reads.")} />
           {readyForecasts.length === 0 && (
             <Text size="sm" c="dimmed">{t("No order forecast yet?")}{" "}<AnchorLink size="sm" to="/visits/forecasts/new">{t("Build one from your orders and visits")}</AnchorLink></Text>
+          )}
+          {solutionId && (
+            <Select label={t("Rank by its answer")} placeholder={rankSolution?.steps?.result?.main ? t("{name} (its answer)", { name: rankSolution.steps.result.main }) : t("Its answer")} clearable
+              data={[...new Set(solutionAnswers)]} value={solutionColumn || null} onChange={(v) => { setSolutionColumn(v ?? ""); changed(); }}
+              description={t("Pick a number the solution works out. Higher is visited first.")} />
           )}
           {forecastId && (
             <Switch label={t("Also use the customers' own priority and order_value")} checked={ownColumns}

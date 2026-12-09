@@ -12,6 +12,13 @@ export type Step = { title: string; body: string };
 // the result goes. Build your own solutions will show the same four steps.
 function steps(kind: Exclude<SolutionKind, "own">): Step[] {
   switch (kind) {
+    case "forecast":
+      return [
+        { title: t("Each row is a customer"), body: t("Customers come with their past orders, and visits and promos when you have them.") },
+        { title: t("It asks two models"), body: t("One model it taught says how likely each customer is to order soon; the other says how much they usually spend.") },
+        { title: t("It puts the answers together"), body: t("The chance times the amount is the order to expect, with the reasons behind it in plain words.") },
+        { title: t("It sends the forecast on"), body: t("Visit plans rank customers by it, your own solutions can ask it as a question, and apps can ask it by API.") },
+      ];
     case "visits":
       return [
         { title: t("Each row is a customer"), body: t("Customers come from a file or a database, with where they are and which salesperson looks after them.") },

@@ -23,7 +23,7 @@ const (
 )
 
 // SolutionPin names one pinned solution. kind is "own" (one built here),
-// "visits" (a visit plan),
+// "forecast" (an order forecast), "visits" (a visit plan),
 // "documents" (a document collection) or "ask" (Ask your data, whose ref
 // is empty); ref is the solution's, plan's or collection's id. A pin whose solution
 // was deleted is left out of the list.
@@ -335,19 +335,25 @@ func (x *UnpinSolutionResponse) GetPins() []*SolutionPin {
 	return nil
 }
 
-// SolutionQuestion is one question, answered by one model that reads
-// table rows. Its answer is a column named label; later questions and
-// combined answers can read it. matches maps a column the model reads to
-// the list's column, with another name, that holds it.
+// SolutionQuestion is one question, answered by one of: a model that
+// reads table rows (model_id), another solution (solution_id; at most 3
+// levels deep, and never itself) or an order forecast (forecast_id, which
+// reads customer_id). Its answer is a column named label; later
+// questions and combined answers can read it. matches maps a column the
+// model, solution or forecast reads to the list's column, with another
+// name, that holds it.
 type SolutionQuestion struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	ModelId string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
 	Label   string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
 	Matches map[string]string      `protobuf:"bytes,3,rep,name=matches,proto3" json:"matches,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Read only: the model's name, and how it answers: "label", "number",
-	// "ranked", "several" or "details".
+	// Read only: the name of what answers it, and how it answers:
+	// "label", "number", "ranked", "several", "details", "solution" or
+	// "forecast".
 	ModelName     string `protobuf:"bytes,4,opt,name=model_name,json=modelName,proto3" json:"model_name,omitempty"`
 	Answers       string `protobuf:"bytes,5,opt,name=answers,proto3" json:"answers,omitempty"`
+	SolutionId    string `protobuf:"bytes,6,opt,name=solution_id,json=solutionId,proto3" json:"solution_id,omitempty"`
+	ForecastId    string `protobuf:"bytes,7,opt,name=forecast_id,json=forecastId,proto3" json:"forecast_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -417,8 +423,22 @@ func (x *SolutionQuestion) GetAnswers() string {
 	return ""
 }
 
-// SolutionRule gives label when column is "over", "under" or "equal" to
-// value.
+func (x *SolutionQuestion) GetSolutionId() string {
+	if x != nil {
+		return x.SolutionId
+	}
+	return ""
+}
+
+func (x *SolutionQuestion) GetForecastId() string {
+	if x != nil {
+		return x.ForecastId
+	}
+	return ""
+}
+
+// SolutionRule gives label when column is "over", "under", "equal" or
+// "not" (not equal) to value.
 type SolutionRule struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Label         string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
@@ -562,6 +582,7 @@ type SolutionSteps struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Questions     []*SolutionQuestion    `protobuf:"bytes,1,rep,name=questions,proto3" json:"questions,omitempty"`
 	Combines      []*SolutionCombine     `protobuf:"bytes,2,rep,name=combines,proto3" json:"combines,omitempty"`
+	Result        *SolutionResult        `protobuf:"bytes,3,opt,name=result,proto3" json:"result,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -610,6 +631,559 @@ func (x *SolutionSteps) GetCombines() []*SolutionCombine {
 	return nil
 }
 
+func (x *SolutionSteps) GetResult() *SolutionResult {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+// SolutionResult is the shape of a solution's result. shape is one of:
+//
+//	"table"     every row with its answers (the default)
+//	"ranked"    rows sorted by by, the top in each group_by group
+//	"summary"   sums for each group_by group, or for all rows
+//	"alerts"    only the rows one of rules holds for, with why
+//	"assign"    each row, highest by first, given to one of people
+//	"plan"      rows spread over people and working days
+//	"recommend" the top items (item) for each key, by by
+//	"timeline"  value for each key over the next ahead periods
+//	"groups"    rows sorted into count groups by the numbers in using
+//
+// key, when set, is the list's id column: LookupSolution then answers
+// for one id. main is the column that is the answer; keep, when set, the
+// columns a result of rows keeps (key and main always stay).
+type SolutionResult struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Shape       string                 `protobuf:"bytes,1,opt,name=shape,proto3" json:"shape,omitempty"`
+	Key         string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	Main        string                 `protobuf:"bytes,3,opt,name=main,proto3" json:"main,omitempty"`
+	Keep        []string               `protobuf:"bytes,4,rep,name=keep,proto3" json:"keep,omitempty"`
+	By          string                 `protobuf:"bytes,5,opt,name=by,proto3" json:"by,omitempty"`
+	Ascending   bool                   `protobuf:"varint,6,opt,name=ascending,proto3" json:"ascending,omitempty"`
+	Top         int32                  `protobuf:"varint,7,opt,name=top,proto3" json:"top,omitempty"`
+	GroupBy     string                 `protobuf:"bytes,8,opt,name=group_by,json=groupBy,proto3" json:"group_by,omitempty"`
+	Sums        []*SolutionSum         `protobuf:"bytes,9,rep,name=sums,proto3" json:"sums,omitempty"`
+	Rules       []*SolutionRule        `protobuf:"bytes,10,rep,name=rules,proto3" json:"rules,omitempty"`
+	People      []*SolutionPerson      `protobuf:"bytes,11,rep,name=people,proto3" json:"people,omitempty"`
+	MatchColumn string                 `protobuf:"bytes,12,opt,name=match_column,json=matchColumn,proto3" json:"match_column,omitempty"`
+	// A plan: days working days from start (YYYY-MM-DD, or "" for the next
+	// working day) on weekdays (0 is Sunday; none means Monday to Friday),
+	// per_day rows a day for each person.
+	Start    string  `protobuf:"bytes,13,opt,name=start,proto3" json:"start,omitempty"`
+	Days     int32   `protobuf:"varint,14,opt,name=days,proto3" json:"days,omitempty"`
+	Weekdays []int32 `protobuf:"varint,15,rep,packed,name=weekdays,proto3" json:"weekdays,omitempty"`
+	PerDay   int32   `protobuf:"varint,16,opt,name=per_day,json=perDay,proto3" json:"per_day,omitempty"`
+	Item     string  `protobuf:"bytes,17,opt,name=item,proto3" json:"item,omitempty"`
+	// A timeline: date is the list's date column, every "day", "week" or
+	// "month", ahead how many periods.
+	Date          string   `protobuf:"bytes,18,opt,name=date,proto3" json:"date,omitempty"`
+	Every         string   `protobuf:"bytes,19,opt,name=every,proto3" json:"every,omitempty"`
+	Ahead         int32    `protobuf:"varint,20,opt,name=ahead,proto3" json:"ahead,omitempty"`
+	Value         string   `protobuf:"bytes,21,opt,name=value,proto3" json:"value,omitempty"`
+	Count         int32    `protobuf:"varint,22,opt,name=count,proto3" json:"count,omitempty"`
+	Using         []string `protobuf:"bytes,23,rep,name=using,proto3" json:"using,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SolutionResult) Reset() {
+	*x = SolutionResult{}
+	mi := &file_mimir_v1_solution_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SolutionResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SolutionResult) ProtoMessage() {}
+
+func (x *SolutionResult) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_solution_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SolutionResult.ProtoReflect.Descriptor instead.
+func (*SolutionResult) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *SolutionResult) GetShape() string {
+	if x != nil {
+		return x.Shape
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetMain() string {
+	if x != nil {
+		return x.Main
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetKeep() []string {
+	if x != nil {
+		return x.Keep
+	}
+	return nil
+}
+
+func (x *SolutionResult) GetBy() string {
+	if x != nil {
+		return x.By
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetAscending() bool {
+	if x != nil {
+		return x.Ascending
+	}
+	return false
+}
+
+func (x *SolutionResult) GetTop() int32 {
+	if x != nil {
+		return x.Top
+	}
+	return 0
+}
+
+func (x *SolutionResult) GetGroupBy() string {
+	if x != nil {
+		return x.GroupBy
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetSums() []*SolutionSum {
+	if x != nil {
+		return x.Sums
+	}
+	return nil
+}
+
+func (x *SolutionResult) GetRules() []*SolutionRule {
+	if x != nil {
+		return x.Rules
+	}
+	return nil
+}
+
+func (x *SolutionResult) GetPeople() []*SolutionPerson {
+	if x != nil {
+		return x.People
+	}
+	return nil
+}
+
+func (x *SolutionResult) GetMatchColumn() string {
+	if x != nil {
+		return x.MatchColumn
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetStart() string {
+	if x != nil {
+		return x.Start
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetDays() int32 {
+	if x != nil {
+		return x.Days
+	}
+	return 0
+}
+
+func (x *SolutionResult) GetWeekdays() []int32 {
+	if x != nil {
+		return x.Weekdays
+	}
+	return nil
+}
+
+func (x *SolutionResult) GetPerDay() int32 {
+	if x != nil {
+		return x.PerDay
+	}
+	return 0
+}
+
+func (x *SolutionResult) GetItem() string {
+	if x != nil {
+		return x.Item
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetEvery() string {
+	if x != nil {
+		return x.Every
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetAhead() int32 {
+	if x != nil {
+		return x.Ahead
+	}
+	return 0
+}
+
+func (x *SolutionResult) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *SolutionResult) GetUsing() []string {
+	if x != nil {
+		return x.Using
+	}
+	return nil
+}
+
+// SolutionSum is one number of a summary: how ("count", "sum", "avg",
+// "min" or "max") of column, named name.
+type SolutionSum struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	How           string                 `protobuf:"bytes,2,opt,name=how,proto3" json:"how,omitempty"`
+	Column        string                 `protobuf:"bytes,3,opt,name=column,proto3" json:"column,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SolutionSum) Reset() {
+	*x = SolutionSum{}
+	mi := &file_mimir_v1_solution_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SolutionSum) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SolutionSum) ProtoMessage() {}
+
+func (x *SolutionSum) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_solution_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SolutionSum.ProtoReflect.Descriptor instead.
+func (*SolutionSum) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *SolutionSum) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SolutionSum) GetHow() string {
+	if x != nil {
+		return x.How
+	}
+	return ""
+}
+
+func (x *SolutionSum) GetColumn() string {
+	if x != nil {
+		return x.Column
+	}
+	return ""
+}
+
+// SolutionPerson takes rows in an assignment or a plan: at most limit (0
+// for no limit), and only rows whose match_column is match, when the
+// result names one.
+type SolutionPerson struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Match         string                 `protobuf:"bytes,2,opt,name=match,proto3" json:"match,omitempty"`
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SolutionPerson) Reset() {
+	*x = SolutionPerson{}
+	mi := &file_mimir_v1_solution_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SolutionPerson) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SolutionPerson) ProtoMessage() {}
+
+func (x *SolutionPerson) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_solution_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SolutionPerson.ProtoReflect.Descriptor instead.
+func (*SolutionPerson) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *SolutionPerson) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SolutionPerson) GetMatch() string {
+	if x != nil {
+		return x.Match
+	}
+	return ""
+}
+
+func (x *SolutionPerson) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+// SolutionRun is one run of a solution: over its saved rows (source
+// "saved") or over a list an app sent (source "upload").
+type SolutionRun struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Id         string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	SolutionId string                 `protobuf:"bytes,2,opt,name=solution_id,json=solutionId,proto3" json:"solution_id,omitempty"`
+	Source     string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	Status     JobStatus              `protobuf:"varint,4,opt,name=status,proto3,enum=mimir.v1.JobStatus" json:"status,omitempty"`
+	Error      string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	// rows is how many rows it read; done how many it answered so far;
+	// failed how many had a question it couldn't answer.
+	Rows   int64 `protobuf:"varint,6,opt,name=rows,proto3" json:"rows,omitempty"`
+	Done   int64 `protobuf:"varint,7,opt,name=done,proto3" json:"done,omitempty"`
+	Failed int64 `protobuf:"varint,8,opt,name=failed,proto3" json:"failed,omitempty"`
+	// columns are the result's header; results how many rows it has; keys
+	// how many different ids it has.
+	Columns     []string `protobuf:"bytes,9,rep,name=columns,proto3" json:"columns,omitempty"`
+	Results     int64    `protobuf:"varint,10,opt,name=results,proto3" json:"results,omitempty"`
+	Keys        int64    `protobuf:"varint,11,opt,name=keys,proto3" json:"keys,omitempty"`
+	ResultBytes int64    `protobuf:"varint,12,opt,name=result_bytes,json=resultBytes,proto3" json:"result_bytes,omitempty"`
+	// notes are what the shape found besides its rows, as JSON: for
+	// groups, each group's size and averages; for plans and assignments,
+	// how many rows were left out.
+	Notes         string                 `protobuf:"bytes,13,opt,name=notes,proto3" json:"notes,omitempty"`
+	CreatedBy     string                 `protobuf:"bytes,14,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	CreateTime    *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	StartTime     *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=start_time,json=startTime,proto3" json:"start_time,omitempty"`
+	EndTime       *timestamppb.Timestamp `protobuf:"bytes,17,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SolutionRun) Reset() {
+	*x = SolutionRun{}
+	mi := &file_mimir_v1_solution_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SolutionRun) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SolutionRun) ProtoMessage() {}
+
+func (x *SolutionRun) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_solution_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SolutionRun.ProtoReflect.Descriptor instead.
+func (*SolutionRun) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *SolutionRun) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SolutionRun) GetSolutionId() string {
+	if x != nil {
+		return x.SolutionId
+	}
+	return ""
+}
+
+func (x *SolutionRun) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *SolutionRun) GetStatus() JobStatus {
+	if x != nil {
+		return x.Status
+	}
+	return JobStatus_JOB_STATUS_UNSPECIFIED
+}
+
+func (x *SolutionRun) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *SolutionRun) GetRows() int64 {
+	if x != nil {
+		return x.Rows
+	}
+	return 0
+}
+
+func (x *SolutionRun) GetDone() int64 {
+	if x != nil {
+		return x.Done
+	}
+	return 0
+}
+
+func (x *SolutionRun) GetFailed() int64 {
+	if x != nil {
+		return x.Failed
+	}
+	return 0
+}
+
+func (x *SolutionRun) GetColumns() []string {
+	if x != nil {
+		return x.Columns
+	}
+	return nil
+}
+
+func (x *SolutionRun) GetResults() int64 {
+	if x != nil {
+		return x.Results
+	}
+	return 0
+}
+
+func (x *SolutionRun) GetKeys() int64 {
+	if x != nil {
+		return x.Keys
+	}
+	return 0
+}
+
+func (x *SolutionRun) GetResultBytes() int64 {
+	if x != nil {
+		return x.ResultBytes
+	}
+	return 0
+}
+
+func (x *SolutionRun) GetNotes() string {
+	if x != nil {
+		return x.Notes
+	}
+	return ""
+}
+
+func (x *SolutionRun) GetCreatedBy() string {
+	if x != nil {
+		return x.CreatedBy
+	}
+	return ""
+}
+
+func (x *SolutionRun) GetCreateTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreateTime
+	}
+	return nil
+}
+
+func (x *SolutionRun) GetStartTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartTime
+	}
+	return nil
+}
+
+func (x *SolutionRun) GetEndTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EndTime
+	}
+	return nil
+}
+
 type Solution struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -617,29 +1191,24 @@ type Solution struct {
 	// about is what each row is, in the person's words: "a machine".
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	// source is "upload" or "dataset"; source_detail says which in words.
-	Source        string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
-	SourceDetail  string                 `protobuf:"bytes,5,opt,name=source_detail,json=sourceDetail,proto3" json:"source_detail,omitempty"`
-	DatasetId     string                 `protobuf:"bytes,6,opt,name=dataset_id,json=datasetId,proto3" json:"dataset_id,omitempty"`
-	Steps         *SolutionSteps         `protobuf:"bytes,7,opt,name=steps,proto3" json:"steps,omitempty"`
-	Status        JobStatus              `protobuf:"varint,8,opt,name=status,proto3,enum=mimir.v1.JobStatus" json:"status,omitempty"`
-	Error         string                 `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
-	Rows          int64                  `protobuf:"varint,10,opt,name=rows,proto3" json:"rows,omitempty"`
-	Done          int64                  `protobuf:"varint,11,opt,name=done,proto3" json:"done,omitempty"`
-	Failed        int64                  `protobuf:"varint,12,opt,name=failed,proto3" json:"failed,omitempty"`
-	Columns       []string               `protobuf:"bytes,13,rep,name=columns,proto3" json:"columns,omitempty"`
-	ResultBytes   int64                  `protobuf:"varint,14,opt,name=result_bytes,json=resultBytes,proto3" json:"result_bytes,omitempty"`
-	CreatedBy     string                 `protobuf:"bytes,15,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
-	CreateTime    *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
-	StartTime     *timestamppb.Timestamp `protobuf:"bytes,17,opt,name=start_time,json=startTime,proto3" json:"start_time,omitempty"`
-	EndTime       *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
-	Runs          int32                  `protobuf:"varint,19,opt,name=runs,proto3" json:"runs,omitempty"`
+	Source       string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
+	SourceDetail string                 `protobuf:"bytes,5,opt,name=source_detail,json=sourceDetail,proto3" json:"source_detail,omitempty"`
+	DatasetId    string                 `protobuf:"bytes,6,opt,name=dataset_id,json=datasetId,proto3" json:"dataset_id,omitempty"`
+	Steps        *SolutionSteps         `protobuf:"bytes,7,opt,name=steps,proto3" json:"steps,omitempty"`
+	CreatedBy    string                 `protobuf:"bytes,15,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	CreateTime   *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	// latest is its newest run, in any state; result the newest that
+	// finished, whose result downloads and lookups give. Either is unset
+	// when there is none.
+	Latest        *SolutionRun `protobuf:"bytes,20,opt,name=latest,proto3" json:"latest,omitempty"`
+	Result        *SolutionRun `protobuf:"bytes,21,opt,name=result,proto3" json:"result,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Solution) Reset() {
 	*x = Solution{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[11]
+	mi := &file_mimir_v1_solution_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -651,7 +1220,7 @@ func (x *Solution) String() string {
 func (*Solution) ProtoMessage() {}
 
 func (x *Solution) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[11]
+	mi := &file_mimir_v1_solution_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -664,7 +1233,7 @@ func (x *Solution) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Solution.ProtoReflect.Descriptor instead.
 func (*Solution) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{11}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Solution) GetId() string {
@@ -716,55 +1285,6 @@ func (x *Solution) GetSteps() *SolutionSteps {
 	return nil
 }
 
-func (x *Solution) GetStatus() JobStatus {
-	if x != nil {
-		return x.Status
-	}
-	return JobStatus_JOB_STATUS_UNSPECIFIED
-}
-
-func (x *Solution) GetError() string {
-	if x != nil {
-		return x.Error
-	}
-	return ""
-}
-
-func (x *Solution) GetRows() int64 {
-	if x != nil {
-		return x.Rows
-	}
-	return 0
-}
-
-func (x *Solution) GetDone() int64 {
-	if x != nil {
-		return x.Done
-	}
-	return 0
-}
-
-func (x *Solution) GetFailed() int64 {
-	if x != nil {
-		return x.Failed
-	}
-	return 0
-}
-
-func (x *Solution) GetColumns() []string {
-	if x != nil {
-		return x.Columns
-	}
-	return nil
-}
-
-func (x *Solution) GetResultBytes() int64 {
-	if x != nil {
-		return x.ResultBytes
-	}
-	return 0
-}
-
 func (x *Solution) GetCreatedBy() string {
 	if x != nil {
 		return x.CreatedBy
@@ -779,25 +1299,18 @@ func (x *Solution) GetCreateTime() *timestamppb.Timestamp {
 	return nil
 }
 
-func (x *Solution) GetStartTime() *timestamppb.Timestamp {
+func (x *Solution) GetLatest() *SolutionRun {
 	if x != nil {
-		return x.StartTime
+		return x.Latest
 	}
 	return nil
 }
 
-func (x *Solution) GetEndTime() *timestamppb.Timestamp {
+func (x *Solution) GetResult() *SolutionRun {
 	if x != nil {
-		return x.EndTime
+		return x.Result
 	}
 	return nil
-}
-
-func (x *Solution) GetRuns() int32 {
-	if x != nil {
-		return x.Runs
-	}
-	return 0
 }
 
 // SolutionRows is where a solution's rows come from: csv, a table with a
@@ -812,7 +1325,7 @@ type SolutionRows struct {
 
 func (x *SolutionRows) Reset() {
 	*x = SolutionRows{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[12]
+	mi := &file_mimir_v1_solution_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -824,7 +1337,7 @@ func (x *SolutionRows) String() string {
 func (*SolutionRows) ProtoMessage() {}
 
 func (x *SolutionRows) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[12]
+	mi := &file_mimir_v1_solution_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -837,7 +1350,7 @@ func (x *SolutionRows) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SolutionRows.ProtoReflect.Descriptor instead.
 func (*SolutionRows) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{12}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *SolutionRows) GetCsv() []byte {
@@ -862,7 +1375,7 @@ type ListSolutionsRequest struct {
 
 func (x *ListSolutionsRequest) Reset() {
 	*x = ListSolutionsRequest{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[13]
+	mi := &file_mimir_v1_solution_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -874,7 +1387,7 @@ func (x *ListSolutionsRequest) String() string {
 func (*ListSolutionsRequest) ProtoMessage() {}
 
 func (x *ListSolutionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[13]
+	mi := &file_mimir_v1_solution_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -887,7 +1400,7 @@ func (x *ListSolutionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSolutionsRequest.ProtoReflect.Descriptor instead.
 func (*ListSolutionsRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{13}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{17}
 }
 
 type ListSolutionsResponse struct {
@@ -899,7 +1412,7 @@ type ListSolutionsResponse struct {
 
 func (x *ListSolutionsResponse) Reset() {
 	*x = ListSolutionsResponse{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[14]
+	mi := &file_mimir_v1_solution_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -911,7 +1424,7 @@ func (x *ListSolutionsResponse) String() string {
 func (*ListSolutionsResponse) ProtoMessage() {}
 
 func (x *ListSolutionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[14]
+	mi := &file_mimir_v1_solution_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -924,7 +1437,7 @@ func (x *ListSolutionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSolutionsResponse.ProtoReflect.Descriptor instead.
 func (*ListSolutionsResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{14}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ListSolutionsResponse) GetSolutions() []*Solution {
@@ -943,7 +1456,7 @@ type GetSolutionRequest struct {
 
 func (x *GetSolutionRequest) Reset() {
 	*x = GetSolutionRequest{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[15]
+	mi := &file_mimir_v1_solution_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -955,7 +1468,7 @@ func (x *GetSolutionRequest) String() string {
 func (*GetSolutionRequest) ProtoMessage() {}
 
 func (x *GetSolutionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[15]
+	mi := &file_mimir_v1_solution_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -968,7 +1481,7 @@ func (x *GetSolutionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSolutionRequest.ProtoReflect.Descriptor instead.
 func (*GetSolutionRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{15}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetSolutionRequest) GetId() string {
@@ -979,16 +1492,17 @@ func (x *GetSolutionRequest) GetId() string {
 }
 
 type GetSolutionResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Solution      *Solution              `protobuf:"bytes,1,opt,name=solution,proto3" json:"solution,omitempty"`
-	Sample        []*Row                 `protobuf:"bytes,2,rep,name=sample,proto3" json:"sample,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Solution *Solution              `protobuf:"bytes,1,opt,name=solution,proto3" json:"solution,omitempty"`
+	// sample is the first rows of its latest result.
+	Sample        []*Row `protobuf:"bytes,2,rep,name=sample,proto3" json:"sample,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetSolutionResponse) Reset() {
 	*x = GetSolutionResponse{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[16]
+	mi := &file_mimir_v1_solution_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1000,7 +1514,7 @@ func (x *GetSolutionResponse) String() string {
 func (*GetSolutionResponse) ProtoMessage() {}
 
 func (x *GetSolutionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[16]
+	mi := &file_mimir_v1_solution_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1013,7 +1527,7 @@ func (x *GetSolutionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSolutionResponse.ProtoReflect.Descriptor instead.
 func (*GetSolutionResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{16}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GetSolutionResponse) GetSolution() *Solution {
@@ -1033,16 +1547,19 @@ func (x *GetSolutionResponse) GetSample() []*Row {
 type CheckSolutionRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// rows, or solution_id to check against a saved solution's rows.
-	Rows          *SolutionRows `protobuf:"bytes,1,opt,name=rows,proto3" json:"rows,omitempty"`
-	SolutionId    string        `protobuf:"bytes,3,opt,name=solution_id,json=solutionId,proto3" json:"solution_id,omitempty"`
-	ModelIds      []string      `protobuf:"bytes,2,rep,name=model_ids,json=modelIds,proto3" json:"model_ids,omitempty"`
+	Rows       *SolutionRows `protobuf:"bytes,1,opt,name=rows,proto3" json:"rows,omitempty"`
+	SolutionId string        `protobuf:"bytes,3,opt,name=solution_id,json=solutionId,proto3" json:"solution_id,omitempty"`
+	ModelIds   []string      `protobuf:"bytes,2,rep,name=model_ids,json=modelIds,proto3" json:"model_ids,omitempty"`
+	// Solutions and order forecasts to check as questions too.
+	SolutionIds   []string `protobuf:"bytes,4,rep,name=solution_ids,json=solutionIds,proto3" json:"solution_ids,omitempty"`
+	ForecastIds   []string `protobuf:"bytes,5,rep,name=forecast_ids,json=forecastIds,proto3" json:"forecast_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CheckSolutionRequest) Reset() {
 	*x = CheckSolutionRequest{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[17]
+	mi := &file_mimir_v1_solution_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1054,7 +1571,7 @@ func (x *CheckSolutionRequest) String() string {
 func (*CheckSolutionRequest) ProtoMessage() {}
 
 func (x *CheckSolutionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[17]
+	mi := &file_mimir_v1_solution_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1067,7 +1584,7 @@ func (x *CheckSolutionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckSolutionRequest.ProtoReflect.Descriptor instead.
 func (*CheckSolutionRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{17}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *CheckSolutionRequest) GetRows() *SolutionRows {
@@ -1091,9 +1608,25 @@ func (x *CheckSolutionRequest) GetModelIds() []string {
 	return nil
 }
 
-// ModelFit is how one model fits a list.
+func (x *CheckSolutionRequest) GetSolutionIds() []string {
+	if x != nil {
+		return x.SolutionIds
+	}
+	return nil
+}
+
+func (x *CheckSolutionRequest) GetForecastIds() []string {
+	if x != nil {
+		return x.ForecastIds
+	}
+	return nil
+}
+
+// ModelFit is how one model, solution (kind "solution") or order forecast
+// (kind "forecast") fits a list; model_id is its id.
 type ModelFit struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
+	Kind      string                 `protobuf:"bytes,10,opt,name=kind,proto3" json:"kind,omitempty"`
 	ModelId   string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
 	ModelName string                 `protobuf:"bytes,2,opt,name=model_name,json=modelName,proto3" json:"model_name,omitempty"`
 	// fits is false when the model doesn't read table rows; why says so.
@@ -1102,18 +1635,22 @@ type ModelFit struct {
 	// reads are the columns the model reads; found those the list has
 	// under that name; missing the rest, each with a suggested list column
 	// in suggestions (same order, "" when none).
-	Reads         []string `protobuf:"bytes,5,rep,name=reads,proto3" json:"reads,omitempty"`
-	Found         []string `protobuf:"bytes,6,rep,name=found,proto3" json:"found,omitempty"`
-	Missing       []string `protobuf:"bytes,7,rep,name=missing,proto3" json:"missing,omitempty"`
-	Suggestions   []string `protobuf:"bytes,8,rep,name=suggestions,proto3" json:"suggestions,omitempty"`
-	Answers       string   `protobuf:"bytes,9,opt,name=answers,proto3" json:"answers,omitempty"`
+	Reads       []string `protobuf:"bytes,5,rep,name=reads,proto3" json:"reads,omitempty"`
+	Found       []string `protobuf:"bytes,6,rep,name=found,proto3" json:"found,omitempty"`
+	Missing     []string `protobuf:"bytes,7,rep,name=missing,proto3" json:"missing,omitempty"`
+	Suggestions []string `protobuf:"bytes,8,rep,name=suggestions,proto3" json:"suggestions,omitempty"`
+	Answers     string   `protobuf:"bytes,9,opt,name=answers,proto3" json:"answers,omitempty"`
+	// adds are the columns an answer adds after its first, which takes the
+	// question's name; each other is named the question, a space, then it:
+	// "Will it fail? confidence".
+	Adds          []string `protobuf:"bytes,11,rep,name=adds,proto3" json:"adds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ModelFit) Reset() {
 	*x = ModelFit{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[18]
+	mi := &file_mimir_v1_solution_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1125,7 +1662,7 @@ func (x *ModelFit) String() string {
 func (*ModelFit) ProtoMessage() {}
 
 func (x *ModelFit) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[18]
+	mi := &file_mimir_v1_solution_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1138,7 +1675,14 @@ func (x *ModelFit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelFit.ProtoReflect.Descriptor instead.
 func (*ModelFit) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{18}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ModelFit) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
 }
 
 func (x *ModelFit) GetModelId() string {
@@ -1204,19 +1748,28 @@ func (x *ModelFit) GetAnswers() string {
 	return ""
 }
 
+func (x *ModelFit) GetAdds() []string {
+	if x != nil {
+		return x.Adds
+	}
+	return nil
+}
+
 type CheckSolutionResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// columns are the list's columns; rows how many rows it has.
-	Columns       []string    `protobuf:"bytes,1,rep,name=columns,proto3" json:"columns,omitempty"`
-	Rows          int64       `protobuf:"varint,2,opt,name=rows,proto3" json:"rows,omitempty"`
-	Fits          []*ModelFit `protobuf:"bytes,3,rep,name=fits,proto3" json:"fits,omitempty"`
+	Columns []string    `protobuf:"bytes,1,rep,name=columns,proto3" json:"columns,omitempty"`
+	Rows    int64       `protobuf:"varint,2,opt,name=rows,proto3" json:"rows,omitempty"`
+	Fits    []*ModelFit `protobuf:"bytes,3,rep,name=fits,proto3" json:"fits,omitempty"`
+	// first is the list's first row, to show what a row looks like.
+	First         []string `protobuf:"bytes,4,rep,name=first,proto3" json:"first,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CheckSolutionResponse) Reset() {
 	*x = CheckSolutionResponse{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[19]
+	mi := &file_mimir_v1_solution_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1228,7 +1781,7 @@ func (x *CheckSolutionResponse) String() string {
 func (*CheckSolutionResponse) ProtoMessage() {}
 
 func (x *CheckSolutionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[19]
+	mi := &file_mimir_v1_solution_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1241,7 +1794,7 @@ func (x *CheckSolutionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckSolutionResponse.ProtoReflect.Descriptor instead.
 func (*CheckSolutionResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{19}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *CheckSolutionResponse) GetColumns() []string {
@@ -1265,6 +1818,13 @@ func (x *CheckSolutionResponse) GetFits() []*ModelFit {
 	return nil
 }
 
+func (x *CheckSolutionResponse) GetFirst() []string {
+	if x != nil {
+		return x.First
+	}
+	return nil
+}
+
 type TrySolutionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Rows          *SolutionRows          `protobuf:"bytes,1,opt,name=rows,proto3" json:"rows,omitempty"`
@@ -1276,7 +1836,7 @@ type TrySolutionRequest struct {
 
 func (x *TrySolutionRequest) Reset() {
 	*x = TrySolutionRequest{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[20]
+	mi := &file_mimir_v1_solution_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1288,7 +1848,7 @@ func (x *TrySolutionRequest) String() string {
 func (*TrySolutionRequest) ProtoMessage() {}
 
 func (x *TrySolutionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[20]
+	mi := &file_mimir_v1_solution_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1301,7 +1861,7 @@ func (x *TrySolutionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TrySolutionRequest.ProtoReflect.Descriptor instead.
 func (*TrySolutionRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{20}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *TrySolutionRequest) GetRows() *SolutionRows {
@@ -1326,18 +1886,24 @@ func (x *TrySolutionRequest) GetSteps() *SolutionSteps {
 }
 
 type TrySolutionResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Columns []string               `protobuf:"bytes,1,rep,name=columns,proto3" json:"columns,omitempty"`
-	Rows    []*Row                 `protobuf:"bytes,2,rep,name=rows,proto3" json:"rows,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// columns and rows are every row tried with all its answers.
+	Columns []string `protobuf:"bytes,1,rep,name=columns,proto3" json:"columns,omitempty"`
+	Rows    []*Row   `protobuf:"bytes,2,rep,name=rows,proto3" json:"rows,omitempty"`
 	// added is how many of the last columns the steps added.
-	Added         int32 `protobuf:"varint,3,opt,name=added,proto3" json:"added,omitempty"`
+	Added int32 `protobuf:"varint,3,opt,name=added,proto3" json:"added,omitempty"`
+	// result_columns and result are those rows in the result's shape;
+	// notes what the shape found besides, as JSON.
+	ResultColumns []string `protobuf:"bytes,4,rep,name=result_columns,json=resultColumns,proto3" json:"result_columns,omitempty"`
+	Result        []*Row   `protobuf:"bytes,5,rep,name=result,proto3" json:"result,omitempty"`
+	Notes         string   `protobuf:"bytes,6,opt,name=notes,proto3" json:"notes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TrySolutionResponse) Reset() {
 	*x = TrySolutionResponse{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[21]
+	mi := &file_mimir_v1_solution_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1349,7 +1915,7 @@ func (x *TrySolutionResponse) String() string {
 func (*TrySolutionResponse) ProtoMessage() {}
 
 func (x *TrySolutionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[21]
+	mi := &file_mimir_v1_solution_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1362,7 +1928,7 @@ func (x *TrySolutionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TrySolutionResponse.ProtoReflect.Descriptor instead.
 func (*TrySolutionResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{21}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *TrySolutionResponse) GetColumns() []string {
@@ -1386,6 +1952,27 @@ func (x *TrySolutionResponse) GetAdded() int32 {
 	return 0
 }
 
+func (x *TrySolutionResponse) GetResultColumns() []string {
+	if x != nil {
+		return x.ResultColumns
+	}
+	return nil
+}
+
+func (x *TrySolutionResponse) GetResult() []*Row {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *TrySolutionResponse) GetNotes() string {
+	if x != nil {
+		return x.Notes
+	}
+	return ""
+}
+
 type CreateSolutionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1398,7 +1985,7 @@ type CreateSolutionRequest struct {
 
 func (x *CreateSolutionRequest) Reset() {
 	*x = CreateSolutionRequest{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[22]
+	mi := &file_mimir_v1_solution_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1410,7 +1997,7 @@ func (x *CreateSolutionRequest) String() string {
 func (*CreateSolutionRequest) ProtoMessage() {}
 
 func (x *CreateSolutionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[22]
+	mi := &file_mimir_v1_solution_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1423,7 +2010,7 @@ func (x *CreateSolutionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSolutionRequest.ProtoReflect.Descriptor instead.
 func (*CreateSolutionRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{22}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *CreateSolutionRequest) GetName() string {
@@ -1463,7 +2050,7 @@ type CreateSolutionResponse struct {
 
 func (x *CreateSolutionResponse) Reset() {
 	*x = CreateSolutionResponse{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[23]
+	mi := &file_mimir_v1_solution_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1475,7 +2062,7 @@ func (x *CreateSolutionResponse) String() string {
 func (*CreateSolutionResponse) ProtoMessage() {}
 
 func (x *CreateSolutionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[23]
+	mi := &file_mimir_v1_solution_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1488,7 +2075,7 @@ func (x *CreateSolutionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSolutionResponse.ProtoReflect.Descriptor instead.
 func (*CreateSolutionResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{23}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *CreateSolutionResponse) GetSolution() *Solution {
@@ -1512,7 +2099,7 @@ type UpdateSolutionRequest struct {
 
 func (x *UpdateSolutionRequest) Reset() {
 	*x = UpdateSolutionRequest{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[24]
+	mi := &file_mimir_v1_solution_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1524,7 +2111,7 @@ func (x *UpdateSolutionRequest) String() string {
 func (*UpdateSolutionRequest) ProtoMessage() {}
 
 func (x *UpdateSolutionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[24]
+	mi := &file_mimir_v1_solution_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1537,7 +2124,7 @@ func (x *UpdateSolutionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSolutionRequest.ProtoReflect.Descriptor instead.
 func (*UpdateSolutionRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{24}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *UpdateSolutionRequest) GetId() string {
@@ -1584,7 +2171,7 @@ type UpdateSolutionResponse struct {
 
 func (x *UpdateSolutionResponse) Reset() {
 	*x = UpdateSolutionResponse{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[25]
+	mi := &file_mimir_v1_solution_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1596,7 +2183,7 @@ func (x *UpdateSolutionResponse) String() string {
 func (*UpdateSolutionResponse) ProtoMessage() {}
 
 func (x *UpdateSolutionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[25]
+	mi := &file_mimir_v1_solution_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1609,7 +2196,7 @@ func (x *UpdateSolutionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSolutionResponse.ProtoReflect.Descriptor instead.
 func (*UpdateSolutionResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{25}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *UpdateSolutionResponse) GetSolution() *Solution {
@@ -1628,7 +2215,7 @@ type RunSolutionRequest struct {
 
 func (x *RunSolutionRequest) Reset() {
 	*x = RunSolutionRequest{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[26]
+	mi := &file_mimir_v1_solution_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1640,7 +2227,7 @@ func (x *RunSolutionRequest) String() string {
 func (*RunSolutionRequest) ProtoMessage() {}
 
 func (x *RunSolutionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[26]
+	mi := &file_mimir_v1_solution_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1653,7 +2240,7 @@ func (x *RunSolutionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSolutionRequest.ProtoReflect.Descriptor instead.
 func (*RunSolutionRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{26}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *RunSolutionRequest) GetId() string {
@@ -1666,13 +2253,14 @@ func (x *RunSolutionRequest) GetId() string {
 type RunSolutionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Solution      *Solution              `protobuf:"bytes,1,opt,name=solution,proto3" json:"solution,omitempty"`
+	Run           *SolutionRun           `protobuf:"bytes,2,opt,name=run,proto3" json:"run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunSolutionResponse) Reset() {
 	*x = RunSolutionResponse{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[27]
+	mi := &file_mimir_v1_solution_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1684,7 +2272,7 @@ func (x *RunSolutionResponse) String() string {
 func (*RunSolutionResponse) ProtoMessage() {}
 
 func (x *RunSolutionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[27]
+	mi := &file_mimir_v1_solution_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1697,12 +2285,19 @@ func (x *RunSolutionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunSolutionResponse.ProtoReflect.Descriptor instead.
 func (*RunSolutionResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{27}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *RunSolutionResponse) GetSolution() *Solution {
 	if x != nil {
 		return x.Solution
+	}
+	return nil
+}
+
+func (x *RunSolutionResponse) GetRun() *SolutionRun {
+	if x != nil {
+		return x.Run
 	}
 	return nil
 }
@@ -1716,7 +2311,7 @@ type CancelSolutionRequest struct {
 
 func (x *CancelSolutionRequest) Reset() {
 	*x = CancelSolutionRequest{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[28]
+	mi := &file_mimir_v1_solution_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1728,7 +2323,7 @@ func (x *CancelSolutionRequest) String() string {
 func (*CancelSolutionRequest) ProtoMessage() {}
 
 func (x *CancelSolutionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[28]
+	mi := &file_mimir_v1_solution_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1741,7 +2336,7 @@ func (x *CancelSolutionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelSolutionRequest.ProtoReflect.Descriptor instead.
 func (*CancelSolutionRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{28}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *CancelSolutionRequest) GetId() string {
@@ -1760,7 +2355,7 @@ type CancelSolutionResponse struct {
 
 func (x *CancelSolutionResponse) Reset() {
 	*x = CancelSolutionResponse{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[29]
+	mi := &file_mimir_v1_solution_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1772,7 +2367,7 @@ func (x *CancelSolutionResponse) String() string {
 func (*CancelSolutionResponse) ProtoMessage() {}
 
 func (x *CancelSolutionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[29]
+	mi := &file_mimir_v1_solution_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1785,7 +2380,7 @@ func (x *CancelSolutionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelSolutionResponse.ProtoReflect.Descriptor instead.
 func (*CancelSolutionResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{29}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *CancelSolutionResponse) GetSolution() *Solution {
@@ -1804,7 +2399,7 @@ type DeleteSolutionRequest struct {
 
 func (x *DeleteSolutionRequest) Reset() {
 	*x = DeleteSolutionRequest{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[30]
+	mi := &file_mimir_v1_solution_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1816,7 +2411,7 @@ func (x *DeleteSolutionRequest) String() string {
 func (*DeleteSolutionRequest) ProtoMessage() {}
 
 func (x *DeleteSolutionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[30]
+	mi := &file_mimir_v1_solution_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1829,7 +2424,7 @@ func (x *DeleteSolutionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSolutionRequest.ProtoReflect.Descriptor instead.
 func (*DeleteSolutionRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{30}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *DeleteSolutionRequest) GetId() string {
@@ -1847,7 +2442,7 @@ type DeleteSolutionResponse struct {
 
 func (x *DeleteSolutionResponse) Reset() {
 	*x = DeleteSolutionResponse{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[31]
+	mi := &file_mimir_v1_solution_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1859,7 +2454,7 @@ func (x *DeleteSolutionResponse) String() string {
 func (*DeleteSolutionResponse) ProtoMessage() {}
 
 func (x *DeleteSolutionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[31]
+	mi := &file_mimir_v1_solution_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1872,7 +2467,458 @@ func (x *DeleteSolutionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSolutionResponse.ProtoReflect.Descriptor instead.
 func (*DeleteSolutionResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{31}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{35}
+}
+
+type ListSolutionRunsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSolutionRunsRequest) Reset() {
+	*x = ListSolutionRunsRequest{}
+	mi := &file_mimir_v1_solution_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSolutionRunsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSolutionRunsRequest) ProtoMessage() {}
+
+func (x *ListSolutionRunsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_solution_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSolutionRunsRequest.ProtoReflect.Descriptor instead.
+func (*ListSolutionRunsRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *ListSolutionRunsRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type ListSolutionRunsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Runs          []*SolutionRun         `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSolutionRunsResponse) Reset() {
+	*x = ListSolutionRunsResponse{}
+	mi := &file_mimir_v1_solution_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSolutionRunsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSolutionRunsResponse) ProtoMessage() {}
+
+func (x *ListSolutionRunsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_solution_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSolutionRunsResponse.ProtoReflect.Descriptor instead.
+func (*ListSolutionRunsResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *ListSolutionRunsResponse) GetRuns() []*SolutionRun {
+	if x != nil {
+		return x.Runs
+	}
+	return nil
+}
+
+type StartSolutionRunRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// file is the whole list: CSV with a header row, or an Excel workbook,
+	// whose first sheet is read.
+	File          []byte `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartSolutionRunRequest) Reset() {
+	*x = StartSolutionRunRequest{}
+	mi := &file_mimir_v1_solution_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartSolutionRunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartSolutionRunRequest) ProtoMessage() {}
+
+func (x *StartSolutionRunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_solution_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartSolutionRunRequest.ProtoReflect.Descriptor instead.
+func (*StartSolutionRunRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *StartSolutionRunRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *StartSolutionRunRequest) GetFile() []byte {
+	if x != nil {
+		return x.File
+	}
+	return nil
+}
+
+type StartSolutionRunResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Run           *SolutionRun           `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartSolutionRunResponse) Reset() {
+	*x = StartSolutionRunResponse{}
+	mi := &file_mimir_v1_solution_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartSolutionRunResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartSolutionRunResponse) ProtoMessage() {}
+
+func (x *StartSolutionRunResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_solution_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartSolutionRunResponse.ProtoReflect.Descriptor instead.
+func (*StartSolutionRunResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *StartSolutionRunResponse) GetRun() *SolutionRun {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
+type GetSolutionRunRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSolutionRunRequest) Reset() {
+	*x = GetSolutionRunRequest{}
+	mi := &file_mimir_v1_solution_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSolutionRunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSolutionRunRequest) ProtoMessage() {}
+
+func (x *GetSolutionRunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_solution_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSolutionRunRequest.ProtoReflect.Descriptor instead.
+func (*GetSolutionRunRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *GetSolutionRunRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type GetSolutionRunResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Run           *SolutionRun           `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSolutionRunResponse) Reset() {
+	*x = GetSolutionRunResponse{}
+	mi := &file_mimir_v1_solution_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSolutionRunResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSolutionRunResponse) ProtoMessage() {}
+
+func (x *GetSolutionRunResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_solution_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSolutionRunResponse.ProtoReflect.Descriptor instead.
+func (*GetSolutionRunResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *GetSolutionRunResponse) GetRun() *SolutionRun {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
+type LookupSolutionRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// keys are the ids to look up, up to 1000.
+	Keys          []string `protobuf:"bytes,2,rep,name=keys,proto3" json:"keys,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LookupSolutionRequest) Reset() {
+	*x = LookupSolutionRequest{}
+	mi := &file_mimir_v1_solution_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LookupSolutionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LookupSolutionRequest) ProtoMessage() {}
+
+func (x *LookupSolutionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_solution_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LookupSolutionRequest.ProtoReflect.Descriptor instead.
+func (*LookupSolutionRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *LookupSolutionRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *LookupSolutionRequest) GetKeys() []string {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
+}
+
+type LookupSolutionResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// columns are the result's columns; run the run the rows are from.
+	Columns []string          `protobuf:"bytes,1,rep,name=columns,proto3" json:"columns,omitempty"`
+	Found   []*SolutionLookup `protobuf:"bytes,2,rep,name=found,proto3" json:"found,omitempty"`
+	// missing are the keys with no result.
+	Missing       []string     `protobuf:"bytes,3,rep,name=missing,proto3" json:"missing,omitempty"`
+	Run           *SolutionRun `protobuf:"bytes,4,opt,name=run,proto3" json:"run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LookupSolutionResponse) Reset() {
+	*x = LookupSolutionResponse{}
+	mi := &file_mimir_v1_solution_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LookupSolutionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LookupSolutionResponse) ProtoMessage() {}
+
+func (x *LookupSolutionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_solution_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LookupSolutionResponse.ProtoReflect.Descriptor instead.
+func (*LookupSolutionResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *LookupSolutionResponse) GetColumns() []string {
+	if x != nil {
+		return x.Columns
+	}
+	return nil
+}
+
+func (x *LookupSolutionResponse) GetFound() []*SolutionLookup {
+	if x != nil {
+		return x.Found
+	}
+	return nil
+}
+
+func (x *LookupSolutionResponse) GetMissing() []string {
+	if x != nil {
+		return x.Missing
+	}
+	return nil
+}
+
+func (x *LookupSolutionResponse) GetRun() *SolutionRun {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
+type SolutionLookup struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// rows are the result's rows for key, each by column name; most
+	// shapes have one, a plan or a recommendation can have several.
+	Rows          []*SolutionInput `protobuf:"bytes,2,rep,name=rows,proto3" json:"rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SolutionLookup) Reset() {
+	*x = SolutionLookup{}
+	mi := &file_mimir_v1_solution_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SolutionLookup) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SolutionLookup) ProtoMessage() {}
+
+func (x *SolutionLookup) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_solution_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SolutionLookup.ProtoReflect.Descriptor instead.
+func (*SolutionLookup) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *SolutionLookup) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *SolutionLookup) GetRows() []*SolutionInput {
+	if x != nil {
+		return x.Rows
+	}
+	return nil
 }
 
 type AnswerSolutionRequest struct {
@@ -1886,7 +2932,7 @@ type AnswerSolutionRequest struct {
 
 func (x *AnswerSolutionRequest) Reset() {
 	*x = AnswerSolutionRequest{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[32]
+	mi := &file_mimir_v1_solution_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1898,7 +2944,7 @@ func (x *AnswerSolutionRequest) String() string {
 func (*AnswerSolutionRequest) ProtoMessage() {}
 
 func (x *AnswerSolutionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[32]
+	mi := &file_mimir_v1_solution_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1911,7 +2957,7 @@ func (x *AnswerSolutionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerSolutionRequest.ProtoReflect.Descriptor instead.
 func (*AnswerSolutionRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{32}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *AnswerSolutionRequest) GetId() string {
@@ -1937,7 +2983,7 @@ type SolutionInput struct {
 
 func (x *SolutionInput) Reset() {
 	*x = SolutionInput{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[33]
+	mi := &file_mimir_v1_solution_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1949,7 +2995,7 @@ func (x *SolutionInput) String() string {
 func (*SolutionInput) ProtoMessage() {}
 
 func (x *SolutionInput) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[33]
+	mi := &file_mimir_v1_solution_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1962,7 +3008,7 @@ func (x *SolutionInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SolutionInput.ProtoReflect.Descriptor instead.
 func (*SolutionInput) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{33}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *SolutionInput) GetFields() map[string]string {
@@ -1977,6 +3023,8 @@ type AnswerSolutionResponse struct {
 	// columns are the answers' columns, in order: each question's, then
 	// each combined answer's, then "problem".
 	Columns []string `protobuf:"bytes,1,rep,name=columns,proto3" json:"columns,omitempty"`
+	// main is the column that is the answer.
+	Main string `protobuf:"bytes,3,opt,name=main,proto3" json:"main,omitempty"`
 	// answers are one per row sent, in order.
 	Answers       []*SolutionAnswer `protobuf:"bytes,2,rep,name=answers,proto3" json:"answers,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1985,7 +3033,7 @@ type AnswerSolutionResponse struct {
 
 func (x *AnswerSolutionResponse) Reset() {
 	*x = AnswerSolutionResponse{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[34]
+	mi := &file_mimir_v1_solution_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1997,7 +3045,7 @@ func (x *AnswerSolutionResponse) String() string {
 func (*AnswerSolutionResponse) ProtoMessage() {}
 
 func (x *AnswerSolutionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[34]
+	mi := &file_mimir_v1_solution_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2010,7 +3058,7 @@ func (x *AnswerSolutionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerSolutionResponse.ProtoReflect.Descriptor instead.
 func (*AnswerSolutionResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{34}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *AnswerSolutionResponse) GetColumns() []string {
@@ -2018,6 +3066,13 @@ func (x *AnswerSolutionResponse) GetColumns() []string {
 		return x.Columns
 	}
 	return nil
+}
+
+func (x *AnswerSolutionResponse) GetMain() string {
+	if x != nil {
+		return x.Main
+	}
+	return ""
 }
 
 func (x *AnswerSolutionResponse) GetAnswers() []*SolutionAnswer {
@@ -2039,7 +3094,7 @@ type SolutionAnswer struct {
 
 func (x *SolutionAnswer) Reset() {
 	*x = SolutionAnswer{}
-	mi := &file_mimir_v1_solution_proto_msgTypes[35]
+	mi := &file_mimir_v1_solution_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2051,7 +3106,7 @@ func (x *SolutionAnswer) String() string {
 func (*SolutionAnswer) ProtoMessage() {}
 
 func (x *SolutionAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_solution_proto_msgTypes[35]
+	mi := &file_mimir_v1_solution_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2064,7 +3119,7 @@ func (x *SolutionAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SolutionAnswer.ProtoReflect.Descriptor instead.
 func (*SolutionAnswer) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{35}
+	return file_mimir_v1_solution_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *SolutionAnswer) GetValues() map[string]string {
@@ -2099,14 +3154,18 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\x14UnpinSolutionRequest\x12'\n" +
 	"\x03pin\x18\x01 \x01(\v2\x15.mimir.v1.SolutionPinR\x03pin\"B\n" +
 	"\x15UnpinSolutionResponse\x12)\n" +
-	"\x04pins\x18\x01 \x03(\v2\x15.mimir.v1.SolutionPinR\x04pins\"\xfb\x01\n" +
+	"\x04pins\x18\x01 \x03(\v2\x15.mimir.v1.SolutionPinR\x04pins\"\xbd\x02\n" +
 	"\x10SolutionQuestion\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12A\n" +
 	"\amatches\x18\x03 \x03(\v2'.mimir.v1.SolutionQuestion.MatchesEntryR\amatches\x12\x1d\n" +
 	"\n" +
 	"model_name\x18\x04 \x01(\tR\tmodelName\x12\x18\n" +
-	"\aanswers\x18\x05 \x01(\tR\aanswers\x1a:\n" +
+	"\aanswers\x18\x05 \x01(\tR\aanswers\x12\x1f\n" +
+	"\vsolution_id\x18\x06 \x01(\tR\n" +
+	"solutionId\x12\x1f\n" +
+	"\vforecast_id\x18\a \x01(\tR\n" +
+	"forecastId\x1a:\n" +
 	"\fMatchesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"b\n" +
@@ -2119,10 +3178,67 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04math\x18\x02 \x01(\tR\x04math\x12,\n" +
 	"\x05rules\x18\x03 \x03(\v2\x16.mimir.v1.SolutionRuleR\x05rules\x12\x1c\n" +
-	"\totherwise\x18\x04 \x01(\tR\totherwise\"\x80\x01\n" +
+	"\totherwise\x18\x04 \x01(\tR\totherwise\"\xb2\x01\n" +
 	"\rSolutionSteps\x128\n" +
 	"\tquestions\x18\x01 \x03(\v2\x1a.mimir.v1.SolutionQuestionR\tquestions\x125\n" +
-	"\bcombines\x18\x02 \x03(\v2\x19.mimir.v1.SolutionCombineR\bcombines\"\xf1\x04\n" +
+	"\bcombines\x18\x02 \x03(\v2\x19.mimir.v1.SolutionCombineR\bcombines\x120\n" +
+	"\x06result\x18\x03 \x01(\v2\x18.mimir.v1.SolutionResultR\x06result\"\xde\x04\n" +
+	"\x0eSolutionResult\x12\x14\n" +
+	"\x05shape\x18\x01 \x01(\tR\x05shape\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x12\n" +
+	"\x04main\x18\x03 \x01(\tR\x04main\x12\x12\n" +
+	"\x04keep\x18\x04 \x03(\tR\x04keep\x12\x0e\n" +
+	"\x02by\x18\x05 \x01(\tR\x02by\x12\x1c\n" +
+	"\tascending\x18\x06 \x01(\bR\tascending\x12\x10\n" +
+	"\x03top\x18\a \x01(\x05R\x03top\x12\x19\n" +
+	"\bgroup_by\x18\b \x01(\tR\agroupBy\x12)\n" +
+	"\x04sums\x18\t \x03(\v2\x15.mimir.v1.SolutionSumR\x04sums\x12,\n" +
+	"\x05rules\x18\n" +
+	" \x03(\v2\x16.mimir.v1.SolutionRuleR\x05rules\x120\n" +
+	"\x06people\x18\v \x03(\v2\x18.mimir.v1.SolutionPersonR\x06people\x12!\n" +
+	"\fmatch_column\x18\f \x01(\tR\vmatchColumn\x12\x14\n" +
+	"\x05start\x18\r \x01(\tR\x05start\x12\x12\n" +
+	"\x04days\x18\x0e \x01(\x05R\x04days\x12\x1a\n" +
+	"\bweekdays\x18\x0f \x03(\x05R\bweekdays\x12\x17\n" +
+	"\aper_day\x18\x10 \x01(\x05R\x06perDay\x12\x12\n" +
+	"\x04item\x18\x11 \x01(\tR\x04item\x12\x12\n" +
+	"\x04date\x18\x12 \x01(\tR\x04date\x12\x14\n" +
+	"\x05every\x18\x13 \x01(\tR\x05every\x12\x14\n" +
+	"\x05ahead\x18\x14 \x01(\x05R\x05ahead\x12\x14\n" +
+	"\x05value\x18\x15 \x01(\tR\x05value\x12\x14\n" +
+	"\x05count\x18\x16 \x01(\x05R\x05count\x12\x14\n" +
+	"\x05using\x18\x17 \x03(\tR\x05using\"K\n" +
+	"\vSolutionSum\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
+	"\x03how\x18\x02 \x01(\tR\x03how\x12\x16\n" +
+	"\x06column\x18\x03 \x01(\tR\x06column\"P\n" +
+	"\x0eSolutionPerson\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05match\x18\x02 \x01(\tR\x05match\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\"\xa8\x04\n" +
+	"\vSolutionRun\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
+	"\vsolution_id\x18\x02 \x01(\tR\n" +
+	"solutionId\x12\x16\n" +
+	"\x06source\x18\x03 \x01(\tR\x06source\x12+\n" +
+	"\x06status\x18\x04 \x01(\x0e2\x13.mimir.v1.JobStatusR\x06status\x12\x14\n" +
+	"\x05error\x18\x05 \x01(\tR\x05error\x12\x12\n" +
+	"\x04rows\x18\x06 \x01(\x03R\x04rows\x12\x12\n" +
+	"\x04done\x18\a \x01(\x03R\x04done\x12\x16\n" +
+	"\x06failed\x18\b \x01(\x03R\x06failed\x12\x18\n" +
+	"\acolumns\x18\t \x03(\tR\acolumns\x12\x18\n" +
+	"\aresults\x18\n" +
+	" \x01(\x03R\aresults\x12\x12\n" +
+	"\x04keys\x18\v \x01(\x03R\x04keys\x12!\n" +
+	"\fresult_bytes\x18\f \x01(\x03R\vresultBytes\x12\x14\n" +
+	"\x05notes\x18\r \x01(\tR\x05notes\x12\x1d\n" +
+	"\n" +
+	"created_by\x18\x0e \x01(\tR\tcreatedBy\x12;\n" +
+	"\vcreate_time\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"createTime\x129\n" +
+	"\n" +
+	"start_time\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\tstartTime\x125\n" +
+	"\bend_time\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\"\x95\x03\n" +
 	"\bSolution\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -2131,23 +3247,13 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\rsource_detail\x18\x05 \x01(\tR\fsourceDetail\x12\x1d\n" +
 	"\n" +
 	"dataset_id\x18\x06 \x01(\tR\tdatasetId\x12-\n" +
-	"\x05steps\x18\a \x01(\v2\x17.mimir.v1.SolutionStepsR\x05steps\x12+\n" +
-	"\x06status\x18\b \x01(\x0e2\x13.mimir.v1.JobStatusR\x06status\x12\x14\n" +
-	"\x05error\x18\t \x01(\tR\x05error\x12\x12\n" +
-	"\x04rows\x18\n" +
-	" \x01(\x03R\x04rows\x12\x12\n" +
-	"\x04done\x18\v \x01(\x03R\x04done\x12\x16\n" +
-	"\x06failed\x18\f \x01(\x03R\x06failed\x12\x18\n" +
-	"\acolumns\x18\r \x03(\tR\acolumns\x12!\n" +
-	"\fresult_bytes\x18\x0e \x01(\x03R\vresultBytes\x12\x1d\n" +
+	"\x05steps\x18\a \x01(\v2\x17.mimir.v1.SolutionStepsR\x05steps\x12\x1d\n" +
 	"\n" +
 	"created_by\x18\x0f \x01(\tR\tcreatedBy\x12;\n" +
 	"\vcreate_time\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"createTime\x129\n" +
-	"\n" +
-	"start_time\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\tstartTime\x125\n" +
-	"\bend_time\x18\x12 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12\x12\n" +
-	"\x04runs\x18\x13 \x01(\x05R\x04runs\"?\n" +
+	"createTime\x12-\n" +
+	"\x06latest\x18\x14 \x01(\v2\x15.mimir.v1.SolutionRunR\x06latest\x12-\n" +
+	"\x06result\x18\x15 \x01(\v2\x15.mimir.v1.SolutionRunR\x06resultJ\x04\b\b\x10\x0fJ\x04\b\x11\x10\x14\"?\n" +
 	"\fSolutionRows\x12\x10\n" +
 	"\x03csv\x18\x01 \x01(\fR\x03csv\x12\x1d\n" +
 	"\n" +
@@ -2159,13 +3265,17 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"l\n" +
 	"\x13GetSolutionResponse\x12.\n" +
 	"\bsolution\x18\x01 \x01(\v2\x12.mimir.v1.SolutionR\bsolution\x12%\n" +
-	"\x06sample\x18\x02 \x03(\v2\r.mimir.v1.RowR\x06sample\"\x80\x01\n" +
+	"\x06sample\x18\x02 \x03(\v2\r.mimir.v1.RowR\x06sample\"\xc6\x01\n" +
 	"\x14CheckSolutionRequest\x12*\n" +
 	"\x04rows\x18\x01 \x01(\v2\x16.mimir.v1.SolutionRowsR\x04rows\x12\x1f\n" +
 	"\vsolution_id\x18\x03 \x01(\tR\n" +
 	"solutionId\x12\x1b\n" +
-	"\tmodel_ids\x18\x02 \x03(\tR\bmodelIds\"\xec\x01\n" +
-	"\bModelFit\x12\x19\n" +
+	"\tmodel_ids\x18\x02 \x03(\tR\bmodelIds\x12!\n" +
+	"\fsolution_ids\x18\x04 \x03(\tR\vsolutionIds\x12!\n" +
+	"\fforecast_ids\x18\x05 \x03(\tR\vforecastIds\"\x94\x02\n" +
+	"\bModelFit\x12\x12\n" +
+	"\x04kind\x18\n" +
+	" \x01(\tR\x04kind\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x1d\n" +
 	"\n" +
 	"model_name\x18\x02 \x01(\tR\tmodelName\x12\x12\n" +
@@ -2175,20 +3285,25 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\x05found\x18\x06 \x03(\tR\x05found\x12\x18\n" +
 	"\amissing\x18\a \x03(\tR\amissing\x12 \n" +
 	"\vsuggestions\x18\b \x03(\tR\vsuggestions\x12\x18\n" +
-	"\aanswers\x18\t \x01(\tR\aanswers\"m\n" +
+	"\aanswers\x18\t \x01(\tR\aanswers\x12\x12\n" +
+	"\x04adds\x18\v \x03(\tR\x04adds\"\x83\x01\n" +
 	"\x15CheckSolutionResponse\x12\x18\n" +
 	"\acolumns\x18\x01 \x03(\tR\acolumns\x12\x12\n" +
 	"\x04rows\x18\x02 \x01(\x03R\x04rows\x12&\n" +
-	"\x04fits\x18\x03 \x03(\v2\x12.mimir.v1.ModelFitR\x04fits\"\x90\x01\n" +
+	"\x04fits\x18\x03 \x03(\v2\x12.mimir.v1.ModelFitR\x04fits\x12\x14\n" +
+	"\x05first\x18\x04 \x03(\tR\x05first\"\x90\x01\n" +
 	"\x12TrySolutionRequest\x12*\n" +
 	"\x04rows\x18\x01 \x01(\v2\x16.mimir.v1.SolutionRowsR\x04rows\x12\x1f\n" +
 	"\vsolution_id\x18\x03 \x01(\tR\n" +
 	"solutionId\x12-\n" +
-	"\x05steps\x18\x02 \x01(\v2\x17.mimir.v1.SolutionStepsR\x05steps\"h\n" +
+	"\x05steps\x18\x02 \x01(\v2\x17.mimir.v1.SolutionStepsR\x05steps\"\xcc\x01\n" +
 	"\x13TrySolutionResponse\x12\x18\n" +
 	"\acolumns\x18\x01 \x03(\tR\acolumns\x12!\n" +
 	"\x04rows\x18\x02 \x03(\v2\r.mimir.v1.RowR\x04rows\x12\x14\n" +
-	"\x05added\x18\x03 \x01(\x05R\x05added\"\x9c\x01\n" +
+	"\x05added\x18\x03 \x01(\x05R\x05added\x12%\n" +
+	"\x0eresult_columns\x18\x04 \x03(\tR\rresultColumns\x12%\n" +
+	"\x06result\x18\x05 \x03(\v2\r.mimir.v1.RowR\x06result\x12\x14\n" +
+	"\x05notes\x18\x06 \x01(\tR\x05notes\"\x9c\x01\n" +
 	"\x15CreateSolutionRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05about\x18\x02 \x01(\tR\x05about\x12*\n" +
@@ -2205,16 +3320,41 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\x16UpdateSolutionResponse\x12.\n" +
 	"\bsolution\x18\x01 \x01(\v2\x12.mimir.v1.SolutionR\bsolution\"$\n" +
 	"\x12RunSolutionRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"E\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"n\n" +
 	"\x13RunSolutionResponse\x12.\n" +
-	"\bsolution\x18\x01 \x01(\v2\x12.mimir.v1.SolutionR\bsolution\"'\n" +
+	"\bsolution\x18\x01 \x01(\v2\x12.mimir.v1.SolutionR\bsolution\x12'\n" +
+	"\x03run\x18\x02 \x01(\v2\x15.mimir.v1.SolutionRunR\x03run\"'\n" +
 	"\x15CancelSolutionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"H\n" +
 	"\x16CancelSolutionResponse\x12.\n" +
 	"\bsolution\x18\x01 \x01(\v2\x12.mimir.v1.SolutionR\bsolution\"'\n" +
 	"\x15DeleteSolutionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x18\n" +
-	"\x16DeleteSolutionResponse\"T\n" +
+	"\x16DeleteSolutionResponse\")\n" +
+	"\x17ListSolutionRunsRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"E\n" +
+	"\x18ListSolutionRunsResponse\x12)\n" +
+	"\x04runs\x18\x01 \x03(\v2\x15.mimir.v1.SolutionRunR\x04runs\"=\n" +
+	"\x17StartSolutionRunRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04file\x18\x02 \x01(\fR\x04file\"C\n" +
+	"\x18StartSolutionRunResponse\x12'\n" +
+	"\x03run\x18\x01 \x01(\v2\x15.mimir.v1.SolutionRunR\x03run\"'\n" +
+	"\x15GetSolutionRunRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"A\n" +
+	"\x16GetSolutionRunResponse\x12'\n" +
+	"\x03run\x18\x01 \x01(\v2\x15.mimir.v1.SolutionRunR\x03run\";\n" +
+	"\x15LookupSolutionRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04keys\x18\x02 \x03(\tR\x04keys\"\xa5\x01\n" +
+	"\x16LookupSolutionResponse\x12\x18\n" +
+	"\acolumns\x18\x01 \x03(\tR\acolumns\x12.\n" +
+	"\x05found\x18\x02 \x03(\v2\x18.mimir.v1.SolutionLookupR\x05found\x12\x18\n" +
+	"\amissing\x18\x03 \x03(\tR\amissing\x12'\n" +
+	"\x03run\x18\x04 \x01(\v2\x15.mimir.v1.SolutionRunR\x03run\"O\n" +
+	"\x0eSolutionLookup\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12+\n" +
+	"\x04rows\x18\x02 \x03(\v2\x17.mimir.v1.SolutionInputR\x04rows\"T\n" +
 	"\x15AnswerSolutionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12+\n" +
 	"\x04rows\x18\x02 \x03(\v2\x17.mimir.v1.SolutionInputR\x04rows\"\x87\x01\n" +
@@ -2222,16 +3362,17 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\x06fields\x18\x01 \x03(\v2#.mimir.v1.SolutionInput.FieldsEntryR\x06fields\x1a9\n" +
 	"\vFieldsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"f\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"z\n" +
 	"\x16AnswerSolutionResponse\x12\x18\n" +
-	"\acolumns\x18\x01 \x03(\tR\acolumns\x122\n" +
+	"\acolumns\x18\x01 \x03(\tR\acolumns\x12\x12\n" +
+	"\x04main\x18\x03 \x01(\tR\x04main\x122\n" +
 	"\aanswers\x18\x02 \x03(\v2\x18.mimir.v1.SolutionAnswerR\aanswers\"\xa3\x01\n" +
 	"\x0eSolutionAnswer\x12<\n" +
 	"\x06values\x18\x01 \x03(\v2$.mimir.v1.SolutionAnswer.ValuesEntryR\x06values\x12\x18\n" +
 	"\aproblem\x18\x02 \x01(\tR\aproblem\x1a9\n" +
 	"\vValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x012\xca\b\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x012\xb9\v\n" +
 	"\x0fSolutionService\x12U\n" +
 	"\rListSolutions\x12\x1e.mimir.v1.ListSolutionsRequest\x1a\x1f.mimir.v1.ListSolutionsResponse\"\x03\x90\x02\x01\x12O\n" +
 	"\vGetSolution\x12\x1c.mimir.v1.GetSolutionRequest\x1a\x1d.mimir.v1.GetSolutionResponse\"\x03\x90\x02\x01\x12P\n" +
@@ -2240,7 +3381,11 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\x0eCreateSolution\x12\x1f.mimir.v1.CreateSolutionRequest\x1a .mimir.v1.CreateSolutionResponse\x12S\n" +
 	"\x0eUpdateSolution\x12\x1f.mimir.v1.UpdateSolutionRequest\x1a .mimir.v1.UpdateSolutionResponse\x12J\n" +
 	"\vRunSolution\x12\x1c.mimir.v1.RunSolutionRequest\x1a\x1d.mimir.v1.RunSolutionResponse\x12S\n" +
-	"\x0eCancelSolution\x12\x1f.mimir.v1.CancelSolutionRequest\x1a .mimir.v1.CancelSolutionResponse\x12S\n" +
+	"\x0eCancelSolution\x12\x1f.mimir.v1.CancelSolutionRequest\x1a .mimir.v1.CancelSolutionResponse\x12^\n" +
+	"\x10ListSolutionRuns\x12!.mimir.v1.ListSolutionRunsRequest\x1a\".mimir.v1.ListSolutionRunsResponse\"\x03\x90\x02\x01\x12Y\n" +
+	"\x10StartSolutionRun\x12!.mimir.v1.StartSolutionRunRequest\x1a\".mimir.v1.StartSolutionRunResponse\x12X\n" +
+	"\x0eGetSolutionRun\x12\x1f.mimir.v1.GetSolutionRunRequest\x1a .mimir.v1.GetSolutionRunResponse\"\x03\x90\x02\x01\x12X\n" +
+	"\x0eLookupSolution\x12\x1f.mimir.v1.LookupSolutionRequest\x1a .mimir.v1.LookupSolutionResponse\"\x03\x90\x02\x01\x12S\n" +
 	"\x0eDeleteSolution\x12\x1f.mimir.v1.DeleteSolutionRequest\x1a .mimir.v1.DeleteSolutionResponse\x12S\n" +
 	"\x0eAnswerSolution\x12\x1f.mimir.v1.AnswerSolutionRequest\x1a .mimir.v1.AnswerSolutionResponse\x12^\n" +
 	"\x10ListSolutionPins\x12!.mimir.v1.ListSolutionPinsRequest\x1a\".mimir.v1.ListSolutionPinsResponse\"\x03\x90\x02\x01\x12J\n" +
@@ -2259,7 +3404,7 @@ func file_mimir_v1_solution_proto_rawDescGZIP() []byte {
 	return file_mimir_v1_solution_proto_rawDescData
 }
 
-var file_mimir_v1_solution_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
+var file_mimir_v1_solution_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
 var file_mimir_v1_solution_proto_goTypes = []any{
 	(*SolutionPin)(nil),              // 0: mimir.v1.SolutionPin
 	(*ListSolutionPinsRequest)(nil),  // 1: mimir.v1.ListSolutionPinsRequest
@@ -2272,37 +3417,50 @@ var file_mimir_v1_solution_proto_goTypes = []any{
 	(*SolutionRule)(nil),             // 8: mimir.v1.SolutionRule
 	(*SolutionCombine)(nil),          // 9: mimir.v1.SolutionCombine
 	(*SolutionSteps)(nil),            // 10: mimir.v1.SolutionSteps
-	(*Solution)(nil),                 // 11: mimir.v1.Solution
-	(*SolutionRows)(nil),             // 12: mimir.v1.SolutionRows
-	(*ListSolutionsRequest)(nil),     // 13: mimir.v1.ListSolutionsRequest
-	(*ListSolutionsResponse)(nil),    // 14: mimir.v1.ListSolutionsResponse
-	(*GetSolutionRequest)(nil),       // 15: mimir.v1.GetSolutionRequest
-	(*GetSolutionResponse)(nil),      // 16: mimir.v1.GetSolutionResponse
-	(*CheckSolutionRequest)(nil),     // 17: mimir.v1.CheckSolutionRequest
-	(*ModelFit)(nil),                 // 18: mimir.v1.ModelFit
-	(*CheckSolutionResponse)(nil),    // 19: mimir.v1.CheckSolutionResponse
-	(*TrySolutionRequest)(nil),       // 20: mimir.v1.TrySolutionRequest
-	(*TrySolutionResponse)(nil),      // 21: mimir.v1.TrySolutionResponse
-	(*CreateSolutionRequest)(nil),    // 22: mimir.v1.CreateSolutionRequest
-	(*CreateSolutionResponse)(nil),   // 23: mimir.v1.CreateSolutionResponse
-	(*UpdateSolutionRequest)(nil),    // 24: mimir.v1.UpdateSolutionRequest
-	(*UpdateSolutionResponse)(nil),   // 25: mimir.v1.UpdateSolutionResponse
-	(*RunSolutionRequest)(nil),       // 26: mimir.v1.RunSolutionRequest
-	(*RunSolutionResponse)(nil),      // 27: mimir.v1.RunSolutionResponse
-	(*CancelSolutionRequest)(nil),    // 28: mimir.v1.CancelSolutionRequest
-	(*CancelSolutionResponse)(nil),   // 29: mimir.v1.CancelSolutionResponse
-	(*DeleteSolutionRequest)(nil),    // 30: mimir.v1.DeleteSolutionRequest
-	(*DeleteSolutionResponse)(nil),   // 31: mimir.v1.DeleteSolutionResponse
-	(*AnswerSolutionRequest)(nil),    // 32: mimir.v1.AnswerSolutionRequest
-	(*SolutionInput)(nil),            // 33: mimir.v1.SolutionInput
-	(*AnswerSolutionResponse)(nil),   // 34: mimir.v1.AnswerSolutionResponse
-	(*SolutionAnswer)(nil),           // 35: mimir.v1.SolutionAnswer
-	nil,                              // 36: mimir.v1.SolutionQuestion.MatchesEntry
-	nil,                              // 37: mimir.v1.SolutionInput.FieldsEntry
-	nil,                              // 38: mimir.v1.SolutionAnswer.ValuesEntry
-	(JobStatus)(0),                   // 39: mimir.v1.JobStatus
-	(*timestamppb.Timestamp)(nil),    // 40: google.protobuf.Timestamp
-	(*Row)(nil),                      // 41: mimir.v1.Row
+	(*SolutionResult)(nil),           // 11: mimir.v1.SolutionResult
+	(*SolutionSum)(nil),              // 12: mimir.v1.SolutionSum
+	(*SolutionPerson)(nil),           // 13: mimir.v1.SolutionPerson
+	(*SolutionRun)(nil),              // 14: mimir.v1.SolutionRun
+	(*Solution)(nil),                 // 15: mimir.v1.Solution
+	(*SolutionRows)(nil),             // 16: mimir.v1.SolutionRows
+	(*ListSolutionsRequest)(nil),     // 17: mimir.v1.ListSolutionsRequest
+	(*ListSolutionsResponse)(nil),    // 18: mimir.v1.ListSolutionsResponse
+	(*GetSolutionRequest)(nil),       // 19: mimir.v1.GetSolutionRequest
+	(*GetSolutionResponse)(nil),      // 20: mimir.v1.GetSolutionResponse
+	(*CheckSolutionRequest)(nil),     // 21: mimir.v1.CheckSolutionRequest
+	(*ModelFit)(nil),                 // 22: mimir.v1.ModelFit
+	(*CheckSolutionResponse)(nil),    // 23: mimir.v1.CheckSolutionResponse
+	(*TrySolutionRequest)(nil),       // 24: mimir.v1.TrySolutionRequest
+	(*TrySolutionResponse)(nil),      // 25: mimir.v1.TrySolutionResponse
+	(*CreateSolutionRequest)(nil),    // 26: mimir.v1.CreateSolutionRequest
+	(*CreateSolutionResponse)(nil),   // 27: mimir.v1.CreateSolutionResponse
+	(*UpdateSolutionRequest)(nil),    // 28: mimir.v1.UpdateSolutionRequest
+	(*UpdateSolutionResponse)(nil),   // 29: mimir.v1.UpdateSolutionResponse
+	(*RunSolutionRequest)(nil),       // 30: mimir.v1.RunSolutionRequest
+	(*RunSolutionResponse)(nil),      // 31: mimir.v1.RunSolutionResponse
+	(*CancelSolutionRequest)(nil),    // 32: mimir.v1.CancelSolutionRequest
+	(*CancelSolutionResponse)(nil),   // 33: mimir.v1.CancelSolutionResponse
+	(*DeleteSolutionRequest)(nil),    // 34: mimir.v1.DeleteSolutionRequest
+	(*DeleteSolutionResponse)(nil),   // 35: mimir.v1.DeleteSolutionResponse
+	(*ListSolutionRunsRequest)(nil),  // 36: mimir.v1.ListSolutionRunsRequest
+	(*ListSolutionRunsResponse)(nil), // 37: mimir.v1.ListSolutionRunsResponse
+	(*StartSolutionRunRequest)(nil),  // 38: mimir.v1.StartSolutionRunRequest
+	(*StartSolutionRunResponse)(nil), // 39: mimir.v1.StartSolutionRunResponse
+	(*GetSolutionRunRequest)(nil),    // 40: mimir.v1.GetSolutionRunRequest
+	(*GetSolutionRunResponse)(nil),   // 41: mimir.v1.GetSolutionRunResponse
+	(*LookupSolutionRequest)(nil),    // 42: mimir.v1.LookupSolutionRequest
+	(*LookupSolutionResponse)(nil),   // 43: mimir.v1.LookupSolutionResponse
+	(*SolutionLookup)(nil),           // 44: mimir.v1.SolutionLookup
+	(*AnswerSolutionRequest)(nil),    // 45: mimir.v1.AnswerSolutionRequest
+	(*SolutionInput)(nil),            // 46: mimir.v1.SolutionInput
+	(*AnswerSolutionResponse)(nil),   // 47: mimir.v1.AnswerSolutionResponse
+	(*SolutionAnswer)(nil),           // 48: mimir.v1.SolutionAnswer
+	nil,                              // 49: mimir.v1.SolutionQuestion.MatchesEntry
+	nil,                              // 50: mimir.v1.SolutionInput.FieldsEntry
+	nil,                              // 51: mimir.v1.SolutionAnswer.ValuesEntry
+	(JobStatus)(0),                   // 52: mimir.v1.JobStatus
+	(*timestamppb.Timestamp)(nil),    // 53: google.protobuf.Timestamp
+	(*Row)(nil),                      // 54: mimir.v1.Row
 }
 var file_mimir_v1_solution_proto_depIdxs = []int32{
 	0,  // 0: mimir.v1.ListSolutionPinsResponse.pins:type_name -> mimir.v1.SolutionPin
@@ -2310,66 +3468,89 @@ var file_mimir_v1_solution_proto_depIdxs = []int32{
 	0,  // 2: mimir.v1.PinSolutionResponse.pins:type_name -> mimir.v1.SolutionPin
 	0,  // 3: mimir.v1.UnpinSolutionRequest.pin:type_name -> mimir.v1.SolutionPin
 	0,  // 4: mimir.v1.UnpinSolutionResponse.pins:type_name -> mimir.v1.SolutionPin
-	36, // 5: mimir.v1.SolutionQuestion.matches:type_name -> mimir.v1.SolutionQuestion.MatchesEntry
+	49, // 5: mimir.v1.SolutionQuestion.matches:type_name -> mimir.v1.SolutionQuestion.MatchesEntry
 	8,  // 6: mimir.v1.SolutionCombine.rules:type_name -> mimir.v1.SolutionRule
 	7,  // 7: mimir.v1.SolutionSteps.questions:type_name -> mimir.v1.SolutionQuestion
 	9,  // 8: mimir.v1.SolutionSteps.combines:type_name -> mimir.v1.SolutionCombine
-	10, // 9: mimir.v1.Solution.steps:type_name -> mimir.v1.SolutionSteps
-	39, // 10: mimir.v1.Solution.status:type_name -> mimir.v1.JobStatus
-	40, // 11: mimir.v1.Solution.create_time:type_name -> google.protobuf.Timestamp
-	40, // 12: mimir.v1.Solution.start_time:type_name -> google.protobuf.Timestamp
-	40, // 13: mimir.v1.Solution.end_time:type_name -> google.protobuf.Timestamp
-	11, // 14: mimir.v1.ListSolutionsResponse.solutions:type_name -> mimir.v1.Solution
-	11, // 15: mimir.v1.GetSolutionResponse.solution:type_name -> mimir.v1.Solution
-	41, // 16: mimir.v1.GetSolutionResponse.sample:type_name -> mimir.v1.Row
-	12, // 17: mimir.v1.CheckSolutionRequest.rows:type_name -> mimir.v1.SolutionRows
-	18, // 18: mimir.v1.CheckSolutionResponse.fits:type_name -> mimir.v1.ModelFit
-	12, // 19: mimir.v1.TrySolutionRequest.rows:type_name -> mimir.v1.SolutionRows
-	10, // 20: mimir.v1.TrySolutionRequest.steps:type_name -> mimir.v1.SolutionSteps
-	41, // 21: mimir.v1.TrySolutionResponse.rows:type_name -> mimir.v1.Row
-	12, // 22: mimir.v1.CreateSolutionRequest.rows:type_name -> mimir.v1.SolutionRows
-	10, // 23: mimir.v1.CreateSolutionRequest.steps:type_name -> mimir.v1.SolutionSteps
-	11, // 24: mimir.v1.CreateSolutionResponse.solution:type_name -> mimir.v1.Solution
-	12, // 25: mimir.v1.UpdateSolutionRequest.rows:type_name -> mimir.v1.SolutionRows
-	10, // 26: mimir.v1.UpdateSolutionRequest.steps:type_name -> mimir.v1.SolutionSteps
-	11, // 27: mimir.v1.UpdateSolutionResponse.solution:type_name -> mimir.v1.Solution
-	11, // 28: mimir.v1.RunSolutionResponse.solution:type_name -> mimir.v1.Solution
-	11, // 29: mimir.v1.CancelSolutionResponse.solution:type_name -> mimir.v1.Solution
-	33, // 30: mimir.v1.AnswerSolutionRequest.rows:type_name -> mimir.v1.SolutionInput
-	37, // 31: mimir.v1.SolutionInput.fields:type_name -> mimir.v1.SolutionInput.FieldsEntry
-	35, // 32: mimir.v1.AnswerSolutionResponse.answers:type_name -> mimir.v1.SolutionAnswer
-	38, // 33: mimir.v1.SolutionAnswer.values:type_name -> mimir.v1.SolutionAnswer.ValuesEntry
-	13, // 34: mimir.v1.SolutionService.ListSolutions:input_type -> mimir.v1.ListSolutionsRequest
-	15, // 35: mimir.v1.SolutionService.GetSolution:input_type -> mimir.v1.GetSolutionRequest
-	17, // 36: mimir.v1.SolutionService.CheckSolution:input_type -> mimir.v1.CheckSolutionRequest
-	20, // 37: mimir.v1.SolutionService.TrySolution:input_type -> mimir.v1.TrySolutionRequest
-	22, // 38: mimir.v1.SolutionService.CreateSolution:input_type -> mimir.v1.CreateSolutionRequest
-	24, // 39: mimir.v1.SolutionService.UpdateSolution:input_type -> mimir.v1.UpdateSolutionRequest
-	26, // 40: mimir.v1.SolutionService.RunSolution:input_type -> mimir.v1.RunSolutionRequest
-	28, // 41: mimir.v1.SolutionService.CancelSolution:input_type -> mimir.v1.CancelSolutionRequest
-	30, // 42: mimir.v1.SolutionService.DeleteSolution:input_type -> mimir.v1.DeleteSolutionRequest
-	32, // 43: mimir.v1.SolutionService.AnswerSolution:input_type -> mimir.v1.AnswerSolutionRequest
-	1,  // 44: mimir.v1.SolutionService.ListSolutionPins:input_type -> mimir.v1.ListSolutionPinsRequest
-	3,  // 45: mimir.v1.SolutionService.PinSolution:input_type -> mimir.v1.PinSolutionRequest
-	5,  // 46: mimir.v1.SolutionService.UnpinSolution:input_type -> mimir.v1.UnpinSolutionRequest
-	14, // 47: mimir.v1.SolutionService.ListSolutions:output_type -> mimir.v1.ListSolutionsResponse
-	16, // 48: mimir.v1.SolutionService.GetSolution:output_type -> mimir.v1.GetSolutionResponse
-	19, // 49: mimir.v1.SolutionService.CheckSolution:output_type -> mimir.v1.CheckSolutionResponse
-	21, // 50: mimir.v1.SolutionService.TrySolution:output_type -> mimir.v1.TrySolutionResponse
-	23, // 51: mimir.v1.SolutionService.CreateSolution:output_type -> mimir.v1.CreateSolutionResponse
-	25, // 52: mimir.v1.SolutionService.UpdateSolution:output_type -> mimir.v1.UpdateSolutionResponse
-	27, // 53: mimir.v1.SolutionService.RunSolution:output_type -> mimir.v1.RunSolutionResponse
-	29, // 54: mimir.v1.SolutionService.CancelSolution:output_type -> mimir.v1.CancelSolutionResponse
-	31, // 55: mimir.v1.SolutionService.DeleteSolution:output_type -> mimir.v1.DeleteSolutionResponse
-	34, // 56: mimir.v1.SolutionService.AnswerSolution:output_type -> mimir.v1.AnswerSolutionResponse
-	2,  // 57: mimir.v1.SolutionService.ListSolutionPins:output_type -> mimir.v1.ListSolutionPinsResponse
-	4,  // 58: mimir.v1.SolutionService.PinSolution:output_type -> mimir.v1.PinSolutionResponse
-	6,  // 59: mimir.v1.SolutionService.UnpinSolution:output_type -> mimir.v1.UnpinSolutionResponse
-	47, // [47:60] is the sub-list for method output_type
-	34, // [34:47] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	11, // 9: mimir.v1.SolutionSteps.result:type_name -> mimir.v1.SolutionResult
+	12, // 10: mimir.v1.SolutionResult.sums:type_name -> mimir.v1.SolutionSum
+	8,  // 11: mimir.v1.SolutionResult.rules:type_name -> mimir.v1.SolutionRule
+	13, // 12: mimir.v1.SolutionResult.people:type_name -> mimir.v1.SolutionPerson
+	52, // 13: mimir.v1.SolutionRun.status:type_name -> mimir.v1.JobStatus
+	53, // 14: mimir.v1.SolutionRun.create_time:type_name -> google.protobuf.Timestamp
+	53, // 15: mimir.v1.SolutionRun.start_time:type_name -> google.protobuf.Timestamp
+	53, // 16: mimir.v1.SolutionRun.end_time:type_name -> google.protobuf.Timestamp
+	10, // 17: mimir.v1.Solution.steps:type_name -> mimir.v1.SolutionSteps
+	53, // 18: mimir.v1.Solution.create_time:type_name -> google.protobuf.Timestamp
+	14, // 19: mimir.v1.Solution.latest:type_name -> mimir.v1.SolutionRun
+	14, // 20: mimir.v1.Solution.result:type_name -> mimir.v1.SolutionRun
+	15, // 21: mimir.v1.ListSolutionsResponse.solutions:type_name -> mimir.v1.Solution
+	15, // 22: mimir.v1.GetSolutionResponse.solution:type_name -> mimir.v1.Solution
+	54, // 23: mimir.v1.GetSolutionResponse.sample:type_name -> mimir.v1.Row
+	16, // 24: mimir.v1.CheckSolutionRequest.rows:type_name -> mimir.v1.SolutionRows
+	22, // 25: mimir.v1.CheckSolutionResponse.fits:type_name -> mimir.v1.ModelFit
+	16, // 26: mimir.v1.TrySolutionRequest.rows:type_name -> mimir.v1.SolutionRows
+	10, // 27: mimir.v1.TrySolutionRequest.steps:type_name -> mimir.v1.SolutionSteps
+	54, // 28: mimir.v1.TrySolutionResponse.rows:type_name -> mimir.v1.Row
+	54, // 29: mimir.v1.TrySolutionResponse.result:type_name -> mimir.v1.Row
+	16, // 30: mimir.v1.CreateSolutionRequest.rows:type_name -> mimir.v1.SolutionRows
+	10, // 31: mimir.v1.CreateSolutionRequest.steps:type_name -> mimir.v1.SolutionSteps
+	15, // 32: mimir.v1.CreateSolutionResponse.solution:type_name -> mimir.v1.Solution
+	16, // 33: mimir.v1.UpdateSolutionRequest.rows:type_name -> mimir.v1.SolutionRows
+	10, // 34: mimir.v1.UpdateSolutionRequest.steps:type_name -> mimir.v1.SolutionSteps
+	15, // 35: mimir.v1.UpdateSolutionResponse.solution:type_name -> mimir.v1.Solution
+	15, // 36: mimir.v1.RunSolutionResponse.solution:type_name -> mimir.v1.Solution
+	14, // 37: mimir.v1.RunSolutionResponse.run:type_name -> mimir.v1.SolutionRun
+	15, // 38: mimir.v1.CancelSolutionResponse.solution:type_name -> mimir.v1.Solution
+	14, // 39: mimir.v1.ListSolutionRunsResponse.runs:type_name -> mimir.v1.SolutionRun
+	14, // 40: mimir.v1.StartSolutionRunResponse.run:type_name -> mimir.v1.SolutionRun
+	14, // 41: mimir.v1.GetSolutionRunResponse.run:type_name -> mimir.v1.SolutionRun
+	44, // 42: mimir.v1.LookupSolutionResponse.found:type_name -> mimir.v1.SolutionLookup
+	14, // 43: mimir.v1.LookupSolutionResponse.run:type_name -> mimir.v1.SolutionRun
+	46, // 44: mimir.v1.SolutionLookup.rows:type_name -> mimir.v1.SolutionInput
+	46, // 45: mimir.v1.AnswerSolutionRequest.rows:type_name -> mimir.v1.SolutionInput
+	50, // 46: mimir.v1.SolutionInput.fields:type_name -> mimir.v1.SolutionInput.FieldsEntry
+	48, // 47: mimir.v1.AnswerSolutionResponse.answers:type_name -> mimir.v1.SolutionAnswer
+	51, // 48: mimir.v1.SolutionAnswer.values:type_name -> mimir.v1.SolutionAnswer.ValuesEntry
+	17, // 49: mimir.v1.SolutionService.ListSolutions:input_type -> mimir.v1.ListSolutionsRequest
+	19, // 50: mimir.v1.SolutionService.GetSolution:input_type -> mimir.v1.GetSolutionRequest
+	21, // 51: mimir.v1.SolutionService.CheckSolution:input_type -> mimir.v1.CheckSolutionRequest
+	24, // 52: mimir.v1.SolutionService.TrySolution:input_type -> mimir.v1.TrySolutionRequest
+	26, // 53: mimir.v1.SolutionService.CreateSolution:input_type -> mimir.v1.CreateSolutionRequest
+	28, // 54: mimir.v1.SolutionService.UpdateSolution:input_type -> mimir.v1.UpdateSolutionRequest
+	30, // 55: mimir.v1.SolutionService.RunSolution:input_type -> mimir.v1.RunSolutionRequest
+	32, // 56: mimir.v1.SolutionService.CancelSolution:input_type -> mimir.v1.CancelSolutionRequest
+	36, // 57: mimir.v1.SolutionService.ListSolutionRuns:input_type -> mimir.v1.ListSolutionRunsRequest
+	38, // 58: mimir.v1.SolutionService.StartSolutionRun:input_type -> mimir.v1.StartSolutionRunRequest
+	40, // 59: mimir.v1.SolutionService.GetSolutionRun:input_type -> mimir.v1.GetSolutionRunRequest
+	42, // 60: mimir.v1.SolutionService.LookupSolution:input_type -> mimir.v1.LookupSolutionRequest
+	34, // 61: mimir.v1.SolutionService.DeleteSolution:input_type -> mimir.v1.DeleteSolutionRequest
+	45, // 62: mimir.v1.SolutionService.AnswerSolution:input_type -> mimir.v1.AnswerSolutionRequest
+	1,  // 63: mimir.v1.SolutionService.ListSolutionPins:input_type -> mimir.v1.ListSolutionPinsRequest
+	3,  // 64: mimir.v1.SolutionService.PinSolution:input_type -> mimir.v1.PinSolutionRequest
+	5,  // 65: mimir.v1.SolutionService.UnpinSolution:input_type -> mimir.v1.UnpinSolutionRequest
+	18, // 66: mimir.v1.SolutionService.ListSolutions:output_type -> mimir.v1.ListSolutionsResponse
+	20, // 67: mimir.v1.SolutionService.GetSolution:output_type -> mimir.v1.GetSolutionResponse
+	23, // 68: mimir.v1.SolutionService.CheckSolution:output_type -> mimir.v1.CheckSolutionResponse
+	25, // 69: mimir.v1.SolutionService.TrySolution:output_type -> mimir.v1.TrySolutionResponse
+	27, // 70: mimir.v1.SolutionService.CreateSolution:output_type -> mimir.v1.CreateSolutionResponse
+	29, // 71: mimir.v1.SolutionService.UpdateSolution:output_type -> mimir.v1.UpdateSolutionResponse
+	31, // 72: mimir.v1.SolutionService.RunSolution:output_type -> mimir.v1.RunSolutionResponse
+	33, // 73: mimir.v1.SolutionService.CancelSolution:output_type -> mimir.v1.CancelSolutionResponse
+	37, // 74: mimir.v1.SolutionService.ListSolutionRuns:output_type -> mimir.v1.ListSolutionRunsResponse
+	39, // 75: mimir.v1.SolutionService.StartSolutionRun:output_type -> mimir.v1.StartSolutionRunResponse
+	41, // 76: mimir.v1.SolutionService.GetSolutionRun:output_type -> mimir.v1.GetSolutionRunResponse
+	43, // 77: mimir.v1.SolutionService.LookupSolution:output_type -> mimir.v1.LookupSolutionResponse
+	35, // 78: mimir.v1.SolutionService.DeleteSolution:output_type -> mimir.v1.DeleteSolutionResponse
+	47, // 79: mimir.v1.SolutionService.AnswerSolution:output_type -> mimir.v1.AnswerSolutionResponse
+	2,  // 80: mimir.v1.SolutionService.ListSolutionPins:output_type -> mimir.v1.ListSolutionPinsResponse
+	4,  // 81: mimir.v1.SolutionService.PinSolution:output_type -> mimir.v1.PinSolutionResponse
+	6,  // 82: mimir.v1.SolutionService.UnpinSolution:output_type -> mimir.v1.UnpinSolutionResponse
+	66, // [66:83] is the sub-list for method output_type
+	49, // [49:66] is the sub-list for method input_type
+	49, // [49:49] is the sub-list for extension type_name
+	49, // [49:49] is the sub-list for extension extendee
+	0,  // [0:49] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_solution_proto_init() }
@@ -2384,7 +3565,7 @@ func file_mimir_v1_solution_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_solution_proto_rawDesc), len(file_mimir_v1_solution_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   39,
+			NumMessages:   52,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

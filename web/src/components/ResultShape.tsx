@@ -1,0 +1,248 @@
+import { ActionIcon, Button, Chip, Group, MultiSelect, NumberInput, SegmentedControl, Select, Stack, Text, TextInput, ThemeIcon, UnstyledButton } from "@mantine/core";
+import {
+  IconAlertTriangle, IconCalendarEvent, IconChartDots3, IconChartLine, IconListNumbers, IconPlus, IconSitemap, IconStars, IconSum, IconTable, IconTrash, IconUsers, type Icon,
+} from "@tabler/icons-react";
+import type { ReactNode } from "react";
+
+import { opNames } from "../lib/builtSteps";
+import { weekdays } from "../lib/visits";
+import { t } from "../i18n";
+
+// Result is the result's settings as the builder keeps them; they go to
+// the server as SolutionResult.
+export type Result = {
+  shape: string; key: string; main: string; keep: string[];
+  by: string; ascending: boolean; top: number; groupBy: string;
+  sums: { name: string; how: string; column: string }[];
+  rules: { label: string; column: string; op: string; value: string }[];
+  people: { name: string; match: string; limit: number }[];
+  matchColumn: string; start: string; days: number; weekdays: number[]; perDay: number;
+  item: string; date: string; every: string; ahead: number; value: string; count: number; using: string[];
+};
+
+export const emptyResult = (): Result => ({
+  shape: "table", key: "", main: "", keep: [], by: "", ascending: false, top: 0, groupBy: "",
+  sums: [], rules: [], people: [], matchColumn: "", start: "", days: 5, weekdays: [1, 2, 3, 4, 5], perDay: 8,
+  item: "", date: "", every: "week", ahead: 4, value: "", count: 3, using: [],
+});
+
+type ShapeInfo = { id: string; icon: Icon; name: string; hint: string };
+
+const shapes = (): ShapeInfo[] => [
+  { id: "table", icon: IconTable, name: t("Every row"), hint: t("Each row with its answers") },
+  { id: "ranked", icon: IconListNumbers, name: t("Ranked list"), hint: t("Best first, or the top few") },
+  { id: "summary", icon: IconSum, name: t("Summary"), hint: t("Totals and averages by group") },
+  { id: "alerts", icon: IconAlertTriangle, name: t("Alerts"), hint: t("Only the rows that need action") },
+  { id: "assign", icon: IconUsers, name: t("Give to people"), hint: t("Each row to one person") },
+  { id: "plan", icon: IconCalendarEvent, name: t("Plan by day"), hint: t("Each person's rows, day by day") },
+  { id: "recommend", icon: IconStars, name: t("Recommendations"), hint: t("The best few items for each id") },
+  { id: "timeline", icon: IconChartLine, name: t("Timeline"), hint: t("A number over the coming weeks") },
+  { id: "groups", icon: IconChartDots3, name: t("Groups"), hint: t("Rows sorted by what they share") },
+];
+
+// needsKey says a shape can't work without the id column.
+const needsKey = (shape: string) => shape === "recommend" || shape === "timeline";
+
+// ResultShape is step 4 of the builder: what the result looks like, which
+// column is the answer, which columns to keep, and the id that apps look
+// rows up by.
+export function ResultShape({ value: r, onChange, listColumns, answers, all }: {
+  value: Result; onChange: (r: Result) => void; listColumns: string[]; answers: string[]; all: string[];
+}) {
+  const set = (patch: Partial<Result>) => onChange({ ...r, ...patch });
+  const pick = (cols: string[]) => cols.map((c) => ({ value: c, label: c }));
+  const autoMain = answers.at(-1) ?? "";
+  return (
+    <Stack gap="md">
+      <div role="radiogroup" aria-label={t("Show the result as")} className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {shapes().map((s) => {
+          const on = r.shape === s.id;
+          return (
+            <UnstyledButton key={s.id} role="radio" aria-checked={on} onClick={() => set({ shape: s.id })}
+              className={`rounded-md border p-3 text-left transition-colors ${on ? "border-[var(--mantine-color-teal-6)] bg-[var(--mantine-color-teal-light)]" : "border-[var(--mantine-color-default-border)] hover:bg-[var(--mantine-color-default-hover)]"}`}>
+              <Group gap="xs" wrap="nowrap" align="flex-start">
+                <ThemeIcon size={30} radius="md" variant={on ? "filled" : "light"} className="hidden shrink-0 sm:flex"><s.icon size={18} /></ThemeIcon>
+                <div className="min-w-0">
+                  <Text size="sm" fw={650} lh={1.3} className="break-words">{s.name}</Text>
+                  <Text size="xs" c="dimmed" lh={1.3}>{s.hint}</Text>
+                </div>
+              </Group>
+            </UnstyledButton>
+          );
+        })}
+      </div>
+
+      <Settings>
+        {r.shape === "ranked" && <>
+          <Select label={t("Rank by")} placeholder={t("Pick a number")} data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable required />
+          <SegmentedControl value={r.ascending ? "low" : "high"} onChange={(v) => set({ ascending: v === "low" })} className="self-end"
+            data={[{ value: "high", label: t("Highest first") }, { value: "low", label: t("Lowest first") }]} />
+          <Select label={t("Rank within each")} description={t("Optional: a separate ranking for each region, team…")} placeholder={t("One ranking")} clearable data={pick(listColumns)} value={r.groupBy || null} onChange={(v) => set({ groupBy: v ?? "" })} searchable />
+          <NumberInput label={t("Keep the top")} description={t("0 keeps every row.")} min={0} value={r.top} onChange={(v) => set({ top: typeof v === "number" ? v : 0 })} />
+        </>}
+        {r.shape === "summary" && <>
+          <Select label={t("Sum up for each")} placeholder={t("All rows together")} clearable data={pick(all)} value={r.groupBy || null} onChange={(v) => set({ groupBy: v ?? "" })} searchable />
+          <div />
+        </>}
+        {r.shape === "alerts" && <>
+          <Select label={t("Most urgent first by")} description={t("Optional")} placeholder={t("In list order")} clearable data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable />
+          <SegmentedControl value={r.ascending ? "low" : "high"} onChange={(v) => set({ ascending: v === "low" })} className="self-end" disabled={!r.by}
+            data={[{ value: "high", label: t("Highest first") }, { value: "low", label: t("Lowest first") }]} />
+        </>}
+        {(r.shape === "assign" || r.shape === "plan") && <>
+          <Select label={t("Put first")} description={t("Rows with the most of this are given out first.")} placeholder={t("In list order")} clearable data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable />
+          <Select label={t("Match people by")} description={t("Optional: each person only takes rows with their value, such as their region.")} placeholder={t("Anyone takes any row")} clearable data={pick(all)} value={r.matchColumn || null} onChange={(v) => set({ matchColumn: v ?? "" })} searchable />
+        </>}
+        {r.shape === "plan" && <>
+          <TextInput type="date" label={t("Start on")} description={t("Empty starts tomorrow.")} value={r.start} onChange={(e) => set({ start: e.currentTarget.value })} />
+          <Group grow gap="sm">
+            <NumberInput label={t("Days")} min={1} max={60} value={r.days} onChange={(v) => set({ days: typeof v === "number" ? v : 5 })} />
+            <NumberInput label={t("Rows a day each")} min={1} max={200} value={r.perDay} onChange={(v) => set({ perDay: typeof v === "number" ? v : 8 })} />
+          </Group>
+          <Stack gap={4} className="sm:col-span-2">
+            <Text size="sm" fw={500}>{t("Working days")}</Text>
+            <Chip.Group multiple value={r.weekdays.map(String)} onChange={(v) => set({ weekdays: v.map(Number).sort() })}>
+              <Group gap={6}>{weekdays.map((d, i) => <Chip key={i} value={String(i)} size="sm">{d}</Chip>)}</Group>
+            </Chip.Group>
+          </Stack>
+        </>}
+        {r.shape === "recommend" && <>
+          <Select label={t("What to recommend")} description={t("The column with each item: a product, a course…")} placeholder={t("Pick a column")} data={pick(all)} value={r.item || null} onChange={(v) => set({ item: v ?? "" })} searchable required />
+          <Select label={t("Best by")} placeholder={t("Pick a number")} data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable required />
+          <NumberInput label={t("How many for each")} min={1} max={100} value={r.top || 3} onChange={(v) => set({ top: typeof v === "number" ? v : 3 })} />
+        </>}
+        {r.shape === "timeline" && <>
+          <Select label={t("Each row's date")} placeholder={t("Pick a column")} data={pick(listColumns)} value={r.date || null} onChange={(v) => set({ date: v ?? "" })} searchable required />
+          <Select label={t("Number to follow")} placeholder={autoMain ? t("The answer: {name}", { name: r.main || autoMain }) : t("Pick a number")} clearable data={pick(all)} value={r.value || null} onChange={(v) => set({ value: v ?? "" })} searchable />
+          <Group grow gap="sm">
+            <Select label={t("By")} allowDeselect={false} value={r.every} onChange={(v) => set({ every: v ?? "week" })}
+              data={[{ value: "day", label: t("Day") }, { value: "week", label: t("Week") }, { value: "month", label: t("Month") }]} />
+            <NumberInput label={t("How far ahead")} min={1} max={52} value={r.ahead} onChange={(v) => set({ ahead: typeof v === "number" ? v : 4 })} />
+          </Group>
+        </>}
+        {r.shape === "groups" && <>
+          <MultiSelect label={t("Group by these numbers")} placeholder={r.using.length ? undefined : t("Pick one or more")} data={pick(all)} value={r.using} onChange={(v) => set({ using: v })} searchable required />
+          <NumberInput label={t("How many groups")} min={2} max={12} value={r.count} onChange={(v) => set({ count: typeof v === "number" ? v : 3 })} />
+        </>}
+      </Settings>
+
+      {r.shape === "summary" && <Sums value={r.sums} columns={all} onChange={(sums) => set({ sums })} />}
+      {r.shape === "alerts" && <Rules value={r.rules} columns={all} onChange={(rules) => set({ rules })} />}
+      {(r.shape === "assign" || r.shape === "plan") && <People value={r.people} matching={!!r.matchColumn} onChange={(people) => set({ people })} />}
+
+      <Settings title={t("For every result")}>
+        <Select label={t("Each row's id")} description={needsKey(r.shape) ? t("Needed for this result.") : t("Optional. Apps and people look rows up by it.")}
+          placeholder={t("No id")} clearable={!needsKey(r.shape)} data={pick(listColumns)} value={r.key || null} onChange={(v) => set({ key: v ?? "" })} searchable required={needsKey(r.shape)} />
+        <Select label={t("The answer")} description={t("Shown first, and named for apps.")} placeholder={autoMain ? t("{name} (the last one)", { name: autoMain }) : t("Ask a question first")} clearable
+          data={pick(answers)} value={r.main || null} onChange={(v) => set({ main: v ?? "" })} searchable />
+        {!["summary", "recommend", "timeline"].includes(r.shape) && (
+          <MultiSelect className="sm:col-span-2" label={t("Columns to keep")} description={t("Empty keeps every column. The id and the answer are always kept.")}
+            placeholder={r.keep.length ? undefined : t("Every column")} data={pick(all)} value={r.keep} onChange={(v) => set({ keep: v })} searchable clearable />
+        )}
+      </Settings>
+    </Stack>
+  );
+}
+
+function Settings({ title, children }: { title?: string; children: ReactNode }) {
+  const items = (Array.isArray(children) ? children : [children]).flat().filter(Boolean);
+  if (items.length === 0) return null;
+  return (
+    <Stack gap="xs">
+      {title && <Text size="sm" fw={650} c="dimmed" tt="uppercase" lts={0.4}>{title}</Text>}
+      <div className="grid items-start gap-3 sm:grid-cols-2">{children}</div>
+    </Stack>
+  );
+}
+
+const hows = () => [
+  { value: "count", label: t("Count rows") },
+  { value: "sum", label: t("Add up") },
+  { value: "avg", label: t("Average") },
+  { value: "min", label: t("Lowest") },
+  { value: "max", label: t("Highest") },
+];
+
+function Sums({ value, columns, onChange }: { value: Result["sums"]; columns: string[]; onChange: (v: Result["sums"]) => void }) {
+  const setAt = (i: number, p: Partial<Result["sums"][number]>) => onChange(value.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  return (
+    <Stack gap={6}>
+      <Text size="sm" fw={500}>{t("Numbers to work out")}</Text>
+      {value.length === 0 && <Text size="sm" c="dimmed">{t("With none, it counts the rows in each group.")}</Text>}
+      {value.map((s, i) => (
+        <div key={i} className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
+          <Select size="sm" aria-label={t("How")} data={hows()} value={s.how} allowDeselect={false} onChange={(v) => setAt(i, { how: v ?? "sum" })} />
+          <Select size="sm" aria-label={t("Column")} placeholder={t("Pick a column")} disabled={s.how === "count"} data={columns} value={s.column || null} onChange={(v) => setAt(i, { column: v ?? "" })} searchable />
+          <TextInput size="sm" aria-label={t("Name")} placeholder={t("Name it (optional)")} value={s.name} onChange={(e) => setAt(i, { name: e.currentTarget.value })} />
+          <ActionIcon variant="subtle" color="gray" mb={4} aria-label={t("Remove this")} onClick={() => onChange(value.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon>
+        </div>
+      ))}
+      <Group><Button variant="subtle" size="compact-sm" leftSection={<IconPlus size={14} />} onClick={() => onChange([...value, { name: "", how: "sum", column: "" }])}>{t("Add a number")}</Button></Group>
+    </Stack>
+  );
+}
+
+function Rules({ value, columns, onChange }: { value: Result["rules"]; columns: string[]; onChange: (v: Result["rules"]) => void }) {
+  const setAt = (i: number, p: Partial<Result["rules"][number]>) => onChange(value.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  return (
+    <Stack gap={6}>
+      <Text size="sm" fw={500}>{t("Flag a row when")}</Text>
+      {value.map((r, i) => (
+        <div key={i} className="grid items-end gap-2 sm:grid-cols-[1fr_auto_0.8fr_0.7fr_auto]">
+          <Select size="sm" aria-label={t("Column")} placeholder={t("Pick a column")} searchable data={columns} value={r.column || null} onChange={(v) => setAt(i, { column: v ?? "" })} />
+          <Select size="sm" aria-label={t("Compare")} data={opNames()} value={r.op} onChange={(v) => setAt(i, { op: v ?? "over" })} allowDeselect={false} w={110} />
+          <TextInput size="sm" aria-label={t("Value")} placeholder={r.op === "equal" || r.op === "not" ? t("yes") : "80%"} value={r.value} onChange={(e) => setAt(i, { value: e.currentTarget.value })} />
+          <TextInput size="sm" aria-label={t("Why")} placeholder={t("Why: Likely to fail")} value={r.label} onChange={(e) => setAt(i, { label: e.currentTarget.value })} />
+          <ActionIcon variant="subtle" color="gray" mb={4} aria-label={t("Remove this rule")} onClick={() => onChange(value.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon>
+        </div>
+      ))}
+      <Group><Button variant="subtle" size="compact-sm" leftSection={<IconPlus size={14} />} onClick={() => onChange([...value, { label: "", column: "", op: "over", value: "" }])}>{t("Add a rule")}</Button></Group>
+    </Stack>
+  );
+}
+
+// People takes who rows are given to: typed one by one, or pasted one a
+// line as "name, value to match, most rows".
+function People({ value, matching, onChange }: { value: Result["people"]; matching: boolean; onChange: (v: Result["people"]) => void }) {
+  const setAt = (i: number, p: Partial<Result["people"][number]>) => onChange(value.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const paste = (text: string) => {
+    const rows = text.split(/\r?\n/).map((l) => l.split(/[,\t]/).map((x) => x.trim())).filter((p) => p[0]);
+    if (rows.length < 2) return false;
+    onChange([...value.filter((p) => p.name), ...rows.map(([name, match, limit]) => ({ name: name!, match: match ?? "", limit: Number(limit) || 0 }))]);
+    return true;
+  };
+  return (
+    <Stack gap={6}>
+      <Group justify="space-between">
+        <Text size="sm" fw={500}>{value.length === 1 ? t("1 person") : t("{n} people", { n: value.length })}</Text>
+        <Text size="xs" c="dimmed">{t("Paste a list into a name: one person a line.")}</Text>
+      </Group>
+      {value.map((p, i) => (
+        <div key={i} className="grid items-end gap-2 sm:grid-cols-[1.2fr_1fr_0.6fr_auto]">
+          <TextInput size="sm" aria-label={t("Name")} placeholder={t("Name")} value={p.name}
+            onChange={(e) => setAt(i, { name: e.currentTarget.value })}
+            onPaste={(e) => { if (paste(e.clipboardData.getData("text"))) e.preventDefault(); }} />
+          <TextInput size="sm" aria-label={t("Takes rows with")} placeholder={matching ? t("Takes rows with…") : t("Match by a column first")} disabled={!matching} value={p.match} onChange={(e) => setAt(i, { match: e.currentTarget.value })} />
+          <NumberInput size="sm" aria-label={t("At most")} placeholder={t("No limit")} min={0} value={p.limit || ""} onChange={(v) => setAt(i, { limit: typeof v === "number" ? v : 0 })} />
+          <ActionIcon variant="subtle" color="gray" mb={4} aria-label={t("Remove {name}", { name: p.name || t("this person") })} onClick={() => onChange(value.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon>
+        </div>
+      ))}
+      <Group><Button variant="subtle" size="compact-sm" leftSection={<IconPlus size={14} />} onClick={() => onChange([...value, { name: "", match: "", limit: 0 }])}>{t("Add a person")}</Button></Group>
+    </Stack>
+  );
+}
+
+// resultReady says what's missing before a result can be made, or "".
+export function resultMissing(r: Result): string {
+  switch (r.shape) {
+    case "ranked": if (!r.by) return t("Pick what to rank by."); break;
+    case "alerts": if (r.rules.length === 0) return t("Add a rule that flags rows."); if (r.rules.some((x) => !x.column || !x.label)) return t("Give each rule a column and why it flags."); break;
+    case "assign": case "plan": if (r.people.filter((p) => p.name.trim()).length === 0) return t("Add the people who take the rows."); break;
+    case "recommend": if (!r.key || !r.item || !r.by) return t("Pick the id, what to recommend and what's best."); break;
+    case "timeline": if (!r.key || !r.date) return t("Pick the id and each row's date."); break;
+    case "groups": if (r.using.length === 0) return t("Pick the numbers to group by."); break;
+  }
+  return "";
+}
+
+export const shapeIcon = (shape: string): Icon => shapes().find((s) => s.id === shape)?.icon ?? IconSitemap;

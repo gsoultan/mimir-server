@@ -1,7 +1,7 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Button, Card, Group, List, Progress, Select, SimpleGrid, Stack, Switch, Text, Title } from "@mantine/core";
+import { ActionIcon, Alert, Button, Card, Group, List, Progress, Select, SimpleGrid, Stack, Switch, Text, Title, Tooltip } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconRoute, IconSchool, IconTrash, IconUpload } from "@tabler/icons-react";
+import { IconAlertCircle, IconPin, IconPinFilled, IconRoute, IconSchool, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -12,6 +12,7 @@ import { allVisitQueries, getVisitForecast, whoAmI } from "../../../../api/queri
 import { CsvDrop, type CsvFile } from "../../../../components/CsvDrop";
 import { andList, DaysOffPreview } from "../../../../components/DaysOff";
 import { ForecastProof } from "../../../../components/ForecastProof";
+import { HowItWorks } from "../../../../components/HowItWorks";
 import { AnchorLink, ButtonLink } from "../../../../components/links";
 import { Page } from "../../../../components/Page";
 import { UsedBy } from "../../../../components/UsedBy";
@@ -19,6 +20,7 @@ import { StatTile, StatusPill } from "../../../../components/ui";
 import { ago, percent } from "../../../../lib/format";
 import { forecastState, forecastTeaching, forecastTone } from "../../../../lib/forecasts";
 import { forecastKey, useUsedBy } from "../../../../lib/usedby";
+import { usePins } from "../../../../lib/solutions";
 import { historyChoices } from "../../../../lib/visits";
 import { locale, t } from "../../../../i18n";
 
@@ -51,12 +53,14 @@ function ForecastPage() {
   const history = useMutation(VisitService.method.setVisitForecastHistory, { onSuccess: refresh });
   const remove = useMutation(VisitService.method.deleteVisitForecast, {
     onSuccess: async () => {
-      await navigate({ to: "/models" });
+      await navigate({ to: "/solutions" });
       queryClient.removeQueries({ queryKey: getVisitForecast(id).queryKey });
       await refresh();
       notifications.show({ message: t("{name} was deleted.", { name: f.name }) });
     },
   });
+  const pins = usePins();
+  const pinned = pins.pinned("forecast", f.id);
   const busy = forecastTeaching(f);
   const error = teach.error ?? repeat.error ?? history.error ?? remove.error;
   const fromDB = f.source === "database";
@@ -64,16 +68,24 @@ function ForecastPage() {
   return (
     <Page
       title={f.name}
-      crumbs={[{ label: t("Models"), to: "/models" }, { label: f.name }]}
+      crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: f.name }]}
       badge={<StatusPill tone={forecastTone(f)}>{f.ready && !busy ? t("Ready") : busy ? t("Learning") : t("Not taught")}</StatusPill>}
       intro={<>{t("Order forecast from {source}", { source: fromDB ? f.sourceDetail : t("uploaded files") })}{found.from ? t(" · orders from {from} to {to}", { from: found.from, to: found.to }) : ""}</>}
-      actions={canChange && (
+      actions={(
         <Group gap="xs">
+          <Tooltip label={pinned ? t("Unpin from the menu") : t("Pin to the menu")}>
+            <ActionIcon size={36} variant={pinned ? "light" : "default"} aria-pressed={pinned} loading={pins.busy}
+              aria-label={pinned ? t("Unpin {name} from the menu", { name: f.name }) : t("Pin {name} to the menu", { name: f.name })}
+              onClick={() => pins.toggle("forecast", f.id)}>{pinned ? <IconPinFilled size={18} /> : <IconPin size={18} />}</ActionIcon>
+          </Tooltip>
+          <HowItWorks kind="forecast" />
+          {canChange && <>
           {f.ready && <ButtonLink to="/visits/new" search={{ forecast: f.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits with it")}</ButtonLink>}
           <Button variant={f.ready ? "default" : "filled"} leftSection={<IconSchool size={18} />} disabled={busy || !!found.problem} loading={teach.isPending}
             onClick={() => teach.mutate({ id })}>{f.teaches > 0 ? t("Teach again") : t("Teach it")}</Button>
           <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} loading={remove.isPending}
             onClick={() => window.confirm(t("Delete {name}? Plans ranked by it will stop until you pick another.", { name: f.name })) && remove.mutate({ id })}>{t("Delete")}</Button>
+          </>}
         </Group>
       )}
     >

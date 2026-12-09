@@ -29,5 +29,5 @@ func (p *SolutionPin) Schema(t *storm.Table) {
 	t.PrimaryKey(&p.User, &p.Kind, &p.Ref)
 	t.Col(&p.User).OnDelete(storm.Cascade).NoIndex() // the key's first column
 	t.Col(&p.Ref).Default("''")
-	t.Check(storm.RawSQL(`kind IN ('own', 'visits', 'documents', 'ask')`))
+	t.Check(storm.RawSQL(`kind IN ('own', 'forecast', 'visits', 'documents', 'ask')`))
 }

@@ -1,5 +1,5 @@
 import { Badge, Card, Group, SimpleGrid, Text, ThemeIcon, Title } from "@mantine/core";
-import { IconArrowRight, IconFileText, IconMessageQuestion, IconRoute, IconSparkles, type Icon } from "@tabler/icons-react";
+import { IconArrowRight, IconChartLine, IconFileText, IconMessageQuestion, IconRoute, IconSparkles, type Icon } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
@@ -40,6 +40,13 @@ function NewSolution() {
       )}
       <Title order={3} fz="lg">{t("Ready-made")}</Title>
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
+        {canMake && (
+          <Link to="/visits/forecasts/new" className="text-inherit no-underline">
+            <ReadyCard icon={IconChartLine} title={t("Forecast orders")} kind={t("Sales")}
+              hint={t("Who will order in the coming days and how much, from your order history. It teaches two models and puts their answers together.")}
+              uses={t("Needs order history; visit plans and your own solutions can use it")} />
+          </Link>
+        )}
         <Link to="/visits/new" className="text-inherit no-underline">
           <ReadyCard icon={IconRoute} title={t("Plan visits")} kind={t("Sales")}
             hint={t("A route for each salesperson: who to visit, in what order, each day.")}

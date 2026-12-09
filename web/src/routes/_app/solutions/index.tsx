@@ -4,20 +4,21 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
-import { listCollections, listModels, listSolutionPins, listSolutions, listVisitPlans, whoAmI } from "../../../api/queries";
+import { listCollections, listModels, listSolutionPins, listSolutions, listVisitForecasts, listVisitPlans, whoAmI } from "../../../api/queries";
 import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { StatusPill } from "../../../components/ui";
 import { t } from "../../../i18n";
 import { kindColor, SolutionLinkTo, solutionKinds, usePins, useSolutions, type Solution } from "../../../lib/solutions";
 
-const search = z.object({ kind: z.enum(["own", "visits", "documents", "ask"]).optional(), q: z.string().optional() });
+const search = z.object({ kind: z.enum(["own", "forecast", "visits", "documents", "ask"]).optional(), q: z.string().optional() });
 
 export const Route = createFileRoute("/_app/solutions/")({
   validateSearch: search,
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(listSolutions),
     context.queryClient.ensureQueryData(listVisitPlans),
+    context.queryClient.ensureQueryData(listVisitForecasts),
     context.queryClient.ensureQueryData(listCollections),
     context.queryClient.ensureQueryData(listModels),
     context.queryClient.ensureQueryData(listSolutionPins),

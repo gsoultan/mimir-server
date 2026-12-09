@@ -1,7 +1,7 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Button, Card, Group, Progress, SimpleGrid, Stack, Table, Text, Title, Tooltip } from "@mantine/core";
+import { ActionIcon, Alert, Button, Card, Group, Menu, Popover, Progress, SimpleGrid, Stack, Text, TextInput, Title, Tooltip } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconApi, IconDownload, IconPencil, IconPin, IconPinFilled, IconPlayerPlay, IconPlayerStop, IconTrash } from "@tabler/icons-react";
+import { IconAlertCircle, IconApi, IconDots, IconPencil, IconPin, IconPinFilled, IconPlayerPlay, IconPlayerStop, IconSearch, IconTrash } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -9,19 +9,18 @@ import { useState } from "react";
 import { message } from "../../../api/client";
 import { SolutionService } from "../../../api/gen/mimir/v1/solution_pb";
 import { JobStatus } from "../../../api/gen/mimir/v1/training_pb";
-import { getSolution, listSolutions, whoAmI } from "../../../api/queries";
+import { getSolution, listSolutionRuns, listSolutions, whoAmI } from "../../../api/queries";
 import { HowItWorks } from "../../../components/HowItWorks";
-import { ButtonLink } from "../../../components/links";
+import { MenuLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
+import { shapeTitle, SolutionResultView } from "../../../components/SolutionResult";
+import { DownloadMenu, resultsURL, RunOnList, SolutionRuns } from "../../../components/SolutionRuns";
 import { TrySolutionAPI } from "../../../components/TrySolutionAPI";
 import { StatTile, StatusPill } from "../../../components/ui";
 import { ago } from "../../../lib/format";
-import { builtSteps, isAdded } from "../../../lib/builtSteps";
+import { builtSteps } from "../../../lib/builtSteps";
 import { builtStatus, builtWaiting, usePins } from "../../../lib/solutions";
 import { t } from "../../../i18n";
-
-const solutionResultsURL = (id: string) => `/api/solutions/${id}/results`;
-
 export const Route = createFileRoute("/_app/solutions/$id")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(getSolution(params.id)),
   errorComponent: ({ error }) => (
@@ -41,9 +40,11 @@ function SolutionPage() {
   const { data } = useSuspenseQuery({ ...getSolution(id), refetchInterval: (q) => (q.state.data?.solution && builtWaiting(q.state.data.solution) ? 1500 : false) });
   const s = data.solution!;
   const [tryAPI, setTryAPI] = useState(false);
+  const [allRows, setAllRows] = useState(false);
   const pins = usePins();
   const refresh = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: getSolution(id).queryKey }),
+    queryClient.invalidateQueries({ queryKey: listSolutionRuns(id).queryKey }),
     queryClient.invalidateQueries({ queryKey: listSolutions.queryKey }),
   ]);
   const run = useMutation(SolutionService.method.runSolution, { onSuccess: refresh });
@@ -57,15 +58,21 @@ function SolutionPage() {
     },
   });
   const error = run.error ?? cancel.error ?? remove.error;
+  const latest = s.latest;
+  const result = s.result;
   const busy = builtWaiting(s);
+  const running = latest?.status === JobStatus.RUNNING;
   const st = builtStatus(s);
   const pinned = pins.pinned("own", s.id);
   const qs = s.steps?.questions ?? [];
-
-  // The table shows the list's first two columns, then every answer.
-  const own = s.columns.map((c, i) => ({ c, i })).filter((x) => !isAdded(s.steps, x.c));
-  const added = s.columns.map((c, i) => ({ c, i })).filter((x) => isAdded(s.steps, x.c));
-  const show = [...own.slice(0, 2), ...added];
+  const shape = s.steps?.result?.shape || "table";
+  const shaped = shape !== "table" || (s.steps?.result?.keep ?? []).length > 0;
+  // The newest run failed or stopped after an older one finished: the
+  // result shown is the older one's.
+  // Long lists show 25 rows at first; plans, summaries and
+  // recommendations show all they have, since they read as a whole.
+  const cut = ["table", "ranked", "alerts", "assign", "timeline", "groups"].includes(shape);
+  const older = !!result && !!latest && latest.id !== result.id && !busy;
 
   return (
     <Page
@@ -87,51 +94,113 @@ function SolutionPage() {
           </Tooltip>
           <HowItWorks kind="own" custom={builtSteps(s)} />
           <Button variant="default" leftSection={<IconApi size={18} />} onClick={() => setTryAPI(true)}>{t("Try the API")}</Button>
-          {s.resultBytes > 0n && <Button component="a" href={solutionResultsURL(s.id)} download leftSection={<IconDownload size={18} />}>{t("Download results")}</Button>}
+          {result && result.resultBytes > 0n && <DownloadMenu url={resultsURL(s.id)} shaped={shaped} />}
           {canChange && (busy
             ? <Button variant="default" color="red" leftSection={<IconPlayerStop size={18} />} loading={cancel.isPending} onClick={() => cancel.mutate({ id })}>{t("Stop")}</Button>
             : <Button variant="default" leftSection={<IconPlayerPlay size={18} />} loading={run.isPending} onClick={() => run.mutate({ id })}>{t("Run again")}</Button>)}
-          {canChange && <ButtonLink variant="default" to="/solutions/build" search={{ id }} leftSection={<IconPencil size={18} />} disabled={s.status === JobStatus.RUNNING}>{t("Change")}</ButtonLink>}
-          {canChange && <Button variant="subtle" color="red" leftSection={<IconTrash size={16} />} disabled={s.status === JobStatus.RUNNING} loading={remove.isPending}
-            onClick={() => window.confirm(t("Delete {name} and its results?", { name: s.name })) && remove.mutate({ id })}>{t("Delete")}</Button>}
+          {canChange && (
+            <Menu position="bottom-end" withinPortal>
+              <Menu.Target><ActionIcon size={36} variant="default" aria-label={t("More for {name}", { name: s.name })}><IconDots size={18} /></ActionIcon></Menu.Target>
+              <Menu.Dropdown>
+                <MenuLink to="/solutions/build" search={{ id }} leftSection={<IconPencil size={16} />} disabled={running}>{t("Change")}</MenuLink>
+                <Menu.Item color="red" leftSection={<IconTrash size={16} />} disabled={running}
+                  onClick={() => window.confirm(t("Delete {name} and its results?", { name: s.name })) && remove.mutate({ id })}>{t("Delete")}</Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          )}
         </Group>
       }
     >
       {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
-      {s.error && <Alert color="red" icon={<IconAlertCircle />} title={t("The last run stopped")}>{s.error}</Alert>}
-      {s.status === JobStatus.RUNNING && s.rows > 0n && <Progress value={(Number(s.done) / Number(s.rows)) * 100} animated aria-label={t("How far it is")} />}
-      {s.rows > 0n && (
-        <SimpleGrid cols={3} spacing={{ base: "xs", sm: "md" }}>
-          <StatTile value={Number(s.done).toLocaleString()} label={t("rows answered")} hint={t("of {n}", { n: Number(s.rows).toLocaleString() })} />
-          <StatTile value={Number(s.failed).toLocaleString()} label={t("rows that need a look")} hint={s.failed > 0n ? t("The problem column says why") : undefined} />
-          <StatTile value={String(s.runs)} label={s.runs === 1 ? t("run") : t("runs")} hint={s.endTime ? t("Last {endTime}", { endTime: ago(s.endTime) }) : undefined} />
+      {latest?.error && !busy && <Alert color="red" icon={<IconAlertCircle />} title={t("The last run stopped")}>{latest.error}{older && " " + t("The result below is from the run before.")}</Alert>}
+      {busy && latest && (
+        <Card withBorder padding="md">
+          <Group justify="space-between" mb={6}>
+            <Text size="sm" fw={600}>{latest.status === JobStatus.QUEUED ? t("Waiting to run") : t("Answering your rows")}</Text>
+            {latest.rows > 0n && <Text size="sm" c="dimmed" className="tabular-nums">{t("{done} of {rows}", { done: latest.done.toLocaleString(), rows: latest.rows.toLocaleString() })}</Text>}
+          </Group>
+          <Progress value={latest.rows > 0n ? (Number(latest.done) / Number(latest.rows)) * 100 : 0} animated aria-label={t("How far it is")} />
+        </Card>
+      )}
+      {result && (
+        <SimpleGrid cols={{ base: 2, sm: 4 }} spacing={{ base: "xs", sm: "md" }}>
+          <StatTile value={Number(result.done).toLocaleString()} label={t("rows answered")} hint={t("of {n}", { n: Number(result.rows).toLocaleString() })} />
+          <StatTile value={Number(result.failed).toLocaleString()} label={t("rows that need a look")} hint={result.failed > 0n ? t("The problem column says why") : undefined} />
+          <StatTile value={Number(result.results).toLocaleString()} label={result.results === 1n ? t("row in the result") : t("rows in the result")} hint={shapeTitle(shape)} />
+          <StatTile value={result.keys > 0n ? Number(result.keys).toLocaleString() : "–"} label={t("ids to look up")} hint={result.endTime ? t("Last {endTime}", { endTime: ago(result.endTime) }) : undefined} />
         </SimpleGrid>
       )}
       <Card withBorder padding="lg" radius="lg">
-        <Group justify="space-between" mb="sm">
-          <Title order={3} fz="lg">{t("Results")}</Title>
-          {data.sample.length > 0 && <Text size="sm" c="dimmed">{t("The first {n} rows. Download the results for all of them.", { n: data.sample.length })}</Text>}
+        <Group justify="space-between" mb="md" gap="xs">
+          <div>
+            <Title order={3} fz="lg">{shapeTitle(shape)}</Title>
+            {data.sample.length > 0 && result && (
+              <Text size="sm" c="dimmed">
+                {BigInt(data.sample.length) < result.results
+                  ? t("The first {n} of {total} rows. Download them all, or look one up by its id.", { n: data.sample.length, total: result.results.toLocaleString() })
+                  : t("Made {when} from {source}.", { when: ago(result.endTime), source: result.source === "upload" ? t("a list sent to it") : t("its saved list") })}
+              </Text>
+            )}
+          </div>
+          {result && result.keys > 0n && <IdLookup solutionId={s.id} keyName={s.steps?.result?.key ?? ""} />}
         </Group>
-        {data.sample.length === 0
+        {!result || (data.sample.length === 0 && result.results === 0n && shape === "table")
           ? <Text c="dimmed">{busy ? t("Answering your rows. Results show here when it's done.") : t("No results yet. Run it to answer your rows.")}</Text>
-          : (
-            <Table.ScrollContainer minWidth={560}>
-              <Table fz="sm" striped highlightOnHover>
-                <Table.Thead><Table.Tr>{show.map(({ c, i }) => <Table.Th key={i} className="whitespace-nowrap">{c}</Table.Th>)}</Table.Tr></Table.Thead>
-                <Table.Tbody>
-                  {data.sample.map((r, j) => (
-                    <Table.Tr key={j}>
-                      {show.map(({ c, i }) => <Table.Td key={i} className={isAdded(s.steps, c) ? (c === "problem" ? "text-[var(--mantine-color-red-7)]" : "font-semibold") : undefined}>{r.values[i]}</Table.Td>)}
-                    </Table.Tr>
-                  ))}
-                </Table.Tbody>
-              </Table>
-            </Table.ScrollContainer>
-          )}
+          : <>
+            <SolutionResultView result={s.steps?.result} data={{ columns: result.columns, rows: (allRows || !cut ? data.sample : data.sample.slice(0, 25)).map((r) => r.values), notes: result.notes }} steps={s.steps} />
+            {cut && data.sample.length > 25 && (
+              <Group justify="center" mt="sm">
+                <Button variant="subtle" onClick={() => setAllRows((v) => !v)}>{allRows ? t("Show fewer") : t("Show {n} rows", { n: data.sample.length })}</Button>
+              </Group>
+            )}
+          </>}
       </Card>
-      <Stack gap={0}>
-        <TrySolutionAPI solution={s} sample={data.sample[0]?.values} opened={tryAPI} onClose={() => setTryAPI(false)} />
-      </Stack>
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto]">
+        <SolutionRuns solutionId={s.id} shaped={shaped} latest={latest} />
+        {canChange && <div className="lg:pt-10"><RunOnList solutionId={s.id} onStarted={() => void refresh()} /></div>}
+      </div>
+      <TrySolutionAPI solution={s} sample={data.sample[0]?.values} opened={tryAPI} onClose={() => setTryAPI(false)} />
     </Page>
+  );
+}
+
+// IdLookup finds one id's rows in the newest result, as apps do with the
+// per-id API.
+function IdLookup({ solutionId, keyName }: { solutionId: string; keyName: string }) {
+  const [key, setKey] = useState("");
+  const [open, setOpen] = useState(false);
+  const look = useMutation(SolutionService.method.lookupSolution);
+  const res = look.data;
+  const found = res?.found[0];
+  return (
+    <Popover opened={open} onChange={setOpen} position="bottom-end" width={420} withinPortal shadow="md">
+      <Popover.Target>
+        <Button variant="light" leftSection={<IconSearch size={16} />} onClick={() => setOpen((o) => !o)}>{t("Look up an id")}</Button>
+      </Popover.Target>
+      <Popover.Dropdown>
+        <form onSubmit={(e) => { e.preventDefault(); if (key.trim()) look.mutate({ id: solutionId, keys: [key.trim()] }); }}>
+          <Group gap="xs" align="flex-end" wrap="nowrap">
+            <TextInput label={t("{column} to find", { column: keyName || t("Id") })} value={key} onChange={(e) => setKey(e.currentTarget.value)} className="flex-1" data-autofocus />
+            <Button type="submit" loading={look.isPending} disabled={!key.trim()}>{t("Find")}</Button>
+          </Group>
+        </form>
+        {look.error && <Alert mt="sm" color="red" icon={<IconAlertCircle />}>{message(look.error)}</Alert>}
+        {res && !found && <Text mt="sm" size="sm" c="dimmed">{t("{key} isn't in the newest result.", { key: res.missing[0] ?? key })}</Text>}
+        {found && (
+          <Stack gap="xs" mt="sm" mah={360} className="overflow-auto">
+            {found.rows.map((row, i) => (
+              <Card key={i} withBorder padding="xs" radius="md">
+                {res!.columns.map((c) => (
+                  <Group key={c} justify="space-between" gap="sm" wrap="nowrap">
+                    <Text size="xs" c="dimmed" className="shrink-0">{c}</Text>
+                    <Text size="sm" fw={c === res!.columns[0] ? 650 : 500} className="truncate text-right">{row.fields[c]}</Text>
+                  </Group>
+                ))}
+              </Card>
+            ))}
+          </Stack>
+        )}
+      </Popover.Dropdown>
+    </Popover>
   );
 }

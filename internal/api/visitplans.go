@@ -58,6 +58,7 @@ type planSources struct {
 	plan        store.VisitPlan
 	model       *store.Model
 	forecast    *planForecast
+	solution    *store.Solution
 	customers   []byte
 	salespeople []store.PlanSalesperson
 	// keepSalespeople is the salespeople table to keep for a run, when
@@ -125,6 +126,16 @@ func (s *Service) planSettings(ctx context.Context, msg *mimirv1.VisitPlanSettin
 			return planSources{}, connect.NewError(connect.CodeFailedPrecondition, errors.New(why))
 		}
 		out.forecast, set.ForecastID = f, fc.ID
+	}
+	if id := msg.GetSolutionId(); id != "" {
+		if msg.GetModelId() != "" || msg.GetForecastId() != "" {
+			return planSources{}, invalid("Rank by a model, a forecast or a solution: just one.")
+		}
+		sol, err := s.getSolution(ctx, id)
+		if err != nil {
+			return planSources{}, err
+		}
+		out.solution, set.SolutionID, set.SolutionColumn = &sol, sol.ID, strings.TrimSpace(msg.GetSolutionColumn())
 	}
 	if id := msg.GetModelId(); id != "" {
 		m, err := s.get(ctx, id)
@@ -273,7 +284,7 @@ func (s *Service) SimulateVisitPlan(ctx context.Context, req *connect.Request[mi
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.makePlan(ctx, planInput{settings: src.plan.Settings, model: src.model, forecast: src.forecast, customers: src.customers, salespeople: src.salespeople, daysOff: src.daysOff, now: time.Now()})
+	out, err := s.makePlan(ctx, planInput{settings: src.plan.Settings, model: src.model, forecast: src.forecast, solution: src.solution, customers: src.customers, salespeople: src.salespeople, daysOff: src.daysOff, now: time.Now()})
 	var pf planFailure
 	switch {
 	case errors.As(err, &pf):
@@ -286,6 +297,9 @@ func (s *Service) SimulateVisitPlan(ctx context.Context, req *connect.Request[mi
 	p := src.plan
 	p.Status, p.Summary, p.Created = store.JobSucceeded, out.summary, time.Now()
 	res := &mimirv1.SimulateVisitPlanResponse{Plan: visitPlanProto(p, modelName(src.model), src.source)}
+	if src.solution != nil {
+		res.Plan.SolutionName = src.solution.Name
+	}
 	for _, sp := range out.people {
 		res.Salespeople = append(res.Salespeople, salespersonPlanProto(sp, forecast.English))
 	}
@@ -616,6 +630,12 @@ func (s *Service) getVisitPlan(ctx context.Context, id string) (store.VisitPlan,
 
 func (s *Service) visitPlanProto(ctx context.Context, plan store.VisitPlan) *mimirv1.VisitPlan {
 	out := s.visitPlanProtoBase(ctx, plan)
+	if id := plan.Settings.SolutionID; id != "" {
+		out.SolutionId, out.SolutionName, out.SolutionColumn = id, "a deleted solution", plan.Settings.SolutionColumn
+		if sol, err := s.store.GetSolution(ctx, id); err == nil {
+			out.SolutionName = sol.Name
+		}
+	}
 	if id := plan.Settings.ForecastID; id != "" {
 		out.ForecastId, out.ForecastName = id, "a deleted forecast"
 		if fc, err := s.store.GetVisitForecast(ctx, id); err == nil {
@@ -665,8 +685,8 @@ func visitPlanProto(plan store.VisitPlan, modelName, sourceDetail string) *mimir
 		Unassigned: sum.Unassigned, Unplaced: sum.Unplaced, Failed: sum.Failed, Salespeople: sum.Salespeople,
 		Visits: sum.Visits, Km: sum.Km, Covered: sum.Covered, NeedLook: sum.NeedLook, Warnings: sum.Warnings,
 		CreatedBy: plan.CreatedBy, CreateTime: timestamppb.New(plan.Created), RepeatSeconds: plan.RepeatSeconds, Runs: int32(plan.Runs),
-		UseCustomerColumns: set.UseCustomerColumns,
-		OfferScope:         set.OfferScope, OfferKm: set.OfferKm, OfferBranch: set.OfferBranch, OfferSameKind: set.OfferSameKind,
+		UseCustomerColumns: set.UseCustomerColumns, SolutionId: set.SolutionID, SolutionColumn: set.SolutionColumn,
+		OfferScope: set.OfferScope, OfferKm: set.OfferKm, OfferBranch: set.OfferBranch, OfferSameKind: set.OfferSameKind,
 		DaysOffFrom: set.DaysOffFrom, DaysOffQuery: set.DaysOffQuery, DaysOff: daysOffProto(sum.DaysOff), WorkDays: int32(sum.WorkDays),
 	}
 	for _, d := range set.SkipWeekdays {
@@ -1010,6 +1030,14 @@ func (s *Service) runVisitPlan(ctx context.Context, plan store.VisitPlan) {
 	} else {
 		var model *store.Model
 		var fcast *planForecast
+		var sol *store.Solution
+		if id := plan.Settings.SolutionID; id != "" {
+			if got, err := s.store.GetSolution(ctx, id); err != nil || got.TeamID != plan.TeamID {
+				failure = "The solution that ranks the customers was deleted."
+			} else {
+				sol = &got
+			}
+		}
 		if plan.ModelID != "" {
 			m, err := s.store.Get(ctx, plan.ModelID)
 			if err != nil {
@@ -1050,7 +1078,7 @@ func (s *Service) runVisitPlan(ctx context.Context, plan store.VisitPlan) {
 				return true
 			}
 			var err error
-			out, err = s.makePlan(ctx, planInput{settings: plan.Settings, model: model, forecast: fcast, customers: customers, salespeople: people, daysOff: daysOff, now: time.Now(), progress: progress})
+			out, err = s.makePlan(ctx, planInput{settings: plan.Settings, model: model, forecast: fcast, solution: sol, customers: customers, salespeople: people, daysOff: daysOff, now: time.Now(), progress: progress})
 			var pf planFailure
 			switch {
 			case errors.As(err, &pf):

@@ -14,11 +14,11 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mimir/v1/solution.proto.
  */
 export const file_mimir_v1_solution: GenFile = /*@__PURE__*/
-  fileDesc("ChdtaW1pci92MS9zb2x1dGlvbi5wcm90bxIIbWltaXIudjEiKAoLU29sdXRpb25QaW4SDAoEa2luZBgBIAEoCRILCgNyZWYYAiABKAkiGQoXTGlzdFNvbHV0aW9uUGluc1JlcXVlc3QiPwoYTGlzdFNvbHV0aW9uUGluc1Jlc3BvbnNlEiMKBHBpbnMYASADKAsyFS5taW1pci52MS5Tb2x1dGlvblBpbiI4ChJQaW5Tb2x1dGlvblJlcXVlc3QSIgoDcGluGAEgASgLMhUubWltaXIudjEuU29sdXRpb25QaW4iOgoTUGluU29sdXRpb25SZXNwb25zZRIjCgRwaW5zGAEgAygLMhUubWltaXIudjEuU29sdXRpb25QaW4iOgoUVW5waW5Tb2x1dGlvblJlcXVlc3QSIgoDcGluGAEgASgLMhUubWltaXIudjEuU29sdXRpb25QaW4iPAoVVW5waW5Tb2x1dGlvblJlc3BvbnNlEiMKBHBpbnMYASADKAsyFS5taW1pci52MS5Tb2x1dGlvblBpbiLCAQoQU29sdXRpb25RdWVzdGlvbhIQCghtb2RlbF9pZBgBIAEoCRINCgVsYWJlbBgCIAEoCRI4CgdtYXRjaGVzGAMgAygLMicubWltaXIudjEuU29sdXRpb25RdWVzdGlvbi5NYXRjaGVzRW50cnkSEgoKbW9kZWxfbmFtZRgEIAEoCRIPCgdhbnN3ZXJzGAUgASgJGi4KDE1hdGNoZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIkgKDFNvbHV0aW9uUnVsZRINCgVsYWJlbBgBIAEoCRIOCgZjb2x1bW4YAiABKAkSCgoCb3AYAyABKAkSDQoFdmFsdWUYBCABKAkiZwoPU29sdXRpb25Db21iaW5lEgwKBG5hbWUYASABKAkSDAoEbWF0aBgCIAEoCRIlCgVydWxlcxgDIAMoCzIWLm1pbWlyLnYxLlNvbHV0aW9uUnVsZRIRCglvdGhlcndpc2UYBCABKAkiawoNU29sdXRpb25TdGVwcxItCglxdWVzdGlvbnMYASADKAsyGi5taW1pci52MS5Tb2x1dGlvblF1ZXN0aW9uEisKCGNvbWJpbmVzGAIgAygLMhkubWltaXIudjEuU29sdXRpb25Db21iaW5lIs4DCghTb2x1dGlvbhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBWFib3V0GAMgASgJEg4KBnNvdXJjZRgEIAEoCRIVCg1zb3VyY2VfZGV0YWlsGAUgASgJEhIKCmRhdGFzZXRfaWQYBiABKAkSJgoFc3RlcHMYByABKAsyFy5taW1pci52MS5Tb2x1dGlvblN0ZXBzEiMKBnN0YXR1cxgIIAEoDjITLm1pbWlyLnYxLkpvYlN0YXR1cxINCgVlcnJvchgJIAEoCRIMCgRyb3dzGAogASgDEgwKBGRvbmUYCyABKAMSDgoGZmFpbGVkGAwgASgDEg8KB2NvbHVtbnMYDSADKAkSFAoMcmVzdWx0X2J5dGVzGA4gASgDEhIKCmNyZWF0ZWRfYnkYDyABKAkSLwoLY3JlYXRlX3RpbWUYECABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCnN0YXJ0X3RpbWUYESABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZF90aW1lGBIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIMCgRydW5zGBMgASgFIi8KDFNvbHV0aW9uUm93cxILCgNjc3YYASABKAwSEgoKZGF0YXNldF9pZBgCIAEoCSIWChRMaXN0U29sdXRpb25zUmVxdWVzdCI+ChVMaXN0U29sdXRpb25zUmVzcG9uc2USJQoJc29sdXRpb25zGAEgAygLMhIubWltaXIudjEuU29sdXRpb24iIAoSR2V0U29sdXRpb25SZXF1ZXN0EgoKAmlkGAEgASgJIloKE0dldFNvbHV0aW9uUmVzcG9uc2USJAoIc29sdXRpb24YASABKAsyEi5taW1pci52MS5Tb2x1dGlvbhIdCgZzYW1wbGUYAiADKAsyDS5taW1pci52MS5Sb3ciZAoUQ2hlY2tTb2x1dGlvblJlcXVlc3QSJAoEcm93cxgBIAEoCzIWLm1pbWlyLnYxLlNvbHV0aW9uUm93cxITCgtzb2x1dGlvbl9pZBgDIAEoCRIRCgltb2RlbF9pZHMYAiADKAkioAEKCE1vZGVsRml0EhAKCG1vZGVsX2lkGAEgASgJEhIKCm1vZGVsX25hbWUYAiABKAkSDAoEZml0cxgDIAEoCBILCgN3aHkYBCABKAkSDQoFcmVhZHMYBSADKAkSDQoFZm91bmQYBiADKAkSDwoHbWlzc2luZxgHIAMoCRITCgtzdWdnZXN0aW9ucxgIIAMoCRIPCgdhbnN3ZXJzGAkgASgJIlgKFUNoZWNrU29sdXRpb25SZXNwb25zZRIPCgdjb2x1bW5zGAEgAygJEgwKBHJvd3MYAiABKAMSIAoEZml0cxgDIAMoCzISLm1pbWlyLnYxLk1vZGVsRml0IncKElRyeVNvbHV0aW9uUmVxdWVzdBIkCgRyb3dzGAEgASgLMhYubWltaXIudjEuU29sdXRpb25Sb3dzEhMKC3NvbHV0aW9uX2lkGAMgASgJEiYKBXN0ZXBzGAIgASgLMhcubWltaXIudjEuU29sdXRpb25TdGVwcyJSChNUcnlTb2x1dGlvblJlc3BvbnNlEg8KB2NvbHVtbnMYASADKAkSGwoEcm93cxgCIAMoCzINLm1pbWlyLnYxLlJvdxINCgVhZGRlZBgDIAEoBSKCAQoVQ3JlYXRlU29sdXRpb25SZXF1ZXN0EgwKBG5hbWUYASABKAkSDQoFYWJvdXQYAiABKAkSJAoEcm93cxgDIAEoCzIWLm1pbWlyLnYxLlNvbHV0aW9uUm93cxImCgVzdGVwcxgEIAEoCzIXLm1pbWlyLnYxLlNvbHV0aW9uU3RlcHMiPgoWQ3JlYXRlU29sdXRpb25SZXNwb25zZRIkCghzb2x1dGlvbhgBIAEoCzISLm1pbWlyLnYxLlNvbHV0aW9uIo4BChVVcGRhdGVTb2x1dGlvblJlcXVlc3QSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRINCgVhYm91dBgDIAEoCRIkCgRyb3dzGAQgASgLMhYubWltaXIudjEuU29sdXRpb25Sb3dzEiYKBXN0ZXBzGAUgASgLMhcubWltaXIudjEuU29sdXRpb25TdGVwcyI+ChZVcGRhdGVTb2x1dGlvblJlc3BvbnNlEiQKCHNvbHV0aW9uGAEgASgLMhIubWltaXIudjEuU29sdXRpb24iIAoSUnVuU29sdXRpb25SZXF1ZXN0EgoKAmlkGAEgASgJIjsKE1J1blNvbHV0aW9uUmVzcG9uc2USJAoIc29sdXRpb24YASABKAsyEi5taW1pci52MS5Tb2x1dGlvbiIjChVDYW5jZWxTb2x1dGlvblJlcXVlc3QSCgoCaWQYASABKAkiPgoWQ2FuY2VsU29sdXRpb25SZXNwb25zZRIkCghzb2x1dGlvbhgBIAEoCzISLm1pbWlyLnYxLlNvbHV0aW9uIiMKFURlbGV0ZVNvbHV0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCSIYChZEZWxldGVTb2x1dGlvblJlc3BvbnNlIkoKFUFuc3dlclNvbHV0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCRIlCgRyb3dzGAIgAygLMhcubWltaXIudjEuU29sdXRpb25JbnB1dCJzCg1Tb2x1dGlvbklucHV0EjMKBmZpZWxkcxgBIAMoCzIjLm1pbWlyLnYxLlNvbHV0aW9uSW5wdXQuRmllbGRzRW50cnkaLQoLRmllbGRzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJUChZBbnN3ZXJTb2x1dGlvblJlc3BvbnNlEg8KB2NvbHVtbnMYASADKAkSKQoHYW5zd2VycxgCIAMoCzIYLm1pbWlyLnYxLlNvbHV0aW9uQW5zd2VyIoYBCg5Tb2x1dGlvbkFuc3dlchI0CgZ2YWx1ZXMYASADKAsyJC5taW1pci52MS5Tb2x1dGlvbkFuc3dlci5WYWx1ZXNFbnRyeRIPCgdwcm9ibGVtGAIgASgJGi0KC1ZhbHVlc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEyyggKD1NvbHV0aW9uU2VydmljZRJVCg1MaXN0U29sdXRpb25zEh4ubWltaXIudjEuTGlzdFNvbHV0aW9uc1JlcXVlc3QaHy5taW1pci52MS5MaXN0U29sdXRpb25zUmVzcG9uc2UiA5ACARJPCgtHZXRTb2x1dGlvbhIcLm1pbWlyLnYxLkdldFNvbHV0aW9uUmVxdWVzdBodLm1pbWlyLnYxLkdldFNvbHV0aW9uUmVzcG9uc2UiA5ACARJQCg1DaGVja1NvbHV0aW9uEh4ubWltaXIudjEuQ2hlY2tTb2x1dGlvblJlcXVlc3QaHy5taW1pci52MS5DaGVja1NvbHV0aW9uUmVzcG9uc2USSgoLVHJ5U29sdXRpb24SHC5taW1pci52MS5UcnlTb2x1dGlvblJlcXVlc3QaHS5taW1pci52MS5UcnlTb2x1dGlvblJlc3BvbnNlElMKDkNyZWF0ZVNvbHV0aW9uEh8ubWltaXIudjEuQ3JlYXRlU29sdXRpb25SZXF1ZXN0GiAubWltaXIudjEuQ3JlYXRlU29sdXRpb25SZXNwb25zZRJTCg5VcGRhdGVTb2x1dGlvbhIfLm1pbWlyLnYxLlVwZGF0ZVNvbHV0aW9uUmVxdWVzdBogLm1pbWlyLnYxLlVwZGF0ZVNvbHV0aW9uUmVzcG9uc2USSgoLUnVuU29sdXRpb24SHC5taW1pci52MS5SdW5Tb2x1dGlvblJlcXVlc3QaHS5taW1pci52MS5SdW5Tb2x1dGlvblJlc3BvbnNlElMKDkNhbmNlbFNvbHV0aW9uEh8ubWltaXIudjEuQ2FuY2VsU29sdXRpb25SZXF1ZXN0GiAubWltaXIudjEuQ2FuY2VsU29sdXRpb25SZXNwb25zZRJTCg5EZWxldGVTb2x1dGlvbhIfLm1pbWlyLnYxLkRlbGV0ZVNvbHV0aW9uUmVxdWVzdBogLm1pbWlyLnYxLkRlbGV0ZVNvbHV0aW9uUmVzcG9uc2USUwoOQW5zd2VyU29sdXRpb24SHy5taW1pci52MS5BbnN3ZXJTb2x1dGlvblJlcXVlc3QaIC5taW1pci52MS5BbnN3ZXJTb2x1dGlvblJlc3BvbnNlEl4KEExpc3RTb2x1dGlvblBpbnMSIS5taW1pci52MS5MaXN0U29sdXRpb25QaW5zUmVxdWVzdBoiLm1pbWlyLnYxLkxpc3RTb2x1dGlvblBpbnNSZXNwb25zZSIDkAIBEkoKC1BpblNvbHV0aW9uEhwubWltaXIudjEuUGluU29sdXRpb25SZXF1ZXN0Gh0ubWltaXIudjEuUGluU29sdXRpb25SZXNwb25zZRJQCg1VbnBpblNvbHV0aW9uEh4ubWltaXIudjEuVW5waW5Tb2x1dGlvblJlcXVlc3QaHy5taW1pci52MS5VbnBpblNvbHV0aW9uUmVzcG9uc2VCN1o1Z2l0aHViLmNvbS9nc291bHRhbi9taW1pci1zZXJ2ZXIvZ2VuL21pbWlyL3YxO21pbWlydjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_mimir_v1_training]);
+  fileDesc("ChdtaW1pci92MS9zb2x1dGlvbi5wcm90bxIIbWltaXIudjEiKAoLU29sdXRpb25QaW4SDAoEa2luZBgBIAEoCRILCgNyZWYYAiABKAkiGQoXTGlzdFNvbHV0aW9uUGluc1JlcXVlc3QiPwoYTGlzdFNvbHV0aW9uUGluc1Jlc3BvbnNlEiMKBHBpbnMYASADKAsyFS5taW1pci52MS5Tb2x1dGlvblBpbiI4ChJQaW5Tb2x1dGlvblJlcXVlc3QSIgoDcGluGAEgASgLMhUubWltaXIudjEuU29sdXRpb25QaW4iOgoTUGluU29sdXRpb25SZXNwb25zZRIjCgRwaW5zGAEgAygLMhUubWltaXIudjEuU29sdXRpb25QaW4iOgoUVW5waW5Tb2x1dGlvblJlcXVlc3QSIgoDcGluGAEgASgLMhUubWltaXIudjEuU29sdXRpb25QaW4iPAoVVW5waW5Tb2x1dGlvblJlc3BvbnNlEiMKBHBpbnMYASADKAsyFS5taW1pci52MS5Tb2x1dGlvblBpbiLsAQoQU29sdXRpb25RdWVzdGlvbhIQCghtb2RlbF9pZBgBIAEoCRINCgVsYWJlbBgCIAEoCRI4CgdtYXRjaGVzGAMgAygLMicubWltaXIudjEuU29sdXRpb25RdWVzdGlvbi5NYXRjaGVzRW50cnkSEgoKbW9kZWxfbmFtZRgEIAEoCRIPCgdhbnN3ZXJzGAUgASgJEhMKC3NvbHV0aW9uX2lkGAYgASgJEhMKC2ZvcmVjYXN0X2lkGAcgASgJGi4KDE1hdGNoZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIkgKDFNvbHV0aW9uUnVsZRINCgVsYWJlbBgBIAEoCRIOCgZjb2x1bW4YAiABKAkSCgoCb3AYAyABKAkSDQoFdmFsdWUYBCABKAkiZwoPU29sdXRpb25Db21iaW5lEgwKBG5hbWUYASABKAkSDAoEbWF0aBgCIAEoCRIlCgVydWxlcxgDIAMoCzIWLm1pbWlyLnYxLlNvbHV0aW9uUnVsZRIRCglvdGhlcndpc2UYBCABKAkilQEKDVNvbHV0aW9uU3RlcHMSLQoJcXVlc3Rpb25zGAEgAygLMhoubWltaXIudjEuU29sdXRpb25RdWVzdGlvbhIrCghjb21iaW5lcxgCIAMoCzIZLm1pbWlyLnYxLlNvbHV0aW9uQ29tYmluZRIoCgZyZXN1bHQYAyABKAsyGC5taW1pci52MS5Tb2x1dGlvblJlc3VsdCK5AwoOU29sdXRpb25SZXN1bHQSDQoFc2hhcGUYASABKAkSCwoDa2V5GAIgASgJEgwKBG1haW4YAyABKAkSDAoEa2VlcBgEIAMoCRIKCgJieRgFIAEoCRIRCglhc2NlbmRpbmcYBiABKAgSCwoDdG9wGAcgASgFEhAKCGdyb3VwX2J5GAggASgJEiMKBHN1bXMYCSADKAsyFS5taW1pci52MS5Tb2x1dGlvblN1bRIlCgVydWxlcxgKIAMoCzIWLm1pbWlyLnYxLlNvbHV0aW9uUnVsZRIoCgZwZW9wbGUYCyADKAsyGC5taW1pci52MS5Tb2x1dGlvblBlcnNvbhIUCgxtYXRjaF9jb2x1bW4YDCABKAkSDQoFc3RhcnQYDSABKAkSDAoEZGF5cxgOIAEoBRIQCgh3ZWVrZGF5cxgPIAMoBRIPCgdwZXJfZGF5GBAgASgFEgwKBGl0ZW0YESABKAkSDAoEZGF0ZRgSIAEoCRINCgVldmVyeRgTIAEoCRINCgVhaGVhZBgUIAEoBRINCgV2YWx1ZRgVIAEoCRINCgVjb3VudBgWIAEoBRINCgV1c2luZxgXIAMoCSI4CgtTb2x1dGlvblN1bRIMCgRuYW1lGAEgASgJEgsKA2hvdxgCIAEoCRIOCgZjb2x1bW4YAyABKAkiPAoOU29sdXRpb25QZXJzb24SDAoEbmFtZRgBIAEoCRINCgVtYXRjaBgCIAEoCRINCgVsaW1pdBgDIAEoBSKWAwoLU29sdXRpb25SdW4SCgoCaWQYASABKAkSEwoLc29sdXRpb25faWQYAiABKAkSDgoGc291cmNlGAMgASgJEiMKBnN0YXR1cxgEIAEoDjITLm1pbWlyLnYxLkpvYlN0YXR1cxINCgVlcnJvchgFIAEoCRIMCgRyb3dzGAYgASgDEgwKBGRvbmUYByABKAMSDgoGZmFpbGVkGAggASgDEg8KB2NvbHVtbnMYCSADKAkSDwoHcmVzdWx0cxgKIAEoAxIMCgRrZXlzGAsgASgDEhQKDHJlc3VsdF9ieXRlcxgMIAEoAxINCgVub3RlcxgNIAEoCRISCgpjcmVhdGVkX2J5GA4gASgJEi8KC2NyZWF0ZV90aW1lGA8gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpzdGFydF90aW1lGBAgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRfdGltZRgRIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAitQIKCFNvbHV0aW9uEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDQoFYWJvdXQYAyABKAkSDgoGc291cmNlGAQgASgJEhUKDXNvdXJjZV9kZXRhaWwYBSABKAkSEgoKZGF0YXNldF9pZBgGIAEoCRImCgVzdGVwcxgHIAEoCzIXLm1pbWlyLnYxLlNvbHV0aW9uU3RlcHMSEgoKY3JlYXRlZF9ieRgPIAEoCRIvCgtjcmVhdGVfdGltZRgQIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASJQoGbGF0ZXN0GBQgASgLMhUubWltaXIudjEuU29sdXRpb25SdW4SJQoGcmVzdWx0GBUgASgLMhUubWltaXIudjEuU29sdXRpb25SdW5KBAgIEA9KBAgREBQiLwoMU29sdXRpb25Sb3dzEgsKA2NzdhgBIAEoDBISCgpkYXRhc2V0X2lkGAIgASgJIhYKFExpc3RTb2x1dGlvbnNSZXF1ZXN0Ij4KFUxpc3RTb2x1dGlvbnNSZXNwb25zZRIlCglzb2x1dGlvbnMYASADKAsyEi5taW1pci52MS5Tb2x1dGlvbiIgChJHZXRTb2x1dGlvblJlcXVlc3QSCgoCaWQYASABKAkiWgoTR2V0U29sdXRpb25SZXNwb25zZRIkCghzb2x1dGlvbhgBIAEoCzISLm1pbWlyLnYxLlNvbHV0aW9uEh0KBnNhbXBsZRgCIAMoCzINLm1pbWlyLnYxLlJvdyKQAQoUQ2hlY2tTb2x1dGlvblJlcXVlc3QSJAoEcm93cxgBIAEoCzIWLm1pbWlyLnYxLlNvbHV0aW9uUm93cxITCgtzb2x1dGlvbl9pZBgDIAEoCRIRCgltb2RlbF9pZHMYAiADKAkSFAoMc29sdXRpb25faWRzGAQgAygJEhQKDGZvcmVjYXN0X2lkcxgFIAMoCSK8AQoITW9kZWxGaXQSDAoEa2luZBgKIAEoCRIQCghtb2RlbF9pZBgBIAEoCRISCgptb2RlbF9uYW1lGAIgASgJEgwKBGZpdHMYAyABKAgSCwoDd2h5GAQgASgJEg0KBXJlYWRzGAUgAygJEg0KBWZvdW5kGAYgAygJEg8KB21pc3NpbmcYByADKAkSEwoLc3VnZ2VzdGlvbnMYCCADKAkSDwoHYW5zd2VycxgJIAEoCRIMCgRhZGRzGAsgAygJImcKFUNoZWNrU29sdXRpb25SZXNwb25zZRIPCgdjb2x1bW5zGAEgAygJEgwKBHJvd3MYAiABKAMSIAoEZml0cxgDIAMoCzISLm1pbWlyLnYxLk1vZGVsRml0Eg0KBWZpcnN0GAQgAygJIncKElRyeVNvbHV0aW9uUmVxdWVzdBIkCgRyb3dzGAEgASgLMhYubWltaXIudjEuU29sdXRpb25Sb3dzEhMKC3NvbHV0aW9uX2lkGAMgASgJEiYKBXN0ZXBzGAIgASgLMhcubWltaXIudjEuU29sdXRpb25TdGVwcyKYAQoTVHJ5U29sdXRpb25SZXNwb25zZRIPCgdjb2x1bW5zGAEgAygJEhsKBHJvd3MYAiADKAsyDS5taW1pci52MS5Sb3cSDQoFYWRkZWQYAyABKAUSFgoOcmVzdWx0X2NvbHVtbnMYBCADKAkSHQoGcmVzdWx0GAUgAygLMg0ubWltaXIudjEuUm93Eg0KBW5vdGVzGAYgASgJIoIBChVDcmVhdGVTb2x1dGlvblJlcXVlc3QSDAoEbmFtZRgBIAEoCRINCgVhYm91dBgCIAEoCRIkCgRyb3dzGAMgASgLMhYubWltaXIudjEuU29sdXRpb25Sb3dzEiYKBXN0ZXBzGAQgASgLMhcubWltaXIudjEuU29sdXRpb25TdGVwcyI+ChZDcmVhdGVTb2x1dGlvblJlc3BvbnNlEiQKCHNvbHV0aW9uGAEgASgLMhIubWltaXIudjEuU29sdXRpb24ijgEKFVVwZGF0ZVNvbHV0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBWFib3V0GAMgASgJEiQKBHJvd3MYBCABKAsyFi5taW1pci52MS5Tb2x1dGlvblJvd3MSJgoFc3RlcHMYBSABKAsyFy5taW1pci52MS5Tb2x1dGlvblN0ZXBzIj4KFlVwZGF0ZVNvbHV0aW9uUmVzcG9uc2USJAoIc29sdXRpb24YASABKAsyEi5taW1pci52MS5Tb2x1dGlvbiIgChJSdW5Tb2x1dGlvblJlcXVlc3QSCgoCaWQYASABKAkiXwoTUnVuU29sdXRpb25SZXNwb25zZRIkCghzb2x1dGlvbhgBIAEoCzISLm1pbWlyLnYxLlNvbHV0aW9uEiIKA3J1bhgCIAEoCzIVLm1pbWlyLnYxLlNvbHV0aW9uUnVuIiMKFUNhbmNlbFNvbHV0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCSI+ChZDYW5jZWxTb2x1dGlvblJlc3BvbnNlEiQKCHNvbHV0aW9uGAEgASgLMhIubWltaXIudjEuU29sdXRpb24iIwoVRGVsZXRlU29sdXRpb25SZXF1ZXN0EgoKAmlkGAEgASgJIhgKFkRlbGV0ZVNvbHV0aW9uUmVzcG9uc2UiJQoXTGlzdFNvbHV0aW9uUnVuc1JlcXVlc3QSCgoCaWQYASABKAkiPwoYTGlzdFNvbHV0aW9uUnVuc1Jlc3BvbnNlEiMKBHJ1bnMYASADKAsyFS5taW1pci52MS5Tb2x1dGlvblJ1biIzChdTdGFydFNvbHV0aW9uUnVuUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgRmaWxlGAIgASgMIj4KGFN0YXJ0U29sdXRpb25SdW5SZXNwb25zZRIiCgNydW4YASABKAsyFS5taW1pci52MS5Tb2x1dGlvblJ1biIjChVHZXRTb2x1dGlvblJ1blJlcXVlc3QSCgoCaWQYASABKAkiPAoWR2V0U29sdXRpb25SdW5SZXNwb25zZRIiCgNydW4YASABKAsyFS5taW1pci52MS5Tb2x1dGlvblJ1biIxChVMb29rdXBTb2x1dGlvblJlcXVlc3QSCgoCaWQYASABKAkSDAoEa2V5cxgCIAMoCSKHAQoWTG9va3VwU29sdXRpb25SZXNwb25zZRIPCgdjb2x1bW5zGAEgAygJEicKBWZvdW5kGAIgAygLMhgubWltaXIudjEuU29sdXRpb25Mb29rdXASDwoHbWlzc2luZxgDIAMoCRIiCgNydW4YBCABKAsyFS5taW1pci52MS5Tb2x1dGlvblJ1biJECg5Tb2x1dGlvbkxvb2t1cBILCgNrZXkYASABKAkSJQoEcm93cxgCIAMoCzIXLm1pbWlyLnYxLlNvbHV0aW9uSW5wdXQiSgoVQW5zd2VyU29sdXRpb25SZXF1ZXN0EgoKAmlkGAEgASgJEiUKBHJvd3MYAiADKAsyFy5taW1pci52MS5Tb2x1dGlvbklucHV0InMKDVNvbHV0aW9uSW5wdXQSMwoGZmllbGRzGAEgAygLMiMubWltaXIudjEuU29sdXRpb25JbnB1dC5GaWVsZHNFbnRyeRotCgtGaWVsZHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBImIKFkFuc3dlclNvbHV0aW9uUmVzcG9uc2USDwoHY29sdW1ucxgBIAMoCRIMCgRtYWluGAMgASgJEikKB2Fuc3dlcnMYAiADKAsyGC5taW1pci52MS5Tb2x1dGlvbkFuc3dlciKGAQoOU29sdXRpb25BbnN3ZXISNAoGdmFsdWVzGAEgAygLMiQubWltaXIudjEuU29sdXRpb25BbnN3ZXIuVmFsdWVzRW50cnkSDwoHcHJvYmxlbRgCIAEoCRotCgtWYWx1ZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBMrkLCg9Tb2x1dGlvblNlcnZpY2USVQoNTGlzdFNvbHV0aW9ucxIeLm1pbWlyLnYxLkxpc3RTb2x1dGlvbnNSZXF1ZXN0Gh8ubWltaXIudjEuTGlzdFNvbHV0aW9uc1Jlc3BvbnNlIgOQAgESTwoLR2V0U29sdXRpb24SHC5taW1pci52MS5HZXRTb2x1dGlvblJlcXVlc3QaHS5taW1pci52MS5HZXRTb2x1dGlvblJlc3BvbnNlIgOQAgESUAoNQ2hlY2tTb2x1dGlvbhIeLm1pbWlyLnYxLkNoZWNrU29sdXRpb25SZXF1ZXN0Gh8ubWltaXIudjEuQ2hlY2tTb2x1dGlvblJlc3BvbnNlEkoKC1RyeVNvbHV0aW9uEhwubWltaXIudjEuVHJ5U29sdXRpb25SZXF1ZXN0Gh0ubWltaXIudjEuVHJ5U29sdXRpb25SZXNwb25zZRJTCg5DcmVhdGVTb2x1dGlvbhIfLm1pbWlyLnYxLkNyZWF0ZVNvbHV0aW9uUmVxdWVzdBogLm1pbWlyLnYxLkNyZWF0ZVNvbHV0aW9uUmVzcG9uc2USUwoOVXBkYXRlU29sdXRpb24SHy5taW1pci52MS5VcGRhdGVTb2x1dGlvblJlcXVlc3QaIC5taW1pci52MS5VcGRhdGVTb2x1dGlvblJlc3BvbnNlEkoKC1J1blNvbHV0aW9uEhwubWltaXIudjEuUnVuU29sdXRpb25SZXF1ZXN0Gh0ubWltaXIudjEuUnVuU29sdXRpb25SZXNwb25zZRJTCg5DYW5jZWxTb2x1dGlvbhIfLm1pbWlyLnYxLkNhbmNlbFNvbHV0aW9uUmVxdWVzdBogLm1pbWlyLnYxLkNhbmNlbFNvbHV0aW9uUmVzcG9uc2USXgoQTGlzdFNvbHV0aW9uUnVucxIhLm1pbWlyLnYxLkxpc3RTb2x1dGlvblJ1bnNSZXF1ZXN0GiIubWltaXIudjEuTGlzdFNvbHV0aW9uUnVuc1Jlc3BvbnNlIgOQAgESWQoQU3RhcnRTb2x1dGlvblJ1bhIhLm1pbWlyLnYxLlN0YXJ0U29sdXRpb25SdW5SZXF1ZXN0GiIubWltaXIudjEuU3RhcnRTb2x1dGlvblJ1blJlc3BvbnNlElgKDkdldFNvbHV0aW9uUnVuEh8ubWltaXIudjEuR2V0U29sdXRpb25SdW5SZXF1ZXN0GiAubWltaXIudjEuR2V0U29sdXRpb25SdW5SZXNwb25zZSIDkAIBElgKDkxvb2t1cFNvbHV0aW9uEh8ubWltaXIudjEuTG9va3VwU29sdXRpb25SZXF1ZXN0GiAubWltaXIudjEuTG9va3VwU29sdXRpb25SZXNwb25zZSIDkAIBElMKDkRlbGV0ZVNvbHV0aW9uEh8ubWltaXIudjEuRGVsZXRlU29sdXRpb25SZXF1ZXN0GiAubWltaXIudjEuRGVsZXRlU29sdXRpb25SZXNwb25zZRJTCg5BbnN3ZXJTb2x1dGlvbhIfLm1pbWlyLnYxLkFuc3dlclNvbHV0aW9uUmVxdWVzdBogLm1pbWlyLnYxLkFuc3dlclNvbHV0aW9uUmVzcG9uc2USXgoQTGlzdFNvbHV0aW9uUGlucxIhLm1pbWlyLnYxLkxpc3RTb2x1dGlvblBpbnNSZXF1ZXN0GiIubWltaXIudjEuTGlzdFNvbHV0aW9uUGluc1Jlc3BvbnNlIgOQAgESSgoLUGluU29sdXRpb24SHC5taW1pci52MS5QaW5Tb2x1dGlvblJlcXVlc3QaHS5taW1pci52MS5QaW5Tb2x1dGlvblJlc3BvbnNlElAKDVVucGluU29sdXRpb24SHi5taW1pci52MS5VbnBpblNvbHV0aW9uUmVxdWVzdBofLm1pbWlyLnYxLlVucGluU29sdXRpb25SZXNwb25zZUI3WjVnaXRodWIuY29tL2dzb3VsdGFuL21pbWlyLXNlcnZlci9nZW4vbWltaXIvdjE7bWltaXJ2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_mimir_v1_training]);
 
 /**
  * SolutionPin names one pinned solution. kind is "own" (one built here),
- * "visits" (a visit plan),
+ * "forecast" (an order forecast), "visits" (a visit plan),
  * "documents" (a document collection) or "ask" (Ask your data, whose ref
  * is empty); ref is the solution's, plan's or collection's id. A pin whose solution
  * was deleted is left out of the list.
@@ -143,10 +143,13 @@ export const UnpinSolutionResponseSchema: GenMessage<UnpinSolutionResponse> = /*
   messageDesc(file_mimir_v1_solution, 6);
 
 /**
- * SolutionQuestion is one question, answered by one model that reads
- * table rows. Its answer is a column named label; later questions and
- * combined answers can read it. matches maps a column the model reads to
- * the list's column, with another name, that holds it.
+ * SolutionQuestion is one question, answered by one of: a model that
+ * reads table rows (model_id), another solution (solution_id; at most 3
+ * levels deep, and never itself) or an order forecast (forecast_id, which
+ * reads customer_id). Its answer is a column named label; later
+ * questions and combined answers can read it. matches maps a column the
+ * model, solution or forecast reads to the list's column, with another
+ * name, that holds it.
  *
  * @generated from message mimir.v1.SolutionQuestion
  */
@@ -167,8 +170,9 @@ export type SolutionQuestion = Message<"mimir.v1.SolutionQuestion"> & {
   matches: { [key: string]: string };
 
   /**
-   * Read only: the model's name, and how it answers: "label", "number",
-   * "ranked", "several" or "details".
+   * Read only: the name of what answers it, and how it answers:
+   * "label", "number", "ranked", "several", "details", "solution" or
+   * "forecast".
    *
    * @generated from field: string model_name = 4;
    */
@@ -178,6 +182,16 @@ export type SolutionQuestion = Message<"mimir.v1.SolutionQuestion"> & {
    * @generated from field: string answers = 5;
    */
   answers: string;
+
+  /**
+   * @generated from field: string solution_id = 6;
+   */
+  solutionId: string;
+
+  /**
+   * @generated from field: string forecast_id = 7;
+   */
+  forecastId: string;
 };
 
 /**
@@ -188,8 +202,8 @@ export const SolutionQuestionSchema: GenMessage<SolutionQuestion> = /*@__PURE__*
   messageDesc(file_mimir_v1_solution, 7);
 
 /**
- * SolutionRule gives label when column is "over", "under" or "equal" to
- * value.
+ * SolutionRule gives label when column is "over", "under", "equal" or
+ * "not" (not equal) to value.
  *
  * @generated from message mimir.v1.SolutionRule
  */
@@ -271,6 +285,11 @@ export type SolutionSteps = Message<"mimir.v1.SolutionSteps"> & {
    * @generated from field: repeated mimir.v1.SolutionCombine combines = 2;
    */
   combines: SolutionCombine[];
+
+  /**
+   * @generated from field: mimir.v1.SolutionResult result = 3;
+   */
+  result?: SolutionResult | undefined;
 };
 
 /**
@@ -279,6 +298,325 @@ export type SolutionSteps = Message<"mimir.v1.SolutionSteps"> & {
  */
 export const SolutionStepsSchema: GenMessage<SolutionSteps> = /*@__PURE__*/
   messageDesc(file_mimir_v1_solution, 10);
+
+/**
+ * SolutionResult is the shape of a solution's result. shape is one of:
+ *   "table"     every row with its answers (the default)
+ *   "ranked"    rows sorted by by, the top in each group_by group
+ *   "summary"   sums for each group_by group, or for all rows
+ *   "alerts"    only the rows one of rules holds for, with why
+ *   "assign"    each row, highest by first, given to one of people
+ *   "plan"      rows spread over people and working days
+ *   "recommend" the top items (item) for each key, by by
+ *   "timeline"  value for each key over the next ahead periods
+ *   "groups"    rows sorted into count groups by the numbers in using
+ * key, when set, is the list's id column: LookupSolution then answers
+ * for one id. main is the column that is the answer; keep, when set, the
+ * columns a result of rows keeps (key and main always stay).
+ *
+ * @generated from message mimir.v1.SolutionResult
+ */
+export type SolutionResult = Message<"mimir.v1.SolutionResult"> & {
+  /**
+   * @generated from field: string shape = 1;
+   */
+  shape: string;
+
+  /**
+   * @generated from field: string key = 2;
+   */
+  key: string;
+
+  /**
+   * @generated from field: string main = 3;
+   */
+  main: string;
+
+  /**
+   * @generated from field: repeated string keep = 4;
+   */
+  keep: string[];
+
+  /**
+   * @generated from field: string by = 5;
+   */
+  by: string;
+
+  /**
+   * @generated from field: bool ascending = 6;
+   */
+  ascending: boolean;
+
+  /**
+   * @generated from field: int32 top = 7;
+   */
+  top: number;
+
+  /**
+   * @generated from field: string group_by = 8;
+   */
+  groupBy: string;
+
+  /**
+   * @generated from field: repeated mimir.v1.SolutionSum sums = 9;
+   */
+  sums: SolutionSum[];
+
+  /**
+   * @generated from field: repeated mimir.v1.SolutionRule rules = 10;
+   */
+  rules: SolutionRule[];
+
+  /**
+   * @generated from field: repeated mimir.v1.SolutionPerson people = 11;
+   */
+  people: SolutionPerson[];
+
+  /**
+   * @generated from field: string match_column = 12;
+   */
+  matchColumn: string;
+
+  /**
+   * A plan: days working days from start (YYYY-MM-DD, or "" for the next
+   * working day) on weekdays (0 is Sunday; none means Monday to Friday),
+   * per_day rows a day for each person.
+   *
+   * @generated from field: string start = 13;
+   */
+  start: string;
+
+  /**
+   * @generated from field: int32 days = 14;
+   */
+  days: number;
+
+  /**
+   * @generated from field: repeated int32 weekdays = 15;
+   */
+  weekdays: number[];
+
+  /**
+   * @generated from field: int32 per_day = 16;
+   */
+  perDay: number;
+
+  /**
+   * @generated from field: string item = 17;
+   */
+  item: string;
+
+  /**
+   * A timeline: date is the list's date column, every "day", "week" or
+   * "month", ahead how many periods.
+   *
+   * @generated from field: string date = 18;
+   */
+  date: string;
+
+  /**
+   * @generated from field: string every = 19;
+   */
+  every: string;
+
+  /**
+   * @generated from field: int32 ahead = 20;
+   */
+  ahead: number;
+
+  /**
+   * @generated from field: string value = 21;
+   */
+  value: string;
+
+  /**
+   * @generated from field: int32 count = 22;
+   */
+  count: number;
+
+  /**
+   * @generated from field: repeated string using = 23;
+   */
+  using: string[];
+};
+
+/**
+ * Describes the message mimir.v1.SolutionResult.
+ * Use `create(SolutionResultSchema)` to create a new message.
+ */
+export const SolutionResultSchema: GenMessage<SolutionResult> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 11);
+
+/**
+ * SolutionSum is one number of a summary: how ("count", "sum", "avg",
+ * "min" or "max") of column, named name.
+ *
+ * @generated from message mimir.v1.SolutionSum
+ */
+export type SolutionSum = Message<"mimir.v1.SolutionSum"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string how = 2;
+   */
+  how: string;
+
+  /**
+   * @generated from field: string column = 3;
+   */
+  column: string;
+};
+
+/**
+ * Describes the message mimir.v1.SolutionSum.
+ * Use `create(SolutionSumSchema)` to create a new message.
+ */
+export const SolutionSumSchema: GenMessage<SolutionSum> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 12);
+
+/**
+ * SolutionPerson takes rows in an assignment or a plan: at most limit (0
+ * for no limit), and only rows whose match_column is match, when the
+ * result names one.
+ *
+ * @generated from message mimir.v1.SolutionPerson
+ */
+export type SolutionPerson = Message<"mimir.v1.SolutionPerson"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string match = 2;
+   */
+  match: string;
+
+  /**
+   * @generated from field: int32 limit = 3;
+   */
+  limit: number;
+};
+
+/**
+ * Describes the message mimir.v1.SolutionPerson.
+ * Use `create(SolutionPersonSchema)` to create a new message.
+ */
+export const SolutionPersonSchema: GenMessage<SolutionPerson> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 13);
+
+/**
+ * SolutionRun is one run of a solution: over its saved rows (source
+ * "saved") or over a list an app sent (source "upload").
+ *
+ * @generated from message mimir.v1.SolutionRun
+ */
+export type SolutionRun = Message<"mimir.v1.SolutionRun"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string solution_id = 2;
+   */
+  solutionId: string;
+
+  /**
+   * @generated from field: string source = 3;
+   */
+  source: string;
+
+  /**
+   * @generated from field: mimir.v1.JobStatus status = 4;
+   */
+  status: JobStatus;
+
+  /**
+   * @generated from field: string error = 5;
+   */
+  error: string;
+
+  /**
+   * rows is how many rows it read; done how many it answered so far;
+   * failed how many had a question it couldn't answer.
+   *
+   * @generated from field: int64 rows = 6;
+   */
+  rows: bigint;
+
+  /**
+   * @generated from field: int64 done = 7;
+   */
+  done: bigint;
+
+  /**
+   * @generated from field: int64 failed = 8;
+   */
+  failed: bigint;
+
+  /**
+   * columns are the result's header; results how many rows it has; keys
+   * how many different ids it has.
+   *
+   * @generated from field: repeated string columns = 9;
+   */
+  columns: string[];
+
+  /**
+   * @generated from field: int64 results = 10;
+   */
+  results: bigint;
+
+  /**
+   * @generated from field: int64 keys = 11;
+   */
+  keys: bigint;
+
+  /**
+   * @generated from field: int64 result_bytes = 12;
+   */
+  resultBytes: bigint;
+
+  /**
+   * notes are what the shape found besides its rows, as JSON: for
+   * groups, each group's size and averages; for plans and assignments,
+   * how many rows were left out.
+   *
+   * @generated from field: string notes = 13;
+   */
+  notes: string;
+
+  /**
+   * @generated from field: string created_by = 14;
+   */
+  createdBy: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp create_time = 15;
+   */
+  createTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp start_time = 16;
+   */
+  startTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp end_time = 17;
+   */
+  endTime?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.SolutionRun.
+ * Use `create(SolutionRunSchema)` to create a new message.
+ */
+export const SolutionRunSchema: GenMessage<SolutionRun> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 14);
 
 /**
  * @generated from message mimir.v1.Solution
@@ -324,41 +662,6 @@ export type Solution = Message<"mimir.v1.Solution"> & {
   steps?: SolutionSteps | undefined;
 
   /**
-   * @generated from field: mimir.v1.JobStatus status = 8;
-   */
-  status: JobStatus;
-
-  /**
-   * @generated from field: string error = 9;
-   */
-  error: string;
-
-  /**
-   * @generated from field: int64 rows = 10;
-   */
-  rows: bigint;
-
-  /**
-   * @generated from field: int64 done = 11;
-   */
-  done: bigint;
-
-  /**
-   * @generated from field: int64 failed = 12;
-   */
-  failed: bigint;
-
-  /**
-   * @generated from field: repeated string columns = 13;
-   */
-  columns: string[];
-
-  /**
-   * @generated from field: int64 result_bytes = 14;
-   */
-  resultBytes: bigint;
-
-  /**
    * @generated from field: string created_by = 15;
    */
   createdBy: string;
@@ -369,19 +672,18 @@ export type Solution = Message<"mimir.v1.Solution"> & {
   createTime?: Timestamp | undefined;
 
   /**
-   * @generated from field: google.protobuf.Timestamp start_time = 17;
+   * latest is its newest run, in any state; result the newest that
+   * finished, whose result downloads and lookups give. Either is unset
+   * when there is none.
+   *
+   * @generated from field: mimir.v1.SolutionRun latest = 20;
    */
-  startTime?: Timestamp | undefined;
+  latest?: SolutionRun | undefined;
 
   /**
-   * @generated from field: google.protobuf.Timestamp end_time = 18;
+   * @generated from field: mimir.v1.SolutionRun result = 21;
    */
-  endTime?: Timestamp | undefined;
-
-  /**
-   * @generated from field: int32 runs = 19;
-   */
-  runs: number;
+  result?: SolutionRun | undefined;
 };
 
 /**
@@ -389,7 +691,7 @@ export type Solution = Message<"mimir.v1.Solution"> & {
  * Use `create(SolutionSchema)` to create a new message.
  */
 export const SolutionSchema: GenMessage<Solution> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 11);
+  messageDesc(file_mimir_v1_solution, 15);
 
 /**
  * SolutionRows is where a solution's rows come from: csv, a table with a
@@ -414,7 +716,7 @@ export type SolutionRows = Message<"mimir.v1.SolutionRows"> & {
  * Use `create(SolutionRowsSchema)` to create a new message.
  */
 export const SolutionRowsSchema: GenMessage<SolutionRows> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 12);
+  messageDesc(file_mimir_v1_solution, 16);
 
 /**
  * @generated from message mimir.v1.ListSolutionsRequest
@@ -427,7 +729,7 @@ export type ListSolutionsRequest = Message<"mimir.v1.ListSolutionsRequest"> & {
  * Use `create(ListSolutionsRequestSchema)` to create a new message.
  */
 export const ListSolutionsRequestSchema: GenMessage<ListSolutionsRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 13);
+  messageDesc(file_mimir_v1_solution, 17);
 
 /**
  * @generated from message mimir.v1.ListSolutionsResponse
@@ -444,7 +746,7 @@ export type ListSolutionsResponse = Message<"mimir.v1.ListSolutionsResponse"> & 
  * Use `create(ListSolutionsResponseSchema)` to create a new message.
  */
 export const ListSolutionsResponseSchema: GenMessage<ListSolutionsResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 14);
+  messageDesc(file_mimir_v1_solution, 18);
 
 /**
  * @generated from message mimir.v1.GetSolutionRequest
@@ -461,7 +763,7 @@ export type GetSolutionRequest = Message<"mimir.v1.GetSolutionRequest"> & {
  * Use `create(GetSolutionRequestSchema)` to create a new message.
  */
 export const GetSolutionRequestSchema: GenMessage<GetSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 15);
+  messageDesc(file_mimir_v1_solution, 19);
 
 /**
  * @generated from message mimir.v1.GetSolutionResponse
@@ -473,6 +775,8 @@ export type GetSolutionResponse = Message<"mimir.v1.GetSolutionResponse"> & {
   solution?: Solution | undefined;
 
   /**
+   * sample is the first rows of its latest result.
+   *
    * @generated from field: repeated mimir.v1.Row sample = 2;
    */
   sample: Row[];
@@ -483,7 +787,7 @@ export type GetSolutionResponse = Message<"mimir.v1.GetSolutionResponse"> & {
  * Use `create(GetSolutionResponseSchema)` to create a new message.
  */
 export const GetSolutionResponseSchema: GenMessage<GetSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 16);
+  messageDesc(file_mimir_v1_solution, 20);
 
 /**
  * @generated from message mimir.v1.CheckSolutionRequest
@@ -505,6 +809,18 @@ export type CheckSolutionRequest = Message<"mimir.v1.CheckSolutionRequest"> & {
    * @generated from field: repeated string model_ids = 2;
    */
   modelIds: string[];
+
+  /**
+   * Solutions and order forecasts to check as questions too.
+   *
+   * @generated from field: repeated string solution_ids = 4;
+   */
+  solutionIds: string[];
+
+  /**
+   * @generated from field: repeated string forecast_ids = 5;
+   */
+  forecastIds: string[];
 };
 
 /**
@@ -512,14 +828,20 @@ export type CheckSolutionRequest = Message<"mimir.v1.CheckSolutionRequest"> & {
  * Use `create(CheckSolutionRequestSchema)` to create a new message.
  */
 export const CheckSolutionRequestSchema: GenMessage<CheckSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 17);
+  messageDesc(file_mimir_v1_solution, 21);
 
 /**
- * ModelFit is how one model fits a list.
+ * ModelFit is how one model, solution (kind "solution") or order forecast
+ * (kind "forecast") fits a list; model_id is its id.
  *
  * @generated from message mimir.v1.ModelFit
  */
 export type ModelFit = Message<"mimir.v1.ModelFit"> & {
+  /**
+   * @generated from field: string kind = 10;
+   */
+  kind: string;
+
   /**
    * @generated from field: string model_id = 1;
    */
@@ -570,6 +892,15 @@ export type ModelFit = Message<"mimir.v1.ModelFit"> & {
    * @generated from field: string answers = 9;
    */
   answers: string;
+
+  /**
+   * adds are the columns an answer adds after its first, which takes the
+   * question's name; each other is named the question, a space, then it:
+   * "Will it fail? confidence".
+   *
+   * @generated from field: repeated string adds = 11;
+   */
+  adds: string[];
 };
 
 /**
@@ -577,7 +908,7 @@ export type ModelFit = Message<"mimir.v1.ModelFit"> & {
  * Use `create(ModelFitSchema)` to create a new message.
  */
 export const ModelFitSchema: GenMessage<ModelFit> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 18);
+  messageDesc(file_mimir_v1_solution, 22);
 
 /**
  * @generated from message mimir.v1.CheckSolutionResponse
@@ -599,6 +930,13 @@ export type CheckSolutionResponse = Message<"mimir.v1.CheckSolutionResponse"> & 
    * @generated from field: repeated mimir.v1.ModelFit fits = 3;
    */
   fits: ModelFit[];
+
+  /**
+   * first is the list's first row, to show what a row looks like.
+   *
+   * @generated from field: repeated string first = 4;
+   */
+  first: string[];
 };
 
 /**
@@ -606,7 +944,7 @@ export type CheckSolutionResponse = Message<"mimir.v1.CheckSolutionResponse"> & 
  * Use `create(CheckSolutionResponseSchema)` to create a new message.
  */
 export const CheckSolutionResponseSchema: GenMessage<CheckSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 19);
+  messageDesc(file_mimir_v1_solution, 23);
 
 /**
  * @generated from message mimir.v1.TrySolutionRequest
@@ -633,13 +971,15 @@ export type TrySolutionRequest = Message<"mimir.v1.TrySolutionRequest"> & {
  * Use `create(TrySolutionRequestSchema)` to create a new message.
  */
 export const TrySolutionRequestSchema: GenMessage<TrySolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 20);
+  messageDesc(file_mimir_v1_solution, 24);
 
 /**
  * @generated from message mimir.v1.TrySolutionResponse
  */
 export type TrySolutionResponse = Message<"mimir.v1.TrySolutionResponse"> & {
   /**
+   * columns and rows are every row tried with all its answers.
+   *
    * @generated from field: repeated string columns = 1;
    */
   columns: string[];
@@ -655,6 +995,24 @@ export type TrySolutionResponse = Message<"mimir.v1.TrySolutionResponse"> & {
    * @generated from field: int32 added = 3;
    */
   added: number;
+
+  /**
+   * result_columns and result are those rows in the result's shape;
+   * notes what the shape found besides, as JSON.
+   *
+   * @generated from field: repeated string result_columns = 4;
+   */
+  resultColumns: string[];
+
+  /**
+   * @generated from field: repeated mimir.v1.Row result = 5;
+   */
+  result: Row[];
+
+  /**
+   * @generated from field: string notes = 6;
+   */
+  notes: string;
 };
 
 /**
@@ -662,7 +1020,7 @@ export type TrySolutionResponse = Message<"mimir.v1.TrySolutionResponse"> & {
  * Use `create(TrySolutionResponseSchema)` to create a new message.
  */
 export const TrySolutionResponseSchema: GenMessage<TrySolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 21);
+  messageDesc(file_mimir_v1_solution, 25);
 
 /**
  * @generated from message mimir.v1.CreateSolutionRequest
@@ -694,7 +1052,7 @@ export type CreateSolutionRequest = Message<"mimir.v1.CreateSolutionRequest"> & 
  * Use `create(CreateSolutionRequestSchema)` to create a new message.
  */
 export const CreateSolutionRequestSchema: GenMessage<CreateSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 22);
+  messageDesc(file_mimir_v1_solution, 26);
 
 /**
  * @generated from message mimir.v1.CreateSolutionResponse
@@ -711,7 +1069,7 @@ export type CreateSolutionResponse = Message<"mimir.v1.CreateSolutionResponse"> 
  * Use `create(CreateSolutionResponseSchema)` to create a new message.
  */
 export const CreateSolutionResponseSchema: GenMessage<CreateSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 23);
+  messageDesc(file_mimir_v1_solution, 27);
 
 /**
  * @generated from message mimir.v1.UpdateSolutionRequest
@@ -750,7 +1108,7 @@ export type UpdateSolutionRequest = Message<"mimir.v1.UpdateSolutionRequest"> & 
  * Use `create(UpdateSolutionRequestSchema)` to create a new message.
  */
 export const UpdateSolutionRequestSchema: GenMessage<UpdateSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 24);
+  messageDesc(file_mimir_v1_solution, 28);
 
 /**
  * @generated from message mimir.v1.UpdateSolutionResponse
@@ -767,7 +1125,7 @@ export type UpdateSolutionResponse = Message<"mimir.v1.UpdateSolutionResponse"> 
  * Use `create(UpdateSolutionResponseSchema)` to create a new message.
  */
 export const UpdateSolutionResponseSchema: GenMessage<UpdateSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 25);
+  messageDesc(file_mimir_v1_solution, 29);
 
 /**
  * @generated from message mimir.v1.RunSolutionRequest
@@ -784,7 +1142,7 @@ export type RunSolutionRequest = Message<"mimir.v1.RunSolutionRequest"> & {
  * Use `create(RunSolutionRequestSchema)` to create a new message.
  */
 export const RunSolutionRequestSchema: GenMessage<RunSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 26);
+  messageDesc(file_mimir_v1_solution, 30);
 
 /**
  * @generated from message mimir.v1.RunSolutionResponse
@@ -794,6 +1152,11 @@ export type RunSolutionResponse = Message<"mimir.v1.RunSolutionResponse"> & {
    * @generated from field: mimir.v1.Solution solution = 1;
    */
   solution?: Solution | undefined;
+
+  /**
+   * @generated from field: mimir.v1.SolutionRun run = 2;
+   */
+  run?: SolutionRun | undefined;
 };
 
 /**
@@ -801,7 +1164,7 @@ export type RunSolutionResponse = Message<"mimir.v1.RunSolutionResponse"> & {
  * Use `create(RunSolutionResponseSchema)` to create a new message.
  */
 export const RunSolutionResponseSchema: GenMessage<RunSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 27);
+  messageDesc(file_mimir_v1_solution, 31);
 
 /**
  * @generated from message mimir.v1.CancelSolutionRequest
@@ -818,7 +1181,7 @@ export type CancelSolutionRequest = Message<"mimir.v1.CancelSolutionRequest"> & 
  * Use `create(CancelSolutionRequestSchema)` to create a new message.
  */
 export const CancelSolutionRequestSchema: GenMessage<CancelSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 28);
+  messageDesc(file_mimir_v1_solution, 32);
 
 /**
  * @generated from message mimir.v1.CancelSolutionResponse
@@ -835,7 +1198,7 @@ export type CancelSolutionResponse = Message<"mimir.v1.CancelSolutionResponse"> 
  * Use `create(CancelSolutionResponseSchema)` to create a new message.
  */
 export const CancelSolutionResponseSchema: GenMessage<CancelSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 29);
+  messageDesc(file_mimir_v1_solution, 33);
 
 /**
  * @generated from message mimir.v1.DeleteSolutionRequest
@@ -852,7 +1215,7 @@ export type DeleteSolutionRequest = Message<"mimir.v1.DeleteSolutionRequest"> & 
  * Use `create(DeleteSolutionRequestSchema)` to create a new message.
  */
 export const DeleteSolutionRequestSchema: GenMessage<DeleteSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 30);
+  messageDesc(file_mimir_v1_solution, 34);
 
 /**
  * @generated from message mimir.v1.DeleteSolutionResponse
@@ -865,7 +1228,202 @@ export type DeleteSolutionResponse = Message<"mimir.v1.DeleteSolutionResponse"> 
  * Use `create(DeleteSolutionResponseSchema)` to create a new message.
  */
 export const DeleteSolutionResponseSchema: GenMessage<DeleteSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 31);
+  messageDesc(file_mimir_v1_solution, 35);
+
+/**
+ * @generated from message mimir.v1.ListSolutionRunsRequest
+ */
+export type ListSolutionRunsRequest = Message<"mimir.v1.ListSolutionRunsRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message mimir.v1.ListSolutionRunsRequest.
+ * Use `create(ListSolutionRunsRequestSchema)` to create a new message.
+ */
+export const ListSolutionRunsRequestSchema: GenMessage<ListSolutionRunsRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 36);
+
+/**
+ * @generated from message mimir.v1.ListSolutionRunsResponse
+ */
+export type ListSolutionRunsResponse = Message<"mimir.v1.ListSolutionRunsResponse"> & {
+  /**
+   * @generated from field: repeated mimir.v1.SolutionRun runs = 1;
+   */
+  runs: SolutionRun[];
+};
+
+/**
+ * Describes the message mimir.v1.ListSolutionRunsResponse.
+ * Use `create(ListSolutionRunsResponseSchema)` to create a new message.
+ */
+export const ListSolutionRunsResponseSchema: GenMessage<ListSolutionRunsResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 37);
+
+/**
+ * @generated from message mimir.v1.StartSolutionRunRequest
+ */
+export type StartSolutionRunRequest = Message<"mimir.v1.StartSolutionRunRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * file is the whole list: CSV with a header row, or an Excel workbook,
+   * whose first sheet is read.
+   *
+   * @generated from field: bytes file = 2;
+   */
+  file: Uint8Array;
+};
+
+/**
+ * Describes the message mimir.v1.StartSolutionRunRequest.
+ * Use `create(StartSolutionRunRequestSchema)` to create a new message.
+ */
+export const StartSolutionRunRequestSchema: GenMessage<StartSolutionRunRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 38);
+
+/**
+ * @generated from message mimir.v1.StartSolutionRunResponse
+ */
+export type StartSolutionRunResponse = Message<"mimir.v1.StartSolutionRunResponse"> & {
+  /**
+   * @generated from field: mimir.v1.SolutionRun run = 1;
+   */
+  run?: SolutionRun | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.StartSolutionRunResponse.
+ * Use `create(StartSolutionRunResponseSchema)` to create a new message.
+ */
+export const StartSolutionRunResponseSchema: GenMessage<StartSolutionRunResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 39);
+
+/**
+ * @generated from message mimir.v1.GetSolutionRunRequest
+ */
+export type GetSolutionRunRequest = Message<"mimir.v1.GetSolutionRunRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message mimir.v1.GetSolutionRunRequest.
+ * Use `create(GetSolutionRunRequestSchema)` to create a new message.
+ */
+export const GetSolutionRunRequestSchema: GenMessage<GetSolutionRunRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 40);
+
+/**
+ * @generated from message mimir.v1.GetSolutionRunResponse
+ */
+export type GetSolutionRunResponse = Message<"mimir.v1.GetSolutionRunResponse"> & {
+  /**
+   * @generated from field: mimir.v1.SolutionRun run = 1;
+   */
+  run?: SolutionRun | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.GetSolutionRunResponse.
+ * Use `create(GetSolutionRunResponseSchema)` to create a new message.
+ */
+export const GetSolutionRunResponseSchema: GenMessage<GetSolutionRunResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 41);
+
+/**
+ * @generated from message mimir.v1.LookupSolutionRequest
+ */
+export type LookupSolutionRequest = Message<"mimir.v1.LookupSolutionRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * keys are the ids to look up, up to 1000.
+   *
+   * @generated from field: repeated string keys = 2;
+   */
+  keys: string[];
+};
+
+/**
+ * Describes the message mimir.v1.LookupSolutionRequest.
+ * Use `create(LookupSolutionRequestSchema)` to create a new message.
+ */
+export const LookupSolutionRequestSchema: GenMessage<LookupSolutionRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 42);
+
+/**
+ * @generated from message mimir.v1.LookupSolutionResponse
+ */
+export type LookupSolutionResponse = Message<"mimir.v1.LookupSolutionResponse"> & {
+  /**
+   * columns are the result's columns; run the run the rows are from.
+   *
+   * @generated from field: repeated string columns = 1;
+   */
+  columns: string[];
+
+  /**
+   * @generated from field: repeated mimir.v1.SolutionLookup found = 2;
+   */
+  found: SolutionLookup[];
+
+  /**
+   * missing are the keys with no result.
+   *
+   * @generated from field: repeated string missing = 3;
+   */
+  missing: string[];
+
+  /**
+   * @generated from field: mimir.v1.SolutionRun run = 4;
+   */
+  run?: SolutionRun | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.LookupSolutionResponse.
+ * Use `create(LookupSolutionResponseSchema)` to create a new message.
+ */
+export const LookupSolutionResponseSchema: GenMessage<LookupSolutionResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 43);
+
+/**
+ * @generated from message mimir.v1.SolutionLookup
+ */
+export type SolutionLookup = Message<"mimir.v1.SolutionLookup"> & {
+  /**
+   * @generated from field: string key = 1;
+   */
+  key: string;
+
+  /**
+   * rows are the result's rows for key, each by column name; most
+   * shapes have one, a plan or a recommendation can have several.
+   *
+   * @generated from field: repeated mimir.v1.SolutionInput rows = 2;
+   */
+  rows: SolutionInput[];
+};
+
+/**
+ * Describes the message mimir.v1.SolutionLookup.
+ * Use `create(SolutionLookupSchema)` to create a new message.
+ */
+export const SolutionLookupSchema: GenMessage<SolutionLookup> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 44);
 
 /**
  * @generated from message mimir.v1.AnswerSolutionRequest
@@ -889,7 +1447,7 @@ export type AnswerSolutionRequest = Message<"mimir.v1.AnswerSolutionRequest"> & 
  * Use `create(AnswerSolutionRequestSchema)` to create a new message.
  */
 export const AnswerSolutionRequestSchema: GenMessage<AnswerSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 32);
+  messageDesc(file_mimir_v1_solution, 45);
 
 /**
  * @generated from message mimir.v1.SolutionInput
@@ -906,7 +1464,7 @@ export type SolutionInput = Message<"mimir.v1.SolutionInput"> & {
  * Use `create(SolutionInputSchema)` to create a new message.
  */
 export const SolutionInputSchema: GenMessage<SolutionInput> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 33);
+  messageDesc(file_mimir_v1_solution, 46);
 
 /**
  * @generated from message mimir.v1.AnswerSolutionResponse
@@ -921,6 +1479,13 @@ export type AnswerSolutionResponse = Message<"mimir.v1.AnswerSolutionResponse"> 
   columns: string[];
 
   /**
+   * main is the column that is the answer.
+   *
+   * @generated from field: string main = 3;
+   */
+  main: string;
+
+  /**
    * answers are one per row sent, in order.
    *
    * @generated from field: repeated mimir.v1.SolutionAnswer answers = 2;
@@ -933,7 +1498,7 @@ export type AnswerSolutionResponse = Message<"mimir.v1.AnswerSolutionResponse"> 
  * Use `create(AnswerSolutionResponseSchema)` to create a new message.
  */
 export const AnswerSolutionResponseSchema: GenMessage<AnswerSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 34);
+  messageDesc(file_mimir_v1_solution, 47);
 
 /**
  * @generated from message mimir.v1.SolutionAnswer
@@ -959,7 +1524,7 @@ export type SolutionAnswer = Message<"mimir.v1.SolutionAnswer"> & {
  * Use `create(SolutionAnswerSchema)` to create a new message.
  */
 export const SolutionAnswerSchema: GenMessage<SolutionAnswer> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 35);
+  messageDesc(file_mimir_v1_solution, 48);
 
 /**
  * SolutionService runs the solutions people build and keeps the ones each
@@ -1037,7 +1602,7 @@ export const SolutionService: GenService<{
     output: typeof UpdateSolutionResponseSchema;
   },
   /**
-   * RunSolution queues a finished, failed or cancelled solution again.
+   * RunSolution queues a run of a solution's saved rows.
    *
    * @generated from rpc mimir.v1.SolutionService.RunSolution
    */
@@ -1047,7 +1612,7 @@ export const SolutionService: GenService<{
     output: typeof RunSolutionResponseSchema;
   },
   /**
-   * CancelSolution stops a queued or running solution.
+   * CancelSolution stops a solution's queued and running runs.
    *
    * @generated from rpc mimir.v1.SolutionService.CancelSolution
    */
@@ -1055,6 +1620,52 @@ export const SolutionService: GenService<{
     methodKind: "unary";
     input: typeof CancelSolutionRequestSchema;
     output: typeof CancelSolutionResponseSchema;
+  },
+  /**
+   * ListSolutionRuns returns a solution's latest runs, newest first.
+   *
+   * @generated from rpc mimir.v1.SolutionService.ListSolutionRuns
+   */
+  listSolutionRuns: {
+    methodKind: "unary";
+    input: typeof ListSolutionRunsRequestSchema;
+    output: typeof ListSolutionRunsResponseSchema;
+  },
+  /**
+   * StartSolutionRun queues a run over a whole list an app sends (CSV or
+   * Excel), without changing the solution's saved rows. Its result is
+   * the solution's latest once it's done; GetSolutionRun says how far it
+   * is, and the solution.finished webhook fires when it ends. Apps call
+   * it with an app key.
+   *
+   * @generated from rpc mimir.v1.SolutionService.StartSolutionRun
+   */
+  startSolutionRun: {
+    methodKind: "unary";
+    input: typeof StartSolutionRunRequestSchema;
+    output: typeof StartSolutionRunResponseSchema;
+  },
+  /**
+   * GetSolutionRun returns one run. Apps call it with an app key.
+   *
+   * @generated from rpc mimir.v1.SolutionService.GetSolutionRun
+   */
+  getSolutionRun: {
+    methodKind: "unary";
+    input: typeof GetSolutionRunRequestSchema;
+    output: typeof GetSolutionRunResponseSchema;
+  },
+  /**
+   * LookupSolution returns the latest result rows for some ids, for a
+   * solution with an id column, without sending any data. Apps call it
+   * with an app key.
+   *
+   * @generated from rpc mimir.v1.SolutionService.LookupSolution
+   */
+  lookupSolution: {
+    methodKind: "unary";
+    input: typeof LookupSolutionRequestSchema;
+    output: typeof LookupSolutionResponseSchema;
   },
   /**
    * @generated from rpc mimir.v1.SolutionService.DeleteSolution

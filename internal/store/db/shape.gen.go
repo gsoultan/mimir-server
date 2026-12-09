@@ -457,17 +457,7 @@ func _assertSolutionShape(m m0.Solution) {
 		m.About,
 		m.DatasetID,
 		m.Steps,
-		m.Status,
-		m.Error,
-		m.Rows,
-		m.Done,
-		m.Failed,
-		m.Columns,
-		m.ResultBytes,
 		m.CreatedBy,
-		m.StartTime,
-		m.EndTime,
-		m.Runs,
 	}
 }
 
@@ -480,6 +470,30 @@ func _assertSolutionPinShape(m m0.SolutionPin) {
 		m.Kind,
 		m.Ref,
 		m.Position,
+	}
+}
+
+// _assertSolutionRunShape fails to compile if m0.SolutionRun gains, loses, renames or
+// reorders a field. Regenerate: `storm generate`.
+func _assertSolutionRunShape(m m0.SolutionRun) {
+	type shape m0.SolutionRun
+	_ = shape{
+		m.Record,
+		m.Solution,
+		m.Source,
+		m.Status,
+		m.Error,
+		m.Rows,
+		m.Done,
+		m.Failed,
+		m.Columns,
+		m.Results,
+		m.Keys,
+		m.ResultBytes,
+		m.Notes,
+		m.CreatedBy,
+		m.StartTime,
+		m.EndTime,
 	}
 }
 

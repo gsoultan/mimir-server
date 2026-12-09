@@ -70,6 +70,19 @@ func TestSolutionMath(t *testing.T) {
 	if got := c.work(get); got != "Keep running" {
 		t.Fatalf("rules gave %q", got)
 	}
+	not, err := newCombiner(store.SolutionCombine{Name: "Odd", Rules: []store.SolutionRule{
+		{Label: "Not one", Column: "qty", Op: "not", Value: "1"},
+	}, Otherwise: "One"}, []string{"qty"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := not.work(get); got != "One" {
+		t.Fatalf("not rule gave %q for 1", got)
+	}
+	cells["qty"] = "2"
+	if got := not.work(get); got != "Not one" {
+		t.Fatalf("not rule gave %q for 2", got)
+	}
 	if _, err := newCombiner(store.SolutionCombine{Name: "X", Math: "missing + 1"}, []string{"price"}); err == nil {
 		t.Fatal("a missing column should be refused")
 	}

@@ -403,7 +403,7 @@ func run() error {
 	if err := st.ResetRunningScorings(ctx); err != nil {
 		log.Warn("couldn't queue unfinished scorings again", "error", err)
 	}
-	if err := st.ResetRunningSolutions(ctx); err != nil {
+	if err := st.ResetRunningSolutionRuns(ctx); err != nil {
 		log.Warn("couldn't queue unfinished solutions again", "error", err)
 	}
 	// Visit plans a stopped server left half made are made again.
