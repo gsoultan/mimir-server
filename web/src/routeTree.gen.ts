@@ -37,6 +37,7 @@ import { Route as AppScoringIndexRouteImport } from './routes/_app/scoring/index
 import { Route as AppScoringIdRouteImport } from './routes/_app/scoring/$id'
 import { Route as AppTemplatesIndexRouteImport } from './routes/_app/templates/index'
 import { Route as AppTemplatesIdRouteImport } from './routes/_app/templates/$id'
+import { Route as AppTemplatesNewRouteImport } from './routes/_app/templates/new'
 import { Route as AppTrainingIndexRouteImport } from './routes/_app/training/index'
 import { Route as AppTrainingIdRouteImport } from './routes/_app/training/$id'
 import { Route as AppTrainingCompareRouteImport } from './routes/_app/training/compare'
@@ -47,6 +48,7 @@ import { Route as AppModelsIdReportRouteImport } from './routes/_app/models/$id_
 import { Route as AppModelsBuildIndexRouteImport } from './routes/_app/models/build/index'
 import { Route as AppModelsBuildGoalRouteImport } from './routes/_app/models/build/$goal'
 import { Route as AppModelsBuildCodeRouteImport } from './routes/_app/models/build/code'
+import { Route as AppTemplatesIdEditRouteImport } from './routes/_app/templates/$id_.edit'
 import { Route as AppVisitsIdIndexRouteImport } from './routes/_app/visits/$id/index'
 import { Route as AppVisitsIdSalespersonRouteImport } from './routes/_app/visits/$id/$salesperson'
 import { Route as AppVisitsForecastsIdRouteImport } from './routes/_app/visits/forecasts/$id'
@@ -191,6 +193,11 @@ const AppTemplatesIdRoute = AppTemplatesIdRouteImport.update({
   path: '/templates/$id',
   getParentRoute: () => AppRoute,
 } as any)
+const AppTemplatesNewRoute = AppTemplatesNewRouteImport.update({
+  id: '/templates/new',
+  path: '/templates/new',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppTrainingIndexRoute = AppTrainingIndexRouteImport.update({
   id: '/training/',
   path: '/training/',
@@ -241,6 +248,11 @@ const AppModelsBuildCodeRoute = AppModelsBuildCodeRouteImport.update({
   path: '/models/build/code',
   getParentRoute: () => AppRoute,
 } as any)
+const AppTemplatesIdEditRoute = AppTemplatesIdEditRouteImport.update({
+  id: '/templates/$id_/edit',
+  path: '/templates/$id/edit',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppVisitsIdIndexRoute = AppVisitsIdIndexRouteImport.update({
   id: '/visits/$id/',
   path: '/visits/$id/',
@@ -284,6 +296,7 @@ export interface FileRoutesByFullPath {
   '/models/teach': typeof AppModelsTeachRoute
   '/scoring/$id': typeof AppScoringIdRoute
   '/templates/$id': typeof AppTemplatesIdRoute
+  '/templates/new': typeof AppTemplatesNewRoute
   '/training/$id': typeof AppTrainingIdRoute
   '/training/compare': typeof AppTrainingCompareRoute
   '/visits/new': typeof AppVisitsNewRoute
@@ -299,6 +312,7 @@ export interface FileRoutesByFullPath {
   '/models/$id/report': typeof AppModelsIdReportRoute
   '/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/models/build/code': typeof AppModelsBuildCodeRoute
+  '/templates/$id/edit': typeof AppTemplatesIdEditRoute
   '/visits/$id/$salesperson': typeof AppVisitsIdSalespersonRoute
   '/visits/forecasts/$id': typeof AppVisitsForecastsIdRoute
   '/visits/forecasts/new': typeof AppVisitsForecastsNewRoute
@@ -327,6 +341,7 @@ export interface FileRoutesByTo {
   '/models/teach': typeof AppModelsTeachRoute
   '/scoring/$id': typeof AppScoringIdRoute
   '/templates/$id': typeof AppTemplatesIdRoute
+  '/templates/new': typeof AppTemplatesNewRoute
   '/training/$id': typeof AppTrainingIdRoute
   '/training/compare': typeof AppTrainingCompareRoute
   '/visits/new': typeof AppVisitsNewRoute
@@ -342,6 +357,7 @@ export interface FileRoutesByTo {
   '/models/$id/report': typeof AppModelsIdReportRoute
   '/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/models/build/code': typeof AppModelsBuildCodeRoute
+  '/templates/$id/edit': typeof AppTemplatesIdEditRoute
   '/visits/$id/$salesperson': typeof AppVisitsIdSalespersonRoute
   '/visits/forecasts/$id': typeof AppVisitsForecastsIdRoute
   '/visits/forecasts/new': typeof AppVisitsForecastsNewRoute
@@ -372,6 +388,7 @@ export interface FileRoutesById {
   '/_app/models/teach': typeof AppModelsTeachRoute
   '/_app/scoring/$id': typeof AppScoringIdRoute
   '/_app/templates/$id': typeof AppTemplatesIdRoute
+  '/_app/templates/new': typeof AppTemplatesNewRoute
   '/_app/training/$id': typeof AppTrainingIdRoute
   '/_app/training/compare': typeof AppTrainingCompareRoute
   '/_app/visits/new': typeof AppVisitsNewRoute
@@ -387,6 +404,7 @@ export interface FileRoutesById {
   '/_app/models/$id_/report': typeof AppModelsIdReportRoute
   '/_app/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/_app/models/build/code': typeof AppModelsBuildCodeRoute
+  '/_app/templates/$id_/edit': typeof AppTemplatesIdEditRoute
   '/_app/visits/$id/$salesperson': typeof AppVisitsIdSalespersonRoute
   '/_app/visits/forecasts/$id': typeof AppVisitsForecastsIdRoute
   '/_app/visits/forecasts/new': typeof AppVisitsForecastsNewRoute
@@ -417,6 +435,7 @@ export interface FileRouteTypes {
     | '/models/teach'
     | '/scoring/$id'
     | '/templates/$id'
+    | '/templates/new'
     | '/training/$id'
     | '/training/compare'
     | '/visits/new'
@@ -432,6 +451,7 @@ export interface FileRouteTypes {
     | '/models/$id/report'
     | '/models/build/$goal'
     | '/models/build/code'
+    | '/templates/$id/edit'
     | '/visits/$id/$salesperson'
     | '/visits/forecasts/$id'
     | '/visits/forecasts/new'
@@ -460,6 +480,7 @@ export interface FileRouteTypes {
     | '/models/teach'
     | '/scoring/$id'
     | '/templates/$id'
+    | '/templates/new'
     | '/training/$id'
     | '/training/compare'
     | '/visits/new'
@@ -475,6 +496,7 @@ export interface FileRouteTypes {
     | '/models/$id/report'
     | '/models/build/$goal'
     | '/models/build/code'
+    | '/templates/$id/edit'
     | '/visits/$id/$salesperson'
     | '/visits/forecasts/$id'
     | '/visits/forecasts/new'
@@ -504,6 +526,7 @@ export interface FileRouteTypes {
     | '/_app/models/teach'
     | '/_app/scoring/$id'
     | '/_app/templates/$id'
+    | '/_app/templates/new'
     | '/_app/training/$id'
     | '/_app/training/compare'
     | '/_app/visits/new'
@@ -519,6 +542,7 @@ export interface FileRouteTypes {
     | '/_app/models/$id_/report'
     | '/_app/models/build/$goal'
     | '/_app/models/build/code'
+    | '/_app/templates/$id_/edit'
     | '/_app/visits/$id/$salesperson'
     | '/_app/visits/forecasts/$id'
     | '/_app/visits/forecasts/new'
@@ -731,6 +755,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTemplatesIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/templates/new': {
+      id: '/_app/templates/new'
+      path: '/templates/new'
+      fullPath: '/templates/new'
+      preLoaderRoute: typeof AppTemplatesNewRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/training/': {
       id: '/_app/training/'
       path: '/training'
@@ -801,6 +832,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppModelsBuildCodeRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/templates/$id_/edit': {
+      id: '/_app/templates/$id_/edit'
+      path: '/templates/$id/edit'
+      fullPath: '/templates/$id/edit'
+      preLoaderRoute: typeof AppTemplatesIdEditRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/visits/$id/': {
       id: '/_app/visits/$id/'
       path: '/visits/$id'
@@ -851,6 +889,7 @@ interface AppRouteChildren {
   AppModelsTeachRoute: typeof AppModelsTeachRoute
   AppScoringIdRoute: typeof AppScoringIdRoute
   AppTemplatesIdRoute: typeof AppTemplatesIdRoute
+  AppTemplatesNewRoute: typeof AppTemplatesNewRoute
   AppTrainingIdRoute: typeof AppTrainingIdRoute
   AppTrainingCompareRoute: typeof AppTrainingCompareRoute
   AppVisitsNewRoute: typeof AppVisitsNewRoute
@@ -866,6 +905,7 @@ interface AppRouteChildren {
   AppModelsIdReportRoute: typeof AppModelsIdReportRoute
   AppModelsBuildGoalRoute: typeof AppModelsBuildGoalRoute
   AppModelsBuildCodeRoute: typeof AppModelsBuildCodeRoute
+  AppTemplatesIdEditRoute: typeof AppTemplatesIdEditRoute
   AppVisitsIdSalespersonRoute: typeof AppVisitsIdSalespersonRoute
   AppVisitsForecastsIdRoute: typeof AppVisitsForecastsIdRoute
   AppVisitsForecastsNewRoute: typeof AppVisitsForecastsNewRoute
@@ -892,6 +932,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppModelsTeachRoute: AppModelsTeachRoute,
   AppScoringIdRoute: AppScoringIdRoute,
   AppTemplatesIdRoute: AppTemplatesIdRoute,
+  AppTemplatesNewRoute: AppTemplatesNewRoute,
   AppTrainingIdRoute: AppTrainingIdRoute,
   AppTrainingCompareRoute: AppTrainingCompareRoute,
   AppVisitsNewRoute: AppVisitsNewRoute,
@@ -907,6 +948,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppModelsIdReportRoute: AppModelsIdReportRoute,
   AppModelsBuildGoalRoute: AppModelsBuildGoalRoute,
   AppModelsBuildCodeRoute: AppModelsBuildCodeRoute,
+  AppTemplatesIdEditRoute: AppTemplatesIdEditRoute,
   AppVisitsIdSalespersonRoute: AppVisitsIdSalespersonRoute,
   AppVisitsForecastsIdRoute: AppVisitsForecastsIdRoute,
   AppVisitsForecastsNewRoute: AppVisitsForecastsNewRoute,

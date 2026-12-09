@@ -4,13 +4,15 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file mimir/v1/template.proto.
  */
 export const file_mimir_v1_template: GenFile = /*@__PURE__*/
-  fileDesc("ChdtaW1pci92MS90ZW1wbGF0ZS5wcm90bxIIbWltaXIudjEiSgoQVGVtcGxhdGVDYXRlZ29yeRIKCgJpZBgBIAEoCRINCgVsYWJlbBgCIAEoCRINCgVibHVyYhgDIAEoCRIMCgRpY29uGAQgASgJImEKDlRlbXBsYXRlQ29sdW1uEgwKBG5hbWUYASABKAkSDAoEa2luZBgCIAEoCRIPCgdtZWFuaW5nGAMgASgJEhAKCGV4YW1wbGVzGAQgAygJEhAKCG9wdGlvbmFsGAUgASgIIj4KDlRlbXBsYXRlRm9sZGVyEgwKBG5hbWUYASABKAkSDwoHbWVhbmluZxgCIAEoCRINCgVjb3VudBgDIAEoAyKfAwoIVGVtcGxhdGUSCgoCaWQYASABKAkSEAoIY2F0ZWdvcnkYAiABKAkSDAoEa2luZBgDIAEoCRIMCgRkYXRhGAQgASgJEgwKBG5hbWUYBSABKAkSEAoIcXVlc3Rpb24YBiABKAkSEAoIcHJlZGljdHMYByABKAkSEQoJcm93X21lYW5zGAggASgJEg4KBnNvdXJjZRgJIAEoCRIUCgxzb3VyY2Vfc2hvcnQYCiABKAkSEAoIcm93c19taW4YCyABKAMSEQoJcm93c19nb29kGAwgASgDEhIKCnJvd3NfZ3JlYXQYDSABKAMSDwoHYmFsYW5jZRgOIAEoCRINCgV0YWJsZRgPIAEoCRIMCgR0aXBzGBAgAygJEikKB2NvbHVtbnMYESADKAsyGC5taW1pci52MS5UZW1wbGF0ZUNvbHVtbhIpCgdmb2xkZXJzGBIgAygLMhgubWltaXIudjEuVGVtcGxhdGVGb2xkZXISFAoMYXJjaGl0ZWN0dXJlGBMgASgJEg0KBXF1ZXJ5GBQgASgJEgwKBGFsc28YFSADKAkiFgoUTGlzdFRlbXBsYXRlc1JlcXVlc3QibgoVTGlzdFRlbXBsYXRlc1Jlc3BvbnNlEi4KCmNhdGVnb3JpZXMYASADKAsyGi5taW1pci52MS5UZW1wbGF0ZUNhdGVnb3J5EiUKCXRlbXBsYXRlcxgCIAMoCzISLm1pbWlyLnYxLlRlbXBsYXRlIjAKGUdldFRlbXBsYXRlRXhhbXBsZVJlcXVlc3QSEwoLdGVtcGxhdGVfaWQYASABKAkiUwoaR2V0VGVtcGxhdGVFeGFtcGxlUmVzcG9uc2USEQoJZmlsZV9uYW1lGAEgASgJEhQKDGNvbnRlbnRfdHlwZRgCIAEoCRIMCgRkYXRhGAMgASgMIrQDCglEYXRhQ2hlY2sSDAoEcm93cxgBIAEoAxIPCgdza2lwcGVkGAIgASgDEhUKDWFuc3dlcl9jb2x1bW4YAyABKAkSJgoHY29sdW1ucxgEIAMoCzIVLm1pbWlyLnYxLkNvbHVtbkNoZWNrEhUKDWV4dHJhX2NvbHVtbnMYBSADKAkSJgoHYW5zd2VycxgGIAMoCzIVLm1pbWlyLnYxLkFuc3dlckNvdW50EiIKBW5vdGVzGAcgAygLMhMubWltaXIudjEuQ2hlY2tOb3RlEhYKDm1pc3NpbmdfcGhvdG9zGAggAygJEhsKE21pc3NpbmdfcGhvdG9fY291bnQYCSABKAMSJgoHZm9sZGVycxgKIAMoCzIVLm1pbWlyLnYxLkZvbGRlckNoZWNrEg8KB3ZlcmRpY3QYCyABKAkSFQoNbnVtYmVyX2Fuc3dlchgMIAEoCBIQCghyb3dzX21pbhgNIAEoAxIRCglyb3dzX2dvb2QYDiABKAMSEgoKcm93c19ncmVhdBgPIAEoAxIoCghwaWN0dXJlcxgQIAEoCzIWLm1pbWlyLnYxLkRhdGFQaWN0dXJlcyLJAgoMRGF0YVBpY3R1cmVzEgwKBHJvd3MYASABKAMSJwoHc2lnbmFscxgCIAMoCzIWLm1pbWlyLnYxLkNvbHVtblNpZ25hbBIQCgh0b2dldGhlchgDIAMoCRIOCgZtYXRyaXgYBCADKAISIgoGcG9pbnRzGAUgAygLMhIubWltaXIudjEuTWFwUG9pbnQSEwoLbWFwX2Fuc3dlcnMYBiADKAkSEAoIbWFwX2tlcHQYByABKAISFgoObWFwX25laWdoYm91cnMYCCABKAISEgoKbWFwX2NoYW5jZRgJIAEoAhIoCgthbnN3ZXJfYmlucxgKIAMoCzITLm1pbWlyLnYxLkFuc3dlckJpbhIWCg5hbnN3ZXJfY2xpcHBlZBgLIAEoCBIQCghsZWZ0X291dBgMIAMoCRIVCg1yaXNpbmdfYW5zd2VyGA0gASgJImsKDENvbHVtblNpZ25hbBIOCgZjb2x1bW4YASABKAkSDQoFc2NvcmUYAiABKAISEgoKZ2l2ZXNfYXdheRgDIAEoCBIYCgt3aXRoX2Fuc3dlchgEIAEoAkgAiAEBQg4KDF93aXRoX2Fuc3dlciI/CghNYXBQb2ludBIJCgF4GAEgASgCEgkKAXkYAiABKAISDgoGYW5zd2VyGAMgASgFEg0KBXZhbHVlGAQgASgBIjQKCUFuc3dlckJpbhIMCgRmcm9tGAEgASgBEgoKAnRvGAIgASgBEg0KBWNvdW50GAMgASgDItgBCgtDb2x1bW5DaGVjaxIMCgRuYW1lGAEgASgJEgwKBGtpbmQYAiABKAkSDQoFZm91bmQYAyABKAkSEgoKZm91bmRfa2luZBgEIAEoCRINCgVlbXB0eRgFIAEoAxISCgp1bnJlYWRhYmxlGAYgASgDEg0KBXdvcmRzGAcgASgBEg4KBnN0YXR1cxgIIAEoCRIOCgZhbnN3ZXIYCSABKAgSEAoIb3B0aW9uYWwYCiABKAgSEAoIZGlzdGluY3QYCyABKAMSFAoMdGVsbHNfYW5zd2VyGAwgASgIIj0KC0ZvbGRlckNoZWNrEgwKBG5hbWUYASABKAkSDgoGcGhvdG9zGAIgASgDEhAKCGV4cGVjdGVkGAMgASgIIisKC0Fuc3dlckNvdW50Eg0KBXZhbHVlGAEgASgJEg0KBWNvdW50GAIgASgDIjcKCUNoZWNrTm90ZRINCgVsZXZlbBgBIAEoCRINCgV0aXRsZRgCIAEoCRIMCgRib2R5GAMgASgJMs4BCg9UZW1wbGF0ZVNlcnZpY2USVQoNTGlzdFRlbXBsYXRlcxIeLm1pbWlyLnYxLkxpc3RUZW1wbGF0ZXNSZXF1ZXN0Gh8ubWltaXIudjEuTGlzdFRlbXBsYXRlc1Jlc3BvbnNlIgOQAgESZAoSR2V0VGVtcGxhdGVFeGFtcGxlEiMubWltaXIudjEuR2V0VGVtcGxhdGVFeGFtcGxlUmVxdWVzdBokLm1pbWlyLnYxLkdldFRlbXBsYXRlRXhhbXBsZVJlc3BvbnNlIgOQAgFCN1o1Z2l0aHViLmNvbS9nc291bHRhbi9taW1pci1zZXJ2ZXIvZ2VuL21pbWlyL3YxO21pbWlydjFiBnByb3RvMw");
+  fileDesc("ChdtaW1pci92MS90ZW1wbGF0ZS5wcm90bxIIbWltaXIudjEiSgoQVGVtcGxhdGVDYXRlZ29yeRIKCgJpZBgBIAEoCRINCgVsYWJlbBgCIAEoCRINCgVibHVyYhgDIAEoCRIMCgRpY29uGAQgASgJImEKDlRlbXBsYXRlQ29sdW1uEgwKBG5hbWUYASABKAkSDAoEa2luZBgCIAEoCRIPCgdtZWFuaW5nGAMgASgJEhAKCGV4YW1wbGVzGAQgAygJEhAKCG9wdGlvbmFsGAUgASgIIj4KDlRlbXBsYXRlRm9sZGVyEgwKBG5hbWUYASABKAkSDwoHbWVhbmluZxgCIAEoCRINCgVjb3VudBgDIAEoAyKgBAoIVGVtcGxhdGUSCgoCaWQYASABKAkSEAoIY2F0ZWdvcnkYAiABKAkSDAoEa2luZBgDIAEoCRIMCgRkYXRhGAQgASgJEgwKBG5hbWUYBSABKAkSEAoIcXVlc3Rpb24YBiABKAkSEAoIcHJlZGljdHMYByABKAkSEQoJcm93X21lYW5zGAggASgJEg4KBnNvdXJjZRgJIAEoCRIUCgxzb3VyY2Vfc2hvcnQYCiABKAkSEAoIcm93c19taW4YCyABKAMSEQoJcm93c19nb29kGAwgASgDEhIKCnJvd3NfZ3JlYXQYDSABKAMSDwoHYmFsYW5jZRgOIAEoCRINCgV0YWJsZRgPIAEoCRIMCgR0aXBzGBAgAygJEikKB2NvbHVtbnMYESADKAsyGC5taW1pci52MS5UZW1wbGF0ZUNvbHVtbhIpCgdmb2xkZXJzGBIgAygLMhgubWltaXIudjEuVGVtcGxhdGVGb2xkZXISFAoMYXJjaGl0ZWN0dXJlGBMgASgJEg0KBXF1ZXJ5GBQgASgJEgwKBGFsc28YFSADKAkSDAoEdGVhbRgWIAEoCBIPCgdtYWRlX2J5GBcgASgJEgwKBG1pbmUYGCABKAgSDwoHcHJpdmF0ZRgZIAEoCBIvCgtjcmVhdGVfdGltZRgaIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIY2FuX2VkaXQYGyABKAgiFgoUTGlzdFRlbXBsYXRlc1JlcXVlc3QibgoVTGlzdFRlbXBsYXRlc1Jlc3BvbnNlEi4KCmNhdGVnb3JpZXMYASADKAsyGi5taW1pci52MS5UZW1wbGF0ZUNhdGVnb3J5EiUKCXRlbXBsYXRlcxgCIAMoCzISLm1pbWlyLnYxLlRlbXBsYXRlIrwBCg1UZW1wbGF0ZUlucHV0EgwKBG5hbWUYASABKAkSEAoIcXVlc3Rpb24YAiABKAkSDAoEa2luZBgDIAEoCRIRCglyb3dfbWVhbnMYBCABKAkSDgoGc291cmNlGAUgASgJEhAKCHJvd3NfbWluGAYgASgDEgwKBHRpcHMYByADKAkSKQoHY29sdW1ucxgIIAMoCzIYLm1pbWlyLnYxLlRlbXBsYXRlQ29sdW1uEg8KB3ByaXZhdGUYCSABKAgiQgoVQ3JlYXRlVGVtcGxhdGVSZXF1ZXN0EikKCHRlbXBsYXRlGAEgASgLMhcubWltaXIudjEuVGVtcGxhdGVJbnB1dCI+ChZDcmVhdGVUZW1wbGF0ZVJlc3BvbnNlEiQKCHRlbXBsYXRlGAEgASgLMhIubWltaXIudjEuVGVtcGxhdGUiTgoVVXBkYXRlVGVtcGxhdGVSZXF1ZXN0EgoKAmlkGAEgASgJEikKCHRlbXBsYXRlGAIgASgLMhcubWltaXIudjEuVGVtcGxhdGVJbnB1dCI+ChZVcGRhdGVUZW1wbGF0ZVJlc3BvbnNlEiQKCHRlbXBsYXRlGAEgASgLMhIubWltaXIudjEuVGVtcGxhdGUiIwoVRGVsZXRlVGVtcGxhdGVSZXF1ZXN0EgoKAmlkGAEgASgJIhgKFkRlbGV0ZVRlbXBsYXRlUmVzcG9uc2UiKAoURHJhZnRUZW1wbGF0ZVJlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkiQgoVRHJhZnRUZW1wbGF0ZVJlc3BvbnNlEikKCHRlbXBsYXRlGAEgASgLMhcubWltaXIudjEuVGVtcGxhdGVJbnB1dCIwChlHZXRUZW1wbGF0ZUV4YW1wbGVSZXF1ZXN0EhMKC3RlbXBsYXRlX2lkGAEgASgJIlMKGkdldFRlbXBsYXRlRXhhbXBsZVJlc3BvbnNlEhEKCWZpbGVfbmFtZRgBIAEoCRIUCgxjb250ZW50X3R5cGUYAiABKAkSDAoEZGF0YRgDIAEoDCK0AwoJRGF0YUNoZWNrEgwKBHJvd3MYASABKAMSDwoHc2tpcHBlZBgCIAEoAxIVCg1hbnN3ZXJfY29sdW1uGAMgASgJEiYKB2NvbHVtbnMYBCADKAsyFS5taW1pci52MS5Db2x1bW5DaGVjaxIVCg1leHRyYV9jb2x1bW5zGAUgAygJEiYKB2Fuc3dlcnMYBiADKAsyFS5taW1pci52MS5BbnN3ZXJDb3VudBIiCgVub3RlcxgHIAMoCzITLm1pbWlyLnYxLkNoZWNrTm90ZRIWCg5taXNzaW5nX3Bob3RvcxgIIAMoCRIbChNtaXNzaW5nX3Bob3RvX2NvdW50GAkgASgDEiYKB2ZvbGRlcnMYCiADKAsyFS5taW1pci52MS5Gb2xkZXJDaGVjaxIPCgd2ZXJkaWN0GAsgASgJEhUKDW51bWJlcl9hbnN3ZXIYDCABKAgSEAoIcm93c19taW4YDSABKAMSEQoJcm93c19nb29kGA4gASgDEhIKCnJvd3NfZ3JlYXQYDyABKAMSKAoIcGljdHVyZXMYECABKAsyFi5taW1pci52MS5EYXRhUGljdHVyZXMiyQIKDERhdGFQaWN0dXJlcxIMCgRyb3dzGAEgASgDEicKB3NpZ25hbHMYAiADKAsyFi5taW1pci52MS5Db2x1bW5TaWduYWwSEAoIdG9nZXRoZXIYAyADKAkSDgoGbWF0cml4GAQgAygCEiIKBnBvaW50cxgFIAMoCzISLm1pbWlyLnYxLk1hcFBvaW50EhMKC21hcF9hbnN3ZXJzGAYgAygJEhAKCG1hcF9rZXB0GAcgASgCEhYKDm1hcF9uZWlnaGJvdXJzGAggASgCEhIKCm1hcF9jaGFuY2UYCSABKAISKAoLYW5zd2VyX2JpbnMYCiADKAsyEy5taW1pci52MS5BbnN3ZXJCaW4SFgoOYW5zd2VyX2NsaXBwZWQYCyABKAgSEAoIbGVmdF9vdXQYDCADKAkSFQoNcmlzaW5nX2Fuc3dlchgNIAEoCSJrCgxDb2x1bW5TaWduYWwSDgoGY29sdW1uGAEgASgJEg0KBXNjb3JlGAIgASgCEhIKCmdpdmVzX2F3YXkYAyABKAgSGAoLd2l0aF9hbnN3ZXIYBCABKAJIAIgBAUIOCgxfd2l0aF9hbnN3ZXIiPwoITWFwUG9pbnQSCQoBeBgBIAEoAhIJCgF5GAIgASgCEg4KBmFuc3dlchgDIAEoBRINCgV2YWx1ZRgEIAEoASI0CglBbnN3ZXJCaW4SDAoEZnJvbRgBIAEoARIKCgJ0bxgCIAEoARINCgVjb3VudBgDIAEoAyLYAQoLQ29sdW1uQ2hlY2sSDAoEbmFtZRgBIAEoCRIMCgRraW5kGAIgASgJEg0KBWZvdW5kGAMgASgJEhIKCmZvdW5kX2tpbmQYBCABKAkSDQoFZW1wdHkYBSABKAMSEgoKdW5yZWFkYWJsZRgGIAEoAxINCgV3b3JkcxgHIAEoARIOCgZzdGF0dXMYCCABKAkSDgoGYW5zd2VyGAkgASgIEhAKCG9wdGlvbmFsGAogASgIEhAKCGRpc3RpbmN0GAsgASgDEhQKDHRlbGxzX2Fuc3dlchgMIAEoCCI9CgtGb2xkZXJDaGVjaxIMCgRuYW1lGAEgASgJEg4KBnBob3RvcxgCIAEoAxIQCghleHBlY3RlZBgDIAEoCCIrCgtBbnN3ZXJDb3VudBINCgV2YWx1ZRgBIAEoCRINCgVjb3VudBgCIAEoAyI3CglDaGVja05vdGUSDQoFbGV2ZWwYASABKAkSDQoFdGl0bGUYAiABKAkSDAoEYm9keRgDIAEoCTKqBAoPVGVtcGxhdGVTZXJ2aWNlElUKDUxpc3RUZW1wbGF0ZXMSHi5taW1pci52MS5MaXN0VGVtcGxhdGVzUmVxdWVzdBofLm1pbWlyLnYxLkxpc3RUZW1wbGF0ZXNSZXNwb25zZSIDkAIBEmQKEkdldFRlbXBsYXRlRXhhbXBsZRIjLm1pbWlyLnYxLkdldFRlbXBsYXRlRXhhbXBsZVJlcXVlc3QaJC5taW1pci52MS5HZXRUZW1wbGF0ZUV4YW1wbGVSZXNwb25zZSIDkAIBElUKDkNyZWF0ZVRlbXBsYXRlEh8ubWltaXIudjEuQ3JlYXRlVGVtcGxhdGVSZXF1ZXN0GiAubWltaXIudjEuQ3JlYXRlVGVtcGxhdGVSZXNwb25zZSIAElUKDlVwZGF0ZVRlbXBsYXRlEh8ubWltaXIudjEuVXBkYXRlVGVtcGxhdGVSZXF1ZXN0GiAubWltaXIudjEuVXBkYXRlVGVtcGxhdGVSZXNwb25zZSIAElUKDkRlbGV0ZVRlbXBsYXRlEh8ubWltaXIudjEuRGVsZXRlVGVtcGxhdGVSZXF1ZXN0GiAubWltaXIudjEuRGVsZXRlVGVtcGxhdGVSZXNwb25zZSIAElUKDURyYWZ0VGVtcGxhdGUSHi5taW1pci52MS5EcmFmdFRlbXBsYXRlUmVxdWVzdBofLm1pbWlyLnYxLkRyYWZ0VGVtcGxhdGVSZXNwb25zZSIDkAIBQjdaNWdpdGh1Yi5jb20vZ3NvdWx0YW4vbWltaXItc2VydmVyL2dlbi9taW1pci92MTttaW1pcnYxYgZwcm90bzM", [file_google_protobuf_timestamp]);
 
 /**
  * TemplateCategory groups templates by line of business.
@@ -265,6 +267,46 @@ export type Template = Message<"mimir.v1.Template"> & {
    * @generated from field: repeated string also = 21;
    */
   also: string[];
+
+  /**
+   * team marks a template people in the team made, rather than one that
+   * ships with the server. The fields below are set only for those.
+   *
+   * @generated from field: bool team = 22;
+   */
+  team: boolean;
+
+  /**
+   * made_by is the name of the person who made it; mine says it was the
+   * caller.
+   *
+   * @generated from field: string made_by = 23;
+   */
+  madeBy: string;
+
+  /**
+   * @generated from field: bool mine = 24;
+   */
+  mine: boolean;
+
+  /**
+   * private shows it only to the person who made it.
+   *
+   * @generated from field: bool private = 25;
+   */
+  private: boolean;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp create_time = 26;
+   */
+  createTime?: Timestamp | undefined;
+
+  /**
+   * can_edit says the caller may change or delete it.
+   *
+   * @generated from field: bool can_edit = 27;
+   */
+  canEdit: boolean;
 };
 
 /**
@@ -310,6 +352,205 @@ export const ListTemplatesResponseSchema: GenMessage<ListTemplatesResponse> = /*
   messageDesc(file_mimir_v1_template, 5);
 
 /**
+ * TemplateInput is what a person writes for a template of their own.
+ * Columns end with the answer.
+ *
+ * @generated from message mimir.v1.TemplateInput
+ */
+export type TemplateInput = Message<"mimir.v1.TemplateInput"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string question = 2;
+   */
+  question: string;
+
+  /**
+   * kind is "yes_no", "group" or "number".
+   *
+   * @generated from field: string kind = 3;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string row_means = 4;
+   */
+  rowMeans: string;
+
+  /**
+   * @generated from field: string source = 5;
+   */
+  source: string;
+
+  /**
+   * @generated from field: int64 rows_min = 6;
+   */
+  rowsMin: bigint;
+
+  /**
+   * @generated from field: repeated string tips = 7;
+   */
+  tips: string[];
+
+  /**
+   * @generated from field: repeated mimir.v1.TemplateColumn columns = 8;
+   */
+  columns: TemplateColumn[];
+
+  /**
+   * @generated from field: bool private = 9;
+   */
+  private: boolean;
+};
+
+/**
+ * Describes the message mimir.v1.TemplateInput.
+ * Use `create(TemplateInputSchema)` to create a new message.
+ */
+export const TemplateInputSchema: GenMessage<TemplateInput> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_template, 6);
+
+/**
+ * @generated from message mimir.v1.CreateTemplateRequest
+ */
+export type CreateTemplateRequest = Message<"mimir.v1.CreateTemplateRequest"> & {
+  /**
+   * @generated from field: mimir.v1.TemplateInput template = 1;
+   */
+  template?: TemplateInput | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.CreateTemplateRequest.
+ * Use `create(CreateTemplateRequestSchema)` to create a new message.
+ */
+export const CreateTemplateRequestSchema: GenMessage<CreateTemplateRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_template, 7);
+
+/**
+ * @generated from message mimir.v1.CreateTemplateResponse
+ */
+export type CreateTemplateResponse = Message<"mimir.v1.CreateTemplateResponse"> & {
+  /**
+   * @generated from field: mimir.v1.Template template = 1;
+   */
+  template?: Template | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.CreateTemplateResponse.
+ * Use `create(CreateTemplateResponseSchema)` to create a new message.
+ */
+export const CreateTemplateResponseSchema: GenMessage<CreateTemplateResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_template, 8);
+
+/**
+ * @generated from message mimir.v1.UpdateTemplateRequest
+ */
+export type UpdateTemplateRequest = Message<"mimir.v1.UpdateTemplateRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: mimir.v1.TemplateInput template = 2;
+   */
+  template?: TemplateInput | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.UpdateTemplateRequest.
+ * Use `create(UpdateTemplateRequestSchema)` to create a new message.
+ */
+export const UpdateTemplateRequestSchema: GenMessage<UpdateTemplateRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_template, 9);
+
+/**
+ * @generated from message mimir.v1.UpdateTemplateResponse
+ */
+export type UpdateTemplateResponse = Message<"mimir.v1.UpdateTemplateResponse"> & {
+  /**
+   * @generated from field: mimir.v1.Template template = 1;
+   */
+  template?: Template | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.UpdateTemplateResponse.
+ * Use `create(UpdateTemplateResponseSchema)` to create a new message.
+ */
+export const UpdateTemplateResponseSchema: GenMessage<UpdateTemplateResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_template, 10);
+
+/**
+ * @generated from message mimir.v1.DeleteTemplateRequest
+ */
+export type DeleteTemplateRequest = Message<"mimir.v1.DeleteTemplateRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message mimir.v1.DeleteTemplateRequest.
+ * Use `create(DeleteTemplateRequestSchema)` to create a new message.
+ */
+export const DeleteTemplateRequestSchema: GenMessage<DeleteTemplateRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_template, 11);
+
+/**
+ * @generated from message mimir.v1.DeleteTemplateResponse
+ */
+export type DeleteTemplateResponse = Message<"mimir.v1.DeleteTemplateResponse"> & {
+};
+
+/**
+ * Describes the message mimir.v1.DeleteTemplateResponse.
+ * Use `create(DeleteTemplateResponseSchema)` to create a new message.
+ */
+export const DeleteTemplateResponseSchema: GenMessage<DeleteTemplateResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_template, 12);
+
+/**
+ * @generated from message mimir.v1.DraftTemplateRequest
+ */
+export type DraftTemplateRequest = Message<"mimir.v1.DraftTemplateRequest"> & {
+  /**
+   * @generated from field: string model_id = 1;
+   */
+  modelId: string;
+};
+
+/**
+ * Describes the message mimir.v1.DraftTemplateRequest.
+ * Use `create(DraftTemplateRequestSchema)` to create a new message.
+ */
+export const DraftTemplateRequestSchema: GenMessage<DraftTemplateRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_template, 13);
+
+/**
+ * @generated from message mimir.v1.DraftTemplateResponse
+ */
+export type DraftTemplateResponse = Message<"mimir.v1.DraftTemplateResponse"> & {
+  /**
+   * @generated from field: mimir.v1.TemplateInput template = 1;
+   */
+  template?: TemplateInput | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.DraftTemplateResponse.
+ * Use `create(DraftTemplateResponseSchema)` to create a new message.
+ */
+export const DraftTemplateResponseSchema: GenMessage<DraftTemplateResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_template, 14);
+
+/**
  * @generated from message mimir.v1.GetTemplateExampleRequest
  */
 export type GetTemplateExampleRequest = Message<"mimir.v1.GetTemplateExampleRequest"> & {
@@ -324,7 +565,7 @@ export type GetTemplateExampleRequest = Message<"mimir.v1.GetTemplateExampleRequ
  * Use `create(GetTemplateExampleRequestSchema)` to create a new message.
  */
 export const GetTemplateExampleRequestSchema: GenMessage<GetTemplateExampleRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 6);
+  messageDesc(file_mimir_v1_template, 15);
 
 /**
  * @generated from message mimir.v1.GetTemplateExampleResponse
@@ -351,7 +592,7 @@ export type GetTemplateExampleResponse = Message<"mimir.v1.GetTemplateExampleRes
  * Use `create(GetTemplateExampleResponseSchema)` to create a new message.
  */
 export const GetTemplateExampleResponseSchema: GenMessage<GetTemplateExampleResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 7);
+  messageDesc(file_mimir_v1_template, 16);
 
 /**
  * DataCheck says how well a dataset fits what a model needs, and what to
@@ -476,7 +717,7 @@ export type DataCheck = Message<"mimir.v1.DataCheck"> & {
  * Use `create(DataCheckSchema)` to create a new message.
  */
 export const DataCheckSchema: GenMessage<DataCheck> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 8);
+  messageDesc(file_mimir_v1_template, 17);
 
 /**
  * DataPictures are worked out from the rows of an uploaded table, or from
@@ -591,7 +832,7 @@ export type DataPictures = Message<"mimir.v1.DataPictures"> & {
  * Use `create(DataPicturesSchema)` to create a new message.
  */
 export const DataPicturesSchema: GenMessage<DataPictures> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 9);
+  messageDesc(file_mimir_v1_template, 18);
 
 /**
  * @generated from message mimir.v1.ColumnSignal
@@ -635,7 +876,7 @@ export type ColumnSignal = Message<"mimir.v1.ColumnSignal"> & {
  * Use `create(ColumnSignalSchema)` to create a new message.
  */
 export const ColumnSignalSchema: GenMessage<ColumnSignal> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 10);
+  messageDesc(file_mimir_v1_template, 19);
 
 /**
  * @generated from message mimir.v1.MapPoint
@@ -671,7 +912,7 @@ export type MapPoint = Message<"mimir.v1.MapPoint"> & {
  * Use `create(MapPointSchema)` to create a new message.
  */
 export const MapPointSchema: GenMessage<MapPoint> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 11);
+  messageDesc(file_mimir_v1_template, 20);
 
 /**
  * @generated from message mimir.v1.AnswerBin
@@ -698,7 +939,7 @@ export type AnswerBin = Message<"mimir.v1.AnswerBin"> & {
  * Use `create(AnswerBinSchema)` to create a new message.
  */
 export const AnswerBinSchema: GenMessage<AnswerBin> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 12);
+  messageDesc(file_mimir_v1_template, 21);
 
 /**
  * @generated from message mimir.v1.ColumnCheck
@@ -794,7 +1035,7 @@ export type ColumnCheck = Message<"mimir.v1.ColumnCheck"> & {
  * Use `create(ColumnCheckSchema)` to create a new message.
  */
 export const ColumnCheckSchema: GenMessage<ColumnCheck> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 13);
+  messageDesc(file_mimir_v1_template, 22);
 
 /**
  * @generated from message mimir.v1.FolderCheck
@@ -823,7 +1064,7 @@ export type FolderCheck = Message<"mimir.v1.FolderCheck"> & {
  * Use `create(FolderCheckSchema)` to create a new message.
  */
 export const FolderCheckSchema: GenMessage<FolderCheck> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 14);
+  messageDesc(file_mimir_v1_template, 23);
 
 /**
  * @generated from message mimir.v1.AnswerCount
@@ -845,7 +1086,7 @@ export type AnswerCount = Message<"mimir.v1.AnswerCount"> & {
  * Use `create(AnswerCountSchema)` to create a new message.
  */
 export const AnswerCountSchema: GenMessage<AnswerCount> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 15);
+  messageDesc(file_mimir_v1_template, 24);
 
 /**
  * @generated from message mimir.v1.CheckNote
@@ -874,7 +1115,7 @@ export type CheckNote = Message<"mimir.v1.CheckNote"> & {
  * Use `create(CheckNoteSchema)` to create a new message.
  */
 export const CheckNoteSchema: GenMessage<CheckNote> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_template, 16);
+  messageDesc(file_mimir_v1_template, 25);
 
 /**
  * TemplateService lists ready-made starting points for common questions:
@@ -901,6 +1142,47 @@ export const TemplateService: GenService<{
     methodKind: "unary";
     input: typeof GetTemplateExampleRequestSchema;
     output: typeof GetTemplateExampleResponseSchema;
+  },
+  /**
+   * CreateTemplate saves a template people in the caller's team made.
+   *
+   * @generated from rpc mimir.v1.TemplateService.CreateTemplate
+   */
+  createTemplate: {
+    methodKind: "unary";
+    input: typeof CreateTemplateRequestSchema;
+    output: typeof CreateTemplateResponseSchema;
+  },
+  /**
+   * UpdateTemplate changes a template the caller made, or any in their
+   * team for admins.
+   *
+   * @generated from rpc mimir.v1.TemplateService.UpdateTemplate
+   */
+  updateTemplate: {
+    methodKind: "unary";
+    input: typeof UpdateTemplateRequestSchema;
+    output: typeof UpdateTemplateResponseSchema;
+  },
+  /**
+   * @generated from rpc mimir.v1.TemplateService.DeleteTemplate
+   */
+  deleteTemplate: {
+    methodKind: "unary";
+    input: typeof DeleteTemplateRequestSchema;
+    output: typeof DeleteTemplateResponseSchema;
+  },
+  /**
+   * DraftTemplate fills in a template from a model taught from a table:
+   * its columns, what it answers and how much data it learned from. It
+   * saves nothing and copies no rows.
+   *
+   * @generated from rpc mimir.v1.TemplateService.DraftTemplate
+   */
+  draftTemplate: {
+    methodKind: "unary";
+    input: typeof DraftTemplateRequestSchema;
+    output: typeof DraftTemplateResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_mimir_v1_template, 0);

@@ -227,3 +227,7 @@ func (t Template) Hints(match map[string]string) map[string]schema.Kind {
 	}
 	return out
 }
+
+// Key reduces a column name to letters and digits, lower case, as
+// templates match columns.
+func Key(name string) string { return key(name) }

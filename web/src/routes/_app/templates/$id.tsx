@@ -1,8 +1,10 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Code, CopyButton, Group, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
-import { IconAlertCircle, IconCheck, IconCopy, IconDownload, IconPhoto } from "@tabler/icons-react";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, notFound } from "@tanstack/react-router";
+import { Alert, Badge, Button, Card, Code, CopyButton, Group, Modal, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
+import { useDisclosure } from "@mantine/hooks";
+import { notifications } from "@mantine/notifications";
+import { IconAlertCircle, IconCheck, IconCopy, IconDownload, IconPencil, IconPhoto, IconTrash } from "@tabler/icons-react";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { message } from "../../../api/client";
@@ -10,7 +12,8 @@ import { TemplateService, type Template } from "../../../api/gen/mimir/v1/templa
 import { listArchitectures, listTemplates } from "../../../api/queries";
 import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
-import { categoryColor, columnKinds, download, kindColor, kindLabel } from "../../../lib/templates";
+import { ago } from "../../../lib/format";
+import { categoryColor, categoryLabel, columnKinds, download, kindColor, kindLabel } from "../../../lib/templates";
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/templates/$id")({
@@ -26,7 +29,18 @@ function Detail() {
   const { id } = Route.useParams();
   const { data } = useSuspenseQuery(listTemplates);
   const tm = data.templates.find((x) => x.id === id)!;
-  const cat = data.categories.find((c) => c.id === tm.category);
+  const catLabel = categoryLabel(data.categories, tm.category);
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [confirming, confirm] = useDisclosure();
+  const remove = useMutation(TemplateService.method.deleteTemplate, {
+    onSuccess: async () => {
+      await navigate({ to: "/templates" });
+      await queryClient.invalidateQueries({ queryKey: listTemplates.queryKey });
+      notifications.show({ message: t("{name} was deleted.", { name: tm.name }) });
+    },
+  });
+  const copyable = tm.data !== "photos" && tm.data !== "photo_table";
   const [bg, fg] = categoryColor(tm.category);
   const photos = tm.data === "photos";
   const example = useMutation(TemplateService.method.getTemplateExample, {
@@ -41,10 +55,15 @@ function Detail() {
       intro={tm.question}
       crumbs={[{ label: t("Templates"), to: "/templates" }, { label: tm.name }]}
       badge={<Badge variant="light" color={kindColor(tm.kind)}>{kindLabel(tm.kind)}</Badge>}
-      actions={<ButtonLink to="/models/teach" search={{ template: tm.id }}>{t("Use this template")}</ButtonLink>}
+      actions={<Group gap="xs">
+        {tm.canEdit && <ButtonLink variant="default" to="/templates/$id/edit" params={{ id: tm.id }} leftSection={<IconPencil size={18} />}>{t("Edit")}</ButtonLink>}
+        {copyable && <ButtonLink variant="default" to="/templates/new" search={{ from: tm.id }} leftSection={<IconCopy size={18} />}>{t("Make a copy")}</ButtonLink>}
+        <ButtonLink to="/models/teach" search={{ template: tm.id }}>{t("Use this template")}</ButtonLink>
+      </Group>}
     >
       <Group gap={6} mt={-8}>
-        <Badge style={{ background: bg, color: fg }}>{cat?.label}</Badge>
+        <Badge style={{ background: bg, color: fg }}>{catLabel}</Badge>
+        {tm.team && <Text size="sm" c="dimmed">{tm.mine ? t("Made by you, {when}", { when: ago(tm.createTime) }) : t("Made by {name}, {when}", { name: tm.madeBy || t("someone in your team"), when: ago(tm.createTime) })}{tm.private ? ` · ${t("Only you can see it")}` : ""}</Text>}
       </Group>
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -91,11 +110,11 @@ function Detail() {
             <Title order={2} fz="lg">{t("Ready to try it?")}</Title>
             <Stack gap="sm" mt="sm">
               <ButtonLink to="/models/teach" search={{ template: tm.id }} size="md">{t("Use this template")}</ButtonLink>
-              <ButtonLink to="/models/teach" search={{ template: tm.id, example: true }} variant="default" size="md">{t("Try it with the example data first")}</ButtonLink>
+              {!tm.team && <ButtonLink to="/models/teach" search={{ template: tm.id, example: true }} variant="default" size="md">{t("Try it with the example data first")}</ButtonLink>}
               <Text size="xs" c="dimmed">{t("Nothing is shared. Your data stays on this server.")}</Text>
             </Stack>
           </Card>
-          <Card withBorder radius="lg" padding="lg">
+          {tm.tips.length > 0 && <Card withBorder radius="lg" padding="lg">
             <Text fw={700}>{t("Tips for this template")}</Text>
             <Stack gap={6} mt="xs">
               {tm.tips.map((tip) => (
@@ -105,9 +124,24 @@ function Detail() {
                 </Group>
               ))}
             </Stack>
-          </Card>
+          </Card>}
+          {tm.canEdit && (
+            <Card withBorder radius="lg" padding="lg">
+              <Text fw={700}>{t("Delete this template")}</Text>
+              <Text size="sm" c="dimmed" mt={4}>{t("Models built from it keep working.")}</Text>
+              <Button color="red" variant="light" mt="sm" leftSection={<IconTrash size={16} />} onClick={confirm.open}>{t("Delete")}</Button>
+            </Card>
+          )}
         </Stack>
       </div>
+      <Modal opened={confirming} onClose={confirm.close} title={<Text fw={700}>{t("Delete {name}?", { name: tm.name })}</Text>} centered radius="lg">
+        <Text size="sm">{t("It goes from your team's templates for everyone. Models built from it keep working.")}</Text>
+        {remove.error && <Alert color="red" icon={<IconAlertCircle />} mt="sm">{message(remove.error)}</Alert>}
+        <Group justify="flex-end" mt="md">
+          <Button variant="default" onClick={confirm.close}>{t("Cancel")}</Button>
+          <Button color="red" loading={remove.isPending} onClick={() => remove.mutate({ id: tm.id })}>{t("Delete")}</Button>
+        </Group>
+      </Modal>
     </Page>
   );
 }
@@ -218,9 +252,11 @@ function TableNeeds({ t: tm, onExample, loading }: { t: Template; onExample: () 
       )}
 
       <Card withBorder radius="lg" padding="lg">
-        <Head title={t("What your file should look like")} hint={t("The first rows of the example file. A header row on top, then one row per example.")}>
+        <Head title={t("What your file should look like")} hint={tm.team ? t("A header row on top, then one row per example. Templates your team makes don't come with a made-up file to try; start your own from the header row.") : t("The first rows of the example file. A header row on top, then one row per example.")}>
           <Group gap="xs">
-            <Button variant="default" leftSection={<IconDownload size={18} />} loading={loading} onClick={onExample}>{tm.data === "photo_table" ? t("Download example ZIP") : t("Download example CSV")}</Button>
+            {tm.team
+              ? <Button variant="default" leftSection={<IconDownload size={18} />} onClick={() => download(`${tm.name}.csv`, "text/csv", header + "\n")}>{t("Download header row (CSV)")}</Button>
+              : <Button variant="default" leftSection={<IconDownload size={18} />} loading={loading} onClick={onExample}>{tm.data === "photo_table" ? t("Download example ZIP") : t("Download example CSV")}</Button>}
             <CopyButton value={header}>
               {({ copied, copy }) => <Button variant="subtle" leftSection={copied ? <IconCheck size={18} /> : <IconCopy size={18} />} onClick={copy}>{copied ? t("Copied") : t("Copy header row")}</Button>}
             </CopyButton>
@@ -230,13 +266,13 @@ function TableNeeds({ t: tm, onExample, loading }: { t: Template; onExample: () 
           <Table withTableBorder fz="sm">
             <Table.Thead><Table.Tr>{tm.columns.map((c, i) => <Table.Th key={c.name} ff="monospace" bg={i === last ? "var(--mantine-color-teal-light)" : undefined}>{c.name}</Table.Th>)}</Table.Tr></Table.Thead>
             <Table.Tbody>
-              {[0, 1, 2].map((r) => (
+              {(tm.team ? [0] : [0, 1, 2]).map((r) => (
                 <Table.Tr key={r}>{tm.columns.map((c, i) => <Table.Td key={c.name} fw={i === last ? 600 : undefined} bg={i === last ? "var(--mantine-color-teal-light)" : undefined}>{c.examples[r]}</Table.Td>)}</Table.Tr>
               ))}
             </Table.Tbody>
           </Table>
         </Table.ScrollContainer>
-        <Text size="xs" c="dimmed" mt="sm">{t("The example file has")}{" "}{tm.data === "photo_table" ? t("600 rows with photos") : t("2,000 rows")}{t(", made up but enough to teach a working model, so you can see how it behaves before using your own data.")}</Text>
+        {!tm.team && <Text size="xs" c="dimmed" mt="sm">{t("The example file has")}{" "}{tm.data === "photo_table" ? t("600 rows with photos") : t("2,000 rows")}{t(", made up but enough to teach a working model, so you can see how it behaves before using your own data.")}</Text>}
       </Card>
 
       {tm.query && tm.data !== "photo_table" && (

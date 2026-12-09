@@ -1,14 +1,14 @@
 import { Badge, Button, Card, CloseButton, Group, SimpleGrid, Stack, Text, TextInput, Title } from "@mantine/core";
-import { IconArrowRight, IconSearch } from "@tabler/icons-react";
+import { IconArrowRight, IconLock, IconPlus, IconSearch } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { z } from "zod";
 
 import type { Template } from "../../../api/gen/mimir/v1/template_pb";
-import { listTemplates } from "../../../api/queries";
+import { listTemplates, whoAmI } from "../../../api/queries";
 import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
-import { categoryColor, count, dataTypeOf, dataTypes, kindColor, kindLabel, kinds, matches } from "../../../lib/templates";
+import { categoryColor, count, dataTypeOf, dataTypes, kindColor, kindLabel, kinds, matches, teamCategory } from "../../../lib/templates";
 import { t } from "../../../i18n";
 
 const search = z.object({
@@ -29,7 +29,11 @@ function Gallery() {
   const s = Route.useSearch();
   const navigate = Route.useNavigate();
   const set = (patch: z.infer<typeof search>) => void navigate({ search: (cur) => ({ ...cur, ...patch }), replace: true });
-  const label = (id: string) => data.categories.find((c) => c.id === id)?.label ?? id;
+  const { data: me } = useSuspenseQuery(whoAmI);
+  const canWrite = me.permissions.includes("models.write");
+  // Templates people in the team made come first, as a group of their own.
+  const categories = data.templates.some((tm) => tm.team) ? [teamCategory, ...data.categories] : data.categories;
+  const label = (id: string) => categories.find((c) => c.id === id)?.label ?? id;
 
   const fits = (tm: Template, ignore?: "data" | "cat") =>
     (!s.kind || tm.kind === s.kind) &&
@@ -37,7 +41,7 @@ function Gallery() {
     (ignore === "cat" || !s.cat || tm.category === s.cat) &&
     matches(tm, label(tm.category), s.q ?? "");
   const shown = data.templates.filter((tm) => fits(tm));
-  const groups = data.categories
+  const groups = categories
     .map((c) => ({ ...c, items: shown.filter((tm) => tm.category === c.id) }))
     .filter((g) => g.items.length > 0);
 
@@ -52,7 +56,10 @@ function Gallery() {
       title={t("Start from a template")}
       intro={t("Real problems with example data. Bring data shaped like the example and we teach it.")}
       crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: t("Templates") }]}
-      actions={<ButtonLink to="/models/teach" variant="default">{t("Start from scratch")}</ButtonLink>}
+      actions={<Group gap="xs">
+        <ButtonLink to="/models/teach" variant="default">{t("Start from scratch")}</ButtonLink>
+        {canWrite && <ButtonLink to="/templates/new" leftSection={<IconPlus size={18} />}>{t("Make a template")}</ButtonLink>}
+      </Group>}
     >
       <Stack gap="sm">
         <TextInput
@@ -73,7 +80,7 @@ function Gallery() {
         />
         <Chips
           label={t("Your work")}
-          items={[{ id: undefined, label: t("All") }, ...data.categories.map((c) => ({ id: c.id, label: c.label }))].map((c) => ({
+          items={[{ id: undefined, label: t("All") }, ...categories.map((c) => ({ id: c.id, label: c.label }))].map((c) => ({
             ...c, count: data.templates.filter((tm) => fits(tm, "cat") && (!c.id || tm.category === c.id)).length,
           }))}
           value={s.cat}
@@ -194,9 +201,14 @@ export function TemplateCard({ t: tm }: { t: Template }) {
       params={{ id: tm.id }}
       className="group flex flex-col gap-1.5 rounded-xl border border-[var(--mimir-line)] bg-[var(--mimir-surface)] p-5 text-left text-inherit no-underline shadow-[var(--mimir-shadow)] transition hover:-translate-y-0.5 hover:border-[var(--mantine-primary-color-filled)]"
     >
-      <Group gap={8}>
+      <Group gap={8} wrap="nowrap">
         <Text size="sm" fw={650} c={`var(--mantine-color-${kindColor(tm.kind)}-light-color)`}>{kindLabel(tm.kind)}</Text>
         {tm.data !== "table" && <Badge variant="light" color="yellow" size="sm">{dataTypeOf(tm.data).chip}</Badge>}
+        {tm.team && (
+          <Badge ml="auto" size="sm" variant="light" color={tm.mine ? "teal" : "gray"} tt="none" className="shrink-0" leftSection={tm.private ? <IconLock size={12} /> : undefined}>
+            {tm.mine ? t("Made by you") : tm.madeBy ? t("Made by {name}", { name: tm.madeBy }) : t("Made by your team")}
+          </Badge>
+        )}
       </Group>
       <Text fw={700} fz="lg" lh={1.25}>{tm.name}</Text>
       <Text size="sm" c="dimmed" className="flex-1">{tm.question}</Text>

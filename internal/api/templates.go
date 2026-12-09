@@ -31,9 +31,13 @@ import (
 
 var _ mimirv1connect.TemplateServiceHandler = (*Service)(nil)
 
-func (s *Service) ListTemplates(context.Context, *connect.Request[mimirv1.ListTemplatesRequest]) (*connect.Response[mimirv1.ListTemplatesResponse], error) {
+func (s *Service) ListTemplates(ctx context.Context, _ *connect.Request[mimirv1.ListTemplatesRequest]) (*connect.Response[mimirv1.ListTemplatesResponse], error) {
 	cats, tpls := templates.All()
-	res := &mimirv1.ListTemplatesResponse{}
+	team, err := s.teamTemplates(ctx)
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	res := &mimirv1.ListTemplatesResponse{Templates: team}
 	for _, c := range cats {
 		res.Categories = append(res.Categories, &mimirv1.TemplateCategory{Id: c.ID, Label: c.Label, Blurb: c.Blurb, Icon: c.Icon})
 	}
@@ -44,12 +48,15 @@ func (s *Service) ListTemplates(context.Context, *connect.Request[mimirv1.ListTe
 }
 
 func (s *Service) GetTemplateExample(ctx context.Context, req *connect.Request[mimirv1.GetTemplateExampleRequest]) (*connect.Response[mimirv1.GetTemplateExampleResponse], error) {
-	t, err := template(req.Msg.GetTemplateId())
+	t, err := s.template(ctx, req.Msg.GetTemplateId())
 	if err != nil {
 		return nil, err
 	}
 	if t == nil {
 		return nil, invalid("Pick a template.")
+	}
+	if t.Category == TeamCategory {
+		return nil, invalid("Templates your team makes don't come with example data.")
 	}
 	name, ct, data, err := templates.Example(*t)
 	if err != nil {
@@ -64,7 +71,7 @@ func (s *Service) CheckDataset(ctx context.Context, req *connect.Request[mimirv1
 	if err != nil {
 		return nil, err
 	}
-	tpl, err := template(req.Msg.GetTemplateId())
+	tpl, err := s.template(ctx, req.Msg.GetTemplateId())
 	if err != nil {
 		return nil, err
 	}
@@ -106,19 +113,6 @@ func (s *Service) CheckDataset(ctx context.Context, req *connect.Request[mimirv1
 		s.audit(ctx, p.Actor(), "dataset.columns", d.Name, "answer: "+d.Target)
 	}
 	return connect.NewResponse(&mimirv1.CheckDatasetResponse{Check: check, Dataset: datasetProto(d)}), nil
-}
-
-// template returns the template with id, nil for an empty id, or an
-// error naming a template that doesn't exist.
-func template(id string) (*templates.Template, error) {
-	if id == "" {
-		return nil, nil
-	}
-	t, ok := templates.Get(id)
-	if !ok {
-		return nil, invalid("There's no template called %q.", id)
-	}
-	return &t, nil
 }
 
 // kindOf is the dataset kind a template's data makes.

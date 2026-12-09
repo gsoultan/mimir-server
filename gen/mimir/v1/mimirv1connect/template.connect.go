@@ -39,6 +39,18 @@ const (
 	// TemplateServiceGetTemplateExampleProcedure is the fully-qualified name of the TemplateService's
 	// GetTemplateExample RPC.
 	TemplateServiceGetTemplateExampleProcedure = "/mimir.v1.TemplateService/GetTemplateExample"
+	// TemplateServiceCreateTemplateProcedure is the fully-qualified name of the TemplateService's
+	// CreateTemplate RPC.
+	TemplateServiceCreateTemplateProcedure = "/mimir.v1.TemplateService/CreateTemplate"
+	// TemplateServiceUpdateTemplateProcedure is the fully-qualified name of the TemplateService's
+	// UpdateTemplate RPC.
+	TemplateServiceUpdateTemplateProcedure = "/mimir.v1.TemplateService/UpdateTemplate"
+	// TemplateServiceDeleteTemplateProcedure is the fully-qualified name of the TemplateService's
+	// DeleteTemplate RPC.
+	TemplateServiceDeleteTemplateProcedure = "/mimir.v1.TemplateService/DeleteTemplate"
+	// TemplateServiceDraftTemplateProcedure is the fully-qualified name of the TemplateService's
+	// DraftTemplate RPC.
+	TemplateServiceDraftTemplateProcedure = "/mimir.v1.TemplateService/DraftTemplate"
 )
 
 // TemplateServiceClient is a client for the mimir.v1.TemplateService service.
@@ -47,6 +59,16 @@ type TemplateServiceClient interface {
 	// GetTemplateExample returns a template's made-up example data: a CSV,
 	// or a ZIP for templates that read photos.
 	GetTemplateExample(context.Context, *connect.Request[v1.GetTemplateExampleRequest]) (*connect.Response[v1.GetTemplateExampleResponse], error)
+	// CreateTemplate saves a template people in the caller's team made.
+	CreateTemplate(context.Context, *connect.Request[v1.CreateTemplateRequest]) (*connect.Response[v1.CreateTemplateResponse], error)
+	// UpdateTemplate changes a template the caller made, or any in their
+	// team for admins.
+	UpdateTemplate(context.Context, *connect.Request[v1.UpdateTemplateRequest]) (*connect.Response[v1.UpdateTemplateResponse], error)
+	DeleteTemplate(context.Context, *connect.Request[v1.DeleteTemplateRequest]) (*connect.Response[v1.DeleteTemplateResponse], error)
+	// DraftTemplate fills in a template from a model taught from a table:
+	// its columns, what it answers and how much data it learned from. It
+	// saves nothing and copies no rows.
+	DraftTemplate(context.Context, *connect.Request[v1.DraftTemplateRequest]) (*connect.Response[v1.DraftTemplateResponse], error)
 }
 
 // NewTemplateServiceClient constructs a client for the mimir.v1.TemplateService service. By
@@ -74,6 +96,31 @@ func NewTemplateServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		createTemplate: connect.NewClient[v1.CreateTemplateRequest, v1.CreateTemplateResponse](
+			httpClient,
+			baseURL+TemplateServiceCreateTemplateProcedure,
+			connect.WithSchema(templateServiceMethods.ByName("CreateTemplate")),
+			connect.WithClientOptions(opts...),
+		),
+		updateTemplate: connect.NewClient[v1.UpdateTemplateRequest, v1.UpdateTemplateResponse](
+			httpClient,
+			baseURL+TemplateServiceUpdateTemplateProcedure,
+			connect.WithSchema(templateServiceMethods.ByName("UpdateTemplate")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteTemplate: connect.NewClient[v1.DeleteTemplateRequest, v1.DeleteTemplateResponse](
+			httpClient,
+			baseURL+TemplateServiceDeleteTemplateProcedure,
+			connect.WithSchema(templateServiceMethods.ByName("DeleteTemplate")),
+			connect.WithClientOptions(opts...),
+		),
+		draftTemplate: connect.NewClient[v1.DraftTemplateRequest, v1.DraftTemplateResponse](
+			httpClient,
+			baseURL+TemplateServiceDraftTemplateProcedure,
+			connect.WithSchema(templateServiceMethods.ByName("DraftTemplate")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -81,6 +128,10 @@ func NewTemplateServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 type templateServiceClient struct {
 	listTemplates      *connect.Client[v1.ListTemplatesRequest, v1.ListTemplatesResponse]
 	getTemplateExample *connect.Client[v1.GetTemplateExampleRequest, v1.GetTemplateExampleResponse]
+	createTemplate     *connect.Client[v1.CreateTemplateRequest, v1.CreateTemplateResponse]
+	updateTemplate     *connect.Client[v1.UpdateTemplateRequest, v1.UpdateTemplateResponse]
+	deleteTemplate     *connect.Client[v1.DeleteTemplateRequest, v1.DeleteTemplateResponse]
+	draftTemplate      *connect.Client[v1.DraftTemplateRequest, v1.DraftTemplateResponse]
 }
 
 // ListTemplates calls mimir.v1.TemplateService.ListTemplates.
@@ -93,12 +144,42 @@ func (c *templateServiceClient) GetTemplateExample(ctx context.Context, req *con
 	return c.getTemplateExample.CallUnary(ctx, req)
 }
 
+// CreateTemplate calls mimir.v1.TemplateService.CreateTemplate.
+func (c *templateServiceClient) CreateTemplate(ctx context.Context, req *connect.Request[v1.CreateTemplateRequest]) (*connect.Response[v1.CreateTemplateResponse], error) {
+	return c.createTemplate.CallUnary(ctx, req)
+}
+
+// UpdateTemplate calls mimir.v1.TemplateService.UpdateTemplate.
+func (c *templateServiceClient) UpdateTemplate(ctx context.Context, req *connect.Request[v1.UpdateTemplateRequest]) (*connect.Response[v1.UpdateTemplateResponse], error) {
+	return c.updateTemplate.CallUnary(ctx, req)
+}
+
+// DeleteTemplate calls mimir.v1.TemplateService.DeleteTemplate.
+func (c *templateServiceClient) DeleteTemplate(ctx context.Context, req *connect.Request[v1.DeleteTemplateRequest]) (*connect.Response[v1.DeleteTemplateResponse], error) {
+	return c.deleteTemplate.CallUnary(ctx, req)
+}
+
+// DraftTemplate calls mimir.v1.TemplateService.DraftTemplate.
+func (c *templateServiceClient) DraftTemplate(ctx context.Context, req *connect.Request[v1.DraftTemplateRequest]) (*connect.Response[v1.DraftTemplateResponse], error) {
+	return c.draftTemplate.CallUnary(ctx, req)
+}
+
 // TemplateServiceHandler is an implementation of the mimir.v1.TemplateService service.
 type TemplateServiceHandler interface {
 	ListTemplates(context.Context, *connect.Request[v1.ListTemplatesRequest]) (*connect.Response[v1.ListTemplatesResponse], error)
 	// GetTemplateExample returns a template's made-up example data: a CSV,
 	// or a ZIP for templates that read photos.
 	GetTemplateExample(context.Context, *connect.Request[v1.GetTemplateExampleRequest]) (*connect.Response[v1.GetTemplateExampleResponse], error)
+	// CreateTemplate saves a template people in the caller's team made.
+	CreateTemplate(context.Context, *connect.Request[v1.CreateTemplateRequest]) (*connect.Response[v1.CreateTemplateResponse], error)
+	// UpdateTemplate changes a template the caller made, or any in their
+	// team for admins.
+	UpdateTemplate(context.Context, *connect.Request[v1.UpdateTemplateRequest]) (*connect.Response[v1.UpdateTemplateResponse], error)
+	DeleteTemplate(context.Context, *connect.Request[v1.DeleteTemplateRequest]) (*connect.Response[v1.DeleteTemplateResponse], error)
+	// DraftTemplate fills in a template from a model taught from a table:
+	// its columns, what it answers and how much data it learned from. It
+	// saves nothing and copies no rows.
+	DraftTemplate(context.Context, *connect.Request[v1.DraftTemplateRequest]) (*connect.Response[v1.DraftTemplateResponse], error)
 }
 
 // NewTemplateServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -122,12 +203,45 @@ func NewTemplateServiceHandler(svc TemplateServiceHandler, opts ...connect.Handl
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	templateServiceCreateTemplateHandler := connect.NewUnaryHandler(
+		TemplateServiceCreateTemplateProcedure,
+		svc.CreateTemplate,
+		connect.WithSchema(templateServiceMethods.ByName("CreateTemplate")),
+		connect.WithHandlerOptions(opts...),
+	)
+	templateServiceUpdateTemplateHandler := connect.NewUnaryHandler(
+		TemplateServiceUpdateTemplateProcedure,
+		svc.UpdateTemplate,
+		connect.WithSchema(templateServiceMethods.ByName("UpdateTemplate")),
+		connect.WithHandlerOptions(opts...),
+	)
+	templateServiceDeleteTemplateHandler := connect.NewUnaryHandler(
+		TemplateServiceDeleteTemplateProcedure,
+		svc.DeleteTemplate,
+		connect.WithSchema(templateServiceMethods.ByName("DeleteTemplate")),
+		connect.WithHandlerOptions(opts...),
+	)
+	templateServiceDraftTemplateHandler := connect.NewUnaryHandler(
+		TemplateServiceDraftTemplateProcedure,
+		svc.DraftTemplate,
+		connect.WithSchema(templateServiceMethods.ByName("DraftTemplate")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.TemplateService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case TemplateServiceListTemplatesProcedure:
 			templateServiceListTemplatesHandler.ServeHTTP(w, r)
 		case TemplateServiceGetTemplateExampleProcedure:
 			templateServiceGetTemplateExampleHandler.ServeHTTP(w, r)
+		case TemplateServiceCreateTemplateProcedure:
+			templateServiceCreateTemplateHandler.ServeHTTP(w, r)
+		case TemplateServiceUpdateTemplateProcedure:
+			templateServiceUpdateTemplateHandler.ServeHTTP(w, r)
+		case TemplateServiceDeleteTemplateProcedure:
+			templateServiceDeleteTemplateHandler.ServeHTTP(w, r)
+		case TemplateServiceDraftTemplateProcedure:
+			templateServiceDraftTemplateHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -143,4 +257,20 @@ func (UnimplementedTemplateServiceHandler) ListTemplates(context.Context, *conne
 
 func (UnimplementedTemplateServiceHandler) GetTemplateExample(context.Context, *connect.Request[v1.GetTemplateExampleRequest]) (*connect.Response[v1.GetTemplateExampleResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.TemplateService.GetTemplateExample is not implemented"))
+}
+
+func (UnimplementedTemplateServiceHandler) CreateTemplate(context.Context, *connect.Request[v1.CreateTemplateRequest]) (*connect.Response[v1.CreateTemplateResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.TemplateService.CreateTemplate is not implemented"))
+}
+
+func (UnimplementedTemplateServiceHandler) UpdateTemplate(context.Context, *connect.Request[v1.UpdateTemplateRequest]) (*connect.Response[v1.UpdateTemplateResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.TemplateService.UpdateTemplate is not implemented"))
+}
+
+func (UnimplementedTemplateServiceHandler) DeleteTemplate(context.Context, *connect.Request[v1.DeleteTemplateRequest]) (*connect.Response[v1.DeleteTemplateResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.TemplateService.DeleteTemplate is not implemented"))
+}
+
+func (UnimplementedTemplateServiceHandler) DraftTemplate(context.Context, *connect.Request[v1.DraftTemplateRequest]) (*connect.Response[v1.DraftTemplateResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.TemplateService.DraftTemplate is not implemented"))
 }
