@@ -145,6 +145,7 @@ function Layout() {
       footer={{ height: 72, collapsed: !phone }}
       padding={{ base: "md", sm: "xl" }}
       styles={{ header: { background: "var(--mantine-color-body)" }, navbar: { background: "var(--mantine-color-body)" } }}
+      className="app-shell"
       classNames={{ header: "app-header", footer: "app-footer" }}
     >
       {/* Phones only: the brand, search and the account. */}
