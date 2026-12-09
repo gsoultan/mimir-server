@@ -296,6 +296,12 @@ func (s *Service) BuildQuery(ctx context.Context, req *connect.Request[mimirv1.B
 	for _, f := range sp.GetFilters() {
 		spec.Filters = append(spec.Filters, dbsource.Filter{Column: f.GetColumn(), Op: f.GetOp(), Value: f.GetValue(), Unit: f.GetUnit()})
 	}
+	for _, r := range sp.GetRenames() {
+		spec.Renames = append(spec.Renames, dbsource.Rename{Column: r.GetColumn(), Joined: r.GetJoined(), Name: r.GetName()})
+	}
+	for _, m := range sp.GetMeasures() {
+		spec.Measures = append(spec.Measures, dbsource.Measure{Fn: m.GetFn(), Column: m.GetColumn(), Joined: m.GetJoined(), Name: m.GetName()})
+	}
 	q, err := dbsource.Build(c.Kind, spec)
 	if err != nil {
 		return nil, s.mapQuery(ctx, err)
@@ -330,6 +336,31 @@ func (s *Service) CheckQuery(ctx context.Context, req *connect.Request[mimirv1.C
 	}
 	for _, t := range tips {
 		res.Tips = append(res.Tips, &mimirv1.QueryTip{Level: t.Level, Kind: t.Kind, Title: t.Title, Why: t.Why, Sql: t.SQL, Query: t.Query})
+	}
+	return connect.NewResponse(res), nil
+}
+
+// PreviewQuery runs a query read-only and gives back its first rows,
+// what each column holds and how many rows there are.
+func (s *Service) PreviewQuery(ctx context.Context, req *connect.Request[mimirv1.PreviewQueryRequest]) (*connect.Response[mimirv1.PreviewQueryResponse], error) {
+	driver, dsn, err := s.databaseSource(ctx, req.Msg.GetConnectionId())
+	if err != nil {
+		return nil, err
+	}
+	query := strings.TrimSpace(req.Msg.GetQuery())
+	if query == "" {
+		return nil, invalid("Write or build a query first.")
+	}
+	p, err := dbsource.PreviewQuery(ctx, driver, dsn, query, s.store.RefuseOwnDatabase)
+	if err != nil {
+		return nil, s.mapQuery(ctx, err)
+	}
+	res := &mimirv1.PreviewQueryResponse{Rows: p.Total}
+	for i, c := range p.Columns {
+		res.Columns = append(res.Columns, &mimirv1.PreviewColumn{Name: c, Kind: p.Kinds[i]})
+	}
+	for _, r := range p.Rows {
+		res.Sample = append(res.Sample, &mimirv1.PreviewRow{Values: r})
 	}
 	return connect.NewResponse(res), nil
 }

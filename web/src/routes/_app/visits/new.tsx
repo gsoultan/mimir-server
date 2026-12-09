@@ -338,6 +338,7 @@ function NewVisitPlan() {
           )}
           {source === "database" && connId && (
             <QueryEditor connectionId={connId} label={t("Customers query")} minRows={3} query={customersQuery} onQuery={(q) => { setCustomersQuery(q); changed(); }} stacked
+              names={["customer_id", "name", "latitude", "longitude", "salesperson_id", "visit_minutes", "open_minute", "close_minute", "must_visit", "days_since_last_visit", "days_since_last_order", "avg_days_between_orders", "orders_last_90d", "order_value", "priority"]}
               placeholder={"SELECT c.id AS customer_id, c.name, c.lat AS latitude, c.lon AS longitude,\n  a.salesperson_id, current_date - c.last_visit AS days_since_last_visit, ...\nFROM customers c JOIN assignments a ON a.customer_id = c.id AND a.month = date_trunc('month', current_date)"}
               description={t("Join this month's salesperson to each customer, so a rotation shows up the day it starts.")} />
           )}
@@ -392,10 +393,12 @@ function NewVisitPlan() {
               {typedProblem(typed) && <Text size="sm" c="orange">{typedProblem(typed)}</Text>}
             </>
           )}
-          {peopleDB && (
-            <Textarea label={t("Salespeople query")} autosize minRows={2} classNames={{ input: "font-mono" }} value={peopleQuery} onChange={(e) => { setPeopleQuery(e.currentTarget.value); changed(); }}
-              placeholder="SELECT id, name, area, home_lat AS start_latitude, home_lon AS start_longitude FROM salespeople WHERE active" />
-          )}
+          {peopleDB && (connId
+            ? <QueryEditor connectionId={connId} label={t("Salespeople query")} minRows={2} query={peopleQuery} onQuery={(q) => { setPeopleQuery(q); changed(); }} compact
+                names={["id", "name", "area", "start_latitude", "start_longitude", "day_start_minute", "day_end_minute", "max_visits", "monthly_target"]}
+                placeholder="SELECT id, name, area, home_lat AS start_latitude, home_lon AS start_longitude FROM salespeople WHERE active" />
+            : <Textarea label={t("Salespeople query")} autosize minRows={2} classNames={{ input: "font-mono" }} value={peopleQuery} onChange={(e) => { setPeopleQuery(e.currentTarget.value); changed(); }}
+                placeholder="SELECT id, name, area, home_lat AS start_latitude, home_lon AS start_longitude FROM salespeople WHERE active" />)}
         </Stack>
       </Card>
 
@@ -448,6 +451,7 @@ function NewVisitPlan() {
             )}
             {daysOffFrom === "query" && (
               <QueryEditor connectionId={connId} label={t("Days off query")} minRows={3} query={daysOffQuery} onQuery={(q) => { setDaysOffQuery(q); changed(); }} stacked
+                names={["date", "end_date", "salesperson_id", "name"]}
                 description={t("date, and optionally end_date, salesperson_id and name.")} />
             )}
             {daysOffFrom === "upload" && (

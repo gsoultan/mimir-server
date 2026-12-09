@@ -49,6 +49,10 @@ service ConnectionService {
   rpc CheckQuery(CheckQueryRequest) returns (CheckQueryResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // PreviewQuery runs a query read-only and gives back its first rows,
+  // what kind of values each column holds and how many rows there are,
+  // with a short time limit.
+  rpc PreviewQuery(PreviewQueryRequest) returns (PreviewQueryResponse);
 }
 
 // SavedConnection is a connection as people see it: never its secret.
@@ -239,14 +243,38 @@ message DbColumn {
 
 // QuerySpec is a query made by picking: a table, its columns, maybe
 // details from one linked table, conditions, an order and how many.
+// With measures, the rows are added up: one row for each different set
+// of values in the picked columns.
 message QuerySpec {
   string table = 1;
   repeated string columns = 2;
   QueryJoin join = 3;
   repeated QueryFilter filters = 4;
+  // order_by is a picked column, or a measure's name.
   string order_by = 5;
   bool desc = 6;
   int64 limit = 7;
+  // renames give picked columns the names the query returns them by.
+  repeated QueryRename renames = 8;
+  repeated QueryMeasure measures = 9;
+}
+
+// QueryRename returns a column under another name. joined says the
+// column is from the linked table.
+message QueryRename {
+  string column = 1;
+  bool joined = 2;
+  string name = 3;
+}
+
+// QueryMeasure adds up a column over the rows of each group. fn is
+// "count" (rows; column may be empty), "count_distinct", "sum", "avg",
+// "min" or "max". name is what the result is called.
+message QueryMeasure {
+  string fn = 1;
+  string column = 2;
+  bool joined = 3;
+  string name = 4;
 }
 
 message QueryJoin {
@@ -274,6 +302,31 @@ message BuildQueryRequest {
 
 message BuildQueryResponse {
   string query = 1;
+}
+
+message PreviewQueryRequest {
+  string connection_id = 1;
+  string query = 2;
+}
+
+message PreviewQueryResponse {
+  repeated PreviewColumn columns = 1;
+  // sample is the first rows, at most 20.
+  repeated PreviewRow sample = 2;
+  // rows is how many rows the query gives; -1 when counting them took
+  // too long.
+  int64 rows = 3;
+}
+
+message PreviewColumn {
+  string name = 1;
+  // kind is what the sample's values look like: "number", "time",
+  // "bool", "text", or "empty" when the sample has none.
+  string kind = 2;
+}
+
+message PreviewRow {
+  repeated string values = 1;
 }
 
 message CheckQueryRequest {

@@ -206,6 +206,7 @@ var Required = map[string]Permission{
 	"/mimir.v1.ConnectionService/ListTables":            DatabaseQuery,
 	"/mimir.v1.ConnectionService/BuildQuery":            DatabaseQuery,
 	"/mimir.v1.ConnectionService/CheckQuery":            DatabaseQuery,
+	"/mimir.v1.ConnectionService/PreviewQuery":          DatabaseQuery,
 	"/mimir.v1.DatasetService/RefreshDataset":           ModelsWrite,
 	"/mimir.v1.TrainingService/SetRepeat":               ModelsWrite,
 	"/mimir.v1.TrainingService/CompareJobs":             ModelsWrite,

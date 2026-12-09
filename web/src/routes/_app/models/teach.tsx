@@ -482,6 +482,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                           <TextInput label={t("Path")} description={t("Added to the connection's address. The answer can be JSON or CSV; mimir finds the list of rows in it.")} placeholder="/orders?status=done" value={query} onChange={(e) => { setQuery(e.currentTarget.value); tested.reset(); reset(); }} classNames={{ input: "font-mono" }} />
                         ) : (
                           <QueryEditor connectionId={connId} query={query} onQuery={(q) => { setQuery(q); tested.reset(); reset(); }} target={target} keepLearning={repeat !== "0"}
+                            names={tpl?.columns.map((c) => c.name)}
                             label={tpl ? t("Query, started from the template") : t("Query")} description={tpl ? t("Change the table and column names to match your database.") : t("One row per example: the columns to learn from, plus the answer column.")}
                             placeholder="SELECT weight_grams, height_cm, sweetness, fruit FROM harvest" />
                         ))}
