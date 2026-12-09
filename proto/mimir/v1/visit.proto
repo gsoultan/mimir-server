@@ -107,6 +107,17 @@ service VisitService {
   rpc GetVisitForecastExample(GetVisitForecastExampleRequest) returns (GetVisitForecastExampleResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // PeekHistory shows the columns and first rows of the tables a model
+  // from a history reads, for people to pick its columns by.
+  rpc PeekHistory(PeekHistoryRequest) returns (PeekHistoryResponse);
+  // CheckHistory reads raw records as a history spec says and shows the
+  // examples mimir would build from them, before anything is kept.
+  rpc CheckHistory(CheckHistoryRequest) returns (CheckHistoryResponse);
+  // GetHistoryExample returns made-up invoices, visits and a company
+  // list, and the spec that fits them, to try a model from a history.
+  rpc GetHistoryExample(GetHistoryExampleRequest) returns (GetHistoryExampleResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // VisitStop is a customer or lead to visit.
@@ -699,6 +710,11 @@ message VisitForecast {
   int32 longer_days = 29;
   int32 average_days = 30;
   int32 ahead_days = 31;
+  // history is set on a model from a history: what it reads and
+  // answers. Its question is "chance" for a yes-or-no question and
+  // "amount" for a number or a count.
+  HistorySpec history = 32;
+  HistoryFindings history_findings = 33;
 }
 
 // VisitForecastFindings are what the orders and visits show.
@@ -822,6 +838,13 @@ message CreateVisitForecastRequest {
   int32 longer_days = 16;
   int32 average_days = 17;
   int32 ahead_days = 18;
+  // history, when set, teaches one model from any raw records instead
+  // of orders: log_csvs (one per history, in order) or each log's query
+  // on connection, and details_csv or the details' query. A solution
+  // asks it by the main history's id column.
+  HistorySpec history = 19;
+  repeated bytes log_csvs = 20;
+  bytes details_csv = 21;
 }
 
 message CreateVisitForecastResponse {
@@ -1109,4 +1132,162 @@ message VisitPlanResults {
 
 message GetVisitPlanResultsResponse {
   VisitPlanResults results = 1;
+}
+
+// HistorySpec says how mimir turns raw records, one row per thing that
+// happened, into examples, and what the model answers.
+message HistorySpec {
+  // logs are the records; the first is the main one.
+  repeated HistoryLog logs = 1;
+  repeated HistoryMeasure measures = 2;
+  // keep are columns of a log whose latest value before each date
+  // describes the id, such as a category the rows carry.
+  repeated HistoryKeep keep = 3;
+  HistoryDetails details = 4;
+  HistoryQuestion question = 5;
+  // How far back an id is looked at, in days (0 is the default):
+  // recent_days 7 to 180 (30), longer_days more than recent up to 365
+  // (90), usual_days 30 to 730 (365) for the usual days between rows.
+  int32 recent_days = 6;
+  int32 longer_days = 7;
+  int32 usual_days = 8;
+}
+
+message HistoryLog {
+  // name says what a row is, in the plural, such as "invoices".
+  string name = 1;
+  // who is the id column, when the date column.
+  string who = 2;
+  string when = 3;
+  // query reads it from the connection; "" for an uploaded table.
+  string query = 4;
+}
+
+// HistoryCond keeps the rows whose column is value, or isn't when not.
+message HistoryCond {
+  string column = 1;
+  string value = 2;
+  bool not = 3;
+}
+
+message HistoryMeasure {
+  int32 log = 1;
+  // agg is "count", "sum", "avg", "max" or "min".
+  string agg = 2;
+  string column = 3;
+  HistoryCond where = 4;
+  // name starts its column names; "" makes one.
+  string name = 5;
+}
+
+message HistoryKeep {
+  int32 log = 1;
+  string column = 2;
+}
+
+// HistoryDetails is a table of one row per id, such as a customer list.
+message HistoryDetails {
+  string who = 1;
+  repeated string columns = 2;
+  string query = 3;
+}
+
+message HistoryQuestion {
+  // kind is "yes_no", "number" or "count".
+  string kind = 1;
+  int32 log = 2;
+  // column is added up, for a number.
+  string column = 3;
+  HistoryCond where = 4;
+  // none turns a yes-or-no question around: yes when nothing happens.
+  bool none = 5;
+  // ahead_days is how many days ahead it answers for, 1 to 365.
+  int32 ahead_days = 6;
+  string name = 7;
+}
+
+// HistoryFindings are what the records show.
+message HistoryFindings {
+  string from = 1;
+  string to = 2;
+  int32 days = 3;
+  int32 entities = 4;
+  // rows and skipped count each history's rows read and left out (no id
+  // or no date).
+  repeated int32 rows = 5;
+  repeated int32 skipped = 6;
+  int32 detail_rows = 7;
+  // need_days is how many days teaching needs; ready_on the day the
+  // history will be long enough, when it isn't.
+  int32 need_days = 8;
+  string ready_on = 9;
+  repeated HistoryFix fixes = 10;
+  // problem says why it can't be taught yet, for people.
+  string problem = 11;
+  // The last examples made: how many, over how many dates step days
+  // apart, the share where something happened, and columns that alone
+  // give the answer away.
+  int64 examples = 12;
+  int32 dates = 13;
+  int32 step_days = 14;
+  double happened = 15;
+  repeated string leaks = 16;
+  // columns are the columns the model reads, and answer its answer.
+  repeated string columns = 17;
+  string answer = 18;
+}
+
+// HistoryFix is a way to make do with a short history: kind "longer"
+// looks back days days instead, "ahead" answers for the next days days;
+// dates is how many past dates that gives.
+message HistoryFix {
+  string kind = 1;
+  int32 days = 2;
+  int32 dates = 3;
+}
+
+message HistoryTable {
+  repeated string columns = 1;
+  repeated HistoryRow rows = 2;
+}
+
+message HistoryRow {
+  repeated string cells = 1;
+}
+
+message PeekHistoryRequest {
+  // Each table: a file, or a query on connection.
+  repeated bytes csvs = 1;
+  repeated string queries = 2;
+  Connection connection = 3;
+}
+
+message PeekHistoryResponse {
+  // tables are the tables in order: their columns and first rows.
+  repeated HistoryTable tables = 1;
+}
+
+message CheckHistoryRequest {
+  HistorySpec spec = 1;
+  repeated bytes log_csvs = 2;
+  bytes details_csv = 3;
+  Connection connection = 4;
+  // history_months learns only from the last that many months; 0 all.
+  int32 history_months = 5;
+}
+
+message CheckHistoryResponse {
+  HistoryFindings findings = 1;
+  // sample is a few of the examples, with their columns.
+  HistoryTable sample = 2;
+}
+
+message GetHistoryExampleRequest {}
+
+message GetHistoryExampleResponse {
+  repeated bytes log_csvs = 1;
+  repeated string log_names = 2;
+  bytes details_csv = 3;
+  string details_name = 4;
+  HistorySpec spec = 5;
 }

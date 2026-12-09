@@ -1470,15 +1470,21 @@ func (x *DbColumn) GetRefColumn() string {
 
 // QuerySpec is a query made by picking: a table, its columns, maybe
 // details from one linked table, conditions, an order and how many.
+// With measures, the rows are added up: one row for each different set
+// of values in the picked columns.
 type QuerySpec struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Table         string                 `protobuf:"bytes,1,opt,name=table,proto3" json:"table,omitempty"`
-	Columns       []string               `protobuf:"bytes,2,rep,name=columns,proto3" json:"columns,omitempty"`
-	Join          *QueryJoin             `protobuf:"bytes,3,opt,name=join,proto3" json:"join,omitempty"`
-	Filters       []*QueryFilter         `protobuf:"bytes,4,rep,name=filters,proto3" json:"filters,omitempty"`
-	OrderBy       string                 `protobuf:"bytes,5,opt,name=order_by,json=orderBy,proto3" json:"order_by,omitempty"`
-	Desc          bool                   `protobuf:"varint,6,opt,name=desc,proto3" json:"desc,omitempty"`
-	Limit         int64                  `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Table   string                 `protobuf:"bytes,1,opt,name=table,proto3" json:"table,omitempty"`
+	Columns []string               `protobuf:"bytes,2,rep,name=columns,proto3" json:"columns,omitempty"`
+	Join    *QueryJoin             `protobuf:"bytes,3,opt,name=join,proto3" json:"join,omitempty"`
+	Filters []*QueryFilter         `protobuf:"bytes,4,rep,name=filters,proto3" json:"filters,omitempty"`
+	// order_by is a picked column, or a measure's name.
+	OrderBy string `protobuf:"bytes,5,opt,name=order_by,json=orderBy,proto3" json:"order_by,omitempty"`
+	Desc    bool   `protobuf:"varint,6,opt,name=desc,proto3" json:"desc,omitempty"`
+	Limit   int64  `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`
+	// renames give picked columns the names the query returns them by.
+	Renames       []*QueryRename  `protobuf:"bytes,8,rep,name=renames,proto3" json:"renames,omitempty"`
+	Measures      []*QueryMeasure `protobuf:"bytes,9,rep,name=measures,proto3" json:"measures,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1562,6 +1568,153 @@ func (x *QuerySpec) GetLimit() int64 {
 	return 0
 }
 
+func (x *QuerySpec) GetRenames() []*QueryRename {
+	if x != nil {
+		return x.Renames
+	}
+	return nil
+}
+
+func (x *QuerySpec) GetMeasures() []*QueryMeasure {
+	if x != nil {
+		return x.Measures
+	}
+	return nil
+}
+
+// QueryRename returns a column under another name. joined says the
+// column is from the linked table.
+type QueryRename struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Column        string                 `protobuf:"bytes,1,opt,name=column,proto3" json:"column,omitempty"`
+	Joined        bool                   `protobuf:"varint,2,opt,name=joined,proto3" json:"joined,omitempty"`
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryRename) Reset() {
+	*x = QueryRename{}
+	mi := &file_mimir_v1_connection_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryRename) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryRename) ProtoMessage() {}
+
+func (x *QueryRename) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_connection_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryRename.ProtoReflect.Descriptor instead.
+func (*QueryRename) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *QueryRename) GetColumn() string {
+	if x != nil {
+		return x.Column
+	}
+	return ""
+}
+
+func (x *QueryRename) GetJoined() bool {
+	if x != nil {
+		return x.Joined
+	}
+	return false
+}
+
+func (x *QueryRename) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+// QueryMeasure adds up a column over the rows of each group. fn is
+// "count" (rows; column may be empty), "count_distinct", "sum", "avg",
+// "min" or "max". name is what the result is called.
+type QueryMeasure struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Fn            string                 `protobuf:"bytes,1,opt,name=fn,proto3" json:"fn,omitempty"`
+	Column        string                 `protobuf:"bytes,2,opt,name=column,proto3" json:"column,omitempty"`
+	Joined        bool                   `protobuf:"varint,3,opt,name=joined,proto3" json:"joined,omitempty"`
+	Name          string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryMeasure) Reset() {
+	*x = QueryMeasure{}
+	mi := &file_mimir_v1_connection_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryMeasure) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryMeasure) ProtoMessage() {}
+
+func (x *QueryMeasure) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_connection_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryMeasure.ProtoReflect.Descriptor instead.
+func (*QueryMeasure) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *QueryMeasure) GetFn() string {
+	if x != nil {
+		return x.Fn
+	}
+	return ""
+}
+
+func (x *QueryMeasure) GetColumn() string {
+	if x != nil {
+		return x.Column
+	}
+	return ""
+}
+
+func (x *QueryMeasure) GetJoined() bool {
+	if x != nil {
+		return x.Joined
+	}
+	return false
+}
+
+func (x *QueryMeasure) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
 type QueryJoin struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Table string                 `protobuf:"bytes,1,opt,name=table,proto3" json:"table,omitempty"`
@@ -1575,7 +1728,7 @@ type QueryJoin struct {
 
 func (x *QueryJoin) Reset() {
 	*x = QueryJoin{}
-	mi := &file_mimir_v1_connection_proto_msgTypes[22]
+	mi := &file_mimir_v1_connection_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1587,7 +1740,7 @@ func (x *QueryJoin) String() string {
 func (*QueryJoin) ProtoMessage() {}
 
 func (x *QueryJoin) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_connection_proto_msgTypes[22]
+	mi := &file_mimir_v1_connection_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1600,7 +1753,7 @@ func (x *QueryJoin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryJoin.ProtoReflect.Descriptor instead.
 func (*QueryJoin) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{22}
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *QueryJoin) GetTable() string {
@@ -1646,7 +1799,7 @@ type QueryFilter struct {
 
 func (x *QueryFilter) Reset() {
 	*x = QueryFilter{}
-	mi := &file_mimir_v1_connection_proto_msgTypes[23]
+	mi := &file_mimir_v1_connection_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1658,7 +1811,7 @@ func (x *QueryFilter) String() string {
 func (*QueryFilter) ProtoMessage() {}
 
 func (x *QueryFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_connection_proto_msgTypes[23]
+	mi := &file_mimir_v1_connection_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1671,7 +1824,7 @@ func (x *QueryFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryFilter.ProtoReflect.Descriptor instead.
 func (*QueryFilter) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{23}
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *QueryFilter) GetColumn() string {
@@ -1712,7 +1865,7 @@ type BuildQueryRequest struct {
 
 func (x *BuildQueryRequest) Reset() {
 	*x = BuildQueryRequest{}
-	mi := &file_mimir_v1_connection_proto_msgTypes[24]
+	mi := &file_mimir_v1_connection_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1724,7 +1877,7 @@ func (x *BuildQueryRequest) String() string {
 func (*BuildQueryRequest) ProtoMessage() {}
 
 func (x *BuildQueryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_connection_proto_msgTypes[24]
+	mi := &file_mimir_v1_connection_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1737,7 +1890,7 @@ func (x *BuildQueryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildQueryRequest.ProtoReflect.Descriptor instead.
 func (*BuildQueryRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{24}
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *BuildQueryRequest) GetConnectionId() string {
@@ -1763,7 +1916,7 @@ type BuildQueryResponse struct {
 
 func (x *BuildQueryResponse) Reset() {
 	*x = BuildQueryResponse{}
-	mi := &file_mimir_v1_connection_proto_msgTypes[25]
+	mi := &file_mimir_v1_connection_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1775,7 +1928,7 @@ func (x *BuildQueryResponse) String() string {
 func (*BuildQueryResponse) ProtoMessage() {}
 
 func (x *BuildQueryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_connection_proto_msgTypes[25]
+	mi := &file_mimir_v1_connection_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1788,7 +1941,7 @@ func (x *BuildQueryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildQueryResponse.ProtoReflect.Descriptor instead.
 func (*BuildQueryResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{25}
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *BuildQueryResponse) GetQuery() string {
@@ -1796,6 +1949,219 @@ func (x *BuildQueryResponse) GetQuery() string {
 		return x.Query
 	}
 	return ""
+}
+
+type PreviewQueryRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ConnectionId  string                 `protobuf:"bytes,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	Query         string                 `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewQueryRequest) Reset() {
+	*x = PreviewQueryRequest{}
+	mi := &file_mimir_v1_connection_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewQueryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewQueryRequest) ProtoMessage() {}
+
+func (x *PreviewQueryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_connection_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewQueryRequest.ProtoReflect.Descriptor instead.
+func (*PreviewQueryRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *PreviewQueryRequest) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return ""
+}
+
+func (x *PreviewQueryRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+type PreviewQueryResponse struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Columns []*PreviewColumn       `protobuf:"bytes,1,rep,name=columns,proto3" json:"columns,omitempty"`
+	// sample is the first rows, at most 20.
+	Sample []*PreviewRow `protobuf:"bytes,2,rep,name=sample,proto3" json:"sample,omitempty"`
+	// rows is how many rows the query gives; -1 when counting them took
+	// too long.
+	Rows          int64 `protobuf:"varint,3,opt,name=rows,proto3" json:"rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewQueryResponse) Reset() {
+	*x = PreviewQueryResponse{}
+	mi := &file_mimir_v1_connection_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewQueryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewQueryResponse) ProtoMessage() {}
+
+func (x *PreviewQueryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_connection_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewQueryResponse.ProtoReflect.Descriptor instead.
+func (*PreviewQueryResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *PreviewQueryResponse) GetColumns() []*PreviewColumn {
+	if x != nil {
+		return x.Columns
+	}
+	return nil
+}
+
+func (x *PreviewQueryResponse) GetSample() []*PreviewRow {
+	if x != nil {
+		return x.Sample
+	}
+	return nil
+}
+
+func (x *PreviewQueryResponse) GetRows() int64 {
+	if x != nil {
+		return x.Rows
+	}
+	return 0
+}
+
+type PreviewColumn struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// kind is what the sample's values look like: "number", "time",
+	// "bool", "text", or "empty" when the sample has none.
+	Kind          string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewColumn) Reset() {
+	*x = PreviewColumn{}
+	mi := &file_mimir_v1_connection_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewColumn) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewColumn) ProtoMessage() {}
+
+func (x *PreviewColumn) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_connection_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewColumn.ProtoReflect.Descriptor instead.
+func (*PreviewColumn) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *PreviewColumn) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *PreviewColumn) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+type PreviewRow struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Values        []string               `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewRow) Reset() {
+	*x = PreviewRow{}
+	mi := &file_mimir_v1_connection_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewRow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewRow) ProtoMessage() {}
+
+func (x *PreviewRow) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_connection_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewRow.ProtoReflect.Descriptor instead.
+func (*PreviewRow) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *PreviewRow) GetValues() []string {
+	if x != nil {
+		return x.Values
+	}
+	return nil
 }
 
 type CheckQueryRequest struct {
@@ -1812,7 +2178,7 @@ type CheckQueryRequest struct {
 
 func (x *CheckQueryRequest) Reset() {
 	*x = CheckQueryRequest{}
-	mi := &file_mimir_v1_connection_proto_msgTypes[26]
+	mi := &file_mimir_v1_connection_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1824,7 +2190,7 @@ func (x *CheckQueryRequest) String() string {
 func (*CheckQueryRequest) ProtoMessage() {}
 
 func (x *CheckQueryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_connection_proto_msgTypes[26]
+	mi := &file_mimir_v1_connection_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1837,7 +2203,7 @@ func (x *CheckQueryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckQueryRequest.ProtoReflect.Descriptor instead.
 func (*CheckQueryRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{26}
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *CheckQueryRequest) GetConnectionId() string {
@@ -1881,7 +2247,7 @@ type CheckQueryResponse struct {
 
 func (x *CheckQueryResponse) Reset() {
 	*x = CheckQueryResponse{}
-	mi := &file_mimir_v1_connection_proto_msgTypes[27]
+	mi := &file_mimir_v1_connection_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1893,7 +2259,7 @@ func (x *CheckQueryResponse) String() string {
 func (*CheckQueryResponse) ProtoMessage() {}
 
 func (x *CheckQueryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_connection_proto_msgTypes[27]
+	mi := &file_mimir_v1_connection_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1906,7 +2272,7 @@ func (x *CheckQueryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckQueryResponse.ProtoReflect.Descriptor instead.
 func (*CheckQueryResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{27}
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *CheckQueryResponse) GetRowsRead() int64 {
@@ -1951,7 +2317,7 @@ type PlanStep struct {
 
 func (x *PlanStep) Reset() {
 	*x = PlanStep{}
-	mi := &file_mimir_v1_connection_proto_msgTypes[28]
+	mi := &file_mimir_v1_connection_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1963,7 +2329,7 @@ func (x *PlanStep) String() string {
 func (*PlanStep) ProtoMessage() {}
 
 func (x *PlanStep) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_connection_proto_msgTypes[28]
+	mi := &file_mimir_v1_connection_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1976,7 +2342,7 @@ func (x *PlanStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanStep.ProtoReflect.Descriptor instead.
 func (*PlanStep) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{28}
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *PlanStep) GetKind() string {
@@ -2026,7 +2392,7 @@ type QueryTip struct {
 
 func (x *QueryTip) Reset() {
 	*x = QueryTip{}
-	mi := &file_mimir_v1_connection_proto_msgTypes[29]
+	mi := &file_mimir_v1_connection_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2038,7 +2404,7 @@ func (x *QueryTip) String() string {
 func (*QueryTip) ProtoMessage() {}
 
 func (x *QueryTip) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_connection_proto_msgTypes[29]
+	mi := &file_mimir_v1_connection_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2051,7 +2417,7 @@ func (x *QueryTip) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryTip.ProtoReflect.Descriptor instead.
 func (*QueryTip) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{29}
+	return file_mimir_v1_connection_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *QueryTip) GetLevel() string {
@@ -2221,7 +2587,7 @@ const file_mimir_v1_connection_proto_rawDesc = "" +
 	"\x05large\x18\a \x01(\bR\x05large\x12\x1b\n" +
 	"\tref_table\x18\b \x01(\tR\brefTable\x12\x1d\n" +
 	"\n" +
-	"ref_column\x18\t \x01(\tR\trefColumn\"\xda\x01\n" +
+	"ref_column\x18\t \x01(\tR\trefColumn\"\xbf\x02\n" +
 	"\tQuerySpec\x12\x14\n" +
 	"\x05table\x18\x01 \x01(\tR\x05table\x12\x18\n" +
 	"\acolumns\x18\x02 \x03(\tR\acolumns\x12'\n" +
@@ -2229,7 +2595,18 @@ const file_mimir_v1_connection_proto_rawDesc = "" +
 	"\afilters\x18\x04 \x03(\v2\x15.mimir.v1.QueryFilterR\afilters\x12\x19\n" +
 	"\border_by\x18\x05 \x01(\tR\aorderBy\x12\x12\n" +
 	"\x04desc\x18\x06 \x01(\bR\x04desc\x12\x14\n" +
-	"\x05limit\x18\a \x01(\x03R\x05limit\"e\n" +
+	"\x05limit\x18\a \x01(\x03R\x05limit\x12/\n" +
+	"\arenames\x18\b \x03(\v2\x15.mimir.v1.QueryRenameR\arenames\x122\n" +
+	"\bmeasures\x18\t \x03(\v2\x16.mimir.v1.QueryMeasureR\bmeasures\"Q\n" +
+	"\vQueryRename\x12\x16\n" +
+	"\x06column\x18\x01 \x01(\tR\x06column\x12\x16\n" +
+	"\x06joined\x18\x02 \x01(\bR\x06joined\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\"b\n" +
+	"\fQueryMeasure\x12\x0e\n" +
+	"\x02fn\x18\x01 \x01(\tR\x02fn\x12\x16\n" +
+	"\x06column\x18\x02 \x01(\tR\x06column\x12\x16\n" +
+	"\x06joined\x18\x03 \x01(\bR\x06joined\x12\x12\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\"e\n" +
 	"\tQueryJoin\x12\x14\n" +
 	"\x05table\x18\x01 \x01(\tR\x05table\x12\x16\n" +
 	"\x06column\x18\x02 \x01(\tR\x06column\x12\x10\n" +
@@ -2244,7 +2621,20 @@ const file_mimir_v1_connection_proto_rawDesc = "" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12'\n" +
 	"\x04spec\x18\x02 \x01(\v2\x13.mimir.v1.QuerySpecR\x04spec\"*\n" +
 	"\x12BuildQueryResponse\x12\x14\n" +
-	"\x05query\x18\x01 \x01(\tR\x05query\"\x8b\x01\n" +
+	"\x05query\x18\x01 \x01(\tR\x05query\"P\n" +
+	"\x13PreviewQueryRequest\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x14\n" +
+	"\x05query\x18\x02 \x01(\tR\x05query\"\x8b\x01\n" +
+	"\x14PreviewQueryResponse\x121\n" +
+	"\acolumns\x18\x01 \x03(\v2\x17.mimir.v1.PreviewColumnR\acolumns\x12,\n" +
+	"\x06sample\x18\x02 \x03(\v2\x14.mimir.v1.PreviewRowR\x06sample\x12\x12\n" +
+	"\x04rows\x18\x03 \x01(\x03R\x04rows\"7\n" +
+	"\rPreviewColumn\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\"$\n" +
+	"\n" +
+	"PreviewRow\x12\x16\n" +
+	"\x06values\x18\x01 \x03(\tR\x06values\"\x8b\x01\n" +
 	"\x11CheckQueryRequest\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x14\n" +
 	"\x05query\x18\x02 \x01(\tR\x05query\x12\x16\n" +
@@ -2266,7 +2656,7 @@ const file_mimir_v1_connection_proto_rawDesc = "" +
 	"\x05title\x18\x03 \x01(\tR\x05title\x12\x10\n" +
 	"\x03why\x18\x04 \x01(\tR\x03why\x12\x10\n" +
 	"\x03sql\x18\x05 \x01(\tR\x03sql\x12\x14\n" +
-	"\x05query\x18\x06 \x01(\tR\x05query2\x86\a\n" +
+	"\x05query\x18\x06 \x01(\tR\x05query2\xd5\a\n" +
 	"\x11ConnectionService\x12[\n" +
 	"\x0fListConnections\x12 .mimir.v1.ListConnectionsRequest\x1a!.mimir.v1.ListConnectionsResponse\"\x03\x90\x02\x01\x12U\n" +
 	"\rGetConnection\x12\x1e.mimir.v1.GetConnectionRequest\x1a\x1f.mimir.v1.GetConnectionResponse\"\x03\x90\x02\x01\x12Y\n" +
@@ -2280,7 +2670,8 @@ const file_mimir_v1_connection_proto_rawDesc = "" +
 	"\n" +
 	"BuildQuery\x12\x1b.mimir.v1.BuildQueryRequest\x1a\x1c.mimir.v1.BuildQueryResponse\"\x03\x90\x02\x01\x12L\n" +
 	"\n" +
-	"CheckQuery\x12\x1b.mimir.v1.CheckQueryRequest\x1a\x1c.mimir.v1.CheckQueryResponse\"\x03\x90\x02\x01B7Z5github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1b\x06proto3"
+	"CheckQuery\x12\x1b.mimir.v1.CheckQueryRequest\x1a\x1c.mimir.v1.CheckQueryResponse\"\x03\x90\x02\x01\x12M\n" +
+	"\fPreviewQuery\x12\x1d.mimir.v1.PreviewQueryRequest\x1a\x1e.mimir.v1.PreviewQueryResponseB7Z5github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1b\x06proto3"
 
 var (
 	file_mimir_v1_connection_proto_rawDescOnce sync.Once
@@ -2294,7 +2685,7 @@ func file_mimir_v1_connection_proto_rawDescGZIP() []byte {
 	return file_mimir_v1_connection_proto_rawDescData
 }
 
-var file_mimir_v1_connection_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
+var file_mimir_v1_connection_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
 var file_mimir_v1_connection_proto_goTypes = []any{
 	(*SavedConnection)(nil),               // 0: mimir.v1.SavedConnection
 	(*ConnectionSettings)(nil),            // 1: mimir.v1.ConnectionSettings
@@ -2318,23 +2709,29 @@ var file_mimir_v1_connection_proto_goTypes = []any{
 	(*DbTable)(nil),                       // 19: mimir.v1.DbTable
 	(*DbColumn)(nil),                      // 20: mimir.v1.DbColumn
 	(*QuerySpec)(nil),                     // 21: mimir.v1.QuerySpec
-	(*QueryJoin)(nil),                     // 22: mimir.v1.QueryJoin
-	(*QueryFilter)(nil),                   // 23: mimir.v1.QueryFilter
-	(*BuildQueryRequest)(nil),             // 24: mimir.v1.BuildQueryRequest
-	(*BuildQueryResponse)(nil),            // 25: mimir.v1.BuildQueryResponse
-	(*CheckQueryRequest)(nil),             // 26: mimir.v1.CheckQueryRequest
-	(*CheckQueryResponse)(nil),            // 27: mimir.v1.CheckQueryResponse
-	(*PlanStep)(nil),                      // 28: mimir.v1.PlanStep
-	(*QueryTip)(nil),                      // 29: mimir.v1.QueryTip
-	nil,                                   // 30: mimir.v1.ConnectionSettings.HeadersEntry
-	(*timestamppb.Timestamp)(nil),         // 31: google.protobuf.Timestamp
-	(*Row)(nil),                           // 32: mimir.v1.Row
+	(*QueryRename)(nil),                   // 22: mimir.v1.QueryRename
+	(*QueryMeasure)(nil),                  // 23: mimir.v1.QueryMeasure
+	(*QueryJoin)(nil),                     // 24: mimir.v1.QueryJoin
+	(*QueryFilter)(nil),                   // 25: mimir.v1.QueryFilter
+	(*BuildQueryRequest)(nil),             // 26: mimir.v1.BuildQueryRequest
+	(*BuildQueryResponse)(nil),            // 27: mimir.v1.BuildQueryResponse
+	(*PreviewQueryRequest)(nil),           // 28: mimir.v1.PreviewQueryRequest
+	(*PreviewQueryResponse)(nil),          // 29: mimir.v1.PreviewQueryResponse
+	(*PreviewColumn)(nil),                 // 30: mimir.v1.PreviewColumn
+	(*PreviewRow)(nil),                    // 31: mimir.v1.PreviewRow
+	(*CheckQueryRequest)(nil),             // 32: mimir.v1.CheckQueryRequest
+	(*CheckQueryResponse)(nil),            // 33: mimir.v1.CheckQueryResponse
+	(*PlanStep)(nil),                      // 34: mimir.v1.PlanStep
+	(*QueryTip)(nil),                      // 35: mimir.v1.QueryTip
+	nil,                                   // 36: mimir.v1.ConnectionSettings.HeadersEntry
+	(*timestamppb.Timestamp)(nil),         // 37: google.protobuf.Timestamp
+	(*Row)(nil),                           // 38: mimir.v1.Row
 }
 var file_mimir_v1_connection_proto_depIdxs = []int32{
 	1,  // 0: mimir.v1.SavedConnection.settings:type_name -> mimir.v1.ConnectionSettings
-	31, // 1: mimir.v1.SavedConnection.check_time:type_name -> google.protobuf.Timestamp
-	31, // 2: mimir.v1.SavedConnection.create_time:type_name -> google.protobuf.Timestamp
-	30, // 3: mimir.v1.ConnectionSettings.headers:type_name -> mimir.v1.ConnectionSettings.HeadersEntry
+	37, // 1: mimir.v1.SavedConnection.check_time:type_name -> google.protobuf.Timestamp
+	37, // 2: mimir.v1.SavedConnection.create_time:type_name -> google.protobuf.Timestamp
+	36, // 3: mimir.v1.ConnectionSettings.headers:type_name -> mimir.v1.ConnectionSettings.HeadersEntry
 	0,  // 4: mimir.v1.ListConnectionsResponse.connections:type_name -> mimir.v1.SavedConnection
 	0,  // 5: mimir.v1.GetConnectionResponse.connection:type_name -> mimir.v1.SavedConnection
 	2,  // 6: mimir.v1.GetConnectionResponse.uses:type_name -> mimir.v1.ConnectionUse
@@ -2343,40 +2740,46 @@ var file_mimir_v1_connection_proto_depIdxs = []int32{
 	1,  // 9: mimir.v1.UpdateConnectionRequest.settings:type_name -> mimir.v1.ConnectionSettings
 	0,  // 10: mimir.v1.UpdateConnectionResponse.connection:type_name -> mimir.v1.SavedConnection
 	1,  // 11: mimir.v1.TestConnectionRequest.settings:type_name -> mimir.v1.ConnectionSettings
-	32, // 12: mimir.v1.TestConnectionResponse.sample:type_name -> mimir.v1.Row
+	38, // 12: mimir.v1.TestConnectionResponse.sample:type_name -> mimir.v1.Row
 	1,  // 13: mimir.v1.ParseConnectionStringResponse.settings:type_name -> mimir.v1.ConnectionSettings
 	19, // 14: mimir.v1.ListTablesResponse.tables:type_name -> mimir.v1.DbTable
 	20, // 15: mimir.v1.DbTable.columns:type_name -> mimir.v1.DbColumn
-	22, // 16: mimir.v1.QuerySpec.join:type_name -> mimir.v1.QueryJoin
-	23, // 17: mimir.v1.QuerySpec.filters:type_name -> mimir.v1.QueryFilter
-	21, // 18: mimir.v1.BuildQueryRequest.spec:type_name -> mimir.v1.QuerySpec
-	28, // 19: mimir.v1.CheckQueryResponse.steps:type_name -> mimir.v1.PlanStep
-	29, // 20: mimir.v1.CheckQueryResponse.tips:type_name -> mimir.v1.QueryTip
-	3,  // 21: mimir.v1.ConnectionService.ListConnections:input_type -> mimir.v1.ListConnectionsRequest
-	5,  // 22: mimir.v1.ConnectionService.GetConnection:input_type -> mimir.v1.GetConnectionRequest
-	7,  // 23: mimir.v1.ConnectionService.CreateConnection:input_type -> mimir.v1.CreateConnectionRequest
-	9,  // 24: mimir.v1.ConnectionService.UpdateConnection:input_type -> mimir.v1.UpdateConnectionRequest
-	11, // 25: mimir.v1.ConnectionService.DeleteConnection:input_type -> mimir.v1.DeleteConnectionRequest
-	13, // 26: mimir.v1.ConnectionService.TestConnection:input_type -> mimir.v1.TestConnectionRequest
-	15, // 27: mimir.v1.ConnectionService.ParseConnectionString:input_type -> mimir.v1.ParseConnectionStringRequest
-	17, // 28: mimir.v1.ConnectionService.ListTables:input_type -> mimir.v1.ListTablesRequest
-	24, // 29: mimir.v1.ConnectionService.BuildQuery:input_type -> mimir.v1.BuildQueryRequest
-	26, // 30: mimir.v1.ConnectionService.CheckQuery:input_type -> mimir.v1.CheckQueryRequest
-	4,  // 31: mimir.v1.ConnectionService.ListConnections:output_type -> mimir.v1.ListConnectionsResponse
-	6,  // 32: mimir.v1.ConnectionService.GetConnection:output_type -> mimir.v1.GetConnectionResponse
-	8,  // 33: mimir.v1.ConnectionService.CreateConnection:output_type -> mimir.v1.CreateConnectionResponse
-	10, // 34: mimir.v1.ConnectionService.UpdateConnection:output_type -> mimir.v1.UpdateConnectionResponse
-	12, // 35: mimir.v1.ConnectionService.DeleteConnection:output_type -> mimir.v1.DeleteConnectionResponse
-	14, // 36: mimir.v1.ConnectionService.TestConnection:output_type -> mimir.v1.TestConnectionResponse
-	16, // 37: mimir.v1.ConnectionService.ParseConnectionString:output_type -> mimir.v1.ParseConnectionStringResponse
-	18, // 38: mimir.v1.ConnectionService.ListTables:output_type -> mimir.v1.ListTablesResponse
-	25, // 39: mimir.v1.ConnectionService.BuildQuery:output_type -> mimir.v1.BuildQueryResponse
-	27, // 40: mimir.v1.ConnectionService.CheckQuery:output_type -> mimir.v1.CheckQueryResponse
-	31, // [31:41] is the sub-list for method output_type
-	21, // [21:31] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	24, // 16: mimir.v1.QuerySpec.join:type_name -> mimir.v1.QueryJoin
+	25, // 17: mimir.v1.QuerySpec.filters:type_name -> mimir.v1.QueryFilter
+	22, // 18: mimir.v1.QuerySpec.renames:type_name -> mimir.v1.QueryRename
+	23, // 19: mimir.v1.QuerySpec.measures:type_name -> mimir.v1.QueryMeasure
+	21, // 20: mimir.v1.BuildQueryRequest.spec:type_name -> mimir.v1.QuerySpec
+	30, // 21: mimir.v1.PreviewQueryResponse.columns:type_name -> mimir.v1.PreviewColumn
+	31, // 22: mimir.v1.PreviewQueryResponse.sample:type_name -> mimir.v1.PreviewRow
+	34, // 23: mimir.v1.CheckQueryResponse.steps:type_name -> mimir.v1.PlanStep
+	35, // 24: mimir.v1.CheckQueryResponse.tips:type_name -> mimir.v1.QueryTip
+	3,  // 25: mimir.v1.ConnectionService.ListConnections:input_type -> mimir.v1.ListConnectionsRequest
+	5,  // 26: mimir.v1.ConnectionService.GetConnection:input_type -> mimir.v1.GetConnectionRequest
+	7,  // 27: mimir.v1.ConnectionService.CreateConnection:input_type -> mimir.v1.CreateConnectionRequest
+	9,  // 28: mimir.v1.ConnectionService.UpdateConnection:input_type -> mimir.v1.UpdateConnectionRequest
+	11, // 29: mimir.v1.ConnectionService.DeleteConnection:input_type -> mimir.v1.DeleteConnectionRequest
+	13, // 30: mimir.v1.ConnectionService.TestConnection:input_type -> mimir.v1.TestConnectionRequest
+	15, // 31: mimir.v1.ConnectionService.ParseConnectionString:input_type -> mimir.v1.ParseConnectionStringRequest
+	17, // 32: mimir.v1.ConnectionService.ListTables:input_type -> mimir.v1.ListTablesRequest
+	26, // 33: mimir.v1.ConnectionService.BuildQuery:input_type -> mimir.v1.BuildQueryRequest
+	32, // 34: mimir.v1.ConnectionService.CheckQuery:input_type -> mimir.v1.CheckQueryRequest
+	28, // 35: mimir.v1.ConnectionService.PreviewQuery:input_type -> mimir.v1.PreviewQueryRequest
+	4,  // 36: mimir.v1.ConnectionService.ListConnections:output_type -> mimir.v1.ListConnectionsResponse
+	6,  // 37: mimir.v1.ConnectionService.GetConnection:output_type -> mimir.v1.GetConnectionResponse
+	8,  // 38: mimir.v1.ConnectionService.CreateConnection:output_type -> mimir.v1.CreateConnectionResponse
+	10, // 39: mimir.v1.ConnectionService.UpdateConnection:output_type -> mimir.v1.UpdateConnectionResponse
+	12, // 40: mimir.v1.ConnectionService.DeleteConnection:output_type -> mimir.v1.DeleteConnectionResponse
+	14, // 41: mimir.v1.ConnectionService.TestConnection:output_type -> mimir.v1.TestConnectionResponse
+	16, // 42: mimir.v1.ConnectionService.ParseConnectionString:output_type -> mimir.v1.ParseConnectionStringResponse
+	18, // 43: mimir.v1.ConnectionService.ListTables:output_type -> mimir.v1.ListTablesResponse
+	27, // 44: mimir.v1.ConnectionService.BuildQuery:output_type -> mimir.v1.BuildQueryResponse
+	33, // 45: mimir.v1.ConnectionService.CheckQuery:output_type -> mimir.v1.CheckQueryResponse
+	29, // 46: mimir.v1.ConnectionService.PreviewQuery:output_type -> mimir.v1.PreviewQueryResponse
+	36, // [36:47] is the sub-list for method output_type
+	25, // [25:36] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_connection_proto_init() }
@@ -2391,7 +2794,7 @@ func file_mimir_v1_connection_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_connection_proto_rawDesc), len(file_mimir_v1_connection_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   31,
+			NumMessages:   37,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

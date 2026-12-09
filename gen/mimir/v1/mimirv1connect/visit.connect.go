@@ -104,6 +104,15 @@ const (
 	// VisitServiceGetVisitForecastExampleProcedure is the fully-qualified name of the VisitService's
 	// GetVisitForecastExample RPC.
 	VisitServiceGetVisitForecastExampleProcedure = "/mimir.v1.VisitService/GetVisitForecastExample"
+	// VisitServicePeekHistoryProcedure is the fully-qualified name of the VisitService's PeekHistory
+	// RPC.
+	VisitServicePeekHistoryProcedure = "/mimir.v1.VisitService/PeekHistory"
+	// VisitServiceCheckHistoryProcedure is the fully-qualified name of the VisitService's CheckHistory
+	// RPC.
+	VisitServiceCheckHistoryProcedure = "/mimir.v1.VisitService/CheckHistory"
+	// VisitServiceGetHistoryExampleProcedure is the fully-qualified name of the VisitService's
+	// GetHistoryExample RPC.
+	VisitServiceGetHistoryExampleProcedure = "/mimir.v1.VisitService/GetHistoryExample"
 )
 
 // VisitServiceClient is a client for the mimir.v1.VisitService service.
@@ -174,6 +183,15 @@ type VisitServiceClient interface {
 	// GetVisitForecastExample returns a made-up year of orders and visits
 	// for the customers of GetVisitPlanExample, to try a forecast with.
 	GetVisitForecastExample(context.Context, *connect.Request[v1.GetVisitForecastExampleRequest]) (*connect.Response[v1.GetVisitForecastExampleResponse], error)
+	// PeekHistory shows the columns and first rows of the tables a model
+	// from a history reads, for people to pick its columns by.
+	PeekHistory(context.Context, *connect.Request[v1.PeekHistoryRequest]) (*connect.Response[v1.PeekHistoryResponse], error)
+	// CheckHistory reads raw records as a history spec says and shows the
+	// examples mimir would build from them, before anything is kept.
+	CheckHistory(context.Context, *connect.Request[v1.CheckHistoryRequest]) (*connect.Response[v1.CheckHistoryResponse], error)
+	// GetHistoryExample returns made-up invoices, visits and a company
+	// list, and the spec that fits them, to try a model from a history.
+	GetHistoryExample(context.Context, *connect.Request[v1.GetHistoryExampleRequest]) (*connect.Response[v1.GetHistoryExampleResponse], error)
 }
 
 // NewVisitServiceClient constructs a client for the mimir.v1.VisitService service. By default, it
@@ -342,6 +360,25 @@ func NewVisitServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		peekHistory: connect.NewClient[v1.PeekHistoryRequest, v1.PeekHistoryResponse](
+			httpClient,
+			baseURL+VisitServicePeekHistoryProcedure,
+			connect.WithSchema(visitServiceMethods.ByName("PeekHistory")),
+			connect.WithClientOptions(opts...),
+		),
+		checkHistory: connect.NewClient[v1.CheckHistoryRequest, v1.CheckHistoryResponse](
+			httpClient,
+			baseURL+VisitServiceCheckHistoryProcedure,
+			connect.WithSchema(visitServiceMethods.ByName("CheckHistory")),
+			connect.WithClientOptions(opts...),
+		),
+		getHistoryExample: connect.NewClient[v1.GetHistoryExampleRequest, v1.GetHistoryExampleResponse](
+			httpClient,
+			baseURL+VisitServiceGetHistoryExampleProcedure,
+			connect.WithSchema(visitServiceMethods.ByName("GetHistoryExample")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -371,6 +408,9 @@ type visitServiceClient struct {
 	getVisitPlanResults     *connect.Client[v1.GetVisitPlanResultsRequest, v1.GetVisitPlanResultsResponse]
 	deleteVisitForecast     *connect.Client[v1.DeleteVisitForecastRequest, v1.DeleteVisitForecastResponse]
 	getVisitForecastExample *connect.Client[v1.GetVisitForecastExampleRequest, v1.GetVisitForecastExampleResponse]
+	peekHistory             *connect.Client[v1.PeekHistoryRequest, v1.PeekHistoryResponse]
+	checkHistory            *connect.Client[v1.CheckHistoryRequest, v1.CheckHistoryResponse]
+	getHistoryExample       *connect.Client[v1.GetHistoryExampleRequest, v1.GetHistoryExampleResponse]
 }
 
 // PlanVisits calls mimir.v1.VisitService.PlanVisits.
@@ -493,6 +533,21 @@ func (c *visitServiceClient) GetVisitForecastExample(ctx context.Context, req *c
 	return c.getVisitForecastExample.CallUnary(ctx, req)
 }
 
+// PeekHistory calls mimir.v1.VisitService.PeekHistory.
+func (c *visitServiceClient) PeekHistory(ctx context.Context, req *connect.Request[v1.PeekHistoryRequest]) (*connect.Response[v1.PeekHistoryResponse], error) {
+	return c.peekHistory.CallUnary(ctx, req)
+}
+
+// CheckHistory calls mimir.v1.VisitService.CheckHistory.
+func (c *visitServiceClient) CheckHistory(ctx context.Context, req *connect.Request[v1.CheckHistoryRequest]) (*connect.Response[v1.CheckHistoryResponse], error) {
+	return c.checkHistory.CallUnary(ctx, req)
+}
+
+// GetHistoryExample calls mimir.v1.VisitService.GetHistoryExample.
+func (c *visitServiceClient) GetHistoryExample(ctx context.Context, req *connect.Request[v1.GetHistoryExampleRequest]) (*connect.Response[v1.GetHistoryExampleResponse], error) {
+	return c.getHistoryExample.CallUnary(ctx, req)
+}
+
 // VisitServiceHandler is an implementation of the mimir.v1.VisitService service.
 type VisitServiceHandler interface {
 	PlanVisits(context.Context, *connect.Request[v1.PlanVisitsRequest]) (*connect.Response[v1.PlanVisitsResponse], error)
@@ -561,6 +616,15 @@ type VisitServiceHandler interface {
 	// GetVisitForecastExample returns a made-up year of orders and visits
 	// for the customers of GetVisitPlanExample, to try a forecast with.
 	GetVisitForecastExample(context.Context, *connect.Request[v1.GetVisitForecastExampleRequest]) (*connect.Response[v1.GetVisitForecastExampleResponse], error)
+	// PeekHistory shows the columns and first rows of the tables a model
+	// from a history reads, for people to pick its columns by.
+	PeekHistory(context.Context, *connect.Request[v1.PeekHistoryRequest]) (*connect.Response[v1.PeekHistoryResponse], error)
+	// CheckHistory reads raw records as a history spec says and shows the
+	// examples mimir would build from them, before anything is kept.
+	CheckHistory(context.Context, *connect.Request[v1.CheckHistoryRequest]) (*connect.Response[v1.CheckHistoryResponse], error)
+	// GetHistoryExample returns made-up invoices, visits and a company
+	// list, and the spec that fits them, to try a model from a history.
+	GetHistoryExample(context.Context, *connect.Request[v1.GetHistoryExampleRequest]) (*connect.Response[v1.GetHistoryExampleResponse], error)
 }
 
 // NewVisitServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -725,6 +789,25 @@ func NewVisitServiceHandler(svc VisitServiceHandler, opts ...connect.HandlerOpti
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	visitServicePeekHistoryHandler := connect.NewUnaryHandler(
+		VisitServicePeekHistoryProcedure,
+		svc.PeekHistory,
+		connect.WithSchema(visitServiceMethods.ByName("PeekHistory")),
+		connect.WithHandlerOptions(opts...),
+	)
+	visitServiceCheckHistoryHandler := connect.NewUnaryHandler(
+		VisitServiceCheckHistoryProcedure,
+		svc.CheckHistory,
+		connect.WithSchema(visitServiceMethods.ByName("CheckHistory")),
+		connect.WithHandlerOptions(opts...),
+	)
+	visitServiceGetHistoryExampleHandler := connect.NewUnaryHandler(
+		VisitServiceGetHistoryExampleProcedure,
+		svc.GetHistoryExample,
+		connect.WithSchema(visitServiceMethods.ByName("GetHistoryExample")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.VisitService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case VisitServicePlanVisitsProcedure:
@@ -775,6 +858,12 @@ func NewVisitServiceHandler(svc VisitServiceHandler, opts ...connect.HandlerOpti
 			visitServiceDeleteVisitForecastHandler.ServeHTTP(w, r)
 		case VisitServiceGetVisitForecastExampleProcedure:
 			visitServiceGetVisitForecastExampleHandler.ServeHTTP(w, r)
+		case VisitServicePeekHistoryProcedure:
+			visitServicePeekHistoryHandler.ServeHTTP(w, r)
+		case VisitServiceCheckHistoryProcedure:
+			visitServiceCheckHistoryHandler.ServeHTTP(w, r)
+		case VisitServiceGetHistoryExampleProcedure:
+			visitServiceGetHistoryExampleHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -878,4 +967,16 @@ func (UnimplementedVisitServiceHandler) DeleteVisitForecast(context.Context, *co
 
 func (UnimplementedVisitServiceHandler) GetVisitForecastExample(context.Context, *connect.Request[v1.GetVisitForecastExampleRequest]) (*connect.Response[v1.GetVisitForecastExampleResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.VisitService.GetVisitForecastExample is not implemented"))
+}
+
+func (UnimplementedVisitServiceHandler) PeekHistory(context.Context, *connect.Request[v1.PeekHistoryRequest]) (*connect.Response[v1.PeekHistoryResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.VisitService.PeekHistory is not implemented"))
+}
+
+func (UnimplementedVisitServiceHandler) CheckHistory(context.Context, *connect.Request[v1.CheckHistoryRequest]) (*connect.Response[v1.CheckHistoryResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.VisitService.CheckHistory is not implemented"))
+}
+
+func (UnimplementedVisitServiceHandler) GetHistoryExample(context.Context, *connect.Request[v1.GetHistoryExampleRequest]) (*connect.Response[v1.GetHistoryExampleResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.VisitService.GetHistoryExample is not implemented"))
 }
