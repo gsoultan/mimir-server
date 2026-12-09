@@ -64,12 +64,6 @@ func (s *Service) getSolution(ctx context.Context, id string) (store.Solution, e
 // are checked against the rows by planSolution.
 func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps) (store.SolutionSteps, error) {
 	var st store.SolutionSteps
-	if len(in.GetQuestions()) > maxSolutionQuestions {
-		return st, invalid("A solution can ask up to %d questions.", maxSolutionQuestions)
-	}
-	if len(in.GetCombines()) > maxSolutionCombines {
-		return st, invalid("A solution can put answers together up to %d ways.", maxSolutionCombines)
-	}
 	names := map[string]bool{}
 	name := func(n, what string) (string, error) {
 		n = strings.TrimSpace(n)

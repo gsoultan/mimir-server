@@ -39,9 +39,6 @@ import (
 // CSV of the rows with every answer next to them.
 
 const (
-	// maxSolutionQuestions and maxSolutionCombines bound one solution.
-	maxSolutionQuestions = 12
-	maxSolutionCombines  = 12
 	// solutionTryRows is how many rows TrySolution answers.
 	solutionTryRows = 20
 	// maxAnswerRows is how many rows one AnswerSolution call may send.

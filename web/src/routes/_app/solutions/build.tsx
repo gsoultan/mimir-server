@@ -161,7 +161,7 @@ function Build() {
                   onRemove={() => setQuestions((qs) => qs.filter((x) => x.key !== q.key))} />
               ))}
               <Group>
-                <Button variant="default" leftSection={<IconPlus size={16} />} disabled={questions.length >= 12}
+                <Button variant="default" leftSection={<IconPlus size={16} />}
                   onClick={() => setQuestions((qs) => [...qs, { key: nextKey++, label: "", modelId: "", matches: {} }])}>{t("Add a question")}</Button>
               </Group>
             </Stack>
@@ -176,9 +176,9 @@ function Build() {
                   onRemove={() => setCombines((cs) => cs.filter((x) => x.key !== c.key))} />
               ))}
               <Group gap="xs">
-                <Button variant="default" leftSection={<IconMath size={16} />} disabled={combines.length >= 12}
+                <Button variant="default" leftSection={<IconMath size={16} />}
                   onClick={() => setCombines((cs) => [...cs, { key: nextKey++, name: "", how: "math", math: "", rules: [], otherwise: "" }])}>{t("Add math")}</Button>
-                <Button variant="default" leftSection={<IconBolt size={16} />} disabled={combines.length >= 12}
+                <Button variant="default" leftSection={<IconBolt size={16} />}
                   onClick={() => setCombines((cs) => [...cs, { key: nextKey++, name: "", how: "rules", math: "", rules: [newRule()], otherwise: "" }])}>{t("Add rules")}</Button>
               </Group>
             </Stack>
