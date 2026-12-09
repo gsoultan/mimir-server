@@ -291,6 +291,8 @@ type solutionPlan struct {
 	split int
 	// at finds a column's place in a row, by its name in lower case.
 	at map[string]int
+	// checks, when set, counts what each step did, for a try.
+	checks *stepChecks
 	// columns is every row's header: the list's columns, every answer's,
 	// every combined answer's, then colProblem.
 	columns []string
@@ -640,11 +642,12 @@ func (p solutionPlan) answer(row []string) (out []string, bad bool) {
 	}
 	env := p.env(&out)
 	var problems []string
-	for _, q := range p.questions {
+	for i, q := range p.questions {
 		if q.only != nil && !q.only.holds(env) {
 			out = append(out, make([]string, len(q.names))...)
 			continue
 		}
+		p.checks.asked(i)
 		got := q.q.ask(out)
 		n := len(got.cells) - 1
 		out = append(out, got.cells[:n]...)
@@ -654,8 +657,8 @@ func (p solutionPlan) answer(row []string) (out []string, bad bool) {
 		}
 	}
 	out = out[:len(p.columns)-1]
-	for _, c := range p.combines[:p.split] {
-		if !p.work(c, env, out) {
+	for i, c := range p.combines[:p.split] {
+		if !p.work(i, c, env, out) {
 			return nil, bad
 		}
 	}
@@ -672,16 +675,17 @@ func (p solutionPlan) env(out *[]string) *mathEnv {
 	}}
 }
 
-// work works step c out into row; false means it leaves the row out.
-func (p solutionPlan) work(c combiner, env *mathEnv, row []string) bool {
+// work works step i, c, out into row; false means it leaves the row out.
+func (p solutionPlan) work(i int, c combiner, env *mathEnv, row []string) bool {
 	cur := ""
 	if c.at >= 0 {
 		cur = row[c.at]
 	}
-	cell, keep := c.workEnv(env, cur)
+	cell, keep, rule := c.workEnv(env, cur)
 	if c.at >= 0 {
 		row[c.at] = cell
 	}
+	p.checks.worked(i, rule, keep, cell)
 	return keep
 }
 
@@ -691,7 +695,7 @@ func (p solutionPlan) listWide() bool { return p.split < len(p.combines) }
 // finish works out the steps that need the whole list over rows, in
 // order, as answer left them; a row such a step leaves out becomes nil.
 func (p solutionPlan) finish(rows [][]string) {
-	for _, c := range p.combines[p.split:] {
+	for k, c := range p.combines[p.split:] {
 		var live [][]string
 		var where []int
 		for i, r := range rows {
@@ -712,7 +716,7 @@ func (p solutionPlan) finish(rows [][]string) {
 		for j, r := range live {
 			env := p.env(&r)
 			env.row, env.list = j, lists
-			if !p.work(c, env, r) {
+			if !p.work(p.split+k, c, env, r) {
 				rows[where[j]] = nil
 			}
 		}

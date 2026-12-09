@@ -508,6 +508,23 @@ message TrySolutionResponse {
   // read is how many list rows were tried; rows has fewer when steps
   // left some out.
   int32 read = 7;
+  // checks say what each question and step did with the rows tried.
+  repeated SolutionStepCheck checks = 8;
+}
+
+// SolutionStepCheck is what one step did in a try. kind is "question",
+// "math", "decision" or "keep"; rows is how many rows it worked on (for a
+// question, how many it asked about); rules how many rows each of a
+// decision's rules gave the answer for, then how many otherwise did;
+// kept how many rows a keep step kept; empty how many answers came out
+// empty (math that couldn't be worked out).
+message SolutionStepCheck {
+  string kind = 1;
+  string name = 2;
+  int32 rows = 3;
+  repeated int32 rules = 4;
+  int32 kept = 5;
+  int32 empty = 6;
 }
 
 message CreateSolutionRequest {

@@ -680,32 +680,34 @@ func ruleNumber(s string) (float64, bool) { return parseNumber(s) }
 // column name (keep is false when a keep step leaves the row out).
 // current is the cell it changes, for a step that replaces one.
 func (c combiner) work(get func(string) string) string {
-	v, _ := c.workEnv(&mathEnv{get: get}, "")
+	v, _, _ := c.workEnv(&mathEnv{get: get}, "")
 	return v
 }
 
-func (c combiner) workEnv(env *mathEnv, current string) (cell string, keep bool) {
+// workEnv also says which rule gave the answer: its place, or
+// len(c.rules) for otherwise (and -1 for math or keep).
+func (c combiner) workEnv(env *mathEnv, current string) (cell string, keep bool, rule int) {
 	if c.keep != nil {
-		return "", c.keep.holds(env)
+		return "", c.keep.holds(env), -1
 	}
 	if c.math != nil {
-		return mathCell(c.math, env), true
+		return mathCell(c.math, env), true, -1
 	}
-	for _, r := range c.rules {
+	for i, r := range c.rules {
 		if r.when.holds(env) {
 			if r.then != nil {
-				return mathCell(r.then, env), true
+				return mathCell(r.then, env), true, i
 			}
-			return r.label, true
+			return r.label, true, i
 		}
 	}
 	if c.otherMath != nil {
-		return mathCell(c.otherMath, env), true
+		return mathCell(c.otherMath, env), true, len(c.rules)
 	}
 	if c.replace && c.other == "" {
-		return current, true
+		return current, true, len(c.rules)
 	}
-	return c.other, true
+	return c.other, true, len(c.rules)
 }
 
 // mathCell works math out into a cell: a number, a date, or empty.

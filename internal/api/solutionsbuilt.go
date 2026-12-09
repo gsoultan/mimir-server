@@ -590,6 +590,7 @@ func (s *Service) TrySolution(ctx context.Context, req *connect.Request[mimirv1.
 	if err != nil {
 		return nil, err
 	}
+	plan.checks = newStepChecks(plan)
 	var out [][]string
 	var read int
 	if sh.expand != nil {
@@ -615,7 +616,7 @@ func (s *Service) TrySolution(ctx context.Context, req *connect.Request[mimirv1.
 	if ctx.Err() != nil {
 		return nil, connect.NewError(connect.CodeDeadlineExceeded, errors.New("It took too long."))
 	}
-	res := &mimirv1.TrySolutionResponse{Columns: plan.columns, Added: int32(plan.added()), Read: int32(read)}
+	res := &mimirv1.TrySolutionResponse{Columns: plan.columns, Added: int32(plan.added()), Read: int32(read), Checks: plan.checks.proto(plan)}
 	for _, r := range out {
 		res.Rows = append(res.Rows, &mimirv1.Row{Values: r})
 	}

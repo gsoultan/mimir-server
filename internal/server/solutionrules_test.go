@@ -83,6 +83,16 @@ func TestSolutionRules(t *testing.T) {
 		t.Fatalf("ranked %v", res)
 	}
 
+	// Each step says what it did, so the builder can warn about a rule
+	// that never holds.
+	checks := try.Msg.GetChecks()
+	if len(checks) != 5 || checks[0].GetKind() != "math" || checks[0].GetRows() != 4 ||
+		!slices.Equal(checks[1].GetRules(), []int32{1, 1, 2}) ||
+		checks[2].GetKind() != "keep" || checks[2].GetKept() != 3 ||
+		!slices.Equal(checks[3].GetRules(), []int32{1, 2}) || checks[4].GetRows() != 3 {
+		t.Fatalf("checks %v", checks)
+	}
+
 	// Mistakes are named in plain words.
 	for _, bad := range []*mimirv1.SolutionCombine{
 		{Name: "X", Rules: []*mimirv1.SolutionRule{{Label: "y", When: []*mimirv1.SolutionCondition{cond("nope", "over", "1")}}}},
