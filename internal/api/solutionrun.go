@@ -97,6 +97,9 @@ type stepSource struct {
 	// reached keeps, by solution id, how many questions per row asking
 	// that solution comes to, all levels down.
 	reached map[string]int
+	// readList reads a list a lookup brings columns from, by its name in
+	// the steps; nil reads none.
+	readList func(st store.SolutionSteps, name string) ([]string, [][]string, error)
 }
 
 // nestedAsks counts the questions per row that steps reach through the
@@ -254,18 +257,26 @@ func (c *historyCache) keep(fc store.VisitForecast, f *planForecast) {
 }
 
 // planQuestion is one question ready to ask: its rowAsker and the names
-// of the columns its answers fill (without its problem column).
+// of the columns its answers fill (without its problem column). only,
+// when set, says which rows it asks about.
 type planQuestion struct {
 	label string
 	q     rowAsker
 	names []string
+	only  *condGroup
 }
 
 // solutionPlan is a solution's steps made ready for a list with header.
 type solutionPlan struct {
 	header    []string
+	lookups   []lookupPlan
 	questions []planQuestion
 	combines  []combiner
+	// split is the first combine that needs the whole list: it and the
+	// ones after it are worked out once every row is answered.
+	split int
+	// at finds a column's place in a row, by its name in lower case.
+	at map[string]int
 	// columns is every row's header: the list's columns, every answer's,
 	// every combined answer's, then colProblem.
 	columns []string
@@ -288,8 +299,37 @@ func (s *Service) planSolution(ctx context.Context, header []string, st store.So
 			return p, fmt.Sprintf("The solutions this one asks add up to more than %d questions for each row. Ask fewer solutions, or ask their models directly.", maxNestedAsks)
 		}
 	}
+	for _, l := range st.Lookups {
+		if src.readList == nil {
+			return p, fmt.Sprintf("The list %s can't be read here.", l.List)
+		}
+		lh, lrows, err := src.readList(st, l.List)
+		if err != nil {
+			return p, fmt.Sprintf("The list %s can't be read: %v", l.List, err)
+		}
+		lp, err := newLookup(l, known, lh, lrows)
+		if err != nil {
+			return p, err.Error() + "."
+		}
+		for i, n := range lp.names {
+			lp.names[i] = unique(known, n)
+			known = append(known, lp.names[i])
+		}
+		p.lookups = append(p.lookups, lp)
+	}
 	for _, q := range st.Questions {
 		// A later question reads the list and every earlier answer.
+		var only *condGroup
+		if len(q.OnlyWhen) > 0 {
+			g, err := newCondGroup(q.Label+": only ask when", q.Match, q.OnlyWhen, known)
+			if err != nil {
+				return p, err.Error() + "."
+			}
+			if g.listWide() {
+				return p, fmt.Sprintf("%s: only ask when can't compare with the whole list. Use keep only some rows after the questions instead.", q.Label)
+			}
+			only = &g
+		}
 		var ra rowAsker
 		var failure string
 		switch {
@@ -310,7 +350,7 @@ func (s *Service) planSolution(ctx context.Context, header []string, st store.So
 		if failure != "" {
 			return p, failure
 		}
-		pq := planQuestion{label: q.Label, q: ra}
+		pq := planQuestion{label: q.Label, q: ra, only: only}
 		for i, c := range ra.added[:len(ra.added)-1] {
 			// The answer takes the question's name; the rest add theirs:
 			// "Will it fail? confidence".
@@ -324,16 +364,36 @@ func (s *Service) planSolution(ctx context.Context, header []string, st store.So
 		}
 		p.questions = append(p.questions, pq)
 	}
+	p.split = -1
 	for _, c := range st.Combines {
 		cb, err := newCombiner(c, known)
 		if err != nil {
 			return p, err.Error() + "."
 		}
-		cb.name = unique(known, c.Name)
-		known = append(known, cb.name)
+		switch {
+		case cb.keep != nil:
+		case cb.replace:
+			cb.at = slices.IndexFunc(known, func(k string) bool { return strings.EqualFold(k, cb.name) })
+		default:
+			cb.name = unique(known, cb.name)
+			cb.at = len(known)
+			known = append(known, cb.name)
+		}
+		if p.split < 0 && cb.listWide() {
+			p.split = len(p.combines)
+		}
 		p.combines = append(p.combines, cb)
 	}
+	if p.split < 0 {
+		p.split = len(p.combines)
+	}
 	p.columns = append(known, unique(known, colProblem))
+	p.at = make(map[string]int, len(p.columns))
+	for i, c := range p.columns[:len(p.columns)-1] {
+		if _, ok := p.at[strings.ToLower(c)]; !ok {
+			p.at[strings.ToLower(c)] = i
+		}
+	}
 	p.main = mainColumn(st, p.columns[len(header):len(p.columns)-1])
 	return p, ""
 }
@@ -386,6 +446,9 @@ func (s *Service) solutionAsker(ctx context.Context, q store.SolutionQuestion, k
 	if failure != "" {
 		return rowAsker{}, fmt.Sprintf("%s (in %s): %s", q.Label, sub.Name, failure)
 	}
+	if sp.listWide() {
+		return rowAsker{}, fmt.Sprintf("%s: %s compares rows with its whole list, so it can't answer one row at a time. Ask its models directly, or move that step into this solution.", q.Label, sub.Name)
+	}
 	added := sp.columns[len(header) : len(sp.columns)-1]
 	order := make([]int, 0, len(added))
 	for i, c := range added {
@@ -403,6 +466,10 @@ func (s *Service) solutionAsker(ctx context.Context, q store.SolutionQuestion, k
 	n := len(header)
 	return rowAsker{added: names, ask: func(row []string) asked {
 		out, bad := sp.answer(row[:min(len(row), n)])
+		if out == nil {
+			// It leaves the row out: no answers.
+			return asked{cells: make([]string, len(names))}
+		}
 		cells := make([]string, 0, len(names))
 		for _, i := range order {
 			cells = append(cells, out[n+i])
@@ -526,14 +593,28 @@ func (s *Service) forecastAsker(ctx context.Context, q store.SolutionQuestion, k
 	}}, ""
 }
 
-// answer answers one row: the row as long as the list's header, then
-// every answer, combined answer and the problem cell. bad says a question
-// couldn't be answered.
+// answer answers one row: the row as long as the list's header, the
+// columns lookups bring, every answer, combined answer and the problem
+// cell. bad says a question couldn't be answered; out is nil when a step
+// leaves the row out. Steps that need the whole list are left empty here
+// and worked out by finish.
 func (p solutionPlan) answer(row []string) (out []string, bad bool) {
 	out = make([]string, len(p.header), len(p.columns))
 	copy(out, row)
+	for _, l := range p.lookups {
+		cells, drop := l.cells(out)
+		if drop {
+			return nil, false
+		}
+		out = append(out, cells...)
+	}
+	env := p.env(&out)
 	var problems []string
 	for _, q := range p.questions {
+		if q.only != nil && !q.only.holds(env) {
+			out = append(out, make([]string, len(q.names))...)
+			continue
+		}
 		got := q.q.ask(out)
 		n := len(got.cells) - 1
 		out = append(out, got.cells[:n]...)
@@ -542,22 +623,70 @@ func (p solutionPlan) answer(row []string) (out []string, bad bool) {
 			bad = true
 		}
 	}
-	if len(p.combines) > 0 {
-		at := make(map[string]int, len(out)+len(p.combines))
-		for i, c := range p.columns[:len(p.columns)-1] {
-			at[strings.ToLower(c)] = i
-		}
-		get := func(col string) string {
-			if i, ok := at[strings.ToLower(col)]; ok && i < len(out) {
-				return out[i]
-			}
-			return ""
-		}
-		for _, c := range p.combines {
-			out = append(out, c.work(get))
+	out = out[:len(p.columns)-1]
+	for _, c := range p.combines[:p.split] {
+		if !p.work(c, env, out) {
+			return nil, bad
 		}
 	}
 	return append(out, strings.Join(problems, "; ")), bad
+}
+
+// env reads the cells of the row out points to by column name.
+func (p solutionPlan) env(out *[]string) *mathEnv {
+	return &mathEnv{get: func(col string) string {
+		if i, ok := p.at[strings.ToLower(col)]; ok && i < len(*out) {
+			return (*out)[i]
+		}
+		return ""
+	}}
+}
+
+// work works step c out into row; false means it leaves the row out.
+func (p solutionPlan) work(c combiner, env *mathEnv, row []string) bool {
+	cur := ""
+	if c.at >= 0 {
+		cur = row[c.at]
+	}
+	cell, keep := c.workEnv(env, cur)
+	if c.at >= 0 {
+		row[c.at] = cell
+	}
+	return keep
+}
+
+// listWide reports whether some steps need the whole list.
+func (p solutionPlan) listWide() bool { return p.split < len(p.combines) }
+
+// finish works out the steps that need the whole list over rows, in
+// order, as answer left them; a row such a step leaves out becomes nil.
+func (p solutionPlan) finish(rows [][]string) {
+	for _, c := range p.combines[p.split:] {
+		var live [][]string
+		var where []int
+		for i, r := range rows {
+			if r != nil {
+				live = append(live, r)
+				where = append(where, i)
+			}
+		}
+		lists := map[*mathNode][]mval{}
+		for _, n := range c.listNodes() {
+			lists[n] = workList(n, live, func(row []string, col string) string {
+				if i, ok := p.at[strings.ToLower(col)]; ok && i < len(row) {
+					return row[i]
+				}
+				return ""
+			})
+		}
+		for j, r := range live {
+			env := p.env(&r)
+			env.row, env.list = j, lists
+			if !p.work(c, env, r) {
+				rows[where[j]] = nil
+			}
+		}
+	}
 }
 
 // needs returns the list columns steps read, in the order first read,
@@ -577,7 +706,29 @@ func (s *Service) needs(st store.SolutionSteps, src *stepSource, depth int) []st
 			out = append(out, c)
 		}
 	}
+	for _, l := range st.Lookups {
+		add(l.Column)
+		for _, b := range l.Bring {
+			made = append(made, strings.ToLower(b))
+		}
+	}
+	addConds := func(cs []store.SolutionCondition) {
+		for _, c := range cs {
+			add(c.Column)
+			add(c.ValueColumn)
+		}
+	}
+	addMath := func(src string) {
+		if n, err := parseMath(src); err == nil {
+			for _, col := range n.columns(nil) {
+				if !strings.EqualFold(col, "today") {
+					add(col)
+				}
+			}
+		}
+	}
 	for _, q := range st.Questions {
+		addConds(q.OnlyWhen)
 		switch {
 		case q.SolutionID != "":
 			if sub, err := src.solution(q.SolutionID); err == nil && depth < maxSolutionDepth {
@@ -597,17 +748,16 @@ func (s *Service) needs(st store.SolutionSteps, src *stepSource, depth int) []st
 		made = append(made, strings.ToLower(q.Label))
 	}
 	for _, c := range st.Combines {
-		if c.Math != "" {
-			if n, err := parseMath(c.Math); err == nil {
-				for _, col := range n.columns(nil) {
-					add(col)
-				}
-			}
-		}
+		addMath(c.Math)
+		addMath(c.OtherwiseMath)
+		addConds(c.When)
 		for _, r := range c.Rules {
-			add(r.Column)
+			addConds(r.Conditions())
+			addMath(r.Math)
 		}
-		made = append(made, strings.ToLower(c.Name))
+		if c.Kind != store.CombineKeep && !c.Replace {
+			made = append(made, strings.ToLower(c.Name))
+		}
 	}
 	return out
 }
@@ -952,8 +1102,15 @@ func (s *Service) tryRows(ctx context.Context, cr *csv.Reader, p solutionPlan, n
 	return s.answerAll(ctx, p, rows), nil
 }
 
-// answerAll answers rows with plan p, scoringAsk at a time, in order.
+// answerAll answers rows with plan p, scoringAsk at a time, in order,
+// without the rows a step leaves out.
 func (s *Service) answerAll(ctx context.Context, p solutionPlan, rows [][]string) [][]string {
+	return slices.DeleteFunc(s.answerRows(ctx, p, rows), func(r []string) bool { return r == nil })
+}
+
+// answerRows answers rows with plan p, scoringAsk at a time; a row a
+// step leaves out is nil, so the answers stay in line with rows.
+func (s *Service) answerRows(ctx context.Context, p solutionPlan, rows [][]string) [][]string {
 	out := make([][]string, len(rows))
 	next := make(chan int)
 	var wg sync.WaitGroup
@@ -972,6 +1129,15 @@ func (s *Service) answerAll(ctx context.Context, p solutionPlan, rows [][]string
 	}
 	close(next)
 	wg.Wait()
+	if p.listWide() && ctx.Err() == nil {
+		if err := safe.Run(s.log, "working out steps over the whole list", func() { p.finish(out) }); err != nil {
+			for _, r := range out {
+				if r != nil {
+					r[len(r)-1] = rowPanic
+				}
+			}
+		}
+	}
 	return out
 }
 
@@ -1223,7 +1389,8 @@ func (s *Service) solve(ctx context.Context, sol store.Solution, run store.Solut
 		}
 		read++
 		chunk = append(chunk, row)
-		if len(chunk) == scoringChunk {
+		// Steps over the whole list need every row answered at once.
+		if len(chunk) == scoringChunk && !plan.listWide() {
 			if f := flush(); f != "" {
 				return store.SolutionResults{}, f
 			}

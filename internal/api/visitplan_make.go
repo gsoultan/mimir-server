@@ -1240,13 +1240,17 @@ func (s *Service) rankBySolution(ctx context.Context, sol store.Solution, column
 	}
 	total := int64(len(rows))
 	failed := 0
-	const chunk = 512
+	chunk := 512
+	if plan.listWide() {
+		// Its steps compare each customer with all of them.
+		chunk = max(len(rows), 1)
+	}
 	for start := 0; start < len(rows); start += chunk {
 		if !report("ranking", int64(start), total) {
 			return nil, nil, 0, errPlanStopped
 		}
 		end := min(start+chunk, len(rows))
-		out := s.answerAll(ctx, plan, rows[start:end])
+		out := s.answerRows(ctx, plan, rows[start:end])
 		if ctx.Err() != nil {
 			return nil, nil, 0, ctx.Err()
 		}

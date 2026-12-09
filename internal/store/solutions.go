@@ -56,7 +56,10 @@ type Solution struct {
 type SolutionSteps struct {
 	// Lists are other lists the steps read, by name, such as the people
 	// a plan gives rows to or their days off.
-	Lists     []SolutionList     `json:"lists,omitempty"`
+	Lists []SolutionList `json:"lists,omitempty"`
+	// Lookups bring columns from another list into each row, before any
+	// question is asked.
+	Lookups   []SolutionLookup   `json:"lookups,omitempty"`
 	Questions []SolutionQuestion `json:"questions,omitempty"`
 	Combines  []SolutionCombine  `json:"combines,omitempty"`
 	Result    SolutionResult     `json:"result"`
@@ -87,6 +90,33 @@ type SolutionSchedule struct {
 	After    string `json:"after,omitempty"`
 }
 
+// SolutionLookup brings Bring, columns of the list named List, into each
+// row: the list's rows whose ListColumn holds the row's Column. Without
+// Column every row takes the whole list. Several says what to do when
+// more than one list row matches ("first", "sum", "avg", "count", "min"
+// or "max"; first by default); None, when none does ("empty", the
+// default, or "drop" to leave the row out).
+type SolutionLookup struct {
+	List       string   `json:"list"`
+	Column     string   `json:"column,omitempty"`
+	ListColumn string   `json:"list_column,omitempty"`
+	Bring      []string `json:"bring"`
+	Several    string   `json:"several,omitempty"`
+	None       string   `json:"none,omitempty"`
+}
+
+// SolutionCondition compares Column with Value, or with the column
+// ValueColumn: Op is one of the condition words in the api package
+// ("over", "at_least", "between", "one_of", "days_ago_over", "top"...).
+// Value2 is between's upper end.
+type SolutionCondition struct {
+	Column      string `json:"column"`
+	Op          string `json:"op"`
+	Value       string `json:"value,omitempty"`
+	Value2      string `json:"value2,omitempty"`
+	ValueColumn string `json:"value_column,omitempty"`
+}
+
 // SolutionQuestion is one question, answered by one model (ModelID),
 // another solution (SolutionID) or an order forecast (ForecastID). Its
 // answer is a column named Label. Matches maps a column the model,
@@ -98,24 +128,55 @@ type SolutionQuestion struct {
 	ForecastID string            `json:"forecast_id,omitempty"`
 	Label      string            `json:"label"`
 	Matches    map[string]string `json:"matches,omitempty"`
+	// OnlyWhen, when set, asks only about rows it holds for (all of it,
+	// or any or none of it, by Match); the others get an empty answer.
+	OnlyWhen []SolutionCondition `json:"only_when,omitempty"`
+	Match    string              `json:"match,omitempty"`
 }
 
-// SolutionCombine is one combined answer, a column named Name: either
-// Math over numbers (chance * amount) or Rules, the first that holds
-// giving its label, else Otherwise.
+// SolutionCombine is one step that puts the answers together. Kind ""
+// is a column named Name: either Math over numbers (chance * amount) or
+// Rules, the first that holds giving its answer, else Otherwise (or
+// OtherwiseMath worked out). Kind "keep" keeps only the rows When holds
+// for (by Match) and adds no column. Replace changes the earlier column
+// called Name instead of adding one; with no rule holding and no
+// otherwise, it keeps its value. Pick is only how the builder shows
+// rules: the column a "pick by one column" decision looks at.
 type SolutionCombine struct {
-	Name      string         `json:"name"`
-	Math      string         `json:"math,omitempty"`
-	Rules     []SolutionRule `json:"rules,omitempty"`
-	Otherwise string         `json:"otherwise,omitempty"`
+	Kind          string              `json:"kind,omitempty"`
+	Name          string              `json:"name"`
+	Math          string              `json:"math,omitempty"`
+	Rules         []SolutionRule      `json:"rules,omitempty"`
+	Otherwise     string              `json:"otherwise,omitempty"`
+	OtherwiseMath string              `json:"otherwise_math,omitempty"`
+	Replace       bool                `json:"replace,omitempty"`
+	When          []SolutionCondition `json:"when,omitempty"`
+	Match         string              `json:"match,omitempty"`
+	Pick          string              `json:"pick,omitempty"`
 }
 
-// SolutionRule gives Label when Column is over, under or equal to Value.
+// CombineKeep is a combine that keeps only some rows.
+const CombineKeep = "keep"
+
+// SolutionRule gives Label (or Math worked out) when its conditions hold:
+// When, all of them or any or none by Match; or, as rules saved before
+// conditions, when Column is over, under, equal or not Value.
 type SolutionRule struct {
-	Label  string `json:"label"`
-	Column string `json:"column"`
-	Op     string `json:"op"` // "over", "under", "equal" or "not"
-	Value  string `json:"value"`
+	Label  string              `json:"label"`
+	Column string              `json:"column,omitempty"`
+	Op     string              `json:"op,omitempty"` // "over", "under", "equal" or "not"
+	Value  string              `json:"value,omitempty"`
+	Math   string              `json:"math,omitempty"`
+	When   []SolutionCondition `json:"when,omitempty"`
+	Match  string              `json:"match,omitempty"`
+}
+
+// Conditions are the rule's conditions, its old single one included.
+func (r SolutionRule) Conditions() []SolutionCondition {
+	if len(r.When) > 0 || r.Column == "" {
+		return r.When
+	}
+	return []SolutionCondition{{Column: r.Column, Op: r.Op, Value: r.Value}}
 }
 
 // The shapes a solution's result can take.
