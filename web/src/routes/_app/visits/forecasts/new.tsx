@@ -159,14 +159,14 @@ function NewForecast() {
               <ConnectionPicker only={["database"]} value={connId} onChange={setConnId} />
               {connId
                 ? <QueryEditor connectionId={connId} label={t("Orders query")} minRows={3} query={ordersQuery} onQuery={setOrdersQuery} keepLearning={weekly} stacked
-                    description={t("customer_id, order_date and amount, one row per order.")} placeholder={ordersPlaceholder} />
+                    names={["customer_id", "order_date", "amount", "salesperson_id", "product", "customer_category", "promo"]} description={t("customer_id, order_date and amount, one row per order.")} placeholder={ordersPlaceholder} />
                 : <Textarea label={t("Orders query")} autosize minRows={3} classNames={{ input: "font-mono" }} disabled placeholder={ordersPlaceholder}
                     description={t("Pick a connection above first. Then you can pick the orders table or write the SQL.")} />}
-              <Textarea label={t("Visits query (optional)")} autosize minRows={2} classNames={{ input: "font-mono" }} value={visitsQuery} onChange={(e) => setVisitsQuery(e.currentTarget.value)}
+              <OptionalQuery connId={connId} label={t("Visits query (optional)")} query={visitsQuery} onQuery={setVisitsQuery} names={["customer_id", "visit_date", "outcome"]}
                 placeholder={"SELECT customer_id, visit_date, outcome FROM visits WHERE visit_date >= current_date - interval '2 years'"} />
-              <Textarea label={t("Promos query (optional)")} autosize minRows={2} classNames={{ input: "font-mono" }} value={promosQuery} onChange={(e) => setPromosQuery(e.currentTarget.value)}
+              <OptionalQuery connId={connId} label={t("Promos query (optional)")} query={promosQuery} onQuery={setPromosQuery} names={["promo", "start_date", "end_date", "customer_category"]}
                 placeholder={"SELECT name AS promo, start_date, end_date, customer_category FROM promos WHERE end_date >= current_date - interval '2 years'"} />
-              <Textarea label={t("Days off query (optional)")} autosize minRows={2} classNames={{ input: "font-mono" }} value={daysOffQuery} onChange={(e) => setDaysOffQuery(e.currentTarget.value)}
+              <OptionalQuery connId={connId} label={t("Days off query (optional)")} query={daysOffQuery} onQuery={setDaysOffQuery} names={["date", "end_date", "salesperson_id", "name"]}
                 description={t("Read again each time it learns and each time a plan is made, so new holidays and leave count.")}
                 placeholder={"SELECT off_date AS date, until_date AS end_date, salesperson_id, reason AS name\nFROM days_off WHERE off_date >= current_date - interval '2 years'"} />
               <Switch label={t("Learn again every week from fresh rows")} checked={weekly} onChange={(e) => setWeekly(e.currentTarget.checked)}
@@ -201,4 +201,15 @@ function NewForecast() {
       <Text size="xs" c="dimmed" ta="right">{t("Nothing is taught yet: you'll see what the history shows first.")}</Text>
     </Page>
   );
+}
+
+// OptionalQuery is a query the forecast can do without: the builder is
+// there once a connection is picked.
+function OptionalQuery({ connId, label, query, onQuery, names, description, placeholder }: {
+  connId: string; label: string; query: string; onQuery: (q: string) => void; names: string[]; description?: string; placeholder: string;
+}) {
+  if (!connId) {
+    return <Textarea label={label} description={description} autosize minRows={2} classNames={{ input: "font-mono" }} value={query} onChange={(e) => onQuery(e.currentTarget.value)} placeholder={placeholder} />;
+  }
+  return <QueryEditor connectionId={connId} label={label} description={description} minRows={2} query={query} onQuery={onQuery} placeholder={placeholder} names={names} compact />;
 }
