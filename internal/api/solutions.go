@@ -26,6 +26,7 @@ import (
 
 // Kinds of solution a person can pin.
 const (
+	pinOwn       = "own"
 	pinVisits    = "visits"
 	pinDocuments = "documents"
 	pinAsk       = "ask"
@@ -82,17 +83,23 @@ func (s *Service) UnpinSolution(ctx context.Context, req *connect.Request[mimirv
 	return connect.NewResponse(&mimirv1.UnpinSolutionResponse{Pins: pinsProto(live)}), nil
 }
 
-func validPinKind(k string) bool { return k == pinVisits || k == pinDocuments || k == pinAsk }
+func validPinKind(k string) bool {
+	return k == pinOwn || k == pinVisits || k == pinDocuments || k == pinAsk
+}
 
 // pinOf checks that the caller can open the solution a pin names.
 func (s *Service) pinOf(ctx context.Context, in *mimirv1.SolutionPin) (store.SolutionPin, error) {
 	if in == nil || !validPinKind(in.GetKind()) {
-		return store.SolutionPin{}, connect.NewError(connect.CodeInvalidArgument, errors.New("Say which solution to pin: a visit plan, a document collection or Ask your data."))
+		return store.SolutionPin{}, connect.NewError(connect.CodeInvalidArgument, errors.New("Say which solution to pin: one you built, a visit plan, a document collection or Ask your data."))
 	}
 	pin := store.SolutionPin{Kind: in.GetKind(), Ref: in.GetRef()}
 	switch pin.Kind {
 	case pinAsk:
 		pin.Ref = ""
+	case pinOwn:
+		if _, err := s.getSolution(ctx, pin.Ref); err != nil {
+			return store.SolutionPin{}, err
+		}
 	case pinVisits:
 		if _, err := s.getVisitPlan(ctx, pin.Ref); err != nil {
 			return store.SolutionPin{}, err
@@ -112,6 +119,8 @@ func (s *Service) livePins(ctx context.Context, pins []store.SolutionPin) (live,
 	for _, p := range pins {
 		var err error
 		switch p.Kind {
+		case pinOwn:
+			_, err = s.getSolution(ctx, p.Ref)
 		case pinVisits:
 			_, err = s.getVisitPlan(ctx, p.Ref)
 		case pinDocuments:

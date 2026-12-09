@@ -32,6 +32,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store/db/scoring"
 	"github.com/gsoultan/mimir-server/internal/store/db/session"
 	"github.com/gsoultan/mimir-server/internal/store/db/signinidentity"
+	"github.com/gsoultan/mimir-server/internal/store/db/solution"
 	"github.com/gsoultan/mimir-server/internal/store/db/solutionpin"
 	"github.com/gsoultan/mimir-server/internal/store/db/team"
 	"github.com/gsoultan/mimir-server/internal/store/db/testquestion"
@@ -75,23 +76,24 @@ var FlushOrder = map[string]int{
 	"sessions":                18,
 	"sign_in_identities":      19,
 	"solution_pins":           20,
-	"test_questions":          21,
-	"training_jobs":           22,
-	"usage":                   23,
-	"user_models":             24,
-	"visit_plan_salespersons": 25,
-	"worker_samples":          26,
-	"answer_days":             27,
-	"answers":                 28,
-	"api_key_models":          29,
-	"benchmark_scores":        30,
-	"collections":             31,
-	"data_checks":             32,
-	"documents":               33,
-	"example_files":           34,
-	"known_answers":           35,
-	"model_versions":          36,
-	"passages":                37,
+	"solutions":               21,
+	"test_questions":          22,
+	"training_jobs":           23,
+	"usage":                   24,
+	"user_models":             25,
+	"visit_plan_salespersons": 26,
+	"worker_samples":          27,
+	"answer_days":             28,
+	"answers":                 29,
+	"api_key_models":          30,
+	"benchmark_scores":        31,
+	"collections":             32,
+	"data_checks":             33,
+	"documents":               34,
+	"example_files":           35,
+	"known_answers":           36,
+	"model_versions":          37,
+	"passages":                38,
 }
 
 // NewUnit stages writes across this context and flushes them in foreign-key
@@ -3536,6 +3538,129 @@ func (p SolutionPinWithUserQuery) All(ctx context.Context, ex runtime.Executor) 
 			return nil, fmt.Errorf("storm: %s references a missing %s row", "solution_pins", "users")
 		}
 		out[i].User = targets[j]
+	}
+	return out, nil
+}
+
+// SolutionWithTeamRow is solutions with its Team loaded.
+type SolutionWithTeamRow struct {
+	solution.Row
+	// A pointer because the link is optional. nil means the row has no
+	// Team, which is different from having one that failed to load.
+	Team *team.Row
+}
+
+type SolutionWithTeamQuery struct {
+	q solution.Query
+}
+
+// SolutionWithTeam starts the plan.
+func SolutionWithTeam() SolutionWithTeamQuery { return SolutionWithTeamQuery{q: solution.New()} }
+
+func (p SolutionWithTeamQuery) Where(ps ...solution.Pred) SolutionWithTeamQuery {
+	p.q = p.q.Where(ps...)
+	return p
+}
+
+func (p SolutionWithTeamQuery) WhereIf(cond bool, pr solution.Pred) SolutionWithTeamQuery {
+	p.q = p.q.WhereIf(cond, pr)
+	return p
+}
+
+func (p SolutionWithTeamQuery) Any(ps ...solution.Pred) SolutionWithTeamQuery {
+	p.q = p.q.Any(ps...)
+	return p
+}
+
+func (p SolutionWithTeamQuery) Not(pr solution.Pred) SolutionWithTeamQuery {
+	p.q = p.q.Not(pr)
+	return p
+}
+
+func (p SolutionWithTeamQuery) NotAny(ps ...solution.Pred) SolutionWithTeamQuery {
+	p.q = p.q.NotAny(ps...)
+	return p
+}
+
+func (p SolutionWithTeamQuery) Order(ts ...solution.Sort) SolutionWithTeamQuery {
+	p.q = p.q.Order(ts...)
+	return p
+}
+
+func (p SolutionWithTeamQuery) Limit(n int64) SolutionWithTeamQuery {
+	p.q = p.q.Limit(n)
+	return p
+}
+
+func (p SolutionWithTeamQuery) Offset(n int64) SolutionWithTeamQuery {
+	p.q = p.q.Offset(n)
+	return p
+}
+
+// After pages the PARENTS past one already seen — keyset pagination over
+// the plan. It takes the plan's row type, so the cursor is a row you
+// actually received rather than one you had to unwrap.
+func (p SolutionWithTeamQuery) After(r SolutionWithTeamRow) SolutionWithTeamQuery {
+	p.q = p.q.After(r.Row)
+	return p
+}
+
+// Err reports a parent query that outgrew its buffers or was given a
+// mixed ordering to page. Terminals return it too; this is for checking
+// a composed plan before running it.
+func (p SolutionWithTeamQuery) Err() error { return p.q.Err() }
+
+// All runs the plan in exactly TWO round trips. Distinct parent keys are
+// de-duplicated before the second, so a thousand rows pointing at three
+// orgs fetch three orgs.
+func (p SolutionWithTeamQuery) All(ctx context.Context, ex runtime.Executor) ([]SolutionWithTeamRow, error) {
+	parents, err := p.q.All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(parents) == 0 {
+		return nil, nil
+	}
+	out := make([]SolutionWithTeamRow, len(parents))
+	seen := make(map[string]bool, len(parents))
+	ids := make([]string, 0, len(parents))
+	for i, r := range parents {
+		out[i] = SolutionWithTeamRow{Row: r}
+		key, ok := r.TeamID.Get()
+		if !ok {
+			continue
+		}
+		if !seen[key] {
+			seen[key] = true
+			ids = append(ids, key)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	targets, err := team.New().Unordered().
+		Where(team.ID.In(ids...)).
+		Limit(int64(len(ids))).
+		All(ctx, ex, nil)
+	if err != nil {
+		return nil, err
+	}
+	by := make(map[string]int, len(targets))
+	for i := range targets {
+		by[targets[i].ID] = i
+	}
+	for i := range out {
+		key, ok := out[i].Row.TeamID.Get()
+		if !ok {
+			continue
+		}
+		j, ok := by[key]
+		if !ok {
+			// A foreign key pointing at a row that is not there. The database
+			// forbids it, so reaching this means the constraint was dropped.
+			return nil, fmt.Errorf("storm: %s references a missing %s row", "solutions", "teams")
+		}
+		out[i].Team = &targets[j]
 	}
 	return out, nil
 }

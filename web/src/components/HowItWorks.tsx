@@ -5,12 +5,12 @@ import { useState } from "react";
 import { t } from "../i18n";
 import type { SolutionKind } from "../lib/solutions";
 
-type Step = { title: string; body: string };
+export type Step = { title: string; body: string };
 
 // steps tells, in four plain steps, what each ready-made solution does with a
 // row: what a row is, what it asks, how the answers come together and where
 // the result goes. Build your own solutions will show the same four steps.
-function steps(kind: SolutionKind): Step[] {
+function steps(kind: Exclude<SolutionKind, "own">): Step[] {
   switch (kind) {
     case "visits":
       return [
@@ -36,8 +36,9 @@ function steps(kind: SolutionKind): Step[] {
   }
 }
 
-// HowItWorks is the button and drawer that explain a solution in four steps.
-export function HowItWorks({ kind }: { kind: SolutionKind }) {
+// HowItWorks is the button and drawer that explain a solution in four
+// steps: a ready-made kind's, or the steps a built solution gives.
+export function HowItWorks({ kind, custom }: { kind: SolutionKind; custom?: Step[] }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -45,7 +46,7 @@ export function HowItWorks({ kind }: { kind: SolutionKind }) {
       <Drawer opened={open} onClose={() => setOpen(false)} position="right" title={<Text fw={650}>{t("How it works")}</Text>}>
         <Stack gap="lg">
           <Timeline active={3} bulletSize={28} lineWidth={2}>
-            {steps(kind).map((s, i) => (
+            {(custom ?? (kind === "own" ? [] : steps(kind))).map((s, i) => (
               <Timeline.Item key={s.title} bullet={<ThemeIcon size={28} radius="xl" variant="light"><Text fz="sm" fw={700}>{i + 1}</Text></ThemeIcon>} title={<Text fw={600}>{s.title}</Text>}>
                 <Text c="dimmed" fz="sm">{s.body}</Text>
               </Timeline.Item>

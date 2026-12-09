@@ -33,6 +33,36 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// SolutionServiceListSolutionsProcedure is the fully-qualified name of the SolutionService's
+	// ListSolutions RPC.
+	SolutionServiceListSolutionsProcedure = "/mimir.v1.SolutionService/ListSolutions"
+	// SolutionServiceGetSolutionProcedure is the fully-qualified name of the SolutionService's
+	// GetSolution RPC.
+	SolutionServiceGetSolutionProcedure = "/mimir.v1.SolutionService/GetSolution"
+	// SolutionServiceCheckSolutionProcedure is the fully-qualified name of the SolutionService's
+	// CheckSolution RPC.
+	SolutionServiceCheckSolutionProcedure = "/mimir.v1.SolutionService/CheckSolution"
+	// SolutionServiceTrySolutionProcedure is the fully-qualified name of the SolutionService's
+	// TrySolution RPC.
+	SolutionServiceTrySolutionProcedure = "/mimir.v1.SolutionService/TrySolution"
+	// SolutionServiceCreateSolutionProcedure is the fully-qualified name of the SolutionService's
+	// CreateSolution RPC.
+	SolutionServiceCreateSolutionProcedure = "/mimir.v1.SolutionService/CreateSolution"
+	// SolutionServiceUpdateSolutionProcedure is the fully-qualified name of the SolutionService's
+	// UpdateSolution RPC.
+	SolutionServiceUpdateSolutionProcedure = "/mimir.v1.SolutionService/UpdateSolution"
+	// SolutionServiceRunSolutionProcedure is the fully-qualified name of the SolutionService's
+	// RunSolution RPC.
+	SolutionServiceRunSolutionProcedure = "/mimir.v1.SolutionService/RunSolution"
+	// SolutionServiceCancelSolutionProcedure is the fully-qualified name of the SolutionService's
+	// CancelSolution RPC.
+	SolutionServiceCancelSolutionProcedure = "/mimir.v1.SolutionService/CancelSolution"
+	// SolutionServiceDeleteSolutionProcedure is the fully-qualified name of the SolutionService's
+	// DeleteSolution RPC.
+	SolutionServiceDeleteSolutionProcedure = "/mimir.v1.SolutionService/DeleteSolution"
+	// SolutionServiceAnswerSolutionProcedure is the fully-qualified name of the SolutionService's
+	// AnswerSolution RPC.
+	SolutionServiceAnswerSolutionProcedure = "/mimir.v1.SolutionService/AnswerSolution"
 	// SolutionServiceListSolutionPinsProcedure is the fully-qualified name of the SolutionService's
 	// ListSolutionPins RPC.
 	SolutionServiceListSolutionPinsProcedure = "/mimir.v1.SolutionService/ListSolutionPins"
@@ -46,6 +76,30 @@ const (
 
 // SolutionServiceClient is a client for the mimir.v1.SolutionService service.
 type SolutionServiceClient interface {
+	// ListSolutions returns the team's built solutions, newest first.
+	ListSolutions(context.Context, *connect.Request[v1.ListSolutionsRequest]) (*connect.Response[v1.ListSolutionsResponse], error)
+	// GetSolution returns a solution with the first rows of its results.
+	GetSolution(context.Context, *connect.Request[v1.GetSolutionRequest]) (*connect.Response[v1.GetSolutionResponse], error)
+	// CheckSolution says, for a list and some models, which columns each
+	// model reads, which the list has, and which list columns might hold
+	// the rest. Nothing is kept.
+	CheckSolution(context.Context, *connect.Request[v1.CheckSolutionRequest]) (*connect.Response[v1.CheckSolutionResponse], error)
+	// TrySolution answers the first 20 rows of a list with the given steps.
+	// Nothing is kept.
+	TrySolution(context.Context, *connect.Request[v1.TrySolutionRequest]) (*connect.Response[v1.TrySolutionResponse], error)
+	// CreateSolution saves a solution and queues its first run.
+	CreateSolution(context.Context, *connect.Request[v1.CreateSolutionRequest]) (*connect.Response[v1.CreateSolutionResponse], error)
+	// UpdateSolution changes a solution and queues it to run again.
+	UpdateSolution(context.Context, *connect.Request[v1.UpdateSolutionRequest]) (*connect.Response[v1.UpdateSolutionResponse], error)
+	// RunSolution queues a finished, failed or cancelled solution again.
+	RunSolution(context.Context, *connect.Request[v1.RunSolutionRequest]) (*connect.Response[v1.RunSolutionResponse], error)
+	// CancelSolution stops a queued or running solution.
+	CancelSolution(context.Context, *connect.Request[v1.CancelSolutionRequest]) (*connect.Response[v1.CancelSolutionResponse], error)
+	DeleteSolution(context.Context, *connect.Request[v1.DeleteSolutionRequest]) (*connect.Response[v1.DeleteSolutionResponse], error)
+	// AnswerSolution answers rows an app sends, up to 100, with a saved
+	// solution's questions and combined answers, and keeps nothing. Apps
+	// call it with an app key, as they call Predict.
+	AnswerSolution(context.Context, *connect.Request[v1.AnswerSolutionRequest]) (*connect.Response[v1.AnswerSolutionResponse], error)
 	// ListSolutionPins returns the caller's pins, in menu order.
 	ListSolutionPins(context.Context, *connect.Request[v1.ListSolutionPinsRequest]) (*connect.Response[v1.ListSolutionPinsResponse], error)
 	// PinSolution adds a solution to the end of the caller's pins. Pinning
@@ -66,6 +120,68 @@ func NewSolutionServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 	baseURL = strings.TrimRight(baseURL, "/")
 	solutionServiceMethods := v1.File_mimir_v1_solution_proto.Services().ByName("SolutionService").Methods()
 	return &solutionServiceClient{
+		listSolutions: connect.NewClient[v1.ListSolutionsRequest, v1.ListSolutionsResponse](
+			httpClient,
+			baseURL+SolutionServiceListSolutionsProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("ListSolutions")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		getSolution: connect.NewClient[v1.GetSolutionRequest, v1.GetSolutionResponse](
+			httpClient,
+			baseURL+SolutionServiceGetSolutionProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("GetSolution")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		checkSolution: connect.NewClient[v1.CheckSolutionRequest, v1.CheckSolutionResponse](
+			httpClient,
+			baseURL+SolutionServiceCheckSolutionProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("CheckSolution")),
+			connect.WithClientOptions(opts...),
+		),
+		trySolution: connect.NewClient[v1.TrySolutionRequest, v1.TrySolutionResponse](
+			httpClient,
+			baseURL+SolutionServiceTrySolutionProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("TrySolution")),
+			connect.WithClientOptions(opts...),
+		),
+		createSolution: connect.NewClient[v1.CreateSolutionRequest, v1.CreateSolutionResponse](
+			httpClient,
+			baseURL+SolutionServiceCreateSolutionProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("CreateSolution")),
+			connect.WithClientOptions(opts...),
+		),
+		updateSolution: connect.NewClient[v1.UpdateSolutionRequest, v1.UpdateSolutionResponse](
+			httpClient,
+			baseURL+SolutionServiceUpdateSolutionProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("UpdateSolution")),
+			connect.WithClientOptions(opts...),
+		),
+		runSolution: connect.NewClient[v1.RunSolutionRequest, v1.RunSolutionResponse](
+			httpClient,
+			baseURL+SolutionServiceRunSolutionProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("RunSolution")),
+			connect.WithClientOptions(opts...),
+		),
+		cancelSolution: connect.NewClient[v1.CancelSolutionRequest, v1.CancelSolutionResponse](
+			httpClient,
+			baseURL+SolutionServiceCancelSolutionProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("CancelSolution")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteSolution: connect.NewClient[v1.DeleteSolutionRequest, v1.DeleteSolutionResponse](
+			httpClient,
+			baseURL+SolutionServiceDeleteSolutionProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("DeleteSolution")),
+			connect.WithClientOptions(opts...),
+		),
+		answerSolution: connect.NewClient[v1.AnswerSolutionRequest, v1.AnswerSolutionResponse](
+			httpClient,
+			baseURL+SolutionServiceAnswerSolutionProcedure,
+			connect.WithSchema(solutionServiceMethods.ByName("AnswerSolution")),
+			connect.WithClientOptions(opts...),
+		),
 		listSolutionPins: connect.NewClient[v1.ListSolutionPinsRequest, v1.ListSolutionPinsResponse](
 			httpClient,
 			baseURL+SolutionServiceListSolutionPinsProcedure,
@@ -90,9 +206,69 @@ func NewSolutionServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 
 // solutionServiceClient implements SolutionServiceClient.
 type solutionServiceClient struct {
+	listSolutions    *connect.Client[v1.ListSolutionsRequest, v1.ListSolutionsResponse]
+	getSolution      *connect.Client[v1.GetSolutionRequest, v1.GetSolutionResponse]
+	checkSolution    *connect.Client[v1.CheckSolutionRequest, v1.CheckSolutionResponse]
+	trySolution      *connect.Client[v1.TrySolutionRequest, v1.TrySolutionResponse]
+	createSolution   *connect.Client[v1.CreateSolutionRequest, v1.CreateSolutionResponse]
+	updateSolution   *connect.Client[v1.UpdateSolutionRequest, v1.UpdateSolutionResponse]
+	runSolution      *connect.Client[v1.RunSolutionRequest, v1.RunSolutionResponse]
+	cancelSolution   *connect.Client[v1.CancelSolutionRequest, v1.CancelSolutionResponse]
+	deleteSolution   *connect.Client[v1.DeleteSolutionRequest, v1.DeleteSolutionResponse]
+	answerSolution   *connect.Client[v1.AnswerSolutionRequest, v1.AnswerSolutionResponse]
 	listSolutionPins *connect.Client[v1.ListSolutionPinsRequest, v1.ListSolutionPinsResponse]
 	pinSolution      *connect.Client[v1.PinSolutionRequest, v1.PinSolutionResponse]
 	unpinSolution    *connect.Client[v1.UnpinSolutionRequest, v1.UnpinSolutionResponse]
+}
+
+// ListSolutions calls mimir.v1.SolutionService.ListSolutions.
+func (c *solutionServiceClient) ListSolutions(ctx context.Context, req *connect.Request[v1.ListSolutionsRequest]) (*connect.Response[v1.ListSolutionsResponse], error) {
+	return c.listSolutions.CallUnary(ctx, req)
+}
+
+// GetSolution calls mimir.v1.SolutionService.GetSolution.
+func (c *solutionServiceClient) GetSolution(ctx context.Context, req *connect.Request[v1.GetSolutionRequest]) (*connect.Response[v1.GetSolutionResponse], error) {
+	return c.getSolution.CallUnary(ctx, req)
+}
+
+// CheckSolution calls mimir.v1.SolutionService.CheckSolution.
+func (c *solutionServiceClient) CheckSolution(ctx context.Context, req *connect.Request[v1.CheckSolutionRequest]) (*connect.Response[v1.CheckSolutionResponse], error) {
+	return c.checkSolution.CallUnary(ctx, req)
+}
+
+// TrySolution calls mimir.v1.SolutionService.TrySolution.
+func (c *solutionServiceClient) TrySolution(ctx context.Context, req *connect.Request[v1.TrySolutionRequest]) (*connect.Response[v1.TrySolutionResponse], error) {
+	return c.trySolution.CallUnary(ctx, req)
+}
+
+// CreateSolution calls mimir.v1.SolutionService.CreateSolution.
+func (c *solutionServiceClient) CreateSolution(ctx context.Context, req *connect.Request[v1.CreateSolutionRequest]) (*connect.Response[v1.CreateSolutionResponse], error) {
+	return c.createSolution.CallUnary(ctx, req)
+}
+
+// UpdateSolution calls mimir.v1.SolutionService.UpdateSolution.
+func (c *solutionServiceClient) UpdateSolution(ctx context.Context, req *connect.Request[v1.UpdateSolutionRequest]) (*connect.Response[v1.UpdateSolutionResponse], error) {
+	return c.updateSolution.CallUnary(ctx, req)
+}
+
+// RunSolution calls mimir.v1.SolutionService.RunSolution.
+func (c *solutionServiceClient) RunSolution(ctx context.Context, req *connect.Request[v1.RunSolutionRequest]) (*connect.Response[v1.RunSolutionResponse], error) {
+	return c.runSolution.CallUnary(ctx, req)
+}
+
+// CancelSolution calls mimir.v1.SolutionService.CancelSolution.
+func (c *solutionServiceClient) CancelSolution(ctx context.Context, req *connect.Request[v1.CancelSolutionRequest]) (*connect.Response[v1.CancelSolutionResponse], error) {
+	return c.cancelSolution.CallUnary(ctx, req)
+}
+
+// DeleteSolution calls mimir.v1.SolutionService.DeleteSolution.
+func (c *solutionServiceClient) DeleteSolution(ctx context.Context, req *connect.Request[v1.DeleteSolutionRequest]) (*connect.Response[v1.DeleteSolutionResponse], error) {
+	return c.deleteSolution.CallUnary(ctx, req)
+}
+
+// AnswerSolution calls mimir.v1.SolutionService.AnswerSolution.
+func (c *solutionServiceClient) AnswerSolution(ctx context.Context, req *connect.Request[v1.AnswerSolutionRequest]) (*connect.Response[v1.AnswerSolutionResponse], error) {
+	return c.answerSolution.CallUnary(ctx, req)
 }
 
 // ListSolutionPins calls mimir.v1.SolutionService.ListSolutionPins.
@@ -112,6 +288,30 @@ func (c *solutionServiceClient) UnpinSolution(ctx context.Context, req *connect.
 
 // SolutionServiceHandler is an implementation of the mimir.v1.SolutionService service.
 type SolutionServiceHandler interface {
+	// ListSolutions returns the team's built solutions, newest first.
+	ListSolutions(context.Context, *connect.Request[v1.ListSolutionsRequest]) (*connect.Response[v1.ListSolutionsResponse], error)
+	// GetSolution returns a solution with the first rows of its results.
+	GetSolution(context.Context, *connect.Request[v1.GetSolutionRequest]) (*connect.Response[v1.GetSolutionResponse], error)
+	// CheckSolution says, for a list and some models, which columns each
+	// model reads, which the list has, and which list columns might hold
+	// the rest. Nothing is kept.
+	CheckSolution(context.Context, *connect.Request[v1.CheckSolutionRequest]) (*connect.Response[v1.CheckSolutionResponse], error)
+	// TrySolution answers the first 20 rows of a list with the given steps.
+	// Nothing is kept.
+	TrySolution(context.Context, *connect.Request[v1.TrySolutionRequest]) (*connect.Response[v1.TrySolutionResponse], error)
+	// CreateSolution saves a solution and queues its first run.
+	CreateSolution(context.Context, *connect.Request[v1.CreateSolutionRequest]) (*connect.Response[v1.CreateSolutionResponse], error)
+	// UpdateSolution changes a solution and queues it to run again.
+	UpdateSolution(context.Context, *connect.Request[v1.UpdateSolutionRequest]) (*connect.Response[v1.UpdateSolutionResponse], error)
+	// RunSolution queues a finished, failed or cancelled solution again.
+	RunSolution(context.Context, *connect.Request[v1.RunSolutionRequest]) (*connect.Response[v1.RunSolutionResponse], error)
+	// CancelSolution stops a queued or running solution.
+	CancelSolution(context.Context, *connect.Request[v1.CancelSolutionRequest]) (*connect.Response[v1.CancelSolutionResponse], error)
+	DeleteSolution(context.Context, *connect.Request[v1.DeleteSolutionRequest]) (*connect.Response[v1.DeleteSolutionResponse], error)
+	// AnswerSolution answers rows an app sends, up to 100, with a saved
+	// solution's questions and combined answers, and keeps nothing. Apps
+	// call it with an app key, as they call Predict.
+	AnswerSolution(context.Context, *connect.Request[v1.AnswerSolutionRequest]) (*connect.Response[v1.AnswerSolutionResponse], error)
 	// ListSolutionPins returns the caller's pins, in menu order.
 	ListSolutionPins(context.Context, *connect.Request[v1.ListSolutionPinsRequest]) (*connect.Response[v1.ListSolutionPinsResponse], error)
 	// PinSolution adds a solution to the end of the caller's pins. Pinning
@@ -128,6 +328,68 @@ type SolutionServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewSolutionServiceHandler(svc SolutionServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	solutionServiceMethods := v1.File_mimir_v1_solution_proto.Services().ByName("SolutionService").Methods()
+	solutionServiceListSolutionsHandler := connect.NewUnaryHandler(
+		SolutionServiceListSolutionsProcedure,
+		svc.ListSolutions,
+		connect.WithSchema(solutionServiceMethods.ByName("ListSolutions")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	solutionServiceGetSolutionHandler := connect.NewUnaryHandler(
+		SolutionServiceGetSolutionProcedure,
+		svc.GetSolution,
+		connect.WithSchema(solutionServiceMethods.ByName("GetSolution")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	solutionServiceCheckSolutionHandler := connect.NewUnaryHandler(
+		SolutionServiceCheckSolutionProcedure,
+		svc.CheckSolution,
+		connect.WithSchema(solutionServiceMethods.ByName("CheckSolution")),
+		connect.WithHandlerOptions(opts...),
+	)
+	solutionServiceTrySolutionHandler := connect.NewUnaryHandler(
+		SolutionServiceTrySolutionProcedure,
+		svc.TrySolution,
+		connect.WithSchema(solutionServiceMethods.ByName("TrySolution")),
+		connect.WithHandlerOptions(opts...),
+	)
+	solutionServiceCreateSolutionHandler := connect.NewUnaryHandler(
+		SolutionServiceCreateSolutionProcedure,
+		svc.CreateSolution,
+		connect.WithSchema(solutionServiceMethods.ByName("CreateSolution")),
+		connect.WithHandlerOptions(opts...),
+	)
+	solutionServiceUpdateSolutionHandler := connect.NewUnaryHandler(
+		SolutionServiceUpdateSolutionProcedure,
+		svc.UpdateSolution,
+		connect.WithSchema(solutionServiceMethods.ByName("UpdateSolution")),
+		connect.WithHandlerOptions(opts...),
+	)
+	solutionServiceRunSolutionHandler := connect.NewUnaryHandler(
+		SolutionServiceRunSolutionProcedure,
+		svc.RunSolution,
+		connect.WithSchema(solutionServiceMethods.ByName("RunSolution")),
+		connect.WithHandlerOptions(opts...),
+	)
+	solutionServiceCancelSolutionHandler := connect.NewUnaryHandler(
+		SolutionServiceCancelSolutionProcedure,
+		svc.CancelSolution,
+		connect.WithSchema(solutionServiceMethods.ByName("CancelSolution")),
+		connect.WithHandlerOptions(opts...),
+	)
+	solutionServiceDeleteSolutionHandler := connect.NewUnaryHandler(
+		SolutionServiceDeleteSolutionProcedure,
+		svc.DeleteSolution,
+		connect.WithSchema(solutionServiceMethods.ByName("DeleteSolution")),
+		connect.WithHandlerOptions(opts...),
+	)
+	solutionServiceAnswerSolutionHandler := connect.NewUnaryHandler(
+		SolutionServiceAnswerSolutionProcedure,
+		svc.AnswerSolution,
+		connect.WithSchema(solutionServiceMethods.ByName("AnswerSolution")),
+		connect.WithHandlerOptions(opts...),
+	)
 	solutionServiceListSolutionPinsHandler := connect.NewUnaryHandler(
 		SolutionServiceListSolutionPinsProcedure,
 		svc.ListSolutionPins,
@@ -149,6 +411,26 @@ func NewSolutionServiceHandler(svc SolutionServiceHandler, opts ...connect.Handl
 	)
 	return "/mimir.v1.SolutionService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case SolutionServiceListSolutionsProcedure:
+			solutionServiceListSolutionsHandler.ServeHTTP(w, r)
+		case SolutionServiceGetSolutionProcedure:
+			solutionServiceGetSolutionHandler.ServeHTTP(w, r)
+		case SolutionServiceCheckSolutionProcedure:
+			solutionServiceCheckSolutionHandler.ServeHTTP(w, r)
+		case SolutionServiceTrySolutionProcedure:
+			solutionServiceTrySolutionHandler.ServeHTTP(w, r)
+		case SolutionServiceCreateSolutionProcedure:
+			solutionServiceCreateSolutionHandler.ServeHTTP(w, r)
+		case SolutionServiceUpdateSolutionProcedure:
+			solutionServiceUpdateSolutionHandler.ServeHTTP(w, r)
+		case SolutionServiceRunSolutionProcedure:
+			solutionServiceRunSolutionHandler.ServeHTTP(w, r)
+		case SolutionServiceCancelSolutionProcedure:
+			solutionServiceCancelSolutionHandler.ServeHTTP(w, r)
+		case SolutionServiceDeleteSolutionProcedure:
+			solutionServiceDeleteSolutionHandler.ServeHTTP(w, r)
+		case SolutionServiceAnswerSolutionProcedure:
+			solutionServiceAnswerSolutionHandler.ServeHTTP(w, r)
 		case SolutionServiceListSolutionPinsProcedure:
 			solutionServiceListSolutionPinsHandler.ServeHTTP(w, r)
 		case SolutionServicePinSolutionProcedure:
@@ -163,6 +445,46 @@ func NewSolutionServiceHandler(svc SolutionServiceHandler, opts ...connect.Handl
 
 // UnimplementedSolutionServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedSolutionServiceHandler struct{}
+
+func (UnimplementedSolutionServiceHandler) ListSolutions(context.Context, *connect.Request[v1.ListSolutionsRequest]) (*connect.Response[v1.ListSolutionsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.ListSolutions is not implemented"))
+}
+
+func (UnimplementedSolutionServiceHandler) GetSolution(context.Context, *connect.Request[v1.GetSolutionRequest]) (*connect.Response[v1.GetSolutionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.GetSolution is not implemented"))
+}
+
+func (UnimplementedSolutionServiceHandler) CheckSolution(context.Context, *connect.Request[v1.CheckSolutionRequest]) (*connect.Response[v1.CheckSolutionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.CheckSolution is not implemented"))
+}
+
+func (UnimplementedSolutionServiceHandler) TrySolution(context.Context, *connect.Request[v1.TrySolutionRequest]) (*connect.Response[v1.TrySolutionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.TrySolution is not implemented"))
+}
+
+func (UnimplementedSolutionServiceHandler) CreateSolution(context.Context, *connect.Request[v1.CreateSolutionRequest]) (*connect.Response[v1.CreateSolutionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.CreateSolution is not implemented"))
+}
+
+func (UnimplementedSolutionServiceHandler) UpdateSolution(context.Context, *connect.Request[v1.UpdateSolutionRequest]) (*connect.Response[v1.UpdateSolutionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.UpdateSolution is not implemented"))
+}
+
+func (UnimplementedSolutionServiceHandler) RunSolution(context.Context, *connect.Request[v1.RunSolutionRequest]) (*connect.Response[v1.RunSolutionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.RunSolution is not implemented"))
+}
+
+func (UnimplementedSolutionServiceHandler) CancelSolution(context.Context, *connect.Request[v1.CancelSolutionRequest]) (*connect.Response[v1.CancelSolutionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.CancelSolution is not implemented"))
+}
+
+func (UnimplementedSolutionServiceHandler) DeleteSolution(context.Context, *connect.Request[v1.DeleteSolutionRequest]) (*connect.Response[v1.DeleteSolutionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.DeleteSolution is not implemented"))
+}
+
+func (UnimplementedSolutionServiceHandler) AnswerSolution(context.Context, *connect.Request[v1.AnswerSolutionRequest]) (*connect.Response[v1.AnswerSolutionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.AnswerSolution is not implemented"))
+}
 
 func (UnimplementedSolutionServiceHandler) ListSolutionPins(context.Context, *connect.Request[v1.ListSolutionPinsRequest]) (*connect.Response[v1.ListSolutionPinsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SolutionService.ListSolutionPins is not implemented"))

@@ -4,18 +4,19 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
-import { listCollections, listModels, listSolutionPins, listVisitPlans, whoAmI } from "../../../api/queries";
+import { listCollections, listModels, listSolutionPins, listSolutions, listVisitPlans, whoAmI } from "../../../api/queries";
 import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { StatusPill } from "../../../components/ui";
 import { t } from "../../../i18n";
 import { kindColor, SolutionLinkTo, solutionKinds, usePins, useSolutions, type Solution } from "../../../lib/solutions";
 
-const search = z.object({ kind: z.enum(["visits", "documents", "ask"]).optional(), q: z.string().optional() });
+const search = z.object({ kind: z.enum(["own", "visits", "documents", "ask"]).optional(), q: z.string().optional() });
 
 export const Route = createFileRoute("/_app/solutions/")({
   validateSearch: search,
   loader: ({ context }) => Promise.all([
+    context.queryClient.ensureQueryData(listSolutions),
     context.queryClient.ensureQueryData(listVisitPlans),
     context.queryClient.ensureQueryData(listCollections),
     context.queryClient.ensureQueryData(listModels),
@@ -39,7 +40,7 @@ function Solutions() {
   return (
     <Page
       title={t("Solutions")}
-      intro={t("Everything that puts your models to work: visit plans, and questions answered from your data and documents. Pin the ones you use most to the menu.")}
+      intro={t("Everything that puts your models to work, about anything: machines, invoices, customers or shipments. Build your own from your data and models, or start from a ready-made one. Pin the ones you use most to the menu.")}
       actions={canMake && <ButtonLink to="/solutions/new" leftSection={<IconPlus size={18} />}>{t("New solution")}</ButtonLink>}
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">

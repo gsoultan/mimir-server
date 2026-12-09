@@ -36,6 +36,8 @@ import { Route as AppModelsTeachRouteImport } from './routes/_app/models/teach'
 import { Route as AppScoringIndexRouteImport } from './routes/_app/scoring/index'
 import { Route as AppScoringIdRouteImport } from './routes/_app/scoring/$id'
 import { Route as AppSolutionsIndexRouteImport } from './routes/_app/solutions/index'
+import { Route as AppSolutionsIdRouteImport } from './routes/_app/solutions/$id'
+import { Route as AppSolutionsBuildRouteImport } from './routes/_app/solutions/build'
 import { Route as AppSolutionsNewRouteImport } from './routes/_app/solutions/new'
 import { Route as AppTemplatesIndexRouteImport } from './routes/_app/templates/index'
 import { Route as AppTemplatesIdRouteImport } from './routes/_app/templates/$id'
@@ -190,6 +192,16 @@ const AppSolutionsIndexRoute = AppSolutionsIndexRouteImport.update({
   path: '/solutions/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSolutionsIdRoute = AppSolutionsIdRouteImport.update({
+  id: '/solutions/$id',
+  path: '/solutions/$id',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSolutionsBuildRoute = AppSolutionsBuildRouteImport.update({
+  id: '/solutions/build',
+  path: '/solutions/build',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSolutionsNewRoute = AppSolutionsNewRouteImport.update({
   id: '/solutions/new',
   path: '/solutions/new',
@@ -307,6 +319,8 @@ export interface FileRoutesByFullPath {
   '/models/new': typeof AppModelsNewRoute
   '/models/teach': typeof AppModelsTeachRoute
   '/scoring/$id': typeof AppScoringIdRoute
+  '/solutions/$id': typeof AppSolutionsIdRoute
+  '/solutions/build': typeof AppSolutionsBuildRoute
   '/solutions/new': typeof AppSolutionsNewRoute
   '/templates/$id': typeof AppTemplatesIdRoute
   '/templates/new': typeof AppTemplatesNewRoute
@@ -354,6 +368,8 @@ export interface FileRoutesByTo {
   '/models/new': typeof AppModelsNewRoute
   '/models/teach': typeof AppModelsTeachRoute
   '/scoring/$id': typeof AppScoringIdRoute
+  '/solutions/$id': typeof AppSolutionsIdRoute
+  '/solutions/build': typeof AppSolutionsBuildRoute
   '/solutions/new': typeof AppSolutionsNewRoute
   '/templates/$id': typeof AppTemplatesIdRoute
   '/templates/new': typeof AppTemplatesNewRoute
@@ -403,6 +419,8 @@ export interface FileRoutesById {
   '/_app/models/new': typeof AppModelsNewRoute
   '/_app/models/teach': typeof AppModelsTeachRoute
   '/_app/scoring/$id': typeof AppScoringIdRoute
+  '/_app/solutions/$id': typeof AppSolutionsIdRoute
+  '/_app/solutions/build': typeof AppSolutionsBuildRoute
   '/_app/solutions/new': typeof AppSolutionsNewRoute
   '/_app/templates/$id': typeof AppTemplatesIdRoute
   '/_app/templates/new': typeof AppTemplatesNewRoute
@@ -452,6 +470,8 @@ export interface FileRouteTypes {
     | '/models/new'
     | '/models/teach'
     | '/scoring/$id'
+    | '/solutions/$id'
+    | '/solutions/build'
     | '/solutions/new'
     | '/templates/$id'
     | '/templates/new'
@@ -499,6 +519,8 @@ export interface FileRouteTypes {
     | '/models/new'
     | '/models/teach'
     | '/scoring/$id'
+    | '/solutions/$id'
+    | '/solutions/build'
     | '/solutions/new'
     | '/templates/$id'
     | '/templates/new'
@@ -547,6 +569,8 @@ export interface FileRouteTypes {
     | '/_app/models/new'
     | '/_app/models/teach'
     | '/_app/scoring/$id'
+    | '/_app/solutions/$id'
+    | '/_app/solutions/build'
     | '/_app/solutions/new'
     | '/_app/templates/$id'
     | '/_app/templates/new'
@@ -772,6 +796,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSolutionsIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/solutions/$id': {
+      id: '/_app/solutions/$id'
+      path: '/solutions/$id'
+      fullPath: '/solutions/$id'
+      preLoaderRoute: typeof AppSolutionsIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/solutions/build': {
+      id: '/_app/solutions/build'
+      path: '/solutions/build'
+      fullPath: '/solutions/build'
+      preLoaderRoute: typeof AppSolutionsBuildRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/solutions/new': {
       id: '/_app/solutions/new'
       path: '/solutions/new'
@@ -926,6 +964,8 @@ interface AppRouteChildren {
   AppModelsNewRoute: typeof AppModelsNewRoute
   AppModelsTeachRoute: typeof AppModelsTeachRoute
   AppScoringIdRoute: typeof AppScoringIdRoute
+  AppSolutionsIdRoute: typeof AppSolutionsIdRoute
+  AppSolutionsBuildRoute: typeof AppSolutionsBuildRoute
   AppSolutionsNewRoute: typeof AppSolutionsNewRoute
   AppTemplatesIdRoute: typeof AppTemplatesIdRoute
   AppTemplatesNewRoute: typeof AppTemplatesNewRoute
@@ -971,6 +1011,8 @@ const AppRouteChildren: AppRouteChildren = {
   AppModelsNewRoute: AppModelsNewRoute,
   AppModelsTeachRoute: AppModelsTeachRoute,
   AppScoringIdRoute: AppScoringIdRoute,
+  AppSolutionsIdRoute: AppSolutionsIdRoute,
+  AppSolutionsBuildRoute: AppSolutionsBuildRoute,
   AppSolutionsNewRoute: AppSolutionsNewRoute,
   AppTemplatesIdRoute: AppTemplatesIdRoute,
   AppTemplatesNewRoute: AppTemplatesNewRoute,

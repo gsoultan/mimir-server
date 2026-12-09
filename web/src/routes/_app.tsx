@@ -241,6 +241,7 @@ function SideLink({ item: n, active, onClick }: { item: NavItem; active: boolean
 function PinLink({ solution: p, active, onClick }: { solution: Solution; active: boolean; onClick?: () => void }) {
   const look = { label: p.name, leftSection: <p.icon size={20} stroke={1.8} />, active, onClick, className: "side-link", py: 8, variant: "subtle", color: "gray" } as const;
   const l = p.link;
+  if (l.to === "/solutions/$id") return <NavItemLink to="/solutions/$id" params={l.params} {...look} />;
   if (l.to === "/visits/$id") return <NavItemLink to="/visits/$id" params={l.params} {...look} />;
   if (l.to === "/documents/$id") return <NavItemLink to="/documents/$id" params={l.params} {...look} />;
   return <NavItemLink to="/ask" {...look} />;

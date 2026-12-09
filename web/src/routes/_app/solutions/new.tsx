@@ -1,10 +1,11 @@
-import { Badge, Card, Group, SimpleGrid, Text, ThemeIcon } from "@mantine/core";
-import { IconArrowRight, IconFileText, IconMessageQuestion, IconRoute, type Icon } from "@tabler/icons-react";
+import { Badge, Card, Group, SimpleGrid, Text, ThemeIcon, Title } from "@mantine/core";
+import { IconArrowRight, IconFileText, IconMessageQuestion, IconRoute, IconSparkles, type Icon } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
-import { listModels } from "../../../api/queries";
+import { listModels, whoAmI } from "../../../api/queries";
+import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { t } from "../../../i18n";
 
@@ -17,12 +18,27 @@ function NewSolution() {
   const { data: models } = useSuspenseQuery(listModels);
   const language = models.models.some((m) => m.language);
   const forecasting = models.models.some((m) => !m.language);
+  const { data: me } = useSuspenseQuery(whoAmI);
+  const canMake = me.permissions.includes("models.write");
   return (
     <Page
       title={t("New solution")}
       crumbs={[{ label: t("Solutions"), to: "/solutions" }, { label: t("New solution") }]}
-      intro={t("Start from a ready-made solution. Each one uses models you already have, and you can change its steps later.")}
+      intro={t("Build your own from any of your models and your own data, or start from a ready-made one.")}
     >
+      {canMake && (
+        <Card withBorder padding="lg" radius="lg" className="border-[var(--mantine-color-teal-6)]">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+            <ThemeIcon variant="light" size={44} radius="md" className="shrink-0"><IconSparkles size={24} /></ThemeIcon>
+            <div className="flex-1">
+              <Text fw={700} fz="lg">{t("Build your own")}</Text>
+              <Text size="sm" c="dimmed">{t("Pick a list of anything (machines, invoices, students, shipments), ask your models about each row, and put the answers together. Any model that reads table rows can be a question: from a template, built from your data or uploaded.")}</Text>
+            </div>
+            <ButtonLink to="/solutions/build" rightSection={<IconArrowRight size={18} />} className="shrink-0">{t("Start building")}</ButtonLink>
+          </div>
+        </Card>
+      )}
+      <Title order={3} fz="lg">{t("Ready-made")}</Title>
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
         <Link to="/visits/new" className="text-inherit no-underline">
           <ReadyCard icon={IconRoute} title={t("Plan visits")} kind={t("Sales")}

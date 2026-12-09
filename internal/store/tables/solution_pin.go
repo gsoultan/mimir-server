@@ -14,9 +14,9 @@ package tables
 
 import "github.com/gsoultan/storm/v2"
 
-// SolutionPin is a solution a person keeps in the menu: a visit plan, a
-// document collection or Ask your data. Ref is the plan's or collection's
-// id as plain text, so deleting the solution leaves a pin that the list
+// SolutionPin is a solution a person keeps in the menu: one they built
+// (own), a visit plan, a document collection or Ask your data. Ref is the
+// solution's, plan's or collection's id as plain text, so deleting the solution leaves a pin that the list
 // skips and the next change drops. Position orders a person's pins.
 type SolutionPin struct {
 	User     User
@@ -29,5 +29,5 @@ func (p *SolutionPin) Schema(t *storm.Table) {
 	t.PrimaryKey(&p.User, &p.Kind, &p.Ref)
 	t.Col(&p.User).OnDelete(storm.Cascade).NoIndex() // the key's first column
 	t.Col(&p.Ref).Default("''")
-	t.Check(storm.RawSQL(`kind IN ('visits', 'documents', 'ask')`))
+	t.Check(storm.RawSQL(`kind IN ('own', 'visits', 'documents', 'ask')`))
 }
