@@ -553,7 +553,11 @@ func (e *entry) load(c *Cache, a arch.Architecture, spec arch.Spec, weights []by
 		e.err = err
 		return
 	}
-	e.batch = newBatcher(newReplayer(mod, spec.InputShape).run, "mimir", 0, c.batchingNow, c.observerNow, c.holder(e))
+	run := newReplayer(mod, spec.InputShape).run
+	if t := newTreeRunner(mod); t != nil {
+		run = t.run
+	}
+	e.batch = newBatcher(run, "mimir", 0, c.batchingNow, c.observerNow, c.holder(e))
 }
 
 // holder returns what a batcher calls to keep e's model while a runner

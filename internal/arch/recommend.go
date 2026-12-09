@@ -91,6 +91,10 @@ func FamilyOf(name string) string {
 	if !ok {
 		f, ok = strings.CutPrefix(name, "number-")
 	}
+	if ok && f == "xgboost" {
+		// Boosted trees with XGBoost's settings.
+		return "boost"
+	}
 	if ok && slices.Contains(families, f) {
 		return f
 	}

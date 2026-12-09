@@ -148,6 +148,43 @@ var boosting = withColumns(
 		return m.Module(), s, err
 	}, buildTree)
 
+// xgboost learns boosted trees with XGBoost's own default settings, read
+// as XGBoost parameters: a learning rate of 0.3, trees 6 deep, an L2
+// penalty of 1 on leaf values and 255 bins a column. Early stopping on
+// held-back rows picks the number of trees, as XGBoost's
+// early_stopping_rounds does.
+var xgboost = withColumns(
+	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
+		params := map[string]any{"objective": "reg:squarederror", "n_estimators": boostTrees}
+		switch {
+		case task == tabular.Classification && classes > 2:
+			params["objective"], params["num_class"] = "multi:softprob", classes
+		case task == tabular.Classification:
+			params["objective"] = "binary:logistic"
+		}
+		opts := categoryOption(in.Columns, d)
+		rules, err := monotone(in, d, classes)
+		if err != nil {
+			return nil, "", err
+		}
+		opts = append(opts, rules...)
+		if progress != nil {
+			opts = append(opts, tree.Progress(progress))
+		}
+		train := d
+		if d.Rows() >= 50 {
+			var val tabular.Data
+			train, val = d.Split(holdBack, 7)
+			opts = append(opts, tree.Validation(val, 50))
+		}
+		m, err := tree.XGBoost(ctx, train, params, opts...)
+		if err != nil {
+			return nil, "", err
+		}
+		s, err := shapeJSON(m.Shape())
+		return m.Module(), s, err
+	}, buildTree)
+
 // counts learns a number that is never below 0 and often 0, such as
 // orders a week or a claim's cost, with boosted trees on its log: Poisson
 // for whole numbers, Tweedie for amounts. A plain number model can
@@ -578,6 +615,18 @@ var learned = []Architecture{
 		Title:       "Boosted trees for a number",
 		Description: "Hundreds of small decision trees, each fixing the mistakes of the ones before, answer with a number. Usually the most accurate choice for a table.",
 		Input:       Table, AnyText: true, Output: Number, Learner: boosting, Rules: true,
+	},
+	{
+		Name:        "table-xgboost",
+		Title:       "XGBoost",
+		Description: "Boosted trees with XGBoost's own default settings: bigger steps, trees six levels deep and a penalty that keeps each tree's say small. Pick it to compare with XGBoost, or when you already know its settings work for your data.",
+		Input:       Table, AnyText: true, Learner: xgboost, Rules: true,
+	},
+	{
+		Name:        "number-xgboost",
+		Title:       "XGBoost for a number",
+		Description: "Boosted trees with XGBoost's own default settings answer with a number: bigger steps, trees six levels deep and a penalty that keeps each tree's say small. Pick it to compare with XGBoost, or when you already know its settings work for your data.",
+		Input:       Table, AnyText: true, Output: Number, Learner: xgboost, Rules: true,
 	},
 	{
 		Name:        "table-forest",
