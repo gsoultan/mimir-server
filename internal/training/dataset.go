@@ -438,6 +438,41 @@ func Sample(b []byte, n int) [][]string {
 	return out
 }
 
+// Page returns a CSV table's header, up to limit of its rows from offset
+// (counted from 0, after the header) and how many rows it has in all.
+func Page(b []byte, offset, limit int) (header []string, rows [][]string, total int) {
+	cr := csv.NewReader(bytes.NewReader(b))
+	cr.TrimLeadingSpace = true
+	cr.FieldsPerRecord = -1
+	cr.ReuseRecord = true
+	for {
+		rec, err := cr.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			continue // a broken line is skipped, as reading the table does
+		}
+		if header == nil {
+			header = trimmed(rec)
+			continue
+		}
+		if total >= offset && len(rows) < limit {
+			rows = append(rows, trimmed(rec))
+		}
+		total++
+	}
+	return header, rows, total
+}
+
+func trimmed(rec []string) []string {
+	out := make([]string, len(rec))
+	for i, v := range rec {
+		out[i] = strings.TrimSpace(v)
+	}
+	return out
+}
+
 // Stats returns the mean and standard deviation of each feature over the
 // whole table. A constant column gets a deviation of 1 so it divides safely.
 func (t *Table) Stats() (mean, std []float32) {
