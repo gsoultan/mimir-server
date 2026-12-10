@@ -60,9 +60,11 @@ func TestLearnersFitAndServe(t *testing.T) {
 		min          float64 // the least accuracy, or the most mean error
 	}{
 		{"table-boost", "label", 0.9},
+		{"table-xgboost", "label", 0.9},
 		{"table-forest", "label", 0.9},
 		{"table-linear", "label", 0.4},
 		{"number-boost", "amount", 8},
+		{"number-xgboost", "amount", 8},
 		{"number-forest", "amount", 8},
 		{"number-linear", "amount", 40},
 		{"table-auto", "label", 0.9},

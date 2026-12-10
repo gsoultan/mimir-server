@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Tree models answer far faster, and XGBoost is a model type
+
+- **mimir v0.4.9.** The server uses the latest mimir.
+- **Tree models answer 5 to 28 times faster.** Boosted trees, random
+  forests and isolation forests now answer by walking their trees on the
+  CPU, as mimir's `tree.Model.Predict` does, instead of through tensor
+  operations: one question to a two-class model takes about 7 µs instead
+  of 100 µs, and 50,000 rows about 80 ms instead of 2.3 s. The answers
+  are the same. Models already taught get it when they load; nothing
+  needs teaching again.
+- **XGBoost is offered when you pick a model type.** XGBoost and XGBoost
+  for a number (`table-xgboost`, `number-xgboost`) teach boosted trees
+  with XGBoost's own default settings (learning rate 0.3, trees 6 deep,
+  an L2 penalty of 1, 255 bins), with categories, column rules and early
+  stopping as boosted trees have.
+
 ### Solutions read their list from a query
 
 - **A solution's list can come from a database or a web API.** Step 1 of

@@ -75,8 +75,8 @@ github.com/gsoultan/caduceus v0.2.8 h1:sZrVpp+KyzdCgPDQ43dc3brEDzwKLxqx2yg1LEeda
 github.com/gsoultan/caduceus v0.2.8/go.mod h1:joA4Xx9UohbKpWFMLg6f8+diy4r7vQj4SJTCVuFDJTw=
 github.com/gsoultan/gpdf v0.4.1-0.20261102060740-f666bac6ac88 h1:n8tDgIyvGis9iszsVUfjhaaOac8zTxarqQUpQi93Fqw=
 github.com/gsoultan/gpdf v0.4.1-0.20261102060740-f666bac6ac88/go.mod h1:LLe7SJ7gUBBIoikpGh4fmpFBLfMhjQrKiEHMFg6326Q=
-github.com/gsoultan/mimir v0.4.8 h1:pd4kscmHPYSkS3tsySGO5T9V4Bd4QyVQ+KIF0xbP3Fo=
-github.com/gsoultan/mimir v0.4.8/go.mod h1:bcKTKRB+1T2xKkxWROxmyD/RrMk2tJ/zOuaYEOgYoPU=
+github.com/gsoultan/mimir v0.4.9 h1:SLvFKfhlOL1LiY8miKCPdcbSafTFNorRTDuN0pFQ2jU=
+github.com/gsoultan/mimir v0.4.9/go.mod h1:bcKTKRB+1T2xKkxWROxmyD/RrMk2tJ/zOuaYEOgYoPU=
 github.com/gsoultan/mimir-model v0.5.2 h1:SDuO+qTPC4cswb8PN3184ycjJU6vh+vwUD32rfOqGqU=
 github.com/gsoultan/mimir-model v0.5.2/go.mod h1:VpI+gj4GV7T7E6MXyWIwp8X+a1RAfDW4ldNYracFp4M=
 github.com/gsoultan/storm/v2 v2.1.6 h1:bDTccK8e/QtokYY8skyBq6bItxHV5BoeckajvHfTnbE=

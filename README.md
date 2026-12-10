@@ -388,7 +388,8 @@ known model types in `internal/arch`: handwritten-digit networks
 (`mnist-mlp`, `mnist-cnn`), table and photo networks (`table-mlp`,
 `text-mlp`, `number-mlp`, `photo-cnn`, `photo-table`), and models fit to a
 whole table at once with mimir's `tree` and `linear` packages: boosted
-trees (`table-boost`, `number-boost`), random forests (`table-forest`,
+trees (`table-boost`, `number-boost`, and `table-xgboost`, `number-xgboost`
+with XGBoost's own default settings), random forests (`table-forest`,
 `number-forest`) and logistic and linear regression (`table-linear`,
 `number-linear`), support vector machines (`table-svm`, `number-svm`, on
 up to 10,000 rows), nearest neighbours (`table-knn`, `number-knn`) and
