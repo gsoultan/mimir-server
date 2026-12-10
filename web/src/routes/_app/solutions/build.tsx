@@ -1,6 +1,6 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, SegmentedControl, Select, Stack, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip } from "@mantine/core";
-import { IconAlertCircle, IconCircleCheck, IconCircleDashed, IconCube, IconMath, IconPlayerPlay, IconPlus, IconSparkles, IconTrash, IconBolt } from "@tabler/icons-react";
+import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, NumberInput, Progress, Select, Stack, Switch, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip, UnstyledButton } from "@mantine/core";
+import { IconAlertCircle, IconArrowLeft, IconDatabase, IconTable, IconUpload, IconArrowRight, IconCheck, IconCircleCheck, IconCircleDashed, IconCube, IconMath, IconPlus, IconSparkles, IconTrash, IconBolt } from "@tabler/icons-react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -10,20 +10,24 @@ import { message } from "../../../api/client";
 import { SolutionService, type CheckSolutionResponse, type ModelFit, type SolutionResult, type TrySolutionResponse } from "../../../api/gen/mimir/v1/solution_pb";
 import { DatasetKind } from "../../../api/gen/mimir/v1/training_pb";
 import { getSolution, listConnections, listDatasets, listModels, listSolutions, listVisitForecasts, whoAmI } from "../../../api/queries";
+import { Choices } from "../../../components/Choices";
 import { ConnectionPicker } from "../../../components/Connections";
 import { CsvDrop, type CsvFile } from "../../../components/CsvDrop";
 import { Page } from "../../../components/Page";
 import { QueryEditor } from "../../../components/QueryBuilder";
-import { emptyResult, ResultShape, resultMissing, shapeIcon, type Result } from "../../../components/ResultShape";
+import { ListSource, listOf, listReady, listRows, newList, useListColumns, type ExtraList } from "../../../components/ListSource";
+import { daysOffHeader, daysOffListName, peopleListName, PlanDays, PlanOrder, PlanPeople } from "../../../components/PlanSteps";
+import { below, emptyResult, guess, ResultShape, resultMissing, shapeIcon, type Result } from "../../../components/ResultShape";
 import { shapeTitle, SolutionResultView } from "../../../components/SolutionResult";
 import { t } from "../../../i18n";
 import { opNames } from "../../../lib/builtSteps";
 import { forecastModels, fromOrders } from "../../../lib/forecasts";
+import { weekdays } from "../../../lib/visits";
 
 // The builder: the four steps of a solution, about anything. It makes a
 // new one, or changes the one ?id names.
 export const Route = createFileRoute("/_app/solutions/build")({
-  validateSearch: z.object({ id: z.string().optional() }),
+  validateSearch: z.object({ id: z.string().optional(), preset: z.enum(["visits", "leads", "orders"]).optional() }),
   loaderDeps: ({ search }) => ({ id: search.id }),
   loader: ({ context, deps }) => Promise.all([
     context.queryClient.ensureQueryData(listModels),
@@ -62,8 +66,12 @@ function Build() {
   // Reading through a connection needs the right to query databases.
   const canConnect = me.permissions.includes("databases.query");
 
-  const [name, setName] = useState(editing?.name ?? "");
-  const [about, setAbout] = useState(editing?.about ?? "");
+  // A preset fills the steps in for a common job; everything stays open
+  // to change.
+  const { preset } = Route.useSearch();
+  const start = useMemo(() => editing ? undefined : presetOf(preset, fdata.forecasts.find((f) => !fromOrders(f)) ?? fdata.forecasts[0]), [editing, preset, fdata]);
+  const [name, setName] = useState(editing?.name ?? start?.name ?? "");
+  const [about, setAbout] = useState(editing?.about ?? start?.about ?? "");
   const [source, setSource] = useState<Source>(editing?.source === "dataset" || editing?.source === "query" ? editing.source : "upload");
   const [file, setFile] = useState<CsvFile>();
   const [datasetId, setDatasetId] = useState(editing?.datasetId ?? "");
@@ -75,15 +83,32 @@ function Build() {
   const conns = useQuery({ ...listConnections, enabled: canConnect });
   const connKind = conns.data?.connections.find((c) => c.id === connId)?.kind ?? "";
   const changeQuery = (id: string, q: string) => { setConnId(id); setQuery(q); setRead(undefined); };
-  const [questions, setQuestions] = useState<Question[]>(() =>
+  const [questions, setQuestions] = useState<Question[]>(() => start?.questions ??
     (editing?.steps?.questions ?? []).map((q) => ({
       key: nextKey++, label: q.label, matches: { ...q.matches },
       by: q.solutionId ? `solution:${q.solutionId}` : q.forecastId ? `forecast:${q.forecastId}` : `model:${q.modelId}`,
     })));
   const [combines, setCombines] = useState<Combine[]>(() =>
     (editing?.steps?.combines ?? []).map((c) => ({ key: nextKey++, name: c.name, how: c.math ? "math" : "rules", math: c.math, rules: c.rules.map((r) => ({ ...r })), otherwise: c.otherwise })));
-  const [result, setResult] = useState<Result>(() => resultOf(editing?.steps?.result));
+  const [result, setResult] = useState<Result>(() => start?.result ?? resultOf(editing?.steps?.result));
   const [tried, setTried] = useState<TrySolutionResponse>();
+  const setPlan = (p: Partial<Result>) => setResult((r) => ({ ...r, ...p }));
+  const [schedule, setSchedule] = useState<Schedule>(() => {
+    const sc = editing?.steps?.schedule;
+    return { every: sc?.every ?? start?.every ?? "", at: sc?.at || "06:00", weekday: sc?.weekday ?? 1, after: sc?.after ?? "", timeZone: sc?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone };
+  });
+  // A plan's people and days off can come from lists of their own.
+  const savedLists = new Map((editing?.steps?.lists ?? []).map((l) => [l.name, listOf(l)]));
+  const [peopleL, setPeopleL] = useState<ExtraList>(() => savedLists.get(peopleListName) ?? newList(peopleListName, "upload"));
+  const [offL, setOffL] = useState<ExtraList>(() => savedLists.get(daysOffListName) ?? newList(daysOffListName, "typed"));
+  // More rows put under the list's, such as leads from another solution.
+  const [moreL, setMoreL] = useState<ExtraList>(() => savedLists.get(moreListName) ?? newList(moreListName, "solution"));
+  const [adding, setAdding] = useState(!!editing?.steps?.adds.length || !!start?.adding);
+  const [mainKind, setMainKind] = useState(editing?.steps?.mainKind ?? start?.mainKind ?? "");
+  const [moreKind, setMoreKind] = useState(editing?.steps?.adds[0]?.kind ?? start?.moreKind ?? "");
+  const moreInfo = useListColumns(adding ? moreL : undefined, []);
+  const planOn = result.shape === "plan";
+  const listsReady = (!adding || listReady(moreL, [])) && (!planOn || ((!result.peopleList || listReady(peopleL, [])) && (!result.daysOffList || listReady(offL, daysOffHeader))));
 
   // The rows, as the requests send them: new ones, or the saved ones.
   const sameQuery = editing?.source === "query" && read?.connId === editing.connectionId && read.query === editing.query;
@@ -119,7 +144,11 @@ function Build() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowsKey]);
   const fits = useMemo(() => new Map((fit?.fits ?? []).map((f) => [`${f.kind || "model"}:${f.modelId}`, f])), [fit]);
-  const listColumns = fit?.columns ?? [];
+  const mainColumns = fit?.columns ?? [];
+  const kinded = adding && (mainKind.trim() !== "" || moreKind.trim() !== "");
+  const listColumns = adding
+    ? [...new Set([...mainColumns, ...moreInfo.columns, ...(kinded ? ["Kind"] : [])])]
+    : mainColumns;
 
   // Columns a combined answer can read: the list's and every answer's.
   // The first answer takes the question's name; the rest add theirs.
@@ -129,6 +158,12 @@ function Build() {
     return [label, ...(fits.get(q.by)?.adds ?? []).map((a) => `${label} ${a}`)];
   };
   const answerColumns = questions.flatMap(namesOf);
+  // A route with no place columns picked yet takes the ones the list has.
+  useEffect(() => {
+    if (!planOn || !result.route || (result.lat && result.lon) || listColumns.length === 0) return;
+    setResult((r) => ({ ...r, lat: r.lat || guess(listColumns, "lat", "latitude"), lon: r.lon || guess(listColumns, "lon", "lng", "long", "longitude"), minutesColumn: r.minutesColumn || guess(listColumns, "minutes", "visit_minutes", "duration") }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listColumns.join(","), planOn, result.route]);
   const combineNames = combines.map((c) => c.name.trim()).filter(Boolean);
   const columnsFor = (upTo: number) => [...listColumns, ...answerColumns, ...combines.slice(0, upTo).map((c) => c.name.trim()).filter(Boolean)];
   const allColumns = [...listColumns, ...answerColumns, ...combineNames];
@@ -141,10 +176,25 @@ function Build() {
         modelId: kind === "model" ? ref : "", solutionId: kind === "solution" ? ref : "", forecastId: kind === "forecast" ? ref : "",
       };
     }),
-    combines: combines.map((c) => c.how === "math"
+    // A card left empty is skipped, so it doesn't stop the preview.
+    combines: combines.filter((c) => c.name.trim() || c.math.trim() || c.rules.some((r) => r.column)).map((c) => c.how === "math"
       ? { name: c.name.trim(), math: c.math, rules: [], otherwise: "" }
       : { name: c.name.trim(), math: "", rules: c.rules, otherwise: c.otherwise }),
-    result: { ...result, sums: result.sums.filter((x) => x.how === "count" || x.column), people: result.people.filter((p) => p.name.trim()), rules: result.rules.filter((r) => r.column) },
+    schedule: schedule.every || schedule.after ? schedule : undefined,
+    adds: adding ? [{ list: moreListName, kind: moreKind.trim() }] : [],
+    mainKind: adding ? mainKind.trim() : "",
+    lists: [
+      ...(adding ? [{ name: moreListName, rows: listRows(moreL, []) }] : []),
+      ...(planOn && result.peopleList ? [{ name: peopleListName, rows: listRows(peopleL, []) }] : []),
+      ...(planOn && result.daysOffList ? [{ name: daysOffListName, rows: listRows(offL, daysOffHeader) }] : []),
+    ],
+    result: {
+      ...result, sums: result.sums.filter((x) => x.how === "count" || x.column), rules: result.rules.filter((r) => r.column),
+      people: planOn && result.peopleList ? [] : result.people.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim(), off: [] })),
+      // Only a plan reads these; the other results leave them empty.
+      ...(planOn ? {} : { peopleList: "", daysOffList: "", must: "", route: false, capPerDay: 0, capColumn: "", capValue: "" }),
+      ...(planOn && !result.route ? { lat: "", lon: "", minutesColumn: "", opens: "", closes: "" } : {}),
+    },
   });
   const trySol = useMutation(SolutionService.method.trySolution, { onSuccess: setTried });
   const create = useMutation(SolutionService.method.createSolution);
@@ -162,13 +212,50 @@ function Build() {
   };
 
   const missing = resultMissing(result);
-  const ready = hasRows && name.trim() !== "" && questions.length > 0 && questions.every((q) => q.label.trim() && q.by) && !missing;
+  const ready = hasRows && name.trim() !== "" && questions.length > 0 && questions.every((q) => q.label.trim() && q.by) && !missing && listsReady;
   // "a machine" reads "each machine" in the second step.
   const rowWord = about.trim().replace(/^(a|an|the)\s+/i, "") || t("row");
   // Tables mimir made for itself, such as the examples an order forecast
   // teaches its models with, aren't lists to answer about.
   const tables = datasets.datasets.filter((d) => d.kind === DatasetKind.TABLE && (!d.madeFor || d.id === datasetId)).map((d) => ({ value: d.id, label: d.name }));
 
+  // The steps, one screen each. A plan by day adds three of its own.
+  const plan = result.shape === "plan";
+  const stepsShown = [
+    { title: t("Your list"), hint: t("The rows to answer about") },
+    { title: t("Questions"), hint: t("What to ask about each row") },
+    { title: t("Put together"), hint: t("Math and rules, optional") },
+    { title: t("Result"), hint: t("How the answers come out") },
+    ...(plan ? [
+      { title: t("Who"), hint: t("The people who do the work") },
+      { title: t("Which days"), hint: t("Days and days off") },
+      { title: t("Order"), hint: t("What goes first, routes") },
+    ] : []),
+  ];
+  const [active, setActive] = useState(editing ? 3 : 0);
+  const last = stepsShown.length - 1;
+  const at = Math.min(active, last);
+  const stepDone = [
+    hasRows && about.trim() !== "" && name.trim() !== "",
+    questions.length > 0 && questions.every((q) => q.label.trim() && q.by),
+    true,
+    !missing || plan,
+    ...(plan ? [!!result.peopleList ? listReady(peopleL, []) : result.people.some((p) => p.name.trim()), !result.daysOffList || listReady(offL, daysOffHeader), !missing] : []),
+  ];
+  const blocked = at < 2 && !stepDone[at];
+
+  // The preview tries the steps on 20 rows a moment after each change.
+  const previewKey = ready || (hasRows && questions.length > 0 && questions.every((q) => q.label.trim() && q.by) && !missing)
+    ? JSON.stringify([rowsKey, steps(), listKey(peopleL), listKey(offL), listKey(moreL)], (_, v) => v instanceof Uint8Array ? v.length : typeof v === "bigint" ? String(v) : v)
+    : "";
+  useEffect(() => {
+    if (!previewKey || !listsReady) return;
+    const timer = setTimeout(() => trySol.mutate({ rows, solutionId: savedRows ? id : "", steps: steps() }), 700);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewKey, listsReady]);
+
+  const ShapeIcon = shapeIcon(result.shape);
   return (
     <Page
       title={editing ? t("Change {name}", { name: editing.name }) : t("Build your own")}
@@ -176,161 +263,290 @@ function Build() {
         ? [{ label: t("Solutions"), to: "/solutions" }, { label: editing.name, to: `/solutions/${editing.id}` }, { label: t("Change") }]
         : [{ label: t("Solutions"), to: "/solutions" }, { label: t("New solution"), to: "/solutions/new" }, { label: t("Build your own") }]}
       intro={t("A list of anything, your models' answers about each row, and how to put them together. Nothing here assumes sales: machines, invoices, students and shipments all work the same way.")}
-      actions={
-        <Group gap="xs">
-          <Button variant="default" leftSection={<IconPlayerPlay size={18} />} disabled={!ready} loading={trySol.isPending}
-            onClick={() => trySol.mutate({ rows, solutionId: savedRows ? id : "", steps: steps() })}>{t("Try on 20 rows")}</Button>
-          <Button disabled={!ready} loading={saving} onClick={save}>{t("Save and run")}</Button>
-        </Group>
-      }
     >
       {saveError && <Alert color="red" icon={<IconAlertCircle />}>{message(saveError)}</Alert>}
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <Stack gap="md">
-          <StepCard n={1} done={hasRows && about.trim() !== ""} title={about.trim() ? t("Each row is {about}", { about: about.trim() }) : t("What is each row about?")}
-            hint={t("Your models already learned from past examples. Here you bring the rows you want answers about now, such as today's customers or this month's invoices: one row for each.")}>
-            <Stack gap="sm">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <TextInput label={t("Each row is")} placeholder={t("a machine, an invoice, a student…")} value={about} onChange={(e) => setAbout(e.currentTarget.value)} maxLength={80} />
-                <TextInput label={t("Name")} placeholder={t("Machine health")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} />
-              </div>
-              <SegmentedControl value={source} onChange={(v) => setSource(v as Source)} data={[
-                { value: "upload", label: t("Upload a file") },
-                ...(canConnect || source === "query" ? [{ value: "query", label: t("From a database") }] : []),
-                { value: "dataset", label: t("A table already here") },
-              ]} />
-              {source === "upload" && (
-                <CsvDrop file={file} onFile={setFile} sheets hint={editing?.source === "upload" ? t("Keeps the file you uploaded before. Drop a new one to replace it.") : t("A .csv or .xlsx file with a header row.")} />
-              )}
-              {source === "dataset" && (
-                <Select placeholder={t("Pick a table")} data={tables} value={datasetId || null} onChange={(v) => setDatasetId(v ?? "")} searchable
-                  description={t("A table you already added to mimir, for example one you taught a model with. Pick it only if it holds the rows you want answers about.")}
-                  nothingFoundMessage={t("No tables yet.")} />
-              )}
-              {source === "query" && (
+      <Card withBorder padding="md" radius="lg" className="sm:hidden">
+        <Group justify="space-between" mb={6}>
+          <Text fw={650}>{stepsShown[at]!.title}</Text>
+          <Text size="sm" c="dimmed">{t("Step {n} of {m}", { n: at + 1, m: stepsShown.length })}</Text>
+        </Group>
+        <Progress value={((at + 1) / stepsShown.length) * 100} size="sm" aria-label={t("Step {n} of {m}", { n: at + 1, m: stepsShown.length })} />
+      </Card>
+      <Card withBorder padding="md" radius="lg" className="hidden sm:block">
+        <StepTrack steps={stepsShown.map((st) => st.title)} at={at} done={stepDone} canJump={hasRows} onPick={setActive} />
+      </Card>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+        <Card withBorder padding="lg" radius="lg">
+          <Stack gap="lg">
+            {at === 0 && (
+              <StepBody n={1} title={about.trim() ? t("Each row is {about}", { about: about.trim() }) : t("What is each row about?")}
+                hint={t("Your models already learned from past examples. Here you bring the rows you want answers about now, such as today's customers or this month's invoices: one row for each.")}>
                 <Stack gap="sm">
-                  <Text size="sm" c="dimmed">{t("The list is read again every time the solution runs, so it always answers about the rows as they are then.")}</Text>
-                  <ConnectionPicker only={["database", "webapi"]} value={connId} onChange={(cid) => changeQuery(cid, query)} />
-                  {connId && (connKind === "webapi" ? (
-                    <TextInput label={t("Path")} description={t("Added to the connection's address. The answer can be JSON or CSV; mimir finds the list of rows in it.")} placeholder="/customers?active=true"
-                      value={query} onChange={(e) => changeQuery(connId, e.currentTarget.value)} classNames={{ input: "font-mono" }} />
-                  ) : (
-                    <QueryEditor connectionId={connId} query={query} onQuery={(q) => changeQuery(connId, q)}
-                      description={t("One row for each thing you want answers about, with the columns your models read.")}
-                      placeholder="SELECT customer_id, last_order_days, orders_last_year FROM customers WHERE active" />
+                  <div className="grid items-start gap-3 sm:grid-cols-2">
+                    <TextInput {...below} label={t("Each row is")} description={t("A word for one row, used in the steps that follow.")} placeholder={t("a machine, an invoice, a student…")} value={about} onChange={(e) => setAbout(e.currentTarget.value)} maxLength={80} />
+                    <TextInput {...below} label={t("Name")} description={t("What the solution is called in your list of solutions.")} placeholder={t("Machine health")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} />
+                  </div>
+                  <Choices label={t("Where the rows come from")} value={source} onChange={(v) => setSource(v as Source)} data={[
+                    { value: "upload", label: t("Upload a file"), icon: IconUpload },
+                    ...(canConnect || source === "query" ? [{ value: "query", label: t("From a database"), icon: IconDatabase }] : []),
+                    { value: "dataset", label: t("A table already here"), icon: IconTable },
+                  ]} />
+                  {source === "upload" && (
+                    <CsvDrop file={file} onFile={setFile} sheets hint={editing?.source === "upload" ? t("Keeps the file you uploaded before. Drop a new one to replace it.") : t("A .csv or .xlsx file with a header row.")} />
+                  )}
+                  {source === "dataset" && (
+                    <Select placeholder={t("Pick a table")} data={tables} value={datasetId || null} onChange={(v) => setDatasetId(v ?? "")} searchable
+                      description={t("A table you already added to mimir, for example one you taught a model with. Pick it only if it holds the rows you want answers about.")}
+                      nothingFoundMessage={t("No tables yet.")} />
+                  )}
+                  {source === "query" && (
+                    <Stack gap="sm">
+                      <Text size="sm" c="dimmed">{t("The list is read again every time the solution runs, so it always answers about the rows as they are then.")}</Text>
+                      <ConnectionPicker only={["database", "webapi"]} value={connId} onChange={(cid) => changeQuery(cid, query)} />
+                      {connId && (connKind === "webapi" ? (
+                        <TextInput label={t("Path")} description={t("Added to the connection's address. The answer can be JSON or CSV; mimir finds the list of rows in it.")} placeholder="/customers?active=true"
+                          value={query} onChange={(e) => changeQuery(connId, e.currentTarget.value)} classNames={{ input: "font-mono" }} />
+                      ) : (
+                        <QueryEditor connectionId={connId} query={query} onQuery={(q) => changeQuery(connId, q)}
+                          description={t("One row for each thing you want answers about, with the columns your models read.")}
+                          placeholder="SELECT customer_id, last_order_days, orders_last_year FROM customers WHERE active" />
+                      ))}
+                      <Group>
+                        <Button variant="default" disabled={!connId || !query.trim() || (read?.connId === connId && read.query === query.trim())} loading={check.isPending}
+                          onClick={() => setRead({ connId, query: query.trim() })}>{t("Read the list")}</Button>
+                      </Group>
+                    </Stack>
+                  )}
+                  {check.isPending && <Group gap="xs"><Loader size="xs" /><Text size="sm" c="dimmed">{t("Reading the list…")}</Text></Group>}
+                  {check.error && <Alert color="red" icon={<IconAlertCircle />}>{message(check.error)}</Alert>}
+                  {fit && (
+                    <Group gap={6}>
+                      <Badge variant="light" color="gray">{fit.rows === 1n ? t("1 row") : t("{n} rows", { n: fit.rows.toLocaleString() })}</Badge>
+                      <Text size="xs" c="dimmed" truncate className="min-w-0 flex-1">{fit.columns.join(", ")}</Text>
+                    </Group>
+                  )}
+                  <Card withBorder radius="md" padding="md">
+                    <Stack gap="sm">
+                      <Switch checked={adding} onChange={(e) => setAdding(e.currentTarget.checked)} label={t("Add more rows from another list")}
+                        description={t("Such as new leads from another solution under your customers. Columns with the same name line up; the rest stay empty.")} />
+                      {adding && <>
+                        <ListSource value={moreL} onChange={setMoreL} typedHeader={[]} typedLabels={[]} canConnect={canConnect} exclude={id}
+                          hint={t("A .csv or .xlsx file with a header row.")} />
+                        <div className="grid items-start gap-3 sm:grid-cols-2">
+                          <TextInput {...below} label={t("Rows of your list are")} description={t("Optional: a word for them in a Kind column, such as customer.")} placeholder="customer" value={mainKind} onChange={(e) => setMainKind(e.currentTarget.value)} maxLength={60} />
+                          <TextInput {...below} label={t("Added rows are")} description={t("Optional: a word for them, such as lead. Rules and the daily cap can use it.")} placeholder="lead" value={moreKind} onChange={(e) => setMoreKind(e.currentTarget.value)} maxLength={60} />
+                        </div>
+                      </>}
+                    </Stack>
+                  </Card>
+                </Stack>
+              </StepBody>
+            )}
+
+            {at === 1 && (
+              <StepBody n={2} title={t("Ask about each {about}", { about: rowWord })}
+                hint={t("Each question is answered by one of your models or another of your solutions. A later question can use an earlier answer.")}>
+                <Stack gap="sm">
+                  {questions.map((q, i) => (
+                    <QuestionCard key={q.key} q={q} index={i} fits={fits} candidates={candidates} listColumns={[...listColumns, ...questions.slice(0, i).flatMap(namesOf)]} hasFit={!!fit}
+                      onChange={(next) => setQuestions((qs) => qs.map((x) => x.key === q.key ? next : x))}
+                      onRemove={() => setQuestions((qs) => qs.filter((x) => x.key !== q.key))} />
                   ))}
                   <Group>
-                    <Button variant="default" disabled={!connId || !query.trim() || (read?.connId === connId && read.query === query.trim())} loading={check.isPending}
-                      onClick={() => setRead({ connId, query: query.trim() })}>{t("Read the list")}</Button>
+                    <Button variant="default" leftSection={<IconPlus size={16} />}
+                      onClick={() => setQuestions((qs) => [...qs, { key: nextKey++, label: "", by: "", matches: {} }])}>{t("Add a question")}</Button>
                   </Group>
                 </Stack>
-              )}
-              {check.isPending && <Group gap="xs"><Loader size="xs" /><Text size="sm" c="dimmed">{t("Reading the list…")}</Text></Group>}
-              {check.error && <Alert color="red" icon={<IconAlertCircle />}>{message(check.error)}</Alert>}
-              {fit && (
-                <Group gap={6}>
-                  <Badge variant="light" color="gray">{fit.rows === 1n ? t("1 row") : t("{n} rows", { n: fit.rows.toLocaleString() })}</Badge>
-                  <Badge variant="light" color="gray">{t("{n} columns", { n: fit.columns.length })}</Badge>
-                </Group>
-              )}
-            </Stack>
-          </StepCard>
+              </StepBody>
+            )}
 
-          <StepCard n={2} done={questions.length > 0 && questions.every((q) => q.label && q.by)} title={t("Ask about each {about}", { about: rowWord })}
-            hint={t("Each question is answered by one of your models or another of your solutions. A later question can use an earlier answer.")}>
-            <Stack gap="sm">
-              {questions.map((q, i) => (
-                <QuestionCard key={q.key} q={q} index={i} fits={fits} candidates={candidates} listColumns={[...listColumns, ...questions.slice(0, i).flatMap(namesOf)]} hasFit={!!fit}
-                  onChange={(next) => setQuestions((qs) => qs.map((x) => x.key === q.key ? next : x))}
-                  onRemove={() => setQuestions((qs) => qs.filter((x) => x.key !== q.key))} />
-              ))}
-              <Group>
-                <Button variant="default" leftSection={<IconPlus size={16} />}
-                  onClick={() => setQuestions((qs) => [...qs, { key: nextKey++, label: "", by: "", matches: {} }])}>{t("Add a question")}</Button>
-              </Group>
-            </Stack>
-          </StepCard>
+            {at === 2 && (
+              <StepBody n={3} title={t("Put the answers together")}
+                hint={t("Optional. Work out a number with math, or a decision with rules such as Stop now if the chance of failing is over 80%.")}>
+                <Stack gap="sm">
+                  {combines.map((c, i) => (
+                    <CombineCard key={c.key} c={c} columns={columnsFor(i)}
+                      onChange={(next) => setCombines((cs) => cs.map((x) => x.key === c.key ? next : x))}
+                      onRemove={() => setCombines((cs) => cs.filter((x) => x.key !== c.key))} />
+                  ))}
+                  {combines.length === 0 && <Text size="sm" c="dimmed">{t("Nothing to put together yet. You can skip this step.")}</Text>}
+                  <Group gap="xs">
+                    <Button variant="default" leftSection={<IconMath size={16} />}
+                      onClick={() => setCombines((cs) => [...cs, { key: nextKey++, name: "", how: "math", math: "", rules: [], otherwise: "" }])}>{t("Add math")}</Button>
+                    <Button variant="default" leftSection={<IconBolt size={16} />}
+                      onClick={() => setCombines((cs) => [...cs, { key: nextKey++, name: "", how: "rules", math: "", rules: [newRule()], otherwise: "" }])}>{t("Add rules")}</Button>
+                  </Group>
+                </Stack>
+              </StepBody>
+            )}
 
-          <StepCard n={3} done={combines.length > 0} title={t("Put the answers together")}
-            hint={t("Optional. Work out a number with math, or a decision with rules such as Stop now if the chance of failing is over 80%.")}>
-            <Stack gap="sm">
-              {combines.map((c, i) => (
-                <CombineCard key={c.key} c={c} columns={columnsFor(i)}
-                  onChange={(next) => setCombines((cs) => cs.map((x) => x.key === c.key ? next : x))}
-                  onRemove={() => setCombines((cs) => cs.filter((x) => x.key !== c.key))} />
-              ))}
+            {at === 3 && (
+              <StepBody n={4} title={t("Show the result as: {shape}", { shape: shapeTitle(result.shape).toLowerCase() })}
+                hint={t("Pick how the answers come out, and watch the preview change. Every result downloads as Excel, CSV, JSON or a PDF report, and apps get it by API.")}>
+                <ResultShape value={result} onChange={setResult} listColumns={listColumns} answers={[...answerColumns, ...combineNames]} all={allColumns} />
+              </StepBody>
+            )}
+
+            {plan && at === 4 && (
+              <StepBody n={5} title={t("Who does the work")} hint={t("The people the plan is for, and which rows each of them can take.")}>
+                <PlanPeople r={result} set={setPlan} all={allColumns} list={peopleL} onList={setPeopleL} canConnect={canConnect} self={id} />
+              </StepBody>
+            )}
+            {plan && at === 5 && (
+              <StepBody n={6} title={t("Which days")} hint={t("The days to plan, and the days people are away.")}>
+                <PlanDays r={result} set={setPlan} all={allColumns} list={offL} onList={setOffL} canConnect={canConnect} self={id} />
+              </StepBody>
+            )}
+            {plan && at === 6 && (
+              <StepBody n={7} title={t("Order and routes")} hint={t("What is planned first, how much fits in a day, and the drive between stops.")}>
+                <PlanOrder r={result} set={setPlan} all={allColumns} />
+              </StepBody>
+            )}
+
+            {at === last && <ScheduleCard value={schedule} onChange={setSchedule} solutions={built.solutions.filter((x) => x.id !== id).map((x) => ({ value: x.id, label: x.name }))} />}
+            {at >= 3 && missing && <Alert variant="light" color="orange" icon={<IconAlertCircle />}>{missing}</Alert>}
+            <Group justify="space-between" pt="xs" className="border-t border-[var(--mantine-color-default-border)]">
+              <Button variant="default" leftSection={<IconArrowLeft size={16} />} disabled={at === 0} onClick={() => setActive(at - 1)}>{t("Back")}</Button>
               <Group gap="xs">
-                <Button variant="default" leftSection={<IconMath size={16} />}
-                  onClick={() => setCombines((cs) => [...cs, { key: nextKey++, name: "", how: "math", math: "", rules: [], otherwise: "" }])}>{t("Add math")}</Button>
-                <Button variant="default" leftSection={<IconBolt size={16} />}
-                  onClick={() => setCombines((cs) => [...cs, { key: nextKey++, name: "", how: "rules", math: "", rules: [newRule()], otherwise: "" }])}>{t("Add rules")}</Button>
+                <Text size="sm" c="dimmed">{t("Step {n} of {m}", { n: at + 1, m: stepsShown.length })}</Text>
+                {at < last
+                  ? <Button rightSection={<IconArrowRight size={16} />} disabled={blocked} onClick={() => setActive(at + 1)}>{t("Next")}</Button>
+                  : <Button disabled={!ready} loading={saving} onClick={save}>{t("Save and run")}</Button>}
               </Group>
-            </Stack>
-          </StepCard>
-
-          <StepCard n={4} done={!missing && questions.length > 0} title={t("Show the result as: {shape}", { shape: shapeTitle(result.shape).toLowerCase() })}
-            hint={t("How the answers come out: every row, a ranked list, a summary, alerts, a plan for people and more. Every result downloads as Excel, CSV, JSON or a PDF report, and apps get it by API.")}>
-            <ResultShape value={result} onChange={setResult} listColumns={listColumns} answers={[...answerColumns, ...combineNames]} all={allColumns} />
-            {missing && questions.length > 0 && <Text size="sm" c="orange">{missing}</Text>}
-          </StepCard>
-        </Stack>
+            </Group>
+          </Stack>
+        </Card>
 
         <Stack gap="md" className="lg:sticky lg:top-4">
+          {at <= 1 && (
+            <Card withBorder padding="lg" radius="lg">
+              <Text fw={650}>{t("How it fits together")}</Text>
+              <Text size="sm" c="dimmed" mb="sm">{fit ? t("We checked each model against your list.") : t("Bring a list to check your models against it.")}</Text>
+              <Stack gap="xs">
+                {questions.filter((q) => q.by).map((q) => {
+                  const f = fits.get(q.by);
+                  const missingCols = (f?.missing ?? []).filter((m) => !q.matches[m]);
+                  const ok = f?.fits && missingCols.length === 0;
+                  return (
+                    <Group key={q.key} justify="space-between" wrap="nowrap" gap="xs">
+                      <Text size="sm" className="min-w-0" truncate>{q.label || f?.modelName}</Text>
+                      {f && (ok
+                        ? <Group gap={4} wrap="nowrap"><IconCircleCheck size={16} color="var(--mantine-color-teal-6)" /><Text size="xs" c="dimmed">{t("{n} of {m} columns", { n: f.reads.length, m: f.reads.length })}</Text></Group>
+                        : <Text size="xs" c={f.fits ? "orange" : "red"}>{f.fits ? t("{n} missing", { n: missingCols.length }) : t("Doesn't fit")}</Text>)}
+                    </Group>
+                  );
+                })}
+                {questions.length === 0 && <Text size="sm" c="dimmed">{t("Add a question to see how it fits.")}</Text>}
+              </Stack>
+            </Card>
+          )}
           <Card withBorder padding="lg" radius="lg">
-            <Text fw={650}>{t("How it fits together")}</Text>
-            <Text size="sm" c="dimmed" mb="sm">{fit ? t("We checked each model against your list.") : t("Bring a list to check your models against it.")}</Text>
-            <Stack gap="xs">
-              {questions.filter((q) => q.by).map((q) => {
-                const f = fits.get(q.by);
-                const missing = (f?.missing ?? []).filter((m) => !q.matches[m]);
-                const ok = f?.fits && missing.length === 0;
-                return (
-                  <Group key={q.key} justify="space-between" wrap="nowrap" gap="xs">
-                    <Text size="sm" className="min-w-0" truncate>{q.label || f?.modelName}</Text>
-                    {f && (ok
-                      ? <Group gap={4} wrap="nowrap"><IconCircleCheck size={16} color="var(--mantine-color-teal-6)" /><Text size="xs" c="dimmed">{t("{n} of {m} columns", { n: f.reads.length, m: f.reads.length })}</Text></Group>
-                      : <Text size="xs" c={f.fits ? "orange" : "red"}>{f.fits ? t("{n} missing", { n: missing.length }) : t("Doesn't fit")}</Text>)}
-                  </Group>
-                );
-              })}
-              {questions.length === 0 && <Text size="sm" c="dimmed">{t("Add a question to see how it fits.")}</Text>}
-            </Stack>
-          </Card>
-          <Card withBorder padding="lg" radius="lg">
-            <Group gap="xs" wrap="nowrap" mb={4}>
-              <ThemeIcon variant="light" size={30} radius="md">{(() => { const I = shapeIcon(result.shape); return <I size={18} />; })()}</ThemeIcon>
-              <Text fw={650}>{shapeTitle(result.shape)}</Text>
+            <Group justify="space-between" wrap="nowrap" mb="sm">
+              <Group gap="xs" wrap="nowrap">
+                <ThemeIcon variant="light" size={30} radius="md"><ShapeIcon size={18} /></ThemeIcon>
+                <div>
+                  <Text fw={650}>{t("Preview")}</Text>
+                  <Text size="xs" c="dimmed">{t("{shape}, on the first 20 rows", { shape: shapeTitle(result.shape) })}</Text>
+                </div>
+              </Group>
+              {trySol.isPending && <Loader size="xs" />}
             </Group>
-            <Text size="sm" c="dimmed">{t("Try it on 20 rows to see the result before you save.")}</Text>
+            {!previewKey ? (
+              <Text size="sm" c="dimmed">{!hasRows ? t("Bring a list, ask a question, and the result shows here as you build it.") : missing || t("Ask a question to see the result here.")}</Text>
+            ) : trySol.error ? (
+              <Alert color="red" variant="light" icon={<IconAlertCircle />}>{message(trySol.error)}</Alert>
+            ) : tried ? (
+              <Tried tried={tried} result={steps().result} />
+            ) : (
+              <Text size="sm" c="dimmed">{t("Trying it on 20 rows…")}</Text>
+            )}
           </Card>
         </Stack>
       </div>
-      {(tried || trySol.error) && (
-        <Card withBorder padding="lg" radius="lg">
-          <Text fw={650} fz="lg" mb="xs">{t("Last try")}</Text>
-          {trySol.error ? <Alert color="red" icon={<IconAlertCircle />}>{message(trySol.error)}</Alert> : tried && <Tried tried={tried} result={steps().result} />}
-        </Card>
-      )}
     </Page>
   );
 }
 
-function StepCard({ n, done, title, hint, children }: { n: number; done: boolean; title: string; hint: string; children?: ReactNode }) {
+
+// StepTrack is the row of steps across the top: one equal column each,
+// the number in a circle and the name under it, joined by a line. It never
+// wraps, however many steps there are.
+function StepTrack({ steps, at, done, canJump, onPick }: { steps: string[]; at: number; done: boolean[]; canJump: boolean; onPick: (i: number) => void }) {
   return (
-    <Card withBorder padding="lg" radius="lg">
-      <Group align="flex-start" wrap="nowrap" gap="md">
-        <ThemeIcon size={34} radius="xl" variant={done ? "filled" : "light"} className="shrink-0">
-          {done ? <IconCircleCheck size={20} /> : <Text fw={700}>{n}</Text>}
-        </ThemeIcon>
-        <Stack gap="sm" className="min-w-0 flex-1">
-          <div>
-            <Text fw={650} fz="lg">{title}</Text>
-            <Text size="sm" c="dimmed">{hint}</Text>
-          </div>
-          {children}
-        </Stack>
-      </Group>
+    <ol className="grid list-none p-0 m-0" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }} aria-label={t("Steps")}>
+      {steps.map((name, i) => {
+        const current = i === at, past = i < at, warn = past && !done[i];
+        const reach = i <= at || canJump;
+        return (
+          <li key={name} className="relative flex flex-col items-center">
+            {i > 0 && <span aria-hidden className={`absolute top-4 right-1/2 h-0.5 w-full -translate-y-1/2 ${i <= at ? "bg-[var(--mantine-color-teal-6)]" : "bg-[var(--mantine-color-default-border)]"}`} />}
+            <UnstyledButton onClick={() => reach && onPick(i)} disabled={!reach} aria-current={current ? "step" : undefined}
+              className="relative z-[1] flex flex-col items-center gap-1.5 px-1 disabled:cursor-default">
+              <span className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold transition-colors ${
+                current ? "border-2 border-[var(--mantine-color-teal-6)] bg-[var(--mantine-color-body)] text-[var(--mantine-color-teal-7)]"
+                : warn ? "bg-[var(--mantine-color-orange-6)] text-white"
+                : past ? "bg-[var(--mantine-color-teal-6)] text-white"
+                : "bg-[var(--mantine-color-default-hover)] text-[var(--mantine-color-dimmed)]"}`}>
+                {past && !warn ? <IconCheck size={16} /> : i + 1}
+              </span>
+              <Text size="xs" fw={current ? 700 : 500} c={current ? undefined : "dimmed"} ta="center" lh={1.25} className="max-w-full">{name}</Text>
+            </UnstyledButton>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+type Schedule = { every: string; at: string; weekday: number; after: string; timeZone: string };
+
+// ScheduleCard says when a solution runs again on its own: on the clock,
+// after another solution, or only when asked.
+function ScheduleCard({ value: sc, onChange, solutions }: { value: Schedule; onChange: (s: Schedule) => void; solutions: { value: string; label: string }[] }) {
+  const set = (p: Partial<Schedule>) => onChange({ ...sc, ...p });
+  return (
+    <Card withBorder radius="md" padding="md" className="bg-[var(--mantine-color-default-hover)]">
+      <Stack gap="sm">
+        <div>
+          <Text fw={650}>{t("Keep it up to date")}</Text>
+          <Text size="sm" c="dimmed">{t("Run it again on its own, so its result is fresh when people open it. A list from a database is read again on every run.")}</Text>
+        </div>
+        <Choices label={t("Keep it up to date")} value={sc.every} onChange={(every) => set({ every })} min={130} data={[
+          { value: "", label: t("When I ask") }, { value: "hour", label: t("Every hour") }, { value: "day", label: t("Every day") }, { value: "week", label: t("Every week") },
+        ]} />
+        <div className="grid items-start gap-3 sm:grid-cols-2">
+          {sc.every === "week" && (
+            <Select {...below} label={t("On")} description={t("The day of the week it runs.")} allowDeselect={false} data={weekdays.map((d, i) => ({ value: String(i), label: d }))}
+              value={String(sc.weekday)} onChange={(v) => set({ weekday: Number(v ?? 1) })} />
+          )}
+          {(sc.every === "day" || sc.every === "week") && (
+            <TextInput {...below} type="time" label={t("At")} description={t("In your time zone: {zone}.", { zone: sc.timeZone })} value={sc.at} onChange={(e) => set({ at: e.currentTarget.value })} />
+          )}
+          {sc.every === "hour" && (
+            <NumberInput {...below} label={t("Minutes past the hour")} description={t("Such as 0 for on the hour.")} min={0} max={59} value={Number(sc.at.split(":")[1] ?? 0)}
+              onChange={(v) => set({ at: `00:${String(typeof v === "number" ? v : 0).padStart(2, "0")}` })} />
+          )}
+          <Select {...below} label={t("Also run after")} description={t("Optional: each time this other solution finishes, this one runs with its fresh result.")} placeholder={t("No other solution")} clearable searchable
+            data={solutions} value={sc.after || null} onChange={(v) => set({ after: v ?? "" })} nothingFoundMessage={t("No other solutions yet.")} />
+        </div>
+      </Stack>
     </Card>
+  );
+}
+
+// StepBody is one step's screen: its number, what it does and its fields.
+function StepBody({ n, title, hint, children }: { n: number; title: string; hint: string; children?: ReactNode }) {
+  return (
+    <Stack gap="md">
+      <Group align="flex-start" wrap="nowrap" gap="md">
+        <ThemeIcon size={34} radius="xl" variant="light" className="shrink-0"><Text fw={700}>{n}</Text></ThemeIcon>
+        <div className="min-w-0">
+          <Text fw={650} fz="lg">{title}</Text>
+          <Text size="sm" c="dimmed">{hint}</Text>
+        </div>
+      </Group>
+      {children}
+    </Stack>
   );
 }
 
@@ -463,6 +679,31 @@ function shortWhy(f: ModelFit): string {
   return t("doesn't read table rows");
 }
 
+// The name of the list whose rows are added under the main list's.
+const moreListName = "More rows";
+
+type Preset = { name: string; about: string; questions: Question[]; result: Result; every?: string; adding?: boolean; mainKind?: string; moreKind?: string };
+
+// presetOf fills the steps in for a common job: an ordinary solution, with
+// an order forecast as its question when there is one.
+function presetOf(preset: string | undefined, forecast?: { id: string }): Preset | undefined {
+  if (!preset) return undefined;
+  const ask = (label: string): Question[] => forecast ? [{ key: nextKey++, label, by: `forecast:${forecast.id}`, matches: {} }] : [];
+  const plan = (by: string): Result => ({ ...emptyResult(), shape: "plan", by: forecast ? by : "", route: true, lat: "", lon: "", perDay: 8 });
+  switch (preset) {
+    case "visits": return { name: t("Visit plan"), about: t("a customer"), questions: ask(t("Order chance")), result: plan(t("Order chance")), every: "day" };
+    case "leads": return {
+      name: t("Visits with new leads"), about: t("a customer"), questions: ask(t("Order chance")),
+      result: { ...plan(t("Order chance")), capColumn: "Kind", capValue: "lead", capPerDay: 2 }, every: "day", adding: true, mainKind: "customer", moreKind: "lead",
+    };
+    case "orders": return { name: t("Who will order"), about: t("a customer"), questions: ask(t("Will order")), result: { ...emptyResult(), shape: "ranked", by: forecast ? t("Will order") : "" }, every: "day" };
+  }
+  return undefined;
+}
+
+// listKey says when a list changed, without its file's bytes.
+const listKey = (l: ExtraList) => JSON.stringify({ ...l, file: l.file ? `${l.file.name}:${l.file.csv.length}` : "" });
+
 // resultOf is a saved result's settings, ready to change.
 function resultOf(r?: SolutionResult): Result {
   const out = emptyResult();
@@ -470,9 +711,13 @@ function resultOf(r?: SolutionResult): Result {
   return {
     ...out, shape: r.shape || "table", key: r.key, main: r.main, keep: [...r.keep], by: r.by, ascending: r.ascending, top: r.top, groupBy: r.groupBy,
     sums: r.sums.map((x) => ({ name: x.name, how: x.how, column: x.column })), rules: r.rules.map((x) => ({ label: x.label, column: x.column, op: x.op, value: x.value })),
-    people: r.people.map((p) => ({ name: p.name, match: p.match, limit: p.limit })), matchColumn: r.matchColumn, start: r.start,
+    people: r.people.map((p) => ({ name: p.name, match: p.match, limit: p.limit, lat: p.lat, lon: p.lon, start: p.start, end: p.end })), matchColumn: r.matchColumn, start: r.start,
     days: r.days || out.days, weekdays: r.weekdays.length ? [...r.weekdays] : out.weekdays, perDay: r.perDay || out.perDay,
     item: r.item, date: r.date, every: r.every || out.every, ahead: r.ahead || out.ahead, value: r.value, count: r.count || out.count, using: [...r.using],
+    peopleList: r.peopleList, peopleName: r.peopleName, peopleMatch: r.peopleMatch, peopleLat: r.peopleLat, peopleLon: r.peopleLon, peopleStart: r.peopleStart, peopleEnd: r.peopleEnd, peopleLimit: r.peopleLimit,
+    daysOffList: r.daysOffList, daysOffPerson: r.daysOffPerson, daysOffDate: r.daysOffDate, daysOffEnd: r.daysOffEnd,
+    must: r.must, route: r.route, lat: r.lat, lon: r.lon, minutes: r.minutes || out.minutes, minutesColumn: r.minutesColumn, opens: r.opens, closes: r.closes, speedKmh: r.speedKmh, roadFactor: r.roadFactor,
+    capColumn: r.capColumn, capValue: r.capValue, capPerDay: r.capPerDay,
   };
 }
 

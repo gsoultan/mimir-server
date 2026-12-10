@@ -1,21 +1,28 @@
-import { Badge, Card, Group, Select, SimpleGrid, Stack, Table, Text, ThemeIcon, Tooltip } from "@mantine/core";
+import { Badge, Card, Group, SegmentedControl, Select, SimpleGrid, Stack, Table, Text, ThemeIcon, Tooltip } from "@mantine/core";
 import { IconAlertTriangle, IconArrowDownRight, IconArrowUpRight, IconMinus } from "@tabler/icons-react";
 import { useMemo, useState, type ReactNode } from "react";
 
 import type { SolutionResult, SolutionSteps } from "../api/gen/mimir/v1/solution_pb";
 import { isAdded } from "../lib/builtSteps";
 import { locale, t } from "../i18n";
+import { fitPoints } from "../lib/visits";
 
 // The columns a shape adds, as the server names them.
 const colRank = "Rank", colWhy = "Why", colAssigned = "Assigned to", colPerson = "Person", colDay = "Day", colStop = "Stop", colGroup = "Group";
+const colArrive = "Arrive", colLeave = "Leave", colKm = "Km";
 
 // Colours for groups and people, in the order they are given out.
 const palette = ["teal", "indigo", "orange", "grape", "cyan", "lime", "pink", "yellow", "blue", "red", "violet", "green"];
 
 type Notes = {
   left_out?: number;
-  people?: { name: string; rows: number }[];
+  people?: { name: string; rows: number; km?: number; days_off?: number; work_days?: number; lat?: number; lon?: number }[];
   days?: string[];
+  // A plan by place: each person's day as a route, and rows with no place.
+  routes?: { person: string; day: string; stops: number; km: number; back: string }[];
+  km?: number;
+  no_place?: number;
+  warnings?: string[];
   periods?: string[];
   every?: string;
   value?: string;
@@ -233,6 +240,7 @@ function PeopleBars({ notes }: { notes: Notes }) {
               <div className="h-full rounded-full" style={{ width: `${(p.rows / top) * 100}%`, background: `var(--mantine-color-${palette[i % palette.length]}-6)` }} />
             </div>
             <Text size="sm" fw={600} className="w-14 shrink-0 text-right tabular-nums">{p.rows.toLocaleString()}</Text>
+            {p.km !== undefined && <Text size="xs" c="dimmed" className="w-16 shrink-0 text-right tabular-nums">{t("{n} km", { n: fmt(p.km) })}</Text>}
           </div>
         </Group>
       ))}
@@ -240,6 +248,10 @@ function PeopleBars({ notes }: { notes: Notes }) {
       {(notes.left_out ?? 0) > 0 && (
         <Text size="sm" c="orange">{notes.left_out === 1 ? t("1 row went to no one: everyone who could take it was full.") : t("{n} rows went to no one: everyone who could take them was full.", { n: notes.left_out!.toLocaleString() })}</Text>
       )}
+      {(notes.no_place ?? 0) > 0 && (
+        <Text size="sm" c="orange">{notes.no_place === 1 ? t("1 row has no place on the map, so it isn't planned.") : t("{n} rows have no place on the map, so they aren't planned.", { n: notes.no_place!.toLocaleString() })}</Text>
+      )}
+      {(notes.warnings ?? []).map((w) => <Text key={w} size="sm" c="orange">{w}</Text>)}
     </Stack>
   );
 }
@@ -262,38 +274,59 @@ function Assigned({ r, data, notes, compact }: ShapeProps) {
   );
 }
 
-// PlanByDay shows one person's plan as a column of stops for each day.
+// PlanByDay shows one person's plan as a column of stops for each day;
+// a plan by place also shows when each stop is reached and the km driven.
 function PlanByDay({ r, data, notes, compact }: ShapeProps) {
   const { columns, rows } = data;
   const pc = find(columns, colPerson), dc = find(columns, colDay), sc = find(columns, colStop);
+  const ac = find(columns, colArrive), lc = find(columns, colLeave), kc = find(columns, colKm);
+  const routed = ac >= 0 && lc >= 0;
+  const added = Math.max(sc, ac, lc, kc);
   const people = useMemo(() => [...new Set(rows.map((row) => row[pc] ?? ""))], [rows, pc]);
   const [person, setPerson] = useState<string | null>(null);
   const who = person && people.includes(person) ? person : people[0];
   const key = find(columns, r?.key);
-  const title = key >= 0 ? key : Math.min(sc + 1, columns.length - 1);
+  const title = key >= 0 ? key : Math.min(added + 1, columns.length - 1);
   const main = find(columns, r?.main);
-  const extra = columns.map((_, i) => i).filter((i) => i > sc && i !== title && i !== main).slice(0, 2);
+  const extra = columns.map((_, i) => i).filter((i) => i > added && i !== title && i !== main).slice(0, 2);
   const days = (notes.days ?? [...new Set(rows.map((row) => row[dc] ?? ""))]).filter((d) => rows.some((row) => row[pc] === who && row[dc] === d));
+  const latC = find(columns, r?.lat), lonC = find(columns, r?.lon);
+  const mappable = routed && latC >= 0 && lonC >= 0;
+  const [view, setView] = useState("days");
   if (rows.length === 0) return <Empty>{t("No one was given any rows.")}</Empty>;
   return (
     <Stack gap="md">
       {!compact && <PeopleBars notes={notes} />}
-      <Select size="sm" w={260} label={t("Plan for")} searchable allowDeselect={false} data={people} value={who ?? null} onChange={setPerson} />
-      <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${compact ? 200 : 230}px, 1fr))` }}>
+      <Group justify="space-between" align="flex-end">
+        <Group gap="sm" align="flex-end">
+          <Select size="sm" w={260} label={t("Plan for")} searchable allowDeselect={false} data={people} value={who ?? null} onChange={setPerson} />
+          {mappable && <SegmentedControl size="sm" value={view} onChange={setView} data={[{ value: "days", label: t("Day by day") }, { value: "map", label: t("Map") }]} />}
+        </Group>
+        {routed && notes.km !== undefined && <Badge variant="light" color="teal" size="lg">{t("{n} km in all", { n: fmt(notes.km) })}</Badge>}
+      </Group>
+      {mappable && view === "map" ? (
+        <PlanMap days={days} stops={(d) => rows.filter((row) => row[pc] === who && row[dc] === d).map((row) => ({ lat: number(row[latC]) ?? 0, lon: number(row[lonC]) ?? 0, name: row[title] ?? "", arrive: row[ac] ?? "" }))}
+          start={notes.people?.find((p) => p.name === who)} />
+      ) : <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${compact ? 200 : 230}px, 1fr))` }}>
         {days.map((d) => {
           const stops = rows.filter((row) => row[pc] === who && row[dc] === d);
+          const rt = notes.routes?.find((x) => x.person === who && x.day === d);
           return (
             <Card key={d} withBorder padding="sm" radius="md">
-              <Group justify="space-between" mb={6}>
+              <Group justify="space-between" mb={6} wrap="nowrap">
                 <Text fw={650}>{dayName(d)}</Text>
                 <Badge variant="light" color="gray">{stops.length === 1 ? t("1 stop") : t("{n} stops", { n: stops.length })}</Badge>
               </Group>
+              {rt && <Text size="xs" c="dimmed" mb={6}>{t("{km} km, back by {time}", { km: fmt(rt.km), time: rt.back })}</Text>}
               <Stack gap={6}>
                 {stops.map((row, j) => (
                   <Group key={j} gap="xs" wrap="nowrap" align="flex-start">
                     <ThemeIcon size={22} radius="xl" variant="light" className="shrink-0"><Text fz={11} fw={700}>{row[sc]}</Text></ThemeIcon>
-                    <div className="min-w-0">
-                      <Text size="sm" fw={600} truncate>{row[title]}</Text>
+                    <div className="min-w-0 flex-1">
+                      <Group justify="space-between" gap={4} wrap="nowrap">
+                        <Text size="sm" fw={600} truncate>{row[title]}</Text>
+                        {routed && <Text size="xs" c="dimmed" className="shrink-0 tabular-nums">{row[ac]}</Text>}
+                      </Group>
                       <Text size="xs" c="dimmed" truncate>{[main >= 0 && main !== title ? `${columns[main]}: ${row[main]}` : "", ...extra.map((i) => row[i])].filter(Boolean).join(" · ")}</Text>
                     </div>
                   </Group>
@@ -302,7 +335,63 @@ function PlanByDay({ r, data, notes, compact }: ShapeProps) {
             </Card>
           );
         })}
+      </div>}
+    </Stack>
+  );
+}
+
+type MapStop = { lat: number; lon: number; name: string; arrive: string };
+
+// PlanMap draws one person's days as routes from where they start, north
+// up, a colour for each day.
+function PlanMap({ days, stops, start }: { days: string[]; stops: (day: string) => MapStop[]; start?: { lat?: number; lon?: number } }) {
+  const [hover, setHover] = useState<MapStop>();
+  const w = 560, h = 360;
+  const home = start?.lat || start?.lon ? { lat: start.lat ?? 0, lon: start.lon ?? 0 } : undefined;
+  const byDay = days.map((d) => ({ day: d, stops: stops(d).filter((s) => s.lat || s.lon) }));
+  const all = [...(home ? [home] : []), ...byDay.flatMap((d) => d.stops)];
+  if (all.length === 0) return <Empty>{t("No row has a place to draw.")}</Empty>;
+  const at = fitPoints(all, w, h, 24);
+  return (
+    <Stack gap="xs">
+      <div className="relative">
+        <svg viewBox={`0 0 ${w} ${h}`} className="mx-auto h-auto w-full max-w-2xl rounded-md border border-[var(--mantine-color-default-border)]" role="img" aria-label={t("Each day's route on a map")} onMouseLeave={() => setHover(undefined)}>
+          {byDay.map((d, i) => {
+            const pts = [...(home ? [home] : []), ...d.stops, ...(home ? [home] : [])];
+            const colour = `var(--mantine-color-${palette[i % palette.length]}-6)`;
+            return (
+              <g key={d.day}>
+                <polyline points={pts.map((p) => at(p).join(",")).join(" ")} fill="none" stroke={colour} strokeWidth={2} strokeLinejoin="round" opacity={0.7} />
+                {d.stops.map((s, j) => {
+                  const [x, y] = at(s);
+                  return (
+                    <g key={j} onMouseEnter={() => setHover(s)}>
+                      <circle cx={x} cy={y} r={9} fill={colour} stroke="var(--mantine-color-body)" strokeWidth={2} />
+                      <text x={x} y={y + 3.5} textAnchor="middle" fontSize={9} fontWeight={700} fill="white">{j + 1}</text>
+                    </g>
+                  );
+                })}
+              </g>
+            );
+          })}
+          {home && (() => { const [x, y] = at(home); return <rect x={x - 7} y={y - 7} width={14} height={14} rx={3} fill="var(--mantine-color-dark-6)" stroke="var(--mantine-color-body)" strokeWidth={2} />; })()}
+        </svg>
+        {hover && (
+          <div className="pointer-events-none absolute left-2 top-2 rounded-md border border-[var(--mantine-color-default-border)] bg-[var(--mantine-color-body)] px-2 py-1 text-xs shadow-sm">
+            <Text size="xs" fw={600}>{hover.name}</Text>
+            {hover.arrive && <Text size="xs">{t("Arrive {time}", { time: hover.arrive })}</Text>}
+          </div>
+        )}
       </div>
+      <Group gap="md">
+        {byDay.map((d, i) => (
+          <Group key={d.day} gap={6}>
+            <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: `var(--mantine-color-${palette[i % palette.length]}-6)` }} />
+            <Text size="xs">{dayName(d.day)}</Text>
+          </Group>
+        ))}
+      </Group>
+      <Text size="xs" c="dimmed">{home ? t("Dark square: where the day starts and ends. Lines are straight; the km count the roads.") : t("Lines are straight; the km count the roads.")}</Text>
     </Stack>
   );
 }

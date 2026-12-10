@@ -80,10 +80,16 @@ type shape struct {
 	plan solutionPlan
 	// The columns it reads, as indexes into plan.columns; -1 for unset.
 	key, main, by, groupBy, match, item, date, value int
-	keep                                             []int
-	using                                            []int
-	sums                                             []shapeSum
-	rules                                            []shapeRule
+	// A plan's columns: must go in, place, minutes, opening times, cap.
+	must, lat, lon, minutes, opens, closes, cap int
+	keep                                        []int
+	// people take an assignment's or a plan's rows: typed and from a
+	// list; warnings say what of their lists didn't fit.
+	people   []store.SolutionPerson
+	warnings []string
+	using    []int
+	sums     []shapeSum
+	rules    []shapeRule
 	// expand, for a timeline, makes the rows to ask about from the list's.
 	expand  func(rows [][]string) ([][]string, error)
 	periods []string
@@ -105,12 +111,13 @@ type shapeRule struct {
 func errShape(format string, args ...any) error { return fmt.Errorf(format, args...) }
 
 // newShape checks r against a plan's columns and makes it ready.
-func newShape(r store.SolutionResult, plan solutionPlan) (*shape, error) {
+func newShape(r store.SolutionResult, plan solutionPlan, lists map[string]extraList) (*shape, error) {
 	r.Shape = cmp.Or(r.Shape, store.ShapeTable)
 	if _, ok := shapeNames[r.Shape]; !ok {
 		return nil, errShape("%q isn't a shape a result can take", r.Shape)
 	}
-	sh := &shape{r: r, plan: plan, key: -1, main: -1, by: -1, groupBy: -1, match: -1, item: -1, date: -1, value: -1}
+	sh := &shape{r: r, plan: plan, key: -1, main: -1, by: -1, groupBy: -1, match: -1, item: -1, date: -1, value: -1,
+		must: -1, lat: -1, lon: -1, minutes: -1, opens: -1, closes: -1, cap: -1}
 	cols := plan.columns
 	find := func(name, what string, need bool) (int, error) {
 		name = strings.TrimSpace(name)
@@ -221,14 +228,17 @@ func newShape(r store.SolutionResult, plan solutionPlan) (*shape, error) {
 			sh.rules = append(sh.rules, sr)
 		}
 	case store.ShapeAssign, store.ShapePlan:
-		if len(r.People) == 0 {
+		if sh.people, sh.warnings, err = peopleOf(r, lists); err != nil {
+			return nil, err
+		}
+		if len(sh.people) == 0 {
 			return nil, errShape("Add the people who take the rows")
 		}
-		if len(r.People) > maxPeople {
+		if len(sh.people) > maxPeople {
 			return nil, errShape("Add up to %d people", maxPeople)
 		}
 		seen := map[string]bool{}
-		for _, p := range r.People {
+		for _, p := range sh.people {
 			n := strings.TrimSpace(p.Name)
 			if n == "" {
 				return nil, errShape("Give each person a name")
@@ -263,6 +273,45 @@ func newShape(r store.SolutionResult, plan solutionPlan) (*shape, error) {
 			if r.Start != "" {
 				if _, err := time.Parse(time.DateOnly, r.Start); err != nil {
 					return nil, errShape("Give the start date as YYYY-MM-DD")
+				}
+			}
+			if sh.must, err = find(r.Must, "of rows that must go in", false); err != nil {
+				return nil, err
+			}
+			if sh.cap, err = find(r.CapColumn, "to limit a day", false); err != nil {
+				return nil, err
+			}
+			if sh.cap >= 0 && (r.CapPerDay < 1 || strings.TrimSpace(r.CapValue) == "") {
+				return nil, errShape("Say which value of %s to limit, and to how many a day", r.CapColumn)
+			}
+			if r.Route {
+				if sh.lat, err = find(r.Lat, "with each row's latitude", true); err != nil {
+					return nil, err
+				}
+				if sh.lon, err = find(r.Lon, "with each row's longitude", true); err != nil {
+					return nil, err
+				}
+				// A route's places stay in its rows, so it can be drawn.
+				for _, i := range []int{sh.lat, sh.lon} {
+					if !slices.Contains(sh.keep, i) {
+						sh.keep = append(sh.keep, i)
+					}
+				}
+				slices.Sort(sh.keep)
+				if sh.minutes, err = find(r.MinutesColumn, "with each row's minutes", false); err != nil {
+					return nil, err
+				}
+				if sh.opens, err = find(r.Opens, "with when a row can start", false); err != nil {
+					return nil, err
+				}
+				if sh.closes, err = find(r.Closes, "with when a row must start by", false); err != nil {
+					return nil, err
+				}
+				if r.Minutes < 0 || r.Minutes > 24*60 {
+					return nil, errShape("Each row takes between 0 and %d minutes", 24*60)
+				}
+				if r.SpeedKmh < 0 || r.SpeedKmh > 200 || (r.RoadFactor != 0 && (r.RoadFactor < 1 || r.RoadFactor > 3)) {
+					return nil, errShape("Use a speed up to 200 km/h and roads 1 to 3 times the straight line")
 				}
 			}
 		}
@@ -747,8 +796,8 @@ type personLoad struct {
 }
 
 // assign gives rows out to people, best first, each to the matching
-// person with the fewest so far; a plan then spreads each person's rows
-// over the days.
+// person with the fewest so far; a plan spreads them over people's days
+// (planRows).
 func (sh *shape) assign(next rowSource) (shaped, error) {
 	what := "assignment"
 	if sh.r.Shape == store.ShapePlan {
@@ -758,21 +807,18 @@ func (sh *shape) assign(next rowSource) (shaped, error) {
 	if err != nil {
 		return shaped{}, err
 	}
+	if sh.r.Shape == store.ShapePlan {
+		return sh.planRows(rows)
+	}
 	if sh.by >= 0 {
 		slices.SortStableFunc(rows, sh.better)
 	}
-	people := make([]*personLoad, len(sh.r.People))
-	for i, p := range sh.r.People {
+	people := make([]*personLoad, len(sh.people))
+	for i, p := range sh.people {
 		pl := &personLoad{SolutionPerson: p, room: -1}
 		pl.Name = strings.TrimSpace(p.Name)
 		if p.Limit > 0 {
 			pl.room = p.Limit
-		}
-		if sh.r.Shape == store.ShapePlan {
-			c := sh.r.Days * sh.r.PerDay
-			if pl.room < 0 || c < pl.room {
-				pl.room = c
-			}
 		}
 		people[i] = pl
 	}
@@ -783,7 +829,7 @@ func (sh *shape) assign(next rowSource) (shaped, error) {
 			if p.room == 0 {
 				continue
 			}
-			if sh.match >= 0 && strings.TrimSpace(p.Match) != "" && !strings.EqualFold(strings.TrimSpace(p.Match), cell(h.row, sh.match)) {
+			if !sh.takes(p.SolutionPerson, h.row) {
 				continue
 			}
 			if pick == nil || len(p.rows) < len(pick.rows) {
@@ -811,16 +857,6 @@ func (sh *shape) assign(next rowSource) (shaped, error) {
 	notes["people"] = shares
 	kept := sh.keptHeader()
 	var out [][]string
-	if sh.r.Shape == store.ShapePlan {
-		days := planDays(sh.r)
-		notes["days"] = days
-		for _, p := range people {
-			for i, h := range p.rows {
-				out = append(out, append([]string{p.Name, days[i/sh.r.PerDay], strconv.Itoa(i%sh.r.PerDay + 1)}, h.cells...))
-			}
-		}
-		return shaped{header: append([]string{colPerson, colDay, colStop}, kept...), rows: sliceRows(out), key: sh.keptKey(3), notes: notes}, nil
-	}
 	for _, p := range people {
 		for _, h := range p.rows {
 			out = append(out, append([]string{p.Name}, h.cells...))

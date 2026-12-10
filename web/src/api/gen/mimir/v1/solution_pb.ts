@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mimir/v1/solution.proto.
  */
 export const file_mimir_v1_solution: GenFile = /*@__PURE__*/
-  fileDesc("ChdtaW1pci92MS9zb2x1dGlvbi5wcm90bxIIbWltaXIudjEiKAoLU29sdXRpb25QaW4SDAoEa2luZBgBIAEoCRILCgNyZWYYAiABKAkiGQoXTGlzdFNvbHV0aW9uUGluc1JlcXVlc3QiPwoYTGlzdFNvbHV0aW9uUGluc1Jlc3BvbnNlEiMKBHBpbnMYASADKAsyFS5taW1pci52MS5Tb2x1dGlvblBpbiI4ChJQaW5Tb2x1dGlvblJlcXVlc3QSIgoDcGluGAEgASgLMhUubWltaXIudjEuU29sdXRpb25QaW4iOgoTUGluU29sdXRpb25SZXNwb25zZRIjCgRwaW5zGAEgAygLMhUubWltaXIudjEuU29sdXRpb25QaW4iOgoUVW5waW5Tb2x1dGlvblJlcXVlc3QSIgoDcGluGAEgASgLMhUubWltaXIudjEuU29sdXRpb25QaW4iPAoVVW5waW5Tb2x1dGlvblJlc3BvbnNlEiMKBHBpbnMYASADKAsyFS5taW1pci52MS5Tb2x1dGlvblBpbiLsAQoQU29sdXRpb25RdWVzdGlvbhIQCghtb2RlbF9pZBgBIAEoCRINCgVsYWJlbBgCIAEoCRI4CgdtYXRjaGVzGAMgAygLMicubWltaXIudjEuU29sdXRpb25RdWVzdGlvbi5NYXRjaGVzRW50cnkSEgoKbW9kZWxfbmFtZRgEIAEoCRIPCgdhbnN3ZXJzGAUgASgJEhMKC3NvbHV0aW9uX2lkGAYgASgJEhMKC2ZvcmVjYXN0X2lkGAcgASgJGi4KDE1hdGNoZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIkgKDFNvbHV0aW9uUnVsZRINCgVsYWJlbBgBIAEoCRIOCgZjb2x1bW4YAiABKAkSCgoCb3AYAyABKAkSDQoFdmFsdWUYBCABKAkiZwoPU29sdXRpb25Db21iaW5lEgwKBG5hbWUYASABKAkSDAoEbWF0aBgCIAEoCRIlCgVydWxlcxgDIAMoCzIWLm1pbWlyLnYxLlNvbHV0aW9uUnVsZRIRCglvdGhlcndpc2UYBCABKAkilQEKDVNvbHV0aW9uU3RlcHMSLQoJcXVlc3Rpb25zGAEgAygLMhoubWltaXIudjEuU29sdXRpb25RdWVzdGlvbhIrCghjb21iaW5lcxgCIAMoCzIZLm1pbWlyLnYxLlNvbHV0aW9uQ29tYmluZRIoCgZyZXN1bHQYAyABKAsyGC5taW1pci52MS5Tb2x1dGlvblJlc3VsdCK5AwoOU29sdXRpb25SZXN1bHQSDQoFc2hhcGUYASABKAkSCwoDa2V5GAIgASgJEgwKBG1haW4YAyABKAkSDAoEa2VlcBgEIAMoCRIKCgJieRgFIAEoCRIRCglhc2NlbmRpbmcYBiABKAgSCwoDdG9wGAcgASgFEhAKCGdyb3VwX2J5GAggASgJEiMKBHN1bXMYCSADKAsyFS5taW1pci52MS5Tb2x1dGlvblN1bRIlCgVydWxlcxgKIAMoCzIWLm1pbWlyLnYxLlNvbHV0aW9uUnVsZRIoCgZwZW9wbGUYCyADKAsyGC5taW1pci52MS5Tb2x1dGlvblBlcnNvbhIUCgxtYXRjaF9jb2x1bW4YDCABKAkSDQoFc3RhcnQYDSABKAkSDAoEZGF5cxgOIAEoBRIQCgh3ZWVrZGF5cxgPIAMoBRIPCgdwZXJfZGF5GBAgASgFEgwKBGl0ZW0YESABKAkSDAoEZGF0ZRgSIAEoCRINCgVldmVyeRgTIAEoCRINCgVhaGVhZBgUIAEoBRINCgV2YWx1ZRgVIAEoCRINCgVjb3VudBgWIAEoBRINCgV1c2luZxgXIAMoCSI4CgtTb2x1dGlvblN1bRIMCgRuYW1lGAEgASgJEgsKA2hvdxgCIAEoCRIOCgZjb2x1bW4YAyABKAkiPAoOU29sdXRpb25QZXJzb24SDAoEbmFtZRgBIAEoCRINCgVtYXRjaBgCIAEoCRINCgVsaW1pdBgDIAEoBSKWAwoLU29sdXRpb25SdW4SCgoCaWQYASABKAkSEwoLc29sdXRpb25faWQYAiABKAkSDgoGc291cmNlGAMgASgJEiMKBnN0YXR1cxgEIAEoDjITLm1pbWlyLnYxLkpvYlN0YXR1cxINCgVlcnJvchgFIAEoCRIMCgRyb3dzGAYgASgDEgwKBGRvbmUYByABKAMSDgoGZmFpbGVkGAggASgDEg8KB2NvbHVtbnMYCSADKAkSDwoHcmVzdWx0cxgKIAEoAxIMCgRrZXlzGAsgASgDEhQKDHJlc3VsdF9ieXRlcxgMIAEoAxINCgVub3RlcxgNIAEoCRISCgpjcmVhdGVkX2J5GA4gASgJEi8KC2NyZWF0ZV90aW1lGA8gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpzdGFydF90aW1lGBAgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRfdGltZRgRIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAi2wIKCFNvbHV0aW9uEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDQoFYWJvdXQYAyABKAkSDgoGc291cmNlGAQgASgJEhUKDXNvdXJjZV9kZXRhaWwYBSABKAkSEgoKZGF0YXNldF9pZBgGIAEoCRIVCg1jb25uZWN0aW9uX2lkGBYgASgJEg0KBXF1ZXJ5GBcgASgJEiYKBXN0ZXBzGAcgASgLMhcubWltaXIudjEuU29sdXRpb25TdGVwcxISCgpjcmVhdGVkX2J5GA8gASgJEi8KC2NyZWF0ZV90aW1lGBAgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIlCgZsYXRlc3QYFCABKAsyFS5taW1pci52MS5Tb2x1dGlvblJ1bhIlCgZyZXN1bHQYFSABKAsyFS5taW1pci52MS5Tb2x1dGlvblJ1bkoECAgQD0oECBEQFCJoCgxTb2x1dGlvblJvd3MSCwoDY3N2GAEgASgMEhIKCmRhdGFzZXRfaWQYAiABKAkSKAoKY29ubmVjdGlvbhgDIAEoCzIULm1pbWlyLnYxLkNvbm5lY3Rpb24SDQoFcXVlcnkYBCABKAkiFgoUTGlzdFNvbHV0aW9uc1JlcXVlc3QiPgoVTGlzdFNvbHV0aW9uc1Jlc3BvbnNlEiUKCXNvbHV0aW9ucxgBIAMoCzISLm1pbWlyLnYxLlNvbHV0aW9uIiAKEkdldFNvbHV0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCSJaChNHZXRTb2x1dGlvblJlc3BvbnNlEiQKCHNvbHV0aW9uGAEgASgLMhIubWltaXIudjEuU29sdXRpb24SHQoGc2FtcGxlGAIgAygLMg0ubWltaXIudjEuUm93IpABChRDaGVja1NvbHV0aW9uUmVxdWVzdBIkCgRyb3dzGAEgASgLMhYubWltaXIudjEuU29sdXRpb25Sb3dzEhMKC3NvbHV0aW9uX2lkGAMgASgJEhEKCW1vZGVsX2lkcxgCIAMoCRIUCgxzb2x1dGlvbl9pZHMYBCADKAkSFAoMZm9yZWNhc3RfaWRzGAUgAygJIrwBCghNb2RlbEZpdBIMCgRraW5kGAogASgJEhAKCG1vZGVsX2lkGAEgASgJEhIKCm1vZGVsX25hbWUYAiABKAkSDAoEZml0cxgDIAEoCBILCgN3aHkYBCABKAkSDQoFcmVhZHMYBSADKAkSDQoFZm91bmQYBiADKAkSDwoHbWlzc2luZxgHIAMoCRITCgtzdWdnZXN0aW9ucxgIIAMoCRIPCgdhbnN3ZXJzGAkgASgJEgwKBGFkZHMYCyADKAkiZwoVQ2hlY2tTb2x1dGlvblJlc3BvbnNlEg8KB2NvbHVtbnMYASADKAkSDAoEcm93cxgCIAEoAxIgCgRmaXRzGAMgAygLMhIubWltaXIudjEuTW9kZWxGaXQSDQoFZmlyc3QYBCADKAkidwoSVHJ5U29sdXRpb25SZXF1ZXN0EiQKBHJvd3MYASABKAsyFi5taW1pci52MS5Tb2x1dGlvblJvd3MSEwoLc29sdXRpb25faWQYAyABKAkSJgoFc3RlcHMYAiABKAsyFy5taW1pci52MS5Tb2x1dGlvblN0ZXBzIpgBChNUcnlTb2x1dGlvblJlc3BvbnNlEg8KB2NvbHVtbnMYASADKAkSGwoEcm93cxgCIAMoCzINLm1pbWlyLnYxLlJvdxINCgVhZGRlZBgDIAEoBRIWCg5yZXN1bHRfY29sdW1ucxgEIAMoCRIdCgZyZXN1bHQYBSADKAsyDS5taW1pci52MS5Sb3cSDQoFbm90ZXMYBiABKAkiggEKFUNyZWF0ZVNvbHV0aW9uUmVxdWVzdBIMCgRuYW1lGAEgASgJEg0KBWFib3V0GAIgASgJEiQKBHJvd3MYAyABKAsyFi5taW1pci52MS5Tb2x1dGlvblJvd3MSJgoFc3RlcHMYBCABKAsyFy5taW1pci52MS5Tb2x1dGlvblN0ZXBzIj4KFkNyZWF0ZVNvbHV0aW9uUmVzcG9uc2USJAoIc29sdXRpb24YASABKAsyEi5taW1pci52MS5Tb2x1dGlvbiKOAQoVVXBkYXRlU29sdXRpb25SZXF1ZXN0EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDQoFYWJvdXQYAyABKAkSJAoEcm93cxgEIAEoCzIWLm1pbWlyLnYxLlNvbHV0aW9uUm93cxImCgVzdGVwcxgFIAEoCzIXLm1pbWlyLnYxLlNvbHV0aW9uU3RlcHMiPgoWVXBkYXRlU29sdXRpb25SZXNwb25zZRIkCghzb2x1dGlvbhgBIAEoCzISLm1pbWlyLnYxLlNvbHV0aW9uIiAKElJ1blNvbHV0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCSJfChNSdW5Tb2x1dGlvblJlc3BvbnNlEiQKCHNvbHV0aW9uGAEgASgLMhIubWltaXIudjEuU29sdXRpb24SIgoDcnVuGAIgASgLMhUubWltaXIudjEuU29sdXRpb25SdW4iIwoVQ2FuY2VsU29sdXRpb25SZXF1ZXN0EgoKAmlkGAEgASgJIj4KFkNhbmNlbFNvbHV0aW9uUmVzcG9uc2USJAoIc29sdXRpb24YASABKAsyEi5taW1pci52MS5Tb2x1dGlvbiIjChVEZWxldGVTb2x1dGlvblJlcXVlc3QSCgoCaWQYASABKAkiGAoWRGVsZXRlU29sdXRpb25SZXNwb25zZSIlChdMaXN0U29sdXRpb25SdW5zUmVxdWVzdBIKCgJpZBgBIAEoCSI/ChhMaXN0U29sdXRpb25SdW5zUmVzcG9uc2USIwoEcnVucxgBIAMoCzIVLm1pbWlyLnYxLlNvbHV0aW9uUnVuIjMKF1N0YXJ0U29sdXRpb25SdW5SZXF1ZXN0EgoKAmlkGAEgASgJEgwKBGZpbGUYAiABKAwiPgoYU3RhcnRTb2x1dGlvblJ1blJlc3BvbnNlEiIKA3J1bhgBIAEoCzIVLm1pbWlyLnYxLlNvbHV0aW9uUnVuIiMKFUdldFNvbHV0aW9uUnVuUmVxdWVzdBIKCgJpZBgBIAEoCSI8ChZHZXRTb2x1dGlvblJ1blJlc3BvbnNlEiIKA3J1bhgBIAEoCzIVLm1pbWlyLnYxLlNvbHV0aW9uUnVuIjEKFUxvb2t1cFNvbHV0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgRrZXlzGAIgAygJIocBChZMb29rdXBTb2x1dGlvblJlc3BvbnNlEg8KB2NvbHVtbnMYASADKAkSJwoFZm91bmQYAiADKAsyGC5taW1pci52MS5Tb2x1dGlvbkxvb2t1cBIPCgdtaXNzaW5nGAMgAygJEiIKA3J1bhgEIAEoCzIVLm1pbWlyLnYxLlNvbHV0aW9uUnVuIkQKDlNvbHV0aW9uTG9va3VwEgsKA2tleRgBIAEoCRIlCgRyb3dzGAIgAygLMhcubWltaXIudjEuU29sdXRpb25JbnB1dCJKChVBbnN3ZXJTb2x1dGlvblJlcXVlc3QSCgoCaWQYASABKAkSJQoEcm93cxgCIAMoCzIXLm1pbWlyLnYxLlNvbHV0aW9uSW5wdXQicwoNU29sdXRpb25JbnB1dBIzCgZmaWVsZHMYASADKAsyIy5taW1pci52MS5Tb2x1dGlvbklucHV0LkZpZWxkc0VudHJ5Gi0KC0ZpZWxkc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiYgoWQW5zd2VyU29sdXRpb25SZXNwb25zZRIPCgdjb2x1bW5zGAEgAygJEgwKBG1haW4YAyABKAkSKQoHYW5zd2VycxgCIAMoCzIYLm1pbWlyLnYxLlNvbHV0aW9uQW5zd2VyIoYBCg5Tb2x1dGlvbkFuc3dlchI0CgZ2YWx1ZXMYASADKAsyJC5taW1pci52MS5Tb2x1dGlvbkFuc3dlci5WYWx1ZXNFbnRyeRIPCgdwcm9ibGVtGAIgASgJGi0KC1ZhbHVlc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEyuQsKD1NvbHV0aW9uU2VydmljZRJVCg1MaXN0U29sdXRpb25zEh4ubWltaXIudjEuTGlzdFNvbHV0aW9uc1JlcXVlc3QaHy5taW1pci52MS5MaXN0U29sdXRpb25zUmVzcG9uc2UiA5ACARJPCgtHZXRTb2x1dGlvbhIcLm1pbWlyLnYxLkdldFNvbHV0aW9uUmVxdWVzdBodLm1pbWlyLnYxLkdldFNvbHV0aW9uUmVzcG9uc2UiA5ACARJQCg1DaGVja1NvbHV0aW9uEh4ubWltaXIudjEuQ2hlY2tTb2x1dGlvblJlcXVlc3QaHy5taW1pci52MS5DaGVja1NvbHV0aW9uUmVzcG9uc2USSgoLVHJ5U29sdXRpb24SHC5taW1pci52MS5UcnlTb2x1dGlvblJlcXVlc3QaHS5taW1pci52MS5UcnlTb2x1dGlvblJlc3BvbnNlElMKDkNyZWF0ZVNvbHV0aW9uEh8ubWltaXIudjEuQ3JlYXRlU29sdXRpb25SZXF1ZXN0GiAubWltaXIudjEuQ3JlYXRlU29sdXRpb25SZXNwb25zZRJTCg5VcGRhdGVTb2x1dGlvbhIfLm1pbWlyLnYxLlVwZGF0ZVNvbHV0aW9uUmVxdWVzdBogLm1pbWlyLnYxLlVwZGF0ZVNvbHV0aW9uUmVzcG9uc2USSgoLUnVuU29sdXRpb24SHC5taW1pci52MS5SdW5Tb2x1dGlvblJlcXVlc3QaHS5taW1pci52MS5SdW5Tb2x1dGlvblJlc3BvbnNlElMKDkNhbmNlbFNvbHV0aW9uEh8ubWltaXIudjEuQ2FuY2VsU29sdXRpb25SZXF1ZXN0GiAubWltaXIudjEuQ2FuY2VsU29sdXRpb25SZXNwb25zZRJeChBMaXN0U29sdXRpb25SdW5zEiEubWltaXIudjEuTGlzdFNvbHV0aW9uUnVuc1JlcXVlc3QaIi5taW1pci52MS5MaXN0U29sdXRpb25SdW5zUmVzcG9uc2UiA5ACARJZChBTdGFydFNvbHV0aW9uUnVuEiEubWltaXIudjEuU3RhcnRTb2x1dGlvblJ1blJlcXVlc3QaIi5taW1pci52MS5TdGFydFNvbHV0aW9uUnVuUmVzcG9uc2USWAoOR2V0U29sdXRpb25SdW4SHy5taW1pci52MS5HZXRTb2x1dGlvblJ1blJlcXVlc3QaIC5taW1pci52MS5HZXRTb2x1dGlvblJ1blJlc3BvbnNlIgOQAgESWAoOTG9va3VwU29sdXRpb24SHy5taW1pci52MS5Mb29rdXBTb2x1dGlvblJlcXVlc3QaIC5taW1pci52MS5Mb29rdXBTb2x1dGlvblJlc3BvbnNlIgOQAgESUwoORGVsZXRlU29sdXRpb24SHy5taW1pci52MS5EZWxldGVTb2x1dGlvblJlcXVlc3QaIC5taW1pci52MS5EZWxldGVTb2x1dGlvblJlc3BvbnNlElMKDkFuc3dlclNvbHV0aW9uEh8ubWltaXIudjEuQW5zd2VyU29sdXRpb25SZXF1ZXN0GiAubWltaXIudjEuQW5zd2VyU29sdXRpb25SZXNwb25zZRJeChBMaXN0U29sdXRpb25QaW5zEiEubWltaXIudjEuTGlzdFNvbHV0aW9uUGluc1JlcXVlc3QaIi5taW1pci52MS5MaXN0U29sdXRpb25QaW5zUmVzcG9uc2UiA5ACARJKCgtQaW5Tb2x1dGlvbhIcLm1pbWlyLnYxLlBpblNvbHV0aW9uUmVxdWVzdBodLm1pbWlyLnYxLlBpblNvbHV0aW9uUmVzcG9uc2USUAoNVW5waW5Tb2x1dGlvbhIeLm1pbWlyLnYxLlVucGluU29sdXRpb25SZXF1ZXN0Gh8ubWltaXIudjEuVW5waW5Tb2x1dGlvblJlc3BvbnNlQjdaNWdpdGh1Yi5jb20vZ3NvdWx0YW4vbWltaXItc2VydmVyL2dlbi9taW1pci92MTttaW1pcnYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_mimir_v1_training]);
+  fileDesc("ChdtaW1pci92MS9zb2x1dGlvbi5wcm90bxIIbWltaXIudjEiKAoLU29sdXRpb25QaW4SDAoEa2luZBgBIAEoCRILCgNyZWYYAiABKAkiGQoXTGlzdFNvbHV0aW9uUGluc1JlcXVlc3QiPwoYTGlzdFNvbHV0aW9uUGluc1Jlc3BvbnNlEiMKBHBpbnMYASADKAsyFS5taW1pci52MS5Tb2x1dGlvblBpbiI4ChJQaW5Tb2x1dGlvblJlcXVlc3QSIgoDcGluGAEgASgLMhUubWltaXIudjEuU29sdXRpb25QaW4iOgoTUGluU29sdXRpb25SZXNwb25zZRIjCgRwaW5zGAEgAygLMhUubWltaXIudjEuU29sdXRpb25QaW4iOgoUVW5waW5Tb2x1dGlvblJlcXVlc3QSIgoDcGluGAEgASgLMhUubWltaXIudjEuU29sdXRpb25QaW4iPAoVVW5waW5Tb2x1dGlvblJlc3BvbnNlEiMKBHBpbnMYASADKAsyFS5taW1pci52MS5Tb2x1dGlvblBpbiLsAQoQU29sdXRpb25RdWVzdGlvbhIQCghtb2RlbF9pZBgBIAEoCRINCgVsYWJlbBgCIAEoCRI4CgdtYXRjaGVzGAMgAygLMicubWltaXIudjEuU29sdXRpb25RdWVzdGlvbi5NYXRjaGVzRW50cnkSEgoKbW9kZWxfbmFtZRgEIAEoCRIPCgdhbnN3ZXJzGAUgASgJEhMKC3NvbHV0aW9uX2lkGAYgASgJEhMKC2ZvcmVjYXN0X2lkGAcgASgJGi4KDE1hdGNoZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIkgKDFNvbHV0aW9uUnVsZRINCgVsYWJlbBgBIAEoCRIOCgZjb2x1bW4YAiABKAkSCgoCb3AYAyABKAkSDQoFdmFsdWUYBCABKAkiZwoPU29sdXRpb25Db21iaW5lEgwKBG5hbWUYASABKAkSDAoEbWF0aBgCIAEoCRIlCgVydWxlcxgDIAMoCzIWLm1pbWlyLnYxLlNvbHV0aW9uUnVsZRIRCglvdGhlcndpc2UYBCABKAkijgEKDFNvbHV0aW9uTGlzdBIMCgRuYW1lGAEgASgJEiQKBHJvd3MYAiABKAsyFi5taW1pci52MS5Tb2x1dGlvblJvd3MSDgoGc291cmNlGAMgASgJEhUKDXNvdXJjZV9kZXRhaWwYBCABKAkSDwoHY29sdW1ucxgFIAMoCRISCgpyb3dzX2NvdW50GAYgASgDImAKEFNvbHV0aW9uU2NoZWR1bGUSDQoFZXZlcnkYASABKAkSCgoCYXQYAiABKAkSDwoHd2Vla2RheRgDIAEoBRIRCgl0aW1lX3pvbmUYBCABKAkSDQoFYWZ0ZXIYBSABKAkiKQoLU29sdXRpb25BZGQSDAoEbGlzdBgBIAEoCRIMCgRraW5kGAIgASgJIqICCg1Tb2x1dGlvblN0ZXBzEiUKBWxpc3RzGAQgAygLMhYubWltaXIudjEuU29sdXRpb25MaXN0EiwKCHNjaGVkdWxlGAUgASgLMhoubWltaXIudjEuU29sdXRpb25TY2hlZHVsZRIjCgRhZGRzGAYgAygLMhUubWltaXIudjEuU29sdXRpb25BZGQSEQoJbWFpbl9raW5kGAcgASgJEi0KCXF1ZXN0aW9ucxgBIAMoCzIaLm1pbWlyLnYxLlNvbHV0aW9uUXVlc3Rpb24SKwoIY29tYmluZXMYAiADKAsyGS5taW1pci52MS5Tb2x1dGlvbkNvbWJpbmUSKAoGcmVzdWx0GAMgASgLMhgubWltaXIudjEuU29sdXRpb25SZXN1bHQioQcKDlNvbHV0aW9uUmVzdWx0Eg0KBXNoYXBlGAEgASgJEgsKA2tleRgCIAEoCRIMCgRtYWluGAMgASgJEgwKBGtlZXAYBCADKAkSCgoCYnkYBSABKAkSEQoJYXNjZW5kaW5nGAYgASgIEgsKA3RvcBgHIAEoBRIQCghncm91cF9ieRgIIAEoCRIjCgRzdW1zGAkgAygLMhUubWltaXIudjEuU29sdXRpb25TdW0SJQoFcnVsZXMYCiADKAsyFi5taW1pci52MS5Tb2x1dGlvblJ1bGUSKAoGcGVvcGxlGAsgAygLMhgubWltaXIudjEuU29sdXRpb25QZXJzb24SFAoMbWF0Y2hfY29sdW1uGAwgASgJEg0KBXN0YXJ0GA0gASgJEgwKBGRheXMYDiABKAUSEAoId2Vla2RheXMYDyADKAUSDwoHcGVyX2RheRgQIAEoBRIMCgRpdGVtGBEgASgJEgwKBGRhdGUYEiABKAkSDQoFZXZlcnkYEyABKAkSDQoFYWhlYWQYFCABKAUSDQoFdmFsdWUYFSABKAkSDQoFY291bnQYFiABKAUSDQoFdXNpbmcYFyADKAkSEwoLcGVvcGxlX2xpc3QYGCABKAkSEwoLcGVvcGxlX25hbWUYGSABKAkSFAoMcGVvcGxlX21hdGNoGBogASgJEhIKCnBlb3BsZV9sYXQYGyABKAkSEgoKcGVvcGxlX2xvbhgcIAEoCRIUCgxwZW9wbGVfc3RhcnQYHSABKAkSEgoKcGVvcGxlX2VuZBgeIAEoCRIUCgxwZW9wbGVfbGltaXQYHyABKAkSFQoNZGF5c19vZmZfbGlzdBggIAEoCRIXCg9kYXlzX29mZl9wZXJzb24YISABKAkSFQoNZGF5c19vZmZfZGF0ZRgiIAEoCRIUCgxkYXlzX29mZl9lbmQYKyABKAkSDAoEbXVzdBgnIAEoCRINCgVyb3V0ZRgoIAEoCBILCgNsYXQYIyABKAkSCwoDbG9uGCQgASgJEg8KB21pbnV0ZXMYJSABKAUSFgoObWludXRlc19jb2x1bW4YJiABKAkSDQoFb3BlbnMYLCABKAkSDgoGY2xvc2VzGC0gASgJEhEKCXNwZWVkX2ttaBgpIAEoARITCgtyb2FkX2ZhY3RvchgqIAEoARISCgpjYXBfY29sdW1uGC4gASgJEhEKCWNhcF92YWx1ZRgvIAEoCRITCgtjYXBfcGVyX2RheRgwIAEoBSI4CgtTb2x1dGlvblN1bRIMCgRuYW1lGAEgASgJEgsKA2hvdxgCIAEoCRIOCgZjb2x1bW4YAyABKAkifwoOU29sdXRpb25QZXJzb24SDAoEbmFtZRgBIAEoCRINCgVtYXRjaBgCIAEoCRINCgVsaW1pdBgDIAEoBRILCgNvZmYYBCADKAkSCwoDbGF0GAUgASgBEgsKA2xvbhgGIAEoARINCgVzdGFydBgHIAEoCRILCgNlbmQYCCABKAkilgMKC1NvbHV0aW9uUnVuEgoKAmlkGAEgASgJEhMKC3NvbHV0aW9uX2lkGAIgASgJEg4KBnNvdXJjZRgDIAEoCRIjCgZzdGF0dXMYBCABKA4yEy5taW1pci52MS5Kb2JTdGF0dXMSDQoFZXJyb3IYBSABKAkSDAoEcm93cxgGIAEoAxIMCgRkb25lGAcgASgDEg4KBmZhaWxlZBgIIAEoAxIPCgdjb2x1bW5zGAkgAygJEg8KB3Jlc3VsdHMYCiABKAMSDAoEa2V5cxgLIAEoAxIUCgxyZXN1bHRfYnl0ZXMYDCABKAMSDQoFbm90ZXMYDSABKAkSEgoKY3JlYXRlZF9ieRgOIAEoCRIvCgtjcmVhdGVfdGltZRgPIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKc3RhcnRfdGltZRgQIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kX3RpbWUYESABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wItsCCghTb2x1dGlvbhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBWFib3V0GAMgASgJEg4KBnNvdXJjZRgEIAEoCRIVCg1zb3VyY2VfZGV0YWlsGAUgASgJEhIKCmRhdGFzZXRfaWQYBiABKAkSFQoNY29ubmVjdGlvbl9pZBgWIAEoCRINCgVxdWVyeRgXIAEoCRImCgVzdGVwcxgHIAEoCzIXLm1pbWlyLnYxLlNvbHV0aW9uU3RlcHMSEgoKY3JlYXRlZF9ieRgPIAEoCRIvCgtjcmVhdGVfdGltZRgQIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASJQoGbGF0ZXN0GBQgASgLMhUubWltaXIudjEuU29sdXRpb25SdW4SJQoGcmVzdWx0GBUgASgLMhUubWltaXIudjEuU29sdXRpb25SdW5KBAgIEA9KBAgREBQifQoMU29sdXRpb25Sb3dzEgsKA2NzdhgBIAEoDBISCgpkYXRhc2V0X2lkGAIgASgJEigKCmNvbm5lY3Rpb24YAyABKAsyFC5taW1pci52MS5Db25uZWN0aW9uEg0KBXF1ZXJ5GAQgASgJEhMKC3NvbHV0aW9uX2lkGAUgASgJIhYKFExpc3RTb2x1dGlvbnNSZXF1ZXN0Ij4KFUxpc3RTb2x1dGlvbnNSZXNwb25zZRIlCglzb2x1dGlvbnMYASADKAsyEi5taW1pci52MS5Tb2x1dGlvbiIgChJHZXRTb2x1dGlvblJlcXVlc3QSCgoCaWQYASABKAkiWgoTR2V0U29sdXRpb25SZXNwb25zZRIkCghzb2x1dGlvbhgBIAEoCzISLm1pbWlyLnYxLlNvbHV0aW9uEh0KBnNhbXBsZRgCIAMoCzINLm1pbWlyLnYxLlJvdyKQAQoUQ2hlY2tTb2x1dGlvblJlcXVlc3QSJAoEcm93cxgBIAEoCzIWLm1pbWlyLnYxLlNvbHV0aW9uUm93cxITCgtzb2x1dGlvbl9pZBgDIAEoCRIRCgltb2RlbF9pZHMYAiADKAkSFAoMc29sdXRpb25faWRzGAQgAygJEhQKDGZvcmVjYXN0X2lkcxgFIAMoCSK8AQoITW9kZWxGaXQSDAoEa2luZBgKIAEoCRIQCghtb2RlbF9pZBgBIAEoCRISCgptb2RlbF9uYW1lGAIgASgJEgwKBGZpdHMYAyABKAgSCwoDd2h5GAQgASgJEg0KBXJlYWRzGAUgAygJEg0KBWZvdW5kGAYgAygJEg8KB21pc3NpbmcYByADKAkSEwoLc3VnZ2VzdGlvbnMYCCADKAkSDwoHYW5zd2VycxgJIAEoCRIMCgRhZGRzGAsgAygJImcKFUNoZWNrU29sdXRpb25SZXNwb25zZRIPCgdjb2x1bW5zGAEgAygJEgwKBHJvd3MYAiABKAMSIAoEZml0cxgDIAMoCzISLm1pbWlyLnYxLk1vZGVsRml0Eg0KBWZpcnN0GAQgAygJIncKElRyeVNvbHV0aW9uUmVxdWVzdBIkCgRyb3dzGAEgASgLMhYubWltaXIudjEuU29sdXRpb25Sb3dzEhMKC3NvbHV0aW9uX2lkGAMgASgJEiYKBXN0ZXBzGAIgASgLMhcubWltaXIudjEuU29sdXRpb25TdGVwcyKYAQoTVHJ5U29sdXRpb25SZXNwb25zZRIPCgdjb2x1bW5zGAEgAygJEhsKBHJvd3MYAiADKAsyDS5taW1pci52MS5Sb3cSDQoFYWRkZWQYAyABKAUSFgoOcmVzdWx0X2NvbHVtbnMYBCADKAkSHQoGcmVzdWx0GAUgAygLMg0ubWltaXIudjEuUm93Eg0KBW5vdGVzGAYgASgJIoIBChVDcmVhdGVTb2x1dGlvblJlcXVlc3QSDAoEbmFtZRgBIAEoCRINCgVhYm91dBgCIAEoCRIkCgRyb3dzGAMgASgLMhYubWltaXIudjEuU29sdXRpb25Sb3dzEiYKBXN0ZXBzGAQgASgLMhcubWltaXIudjEuU29sdXRpb25TdGVwcyI+ChZDcmVhdGVTb2x1dGlvblJlc3BvbnNlEiQKCHNvbHV0aW9uGAEgASgLMhIubWltaXIudjEuU29sdXRpb24ijgEKFVVwZGF0ZVNvbHV0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBWFib3V0GAMgASgJEiQKBHJvd3MYBCABKAsyFi5taW1pci52MS5Tb2x1dGlvblJvd3MSJgoFc3RlcHMYBSABKAsyFy5taW1pci52MS5Tb2x1dGlvblN0ZXBzIj4KFlVwZGF0ZVNvbHV0aW9uUmVzcG9uc2USJAoIc29sdXRpb24YASABKAsyEi5taW1pci52MS5Tb2x1dGlvbiIgChJSdW5Tb2x1dGlvblJlcXVlc3QSCgoCaWQYASABKAkiXwoTUnVuU29sdXRpb25SZXNwb25zZRIkCghzb2x1dGlvbhgBIAEoCzISLm1pbWlyLnYxLlNvbHV0aW9uEiIKA3J1bhgCIAEoCzIVLm1pbWlyLnYxLlNvbHV0aW9uUnVuIiMKFUNhbmNlbFNvbHV0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCSI+ChZDYW5jZWxTb2x1dGlvblJlc3BvbnNlEiQKCHNvbHV0aW9uGAEgASgLMhIubWltaXIudjEuU29sdXRpb24iIwoVRGVsZXRlU29sdXRpb25SZXF1ZXN0EgoKAmlkGAEgASgJIhgKFkRlbGV0ZVNvbHV0aW9uUmVzcG9uc2UiJQoXTGlzdFNvbHV0aW9uUnVuc1JlcXVlc3QSCgoCaWQYASABKAkiPwoYTGlzdFNvbHV0aW9uUnVuc1Jlc3BvbnNlEiMKBHJ1bnMYASADKAsyFS5taW1pci52MS5Tb2x1dGlvblJ1biIzChdTdGFydFNvbHV0aW9uUnVuUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgRmaWxlGAIgASgMIj4KGFN0YXJ0U29sdXRpb25SdW5SZXNwb25zZRIiCgNydW4YASABKAsyFS5taW1pci52MS5Tb2x1dGlvblJ1biIjChVHZXRTb2x1dGlvblJ1blJlcXVlc3QSCgoCaWQYASABKAkiPAoWR2V0U29sdXRpb25SdW5SZXNwb25zZRIiCgNydW4YASABKAsyFS5taW1pci52MS5Tb2x1dGlvblJ1biIxChVMb29rdXBTb2x1dGlvblJlcXVlc3QSCgoCaWQYASABKAkSDAoEa2V5cxgCIAMoCSKHAQoWTG9va3VwU29sdXRpb25SZXNwb25zZRIPCgdjb2x1bW5zGAEgAygJEicKBWZvdW5kGAIgAygLMhgubWltaXIudjEuU29sdXRpb25Mb29rdXASDwoHbWlzc2luZxgDIAMoCRIiCgNydW4YBCABKAsyFS5taW1pci52MS5Tb2x1dGlvblJ1biJECg5Tb2x1dGlvbkxvb2t1cBILCgNrZXkYASABKAkSJQoEcm93cxgCIAMoCzIXLm1pbWlyLnYxLlNvbHV0aW9uSW5wdXQiSgoVQW5zd2VyU29sdXRpb25SZXF1ZXN0EgoKAmlkGAEgASgJEiUKBHJvd3MYAiADKAsyFy5taW1pci52MS5Tb2x1dGlvbklucHV0InMKDVNvbHV0aW9uSW5wdXQSMwoGZmllbGRzGAEgAygLMiMubWltaXIudjEuU29sdXRpb25JbnB1dC5GaWVsZHNFbnRyeRotCgtGaWVsZHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBImIKFkFuc3dlclNvbHV0aW9uUmVzcG9uc2USDwoHY29sdW1ucxgBIAMoCRIMCgRtYWluGAMgASgJEikKB2Fuc3dlcnMYAiADKAsyGC5taW1pci52MS5Tb2x1dGlvbkFuc3dlciKGAQoOU29sdXRpb25BbnN3ZXISNAoGdmFsdWVzGAEgAygLMiQubWltaXIudjEuU29sdXRpb25BbnN3ZXIuVmFsdWVzRW50cnkSDwoHcHJvYmxlbRgCIAEoCRotCgtWYWx1ZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBMrkLCg9Tb2x1dGlvblNlcnZpY2USVQoNTGlzdFNvbHV0aW9ucxIeLm1pbWlyLnYxLkxpc3RTb2x1dGlvbnNSZXF1ZXN0Gh8ubWltaXIudjEuTGlzdFNvbHV0aW9uc1Jlc3BvbnNlIgOQAgESTwoLR2V0U29sdXRpb24SHC5taW1pci52MS5HZXRTb2x1dGlvblJlcXVlc3QaHS5taW1pci52MS5HZXRTb2x1dGlvblJlc3BvbnNlIgOQAgESUAoNQ2hlY2tTb2x1dGlvbhIeLm1pbWlyLnYxLkNoZWNrU29sdXRpb25SZXF1ZXN0Gh8ubWltaXIudjEuQ2hlY2tTb2x1dGlvblJlc3BvbnNlEkoKC1RyeVNvbHV0aW9uEhwubWltaXIudjEuVHJ5U29sdXRpb25SZXF1ZXN0Gh0ubWltaXIudjEuVHJ5U29sdXRpb25SZXNwb25zZRJTCg5DcmVhdGVTb2x1dGlvbhIfLm1pbWlyLnYxLkNyZWF0ZVNvbHV0aW9uUmVxdWVzdBogLm1pbWlyLnYxLkNyZWF0ZVNvbHV0aW9uUmVzcG9uc2USUwoOVXBkYXRlU29sdXRpb24SHy5taW1pci52MS5VcGRhdGVTb2x1dGlvblJlcXVlc3QaIC5taW1pci52MS5VcGRhdGVTb2x1dGlvblJlc3BvbnNlEkoKC1J1blNvbHV0aW9uEhwubWltaXIudjEuUnVuU29sdXRpb25SZXF1ZXN0Gh0ubWltaXIudjEuUnVuU29sdXRpb25SZXNwb25zZRJTCg5DYW5jZWxTb2x1dGlvbhIfLm1pbWlyLnYxLkNhbmNlbFNvbHV0aW9uUmVxdWVzdBogLm1pbWlyLnYxLkNhbmNlbFNvbHV0aW9uUmVzcG9uc2USXgoQTGlzdFNvbHV0aW9uUnVucxIhLm1pbWlyLnYxLkxpc3RTb2x1dGlvblJ1bnNSZXF1ZXN0GiIubWltaXIudjEuTGlzdFNvbHV0aW9uUnVuc1Jlc3BvbnNlIgOQAgESWQoQU3RhcnRTb2x1dGlvblJ1bhIhLm1pbWlyLnYxLlN0YXJ0U29sdXRpb25SdW5SZXF1ZXN0GiIubWltaXIudjEuU3RhcnRTb2x1dGlvblJ1blJlc3BvbnNlElgKDkdldFNvbHV0aW9uUnVuEh8ubWltaXIudjEuR2V0U29sdXRpb25SdW5SZXF1ZXN0GiAubWltaXIudjEuR2V0U29sdXRpb25SdW5SZXNwb25zZSIDkAIBElgKDkxvb2t1cFNvbHV0aW9uEh8ubWltaXIudjEuTG9va3VwU29sdXRpb25SZXF1ZXN0GiAubWltaXIudjEuTG9va3VwU29sdXRpb25SZXNwb25zZSIDkAIBElMKDkRlbGV0ZVNvbHV0aW9uEh8ubWltaXIudjEuRGVsZXRlU29sdXRpb25SZXF1ZXN0GiAubWltaXIudjEuRGVsZXRlU29sdXRpb25SZXNwb25zZRJTCg5BbnN3ZXJTb2x1dGlvbhIfLm1pbWlyLnYxLkFuc3dlclNvbHV0aW9uUmVxdWVzdBogLm1pbWlyLnYxLkFuc3dlclNvbHV0aW9uUmVzcG9uc2USXgoQTGlzdFNvbHV0aW9uUGlucxIhLm1pbWlyLnYxLkxpc3RTb2x1dGlvblBpbnNSZXF1ZXN0GiIubWltaXIudjEuTGlzdFNvbHV0aW9uUGluc1Jlc3BvbnNlIgOQAgESSgoLUGluU29sdXRpb24SHC5taW1pci52MS5QaW5Tb2x1dGlvblJlcXVlc3QaHS5taW1pci52MS5QaW5Tb2x1dGlvblJlc3BvbnNlElAKDVVucGluU29sdXRpb24SHi5taW1pci52MS5VbnBpblNvbHV0aW9uUmVxdWVzdBofLm1pbWlyLnYxLlVucGluU29sdXRpb25SZXNwb25zZUI3WjVnaXRodWIuY29tL2dzb3VsdGFuL21pbWlyLXNlcnZlci9nZW4vbWltaXIvdjE7bWltaXJ2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_mimir_v1_training]);
 
 /**
  * SolutionPin names one pinned solution. kind is "own" (one built here),
@@ -273,9 +273,148 @@ export const SolutionCombineSchema: GenMessage<SolutionCombine> = /*@__PURE__*/
   messageDesc(file_mimir_v1_solution, 9);
 
 /**
+ * SolutionList is another list a solution reads besides its rows, by
+ * name: the people a plan gives rows to, their days off, and more. Its
+ * rows are an upload (kept with the solution; send csv only to replace
+ * it), a table dataset, a query through a saved connection, or another
+ * solution's latest result (rows.solution_id); a query or a solution is
+ * read again on every run. source and source_detail are read only.
+ *
+ * @generated from message mimir.v1.SolutionList
+ */
+export type SolutionList = Message<"mimir.v1.SolutionList"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: mimir.v1.SolutionRows rows = 2;
+   */
+  rows?: SolutionRows | undefined;
+
+  /**
+   * @generated from field: string source = 3;
+   */
+  source: string;
+
+  /**
+   * @generated from field: string source_detail = 4;
+   */
+  sourceDetail: string;
+
+  /**
+   * @generated from field: repeated string columns = 5;
+   */
+  columns: string[];
+
+  /**
+   * @generated from field: int64 rows_count = 6;
+   */
+  rowsCount: bigint;
+};
+
+/**
+ * Describes the message mimir.v1.SolutionList.
+ * Use `create(SolutionListSchema)` to create a new message.
+ */
+export const SolutionListSchema: GenMessage<SolutionList> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 10);
+
+/**
+ * SolutionSchedule runs a solution again on its own: every hour, day or
+ * week (on weekday, 0 is Sunday) at at (HH:MM in time_zone), and each time
+ * the solution after names finishes a run. Empty every and after: only
+ * when asked.
+ *
+ * @generated from message mimir.v1.SolutionSchedule
+ */
+export type SolutionSchedule = Message<"mimir.v1.SolutionSchedule"> & {
+  /**
+   * @generated from field: string every = 1;
+   */
+  every: string;
+
+  /**
+   * @generated from field: string at = 2;
+   */
+  at: string;
+
+  /**
+   * @generated from field: int32 weekday = 3;
+   */
+  weekday: number;
+
+  /**
+   * @generated from field: string time_zone = 4;
+   */
+  timeZone: string;
+
+  /**
+   * @generated from field: string after = 5;
+   */
+  after: string;
+};
+
+/**
+ * Describes the message mimir.v1.SolutionSchedule.
+ * Use `create(SolutionScheduleSchema)` to create a new message.
+ */
+export const SolutionScheduleSchema: GenMessage<SolutionSchedule> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 11);
+
+/**
+ * SolutionAdd puts the rows of the list called list under the main
+ * list's, marked kind in a Kind column.
+ *
+ * @generated from message mimir.v1.SolutionAdd
+ */
+export type SolutionAdd = Message<"mimir.v1.SolutionAdd"> & {
+  /**
+   * @generated from field: string list = 1;
+   */
+  list: string;
+
+  /**
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+};
+
+/**
+ * Describes the message mimir.v1.SolutionAdd.
+ * Use `create(SolutionAddSchema)` to create a new message.
+ */
+export const SolutionAddSchema: GenMessage<SolutionAdd> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_solution, 12);
+
+/**
  * @generated from message mimir.v1.SolutionSteps
  */
 export type SolutionSteps = Message<"mimir.v1.SolutionSteps"> & {
+  /**
+   * @generated from field: repeated mimir.v1.SolutionList lists = 4;
+   */
+  lists: SolutionList[];
+
+  /**
+   * @generated from field: mimir.v1.SolutionSchedule schedule = 5;
+   */
+  schedule?: SolutionSchedule | undefined;
+
+  /**
+   * adds are more rows from other lists; main_kind marks the main list's
+   * rows in the Kind column.
+   *
+   * @generated from field: repeated mimir.v1.SolutionAdd adds = 6;
+   */
+  adds: SolutionAdd[];
+
+  /**
+   * @generated from field: string main_kind = 7;
+   */
+  mainKind: string;
+
   /**
    * @generated from field: repeated mimir.v1.SolutionQuestion questions = 1;
    */
@@ -297,7 +436,7 @@ export type SolutionSteps = Message<"mimir.v1.SolutionSteps"> & {
  * Use `create(SolutionStepsSchema)` to create a new message.
  */
 export const SolutionStepsSchema: GenMessage<SolutionSteps> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 10);
+  messageDesc(file_mimir_v1_solution, 13);
 
 /**
  * SolutionResult is the shape of a solution's result. shape is one of:
@@ -438,6 +577,150 @@ export type SolutionResult = Message<"mimir.v1.SolutionResult"> & {
    * @generated from field: repeated string using = 23;
    */
   using: string[];
+
+  /**
+   * A plan's or assignment's people from a list instead of people: the
+   * list's name, and its columns with each person's name, the value they
+   * take rows with, where they start the day, when they work (HH:MM) and
+   * the most rows a day.
+   *
+   * @generated from field: string people_list = 24;
+   */
+  peopleList: string;
+
+  /**
+   * @generated from field: string people_name = 25;
+   */
+  peopleName: string;
+
+  /**
+   * @generated from field: string people_match = 26;
+   */
+  peopleMatch: string;
+
+  /**
+   * @generated from field: string people_lat = 27;
+   */
+  peopleLat: string;
+
+  /**
+   * @generated from field: string people_lon = 28;
+   */
+  peopleLon: string;
+
+  /**
+   * @generated from field: string people_start = 29;
+   */
+  peopleStart: string;
+
+  /**
+   * @generated from field: string people_end = 30;
+   */
+  peopleEnd: string;
+
+  /**
+   * @generated from field: string people_limit = 31;
+   */
+  peopleLimit: string;
+
+  /**
+   * Days off from a list: a person (empty is everyone), a date and an
+   * optional last date.
+   *
+   * @generated from field: string days_off_list = 32;
+   */
+  daysOffList: string;
+
+  /**
+   * @generated from field: string days_off_person = 33;
+   */
+  daysOffPerson: string;
+
+  /**
+   * @generated from field: string days_off_date = 34;
+   */
+  daysOffDate: string;
+
+  /**
+   * @generated from field: string days_off_end = 43;
+   */
+  daysOffEnd: string;
+
+  /**
+   * must: rows where this column is yes always go in first.
+   *
+   * @generated from field: string must = 39;
+   */
+  must: string;
+
+  /**
+   * route orders each day by place, the shortest drive, from the lat and
+   * lon columns: minutes at each row (or minutes_column), a row starting
+   * between its opens and closes columns (HH:MM). speed_kmh and
+   * road_factor are 0 for 30 km/h and 1.3. A plan by place gives each row
+   * its arrival, leaving time and km from the stop before.
+   *
+   * @generated from field: bool route = 40;
+   */
+  route: boolean;
+
+  /**
+   * @generated from field: string lat = 35;
+   */
+  lat: string;
+
+  /**
+   * @generated from field: string lon = 36;
+   */
+  lon: string;
+
+  /**
+   * @generated from field: int32 minutes = 37;
+   */
+  minutes: number;
+
+  /**
+   * @generated from field: string minutes_column = 38;
+   */
+  minutesColumn: string;
+
+  /**
+   * @generated from field: string opens = 44;
+   */
+  opens: string;
+
+  /**
+   * @generated from field: string closes = 45;
+   */
+  closes: string;
+
+  /**
+   * @generated from field: double speed_kmh = 41;
+   */
+  speedKmh: number;
+
+  /**
+   * @generated from field: double road_factor = 42;
+   */
+  roadFactor: number;
+
+  /**
+   * At most cap_per_day rows a day for one person whose cap_column is
+   * cap_value, such as 2 prospects.
+   *
+   * @generated from field: string cap_column = 46;
+   */
+  capColumn: string;
+
+  /**
+   * @generated from field: string cap_value = 47;
+   */
+  capValue: string;
+
+  /**
+   * @generated from field: int32 cap_per_day = 48;
+   */
+  capPerDay: number;
 };
 
 /**
@@ -445,7 +728,7 @@ export type SolutionResult = Message<"mimir.v1.SolutionResult"> & {
  * Use `create(SolutionResultSchema)` to create a new message.
  */
 export const SolutionResultSchema: GenMessage<SolutionResult> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 11);
+  messageDesc(file_mimir_v1_solution, 14);
 
 /**
  * SolutionSum is one number of a summary: how ("count", "sum", "avg",
@@ -475,7 +758,7 @@ export type SolutionSum = Message<"mimir.v1.SolutionSum"> & {
  * Use `create(SolutionSumSchema)` to create a new message.
  */
 export const SolutionSumSchema: GenMessage<SolutionSum> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 12);
+  messageDesc(file_mimir_v1_solution, 15);
 
 /**
  * SolutionPerson takes rows in an assignment or a plan: at most limit (0
@@ -499,6 +782,35 @@ export type SolutionPerson = Message<"mimir.v1.SolutionPerson"> & {
    * @generated from field: int32 limit = 3;
    */
   limit: number;
+
+  /**
+   * off are the dates (YYYY-MM-DD) they don't work. A plan by place
+   * starts and ends their day at lat, lon, working from start to end
+   * (HH:MM; empty for 08:00 to 17:00).
+   *
+   * @generated from field: repeated string off = 4;
+   */
+  off: string[];
+
+  /**
+   * @generated from field: double lat = 5;
+   */
+  lat: number;
+
+  /**
+   * @generated from field: double lon = 6;
+   */
+  lon: number;
+
+  /**
+   * @generated from field: string start = 7;
+   */
+  start: string;
+
+  /**
+   * @generated from field: string end = 8;
+   */
+  end: string;
 };
 
 /**
@@ -506,7 +818,7 @@ export type SolutionPerson = Message<"mimir.v1.SolutionPerson"> & {
  * Use `create(SolutionPersonSchema)` to create a new message.
  */
 export const SolutionPersonSchema: GenMessage<SolutionPerson> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 13);
+  messageDesc(file_mimir_v1_solution, 16);
 
 /**
  * SolutionRun is one run of a solution: over its saved rows (source
@@ -616,7 +928,7 @@ export type SolutionRun = Message<"mimir.v1.SolutionRun"> & {
  * Use `create(SolutionRunSchema)` to create a new message.
  */
 export const SolutionRunSchema: GenMessage<SolutionRun> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 14);
+  messageDesc(file_mimir_v1_solution, 17);
 
 /**
  * @generated from message mimir.v1.Solution
@@ -704,7 +1016,7 @@ export type Solution = Message<"mimir.v1.Solution"> & {
  * Use `create(SolutionSchema)` to create a new message.
  */
 export const SolutionSchema: GenMessage<Solution> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 15);
+  messageDesc(file_mimir_v1_solution, 18);
 
 /**
  * SolutionRows is where a solution's rows come from: csv, a table with a
@@ -734,6 +1046,13 @@ export type SolutionRows = Message<"mimir.v1.SolutionRows"> & {
    * @generated from field: string query = 4;
    */
   query: string;
+
+  /**
+   * solution_id reads another solution's latest result, for a list.
+   *
+   * @generated from field: string solution_id = 5;
+   */
+  solutionId: string;
 };
 
 /**
@@ -741,7 +1060,7 @@ export type SolutionRows = Message<"mimir.v1.SolutionRows"> & {
  * Use `create(SolutionRowsSchema)` to create a new message.
  */
 export const SolutionRowsSchema: GenMessage<SolutionRows> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 16);
+  messageDesc(file_mimir_v1_solution, 19);
 
 /**
  * @generated from message mimir.v1.ListSolutionsRequest
@@ -754,7 +1073,7 @@ export type ListSolutionsRequest = Message<"mimir.v1.ListSolutionsRequest"> & {
  * Use `create(ListSolutionsRequestSchema)` to create a new message.
  */
 export const ListSolutionsRequestSchema: GenMessage<ListSolutionsRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 17);
+  messageDesc(file_mimir_v1_solution, 20);
 
 /**
  * @generated from message mimir.v1.ListSolutionsResponse
@@ -771,7 +1090,7 @@ export type ListSolutionsResponse = Message<"mimir.v1.ListSolutionsResponse"> & 
  * Use `create(ListSolutionsResponseSchema)` to create a new message.
  */
 export const ListSolutionsResponseSchema: GenMessage<ListSolutionsResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 18);
+  messageDesc(file_mimir_v1_solution, 21);
 
 /**
  * @generated from message mimir.v1.GetSolutionRequest
@@ -788,7 +1107,7 @@ export type GetSolutionRequest = Message<"mimir.v1.GetSolutionRequest"> & {
  * Use `create(GetSolutionRequestSchema)` to create a new message.
  */
 export const GetSolutionRequestSchema: GenMessage<GetSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 19);
+  messageDesc(file_mimir_v1_solution, 22);
 
 /**
  * @generated from message mimir.v1.GetSolutionResponse
@@ -812,7 +1131,7 @@ export type GetSolutionResponse = Message<"mimir.v1.GetSolutionResponse"> & {
  * Use `create(GetSolutionResponseSchema)` to create a new message.
  */
 export const GetSolutionResponseSchema: GenMessage<GetSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 20);
+  messageDesc(file_mimir_v1_solution, 23);
 
 /**
  * @generated from message mimir.v1.CheckSolutionRequest
@@ -853,7 +1172,7 @@ export type CheckSolutionRequest = Message<"mimir.v1.CheckSolutionRequest"> & {
  * Use `create(CheckSolutionRequestSchema)` to create a new message.
  */
 export const CheckSolutionRequestSchema: GenMessage<CheckSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 21);
+  messageDesc(file_mimir_v1_solution, 24);
 
 /**
  * ModelFit is how one model, solution (kind "solution") or order forecast
@@ -933,7 +1252,7 @@ export type ModelFit = Message<"mimir.v1.ModelFit"> & {
  * Use `create(ModelFitSchema)` to create a new message.
  */
 export const ModelFitSchema: GenMessage<ModelFit> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 22);
+  messageDesc(file_mimir_v1_solution, 25);
 
 /**
  * @generated from message mimir.v1.CheckSolutionResponse
@@ -969,7 +1288,7 @@ export type CheckSolutionResponse = Message<"mimir.v1.CheckSolutionResponse"> & 
  * Use `create(CheckSolutionResponseSchema)` to create a new message.
  */
 export const CheckSolutionResponseSchema: GenMessage<CheckSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 23);
+  messageDesc(file_mimir_v1_solution, 26);
 
 /**
  * @generated from message mimir.v1.TrySolutionRequest
@@ -996,7 +1315,7 @@ export type TrySolutionRequest = Message<"mimir.v1.TrySolutionRequest"> & {
  * Use `create(TrySolutionRequestSchema)` to create a new message.
  */
 export const TrySolutionRequestSchema: GenMessage<TrySolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 24);
+  messageDesc(file_mimir_v1_solution, 27);
 
 /**
  * @generated from message mimir.v1.TrySolutionResponse
@@ -1045,7 +1364,7 @@ export type TrySolutionResponse = Message<"mimir.v1.TrySolutionResponse"> & {
  * Use `create(TrySolutionResponseSchema)` to create a new message.
  */
 export const TrySolutionResponseSchema: GenMessage<TrySolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 25);
+  messageDesc(file_mimir_v1_solution, 28);
 
 /**
  * @generated from message mimir.v1.CreateSolutionRequest
@@ -1077,7 +1396,7 @@ export type CreateSolutionRequest = Message<"mimir.v1.CreateSolutionRequest"> & 
  * Use `create(CreateSolutionRequestSchema)` to create a new message.
  */
 export const CreateSolutionRequestSchema: GenMessage<CreateSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 26);
+  messageDesc(file_mimir_v1_solution, 29);
 
 /**
  * @generated from message mimir.v1.CreateSolutionResponse
@@ -1094,7 +1413,7 @@ export type CreateSolutionResponse = Message<"mimir.v1.CreateSolutionResponse"> 
  * Use `create(CreateSolutionResponseSchema)` to create a new message.
  */
 export const CreateSolutionResponseSchema: GenMessage<CreateSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 27);
+  messageDesc(file_mimir_v1_solution, 30);
 
 /**
  * @generated from message mimir.v1.UpdateSolutionRequest
@@ -1133,7 +1452,7 @@ export type UpdateSolutionRequest = Message<"mimir.v1.UpdateSolutionRequest"> & 
  * Use `create(UpdateSolutionRequestSchema)` to create a new message.
  */
 export const UpdateSolutionRequestSchema: GenMessage<UpdateSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 28);
+  messageDesc(file_mimir_v1_solution, 31);
 
 /**
  * @generated from message mimir.v1.UpdateSolutionResponse
@@ -1150,7 +1469,7 @@ export type UpdateSolutionResponse = Message<"mimir.v1.UpdateSolutionResponse"> 
  * Use `create(UpdateSolutionResponseSchema)` to create a new message.
  */
 export const UpdateSolutionResponseSchema: GenMessage<UpdateSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 29);
+  messageDesc(file_mimir_v1_solution, 32);
 
 /**
  * @generated from message mimir.v1.RunSolutionRequest
@@ -1167,7 +1486,7 @@ export type RunSolutionRequest = Message<"mimir.v1.RunSolutionRequest"> & {
  * Use `create(RunSolutionRequestSchema)` to create a new message.
  */
 export const RunSolutionRequestSchema: GenMessage<RunSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 30);
+  messageDesc(file_mimir_v1_solution, 33);
 
 /**
  * @generated from message mimir.v1.RunSolutionResponse
@@ -1189,7 +1508,7 @@ export type RunSolutionResponse = Message<"mimir.v1.RunSolutionResponse"> & {
  * Use `create(RunSolutionResponseSchema)` to create a new message.
  */
 export const RunSolutionResponseSchema: GenMessage<RunSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 31);
+  messageDesc(file_mimir_v1_solution, 34);
 
 /**
  * @generated from message mimir.v1.CancelSolutionRequest
@@ -1206,7 +1525,7 @@ export type CancelSolutionRequest = Message<"mimir.v1.CancelSolutionRequest"> & 
  * Use `create(CancelSolutionRequestSchema)` to create a new message.
  */
 export const CancelSolutionRequestSchema: GenMessage<CancelSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 32);
+  messageDesc(file_mimir_v1_solution, 35);
 
 /**
  * @generated from message mimir.v1.CancelSolutionResponse
@@ -1223,7 +1542,7 @@ export type CancelSolutionResponse = Message<"mimir.v1.CancelSolutionResponse"> 
  * Use `create(CancelSolutionResponseSchema)` to create a new message.
  */
 export const CancelSolutionResponseSchema: GenMessage<CancelSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 33);
+  messageDesc(file_mimir_v1_solution, 36);
 
 /**
  * @generated from message mimir.v1.DeleteSolutionRequest
@@ -1240,7 +1559,7 @@ export type DeleteSolutionRequest = Message<"mimir.v1.DeleteSolutionRequest"> & 
  * Use `create(DeleteSolutionRequestSchema)` to create a new message.
  */
 export const DeleteSolutionRequestSchema: GenMessage<DeleteSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 34);
+  messageDesc(file_mimir_v1_solution, 37);
 
 /**
  * @generated from message mimir.v1.DeleteSolutionResponse
@@ -1253,7 +1572,7 @@ export type DeleteSolutionResponse = Message<"mimir.v1.DeleteSolutionResponse"> 
  * Use `create(DeleteSolutionResponseSchema)` to create a new message.
  */
 export const DeleteSolutionResponseSchema: GenMessage<DeleteSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 35);
+  messageDesc(file_mimir_v1_solution, 38);
 
 /**
  * @generated from message mimir.v1.ListSolutionRunsRequest
@@ -1270,7 +1589,7 @@ export type ListSolutionRunsRequest = Message<"mimir.v1.ListSolutionRunsRequest"
  * Use `create(ListSolutionRunsRequestSchema)` to create a new message.
  */
 export const ListSolutionRunsRequestSchema: GenMessage<ListSolutionRunsRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 36);
+  messageDesc(file_mimir_v1_solution, 39);
 
 /**
  * @generated from message mimir.v1.ListSolutionRunsResponse
@@ -1287,7 +1606,7 @@ export type ListSolutionRunsResponse = Message<"mimir.v1.ListSolutionRunsRespons
  * Use `create(ListSolutionRunsResponseSchema)` to create a new message.
  */
 export const ListSolutionRunsResponseSchema: GenMessage<ListSolutionRunsResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 37);
+  messageDesc(file_mimir_v1_solution, 40);
 
 /**
  * @generated from message mimir.v1.StartSolutionRunRequest
@@ -1312,7 +1631,7 @@ export type StartSolutionRunRequest = Message<"mimir.v1.StartSolutionRunRequest"
  * Use `create(StartSolutionRunRequestSchema)` to create a new message.
  */
 export const StartSolutionRunRequestSchema: GenMessage<StartSolutionRunRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 38);
+  messageDesc(file_mimir_v1_solution, 41);
 
 /**
  * @generated from message mimir.v1.StartSolutionRunResponse
@@ -1329,7 +1648,7 @@ export type StartSolutionRunResponse = Message<"mimir.v1.StartSolutionRunRespons
  * Use `create(StartSolutionRunResponseSchema)` to create a new message.
  */
 export const StartSolutionRunResponseSchema: GenMessage<StartSolutionRunResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 39);
+  messageDesc(file_mimir_v1_solution, 42);
 
 /**
  * @generated from message mimir.v1.GetSolutionRunRequest
@@ -1346,7 +1665,7 @@ export type GetSolutionRunRequest = Message<"mimir.v1.GetSolutionRunRequest"> & 
  * Use `create(GetSolutionRunRequestSchema)` to create a new message.
  */
 export const GetSolutionRunRequestSchema: GenMessage<GetSolutionRunRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 40);
+  messageDesc(file_mimir_v1_solution, 43);
 
 /**
  * @generated from message mimir.v1.GetSolutionRunResponse
@@ -1363,7 +1682,7 @@ export type GetSolutionRunResponse = Message<"mimir.v1.GetSolutionRunResponse"> 
  * Use `create(GetSolutionRunResponseSchema)` to create a new message.
  */
 export const GetSolutionRunResponseSchema: GenMessage<GetSolutionRunResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 41);
+  messageDesc(file_mimir_v1_solution, 44);
 
 /**
  * @generated from message mimir.v1.LookupSolutionRequest
@@ -1387,7 +1706,7 @@ export type LookupSolutionRequest = Message<"mimir.v1.LookupSolutionRequest"> & 
  * Use `create(LookupSolutionRequestSchema)` to create a new message.
  */
 export const LookupSolutionRequestSchema: GenMessage<LookupSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 42);
+  messageDesc(file_mimir_v1_solution, 45);
 
 /**
  * @generated from message mimir.v1.LookupSolutionResponse
@@ -1423,7 +1742,7 @@ export type LookupSolutionResponse = Message<"mimir.v1.LookupSolutionResponse"> 
  * Use `create(LookupSolutionResponseSchema)` to create a new message.
  */
 export const LookupSolutionResponseSchema: GenMessage<LookupSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 43);
+  messageDesc(file_mimir_v1_solution, 46);
 
 /**
  * @generated from message mimir.v1.SolutionLookup
@@ -1448,7 +1767,7 @@ export type SolutionLookup = Message<"mimir.v1.SolutionLookup"> & {
  * Use `create(SolutionLookupSchema)` to create a new message.
  */
 export const SolutionLookupSchema: GenMessage<SolutionLookup> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 44);
+  messageDesc(file_mimir_v1_solution, 47);
 
 /**
  * @generated from message mimir.v1.AnswerSolutionRequest
@@ -1472,7 +1791,7 @@ export type AnswerSolutionRequest = Message<"mimir.v1.AnswerSolutionRequest"> & 
  * Use `create(AnswerSolutionRequestSchema)` to create a new message.
  */
 export const AnswerSolutionRequestSchema: GenMessage<AnswerSolutionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 45);
+  messageDesc(file_mimir_v1_solution, 48);
 
 /**
  * @generated from message mimir.v1.SolutionInput
@@ -1489,7 +1808,7 @@ export type SolutionInput = Message<"mimir.v1.SolutionInput"> & {
  * Use `create(SolutionInputSchema)` to create a new message.
  */
 export const SolutionInputSchema: GenMessage<SolutionInput> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 46);
+  messageDesc(file_mimir_v1_solution, 49);
 
 /**
  * @generated from message mimir.v1.AnswerSolutionResponse
@@ -1523,7 +1842,7 @@ export type AnswerSolutionResponse = Message<"mimir.v1.AnswerSolutionResponse"> 
  * Use `create(AnswerSolutionResponseSchema)` to create a new message.
  */
 export const AnswerSolutionResponseSchema: GenMessage<AnswerSolutionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 47);
+  messageDesc(file_mimir_v1_solution, 50);
 
 /**
  * @generated from message mimir.v1.SolutionAnswer
@@ -1549,7 +1868,7 @@ export type SolutionAnswer = Message<"mimir.v1.SolutionAnswer"> & {
  * Use `create(SolutionAnswerSchema)` to create a new message.
  */
 export const SolutionAnswerSchema: GenMessage<SolutionAnswer> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_solution, 48);
+  messageDesc(file_mimir_v1_solution, 51);
 
 /**
  * SolutionService runs the solutions people build and keeps the ones each

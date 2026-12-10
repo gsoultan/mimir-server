@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gsoultan/storm/v2"
@@ -53,9 +54,37 @@ type Solution struct {
 // SolutionSteps are a solution's questions and combined answers, in the
 // order they are worked out, and the shape of its result.
 type SolutionSteps struct {
+	// Lists are other lists the steps read, by name, such as the people
+	// a plan gives rows to or their days off.
+	Lists     []SolutionList     `json:"lists,omitempty"`
 	Questions []SolutionQuestion `json:"questions,omitempty"`
 	Combines  []SolutionCombine  `json:"combines,omitempty"`
 	Result    SolutionResult     `json:"result"`
+	// Adds are more rows from other lists, put under the main list's:
+	// columns are matched by name, and a Kind column says where each row
+	// came from when any of MainKind and the adds' kinds is set.
+	Adds     []SolutionAdd `json:"adds,omitempty"`
+	MainKind string        `json:"main_kind,omitempty"`
+	// Schedule runs the solution again on its own, if set.
+	Schedule *SolutionSchedule `json:"schedule,omitempty"`
+}
+
+// SolutionAdd adds the rows of the list named List, each marked Kind.
+type SolutionAdd struct {
+	List string `json:"list"`
+	Kind string `json:"kind,omitempty"`
+}
+
+// SolutionSchedule says when a solution runs again on its own: every
+// day, every week on Weekday (0 is Sunday) or every hour, at At (HH:MM in
+// TimeZone, or the server's own zone); and, with After, each time that
+// other solution of the team finishes a run.
+type SolutionSchedule struct {
+	Every    string `json:"every,omitempty"`
+	At       string `json:"at,omitempty"`
+	Weekday  int    `json:"weekday,omitempty"`
+	TimeZone string `json:"time_zone,omitempty"`
+	After    string `json:"after,omitempty"`
 }
 
 // SolutionQuestion is one question, answered by one model (ModelID),
@@ -146,6 +175,62 @@ type SolutionResult struct {
 	// Groups: Count groups, sorted by the numbers in Using.
 	Count int      `json:"count,omitempty"`
 	Using []string `json:"using,omitempty"`
+
+	// A plan's or assignment's people can come from a list (PeopleList, a
+	// list's name) instead of People: each row a person, with the columns
+	// named for their name, the value they take rows with, where they
+	// start the day, when they work (HH:MM) and the most rows a day.
+	PeopleList  string `json:"people_list,omitempty"`
+	PeopleName  string `json:"people_name,omitempty"`
+	PeopleMatch string `json:"people_match,omitempty"`
+	PeopleLat   string `json:"people_lat,omitempty"`
+	PeopleLon   string `json:"people_lon,omitempty"`
+	PeopleStart string `json:"people_start,omitempty"`
+	PeopleEnd   string `json:"people_end,omitempty"`
+	PeopleLimit string `json:"people_limit,omitempty"`
+	// Days off come from a list (DaysOffList) of a person and a date, and
+	// an optional last date; a row with no person is everyone's.
+	DaysOffList   string `json:"days_off_list,omitempty"`
+	DaysOffPerson string `json:"days_off_person,omitempty"`
+	DaysOffDate   string `json:"days_off_date,omitempty"`
+	DaysOffEnd    string `json:"days_off_end,omitempty"`
+	// Must names a column: rows where it is yes always go in first.
+	Must string `json:"must,omitempty"`
+	// Route orders each person's day by place, the shortest drive, from
+	// the Lat and Lon columns: Minutes at each row (or MinutesColumn), and
+	// a row may start between its Opens and Closes columns (HH:MM).
+	// SpeedKmh and RoadFactor are 0 for 30 km/h and 1.3.
+	Route         bool    `json:"route,omitempty"`
+	Lat           string  `json:"lat,omitempty"`
+	Lon           string  `json:"lon,omitempty"`
+	Minutes       int     `json:"minutes,omitempty"`
+	MinutesColumn string  `json:"minutes_column,omitempty"`
+	Opens         string  `json:"opens,omitempty"`
+	Closes        string  `json:"closes,omitempty"`
+	SpeedKmh      float64 `json:"speed_kmh,omitempty"`
+	RoadFactor    float64 `json:"road_factor,omitempty"`
+	// CapColumn and CapValue, with CapPerDay, limit how many rows a day
+	// one person takes whose CapColumn is CapValue, such as 2 prospects.
+	CapColumn string `json:"cap_column,omitempty"`
+	CapValue  string `json:"cap_value,omitempty"`
+	CapPerDay int    `json:"cap_per_day,omitempty"`
+}
+
+// SolutionList is another list a solution reads, besides its rows: an
+// upload kept with the solution (none of the others set), a table
+// dataset, a query through a saved connection (read again on every run),
+// or another solution's latest result.
+type SolutionList struct {
+	Name         string `json:"name"`
+	DatasetID    string `json:"dataset_id,omitempty"`
+	ConnectionID string `json:"connection_id,omitempty"`
+	Query        string `json:"query,omitempty"`
+	SolutionID   string `json:"solution_id,omitempty"`
+}
+
+// Upload reports whether the list was uploaded.
+func (l SolutionList) Upload() bool {
+	return l.DatasetID == "" && l.ConnectionID == "" && l.SolutionID == ""
 }
 
 // SolutionSum is one number of a summary: How ("count", "sum", "avg",
@@ -163,6 +248,14 @@ type SolutionPerson struct {
 	Name  string `json:"name"`
 	Match string `json:"match,omitempty"`
 	Limit int    `json:"limit,omitempty"`
+	// Off are the dates (YYYY-MM-DD) they don't work.
+	Off []string `json:"off,omitempty"`
+	// A plan by place starts and ends their day at Lat, Lon, working from
+	// Start to End (HH:MM; empty for 08:00 to 17:00).
+	Lat   float64 `json:"lat,omitempty"`
+	Lon   float64 `json:"lon,omitempty"`
+	Start string  `json:"start,omitempty"`
+	End   string  `json:"end,omitempty"`
 }
 
 // Upload reports whether the solution's rows were uploaded.
@@ -221,6 +314,24 @@ func (s *Store) SolutionDir(id string) string { return filepath.Join(s.Dir(), "s
 // SolutionRowsPath is where an uploaded solution's saved rows live.
 func (s *Store) SolutionRowsPath(id string) string {
 	return filepath.Join(s.SolutionDir(id), "rows.csv")
+}
+
+// SolutionListPath is where a solution keeps a list uploaded for it.
+func (s *Store) SolutionListPath(id, name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return filepath.Join(s.SolutionDir(id), "list-"+b.String()+".csv")
+}
+
+// WriteSolutionList keeps a list uploaded for solution id.
+func (s *Store) WriteSolutionList(id, name string, b []byte) error {
+	return s.writeSolutionFile(id, s.SolutionListPath(id, name), b)
 }
 
 // RunInputPath is where the rows an app sent for one run live.
@@ -341,6 +452,12 @@ func insertRun(ctx context.Context, ex storm.Executor, id, solID, source, by str
 // CreateSolution saves a solution, filling in ID and Created, and queues
 // its first run. upload, when set, is its rows.
 func (s *Store) CreateSolution(ctx context.Context, sol Solution, upload []byte) (Solution, SolutionRun, error) {
+	return s.CreateSolutionWithLists(ctx, sol, upload, nil)
+}
+
+// CreateSolutionWithLists is CreateSolution keeping files uploaded for
+// the solution's lists too, by list name, before its first run is queued.
+func (s *Store) CreateSolutionWithLists(ctx context.Context, sol Solution, upload []byte, lists map[string][]byte) (Solution, SolutionRun, error) {
 	id, err := newID()
 	if err != nil {
 		return Solution{}, SolutionRun{}, err
@@ -355,6 +472,11 @@ func (s *Store) CreateSolution(ctx context.Context, sol Solution, upload []byte)
 	}
 	if upload != nil {
 		if err := s.writeSolutionFile(id, s.SolutionRowsPath(id), upload); err != nil {
+			return Solution{}, SolutionRun{}, err
+		}
+	}
+	for name, b := range lists {
+		if err := s.WriteSolutionList(id, name, b); err != nil {
 			return Solution{}, SolutionRun{}, err
 		}
 	}
@@ -414,6 +536,29 @@ func (s *Store) ListSolutions(ctx context.Context, teamID string) ([]Solution, e
 	for i, r := range rows {
 		if out[i], err = s.fromSolution(r); err != nil {
 			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// ScheduledSolutions returns every solution, of any team, whose steps
+// say to run again on their own.
+func (s *Store) ScheduledSolutions(ctx context.Context) ([]Solution, error) {
+	rows, err := solution.New().
+		Order(solution.CreateTime.Desc(), solution.ID.Desc()).
+		Limit(20000).
+		All(ctx, s.ex, nil)
+	if err != nil {
+		return nil, fmt.Errorf("store: scheduled solutions: %w", err)
+	}
+	var out []Solution
+	for _, r := range rows {
+		sol, err := s.fromSolution(r)
+		if err != nil {
+			return nil, err
+		}
+		if sol.Steps.Schedule != nil {
+			out = append(out, sol)
 		}
 	}
 	return out, nil

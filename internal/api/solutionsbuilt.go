@@ -106,9 +106,28 @@ func (s *Service) getRun(ctx context.Context, id string) (store.Solution, store.
 // answers each question is the team's; the columns are checked against
 // the rows by checkPlan. self is the solution being changed, "" for a new
 // one.
-func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps, self string) (store.SolutionSteps, error) {
+func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps, self string) (store.SolutionSteps, map[string][]byte, error) {
 	var st store.SolutionSteps
 	p, _ := auth.From(ctx)
+	lists, sent, err := s.listsOf(ctx, in.GetLists(), self)
+	if err != nil {
+		return st, nil, err
+	}
+	st.Lists = lists
+	if st.Schedule, err = s.scheduleOf(ctx, in.GetSchedule(), self, p.Team()); err != nil {
+		return st, nil, err
+	}
+	st.MainKind = strings.TrimSpace(in.GetMainKind())
+	for _, a := range in.GetAdds() {
+		name := strings.TrimSpace(a.GetList())
+		if !slices.ContainsFunc(st.Lists, func(l store.SolutionList) bool { return listKey(l.Name) == listKey(name) }) {
+			return st, nil, invalid("Add the list %q before adding its rows.", name)
+		}
+		if len([]rune(a.GetKind())) > 60 || len([]rune(st.MainKind)) > 60 {
+			return st, nil, invalid("Keep each kind under 60 letters, such as Customer or Lead.")
+		}
+		st.Adds = append(st.Adds, store.SolutionAdd{List: name, Kind: strings.TrimSpace(a.GetKind())})
+	}
 	src := s.sourceFor(ctx, p.Team())
 	names := map[string]bool{}
 	name := func(n, what string) (string, error) {
@@ -127,7 +146,7 @@ func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps, self s
 	for _, q := range in.GetQuestions() {
 		label, err := name(q.GetLabel(), "question")
 		if err != nil {
-			return st, err
+			return st, nil, err
 		}
 		sq := store.SolutionQuestion{Label: label, Matches: map[string]string{}}
 		for k, v := range q.GetMatches() {
@@ -142,31 +161,31 @@ func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps, self s
 			}
 		}
 		if set != 1 {
-			return st, invalid("%q needs one model, solution or order forecast to answer it.", label)
+			return st, nil, invalid("%q needs one model, solution or order forecast to answer it.", label)
 		}
 		switch {
 		case q.GetSolutionId() != "":
 			sub, err := src.solution(q.GetSolutionId())
 			if err != nil {
-				return st, invalid("The solution for %q isn't there. Pick another one.", label)
+				return st, nil, invalid("The solution for %q isn't there. Pick another one.", label)
 			}
 			if self != "" && (sub.ID == self || s.asks(sub.Steps, self, src, 1)) {
-				return st, invalid("%q asks %s, which is this solution or asks it. A solution can't ask itself.", label, sub.Name)
+				return st, nil, invalid("%q asks %s, which is this solution or asks it. A solution can't ask itself.", label, sub.Name)
 			}
 			sq.SolutionID = sub.ID
 		case q.GetForecastId() != "":
 			fc, err := s.store.GetVisitForecast(ctx, q.GetForecastId())
 			if err != nil || fc.TeamID != p.Team() {
-				return st, invalid("The order forecast for %q isn't there. Pick another one.", label)
+				return st, nil, invalid("The order forecast for %q isn't there. Pick another one.", label)
 			}
 			sq.ForecastID = fc.ID
 		default:
 			m, err := s.get(ctx, q.GetModelId())
 			if err != nil {
-				return st, invalid("The model for %q isn't there. Pick another one.", label)
+				return st, nil, invalid("The model for %q isn't there. Pick another one.", label)
 			}
 			if _, err := scorable(m); err != nil {
-				return st, invalid("%s can't answer %q: %v.", m.Name, label, err)
+				return st, nil, invalid("%s can't answer %q: %v.", m.Name, label, err)
 			}
 			sq.ModelID = m.ID
 		}
@@ -175,14 +194,14 @@ func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps, self s
 	for _, c := range in.GetCombines() {
 		n, err := name(c.GetName(), "combined answer")
 		if err != nil {
-			return st, err
+			return st, nil, err
 		}
 		sc := store.SolutionCombine{Name: n, Math: strings.TrimSpace(c.GetMath()), Otherwise: strings.TrimSpace(c.GetOtherwise())}
 		sc.Rules = solutionRulesOf(c.GetRules())
 		st.Combines = append(st.Combines, sc)
 	}
 	st.Result = resultOf(in.GetResult())
-	return st, nil
+	return st, sent, nil
 }
 
 func solutionRulesOf(in []*mimirv1.SolutionRule) []store.SolutionRule {
@@ -214,6 +233,17 @@ func resultOf(in *mimirv1.SolutionResult) store.SolutionResult {
 		Start: strings.TrimSpace(in.GetStart()), Days: int(in.GetDays()), PerDay: int(in.GetPerDay()), Item: strings.TrimSpace(in.GetItem()),
 		Date: strings.TrimSpace(in.GetDate()), Every: strings.TrimSpace(in.GetEvery()), Ahead: int(in.GetAhead()),
 		Value: strings.TrimSpace(in.GetValue()), Count: int(in.GetCount()), Using: trim(in.GetUsing()),
+		PeopleList: strings.TrimSpace(in.GetPeopleList()), PeopleName: strings.TrimSpace(in.GetPeopleName()),
+		PeopleMatch: strings.TrimSpace(in.GetPeopleMatch()), PeopleLat: strings.TrimSpace(in.GetPeopleLat()),
+		PeopleLon: strings.TrimSpace(in.GetPeopleLon()), PeopleStart: strings.TrimSpace(in.GetPeopleStart()),
+		PeopleEnd: strings.TrimSpace(in.GetPeopleEnd()), PeopleLimit: strings.TrimSpace(in.GetPeopleLimit()),
+		DaysOffList: strings.TrimSpace(in.GetDaysOffList()), DaysOffPerson: strings.TrimSpace(in.GetDaysOffPerson()),
+		DaysOffDate: strings.TrimSpace(in.GetDaysOffDate()), DaysOffEnd: strings.TrimSpace(in.GetDaysOffEnd()),
+		Must: strings.TrimSpace(in.GetMust()), Route: in.GetRoute(), Lat: strings.TrimSpace(in.GetLat()), Lon: strings.TrimSpace(in.GetLon()),
+		Minutes: int(in.GetMinutes()), MinutesColumn: strings.TrimSpace(in.GetMinutesColumn()),
+		Opens: strings.TrimSpace(in.GetOpens()), Closes: strings.TrimSpace(in.GetCloses()),
+		SpeedKmh: in.GetSpeedKmh(), RoadFactor: in.GetRoadFactor(),
+		CapColumn: strings.TrimSpace(in.GetCapColumn()), CapValue: strings.TrimSpace(in.GetCapValue()), CapPerDay: int(in.GetCapPerDay()),
 	}
 	if r.Shape == store.ShapeTable {
 		r.Shape = ""
@@ -225,7 +255,8 @@ func resultOf(in *mimirv1.SolutionResult) store.SolutionResult {
 		r.Sums = append(r.Sums, store.SolutionSum{Name: strings.TrimSpace(sm.GetName()), How: sm.GetHow(), Column: strings.TrimSpace(sm.GetColumn())})
 	}
 	for _, p := range in.GetPeople() {
-		r.People = append(r.People, store.SolutionPerson{Name: strings.TrimSpace(p.GetName()), Match: strings.TrimSpace(p.GetMatch()), Limit: int(p.GetLimit())})
+		r.People = append(r.People, store.SolutionPerson{Name: strings.TrimSpace(p.GetName()), Match: strings.TrimSpace(p.GetMatch()), Limit: int(p.GetLimit()),
+			Off: trim(p.GetOff()), Lat: p.GetLat(), Lon: p.GetLon(), Start: strings.TrimSpace(p.GetStart()), End: strings.TrimSpace(p.GetEnd())})
 	}
 	return r
 }
@@ -237,6 +268,12 @@ func resultProto(r store.SolutionResult) *mimirv1.SolutionResult {
 		Top: int32(r.Top), GroupBy: r.GroupBy, Rules: rulesProto(r.Rules), MatchColumn: r.MatchColumn, Start: r.Start,
 		Days: int32(r.Days), PerDay: int32(r.PerDay), Item: r.Item, Date: r.Date, Every: r.Every, Ahead: int32(r.Ahead),
 		Value: r.Value, Count: int32(r.Count), Using: r.Using,
+		PeopleList: r.PeopleList, PeopleName: r.PeopleName, PeopleMatch: r.PeopleMatch, PeopleLat: r.PeopleLat, PeopleLon: r.PeopleLon,
+		PeopleStart: r.PeopleStart, PeopleEnd: r.PeopleEnd, PeopleLimit: r.PeopleLimit,
+		DaysOffList: r.DaysOffList, DaysOffPerson: r.DaysOffPerson, DaysOffDate: r.DaysOffDate, DaysOffEnd: r.DaysOffEnd,
+		Must: r.Must, Route: r.Route, Lat: r.Lat, Lon: r.Lon, Minutes: int32(r.Minutes), MinutesColumn: r.MinutesColumn,
+		Opens: r.Opens, Closes: r.Closes, SpeedKmh: r.SpeedKmh, RoadFactor: r.RoadFactor,
+		CapColumn: r.CapColumn, CapValue: r.CapValue, CapPerDay: int32(r.CapPerDay),
 	}
 	for _, d := range r.Weekdays {
 		out.Weekdays = append(out.Weekdays, int32(d))
@@ -245,7 +282,7 @@ func resultProto(r store.SolutionResult) *mimirv1.SolutionResult {
 		out.Sums = append(out.Sums, &mimirv1.SolutionSum{Name: sm.Name, How: sm.How, Column: sm.Column})
 	}
 	for _, p := range r.People {
-		out.People = append(out.People, &mimirv1.SolutionPerson{Name: p.Name, Match: p.Match, Limit: int32(p.Limit)})
+		out.People = append(out.People, &mimirv1.SolutionPerson{Name: p.Name, Match: p.Match, Limit: int32(p.Limit), Off: p.Off, Lat: p.Lat, Lon: p.Lon, Start: p.Start, End: p.End})
 	}
 	return out
 }
@@ -260,12 +297,20 @@ func rulesProto(rs []store.SolutionRule) []*mimirv1.SolutionRule {
 
 // checkPlan checks steps against rows, as a run would, with the result's
 // shape. self is the solution's id, "" for a new one.
-func (s *Service) checkPlan(ctx context.Context, rows []byte, st store.SolutionSteps, self string) (*csv.Reader, solutionPlan, *shape, error) {
+func (s *Service) checkPlan(ctx context.Context, rows []byte, st store.SolutionSteps, self string, sent map[string][]byte) (*csv.Reader, solutionPlan, *shape, error) {
+	p, _ := auth.From(ctx)
+	lists, failure := s.loadLists(ctx, st.Lists, sent, self, p.Team())
+	if failure != "" {
+		return nil, solutionPlan{}, nil, invalid("%s", failure)
+	}
+	rows, err := unionRows(rows, st, lists)
+	if err != nil {
+		return nil, solutionPlan{}, nil, invalid("%v.", err)
+	}
 	cr, header, err := readHeader(rows)
 	if err != nil {
 		return nil, solutionPlan{}, nil, invalid("%v", err)
 	}
-	p, _ := auth.From(ctx)
 	path := []string{}
 	if self != "" {
 		path = append(path, self)
@@ -274,7 +319,7 @@ func (s *Service) checkPlan(ctx context.Context, rows []byte, st store.SolutionS
 	if failure != "" {
 		return nil, solutionPlan{}, nil, invalid("%s", failure)
 	}
-	sh, err := newShape(st.Result, plan)
+	sh, err := newShape(st.Result, plan, lists)
 	if err != nil {
 		return nil, solutionPlan{}, nil, invalid("%v.", err)
 	}
@@ -350,6 +395,12 @@ func (s *Service) solutionProto(ctx context.Context, sol store.Solution, latest,
 		out.Steps.Combines = append(out.Steps.Combines, &mimirv1.SolutionCombine{Name: c.Name, Math: c.Math, Otherwise: c.Otherwise, Rules: rulesProto(c.Rules)})
 	}
 	out.Steps.Result = resultProto(sol.Steps.Result)
+	out.Steps.Lists = s.listsProto(ctx, sol)
+	out.Steps.Schedule = scheduleProto(sol.Steps.Schedule)
+	out.Steps.MainKind = sol.Steps.MainKind
+	for _, a := range sol.Steps.Adds {
+		out.Steps.Adds = append(out.Steps.Adds, &mimirv1.SolutionAdd{List: a.List, Kind: a.Kind})
+	}
 	return out
 }
 
@@ -404,8 +455,11 @@ func (s *Service) GetSolution(ctx context.Context, req *connect.Request[mimirv1.
 	if err != nil {
 		return nil, err
 	}
+	// The newest run is read before the newest result, so a run that
+	// finishes in between never shows as done next to an older result.
+	latest := s.latestOf(ctx, sol.ID)
 	result := s.resultRun(ctx, sol.ID)
-	res := &mimirv1.GetSolutionResponse{Solution: s.solutionProto(ctx, sol, s.latestOf(ctx, sol.ID), result)}
+	res := &mimirv1.GetSolutionResponse{Solution: s.solutionProto(ctx, sol, latest, result)}
 	if result != nil {
 		if f, _, next, err := openCSV(s.store.RunResultPath(*result)); err == nil {
 			defer f.Close()
@@ -471,11 +525,11 @@ func (s *Service) TrySolution(ctx context.Context, req *connect.Request[mimirv1.
 	if err != nil {
 		return nil, err
 	}
-	st, err := s.stepsOf(ctx, req.Msg.GetSteps(), req.Msg.GetSolutionId())
+	st, sent, err := s.stepsOf(ctx, req.Msg.GetSteps(), req.Msg.GetSolutionId())
 	if err != nil {
 		return nil, err
 	}
-	cr, plan, sh, err := s.checkPlan(ctx, rows, st, req.Msg.GetSolutionId())
+	cr, plan, sh, err := s.checkPlan(ctx, rows, st, req.Msg.GetSolutionId(), sent)
 	if err != nil {
 		return nil, err
 	}
@@ -552,14 +606,14 @@ func (s *Service) CreateSolution(ctx context.Context, req *connect.Request[mimir
 	if err != nil {
 		return nil, err
 	}
-	st, err := s.stepsOf(ctx, req.Msg.GetSteps(), "")
+	st, sent, err := s.stepsOf(ctx, req.Msg.GetSteps(), "")
 	if err != nil {
 		return nil, err
 	}
 	if len(st.Questions) == 0 {
 		return nil, invalid("Add at least one question.")
 	}
-	if _, _, _, err := s.checkPlan(ctx, rows, st, ""); err != nil {
+	if _, _, _, err := s.checkPlan(ctx, rows, st, "", sent); err != nil {
 		return nil, err
 	}
 	sol := store.Solution{Name: name, About: about, DatasetID: datasetID, Steps: st, CreatedBy: p.Actor(), TeamID: p.Team()}
@@ -568,7 +622,7 @@ func (s *Service) CreateSolution(ctx context.Context, req *connect.Request[mimir
 			return nil, err
 		}
 	}
-	sol, run, err := s.store.CreateSolution(ctx, sol, upload)
+	sol, run, err := s.store.CreateSolutionWithLists(ctx, sol, upload, sent)
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
@@ -604,14 +658,18 @@ func (s *Service) UpdateSolution(ctx context.Context, req *connect.Request[mimir
 			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(failure))
 		}
 	}
-	if sol.Steps, err = s.stepsOf(ctx, req.Msg.GetSteps(), sol.ID); err != nil {
+	var sent map[string][]byte
+	if sol.Steps, sent, err = s.stepsOf(ctx, req.Msg.GetSteps(), sol.ID); err != nil {
 		return nil, err
 	}
 	if len(sol.Steps.Questions) == 0 {
 		return nil, invalid("Add at least one question.")
 	}
-	if _, _, _, err := s.checkPlan(ctx, rows, sol.Steps, sol.ID); err != nil {
+	if _, _, _, err := s.checkPlan(ctx, rows, sol.Steps, sol.ID, sent); err != nil {
 		return nil, err
+	}
+	if err := s.keepLists(sol.ID, sent, sol.Steps.Lists); err != nil {
+		return nil, s.internal(ctx, err)
 	}
 	if newRows {
 		sol.Driver, sol.DSN, sol.ConnectionID, sol.Query = "", "", "", ""
@@ -730,7 +788,7 @@ func (s *Service) sentList(ctx context.Context, sol store.Solution, file []byte)
 	if err != nil {
 		return nil, err
 	}
-	if _, _, _, err := s.checkPlan(ctx, b, sol.Steps, sol.ID); err != nil {
+	if _, _, _, err := s.checkPlan(ctx, b, sol.Steps, sol.ID, nil); err != nil {
 		return nil, err
 	}
 	return b, nil

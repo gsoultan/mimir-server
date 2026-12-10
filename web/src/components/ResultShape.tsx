@@ -1,11 +1,10 @@
-import { ActionIcon, Button, Chip, Group, MultiSelect, NumberInput, SegmentedControl, Select, Stack, Text, TextInput, ThemeIcon, UnstyledButton } from "@mantine/core";
+import { Accordion, ActionIcon, Alert, Button, Group, MultiSelect, NumberInput, SegmentedControl, Select, Stack, Text, TextInput, ThemeIcon, UnstyledButton } from "@mantine/core";
 import {
   IconAlertTriangle, IconCalendarEvent, IconChartDots3, IconChartLine, IconListNumbers, IconPlus, IconSitemap, IconStars, IconSum, IconTable, IconTrash, IconUsers, type Icon,
 } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 
 import { opNames } from "../lib/builtSteps";
-import { weekdays } from "../lib/visits";
 import { t } from "../i18n";
 
 // Result is the result's settings as the builder keeps them; they go to
@@ -15,16 +14,45 @@ export type Result = {
   by: string; ascending: boolean; top: number; groupBy: string;
   sums: { name: string; how: string; column: string }[];
   rules: { label: string; column: string; op: string; value: string }[];
-  people: { name: string; match: string; limit: number }[];
+  people: Person[];
   matchColumn: string; start: string; days: number; weekdays: number[]; perDay: number;
   item: string; date: string; every: string; ahead: number; value: string; count: number; using: string[];
+  // A plan's people from a list, and the columns of it to read.
+  peopleList: string; peopleName: string; peopleMatch: string; peopleLat: string; peopleLon: string; peopleStart: string; peopleEnd: string; peopleLimit: string;
+  // Days off from a list: a person (empty: everyone), the first day and
+  // the last.
+  daysOffList: string; daysOffPerson: string; daysOffDate: string; daysOffEnd: string;
+  // must is a column whose "yes" rows go in first.
+  must: string;
+  // route plans each day as the shortest drive between the rows' places.
+  route: boolean; lat: string; lon: string; minutes: number; minutesColumn: string; opens: string; closes: string; speedKmh: number; roadFactor: number;
+  // At most capPerDay rows a day where capColumn is capValue.
+  capColumn: string; capValue: string; capPerDay: number;
 };
+
+export type Person = { name: string; match: string; limit: number; lat: number; lon: number; start: string; end: string };
+export const newPerson = (): Person => ({ name: "", match: "", limit: 0, lat: 0, lon: 0, start: "", end: "" });
 
 export const emptyResult = (): Result => ({
   shape: "table", key: "", main: "", keep: [], by: "", ascending: false, top: 0, groupBy: "",
   sums: [], rules: [], people: [], matchColumn: "", start: "", days: 5, weekdays: [1, 2, 3, 4, 5], perDay: 8,
   item: "", date: "", every: "week", ahead: 4, value: "", count: 3, using: [],
+  peopleList: "", peopleName: "", peopleMatch: "", peopleLat: "", peopleLon: "", peopleStart: "", peopleEnd: "", peopleLimit: "",
+  daysOffList: "", daysOffPerson: "", daysOffDate: "", daysOffEnd: "",
+  must: "", route: false, lat: "", lon: "", minutes: 30, minutesColumn: "", opens: "", closes: "", speedKmh: 0, roadFactor: 0,
+  capColumn: "", capValue: "", capPerDay: 0,
 });
+
+// guess finds the column most likely meant by one of names, as the
+// server does, so people pick less.
+export function guess(columns: string[], ...names: string[]): string {
+  const norm = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  for (const n of names) {
+    const hit = columns.find((c) => norm(c) === norm(n));
+    if (hit) return hit;
+  }
+  return "";
+}
 
 type ShapeInfo = { id: string; icon: Icon; name: string; hint: string };
 
@@ -74,77 +102,92 @@ export function ResultShape({ value: r, onChange, listColumns, answers, all }: {
 
       <Settings>
         {r.shape === "ranked" && <>
-          <Select label={t("Rank by")} placeholder={t("Pick a number")} data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable required />
-          <SegmentedControl value={r.ascending ? "low" : "high"} onChange={(v) => set({ ascending: v === "low" })} className="self-end"
-            data={[{ value: "high", label: t("Highest first") }, { value: "low", label: t("Lowest first") }]} />
-          <Select label={t("Rank within each")} description={t("Optional: a separate ranking for each region, team…")} placeholder={t("One ranking")} clearable data={pick(listColumns)} value={r.groupBy || null} onChange={(v) => set({ groupBy: v ?? "" })} searchable />
-          <NumberInput label={t("Keep the top")} description={t("0 keeps every row.")} min={0} value={r.top} onChange={(v) => set({ top: typeof v === "number" ? v : 0 })} />
+          <Select {...below} label={t("Rank by")} description={t("The number that puts rows in order.")} placeholder={t("Pick a number")} data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable required />
+          <Order value={r.ascending} onChange={(ascending) => set({ ascending })} />
+          <Select {...below} label={t("Rank within each")} description={t("Optional: a separate ranking for each region, team…")} placeholder={t("One ranking")} clearable data={pick(listColumns)} value={r.groupBy || null} onChange={(v) => set({ groupBy: v ?? "" })} searchable />
+          <NumberInput {...below} label={t("Keep the top")} description={t("0 keeps every row.")} min={0} value={r.top} onChange={(v) => set({ top: typeof v === "number" ? v : 0 })} />
         </>}
         {r.shape === "summary" && <>
-          <Select label={t("Sum up for each")} placeholder={t("All rows together")} clearable data={pick(all)} value={r.groupBy || null} onChange={(v) => set({ groupBy: v ?? "" })} searchable />
+          <Select {...below} label={t("Sum up for each")} description={t("Optional: one line of totals for each value, such as each region.")} placeholder={t("All rows together")} clearable data={pick(all)} value={r.groupBy || null} onChange={(v) => set({ groupBy: v ?? "" })} searchable />
           <div />
         </>}
         {r.shape === "alerts" && <>
-          <Select label={t("Most urgent first by")} description={t("Optional")} placeholder={t("In list order")} clearable data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable />
-          <SegmentedControl value={r.ascending ? "low" : "high"} onChange={(v) => set({ ascending: v === "low" })} className="self-end" disabled={!r.by}
-            data={[{ value: "high", label: t("Highest first") }, { value: "low", label: t("Lowest first") }]} />
+          <Select {...below} label={t("Most urgent first by")} description={t("Optional")} placeholder={t("In list order")} clearable data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable />
+          <Order value={r.ascending} disabled={!r.by} onChange={(ascending) => set({ ascending })} />
         </>}
-        {(r.shape === "assign" || r.shape === "plan") && <>
-          <Select label={t("Put first")} description={t("Rows with the most of this are given out first.")} placeholder={t("In list order")} clearable data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable />
-          <Select label={t("Match people by")} description={t("Optional: each person only takes rows with their value, such as their region.")} placeholder={t("Anyone takes any row")} clearable data={pick(all)} value={r.matchColumn || null} onChange={(v) => set({ matchColumn: v ?? "" })} searchable />
-        </>}
-        {r.shape === "plan" && <>
-          <TextInput type="date" label={t("Start on")} description={t("Empty starts tomorrow.")} value={r.start} onChange={(e) => set({ start: e.currentTarget.value })} />
-          <Group grow gap="sm">
-            <NumberInput label={t("Days")} min={1} max={60} value={r.days} onChange={(v) => set({ days: typeof v === "number" ? v : 5 })} />
-            <NumberInput label={t("Rows a day each")} min={1} max={200} value={r.perDay} onChange={(v) => set({ perDay: typeof v === "number" ? v : 8 })} />
-          </Group>
-          <Stack gap={4} className="sm:col-span-2">
-            <Text size="sm" fw={500}>{t("Working days")}</Text>
-            <Chip.Group multiple value={r.weekdays.map(String)} onChange={(v) => set({ weekdays: v.map(Number).sort() })}>
-              <Group gap={6}>{weekdays.map((d, i) => <Chip key={i} value={String(i)} size="sm">{d}</Chip>)}</Group>
-            </Chip.Group>
-          </Stack>
+        {r.shape === "assign" && <>
+          <Select {...below} label={t("Put first")} description={t("Rows with the most of this are given out first.")} placeholder={t("In list order")} clearable data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable />
+          <Select {...below} label={t("Match people by")} description={t("Optional: each person only takes rows with their value, such as their region.")} placeholder={t("Anyone takes any row")} clearable data={pick(all)} value={r.matchColumn || null} onChange={(v) => set({ matchColumn: v ?? "" })} searchable />
         </>}
         {r.shape === "recommend" && <>
-          <Select label={t("What to recommend")} description={t("The column with each item: a product, a course…")} placeholder={t("Pick a column")} data={pick(all)} value={r.item || null} onChange={(v) => set({ item: v ?? "" })} searchable required />
-          <Select label={t("Best by")} placeholder={t("Pick a number")} data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable required />
-          <NumberInput label={t("How many for each")} min={1} max={100} value={r.top || 3} onChange={(v) => set({ top: typeof v === "number" ? v : 3 })} />
+          <Select {...below} label={t("What to recommend")} description={t("The column with each item: a product, a course…")} placeholder={t("Pick a column")} data={pick(all)} value={r.item || null} onChange={(v) => set({ item: v ?? "" })} searchable required />
+          <Select {...below} label={t("Best by")} description={t("The number that says which items are best: higher is better.")} placeholder={t("Pick a number")} data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable required />
+          <NumberInput {...below} label={t("How many for each")} description={t("Items to recommend for each id.")} min={1} max={100} value={r.top || 3} onChange={(v) => set({ top: typeof v === "number" ? v : 3 })} />
         </>}
         {r.shape === "timeline" && <>
-          <Select label={t("Each row's date")} placeholder={t("Pick a column")} data={pick(listColumns)} value={r.date || null} onChange={(v) => set({ date: v ?? "" })} searchable required />
-          <Select label={t("Number to follow")} placeholder={autoMain ? t("The answer: {name}", { name: r.main || autoMain }) : t("Pick a number")} clearable data={pick(all)} value={r.value || null} onChange={(v) => set({ value: v ?? "" })} searchable />
+          <Select {...below} label={t("Each row's date")} description={t("The column with the date each row is about.")} placeholder={t("Pick a column")} data={pick(listColumns)} value={r.date || null} onChange={(v) => set({ date: v ?? "" })} searchable required />
+          <Select {...below} label={t("Number to follow")} description={t("The number shown for each period. Empty follows the answer.")} placeholder={autoMain ? t("The answer: {name}", { name: r.main || autoMain }) : t("Pick a number")} clearable data={pick(all)} value={r.value || null} onChange={(v) => set({ value: v ?? "" })} searchable />
           <Group grow gap="sm">
-            <Select label={t("By")} allowDeselect={false} value={r.every} onChange={(v) => set({ every: v ?? "week" })}
+            <Select {...below} label={t("By")} description={t("How long each period is.")} allowDeselect={false} value={r.every} onChange={(v) => set({ every: v ?? "week" })}
               data={[{ value: "day", label: t("Day") }, { value: "week", label: t("Week") }, { value: "month", label: t("Month") }]} />
-            <NumberInput label={t("How far ahead")} min={1} max={52} value={r.ahead} onChange={(v) => set({ ahead: typeof v === "number" ? v : 4 })} />
+            <NumberInput {...below} label={t("How far ahead")} description={t("How many periods to show.")} min={1} max={52} value={r.ahead} onChange={(v) => set({ ahead: typeof v === "number" ? v : 4 })} />
           </Group>
         </>}
         {r.shape === "groups" && <>
-          <MultiSelect label={t("Group by these numbers")} placeholder={r.using.length ? undefined : t("Pick one or more")} data={pick(all)} value={r.using} onChange={(v) => set({ using: v })} searchable required />
-          <NumberInput label={t("How many groups")} min={2} max={12} value={r.count} onChange={(v) => set({ count: typeof v === "number" ? v : 3 })} />
+          <MultiSelect {...below} label={t("Group by these numbers")} description={t("Rows with similar numbers end up in the same group.")} placeholder={r.using.length ? undefined : t("Pick one or more")} data={pick(all)} value={r.using} onChange={(v) => set({ using: v })} searchable required />
+          <NumberInput {...below} label={t("How many groups")} description={t("Between 2 and 12.")} min={2} max={12} value={r.count} onChange={(v) => set({ count: typeof v === "number" ? v : 3 })} />
         </>}
       </Settings>
 
       {r.shape === "summary" && <Sums value={r.sums} columns={all} onChange={(sums) => set({ sums })} />}
       {r.shape === "alerts" && <Rules value={r.rules} columns={all} onChange={(rules) => set({ rules })} />}
-      {(r.shape === "assign" || r.shape === "plan") && <People value={r.people} matching={!!r.matchColumn} onChange={(people) => set({ people })} />}
+      {r.shape === "assign" && <People value={r.people} matching={!!r.matchColumn} onChange={(people) => set({ people })} />}
+      {r.shape === "plan" && (
+        <Alert variant="light" color="teal" icon={<IconCalendarEvent size={18} />}>
+          {t("The next three steps set the plan up: who does the work, which days, and in what order.")}
+        </Alert>
+      )}
 
-      <Settings title={t("For every result")}>
-        <Select label={t("Each row's id")} description={needsKey(r.shape) ? t("Needed for this result.") : t("Optional. Apps and people look rows up by it.")}
+      <Accordion variant="contained" radius="md">
+        <Accordion.Item value="more">
+          <Accordion.Control>
+            <Text size="sm" fw={600}>{t("More options")}</Text>
+            <Text size="xs" c="dimmed">{t("The id apps look rows up by, the main answer and the columns to keep. Filled in for you.")}</Text>
+          </Accordion.Control>
+          <Accordion.Panel>
+            <Settings>
+        <Select {...below} label={t("Each row's id")} description={needsKey(r.shape) ? t("Needed for this result.") : t("Optional. Apps and people look rows up by it.")}
           placeholder={t("No id")} clearable={!needsKey(r.shape)} data={pick(listColumns)} value={r.key || null} onChange={(v) => set({ key: v ?? "" })} searchable required={needsKey(r.shape)} />
-        <Select label={t("The answer")} description={t("Shown first, and named for apps.")} placeholder={autoMain ? t("{name} (the last one)", { name: autoMain }) : t("Ask a question first")} clearable
+        <Select {...below} label={t("The answer")} description={t("Shown first, and named for apps.")} placeholder={autoMain ? t("{name} (the last one)", { name: autoMain }) : t("Ask a question first")} clearable
           data={pick(answers)} value={r.main || null} onChange={(v) => set({ main: v ?? "" })} searchable />
         {!["summary", "recommend", "timeline"].includes(r.shape) && (
-          <MultiSelect className="sm:col-span-2" label={t("Columns to keep")} description={t("Empty keeps every column. The id and the answer are always kept.")}
+          <MultiSelect {...below} className="sm:col-span-2" label={t("Columns to keep")} description={t("Empty keeps every column. The id and the answer are always kept.")}
             placeholder={r.keep.length ? undefined : t("Every column")} data={pick(all)} value={r.keep} onChange={(v) => set({ keep: v })} searchable clearable />
         )}
-      </Settings>
+            </Settings>
+          </Accordion.Panel>
+        </Accordion.Item>
+      </Accordion>
     </Stack>
   );
 }
 
-function Settings({ title, children }: { title?: string; children: ReactNode }) {
+// below puts a field's explanation under it, so the fields of a row line up
+// whether or not their explanations take more lines.
+export const below = { inputWrapperOrder: ["label", "input", "description", "error"] as ("label" | "input" | "description" | "error")[] };
+
+// Order picks highest or lowest first, labelled like the fields beside it.
+export function Order({ value, disabled, onChange }: { value: boolean; disabled?: boolean; onChange: (ascending: boolean) => void }) {
+  return (
+    <Stack gap={4}>
+      <Text size="sm" fw={500}>{t("Order")}</Text>
+      <SegmentedControl value={value ? "low" : "high"} onChange={(v) => onChange(v === "low")} disabled={disabled}
+        data={[{ value: "high", label: t("Highest first") }, { value: "low", label: t("Lowest first") }]} />
+    </Stack>
+  );
+}
+
+export function Settings({ title, children }: { title?: string; children: ReactNode }) {
   const items = (Array.isArray(children) ? children : [children]).flat().filter(Boolean);
   if (items.length === 0) return null;
   return (
@@ -202,32 +245,55 @@ function Rules({ value, columns, onChange }: { value: Result["rules"]; columns: 
 }
 
 // People takes who rows are given to: typed one by one, or pasted one a
-// line as "name, value to match, most rows".
-function People({ value, matching, onChange }: { value: Result["people"]; matching: boolean; onChange: (v: Result["people"]) => void }) {
-  const setAt = (i: number, p: Partial<Result["people"][number]>) => onChange(value.map((x, j) => (j === i ? { ...x, ...p } : x)));
+// line as "name, value to match, most rows". With places, each person also
+// has where their day starts and their hours.
+export function People({ value, matching, places, onChange }: { value: Person[]; matching: boolean; places?: boolean; onChange: (v: Person[]) => void }) {
+  const setAt = (i: number, p: Partial<Person>) => onChange(value.map((x, j) => (j === i ? { ...x, ...p } : x)));
   const paste = (text: string) => {
     const rows = text.split(/\r?\n/).map((l) => l.split(/[,\t]/).map((x) => x.trim())).filter((p) => p[0]);
     if (rows.length < 2) return false;
-    onChange([...value.filter((p) => p.name), ...rows.map(([name, match, limit]) => ({ name: name!, match: match ?? "", limit: Number(limit) || 0 }))]);
+    onChange([...value.filter((p) => p.name), ...rows.map(([name, match, limit, lat, lon, start, end]) => ({
+      ...newPerson(), name: name!, match: match ?? "", limit: Number(limit) || 0, lat: Number(lat) || 0, lon: Number(lon) || 0, start: start ?? "", end: end ?? "",
+    }))]);
     return true;
   };
+  const shown = value.length ? value : [newPerson()];
+  const cols = places ? "sm:grid-cols-[1.2fr_1fr_0.6fr_0.8fr_0.8fr_0.6fr_0.6fr_auto]" : "sm:grid-cols-[1.2fr_1fr_0.6fr_auto]";
+  const num = (v: string | number) => typeof v === "number" ? v : 0;
   return (
     <Stack gap={6}>
-      <Group justify="space-between">
-        <Text size="sm" fw={500}>{value.length === 1 ? t("1 person") : t("{n} people", { n: value.length })}</Text>
-        <Text size="xs" c="dimmed">{t("Paste a list into a name: one person a line.")}</Text>
-      </Group>
-      {value.map((p, i) => (
-        <div key={i} className="grid items-end gap-2 sm:grid-cols-[1.2fr_1fr_0.6fr_auto]">
+      <div className={`hidden gap-2 sm:grid ${cols}`}>
+        <Text size="xs" fw={600} c="dimmed">{t("Name")}</Text>
+        <Text size="xs" fw={600} c="dimmed">{t("Takes rows with")}</Text>
+        <Text size="xs" fw={600} c="dimmed">{t("At most")}</Text>
+        {places && <>
+          <Text size="xs" fw={600} c="dimmed">{t("Starts at latitude")}</Text>
+          <Text size="xs" fw={600} c="dimmed">{t("Longitude")}</Text>
+          <Text size="xs" fw={600} c="dimmed">{t("From")}</Text>
+          <Text size="xs" fw={600} c="dimmed">{t("Until")}</Text>
+        </>}
+        <span />
+      </div>
+      {shown.map((p, i) => (
+        <div key={i} className={`grid items-end gap-2 ${cols}`}>
           <TextInput size="sm" aria-label={t("Name")} placeholder={t("Name")} value={p.name}
             onChange={(e) => setAt(i, { name: e.currentTarget.value })}
             onPaste={(e) => { if (paste(e.clipboardData.getData("text"))) e.preventDefault(); }} />
-          <TextInput size="sm" aria-label={t("Takes rows with")} placeholder={matching ? t("Takes rows with…") : t("Match by a column first")} disabled={!matching} value={p.match} onChange={(e) => setAt(i, { match: e.currentTarget.value })} />
-          <NumberInput size="sm" aria-label={t("At most")} placeholder={t("No limit")} min={0} value={p.limit || ""} onChange={(v) => setAt(i, { limit: typeof v === "number" ? v : 0 })} />
-          <ActionIcon variant="subtle" color="gray" mb={4} aria-label={t("Remove {name}", { name: p.name || t("this person") })} onClick={() => onChange(value.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon>
+          <TextInput size="sm" aria-label={t("Takes rows with")} placeholder={matching ? t("north, east") : t("Match by a column first")} disabled={!matching} value={p.match} onChange={(e) => setAt(i, { match: e.currentTarget.value })} />
+          <NumberInput size="sm" aria-label={t("At most")} placeholder={t("No limit")} min={0} value={p.limit || ""} onChange={(v) => setAt(i, { limit: num(v) })} />
+          {places && <>
+            <NumberInput size="sm" aria-label={t("Starts at latitude")} placeholder="-6.2" decimalScale={6} min={-90} max={90} value={p.lat || ""} onChange={(v) => setAt(i, { lat: num(v) })} />
+            <NumberInput size="sm" aria-label={t("Longitude")} placeholder="106.8" decimalScale={6} min={-180} max={180} value={p.lon || ""} onChange={(v) => setAt(i, { lon: num(v) })} />
+            <TextInput size="sm" type="time" aria-label={t("From")} value={p.start} onChange={(e) => setAt(i, { start: e.currentTarget.value })} />
+            <TextInput size="sm" type="time" aria-label={t("Until")} value={p.end} onChange={(e) => setAt(i, { end: e.currentTarget.value })} />
+          </>}
+          <ActionIcon variant="subtle" color="gray" mb={4} aria-label={t("Remove {name}", { name: p.name || t("this person") })} onClick={() => onChange(shown.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon>
         </div>
       ))}
-      <Group><Button variant="subtle" size="compact-sm" leftSection={<IconPlus size={14} />} onClick={() => onChange([...value, { name: "", match: "", limit: 0 }])}>{t("Add a person")}</Button></Group>
+      <Group justify="space-between">
+        <Button variant="subtle" size="compact-sm" leftSection={<IconPlus size={14} />} onClick={() => onChange([...shown, newPerson()])}>{t("Add a person")}</Button>
+        <Text size="xs" c="dimmed">{t("Paste a list into a name: one person a line.")}</Text>
+      </Group>
     </Stack>
   );
 }
@@ -237,7 +303,13 @@ export function resultMissing(r: Result): string {
   switch (r.shape) {
     case "ranked": if (!r.by) return t("Pick what to rank by."); break;
     case "alerts": if (r.rules.length === 0) return t("Add a rule that flags rows."); if (r.rules.some((x) => !x.column || !x.label)) return t("Give each rule a column and why it flags."); break;
-    case "assign": case "plan": if (r.people.filter((p) => p.name.trim()).length === 0) return t("Add the people who take the rows."); break;
+    case "assign": if (r.people.filter((p) => p.name.trim()).length === 0) return t("Add the people who take the rows."); break;
+    case "plan":
+      if (!r.peopleList && r.people.filter((p) => p.name.trim()).length === 0) return t("Add the people who do the work.");
+      if (r.route && (!r.lat || !r.lon)) return t("Pick the columns with each row's latitude and longitude.");
+      if (r.route && !r.peopleList && r.people.some((p) => p.name.trim() && (!p.lat || !p.lon))) return t("Give each person the place their day starts.");
+      if (r.capPerDay > 0 && (!r.capColumn || !r.capValue)) return t("Say which rows the daily cap counts.");
+      break;
     case "recommend": if (!r.key || !r.item || !r.by) return t("Pick the id, what to recommend and what's best."); break;
     case "timeline": if (!r.key || !r.date) return t("Pick the id and each row's date."); break;
     case "groups": if (r.using.length === 0) return t("Pick the numbers to group by."); break;

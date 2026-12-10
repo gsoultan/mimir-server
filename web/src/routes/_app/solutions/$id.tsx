@@ -2,12 +2,12 @@ import { useMutation } from "@connectrpc/connect-query";
 import { ActionIcon, Alert, Button, Card, Group, Menu, Popover, Progress, SimpleGrid, Stack, Text, TextInput, Title, Tooltip } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconApi, IconDots, IconPencil, IconPin, IconPinFilled, IconPlayerPlay, IconPlayerStop, IconSearch, IconTrash } from "@tabler/icons-react";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { message } from "../../../api/client";
-import { SolutionService } from "../../../api/gen/mimir/v1/solution_pb";
+import { SolutionService, type SolutionSchedule } from "../../../api/gen/mimir/v1/solution_pb";
 import { JobStatus } from "../../../api/gen/mimir/v1/training_pb";
 import { getSolution, listSolutionRuns, listSolutions, whoAmI } from "../../../api/queries";
 import { HowItWorks } from "../../../components/HowItWorks";
@@ -19,6 +19,7 @@ import { TrySolutionAPI } from "../../../components/TrySolutionAPI";
 import { StatTile, StatusPill } from "../../../components/ui";
 import { ago } from "../../../lib/format";
 import { builtSteps } from "../../../lib/builtSteps";
+import { weekdays } from "../../../lib/visits";
 import { builtStatus, builtWaiting, usePins } from "../../../lib/solutions";
 import { t } from "../../../i18n";
 export const Route = createFileRoute("/_app/solutions/$id")({
@@ -73,6 +74,7 @@ function SolutionPage() {
   // recommendations show all they have, since they read as a whole.
   const cut = ["table", "ranked", "alerts", "assign", "timeline", "groups"].includes(shape);
   const older = !!result && !!latest && latest.id !== result.id && !busy;
+  const others = useQuery(listSolutions);
 
   return (
     <Page
@@ -83,6 +85,7 @@ function SolutionPage() {
         {s.about ? t("Each row is {about}", { about: s.about }) : t("Your own list")}
         {" · "}{s.source === "query" ? t("rows read fresh from {name} each run", { name: s.sourceDetail }) : s.source === "dataset" ? t("rows from {name}", { name: s.sourceDetail }) : t("rows from an uploaded file")}
         {" · "}{qs.length === 1 ? t("1 question") : t("{n} questions", { n: qs.length })}
+        {scheduleWords(s.steps?.schedule, (id) => others.data?.solutions.find((x) => x.id === id)?.name) && <>{" · "}{scheduleWords(s.steps?.schedule, (id) => others.data?.solutions.find((x) => x.id === id)?.name)}</>}
         {" · "}{t("made by {who} {when}", { who: s.createdBy, when: ago(s.createTime) })}
       </>}
       actions={
@@ -203,4 +206,15 @@ function IdLookup({ solutionId, keyName }: { solutionId: string; keyName: string
       </Popover.Dropdown>
     </Popover>
   );
+}
+
+// scheduleWords says when a solution runs on its own, or "" when only
+// when asked.
+function scheduleWords(sc: SolutionSchedule | undefined, nameOf: (id: string) => string | undefined): string {
+  if (!sc) return "";
+  const clock = sc.every === "hour" ? t("runs every hour at {m} past", { m: sc.at.split(":")[1] ?? "00" })
+    : sc.every === "day" ? t("runs every day at {time}", { time: sc.at || "06:00" })
+    : sc.every === "week" ? t("runs every {day} at {time}", { day: weekdays[sc.weekday] ?? "", time: sc.at || "06:00" }) : "";
+  const after = sc.after ? t("runs after {name}", { name: nameOf(sc.after) ?? t("another solution") }) : "";
+  return [clock, after].filter(Boolean).join(" · ");
 }
