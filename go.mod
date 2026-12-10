@@ -16,7 +16,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gsoultan/caduceus v0.2.8
 	github.com/gsoultan/gpdf v0.4.1-0.20261102060740-f666bac6ac88
-	github.com/gsoultan/mimir v0.4.8
+	github.com/gsoultan/mimir v0.4.9
 	github.com/gsoultan/mimir-model v0.5.2
 	github.com/gsoultan/storm/v2 v2.1.6
 	github.com/hajimehoshi/go-mp3 v0.3.4

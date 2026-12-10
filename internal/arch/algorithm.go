@@ -28,6 +28,8 @@ var algorithms = map[string]string{
 	"table-boost":       "Gradient-boosted decision trees (as in XGBoost or LightGBM), with native categorical splits and early stopping on held-out rows",
 	"number-boost":      "Gradient-boosted regression trees (as in XGBoost or LightGBM), with native categorical splits and early stopping on held-out rows",
 	"number-counts":     "Gradient-boosted trees on a log link: Poisson loss for whole-number counts, Tweedie loss (power 1.5) for amounts, with native categorical splits",
+	"table-xgboost":     "Gradient-boosted decision trees with XGBoost's default hist settings (eta 0.3, max_depth 6, lambda 1, min_child_weight 1, 255 bins, learned missing-value directions), with native categorical splits and early stopping on held-out rows",
+	"number-xgboost":    "Gradient-boosted regression trees with XGBoost's default hist settings (eta 0.3, max_depth 6, lambda 1, min_child_weight 1, 255 bins, learned missing-value directions), with native categorical splits and early stopping on held-out rows",
 	"table-forest":      "Random forest: bagged decision trees with random feature subsets and native categorical splits",
 	"number-forest":     "Random forest regression: bagged decision trees with random feature subsets and native categorical splits",
 	"table-linear":      "Logistic regression",
