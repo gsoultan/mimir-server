@@ -148,7 +148,7 @@ func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps, self s
 		if err != nil {
 			return st, nil, err
 		}
-		sq := store.SolutionQuestion{Label: label, Matches: map[string]string{}}
+		sq := store.SolutionQuestion{Label: label, Matches: map[string]string{}, OnlyWhen: conditionsOf(q.GetOnlyWhen()), Match: strings.TrimSpace(q.GetMatch())}
 		for k, v := range q.GetMatches() {
 			if k, v = strings.TrimSpace(k), strings.TrimSpace(v); k != "" && v != "" {
 				sq.Matches[k] = v
@@ -192,13 +192,44 @@ func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps, self s
 		st.Questions = append(st.Questions, sq)
 	}
 	for _, c := range in.GetCombines() {
-		n, err := name(c.GetName(), "combined answer")
-		if err != nil {
-			return st, nil, err
+		sc := store.SolutionCombine{
+			Kind: strings.TrimSpace(c.GetKind()), Name: strings.TrimSpace(c.GetName()), Math: strings.TrimSpace(c.GetMath()),
+			Otherwise: strings.TrimSpace(c.GetOtherwise()), OtherwiseMath: strings.TrimSpace(c.GetOtherwiseMath()), Replace: c.GetReplace(),
+			When: conditionsOf(c.GetWhen()), Match: strings.TrimSpace(c.GetMatch()), Pick: strings.TrimSpace(c.GetPick()),
 		}
-		sc := store.SolutionCombine{Name: n, Math: strings.TrimSpace(c.GetMath()), Otherwise: strings.TrimSpace(c.GetOtherwise())}
+		switch {
+		case sc.Kind == store.CombineKeep:
+			// Keeping rows adds no column, so its name is only a label.
+			if len([]rune(sc.Name)) > 80 {
+				return st, nil, invalid("%q is too long; keep names under 80 letters.", sc.Name)
+			}
+		case sc.Replace:
+			// It changes an earlier column, so it takes that one's name.
+			if sc.Name == "" {
+				return st, nil, invalid("Say which column a step changes.")
+			}
+		default:
+			n, err := name(sc.Name, "combined answer")
+			if err != nil {
+				return st, nil, err
+			}
+			sc.Name = n
+		}
 		sc.Rules = solutionRulesOf(c.GetRules())
 		st.Combines = append(st.Combines, sc)
+	}
+	for _, j := range in.GetJoins() {
+		sj := store.SolutionJoin{List: strings.TrimSpace(j.GetList()), Column: strings.TrimSpace(j.GetColumn()), ListColumn: strings.TrimSpace(j.GetListColumn()),
+			Several: strings.TrimSpace(j.GetSeveral()), None: strings.TrimSpace(j.GetNone())}
+		for _, b := range j.GetBring() {
+			if b = strings.TrimSpace(b); b != "" {
+				sj.Bring = append(sj.Bring, b)
+			}
+		}
+		if sj.List == "" {
+			return st, nil, invalid("Pick the list to add columns from.")
+		}
+		st.Joins = append(st.Joins, sj)
 	}
 	st.Result = resultOf(in.GetResult())
 	return st, sent, nil
@@ -207,7 +238,29 @@ func (s *Service) stepsOf(ctx context.Context, in *mimirv1.SolutionSteps, self s
 func solutionRulesOf(in []*mimirv1.SolutionRule) []store.SolutionRule {
 	var out []store.SolutionRule
 	for _, r := range in {
-		out = append(out, store.SolutionRule{Label: strings.TrimSpace(r.GetLabel()), Column: strings.TrimSpace(r.GetColumn()), Op: r.GetOp(), Value: strings.TrimSpace(r.GetValue())})
+		out = append(out, store.SolutionRule{
+			Label: strings.TrimSpace(r.GetLabel()), Column: strings.TrimSpace(r.GetColumn()), Op: r.GetOp(), Value: strings.TrimSpace(r.GetValue()),
+			Math: strings.TrimSpace(r.GetMath()), When: conditionsOf(r.GetWhen()), Match: strings.TrimSpace(r.GetMatch()),
+		})
+	}
+	return out
+}
+
+func conditionsOf(in []*mimirv1.SolutionCondition) []store.SolutionCondition {
+	var out []store.SolutionCondition
+	for _, c := range in {
+		out = append(out, store.SolutionCondition{
+			Column: strings.TrimSpace(c.GetColumn()), Op: strings.TrimSpace(c.GetOp()), Value: strings.TrimSpace(c.GetValue()),
+			Value2: strings.TrimSpace(c.GetValue2()), ValueColumn: strings.TrimSpace(c.GetValueColumn()),
+		})
+	}
+	return out
+}
+
+func conditionsProto(in []store.SolutionCondition) []*mimirv1.SolutionCondition {
+	var out []*mimirv1.SolutionCondition
+	for _, c := range in {
+		out = append(out, &mimirv1.SolutionCondition{Column: c.Column, Op: c.Op, Value: c.Value, Value2: c.Value2, ValueColumn: c.ValueColumn})
 	}
 	return out
 }
@@ -290,7 +343,7 @@ func resultProto(r store.SolutionResult) *mimirv1.SolutionResult {
 func rulesProto(rs []store.SolutionRule) []*mimirv1.SolutionRule {
 	var out []*mimirv1.SolutionRule
 	for _, r := range rs {
-		out = append(out, &mimirv1.SolutionRule{Label: r.Label, Column: r.Column, Op: r.Op, Value: r.Value})
+		out = append(out, &mimirv1.SolutionRule{Label: r.Label, Column: r.Column, Op: r.Op, Value: r.Value, Math: r.Math, When: conditionsProto(r.When), Match: r.Match})
 	}
 	return out
 }
@@ -315,7 +368,9 @@ func (s *Service) checkPlan(ctx context.Context, rows []byte, st store.SolutionS
 	if self != "" {
 		path = append(path, self)
 	}
-	plan, failure := s.planSolution(ctx, header, st, s.sourceFor(ctx, p.Team()), 1, path)
+	src := s.sourceFor(ctx, p.Team())
+	src.useLists(lists)
+	plan, failure := s.planSolution(ctx, header, st, src, 1, path)
 	if failure != "" {
 		return nil, solutionPlan{}, nil, invalid("%s", failure)
 	}
@@ -369,7 +424,8 @@ func (s *Service) solutionProto(ctx context.Context, sol store.Solution, latest,
 		}
 	}
 	for _, q := range sol.Steps.Questions {
-		pq := &mimirv1.SolutionQuestion{ModelId: q.ModelID, SolutionId: q.SolutionID, ForecastId: q.ForecastID, Label: q.Label, Matches: q.Matches}
+		pq := &mimirv1.SolutionQuestion{ModelId: q.ModelID, SolutionId: q.SolutionID, ForecastId: q.ForecastID, Label: q.Label, Matches: q.Matches,
+			OnlyWhen: conditionsProto(q.OnlyWhen), Match: q.Match}
 		switch {
 		case q.SolutionID != "":
 			pq.Answers = "solution"
@@ -392,7 +448,11 @@ func (s *Service) solutionProto(ctx context.Context, sol store.Solution, latest,
 		out.Steps.Questions = append(out.Steps.Questions, pq)
 	}
 	for _, c := range sol.Steps.Combines {
-		out.Steps.Combines = append(out.Steps.Combines, &mimirv1.SolutionCombine{Name: c.Name, Math: c.Math, Otherwise: c.Otherwise, Rules: rulesProto(c.Rules)})
+		out.Steps.Combines = append(out.Steps.Combines, &mimirv1.SolutionCombine{Name: c.Name, Math: c.Math, Otherwise: c.Otherwise, Rules: rulesProto(c.Rules),
+			Kind: c.Kind, OtherwiseMath: c.OtherwiseMath, Replace: c.Replace, When: conditionsProto(c.When), Match: c.Match, Pick: c.Pick})
+	}
+	for _, j := range sol.Steps.Joins {
+		out.Steps.Joins = append(out.Steps.Joins, &mimirv1.SolutionJoin{List: j.List, Column: j.Column, ListColumn: j.ListColumn, Bring: j.Bring, Several: j.Several, None: j.None})
 	}
 	out.Steps.Result = resultProto(sol.Steps.Result)
 	out.Steps.Lists = s.listsProto(ctx, sol)
@@ -490,9 +550,22 @@ func (s *Service) CheckSolution(ctx context.Context, req *connect.Request[mimirv
 	p, _ := auth.From(ctx)
 	src := s.sourceFor(ctx, p.Team())
 	res := &mimirv1.CheckSolutionResponse{Columns: header, Rows: int64(countRows(rows))}
-	if first, err := cr.Read(); err == nil {
-		res.First = first
+	var sample [][]string
+	for len(sample) < columnSample {
+		row, err := cr.Read()
+		var pe *csv.ParseError
+		if errors.As(err, &pe) {
+			continue
+		}
+		if err != nil {
+			break
+		}
+		sample = append(sample, row)
 	}
+	if len(sample) > 0 {
+		res.First = sample[0]
+	}
+	res.Kinds = profileColumns(header, sample)
 	for _, id := range req.Msg.GetModelIds() {
 		m, err := s.get(ctx, id)
 		if err != nil {
@@ -533,7 +606,9 @@ func (s *Service) TrySolution(ctx context.Context, req *connect.Request[mimirv1.
 	if err != nil {
 		return nil, err
 	}
+	plan.checks = newStepChecks(plan)
 	var out [][]string
+	var read int
 	if sh.expand != nil {
 		var list [][]string
 		next := csvRows(cr)
@@ -550,14 +625,14 @@ func (s *Service) TrySolution(ctx context.Context, req *connect.Request[mimirv1.
 		}
 		// A few ids, each with every period.
 		made = made[:min(len(made), max(solutionTryRows, len(sh.periods)*5))]
-		out = s.answerAll(ctx, plan, made)
-	} else if out, err = s.tryRows(ctx, cr, plan, solutionTryRows); err != nil {
+		out, read = s.answerAll(ctx, plan, made), len(made)
+	} else if out, read, err = s.tryRows(ctx, cr, plan, solutionTryRows); err != nil {
 		return nil, err
 	}
 	if ctx.Err() != nil {
 		return nil, connect.NewError(connect.CodeDeadlineExceeded, errors.New("It took too long."))
 	}
-	res := &mimirv1.TrySolutionResponse{Columns: plan.columns, Added: int32(plan.added())}
+	res := &mimirv1.TrySolutionResponse{Columns: plan.columns, Added: int32(plan.added()), Read: int32(read), Checks: plan.checks.proto(plan)}
 	for _, r := range out {
 		res.Rows = append(res.Rows, &mimirv1.Row{Values: r})
 	}
@@ -610,8 +685,8 @@ func (s *Service) CreateSolution(ctx context.Context, req *connect.Request[mimir
 	if err != nil {
 		return nil, err
 	}
-	if len(st.Questions) == 0 {
-		return nil, invalid("Add at least one question.")
+	if st.Empty() {
+		return nil, invalid("Add a question, or a step that puts the columns together.")
 	}
 	if _, _, _, err := s.checkPlan(ctx, rows, st, "", sent); err != nil {
 		return nil, err
@@ -662,8 +737,8 @@ func (s *Service) UpdateSolution(ctx context.Context, req *connect.Request[mimir
 	if sol.Steps, sent, err = s.stepsOf(ctx, req.Msg.GetSteps(), sol.ID); err != nil {
 		return nil, err
 	}
-	if len(sol.Steps.Questions) == 0 {
-		return nil, invalid("Add at least one question.")
+	if sol.Steps.Empty() {
+		return nil, invalid("Add a question, or a step that puts the columns together.")
 	}
 	if _, _, _, err := s.checkPlan(ctx, rows, sol.Steps, sol.ID, sent); err != nil {
 		return nil, err
@@ -913,7 +988,7 @@ func (s *Service) AnswerSolution(ctx context.Context, req *connect.Request[mimir
 			rows[i][j] = r.GetFields()[h]
 		}
 	}
-	out := s.answerAll(ctx, plan, rows)
+	out := s.answerRows(ctx, plan, rows)
 	if ctx.Err() != nil {
 		return nil, connect.NewError(connect.CodeDeadlineExceeded, errors.New("It took too long. Send fewer rows at once."))
 	}
@@ -921,6 +996,12 @@ func (s *Service) AnswerSolution(ctx context.Context, req *connect.Request[mimir
 	res := &mimirv1.AnswerSolutionResponse{Columns: added, Main: plan.main}
 	for _, row := range out {
 		a := &mimirv1.SolutionAnswer{Values: map[string]string{}}
+		if row == nil {
+			// A step left it out; the answers stay in line with the rows sent.
+			a.Problem = "Left out by a step that keeps only some rows."
+			res.Answers = append(res.Answers, a)
+			continue
+		}
 		for j, c := range added[:len(added)-1] {
 			a.Values[c] = row[len(header)+j]
 		}

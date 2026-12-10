@@ -125,25 +125,85 @@ message SolutionQuestion {
   string answers = 5;
   string solution_id = 6;
   string forecast_id = 7;
+  // only_when, when set, asks only about the rows it holds for (all of
+  // its conditions, or any or none of them, by match: "all", "any" or
+  // "none"); the others get an empty answer.
+  repeated SolutionCondition only_when = 8;
+  string match = 9;
 }
 
-// SolutionRule gives label when column is "over", "under", "equal" or
-// "not" (not equal) to value.
+// SolutionCondition compares column with value, or with the column
+// value_column. op is one of:
+//   numbers   "over", "at_least", "under", "at_most", "between" (value
+//             to value2), "equal", "not", "changed_over" (by more than
+//             value percent from value_column)
+//   words     "equal", "not", "one_of", "not_one_of" (comma separated, or
+//             a column that holds several), "contains", "not_contains",
+//             "starts", "ends"
+//   dates     "before", "after" (a date, or "today"), "days_ago_over", "within_last",
+//             "within_next" (value days), "weekday" (0 is Sunday),
+//             "month" (1 to 12)
+//   any       "empty", "not_empty", "yes", "no"
+//   the list  "top", "bottom" (value percent of all rows), "above_avg",
+//             "below_avg" (of all rows, or of the rows with the same
+//             value_column)
+// Numbers may be written as people do: 1,000,000, 30%, 2 billion.
+message SolutionCondition {
+  string column = 1;
+  string op = 2;
+  string value = 3;
+  string value2 = 4;
+  string value_column = 5;
+}
+
+// SolutionJoin brings the columns bring of the list called list into
+// each row: the list's rows whose list_column holds the row's column
+// (every row of it when column is empty). several says what to take when
+// more than one matches ("first", "sum", "avg", "count", "min" or
+// "max"), none what to do when none does ("empty" or "drop").
+message SolutionJoin {
+  string list = 1;
+  string column = 2;
+  string list_column = 3;
+  repeated string bring = 4;
+  string several = 5;
+  string none = 6;
+}
+
+// SolutionRule gives label, or math worked out, when its conditions hold:
+// when (all of them, or any or none by match). Rules saved before
+// conditions have one: column "over", "under", "equal" or "not" value.
 message SolutionRule {
   string label = 1;
   string column = 2;
   string op = 3;
   string value = 4;
+  string math = 5;
+  repeated SolutionCondition when = 6;
+  string match = 7;
 }
 
-// SolutionCombine is one combined answer, a column named name: either
-// math over numbers and column names (+ - * / and brackets), or rules,
-// the first that holds giving its label, else otherwise.
+// SolutionCombine is one step that puts the answers together. kind "" is
+// a column named name: either math over numbers, dates and column names
+// (+ - * / brackets, and max, min, round, roundup, rounddown, abs, days,
+// adddays, today, and over the whole list rank, mean, highest, lowest and
+// total), or rules, the first that holds giving its answer, else
+// otherwise (or otherwise_math worked out). kind "keep" keeps only the
+// rows when holds for (by match) and adds no column. replace changes the
+// earlier column called name instead of adding one. pick is only how the
+// builder shows rules: the column a "pick by one column" decision looks
+// at.
 message SolutionCombine {
   string name = 1;
   string math = 2;
   repeated SolutionRule rules = 3;
   string otherwise = 4;
+  string kind = 5;
+  string otherwise_math = 6;
+  bool replace = 7;
+  repeated SolutionCondition when = 8;
+  string match = 9;
+  string pick = 10;
 }
 
 // SolutionList is another list a solution reads besides its rows, by
@@ -190,6 +250,9 @@ message SolutionSteps {
   repeated SolutionQuestion questions = 1;
   repeated SolutionCombine combines = 2;
   SolutionResult result = 3;
+  // joins bring columns from other lists into each row, before any
+  // question.
+  repeated SolutionJoin joins = 8;
 }
 
 // SolutionResult is the shape of a solution's result. shape is one of:
@@ -423,6 +486,23 @@ message CheckSolutionResponse {
   repeated ModelFit fits = 3;
   // first is the list's first row, to show what a row looks like.
   repeated string first = 4;
+  // kinds say what each of columns holds, from the first rows.
+  repeated SolutionColumn kinds = 5;
+}
+
+// SolutionColumn is what a list's column holds, so the builder offers
+// only the comparisons that fit it and values to pick from. kind is
+// "number", "chance" (between 0 and 1, or a percent), "date", "yesno" or
+// "words"; values, for words and yes or no, are its most common values;
+// min and max, for numbers, the smallest and largest seen; distinct how
+// many different values were seen (up to 1000).
+message SolutionColumn {
+  string name = 1;
+  string kind = 2;
+  repeated string values = 3;
+  double min = 4;
+  double max = 5;
+  int32 distinct = 6;
 }
 
 message TrySolutionRequest {
@@ -442,6 +522,26 @@ message TrySolutionResponse {
   repeated string result_columns = 4;
   repeated Row result = 5;
   string notes = 6;
+  // read is how many list rows were tried; rows has fewer when steps
+  // left some out.
+  int32 read = 7;
+  // checks say what each question and step did with the rows tried.
+  repeated SolutionStepCheck checks = 8;
+}
+
+// SolutionStepCheck is what one step did in a try. kind is "question",
+// "math", "decision" or "keep"; rows is how many rows it worked on (for a
+// question, how many it asked about); rules how many rows each of a
+// decision's rules gave the answer for, then how many otherwise did;
+// kept how many rows a keep step kept; empty how many answers came out
+// empty (math that couldn't be worked out).
+message SolutionStepCheck {
+  string kind = 1;
+  string name = 2;
+  int32 rows = 3;
+  repeated int32 rules = 4;
+  int32 kept = 5;
+  int32 empty = 6;
 }
 
 message CreateSolutionRequest {
