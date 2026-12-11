@@ -303,7 +303,7 @@ function BuilderModal({ connectionId, kind, title, names, current, start, onClos
           <Group gap={8} wrap="nowrap" visibleFrom="sm"><IconLock size={16} color="var(--mimir-faint)" />
             <Text size="sm" c="dimmed">{replacing ? t("Using it replaces the query that's in the box now.") : t("mimir only reads. It never changes your database.")}</Text></Group>
           <Group gap="xs" className="flex-1 justify-end" wrap="nowrap">
-            <Button variant="white" color="dark" onClick={onClose} className={phone ? "flex-1" : ""}>{t("Cancel")}</Button>
+            <Button variant="white" color="dark" onClick={onClose}>{t("Cancel")}</Button>
             <Button leftSection={<IconCheck size={16} />} disabled={!sql.trim() || (byHand === undefined && (build.isPending || !!build.error))} className={phone ? "flex-1" : ""}
               onClick={() => onUse(sql, byHand === undefined ? spec : undefined)}>{t("Use this query")}</Button>
           </Group>
