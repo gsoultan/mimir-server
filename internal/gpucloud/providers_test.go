@@ -26,9 +26,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
 )
 
 var testMachine = Machine{
@@ -266,22 +263,102 @@ func TestGCP(t *testing.T) {
 func TestAWSRunInput(t *testing.T) {
 	m := testMachine
 	m.GPU = "g6.xlarge"
-	img, ok := newestImage([]types.Image{
-		{ImageId: aws.String("ami-old"), CreationDate: aws.String("2025-01-01T00:00:00.000Z")},
-		{ImageId: aws.String("ami-new"), CreationDate: aws.String("2026-09-01T00:00:00.000Z"), RootDeviceName: aws.String("/dev/sda1"),
-			BlockDeviceMappings: []types.BlockDeviceMapping{{DeviceName: aws.String("/dev/sda1"), Ebs: &types.EbsBlockDevice{VolumeSize: aws.Int32(120)}}}},
-	})
-	if !ok || aws.ToString(img.ImageId) != "ami-new" {
-		t.Fatalf("newest: %v", img.ImageId)
+	root := ec2Image{ImageID: "ami-new", CreationDate: "2026-09-01T00:00:00.000Z", RootDeviceName: "/dev/sda1", BlockDevices: []ec2Device{{"/dev/sda1", 120}}}
+	img, ok := newestImage([]ec2Image{{ImageID: "ami-old", CreationDate: "2025-01-01T00:00:00.000Z"}, root})
+	if !ok || img.ImageID != "ami-new" {
+		t.Fatalf("newest: %v", img.ImageID)
 	}
 	in := runInput(m, img)
-	ud, _ := base64.StdEncoding.DecodeString(aws.ToString(in.UserData))
-	if in.InstanceType != "g6.xlarge" || in.InstanceInitiatedShutdownBehavior != types.ShutdownBehaviorTerminate ||
-		aws.ToInt32(in.BlockDeviceMappings[0].Ebs.VolumeSize) != 120 || !strings.Contains(string(ud), "shutdown -h now") ||
-		aws.ToString(in.TagSpecifications[0].Tags[0].Value) != m.WorkerID {
-		t.Fatalf("run input: %+v", in)
+	ud, _ := base64.StdEncoding.DecodeString(in.Get("UserData"))
+	if in.Get("InstanceType") != "g6.xlarge" || in.Get("InstanceInitiatedShutdownBehavior") != "terminate" ||
+		in.Get("BlockDeviceMapping.1.Ebs.VolumeSize") != "120" || !strings.Contains(string(ud), "shutdown -h now") ||
+		in.Get("TagSpecification.1.Tag.1.Value") != m.WorkerID || in.Get("TagSpecification.2.ResourceType") != "volume" ||
+		in.Get("MetadataOptions.HttpTokens") != "required" {
+		t.Fatalf("run input: %v", in)
 	}
 	if _, ok := newestImage(nil); ok {
 		t.Fatal("no images")
+	}
+}
+
+// TestAWSCalls runs a machine's life against a fake EC2: the calls are
+// signed, carry what EC2 needs, and its answers and errors are read.
+func TestAWSCalls(t *testing.T) {
+	var calls []string
+	state := "running"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/") ||
+			!strings.Contains(r.Header.Get("Authorization"), "/eu-west-1/ec2/aws4_request") {
+			t.Errorf("unsigned call: %q", r.Header.Get("Authorization"))
+		}
+		r.ParseForm()
+		if r.Form.Get("Version") != ec2Version {
+			t.Errorf("version %q", r.Form.Get("Version"))
+		}
+		action := r.Form.Get("Action")
+		calls = append(calls, action)
+		switch action {
+		case "DescribeImages":
+			if r.Form.Get("Owner.1") != "amazon" || r.Form.Get("Filter.1.Value.1") != awsImage {
+				t.Errorf("images asked with %v", r.Form)
+			}
+			io.WriteString(w, `<DescribeImagesResponse><imagesSet>
+<item><imageId>ami-1</imageId><creationDate>2025-01-01</creationDate></item>
+<item><imageId>ami-2</imageId><creationDate>2026-01-01</creationDate><rootDeviceName>/dev/sda1</rootDeviceName>
+<blockDeviceMapping><item><deviceName>/dev/sda1</deviceName><ebs><volumeSize>150</volumeSize></ebs></item></blockDeviceMapping></item>
+</imagesSet></DescribeImagesResponse>`)
+		case "RunInstances":
+			if r.Form.Get("ImageId") != "ami-2" || r.Form.Get("BlockDeviceMapping.1.Ebs.VolumeSize") != "150" {
+				t.Errorf("run with %v", r.Form)
+			}
+			io.WriteString(w, `<RunInstancesResponse><instancesSet><item><instanceId>i-123</instanceId></item></instancesSet></RunInstancesResponse>`)
+		case "DescribeInstances":
+			if r.Form.Get("InstanceId.1") == "i-gone" {
+				w.WriteHeader(http.StatusBadRequest)
+				io.WriteString(w, `<Response><Errors><Error><Code>InvalidInstanceID.NotFound</Code><Message>gone</Message></Error></Errors></Response>`)
+				return
+			}
+			io.WriteString(w, `<DescribeInstancesResponse><reservationSet><item><instancesSet><item><instanceId>i-123</instanceId><instanceState><name>`+state+`</name></instanceState></item></instancesSet></item></reservationSet></DescribeInstancesResponse>`)
+		case "TerminateInstances":
+			if r.Form.Get("InstanceId.1") == "i-quota" {
+				w.WriteHeader(http.StatusBadRequest)
+				io.WriteString(w, `<Response><Errors><Error><Code>VcpuLimitExceeded</Code><Message>too many</Message></Error></Errors></Response>`)
+				return
+			}
+			io.WriteString(w, `<TerminateInstancesResponse/>`)
+		default:
+			t.Errorf("unexpected %s", action)
+		}
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	a := &AWS{endpoint: srv.URL}
+	c := Config{Provider: ProviderAWS, Region: "eu-west-1", TokenID: "AKIAEXAMPLE", TokenSecret: "secret", GPU: "g6.xlarge"}
+	id, err := a.Start(ctx, c, testMachine)
+	if err != nil || id != "i-123" {
+		t.Fatalf("Start = %q, %v", id, err)
+	}
+	if found, err := a.Find(ctx, c, testMachine.WorkerID); err != nil || found != "i-123" {
+		t.Fatalf("Find = %q, %v", found, err)
+	}
+	if done, _, err := a.Exited(ctx, c, id); err != nil || done {
+		t.Fatalf("running: Exited = %v, %v", done, err)
+	}
+	state = "terminated"
+	if done, _, err := a.Exited(ctx, c, id); err != nil || !done {
+		t.Fatalf("terminated: Exited = %v, %v", done, err)
+	}
+	if done, _, err := a.Exited(ctx, c, "i-gone"); err != nil || !done {
+		t.Fatalf("gone: Exited = %v, %v", done, err)
+	}
+	if err := a.Stop(ctx, c, id); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if err := a.Stop(ctx, c, "i-quota"); err == nil || !strings.Contains(err.Error(), "Service Quotas") {
+		t.Fatalf("quota: %v", err)
+	}
+	want := []string{"DescribeImages", "RunInstances", "DescribeInstances", "DescribeInstances", "DescribeInstances", "DescribeInstances", "TerminateInstances", "TerminateInstances"}
+	if strings.Join(calls, ",") != strings.Join(want, ",") {
+		t.Fatalf("calls %v", calls)
 	}
 }

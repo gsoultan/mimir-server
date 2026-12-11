@@ -24,7 +24,7 @@ wasm:
 	./scripts/wasm.sh web/dist/wasm
 
 build:
-	go build -ldflags "$(LDFLAGS)" -o bin/mimir-server ./cmd/mimir-server
+	go build -trimpath -ldflags "-s -w $(LDFLAGS)" -o bin/mimir-server ./cmd/mimir-server
 
 test:
 	go vet ./...
