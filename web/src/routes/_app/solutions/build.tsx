@@ -1,6 +1,6 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, NumberInput, Progress, Select, Stack, Switch, Table, Tabs, Text, TextInput, ThemeIcon, Tooltip, UnstyledButton } from "@mantine/core";
-import { IconAlertCircle, IconArrowLeft, IconDatabase, IconTable, IconUpload, IconArrowRight, IconCheck, IconCircleCheck, IconCircleDashed, IconCube, IconPlus, IconSparkles, IconTrash } from "@tabler/icons-react";
+import { IconAlertCircle, IconArrowLeft, IconDatabase, IconTable, IconUpload, IconArrowRight, IconCheck, IconCircleCheck, IconCircleDashed, IconCube, IconPlus, IconRefresh, IconSparkles, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -310,9 +310,9 @@ function Build() {
                     <TextInput {...below} label={t("Name")} description={t("What the solution is called in your list of solutions.")} placeholder={t("Machine health")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} />
                   </div>
                   <Choices label={t("Where the rows come from")} value={source} onChange={(v) => setSource(v as Source)} data={[
-                    { value: "upload", label: t("Upload a file"), icon: IconUpload },
-                    ...(canConnect || source === "query" ? [{ value: "query", label: t("From a database"), icon: IconDatabase }] : []),
-                    { value: "dataset", label: t("A table already here"), icon: IconTable },
+                    { value: "upload", label: t("Upload a file"), icon: IconUpload, hint: t("CSV or Excel") },
+                    ...(canConnect || source === "query" ? [{ value: "query", label: t("From a database"), icon: IconDatabase, hint: t("Read fresh each run") }] : []),
+                    { value: "dataset", label: t("A table already here"), icon: IconTable, hint: t("In mimir's data") },
                   ]} />
                   {source === "upload" && (
                     <CsvDrop file={file} onFile={setFile} sheets hint={editing?.source === "upload" ? t("Keeps the file you uploaded before. Drop a new one to replace it.") : t("A .csv or .xlsx file with a header row.")} />
@@ -324,8 +324,8 @@ function Build() {
                   )}
                   {source === "query" && (
                     <Stack gap="sm">
-                      <Text size="sm" c="dimmed">{t("The list is read again every time the solution runs, so it always answers about the rows as they are then.")}</Text>
                       <ConnectionPicker only={["database", "webapi"]} value={connId} onChange={(cid) => changeQuery(cid, query)} />
+                      <Group gap={8} wrap="nowrap" c="dimmed"><IconRefresh size={16} className="shrink-0" /><Text size="sm" c="dimmed">{t("The list is read again every time the solution runs, so it always answers about the rows as they are then.")}</Text></Group>
                       {connId && (connKind === "webapi" ? (
                         <TextInput label={t("Path")} description={t("Added to the connection's address. The answer can be JSON or CSV; mimir finds the list of rows in it.")} placeholder="/customers?active=true"
                           value={query} onChange={(e) => changeQuery(connId, e.currentTarget.value)} classNames={{ input: "font-mono" }} />
