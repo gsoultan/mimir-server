@@ -57,9 +57,34 @@ func limitsProto(l Limits) *mimirv1.Limits {
 type meter struct {
 	mu      sync.Mutex
 	limits  *Limits // cached; nil means read it again
-	buckets map[string]*bucket
-	totals  map[string]int64 // month|user -> predictions, once loaded
+	buckets map[caller]*bucket
+	totals  map[monthUser]int64 // predictions, once loaded
 	pending map[store.UsageKey]int64
+	// mon is the month now, as month gives it, until monEnd.
+	mon    string
+	monEnd time.Time
+}
+
+// caller is whom a per-minute limit counts: a person on the web, or one
+// of their API keys. A struct key, unlike a joined string, costs nothing
+// to make for each prediction.
+type caller struct {
+	key bool // id is an API key's, not a person's
+	id  string
+}
+
+// monthUser is whose month a per-month limit counts.
+type monthUser struct{ month, user string }
+
+// month returns the month of now, as month(now), reusing the string until
+// the month ends. Call with mu held.
+func (m *meter) month(now time.Time) string {
+	if m.mon == "" || !now.Before(m.monEnd) {
+		u := now.UTC()
+		m.mon = month(u)
+		m.monEnd = time.Date(u.Year(), u.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	return m.mon
 }
 
 type bucket struct {
@@ -68,7 +93,7 @@ type bucket struct {
 }
 
 func newMeter() *meter {
-	return &meter{buckets: map[string]*bucket{}, totals: map[string]int64{}, pending: map[store.UsageKey]int64{}}
+	return &meter{buckets: map[caller]*bucket{}, totals: map[monthUser]int64{}, pending: map[store.UsageKey]int64{}}
 }
 
 func month(t time.Time) string { return t.UTC().Format("2006-01") }
@@ -98,13 +123,13 @@ func (s *Service) admit(ctx context.Context, p auth.Principal) error {
 	}
 	now := time.Now()
 	m := s.meter
-	k := store.UsageKey{Month: month(now), UserID: p.User.ID}
-	who := "u:" + p.User.ID
-	if p.Key != nil {
-		k.KeyID, k.KeyName, who = p.Key.ID, p.Key.Name, "k:"+p.Key.ID
-	}
-	total := k.Month + "|" + p.User.ID
 	m.mu.Lock()
+	k := store.UsageKey{Month: m.month(now), UserID: p.User.ID}
+	who := caller{id: p.User.ID}
+	if p.Key != nil {
+		k.KeyID, k.KeyName, who = p.Key.ID, p.Key.Name, caller{key: true, id: p.Key.ID}
+	}
+	total := monthUser{k.Month, p.User.ID}
 	_, loaded := m.totals[total]
 	m.mu.Unlock()
 	if !loaded && l.PerMonth > 0 {
@@ -173,9 +198,9 @@ func (s *Service) FlushUsage(ctx context.Context) error {
 	batch := m.pending
 	m.pending = map[store.UsageKey]int64{}
 	// Old months and idle buckets are only memory; let them go.
-	cur := month(time.Now())
+	cur := m.month(time.Now())
 	for k := range m.totals {
-		if k[:7] != cur {
+		if k.month != cur {
 			delete(m.totals, k)
 		}
 	}
@@ -217,7 +242,7 @@ func (s *Service) UpdateLimits(ctx context.Context, req *connect.Request[mimirv1
 	}
 	s.meter.mu.Lock()
 	s.meter.limits = nil
-	s.meter.buckets = map[string]*bucket{} // new rate, fresh start
+	s.meter.buckets = map[caller]*bucket{} // new rate, fresh start
 	s.meter.mu.Unlock()
 	s.audit(ctx, p.Actor(), "settings.limits", "", fmt.Sprintf("%d a minute, %d a month, %d training runs at once", l.PerMinute, l.PerMonth, l.TrainingAtOnce))
 	return connect.NewResponse(&mimirv1.UpdateLimitsResponse{Limits: limitsProto(l)}), nil

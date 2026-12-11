@@ -388,12 +388,12 @@ func logRequests(next http.Handler, log *slog.Logger) http.Handler {
 		if quiet[r.URL.Path] && sw.status < 400 {
 			return
 		}
-		log.InfoContext(r.Context(), "request",
-			"method", r.Method,
-			"path", r.URL.Path,
-			"proto", r.Proto,
-			"status", sw.status,
-			"duration_ms", time.Since(start).Milliseconds(),
+		log.LogAttrs(r.Context(), slog.LevelInfo, "request",
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.Path),
+			slog.String("proto", r.Proto),
+			slog.Int("status", sw.status),
+			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 		)
 	})
 }

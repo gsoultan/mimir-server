@@ -98,6 +98,13 @@ func (s *Service) shadowAsk(m store.Model, a arch.Architecture, q question, live
 		s.shadows.Add(-1)
 		return
 	}
+	s.startShadow(m, a, q, live, liveID)
+}
+
+// startShadow is shadowAsk's background answer. It is apart so that the
+// copies its goroutine keeps are only made for a shadow trial, not for
+// every prediction.
+func (s *Service) startShadow(m store.Model, a arch.Architecture, q question, live store.Answer, liveID string) {
 	go safe.Run(s.log, "shadow answer", func() {
 		defer s.shadows.Add(-1)
 		ctx, cancel := context.WithTimeout(context.Background(), shadowTimeout)
