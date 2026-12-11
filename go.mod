@@ -14,8 +14,8 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gsoultan/caduceus v0.2.8
 	github.com/gsoultan/gpdf v0.4.1-0.20261102060740-f666bac6ac88
-	github.com/gsoultan/mimir v0.4.9
-	github.com/gsoultan/mimir-model v0.5.2
+	github.com/gsoultan/mimir v0.5.0
+	github.com/gsoultan/mimir-model v0.5.3
 	github.com/gsoultan/storm/v2 v2.1.6
 	github.com/hajimehoshi/go-mp3 v0.3.4
 	github.com/ledongthuc/pdf v0.0.0-20261020125853-5e46805f718e
@@ -52,14 +52,14 @@ require (
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
-	github.com/ebitengine/purego v0.11.1 // indirect
+	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
 	github.com/kisielk/og-rek v1.3.0 // indirect
-	github.com/klauspost/compress v1.20.3 // indirect
+	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/kylelemons/godebug v1.1.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
