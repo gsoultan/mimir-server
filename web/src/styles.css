@@ -43,16 +43,18 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 /* Lists of rows inside one panel. */
 .row-list > * + * { border-top: 1px solid var(--mimir-line); }
 
-/* The sidebar's search button. */
-/* From tablets up the menu is part of the page, at its top, instead of
-   floating over it, so it never lands mid-page in a full-page capture.
+/* From tablets up the menu is part of the page instead of floating over
+   it, so it never lands mid-page in a full-page capture. It sticks to the
+   top of the window while the page scrolls, so it stays in view, and its
+   list scrolls on its own when the window is shorter than the menu.
    The line beside it belongs to the page, so it runs the whole length. */
 @media (min-width: 48em) {
   .app-shell { display: flex; align-items: flex-start; --app-shell-navbar-offset: 0px; }
-  .app-shell > .mantine-AppShell-navbar { position: relative; height: 100dvh; flex: 0 0 var(--app-shell-navbar-width); border-inline-end: 0; }
+  .app-shell > .mantine-AppShell-navbar { position: sticky; top: 0; height: 100dvh; flex: 0 0 var(--app-shell-navbar-width); border-inline-end: 0; }
   .app-shell > .mantine-AppShell-main { flex: 1 1 0; min-width: 0; border-inline-start: 1px solid var(--app-shell-border-color); }
 }
 
+/* The sidebar's search button. */
 .side-search {
   display: flex; align-items: center; gap: 8px; width: 100%;
   border: 1px solid var(--mimir-line); background: var(--mimir-surface);
