@@ -74,7 +74,7 @@ func (s *Service) LanguageModel(ctx context.Context, ref string) (store.Model, e
 	var m store.Model
 	var err error
 	if store.ValidID(ref) {
-		m, err = s.get(ctx, ref)
+		m, err = s.getForAnswer(ctx, ref)
 	} else {
 		m, err = s.byAPIName(ctx, ref)
 	}

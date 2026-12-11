@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"golang.org/x/sync/singleflight"
@@ -668,10 +669,38 @@ func (p solutionPlan) answer(row []string) (out []string, bad bool) {
 	return append(out, strings.Join(problems, "; ")), bad
 }
 
+// colAt finds column col in at, whose names are in lower case, ignoring
+// col's case. It makes nothing for a name of plain letters up to 128
+// long: steps read a column for every row.
+func colAt(at map[string]int, col string) (int, bool) {
+	if i, ok := at[col]; ok {
+		return i, true
+	}
+	var buf [128]byte
+	if len(col) > len(buf) {
+		i, ok := at[strings.ToLower(col)]
+		return i, ok
+	}
+	b := buf[:len(col)]
+	for k := 0; k < len(col); k++ {
+		c := col[k]
+		if c >= utf8.RuneSelf {
+			i, ok := at[strings.ToLower(col)]
+			return i, ok
+		}
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b[k] = c
+	}
+	i, ok := at[string(b)]
+	return i, ok
+}
+
 // env reads the cells of the row out points to by column name.
 func (p solutionPlan) env(out *[]string) *mathEnv {
 	return &mathEnv{get: func(col string) string {
-		if i, ok := p.at[strings.ToLower(col)]; ok && i < len(*out) {
+		if i, ok := colAt(p.at, col); ok && i < len(*out) {
 			return (*out)[i]
 		}
 		return ""
@@ -710,7 +739,7 @@ func (p solutionPlan) finish(rows [][]string) {
 		lists := map[*mathNode][]mval{}
 		for _, n := range c.listNodes() {
 			lists[n] = workList(n, live, func(row []string, col string) string {
-				if i, ok := p.at[strings.ToLower(col)]; ok && i < len(row) {
+				if i, ok := colAt(p.at, col); ok && i < len(row) {
 					return row[i]
 				}
 				return ""

@@ -62,6 +62,7 @@ func fromWorker(r worker.Row) Worker {
 // trains can't answer, so models placed on it go back to automatic; one
 // that only answers can't train, so its waiting runs do too.
 func (s *Store) SetWorkerTasks(ctx context.Context, id, tasks string) error {
+	defer s.models.forget()
 	return storm.InTx(ctx, s.ex, func(ex storm.Executor) error {
 		m := worker.MutateKey(id)
 		m.SetTasks(tasks)
@@ -145,6 +146,7 @@ func (s *Store) TouchWorker(ctx context.Context, id string) {
 // DeleteWorker removes a worker; its token stops working.
 // Models and waiting runs placed on it go back to automatic.
 func (s *Store) DeleteWorker(ctx context.Context, id string) error {
+	defer s.models.forget()
 	return storm.InTx(ctx, s.ex, func(ex storm.Executor) error {
 		if err := worker.Delete(ctx, ex, id); err != nil {
 			if errors.Is(err, runtime.ErrNoRow) {

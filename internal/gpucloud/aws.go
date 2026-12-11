@@ -13,38 +13,64 @@
 package gpucloud
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/ec2"
-	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
-	"github.com/aws/smithy-go"
 )
 
 // awsImage names AWS's Deep Learning Base AMI, which carries NVIDIA's
 // driver and CUDA; the newest is used.
 const awsImage = "Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04) *"
 
+// ec2Version is the EC2 Query API version the calls are written for.
+const ec2Version = "2016-11-15"
+
 // AWS is the Cloud on AWS EC2: an on-demand GPU instance from the Deep
 // Learning Base AMI, booted with Machine.VMScript. It terminates itself
 // when it powers off.
+//
+// It speaks EC2's Query API itself, for the four calls it makes, rather
+// than through the AWS SDK's EC2 client: that client alone was a fifth of
+// the server's binary. Credentials and request signing are the SDK's.
 type AWS struct {
 	mu      sync.Mutex
-	clients map[[3]string]*ec2.Client
+	clients map[[3]string]*ec2Client
+	// endpoint, when set, replaces EC2's own, for tests.
+	endpoint string
 }
 
 // NewAWS returns a Cloud on AWS EC2.
 func NewAWS() *AWS { return &AWS{} }
 
-func (a *AWS) connect(ctx context.Context, c Config) (*ec2.Client, error) {
+// ec2Client calls EC2 in one region with one set of credentials.
+type ec2Client struct {
+	endpoint string
+	region   string
+	creds    aws.CredentialsProvider
+	signer   *v4.Signer
+	http     *http.Client
+}
+
+func (a *AWS) connect(ctx context.Context, c Config) (*ec2Client, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	key := [3]string{c.Region, c.TokenID, c.TokenSecret}
@@ -59,12 +85,114 @@ func (a *AWS) connect(ctx context.Context, c Config) (*ec2.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	cl := ec2.NewFromConfig(cfg)
+	if cfg.Region == "" {
+		return nil, errors.New("choose the AWS region to start machines in")
+	}
+	cl := &ec2Client{
+		endpoint: cmp.Or(a.endpoint, ec2Endpoint(cfg.Region)),
+		region:   cfg.Region,
+		creds:    cfg.Credentials,
+		signer:   v4.NewSigner(),
+		http:     &http.Client{Timeout: time.Minute},
+	}
 	if a.clients == nil {
-		a.clients = map[[3]string]*ec2.Client{}
+		a.clients = map[[3]string]*ec2Client{}
 	}
 	a.clients[key] = cl
 	return cl, nil
+}
+
+// ec2Endpoint is EC2's address in region, or the one AWS_ENDPOINT_URL_EC2
+// or AWS_ENDPOINT_URL names, as the SDK would use.
+func ec2Endpoint(region string) string {
+	if e := cmp.Or(os.Getenv("AWS_ENDPOINT_URL_EC2"), os.Getenv("AWS_ENDPOINT_URL")); e != "" {
+		return e
+	}
+	suffix := "amazonaws.com"
+	if strings.HasPrefix(region, "cn-") {
+		suffix = "amazonaws.com.cn"
+	}
+	return "https://ec2." + region + "." + suffix + "/"
+}
+
+// ec2Error is an error EC2 answered with.
+type ec2Error struct {
+	Code, Message string
+}
+
+func (e *ec2Error) Error() string { return e.Code + ": " + e.Message }
+
+// call makes one EC2 Query API call, action with params, and decodes its
+// answer into out.
+func (cl *ec2Client) call(ctx context.Context, action string, params url.Values, out any) error {
+	params.Set("Action", action)
+	params.Set("Version", ec2Version)
+	body := params.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cl.endpoint, strings.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+	creds, err := cl.creds.Retrieve(ctx)
+	if err != nil {
+		return fmt.Errorf("AWS credentials: %w", err)
+	}
+	sum := sha256.Sum256([]byte(body))
+	if err := cl.signer.SignHTTP(ctx, creds, req, hex.EncodeToString(sum[:]), "ec2", cl.region, time.Now()); err != nil {
+		return err
+	}
+	res, err := cl.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	// Answers are small; a describe of many instances stays well under this.
+	b, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+	if err != nil {
+		return err
+	}
+	if res.StatusCode != http.StatusOK {
+		var e struct {
+			Errors []ec2Error `xml:"Errors>Error"`
+		}
+		if xml.Unmarshal(b, &e) == nil && len(e.Errors) > 0 {
+			return &e.Errors[0]
+		}
+		return fmt.Errorf("AWS answered %s", res.Status)
+	}
+	if out == nil {
+		return nil
+	}
+	return xml.Unmarshal(b, out)
+}
+
+// ec2Image is the part of an image the server reads.
+type ec2Image struct {
+	ImageID        string      `xml:"imageId"`
+	CreationDate   string      `xml:"creationDate"`
+	RootDeviceName string      `xml:"rootDeviceName"`
+	BlockDevices   []ec2Device `xml:"blockDeviceMapping>item"`
+}
+
+// ec2Device is one of an image's disks.
+type ec2Device struct {
+	DeviceName string `xml:"deviceName"`
+	VolumeSize int32  `xml:"ebs>volumeSize"`
+}
+
+// ec2Instance is the part of an instance the server reads.
+type ec2Instance struct {
+	InstanceID string `xml:"instanceId"`
+	State      string `xml:"instanceState>name"`
+}
+
+// filters adds EC2's Filter.N.Name and Filter.N.Value.M parameters.
+func filters(p url.Values, fs ...[2]string) {
+	for i, f := range fs {
+		n := strconv.Itoa(i + 1)
+		p.Set("Filter."+n+".Name", f[0])
+		p.Set("Filter."+n+".Value.1", f[1])
+	}
 }
 
 func (a *AWS) Start(ctx context.Context, c Config, m Machine) (string, error) {
@@ -72,69 +200,89 @@ func (a *AWS) Start(ctx context.Context, c Config, m Machine) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	img, err := cl.DescribeImages(ctx, &ec2.DescribeImagesInput{
-		Owners: []string{"amazon"},
-		Filters: []types.Filter{
-			{Name: aws.String("name"), Values: []string{awsImage}},
-			{Name: aws.String("architecture"), Values: []string{"x86_64"}},
-			{Name: aws.String("state"), Values: []string{"available"}},
-		},
-	})
-	if err != nil {
+	p := url.Values{"Owner.1": {"amazon"}}
+	filters(p, [2]string{"name", awsImage}, [2]string{"architecture", "x86_64"}, [2]string{"state", "available"})
+	var imgs struct {
+		Images []ec2Image `xml:"imagesSet>item"`
+	}
+	if err := cl.call(ctx, "DescribeImages", p, &imgs); err != nil {
 		return "", awsError(err)
 	}
-	ami, ok := newestImage(img.Images)
+	ami, ok := newestImage(imgs.Images)
 	if !ok {
 		return "", fmt.Errorf("AWS has no Deep Learning Base AMI in %s", c.Region)
 	}
-	out, err := cl.RunInstances(ctx, runInput(m, ami))
-	if err != nil {
+	var out struct {
+		Instances []ec2Instance `xml:"instancesSet>item"`
+	}
+	if err := cl.call(ctx, "RunInstances", runInput(m, ami), &out); err != nil {
 		return "", awsError(err)
 	}
-	if len(out.Instances) == 0 || out.Instances[0].InstanceId == nil {
+	if len(out.Instances) == 0 || out.Instances[0].InstanceID == "" {
 		return "", errors.New("AWS gave no instance id")
 	}
-	return *out.Instances[0].InstanceId, nil
+	return out.Instances[0].InstanceID, nil
 }
 
 // newestImage returns the image made last.
-func newestImage(imgs []types.Image) (types.Image, bool) {
+func newestImage(imgs []ec2Image) (ec2Image, bool) {
 	if len(imgs) == 0 {
-		return types.Image{}, false
+		return ec2Image{}, false
 	}
-	return slices.MaxFunc(imgs, func(a, b types.Image) int {
-		return strings.Compare(aws.ToString(a.CreationDate), aws.ToString(b.CreationDate))
+	return slices.MaxFunc(imgs, func(a, b ec2Image) int {
+		return strings.Compare(a.CreationDate, b.CreationDate)
 	}), true
 }
 
 // runInput asks for one instance of m from image ami, with a root disk of
 // at least 100 GB for the program, datasets and checkpoints.
-func runInput(m Machine, ami types.Image) *ec2.RunInstancesInput {
+func runInput(m Machine, ami ec2Image) url.Values {
 	size := int32(100)
-	for _, b := range ami.BlockDeviceMappings {
-		if aws.ToString(b.DeviceName) == aws.ToString(ami.RootDeviceName) && b.Ebs != nil {
-			size = max(size, aws.ToInt32(b.Ebs.VolumeSize))
+	for _, b := range ami.BlockDevices {
+		if b.DeviceName == ami.RootDeviceName {
+			size = max(size, b.VolumeSize)
 		}
 	}
-	tags := []types.Tag{{Key: aws.String(tag), Value: aws.String(m.WorkerID)}, {Key: aws.String("Name"), Value: aws.String(m.Name)}}
-	return &ec2.RunInstancesInput{
-		ImageId:      ami.ImageId,
-		InstanceType: types.InstanceType(m.GPU),
-		MinCount:     aws.Int32(1),
-		MaxCount:     aws.Int32(1),
-		UserData:     aws.String(base64.StdEncoding.EncodeToString([]byte(m.VMScript()))),
+	p := url.Values{
+		"ImageId":      {ami.ImageID},
+		"InstanceType": {m.GPU},
+		"MinCount":     {"1"},
+		"MaxCount":     {"1"},
+		"UserData":     {base64.StdEncoding.EncodeToString([]byte(m.VMScript()))},
 		// Powering off, when the worker stops or the time is up, ends it.
-		InstanceInitiatedShutdownBehavior: types.ShutdownBehaviorTerminate,
-		BlockDeviceMappings: []types.BlockDeviceMapping{{
-			DeviceName: ami.RootDeviceName,
-			Ebs:        &types.EbsBlockDevice{VolumeSize: aws.Int32(size), VolumeType: types.VolumeTypeGp3, DeleteOnTermination: aws.Bool(true)},
-		}},
-		MetadataOptions: &types.InstanceMetadataOptionsRequest{HttpTokens: types.HttpTokensStateRequired},
-		TagSpecifications: []types.TagSpecification{
-			{ResourceType: types.ResourceTypeInstance, Tags: tags},
-			{ResourceType: types.ResourceTypeVolume, Tags: tags},
-		},
+		"InstanceInitiatedShutdownBehavior":            {"terminate"},
+		"BlockDeviceMapping.1.DeviceName":              {ami.RootDeviceName},
+		"BlockDeviceMapping.1.Ebs.VolumeSize":          {strconv.Itoa(int(size))},
+		"BlockDeviceMapping.1.Ebs.VolumeType":          {"gp3"},
+		"BlockDeviceMapping.1.Ebs.DeleteOnTermination": {"true"},
+		"MetadataOptions.HttpTokens":                   {"required"},
 	}
+	for i, kind := range []string{"instance", "volume"} {
+		s := "TagSpecification." + strconv.Itoa(i+1) + "."
+		p.Set(s+"ResourceType", kind)
+		p.Set(s+"Tag.1.Key", tag)
+		p.Set(s+"Tag.1.Value", m.WorkerID)
+		p.Set(s+"Tag.2.Key", "Name")
+		p.Set(s+"Tag.2.Value", m.Name)
+	}
+	return p
+}
+
+// describe returns the instances EC2 lists for p.
+func (cl *ec2Client) describe(ctx context.Context, p url.Values) ([]ec2Instance, error) {
+	var out struct {
+		Reservations []struct {
+			Instances []ec2Instance `xml:"instancesSet>item"`
+		} `xml:"reservationSet>item"`
+	}
+	if err := cl.call(ctx, "DescribeInstances", p, &out); err != nil {
+		return nil, err
+	}
+	var all []ec2Instance
+	for _, r := range out.Reservations {
+		all = append(all, r.Instances...)
+	}
+	return all, nil
 }
 
 func (a *AWS) Exited(ctx context.Context, c Config, id string) (bool, int, error) {
@@ -142,24 +290,22 @@ func (a *AWS) Exited(ctx context.Context, c Config, id string) (bool, int, error
 	if err != nil {
 		return false, 0, err
 	}
-	out, err := cl.DescribeInstances(ctx, &ec2.DescribeInstancesInput{InstanceIds: []string{id}})
+	ins, err := cl.describe(ctx, url.Values{"InstanceId.1": {id}})
 	if isAWSNotFound(err) {
 		return true, -1, nil
 	}
 	if err != nil {
 		return false, 0, awsError(err)
 	}
-	for _, r := range out.Reservations {
-		for _, in := range r.Instances {
-			if in.State == nil {
-				continue
-			}
-			switch in.State.Name {
-			case types.InstanceStateNameShuttingDown, types.InstanceStateNameTerminated, types.InstanceStateNameStopping, types.InstanceStateNameStopped:
-				return true, -1, nil
-			}
-			return false, 0, nil
+	for _, in := range ins {
+		if in.State == "" {
+			continue
 		}
+		switch in.State {
+		case "shutting-down", "terminated", "stopping", "stopped":
+			return true, -1, nil
+		}
+		return false, 0, nil
 	}
 	return true, -1, nil
 }
@@ -169,7 +315,7 @@ func (a *AWS) Stop(ctx context.Context, c Config, id string) error {
 	if err != nil {
 		return err
 	}
-	_, err = cl.TerminateInstances(ctx, &ec2.TerminateInstancesInput{InstanceIds: []string{id}})
+	err = cl.call(ctx, "TerminateInstances", url.Values{"InstanceId.1": {id}}, nil)
 	if isAWSNotFound(err) {
 		return nil
 	}
@@ -181,34 +327,34 @@ func (a *AWS) Find(ctx context.Context, c Config, workerID string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	out, err := cl.DescribeInstances(ctx, &ec2.DescribeInstancesInput{Filters: []types.Filter{
-		{Name: aws.String("tag:" + tag), Values: []string{workerID}},
-		{Name: aws.String("instance-state-name"), Values: []string{"pending", "running"}},
-	}})
+	p := url.Values{}
+	filters(p, [2]string{"tag:" + tag, workerID})
+	p.Set("Filter.2.Name", "instance-state-name")
+	p.Set("Filter.2.Value.1", "pending")
+	p.Set("Filter.2.Value.2", "running")
+	ins, err := cl.describe(ctx, p)
 	if err != nil {
 		return "", awsError(err)
 	}
-	for _, r := range out.Reservations {
-		for _, in := range r.Instances {
-			return aws.ToString(in.InstanceId), nil
-		}
+	for _, in := range ins {
+		return in.InstanceID, nil
 	}
 	return "", nil
 }
 
 func isAWSNotFound(err error) bool {
-	var ae smithy.APIError
-	return errors.As(err, &ae) && ae.ErrorCode() == "InvalidInstanceID.NotFound"
+	var ae *ec2Error
+	return errors.As(err, &ae) && ae.Code == "InvalidInstanceID.NotFound"
 }
 
 // awsError keeps what AWS said and drops the request details.
 func awsError(err error) error {
-	var ae smithy.APIError
+	var ae *ec2Error
 	if errors.As(err, &ae) {
-		if ae.ErrorCode() == "VcpuLimitExceeded" {
-			return fmt.Errorf("%s: ask AWS to raise the account's quota for G instances under Service Quotas → Amazon EC2 → Running On-Demand G and VT instances", ae.ErrorMessage())
+		if ae.Code == "VcpuLimitExceeded" {
+			return fmt.Errorf("%s: ask AWS to raise the account's quota for G instances under Service Quotas → Amazon EC2 → Running On-Demand G and VT instances", ae.Message)
 		}
-		return fmt.Errorf("%s: %s", ae.ErrorCode(), ae.ErrorMessage())
+		return fmt.Errorf("%s: %s", ae.Code, ae.Message)
 	}
 	return err
 }

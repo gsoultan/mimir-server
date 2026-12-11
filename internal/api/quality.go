@@ -50,7 +50,6 @@ type answerLog struct {
 	flushing sync.Mutex
 	mu       sync.Mutex
 	pending  []store.Answer
-	ids      map[string]bool
 	dropped  int64
 }
 
@@ -69,11 +68,7 @@ func (s *Service) keepAnswer(a store.Answer) string {
 		l.dropped++
 		return ""
 	}
-	if l.ids == nil {
-		l.ids = map[string]bool{}
-	}
 	l.pending = append(l.pending, a)
-	l.ids[a.ID] = true
 	return a.ID
 }
 
@@ -88,7 +83,7 @@ func (s *Service) FlushAnswers(ctx context.Context) error {
 	defer l.flushing.Unlock()
 	l.mu.Lock()
 	batch, dropped := l.pending, l.dropped
-	l.pending, l.ids, l.dropped = nil, nil, 0
+	l.pending, l.dropped = nil, 0
 	l.mu.Unlock()
 	if dropped > 0 {
 		s.log.WarnContext(ctx, "answers: queue full, some not kept for feedback", "dropped", dropped)
@@ -98,15 +93,11 @@ func (s *Service) FlushAnswers(ctx context.Context) error {
 	}
 	if err := s.store.AddAnswers(ctx, batch); err != nil {
 		l.mu.Lock() // keep them for next time, as room allows
-		if l.ids == nil {
-			l.ids = map[string]bool{}
-		}
 		for _, a := range batch {
 			if len(l.pending) >= maxPendingAnswers {
 				break
 			}
 			l.pending = append(l.pending, a)
-			l.ids[a.ID] = true
 		}
 		l.mu.Unlock()
 		return err
@@ -114,11 +105,19 @@ func (s *Service) FlushAnswers(ctx context.Context) error {
 	return nil
 }
 
-// queued reports whether an answer is still waiting to be written.
+// queued reports whether an answer is still waiting to be written. It
+// looks through the queue, at most maxPendingAnswers, rather than keep an
+// index of it: feedback on an answer not yet written is rare, while
+// predictions, which would each fill the index, are many.
 func (s *Service) queued(id string) bool {
 	s.answers.mu.Lock()
 	defer s.answers.mu.Unlock()
-	return s.answers.ids[id]
+	for i := range s.answers.pending {
+		if s.answers.pending[i].ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) SendFeedback(ctx context.Context, req *connect.Request[mimirv1.SendFeedbackRequest]) (*connect.Response[mimirv1.SendFeedbackResponse], error) {

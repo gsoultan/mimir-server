@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"connectrpc.com/grpchealth"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
 	"github.com/gsoultan/mimir-server/internal/auth"
@@ -471,5 +472,26 @@ func TestTwoFactorPolicy(t *testing.T) {
 	app := newClients(srv, withHeader("Authorization", "Bearer "+k.Msg.GetSecret()))
 	if _, err := app.models.ListModels(ctx, connect.NewRequest(&mimirv1.ListModelsRequest{})); err != nil {
 		t.Fatalf("api key: %v", err)
+	}
+}
+
+// TestRequestsAreBounded sends a request bigger than any call needs to
+// services whose limits were once missing: it is refused before the
+// server reads it all, even from someone not signed in, so a flood of
+// big requests can't take the server's memory.
+func TestRequestsAreBounded(t *testing.T) {
+	ctx := context.Background()
+	srv := newServer(t)
+	owner(t, srv)
+	anon := newClients(srv)
+	big := strings.Repeat("x", 20<<20)
+	_, err := anon.conns.TestConnection(ctx, connect.NewRequest(&mimirv1.TestConnectionRequest{Kind: "sqlite", Settings: &mimirv1.ConnectionSettings{Path: big}}))
+	if code(err) != connect.CodeResourceExhausted {
+		t.Errorf("20 MiB to the connections service: %v, want ResourceExhausted", err)
+	}
+	health := grpchealth.NewClient(srv.Client(), srv.URL)
+	_, err = health.Check(ctx, &grpchealth.CheckRequest{Service: big})
+	if code(err) != connect.CodeResourceExhausted {
+		t.Errorf("20 MiB to the health check: %v, want ResourceExhausted", err)
 	}
 }

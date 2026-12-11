@@ -53,21 +53,21 @@ var (
 	setupToken string // the one-time token Setup needs on a fresh server
 )
 
-func newServer(t *testing.T) *httptest.Server {
+func newServer(t testing.TB) *httptest.Server {
 	t.Helper()
 	return startServer(t, false)
 }
 
 // startServer starts a test server, serving TLS with a certificate of
 // httptest's own when tls is set.
-func startServer(t *testing.T, tls bool) *httptest.Server {
+func startServer(t testing.TB, tls bool) *httptest.Server {
 	t.Helper()
 	return startServerWith(t, tls, nil)
 }
 
 // startServerWith is startServer with configure, if not nil, applied to
 // the service before the handler is built.
-func startServerWith(t *testing.T, tls bool, configure func(*api.Service)) *httptest.Server {
+func startServerWith(t testing.TB, tls bool, configure func(*api.Service)) *httptest.Server {
 	t.Helper()
 	dbURL = testdb.URL(t)
 	dataDir = t.TempDir()
@@ -183,7 +183,7 @@ func newClients(srv *httptest.Server, opts ...connect.ClientOption) clients {
 }
 
 // owner sets the server up and returns clients signed in as its owner.
-func owner(t *testing.T, srv *httptest.Server) clients {
+func owner(t testing.TB, srv *httptest.Server) clients {
 	t.Helper()
 	c := newClients(srv)
 	_, err := c.auth.Setup(context.Background(), connect.NewRequest(&mimirv1.SetupRequest{Email: "owner@example.com", Name: "Owner", Password: password, SetupToken: setupToken}))
@@ -205,7 +205,7 @@ func signIn(t *testing.T, srv *httptest.Server, email string) clients {
 	return c
 }
 
-func weights(t *testing.T, name string) []byte {
+func weights(t testing.TB, name string) []byte {
 	t.Helper()
 	a, ok := arch.Lookup(name)
 	if !ok {
@@ -218,7 +218,7 @@ func weights(t *testing.T, name string) []byte {
 	return buf.Bytes()
 }
 
-func createModel(t *testing.T, c clients, name, archName string) *mimirv1.Model {
+func createModel(t testing.TB, c clients, name, archName string) *mimirv1.Model {
 	t.Helper()
 	res, err := c.models.CreateModel(context.Background(), connect.NewRequest(&mimirv1.CreateModelRequest{Name: name, Architecture: archName, Weights: weights(t, archName)}))
 	if err != nil {

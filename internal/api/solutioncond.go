@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gsoultan/mimir-server/internal/store"
 )
@@ -427,7 +428,34 @@ func sameCell(a, b string) bool {
 }
 
 // normWord is a word as conditions compare it: no case, single spaces.
-func normWord(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+// A word already so, as most cells are, comes back as it is, with nothing
+// made for it: conditions and lookups call this for every row.
+func normWord(s string) string {
+	if isNormWord(s) {
+		return s
+	}
+	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+}
+
+// isNormWord reports whether normWord would give s back unchanged: plain
+// ASCII with no capitals, and single spaces only between words.
+func isNormWord(s string) bool {
+	space := true // a space first isn't normal
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c >= utf8.RuneSelf, 'A' <= c && c <= 'Z', c == '\t', c == '\n', c == '\v', c == '\f', c == '\r':
+			return false
+		case c == ' ':
+			if space {
+				return false
+			}
+			space = true
+		default:
+			space = false
+		}
+	}
+	return !space || s == ""
+}
 
 // splitWords splits a list of values on commas, semicolons or |.
 func splitWords(s string) []string {

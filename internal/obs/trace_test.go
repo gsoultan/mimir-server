@@ -144,3 +144,37 @@ func TestSetupTracingSends(t *testing.T) {
 		t.Fatalf("collector got %s", req)
 	}
 }
+
+// TestTraceHTTPNotTracing passes a caller's trace on to what the request
+// does when this server records no spans, and leaves a request without
+// one as it is.
+func TestTraceHTTPNotTracing(t *testing.T) {
+	prevProp := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() { otel.SetTextMapPropagator(prevProp) })
+	var carried map[string]string
+	var same bool
+	h := TraceHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		carried = Inject(r.Context())
+	}), func(*http.Request) string { return "/x" })
+
+	const caller = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	req := httptest.NewRequest("POST", "/x", nil)
+	req.Header.Set("traceparent", caller)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if carried["traceparent"] != caller {
+		t.Errorf("carried %v, want the caller's trace", carried)
+	}
+	if !strings.Contains(w.Header().Get("Traceresponse"), "4bf92f3577b34da6a3ce929d0e0e4736") {
+		t.Errorf("Traceresponse %q", w.Header().Get("Traceresponse"))
+	}
+
+	plain := httptest.NewRequest("POST", "/x", nil)
+	h = TraceHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { same = r == plain }), func(*http.Request) string { return "/x" })
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, plain)
+	if !same || w.Header().Get("Traceresponse") != "" {
+		t.Errorf("a request with no trace was changed: same request %v, Traceresponse %q", same, w.Header().Get("Traceresponse"))
+	}
+}

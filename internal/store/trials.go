@@ -47,6 +47,7 @@ func (t Trial) On() bool { return t.VersionID != "" }
 // of questions the version answers, 1 to 99; with shadow it answers a
 // copy of every question instead and share is not used.
 func (s *Store) StartTrial(ctx context.Context, modelID, versionID string, share int, shadow bool) (Model, error) {
+	defer s.models.forget()
 	v, err := s.GetVersion(ctx, modelID, versionID)
 	if err != nil {
 		return Model{}, err
@@ -80,6 +81,7 @@ func (s *Store) StartTrial(ctx context.Context, modelID, versionID string, share
 // StopTrial ends a model's trial, if it has one, leaving the live version
 // answering every question, and returns the model as it is then.
 func (s *Store) StopTrial(ctx context.Context, modelID string) (Model, error) {
+	defer s.models.forget()
 	u := model.MutateKey(modelID)
 	clearTrial(&u)
 	if err := u.Update(ctx, s.ex); err != nil {
@@ -101,6 +103,7 @@ func clearTrial(u *model.Mut) {
 // SetNewVersionShare sets the percent of questions a version keep-learning
 // makes is tried on before it goes live, 0 to 100; 0 puts it live at once.
 func (s *Store) SetNewVersionShare(ctx context.Context, modelID string, share int) (Model, error) {
+	defer s.models.forget()
 	u := model.MutateKey(modelID)
 	u.SetNewVersionShare(int32(share))
 	if err := u.Update(ctx, s.ex); err != nil {
@@ -115,6 +118,7 @@ func (s *Store) SetNewVersionShare(ctx context.Context, modelID string, share in
 // SetCutoff sets when a yes/no model says a label; the zero Cutoff has it
 // say whichever answer is likelier again.
 func (s *Store) SetCutoff(ctx context.Context, modelID string, c Cutoff) (Model, error) {
+	defer s.models.forget()
 	if c.Percent == 0 {
 		c.Label = ""
 	}

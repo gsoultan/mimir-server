@@ -173,7 +173,12 @@ func Extract(ctx context.Context, carrier map[string]string) context.Context {
 // caller's trace when it sends a traceparent header. The span's trace id
 // goes back in the response's Traceresponse header.
 func TraceHTTP(next http.Handler, route func(*http.Request) string) http.Handler {
+	pass := passTraces(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !tracing() {
+			pass.ServeHTTP(w, r)
+			return
+		}
 		ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
 		rt := route(r)
 		ctx, span := Tracer().Start(ctx, methodLabel(r.Method)+" "+rt,
@@ -202,5 +207,31 @@ func TraceHTTP(next http.Handler, route func(*http.Request) string) http.Handler
 		if status >= 500 {
 			span.SetStatus(codes.Error, http.StatusText(status))
 		}
+	})
+}
+
+// tracing reports whether spans are recorded: SetupTracing (or a test)
+// installed the SDK's tracer provider. Otherwise every span is a no-op.
+func tracing() bool {
+	_, ok := otel.GetTracerProvider().(*sdktrace.TracerProvider)
+	return ok
+}
+
+// passTraces is TraceHTTP when this server doesn't trace: no spans, which
+// would only be thrown away, but a caller's trace still rides the
+// request's context to the workers it reaches, and is named back in
+// Traceresponse. A request without one passes straight through, at no
+// cost.
+func passTraces(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Traceparent") == "" && r.Header.Get("Baggage") == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+		if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+			w.Header().Set("Traceresponse", "00-"+sc.TraceID().String()+"-"+sc.SpanID().String()+"-"+sc.TraceFlags().String())
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
