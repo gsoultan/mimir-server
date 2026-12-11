@@ -1,13 +1,14 @@
 import { useMutation } from "@connectrpc/connect-query";
 import {
-  ActionIcon, Alert, Anchor, Badge, Button, Card, Group, Modal, NumberInput, PasswordInput, ScrollArea, SegmentedControl, Select, SimpleGrid,
+  ActionIcon, Alert, Anchor, Badge, Button, Card, Group, Menu, Modal, NumberInput, PasswordInput, ScrollArea, SegmentedControl, Select, SimpleGrid,
   Stack, Table, Text, Textarea, TextInput, ThemeIcon, UnstyledButton,
 } from "@mantine/core";
 import {
-  IconAlertCircle, IconApi, IconBrandAws, IconBucket, IconCheck, IconCloud, IconDatabase, IconFile, IconInfoCircle, IconPlus, IconTrash,
+  IconAlertCircle, IconApi, IconBrandAws, IconBucket, IconCheck, IconChevronDown, IconCloud, IconDatabase, IconFile, IconInfoCircle, IconPlus, IconSettings, IconTrash,
   type Icon,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { message } from "../api/client";
@@ -15,7 +16,6 @@ import { ConnectionService, type SavedConnection, type TestConnectionResponse } 
 import { allConnectionQueries, listConnections } from "../api/queries";
 import { filled, fieldsOf, noFields, settingsOf, suggestName, type Fields, type Kind } from "../lib/connections";
 import { ago } from "../lib/format";
-import { AnchorLink } from "./links";
 import { t } from "../i18n";
 
 export { filled, fieldsOf, noFields, settingsOf, suggestName, type Fields, type Kind };
@@ -279,28 +279,62 @@ export function NewConnection({ opened, onClose, only, onSaved }: { opened: bool
 // a new one in place.
 export function ConnectionPicker({ only, value, onChange, label }: { only: Group[]; value: string; onChange: (id: string, c?: SavedConnection) => void; label?: string }) {
   const list = useQuery(listConnections);
+  const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
   const fits = (list.data?.connections ?? []).filter((c) => only.includes(kindOf(c.kind).group));
   const picked = fits.find((c) => c.id === value);
   const Ico = picked ? kindOf(picked.kind).icon : only[0] === "storage" ? IconBucket : only[0] === "webapi" ? IconApi : IconDatabase;
+  const newOne = <NewConnection opened={adding} onClose={() => setAdding(false)} only={only} onSaved={(c) => onChange(c.id, c)} />;
+  // Once one is picked it shows as a single row: what it is, whether it
+  // works and where it points, with one menu to change it.
+  if (picked) {
+    return (
+      <Stack gap={4}>
+        {label && <Text size="sm" fw={500}>{label}</Text>}
+        <div className="conn-row">
+          <ThemeIcon variant="white" color="gray" size={38} radius="md" className="shrink-0"><Ico size={20} /></ThemeIcon>
+          <div className="min-w-0 flex-1">
+            <Group gap={8} wrap="wrap">
+              <Text fw={650} truncate>{picked.name}</Text>
+              <Badge variant="default" className="border-0">{kindOf(picked.kind).label}</Badge>
+              <StatusBadge c={picked} />
+            </Group>
+            <Text size="xs" c="dimmed" truncate>
+              <span className="font-mono">{picked.summary}</span>{picked.settings?.user ? <> · {t("as {user}", { user: picked.settings.user })}</> : null}
+            </Text>
+          </div>
+          <Menu position="bottom-end" withinPortal>
+            <Menu.Target>
+              <Button variant="white" color="dark" size="sm" rightSection={<IconChevronDown size={14} />}>{t("Change")}</Button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              {fits.length > 1 && <Menu.Label>{t("Use another connection")}</Menu.Label>}
+              {fits.filter((c) => c.id !== picked.id).map((c) => {
+                const K = kindOf(c.kind).icon;
+                return <Menu.Item key={c.id} leftSection={<K size={16} />} onClick={() => onChange(c.id, c)}>{c.name} · {kindOf(c.kind).label}</Menu.Item>;
+              })}
+              {fits.length > 1 && <Menu.Divider />}
+              <Menu.Item leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>{t("New connection")}</Menu.Item>
+              <Menu.Item leftSection={<IconSettings size={16} />} onClick={() => navigate({ to: "/connections/$id", params: { id: picked.id } })}>{t("Manage connections")}</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </div>
+        {list.error && <Text size="xs" c="red">{message(list.error)}</Text>}
+        {newOne}
+      </Stack>
+    );
+  }
   return (
     <Stack gap={4}>
       <Group align="flex-end" wrap="nowrap" gap="xs">
         <Select className="flex-1" label={label ?? t("Connection")} placeholder={list.isPending ? t("Loading…") : fits.length === 0 ? t("None yet. Add one with New.") : t("Pick a connection")}
-          data={fits.map((c) => ({ value: c.id, label: `${c.name} · ${kindOf(c.kind).label}` }))} value={picked ? value : null}
+          data={fits.map((c) => ({ value: c.id, label: `${c.name} · ${kindOf(c.kind).label}` }))} value={null}
           onChange={(v) => v && onChange(v, fits.find((c) => c.id === v))} allowDeselect={false} searchable={fits.length > 8}
-          leftSection={<Ico size={16} />} rightSection={picked ? <StatusBadge c={picked} /> : undefined} rightSectionWidth={picked ? 120 : undefined}
-          rightSectionPointerEvents="none" />
+          leftSection={<Ico size={16} />} />
         <Button variant="default" leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>{t("New")}</Button>
       </Group>
       {list.error && <Text size="xs" c="red">{message(list.error)}</Text>}
-      {picked && (
-        <Text size="xs" c="dimmed">
-          <span className="font-mono">{picked.summary}</span>{picked.settings?.user ? <> · {t("as {user}", { user: picked.settings.user })}</> : null}{" · "}
-          <AnchorLink to="/connections/$id" params={{ id: picked.id }} size="xs">{t("Manage connections")}</AnchorLink>
-        </Text>
-      )}
-      <NewConnection opened={adding} onClose={() => setAdding(false)} only={only} onSaved={(c) => onChange(c.id, c)} />
+      {newOne}
     </Stack>
   );
 }
