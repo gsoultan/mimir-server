@@ -26,6 +26,7 @@ import (
 // SetReviewBelow sets the percent sure under which a model's answers wait
 // for review; 0 turns the review queue off.
 func (s *Store) SetReviewBelow(ctx context.Context, modelID string, percent int) (Model, error) {
+	defer s.models.forget()
 	u := model.MutateKey(modelID)
 	u.SetReviewBelow(int32(percent))
 	if err := u.Update(ctx, s.ex); err != nil {

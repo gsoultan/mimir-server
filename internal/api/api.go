@@ -659,7 +659,7 @@ func (s *Service) DeleteModel(ctx context.Context, req *connect.Request[mimirv1.
 
 func (s *Service) Predict(ctx context.Context, req *connect.Request[mimirv1.PredictRequest]) (*connect.Response[mimirv1.PredictResponse], error) {
 	msg := req.Msg
-	m, err := s.get(ctx, msg.GetModelId())
+	m, err := s.getForAnswer(ctx, msg.GetModelId())
 	if err != nil {
 		return nil, err
 	}
@@ -882,10 +882,27 @@ func size(shape []int) int {
 }
 
 func (s *Service) get(ctx context.Context, id string) (store.Model, error) {
+	return s.getWith(ctx, id, false)
+}
+
+// getForAnswer is get for asking a model a question, the hot path: it
+// reads the model's row through the store's short-lived cache. Don't use
+// it to read a model before changing it.
+func (s *Service) getForAnswer(ctx context.Context, id string) (store.Model, error) {
+	return s.getWith(ctx, id, true)
+}
+
+func (s *Service) getWith(ctx context.Context, id string, cached bool) (store.Model, error) {
 	if !store.ValidID(id) {
 		return store.Model{}, notFound(id)
 	}
-	m, err := s.store.Get(ctx, id)
+	var m store.Model
+	var err error
+	if cached {
+		m, err = s.store.GetForAnswer(ctx, id)
+	} else {
+		m, err = s.store.Get(ctx, id)
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		return store.Model{}, notFound(id)
 	}

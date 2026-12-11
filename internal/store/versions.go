@@ -152,6 +152,7 @@ func (s *Store) GetVersion(ctx context.Context, modelID, id string) (Version, er
 // ensureVersion records the weights a model made before versions were
 // kept have now as its version 1, and returns the model with it.
 func (s *Store) ensureVersion(ctx context.Context, m Model) (Model, error) {
+	defer s.models.forget()
 	if m.VersionID != "" {
 		return m, nil
 	}
@@ -202,11 +203,12 @@ func (s *Store) ensureVersion(ctx context.Context, m Model) (Model, error) {
 // so apps keep working; otherwise it is only kept, for someone to choose.
 // note says why, in plain words. The oldest versions past KeptVersions go.
 func (s *Store) AddVersion(ctx context.Context, id string, m Model, weights []byte, live bool, note string) (Version, error) {
+	defer s.models.forget()
 	cur, err := s.Get(ctx, id)
 	if err != nil {
 		return Version{}, err
 	}
-	if cur, err = s.ensureVersion(ctx, cur); err != nil {
+	if _, err = s.ensureVersion(ctx, cur); err != nil {
 		return Version{}, err
 	}
 	vid, err := newID()
@@ -264,6 +266,7 @@ func (s *Store) Replace(ctx context.Context, id string, m Model, weights []byte)
 // UseVersion makes one of a model's versions the one that answers, and
 // returns the model as it is then.
 func (s *Store) UseVersion(ctx context.Context, modelID, versionID string) (Model, error) {
+	defer s.models.forget()
 	v, err := s.GetVersion(ctx, modelID, versionID)
 	if err != nil {
 		return Model{}, err

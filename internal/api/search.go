@@ -50,7 +50,7 @@ func (s *Service) searchModel(ctx context.Context, ref string, want func(store.M
 	var m store.Model
 	var err error
 	if store.ValidID(ref) {
-		m, err = s.get(ctx, ref)
+		m, err = s.getForAnswer(ctx, ref)
 	} else {
 		p, _ := auth.From(ctx)
 		var all []store.Model

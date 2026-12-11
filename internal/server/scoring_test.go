@@ -61,7 +61,7 @@ func waitScoring(t *testing.T, c mimirv1connect.ScoringServiceClient, id string)
 }
 
 // trainFruit teaches a table model on blobs and returns its id.
-func trainFruit(t *testing.T, c clients) (modelID, datasetID string) {
+func trainFruit(t testing.TB, c clients) (modelID, datasetID string) {
 	t.Helper()
 	ctx := context.Background()
 	ds, err := c.datasets.CreateDataset(ctx, connect.NewRequest(&mimirv1.CreateDatasetRequest{Name: "Fruit", Kind: mimirv1.DatasetKind_DATASET_KIND_TABLE, Csv: []byte(blobs(200))}))

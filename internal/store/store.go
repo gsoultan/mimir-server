@@ -170,6 +170,7 @@ type Store struct {
 	sealed  int // plaintext secrets Open sealed in place
 	adopted int // saved connections Open made for typed-in ones
 	keys    keyCache
+	models  modelCache
 }
 
 // Pool limits used unless the database URL sets its own pool_* options.
@@ -587,6 +588,7 @@ func removeStale(dir string, age time.Duration) {
 // create adds the row of a new model of size bytes with checksum sum,
 // after place has put its weights at the path given.
 func (s *Store) create(ctx context.Context, m Model, size int64, sum []byte, place func(path string) error) (Model, error) {
+	defer s.models.forget()
 	id, err := uuid.NewV7()
 	if err != nil {
 		return Model{}, fmt.Errorf("store: new id: %w", err)
@@ -657,6 +659,7 @@ func (s *Store) create(ctx context.Context, m Model, size int64, sum []byte, pla
 
 // Update changes a model's name and description and returns the result.
 func (s *Store) Update(ctx context.Context, id, name, description string) (Model, error) {
+	defer s.models.forget()
 	u := model.MutateKey(id)
 	u.SetName(name)
 	u.SetDescription(description)
@@ -672,6 +675,7 @@ func (s *Store) Update(ctx context.Context, id, name, description string) (Model
 
 // SetLanguage changes how a language model answers by default.
 func (s *Store) SetLanguage(ctx context.Context, id string, l Language) error {
+	defer s.models.forget()
 	u := model.MutateKey(id)
 	u.SetInstructions(l.Instructions)
 	u.SetTemperature(l.Temperature)
@@ -687,6 +691,7 @@ func (s *Store) SetLanguage(ctx context.Context, id string, l Language) error {
 
 // SetOnDevice lets people run a model in their browser, or stops them.
 func (s *Store) SetOnDevice(ctx context.Context, id string, on bool) error {
+	defer s.models.forget()
 	u := model.MutateKey(id)
 	u.SetOnDevice(on)
 	if err := u.Update(ctx, s.ex); err != nil {
@@ -700,6 +705,7 @@ func (s *Store) SetOnDevice(ctx context.Context, id string, on bool) error {
 
 // SetModelWorker places a model on a worker, or "" for automatic.
 func (s *Store) SetModelWorker(ctx context.Context, id, workerID string) error {
+	defer s.models.forget()
 	u := model.MutateKey(id)
 	u.SetWorkerID(workerID)
 	if err := u.Update(ctx, s.ex); err != nil {
@@ -714,6 +720,7 @@ func (s *Store) SetModelWorker(ctx context.Context, id, workerID string) error {
 // Delete removes a model's row and then its weights, every version's,
 // its scorings' files and those of the collections it made embeddings for.
 func (s *Store) Delete(ctx context.Context, id string) error {
+	defer s.models.forget()
 	versions, err := s.versionIDs(ctx, id)
 	if err != nil {
 		return err

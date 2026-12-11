@@ -144,6 +144,7 @@ func (s *Store) ExampleFileOf(ctx context.Context, modelID, jobID string) (Examp
 // counting afresh, so a late file is reported again only once it is late
 // by the new one.
 func (s *Store) SetRenewal(ctx context.Context, modelID string, every time.Duration, use FileUse) (Model, error) {
+	defer s.models.forget()
 	u := model.MutateKey(modelID)
 	u.SetRenewEverySeconds(int64(every / time.Second))
 	u.SetRenewUse(int32(use))
@@ -175,6 +176,7 @@ func (s *Store) RenewingModels(ctx context.Context) ([]Model, error) {
 // reporting false when that was already recorded, here or by another
 // server, so each late file is announced once.
 func (s *Store) ClaimRenewWarning(ctx context.Context, modelID string, due time.Time) (bool, error) {
+	defer s.models.forget()
 	claimed := false
 	err := storm.InTx(ctx, s.ex, func(ex storm.Executor) error {
 		r, ok, err := model.New().Where(model.ID.Eq(modelID)).ForUpdate().One(ctx, ex)
