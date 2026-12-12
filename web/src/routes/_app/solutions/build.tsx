@@ -280,7 +280,7 @@ function Build() {
 
   const ShapeIcon = shapeIcon(result.shape);
   return (
-    <Page
+    <Page wide
       title={editing ? t("Change {name}", { name: editing.name }) : t("Build your own")}
       crumbs={editing
         ? [{ label: t("Solutions"), to: "/solutions" }, { label: editing.name, to: `/solutions/${editing.id}` }, { label: t("Change") }]
@@ -298,7 +298,9 @@ function Build() {
       <Card withBorder padding="md" radius="lg" className="hidden sm:block">
         <StepTrack steps={stepsShown.map((st) => st.title)} at={at} done={stepDone} canJump={hasRows} onPick={setActive} />
       </Card>
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+      {/* The list takes the whole width: its query and rows need the room,
+          and the side cards have nothing to show before a question. */}
+      <div className={`grid grid-cols-[minmax(0,1fr)] items-start gap-5 ${at === 0 ? "" : "lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]"}`}>
         <Card withBorder padding="lg" radius="lg">
           <Stack gap="lg">
             {at === 0 && (
@@ -434,8 +436,8 @@ function Build() {
           </Stack>
         </Card>
 
-        <Stack gap="md" className="lg:sticky lg:top-4">
-          {at <= 1 && (
+        {at > 0 && <Stack gap="md" className="lg:sticky lg:top-4">
+          {at === 1 && (
             <Card withBorder padding="lg" radius="lg">
               <Text fw={650}>{t("How it fits together")}</Text>
               <Text size="sm" c="dimmed" mb="sm">{fit ? t("We checked each model against your list.") : t("Bring a list to check your models against it.")}</Text>
@@ -478,7 +480,7 @@ function Build() {
               <Text size="sm" c="dimmed">{t("Trying it on 20 rows…")}</Text>
             )}
           </Card>
-        </Stack>
+        </Stack>}
       </div>
     </Page>
   );

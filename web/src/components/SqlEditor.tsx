@@ -215,16 +215,24 @@ const look = EditorView.theme({
   ".cm-lintRange-error": { backgroundImage: "none", textDecoration: "underline wavy #E5484D", textDecorationThickness: "1.5px", textUnderlineOffset: "4px" },
 });
 
-export function SqlEditor({ value, onChange, tables, kind, names, placeholder, minHeight = 120, maxHeight = 420, onRun, label, autoFocus }: {
+// The box grows with the query from minHeight up to maxHeight, then
+// scrolls, unless fill gives it all the height it's given.
+export function SqlEditor({ value, onChange, tables, kind, names, placeholder, minHeight = 160, maxHeight = "min(70dvh, 760px)", onRun, label, autoFocus, fill, onView }: {
   value: string; onChange: (v: string) => void; tables: DbTable[];
   // kind is the connection's kind, for its SQL dialect.
   kind?: string;
   // names are the columns the models read; they come first in the list.
   names?: string[];
-  placeholder?: string; minHeight?: number; maxHeight?: number;
+  placeholder?: string; minHeight?: number | string; maxHeight?: number | string;
   // onRun is Ctrl+Enter: try the query.
   onRun?: () => void;
   label: string; autoFocus?: boolean;
+  // fill makes the editor take all the height it's given, as on the
+  // whole screen.
+  fill?: boolean;
+  // onView hands over the editor, such as to type a table's name in at
+  // the cursor.
+  onView?: (v: EditorView) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
@@ -247,12 +255,14 @@ export function SqlEditor({ value, onChange, tables, kind, names, placeholder, m
         keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
         syntaxHighlighting(highlight), look, placeholderExt(placeholder ?? ""),
         lang.current.of([]), lint.current.of([]),
-        EditorView.contentAttributes.of({ "aria-label": label }),
+        // data-autofocus lets a dialog that opens on the editor focus it.
+        EditorView.contentAttributes.of(autoFocus ? { "aria-label": label, "data-autofocus": "true" } : { "aria-label": label }),
         EditorView.updateListener.of((u) => { if (u.docChanged) latest.current.onChange(u.state.doc.toString()); }),
       ],
     });
     const v = new EditorView({ state, parent: host.current! });
     view.current = v;
+    onView?.(v);
     if (autoFocus) v.focus();
     return () => v.destroy();
     // The editor is made once; the effects below keep it current.
@@ -281,5 +291,9 @@ export function SqlEditor({ value, onChange, tables, kind, names, placeholder, m
     if (v && v.state.doc.toString() !== value) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } });
   }, [value]);
 
-  return <div ref={host} className="sql-editor" style={{ minHeight, maxHeight }} />;
+  return (
+    <div className="sql-editor" style={fill ? { height: "100%" } : { minHeight, maxHeight }}>
+      <div ref={host} className="sql-cm" />
+    </div>
+  );
 }
