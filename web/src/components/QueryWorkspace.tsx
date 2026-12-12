@@ -10,7 +10,7 @@ import { listConnections, listTables } from "../api/queries";
 import { t } from "../i18n";
 import { count } from "../lib/templates";
 import { dialectName, SqlEditor } from "./SqlEditor";
-import { Builder, BuiltSql, noSpec, Preview, type Spec } from "./QueryBuilder";
+import { Builder, BuiltSql, noSpec, Preview, useBuilt, type Spec } from "./QueryBuilder";
 
 export type Mode = "pick" | "sql";
 
@@ -30,7 +30,7 @@ export function QueryWorkspace({ connectionId, title, names, current, start, mod
   const tables = useQuery(listTables(connectionId));
   const [mode, setMode] = useState<Mode>(startMode);
   const [spec, setSpec] = useState<Spec>(start ?? noSpec);
-  const [built, setBuilt] = useState("");
+  const { sql: built, error: buildError } = useBuilt(connectionId, spec);
   const [sql, setSql] = useState(current);
   const [tries, setTries] = useState(current.trim() ? 1 : 0);
   const [pane, setPane] = useState<"left" | "query" | "rows">(startMode === "pick" ? "left" : "query");
@@ -74,7 +74,7 @@ export function QueryWorkspace({ connectionId, title, names, current, start, mod
         {mode === "pick" && built && <Anchor size="sm" component="button" type="button" onClick={toSql}>{t("Edit the SQL")}</Anchor>}
       </Group>
       {mode === "pick"
-        ? <ScrollArea className="min-h-0 flex-1" type="auto"><BuiltSql connectionId={connectionId} spec={spec} onSql={setBuilt} /></ScrollArea>
+        ? <ScrollArea className="min-h-0 flex-1" type="auto"><BuiltSql sql={built} error={buildError} /></ScrollArea>
         : <div className="flex min-h-0 flex-1 flex-col px-2 pb-2"><SqlEditor value={sql} onChange={setSql} tables={tables.data?.tables ?? []} kind={conn?.kind} names={names} label={title ?? t("Query")} fill autoFocus onRun={tryIt} onView={(v) => { view.current = v; }} /></div>}
     </div>
   );
@@ -112,7 +112,9 @@ export function QueryWorkspace({ connectionId, title, names, current, start, mod
   );
 
   return (
-    <Modal opened onClose={onClose} fullScreen withCloseButton={false} padding={0} styles={{ body: { height: "100dvh", padding: 0 } }}>
+    // Escape is the editor's, such as to close its suggestions, so it
+    // never throws the query away; Cancel does.
+    <Modal opened onClose={onClose} fullScreen withCloseButton={false} closeOnEscape={false} padding={0} styles={{ body: { height: "100dvh", padding: 0 } }}>
       <div className="ws">
         {header}
         {phone ? (

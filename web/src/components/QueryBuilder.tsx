@@ -251,20 +251,26 @@ export function Preview({ connectionId, query, trigger, tall, fill }: { connecti
   );
 }
 
-// BuiltSql asks the server for the SQL of the picks, a moment after the
-// last change, and shows it.
-export function BuiltSql({ connectionId, spec, onSql }: { connectionId: string; spec: Spec; onSql: (q: string) => void }) {
+// useBuilt asks the server for the SQL of the picks, a moment after the
+// last change.
+export function useBuilt(connectionId: string, spec: Spec) {
   const build = useMutation(ConnectionService.method.buildQuery);
   const ready = !!spec.table && (spec.columns.length > 0 || (spec.join?.columns.length ?? 0) > 0 || spec.measures.length > 0);
   useEffect(() => {
-    if (!ready) { onSql(""); return; }
-    const id = setTimeout(() => build.mutate({ connectionId, spec: specOf(spec) }, { onSuccess: (r) => onSql(r.query) }), 300);
+    if (!ready) return;
+    const id = setTimeout(() => build.mutate({ connectionId, spec: specOf(spec) }), 300);
     return () => clearTimeout(id);
+    // build is stable enough; only the picks matter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spec, connectionId]);
-  if (build.error) return <Alert color="red" m="sm" icon={<IconAlertCircle />}>{message(build.error)}</Alert>;
-  if (!ready || !build.data) return <Text size="sm" c="dimmed" p="md">{t("Pick a table and its columns. The SQL shows here as you go.")}</Text>;
-  return <Code block className="whitespace-pre-wrap" fz={13} style={{ background: "transparent", padding: "4px 16px 12px" }}>{build.data.query}</Code>;
+  return { sql: ready ? build.data?.query ?? "" : "", error: ready ? build.error : null };
+}
+
+// BuiltSql shows the SQL the picks wrote.
+export function BuiltSql({ sql, error }: { sql: string; error: unknown }) {
+  if (error) return <Alert color="red" m="sm" icon={<IconAlertCircle />}>{message(error)}</Alert>;
+  if (!sql) return <Text size="sm" c="dimmed" p="md">{t("Pick a table and its columns. The SQL shows here as you go.")}</Text>;
+  return <Code block className="whitespace-pre-wrap" fz={13} style={{ background: "transparent", padding: "4px 16px 12px" }}>{sql}</Code>;
 }
 
 // Builder picks a table, its columns and what they're called, a linked
