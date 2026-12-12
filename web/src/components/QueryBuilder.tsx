@@ -1,11 +1,10 @@
 import { useMutation } from "@connectrpc/connect-query";
 import {
-  ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Checkbox, Code, CopyButton, Group, Loader, Modal, NumberInput, Paper, ScrollArea, SegmentedControl, Select, Stack, Switch,
+  ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Checkbox, Code, CopyButton, Group, Loader, NumberInput, Paper, ScrollArea, Select, Stack, Switch,
   Table, Text, TextInput, ThemeIcon, UnstyledButton,
 } from "@mantine/core";
-import { useMediaQuery } from "@mantine/hooks";
 import {
-  IconAlertCircle, IconBolt, IconCheck, IconChevronDown, IconCircleCheck, IconCode, IconCopy, IconKey, IconLink, IconLock, IconPlayerPlay, IconPlus,
+  IconAlertCircle, IconBolt, IconCheck, IconChevronDown, IconCircleCheck, IconCode, IconCopy, IconKey, IconLink, IconPlus,
   IconSearch, IconSparkles, IconTable, IconTrash, IconWand, IconX,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
@@ -16,7 +15,8 @@ import { ConnectionService, type CheckQueryResponse, type DbColumn, type DbTable
 import { listConnections, listTables } from "../api/queries";
 import { t } from "../i18n";
 import { count } from "../lib/templates";
-import { dialectName, problemsOf, SqlEditor } from "./SqlEditor";
+import { problemsOf } from "./SqlEditor";
+import { QueryCard, QueryWorkspace, type Mode } from "./QueryWorkspace";
 
 type Filter = { column: string; op: string; value: string; unit: string };
 type Join = { table: string; column: string; ref: string; columns: string[] };
@@ -65,17 +65,18 @@ function rowsText(n: bigint | number) {
   return v.toLocaleString();
 }
 
-// QueryEditor is the box for a database connection's query. Anyone who
-// doesn't write SQL opens the query builder, picks a table and its
-// columns, sees the rows, and the query comes back here. People who do
-// write it get an editor that suggests the connection's tables and
-// columns. Under it, how fast the query is and how to make it faster.
+// QueryEditor is a database connection's query on a form. The query is
+// made in the full-screen workspace, by picking a table and its columns
+// or by writing SQL; here it shows as a card with its first lines, how
+// fast it is and how to make it faster.
 // target is the answer column when known; keepLearning says the rows are
 // read again on a schedule; names are the column names this query should
 // give, so the builder can offer them when renaming.
-export function QueryEditor({ connectionId, query, onQuery, target = "", keepLearning = false, label, description, minRows = 3, placeholder, compact, names }: {
+export function QueryEditor({ connectionId, query, onQuery, target = "", keepLearning = false, label, description, placeholder, compact, names }: {
   connectionId: string; query: string; onQuery: (q: string) => void; target?: string; keepLearning?: boolean;
-  label?: string; description?: string; minRows?: number; placeholder?: string;
+  label?: string; description?: string; placeholder?: string;
+  // minRows is kept for callers; the query shows as a card now.
+  minRows?: number;
   // stacked is kept for callers; the query always takes the full width now.
   stacked?: boolean;
   // compact is for an optional query: the editor and the builder's button,
@@ -83,8 +84,8 @@ export function QueryEditor({ connectionId, query, onQuery, target = "", keepLea
   compact?: boolean;
   names?: string[];
 }) {
-  const [opened, setOpened] = useState(false);
-  const [writing, setWriting] = useState(false);
+  // open is how the workspace opened: picking, or writing SQL.
+  const [open, setOpen] = useState<Mode>();
   const [tries, setTries] = useState(0);
   // The picks stay while the page is open, so the builder opens where it
   // was left. They belong to one connection.
@@ -95,23 +96,21 @@ export function QueryEditor({ connectionId, query, onQuery, target = "", keepLea
   const kind = conns.data?.connections.find((c) => c.id === connectionId)?.kind;
   const all = tables.data?.tables ?? [];
   const problems = useMemo(() => problemsOf(query, all), [query, all]);
-  const empty = !query.trim() && !writing && !compact;
+  const empty = !query.trim();
   const fromPicks = last && last.query === query.trim() ? last.spec : undefined;
   const name = label ?? t("Query");
   return (
     <Stack gap="xs">
-      <Group justify="space-between" align="flex-end" wrap="wrap" gap="xs">
-        <div className="min-w-0">
-          <Text size="sm" fw={650}>{name}</Text>
-          {description && <Text size="xs" c="dimmed">{description}</Text>}
-        </div>
-        {!empty && (
-          <Button size="compact-sm" variant="light" leftSection={<IconWand size={14} />} onClick={() => setOpened(true)}>
-            {query.trim() ? t("Change in the builder") : t("Build the query")}
-          </Button>
-        )}
-      </Group>
-      {empty ? (
+      <div className="min-w-0">
+        <Text size="sm" fw={650}>{name}</Text>
+        {description && <Text size="xs" c="dimmed">{description}</Text>}
+      </div>
+      {empty && compact ? (
+        <Group gap="xs">
+          <Button variant="light" leftSection={<IconWand size={16} />} onClick={() => setOpen("pick")}>{t("Build the query")}</Button>
+          <Button variant="white" color="dark" leftSection={<IconCode size={16} />} onClick={() => setOpen("sql")}>{t("Write it myself")}</Button>
+        </Group>
+      ) : empty ? (
         <div className="q-start">
           <Stack gap="sm" align="flex-start">
             <Badge leftSection={<IconSparkles size={12} />} variant="filled">{t("Easiest")}</Badge>
@@ -121,49 +120,30 @@ export function QueryEditor({ connectionId, query, onQuery, target = "", keepLea
                 <Group key={x} gap={8} wrap="nowrap"><IconCheck size={16} color="var(--mantine-primary-color-filled)" className="shrink-0" /><Text size="sm" c="dimmed">{x}</Text></Group>
               ))}
             </Stack>
-            <Button size="md" leftSection={<IconWand size={18} />} onClick={() => setOpened(true)} mt={4}>{t("Build the query")}</Button>
+            <Button size="md" leftSection={<IconWand size={18} />} onClick={() => setOpen("pick")} mt={4}>{t("Build the query")}</Button>
           </Stack>
           <Stack gap="sm" align="flex-start">
             <Text fw={700} fz="lg" ff="var(--font-display)">{t("Or write SQL")}</Text>
             <div className="q-ghost w-full">{placeholder ?? "SELECT …"}</div>
-            <Button variant="white" color="dark" leftSection={<IconCode size={16} />} onClick={() => setWriting(true)}>{t("Write it myself")}</Button>
+            <Button variant="white" color="dark" leftSection={<IconCode size={16} />} onClick={() => setOpen("sql")}>{t("Write it myself")}</Button>
           </Stack>
         </div>
       ) : (
-        <div className="q-box">
-          {(fromPicks || !compact) && (
-            <div className="q-top">
-              {fromPicks
-                ? <Group gap={6} wrap="wrap" className="min-w-0 flex-1"><IconSparkles size={16} className="shrink-0 opacity-70" />{chipsOf(fromPicks).map((c) => <Badge key={c} variant="white" color="dark" radius="sm" className="normal-case">{c}</Badge>)}</Group>
-                : <Group gap={6} className="min-w-0 flex-1"><IconCode size={16} className="opacity-70" /><Text size="xs" fw={650} c="dimmed">{t("SQL · {dialect}", { dialect: dialectName(kind) })}</Text></Group>}
-              {!compact && (
-                <Button size="compact-sm" variant="white" color="dark" leftSection={<IconPlayerPlay size={14} />} disabled={!query.trim()} onClick={() => setTries((n) => n + 1)}>
-                  {t("Try it")}
-                </Button>
-              )}
-            </div>
-          )}
-          <SqlEditor value={query} onChange={onQuery} tables={all} kind={kind} names={names} placeholder={placeholder} label={name}
-            minHeight={Math.max(compact ? 5 : 8, minRows) * 23 + 24} autoFocus={writing && !query} onRun={() => !compact && query.trim() && setTries((n) => n + 1)} />
+        <QueryCard query={query} kind={kind} picks={fromPicks && chipsOf(fromPicks)}
+          onOpen={() => setOpen(fromPicks ? "pick" : "sql")} onTry={compact ? undefined : () => setTries((n) => n + 1)}>
           <div className="q-bar">
             {problems.length > 0
               ? <Group gap={6} c="red" fw={650} wrap="nowrap"><IconAlertCircle size={16} />{problems.length === 1 ? t("1 thing to fix") : t("{n} things to fix", { n: problems.length })}</Group>
-              : query.trim() && all.length > 0 ? <Group gap={6} c="teal" fw={650} wrap="nowrap"><IconCircleCheck size={16} />{t("Looks right")}</Group> : null}
-            {!compact && query.trim() && problems.length === 0 && <SpeedLine connectionId={connectionId} query={query} target={target} keepLearning={keepLearning} onQuery={onQuery} />}
-            <span className="flex-1" />
-            <Group gap={10} wrap="nowrap" visibleFrom="sm">
-              <Text size="xs" c="dimmed"><span className="kbd">Ctrl</span> <span className="kbd">Space</span> {t("suggestions")}</Text>
-              {!compact && <Text size="xs" c="dimmed"><span className="kbd">Ctrl</span> <span className="kbd">Enter</span> {t("try it")}</Text>}
-            </Group>
+              : all.length > 0 ? <Group gap={6} c="teal" fw={650} wrap="nowrap"><IconCircleCheck size={16} />{t("Looks right")}</Group> : null}
+            {!compact && problems.length === 0 && <SpeedLine connectionId={connectionId} query={query} target={target} keepLearning={keepLearning} onQuery={onQuery} />}
           </div>
           {!compact && tries > 0 && <div className="px-1 pb-2"><Preview connectionId={connectionId} query={query} trigger={tries} /></div>}
-        </div>
+        </QueryCard>
       )}
-      {opened && (
-        <BuilderModal connectionId={connectionId} kind={kind} title={label} names={names} current={query}
-          start={fromPicks}
-          onClose={() => setOpened(false)}
-          onUse={(q, spec) => { onQuery(q); setPicked(spec ? { connectionId, spec, query: q.trim() } : undefined); setOpened(false); }} />
+      {open && (
+        <QueryWorkspace connectionId={connectionId} title={label} names={names} current={query} start={fromPicks} mode={open}
+          onClose={() => setOpen(undefined)}
+          onUse={(q, spec) => { onQuery(q); setPicked(spec ? { connectionId, spec, query: q.trim() } : undefined); setOpen(undefined); }} />
       )}
     </Stack>
   );
@@ -217,100 +197,6 @@ function specOf(spec: Spec) {
     filters: spec.filters.filter((f) => f.column && f.op), renames,
     measures: spec.measures.filter((m) => m.fn && (m.fn === "count" || m.column)).map((m) => ({ ...m, name: m.name.trim() })),
   };
-}
-
-// BuilderModal is the query builder: the picks as numbered steps on one
-// side, the rows and the SQL on the other. start is where the picks were
-// left; when there are none and the box already holds SQL, it opens on
-// that SQL so it can be tried too.
-function BuilderModal({ connectionId, kind, title, names, current, start, onClose, onUse }: {
-  connectionId: string; kind?: string; title?: string; names?: string[]; current: string; start?: Spec;
-  onClose: () => void; onUse: (q: string, spec?: Spec) => void;
-}) {
-  const phone = useMediaQuery("(max-width: 48em)", false, { getInitialValueInEffect: false });
-  const [spec, setSpec] = useState<Spec>(start ?? noSpec);
-  const [pane, setPane] = useState<"picks" | "rows">("picks");
-  const [tries, setTries] = useState(0);
-  // byHand holds SQL typed in the builder; while it's set the picks wait.
-  const [byHand, setByHand] = useState<string | undefined>(!start && current.trim() ? current : undefined);
-  const build = useMutation(ConnectionService.method.buildQuery);
-  const tables = useQuery(listTables(connectionId));
-  const conns = useQuery(listConnections);
-  const where = conns.data?.connections.find((c) => c.id === connectionId)?.name;
-  const built = spec.table && (spec.columns.length > 0 || (spec.join?.columns.length ?? 0) > 0 || spec.measures.length > 0) ? build.data?.query ?? "" : "";
-  const sql = byHand ?? built;
-
-  // The SQL follows the picks, a moment after the last change.
-  useEffect(() => {
-    if (byHand !== undefined || !spec.table) return;
-    if (spec.columns.length === 0 && (spec.join?.columns.length ?? 0) === 0 && spec.measures.length === 0) return;
-    const id = setTimeout(() => build.mutate({ connectionId, spec: specOf(spec) }), 300);
-    return () => clearTimeout(id);
-    // build is stable enough; only the picks matter.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spec, connectionId, byHand]);
-
-  const replacing = current.trim() !== "" && current.trim() !== sql.trim();
-  const picks = byHand !== undefined ? (
-    <Alert color="gray" icon={<IconCode />} title={t("You're writing the SQL yourself")}>
-      <Text size="sm">{t("The picks wait while you do. Try the query to see its rows.")}</Text>
-      <Button size="xs" variant="light" mt="xs" leftSection={<IconWand size={14} />} onClick={() => setByHand(undefined)}>{t("Pick it instead")}</Button>
-    </Alert>
-  ) : <Builder connectionId={connectionId} spec={spec} setSpec={setSpec} names={names} />;
-  const result = (
-    <Stack gap="md">
-      <Group justify="space-between" wrap="wrap" gap="xs">
-        <Group gap="xs" wrap="nowrap"><IconTable size={18} /><Text fw={700}>{t("The rows")}</Text></Group>
-        <Button size="compact-sm" variant={tries > 0 ? "default" : "filled"} leftSection={<IconPlayerPlay size={14} />} disabled={!sql.trim()} onClick={() => setTries((n) => n + 1)}>
-          {tries > 0 ? t("Try it again") : t("Try it")}
-        </Button>
-      </Group>
-      {tries > 0 ? <Preview connectionId={connectionId} query={sql} trigger={tries} tall />
-        : (
-          <div className="py-6 text-center">
-            <div className="qb-skel">{[0, 1, 2, 3].map((i) => <div key={i}><i /><i /><i /></div>)}</div>
-            <Text fw={700}>{spec.table || byHand !== undefined ? t("Try it to see the first rows here") : t("Pick a table to see its rows here")}</Text>
-            <Text size="sm" c="dimmed">{t("It only reads, and stops after {seconds} seconds.", { seconds: 30 })}</Text>
-          </div>
-        )}
-      <Group justify="space-between" wrap="nowrap" gap="xs" mt="xs">
-        <Group gap="xs" wrap="nowrap"><IconCode size={18} /><Text fw={700}>{byHand !== undefined ? t("Your SQL") : t("The SQL it wrote")}</Text></Group>
-        {byHand === undefined && sql && <Anchor size="sm" component="button" type="button" onClick={() => setByHand(sql)}>{t("Edit the SQL")}</Anchor>}
-      </Group>
-      {byHand !== undefined
-        ? <SqlEditor value={byHand} onChange={setByHand} tables={tables.data?.tables ?? []} kind={kind} names={names} label={t("The query")} minHeight={220} onRun={() => setTries((n) => n + 1)} autoFocus />
-        : build.error ? <Alert color="red" icon={<IconAlertCircle />}>{message(build.error)}</Alert>
-        : sql ? <Code block className="whitespace-pre-wrap" fz={12.5} style={{ background: "var(--mimir-code)", borderRadius: "var(--mantine-radius-md)", padding: "12px 14px" }}>{sql}</Code>
-        : <Text size="sm" c="dimmed">{t("Pick a table and its columns. The SQL shows here as you go.")}</Text>}
-    </Stack>
-  );
-  return (
-    <Modal opened onClose={onClose} fullScreen padding={0}
-      styles={{ header: { padding: "18px 22px 10px" }, body: { padding: 0, flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }, content: { display: "flex", flexDirection: "column" } }}
-      title={<div><Text fw={700} size="lg" ff="var(--font-display)">{t("Build the query")}</Text>
-        <Text size="sm" c="dimmed">{title && where ? t("For: {name} · from {connection}", { name: title, connection: where }) : title ? t("For: {name}", { name: title }) : where ? t("From {connection}", { connection: where }) : ""}</Text></div>}>
-      <div className="flex min-h-0 flex-1 flex-col">
-        {phone && (
-          <div className="px-4 pb-2">
-            <SegmentedControl fullWidth value={pane} onChange={(v) => setPane(v as "picks" | "rows")} data={[{ value: "picks", label: t("Picks") }, { value: "rows", label: t("Rows and SQL") }]} />
-          </div>
-        )}
-        <div className="grid min-h-0 flex-1 gap-4 px-3 md:grid-cols-[440px_minmax(0,1fr)] md:px-4 xl:grid-cols-[500px_minmax(0,1fr)]">
-          {(!phone || pane === "picks") && <ScrollArea className="qb-picks min-h-0" type="auto" style={{ height: phone ? undefined : "100%" }}>{picks}</ScrollArea>}
-          {(!phone || pane === "rows") && <ScrollArea className="min-h-0" type="auto" style={{ height: phone ? undefined : "100%" }}><div className="p-2 md:pr-4">{result}</div></ScrollArea>}
-        </div>
-        <Group justify="space-between" wrap="wrap" gap="xs" className="m-3 rounded-[16px] bg-[var(--mimir-sunken)] px-4 py-3 md:m-4 md:mt-3">
-          <Group gap={8} wrap="nowrap" visibleFrom="sm"><IconLock size={16} color="var(--mimir-faint)" />
-            <Text size="sm" c="dimmed">{replacing ? t("Using it replaces the query that's in the box now.") : t("mimir only reads. It never changes your database.")}</Text></Group>
-          <Group gap="xs" className="flex-1 justify-end" wrap="nowrap">
-            <Button variant="white" color="dark" onClick={onClose}>{t("Cancel")}</Button>
-            <Button leftSection={<IconCheck size={16} />} disabled={!sql.trim() || (byHand === undefined && (build.isPending || !!build.error))} className={phone ? "flex-1" : ""}
-              onClick={() => onUse(sql, byHand === undefined ? spec : undefined)}>{t("Use this query")}</Button>
-          </Group>
-        </Group>
-      </div>
-    </Modal>
-  );
 }
 
 // Preview runs the query, read-only, each time trigger goes up, and shows

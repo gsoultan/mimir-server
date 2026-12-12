@@ -1,9 +1,9 @@
 import { ActionIcon, Anchor, Badge, Button, Code, Group, Modal, ScrollArea, SegmentedControl, Stack, Text, TextInput, Tooltip, UnstyledButton } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import type { EditorView } from "@codemirror/view";
-import { IconChevronDown, IconChevronRight, IconCode, IconKey, IconLink, IconLock, IconPlayerPlay, IconSearch, IconTable, IconWand, IconCheck } from "@tabler/icons-react";
+import { IconChevronDown, IconChevronRight, IconCode, IconKey, IconLink, IconLock, IconPlayerPlay, IconSearch, IconTable, IconWand, IconCheck, IconMaximize } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 
 import type { DbTable } from "../api/gen/mimir/v1/connection_pb";
 import { listConnections, listTables } from "../api/queries";
@@ -197,24 +197,28 @@ function Schema({ tables, loading, names, onPick }: { tables: DbTable[]; loading
   );
 }
 
-// QueryCard is the query on the form: its first lines and what it gives,
-// with the workspace a click away, so the form stays short.
-export function QueryCard({ query, kind, facts, onOpen, onTry }: { query: string; kind?: string; facts?: string; onOpen: () => void; onTry?: () => void }) {
-  const lines = query.split("\n");
+// QueryCard is the query on the form: its first lines, with the
+// workspace a click away, so the form stays short however long the query
+// is. picks names what was picked when the builder wrote it.
+export function QueryCard({ query, kind, picks, onOpen, onTry, children }: { query: string; kind?: string; picks?: string[]; onOpen: () => void; onTry?: () => void; children?: ReactNode }) {
+  const lines = query.trim().split("\n");
   return (
     <div className="q-box">
       <div className="q-top">
-        <Group gap={6} className="min-w-0 flex-1" wrap="nowrap"><IconCode size={16} className="opacity-70" /><Text size="xs" fw={650} c="dimmed">{t("SQL · {dialect}", { dialect: dialectName(kind) })}</Text>
-          <Text size="xs" c="dimmed">· {count(lines.length, "line")}</Text>
-          {facts && <Badge variant="light" className="status-pill" ml={4}>{facts}</Badge>}</Group>
+        <Group gap={6} className="min-w-0 flex-1" wrap="wrap">
+          {picks
+            ? <><IconWand size={16} className="shrink-0 opacity-70" />{picks.map((c) => <Badge key={c} variant="white" color="dark" radius="sm" className="normal-case">{c}</Badge>)}</>
+            : <><IconCode size={16} className="opacity-70" /><Text size="xs" fw={650} c="dimmed">{t("SQL · {dialect}", { dialect: dialectName(kind) })}</Text>
+              <Text size="xs" c="dimmed">· {lines.length === 1 ? t("1 line") : t("{n} lines", { n: lines.length })}</Text></>}
+        </Group>
         {onTry && <Button size="compact-sm" variant="white" color="dark" leftSection={<IconPlayerPlay size={14} />} onClick={onTry}>{t("Try it")}</Button>}
-        <Button size="compact-sm" leftSection={<IconCode size={14} />} onClick={onOpen}>{t("Open the query")}</Button>
+        <Button size="compact-sm" leftSection={<IconMaximize size={14} />} onClick={onOpen}>{t("Open the query")}</Button>
       </div>
       <UnstyledButton className="q-peek" onClick={onOpen} aria-label={t("Open the query")}>
         <Code block className="q-peek-code">{lines.slice(0, 7).join("\n")}</Code>
-        {lines.length > 7 && <div className="q-peek-more"><Text size="xs" fw={650}>{t("{n} more lines", { n: lines.length - 7 })}</Text></div>}
+        {lines.length > 7 && <div className="q-peek-more"><Text size="xs" fw={650}>{lines.length - 7 === 1 ? t("1 more line") : t("{n} more lines", { n: lines.length - 7 })}</Text></div>}
       </UnstyledButton>
-      <div className="q-bar" />
+      {children}
     </div>
   );
 }
