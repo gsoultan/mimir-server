@@ -22,12 +22,12 @@ type Filter = { column: string; op: string; value: string; unit: string };
 type Join = { table: string; column: string; ref: string; columns: string[] };
 type Measure = { fn: string; column: string; joined: boolean; name: string };
 // renames are keyed by column, or "j." and the column for the linked table.
-type Spec = {
+export type Spec = {
   table: string; columns: string[]; join?: Join; filters: Filter[]; orderBy: string; desc: boolean; limit: number | "";
   renames: Record<string, string>; measures: Measure[];
 };
 
-const noSpec: Spec = { table: "", columns: [], filters: [], orderBy: "", desc: true, limit: "", renames: {}, measures: [] };
+export const noSpec: Spec = { table: "", columns: [], filters: [], orderBy: "", desc: true, limit: "", renames: {}, measures: [] };
 
 const kindLabel: Record<string, string> = { number: t("number"), text: t("text"), time: t("date and time"), bool: t("yes or no"), other: t("other"), empty: t("empty") };
 
@@ -316,7 +316,7 @@ function BuilderModal({ connectionId, kind, title, names, current, start, onClos
 // Preview runs the query, read-only, each time trigger goes up, and shows
 // its first rows, what each column holds and how many rows it gives. tall
 // lets the rows take most of the screen, as in the builder.
-function Preview({ connectionId, query, trigger, tall }: { connectionId: string; query: string; trigger: number; tall?: boolean }) {
+export function Preview({ connectionId, query, trigger, tall, fill }: { connectionId: string; query: string; trigger: number; tall?: boolean; fill?: boolean }) {
   const run = useMutation(ConnectionService.method.previewQuery);
   const [ran, setRan] = useState<{ q: string; res: PreviewQueryResponse }>();
   const q = query.trim();
@@ -332,7 +332,7 @@ function Preview({ connectionId, query, trigger, tall }: { connectionId: string;
   if (run.error) return <Alert color="red" icon={<IconAlertCircle />}>{message(run.error)}</Alert>;
   if (!res) return null;
   return (
-    <Stack gap="xs">
+    <Stack gap="xs" className={fill ? "min-h-0 flex-1" : undefined}>
       <Group gap="xs" wrap="wrap">
         {stale ? <Badge color="yellow" variant="light">{t("The query changed since")}</Badge> : <Badge color="teal" variant="light" className="status-pill">{t("Up to date")}</Badge>}
         <Text size="sm" c="dimmed">
@@ -342,7 +342,7 @@ function Preview({ connectionId, query, trigger, tall }: { connectionId: string;
           {total > res.sample.length && <> {t("Here are the first {rows}.", { rows: res.sample.length })}</>}
         </Text>
       </Group>
-      <ScrollArea.Autosize mah={tall ? "max(320px, calc(100dvh - 440px))" : "min(70dvh, 640px)"} type="auto" offsetScrollbars className="rounded-[14px] bg-[var(--mimir-surface)]">
+      <ScrollArea.Autosize mah={fill ? "100%" : tall ? "max(320px, calc(100dvh - 440px))" : "min(70dvh, 640px)"} type="auto" offsetScrollbars className={`rounded-[14px] bg-[var(--mimir-surface)] ${fill ? "min-h-0 flex-1" : ""}`}>
         <Table fz="xs" className="whitespace-nowrap" verticalSpacing={8} horizontalSpacing="md">
           <Table.Thead>
             <Table.Tr>
@@ -365,9 +365,25 @@ function Preview({ connectionId, query, trigger, tall }: { connectionId: string;
   );
 }
 
+// BuiltSql asks the server for the SQL of the picks, a moment after the
+// last change, and shows it.
+export function BuiltSql({ connectionId, spec, onSql }: { connectionId: string; spec: Spec; onSql: (q: string) => void }) {
+  const build = useMutation(ConnectionService.method.buildQuery);
+  const ready = !!spec.table && (spec.columns.length > 0 || (spec.join?.columns.length ?? 0) > 0 || spec.measures.length > 0);
+  useEffect(() => {
+    if (!ready) { onSql(""); return; }
+    const id = setTimeout(() => build.mutate({ connectionId, spec: specOf(spec) }, { onSuccess: (r) => onSql(r.query) }), 300);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [spec, connectionId]);
+  if (build.error) return <Alert color="red" m="sm" icon={<IconAlertCircle />}>{message(build.error)}</Alert>;
+  if (!ready || !build.data) return <Text size="sm" c="dimmed" p="md">{t("Pick a table and its columns. The SQL shows here as you go.")}</Text>;
+  return <Code block className="whitespace-pre-wrap" fz={13} style={{ background: "transparent", padding: "4px 16px 12px" }}>{build.data.query}</Code>;
+}
+
 // Builder picks a table, its columns and what they're called, a linked
 // table, conditions, totals and an order, as numbered steps.
-function Builder({ connectionId, spec, setSpec, names }: { connectionId: string; spec: Spec; setSpec: (f: (s: Spec) => Spec) => void; names?: string[] }) {
+export function Builder({ connectionId, spec, setSpec, names }: { connectionId: string; spec: Spec; setSpec: (f: (s: Spec) => Spec) => void; names?: string[] }) {
   const tables = useQuery(listTables(connectionId));
   const [find, setFind] = useState("");
   const [allTables, setAllTables] = useState(false);

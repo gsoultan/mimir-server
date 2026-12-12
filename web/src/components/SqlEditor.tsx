@@ -220,7 +220,7 @@ const look = EditorView.theme({
 // The box grows with the query from minHeight up to maxHeight, then
 // scrolls. Dragging the grip under it sets a height of its own, and the
 // button in its corner opens the same query on the whole screen.
-export function SqlEditor({ value, onChange, tables, kind, names, placeholder, minHeight = 160, maxHeight = "min(70dvh, 760px)", onRun, label, autoFocus, fill }: {
+export function SqlEditor({ value, onChange, tables, kind, names, placeholder, minHeight = 160, maxHeight = "min(70dvh, 760px)", onRun, label, autoFocus, fill, onView }: {
   value: string; onChange: (v: string) => void; tables: DbTable[];
   // kind is the connection's kind, for its SQL dialect.
   kind?: string;
@@ -233,6 +233,9 @@ export function SqlEditor({ value, onChange, tables, kind, names, placeholder, m
   // fill makes the editor take all the height it's given, as on the
   // whole screen.
   fill?: boolean;
+  // onView hands over the editor, such as to type a table's name in at
+  // the cursor.
+  onView?: (v: EditorView) => void;
 }) {
   const [height, setHeight] = useState<number>();
   const [full, setFull] = useState(false);
@@ -258,12 +261,14 @@ export function SqlEditor({ value, onChange, tables, kind, names, placeholder, m
         keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
         syntaxHighlighting(highlight), look, placeholderExt(placeholder ?? ""),
         lang.current.of([]), lint.current.of([]),
-        EditorView.contentAttributes.of({ "aria-label": label }),
+        // data-autofocus lets a dialog that opens on the editor focus it.
+        EditorView.contentAttributes.of(autoFocus ? { "aria-label": label, "data-autofocus": "true" } : { "aria-label": label }),
         EditorView.updateListener.of((u) => { if (u.docChanged) latest.current.onChange(u.state.doc.toString()); }),
       ],
     });
     const v = new EditorView({ state, parent: host.current! });
     view.current = v;
+    onView?.(v);
     if (autoFocus) v.focus();
     return () => v.destroy();
     // The editor is made once; the effects below keep it current.
