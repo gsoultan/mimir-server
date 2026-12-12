@@ -5553,6 +5553,10 @@ export const id: Record<string, string> = {
   "Another list has this name.": "Daftar lain sudah memakai nama ini.",
 
   // components/SqlEditor.tsx, QueryBuilder.tsx: the query step redesign
+  "Full screen": "Layar penuh",
+  "Make the box taller or shorter": "Ubah tinggi kotak",
+  "Drag to make the box taller or shorter": "Seret untuk membuat kotak lebih tinggi atau lebih pendek",
+  "back": "kembali",
   "Use another connection": "Pakai koneksi lain",
   "can be empty": "bisa kosong",
   "never empty": "tidak pernah kosong",

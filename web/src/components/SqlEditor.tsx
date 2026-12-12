@@ -6,7 +6,9 @@ import { linter, type Diagnostic } from "@codemirror/lint";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder as placeholderExt } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { useEffect, useRef } from "react";
+import { ActionIcon, Group, Modal, Text, Tooltip } from "@mantine/core";
+import { IconMaximize } from "@tabler/icons-react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 import type { DbColumn, DbTable } from "../api/gen/mimir/v1/connection_pb";
 import { t } from "../i18n";
@@ -215,17 +217,26 @@ const look = EditorView.theme({
   ".cm-lintRange-error": { backgroundImage: "none", textDecoration: "underline wavy #E5484D", textDecorationThickness: "1.5px", textUnderlineOffset: "4px" },
 });
 
-export function SqlEditor({ value, onChange, tables, kind, names, placeholder, minHeight = 120, maxHeight = 420, onRun, label, autoFocus }: {
+// The box grows with the query from minHeight up to maxHeight, then
+// scrolls. Dragging the grip under it sets a height of its own, and the
+// button in its corner opens the same query on the whole screen.
+export function SqlEditor({ value, onChange, tables, kind, names, placeholder, minHeight = 160, maxHeight = "min(70dvh, 760px)", onRun, label, autoFocus, fill }: {
   value: string; onChange: (v: string) => void; tables: DbTable[];
   // kind is the connection's kind, for its SQL dialect.
   kind?: string;
   // names are the columns the models read; they come first in the list.
   names?: string[];
-  placeholder?: string; minHeight?: number; maxHeight?: number;
+  placeholder?: string; minHeight?: number | string; maxHeight?: number | string;
   // onRun is Ctrl+Enter: try the query.
   onRun?: () => void;
   label: string; autoFocus?: boolean;
+  // fill makes the editor take all the height it's given, as on the
+  // whole screen.
+  fill?: boolean;
 }) {
+  const [height, setHeight] = useState<number>();
+  const [full, setFull] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
   const lang = useRef(new Compartment());
@@ -281,5 +292,67 @@ export function SqlEditor({ value, onChange, tables, kind, names, placeholder, m
     if (v && v.state.doc.toString() !== value) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } });
   }, [value]);
 
-  return <div ref={host} className="sql-editor" style={{ minHeight, maxHeight }} />;
+  // The grip: drag it, or use the arrow keys, for a taller or shorter
+  // box. A double click goes back to growing with the query.
+  const most = () => Math.round(window.innerHeight * 0.9);
+  const drag = (e: PointerEvent<HTMLDivElement>) => {
+    const from = e.clientY;
+    const start = box.current!.getBoundingClientRect().height;
+    const grip = e.currentTarget;
+    grip.setPointerCapture(e.pointerId);
+    const move = (m: globalThis.PointerEvent) => setHeight(Math.min(most(), Math.max(80, start + m.clientY - from)));
+    const stop = () => { grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", stop); grip.removeEventListener("pointercancel", stop); };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", stop);
+    grip.addEventListener("pointercancel", stop);
+    e.preventDefault();
+  };
+  const step = (e: KeyboardEvent<HTMLDivElement>) => {
+    const by = e.key === "ArrowDown" ? 46 : e.key === "ArrowUp" ? -46 : 0;
+    if (!by) return;
+    e.preventDefault();
+    const now = box.current!.getBoundingClientRect().height;
+    setHeight(Math.min(most(), Math.max(80, now + by)));
+  };
+  const size = fill ? { height: "100%" } : height ? { height, minHeight: 0, maxHeight: "none" } : { minHeight, maxHeight };
+
+  return (
+    <>
+      <div ref={box} className="sql-editor" style={size}>
+        <div ref={host} className="sql-cm" />
+        {!fill && (
+          <Tooltip label={t("Full screen")} openDelay={300}>
+            <ActionIcon className="sql-expand" variant="default" size="md" radius="md" aria-label={t("Full screen")} onClick={() => setFull(true)}>
+              <IconMaximize size={15} />
+            </ActionIcon>
+          </Tooltip>
+        )}
+        {!fill && (
+          <div className="sql-grip" role="separator" aria-orientation="horizontal" tabIndex={0} aria-label={t("Make the box taller or shorter")}
+            title={t("Drag to make the box taller or shorter")} onPointerDown={drag} onKeyDown={step} onDoubleClick={() => setHeight(undefined)} />
+        )}
+      </div>
+      {full && (
+        <Modal opened onClose={() => setFull(false)} fullScreen closeOnEscape={false} padding={0}
+          styles={{ header: { padding: "14px 20px 10px" }, body: { padding: "0 16px 16px", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }, content: { display: "flex", flexDirection: "column" } }}
+          title={
+            <Group gap="md" wrap="wrap">
+              <Text fw={700} ff="var(--font-display)">{label}</Text>
+              <Group gap={10} wrap="nowrap" visibleFrom="sm">
+                <Text size="xs" c="dimmed"><span className="kbd">Ctrl</span> <span className="kbd">Space</span> {t("suggestions")}</Text>
+                {onRun && <Text size="xs" c="dimmed"><span className="kbd">Ctrl</span> <span className="kbd">Enter</span> {t("try it")}</Text>}
+                <Text size="xs" c="dimmed"><span className="kbd">Esc</span> {t("back")}</Text>
+              </Group>
+            </Group>
+          }>
+          {/* Escape leaves the whole screen, unless the editor used it,
+              such as to close its suggestions. */}
+          <div className="flex min-h-0 flex-1 flex-col" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) setFull(false); }}>
+            <SqlEditor value={value} onChange={onChange} tables={tables} kind={kind} names={names} placeholder={placeholder} label={label} autoFocus fill
+              onRun={onRun && (() => { setFull(false); onRun(); })} />
+          </div>
+        </Modal>
+      )}
+    </>
+  );
 }

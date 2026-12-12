@@ -13,7 +13,7 @@ export function Choices({ value, onChange, data, label, min = 150 }: {
   min?: number;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="choices grid gap-1 p-1" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${min}px, 100%), 1fr))` }}>
+    <div role="radiogroup" aria-label={label} className="choices grid gap-1 p-1" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(${min}px, 100%), 1fr))` }}>
       {data.map((c) => {
         const on = c.value === value;
         return (

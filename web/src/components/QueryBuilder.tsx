@@ -144,7 +144,7 @@ export function QueryEditor({ connectionId, query, onQuery, target = "", keepLea
             </div>
           )}
           <SqlEditor value={query} onChange={onQuery} tables={all} kind={kind} names={names} placeholder={placeholder} label={name}
-            minHeight={Math.max(2, minRows) * 23 + 24} autoFocus={writing && !query} onRun={() => !compact && query.trim() && setTries((n) => n + 1)} />
+            minHeight={Math.max(compact ? 5 : 8, minRows) * 23 + 24} autoFocus={writing && !query} onRun={() => !compact && query.trim() && setTries((n) => n + 1)} />
           <div className="q-bar">
             {problems.length > 0
               ? <Group gap={6} c="red" fw={650} wrap="nowrap"><IconAlertCircle size={16} />{problems.length === 1 ? t("1 thing to fix") : t("{n} things to fix", { n: problems.length })}</Group>
@@ -156,7 +156,7 @@ export function QueryEditor({ connectionId, query, onQuery, target = "", keepLea
               {!compact && <Text size="xs" c="dimmed"><span className="kbd">Ctrl</span> <span className="kbd">Enter</span> {t("try it")}</Text>}
             </Group>
           </div>
-          {!compact && tries > 0 && <div className="px-1 pb-2"><Preview connectionId={connectionId} query={query} trigger={tries} bare /></div>}
+          {!compact && tries > 0 && <div className="px-1 pb-2"><Preview connectionId={connectionId} query={query} trigger={tries} /></div>}
         </div>
       )}
       {opened && (
@@ -265,7 +265,7 @@ function BuilderModal({ connectionId, kind, title, names, current, start, onClos
           {tries > 0 ? t("Try it again") : t("Try it")}
         </Button>
       </Group>
-      {tries > 0 ? <Preview connectionId={connectionId} query={sql} trigger={tries} bare />
+      {tries > 0 ? <Preview connectionId={connectionId} query={sql} trigger={tries} tall />
         : (
           <div className="py-6 text-center">
             <div className="qb-skel">{[0, 1, 2, 3].map((i) => <div key={i}><i /><i /><i /></div>)}</div>
@@ -278,15 +278,15 @@ function BuilderModal({ connectionId, kind, title, names, current, start, onClos
         {byHand === undefined && sql && <Anchor size="sm" component="button" type="button" onClick={() => setByHand(sql)}>{t("Edit the SQL")}</Anchor>}
       </Group>
       {byHand !== undefined
-        ? <SqlEditor value={byHand} onChange={setByHand} tables={tables.data?.tables ?? []} kind={kind} names={names} label={t("The query")} minHeight={140} onRun={() => setTries((n) => n + 1)} autoFocus />
+        ? <SqlEditor value={byHand} onChange={setByHand} tables={tables.data?.tables ?? []} kind={kind} names={names} label={t("The query")} minHeight={220} onRun={() => setTries((n) => n + 1)} autoFocus />
         : build.error ? <Alert color="red" icon={<IconAlertCircle />}>{message(build.error)}</Alert>
         : sql ? <Code block className="whitespace-pre-wrap" fz={12.5} style={{ background: "var(--mimir-code)", borderRadius: "var(--mantine-radius-md)", padding: "12px 14px" }}>{sql}</Code>
         : <Text size="sm" c="dimmed">{t("Pick a table and its columns. The SQL shows here as you go.")}</Text>}
     </Stack>
   );
   return (
-    <Modal opened onClose={onClose} fullScreen={phone} size="74rem" radius="xl" padding={0}
-      styles={{ header: { padding: "18px 22px 10px" }, body: { padding: 0, flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }, content: { display: "flex", flexDirection: "column", ...(phone ? {} : { height: "min(820px, 92dvh)" }) } }}
+    <Modal opened onClose={onClose} fullScreen padding={0}
+      styles={{ header: { padding: "18px 22px 10px" }, body: { padding: 0, flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }, content: { display: "flex", flexDirection: "column" } }}
       title={<div><Text fw={700} size="lg" ff="var(--font-display)">{t("Build the query")}</Text>
         <Text size="sm" c="dimmed">{title && where ? t("For: {name} · from {connection}", { name: title, connection: where }) : title ? t("For: {name}", { name: title }) : where ? t("From {connection}", { connection: where }) : ""}</Text></div>}>
       <div className="flex min-h-0 flex-1 flex-col">
@@ -295,7 +295,7 @@ function BuilderModal({ connectionId, kind, title, names, current, start, onClos
             <SegmentedControl fullWidth value={pane} onChange={(v) => setPane(v as "picks" | "rows")} data={[{ value: "picks", label: t("Picks") }, { value: "rows", label: t("Rows and SQL") }]} />
           </div>
         )}
-        <div className="grid min-h-0 flex-1 gap-4 px-3 md:grid-cols-[460px_minmax(0,1fr)] md:px-4">
+        <div className="grid min-h-0 flex-1 gap-4 px-3 md:grid-cols-[440px_minmax(0,1fr)] md:px-4 xl:grid-cols-[500px_minmax(0,1fr)]">
           {(!phone || pane === "picks") && <ScrollArea className="qb-picks min-h-0" type="auto" style={{ height: phone ? undefined : "100%" }}>{picks}</ScrollArea>}
           {(!phone || pane === "rows") && <ScrollArea className="min-h-0" type="auto" style={{ height: phone ? undefined : "100%" }}><div className="p-2 md:pr-4">{result}</div></ScrollArea>}
         </div>
@@ -314,8 +314,9 @@ function BuilderModal({ connectionId, kind, title, names, current, start, onClos
 }
 
 // Preview runs the query, read-only, each time trigger goes up, and shows
-// its first rows, what each column holds and how many rows it gives.
-function Preview({ connectionId, query, trigger }: { connectionId: string; query: string; trigger: number; bare?: boolean }) {
+// its first rows, what each column holds and how many rows it gives. tall
+// lets the rows take most of the screen, as in the builder.
+function Preview({ connectionId, query, trigger, tall }: { connectionId: string; query: string; trigger: number; tall?: boolean }) {
   const run = useMutation(ConnectionService.method.previewQuery);
   const [ran, setRan] = useState<{ q: string; res: PreviewQueryResponse }>();
   const q = query.trim();
@@ -341,7 +342,7 @@ function Preview({ connectionId, query, trigger }: { connectionId: string; query
           {total > res.sample.length && <> {t("Here are the first {rows}.", { rows: res.sample.length })}</>}
         </Text>
       </Group>
-      <ScrollArea.Autosize mah={360} type="auto" offsetScrollbars className="rounded-[14px] bg-[var(--mimir-surface)]">
+      <ScrollArea.Autosize mah={tall ? "max(320px, calc(100dvh - 440px))" : "min(70dvh, 640px)"} type="auto" offsetScrollbars className="rounded-[14px] bg-[var(--mimir-surface)]">
         <Table fz="xs" className="whitespace-nowrap" verticalSpacing={8} horizontalSpacing="md">
           <Table.Thead>
             <Table.Tr>

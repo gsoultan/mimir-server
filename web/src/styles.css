@@ -179,9 +179,16 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 /* The SQL editor and its suggestions. */
 :root { --sql-keyword: #0E6B5C; --sql-string: #A15C07; --sql-number: #6941C6; }
 [data-mantine-color-scheme="dark"] { --sql-keyword: #6FD0B5; --sql-string: #F0B44C; --sql-number: #B39CF0; }
-.sql-editor { display: flex; flex-direction: column; background: var(--mimir-code); border-radius: var(--mantine-radius-md); overflow: hidden; }
-.sql-editor .cm-editor { flex: 1; min-height: inherit; max-height: inherit; }
+.sql-editor { position: relative; display: flex; flex-direction: column; background: var(--mimir-code); border-radius: var(--mantine-radius-md); overflow: hidden; }
+.sql-cm { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.sql-editor .cm-editor { flex: 1 1 auto; min-height: 0; }
 .sql-editor .cm-scroller { overflow: auto; }
+.sql-expand { position: absolute; top: 8px; right: 8px; z-index: 3; opacity: .7; transition: opacity .15s; }
+.sql-editor:hover .sql-expand, .sql-expand:focus-visible { opacity: 1; }
+.sql-grip { flex: none; height: 14px; display: grid; place-items: center; cursor: ns-resize; touch-action: none; }
+.sql-grip::after { content: ""; width: 36px; height: 4px; border-radius: 99px; background: var(--mantine-color-default-border); transition: background .15s; }
+.sql-grip:hover::after, .sql-grip:focus-visible::after, .sql-grip:active::after { background: var(--mantine-primary-color-filled); }
+.sql-grip:focus-visible { outline: none; }
 .sql-info { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-family: var(--mantine-font-family); font-size: 12.5px; line-height: 1.45; color: var(--mantine-color-dimmed); white-space: normal; }
 .sql-info-head { font-family: var(--mantine-font-family-monospace); font-size: 13px; font-weight: 600; color: var(--mantine-color-text); }
 .sql-info-tags { display: flex; flex-wrap: wrap; gap: 4px; }
