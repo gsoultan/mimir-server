@@ -102,7 +102,12 @@ func TestModelsFromOrders(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range chk.Msg.GetFits() {
-		if !f.GetFits() || f.GetAnswers() != "number" || len(f.GetAdds()) != 1 || f.GetAdds()[0] != "why" {
+		// The chance model answers a chance, the amount model a number.
+		want := "number"
+		if f.GetModelId() == will.GetId() {
+			want = "chance"
+		}
+		if !f.GetFits() || f.GetAnswers() != want || len(f.GetAdds()) != 1 || f.GetAdds()[0] != "why" {
 			t.Fatalf("fit %v", f)
 		}
 	}

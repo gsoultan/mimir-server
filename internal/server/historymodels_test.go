@@ -131,7 +131,7 @@ func TestModelFromHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fs := fit.Msg.GetFits(); len(fs) != 1 || !fs[0].GetFits() || fs[0].GetAnswers() != "number" {
+	if fs := fit.Msg.GetFits(); len(fs) != 1 || !fs[0].GetFits() || fs[0].GetAnswers() != "chance" {
 		t.Fatalf("fit %v", fs)
 	}
 	steps := &mimirv1.SolutionSteps{Questions: []*mimirv1.SolutionQuestion{{ForecastId: m.GetId(), Label: "Buys again"}}}
