@@ -3,7 +3,7 @@ import { IconAlertCircle, IconAlertTriangle, IconCheck } from "@tabler/icons-rea
 import { useMediaQuery } from "@mantine/hooks";
 import { useMemo } from "react";
 
-import { answer, describe, profile, tips, type Column, type Role } from "../lib/csv";
+import { answer, describe, profile, shapeOf, tips, type Column, type Role, type Shape } from "../lib/csv";
 import { t } from "../i18n";
 
 // The question asked, in the words of what the answer is to the model
@@ -27,17 +27,25 @@ const kindColor: Record<Column["kind"], string> = { number: "blue", yesno: "gray
 // column is chosen with open eyes. rows are the first rows of the table,
 // read in the browser or sampled by the server; total is how many rows
 // the whole table has, when known.
-export function ColumnPicker({ columns, rows, total, value, onChange, role = "" }: {
+// shapeWords names each kind of answer as Build a model does.
+const shapeWords = (s: Shape) => s === "yes_no" ? t("a yes or no") : s === "group" ? t("a group") : t("a number");
+const shapeHint = (s: Shape) => s === "yes_no" ? t("Pick a column with two answers, such as yes and no or left and stayed.") : s === "group" ? t("Pick a column with a few answers to choose from, such as the defect type.") : t("Pick a column of amounts, such as units, hours or a price.");
+
+export function ColumnPicker({ columns, rows, total, value, onChange, role = "", want }: {
   columns: string[];
   rows: string[][];
   total?: number;
   value: string;
   onChange: (column: string) => void;
   role?: Role;
+  // want is the kind of answer picked on Build a model, if any.
+  want?: Shape;
 }) {
   const cols = useMemo(() => profile({ columns, rows }), [columns, rows]);
   const picked = cols.find((c) => c.name === value);
   const verdict = picked && role !== "none" ? answer(picked, role) : undefined;
+  const got = picked && role === "" && verdict?.level !== "bad" ? shapeOf(picked) : undefined;
+  const off = !!want && !!got && got !== want;
   const notes = role === "none" ? tips(cols, "") : tips(cols, value);
   const w = words[role];
   // On a phone each column is a row of its own, not a table.
@@ -129,7 +137,7 @@ export function ColumnPicker({ columns, rows, total, value, onChange, role = "" 
         </Table>
       </Table.ScrollContainer>
       )}
-      {verdict && (
+      {verdict && !off && (
         <Alert
           color={verdict.level === "bad" ? "red" : verdict.level === "warn" ? "orange" : "teal"}
           variant="light"
@@ -137,6 +145,11 @@ export function ColumnPicker({ columns, rows, total, value, onChange, role = "" 
           title={verdict.level === "bad" ? t("{name} can't be the answer", { name: picked!.name }) : t("The model will answer {what}", { what: verdict.what })}
         >
           <Text size="sm">{verdict.level === "bad" ? verdict.problem : verdict.detail}{verdict.level === "warn" ? ` ${verdict.problem}` : ""}</Text>
+        </Alert>
+      )}
+      {off && (
+        <Alert color="orange" variant="light" icon={<IconAlertTriangle />} title={t("You asked for {want}, but this column gives {got}", { want: shapeWords(want), got: shapeWords(got) })}>
+          <Text size="sm">{shapeHint(want)}{" "}{t("Or keep it, and the model will answer {got} instead.", { got: shapeWords(got) })}</Text>
         </Alert>
       )}
       {notes.length > 0 && (

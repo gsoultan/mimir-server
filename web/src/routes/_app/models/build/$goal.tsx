@@ -90,7 +90,7 @@ function NoCode({ goal, kind }: { goal: Goal; kind: "yes_no" | "group" | "number
       best={matching.length === 0}
       title={shape === "photos" ? t("Start from your own photos") : shape === "sounds" ? t("Start from your own sounds") : shape === "text" ? t("Start from your own texts") : t("Start from your own data")}
       hint={ownData[shape]}
-      action={<ButtonLink variant={matching.length === 0 ? "filled" : "default"} to="/models/teach" search={{ data: shape }}>{t("Start")}</ButtonLink>}
+      action={<ButtonLink variant={matching.length === 0 ? "filled" : "default"} to="/models/teach" search={{ data: shape, answer: kind }}>{t("Start")}</ButtonLink>}
     >
       <SimpleGrid cols={{ base: 1, sm: 3 }} mt="sm" spacing="xs">
         <Stat k={t("You'll want")} v={n.amount} />
