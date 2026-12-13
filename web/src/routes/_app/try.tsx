@@ -5,7 +5,7 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { z } from "zod";
 
-import { PredictService, type Architecture, type Model } from "../../api/gen/mimir/v1/model_pb";
+import { ModelService, PredictService, type Architecture, type Model } from "../../api/gen/mimir/v1/model_pb";
 import { listArchitectures, listModels, listVisitForecasts, whoAmI } from "../../api/queries";
 import { forecastModels } from "../../lib/forecasts";
 import { Ask, askIntro, type Answer, type Question } from "../../components/Ask";
@@ -39,6 +39,7 @@ function Try() {
   const { data: archs } = useSuspenseQuery(listArchitectures);
   const { data: forecasts } = useQuery(listVisitForecasts);
   const predict = useMutation(PredictService.method.predict);
+  const getExample = useMutation(ModelService.method.getModelExample);
 
   const model = data.models.find((m) => m.id === selected) ?? data.models[0];
   if (!model) {
@@ -130,7 +131,8 @@ function Try() {
         )}
       </div>
       {onDevice && <DeviceNote model={model} />}
-      <Ask key={`${model.id}-${onDevice}`} model={model} arch={arch} answer={ask} where={onDevice ? t("on this device") : undefined} explainable={!onDevice && explains(model, arch)} />
+      <Ask key={`${model.id}-${onDevice}`} model={model} arch={arch} answer={ask} where={onDevice ? t("on this device") : undefined} explainable={!onDevice && explains(model, arch)}
+        sample={!onDevice && me.permissions.includes("models.write") ? async () => { const r = await getExample.mutateAsync({ modelId: model.id }); return { fields: r.fields, answer: r.answer }; } : undefined} />
     </Page>
   );
 }

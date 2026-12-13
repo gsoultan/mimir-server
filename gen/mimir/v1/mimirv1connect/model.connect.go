@@ -72,6 +72,9 @@ const (
 	// ModelServiceGetModelQualityProcedure is the fully-qualified name of the ModelService's
 	// GetModelQuality RPC.
 	ModelServiceGetModelQualityProcedure = "/mimir.v1.ModelService/GetModelQuality"
+	// ModelServiceGetModelExampleProcedure is the fully-qualified name of the ModelService's
+	// GetModelExample RPC.
+	ModelServiceGetModelExampleProcedure = "/mimir.v1.ModelService/GetModelExample"
 	// ModelServiceStartModelTrialProcedure is the fully-qualified name of the ModelService's
 	// StartModelTrial RPC.
 	ModelServiceStartModelTrialProcedure = "/mimir.v1.ModelService/StartModelTrial"
@@ -176,6 +179,10 @@ type ModelServiceClient interface {
 	// many of those it got right, and whether the questions it is asked
 	// still look like the examples it learned from.
 	GetModelQuality(context.Context, *connect.Request[v1.GetModelQualityRequest]) (*connect.Response[v1.GetModelQualityResponse], error)
+	// GetModelExample picks one of the rows a table model learned from, at
+	// random, so people can try the model on a real example. It needs the
+	// same permission as reading a dataset's rows.
+	GetModelExample(context.Context, *connect.Request[v1.GetModelExampleRequest]) (*connect.Response[v1.GetModelExampleResponse], error)
 	// StartModelTrial tries one of a model's versions on part of its
 	// questions before it goes live for everyone: it answers a share of
 	// them, or a copy of every one (shadow) while the live version's answer
@@ -329,6 +336,13 @@ func NewModelServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		getModelExample: connect.NewClient[v1.GetModelExampleRequest, v1.GetModelExampleResponse](
+			httpClient,
+			baseURL+ModelServiceGetModelExampleProcedure,
+			connect.WithSchema(modelServiceMethods.ByName("GetModelExample")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		startModelTrial: connect.NewClient[v1.StartModelTrialRequest, v1.StartModelTrialResponse](
 			httpClient,
 			baseURL+ModelServiceStartModelTrialProcedure,
@@ -442,6 +456,7 @@ type modelServiceClient struct {
 	listModelVersions  *connect.Client[v1.ListModelVersionsRequest, v1.ListModelVersionsResponse]
 	useModelVersion    *connect.Client[v1.UseModelVersionRequest, v1.UseModelVersionResponse]
 	getModelQuality    *connect.Client[v1.GetModelQualityRequest, v1.GetModelQualityResponse]
+	getModelExample    *connect.Client[v1.GetModelExampleRequest, v1.GetModelExampleResponse]
 	startModelTrial    *connect.Client[v1.StartModelTrialRequest, v1.StartModelTrialResponse]
 	stopModelTrial     *connect.Client[v1.StopModelTrialRequest, v1.StopModelTrialResponse]
 	getModelTrial      *connect.Client[v1.GetModelTrialRequest, v1.GetModelTrialResponse]
@@ -522,6 +537,11 @@ func (c *modelServiceClient) UseModelVersion(ctx context.Context, req *connect.R
 // GetModelQuality calls mimir.v1.ModelService.GetModelQuality.
 func (c *modelServiceClient) GetModelQuality(ctx context.Context, req *connect.Request[v1.GetModelQualityRequest]) (*connect.Response[v1.GetModelQualityResponse], error) {
 	return c.getModelQuality.CallUnary(ctx, req)
+}
+
+// GetModelExample calls mimir.v1.ModelService.GetModelExample.
+func (c *modelServiceClient) GetModelExample(ctx context.Context, req *connect.Request[v1.GetModelExampleRequest]) (*connect.Response[v1.GetModelExampleResponse], error) {
+	return c.getModelExample.CallUnary(ctx, req)
 }
 
 // StartModelTrial calls mimir.v1.ModelService.StartModelTrial.
@@ -636,6 +656,10 @@ type ModelServiceHandler interface {
 	// many of those it got right, and whether the questions it is asked
 	// still look like the examples it learned from.
 	GetModelQuality(context.Context, *connect.Request[v1.GetModelQualityRequest]) (*connect.Response[v1.GetModelQualityResponse], error)
+	// GetModelExample picks one of the rows a table model learned from, at
+	// random, so people can try the model on a real example. It needs the
+	// same permission as reading a dataset's rows.
+	GetModelExample(context.Context, *connect.Request[v1.GetModelExampleRequest]) (*connect.Response[v1.GetModelExampleResponse], error)
 	// StartModelTrial tries one of a model's versions on part of its
 	// questions before it goes live for everyone: it answers a share of
 	// them, or a copy of every one (shadow) while the live version's answer
@@ -785,6 +809,13 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	modelServiceGetModelExampleHandler := connect.NewUnaryHandler(
+		ModelServiceGetModelExampleProcedure,
+		svc.GetModelExample,
+		connect.WithSchema(modelServiceMethods.ByName("GetModelExample")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	modelServiceStartModelTrialHandler := connect.NewUnaryHandler(
 		ModelServiceStartModelTrialProcedure,
 		svc.StartModelTrial,
@@ -908,6 +939,8 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 			modelServiceUseModelVersionHandler.ServeHTTP(w, r)
 		case ModelServiceGetModelQualityProcedure:
 			modelServiceGetModelQualityHandler.ServeHTTP(w, r)
+		case ModelServiceGetModelExampleProcedure:
+			modelServiceGetModelExampleHandler.ServeHTTP(w, r)
 		case ModelServiceStartModelTrialProcedure:
 			modelServiceStartModelTrialHandler.ServeHTTP(w, r)
 		case ModelServiceStopModelTrialProcedure:
@@ -997,6 +1030,10 @@ func (UnimplementedModelServiceHandler) UseModelVersion(context.Context, *connec
 
 func (UnimplementedModelServiceHandler) GetModelQuality(context.Context, *connect.Request[v1.GetModelQualityRequest]) (*connect.Response[v1.GetModelQualityResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.GetModelQuality is not implemented"))
+}
+
+func (UnimplementedModelServiceHandler) GetModelExample(context.Context, *connect.Request[v1.GetModelExampleRequest]) (*connect.Response[v1.GetModelExampleResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.GetModelExample is not implemented"))
 }
 
 func (UnimplementedModelServiceHandler) StartModelTrial(context.Context, *connect.Request[v1.StartModelTrialRequest]) (*connect.Response[v1.StartModelTrialResponse], error) {
