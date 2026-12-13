@@ -334,7 +334,7 @@ function Teachings({ teachings }: { teachings: VisitForecastTeaching[] }) {
       </svg>
       <Group gap="lg">
         <Key ink={forecastInk} label={t("Order or not, right")} />
-        <Key ink={guessInk} dashed label={t("Always saying no")} />
+        <Key ink={guessInk} dashed label={t("Always giving the most common answer")} />
       </Group>
     </Stack>
   );

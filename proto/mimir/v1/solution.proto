@@ -472,6 +472,8 @@ message ModelFit {
   repeated string found = 6;
   repeated string missing = 7;
   repeated string suggestions = 8;
+  // answers says how the model answers: as ModelPick's answers, or
+  // "chance" for a yes or no model from a history.
   string answers = 9;
   // adds are the columns an answer adds after its first, which takes the
   // question's name; each other is named the question, a space, then it:

@@ -1410,6 +1410,9 @@ export type ModelFit = Message<"mimir.v1.ModelFit"> & {
   suggestions: string[];
 
   /**
+   * answers says how the model answers: as ModelPick's answers, or
+   * "chance" for a yes or no model from a history.
+   *
    * @generated from field: string answers = 9;
    */
   answers: string;

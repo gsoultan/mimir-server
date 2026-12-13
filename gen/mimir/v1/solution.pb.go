@@ -2492,7 +2492,9 @@ type ModelFit struct {
 	Found       []string `protobuf:"bytes,6,rep,name=found,proto3" json:"found,omitempty"`
 	Missing     []string `protobuf:"bytes,7,rep,name=missing,proto3" json:"missing,omitempty"`
 	Suggestions []string `protobuf:"bytes,8,rep,name=suggestions,proto3" json:"suggestions,omitempty"`
-	Answers     string   `protobuf:"bytes,9,opt,name=answers,proto3" json:"answers,omitempty"`
+	// answers says how the model answers: as ModelPick's answers, or
+	// "chance" for a yes or no model from a history.
+	Answers string `protobuf:"bytes,9,opt,name=answers,proto3" json:"answers,omitempty"`
 	// adds are the columns an answer adds after its first, which takes the
 	// question's name; each other is named the question, a space, then it:
 	// "Will it fail? confidence".

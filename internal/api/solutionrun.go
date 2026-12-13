@@ -1133,7 +1133,11 @@ func (s *Service) asks(st store.SolutionSteps, id string, src *stepSource, depth
 func fitOfForecast(fc store.VisitForecast, header []string) *mimirv1.ModelFit {
 	f := &mimirv1.ModelFit{Kind: "forecast", ModelId: fc.ID, ModelName: fc.Name, Answers: "forecast"}
 	if fc.Single() {
+		// One model: a yes or no answers with a chance, the rest a number.
 		f.Answers = "number"
+		if fc.Question == store.QuestionChance {
+			f.Answers = "chance"
+		}
 	}
 	if !fc.Ready() {
 		f.Why = "It isn't taught yet. Teach it, and use it once its models are made."

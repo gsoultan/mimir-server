@@ -175,7 +175,8 @@ function Build() {
   const listInfo: Column[] = listColumns.map((name) => kinds.find((k) => k.name === name) ?? { name, kind: "", values: [], from: "list" });
   const joined = joinColumns(joins.filter(joinReady), listColumns);
   const answerInfo = (q: Question): Column[] => namesOf(q).map((name, i) => {
-    const kind = / (chance|confidence)$/i.test(name) ? "chance" : i === 0 && fits.get(q.by)?.answers === "number" ? "number" : "";
+    const answers = fits.get(q.by)?.answers;
+    const kind = / (chance|confidence)$/i.test(name) || (i === 0 && answers === "chance") ? "chance" : i === 0 && answers === "number" ? "number" : "";
     return { name, kind, values: [], from: "answer" };
   });
   const questionColumns = (i: number) => fromTry([...listInfo, ...joined, ...questions.slice(0, i).flatMap(answerInfo)], tried);
@@ -569,7 +570,7 @@ function StepBody({ n, title, hint, children }: { n: number; title: string; hint
   );
 }
 
-const answerWords = (a: string) => a === "label" ? t("Picks a label") : a === "number" ? t("A number") : a === "ranked" ? t("A ranked list") : a === "several" ? t("Several numbers") : a === "details" ? t("Details from text")
+const answerWords = (a: string) => a === "label" ? t("Picks a label") : a === "chance" ? t("A chance, yes or no") : a === "number" ? t("A number") : a === "ranked" ? t("A ranked list") : a === "several" ? t("Several numbers") : a === "details" ? t("Details from text")
   : a === "solution" ? t("Another solution's answers") : a === "forecast" ? t("Expected order, chance and amount") : "";
 
 const split = (by: string) => { const i = by.indexOf(":"); return [by.slice(0, i), by.slice(i + 1)] as const; };

@@ -1,9 +1,9 @@
 import { useMutation } from "@connectrpc/connect-query";
 import {
-  ActionIcon, Alert, Anchor, Badge, Button, Card, Chip, Group, List, NumberInput, Paper, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Title,
+  ActionIcon, Alert, Anchor, Badge, Button, Card, Chip, Group, List, Menu, NumberInput, Paper, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, ThemeIcon, Title,
 } from "@mantine/core";
 import {
-  IconAlertCircle, IconAlertTriangle, IconArrowLeft, IconArrowRight, IconCircleCheck, IconDownload, IconHourglass, IconLink, IconPlus, IconSchool, IconSparkles, IconTrash,
+  IconAlertCircle, IconAlertTriangle, IconArrowLeft, IconArrowRight, IconCheck, IconCircleCheck, IconDownload, IconHash, IconHourglass, IconInfoCircle, IconLink, IconPlus, IconSchool, IconSparkles, IconSum, IconThumbUp, IconTrash,
 } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -19,7 +19,7 @@ import { Page } from "../../../../components/Page";
 import { QueryEditor } from "../../../../components/QueryBuilder";
 import { StatTile } from "../../../../components/ui";
 import { percent } from "../../../../lib/format";
-import { columnWords, guessWhen, guessWho, numberColumns, slug, starts } from "../../../../lib/history";
+import { columnWords, guessWhen, guessWho, numberColumns, questionWords, slug, starts } from "../../../../lib/history";
 import { download } from "../../../../lib/templates";
 import { historyChoices } from "../../../../lib/visits";
 import { t } from "../../../../i18n";
@@ -29,7 +29,7 @@ import { t } from "../../../../i18n";
 // what to predict, and a check of the examples mimir built from them.
 export const Route = createFileRoute("/_app/models/build/history")({
   validateSearch: z.object({
-    kind: z.enum(["yes_no", "number"]).optional(),
+    kind: z.enum(["yes_no", "number", "count"]).optional(),
     start: z.enum(["orders", "visits", "readings", "usage", "other"]).optional(),
   }),
   component: FromHistory,
@@ -38,7 +38,8 @@ export const Route = createFileRoute("/_app/models/build/history")({
 type Source = { name: string; file?: CsvFile; query: string };
 type Cond = { column: string; value: string; not: boolean };
 type Measure = { log: number; agg: string; column: string; where?: Cond; name: string };
-type Question = { kind: string; log: number; column: string; where?: Cond; none: boolean; ahead: number };
+type Kind = "yes_no" | "number" | "count";
+type Question = { kind: Kind; log: number; column: string; where?: Cond; none: boolean; ahead: number };
 type Log = { who: string; when: string };
 
 const aggs = () => [
@@ -51,10 +52,20 @@ const aggs = () => [
 
 const week = 7n * 24n * 3600n;
 
+// kinds are the three questions a model from a history can answer. One
+// model answers one of them; the wizard shows which all along.
+const kinds = (): { value: Kind; title: string; hint: string; icon: ReactNode }[] => [
+  { value: "yes_no", title: t("Yes or no"), hint: t("Will it happen? A chance from 0 to 100% for each one, such as whether a customer orders again."), icon: <IconThumbUp size={18} /> },
+  { value: "number", title: t("How much?"), hint: t("A total of a column, such as the money each customer spends."), icon: <IconSum size={18} /> },
+  { value: "count", title: t("How many?"), hint: t("A count of rows, such as how many orders each customer places."), icon: <IconHash size={18} /> },
+];
+const kindOf = (k: Kind) => kinds().find((x) => x.value === k)!;
+
 function FromHistory() {
   const search = Route.useSearch();
   const start = starts.find((s) => s.value === search.start) ?? starts[0]!;
   const navigate = useNavigate();
+  const goTo = Route.useNavigate();
   const queryClient = useQueryClient();
   const { data: me } = useSuspenseQuery(whoAmI);
   const canConnect = me.permissions.includes("databases.query");
@@ -159,8 +170,12 @@ function FromHistory() {
     setDetailsWho(ex.details?.who ?? "");
     setDetailsCols(ex.details?.columns ?? []);
     const q = ex.question!;
-    setQuestion({ kind: q.kind, log: q.log, column: q.column, none: q.none, ahead: q.aheadDays, where: q.where ? { column: q.where.column, value: q.where.value, not: q.where.not } : undefined });
-    setName(t("Will they buy again?"));
+    // The example keeps the question already picked; only its details come
+    // from the example.
+    const kind = search.kind ?? (q.kind as Kind);
+    const money = ex.measures.find((m) => m.log === q.log && m.agg === "sum")?.column ?? "";
+    setQuestion({ kind, log: q.log, column: kind === "number" ? q.column || money : "", none: kind === "yes_no" && q.none, ahead: q.aheadDays, where: q.where ? { column: q.where.column, value: q.where.value, not: q.where.not } : undefined });
+    setName(kind === "yes_no" ? t("Will they buy again?") : kind === "number" ? t("How much will they buy?") : t("How many times will they buy?"));
     setExample(true);
     setTables([]);
   };
@@ -179,6 +194,13 @@ function FromHistory() {
   const aboutReady = logs.length === sources.length && logs.every((l) => l.who && l.when) && measures.length > 0 && measures.every((m) => m.agg === "count" || m.column)
     && (!details || detailsCols.length === 0 || !!detailsWho);
   const questionReady = question.kind !== "number" || !!question.column;
+  const numbersIn = (log: number) => numberColumns(columns(log), rowsOf(log), [logs[log]?.who ?? "", logs[log]?.when ?? ""]);
+  // pickKind changes what the model answers, wherever it is changed.
+  const pickKind = (kind: Kind) => {
+    setQuestion((q) => ({ ...q, kind, column: kind === "number" ? q.column || numbersIn(q.log)[0] || "" : q.column, none: kind === "yes_no" && q.none }));
+    void goTo({ search: (cur) => ({ ...cur, kind }), replace: true });
+  };
+  const kind = kindOf(question.kind);
   const found = checked?.findings;
   const teachable = !!found && !found.problem;
   const fromDB = from === "database";
@@ -190,11 +212,12 @@ function FromHistory() {
 
   return (
     <Page
-      title={question.kind === "yes_no" ? t("Will it happen? From a history") : t("How much? From a history")}
+      title={t("Build a model from a history")}
       crumbs={[{ label: t("Models"), to: "/models" }, { label: t("Build a model"), to: "/models/build" }, { label: t("From a history") }]}
       intro={t("Bring your raw records as they are, one row per thing that happened. mimir turns them into examples for you, so you don't have to add anything up first.")}
     >
       <Steps step={step} onStep={(n) => n < step && setStep(n)} />
+      <Answers kind={question.kind} sentence={step >= 3 && logs[0]?.who ? questionWords(spec) : ""} onPick={pickKind} />
       {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
 
       {step === 1 && (
@@ -343,23 +366,26 @@ function FromHistory() {
           <Card withBorder padding="lg">
             <Stack gap="md">
               <div>
-                <Title order={2}>{t("What should the model answer?")}</Title>
+                <Title order={2}>{question.kind === "yes_no" ? t("What should it say yes or no to?") : question.kind === "number" ? t("What should it add up?") : t("What should it count?")}</Title>
                 <Text size="sm" c="dimmed">{t("Read it as a sentence and change the parts in boxes.")}</Text>
               </div>
-              <SegmentedControl className="self-start" value={question.kind} onChange={(v) => setQuestion((q) => ({ ...q, kind: v }))} data={[
-                { value: "yes_no", label: t("Will it happen?") }, { value: "number", label: t("How much?") }, { value: "count", label: t("How many?") },
-              ]} />
+              {question.kind !== "yes_no" && (
+                <SegmentedControl className="self-start" value={question.kind} onChange={(v) => pickKind(v as Kind)} data={[
+                  { value: "number", label: t("Add up a column") }, { value: "count", label: t("Count the rows") },
+                ]} aria-label={t("Add up or count")} />
+              )}
               <Group gap="xs" align="center" wrap="wrap">
-                {question.kind === "yes_no" && <Text fw={550}>{t("Will each {who} get", { who })}</Text>}
+                {question.kind === "yes_no" && <Text fw={550}>{t("Will each {who} have", { who })}</Text>}
                 {question.kind === "yes_no" && (
                   <Select w={170} data={[{ value: "some", label: t("at least one") }, { value: "none", label: t("no") }]} value={question.none ? "none" : "some"} allowDeselect={false}
                     onChange={(v) => setQuestion((q) => ({ ...q, none: v === "none" }))} aria-label={t("At least one, or none")} />
                 )}
                 {question.kind === "number" && <Text fw={550}>{t("How much")}</Text>}
                 {question.kind === "number" && (
-                  <Select w={190} data={numberColumns(columns(question.log), rowsOf(question.log), [logs[question.log]?.who ?? "", logs[question.log]?.when ?? ""])} value={question.column || null} placeholder={t("Pick a column")}
+                  <Select w={190} data={numbersIn(question.log)} value={question.column || null} placeholder={t("Pick a column")}
                     onChange={(v) => setQuestion((q) => ({ ...q, column: v ?? "" }))} aria-label={t("The column to add up")} />
                 )}
+                {question.kind === "number" && <Text fw={550}>{t("will each {who} have", { who })}</Text>}
                 {question.kind === "count" && <Text fw={550}>{t("How many")}</Text>}
                 {question.kind !== "number" ? (
                   <Select w={170} data={sources.map((_, i) => ({ value: String(i), label: rowsName(i) }))} value={String(question.log)} allowDeselect={false}
@@ -368,13 +394,18 @@ function FromHistory() {
                   <Select w={170} data={sources.map((_, i) => ({ value: String(i), label: t("in the {rows}", { rows: rowsName(i) }) }))} value={String(question.log)} allowDeselect={false}
                     onChange={(v) => setQuestion((q) => ({ ...q, log: Number(v), column: "", where: undefined }))} aria-label={t("Which rows")} />
                 )}
-                {question.kind !== "yes_no" && <Text fw={550}>{t("will each {who} have", { who })}</Text>}
+                {question.kind === "count" && <Text fw={550}>{t("will each {who} have", { who })}</Text>}
                 <Text fw={550}>{t("in the next")}</Text>
                 <NumberInput w={90} min={1} max={365} value={question.ahead} onChange={(v) => setQuestion((q) => ({ ...q, ahead: Number(v) || 0 }))} aria-label={t("Days ahead")} />
                 <Text fw={550}>{t("days?")}</Text>
               </Group>
               <CondEditor cond={question.where} columns={columns(question.log)} label={t("Count only rows where")}
                 onChange={(c) => setQuestion((q) => ({ ...q, where: c }))} />
+              <Alert color="gray" variant="light" icon={<IconInfoCircle />}>
+                <Text size="sm">{question.kind === "yes_no"
+                  ? t("One model answers one question. Want to know how much as well? Teach this one, then build a second model from the same history and pick How much? there.")
+                  : t("One model answers one question. Want a yes or no as well, such as whether they buy at all? Teach this one, then build a second model from the same history and pick Yes or no there.")}</Text>
+              </Alert>
             </Stack>
           </Card>
           <Card withBorder padding="lg">
@@ -444,7 +475,7 @@ function FromHistory() {
                 <StatTile value={found.entities.toLocaleString()} label={t("ids, each with its own examples")} />
                 <StatTile value={found.dates.toLocaleString()} label={found.stepDays === 7 ? t("past dates, a week apart") : t("past dates, {n} days apart", { n: found.stepDays })} />
                 <StatTile value={Number(found.examples).toLocaleString()} label={t("examples to learn from")} />
-                <StatTile value={percent(found.happened)} label={question.kind === "yes_no" ? t("answered yes") : t("had something happen")} />
+                <StatTile value={percent(found.happened)} label={question.kind === "yes_no" ? t("answered yes") : t("had any {rows}", { rows: rowsName(question.log) })} />
               </SimpleGrid>
               <Card withBorder padding={0}>
                 <Text fw={650} p="md" pb="xs">{t("Some of the examples")}</Text>
@@ -470,7 +501,7 @@ function FromHistory() {
               </Card>
               <Card withBorder padding="lg">
                 <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                  <TextInput label={t("Name")} placeholder={question.kind === "yes_no" ? t("Will it happen?") : t("How much?")} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
+                  <TextInput label={t("Name")} placeholder={kind.title} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
                   {fromDB && <Switch mt={{ sm: 28 }} label={t("Learn again every week from fresh rows")} checked={weekly} onChange={(e) => setWeekly(e.currentTarget.checked)}
                     description={t("So it learns from new rows and from those that change.")} />}
                 </SimpleGrid>
@@ -488,6 +519,37 @@ function FromHistory() {
         </>
       )}
     </Page>
+  );
+}
+
+// Answers says, above every step, what the model will answer, and lets
+// it be changed there; it is the one place the question is picked.
+function Answers({ kind, sentence, onPick }: { kind: Kind; sentence: string; onPick: (k: Kind) => void }) {
+  const k = kindOf(kind);
+  return (
+    <Paper withBorder radius="md" p="sm" bg="var(--mantine-color-teal-light)">
+      <Group justify="space-between" wrap="nowrap" gap="sm" align="center">
+        <Group gap="sm" wrap="nowrap" className="min-w-0">
+          <ThemeIcon size={36} radius="xl" variant="filled" color="teal" className="shrink-0">{k.icon}</ThemeIcon>
+          <div className="min-w-0">
+            <Text size="sm" fw={700}>{t("This model answers: {kind}", { kind: k.title })}</Text>
+            <Text size="sm" c="dimmed">{sentence || k.hint}</Text>
+          </div>
+        </Group>
+        <Menu position="bottom-end" withinPortal width={320}>
+          <Menu.Target><Button variant="default" size="xs" className="shrink-0">{t("Change")}</Button></Menu.Target>
+          <Menu.Dropdown>
+            <Menu.Label>{t("What should this model answer?")}</Menu.Label>
+            {kinds().map((x) => (
+              <Menu.Item key={x.value} leftSection={x.icon} rightSection={x.value === kind ? <IconCheck size={16} /> : undefined} onClick={() => onPick(x.value)}>
+                <Text size="sm" fw={600}>{x.title}</Text>
+                <Text size="xs" c="dimmed">{x.hint}</Text>
+              </Menu.Item>
+            ))}
+          </Menu.Dropdown>
+        </Menu>
+      </Group>
+    </Paper>
   );
 }
 
