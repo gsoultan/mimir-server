@@ -55,6 +55,12 @@ service ModelService {
   rpc GetModelQuality(GetModelQualityRequest) returns (GetModelQualityResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // GetModelExample picks one of the rows a table model learned from, at
+  // random, so people can try the model on a real example. It needs the
+  // same permission as reading a dataset's rows.
+  rpc GetModelExample(GetModelExampleRequest) returns (GetModelExampleResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // StartModelTrial tries one of a model's versions on part of its
   // questions before it goes live for everyone: it answers a share of
   // them, or a copy of every one (shadow) while the live version's answer
@@ -424,6 +430,19 @@ message GroupScore {
   // worse says it does much worse than the other rows: at least 10 points
   // lower, by more than chance with this many rows explains.
   bool worse = 12;
+}
+
+message GetModelExampleRequest {
+  string model_id = 1;
+}
+
+message GetModelExampleResponse {
+  // fields are the row's cells by column name, for each column the model
+  // reads that the row holds. Empty when the examples can't be read: the
+  // model was uploaded, or its examples were deleted.
+  map<string, string> fields = 1;
+  // answer is what the row holds in the answer column, empty when unknown.
+  string answer = 2;
 }
 
 message GetModelQualityRequest {

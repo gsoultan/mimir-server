@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { message } from "../api/client";
 import type { Architecture, Column, Model } from "../api/gen/mimir/v1/model_pb";
+import { exampleRow } from "../lib/example";
 import { percent } from "../lib/format";
 import { columnLabel as label } from "../lib/whatif";
 import { DrawPad, type DrawPadHandle } from "./DrawPad";
@@ -98,10 +99,16 @@ export function askIntro(arch?: Architecture) {
   return draw ? t("Draw a number and see what the model thinks it is.") : t("{n1} and see what the model answers.", { n1: wantsPhoto ? t("Pick a photo") : arch?.input === "sound" ? t("Pick a sound") : t("Fill in one example") });
 }
 
+// Sample is a real row of a model's examples: its cells by column name
+// and the answer it had.
+export type Sample = { fields: Record<string, string>; answer: string };
+
 // Ask is the form for asking a model that isn't a language model, and its
 // answer. answer does the asking: on the server, or on this device.
 // explainable, when set, offers to explain an answer to a table row.
-export function Ask({ model, arch, answer, where, explainable }: { model: Model; arch?: Architecture; answer: (q: Question) => Promise<Answer>; where?: ReactNode; explainable?: boolean }) {
+// sample, when set, fetches a real row of the model's examples for "Fill
+// with an example".
+export function Ask({ model, arch, answer, where, explainable, sample }: { model: Model; arch?: Architecture; answer: (q: Question) => Promise<Answer>; where?: ReactNode; explainable?: boolean; sample?: () => Promise<Sample | undefined> }) {
   const pad = useRef<DrawPadHandle>(null);
   const [values, setValues] = useState<Record<string, number | string>>({});
   const [photo, setPhoto] = useState<File | null>(null);
@@ -122,6 +129,10 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
   }, [photo]);
   const predict = useMutation({ mutationFn: answer });
   const [asked, setAsked] = useState<Record<string, string>>();
+  // real is the answer the example filled in had in the model's examples,
+  // until it is changed.
+  const [real, setReal] = useState<string>();
+  const [picking, setPicking] = useState(false);
 
   const best = predict.data?.guesses?.[0];
   // A decision model's answer is what each action is expected to bring.
@@ -169,20 +180,25 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
     setAsked(fields);
     predict.mutate({ fields, photo: photo ? new Uint8Array(await photo.arrayBuffer()) : undefined, topK });
   };
-  const change = (name: string, v: number | string) => { predict.reset(); setValues({ ...values, [name]: v }); };
-  // A typical row: each number at the value an empty cell reads as, each
-  // category at its most common value.
-  const example = () => {
+  const change = (name: string, v: number | string) => { predict.reset(); setReal(undefined); setValues({ ...values, [name]: v }); };
+  // A different example each time: a random real row the model learned
+  // from, when it can be read, else one made up from what the model knows
+  // of each column.
+  const example = async () => {
     predict.reset();
-    const v: Record<string, number | string> = {};
-    for (const c of columns) {
-      if (c.kind === "number") v[c.name] = Math.abs(c.fill) >= 10 ? Math.round(c.fill) : Math.round(c.fill * 10) / 10;
-      else if (c.kind === "yesno") v[c.name] = "no";
-      else if (c.values.length > 0) v[c.name] = c.values[0]!;
+    setPicking(true);
+    let row: Sample | undefined;
+    try {
+      row = await sample?.();
+    } catch {
+      row = undefined; // made up instead
     }
-    setValues(v);
+    setPicking(false);
+    const fromRow = !!row && columns.some((c) => (row!.fields[c.name] ?? "") !== "");
+    setValues(exampleRow(columns, fromRow ? row!.fields : undefined));
+    setReal(fromRow && row!.answer !== "" ? row!.answer : undefined);
   };
-  const clear = () => { predict.reset(); setValues({}); setPhoto(null); setSound(null); };
+  const clear = () => { predict.reset(); setReal(undefined); setValues({}); setPhoto(null); setSound(null); };
   const took = predict.data && <Text size="xs" c="dimmed" mt="md">{t("Answered in")}{" "}{predict.data.ms < 0.1 ? t("under 0.1") : predict.data.ms.toFixed(1)}{" "}{t("ms")}{where ? <> {where}</> : null}.</Text>;
 
   return (
@@ -192,7 +208,7 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
           {columns.length > 1 && (
             <Group justify="space-between" mb="sm">
               <Text fw={650}>{t("One example")}</Text>
-              <Button variant="subtle" size="compact-sm" leftSection={<IconDice5 size={16} />} onClick={example}>{t("Fill with an example")}</Button>
+              <Button variant="subtle" size="compact-sm" leftSection={<IconDice5 size={16} />} loading={picking} onClick={() => void example()}>{t("Fill with an example")}</Button>
             </Group>
           )}
           <Stack gap="sm">
@@ -241,6 +257,7 @@ export function Ask({ model, arch, answer, where, explainable }: { model: Model;
                 />
               )}
           </Stack>
+          {real !== undefined && <Text size="sm" c="dimmed" mt="md">{t("A real example the model learned from. Its answer there was {answer}.", { answer: real })}</Text>}
           <Group gap="sm" mt="lg">
             <Button leftSection={<IconPlayerPlay size={18} />} loading={predict.isPending} disabled={!filled} onClick={() => void ask()}>{t("Ask")}</Button>
             <Button variant="subtle" color="gray" onClick={clear}>{t("Clear")}</Button>

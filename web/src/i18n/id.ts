@@ -57,6 +57,7 @@ export const id: Record<string, string> = {
   "ms": "md",
   "One example": "Satu contoh",
   "Fill with an example": "Isi dengan contoh",
+  "A real example the model learned from. Its answer there was {answer}.": "Contoh asli yang dipelajari model. Jawabannya di sana adalah {answer}.",
   "Sound": "Suara",
   "A WAV recording. The model listens to one second of it, from the middle.": "Rekaman WAV. Model mendengarkan satu detiknya, dari bagian tengah.",
   "Choose a sound": "Pilih suara",
