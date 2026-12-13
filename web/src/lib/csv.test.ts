@@ -1,6 +1,6 @@
 import { describe as group, expect, test } from "bun:test";
 
-import { answer, describe, guess, parse, profile, tips } from "./csv";
+import { answer, describe, guess, parse, profile, shapeOf, tips } from "./csv";
 
 group("parse", () => {
   test("reads quotes, embedded commas and line breaks", () => {
@@ -61,5 +61,21 @@ group("profile", () => {
     expect(tips(cols, "left").map((t) => t.column)).toEqual(["customer_id"]);
     const flat = profile(parse("a,b,c\n" + Array.from({ length: 30 }, (_, i) => `x,,${i % 2}`).join("\n")));
     expect(tips(flat, "c").map((t) => t.column)).toEqual(["a", "b"]);
+  });
+});
+
+group("shapeOf", () => {
+  const cols = profile(parse("id,churned,defect,units,stars\n1,yes,dent,12.5,1\n2,no,scratch,3.25,2\n3,yes,crack,40,3\n4,no,dent,7.75,4\n5,no,scratch,9,5\n"));
+  const shape = (name: string) => shapeOf(cols.find((c) => c.name === name)!);
+  test("names what a model on each column answers", () => {
+    expect(shape("churned")).toBe("yes_no");
+    expect(shape("defect")).toBe("group");
+    expect(shape("units")).toBe("number");
+    expect(shape("stars")).toBe("group");
+  });
+  test("guess prefers a column that answers as asked", () => {
+    expect(guess(cols, "", "yes_no")).toBe("churned");
+    expect(guess(cols, "", "number")).toBe("units");
+    expect(guess(cols, "", "group")).toBe("stars");
   });
 });

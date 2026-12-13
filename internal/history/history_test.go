@@ -155,7 +155,7 @@ func TestAnswersAndWindows(t *testing.T) {
 			t.Errorf("%s = %s, want %s", k, f[k], v)
 		}
 	}
-	if !strings.Contains(why, "2 invoices in the last 30 days") {
+	if !strings.Contains(why, "2 invoices in the last 30 days") || !strings.HasSuffix(why, "the last one 5 days ago.") {
 		t.Errorf("why %q", why)
 	}
 	if got := h.answer(h.ents["a"], day); got != 1 { // 15 Mar is within 30 days of 15 Feb
@@ -284,5 +284,16 @@ func TestCheck(t *testing.T) {
 	inv, vis, com := Example(today)
 	if _, err := Read(s, [][]byte{inv, vis}, com, today); err == nil || !strings.Contains(err.Error(), "no column customer") {
 		t.Fatalf("missing column: %v", err)
+	}
+}
+
+func TestAgoAndOne(t *testing.T) {
+	for days, want := range map[int]string{0: "today", 1: "1 day ago", 9: "9 days ago"} {
+		if got := ago(days); got != want {
+			t.Errorf("ago(%d) = %q, want %q", days, got, want)
+		}
+	}
+	if got := one("orders"); got != "order" {
+		t.Errorf("one(orders) = %q", got)
 	}
 }

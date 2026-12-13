@@ -280,8 +280,8 @@ function Teaching({ f, busy }: { f: VisitForecast; busy: boolean }) {
         {busy && <Progress value={100} color="violet" animated aria-label={t("Learning")} />}
         {f.teaches > 0 && (
           <SimpleGrid cols={{ base: 1, sm: 3 }} spacing={{ base: "xs", sm: "md" }}>
-            <StatTile value={found.examples.toLocaleString()} label={t("examples learned from")} hint={f.history ? (f.question === "chance" ? t("{pct} of them answered yes", { pct: percent(found.bought) }) : t("{pct} of them had something happen", { pct: percent(found.bought) })) : t("{pct} of them ordered", { pct: percent(found.bought) })} />
-            {f.question !== "amount" && <StatTile value={f.chanceScore ? percent(f.chanceScore) : "–"} label={f.history ? t("yes or no, right") : t("order or not, right")} hint={f.chanceScore ? t("on the latest weeks; always no gets {pct}", { pct: percent(f.chanceBaseline) }) : undefined} />}
+            <StatTile value={found.examples.toLocaleString()} label={t("examples learned from")} hint={f.history ? (f.question === "chance" ? t("{pct} of them answered yes", { pct: percent(found.bought) }) : t("{pct} of them had any {rows}", { pct: percent(found.bought), rows: (f.history.logs[f.history.question?.log ?? 0]?.name || t("rows")).replaceAll("_", " ") })) : t("{pct} of them ordered", { pct: percent(found.bought) })} />
+            {f.question !== "amount" && <StatTile value={f.chanceScore ? percent(f.chanceScore) : "–"} label={f.history ? t("yes or no, right") : t("order or not, right")} hint={f.chanceScore ? t("on the latest weeks; always giving the most common answer gets {pct}", { pct: percent(f.chanceBaseline) }) : undefined} />}
             {f.question !== "chance" && <StatTile value={f.amountMae ? Math.round(f.amountMae).toLocaleString() : "–"} label={f.history ? t("off by, on average") : t("amount off by, on average")} hint={f.amountMae ? t("on the latest weeks") : undefined} />}
           </SimpleGrid>
         )}

@@ -77,10 +77,10 @@ export function questionWords(spec: HistorySpec): string {
   const where = q.where?.column ? (q.where.not ? t(" where {column} is not {value}", { column: q.where.column, value: q.where.value }) : t(" where {column} is {value}", { column: q.where.column, value: q.where.value })) : "";
   const n = q.aheadDays || 30;
   switch (q.kind) {
-    case "number": return t("How much {column} each {who} will have in the next {n} days{where}.", { column: q.column, who, n, where });
+    case "number": return t("How much {column} each {who}'s {rows} add up to in the next {n} days{where}.", { column: q.column, who, rows, n, where });
     case "count": return t("How many {rows} each {who} will have in the next {n} days{where}.", { rows, who, n, where });
   }
   return q.none
-    ? t("Whether each {who} gets no {rows} in the next {n} days{where}.", { who, rows, n, where })
-    : t("Whether each {who} gets at least one of the {rows} in the next {n} days{where}.", { who, rows, n, where });
+    ? t("Whether each {who} has no {rows} in the next {n} days{where}.", { who, rows, n, where })
+    : t("Whether each {who} has any {rows} in the next {n} days{where}.", { who, rows, n, where });
 }

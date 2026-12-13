@@ -246,9 +246,26 @@ export function answer(c: Column, role: Role = ""): Answer {
   }
 }
 
+// Shape is what a model taught on a column as its answer says: yes or
+// no, one of a few groups, or a number. It is the choice made on Build a
+// model, so the answer column can be checked against it.
+export type Shape = "yes_no" | "group" | "number";
+
+// shapeOf says what a model answers with c as its answer column, the way
+// the server reads it: two values are yes or no, a few values a group,
+// any other numbers a number.
+export function shapeOf(c: Column): Shape | undefined {
+  const kind = c.kind === "text" && c.distinct <= 50 ? "category" : c.kind;
+  if (kind === "yesno" || ((kind === "category" || kind === "number") && c.distinct === 2)) return "yes_no";
+  if (kind === "category") return "group";
+  if (kind === "number") return c.distinct <= 10 && c.top.every((x) => Number.isInteger(number(x.value))) ? "group" : "number";
+  return undefined;
+}
+
 // guess picks the answer column to start with: the one a column's role
-// names, else the last column that could be an answer.
-export function guess(cols: Column[], role: Role = ""): string {
+// names, else the last column that could be an answer, one answering as
+// want says when there is one.
+export function guess(cols: Column[], role: Role = "", want?: Shape): string {
   const by = (re: RegExp) => cols.find((c) => re.test(c.name) && c.kind !== "id" && c.kind !== "date")?.name;
   if (role === "item") return by(/item|product|sku|title|movie|film|song|track|book|article|course|dish|recipe/i) ?? cols[cols.length - 1]?.name ?? "";
   if (role === "outcome") return by(/bought|purchased|converted|outcome|result|spend|revenue|signed|renewed|responded|clicked/i) ?? cols[cols.length - 1]?.name ?? "";
@@ -256,7 +273,8 @@ export function guess(cols: Column[], role: Role = ""): string {
   if (role === "detail") return by(/order|invoice|ref|email|phone|amount|total|_no$|number/i) ?? [...cols].reverse().find((c) => c.kind !== "text")?.name ?? cols[cols.length - 1]?.name ?? "";
   if (role === "action") return by(/offer|action|treatment|variant|choice|campaign|\barm\b|promo/i) ?? cols[cols.length - 1]?.name ?? "";
   if (role === "value" || role === "watch") return [...cols].reverse().find((c) => c.kind === "number")?.name ?? cols[cols.length - 1]?.name ?? "";
-  const fine = [...cols].reverse().find((c) => !answer(c).level || answer(c).level === "warn");
+  const ok = (c: Column) => !answer(c).level || answer(c).level === "warn";
+  const fine = (want ? [...cols].reverse().find((c) => ok(c) && shapeOf(c) === want) : undefined) ?? [...cols].reverse().find(ok);
   return fine?.name ?? cols[cols.length - 1]?.name ?? "";
 }
 

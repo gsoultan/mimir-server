@@ -503,8 +503,24 @@ func (h *History) why(e *entity, day int) string {
 	recent := aggregate(evs, day, l.Recent, Count, measureAt{num: -1, cond: -1})
 	longer := aggregate(evs, day, l.Longer, Count, measureAt{num: -1, cond: -1})
 	last := day - evs[len(evs)-1].day
-	return fmt.Sprintf("%s %s in the last %d days and %s in the last %d; the last %d days ago.",
-		num(recent), strings.ReplaceAll(rows, "_", " "), l.Recent, num(longer), l.Longer, last)
+	words := strings.ReplaceAll(rows, "_", " ")
+	counted := num(recent) + " " + words
+	if recent == 1 {
+		counted = "1 " + one(words)
+	}
+	return fmt.Sprintf("%s in the last %d days and %s in the last %d; the last one %s.",
+		counted, l.Recent, num(longer), l.Longer, ago(last))
+}
+
+// ago says how long ago something was, in days.
+func ago(days int) string {
+	switch days {
+	case 0:
+		return "today"
+	case 1:
+		return "1 day ago"
+	}
+	return fmt.Sprintf("%d days ago", days)
 }
 
 func num(v float64) string { return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64) }

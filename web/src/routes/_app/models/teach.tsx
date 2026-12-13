@@ -3,7 +3,7 @@ import { Alert, Badge, Button, Card, Collapse, Group, MultiSelect, NumberInput, 
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconBucket, IconCheck, IconDatabase, IconFileSpreadsheet, IconFileZip, IconFolder, IconNumbers, IconSparkles, IconTable } from "@tabler/icons-react";
+import { IconAlertCircle, IconAlertTriangle, IconBucket, IconCheck, IconDatabase, IconFileSpreadsheet, IconFileZip, IconFolder, IconNumbers, IconSparkles, IconTable } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
@@ -27,7 +27,8 @@ import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { useWorkerChoices, WorkerSelect } from "../../../components/Placement";
 import { RunEstimate } from "../../../components/RunEstimate";
-import { answer, guess, parse, profile, roleOf, type Role } from "../../../lib/csv";
+import { answer, guess, parse, profile, roleOf, type Role, type Shape } from "../../../lib/csv";
+import { goalOf, goals } from "../../../lib/goals";
 import { bytes } from "../../../lib/format";
 import { categoryLabel, dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, kindLabel, type DataType } from "../../../lib/templates";
 import { layersOf, type Size, type Step } from "../../../lib/shape";
@@ -43,6 +44,9 @@ export const Route = createFileRoute("/_app/models/teach")({
     // arch is the model type to teach when the examples fit it, such as
     // one written in someone's own code.
     arch: z.string().optional(),
+    // answer is what the model should answer, as picked on Build a
+    // model: the answer column is checked against it.
+    answer: z.enum(["yes_no", "group", "number"]).optional(),
   }),
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(listDatasets),
@@ -145,6 +149,11 @@ function Wizard({ data: dataType }: { data: DataType }) {
   // A model type asked for up front, such as Find groups, may read the
   // answer column as something else, or need none.
   const presetArch = archs.architectures.find((a) => a.name === search.arch);
+  // want is what the model should answer, from Build a model; a template
+  // or a model type picked up front says that itself.
+  const want: Shape | undefined = tpl || search.arch ? undefined : search.answer;
+  // asked is what was picked on Build a model, shown all along.
+  const asked = tpl ? undefined : search.arch ? goals.find((g) => g.arch === search.arch) : search.answer ? goalOf(search.answer) : undefined;
   const role = roleOf(presetArch);
   const photos = dataType === "photos";
   const archive = dataType === "photos" || dataType === "photo_table" || dataType === "sounds" || dataType === "boxes";
@@ -204,10 +213,10 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const folder = useRef<HTMLInputElement>(null);
   const workers = useWorkerChoices(me.permissions.includes("models.write"));
   const tested = useMutation(DatasetService.method.testQuery, {
-    onSuccess: (res) => setTarget(guessTarget(res.columns, res.sample.map((r) => r.values), role)),
+    onSuccess: (res) => setTarget(guessTarget(res.columns, res.sample.map((r) => r.values), role, want)),
   });
   const looked = useMutation(DatasetService.method.testBucket, {
-    onSuccess: (res) => setTarget(guessTarget(res.columns, res.sample.map((r) => r.values), role)),
+    onSuccess: (res) => setTarget(guessTarget(res.columns, res.sample.map((r) => r.values), role, want)),
   });
   const kindToMake = tpl ? datasetKindOf(tpl) : dataType === "photos" ? DatasetKind.PHOTOS : dataType === "photo_table" ? DatasetKind.PHOTO_TABLE : dataType === "sounds" ? DatasetKind.SOUNDS : dataType === "boxes" ? DatasetKind.BOXES : DatasetKind.TABLE;
 
@@ -285,7 +294,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
       if (p.columns.length < 2) return setFileError(t("The first row should name at least two columns, separated by commas."));
       if (p.rows.length === 0) return setFileError(t("There are no rows under the header. Each row is one example."));
       setUpload({ name: file.name, size: file.size, bytes: buf, columns: p.columns, rows: p.rows, total: whole ? p.rows.length : undefined, summary: t("{size} · {length} columns{n3}", { size: bytes(file.size), length: p.columns.length, n3: whole ? t(" · {n1} rows", { n1: p.rows.length.toLocaleString() }) : "" }), zip: false });
-      setTarget(guessTarget(p.columns, p.rows, role));
+      setTarget(guessTarget(p.columns, p.rows, role, want));
       return;
     }
     // A ZIP as it is, or a dropped folder packed into one.
@@ -369,6 +378,9 @@ function Wizard({ data: dataType }: { data: DataType }) {
     : source === "digits" || source === "example" || (source === "existing" && !!existing) || (source === "upload" && !!upload && (archive || !!tpl || canAnswer(upload.columns, upload.rows, target, role))) || (source === "database" && !!connId && !!query.trim() && (!!tpl || (!!tested.data && canAnswer(tested.data.columns, tested.data.sample.map((r) => r.values), target, role))))
       || (source === "storage" && !!bucketConn && (archive || !!tpl || (!!looked.data && canAnswer(looked.data.columns, looked.data.sample.map((r) => r.values), target, role))));
   const fromQuery = !!dataset?.query || !!dataset?.storage;
+  // What the examples make the model answer, for a table with an answer.
+  const gotShape: Shape | undefined = !dataset || role || dataset.kind !== DatasetKind.TABLE ? undefined
+    : dataset.numberTarget ? "number" : dataset.labels.length === 2 ? "yes_no" : dataset.labels.length > 2 ? "group" : undefined;
   const inputs = Number((dataset?.inputShape ?? []).reduce((n, d) => n * d, 1n));
   const answers = dataset?.numberTarget
     ? { what: t("a number"), count: 1 }
@@ -428,6 +440,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
         </Alert>
       ) : (
         <Group gap="xs">
+          {asked && <Text size="sm" c="dimmed">{t("The model:")}{" "}<b>{asked.title}</b>.</Text>}
+          {asked && <ButtonLink to="/models/build" variant="subtle" size="compact-sm">{t("Change")}</ButtonLink>}
           <Text size="sm" c="dimmed">{t("Your data:")}{" "}<b>{dt.title}</b>.</Text>
           <ButtonLink to="/models/teach" search={{}} variant="subtle" size="compact-sm">{t("Change")}</ButtonLink>
         </Group>
@@ -469,7 +483,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                       {fileError && <Alert color="red" icon={<IconAlertCircle />}>{fileError}</Alert>}
                       {upload && !archive && (tpl
                         ? <Preview columns={upload.columns} rows={upload.rows.slice(0, 5)} />
-                        : <ColumnPicker columns={upload.columns} rows={upload.rows} total={upload.total} role={role} value={target} onChange={(v) => { setTarget(v); reset(); }} />)}
+                        : <ColumnPicker columns={upload.columns} rows={upload.rows} total={upload.total} role={role} want={want} value={target} onChange={(v) => { setTarget(v); reset(); }} />)}
                     </Stack>
                   )}
                 </Choice>
@@ -493,7 +507,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                             <Alert color="teal" icon={<IconCheck />}>{tested.data.rows.toLocaleString()}{" "}{t("rows,")}{" "}{tested.data.columns.length}{" "}{t("columns.")}</Alert>
                             {tpl
                               ? <Preview columns={tested.data.columns} rows={tested.data.sample.map((r) => r.values)} />
-                              : <ColumnPicker columns={tested.data.columns} rows={tested.data.sample.map((r) => r.values)} total={Number(tested.data.rows)} role={role} value={target} onChange={setTarget} />}
+                              : <ColumnPicker columns={tested.data.columns} rows={tested.data.sample.map((r) => r.values)} total={Number(tested.data.rows)} role={role} want={want} value={target} onChange={setTarget} />}
                             <TextInput label={t("Name these examples")} placeholder={t("Harvest from the shop database")} maxLength={100} value={examplesName} onChange={(e) => setExamplesName(e.currentTarget.value)} />
                           </>
                         )}
@@ -528,7 +542,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
                               <>
                                 {tpl
                                   ? <Preview columns={looked.data.columns} rows={looked.data.sample.map((r) => r.values)} />
-                                  : <ColumnPicker columns={looked.data.columns} rows={looked.data.sample.map((r) => r.values)} total={Number(looked.data.rows)} role={role} value={target} onChange={setTarget} />}
+                                  : <ColumnPicker columns={looked.data.columns} rows={looked.data.sample.map((r) => r.values)} total={Number(looked.data.rows)} role={role} want={want} value={target} onChange={setTarget} />}
                               </>
                             )}
                             <TextInput label={t("Name these examples")} placeholder={`${bucketConn?.settings?.bucket || "bucket"}/${bucketPath}`.replace(/\/+$/, "")} maxLength={100} value={examplesName} onChange={(e) => setExamplesName(e.currentTarget.value)} />
@@ -558,6 +572,16 @@ function Wizard({ data: dataType }: { data: DataType }) {
             {dataset && (
               <Alert mt="md" color="teal" icon={<IconCheck />}>
                 {dataset.name}: {dataset.rows.toLocaleString()} {role ? t("rows") : t("examples")}{dataset.labels.length > 0 && !dataset.numberTarget && !role ? t(", {length} possible answers", { length: dataset.labels.length }) : ""}.
+              </Alert>
+            )}
+            {dataset && presetArch && !dataset.architectures.includes(presetArch.name) && (
+              <Alert mt="md" color="orange" variant="light" icon={<IconAlertTriangle />} title={t("These examples can't teach {title}", { title: asked?.title ?? presetArch.title })}>
+                <Text size="sm">{asked?.learn?.data ?? presetArch.description}{" "}{t("Go back and pick other examples or another answer column, or choose what fits them on Build a model.")}</Text>
+              </Alert>
+            )}
+            {gotShape && want && gotShape !== want && (
+              <Alert mt="md" color="orange" variant="light" icon={<IconAlertTriangle />} title={t("You asked for {want}, but these examples give {got}", { want: wantWords(want), got: wantWords(gotShape) })}>
+                <Text size="sm">{t("The answer column decides what the model answers. Go back and pick another answer column or other examples, or keep going and it will answer {got}.", { got: wantWords(gotShape) })}</Text>
               </Alert>
             )}
             {dataset?.kind === DatasetKind.TABLE && (
@@ -783,12 +807,14 @@ function Wizard({ data: dataType }: { data: DataType }) {
   );
 }
 
+const wantWords = (s: Shape) => s === "yes_no" ? t("a yes or no") : s === "group" ? t("a group") : t("a number");
+
 // guessTarget picks the answer column to start with, from what the first
 // rows hold: for a recommender the column that looks like the item, for a
 // decision model the one that looks like the action, otherwise the last
 // column that can be an answer.
-function guessTarget(columns: string[], rows: string[][], role: Role) {
-  return guess(profile({ columns, rows }), role);
+function guessTarget(columns: string[], rows: string[][], role: Role, want?: Shape) {
+  return guess(profile({ columns, rows }), role, want);
 }
 
 // canAnswer reports whether target can be the answer column, from what
