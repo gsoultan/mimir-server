@@ -61,6 +61,25 @@ const kinds = (): { value: Kind; title: string; hint: string; icon: ReactNode }[
 ];
 const kindOf = (k: Kind) => kinds().find((x) => x.value === k)!;
 
+// aboutNote says, in the banner on the "What it's about" step, why the
+// answer is shown there and how this step and the next one lead to it.
+const aboutNote = (k: Kind) =>
+  k === "yes_no" ? t("You picked this on the first page. On this page, tell mimir who each answer is about and which clues to learn from. On the next page, you say what counts as a yes.")
+  : k === "number" ? t("You picked this on the first page. On this page, tell mimir who each answer is about and which clues to learn from. On the next page, you say what to add up.")
+  : t("You picked this on the first page. On this page, tell mimir who each answer is about and which clues to learn from. On the next page, you say what to count.");
+
+// whoHint and cluesHint explain the first two questions of that step with
+// an example that fits the kind of answer.
+const whoHint = (k: Kind) =>
+  k === "yes_no" ? t("Pick the column that names them, such as a customer id. mimir gives each one its own chance, such as the chance that this customer orders again.")
+  : k === "number" ? t("Pick the column that names them, such as a customer id. mimir gives each one its own amount, such as how much this customer will spend.")
+  : t("Pick the column that names them, such as a customer id. mimir gives each one its own count, such as how many orders this customer will place.");
+
+const cluesHint = (k: Kind, who: string) =>
+  k === "yes_no" ? t("For each {who}, mimir sums up their recent rows into clues, such as how many there were and their total. It learns which clues usually come before a yes. We picked some for you; change them as you like.", { who })
+  : k === "number" ? t("For each {who}, mimir sums up their recent rows into clues, such as how many there were and their total. It learns how these clues lead to the amount. We picked some for you; change them as you like.", { who })
+  : t("For each {who}, mimir sums up their recent rows into clues, such as how many there were and their total. It learns how these clues lead to the count. We picked some for you; change them as you like.", { who });
+
 function FromHistory() {
   const search = Route.useSearch();
   const start = starts.find((s) => s.value === search.start) ?? starts[0]!;
@@ -217,7 +236,7 @@ function FromHistory() {
       intro={t("Bring your raw records as they are, one row per thing that happened. mimir turns them into examples for you, so you don't have to add anything up first.")}
     >
       <Steps step={step} onStep={(n) => n < step && setStep(n)} />
-      <Answers kind={question.kind} sentence={step >= 3 && logs[0]?.who ? questionWords(spec) : ""} onPick={pickKind} />
+      <Answers kind={question.kind} sentence={step >= 3 && logs[0]?.who ? questionWords(spec) : ""} note={step === 2 ? aboutNote(question.kind) : ""} onPick={pickKind} />
       {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
 
       {step === 1 && (
@@ -310,14 +329,15 @@ function FromHistory() {
         <>
           <Card withBorder padding={0}>
             {sources.map((_, i) => (
-              <Ask key={i} n={i + 1} title={sources.length > 1 ? t("Who or what is each of the {rows} about?", { rows: rowsName(i) }) : t("Who or what is each row about?")}
-                hint={i === 0 ? t("Each one gets its own examples, and a solution asks the model about them by this id.") : t("The same ids as in the {rows}.", { rows: rowsName(0) })}>
+              <Ask key={i} n={i + 1} title={sources.length > 1 ? t("Who or what is each of the {rows} about?", { rows: rowsName(i) }) : t("Who or what should each answer be about?")}
+                hint={i === 0 ? whoHint(question.kind) : t("The same ids as in the {rows}.", { rows: rowsName(0) })}>
                 <Picks columns={columns(i)} value={logs[i]?.who ?? ""} onChange={(v) => setLogs((ls) => ls.map((l, j) => (j === i ? { ...l, who: v } : l)))} />
-                <Text size="sm" fw={600} mt="sm">{t("When did it happen?")}</Text>
+                <Text size="sm" fw={600} mt="sm">{t("Which column says when each row happened?")}</Text>
+                <Text size="sm" c="dimmed">{t("With the dates, mimir can look back from any day and check what came after it.")}</Text>
                 <Picks columns={columns(i)} value={logs[i]?.when ?? ""} onChange={(v) => setLogs((ls) => ls.map((l, j) => (j === i ? { ...l, when: v } : l)))} />
               </Ask>
             ))}
-            <Ask n={sources.length + 1} title={t("What should mimir look at?")} hint={t("For each {who} it counts and adds these up over the recent past. We picked some for you; change them as you like.", { who })}>
+            <Ask n={sources.length + 1} title={t("Which clues should mimir learn from?")} hint={cluesHint(question.kind, who)}>
               <Stack gap="xs" mt="xs">
                 {measures.map((m, k) => (
                   <MeasureRow key={k} m={m} logs={sources.map((_, i) => rowsName(i))} columns={columns(m.log)}
@@ -327,10 +347,10 @@ function FromHistory() {
                   <Button size="xs" variant="default" leftSection={<IconPlus size={14} />} onClick={() => setMeasures((ms) => [...ms, { log: 0, agg: "sum", column: "", name: "" }])}>{t("Add up a column")}</Button>
                   <Button size="xs" variant="default" leftSection={<IconPlus size={14} />} onClick={() => setMeasures((ms) => [...ms, { log: 0, agg: "count", column: "", name: "", where: { column: "", value: "", not: false } }])}>{t("Count only some rows")}</Button>
                 </Group>
-                <Text size="xs" c="dimmed">{t("Always included: the days since the last row, and the usual days between rows, of each history.")}</Text>
+                <Text size="xs" c="dimmed">{t("Two clues are always included: how many days since the last row of each {who}, and how many days usually pass between their rows.", { who })}</Text>
               </Stack>
             </Ask>
-            <Ask n={sources.length + 2} title={t("Anything else known about each {who}?", { who })} hint={t("Optional. A column of the {rows} that describes the {who}, such as a category: mimir uses its latest value before each date.", { rows: rowsName(0), who })}>
+            <Ask n={sources.length + 2} title={t("Anything else known about each {who}?", { who })} hint={t("Optional. More clues: a column of the {rows} that describes each {who}, such as a category. mimir uses its latest value before each date.", { rows: rowsName(0), who })}>
               <Chip.Group multiple value={keep} onChange={setKeep}>
                 <Group gap="xs" mt="xs">{columns(0).filter((c) => c !== logs[0]?.who && c !== logs[0]?.when).map((c) => <Chip key={c} value={c} size="sm" variant="outline" ff="monospace">{c}</Chip>)}</Group>
               </Chip.Group>
@@ -524,7 +544,7 @@ function FromHistory() {
 
 // Answers says, above every step, what the model will answer, and lets
 // it be changed there; it is the one place the question is picked.
-function Answers({ kind, sentence, onPick }: { kind: Kind; sentence: string; onPick: (k: Kind) => void }) {
+function Answers({ kind, sentence, note, onPick }: { kind: Kind; sentence: string; note: string; onPick: (k: Kind) => void }) {
   const k = kindOf(kind);
   return (
     <Paper withBorder radius="md" p="sm" bg="var(--mantine-color-teal-light)">
@@ -534,6 +554,7 @@ function Answers({ kind, sentence, onPick }: { kind: Kind; sentence: string; onP
           <div className="min-w-0">
             <Text size="sm" fw={700}>{t("This model answers: {kind}", { kind: k.title })}</Text>
             <Text size="sm" c="dimmed">{sentence || k.hint}</Text>
+            {note && <Text size="sm" mt={4}>{note}</Text>}
           </div>
         </Group>
         <Menu position="bottom-end" withinPortal width={320}>
