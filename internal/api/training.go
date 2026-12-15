@@ -461,35 +461,87 @@ func (s *Service) RefreshDataset(ctx context.Context, req *connect.Request[mimir
 }
 
 func (s *Service) DeleteDataset(ctx context.Context, req *connect.Request[mimirv1.DeleteDatasetRequest]) (*connect.Response[mimirv1.DeleteDatasetResponse], error) {
-	p, _ := auth.From(ctx)
 	d, err := s.getDataset(ctx, req.Msg.GetId())
 	if err != nil {
 		return nil, err
 	}
+	if err := s.deleteDataset(ctx, d, req.Msg.GetDeleteRuns()); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&mimirv1.DeleteDatasetResponse{}), nil
+}
+
+// maxDeleteDatasets caps how many datasets one DeleteDatasets call takes.
+const maxDeleteDatasets = 500
+
+// DeleteDatasets deletes each dataset on its own, so one that can't go yet
+// doesn't keep the others, and says which stayed and why.
+func (s *Service) DeleteDatasets(ctx context.Context, req *connect.Request[mimirv1.DeleteDatasetsRequest]) (*connect.Response[mimirv1.DeleteDatasetsResponse], error) {
+	ids := req.Msg.GetIds()
+	if len(ids) == 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("Pick at least one dataset to delete."))
+	}
+	if len(ids) > maxDeleteDatasets {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("Delete at most %d datasets at once.", maxDeleteDatasets))
+	}
+	res := &mimirv1.DeleteDatasetsResponse{}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if err := ctx.Err(); err != nil {
+			return nil, connect.NewError(connect.CodeCanceled, err)
+		}
+		d, err := s.getDataset(ctx, id)
+		if err == nil {
+			err = s.deleteDataset(ctx, d, req.Msg.GetDeleteRuns())
+		}
+		if err == nil {
+			res.DeletedIds = append(res.DeletedIds, d.ID)
+			continue
+		}
+		// Report every failure, a server one too, so the datasets already
+		// deleted in this call are still listed as deleted.
+		reason := err.Error()
+		if ce := new(connect.Error); errors.As(err, &ce) {
+			reason = ce.Message()
+		}
+		res.Failed = append(res.Failed, &mimirv1.DatasetDeleteFailure{Id: id, Name: d.Name, Reason: reason})
+	}
+	return connect.NewResponse(res), nil
+}
+
+// deleteDataset deletes d, and its training runs when deleteRuns is set,
+// and records it in the audit log.
+func (s *Service) deleteDataset(ctx context.Context, d store.Dataset, deleteRuns bool) error {
+	p, _ := auth.From(ctx)
 	runs := 0
-	if req.Msg.GetDeleteRuns() {
+	var err error
+	if deleteRuns {
 		runs, err = s.store.DeleteDatasetAndRuns(ctx, d.ID)
 		if errors.Is(err, store.ErrDatasetInUse) {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("A training run is still learning from these examples, or an order forecast's latest teaching needs them. Try again once it is done."))
+			return connect.NewError(connect.CodeFailedPrecondition, errors.New("A training run is still learning from these examples, or an order forecast's latest teaching needs them. Try again once it is done."))
 		}
 	} else {
 		err = s.store.DeleteDataset(ctx, d.ID)
 		if errors.Is(err, store.ErrDatasetInUse) {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("Training runs still use these examples. Delete those runs first."))
+			return connect.NewError(connect.CodeFailedPrecondition, errors.New("Training runs still use these examples. Delete those runs first."))
 		}
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, connect.NewError(connect.CodeNotFound, errors.New("No such dataset."))
+		return connect.NewError(connect.CodeNotFound, errors.New("No such dataset."))
 	}
 	if err != nil {
-		return nil, s.internal(ctx, err)
+		return s.internal(ctx, err)
 	}
 	detail := ""
 	if runs > 0 {
 		detail = fmt.Sprintf("with %d training runs", runs)
 	}
 	s.audit(ctx, p.Actor(), "dataset.delete", d.Name, detail)
-	return connect.NewResponse(&mimirv1.DeleteDatasetResponse{}), nil
+	return nil
 }
 
 // Jobs

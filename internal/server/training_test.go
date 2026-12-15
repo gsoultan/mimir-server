@@ -184,3 +184,50 @@ func TestCancelAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDeleteSeveralDatasets(t *testing.T) {
+	ctx := context.Background()
+	srv := newServer(t)
+	own := owner(t, srv)
+
+	mk := func(name string) string {
+		ds, err := own.datasets.CreateDataset(ctx, connect.NewRequest(&mimirv1.CreateDatasetRequest{Name: name, Kind: mimirv1.DatasetKind_DATASET_KIND_TABLE, Csv: []byte(blobs(40))}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ds.Msg.GetDataset().GetId()
+	}
+	a, b, busy := mk("A"), mk("B"), mk("Busy")
+	// A queued run keeps its dataset, even when its runs go too.
+	if _, err := own.training.CreateJob(ctx, connect.NewRequest(&mimirv1.CreateJobRequest{Name: "Run", Architecture: "table-mlp", DatasetId: busy})); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := own.datasets.DeleteDatasets(ctx, connect.NewRequest(&mimirv1.DeleteDatasetsRequest{})); code(err) != connect.CodeInvalidArgument {
+		t.Fatalf("no ids: %v", err)
+	}
+	missing := "00000000-0000-4000-8000-000000000000"
+	res, err := own.datasets.DeleteDatasets(ctx, connect.NewRequest(&mimirv1.DeleteDatasetsRequest{Ids: []string{a, busy, b, a, missing}, DeleteRuns: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(res.Msg.GetDeletedIds(), ","); got != a+","+b {
+		t.Fatalf("deleted %q", got)
+	}
+	failed := res.Msg.GetFailed()
+	if len(failed) != 2 || failed[0].GetId() != busy || failed[0].GetName() != "Busy" || !strings.Contains(failed[0].GetReason(), "still learning") ||
+		failed[1].GetId() != missing || failed[1].GetName() != "" || failed[1].GetReason() != "No such dataset." {
+		t.Fatalf("failed %v", failed)
+	}
+	ls, err := own.datasets.ListDatasets(ctx, connect.NewRequest(&mimirv1.ListDatasetsRequest{}))
+	if err != nil || len(ls.Msg.GetDatasets()) != 1 || ls.Msg.GetDatasets()[0].GetId() != busy {
+		t.Fatalf("ListDatasets = %v, %v", ls, err)
+	}
+
+	// Another team's datasets aren't found, and viewers can't delete.
+	own.users.CreateUser(ctx, connect.NewRequest(&mimirv1.CreateUserRequest{Email: "v@example.com", Name: "V", Password: password, Access: &mimirv1.Access{Role: mimirv1.Role_ROLE_VIEWER, AllModels: true}}))
+	v := signIn(t, srv, "v@example.com")
+	if _, err := v.datasets.DeleteDatasets(ctx, connect.NewRequest(&mimirv1.DeleteDatasetsRequest{Ids: []string{busy}})); code(err) != connect.CodePermissionDenied {
+		t.Fatalf("viewer DeleteDatasets: %v", err)
+	}
+}

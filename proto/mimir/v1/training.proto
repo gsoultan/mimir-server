@@ -20,6 +20,10 @@ service DatasetService {
   // registers a built-in dataset.
   rpc CreateDataset(CreateDatasetRequest) returns (CreateDatasetResponse);
   rpc DeleteDataset(DeleteDatasetRequest) returns (DeleteDatasetResponse);
+  // DeleteDatasets deletes several datasets at once. Each is deleted on its
+  // own, so one that can't go yet doesn't stop the others; the response
+  // says which went and why the rest stayed.
+  rpc DeleteDatasets(DeleteDatasetsRequest) returns (DeleteDatasetsResponse);
   // ListDatasetRows reads a page of a dataset's rows, so people can see
   // what is in it: a table's rows, or the start of a text dataset.
   rpc ListDatasetRows(ListDatasetRowsRequest) returns (ListDatasetRowsResponse) {
@@ -606,6 +610,28 @@ message DeleteDatasetRequest {
   // and an order forecast's latest teaching, are never deleted, so the
   // dataset stays while they need it.
   bool delete_runs = 2;
+}
+
+message DeleteDatasetsRequest {
+  // ids are the datasets to delete, at most 500.
+  repeated string ids = 1;
+  // delete_runs works as in DeleteDatasetRequest, for every dataset.
+  bool delete_runs = 2;
+}
+
+message DeleteDatasetsResponse {
+  // deleted_ids are the datasets that were deleted.
+  repeated string deleted_ids = 1;
+  // failed are the datasets that stayed, each with the reason.
+  repeated DatasetDeleteFailure failed = 2;
+}
+
+// DatasetDeleteFailure says why a dataset couldn't be deleted.
+message DatasetDeleteFailure {
+  string id = 1;
+  // name is empty when the dataset wasn't found.
+  string name = 2;
+  string reason = 3;
 }
 
 message ListDatasetRowsRequest {
