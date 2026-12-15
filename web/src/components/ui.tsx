@@ -30,10 +30,12 @@ export function RowList({ children }: { children: ReactNode }) {
 }
 
 // Row is one entry of a RowList: an icon, a bold line, a plain line, and
-// actions on the right. On a phone the actions drop under the text.
-export function Row({ icon, tone = "idle", title, detail, children, extra }: { icon?: ReactNode; tone?: Tone; title: ReactNode; detail?: ReactNode; children?: ReactNode; extra?: ReactNode }) {
+// actions on the right. On a phone the actions drop under the text. lead,
+// such as a checkbox, goes before the icon.
+export function Row({ lead, icon, tone = "idle", title, detail, children, extra }: { lead?: ReactNode; icon?: ReactNode; tone?: Tone; title: ReactNode; detail?: ReactNode; children?: ReactNode; extra?: ReactNode }) {
   return (
     <Group gap="md" px="lg" py="md" wrap="wrap" align="center">
+      {lead}
       {icon && <ThemeIcon size={38} radius="md" variant="light" color={toneColor[tone]}>{icon}</ThemeIcon>}
       <div className="min-w-0 flex-1 basis-[220px]">
         <Text fw={650} component="div">{title}</Text>

@@ -47,6 +47,9 @@ const (
 	// DatasetServiceDeleteDatasetProcedure is the fully-qualified name of the DatasetService's
 	// DeleteDataset RPC.
 	DatasetServiceDeleteDatasetProcedure = "/mimir.v1.DatasetService/DeleteDataset"
+	// DatasetServiceDeleteDatasetsProcedure is the fully-qualified name of the DatasetService's
+	// DeleteDatasets RPC.
+	DatasetServiceDeleteDatasetsProcedure = "/mimir.v1.DatasetService/DeleteDatasets"
 	// DatasetServiceListDatasetRowsProcedure is the fully-qualified name of the DatasetService's
 	// ListDatasetRows RPC.
 	DatasetServiceListDatasetRowsProcedure = "/mimir.v1.DatasetService/ListDatasetRows"
@@ -124,6 +127,10 @@ type DatasetServiceClient interface {
 	// registers a built-in dataset.
 	CreateDataset(context.Context, *connect.Request[v1.CreateDatasetRequest]) (*connect.Response[v1.CreateDatasetResponse], error)
 	DeleteDataset(context.Context, *connect.Request[v1.DeleteDatasetRequest]) (*connect.Response[v1.DeleteDatasetResponse], error)
+	// DeleteDatasets deletes several datasets at once. Each is deleted on its
+	// own, so one that can't go yet doesn't stop the others; the response
+	// says which went and why the rest stayed.
+	DeleteDatasets(context.Context, *connect.Request[v1.DeleteDatasetsRequest]) (*connect.Response[v1.DeleteDatasetsResponse], error)
 	// ListDatasetRows reads a page of a dataset's rows, so people can see
 	// what is in it: a table's rows, or the start of a text dataset.
 	ListDatasetRows(context.Context, *connect.Request[v1.ListDatasetRowsRequest]) (*connect.Response[v1.ListDatasetRowsResponse], error)
@@ -199,6 +206,12 @@ func NewDatasetServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(datasetServiceMethods.ByName("DeleteDataset")),
 			connect.WithClientOptions(opts...),
 		),
+		deleteDatasets: connect.NewClient[v1.DeleteDatasetsRequest, v1.DeleteDatasetsResponse](
+			httpClient,
+			baseURL+DatasetServiceDeleteDatasetsProcedure,
+			connect.WithSchema(datasetServiceMethods.ByName("DeleteDatasets")),
+			connect.WithClientOptions(opts...),
+		),
 		listDatasetRows: connect.NewClient[v1.ListDatasetRowsRequest, v1.ListDatasetRowsResponse](
 			httpClient,
 			baseURL+DatasetServiceListDatasetRowsProcedure,
@@ -270,6 +283,7 @@ type datasetServiceClient struct {
 	getDataset          *connect.Client[v1.GetDatasetRequest, v1.GetDatasetResponse]
 	createDataset       *connect.Client[v1.CreateDatasetRequest, v1.CreateDatasetResponse]
 	deleteDataset       *connect.Client[v1.DeleteDatasetRequest, v1.DeleteDatasetResponse]
+	deleteDatasets      *connect.Client[v1.DeleteDatasetsRequest, v1.DeleteDatasetsResponse]
 	listDatasetRows     *connect.Client[v1.ListDatasetRowsRequest, v1.ListDatasetRowsResponse]
 	testQuery           *connect.Client[v1.TestQueryRequest, v1.TestQueryResponse]
 	refreshDataset      *connect.Client[v1.RefreshDatasetRequest, v1.RefreshDatasetResponse]
@@ -300,6 +314,11 @@ func (c *datasetServiceClient) CreateDataset(ctx context.Context, req *connect.R
 // DeleteDataset calls mimir.v1.DatasetService.DeleteDataset.
 func (c *datasetServiceClient) DeleteDataset(ctx context.Context, req *connect.Request[v1.DeleteDatasetRequest]) (*connect.Response[v1.DeleteDatasetResponse], error) {
 	return c.deleteDataset.CallUnary(ctx, req)
+}
+
+// DeleteDatasets calls mimir.v1.DatasetService.DeleteDatasets.
+func (c *datasetServiceClient) DeleteDatasets(ctx context.Context, req *connect.Request[v1.DeleteDatasetsRequest]) (*connect.Response[v1.DeleteDatasetsResponse], error) {
+	return c.deleteDatasets.CallUnary(ctx, req)
 }
 
 // ListDatasetRows calls mimir.v1.DatasetService.ListDatasetRows.
@@ -360,6 +379,10 @@ type DatasetServiceHandler interface {
 	// registers a built-in dataset.
 	CreateDataset(context.Context, *connect.Request[v1.CreateDatasetRequest]) (*connect.Response[v1.CreateDatasetResponse], error)
 	DeleteDataset(context.Context, *connect.Request[v1.DeleteDatasetRequest]) (*connect.Response[v1.DeleteDatasetResponse], error)
+	// DeleteDatasets deletes several datasets at once. Each is deleted on its
+	// own, so one that can't go yet doesn't stop the others; the response
+	// says which went and why the rest stayed.
+	DeleteDatasets(context.Context, *connect.Request[v1.DeleteDatasetsRequest]) (*connect.Response[v1.DeleteDatasetsResponse], error)
 	// ListDatasetRows reads a page of a dataset's rows, so people can see
 	// what is in it: a table's rows, or the start of a text dataset.
 	ListDatasetRows(context.Context, *connect.Request[v1.ListDatasetRowsRequest]) (*connect.Response[v1.ListDatasetRowsResponse], error)
@@ -429,6 +452,12 @@ func NewDatasetServiceHandler(svc DatasetServiceHandler, opts ...connect.Handler
 		DatasetServiceDeleteDatasetProcedure,
 		svc.DeleteDataset,
 		connect.WithSchema(datasetServiceMethods.ByName("DeleteDataset")),
+		connect.WithHandlerOptions(opts...),
+	)
+	datasetServiceDeleteDatasetsHandler := connect.NewUnaryHandler(
+		DatasetServiceDeleteDatasetsProcedure,
+		svc.DeleteDatasets,
+		connect.WithSchema(datasetServiceMethods.ByName("DeleteDatasets")),
 		connect.WithHandlerOptions(opts...),
 	)
 	datasetServiceListDatasetRowsHandler := connect.NewUnaryHandler(
@@ -503,6 +532,8 @@ func NewDatasetServiceHandler(svc DatasetServiceHandler, opts ...connect.Handler
 			datasetServiceCreateDatasetHandler.ServeHTTP(w, r)
 		case DatasetServiceDeleteDatasetProcedure:
 			datasetServiceDeleteDatasetHandler.ServeHTTP(w, r)
+		case DatasetServiceDeleteDatasetsProcedure:
+			datasetServiceDeleteDatasetsHandler.ServeHTTP(w, r)
 		case DatasetServiceListDatasetRowsProcedure:
 			datasetServiceListDatasetRowsHandler.ServeHTTP(w, r)
 		case DatasetServiceTestQueryProcedure:
@@ -546,6 +577,10 @@ func (UnimplementedDatasetServiceHandler) CreateDataset(context.Context, *connec
 
 func (UnimplementedDatasetServiceHandler) DeleteDataset(context.Context, *connect.Request[v1.DeleteDatasetRequest]) (*connect.Response[v1.DeleteDatasetResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.DeleteDataset is not implemented"))
+}
+
+func (UnimplementedDatasetServiceHandler) DeleteDatasets(context.Context, *connect.Request[v1.DeleteDatasetsRequest]) (*connect.Response[v1.DeleteDatasetsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.DeleteDatasets is not implemented"))
 }
 
 func (UnimplementedDatasetServiceHandler) ListDatasetRows(context.Context, *connect.Request[v1.ListDatasetRowsRequest]) (*connect.Response[v1.ListDatasetRowsResponse], error) {

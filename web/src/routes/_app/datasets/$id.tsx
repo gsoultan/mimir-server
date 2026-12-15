@@ -7,7 +7,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 
 import { message } from "../../../api/client";
-import { DatasetKind, DatasetService, type Dataset, type DatasetUse } from "../../../api/gen/mimir/v1/training_pb";
+import { DatasetKind, DatasetService, type Dataset, type DatasetUse, type SourceQuery } from "../../../api/gen/mimir/v1/training_pb";
 import { allDatasetQueries, datasetRows, getDataset } from "../../../api/queries";
 import { fromSource, kindText, madeByMimir, OriginBadge, rowsText, UseLink, useKinds } from "../../../components/Datasets";
 import { ButtonLink } from "../../../components/links";
@@ -54,7 +54,7 @@ function DatasetPage() {
     >
       {refresh.error && <Alert color="red" icon={<IconAlertCircle />}>{message(refresh.error)}</Alert>}
       <SimpleGrid cols={{ base: 1, md: 2 }}>
-        <Source d={d} />
+        <Source d={d} madeFrom={data.madeFromQueries} madeFromDriver={data.madeFromDriver} />
         <UsedBy d={d} uses={data.uses} />
       </SimpleGrid>
       <Inside d={d} />
@@ -74,11 +74,17 @@ function DatasetPage() {
 
 // Source says where the rows came from and, for a database or storage,
 // that they are a copy as it was when last read.
-function Source({ d }: { d: Dataset }) {
+function Source({ d, madeFrom, madeFromDriver }: { d: Dataset; madeFrom: SourceQuery[]; madeFromDriver: string }) {
   const rows: [string, ReactNode][] = [];
+  const code = (q: string) => <Code block className="whitespace-pre-wrap break-words">{q}</Code>;
   if (d.origin === "query") {
     rows.push([t("Database"), d.driver]);
-    rows.push([t("Query"), <Code block className="whitespace-pre-wrap break-words">{d.query}</Code>]);
+    rows.push([t("Query"), code(d.query)]);
+  } else if (madeFrom.length > 0) {
+    // An order forecast or a model from a history made these rows from
+    // what its queries gave.
+    rows.push([t("Database"), madeFromDriver]);
+    for (const q of madeFrom) rows.push([sourceQueryLabel(q), code(q.query)]);
   } else if (d.origin === "storage" && d.storage) {
     rows.push([t("Bucket"), d.storage.bucket]);
     rows.push([t("Path"), d.storage.path || t("The whole bucket")]);
@@ -101,12 +107,24 @@ function Source({ d }: { d: Dataset }) {
       {rows.length > 0 && (
         <Table variant="vertical" withRowBorders={false} verticalSpacing={6}>
           <Table.Tbody>
-            {rows.map(([k, v]) => <Table.Tr key={k}><Table.Th w={130} fw={500} c="dimmed">{k}</Table.Th><Table.Td className="break-words">{v}</Table.Td></Table.Tr>)}
+            {rows.map(([k, v], i) => <Table.Tr key={i}><Table.Th w={130} fw={500} c="dimmed">{k}</Table.Th><Table.Td className="break-words">{v}</Table.Td></Table.Tr>)}
           </Table.Tbody>
         </Table>
       )}
     </Card>
   );
+}
+
+// sourceQueryLabel names one of the queries a forecast's rows came from.
+function sourceQueryLabel(q: SourceQuery) {
+  switch (q.what) {
+    case "orders": return t("Orders query");
+    case "visits": return t("Visits query");
+    case "promos": return t("Promos query");
+    case "days_off": return t("Days off query");
+    case "details": return t("Details query");
+    default: return q.name ? t("Query for {name}", { name: q.name }) : t("History query");
+  }
 }
 
 function UsedBy({ d, uses }: { d: Dataset; uses: DatasetUse[] }) {

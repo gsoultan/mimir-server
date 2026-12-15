@@ -14,9 +14,11 @@ package server_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/csv"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -413,4 +415,64 @@ func dropColumn(t *testing.T, table []byte, name string) []byte {
 	}
 	w.Flush()
 	return []byte(b.String())
+}
+
+// A forecast's dataset shows the queries its rows were made from.
+func TestForecastDatasetShowsItsQueries(t *testing.T) {
+	ctx := context.Background()
+	srv := newServer(t)
+	own := owner(t, srv)
+	vc := mimirv1connect.NewVisitServiceClient(srv.Client(), srv.URL, connect.WithInterceptors(own.jar))
+	ex, err := vc.GetVisitForecastExample(ctx, connect.NewRequest(&mimirv1.GetVisitForecastExampleRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "shop.db")
+	csvTable(t, path, "orders", firstCustomers(ex.Msg.GetOrdersCsv(), 60))
+	csvTable(t, path, "visits", firstCustomers(ex.Msg.GetVisitsCsv(), 60))
+	const oq, vq = "SELECT * FROM orders", "SELECT * FROM visits"
+	if _, err := vc.CreateVisitForecast(ctx, connect.NewRequest(&mimirv1.CreateVisitForecastRequest{Name: "From the shop", Connection: &mimirv1.Connection{Driver: "sqlite", Dsn: path}, OrdersQuery: oq, VisitsQuery: vq, Teach: true})); err != nil {
+		t.Fatal(err)
+	}
+	ls, err := own.datasets.ListDatasets(ctx, connect.NewRequest(&mimirv1.ListDatasetsRequest{}))
+	if err != nil || len(ls.Msg.GetDatasets()) == 0 {
+		t.Fatalf("ListDatasets = %v, %v", ls, err)
+	}
+	for _, d := range ls.Msg.GetDatasets() {
+		got, err := own.datasets.GetDataset(ctx, connect.NewRequest(&mimirv1.GetDatasetRequest{Id: d.GetId()}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		qs := got.Msg.GetMadeFromQueries()
+		if got.Msg.GetDataset().GetOrigin() != "forecast" || got.Msg.GetMadeFromDriver() != "sqlite" || len(qs) != 2 ||
+			qs[0].GetWhat() != "orders" || qs[0].GetQuery() != oq || qs[1].GetWhat() != "visits" || qs[1].GetQuery() != vq {
+			t.Fatalf("dataset %q: origin %q, driver %q, queries %v", d.GetName(), got.Msg.GetDataset().GetOrigin(), got.Msg.GetMadeFromDriver(), qs)
+		}
+	}
+}
+
+// csvTable loads csv, all text, into a new table of the SQLite file path.
+func csvTable(t *testing.T, path, name string, csv []byte) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lines := strings.Split(strings.TrimSpace(string(csv)), "\n")
+	cols := strings.Split(lines[0], ",")
+	if _, err := db.Exec(fmt.Sprintf("CREATE TABLE %s (%s TEXT)", name, strings.Join(cols, " TEXT, "))); err != nil {
+		t.Fatal(err)
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?, ", len(cols)), ", ")
+	for _, l := range lines[1:] {
+		vals := strings.Split(l, ",")
+		args := make([]any, len(vals))
+		for i, v := range vals {
+			args[i] = v
+		}
+		if _, err := db.Exec(fmt.Sprintf("INSERT INTO %s VALUES (%s)", name, marks), args...); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
