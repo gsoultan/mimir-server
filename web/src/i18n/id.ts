@@ -4980,6 +4980,11 @@ export const id: Record<string, string> = {
   "Want to keep a run's history? Look at it under Training first.": "Ingin menyimpan riwayat pelatihan? Lihat dulu di Pelatihan.",
   "Delete it and its run": "Hapus beserta pelatihannya",
   "Delete it and its {n} runs": "Hapus beserta {n} pelatihannya",
+  "Visits query": "Query kunjungan",
+  "Promos query": "Query promo",
+  "Details query": "Query detail",
+  "Query for {name}": "Query untuk {name}",
+  "History query": "Query riwayat",
   // routes/_app/datasets/index.tsx
   "Every set of examples saved on this server. Open one to see what is in it and what uses it. To delete several at once, tick them in the list.": "Semua kumpulan contoh yang tersimpan di server ini. Buka salah satunya untuk melihat isinya dan apa yang memakainya. Untuk menghapus beberapa sekaligus, centang di daftar.",
   "Select all shown": "Pilih semua yang tampil",

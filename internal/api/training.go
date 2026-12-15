@@ -147,6 +147,11 @@ func (s *Service) GetDataset(ctx context.Context, req *connect.Request[mimirv1.G
 	}
 	res := &mimirv1.GetDatasetResponse{Dataset: datasetProto(d), Uses: datasetUsesProto(usage.Uses)}
 	res.Dataset.Origin = d.Origin(usage)
+	if res.Dataset.Origin == store.OriginForecast {
+		if err := s.madeFromQueries(ctx, res, usage.Uses); err != nil {
+			return nil, s.internal(ctx, err)
+		}
+	}
 	if d.Kind == store.DatasetTable || d.Kind == store.DatasetPhotoTable {
 		b, err := s.store.ReadDataset(d.ID)
 		if err == nil && d.Kind == store.DatasetPhotoTable {
@@ -967,6 +972,48 @@ func alsoOf(a arch.Architecture, d store.Dataset, also []string) (string, error)
 		}
 	}
 	return arch.FormatAlso(also), nil
+}
+
+// madeFromQueries adds to res the database queries of the order forecast
+// or model from a history that saved the dataset, if it reads any.
+func (s *Service) madeFromQueries(ctx context.Context, res *mimirv1.GetDatasetResponse, uses []store.DatasetUse) error {
+	i := slices.IndexFunc(uses, func(u store.DatasetUse) bool { return u.Kind == "visit_forecast" })
+	if i < 0 {
+		return nil
+	}
+	fc, err := s.store.GetVisitForecast(ctx, uses[i].ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if p, _ := auth.From(ctx); fc.TeamID != p.Team() || fc.Driver == "" {
+		return nil
+	}
+	add := func(what, name, q string) {
+		if q = strings.TrimSpace(q); q != "" {
+			res.MadeFromQueries = append(res.MadeFromQueries, &mimirv1.SourceQuery{What: what, Name: name, Query: q})
+		}
+	}
+	if fc.FromHistory() {
+		spec := specOf(fc)
+		for _, l := range spec.Logs {
+			add("history", strings.ReplaceAll(l.Name, "_", " "), l.Query)
+		}
+		if spec.Details != nil {
+			add("details", "", spec.Details.Query)
+		}
+	} else {
+		add("orders", "", fc.OrdersQuery)
+		add("visits", "", fc.VisitsQuery)
+		add("promos", "", fc.PromosQuery)
+		add("days_off", "", fc.DaysOffQuery)
+	}
+	if len(res.MadeFromQueries) > 0 {
+		res.MadeFromDriver = fc.Driver
+	}
+	return nil
 }
 
 func (s *Service) getDataset(ctx context.Context, id string) (store.Dataset, error) {

@@ -485,6 +485,22 @@ message GetDatasetResponse {
   repeated Row sample = 2;
   // uses lists what reads the dataset.
   repeated DatasetUse uses = 3;
+  // made_from_queries are the database queries of the order forecast or
+  // model from a history that saved this dataset, as it reads them now;
+  // empty when it reads uploaded files. made_from_driver is that
+  // database's driver; the connection itself is never returned.
+  repeated SourceQuery made_from_queries = 4;
+  string made_from_driver = 5;
+}
+
+// SourceQuery is one query a dataset's rows were made from.
+message SourceQuery {
+  // what is "orders", "visits", "promos" or "days_off" for an order
+  // forecast, and "history" or "details" for a model from a history.
+  string what = 1;
+  // name is a history's own name for its rows, such as "invoices".
+  string name = 2;
+  string query = 3;
 }
 
 message Row {

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Delete several datasets at once
+### Delete several datasets at once, and see a forecast's queries
 
 - **Tick datasets on the Datasets page and delete them together.** Each
   row has a checkbox, with "Select all shown" above the list. One
@@ -13,6 +13,11 @@
 - **`DatasetService.DeleteDatasets`** deletes up to 500 datasets in one
   call. Each goes on its own, so one that can't go yet doesn't stop the
   rest; the answer lists the ones deleted and why the others stayed.
+- **A forecast's tables show the queries they came from.** When an order
+  forecast or a model from a history reads from a database, the page of
+  a table it saved now shows the database and each query, as a table
+  read from a query already did. `GetDataset` returns them as
+  `made_from_queries` and `made_from_driver`.
 
 ### Tree models answer far faster, and XGBoost is a model type
 
