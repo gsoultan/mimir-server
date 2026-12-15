@@ -127,6 +127,13 @@ service ModelService {
   rpc ListReviews(ListReviewsRequest) returns (ListReviewsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // TeachAgain teaches a model that reads its examples from a database or
+  // from storage again now, as keep learning does on its schedule: it
+  // fetches the rows again and queues a pass that continues from the
+  // model and goes live only if it does at least as well. A model taught
+  // from an uploaded file learns again from a newer file, with
+  // DatasetService.RenewExamples.
+  rpc TeachAgain(TeachAgainRequest) returns (TeachAgainResponse);
 }
 
 // KnownAnswer is an answer a table model gives without being asked, to
@@ -340,6 +347,17 @@ message SetModelCutoffRequest {
 
 message SetModelCutoffResponse {
   Model model = 1;
+}
+
+message TeachAgainRequest {
+  string model_id = 1;
+}
+
+message TeachAgainResponse {
+  // job_id is the training run of the pass it queued.
+  string job_id = 1;
+  // rows is how many examples the pass learns from.
+  int64 rows = 2;
 }
 
 message SetReviewBelowRequest {

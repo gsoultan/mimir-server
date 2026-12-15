@@ -447,17 +447,23 @@ func (s *Service) RefreshDataset(ctx context.Context, req *connect.Request[mimir
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("These examples were uploaded, so there's nothing to fetch again."))
 	}
 	d, err = training.Refresh(ctx, s.store, d)
-	if errors.Is(err, dbsource.ErrBadQuery) || errors.Is(err, training.ErrBadTable) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("The query didn't give usable rows: %v", err))
-	}
-	if errors.Is(err, s3source.ErrBad) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("The files in storage didn't give usable rows: %v", strings.Replace(err.Error(), "s3source: bad request: ", "", 1)))
-	}
 	if err != nil {
-		return nil, s.internal(ctx, err)
+		return nil, s.refreshError(ctx, err)
 	}
 	s.audit(ctx, p.Actor(), "dataset.refresh", d.Name, fmt.Sprintf("%d rows", d.Rows))
 	return connect.NewResponse(&mimirv1.RefreshDatasetResponse{Dataset: datasetProto(d)}), nil
+}
+
+// refreshError says why fetching a dataset's rows again failed: a query
+// or files that gave no usable rows in words, anything else as internal.
+func (s *Service) refreshError(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(err, dbsource.ErrBadQuery) || errors.Is(err, training.ErrBadTable):
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("The query didn't give usable rows: %v", err))
+	case errors.Is(err, s3source.ErrBad):
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("The files in storage didn't give usable rows: %v", strings.Replace(err.Error(), "s3source: bad request: ", "", 1)))
+	}
+	return s.internal(ctx, err)
 }
 
 func (s *Service) DeleteDataset(ctx context.Context, req *connect.Request[mimirv1.DeleteDatasetRequest]) (*connect.Response[mimirv1.DeleteDatasetResponse], error) {
