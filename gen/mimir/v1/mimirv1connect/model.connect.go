@@ -120,6 +120,8 @@ const (
 	// ModelServiceListReviewsProcedure is the fully-qualified name of the ModelService's ListReviews
 	// RPC.
 	ModelServiceListReviewsProcedure = "/mimir.v1.ModelService/ListReviews"
+	// ModelServiceTeachAgainProcedure is the fully-qualified name of the ModelService's TeachAgain RPC.
+	ModelServiceTeachAgainProcedure = "/mimir.v1.ModelService/TeachAgain"
 	// PredictServicePredictProcedure is the fully-qualified name of the PredictService's Predict RPC.
 	PredictServicePredictProcedure = "/mimir.v1.PredictService/Predict"
 	// PredictServiceGenerateProcedure is the fully-qualified name of the PredictService's Generate RPC.
@@ -239,6 +241,13 @@ type ModelServiceClient interface {
 	// ListReviews lists a model's review queue, newest first: answers under
 	// its review_below percent with no feedback yet, kept 30 days.
 	ListReviews(context.Context, *connect.Request[v1.ListReviewsRequest]) (*connect.Response[v1.ListReviewsResponse], error)
+	// TeachAgain teaches a model that reads its examples from a database or
+	// from storage again now, as keep learning does on its schedule: it
+	// fetches the rows again and queues a pass that continues from the
+	// model and goes live only if it does at least as well. A model taught
+	// from an uploaded file learns again from a newer file, with
+	// DatasetService.RenewExamples.
+	TeachAgain(context.Context, *connect.Request[v1.TeachAgainRequest]) (*connect.Response[v1.TeachAgainResponse], error)
 }
 
 // NewModelServiceClient constructs a client for the mimir.v1.ModelService service. By default, it
@@ -438,6 +447,12 @@ func NewModelServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		teachAgain: connect.NewClient[v1.TeachAgainRequest, v1.TeachAgainResponse](
+			httpClient,
+			baseURL+ModelServiceTeachAgainProcedure,
+			connect.WithSchema(modelServiceMethods.ByName("TeachAgain")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -472,6 +487,7 @@ type modelServiceClient struct {
 	checkGroups        *connect.Client[v1.CheckGroupsRequest, v1.CheckGroupsResponse]
 	setReviewBelow     *connect.Client[v1.SetReviewBelowRequest, v1.SetReviewBelowResponse]
 	listReviews        *connect.Client[v1.ListReviewsRequest, v1.ListReviewsResponse]
+	teachAgain         *connect.Client[v1.TeachAgainRequest, v1.TeachAgainResponse]
 }
 
 // ListArchitectures calls mimir.v1.ModelService.ListArchitectures.
@@ -619,6 +635,11 @@ func (c *modelServiceClient) ListReviews(ctx context.Context, req *connect.Reque
 	return c.listReviews.CallUnary(ctx, req)
 }
 
+// TeachAgain calls mimir.v1.ModelService.TeachAgain.
+func (c *modelServiceClient) TeachAgain(ctx context.Context, req *connect.Request[v1.TeachAgainRequest]) (*connect.Response[v1.TeachAgainResponse], error) {
+	return c.teachAgain.CallUnary(ctx, req)
+}
+
 // ModelServiceHandler is an implementation of the mimir.v1.ModelService service.
 type ModelServiceHandler interface {
 	// ListArchitectures returns the model architectures this server can build.
@@ -716,6 +737,13 @@ type ModelServiceHandler interface {
 	// ListReviews lists a model's review queue, newest first: answers under
 	// its review_below percent with no feedback yet, kept 30 days.
 	ListReviews(context.Context, *connect.Request[v1.ListReviewsRequest]) (*connect.Response[v1.ListReviewsResponse], error)
+	// TeachAgain teaches a model that reads its examples from a database or
+	// from storage again now, as keep learning does on its schedule: it
+	// fetches the rows again and queues a pass that continues from the
+	// model and goes live only if it does at least as well. A model taught
+	// from an uploaded file learns again from a newer file, with
+	// DatasetService.RenewExamples.
+	TeachAgain(context.Context, *connect.Request[v1.TeachAgainRequest]) (*connect.Response[v1.TeachAgainResponse], error)
 }
 
 // NewModelServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -911,6 +939,12 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	modelServiceTeachAgainHandler := connect.NewUnaryHandler(
+		ModelServiceTeachAgainProcedure,
+		svc.TeachAgain,
+		connect.WithSchema(modelServiceMethods.ByName("TeachAgain")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.ModelService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ModelServiceListArchitecturesProcedure:
@@ -971,6 +1005,8 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 			modelServiceSetReviewBelowHandler.ServeHTTP(w, r)
 		case ModelServiceListReviewsProcedure:
 			modelServiceListReviewsHandler.ServeHTTP(w, r)
+		case ModelServiceTeachAgainProcedure:
+			modelServiceTeachAgainHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1094,6 +1130,10 @@ func (UnimplementedModelServiceHandler) SetReviewBelow(context.Context, *connect
 
 func (UnimplementedModelServiceHandler) ListReviews(context.Context, *connect.Request[v1.ListReviewsRequest]) (*connect.Response[v1.ListReviewsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.ListReviews is not implemented"))
+}
+
+func (UnimplementedModelServiceHandler) TeachAgain(context.Context, *connect.Request[v1.TeachAgainRequest]) (*connect.Response[v1.TeachAgainResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.TeachAgain is not implemented"))
 }
 
 // PredictServiceClient is a client for the mimir.v1.PredictService service.

@@ -24,6 +24,7 @@ import { RunOnItsOwn } from "../../../components/RunOnItsOwn";
 import { RunsOn } from "../../../components/Placement";
 import { InUse } from "../../../components/InUse";
 import { Versions } from "../../../components/Versions";
+import { TeachAgain } from "../../../components/TeachAgain";
 import { RenewalPill, RenewalSettings, WhereItLearns } from "../../../components/NewerFile";
 import { ago, bytes } from "../../../lib/format";
 import { isVisitModel, scores } from "../../../lib/scoring";
@@ -159,6 +160,7 @@ function ModelDetails() {
           {!plain && <ButtonLink variant="default" to="/models/$id/report" params={{ id: m.id }} leftSection={<IconFileDescription size={18} />}>{t("Model report")}</ButtonLink>}
           {canWrite && scores(arch) && <ButtonLink variant="default" to="/scoring" search={{ model: m.id }} leftSection={<IconListCheck size={18} />}>{t("Score a list")}</ButtonLink>}
           {canWrite && forecasts && !forecastModels(forecasts.forecasts).has(m.id) && isVisitModel(m, arch) && <ButtonLink variant="default" to="/visits/new" search={{ model: m.id }} leftSection={<IconRoute size={18} />}>{t("Plan visits")}</ButtonLink>}
+          {canWrite && !plain && m.jobId !== "" && <TeachAgain model={m} />}
           <ButtonLink to="/try" search={{ model: m.id }} leftSection={<IconPlayerPlay size={18} />}>{writes ? t("Chat with it") : t("Try it")}</ButtonLink>
           {canWrite && templatable && (
             <Menu position="bottom-end" radius="md" shadow="md">
