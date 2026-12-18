@@ -166,6 +166,57 @@ func (s *Service) ProfileDataset(ctx context.Context, req *connect.Request[mimir
 	return connect.NewResponse(res), nil
 }
 
+// ProfileData describes a table that isn't saved yet: an uploaded CSV or
+// the rows of a database query. Nothing is kept.
+func (s *Service) ProfileData(ctx context.Context, req *connect.Request[mimirv1.ProfileDataRequest]) (*connect.Response[mimirv1.ProfileDataResponse], error) {
+	msg := req.Msg
+	b := msg.GetCsv()
+	if q := strings.TrimSpace(msg.GetQuery()); q != "" {
+		p, _ := auth.From(ctx)
+		if !p.Can(auth.DatabaseQuery) {
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("Only admins can connect a database."))
+		}
+		conn, _, err := s.useConnection(ctx, msg.GetConnection())
+		if err != nil {
+			return nil, err
+		}
+		if conn == nil || conn.GetDriver() == "" {
+			return nil, invalid("Pick the database to read from.")
+		}
+		r, err := s.fetch(ctx, conn, q)
+		if err != nil {
+			return nil, err
+		}
+		if b, err = tableCSV(r.Columns, r.Rows); err != nil {
+			return nil, s.internal(ctx, err)
+		}
+	}
+	if len(b) == 0 {
+		return nil, invalid("Give a table to look at: a CSV file or a query.")
+	}
+	if len(b) > maxCSVBytes {
+		return nil, invalid("That file is too big. Tables up to %d MB work here; for more, read them from a database.", maxCSVBytes>>20)
+	}
+	pr, err := profile.Of(b, profile.Options{Answer: strings.TrimSpace(msg.GetAnswer())})
+	if err != nil {
+		return nil, invalid("The rows couldn't be read: %v", err)
+	}
+	return connect.NewResponse(&mimirv1.ProfileDataResponse{Profile: pr}), nil
+}
+
+// tableCSV writes columns and rows as CSV, the shape profile reads.
+func tableCSV(columns []string, rows [][]string) ([]byte, error) {
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	if err := w.Write(columns); err != nil {
+		return nil, err
+	}
+	if err := w.WriteAll(rows); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func (s *Service) GetDataset(ctx context.Context, req *connect.Request[mimirv1.GetDatasetRequest]) (*connect.Response[mimirv1.GetDatasetResponse], error) {
 	d, err := s.getDataset(ctx, req.Msg.GetId())
 	if err != nil {

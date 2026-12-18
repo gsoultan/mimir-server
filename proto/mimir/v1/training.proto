@@ -35,6 +35,12 @@ service DatasetService {
   rpc ProfileDataset(ProfileDatasetRequest) returns (ProfileDatasetResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // ProfileData describes a table before it is saved: an uploaded CSV or
+  // a database query. It says whether the rows read as a history or a
+  // table, so building a model can start the right steps.
+  rpc ProfileData(ProfileDataRequest) returns (ProfileDataResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // TestQuery runs a database query and returns its columns and a few
   // rows, so the answer column can be picked before anything is saved.
   rpc TestQuery(TestQueryRequest) returns (TestQueryResponse);
@@ -680,6 +686,19 @@ message ProfileDatasetRequest {
 }
 
 message ProfileDatasetResponse {
+  DataProfile profile = 1;
+}
+
+message ProfileDataRequest {
+  // csv is the table, or connection and query read it from a database.
+  bytes csv = 1;
+  Connection connection = 2;
+  string query = 3;
+  // answer names the answer column when it is known; "" finds none.
+  string answer = 4;
+}
+
+message ProfileDataResponse {
   DataProfile profile = 1;
 }
 

@@ -54,6 +54,7 @@ import { Route as AppModelsIdReportRouteImport } from './routes/_app/models/$id_
 import { Route as AppModelsBuildIndexRouteImport } from './routes/_app/models/build/index'
 import { Route as AppModelsBuildGoalRouteImport } from './routes/_app/models/build/$goal'
 import { Route as AppModelsBuildCodeRouteImport } from './routes/_app/models/build/code'
+import { Route as AppModelsBuildDataRouteImport } from './routes/_app/models/build/data'
 import { Route as AppModelsBuildHistoryRouteImport } from './routes/_app/models/build/history'
 import { Route as AppTemplatesIdEditRouteImport } from './routes/_app/templates/$id_.edit'
 import { Route as AppVisitsIdIndexRouteImport } from './routes/_app/visits/$id/index'
@@ -285,6 +286,11 @@ const AppModelsBuildCodeRoute = AppModelsBuildCodeRouteImport.update({
   path: '/models/build/code',
   getParentRoute: () => AppRoute,
 } as any)
+const AppModelsBuildDataRoute = AppModelsBuildDataRouteImport.update({
+  id: '/models/build/data',
+  path: '/models/build/data',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppModelsBuildHistoryRoute = AppModelsBuildHistoryRouteImport.update({
   id: '/models/build/history',
   path: '/models/build/history',
@@ -360,6 +366,7 @@ export interface FileRoutesByFullPath {
   '/models/$id/report': typeof AppModelsIdReportRoute
   '/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/models/build/code': typeof AppModelsBuildCodeRoute
+  '/models/build/data': typeof AppModelsBuildDataRoute
   '/models/build/history': typeof AppModelsBuildHistoryRoute
   '/templates/$id/edit': typeof AppTemplatesIdEditRoute
   '/visits/$id/$salesperson': typeof AppVisitsIdSalespersonRoute
@@ -412,6 +419,7 @@ export interface FileRoutesByTo {
   '/models/$id/report': typeof AppModelsIdReportRoute
   '/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/models/build/code': typeof AppModelsBuildCodeRoute
+  '/models/build/data': typeof AppModelsBuildDataRoute
   '/models/build/history': typeof AppModelsBuildHistoryRoute
   '/templates/$id/edit': typeof AppTemplatesIdEditRoute
   '/visits/$id/$salesperson': typeof AppVisitsIdSalespersonRoute
@@ -466,6 +474,7 @@ export interface FileRoutesById {
   '/_app/models/$id_/report': typeof AppModelsIdReportRoute
   '/_app/models/build/$goal': typeof AppModelsBuildGoalRoute
   '/_app/models/build/code': typeof AppModelsBuildCodeRoute
+  '/_app/models/build/data': typeof AppModelsBuildDataRoute
   '/_app/models/build/history': typeof AppModelsBuildHistoryRoute
   '/_app/templates/$id_/edit': typeof AppTemplatesIdEditRoute
   '/_app/visits/$id/$salesperson': typeof AppVisitsIdSalespersonRoute
@@ -520,6 +529,7 @@ export interface FileRouteTypes {
     | '/models/$id/report'
     | '/models/build/$goal'
     | '/models/build/code'
+    | '/models/build/data'
     | '/models/build/history'
     | '/templates/$id/edit'
     | '/visits/$id/$salesperson'
@@ -572,6 +582,7 @@ export interface FileRouteTypes {
     | '/models/$id/report'
     | '/models/build/$goal'
     | '/models/build/code'
+    | '/models/build/data'
     | '/models/build/history'
     | '/templates/$id/edit'
     | '/visits/$id/$salesperson'
@@ -625,6 +636,7 @@ export interface FileRouteTypes {
     | '/_app/models/$id_/report'
     | '/_app/models/build/$goal'
     | '/_app/models/build/code'
+    | '/_app/models/build/data'
     | '/_app/models/build/history'
     | '/_app/templates/$id_/edit'
     | '/_app/visits/$id/$salesperson'
@@ -958,6 +970,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppModelsBuildCodeRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/models/build/data': {
+      id: '/_app/models/build/data'
+      path: '/models/build/data'
+      fullPath: '/models/build/data'
+      preLoaderRoute: typeof AppModelsBuildDataRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/models/build/history': {
       id: '/_app/models/build/history'
       path: '/models/build/history'
@@ -1044,6 +1063,7 @@ interface AppRouteChildren {
   AppModelsIdReportRoute: typeof AppModelsIdReportRoute
   AppModelsBuildGoalRoute: typeof AppModelsBuildGoalRoute
   AppModelsBuildCodeRoute: typeof AppModelsBuildCodeRoute
+  AppModelsBuildDataRoute: typeof AppModelsBuildDataRoute
   AppModelsBuildHistoryRoute: typeof AppModelsBuildHistoryRoute
   AppTemplatesIdEditRoute: typeof AppTemplatesIdEditRoute
   AppVisitsIdSalespersonRoute: typeof AppVisitsIdSalespersonRoute
@@ -1094,6 +1114,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppModelsIdReportRoute: AppModelsIdReportRoute,
   AppModelsBuildGoalRoute: AppModelsBuildGoalRoute,
   AppModelsBuildCodeRoute: AppModelsBuildCodeRoute,
+  AppModelsBuildDataRoute: AppModelsBuildDataRoute,
   AppModelsBuildHistoryRoute: AppModelsBuildHistoryRoute,
   AppTemplatesIdEditRoute: AppTemplatesIdEditRoute,
   AppVisitsIdSalespersonRoute: AppVisitsIdSalespersonRoute,

@@ -64,11 +64,16 @@ export function DataProfile({ datasetId }: { datasetId: string }) {
   if (!q.data) {
     return <Card withBorder radius="lg" padding="lg"><Group gap="xs"><Loader size="sm" /><Text size="sm" c="dimmed">{t("Looking through every row…")}</Text></Group></Card>;
   }
-  const p = q.data.profile;
+  return <ProfileView p={q.data.profile} />;
+}
+
+// ProfileView shows a profile worked out already, such as one of a table
+// that isn't saved yet; intro replaces the line saying how mimir read it.
+export function ProfileView({ p, intro }: { p?: Profile; intro?: ReactNode }) {
   if (!p || p.rows === 0n) return <Card withBorder radius="lg" padding="lg"><Text size="sm" c="dimmed">{t("It has no rows to describe.")}</Text></Card>;
   return (
     <Stack gap="md">
-      <Text size="sm" c="dimmed">{readAs(p)}</Text>
+      {intro ?? <Text size="sm" c="dimmed">{readAs(p)}</Text>}
       <Tiles p={p} />
       <Findings p={p} />
       {p.time && <OverTime p={p} tp={p.time} />}

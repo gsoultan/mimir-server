@@ -1,8 +1,9 @@
-import { Alert, Badge, Button, Card, Group, SegmentedControl, SimpleGrid, Stack, Stepper, Table, Text, Title } from "@mantine/core";
+import { Alert, Badge, Button, Card, Group, Paper, SegmentedControl, SimpleGrid, Stack, Stepper, Table, Text, ThemeIcon, Title } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { IconArrowLeft, IconArrowRight, IconDownload } from "@tabler/icons-react";
+import { IconArrowLeft, IconArrowRight, IconDownload, IconHistory, IconTable } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { z } from "zod";
 
 import { listTemplates } from "../../../../api/queries";
@@ -10,7 +11,6 @@ import { PathOption, Stat } from "../../../../components/Goals";
 import { AnchorLink, ButtonLink } from "../../../../components/links";
 import { Page } from "../../../../components/Page";
 import { csv, goalOf, isTemplateKind, needs, ownData, shapes, type Goal } from "../../../../lib/goals";
-import { starts } from "../../../../lib/history";
 import { download, type DataType } from "../../../../lib/templates";
 import { t } from "../../../../i18n";
 
@@ -60,15 +60,18 @@ function NoCode({ goal, kind }: { goal: Goal; kind: "yes_no" | "group" | "number
   const shapeLabel = shapes.find((x) => x.value === shape)!.label.toLowerCase();
   const answers = kind === "group" ? t("groups") : kind === "number" ? t("numbers") : t("answers");
 
+  // A table for a yes or no, or a number, starts from one card: mimir
+  // reads the table and picks the history steps or the table steps.
+  const anyTable = shape === "table" && kind !== "group";
   const template = (
     <PathOption
       key="template"
-      best={matching.length > 0}
+      best={matching.length > 0 && !anyTable}
       title={t("Start from a template")}
       hint={matching.length > 0
         ? t("{n1} like this from {shapeLabel}. Pick the closest; names and {answers} can differ.", { n1: matching.length === 1 ? t("This template answers") : t("These {matching} templates answer", { matching: matching.length }), shapeLabel, answers })
         : t("No template answers like this from {shapeLabel} yet. Others may still be close.", { shapeLabel })}
-      action={<ButtonLink variant={matching.length > 0 ? "light" : "default"} to="/templates" search={matching.length > 0 ? { kind, data: shape } : { kind }}>
+      action={<ButtonLink variant={matching.length > 0 && !anyTable ? "light" : "default"} to="/templates" search={matching.length > 0 ? { kind, data: shape } : { kind }}>
         {matching.length > 0 ? matching.length === 1 ? t("See it") : t("See all {matching}", { matching: matching.length }) : t("Browse templates")}
       </ButtonLink>}
     >
@@ -84,7 +87,27 @@ function NoCode({ goal, kind }: { goal: Goal; kind: "yes_no" | "group" | "number
       )}
     </PathOption>
   );
-  const own = (
+  const own = anyTable ? (
+    <PathOption
+      key="own"
+      best
+      title={t("Start from your data")}
+      hint={t("Upload a CSV or pick a query from a connection. mimir looks at it and picks the steps for you. You can change its pick.")}
+      action={<ButtonLink to="/models/build/data" search={{ kind }}>{t("Start")}</ButtonLink>}
+    >
+      <SimpleGrid cols={{ base: 1, md: 2 }} mt="sm" spacing="xs">
+        <Kind icon={<IconHistory size={18} />} title={t("Many rows about the same things over time")} hint={t("Such as orders, machine readings, visits or logins, with an id that repeats and a date. mimir adds up the recent past and finds the answers in what happened next. No answer column needed.")} />
+        <Kind icon={<IconTable size={18} />} title={t("One row per example, with the answer in it")} hint={kind === "number"
+          ? t("Such as one row per house with its price, where a column already holds the number to predict.")
+          : t("Such as one row per loan application, where a column already says yes or no.")} />
+      </SimpleGrid>
+      <SimpleGrid cols={{ base: 1, sm: 3 }} mt="xs" spacing="xs">
+        <Stat k={t("You'll want")} v={n.amount} />
+        <Stat k={t("Takes about")} v={n.time} />
+        <Stat k={t("You'll get")} v={n.answer} />
+      </SimpleGrid>
+    </PathOption>
+  ) : (
     <PathOption
       key="own"
       best={matching.length === 0}
@@ -103,19 +126,19 @@ function NoCode({ goal, kind }: { goal: Goal; kind: "yes_no" | "group" | "number
   return (
     <Page title={goal.title} crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: goal.title }]} intro={goal.intro}>
       <Card withBorder radius="lg" padding="md">
-        <Text fw={700} mb="xs">{t("Two quick questions so we can point you the right way")}</Text>
+        <Text fw={700} mb="xs">{anyTable ? t("One quick question so we can point you the right way") : t("Two quick questions so we can point you the right way")}</Text>
         <SimpleGrid cols={{ base: 1, md: 2 }}>
           <Stack gap={4}>
             <Text size="sm" fw={500}>{t("What does one example look like?")}</Text>
             <SegmentedControl data={kind === "number" ? shapes.filter((x) => x.value !== "sounds") : shapes} value={shape} onChange={(v) => set({ shape: v as DataType })} orientation={phone ? "vertical" : "horizontal"} fullWidth={phone} />
           </Stack>
-          <Stack gap={4}>
+          {!anyTable && <Stack gap={4}>
             <Text size="sm" fw={500}>{t("Do you already have answers for past examples?")}</Text>
             <SegmentedControl data={[{ value: "yes", label: t("Yes, labelled") }, { value: "no", label: t("Not yet") }]} value={labelled ? "yes" : "no"} onChange={(v) => set({ labelled: v === "yes" })} className="self-start" />
-          </Stack>
+          </Stack>}
         </SimpleGrid>
       </Card>
-      {!labelled && (
+      {!labelled && !anyTable && (
         <Alert color="yellow" variant="light" title={t("It learns from past answers")}>
           <Text size="sm">{t("A model can't learn")}{" "}{answers}{" "}{t("it has never seen. Write down the answer for")}{" "}{kind === "group" ? t("about 100 examples per group") : t("a few hundred past examples")}{" "}{t("first, in a column next to each one")}{shape === "photos" ? t(", or sort the photos into one folder per group") : ""}.
             {" "}{t("Without answers, a model can still")}{" "}<AnchorLink to="/models/build/$goal" params={{ goal: "segments" }} size="sm">{t("find groups")}</AnchorLink>{" "}{t("of similar examples or")}{" "}<AnchorLink to="/models/build/$goal" params={{ goal: "odd_one" }} size="sm">{t("spot the odd one")}</AnchorLink>.
@@ -126,29 +149,28 @@ function NoCode({ goal, kind }: { goal: Goal; kind: "yes_no" | "group" | "number
         </Alert>
       )}
       <Title order={2} fz="lg">{t("Ways to build it")}</Title>
-      {matching.length > 0 ? [template, own] : [own, template]}
-      {shape === "table" && kind !== "group" && (
-        // Raw records aren't one row per example yet: mimir makes the
-        // examples, a weekly look at each id, and teaches one model that a
-        // solution asks by id.
-        <PathOption
-          title={t("From a history")}
-          hint={t("Have raw records, one row per thing that happened, such as invoices, visits or readings? mimir adds them up over the recent past for you, so you don't have to build the table or write any adding up. A solution then asks the model by id.")}
-          action={<ButtonLink variant="default" to="/models/build/history" search={{ kind: kind === "yes_no" ? "yes_no" : "number" }}>{t("Start")}</ButtonLink>}
-        >
-          <Group gap="xs" mt="xs">
-            {starts.map((s) => (
-              <ButtonLink key={s.value} size="xs" variant="light" radius="xl" to="/models/build/history" search={{ kind: kind === "yes_no" ? "yes_no" : "number", start: s.value }}>{s.label}</ButtonLink>
-            ))}
-          </Group>
-        </PathOption>
-      )}
+      {matching.length > 0 && !anyTable ? [template, own] : [own, template]}
       <PathOption
         title={t("Bring a trained model")}
         hint={t("Trained it in PyTorch or elsewhere? Export it to ONNX and upload it.")}
         action={<ButtonLink variant="default" to="/models/new" search={{ kind: "mim" }}>{t("Upload")}</ButtonLink>}
       />
     </Page>
+  );
+}
+
+// Kind is one of the two kinds of table Start from your data takes.
+function Kind({ icon, title, hint }: { icon: ReactNode; title: string; hint: string }) {
+  return (
+    <Paper radius="md" p="sm" bg="var(--mantine-color-default-hover)">
+      <Group gap="sm" wrap="nowrap" align="flex-start">
+        <ThemeIcon variant="light" color="teal" radius="md" size={34}>{icon}</ThemeIcon>
+        <div className="min-w-0">
+          <Text size="sm" fw={650}>{title}</Text>
+          <Text size="sm" c="dimmed">{hint}</Text>
+        </div>
+      </Group>
+    </Paper>
   );
 }
 

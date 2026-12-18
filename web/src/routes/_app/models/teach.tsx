@@ -29,6 +29,7 @@ import { useWorkerChoices, WorkerSelect } from "../../../components/Placement";
 import { RunEstimate } from "../../../components/RunEstimate";
 import { answer, guess, parse, profile, roleOf, type Role, type Shape } from "../../../lib/csv";
 import { goalOf, goals } from "../../../lib/goals";
+import { handoffOf } from "../../../lib/handoff";
 import { bytes } from "../../../lib/format";
 import { categoryLabel, dataTypeOf, dataTypeOfKind, dataTypes, datasetKindOf, kindLabel, type DataType } from "../../../lib/templates";
 import { layersOf, type Size, type Step } from "../../../lib/shape";
@@ -47,6 +48,8 @@ export const Route = createFileRoute("/_app/models/teach")({
     // answer is what the model should answer, as picked on Build a
     // model: the answer column is checked against it.
     answer: z.enum(["yes_no", "group", "number"]).optional(),
+    // handoff carries the table picked on Start from your data.
+    handoff: z.string().optional(),
   }),
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(listDatasets),
@@ -311,6 +314,27 @@ function Wizard({ data: dataType }: { data: DataType }) {
     const top = entries[0]?.path.split("/")[0] ?? "photos";
     setUpload({ name: `${top}.zip`, size: total, bytes: zip(entries), columns: [], rows: [], summary: t("{n1} files in {n2} folders", { n1: files.length.toLocaleString(), n2: folders.size.toLocaleString() }), zip: true });
   }
+
+  // A table handed from Start from your data is filled in as if it had
+  // just been picked here, with the answer column mimir found.
+  const handed = useRef(false);
+  useEffect(() => {
+    const h = handoffOf(search.handoff);
+    if (!h || handed.current || dataType !== "table") return;
+    handed.current = true;
+    if (h.file) {
+      setSource("upload");
+      void pick([Object.assign(new File([h.file.csv as BlobPart], h.file.name, { type: "text/csv" }), { path: h.file.name, relativePath: h.file.name })]).then(() => { if (h.answer) setTarget(h.answer); });
+    } else if (h.connectionId) {
+      setSource("database");
+      setConnId(h.connectionId);
+      setConnKind(h.connectionKind ?? "");
+      setQuery(h.query ?? "");
+      if (h.answer) setTarget(h.answer);
+    }
+    // Only once, for the table handed over when the page opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function next() {
     if (dataset) return setStep(1);
