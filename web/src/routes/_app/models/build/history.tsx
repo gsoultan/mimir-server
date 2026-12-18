@@ -7,7 +7,7 @@ import {
 } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 
 import { message } from "../../../../api/client";
@@ -19,6 +19,7 @@ import { Page } from "../../../../components/Page";
 import { QueryEditor } from "../../../../components/QueryBuilder";
 import { StatTile } from "../../../../components/ui";
 import { percent } from "../../../../lib/format";
+import { handoffOf, stem } from "../../../../lib/handoff";
 import { columnWords, guessWhen, guessWho, numberColumns, questionWords, slug, starts } from "../../../../lib/history";
 import { download } from "../../../../lib/templates";
 import { historyChoices } from "../../../../lib/visits";
@@ -31,6 +32,8 @@ export const Route = createFileRoute("/_app/models/build/history")({
   validateSearch: z.object({
     kind: z.enum(["yes_no", "number", "count"]).optional(),
     start: z.enum(["orders", "visits", "readings", "usage", "other"]).optional(),
+    // handoff carries the table picked on Start from your data.
+    handoff: z.string().optional(),
   }),
   component: FromHistory,
 });
@@ -91,14 +94,17 @@ function FromHistory() {
 
   const [step, setStep] = useState(1);
   // 1. The records.
-  const [from, setFrom] = useState<"upload" | "database">(canConnect ? "database" : "upload");
-  const [connId, setConnId] = useState("");
-  const [sources, setSources] = useState<Source[]>([{ name: start.rows, query: "" }]);
+  // handed is the table brought from Start from your data, if any: its
+  // steps start at what it's about, with the table already read.
+  const handed = handoffOf(search.handoff);
+  const [from, setFrom] = useState<"upload" | "database">(handed ? (handed.file ? "upload" : "database") : canConnect ? "database" : "upload");
+  const [connId, setConnId] = useState(handed?.connectionId ?? "");
+  const [sources, setSources] = useState<Source[]>([handed ? { name: handed.file ? stem(handed.file.name) : start.rows, file: handed.file, query: handed.query ?? "" } : { name: start.rows, query: "" }]);
   const [details, setDetails] = useState<Source | null>(null);
   const [example, setExample] = useState(false);
   const [tables, setTables] = useState<HistoryTable[]>([]);
   // 2. What it's about.
-  const [logs, setLogs] = useState<Log[]>([]);
+  const [logs, setLogs] = useState<Log[]>(handed?.who && handed.when ? [{ who: handed.who, when: handed.when }] : []);
   const [measures, setMeasures] = useState<Measure[]>([]);
   const [keep, setKeep] = useState<string[]>([]);
   const [detailsWho, setDetailsWho] = useState("");
@@ -210,6 +216,15 @@ function FromHistory() {
   const lookAt = () => peek.mutate(from === "upload"
     ? { csvs: [...sources.map((s) => s.file!.csv), ...(details ? [details.file!.csv] : [])] }
     : { connection: { connectionId: connId }, queries: [...sources.map((s) => s.query), ...(details ? [details.query] : [])] });
+  // A handed table is read straight away, which moves on to what it's about.
+  const readHanded = useRef(false);
+  useEffect(() => {
+    if (!handed || readHanded.current) return;
+    readHanded.current = true;
+    lookAt();
+    // Only once, for the table handed over when the page opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const aboutReady = logs.length === sources.length && logs.every((l) => l.who && l.when) && measures.length > 0 && measures.every((m) => m.agg === "count" || m.column)
     && (!details || detailsCols.length === 0 || !!detailsWho);
   const questionReady = question.kind !== "number" || !!question.column;
