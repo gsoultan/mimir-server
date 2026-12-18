@@ -4,6 +4,7 @@ package mimir.v1;
 
 import "google/protobuf/timestamp.proto";
 import "mimir/v1/model.proto";
+import "mimir/v1/profile.proto";
 import "mimir/v1/template.proto";
 
 option go_package = "github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1";
@@ -27,6 +28,11 @@ service DatasetService {
   // ListDatasetRows reads a page of a dataset's rows, so people can see
   // what is in it: a table's rows, or the start of a text dataset.
   rpc ListDatasetRows(ListDatasetRowsRequest) returns (ListDatasetRowsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ProfileDataset describes what is in a table dataset: each column,
+  // what's odd, how the rows move over time and what goes with the answer.
+  rpc ProfileDataset(ProfileDatasetRequest) returns (ProfileDatasetResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
   // TestQuery runs a database query and returns its columns and a few
@@ -667,6 +673,14 @@ message ListDatasetRowsResponse {
   // text is the start of a text dataset; text_cut says there is more.
   string text = 4;
   bool text_cut = 5;
+}
+
+message ProfileDatasetRequest {
+  string id = 1;
+}
+
+message ProfileDatasetResponse {
+  DataProfile profile = 1;
 }
 
 message DeleteDatasetResponse {}

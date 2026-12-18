@@ -1,0 +1,191 @@
+package profile
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
+)
+
+var now = time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+
+func find(p *mimirv1.DataProfile, code string) *mimirv1.ProfileFinding {
+	for _, f := range p.Findings {
+		if f.Code == code {
+			return f
+		}
+	}
+	return nil
+}
+
+func colOf(p *mimirv1.DataProfile, name string) *mimirv1.ColumnProfile {
+	for _, c := range p.Columns {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+// table makes applicants: an ID, a city written several ways, an amount
+// with a -999 code, a copy of the answer, and an answer that follows the
+// amount.
+func table() []byte {
+	var b strings.Builder
+	b.WriteString("applicant_id,city,amount,note,firmware,decision,approved\n")
+	cities := []string{"Jakarta", "jakarta", "Bandung", "Medan", "JAKARTA"}
+	for i := range 200 {
+		amount := fmt.Sprint(10 + i%50)
+		if i%40 == 0 {
+			amount = "-999"
+		}
+		ok := "no"
+		if i%50 < 25 {
+			ok = "yes"
+		}
+		note := ""
+		if i%3 == 0 {
+			note = "called"
+		}
+		fmt.Fprintf(&b, "A%04d,%s,%s,%s,v2,%s,%s\n", i, cities[i%len(cities)], amount, note, ok, ok)
+	}
+	b.WriteString("A0001,jakarta,11,,v2,yes,yes\n") // a copy of row 1
+	return []byte(b.String())
+}
+
+func TestTable(t *testing.T) {
+	p, err := Of(table(), Options{Answer: "approved", Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Rows != 201 || p.Duplicates != 1 {
+		t.Fatalf("rows %d duplicates %d, want 201 and 1", p.Rows, p.Duplicates)
+	}
+	if p.Shape != mimirv1.DataShape_DATA_SHAPE_TABLE || p.Time != nil {
+		t.Errorf("shape %v time %v, want a table without time", p.Shape, p.Time)
+	}
+	kinds := map[string]string{"applicant_id": "id", "city": "category", "amount": "number", "note": "category", "firmware": "same", "approved": "yesno"}
+	for name, kind := range kinds {
+		if c := colOf(p, name); c.Kind != kind {
+			t.Errorf("%s read as %s, want %s", name, c.Kind, kind)
+		}
+	}
+	if c := colOf(p, "amount"); c.Min != 10 || c.Max != 59 {
+		t.Errorf("amount runs %v to %v, want 10 to 59 without the -999 code", c.Min, c.Max)
+	}
+	if f := find(p, "code"); f == nil || f.Column != "amount" || f.Values[0] != "-999" || f.Count != 5 {
+		t.Errorf("code finding %v, want -999 five times in amount", f)
+	}
+	if f := find(p, "variants"); f == nil || f.Column != "city" || f.Count != 3 || f.Total != 5 {
+		t.Errorf("variants finding %v, want city written 5 ways for 3", f)
+	}
+	if f := find(p, "gives_away"); f == nil || f.Column != "decision" {
+		t.Errorf("gives_away finding %v, want decision", f)
+	}
+	if f := find(p, "empty"); f == nil || f.Column != "note" || f.Count != 134 {
+		t.Errorf("empty finding %v, want note empty in 134 rows", f)
+	}
+	if f := find(p, "same"); f == nil || f.Column != "firmware" {
+		t.Errorf("same finding %v, want firmware", f)
+	}
+	a := p.Answer
+	if a == nil || a.Focus != "yes" || len(a.Links) == 0 || a.Links[0].Column != "amount" || !a.Links[0].Range {
+		t.Fatalf("answer %v, want yes and amount ranges first", a)
+	}
+	g := a.Links[0].Groups
+	if g[0].Value < 0.9 || g[len(g)-1].Value > 0.1 {
+		t.Errorf("small amounts should be yes and large ones no: %v", g)
+	}
+}
+
+// orders makes orders by customer: every customer orders every 3 days,
+// except C9 who stops in March, and nobody orders for two weeks in May.
+func orders() []byte {
+	var b strings.Builder
+	b.WriteString("customer_id,order_date,amount\n")
+	start := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	for d := 0; d < 180; d += 3 {
+		day := start.AddDate(0, 0, d)
+		if day.Month() == time.May && day.Day() <= 14 {
+			continue
+		}
+		for c := range 10 {
+			if c == 9 && day.Month() > time.March {
+				continue
+			}
+			fmt.Fprintf(&b, "C%d,%s,%d\n", c, day.Format(time.DateOnly), 100+c)
+		}
+	}
+	return []byte(b.String())
+}
+
+func TestHistory(t *testing.T) {
+	p, err := Of(orders(), Options{Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Shape != mimirv1.DataShape_DATA_SHAPE_HISTORY || p.Who != "customer_id" || p.When != "order_date" {
+		t.Fatalf("read as %v by %q at %q, want a history by customer_id at order_date", p.Shape, p.Who, p.When)
+	}
+	tp := p.Time
+	if tp.Things != 10 || tp.GapDays != 3 || tp.BucketDays != 7 || tp.Hours != nil {
+		t.Errorf("things %d gap %v step %d hours %v", tp.Things, tp.GapDays, tp.BucketDays, tp.Hours)
+	}
+	if tp.QuietCount != 1 || tp.Quiet[0].Id != "C9" {
+		t.Errorf("quiet %d %v, want C9", tp.QuietCount, tp.Quiet)
+	}
+	if len(tp.Gaps) != 1 || tp.Gaps[0].Days < 14 || tp.Gaps[0].To[:7] != "2026-05" {
+		t.Errorf("gaps %v, want the two weeks in May", tp.Gaps)
+	}
+	if find(p, "quiet") == nil || find(p, "gap") == nil {
+		t.Errorf("findings %v, want quiet and gap", p.Findings)
+	}
+	var sum int64
+	for _, n := range tp.Buckets {
+		sum += n
+	}
+	if sum != p.Rows {
+		t.Errorf("weeks hold %d rows of %d", sum, p.Rows)
+	}
+}
+
+func TestTimesAndFuture(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("machine,read_at,temp\n")
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for h := 0; h < 24*30; h += 6 {
+		fmt.Fprintf(&b, "M1,%s,%d\n", start.Add(time.Duration(h)*time.Hour).Format("2006-01-02 15:04"), 60+h%5)
+	}
+	p, err := Of([]byte(b.String()), Options{Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Time == nil || len(p.Time.Hours) != 24 || p.Time.Hours[6] == 0 || p.Time.Hours[7] != 0 {
+		t.Fatalf("hours %v, want rows at 0, 6, 12 and 18", p.Time.GetHours())
+	}
+	if p.Time.Future == 0 || find(p, "future") == nil {
+		t.Errorf("readings after 18 Dec should count as in the future: %d", p.Time.Future)
+	}
+	if c := colOf(p, "read_at"); c.First != "2026-12-01" || c.Last != "2026-12-30" {
+		t.Errorf("read_at runs %s to %s", c.First, c.Last)
+	}
+	if !colOf(p, "read_at").HasTime {
+		t.Error("read_at has times")
+	}
+}
+
+func TestEmptyAndOk(t *testing.T) {
+	p, err := Of([]byte("a,b\n"), Options{Now: now})
+	if err != nil || p.Rows != 0 || len(p.Findings) != 0 {
+		t.Fatalf("an empty table: %v %v", p, err)
+	}
+	p, err = Of([]byte("size,colour\n1,red\n2,blue\n3,red\n4,green\n"), Options{Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Findings) != 1 || p.Findings[0].Code != "ok" {
+		t.Errorf("a clean table should only say ok: %v", p.Findings)
+	}
+}

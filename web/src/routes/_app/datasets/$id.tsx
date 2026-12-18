@@ -9,6 +9,7 @@ import { useState, type ReactNode } from "react";
 import { message } from "../../../api/client";
 import { DatasetKind, DatasetService, type Dataset, type DatasetUse, type SourceQuery } from "../../../api/gen/mimir/v1/training_pb";
 import { allDatasetQueries, datasetRows, getDataset } from "../../../api/queries";
+import { DataProfile, ProfileTabs } from "../../../components/DataProfile";
 import { fromSource, kindText, madeByMimir, OriginBadge, rowsText, UseLink, useKinds } from "../../../components/Datasets";
 import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
@@ -156,6 +157,7 @@ function UsedBy({ d, uses }: { d: Dataset; uses: DatasetUse[] }) {
 // start of its text, or its answers for photos and sounds.
 function Inside({ d }: { d: Dataset }) {
   const [page, setPage] = useState(1);
+  const [view, setView] = useState("rows");
   const table = d.kind === DatasetKind.TABLE || d.kind === DatasetKind.PHOTO_TABLE;
   const readable = table || d.kind === DatasetKind.TEXT;
   const rows = useQuery({ ...datasetRows(d.id, (page - 1) * perPage, perPage), enabled: readable, placeholderData: keepPreviousData });
@@ -165,13 +167,17 @@ function Inside({ d }: { d: Dataset }) {
 
   return (
     <section>
-      <Title order={2}>{t("What's inside")}</Title>
+      <Group justify="space-between" align="flex-end" wrap="wrap" gap="xs">
+        <Title order={2}>{t("What's inside")}</Title>
+        {table && <ProfileTabs value={view} onChange={setView} />}
+      </Group>
       <Text size="sm" c="dimmed" mb="sm">
-        {table ? t("Its columns and rows, as saved. The answer column is the one models learn to answer.")
+        {table && view === "profile" ? t("A profile of every row: what's in each column, what's odd, and how the rows move over time.")
+          : table ? t("Its columns and rows, as saved. The answer column is the one models learn to answer.")
           : d.kind === DatasetKind.TEXT ? t("The start of the writing a language model learns from.")
           : t("Photos and sounds aren't shown here. These are the answers they are sorted into.")}
       </Text>
-      {!readable ? (
+      {table && view === "profile" ? <DataProfile datasetId={d.id} /> : !readable ? (
         <Card withBorder radius="lg" padding="lg">
           {d.labels.length === 0 ? <Text size="sm" c="dimmed">{t("No answers are listed for it.")}</Text>
             : <Group gap={6}>{d.labels.map((l) => <Badge key={l} variant="light" color="gray">{l}</Badge>)}</Group>}
