@@ -496,9 +496,8 @@ export const id: Record<string, string> = {
   ", on examples kept aside": ", pada contoh yang disisihkan",
   "Loss, relative to the first pass": "Loss, dibandingkan putaran pertama",
   // components/UpdatePrompt.tsx
-  "A new version of mimir is ready.": "Versi baru mimir sudah siap.",
+  "A new version of mimir is ready. It opens when you leave this page.": "Versi baru mimir sudah siap. Versi ini terbuka saat Anda meninggalkan halaman ini.",
   "Update": "Perbarui",
-  "Later": "Nanti",
   // components/Updates.tsx
   "Automatic updates are on.": "Pembaruan otomatis aktif.",
   "Automatic updates are off.": "Pembaruan otomatis nonaktif.",

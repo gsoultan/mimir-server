@@ -1,0 +1,12 @@
+# Weekly pull requests that keep the web app's libraries current, grouped
+# into one so they land together. Security fixes come as soon as GitHub
+# knows of them.
+version: 2
+updates:
+  - package-ecosystem: bun
+    directory: /web
+    schedule:
+      interval: weekly
+    groups:
+      web:
+        patterns: ["*"]

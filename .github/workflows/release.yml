@@ -24,7 +24,7 @@ jobs:
           fetch-depth: 0 # GoReleaser needs the tags and history
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
