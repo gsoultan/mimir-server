@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### A profile of any table dataset
+
+- **Datasets have a Profile next to their rows.** It works for any table,
+  not only orders: a few key numbers, **Worth a look**, how the rows move
+  over time, what goes with the answer, and a card for each column with
+  its spread or most common values. Pick a column for its details.
+- **mimir tells a history from a table.** A table with a date column and
+  an ID that repeats (customer_id, machine_id) is read as a history: it
+  gets the usual time between rows, the things with the most rows and
+  the ones gone quiet, plus rows by day of the week and hour of the day.
+- **Worth a look** finds a column that gives the answer away, repeated
+  rows, stretches with no rows, things gone quiet, rows slowing down or
+  picking up, a short last week, codes like −999 among numbers, one value
+  written several ways ("Jakarta", "jakarta"), mostly empty columns,
+  columns that never change, days that never have rows and dates in the
+  future.
+- **`DatasetService.ProfileDataset`** returns the profile. It is worked
+  out from the stored rows when asked and isn't saved, so nothing in the
+  database changes.
+
 ### Delete several datasets at once, and see a forecast's queries
 
 - **Tick datasets on the Datasets page and delete them together.** Each

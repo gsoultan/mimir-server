@@ -34,6 +34,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/cluster"
 	"github.com/gsoultan/mimir-server/internal/dbsource"
+	"github.com/gsoultan/mimir-server/internal/profile"
 	"github.com/gsoultan/mimir-server/internal/s3source"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
@@ -131,6 +132,36 @@ func (s *Service) ListDatasetRows(ctx context.Context, req *connect.Request[mimi
 	res.Columns, res.Total = header, int64(total)
 	for _, r := range rows {
 		res.Rows = append(res.Rows, &mimirv1.Row{Values: r})
+	}
+	return connect.NewResponse(res), nil
+}
+
+// ProfileDataset describes what is in a table dataset. Photos, sounds and
+// text have no table to profile, so their profile is empty.
+func (s *Service) ProfileDataset(ctx context.Context, req *connect.Request[mimirv1.ProfileDatasetRequest]) (*connect.Response[mimirv1.ProfileDatasetResponse], error) {
+	d, err := s.getDataset(ctx, req.Msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	res := &mimirv1.ProfileDatasetResponse{}
+	if d.Kind != store.DatasetTable && d.Kind != store.DatasetPhotoTable {
+		return connect.NewResponse(res), nil
+	}
+	b, err := s.store.ReadDataset(d.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("The rows of %s are missing from the server.", d.Name))
+	}
+	if err == nil && d.Kind == store.DatasetPhotoTable {
+		var arc *training.Archive
+		if arc, err = training.OpenArchive(b); err == nil {
+			_, b, err = arc.Table()
+		}
+	}
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	if res.Profile, err = profile.Of(b, profile.Options{Answer: d.Target}); err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("The rows of %s couldn't be read: %v", d.Name, err))
 	}
 	return connect.NewResponse(res), nil
 }

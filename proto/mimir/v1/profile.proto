@@ -1,0 +1,196 @@
+syntax = "proto3";
+
+package mimir.v1;
+
+option go_package = "github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1";
+
+// DataShape is how a table's rows relate to each other.
+enum DataShape {
+  DATA_SHAPE_UNSPECIFIED = 0;
+  // TABLE is one row per thing: an applicant, a product, a patient.
+  DATA_SHAPE_TABLE = 1;
+  // HISTORY is many rows about the same things over time: orders by
+  // customer, readings by machine. It has a who and a when column.
+  DATA_SHAPE_HISTORY = 2;
+}
+
+// DataProfile describes what is in a table: each column, how full it is,
+// what's odd about it, how the rows move over time and what goes with the
+// answer. It is worked out when asked and not stored.
+message DataProfile {
+  // rows is how many rows the table has; read how many were looked at for
+  // the details (every row, up to a limit).
+  int64 rows = 1;
+  int64 read = 2;
+  repeated ColumnProfile columns = 3;
+  // duplicates counts rows that repeat an earlier row exactly.
+  int64 duplicates = 4;
+  // filled is the share of cells that aren't empty, 0 to 1.
+  double filled = 5;
+  DataShape shape = 6;
+  // who names the column each row is about in a history, when the column
+  // that says when, which a table can have too.
+  string who = 7;
+  string when = 8;
+  // time is set when there is a when column.
+  TimeProfile time = 9;
+  // answer is set when the table has an answer column.
+  AnswerProfile answer = 10;
+  // findings are what's worth a look, most important first.
+  repeated ProfileFinding findings = 11;
+}
+
+message ColumnProfile {
+  string name = 1;
+  // kind is "number", "yesno", "category", "date", "text", "id" or
+  // "same" (one value in every row).
+  string kind = 2;
+  // role is "who", "when", "answer" or empty.
+  string role = 3;
+  int64 filled = 4;
+  // distinct counts different values, at most 10,000; distinct_more says
+  // there are more.
+  int64 distinct = 5;
+  bool distinct_more = 6;
+  // top are the most common values, most first, at most 8.
+  repeated ValueCount top = 7;
+  // For numbers, leaving out codes (see the "code" finding): smallest,
+  // largest, average, middle and the value 95 in 100 are under.
+  double min = 8;
+  double max = 9;
+  double mean = 10;
+  double median = 11;
+  double p95 = 12;
+  // bins count values in 20 even steps from bins_from to bins_to; when
+  // bins_clipped, the last also holds the few beyond bins_to.
+  repeated int64 bins = 13;
+  double bins_from = 14;
+  double bins_to = 15;
+  bool bins_clipped = 16;
+  // For dates: the first and last, as YYYY-MM-DD, and whether there are
+  // times of day.
+  string first = 17;
+  string last = 18;
+  bool has_time = 19;
+  // words is the usual number of words, for text.
+  int32 words = 20;
+}
+
+message ValueCount {
+  string value = 1;
+  int64 count = 2;
+}
+
+// TimeProfile is how rows spread over time.
+message TimeProfile {
+  // from and to are the first and last day, YYYY-MM-DD; days how many
+  // days that spans.
+  string from = 1;
+  string to = 2;
+  int32 days = 3;
+  // buckets count rows in steps of bucket_days (7, or 30 for long
+  // histories) from bucket_start; last_partial says the last step runs
+  // past the last day.
+  string bucket_start = 4;
+  int32 bucket_days = 5;
+  repeated int64 buckets = 6;
+  bool last_partial = 7;
+  // weekdays count rows Monday to Sunday; hours count rows by hour of
+  // the day, set only when the when column has times.
+  repeated int64 weekdays = 8;
+  repeated int64 hours = 9;
+  // future counts rows dated after today.
+  int64 future = 10;
+  // gaps are stretches with no rows at all, longest first, at most 5.
+  repeated TimeGap gaps = 11;
+  // For a history: how many things there are, the usual time between
+  // rows of one thing in days (and the range for the middle half of
+  // things), the things with most rows, and the things gone quiet: past
+  // twice their own usual gap, and at least a week, since their last row.
+  int64 things = 12;
+  double gap_days = 13;
+  double gap_low = 14;
+  double gap_high = 15;
+  repeated ThingProfile busiest = 16;
+  repeated ThingProfile quiet = 17;
+  int64 quiet_count = 18;
+}
+
+message TimeGap {
+  string from = 1;
+  string to = 2;
+  int32 days = 3;
+}
+
+message ThingProfile {
+  string id = 1;
+  int64 rows = 2;
+  string first = 3;
+  string last = 4;
+  double gap_days = 5;
+}
+
+// AnswerProfile is what goes with the answer column.
+message AnswerProfile {
+  string column = 1;
+  // number says the answer is a number; groups then hold its average.
+  bool number = 2;
+  repeated ValueCount values = 3;
+  // focus is the answer whose share the groups hold, for yes-or-no and
+  // category answers.
+  string focus = 4;
+  // links are the columns that go with the answer most, strongest first,
+  // at most 6.
+  repeated AnswerLink links = 5;
+  // gives_away names columns that match the answer in nearly every row.
+  repeated string gives_away = 6;
+}
+
+message AnswerLink {
+  string column = 1;
+  // range says the groups are number ranges (five with about the same
+  // number of rows each); otherwise they are a column's values.
+  bool range = 2;
+  repeated AnswerGroup groups = 3;
+  // spread is how far apart the groups are: for a share, highest minus
+  // lowest; for a number, the same over the answer's spread.
+  double spread = 4;
+}
+
+message AnswerGroup {
+  string label = 1;
+  double from = 2;
+  double to = 3;
+  int64 rows = 4;
+  // value is the share of rows with the focus answer, 0 to 1, or the
+  // answer's average.
+  double value = 5;
+}
+
+// ProfileFinding is one thing worth a look, as a code and its numbers so
+// the app can say it in the reader's language:
+//   gives_away   column matches the answer in nearly every row
+//   duplicates   count rows repeat another
+//   gap          values[0..1] from and to, count days with no rows
+//   quiet        count things gone quiet, values some of them
+//   trend        a rows a step at the start, b at the end
+//   short_last   the last step has count rows, a usual one a
+//   code         column has value values[0] count times, far from the
+//                rest (a to b), so it looks like a code; read as empty
+//   empty        column is empty in count of total rows
+//   variants     column writes count values total ways, values examples
+//   same         column holds values[0] in every row
+//   no_day       count is a weekday (0 Monday) that never has rows
+//   future       count rows are dated after today
+//   ok           every row is filled and nothing else came up
+message ProfileFinding {
+  string code = 1;
+  // level is "bad", "warn", "info" or "ok".
+  string level = 2;
+  string column = 3;
+  int64 count = 4;
+  int64 total = 5;
+  repeated string values = 6;
+  double a = 7;
+  double b = 8;
+}
