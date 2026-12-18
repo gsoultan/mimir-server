@@ -38,6 +38,64 @@ message DataProfile {
   AnswerProfile answer = 10;
   // findings are what's worth a look, most important first.
   repeated ProfileFinding findings = 11;
+  // sample is set when the rows came from a query: which of them a model
+  // learns from, and why. The rest of the profile describes those rows.
+  SampleReport sample = 12;
+}
+
+// SampleReport says which rows of a query a model learns from. When a
+// query gives more rows than fit, mimir picks some, in a way that keeps
+// them like all the rows, and checks they are.
+message SampleReport {
+  // method is how the rows were picked: "all" (every row), "random",
+  // "stratified" (at random within each answer), "whole" (every row of
+  // ids picked at random) or "recent" (every id, its most recent rows).
+  string method = 1;
+  // seen counts the rows the query gave, leaving out copies; kept the
+  // rows a model learns from.
+  int64 seen = 2;
+  int64 kept = 3;
+  // limit is how many rows could be kept, limit_by what set it:
+  // "training" (training's own limit, max) or "memory".
+  int64 limit = 4;
+  string limit_by = 5;
+  // memory_bytes is the memory the server has for training; row_bytes
+  // what one row takes while a model learns; fits how many rows fit in
+  // the share of memory one table may use.
+  int64 memory_bytes = 6;
+  int64 row_bytes = 7;
+  int64 fits = 8;
+  int64 max = 9;
+  // groups estimates the different ids of a history, groups_kept those
+  // whose rows were kept ("whole").
+  int64 groups = 10;
+  int64 groups_kept = 11;
+  // from is the earliest day kept ("recent"), as 2006-01-02.
+  string from = 12;
+  // copies counts exact copies of a row left out, found by the id
+  // column id_column; copies are only left out when there is one.
+  int64 copies = 13;
+  string id_column = 14;
+  // capped says the query gave more rows than are read.
+  bool capped = 15;
+  // The columns the picking went by.
+  string answer = 16;
+  string who = 17;
+  string when = 18;
+  // checks compare the rows kept with all of them; matches says every
+  // check passed. Empty when every row or the newest were kept.
+  repeated SampleCheck checks = 19;
+  bool matches = 20;
+}
+
+// SampleCheck compares a column between all rows and those kept: the
+// share of rows with value, or the column's average when value is "".
+message SampleCheck {
+  string column = 1;
+  string value = 2;
+  double all = 3;
+  double kept = 4;
+  bool ok = 5;
 }
 
 message ColumnProfile {

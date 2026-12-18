@@ -179,11 +179,10 @@ func Advise(a Advice) []Tip {
 		}
 		add(tip)
 	}
-	// More rows than a model learns from.
+	// More rows than a model learns from at once.
 	if !hasLimit.MatchString(a.Query) && a.Plan.RowsOut > MaxRows {
-		add(Tip{Level: "big", Kind: "limit", Title: "Only the first million rows are used",
-			Why:   fmt.Sprintf("The query gives about %s rows; reading past a million is wasted. Sort newest first and keep a million, or fewer to teach faster.", count(a.Plan.RowsOut)),
-			Query: strings.TrimRight(strings.TrimSpace(a.Query), ";") + fmt.Sprintf("\nLIMIT %d", MaxRows)})
+		add(Tip{Level: "small", Kind: "limit", Title: "mimir learns from a sample of these rows",
+			Why: fmt.Sprintf("The query gives about %s rows, more than a model learns from at once. mimir reads them all and keeps up to a million that stand for the rest: each answer in its share, or whole histories. Leave out columns the model doesn't need, so more rows fit.", count(a.Plan.RowsOut))})
 	}
 	// Rows with no answer.
 	if a.Target != "" {

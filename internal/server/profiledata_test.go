@@ -118,6 +118,10 @@ func TestProfileDataBigQuery(t *testing.T) {
 	if got := res.Msg.GetProfile().GetRows(); got != rows {
 		t.Errorf("rows = %d, want %d", got, rows)
 	}
+	// Every row fits, so all are kept, and the profile says how many could be.
+	if s := res.Msg.GetProfile().GetSample(); s.GetMethod() != "all" || s.GetSeen() != rows || s.GetKept() != rows || s.GetLimit() < rows || s.GetRowBytes() <= 0 {
+		t.Errorf("sample = %v", s)
+	}
 
 	big := make([]byte, 64<<20+1)
 	if _, err := own.datasets.ProfileData(ctx, connect.NewRequest(&mimirv1.ProfileDataRequest{Csv: big})); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "too big") {

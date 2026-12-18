@@ -27,10 +27,10 @@ import (
 // fetchPostgres is Fetch for PostgreSQL, through caduceus. The query runs
 // in a read-only transaction, and every address dialled, after names are
 // resolved and for each fallback host, is put to guard first.
-func fetchPostgres(ctx context.Context, dsn, query string, limit int, guard Guard, need int) (Result, error) {
+func fetchPostgres(ctx context.Context, dsn, query string, guard Guard, need int, out sink) error {
 	cfg, err := wire.ParseConfig(dsn)
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrBadQuery, err)
+		return fmt.Errorf("%w: %v", ErrBadQuery, err)
 	}
 	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 5 * time.Minute}
 	if guard != nil {
@@ -44,48 +44,50 @@ func fetchPostgres(ctx context.Context, dsn, query string, limit int, guard Guar
 	// than as a Go duration, which would lose the months and days.
 	conn, err := caduceus.ConnectConfig(ctx, cfg, caduceus.Options{ResultFormat: textIntervals})
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: couldn't connect: %v", ErrBadQuery, err)
+		return fmt.Errorf("%w: couldn't connect: %v", ErrBadQuery, err)
 	}
 	defer conn.Close(context.Background())
 	tx, err := conn.BeginTx(ctx, caduceus.TxOptions{ReadOnly: true})
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: couldn't connect: %v", ErrBadQuery, err)
+		return fmt.Errorf("%w: couldn't connect: %v", ErrBadQuery, err)
 	}
 	defer tx.Rollback(context.Background())
 	rows, err := tx.Query(ctx, query)
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrBadQuery, err)
+		return fmt.Errorf("%w: %v", ErrBadQuery, err)
 	}
 	defer rows.Close()
 	fields := rows.Fields()
 	if len(fields) < need {
-		return Result{}, fewColumns
+		return fewColumns
 	}
 	if len(fields) > MaxColumns {
-		return Result{}, fmt.Errorf("%w: at most %d columns", ErrBadQuery, MaxColumns)
+		return fmt.Errorf("%w: at most %d columns", ErrBadQuery, MaxColumns)
 	}
-	res := Result{Columns: make([]string, len(fields))}
+	cols := make([]string, len(fields))
 	for i, f := range fields {
-		res.Columns[i] = f.Name
+		cols[i] = f.Name
+	}
+	if err := out.begin(cols); err != nil {
+		return err
 	}
 	for rows.Next() {
-		if len(res.Rows) >= limit {
-			break
-		}
 		row := make([]string, len(fields))
 		for i, raw := range rows.RawValues() {
 			v, err := cell(fields[i], raw)
 			if err != nil {
-				return Result{}, fmt.Errorf("%w: column %q: %v", ErrBadQuery, fields[i].Name, err)
+				return fmt.Errorf("%w: column %q: %v", ErrBadQuery, fields[i].Name, err)
 			}
 			row[i] = v
 		}
-		res.Rows = append(res.Rows, row)
+		if !out.add(row) {
+			break
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrBadQuery, err)
+		return fmt.Errorf("%w: %v", ErrBadQuery, err)
 	}
-	return res, nil
+	return nil
 }
 
 // textIntervals is caduceus's choice of format for every column but an

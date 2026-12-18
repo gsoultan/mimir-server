@@ -36,6 +36,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/dbsource"
 	"github.com/gsoultan/mimir-server/internal/profile"
 	"github.com/gsoultan/mimir-server/internal/s3source"
+	"github.com/gsoultan/mimir-server/internal/sample"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/templates"
@@ -171,6 +172,7 @@ func (s *Service) ProfileDataset(ctx context.Context, req *connect.Request[mimir
 func (s *Service) ProfileData(ctx context.Context, req *connect.Request[mimirv1.ProfileDataRequest]) (*connect.Response[mimirv1.ProfileDataResponse], error) {
 	msg := req.Msg
 	b := msg.GetCsv()
+	var report *mimirv1.SampleReport
 	// The size limit is for uploads, which arrive whole in one request. A
 	// query's rows are bounded by fetch, as when they're saved as a dataset.
 	if len(b) > maxCSVBytes {
@@ -188,13 +190,15 @@ func (s *Service) ProfileData(ctx context.Context, req *connect.Request[mimirv1.
 		if conn == nil || conn.GetDriver() == "" {
 			return nil, invalid("Pick the database to read from.")
 		}
-		r, err := s.fetch(ctx, conn, q)
+		answer := strings.TrimSpace(msg.GetAnswer())
+		r, rep, err := s.fetchSample(ctx, conn, q, sample.Plan{Answer: answer, Decide: profileDecide(answer)})
 		if err != nil {
 			return nil, err
 		}
 		if b, err = tableCSV(r.Columns, r.Rows); err != nil {
 			return nil, s.internal(ctx, err)
 		}
+		report = sampleProto(rep)
 	}
 	if len(b) == 0 {
 		return nil, invalid("Give a table to look at: a CSV file or a query.")
@@ -203,6 +207,7 @@ func (s *Service) ProfileData(ctx context.Context, req *connect.Request[mimirv1.
 	if err != nil {
 		return nil, invalid("The rows couldn't be read: %v", err)
 	}
+	pr.Sample = report
 	return connect.NewResponse(&mimirv1.ProfileDataResponse{Profile: pr}), nil
 }
 
@@ -292,7 +297,7 @@ func (s *Service) CreateDataset(ctx context.Context, req *connect.Request[mimirv
 		if kind != store.DatasetTable {
 			return nil, invalid("A query gives a table; choose the table kind.")
 		}
-		r, err := s.fetch(ctx, conn, query)
+		r, _, err := s.fetchSample(ctx, conn, query, sample.Plan{Answer: strings.TrimSpace(req.Msg.GetTarget())})
 		if err != nil {
 			return nil, err
 		}
