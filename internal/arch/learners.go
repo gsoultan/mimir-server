@@ -78,6 +78,19 @@ const holdBack = 0.1
 // the rows held back stop improving.
 const boostTrees = 1000
 
+// boostAll is as many rows as each boosted tree learns from in full.
+const boostAll = 200_000
+
+// boostRows returns the options for boosting n rows: on a bigger table
+// each tree learns from a random half of them, as LightGBM's bagging
+// does, which halves the time and on so many rows costs no accuracy.
+func boostRows(n int) []tree.Option {
+	if n <= boostAll {
+		return nil
+	}
+	return []tree.Option{tree.Subsample(0.5)}
+}
+
 func shapeJSON(v any) (string, error) {
 	b, err := json.Marshal(v)
 	return string(b), err
@@ -122,6 +135,7 @@ func categoryOption(cols []schema.Column, d tabular.Data) []tree.Option {
 var boosting = withColumns(
 	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
 		opts := []tree.Option{tree.Trees(boostTrees), tree.LearningRate(0.05), tree.MinLeaf(5)}
+		opts = append(opts, boostRows(d.Rows())...)
 		opts = append(opts, categoryOption(in.Columns, d)...)
 		rules, err := monotone(in, d, classes)
 		if err != nil {
@@ -208,6 +222,7 @@ var counts = withColumns(
 			loss = tree.Poisson()
 		}
 		opts := []tree.Option{tree.Trees(boostTrees), tree.LearningRate(0.05), tree.MinLeaf(5), tree.Loss(loss)}
+		opts = append(opts, boostRows(d.Rows())...)
 		opts = append(opts, categoryOption(in.Columns, d)...)
 		rules, err := monotone(in, d, 0)
 		if err != nil {
@@ -237,7 +252,7 @@ const countPower = 1.5
 
 var forest = withColumns(
 	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
-		opts := []tree.Option{tree.Trees(200), tree.MinLeaf(2)}
+		opts := []tree.Option{tree.Trees(200), tree.MinLeaf(forestLeaf(d.Rows()))}
 		opts = append(opts, categoryOption(in.Columns, d)...)
 		if classes > 0 {
 			opts = append(opts, tree.Classes(classes))
@@ -252,6 +267,15 @@ var forest = withColumns(
 		s, err := shapeJSON(m.Shape())
 		return m.Module(), s, err
 	}, buildTree)
+
+// forestLeaves bounds the leaves of one tree of a forest, about.
+const forestLeaves = 20_000
+
+// forestLeaf is the fewest rows a leaf of a forest's tree may hold, for a
+// table of n rows: 2, until there are so many rows that trees grown to
+// leaves of 2 would take more memory than the table, and learn little
+// more than trees whose leaves each hold a few dozen.
+func forestLeaf(n int) int { return max(2, n/forestLeaves) }
 
 func buildTree(shape string) (nn.Module, error) {
 	var s tree.Shape

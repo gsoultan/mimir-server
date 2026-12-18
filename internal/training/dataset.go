@@ -310,7 +310,11 @@ func ParseTable(r io.Reader, target string, hints map[string]schema.Kind) (*Tabl
 		}
 	}
 	row := 0
-	date := -1
+	// A date column named like a time says when; else any column named
+	// like one.
+	date := slices.IndexFunc(t.Columns, func(c schema.Column) bool {
+		return c.Kind == schema.Date && timeWords.MatchString(strings.ToLower(c.Name))
+	})
 	for j, c := range t.Columns {
 		if date < 0 && c.Kind != schema.Number && timeWords.MatchString(strings.ToLower(c.Name)) {
 			date = j

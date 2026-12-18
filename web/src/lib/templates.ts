@@ -97,6 +97,7 @@ export const columnKinds: Record<string, { label: string; color: string; hint: s
   yesno: { label: t("Yes / no"), color: "teal", hint: t("yes or no, 1 or 0, true or false") },
   text: { label: t("Text"), color: "cyan", hint: t("words as people wrote them, one per cell") },
   photo: { label: t("Photo"), color: "yellow", hint: t("the photo's file name, like photos/1001.jpg") },
+  date: { label: t("Date"), color: "orange", hint: t("a day or a time, like 2024-07-02") },
 };
 
 export const kindColor = (kind: string) => (kind === "yes_no" ? "teal" : kind === "number" ? "orange" : kind === "ranked" ? "violet" : "indigo");

@@ -5868,4 +5868,7 @@ export const id: Record<string, string> = {
   "Different": "Berbeda",
   "rows in the query": "baris dalam query",
   "{n} picked": "{n} dipilih",
+  "dates": "tanggal",
+  "date": "tanggal",
+  "a day or a time, like 2024-07-02": "hari atau waktu, seperti 2024-07-02",
 };

@@ -39,6 +39,7 @@ const (
 	YesNo    Kind = "yesno"    // yes or no
 	Text     Kind = "text"     // free text, like a message
 	Photo    Kind = "photo"    // the file name of a photo
+	Date     Kind = "date"     // a day or a time, like when an order was made
 	// Key names one of many things, like a customer or a shop: it reads
 	// as its place in Values, or len(Values) for one not among them.
 	// Only a model that learns from the cells themselves makes one; a
@@ -49,7 +50,7 @@ const (
 // Valid reports whether k is a kind a column can be read as.
 func (k Kind) Valid() bool {
 	switch k {
-	case Number, Category, YesNo, Text, Photo:
+	case Number, Category, YesNo, Text, Photo, Date:
 		return true
 	}
 	return false
@@ -92,6 +93,8 @@ func (c Column) Width() int {
 		return len(c.Values)
 	case Text:
 		return TextDims
+	case Date:
+		return DateWidth
 	case Photo:
 		return 0
 	}
@@ -113,6 +116,8 @@ func (c Column) Features() []string {
 			out[i] = fmt.Sprintf("%s#%d", c.Name, i)
 		}
 		return out
+	case Date:
+		return []string{c.Name + " year", c.Name + " month", c.Name + " weekday", c.Name + " day"}
 	case Photo:
 		return nil
 	}
@@ -192,6 +197,8 @@ type detected struct {
 	numbers, yesno, photos  bool
 	seen                    map[string]bool
 	sentences, sentenceLong int // cells looked at for wordy, and long ones
+	looked, dates           int     // cells looked at for dates, and dates
+	years                   float64 // the dates' sum, as years
 	sum, min, max           float64
 	nums                    int
 	count                   map[string]int
@@ -232,6 +239,15 @@ func (d *Detector) Add(j int, v string) {
 			c.count[strings.Clone(v)] = 1
 		} else {
 			c.overflow, c.count = true, nil
+		}
+	}
+	// Dates are looked for in the first cells only: enough to tell, and
+	// to find the column's middle.
+	if (c.kind == Date || c.kind == "" && !c.numbers) && c.looked < 1000 {
+		c.looked++
+		if t, ok := ParseDate(v); ok {
+			c.dates++
+			c.years += yearOf(t)
 		}
 	}
 	if c.kind != "" {
@@ -298,6 +314,8 @@ func (d *Detector) Columns(replay func(add func(j int, v string))) []Column {
 		case k == Number && c.nums > 0:
 			cols[j].Fill = c.sum / float64(c.nums)
 			cols[j].Min, cols[j].Max = c.min, c.max
+		case k == Date && c.dates > 0:
+			cols[j].Fill = c.years / float64(c.dates)
 		case k == Category && c.overflow:
 			recount = append(recount, j)
 		case k == Category:
@@ -336,6 +354,8 @@ func (c *detected) guess() Kind {
 		return YesNo
 	case c.photos:
 		return Photo
+	case c.looked > 0 && c.dates*10 >= c.looked*9:
+		return Date
 	case len(c.seen) <= MaxValues*4 && c.length/c.filled <= 30 && !(c.sentences > 0 && c.sentenceLong*2 > c.sentences):
 		return Category
 	}
@@ -391,6 +411,8 @@ func encode(dst []float32, cols []Column, cell func(i int) string, miss func(j i
 			}
 		case Text:
 			dst = encodeText(dst, v)
+		case Date:
+			dst = encodeDate(dst, c, v)
 		case Key:
 			at := slices.Index(c.Values, v)
 			if at < 0 {
