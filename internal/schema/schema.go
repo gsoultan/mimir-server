@@ -196,7 +196,7 @@ type detected struct {
 	filled, length          int
 	numbers, yesno, photos  bool
 	seen                    map[string]bool
-	sentences, sentenceLong int // cells looked at for wordy, and long ones
+	sentences, sentenceLong int     // cells looked at for wordy, and long ones
 	looked, dates           int     // cells looked at for dates, and dates
 	years                   float64 // the dates' sum, as years
 	sum, min, max           float64
