@@ -16,6 +16,7 @@ import (
 	"context"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -150,17 +151,17 @@ func TestModelsFromOrders(t *testing.T) {
 
 // firstID is the customer of the first order in orders.
 func firstID(orders []byte) string {
-	line := string(orders)
-	for i := range line {
-		if line[i] == '\n' {
-			line = line[i+1:]
-			break
+	// The first row's customer_id: the orders start with an order_id, so
+	// the first column would name an order, which no customer has.
+	lines := strings.SplitN(string(orders), "\n", 3)
+	if len(lines) < 2 {
+		return ""
+	}
+	header, row := strings.Split(lines[0], ","), strings.Split(lines[1], ",")
+	for i, h := range header {
+		if h == "customer_id" && i < len(row) {
+			return row[i]
 		}
 	}
-	for i := range line {
-		if line[i] == ',' {
-			return line[:i]
-		}
-	}
-	return line
+	return ""
 }
