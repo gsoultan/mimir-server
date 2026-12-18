@@ -14,7 +14,9 @@ package server_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -76,5 +78,49 @@ func TestProfileData(t *testing.T) {
 	}
 	if n := len(list.Msg.GetDatasets()); n != 0 {
 		t.Errorf("profiling kept %d datasets, want none", n)
+	}
+}
+
+// TestProfileDataBigQuery profiles a query whose rows come to more than
+// the upload limit: that limit is for files, so the query is read.
+func TestProfileDataBigQuery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a table bigger than the upload limit")
+	}
+	ctx := context.Background()
+	srv := newServer(t)
+	own := owner(t, srv)
+
+	path := filepath.Join(t.TempDir(), "notes.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rows = 70_000 // 1,000 characters of note each: about 70 MB as CSV
+	for _, q := range []string{
+		"CREATE TABLE notes (id INTEGER, note TEXT, done TEXT)",
+		fmt.Sprintf("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x < %d) INSERT INTO notes SELECT x, hex(zeroblob(500)), CASE WHEN x %% 3 = 0 THEN 'no' ELSE 'yes' END FROM n", rows),
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+
+	res, err := own.datasets.ProfileData(ctx, connect.NewRequest(&mimirv1.ProfileDataRequest{
+		Connection: &mimirv1.Connection{Driver: "sqlite", Dsn: path},
+		Query:      "SELECT id, note, done FROM notes",
+		Answer:     "done",
+	}))
+	if err != nil {
+		t.Fatalf("a big query was refused: %v", err)
+	}
+	if got := res.Msg.GetProfile().GetRows(); got != rows {
+		t.Errorf("rows = %d, want %d", got, rows)
+	}
+
+	big := make([]byte, 64<<20+1)
+	if _, err := own.datasets.ProfileData(ctx, connect.NewRequest(&mimirv1.ProfileDataRequest{Csv: big})); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "too big") {
+		t.Errorf("a file over the limit: err = %v, want too big", err)
 	}
 }

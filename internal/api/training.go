@@ -171,6 +171,11 @@ func (s *Service) ProfileDataset(ctx context.Context, req *connect.Request[mimir
 func (s *Service) ProfileData(ctx context.Context, req *connect.Request[mimirv1.ProfileDataRequest]) (*connect.Response[mimirv1.ProfileDataResponse], error) {
 	msg := req.Msg
 	b := msg.GetCsv()
+	// The size limit is for uploads, which arrive whole in one request. A
+	// query's rows are bounded by fetch, as when they're saved as a dataset.
+	if len(b) > maxCSVBytes {
+		return nil, invalid("That file is too big. Tables up to %d MB work here; for more, read them from a database.", maxCSVBytes>>20)
+	}
 	if q := strings.TrimSpace(msg.GetQuery()); q != "" {
 		p, _ := auth.From(ctx)
 		if !p.Can(auth.DatabaseQuery) {
@@ -193,9 +198,6 @@ func (s *Service) ProfileData(ctx context.Context, req *connect.Request[mimirv1.
 	}
 	if len(b) == 0 {
 		return nil, invalid("Give a table to look at: a CSV file or a query.")
-	}
-	if len(b) > maxCSVBytes {
-		return nil, invalid("That file is too big. Tables up to %d MB work here; for more, read them from a database.", maxCSVBytes>>20)
 	}
 	pr, err := profile.Of(b, profile.Options{Answer: strings.TrimSpace(msg.GetAnswer())})
 	if err != nil {
