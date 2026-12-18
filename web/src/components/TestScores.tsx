@@ -135,8 +135,8 @@ function plainLines(r: RunReport): string[] {
       const u = usual(r);
       if (p >= 0) {
         const c = r.classes[p]!;
-        out.push(t("Of every 10 that are really \"{label}\", it finds {n}.", { label: c.label, n: Math.round(c.recall * 10) }));
-        out.push(t("Of every 10 times it says \"{label}\", about {n} are right.", { label: c.label, n: Math.round(c.precision * 10) }));
+        out.push(t("When the real answer is \"{label}\", it gets it right {n} times out of 10.", { label: c.label, n: Math.round(c.recall * 10) }));
+        out.push(t("When it answers \"{label}\", it is right {n} times out of 10.", { label: c.label, n: Math.round(c.precision * 10) }));
         if (r.auc > 0) out.push(t("It ranks a \"{label}\" above another {n} times in 100, where a coin toss gets 50.", { label: c.label, n: Math.round(r.auc * 100) }));
       } else {
         out.push(t("It gets {n} of 100 right.", { n: Math.round(r.accuracy * 100) }));
@@ -480,8 +480,8 @@ function explain(id: ScoreId, r: RunReport): Explained {
       };
     case "recall":
       return {
-        question: yes ? t("If 10 examples are really \"{label}\", how many does it find?", { label: yes.pos }) : t("How many of the real ones does it find?"),
-        picture: yes && <Stack gap={4}><People hit={Math.round((yes.tp / Math.max(yes.tp + yes.fn, 1)) * 10)} /><Text size="xs" c="dimmed">{t("Of every 10 really \"{label}\", it flags {n} (orange).", { label: yes.pos, n: Math.round((yes.tp / Math.max(yes.tp + yes.fn, 1)) * 10) })}</Text></Stack>,
+        question: yes ? t("When the real answer is \"{label}\", how often does it get it right?", { label: yes.pos }) : t("How many of the real ones does it find?"),
+        picture: yes && <Stack gap={4}><People hit={Math.round((yes.tp / Math.max(yes.tp + yes.fn, 1)) * 10)} /><Text size="xs" c="dimmed">{t("When the real answer is \"{label}\", it gets {n} of 10 right (orange).", { label: yes.pos, n: Math.round((yes.tp / Math.max(yes.tp + yes.fn, 1)) * 10) })}</Text></Stack>,
         worked: yes && <Stack gap={6}><YesNoTable r={r} lit={["tp", "fn"]} /><Text size="sm">{t("{all} were really \"{label}\". It caught {tp} and missed {fn}. {tp2} ÷ {all2} = {pct}.", { all: (yes.tp + yes.fn).toLocaleString(), label: yes.pos, tp: yes.tp.toLocaleString(), fn: yes.fn.toLocaleString(), tp2: yes.tp.toLocaleString(), all2: (yes.tp + yes.fn).toLocaleString(), pct: pct(yes.tp / Math.max(yes.tp + yes.fn, 1), 0) })}</Text></Stack>,
         like: t("A smoke alarm that goes off for this many of every 10 real fires."),
         watch: yes ? t("Saying \"{label}\" for everything would find 10 of 10, with a false alarm for every other example. Always read it with precision.", { label: yes.pos }) : t("Always read it with precision."),
@@ -490,7 +490,7 @@ function explain(id: ScoreId, r: RunReport): Explained {
     case "precision":
       return {
         question: yes ? t("When it says \"{label}\", how often is it right?", { label: yes.pos }) : t("When it gives an answer, how often is it right?"),
-        picture: yes && <Stack gap={4}><People hit={Math.round((yes.tp / Math.max(yes.tp + yes.fp, 1)) * 10)} /><Text size="xs" c="dimmed">{t("Of every 10 it says \"{label}\" for, {n} really are (orange).", { label: yes.pos, n: Math.round((yes.tp / Math.max(yes.tp + yes.fp, 1)) * 10) })}</Text></Stack>,
+        picture: yes && <Stack gap={4}><People hit={Math.round((yes.tp / Math.max(yes.tp + yes.fp, 1)) * 10)} /><Text size="xs" c="dimmed">{t("When it answers \"{label}\", {n} of 10 are right (orange).", { label: yes.pos, n: Math.round((yes.tp / Math.max(yes.tp + yes.fp, 1)) * 10) })}</Text></Stack>,
         worked: yes && <Stack gap={6}><YesNoTable r={r} lit={["tp", "fp"]} /><Text size="sm">{t("{tp} caught ÷ ({tp2} caught + {fp} false alarms) = {pct}.", { tp: yes.tp.toLocaleString(), tp2: yes.tp.toLocaleString(), fp: yes.fp.toLocaleString(), pct: pct(yes.tp / Math.max(yes.tp + yes.fp, 1), 0) })}</Text></Stack>,
         like: t("Of the times the smoke alarm goes off, how many are real fires and not toast."),
         watch: t("Precision and recall pull against each other. More warnings catch more but bring more false alarms. Look closer lets you move the line and see both change."),
