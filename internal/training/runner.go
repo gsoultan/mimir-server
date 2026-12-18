@@ -526,6 +526,10 @@ func (r *Runner) train(ctx context.Context, j store.Job) (modelID string, err er
 		}
 	}
 	task := Task{Arch: a, Source: src, Settings: j.Settings, History: j.History, CheckpointDir: r.st.JobDir(j.ID)}
+	if r.memory != nil {
+		// A run here plans to fit the memory it may use.
+		task.Settings.Budget = int64(float64(r.memory.Limit()) * BudgetShare)
+	}
 	var base, tuned store.Model
 	if a.Answers() == arch.Written {
 		// A fine-tune starts from the language model it names: its file,

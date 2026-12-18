@@ -24,9 +24,11 @@ import (
 	"connectrpc.com/connect"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
+	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/gpucloud"
 	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/training"
 )
 
 // Guessing how long a run takes. Each finished run gives a pace: the
@@ -239,5 +241,43 @@ func (s *Service) EstimateJob(ctx context.Context, req *connect.Request[mimirv1.
 		res.Estimates = append(res.Estimates, e)
 	}
 	slices.SortStableFunc(res.Estimates, func(a, b *mimirv1.JobEstimate) int { return cmp.Compare(a.Seconds, b.Seconds) })
+	res.Memory = s.memoryPlan(d, msg.GetArchitecture())
 	return connect.NewResponse(res), nil
+}
+
+// memoryPlan says whether a run of architecture name on table d fits the
+// memory a run here may use, how many rows it would learn from if not,
+// and which of the table's other model types would learn from them all.
+// nil for a dataset that isn't a table, or an unknown type.
+func (s *Service) memoryPlan(d store.Dataset, name string) *mimirv1.MemoryPlan {
+	a, ok := arch.Lookup(name)
+	if !ok || d.Kind != store.DatasetTable || d.Rows <= 0 {
+		return nil
+	}
+	have := int64(float64(s.trainingMemory()) * training.BudgetShare)
+	rows, width := int(d.Rows), len(d.Features)
+	p := &mimirv1.MemoryPlan{Need: training.NeedMemory(a, rows, width), Have: have}
+	if have <= 0 || p.Need <= have {
+		return p
+	}
+	p.Keep = int64(max(min(training.RowsFor(a, width, have), rows), training.MinRows))
+	type option struct {
+		name string
+		need int64
+	}
+	var fit []option
+	for _, other := range training.Architectures(d) {
+		o, ok := arch.Lookup(other)
+		if !ok || other == name || o.Answers() != a.Answers() {
+			continue
+		}
+		if need := training.NeedMemory(o, rows, width); need <= have {
+			fit = append(fit, option{other, need})
+		}
+	}
+	slices.SortStableFunc(fit, func(x, y option) int { return cmp.Compare(x.need, y.need) })
+	for _, o := range fit[:min(len(fit), 3)] {
+		p.FitAll = append(p.FitAll, o.name)
+	}
+	return p
 }

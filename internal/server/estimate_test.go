@@ -42,6 +42,10 @@ func TestEstimateJob(t *testing.T) {
 	if e := ask(6); len(e.GetEstimates()) != 0 || e.GetRows() != 200 {
 		t.Fatalf("before any run: %v", e)
 	}
+	// 200 rows fit any server: the plan says how much, and keeps them all.
+	if m := ask(6).GetMemory(); m.GetNeed() <= 0 || m.GetHave() < m.GetNeed() || m.GetKeep() != 0 || len(m.GetFitAll()) != 0 {
+		t.Fatalf("memory plan for 200 rows: %v", m)
+	}
 	trainFruit(t, c)
 	six, twelve := ask(6), ask(12)
 	if len(six.GetEstimates()) != 1 || six.GetEstimates()[0].GetWhere() != "here" || six.GetEstimates()[0].GetRuns() != 1 || six.GetEstimates()[0].GetRough() {

@@ -38,6 +38,9 @@ type Report struct {
 	// Made counts the made-up rows of rare answers it learned from beside
 	// the real ones (see Settings.Balance); none of them were scored.
 	Made int `json:"made,omitempty"`
+	// Left counts rows left out so the run fit the memory it could use
+	// (see Settings.Budget).
+	Left int `json:"left,omitempty"`
 
 	// Class and ranked models.
 	Accuracy float64 `json:"accuracy,omitempty"`

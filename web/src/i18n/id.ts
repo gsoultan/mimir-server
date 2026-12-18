@@ -5871,4 +5871,12 @@ export const id: Record<string, string> = {
   "dates": "tanggal",
   "date": "tanggal",
   "a day or a time, like 2024-07-02": "hari atau waktu, seperti 2024-07-02",
+  "Needs about {need} of memory while it learns. A run on this server may use {have}, so all {rows} rows fit.": "Butuh sekitar {need} memori selama belajar. Satu proses di server ini boleh memakai {have}, jadi semua {rows} baris muat.",
+  "Too many rows for this server's memory": "Terlalu banyak baris untuk memori server ini",
+  "Learning from all {rows} rows would need about {need} of memory, and a run on this server may use {have}. mimir will learn from {keep} of them instead, picked so each answer keeps its share.": "Belajar dari semua {rows} baris butuh sekitar {need} memori, sedangkan satu proses di server ini boleh memakai {have}. Jadi mimir akan belajar dari {keep} baris saja, dipilih supaya tiap jawaban tetap punya bagiannya.",
+  "This kind learns from every row here:": "Jenis ini bisa belajar dari semua baris di sini:",
+  "These kinds learn from every row here:": "Jenis-jenis ini bisa belajar dari semua baris di sini:",
+  "To learn from every row, train on a worker with more memory, or leave out columns the model doesn't need.": "Supaya belajar dari semua baris, latih di worker yang memorinya lebih besar, atau buang kolom yang tidak dibutuhkan model.",
+  "It left out {n} rows so it fit this server's memory. Each answer kept its share of the rows it learned from.": "Model ini melewatkan {n} baris supaya muat di memori server ini. Tiap jawaban tetap punya bagiannya di baris yang dipelajari.",
+  "Use {name}": "Pakai {name}",
 };

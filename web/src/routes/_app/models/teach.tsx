@@ -1,4 +1,4 @@
-import { useMutation } from "@connectrpc/connect-query";
+import { useMutation, useQuery as useRPC } from "@connectrpc/connect-query";
 import { Alert, Badge, Button, Card, Collapse, Group, MultiSelect, NumberInput, Radio, SegmentedControl, Select, SimpleGrid, Stack, Stepper, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useDisclosure } from "@mantine/hooks";
@@ -394,6 +394,10 @@ function Wizard({ data: dataType }: { data: DataType }) {
     : a.name.endsWith("-auto") ? t("Tries several kinds on your rows and keeps the one that scores best. The safe choice when you're not sure; it takes a little longer.")
     : allowed.length > 1 ? t("The usual choice for this kind of data.") : undefined;
   const chosenArch = archs.architectures.find((a) => a.name === arch);
+  // How many rows the run learns from: fewer than the table's when they
+  // don't all fit this server's memory.
+  const plan = useRPC(TrainingService.method.estimateJob, { architecture: arch, datasetId: dataset?.id ?? "", epochs: 0 }, { enabled: !!arch && !!dataset?.id, retry: false });
+  const keep = plan.data?.memory?.keep ?? 0n;
   const earlier = models.models.filter((m) => m.architecture === arch);
   const picked = !!tpl && !!dataset && dataset.architectures.includes(tpl.architecture);
   const busy = createDataset.isPending || checkDataset.isPending;
@@ -798,11 +802,13 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 )}
               </Stack>
             )}
-            {dataset && arch && <RunEstimate architecture={arch} datasetId={dataset.id} epochs={chosenArch?.learned ? 0 : Math.max(0, Math.round(Number(chosenEpochs) || 0))} />}
+            {dataset && arch && <RunEstimate architecture={arch} datasetId={dataset.id} epochs={chosenArch?.learned ? 0 : Math.max(0, Math.round(Number(chosenEpochs) || 0))}
+              titleOf={(n) => archs.architectures.find((a) => a.name === n)?.title ?? n}
+              onPick={(n) => { setArch(n); setTouched(true); }} />}
             <Text size="sm" c="dimmed" mt="md">
               {t("{name} will learn from {rows} examples {how}{repeat}.", {
                 name: name || t("The model"),
-                rows: dataset?.rows.toLocaleString(),
+                rows: (keep > 0n ? keep : dataset?.rows)?.toLocaleString(),
                 how: chosenArch?.learned ? t("in one go") : t("over {chosenEpochs} passes", { chosenEpochs }),
                 repeat: fromQuery && repeat !== "0" ? t(", then keep learning {n1}{n2}", { n1: repeatChoices.find((c) => c.value === repeat)!.label.toLowerCase(), n2: waitRows > 0 ? t(" once {n1} new rows are in", { n1: waitRows.toLocaleString() }) : "" }) : "",
               })}{" "}{archive ? t("When it's done you can try it with one photo, or send it new ones from your apps.") : t("When it's done you can try it with one row, or send it new ones from your apps.")}{" "}{t("You can stop it any time and pick up later.")}</Text>
