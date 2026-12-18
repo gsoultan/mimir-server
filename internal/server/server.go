@@ -18,10 +18,12 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -326,15 +328,11 @@ func uiHandler(ui fs.FS) http.Handler {
 		default:
 			w.Header().Set("Cache-Control", "no-cache")
 		}
-		// The browser runtime is large; send its gzipped copy to browsers
-		// that take one.
-		if path.Ext(name) == ".wasm" && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-			if _, err := fs.Stat(ui, name+".gz"); err == nil {
-				w.Header().Set("Content-Encoding", "gzip")
-				w.Header().Set("Content-Type", "application/wasm")
-				w.Header().Add("Vary", "Accept-Encoding")
-				name += ".gz"
-			}
+		// The build stores Brotli and gzip copies of the app's scripts and
+		// styles (web/scripts/compress.ts) and of the browser runtime
+		// (scripts/wasm.sh). Send the smallest copy the browser takes.
+		if name != "index.html" {
+			name = precompressed(ui, w, r, name)
 		}
 		r2 := r.Clone(r.Context())
 		r2.URL.Path = "/" + name
@@ -397,4 +395,57 @@ func logRequests(next http.Handler, log *slog.Logger) http.Handler {
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 		)
 	})
+}
+
+// encodings lists the stored copies uiHandler can send, smallest first.
+var encodings = []struct{ token, ext string }{{"br", ".br"}, {"gzip", ".gz"}}
+
+// precompressed returns the stored copy of name the request accepts, with
+// its encoding headers set, or name itself when there is none.
+func precompressed(ui fs.FS, w http.ResponseWriter, r *http.Request, name string) string {
+	accepted := acceptedEncodings(r.Header.Get("Accept-Encoding"))
+	stored := false
+	for _, e := range encodings {
+		if _, err := fs.Stat(ui, name+e.ext); err != nil {
+			continue
+		}
+		stored = true
+		if !accepted[e.token] {
+			continue
+		}
+		ctype := mime.TypeByExtension(path.Ext(name))
+		if ctype == "" {
+			ctype = "application/octet-stream"
+		}
+		w.Header().Set("Content-Type", ctype)
+		w.Header().Set("Content-Encoding", e.token)
+		w.Header().Add("Vary", "Accept-Encoding")
+		return name + e.ext
+	}
+	// With a stored copy, the answer depends on Accept-Encoding even when
+	// the plain file goes out.
+	if stored {
+		w.Header().Add("Vary", "Accept-Encoding")
+	}
+	return name
+}
+
+// acceptedEncodings reads an Accept-Encoding header into the codings it
+// allows, leaving out any it refuses with q=0.
+func acceptedEncodings(header string) map[string]bool {
+	out := map[string]bool{}
+	for part := range strings.SplitSeq(header, ",") {
+		token, params, _ := strings.Cut(part, ";")
+		token = strings.ToLower(strings.TrimSpace(token))
+		if token == "" {
+			continue
+		}
+		if v, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(params)), "q="); ok {
+			if q, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && q == 0 {
+				continue
+			}
+		}
+		out[token] = true
+	}
+	return out
 }

@@ -1,5 +1,3 @@
-import { id } from "./id";
-
 // The web app's languages. English is the source: every piece of text in the
 // code is written in English and wrapped in t(), and that English text is the
 // key other languages are looked up by. Text a language has no entry for
@@ -9,7 +7,8 @@ import { id } from "./id";
 // that change: t("Try {name}", { name: model.name }). Then add its
 // translation to id.ts; `bun run i18n:check` lists text still missing one.
 //
-// To add a language: copy id.ts, translate it, and list it below.
+// To add a language: copy id.ts, translate it, list it below and load it
+// in loadLanguage.
 
 export type Lang = "en" | "id";
 
@@ -18,7 +17,10 @@ export const languages: { value: Lang; label: string }[] = [
   { value: "id", label: "Bahasa Indonesia" },
 ];
 
-const catalogs: Record<Lang, Record<string, string>> = { en: {}, id };
+// catalog holds the chosen language's text. English needs none, so only
+// people reading another language download its file; loadLanguage fetches
+// it before the app starts.
+let catalog: Record<string, string> = {};
 
 const storageKey = "mimir.lang";
 
@@ -59,10 +61,17 @@ export function setLang(next: Lang) {
   location.reload();
 }
 
+// loadLanguage fetches the chosen language's text. main.tsx awaits it
+// before loading the rest of the app, so text translated when a module
+// loads, such as a list outside a component, is already in that language.
+export async function loadLanguage() {
+  if (lang === "id") catalog = (await import("./id")).id;
+}
+
 // t translates English text into the chosen language and fills in {name}
 // placeholders from vars.
 export function t(text: string, vars?: Record<string, string | number | bigint | undefined | null>): string {
-  const out = catalogs[lang][text] || text;
+  const out = catalog[text] || text;
   if (!vars) return out;
   return out.replace(/\{(\w+)\}/g, (whole, name: string) => (name in vars ? String(vars[name] ?? "") : whole));
 }

@@ -1,47 +1,24 @@
-import "@fontsource-variable/bricolage-grotesque";
-import "@fontsource-variable/figtree";
-import "./styles.css";
-import "./zod-config";
+import { loadLanguage } from "./i18n";
 
-import { TransportProvider } from "@connectrpc/connect-query";
-import { MantineProvider } from "@mantine/core";
-import { Notifications } from "@mantine/notifications";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createRouter, RouterProvider } from "@tanstack/react-router";
-import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
-
-import { transport } from "./api/client";
-import { routeTree } from "./routeTree.gen";
-import { resolver, theme } from "./theme";
-
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 10_000, retry: 1 } },
-});
-
-const router = createRouter({
-  routeTree,
-  context: { queryClient },
-  defaultPreload: "intent",
-  defaultPreloadStaleTime: 0,
-  scrollRestoration: true,
-});
-
-declare module "@tanstack/react-router" {
-  interface Register {
-    router: typeof router;
+// After a new version is out, a tab still running the old one can ask for a
+// page file the server no longer has. Reload once onto the new version
+// instead of showing a broken page; the stamp stops a reload loop if the
+// file is missing for another reason.
+window.addEventListener("vite:preloadError", (event) => {
+  const key = "mimir.reloaded";
+  try {
+    const last = Number(sessionStorage.getItem(key) ?? 0);
+    if (Date.now() - last < 10_000) return;
+    sessionStorage.setItem(key, String(Date.now()));
+  } catch {
+    // Without storage, reloading could loop; let the error page show.
+    return;
   }
-}
+  event.preventDefault();
+  location.reload();
+});
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <MantineProvider theme={theme} cssVariablesResolver={resolver} defaultColorScheme="auto">
-      <Notifications position="top-center" />
-      <TransportProvider transport={transport}>
-        <QueryClientProvider client={queryClient}>
-          <RouterProvider router={router} />
-        </QueryClientProvider>
-      </TransportProvider>
-    </MantineProvider>
-  </StrictMode>,
-);
+// The language's text comes first, then the app, so every piece of text is
+// translated from the start.
+await loadLanguage();
+await import("./app");
