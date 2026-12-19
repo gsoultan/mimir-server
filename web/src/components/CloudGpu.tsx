@@ -54,7 +54,7 @@ const STATES: Record<string, { label: string; color: string }> = {
   failed: { label: t("Didn't start"), color: "red" },
 };
 
-type Form = { enabled: boolean; provider: string; tokenId: string; tokenSecret: string; gpu: string; region: string; sshKey: string; consoleUrl: string; idleMinutes: number; maxHours: number; capacity: number; programUrl: string };
+type Form = { enabled: boolean; provider: string; tokenId: string; tokenSecret: string; gpu: string; region: string; sshKey: string; consoleUrl: string; idleMinutes: number; maxHours: number; capacity: number; machines: number; programUrl: string };
 
 const formOf = (g: Gpu | undefined): Form => ({
   enabled: g?.enabled ?? false,
@@ -68,6 +68,7 @@ const formOf = (g: Gpu | undefined): Form => ({
   idleMinutes: g?.idleMinutes || 5,
   maxHours: g?.maxHours || 6,
   capacity: g?.capacity || 1,
+  machines: g?.machines || 1,
   programUrl: g?.programUrl ?? "",
 });
 
@@ -147,7 +148,9 @@ export function CloudGpu() {
         <Text size="sm" c="dimmed">{t("When a training run waits that nothing here takes, the console starts a machine with a GPU on")}{" "}<Anchor href={help.site} target="_blank" rel="noreferrer">{name}</Anchor>{t(", trains there, and removes it once it has had nothing to do for a few minutes, so you pay only while it trains. The models it trains are answered by your other workers, which get the new weights with the next question.")}</Text>
         {g?.state === "asleep" && <Text size="sm">{t("Nothing is waiting for it. It starts when a run waits.")}</Text>}
         {g?.state === "starting" && <Text size="sm">{t("Starting on")}{" "}{savedName}{g.stateTime ? `, ${ago(g.stateTime)}` : ""}{t(". A machine takes from one to a few minutes to boot and join.")}</Text>}
-        {g?.state === "running" && <Text size="sm">{t("Running and training. It shows as")}{" "}<b>{t("Rented GPU")}</b>{" "}{t("under Workers above.")}</Text>}
+        {g?.state === "running" && (g.running > 1
+          ? <Text size="sm">{t("{n} machines are running and training. They show as Rented GPU, Rented GPU 2 and so on under Workers above.", { n: g.running })}</Text>
+          : <Text size="sm">{t("Running and training. It shows as")}{" "}<b>{t("Rented GPU")}</b>{" "}{t("under Workers above.")}</Text>)}
         {g?.state === "failed" && <Alert color="red" icon={<IconAlertCircle />}>{g.error}</Alert>}
         {live && (
           <Group>
@@ -182,6 +185,9 @@ export function CloudGpu() {
               <NumberInput label={t("Runs at once")} min={1} max={16} value={form.capacity} onChange={(v) => set({ capacity: Number(v) || 1 })} />
             </SimpleGrid>
             <Hint>{t("It waits this long for more runs before stopping. A run still going when a machine reaches its limit resumes on a new one. Runs at once share the one GPU.")}</Hint>
+            <Select label={t("Machines at once")} className="max-w-xs" allowDeselect={false} value={String(form.machines)} onChange={(v) => set({ machines: Number(v) || 1 })}
+              data={Array.from({ length: 16 }, (_, i) => i + 1).map((k) => ({ value: String(k), label: k === 1 ? t("One machine") : t("Up to {k} machines", { k }) }))} />
+            <Hint>{t("A run split between several workers under its expert settings starts a machine for each worker it lacks, up to this many, and they train it together. Every other run uses one machine. Each machine is billed while it runs.")}</Hint>
             <Anchor component="button" type="button" size="sm" style={{ alignSelf: "flex-start" }} onClick={() => setAdvanced((a) => !a)}>{advanced ? t("Hide") : t("Where the GPU gets mimir-server")}</Anchor>
             <Collapse expanded={advanced}>
               <TextInput label={t("Download address")} placeholder="https://…/mimir-server" value={form.programUrl} onChange={(e) => set({ programUrl: e.currentTarget.value })}

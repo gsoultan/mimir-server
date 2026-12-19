@@ -103,7 +103,7 @@ type Service struct {
 	Pool *cluster.Pool
 	// GPU rents a GPU for training runs that wait; nil means
 	// this server doesn't.
-	GPU   *gpucloud.Launcher
+	GPU   *gpucloud.Fleet
 	gpuMu sync.Mutex // serialises changes to the rented GPU's setting
 	// ConsolePin is the fingerprint of the console's own TLS key, put in
 	// join tokens so workers check they reached this console. Empty when
@@ -279,6 +279,7 @@ func archProto(a arch.Architecture) *mimirv1.Architecture {
 		DaysOff:     a.DaysOff,
 		Splits:      training.Splittable(a),
 		SplitRows:   int32(training.SplitFrom(a)),
+		Shares:      a.Learner != nil && a.Learner.Shares,
 	}
 }
 

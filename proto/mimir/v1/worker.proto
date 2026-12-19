@@ -493,6 +493,11 @@ message CloudGpu {
   string state = 12;
   google.protobuf.Timestamp state_time = 13;
   string error = 14;
+  // machines is the most GPUs rented at once, from 1 to 16: a run split
+  // between several workers starts one for each worker it lacks.
+  int32 machines = 18;
+  // running is how many rented machines are starting or running now.
+  int32 running = 19;
 }
 
 message GetCloudGpuRequest {}
@@ -536,6 +541,8 @@ message UpdateCloudGpuRequest {
   int32 max_hours = 7;
   int32 capacity = 8;
   string program_url = 9;
+  // machines is the most GPUs rented at once, from 1 to 16; 0 is 1.
+  int32 machines = 13;
 }
 
 message UpdateCloudGpuResponse {

@@ -69,6 +69,11 @@ type Learner struct {
 	// SplitRows, when above 0, is the fewest rows a table needs before
 	// Merge splits it between workers, in place of the usual.
 	SplitRows int
+	// Shares says FitColumns grows one model with the other workers of
+	// Inputs.Group, as boosted trees do from the sums of every worker's
+	// rows: each gets the whole model, so nothing is merged, and the
+	// model is the one a single worker would learn from all the rows.
+	Shares bool
 }
 
 // Task returns what a model of a answers, as package tabular names it.
@@ -93,11 +98,42 @@ const boostAll = 200_000
 // boostRows returns the options for boosting n rows: on a bigger table
 // each tree learns from a random half of them, as LightGBM's bagging
 // does, which halves the time and on so many rows costs no accuracy.
-func boostRows(n int) []tree.Option {
+func boostRows(n int, in Inputs) []tree.Option {
+	if in.Group != nil {
+		n *= max(in.Parts, 1) // the rows of every worker of the group
+	}
 	if n <= boostAll {
 		return nil
 	}
 	return []tree.Option{tree.Subsample(0.5)}
+}
+
+// boostValidation holds back some of d's rows to stop boosting once more
+// trees no longer help them, as early stopping does, on a table of 50
+// rows or more. In a group each worker holds back some of its own, and
+// the trees stop when they no longer help any's; Shared shares the rest.
+func boostValidation(d tabular.Data, in Inputs) (train tabular.Data, opts []tree.Option) {
+	train = d
+	rows := d.Rows()
+	if in.Group != nil {
+		rows *= max(in.Parts, 1)
+	}
+	if rows >= 50 {
+		var val tabular.Data
+		train, val = d.Split(holdBack, 7)
+		opts = append(opts, tree.Validation(val, 50))
+	}
+	if in.Group != nil {
+		opts = append(opts, tree.Shared(in.Group))
+	}
+	return train, opts
+}
+
+// sharing makes l grow one model with the other workers of a group (see
+// Learner.Shares).
+func sharing(l *Learner) *Learner {
+	l.Shares = true
+	return l
 }
 
 func shapeJSON(v any) (string, error) {
@@ -197,10 +233,10 @@ func merging(l *Learner, merge func([]nn.Module, []float64) (nn.Module, string, 
 	return l
 }
 
-var boosting = merging(withColumns(
+var boosting = sharing(merging(withColumns(
 	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
 		opts := []tree.Option{tree.Trees(boostTrees), tree.LearningRate(0.05), tree.MinLeaf(5)}
-		opts = append(opts, boostRows(d.Rows())...)
+		opts = append(opts, boostRows(d.Rows(), in)...)
 		opts = append(opts, categoryOption(in.Columns, d)...)
 		rules, err := monotone(in, d, classes)
 		if err != nil {
@@ -213,26 +249,22 @@ var boosting = merging(withColumns(
 		if progress != nil {
 			opts = append(opts, tree.Progress(progress))
 		}
-		train := d
-		if d.Rows() >= 50 {
-			var val tabular.Data
-			train, val = d.Split(holdBack, 7)
-			opts = append(opts, tree.Validation(val, 50))
-		}
+		train, more := boostValidation(d, in)
+		opts = append(opts, more...)
 		m, err := tree.GradientBoosting(ctx, train, task, opts...)
 		if err != nil {
 			return nil, "", err
 		}
 		s, err := shapeJSON(m.Shape())
 		return m.Module(), s, err
-	}, buildTree), mergeTrees)
+	}, buildTree), mergeTrees))
 
 // xgboost learns boosted trees with XGBoost's own default settings, read
 // as XGBoost parameters: a learning rate of 0.3, trees 6 deep, an L2
 // penalty of 1 on leaf values and 255 bins a column. Early stopping on
 // held-back rows picks the number of trees, as XGBoost's
 // early_stopping_rounds does.
-var xgboost = merging(withColumns(
+var xgboost = sharing(merging(withColumns(
 	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
 		params := map[string]any{"objective": "reg:squarederror", "n_estimators": boostTrees}
 		switch {
@@ -250,26 +282,22 @@ var xgboost = merging(withColumns(
 		if progress != nil {
 			opts = append(opts, tree.Progress(progress))
 		}
-		train := d
-		if d.Rows() >= 50 {
-			var val tabular.Data
-			train, val = d.Split(holdBack, 7)
-			opts = append(opts, tree.Validation(val, 50))
-		}
+		train, more := boostValidation(d, in)
+		opts = append(opts, more...)
 		m, err := tree.XGBoost(ctx, train, params, opts...)
 		if err != nil {
 			return nil, "", err
 		}
 		s, err := shapeJSON(m.Shape())
 		return m.Module(), s, err
-	}, buildTree), mergeTrees)
+	}, buildTree), mergeTrees))
 
 // counts learns a number that is never below 0 and often 0, such as
 // orders a week or a claim's cost, with boosted trees on its log: Poisson
 // for whole numbers, Tweedie for amounts. A plain number model can
 // answer below 0 for such numbers, and is pulled about by the few large
 // ones.
-var counts = merging(withColumns(
+var counts = sharing(merging(withColumns(
 	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
 		whole, any := true, false
 		for _, y := range d.Y {
@@ -287,7 +315,7 @@ var counts = merging(withColumns(
 			loss = tree.Poisson()
 		}
 		opts := []tree.Option{tree.Trees(boostTrees), tree.LearningRate(0.05), tree.MinLeaf(5), tree.Loss(loss)}
-		opts = append(opts, boostRows(d.Rows())...)
+		opts = append(opts, boostRows(d.Rows(), in)...)
 		opts = append(opts, categoryOption(in.Columns, d)...)
 		rules, err := monotone(in, d, 0)
 		if err != nil {
@@ -297,19 +325,15 @@ var counts = merging(withColumns(
 		if progress != nil {
 			opts = append(opts, tree.Progress(progress))
 		}
-		train := d
-		if d.Rows() >= 50 {
-			var val tabular.Data
-			train, val = d.Split(holdBack, 7)
-			opts = append(opts, tree.Validation(val, 50))
-		}
+		train, more := boostValidation(d, in)
+		opts = append(opts, more...)
 		m, err := tree.GradientBoosting(ctx, train, tabular.Regression, opts...)
 		if err != nil {
 			return nil, "", err
 		}
 		s, err := shapeJSON(m.Shape())
 		return m.Module(), s, err
-	}, buildTree), mergeTrees)
+	}, buildTree), mergeTrees))
 
 // countPower is the Tweedie power for amounts: midway between Poisson
 // counts and amounts that are never 0, which suits most.

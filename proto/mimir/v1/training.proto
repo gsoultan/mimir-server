@@ -1328,6 +1328,37 @@ message EstimateJobResponse {
   int64 rows = 2;
   // memory says whether the run fits this server's memory.
   MemoryPlan memory = 3;
+  // splits guess how long the run takes split between 2 to 16 workers,
+  // and between 2 to 16 rented GPU machines, against one of them. Empty
+  // for a model type that can't be split, or with nothing to guess from.
+  repeated SplitEstimate splits = 4;
+}
+
+// SplitEstimate is a guess of how long a run takes split between several
+// workers or rented GPU machines, against one of them.
+message SplitEstimate {
+  // where is "worker" for the connected workers and "cloud" for rented
+  // GPU machines; workers is how many the run is split between.
+  string where = 1;
+  int32 workers = 2;
+  // seconds is about how long the run takes on them; alone_seconds is on
+  // the fastest one of them by itself.
+  int64 seconds = 3;
+  int64 alone_seconds = 4;
+  // cost_usd is about what all the rented machines cost together for
+  // that time, start included; alone_cost_usd is for one machine. 0 for
+  // workers, or when the price isn't known.
+  double cost_usd = 5;
+  double alone_cost_usd = 6;
+  // connected is how many workers that can take this run in a group are
+  // connected now, rented ones left out; 0 for "cloud".
+  int32 connected = 7;
+  // rough says the guess assumes more workers like the ones that have
+  // run this type, because fewer of them have.
+  bool rough = 8;
+  // measured says how well this type splits comes from this team's
+  // earlier split runs of it, not from a general figure.
+  bool measured = 9;
 }
 
 // MemoryPlan is how much memory a run on this server would take.
@@ -1342,6 +1373,11 @@ message MemoryPlan {
   // fit_all names the model types for this table that would learn from
   // every row here, lightest first, when this one can't.
   repeated string fit_all = 4;
+  // split_workers is the fewest workers, each with have of memory, that
+  // would together learn from every row when the run is split between
+  // them, each holding its share of the rows. 0 when they all fit, the
+  // type can't be split, or even MaxGroupWorkers would not be enough.
+  int32 split_workers = 5;
 }
 
 // JobEstimate is a guess of how long a run takes in one place.
@@ -1359,6 +1395,19 @@ message JobEstimate {
   // how this place compares with the others on other model types.
   int32 runs = 5;
   bool rough = 6;
+  // cpus, memory_bytes and chip are the machine's, as it reported them:
+  // its cores, the memory a run there may use, and its processor family
+  // ("amd64", "arm64"); 0 or empty when not known, as for a worker that
+  // is offline.
+  int32 cpus = 7;
+  int64 memory_bytes = 8;
+  string chip = 9;
+  // keep is how many rows a run there learns from when they don't all
+  // fit its memory; 0 when they all fit. seconds is for those rows.
+  int64 keep = 10;
+  // by_hardware says no run of this type has finished there, so the
+  // guess is scaled from another machine's runs by their cores and chips.
+  bool by_hardware = 11;
 }
 
 message CancelJobRequest {
