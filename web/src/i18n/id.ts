@@ -3810,7 +3810,6 @@ export const id: Record<string, string> = {
   "A rougher guess is for a place that hasn't run this type yet, scaled from how it compares on other types.": "Tebakan lebih kasar untuk tempat yang belum pernah melatih jenis ini, dihitung dari perbandingannya pada jenis lain.",
   "The GPU cost includes a few minutes for the machine to start.": "Biaya GPU sudah termasuk beberapa menit untuk menyalakan mesinnya.",
   "about {time}": "sekitar {time}",
-  "under a minute": "kurang dari semenit",
   "This model's type isn't available on this server anymore.": "Jenis model ini sudah tidak tersedia di server ini.",
   "Models in your own code run on the workers that have it, not on their own.": "Model dalam kode Anda sendiri berjalan di worker yang memiliki kodenya, tidak bisa berjalan sendiri.",
   "This kind of model runs on the server only for now.": "Jenis model ini untuk sementara hanya berjalan di server.",
@@ -5974,4 +5973,6 @@ export const id: Record<string, string> = {
   "{k} machines is the best value here: {pct}% less time. Past that, each extra machine saves little time but still costs its own hours and its few minutes to start.": "{k} mesin paling sepadan di sini: hemat {pct}% waktu. Lebih dari itu, tiap mesin tambahan hanya sedikit menghemat waktu tapi tetap ditagih jamnya sendiri dan beberapa menit untuk menyala.",
   "One machine is the best value here: more machines would save little time but cost more in all.": "Satu mesin paling sepadan di sini: mesin tambahan hanya sedikit menghemat waktu tapi total biayanya lebih mahal.",
   "This is a rougher guess, scaled from how the rented GPU compares on other model types.": "Ini perkiraan yang lebih kasar, dihitung dari perbandingan GPU sewaan pada jenis model lain.",
+  "a few seconds": "beberapa detik",
+  "about {n} seconds": "sekitar {n} detik",
 };
