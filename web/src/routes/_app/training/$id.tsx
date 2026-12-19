@@ -102,7 +102,7 @@ function Run() {
       title={j.name}
       crumbs={[{ label: t("Training"), to: "/training" }, { label: j.name }]}
       badge={<StatusPill tone={jobTone[j.status]}>{statusWord[j.status]}</StatusPill>}
-      intro={<>{arch?.title ?? j.architecture}{" "}{t("learning from")}{" "}{j.datasetName || t("deleted examples")}{j.worker && t(" on worker {worker}", { worker: j.worker })}{" "}{t("· started by")}{" "}{j.createdBy} {ago(j.createTime)}</>}
+      intro={<>{arch?.title ?? j.architecture}{" "}{t("learning from")}{" "}{j.datasetName || t("deleted examples")}{j.worker && (j.worker.includes(", ") ? t(" on workers {workers}", { workers: j.worker }) : t(" on worker {worker}", { worker: j.worker }))}{" "}{t("· started by")}{" "}{j.createdBy} {ago(j.createTime)}</>}
       actions={
         <Group gap="xs">
           {active(j) && <Button variant="default" loading={cancel.isPending} onClick={() => cancel.mutate({ id })}>{t("Stop")}</Button>}

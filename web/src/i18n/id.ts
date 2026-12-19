@@ -2172,6 +2172,7 @@ export const id: Record<string, string> = {
   "Run deleted.": "Pelatihan dihapus.",
   "learning from": "belajar dari",
   " on worker {worker}": " di worker {worker}",
+  " on workers {workers}": " di worker {workers}",
   "· started by": "· dimulai oleh",
   "Resume": "Lanjutkan",
   "Keeps learning {repeatSeconds}": "Terus belajar {repeatSeconds}",
