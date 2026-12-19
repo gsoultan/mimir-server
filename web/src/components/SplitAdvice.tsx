@@ -24,7 +24,7 @@ export function WorkerAdvice({ e }: { e: SplitEstimate }) {
   if (pct < 5) {
     return (
       <Text size="xs" c="orange.8">
-        {t("On {k} workers it would take {time}, no quicker than {alone} on the fastest one alone, because the run waits for its slowest worker. One worker is the better choice here.", { k: e.workers, time: roughly(e.seconds), alone: roughly(e.aloneSeconds) })}
+        {t("On {k} workers it would take {time}, no quicker than {alone} on one. Keeping the workers in step, and waiting for the slowest, costs as much as splitting saves here, so one worker is the better choice.", { k: e.workers, time: roughly(e.seconds), alone: roughly(e.aloneSeconds) })}
         {rough}
       </Text>
     );
