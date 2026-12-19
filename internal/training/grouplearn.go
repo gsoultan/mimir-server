@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/gsoultan/mimir/io/mim"
 	"github.com/gsoultan/mimir/nn"
@@ -110,7 +111,10 @@ func (t Task) learnsShared() bool {
 // training Group, which averages: a member's sum is the mean times the
 // group's size. The numbers travel as float32, a chunk at a time; every
 // member gets the same sums back, so they all grow the same trees.
-type treeGroup struct{ g Group }
+type treeGroup struct {
+	g   Group
+	buf []float32 // reused for every sum
+}
 
 // groupError is a group's failure to share sums: the group's, not the
 // table's.
@@ -119,12 +123,13 @@ type groupError struct{ err error }
 func (e groupError) Error() string { return e.err.Error() }
 func (e groupError) Unwrap() error { return e.err }
 
-func (tg treeGroup) Rank() int { return tg.g.Rank() }
-func (tg treeGroup) Size() int { return tg.g.Size() }
+func (tg *treeGroup) Rank() int { return tg.g.Rank() }
+func (tg *treeGroup) Size() int { return tg.g.Size() }
 
-func (tg treeGroup) Sum(ctx context.Context, v []float64) error {
+func (tg *treeGroup) Sum(ctx context.Context, v []float64) error {
 	size := float64(tg.g.Size())
-	buf := make([]float32, min(len(v), gatherChunk))
+	buf := slices.Grow(tg.buf[:0], min(len(v), gatherChunk))
+	tg.buf = buf
 	for at := 0; at < len(v); at += gatherChunk {
 		part := v[at:min(at+gatherChunk, len(v))]
 		buf = buf[:len(part)]

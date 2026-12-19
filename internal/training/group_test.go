@@ -29,13 +29,14 @@ import (
 type localGroup struct {
 	size int
 	mu   sync.Mutex
-	all  []*meanRound // every round so far
+	all  []*meanRound // every round so far; nil once every member took it
 }
 
 type meanRound struct {
 	sum    []float64
 	weight float64
 	got    int
+	taken  int
 	done   chan struct{}
 	out    []float32
 }
@@ -64,7 +65,8 @@ func (m *member) Mean(ctx context.Context, values []float32, weight float64) ([]
 	for len(g.all) <= m.n {
 		g.all = append(g.all, &meanRound{done: make(chan struct{})})
 	}
-	r := g.all[m.n]
+	idx := m.n
+	r := g.all[idx]
 	m.n++
 	if r.sum == nil {
 		r.sum = make([]float64, len(values))
@@ -79,12 +81,19 @@ func (m *member) Mean(ctx context.Context, values []float32, weight float64) ([]
 		for i, v := range r.sum {
 			r.out[i] = float32(v / r.weight)
 		}
+		r.sum = nil
 		close(r.done)
 	}
 	g.mu.Unlock()
 	select {
 	case <-r.done:
-		return slices.Clone(r.out), nil
+		out := slices.Clone(r.out)
+		g.mu.Lock()
+		if r.taken++; r.taken == g.size {
+			g.all[idx] = nil // let the round go, as a real group does
+		}
+		g.mu.Unlock()
+		return out, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

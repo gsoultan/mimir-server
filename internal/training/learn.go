@@ -48,7 +48,7 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 	if t.learnsInParts() {
 		rows, in.Parts = partOf(l.Train, t.Group.Rank(), t.Group.Size()), t.Group.Size()
 		if t.learnsShared() {
-			in.Group = treeGroup{t.Group}
+			in.Group = &treeGroup{g: t.Group}
 		}
 	}
 	d, err := collect(ctx, rows)
