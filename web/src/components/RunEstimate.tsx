@@ -4,6 +4,7 @@ import { IconAlertTriangle, IconClock, IconCpu } from "@tabler/icons-react";
 
 import { TrainingService, type JobEstimate, type MemoryPlan } from "../api/gen/mimir/v1/training_pb";
 import { dollars, roughly } from "../lib/estimate";
+import { GpuMachines } from "./SplitAdvice";
 import { bytes } from "../lib/format";
 import { t } from "../i18n";
 
@@ -12,6 +13,17 @@ function where(e: JobEstimate) {
   if (e.where === "here") return t("On this server");
   if (e.where === "cloud") return e.name ? t("On a rented GPU ({name})", { name: e.name.split(" · ")[0] }) : t("On a rented GPU");
   return t("On {name}", { name: e.name });
+}
+
+// machine says what a place has to train with, as its worker or this
+// server reports it: cores, the memory a run may use, and its kind of chip.
+function machine(e: JobEstimate) {
+  const parts: string[] = [];
+  if (e.cpus > 0) parts.push(e.cpus === 1 ? t("1 core") : t("{n} cores", { n: e.cpus }));
+  if (e.memoryBytes > 0n) parts.push(t("{size} for a run", { size: bytes(e.memoryBytes) }));
+  if (e.chip === "arm64") parts.push(t("ARM chip"));
+  else if (e.chip === "amd64") parts.push(t("Intel or AMD chip"));
+  return parts.join(" · ");
 }
 
 // RunEstimate says about how long a run would take in each place it could
@@ -38,18 +50,28 @@ export function RunEstimate({ architecture, datasetId, epochs, titleOf, onPick }
       ) : (
         <Stack gap={6}>
           {data.estimates.map((e) => (
-            <Group key={`${e.where}-${e.name}`} justify="space-between" wrap="wrap" gap="xs">
-              <Text size="sm">{where(e)}{e.rough && <Text span size="xs" c="dimmed">{" · "}{t("a rougher guess")}</Text>}</Text>
-              <Text size="sm" fw={600}>
-                {e.costUsd > 0 ? t("{time}, about {cost}", { time: roughly(e.seconds), cost: dollars(e.costUsd) }) : roughly(e.seconds)}
-              </Text>
-            </Group>
+            <div key={`${e.where}-${e.name}`}>
+              <Group justify="space-between" wrap="wrap" gap="xs">
+                <Text size="sm">{where(e)}{e.rough && <Text span size="xs" c="dimmed">{" · "}{t("a rougher guess")}</Text>}</Text>
+                <Text size="sm" fw={600}>
+                  {e.costUsd > 0 ? t("{time}, about {cost}", { time: roughly(e.seconds), cost: dollars(e.costUsd) }) : roughly(e.seconds)}
+                </Text>
+              </Group>
+              {machine(e) && <Text size="xs" c="dimmed">{machine(e)}</Text>}
+              {e.keep > 0n && (
+                <Text size="xs" c="orange.8">
+                  {t("Not enough memory there for every row, so it would learn from {keep} of {rows}.", { keep: e.keep.toLocaleString(), rows: data.rows.toLocaleString() })}
+                </Text>
+              )}
+            </div>
           ))}
           <Text size="xs" c="dimmed" mt={4}>
             {t("Guessed from how long earlier runs of this type took for their number of examples.")}
-            {data.estimates.some((e) => e.rough) ? " " + t("A rougher guess is for a place that hasn't run this type yet, scaled from how it compares on other types.") : ""}
+            {data.estimates.some((e) => e.rough && !e.byHardware) ? " " + t("A rougher guess is for a place that hasn't run this type yet, scaled from how it compares on other types.") : ""}
+            {data.estimates.some((e) => e.byHardware) ? " " + t("Where this type hasn't run yet, the guess is scaled from another machine's runs by its cores and chip, so treat it as rough.") : ""}
             {data.estimates.some((e) => e.where === "cloud" && e.costUsd > 0) ? " " + t("The GPU cost includes a few minutes for the machine to start.") : ""}
           </Text>
+          <GpuMachines cloud={data.splits.filter((e) => e.where === "cloud")} />
         </Stack>
       )}
     </Card>
@@ -73,6 +95,9 @@ function Memory({ m, rows, titleOf, onPick }: { m: MemoryPlan; rows: bigint; tit
     <Alert mt="lg" maw={560} color="yellow" icon={<IconAlertTriangle />} title={t("Too many rows for this server's memory")}>
       <Stack gap="xs">
         <Text size="sm">{t("Learning from all {rows} rows would need about {need} of memory, and a run on this server may use {have}. mimir will learn from {keep} of them instead, picked so each answer keeps its share.", { rows: rows.toLocaleString(), need: bytes(m.need), have: bytes(m.have), keep: m.keep.toLocaleString() })}</Text>
+        {m.splitWorkers > 0 && (
+          <Text size="sm">{t("Or split this run between {n} workers that each have {have} for a run. Each one holds its share of the rows, so together they learn from all of them. It is seldom quicker than one bigger machine, as the workers wait for each other.", { n: m.splitWorkers, have: bytes(m.have) })}</Text>
+        )}
         {m.fitAll.length > 0 ? (
           <>
             <Text size="sm">{m.fitAll.length === 1 ? t("This kind learns from every row here:") : t("These kinds learn from every row here:")}</Text>

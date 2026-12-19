@@ -81,6 +81,41 @@ type Config struct {
 	WorkerID string `json:"worker_id,omitempty"`
 	Token    string `json:"token,omitempty"`
 	Key      string `json:"key,omitempty"`
+	// Machines is the most GPUs rented at once, from 1 to MaxMachines:
+	// a run split between several workers may start one for each. The
+	// first joins as WorkerID; More are the workers the others join as.
+	Machines int    `json:"machines,omitempty"`
+	More     []Slot `json:"more,omitempty"`
+}
+
+// Slot is the worker one more rented machine joins as: its record, its
+// join token and its private key, as Config's.
+type Slot struct {
+	WorkerID string `json:"worker_id"`
+	Token    string `json:"token"`
+	Key      string `json:"key"`
+}
+
+// MaxMachines is the most GPUs a console rents at once: as many workers
+// as one run is split between.
+const MaxMachines = 16
+
+// Slot returns the config machine i (from 0) starts with: c, joining as
+// its own worker. A machine with no worker yet has no WorkerID, and its
+// launcher waits.
+func (c Config) Slot(i int) Config {
+	if i == 0 {
+		return c
+	}
+	c.WorkerID, c.Token, c.Key = "", "", ""
+	if i-1 < len(c.More) {
+		s := c.More[i-1]
+		c.WorkerID, c.Token, c.Key = s.WorkerID, s.Token, s.Key
+	}
+	if i >= c.Machines {
+		c.Enabled = false
+	}
+	return c
 }
 
 // Defaults for a Config left at zero.
@@ -115,6 +150,9 @@ func (c Config) WithDefaults() Config {
 	if c.Capacity <= 0 {
 		c.Capacity = DefaultCapacity
 	}
+	if c.Machines <= 0 {
+		c.Machines = 1
+	}
 	return c
 }
 
@@ -146,6 +184,9 @@ func (c Config) Check() error {
 	}
 	if c.Capacity < 1 || c.Capacity > 16 {
 		return errors.New("Train between 1 and 16 runs at once.")
+	}
+	if c.Machines < 1 || c.Machines > MaxMachines {
+		return fmt.Errorf("Rent between 1 and %d machines at once.", MaxMachines)
 	}
 	if c.ProgramURL != "" {
 		if u, err := url.Parse(c.ProgramURL); err != nil || u.Scheme != "https" || u.Host == "" {
@@ -273,6 +314,8 @@ type Status struct {
 	Since   time.Time
 	Error   string
 	Machine string // the machine's id while one runs
+	// Machines, of a Fleet, is how many machines are starting or running.
+	Machines int
 }
 
 // Launcher starts a machine when training waits for one, and keeps track

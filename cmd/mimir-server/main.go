@@ -242,7 +242,7 @@ func run() error {
 		if dev := tensor.DefaultDevice(); dev.Name() != "cpu" {
 			device += ", " + dev.String()
 		}
-		err = worker.Run(ctx, worker.Config{Server: *serverURL, Token: *token, Name: *name, Device: device, Capacity: *capacity, Tasks: kind, Version: version, Log: log, DataDir: *data, Insecure: *insecure, CacheBytes: cacheBytes, Key: key, ExitWhenIdle: *exitWhenIdle, MemoryLimit: memLimit, Memory: memory, GPUs: spread}, builtin.Builtin(*data))
+		err = worker.Run(ctx, worker.Config{Server: *serverURL, Token: *token, Name: *name, Device: device, Capacity: *capacity, Tasks: kind, Version: version, Log: log, DataDir: *data, Insecure: *insecure, CacheBytes: cacheBytes, Key: key, ExitWhenIdle: *exitWhenIdle, MemoryLimit: memLimit, Memory: memory, GPUs: spread}, builtin.Builtin(*data, memory.Limit()))
 		if errors.Is(err, context.Canceled) {
 			return nil
 		}
@@ -555,7 +555,7 @@ func run() error {
 
 	// A GPU rented when training waits, if set up under
 	// Settings → Workers.
-	gpu := gpucloud.NewLauncher(map[string]gpucloud.Cloud{
+	gpu := gpucloud.NewFleet(map[string]gpucloud.Cloud{
 		gpucloud.ProviderModal:  gpucloud.NewModal(log),
 		gpucloud.ProviderAWS:    gpucloud.NewAWS(),
 		gpucloud.ProviderGCP:    gpucloud.NewGCP(),

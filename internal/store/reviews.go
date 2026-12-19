@@ -54,7 +54,7 @@ func unsure(modelID string, below float64) answer.Query {
 // yet, newest first, and how many wait in all.
 func (s *Store) ReviewQueue(ctx context.Context, modelID string, below float64, limit int) ([]Answer, int64, error) {
 	rows, err := unsure(modelID, below).
-		Order(answer.CreateTime.Desc()).
+		Order(answer.CreateTime.Desc(), answer.ID.Desc()).
 		Limit(int64(limit)).
 		All(ctx, s.ex, nil)
 	if err != nil {
@@ -81,7 +81,7 @@ func (s *Store) CheckedAnswers(ctx context.Context, modelID string, limit int) (
 		Where(answer.ModelID.Eq(modelID)).
 		Where(answer.ShadowOf.Eq("")).
 		Where(answer.FeedbackTime.IsNotNull()).
-		Order(answer.CreateTime.Desc()).
+		Order(answer.CreateTime.Desc(), answer.ID.Desc()).
 		Limit(int64(limit)).
 		All(ctx, s.ex, nil)
 	if err != nil {

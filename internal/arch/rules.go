@@ -55,8 +55,13 @@ type Inputs struct {
 	// answer it is the chance of the second label.
 	Rules map[string]int
 	// Parts, when above 1, is how many workers share the rows, each
-	// fitting a model to its share that Learner.Merge then makes one.
+	// fitting a model to its share that Learner.Merge then makes one, or,
+	// with Group, growing one model with the others.
 	Parts int
+	// Group, when set, is the workers a Learner whose Shares is set grows
+	// one model with: every member gets the whole model, the one a single
+	// worker would learn from all the rows.
+	Group tree.Group
 }
 
 // FormatRules writes rules as a JSON object of column names to "up" or

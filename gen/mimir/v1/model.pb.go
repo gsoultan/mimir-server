@@ -4480,7 +4480,10 @@ type Architecture struct {
 	// split_rows is the fewest rows a table needs before splitting a run
 	// of this shape helps, and the server splits it on its own; below it
 	// a split run may come out a little less accurate. 0 is any size.
-	SplitRows     int32 `protobuf:"varint,20,opt,name=split_rows,json=splitRows,proto3" json:"split_rows,omitempty"`
+	SplitRows int32 `protobuf:"varint,20,opt,name=split_rows,json=splitRows,proto3" json:"split_rows,omitempty"`
+	// shares says a split run of this shape grows one model from sums all
+	// its workers share, rather than joining separate models at the end.
+	Shares        bool `protobuf:"varint,21,opt,name=shares,proto3" json:"shares,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4653,6 +4656,13 @@ func (x *Architecture) GetSplitRows() int32 {
 		return x.SplitRows
 	}
 	return 0
+}
+
+func (x *Architecture) GetShares() bool {
+	if x != nil {
+		return x.Shares
+	}
+	return false
 }
 
 // Column is one column a model reads and how it becomes numbers.
@@ -7424,7 +7434,7 @@ const file_mimir_v1_model_proto_rawDesc = "" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x14\n" +
 	"\x05value\x18\x03 \x01(\x01R\x05value\"0\n" +
 	"\x14SendFeedbackResponse\x12\x18\n" +
-	"\acorrect\x18\x01 \x01(\bR\acorrect\"\x91\x04\n" +
+	"\acorrect\x18\x01 \x01(\bR\acorrect\"\xa9\x04\n" +
 	"\fArchitecture\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
@@ -7450,7 +7460,8 @@ const file_mimir_v1_model_proto_rawDesc = "" +
 	"\bdays_off\x18\x12 \x01(\bR\adaysOff\x12\x16\n" +
 	"\x06splits\x18\x13 \x01(\bR\x06splits\x12\x1d\n" +
 	"\n" +
-	"split_rows\x18\x14 \x01(\x05R\tsplitRows\"\x80\x01\n" +
+	"split_rows\x18\x14 \x01(\x05R\tsplitRows\x12\x16\n" +
+	"\x06shares\x18\x15 \x01(\bR\x06shares\"\x80\x01\n" +
 	"\x06Column\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
