@@ -555,7 +555,7 @@ func run() error {
 
 	// A GPU rented when training waits, if set up under
 	// Settings → Workers.
-	gpu := gpucloud.NewLauncher(map[string]gpucloud.Cloud{
+	gpu := gpucloud.NewFleet(map[string]gpucloud.Cloud{
 		gpucloud.ProviderModal:  gpucloud.NewModal(log),
 		gpucloud.ProviderAWS:    gpucloud.NewAWS(),
 		gpucloud.ProviderGCP:    gpucloud.NewGCP(),

@@ -785,7 +785,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
               </SimpleGrid>
               {chosenArch?.splits && workers.length > 0 && !runOn && (
                 <div className="mt-4 max-w-xl">
-                  <RunWorkers arch={chosenArch} rows={Number(keep > 0n ? keep : dataset?.rows ?? 0n)} workers={workers} value={runWorkers} onChange={setRunWorkers} />
+                  <RunWorkers arch={chosenArch} rows={Number(keep > 0n ? keep : dataset?.rows ?? 0n)} workers={workers} value={runWorkers} onChange={setRunWorkers}
+                    datasetId={dataset?.id} epochs={chosenArch?.learned ? 0 : Math.max(0, Math.round(Number(chosenEpochs) || 0))} />
                 </div>
               )}
             </Collapse>

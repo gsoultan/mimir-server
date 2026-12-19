@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,6 +33,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/gpucloud"
 	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/training"
 	"github.com/gsoultan/mimir-server/worker"
 )
 
@@ -76,9 +78,24 @@ func (s *Service) saveCloudGPU(ctx context.Context, c gpucloud.Config) error {
 	return s.store.SetSetting(ctx, KeyCloudGPU, string(b))
 }
 
-// cloudGPUWorker reports whether id is the rented GPU's worker.
+// cloudGPUWorker reports whether id is a rented GPU's worker.
 func (s *Service) cloudGPUWorker(id string) bool {
-	return s.GPU != nil && id != "" && s.GPU.Config().WorkerID == id
+	return s.GPU != nil && id != "" && slices.Contains(rentedWorkers(s.GPU.Config()), id)
+}
+
+// rentedWorkers returns the workers c's machines join as, machine 0's
+// first.
+func rentedWorkers(c gpucloud.Config) []string {
+	var out []string
+	if c.WorkerID != "" {
+		out = append(out, c.WorkerID)
+	}
+	for _, m := range c.More {
+		if m.WorkerID != "" {
+			out = append(out, m.WorkerID)
+		}
+	}
+	return out
 }
 
 func (s *Service) cloudGPUProto(c gpucloud.Config) *mimirv1.CloudGpu {
@@ -86,11 +103,11 @@ func (s *Service) cloudGPUProto(c gpucloud.Config) *mimirv1.CloudGpu {
 		Enabled: c.Enabled, Provider: c.Provider, TokenId: c.TokenID, HasTokenSecret: c.TokenSecret != "",
 		Gpu: c.GPU, Region: c.Region, SshKey: c.SSHKey, ConsoleUrl: c.ConsoleURL, IdleMinutes: int32(c.IdleMinutes), MaxHours: int32(c.MaxHours),
 		Capacity: int32(c.Capacity), ProgramUrl: c.ProgramURL, CanServeProgram: canServeProgram(), WorkerId: c.WorkerID,
-		State: gpucloud.StateOff,
+		State: gpucloud.StateOff, Machines: int32(c.Machines),
 	}
 	if s.GPU != nil {
 		st := s.GPU.Status()
-		pc.State, pc.Error = st.State, st.Error
+		pc.State, pc.Error, pc.Running = st.State, st.Error, int32(st.Machines)
 		if !st.Since.IsZero() {
 			pc.StateTime = timestamppb.New(st.Since)
 		}
@@ -153,6 +170,7 @@ func (s *Service) UpdateCloudGpu(ctx context.Context, req *connect.Request[mimir
 	c.ConsoleURL = strings.TrimRight(strings.TrimSpace(m.GetConsoleUrl()), "/")
 	c.IdleMinutes, c.MaxHours, c.Capacity = int(m.GetIdleMinutes()), int(m.GetMaxHours()), int(m.GetCapacity())
 	c.ProgramURL = strings.TrimSpace(m.GetProgramUrl())
+	c.Machines = int(m.GetMachines())
 	c = c.WithDefaults()
 	if err := c.Check(); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
@@ -164,6 +182,9 @@ func (s *Service) UpdateCloudGpu(ctx context.Context, req *connect.Request[mimir
 		if c, err = s.ensureCloudGPUWorker(ctx, c, p.Actor()); err != nil {
 			return nil, err
 		}
+		if c, err = s.ensureMoreGPUWorkers(ctx, c, p.Actor()); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.saveCloudGPU(ctx, c); err != nil {
 		return nil, s.internal(ctx, err)
@@ -173,6 +194,9 @@ func (s *Service) UpdateCloudGpu(ctx context.Context, req *connect.Request[mimir
 	if c.Enabled {
 		pr, _ := gpucloud.ProviderByID(c.Provider)
 		what = "rents a " + c.GPU + " on " + pr.Name + " when training waits; stops after " + strconv.Itoa(c.IdleMinutes) + " idle minutes"
+		if c.Machines > 1 {
+			what += "; up to " + strconv.Itoa(c.Machines) + " at once for a run split between workers"
+		}
 	}
 	s.audit(ctx, p.Actor(), "settings.cloud_gpu", "", what)
 	if s.KickTraining != nil {
@@ -194,27 +218,66 @@ func (s *Service) ensureCloudGPUWorker(ctx context.Context, c gpucloud.Config, a
 			return c, s.internal(ctx, err)
 		}
 	}
+	slot, err := s.newRentedWorker(ctx, CloudGPUWorkerName, actor)
+	if err != nil {
+		return c, err
+	}
+	c.WorkerID, c.Token, c.Key = slot.WorkerID, slot.Token, slot.Key
+	return c, nil
+}
+
+// ensureMoreGPUWorkers makes the workers machines 1 to c.Machines-1 join
+// as, each its own, unless it has one already. A worker since removed is
+// made again.
+func (s *Service) ensureMoreGPUWorkers(ctx context.Context, c gpucloud.Config, actor string) (gpucloud.Config, error) {
+	more := slices.Clone(c.More)
+	for i := range c.Machines - 1 {
+		if i < len(more) && more[i].WorkerID != "" && more[i].Token != "" && more[i].Key != "" {
+			_, err := s.store.GetWorker(ctx, more[i].WorkerID)
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, store.ErrNotFound) {
+				return c, s.internal(ctx, err)
+			}
+		}
+		slot, err := s.newRentedWorker(ctx, CloudGPUWorkerName+" "+strconv.Itoa(i+2), actor)
+		if err != nil {
+			return c, err
+		}
+		for len(more) <= i {
+			more = append(more, gpucloud.Slot{})
+		}
+		more[i] = slot
+	}
+	c.More = more
+	return c, nil
+}
+
+// newRentedWorker makes a worker a rented GPU joins as: a token, and a
+// key the console makes and records now, so every machine started for it
+// is the same worker.
+func (s *Service) newRentedWorker(ctx context.Context, name, actor string) (gpucloud.Slot, error) {
 	secret, hash, err := auth.NewToken(WorkerPrefix)
 	if err != nil {
-		return c, s.internal(ctx, err)
+		return gpucloud.Slot{}, s.internal(ctx, err)
 	}
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		return c, s.internal(ctx, err)
+		return gpucloud.Slot{}, s.internal(ctx, err)
 	}
-	w, err := s.store.CreateWorker(ctx, store.Worker{Name: CloudGPUWorkerName, CreatedBy: actor}, hash)
+	w, err := s.store.CreateWorker(ctx, store.Worker{Name: name, CreatedBy: actor}, hash)
 	if err != nil {
-		return c, s.internal(ctx, err)
+		return gpucloud.Slot{}, s.internal(ctx, err)
 	}
 	if _, err := s.store.SetWorkerKey(ctx, w.ID, pub); err != nil {
-		return c, s.internal(ctx, err)
+		return gpucloud.Slot{}, s.internal(ctx, err)
 	}
 	if err := s.store.SetWorkerTasks(ctx, w.ID, "train"); err != nil {
-		return c, s.internal(ctx, err)
+		return gpucloud.Slot{}, s.internal(ctx, err)
 	}
-	s.audit(ctx, actor, "worker.create", w.Name, "for the rented GPU, with key "+Fingerprint(pub))
-	c.WorkerID, c.Token, c.Key = w.ID, s.joinToken(secret), worker.EncodeKey(key)
-	return c, nil
+	s.audit(ctx, actor, "worker.create", w.Name, "for a rented GPU, with key "+Fingerprint(pub))
+	return gpucloud.Slot{WorkerID: w.ID, Token: s.joinToken(secret), Key: worker.EncodeKey(key)}, nil
 }
 
 func (s *Service) StopCloudGpu(ctx context.Context, _ *connect.Request[mimirv1.StopCloudGpuRequest]) (*connect.Response[mimirv1.StopCloudGpuResponse], error) {
@@ -241,6 +304,20 @@ func (s *Service) forgetCloudGPUWorker(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if c.WorkerID != id {
+		// One of the more machines' workers: only that machine stops,
+		// until saving the settings again makes it a new worker.
+		for i := range c.More {
+			if c.More[i].WorkerID == id {
+				c.More[i] = gpucloud.Slot{}
+			}
+		}
+		if err := s.saveCloudGPU(ctx, c); err != nil {
+			return err
+		}
+		s.GPU.Configure(c)
+		return nil
+	}
 	s.GPU.Stop(ctx)
 	c.Enabled, c.WorkerID, c.Token, c.Key = false, "", "", ""
 	if err := s.saveCloudGPU(ctx, c); err != nil {
@@ -250,10 +327,13 @@ func (s *Service) forgetCloudGPUWorker(ctx context.Context, id string) error {
 	return nil
 }
 
-// CloudGPUWanted reports whether a training run waits that the rented
-// GPU's worker would take: one placed on it, or one placed nowhere that
-// nothing connected can take and this console won't train itself.
-func (s *Service) CloudGPUWanted(ctx context.Context, workerID string) (bool, error) {
+// CloudGPUWanted reports whether a training run waits that rented
+// machine slot, which joins as workerID, would take: one placed on it;
+// for machine 0, one placed nowhere that nothing connected can take and
+// this console won't train itself; or one asked to be split between more
+// workers than are connected without the rented machines, by at least
+// slot+1, which rented machines 0 to slot make up.
+func (s *Service) CloudGPUWanted(ctx context.Context, slot int, workerID string) (bool, error) {
 	jobs, err := s.store.QueuedJobs(ctx, 500)
 	if err != nil {
 		return false, err
@@ -271,7 +351,25 @@ func (s *Service) CloudGPUWanted(ctx context.Context, workerID string) (bool, er
 		if j.RunOn == workerID {
 			return true, nil
 		}
-		if j.RunOn == "" && !s.TrainsHere() && (s.Pool == nil || !s.Pool.CanTrain(j.Architecture, "")) {
+		if j.RunOn != "" {
+			continue
+		}
+		a, ok := arch.Lookup(j.Architecture)
+		if need := j.Settings.Workers; ok && need > 1 && training.Splittable(a) {
+			others := 0
+			if s.Pool != nil {
+				for _, id := range s.Pool.GroupWorkers(j.Architecture) {
+					if !s.cloudGPUWorker(id) {
+						others++
+					}
+				}
+			}
+			if slot < need-others {
+				return true, nil
+			}
+			continue
+		}
+		if slot == 0 && !s.TrainsHere() && (s.Pool == nil || !s.Pool.CanTrain(j.Architecture, "")) {
 			return true, nil
 		}
 	}

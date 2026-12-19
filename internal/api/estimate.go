@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -122,7 +123,7 @@ func (t paceTable) guess(place, a string) (millis float64, runs int, rough bool,
 	// compares with it on other types.
 	best, found := "", false
 	for q, archs := range t {
-		if q != place && len(archs[a]) > 0 && (!found || len(archs[a]) > len(t[best][a]) || len(archs[a]) == len(t[best][a]) && q < best) {
+		if q != place && !groupPlace(q) && len(archs[a]) > 0 && (!found || len(archs[a]) > len(t[best][a]) || len(archs[a]) == len(t[best][a]) && q < best) {
 			best, found = q, true
 		}
 	}
@@ -216,9 +217,14 @@ func (s *Service) EstimateJob(ctx context.Context, req *connect.Request[mimirv1.
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
+	rented := rentedWorkers(cloud)
+	names := map[string]string{}
 	for _, w := range ws {
-		switch w.Name {
-		case "", cloudName:
+		names[w.ID] = w.Name
+		switch {
+		case w.Name == "" || w.Name == cloudName:
+		case slices.Contains(rented, w.ID):
+			// The rented machines past the first are guessed as one GPU.
 		default:
 			places = append(places, place{w.Name, "worker", w.Name})
 		}
@@ -241,6 +247,17 @@ func (s *Service) EstimateJob(ctx context.Context, req *connect.Request[mimirv1.
 		res.Estimates = append(res.Estimates, e)
 	}
 	slices.SortStableFunc(res.Estimates, func(a, b *mimirv1.JobEstimate) int { return cmp.Compare(a.Seconds, b.Seconds) })
+	if a, ok := arch.Lookup(msg.GetArchitecture()); ok && training.Splittable(a) {
+		var able []string
+		if s.Pool != nil {
+			for _, id := range s.Pool.GroupWorkers(a.Name) {
+				if !slices.Contains(rented, id) && names[id] != "" {
+					able = append(able, names[id])
+				}
+			}
+		}
+		res.Splits = splitGuesses(t, a, float64(n)*float64(epochs), able, cloudName, price)
+	}
 	res.Memory = s.memoryPlan(d, msg.GetArchitecture())
 	return connect.NewResponse(res), nil
 }
@@ -280,4 +297,111 @@ func (s *Service) memoryPlan(d store.Dataset, name string) *mimirv1.MemoryPlan {
 		p.FitAll = append(p.FitAll, o.name)
 	}
 	return p
+}
+
+// splitGuesses guesses how long a run of a takes split between 2 to
+// MaxGroupWorkers workers, and as many rented GPU machines, against one
+// of them. work is the run's examples times its passes; able names the
+// connected workers that can take it in a group; cloud names the rented
+// GPU's worker ("" for none) and price is what its hour costs.
+//
+// A group waits for its slowest member, so k workers are guessed at the
+// pace of the slowest of the k fastest that have run this type, and
+// sped up by training.SplitSpeedup. With fewer than k of them, the rest
+// are taken to be like the slowest one (rough). With none, the run is
+// guessed from the fastest place that has run this type, as if each
+// worker were like it (rough).
+func splitGuesses(t paceTable, a arch.Architecture, work float64, able []string, cloud string, price float64) []*mimirv1.SplitEstimate {
+	var out []*mimirv1.SplitEstimate
+	var known []float64
+	for _, name := range able {
+		if ms, _, _, ok := t.guess(name, a.Name); ok {
+			known = append(known, ms)
+		}
+	}
+	fallback := len(known) == 0
+	if fallback {
+		best := 0.0
+		for place, archs := range t {
+			if xs := archs[a.Name]; len(xs) > 0 && place != cloud && !groupPlace(place) && (best == 0 || median(xs) < best) {
+				best = median(xs)
+			}
+		}
+		if best > 0 {
+			known = []float64{best}
+		}
+	}
+	slices.Sort(known)
+	share, measured := t.splitShare(a)
+	if len(known) > 0 {
+		alone := known[0] * work / 1000
+		for k := 2; k <= MaxGroupWorkers; k++ {
+			slowest := known[min(k, len(known))-1]
+			secs := slowest * work / 1000 / training.SpeedupAt(share, k)
+			out = append(out, &mimirv1.SplitEstimate{
+				Where: "worker", Workers: int32(k),
+				Seconds: int64(math.Ceil(secs)), AloneSeconds: int64(math.Ceil(alone)),
+				Connected: int32(len(able)), Rough: fallback || k > len(known), Measured: measured,
+			})
+		}
+	}
+	if cloud == "" {
+		return out
+	}
+	ms, _, rough, ok := t.guess(cloud, a.Name)
+	if !ok {
+		return out
+	}
+	alone := ms * work / 1000
+	cost := func(k int, secs float64) float64 {
+		if price <= 0 {
+			return 0
+		}
+		return math.Round(float64(k)*(secs+cloudStart.Seconds())/3600*price*100) / 100
+	}
+	for k := 2; k <= gpucloud.MaxMachines; k++ {
+		secs := alone / training.SpeedupAt(share, k)
+		out = append(out, &mimirv1.SplitEstimate{
+			Where: "cloud", Workers: int32(k), Measured: measured,
+			Seconds: int64(math.Ceil(secs)), AloneSeconds: int64(math.Ceil(alone)),
+			CostUsd: cost(k, secs), AloneCostUsd: cost(1, alone), Rough: rough,
+		})
+	}
+	return out
+}
+
+// groupPlace reports whether place is a run's split between several
+// workers, which paces names by its workers' names joined.
+func groupPlace(place string) bool { return strings.Contains(place, ", ") }
+
+// splitShare is the share of a run of a's work that divided between the
+// workers in this team's earlier split runs of a, and whether there were
+// any to measure it from; else training.SplitShare's figure. A split
+// run is measured against the slowest of its workers running a alone,
+// as the split waits for its slowest member.
+func (t paceTable) splitShare(a arch.Architecture) (float64, bool) {
+	var shares []float64
+	for place, archs := range t {
+		xs := archs[a.Name]
+		if !groupPlace(place) || len(xs) == 0 {
+			continue
+		}
+		names := strings.Split(place, ", ")
+		slowest := 0.0
+		for _, n := range names {
+			ys := t[n][a.Name]
+			if len(ys) == 0 {
+				slowest = 0
+				break
+			}
+			slowest = max(slowest, median(ys))
+		}
+		if slowest > 0 {
+			shares = append(shares, training.ShareFrom(slowest/median(xs), len(names)))
+		}
+	}
+	if len(shares) == 0 {
+		return training.SplitShare(a), false
+	}
+	return median(shares), true
 }

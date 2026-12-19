@@ -1328,6 +1328,37 @@ message EstimateJobResponse {
   int64 rows = 2;
   // memory says whether the run fits this server's memory.
   MemoryPlan memory = 3;
+  // splits guess how long the run takes split between 2 to 16 workers,
+  // and between 2 to 16 rented GPU machines, against one of them. Empty
+  // for a model type that can't be split, or with nothing to guess from.
+  repeated SplitEstimate splits = 4;
+}
+
+// SplitEstimate is a guess of how long a run takes split between several
+// workers or rented GPU machines, against one of them.
+message SplitEstimate {
+  // where is "worker" for the connected workers and "cloud" for rented
+  // GPU machines; workers is how many the run is split between.
+  string where = 1;
+  int32 workers = 2;
+  // seconds is about how long the run takes on them; alone_seconds is on
+  // the fastest one of them by itself.
+  int64 seconds = 3;
+  int64 alone_seconds = 4;
+  // cost_usd is about what all the rented machines cost together for
+  // that time, start included; alone_cost_usd is for one machine. 0 for
+  // workers, or when the price isn't known.
+  double cost_usd = 5;
+  double alone_cost_usd = 6;
+  // connected is how many workers that can take this run in a group are
+  // connected now, rented ones left out; 0 for "cloud".
+  int32 connected = 7;
+  // rough says the guess assumes more workers like the ones that have
+  // run this type, because fewer of them have.
+  bool rough = 8;
+  // measured says how well this type splits comes from this team's
+  // earlier split runs of it, not from a general figure.
+  bool measured = 9;
 }
 
 // MemoryPlan is how much memory a run on this server would take.

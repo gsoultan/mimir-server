@@ -47,6 +47,9 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 	rows, in := l.Train, arch.Inputs{Columns: l.Columns}
 	if t.learnsInParts() {
 		rows, in.Parts = partOf(l.Train, t.Group.Rank(), t.Group.Size()), t.Group.Size()
+		if t.learnsShared() {
+			in.Group = &treeGroup{g: t.Group}
+		}
 	}
 	d, err := collect(ctx, rows)
 	if err != nil {
@@ -75,9 +78,22 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 		mod, shape, err = t.Arch.Learner.Fit(ctx, d, t.Arch.Task(), classes, tick)
 	}
 	if err != nil {
+		if ge := (groupError{}); errors.As(err, &ge) {
+			return Result{}, ge.err // the group failed, not the table
+		}
+		if ctx.Err() != nil {
+			return Result{}, context.Cause(ctx)
+		}
 		return Result{}, fmt.Errorf("%w: %v", ErrBadTable, err)
 	}
-	if t.learnsInParts() {
+	switch {
+	case t.learnsShared():
+		// Every member grew the whole model; member 0 scores it and hands
+		// it back.
+		if t.Group.Rank() != 0 {
+			return Result{Spec: spec, Features: l.Features, Columns: l.Columns}, nil
+		}
+	case t.learnsInParts():
 		if mod, shape, err = mergeParts(ctx, t, mod, shape, d.Rows()); err != nil {
 			return Result{}, err
 		}

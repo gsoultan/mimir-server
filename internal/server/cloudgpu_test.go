@@ -94,9 +94,9 @@ func (f *fakeCloud) Find(context.Context, gpucloud.Config, string) (string, erro
 // the run and stops itself once idle.
 func TestCloudGPU(t *testing.T) {
 	fake := &fakeCloud{t: t, done: map[string]chan error{}, stopped: map[string]context.CancelFunc{}}
-	var gpu *gpucloud.Launcher
+	var gpu *gpucloud.Fleet
 	srv := startServerWith(t, false, func(s *api.Service) {
-		gpu = gpucloud.NewLauncher(map[string]gpucloud.Cloud{gpucloud.ProviderModal: fake, gpucloud.ProviderRunPod: fake}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		gpu = gpucloud.NewFleet(map[string]gpucloud.Cloud{gpucloud.ProviderModal: fake, gpucloud.ProviderRunPod: fake}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		gpu.Wanted = s.CloudGPUWanted
 		gpu.Online = s.Pool.Online
 		gpu.ServesProgram = true
@@ -268,5 +268,87 @@ func TestCloudGPU(t *testing.T) {
 	}
 	if g := get(); g.GetEnabled() || g.GetWorkerId() != "" || g.GetState() != gpucloud.StateOff {
 		t.Fatalf("after removing its worker: %v", g)
+	}
+}
+
+// TestCloudGPUFleet rents up to three GPUs: a run asked to be split
+// between three workers, with none connected, starts all three, which
+// join as workers of their own and train it together.
+func TestCloudGPUFleet(t *testing.T) {
+	fake := &fakeCloud{t: t, done: map[string]chan error{}, stopped: map[string]context.CancelFunc{}}
+	var gpu *gpucloud.Fleet
+	srv := startServerWith(t, false, func(s *api.Service) {
+		gpu = gpucloud.NewFleet(map[string]gpucloud.Cloud{gpucloud.ProviderModal: fake}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		gpu.Wanted = s.CloudGPUWanted
+		gpu.Online = s.Pool.Online
+		gpu.ServesProgram = true
+		s.GPU = gpu
+	})
+	fake.server = srv.URL
+	ctx := context.Background()
+	own := owner(t, srv)
+	if _, err := own.workers.UpdateCloudGpu(ctx, connect.NewRequest(&mimirv1.UpdateCloudGpuRequest{
+		Enabled: true, TokenId: "ak-test", TokenSecret: "as-secret", Gpu: "L4", ConsoleUrl: "https://mimir.example.com", IdleMinutes: 3, MaxHours: 2, Capacity: 1, Machines: 17,
+	})); code(err) != connect.CodeInvalidArgument {
+		t.Fatalf("17 machines: %v", err)
+	}
+	up, err := own.workers.UpdateCloudGpu(ctx, connect.NewRequest(&mimirv1.UpdateCloudGpuRequest{
+		Enabled: true, TokenId: "ak-test", TokenSecret: "as-secret", Gpu: "L4", ConsoleUrl: "https://mimir.example.com", IdleMinutes: 3, MaxHours: 2, Capacity: 1, Machines: 3,
+	}))
+	if err != nil || up.Msg.GetCloudGpu().GetMachines() != 3 {
+		t.Fatalf("three machines: %v, %v", up, err)
+	}
+	ls, _ := own.workers.ListWorkers(ctx, connect.NewRequest(&mimirv1.ListWorkersRequest{}))
+	if len(ls.Msg.GetWorkers()) != 3 {
+		t.Fatalf("workers = %v", ls.Msg.GetWorkers())
+	}
+
+	svc.Local, runner.Local = false, false
+	ds, err := own.datasets.CreateDataset(ctx, connect.NewRequest(&mimirv1.CreateDatasetRequest{Name: "Fruit", Kind: mimirv1.DatasetKind_DATASET_KIND_TABLE, Csv: []byte(blobs(300))}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A run on one worker wants only the first machine.
+	one, err := own.training.CreateJob(ctx, connect.NewRequest(&mimirv1.CreateJobRequest{Name: "One", Architecture: "table-mlp", DatasetId: ds.Msg.GetDataset().GetId(), Settings: &mimirv1.TrainingSettings{Epochs: 2, LearningRate: 0.01, Workers: 1}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gpu.Step(ctx)
+	if len(fake.started) != 1 {
+		t.Fatalf("a run on one worker started %d machines", len(fake.started))
+	}
+	if _, err := own.training.CancelJob(ctx, connect.NewRequest(&mimirv1.CancelJobRequest{Id: one.Msg.GetJob().GetId()})); err != nil {
+		t.Fatal(err)
+	}
+	// A run split between three starts the other two.
+	job, err := own.training.CreateJob(ctx, connect.NewRequest(&mimirv1.CreateJobRequest{Name: "Three", Architecture: "table-mlp", DatasetId: ds.Msg.GetDataset().GetId(), Settings: &mimirv1.TrainingSettings{Epochs: 2, LearningRate: 0.01, Workers: 3}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gpu.Step(ctx)
+	if len(fake.started) != 3 {
+		t.Fatalf("a run on three workers started %d machines", len(fake.started))
+	}
+	ls, _ = own.workers.ListWorkers(ctx, connect.NewRequest(&mimirv1.ListWorkersRequest{}))
+	deadline := time.Now().Add(15 * time.Second)
+	for _, w := range ls.Msg.GetWorkers() {
+		for !svc.Pool.Online(w.GetId()) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s never joined", w.GetName())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	gpu.Step(ctx)
+	if g := gpu.Status(); g.Machines != 3 || g.State != gpucloud.StateRunning {
+		t.Fatalf("status = %+v", g)
+	}
+	runner.Tick(ctx)
+	j, _ := own.training.GetJob(ctx, connect.NewRequest(&mimirv1.GetJobRequest{Id: job.Msg.GetJob().GetId()}))
+	if jb := j.Msg.GetJob(); jb.GetStatus() != mimirv1.JobStatus_JOB_STATUS_SUCCEEDED || strings.Count(jb.GetWorker(), ", ") != 2 {
+		t.Fatalf("job = %v", jb)
+	}
+	if err := gpu.Stop(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

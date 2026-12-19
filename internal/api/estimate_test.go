@@ -13,11 +13,15 @@
 package api
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
 
+	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
+	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/training"
 )
 
 // run is a finished run of arch on place over 1,000 examples, 10 passes of
@@ -63,5 +67,82 @@ func TestGPUPrice(t *testing.T) {
 	}
 	if p, _ := gpuPrice("nowhere", "L4"); p != 0 {
 		t.Errorf("unknown provider priced %v", p)
+	}
+}
+
+func TestSplitGuesses(t *testing.T) {
+	a, ok := arch.Lookup("number-boost")
+	if !ok {
+		t.Fatal("no number-boost")
+	}
+	rows := map[string]int64{"d": 1000}
+	jobs := []store.Job{
+		run("fast", "number-boost", 1000, 1), // 1 ms per example and pass
+		run("slow", "number-boost", 2000, 2), // 2 ms
+		run("Rented GPU", "number-boost", 500, 3),
+	}
+	tab := tableOf(paces(jobs, rows))
+	got := splitGuesses(tab, a, 1_000_000, []string{"fast", "slow"}, "Rented GPU", 1.0)
+	byKey := map[string]*mimirv1.SplitEstimate{}
+	for _, e := range got {
+		byKey[fmt.Sprint(e.Where, e.Workers)] = e
+	}
+	w2 := byKey["worker2"]
+	// Two workers wait on the slow one, so they are slower than the fast
+	// one alone: 2,000 s sped up 1.89 times against 1,000 s.
+	if w2 == nil || w2.AloneSeconds != 1000 || w2.Seconds != int64(math.Ceil(2000/training.SplitSpeedup(a, 2))) || w2.Rough || w2.Connected != 2 {
+		t.Errorf("2 workers: %+v", w2)
+	}
+	if w4 := byKey["worker4"]; w4 == nil || !w4.Rough {
+		t.Errorf("4 workers with 2 connected should be rough: %+v", w4)
+	}
+	c4 := byKey["cloud4"]
+	if c4 == nil || c4.AloneSeconds != 500 || c4.Seconds >= 500 || c4.CostUsd <= c4.AloneCostUsd {
+		t.Errorf("4 rented machines: %+v", c4)
+	}
+	if byKey["cloud17"] != nil || byKey["worker17"] != nil {
+		t.Error("more than 16 machines")
+	}
+	if got := training.SplitSpeedup(a, 4); math.Abs(got-3.39) > 0.01 {
+		t.Errorf("speed-up on 4 = %v, want about 3.39 as measured", got)
+	}
+	plain, _ := arch.Lookup("table-mlp")
+	if training.SplitSpeedup(plain, 1) != 1 {
+		t.Error("one worker should not speed up")
+	}
+}
+
+// TestSplitMeasured checks an earlier split run sets how well a type
+// splits: two workers that ran no faster than the slower of them alone
+// show splitting as no quicker.
+func TestSplitMeasured(t *testing.T) {
+	a, _ := arch.Lookup("number-boost")
+	rows := map[string]int64{"d": 1000}
+	jobs := []store.Job{
+		run("a", "number-boost", 1000, 1),
+		run("b", "number-boost", 1000, 2),
+		run("a, b", "number-boost", 1000, 3), // as slow split as alone
+	}
+	tab := tableOf(paces(jobs, rows))
+	if p, ok := tab.splitShare(a); !ok || p != 0 {
+		t.Fatalf("share %v (measured %v), want 0 measured", p, ok)
+	}
+	for _, e := range splitGuesses(tab, a, 1_000_000, []string{"a", "b"}, "", 0) {
+		if e.Seconds < e.AloneSeconds || !e.Measured {
+			t.Fatalf("%d workers: %+v; want no quicker, measured", e.Workers, e)
+		}
+	}
+	// Twice as fast on two: all of it divided.
+	jobs = []store.Job{
+		run("a", "number-boost", 1000, 1),
+		run("b", "number-boost", 1000, 2),
+		run("a, b", "number-boost", 500, 3),
+	}
+	tab = tableOf(paces(jobs, rows))
+	if p, _ := tab.splitShare(a); math.Abs(p-1) > 1e-9 {
+		t.Fatalf("share %v, want 1", p)
+	}
+	if _, _, _, ok := tab.guess("c", "number-boost"); ok {
+		t.Fatal("a split run's pace stood in for a worker")
 	}
 }

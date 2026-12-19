@@ -601,6 +601,20 @@ func (p *Pool) CanPredict(a, workerID string) bool { return p.pick(a, false, wor
 // a workerID, whether that worker does.
 func (p *Pool) CanTrain(a, workerID string) bool { return p.pick(a, true, workerID) != nil }
 
+// GroupWorkers returns the connected workers that train architecture a in
+// groups, busy or not, each once.
+func (p *Pool) GroupWorkers(a string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []string
+	for _, l := range p.links {
+		if l.trains() && slices.Contains(l.hello.GroupArchitectures, a) && slices.Contains(l.hello.Architectures, a) && !slices.Contains(out, l.worker.ID) {
+			out = append(out, l.worker.ID)
+		}
+	}
+	return out
+}
+
 // Online reports whether a worker has a link open.
 func (p *Pool) Online(workerID string) bool {
 	p.mu.Lock()
