@@ -123,7 +123,7 @@ func (c Cells) column(j int) []string {
 }
 
 // encode finds the kinds of the columns at idx and turns every row into
-// their numbers. A photo column is left out.
+// their numbers. A photo column, and an id, are left out.
 func (c Cells) encode(idx []int) ([]schema.Column, []float32) {
 	names := make([]string, len(idx))
 	for k, j := range idx {
@@ -142,7 +142,7 @@ func (c Cells) encode(idx []int) ([]schema.Column, []float32) {
 	keep := idx[:0:0]
 	var kept []schema.Column
 	for k, col := range cols {
-		if col.Kind != schema.Photo {
+		if col.Kind != schema.Photo && col.Kind != schema.ID {
 			keep, kept = append(keep, idx[k]), append(kept, col)
 		}
 	}

@@ -58,6 +58,11 @@ export function parse(text: string, { maxRows = Infinity, cut = false } = {}): P
 // Kind is what a column looks like it holds, in the server's terms plus
 // the ones that matter when picking an answer: a date, an ID that is
 // different in every row, or nothing at all.
+// uuid is a UUID, with or without dashes or braces; code is one word of
+// at most 64 characters with a letter and a digit, as codes look.
+const uuid = /^\{?[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}\}?$/i;
+const code = /^(?=[^\s]*\d)(?=[^\s]*\p{L})[^\s]{1,64}$/u;
+
 export type Kind = "number" | "yesno" | "category" | "text" | "date" | "id" | "empty";
 
 export type Column = {
@@ -114,6 +119,8 @@ export function profile({ columns, rows }: Parsed): Column[] {
     let words = 0;
     let length = 0;
     let sentences = 0;
+    let uuids = 0;
+    let codes = 0;
     const samples: string[] = [];
     for (const r of rows) {
       const v = r[j] ?? "";
@@ -127,6 +134,8 @@ export function profile({ columns, rows }: Parsed): Column[] {
       const low = v.toLowerCase();
       if (!yes.has(low) && !no.has(low)) yesno = false;
       if (isDate(v)) dates++;
+      if (uuid.test(v)) uuids++;
+      else if (code.test(v)) codes++;
       const w = v.split(/[^\p{L}\p{N}]+/u).filter(Boolean).length;
       words += w;
       length += v.length;
@@ -137,7 +146,9 @@ export function profile({ columns, rows }: Parsed): Column[] {
     let kind: Kind;
     if (filled === 0) kind = "empty";
     else if (dates * 10 >= filled * 9 && !(numbers && !dateName.test(name))) kind = "date";
-    else if (filled >= 20 && distinct === filled && (!numbers || idName.test(name))) kind = "id";
+    // As the server finds one: nearly all different, and named like an id,
+    // or UUIDs, or one-word codes with a digit such as INV-000123.
+    else if (filled >= 20 && distinct >= 0.98 * filled && (idName.test(name) || (!numbers && (uuids >= 0.9 * filled || codes >= 0.9 * filled)))) kind = "id";
     else if (numbers) kind = "number";
     else if (yesno) kind = "yesno";
     else if (distinct <= 200 && length / filled <= 30 && !(sentences * 2 > filled)) kind = "category";
@@ -297,7 +308,7 @@ export function tips(cols: Column[], target: string): { column: string; text: st
   for (const c of cols) {
     if (c.name === target) continue;
     if (c.kind === "empty") out.push({ column: c.name, text: t("is empty. It tells the model nothing.") });
-    else if (c.kind === "id") out.push({ column: c.name, text: t("looks like an ID. It tells the model nothing about a new row; it does no harm, but don't expect it to help.") });
+    else if (c.kind === "id") out.push({ column: c.name, text: t("looks like an ID, different in every row. It tells the model nothing about a new row, so the model leaves it out.") });
     else if (c.distinct === 1 && (c.kind === "category" || c.kind === "yesno")) out.push({ column: c.name, text: t("is {value} in every row, so it tells the model nothing.", { value: c.top[0]!.value }) });
   }
   return out;

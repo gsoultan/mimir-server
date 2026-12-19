@@ -146,7 +146,7 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
   const wantsPhoto = (arch?.input === "image" && !draw) || arch?.input === "photo_table" || arch?.input === "scene";
   const wantsSound = arch?.input === "sound";
   const columns: Column[] = draw || arch?.input === "image" || arch?.input === "scene" || wantsSound ? [] : model.columns.length > 0
-    ? model.columns.filter((c) => c.kind !== "photo")
+    ? model.columns.filter((c) => c.kind !== "photo" && c.kind !== "id")
     : model.features.map((name) => ({ name, kind: "number", values: [], fill: 0 }) as unknown as Column);
   const shape = model.inputShape.length > 0 ? model.inputShape : arch?.inputShape ?? [];
   // A model that reads plain numbers, with no columns to name them, takes

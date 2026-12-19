@@ -93,7 +93,7 @@ function ModelDetails() {
   const number = arch?.output === "number";
   const wantsPhoto = (arch?.input === "image" && shape.length === 0) || arch?.input === "photo_table" || arch?.input === "scene";
   const wantsSound = arch?.input === "sound";
-  const columns = arch?.input === "image" || arch?.input === "scene" || wantsSound ? [] : m.columns.length > 0 ? m.columns.filter((c) => c.kind !== "photo") : m.features.map((name) => ({ name, kind: "number" }));
+  const columns = arch?.input === "image" || arch?.input === "scene" || wantsSound ? [] : m.columns.length > 0 ? m.columns.filter((c) => c.kind !== "photo" && c.kind !== "id") : m.features.map((name) => ({ name, kind: "number" }));
   const named = columns.length > 0 || wantsPhoto || wantsSound;
   const sample = (c: { kind: string; values?: string[] }) => c.kind === "number" ? "1.5" : c.kind === "yesno" ? "yes" : c.kind === "category" || c.kind === "key" ? c.values?.[0] ?? "a" : t("some words");
   const fields = JSON.stringify(Object.fromEntries(columns.map((c) => [c.name, sample(c)])));

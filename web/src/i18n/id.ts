@@ -983,7 +983,7 @@ export const id: Record<string, string> = {
   "text, about {n1} words": "teks, sekitar {n1} kata",
   "always {value}": "selalu {value}",
   "is empty. It tells the model nothing.": "kosong. Ini tidak memberi tahu model apa pun.",
-  "looks like an ID. It tells the model nothing about a new row; it does no harm, but don't expect it to help.": "tampak seperti ID. Ini tidak memberi tahu model apa pun tentang baris baru; tidak merugikan, tetapi jangan berharap membantu.",
+  "looks like an ID, different in every row. It tells the model nothing about a new row, so the model leaves it out.": "tampaknya ID, beda di setiap baris. Kolom ini tidak memberi tahu model apa pun tentang baris baru, jadi model melewatkannya.",
   "is {value} in every row, so it tells the model nothing.": "berisi {value} di setiap baris, jadi tidak memberi tahu model apa pun.",
   // lib/device.ts
   "The model stopped on this device. Try again.": "Model berhenti di perangkat ini. Coba lagi.",
