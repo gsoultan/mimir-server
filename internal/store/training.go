@@ -98,6 +98,10 @@ const (
 
 // Settings are a job's training knobs.
 type Settings struct {
+	// Budget, when above 0, is the memory in bytes a run here may use: a
+	// table that needs more is narrowed to the rows that fit. It is set as
+	// the run starts here, and never kept.
+	Budget       int64
 	Epochs       int
 	BatchSize    int
 	LearningRate float64

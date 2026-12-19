@@ -791,6 +791,9 @@ type Loaded struct {
 	// Copies counts examples picked for scoring that were exact copies of
 	// ones in Train, so were left out of Test.
 	Copies int
+	// Left counts rows left out so the run fits the memory it may use
+	// (see store.Settings.Budget).
+	Left int
 }
 
 // Load returns a source's training and scoring batches for architecture
@@ -806,8 +809,10 @@ func Load(ctx context.Context, src Source, a arch.Architecture, s store.Settings
 		if schema.PhotoColumn(t.Columns) >= 0 {
 			return Loaded{}, fmt.Errorf("%w: a table with a photo column needs its photos; upload a ZIP with the table and the photos", ErrBadTable)
 		}
+		left := t.fitMemory(a, s.Budget)
 		f := len(t.Features)
 		l, err := fromTable(t, a, s, seed, []int{f}, func(dst []float32, i int) []float32 { return append(dst, t.X[i*f:(i+1)*f]...) })
+		l.Left = left
 		if err == nil && s.Balance && t.Classes != nil && a.Answers() != arch.Number {
 			l.Train, l.Made = t.balance(l.Train, l.Spec.Std, seed)
 		}

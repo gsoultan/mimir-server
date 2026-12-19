@@ -105,7 +105,11 @@ func Fit(ctx context.Context, t Task, progress Progress) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return fitLoaded(ctx, t, l, progress, nil)
+	res, err := fitLoaded(ctx, t, l, progress, nil)
+	if res.Report != nil {
+		res.Report.Left = l.Left
+	}
+	return res, err
 }
 
 // fitLoaded trains a task on examples already loaded. passed, when set,

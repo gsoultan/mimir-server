@@ -901,6 +901,8 @@ message RunReport {
   // the real ones (TrainingSettings.balance). It was scored on real rows
   // only.
   int64 made = 20;
+  // left counts rows left out so the run fit the memory it could use.
+  int64 left = 60;
 
   // accuracy_low and accuracy_high (class and ranked models), and mae_low
   // and mae_high (number models), are the range the score on new examples
@@ -1314,6 +1316,22 @@ message EstimateJobResponse {
   repeated JobEstimate estimates = 1;
   // rows is the number of examples the guess is for.
   int64 rows = 2;
+  // memory says whether the run fits this server's memory.
+  MemoryPlan memory = 3;
+}
+
+// MemoryPlan is how much memory a run on this server would take.
+message MemoryPlan {
+  // need is about the bytes the run takes to learn from every row; have
+  // is what a run here may use. 0 when this server's memory isn't known.
+  int64 need = 1;
+  int64 have = 2;
+  // keep is how many rows it would learn from when they don't all fit:
+  // each answer keeps its share. 0 when they all fit.
+  int64 keep = 3;
+  // fit_all names the model types for this table that would learn from
+  // every row here, lightest first, when this one can't.
+  repeated string fit_all = 4;
 }
 
 // JobEstimate is a guess of how long a run takes in one place.

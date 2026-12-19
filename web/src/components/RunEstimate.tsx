@@ -1,9 +1,10 @@
 import { useQuery } from "@connectrpc/connect-query";
-import { Card, Group, Stack, Text } from "@mantine/core";
-import { IconClock } from "@tabler/icons-react";
+import { Alert, Button, Card, Group, Stack, Text } from "@mantine/core";
+import { IconAlertTriangle, IconClock, IconCpu } from "@tabler/icons-react";
 
-import { TrainingService, type JobEstimate } from "../api/gen/mimir/v1/training_pb";
+import { TrainingService, type JobEstimate, type MemoryPlan } from "../api/gen/mimir/v1/training_pb";
 import { dollars, roughly } from "../lib/estimate";
+import { bytes } from "../lib/format";
 import { t } from "../i18n";
 
 // where names the place a guess is for.
@@ -16,10 +17,17 @@ function where(e: JobEstimate) {
 // RunEstimate says about how long a run would take in each place it could
 // train, and what a rented GPU would cost, learned from earlier runs of
 // the same model type. epochs is 0 for a type that learns in one go.
-export function RunEstimate({ architecture, datasetId, epochs }: { architecture: string; datasetId: string; epochs: number }) {
+// titleOf names a model type; onPick switches to one, for the memory
+// advice to offer the types that learn from every row.
+export function RunEstimate({ architecture, datasetId, epochs, titleOf, onPick }: {
+  architecture: string; datasetId: string; epochs: number;
+  titleOf?: (name: string) => string; onPick?: (name: string) => void;
+}) {
   const { data } = useQuery(TrainingService.method.estimateJob, { architecture, datasetId, epochs }, { enabled: !!architecture && !!datasetId, retry: false });
   if (!data) return null;
   return (
+    <>
+    {data.memory && data.memory.have > 0n && <Memory m={data.memory} rows={data.rows} titleOf={titleOf ?? ((n) => n)} onPick={onPick} />}
     <Card withBorder radius="md" padding="md" mt="lg" maw={560}>
       <Group gap="xs" mb={6} wrap="nowrap">
         <IconClock size={18} aria-hidden />
@@ -45,5 +53,39 @@ export function RunEstimate({ architecture, datasetId, epochs }: { architecture:
         </Stack>
       )}
     </Card>
+    </>
+  );
+}
+
+// Memory says whether the run fits the memory a run here may use, and if
+// not, how many rows mimir learns from and which kinds would take them
+// all.
+function Memory({ m, rows, titleOf, onPick }: { m: MemoryPlan; rows: bigint; titleOf: (name: string) => string; onPick?: (name: string) => void }) {
+  if (m.keep === 0n) {
+    return (
+      <Group gap="xs" mt="lg" wrap="nowrap" maw={560}>
+        <IconCpu size={18} aria-hidden className="shrink-0" />
+        <Text size="sm">{t("Needs about {need} of memory while it learns. A run on this server may use {have}, so all {rows} rows fit.", { need: bytes(m.need), have: bytes(m.have), rows: rows.toLocaleString() })}</Text>
+      </Group>
+    );
+  }
+  return (
+    <Alert mt="lg" maw={560} color="yellow" icon={<IconAlertTriangle />} title={t("Too many rows for this server's memory")}>
+      <Stack gap="xs">
+        <Text size="sm">{t("Learning from all {rows} rows would need about {need} of memory, and a run on this server may use {have}. mimir will learn from {keep} of them instead, picked so each answer keeps its share.", { rows: rows.toLocaleString(), need: bytes(m.need), have: bytes(m.have), keep: m.keep.toLocaleString() })}</Text>
+        {m.fitAll.length > 0 ? (
+          <>
+            <Text size="sm">{m.fitAll.length === 1 ? t("This kind learns from every row here:") : t("These kinds learn from every row here:")}</Text>
+            <Group gap="xs">
+              {m.fitAll.map((n) => onPick
+                ? <Button key={n} size="compact-sm" variant="light" onClick={() => onPick(n)}>{t("Use {name}", { name: titleOf(n) })}</Button>
+                : <Text key={n} size="sm" fw={600}>{titleOf(n)}</Text>)}
+            </Group>
+          </>
+        ) : (
+          <Text size="sm">{t("To learn from every row, train on a worker with more memory, or leave out columns the model doesn't need.")}</Text>
+        )}
+      </Stack>
+    </Alert>
   );
 }
