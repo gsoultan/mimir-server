@@ -39,7 +39,11 @@ func Splits(a arch.Architecture, rows int) bool {
 	if a.Learner == nil {
 		return true
 	}
-	return a.Learner.Merge != nil && rows >= GroupRows
+	least := GroupRows
+	if a.Learner.SplitRows > 0 {
+		least = a.Learner.SplitRows
+	}
+	return a.Learner.Merge != nil && rows >= least
 }
 
 // learnsInParts reports whether this member of t's group learns its own

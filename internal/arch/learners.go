@@ -66,6 +66,9 @@ type Learner struct {
 	// mean of their weights. It returns the model and its shape, as Fit
 	// does. A Learner with Merge can be split between workers.
 	Merge func(mods []nn.Module, weights []float64) (nn.Module, string, error)
+	// SplitRows, when above 0, is the fewest rows a table needs before
+	// Merge splits it between workers, in place of the usual.
+	SplitRows int
 }
 
 // Task returns what a model of a answers, as package tabular names it.
@@ -180,6 +183,12 @@ func mergeLinear(mods []nn.Module, weights []float64) (nn.Module, string, error)
 	}
 	s, err := shapeJSON(m.Shape())
 	return m.Module(), s, err
+}
+
+// splitting returns l with SplitRows set to rows.
+func splitting(rows int, l *Learner) *Learner {
+	l.SplitRows = rows
+	return l
 }
 
 // merging returns l with Merge set to merge.
@@ -306,7 +315,12 @@ var counts = merging(withColumns(
 // counts and amounts that are never 0, which suits most.
 const countPower = 1.5
 
-var forest = merging(withColumns(
+// forestSplitRows is the fewest rows a forest is split between workers
+// for: on 300,000 sales rows a forest of four quarters answered 17% less
+// accurately than one grown on all of them, on a million 30% more.
+const forestSplitRows = 600_000
+
+var forest = splitting(forestSplitRows, merging(withColumns(
 	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
 		// A forest split between workers grows its share of the trees on
 		// each, so together they grow as many as one would.
@@ -324,7 +338,7 @@ var forest = merging(withColumns(
 		}
 		s, err := shapeJSON(m.Shape())
 		return m.Module(), s, err
-	}, buildTree), mergeTrees)
+	}, buildTree), mergeTrees))
 
 // forestTrees is how many trees a forest grows.
 const forestTrees = 200

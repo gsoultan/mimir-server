@@ -107,9 +107,9 @@ func TestSplits(t *testing.T) {
 	switch {
 	case !Splits(mlp, 10):
 		t.Error("a network doesn't split")
-	case Splits(forest, GroupRows-1):
-		t.Error("a forest of a small table splits")
-	case !Splits(forest, GroupRows):
+	case Splits(forest, GroupRows):
+		t.Error("a forest of a smallish table splits")
+	case !Splits(forest, 1_000_000):
 		t.Error("a forest of a big table doesn't split")
 	case Splits(svm, 10*GroupRows):
 		t.Error("a support vector machine splits")
