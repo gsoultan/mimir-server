@@ -100,7 +100,8 @@ export function KindAdvice({ datasetId, number: num, goal, onGoal, advice, onUse
       {advice?.profile && <Seen a={advice} />}
       <div>
         <Text size="sm" fw={600} mb={6}>{t("What matters most to you?")}</Text>
-        <SegmentedControl value={goal} onChange={(v) => onGoal(v as Goal)} fullWidth orientation={narrow ? "vertical" : "horizontal"} data={[
+        <SegmentedControl value={goal} onChange={(v) => onGoal(v as Goal)} fullWidth orientation={narrow ? "vertical" : "horizontal"} withItemsBorders={false}
+          styles={{ root: { backgroundColor: "var(--mantine-color-gray-1)", border: "1px solid var(--mantine-color-gray-3)" } }} data={[
           { value: "best", label: t("Best answers") },
           { value: "explain", label: t("Easy to explain") },
           { value: "small", label: t("Small and fast") },
