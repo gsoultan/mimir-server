@@ -5984,4 +5984,5 @@ export const id: Record<string, string> = {
   "Intel or AMD chip": "chip Intel atau AMD",
   "Not enough memory there for every row, so it would learn from {keep} of {rows}.": "Memori di sana tidak cukup untuk semua baris, jadi akan belajar dari {keep} dari {rows} baris.",
   "Where this type hasn't run yet, the guess is scaled from another machine's runs by its cores and chip, so treat it as rough.": "Di tempat yang belum pernah menjalankan jenis ini, perkiraannya dihitung dari run di mesin lain sesuai jumlah inti dan chip-nya, jadi anggap saja kasar.",
+  "Or split this run between {n} workers that each have {have} for a run. Each one holds its share of the rows, so together they learn from all of them. It is seldom quicker than one bigger machine, as the workers wait for each other.": "Atau bagi run ini ke {n} worker yang masing-masing punya {have} untuk satu run. Tiap worker memegang bagian barisnya sendiri, jadi bersama-sama mereka belajar dari semua baris. Cara ini jarang lebih cepat daripada satu mesin yang lebih besar, karena para worker saling menunggu.",
 };

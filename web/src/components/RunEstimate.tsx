@@ -95,6 +95,9 @@ function Memory({ m, rows, titleOf, onPick }: { m: MemoryPlan; rows: bigint; tit
     <Alert mt="lg" maw={560} color="yellow" icon={<IconAlertTriangle />} title={t("Too many rows for this server's memory")}>
       <Stack gap="xs">
         <Text size="sm">{t("Learning from all {rows} rows would need about {need} of memory, and a run on this server may use {have}. mimir will learn from {keep} of them instead, picked so each answer keeps its share.", { rows: rows.toLocaleString(), need: bytes(m.need), have: bytes(m.have), keep: m.keep.toLocaleString() })}</Text>
+        {m.splitWorkers > 0 && (
+          <Text size="sm">{t("Or split this run between {n} workers that each have {have} for a run. Each one holds its share of the rows, so together they learn from all of them. It is seldom quicker than one bigger machine, as the workers wait for each other.", { n: m.splitWorkers, have: bytes(m.have) })}</Text>
+        )}
         {m.fitAll.length > 0 ? (
           <>
             <Text size="sm">{m.fitAll.length === 1 ? t("This kind learns from every row here:") : t("These kinds learn from every row here:")}</Text>

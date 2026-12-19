@@ -7695,7 +7695,12 @@ type MemoryPlan struct {
 	Keep int64 `protobuf:"varint,3,opt,name=keep,proto3" json:"keep,omitempty"`
 	// fit_all names the model types for this table that would learn from
 	// every row here, lightest first, when this one can't.
-	FitAll        []string `protobuf:"bytes,4,rep,name=fit_all,json=fitAll,proto3" json:"fit_all,omitempty"`
+	FitAll []string `protobuf:"bytes,4,rep,name=fit_all,json=fitAll,proto3" json:"fit_all,omitempty"`
+	// split_workers is the fewest workers, each with have of memory, that
+	// would together learn from every row when the run is split between
+	// them, each holding its share of the rows. 0 when they all fit, the
+	// type can't be split, or even MaxGroupWorkers would not be enough.
+	SplitWorkers  int32 `protobuf:"varint,5,opt,name=split_workers,json=splitWorkers,proto3" json:"split_workers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7756,6 +7761,13 @@ func (x *MemoryPlan) GetFitAll() []string {
 		return x.FitAll
 	}
 	return nil
+}
+
+func (x *MemoryPlan) GetSplitWorkers() int32 {
+	if x != nil {
+		return x.SplitWorkers
+	}
+	return 0
 }
 
 // JobEstimate is a guess of how long a run takes in one place.
@@ -9502,13 +9514,14 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x0ealone_cost_usd\x18\x06 \x01(\x01R\faloneCostUsd\x12\x1c\n" +
 	"\tconnected\x18\a \x01(\x05R\tconnected\x12\x14\n" +
 	"\x05rough\x18\b \x01(\bR\x05rough\x12\x1a\n" +
-	"\bmeasured\x18\t \x01(\bR\bmeasured\"a\n" +
+	"\bmeasured\x18\t \x01(\bR\bmeasured\"\x86\x01\n" +
 	"\n" +
 	"MemoryPlan\x12\x12\n" +
 	"\x04need\x18\x01 \x01(\x03R\x04need\x12\x12\n" +
 	"\x04have\x18\x02 \x01(\x03R\x04have\x12\x12\n" +
 	"\x04keep\x18\x03 \x01(\x03R\x04keep\x12\x17\n" +
-	"\afit_all\x18\x04 \x03(\tR\x06fitAll\"\x96\x02\n" +
+	"\afit_all\x18\x04 \x03(\tR\x06fitAll\x12#\n" +
+	"\rsplit_workers\x18\x05 \x01(\x05R\fsplitWorkers\"\x96\x02\n" +
 	"\vJobEstimate\x12\x14\n" +
 	"\x05where\x18\x01 \x01(\tR\x05where\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +

@@ -173,3 +173,24 @@ func TestByHardware(t *testing.T) {
 		}
 	}
 }
+
+// Too many rows for one worker's memory fit on the fewest workers that
+// each hold their share of them.
+func TestSplitToFit(t *testing.T) {
+	a, ok := arch.Lookup("number-boost")
+	if !ok {
+		t.Skip("no number-boost")
+	}
+	const rows, width = 4_000_000, 20
+	need := training.NeedMemory(a, rows, width)
+	have := training.NeedMemory(a, (rows+2)/3, width)
+	if need <= have {
+		t.Fatalf("need %d fits in %d", need, have)
+	}
+	if k := splitToFit(a, rows, width, have); k != 3 {
+		t.Errorf("split to fit on %d workers, want 3", k)
+	}
+	if k := splitToFit(a, rows, width, 1); k != 0 {
+		t.Errorf("split to fit in 1 byte on %d workers, want 0", k)
+	}
+}

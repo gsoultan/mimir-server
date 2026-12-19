@@ -1373,6 +1373,11 @@ message MemoryPlan {
   // fit_all names the model types for this table that would learn from
   // every row here, lightest first, when this one can't.
   repeated string fit_all = 4;
+  // split_workers is the fewest workers, each with have of memory, that
+  // would together learn from every row when the run is split between
+  // them, each holding its share of the rows. 0 when they all fit, the
+  // type can't be split, or even MaxGroupWorkers would not be enough.
+  int32 split_workers = 5;
 }
 
 // JobEstimate is a guess of how long a run takes in one place.

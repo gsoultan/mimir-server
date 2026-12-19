@@ -312,6 +312,7 @@ func (s *Service) memoryPlan(d store.Dataset, name string) *mimirv1.MemoryPlan {
 		}
 	}
 	slices.SortStableFunc(fit, func(x, y option) int { return cmp.Compare(x.need, y.need) })
+	p.SplitWorkers = int32(splitToFit(a, rows, width, have))
 	for _, o := range fit[:min(len(fit), 3)] {
 		p.FitAll = append(p.FitAll, o.name)
 	}
@@ -505,4 +506,20 @@ func (t paceTable) byHardware(machines map[string]machine, m machine, a string) 
 		millis /= armSlower
 	}
 	return millis, runs, true
+}
+
+// splitToFit is the fewest workers, 2 to MaxGroupWorkers, that learn
+// from all rows of a table width wide when a run of a is split between
+// them and each may use have bytes: each holds its share of the rows. 0
+// when a can't be split or that many would not be enough.
+func splitToFit(a arch.Architecture, rows, width int, have int64) int {
+	if !training.Splittable(a) || rows <= 0 {
+		return 0
+	}
+	for k := 2; k <= MaxGroupWorkers; k++ {
+		if training.NeedMemory(a, (rows+k-1)/k, width) <= have {
+			return k
+		}
+	}
+	return 0
 }
