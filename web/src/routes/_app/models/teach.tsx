@@ -1,5 +1,5 @@
 import { useMutation, useQuery as useRPC } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Collapse, Group, MultiSelect, NumberInput, Radio, SegmentedControl, Select, SimpleGrid, Stack, Stepper, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Collapse, Group, MultiSelect, NumberInput, Radio, SegmentedControl, Select, SimpleGrid, Stack, Stepper, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -22,6 +22,7 @@ import { QueryEditor } from "../../../components/QueryBuilder";
 import { DataCheck } from "../../../components/DataCheck";
 import { MakeRows } from "../../../components/MakeRows";
 import { adviceScores, KindAdvice, reasonText, type Goal } from "../../../components/KindAdvice";
+import { ModelGuide } from "../../../components/ModelGuide";
 import { ModelShape } from "../../../components/ModelShape";
 import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
@@ -188,6 +189,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
   // The other kinds of model wait behind a button, so the step is one
   // clear choice.
   const [moreKinds, { toggle: toggleKinds }] = useDisclosure(false);
+  // guide names the kind whose "How it works" is open.
+  const [guide, setGuide] = useState("");
   // Which way the answer goes as a number column rises: "up", "down",
   // or free when a column has none.
   const [rules, setRules] = useState<Record<string, string>>({});
@@ -635,10 +638,21 @@ function Wizard({ data: dataType }: { data: DataType }) {
                           <Group gap="xs"><Text fw={600}>{a.title}</Text>{a.name === suggested && allowed.length > 1 && <Badge size="sm">{t("Recommended")}</Badge>}{a.output === "number" && <Badge size="sm" variant="light" color="orange">{t("Answers a number")}</Badge>}{a.custom && <Badge size="sm" variant="light" color="grape">{t("Your own code")}</Badge>}{quick.has(a.name) && <Badge size="sm" variant="default">{dataset?.numberTarget ? t("Quick test: R² {v}", { v: quick.get(a.name)!.toFixed(2) }) : t("Quick test: {n} in 100", { n: Math.round(quick.get(a.name)! * 100) })}</Badge>}</Group>
                           {why(a) && <Text size="sm" fw={500} c="var(--mantine-color-teal-text)">{why(a)}</Text>}
                           <Text size="sm" c="dimmed">{a.description}</Text>
+                          {advisable && (
+                            <Anchor component="span" role="button" tabIndex={0} size="sm" mt={4} className="inline-block"
+                              onClick={(e) => { e.preventDefault(); e.stopPropagation(); setGuide(a.name); }}
+                              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); setGuide(a.name); } }}>
+                              {a.name === suggested ? t("How it works, and why it's recommended") : t("How it works")}
+                            </Anchor>
+                          )}
                         </div>
                       </Group>
                     </Radio.Card>
                   ))}
+                  <ModelGuide arch={allowed.find((a) => a.name === guide)} opened={guide !== ""} onClose={() => setGuide("")}
+                    recommended={guide === suggested} chosen={guide === arch} advice={advice} answer={dataset?.target ?? ""}
+                    column={(dataset?.columns.find((c) => c.name !== dataset.target && c.kind === "number") ?? dataset?.columns.find((c) => c.name !== dataset.target))?.name ?? ""}
+                    onUse={(name) => { setArch(name); setTouched(true); }} />
                   {allowed.length > 2 && (
                     <Button variant="subtle" size="compact-sm" className="self-start" onClick={toggleKinds}>
                       {moreKinds ? t("Show fewer kinds") : t("Choose another kind ({n1} more)", { n1: allowed.length - 1 })}
