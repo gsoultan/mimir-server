@@ -20,7 +20,7 @@ function where(e: JobEstimate) {
 function machine(e: JobEstimate) {
   const parts: string[] = [];
   if (e.cpus > 0) parts.push(e.cpus === 1 ? t("1 core") : t("{n} cores", { n: e.cpus }));
-  if (e.memoryBytes > 0n) parts.push(t("{size} of memory", { size: bytes(e.memoryBytes) }));
+  if (e.memoryBytes > 0n) parts.push(t("{size} for a run", { size: bytes(e.memoryBytes) }));
   if (e.chip === "arm64") parts.push(t("ARM chip"));
   else if (e.chip === "amd64") parts.push(t("Intel or AMD chip"));
   return parts.join(" · ");

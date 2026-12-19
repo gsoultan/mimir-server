@@ -259,7 +259,7 @@ func (s *Service) EstimateJob(ctx context.Context, req *connect.Request[mimirv1.
 		}
 		secs := ms * float64(rowsHere) * float64(epochs) / 1000
 		e := &mimirv1.JobEstimate{Where: pl.where, Name: pl.name, Seconds: int64(math.Ceil(secs)), Runs: int32(runs), Rough: rough,
-			Cpus: int32(m.cpus), MemoryBytes: m.memory, Chip: m.chip, Keep: keep, ByHardware: byHardware}
+			Cpus: int32(m.cpus), MemoryBytes: int64(float64(m.memory) * training.BudgetShare), Chip: m.chip, Keep: keep, ByHardware: byHardware}
 		if pl.where == "cloud" && price > 0 {
 			e.CostUsd = math.Round((secs+cloudStart.Seconds())/3600*price*100) / 100
 		}

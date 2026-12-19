@@ -5979,7 +5979,7 @@ export const id: Record<string, string> = {
   "How much splitting saves is a general figure for this kind until one of your runs is split.": "Besar penghematan dari pembagian masih angka umum untuk jenis ini, sampai salah satu run Anda dibagi.",
   "1 core": "1 inti",
   "{n} cores": "{n} inti",
-  "{size} of memory": "memori {size}",
+  "{size} for a run": "{size} untuk satu run",
   "ARM chip": "chip ARM",
   "Intel or AMD chip": "chip Intel atau AMD",
   "Not enough memory there for every row, so it would learn from {keep} of {rows}.": "Memori di sana tidak cukup untuk semua baris, jadi akan belajar dari {keep} dari {rows} baris.",
