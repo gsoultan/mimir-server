@@ -88,6 +88,9 @@ func TestGroupLearn(t *testing.T) {
 					t.Fatalf("member %d: %v", i, err)
 				}
 			}
+			if r := results[0].Report; r == nil || r.Parts != size || (r.Story != nil && r.Story.Rows < 7000) {
+				t.Fatalf("member 0's report: %+v", r)
+			}
 			if len(results[0].Weights) == 0 || len(results[1].Weights) != 0 {
 				t.Fatalf("member 0 handed back %d bytes, member 1 %d", len(results[0].Weights), len(results[1].Weights))
 			}

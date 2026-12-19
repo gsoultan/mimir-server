@@ -143,6 +143,11 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 			kept = setRows(l.Test)
 		}
 		report.Story = Story(ctx, real, t.Arch.Answers() == arch.Number, l.Columns, spec.Labels, kept, l.HeldOutBy, t.Arch.Name, shape, mod)
+		if report.Story != nil && t.learnsInParts() {
+			// The story's sums come from member 0's share, a random one;
+			// it learned from every member's.
+			report.Story.Rows = setRows(realOnly(l.Train))
+		}
 	} else if ctx.Err() != nil {
 		return Result{}, context.Cause(ctx)
 	}
