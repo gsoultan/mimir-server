@@ -11,6 +11,7 @@ import { locale, t } from "../i18n";
 import { percent } from "../lib/format";
 import { number, short } from "../lib/report";
 import { count } from "../lib/templates";
+import { SampleCard, sampled } from "./SampleCard";
 import { StatTile } from "./ui";
 
 const n = (v: number | bigint) => Number(v).toLocaleString(locale);
@@ -74,6 +75,7 @@ export function ProfileView({ p, intro }: { p?: Profile; intro?: ReactNode }) {
   return (
     <Stack gap="md">
       {intro ?? <Text size="sm" c="dimmed">{readAs(p)}</Text>}
+      {p.sample && sampled(p.sample) && <SampleCard s={p.sample} />}
       <Tiles p={p} />
       <Findings p={p} />
       {p.time && <OverTime p={p} tp={p.time} />}
@@ -92,8 +94,11 @@ function readAs(p: Profile) {
 
 function Tiles({ p }: { p: Profile }) {
   const tp = p.time;
+  const s = p.sample;
   const tiles: ReactNode[] = [
-    <StatTile key="rows" value={n(p.rows)} label={p.rows === 1n ? t("row") : t("rows")} hint={count(p.columns.length, "column")} />,
+    s && sampled(s)
+      ? <StatTile key="rows" value={short(Number(s.seen))} label={t("rows in the query")} hint={t("{n} picked", { n: n(s.kept) })} />
+      : <StatTile key="rows" value={n(p.rows)} label={p.rows === 1n ? t("row") : t("rows")} hint={count(p.columns.length, "column")} />,
   ];
   if (p.shape === DataShape.HISTORY && tp) {
     tiles.push(<StatTile key="things" value={n(tp.things)} label={t("different {who}", { who: p.who })} />);

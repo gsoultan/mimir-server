@@ -34,6 +34,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/forecast"
 	"github.com/gsoultan/mimir-server/internal/history"
 	"github.com/gsoultan/mimir-server/internal/runtime"
+	"github.com/gsoultan/mimir-server/internal/sample"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/training"
 )
@@ -145,14 +146,28 @@ func specError(err error) error {
 // read from conn by each one's query. It checks a query may be run.
 func (s *Service) historyTables(ctx context.Context, spec history.Spec, csvs [][]byte, details []byte, conn *mimirv1.Connection) (logs [][]byte, det []byte, err error) {
 	p, _ := auth.From(ctx)
-	query := func(q string) ([]byte, error) {
+	// Tables read by a query are sampled together first, so a big history
+	// keeps the same customers in every table.
+	for i, l := range spec.Logs {
+		if l.Query != "" && i < len(csvs) && len(csvs[i]) > 0 {
+			return nil, nil, invalid("Give each history one way: a file or a database query.")
+		}
+	}
+	if d := spec.Details; d != nil && d.Query != "" && len(details) > 0 {
+		return nil, nil, invalid("Give the details one way: a file or a database query.")
+	}
+	read := func(_ int, q string, plan sample.Plan) (dbsource.Result, sample.Report, error) {
 		if conn == nil || conn.GetDriver() == "" {
-			return nil, invalid("Pick the database to read from.")
+			return dbsource.Result{}, sample.Report{}, invalid("Pick the database to read from.")
 		}
 		if !p.Can(auth.DatabaseQuery) {
-			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("Only admins can connect a database."))
+			return dbsource.Result{}, sample.Report{}, connect.NewError(connect.CodePermissionDenied, errors.New("Only admins can connect a database."))
 		}
-		return s.fetchRows(ctx, conn, q, training.MaxRows)
+		return s.fetchSample(ctx, conn, q, plan)
+	}
+	read2, readDet, err := sampleHistory(spec, read)
+	if err != nil {
+		return nil, nil, err
 	}
 	for i, l := range spec.Logs {
 		var b []byte
@@ -160,9 +175,7 @@ func (s *Service) historyTables(ctx context.Context, spec history.Spec, csvs [][
 		case l.Query != "" && i < len(csvs) && len(csvs[i]) > 0:
 			return nil, nil, invalid("Give each history one way: a file or a database query.")
 		case l.Query != "":
-			if b, err = query(l.Query); err != nil {
-				return nil, nil, err
-			}
+			b = read2[i]
 		case i < len(csvs) && len(csvs[i]) > 0:
 			if len(csvs[i]) > maxCSVBytes {
 				return nil, nil, invalid("That file is too big. Tables up to %d MB work here; for more, read them from a database.", maxCSVBytes>>20)
@@ -178,9 +191,7 @@ func (s *Service) historyTables(ctx context.Context, spec history.Spec, csvs [][
 		case d.Query != "" && len(details) > 0:
 			return nil, nil, invalid("Give the details one way: a file or a database query.")
 		case d.Query != "":
-			if det, err = query(d.Query); err != nil {
-				return nil, nil, err
-			}
+			det = readDet
 		case len(details) > maxCSVBytes:
 			return nil, nil, invalid("That file is too big. Tables up to %d MB work here; for more, read them from a database.", maxCSVBytes>>20)
 		case len(details) > 0:
@@ -408,22 +419,28 @@ func (s *Service) createHistoryModel(ctx context.Context, msg *mimirv1.CreateVis
 // upload, or read again. It returns why it can't, for people.
 func (s *Service) modelHistory(ctx context.Context, fc store.VisitForecast) (*history.History, historyFindings, string) {
 	spec := specOf(fc)
-	read := func(q, what string) ([]byte, string) {
-		r, err := dbsource.Fetch(ctx, fc.Driver, fc.DSN, q, training.MaxRows, s.store.RefuseOwnDatabase)
-		if err != nil {
-			return nil, fmt.Sprintf("The %s query didn't give rows: %v", what, strings.TrimPrefix(err.Error(), "dbsource: bad query: "))
+	whatOf := func(i int) string {
+		if i < 0 {
+			return "details"
 		}
-		return r.CSV(), ""
+		return strings.ReplaceAll(cmp.Or(spec.Logs[i].Name, "history"), "_", " ")
+	}
+	queried, queriedDet, err := sampleHistory(spec, func(i int, q string, plan sample.Plan) (dbsource.Result, sample.Report, error) {
+		plan.Max, plan.Memory = training.MaxRows, s.trainingMemory()
+		r, rep, err := sample.Fetch(ctx, fc.Driver, fc.DSN, q, s.store.RefuseOwnDatabase, plan)
+		if err != nil {
+			return r, rep, fmt.Errorf("The %s query didn't give rows: %v", whatOf(i), strings.TrimPrefix(err.Error(), "dbsource: bad query: "))
+		}
+		return r, rep, nil
+	})
+	if err != nil {
+		return nil, historyFindings{}, err.Error()
 	}
 	var logs [][]byte
 	for i, l := range spec.Logs {
 		what := strings.ReplaceAll(cmp.Or(l.Name, "history"), "_", " ")
 		if l.Query != "" {
-			b, why := read(l.Query, what)
-			if why != "" {
-				return nil, historyFindings{}, why
-			}
-			logs = append(logs, b)
+			logs = append(logs, queried[i])
 			continue
 		}
 		b, err := os.ReadFile(s.store.VisitForecastLogPath(fc.ID, i))
@@ -435,11 +452,7 @@ func (s *Service) modelHistory(ctx context.Context, fc store.VisitForecast) (*hi
 	var det []byte
 	if d := spec.Details; d != nil {
 		if d.Query != "" {
-			b, why := read(d.Query, "details")
-			if why != "" {
-				return nil, historyFindings{}, why
-			}
-			det = b
+			det = queriedDet
 		} else {
 			det, _ = os.ReadFile(s.store.VisitForecastDetailsPath(fc.ID))
 		}

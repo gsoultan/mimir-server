@@ -98,7 +98,10 @@ type DataProfile struct {
 	// answer is set when the table has an answer column.
 	Answer *AnswerProfile `protobuf:"bytes,10,opt,name=answer,proto3" json:"answer,omitempty"`
 	// findings are what's worth a look, most important first.
-	Findings      []*ProfileFinding `protobuf:"bytes,11,rep,name=findings,proto3" json:"findings,omitempty"`
+	Findings []*ProfileFinding `protobuf:"bytes,11,rep,name=findings,proto3" json:"findings,omitempty"`
+	// sample is set when the rows came from a query: which of them a model
+	// learns from, and why. The rest of the profile describes those rows.
+	Sample        *SampleReport `protobuf:"bytes,12,opt,name=sample,proto3" json:"sample,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -210,6 +213,309 @@ func (x *DataProfile) GetFindings() []*ProfileFinding {
 	return nil
 }
 
+func (x *DataProfile) GetSample() *SampleReport {
+	if x != nil {
+		return x.Sample
+	}
+	return nil
+}
+
+// SampleReport says which rows of a query a model learns from. When a
+// query gives more rows than fit, mimir picks some, in a way that keeps
+// them like all the rows, and checks they are.
+type SampleReport struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// method is how the rows were picked: "all" (every row), "random",
+	// "stratified" (at random within each answer), "whole" (every row of
+	// ids picked at random) or "recent" (every id, its most recent rows).
+	Method string `protobuf:"bytes,1,opt,name=method,proto3" json:"method,omitempty"`
+	// seen counts the rows the query gave, leaving out copies; kept the
+	// rows a model learns from.
+	Seen int64 `protobuf:"varint,2,opt,name=seen,proto3" json:"seen,omitempty"`
+	Kept int64 `protobuf:"varint,3,opt,name=kept,proto3" json:"kept,omitempty"`
+	// limit is how many rows could be kept, limit_by what set it:
+	// "training" (training's own limit, max) or "memory".
+	Limit   int64  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	LimitBy string `protobuf:"bytes,5,opt,name=limit_by,json=limitBy,proto3" json:"limit_by,omitempty"`
+	// memory_bytes is the memory the server has for training; row_bytes
+	// what one row takes while a model learns; fits how many rows fit in
+	// the share of memory one table may use.
+	MemoryBytes int64 `protobuf:"varint,6,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"`
+	RowBytes    int64 `protobuf:"varint,7,opt,name=row_bytes,json=rowBytes,proto3" json:"row_bytes,omitempty"`
+	Fits        int64 `protobuf:"varint,8,opt,name=fits,proto3" json:"fits,omitempty"`
+	Max         int64 `protobuf:"varint,9,opt,name=max,proto3" json:"max,omitempty"`
+	// groups estimates the different ids of a history, groups_kept those
+	// whose rows were kept ("whole").
+	Groups     int64 `protobuf:"varint,10,opt,name=groups,proto3" json:"groups,omitempty"`
+	GroupsKept int64 `protobuf:"varint,11,opt,name=groups_kept,json=groupsKept,proto3" json:"groups_kept,omitempty"`
+	// from is the earliest day kept ("recent"), as 2006-01-02.
+	From string `protobuf:"bytes,12,opt,name=from,proto3" json:"from,omitempty"`
+	// copies counts exact copies of a row left out, found by the id
+	// column id_column; copies are only left out when there is one.
+	Copies   int64  `protobuf:"varint,13,opt,name=copies,proto3" json:"copies,omitempty"`
+	IdColumn string `protobuf:"bytes,14,opt,name=id_column,json=idColumn,proto3" json:"id_column,omitempty"`
+	// capped says the query gave more rows than are read.
+	Capped bool `protobuf:"varint,15,opt,name=capped,proto3" json:"capped,omitempty"`
+	// The columns the picking went by.
+	Answer string `protobuf:"bytes,16,opt,name=answer,proto3" json:"answer,omitempty"`
+	Who    string `protobuf:"bytes,17,opt,name=who,proto3" json:"who,omitempty"`
+	When   string `protobuf:"bytes,18,opt,name=when,proto3" json:"when,omitempty"`
+	// checks compare the rows kept with all of them; matches says every
+	// check passed. Empty when every row or the newest were kept.
+	Checks        []*SampleCheck `protobuf:"bytes,19,rep,name=checks,proto3" json:"checks,omitempty"`
+	Matches       bool           `protobuf:"varint,20,opt,name=matches,proto3" json:"matches,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SampleReport) Reset() {
+	*x = SampleReport{}
+	mi := &file_mimir_v1_profile_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SampleReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SampleReport) ProtoMessage() {}
+
+func (x *SampleReport) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_profile_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SampleReport.ProtoReflect.Descriptor instead.
+func (*SampleReport) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *SampleReport) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
+func (x *SampleReport) GetSeen() int64 {
+	if x != nil {
+		return x.Seen
+	}
+	return 0
+}
+
+func (x *SampleReport) GetKept() int64 {
+	if x != nil {
+		return x.Kept
+	}
+	return 0
+}
+
+func (x *SampleReport) GetLimit() int64 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *SampleReport) GetLimitBy() string {
+	if x != nil {
+		return x.LimitBy
+	}
+	return ""
+}
+
+func (x *SampleReport) GetMemoryBytes() int64 {
+	if x != nil {
+		return x.MemoryBytes
+	}
+	return 0
+}
+
+func (x *SampleReport) GetRowBytes() int64 {
+	if x != nil {
+		return x.RowBytes
+	}
+	return 0
+}
+
+func (x *SampleReport) GetFits() int64 {
+	if x != nil {
+		return x.Fits
+	}
+	return 0
+}
+
+func (x *SampleReport) GetMax() int64 {
+	if x != nil {
+		return x.Max
+	}
+	return 0
+}
+
+func (x *SampleReport) GetGroups() int64 {
+	if x != nil {
+		return x.Groups
+	}
+	return 0
+}
+
+func (x *SampleReport) GetGroupsKept() int64 {
+	if x != nil {
+		return x.GroupsKept
+	}
+	return 0
+}
+
+func (x *SampleReport) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+func (x *SampleReport) GetCopies() int64 {
+	if x != nil {
+		return x.Copies
+	}
+	return 0
+}
+
+func (x *SampleReport) GetIdColumn() string {
+	if x != nil {
+		return x.IdColumn
+	}
+	return ""
+}
+
+func (x *SampleReport) GetCapped() bool {
+	if x != nil {
+		return x.Capped
+	}
+	return false
+}
+
+func (x *SampleReport) GetAnswer() string {
+	if x != nil {
+		return x.Answer
+	}
+	return ""
+}
+
+func (x *SampleReport) GetWho() string {
+	if x != nil {
+		return x.Who
+	}
+	return ""
+}
+
+func (x *SampleReport) GetWhen() string {
+	if x != nil {
+		return x.When
+	}
+	return ""
+}
+
+func (x *SampleReport) GetChecks() []*SampleCheck {
+	if x != nil {
+		return x.Checks
+	}
+	return nil
+}
+
+func (x *SampleReport) GetMatches() bool {
+	if x != nil {
+		return x.Matches
+	}
+	return false
+}
+
+// SampleCheck compares a column between all rows and those kept: the
+// share of rows with value, or the column's average when value is "".
+type SampleCheck struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Column        string                 `protobuf:"bytes,1,opt,name=column,proto3" json:"column,omitempty"`
+	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	All           float64                `protobuf:"fixed64,3,opt,name=all,proto3" json:"all,omitempty"`
+	Kept          float64                `protobuf:"fixed64,4,opt,name=kept,proto3" json:"kept,omitempty"`
+	Ok            bool                   `protobuf:"varint,5,opt,name=ok,proto3" json:"ok,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SampleCheck) Reset() {
+	*x = SampleCheck{}
+	mi := &file_mimir_v1_profile_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SampleCheck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SampleCheck) ProtoMessage() {}
+
+func (x *SampleCheck) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_profile_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SampleCheck.ProtoReflect.Descriptor instead.
+func (*SampleCheck) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SampleCheck) GetColumn() string {
+	if x != nil {
+		return x.Column
+	}
+	return ""
+}
+
+func (x *SampleCheck) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *SampleCheck) GetAll() float64 {
+	if x != nil {
+		return x.All
+	}
+	return 0
+}
+
+func (x *SampleCheck) GetKept() float64 {
+	if x != nil {
+		return x.Kept
+	}
+	return 0
+}
+
+func (x *SampleCheck) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
 type ColumnProfile struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -251,7 +557,7 @@ type ColumnProfile struct {
 
 func (x *ColumnProfile) Reset() {
 	*x = ColumnProfile{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[1]
+	mi := &file_mimir_v1_profile_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -263,7 +569,7 @@ func (x *ColumnProfile) String() string {
 func (*ColumnProfile) ProtoMessage() {}
 
 func (x *ColumnProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[1]
+	mi := &file_mimir_v1_profile_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -276,7 +582,7 @@ func (x *ColumnProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ColumnProfile.ProtoReflect.Descriptor instead.
 func (*ColumnProfile) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{1}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ColumnProfile) GetName() string {
@@ -429,7 +735,7 @@ type ValueCount struct {
 
 func (x *ValueCount) Reset() {
 	*x = ValueCount{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[2]
+	mi := &file_mimir_v1_profile_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -441,7 +747,7 @@ func (x *ValueCount) String() string {
 func (*ValueCount) ProtoMessage() {}
 
 func (x *ValueCount) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[2]
+	mi := &file_mimir_v1_profile_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -454,7 +760,7 @@ func (x *ValueCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValueCount.ProtoReflect.Descriptor instead.
 func (*ValueCount) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{2}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ValueCount) GetValue() string {
@@ -511,7 +817,7 @@ type TimeProfile struct {
 
 func (x *TimeProfile) Reset() {
 	*x = TimeProfile{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[3]
+	mi := &file_mimir_v1_profile_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -523,7 +829,7 @@ func (x *TimeProfile) String() string {
 func (*TimeProfile) ProtoMessage() {}
 
 func (x *TimeProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[3]
+	mi := &file_mimir_v1_profile_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -536,7 +842,7 @@ func (x *TimeProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimeProfile.ProtoReflect.Descriptor instead.
 func (*TimeProfile) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{3}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *TimeProfile) GetFrom() string {
@@ -676,7 +982,7 @@ type TimeGap struct {
 
 func (x *TimeGap) Reset() {
 	*x = TimeGap{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[4]
+	mi := &file_mimir_v1_profile_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -688,7 +994,7 @@ func (x *TimeGap) String() string {
 func (*TimeGap) ProtoMessage() {}
 
 func (x *TimeGap) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[4]
+	mi := &file_mimir_v1_profile_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -701,7 +1007,7 @@ func (x *TimeGap) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimeGap.ProtoReflect.Descriptor instead.
 func (*TimeGap) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{4}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *TimeGap) GetFrom() string {
@@ -738,7 +1044,7 @@ type ThingProfile struct {
 
 func (x *ThingProfile) Reset() {
 	*x = ThingProfile{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[5]
+	mi := &file_mimir_v1_profile_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -750,7 +1056,7 @@ func (x *ThingProfile) String() string {
 func (*ThingProfile) ProtoMessage() {}
 
 func (x *ThingProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[5]
+	mi := &file_mimir_v1_profile_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -763,7 +1069,7 @@ func (x *ThingProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThingProfile.ProtoReflect.Descriptor instead.
 func (*ThingProfile) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{5}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ThingProfile) GetId() string {
@@ -822,7 +1128,7 @@ type AnswerProfile struct {
 
 func (x *AnswerProfile) Reset() {
 	*x = AnswerProfile{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[6]
+	mi := &file_mimir_v1_profile_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -834,7 +1140,7 @@ func (x *AnswerProfile) String() string {
 func (*AnswerProfile) ProtoMessage() {}
 
 func (x *AnswerProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[6]
+	mi := &file_mimir_v1_profile_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -847,7 +1153,7 @@ func (x *AnswerProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerProfile.ProtoReflect.Descriptor instead.
 func (*AnswerProfile) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{6}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *AnswerProfile) GetColumn() string {
@@ -908,7 +1214,7 @@ type AnswerLink struct {
 
 func (x *AnswerLink) Reset() {
 	*x = AnswerLink{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[7]
+	mi := &file_mimir_v1_profile_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -920,7 +1226,7 @@ func (x *AnswerLink) String() string {
 func (*AnswerLink) ProtoMessage() {}
 
 func (x *AnswerLink) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[7]
+	mi := &file_mimir_v1_profile_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -933,7 +1239,7 @@ func (x *AnswerLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerLink.ProtoReflect.Descriptor instead.
 func (*AnswerLink) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{7}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *AnswerLink) GetColumn() string {
@@ -979,7 +1285,7 @@ type AnswerGroup struct {
 
 func (x *AnswerGroup) Reset() {
 	*x = AnswerGroup{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[8]
+	mi := &file_mimir_v1_profile_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -991,7 +1297,7 @@ func (x *AnswerGroup) String() string {
 func (*AnswerGroup) ProtoMessage() {}
 
 func (x *AnswerGroup) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[8]
+	mi := &file_mimir_v1_profile_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1004,7 +1310,7 @@ func (x *AnswerGroup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerGroup.ProtoReflect.Descriptor instead.
 func (*AnswerGroup) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{8}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *AnswerGroup) GetLabel() string {
@@ -1076,7 +1382,7 @@ type ProfileFinding struct {
 
 func (x *ProfileFinding) Reset() {
 	*x = ProfileFinding{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[9]
+	mi := &file_mimir_v1_profile_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1088,7 +1394,7 @@ func (x *ProfileFinding) String() string {
 func (*ProfileFinding) ProtoMessage() {}
 
 func (x *ProfileFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[9]
+	mi := &file_mimir_v1_profile_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1101,7 +1407,7 @@ func (x *ProfileFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProfileFinding.ProtoReflect.Descriptor instead.
 func (*ProfileFinding) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{9}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ProfileFinding) GetCode() string {
@@ -1164,7 +1470,7 @@ var File_mimir_v1_profile_proto protoreflect.FileDescriptor
 
 const file_mimir_v1_profile_proto_rawDesc = "" +
 	"\n" +
-	"\x16mimir/v1/profile.proto\x12\bmimir.v1\"\x83\x03\n" +
+	"\x16mimir/v1/profile.proto\x12\bmimir.v1\"\xb3\x03\n" +
 	"\vDataProfile\x12\x12\n" +
 	"\x04rows\x18\x01 \x01(\x03R\x04rows\x12\x12\n" +
 	"\x04read\x18\x02 \x01(\x03R\x04read\x121\n" +
@@ -1179,7 +1485,37 @@ const file_mimir_v1_profile_proto_rawDesc = "" +
 	"\x04time\x18\t \x01(\v2\x15.mimir.v1.TimeProfileR\x04time\x12/\n" +
 	"\x06answer\x18\n" +
 	" \x01(\v2\x17.mimir.v1.AnswerProfileR\x06answer\x124\n" +
-	"\bfindings\x18\v \x03(\v2\x18.mimir.v1.ProfileFindingR\bfindings\"\xf6\x03\n" +
+	"\bfindings\x18\v \x03(\v2\x18.mimir.v1.ProfileFindingR\bfindings\x12.\n" +
+	"\x06sample\x18\f \x01(\v2\x16.mimir.v1.SampleReportR\x06sample\"\x86\x04\n" +
+	"\fSampleReport\x12\x16\n" +
+	"\x06method\x18\x01 \x01(\tR\x06method\x12\x12\n" +
+	"\x04seen\x18\x02 \x01(\x03R\x04seen\x12\x12\n" +
+	"\x04kept\x18\x03 \x01(\x03R\x04kept\x12\x14\n" +
+	"\x05limit\x18\x04 \x01(\x03R\x05limit\x12\x19\n" +
+	"\blimit_by\x18\x05 \x01(\tR\alimitBy\x12!\n" +
+	"\fmemory_bytes\x18\x06 \x01(\x03R\vmemoryBytes\x12\x1b\n" +
+	"\trow_bytes\x18\a \x01(\x03R\browBytes\x12\x12\n" +
+	"\x04fits\x18\b \x01(\x03R\x04fits\x12\x10\n" +
+	"\x03max\x18\t \x01(\x03R\x03max\x12\x16\n" +
+	"\x06groups\x18\n" +
+	" \x01(\x03R\x06groups\x12\x1f\n" +
+	"\vgroups_kept\x18\v \x01(\x03R\n" +
+	"groupsKept\x12\x12\n" +
+	"\x04from\x18\f \x01(\tR\x04from\x12\x16\n" +
+	"\x06copies\x18\r \x01(\x03R\x06copies\x12\x1b\n" +
+	"\tid_column\x18\x0e \x01(\tR\bidColumn\x12\x16\n" +
+	"\x06capped\x18\x0f \x01(\bR\x06capped\x12\x16\n" +
+	"\x06answer\x18\x10 \x01(\tR\x06answer\x12\x10\n" +
+	"\x03who\x18\x11 \x01(\tR\x03who\x12\x12\n" +
+	"\x04when\x18\x12 \x01(\tR\x04when\x12-\n" +
+	"\x06checks\x18\x13 \x03(\v2\x15.mimir.v1.SampleCheckR\x06checks\x12\x18\n" +
+	"\amatches\x18\x14 \x01(\bR\amatches\"q\n" +
+	"\vSampleCheck\x12\x16\n" +
+	"\x06column\x18\x01 \x01(\tR\x06column\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\x12\x10\n" +
+	"\x03all\x18\x03 \x01(\x01R\x03all\x12\x12\n" +
+	"\x04kept\x18\x04 \x01(\x01R\x04kept\x12\x0e\n" +
+	"\x02ok\x18\x05 \x01(\bR\x02ok\"\xf6\x03\n" +
 	"\rColumnProfile\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
@@ -1285,38 +1621,42 @@ func file_mimir_v1_profile_proto_rawDescGZIP() []byte {
 }
 
 var file_mimir_v1_profile_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_mimir_v1_profile_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_mimir_v1_profile_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_mimir_v1_profile_proto_goTypes = []any{
 	(DataShape)(0),         // 0: mimir.v1.DataShape
 	(*DataProfile)(nil),    // 1: mimir.v1.DataProfile
-	(*ColumnProfile)(nil),  // 2: mimir.v1.ColumnProfile
-	(*ValueCount)(nil),     // 3: mimir.v1.ValueCount
-	(*TimeProfile)(nil),    // 4: mimir.v1.TimeProfile
-	(*TimeGap)(nil),        // 5: mimir.v1.TimeGap
-	(*ThingProfile)(nil),   // 6: mimir.v1.ThingProfile
-	(*AnswerProfile)(nil),  // 7: mimir.v1.AnswerProfile
-	(*AnswerLink)(nil),     // 8: mimir.v1.AnswerLink
-	(*AnswerGroup)(nil),    // 9: mimir.v1.AnswerGroup
-	(*ProfileFinding)(nil), // 10: mimir.v1.ProfileFinding
+	(*SampleReport)(nil),   // 2: mimir.v1.SampleReport
+	(*SampleCheck)(nil),    // 3: mimir.v1.SampleCheck
+	(*ColumnProfile)(nil),  // 4: mimir.v1.ColumnProfile
+	(*ValueCount)(nil),     // 5: mimir.v1.ValueCount
+	(*TimeProfile)(nil),    // 6: mimir.v1.TimeProfile
+	(*TimeGap)(nil),        // 7: mimir.v1.TimeGap
+	(*ThingProfile)(nil),   // 8: mimir.v1.ThingProfile
+	(*AnswerProfile)(nil),  // 9: mimir.v1.AnswerProfile
+	(*AnswerLink)(nil),     // 10: mimir.v1.AnswerLink
+	(*AnswerGroup)(nil),    // 11: mimir.v1.AnswerGroup
+	(*ProfileFinding)(nil), // 12: mimir.v1.ProfileFinding
 }
 var file_mimir_v1_profile_proto_depIdxs = []int32{
-	2,  // 0: mimir.v1.DataProfile.columns:type_name -> mimir.v1.ColumnProfile
+	4,  // 0: mimir.v1.DataProfile.columns:type_name -> mimir.v1.ColumnProfile
 	0,  // 1: mimir.v1.DataProfile.shape:type_name -> mimir.v1.DataShape
-	4,  // 2: mimir.v1.DataProfile.time:type_name -> mimir.v1.TimeProfile
-	7,  // 3: mimir.v1.DataProfile.answer:type_name -> mimir.v1.AnswerProfile
-	10, // 4: mimir.v1.DataProfile.findings:type_name -> mimir.v1.ProfileFinding
-	3,  // 5: mimir.v1.ColumnProfile.top:type_name -> mimir.v1.ValueCount
-	5,  // 6: mimir.v1.TimeProfile.gaps:type_name -> mimir.v1.TimeGap
-	6,  // 7: mimir.v1.TimeProfile.busiest:type_name -> mimir.v1.ThingProfile
-	6,  // 8: mimir.v1.TimeProfile.quiet:type_name -> mimir.v1.ThingProfile
-	3,  // 9: mimir.v1.AnswerProfile.values:type_name -> mimir.v1.ValueCount
-	8,  // 10: mimir.v1.AnswerProfile.links:type_name -> mimir.v1.AnswerLink
-	9,  // 11: mimir.v1.AnswerLink.groups:type_name -> mimir.v1.AnswerGroup
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	6,  // 2: mimir.v1.DataProfile.time:type_name -> mimir.v1.TimeProfile
+	9,  // 3: mimir.v1.DataProfile.answer:type_name -> mimir.v1.AnswerProfile
+	12, // 4: mimir.v1.DataProfile.findings:type_name -> mimir.v1.ProfileFinding
+	2,  // 5: mimir.v1.DataProfile.sample:type_name -> mimir.v1.SampleReport
+	3,  // 6: mimir.v1.SampleReport.checks:type_name -> mimir.v1.SampleCheck
+	5,  // 7: mimir.v1.ColumnProfile.top:type_name -> mimir.v1.ValueCount
+	7,  // 8: mimir.v1.TimeProfile.gaps:type_name -> mimir.v1.TimeGap
+	8,  // 9: mimir.v1.TimeProfile.busiest:type_name -> mimir.v1.ThingProfile
+	8,  // 10: mimir.v1.TimeProfile.quiet:type_name -> mimir.v1.ThingProfile
+	5,  // 11: mimir.v1.AnswerProfile.values:type_name -> mimir.v1.ValueCount
+	10, // 12: mimir.v1.AnswerProfile.links:type_name -> mimir.v1.AnswerLink
+	11, // 13: mimir.v1.AnswerLink.groups:type_name -> mimir.v1.AnswerGroup
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_profile_proto_init() }
@@ -1330,7 +1670,7 @@ func file_mimir_v1_profile_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_profile_proto_rawDesc), len(file_mimir_v1_profile_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   10,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

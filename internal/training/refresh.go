@@ -20,8 +20,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/gsoultan/mimir-server/internal/dbsource"
 	"github.com/gsoultan/mimir-server/internal/s3source"
+	rowsample "github.com/gsoultan/mimir-server/internal/sample"
 	"github.com/gsoultan/mimir-server/internal/store"
 )
 
@@ -56,7 +56,9 @@ func fetch(ctx context.Context, st *store.Store, d store.Dataset) ([]byte, error
 		}
 		return cl.Table(ctx, d.Query, MaxTableBytes)
 	}
-	r, err := dbsource.Fetch(ctx, d.Driver, d.DSN, d.Query, MaxRows, st.RefuseOwnDatabase)
+	// The same rows a new dataset from the query keeps: all of them when
+	// they fit, or a sample that stands for them.
+	r, _, err := rowsample.Fetch(ctx, d.Driver, d.DSN, d.Query, st.RefuseOwnDatabase, rowsample.Plan{Max: MaxRows, Memory: rowsample.Memory(), Answer: d.Target})
 	if err != nil {
 		return nil, err
 	}

@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mimir/v1/profile.proto.
  */
 export const file_mimir_v1_profile: GenFile = /*@__PURE__*/
-  fileDesc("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");
+  fileDesc("ChZtaW1pci92MS9wcm9maWxlLnByb3RvEghtaW1pci52MSLYAgoLRGF0YVByb2ZpbGUSDAoEcm93cxgBIAEoAxIMCgRyZWFkGAIgASgDEigKB2NvbHVtbnMYAyADKAsyFy5taW1pci52MS5Db2x1bW5Qcm9maWxlEhIKCmR1cGxpY2F0ZXMYBCABKAMSDgoGZmlsbGVkGAUgASgBEiIKBXNoYXBlGAYgASgOMhMubWltaXIudjEuRGF0YVNoYXBlEgsKA3dobxgHIAEoCRIMCgR3aGVuGAggASgJEiMKBHRpbWUYCSABKAsyFS5taW1pci52MS5UaW1lUHJvZmlsZRInCgZhbnN3ZXIYCiABKAsyFy5taW1pci52MS5BbnN3ZXJQcm9maWxlEioKCGZpbmRpbmdzGAsgAygLMhgubWltaXIudjEuUHJvZmlsZUZpbmRpbmcSJgoGc2FtcGxlGAwgASgLMhYubWltaXIudjEuU2FtcGxlUmVwb3J0IugCCgxTYW1wbGVSZXBvcnQSDgoGbWV0aG9kGAEgASgJEgwKBHNlZW4YAiABKAMSDAoEa2VwdBgDIAEoAxINCgVsaW1pdBgEIAEoAxIQCghsaW1pdF9ieRgFIAEoCRIUCgxtZW1vcnlfYnl0ZXMYBiABKAMSEQoJcm93X2J5dGVzGAcgASgDEgwKBGZpdHMYCCABKAMSCwoDbWF4GAkgASgDEg4KBmdyb3VwcxgKIAEoAxITCgtncm91cHNfa2VwdBgLIAEoAxIMCgRmcm9tGAwgASgJEg4KBmNvcGllcxgNIAEoAxIRCglpZF9jb2x1bW4YDiABKAkSDgoGY2FwcGVkGA8gASgIEg4KBmFuc3dlchgQIAEoCRILCgN3aG8YESABKAkSDAoEd2hlbhgSIAEoCRIlCgZjaGVja3MYEyADKAsyFS5taW1pci52MS5TYW1wbGVDaGVjaxIPCgdtYXRjaGVzGBQgASgIIlMKC1NhbXBsZUNoZWNrEg4KBmNvbHVtbhgBIAEoCRINCgV2YWx1ZRgCIAEoCRILCgNhbGwYAyABKAESDAoEa2VwdBgEIAEoARIKCgJvaxgFIAEoCCLgAgoNQ29sdW1uUHJvZmlsZRIMCgRuYW1lGAEgASgJEgwKBGtpbmQYAiABKAkSDAoEcm9sZRgDIAEoCRIOCgZmaWxsZWQYBCABKAMSEAoIZGlzdGluY3QYBSABKAMSFQoNZGlzdGluY3RfbW9yZRgGIAEoCBIhCgN0b3AYByADKAsyFC5taW1pci52MS5WYWx1ZUNvdW50EgsKA21pbhgIIAEoARILCgNtYXgYCSABKAESDAoEbWVhbhgKIAEoARIOCgZtZWRpYW4YCyABKAESCwoDcDk1GAwgASgBEgwKBGJpbnMYDSADKAMSEQoJYmluc19mcm9tGA4gASgBEg8KB2JpbnNfdG8YDyABKAESFAoMYmluc19jbGlwcGVkGBAgASgIEg0KBWZpcnN0GBEgASgJEgwKBGxhc3QYEiABKAkSEAoIaGFzX3RpbWUYEyABKAgSDQoFd29yZHMYFCABKAUiKgoKVmFsdWVDb3VudBINCgV2YWx1ZRgBIAEoCRINCgVjb3VudBgCIAEoAyKDAwoLVGltZVByb2ZpbGUSDAoEZnJvbRgBIAEoCRIKCgJ0bxgCIAEoCRIMCgRkYXlzGAMgASgFEhQKDGJ1Y2tldF9zdGFydBgEIAEoCRITCgtidWNrZXRfZGF5cxgFIAEoBRIPCgdidWNrZXRzGAYgAygDEhQKDGxhc3RfcGFydGlhbBgHIAEoCBIQCgh3ZWVrZGF5cxgIIAMoAxINCgVob3VycxgJIAMoAxIOCgZmdXR1cmUYCiABKAMSHwoEZ2FwcxgLIAMoCzIRLm1pbWlyLnYxLlRpbWVHYXASDgoGdGhpbmdzGAwgASgDEhAKCGdhcF9kYXlzGA0gASgBEg8KB2dhcF9sb3cYDiABKAESEAoIZ2FwX2hpZ2gYDyABKAESJwoHYnVzaWVzdBgQIAMoCzIWLm1pbWlyLnYxLlRoaW5nUHJvZmlsZRIlCgVxdWlldBgRIAMoCzIWLm1pbWlyLnYxLlRoaW5nUHJvZmlsZRITCgtxdWlldF9jb3VudBgSIAEoAyIxCgdUaW1lR2FwEgwKBGZyb20YASABKAkSCgoCdG8YAiABKAkSDAoEZGF5cxgDIAEoBSJXCgxUaGluZ1Byb2ZpbGUSCgoCaWQYASABKAkSDAoEcm93cxgCIAEoAxINCgVmaXJzdBgDIAEoCRIMCgRsYXN0GAQgASgJEhAKCGdhcF9kYXlzGAUgASgBIp0BCg1BbnN3ZXJQcm9maWxlEg4KBmNvbHVtbhgBIAEoCRIOCgZudW1iZXIYAiABKAgSJAoGdmFsdWVzGAMgAygLMhQubWltaXIudjEuVmFsdWVDb3VudBINCgVmb2N1cxgEIAEoCRIjCgVsaW5rcxgFIAMoCzIULm1pbWlyLnYxLkFuc3dlckxpbmsSEgoKZ2l2ZXNfYXdheRgGIAMoCSJiCgpBbnN3ZXJMaW5rEg4KBmNvbHVtbhgBIAEoCRINCgVyYW5nZRgCIAEoCBIlCgZncm91cHMYAyADKAsyFS5taW1pci52MS5BbnN3ZXJHcm91cBIOCgZzcHJlYWQYBCABKAEiUwoLQW5zd2VyR3JvdXASDQoFbGFiZWwYASABKAkSDAoEZnJvbRgCIAEoARIKCgJ0bxgDIAEoARIMCgRyb3dzGAQgASgDEg0KBXZhbHVlGAUgASgBIoEBCg5Qcm9maWxlRmluZGluZxIMCgRjb2RlGAEgASgJEg0KBWxldmVsGAIgASgJEg4KBmNvbHVtbhgDIAEoCRINCgVjb3VudBgEIAEoAxINCgV0b3RhbBgFIAEoAxIOCgZ2YWx1ZXMYBiADKAkSCQoBYRgHIAEoARIJCgFiGAggASgBKlUKCURhdGFTaGFwZRIaChZEQVRBX1NIQVBFX1VOU1BFQ0lGSUVEEAASFAoQREFUQV9TSEFQRV9UQUJMRRABEhYKEkRBVEFfU0hBUEVfSElTVE9SWRACQjdaNWdpdGh1Yi5jb20vZ3NvdWx0YW4vbWltaXItc2VydmVyL2dlbi9taW1pci92MTttaW1pcnYxYgZwcm90bzM");
 
 /**
  * DataProfile describes what is in a table: each column, how full it is,
@@ -90,6 +90,14 @@ export type DataProfile = Message<"mimir.v1.DataProfile"> & {
    * @generated from field: repeated mimir.v1.ProfileFinding findings = 11;
    */
   findings: ProfileFinding[];
+
+  /**
+   * sample is set when the rows came from a query: which of them a model
+   * learns from, and why. The rest of the profile describes those rows.
+   *
+   * @generated from field: mimir.v1.SampleReport sample = 12;
+   */
+  sample?: SampleReport | undefined;
 };
 
 /**
@@ -98,6 +106,191 @@ export type DataProfile = Message<"mimir.v1.DataProfile"> & {
  */
 export const DataProfileSchema: GenMessage<DataProfile> = /*@__PURE__*/
   messageDesc(file_mimir_v1_profile, 0);
+
+/**
+ * SampleReport says which rows of a query a model learns from. When a
+ * query gives more rows than fit, mimir picks some, in a way that keeps
+ * them like all the rows, and checks they are.
+ *
+ * @generated from message mimir.v1.SampleReport
+ */
+export type SampleReport = Message<"mimir.v1.SampleReport"> & {
+  /**
+   * method is how the rows were picked: "all" (every row), "random",
+   * "stratified" (at random within each answer), "whole" (every row of
+   * ids picked at random) or "recent" (every id, its most recent rows).
+   *
+   * @generated from field: string method = 1;
+   */
+  method: string;
+
+  /**
+   * seen counts the rows the query gave, leaving out copies; kept the
+   * rows a model learns from.
+   *
+   * @generated from field: int64 seen = 2;
+   */
+  seen: bigint;
+
+  /**
+   * @generated from field: int64 kept = 3;
+   */
+  kept: bigint;
+
+  /**
+   * limit is how many rows could be kept, limit_by what set it:
+   * "training" (training's own limit, max) or "memory".
+   *
+   * @generated from field: int64 limit = 4;
+   */
+  limit: bigint;
+
+  /**
+   * @generated from field: string limit_by = 5;
+   */
+  limitBy: string;
+
+  /**
+   * memory_bytes is the memory the server has for training; row_bytes
+   * what one row takes while a model learns; fits how many rows fit in
+   * the share of memory one table may use.
+   *
+   * @generated from field: int64 memory_bytes = 6;
+   */
+  memoryBytes: bigint;
+
+  /**
+   * @generated from field: int64 row_bytes = 7;
+   */
+  rowBytes: bigint;
+
+  /**
+   * @generated from field: int64 fits = 8;
+   */
+  fits: bigint;
+
+  /**
+   * @generated from field: int64 max = 9;
+   */
+  max: bigint;
+
+  /**
+   * groups estimates the different ids of a history, groups_kept those
+   * whose rows were kept ("whole").
+   *
+   * @generated from field: int64 groups = 10;
+   */
+  groups: bigint;
+
+  /**
+   * @generated from field: int64 groups_kept = 11;
+   */
+  groupsKept: bigint;
+
+  /**
+   * from is the earliest day kept ("recent"), as 2006-01-02.
+   *
+   * @generated from field: string from = 12;
+   */
+  from: string;
+
+  /**
+   * copies counts exact copies of a row left out, found by the id
+   * column id_column; copies are only left out when there is one.
+   *
+   * @generated from field: int64 copies = 13;
+   */
+  copies: bigint;
+
+  /**
+   * @generated from field: string id_column = 14;
+   */
+  idColumn: string;
+
+  /**
+   * capped says the query gave more rows than are read.
+   *
+   * @generated from field: bool capped = 15;
+   */
+  capped: boolean;
+
+  /**
+   * The columns the picking went by.
+   *
+   * @generated from field: string answer = 16;
+   */
+  answer: string;
+
+  /**
+   * @generated from field: string who = 17;
+   */
+  who: string;
+
+  /**
+   * @generated from field: string when = 18;
+   */
+  when: string;
+
+  /**
+   * checks compare the rows kept with all of them; matches says every
+   * check passed. Empty when every row or the newest were kept.
+   *
+   * @generated from field: repeated mimir.v1.SampleCheck checks = 19;
+   */
+  checks: SampleCheck[];
+
+  /**
+   * @generated from field: bool matches = 20;
+   */
+  matches: boolean;
+};
+
+/**
+ * Describes the message mimir.v1.SampleReport.
+ * Use `create(SampleReportSchema)` to create a new message.
+ */
+export const SampleReportSchema: GenMessage<SampleReport> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_profile, 1);
+
+/**
+ * SampleCheck compares a column between all rows and those kept: the
+ * share of rows with value, or the column's average when value is "".
+ *
+ * @generated from message mimir.v1.SampleCheck
+ */
+export type SampleCheck = Message<"mimir.v1.SampleCheck"> & {
+  /**
+   * @generated from field: string column = 1;
+   */
+  column: string;
+
+  /**
+   * @generated from field: string value = 2;
+   */
+  value: string;
+
+  /**
+   * @generated from field: double all = 3;
+   */
+  all: number;
+
+  /**
+   * @generated from field: double kept = 4;
+   */
+  kept: number;
+
+  /**
+   * @generated from field: bool ok = 5;
+   */
+  ok: boolean;
+};
+
+/**
+ * Describes the message mimir.v1.SampleCheck.
+ * Use `create(SampleCheckSchema)` to create a new message.
+ */
+export const SampleCheckSchema: GenMessage<SampleCheck> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_profile, 2);
 
 /**
  * @generated from message mimir.v1.ColumnProfile
@@ -230,7 +423,7 @@ export type ColumnProfile = Message<"mimir.v1.ColumnProfile"> & {
  * Use `create(ColumnProfileSchema)` to create a new message.
  */
 export const ColumnProfileSchema: GenMessage<ColumnProfile> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 1);
+  messageDesc(file_mimir_v1_profile, 3);
 
 /**
  * @generated from message mimir.v1.ValueCount
@@ -252,7 +445,7 @@ export type ValueCount = Message<"mimir.v1.ValueCount"> & {
  * Use `create(ValueCountSchema)` to create a new message.
  */
 export const ValueCountSchema: GenMessage<ValueCount> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 2);
+  messageDesc(file_mimir_v1_profile, 4);
 
 /**
  * TimeProfile is how rows spread over time.
@@ -375,7 +568,7 @@ export type TimeProfile = Message<"mimir.v1.TimeProfile"> & {
  * Use `create(TimeProfileSchema)` to create a new message.
  */
 export const TimeProfileSchema: GenMessage<TimeProfile> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 3);
+  messageDesc(file_mimir_v1_profile, 5);
 
 /**
  * @generated from message mimir.v1.TimeGap
@@ -402,7 +595,7 @@ export type TimeGap = Message<"mimir.v1.TimeGap"> & {
  * Use `create(TimeGapSchema)` to create a new message.
  */
 export const TimeGapSchema: GenMessage<TimeGap> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 4);
+  messageDesc(file_mimir_v1_profile, 6);
 
 /**
  * @generated from message mimir.v1.ThingProfile
@@ -439,7 +632,7 @@ export type ThingProfile = Message<"mimir.v1.ThingProfile"> & {
  * Use `create(ThingProfileSchema)` to create a new message.
  */
 export const ThingProfileSchema: GenMessage<ThingProfile> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 5);
+  messageDesc(file_mimir_v1_profile, 7);
 
 /**
  * AnswerProfile is what goes with the answer column.
@@ -493,7 +686,7 @@ export type AnswerProfile = Message<"mimir.v1.AnswerProfile"> & {
  * Use `create(AnswerProfileSchema)` to create a new message.
  */
 export const AnswerProfileSchema: GenMessage<AnswerProfile> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 6);
+  messageDesc(file_mimir_v1_profile, 8);
 
 /**
  * @generated from message mimir.v1.AnswerLink
@@ -531,7 +724,7 @@ export type AnswerLink = Message<"mimir.v1.AnswerLink"> & {
  * Use `create(AnswerLinkSchema)` to create a new message.
  */
 export const AnswerLinkSchema: GenMessage<AnswerLink> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 7);
+  messageDesc(file_mimir_v1_profile, 9);
 
 /**
  * @generated from message mimir.v1.AnswerGroup
@@ -571,7 +764,7 @@ export type AnswerGroup = Message<"mimir.v1.AnswerGroup"> & {
  * Use `create(AnswerGroupSchema)` to create a new message.
  */
 export const AnswerGroupSchema: GenMessage<AnswerGroup> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 8);
+  messageDesc(file_mimir_v1_profile, 10);
 
 /**
  * ProfileFinding is one thing worth a look, as a code and its numbers so
@@ -642,7 +835,7 @@ export type ProfileFinding = Message<"mimir.v1.ProfileFinding"> & {
  * Use `create(ProfileFindingSchema)` to create a new message.
  */
 export const ProfileFindingSchema: GenMessage<ProfileFinding> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 9);
+  messageDesc(file_mimir_v1_profile, 11);
 
 /**
  * DataShape is how a table's rows relate to each other.

@@ -85,15 +85,68 @@ func Fetch(ctx context.Context, driver, dsn, query string, limit int, guard Guar
 
 // run is Fetch for a database, wanting at least need columns back.
 func run(ctx context.Context, driver, dsn, query string, limit int, guard Guard, need int) (Result, error) {
+	if limit <= 0 || limit > MaxRows {
+		limit = MaxRows
+	}
+	var res Result
+	err := stream(ctx, driver, dsn, query, guard, need, sink{
+		begin: func(cols []string) error { res.Columns = cols; return nil },
+		add: func(row []string) bool {
+			if len(res.Rows) >= limit {
+				return false
+			}
+			res.Rows = append(res.Rows, row)
+			return true
+		},
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	return res, nil
+}
+
+// sink takes a fetch's rows as they come: begin the columns, then add
+// each row until it says to stop.
+type sink struct {
+	begin func(columns []string) error
+	add   func(row []string) bool
+}
+
+// Each runs query read-only, as Fetch does, and hands every row to add
+// as it is read, the columns to begin first; add returns false to stop.
+// Nothing bounds the rows but add and Timeout, so a caller can look at
+// more rows than it keeps. found is as in Result.
+func Each(ctx context.Context, driver, dsn, query string, guard Guard, begin func(columns []string) error, add func(row []string) bool) (found string, err error) {
+	if driver == WebAPI {
+		res, err := fetchAPI(ctx, dsn, query, math.MaxInt, 2)
+		if err != nil {
+			return "", err
+		}
+		if err := begin(res.Columns); err != nil {
+			return "", err
+		}
+		for _, row := range res.Rows {
+			if !add(row) {
+				break
+			}
+		}
+		return res.Found, nil
+	}
+	return "", stream(ctx, driver, dsn, query, guard, 2, sink{begin: begin, add: add})
+}
+
+// stream runs query on a database and hands its rows to out, wanting at
+// least need columns back.
+func stream(ctx context.Context, driver, dsn, query string, guard Guard, need int, out sink) error {
 	name, ok := Drivers[driver]
 	if !ok {
-		return Result{}, fmt.Errorf("%w: choose postgres, mysql or sqlite", ErrBadQuery)
+		return fmt.Errorf("%w: choose postgres, mysql or sqlite", ErrBadQuery)
 	}
 	if strings.TrimSpace(dsn) == "" {
-		return Result{}, fmt.Errorf("%w: the connection is empty", ErrBadQuery)
+		return fmt.Errorf("%w: the connection is empty", ErrBadQuery)
 	}
 	if strings.TrimSpace(query) == "" {
-		return Result{}, fmt.Errorf("%w: the query is empty", ErrBadQuery)
+		return fmt.Errorf("%w: the query is empty", ErrBadQuery)
 	}
 	if driver == "sqlite" {
 		if !strings.HasPrefix(dsn, "file:") {
@@ -105,76 +158,74 @@ func run(ctx context.Context, driver, dsn, query string, limit int, guard Guard,
 		}
 		dsn += sep + "mode=ro&_pragma=query_only(1)"
 	}
-	if limit <= 0 || limit > MaxRows {
-		limit = MaxRows
-	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	if driver == "postgres" {
-		return fetchPostgres(ctx, dsn, query, limit, guard, need)
+		return fetchPostgres(ctx, dsn, query, guard, need, out)
 	}
 
 	db, err := open(name, dsn)
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrBadQuery, err)
+		return fmt.Errorf("%w: %v", ErrBadQuery, err)
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: couldn't connect: %v", ErrBadQuery, err)
+		return fmt.Errorf("%w: couldn't connect: %v", ErrBadQuery, err)
 	}
 	defer conn.Close()
 	if driver == "sqlite" {
 		// ATTACH would let a query read any other SQLite file the server
 		// can, past the check on the file the connection names.
 		if _, err := sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_ATTACHED, 0); err != nil {
-			return Result{}, err
+			return err
 		}
 	}
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: driver != "sqlite"})
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: couldn't connect: %v", ErrBadQuery, err)
+		return fmt.Errorf("%w: couldn't connect: %v", ErrBadQuery, err)
 	}
 	defer tx.Rollback()
 	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrBadQuery, err)
+		return fmt.Errorf("%w: %v", ErrBadQuery, err)
 	}
 	defer rows.Close()
 	cols, err := rows.Columns()
 	if err != nil {
-		return Result{}, err
+		return err
 	}
 	if len(cols) < need {
-		return Result{}, fewColumns
+		return fewColumns
 	}
 	if len(cols) > MaxColumns {
-		return Result{}, fmt.Errorf("%w: at most %d columns", ErrBadQuery, MaxColumns)
+		return fmt.Errorf("%w: at most %d columns", ErrBadQuery, MaxColumns)
 	}
-	res := Result{Columns: cols}
+	if err := out.begin(cols); err != nil {
+		return err
+	}
 	vals := make([]any, len(cols))
 	ptrs := make([]any, len(cols))
 	for i := range vals {
 		ptrs[i] = &vals[i]
 	}
 	for rows.Next() {
-		if len(res.Rows) >= limit {
-			break
-		}
 		if err := rows.Scan(ptrs...); err != nil {
-			return Result{}, fmt.Errorf("%w: %v", ErrBadQuery, err)
+			return fmt.Errorf("%w: %v", ErrBadQuery, err)
 		}
 		row := make([]string, len(cols))
 		for i, v := range vals {
 			row[i] = text(v)
 		}
-		res.Rows = append(res.Rows, row)
+		if !out.add(row) {
+			break
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrBadQuery, err)
+		return fmt.Errorf("%w: %v", ErrBadQuery, err)
 	}
-	return res, nil
+	return nil
 }
 
 // open opens a MySQL or SQLite database for one fetch.
