@@ -19,7 +19,8 @@ const times = (e: SplitEstimate) => (Number(e.aloneSeconds) / Math.max(1, Number
 // is no quicker because the group waits on its slowest worker.
 export function WorkerAdvice({ e }: { e: SplitEstimate }) {
   const pct = saved(e);
-  const rough = e.rough ? " " + t("This is a rougher guess: fewer workers like these have run this kind of model.") : "";
+  const rough = (e.measured ? " " + t("How much splitting saves is measured from your earlier split runs of this kind.") : " " + t("How much splitting saves is a general figure for this kind until one of your runs is split.")) +
+    (e.rough ? " " + t("This is a rougher guess: fewer workers like these have run this kind of model.") : "");
   if (pct < 5) {
     return (
       <Text size="xs" c="orange.8">

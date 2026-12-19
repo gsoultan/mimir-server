@@ -111,3 +111,38 @@ func TestSplitGuesses(t *testing.T) {
 		t.Error("one worker should not speed up")
 	}
 }
+
+// TestSplitMeasured checks an earlier split run sets how well a type
+// splits: two workers that ran no faster than the slower of them alone
+// show splitting as no quicker.
+func TestSplitMeasured(t *testing.T) {
+	a, _ := arch.Lookup("number-boost")
+	rows := map[string]int64{"d": 1000}
+	jobs := []store.Job{
+		run("a", "number-boost", 1000, 1),
+		run("b", "number-boost", 1000, 2),
+		run("a, b", "number-boost", 1000, 3), // as slow split as alone
+	}
+	tab := tableOf(paces(jobs, rows))
+	if p, ok := tab.splitShare(a); !ok || p != 0 {
+		t.Fatalf("share %v (measured %v), want 0 measured", p, ok)
+	}
+	for _, e := range splitGuesses(tab, a, 1_000_000, []string{"a", "b"}, "", 0) {
+		if e.Seconds < e.AloneSeconds || !e.Measured {
+			t.Fatalf("%d workers: %+v; want no quicker, measured", e.Workers, e)
+		}
+	}
+	// Twice as fast on two: all of it divided.
+	jobs = []store.Job{
+		run("a", "number-boost", 1000, 1),
+		run("b", "number-boost", 1000, 2),
+		run("a, b", "number-boost", 500, 3),
+	}
+	tab = tableOf(paces(jobs, rows))
+	if p, _ := tab.splitShare(a); math.Abs(p-1) > 1e-9 {
+		t.Fatalf("share %v, want 1", p)
+	}
+	if _, _, _, ok := tab.guess("c", "number-boost"); ok {
+		t.Fatal("a split run's pace stood in for a worker")
+	}
+}

@@ -87,11 +87,27 @@ func SplitShare(a arch.Architecture) float64 {
 // than on one of them, by Amdahl's law with SplitShare: 1 for k <= 1 or
 // a type that can't be split.
 func SplitSpeedup(a arch.Architecture, k int) float64 {
-	p := SplitShare(a)
+	return SpeedupAt(SplitShare(a), k)
+}
+
+// SpeedupAt is how many times faster work is on k workers than on one
+// when the share p of it divides between them (Amdahl's law): 1 for
+// k <= 1 or p <= 0.
+func SpeedupAt(p float64, k int) float64 {
 	if k <= 1 || p <= 0 {
 		return 1
 	}
 	return 1 / ((1 - p) + p/float64(k))
+}
+
+// ShareFrom is the share of the work that divided between k workers, as
+// SpeedupAt takes it, when they ran it speedup times faster than one of
+// them alone; 0 when they were no faster.
+func ShareFrom(speedup float64, k int) float64 {
+	if k <= 1 || speedup <= 1 {
+		return 0
+	}
+	return min(1, (1-1/speedup)/(1-1/float64(k)))
 }
 
 // learnsInParts reports whether this member of t's group learns from its

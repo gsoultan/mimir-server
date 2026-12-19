@@ -7582,7 +7582,10 @@ type SplitEstimate struct {
 	Connected int32 `protobuf:"varint,7,opt,name=connected,proto3" json:"connected,omitempty"`
 	// rough says the guess assumes more workers like the ones that have
 	// run this type, because fewer of them have.
-	Rough         bool `protobuf:"varint,8,opt,name=rough,proto3" json:"rough,omitempty"`
+	Rough bool `protobuf:"varint,8,opt,name=rough,proto3" json:"rough,omitempty"`
+	// measured says how well this type splits comes from this team's
+	// earlier split runs of it, not from a general figure.
+	Measured      bool `protobuf:"varint,9,opt,name=measured,proto3" json:"measured,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7669,6 +7672,13 @@ func (x *SplitEstimate) GetConnected() int32 {
 func (x *SplitEstimate) GetRough() bool {
 	if x != nil {
 		return x.Rough
+	}
+	return false
+}
+
+func (x *SplitEstimate) GetMeasured() bool {
+	if x != nil {
+		return x.Measured
 	}
 	return false
 }
@@ -9434,7 +9444,7 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\testimates\x18\x01 \x03(\v2\x15.mimir.v1.JobEstimateR\testimates\x12\x12\n" +
 	"\x04rows\x18\x02 \x01(\x03R\x04rows\x12,\n" +
 	"\x06memory\x18\x03 \x01(\v2\x14.mimir.v1.MemoryPlanR\x06memory\x12/\n" +
-	"\x06splits\x18\x04 \x03(\v2\x17.mimir.v1.SplitEstimateR\x06splits\"\xf3\x01\n" +
+	"\x06splits\x18\x04 \x03(\v2\x17.mimir.v1.SplitEstimateR\x06splits\"\x8f\x02\n" +
 	"\rSplitEstimate\x12\x14\n" +
 	"\x05where\x18\x01 \x01(\tR\x05where\x12\x18\n" +
 	"\aworkers\x18\x02 \x01(\x05R\aworkers\x12\x18\n" +
@@ -9443,7 +9453,8 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\bcost_usd\x18\x05 \x01(\x01R\acostUsd\x12$\n" +
 	"\x0ealone_cost_usd\x18\x06 \x01(\x01R\faloneCostUsd\x12\x1c\n" +
 	"\tconnected\x18\a \x01(\x05R\tconnected\x12\x14\n" +
-	"\x05rough\x18\b \x01(\bR\x05rough\"a\n" +
+	"\x05rough\x18\b \x01(\bR\x05rough\x12\x1a\n" +
+	"\bmeasured\x18\t \x01(\bR\bmeasured\"a\n" +
 	"\n" +
 	"MemoryPlan\x12\x12\n" +
 	"\x04need\x18\x01 \x01(\x03R\x04need\x12\x12\n" +

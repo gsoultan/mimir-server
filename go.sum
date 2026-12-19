@@ -83,6 +83,8 @@ github.com/gsoultan/mimir v0.5.3-0.20261219051726-15b49b22e4c1 h1:hTBoGlZKTYi5JC
 github.com/gsoultan/mimir v0.5.3-0.20261219051726-15b49b22e4c1/go.mod h1:BiivaQdebY1zNcTrbIdjJRavX0rfvg5fn/9BLKB9zrg=
 github.com/gsoultan/mimir v0.5.3-0.20261219060237-4f18c2f47f78 h1:RlcjnkvpB0HZX41HZ5VZc5x4lSSLHDpLAVozIOLm3sM=
 github.com/gsoultan/mimir v0.5.3-0.20261219060237-4f18c2f47f78/go.mod h1:BiivaQdebY1zNcTrbIdjJRavX0rfvg5fn/9BLKB9zrg=
+github.com/gsoultan/mimir v0.5.3-0.20261219100644-b0285271b1b7 h1:hNQ+74txZexcdX8TaAG/Tj9nFv0SeAjglpV6wtWZwG4=
+github.com/gsoultan/mimir v0.5.3-0.20261219100644-b0285271b1b7/go.mod h1:BiivaQdebY1zNcTrbIdjJRavX0rfvg5fn/9BLKB9zrg=
 github.com/gsoultan/mimir-model v0.5.3 h1:lXVQNTeRyGBT1cU60jmBiM0p/O/u/Y3K6QzGNrCAYSg=
 github.com/gsoultan/mimir-model v0.5.3/go.mod h1:VpI+gj4GV7T7E6MXyWIwp8X+a1RAfDW4ldNYracFp4M=
 github.com/gsoultan/storm/v2 v2.1.7 h1:p1oA8Kfz2zst5gNJvS6czrvKkEv+JDuMn5AD4PITcoY=

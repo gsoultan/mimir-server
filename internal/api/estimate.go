@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -122,7 +123,7 @@ func (t paceTable) guess(place, a string) (millis float64, runs int, rough bool,
 	// compares with it on other types.
 	best, found := "", false
 	for q, archs := range t {
-		if q != place && len(archs[a]) > 0 && (!found || len(archs[a]) > len(t[best][a]) || len(archs[a]) == len(t[best][a]) && q < best) {
+		if q != place && !groupPlace(q) && len(archs[a]) > 0 && (!found || len(archs[a]) > len(t[best][a]) || len(archs[a]) == len(t[best][a]) && q < best) {
 			best, found = q, true
 		}
 	}
@@ -322,7 +323,7 @@ func splitGuesses(t paceTable, a arch.Architecture, work float64, able []string,
 	if fallback {
 		best := 0.0
 		for place, archs := range t {
-			if xs := archs[a.Name]; len(xs) > 0 && place != cloud && (best == 0 || median(xs) < best) {
+			if xs := archs[a.Name]; len(xs) > 0 && place != cloud && !groupPlace(place) && (best == 0 || median(xs) < best) {
 				best = median(xs)
 			}
 		}
@@ -331,15 +332,16 @@ func splitGuesses(t paceTable, a arch.Architecture, work float64, able []string,
 		}
 	}
 	slices.Sort(known)
+	share, measured := t.splitShare(a)
 	if len(known) > 0 {
 		alone := known[0] * work / 1000
 		for k := 2; k <= MaxGroupWorkers; k++ {
 			slowest := known[min(k, len(known))-1]
-			secs := slowest * work / 1000 / training.SplitSpeedup(a, k)
+			secs := slowest * work / 1000 / training.SpeedupAt(share, k)
 			out = append(out, &mimirv1.SplitEstimate{
 				Where: "worker", Workers: int32(k),
 				Seconds: int64(math.Ceil(secs)), AloneSeconds: int64(math.Ceil(alone)),
-				Connected: int32(len(able)), Rough: fallback || k > len(known),
+				Connected: int32(len(able)), Rough: fallback || k > len(known), Measured: measured,
 			})
 		}
 	}
@@ -358,12 +360,48 @@ func splitGuesses(t paceTable, a arch.Architecture, work float64, able []string,
 		return math.Round(float64(k)*(secs+cloudStart.Seconds())/3600*price*100) / 100
 	}
 	for k := 2; k <= gpucloud.MaxMachines; k++ {
-		secs := alone / training.SplitSpeedup(a, k)
+		secs := alone / training.SpeedupAt(share, k)
 		out = append(out, &mimirv1.SplitEstimate{
-			Where: "cloud", Workers: int32(k),
+			Where: "cloud", Workers: int32(k), Measured: measured,
 			Seconds: int64(math.Ceil(secs)), AloneSeconds: int64(math.Ceil(alone)),
 			CostUsd: cost(k, secs), AloneCostUsd: cost(1, alone), Rough: rough,
 		})
 	}
 	return out
+}
+
+// groupPlace reports whether place is a run's split between several
+// workers, which paces names by its workers' names joined.
+func groupPlace(place string) bool { return strings.Contains(place, ", ") }
+
+// splitShare is the share of a run of a's work that divided between the
+// workers in this team's earlier split runs of a, and whether there were
+// any to measure it from; else training.SplitShare's figure. A split
+// run is measured against the slowest of its workers running a alone,
+// as the split waits for its slowest member.
+func (t paceTable) splitShare(a arch.Architecture) (float64, bool) {
+	var shares []float64
+	for place, archs := range t {
+		xs := archs[a.Name]
+		if !groupPlace(place) || len(xs) == 0 {
+			continue
+		}
+		names := strings.Split(place, ", ")
+		slowest := 0.0
+		for _, n := range names {
+			ys := t[n][a.Name]
+			if len(ys) == 0 {
+				slowest = 0
+				break
+			}
+			slowest = max(slowest, median(ys))
+		}
+		if slowest > 0 {
+			shares = append(shares, training.ShareFrom(slowest/median(xs), len(names)))
+		}
+	}
+	if len(shares) == 0 {
+		return training.SplitShare(a), false
+	}
+	return median(shares), true
 }

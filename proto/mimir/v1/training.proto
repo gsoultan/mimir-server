@@ -1356,6 +1356,9 @@ message SplitEstimate {
   // rough says the guess assumes more workers like the ones that have
   // run this type, because fewer of them have.
   bool rough = 8;
+  // measured says how well this type splits comes from this team's
+  // earlier split runs of it, not from a general figure.
+  bool measured = 9;
 }
 
 // MemoryPlan is how much memory a run on this server would take.

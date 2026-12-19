@@ -5975,4 +5975,6 @@ export const id: Record<string, string> = {
   "This is a rougher guess, scaled from how the rented GPU compares on other model types.": "Ini perkiraan yang lebih kasar, dihitung dari perbandingan GPU sewaan pada jenis model lain.",
   "a few seconds": "beberapa detik",
   "about {n} seconds": "sekitar {n} detik",
+  "How much splitting saves is measured from your earlier split runs of this kind.": "Besar penghematan dari pembagian diukur dari run terbagi Anda sebelumnya untuk jenis ini.",
+  "How much splitting saves is a general figure for this kind until one of your runs is split.": "Besar penghematan dari pembagian masih angka umum untuk jenis ini, sampai salah satu run Anda dibagi.",
 };
