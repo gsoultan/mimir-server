@@ -15,7 +15,7 @@ import { locale, t } from "../i18n";
 // questions: one asked by column name that picks an answer or gives a
 // number.
 export const hasCases = (m: Model, arch?: Architecture) =>
-  (arch?.output === "class" || arch?.output === "number") && m.columns.some((c) => c.kind !== "photo");
+  (arch?.output === "class" || arch?.output === "number") && m.columns.some((c) => c.kind !== "photo" && c.kind !== "id");
 
 const isNumber = (arch?: Architecture) => arch?.output === "number";
 
@@ -45,7 +45,7 @@ function CaseModal({ model: m, arch, opened, title, fieldsHint, draft, saving, e
 }) {
   const number = isNumber(arch);
   const [d, setD] = useState<Draft>(draft ?? { id: "", fields: {}, label: "", value: 0, note: "" });
-  const columns = m.columns.filter((c) => c.kind !== "photo");
+  const columns = m.columns.filter((c) => c.kind !== "photo" && c.kind !== "id");
   const filled = Object.values(d.fields).some((v) => v.trim() !== "");
   return (
     <Modal opened={opened} onClose={onClose} centered title={<Text fw={700}>{title}</Text>}>
