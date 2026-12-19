@@ -146,3 +146,30 @@ func TestSplitMeasured(t *testing.T) {
 		t.Fatal("a split run's pace stood in for a worker")
 	}
 }
+
+// TestByHardware checks a worker that hasn't run a type is guessed from
+// another machine's runs, scaled by cores and chip.
+func TestByHardware(t *testing.T) {
+	rows := map[string]int64{"d": 1000}
+	tab := tableOf(paces([]store.Job{run("big", "number-boost", 1000, 1)}, rows)) // 1 ms
+	ms := map[string]machine{"big": {cpus: 8, chip: "amd64"}}
+	got, runs, ok := tab.byHardware(ms, machine{cpus: 2, chip: "amd64"}, "number-boost")
+	if !ok || runs != 1 || math.Abs(got-2) > 1e-9 { // a quarter of the cores: twice as slow
+		t.Fatalf("2 amd64 cores: %v ms (%d runs, %v), want 2", got, runs, ok)
+	}
+	got, _, _ = tab.byHardware(ms, machine{cpus: 2, chip: "arm64"}, "number-boost")
+	if math.Abs(got-2*armSlower) > 1e-9 {
+		t.Fatalf("2 arm64 cores: %v ms, want %v", got, 2*armSlower)
+	}
+	if _, _, ok := tab.byHardware(ms, machine{}, "number-boost"); ok {
+		t.Fatal("a guess for a machine of unknown cores")
+	}
+	if _, _, ok := tab.byHardware(map[string]machine{}, machine{cpus: 2}, "number-boost"); ok {
+		t.Fatal("a guess with no machine to scale from")
+	}
+	for in, want := range map[string]string{"linux/arm64": "arm64", "linux/amd64, cuda:0 (T4)": "amd64", "": ""} {
+		if got := chipOf(in); got != want {
+			t.Errorf("chipOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

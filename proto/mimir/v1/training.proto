@@ -1390,6 +1390,19 @@ message JobEstimate {
   // how this place compares with the others on other model types.
   int32 runs = 5;
   bool rough = 6;
+  // cpus, memory_bytes and chip are the machine's, as it reported them:
+  // its cores, the memory a run there may use, and its processor family
+  // ("amd64", "arm64"); 0 or empty when not known, as for a worker that
+  // is offline.
+  int32 cpus = 7;
+  int64 memory_bytes = 8;
+  string chip = 9;
+  // keep is how many rows a run there learns from when they don't all
+  // fit its memory; 0 when they all fit. seconds is for those rows.
+  int64 keep = 10;
+  // by_hardware says no run of this type has finished there, so the
+  // guess is scaled from another machine's runs by their cores and chips.
+  bool by_hardware = 11;
 }
 
 message CancelJobRequest {

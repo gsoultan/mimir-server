@@ -7772,8 +7772,21 @@ type JobEstimate struct {
 	// runs is how many earlier runs of this model type the guess comes
 	// from. rough says none of them ran here, so the guess is scaled from
 	// how this place compares with the others on other model types.
-	Runs          int32 `protobuf:"varint,5,opt,name=runs,proto3" json:"runs,omitempty"`
-	Rough         bool  `protobuf:"varint,6,opt,name=rough,proto3" json:"rough,omitempty"`
+	Runs  int32 `protobuf:"varint,5,opt,name=runs,proto3" json:"runs,omitempty"`
+	Rough bool  `protobuf:"varint,6,opt,name=rough,proto3" json:"rough,omitempty"`
+	// cpus, memory_bytes and chip are the machine's, as it reported them:
+	// its cores, the memory a run there may use, and its processor family
+	// ("amd64", "arm64"); 0 or empty when not known, as for a worker that
+	// is offline.
+	Cpus        int32  `protobuf:"varint,7,opt,name=cpus,proto3" json:"cpus,omitempty"`
+	MemoryBytes int64  `protobuf:"varint,8,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"`
+	Chip        string `protobuf:"bytes,9,opt,name=chip,proto3" json:"chip,omitempty"`
+	// keep is how many rows a run there learns from when they don't all
+	// fit its memory; 0 when they all fit. seconds is for those rows.
+	Keep int64 `protobuf:"varint,10,opt,name=keep,proto3" json:"keep,omitempty"`
+	// by_hardware says no run of this type has finished there, so the
+	// guess is scaled from another machine's runs by their cores and chips.
+	ByHardware    bool `protobuf:"varint,11,opt,name=by_hardware,json=byHardware,proto3" json:"by_hardware,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7846,6 +7859,41 @@ func (x *JobEstimate) GetRuns() int32 {
 func (x *JobEstimate) GetRough() bool {
 	if x != nil {
 		return x.Rough
+	}
+	return false
+}
+
+func (x *JobEstimate) GetCpus() int32 {
+	if x != nil {
+		return x.Cpus
+	}
+	return 0
+}
+
+func (x *JobEstimate) GetMemoryBytes() int64 {
+	if x != nil {
+		return x.MemoryBytes
+	}
+	return 0
+}
+
+func (x *JobEstimate) GetChip() string {
+	if x != nil {
+		return x.Chip
+	}
+	return ""
+}
+
+func (x *JobEstimate) GetKeep() int64 {
+	if x != nil {
+		return x.Keep
+	}
+	return 0
+}
+
+func (x *JobEstimate) GetByHardware() bool {
+	if x != nil {
+		return x.ByHardware
 	}
 	return false
 }
@@ -9460,14 +9508,21 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x04need\x18\x01 \x01(\x03R\x04need\x12\x12\n" +
 	"\x04have\x18\x02 \x01(\x03R\x04have\x12\x12\n" +
 	"\x04keep\x18\x03 \x01(\x03R\x04keep\x12\x17\n" +
-	"\afit_all\x18\x04 \x03(\tR\x06fitAll\"\x96\x01\n" +
+	"\afit_all\x18\x04 \x03(\tR\x06fitAll\"\x96\x02\n" +
 	"\vJobEstimate\x12\x14\n" +
 	"\x05where\x18\x01 \x01(\tR\x05where\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
 	"\aseconds\x18\x03 \x01(\x03R\aseconds\x12\x19\n" +
 	"\bcost_usd\x18\x04 \x01(\x01R\acostUsd\x12\x12\n" +
 	"\x04runs\x18\x05 \x01(\x05R\x04runs\x12\x14\n" +
-	"\x05rough\x18\x06 \x01(\bR\x05rough\"\"\n" +
+	"\x05rough\x18\x06 \x01(\bR\x05rough\x12\x12\n" +
+	"\x04cpus\x18\a \x01(\x05R\x04cpus\x12!\n" +
+	"\fmemory_bytes\x18\b \x01(\x03R\vmemoryBytes\x12\x12\n" +
+	"\x04chip\x18\t \x01(\tR\x04chip\x12\x12\n" +
+	"\x04keep\x18\n" +
+	" \x01(\x03R\x04keep\x12\x1f\n" +
+	"\vby_hardware\x18\v \x01(\bR\n" +
+	"byHardware\"\"\n" +
 	"\x10CancelJobRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"4\n" +
 	"\x11CancelJobResponse\x12\x1f\n" +

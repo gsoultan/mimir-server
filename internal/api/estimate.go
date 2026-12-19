@@ -17,6 +17,7 @@ import (
 	"context"
 	"math"
 	"regexp"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -234,20 +235,38 @@ func (s *Service) EstimateJob(ctx context.Context, req *connect.Request[mimirv1.
 		price, label = gpuPrice(cloud.Provider, cloud.GPU)
 		places = append(places, place{cloudName, "cloud", label})
 	}
+	a, known := arch.Lookup(msg.GetArchitecture())
+	machines := s.machines(names)
+	width := len(d.Features)
 	for _, pl := range places {
+		m := machines[pl.key]
 		ms, runs, rough, ok := t.guess(pl.key, msg.GetArchitecture())
+		byHardware := false
 		if !ok {
-			continue
+			if ms, runs, ok = t.byHardware(machines, m, msg.GetArchitecture()); !ok {
+				continue
+			}
+			rough, byHardware = true, true
 		}
-		secs := ms * float64(n) * float64(epochs) / 1000
-		e := &mimirv1.JobEstimate{Where: pl.where, Name: pl.name, Seconds: int64(math.Ceil(secs)), Runs: int32(runs), Rough: rough}
+		rowsHere := n
+		var keep int64
+		if known && d.Kind == store.DatasetTable && m.memory > 0 && n > 0 {
+			have := int64(float64(m.memory) * training.BudgetShare)
+			if training.NeedMemory(a, int(n), width) > have {
+				keep = int64(max(min(training.RowsFor(a, width, have), int(n)), training.MinRows))
+				rowsHere = keep
+			}
+		}
+		secs := ms * float64(rowsHere) * float64(epochs) / 1000
+		e := &mimirv1.JobEstimate{Where: pl.where, Name: pl.name, Seconds: int64(math.Ceil(secs)), Runs: int32(runs), Rough: rough,
+			Cpus: int32(m.cpus), MemoryBytes: m.memory, Chip: m.chip, Keep: keep, ByHardware: byHardware}
 		if pl.where == "cloud" && price > 0 {
 			e.CostUsd = math.Round((secs+cloudStart.Seconds())/3600*price*100) / 100
 		}
 		res.Estimates = append(res.Estimates, e)
 	}
 	slices.SortStableFunc(res.Estimates, func(a, b *mimirv1.JobEstimate) int { return cmp.Compare(a.Seconds, b.Seconds) })
-	if a, ok := arch.Lookup(msg.GetArchitecture()); ok && training.Splittable(a) {
+	if known && training.Splittable(a) {
 		var able []string
 		if s.Pool != nil {
 			for _, id := range s.Pool.GroupWorkers(a.Name) {
@@ -404,4 +423,86 @@ func (t paceTable) splitShare(a arch.Architecture) (float64, bool) {
 		return training.SplitShare(a), false
 	}
 	return median(shares), true
+}
+
+// machine is what a place to train reported about itself.
+type machine struct {
+	cpus   int
+	memory int64  // what a run there may use, in bytes
+	chip   string // "amd64", "arm64"
+}
+
+// machines are this server's and each connected worker's, by the names
+// paces use: "" for this server, a worker's name for it. names maps
+// worker ids to names.
+func (s *Service) machines(names map[string]string) map[string]machine {
+	out := map[string]machine{"": {cpus: goruntime.NumCPU(), memory: s.trainingMemory(), chip: goruntime.GOARCH}}
+	if s.Pool == nil {
+		return out
+	}
+	for _, st := range s.Pool.Statuses() {
+		name := names[st.Worker.ID]
+		if name == "" || st.Hello == nil {
+			continue
+		}
+		m := machine{cpus: int(st.Hello.Cpus), memory: st.Hello.MemoryBytes, chip: chipOf(st.Hello.Device)}
+		if st.Stats != nil && st.Stats.MemoryBudgetBytes > 0 {
+			m.memory = st.Stats.MemoryBudgetBytes
+		}
+		out[name] = m
+	}
+	return out
+}
+
+// chipOf is the processor family in a worker's device, such as "arm64"
+// in "linux/arm64, cuda:0".
+func chipOf(device string) string {
+	_, after, ok := strings.Cut(device, "/")
+	if !ok {
+		return ""
+	}
+	chip, _, _ := strings.Cut(after, ",")
+	return strings.TrimSpace(chip)
+}
+
+// The time a run takes is scaled by cores to this power: a run on 4
+// cores took 34 s where one on 2 took 48 s (number-boost, 300,000 rows),
+// as reading the table and some steps use one core.
+const coreScaling = 0.5
+
+// armSlower is about how much slower a run is on an arm64 core than on
+// an amd64 one of the same count: the trees' histograms have fast amd64
+// code and a plain fallback elsewhere.
+const armSlower = 1.6
+
+// byHardware guesses model type a's pace on machine m, where it hasn't
+// run, from the machine with the most runs of a, scaled by their cores
+// and chips. ok is false with no machine of known cores to scale from,
+// or none known for m.
+func (t paceTable) byHardware(machines map[string]machine, m machine, a string) (millis float64, runs int, ok bool) {
+	if m.cpus <= 0 {
+		return 0, 0, false
+	}
+	var from machine
+	for place, archs := range t {
+		xs := archs[a]
+		ref, known := machines[place]
+		if len(xs) == 0 || !known || ref.cpus <= 0 || groupPlace(place) {
+			continue
+		}
+		if len(xs) > runs {
+			millis, runs, from, ok = median(xs), len(xs), ref, true
+		}
+	}
+	if !ok {
+		return 0, 0, false
+	}
+	millis *= math.Pow(float64(from.cpus)/float64(m.cpus), coreScaling)
+	switch {
+	case m.chip == "arm64" && from.chip != "arm64":
+		millis *= armSlower
+	case m.chip != "arm64" && from.chip == "arm64":
+		millis /= armSlower
+	}
+	return millis, runs, true
 }

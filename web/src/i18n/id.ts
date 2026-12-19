@@ -5977,4 +5977,11 @@ export const id: Record<string, string> = {
   "about {n} seconds": "sekitar {n} detik",
   "How much splitting saves is measured from your earlier split runs of this kind.": "Besar penghematan dari pembagian diukur dari run terbagi Anda sebelumnya untuk jenis ini.",
   "How much splitting saves is a general figure for this kind until one of your runs is split.": "Besar penghematan dari pembagian masih angka umum untuk jenis ini, sampai salah satu run Anda dibagi.",
+  "1 core": "1 inti",
+  "{n} cores": "{n} inti",
+  "{size} of memory": "memori {size}",
+  "ARM chip": "chip ARM",
+  "Intel or AMD chip": "chip Intel atau AMD",
+  "Not enough memory there for every row, so it would learn from {keep} of {rows}.": "Memori di sana tidak cukup untuk semua baris, jadi akan belajar dari {keep} dari {rows} baris.",
+  "Where this type hasn't run yet, the guess is scaled from another machine's runs by its cores and chip, so treat it as rough.": "Di tempat yang belum pernah menjalankan jenis ini, perkiraannya dihitung dari run di mesin lain sesuai jumlah inti dan chip-nya, jadi anggap saja kasar.",
 };

@@ -34,15 +34,24 @@ import (
 // The handlers are Loaders: the worker hands each model's weights over
 // once and bounds how many models stay loaded (worker.Config.CacheBytes),
 // so their shared cache has no limit of its own.
-func Builtin(data string) map[string]worker.Handler {
+//
+// limit, when given and above 0, is the memory in bytes this worker may
+// use: a table run plans to fit its share of it (training.BudgetShare),
+// learning from fewer rows when they all would not, as a run on the
+// console does.
+func Builtin(data string, limit ...int64) map[string]worker.Handler {
 	cache := runtime.NewCache(0)
+	var budget int64
+	if len(limit) > 0 && limit[0] > 0 {
+		budget = int64(float64(limit[0]) * training.BudgetShare)
+	}
 	out := map[string]worker.Handler{}
 	for _, a := range arch.All() {
 		if a.Answers() == arch.Written {
-			out[a.Name] = fineTuner{&handler{a: a, data: data}}
+			out[a.Name] = fineTuner{&handler{a: a, data: data, budget: budget}}
 			continue
 		}
-		out[a.Name] = &handler{a: a, data: data, cache: cache}
+		out[a.Name] = &handler{a: a, data: data, cache: cache, budget: budget}
 	}
 	return out
 }
@@ -66,6 +75,8 @@ type handler struct {
 	a     arch.Architecture
 	data  string
 	cache *runtime.Cache
+	// budget is the memory a run here plans to fit, 0 for no plan.
+	budget int64
 }
 
 var (
@@ -133,8 +144,12 @@ func (h *handler) Train(ctx context.Context, t worker.TrainTask, progress func(w
 		BaseWeights:   t.BaseWeights, BaseLabels: t.BaseLabels, BaseFeatures: t.BaseFeatures,
 		BaseAdapter: t.BaseAdapter,
 	}
+	task.Settings.Budget = h.budget
 	if t.Group != nil {
 		task.Group = group{t.Group}
+		// Each member learns from its share of the rows, so the table it
+		// may plan for is its share times the group's size.
+		task.Settings.Budget *= int64(max(1, t.Group.Size))
 	}
 	res, err := training.Fit(ctx, task, func(epoch, step, steps int, history []store.Epoch) {
 		progress(worker.Progress{Epoch: epoch, Step: step, Steps: steps, History: toSDK(history)})
