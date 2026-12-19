@@ -99,6 +99,7 @@ function Runs({ ids }: { ids: string[] }) {
     { label: t("Examples per step"), key: "batch_size", cell: (j) => String(j.settings?.batchSize ?? "–") },
     { label: t("Learning rate"), key: "learning_rate", cell: (j) => round(j.settings?.learningRate ?? 0) },
     { label: t("Kept aside for scoring"), key: "hold_out", cell: (j) => `${Math.round((j.settings?.holdOut ?? 0) * 100)}%` },
+    { label: t("Workers for this run"), key: "workers", cell: (j) => (j.settings?.workers ?? 0) === 0 ? t("Automatic") : j.settings!.workers === 1 ? t("One worker") : t("{k} workers", { k: j.settings!.workers }) },
     { label: t("Shape"), key: "layers", cell: (j) => shapeWord(j.settings?.layers ?? []) },
     { label: t("Trained on"), key: "worker", cell: (j) => (j.worker ? t("Worker {worker}", { worker: j.worker }) : t("This server")) },
     { label: t("Started"), cell: (j) => `${ago(j.createTime)} by ${j.createdBy}` },

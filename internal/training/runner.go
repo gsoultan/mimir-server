@@ -193,13 +193,35 @@ type TrainSlots interface {
 // workers together (see Group). ran is false when fewer than two are free,
 // and the job is untouched; workers names those it ran on.
 type GroupRemote interface {
-	TrainGroup(ctx context.Context, jobID string, most int, t Task, progress Progress) (res Result, workers string, ran bool, err error)
+	TrainGroup(ctx context.Context, jobID string, most, least int, t Task, progress Progress) (res Result, workers string, ran bool, err error)
 }
 
 // TrainingOnly is what a Remote can also say: whether a worker takes no
 // predictions, so a model trained on it must run elsewhere.
 type TrainingOnly interface {
 	TrainingOnly(workerID string) bool
+}
+
+// ErrWaitForWorkers is what a GroupRemote answers when a run someone
+// asked to split between several workers finds too few of them free; the
+// run waits in the queue for them rather than learning on one.
+var ErrWaitForWorkers = errors.New("waiting for the workers this run is split between to be free")
+
+// groupSize is how many workers job j, of architecture a on a table of
+// rows rows, is split between: the number the run asked for (asked), or
+// else the server's setting when the table is big enough for splitting to
+// help. Below 2 it isn't split.
+func (r *Runner) groupSize(j store.Job, a arch.Architecture, rows int) (n int, asked bool) {
+	if !Splittable(a) {
+		return 1, false
+	}
+	if w := j.Settings.Workers; w > 0 {
+		return w, w > 1
+	}
+	if r.GroupWorkers == nil || !Splits(a, rows) {
+		return 1, false
+	}
+	return r.GroupWorkers(), false
 }
 
 // errNoWorker is the failure when nobody can run a job.
@@ -570,12 +592,19 @@ func (r *Runner) train(ctx context.Context, j store.Job) (modelID string, err er
 	ran := false
 	if r.Remote != nil {
 		var name string
-		if g, ok := r.Remote.(GroupRemote); ok && j.RunOn == "" && r.GroupWorkers != nil && Splits(a, int(d.Rows)) && j.StudyOf == "" {
+		if g, ok := r.Remote.(GroupRemote); ok && j.RunOn == "" && j.StudyOf == "" {
 			// A network trains as a group; a tree or straight-line model
 			// on a big table is learned in parts, a share of the rows
 			// each, and the parts merged.
-			if n := r.GroupWorkers(); n > 1 {
-				res, name, ran, err = g.TrainGroup(ctx, j.ID, n, task, progress)
+			if n, asked := r.groupSize(j, a, int(d.Rows)); n > 1 {
+				least := 0
+				if asked {
+					least = n
+				}
+				res, name, ran, err = g.TrainGroup(ctx, j.ID, n, least, task, progress)
+				if errors.Is(err, ErrWaitForWorkers) {
+					return "", errNoWorker
+				}
 			}
 		}
 		if !ran {

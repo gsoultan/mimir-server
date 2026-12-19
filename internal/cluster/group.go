@@ -39,18 +39,23 @@ const groupGrace = 30 * time.Second
 // batches, and every few steps the pool averages their weights and sends
 // the mean back. It takes only workers that train t's architecture in
 // groups, have a slot free and aren't short of memory, and runs only when
-// at least two do; ran is false otherwise and nothing was sent. workers names them, member 0
-// first. If any member fails or its link drops, the others are stopped
+// at least two do; ran is false otherwise and nothing was sent. A run
+// someone asked to split (least 2 or more) waits instead for least of
+// them to be free, or for every one connected that could take it when
+// fewer are: TrainGroup returns training.ErrWaitForWorkers while two or
+// more could, and ran false only when fewer than two are connected.
+// workers names them, member 0 first. If any member fails or its link drops, the others are stopped
 // and the run fails with that error: ErrLinkLost, or a member stopping
 // for memory (training.ErrLowMemory), puts it back in the queue.
-func (p *Pool) TrainGroup(ctx context.Context, jobID string, most int, t training.Task, progress training.Progress) (res training.Result, workers string, ran bool, err error) {
+func (p *Pool) TrainGroup(ctx context.Context, jobID string, most, least int, t training.Task, progress training.Progress) (res training.Result, workers string, ran bool, err error) {
 	if tooBigToSend(t) {
 		return res, "", false, nil
 	}
-	members := p.reserveGroup(t.Arch.Name, most, Task{Kind: "train", JobID: jobID})
-	if len(members) < 2 {
-		for _, m := range members {
-			m.l.finish(m.id)
+	asked := least >= 2
+	members, could := p.reserveGroup(t.Arch.Name, most, max(2, min(least, most)), Task{Kind: "train", JobID: jobID})
+	if members == nil {
+		if asked && could >= 2 {
+			return res, "", false, training.ErrWaitForWorkers
 		}
 		return res, "", false, nil
 	}
@@ -185,8 +190,11 @@ type member struct {
 }
 
 // reserveGroup takes a slot on up to most workers that train archName in
-// groups, the least busy first, one link per worker.
-func (p *Pool) reserveGroup(archName string, most int, t Task) []member {
+// groups, the least busy first, one link per worker, when at least least
+// of them are free, or every one connected that could when fewer are,
+// and at least two; it takes none otherwise. could is how many connected
+// workers could take the run, free or not.
+func (p *Pool) reserveGroup(archName string, most, least int, t Task) (out []member, could int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	type candidate struct {
@@ -199,6 +207,8 @@ func (p *Pool) reserveGroup(archName string, most int, t Task) []member {
 		if seen[l.worker.ID] || !l.trains() || !slices.Contains(l.hello.GroupArchitectures, archName) || !slices.Contains(l.hello.Architectures, archName) {
 			continue
 		}
+		seen[l.worker.ID] = true
+		could++
 		l.mu.Lock()
 		busy, cap := l.busy, int(l.hello.Capacity)
 		pressure := l.stats.GetMemoryPressure()
@@ -206,8 +216,10 @@ func (p *Pool) reserveGroup(archName string, most int, t Task) []member {
 		if busy >= cap || pressure >= pressureHigh {
 			continue // full, or short of memory: it takes no training runs
 		}
-		seen[l.worker.ID] = true
 		cs = append(cs, candidate{l, busy})
+	}
+	if len(cs) < 2 || len(cs) < min(least, could) {
+		return nil, could
 	}
 	slices.SortStableFunc(cs, func(a, b candidate) int {
 		if a.busy != b.busy {
@@ -215,14 +227,13 @@ func (p *Pool) reserveGroup(archName string, most int, t Task) []member {
 		}
 		return strings.Compare(a.l.worker.Name, b.l.worker.Name)
 	})
-	var out []member
 	for _, c := range cs[:min(most, len(cs))] {
 		c.l.mu.Lock()
 		id, ch := c.l.open(t)
 		c.l.mu.Unlock()
 		out = append(out, member{c.l, id, ch})
 	}
-	return out
+	return out, could
 }
 
 // group averages the weights the members of one run share.

@@ -753,6 +753,13 @@ message TrainingSettings {
   // days_off_csv, when set, gives days_off as a CSV file instead: date,
   // and optionally end_date and name. Only read when a run starts.
   bytes days_off_csv = 12;
+  // workers, from 1 to 16, is how many workers this run is split
+  // between, in place of the setting under Settings → Workers; 0 follows
+  // the setting. 2 or more splits the run even on a table smaller than
+  // splitting usually waits for, and the run waits for that many free
+  // workers when that many are connected. Only for model types that can
+  // be split (ArchitectureInfo.splits).
+  int32 workers = 13;
 }
 
 // DayOff is a day, or days in a row, nobody works; or, with

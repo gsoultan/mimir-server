@@ -244,6 +244,7 @@ function Run() {
             <Fact label={t("Examples per step")} value={String(j.settings?.batchSize)} />
             <Fact label={t("Learning rate")} value={String(j.settings?.learningRate)} />
             <Fact label={t("Kept aside for scoring")} value={`${Math.round((j.settings?.holdOut ?? 0) * 100)}%`} />
+            {(j.settings?.workers ?? 0) > 0 && <Fact label={t("Workers for this run")} value={j.settings!.workers === 1 ? t("One worker") : t("{k} workers", { k: j.settings!.workers })} />}
             {(j.settings?.also.length ?? 0) > 0 && <Fact label={t("Also answers")} value={j.settings!.also.join(", ")} />}
             {(j.settings?.daysOff.length ?? 0) > 0 && <Fact label={t("Days off")} value={daysOffText(j.settings!.daysOff)} />}
             {(j.settings?.layers.length ?? 0) > 0 && (

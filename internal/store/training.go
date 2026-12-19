@@ -123,6 +123,11 @@ type Settings struct {
 	// Groups, from 2 to 8, is how many groups a grouping makes, in place
 	// of the number that fits best; 0 picks the best.
 	Groups int
+	// Workers, from 1 to 16, is how many workers the run is split
+	// between, in place of the server's setting (Runner.GroupWorkers); 0
+	// follows the setting. 2 or more splits it even on a table smaller
+	// than splitting usually waits for.
+	Workers int
 	// DaysOff are the days nobody works, such as holidays, past and
 	// coming, that a forecast over time learns around; nil is none.
 	DaysOff []DayOff
@@ -430,6 +435,7 @@ func fromJob(r trainingjob.Row) Job {
 			Rules:        r.Rules,
 			Also:         r.Also,
 			Groups:       int(r.Groups),
+			Workers:      int(r.Workers),
 			DaysOff:      readDaysOff(r.DaysOff),
 			Study:        r.StudyOf != "",
 		},
@@ -491,6 +497,7 @@ func (s *Store) CreateJob(ctx context.Context, j Job) (Job, error) {
 	n.SetRules(j.Settings.Rules)
 	n.SetAlso(j.Settings.Also)
 	n.SetGroups(int64(j.Settings.Groups))
+	n.SetWorkers(int64(j.Settings.Workers))
 	n.SetDaysOff(daysOffJSON(j.Settings.DaysOff))
 	n.SetStudyOf(j.StudyOf)
 	n.SetStatus(int32(j.Status))

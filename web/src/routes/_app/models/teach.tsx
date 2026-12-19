@@ -28,6 +28,7 @@ import { ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { useWorkerChoices, WorkerSelect } from "../../../components/Placement";
 import { RunEstimate } from "../../../components/RunEstimate";
+import { RunWorkers } from "../../../components/RunWorkers";
 import { answer, guess, parse, profile, roleOf, type Role, type Shape } from "../../../lib/csv";
 import { goalOf, goals } from "../../../lib/goals";
 import { handoffOf } from "../../../lib/handoff";
@@ -205,6 +206,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const [rate, setRate] = useState<number | string>(0.005);
   const [holdOut, setHoldOut] = useState<number | string>(20);
   const [balance, setBalance] = useState(false);
+  const [runWorkers, setRunWorkers] = useState(0);
   // The saved connection the rows are read through, and its kind.
   const [connId, setConnId] = useState("");
   const [connKind, setConnKind] = useState("");
@@ -444,6 +446,8 @@ function Wizard({ data: dataType }: { data: DataType }) {
       rules: chosenRules,
       also: chosenAlso,
       daysOffCsv: chosenArch?.daysOff ? daysOff?.csv : undefined,
+      // Only when the run may go to any worker; one placed on a worker stays there.
+      workers: expert && chosenArch?.splits && !runOn ? runWorkers : 0,
     },
   });
   const steps = tpl ? [t("Your data"), t("Name it"), t("How long")] : [t("The examples"), t("What kind"), t("How long")];
@@ -779,6 +783,11 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 )}
                 <NumberInput label={t("Kept aside for scoring")} description={t("Percent of examples the model never learns from, used to measure it honestly")} min={0} max={50} suffix="%" value={holdOut} onChange={setHoldOut} />
               </SimpleGrid>
+              {chosenArch?.splits && workers.length > 0 && !runOn && (
+                <div className="mt-4 max-w-xl">
+                  <RunWorkers arch={chosenArch} rows={Number(keep > 0n ? keep : dataset?.rows ?? 0n)} workers={workers} value={runWorkers} onChange={setRunWorkers} />
+                </div>
+              )}
             </Collapse>
             {workers.length > 0 && (
               <div className="mt-6 max-w-md">

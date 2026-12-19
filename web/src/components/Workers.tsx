@@ -227,7 +227,7 @@ function TrainTogether() {
       notifications.show({ color: "teal", message: k > 1 ? t("A run now trains on up to {k} workers together when they're free.", { k }) : t("Each run now trains on one worker.") });
     },
   });
-  const choices = [1, 2, 3, 4, 6, 8, 16].map((k) => ({ value: String(k), label: k === 1 ? t("One worker") : t("Up to {k} workers", { k }) }));
+  const choices = Array.from({ length: 16 }, (_, i) => i + 1).map((k) => ({ value: String(k), label: k === 1 ? t("One worker") : t("Up to {k} workers", { k }) }));
   return (
     <Card withBorder radius="lg" padding="lg" className="max-w-xl">
       <Title order={3} fz="md" mb={4}>{t("One run on several workers")}</Title>

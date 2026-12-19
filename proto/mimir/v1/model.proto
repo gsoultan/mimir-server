@@ -810,6 +810,15 @@ message Architecture {
   // days_off says a model of this shape can learn around days nobody
   // works, such as holidays (TrainingSettings.days_off).
   bool days_off = 18;
+  // splits says one run of this shape can be split between several
+  // workers (TrainingSettings.workers): a network trains on all of them
+  // together, a tree or straight-line model learns a share of the rows
+  // on each and the shares' models become one.
+  bool splits = 19;
+  // split_rows is the fewest rows a table needs before splitting a run
+  // of this shape helps, and the server splits it on its own; below it
+  // a split run may come out a little less accurate. 0 is any size.
+  int32 split_rows = 20;
 }
 
 // Column is one column a model reads and how it becomes numbers.

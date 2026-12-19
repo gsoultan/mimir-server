@@ -66,6 +66,9 @@ type TrainingJob struct {
 	// Groups, from 2 to 8, is how many groups a grouping makes; 0 picks
 	// the number that fits best.
 	Groups int
+	// Workers, from 1 to 16, is how many workers this run is split
+	// between, in place of the server's setting; 0 follows the setting.
+	Workers int
 	// DaysOff are the days nobody works a forecast over time learns
 	// around, as jsonb: [{date, end_date, name}]; [] is none.
 	DaysOff storm.JSON
@@ -117,6 +120,8 @@ func (j *TrainingJob) Schema(t *storm.Table) {
 	t.Col(&j.Also).Default("''").Immutable()
 	t.Col(&j.Groups).Default("0").Immutable()
 	t.Check(storm.RawSQL(`groups = 0 OR groups BETWEEN 2 AND 8`))
+	t.Col(&j.Workers).Default("0").Immutable()
+	t.Check(storm.RawSQL(`workers BETWEEN 0 AND 16`))
 	t.Col(&j.DaysOff).Default("'[]'").Immutable()
 	t.Col(&j.MinNewRows).Default("0")
 	t.Col(&j.TrainedRows).Default("0")

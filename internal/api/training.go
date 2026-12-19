@@ -726,6 +726,15 @@ func (s *Service) CreateJob(ctx context.Context, req *connect.Request[mimirv1.Cr
 		}
 		set.Groups = g
 	}
+	if w := int(st.GetWorkers()); w != 0 {
+		switch {
+		case w < 1 || w > MaxGroupWorkers:
+			return nil, invalid("A run can be split between 1 and %d workers.", MaxGroupWorkers)
+		case w > 1 && !training.Splittable(a):
+			return nil, invalid("%s models learn on one worker; they can't be split between several.", a.Title)
+		}
+		set.Workers = w
+	}
 	if set.DaysOff, err = daysOffOf(a, st); err != nil {
 		return nil, err
 	}
@@ -1204,7 +1213,7 @@ func datasetProto(d store.Dataset) *mimirv1.Dataset {
 func jobProto(j store.Job, datasetName string) *mimirv1.Job {
 	out := &mimirv1.Job{
 		Id: j.ID, Name: j.Name, Description: j.Description, Architecture: j.Architecture, DatasetId: j.DatasetID, DatasetName: datasetName,
-		Settings: &mimirv1.TrainingSettings{Epochs: int32(j.Settings.Epochs), BatchSize: int32(j.Settings.BatchSize), LearningRate: j.Settings.LearningRate, HoldOut: j.Settings.HoldOut, Layers: cluster.LayersToProto(j.Settings.Layers), Balance: j.Settings.Balance, Rules: cluster.RulesToProto(j.Settings.Rules), Groups: int32(j.Settings.Groups), Also: arch.ParseAlso(j.Settings.Also), DaysOff: cluster.DaysOffToProto(j.Settings.DaysOff)},
+		Settings: &mimirv1.TrainingSettings{Epochs: int32(j.Settings.Epochs), BatchSize: int32(j.Settings.BatchSize), LearningRate: j.Settings.LearningRate, HoldOut: j.Settings.HoldOut, Layers: cluster.LayersToProto(j.Settings.Layers), Balance: j.Settings.Balance, Rules: cluster.RulesToProto(j.Settings.Rules), Groups: int32(j.Settings.Groups), Workers: int32(j.Settings.Workers), Also: arch.ParseAlso(j.Settings.Also), DaysOff: cluster.DaysOffToProto(j.Settings.DaysOff)},
 		Status:   mimirv1.JobStatus(j.Status), Error: j.Error, Epoch: int32(j.Epoch), ModelId: j.ModelID, Worker: j.Worker, CreatedBy: j.CreatedBy,
 		RepeatSeconds: j.RepeatSeconds, ParentId: j.ParentID, BaseModelId: j.BaseModelID, Note: j.Note, RunOn: j.RunOn,
 		MinNewRows: j.MinNewRows, TrainedRows: j.TrainedRows, CheckNote: j.CheckNote, StartFromModelId: j.StartFrom,
