@@ -59,10 +59,90 @@ func SplitFrom(a arch.Architecture) int {
 	return GroupRows
 }
 
-// learnsInParts reports whether this member of t's group learns its own
-// model from its share of the rows, to be merged with the others'.
+// SplitShare is about the part of a run of a's work that divides between
+// the workers it is split across; the rest, such as reading the table,
+// keeping the workers in step and joining what they learned, each worker
+// does whole. 0 for a type that can't be split.
+//
+// The shares come from measurements: boosted trees grown from shared
+// sums on 1,000,000 rows took 3.4 times less work per worker on 4
+// workers than on one, which is a share of 0.94. A learner that merges
+// separate models hardly talks while it learns; a network averages what
+// its workers learned every few steps over the network, so less of its
+// work divides.
+func SplitShare(a arch.Architecture) float64 {
+	switch {
+	case !Splittable(a):
+		return 0
+	case a.Learner == nil:
+		return 0.9
+	case a.Learner.Shares:
+		return 0.94
+	}
+	return 0.97
+}
+
+// SplitSpeedup is about how many times faster a run of a is on k workers
+// than on one of them, by Amdahl's law with SplitShare: 1 for k <= 1 or
+// a type that can't be split.
+func SplitSpeedup(a arch.Architecture, k int) float64 {
+	p := SplitShare(a)
+	if k <= 1 || p <= 0 {
+		return 1
+	}
+	return 1 / ((1 - p) + p/float64(k))
+}
+
+// learnsInParts reports whether this member of t's group learns from its
+// share of the rows: its own model, merged with the others', or, when
+// the learner shares (learnsShared), one model grown with them.
 func (t Task) learnsInParts() bool {
-	return t.grouped() && t.Arch.Learner != nil && t.Arch.Learner.Merge != nil
+	return t.grouped() && t.Arch.Learner != nil && (t.Arch.Learner.Merge != nil || t.Arch.Learner.Shares)
+}
+
+// learnsShared reports whether t's group grows one model together, each
+// member from the sums of its share of the rows (arch.Learner.Shares).
+func (t Task) learnsShared() bool {
+	return t.learnsInParts() && t.Arch.Learner.Shares
+}
+
+// treeGroup lets boosted trees share their sums (tree.Group) through a
+// training Group, which averages: a member's sum is the mean times the
+// group's size. The numbers travel as float32, a chunk at a time; every
+// member gets the same sums back, so they all grow the same trees.
+type treeGroup struct{ g Group }
+
+// groupError is a group's failure to share sums: the group's, not the
+// table's.
+type groupError struct{ err error }
+
+func (e groupError) Error() string { return e.err.Error() }
+func (e groupError) Unwrap() error { return e.err }
+
+func (tg treeGroup) Rank() int { return tg.g.Rank() }
+func (tg treeGroup) Size() int { return tg.g.Size() }
+
+func (tg treeGroup) Sum(ctx context.Context, v []float64) error {
+	size := float64(tg.g.Size())
+	buf := make([]float32, min(len(v), gatherChunk))
+	for at := 0; at < len(v); at += gatherChunk {
+		part := v[at:min(at+gatherChunk, len(v))]
+		buf = buf[:len(part)]
+		for i, x := range part {
+			buf[i] = float32(x)
+		}
+		mean, err := tg.g.Mean(ctx, buf, 1)
+		if err != nil {
+			return groupError{err}
+		}
+		if len(mean) != len(part) {
+			return fmt.Errorf("training: the group sent back %d sums for %d", len(mean), len(part))
+		}
+		for i, m := range mean {
+			part[i] = float64(m) * size
+		}
+	}
+	return nil
 }
 
 // partOf returns rank's share of s, of size members: every size-th of

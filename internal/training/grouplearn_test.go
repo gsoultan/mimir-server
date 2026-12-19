@@ -94,6 +94,11 @@ func TestGroupLearn(t *testing.T) {
 			if len(results[0].Weights) == 0 || len(results[1].Weights) != 0 {
 				t.Fatalf("member 0 handed back %d bytes, member 1 %d", len(results[0].Weights), len(results[1].Weights))
 			}
+			if a.Learner.Shares && float64(len(results[0].Weights)) > 1.5*float64(len(alone.Weights)) {
+				// Grown together, the boosted model is one worker's size,
+				// not the trees of all three.
+				t.Errorf("the shared model is %d bytes, one worker's %d", len(results[0].Weights), len(alone.Weights))
+			}
 			got, want := results[0].History[0].Accuracy, alone.History[0].Accuracy
 			t.Logf("accuracy: one worker %.3f, %d in parts %.3f", want, size, got)
 			if got < want-0.03 {

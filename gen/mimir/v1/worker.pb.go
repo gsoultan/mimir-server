@@ -3069,9 +3069,14 @@ type CloudGpu struct {
 	// state is "off", "asleep" (nothing waiting), "starting", "running" or
 	// "failed"; state_time is when it got there and error says why it
 	// failed.
-	State         string                 `protobuf:"bytes,12,opt,name=state,proto3" json:"state,omitempty"`
-	StateTime     *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=state_time,json=stateTime,proto3" json:"state_time,omitempty"`
-	Error         string                 `protobuf:"bytes,14,opt,name=error,proto3" json:"error,omitempty"`
+	State     string                 `protobuf:"bytes,12,opt,name=state,proto3" json:"state,omitempty"`
+	StateTime *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=state_time,json=stateTime,proto3" json:"state_time,omitempty"`
+	Error     string                 `protobuf:"bytes,14,opt,name=error,proto3" json:"error,omitempty"`
+	// machines is the most GPUs rented at once, from 1 to 16: a run split
+	// between several workers starts one for each worker it lacks.
+	Machines int32 `protobuf:"varint,18,opt,name=machines,proto3" json:"machines,omitempty"`
+	// running is how many rented machines are starting or running now.
+	Running       int32 `protobuf:"varint,19,opt,name=running,proto3" json:"running,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3223,6 +3228,20 @@ func (x *CloudGpu) GetError() string {
 		return x.Error
 	}
 	return ""
+}
+
+func (x *CloudGpu) GetMachines() int32 {
+	if x != nil {
+		return x.Machines
+	}
+	return 0
+}
+
+func (x *CloudGpu) GetRunning() int32 {
+	if x != nil {
+		return x.Running
+	}
+	return 0
 }
 
 type GetCloudGpuRequest struct {
@@ -3461,15 +3480,17 @@ type UpdateCloudGpuRequest struct {
 	TokenId  string                 `protobuf:"bytes,2,opt,name=token_id,json=tokenId,proto3" json:"token_id,omitempty"`
 	// token_secret replaces the stored one; empty keeps it, unless the
 	// provider changes.
-	TokenSecret   string `protobuf:"bytes,3,opt,name=token_secret,json=tokenSecret,proto3" json:"token_secret,omitempty"`
-	Gpu           string `protobuf:"bytes,4,opt,name=gpu,proto3" json:"gpu,omitempty"`
-	Region        string `protobuf:"bytes,11,opt,name=region,proto3" json:"region,omitempty"`
-	SshKey        string `protobuf:"bytes,12,opt,name=ssh_key,json=sshKey,proto3" json:"ssh_key,omitempty"`
-	ConsoleUrl    string `protobuf:"bytes,5,opt,name=console_url,json=consoleUrl,proto3" json:"console_url,omitempty"`
-	IdleMinutes   int32  `protobuf:"varint,6,opt,name=idle_minutes,json=idleMinutes,proto3" json:"idle_minutes,omitempty"`
-	MaxHours      int32  `protobuf:"varint,7,opt,name=max_hours,json=maxHours,proto3" json:"max_hours,omitempty"`
-	Capacity      int32  `protobuf:"varint,8,opt,name=capacity,proto3" json:"capacity,omitempty"`
-	ProgramUrl    string `protobuf:"bytes,9,opt,name=program_url,json=programUrl,proto3" json:"program_url,omitempty"`
+	TokenSecret string `protobuf:"bytes,3,opt,name=token_secret,json=tokenSecret,proto3" json:"token_secret,omitempty"`
+	Gpu         string `protobuf:"bytes,4,opt,name=gpu,proto3" json:"gpu,omitempty"`
+	Region      string `protobuf:"bytes,11,opt,name=region,proto3" json:"region,omitempty"`
+	SshKey      string `protobuf:"bytes,12,opt,name=ssh_key,json=sshKey,proto3" json:"ssh_key,omitempty"`
+	ConsoleUrl  string `protobuf:"bytes,5,opt,name=console_url,json=consoleUrl,proto3" json:"console_url,omitempty"`
+	IdleMinutes int32  `protobuf:"varint,6,opt,name=idle_minutes,json=idleMinutes,proto3" json:"idle_minutes,omitempty"`
+	MaxHours    int32  `protobuf:"varint,7,opt,name=max_hours,json=maxHours,proto3" json:"max_hours,omitempty"`
+	Capacity    int32  `protobuf:"varint,8,opt,name=capacity,proto3" json:"capacity,omitempty"`
+	ProgramUrl  string `protobuf:"bytes,9,opt,name=program_url,json=programUrl,proto3" json:"program_url,omitempty"`
+	// machines is the most GPUs rented at once, from 1 to 16; 0 is 1.
+	Machines      int32 `protobuf:"varint,13,opt,name=machines,proto3" json:"machines,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3586,6 +3607,13 @@ func (x *UpdateCloudGpuRequest) GetProgramUrl() string {
 		return x.ProgramUrl
 	}
 	return ""
+}
+
+func (x *UpdateCloudGpuRequest) GetMachines() int32 {
+	if x != nil {
+		return x.Machines
+	}
+	return 0
 }
 
 type UpdateCloudGpuResponse struct {
@@ -3962,7 +3990,7 @@ const file_mimir_v1_worker_proto_rawDesc = "" +
 	" \x01(\x05R\adevices\"%\n" +
 	"\n" +
 	"CancelTask\x12\x17\n" +
-	"\atask_id\x18\x01 \x01(\tR\x06taskId\"\x96\x04\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\"\xcc\x04\n" +
 	"\bCloudGpu\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1a\n" +
 	"\bprovider\x18\x0f \x01(\tR\bprovider\x12\x19\n" +
@@ -3984,7 +4012,9 @@ const file_mimir_v1_worker_proto_rawDesc = "" +
 	"\x05state\x18\f \x01(\tR\x05state\x129\n" +
 	"\n" +
 	"state_time\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tstateTime\x12\x14\n" +
-	"\x05error\x18\x0e \x01(\tR\x05error\"\x14\n" +
+	"\x05error\x18\x0e \x01(\tR\x05error\x12\x1a\n" +
+	"\bmachines\x18\x12 \x01(\x05R\bmachines\x12\x18\n" +
+	"\arunning\x18\x13 \x01(\x05R\arunning\"\x14\n" +
 	"\x12GetCloudGpuRequest\"\x80\x01\n" +
 	"\x13GetCloudGpuResponse\x12/\n" +
 	"\tcloud_gpu\x18\x01 \x01(\v2\x12.mimir.v1.CloudGpuR\bcloudGpu\x128\n" +
@@ -3999,7 +4029,7 @@ const file_mimir_v1_worker_proto_rawDesc = "" +
 	"\x0edefault_region\x18\x06 \x01(\tR\rdefaultRegion\"6\n" +
 	"\x0eCloudGpuChoice\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
-	"\x05label\x18\x02 \x01(\tR\x05label\"\xec\x02\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\"\x88\x03\n" +
 	"\x15UpdateCloudGpuRequest\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1a\n" +
 	"\bprovider\x18\n" +
@@ -4015,7 +4045,8 @@ const file_mimir_v1_worker_proto_rawDesc = "" +
 	"\tmax_hours\x18\a \x01(\x05R\bmaxHours\x12\x1a\n" +
 	"\bcapacity\x18\b \x01(\x05R\bcapacity\x12\x1f\n" +
 	"\vprogram_url\x18\t \x01(\tR\n" +
-	"programUrl\"I\n" +
+	"programUrl\x12\x1a\n" +
+	"\bmachines\x18\r \x01(\x05R\bmachines\"I\n" +
 	"\x16UpdateCloudGpuResponse\x12/\n" +
 	"\tcloud_gpu\x18\x01 \x01(\v2\x12.mimir.v1.CloudGpuR\bcloudGpu\"\x15\n" +
 	"\x13StopCloudGpuRequest\"G\n" +

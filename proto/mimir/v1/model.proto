@@ -819,6 +819,9 @@ message Architecture {
   // of this shape helps, and the server splits it on its own; below it
   // a split run may come out a little less accurate. 0 is any size.
   int32 split_rows = 20;
+  // shares says a split run of this shape grows one model from sums all
+  // its workers share, rather than joining separate models at the end.
+  bool shares = 21;
 }
 
 // Column is one column a model reads and how it becomes numbers.

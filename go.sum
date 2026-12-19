@@ -75,6 +75,12 @@ github.com/gsoultan/gpdf v0.4.1-0.20261102060740-f666bac6ac88 h1:n8tDgIyvGis9isz
 github.com/gsoultan/gpdf v0.4.1-0.20261102060740-f666bac6ac88/go.mod h1:LLe7SJ7gUBBIoikpGh4fmpFBLfMhjQrKiEHMFg6326Q=
 github.com/gsoultan/mimir v0.5.2 h1:Ds+bVgNhR63fEDwpQJhYmS4sVCBvmBgFcnidohpu9yo=
 github.com/gsoultan/mimir v0.5.2/go.mod h1:BiivaQdebY1zNcTrbIdjJRavX0rfvg5fn/9BLKB9zrg=
+github.com/gsoultan/mimir v0.5.3-0.20261219050546-745ac4395e76 h1:pt7hiGSZr4vAVAXETj7Ut2+1mhynqYJFZhlbs1dTMVg=
+github.com/gsoultan/mimir v0.5.3-0.20261219050546-745ac4395e76/go.mod h1:BiivaQdebY1zNcTrbIdjJRavX0rfvg5fn/9BLKB9zrg=
+github.com/gsoultan/mimir v0.5.3-0.20261219051107-c83e7b47eab2 h1:hCRSW1I8QZsFBUfjRE9+YUG1iLMyOduNLNE6Y3dh58w=
+github.com/gsoultan/mimir v0.5.3-0.20261219051107-c83e7b47eab2/go.mod h1:BiivaQdebY1zNcTrbIdjJRavX0rfvg5fn/9BLKB9zrg=
+github.com/gsoultan/mimir v0.5.3-0.20261219051726-15b49b22e4c1 h1:hTBoGlZKTYi5JCdv5L0Lwyhw0XzmlbjIjmdBqsSWp9g=
+github.com/gsoultan/mimir v0.5.3-0.20261219051726-15b49b22e4c1/go.mod h1:BiivaQdebY1zNcTrbIdjJRavX0rfvg5fn/9BLKB9zrg=
 github.com/gsoultan/mimir-model v0.5.3 h1:lXVQNTeRyGBT1cU60jmBiM0p/O/u/Y3K6QzGNrCAYSg=
 github.com/gsoultan/mimir-model v0.5.3/go.mod h1:VpI+gj4GV7T7E6MXyWIwp8X+a1RAfDW4ldNYracFp4M=
 github.com/gsoultan/storm/v2 v2.1.7 h1:p1oA8Kfz2zst5gNJvS6czrvKkEv+JDuMn5AD4PITcoY=
