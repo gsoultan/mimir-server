@@ -46,6 +46,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/sso"
 	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/training"
 	"github.com/gsoultan/mimir-server/internal/update"
 	"github.com/gsoultan/mimir/tensor"
 )
@@ -276,6 +277,8 @@ func archProto(a arch.Architecture) *mimirv1.Architecture {
 		Also:        a.Also,
 		Groups:      a.Groups,
 		DaysOff:     a.DaysOff,
+		Splits:      training.Splittable(a),
+		SplitRows:   int32(training.SplitFrom(a)),
 	}
 }
 

@@ -79,6 +79,7 @@ func differs(js []store.Job) []string {
 		{"rules", func(j store.Job) any { return j.Settings.Rules }},
 		{"also", func(j store.Job) any { return j.Settings.Also }},
 		{"groups", func(j store.Job) any { return j.Settings.Groups }},
+		{"workers", func(j store.Job) any { return j.Settings.Workers }},
 		{"worker", func(j store.Job) any { return j.Worker }},
 	}
 	var out []string

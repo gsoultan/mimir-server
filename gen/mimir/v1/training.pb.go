@@ -3994,7 +3994,14 @@ type TrainingSettings struct {
 	DaysOff []*DayOff `protobuf:"bytes,11,rep,name=days_off,json=daysOff,proto3" json:"days_off,omitempty"`
 	// days_off_csv, when set, gives days_off as a CSV file instead: date,
 	// and optionally end_date and name. Only read when a run starts.
-	DaysOffCsv    []byte `protobuf:"bytes,12,opt,name=days_off_csv,json=daysOffCsv,proto3" json:"days_off_csv,omitempty"`
+	DaysOffCsv []byte `protobuf:"bytes,12,opt,name=days_off_csv,json=daysOffCsv,proto3" json:"days_off_csv,omitempty"`
+	// workers, from 1 to 16, is how many workers this run is split
+	// between, in place of the setting under Settings → Workers; 0 follows
+	// the setting. 2 or more splits the run even on a table smaller than
+	// splitting usually waits for, and the run waits for that many free
+	// workers when that many are connected. Only for model types that can
+	// be split (ArchitectureInfo.splits).
+	Workers       int32 `protobuf:"varint,13,opt,name=workers,proto3" json:"workers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4111,6 +4118,13 @@ func (x *TrainingSettings) GetDaysOffCsv() []byte {
 		return x.DaysOffCsv
 	}
 	return nil
+}
+
+func (x *TrainingSettings) GetWorkers() int32 {
+	if x != nil {
+		return x.Workers
+	}
+	return 0
 }
 
 // DayOff is a day, or days in a row, nobody works; or, with
@@ -8975,7 +8989,7 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x06answer\x18\x04 \x01(\tR\x06answer\"F\n" +
 	"\x13ProfileDataResponse\x12/\n" +
 	"\aprofile\x18\x01 \x01(\v2\x15.mimir.v1.DataProfileR\aprofile\"\x17\n" +
-	"\x15DeleteDatasetResponse\"\x89\x03\n" +
+	"\x15DeleteDatasetResponse\"\xa3\x03\n" +
 	"\x10TrainingSettings\x12\x16\n" +
 	"\x06epochs\x18\x01 \x01(\x05R\x06epochs\x12\x1d\n" +
 	"\n" +
@@ -8991,7 +9005,8 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	" \x03(\tR\x04also\x12+\n" +
 	"\bdays_off\x18\v \x03(\v2\x10.mimir.v1.DayOffR\adaysOff\x12 \n" +
 	"\fdays_off_csv\x18\f \x01(\fR\n" +
-	"daysOffCsv\"r\n" +
+	"daysOffCsv\x12\x18\n" +
+	"\aworkers\x18\r \x01(\x05R\aworkers\"r\n" +
 	"\x06DayOff\x12\x12\n" +
 	"\x04date\x18\x01 \x01(\tR\x04date\x12\x19\n" +
 	"\bend_date\x18\x02 \x01(\tR\aendDate\x12%\n" +

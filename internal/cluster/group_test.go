@@ -56,10 +56,14 @@ type groupRun struct {
 }
 
 func trainGroup(p *Pool, t training.Task, most int) <-chan groupRun {
+	return trainGroupOf(p, t, most, 0)
+}
+
+func trainGroupOf(p *Pool, t training.Task, most, least int) <-chan groupRun {
 	out := make(chan groupRun, 1)
 	go func() {
 		var r groupRun
-		r.res, r.workers, r.ran, r.err = p.TrainGroup(context.Background(), "job", most, t, nil)
+		r.res, r.workers, r.ran, r.err = p.TrainGroup(context.Background(), "job", most, least, t, nil)
 		out <- r
 	}()
 	return out
@@ -134,5 +138,54 @@ func TestTrainGroupLowMemory(t *testing.T) {
 	sendA(&mimirv1.LinkRequest{Body: &mimirv1.LinkRequest_TrainResult{TrainResult: &mimirv1.TrainResult{TaskId: ta.TaskId, Cancelled: true}}})
 	if r := <-run; !errors.Is(r.err, training.ErrLowMemory) {
 		t.Fatalf("TrainGroup after beta ran short = %+v", r)
+	}
+}
+
+// A run someone asked to split waits for its workers rather than learning
+// on one, takes every one connected when fewer are than it asked for, and
+// learns on one only when a single worker could take it.
+func TestTrainGroupAsked(t *testing.T) {
+	p := testPool()
+	task := training.Task{Arch: tableMLP(t), Settings: store.Settings{Epochs: 1, BatchSize: 8}}
+
+	sendA, gotA, _ := groupWorker(t, p, "alpha")
+	if r := <-trainGroupOf(p, task, 3, 3); r.ran || r.err != nil {
+		t.Fatalf("with one worker connected, TrainGroup = %+v; want it left to one worker", r)
+	}
+	sendB, gotB, _ := groupWorker(t, p, "beta")
+	sendC, gotC, _ := groupWorker(t, p, "gamma")
+
+	// Two of the three are busy with another run: the asked-for run waits.
+	run := trainGroupOf(p, task, 2, 2)
+	ta, tb := next(t, gotA).GetTrain(), next(t, gotB).GetTrain()
+	if r := <-trainGroupOf(p, task, 3, 3); r.ran || !errors.Is(r.err, training.ErrWaitForWorkers) {
+		t.Fatalf("with one of three free, TrainGroup = %+v; want it to wait", r)
+	}
+	// One asked for two waits as well: only gamma is free.
+	if r := <-trainGroupOf(p, task, 2, 2); r.ran || !errors.Is(r.err, training.ErrWaitForWorkers) {
+		t.Fatalf("with one free, TrainGroup = %+v; want it to wait", r)
+	}
+	// Left to the server, the same run isn't split, and goes to one.
+	if r := <-trainGroupOf(p, task, 3, 0); r.ran || r.err != nil {
+		t.Fatalf("unasked, TrainGroup = %+v; want it left to one worker", r)
+	}
+	sendA(&mimirv1.LinkRequest{Body: &mimirv1.LinkRequest_TrainResult{TrainResult: &mimirv1.TrainResult{TaskId: ta.TaskId, Weights: []byte("m")}}})
+	sendB(&mimirv1.LinkRequest{Body: &mimirv1.LinkRequest_TrainResult{TrainResult: &mimirv1.TrainResult{TaskId: tb.TaskId}}})
+	if r := <-run; r.err != nil || !r.ran {
+		t.Fatalf("first run = %+v", r)
+	}
+
+	// All three free: a run asking for eight takes all three.
+	run = trainGroupOf(p, task, 8, 8)
+	sends := []func(*mimirv1.LinkRequest){sendA, sendB, sendC}
+	for i, got := range []<-chan *mimirv1.LinkResponse{gotA, gotB, gotC} {
+		tk := next(t, got).GetTrain()
+		if tk.GetGroupSize() != 3 {
+			t.Fatalf("task %v, want a group of 3", tk)
+		}
+		sends[i](&mimirv1.LinkRequest{Body: &mimirv1.LinkRequest_TrainResult{TrainResult: &mimirv1.TrainResult{TaskId: tk.TaskId, Weights: []byte("m")}}})
+	}
+	if r := <-run; r.err != nil || !r.ran || r.workers != "alpha, beta, gamma" {
+		t.Fatalf("run on three = %+v", r)
 	}
 }

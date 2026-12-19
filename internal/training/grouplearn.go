@@ -36,14 +36,27 @@ const GroupRows = 200_000
 // can be split between workers: a network always can, a Learner when it
 // can merge what each worker learns and the table is big enough.
 func Splits(a arch.Architecture, rows int) bool {
-	if a.Learner == nil {
-		return true
+	return Splittable(a) && rows >= SplitFrom(a)
+}
+
+// Splittable reports whether a run of architecture a can be split between
+// workers at all, whatever the table's size: a network trains on all of
+// them together, a Learner when it can merge what each one learns.
+func Splittable(a arch.Architecture) bool {
+	return a.Learner == nil || a.Learner.Merge != nil
+}
+
+// SplitFrom is the fewest rows a table needs before splitting a run of a
+// helps, and a run is split without being asked to (see Splits); 0 for a
+// network, which any table suits.
+func SplitFrom(a arch.Architecture) int {
+	switch {
+	case a.Learner == nil:
+		return 0
+	case a.Learner.SplitRows > 0:
+		return a.Learner.SplitRows
 	}
-	least := GroupRows
-	if a.Learner.SplitRows > 0 {
-		least = a.Learner.SplitRows
-	}
-	return a.Learner.Merge != nil && rows >= least
+	return GroupRows
 }
 
 // learnsInParts reports whether this member of t's group learns its own

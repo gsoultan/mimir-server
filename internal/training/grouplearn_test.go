@@ -118,3 +118,33 @@ func TestSplits(t *testing.T) {
 		t.Error("a support vector machine splits")
 	}
 }
+
+// A run's own choice of workers wins over the server's: two or more split
+// it on any table, one keeps it whole on a big one, and a model that
+// can't be split stays on one.
+func TestGroupSize(t *testing.T) {
+	forest, _ := arch.Lookup("table-forest")
+	svm, _ := arch.Lookup("table-svm")
+	r := &Runner{GroupWorkers: func() int { return 4 }}
+	job := func(w int) store.Job { return store.Job{Settings: store.Settings{Workers: w}} }
+	for _, c := range []struct {
+		a     arch.Architecture
+		w     int
+		rows  int
+		n     int
+		asked bool
+	}{
+		{forest, 0, 1_000_000, 4, false},
+		{forest, 0, 1_000, 1, false},
+		{forest, 3, 1_000, 3, true},
+		{forest, 1, 1_000_000, 1, false},
+		{svm, 5, 1_000_000, 1, false},
+	} {
+		if n, asked := r.groupSize(job(c.w), c.a, c.rows); n != c.n || asked != c.asked {
+			t.Errorf("%s with %d workers asked on %d rows: %d, %v; want %d, %v", c.a.Name, c.w, c.rows, n, asked, c.n, c.asked)
+		}
+	}
+	if n, _ := (&Runner{}).groupSize(job(0), forest, 1_000_000); n != 1 {
+		t.Errorf("with no server setting, %d workers", n)
+	}
+}
