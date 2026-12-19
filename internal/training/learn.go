@@ -29,6 +29,7 @@ import (
 	"github.com/gsoultan/mimir/tabular"
 	"github.com/gsoultan/mimir/tensor"
 	"github.com/gsoultan/mimir/train"
+	"github.com/gsoultan/mimir/tree"
 
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/schema"
@@ -80,7 +81,10 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 			return Result{}, err
 		}
 	}
-	if m, err := train.Evaluate(ctx, mod, l.Train, lossFn); err == nil {
+	// Scored by walking the trees here when it is a tree model: far
+	// faster than its tensor steps for deep trees, with the same answers.
+	run := scoring(mod)
+	if m, err := train.Evaluate(ctx, run, l.Train, lossFn); err == nil {
 		ep.Loss = m["val_loss"]
 	}
 	// Nothing held out: score on what it learned from, as Fit does.
@@ -88,7 +92,7 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 	if scored == nil {
 		scored = realOnly(l.Train)
 	}
-	m, err := train.Evaluate(ctx, mod, scored, lossFn, scores...)
+	m, err := train.Evaluate(ctx, run, scored, lossFn, scores...)
 	if err != nil {
 		return Result{}, err
 	}
@@ -101,14 +105,14 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 
 	// The report, as Fit makes one: the run page explains the scores
 	// from it. One that can't be made leaves the run without one.
-	report, err := Score(ctx, mod, scored, t.Arch, spec.Labels)
+	report, err := Score(ctx, run, scored, t.Arch, spec.Labels)
 	if err == nil {
 		report.OnTraining = l.Test == nil
 		report.Made, report.Copies = l.Made, l.Copies
 		if len(report.Curves) > 0 {
 			report.Learned = labelCounts(l.Train, len(spec.Labels))
 		}
-		ScoreTaught(ctx, report, mod, realOnly(l.Train), t.Arch, spec.Labels)
+		ScoreTaught(ctx, report, run, realOnly(l.Train), t.Arch, spec.Labels)
 		report.Method = MethodOf(shape)
 		real := d
 		if l.Made > 0 {
@@ -135,6 +139,17 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 	return Result{Weights: buf.Bytes(), History: history, Spec: spec, Features: l.Features, Columns: l.Columns, Report: report}, nil
 }
 
+// scoring returns what answers for mod while it is scored: a tree
+// model's trees themselves, else mod.
+func scoring(mod nn.Module) nn.Module {
+	if tm, ok := mod.(*tree.Module); ok {
+		if m, err := tm.Model(); err == nil {
+			return m.Walker()
+		}
+	}
+	return mod
+}
+
 // collect reads every batch of s into one table.
 func collect(ctx context.Context, s Set) (tabular.Data, error) {
 	var d tabular.Data
@@ -148,6 +163,12 @@ func collect(ctx context.Context, s Set) (tabular.Data, error) {
 		}
 		shape := b.X.Shape()
 		d.Features = len(x) / max(shape[0], 1)
+		if d.X == nil {
+			// Room for every row at once: growing as it goes would hold
+			// the table twice over at the end.
+			n := max(setRows(s), shape[0])
+			d.X, d.Y = make([]float32, 0, n*d.Features), make([]float32, 0, n)
+		}
 		d.X = append(d.X, x...)
 		if b.Y.DType() == tensor.Int32 {
 			y, err := b.Y.Data[int32](ctx)

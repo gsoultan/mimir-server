@@ -155,7 +155,7 @@ function Reading({ s, k }: { s: RunStory; k: number }) {
   );
 }
 
-const kindWord = (k: string) => ({ number: t("number"), category: t("category"), yesno: t("yes or no"), text: t("text"), key: t("code") } as Record<string, string>)[k] ?? k;
+const kindWord = (k: string) => ({ number: t("number"), category: t("category"), yesno: t("yes or no"), text: t("text"), date: t("date"), key: t("code") } as Record<string, string>)[k] ?? k;
 
 // Checking: each column gets its kind, then the answers' balance fills in.
 function Checking({ s, k }: { s: RunStory; k: number }) {

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // referenceText is the text encoding as first written, word by word.
@@ -112,4 +113,42 @@ func TestDetectKeepsNumberRange(t *testing.T) {
 	if c := hinted[0]; c.Min != 2 || c.Max != 7 {
 		t.Errorf("hinted number column %+v: want range 2 to 7", c)
 	}
+}
+
+// TestDetectDates checks that a column of dates becomes four numbers, not
+// the many a text column does, and that a cell that holds no date reads
+// as the column's middle.
+func TestDetectDates(t *testing.T) {
+	var days, words, codes []string
+	for i := range 400 {
+		days = append(days, fmt2(2024, 1+i%12, 1+i%28))
+		words = append(words, "a long note about order "+strings.Repeat("x", i%7))
+		codes = append(codes, "P"+strings.Repeat("1", 1+i%9))
+	}
+	days[3] = ""
+	cols := Detect([]string{"ordered", "note", "code"}, [][]string{days, words, codes}, nil)
+	if cols[0].Kind != Date || cols[0].Width() != DateWidth {
+		t.Fatalf("ordered read as %s of %d numbers, want date of %d", cols[0].Kind, cols[0].Width(), DateWidth)
+	}
+	if cols[0].Fill < 2024 || cols[0].Fill > 2025 {
+		t.Fatalf("its middle is %v, want within 2024", cols[0].Fill)
+	}
+	if cols[1].Kind == Date || cols[2].Kind == Date {
+		t.Fatalf("note and code read as %s and %s", cols[1].Kind, cols[2].Kind)
+	}
+	got := EncodeRow(nil, cols[:1], []string{"2024-07-02"}, nil)
+	if want := []float32{float32(2024 + 183.0/366), 7, 2, 2}; !slices.Equal(got, want) {
+		t.Fatalf("2024-07-02 reads as %v, want %v", got, want)
+	}
+	got = EncodeRow(nil, cols[:1], []string{"soon"}, nil)
+	if want := []float32{float32(cols[0].Fill), 0, 0, 0}; !slices.Equal(got, want) {
+		t.Fatalf("a cell with no date reads as %v, want %v", got, want)
+	}
+	if !Date.Valid() {
+		t.Fatal("a date column can't be picked")
+	}
+}
+
+func fmt2(y, m, d int) string {
+	return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
 }

@@ -636,20 +636,10 @@ func holdLast(events []recommend.Event) (train, held []recommend.Event) {
 }
 
 // dateLayouts are the ways a date or time cell may be written.
-var dateLayouts = []string{
-	time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04",
-	"2006-01-02", "2006/01/02", "2006-01", "2006/01", "02.01.2006", "Jan 2006", "January 2006", "2 Jan 2006",
-}
+var dateLayouts = schema.DateLayouts
 
 // parseDate reads a date or time cell.
-func parseDate(v string) (time.Time, bool) {
-	for _, l := range dateLayouts {
-		if t, err := time.Parse(l, v); err == nil {
-			return t, true
-		}
-	}
-	return time.Time{}, false
-}
+func parseDate(v string) (time.Time, bool) { return schema.ParseDate(v) }
 
 // ParseDate reads a date or time cell, in any of the ways a table may
 // write one.
