@@ -49,8 +49,8 @@ func TestBalanceRareAnswers(t *testing.T) {
 	}
 	id := ds.Msg.GetDataset().GetId()
 	// A network and a model that learns in one go both balance. The ID
-	// column reads as text, which is copied, not blended.
-	for _, a := range []string{"text-mlp", "table-forest"} {
+	// column is left out of what they learn.
+	for _, a := range []string{"table-mlp", "table-forest"} {
 		j, err := own.training.CreateJob(ctx, connect.NewRequest(&mimirv1.CreateJobRequest{Name: "Fruit", Architecture: a, DatasetId: id, Settings: &mimirv1.TrainingSettings{Epochs: 4, LearningRate: 0.01, Balance: true}}))
 		if err != nil {
 			t.Fatal(err)
@@ -109,7 +109,7 @@ func TestMakeRowsLikeMine(t *testing.T) {
 		}
 	}
 	// A model learns from the made-up rows like any others.
-	j, err := own.training.CreateJob(ctx, connect.NewRequest(&mimirv1.CreateJobRequest{Name: "Made", Architecture: "text-mlp", DatasetId: made.GetId(), Settings: &mimirv1.TrainingSettings{Epochs: 4, LearningRate: 0.01}}))
+	j, err := own.training.CreateJob(ctx, connect.NewRequest(&mimirv1.CreateJobRequest{Name: "Made", Architecture: "table-mlp", DatasetId: made.GetId(), Settings: &mimirv1.TrainingSettings{Epochs: 4, LearningRate: 0.01}}))
 	if err != nil {
 		t.Fatal(err)
 	}
