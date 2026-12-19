@@ -5877,6 +5877,7 @@ export const id: Record<string, string> = {
   "This kind learns from every row here:": "Jenis ini bisa belajar dari semua baris di sini:",
   "These kinds learn from every row here:": "Jenis-jenis ini bisa belajar dari semua baris di sini:",
   "To learn from every row, train on a worker with more memory, or leave out columns the model doesn't need.": "Supaya belajar dari semua baris, latih di worker yang memorinya lebih besar, atau buang kolom yang tidak dibutuhkan model.",
+  "{n} workers shared this run. Each learned from its own share of the rows, and mimir combined what they learned into this one model.": "{n} worker berbagi tugas ini. Tiap worker belajar dari bagian barisnya sendiri, lalu mimir menggabungkan hasilnya menjadi satu model ini.",
   "It left out {n} rows so it fit this server's memory. Each answer kept its share of the rows it learned from.": "Model ini melewatkan {n} baris supaya muat di memori server ini. Tiap jawaban tetap punya bagiannya di baris yang dipelajari.",
   "Use {name}": "Pakai {name}",
 };

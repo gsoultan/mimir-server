@@ -903,6 +903,9 @@ message RunReport {
   int64 made = 20;
   // left counts rows left out so the run fit the memory it could use.
   int64 left = 60;
+  // parts is how many workers each learned a model from a share of the
+  // rows, merged into this one; 0 when one learned it all.
+  int32 parts = 61;
 
   // accuracy_low and accuracy_high (class and ranked models), and mae_low
   // and mae_high (number models), are the range the score on new examples

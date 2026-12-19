@@ -4758,6 +4758,9 @@ type RunReport struct {
 	Made int64 `protobuf:"varint,20,opt,name=made,proto3" json:"made,omitempty"`
 	// left counts rows left out so the run fit the memory it could use.
 	Left int64 `protobuf:"varint,60,opt,name=left,proto3" json:"left,omitempty"`
+	// parts is how many workers each learned a model from a share of the
+	// rows, merged into this one; 0 when one learned it all.
+	Parts int32 `protobuf:"varint,61,opt,name=parts,proto3" json:"parts,omitempty"`
 	// accuracy_low and accuracy_high (class and ranked models), and mae_low
 	// and mae_high (number models), are the range the score on new examples
 	// likely falls in, 95% of the time: narrow with many examples scored,
@@ -5033,6 +5036,13 @@ func (x *RunReport) GetMade() int64 {
 func (x *RunReport) GetLeft() int64 {
 	if x != nil {
 		return x.Left
+	}
+	return 0
+}
+
+func (x *RunReport) GetParts() int32 {
+	if x != nil {
+		return x.Parts
 	}
 	return 0
 }
@@ -9043,7 +9053,7 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"check_note\x18\x1e \x01(\tR\tcheckNote\x12+\n" +
 	"\x06report\x18\x1f \x01(\v2\x13.mimir.v1.RunReportR\x06report\x12-\n" +
 	"\x13start_from_model_id\x18  \x01(\tR\x10startFromModelId\x12)\n" +
-	"\x04file\x18! \x01(\v2\x15.mimir.v1.ExampleFileR\x04file\"\xad\x0e\n" +
+	"\x04file\x18! \x01(\v2\x15.mimir.v1.ExampleFileR\x04file\"\xc3\x0e\n" +
 	"\tRunReport\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1a\n" +
 	"\bexamples\x18\x02 \x01(\x03R\bexamples\x12\x1f\n" +
@@ -9068,7 +9078,8 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x03mrr\x18\x12 \x01(\x01R\x03mrr\x12\x12\n" +
 	"\x04ndcg\x18\x13 \x01(\x01R\x04ndcg\x12\x12\n" +
 	"\x04made\x18\x14 \x01(\x03R\x04made\x12\x12\n" +
-	"\x04left\x18< \x01(\x03R\x04left\x12!\n" +
+	"\x04left\x18< \x01(\x03R\x04left\x12\x14\n" +
+	"\x05parts\x18= \x01(\x05R\x05parts\x12!\n" +
 	"\faccuracy_low\x18\x15 \x01(\x01R\vaccuracyLow\x12#\n" +
 	"\raccuracy_high\x18\x16 \x01(\x01R\faccuracyHigh\x12\x17\n" +
 	"\amae_low\x18\x17 \x01(\x01R\x06maeLow\x12\x19\n" +

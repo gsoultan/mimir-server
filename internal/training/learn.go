@@ -124,6 +124,9 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 	if err == nil {
 		report.OnTraining = l.Test == nil
 		report.Made, report.Copies = l.Made, l.Copies
+		if t.learnsInParts() {
+			report.Parts = t.Group.Size()
+		}
 		if len(report.Curves) > 0 {
 			report.Learned = labelCounts(l.Train, len(spec.Labels))
 		}

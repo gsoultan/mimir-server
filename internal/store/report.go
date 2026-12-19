@@ -41,6 +41,9 @@ type Report struct {
 	// Left counts rows left out so the run fit the memory it could use
 	// (see Settings.Budget).
 	Left int `json:"left,omitempty"`
+	// Parts is how many workers each learned a model from a share of the
+	// rows, merged into this one; 0 when one learned it all.
+	Parts int `json:"parts,omitempty"`
 
 	// Class and ranked models.
 	Accuracy float64 `json:"accuracy,omitempty"`
