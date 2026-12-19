@@ -27,7 +27,7 @@ export function howItWorks(f: Family | "auto", number: boolean, answer: string, 
         example: number
           ? t("To answer {answer}, the first tree might learn that rows with a high {column} come out well above average. The next tree looks only at the rows the first got wrong, and finds what they have in common. After a few hundred trees, the small corrections add up to a close answer.", { answer, column })
           : t("To answer {answer}, the first tree might learn that {column} says the most. The next tree looks only at the rows the first got wrong, and finds what they have in common. After a few hundred trees, the small corrections add up to a sure answer.", { answer, column }),
-        big: t("On a big table it learns each tree from a random half of the rows, which halves the time and costs no accuracy. From 200,000 rows several workers can share the work: each learns from its own share of the rows, and mimir averages their models into one, which is often a little more accurate."),
+        big: t("It learns each tree from a random half of the rows, which halves the time and costs no accuracy. From 200,000 rows several workers can share the work: each learns from its own share of the rows, and mimir averages their models into one, which is often a little more accurate."),
       };
     case "forest":
       return {
@@ -42,7 +42,7 @@ export function howItWorks(f: Family | "auto", number: boolean, answer: string, 
         example: number
           ? t("To answer {answer}, one tree may lean on {column} and another on other columns. Each guess is a little off in its own way, and the average of 200 guesses lands close.", { answer, column })
           : t("To answer {answer}, one tree may lean on {column} and another on other columns. If 170 of 200 trees vote the same way, it is 85% sure.", { answer, column }),
-        big: t("On a big table each leaf of a tree holds more rows, so the trees stay a sensible size. From 600,000 rows several workers can share the work: each grows its share of the trees on its share of the rows, and mimir puts all the trees into one forest."),
+        big: t("Each leaf of a tree holds more rows, so the trees stay a sensible size. From 600,000 rows several workers can share the work: each grows its share of the trees on its share of the rows, and mimir puts all the trees into one forest."),
       };
     case "linear":
       return number
