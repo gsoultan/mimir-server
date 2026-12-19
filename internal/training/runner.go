@@ -570,9 +570,10 @@ func (r *Runner) train(ctx context.Context, j store.Job) (modelID string, err er
 	ran := false
 	if r.Remote != nil {
 		var name string
-		if g, ok := r.Remote.(GroupRemote); ok && j.RunOn == "" && r.GroupWorkers != nil && a.Learner == nil && j.StudyOf == "" {
-			// A Learner fits its model in one go; only networks train
-			// as a group.
+		if g, ok := r.Remote.(GroupRemote); ok && j.RunOn == "" && r.GroupWorkers != nil && Splits(a, int(d.Rows)) && j.StudyOf == "" {
+			// A network trains as a group; a tree or straight-line model
+			// on a big table is learned in parts, a share of the rows
+			// each, and the parts merged.
 			if n := r.GroupWorkers(); n > 1 {
 				res, name, ran, err = g.TrainGroup(ctx, j.ID, n, task, progress)
 			}

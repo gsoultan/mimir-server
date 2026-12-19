@@ -60,6 +60,15 @@ type Learner struct {
 	// Build returns an empty module of the shape Fit returned, for its
 	// saved weights to load into.
 	Build func(shape string) (nn.Module, error)
+	// Merge, when set, makes one model of models Fit learned from
+	// separate shares of the rows, as several workers learn them, each
+	// weighed by weights (its rows): the trees of all of them, or the
+	// mean of their weights. It returns the model and its shape, as Fit
+	// does. A Learner with Merge can be split between workers.
+	Merge func(mods []nn.Module, weights []float64) (nn.Module, string, error)
+	// SplitRows, when above 0, is the fewest rows a table needs before
+	// Merge splits it between workers, in place of the usual.
+	SplitRows int
 }
 
 // Task returns what a model of a answers, as package tabular names it.
@@ -132,7 +141,63 @@ func categoryOption(cols []schema.Column, d tabular.Data) []tree.Option {
 	return nil
 }
 
-var boosting = withColumns(
+// mergeTrees is Merge for tree models.
+func mergeTrees(mods []nn.Module, weights []float64) (nn.Module, string, error) {
+	ms := make([]*tree.Model, len(mods))
+	for i, mod := range mods {
+		tm, ok := mod.(*tree.Module)
+		if !ok {
+			return nil, "", fmt.Errorf("model %d of a merge is a %T, not trees", i, mod)
+		}
+		m, err := tm.Model()
+		if err != nil {
+			return nil, "", err
+		}
+		ms[i] = m
+	}
+	m, err := tree.Merge(ms, weights)
+	if err != nil {
+		return nil, "", err
+	}
+	s, err := shapeJSON(m.Shape())
+	return m.Module(), s, err
+}
+
+// mergeLinear is Merge for straight-line models.
+func mergeLinear(mods []nn.Module, weights []float64) (nn.Module, string, error) {
+	ms := make([]*linear.Model, len(mods))
+	for i, mod := range mods {
+		lm, ok := mod.(*linear.Module)
+		if !ok {
+			return nil, "", fmt.Errorf("model %d of a merge is a %T, not a straight line", i, mod)
+		}
+		m, err := lm.Model()
+		if err != nil {
+			return nil, "", err
+		}
+		ms[i] = m
+	}
+	m, err := linear.Merge(ms, weights)
+	if err != nil {
+		return nil, "", err
+	}
+	s, err := shapeJSON(m.Shape())
+	return m.Module(), s, err
+}
+
+// splitting returns l with SplitRows set to rows.
+func splitting(rows int, l *Learner) *Learner {
+	l.SplitRows = rows
+	return l
+}
+
+// merging returns l with Merge set to merge.
+func merging(l *Learner, merge func([]nn.Module, []float64) (nn.Module, string, error)) *Learner {
+	l.Merge = merge
+	return l
+}
+
+var boosting = merging(withColumns(
 	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
 		opts := []tree.Option{tree.Trees(boostTrees), tree.LearningRate(0.05), tree.MinLeaf(5)}
 		opts = append(opts, boostRows(d.Rows())...)
@@ -160,14 +225,14 @@ var boosting = withColumns(
 		}
 		s, err := shapeJSON(m.Shape())
 		return m.Module(), s, err
-	}, buildTree)
+	}, buildTree), mergeTrees)
 
 // xgboost learns boosted trees with XGBoost's own default settings, read
 // as XGBoost parameters: a learning rate of 0.3, trees 6 deep, an L2
 // penalty of 1 on leaf values and 255 bins a column. Early stopping on
 // held-back rows picks the number of trees, as XGBoost's
 // early_stopping_rounds does.
-var xgboost = withColumns(
+var xgboost = merging(withColumns(
 	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
 		params := map[string]any{"objective": "reg:squarederror", "n_estimators": boostTrees}
 		switch {
@@ -197,14 +262,14 @@ var xgboost = withColumns(
 		}
 		s, err := shapeJSON(m.Shape())
 		return m.Module(), s, err
-	}, buildTree)
+	}, buildTree), mergeTrees)
 
 // counts learns a number that is never below 0 and often 0, such as
 // orders a week or a claim's cost, with boosted trees on its log: Poisson
 // for whole numbers, Tweedie for amounts. A plain number model can
 // answer below 0 for such numbers, and is pulled about by the few large
 // ones.
-var counts = withColumns(
+var counts = merging(withColumns(
 	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
 		whole, any := true, false
 		for _, y := range d.Y {
@@ -244,15 +309,22 @@ var counts = withColumns(
 		}
 		s, err := shapeJSON(m.Shape())
 		return m.Module(), s, err
-	}, buildTree)
+	}, buildTree), mergeTrees)
 
 // countPower is the Tweedie power for amounts: midway between Poisson
 // counts and amounts that are never 0, which suits most.
 const countPower = 1.5
 
-var forest = withColumns(
+// forestSplitRows is the fewest rows a forest is split between workers
+// for: on 300,000 sales rows a forest of four quarters answered 17% less
+// accurately than one grown on all of them, on a million 30% more.
+const forestSplitRows = 600_000
+
+var forest = splitting(forestSplitRows, merging(withColumns(
 	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
-		opts := []tree.Option{tree.Trees(200), tree.MinLeaf(forestLeaf(d.Rows()))}
+		// A forest split between workers grows its share of the trees on
+		// each, so together they grow as many as one would.
+		opts := []tree.Option{tree.Trees((forestTrees + max(in.Parts, 1) - 1) / max(in.Parts, 1)), tree.MinLeaf(forestLeaf(d.Rows()))}
 		opts = append(opts, categoryOption(in.Columns, d)...)
 		if classes > 0 {
 			opts = append(opts, tree.Classes(classes))
@@ -266,7 +338,10 @@ var forest = withColumns(
 		}
 		s, err := shapeJSON(m.Shape())
 		return m.Module(), s, err
-	}, buildTree)
+	}, buildTree), mergeTrees))
+
+// forestTrees is how many trees a forest grows.
+const forestTrees = 200
 
 // forestLeaves bounds the leaves of one tree of a forest, about.
 const forestLeaves = 20_000
@@ -310,6 +385,7 @@ var straight = &Learner{
 		}
 		return linear.NewModule(s), nil
 	},
+	Merge: mergeLinear,
 }
 
 // svmRows is the most rows a support vector machine learns from: a
