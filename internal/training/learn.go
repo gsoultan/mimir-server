@@ -41,7 +41,14 @@ import (
 // passed, when set, is told the model once it has learned, as Fit tells
 // it after each pass.
 func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progress, passed func(model nn.Module, epoch int) error) (Result, error) {
-	d, err := collect(ctx, l.Train)
+	// A member of a group learns from its share of the rows; the models
+	// of all the shares then become one. Member 0 also scores what was
+	// learned on its share, a random one, rather than on every row.
+	rows, in := l.Train, arch.Inputs{Columns: l.Columns}
+	if t.learnsInParts() {
+		rows, in.Parts = partOf(l.Train, t.Group.Rank(), t.Group.Size()), t.Group.Size()
+	}
+	d, err := collect(ctx, rows)
 	if err != nil {
 		return Result{}, err
 	}
@@ -60,7 +67,6 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 	var mod nn.Module
 	var shape string
 	if fit := t.Arch.Learner.FitColumns; fit != nil {
-		in := arch.Inputs{Columns: l.Columns}
 		if in.Rules, err = arch.ParseRules(t.Settings.Rules); err != nil {
 			return Result{}, err
 		}
@@ -70,6 +76,15 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 	}
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: %v", ErrBadTable, err)
+	}
+	if t.learnsInParts() {
+		if mod, shape, err = mergeParts(ctx, t, mod, shape, d.Rows()); err != nil {
+			return Result{}, err
+		}
+		if mod == nil {
+			// Member 0 scores the model of all the parts and hands it back.
+			return Result{Spec: spec, Features: l.Features, Columns: l.Columns}, nil
+		}
 	}
 	lossFn, scores := loss.Func(loss.CrossEntropy), []func() metrics.Metric{metrics.Accuracy}
 	if t.Arch.Answers() == arch.Number {
@@ -84,13 +99,13 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 	// Scored by walking the trees here when it is a tree model: far
 	// faster than its tensor steps for deep trees, with the same answers.
 	run := scoring(mod)
-	if m, err := train.Evaluate(ctx, run, l.Train, lossFn); err == nil {
+	if m, err := train.Evaluate(ctx, run, rows, lossFn); err == nil {
 		ep.Loss = m["val_loss"]
 	}
 	// Nothing held out: score on what it learned from, as Fit does.
 	scored := l.Test
 	if scored == nil {
-		scored = realOnly(l.Train)
+		scored = realOnly(rows)
 	}
 	m, err := train.Evaluate(ctx, run, scored, lossFn, scores...)
 	if err != nil {
@@ -112,11 +127,11 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 		if len(report.Curves) > 0 {
 			report.Learned = labelCounts(l.Train, len(spec.Labels))
 		}
-		ScoreTaught(ctx, report, run, realOnly(l.Train), t.Arch, spec.Labels)
+		ScoreTaught(ctx, report, run, realOnly(rows), t.Arch, spec.Labels)
 		report.Method = MethodOf(shape)
 		real := d
 		if l.Made > 0 {
-			if r, err := collect(ctx, realOnly(l.Train)); err == nil {
+			if r, err := collect(ctx, realOnly(rows)); err == nil {
 				real = r
 			}
 		}

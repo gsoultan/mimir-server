@@ -54,6 +54,9 @@ type Inputs struct {
 	// answer only goes that way as the column rises. For a yes-or-no
 	// answer it is the chance of the second label.
 	Rules map[string]int
+	// Parts, when above 1, is how many workers share the rows, each
+	// fitting a model to its share that Learner.Merge then makes one.
+	Parts int
 }
 
 // FormatRules writes rules as a JSON object of column names to "up" or
