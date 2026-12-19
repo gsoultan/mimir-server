@@ -69,7 +69,7 @@ function ModelReport() {
   const groups = useQuery({ ...createQueryOptions(ModelService.method.checkGroups, { modelId: m.id, column: split ?? "" }, { transport }), enabled: splits, staleTime: 10 * 60_000, retry: false });
   const g = groups.data;
 
-  const columns = m.columns.length > 0 ? m.columns.filter((c) => c.kind !== "photo").map((c) => c.name) : m.features;
+  const columns = m.columns.length > 0 ? m.columns.filter((c) => c.kind !== "photo" && c.kind !== "id").map((c) => c.name) : m.features;
   const checked = Number(quality?.weekFeedback ?? 0n);
   const today = new Date().toLocaleDateString(locale, { year: "numeric", month: "long", day: "numeric" });
 

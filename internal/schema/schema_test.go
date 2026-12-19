@@ -13,6 +13,7 @@
 package schema
 
 import (
+	"fmt"
 	"hash/fnv"
 	"math"
 	"slices"
@@ -151,4 +152,53 @@ func TestDetectDates(t *testing.T) {
 
 func fmt2(y, m, d int) string {
 	return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+}
+
+// An id is left out: UUIDs, codes and number columns named like an id
+// that differ on every row. Amounts, messages and times that differ on
+// every row are kept, and so is any column of a short table.
+func TestDetectIDs(t *testing.T) {
+	const n = 300
+	names := []string{"order_id", "uuid_col", "invoice", "amount", "message", "created", "region"}
+	values := make([][]string, len(names))
+	for i := range n {
+		values[0] = append(values[0], fmt.Sprint(1000+i))
+		values[1] = append(values[1], fmt.Sprintf("%08x-1d2c-4b3a-9f8e-%012x", i*7919, i))
+		values[2] = append(values[2], fmt.Sprintf("INV-%06d", i))
+		values[3] = append(values[3], fmt.Sprintf("%d.%02d", 100+i*13, i%100))
+		values[4] = append(values[4], fmt.Sprintf("please call me back about order %d today", i))
+		values[5] = append(values[5], fmt.Sprintf("2024-01-%02dT%02d:%02d:00Z", 1+i%28, i%24, i%60))
+		values[6] = append(values[6], []string{"north", "south"}[i%2])
+	}
+	want := []Kind{ID, ID, ID, Number, Text, Date, Category}
+	for j, c := range Detect(names, values, nil) {
+		if c.Kind != want[j] {
+			t.Errorf("%s is %s, want %s", c.Name, c.Kind, want[j])
+		}
+		if c.Kind == ID && (c.Width() != 0 || len(c.Features()) != 0) {
+			t.Errorf("id %s becomes %d numbers", c.Name, c.Width())
+		}
+	}
+	short := Detect([]string{"order_id"}, [][]string{{"1", "2", "3"}}, nil)
+	if short[0].Kind == ID {
+		t.Error("a 3-row table's column is an id")
+	}
+	if c := Detect([]string{"order_id"}, [][]string{values[0]}, map[string]Kind{"order_id": Number}); c[0].Kind != Number {
+		t.Errorf("a hint of number gave %s", c[0].Kind)
+	}
+	cols := Detect(names, values, nil)
+	if got := EncodeRow(nil, cols, []string{"1", "u", "INV-1", "5", "hi there friend", "2024-01-01", "north"}, nil); len(got) != Width(cols) {
+		t.Errorf("a row became %d numbers, want %d", len(got), Width(cols))
+	}
+}
+
+func TestIDName(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		want bool
+	}{{"id", true}, {"order_id", true}, {"customerId", true}, {"OrderID", true}, {"invoice_no", true}, {"UUID", true}, {"paid", false}, {"valid", false}, {"amount", false}, {"Grid", false}} {
+		if IDName(c.name) != c.want {
+			t.Errorf("IDName(%q) = %v", c.name, !c.want)
+		}
+	}
 }

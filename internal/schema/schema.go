@@ -23,6 +23,7 @@ import (
 	"cmp"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,6 +41,10 @@ const (
 	Text     Kind = "text"     // free text, like a message
 	Photo    Kind = "photo"    // the file name of a photo
 	Date     Kind = "date"     // a day or a time, like when an order was made
+	// ID tells one row apart from the others, like an order number or a
+	// UUID: a different value on nearly every row. It says nothing a
+	// model can carry over to a new row, so it becomes no numbers.
+	ID Kind = "id"
 	// Key names one of many things, like a customer or a shop: it reads
 	// as its place in Values, or len(Values) for one not among them.
 	// Only a model that learns from the cells themselves makes one; a
@@ -50,7 +55,7 @@ const (
 // Valid reports whether k is a kind a column can be read as.
 func (k Kind) Valid() bool {
 	switch k {
-	case Number, Category, YesNo, Text, Photo, Date:
+	case Number, Category, YesNo, Text, Photo, Date, ID:
 		return true
 	}
 	return false
@@ -95,7 +100,7 @@ func (c Column) Width() int {
 		return TextDims
 	case Date:
 		return DateWidth
-	case Photo:
+	case Photo, ID:
 		return 0
 	}
 	return 1
@@ -118,7 +123,7 @@ func (c Column) Features() []string {
 		return out
 	case Date:
 		return []string{c.Name + " year", c.Name + " month", c.Name + " weekday", c.Name + " day"}
-	case Photo:
+	case Photo, ID:
 		return nil
 	}
 	return []string{c.Name}
@@ -203,7 +208,16 @@ type detected struct {
 	nums                    int
 	count                   map[string]int
 	overflow                bool // count stopped at countCap
+	// The first idLook filled cells, to tell an id: how many differ, how
+	// many look like a UUID, and how many are one word with a digit.
+	idName                bool
+	firsts                map[string]struct{}
+	idCells, uuids, codes int
 }
+
+// idLook is how many filled cells of a column are looked at to tell
+// whether it is an id.
+const idLook = 2000
 
 // NewDetector returns a Detector for the columns names. hints, when set,
 // give a column's kind instead of guessing it from its cells.
@@ -216,6 +230,7 @@ func NewDetector(names []string, hints map[string]Kind) *Detector {
 		}
 		c.numbers, c.yesno, c.photos = true, true, true
 		c.seen, c.count = map[string]bool{}, map[string]int{}
+		c.idName, c.firsts = IDName(name), map[string]struct{}{}
 	}
 	return d
 }
@@ -255,6 +270,21 @@ func (d *Detector) Add(j int, v string) {
 	}
 	c.filled++
 	c.length += len(v)
+	if c.idCells < idLook {
+		c.idCells++
+		if _, ok := c.firsts[v]; !ok {
+			c.firsts[strings.Clone(v)] = struct{}{}
+		}
+		if IsUUID(v) {
+			c.uuids++
+		}
+		if isCode(v) {
+			c.codes++
+		}
+		if c.idCells == idLook && !c.likelyID() {
+			c.firsts = nil // settled: not an id
+		}
+	}
 	if c.numbers {
 		// A column guessed to hold numbers has only cells ParseFloat reads,
 		// so its average needs nothing parseNumber reads besides.
@@ -348,6 +378,8 @@ func (d *Detector) Columns(replay func(add func(j int, v string))) []Column {
 // guess picks a column's kind from what Add saw of its cells.
 func (c *detected) guess() Kind {
 	switch {
+	case c.likelyID():
+		return ID
 	case c.filled == 0 || c.numbers:
 		return Number
 	case c.yesno:
@@ -546,4 +578,93 @@ func b2i(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// likelyID reports whether the cells looked at tell rows apart, as an id
+// does: nearly all different, and either UUIDs, one-word codes with a
+// digit, like INV-000123, or any values in a column named like an id.
+// Numbers need the name: amounts and prices can all differ too.
+func (c *detected) likelyID() bool {
+	if c.firsts == nil || c.idCells < minIDCells || c.filled < minIDCells {
+		return false
+	}
+	if float64(len(c.firsts)) < 0.98*float64(c.idCells) || c.looked > 0 && c.dates*10 >= c.looked*9 {
+		return false // repeats, or times: every row's own moment, still worth learning from
+	}
+	most := 0.9 * float64(c.idCells)
+	switch {
+	case c.idName:
+		return true
+	case c.numbers || c.yesno || c.photos:
+		return false
+	}
+	return float64(c.uuids) >= most || float64(c.codes) >= most
+}
+
+// minIDCells is the fewest filled cells that can tell an id: in a short
+// table any column may differ on every row.
+const minIDCells = 20
+
+// IDName reports whether a column's name reads like an id, as the web
+// app reads one: id, uuid or guid; one that starts id_ or ends _id, _no,
+// _nr, _num, _number, _code or _key; or a camel-case one such as
+// customerId.
+func IDName(name string) bool {
+	n := strings.TrimSpace(name)
+	return idName.MatchString(n) || len(n) > 2 && (strings.HasSuffix(n, "Id") || strings.HasSuffix(n, "ID")) && n[len(n)-3] >= 'a' && n[len(n)-3] <= 'z'
+}
+
+var idName = regexp.MustCompile(`(?i)(^|[_\s-])(id|no|nr|num|number|code|key|uuid|guid)$|^id[_\s-]|^(id|uuid|guid)$`)
+
+// IsUUID reports whether v is a UUID: 32 hex digits, with or without the
+// four dashes, and optionally in braces.
+func IsUUID(v string) bool {
+	v = strings.TrimSuffix(strings.TrimPrefix(v, "{"), "}")
+	switch len(v) {
+	case 36:
+		for i := 0; i < len(v); i++ {
+			if i == 8 || i == 13 || i == 18 || i == 23 {
+				if v[i] != '-' {
+					return false
+				}
+			} else if !isHex(v[i]) {
+				return false
+			}
+		}
+		return true
+	case 32:
+		for i := 0; i < len(v); i++ {
+			if !isHex(v[i]) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func isHex(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F'
+}
+
+// isCode reports whether v is one word, at most 64 bytes, with a digit and
+// a letter, like INV-000123 or A7X2: how codes look, not words or
+// numbers.
+func isCode(v string) bool {
+	if len(v) > 64 {
+		return false
+	}
+	digit, letter := false, false
+	for i := 0; i < len(v); i++ {
+		b := v[i]
+		switch {
+		case b == ' ' || b == '\t':
+			return false
+		case b >= '0' && b <= '9':
+			digit = true
+		case b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z':
+			letter = true
+		}
+	}
+	return digit && letter
 }
