@@ -1,12 +1,12 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, AppShell, Avatar, Button, Drawer, Group, Menu, NavLink, ScrollArea, Stack, Text, UnstyledButton, useMantineColorScheme } from "@mantine/core";
-import { useDisclosure, useHotkeys, useMediaQuery } from "@mantine/hooks";
+import { Alert, AppShell, Avatar, Button, Drawer, Group, Menu, NavLink, ScrollArea, Stack, Text, Tooltip, UnstyledButton, useMantineColorScheme } from "@mantine/core";
+import { useDisclosure, useHotkeys, useLocalStorage, useMediaQuery } from "@mantine/hooks";
 import { Spotlight, spotlight, type SpotlightActionData } from "@mantine/spotlight";
-import { IconAlertCircle, IconBox, IconDeviceDesktop, IconKey, IconLanguage, IconLogout, IconMenu2, IconMoon, IconPlus, IconSearch, IconSelector, IconShieldLock, IconSun, IconWifiOff } from "@tabler/icons-react";
+import { IconAlertCircle, IconBox, IconDeviceDesktop, IconKey, IconLanguage, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconMenu2, IconMoon, IconPlus, IconSearch, IconSelector, IconShieldLock, IconSun, IconWifiOff } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { useMemo, type ReactElement } from "react";
 
 import { message } from "../api/client";
 import { AuthService } from "../api/gen/mimir/v1/access_pb";
@@ -95,7 +95,11 @@ function Layout() {
   const signOut = useMutation(AuthService.method.signOut, {
     onSuccess: () => { queryClient.clear(); location.assign("/sign-in"); },
   });
-  useHotkeys([["mod+K", () => spotlight.open()]]);
+  // The sidebar can shrink to icons to give the page more room. The choice
+  // stays on this device. Phones keep their own bottom bar and menu.
+  const [narrow, setNarrow] = useLocalStorage({ key: "mimir.sidebar.narrow", defaultValue: false, getInitialValueInEffect: false });
+  const slim = narrow && !phone;
+  useHotkeys([["mod+K", () => spotlight.open()], ["mod+B", () => setNarrow((v) => !v)]]);
 
   // Search finds pages and models, and offers the common next steps.
   const actions = useMemo<SpotlightActionData[]>(() => [
@@ -112,7 +116,7 @@ function Layout() {
   const account = (
     <AccountMenu
       name={me.user?.name ?? ""} email={me.user?.email ?? ""} team={me.user?.teamName ?? ""} role={me.user?.access ? roleLabel(me.user.access.role) : ""}
-      onPassword={change.open} onSignOut={() => signOut.mutate({})}
+      onPassword={change.open} onSignOut={() => signOut.mutate({})} slim={slim}
     />
   );
 
@@ -120,16 +124,16 @@ function Layout() {
   // solutions; an open pinned one lights up instead of All solutions.
   const pinned = usePinnedSolutions(usePins().pins);
   const pinOpen = pinned.some((p) => path === linkPath(p.link) || path.startsWith(linkPath(p.link) + "/"));
-  const links = (onPick?: () => void) => (
+  const links = (onPick?: () => void, icons = false) => (
     <Stack gap={2}>
       {shown.map((g, i) => (
         <div key={g.label ?? i} role="group" aria-label={g.label}>
-          {g.label && <div className="side-group" aria-hidden>{g.label}</div>}
+          {g.label && (icons ? i > 0 && <div className="side-rule" aria-hidden /> : <div className="side-group" aria-hidden>{g.label}</div>)}
           {g.items.some((n) => n.to === "/solutions") && pinned.map((p) => {
             const at = linkPath(p.link);
-            return <PinLink key={pinKey(p.kind, p.ref)} solution={p} active={path === at || path.startsWith(at + "/")} onClick={onPick} />;
+            return <PinLink key={pinKey(p.kind, p.ref)} solution={p} active={path === at || path.startsWith(at + "/")} onClick={onPick} icons={icons} />;
           })}
-          {g.items.map((n) => <SideLink key={n.to} item={n} active={isActive(path, n) && !(n.to === "/solutions" && pinOpen)} onClick={onPick} />)}
+          {g.items.map((n) => <SideLink key={n.to} item={n} active={isActive(path, n) && !(n.to === "/solutions" && pinOpen)} onClick={onPick} icons={icons} />)}
         </div>
       ))}
     </Stack>
@@ -141,7 +145,7 @@ function Layout() {
   return (
     <AppShell
       header={{ height: 56, collapsed: !phone }}
-      navbar={{ width: 248, breakpoint: "sm", collapsed: { mobile: true } }}
+      navbar={{ width: slim ? 72 : 248, breakpoint: "sm", collapsed: { mobile: true } }}
       footer={{ height: 72, collapsed: !phone }}
       padding={{ base: "md", sm: "xl" }}
       styles={{ header: { background: "var(--mantine-color-body)" }, navbar: { background: "var(--mantine-color-body)" } }}
@@ -167,19 +171,28 @@ function Layout() {
         </Group>
       </AppShell.Header>
 
-      <AppShell.Navbar p="sm" aria-label={t("Main menu")}>
+      <AppShell.Navbar p="sm" aria-label={t("Main menu")} className={slim ? "side-slim" : undefined}>
         <AppShell.Section>
-          <Link to="/" className="flex items-center gap-2 px-2 pb-4 pt-1 no-underline" style={{ color: "inherit" }} aria-label={t("mimir home")}>
+          <Link to="/" className={"flex items-center gap-2 pb-4 pt-1 no-underline " + (slim ? "justify-center" : "px-2")} style={{ color: "inherit" }} aria-label={t("mimir home")}>
             <img src="/icon.svg" alt="" width={28} height={28} />
-            <Text fw={750} ff="var(--font-display)" fz={21}>mimir</Text>
+            {!slim && <Text fw={750} ff="var(--font-display)" fz={21}>mimir</Text>}
           </Link>
-          <button type="button" className="side-search" onClick={() => spotlight.open()}>
-            <IconSearch size={16} />{" "}{t("Search or jump to…")}{" "}<kbd>{isMac() ? "⌘" : "Ctrl"} K</kbd>
-          </button>
+          {slim ? (
+            <Tooltip label={t("Search or jump to…")} position="right" withArrow>
+              <button type="button" className="side-search" onClick={() => spotlight.open()} aria-label={t("Search")}>
+                <IconSearch size={18} />
+              </button>
+            </Tooltip>
+          ) : (
+            <button type="button" className="side-search" onClick={() => spotlight.open()}>
+              <IconSearch size={16} />{" "}{t("Search or jump to…")}{" "}<kbd>{isMac() ? "⌘" : "Ctrl"} K</kbd>
+            </button>
+          )}
         </AppShell.Section>
-        <AppShell.Section grow component={ScrollArea} mt="sm">{links()}</AppShell.Section>
+        <AppShell.Section grow component={ScrollArea} mt="sm" scrollbars="y">{links(undefined, slim)}</AppShell.Section>
         <AppShell.Section pt="sm" style={{ borderTop: "1px solid var(--mimir-line)" }}>
-          {settings && <SideLink item={settings} active={isActive(path, settings)} />}
+          {settings && <SideLink item={settings} active={isActive(path, settings)} icons={slim} />}
+          <SideToggle slim={slim} onToggle={() => setNarrow((v) => !v)} />
           {account}
         </AppShell.Section>
       </AppShell.Navbar>
@@ -231,21 +244,45 @@ function Layout() {
   );
 }
 
-function SideLink({ item: n, active, onClick }: { item: NavItem; active: boolean; onClick?: () => void }) {
+// IconTip names an icon-only menu entry beside it, so the slim sidebar still
+// says where each icon goes.
+function IconTip({ label, icons, children }: { label: string; icons?: boolean; children: ReactElement }) {
+  if (!icons) return children;
+  return <Tooltip label={label} position="right" withArrow openDelay={150}>{children}</Tooltip>;
+}
+
+function SideLink({ item: n, active, onClick, icons }: { item: NavItem; active: boolean; onClick?: () => void; icons?: boolean }) {
   return (
-    <NavLink component={Link} to={n.to} label={n.label} leftSection={<n.icon size={20} stroke={1.8} />}
-      active={active} onClick={onClick} className="side-link" py={8} variant="subtle" color="gray" />
+    <IconTip label={n.label} icons={icons}>
+      <NavLink component={Link} to={n.to} label={icons ? undefined : n.label} aria-label={icons ? n.label : undefined} leftSection={<n.icon size={20} stroke={1.8} />}
+        active={active} onClick={onClick} className="side-link" py={8} variant="subtle" color="gray" />
+    </IconTip>
   );
 }
 
 // PinLink is a pinned solution in the menu.
-function PinLink({ solution: p, active, onClick }: { solution: Solution; active: boolean; onClick?: () => void }) {
-  const look = { label: p.name, leftSection: <p.icon size={20} stroke={1.8} />, active, onClick, className: "side-link", py: 8, variant: "subtle", color: "gray" } as const;
+function PinLink({ solution: p, active, onClick, icons }: { solution: Solution; active: boolean; onClick?: () => void; icons?: boolean }) {
+  const look = { label: icons ? undefined : p.name, "aria-label": icons ? p.name : undefined, leftSection: <p.icon size={20} stroke={1.8} />, active, onClick, className: "side-link", py: 8, variant: "subtle", color: "gray" } as const;
   const l = p.link;
-  if (l.to === "/solutions/$id") return <NavItemLink to="/solutions/$id" params={l.params} {...look} />;
-  if (l.to === "/visits/$id") return <NavItemLink to="/visits/$id" params={l.params} {...look} />;
-  if (l.to === "/documents/$id") return <NavItemLink to="/documents/$id" params={l.params} {...look} />;
-  return <NavItemLink to="/ask" {...look} />;
+  const link = l.to === "/solutions/$id" ? <NavItemLink to="/solutions/$id" params={l.params} {...look} />
+    : l.to === "/visits/$id" ? <NavItemLink to="/visits/$id" params={l.params} {...look} />
+    : l.to === "/documents/$id" ? <NavItemLink to="/documents/$id" params={l.params} {...look} />
+    : <NavItemLink to="/ask" {...look} />;
+  return <IconTip label={p.name} icons={icons}>{link}</IconTip>;
+}
+
+// SideToggle shrinks the sidebar to icons, or opens it out again.
+function SideToggle({ slim, onToggle }: { slim: boolean; onToggle: () => void }) {
+  const label = slim ? t("Show menu names") : t("Show icons only");
+  const Icon = slim ? IconLayoutSidebarLeftExpand : IconLayoutSidebarLeftCollapse;
+  const keys = (isMac() ? "⌘" : "Ctrl") + " B";
+  return (
+    <Tooltip label={label + " · " + keys} position="right" withArrow openDelay={150} disabled={!slim}>
+      <NavLink component="button" onClick={onToggle} label={slim ? undefined : label} aria-label={label} aria-expanded={!slim}
+        leftSection={<Icon size={20} stroke={1.8} />} rightSection={slim ? undefined : <kbd className="side-kbd">{keys}</kbd>}
+        className="side-link" py={8} variant="subtle" color="gray" />
+    </Tooltip>
+  );
 }
 
 function initial(name?: string) {
@@ -257,18 +294,22 @@ function isMac() {
 }
 
 // The account at the bottom of the sidebar: who you are and your own settings.
-function AccountMenu({ name, email, team, role, onPassword, onSignOut }: { name: string; email: string; team: string; role: string; onPassword: () => void; onSignOut: () => void }) {
+function AccountMenu({ name, email, team, role, onPassword, onSignOut, slim }: { name: string; email: string; team: string; role: string; onPassword: () => void; onSignOut: () => void; slim?: boolean }) {
   const who = [role, team].filter(Boolean).join(" · ");
   return (
-    <Menu position="top-start" width={240}>
+    <Menu position={slim ? "right-end" : "top-start"} width={240}>
       <Menu.Target>
-        <UnstyledButton className="flex w-full items-center gap-3 rounded-md p-2 hover:bg-[var(--mantine-color-default-hover)]" aria-label={t("Account menu")}>
+        <UnstyledButton className={"flex w-full items-center gap-3 rounded-md p-2 hover:bg-[var(--mantine-color-default-hover)] " + (slim ? "justify-center" : "")} aria-label={t("Account menu")}>
           <Avatar size={32} radius="xl" color="teal">{initial(name)}</Avatar>
-          <div className="min-w-0 flex-1">
-            <Text size="sm" fw={650} truncate>{name}</Text>
-            {who && <Text size="xs" c="dimmed" truncate>{who}</Text>}
-          </div>
-          <IconSelector size={16} color="var(--mimir-faint)" />
+          {!slim && (
+            <>
+              <div className="min-w-0 flex-1">
+                <Text size="sm" fw={650} truncate>{name}</Text>
+                {who && <Text size="xs" c="dimmed" truncate>{who}</Text>}
+              </div>
+              <IconSelector size={16} color="var(--mimir-faint)" />
+            </>
+          )}
         </UnstyledButton>
       </Menu.Target>
       <AccountItems email={email} team={team} onPassword={onPassword} onSignOut={onSignOut} />

@@ -1227,6 +1227,8 @@ export const id: Record<string, string> = {
   "Account menu": "Menu akun",
   "Main menu": "Menu utama",
   "Search or jump to…": "Cari atau lompat ke…",
+  "Show menu names": "Tampilkan nama menu",
+  "Show icons only": "Tampilkan ikon saja",
   "Quick menu": "Menu cepat",
   "More": "Lainnya",
   "Menu": "Menu",

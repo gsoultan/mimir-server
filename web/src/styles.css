@@ -72,7 +72,7 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 @media (min-width: 48em) {
   .app-shell { display: flex; align-items: flex-start; --app-shell-navbar-offset: 0px; }
   .app-shell > .mantine-AppShell-navbar { position: sticky; top: 0; height: 100dvh; flex: 0 0 var(--app-shell-navbar-width); border-inline-end: 0; }
-  .app-shell > .mantine-AppShell-main { flex: 1 1 0; min-width: 0; border-inline-start: 1px solid var(--app-shell-border-color); }
+  .app-shell > .mantine-AppShell-main { flex: 1 1 0; min-width: 0; border-inline-start: 1px solid var(--mimir-line); }
 }
 
 /* The sidebar's search button. */
@@ -87,6 +87,17 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .side-link { border-radius: var(--mantine-radius-md); font-weight: 550; color: var(--mantine-color-dimmed); }
 .side-link[data-active] { background: var(--mimir-surface); color: var(--mantine-color-text); box-shadow: var(--mimir-shadow); outline: 1px solid var(--mimir-line); }
 .side-link[data-active] svg { color: var(--mantine-primary-color-filled); }
+.side-kbd { font: inherit; font-size: 11px; border: 1px solid var(--mimir-line); border-radius: 5px; padding: 0 5px; color: var(--mimir-faint); }
+.side-rule { height: 1px; background: var(--mimir-line); margin: 10px 12px; }
+
+/* The slim sidebar: icons only, each centred, names in a tooltip. */
+@media (min-width: 48em) {
+  .app-shell > .mantine-AppShell-navbar { transition: flex-basis 160ms ease, width 160ms ease; }
+}
+.side-slim .side-search { justify-content: center; padding: 8px 0; }
+.side-slim .side-link { justify-content: center; padding-inline: 0; }
+.side-slim .side-link .mantine-NavLink-section { margin-inline: 0; }
+.side-slim .side-link .mantine-NavLink-body { display: none; }
 .side-group { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--mimir-faint); padding: 14px 12px 4px; }
 
 /* Phone bottom bar. */
