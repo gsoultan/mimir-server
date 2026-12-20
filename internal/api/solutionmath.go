@@ -329,12 +329,17 @@ func (n *mathNode) listNodes(out []*mathNode) []*mathNode {
 	return n.right.listNodes(n.left.listNodes(out))
 }
 
-// checkColumns refuses math that reads a column known doesn't have;
-// "today" may be a column, else it's today.
-func (n *mathNode) checkColumns(known []string) error {
+// checkColumns refuses math that reads a column known doesn't have, or
+// an answer's column of words (words names each with its question's
+// answer, the number to use instead); "today" may be a column, else
+// it's today.
+func (n *mathNode) checkColumns(known []string, words map[string]string) error {
 	for _, col := range n.columns(nil) {
 		if !hasColumn(known, col) && !strings.EqualFold(col, "today") {
 			return fmt.Errorf("there's no column called %s", col)
+		}
+		if answer, ok := words[strings.ToLower(col)]; ok {
+			return fmt.Errorf("%s holds words, not a number, so math can't use it. Use %s for the answer's number", col, answer)
 		}
 	}
 	return nil
@@ -581,8 +586,9 @@ type rule struct {
 }
 
 // newCombiner checks a step against the columns it may read (the list's,
-// the answers' and earlier steps').
-func newCombiner(c store.SolutionCombine, known []string) (combiner, error) {
+// the answers' and earlier steps'); words are the answers' columns that
+// hold words (see checkColumns).
+func newCombiner(c store.SolutionCombine, known []string, words map[string]string) (combiner, error) {
 	name := strings.TrimSpace(c.Name)
 	out := combiner{name: name, at: -1, replace: c.Replace, other: c.Otherwise}
 	if c.Kind == store.CombineKeep {
@@ -611,7 +617,7 @@ func newCombiner(c store.SolutionCombine, known []string) (combiner, error) {
 		if err != nil {
 			return out, fmt.Errorf("%s: %v", name, err)
 		}
-		if err := n.checkColumns(known); err != nil {
+		if err := n.checkColumns(known, words); err != nil {
 			return out, fmt.Errorf("%s: %v", name, err)
 		}
 		out.math = n
@@ -634,7 +640,7 @@ func newCombiner(c store.SolutionCombine, known []string) (combiner, error) {
 			if err != nil {
 				return out, fmt.Errorf("%s: %v", name, err)
 			}
-			if err := n.checkColumns(known); err != nil {
+			if err := n.checkColumns(known, words); err != nil {
 				return out, fmt.Errorf("%s: %v", name, err)
 			}
 			ru.then = n
@@ -648,7 +654,7 @@ func newCombiner(c store.SolutionCombine, known []string) (combiner, error) {
 		if err != nil {
 			return out, fmt.Errorf("%s: otherwise: %v", name, err)
 		}
-		if err := n.checkColumns(known); err != nil {
+		if err := n.checkColumns(known, words); err != nil {
 			return out, fmt.Errorf("%s: otherwise: %v", name, err)
 		}
 		out.otherMath = n

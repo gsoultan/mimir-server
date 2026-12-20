@@ -3,7 +3,7 @@ import { IconMath } from "@tabler/icons-react";
 import { useRef, useState } from "react";
 
 import { t } from "../../i18n";
-import { mathFuncs, ref, type Column } from "./model";
+import { mathFuncs, mathWordsProblem, ref, type Column } from "./model";
 
 // MathInput is math built by clicking: columns, signs and functions go
 // in where the cursor is. Typing works too, for those who like it.
@@ -29,6 +29,9 @@ export function MathInput({ value, onChange, columns, label, placeholder, size =
       el?.setSelectionRange(pos, pos);
     });
   };
+  // An answer's words, such as its reasons, can't be in math.
+  const numbers = columns.filter((c) => !(c.from === "answer" && c.kind === "words"));
+  const words = mathWordsProblem(value, columns);
   const signs: [string, string][] = [["+", "+"], ["−", "-"], ["×", "*"], ["÷", "/"], ["(", "("], [")", ")"], [",", ","]];
   return (
     <Stack gap={6}>
@@ -39,10 +42,10 @@ export function MathInput({ value, onChange, columns, label, placeholder, size =
         {signs.map(([show, put]) => (
           <Badge key={show} variant="outline" color="gray" miw={30} className="cursor-pointer" component="button" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => add(put)}>{show}</Badge>
         ))}
-        {columns.slice(0, 14).map((c) => (
+        {numbers.slice(0, 14).map((c) => (
           <Badge key={c.name} variant="light" color="gray" className="cursor-pointer normal-case" component="button" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => add(ref(c.name))}>{c.name}</Badge>
         ))}
-        {columns.length > 14 && <Text size="xs" c="dimmed">{t("and {n} more: type to find them", { n: columns.length - 14 })}</Text>}
+        {numbers.length > 14 && <Text size="xs" c="dimmed">{t("and {n} more: type to find them", { n: numbers.length - 14 })}</Text>}
         <Popover opened={open} onChange={setOpen} position="bottom-start" withinPortal>
           <Popover.Target>
             <Badge variant="light" color="grape" className="cursor-pointer normal-case" component="button" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen((o) => !o)}>{t("More…")}</Badge>
@@ -59,7 +62,8 @@ export function MathInput({ value, onChange, columns, label, placeholder, size =
           </Popover.Dropdown>
         </Popover>
       </Group>
-      {first !== undefined && <Text size="xs" c="dimmed">{first === "" ? t("The first row tried came out empty.") : t("The first row tried came out as {value}.", { value: first })}</Text>}
+      {words && <Text size="xs" c="orange">{words}</Text>}
+      {!words && first !== undefined && <Text size="xs" c="dimmed">{first === "" ? t("The first row tried came out empty.") : t("The first row tried came out as {value}.", { value: first })}</Text>}
     </Stack>
   );
 }

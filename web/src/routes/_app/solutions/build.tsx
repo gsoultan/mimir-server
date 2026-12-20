@@ -176,7 +176,7 @@ function Build() {
   const joined = joinColumns(joins.filter(joinReady), listColumns);
   const answerInfo = (q: Question): Column[] => namesOf(q).map((name, i) => {
     const answers = fits.get(q.by)?.answers;
-    const kind = / (chance|confidence)$/i.test(name) || (i === 0 && answers === "chance") ? "chance" : i === 0 && answers === "number" ? "number" : "";
+    const kind = / (chance|confidence)$/i.test(name) || (i === 0 && answers === "chance") ? "chance" : i === 0 && answers === "number" ? "number" : i > 0 && / (why|suggestions)$/i.test(name) ? "words" : "";
     return { name, kind, values: [], from: "answer" };
   });
   const questionColumns = (i: number) => fromTry([...listInfo, ...joined, ...questions.slice(0, i).flatMap(answerInfo)], tried);

@@ -350,6 +350,9 @@ func (s *Service) planSolution(ctx context.Context, header []string, st store.So
 		}
 		p.lookups = append(p.lookups, lp)
 	}
+	// words are the answers' columns that hold words, never a number
+	// ("Will they order? why"), each with its question's answer column.
+	words := map[string]string{}
 	for _, q := range st.Questions {
 		// A later question reads the list and every earlier answer.
 		var only *condGroup
@@ -392,6 +395,9 @@ func (s *Service) planSolution(ctx context.Context, header []string, st store.So
 				name = q.Label + " " + c
 			}
 			name = unique(known, name)
+			if i > 0 && wordColumns[c] {
+				words[strings.ToLower(name)] = pq.names[0]
+			}
 			pq.names = append(pq.names, name)
 			known = append(known, name)
 		}
@@ -399,7 +405,7 @@ func (s *Service) planSolution(ctx context.Context, header []string, st store.So
 	}
 	p.split = -1
 	for _, c := range st.Combines {
-		cb, err := newCombiner(c, known)
+		cb, err := newCombiner(c, known, words)
 		if err != nil {
 			return p, err.Error() + "."
 		}
@@ -517,6 +523,10 @@ var forecastColumns = []string{"chance", "amount", "why"}
 
 // singleColumns are what a model from orders adds after its answer.
 var singleColumns = []string{"why"}
+
+// wordColumns are the columns a question adds that hold words, never a
+// number, so math can't read them.
+var wordColumns = map[string]bool{"why": true, colSuggestions: true}
 
 // forecastAsker asks an order forecast about each row's customer: what
 // they are expected to order in the next forecastQuestionDays days (the

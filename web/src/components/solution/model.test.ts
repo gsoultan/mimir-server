@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { condProblem, kindOf, opsFor, parseNumber, stepsFor, stepsOf, type Column, type DecisionStep } from "./model";
+import { condProblem, kindOf, mathColumns, mathWordsProblem, opsFor, parseNumber, stepsFor, stepsOf, type Column, type DecisionStep } from "./model";
 
 describe("solution steps", () => {
   test("numbers are read as people write them", () => {
@@ -55,5 +55,20 @@ describe("solution steps", () => {
     const pick = back[2] as DecisionStep;
     expect(pick.layout).toBe("pick");
     expect(pick.branches[0]?.when[0]?.value).toBe("Retail, Online");
+  });
+});
+
+describe("math over an answer's words", () => {
+  const cols: Column[] = [
+    { name: "price", kind: "number", values: [], from: "list" },
+    { name: "will they order?", kind: "chance", values: [], from: "answer" },
+    { name: "will they order? why", kind: "words", values: [], from: "answer" },
+  ];
+  test("reads the columns math uses", () => {
+    expect(mathColumns("round([will they order?] * 100) + price")).toEqual(["will they order?", "price"]);
+  });
+  test("points from the reasons to the answer's number", () => {
+    expect(mathWordsProblem("[will they order? why] * 100", cols)).toBe("[will they order? why] holds words, not a number, so math can't use it. Use [will they order?] for the answer's number.");
+    expect(mathWordsProblem("[will they order?] * 100", cols)).toBe("");
   });
 });

@@ -13,6 +13,7 @@
 package api
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gsoultan/mimir-server/internal/store"
@@ -55,7 +56,7 @@ func TestSolutionMath(t *testing.T) {
 	c, err := newCombiner(store.SolutionCombine{Name: "Do next", Rules: []store.SolutionRule{
 		{Label: "Stop now", Column: "Will it fail? confidence", Op: "over", Value: "80%"},
 		{Label: "Check", Column: "qty", Op: "equal", Value: "X"},
-	}, Otherwise: "Keep running"}, []string{"price", "Will it fail? confidence", "qty"})
+	}, Otherwise: "Keep running"}, []string{"price", "Will it fail? confidence", "qty"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +73,7 @@ func TestSolutionMath(t *testing.T) {
 	}
 	not, err := newCombiner(store.SolutionCombine{Name: "Odd", Rules: []store.SolutionRule{
 		{Label: "Not one", Column: "qty", Op: "not", Value: "1"},
-	}, Otherwise: "One"}, []string{"qty"})
+	}, Otherwise: "One"}, []string{"qty"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,24 @@ func TestSolutionMath(t *testing.T) {
 	if got := not.work(get); got != "Not one" {
 		t.Fatalf("not rule gave %q for 2", got)
 	}
-	if _, err := newCombiner(store.SolutionCombine{Name: "X", Math: "missing + 1"}, []string{"price"}); err == nil {
+	if _, err := newCombiner(store.SolutionCombine{Name: "X", Math: "missing + 1"}, []string{"price"}, nil); err == nil {
 		t.Fatal("a missing column should be refused")
+	}
+}
+
+// Math over an answer's reasons is refused, pointing to the answer's
+// number instead of coming out empty for every row.
+func TestMathRefusesAnswerWords(t *testing.T) {
+	known := []string{"customer", "will they order?", "will they order? why"}
+	words := map[string]string{"will they order? why": "will they order?"}
+	_, err := newCombiner(store.SolutionCombine{Name: "likely", Math: "[will they order? why] * 100"}, known, words)
+	if err == nil || !strings.Contains(err.Error(), "Use will they order? for the answer's number") {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := newCombiner(store.SolutionCombine{Name: "likely", Math: "[will they order?] * 100"}, known, words); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newCombiner(store.SolutionCombine{Name: "likely", Rules: []store.SolutionRule{{Match: "all", When: []store.SolutionCondition{{Column: "customer", Op: "not_empty"}}, Math: "[Will They Order? Why] + 1"}}}, known, words); err == nil {
+		t.Fatal("a rule's math over the reasons should be refused too")
 	}
 }

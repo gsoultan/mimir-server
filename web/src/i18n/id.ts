@@ -5429,6 +5429,8 @@ export const id: Record<string, string> = {
   "check {n}": "pemeriksaan {n}",
   "In the last try, of {n} rows: {parts}.": "Pada percobaan terakhir, dari {n} baris: {parts}.",
   "In the last try, this came out empty for every row. Check the columns it reads hold numbers.": "Pada percobaan terakhir, hasilnya kosong untuk semua baris. Pastikan kolom yang dibacanya berisi angka.",
+  "{column} holds words, not a number, so math can't use it. Use {answer} for the answer's number.": "{column} berisi kata-kata, bukan angka, jadi tidak bisa dipakai dalam hitungan. Pakai {answer} untuk angka jawabannya.",
+  "{column} holds words, not a number, so math can't use it.": "{column} berisi kata-kata, bukan angka, jadi tidak bisa dipakai dalam hitungan.",
   "In the last try, this came out empty for {empty} of {n} rows.": "Pada percobaan terakhir, hasilnya kosong untuk {empty} dari {n} baris.",
   "In the last try, this kept all {n} rows, so it changes nothing yet.": "Pada percobaan terakhir, semua {n} baris tetap ada, jadi ini belum mengubah apa pun.",
   "In the last try, this kept none of {n} rows. Check the conditions.": "Pada percobaan terakhir, tidak ada dari {n} baris yang tersisa. Periksa syaratnya.",
