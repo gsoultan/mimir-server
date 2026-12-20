@@ -59,6 +59,9 @@ const (
 	// DatasetServiceProfileDataProcedure is the fully-qualified name of the DatasetService's
 	// ProfileData RPC.
 	DatasetServiceProfileDataProcedure = "/mimir.v1.DatasetService/ProfileData"
+	// DatasetServiceListModelDataProcedure is the fully-qualified name of the DatasetService's
+	// ListModelData RPC.
+	DatasetServiceListModelDataProcedure = "/mimir.v1.DatasetService/ListModelData"
 	// DatasetServiceTestQueryProcedure is the fully-qualified name of the DatasetService's TestQuery
 	// RPC.
 	DatasetServiceTestQueryProcedure = "/mimir.v1.DatasetService/TestQuery"
@@ -147,6 +150,10 @@ type DatasetServiceClient interface {
 	// a database query. It says whether the rows read as a history or a
 	// table, so building a model can start the right steps.
 	ProfileData(context.Context, *connect.Request[v1.ProfileDataRequest]) (*connect.Response[v1.ProfileDataResponse], error)
+	// ListModelData lists the database tables the caller's models were
+	// taught from, so a new model can start from the same rows without the
+	// query being written again.
+	ListModelData(context.Context, *connect.Request[v1.ListModelDataRequest]) (*connect.Response[v1.ListModelDataResponse], error)
 	// TestQuery runs a database query and returns its columns and a few
 	// rows, so the answer column can be picked before anything is saved.
 	TestQuery(context.Context, *connect.Request[v1.TestQueryRequest]) (*connect.Response[v1.TestQueryResponse], error)
@@ -246,6 +253,13 @@ func NewDatasetServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		listModelData: connect.NewClient[v1.ListModelDataRequest, v1.ListModelDataResponse](
+			httpClient,
+			baseURL+DatasetServiceListModelDataProcedure,
+			connect.WithSchema(datasetServiceMethods.ByName("ListModelData")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		testQuery: connect.NewClient[v1.TestQueryRequest, v1.TestQueryResponse](
 			httpClient,
 			baseURL+DatasetServiceTestQueryProcedure,
@@ -314,6 +328,7 @@ type datasetServiceClient struct {
 	listDatasetRows     *connect.Client[v1.ListDatasetRowsRequest, v1.ListDatasetRowsResponse]
 	profileDataset      *connect.Client[v1.ProfileDatasetRequest, v1.ProfileDatasetResponse]
 	profileData         *connect.Client[v1.ProfileDataRequest, v1.ProfileDataResponse]
+	listModelData       *connect.Client[v1.ListModelDataRequest, v1.ListModelDataResponse]
 	testQuery           *connect.Client[v1.TestQueryRequest, v1.TestQueryResponse]
 	refreshDataset      *connect.Client[v1.RefreshDatasetRequest, v1.RefreshDatasetResponse]
 	testBucket          *connect.Client[v1.TestBucketRequest, v1.TestBucketResponse]
@@ -363,6 +378,11 @@ func (c *datasetServiceClient) ProfileDataset(ctx context.Context, req *connect.
 // ProfileData calls mimir.v1.DatasetService.ProfileData.
 func (c *datasetServiceClient) ProfileData(ctx context.Context, req *connect.Request[v1.ProfileDataRequest]) (*connect.Response[v1.ProfileDataResponse], error) {
 	return c.profileData.CallUnary(ctx, req)
+}
+
+// ListModelData calls mimir.v1.DatasetService.ListModelData.
+func (c *datasetServiceClient) ListModelData(ctx context.Context, req *connect.Request[v1.ListModelDataRequest]) (*connect.Response[v1.ListModelDataResponse], error) {
+	return c.listModelData.CallUnary(ctx, req)
 }
 
 // TestQuery calls mimir.v1.DatasetService.TestQuery.
@@ -432,6 +452,10 @@ type DatasetServiceHandler interface {
 	// a database query. It says whether the rows read as a history or a
 	// table, so building a model can start the right steps.
 	ProfileData(context.Context, *connect.Request[v1.ProfileDataRequest]) (*connect.Response[v1.ProfileDataResponse], error)
+	// ListModelData lists the database tables the caller's models were
+	// taught from, so a new model can start from the same rows without the
+	// query being written again.
+	ListModelData(context.Context, *connect.Request[v1.ListModelDataRequest]) (*connect.Response[v1.ListModelDataResponse], error)
 	// TestQuery runs a database query and returns its columns and a few
 	// rows, so the answer column can be picked before anything is saved.
 	TestQuery(context.Context, *connect.Request[v1.TestQueryRequest]) (*connect.Response[v1.TestQueryResponse], error)
@@ -527,6 +551,13 @@ func NewDatasetServiceHandler(svc DatasetServiceHandler, opts ...connect.Handler
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	datasetServiceListModelDataHandler := connect.NewUnaryHandler(
+		DatasetServiceListModelDataProcedure,
+		svc.ListModelData,
+		connect.WithSchema(datasetServiceMethods.ByName("ListModelData")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	datasetServiceTestQueryHandler := connect.NewUnaryHandler(
 		DatasetServiceTestQueryProcedure,
 		svc.TestQuery,
@@ -600,6 +631,8 @@ func NewDatasetServiceHandler(svc DatasetServiceHandler, opts ...connect.Handler
 			datasetServiceProfileDatasetHandler.ServeHTTP(w, r)
 		case DatasetServiceProfileDataProcedure:
 			datasetServiceProfileDataHandler.ServeHTTP(w, r)
+		case DatasetServiceListModelDataProcedure:
+			datasetServiceListModelDataHandler.ServeHTTP(w, r)
 		case DatasetServiceTestQueryProcedure:
 			datasetServiceTestQueryHandler.ServeHTTP(w, r)
 		case DatasetServiceRefreshDatasetProcedure:
@@ -657,6 +690,10 @@ func (UnimplementedDatasetServiceHandler) ProfileDataset(context.Context, *conne
 
 func (UnimplementedDatasetServiceHandler) ProfileData(context.Context, *connect.Request[v1.ProfileDataRequest]) (*connect.Response[v1.ProfileDataResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.ProfileData is not implemented"))
+}
+
+func (UnimplementedDatasetServiceHandler) ListModelData(context.Context, *connect.Request[v1.ListModelDataRequest]) (*connect.Response[v1.ListModelDataResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.ListModelData is not implemented"))
 }
 
 func (UnimplementedDatasetServiceHandler) TestQuery(context.Context, *connect.Request[v1.TestQueryRequest]) (*connect.Response[v1.TestQueryResponse], error) {

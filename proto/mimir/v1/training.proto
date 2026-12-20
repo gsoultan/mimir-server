@@ -41,6 +41,12 @@ service DatasetService {
   rpc ProfileData(ProfileDataRequest) returns (ProfileDataResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // ListModelData lists the database tables the caller's models were
+  // taught from, so a new model can start from the same rows without the
+  // query being written again.
+  rpc ListModelData(ListModelDataRequest) returns (ListModelDataResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // TestQuery runs a database query and returns its columns and a few
   // rows, so the answer column can be picked before anything is saved.
   rpc TestQuery(TestQueryRequest) returns (TestQueryResponse);
@@ -700,6 +706,36 @@ message ProfileDataRequest {
 
 message ProfileDataResponse {
   DataProfile profile = 1;
+}
+
+message ListModelDataRequest {}
+
+// ModelData is where a model's rows came from: a query on a saved
+// database connection, which can be read again for a new model.
+message ModelData {
+  string model_id = 1;
+  string model_name = 2;
+  // connection_id is the saved connection; connection_name and
+  // connection_kind ("postgres", "mysql" or "sqlite") describe it.
+  string connection_id = 3;
+  string connection_name = 4;
+  string connection_kind = 5;
+  // query reads the rows: the table the model was taught from, or the
+  // main log of a model from a history.
+  string query = 6;
+  // who and when name the columns a model from a history is about; empty
+  // for a model taught from a table with the answer in it.
+  string who = 7;
+  string when = 8;
+  // answer is the answer column of a table; empty for a history.
+  string answer = 9;
+  google.protobuf.Timestamp create_time = 10;
+}
+
+message ListModelDataResponse {
+  // data is newest first, one entry for each query: models taught from
+  // the same rows share the newest one.
+  repeated ModelData data = 1;
 }
 
 message DeleteDatasetResponse {}
