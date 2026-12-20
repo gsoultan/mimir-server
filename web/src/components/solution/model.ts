@@ -116,6 +116,32 @@ export function renameColumn<T>(value: T, from: string, to: string): T {
 const maths = new Set(["math", "otherwise"]);
 const texts = new Set(["label", "value", "value2", "otherwise", "name", "capValue", "start", "end"]);
 
+// mathColumns are the columns math reads: [any name] or a plain name
+// that isn't a function.
+export function mathColumns(math: string): string[] {
+  const out: string[] = [];
+  for (const m of math.matchAll(/\[([^\]]*)\]|([A-Za-z_][A-Za-z0-9_]*)(\s*\()?/g)) {
+    if (m[1] !== undefined) out.push(m[1].trim());
+    else if (m[2] && !m[3]) out.push(m[2]);
+  }
+  return out;
+}
+
+// mathWordsProblem says when math reads an answer's column of words,
+// such as its reasons, which can never be a number, and which column
+// holds the answer's number instead.
+export function mathWordsProblem(math: string, cols: Column[]): string {
+  for (const name of mathColumns(math)) {
+    const c = cols.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (!c || c.from !== "answer" || c.kind !== "words") continue;
+    const answer = cols.find((x) => x.from === "answer" && x.kind !== "words" && c.name.startsWith(x.name + " "));
+    return answer
+      ? t("{column} holds words, not a number, so math can't use it. Use {answer} for the answer's number.", { column: ref(c.name), answer: ref(answer.name) })
+      : t("{column} holds words, not a number, so math can't use it.", { column: ref(c.name) });
+  }
+  return "";
+}
+
 // What each comparison needs besides its column.
 export type Needs = "none" | "value" | "values" | "two" | "days" | "percent" | "weekday" | "month" | "group";
 export type Op = { value: string; label: string; sign?: string; needs: Needs; list?: boolean };
@@ -269,7 +295,7 @@ export function stepProblem(s: Step, cols: Column[], names: string[]): string {
   }
   if (!s.name.trim()) return s.kind === "math" ? t("Name the number.") : t("Name the decision.");
   if (s.replace ? !cols.some((c) => c.name === s.name.trim()) : names.includes(s.name.trim())) return s.replace ? t("There's no column called {name} to change.", { name: s.name }) : t("There's already a column called {name}.", { name: s.name });
-  if (s.kind === "math") return s.math.trim() ? "" : t("Fill in the math.");
+  if (s.kind === "math") return s.math.trim() ? mathWordsProblem(s.math, cols) : t("Fill in the math.");
   if (s.layout === "pick") {
     if (!s.pick) return t("Pick the column to look at.");
     return s.branches.some((b) => !b.when[0]?.value.trim()) ? t("Fill in the values for each answer.") : "";
@@ -279,6 +305,7 @@ export function stepProblem(s: Step, cols: Column[], names: string[]): string {
     const p = b.when.map((c) => condProblem(c, cols)).find(Boolean);
     if (p) return p;
     if (b.say === "math" && !b.math.trim()) return t("Fill in the math.");
+    if (b.say === "math") { const w = mathWordsProblem(b.math, cols); if (w) return w; }
   }
   return "";
 }

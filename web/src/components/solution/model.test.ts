@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { condProblem, kindOf, renameColumn, opsFor, parseNumber, stepsFor, stepsOf, type Column, type DecisionStep } from "./model";
+import { condProblem, kindOf, mathColumns, mathWordsProblem, opsFor, parseNumber, renameColumn, stepsFor, stepsOf, type Column, type DecisionStep } from "./model";
 
 describe("solution steps", () => {
   test("numbers are read as people write them", () => {
@@ -69,5 +69,20 @@ describe("solution steps", () => {
     const result = renameColumn({ by: "score", keep: ["id", "score"], rules: [{ label: "score", column: "score" }] }, "score", "points");
     expect(result).toEqual({ by: "points", keep: ["id", "points"], rules: [{ label: "score", column: "points" }] });
     expect(renameColumn({ math: "score2 + score * 2" }, "score", "points")).toEqual({ math: "score2 + points * 2" });
+  });
+});
+
+describe("math over an answer's words", () => {
+  const cols: Column[] = [
+    { name: "price", kind: "number", values: [], from: "list" },
+    { name: "will they order?", kind: "chance", values: [], from: "answer" },
+    { name: "will they order? why", kind: "words", values: [], from: "answer" },
+  ];
+  test("reads the columns math uses", () => {
+    expect(mathColumns("round([will they order?] * 100) + price")).toEqual(["will they order?", "price"]);
+  });
+  test("points from the reasons to the answer's number", () => {
+    expect(mathWordsProblem("[will they order? why] * 100", cols)).toBe("[will they order? why] holds words, not a number, so math can't use it. Use [will they order?] for the answer's number.");
+    expect(mathWordsProblem("[will they order?] * 100", cols)).toBe("");
   });
 });

@@ -8,7 +8,7 @@ import { Toggle } from "./Toggle";
 import { columnData, KindIcon, splitValues } from "./ConditionRow";
 import { ConditionGroup } from "./ConditionGroup";
 import { MathInput } from "./MathInput";
-import { checkWords, emptyCond, newBranch, newDecision, newKeep, newKey, newMath, ref, stepName, stepProblem, type Branch, type Column, type DecisionStep, type KeepStep, type MathStep, type Step } from "./model";
+import { checkWords, emptyCond, mathWordsProblem, newBranch, newDecision, newKeep, newKey, newMath, ref, stepName, stepProblem, type Branch, type Column, type DecisionStep, type KeepStep, type MathStep, type Step } from "./model";
 
 // CombineSteps is the builder's "put the answers together" step: math,
 // decisions and keeping only some rows, each a column (or a filter) the
@@ -58,13 +58,15 @@ export function CombineSteps({ steps, onChange, columns, tried, showProblems }: 
       {steps.map((s, i) => {
         const cols = colsAt(i);
         const names = cols.map((c) => c.name);
+        // The math box says itself when math reads words; once is enough.
+        const said = s.kind === "math" ? mathWordsProblem(s.math, cols) : "";
         const problem = showProblems ? stepProblem(s, cols, names) : "";
         const check = fresh ? checkWords(s, checks[i]) : undefined;
+        const foot = <StepFoot problem={problem === said ? "" : problem} check={check} />;
         const head = (
           <StepHead step={s} index={i} count={steps.length} cols={cols} onChange={(x) => set(i, x)}
             onMove={(by) => move(i, by)} onRemove={() => onChange(steps.filter((_, j) => j !== i))} />
         );
-        const foot = <StepFoot problem={problem} check={check} />;
         if (s.kind === "math") return <MathCard key={s.key} step={s} cols={cols} head={head} foot={foot} first={fresh ? first(s.name.trim()) : undefined} onChange={(x) => set(i, x)} />;
         if (s.kind === "keep") return <KeepCard key={s.key} step={s} cols={cols} head={head} foot={foot} showProblems={showProblems} onChange={(x) => set(i, x)} />;
         return <DecisionCard key={s.key} step={s} cols={cols} head={head} foot={foot} showProblems={showProblems} check={fresh ? checks[i] : undefined} onChange={(x) => set(i, x)} />;
@@ -321,6 +323,10 @@ function suggestions(cols: Column[], steps: Step[]): { label: string; icon: Reac
   if (chance && amount && !steps.some((s) => s.kind === "math" && s.math.includes(ref(chance.name)) && s.math.includes(ref(amount.name)))) {
     const name = names.has(t("Value")) ? t("Expected value") : t("Value");
     out.push({ label: t("{name} = {a} × {b}", { name, a: chance.name, b: amount.name }), icon: <IconPlus size={14} />, make: () => newMath(name, `${ref(chance.name)} * ${ref(amount.name)}`) });
+  }
+  // A chance reads more easily as a percent.
+  if (chance && !steps.some((s) => s.kind === "math" && s.math.includes(`${ref(chance.name)} * 100`))) {
+    out.push({ label: t("{name} as a percent", { name: chance.name }), icon: <IconPlus size={14} />, make: () => newMath(t("{name} %", { name: chance.name }), `round(${ref(chance.name)} * 100, 1)`) });
   }
   // The number most likely ranked by: the last number a step made, else
   // the last number answer.
