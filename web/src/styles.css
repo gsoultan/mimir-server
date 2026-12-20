@@ -72,7 +72,7 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 @media (min-width: 48em) {
   .app-shell { display: flex; align-items: flex-start; --app-shell-navbar-offset: 0px; }
   .app-shell > .mantine-AppShell-navbar { position: sticky; top: 0; height: 100dvh; flex: 0 0 var(--app-shell-navbar-width); border-inline-end: 0; }
-  .app-shell > .mantine-AppShell-main { flex: 1 1 0; min-width: 0; border-inline-start: 1px solid var(--app-shell-border-color); }
+  .app-shell > .mantine-AppShell-main { flex: 1 1 0; min-width: 0; border-inline-start: 1px solid var(--mimir-line); }
 }
 
 /* The sidebar's search button. */
