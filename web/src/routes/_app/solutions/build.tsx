@@ -267,6 +267,15 @@ function Build() {
     ...(plan ? [!!result.peopleList ? listReady(peopleL, []) : result.people.some((p) => p.name.trim()), !result.daysOffList || listReady(offL, daysOffHeader), !missing] : []),
   ];
   const blocked = at < 2 && !stepDone[at];
+  // Next stays off until the step is filled in, so say what is still missing.
+  const needs = !blocked ? ""
+    : at === 1 ? t("Give each question a name and pick what answers it.")
+    : !hasRows ? (source === "upload" ? t("Upload a file with your rows to go on.")
+      : source === "dataset" ? t("Pick a table with your rows to go on.")
+      : connId && query.trim() ? t("Press Read the list to go on.")
+      : t("Pick a connection and write the query to go on."))
+    : !about.trim() ? t("Fill in Each row is to go on.")
+    : t("Give the solution a name to go on.");
 
   // The preview tries the steps on 20 rows a moment after each change.
   const previewKey = ready || (hasRows && (questions.length > 0 || sendable(combines, baseColumns).length > 0) && questions.every((q) => q.label.trim() && q.by) && !missing)
@@ -425,6 +434,7 @@ function Build() {
 
             {at === last && <ScheduleCard value={schedule} onChange={setSchedule} solutions={built.solutions.filter((x) => x.id !== id).map((x) => ({ value: x.id, label: x.name }))} />}
             {at >= 3 && missing && <Alert variant="light" color="orange" icon={<IconAlertCircle />}>{missing}</Alert>}
+            {needs && <Text size="sm" c="orange" ta="right">{needs}</Text>}
             <Group justify="space-between" pt="xs" className="border-t border-[var(--mantine-color-default-border)]">
               <Button variant="default" leftSection={<IconArrowLeft size={16} />} disabled={at === 0} onClick={() => setActive(at - 1)}>{t("Back")}</Button>
               <Group gap="xs">
