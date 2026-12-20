@@ -126,18 +126,24 @@ func TestUploadSlowSenderLosesItsSlot(t *testing.T) {
 		_, err := c.CreateModel(context.Background(), connect.NewRequest(&mimirv1.CreateModelRequest{Name: "m", Weights: make([]byte, 1024)}))
 		return err
 	}
-	// The slots fill as the server reads the headers.
+	// The slots fill as the server reads the headers. Until they do, an
+	// upload gets a slot and goes through, so each try has its release
+	// waiting: sent after the call, it would never come.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
+		svc.release <- struct{}{}
 		err := upload()
+		if err == nil {
+			<-svc.entered
+		} else {
+			<-svc.release
+		}
 		if connect.CodeOf(err) == connect.CodeResourceExhausted {
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("upload with two stalled senders = %v, want ResourceExhausted", err)
 		}
-		svc.release <- struct{}{}
-		<-svc.entered
 		time.Sleep(10 * time.Millisecond)
 	}
 	// Once their time is up, the stalled senders are gone.
