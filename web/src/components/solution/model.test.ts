@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { condProblem, kindOf, mathColumns, mathWordsProblem, opsFor, parseNumber, renameColumn, stepsFor, stepsOf, type Column, type DecisionStep } from "./model";
+import { condProblem, kindOf, mathColumns, mathWordsProblem, opsFor, parseNumber, renameColumn, stepsFor, stepsOf, uniqueColumns, type Column, type DecisionStep } from "./model";
 
 describe("solution steps", () => {
   test("numbers are read as people write them", () => {
@@ -84,5 +84,16 @@ describe("math over an answer's words", () => {
   test("points from the reasons to the answer's number", () => {
     expect(mathWordsProblem("[will they order? why] * 100", cols)).toBe("[will they order? why] holds words, not a number, so math can't use it. Use [will they order?] for the answer's number.");
     expect(mathWordsProblem("[will they order?] * 100", cols)).toBe("");
+  });
+});
+
+describe("column names", () => {
+  test("an answer named like a list column gives one column, so pick lists don't break", () => {
+    const cols: Column[] = [
+      { name: "likely", kind: "number", values: [], from: "list" },
+      { name: "low", kind: "", values: [], from: "list" },
+      { name: "likely", kind: "", values: [], from: "answer" },
+    ];
+    expect(uniqueColumns(cols).map((c) => `${c.from}:${c.name}`)).toEqual(["list:likely", "list:low"]);
   });
 });

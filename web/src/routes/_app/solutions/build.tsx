@@ -22,7 +22,7 @@ import { shapeTitle, SolutionResultView } from "../../../components/SolutionResu
 import { t } from "../../../i18n";
 import { CombineSteps, sendable, stepColumns, StepsWarning, stepsReady } from "../../../components/solution/CombineSteps";
 import { joinColumns, joinLists, joinReady, Joins, joinsFor, joinsOf } from "../../../components/solution/Joins";
-import { columnsOf, condProblem, renameColumn, stepName, condsFor, condsOf, fromTry, stepsFor, stepsOf, type Column, type Cond, type Join, type Match, type Step } from "../../../components/solution/model";
+import { columnsOf, condProblem, renameColumn, stepName, condsFor, condsOf, fromTry, stepsFor, uniqueColumns, stepsOf, type Column, type Cond, type Join, type Match, type Step } from "../../../components/solution/model";
 import { OnlyWhen } from "../../../components/solution/OnlyWhen";
 import { forecastModels, fromOrders } from "../../../lib/forecasts";
 import { weekdays } from "../../../lib/visits";
@@ -163,7 +163,7 @@ function Build() {
     if (!label) return [];
     return [label, ...(fits.get(q.by)?.adds ?? []).map((a) => `${label} ${a}`)];
   };
-  const answerColumns = questions.flatMap(namesOf);
+  const answerColumns = [...new Set(questions.flatMap(namesOf))];
   // A route with no place columns picked yet takes the ones the list has.
   useEffect(() => {
     if (!planOn || !result.route || (result.lat && result.lon) || listColumns.length === 0) return;
@@ -181,7 +181,10 @@ function Build() {
     const kind = / (chance|confidence)$/i.test(name) || (i === 0 && answers === "chance") ? "chance" : i === 0 && answers === "number" ? "number" : i > 0 && / (why|suggestions)$/i.test(name) ? "words" : "";
     return { name, kind, values: [], from: "answer" };
   });
-  const questionColumns = (i: number) => fromTry([...listInfo, ...joined, ...questions.slice(0, i).flatMap(answerInfo)], tried);
+  // Two questions with the same name, or an answer named like one of the
+  // list's columns, still give one column: a pick list can't show a name
+  // twice.
+  const questionColumns = (i: number) => fromTry(uniqueColumns([...listInfo, ...joined, ...questions.slice(0, i).flatMap(answerInfo)]), tried);
   const baseColumns = questionColumns(questions.length);
   const allInfo = stepColumns(baseColumns, combines);
   const combineNames = allInfo.filter((c) => c.from === "step").map((c) => c.name);

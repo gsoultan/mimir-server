@@ -62,7 +62,7 @@ function CaseModal({ model: m, arch, opened, title, fieldsHint, draft, saving, e
         ))}
         {number
           ? <NumberInput label={t("The answer")} value={d.value} onChange={(v) => setD({ ...d, value: Number(v) || 0 })} />
-          : <Select label={t("The answer")} data={m.labels} value={d.label || null} onChange={(v) => setD({ ...d, label: v ?? "" })} allowDeselect={false} />}
+          : <Select label={t("The answer")} data={[...new Set(m.labels)]} value={d.label || null} onChange={(v) => setD({ ...d, label: v ?? "" })} allowDeselect={false} />}
         <Textarea label={t("Note")} description={t("Why, for the people who look after the model.")} maxLength={500} autosize minRows={1} value={d.note} onChange={(e) => setD({ ...d, note: e.currentTarget.value })} />
         {error && <Alert color="red" icon={<IconAlertCircle />}>{error}</Alert>}
         <Group justify="flex-end" gap="xs">
