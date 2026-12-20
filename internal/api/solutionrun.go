@@ -591,7 +591,7 @@ func (s *Service) forecastAsker(ctx context.Context, q store.SolutionQuestion, k
 		open := func() (runtime.Weights, error) { return s.store.OpenWeights(pm.m.ID) }
 		return s.answer(actx, pm.m, pm.a, pm.spec, load, open, input)
 	}
-	return rowAsker{added: added, ask: func(row []string) asked {
+	return rowAsker{added: added, byID: true, id: id, ask: func(row []string) asked {
 		cust := ""
 		if id < len(row) {
 			cust = strings.TrimSpace(row[id])
@@ -1414,6 +1414,14 @@ func (s *Service) solve(ctx context.Context, sol store.Solution, run store.Solut
 	}
 	next := csvRows(cr)
 	total := int64(countRows(rows))
+	if id := plan.idOnly(); shape.expand == nil && id >= 0 && id == shape.key {
+		// Every answer is about the row's id alone, so a list with an id
+		// on several rows (a log of orders) would give the same answers
+		// again and again: each id is asked about once, on its last row.
+		if next, total, err = lastPerID(rows, id); err != nil {
+			return store.SolutionResults{}, err.Error()
+		}
+	}
 	if shape.expand != nil {
 		// A timeline asks about rows it makes from each id's latest.
 		all, err := collect(next)
@@ -1504,6 +1512,72 @@ func (s *Service) solve(ctx context.Context, sol store.Solution, run store.Solut
 	}
 	res.Rows, res.Done, res.Failed = read, done, failed
 	return res, ""
+}
+
+// idOnly is the list's column every question's answers depend on alone,
+// or -1 when any answer reads more of the row or only some rows are
+// asked about.
+func (p solutionPlan) idOnly() int {
+	id := -1
+	for i, q := range p.questions {
+		if !q.q.byID || q.only != nil || (i > 0 && q.q.id != id) {
+			return -1
+		}
+		id = q.q.id
+	}
+	if id >= len(p.header) {
+		return -1
+	}
+	return id
+}
+
+// lastPerID gives the rows of a CSV (after its header) keeping, of the
+// rows that share an id in column id, only the last; rows with no id all
+// stay. It reads the list twice rather than holding its rows. n is how
+// many rows it gives.
+func lastPerID(rows []byte, id int) (next rowSource, n int64, err error) {
+	cr, _, err := readHeader(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	cr.ReuseRecord = true
+	last := map[string]int64{}
+	read := csvRows(cr)
+	var i int64
+	for ; ; i++ {
+		row, err := read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		if k := cell(row, id); k != "" {
+			if _, ok := last[k]; !ok {
+				n++
+			}
+			last[k] = i
+		} else {
+			n++
+		}
+	}
+	cr, _, err = readHeader(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	read, i = csvRows(cr), -1
+	return func() ([]string, error) {
+		for {
+			row, err := read()
+			if err != nil {
+				return nil, err
+			}
+			i++
+			if k := cell(row, id); k == "" || last[k] == i {
+				return row, nil
+			}
+		}
+	}, n, nil
 }
 
 // rowSource gives rows one at a time, io.EOF after the last.

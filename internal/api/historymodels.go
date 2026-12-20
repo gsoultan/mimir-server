@@ -578,7 +578,7 @@ func (s *Service) historyAsker(ctx context.Context, q store.SolutionQuestion, kn
 	today := forecast.Day(time.Now())
 	added := append(append([]string{colAnswer}, singleColumns...), colProblem)
 	timeout := cmp.Or(s.PredictTimeout, DefaultPredictTimeout)
-	return rowAsker{added: added, ask: func(row []string) asked {
+	return rowAsker{added: added, byID: true, id: id, ask: func(row []string) asked {
 		key := ""
 		if id < len(row) {
 			key = strings.TrimSpace(row[id])

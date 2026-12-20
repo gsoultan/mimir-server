@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### One row for each id when a solution runs on a history
+
+- **A solution run on a log (orders, readings) no longer repeats each id.**
+  When every question is a model from a history, its answers depend on
+  the id alone, so a customer on 30 rows used to come back 30 times with
+  the same answers, ranked 1, 2, 3 and so on. Now each id is asked about
+  once, on its last row, and the result, its download and the per id API
+  (`GET /api/solutions/{id}/results/{key}`) give it once. Run the
+  solution again to replace a result made before.
+
 ### A profile of any table dataset
 
 - **Datasets have a Profile next to their rows.** It works for any table,

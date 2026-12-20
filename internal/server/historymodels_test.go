@@ -155,6 +155,24 @@ func TestModelFromHistory(t *testing.T) {
 	if v := try.Msg.GetRows()[2].GetValues(); !strings.HasPrefix(v[why], "No invoices yet") {
 		t.Fatalf("someone never seen: %v", v)
 	}
+
+	// Run on the invoices themselves, a company on many rows, each
+	// company is ranked and looked up once: its answer is the same on
+	// every one of its rows.
+	ranked := proto.Clone(steps).(*mimirv1.SolutionSteps)
+	ranked.Result = &mimirv1.SolutionResult{Shape: "ranked", Key: "company_id", By: "Buys again", Keep: []string{"company_id", "Buys again"}}
+	cr, err := sc.CreateSolution(ctx, connect.NewRequest(&mimirv1.CreateSolutionRequest{Name: "Who buys again", Rows: &mimirv1.SolutionRows{Csv: invoices}, Steps: ranked}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sol := waitSolution(t, sc, cr.Msg.GetSolution().GetId())
+	if r := sol.GetSolution().GetResult(); sol.GetSolution().GetLatest().GetStatus() != mimirv1.JobStatus_JOB_STATUS_SUCCEEDED || r.GetRows() != 50 || r.GetResults() != 50 || r.GetKeys() != 50 {
+		t.Fatalf("ranked over invoices: %v", sol)
+	}
+	lk, err := sc.LookupSolution(ctx, connect.NewRequest(&mimirv1.LookupSolutionRequest{Id: cr.Msg.GetSolution().GetId(), Keys: []string{"CO-0001"}}))
+	if err != nil || len(lk.Msg.GetFound()) != 1 || len(lk.Msg.GetFound()[0].GetRows()) != 1 {
+		t.Fatalf("one company's rows: %v %v", lk, err)
+	}
 }
 
 // onlyRows keeps the rows of table b whose column col is in keep.
