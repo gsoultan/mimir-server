@@ -142,7 +142,7 @@ func newShape(r store.SolutionResult, plan solutionPlan, lists map[string]extraL
 		return nil, err
 	}
 	for _, k := range r.Keep {
-		i, err := find(k, "to keep", true)
+		i, err := find(k, "the columns to keep", true)
 		if err != nil {
 			return nil, err
 		}

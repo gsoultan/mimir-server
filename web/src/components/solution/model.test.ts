@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { condProblem, kindOf, opsFor, parseNumber, stepsFor, stepsOf, type Column, type DecisionStep } from "./model";
+import { condProblem, kindOf, renameColumn, opsFor, parseNumber, stepsFor, stepsOf, type Column, type DecisionStep } from "./model";
 
 describe("solution steps", () => {
   test("numbers are read as people write them", () => {
@@ -55,5 +55,19 @@ describe("solution steps", () => {
     const pick = back[2] as DecisionStep;
     expect(pick.layout).toBe("pick");
     expect(pick.branches[0]?.when[0]?.value).toBe("Retail, Online");
+  });
+
+  test("a renamed answer is followed through steps and the result", () => {
+    const steps = renameColumn([
+      { key: 1, kind: "math", name: "Value", math: "[will they order?] * amount + will", replace: false },
+      { key: 2, kind: "math", name: "will they order?", math: "[will they order?] * 2", replace: true },
+      { key: 3, kind: "keep", when: [{ column: "will they order?", op: "is", value: "will they order?", value2: "", valueColumn: "" }], match: "all" },
+    ], "will they order?", "how much?");
+    expect(steps[0]).toMatchObject({ name: "Value", math: "[how much?] * amount + will" });
+    expect(steps[1]).toMatchObject({ name: "how much?", math: "[how much?] * 2" });
+    expect(steps[2]).toMatchObject({ when: [{ column: "how much?", value: "will they order?" }] });
+    const result = renameColumn({ by: "score", keep: ["id", "score"], rules: [{ label: "score", column: "score" }] }, "score", "points");
+    expect(result).toEqual({ by: "points", keep: ["id", "points"], rules: [{ label: "score", column: "points" }] });
+    expect(renameColumn({ math: "score2 + score * 2" }, "score", "points")).toEqual({ math: "score2 + points * 2" });
   });
 });

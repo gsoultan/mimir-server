@@ -3,7 +3,7 @@ import { ActionIcon, Alert, Badge, Button, Card, Group, Loader, NumberInput, Pro
 import { IconAlertCircle, IconArrowLeft, IconDatabase, IconTable, IconUpload, IconArrowRight, IconCheck, IconCircleCheck, IconCircleDashed, IconCube, IconPlus, IconRefresh, IconSparkles, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 
 import { message } from "../../../api/client";
@@ -22,7 +22,7 @@ import { shapeTitle, SolutionResultView } from "../../../components/SolutionResu
 import { t } from "../../../i18n";
 import { CombineSteps, sendable, stepColumns, StepsWarning, stepsReady } from "../../../components/solution/CombineSteps";
 import { joinColumns, joinLists, joinReady, Joins, joinsFor, joinsOf } from "../../../components/solution/Joins";
-import { columnsOf, condProblem, condsFor, condsOf, fromTry, stepsFor, stepsOf, type Column, type Cond, type Join, type Match, type Step } from "../../../components/solution/model";
+import { columnsOf, condProblem, renameColumn, stepName, condsFor, condsOf, fromTry, stepsFor, stepsOf, type Column, type Cond, type Join, type Match, type Step } from "../../../components/solution/model";
 import { OnlyWhen } from "../../../components/solution/OnlyWhen";
 import { forecastModels, fromOrders } from "../../../lib/forecasts";
 import { weekdays } from "../../../lib/visits";
@@ -90,6 +90,8 @@ function Build() {
       key: nextKey++, label: q.label, matches: { ...q.matches }, only: condsOf(q.onlyWhen), onlyMatch: (q.match || "all") as Match,
       by: q.solutionId ? `solution:${q.solutionId}` : q.forecastId ? `forecast:${q.forecastId}` : `model:${q.modelId}`,
     })));
+  // The answer names each question's steps and result last followed.
+  const renamed = useRef(new Map<number, string[]>());
   const [combines, setCombines] = useState<Step[]>(() => stepsOf(editing?.steps?.combines ?? []));
   // Other lists whose columns join each row, by a key.
   const [joins, setJoins] = useState<Join[]>(() => joinsOf(editing?.steps?.joins ?? [], editing?.steps?.lists ?? []));
@@ -186,6 +188,26 @@ function Build() {
   const allColumns = allInfo.map((c) => c.name);
   const onlyOk = (q: Question, i: number) => (q.only ?? []).every((c) => !condProblem(c, questionColumns(i)));
 
+  // A renamed step renames its column in the steps after it and in the
+  // result, as a renamed question does. A step that changes a column
+  // keeps the name of the column it changes.
+  const renamedSteps = useRef(new Map<number, string>());
+  const changeCombines = (next: Step[]) => {
+    const pairs: [string, string][] = [];
+    for (const s of next) {
+      const old = combines.find((x) => x.key === s.key);
+      if (!old || s.kind === "keep" || old.kind === "keep" || s.replace) continue;
+      const was = renamedSteps.current.get(s.key) ?? old.name.trim(), now = s.name.trim();
+      const taken = new Set([...baseColumns.map((c) => c.name), ...next.filter((x) => x.key !== s.key).map(stepName)]);
+      if (!now || taken.has(now)) { if (was) renamedSteps.current.set(s.key, was); continue; }
+      renamedSteps.current.set(s.key, now);
+      if (was && was !== now) pairs.push([was, now]);
+    }
+    const follow = <T,>(v: T) => pairs.reduce((acc, [a, b]) => renameColumn(acc, a, b), v);
+    setCombines(pairs.length ? next.map((s) => pairs.some(([, b]) => stepName(s) === b && !("replace" in s && s.replace)) ? s : follow(s)) : next);
+    if (pairs.length) setResult(follow);
+  };
+
   const steps = () => ({
     questions: questions.map((q) => {
       const [kind, ref] = split(q.by);
@@ -236,7 +258,14 @@ function Build() {
   // A solution needs a question, or a step that puts the list's columns
   // together, and every step complete.
   const stepsOk = stepsReady(combines, baseColumns) && questions.every(onlyOk);
-  const ready = hasRows && name.trim() !== "" && (questions.length > 0 || combines.length > 0) && questions.every((q) => q.label.trim() && q.by) && !missing && listsReady && stepsOk;
+  // A result setting can name a column that's gone, such as the answer
+  // of a question that was removed or renamed. Until the list's columns
+  // are read, every name is taken on trust.
+  const resultCols = [result.key, result.main, result.by, result.groupBy, result.item, result.date, result.must, result.lat, result.lon, result.capColumn,
+    ...result.keep, ...result.using, ...result.sums.map((x) => x.column), ...result.rules.map((x) => x.column)].filter((c) => c.trim());
+  const gone = listColumns.length === 0 ? undefined : resultCols.find((c) => !allColumns.some((a) => a.toLowerCase() === c.trim().toLowerCase()));
+  const resultNeeds = gone ? t("The result still uses {name}, which isn't a column anymore. Pick another one or take it out.", { name: `"${gone}"` }) : missing;
+  const ready = hasRows && name.trim() !== "" && (questions.length > 0 || combines.length > 0) && questions.every((q) => q.label.trim() && q.by) && !missing && !gone && listsReady && stepsOk;
   // "a machine" reads "each machine" in the second step.
   const rowWord = about.trim().replace(/^(a|an|the)\s+/i, "") || t("row");
   // Tables mimir made for itself, such as the examples an order forecast
@@ -283,7 +312,7 @@ function Build() {
         if (!stepsReady(combines, baseColumns)) return t("A step that puts the answers together isn't finished. Look for the orange mark.");
         if (questions.length === 0 && combines.length === 0) return t("Ask at least one question in step 2, or add a step here that puts the columns together.");
         return "";
-      case 3: return plan ? "" : missing;
+      case 3: return plan ? (gone ? resultNeeds : "") : resultNeeds;
       case 4: return result.peopleList && !listReady(peopleL, []) ? t("Pick the list of people who do the work.") : peopleMissing ? missing : "";
       case 5: return result.daysOffList && !listReady(offL, daysOffHeader) ? t("Pick the list of days off, or type them.") : "";
       case 6: return peopleMissing ? "" : missing;
@@ -411,7 +440,23 @@ function Build() {
                   {questions.map((q, i) => (
                     <QuestionCard key={q.key} q={q} index={i} fits={fits} candidates={candidates} listColumns={[...listColumns, ...joined.map((c) => c.name), ...questions.slice(0, i).flatMap(namesOf)]} hasFit={!!fit}
                       columns={questionColumns(i)} showProblems={showProblems}
-                      onChange={(next) => setQuestions((qs) => qs.map((x) => x.key === q.key ? next : x))}
+                      onChange={(next) => {
+                        setQuestions((qs) => qs.map((x) => x.key === q.key ? next : x));
+                        // A renamed question renames its answers everywhere
+                        // they're used: later questions, steps and the result.
+                        // Typing goes through names in between: an empty one,
+                        // or one another column has, waits for the next.
+                        const was = renamed.current.get(q.key) ?? namesOf(q), now = namesOf(next);
+                        const taken = new Set([...listColumns, ...joined.map((c) => c.name), ...combineNames, ...questions.filter((x) => x.key !== q.key).flatMap(namesOf)]);
+                        if (!now[0] || taken.has(now[0])) { if (was[0]) renamed.current.set(q.key, was); return; }
+                        renamed.current.set(q.key, now);
+                        if (!was[0] || was[0] === now[0]) return;
+                        const pairs = was.flatMap((w, k) => now[k] ? [[w, now[k]] as const] : []);
+                        const follow = <T,>(v: T) => pairs.reduce((acc, [a, b]) => renameColumn(acc, a, b), v);
+                        setQuestions((qs) => qs.map((x) => x.key === q.key ? x : { ...x, only: follow(x.only), matches: follow(x.matches) }));
+                        setCombines(follow);
+                        setResult(follow);
+                      }}
                       onRemove={() => setQuestions((qs) => qs.filter((x) => x.key !== q.key))} />
                   ))}
                   <Group>
@@ -428,7 +473,7 @@ function Build() {
                 <Stack gap="sm">
                   {showProblems && <StepsWarning steps={combines} columns={baseColumns} />}
                   {combines.length === 0 && <Text size="sm" c="dimmed">{t("Nothing to put together yet. You can skip this step.")}</Text>}
-                  <CombineSteps steps={combines} onChange={setCombines} columns={baseColumns} tried={tried} showProblems={showProblems} />
+                  <CombineSteps steps={combines} onChange={changeCombines} columns={baseColumns} tried={tried} showProblems={showProblems} />
                 </Stack>
               </StepBody>
             )}
@@ -457,8 +502,8 @@ function Build() {
             )}
 
             {at === last && <ScheduleCard value={schedule} onChange={setSchedule} solutions={built.solutions.filter((x) => x.id !== id).map((x) => ({ value: x.id, label: x.name }))} />}
-            {at >= 3 && missing && <Alert variant="light" color="orange" icon={<IconAlertCircle />}>{missing}</Alert>}
-            {shown && !(at >= 3 && shown.text === missing) && (
+            {at >= 3 && resultNeeds && <Alert variant="light" color="orange" icon={<IconAlertCircle />}>{resultNeeds}</Alert>}
+            {shown && !(at >= 3 && shown.text === resultNeeds) && (
               <Alert variant="light" color="orange" icon={<IconAlertCircle />} title={at < last ? t("Not ready for the next step yet") : t("Not ready to save yet")}>
                 <Stack gap="xs" align="flex-start">
                   <Text size="sm">{shown.text}</Text>
@@ -539,7 +584,8 @@ function StepTrack({ steps, at, needs, canJump, onPick }: { steps: string[]; at:
     <ol className="grid list-none p-0 m-0" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }} aria-label={t("Steps")}>
       {steps.map((name, i) => {
         const current = i === at, past = i < at, warn = past && !!needs[i];
-        const reach = i <= at || canJump;
+        // A later step opens only once every step before it is done.
+        const reach = i <= at || (canJump && needs.slice(0, i).every((n) => !n));
         return (
           <li key={name} className="relative flex flex-col items-center">
             {i > 0 && <span aria-hidden className={`absolute top-4 right-1/2 h-0.5 w-full -translate-y-1/2 ${i <= at ? "bg-[var(--mantine-color-teal-6)]" : "bg-[var(--mantine-color-default-border)]"}`} />}

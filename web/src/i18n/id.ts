@@ -6016,4 +6016,5 @@ export const id: Record<string, string> = {
   "Something is still missing. Check each step for an orange mark.": "Masih ada yang kurang. Periksa tiap langkah untuk tanda oranye.",
   "Leave it on When I ask to run it only when you press run.": "Biarkan di Saat saya minta agar hanya berjalan saat Anda menekan jalankan.",
   "Solution name": "Nama solusi",
+  "The result still uses {name}, which isn't a column anymore. Pick another one or take it out.": "Hasilnya masih memakai {name}, yang sudah bukan kolom lagi. Pilih yang lain atau hapus.",
 };
