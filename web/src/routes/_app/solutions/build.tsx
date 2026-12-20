@@ -237,6 +237,22 @@ function Build() {
   // together, and every step complete.
   const stepsOk = stepsReady(combines, baseColumns) && questions.every(onlyOk);
   const ready = hasRows && name.trim() !== "" && (questions.length > 0 || combines.length > 0) && questions.every((q) => q.label.trim() && q.by) && !missing && listsReady && stepsOk;
+  // unready is the first thing that keeps the solution from saving, and
+  // the step where it's fixed, so "Save and run" can always say why.
+  const unready = ((): { at: number; text: string } | undefined => {
+    if (!hasRows) return { at: 0, text: t("Bring the rows to answer about in the first step.") };
+    if (!name.trim()) return { at: 0, text: t("Give the solution a name in the first step.") };
+    if (!joins.every((j) => joinReady(j) || (!j.bring.length && !listReady(j.src, [])))) return { at: 0, text: t("A list you add columns from isn't finished. Pick its rows and the columns to bring, or remove it.") };
+    if (adding && !listReady(moreL, [])) return { at: 0, text: t("Pick the list to add more rows from, or turn that off.") };
+    if (questions.some((q) => !q.label.trim() || !q.by)) return { at: 1, text: t("Give each question a name and pick what answers it.") };
+    if (!questions.every(onlyOk)) return { at: 1, text: t("A question's \"Only ask when\" isn't finished. It's marked in red.") };
+    if (questions.length === 0 && combines.length === 0) return { at: 1, text: t("Ask at least one question, or add a step that puts the columns together.") };
+    if (!stepsReady(combines, baseColumns)) return { at: 2, text: t("A step that puts the answers together isn't finished. It's marked in red.") };
+    if (missing) return { at: 3, text: missing };
+    if (planOn && result.peopleList && !listReady(peopleL, [])) return { at: 4, text: t("Pick the list of people who do the work.") };
+    if (planOn && result.daysOffList && !listReady(offL, daysOffHeader)) return { at: 5, text: t("Pick the list of days off, or type them.") };
+    return undefined;
+  })();
   // "a machine" reads "each machine" in the second step.
   const rowWord = about.trim().replace(/^(a|an|the)\s+/i, "") || t("row");
   // Tables mimir made for itself, such as the examples an order forecast
@@ -435,13 +451,21 @@ function Build() {
             {at === last && <ScheduleCard value={schedule} onChange={setSchedule} solutions={built.solutions.filter((x) => x.id !== id).map((x) => ({ value: x.id, label: x.name }))} />}
             {at >= 3 && missing && <Alert variant="light" color="orange" icon={<IconAlertCircle />}>{missing}</Alert>}
             {needs && <Text size="sm" c="orange" ta="right">{needs}</Text>}
+            {showProblems && at === last && unready && !(at >= 3 && unready.text === missing) && (
+              <Alert variant="light" color="orange" icon={<IconAlertCircle />} title={t("Not ready to save yet")}>
+                <Stack gap="xs" align="flex-start">
+                  <Text size="sm">{unready.text}</Text>
+                  {unready.at !== at && <Button size="xs" variant="light" color="orange" onClick={() => setActive(unready.at)}>{t("Go to step {n}", { n: unready.at + 1 })}</Button>}
+                </Stack>
+              </Alert>
+            )}
             <Group justify="space-between" pt="xs" className="border-t border-[var(--mantine-color-default-border)]">
               <Button variant="default" leftSection={<IconArrowLeft size={16} />} disabled={at === 0} onClick={() => setActive(at - 1)}>{t("Back")}</Button>
               <Group gap="xs">
                 <Text size="sm" c="dimmed">{t("Step {n} of {m}", { n: at + 1, m: stepsShown.length })}</Text>
                 {at < last
                   ? <Button rightSection={<IconArrowRight size={16} />} disabled={blocked} onClick={() => setActive(at + 1)}>{t("Next")}</Button>
-                  : <Button disabled={!ready && !(hasRows && name.trim() && !stepsOk)} loading={saving} onClick={() => ready ? save() : setShowProblems(true)}>{t("Save and run")}</Button>}
+                  : <Button loading={saving} onClick={() => ready ? save() : setShowProblems(true)}>{t("Save and run")}</Button>}
               </Group>
             </Group>
           </Stack>
