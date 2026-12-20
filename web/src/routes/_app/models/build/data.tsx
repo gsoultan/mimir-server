@@ -1,20 +1,22 @@
 import { useMutation } from "@connectrpc/connect-query";
 import { Alert, Anchor, Badge, Button, Card, Group, SegmentedControl, Stack, Text, ThemeIcon, Title } from "@mantine/core";
-import { IconAlertCircle, IconArrowLeft, IconArrowRight, IconCalendar, IconCircleCheck, IconHistory, IconListNumbers, IconRepeat, IconSparkles, IconTable } from "@tabler/icons-react";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { IconAlertCircle, IconArrowLeft, IconArrowRight, IconCalendar, IconCircleCheck, IconCopy, IconHistory, IconListNumbers, IconRepeat, IconSparkles, IconTable } from "@tabler/icons-react";
+import { useMediaQuery } from "@mantine/hooks";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { z } from "zod";
 
 import { message } from "../../../../api/client";
 import type { DataProfile } from "../../../../api/gen/mimir/v1/profile_pb";
-import { DatasetService } from "../../../../api/gen/mimir/v1/training_pb";
-import { whoAmI } from "../../../../api/queries";
-import { ConnectionPicker } from "../../../../components/Connections";
+import { DatasetService, type ModelData } from "../../../../api/gen/mimir/v1/training_pb";
+import { listModelData, whoAmI } from "../../../../api/queries";
+import { ConnectionPicker, kindOf } from "../../../../components/Connections";
 import { CsvDrop, type CsvFile } from "../../../../components/CsvDrop";
 import { ProfileView } from "../../../../components/DataProfile";
 import { Page } from "../../../../components/Page";
 import { QueryEditor } from "../../../../components/QueryBuilder";
+import { ago } from "../../../../lib/format";
 import { goalOf } from "../../../../lib/goals";
 import { answerOf, handOff, wayOf, type Way } from "../../../../lib/handoff";
 import { locale, t } from "../../../../i18n";
@@ -40,7 +42,14 @@ function FromData() {
   const navigate = useNavigate();
 
   const [step, setStep] = useState(1);
-  const [from, setFrom] = useState<"upload" | "database">("upload");
+  const [from, setFrom] = useState<"upload" | "database" | "model">("upload");
+  // like is the model whose rows were picked to start from, if any: its
+  // query fills the database fields, and how it read them is kept.
+  const [like, setLike] = useState<ModelData>();
+  const reused = useQuery({ ...listModelData, enabled: canConnect });
+  const others = reused.data?.data ?? [];
+  // Three ways don't fit side by side on a phone, so they stack there.
+  const narrow = useMediaQuery("(max-width: 36em)");
   const [file, setFile] = useState<CsvFile>();
   const [connId, setConnId] = useState("");
   const [connKind, setConnKind] = useState("");
@@ -58,16 +67,32 @@ function FromData() {
   // more with its answer column, so the profile shows what goes with it.
   const read = async () => {
     setProfile(undefined);
-    let res = await look.mutateAsync(source());
+    await readFrom(source(), like);
+  };
+  // readFrom reads the rows. Rows picked from a model are read the way
+  // that model read them, with its answer column or its who and when.
+  const readFrom = async (src: ReturnType<typeof source>, m?: ModelData) => {
+    let res = await look.mutateAsync(src);
     const p = res.profile!;
-    const w = wayOf(p);
-    const a = w === "table" ? answerOf(p, kind) : "";
-    if (a) res = await look.mutateAsync({ ...source(), answer: a });
+    const w = m ? (m.who && m.when ? "history" : m.answer ? "table" : wayOf(p)) : wayOf(p);
+    const a = w === "table" ? (m?.answer || answerOf(p, kind)) : "";
+    if (a) res = await look.mutateAsync({ ...src, answer: a });
     setProfile(res.profile);
     setWay(w);
     setAnswer(a);
   };
   const clear = () => { setProfile(undefined); setWay(undefined); look.reset(); };
+  // changed drops the model the rows were picked from once they change.
+  const changed = () => { setLike(undefined); clear(); };
+  const reuse = (m: ModelData) => {
+    setFrom("database");
+    setLike(m);
+    setConnId(m.connectionId);
+    setConnKind(m.connectionKind);
+    setQuery(m.query);
+    clear();
+    void readFrom({ connection: { connectionId: m.connectionId }, query: m.query }, m).catch(() => undefined);
+  };
 
   const next = () => {
     const token = handOff({
@@ -75,15 +100,15 @@ function FromData() {
       connectionId: fromDB ? connId : undefined,
       connectionKind: fromDB ? connKind : undefined,
       query: fromDB ? query : undefined,
-      who: way === "history" ? profile?.who : undefined,
-      when: way === "history" ? profile?.when : undefined,
+      who: way === "history" ? (like?.who || profile?.who) : undefined,
+      when: way === "history" ? (like?.when || profile?.when) : undefined,
       answer: way === "table" ? answer : undefined,
     });
     if (way === "history") void navigate({ to: "/models/build/history", search: { kind, handoff: token } });
     else void navigate({ to: "/models/teach", search: { data: "table", answer: kind, handoff: token } });
   };
 
-  const name = fromDB ? t("your query") : file?.name ?? "";
+  const name = fromDB ? (like ? t("the rows of {model}", { model: like.modelName }) : t("your query")) : file?.name ?? "";
   return (
     <Page
       title={t("Start from your data")}
@@ -102,22 +127,31 @@ function FromData() {
                 <Text size="sm" c="dimmed">{t("Any table works: a log of things that happened, such as orders, readings or logins, or one row per example with the answer in a column.")}</Text>
               </div>
               {canConnect && (
-                <SegmentedControl className="self-start" value={from} onChange={(v) => { setFrom(v as "upload" | "database"); clear(); }} data={[
+                <SegmentedControl className={narrow ? undefined : "self-start"} fullWidth={narrow} orientation={narrow && others.length > 0 ? "vertical" : "horizontal"} value={from} onChange={(v) => { setFrom(v as "upload" | "database" | "model"); clear(); }} data={[
                   { value: "upload", label: t("Upload a file") },
                   { value: "database", label: t("From a database") },
+                  ...(others.length > 0 || from === "model" ? [{ value: "model", label: t("Same as a model") }] : []),
                 ]} />
               )}
-              {fromDB ? (
+              {from === "model" ? (
+                <SameAs data={others} loading={reused.isPending} onPick={reuse} />
+              ) : fromDB ? (
                 <>
-                  <ConnectionPicker only={["database"]} value={connId} onChange={(id, c) => { setConnId(id); setConnKind(c?.kind ?? ""); clear(); }} />
+                  {like && (
+                    <Text size="sm" c="dimmed">
+                      {t("The same rows {model} was taught from. Change them below if you need to.", { model: like.modelName })}{" "}
+                      <Anchor component="button" type="button" size="sm" onClick={() => { setFrom("model"); changed(); }}>{t("Pick another model")}</Anchor>
+                    </Text>
+                  )}
+                  <ConnectionPicker only={["database"]} value={connId} onChange={(id, c) => { setConnId(id); setConnKind(c?.kind ?? ""); changed(); }} />
                   {connId
-                    ? <QueryEditor connectionId={connId} label={t("Where its rows come from")} minRows={3} query={query} onQuery={(q) => { setQuery(q); clear(); }} stacked />
+                    ? <QueryEditor connectionId={connId} label={t("Where its rows come from")} minRows={3} query={query} onQuery={(q) => { setQuery(q); changed(); }} stacked />
                     : <Text size="sm" c="dimmed">{t("Pick a connection above first.")}</Text>}
                 </>
               ) : (
                 <CsvDrop file={file} onFile={(f) => { setFile(f); clear(); }} hint={t("A CSV with a header row")} />
               )}
-              {!profile && (
+              {!profile && from !== "model" && (
                 <Button className="self-start" variant="light" disabled={!ready} loading={look.isPending} leftSection={<IconSparkles size={18} />} onClick={() => void read()}>{t("Look at it")}</Button>
               )}
             </Stack>
@@ -147,6 +181,38 @@ function FromData() {
         </>
       )}
     </Page>
+  );
+}
+
+// SameAs lists the database tables people's models were taught from, so a
+// new model can start from the same rows without writing the query again.
+function SameAs({ data, loading, onPick }: { data: ModelData[]; loading: boolean; onPick: (m: ModelData) => void }) {
+  if (loading) return <Text size="sm" c="dimmed">{t("Looking for your models' data…")}</Text>;
+  if (data.length === 0) return <Text size="sm" c="dimmed">{t("None of your models was taught from a saved database connection yet. Models taught from an uploaded file aren't listed, as their rows can't be read again.")}</Text>;
+  return (
+    <Stack gap="xs">
+      <Text size="sm" c="dimmed">{t("Start from the rows a model you have was taught from. mimir reads them again, so they're as new as the database.")}</Text>
+      {data.map((m) => (
+        <div key={`${m.connectionId} ${m.query}`} className="conn-row">
+          <ThemeIcon variant="white" color="gray" size={38} radius="md" className="shrink-0">{m.who ? <IconHistory size={20} /> : <IconTable size={20} />}</ThemeIcon>
+          <div className="min-w-0 flex-1">
+            <Group gap={8} wrap="wrap">
+              <Text fw={650} truncate>{m.modelName}</Text>
+              <Badge variant="default" className="border-0">{m.connectionName}</Badge>
+            </Group>
+            <Text size="xs" c="dimmed" truncate>
+              {m.who
+                ? t("{kind} · a history of each {who} by {when} · taught {ago}", { kind: kindOf(m.connectionKind).label, who: m.who, when: m.when, ago: ago(m.createTime) })
+                : m.answer
+                  ? t("{kind} · answers {answer} · taught {ago}", { kind: kindOf(m.connectionKind).label, answer: m.answer, ago: ago(m.createTime) })
+                  : t("{kind} · taught {ago}", { kind: kindOf(m.connectionKind).label, ago: ago(m.createTime) })}
+            </Text>
+            <Text size="xs" c="dimmed" truncate className="font-mono">{m.query.replace(/\s+/g, " ").trim()}</Text>
+          </div>
+          <Button variant="white" color="dark" size="sm" leftSection={<IconCopy size={16} />} onClick={() => onPick(m)}>{t("Use these rows")}</Button>
+        </div>
+      ))}
+    </Stack>
   );
 }
 

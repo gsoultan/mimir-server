@@ -54,6 +54,7 @@ export const listDatasets = createQueryOptions(DatasetService.method.listDataset
 export const getDataset = (id: string) => createQueryOptions(DatasetService.method.getDataset, { id }, { transport });
 export const datasetRows = (id: string, offset: number, limit: number) =>
   createQueryOptions(DatasetService.method.listDatasetRows, { id, offset: BigInt(offset), limit: BigInt(limit) }, { transport });
+export const listModelData = createQueryOptions(DatasetService.method.listModelData, {}, { transport });
 export const profileDataset = (id: string) => createQueryOptions(DatasetService.method.profileDataset, { id }, { transport });
 export const exampleFiles = (modelId: string) => createQueryOptions(DatasetService.method.listExampleFiles, { modelId }, { transport });
 export const listJobs = createQueryOptions(TrainingService.method.listJobs, {}, { transport });
