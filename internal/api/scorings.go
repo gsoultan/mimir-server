@@ -15,6 +15,7 @@ package api
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -89,13 +90,21 @@ func (s *Service) ListScorings(ctx context.Context, req *connect.Request[mimirv1
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
+	conns, err := s.store.ListConnections(ctx, p.Team())
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	connNames := map[string]string{}
+	for _, c := range conns {
+		connNames[c.ID] = c.Name
+	}
 	res := &mimirv1.ListScoringsResponse{}
 	for _, sc := range scs {
 		name, ok := names[sc.ModelID]
 		if !ok {
 			continue // a model outside the caller's access
 		}
-		res.Scorings = append(res.Scorings, scoringProto(sc, name, datasets[sc.DatasetID]))
+		res.Scorings = append(res.Scorings, scoringProto(sc, name, datasets[sc.DatasetID], cmp.Or(connNames[sc.ConnectionID], sc.Driver)))
 	}
 	return connect.NewResponse(res), nil
 }
@@ -473,10 +482,22 @@ func (s *Service) scoringProto(ctx context.Context, sc store.Scoring, m store.Mo
 			dataset = d.Name
 		}
 	}
-	return scoringProto(sc, m.Name, dataset)
+	return scoringProto(sc, m.Name, dataset, s.connectionLabel(ctx, sc.ConnectionID, sc.Driver))
 }
 
-func scoringProto(sc store.Scoring, modelName, datasetName string) *mimirv1.Scoring {
+// connectionLabel names a database a model or scoring reads, in words: the
+// saved connection's name, or the driver when it has none. The query
+// itself is never shown, as it is long and means little at a glance.
+func (s *Service) connectionLabel(ctx context.Context, id, driver string) string {
+	if id != "" {
+		if c, err := s.store.GetConnection(ctx, id); err == nil && c.Name != "" {
+			return c.Name
+		}
+	}
+	return driver
+}
+
+func scoringProto(sc store.Scoring, modelName, datasetName, connName string) *mimirv1.Scoring {
 	out := &mimirv1.Scoring{
 		Id: sc.ID, Name: sc.Name, ModelId: sc.ModelID, ModelName: modelName, DatasetId: sc.DatasetID,
 		Status: mimirv1.JobStatus(sc.Status), Error: sc.Error, Rows: sc.Rows, Done: sc.Done, Failed: sc.Failed,
@@ -490,7 +511,7 @@ func scoringProto(sc store.Scoring, modelName, datasetName string) *mimirv1.Scor
 			out.SourceDetail = c.Bucket + "/" + sc.Query
 		}
 	case sc.Driver != "":
-		out.Source, out.SourceDetail = "database", sc.Driver+": "+sc.Query
+		out.Source, out.SourceDetail = "database", connName
 	case sc.DatasetID != "":
 		out.Source, out.SourceDetail = "dataset", datasetName
 		if datasetName == "" {
