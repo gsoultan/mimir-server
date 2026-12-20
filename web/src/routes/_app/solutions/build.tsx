@@ -237,22 +237,6 @@ function Build() {
   // together, and every step complete.
   const stepsOk = stepsReady(combines, baseColumns) && questions.every(onlyOk);
   const ready = hasRows && name.trim() !== "" && (questions.length > 0 || combines.length > 0) && questions.every((q) => q.label.trim() && q.by) && !missing && listsReady && stepsOk;
-  // unready is the first thing that keeps the solution from saving, and
-  // the step where it's fixed, so "Save and run" can always say why.
-  const unready = ((): { at: number; text: string } | undefined => {
-    if (!hasRows) return { at: 0, text: t("Bring the rows to answer about in the first step.") };
-    if (!name.trim()) return { at: 0, text: t("Give the solution a name in the first step.") };
-    if (!joins.every((j) => joinReady(j) || (!j.bring.length && !listReady(j.src, [])))) return { at: 0, text: t("A list you add columns from isn't finished. Pick its rows and the columns to bring, or remove it.") };
-    if (adding && !listReady(moreL, [])) return { at: 0, text: t("Pick the list to add more rows from, or turn that off.") };
-    if (questions.some((q) => !q.label.trim() || !q.by)) return { at: 1, text: t("Give each question a name and pick what answers it.") };
-    if (!questions.every(onlyOk)) return { at: 1, text: t("A question's \"Only ask when\" isn't finished. It's marked in red.") };
-    if (questions.length === 0 && combines.length === 0) return { at: 1, text: t("Ask at least one question, or add a step that puts the columns together.") };
-    if (!stepsReady(combines, baseColumns)) return { at: 2, text: t("A step that puts the answers together isn't finished. It's marked in red.") };
-    if (missing) return { at: 3, text: missing };
-    if (planOn && result.peopleList && !listReady(peopleL, [])) return { at: 4, text: t("Pick the list of people who do the work.") };
-    if (planOn && result.daysOffList && !listReady(offL, daysOffHeader)) return { at: 5, text: t("Pick the list of days off, or type them.") };
-    return undefined;
-  })();
   // "a machine" reads "each machine" in the second step.
   const rowWord = about.trim().replace(/^(a|an|the)\s+/i, "") || t("row");
   // Tables mimir made for itself, such as the examples an order forecast
@@ -275,23 +259,47 @@ function Build() {
   const [active, setActive] = useState(editing ? 3 : 0);
   const last = stepsShown.length - 1;
   const at = Math.min(active, last);
-  const stepDone = [
-    hasRows && about.trim() !== "" && name.trim() !== "",
-    questions.every((q) => q.label.trim() && q.by) && (questions.length > 0 || combines.length > 0 || at < 2),
-    stepsOk,
-    !missing || plan,
-    ...(plan ? [!!result.peopleList ? listReady(peopleL, []) : result.people.some((p) => p.name.trim()), !result.daysOffList || listReady(offL, daysOffHeader), !missing] : []),
-  ];
-  const blocked = at < 2 && !stepDone[at];
-  // Next stays off until the step is filled in, so say what is still missing.
-  const needs = !blocked ? ""
-    : at === 1 ? t("Give each question a name and pick what answers it.")
-    : !hasRows ? (source === "upload" ? t("Upload a file with your rows to go on.")
-      : source === "dataset" ? t("Pick a table with your rows to go on.")
-      : connId && query.trim() ? t("Press Read the list to go on.")
-      : t("Pick a connection and write the query to go on."))
-    : !about.trim() ? t("Fill in Each row is to go on.")
-    : t("Give the solution a name to go on.");
+  // What each step still needs, or "". Next and "Save and run" never go
+  // grey: pressed while something is missing, they say what and where.
+  const noRows = source === "upload" ? t("Upload a file with your rows to go on.")
+    : source === "dataset" ? t("Pick a table with your rows to go on.")
+    : connId && query.trim() ? t("Press Read the list to go on.")
+    : t("Pick a connection and write the query to go on.");
+  const peopleMissing = missing === t("Add the people who do the work.") || missing === t("Give each person the place their day starts.");
+  const needsAt = (i: number): string => {
+    switch (i) {
+      case 0:
+        if (!hasRows) return noRows;
+        if (!about.trim()) return t("Fill in Each row is to go on.");
+        if (!name.trim()) return t("Give the solution a name to go on.");
+        if (!joins.every((j) => joinReady(j) || (!j.bring.length && !listReady(j.src, [])))) return t("A list you add columns from isn't finished. Pick its rows and the columns to bring, or remove it.");
+        if (adding && !listReady(moreL, [])) return t("Pick the list to add more rows from, or turn that off.");
+        return "";
+      case 1:
+        if (questions.some((q) => !q.label.trim() || !q.by)) return t("Give each question a name and pick what answers it.");
+        if (!questions.every(onlyOk)) return t("A question's \"Only ask when\" isn't finished. Look for the orange mark.");
+        return "";
+      case 2:
+        if (!stepsReady(combines, baseColumns)) return t("A step that puts the answers together isn't finished. Look for the orange mark.");
+        if (questions.length === 0 && combines.length === 0) return t("Ask at least one question in step 2, or add a step here that puts the columns together.");
+        return "";
+      case 3: return plan ? "" : missing;
+      case 4: return result.peopleList && !listReady(peopleL, []) ? t("Pick the list of people who do the work.") : peopleMissing ? missing : "";
+      case 5: return result.daysOffList && !listReady(offL, daysOffHeader) ? t("Pick the list of days off, or type them.") : "";
+      case 6: return peopleMissing ? "" : missing;
+    }
+    return "";
+  };
+  const stepDone = stepsShown.map((_, i) => !needsAt(i));
+  const needs = needsAt(at);
+  // The first step with something missing, for "Save and run".
+  const firstOpen = stepDone.indexOf(false);
+  const unready = ready ? undefined : firstOpen >= 0 ? { at: firstOpen, text: needsAt(firstOpen) } : { at, text: t("Something is still missing. Check each step for an orange mark.") };
+  // The step whose Next or Save was pressed while something was missing.
+  const [askedAt, setAskedAt] = useState(-1);
+  const go = (i: number) => { setAskedAt(-1); setActive(i); };
+  const ask = () => { setAskedAt(at); setShowProblems(true); };
+  const shown = askedAt !== at ? undefined : at < last ? (needs ? { at, text: needs } : undefined) : unready;
 
   // The preview tries the steps on 20 rows a moment after each change.
   const previewKey = ready || (hasRows && (questions.length > 0 || sendable(combines, baseColumns).length > 0) && questions.every((q) => q.label.trim() && q.by) && !missing)
@@ -322,7 +330,7 @@ function Build() {
         <Progress value={((at + 1) / stepsShown.length) * 100} size="sm" aria-label={t("Step {n} of {m}", { n: at + 1, m: stepsShown.length })} />
       </Card>
       <Card withBorder padding="md" radius="lg" className="hidden sm:block">
-        <StepTrack steps={stepsShown.map((st) => st.title)} at={at} done={stepDone} canJump={hasRows} onPick={setActive} />
+        <StepTrack steps={stepsShown.map((st) => st.title)} at={at} needs={stepsShown.map((_, i) => needsAt(i))} canJump={hasRows} onPick={go} />
       </Card>
       {/* The list takes the whole width: its query and rows need the room,
           and the side cards have nothing to show before a question. */}
@@ -334,8 +342,8 @@ function Build() {
                 hint={t("Your models already learned from past examples. Here you bring the rows you want answers about now, such as today's customers or this month's invoices: one row for each.")}>
                 <Stack gap="sm">
                   <div className="grid items-start gap-3 sm:grid-cols-2">
-                    <TextInput {...below} label={t("Each row is")} description={t("A word for one row, used in the steps that follow.")} placeholder={t("a machine, an invoice, a student…")} value={about} onChange={(e) => setAbout(e.currentTarget.value)} maxLength={80} />
-                    <TextInput {...below} label={t("Name")} description={t("What the solution is called in your list of solutions.")} placeholder={t("Machine health")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} />
+                    <TextInput {...below} withAsterisk label={t("Each row is")} error={showProblems && !about.trim() ? t("Fill in Each row is to go on.") : undefined} description={t("A word for one row, used in the steps that follow.")} placeholder={t("a machine, an invoice, a student…")} value={about} onChange={(e) => setAbout(e.currentTarget.value)} maxLength={80} />
+                    <TextInput {...below} withAsterisk label={t("Solution name")} error={showProblems && !name.trim() ? t("Give the solution a name to go on.") : undefined} description={t("What the solution is called in your list of solutions.")} placeholder={t("Machine health")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} />
                   </div>
                   <Choices label={t("Where the rows come from")} value={source} onChange={(v) => setSource(v as Source)} data={[
                     { value: "upload", label: t("Upload a file"), icon: IconUpload, hint: t("CSV or Excel") },
@@ -450,22 +458,21 @@ function Build() {
 
             {at === last && <ScheduleCard value={schedule} onChange={setSchedule} solutions={built.solutions.filter((x) => x.id !== id).map((x) => ({ value: x.id, label: x.name }))} />}
             {at >= 3 && missing && <Alert variant="light" color="orange" icon={<IconAlertCircle />}>{missing}</Alert>}
-            {needs && <Text size="sm" c="orange" ta="right">{needs}</Text>}
-            {showProblems && at === last && unready && !(at >= 3 && unready.text === missing) && (
-              <Alert variant="light" color="orange" icon={<IconAlertCircle />} title={t("Not ready to save yet")}>
+            {shown && !(at >= 3 && shown.text === missing) && (
+              <Alert variant="light" color="orange" icon={<IconAlertCircle />} title={at < last ? t("Not ready for the next step yet") : t("Not ready to save yet")}>
                 <Stack gap="xs" align="flex-start">
-                  <Text size="sm">{unready.text}</Text>
-                  {unready.at !== at && <Button size="xs" variant="light" color="orange" onClick={() => setActive(unready.at)}>{t("Go to step {n}", { n: unready.at + 1 })}</Button>}
+                  <Text size="sm">{shown.text}</Text>
+                  {shown.at !== at && <Button size="xs" variant="light" color="orange" onClick={() => go(shown.at)}>{t("Go to step {n}", { n: shown.at + 1 })}</Button>}
                 </Stack>
               </Alert>
             )}
             <Group justify="space-between" pt="xs" className="border-t border-[var(--mantine-color-default-border)]">
-              <Button variant="default" leftSection={<IconArrowLeft size={16} />} disabled={at === 0} onClick={() => setActive(at - 1)}>{t("Back")}</Button>
+              <Button variant="default" leftSection={<IconArrowLeft size={16} />} disabled={at === 0} onClick={() => go(at - 1)}>{t("Back")}</Button>
               <Group gap="xs">
                 <Text size="sm" c="dimmed">{t("Step {n} of {m}", { n: at + 1, m: stepsShown.length })}</Text>
                 {at < last
-                  ? <Button rightSection={<IconArrowRight size={16} />} disabled={blocked} onClick={() => setActive(at + 1)}>{t("Next")}</Button>
-                  : <Button loading={saving} onClick={() => ready ? save() : setShowProblems(true)}>{t("Save and run")}</Button>}
+                  ? <Button rightSection={<IconArrowRight size={16} />} onClick={() => needs ? ask() : go(at + 1)}>{t("Next")}</Button>
+                  : <Button loading={saving} onClick={() => ready ? save() : ask()}>{t("Save and run")}</Button>}
               </Group>
             </Group>
           </Stack>
@@ -525,16 +532,19 @@ function Build() {
 // StepTrack is the row of steps across the top: one equal column each,
 // the number in a circle and the name under it, joined by a line. It never
 // wraps, however many steps there are.
-function StepTrack({ steps, at, done, canJump, onPick }: { steps: string[]; at: number; done: boolean[]; canJump: boolean; onPick: (i: number) => void }) {
+// needs says what each step still misses, or "": an earlier step that
+// misses something turns orange and says what on hover.
+function StepTrack({ steps, at, needs, canJump, onPick }: { steps: string[]; at: number; needs: string[]; canJump: boolean; onPick: (i: number) => void }) {
   return (
     <ol className="grid list-none p-0 m-0" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }} aria-label={t("Steps")}>
       {steps.map((name, i) => {
-        const current = i === at, past = i < at, warn = past && !done[i];
+        const current = i === at, past = i < at, warn = past && !!needs[i];
         const reach = i <= at || canJump;
         return (
           <li key={name} className="relative flex flex-col items-center">
             {i > 0 && <span aria-hidden className={`absolute top-4 right-1/2 h-0.5 w-full -translate-y-1/2 ${i <= at ? "bg-[var(--mantine-color-teal-6)]" : "bg-[var(--mantine-color-default-border)]"}`} />}
-            <UnstyledButton onClick={() => reach && onPick(i)} disabled={!reach} aria-current={current ? "step" : undefined}
+            <Tooltip label={needs[i]} disabled={!warn} multiline w={260} withArrow>
+            <UnstyledButton onClick={() => reach && onPick(i)} disabled={!reach} aria-current={current ? "step" : undefined} aria-description={warn ? needs[i] : undefined}
               className="relative z-[1] flex flex-col items-center gap-1.5 px-1 disabled:cursor-default">
               <span className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold transition-colors ${
                 current ? "border-2 border-[var(--mantine-color-teal-6)] bg-[var(--mantine-color-body)] text-[var(--mantine-color-teal-7)]"
@@ -545,6 +555,7 @@ function StepTrack({ steps, at, done, canJump, onPick }: { steps: string[]; at: 
               </span>
               <Text size="xs" fw={current ? 700 : 500} c={current ? undefined : "dimmed"} ta="center" lh={1.25} className="max-w-full">{name}</Text>
             </UnstyledButton>
+            </Tooltip>
           </li>
         );
       })}
@@ -562,8 +573,9 @@ function ScheduleCard({ value: sc, onChange, solutions }: { value: Schedule; onC
     <Card withBorder radius="md" padding="md" className="bg-[var(--mantine-color-default-hover)]">
       <Stack gap="sm">
         <div>
-          <Text fw={650}>{t("Keep it up to date")}</Text>
+          <Group gap="xs"><Text fw={650}>{t("Keep it up to date")}</Text><Badge variant="light" color="gray" size="sm">{t("Optional")}</Badge></Group>
           <Text size="sm" c="dimmed">{t("Run it again on its own, so its result is fresh when people open it. A list from a database is read again on every run.")}</Text>
+          <Text size="sm" c="dimmed">{t("Leave it on When I ask to run it only when you press run.")}</Text>
         </div>
         <Choices label={t("Keep it up to date")} value={sc.every} onChange={(every) => set({ every })} min={130} data={[
           { value: "", label: t("When I ask") }, { value: "hour", label: t("Every hour") }, { value: "day", label: t("Every day") }, { value: "week", label: t("Every week") },
