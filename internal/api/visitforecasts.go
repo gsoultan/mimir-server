@@ -786,7 +786,7 @@ func (s *Service) visitForecastProto(ctx context.Context, fc store.VisitForecast
 		}
 	}
 	if !fc.Upload() {
-		out.Source, out.SourceDetail = "database", fc.Driver+": "+fc.OrdersQuery
+		out.Source, out.SourceDetail = "database", s.connectionLabel(ctx, fc.ConnectionID, fc.Driver)
 	}
 	if fc.FromHistory() {
 		spec := specOf(fc)
@@ -794,9 +794,6 @@ func (s *Service) visitForecastProto(ctx context.Context, fc store.VisitForecast
 		json.Unmarshal(fc.Findings, &hf) // a bad one only loses the findings
 		out.History, out.HistoryFindings = historySpecProto(spec), historyFindingsProto(hf, spec)
 		out.Findings = &mimirv1.VisitForecastFindings{From: hf.From, To: hf.To, Days: int32(hf.Days), Customers: int32(hf.Entities), Problem: hf.Problem, Examples: hf.Examples, Bought: hf.Happened}
-		if !fc.Upload() && fc.OrdersQuery == "" {
-			out.SourceDetail = fc.Driver
-		}
 	}
 	if r := c.Report; r != nil {
 		out.ChanceScore, out.ChanceBaseline = r.Accuracy, r.Baseline

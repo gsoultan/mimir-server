@@ -431,8 +431,13 @@ func TestForecastDatasetShowsItsQueries(t *testing.T) {
 	csvTable(t, path, "orders", firstCustomers(ex.Msg.GetOrdersCsv(), 60))
 	csvTable(t, path, "visits", firstCustomers(ex.Msg.GetVisitsCsv(), 60))
 	const oq, vq = "SELECT * FROM orders", "SELECT * FROM visits"
-	if _, err := vc.CreateVisitForecast(ctx, connect.NewRequest(&mimirv1.CreateVisitForecastRequest{Name: "From the shop", Connection: &mimirv1.Connection{Driver: "sqlite", Dsn: path}, OrdersQuery: oq, VisitsQuery: vq, Teach: true})); err != nil {
+	made, err := vc.CreateVisitForecast(ctx, connect.NewRequest(&mimirv1.CreateVisitForecastRequest{Name: "From the shop", Connection: &mimirv1.Connection{Driver: "sqlite", Dsn: path}, OrdersQuery: oq, VisitsQuery: vq, Teach: true}))
+	if err != nil {
 		t.Fatal(err)
+	}
+	// The page names the database, never the long query it reads.
+	if d := made.Msg.GetForecast().GetSourceDetail(); d == "" || strings.Contains(d, oq) {
+		t.Fatalf("source detail = %q, want the connection's name or driver without the query", d)
 	}
 	ls, err := own.datasets.ListDatasets(ctx, connect.NewRequest(&mimirv1.ListDatasetsRequest{}))
 	if err != nil || len(ls.Msg.GetDatasets()) == 0 {
