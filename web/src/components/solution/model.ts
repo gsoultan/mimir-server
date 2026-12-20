@@ -92,6 +92,30 @@ export const stepName = (s: Step) => s.kind === "keep" ? "" : s.name.trim();
 // ref is a column as math writes it: brackets around a name with spaces.
 export const ref = (col: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(col) ? col : `[${col}]`;
 
+// renameColumn follows a column's new name through steps or a result:
+// every setting that is exactly the old name, and every mention of it in
+// math. Other text, such as a decision's answers, stays as it is.
+export function renameColumn<T>(value: T, from: string, to: string): T {
+  if (!from || !to || from === to) return value;
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const inMath = new RegExp(/^[A-Za-z_][A-Za-z0-9_]*$/.test(from) ? `(?<![\\w\\]])${esc(from)}(?![\\w\\[])` : esc(`[${from}]`), "g");
+  const walk = (v: unknown, key: string): unknown => {
+    if (typeof v === "string") return v === from && !texts.has(key) ? to : maths.has(key) ? v.replace(inMath, () => ref(to)) : v;
+    if (Array.isArray(v)) return v.map((x) => walk(x, key));
+    if (v && typeof v === "object" && !ArrayBuffer.isView(v)) {
+      const o: Record<string, unknown> = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)]));
+      // A step that changes a column names the column it changes.
+      if (o.replace === true && o.name === from) o.name = to;
+      return o;
+    }
+    return v;
+  };
+  return walk(value, "") as T;
+}
+// Settings that hold math, and those that hold words people wrote.
+const maths = new Set(["math", "otherwise"]);
+const texts = new Set(["label", "value", "value2", "otherwise", "name", "capValue", "start", "end"]);
+
 // What each comparison needs besides its column.
 export type Needs = "none" | "value" | "values" | "two" | "days" | "percent" | "weekday" | "month" | "group";
 export type Op = { value: string; label: string; sign?: string; needs: Needs; list?: boolean };
