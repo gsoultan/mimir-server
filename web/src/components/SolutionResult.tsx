@@ -101,13 +101,35 @@ function Bar({ value, most, color = "teal" }: { value: string; most: number; col
   );
 }
 
+// isWhy says if a column is a question's reasons: "Likely why".
+const isWhy = (c?: string) => !!c && c.toLowerCase().endsWith(" why");
+
+// whyFor finds the answer a reasons column explains: "Likely" for
+// "Likely why". -1 when the column isn't one, or its answer isn't there.
+function whyFor(columns: string[], i: number): number {
+  const c = columns[i];
+  if (!isWhy(c)) return -1;
+  return find(columns, c!.slice(0, -" why".length).trim());
+}
+
 const most = (rows: string[][], i: number) => Math.max(0, ...rows.map((row) => Math.abs(number(row[i]) ?? 0)));
 
 // Cells is a plain table of some of a result's columns. The main answer
 // is bold, a problem is red, numbers line up on the right.
-function Cells({ columns, rows, show, main, bars, lead }: {
+function Cells({ columns, rows, show: picked, main, bars, lead }: {
   columns: string[]; rows: string[][]; show: number[]; main: number; bars?: Set<number>; lead?: (row: string[], j: number) => ReactNode;
 }) {
+  // A question's reasons ("Likely why") read under its answer rather than
+  // in a narrow column of their own; downloads keep the column.
+  const { show, whyOf } = useMemo(() => {
+    const whyOf = new Map<number, number>();
+    for (const i of picked) {
+      const at = whyFor(columns, i);
+      if (at >= 0 && picked.includes(at)) whyOf.set(at, i);
+    }
+    const folded = new Set(whyOf.values());
+    return { show: picked.filter((i) => !folded.has(i)), whyOf };
+  }, [columns, picked]);
   const tops = useMemo(() => new Map([...(bars ?? [])].map((i) => [i, most(rows, i)])), [bars, rows]);
   const numeric = useMemo(() => new Set(show.filter((i) => rows.length > 0 && rows.every((row) => !row[i] || number(row[i]) !== undefined))), [show, rows]);
   return (
@@ -128,8 +150,11 @@ function Cells({ columns, rows, show, main, bars, lead }: {
                   numeric.has(i) && !bars?.has(i) ? "text-right tabular-nums" : "",
                   i === main ? "font-semibold" : "",
                   columns[i] === "problem" ? "text-[var(--mantine-color-red-7)]" : "",
+                  whyOf.has(i) ? "min-w-[220px] max-w-[360px]" : "",
+                  isWhy(columns[i]) ? "min-w-[240px]" : "",
                 ].join(" ")}>
                   {bars?.has(i) ? <Bar value={row[i] ?? ""} most={tops.get(i) ?? 0} /> : row[i]}
+                  {whyOf.has(i) && row[whyOf.get(i)!] && <Text size="xs" c="dimmed" fw={400} mt={4} lh={1.4}>{row[whyOf.get(i)!]}</Text>}
                 </Table.Td>
               ))}
             </Table.Tr>
