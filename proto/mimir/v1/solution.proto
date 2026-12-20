@@ -336,6 +336,12 @@ message SolutionResult {
   string cap_column = 46;
   string cap_value = 47;
   int32 cap_per_day = 48;
+  // people_from_rows takes the people from the rows themselves instead of
+  // people or people_list: one person for each value of match_column,
+  // such as each salesperson_id, named by the rows' people_name column
+  // when it is set. Without a place to start, a plan by place starts each
+  // person's day in the middle of their rows.
+  bool people_from_rows = 49;
 }
 
 // SolutionSum is one number of a summary: how ("count", "sum", "avg",

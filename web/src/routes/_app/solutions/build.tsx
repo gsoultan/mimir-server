@@ -16,7 +16,7 @@ import { CsvDrop, type CsvFile } from "../../../components/CsvDrop";
 import { Page } from "../../../components/Page";
 import { QueryEditor } from "../../../components/QueryBuilder";
 import { ListSource, listOf, listReady, listRows, newList, useListColumns, type ExtraList } from "../../../components/ListSource";
-import { daysOffHeader, daysOffListName, peopleListName, PlanDays, PlanOrder, PlanPeople } from "../../../components/PlanSteps";
+import { daysOffHeader, daysOffListName, ownerColumns, ownerNameColumns, peopleListName, PlanDays, PlanOrder, PlanPeople } from "../../../components/PlanSteps";
 import { below, emptyResult, guess, ResultShape, resultMissing, shapeIcon, type Result } from "../../../components/ResultShape";
 import { shapeTitle, SolutionResultView } from "../../../components/SolutionResult";
 import { t } from "../../../i18n";
@@ -30,7 +30,7 @@ import { weekdays } from "../../../lib/visits";
 // The builder: the four steps of a solution, about anything. It makes a
 // new one, or changes the one ?id names.
 export const Route = createFileRoute("/_app/solutions/build")({
-  validateSearch: z.object({ id: z.string().optional(), preset: z.enum(["visits", "leads", "orders"]).optional() }),
+  validateSearch: z.object({ id: z.string().optional() }),
   loaderDeps: ({ search }) => ({ id: search.id }),
   loader: ({ context, deps }) => Promise.all([
     context.queryClient.ensureQueryData(listModels),
@@ -68,12 +68,8 @@ function Build() {
   // Reading through a connection needs the right to query databases.
   const canConnect = me.permissions.includes("databases.query");
 
-  // A preset fills the steps in for a common job; everything stays open
-  // to change.
-  const { preset } = Route.useSearch();
-  const start = useMemo(() => editing ? undefined : presetOf(preset, fdata.forecasts.find((f) => !fromOrders(f)) ?? fdata.forecasts[0]), [editing, preset, fdata]);
-  const [name, setName] = useState(editing?.name ?? start?.name ?? "");
-  const [about, setAbout] = useState(editing?.about ?? start?.about ?? "");
+  const [name, setName] = useState(editing?.name ?? "");
+  const [about, setAbout] = useState(editing?.about ?? "");
   const [source, setSource] = useState<Source>(editing?.source === "dataset" || editing?.source === "query" ? editing.source : "upload");
   const [file, setFile] = useState<CsvFile>();
   const [datasetId, setDatasetId] = useState(editing?.datasetId ?? "");
@@ -85,7 +81,7 @@ function Build() {
   const conns = useQuery({ ...listConnections, enabled: canConnect });
   const connKind = conns.data?.connections.find((c) => c.id === connId)?.kind ?? "";
   const changeQuery = (id: string, q: string) => { setConnId(id); setQuery(q); setRead(undefined); };
-  const [questions, setQuestions] = useState<Question[]>(() => start?.questions ??
+  const [questions, setQuestions] = useState<Question[]>(() =>
     (editing?.steps?.questions ?? []).map((q) => ({
       key: nextKey++, label: q.label, matches: { ...q.matches }, only: condsOf(q.onlyWhen), onlyMatch: (q.match || "all") as Match,
       by: q.solutionId ? `solution:${q.solutionId}` : q.forecastId ? `forecast:${q.forecastId}` : `model:${q.modelId}`,
@@ -96,12 +92,12 @@ function Build() {
   // Other lists whose columns join each row, by a key.
   const [joins, setJoins] = useState<Join[]>(() => joinsOf(editing?.steps?.joins ?? [], editing?.steps?.lists ?? []));
   const [showProblems, setShowProblems] = useState(false);
-  const [result, setResult] = useState<Result>(() => start?.result ?? resultOf(editing?.steps?.result));
+  const [result, setResult] = useState<Result>(() => resultOf(editing?.steps?.result));
   const [tried, setTried] = useState<TrySolutionResponse>();
   const setPlan = (p: Partial<Result>) => setResult((r) => ({ ...r, ...p }));
   const [schedule, setSchedule] = useState<Schedule>(() => {
     const sc = editing?.steps?.schedule;
-    return { every: sc?.every ?? start?.every ?? "", at: sc?.at || "06:00", weekday: sc?.weekday ?? 1, after: sc?.after ?? "", timeZone: sc?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone };
+    return { every: sc?.every ?? "", at: sc?.at || "06:00", weekday: sc?.weekday ?? 1, after: sc?.after ?? "", timeZone: sc?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone };
   });
   // A plan's people and days off can come from lists of their own.
   const savedLists = new Map((editing?.steps?.lists ?? []).map((l) => [l.name, listOf(l)]));
@@ -109,11 +105,23 @@ function Build() {
   const [offL, setOffL] = useState<ExtraList>(() => savedLists.get(daysOffListName) ?? newList(daysOffListName, "typed"));
   // More rows put under the list's, such as leads from another solution.
   const [moreL, setMoreL] = useState<ExtraList>(() => savedLists.get(moreListName) ?? newList(moreListName, "solution"));
-  const [adding, setAdding] = useState(!!editing?.steps?.adds.length || !!start?.adding);
-  const [mainKind, setMainKind] = useState(editing?.steps?.mainKind ?? start?.mainKind ?? "");
-  const [moreKind, setMoreKind] = useState(editing?.steps?.adds[0]?.kind ?? start?.moreKind ?? "");
+  const [adding, setAdding] = useState(!!editing?.steps?.adds.length);
+  const [mainKind, setMainKind] = useState(editing?.steps?.mainKind ?? "");
+  const [moreKind, setMoreKind] = useState(editing?.steps?.adds[0]?.kind ?? "");
   const moreInfo = useListColumns(adding ? moreL : undefined, []);
   const planOn = result.shape === "plan";
+  // A plan picked for a list that says whose each row is, such as a
+  // salesperson_id, takes its people from that column: nothing more to
+  // upload. Only when the plan is picked, so a saved one stays as it is.
+  const wasPlan = useRef(planOn);
+  useEffect(() => {
+    if (planOn && !wasPlan.current && !result.peopleFromRows && !result.peopleList && !result.people.some((p) => p.name.trim())) {
+      const owner = guess(listColumns, ...ownerColumns);
+      if (owner) setResult((r) => ({ ...r, peopleFromRows: true, matchColumn: r.matchColumn || owner, peopleName: r.peopleName || guess(listColumns, ...ownerNameColumns) }));
+    }
+    wasPlan.current = planOn;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planOn]);
   const listsReady = joins.every((j) => joinReady(j) || (!j.bring.length && !listReady(j.src, []))) && (!adding || listReady(moreL, [])) && (!planOn || ((!result.peopleList || listReady(peopleL, [])) && (!result.daysOffList || listReady(offL, daysOffHeader))));
 
   // The rows, as the requests send them: new ones, or the saved ones.
@@ -236,9 +244,10 @@ function Build() {
     ],
     result: {
       ...result, sums: result.sums.filter((x) => x.how === "count" || x.column), rules: result.rules.filter((r) => r.column),
-      people: planOn && result.peopleList ? [] : result.people.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim(), off: [] })),
+      people: planOn && (result.peopleList || result.peopleFromRows) ? [] : result.people.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim(), off: [] })),
       // Only a plan reads these; the other results leave them empty.
-      ...(planOn ? {} : { peopleList: "", daysOffList: "", must: "", route: false, capPerDay: 0, capColumn: "", capValue: "" }),
+      ...(planOn && result.peopleFromRows ? { peopleList: "" } : {}),
+      ...(planOn ? {} : { peopleFromRows: false, peopleList: "", daysOffList: "", must: "", route: false, capPerDay: 0, capColumn: "", capValue: "" }),
       ...(planOn && !result.route ? { lat: "", lon: "", minutesColumn: "", opens: "", closes: "" } : {}),
     },
   });
@@ -297,7 +306,7 @@ function Build() {
     : source === "dataset" ? t("Pick a table with your rows to go on.")
     : connId && query.trim() ? t("Press Read the list to go on.")
     : t("Pick a connection and write the query to go on.");
-  const peopleMissing = missing === t("Add the people who do the work.") || missing === t("Give each person the place their day starts.");
+  const peopleMissing = missing === t("Add the people who do the work.") || missing === t("Pick the column that says whose each row is, such as salesperson_id.") || missing === t("Give each person the place their day starts.");
   const needsAt = (i: number): string => {
     switch (i) {
       case 0:
@@ -749,25 +758,6 @@ function shortWhy(f: ModelFit): string {
 // The name of the list whose rows are added under the main list's.
 const moreListName = "More rows";
 
-type Preset = { name: string; about: string; questions: Question[]; result: Result; every?: string; adding?: boolean; mainKind?: string; moreKind?: string };
-
-// presetOf fills the steps in for a common job: an ordinary solution, with
-// an order forecast as its question when there is one.
-function presetOf(preset: string | undefined, forecast?: { id: string }): Preset | undefined {
-  if (!preset) return undefined;
-  const ask = (label: string): Question[] => forecast ? [{ key: nextKey++, label, by: `forecast:${forecast.id}`, matches: {} }] : [];
-  const plan = (by: string): Result => ({ ...emptyResult(), shape: "plan", by: forecast ? by : "", route: true, lat: "", lon: "", perDay: 8 });
-  switch (preset) {
-    case "visits": return { name: t("Visit plan"), about: t("a customer"), questions: ask(t("Order chance")), result: plan(t("Order chance")), every: "day" };
-    case "leads": return {
-      name: t("Visits with new leads"), about: t("a customer"), questions: ask(t("Order chance")),
-      result: { ...plan(t("Order chance")), capColumn: "Kind", capValue: "lead", capPerDay: 2 }, every: "day", adding: true, mainKind: "customer", moreKind: "lead",
-    };
-    case "orders": return { name: t("Who will order"), about: t("a customer"), questions: ask(t("Will order")), result: { ...emptyResult(), shape: "ranked", by: forecast ? t("Will order") : "" }, every: "day" };
-  }
-  return undefined;
-}
-
 // listKey says when a list changed, without its file's bytes.
 const listKey = (l: ExtraList) => JSON.stringify({ ...l, file: l.file ? `${l.file.name}:${l.file.csv.length}` : "" });
 
@@ -781,7 +771,7 @@ function resultOf(r?: SolutionResult): Result {
     people: r.people.map((p) => ({ name: p.name, match: p.match, limit: p.limit, lat: p.lat, lon: p.lon, start: p.start, end: p.end })), matchColumn: r.matchColumn, start: r.start,
     days: r.days || out.days, weekdays: r.weekdays.length ? [...r.weekdays] : out.weekdays, perDay: r.perDay || out.perDay,
     item: r.item, date: r.date, every: r.every || out.every, ahead: r.ahead || out.ahead, value: r.value, count: r.count || out.count, using: [...r.using],
-    peopleList: r.peopleList, peopleName: r.peopleName, peopleMatch: r.peopleMatch, peopleLat: r.peopleLat, peopleLon: r.peopleLon, peopleStart: r.peopleStart, peopleEnd: r.peopleEnd, peopleLimit: r.peopleLimit,
+    peopleFromRows: r.peopleFromRows, peopleList: r.peopleList, peopleName: r.peopleName, peopleMatch: r.peopleMatch, peopleLat: r.peopleLat, peopleLon: r.peopleLon, peopleStart: r.peopleStart, peopleEnd: r.peopleEnd, peopleLimit: r.peopleLimit,
     daysOffList: r.daysOffList, daysOffPerson: r.daysOffPerson, daysOffDate: r.daysOffDate, daysOffEnd: r.daysOffEnd,
     must: r.must, route: r.route, lat: r.lat, lon: r.lon, minutes: r.minutes || out.minutes, minutesColumn: r.minutesColumn, opens: r.opens, closes: r.closes, speedKmh: r.speedKmh, roadFactor: r.roadFactor,
     capColumn: r.capColumn, capValue: r.capValue, capPerDay: r.capPerDay,

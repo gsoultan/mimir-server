@@ -255,10 +255,13 @@ type SolutionResult struct {
 	PeopleLimit string `json:"people_limit,omitempty"`
 	// Days off come from a list (DaysOffList) of a person and a date, and
 	// an optional last date; a row with no person is everyone's.
-	DaysOffList   string `json:"days_off_list,omitempty"`
-	DaysOffPerson string `json:"days_off_person,omitempty"`
-	DaysOffDate   string `json:"days_off_date,omitempty"`
-	DaysOffEnd    string `json:"days_off_end,omitempty"`
+	// PeopleFromRows takes the people from the rows instead: one for each
+	// value of MatchColumn, named by the rows' PeopleName column when set.
+	PeopleFromRows bool   `json:"people_from_rows,omitempty"`
+	DaysOffList    string `json:"days_off_list,omitempty"`
+	DaysOffPerson  string `json:"days_off_person,omitempty"`
+	DaysOffDate    string `json:"days_off_date,omitempty"`
+	DaysOffEnd     string `json:"days_off_end,omitempty"`
 	// Must names a column: rows where it is yes always go in first.
 	Must string `json:"must,omitempty"`
 	// Route orders each person's day by place, the shortest drive, from

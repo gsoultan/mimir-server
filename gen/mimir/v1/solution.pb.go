@@ -1269,11 +1269,17 @@ type SolutionResult struct {
 	RoadFactor    float64 `protobuf:"fixed64,42,opt,name=road_factor,json=roadFactor,proto3" json:"road_factor,omitempty"`
 	// At most cap_per_day rows a day for one person whose cap_column is
 	// cap_value, such as 2 prospects.
-	CapColumn     string `protobuf:"bytes,46,opt,name=cap_column,json=capColumn,proto3" json:"cap_column,omitempty"`
-	CapValue      string `protobuf:"bytes,47,opt,name=cap_value,json=capValue,proto3" json:"cap_value,omitempty"`
-	CapPerDay     int32  `protobuf:"varint,48,opt,name=cap_per_day,json=capPerDay,proto3" json:"cap_per_day,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CapColumn string `protobuf:"bytes,46,opt,name=cap_column,json=capColumn,proto3" json:"cap_column,omitempty"`
+	CapValue  string `protobuf:"bytes,47,opt,name=cap_value,json=capValue,proto3" json:"cap_value,omitempty"`
+	CapPerDay int32  `protobuf:"varint,48,opt,name=cap_per_day,json=capPerDay,proto3" json:"cap_per_day,omitempty"`
+	// people_from_rows takes the people from the rows themselves instead of
+	// people or people_list: one person for each value of match_column,
+	// such as each salesperson_id, named by the rows' people_name column
+	// when it is set. Without a place to start, a plan by place starts each
+	// person's day in the middle of their rows.
+	PeopleFromRows bool `protobuf:"varint,49,opt,name=people_from_rows,json=peopleFromRows,proto3" json:"people_from_rows,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SolutionResult) Reset() {
@@ -1640,6 +1646,13 @@ func (x *SolutionResult) GetCapPerDay() int32 {
 		return x.CapPerDay
 	}
 	return 0
+}
+
+func (x *SolutionResult) GetPeopleFromRows() bool {
+	if x != nil {
+		return x.PeopleFromRows
+	}
+	return false
 }
 
 // SolutionSum is one number of a summary: how ("count", "sum", "avg",
@@ -4293,7 +4306,7 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\tquestions\x18\x01 \x03(\v2\x1a.mimir.v1.SolutionQuestionR\tquestions\x125\n" +
 	"\bcombines\x18\x02 \x03(\v2\x19.mimir.v1.SolutionCombineR\bcombines\x120\n" +
 	"\x06result\x18\x03 \x01(\v2\x18.mimir.v1.SolutionResultR\x06result\x12,\n" +
-	"\x05joins\x18\b \x03(\v2\x16.mimir.v1.SolutionJoinR\x05joins\"\xcf\n" +
+	"\x05joins\x18\b \x03(\v2\x16.mimir.v1.SolutionJoinR\x05joins\"\xf9\n" +
 	"\n" +
 	"\x0eSolutionResult\x12\x14\n" +
 	"\x05shape\x18\x01 \x01(\tR\x05shape\x12\x10\n" +
@@ -4352,7 +4365,8 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\n" +
 	"cap_column\x18. \x01(\tR\tcapColumn\x12\x1b\n" +
 	"\tcap_value\x18/ \x01(\tR\bcapValue\x12\x1e\n" +
-	"\vcap_per_day\x180 \x01(\x05R\tcapPerDay\"K\n" +
+	"\vcap_per_day\x180 \x01(\x05R\tcapPerDay\x12(\n" +
+	"\x10people_from_rows\x181 \x01(\bR\x0epeopleFromRows\"K\n" +
 	"\vSolutionSum\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03how\x18\x02 \x01(\tR\x03how\x12\x16\n" +

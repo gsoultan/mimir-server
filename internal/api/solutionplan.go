@@ -107,6 +107,12 @@ func peopleOf(r store.SolutionResult, lists map[string]extraList) (people []stor
 			return nil, nil, errShape("%s has nobody in it", l.name)
 		}
 	}
+	return withDaysOff(r, lists, people)
+}
+
+// withDaysOff gives people their days off from the days-off list.
+// warnings are for people: names in the days off nobody has.
+func withDaysOff(r store.SolutionResult, lists map[string]extraList, people []store.SolutionPerson) (_ []store.SolutionPerson, warnings []string, err error) {
 	if r.DaysOffList != "" {
 		l, ok := lists[listKey(r.DaysOffList)]
 		if !ok {
@@ -159,6 +165,71 @@ func peopleOf(r store.SolutionResult, lists map[string]extraList) (people []stor
 		slices.Sort(warnings)
 	}
 	return people, warnings, nil
+}
+
+// peopleFromRows are the people a plan or an assignment takes from its
+// own rows: one for each value of the match column, in the order they
+// first come, named by the name column when there is one. Where and when
+// their day starts and ends come from the rows' columns for them, when
+// set; without a place to start, a plan by place starts each person's day
+// in the middle of their rows.
+func (sh *shape) peopleFromRows(rows []held) []store.SolutionPerson {
+	type found struct {
+		p        store.SolutionPerson
+		lat, lon float64
+		places   int
+	}
+	var order []string
+	byValue := map[string]*found{}
+	for _, h := range rows {
+		v := strings.TrimSpace(cell(h.row, sh.match))
+		if v == "" {
+			continue
+		}
+		key := strings.ToLower(v)
+		f, ok := byValue[key]
+		if !ok {
+			f = &found{p: store.SolutionPerson{Match: v}}
+			byValue[key] = f
+			order = append(order, key)
+		}
+		f.p.Name = cmp.Or(f.p.Name, strings.TrimSpace(cell(h.row, sh.peopleName)))
+		f.p.Start = cmp.Or(f.p.Start, strings.TrimSpace(cell(h.row, sh.peopleStart)))
+		f.p.End = cmp.Or(f.p.End, strings.TrimSpace(cell(h.row, sh.peopleEnd)))
+		if f.p.Lat == 0 && f.p.Lon == 0 {
+			lat, okLat := number(cell(h.row, sh.peopleLat))
+			lon, okLon := number(cell(h.row, sh.peopleLon))
+			if okLat && okLon && onEarth(lat, lon) {
+				f.p.Lat, f.p.Lon = lat, lon
+			}
+		}
+		if sh.lat >= 0 && sh.lon >= 0 {
+			lat, okLat := number(cell(h.row, sh.lat))
+			lon, okLon := number(cell(h.row, sh.lon))
+			if okLat && okLon && onEarth(lat, lon) {
+				f.lat, f.lon, f.places = f.lat+lat, f.lon+lon, f.places+1
+			}
+		}
+	}
+	people := make([]store.SolutionPerson, 0, len(order))
+	names := map[string]int{}
+	for _, key := range order {
+		f := byValue[key]
+		f.p.Name = cmp.Or(f.p.Name, f.p.Match)
+		names[strings.ToLower(f.p.Name)]++
+		if f.places > 0 && f.p.Lat == 0 && f.p.Lon == 0 {
+			f.p.Lat, f.p.Lon = f.lat/float64(f.places), f.lon/float64(f.places)
+		}
+		people = append(people, f.p)
+	}
+	// Two people with the same name, such as two Budis, keep their value
+	// beside it so the plan tells them apart.
+	for i, p := range people {
+		if names[strings.ToLower(p.Name)] > 1 && !strings.EqualFold(p.Name, p.Match) {
+			people[i].Name = fmt.Sprintf("%s (%s)", p.Name, p.Match)
+		}
+	}
+	return people
 }
 
 // guessColumn is the first of header named like one of names, or "".
