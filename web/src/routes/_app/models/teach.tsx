@@ -904,7 +904,10 @@ function Choice({ value, icon, title, hint, children }: { value: Source; icon: R
         <div className="min-w-0 flex-1">
           <Group gap="xs">{icon}<Text fw={600}>{title}</Text></Group>
           <Text size="sm" c="dimmed">{hint}</Text>
-          <div onClick={(e) => e.stopPropagation()}>{children}</div>
+          {/* What sits inside a card, such as the SQL editor or a list,
+              keeps its own keys: the card moves to the next choice on any
+              arrow key, even one pressed in a window opened from here. */}
+          <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key.startsWith("Arrow")) e.stopPropagation(); }}>{children}</div>
         </div>
       </Group>
     </Radio.Card>

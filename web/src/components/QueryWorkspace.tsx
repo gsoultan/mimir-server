@@ -3,7 +3,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import type { EditorView } from "@codemirror/view";
 import { IconChevronDown, IconChevronRight, IconCode, IconKey, IconLink, IconLock, IconPlayerPlay, IconSearch, IconTable, IconWand, IconCheck, IconMaximize } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 
 import type { DbTable } from "../api/gen/mimir/v1/connection_pb";
 import { listConnections, listTables } from "../api/queries";
@@ -48,6 +48,17 @@ export function QueryWorkspace({ connectionId, title, names, current, start, mod
     v.dispatch(v.state.replaceSelection(text));
     v.focus();
   };
+
+  // The switch is laid out across, so only left and right flip it. Up and
+  // down mean the lines of the query: they go into the editor instead of
+  // swapping the page, which would also rewrite the SQL from the picks.
+  // A click on SQL while it's already open puts the cursor back too.
+  const keepArrows = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    if (mode === "sql") view.current?.focus();
+  };
+  const backToEditor = () => { if (mode === "sql") requestAnimationFrame(() => view.current?.focus()); };
 
   // The line between the query and its rows can be dragged.
   const drag = (e: PointerEvent<HTMLDivElement>) => {
@@ -100,7 +111,7 @@ export function QueryWorkspace({ connectionId, title, names, current, start, mod
         <Text fw={700} size="lg" ff="var(--font-display)" lh={1.2}>{t("The query")}</Text>
         <Text size="xs" c="dimmed" truncate>{title && conn ? t("For: {name} · from {connection}", { name: title, connection: conn.name }) : conn?.name}</Text>
       </div>
-      <SegmentedControl value={mode} onChange={(v) => v === "sql" ? toSql() : setMode("pick")} className="ws-mode"
+      <SegmentedControl value={mode} onChange={(v) => v === "sql" ? toSql() : setMode("pick")} className="ws-mode" onKeyDown={keepArrows} onClick={backToEditor}
         data={[{ value: "pick", label: <Group gap={6} wrap="nowrap" justify="center"><IconWand size={15} />{t("Pick")}</Group> }, { value: "sql", label: <Group gap={6} wrap="nowrap" justify="center"><IconCode size={15} />{t("SQL")}</Group> }]} />
       <Group gap="xs" wrap="nowrap" className="ws-actions">
         <Button variant="default" leftSection={<IconPlayerPlay size={15} />} disabled={!query.trim()} onClick={tryIt}
