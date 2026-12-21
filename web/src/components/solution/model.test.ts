@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { condProblem, kindOf, mathColumns, mathWordsProblem, opsFor, parseNumber, renameColumn, stepsFor, stepsOf, uniqueColumns, type Column, type DecisionStep } from "./model";
+import { condProblem, kindOf, valuePair, mathColumns, mathWordsProblem, opsFor, parseNumber, renameColumn, stepsFor, stepsOf, uniqueColumns, type Column, type DecisionStep } from "./model";
 
 describe("solution steps", () => {
   test("numbers are read as people write them", () => {
@@ -95,5 +95,21 @@ describe("column names", () => {
       { name: "likely", kind: "", values: [], from: "answer" },
     ];
     expect(uniqueColumns(cols).map((c) => `${c.from}:${c.name}`)).toEqual(["list:likely", "list:low"]);
+  });
+});
+
+describe("value suggestion", () => {
+  const ans = (name: string, kind: Column["kind"] = ""): Column => ({ name, kind, values: [], from: "answer" });
+  test("an order forecast's answer is already chance × amount", () => {
+    const p = valuePair([ans("Next order"), ans("Next order chance", "chance"), ans("Next order amount"), ans("Next order why", "words")]);
+    expect(p.chance?.name).toBe("Next order chance");
+    expect(p.amount?.name).toBe("Next order amount");
+    expect(p.already?.name).toBe("Next order");
+  });
+  test("two questions, a chance and an amount, make a value", () => {
+    const p = valuePair([ans("Will churn", "chance"), ans("Yearly revenue", "number")]);
+    expect(p.chance?.name).toBe("Will churn");
+    expect(p.amount?.name).toBe("Yearly revenue");
+    expect(p.already).toBeUndefined();
   });
 });

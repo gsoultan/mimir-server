@@ -11,7 +11,8 @@ import { z } from "zod";
 
 import { message } from "../../api/client";
 import { SettingsService, TwoFactorPolicy } from "../../api/gen/mimir/v1/settings_pb";
-import { allSettingsQueries, auditLog, databaseInfo, listTeams, settings, signInProviders, whoAmI } from "../../api/queries";
+import { allSettingsQueries, auditLog, companyDaysOff, databaseInfo, listTeams, settings, signInProviders, whoAmI } from "../../api/queries";
+import { CompanyDaysOff } from "../../components/CompanyDaysOff";
 import { AnchorLink, ButtonLink } from "../../components/links";
 import { Page } from "../../components/Page";
 import { SignInProviders } from "../../components/SignInProviders";
@@ -22,7 +23,7 @@ import { ago, bytes } from "../../lib/format";
 import { t } from "../../i18n";
 
 export const Route = createFileRoute("/_app/settings")({
-  validateSearch: z.object({ tab: z.enum(["audit", "teams", "database", "alerts", "retention", "security", "signin", "workers", "limits", "usage"]).optional() }),
+  validateSearch: z.object({ tab: z.enum(["audit", "teams", "database", "alerts", "retention", "security", "signin", "workers", "limits", "usage", "daysoff"]).optional() }),
   loader: async ({ context }) => {
     const me = await context.queryClient.ensureQueryData(whoAmI);
     // Admins run their team; the server-wide tabs are the owners'.
@@ -33,6 +34,7 @@ export const Route = createFileRoute("/_app/settings")({
       owner ? context.queryClient.ensureQueryData(databaseInfo) : null,
       owner ? context.queryClient.ensureQueryData(listTeams) : null,
       owner ? context.queryClient.ensureQueryData(signInProviders) : null,
+      owner ? context.queryClient.ensureQueryData(companyDaysOff) : null,
     ]);
   },
   component: Settings,
@@ -56,6 +58,7 @@ function Settings() {
           {owner && <>
             <Tabs.Tab value="teams">{t("Teams")}</Tabs.Tab>
             <Tabs.Tab value="database">{t("Database")}</Tabs.Tab>
+            <Tabs.Tab value="daysoff">{t("Days off")}</Tabs.Tab>
             <Tabs.Tab value="alerts">{t("Alerts")}</Tabs.Tab>
             <Tabs.Tab value="retention">{t("Log retention")}</Tabs.Tab>
             <Tabs.Tab value="security">{t("Security")}</Tabs.Tab>
@@ -69,6 +72,7 @@ function Settings() {
         {owner && <>
           <Tabs.Panel value="teams" pt={wide ? 0 : "md"}><Teams /></Tabs.Panel>
           <Tabs.Panel value="database" pt={wide ? 0 : "md"}><Database /></Tabs.Panel>
+          <Tabs.Panel value="daysoff" pt={wide ? 0 : "md"}><CompanyDaysOff /></Tabs.Panel>
           <Tabs.Panel value="alerts" pt={wide ? 0 : "md"}><Alerts /></Tabs.Panel>
           <Tabs.Panel value="retention" pt={wide ? 0 : "md"}><Retention /></Tabs.Panel>
           <Tabs.Panel value="security" pt={wide ? 0 : "md"}><SecurityPolicy /></Tabs.Panel>

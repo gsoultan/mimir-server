@@ -113,25 +113,19 @@ func peopleOf(r store.SolutionResult, lists map[string]extraList) (people []stor
 // withDaysOff gives people their days off from the days-off list.
 // warnings are for people: names in the days off nobody has.
 func withDaysOff(r store.SolutionResult, lists map[string]extraList, people []store.SolutionPerson) (_ []store.SolutionPerson, warnings []string, err error) {
-	if r.DaysOffList != "" {
-		l, ok := lists[listKey(r.DaysOffList)]
-		if !ok {
-			return nil, nil, errShape("There's no list called %q for the days off", r.DaysOffList)
+	// A day off names its person by name, or by the value they take rows
+	// with, such as their salesperson_id.
+	byName := map[string]int{}
+	for i, p := range people {
+		if m := strings.ToLower(strings.TrimSpace(p.Match)); m != "" && !strings.ContainsAny(m, ",;") {
+			byName[m] = i
 		}
-		cDate := l.col(cmp.Or(r.DaysOffDate, guessColumn(l.header, "date", "day_off", "start_date", "from", "leave_date")))
-		if cDate < 0 {
-			return nil, nil, errShape("Pick the column of %s with each day off's date", l.name)
-		}
-		cWho := l.col(cmp.Or(r.DaysOffPerson, guessColumn(l.header, "person", "name", "salesperson", "employee", "who")))
-		cEnd := l.col(cmp.Or(r.DaysOffEnd, guessColumn(l.header, "end", "end_date", "to", "until", "last_day")))
-		if r.DaysOffPerson != "" && cWho < 0 {
-			return nil, nil, errShape("%s has no column called %q", l.name, r.DaysOffPerson)
-		}
-		byName := map[string]int{}
-		for i, p := range people {
-			byName[strings.ToLower(strings.TrimSpace(p.Name))] = i
-		}
-		unknown := map[string]bool{}
+	}
+	for i, p := range people {
+		byName[strings.ToLower(strings.TrimSpace(p.Name))] = i
+	}
+	unknown := map[string]bool{}
+	add := func(l extraList, cDate, cWho, cEnd int, tell bool) {
 		for _, row := range l.rows {
 			from, ok := arch.ParseDate(cell(row, cDate))
 			if !ok {
@@ -154,16 +148,39 @@ func withDaysOff(r store.SolutionResult, lists map[string]extraList, people []st
 			}
 			i, ok := byName[strings.ToLower(who)]
 			if !ok {
-				unknown[who] = true
+				// The company's days off name people of every plan; one
+				// not in this plan is no news.
+				if tell {
+					unknown[who] = true
+				}
 				continue
 			}
 			people[i].Off = append(people[i].Off, dates...)
 		}
-		for who := range unknown {
-			warnings = append(warnings, fmt.Sprintf("%s has days off but isn't among the people", who))
-		}
-		slices.Sort(warnings)
 	}
+	if r.DaysOffList != "" {
+		l, ok := lists[listKey(r.DaysOffList)]
+		if !ok {
+			return nil, nil, errShape("There's no list called %q for the days off", r.DaysOffList)
+		}
+		cDate := l.col(cmp.Or(r.DaysOffDate, guessColumn(l.header, "date", "day_off", "start_date", "from", "leave_date")))
+		if cDate < 0 {
+			return nil, nil, errShape("Pick the column of %s with each day off's date", l.name)
+		}
+		cWho := l.col(cmp.Or(r.DaysOffPerson, guessColumn(l.header, "person", "name", "salesperson", "employee", "who")))
+		cEnd := l.col(cmp.Or(r.DaysOffEnd, guessColumn(l.header, "end", "end_date", "to", "until", "last_day")))
+		if r.DaysOffPerson != "" && cWho < 0 {
+			return nil, nil, errShape("%s has no column called %q", l.name, r.DaysOffPerson)
+		}
+		add(l, cDate, cWho, cEnd, true)
+	}
+	if l, ok := lists[listKey(companyDaysOffName)]; ok && !r.IgnoreCompanyDaysOff {
+		add(l, 1, 0, 2, false)
+	}
+	for who := range unknown {
+		warnings = append(warnings, fmt.Sprintf("%s has days off but isn't among the people", who))
+	}
+	slices.Sort(warnings)
 	return people, warnings, nil
 }
 
@@ -171,14 +188,9 @@ func withDaysOff(r store.SolutionResult, lists map[string]extraList, people []st
 // own rows: one for each value of the match column, in the order they
 // first come, named by the name column when there is one. Where and when
 // their day starts and ends come from the rows' columns for them, when
-// set; without a place to start, a plan by place starts each person's day
-// in the middle of their rows.
+// set.
 func (sh *shape) peopleFromRows(rows []held) []store.SolutionPerson {
-	type found struct {
-		p        store.SolutionPerson
-		lat, lon float64
-		places   int
-	}
+	type found struct{ p store.SolutionPerson }
 	var order []string
 	byValue := map[string]*found{}
 	for _, h := range rows {
@@ -203,13 +215,6 @@ func (sh *shape) peopleFromRows(rows []held) []store.SolutionPerson {
 				f.p.Lat, f.p.Lon = lat, lon
 			}
 		}
-		if sh.lat >= 0 && sh.lon >= 0 {
-			lat, okLat := number(cell(h.row, sh.lat))
-			lon, okLon := number(cell(h.row, sh.lon))
-			if okLat && okLon && onEarth(lat, lon) {
-				f.lat, f.lon, f.places = f.lat+lat, f.lon+lon, f.places+1
-			}
-		}
 	}
 	people := make([]store.SolutionPerson, 0, len(order))
 	names := map[string]int{}
@@ -217,9 +222,6 @@ func (sh *shape) peopleFromRows(rows []held) []store.SolutionPerson {
 		f := byValue[key]
 		f.p.Name = cmp.Or(f.p.Name, f.p.Match)
 		names[strings.ToLower(f.p.Name)]++
-		if f.places > 0 && f.p.Lat == 0 && f.p.Lon == 0 {
-			f.p.Lat, f.p.Lon = f.lat/float64(f.places), f.lon/float64(f.places)
-		}
 		people = append(people, f.p)
 	}
 	// Two people with the same name, such as two Budis, keep their value
@@ -230,6 +232,26 @@ func (sh *shape) peopleFromRows(rows []held) []store.SolutionPerson {
 		}
 	}
 	return people
+}
+
+// middleOf is the middle of the places of the rows p may take, and
+// whether any of them has a place.
+func (sh *shape) middleOf(p store.SolutionPerson, rows []held) (lat, lon float64, ok bool) {
+	n := 0
+	for _, h := range rows {
+		if !sh.takes(p, h.row) {
+			continue
+		}
+		la, okLa := number(cell(h.row, sh.lat))
+		lo, okLo := number(cell(h.row, sh.lon))
+		if okLa && okLo && onEarth(la, lo) {
+			lat, lon, n = lat+la, lon+lo, n+1
+		}
+	}
+	if n == 0 {
+		return 0, 0, false
+	}
+	return lat / float64(n), lon / float64(n), true
 }
 
 // guessColumn is the first of header named like one of names, or "".
@@ -411,7 +433,14 @@ func (sh *shape) planByPlace(rows []held, days []string) (shaped, error) {
 	}
 	for i, p := range sh.people {
 		if !onEarth(p.Lat, p.Lon) {
-			return shaped{}, errShape("%s needs a place to start the day: give their latitude and longitude", p.Name)
+			// Without a place to start, the day starts in the middle of
+			// the rows they may take.
+			lat, lon, ok := sh.middleOf(p, rows)
+			if !ok {
+				return shaped{}, errShape("%s needs a place to start the day: give their latitude and longitude", p.Name)
+			}
+			sh.people[i].Lat, sh.people[i].Lon = lat, lon
+			p = sh.people[i]
 		}
 		sp := visit.Salesperson{ID: strconv.Itoa(i), Name: p.Name, Lat: p.Lat, Lon: p.Lon, MaxVisits: sh.r.PerDay}
 		if p.Start != "" || p.End != "" {

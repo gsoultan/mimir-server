@@ -75,6 +75,12 @@ const (
 	// SettingsServiceUpdateAutoUpdatesProcedure is the fully-qualified name of the SettingsService's
 	// UpdateAutoUpdates RPC.
 	SettingsServiceUpdateAutoUpdatesProcedure = "/mimir.v1.SettingsService/UpdateAutoUpdates"
+	// SettingsServiceGetCompanyDaysOffProcedure is the fully-qualified name of the SettingsService's
+	// GetCompanyDaysOff RPC.
+	SettingsServiceGetCompanyDaysOffProcedure = "/mimir.v1.SettingsService/GetCompanyDaysOff"
+	// SettingsServiceUpdateCompanyDaysOffProcedure is the fully-qualified name of the SettingsService's
+	// UpdateCompanyDaysOff RPC.
+	SettingsServiceUpdateCompanyDaysOffProcedure = "/mimir.v1.SettingsService/UpdateCompanyDaysOff"
 )
 
 // SettingsServiceClient is a client for the mimir.v1.SettingsService service.
@@ -107,6 +113,13 @@ type SettingsServiceClient interface {
 	InstallUpdate(context.Context, *connect.Request[v1.InstallUpdateRequest]) (*connect.Response[v1.InstallUpdateResponse], error)
 	// UpdateAutoUpdates turns automatic updates on or off.
 	UpdateAutoUpdates(context.Context, *connect.Request[v1.UpdateAutoUpdatesRequest]) (*connect.Response[v1.UpdateAutoUpdatesResponse], error)
+	// GetCompanyDaysOff is the company's days off, read now: public
+	// holidays and leave that every plan and every forecast uses unless it
+	// has its own. Anyone who can read models may see them.
+	GetCompanyDaysOff(context.Context, *connect.Request[v1.GetCompanyDaysOffRequest]) (*connect.Response[v1.GetCompanyDaysOffResponse], error)
+	// UpdateCompanyDaysOff keeps where the company's days off come from: a
+	// file, a query read fresh each time, or none.
+	UpdateCompanyDaysOff(context.Context, *connect.Request[v1.UpdateCompanyDaysOffRequest]) (*connect.Response[v1.UpdateCompanyDaysOffResponse], error)
 }
 
 // NewSettingsServiceClient constructs a client for the mimir.v1.SettingsService service. By
@@ -209,25 +222,40 @@ func NewSettingsServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(settingsServiceMethods.ByName("UpdateAutoUpdates")),
 			connect.WithClientOptions(opts...),
 		),
+		getCompanyDaysOff: connect.NewClient[v1.GetCompanyDaysOffRequest, v1.GetCompanyDaysOffResponse](
+			httpClient,
+			baseURL+SettingsServiceGetCompanyDaysOffProcedure,
+			connect.WithSchema(settingsServiceMethods.ByName("GetCompanyDaysOff")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		updateCompanyDaysOff: connect.NewClient[v1.UpdateCompanyDaysOffRequest, v1.UpdateCompanyDaysOffResponse](
+			httpClient,
+			baseURL+SettingsServiceUpdateCompanyDaysOffProcedure,
+			connect.WithSchema(settingsServiceMethods.ByName("UpdateCompanyDaysOff")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // settingsServiceClient implements SettingsServiceClient.
 type settingsServiceClient struct {
-	getSettings       *connect.Client[v1.GetSettingsRequest, v1.GetSettingsResponse]
-	updateAlerts      *connect.Client[v1.UpdateAlertsRequest, v1.UpdateAlertsResponse]
-	sendTestAlert     *connect.Client[v1.SendTestAlertRequest, v1.SendTestAlertResponse]
-	updateRetention   *connect.Client[v1.UpdateRetentionRequest, v1.UpdateRetentionResponse]
-	updateSecurity    *connect.Client[v1.UpdateSecurityRequest, v1.UpdateSecurityResponse]
-	updateLimits      *connect.Client[v1.UpdateLimitsRequest, v1.UpdateLimitsResponse]
-	updateTraining    *connect.Client[v1.UpdateTrainingRequest, v1.UpdateTrainingResponse]
-	getUsage          *connect.Client[v1.GetUsageRequest, v1.GetUsageResponse]
-	getDatabaseInfo   *connect.Client[v1.GetDatabaseInfoRequest, v1.GetDatabaseInfoResponse]
-	getAbout          *connect.Client[v1.GetAboutRequest, v1.GetAboutResponse]
-	getUpdates        *connect.Client[v1.GetUpdatesRequest, v1.GetUpdatesResponse]
-	checkForUpdates   *connect.Client[v1.CheckForUpdatesRequest, v1.CheckForUpdatesResponse]
-	installUpdate     *connect.Client[v1.InstallUpdateRequest, v1.InstallUpdateResponse]
-	updateAutoUpdates *connect.Client[v1.UpdateAutoUpdatesRequest, v1.UpdateAutoUpdatesResponse]
+	getSettings          *connect.Client[v1.GetSettingsRequest, v1.GetSettingsResponse]
+	updateAlerts         *connect.Client[v1.UpdateAlertsRequest, v1.UpdateAlertsResponse]
+	sendTestAlert        *connect.Client[v1.SendTestAlertRequest, v1.SendTestAlertResponse]
+	updateRetention      *connect.Client[v1.UpdateRetentionRequest, v1.UpdateRetentionResponse]
+	updateSecurity       *connect.Client[v1.UpdateSecurityRequest, v1.UpdateSecurityResponse]
+	updateLimits         *connect.Client[v1.UpdateLimitsRequest, v1.UpdateLimitsResponse]
+	updateTraining       *connect.Client[v1.UpdateTrainingRequest, v1.UpdateTrainingResponse]
+	getUsage             *connect.Client[v1.GetUsageRequest, v1.GetUsageResponse]
+	getDatabaseInfo      *connect.Client[v1.GetDatabaseInfoRequest, v1.GetDatabaseInfoResponse]
+	getAbout             *connect.Client[v1.GetAboutRequest, v1.GetAboutResponse]
+	getUpdates           *connect.Client[v1.GetUpdatesRequest, v1.GetUpdatesResponse]
+	checkForUpdates      *connect.Client[v1.CheckForUpdatesRequest, v1.CheckForUpdatesResponse]
+	installUpdate        *connect.Client[v1.InstallUpdateRequest, v1.InstallUpdateResponse]
+	updateAutoUpdates    *connect.Client[v1.UpdateAutoUpdatesRequest, v1.UpdateAutoUpdatesResponse]
+	getCompanyDaysOff    *connect.Client[v1.GetCompanyDaysOffRequest, v1.GetCompanyDaysOffResponse]
+	updateCompanyDaysOff *connect.Client[v1.UpdateCompanyDaysOffRequest, v1.UpdateCompanyDaysOffResponse]
 }
 
 // GetSettings calls mimir.v1.SettingsService.GetSettings.
@@ -300,6 +328,16 @@ func (c *settingsServiceClient) UpdateAutoUpdates(ctx context.Context, req *conn
 	return c.updateAutoUpdates.CallUnary(ctx, req)
 }
 
+// GetCompanyDaysOff calls mimir.v1.SettingsService.GetCompanyDaysOff.
+func (c *settingsServiceClient) GetCompanyDaysOff(ctx context.Context, req *connect.Request[v1.GetCompanyDaysOffRequest]) (*connect.Response[v1.GetCompanyDaysOffResponse], error) {
+	return c.getCompanyDaysOff.CallUnary(ctx, req)
+}
+
+// UpdateCompanyDaysOff calls mimir.v1.SettingsService.UpdateCompanyDaysOff.
+func (c *settingsServiceClient) UpdateCompanyDaysOff(ctx context.Context, req *connect.Request[v1.UpdateCompanyDaysOffRequest]) (*connect.Response[v1.UpdateCompanyDaysOffResponse], error) {
+	return c.updateCompanyDaysOff.CallUnary(ctx, req)
+}
+
 // SettingsServiceHandler is an implementation of the mimir.v1.SettingsService service.
 type SettingsServiceHandler interface {
 	GetSettings(context.Context, *connect.Request[v1.GetSettingsRequest]) (*connect.Response[v1.GetSettingsResponse], error)
@@ -330,6 +368,13 @@ type SettingsServiceHandler interface {
 	InstallUpdate(context.Context, *connect.Request[v1.InstallUpdateRequest]) (*connect.Response[v1.InstallUpdateResponse], error)
 	// UpdateAutoUpdates turns automatic updates on or off.
 	UpdateAutoUpdates(context.Context, *connect.Request[v1.UpdateAutoUpdatesRequest]) (*connect.Response[v1.UpdateAutoUpdatesResponse], error)
+	// GetCompanyDaysOff is the company's days off, read now: public
+	// holidays and leave that every plan and every forecast uses unless it
+	// has its own. Anyone who can read models may see them.
+	GetCompanyDaysOff(context.Context, *connect.Request[v1.GetCompanyDaysOffRequest]) (*connect.Response[v1.GetCompanyDaysOffResponse], error)
+	// UpdateCompanyDaysOff keeps where the company's days off come from: a
+	// file, a query read fresh each time, or none.
+	UpdateCompanyDaysOff(context.Context, *connect.Request[v1.UpdateCompanyDaysOffRequest]) (*connect.Response[v1.UpdateCompanyDaysOffResponse], error)
 }
 
 // NewSettingsServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -428,6 +473,19 @@ func NewSettingsServiceHandler(svc SettingsServiceHandler, opts ...connect.Handl
 		connect.WithSchema(settingsServiceMethods.ByName("UpdateAutoUpdates")),
 		connect.WithHandlerOptions(opts...),
 	)
+	settingsServiceGetCompanyDaysOffHandler := connect.NewUnaryHandler(
+		SettingsServiceGetCompanyDaysOffProcedure,
+		svc.GetCompanyDaysOff,
+		connect.WithSchema(settingsServiceMethods.ByName("GetCompanyDaysOff")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	settingsServiceUpdateCompanyDaysOffHandler := connect.NewUnaryHandler(
+		SettingsServiceUpdateCompanyDaysOffProcedure,
+		svc.UpdateCompanyDaysOff,
+		connect.WithSchema(settingsServiceMethods.ByName("UpdateCompanyDaysOff")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.SettingsService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case SettingsServiceGetSettingsProcedure:
@@ -458,6 +516,10 @@ func NewSettingsServiceHandler(svc SettingsServiceHandler, opts ...connect.Handl
 			settingsServiceInstallUpdateHandler.ServeHTTP(w, r)
 		case SettingsServiceUpdateAutoUpdatesProcedure:
 			settingsServiceUpdateAutoUpdatesHandler.ServeHTTP(w, r)
+		case SettingsServiceGetCompanyDaysOffProcedure:
+			settingsServiceGetCompanyDaysOffHandler.ServeHTTP(w, r)
+		case SettingsServiceUpdateCompanyDaysOffProcedure:
+			settingsServiceUpdateCompanyDaysOffHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -521,4 +583,12 @@ func (UnimplementedSettingsServiceHandler) InstallUpdate(context.Context, *conne
 
 func (UnimplementedSettingsServiceHandler) UpdateAutoUpdates(context.Context, *connect.Request[v1.UpdateAutoUpdatesRequest]) (*connect.Response[v1.UpdateAutoUpdatesResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SettingsService.UpdateAutoUpdates is not implemented"))
+}
+
+func (UnimplementedSettingsServiceHandler) GetCompanyDaysOff(context.Context, *connect.Request[v1.GetCompanyDaysOffRequest]) (*connect.Response[v1.GetCompanyDaysOffResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SettingsService.GetCompanyDaysOff is not implemented"))
+}
+
+func (UnimplementedSettingsServiceHandler) UpdateCompanyDaysOff(context.Context, *connect.Request[v1.UpdateCompanyDaysOffRequest]) (*connect.Response[v1.UpdateCompanyDaysOffResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.SettingsService.UpdateCompanyDaysOff is not implemented"))
 }

@@ -168,7 +168,7 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 	h, err := readRecent(orders, visits, promos, fc.HistoryMonths)
 	if err == nil {
 		h.Look = lookOf(fc)
-		err = addDaysOff(h, daysOff, dq != "")
+		err = s.addDaysOff(ctx, h, daysOff, dq != "")
 	}
 	if err != nil {
 		return nil, invalid("%s.", capital(err.Error()))
@@ -403,7 +403,7 @@ func (s *Service) RenewVisitForecast(ctx context.Context, req *connect.Request[m
 		if err == nil {
 			h.Look = lookOf(fc)
 			daysOff, _ := os.ReadFile(s.store.VisitForecastDaysOffPath(fc.ID)) // the days off, if any
-			err = addDaysOff(h, daysOff, false)
+			err = s.addDaysOff(ctx, h, daysOff, false)
 		}
 		if err != nil {
 			return nil, invalid("%s.", capital(err.Error()))
@@ -533,7 +533,7 @@ func (s *Service) forecastHistory(ctx context.Context, fc store.VisitForecast) (
 	h, err := readRecent(orders, visits, promos, fc.HistoryMonths)
 	if err == nil {
 		h.Look = lookOf(fc)
-		err = addDaysOff(h, daysOff, fc.DaysOffQuery != "")
+		err = s.addDaysOff(ctx, h, daysOff, fc.DaysOffQuery != "")
 	}
 	if err != nil {
 		return nil, capital(err.Error()) + "."
@@ -543,11 +543,14 @@ func (s *Service) forecastHistory(ctx context.Context, fc store.VisitForecast) (
 
 // addDaysOff gives h the days-off list b, when there is one. A query
 // that gives no rows is still a days-off list, of none: the forecast was
-// taught to read them.
-func addDaysOff(h *forecast.History, b []byte, asked bool) error {
+// taught to read them. A forecast with no days off of its own takes the
+// company's, from Settings.
+func (s *Service) addDaysOff(ctx context.Context, h *forecast.History, b []byte, asked bool) error {
 	if len(b) == 0 {
 		if asked {
 			h.SetDaysOff([]forecast.DayOff{})
+		} else if ds := s.companyDaysOffNow(ctx); len(ds) > 0 {
+			h.SetDaysOff(ds)
 		}
 		return nil
 	}

@@ -339,9 +339,13 @@ message SolutionResult {
   // people_from_rows takes the people from the rows themselves instead of
   // people or people_list: one person for each value of match_column,
   // such as each salesperson_id, named by the rows' people_name column
-  // when it is set. Without a place to start, a plan by place starts each
-  // person's day in the middle of their rows.
+  // when it is set. A plan by place starts the day of anyone without a
+  // place to start in the middle of the rows they take.
   bool people_from_rows = 49;
+  // ignore_company_days_off plans without the company's days off; by
+  // default a plan skips them for everyone, or for the person a day off
+  // names (by name or by the value they take rows with).
+  bool ignore_company_days_off = 50;
 }
 
 // SolutionSum is one number of a summary: how ("count", "sum", "avg",

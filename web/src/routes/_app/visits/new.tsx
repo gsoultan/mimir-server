@@ -441,11 +441,12 @@ function NewVisitPlan() {
               <Text size="xs" c="dimmed">{t("Holidays nobody works, and leave for one salesperson when the row has a salesperson_id. Nobody is planned on them.")}</Text>
             </div>
             <SegmentedControl value={daysOffFrom} onChange={(v) => { setDaysOffFrom(v); changed(); }} data={[
-              { value: "", label: t("None") },
+              { value: "", label: t("The company's") },
               ...(forecastId ? [{ value: "forecast", label: t("From the sales forecast") }] : []),
               ...(usesDB ? [{ value: "query", label: t("Same database") }] : []),
               { value: "upload", label: t("A file") },
             ]} />
+            {daysOffFrom === "" && <Text size="xs" c="dimmed">{t("The company's days off from Settings, if any are set.")}</Text>}
             {daysOffFrom === "forecast" && !forecastHasDaysOff && (
               <Alert color="orange" icon={<IconAlertCircle />}>{t("This sales forecast has no days off. Add them to the forecast, or give them here as a file.")}</Alert>
             )}

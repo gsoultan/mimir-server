@@ -192,6 +192,271 @@ func (UpdateBlock) EnumDescriptor() ([]byte, []int) {
 	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{2}
 }
 
+// CompanyDaysOff is where the company's days off come from. source is ""
+// for none, "upload" for csv (date, end_date, salesperson_id, name), or
+// "query" for query read through connection_id each time it is used.
+type CompanyDaysOff struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Source        string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	Csv           []byte                 `protobuf:"bytes,2,opt,name=csv,proto3" json:"csv,omitempty"`
+	ConnectionId  string                 `protobuf:"bytes,3,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	Query         string                 `protobuf:"bytes,4,opt,name=query,proto3" json:"query,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompanyDaysOff) Reset() {
+	*x = CompanyDaysOff{}
+	mi := &file_mimir_v1_settings_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompanyDaysOff) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompanyDaysOff) ProtoMessage() {}
+
+func (x *CompanyDaysOff) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_settings_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompanyDaysOff.ProtoReflect.Descriptor instead.
+func (*CompanyDaysOff) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *CompanyDaysOff) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *CompanyDaysOff) GetCsv() []byte {
+	if x != nil {
+		return x.Csv
+	}
+	return nil
+}
+
+func (x *CompanyDaysOff) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return ""
+}
+
+func (x *CompanyDaysOff) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+type GetCompanyDaysOffRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetCompanyDaysOffRequest) Reset() {
+	*x = GetCompanyDaysOffRequest{}
+	mi := &file_mimir_v1_settings_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetCompanyDaysOffRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetCompanyDaysOffRequest) ProtoMessage() {}
+
+func (x *GetCompanyDaysOffRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_settings_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetCompanyDaysOffRequest.ProtoReflect.Descriptor instead.
+func (*GetCompanyDaysOffRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{1}
+}
+
+// days are the days off read now; problem says, for people, why they
+// can't be read.
+type GetCompanyDaysOffResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DaysOff       *CompanyDaysOff        `protobuf:"bytes,1,opt,name=days_off,json=daysOff,proto3" json:"days_off,omitempty"`
+	Days          []*DayOff              `protobuf:"bytes,2,rep,name=days,proto3" json:"days,omitempty"`
+	Problem       string                 `protobuf:"bytes,3,opt,name=problem,proto3" json:"problem,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetCompanyDaysOffResponse) Reset() {
+	*x = GetCompanyDaysOffResponse{}
+	mi := &file_mimir_v1_settings_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetCompanyDaysOffResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetCompanyDaysOffResponse) ProtoMessage() {}
+
+func (x *GetCompanyDaysOffResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_settings_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetCompanyDaysOffResponse.ProtoReflect.Descriptor instead.
+func (*GetCompanyDaysOffResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *GetCompanyDaysOffResponse) GetDaysOff() *CompanyDaysOff {
+	if x != nil {
+		return x.DaysOff
+	}
+	return nil
+}
+
+func (x *GetCompanyDaysOffResponse) GetDays() []*DayOff {
+	if x != nil {
+		return x.Days
+	}
+	return nil
+}
+
+func (x *GetCompanyDaysOffResponse) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
+type UpdateCompanyDaysOffRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DaysOff       *CompanyDaysOff        `protobuf:"bytes,1,opt,name=days_off,json=daysOff,proto3" json:"days_off,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateCompanyDaysOffRequest) Reset() {
+	*x = UpdateCompanyDaysOffRequest{}
+	mi := &file_mimir_v1_settings_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateCompanyDaysOffRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateCompanyDaysOffRequest) ProtoMessage() {}
+
+func (x *UpdateCompanyDaysOffRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_settings_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateCompanyDaysOffRequest.ProtoReflect.Descriptor instead.
+func (*UpdateCompanyDaysOffRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *UpdateCompanyDaysOffRequest) GetDaysOff() *CompanyDaysOff {
+	if x != nil {
+		return x.DaysOff
+	}
+	return nil
+}
+
+type UpdateCompanyDaysOffResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DaysOff       *CompanyDaysOff        `protobuf:"bytes,1,opt,name=days_off,json=daysOff,proto3" json:"days_off,omitempty"`
+	Days          []*DayOff              `protobuf:"bytes,2,rep,name=days,proto3" json:"days,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateCompanyDaysOffResponse) Reset() {
+	*x = UpdateCompanyDaysOffResponse{}
+	mi := &file_mimir_v1_settings_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateCompanyDaysOffResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateCompanyDaysOffResponse) ProtoMessage() {}
+
+func (x *UpdateCompanyDaysOffResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_settings_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateCompanyDaysOffResponse.ProtoReflect.Descriptor instead.
+func (*UpdateCompanyDaysOffResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *UpdateCompanyDaysOffResponse) GetDaysOff() *CompanyDaysOff {
+	if x != nil {
+		return x.DaysOff
+	}
+	return nil
+}
+
+func (x *UpdateCompanyDaysOffResponse) GetDays() []*DayOff {
+	if x != nil {
+		return x.Days
+	}
+	return nil
+}
+
 // EmailAlerts sends alerts through an SMTP server. The password is never
 // returned; password_set says whether one is stored.
 type EmailAlerts struct {
@@ -211,7 +476,7 @@ type EmailAlerts struct {
 
 func (x *EmailAlerts) Reset() {
 	*x = EmailAlerts{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[0]
+	mi := &file_mimir_v1_settings_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -223,7 +488,7 @@ func (x *EmailAlerts) String() string {
 func (*EmailAlerts) ProtoMessage() {}
 
 func (x *EmailAlerts) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[0]
+	mi := &file_mimir_v1_settings_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -236,7 +501,7 @@ func (x *EmailAlerts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EmailAlerts.ProtoReflect.Descriptor instead.
 func (*EmailAlerts) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{0}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *EmailAlerts) GetEnabled() bool {
@@ -310,7 +575,7 @@ type TelegramAlerts struct {
 
 func (x *TelegramAlerts) Reset() {
 	*x = TelegramAlerts{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[1]
+	mi := &file_mimir_v1_settings_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -322,7 +587,7 @@ func (x *TelegramAlerts) String() string {
 func (*TelegramAlerts) ProtoMessage() {}
 
 func (x *TelegramAlerts) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[1]
+	mi := &file_mimir_v1_settings_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -335,7 +600,7 @@ func (x *TelegramAlerts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramAlerts.ProtoReflect.Descriptor instead.
 func (*TelegramAlerts) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{1}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *TelegramAlerts) GetEnabled() bool {
@@ -378,7 +643,7 @@ type Retention struct {
 
 func (x *Retention) Reset() {
 	*x = Retention{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[2]
+	mi := &file_mimir_v1_settings_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -390,7 +655,7 @@ func (x *Retention) String() string {
 func (*Retention) ProtoMessage() {}
 
 func (x *Retention) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[2]
+	mi := &file_mimir_v1_settings_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -403,7 +668,7 @@ func (x *Retention) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Retention.ProtoReflect.Descriptor instead.
 func (*Retention) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{2}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Retention) GetAuditDays() int32 {
@@ -428,7 +693,7 @@ type GetSettingsRequest struct {
 
 func (x *GetSettingsRequest) Reset() {
 	*x = GetSettingsRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[3]
+	mi := &file_mimir_v1_settings_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -440,7 +705,7 @@ func (x *GetSettingsRequest) String() string {
 func (*GetSettingsRequest) ProtoMessage() {}
 
 func (x *GetSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[3]
+	mi := &file_mimir_v1_settings_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -453,7 +718,7 @@ func (x *GetSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSettingsRequest.ProtoReflect.Descriptor instead.
 func (*GetSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{3}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{8}
 }
 
 type GetSettingsResponse struct {
@@ -470,7 +735,7 @@ type GetSettingsResponse struct {
 
 func (x *GetSettingsResponse) Reset() {
 	*x = GetSettingsResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[4]
+	mi := &file_mimir_v1_settings_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -482,7 +747,7 @@ func (x *GetSettingsResponse) String() string {
 func (*GetSettingsResponse) ProtoMessage() {}
 
 func (x *GetSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[4]
+	mi := &file_mimir_v1_settings_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -495,7 +760,7 @@ func (x *GetSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSettingsResponse.ProtoReflect.Descriptor instead.
 func (*GetSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{4}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GetSettingsResponse) GetEmail() *EmailAlerts {
@@ -560,7 +825,7 @@ type Training struct {
 
 func (x *Training) Reset() {
 	*x = Training{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[5]
+	mi := &file_mimir_v1_settings_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -572,7 +837,7 @@ func (x *Training) String() string {
 func (*Training) ProtoMessage() {}
 
 func (x *Training) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[5]
+	mi := &file_mimir_v1_settings_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -585,7 +850,7 @@ func (x *Training) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Training.ProtoReflect.Descriptor instead.
 func (*Training) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{5}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Training) GetTrainHere() bool {
@@ -620,7 +885,7 @@ type UpdateTrainingRequest struct {
 
 func (x *UpdateTrainingRequest) Reset() {
 	*x = UpdateTrainingRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[6]
+	mi := &file_mimir_v1_settings_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -632,7 +897,7 @@ func (x *UpdateTrainingRequest) String() string {
 func (*UpdateTrainingRequest) ProtoMessage() {}
 
 func (x *UpdateTrainingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[6]
+	mi := &file_mimir_v1_settings_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -645,7 +910,7 @@ func (x *UpdateTrainingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTrainingRequest.ProtoReflect.Descriptor instead.
 func (*UpdateTrainingRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{6}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *UpdateTrainingRequest) GetTrainHere() bool {
@@ -671,7 +936,7 @@ type UpdateTrainingResponse struct {
 
 func (x *UpdateTrainingResponse) Reset() {
 	*x = UpdateTrainingResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[7]
+	mi := &file_mimir_v1_settings_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -683,7 +948,7 @@ func (x *UpdateTrainingResponse) String() string {
 func (*UpdateTrainingResponse) ProtoMessage() {}
 
 func (x *UpdateTrainingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[7]
+	mi := &file_mimir_v1_settings_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -696,7 +961,7 @@ func (x *UpdateTrainingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTrainingResponse.ProtoReflect.Descriptor instead.
 func (*UpdateTrainingResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{7}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *UpdateTrainingResponse) GetTraining() *Training {
@@ -723,7 +988,7 @@ type Limits struct {
 
 func (x *Limits) Reset() {
 	*x = Limits{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[8]
+	mi := &file_mimir_v1_settings_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -735,7 +1000,7 @@ func (x *Limits) String() string {
 func (*Limits) ProtoMessage() {}
 
 func (x *Limits) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[8]
+	mi := &file_mimir_v1_settings_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -748,7 +1013,7 @@ func (x *Limits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Limits.ProtoReflect.Descriptor instead.
 func (*Limits) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{8}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Limits) GetPredictionsPerMinute() int32 {
@@ -781,7 +1046,7 @@ type UpdateLimitsRequest struct {
 
 func (x *UpdateLimitsRequest) Reset() {
 	*x = UpdateLimitsRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[9]
+	mi := &file_mimir_v1_settings_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -793,7 +1058,7 @@ func (x *UpdateLimitsRequest) String() string {
 func (*UpdateLimitsRequest) ProtoMessage() {}
 
 func (x *UpdateLimitsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[9]
+	mi := &file_mimir_v1_settings_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -806,7 +1071,7 @@ func (x *UpdateLimitsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateLimitsRequest.ProtoReflect.Descriptor instead.
 func (*UpdateLimitsRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{9}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *UpdateLimitsRequest) GetLimits() *Limits {
@@ -825,7 +1090,7 @@ type UpdateLimitsResponse struct {
 
 func (x *UpdateLimitsResponse) Reset() {
 	*x = UpdateLimitsResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[10]
+	mi := &file_mimir_v1_settings_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -837,7 +1102,7 @@ func (x *UpdateLimitsResponse) String() string {
 func (*UpdateLimitsResponse) ProtoMessage() {}
 
 func (x *UpdateLimitsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[10]
+	mi := &file_mimir_v1_settings_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -850,7 +1115,7 @@ func (x *UpdateLimitsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateLimitsResponse.ProtoReflect.Descriptor instead.
 func (*UpdateLimitsResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{10}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *UpdateLimitsResponse) GetLimits() *Limits {
@@ -870,7 +1135,7 @@ type GetUsageRequest struct {
 
 func (x *GetUsageRequest) Reset() {
 	*x = GetUsageRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[11]
+	mi := &file_mimir_v1_settings_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -882,7 +1147,7 @@ func (x *GetUsageRequest) String() string {
 func (*GetUsageRequest) ProtoMessage() {}
 
 func (x *GetUsageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[11]
+	mi := &file_mimir_v1_settings_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -895,7 +1160,7 @@ func (x *GetUsageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetUsageRequest.ProtoReflect.Descriptor instead.
 func (*GetUsageRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{11}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetUsageRequest) GetMonth() string {
@@ -919,7 +1184,7 @@ type UsageRow struct {
 
 func (x *UsageRow) Reset() {
 	*x = UsageRow{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[12]
+	mi := &file_mimir_v1_settings_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -931,7 +1196,7 @@ func (x *UsageRow) String() string {
 func (*UsageRow) ProtoMessage() {}
 
 func (x *UsageRow) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[12]
+	mi := &file_mimir_v1_settings_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -944,7 +1209,7 @@ func (x *UsageRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsageRow.ProtoReflect.Descriptor instead.
 func (*UsageRow) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{12}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *UsageRow) GetUserId() string {
@@ -995,7 +1260,7 @@ type GetUsageResponse struct {
 
 func (x *GetUsageResponse) Reset() {
 	*x = GetUsageResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[13]
+	mi := &file_mimir_v1_settings_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1007,7 +1272,7 @@ func (x *GetUsageResponse) String() string {
 func (*GetUsageResponse) ProtoMessage() {}
 
 func (x *GetUsageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[13]
+	mi := &file_mimir_v1_settings_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1020,7 +1285,7 @@ func (x *GetUsageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetUsageResponse.ProtoReflect.Descriptor instead.
 func (*GetUsageResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{13}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetUsageResponse) GetMonth() string {
@@ -1061,7 +1326,7 @@ type Security struct {
 
 func (x *Security) Reset() {
 	*x = Security{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[14]
+	mi := &file_mimir_v1_settings_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1073,7 +1338,7 @@ func (x *Security) String() string {
 func (*Security) ProtoMessage() {}
 
 func (x *Security) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[14]
+	mi := &file_mimir_v1_settings_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1086,7 +1351,7 @@ func (x *Security) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Security.ProtoReflect.Descriptor instead.
 func (*Security) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{14}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Security) GetTwoFactor() TwoFactorPolicy {
@@ -1105,7 +1370,7 @@ type UpdateSecurityRequest struct {
 
 func (x *UpdateSecurityRequest) Reset() {
 	*x = UpdateSecurityRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[15]
+	mi := &file_mimir_v1_settings_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1117,7 +1382,7 @@ func (x *UpdateSecurityRequest) String() string {
 func (*UpdateSecurityRequest) ProtoMessage() {}
 
 func (x *UpdateSecurityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[15]
+	mi := &file_mimir_v1_settings_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1130,7 +1395,7 @@ func (x *UpdateSecurityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSecurityRequest.ProtoReflect.Descriptor instead.
 func (*UpdateSecurityRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{15}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *UpdateSecurityRequest) GetSecurity() *Security {
@@ -1149,7 +1414,7 @@ type UpdateSecurityResponse struct {
 
 func (x *UpdateSecurityResponse) Reset() {
 	*x = UpdateSecurityResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[16]
+	mi := &file_mimir_v1_settings_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1161,7 +1426,7 @@ func (x *UpdateSecurityResponse) String() string {
 func (*UpdateSecurityResponse) ProtoMessage() {}
 
 func (x *UpdateSecurityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[16]
+	mi := &file_mimir_v1_settings_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1174,7 +1439,7 @@ func (x *UpdateSecurityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSecurityResponse.ProtoReflect.Descriptor instead.
 func (*UpdateSecurityResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{16}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *UpdateSecurityResponse) GetSecurity() *Security {
@@ -1194,7 +1459,7 @@ type UpdateAlertsRequest struct {
 
 func (x *UpdateAlertsRequest) Reset() {
 	*x = UpdateAlertsRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[17]
+	mi := &file_mimir_v1_settings_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1206,7 +1471,7 @@ func (x *UpdateAlertsRequest) String() string {
 func (*UpdateAlertsRequest) ProtoMessage() {}
 
 func (x *UpdateAlertsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[17]
+	mi := &file_mimir_v1_settings_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1219,7 +1484,7 @@ func (x *UpdateAlertsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAlertsRequest.ProtoReflect.Descriptor instead.
 func (*UpdateAlertsRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{17}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *UpdateAlertsRequest) GetEmail() *EmailAlerts {
@@ -1246,7 +1511,7 @@ type UpdateAlertsResponse struct {
 
 func (x *UpdateAlertsResponse) Reset() {
 	*x = UpdateAlertsResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[18]
+	mi := &file_mimir_v1_settings_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1258,7 +1523,7 @@ func (x *UpdateAlertsResponse) String() string {
 func (*UpdateAlertsResponse) ProtoMessage() {}
 
 func (x *UpdateAlertsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[18]
+	mi := &file_mimir_v1_settings_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1271,7 +1536,7 @@ func (x *UpdateAlertsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAlertsResponse.ProtoReflect.Descriptor instead.
 func (*UpdateAlertsResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{18}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *UpdateAlertsResponse) GetEmail() *EmailAlerts {
@@ -1298,7 +1563,7 @@ type SendTestAlertRequest struct {
 
 func (x *SendTestAlertRequest) Reset() {
 	*x = SendTestAlertRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[19]
+	mi := &file_mimir_v1_settings_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1310,7 +1575,7 @@ func (x *SendTestAlertRequest) String() string {
 func (*SendTestAlertRequest) ProtoMessage() {}
 
 func (x *SendTestAlertRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[19]
+	mi := &file_mimir_v1_settings_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1323,7 +1588,7 @@ func (x *SendTestAlertRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendTestAlertRequest.ProtoReflect.Descriptor instead.
 func (*SendTestAlertRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{19}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SendTestAlertRequest) GetChannel() string {
@@ -1341,7 +1606,7 @@ type SendTestAlertResponse struct {
 
 func (x *SendTestAlertResponse) Reset() {
 	*x = SendTestAlertResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[20]
+	mi := &file_mimir_v1_settings_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1353,7 +1618,7 @@ func (x *SendTestAlertResponse) String() string {
 func (*SendTestAlertResponse) ProtoMessage() {}
 
 func (x *SendTestAlertResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[20]
+	mi := &file_mimir_v1_settings_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1366,7 +1631,7 @@ func (x *SendTestAlertResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendTestAlertResponse.ProtoReflect.Descriptor instead.
 func (*SendTestAlertResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{20}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{25}
 }
 
 type UpdateRetentionRequest struct {
@@ -1378,7 +1643,7 @@ type UpdateRetentionRequest struct {
 
 func (x *UpdateRetentionRequest) Reset() {
 	*x = UpdateRetentionRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[21]
+	mi := &file_mimir_v1_settings_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1390,7 +1655,7 @@ func (x *UpdateRetentionRequest) String() string {
 func (*UpdateRetentionRequest) ProtoMessage() {}
 
 func (x *UpdateRetentionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[21]
+	mi := &file_mimir_v1_settings_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1403,7 +1668,7 @@ func (x *UpdateRetentionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateRetentionRequest.ProtoReflect.Descriptor instead.
 func (*UpdateRetentionRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{21}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *UpdateRetentionRequest) GetRetention() *Retention {
@@ -1422,7 +1687,7 @@ type UpdateRetentionResponse struct {
 
 func (x *UpdateRetentionResponse) Reset() {
 	*x = UpdateRetentionResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[22]
+	mi := &file_mimir_v1_settings_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1434,7 +1699,7 @@ func (x *UpdateRetentionResponse) String() string {
 func (*UpdateRetentionResponse) ProtoMessage() {}
 
 func (x *UpdateRetentionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[22]
+	mi := &file_mimir_v1_settings_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1447,7 +1712,7 @@ func (x *UpdateRetentionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateRetentionResponse.ProtoReflect.Descriptor instead.
 func (*UpdateRetentionResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{22}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *UpdateRetentionResponse) GetRetention() *Retention {
@@ -1465,7 +1730,7 @@ type GetDatabaseInfoRequest struct {
 
 func (x *GetDatabaseInfoRequest) Reset() {
 	*x = GetDatabaseInfoRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[23]
+	mi := &file_mimir_v1_settings_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1477,7 +1742,7 @@ func (x *GetDatabaseInfoRequest) String() string {
 func (*GetDatabaseInfoRequest) ProtoMessage() {}
 
 func (x *GetDatabaseInfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[23]
+	mi := &file_mimir_v1_settings_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1490,7 +1755,7 @@ func (x *GetDatabaseInfoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDatabaseInfoRequest.ProtoReflect.Descriptor instead.
 func (*GetDatabaseInfoRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{23}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{28}
 }
 
 type GetDatabaseInfoResponse struct {
@@ -1517,7 +1782,7 @@ type GetDatabaseInfoResponse struct {
 
 func (x *GetDatabaseInfoResponse) Reset() {
 	*x = GetDatabaseInfoResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[24]
+	mi := &file_mimir_v1_settings_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1529,7 +1794,7 @@ func (x *GetDatabaseInfoResponse) String() string {
 func (*GetDatabaseInfoResponse) ProtoMessage() {}
 
 func (x *GetDatabaseInfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[24]
+	mi := &file_mimir_v1_settings_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1542,7 +1807,7 @@ func (x *GetDatabaseInfoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDatabaseInfoResponse.ProtoReflect.Descriptor instead.
 func (*GetDatabaseInfoResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{24}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *GetDatabaseInfoResponse) GetKind() string {
@@ -1637,7 +1902,7 @@ type GetAboutRequest struct {
 
 func (x *GetAboutRequest) Reset() {
 	*x = GetAboutRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[25]
+	mi := &file_mimir_v1_settings_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1649,7 +1914,7 @@ func (x *GetAboutRequest) String() string {
 func (*GetAboutRequest) ProtoMessage() {}
 
 func (x *GetAboutRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[25]
+	mi := &file_mimir_v1_settings_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1662,7 +1927,7 @@ func (x *GetAboutRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAboutRequest.ProtoReflect.Descriptor instead.
 func (*GetAboutRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{25}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{30}
 }
 
 type GetAboutResponse struct {
@@ -1692,7 +1957,7 @@ type GetAboutResponse struct {
 
 func (x *GetAboutResponse) Reset() {
 	*x = GetAboutResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[26]
+	mi := &file_mimir_v1_settings_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1704,7 +1969,7 @@ func (x *GetAboutResponse) String() string {
 func (*GetAboutResponse) ProtoMessage() {}
 
 func (x *GetAboutResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[26]
+	mi := &file_mimir_v1_settings_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1717,7 +1982,7 @@ func (x *GetAboutResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAboutResponse.ProtoReflect.Descriptor instead.
 func (*GetAboutResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{26}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *GetAboutResponse) GetVersion() string {
@@ -1801,7 +2066,7 @@ type AboutModule struct {
 
 func (x *AboutModule) Reset() {
 	*x = AboutModule{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[27]
+	mi := &file_mimir_v1_settings_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1813,7 +2078,7 @@ func (x *AboutModule) String() string {
 func (*AboutModule) ProtoMessage() {}
 
 func (x *AboutModule) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[27]
+	mi := &file_mimir_v1_settings_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1826,7 +2091,7 @@ func (x *AboutModule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AboutModule.ProtoReflect.Descriptor instead.
 func (*AboutModule) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{27}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *AboutModule) GetPath() string {
@@ -1873,7 +2138,7 @@ type Updates struct {
 
 func (x *Updates) Reset() {
 	*x = Updates{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[28]
+	mi := &file_mimir_v1_settings_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1885,7 +2150,7 @@ func (x *Updates) String() string {
 func (*Updates) ProtoMessage() {}
 
 func (x *Updates) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[28]
+	mi := &file_mimir_v1_settings_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1898,7 +2163,7 @@ func (x *Updates) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Updates.ProtoReflect.Descriptor instead.
 func (*Updates) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{28}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *Updates) GetCurrentVersion() string {
@@ -1986,7 +2251,7 @@ type GetUpdatesRequest struct {
 
 func (x *GetUpdatesRequest) Reset() {
 	*x = GetUpdatesRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[29]
+	mi := &file_mimir_v1_settings_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1998,7 +2263,7 @@ func (x *GetUpdatesRequest) String() string {
 func (*GetUpdatesRequest) ProtoMessage() {}
 
 func (x *GetUpdatesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[29]
+	mi := &file_mimir_v1_settings_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2011,7 +2276,7 @@ func (x *GetUpdatesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetUpdatesRequest.ProtoReflect.Descriptor instead.
 func (*GetUpdatesRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{29}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{34}
 }
 
 type GetUpdatesResponse struct {
@@ -2023,7 +2288,7 @@ type GetUpdatesResponse struct {
 
 func (x *GetUpdatesResponse) Reset() {
 	*x = GetUpdatesResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[30]
+	mi := &file_mimir_v1_settings_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2035,7 +2300,7 @@ func (x *GetUpdatesResponse) String() string {
 func (*GetUpdatesResponse) ProtoMessage() {}
 
 func (x *GetUpdatesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[30]
+	mi := &file_mimir_v1_settings_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2048,7 +2313,7 @@ func (x *GetUpdatesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetUpdatesResponse.ProtoReflect.Descriptor instead.
 func (*GetUpdatesResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{30}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *GetUpdatesResponse) GetUpdates() *Updates {
@@ -2066,7 +2331,7 @@ type CheckForUpdatesRequest struct {
 
 func (x *CheckForUpdatesRequest) Reset() {
 	*x = CheckForUpdatesRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[31]
+	mi := &file_mimir_v1_settings_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2078,7 +2343,7 @@ func (x *CheckForUpdatesRequest) String() string {
 func (*CheckForUpdatesRequest) ProtoMessage() {}
 
 func (x *CheckForUpdatesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[31]
+	mi := &file_mimir_v1_settings_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2091,7 +2356,7 @@ func (x *CheckForUpdatesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckForUpdatesRequest.ProtoReflect.Descriptor instead.
 func (*CheckForUpdatesRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{31}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{36}
 }
 
 type CheckForUpdatesResponse struct {
@@ -2103,7 +2368,7 @@ type CheckForUpdatesResponse struct {
 
 func (x *CheckForUpdatesResponse) Reset() {
 	*x = CheckForUpdatesResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[32]
+	mi := &file_mimir_v1_settings_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2115,7 +2380,7 @@ func (x *CheckForUpdatesResponse) String() string {
 func (*CheckForUpdatesResponse) ProtoMessage() {}
 
 func (x *CheckForUpdatesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[32]
+	mi := &file_mimir_v1_settings_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2128,7 +2393,7 @@ func (x *CheckForUpdatesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckForUpdatesResponse.ProtoReflect.Descriptor instead.
 func (*CheckForUpdatesResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{32}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *CheckForUpdatesResponse) GetUpdates() *Updates {
@@ -2146,7 +2411,7 @@ type InstallUpdateRequest struct {
 
 func (x *InstallUpdateRequest) Reset() {
 	*x = InstallUpdateRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[33]
+	mi := &file_mimir_v1_settings_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2158,7 +2423,7 @@ func (x *InstallUpdateRequest) String() string {
 func (*InstallUpdateRequest) ProtoMessage() {}
 
 func (x *InstallUpdateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[33]
+	mi := &file_mimir_v1_settings_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2171,7 +2436,7 @@ func (x *InstallUpdateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallUpdateRequest.ProtoReflect.Descriptor instead.
 func (*InstallUpdateRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{33}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{38}
 }
 
 type InstallUpdateResponse struct {
@@ -2183,7 +2448,7 @@ type InstallUpdateResponse struct {
 
 func (x *InstallUpdateResponse) Reset() {
 	*x = InstallUpdateResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[34]
+	mi := &file_mimir_v1_settings_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2195,7 +2460,7 @@ func (x *InstallUpdateResponse) String() string {
 func (*InstallUpdateResponse) ProtoMessage() {}
 
 func (x *InstallUpdateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[34]
+	mi := &file_mimir_v1_settings_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2208,7 +2473,7 @@ func (x *InstallUpdateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallUpdateResponse.ProtoReflect.Descriptor instead.
 func (*InstallUpdateResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{34}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *InstallUpdateResponse) GetUpdates() *Updates {
@@ -2227,7 +2492,7 @@ type UpdateAutoUpdatesRequest struct {
 
 func (x *UpdateAutoUpdatesRequest) Reset() {
 	*x = UpdateAutoUpdatesRequest{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[35]
+	mi := &file_mimir_v1_settings_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2239,7 +2504,7 @@ func (x *UpdateAutoUpdatesRequest) String() string {
 func (*UpdateAutoUpdatesRequest) ProtoMessage() {}
 
 func (x *UpdateAutoUpdatesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[35]
+	mi := &file_mimir_v1_settings_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2252,7 +2517,7 @@ func (x *UpdateAutoUpdatesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAutoUpdatesRequest.ProtoReflect.Descriptor instead.
 func (*UpdateAutoUpdatesRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{35}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *UpdateAutoUpdatesRequest) GetAuto() bool {
@@ -2271,7 +2536,7 @@ type UpdateAutoUpdatesResponse struct {
 
 func (x *UpdateAutoUpdatesResponse) Reset() {
 	*x = UpdateAutoUpdatesResponse{}
-	mi := &file_mimir_v1_settings_proto_msgTypes[36]
+	mi := &file_mimir_v1_settings_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2283,7 +2548,7 @@ func (x *UpdateAutoUpdatesResponse) String() string {
 func (*UpdateAutoUpdatesResponse) ProtoMessage() {}
 
 func (x *UpdateAutoUpdatesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_settings_proto_msgTypes[36]
+	mi := &file_mimir_v1_settings_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2296,7 +2561,7 @@ func (x *UpdateAutoUpdatesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAutoUpdatesResponse.ProtoReflect.Descriptor instead.
 func (*UpdateAutoUpdatesResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{36}
+	return file_mimir_v1_settings_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *UpdateAutoUpdatesResponse) GetUpdates() *Updates {
@@ -2310,7 +2575,22 @@ var File_mimir_v1_settings_proto protoreflect.FileDescriptor
 
 const file_mimir_v1_settings_proto_rawDesc = "" +
 	"\n" +
-	"\x17mimir/v1/settings.proto\x12\bmimir.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xce\x01\n" +
+	"\x17mimir/v1/settings.proto\x12\bmimir.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17mimir/v1/training.proto\"u\n" +
+	"\x0eCompanyDaysOff\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12\x10\n" +
+	"\x03csv\x18\x02 \x01(\fR\x03csv\x12#\n" +
+	"\rconnection_id\x18\x03 \x01(\tR\fconnectionId\x12\x14\n" +
+	"\x05query\x18\x04 \x01(\tR\x05query\"\x1a\n" +
+	"\x18GetCompanyDaysOffRequest\"\x90\x01\n" +
+	"\x19GetCompanyDaysOffResponse\x123\n" +
+	"\bdays_off\x18\x01 \x01(\v2\x18.mimir.v1.CompanyDaysOffR\adaysOff\x12$\n" +
+	"\x04days\x18\x02 \x03(\v2\x10.mimir.v1.DayOffR\x04days\x12\x18\n" +
+	"\aproblem\x18\x03 \x01(\tR\aproblem\"R\n" +
+	"\x1bUpdateCompanyDaysOffRequest\x123\n" +
+	"\bdays_off\x18\x01 \x01(\v2\x18.mimir.v1.CompanyDaysOffR\adaysOff\"y\n" +
+	"\x1cUpdateCompanyDaysOffResponse\x123\n" +
+	"\bdays_off\x18\x01 \x01(\v2\x18.mimir.v1.CompanyDaysOffR\adaysOff\x12$\n" +
+	"\x04days\x18\x02 \x03(\v2\x10.mimir.v1.DayOffR\x04days\"\xce\x01\n" +
 	"\vEmailAlerts\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x12\n" +
 	"\x04host\x18\x02 \x01(\tR\x04host\x12\x12\n" +
@@ -2468,7 +2748,8 @@ const file_mimir_v1_settings_proto_rawDesc = "" +
 	"\x18UPDATE_BLOCK_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16UPDATE_BLOCK_DEV_BUILD\x10\x01\x12\x1c\n" +
 	"\x18UPDATE_BLOCK_NO_DOWNLOAD\x10\x02\x12\x1b\n" +
-	"\x17UPDATE_BLOCK_TURNED_OFF\x10\x032\x97\t\n" +
+	"\x17UPDATE_BLOCK_TURNED_OFF\x10\x032\xe1\n" +
+	"\n" +
 	"\x0fSettingsService\x12O\n" +
 	"\vGetSettings\x12\x1c.mimir.v1.GetSettingsRequest\x1a\x1d.mimir.v1.GetSettingsResponse\"\x03\x90\x02\x01\x12M\n" +
 	"\fUpdateAlerts\x12\x1d.mimir.v1.UpdateAlertsRequest\x1a\x1e.mimir.v1.UpdateAlertsResponse\x12P\n" +
@@ -2484,7 +2765,9 @@ const file_mimir_v1_settings_proto_rawDesc = "" +
 	"GetUpdates\x12\x1b.mimir.v1.GetUpdatesRequest\x1a\x1c.mimir.v1.GetUpdatesResponse\"\x03\x90\x02\x01\x12V\n" +
 	"\x0fCheckForUpdates\x12 .mimir.v1.CheckForUpdatesRequest\x1a!.mimir.v1.CheckForUpdatesResponse\x12P\n" +
 	"\rInstallUpdate\x12\x1e.mimir.v1.InstallUpdateRequest\x1a\x1f.mimir.v1.InstallUpdateResponse\x12\\\n" +
-	"\x11UpdateAutoUpdates\x12\".mimir.v1.UpdateAutoUpdatesRequest\x1a#.mimir.v1.UpdateAutoUpdatesResponseB7Z5github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1b\x06proto3"
+	"\x11UpdateAutoUpdates\x12\".mimir.v1.UpdateAutoUpdatesRequest\x1a#.mimir.v1.UpdateAutoUpdatesResponse\x12a\n" +
+	"\x11GetCompanyDaysOff\x12\".mimir.v1.GetCompanyDaysOffRequest\x1a#.mimir.v1.GetCompanyDaysOffResponse\"\x03\x90\x02\x01\x12e\n" +
+	"\x14UpdateCompanyDaysOff\x12%.mimir.v1.UpdateCompanyDaysOffRequest\x1a&.mimir.v1.UpdateCompanyDaysOffResponseB7Z5github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1b\x06proto3"
 
 var (
 	file_mimir_v1_settings_proto_rawDescOnce sync.Once
@@ -2499,116 +2782,131 @@ func file_mimir_v1_settings_proto_rawDescGZIP() []byte {
 }
 
 var file_mimir_v1_settings_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_mimir_v1_settings_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
+var file_mimir_v1_settings_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_mimir_v1_settings_proto_goTypes = []any{
-	(TwoFactorPolicy)(0),              // 0: mimir.v1.TwoFactorPolicy
-	(UpdateState)(0),                  // 1: mimir.v1.UpdateState
-	(UpdateBlock)(0),                  // 2: mimir.v1.UpdateBlock
-	(*EmailAlerts)(nil),               // 3: mimir.v1.EmailAlerts
-	(*TelegramAlerts)(nil),            // 4: mimir.v1.TelegramAlerts
-	(*Retention)(nil),                 // 5: mimir.v1.Retention
-	(*GetSettingsRequest)(nil),        // 6: mimir.v1.GetSettingsRequest
-	(*GetSettingsResponse)(nil),       // 7: mimir.v1.GetSettingsResponse
-	(*Training)(nil),                  // 8: mimir.v1.Training
-	(*UpdateTrainingRequest)(nil),     // 9: mimir.v1.UpdateTrainingRequest
-	(*UpdateTrainingResponse)(nil),    // 10: mimir.v1.UpdateTrainingResponse
-	(*Limits)(nil),                    // 11: mimir.v1.Limits
-	(*UpdateLimitsRequest)(nil),       // 12: mimir.v1.UpdateLimitsRequest
-	(*UpdateLimitsResponse)(nil),      // 13: mimir.v1.UpdateLimitsResponse
-	(*GetUsageRequest)(nil),           // 14: mimir.v1.GetUsageRequest
-	(*UsageRow)(nil),                  // 15: mimir.v1.UsageRow
-	(*GetUsageResponse)(nil),          // 16: mimir.v1.GetUsageResponse
-	(*Security)(nil),                  // 17: mimir.v1.Security
-	(*UpdateSecurityRequest)(nil),     // 18: mimir.v1.UpdateSecurityRequest
-	(*UpdateSecurityResponse)(nil),    // 19: mimir.v1.UpdateSecurityResponse
-	(*UpdateAlertsRequest)(nil),       // 20: mimir.v1.UpdateAlertsRequest
-	(*UpdateAlertsResponse)(nil),      // 21: mimir.v1.UpdateAlertsResponse
-	(*SendTestAlertRequest)(nil),      // 22: mimir.v1.SendTestAlertRequest
-	(*SendTestAlertResponse)(nil),     // 23: mimir.v1.SendTestAlertResponse
-	(*UpdateRetentionRequest)(nil),    // 24: mimir.v1.UpdateRetentionRequest
-	(*UpdateRetentionResponse)(nil),   // 25: mimir.v1.UpdateRetentionResponse
-	(*GetDatabaseInfoRequest)(nil),    // 26: mimir.v1.GetDatabaseInfoRequest
-	(*GetDatabaseInfoResponse)(nil),   // 27: mimir.v1.GetDatabaseInfoResponse
-	(*GetAboutRequest)(nil),           // 28: mimir.v1.GetAboutRequest
-	(*GetAboutResponse)(nil),          // 29: mimir.v1.GetAboutResponse
-	(*AboutModule)(nil),               // 30: mimir.v1.AboutModule
-	(*Updates)(nil),                   // 31: mimir.v1.Updates
-	(*GetUpdatesRequest)(nil),         // 32: mimir.v1.GetUpdatesRequest
-	(*GetUpdatesResponse)(nil),        // 33: mimir.v1.GetUpdatesResponse
-	(*CheckForUpdatesRequest)(nil),    // 34: mimir.v1.CheckForUpdatesRequest
-	(*CheckForUpdatesResponse)(nil),   // 35: mimir.v1.CheckForUpdatesResponse
-	(*InstallUpdateRequest)(nil),      // 36: mimir.v1.InstallUpdateRequest
-	(*InstallUpdateResponse)(nil),     // 37: mimir.v1.InstallUpdateResponse
-	(*UpdateAutoUpdatesRequest)(nil),  // 38: mimir.v1.UpdateAutoUpdatesRequest
-	(*UpdateAutoUpdatesResponse)(nil), // 39: mimir.v1.UpdateAutoUpdatesResponse
-	(*timestamppb.Timestamp)(nil),     // 40: google.protobuf.Timestamp
+	(TwoFactorPolicy)(0),                 // 0: mimir.v1.TwoFactorPolicy
+	(UpdateState)(0),                     // 1: mimir.v1.UpdateState
+	(UpdateBlock)(0),                     // 2: mimir.v1.UpdateBlock
+	(*CompanyDaysOff)(nil),               // 3: mimir.v1.CompanyDaysOff
+	(*GetCompanyDaysOffRequest)(nil),     // 4: mimir.v1.GetCompanyDaysOffRequest
+	(*GetCompanyDaysOffResponse)(nil),    // 5: mimir.v1.GetCompanyDaysOffResponse
+	(*UpdateCompanyDaysOffRequest)(nil),  // 6: mimir.v1.UpdateCompanyDaysOffRequest
+	(*UpdateCompanyDaysOffResponse)(nil), // 7: mimir.v1.UpdateCompanyDaysOffResponse
+	(*EmailAlerts)(nil),                  // 8: mimir.v1.EmailAlerts
+	(*TelegramAlerts)(nil),               // 9: mimir.v1.TelegramAlerts
+	(*Retention)(nil),                    // 10: mimir.v1.Retention
+	(*GetSettingsRequest)(nil),           // 11: mimir.v1.GetSettingsRequest
+	(*GetSettingsResponse)(nil),          // 12: mimir.v1.GetSettingsResponse
+	(*Training)(nil),                     // 13: mimir.v1.Training
+	(*UpdateTrainingRequest)(nil),        // 14: mimir.v1.UpdateTrainingRequest
+	(*UpdateTrainingResponse)(nil),       // 15: mimir.v1.UpdateTrainingResponse
+	(*Limits)(nil),                       // 16: mimir.v1.Limits
+	(*UpdateLimitsRequest)(nil),          // 17: mimir.v1.UpdateLimitsRequest
+	(*UpdateLimitsResponse)(nil),         // 18: mimir.v1.UpdateLimitsResponse
+	(*GetUsageRequest)(nil),              // 19: mimir.v1.GetUsageRequest
+	(*UsageRow)(nil),                     // 20: mimir.v1.UsageRow
+	(*GetUsageResponse)(nil),             // 21: mimir.v1.GetUsageResponse
+	(*Security)(nil),                     // 22: mimir.v1.Security
+	(*UpdateSecurityRequest)(nil),        // 23: mimir.v1.UpdateSecurityRequest
+	(*UpdateSecurityResponse)(nil),       // 24: mimir.v1.UpdateSecurityResponse
+	(*UpdateAlertsRequest)(nil),          // 25: mimir.v1.UpdateAlertsRequest
+	(*UpdateAlertsResponse)(nil),         // 26: mimir.v1.UpdateAlertsResponse
+	(*SendTestAlertRequest)(nil),         // 27: mimir.v1.SendTestAlertRequest
+	(*SendTestAlertResponse)(nil),        // 28: mimir.v1.SendTestAlertResponse
+	(*UpdateRetentionRequest)(nil),       // 29: mimir.v1.UpdateRetentionRequest
+	(*UpdateRetentionResponse)(nil),      // 30: mimir.v1.UpdateRetentionResponse
+	(*GetDatabaseInfoRequest)(nil),       // 31: mimir.v1.GetDatabaseInfoRequest
+	(*GetDatabaseInfoResponse)(nil),      // 32: mimir.v1.GetDatabaseInfoResponse
+	(*GetAboutRequest)(nil),              // 33: mimir.v1.GetAboutRequest
+	(*GetAboutResponse)(nil),             // 34: mimir.v1.GetAboutResponse
+	(*AboutModule)(nil),                  // 35: mimir.v1.AboutModule
+	(*Updates)(nil),                      // 36: mimir.v1.Updates
+	(*GetUpdatesRequest)(nil),            // 37: mimir.v1.GetUpdatesRequest
+	(*GetUpdatesResponse)(nil),           // 38: mimir.v1.GetUpdatesResponse
+	(*CheckForUpdatesRequest)(nil),       // 39: mimir.v1.CheckForUpdatesRequest
+	(*CheckForUpdatesResponse)(nil),      // 40: mimir.v1.CheckForUpdatesResponse
+	(*InstallUpdateRequest)(nil),         // 41: mimir.v1.InstallUpdateRequest
+	(*InstallUpdateResponse)(nil),        // 42: mimir.v1.InstallUpdateResponse
+	(*UpdateAutoUpdatesRequest)(nil),     // 43: mimir.v1.UpdateAutoUpdatesRequest
+	(*UpdateAutoUpdatesResponse)(nil),    // 44: mimir.v1.UpdateAutoUpdatesResponse
+	(*DayOff)(nil),                       // 45: mimir.v1.DayOff
+	(*timestamppb.Timestamp)(nil),        // 46: google.protobuf.Timestamp
 }
 var file_mimir_v1_settings_proto_depIdxs = []int32{
-	3,  // 0: mimir.v1.GetSettingsResponse.email:type_name -> mimir.v1.EmailAlerts
-	4,  // 1: mimir.v1.GetSettingsResponse.telegram:type_name -> mimir.v1.TelegramAlerts
-	5,  // 2: mimir.v1.GetSettingsResponse.retention:type_name -> mimir.v1.Retention
-	17, // 3: mimir.v1.GetSettingsResponse.security:type_name -> mimir.v1.Security
-	11, // 4: mimir.v1.GetSettingsResponse.limits:type_name -> mimir.v1.Limits
-	8,  // 5: mimir.v1.GetSettingsResponse.training:type_name -> mimir.v1.Training
-	8,  // 6: mimir.v1.UpdateTrainingResponse.training:type_name -> mimir.v1.Training
-	11, // 7: mimir.v1.UpdateLimitsRequest.limits:type_name -> mimir.v1.Limits
-	11, // 8: mimir.v1.UpdateLimitsResponse.limits:type_name -> mimir.v1.Limits
-	15, // 9: mimir.v1.GetUsageResponse.rows:type_name -> mimir.v1.UsageRow
-	0,  // 10: mimir.v1.Security.two_factor:type_name -> mimir.v1.TwoFactorPolicy
-	17, // 11: mimir.v1.UpdateSecurityRequest.security:type_name -> mimir.v1.Security
-	17, // 12: mimir.v1.UpdateSecurityResponse.security:type_name -> mimir.v1.Security
-	3,  // 13: mimir.v1.UpdateAlertsRequest.email:type_name -> mimir.v1.EmailAlerts
-	4,  // 14: mimir.v1.UpdateAlertsRequest.telegram:type_name -> mimir.v1.TelegramAlerts
-	3,  // 15: mimir.v1.UpdateAlertsResponse.email:type_name -> mimir.v1.EmailAlerts
-	4,  // 16: mimir.v1.UpdateAlertsResponse.telegram:type_name -> mimir.v1.TelegramAlerts
-	5,  // 17: mimir.v1.UpdateRetentionRequest.retention:type_name -> mimir.v1.Retention
-	5,  // 18: mimir.v1.UpdateRetentionResponse.retention:type_name -> mimir.v1.Retention
-	40, // 19: mimir.v1.GetDatabaseInfoResponse.last_trim_time:type_name -> google.protobuf.Timestamp
-	40, // 20: mimir.v1.GetAboutResponse.built:type_name -> google.protobuf.Timestamp
-	40, // 21: mimir.v1.GetAboutResponse.started:type_name -> google.protobuf.Timestamp
-	30, // 22: mimir.v1.GetAboutResponse.parts:type_name -> mimir.v1.AboutModule
-	30, // 23: mimir.v1.GetAboutResponse.dependencies:type_name -> mimir.v1.AboutModule
-	40, // 24: mimir.v1.Updates.published:type_name -> google.protobuf.Timestamp
-	40, // 25: mimir.v1.Updates.checked:type_name -> google.protobuf.Timestamp
-	1,  // 26: mimir.v1.Updates.state:type_name -> mimir.v1.UpdateState
-	2,  // 27: mimir.v1.Updates.blocked:type_name -> mimir.v1.UpdateBlock
-	31, // 28: mimir.v1.GetUpdatesResponse.updates:type_name -> mimir.v1.Updates
-	31, // 29: mimir.v1.CheckForUpdatesResponse.updates:type_name -> mimir.v1.Updates
-	31, // 30: mimir.v1.InstallUpdateResponse.updates:type_name -> mimir.v1.Updates
-	31, // 31: mimir.v1.UpdateAutoUpdatesResponse.updates:type_name -> mimir.v1.Updates
-	6,  // 32: mimir.v1.SettingsService.GetSettings:input_type -> mimir.v1.GetSettingsRequest
-	20, // 33: mimir.v1.SettingsService.UpdateAlerts:input_type -> mimir.v1.UpdateAlertsRequest
-	22, // 34: mimir.v1.SettingsService.SendTestAlert:input_type -> mimir.v1.SendTestAlertRequest
-	24, // 35: mimir.v1.SettingsService.UpdateRetention:input_type -> mimir.v1.UpdateRetentionRequest
-	18, // 36: mimir.v1.SettingsService.UpdateSecurity:input_type -> mimir.v1.UpdateSecurityRequest
-	12, // 37: mimir.v1.SettingsService.UpdateLimits:input_type -> mimir.v1.UpdateLimitsRequest
-	9,  // 38: mimir.v1.SettingsService.UpdateTraining:input_type -> mimir.v1.UpdateTrainingRequest
-	14, // 39: mimir.v1.SettingsService.GetUsage:input_type -> mimir.v1.GetUsageRequest
-	26, // 40: mimir.v1.SettingsService.GetDatabaseInfo:input_type -> mimir.v1.GetDatabaseInfoRequest
-	28, // 41: mimir.v1.SettingsService.GetAbout:input_type -> mimir.v1.GetAboutRequest
-	32, // 42: mimir.v1.SettingsService.GetUpdates:input_type -> mimir.v1.GetUpdatesRequest
-	34, // 43: mimir.v1.SettingsService.CheckForUpdates:input_type -> mimir.v1.CheckForUpdatesRequest
-	36, // 44: mimir.v1.SettingsService.InstallUpdate:input_type -> mimir.v1.InstallUpdateRequest
-	38, // 45: mimir.v1.SettingsService.UpdateAutoUpdates:input_type -> mimir.v1.UpdateAutoUpdatesRequest
-	7,  // 46: mimir.v1.SettingsService.GetSettings:output_type -> mimir.v1.GetSettingsResponse
-	21, // 47: mimir.v1.SettingsService.UpdateAlerts:output_type -> mimir.v1.UpdateAlertsResponse
-	23, // 48: mimir.v1.SettingsService.SendTestAlert:output_type -> mimir.v1.SendTestAlertResponse
-	25, // 49: mimir.v1.SettingsService.UpdateRetention:output_type -> mimir.v1.UpdateRetentionResponse
-	19, // 50: mimir.v1.SettingsService.UpdateSecurity:output_type -> mimir.v1.UpdateSecurityResponse
-	13, // 51: mimir.v1.SettingsService.UpdateLimits:output_type -> mimir.v1.UpdateLimitsResponse
-	10, // 52: mimir.v1.SettingsService.UpdateTraining:output_type -> mimir.v1.UpdateTrainingResponse
-	16, // 53: mimir.v1.SettingsService.GetUsage:output_type -> mimir.v1.GetUsageResponse
-	27, // 54: mimir.v1.SettingsService.GetDatabaseInfo:output_type -> mimir.v1.GetDatabaseInfoResponse
-	29, // 55: mimir.v1.SettingsService.GetAbout:output_type -> mimir.v1.GetAboutResponse
-	33, // 56: mimir.v1.SettingsService.GetUpdates:output_type -> mimir.v1.GetUpdatesResponse
-	35, // 57: mimir.v1.SettingsService.CheckForUpdates:output_type -> mimir.v1.CheckForUpdatesResponse
-	37, // 58: mimir.v1.SettingsService.InstallUpdate:output_type -> mimir.v1.InstallUpdateResponse
-	39, // 59: mimir.v1.SettingsService.UpdateAutoUpdates:output_type -> mimir.v1.UpdateAutoUpdatesResponse
-	46, // [46:60] is the sub-list for method output_type
-	32, // [32:46] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	3,  // 0: mimir.v1.GetCompanyDaysOffResponse.days_off:type_name -> mimir.v1.CompanyDaysOff
+	45, // 1: mimir.v1.GetCompanyDaysOffResponse.days:type_name -> mimir.v1.DayOff
+	3,  // 2: mimir.v1.UpdateCompanyDaysOffRequest.days_off:type_name -> mimir.v1.CompanyDaysOff
+	3,  // 3: mimir.v1.UpdateCompanyDaysOffResponse.days_off:type_name -> mimir.v1.CompanyDaysOff
+	45, // 4: mimir.v1.UpdateCompanyDaysOffResponse.days:type_name -> mimir.v1.DayOff
+	8,  // 5: mimir.v1.GetSettingsResponse.email:type_name -> mimir.v1.EmailAlerts
+	9,  // 6: mimir.v1.GetSettingsResponse.telegram:type_name -> mimir.v1.TelegramAlerts
+	10, // 7: mimir.v1.GetSettingsResponse.retention:type_name -> mimir.v1.Retention
+	22, // 8: mimir.v1.GetSettingsResponse.security:type_name -> mimir.v1.Security
+	16, // 9: mimir.v1.GetSettingsResponse.limits:type_name -> mimir.v1.Limits
+	13, // 10: mimir.v1.GetSettingsResponse.training:type_name -> mimir.v1.Training
+	13, // 11: mimir.v1.UpdateTrainingResponse.training:type_name -> mimir.v1.Training
+	16, // 12: mimir.v1.UpdateLimitsRequest.limits:type_name -> mimir.v1.Limits
+	16, // 13: mimir.v1.UpdateLimitsResponse.limits:type_name -> mimir.v1.Limits
+	20, // 14: mimir.v1.GetUsageResponse.rows:type_name -> mimir.v1.UsageRow
+	0,  // 15: mimir.v1.Security.two_factor:type_name -> mimir.v1.TwoFactorPolicy
+	22, // 16: mimir.v1.UpdateSecurityRequest.security:type_name -> mimir.v1.Security
+	22, // 17: mimir.v1.UpdateSecurityResponse.security:type_name -> mimir.v1.Security
+	8,  // 18: mimir.v1.UpdateAlertsRequest.email:type_name -> mimir.v1.EmailAlerts
+	9,  // 19: mimir.v1.UpdateAlertsRequest.telegram:type_name -> mimir.v1.TelegramAlerts
+	8,  // 20: mimir.v1.UpdateAlertsResponse.email:type_name -> mimir.v1.EmailAlerts
+	9,  // 21: mimir.v1.UpdateAlertsResponse.telegram:type_name -> mimir.v1.TelegramAlerts
+	10, // 22: mimir.v1.UpdateRetentionRequest.retention:type_name -> mimir.v1.Retention
+	10, // 23: mimir.v1.UpdateRetentionResponse.retention:type_name -> mimir.v1.Retention
+	46, // 24: mimir.v1.GetDatabaseInfoResponse.last_trim_time:type_name -> google.protobuf.Timestamp
+	46, // 25: mimir.v1.GetAboutResponse.built:type_name -> google.protobuf.Timestamp
+	46, // 26: mimir.v1.GetAboutResponse.started:type_name -> google.protobuf.Timestamp
+	35, // 27: mimir.v1.GetAboutResponse.parts:type_name -> mimir.v1.AboutModule
+	35, // 28: mimir.v1.GetAboutResponse.dependencies:type_name -> mimir.v1.AboutModule
+	46, // 29: mimir.v1.Updates.published:type_name -> google.protobuf.Timestamp
+	46, // 30: mimir.v1.Updates.checked:type_name -> google.protobuf.Timestamp
+	1,  // 31: mimir.v1.Updates.state:type_name -> mimir.v1.UpdateState
+	2,  // 32: mimir.v1.Updates.blocked:type_name -> mimir.v1.UpdateBlock
+	36, // 33: mimir.v1.GetUpdatesResponse.updates:type_name -> mimir.v1.Updates
+	36, // 34: mimir.v1.CheckForUpdatesResponse.updates:type_name -> mimir.v1.Updates
+	36, // 35: mimir.v1.InstallUpdateResponse.updates:type_name -> mimir.v1.Updates
+	36, // 36: mimir.v1.UpdateAutoUpdatesResponse.updates:type_name -> mimir.v1.Updates
+	11, // 37: mimir.v1.SettingsService.GetSettings:input_type -> mimir.v1.GetSettingsRequest
+	25, // 38: mimir.v1.SettingsService.UpdateAlerts:input_type -> mimir.v1.UpdateAlertsRequest
+	27, // 39: mimir.v1.SettingsService.SendTestAlert:input_type -> mimir.v1.SendTestAlertRequest
+	29, // 40: mimir.v1.SettingsService.UpdateRetention:input_type -> mimir.v1.UpdateRetentionRequest
+	23, // 41: mimir.v1.SettingsService.UpdateSecurity:input_type -> mimir.v1.UpdateSecurityRequest
+	17, // 42: mimir.v1.SettingsService.UpdateLimits:input_type -> mimir.v1.UpdateLimitsRequest
+	14, // 43: mimir.v1.SettingsService.UpdateTraining:input_type -> mimir.v1.UpdateTrainingRequest
+	19, // 44: mimir.v1.SettingsService.GetUsage:input_type -> mimir.v1.GetUsageRequest
+	31, // 45: mimir.v1.SettingsService.GetDatabaseInfo:input_type -> mimir.v1.GetDatabaseInfoRequest
+	33, // 46: mimir.v1.SettingsService.GetAbout:input_type -> mimir.v1.GetAboutRequest
+	37, // 47: mimir.v1.SettingsService.GetUpdates:input_type -> mimir.v1.GetUpdatesRequest
+	39, // 48: mimir.v1.SettingsService.CheckForUpdates:input_type -> mimir.v1.CheckForUpdatesRequest
+	41, // 49: mimir.v1.SettingsService.InstallUpdate:input_type -> mimir.v1.InstallUpdateRequest
+	43, // 50: mimir.v1.SettingsService.UpdateAutoUpdates:input_type -> mimir.v1.UpdateAutoUpdatesRequest
+	4,  // 51: mimir.v1.SettingsService.GetCompanyDaysOff:input_type -> mimir.v1.GetCompanyDaysOffRequest
+	6,  // 52: mimir.v1.SettingsService.UpdateCompanyDaysOff:input_type -> mimir.v1.UpdateCompanyDaysOffRequest
+	12, // 53: mimir.v1.SettingsService.GetSettings:output_type -> mimir.v1.GetSettingsResponse
+	26, // 54: mimir.v1.SettingsService.UpdateAlerts:output_type -> mimir.v1.UpdateAlertsResponse
+	28, // 55: mimir.v1.SettingsService.SendTestAlert:output_type -> mimir.v1.SendTestAlertResponse
+	30, // 56: mimir.v1.SettingsService.UpdateRetention:output_type -> mimir.v1.UpdateRetentionResponse
+	24, // 57: mimir.v1.SettingsService.UpdateSecurity:output_type -> mimir.v1.UpdateSecurityResponse
+	18, // 58: mimir.v1.SettingsService.UpdateLimits:output_type -> mimir.v1.UpdateLimitsResponse
+	15, // 59: mimir.v1.SettingsService.UpdateTraining:output_type -> mimir.v1.UpdateTrainingResponse
+	21, // 60: mimir.v1.SettingsService.GetUsage:output_type -> mimir.v1.GetUsageResponse
+	32, // 61: mimir.v1.SettingsService.GetDatabaseInfo:output_type -> mimir.v1.GetDatabaseInfoResponse
+	34, // 62: mimir.v1.SettingsService.GetAbout:output_type -> mimir.v1.GetAboutResponse
+	38, // 63: mimir.v1.SettingsService.GetUpdates:output_type -> mimir.v1.GetUpdatesResponse
+	40, // 64: mimir.v1.SettingsService.CheckForUpdates:output_type -> mimir.v1.CheckForUpdatesResponse
+	42, // 65: mimir.v1.SettingsService.InstallUpdate:output_type -> mimir.v1.InstallUpdateResponse
+	44, // 66: mimir.v1.SettingsService.UpdateAutoUpdates:output_type -> mimir.v1.UpdateAutoUpdatesResponse
+	5,  // 67: mimir.v1.SettingsService.GetCompanyDaysOff:output_type -> mimir.v1.GetCompanyDaysOffResponse
+	7,  // 68: mimir.v1.SettingsService.UpdateCompanyDaysOff:output_type -> mimir.v1.UpdateCompanyDaysOffResponse
+	53, // [53:69] is the sub-list for method output_type
+	37, // [37:53] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_settings_proto_init() }
@@ -2616,14 +2914,15 @@ func file_mimir_v1_settings_proto_init() {
 	if File_mimir_v1_settings_proto != nil {
 		return
 	}
-	file_mimir_v1_settings_proto_msgTypes[6].OneofWrappers = []any{}
+	file_mimir_v1_training_proto_init()
+	file_mimir_v1_settings_proto_msgTypes[11].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_settings_proto_rawDesc), len(file_mimir_v1_settings_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   37,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

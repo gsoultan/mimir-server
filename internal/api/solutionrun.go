@@ -1394,6 +1394,7 @@ func (s *Service) solve(ctx context.Context, sol store.Solution, run store.Solut
 	if failure != "" {
 		return store.SolutionResults{}, failure
 	}
+	lists = s.withCompanyDaysOff(ctx, sol.Steps.Result, lists)
 	rows, err := unionRows(rows, sol.Steps, lists)
 	if err != nil {
 		return store.SolutionResults{}, err.Error() + "."
