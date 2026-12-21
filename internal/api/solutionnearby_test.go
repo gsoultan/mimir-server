@@ -192,6 +192,36 @@ func TestRecommendSimilarMinShare(t *testing.T) {
 	}
 }
 
+func TestRecommendSimilarSay(t *testing.T) {
+	say := []store.SolutionSay{
+		{What: "share", Op: "at_least", Value: 80, Text: "Hampir semua ({share}) toko serupa membeli {item}"},
+		{What: "usual", Op: "under", Value: 3, Text: "{have} dari {of} membeli sedikit {item}: {usual}"},
+		{What: "always", Text: "{have} of {of} buy {item}"},
+	}
+	got := nearbyCase(t, store.SolutionResult{KeepOwned: true, Top: 5, FromAmount: "qty", Say: say}, nearbyRows[:3])
+	if h := got[0][len(got[0])-1]; h != "Says" {
+		t.Fatalf("last column %q, want Says", h)
+	}
+	var says []string
+	for _, r := range got[1:] {
+		if r[0] == "C1" {
+			says = append(says, r[len(r)-1])
+		}
+	}
+	// Butter: C3's went back, so 1 of 2 with 2 an order, last as the least.
+	want := "Hampir semua (100%) toko serupa membeli yeast; 1 of 2 buy sugar; 1 of 2 buy flour; 1 dari 2 membeli sedikit butter: 2"
+	if s := strings.Join(says, "; "); s != want {
+		t.Fatalf("got  %s\nwant %s", s, want)
+	}
+	// The usual amount needs the amount column.
+	plan := solutionPlan{header: []string{"customer_id"}, columns: []string{"customer_id"}}
+	lists := map[string]extraList{"orders": {name: "Orders", header: []string{"customer_id", "product"}}}
+	_, err := newShape(store.SolutionResult{Shape: store.ShapeRecommend, Key: "customer_id", FromList: "orders", Item: "product", Say: say}, plan, lists)
+	if err == nil || !strings.Contains(err.Error(), "usual amount") {
+		t.Fatalf("got %v, want the usual amount to need an amount column", err)
+	}
+}
+
 func TestRecommendSimilarSwapped(t *testing.T) {
 	header := []string{"customer_id", "customer_category", "latitude", "longitude", "radius_km"}
 	plan := solutionPlan{header: header, columns: header}

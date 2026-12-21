@@ -38,6 +38,7 @@ const (
 	colUsual    = "Usual amount an order"
 	colCompared = "Compared with"
 	colWithin   = "Within km"
+	colSays     = "Says"
 )
 
 const (
@@ -92,6 +93,16 @@ func newFromSimilar(r store.SolutionResult, cols []string, key int, lists map[st
 	}
 	if r.MinShare < 0 || r.MinShare > 100 {
 		return nil, errShape("Keep what between 0 and 100 percent of them have")
+	}
+	for i, l := range r.Say {
+		switch {
+		case !slices.Contains([]string{"share", "have", "usual", "always", ""}, l.What):
+			return nil, errShape("Line %d of the wording says when by %q; pick share, have, usual or always", i+1, l.What)
+		case l.What != "always" && l.What != "" && l.Op != "at_least" && l.Op != "under":
+			return nil, errShape("Line %d of the wording needs at least or under", i+1)
+		case l.What == "usual" && fs.listAmount < 0:
+			return nil, errShape("Line %d of the wording is about the usual amount; pick the column with how many first", i+1)
+		}
 	}
 	near := strings.TrimSpace(r.NearKm)
 	if near == "" {
@@ -363,6 +374,9 @@ func (sh *shape) recommendSimilar(next rowSource) (shaped, error) {
 		header = append(header, colUsual)
 	}
 	header = append(header, colCompared, colWithin)
+	if len(sh.r.Say) > 0 {
+		header = append(header, colSays)
+	}
 
 	// Per item, reused for every ask: whether the ask has it (owned holds
 	// the ask's number + 1), how many like it have it, and their amounts.
@@ -475,7 +489,11 @@ func (sh *shape) recommendSimilar(next rowSource) (shaped, error) {
 				}
 				row = append(row, u)
 			}
-			out = append(out, append(row, fmt.Sprint(len(near)), within))
+			row = append(row, fmt.Sprint(len(near)), within)
+			if len(sh.r.Say) > 0 {
+				row = append(row, sayLine(sh.r.Say, itemNames[i], with[i], len(near), usual[i], within))
+			}
+			out = append(out, row)
 		}
 		for _, i := range touched {
 			with[i], amounts[i] = 0, amounts[i][:0]
@@ -508,4 +526,40 @@ func b2i(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// sayLine is the wording of one recommendation: the first line of say
+// whose condition holds, with its values put in; empty when none does.
+func sayLine(say []store.SolutionSay, item string, have, of int, usual float64, km string) string {
+	share := 0.0
+	if of > 0 {
+		share = float64(have) * 100 / float64(of)
+	}
+	known := !math.IsInf(usual, -1)
+	for _, l := range say {
+		var v float64
+		switch l.What {
+		case "share":
+			v = share
+		case "have":
+			v = float64(have)
+		case "usual":
+			if !known {
+				continue
+			}
+			v = usual
+		}
+		if always := l.What == "always" || l.What == ""; !always && ((l.Op == "at_least" && v < l.Value) || (l.Op == "under" && v >= l.Value)) {
+			continue
+		}
+		u := ""
+		if known {
+			u = roundCell(usual)
+		}
+		return strings.NewReplacer(
+			"{item}", item, "{have}", fmt.Sprint(have), "{of}", fmt.Sprint(of),
+			"{share}", fmt.Sprintf("%d%%", int(math.Round(share))), "{usual}", u, "{km}", km,
+		).Replace(l.Text)
+	}
+	return ""
 }

@@ -363,6 +363,21 @@ message SolutionResult {
   string near_km = 55;
   bool keep_owned = 56;
   int32 min_share = 57;
+  // say words each recommendation from similar ones: the first line
+  // whose condition holds gives the Says column.
+  repeated SolutionSay say = 58;
+}
+
+// SolutionSay is one line of wording for a recommendation from similar
+// ones. It holds when what ("share", a percent of them; "have", how many
+// of them; "usual", the usual amount an order; or "always") is op
+// ("at_least" or "under") value. text is the sentence, with {item},
+// {have}, {of}, {share}, {usual} and {km} put in.
+message SolutionSay {
+  string what = 1;
+  string op = 2;
+  double value = 3;
+  string text = 4;
 }
 
 // SolutionSum is one number of a summary: how ("count", "sum", "avg",

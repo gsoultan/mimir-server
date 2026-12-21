@@ -5,6 +5,7 @@ import { useEffect, type ReactNode } from "react";
 import { t } from "../i18n";
 import { ListSource, useListColumns, type ExtraList } from "./ListSource";
 import { below, guess, Settings, type Result } from "./ResultShape";
+import { SayEditor } from "./SayEditor";
 
 // The name the list of who has what goes by.
 export const hasListName = "What each one has";
@@ -163,6 +164,10 @@ export function RecommendFrom({ r, set, listColumns, all, list, onList, canConne
             <Checkbox mt={30} checked={r.keepOwned} onChange={(e) => set({ keepOwned: e.currentTarget.checked })}
               label={t("Also recommend what they already have")} description={t("Off: only what is new to them.")} />
           </Group>
+        </Part>
+
+        <Part n={5} title={t("How each pick reads")} hint={t("Optional. Say it your way, in any language, and say it differently when more of them have it. With no lines, cards use the usual wording.")}>
+          <SayEditor lines={r.say} onChange={(say) => set({ say })} withUsual={!!r.fromAmount} km={r.nearKm ? (Number.isNaN(Number(r.nearKm)) ? "5" : r.nearKm) : ""} />
         </Part>
       </>}
     </Stack>

@@ -171,6 +171,18 @@ type SolutionCombine struct {
 // CombineKeep is a combine that keeps only some rows.
 const CombineKeep = "keep"
 
+// SolutionSay is one line of wording for a recommendation from similar
+// ones. It holds when What ("share", a percent of them; "have", how many
+// of them; "usual", the usual amount an order; or "always") is Op
+// ("at_least" or "under") Value. Text is the sentence, with {item},
+// {have}, {of}, {share}, {usual} and {km} put in.
+type SolutionSay struct {
+	What  string  `json:"what"`
+	Op    string  `json:"op,omitempty"`
+	Value float64 `json:"value,omitempty"`
+	Text  string  `json:"text"`
+}
+
 // SolutionRule gives Label (or Math worked out) when its conditions hold:
 // When, all of them or any or none by Match; or, as rules saved before
 // conditions, when Column is over, under, equal or not Value.
@@ -254,6 +266,9 @@ type SolutionResult struct {
 	// MinShare, 0 to 100, keeps only items at least that percent of the
 	// similar ones have, such as 80 for 8 of 10.
 	MinShare int `json:"min_share,omitempty"`
+	// Say words each recommendation from similar ones: the first line
+	// that holds gives the Says column.
+	Say []SolutionSay `json:"say,omitempty"`
 	// A timeline asks about each Key's latest row moved Ahead periods of
 	// Every ("day", "week" or "month") along its Date column, and gives
 	// Value for each.

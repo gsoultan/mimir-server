@@ -490,6 +490,8 @@ function Recommended({ r, data, compact }: ShapeProps) {
   const usualAt = similar ? columns.indexOf("Usual amount an order") : -1;
   const comparedAt = similar ? columns.indexOf("Compared with") : -1;
   const withinAt = similar ? columns.indexOf("Within km") : -1;
+  // Says is the wording people set for each pick, when they did.
+  const saysAt = similar ? columns.indexOf("Says") : -1;
   const compared = (row: string[]) => {
     const n = Number(row[comparedAt] ?? 0);
     const km = row[withinAt] ?? "";
@@ -512,11 +514,11 @@ function Recommended({ r, data, compact }: ShapeProps) {
                   <RankBadge n={row[1] ?? ""} />
                   <div className="min-w-0 flex-1">
                     <Text size="sm" lh={1.3} className="break-words">{row[2]}</Text>
-                    <Text size="xs" c="dimmed" className="tabular-nums">
+                    {saysAt >= 0 && row[saysAt] ? <Text size="xs" c="dimmed" className="break-words">{row[saysAt]}</Text> : <Text size="xs" c="dimmed" className="tabular-nums">
                       {usualAt >= 0 && row[usualAt]
                         ? t("{n} of {all} have it · usually {amount} an order", { n: row[3] ?? "", all: row[comparedAt] ?? "", amount: row[usualAt] })
                         : t("{n} of {all} have it", { n: row[3] ?? "", all: row[comparedAt] ?? "" })}
-                    </Text>
+                    </Text>}
                   </div>
                 </Group>
               ) : (

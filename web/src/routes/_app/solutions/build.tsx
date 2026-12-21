@@ -256,7 +256,7 @@ function Build() {
       ...(planOn ? {} : { peopleFromRows: false, peopleList: "", daysOffList: "", ignoreCompanyDaysOff: false, must: "", route: false, capPerDay: 0, capColumn: "", capValue: "" }),
       ...(planOn && !result.route ? { lat: "", lon: "", minutesColumn: "", opens: "", closes: "" } : {}),
       // Only a recommendation from similar ones reads these.
-      ...(fromSimilar ? { by: "", ...(result.nearKm ? {} : { lat: "", lon: "" }) } : { fromList: "", fromKey: "", fromAmount: "", same: "", nearKm: "", keepOwned: false, minShare: 0 }),
+      ...(fromSimilar ? { by: "", ...(result.nearKm ? {} : { lat: "", lon: "" }) } : { fromList: "", fromKey: "", fromAmount: "", same: "", nearKm: "", keepOwned: false, minShare: 0, say: [] }),
       ...(!planOn && !fromSimilar ? { lat: "", lon: "" } : {}),
     },
   });
@@ -796,6 +796,7 @@ function resultOf(r?: SolutionResult): Result {
     must: r.must, route: r.route, lat: r.lat, lon: r.lon, minutes: r.minutes || out.minutes, minutesColumn: r.minutesColumn, opens: r.opens, closes: r.closes, speedKmh: r.speedKmh, roadFactor: r.roadFactor,
     capColumn: r.capColumn, capValue: r.capValue, capPerDay: r.capPerDay,
     fromList: r.fromList, fromKey: r.fromKey, fromAmount: r.fromAmount, same: r.same, nearKm: r.nearKm, keepOwned: r.keepOwned, minShare: r.minShare,
+    say: r.say.map((l) => ({ what: l.what, op: l.op, value: l.value, text: l.text })),
   };
 }
 
