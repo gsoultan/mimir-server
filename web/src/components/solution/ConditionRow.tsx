@@ -19,7 +19,8 @@ export function KindIcon({ kind, size = 14 }: { kind: Kind; size?: number }) {
 // columnData is columns for a Select, grouped by where they come from.
 export function columnData(cols: Column[]) {
   const groups: [Column["from"], string][] = [["list", t("Your list")], ["join", t("From other lists")], ["answer", t("Answers")], ["step", t("Earlier steps")]];
-  return groups.map(([from, group]) => ({ group, items: cols.filter((c) => c.from === from).map((c) => ({ value: c.name, label: c.name })) })).filter((g) => g.items.length);
+  const seen = new Set<string>();
+  return groups.map(([from, group]) => ({ group, items: cols.filter((c) => c.from === from && !seen.has(c.name) && !!seen.add(c.name)).map((c) => ({ value: c.name, label: c.name })) })).filter((g) => g.items.length);
 }
 
 // ConditionRow is one condition: a column, a comparison that fits what

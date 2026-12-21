@@ -250,6 +250,12 @@ export const columnsOf = (kinds: SolutionColumn[]): Column[] =>
 
 // fromTry fills in what a try showed about columns whose kind isn't
 // known yet: the answers and steps.
+// uniqueColumns keeps the first column of each name.
+export function uniqueColumns(cols: Column[]): Column[] {
+  const seen = new Set<string>();
+  return cols.filter((c) => !seen.has(c.name) && !!seen.add(c.name));
+}
+
 export function fromTry(cols: Column[], tried?: { columns: string[]; rows: { values: string[] }[] }): Column[] {
   if (!tried) return cols;
   return cols.map((c) => {

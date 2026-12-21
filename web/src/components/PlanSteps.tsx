@@ -21,7 +21,7 @@ type PlanProps = {
   canConnect: boolean; self?: string;
 };
 
-const pick = (cols: string[]) => cols.map((c) => ({ value: c, label: c }));
+const pick = (cols: string[]) => [...new Set(cols)].map((c) => ({ value: c, label: c }));
 
 function Section({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (

@@ -78,7 +78,7 @@ export function ResultShape({ value: r, onChange, listColumns, answers, all }: {
   value: Result; onChange: (r: Result) => void; listColumns: string[]; answers: string[]; all: string[];
 }) {
   const set = (patch: Partial<Result>) => onChange({ ...r, ...patch });
-  const pick = (cols: string[]) => cols.map((c) => ({ value: c, label: c }));
+  const pick = (cols: string[]) => [...new Set(cols)].map((c) => ({ value: c, label: c }));
   const autoMain = answers.at(-1) ?? "";
   return (
     <Stack gap="md">
