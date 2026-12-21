@@ -476,7 +476,7 @@ function dayName(d: string): string {
 }
 
 // Recommended shows, for each id, its best items in order.
-function Recommended({ data, compact }: ShapeProps) {
+function Recommended({ r, data, compact }: ShapeProps) {
   const { columns, rows } = data;
   const groups = useMemo(() => {
     const m = new Map<string, string[][]>();
@@ -484,21 +484,51 @@ function Recommended({ data, compact }: ShapeProps) {
     return [...m.entries()];
   }, [rows]);
   if (rows.length === 0) return <Empty>{t("No recommendations in this result.")}</Empty>;
+  // From what similar ones have: how many of them have each item, the
+  // usual amount, and whom it compared with.
+  const similar = !!r?.fromList;
+  const usualAt = similar ? columns.indexOf("Usual amount an order") : -1;
+  const comparedAt = similar ? columns.indexOf("Compared with") : -1;
+  const withinAt = similar ? columns.indexOf("Within km") : -1;
+  const compared = (row: string[]) => {
+    const n = Number(row[comparedAt] ?? 0);
+    const km = row[withinAt] ?? "";
+    if (km) return n === 1 ? t("Compared with 1 similar one within {km} km.", { km }) : t("Compared with {n} similar ones within {km} km.", { n, km });
+    if (r?.nearKm) return n === 1 ? t("Nobody similar that near, so compared with the 1 similar one there is.") : t("Nobody similar that near, so compared with all {n} similar ones.", { n });
+    return n === 1 ? t("Compared with the 1 similar one there is.") : t("Compared with all {n} similar ones.", { n });
+  };
   return (
-    <SimpleGrid cols={{ base: 1, sm: 2, lg: compact ? 2 : 3 }} spacing="sm">
+    // One id, as when it is looked up, takes the whole width.
+    <SimpleGrid cols={groups.length === 1 ? 1 : { base: 1, sm: 2, lg: compact ? 2 : 3 }} spacing="sm">
       {groups.map(([key, items]) => (
         <Card key={key} withBorder padding="sm" radius="md">
           <Text size="xs" c="dimmed">{columns[0]}</Text>
           <Text fw={650} mb={6} truncate>{key}</Text>
           <Stack gap={4}>
             {items.map((row, j) => (
-              <Group key={j} gap="xs" wrap="nowrap">
-                <RankBadge n={row[1] ?? ""} />
-                <Text size="sm" className="min-w-0 flex-1" truncate>{row[2]}</Text>
-                <Tooltip label={columns[3]}><Text size="sm" c="dimmed" className="tabular-nums">{row[3]}</Text></Tooltip>
-              </Group>
+              similar ? (
+                // The item gets the whole width; how many have it goes under.
+                <Group key={j} gap="xs" wrap="nowrap" align="flex-start">
+                  <RankBadge n={row[1] ?? ""} />
+                  <div className="min-w-0 flex-1">
+                    <Text size="sm" lh={1.3} className="break-words">{row[2]}</Text>
+                    <Text size="xs" c="dimmed" className="tabular-nums">
+                      {usualAt >= 0 && row[usualAt]
+                        ? t("{n} have it · usually {amount} an order", { n: row[3] ?? "", amount: row[usualAt] })
+                        : t("{n} have it", { n: row[3] ?? "" })}
+                    </Text>
+                  </div>
+                </Group>
+              ) : (
+                <Group key={j} gap="xs" wrap="nowrap">
+                  <RankBadge n={row[1] ?? ""} />
+                  <Text size="sm" className="min-w-0 flex-1" truncate>{row[2]}</Text>
+                  <Tooltip label={columns[3]}><Text size="sm" c="dimmed" className="tabular-nums">{row[3]}</Text></Tooltip>
+                </Group>
+              )
             ))}
           </Stack>
+          {similar && comparedAt >= 0 && <Text size="xs" c="dimmed" mt={6}>{compared(items[0]!)}</Text>}
         </Card>
       ))}
     </SimpleGrid>

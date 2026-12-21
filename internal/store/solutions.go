@@ -91,8 +91,17 @@ type SolutionSchedule struct {
 }
 
 // Empty reports whether the steps ask nothing and work nothing out: a
-// solution needs a question, or rules and math over its list's columns.
-func (st SolutionSteps) Empty() bool { return len(st.Questions) == 0 && len(st.Combines) == 0 }
+// solution needs a question, rules and math over its list's columns, or
+// a result that recommends from what similar ids have.
+func (st SolutionSteps) Empty() bool {
+	return len(st.Questions) == 0 && len(st.Combines) == 0 && !st.Result.FromSimilar()
+}
+
+// FromSimilar says the result recommends from what similar ids have,
+// which needs no question: it counts.
+func (r SolutionResult) FromSimilar() bool {
+	return r.Shape == ShapeRecommend && strings.TrimSpace(r.FromList) != ""
+}
 
 // SolutionJoin brings Bring, columns of the list named List, into each
 // row: the list's rows whose ListColumn holds the row's Column. Without
@@ -230,6 +239,18 @@ type SolutionResult struct {
 	PerDay   int    `json:"per_day,omitempty"`
 	// Item is what a recommendation recommends.
 	Item string `json:"item,omitempty"`
+	// A recommendation from similar ids, instead of By: FromList is a
+	// list of who has what (its FromKey column says who, Key's name when
+	// empty; Item what; FromAmount, optional, how many). Each id gets
+	// what others like it have and it doesn't yet (unless KeepOwned):
+	// others that share its Same column, within NearKm of its Lat and Lon
+	// (a number of km, or a column of them; empty for any distance).
+	FromList   string `json:"from_list,omitempty"`
+	FromKey    string `json:"from_key,omitempty"`
+	FromAmount string `json:"from_amount,omitempty"`
+	Same       string `json:"same,omitempty"`
+	NearKm     string `json:"near_km,omitempty"`
+	KeepOwned  bool   `json:"keep_owned,omitempty"`
 	// A timeline asks about each Key's latest row moved Ahead periods of
 	// Every ("day", "week" or "month") along its Date column, and gives
 	// Value for each.

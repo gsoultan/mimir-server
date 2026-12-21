@@ -100,6 +100,8 @@ type shape struct {
 	// expand, for a timeline, makes the rows to ask about from the list's.
 	expand  func(rows [][]string) ([][]string, error)
 	periods []string
+	// similar, when set, recommends from what similar ids have.
+	similar *fromSimilar
 }
 
 type shapeSum struct {
@@ -332,13 +334,19 @@ func newShape(r store.SolutionResult, plan solutionPlan, lists map[string]extraL
 		if sh.key < 0 {
 			return nil, errShape("Pick the id column: recommendations are for each id")
 		}
+		r.Top = cmp.Or(r.Top, 3)
+		if strings.TrimSpace(r.FromList) != "" {
+			if sh.similar, err = newFromSimilar(r, cols, sh.key, lists, find); err != nil {
+				return nil, err
+			}
+			break
+		}
 		if sh.item, err = find(r.Item, "with what to recommend", true); err != nil {
 			return nil, err
 		}
 		if sh.by, err = find(r.By, "to pick the best by", true); err != nil {
 			return nil, err
 		}
-		r.Top = cmp.Or(r.Top, 3)
 	case store.ShapeTimeline:
 		if sh.key < 0 {
 			return nil, errShape("Pick the id column: a timeline is for each id")
@@ -545,6 +553,9 @@ func (sh *shape) apply(next rowSource) (shaped, error) {
 	case store.ShapeAssign, store.ShapePlan:
 		return sh.assign(next)
 	case store.ShapeRecommend:
+		if sh.similar != nil {
+			return sh.recommendSimilar(next)
+		}
 		return sh.recommend(next)
 	case store.ShapeTimeline:
 		return sh.timeline(next)

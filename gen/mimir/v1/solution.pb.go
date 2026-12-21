@@ -1196,7 +1196,8 @@ func (x *SolutionSteps) GetJoins() []*SolutionJoin {
 //	"alerts"    only the rows one of rules holds for, with why
 //	"assign"    each row, highest by first, given to one of people
 //	"plan"      rows spread over people and working days
-//	"recommend" the top items (item) for each key, by by
+//	"recommend" the top items (item) for each key, by by, or from what
+//	            similar keys have (from_list)
 //	"timeline"  value for each key over the next ahead periods
 //	"groups"    rows sorted into count groups by the numbers in using
 //
@@ -1282,8 +1283,22 @@ type SolutionResult struct {
 	// default a plan skips them for everyone, or for the person a day off
 	// names (by name or by the value they take rows with).
 	IgnoreCompanyDaysOff bool `protobuf:"varint,50,opt,name=ignore_company_days_off,json=ignoreCompanyDaysOff,proto3" json:"ignore_company_days_off,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// A recommendation from similar ids, instead of by: from_list is a
+	// list of who has what, such as order lines. Its from_key column says
+	// who (key's name when empty), item what, and from_amount, optional,
+	// how many. Each id gets what others like it have and it doesn't yet
+	// (unless keep_owned): others with its value in same, such as the
+	// customer's category, within near_km of its place (lat and lon, found
+	// by name when empty). near_km is a number of km or a column of them;
+	// empty looks at any distance.
+	FromList      string `protobuf:"bytes,51,opt,name=from_list,json=fromList,proto3" json:"from_list,omitempty"`
+	FromKey       string `protobuf:"bytes,52,opt,name=from_key,json=fromKey,proto3" json:"from_key,omitempty"`
+	FromAmount    string `protobuf:"bytes,53,opt,name=from_amount,json=fromAmount,proto3" json:"from_amount,omitempty"`
+	Same          string `protobuf:"bytes,54,opt,name=same,proto3" json:"same,omitempty"`
+	NearKm        string `protobuf:"bytes,55,opt,name=near_km,json=nearKm,proto3" json:"near_km,omitempty"`
+	KeepOwned     bool   `protobuf:"varint,56,opt,name=keep_owned,json=keepOwned,proto3" json:"keep_owned,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SolutionResult) Reset() {
@@ -1662,6 +1677,48 @@ func (x *SolutionResult) GetPeopleFromRows() bool {
 func (x *SolutionResult) GetIgnoreCompanyDaysOff() bool {
 	if x != nil {
 		return x.IgnoreCompanyDaysOff
+	}
+	return false
+}
+
+func (x *SolutionResult) GetFromList() string {
+	if x != nil {
+		return x.FromList
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetFromKey() string {
+	if x != nil {
+		return x.FromKey
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetFromAmount() string {
+	if x != nil {
+		return x.FromAmount
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetSame() string {
+	if x != nil {
+		return x.Same
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetNearKm() string {
+	if x != nil {
+		return x.NearKm
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetKeepOwned() bool {
+	if x != nil {
+		return x.KeepOwned
 	}
 	return false
 }
@@ -4317,7 +4374,7 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\tquestions\x18\x01 \x03(\v2\x1a.mimir.v1.SolutionQuestionR\tquestions\x125\n" +
 	"\bcombines\x18\x02 \x03(\v2\x19.mimir.v1.SolutionCombineR\bcombines\x120\n" +
 	"\x06result\x18\x03 \x01(\v2\x18.mimir.v1.SolutionResultR\x06result\x12,\n" +
-	"\x05joins\x18\b \x03(\v2\x16.mimir.v1.SolutionJoinR\x05joins\"\xb0\v\n" +
+	"\x05joins\x18\b \x03(\v2\x16.mimir.v1.SolutionJoinR\x05joins\"\xd5\f\n" +
 	"\x0eSolutionResult\x12\x14\n" +
 	"\x05shape\x18\x01 \x01(\tR\x05shape\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12\x12\n" +
@@ -4377,7 +4434,15 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\tcap_value\x18/ \x01(\tR\bcapValue\x12\x1e\n" +
 	"\vcap_per_day\x180 \x01(\x05R\tcapPerDay\x12(\n" +
 	"\x10people_from_rows\x181 \x01(\bR\x0epeopleFromRows\x125\n" +
-	"\x17ignore_company_days_off\x182 \x01(\bR\x14ignoreCompanyDaysOff\"K\n" +
+	"\x17ignore_company_days_off\x182 \x01(\bR\x14ignoreCompanyDaysOff\x12\x1b\n" +
+	"\tfrom_list\x183 \x01(\tR\bfromList\x12\x19\n" +
+	"\bfrom_key\x184 \x01(\tR\afromKey\x12\x1f\n" +
+	"\vfrom_amount\x185 \x01(\tR\n" +
+	"fromAmount\x12\x12\n" +
+	"\x04same\x186 \x01(\tR\x04same\x12\x17\n" +
+	"\anear_km\x187 \x01(\tR\x06nearKm\x12\x1d\n" +
+	"\n" +
+	"keep_owned\x188 \x01(\bR\tkeepOwned\"K\n" +
 	"\vSolutionSum\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03how\x18\x02 \x01(\tR\x03how\x12\x16\n" +

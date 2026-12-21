@@ -262,7 +262,8 @@ message SolutionSteps {
 //   "alerts"    only the rows one of rules holds for, with why
 //   "assign"    each row, highest by first, given to one of people
 //   "plan"      rows spread over people and working days
-//   "recommend" the top items (item) for each key, by by
+//   "recommend" the top items (item) for each key, by by, or from what
+//               similar keys have (from_list)
 //   "timeline"  value for each key over the next ahead periods
 //   "groups"    rows sorted into count groups by the numbers in using
 // key, when set, is the list's id column: LookupSolution then answers
@@ -346,6 +347,20 @@ message SolutionResult {
   // default a plan skips them for everyone, or for the person a day off
   // names (by name or by the value they take rows with).
   bool ignore_company_days_off = 50;
+  // A recommendation from similar ids, instead of by: from_list is a
+  // list of who has what, such as order lines. Its from_key column says
+  // who (key's name when empty), item what, and from_amount, optional,
+  // how many. Each id gets what others like it have and it doesn't yet
+  // (unless keep_owned): others with its value in same, such as the
+  // customer's category, within near_km of its place (lat and lon, found
+  // by name when empty). near_km is a number of km or a column of them;
+  // empty looks at any distance.
+  string from_list = 51;
+  string from_key = 52;
+  string from_amount = 53;
+  string same = 54;
+  string near_km = 55;
+  bool keep_owned = 56;
 }
 
 // SolutionSum is one number of a summary: how ("count", "sum", "avg",

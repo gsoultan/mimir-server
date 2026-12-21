@@ -17,6 +17,7 @@ import { Page } from "../../../components/Page";
 import { QueryEditor } from "../../../components/QueryBuilder";
 import { ListSource, listOf, listReady, listRows, newList, useListColumns, type ExtraList } from "../../../components/ListSource";
 import { daysOffHeader, daysOffListName, ownerColumns, ownerNameColumns, peopleListName, PlanDays, PlanOrder, PlanPeople } from "../../../components/PlanSteps";
+import { hasListName, RecommendFrom } from "../../../components/RecommendFrom";
 import { below, emptyResult, guess, ResultShape, resultMissing, shapeIcon, type Result } from "../../../components/ResultShape";
 import { chanceColumns, Long, shapeTitle, shown, SolutionResultView } from "../../../components/SolutionResult";
 import { t } from "../../../i18n";
@@ -105,6 +106,10 @@ function Build() {
   const [offL, setOffL] = useState<ExtraList>(() => savedLists.get(daysOffListName) ?? newList(daysOffListName, "typed"));
   // More rows put under the list's, such as leads from another solution.
   const [moreL, setMoreL] = useState<ExtraList>(() => savedLists.get(moreListName) ?? newList(moreListName, "solution"));
+  // Recommendations from what similar ones have read a list of who has
+  // what, such as order lines.
+  const [hasL, setHasL] = useState<ExtraList>(() => savedLists.get(hasListName) ?? newList(hasListName, "upload"));
+  const fromSimilar = result.shape === "recommend" && !!result.fromList;
   const [adding, setAdding] = useState(!!editing?.steps?.adds.length);
   const [mainKind, setMainKind] = useState(editing?.steps?.mainKind ?? "");
   const [moreKind, setMoreKind] = useState(editing?.steps?.adds[0]?.kind ?? "");
@@ -122,7 +127,7 @@ function Build() {
     wasPlan.current = planOn;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planOn]);
-  const listsReady = joins.every((j) => joinReady(j) || (!j.bring.length && !listReady(j.src, []))) && (!adding || listReady(moreL, [])) && (!planOn || ((!result.peopleList || listReady(peopleL, [])) && (!result.daysOffList || listReady(offL, daysOffHeader))));
+  const listsReady = joins.every((j) => joinReady(j) || (!j.bring.length && !listReady(j.src, []))) && (!adding || listReady(moreL, [])) && (!planOn || ((!result.peopleList || listReady(peopleL, [])) && (!result.daysOffList || listReady(offL, daysOffHeader)))) && (!fromSimilar || listReady(hasL, []));
 
   // The rows, as the requests send them: new ones, or the saved ones.
   const sameQuery = editing?.source === "query" && read?.connId === editing.connectionId && read.query === editing.query;
@@ -241,6 +246,7 @@ function Build() {
       ...(adding ? [{ name: moreListName, rows: listRows(moreL, []) }] : []),
       ...(planOn && result.peopleList ? [{ name: peopleListName, rows: listRows(peopleL, []) }] : []),
       ...(planOn && result.daysOffList ? [{ name: daysOffListName, rows: listRows(offL, daysOffHeader) }] : []),
+      ...(fromSimilar ? [{ name: hasListName, rows: listRows(hasL, []) }] : []),
     ],
     result: {
       ...result, sums: result.sums.filter((x) => x.how === "count" || x.column), rules: result.rules.filter((r) => r.column),
@@ -249,6 +255,9 @@ function Build() {
       ...(planOn && result.peopleFromRows ? { peopleList: "" } : {}),
       ...(planOn ? {} : { peopleFromRows: false, peopleList: "", daysOffList: "", ignoreCompanyDaysOff: false, must: "", route: false, capPerDay: 0, capColumn: "", capValue: "" }),
       ...(planOn && !result.route ? { lat: "", lon: "", minutesColumn: "", opens: "", closes: "" } : {}),
+      // Only a recommendation from similar ones reads these.
+      ...(fromSimilar ? { by: "", ...(result.nearKm ? {} : { lat: "", lon: "" }) } : { fromList: "", fromKey: "", fromAmount: "", same: "", nearKm: "", keepOwned: false }),
+      ...(!planOn && !fromSimilar ? { lat: "", lon: "" } : {}),
     },
   });
   const trySol = useMutation(SolutionService.method.trySolution, { onSuccess: setTried });
@@ -273,11 +282,14 @@ function Build() {
   // A result setting can name a column that's gone, such as the answer
   // of a question that was removed or renamed. Until the list's columns
   // are read, every name is taken on trust.
-  const resultCols = [result.key, result.main, result.by, result.groupBy, result.item, result.date, result.must, result.lat, result.lon, result.capColumn,
+  // A recommendation from similar ones takes what to recommend from its
+  // own list, and its distance may be a number.
+  const resultCols = [result.key, result.main, result.by, result.groupBy, fromSimilar ? "" : result.item, result.date, result.must, result.lat, result.lon, result.capColumn,
+    fromSimilar ? result.same : "", fromSimilar && result.nearKm && !Number.isFinite(Number(result.nearKm)) ? result.nearKm : "",
     ...result.keep, ...result.using, ...result.sums.map((x) => x.column), ...result.rules.map((x) => x.column)].filter((c) => c.trim());
   const gone = listColumns.length === 0 ? undefined : resultCols.find((c) => !allColumns.some((a) => a.toLowerCase() === c.trim().toLowerCase()));
   const resultNeeds = gone ? t("The result still uses {name}, which isn't a column anymore. Pick another one or take it out.", { name: `"${gone}"` }) : missing;
-  const ready = hasRows && name.trim() !== "" && (questions.length > 0 || combines.length > 0) && questions.every((q) => q.label.trim() && q.by) && !missing && !gone && listsReady && stepsOk;
+  const ready = hasRows && name.trim() !== "" && (questions.length > 0 || combines.length > 0 || fromSimilar) && questions.every((q) => q.label.trim() && q.by) && !missing && !gone && listsReady && stepsOk;
   // "a machine" reads "each machine" in the second step.
   const rowWord = about.trim().replace(/^(a|an|the)\s+/i, "") || t("row");
   // Tables mimir made for itself, such as the examples an order forecast
@@ -322,9 +334,13 @@ function Build() {
         return "";
       case 2:
         if (!stepsReady(combines, baseColumns)) return t("A step that puts the answers together isn't finished. Look for the orange mark.");
-        if (questions.length === 0 && combines.length === 0) return t("Ask at least one question in step 2, or add a step here that puts the columns together.");
         return "";
-      case 3: return plan ? (gone ? resultNeeds : "") : resultNeeds;
+      case 3:
+        // Only a recommendation from what similar ones have needs no
+        // question: it counts.
+        if (questions.length === 0 && combines.length === 0 && !fromSimilar) return t("Ask at least one question in step 2, or add a step in step 3 that puts the columns together. Or pick Recommendations and What similar ones have, which needs neither.");
+        if (fromSimilar && !listReady(hasL, [])) return t("Pick the list of what each one has, such as order lines.");
+        return plan ? (gone ? resultNeeds : "") : resultNeeds;
       case 4: return result.peopleList && !listReady(peopleL, []) ? t("Pick the list of people who do the work.") : peopleMissing ? missing : "";
       case 5: return result.daysOffList && !listReady(offL, daysOffHeader) ? t("Pick the list of days off, or type them.") : "";
       case 6: return peopleMissing ? "" : missing;
@@ -343,8 +359,8 @@ function Build() {
   const shown = askedAt !== at ? undefined : at < last ? (needs ? { at, text: needs } : undefined) : unready;
 
   // The preview tries the steps on 20 rows a moment after each change.
-  const previewKey = ready || (hasRows && (questions.length > 0 || sendable(combines, baseColumns).length > 0) && questions.every((q) => q.label.trim() && q.by) && !missing)
-    ? JSON.stringify([rowsKey, steps(), listKey(peopleL), listKey(offL), listKey(moreL)], (_, v) => v instanceof Uint8Array ? v.length : typeof v === "bigint" ? String(v) : v)
+  const previewKey = ready || (hasRows && (questions.length > 0 || sendable(combines, baseColumns).length > 0 || fromSimilar) && questions.every((q) => q.label.trim() && q.by) && !missing)
+    ? JSON.stringify([rowsKey, steps(), listKey(peopleL), listKey(offL), listKey(moreL), listKey(hasL)], (_, v) => v instanceof Uint8Array ? v.length : typeof v === "bigint" ? String(v) : v)
     : "";
   useEffect(() => {
     if (!previewKey || !listsReady) return;
@@ -475,6 +491,9 @@ function Build() {
                     <Button variant="default" leftSection={<IconPlus size={16} />}
                       onClick={() => setQuestions((qs) => [...qs, { key: nextKey++, label: "", by: "", matches: {} }])}>{t("Add a question")}</Button>
                   </Group>
+                  {questions.length === 0 && (
+                    <Text size="sm" c="dimmed">{t("No model yet? You can still recommend what similar ones have, such as the products that customers of the same kind nearby buy: go on to step 4 and pick Recommendations.")}</Text>
+                  )}
                 </Stack>
               </StepBody>
             )}
@@ -493,7 +512,8 @@ function Build() {
             {at === 3 && (
               <StepBody n={4} title={t("Show the result as: {shape}", { shape: shapeTitle(result.shape).toLowerCase() })}
                 hint={t("Pick how the answers come out, and watch the preview change. Every result downloads as Excel, CSV, JSON or a PDF report, and apps get it by API.")}>
-                <ResultShape value={result} onChange={setResult} listColumns={listColumns} answers={[...answerColumns, ...combineNames]} all={allColumns} />
+                <ResultShape value={result} onChange={setResult} listColumns={listColumns} answers={[...answerColumns, ...combineNames]} all={allColumns}
+                  recommendFrom={<RecommendFrom r={result} set={setPlan} listColumns={listColumns} all={allColumns} list={hasL} onList={setHasL} canConnect={canConnect} self={id} />} />
               </StepBody>
             )}
 
@@ -775,6 +795,7 @@ function resultOf(r?: SolutionResult): Result {
     daysOffList: r.daysOffList, daysOffPerson: r.daysOffPerson, daysOffDate: r.daysOffDate, daysOffEnd: r.daysOffEnd, ignoreCompanyDaysOff: r.ignoreCompanyDaysOff,
     must: r.must, route: r.route, lat: r.lat, lon: r.lon, minutes: r.minutes || out.minutes, minutesColumn: r.minutesColumn, opens: r.opens, closes: r.closes, speedKmh: r.speedKmh, roadFactor: r.roadFactor,
     capColumn: r.capColumn, capValue: r.capValue, capPerDay: r.capPerDay,
+    fromList: r.fromList, fromKey: r.fromKey, fromAmount: r.fromAmount, same: r.same, nearKm: r.nearKm, keepOwned: r.keepOwned,
   };
 }
 

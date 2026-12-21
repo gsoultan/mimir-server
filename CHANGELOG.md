@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Recommend what similar customers nearby have, with no model
+
+- **Recommendations from what similar ones have.** In step 4 of Build your
+  own, Recommendations can now count instead of reading a model's
+  answer: for each customer, the products that customers of the same
+  kind (such as the same customer_category) within N km buy and they
+  don't yet, best first. Give it your customer list and a list of who
+  bought what, such as order lines. With a quantity column each pick
+  says how much the others usually take an order. N can be one number
+  or each customer's own column, such as radius_km; with nobody that
+  close, it compares with everyone similar and says so.
+- **Distances are exact great-circle km.** Latitude and longitude are
+  read as maps write them, decimal commas and N/S/E/W included, and a
+  run whose latitude and longitude look swapped says so instead of
+  measuring wrong.
+- **The builder goes on to step 4 without a question,** since this result
+  needs no model. Step 2 says so.
+- **Look up an id shows a customer's recommendations as a card,** not as
+  rows cut off in the middle.
+
 ### Try the API answers without setup or a new run
 
 - **Per id looks up any result.** A result made with no id column picked
