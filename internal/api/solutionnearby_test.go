@@ -177,6 +177,21 @@ func TestRecommendSimilarKeepOwnedAndAnyDistance(t *testing.T) {
 	}
 }
 
+func TestRecommendSimilarMinShare(t *testing.T) {
+	// C1 is compared with 2: butter and yeast are had by both (100%),
+	// flour and sugar by one (50%).
+	for share, want := range map[int]string{
+		51:  "butter|2|2|; yeast|2|2|",
+		100: "butter|2|2|; yeast|2|2|",
+		50:  "butter|2|2|; yeast|2|2|; flour|1|2|; sugar|1|2|",
+	} {
+		got := nearbyCase(t, store.SolutionResult{KeepOwned: true, Top: 5, MinShare: share}, nearbyRows[:3])
+		if p := strings.Join(picks(got, "C1"), "; "); p != want {
+			t.Errorf("%d%%: C1 got %s, want %s", share, p, want)
+		}
+	}
+}
+
 func TestRecommendSimilarSwapped(t *testing.T) {
 	header := []string{"customer_id", "customer_category", "latitude", "longitude", "radius_km"}
 	plan := solutionPlan{header: header, columns: header}
@@ -206,6 +221,7 @@ func TestRecommendSimilarSettings(t *testing.T) {
 		{store.SolutionResult{FromList: "orders", FromKey: "customer", Item: "product", NearKm: "-1"}, "between 0 and"},
 		{store.SolutionResult{FromList: "orders", FromKey: "customer", Item: "product", NearKm: "radius"}, "no column called \"radius\""},
 		{store.SolutionResult{FromList: "orders", FromKey: "customer", Item: "product", Same: "segment"}, "no column called \"segment\""},
+		{store.SolutionResult{FromList: "orders", FromKey: "customer", Item: "product", MinShare: 101}, "between 0 and 100 percent"},
 	} {
 		c.r.Shape, c.r.Key = store.ShapeRecommend, "customer_id"
 		if _, err := newShape(c.r, plan, lists); err == nil || !strings.Contains(err.Error(), c.want) {

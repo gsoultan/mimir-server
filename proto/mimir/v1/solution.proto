@@ -354,13 +354,15 @@ message SolutionResult {
   // (unless keep_owned): others with its value in same, such as the
   // customer's category, within near_km of its place (lat and lon, found
   // by name when empty). near_km is a number of km or a column of them;
-  // empty looks at any distance.
+  // empty looks at any distance. min_share, 0 to 100, keeps only items
+  // at least that percent of them have, such as 80 for 8 of 10.
   string from_list = 51;
   string from_key = 52;
   string from_amount = 53;
   string same = 54;
   string near_km = 55;
   bool keep_owned = 56;
+  int32 min_share = 57;
 }
 
 // SolutionSum is one number of a summary: how ("count", "sum", "avg",

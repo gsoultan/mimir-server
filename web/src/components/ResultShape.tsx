@@ -38,7 +38,7 @@ export type Result = {
   // the row column they share (same), how far to look (nearKm: km, or a
   // column of them; empty for any distance) and whether to offer what
   // they already have (keepOwned).
-  fromList: string; fromKey: string; fromAmount: string; same: string; nearKm: string; keepOwned: boolean;
+  fromList: string; fromKey: string; fromAmount: string; same: string; nearKm: string; keepOwned: boolean; minShare: number;
 };
 
 export type Person = { name: string; match: string; limit: number; lat: number; lon: number; start: string; end: string };
@@ -52,7 +52,7 @@ export const emptyResult = (): Result => ({
   daysOffList: "", daysOffPerson: "", daysOffDate: "", daysOffEnd: "", ignoreCompanyDaysOff: false,
   must: "", route: false, lat: "", lon: "", minutes: 30, minutesColumn: "", opens: "", closes: "", speedKmh: 0, roadFactor: 0,
   capColumn: "", capValue: "", capPerDay: 0,
-  fromList: "", fromKey: "", fromAmount: "", same: "", nearKm: "", keepOwned: false,
+  fromList: "", fromKey: "", fromAmount: "", same: "", nearKm: "", keepOwned: false, minShare: 0,
 });
 
 // guess finds the column most likely meant by one of names, as the

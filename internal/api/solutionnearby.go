@@ -90,6 +90,9 @@ func newFromSimilar(r store.SolutionResult, cols []string, key int, lists map[st
 	if fs.same >= 0 {
 		fs.listSame = l.col(cols[fs.same])
 	}
+	if r.MinShare < 0 || r.MinShare > 100 {
+		return nil, errShape("Keep what between 0 and 100 percent of them have")
+	}
 	near := strings.TrimSpace(r.NearKm)
 	if near == "" {
 		return fs, nil
@@ -453,6 +456,16 @@ func (sh *shape) recommendSimilar(next rowSource) (shaped, error) {
 		slices.SortFunc(touched, func(x, y int) int {
 			return cmp.Or(cmp.Compare(with[y], with[x]), cmp.Compare(usual[y], usual[x]), strings.Compare(itemNames[x], itemNames[y]))
 		})
+		if m := sh.r.MinShare; m > 0 {
+			// Only what at least m percent of them have: 8 of 10 is 80.
+			touched = slices.DeleteFunc(touched, func(i int) bool {
+				if with[i]*100 < m*len(near) {
+					with[i], amounts[i] = 0, amounts[i][:0]
+					return true
+				}
+				return false
+			})
+		}
 		for r, i := range touched[:min(len(touched), sh.r.Top)] {
 			row := []string{a.id, fmt.Sprint(r + 1), itemNames[i], fmt.Sprint(with[i])}
 			if fs.listAmount >= 0 {

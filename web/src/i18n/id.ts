@@ -6095,8 +6095,11 @@ export const id: Record<string, string> = {
   "Nobody similar that near, so compared with all {n} similar ones.": "Tidak ada yang serupa sedekat itu, jadi dibandingkan dengan semua {n} yang serupa.",
   "Compared with the 1 similar one there is.": "Dibandingkan dengan 1 yang serupa yang ada.",
   "Compared with all {n} similar ones.": "Dibandingkan dengan semua {n} yang serupa.",
-  "{n} have it · usually {amount} an order": "{n} memilikinya · biasanya {amount} per pesanan",
-  "{n} have it": "{n} memilikinya",
+  "{n} of {all} have it · usually {amount} an order": "{n} dari {all} memilikinya · biasanya {amount} per pesanan",
+  "{n} of {all} have it": "{n} dari {all} memilikinya",
+  "Only when at least": "Hanya jika minimal",
+  "Of the similar ones, such as 80% for 8 of 10. Empty keeps all.": "Dari yang serupa, misalnya 80% untuk 8 dari 10. Kosongkan untuk menyimpan semuanya.",
+  "Any share": "Berapa pun",
   "Ask at least one question in step 2, or add a step in step 3 that puts the columns together. Or pick Recommendations and What similar ones have, which needs neither.": "Ajukan setidaknya satu pertanyaan di langkah 2, atau tambahkan langkah di langkah 3 yang menggabungkan kolom. Atau pilih Rekomendasi dan Yang dimiliki yang serupa, yang tidak butuh keduanya.",
   "No model yet? You can still recommend what similar ones have, such as the products that customers of the same kind nearby buy: go on to step 4 and pick Recommendations.": "Belum punya model? Anda tetap bisa merekomendasikan yang dimiliki yang serupa, misalnya produk yang dibeli pelanggan sejenis di sekitarnya: lanjut ke langkah 4 dan pilih Rekomendasi.",
 };

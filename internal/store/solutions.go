@@ -251,6 +251,9 @@ type SolutionResult struct {
 	Same       string `json:"same,omitempty"`
 	NearKm     string `json:"near_km,omitempty"`
 	KeepOwned  bool   `json:"keep_owned,omitempty"`
+	// MinShare, 0 to 100, keeps only items at least that percent of the
+	// similar ones have, such as 80 for 8 of 10.
+	MinShare int `json:"min_share,omitempty"`
 	// A timeline asks about each Key's latest row moved Ahead periods of
 	// Every ("day", "week" or "month") along its Date column, and gives
 	// Value for each.

@@ -514,8 +514,8 @@ function Recommended({ r, data, compact }: ShapeProps) {
                     <Text size="sm" lh={1.3} className="break-words">{row[2]}</Text>
                     <Text size="xs" c="dimmed" className="tabular-nums">
                       {usualAt >= 0 && row[usualAt]
-                        ? t("{n} have it · usually {amount} an order", { n: row[3] ?? "", amount: row[usualAt] })
-                        : t("{n} have it", { n: row[3] ?? "" })}
+                        ? t("{n} of {all} have it · usually {amount} an order", { n: row[3] ?? "", all: row[comparedAt] ?? "", amount: row[usualAt] })
+                        : t("{n} of {all} have it", { n: row[3] ?? "", all: row[comparedAt] ?? "" })}
                     </Text>
                   </div>
                 </Group>

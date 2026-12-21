@@ -1290,13 +1290,15 @@ type SolutionResult struct {
 	// (unless keep_owned): others with its value in same, such as the
 	// customer's category, within near_km of its place (lat and lon, found
 	// by name when empty). near_km is a number of km or a column of them;
-	// empty looks at any distance.
+	// empty looks at any distance. min_share, 0 to 100, keeps only items
+	// at least that percent of them have, such as 80 for 8 of 10.
 	FromList      string `protobuf:"bytes,51,opt,name=from_list,json=fromList,proto3" json:"from_list,omitempty"`
 	FromKey       string `protobuf:"bytes,52,opt,name=from_key,json=fromKey,proto3" json:"from_key,omitempty"`
 	FromAmount    string `protobuf:"bytes,53,opt,name=from_amount,json=fromAmount,proto3" json:"from_amount,omitempty"`
 	Same          string `protobuf:"bytes,54,opt,name=same,proto3" json:"same,omitempty"`
 	NearKm        string `protobuf:"bytes,55,opt,name=near_km,json=nearKm,proto3" json:"near_km,omitempty"`
 	KeepOwned     bool   `protobuf:"varint,56,opt,name=keep_owned,json=keepOwned,proto3" json:"keep_owned,omitempty"`
+	MinShare      int32  `protobuf:"varint,57,opt,name=min_share,json=minShare,proto3" json:"min_share,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1721,6 +1723,13 @@ func (x *SolutionResult) GetKeepOwned() bool {
 		return x.KeepOwned
 	}
 	return false
+}
+
+func (x *SolutionResult) GetMinShare() int32 {
+	if x != nil {
+		return x.MinShare
+	}
+	return 0
 }
 
 // SolutionSum is one number of a summary: how ("count", "sum", "avg",
@@ -4374,7 +4383,7 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\tquestions\x18\x01 \x03(\v2\x1a.mimir.v1.SolutionQuestionR\tquestions\x125\n" +
 	"\bcombines\x18\x02 \x03(\v2\x19.mimir.v1.SolutionCombineR\bcombines\x120\n" +
 	"\x06result\x18\x03 \x01(\v2\x18.mimir.v1.SolutionResultR\x06result\x12,\n" +
-	"\x05joins\x18\b \x03(\v2\x16.mimir.v1.SolutionJoinR\x05joins\"\xd5\f\n" +
+	"\x05joins\x18\b \x03(\v2\x16.mimir.v1.SolutionJoinR\x05joins\"\xf2\f\n" +
 	"\x0eSolutionResult\x12\x14\n" +
 	"\x05shape\x18\x01 \x01(\tR\x05shape\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12\x12\n" +
@@ -4442,7 +4451,8 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\x04same\x186 \x01(\tR\x04same\x12\x17\n" +
 	"\anear_km\x187 \x01(\tR\x06nearKm\x12\x1d\n" +
 	"\n" +
-	"keep_owned\x188 \x01(\bR\tkeepOwned\"K\n" +
+	"keep_owned\x188 \x01(\bR\tkeepOwned\x12\x1b\n" +
+	"\tmin_share\x189 \x01(\x05R\bminShare\"K\n" +
 	"\vSolutionSum\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03how\x18\x02 \x01(\tR\x03how\x12\x16\n" +

@@ -298,7 +298,7 @@ func resultOf(in *mimirv1.SolutionResult) store.SolutionResult {
 		SpeedKmh: in.GetSpeedKmh(), RoadFactor: in.GetRoadFactor(),
 		CapColumn: strings.TrimSpace(in.GetCapColumn()), CapValue: strings.TrimSpace(in.GetCapValue()), CapPerDay: int(in.GetCapPerDay()),
 		FromList: strings.TrimSpace(in.GetFromList()), FromKey: strings.TrimSpace(in.GetFromKey()), FromAmount: strings.TrimSpace(in.GetFromAmount()),
-		Same: strings.TrimSpace(in.GetSame()), NearKm: strings.TrimSpace(in.GetNearKm()), KeepOwned: in.GetKeepOwned(),
+		Same: strings.TrimSpace(in.GetSame()), NearKm: strings.TrimSpace(in.GetNearKm()), KeepOwned: in.GetKeepOwned(), MinShare: int(in.GetMinShare()),
 	}
 	if r.Shape == store.ShapeTable {
 		r.Shape = ""
@@ -329,7 +329,7 @@ func resultProto(r store.SolutionResult) *mimirv1.SolutionResult {
 		Must: r.Must, Route: r.Route, Lat: r.Lat, Lon: r.Lon, Minutes: int32(r.Minutes), MinutesColumn: r.MinutesColumn,
 		Opens: r.Opens, Closes: r.Closes, SpeedKmh: r.SpeedKmh, RoadFactor: r.RoadFactor,
 		CapColumn: r.CapColumn, CapValue: r.CapValue, CapPerDay: int32(r.CapPerDay),
-		FromList: r.FromList, FromKey: r.FromKey, FromAmount: r.FromAmount, Same: r.Same, NearKm: r.NearKm, KeepOwned: r.KeepOwned,
+		FromList: r.FromList, FromKey: r.FromKey, FromAmount: r.FromAmount, Same: r.Same, NearKm: r.NearKm, KeepOwned: r.KeepOwned, MinShare: int32(r.MinShare),
 	}
 	for _, d := range r.Weekdays {
 		out.Weekdays = append(out.Weekdays, int32(d))

@@ -158,6 +158,8 @@ export function RecommendFrom({ r, set, listColumns, all, list, onList, canConne
         <Part n={4} title={t("How many to recommend")} hint={t("The best first: what the most similar ones have, then what they take most of.")}>
           <Group align="flex-start" gap="lg">
             <NumberInput label={t("For each row")} min={1} max={100} w={160} value={r.top || 10} onChange={(v) => set({ top: typeof v === "number" ? v : 10 })} />
+            <NumberInput label={t("Only when at least")} description={t("Of the similar ones, such as 80% for 8 of 10. Empty keeps all.")} min={0} max={100} suffix="%" w={220}
+              value={r.minShare || ""} placeholder={t("Any share")} onChange={(v) => set({ minShare: typeof v === "number" ? Math.min(100, Math.max(0, Math.round(v))) : 0 })} />
             <Checkbox mt={30} checked={r.keepOwned} onChange={(e) => set({ keepOwned: e.currentTarget.checked })}
               label={t("Also recommend what they already have")} description={t("Off: only what is new to them.")} />
           </Group>
