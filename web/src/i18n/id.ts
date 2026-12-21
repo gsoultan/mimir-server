@@ -4815,7 +4815,7 @@ export const id: Record<string, string> = {
   "main names the column with the solution's answer, so an app can show it first.": "main menyebut kolom berisi jawaban solusi, supaya aplikasi bisa menampilkannya pertama.",
   "For a screen about one customer, machine or order": "Untuk layar tentang satu pelanggan, mesin, atau pesanan",
   "Get one id's rows from the newest result in a moment. Nothing runs again, so it costs nothing, and it is as fresh as the last run.": "Ambil baris satu id dari hasil terbaru seketika. Tidak ada yang dijalankan lagi, jadi gratis, dan datanya sesegar jalannya terakhir.",
-  "Pick the column with each row's id in step 4 of the solution, then run it, to look rows up by id.": "Pilih kolom id tiap baris di langkah 4 solusinya, lalu jalankan, untuk mencari baris per id.",
+  "Run the solution once, then look its rows up by id here.": "Jalankan solusinya sekali, lalu cari barisnya per id di sini.",
   "{column} to look up": "{column} yang dicari",
   "An id that isn't in the newest result answers 404.": "Id yang tidak ada di hasil terbaru dijawab 404.",
   "For a big list, every night or on demand": "Untuk daftar besar, tiap malam atau kapan saja",

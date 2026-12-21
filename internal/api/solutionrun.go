@@ -731,15 +731,17 @@ func (p solutionPlan) work(i int, c combiner, env *mathEnv, row []string) bool {
 	return keep
 }
 
-// withoutListKeeps is p without the keep steps that compare a row with
-// the whole list ("in the top 20%", "above the average"): an app sends a
-// few rows, not the list, and one row alone is never above its own
-// average, so those steps would leave out every row it sends.
-func (p solutionPlan) withoutListKeeps() solutionPlan {
+// forRows is p for the per row API, which answers each row an app sends
+// whatever the steps that pick rows say: no keep step leaves a row out,
+// and a row a looked-up list doesn't hold gets that list's columns
+// empty. An app sends a row to get its answers, and keep steps that
+// compare with the whole list can't judge a row sent alone. leftOut says
+// when a whole run would leave the row out.
+func (p solutionPlan) forRows() solutionPlan {
 	var kept []combiner
 	split := -1
 	for _, c := range p.combines {
-		if c.keep != nil && c.listWide() {
+		if c.keep != nil {
 			continue
 		}
 		if split < 0 && c.listWide() {
@@ -750,8 +752,38 @@ func (p solutionPlan) withoutListKeeps() solutionPlan {
 	if split < 0 {
 		split = len(kept)
 	}
-	p.combines, p.split = kept, split
-	return p
+	q := p
+	q.combines, q.split = kept, split
+	q.lookups = make([]lookupPlan, len(p.lookups))
+	for i, l := range p.lookups {
+		l.drop = false
+		q.lookups[i] = l
+	}
+	return q
+}
+
+// leftOut says why a run of p over the whole list would leave out row,
+// answered by p.forRows(), or "" when it wouldn't. Keep steps that
+// compare with the whole list aren't judged.
+func (p solutionPlan) leftOut(row []string) string {
+	out := row[:len(p.header):len(p.header)]
+	for _, l := range p.lookups {
+		cells, drop := l.cells(out)
+		if drop {
+			return fmt.Sprintf("A run over the whole list would leave this row out: %s has no row for it.", l.name)
+		}
+		out = append(slices.Clone(out), cells...)
+	}
+	env := p.env(&row)
+	for _, c := range p.combines {
+		if c.keep == nil || c.listWide() {
+			continue
+		}
+		if _, keep, _ := c.workEnv(env, ""); !keep {
+			return "A run over the whole list would leave this row out: a step keeps only some rows, and this one isn't among them."
+		}
+	}
+	return ""
 }
 
 // listWide reports whether some steps need the whole list.

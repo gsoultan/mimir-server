@@ -26,6 +26,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/xuri/excelize/v2"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
 	"github.com/gsoultan/mimir-server/gen/mimir/v1/mimirv1connect"
@@ -196,6 +197,39 @@ func TestBuildASolution(t *testing.T) {
 	lk, err := sc.LookupSolution(ctx, connect.NewRequest(&mimirv1.LookupSolutionRequest{Id: id, Keys: []string{"A", "C", "Z"}}))
 	if err != nil || len(lk.Msg.GetFound()) != 2 || lk.Msg.GetFound()[1].GetRows()[0].GetFields()["Do next"] != "Look" || !slices.Equal(lk.Msg.GetMissing(), []string{"Z"}) {
 		t.Fatalf("lookup %v %v", lk, err)
+	}
+
+	// With no id column picked, an id column of the result still looks
+	// up, and the per row API answers a row a keep step would leave out,
+	// saying so.
+	byID := &mimirv1.SolutionRows{Csv: bytes.Replace(rows.GetCsv(), []byte("crate,"), []byte("crate_id,"), 1)}
+	withKeep := proto.Clone(steps).(*mimirv1.SolutionSteps)
+	withKeep.Result = nil
+	withKeep.Combines = append(withKeep.Combines, &mimirv1.SolutionCombine{Kind: "keep", When: []*mimirv1.SolutionCondition{{Column: "Do next", Op: "equal", Value: "Buy"}}})
+	nk, err := sc.CreateSolution(ctx, connect.NewRequest(&mimirv1.CreateSolutionRequest{Name: "Crates by id", Rows: byID, Steps: withKeep}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nkID := nk.Msg.GetSolution().GetId()
+	if g := waitSolution(t, sc, nkID); g.GetSolution().GetLatest().GetStatus() != mimirv1.JobStatus_JOB_STATUS_SUCCEEDED || g.GetSolution().GetResult().GetKeys() != 0 {
+		t.Fatalf("no id column picked: %v", g)
+	}
+	st, _, body = fetch(t, srv, "GET", srv.URL+"/api/solutions/"+nkID+"/results/A", own.jar.cookie, "", nil)
+	if st != 200 || !strings.Contains(string(body), `"Do next":"Buy"`) || !strings.Contains(string(body), `"key":"A"`) {
+		t.Fatalf("lookup by crate_id %d %s", st, body)
+	}
+	if st, _, _ := fetch(t, srv, "GET", srv.URL+"/api/solutions/"+nkID+"/results/Z", own.jar.cookie, "", nil); st != http.StatusNotFound {
+		t.Fatalf("lookup Z by crate_id %d", st)
+	}
+	one, err := sc.AnswerSolution(ctx, connect.NewRequest(&mimirv1.AnswerSolutionRequest{Id: nkID, Rows: []*mimirv1.SolutionInput{{Fields: map[string]string{"w": "-1", "h": "-1.1", "price": "9"}}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := one.Msg.GetAnswers()[0]; a.GetValues()["Do next"] != "Look" || !strings.Contains(a.GetProblem(), "leave this row out") {
+		t.Fatalf("a row a keep step leaves out: %v", a)
+	}
+	if _, err := sc.DeleteSolution(ctx, connect.NewRequest(&mimirv1.DeleteSolutionRequest{Id: nkID})); err != nil {
+		t.Fatal(err)
 	}
 
 	// An app sends rows and gets every answer back, the main one named.
