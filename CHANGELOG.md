@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Try the API answers without setup or a new run
+
+- **Per id looks up any result.** A result made with no id column picked
+  is looked up by its columns that name ids (customer_id, machine id),
+  the first that holds the id asked for. No new run is needed.
+- **Per row always gives the row's answers.** The per row API answers
+  every row it is sent. When a whole run would leave a row out (a keep
+  step, or a looked-up list with no row for it), the answers still come
+  back, and the row says why.
+
 ### Try the API works again for every solution
 
 - **Per id works when no id column was picked.** When every question asks

@@ -35,7 +35,9 @@ const errorOf = (a?: Answer) => a && (a.status < 200 || a.status > 299) ? ((a.js
 // send a whole list to run on. Here it runs as the signed-in person, and
 // shows the code an app would send with its own key.
 export function TrySolutionAPI({ solution: s, sample, opened, onClose }: { solution: Solution; sample?: string[]; opened: boolean; onClose: () => void }) {
-  const hasKeys = (s.result?.keys ?? 0n) > 0n;
+  // Any finished result can be looked up: by its id column, or else by
+  // the columns that name ids (customer_id).
+  const hasKeys = !!s.result?.columns?.length;
   const [mode, setMode] = useState<Mode>("row");
   useEffect(() => { if (opened) setMode("row"); }, [opened]);
   const modes: { value: Mode; label: ReactNode }[] = [
@@ -205,8 +207,9 @@ function PerRow({ s, sample, opened }: { s: Solution; sample?: string[]; opened:
 // PerId reads one id's rows from the newest result, which is already
 // made: fast and costs nothing.
 function PerId({ s, hasKeys, sample }: { s: Solution; hasKeys: boolean; sample?: string[] }) {
-  const keyCol = s.steps?.result?.key ?? "";
-  const first = sample?.[(s.result?.columns ?? []).findIndex((c) => c.toLowerCase() === keyCol.toLowerCase())] ?? "";
+  const cols = s.result?.columns ?? [];
+  const keyCol = s.steps?.result?.key || cols.find((c) => /(^id$|[_ -]id$)/i.test(c.trim())) || "";
+  const first = sample?.[cols.findIndex((c) => c.toLowerCase() === keyCol.toLowerCase())] ?? "";
   const [id, setId] = useState(first);
   const [answer, setAnswer] = useState<Answer>();
   const [sending, setSending] = useState(false);
@@ -226,7 +229,7 @@ function PerId({ s, hasKeys, sample }: { s: Solution; hasKeys: boolean; sample?:
       <When title={t("For a screen about one customer, machine or order")}>{t("Get one id's rows from the newest result in a moment. Nothing runs again, so it costs nothing, and it is as fresh as the last run.")}</When>
       {!hasKeys ? (
         <Alert color="orange" icon={<IconAlertCircle />}>
-          {t("Pick the column with each row's id in step 4 of the solution, then run it, to look rows up by id.")}
+          {t("Run the solution once, then look its rows up by id here.")}
         </Alert>
       ) : (
         <>

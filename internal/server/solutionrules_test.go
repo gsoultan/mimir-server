@@ -125,7 +125,8 @@ func TestSolutionRules(t *testing.T) {
 	if status != http.StatusOK || len(res) != 4 || res[1][1] != "c1" || !slices.Contains(res[0], "Action") {
 		t.Fatalf("download %d %v", status, res)
 	}
-	// The API answers in line with the rows sent: a row left out says so.
+	// The API answers every row sent, in line: a row a whole run would
+	// leave out still gets its answers, and says so.
 	ans, err := sc.AnswerSolution(ctx, connect.NewRequest(&mimirv1.AnswerSolutionRequest{Id: id, Rows: []*mimirv1.SolutionInput{
 		{Fields: map[string]string{"customer": "x", "category": "Online", "chance": "1", "amount": "1", "debt": "0"}},
 		{Fields: map[string]string{"customer": "y", "category": "Retail", "chance": "1", "amount": "900", "debt": "0"}},
@@ -133,7 +134,7 @@ func TestSolutionRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := ans.Msg.GetAnswers(); len(a) != 2 || !strings.Contains(a[0].GetProblem(), "Left out") || a[1].GetValues()["Action"] != "Visit this week" {
+	if a := ans.Msg.GetAnswers(); len(a) != 2 || !strings.Contains(a[0].GetProblem(), "leave this row out") || a[0].GetValues()["Action"] != "No visit" || a[1].GetValues()["Action"] != "Visit this week" {
 		t.Fatalf("answer %v", ans.Msg)
 	}
 }

@@ -18,10 +18,9 @@ import (
 	"github.com/gsoultan/mimir-server/internal/store"
 )
 
-// A row an app sends alone is never in the top 20% or above the average
-// of a list of one, so the per row API leaves out only keep steps that
-// don't compare with the whole list.
-func TestWithoutListKeeps(t *testing.T) {
+// The per row API answers every row it is sent: keep steps don't leave
+// a row out, and leftOut says when a whole run would.
+func TestForRows(t *testing.T) {
 	known := []string{"customer_id", "chance"}
 	mk := func(c store.SolutionCombine) combiner {
 		t.Helper()
@@ -33,11 +32,20 @@ func TestWithoutListKeeps(t *testing.T) {
 	}
 	top := mk(store.SolutionCombine{Kind: "keep", When: []store.SolutionCondition{{Column: "chance", Op: "top", Value: "20"}}})
 	over := mk(store.SolutionCombine{Kind: "keep", When: []store.SolutionCondition{{Column: "chance", Op: "over", Value: "0.5"}}})
+	double := mk(store.SolutionCombine{Name: "twice", Math: "chance * 2"})
 	if !top.listWide() || over.listWide() {
 		t.Fatalf("list-wide: top %v, over %v", top.listWide(), over.listWide())
 	}
-	p := solutionPlan{combines: []combiner{over, top}, split: 1}.withoutListKeeps()
-	if len(p.combines) != 1 || p.combines[0].listWide() || p.split != 1 {
+	full := solutionPlan{header: []string{"customer_id"}, combines: []combiner{over, double, top}, split: 2}
+	full.at = map[string]int{"customer_id": 0, "chance": 1}
+	p := full.forRows()
+	if len(p.combines) != 1 || p.split != 1 || len(full.combines) != 3 {
 		t.Fatalf("kept %d steps, split %d", len(p.combines), p.split)
+	}
+	if why := full.leftOut([]string{"A", "0.2", "0.4", ""}); why == "" {
+		t.Fatal("a row under the limit: no reason given")
+	}
+	if why := full.leftOut([]string{"B", "0.9", "1.8", ""}); why != "" {
+		t.Fatalf("a row over the limit: %s", why)
 	}
 }

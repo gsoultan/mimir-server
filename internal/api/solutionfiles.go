@@ -200,12 +200,102 @@ func (s *Service) keys(run store.SolutionRun) ([]keyAt, error) {
 	return ks, nil
 }
 
-// lookup returns the result rows of run for key.
-func (s *Service) lookup(run store.SolutionRun, key string) ([][]string, error) {
-	ks, err := s.keys(run)
+// scanKeys reads where each id is in column col of run's result, for a
+// result made with no id column picked. It keeps what it read with the
+// runs' id files.
+func (s *Service) scanKeys(run store.SolutionRun, col int) ([]keyAt, error) {
+	k := &s.keyIndex
+	name := run.ID + "\x00" + strconv.Itoa(col)
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if ks, ok := k.kept[name]; ok {
+		return ks, nil
+	}
+	f, err := os.Open(s.store.RunResultPath(run))
 	if err != nil {
 		return nil, err
 	}
+	defer f.Close()
+	cr := csv.NewReader(bufio.NewReader(f))
+	cr.FieldsPerRecord, cr.LazyQuotes, cr.ReuseRecord = -1, true, true
+	var ks []keyAt
+	for first := true; ; first = false {
+		at := cr.InputOffset()
+		row, err := cr.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			if _, ok := errors.AsType[*csv.ParseError](err); ok {
+				continue
+			}
+			return nil, err
+		}
+		if first {
+			continue // the header
+		}
+		if key := cell(row, col); key != "" {
+			ks = append(ks, keyAt{key: key, at: at})
+		}
+	}
+	slices.SortStableFunc(ks, func(a, b keyAt) int { return strings.Compare(a.key, b.key) })
+	if k.kept == nil {
+		k.kept = map[string][]keyAt{}
+	}
+	if len(k.used) >= 8 {
+		delete(k.kept, k.used[0])
+		k.used = k.used[1:]
+	}
+	k.kept[name] = ks
+	k.used = append(k.used, name)
+	return ks, nil
+}
+
+// idColumns are the columns of a result with no id file that an id can
+// be looked up in, most likely first: the one picked, then each column
+// that names ids (customer_id, machine id, id).
+func idColumns(columns []string, picked string) []int {
+	var out []int
+	for i, c := range columns {
+		if picked != "" && strings.EqualFold(c, picked) {
+			out = append([]int{i}, out...)
+			continue
+		}
+		l := strings.ToLower(strings.TrimSpace(c))
+		if l == "id" || strings.HasSuffix(l, "_id") || strings.HasSuffix(l, " id") || strings.HasSuffix(l, "-id") {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// lookup returns the result rows of run for key. A result with no id
+// file is looked up in its id columns, the first that holds key.
+func (s *Service) lookup(run store.SolutionRun, key, picked string) ([][]string, error) {
+	ks, err := s.keys(run)
+	if errors.Is(err, os.ErrNotExist) {
+		cols := idColumns(run.Columns, picked)
+		if len(cols) == 0 {
+			return nil, err
+		}
+		for _, c := range cols {
+			if ks, err = s.scanKeys(run, c); err != nil {
+				return nil, err
+			}
+			if rows, err := s.rowsAt(run, ks, key); err != nil || len(rows) > 0 {
+				return rows, err
+			}
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.rowsAt(run, ks, key)
+}
+
+// rowsAt reads the rows of run's result that ks says are key's.
+func (s *Service) rowsAt(run store.SolutionRun, ks []keyAt, key string) ([][]string, error) {
 	i := sort.Search(len(ks), func(i int) bool { return ks[i].key >= key })
 	if i == len(ks) || ks[i].key != key {
 		return nil, nil
