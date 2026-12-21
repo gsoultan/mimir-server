@@ -731,6 +731,29 @@ func (p solutionPlan) work(i int, c combiner, env *mathEnv, row []string) bool {
 	return keep
 }
 
+// withoutListKeeps is p without the keep steps that compare a row with
+// the whole list ("in the top 20%", "above the average"): an app sends a
+// few rows, not the list, and one row alone is never above its own
+// average, so those steps would leave out every row it sends.
+func (p solutionPlan) withoutListKeeps() solutionPlan {
+	var kept []combiner
+	split := -1
+	for _, c := range p.combines {
+		if c.keep != nil && c.listWide() {
+			continue
+		}
+		if split < 0 && c.listWide() {
+			split = len(kept)
+		}
+		kept = append(kept, c)
+	}
+	if split < 0 {
+		split = len(kept)
+	}
+	p.combines, p.split = kept, split
+	return p
+}
+
 // listWide reports whether some steps need the whole list.
 func (p solutionPlan) listWide() bool { return p.split < len(p.combines) }
 
@@ -1408,7 +1431,15 @@ func (s *Service) solve(ctx context.Context, sol store.Solution, run store.Solut
 	if failure != "" {
 		return store.SolutionResults{}, failure
 	}
-	shape, err := newShape(sol.Steps.Result, plan, lists)
+	result := sol.Steps.Result
+	if strings.TrimSpace(result.Key) == "" {
+		// With no id column picked, the one every question asks about by
+		// is the id, so an app can still look rows up by it.
+		if id := plan.askedID(); id >= 0 {
+			result.Key = plan.header[id]
+		}
+	}
+	shape, err := newShape(result, plan, lists)
 	if err != nil {
 		return store.SolutionResults{}, err.Error()
 	}
@@ -1518,9 +1549,21 @@ func (s *Service) solve(ctx context.Context, sol store.Solution, run store.Solut
 // or -1 when any answer reads more of the row or only some rows are
 // asked about.
 func (p solutionPlan) idOnly() int {
+	for _, q := range p.questions {
+		if q.only != nil {
+			return -1
+		}
+	}
+	return p.askedID()
+}
+
+// askedID is the list's column every question asks about by, such as
+// customer_id for models from a history, or -1 when a question reads
+// more of the row.
+func (p solutionPlan) askedID() int {
 	id := -1
 	for i, q := range p.questions {
-		if !q.q.byID || q.only != nil || (i > 0 && q.q.id != id) {
+		if !q.q.byID || (i > 0 && q.q.id != id) {
 			return -1
 		}
 		id = q.q.id
