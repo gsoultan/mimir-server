@@ -1301,7 +1301,14 @@ type SolutionResult struct {
 	MinShare   int32  `protobuf:"varint,57,opt,name=min_share,json=minShare,proto3" json:"min_share,omitempty"`
 	// say words each recommendation from similar ones: the first line
 	// whose condition holds gives the Says column.
-	Say           []*SolutionSay `protobuf:"bytes,58,rep,name=say,proto3" json:"say,omitempty"`
+	Say []*SolutionSay `protobuf:"bytes,58,rep,name=say,proto3" json:"say,omitempty"`
+	// Reorder adds what each id already takes, ahead of what similar ones
+	// have: each row is then one of its items (reorder_item, such as
+	// product), and reorder_by, such as a model's forecast, ranks them,
+	// the top reorder_top (5 when 0) with more than 0.
+	ReorderItem   string `protobuf:"bytes,59,opt,name=reorder_item,json=reorderItem,proto3" json:"reorder_item,omitempty"`
+	ReorderBy     string `protobuf:"bytes,60,opt,name=reorder_by,json=reorderBy,proto3" json:"reorder_by,omitempty"`
+	ReorderTop    int32  `protobuf:"varint,61,opt,name=reorder_top,json=reorderTop,proto3" json:"reorder_top,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1740,6 +1747,27 @@ func (x *SolutionResult) GetSay() []*SolutionSay {
 		return x.Say
 	}
 	return nil
+}
+
+func (x *SolutionResult) GetReorderItem() string {
+	if x != nil {
+		return x.ReorderItem
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetReorderBy() string {
+	if x != nil {
+		return x.ReorderBy
+	}
+	return ""
+}
+
+func (x *SolutionResult) GetReorderTop() int32 {
+	if x != nil {
+		return x.ReorderTop
+	}
+	return 0
 }
 
 // SolutionSay is one line of wording for a recommendation from similar
@@ -4466,7 +4494,7 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\tquestions\x18\x01 \x03(\v2\x1a.mimir.v1.SolutionQuestionR\tquestions\x125\n" +
 	"\bcombines\x18\x02 \x03(\v2\x19.mimir.v1.SolutionCombineR\bcombines\x120\n" +
 	"\x06result\x18\x03 \x01(\v2\x18.mimir.v1.SolutionResultR\x06result\x12,\n" +
-	"\x05joins\x18\b \x03(\v2\x16.mimir.v1.SolutionJoinR\x05joins\"\x9b\r\n" +
+	"\x05joins\x18\b \x03(\v2\x16.mimir.v1.SolutionJoinR\x05joins\"\xfe\r\n" +
 	"\x0eSolutionResult\x12\x14\n" +
 	"\x05shape\x18\x01 \x01(\tR\x05shape\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12\x12\n" +
@@ -4536,7 +4564,12 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\n" +
 	"keep_owned\x188 \x01(\bR\tkeepOwned\x12\x1b\n" +
 	"\tmin_share\x189 \x01(\x05R\bminShare\x12'\n" +
-	"\x03say\x18: \x03(\v2\x15.mimir.v1.SolutionSayR\x03say\"[\n" +
+	"\x03say\x18: \x03(\v2\x15.mimir.v1.SolutionSayR\x03say\x12!\n" +
+	"\freorder_item\x18; \x01(\tR\vreorderItem\x12\x1d\n" +
+	"\n" +
+	"reorder_by\x18< \x01(\tR\treorderBy\x12\x1f\n" +
+	"\vreorder_top\x18= \x01(\x05R\n" +
+	"reorderTop\"[\n" +
 	"\vSolutionSay\x12\x12\n" +
 	"\x04what\x18\x01 \x01(\tR\x04what\x12\x0e\n" +
 	"\x02op\x18\x02 \x01(\tR\x02op\x12\x14\n" +

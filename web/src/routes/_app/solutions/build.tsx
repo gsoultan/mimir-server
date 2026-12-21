@@ -109,7 +109,7 @@ function Build() {
   // Recommendations from what similar ones have read a list of who has
   // what, such as order lines.
   const [hasL, setHasL] = useState<ExtraList>(() => savedLists.get(hasListName) ?? newList(hasListName, "upload"));
-  const fromSimilar = result.shape === "recommend" && !!result.fromList;
+  const fromSimilar = (result.shape === "recommend" || result.shape === "plan") && !!result.fromList;
   const [adding, setAdding] = useState(!!editing?.steps?.adds.length);
   const [mainKind, setMainKind] = useState(editing?.steps?.mainKind ?? "");
   const [moreKind, setMoreKind] = useState(editing?.steps?.adds[0]?.kind ?? "");
@@ -254,9 +254,9 @@ function Build() {
       // Only a plan reads these; the other results leave them empty.
       ...(planOn && result.peopleFromRows ? { peopleList: "" } : {}),
       ...(planOn ? {} : { peopleFromRows: false, peopleList: "", daysOffList: "", ignoreCompanyDaysOff: false, must: "", route: false, capPerDay: 0, capColumn: "", capValue: "" }),
-      ...(planOn && !result.route ? { lat: "", lon: "", minutesColumn: "", opens: "", closes: "" } : {}),
+      ...(planOn && !result.route ? { ...(fromSimilar && result.nearKm ? {} : { lat: "", lon: "" }), minutesColumn: "", opens: "", closes: "" } : {}),
       // Only a recommendation from similar ones reads these.
-      ...(fromSimilar ? { by: "", ...(result.nearKm ? {} : { lat: "", lon: "" }) } : { fromList: "", fromKey: "", fromAmount: "", same: "", nearKm: "", keepOwned: false, minShare: 0, say: [] }),
+      ...(fromSimilar ? (result.shape === "plan" ? {} : { by: "", ...(result.nearKm ? {} : { lat: "", lon: "" }) }) : { fromList: "", fromKey: "", fromAmount: "", same: "", nearKm: "", keepOwned: false, minShare: 0, say: [], reorderItem: "", reorderBy: "", reorderTop: 0 }),
       ...(!planOn && !fromSimilar ? { lat: "", lon: "" } : {}),
     },
   });
@@ -513,7 +513,7 @@ function Build() {
               <StepBody n={4} title={t("Show the result as: {shape}", { shape: shapeTitle(result.shape).toLowerCase() })}
                 hint={t("Pick how the answers come out, and watch the preview change. Every result downloads as Excel, CSV, JSON or a PDF report, and apps get it by API.")}>
                 <ResultShape value={result} onChange={setResult} listColumns={listColumns} answers={[...answerColumns, ...combineNames]} all={allColumns}
-                  recommendFrom={<RecommendFrom r={result} set={setPlan} listColumns={listColumns} all={allColumns} list={hasL} onList={setHasL} canConnect={canConnect} self={id} />} />
+                  recommendFrom={<RecommendFrom r={result} set={setPlan} listColumns={listColumns} all={allColumns} list={hasL} onList={setHasL} canConnect={canConnect} self={id} forPlan={result.shape === "plan"} />} />
               </StepBody>
             )}
 
@@ -796,7 +796,7 @@ function resultOf(r?: SolutionResult): Result {
     must: r.must, route: r.route, lat: r.lat, lon: r.lon, minutes: r.minutes || out.minutes, minutesColumn: r.minutesColumn, opens: r.opens, closes: r.closes, speedKmh: r.speedKmh, roadFactor: r.roadFactor,
     capColumn: r.capColumn, capValue: r.capValue, capPerDay: r.capPerDay,
     fromList: r.fromList, fromKey: r.fromKey, fromAmount: r.fromAmount, same: r.same, nearKm: r.nearKm, keepOwned: r.keepOwned, minShare: r.minShare,
-    say: r.say.map((l) => ({ what: l.what, op: l.op, value: l.value, text: l.text })),
+    say: r.say.map((l) => ({ what: l.what, op: l.op, value: l.value, text: l.text })), reorderItem: r.reorderItem, reorderBy: r.reorderBy, reorderTop: r.reorderTop,
   };
 }
 

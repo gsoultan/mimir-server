@@ -15,6 +15,7 @@ package api
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -222,6 +223,54 @@ func TestRecommendSimilarSay(t *testing.T) {
 	}
 }
 
+func TestRecommendSimilarReorder(t *testing.T) {
+	// Each row is one product a customer takes, with a forecast; a lead
+	// has a row with no product.
+	header := []string{"customer_id", "customer_category", "latitude", "longitude", "product", "units_next_month"}
+	plan := solutionPlan{header: header, columns: header}
+	orders := extraList{name: "Orders", header: []string{"customer_id", "product"}, rows: [][]string{
+		{"C1", "flour"}, {"C1", "sugar"},
+		{"C2", "flour"}, {"C2", "yeast"}, {"C2", "butter"},
+		{"C3", "yeast"}, {"C3", "sugar"},
+	}}
+	r := store.SolutionResult{Shape: store.ShapeRecommend, Key: "customer_id", FromList: "orders", Item: "product", Same: "customer_category", Top: 5,
+		ReorderItem: "product", ReorderBy: "units_next_month", ReorderTop: 1}
+	sh, err := newShape(r, plan, map[string]extraList{"orders": orders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := sh.apply(rowsOf([][]string{
+		{"C1", "bakery", "-6.1754", "106.8272", "flour", "12"},
+		{"C1", "bakery", "-6.1754", "106.8272", "sugar", "30"},
+		{"C1", "bakery", "-6.1754", "106.8272", "salt", "0"},
+		{"L1", "bakery", "-6.18", "106.83", "", ""},
+		{"C2", "bakery", "-6.1574", "106.8272", "flour", "5"},
+		{"C3", "bakery", "-6.1754", "106.8995", "yeast", "7"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := append([][]string{out.header}, readAll(t, out.rows)...)
+	if h := strings.Join(got[0], "|"); h != "customer_id|Rank|product|Similar that have it|Compared with|Within km|units_next_month|For" {
+		t.Fatalf("header %s", h)
+	}
+	// C1: sugar to reorder (the top 1; salt at 0 isn't); flour, though
+	// not reordered, it already has; then yeast and butter, new.
+	if p := strings.Join(picks(got, "C1"), "; "); p != "sugar||||30|reorder; yeast|2|2|||new; butter|1|2|||new" {
+		t.Fatalf("C1: %s", p)
+	}
+	// Each list ranks from 1: sugar first to reorder, yeast first new.
+	for _, row := range got[1:] {
+		if row[0] == "C1" && (row[2] == "sugar" || row[2] == "yeast") && row[1] != "1" {
+			t.Fatalf("%s ranks %s, want 1", row[2], row[1])
+		}
+	}
+	// The lead has nothing to reorder, only what the others have.
+	if p := strings.Join(picks(got, "L1"), "; "); p != "flour|2|3|||new; sugar|2|3|||new; yeast|2|3|||new; butter|1|3|||new" {
+		t.Fatalf("L1: %s", p)
+	}
+}
+
 func TestRecommendSimilarSwapped(t *testing.T) {
 	header := []string{"customer_id", "customer_category", "latitude", "longitude", "radius_km"}
 	plan := solutionPlan{header: header, columns: header}
@@ -289,5 +338,69 @@ func BenchmarkRecommendSimilar(b *testing.B) {
 		if _, err := sh.apply(rowsOf(rows)); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestPlanWithOffers(t *testing.T) {
+	// One row per customer and product it takes, with a forecast; a lead
+	// with none. Each gets one visit, put first by its total forecast.
+	header := []string{"customer_id", "customer_category", "latitude", "longitude", "product", "units_next_month"}
+	plan := solutionPlan{header: header, columns: header}
+	orders := extraList{name: "Orders", header: []string{"customer_id", "product", "qty"}, rows: [][]string{
+		{"C1", "flour", "10"}, {"C1", "sugar", "5"},
+		{"C2", "flour", "4"}, {"C2", "yeast", "2"}, {"C2", "yeast", "4"}, {"C2", "butter", "1"},
+		{"C3", "yeast", "6"}, {"C3", "sugar", "3"},
+	}}
+	r := store.SolutionResult{
+		Shape: store.ShapePlan, People: []store.SolutionPerson{{Name: "Andi"}}, Days: 1, PerDay: 8, Weekdays: []int{0, 1, 2, 3, 4, 5, 6}, Start: "2027-01-04",
+		Key: "customer_id", By: "units_next_month", FromList: "orders", Item: "product", FromAmount: "qty", Same: "customer_category", Top: 2,
+		ReorderItem: "product", ReorderBy: "units_next_month",
+	}
+	sh, err := newShape(r, plan, map[string]extraList{"orders": orders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := sh.apply(rowsOf([][]string{
+		{"C1", "bakery", "-6.1754", "106.8272", "flour", "12"},
+		{"C1", "bakery", "-6.1754", "106.8272", "sugar", "30"},
+		{"L1", "bakery", "-6.18", "106.83", "", ""},
+		{"C2", "bakery", "-6.1574", "106.8272", "yeast", "50"},
+		{"C3", "bakery", "-6.1754", "106.8995", "yeast", "7"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := readAll(t, out.rows)
+	h := out.header
+	if strings.Join(h[len(h)-2:], "|") != "Reorder|Try too" {
+		t.Fatalf("header %v", h)
+	}
+	// Planned as routes, the visits offer the same.
+	r.Route, r.Lat, r.Lon = true, "latitude", "longitude"
+	if sh, err = newShape(r, plan, map[string]extraList{"orders": orders}); err != nil {
+		t.Fatal(err)
+	}
+	routed, err := sh.apply(rowsOf([][]string{{"C1", "bakery", "-6.1754", "106.8272", "flour", "12"}, {"C2", "bakery", "-6.1574", "106.8272", "yeast", "50"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rh := routed.header; strings.Join(rh[len(rh)-2:], "|") != "Reorder|Try too" || len(readAll(t, routed.rows)[0]) != len(rh) {
+		t.Fatalf("routed header %v", rh)
+	}
+	var visits []string
+	for _, row := range got {
+		visits = append(visits, cell(row, slices.Index(h, "customer_id"))+": "+strings.Join(row[len(row)-2:], " | "))
+	}
+	// C2 (50) before C1 (12 + 30), then C3, then the lead with no forecast.
+	// The lead isn't in the orders, so it isn't one of the others; C2
+	// already takes flour, so it isn't offered.
+	want := []string{
+		"C2: yeast (50) | sugar (2/2, ~4)",
+		"C1: sugar (30); flour (12) | yeast (2/2, ~4.5); butter (1/2, ~1)",
+		"C3: yeast (7) | flour (2/2, ~7); butter (1/2, ~1)",
+		"L1:  | flour (2/3, ~7); yeast (2/3, ~4.5)",
+	}
+	if strings.Join(visits, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(visits, "\n"), strings.Join(want, "\n"))
 	}
 }

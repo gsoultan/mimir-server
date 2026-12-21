@@ -269,6 +269,13 @@ type SolutionResult struct {
 	// Say words each recommendation from similar ones: the first line
 	// that holds gives the Says column.
 	Say []SolutionSay `json:"say,omitempty"`
+	// Reorder adds what each id already takes, ahead of what similar
+	// ones have: each row is then one of its items (ReorderItem, such as
+	// product), and ReorderBy, such as a model's forecast, ranks them,
+	// the top ReorderTop (5 when 0) with more than 0.
+	ReorderItem string `json:"reorder_item,omitempty"`
+	ReorderBy   string `json:"reorder_by,omitempty"`
+	ReorderTop  int    `json:"reorder_top,omitempty"`
 	// A timeline asks about each Key's latest row moved Ahead periods of
 	// Every ("day", "week" or "month") along its Date column, and gives
 	// Value for each.

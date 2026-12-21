@@ -366,6 +366,13 @@ message SolutionResult {
   // say words each recommendation from similar ones: the first line
   // whose condition holds gives the Says column.
   repeated SolutionSay say = 58;
+  // Reorder adds what each id already takes, ahead of what similar ones
+  // have: each row is then one of its items (reorder_item, such as
+  // product), and reorder_by, such as a model's forecast, ranks them,
+  // the top reorder_top (5 when 0) with more than 0.
+  string reorder_item = 59;
+  string reorder_by = 60;
+  int32 reorder_top = 61;
 }
 
 // SolutionSay is one line of wording for a recommendation from similar

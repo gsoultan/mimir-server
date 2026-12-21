@@ -299,6 +299,7 @@ func resultOf(in *mimirv1.SolutionResult) store.SolutionResult {
 		CapColumn: strings.TrimSpace(in.GetCapColumn()), CapValue: strings.TrimSpace(in.GetCapValue()), CapPerDay: int(in.GetCapPerDay()),
 		FromList: strings.TrimSpace(in.GetFromList()), FromKey: strings.TrimSpace(in.GetFromKey()), FromAmount: strings.TrimSpace(in.GetFromAmount()),
 		Same: strings.TrimSpace(in.GetSame()), NearKm: strings.TrimSpace(in.GetNearKm()), KeepOwned: in.GetKeepOwned(), MinShare: int(in.GetMinShare()), Say: sayStore(in.GetSay()),
+		ReorderItem: strings.TrimSpace(in.GetReorderItem()), ReorderBy: strings.TrimSpace(in.GetReorderBy()), ReorderTop: int(in.GetReorderTop()),
 	}
 	if r.Shape == store.ShapeTable {
 		r.Shape = ""
@@ -330,6 +331,7 @@ func resultProto(r store.SolutionResult) *mimirv1.SolutionResult {
 		Opens: r.Opens, Closes: r.Closes, SpeedKmh: r.SpeedKmh, RoadFactor: r.RoadFactor,
 		CapColumn: r.CapColumn, CapValue: r.CapValue, CapPerDay: int32(r.CapPerDay),
 		FromList: r.FromList, FromKey: r.FromKey, FromAmount: r.FromAmount, Same: r.Same, NearKm: r.NearKm, KeepOwned: r.KeepOwned, MinShare: int32(r.MinShare), Say: sayProto(r.Say),
+		ReorderItem: r.ReorderItem, ReorderBy: r.ReorderBy, ReorderTop: int32(r.ReorderTop),
 	}
 	for _, d := range r.Weekdays {
 		out.Weekdays = append(out.Weekdays, int32(d))

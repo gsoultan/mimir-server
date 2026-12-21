@@ -41,6 +41,9 @@ export type Result = {
   fromList: string; fromKey: string; fromAmount: string; same: string; nearKm: string; keepOwned: boolean; minShare: number;
   // say words each pick: the first line that holds.
   say: { what: string; op: string; value: number; text: string }[];
+  // Reorder too: each row is an item it takes (reorderItem), ranked by
+  // reorderBy, such as a forecast; the top reorderTop.
+  reorderItem: string; reorderBy: string; reorderTop: number;
 };
 
 export type Person = { name: string; match: string; limit: number; lat: number; lon: number; start: string; end: string };
@@ -54,7 +57,7 @@ export const emptyResult = (): Result => ({
   daysOffList: "", daysOffPerson: "", daysOffDate: "", daysOffEnd: "", ignoreCompanyDaysOff: false,
   must: "", route: false, lat: "", lon: "", minutes: 30, minutesColumn: "", opens: "", closes: "", speedKmh: 0, roadFactor: 0,
   capColumn: "", capValue: "", capPerDay: 0,
-  fromList: "", fromKey: "", fromAmount: "", same: "", nearKm: "", keepOwned: false, minShare: 0, say: [],
+  fromList: "", fromKey: "", fromAmount: "", same: "", nearKm: "", keepOwned: false, minShare: 0, say: [], reorderItem: "", reorderBy: "", reorderTop: 0,
 });
 
 // guess finds the column most likely meant by one of names, as the
@@ -165,6 +168,7 @@ export function ResultShape({ value: r, onChange, listColumns, answers, all, rec
           {t("The next three steps set the plan up: who does the work, which days, and in what order.")}
         </Alert>
       )}
+      {r.shape === "plan" && recommendFrom}
 
       <Accordion variant="contained" radius="md">
         <Accordion.Item value="more">

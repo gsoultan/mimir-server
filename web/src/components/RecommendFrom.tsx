@@ -1,4 +1,4 @@
-import { Alert, Checkbox, Group, NumberInput, SegmentedControl, Select, Stack, Text } from "@mantine/core";
+import { Alert, Checkbox, Group, NumberInput, SegmentedControl, Select, Stack, Switch, Text } from "@mantine/core";
 import { IconMapPin } from "@tabler/icons-react";
 import { useEffect, type ReactNode } from "react";
 
@@ -18,6 +18,7 @@ const sameNames = ["customer_category", "category", "segment", "customer_type", 
 const latNames = ["latitude", "lat"];
 const lonNames = ["longitude", "lon", "lng", "long"];
 const kmNames = ["radius_km", "km", "radius", "distance_km"];
+const forecastNames = ["forecast", "units_next_month", "qty_next_month", "quantity_next_month", "next_order_qty", "predicted_qty", "prediction"];
 
 const pick = (cols: string[]) => [...new Set(cols)].map((c) => ({ value: c, label: c }));
 
@@ -27,6 +28,9 @@ type Props = {
   listColumns: string[]; all: string[];
   list: ExtraList; onList: (l: ExtraList) => void;
   canConnect: boolean; self?: string;
+  // forPlan sets up what each visit of a plan offers, instead of a
+  // recommendation of its own.
+  forPlan?: boolean;
 };
 
 // fromSimilarFor fills in what a recommendation from similar ones needs,
@@ -58,7 +62,7 @@ function Part({ n, title, hint, children }: { n: number; title: string; hint: st
 // RecommendFrom sets up recommendations: by a number in each row, or,
 // with no model at all, from what similar ones have, such as products
 // that customers of the same kind within a few km buy.
-export function RecommendFrom({ r, set, listColumns, all, list, onList, canConnect, self }: Props) {
+export function RecommendFrom({ r, set, listColumns, all, list, onList, canConnect, self, forPlan }: Props) {
   const fromSimilar = !!r.fromList;
   const info = useListColumns(fromSimilar ? list : undefined, []);
   const cols = info.columns;
@@ -91,10 +95,15 @@ export function RecommendFrom({ r, set, listColumns, all, list, onList, canConne
     if ((Object.keys(p) as (keyof Result)[]).some((k) => p[k] !== r[k])) set(p);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fromSimilar, colsKey]);
+  const reorder = !!(r.reorderItem || r.reorderBy);
   const keyInList = !r.key || cols.some((c) => c.toLowerCase() === r.key.toLowerCase());
   return (
     <Stack gap="lg">
-      <Stack gap={4}>
+      {forPlan ? (
+        <Switch checked={fromSimilar} label={t("Offer products at each visit")}
+          description={t("Each visit lists what to reorder, from a forecast, and what to try, from what similar customers nearby buy. Leads get what to try.")}
+          onChange={(e) => set(e.currentTarget.checked ? { ...fromSimilarFor(r, listColumns), top: 3 } : { fromList: "", reorderItem: "", reorderBy: "", reorderTop: 0 })} />
+      ) : <Stack gap={4}>
         <Text size="sm" fw={500}>{t("Recommend by")}</Text>
         <SegmentedControl className="self-start" value={fromSimilar ? "similar" : "number"}
           onChange={(v) => set(v === "similar" ? fromSimilarFor(r, listColumns) : { fromList: "" })}
@@ -102,9 +111,9 @@ export function RecommendFrom({ r, set, listColumns, all, list, onList, canConne
         <Text size="xs" c="dimmed">{fromSimilar
           ? t("No model needed: for each row, it counts what others like it have and it doesn't yet, such as the products that customers of the same kind nearby buy.")
           : t("Each row is one id and one item, with a number that says how good the item is, such as a model's answer.")}</Text>
-      </Stack>
+      </Stack>}
 
-      {!fromSimilar && (
+      {!fromSimilar && !forPlan && (
         <Settings>
           <Select {...below} label={t("What to recommend")} description={t("The column with each item: a product, a course…")} placeholder={t("Pick a column")} data={pick(all)} value={r.item || null} onChange={(v) => set({ item: v ?? "" })} searchable required />
           <Select {...below} label={t("Best by")} description={t("The number that says which items are best: higher is better.")} placeholder={t("Pick a number")} data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable required />
@@ -166,9 +175,25 @@ export function RecommendFrom({ r, set, listColumns, all, list, onList, canConne
           </Group>
         </Part>
 
-        <Part n={5} title={t("How each pick reads")} hint={t("Optional. Say it your way, in any language, and say it differently when more of them have it. With no lines, cards use the usual wording.")}>
-          <SayEditor lines={r.say} onChange={(say) => set({ say })} withUsual={!!r.fromAmount} km={r.nearKm ? (Number.isNaN(Number(r.nearKm)) ? "5" : r.nearKm) : ""} />
+        <Part n={5} title={t("Reorder too")} hint={t("Optional. Put what each one already takes first, ranked by a forecast, such as a model's answer in step 2. Each row is then one product a customer takes; the first row of a customer gives its place and kind.")}>
+          <Switch checked={reorder} label={t("Also show what to reorder")} description={t("A lead, with no products yet, gets only what similar ones have.")}
+            onChange={(e) => set(e.currentTarget.checked
+              ? { reorderItem: guess(all, ...itemNames) || r.item, reorderBy: guess(all, ...forecastNames), reorderTop: 5 }
+              : { reorderItem: "", reorderBy: "", reorderTop: 0 })} />
+          {reorder && (
+            <Settings>
+              <Select {...below} withAsterisk label={t("Product in each row")} description={t("What the customer already takes, such as product.")} data={pick(all)} value={r.reorderItem || null} searchable
+                placeholder={t("Pick a column")} onChange={(x) => set({ reorderItem: x ?? "" })} />
+              <Select {...below} withAsterisk label={t("Rank them by")} description={t("Such as the forecast of how much they'll order. More than 0 counts; the most first.")} data={pick(all)} value={r.reorderBy || null} searchable
+                placeholder={t("Pick a column")} onChange={(x) => set({ reorderBy: x ?? "" })} />
+              <NumberInput {...below} label={t("How many to reorder")} description={t("For each customer.")} min={1} max={100} value={r.reorderTop || 5} onChange={(v) => set({ reorderTop: typeof v === "number" ? v : 5 })} />
+            </Settings>
+          )}
         </Part>
+
+        {!forPlan && <Part n={6} title={t("How each pick reads")} hint={t("Optional. Say it your way, in any language, and say it differently when more of them have it. With no lines, cards use the usual wording.")}>
+          <SayEditor lines={r.say} onChange={(say) => set({ say })} withUsual={!!r.fromAmount} km={r.nearKm ? (Number.isNaN(Number(r.nearKm)) ? "5" : r.nearKm) : ""} />
+        </Part>}
       </>}
     </Stack>
   );

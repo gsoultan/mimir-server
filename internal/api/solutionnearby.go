@@ -39,6 +39,13 @@ const (
 	colCompared = "Compared with"
 	colWithin   = "Within km"
 	colSays     = "Says"
+	colFor      = "For"
+	// The columns a plan adds with what to offer at each visit.
+	colReorderOffer = "Reorder"
+	colTryOffer     = "Try too"
+	// What a row of colFor says.
+	forReorder = "reorder"
+	forNew     = "new"
 )
 
 const (
@@ -59,6 +66,9 @@ type fromSimilar struct {
 	listSame                 int
 	lat, lon, same, kmColumn int
 	km                       float64
+	// reorderItem and reorderBy are the rows' columns for what each id
+	// already takes and how much of it, when it reorders too.
+	reorderItem, reorderBy int
 }
 
 // newFromSimilar makes ready a recommendation from the list r.FromList.
@@ -68,7 +78,7 @@ func newFromSimilar(r store.SolutionResult, cols []string, key int, lists map[st
 	if !ok {
 		return nil, errShape("There's no list called %s to recommend from; add it first", r.FromList)
 	}
-	fs := &fromSimilar{list: l, lat: -1, lon: -1, same: -1, kmColumn: -1, listAmount: -1, listLat: -1, listLon: -1, listSame: -1}
+	fs := &fromSimilar{list: l, lat: -1, lon: -1, same: -1, kmColumn: -1, listAmount: -1, listLat: -1, listLon: -1, listSame: -1, reorderItem: -1, reorderBy: -1}
 	keyName := cmp.Or(strings.TrimSpace(r.FromKey), cols[key])
 	if fs.listKey = l.col(keyName); fs.listKey < 0 {
 		return nil, errShape("%s has no column called %s that says whose each row is. Pick the one that does", l.name, keyName)
@@ -93,6 +103,17 @@ func newFromSimilar(r store.SolutionResult, cols []string, key int, lists map[st
 	}
 	if r.MinShare < 0 || r.MinShare > 100 {
 		return nil, errShape("Keep what between 0 and 100 percent of them have")
+	}
+	if r.ReorderItem != "" || r.ReorderBy != "" {
+		if fs.reorderItem, err = find(r.ReorderItem, "with what each row reorders", true); err != nil {
+			return nil, err
+		}
+		if fs.reorderBy, err = find(r.ReorderBy, "with how much each row reorders", true); err != nil {
+			return nil, err
+		}
+		if r.ReorderTop < 0 || r.ReorderTop > 100 {
+			return nil, errShape("Reorder between 1 and 100 items for each id")
+		}
 	}
 	for i, l := range r.Say {
 		switch {
@@ -309,6 +330,12 @@ func (sh *shape) recommendSimilar(next rowSource) (shaped, error) {
 	}
 	var asks []ask
 	seen := map[string]bool{}
+	// reorders are what each ask (by its place in asks) already takes.
+	type reorder struct {
+		item string
+		by   float64
+	}
+	reorders := map[string][]reorder{}
 	for {
 		row, err := next()
 		if err != nil {
@@ -319,6 +346,15 @@ func (sh *shape) recommendSimilar(next rowSource) (shaped, error) {
 		}
 		shown := cell(row, sh.key)
 		id := normWord(shown)
+		if id != "" && fs.reorderItem >= 0 {
+			// Each row is one item it takes; the first row places it.
+			if item := cell(row, fs.reorderItem); item != "" {
+				by, isN := parseNumber(cell(row, fs.reorderBy))
+				if isN && by > 0 && !slices.ContainsFunc(reorders[id], func(r reorder) bool { return r.item == item }) {
+					reorders[id] = append(reorders[id], reorder{item: item, by: by})
+				}
+			}
+		}
 		if id == "" || seen[id] {
 			continue
 		}
@@ -377,6 +413,9 @@ func (sh *shape) recommendSimilar(next rowSource) (shaped, error) {
 	if len(sh.r.Say) > 0 {
 		header = append(header, colSays)
 	}
+	if fs.reorderItem >= 0 {
+		header = append(header, cols[fs.reorderBy], colFor)
+	}
 
 	// Per item, reused for every ask: whether the ask has it (owned holds
 	// the ask's number + 1), how many like it have it, and their amounts.
@@ -432,6 +471,31 @@ func (sh *shape) recommendSimilar(next rowSource) (shaped, error) {
 				owned[h.item] = n + 1
 			}
 		}
+		// What it reorders comes first, and isn't offered again as new.
+		rank := 0
+		if fs.reorderItem >= 0 {
+			rs := reorders[normWord(a.id)]
+			slices.SortStableFunc(rs, func(x, y reorder) int { return cmp.Compare(y.by, x.by) })
+			for _, r := range rs[:min(len(rs), cmp.Or(sh.r.ReorderTop, 5))] {
+				rank++
+				row := []string{a.id, fmt.Sprint(rank), r.item, ""}
+				if fs.listAmount >= 0 {
+					row = append(row, "")
+				}
+				row = append(row, "", "")
+				if len(sh.r.Say) > 0 {
+					row = append(row, "")
+				}
+				out = append(out, append(row, roundCell(r.by), forReorder))
+			}
+			// What's new to it ranks on its own, from 1.
+			rank = 0
+			for _, r := range rs {
+				if i, ok := items[r.item]; ok {
+					owned[i] = n + 1
+				}
+			}
+		}
 		touched = touched[:0]
 		for _, u := range near {
 			for _, h := range ones[u].has {
@@ -480,8 +544,9 @@ func (sh *shape) recommendSimilar(next rowSource) (shaped, error) {
 				return false
 			})
 		}
-		for r, i := range touched[:min(len(touched), sh.r.Top)] {
-			row := []string{a.id, fmt.Sprint(r + 1), itemNames[i], fmt.Sprint(with[i])}
+		for _, i := range touched[:min(len(touched), sh.r.Top)] {
+			rank++
+			row := []string{a.id, fmt.Sprint(rank), itemNames[i], fmt.Sprint(with[i])}
 			if fs.listAmount >= 0 {
 				u := ""
 				if !math.IsInf(usual[i], -1) {
@@ -492,6 +557,9 @@ func (sh *shape) recommendSimilar(next rowSource) (shaped, error) {
 			row = append(row, fmt.Sprint(len(near)), within)
 			if len(sh.r.Say) > 0 {
 				row = append(row, sayLine(sh.r.Say, itemNames[i], with[i], len(near), usual[i], within))
+			}
+			if fs.reorderItem >= 0 {
+				row = append(row, "", forNew)
 			}
 			out = append(out, row)
 		}
@@ -562,4 +630,93 @@ func sayLine(say []store.SolutionSay, item string, have, of int, usual float64, 
 		).Replace(l.Text)
 	}
 	return ""
+}
+
+// withOffers makes a plan's rows one visit for each id, putting first by
+// the sum of its rows' numbers, and adds what to offer at it: what it
+// reorders and what similar ones have.
+func (sh *shape) withOffers(rows []held) ([]held, error) {
+	all := make([][]string, len(rows))
+	for i, h := range rows {
+		all[i] = h.row
+	}
+	got, err := sh.recommendSimilar(sliceRows(all))
+	if err != nil {
+		return nil, err
+	}
+	type offer struct{ reorder, try []string }
+	offers := map[string]*offer{}
+	usualAt, forAt := slices.Index(got.header, colUsual), slices.Index(got.header, colFor)
+	ofAt := slices.Index(got.header, colCompared)
+	for {
+		row, err := got.rows()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return nil, err
+		}
+		id := normWord(row[0])
+		o := offers[id]
+		if o == nil {
+			o = &offer{}
+			offers[id] = o
+		}
+		if forAt >= 0 && row[forAt] == forReorder {
+			o.reorder = append(o.reorder, fmt.Sprintf("%s (%s)", row[2], row[forAt-1]))
+			continue
+		}
+		what := fmt.Sprintf("%s/%s", row[3], row[ofAt])
+		if usualAt >= 0 && row[usualAt] != "" {
+			what += ", ~" + row[usualAt]
+		}
+		o.try = append(o.try, fmt.Sprintf("%s (%s)", row[2], what))
+	}
+	// One visit for each id: its first row, put first by the sum.
+	var out []held
+	at := map[string]int{}
+	merged := map[int]bool{}
+	for _, h := range rows {
+		id := normWord(cell(h.row, sh.key))
+		if i, ok := at[id]; ok && id != "" {
+			if h.isN {
+				out[i].n += h.n
+				out[i].isN = true
+			}
+			merged[i] = true
+			continue
+		}
+		at[id] = len(out)
+		out = append(out, h)
+	}
+	// A visit of several rows shows their sum, and no one row's why.
+	byAt, whyAt := -1, -1
+	if sh.by >= 0 {
+		byAt = slices.Index(sh.keep, sh.by)
+		whyAt = slices.Index(sh.keep, slices.Index(sh.plan.columns, sh.plan.columns[sh.by]+" why"))
+	}
+	for i := range out {
+		if !merged[i] {
+			continue
+		}
+		out[i].cells = slices.Clone(out[i].cells)
+		if byAt >= 0 && out[i].isN {
+			out[i].cells[byAt] = roundCell(out[i].n)
+		}
+		if whyAt >= 0 {
+			out[i].cells[whyAt] = ""
+		}
+	}
+	for i := range out {
+		o := offers[normWord(cell(out[i].row, sh.key))]
+		if o == nil {
+			o = &offer{}
+		}
+		cells := slices.Clone(out[i].cells)
+		if sh.similar.reorderItem >= 0 {
+			cells = append(cells, strings.Join(o.reorder, "; "))
+		}
+		out[i].cells = append(cells, strings.Join(o.try, "; "))
+	}
+	return out, nil
 }
