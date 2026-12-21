@@ -91,8 +91,17 @@ type SolutionSchedule struct {
 }
 
 // Empty reports whether the steps ask nothing and work nothing out: a
-// solution needs a question, or rules and math over its list's columns.
-func (st SolutionSteps) Empty() bool { return len(st.Questions) == 0 && len(st.Combines) == 0 }
+// solution needs a question, rules and math over its list's columns, or
+// a result that recommends from what similar ids have.
+func (st SolutionSteps) Empty() bool {
+	return len(st.Questions) == 0 && len(st.Combines) == 0 && !st.Result.FromSimilar()
+}
+
+// FromSimilar says the result recommends from what similar ids have,
+// which needs no question: it counts.
+func (r SolutionResult) FromSimilar() bool {
+	return r.Shape == ShapeRecommend && strings.TrimSpace(r.FromList) != ""
+}
 
 // SolutionJoin brings Bring, columns of the list named List, into each
 // row: the list's rows whose ListColumn holds the row's Column. Without
@@ -162,6 +171,18 @@ type SolutionCombine struct {
 // CombineKeep is a combine that keeps only some rows.
 const CombineKeep = "keep"
 
+// SolutionSay is one line of wording for a recommendation from similar
+// ones. It holds when What ("share", a percent of them; "have", how many
+// of them; "usual", the usual amount an order; or "always") is Op
+// ("at_least" or "under") Value. Text is the sentence, with {item},
+// {have}, {of}, {share}, {usual} and {km} put in.
+type SolutionSay struct {
+	What  string  `json:"what"`
+	Op    string  `json:"op,omitempty"`
+	Value float64 `json:"value,omitempty"`
+	Text  string  `json:"text"`
+}
+
 // SolutionRule gives Label (or Math worked out) when its conditions hold:
 // When, all of them or any or none by Match; or, as rules saved before
 // conditions, when Column is over, under, equal or not Value.
@@ -230,6 +251,31 @@ type SolutionResult struct {
 	PerDay   int    `json:"per_day,omitempty"`
 	// Item is what a recommendation recommends.
 	Item string `json:"item,omitempty"`
+	// A recommendation from similar ids, instead of By: FromList is a
+	// list of who has what (its FromKey column says who, Key's name when
+	// empty; Item what; FromAmount, optional, how many). Each id gets
+	// what others like it have and it doesn't yet (unless KeepOwned):
+	// others that share its Same column, within NearKm of its Lat and Lon
+	// (a number of km, or a column of them; empty for any distance).
+	FromList   string `json:"from_list,omitempty"`
+	FromKey    string `json:"from_key,omitempty"`
+	FromAmount string `json:"from_amount,omitempty"`
+	Same       string `json:"same,omitempty"`
+	NearKm     string `json:"near_km,omitempty"`
+	KeepOwned  bool   `json:"keep_owned,omitempty"`
+	// MinShare, 0 to 100, keeps only items at least that percent of the
+	// similar ones have, such as 80 for 8 of 10.
+	MinShare int `json:"min_share,omitempty"`
+	// Say words each recommendation from similar ones: the first line
+	// that holds gives the Says column.
+	Say []SolutionSay `json:"say,omitempty"`
+	// Reorder adds what each id already takes, ahead of what similar
+	// ones have: each row is then one of its items (ReorderItem, such as
+	// product), and ReorderBy, such as a model's forecast, ranks them,
+	// the top ReorderTop (5 when 0) with more than 0.
+	ReorderItem string `json:"reorder_item,omitempty"`
+	ReorderBy   string `json:"reorder_by,omitempty"`
+	ReorderTop  int    `json:"reorder_top,omitempty"`
 	// A timeline asks about each Key's latest row moved Ahead periods of
 	// Every ("day", "week" or "month") along its Date column, and gives
 	// Value for each.

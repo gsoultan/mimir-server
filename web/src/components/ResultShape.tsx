@@ -33,6 +33,17 @@ export type Result = {
   route: boolean; lat: string; lon: string; minutes: number; minutesColumn: string; opens: string; closes: string; speedKmh: number; roadFactor: number;
   // At most capPerDay rows a day where capColumn is capValue.
   capColumn: string; capValue: string; capPerDay: number;
+  // Recommendations from what similar ids have, instead of by: the list
+  // of who has what (fromList; its fromKey, item and fromAmount columns),
+  // the row column they share (same), how far to look (nearKm: km, or a
+  // column of them; empty for any distance) and whether to offer what
+  // they already have (keepOwned).
+  fromList: string; fromKey: string; fromAmount: string; same: string; nearKm: string; keepOwned: boolean; minShare: number;
+  // say words each pick: the first line that holds.
+  say: { what: string; op: string; value: number; text: string }[];
+  // Reorder too: each row is an item it takes (reorderItem), ranked by
+  // reorderBy, such as a forecast; the top reorderTop.
+  reorderItem: string; reorderBy: string; reorderTop: number;
 };
 
 export type Person = { name: string; match: string; limit: number; lat: number; lon: number; start: string; end: string };
@@ -46,6 +57,7 @@ export const emptyResult = (): Result => ({
   daysOffList: "", daysOffPerson: "", daysOffDate: "", daysOffEnd: "", ignoreCompanyDaysOff: false,
   must: "", route: false, lat: "", lon: "", minutes: 30, minutesColumn: "", opens: "", closes: "", speedKmh: 0, roadFactor: 0,
   capColumn: "", capValue: "", capPerDay: 0,
+  fromList: "", fromKey: "", fromAmount: "", same: "", nearKm: "", keepOwned: false, minShare: 0, say: [], reorderItem: "", reorderBy: "", reorderTop: 0,
 });
 
 // guess finds the column most likely meant by one of names, as the
@@ -79,8 +91,11 @@ const needsKey = (shape: string) => shape === "recommend" || shape === "timeline
 // ResultShape is step 4 of the builder: what the result looks like, which
 // column is the answer, which columns to keep, and the id that apps look
 // rows up by.
-export function ResultShape({ value: r, onChange, listColumns, answers, all }: {
+export function ResultShape({ value: r, onChange, listColumns, answers, all, recommendFrom }: {
   value: Result; onChange: (r: Result) => void; listColumns: string[]; answers: string[]; all: string[];
+  // recommendFrom, when given, is how recommendations are set up: by a
+  // number in each row, or from what similar ones have.
+  recommendFrom?: ReactNode;
 }) {
   const set = (patch: Partial<Result>) => onChange({ ...r, ...patch });
   const pick = (cols: string[]) => [...new Set(cols)].map((c) => ({ value: c, label: c }));
@@ -124,7 +139,7 @@ export function ResultShape({ value: r, onChange, listColumns, answers, all }: {
           <Select {...below} label={t("Put first")} description={t("Rows with the most of this are given out first.")} placeholder={t("In list order")} clearable data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable />
           <Select {...below} label={t("Match people by")} description={t("Optional: each person only takes rows with their value, such as their region.")} placeholder={t("Anyone takes any row")} clearable data={pick(all)} value={r.matchColumn || null} onChange={(v) => set({ matchColumn: v ?? "" })} searchable />
         </>}
-        {r.shape === "recommend" && <>
+        {r.shape === "recommend" && !recommendFrom && <>
           <Select {...below} label={t("What to recommend")} description={t("The column with each item: a product, a course…")} placeholder={t("Pick a column")} data={pick(all)} value={r.item || null} onChange={(v) => set({ item: v ?? "" })} searchable required />
           <Select {...below} label={t("Best by")} description={t("The number that says which items are best: higher is better.")} placeholder={t("Pick a number")} data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable required />
           <NumberInput {...below} label={t("How many for each")} description={t("Items to recommend for each id.")} min={1} max={100} value={r.top || 3} onChange={(v) => set({ top: typeof v === "number" ? v : 3 })} />
@@ -144,6 +159,7 @@ export function ResultShape({ value: r, onChange, listColumns, answers, all }: {
         </>}
       </Settings>
 
+      {r.shape === "recommend" && recommendFrom}
       {r.shape === "summary" && <Sums value={r.sums} columns={all} onChange={(sums) => set({ sums })} />}
       {r.shape === "alerts" && <Rules value={r.rules} columns={all} onChange={(rules) => set({ rules })} />}
       {r.shape === "assign" && <People value={r.people} matching={!!r.matchColumn} onChange={(people) => set({ people })} />}
@@ -152,6 +168,7 @@ export function ResultShape({ value: r, onChange, listColumns, answers, all }: {
           {t("The next three steps set the plan up: who does the work, which days, and in what order.")}
         </Alert>
       )}
+      {r.shape === "plan" && recommendFrom}
 
       <Accordion variant="contained" radius="md">
         <Accordion.Item value="more">
@@ -315,7 +332,14 @@ export function resultMissing(r: Result): string {
       if (r.route && (!r.lat || !r.lon)) return t("Pick the columns with each row's latitude and longitude.");
       if (r.capPerDay > 0 && (!r.capColumn || !r.capValue)) return t("Say which rows the daily cap counts.");
       break;
-    case "recommend": if (!r.key || !r.item || !r.by) return t("Pick the id, what to recommend and what's best."); break;
+    case "recommend":
+      if (r.fromList) {
+        if (!r.key) return t("Pick the column with each row's id, such as customer_id.");
+        if (!r.item) return t("Pick the column of what each one has to recommend, such as product.");
+        break;
+      }
+      if (!r.key || !r.item || !r.by) return t("Pick the id, what to recommend and what's best.");
+      break;
     case "timeline": if (!r.key || !r.date) return t("Pick the id and each row's date."); break;
     case "groups": if (r.using.length === 0) return t("Pick the numbers to group by."); break;
   }

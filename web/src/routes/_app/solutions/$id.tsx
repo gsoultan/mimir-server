@@ -7,7 +7,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { message } from "../../../api/client";
-import { SolutionService, type SolutionSchedule } from "../../../api/gen/mimir/v1/solution_pb";
+import { SolutionService, type SolutionResult, type SolutionSchedule } from "../../../api/gen/mimir/v1/solution_pb";
 import { JobStatus } from "../../../api/gen/mimir/v1/training_pb";
 import { getSolution, listSolutionRuns, listSolutions, whoAmI } from "../../../api/queries";
 import { HowItWorks } from "../../../components/HowItWorks";
@@ -145,7 +145,7 @@ function SolutionPage() {
               </Text>
             )}
           </div>
-          {result && result.keys > 0n && <IdLookup solutionId={s.id} keyName={s.steps?.result?.key ?? ""} />}
+          {result && result.keys > 0n && <IdLookup solutionId={s.id} keyName={s.steps?.result?.key ?? ""} result={s.steps?.result} />}
         </Group>
         {!result || (data.sample.length === 0 && result.results === 0n && shape === "table")
           ? <Text c="dimmed">{busy ? t("Answering your rows. Results show here when it's done.") : t("No results yet. Run it to answer your rows.")}</Text>
@@ -169,7 +169,7 @@ function SolutionPage() {
 
 // IdLookup finds one id's rows in the newest result, as apps do with the
 // per-id API.
-function IdLookup({ solutionId, keyName }: { solutionId: string; keyName: string }) {
+function IdLookup({ solutionId, keyName, result }: { solutionId: string; keyName: string; result?: SolutionResult }) {
   const [key, setKey] = useState("");
   const [open, setOpen] = useState(false);
   const look = useMutation(SolutionService.method.lookupSolution);
@@ -189,10 +189,16 @@ function IdLookup({ solutionId, keyName }: { solutionId: string; keyName: string
         </form>
         {look.error && <Alert mt="sm" color="red" icon={<IconAlertCircle />}>{message(look.error)}</Alert>}
         {res && !found && <Text mt="sm" size="sm" c="dimmed">{t("{key} isn't in the newest result.", { key: res.missing[0] ?? key })}</Text>}
-        {found && (
+        {found && result?.shape === "recommend" && (
+          // An id's recommendations look as they do in the result.
+          <div className="mt-3 max-h-[360px] overflow-auto">
+            <SolutionResultView result={result} compact data={{ columns: res!.columns, rows: found.rows.map((row) => res!.columns.map((c) => row.fields[c] ?? "")), notes: "" }} />
+          </div>
+        )}
+        {found && result?.shape !== "recommend" && (
           <Stack gap="xs" mt="sm" mah={360} className="overflow-auto">
             {found.rows.map((row, i) => (
-              <Card key={i} withBorder padding="xs" radius="md">
+              <Card key={i} withBorder padding="xs" radius="md" className="shrink-0">
                 {res!.columns.map((c) => (
                   <Group key={c} justify="space-between" gap="sm" wrap="nowrap">
                     <Text size="xs" c="dimmed" className="shrink-0">{c}</Text>

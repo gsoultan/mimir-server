@@ -262,7 +262,8 @@ message SolutionSteps {
 //   "alerts"    only the rows one of rules holds for, with why
 //   "assign"    each row, highest by first, given to one of people
 //   "plan"      rows spread over people and working days
-//   "recommend" the top items (item) for each key, by by
+//   "recommend" the top items (item) for each key, by by, or from what
+//               similar keys have (from_list)
 //   "timeline"  value for each key over the next ahead periods
 //   "groups"    rows sorted into count groups by the numbers in using
 // key, when set, is the list's id column: LookupSolution then answers
@@ -346,6 +347,44 @@ message SolutionResult {
   // default a plan skips them for everyone, or for the person a day off
   // names (by name or by the value they take rows with).
   bool ignore_company_days_off = 50;
+  // A recommendation from similar ids, instead of by: from_list is a
+  // list of who has what, such as order lines. Its from_key column says
+  // who (key's name when empty), item what, and from_amount, optional,
+  // how many. Each id gets what others like it have and it doesn't yet
+  // (unless keep_owned): others with its value in same, such as the
+  // customer's category, within near_km of its place (lat and lon, found
+  // by name when empty). near_km is a number of km or a column of them;
+  // empty looks at any distance. min_share, 0 to 100, keeps only items
+  // at least that percent of them have, such as 80 for 8 of 10.
+  string from_list = 51;
+  string from_key = 52;
+  string from_amount = 53;
+  string same = 54;
+  string near_km = 55;
+  bool keep_owned = 56;
+  int32 min_share = 57;
+  // say words each recommendation from similar ones: the first line
+  // whose condition holds gives the Says column.
+  repeated SolutionSay say = 58;
+  // Reorder adds what each id already takes, ahead of what similar ones
+  // have: each row is then one of its items (reorder_item, such as
+  // product), and reorder_by, such as a model's forecast, ranks them,
+  // the top reorder_top (5 when 0) with more than 0.
+  string reorder_item = 59;
+  string reorder_by = 60;
+  int32 reorder_top = 61;
+}
+
+// SolutionSay is one line of wording for a recommendation from similar
+// ones. It holds when what ("share", a percent of them; "have", how many
+// of them; "usual", the usual amount an order; or "always") is op
+// ("at_least" or "under") value. text is the sentence, with {item},
+// {have}, {of}, {share}, {usual} and {km} put in.
+message SolutionSay {
+  string what = 1;
+  string op = 2;
+  double value = 3;
+  string text = 4;
 }
 
 // SolutionSum is one number of a summary: how ("count", "sum", "avg",

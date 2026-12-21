@@ -297,6 +297,9 @@ func resultOf(in *mimirv1.SolutionResult) store.SolutionResult {
 		Opens: strings.TrimSpace(in.GetOpens()), Closes: strings.TrimSpace(in.GetCloses()),
 		SpeedKmh: in.GetSpeedKmh(), RoadFactor: in.GetRoadFactor(),
 		CapColumn: strings.TrimSpace(in.GetCapColumn()), CapValue: strings.TrimSpace(in.GetCapValue()), CapPerDay: int(in.GetCapPerDay()),
+		FromList: strings.TrimSpace(in.GetFromList()), FromKey: strings.TrimSpace(in.GetFromKey()), FromAmount: strings.TrimSpace(in.GetFromAmount()),
+		Same: strings.TrimSpace(in.GetSame()), NearKm: strings.TrimSpace(in.GetNearKm()), KeepOwned: in.GetKeepOwned(), MinShare: int(in.GetMinShare()), Say: sayStore(in.GetSay()),
+		ReorderItem: strings.TrimSpace(in.GetReorderItem()), ReorderBy: strings.TrimSpace(in.GetReorderBy()), ReorderTop: int(in.GetReorderTop()),
 	}
 	if r.Shape == store.ShapeTable {
 		r.Shape = ""
@@ -327,6 +330,8 @@ func resultProto(r store.SolutionResult) *mimirv1.SolutionResult {
 		Must: r.Must, Route: r.Route, Lat: r.Lat, Lon: r.Lon, Minutes: int32(r.Minutes), MinutesColumn: r.MinutesColumn,
 		Opens: r.Opens, Closes: r.Closes, SpeedKmh: r.SpeedKmh, RoadFactor: r.RoadFactor,
 		CapColumn: r.CapColumn, CapValue: r.CapValue, CapPerDay: int32(r.CapPerDay),
+		FromList: r.FromList, FromKey: r.FromKey, FromAmount: r.FromAmount, Same: r.Same, NearKm: r.NearKm, KeepOwned: r.KeepOwned, MinShare: int32(r.MinShare), Say: sayProto(r.Say),
+		ReorderItem: r.ReorderItem, ReorderBy: r.ReorderBy, ReorderTop: int32(r.ReorderTop),
 	}
 	for _, d := range r.Weekdays {
 		out.Weekdays = append(out.Weekdays, int32(d))
@@ -1216,4 +1221,22 @@ func (s *Service) SolutionRunResultsHandler() http.Handler {
 		}
 		s.download(w, r.WithContext(ctx), sol, run)
 	})
+}
+
+func sayStore(in []*mimirv1.SolutionSay) []store.SolutionSay {
+	var out []store.SolutionSay
+	for _, l := range in {
+		if text := strings.TrimSpace(l.GetText()); text != "" {
+			out = append(out, store.SolutionSay{What: strings.TrimSpace(l.GetWhat()), Op: strings.TrimSpace(l.GetOp()), Value: l.GetValue(), Text: text})
+		}
+	}
+	return out
+}
+
+func sayProto(in []store.SolutionSay) []*mimirv1.SolutionSay {
+	var out []*mimirv1.SolutionSay
+	for _, l := range in {
+		out = append(out, &mimirv1.SolutionSay{What: l.What, Op: l.Op, Value: l.Value, Text: l.Text})
+	}
+	return out
 }

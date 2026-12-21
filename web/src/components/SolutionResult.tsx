@@ -359,6 +359,8 @@ function PlanByDay({ r, data, notes, compact }: ShapeProps) {
   const used = new Set([id, title, rank, rankWhy, latC, lonC, ...[r?.minutesColumn, r?.opens, r?.closes, r?.matchColumn, r?.peopleName, r?.must].map((c) => find(columns, c))]);
   const extra = rank >= 0 ? [] : columns.map((_, i) => i).filter((i) => i > added && !used.has(i) && !/(^|[ _])(lat|lon|lng|latitude|longitude|minutes)$/i.test(columns[i] ?? "")).slice(0, 2);
   const rankNumeric = rank >= 0 && rows.some((row) => number(row[rank]) !== undefined);
+  // What to offer at each visit, when the plan offers products too.
+  const reorderC = r?.fromList ? columns.lastIndexOf("Reorder") : -1, tryC = r?.fromList ? columns.lastIndexOf("Try too") : -1;
   const chances = useMemo(() => chanceColumns(columns, rows), [columns, rows]);
   const days = (notes.days ?? [...new Set(rows.map((row) => row[dc] ?? ""))]).filter((d) => rows.some((row) => row[pc] === who && row[dc] === d));
   const mappable = routed && latC >= 0 && lonC >= 0;
@@ -400,6 +402,8 @@ function PlanByDay({ r, data, notes, compact }: ShapeProps) {
                       </Group>
                       {rank >= 0 && row[rank] && <Text size="xs" truncate>{t("{name}: {value}", { name: columns[rank]!, value: shown(columns[rank], row[rank], chances.has(rank)) })}</Text>}
                       {rankWhy >= 0 && row[rankWhy] && <Text size="xs" c="dimmed" component="div"><Long text={row[rankWhy]!} lines={2} /></Text>}
+                      {reorderC >= 0 && row[reorderC] && <Text size="xs" c="teal.8" component="div"><Long text={t("Reorder: {items}", { items: row[reorderC]! })} lines={2} /></Text>}
+                      {tryC >= 0 && row[tryC] && <Text size="xs" c="indigo.7" component="div"><Long text={t("Try too: {items}", { items: row[tryC]! })} lines={2} /></Text>}
                       {extra.length > 0 && <Text size="xs" c="dimmed" truncate>{extra.filter((i) => row[i]).map((i) => t("{name}: {value}", { name: columns[i]!, value: shown(columns[i], row[i], chances.has(i)) })).join(" · ")}</Text>}
                     </div>
                   </Group>
@@ -476,7 +480,7 @@ function dayName(d: string): string {
 }
 
 // Recommended shows, for each id, its best items in order.
-function Recommended({ data, compact }: ShapeProps) {
+function Recommended({ r, data, compact }: ShapeProps) {
   const { columns, rows } = data;
   const groups = useMemo(() => {
     const m = new Map<string, string[][]>();
@@ -484,21 +488,64 @@ function Recommended({ data, compact }: ShapeProps) {
     return [...m.entries()];
   }, [rows]);
   if (rows.length === 0) return <Empty>{t("No recommendations in this result.")}</Empty>;
+  // From what similar ones have: how many of them have each item, the
+  // usual amount, and whom it compared with.
+  const similar = !!r?.fromList;
+  const usualAt = similar ? columns.indexOf("Usual amount an order") : -1;
+  const comparedAt = similar ? columns.indexOf("Compared with") : -1;
+  const withinAt = similar ? columns.indexOf("Within km") : -1;
+  // Says is the wording people set for each pick, when they did.
+  const saysAt = similar ? columns.indexOf("Says") : -1;
+  const compared = (row: string[]) => {
+    const n = Number(row[comparedAt] ?? 0);
+    const km = row[withinAt] ?? "";
+    if (km) return n === 1 ? t("Compared with 1 similar one within {km} km.", { km }) : t("Compared with {n} similar ones within {km} km.", { n, km });
+    if (r?.nearKm) return n === 1 ? t("Nobody similar that near, so compared with the 1 similar one there is.") : t("Nobody similar that near, so compared with all {n} similar ones.", { n });
+    return n === 1 ? t("Compared with the 1 similar one there is.") : t("Compared with all {n} similar ones.", { n });
+  };
+  // For says, with reorder too, whether a pick is to reorder or new;
+  // the column before it is what ranks the reorders.
+  const forAt = similar ? columns.indexOf("For") : -1;
+  const line = (row: string[], j: number) => (
+    similar ? (
+      // The item gets the whole width; how many have it goes under.
+      <Group key={j} gap="xs" wrap="nowrap" align="flex-start">
+        <RankBadge n={row[1] ?? ""} />
+        <div className="min-w-0 flex-1">
+          <Text size="sm" lh={1.3} className="break-words">{row[2]}</Text>
+          {forAt >= 0 && row[forAt] === "reorder"
+            ? <Text size="xs" c="dimmed" className="tabular-nums">{t("{name}: {value}", { name: columns[forAt - 1] ?? "", value: row[forAt - 1] ?? "" })}</Text>
+            : saysAt >= 0 && row[saysAt] ? <Text size="xs" c="dimmed" className="break-words">{row[saysAt]}</Text> : <Text size="xs" c="dimmed" className="tabular-nums">
+              {usualAt >= 0 && row[usualAt]
+                ? t("{n} of {all} have it · usually {amount} an order", { n: row[3] ?? "", all: row[comparedAt] ?? "", amount: row[usualAt] })
+                : t("{n} of {all} have it", { n: row[3] ?? "", all: row[comparedAt] ?? "" })}
+            </Text>}
+        </div>
+      </Group>
+    ) : (
+      <Group key={j} gap="xs" wrap="nowrap">
+        <RankBadge n={row[1] ?? ""} />
+        <Text size="sm" className="min-w-0 flex-1" truncate>{row[2]}</Text>
+        <Tooltip label={columns[3]}><Text size="sm" c="dimmed" className="tabular-nums">{row[3]}</Text></Tooltip>
+      </Group>
+    )
+  );
   return (
-    <SimpleGrid cols={{ base: 1, sm: 2, lg: compact ? 2 : 3 }} spacing="sm">
+    // One id, as when it is looked up, takes the whole width.
+    <SimpleGrid cols={groups.length === 1 ? 1 : { base: 1, sm: 2, lg: compact ? 2 : 3 }} spacing="sm">
       {groups.map(([key, items]) => (
         <Card key={key} withBorder padding="sm" radius="md">
           <Text size="xs" c="dimmed">{columns[0]}</Text>
           <Text fw={650} mb={6} truncate>{key}</Text>
-          <Stack gap={4}>
-            {items.map((row, j) => (
-              <Group key={j} gap="xs" wrap="nowrap">
-                <RankBadge n={row[1] ?? ""} />
-                <Text size="sm" className="min-w-0 flex-1" truncate>{row[2]}</Text>
-                <Tooltip label={columns[3]}><Text size="sm" c="dimmed" className="tabular-nums">{row[3]}</Text></Tooltip>
-              </Group>
-            ))}
-          </Stack>
+          {forAt >= 0 ? <>
+            {items.some((row) => row[forAt] === "reorder") && <Text size="xs" fw={600} tt="uppercase" c="dimmed" mt={2} mb={4}>{t("Reorder")}</Text>}
+            <Stack gap={4}>{items.filter((row) => row[forAt] === "reorder").map(line)}</Stack>
+            {items.some((row) => row[forAt] !== "reorder") && <Text size="xs" fw={600} tt="uppercase" c="dimmed" mt="sm" mb={4}>{t("Try too")}</Text>}
+            <Stack gap={4}>{items.filter((row) => row[forAt] !== "reorder").map(line)}</Stack>
+          </> : <Stack gap={4}>{items.map(line)}</Stack>}
+          {similar && comparedAt >= 0 && items.some((row) => forAt < 0 || row[forAt] !== "reorder") && (
+            <Text size="xs" c="dimmed" mt={6}>{compared(items.find((row) => forAt < 0 || row[forAt] !== "reorder")!)}</Text>
+          )}
         </Card>
       ))}
     </SimpleGrid>

@@ -1438,7 +1438,7 @@ func (s *Service) runRows(ctx context.Context, sol store.Solution, run store.Sol
 // solve answers every row of a run into its "all" file, then shapes the
 // result into its result file, both still .part.
 func (s *Service) solve(ctx context.Context, sol store.Solution, run store.SolutionRun) (store.SolutionResults, string) {
-	if len(sol.Steps.Questions) == 0 && len(sol.Steps.Combines) == 0 {
+	if sol.Steps.Empty() {
 		return store.SolutionResults{}, "Add a question first."
 	}
 	rows, failure := s.runRows(ctx, sol, run)

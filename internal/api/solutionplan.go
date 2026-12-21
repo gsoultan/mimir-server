@@ -395,7 +395,7 @@ func (sh *shape) planRows(rows []held) (shaped, error) {
 		res = append(res, append([]string{people[x.person].Name, days[x.day], strconv.Itoa(stop)}, x.h.cells...))
 	}
 	notes := sh.planNotes(days, left, func(i int) planShare { return planShare{Rows: total[i]} })
-	return shaped{header: append([]string{colPerson, colDay, colStop}, sh.keptHeader()...), rows: sliceRows(res), key: sh.keptKey(3), notes: notes}, nil
+	return shaped{header: append(append([]string{colPerson, colDay, colStop}, sh.keptHeader()...), sh.offerHeader...), rows: sliceRows(res), key: sh.keptKey(3), notes: notes}, nil
 }
 
 // planNotes are what a plan found besides its rows.
@@ -565,6 +565,7 @@ func (sh *shape) planByPlace(rows []held, days []string) (shaped, error) {
 	})
 	notes["no_place"], notes["km"], notes["routes"] = noPlace, math.Round(km*10)/10, routes
 	header := append([]string{colPerson, colDay, colStop, colArrive, colLeave, colKm}, sh.keptHeader()...)
+	header = append(header, sh.offerHeader...)
 	return shaped{header: header, rows: sliceRows(res), key: sh.keptKey(6), notes: notes}, nil
 }
 

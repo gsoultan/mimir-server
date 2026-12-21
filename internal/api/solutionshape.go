@@ -100,6 +100,11 @@ type shape struct {
 	// expand, for a timeline, makes the rows to ask about from the list's.
 	expand  func(rows [][]string) ([][]string, error)
 	periods []string
+	// similar, when set, recommends from what similar ids have.
+	similar *fromSimilar
+	// offerHeader names the columns a plan adds with what to offer at
+	// each visit, when it recommends too.
+	offerHeader []string
 }
 
 type shapeSum struct {
@@ -270,6 +275,21 @@ func newShape(r store.SolutionResult, plan solutionPlan, lists map[string]extraL
 		if sh.by, err = find(r.By, "to put first", false); err != nil {
 			return nil, err
 		}
+		if r.Shape == store.ShapePlan && strings.TrimSpace(r.FromList) != "" {
+			// Each visit offers what similar ones have, and what it
+			// reorders: one visit for each id.
+			if sh.key < 0 {
+				return nil, errShape("Pick the id column: each id gets one visit with what to offer")
+			}
+			r.Top = cmp.Or(r.Top, 3)
+			if sh.similar, err = newFromSimilar(r, cols, sh.key, lists, find); err != nil {
+				return nil, err
+			}
+			if sh.similar.reorderItem >= 0 {
+				sh.offerHeader = append(sh.offerHeader, colReorderOffer)
+			}
+			sh.offerHeader = append(sh.offerHeader, colTryOffer)
+		}
 		if r.Shape == store.ShapePlan {
 			r.Days, r.PerDay = cmp.Or(r.Days, 5), cmp.Or(r.PerDay, 8)
 			if r.Days < 1 || r.Days > maxShapePlanDays {
@@ -332,13 +352,19 @@ func newShape(r store.SolutionResult, plan solutionPlan, lists map[string]extraL
 		if sh.key < 0 {
 			return nil, errShape("Pick the id column: recommendations are for each id")
 		}
+		r.Top = cmp.Or(r.Top, 3)
+		if strings.TrimSpace(r.FromList) != "" {
+			if sh.similar, err = newFromSimilar(r, cols, sh.key, lists, find); err != nil {
+				return nil, err
+			}
+			break
+		}
 		if sh.item, err = find(r.Item, "with what to recommend", true); err != nil {
 			return nil, err
 		}
 		if sh.by, err = find(r.By, "to pick the best by", true); err != nil {
 			return nil, err
 		}
-		r.Top = cmp.Or(r.Top, 3)
 	case store.ShapeTimeline:
 		if sh.key < 0 {
 			return nil, errShape("Pick the id column: a timeline is for each id")
@@ -545,6 +571,9 @@ func (sh *shape) apply(next rowSource) (shaped, error) {
 	case store.ShapeAssign, store.ShapePlan:
 		return sh.assign(next)
 	case store.ShapeRecommend:
+		if sh.similar != nil {
+			return sh.recommendSimilar(next)
+		}
 		return sh.recommend(next)
 	case store.ShapeTimeline:
 		return sh.timeline(next)
@@ -845,6 +874,11 @@ func (sh *shape) assign(next rowSource) (shaped, error) {
 	rows, err := sh.hold(next, what)
 	if err != nil {
 		return shaped{}, err
+	}
+	if sh.similar != nil {
+		if rows, err = sh.withOffers(rows); err != nil {
+			return shaped{}, err
+		}
 	}
 	if sh.r.PeopleFromRows {
 		if sh.people, sh.warnings, err = withDaysOff(sh.r, sh.lists, sh.peopleFromRows(rows)); err != nil {
