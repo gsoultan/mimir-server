@@ -87,9 +87,16 @@ type shape struct {
 	// list; warnings say what of their lists didn't fit.
 	people   []store.SolutionPerson
 	warnings []string
-	using    []int
-	sums     []shapeSum
-	rules    []shapeRule
+	// peopleName is the rows' column with each person's name, and lists
+	// the extra lists, when the people come from the rows themselves.
+	peopleName int
+	// peopleLat, peopleLon, peopleStart and peopleEnd are the rows'
+	// columns with where and when each person's day starts and ends.
+	peopleLat, peopleLon, peopleStart, peopleEnd int
+	lists                                        map[string]extraList
+	using                                        []int
+	sums                                         []shapeSum
+	rules                                        []shapeRule
 	// expand, for a timeline, makes the rows to ask about from the list's.
 	expand  func(rows [][]string) ([][]string, error)
 	periods []string
@@ -117,7 +124,7 @@ func newShape(r store.SolutionResult, plan solutionPlan, lists map[string]extraL
 		return nil, errShape("%q isn't a shape a result can take", r.Shape)
 	}
 	sh := &shape{r: r, plan: plan, key: -1, main: -1, by: -1, groupBy: -1, match: -1, item: -1, date: -1, value: -1,
-		must: -1, lat: -1, lon: -1, minutes: -1, opens: -1, closes: -1, cap: -1}
+		must: -1, lat: -1, lon: -1, minutes: -1, opens: -1, closes: -1, cap: -1, peopleName: -1, peopleLat: -1, peopleLon: -1, peopleStart: -1, peopleEnd: -1}
 	cols := plan.columns
 	find := func(name, what string, need bool) (int, error) {
 		name = strings.TrimSpace(name)
@@ -228,33 +235,39 @@ func newShape(r store.SolutionResult, plan solutionPlan, lists map[string]extraL
 			sh.rules = append(sh.rules, sr)
 		}
 	case store.ShapeAssign, store.ShapePlan:
-		if sh.people, sh.warnings, err = peopleOf(r, lists); err != nil {
-			return nil, err
-		}
-		if len(sh.people) == 0 {
-			return nil, errShape("Add the people who take the rows")
-		}
-		if len(sh.people) > maxPeople {
-			return nil, errShape("Add up to %d people", maxPeople)
-		}
-		seen := map[string]bool{}
-		for _, p := range sh.people {
-			n := strings.TrimSpace(p.Name)
-			if n == "" {
-				return nil, errShape("Give each person a name")
+		if r.PeopleFromRows {
+			// The people are read from the rows when they come.
+			if sh.match, err = find(r.MatchColumn, "that says whose each row is, such as salesperson_id", true); err != nil {
+				return nil, err
 			}
-			if seen[strings.ToLower(n)] {
-				return nil, errShape("%s is on the list twice", n)
+			for _, c := range []struct {
+				at   *int
+				name string
+				what string
+			}{
+				{&sh.peopleName, r.PeopleName, "with each person's name"},
+				{&sh.peopleLat, r.PeopleLat, "with where each person starts the day"},
+				{&sh.peopleLon, r.PeopleLon, "with where each person starts the day"},
+				{&sh.peopleStart, r.PeopleStart, "with when each person starts"},
+				{&sh.peopleEnd, r.PeopleEnd, "with when each person finishes"},
+			} {
+				if *c.at, err = find(c.name, c.what, false); err != nil {
+					return nil, err
+				}
 			}
-			seen[strings.ToLower(n)] = true
-			if p.Limit < 0 {
-				return nil, errShape("%s can't take fewer than 0 rows", n)
+			sh.lists = lists
+		} else {
+			if sh.people, sh.warnings, err = peopleOf(r, lists); err != nil {
+				return nil, err
+			}
+			if err := checkPeople(sh.people); err != nil {
+				return nil, err
+			}
+			if sh.match, err = find(r.MatchColumn, "to match people by", false); err != nil {
+				return nil, err
 			}
 		}
 		if sh.by, err = find(r.By, "to put first", false); err != nil {
-			return nil, err
-		}
-		if sh.match, err = find(r.MatchColumn, "to match people by", false); err != nil {
 			return nil, err
 		}
 		if r.Shape == store.ShapePlan {
@@ -795,6 +808,32 @@ type personLoad struct {
 	rows []held
 }
 
+// checkPeople says what is wrong with an assignment's or a plan's
+// people, if anything.
+func checkPeople(people []store.SolutionPerson) error {
+	if len(people) == 0 {
+		return errShape("Add the people who take the rows")
+	}
+	if len(people) > maxPeople {
+		return errShape("Add up to %d people", maxPeople)
+	}
+	seen := map[string]bool{}
+	for _, p := range people {
+		n := strings.TrimSpace(p.Name)
+		if n == "" {
+			return errShape("Give each person a name")
+		}
+		if seen[strings.ToLower(n)] {
+			return errShape("%s is on the list twice", n)
+		}
+		seen[strings.ToLower(n)] = true
+		if p.Limit < 0 {
+			return errShape("%s can't take fewer than 0 rows", n)
+		}
+	}
+	return nil
+}
+
 // assign gives rows out to people, best first, each to the matching
 // person with the fewest so far; a plan spreads them over people's days
 // (planRows).
@@ -806,6 +845,17 @@ func (sh *shape) assign(next rowSource) (shaped, error) {
 	rows, err := sh.hold(next, what)
 	if err != nil {
 		return shaped{}, err
+	}
+	if sh.r.PeopleFromRows {
+		if sh.people, sh.warnings, err = withDaysOff(sh.r, sh.lists, sh.peopleFromRows(rows)); err != nil {
+			return shaped{}, err
+		}
+		if len(sh.people) == 0 {
+			return shaped{}, errShape("No row says whose it is: the %s column is empty", sh.plan.columns[sh.match])
+		}
+		if err := checkPeople(sh.people); err != nil {
+			return shaped{}, err
+		}
 	}
 	if sh.r.Shape == store.ShapePlan {
 		return sh.planRows(rows)

@@ -17,6 +17,9 @@ export type Result = {
   people: Person[];
   matchColumn: string; start: string; days: number; weekdays: number[]; perDay: number;
   item: string; date: string; every: string; ahead: number; value: string; count: number; using: string[];
+  // A plan's people from the rows themselves, one for each value of
+  // matchColumn, named by the rows' peopleName column.
+  peopleFromRows: boolean;
   // A plan's people from a list, and the columns of it to read.
   peopleList: string; peopleName: string; peopleMatch: string; peopleLat: string; peopleLon: string; peopleStart: string; peopleEnd: string; peopleLimit: string;
   // Days off from a list: a person (empty: everyone), the first day and
@@ -37,7 +40,7 @@ export const emptyResult = (): Result => ({
   shape: "table", key: "", main: "", keep: [], by: "", ascending: false, top: 0, groupBy: "",
   sums: [], rules: [], people: [], matchColumn: "", start: "", days: 5, weekdays: [1, 2, 3, 4, 5], perDay: 8,
   item: "", date: "", every: "week", ahead: 4, value: "", count: 3, using: [],
-  peopleList: "", peopleName: "", peopleMatch: "", peopleLat: "", peopleLon: "", peopleStart: "", peopleEnd: "", peopleLimit: "",
+  peopleFromRows: false, peopleList: "", peopleName: "", peopleMatch: "", peopleLat: "", peopleLon: "", peopleStart: "", peopleEnd: "", peopleLimit: "",
   daysOffList: "", daysOffPerson: "", daysOffDate: "", daysOffEnd: "",
   must: "", route: false, lat: "", lon: "", minutes: 30, minutesColumn: "", opens: "", closes: "", speedKmh: 0, roadFactor: 0,
   capColumn: "", capValue: "", capPerDay: 0,
@@ -305,9 +308,10 @@ export function resultMissing(r: Result): string {
     case "alerts": if (r.rules.length === 0) return t("Add a rule that flags rows."); if (r.rules.some((x) => !x.column || !x.label)) return t("Give each rule a column and why it flags."); break;
     case "assign": if (r.people.filter((p) => p.name.trim()).length === 0) return t("Add the people who take the rows."); break;
     case "plan":
-      if (!r.peopleList && r.people.filter((p) => p.name.trim()).length === 0) return t("Add the people who do the work.");
+      if (r.peopleFromRows && !r.matchColumn) return t("Pick the column that says whose each row is, such as salesperson_id.");
+      if (!r.peopleFromRows && !r.peopleList && r.people.filter((p) => p.name.trim()).length === 0) return t("Add the people who do the work.");
       if (r.route && (!r.lat || !r.lon)) return t("Pick the columns with each row's latitude and longitude.");
-      if (r.route && !r.peopleList && r.people.some((p) => p.name.trim() && (!p.lat || !p.lon))) return t("Give each person the place their day starts.");
+      if (r.route && !r.peopleFromRows && !r.peopleList && r.people.some((p) => p.name.trim() && (!p.lat || !p.lon))) return t("Give each person the place their day starts.");
       if (r.capPerDay > 0 && (!r.capColumn || !r.capValue)) return t("Say which rows the daily cap counts.");
       break;
     case "recommend": if (!r.key || !r.item || !r.by) return t("Pick the id, what to recommend and what's best."); break;

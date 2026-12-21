@@ -21,6 +21,10 @@ type PlanProps = {
   canConnect: boolean; self?: string;
 };
 
+// The columns that usually say whose a row is, and their person's name.
+export const ownerColumns = ["salesperson_id", "salesperson", "sales_id", "sales", "owner_id", "owner", "assigned_to", "person_id", "employee_id", "agent_id", "rep_id"];
+export const ownerNameColumns = ["salesperson_name", "sales_name", "owner_name", "person_name", "employee_name", "agent_name", "rep_name"];
+
 const pick = (cols: string[]) => [...new Set(cols)].map((c) => ({ value: c, label: c }));
 
 function Section({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
@@ -38,7 +42,22 @@ function Section({ title, hint, children }: { title: string; hint: string; child
 // PlanPeople is step 5: who does the work, typed here or read from a
 // list, and which rows each takes.
 export function PlanPeople({ r, set, all, list, onList, canConnect, self }: PlanProps) {
-  const fromList = !!r.peopleList;
+  const fromRows = r.peopleFromRows;
+  const fromList = !fromRows && !!r.peopleList;
+  const mode = fromRows ? "rows" : fromList ? "list" : "typed";
+  // Changing where the people come from starts their columns over: a
+  // column of a list of people isn't one of the rows'.
+  const setMode = (v: string) => set({
+    peopleFromRows: v === "rows", peopleList: v === "list" ? list.name : "",
+    peopleName: "", peopleMatch: "", peopleLat: "", peopleLon: "", peopleStart: "", peopleEnd: "", peopleLimit: "",
+    ...(v === "rows" && !r.matchColumn ? { matchColumn: guess(all, ...ownerColumns) } : {}),
+    ...(v === "rows" ? { peopleName: guess(all, ...ownerNameColumns) } : {}),
+  });
+  // A picker of the rows' own columns, for people taken from the rows.
+  const rowCol = (label: string, hint: string, key: keyof Result) => (
+    <Select {...below} label={label} description={hint} data={pick(all)} value={(r[key] as string) || null} searchable clearable
+      placeholder={t("Not in the list")} onChange={(x) => set({ [key]: x ?? "" } as Partial<Result>)} />
+  );
   const info = useListColumns(fromList ? list : undefined, []);
   const cols = info.columns;
   // A column picker that says which column was found for it.
@@ -54,9 +73,23 @@ export function PlanPeople({ r, set, all, list, onList, canConnect, self }: Plan
   return (
     <Stack gap="lg">
       <Section title={t("Who does the work")} hint={t("The people the rows go to. Type a few, or read them from a list that stays up to date.")}>
-        <SegmentedControl value={fromList ? "list" : "typed"} onChange={(v) => set({ peopleList: v === "list" ? list.name : "" })}
-          data={[{ value: "typed", label: t("Type them") }, { value: "list", label: t("From a list") }]} className="self-start" />
-        {!fromList && <People value={r.people} matching={!!r.matchColumn} places={r.route} onChange={(people) => set({ people })} />}
+        <SegmentedControl value={mode} onChange={setMode}
+          data={[{ value: "rows", label: t("From your list") }, { value: "typed", label: t("Type them") }, { value: "list", label: t("From another list") }]} className="self-start" />
+        {fromRows && <>
+          <Text size="sm" c="dimmed">{t("Each different value in the column you pick becomes one person, who only takes the rows with their value. Nothing else to upload.")}</Text>
+          <Settings>
+            <Select {...below} withAsterisk label={t("Whose each row is")} description={t("Such as salesperson_id.")} data={pick(all)} value={r.matchColumn || null} searchable
+              placeholder={t("Pick a column")} onChange={(x) => set({ matchColumn: x ?? "" })} />
+            {rowCol(t("Their name"), t("Optional: a column with each person's name. Empty shows the value itself."), "peopleName")}
+            {r.route && <>
+              {rowCol(t("Starts at latitude"), t("Optional: where their day starts. Empty starts each day in the middle of their own rows."), "peopleLat")}
+              {rowCol(t("Longitude"), t("Optional: where their day starts."), "peopleLon")}
+              {rowCol(t("Works from"), t("Optional: when their day starts, such as 08:00."), "peopleStart")}
+              {rowCol(t("Works until"), t("Optional: when their day ends, such as 17:00."), "peopleEnd")}
+            </>}
+          </Settings>
+        </>}
+        {mode === "typed" && <People value={r.people} matching={!!r.matchColumn} places={r.route} onChange={(people) => set({ people })} />}
         {fromList && <>
           <ListSource value={list} onChange={onList} typedHeader={[]} typedLabels={[]} canConnect={canConnect} exclude={self}
             hint={t("One person a row: their name, and what they take, such as their area.")} />
@@ -75,13 +108,13 @@ export function PlanPeople({ r, set, all, list, onList, canConnect, self }: Plan
           )}
         </>}
       </Section>
-      <Section title={t("Which rows each person takes")} hint={t("Optional. Pick the column that says whose a row is, such as its region; each person then only takes rows with their value.")}>
+      {!fromRows && <Section title={t("Which rows each person takes")} hint={t("Optional. Pick the column that says whose a row is, such as its region; each person then only takes rows with their value.")}>
         <Settings>
           <Select {...below} label={t("Match people by")} description={t("Empty: anyone takes any row.")} placeholder={t("Anyone takes any row")} clearable data={pick(all)}
             value={r.matchColumn || null} onChange={(v) => set({ matchColumn: v ?? "" })} searchable />
           <div />
         </Settings>
-      </Section>
+      </Section>}
     </Stack>
   );
 }
