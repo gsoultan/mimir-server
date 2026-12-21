@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Try the API works again for every solution
+
+- **Per id works when no id column was picked.** When every question asks
+  about the same column (customer_id for a model from a history), that
+  column is the result's id, so `GET /api/solutions/{id}/results/{key}`
+  and the Per id tab work without picking one in step 4. Run the solution
+  once to get a result an app can look up.
+- **Per row no longer leaves out the row it was sent.** A keep step that
+  compares with the whole list ("in the top 20%", "above the average")
+  can't judge a row sent alone, so the per row API skips those steps and
+  answers the row. Keep steps with a fixed limit still apply.
+
 ### One row for each id when a solution runs on a history
 
 - **A solution run on a log (orders, readings) no longer repeats each id.**

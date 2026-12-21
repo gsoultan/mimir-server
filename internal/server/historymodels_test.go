@@ -173,6 +173,23 @@ func TestModelFromHistory(t *testing.T) {
 	if err != nil || len(lk.Msg.GetFound()) != 1 || len(lk.Msg.GetFound()[0].GetRows()) != 1 {
 		t.Fatalf("one company's rows: %v %v", lk, err)
 	}
+
+	// With no id column picked, the one the model asks about by is the
+	// id, so the per id API still works.
+	noKey := proto.Clone(steps).(*mimirv1.SolutionSteps)
+	noKey.Result = &mimirv1.SolutionResult{Shape: "ranked", By: "Buys again"}
+	cr, err = sc.CreateSolution(ctx, connect.NewRequest(&mimirv1.CreateSolutionRequest{Name: "Who buys again, no id", Rows: &mimirv1.SolutionRows{Csv: invoices}, Steps: noKey}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sol = waitSolution(t, sc, cr.Msg.GetSolution().GetId())
+	if r := sol.GetSolution().GetResult(); r.GetKeys() != 50 || r.GetResults() != 50 {
+		t.Fatalf("no id column picked: %v", sol)
+	}
+	st, _, body := fetch(t, srv, "GET", srv.URL+"/api/solutions/"+cr.Msg.GetSolution().GetId()+"/results/CO-0001", own.jar.cookie, "", nil)
+	if st != 200 || !strings.Contains(string(body), `"key":"CO-0001"`) || strings.Count(string(body), `"company_id"`) != 1 {
+		t.Fatalf("lookup with no id column picked %d %s", st, body)
+	}
 }
 
 // onlyRows keeps the rows of table b whose column col is in keep.

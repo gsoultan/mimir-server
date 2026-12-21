@@ -896,9 +896,6 @@ func (s *Service) GetSolutionRun(ctx context.Context, req *connect.Request[mimir
 
 // lookupKeys finds keys in a solution's newest result.
 func (s *Service) lookupKeys(ctx context.Context, sol store.Solution, keys []string) (*mimirv1.LookupSolutionResponse, error) {
-	if sol.Steps.Result.Key == "" && !slices.Contains([]string{store.ShapeSummary}, sol.Steps.Result.Shape) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("This solution has no id column. Pick one under Change, in Show the result as."))
-	}
 	switch {
 	case len(keys) == 0:
 		return nil, invalid("Give at least one id.")
@@ -910,6 +907,11 @@ func (s *Service) lookupKeys(ctx context.Context, sol store.Solution, keys []str
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("This solution has no results yet."))
 	} else if err != nil {
 		return nil, s.internal(ctx, err)
+	}
+	// A run keeps where each id is when its result has an id column: the
+	// one picked, or the one every question asks about by.
+	if run.Keys == 0 && sol.Steps.Result.Key == "" && sol.Steps.Result.Shape != store.ShapeSummary {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("This solution has no id column. Pick one under Change, in Show the result as."))
 	}
 	res := &mimirv1.LookupSolutionResponse{Columns: run.Columns, Run: runProto(run)}
 	for _, k := range keys {
@@ -982,6 +984,7 @@ func (s *Service) AnswerSolution(ctx context.Context, req *connect.Request[mimir
 	if failure != "" {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(failure))
 	}
+	plan = plan.withoutListKeeps()
 	rows := make([][]string, len(in))
 	for i, r := range in {
 		rows[i] = make([]string, len(header))
