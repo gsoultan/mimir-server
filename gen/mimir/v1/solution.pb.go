@@ -1275,11 +1275,15 @@ type SolutionResult struct {
 	// people_from_rows takes the people from the rows themselves instead of
 	// people or people_list: one person for each value of match_column,
 	// such as each salesperson_id, named by the rows' people_name column
-	// when it is set. Without a place to start, a plan by place starts each
-	// person's day in the middle of their rows.
+	// when it is set. A plan by place starts the day of anyone without a
+	// place to start in the middle of the rows they take.
 	PeopleFromRows bool `protobuf:"varint,49,opt,name=people_from_rows,json=peopleFromRows,proto3" json:"people_from_rows,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// ignore_company_days_off plans without the company's days off; by
+	// default a plan skips them for everyone, or for the person a day off
+	// names (by name or by the value they take rows with).
+	IgnoreCompanyDaysOff bool `protobuf:"varint,50,opt,name=ignore_company_days_off,json=ignoreCompanyDaysOff,proto3" json:"ignore_company_days_off,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *SolutionResult) Reset() {
@@ -1651,6 +1655,13 @@ func (x *SolutionResult) GetCapPerDay() int32 {
 func (x *SolutionResult) GetPeopleFromRows() bool {
 	if x != nil {
 		return x.PeopleFromRows
+	}
+	return false
+}
+
+func (x *SolutionResult) GetIgnoreCompanyDaysOff() bool {
+	if x != nil {
+		return x.IgnoreCompanyDaysOff
 	}
 	return false
 }
@@ -4306,8 +4317,7 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\tquestions\x18\x01 \x03(\v2\x1a.mimir.v1.SolutionQuestionR\tquestions\x125\n" +
 	"\bcombines\x18\x02 \x03(\v2\x19.mimir.v1.SolutionCombineR\bcombines\x120\n" +
 	"\x06result\x18\x03 \x01(\v2\x18.mimir.v1.SolutionResultR\x06result\x12,\n" +
-	"\x05joins\x18\b \x03(\v2\x16.mimir.v1.SolutionJoinR\x05joins\"\xf9\n" +
-	"\n" +
+	"\x05joins\x18\b \x03(\v2\x16.mimir.v1.SolutionJoinR\x05joins\"\xb0\v\n" +
 	"\x0eSolutionResult\x12\x14\n" +
 	"\x05shape\x18\x01 \x01(\tR\x05shape\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12\x12\n" +
@@ -4366,7 +4376,8 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"cap_column\x18. \x01(\tR\tcapColumn\x12\x1b\n" +
 	"\tcap_value\x18/ \x01(\tR\bcapValue\x12\x1e\n" +
 	"\vcap_per_day\x180 \x01(\x05R\tcapPerDay\x12(\n" +
-	"\x10people_from_rows\x181 \x01(\bR\x0epeopleFromRows\"K\n" +
+	"\x10people_from_rows\x181 \x01(\bR\x0epeopleFromRows\x125\n" +
+	"\x17ignore_company_days_off\x182 \x01(\bR\x14ignoreCompanyDaysOff\"K\n" +
 	"\vSolutionSum\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03how\x18\x02 \x01(\tR\x03how\x12\x16\n" +

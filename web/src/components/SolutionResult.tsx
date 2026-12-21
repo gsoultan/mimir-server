@@ -112,6 +112,41 @@ function whyFor(columns: string[], i: number): number {
   return find(columns, c!.slice(0, -" why".length).trim());
 }
 
+// An id, a code or a year reads as written: "10234", not "10,234".
+const asWritten = (c?: string) => !c || /(^|[ _])(id|code|no|key|zip|phone|year|nik|npwp)$/i.test(c.trim());
+
+// shown is a cell as people read it: a chance column's 0 to 1 values as
+// a percent, big or long numbers with separators. Anything else, and an
+// id or a code, stays as it is.
+export function shown(column: string | undefined, v: string | undefined, chance: boolean): string {
+  const raw = v ?? "";
+  if (!raw || asWritten(column)) return raw;
+  const n = number(raw);
+  if (n === undefined || !/^-?[\d.,]+$/.test(raw.trim())) return raw;
+  if (chance) return `${(Math.round(n * 1000) / 10).toLocaleString(locale)}%`;
+  if (Math.abs(n) >= 10000 || /\.\d{3,}$/.test(raw.trim())) return n.toLocaleString(locale, { maximumFractionDigits: Math.abs(n) >= 100 ? 0 : 2 });
+  return raw;
+}
+
+// chanceColumns are the columns of chances: named so, and 0 to 1 in every row.
+export function chanceColumns(columns: string[], rows: string[][]): Set<number> {
+  return new Set(columns.map((_, i) => i).filter((i) => / (chance|confidence)$/i.test(columns[i] ?? "")
+    && rows.some((row) => row[i]) && rows.every((row) => { const n = number(row[i]); return !row[i] || (n !== undefined && n >= 0 && n <= 1); })));
+}
+
+// compactNumber is a big total in a few characters: 5.9M.
+const compactNumber = (n: number) => n.toLocaleString(locale, { notation: "compact", maximumFractionDigits: 1 });
+
+// Long is words too long for a cell: one or two lines, all of it on hover.
+export function Long({ text, lines = 2 }: { text: string; lines?: number }) {
+  if (text.length <= 60) return <>{text}</>;
+  return (
+    <Tooltip label={text} multiline w={320} withinPortal openDelay={200}>
+      <Text inherit lineClamp={lines} className="cursor-help">{text}</Text>
+    </Tooltip>
+  );
+}
+
 const most = (rows: string[][], i: number) => Math.max(0, ...rows.map((row) => Math.abs(number(row[i]) ?? 0)));
 
 // Cells is a plain table of some of a result's columns. The main answer
@@ -132,6 +167,7 @@ function Cells({ columns, rows, show: picked, main, bars, lead }: {
   }, [columns, picked]);
   const tops = useMemo(() => new Map([...(bars ?? [])].map((i) => [i, most(rows, i)])), [bars, rows]);
   const numeric = useMemo(() => new Set(show.filter((i) => rows.length > 0 && rows.every((row) => !row[i] || number(row[i]) !== undefined))), [show, rows]);
+  const chances = useMemo(() => chanceColumns(columns, rows), [columns, rows]);
   return (
     <Table.ScrollContainer minWidth={Math.min(220 * show.length, 720)}>
       <Table fz="sm" striped highlightOnHover verticalSpacing={8}>
@@ -153,8 +189,8 @@ function Cells({ columns, rows, show: picked, main, bars, lead }: {
                   whyOf.has(i) ? "min-w-[220px] max-w-[360px]" : "",
                   isWhy(columns[i]) ? "min-w-[240px]" : "",
                 ].join(" ")}>
-                  {bars?.has(i) ? <Bar value={row[i] ?? ""} most={tops.get(i) ?? 0} /> : row[i]}
-                  {whyOf.has(i) && row[whyOf.get(i)!] && <Text size="xs" c="dimmed" fw={400} mt={4} lh={1.4}>{row[whyOf.get(i)!]}</Text>}
+                  {bars?.has(i) ? <Bar value={row[i] ?? ""} most={tops.get(i) ?? 0} /> : numeric.has(i) ? shown(columns[i], row[i], chances.has(i)) : <Long text={row[i] ?? ""} />}
+                  {whyOf.has(i) && row[whyOf.get(i)!] && <Text size="xs" c="dimmed" fw={400} mt={4} lh={1.4} component="div"><Long text={row[whyOf.get(i)!]!} lines={1} /></Text>}
                 </Table.Td>
               ))}
             </Table.Tr>
@@ -236,7 +272,7 @@ function Alerts({ r, data, compact }: ShapeProps) {
               <ThemeIcon variant="light" color="orange" size={30} radius="md" className="shrink-0"><IconAlertTriangle size={18} /></ThemeIcon>
               <div className="min-w-0">
                 <Text fw={650} truncate>{row[title]}</Text>
-                <Text size="xs" c="dimmed" lineClamp={1}>{rest.map((i) => `${columns[i]}: ${row[i] ?? ""}`).join(" · ")}</Text>
+                <Text size="xs" c="dimmed" lineClamp={1}>{rest.map((i) => `${columns[i]}: ${shown(columns[i], row[i], false)}`).join(" · ")}</Text>
               </div>
             </Group>
             <Group gap={6} wrap="wrap" className="ml-auto">
@@ -311,11 +347,20 @@ function PlanByDay({ r, data, notes, compact }: ShapeProps) {
   const [person, setPerson] = useState<string | null>(null);
   const who = person && people.includes(person) ? person : people[0];
   const key = find(columns, r?.key);
-  const title = key >= 0 ? key : Math.min(added + 1, columns.length - 1);
-  const main = find(columns, r?.main);
-  const extra = columns.map((_, i) => i).filter((i) => i > added && i !== title && i !== main).slice(0, 2);
-  const days = (notes.days ?? [...new Set(rows.map((row) => row[dc] ?? ""))]).filter((d) => rows.some((row) => row[pc] === who && row[dc] === d));
   const latC = find(columns, r?.lat), lonC = find(columns, r?.lon);
+  // A stop reads as the row's name, with its id beside it; then the number
+  // it was planned first by and why; else a couple of its other columns,
+  // leaving out the ones the plan itself reads, such as its place.
+  const id = key >= 0 ? key : Math.min(added + 1, columns.length - 1);
+  const nameC = columns.findIndex((c, i) => i > added && i !== id && /(^|[ _])name$/i.test(c) && !/(sales|person|owner|employee|agent|rep)/i.test(c));
+  const title = nameC >= 0 ? nameC : id;
+  const rank = find(columns, r?.by) >= 0 ? find(columns, r?.by) : find(columns, r?.main);
+  const rankWhy = rank >= 0 ? find(columns, `${columns[rank]} why`) : -1;
+  const used = new Set([id, title, rank, rankWhy, latC, lonC, ...[r?.minutesColumn, r?.opens, r?.closes, r?.matchColumn, r?.peopleName, r?.must].map((c) => find(columns, c))]);
+  const extra = rank >= 0 ? [] : columns.map((_, i) => i).filter((i) => i > added && !used.has(i) && !/(^|[ _])(lat|lon|lng|latitude|longitude|minutes)$/i.test(columns[i] ?? "")).slice(0, 2);
+  const rankNumeric = rank >= 0 && rows.some((row) => number(row[rank]) !== undefined);
+  const chances = useMemo(() => chanceColumns(columns, rows), [columns, rows]);
+  const days = (notes.days ?? [...new Set(rows.map((row) => row[dc] ?? ""))]).filter((d) => rows.some((row) => row[pc] === who && row[dc] === d));
   const mappable = routed && latC >= 0 && lonC >= 0;
   const [view, setView] = useState("days");
   if (rows.length === 0) return <Empty>{t("No one was given any rows.")}</Empty>;
@@ -342,17 +387,20 @@ function PlanByDay({ r, data, notes, compact }: ShapeProps) {
                 <Text fw={650}>{dayName(d)}</Text>
                 <Badge variant="light" color="gray">{stops.length === 1 ? t("1 stop") : t("{n} stops", { n: stops.length })}</Badge>
               </Group>
-              {rt && <Text size="xs" c="dimmed" mb={6}>{t("{km} km, back by {time}", { km: fmt(rt.km), time: rt.back })}</Text>}
+              {rt && <Text size="xs" c="dimmed" mb={rankNumeric && !chances.has(rank) ? 0 : 6}>{t("{km} km, back by {time}", { km: fmt(rt.km), time: rt.back })}</Text>}
+              {rankNumeric && !chances.has(rank) && <Text size="xs" c="dimmed" mb={6}>{t("{name} in all: {total}", { name: columns[rank]!, total: compactNumber(stops.reduce((sum, row) => sum + (number(row[rank]) ?? 0), 0)) })}</Text>}
               <Stack gap={6}>
                 {stops.map((row, j) => (
                   <Group key={j} gap="xs" wrap="nowrap" align="flex-start">
                     <ThemeIcon size={22} radius="xl" variant="light" className="shrink-0"><Text fz={11} fw={700}>{row[sc]}</Text></ThemeIcon>
                     <div className="min-w-0 flex-1">
                       <Group justify="space-between" gap={4} wrap="nowrap">
-                        <Text size="sm" fw={600} truncate>{row[title]}</Text>
+                        <Text size="sm" fw={600} truncate>{row[title]}{title !== id && row[id] ? <Text span size="xs" c="dimmed" fw={400} ml={6}>{row[id]}</Text> : null}</Text>
                         {routed && <Text size="xs" c="dimmed" className="shrink-0 tabular-nums">{row[ac]}</Text>}
                       </Group>
-                      <Text size="xs" c="dimmed" truncate>{[main >= 0 && main !== title ? `${columns[main]}: ${row[main]}` : "", ...extra.map((i) => row[i])].filter(Boolean).join(" · ")}</Text>
+                      {rank >= 0 && row[rank] && <Text size="xs" truncate>{t("{name}: {value}", { name: columns[rank]!, value: shown(columns[rank], row[rank], chances.has(rank)) })}</Text>}
+                      {rankWhy >= 0 && row[rankWhy] && <Text size="xs" c="dimmed" component="div"><Long text={row[rankWhy]!} lines={2} /></Text>}
+                      {extra.length > 0 && <Text size="xs" c="dimmed" truncate>{extra.filter((i) => row[i]).map((i) => t("{name}: {value}", { name: columns[i]!, value: shown(columns[i], row[i], chances.has(i)) })).join(" · ")}</Text>}
                     </div>
                   </Group>
                 ))}

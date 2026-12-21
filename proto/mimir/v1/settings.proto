@@ -3,6 +3,7 @@ syntax = "proto3";
 package mimir.v1;
 
 import "google/protobuf/timestamp.proto";
+import "mimir/v1/training.proto";
 
 option go_package = "github.com/gsoultan/mimir-server/gen/mimir/v1;mimirv1";
 
@@ -47,6 +48,42 @@ service SettingsService {
   rpc InstallUpdate(InstallUpdateRequest) returns (InstallUpdateResponse);
   // UpdateAutoUpdates turns automatic updates on or off.
   rpc UpdateAutoUpdates(UpdateAutoUpdatesRequest) returns (UpdateAutoUpdatesResponse);
+  // GetCompanyDaysOff is the company's days off, read now: public
+  // holidays and leave that every plan and every forecast uses unless it
+  // has its own. Anyone who can read models may see them.
+  rpc GetCompanyDaysOff(GetCompanyDaysOffRequest) returns (GetCompanyDaysOffResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // UpdateCompanyDaysOff keeps where the company's days off come from: a
+  // file, a query read fresh each time, or none.
+  rpc UpdateCompanyDaysOff(UpdateCompanyDaysOffRequest) returns (UpdateCompanyDaysOffResponse);
+}
+
+// CompanyDaysOff is where the company's days off come from. source is ""
+// for none, "upload" for csv (date, end_date, salesperson_id, name), or
+// "query" for query read through connection_id each time it is used.
+message CompanyDaysOff {
+  string source = 1;
+  bytes csv = 2;
+  string connection_id = 3;
+  string query = 4;
+}
+
+message GetCompanyDaysOffRequest {}
+// days are the days off read now; problem says, for people, why they
+// can't be read.
+message GetCompanyDaysOffResponse {
+  CompanyDaysOff days_off = 1;
+  repeated DayOff days = 2;
+  string problem = 3;
+}
+
+message UpdateCompanyDaysOffRequest {
+  CompanyDaysOff days_off = 1;
+}
+message UpdateCompanyDaysOffResponse {
+  CompanyDaysOff days_off = 1;
+  repeated DayOff days = 2;
 }
 
 // EmailAlerts sends alerts through an SMTP server. The password is never

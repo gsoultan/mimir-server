@@ -18,7 +18,7 @@ import { QueryEditor } from "../../../components/QueryBuilder";
 import { ListSource, listOf, listReady, listRows, newList, useListColumns, type ExtraList } from "../../../components/ListSource";
 import { daysOffHeader, daysOffListName, ownerColumns, ownerNameColumns, peopleListName, PlanDays, PlanOrder, PlanPeople } from "../../../components/PlanSteps";
 import { below, emptyResult, guess, ResultShape, resultMissing, shapeIcon, type Result } from "../../../components/ResultShape";
-import { shapeTitle, SolutionResultView } from "../../../components/SolutionResult";
+import { chanceColumns, Long, shapeTitle, shown, SolutionResultView } from "../../../components/SolutionResult";
 import { t } from "../../../i18n";
 import { CombineSteps, sendable, stepColumns, StepsWarning, stepsReady } from "../../../components/solution/CombineSteps";
 import { joinColumns, joinLists, joinReady, Joins, joinsFor, joinsOf } from "../../../components/solution/Joins";
@@ -247,7 +247,7 @@ function Build() {
       people: planOn && (result.peopleList || result.peopleFromRows) ? [] : result.people.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim(), off: [] })),
       // Only a plan reads these; the other results leave them empty.
       ...(planOn && result.peopleFromRows ? { peopleList: "" } : {}),
-      ...(planOn ? {} : { peopleFromRows: false, peopleList: "", daysOffList: "", must: "", route: false, capPerDay: 0, capColumn: "", capValue: "" }),
+      ...(planOn ? {} : { peopleFromRows: false, peopleList: "", daysOffList: "", ignoreCompanyDaysOff: false, must: "", route: false, capPerDay: 0, capColumn: "", capValue: "" }),
       ...(planOn && !result.route ? { lat: "", lon: "", minutesColumn: "", opens: "", closes: "" } : {}),
     },
   });
@@ -306,7 +306,7 @@ function Build() {
     : source === "dataset" ? t("Pick a table with your rows to go on.")
     : connId && query.trim() ? t("Press Read the list to go on.")
     : t("Pick a connection and write the query to go on.");
-  const peopleMissing = missing === t("Add the people who do the work.") || missing === t("Pick the column that says whose each row is, such as salesperson_id.") || missing === t("Give each person the place their day starts.");
+  const peopleMissing = missing === t("Add the people who do the work.") || missing === t("Pick the column that says whose each row is, such as salesperson_id.");
   const needsAt = (i: number): string => {
     switch (i) {
       case 0:
@@ -509,7 +509,7 @@ function Build() {
             )}
             {plan && at === 6 && (
               <StepBody n={7} title={t("Order and routes")} hint={t("What is planned first, how much fits in a day, and the drive between stops.")}>
-                <PlanOrder r={result} set={setPlan} all={allColumns} />
+                <PlanOrder r={result} set={setPlan} all={allColumns} people={peopleL} />
               </StepBody>
             )}
 
@@ -772,7 +772,7 @@ function resultOf(r?: SolutionResult): Result {
     days: r.days || out.days, weekdays: r.weekdays.length ? [...r.weekdays] : out.weekdays, perDay: r.perDay || out.perDay,
     item: r.item, date: r.date, every: r.every || out.every, ahead: r.ahead || out.ahead, value: r.value, count: r.count || out.count, using: [...r.using],
     peopleFromRows: r.peopleFromRows, peopleList: r.peopleList, peopleName: r.peopleName, peopleMatch: r.peopleMatch, peopleLat: r.peopleLat, peopleLon: r.peopleLon, peopleStart: r.peopleStart, peopleEnd: r.peopleEnd, peopleLimit: r.peopleLimit,
-    daysOffList: r.daysOffList, daysOffPerson: r.daysOffPerson, daysOffDate: r.daysOffDate, daysOffEnd: r.daysOffEnd,
+    daysOffList: r.daysOffList, daysOffPerson: r.daysOffPerson, daysOffDate: r.daysOffDate, daysOffEnd: r.daysOffEnd, ignoreCompanyDaysOff: r.ignoreCompanyDaysOff,
     must: r.must, route: r.route, lat: r.lat, lon: r.lon, minutes: r.minutes || out.minutes, minutesColumn: r.minutesColumn, opens: r.opens, closes: r.closes, speedKmh: r.speedKmh, roadFactor: r.roadFactor,
     capColumn: r.capColumn, capValue: r.capValue, capPerDay: r.capPerDay,
   };
@@ -802,13 +802,18 @@ function TryTable({ tried }: { tried: TrySolutionResponse }) {
   const added = tried.added;
   const own = tried.columns.length - added;
   const show = [...Array(Math.min(own, 2)).keys(), ...Array.from({ length: added }, (_, i) => own + i)];
+  const values = tried.rows.map((r) => r.values);
+  const chances = chanceColumns(tried.columns, values);
   return (
     <Table.ScrollContainer minWidth={360} maxHeight={480}>
       <Table fz="xs" striped stickyHeader>
         <Table.Thead><Table.Tr>{show.map((i) => <Table.Th key={i} className="whitespace-nowrap">{tried.columns[i]}</Table.Th>)}</Table.Tr></Table.Thead>
         <Table.Tbody>
           {tried.rows.map((r, j) => (
-            <Table.Tr key={j}>{show.map((i) => <Table.Td key={i} className={i >= own ? "font-semibold" : undefined}>{r.values[i]}</Table.Td>)}</Table.Tr>
+            <Table.Tr key={j}>{show.map((i) => {
+              const v = shown(tried.columns[i], r.values[i], chances.has(i));
+              return <Table.Td key={i} className={i >= own ? "font-semibold" : undefined}>{v === r.values[i] ? <Long text={v ?? ""} lines={1} /> : v}</Table.Td>;
+            })}</Table.Tr>
           ))}
         </Table.Tbody>
       </Table>

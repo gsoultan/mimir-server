@@ -6,13 +6,133 @@ import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobu
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
+import type { DayOff } from "./training_pb";
+import { file_mimir_v1_training } from "./training_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file mimir/v1/settings.proto.
  */
 export const file_mimir_v1_settings: GenFile = /*@__PURE__*/
-  fileDesc("ChdtaW1pci92MS9zZXR0aW5ncy5wcm90bxIIbWltaXIudjEijgEKC0VtYWlsQWxlcnRzEg8KB2VuYWJsZWQYASABKAgSDAoEaG9zdBgCIAEoCRIMCgRwb3J0GAMgASgFEhAKCHVzZXJuYW1lGAQgASgJEhAKCHBhc3N3b3JkGAUgASgJEhQKDHBhc3N3b3JkX3NldBgGIAEoCBIMCgRmcm9tGAcgASgJEgoKAnRvGAggAygJIlgKDlRlbGVncmFtQWxlcnRzEg8KB2VuYWJsZWQYASABKAgSEQoJYm90X3Rva2VuGAIgASgJEhEKCXRva2VuX3NldBgDIAEoCBIPCgdjaGF0X2lkGAQgASgJIjYKCVJldGVudGlvbhISCgphdWRpdF9kYXlzGAEgASgFEhUKDWRlbGl2ZXJ5X2RheXMYAiABKAUiFAoSR2V0U2V0dGluZ3NSZXF1ZXN0Iv0BChNHZXRTZXR0aW5nc1Jlc3BvbnNlEiQKBWVtYWlsGAEgASgLMhUubWltaXIudjEuRW1haWxBbGVydHMSKgoIdGVsZWdyYW0YAiABKAsyGC5taW1pci52MS5UZWxlZ3JhbUFsZXJ0cxImCglyZXRlbnRpb24YAyABKAsyEy5taW1pci52MS5SZXRlbnRpb24SJAoIc2VjdXJpdHkYBCABKAsyEi5taW1pci52MS5TZWN1cml0eRIgCgZsaW1pdHMYBSABKAsyEC5taW1pci52MS5MaW1pdHMSJAoIdHJhaW5pbmcYBiABKAsyEi5taW1pci52MS5UcmFpbmluZyJNCghUcmFpbmluZxISCgp0cmFpbl9oZXJlGAEgASgIEhYKDmNhbl90cmFpbl9oZXJlGAIgASgIEhUKDWdyb3VwX3dvcmtlcnMYAyABKAUiWQoVVXBkYXRlVHJhaW5pbmdSZXF1ZXN0EhIKCnRyYWluX2hlcmUYASABKAgSGgoNZ3JvdXBfd29ya2VycxgCIAEoBUgAiAEBQhAKDl9ncm91cF93b3JrZXJzIj4KFlVwZGF0ZVRyYWluaW5nUmVzcG9uc2USJAoIdHJhaW5pbmcYASABKAsyEi5taW1pci52MS5UcmFpbmluZyJpCgZMaW1pdHMSHgoWcHJlZGljdGlvbnNfcGVyX21pbnV0ZRgBIAEoBRIdChVwcmVkaWN0aW9uc19wZXJfbW9udGgYAiABKAMSIAoYdHJhaW5pbmdfcnVuc19wZXJfcGVyc29uGAMgASgFIjcKE1VwZGF0ZUxpbWl0c1JlcXVlc3QSIAoGbGltaXRzGAEgASgLMhAubWltaXIudjEuTGltaXRzIjgKFFVwZGF0ZUxpbWl0c1Jlc3BvbnNlEiAKBmxpbWl0cxgBIAEoCzIQLm1pbWlyLnYxLkxpbWl0cyIgCg9HZXRVc2FnZVJlcXVlc3QSDQoFbW9udGgYASABKAkiZAoIVXNhZ2VSb3cSDwoHdXNlcl9pZBgBIAEoCRIRCgl1c2VyX25hbWUYAiABKAkSDQoFZW1haWwYAyABKAkSEAoIa2V5X25hbWUYBCABKAkSEwoLcHJlZGljdGlvbnMYBSABKAMiYQoQR2V0VXNhZ2VSZXNwb25zZRINCgVtb250aBgBIAEoCRIgCgRyb3dzGAIgAygLMhIubWltaXIudjEuVXNhZ2VSb3cSDQoFdG90YWwYAyABKAMSDQoFbGltaXQYBCABKAMiOQoIU2VjdXJpdHkSLQoKdHdvX2ZhY3RvchgBIAEoDjIZLm1pbWlyLnYxLlR3b0ZhY3RvclBvbGljeSI9ChVVcGRhdGVTZWN1cml0eVJlcXVlc3QSJAoIc2VjdXJpdHkYASABKAsyEi5taW1pci52MS5TZWN1cml0eSI+ChZVcGRhdGVTZWN1cml0eVJlc3BvbnNlEiQKCHNlY3VyaXR5GAEgASgLMhIubWltaXIudjEuU2VjdXJpdHkiZwoTVXBkYXRlQWxlcnRzUmVxdWVzdBIkCgVlbWFpbBgBIAEoCzIVLm1pbWlyLnYxLkVtYWlsQWxlcnRzEioKCHRlbGVncmFtGAIgASgLMhgubWltaXIudjEuVGVsZWdyYW1BbGVydHMiaAoUVXBkYXRlQWxlcnRzUmVzcG9uc2USJAoFZW1haWwYASABKAsyFS5taW1pci52MS5FbWFpbEFsZXJ0cxIqCgh0ZWxlZ3JhbRgCIAEoCzIYLm1pbWlyLnYxLlRlbGVncmFtQWxlcnRzIicKFFNlbmRUZXN0QWxlcnRSZXF1ZXN0Eg8KB2NoYW5uZWwYASABKAkiFwoVU2VuZFRlc3RBbGVydFJlc3BvbnNlIkAKFlVwZGF0ZVJldGVudGlvblJlcXVlc3QSJgoJcmV0ZW50aW9uGAEgASgLMhMubWltaXIudjEuUmV0ZW50aW9uIkEKF1VwZGF0ZVJldGVudGlvblJlc3BvbnNlEiYKCXJldGVudGlvbhgBIAEoCzITLm1pbWlyLnYxLlJldGVudGlvbiIYChZHZXREYXRhYmFzZUluZm9SZXF1ZXN0IqcCChdHZXREYXRhYmFzZUluZm9SZXNwb25zZRIMCgRraW5kGAEgASgJEgwKBHBhdGgYAiABKAkSEgoKc2l6ZV9ieXRlcxgDIAEoAxIWCg5zY2hlbWFfdmVyc2lvbhgEIAEoBRIdChVsYXRlc3Rfc2NoZW1hX3ZlcnNpb24YBSABKAUSDgoGbW9kZWxzGAYgASgFEg0KBXVzZXJzGAcgASgFEhQKDGF1ZGl0X2V2ZW50cxgIIAEoBRISCgpkZWxpdmVyaWVzGAkgASgFEjIKDmxhc3RfdHJpbV90aW1lGAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIWCg5sYXN0X3RyaW1fcm93cxgLIAEoAxIQCghsb2dfcGF0aBgMIAEoCSIRCg9HZXRBYm91dFJlcXVlc3QitQIKEEdldEFib3V0UmVzcG9uc2USDwoHdmVyc2lvbhgBIAEoCRIOCgZjb21taXQYAiABKAkSEAoIbW9kaWZpZWQYAyABKAgSKQoFYnVpbHQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhIKCmdvX3ZlcnNpb24YBSABKAkSKwoHc3RhcnRlZBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoOc2NoZW1hX3ZlcnNpb24YByABKAUSFwoPd29ya2VyX3ZlcnNpb25zGAggAygJEiQKBXBhcnRzGAkgAygLMhUubWltaXIudjEuQWJvdXRNb2R1bGUSKwoMZGVwZW5kZW5jaWVzGAogAygLMhUubWltaXIudjEuQWJvdXRNb2R1bGUiLAoLQWJvdXRNb2R1bGUSDAoEcGF0aBgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJIsYCCgdVcGRhdGVzEhcKD2N1cnJlbnRfdmVyc2lvbhgBIAEoCRIWCg5sYXRlc3RfdmVyc2lvbhgCIAEoCRIRCglhdmFpbGFibGUYAyABKAgSEwoLcmVsZWFzZV91cmwYBCABKAkSLQoJcHVibGlzaGVkGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIrCgdjaGVja2VkGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtjaGVja19lcnJvchgHIAEoCRIMCgRhdXRvGAggASgIEiQKBXN0YXRlGAkgASgOMhUubWltaXIudjEuVXBkYXRlU3RhdGUSJgoHYmxvY2tlZBgKIAEoDjIVLm1pbWlyLnYxLlVwZGF0ZUJsb2NrEhUKDWluc3RhbGxfZXJyb3IYCyABKAkiEwoRR2V0VXBkYXRlc1JlcXVlc3QiOAoSR2V0VXBkYXRlc1Jlc3BvbnNlEiIKB3VwZGF0ZXMYASABKAsyES5taW1pci52MS5VcGRhdGVzIhgKFkNoZWNrRm9yVXBkYXRlc1JlcXVlc3QiPQoXQ2hlY2tGb3JVcGRhdGVzUmVzcG9uc2USIgoHdXBkYXRlcxgBIAEoCzIRLm1pbWlyLnYxLlVwZGF0ZXMiFgoUSW5zdGFsbFVwZGF0ZVJlcXVlc3QiOwoVSW5zdGFsbFVwZGF0ZVJlc3BvbnNlEiIKB3VwZGF0ZXMYASABKAsyES5taW1pci52MS5VcGRhdGVzIigKGFVwZGF0ZUF1dG9VcGRhdGVzUmVxdWVzdBIMCgRhdXRvGAEgASgIIj8KGVVwZGF0ZUF1dG9VcGRhdGVzUmVzcG9uc2USIgoHdXBkYXRlcxgBIAEoCzIRLm1pbWlyLnYxLlVwZGF0ZXMqkgEKD1R3b0ZhY3RvclBvbGljeRIhCh1UV09fRkFDVE9SX1BPTElDWV9VTlNQRUNJRklFRBAAEh4KGlRXT19GQUNUT1JfUE9MSUNZX09QVElPTkFMEAESHAoYVFdPX0ZBQ1RPUl9QT0xJQ1lfQURNSU5TEAISHgoaVFdPX0ZBQ1RPUl9QT0xJQ1lfRVZFUllPTkUQAyqXAQoLVXBkYXRlU3RhdGUSHAoYVVBEQVRFX1NUQVRFX1VOU1BFQ0lGSUVEEAASFQoRVVBEQVRFX1NUQVRFX0lETEUQARIZChVVUERBVEVfU1RBVEVfQ0hFQ0tJTkcQAhIbChdVUERBVEVfU1RBVEVfSU5TVEFMTElORxADEhsKF1VQREFURV9TVEFURV9SRVNUQVJUSU5HEAQqggEKC1VwZGF0ZUJsb2NrEhwKGFVQREFURV9CTE9DS19VTlNQRUNJRklFRBAAEhoKFlVQREFURV9CTE9DS19ERVZfQlVJTEQQARIcChhVUERBVEVfQkxPQ0tfTk9fRE9XTkxPQUQQAhIbChdVUERBVEVfQkxPQ0tfVFVSTkVEX09GRhADMpcJCg9TZXR0aW5nc1NlcnZpY2USTwoLR2V0U2V0dGluZ3MSHC5taW1pci52MS5HZXRTZXR0aW5nc1JlcXVlc3QaHS5taW1pci52MS5HZXRTZXR0aW5nc1Jlc3BvbnNlIgOQAgESTQoMVXBkYXRlQWxlcnRzEh0ubWltaXIudjEuVXBkYXRlQWxlcnRzUmVxdWVzdBoeLm1pbWlyLnYxLlVwZGF0ZUFsZXJ0c1Jlc3BvbnNlElAKDVNlbmRUZXN0QWxlcnQSHi5taW1pci52MS5TZW5kVGVzdEFsZXJ0UmVxdWVzdBofLm1pbWlyLnYxLlNlbmRUZXN0QWxlcnRSZXNwb25zZRJWCg9VcGRhdGVSZXRlbnRpb24SIC5taW1pci52MS5VcGRhdGVSZXRlbnRpb25SZXF1ZXN0GiEubWltaXIudjEuVXBkYXRlUmV0ZW50aW9uUmVzcG9uc2USUwoOVXBkYXRlU2VjdXJpdHkSHy5taW1pci52MS5VcGRhdGVTZWN1cml0eVJlcXVlc3QaIC5taW1pci52MS5VcGRhdGVTZWN1cml0eVJlc3BvbnNlEk0KDFVwZGF0ZUxpbWl0cxIdLm1pbWlyLnYxLlVwZGF0ZUxpbWl0c1JlcXVlc3QaHi5taW1pci52MS5VcGRhdGVMaW1pdHNSZXNwb25zZRJTCg5VcGRhdGVUcmFpbmluZxIfLm1pbWlyLnYxLlVwZGF0ZVRyYWluaW5nUmVxdWVzdBogLm1pbWlyLnYxLlVwZGF0ZVRyYWluaW5nUmVzcG9uc2USRgoIR2V0VXNhZ2USGS5taW1pci52MS5HZXRVc2FnZVJlcXVlc3QaGi5taW1pci52MS5HZXRVc2FnZVJlc3BvbnNlIgOQAgESWwoPR2V0RGF0YWJhc2VJbmZvEiAubWltaXIudjEuR2V0RGF0YWJhc2VJbmZvUmVxdWVzdBohLm1pbWlyLnYxLkdldERhdGFiYXNlSW5mb1Jlc3BvbnNlIgOQAgESRgoIR2V0QWJvdXQSGS5taW1pci52MS5HZXRBYm91dFJlcXVlc3QaGi5taW1pci52MS5HZXRBYm91dFJlc3BvbnNlIgOQAgESTAoKR2V0VXBkYXRlcxIbLm1pbWlyLnYxLkdldFVwZGF0ZXNSZXF1ZXN0GhwubWltaXIudjEuR2V0VXBkYXRlc1Jlc3BvbnNlIgOQAgESVgoPQ2hlY2tGb3JVcGRhdGVzEiAubWltaXIudjEuQ2hlY2tGb3JVcGRhdGVzUmVxdWVzdBohLm1pbWlyLnYxLkNoZWNrRm9yVXBkYXRlc1Jlc3BvbnNlElAKDUluc3RhbGxVcGRhdGUSHi5taW1pci52MS5JbnN0YWxsVXBkYXRlUmVxdWVzdBofLm1pbWlyLnYxLkluc3RhbGxVcGRhdGVSZXNwb25zZRJcChFVcGRhdGVBdXRvVXBkYXRlcxIiLm1pbWlyLnYxLlVwZGF0ZUF1dG9VcGRhdGVzUmVxdWVzdBojLm1pbWlyLnYxLlVwZGF0ZUF1dG9VcGRhdGVzUmVzcG9uc2VCN1o1Z2l0aHViLmNvbS9nc291bHRhbi9taW1pci1zZXJ2ZXIvZ2VuL21pbWlyL3YxO21pbWlydjFiBnByb3RvMw", [file_google_protobuf_timestamp]);
+  fileDesc("ChdtaW1pci92MS9zZXR0aW5ncy5wcm90bxIIbWltaXIudjEiUwoOQ29tcGFueURheXNPZmYSDgoGc291cmNlGAEgASgJEgsKA2NzdhgCIAEoDBIVCg1jb25uZWN0aW9uX2lkGAMgASgJEg0KBXF1ZXJ5GAQgASgJIhoKGEdldENvbXBhbnlEYXlzT2ZmUmVxdWVzdCJ4ChlHZXRDb21wYW55RGF5c09mZlJlc3BvbnNlEioKCGRheXNfb2ZmGAEgASgLMhgubWltaXIudjEuQ29tcGFueURheXNPZmYSHgoEZGF5cxgCIAMoCzIQLm1pbWlyLnYxLkRheU9mZhIPCgdwcm9ibGVtGAMgASgJIkkKG1VwZGF0ZUNvbXBhbnlEYXlzT2ZmUmVxdWVzdBIqCghkYXlzX29mZhgBIAEoCzIYLm1pbWlyLnYxLkNvbXBhbnlEYXlzT2ZmImoKHFVwZGF0ZUNvbXBhbnlEYXlzT2ZmUmVzcG9uc2USKgoIZGF5c19vZmYYASABKAsyGC5taW1pci52MS5Db21wYW55RGF5c09mZhIeCgRkYXlzGAIgAygLMhAubWltaXIudjEuRGF5T2ZmIo4BCgtFbWFpbEFsZXJ0cxIPCgdlbmFibGVkGAEgASgIEgwKBGhvc3QYAiABKAkSDAoEcG9ydBgDIAEoBRIQCgh1c2VybmFtZRgEIAEoCRIQCghwYXNzd29yZBgFIAEoCRIUCgxwYXNzd29yZF9zZXQYBiABKAgSDAoEZnJvbRgHIAEoCRIKCgJ0bxgIIAMoCSJYCg5UZWxlZ3JhbUFsZXJ0cxIPCgdlbmFibGVkGAEgASgIEhEKCWJvdF90b2tlbhgCIAEoCRIRCgl0b2tlbl9zZXQYAyABKAgSDwoHY2hhdF9pZBgEIAEoCSI2CglSZXRlbnRpb24SEgoKYXVkaXRfZGF5cxgBIAEoBRIVCg1kZWxpdmVyeV9kYXlzGAIgASgFIhQKEkdldFNldHRpbmdzUmVxdWVzdCL9AQoTR2V0U2V0dGluZ3NSZXNwb25zZRIkCgVlbWFpbBgBIAEoCzIVLm1pbWlyLnYxLkVtYWlsQWxlcnRzEioKCHRlbGVncmFtGAIgASgLMhgubWltaXIudjEuVGVsZWdyYW1BbGVydHMSJgoJcmV0ZW50aW9uGAMgASgLMhMubWltaXIudjEuUmV0ZW50aW9uEiQKCHNlY3VyaXR5GAQgASgLMhIubWltaXIudjEuU2VjdXJpdHkSIAoGbGltaXRzGAUgASgLMhAubWltaXIudjEuTGltaXRzEiQKCHRyYWluaW5nGAYgASgLMhIubWltaXIudjEuVHJhaW5pbmciTQoIVHJhaW5pbmcSEgoKdHJhaW5faGVyZRgBIAEoCBIWCg5jYW5fdHJhaW5faGVyZRgCIAEoCBIVCg1ncm91cF93b3JrZXJzGAMgASgFIlkKFVVwZGF0ZVRyYWluaW5nUmVxdWVzdBISCgp0cmFpbl9oZXJlGAEgASgIEhoKDWdyb3VwX3dvcmtlcnMYAiABKAVIAIgBAUIQCg5fZ3JvdXBfd29ya2VycyI+ChZVcGRhdGVUcmFpbmluZ1Jlc3BvbnNlEiQKCHRyYWluaW5nGAEgASgLMhIubWltaXIudjEuVHJhaW5pbmciaQoGTGltaXRzEh4KFnByZWRpY3Rpb25zX3Blcl9taW51dGUYASABKAUSHQoVcHJlZGljdGlvbnNfcGVyX21vbnRoGAIgASgDEiAKGHRyYWluaW5nX3J1bnNfcGVyX3BlcnNvbhgDIAEoBSI3ChNVcGRhdGVMaW1pdHNSZXF1ZXN0EiAKBmxpbWl0cxgBIAEoCzIQLm1pbWlyLnYxLkxpbWl0cyI4ChRVcGRhdGVMaW1pdHNSZXNwb25zZRIgCgZsaW1pdHMYASABKAsyEC5taW1pci52MS5MaW1pdHMiIAoPR2V0VXNhZ2VSZXF1ZXN0Eg0KBW1vbnRoGAEgASgJImQKCFVzYWdlUm93Eg8KB3VzZXJfaWQYASABKAkSEQoJdXNlcl9uYW1lGAIgASgJEg0KBWVtYWlsGAMgASgJEhAKCGtleV9uYW1lGAQgASgJEhMKC3ByZWRpY3Rpb25zGAUgASgDImEKEEdldFVzYWdlUmVzcG9uc2USDQoFbW9udGgYASABKAkSIAoEcm93cxgCIAMoCzISLm1pbWlyLnYxLlVzYWdlUm93Eg0KBXRvdGFsGAMgASgDEg0KBWxpbWl0GAQgASgDIjkKCFNlY3VyaXR5Ei0KCnR3b19mYWN0b3IYASABKA4yGS5taW1pci52MS5Ud29GYWN0b3JQb2xpY3kiPQoVVXBkYXRlU2VjdXJpdHlSZXF1ZXN0EiQKCHNlY3VyaXR5GAEgASgLMhIubWltaXIudjEuU2VjdXJpdHkiPgoWVXBkYXRlU2VjdXJpdHlSZXNwb25zZRIkCghzZWN1cml0eRgBIAEoCzISLm1pbWlyLnYxLlNlY3VyaXR5ImcKE1VwZGF0ZUFsZXJ0c1JlcXVlc3QSJAoFZW1haWwYASABKAsyFS5taW1pci52MS5FbWFpbEFsZXJ0cxIqCgh0ZWxlZ3JhbRgCIAEoCzIYLm1pbWlyLnYxLlRlbGVncmFtQWxlcnRzImgKFFVwZGF0ZUFsZXJ0c1Jlc3BvbnNlEiQKBWVtYWlsGAEgASgLMhUubWltaXIudjEuRW1haWxBbGVydHMSKgoIdGVsZWdyYW0YAiABKAsyGC5taW1pci52MS5UZWxlZ3JhbUFsZXJ0cyInChRTZW5kVGVzdEFsZXJ0UmVxdWVzdBIPCgdjaGFubmVsGAEgASgJIhcKFVNlbmRUZXN0QWxlcnRSZXNwb25zZSJAChZVcGRhdGVSZXRlbnRpb25SZXF1ZXN0EiYKCXJldGVudGlvbhgBIAEoCzITLm1pbWlyLnYxLlJldGVudGlvbiJBChdVcGRhdGVSZXRlbnRpb25SZXNwb25zZRImCglyZXRlbnRpb24YASABKAsyEy5taW1pci52MS5SZXRlbnRpb24iGAoWR2V0RGF0YWJhc2VJbmZvUmVxdWVzdCKnAgoXR2V0RGF0YWJhc2VJbmZvUmVzcG9uc2USDAoEa2luZBgBIAEoCRIMCgRwYXRoGAIgASgJEhIKCnNpemVfYnl0ZXMYAyABKAMSFgoOc2NoZW1hX3ZlcnNpb24YBCABKAUSHQoVbGF0ZXN0X3NjaGVtYV92ZXJzaW9uGAUgASgFEg4KBm1vZGVscxgGIAEoBRINCgV1c2VycxgHIAEoBRIUCgxhdWRpdF9ldmVudHMYCCABKAUSEgoKZGVsaXZlcmllcxgJIAEoBRIyCg5sYXN0X3RyaW1fdGltZRgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFgoObGFzdF90cmltX3Jvd3MYCyABKAMSEAoIbG9nX3BhdGgYDCABKAkiEQoPR2V0QWJvdXRSZXF1ZXN0IrUCChBHZXRBYm91dFJlc3BvbnNlEg8KB3ZlcnNpb24YASABKAkSDgoGY29tbWl0GAIgASgJEhAKCG1vZGlmaWVkGAMgASgIEikKBWJ1aWx0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgpnb192ZXJzaW9uGAUgASgJEisKB3N0YXJ0ZWQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKDnNjaGVtYV92ZXJzaW9uGAcgASgFEhcKD3dvcmtlcl92ZXJzaW9ucxgIIAMoCRIkCgVwYXJ0cxgJIAMoCzIVLm1pbWlyLnYxLkFib3V0TW9kdWxlEisKDGRlcGVuZGVuY2llcxgKIAMoCzIVLm1pbWlyLnYxLkFib3V0TW9kdWxlIiwKC0Fib3V0TW9kdWxlEgwKBHBhdGgYASABKAkSDwoHdmVyc2lvbhgCIAEoCSLGAgoHVXBkYXRlcxIXCg9jdXJyZW50X3ZlcnNpb24YASABKAkSFgoObGF0ZXN0X3ZlcnNpb24YAiABKAkSEQoJYXZhaWxhYmxlGAMgASgIEhMKC3JlbGVhc2VfdXJsGAQgASgJEi0KCXB1Ymxpc2hlZBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKwoHY2hlY2tlZBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLY2hlY2tfZXJyb3IYByABKAkSDAoEYXV0bxgIIAEoCBIkCgVzdGF0ZRgJIAEoDjIVLm1pbWlyLnYxLlVwZGF0ZVN0YXRlEiYKB2Jsb2NrZWQYCiABKA4yFS5taW1pci52MS5VcGRhdGVCbG9jaxIVCg1pbnN0YWxsX2Vycm9yGAsgASgJIhMKEUdldFVwZGF0ZXNSZXF1ZXN0IjgKEkdldFVwZGF0ZXNSZXNwb25zZRIiCgd1cGRhdGVzGAEgASgLMhEubWltaXIudjEuVXBkYXRlcyIYChZDaGVja0ZvclVwZGF0ZXNSZXF1ZXN0Ij0KF0NoZWNrRm9yVXBkYXRlc1Jlc3BvbnNlEiIKB3VwZGF0ZXMYASABKAsyES5taW1pci52MS5VcGRhdGVzIhYKFEluc3RhbGxVcGRhdGVSZXF1ZXN0IjsKFUluc3RhbGxVcGRhdGVSZXNwb25zZRIiCgd1cGRhdGVzGAEgASgLMhEubWltaXIudjEuVXBkYXRlcyIoChhVcGRhdGVBdXRvVXBkYXRlc1JlcXVlc3QSDAoEYXV0bxgBIAEoCCI/ChlVcGRhdGVBdXRvVXBkYXRlc1Jlc3BvbnNlEiIKB3VwZGF0ZXMYASABKAsyES5taW1pci52MS5VcGRhdGVzKpIBCg9Ud29GYWN0b3JQb2xpY3kSIQodVFdPX0ZBQ1RPUl9QT0xJQ1lfVU5TUEVDSUZJRUQQABIeChpUV09fRkFDVE9SX1BPTElDWV9PUFRJT05BTBABEhwKGFRXT19GQUNUT1JfUE9MSUNZX0FETUlOUxACEh4KGlRXT19GQUNUT1JfUE9MSUNZX0VWRVJZT05FEAMqlwEKC1VwZGF0ZVN0YXRlEhwKGFVQREFURV9TVEFURV9VTlNQRUNJRklFRBAAEhUKEVVQREFURV9TVEFURV9JRExFEAESGQoVVVBEQVRFX1NUQVRFX0NIRUNLSU5HEAISGwoXVVBEQVRFX1NUQVRFX0lOU1RBTExJTkcQAxIbChdVUERBVEVfU1RBVEVfUkVTVEFSVElORxAEKoIBCgtVcGRhdGVCbG9jaxIcChhVUERBVEVfQkxPQ0tfVU5TUEVDSUZJRUQQABIaChZVUERBVEVfQkxPQ0tfREVWX0JVSUxEEAESHAoYVVBEQVRFX0JMT0NLX05PX0RPV05MT0FEEAISGwoXVVBEQVRFX0JMT0NLX1RVUk5FRF9PRkYQAzLhCgoPU2V0dGluZ3NTZXJ2aWNlEk8KC0dldFNldHRpbmdzEhwubWltaXIudjEuR2V0U2V0dGluZ3NSZXF1ZXN0Gh0ubWltaXIudjEuR2V0U2V0dGluZ3NSZXNwb25zZSIDkAIBEk0KDFVwZGF0ZUFsZXJ0cxIdLm1pbWlyLnYxLlVwZGF0ZUFsZXJ0c1JlcXVlc3QaHi5taW1pci52MS5VcGRhdGVBbGVydHNSZXNwb25zZRJQCg1TZW5kVGVzdEFsZXJ0Eh4ubWltaXIudjEuU2VuZFRlc3RBbGVydFJlcXVlc3QaHy5taW1pci52MS5TZW5kVGVzdEFsZXJ0UmVzcG9uc2USVgoPVXBkYXRlUmV0ZW50aW9uEiAubWltaXIudjEuVXBkYXRlUmV0ZW50aW9uUmVxdWVzdBohLm1pbWlyLnYxLlVwZGF0ZVJldGVudGlvblJlc3BvbnNlElMKDlVwZGF0ZVNlY3VyaXR5Eh8ubWltaXIudjEuVXBkYXRlU2VjdXJpdHlSZXF1ZXN0GiAubWltaXIudjEuVXBkYXRlU2VjdXJpdHlSZXNwb25zZRJNCgxVcGRhdGVMaW1pdHMSHS5taW1pci52MS5VcGRhdGVMaW1pdHNSZXF1ZXN0Gh4ubWltaXIudjEuVXBkYXRlTGltaXRzUmVzcG9uc2USUwoOVXBkYXRlVHJhaW5pbmcSHy5taW1pci52MS5VcGRhdGVUcmFpbmluZ1JlcXVlc3QaIC5taW1pci52MS5VcGRhdGVUcmFpbmluZ1Jlc3BvbnNlEkYKCEdldFVzYWdlEhkubWltaXIudjEuR2V0VXNhZ2VSZXF1ZXN0GhoubWltaXIudjEuR2V0VXNhZ2VSZXNwb25zZSIDkAIBElsKD0dldERhdGFiYXNlSW5mbxIgLm1pbWlyLnYxLkdldERhdGFiYXNlSW5mb1JlcXVlc3QaIS5taW1pci52MS5HZXREYXRhYmFzZUluZm9SZXNwb25zZSIDkAIBEkYKCEdldEFib3V0EhkubWltaXIudjEuR2V0QWJvdXRSZXF1ZXN0GhoubWltaXIudjEuR2V0QWJvdXRSZXNwb25zZSIDkAIBEkwKCkdldFVwZGF0ZXMSGy5taW1pci52MS5HZXRVcGRhdGVzUmVxdWVzdBocLm1pbWlyLnYxLkdldFVwZGF0ZXNSZXNwb25zZSIDkAIBElYKD0NoZWNrRm9yVXBkYXRlcxIgLm1pbWlyLnYxLkNoZWNrRm9yVXBkYXRlc1JlcXVlc3QaIS5taW1pci52MS5DaGVja0ZvclVwZGF0ZXNSZXNwb25zZRJQCg1JbnN0YWxsVXBkYXRlEh4ubWltaXIudjEuSW5zdGFsbFVwZGF0ZVJlcXVlc3QaHy5taW1pci52MS5JbnN0YWxsVXBkYXRlUmVzcG9uc2USXAoRVXBkYXRlQXV0b1VwZGF0ZXMSIi5taW1pci52MS5VcGRhdGVBdXRvVXBkYXRlc1JlcXVlc3QaIy5taW1pci52MS5VcGRhdGVBdXRvVXBkYXRlc1Jlc3BvbnNlEmEKEUdldENvbXBhbnlEYXlzT2ZmEiIubWltaXIudjEuR2V0Q29tcGFueURheXNPZmZSZXF1ZXN0GiMubWltaXIudjEuR2V0Q29tcGFueURheXNPZmZSZXNwb25zZSIDkAIBEmUKFFVwZGF0ZUNvbXBhbnlEYXlzT2ZmEiUubWltaXIudjEuVXBkYXRlQ29tcGFueURheXNPZmZSZXF1ZXN0GiYubWltaXIudjEuVXBkYXRlQ29tcGFueURheXNPZmZSZXNwb25zZUI3WjVnaXRodWIuY29tL2dzb3VsdGFuL21pbWlyLXNlcnZlci9nZW4vbWltaXIvdjE7bWltaXJ2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_mimir_v1_training]);
+
+/**
+ * CompanyDaysOff is where the company's days off come from. source is ""
+ * for none, "upload" for csv (date, end_date, salesperson_id, name), or
+ * "query" for query read through connection_id each time it is used.
+ *
+ * @generated from message mimir.v1.CompanyDaysOff
+ */
+export type CompanyDaysOff = Message<"mimir.v1.CompanyDaysOff"> & {
+  /**
+   * @generated from field: string source = 1;
+   */
+  source: string;
+
+  /**
+   * @generated from field: bytes csv = 2;
+   */
+  csv: Uint8Array;
+
+  /**
+   * @generated from field: string connection_id = 3;
+   */
+  connectionId: string;
+
+  /**
+   * @generated from field: string query = 4;
+   */
+  query: string;
+};
+
+/**
+ * Describes the message mimir.v1.CompanyDaysOff.
+ * Use `create(CompanyDaysOffSchema)` to create a new message.
+ */
+export const CompanyDaysOffSchema: GenMessage<CompanyDaysOff> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_settings, 0);
+
+/**
+ * @generated from message mimir.v1.GetCompanyDaysOffRequest
+ */
+export type GetCompanyDaysOffRequest = Message<"mimir.v1.GetCompanyDaysOffRequest"> & {
+};
+
+/**
+ * Describes the message mimir.v1.GetCompanyDaysOffRequest.
+ * Use `create(GetCompanyDaysOffRequestSchema)` to create a new message.
+ */
+export const GetCompanyDaysOffRequestSchema: GenMessage<GetCompanyDaysOffRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_settings, 1);
+
+/**
+ * days are the days off read now; problem says, for people, why they
+ * can't be read.
+ *
+ * @generated from message mimir.v1.GetCompanyDaysOffResponse
+ */
+export type GetCompanyDaysOffResponse = Message<"mimir.v1.GetCompanyDaysOffResponse"> & {
+  /**
+   * @generated from field: mimir.v1.CompanyDaysOff days_off = 1;
+   */
+  daysOff?: CompanyDaysOff | undefined;
+
+  /**
+   * @generated from field: repeated mimir.v1.DayOff days = 2;
+   */
+  days: DayOff[];
+
+  /**
+   * @generated from field: string problem = 3;
+   */
+  problem: string;
+};
+
+/**
+ * Describes the message mimir.v1.GetCompanyDaysOffResponse.
+ * Use `create(GetCompanyDaysOffResponseSchema)` to create a new message.
+ */
+export const GetCompanyDaysOffResponseSchema: GenMessage<GetCompanyDaysOffResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_settings, 2);
+
+/**
+ * @generated from message mimir.v1.UpdateCompanyDaysOffRequest
+ */
+export type UpdateCompanyDaysOffRequest = Message<"mimir.v1.UpdateCompanyDaysOffRequest"> & {
+  /**
+   * @generated from field: mimir.v1.CompanyDaysOff days_off = 1;
+   */
+  daysOff?: CompanyDaysOff | undefined;
+};
+
+/**
+ * Describes the message mimir.v1.UpdateCompanyDaysOffRequest.
+ * Use `create(UpdateCompanyDaysOffRequestSchema)` to create a new message.
+ */
+export const UpdateCompanyDaysOffRequestSchema: GenMessage<UpdateCompanyDaysOffRequest> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_settings, 3);
+
+/**
+ * @generated from message mimir.v1.UpdateCompanyDaysOffResponse
+ */
+export type UpdateCompanyDaysOffResponse = Message<"mimir.v1.UpdateCompanyDaysOffResponse"> & {
+  /**
+   * @generated from field: mimir.v1.CompanyDaysOff days_off = 1;
+   */
+  daysOff?: CompanyDaysOff | undefined;
+
+  /**
+   * @generated from field: repeated mimir.v1.DayOff days = 2;
+   */
+  days: DayOff[];
+};
+
+/**
+ * Describes the message mimir.v1.UpdateCompanyDaysOffResponse.
+ * Use `create(UpdateCompanyDaysOffResponseSchema)` to create a new message.
+ */
+export const UpdateCompanyDaysOffResponseSchema: GenMessage<UpdateCompanyDaysOffResponse> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_settings, 4);
 
 /**
  * EmailAlerts sends alerts through an SMTP server. The password is never
@@ -69,7 +189,7 @@ export type EmailAlerts = Message<"mimir.v1.EmailAlerts"> & {
  * Use `create(EmailAlertsSchema)` to create a new message.
  */
 export const EmailAlertsSchema: GenMessage<EmailAlerts> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 0);
+  messageDesc(file_mimir_v1_settings, 5);
 
 /**
  * TelegramAlerts sends alerts through a Telegram bot. The token is never
@@ -106,7 +226,7 @@ export type TelegramAlerts = Message<"mimir.v1.TelegramAlerts"> & {
  * Use `create(TelegramAlertsSchema)` to create a new message.
  */
 export const TelegramAlertsSchema: GenMessage<TelegramAlerts> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 1);
+  messageDesc(file_mimir_v1_settings, 6);
 
 /**
  * @generated from message mimir.v1.Retention
@@ -132,7 +252,7 @@ export type Retention = Message<"mimir.v1.Retention"> & {
  * Use `create(RetentionSchema)` to create a new message.
  */
 export const RetentionSchema: GenMessage<Retention> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 2);
+  messageDesc(file_mimir_v1_settings, 7);
 
 /**
  * @generated from message mimir.v1.GetSettingsRequest
@@ -145,7 +265,7 @@ export type GetSettingsRequest = Message<"mimir.v1.GetSettingsRequest"> & {
  * Use `create(GetSettingsRequestSchema)` to create a new message.
  */
 export const GetSettingsRequestSchema: GenMessage<GetSettingsRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 3);
+  messageDesc(file_mimir_v1_settings, 8);
 
 /**
  * @generated from message mimir.v1.GetSettingsResponse
@@ -187,7 +307,7 @@ export type GetSettingsResponse = Message<"mimir.v1.GetSettingsResponse"> & {
  * Use `create(GetSettingsResponseSchema)` to create a new message.
  */
 export const GetSettingsResponseSchema: GenMessage<GetSettingsResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 4);
+  messageDesc(file_mimir_v1_settings, 9);
 
 /**
  * Training is where this console's training runs go.
@@ -227,7 +347,7 @@ export type Training = Message<"mimir.v1.Training"> & {
  * Use `create(TrainingSchema)` to create a new message.
  */
 export const TrainingSchema: GenMessage<Training> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 5);
+  messageDesc(file_mimir_v1_settings, 10);
 
 /**
  * @generated from message mimir.v1.UpdateTrainingRequest
@@ -251,7 +371,7 @@ export type UpdateTrainingRequest = Message<"mimir.v1.UpdateTrainingRequest"> & 
  * Use `create(UpdateTrainingRequestSchema)` to create a new message.
  */
 export const UpdateTrainingRequestSchema: GenMessage<UpdateTrainingRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 6);
+  messageDesc(file_mimir_v1_settings, 11);
 
 /**
  * @generated from message mimir.v1.UpdateTrainingResponse
@@ -268,7 +388,7 @@ export type UpdateTrainingResponse = Message<"mimir.v1.UpdateTrainingResponse"> 
  * Use `create(UpdateTrainingResponseSchema)` to create a new message.
  */
 export const UpdateTrainingResponseSchema: GenMessage<UpdateTrainingResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 7);
+  messageDesc(file_mimir_v1_settings, 12);
 
 /**
  * Limits keep one person or app from using up the server. 0 means no
@@ -305,7 +425,7 @@ export type Limits = Message<"mimir.v1.Limits"> & {
  * Use `create(LimitsSchema)` to create a new message.
  */
 export const LimitsSchema: GenMessage<Limits> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 8);
+  messageDesc(file_mimir_v1_settings, 13);
 
 /**
  * @generated from message mimir.v1.UpdateLimitsRequest
@@ -322,7 +442,7 @@ export type UpdateLimitsRequest = Message<"mimir.v1.UpdateLimitsRequest"> & {
  * Use `create(UpdateLimitsRequestSchema)` to create a new message.
  */
 export const UpdateLimitsRequestSchema: GenMessage<UpdateLimitsRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 9);
+  messageDesc(file_mimir_v1_settings, 14);
 
 /**
  * @generated from message mimir.v1.UpdateLimitsResponse
@@ -339,7 +459,7 @@ export type UpdateLimitsResponse = Message<"mimir.v1.UpdateLimitsResponse"> & {
  * Use `create(UpdateLimitsResponseSchema)` to create a new message.
  */
 export const UpdateLimitsResponseSchema: GenMessage<UpdateLimitsResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 10);
+  messageDesc(file_mimir_v1_settings, 15);
 
 /**
  * @generated from message mimir.v1.GetUsageRequest
@@ -358,7 +478,7 @@ export type GetUsageRequest = Message<"mimir.v1.GetUsageRequest"> & {
  * Use `create(GetUsageRequestSchema)` to create a new message.
  */
 export const GetUsageRequestSchema: GenMessage<GetUsageRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 11);
+  messageDesc(file_mimir_v1_settings, 16);
 
 /**
  * @generated from message mimir.v1.UsageRow
@@ -397,7 +517,7 @@ export type UsageRow = Message<"mimir.v1.UsageRow"> & {
  * Use `create(UsageRowSchema)` to create a new message.
  */
 export const UsageRowSchema: GenMessage<UsageRow> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 12);
+  messageDesc(file_mimir_v1_settings, 17);
 
 /**
  * @generated from message mimir.v1.GetUsageResponse
@@ -431,7 +551,7 @@ export type GetUsageResponse = Message<"mimir.v1.GetUsageResponse"> & {
  * Use `create(GetUsageResponseSchema)` to create a new message.
  */
 export const GetUsageResponseSchema: GenMessage<GetUsageResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 13);
+  messageDesc(file_mimir_v1_settings, 18);
 
 /**
  * Security says who must use two-step verification.
@@ -450,7 +570,7 @@ export type Security = Message<"mimir.v1.Security"> & {
  * Use `create(SecuritySchema)` to create a new message.
  */
 export const SecuritySchema: GenMessage<Security> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 14);
+  messageDesc(file_mimir_v1_settings, 19);
 
 /**
  * @generated from message mimir.v1.UpdateSecurityRequest
@@ -467,7 +587,7 @@ export type UpdateSecurityRequest = Message<"mimir.v1.UpdateSecurityRequest"> & 
  * Use `create(UpdateSecurityRequestSchema)` to create a new message.
  */
 export const UpdateSecurityRequestSchema: GenMessage<UpdateSecurityRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 15);
+  messageDesc(file_mimir_v1_settings, 20);
 
 /**
  * @generated from message mimir.v1.UpdateSecurityResponse
@@ -484,7 +604,7 @@ export type UpdateSecurityResponse = Message<"mimir.v1.UpdateSecurityResponse"> 
  * Use `create(UpdateSecurityResponseSchema)` to create a new message.
  */
 export const UpdateSecurityResponseSchema: GenMessage<UpdateSecurityResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 16);
+  messageDesc(file_mimir_v1_settings, 21);
 
 /**
  * @generated from message mimir.v1.UpdateAlertsRequest
@@ -506,7 +626,7 @@ export type UpdateAlertsRequest = Message<"mimir.v1.UpdateAlertsRequest"> & {
  * Use `create(UpdateAlertsRequestSchema)` to create a new message.
  */
 export const UpdateAlertsRequestSchema: GenMessage<UpdateAlertsRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 17);
+  messageDesc(file_mimir_v1_settings, 22);
 
 /**
  * @generated from message mimir.v1.UpdateAlertsResponse
@@ -528,7 +648,7 @@ export type UpdateAlertsResponse = Message<"mimir.v1.UpdateAlertsResponse"> & {
  * Use `create(UpdateAlertsResponseSchema)` to create a new message.
  */
 export const UpdateAlertsResponseSchema: GenMessage<UpdateAlertsResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 18);
+  messageDesc(file_mimir_v1_settings, 23);
 
 /**
  * @generated from message mimir.v1.SendTestAlertRequest
@@ -547,7 +667,7 @@ export type SendTestAlertRequest = Message<"mimir.v1.SendTestAlertRequest"> & {
  * Use `create(SendTestAlertRequestSchema)` to create a new message.
  */
 export const SendTestAlertRequestSchema: GenMessage<SendTestAlertRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 19);
+  messageDesc(file_mimir_v1_settings, 24);
 
 /**
  * @generated from message mimir.v1.SendTestAlertResponse
@@ -560,7 +680,7 @@ export type SendTestAlertResponse = Message<"mimir.v1.SendTestAlertResponse"> & 
  * Use `create(SendTestAlertResponseSchema)` to create a new message.
  */
 export const SendTestAlertResponseSchema: GenMessage<SendTestAlertResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 20);
+  messageDesc(file_mimir_v1_settings, 25);
 
 /**
  * @generated from message mimir.v1.UpdateRetentionRequest
@@ -577,7 +697,7 @@ export type UpdateRetentionRequest = Message<"mimir.v1.UpdateRetentionRequest"> 
  * Use `create(UpdateRetentionRequestSchema)` to create a new message.
  */
 export const UpdateRetentionRequestSchema: GenMessage<UpdateRetentionRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 21);
+  messageDesc(file_mimir_v1_settings, 26);
 
 /**
  * @generated from message mimir.v1.UpdateRetentionResponse
@@ -594,7 +714,7 @@ export type UpdateRetentionResponse = Message<"mimir.v1.UpdateRetentionResponse"
  * Use `create(UpdateRetentionResponseSchema)` to create a new message.
  */
 export const UpdateRetentionResponseSchema: GenMessage<UpdateRetentionResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 22);
+  messageDesc(file_mimir_v1_settings, 27);
 
 /**
  * @generated from message mimir.v1.GetDatabaseInfoRequest
@@ -607,7 +727,7 @@ export type GetDatabaseInfoRequest = Message<"mimir.v1.GetDatabaseInfoRequest"> 
  * Use `create(GetDatabaseInfoRequestSchema)` to create a new message.
  */
 export const GetDatabaseInfoRequestSchema: GenMessage<GetDatabaseInfoRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 23);
+  messageDesc(file_mimir_v1_settings, 28);
 
 /**
  * @generated from message mimir.v1.GetDatabaseInfoResponse
@@ -686,7 +806,7 @@ export type GetDatabaseInfoResponse = Message<"mimir.v1.GetDatabaseInfoResponse"
  * Use `create(GetDatabaseInfoResponseSchema)` to create a new message.
  */
 export const GetDatabaseInfoResponseSchema: GenMessage<GetDatabaseInfoResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 24);
+  messageDesc(file_mimir_v1_settings, 29);
 
 /**
  * @generated from message mimir.v1.GetAboutRequest
@@ -699,7 +819,7 @@ export type GetAboutRequest = Message<"mimir.v1.GetAboutRequest"> & {
  * Use `create(GetAboutRequestSchema)` to create a new message.
  */
 export const GetAboutRequestSchema: GenMessage<GetAboutRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 25);
+  messageDesc(file_mimir_v1_settings, 30);
 
 /**
  * @generated from message mimir.v1.GetAboutResponse
@@ -776,7 +896,7 @@ export type GetAboutResponse = Message<"mimir.v1.GetAboutResponse"> & {
  * Use `create(GetAboutResponseSchema)` to create a new message.
  */
 export const GetAboutResponseSchema: GenMessage<GetAboutResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 26);
+  messageDesc(file_mimir_v1_settings, 31);
 
 /**
  * AboutModule is one Go module compiled into the server.
@@ -800,7 +920,7 @@ export type AboutModule = Message<"mimir.v1.AboutModule"> & {
  * Use `create(AboutModuleSchema)` to create a new message.
  */
 export const AboutModuleSchema: GenMessage<AboutModule> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 27);
+  messageDesc(file_mimir_v1_settings, 32);
 
 /**
  * Updates is what the server knows about newer versions.
@@ -887,7 +1007,7 @@ export type Updates = Message<"mimir.v1.Updates"> & {
  * Use `create(UpdatesSchema)` to create a new message.
  */
 export const UpdatesSchema: GenMessage<Updates> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 28);
+  messageDesc(file_mimir_v1_settings, 33);
 
 /**
  * @generated from message mimir.v1.GetUpdatesRequest
@@ -900,7 +1020,7 @@ export type GetUpdatesRequest = Message<"mimir.v1.GetUpdatesRequest"> & {
  * Use `create(GetUpdatesRequestSchema)` to create a new message.
  */
 export const GetUpdatesRequestSchema: GenMessage<GetUpdatesRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 29);
+  messageDesc(file_mimir_v1_settings, 34);
 
 /**
  * @generated from message mimir.v1.GetUpdatesResponse
@@ -917,7 +1037,7 @@ export type GetUpdatesResponse = Message<"mimir.v1.GetUpdatesResponse"> & {
  * Use `create(GetUpdatesResponseSchema)` to create a new message.
  */
 export const GetUpdatesResponseSchema: GenMessage<GetUpdatesResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 30);
+  messageDesc(file_mimir_v1_settings, 35);
 
 /**
  * @generated from message mimir.v1.CheckForUpdatesRequest
@@ -930,7 +1050,7 @@ export type CheckForUpdatesRequest = Message<"mimir.v1.CheckForUpdatesRequest"> 
  * Use `create(CheckForUpdatesRequestSchema)` to create a new message.
  */
 export const CheckForUpdatesRequestSchema: GenMessage<CheckForUpdatesRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 31);
+  messageDesc(file_mimir_v1_settings, 36);
 
 /**
  * @generated from message mimir.v1.CheckForUpdatesResponse
@@ -947,7 +1067,7 @@ export type CheckForUpdatesResponse = Message<"mimir.v1.CheckForUpdatesResponse"
  * Use `create(CheckForUpdatesResponseSchema)` to create a new message.
  */
 export const CheckForUpdatesResponseSchema: GenMessage<CheckForUpdatesResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 32);
+  messageDesc(file_mimir_v1_settings, 37);
 
 /**
  * @generated from message mimir.v1.InstallUpdateRequest
@@ -960,7 +1080,7 @@ export type InstallUpdateRequest = Message<"mimir.v1.InstallUpdateRequest"> & {
  * Use `create(InstallUpdateRequestSchema)` to create a new message.
  */
 export const InstallUpdateRequestSchema: GenMessage<InstallUpdateRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 33);
+  messageDesc(file_mimir_v1_settings, 38);
 
 /**
  * @generated from message mimir.v1.InstallUpdateResponse
@@ -977,7 +1097,7 @@ export type InstallUpdateResponse = Message<"mimir.v1.InstallUpdateResponse"> & 
  * Use `create(InstallUpdateResponseSchema)` to create a new message.
  */
 export const InstallUpdateResponseSchema: GenMessage<InstallUpdateResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 34);
+  messageDesc(file_mimir_v1_settings, 39);
 
 /**
  * @generated from message mimir.v1.UpdateAutoUpdatesRequest
@@ -994,7 +1114,7 @@ export type UpdateAutoUpdatesRequest = Message<"mimir.v1.UpdateAutoUpdatesReques
  * Use `create(UpdateAutoUpdatesRequestSchema)` to create a new message.
  */
 export const UpdateAutoUpdatesRequestSchema: GenMessage<UpdateAutoUpdatesRequest> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 35);
+  messageDesc(file_mimir_v1_settings, 40);
 
 /**
  * @generated from message mimir.v1.UpdateAutoUpdatesResponse
@@ -1011,7 +1131,7 @@ export type UpdateAutoUpdatesResponse = Message<"mimir.v1.UpdateAutoUpdatesRespo
  * Use `create(UpdateAutoUpdatesResponseSchema)` to create a new message.
  */
 export const UpdateAutoUpdatesResponseSchema: GenMessage<UpdateAutoUpdatesResponse> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_settings, 36);
+  messageDesc(file_mimir_v1_settings, 41);
 
 /**
  * @generated from enum mimir.v1.TwoFactorPolicy
@@ -1272,6 +1392,29 @@ export const SettingsService: GenService<{
     methodKind: "unary";
     input: typeof UpdateAutoUpdatesRequestSchema;
     output: typeof UpdateAutoUpdatesResponseSchema;
+  },
+  /**
+   * GetCompanyDaysOff is the company's days off, read now: public
+   * holidays and leave that every plan and every forecast uses unless it
+   * has its own. Anyone who can read models may see them.
+   *
+   * @generated from rpc mimir.v1.SettingsService.GetCompanyDaysOff
+   */
+  getCompanyDaysOff: {
+    methodKind: "unary";
+    input: typeof GetCompanyDaysOffRequestSchema;
+    output: typeof GetCompanyDaysOffResponseSchema;
+  },
+  /**
+   * UpdateCompanyDaysOff keeps where the company's days off come from: a
+   * file, a query read fresh each time, or none.
+   *
+   * @generated from rpc mimir.v1.SettingsService.UpdateCompanyDaysOff
+   */
+  updateCompanyDaysOff: {
+    methodKind: "unary";
+    input: typeof UpdateCompanyDaysOffRequestSchema;
+    output: typeof UpdateCompanyDaysOffResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_mimir_v1_settings, 0);

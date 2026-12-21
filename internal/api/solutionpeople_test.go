@@ -148,3 +148,25 @@ func TestPlanPeopleFromRowsStartPlace(t *testing.T) {
 		t.Fatalf("S-01 starts at %v, %v; want their home", p.Lat, p.Lon)
 	}
 }
+
+// Typed people without a place to start begin their day in the middle of
+// the rows they take.
+func TestPlanStartsInTheMiddle(t *testing.T) {
+	header := []string{"customer_id", "area", "latitude", "longitude"}
+	rows := [][]string{{"C1", "north", "-6.10", "106.80"}, {"C2", "north", "-6.20", "106.90"}, {"C3", "south", "-6.50", "106.70"}}
+	plan := solutionPlan{header: header, columns: header}
+	r := store.SolutionResult{
+		Shape: store.ShapePlan, People: []store.SolutionPerson{{Name: "Andi", Match: "north"}, {Name: "Budi", Match: "south"}}, MatchColumn: "area",
+		Route: true, Lat: "latitude", Lon: "longitude", Days: 1, Weekdays: []int{0, 1, 2, 3, 4, 5, 6}, Start: "2027-01-04",
+	}
+	sh, err := newShape(r, plan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sh.apply(rowsOf(rows)); err != nil {
+		t.Fatal(err)
+	}
+	if p := sh.people[0]; p.Lat > -6.14 || p.Lat < -6.16 {
+		t.Fatalf("Andi starts at %v, not between their customers", p.Lat)
+	}
+}

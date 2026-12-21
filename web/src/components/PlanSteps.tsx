@@ -1,8 +1,13 @@
-import { Chip, Group, NumberInput, SegmentedControl, Select, Stack, Switch, Text, TextInput } from "@mantine/core";
+import { Card, Chip, Group, NumberInput, SegmentedControl, Select, Stack, Switch, Text, TextInput } from "@mantine/core";
+import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+
+import { companyDaysOff, whoAmI } from "../api/queries";
 
 import { t } from "../i18n";
 import { weekdays } from "../lib/visits";
+import { localToday, offDates } from "./DaysOff";
+import { AnchorLink } from "./links";
 import { ListSource, useListColumns, type ExtraList } from "./ListSource";
 import { below, guess, Order, People, Settings, type Result } from "./ResultShape";
 
@@ -148,6 +153,7 @@ export function PlanDays({ r, set, list, onList, canConnect, self }: PlanProps) 
         </Settings>
       </Section>
       <Section title={t("Days off")} hint={t("Leave, training or public holidays. Nobody is planned on their day off, and their rows go to someone else or wait.")}>
+        <CompanyDays r={r} set={set} />
         <Switch label={t("Some people have days off")} checked={off} onChange={(e) => set({ daysOffList: e.currentTarget.checked ? list.name : "" })} />
         {off && <>
           <ListSource value={list} onChange={onList} typedHeader={daysOffHeader} typedLabels={[t("Person (empty: everyone)"), t("From"), t("To (optional)")]}
@@ -165,9 +171,50 @@ export function PlanDays({ r, set, list, onList, canConnect, self }: PlanProps) 
   );
 }
 
+// CompanyDays turns the company's days off from Settings on or off for
+// this plan, and says what they are.
+function CompanyDays({ r, set }: { r: Result; set: (p: Partial<Result>) => void }) {
+  const q = useQuery(companyDaysOff);
+  const me = useQuery(whoAmI);
+  if (!q.data) return null;
+  const owner = !!me.data?.permissions.includes("settings.manage");
+  const today = localToday();
+  const coming = q.data.days.filter((d) => (d.endDate || d.date) >= today);
+  if (!q.data.daysOff?.source || q.data.problem) {
+    return (
+      <Text size="sm" c="dimmed">
+        {q.data.problem ? t("The company's days off can't be read: {problem}", { problem: q.data.problem }) + " " : t("The company has no days off set yet.") + " "}
+        {owner ? <AnchorLink to="/settings" search={{ tab: "daysoff" }}>{t("Set them in Settings")}</AnchorLink> : t("An owner can set them in Settings.")}
+      </Text>
+    );
+  }
+  const next = coming[0];
+  return (
+    <Stack gap={4}>
+      <Switch label={t("Use the company's days off")} checked={!r.ignoreCompanyDaysOff} onChange={(e) => set({ ignoreCompanyDaysOff: !e.currentTarget.checked })} />
+      <Text size="xs" c="dimmed" pl={54}>
+        {coming.length === 0 ? t("None from today on.") : coming.length === 1 ? t("1 coming, on {date}.", { date: offDates(next!) })
+          : t("{n} coming; the next is {date}.", { n: coming.length, date: offDates(next!) + (next!.name ? ` (${next!.name})` : "") })}
+        {owner && <>{" "}<AnchorLink to="/settings" search={{ tab: "daysoff" }}>{t("See them in Settings")}</AnchorLink></>}
+      </Text>
+    </Stack>
+  );
+}
+
 // PlanOrder is step 7: what goes first, how much a day, and whether to
 // plan the shortest drive.
-export function PlanOrder({ r, set, all }: Omit<PlanProps, "list" | "onList" | "canConnect" | "self">) {
+export function PlanOrder({ r, set, all, people }: Omit<PlanProps, "list" | "onList" | "canConnect" | "self"> & { people?: ExtraList }) {
+  // People from another list start where its columns say: asked here too,
+  // under the switch that needs them, as well as in step 5.
+  const fromList = !!r.peopleList && !r.peopleFromRows && !!people;
+  const info = useListColumns(fromList && r.route ? people : undefined, []);
+  const startCol = (label: string, hint: string, key: keyof Result, names: string[]) => {
+    const found = guess(info.columns, ...names);
+    return (
+      <Select {...below} label={label} description={hint} data={pick(info.columns)} value={(r[key] as string) || null} searchable clearable
+        placeholder={found ? t("Found: {name}", { name: found }) : t("Not in the list")} onChange={(x) => set({ [key]: x ?? "" } as Partial<Result>)} />
+    );
+  };
   const route = (on: boolean) => set(on
     ? { route: true, lat: r.lat || guess(all, "lat", "latitude"), lon: r.lon || guess(all, "lon", "lng", "long", "longitude"), minutesColumn: r.minutesColumn || guess(all, "minutes", "visit_minutes", "duration"), opens: r.opens || guess(all, "opens", "open", "open_time"), closes: r.closes || guess(all, "closes", "close", "close_time") }
     : { route: false });
@@ -201,6 +248,18 @@ export function PlanOrder({ r, set, all }: Omit<PlanProps, "list" | "onList" | "
             <NumberInput {...below} label={t("Average speed, km/h")} description={t("Empty uses 30 km/h, a city's speed.")} min={0} max={150} value={r.speedKmh || ""} onChange={(v) => set({ speedKmh: typeof v === "number" ? v : 0 })} />
             <div />
           </Settings>
+        )}
+        {r.route && fromList && info.columns.length > 0 && (
+          <Card withBorder radius="md" padding="md">
+            <Text fw={650}>{t("Where each person starts the day")}</Text>
+            <Text size="sm" c="dimmed" mb="sm">{t("From your list of people. Empty starts each person's day in the middle of their own rows.")}</Text>
+            <Settings>
+              {startCol(t("Starts at latitude"), t("Where each person's day starts."), "peopleLat", ["lat", "latitude", "start_lat", "start_latitude"])}
+              {startCol(t("Longitude"), t("Where each person's day starts."), "peopleLon", ["lon", "lng", "long", "longitude", "start_lon", "start_longitude"])}
+              {startCol(t("Works from"), t("Optional: when their day starts, such as 08:00."), "peopleStart", ["start", "starts", "start_time", "from"])}
+              {startCol(t("Works until"), t("Optional: when their day ends, such as 17:00."), "peopleEnd", ["end", "ends", "end_time", "finish", "until"])}
+            </Settings>
+          </Card>
         )}
       </Section>
     </Stack>

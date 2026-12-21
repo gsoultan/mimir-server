@@ -204,6 +204,8 @@ var Required = map[string]Permission{
 	"/mimir.v1.SettingsService/UpdateAutoUpdates":       SettingsManage,
 	"/mimir.v1.SettingsService/GetUsage":                ModelsRead,
 	"/mimir.v1.SettingsService/GetAbout":                "",
+	"/mimir.v1.SettingsService/GetCompanyDaysOff":       ModelsRead,
+	"/mimir.v1.SettingsService/UpdateCompanyDaysOff":    SettingsManage,
 	"/mimir.v1.DatasetService/TestQuery":                DatabaseQuery,
 	"/mimir.v1.DatasetService/TestBucket":               DatabaseQuery,
 	"/mimir.v1.ConnectionService/ListConnections":       DatabaseQuery,

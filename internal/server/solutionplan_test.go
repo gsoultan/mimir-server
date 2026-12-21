@@ -185,9 +185,8 @@ func TestPlanVisitsFromScratch(t *testing.T) {
 	if !strings.Contains(m.GetNotes(), "Zed") {
 		t.Fatalf("no warning about Zed: %s", m.GetNotes())
 	}
-	// A plan by place needs each person's place.
-	_, err = planTry(t, sc, modelID, nil, nil, &mimirv1.SolutionResult{Shape: "plan", People: []*mimirv1.SolutionPerson{{Name: "Ana"}}, Start: "2026-03-02", Days: 1, PerDay: 2, Route: true, Lat: "lat", Lon: "lon"})
-	if code(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "Ana") {
+	// A person with no place of their own starts in the middle of their rows.
+	if _, err = planTry(t, sc, modelID, nil, nil, &mimirv1.SolutionResult{Shape: "plan", People: []*mimirv1.SolutionPerson{{Name: "Ana"}}, Start: "2026-03-02", Days: 1, PerDay: 2, Route: true, Lat: "lat", Lon: "lon"}); err != nil {
 		t.Fatalf("no place: %v", err)
 	}
 	// A list the plan names must be there.

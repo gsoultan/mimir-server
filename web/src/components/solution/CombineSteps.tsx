@@ -8,7 +8,7 @@ import { Toggle } from "./Toggle";
 import { columnData, KindIcon, splitValues } from "./ConditionRow";
 import { ConditionGroup } from "./ConditionGroup";
 import { MathInput } from "./MathInput";
-import { checkWords, emptyCond, mathWordsProblem, newBranch, newDecision, newKeep, newKey, newMath, ref, stepName, stepProblem, type Branch, type Column, type DecisionStep, type KeepStep, type MathStep, type Step } from "./model";
+import { checkWords, emptyCond, valuePair, mathWordsProblem, newBranch, newDecision, newKeep, newKey, newMath, ref, stepName, stepProblem, type Branch, type Column, type DecisionStep, type KeepStep, type MathStep, type Step } from "./model";
 
 // CombineSteps is the builder's "put the answers together" step: math,
 // decisions and keeping only some rows, each a column (or a filter) the
@@ -41,6 +41,8 @@ export function CombineSteps({ steps, onChange, columns, tried, showProblems }: 
   const add = (s: Step) => onChange([...steps, s]);
   const all = stepColumns(columns, steps);
   const ideas = suggestions(all, steps);
+  const pair = valuePair(all);
+  const already = pair.already;
 
   return (
     <Stack gap="sm">
@@ -53,6 +55,9 @@ export function CombineSteps({ steps, onChange, columns, tried, showProblems }: 
                 styles={{ root: { height: "auto", minHeight: 30, paddingBlock: 6 }, label: { whiteSpace: "normal", textAlign: "left" } }}>{s.label}</Button>
             ))}
           </Group>
+          {already && pair.chance && pair.amount && (
+            <Text size="xs" mt={8}>{t("\"{name}\" is already the expected value: {chance} × {amount}. Rank or plan by it directly.", { name: already.name, chance: pair.chance.name, amount: pair.amount.name })}</Text>
+          )}
         </Card>
       )}
       {steps.map((s, i) => {
@@ -317,10 +322,12 @@ function DecisionCard({ step, cols, head, foot, showProblems, check, onChange }:
 // common ones, filled in, so people only pick a condition.
 function suggestions(cols: Column[], steps: Step[]): { label: string; icon: ReactNode; make: () => Step }[] {
   const out: { label: string; icon: ReactNode; make: () => Step }[] = [];
-  const chance = cols.find((c) => c.from === "answer" && (c.kind === "chance" || / (chance|confidence)$/i.test(c.name)));
-  const amount = cols.find((c) => c.from === "answer" && c !== chance && (c.kind === "number" || (!c.kind && !/ (chance|confidence)$/i.test(c.name))) && !/ (chance|confidence)$/i.test(c.name));
+  // A question that already answers chance × amount, such as an order
+  // forecast, needs no Value: multiplying again would count the chance
+  // twice.
+  const { chance, amount, already } = valuePair(cols);
   const names = new Set(cols.map((c) => c.name));
-  if (chance && amount && !steps.some((s) => s.kind === "math" && s.math.includes(ref(chance.name)) && s.math.includes(ref(amount.name)))) {
+  if (chance && amount && !already && !steps.some((s) => s.kind === "math" && s.math.includes(ref(chance.name)) && s.math.includes(ref(amount.name)))) {
     const name = names.has(t("Value")) ? t("Expected value") : t("Value");
     out.push({ label: t("{name} = {a} × {b}", { name, a: chance.name, b: amount.name }), icon: <IconPlus size={14} />, make: () => newMath(name, `${ref(chance.name)} * ${ref(amount.name)}`) });
   }

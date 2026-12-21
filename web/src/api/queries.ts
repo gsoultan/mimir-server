@@ -120,3 +120,4 @@ export const getConnection = (id: string) => createQueryOptions(ConnectionServic
 export const listTables = (connectionId: string) => createQueryOptions(ConnectionService.method.listTables, { connectionId }, { transport });
 export const allConnectionQueries = createConnectQueryKey({ schema: ConnectionService, cardinality: undefined });
 export const draftTemplate = (modelId: string) => createQueryOptions(TemplateService.method.draftTemplate, { modelId }, { transport });
+export const companyDaysOff = createQueryOptions(SettingsService.method.getCompanyDaysOff, {}, { transport });

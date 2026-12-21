@@ -103,7 +103,8 @@ func (s *Service) planDaysOff(ctx context.Context, plan store.VisitPlan, f *plan
 	case store.DaysOffFromUpload:
 		return forecastDaysOff(set.DaysOff), ""
 	}
-	return nil, ""
+	// A plan with no days off of its own takes the company's.
+	return s.companyDaysOffNow(ctx), ""
 }
 
 // storeDaysOff and forecastDaysOff turn days off from one kind to the

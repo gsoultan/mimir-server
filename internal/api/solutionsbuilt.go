@@ -289,7 +289,7 @@ func resultOf(in *mimirv1.SolutionResult) store.SolutionResult {
 		PeopleList: strings.TrimSpace(in.GetPeopleList()), PeopleName: strings.TrimSpace(in.GetPeopleName()),
 		PeopleMatch: strings.TrimSpace(in.GetPeopleMatch()), PeopleLat: strings.TrimSpace(in.GetPeopleLat()),
 		PeopleLon: strings.TrimSpace(in.GetPeopleLon()), PeopleStart: strings.TrimSpace(in.GetPeopleStart()),
-		PeopleEnd: strings.TrimSpace(in.GetPeopleEnd()), PeopleLimit: strings.TrimSpace(in.GetPeopleLimit()), PeopleFromRows: in.GetPeopleFromRows(),
+		PeopleEnd: strings.TrimSpace(in.GetPeopleEnd()), PeopleLimit: strings.TrimSpace(in.GetPeopleLimit()), PeopleFromRows: in.GetPeopleFromRows(), IgnoreCompanyDaysOff: in.GetIgnoreCompanyDaysOff(),
 		DaysOffList: strings.TrimSpace(in.GetDaysOffList()), DaysOffPerson: strings.TrimSpace(in.GetDaysOffPerson()),
 		DaysOffDate: strings.TrimSpace(in.GetDaysOffDate()), DaysOffEnd: strings.TrimSpace(in.GetDaysOffEnd()),
 		Must: strings.TrimSpace(in.GetMust()), Route: in.GetRoute(), Lat: strings.TrimSpace(in.GetLat()), Lon: strings.TrimSpace(in.GetLon()),
@@ -322,7 +322,7 @@ func resultProto(r store.SolutionResult) *mimirv1.SolutionResult {
 		Days: int32(r.Days), PerDay: int32(r.PerDay), Item: r.Item, Date: r.Date, Every: r.Every, Ahead: int32(r.Ahead),
 		Value: r.Value, Count: int32(r.Count), Using: r.Using,
 		PeopleList: r.PeopleList, PeopleName: r.PeopleName, PeopleMatch: r.PeopleMatch, PeopleLat: r.PeopleLat, PeopleLon: r.PeopleLon,
-		PeopleStart: r.PeopleStart, PeopleEnd: r.PeopleEnd, PeopleLimit: r.PeopleLimit, PeopleFromRows: r.PeopleFromRows,
+		PeopleStart: r.PeopleStart, PeopleEnd: r.PeopleEnd, PeopleLimit: r.PeopleLimit, PeopleFromRows: r.PeopleFromRows, IgnoreCompanyDaysOff: r.IgnoreCompanyDaysOff,
 		DaysOffList: r.DaysOffList, DaysOffPerson: r.DaysOffPerson, DaysOffDate: r.DaysOffDate, DaysOffEnd: r.DaysOffEnd,
 		Must: r.Must, Route: r.Route, Lat: r.Lat, Lon: r.Lon, Minutes: int32(r.Minutes), MinutesColumn: r.MinutesColumn,
 		Opens: r.Opens, Closes: r.Closes, SpeedKmh: r.SpeedKmh, RoadFactor: r.RoadFactor,
@@ -356,6 +356,7 @@ func (s *Service) checkPlan(ctx context.Context, rows []byte, st store.SolutionS
 	if failure != "" {
 		return nil, solutionPlan{}, nil, invalid("%s", failure)
 	}
+	lists = s.withCompanyDaysOff(ctx, st.Result, lists)
 	rows, err := unionRows(rows, st, lists)
 	if err != nil {
 		return nil, solutionPlan{}, nil, invalid("%v.", err)

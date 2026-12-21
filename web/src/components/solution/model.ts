@@ -90,6 +90,22 @@ export function stepsFor(steps: Step[]) {
 export const stepName = (s: Step) => s.kind === "keep" ? "" : s.name.trim();
 
 // ref is a column as math writes it: brackets around a name with spaces.
+// valuePair is the chance and the amount to multiply for a value, and
+// already the answer that is that value when a question gives it itself:
+// an order forecast answers X (chance × amount), X chance and X amount.
+export function valuePair(cols: Column[]): { chance?: Column; amount?: Column; already?: Column } {
+  const answers = cols.filter((c) => c.from === "answer");
+  const isChance = (c: Column) => c.kind === "chance" || / (chance|confidence)$/i.test(c.name);
+  const chance = answers.find(isChance);
+  if (!chance) return {};
+  const base = chance.name.replace(/ (chance|confidence)$/i, "");
+  const amount = answers.find((c) => c !== chance && c.name.toLowerCase() === `${base} amount`.toLowerCase())
+    ?? answers.find((c) => c !== chance && !isChance(c) && / amount$/i.test(c.name))
+    ?? answers.find((c) => c !== chance && !isChance(c) && (c.kind === "number" || !c.kind));
+  const already = base !== chance.name && amount?.name.toLowerCase() === `${base} amount`.toLowerCase() ? answers.find((c) => c.name.toLowerCase() === base.toLowerCase()) : undefined;
+  return { chance, amount, already };
+}
+
 export const ref = (col: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(col) ? col : `[${col}]`;
 
 // renameColumn follows a column's new name through steps or a result:

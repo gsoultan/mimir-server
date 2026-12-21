@@ -25,6 +25,8 @@ export type Result = {
   // Days off from a list: a person (empty: everyone), the first day and
   // the last.
   daysOffList: string; daysOffPerson: string; daysOffDate: string; daysOffEnd: string;
+  // ignoreCompanyDaysOff leaves out the company's days off from Settings.
+  ignoreCompanyDaysOff: boolean;
   // must is a column whose "yes" rows go in first.
   must: string;
   // route plans each day as the shortest drive between the rows' places.
@@ -41,7 +43,7 @@ export const emptyResult = (): Result => ({
   sums: [], rules: [], people: [], matchColumn: "", start: "", days: 5, weekdays: [1, 2, 3, 4, 5], perDay: 8,
   item: "", date: "", every: "week", ahead: 4, value: "", count: 3, using: [],
   peopleFromRows: false, peopleList: "", peopleName: "", peopleMatch: "", peopleLat: "", peopleLon: "", peopleStart: "", peopleEnd: "", peopleLimit: "",
-  daysOffList: "", daysOffPerson: "", daysOffDate: "", daysOffEnd: "",
+  daysOffList: "", daysOffPerson: "", daysOffDate: "", daysOffEnd: "", ignoreCompanyDaysOff: false,
   must: "", route: false, lat: "", lon: "", minutes: 30, minutesColumn: "", opens: "", closes: "", speedKmh: 0, roadFactor: 0,
   capColumn: "", capValue: "", capPerDay: 0,
 });
@@ -311,7 +313,6 @@ export function resultMissing(r: Result): string {
       if (r.peopleFromRows && !r.matchColumn) return t("Pick the column that says whose each row is, such as salesperson_id.");
       if (!r.peopleFromRows && !r.peopleList && r.people.filter((p) => p.name.trim()).length === 0) return t("Add the people who do the work.");
       if (r.route && (!r.lat || !r.lon)) return t("Pick the columns with each row's latitude and longitude.");
-      if (r.route && !r.peopleFromRows && !r.peopleList && r.people.some((p) => p.name.trim() && (!p.lat || !p.lon))) return t("Give each person the place their day starts.");
       if (r.capPerDay > 0 && (!r.capColumn || !r.capValue)) return t("Say which rows the daily cap counts.");
       break;
     case "recommend": if (!r.key || !r.item || !r.by) return t("Pick the id, what to recommend and what's best."); break;
