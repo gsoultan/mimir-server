@@ -300,6 +300,7 @@ func resultOf(in *mimirv1.SolutionResult) store.SolutionResult {
 		FromList: strings.TrimSpace(in.GetFromList()), FromKey: strings.TrimSpace(in.GetFromKey()), FromAmount: strings.TrimSpace(in.GetFromAmount()),
 		Same: strings.TrimSpace(in.GetSame()), NearKm: strings.TrimSpace(in.GetNearKm()), KeepOwned: in.GetKeepOwned(), MinShare: int(in.GetMinShare()), Say: sayStore(in.GetSay()),
 		ReorderItem: strings.TrimSpace(in.GetReorderItem()), ReorderBy: strings.TrimSpace(in.GetReorderBy()), ReorderTop: int(in.GetReorderTop()),
+		KeyName: strings.TrimSpace(in.GetKeyName()), ItemName: strings.TrimSpace(in.GetItemName()),
 	}
 	if r.Shape == store.ShapeTable {
 		r.Shape = ""
@@ -332,6 +333,7 @@ func resultProto(r store.SolutionResult) *mimirv1.SolutionResult {
 		CapColumn: r.CapColumn, CapValue: r.CapValue, CapPerDay: int32(r.CapPerDay),
 		FromList: r.FromList, FromKey: r.FromKey, FromAmount: r.FromAmount, Same: r.Same, NearKm: r.NearKm, KeepOwned: r.KeepOwned, MinShare: int32(r.MinShare), Say: sayProto(r.Say),
 		ReorderItem: r.ReorderItem, ReorderBy: r.ReorderBy, ReorderTop: int32(r.ReorderTop),
+		KeyName: r.KeyName, ItemName: r.ItemName,
 	}
 	for _, d := range r.Weekdays {
 		out.Weekdays = append(out.Weekdays, int32(d))
@@ -572,6 +574,9 @@ func (s *Service) CheckSolution(ctx context.Context, req *connect.Request[mimirv
 		res.First = sample[0]
 	}
 	res.Kinds = profileColumns(header, sample)
+	for _, row := range sample[:min(len(sample), solutionTryRows)] {
+		res.Sample = append(res.Sample, &mimirv1.Row{Values: row})
+	}
 	for _, id := range req.Msg.GetModelIds() {
 		m, err := s.get(ctx, id)
 		if err != nil {

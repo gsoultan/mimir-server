@@ -46,8 +46,9 @@ export function ConditionRow({ cond, columns, join, onChange, onRemove, listWide
     <div>
       {/* The parts wrap onto more lines when the card is narrow, so no
           name or comparison is ever cut short. */}
-      <div className="flex flex-wrap items-center gap-2">
-        <Text size="sm" c="dimmed" className="w-[44px] shrink-0 text-right">{join}</Text>
+      <div className="grid gap-x-2 gap-y-1 @lg:grid-cols-[44px_minmax(0,1fr)]">
+        <Text size="sm" fw={600} className="@lg:pt-[7px] @lg:text-right">{join}</Text>
+        <div className="flex flex-wrap items-center gap-2">
         <Select size="sm" className="min-w-[150px] flex-[1_1_150px]" placeholder={t("Pick a column")} searchable data={columnData(columns)} value={cond.column || null} onChange={pickColumn}
           leftSection={<KindIcon kind={kind} />} aria-label={t("Column")} nothingFoundMessage={t("Nothing matches.")} comboboxProps={{ width: "max-content" }} />
         <Select size="sm" className="min-w-[150px] flex-[1_1_150px]" placeholder={t("Compare")} disabled={!cond.column} allowDeselect={false} aria-label={t("Compare")} comboboxProps={{ width: "max-content" }}
@@ -58,9 +59,10 @@ export function ConditionRow({ cond, columns, join, onChange, onRemove, listWide
           <Tooltip label={t("Remove this condition")}>
             <ActionIcon variant="subtle" color="gray" className="shrink-0" aria-label={t("Remove this condition")} onClick={onRemove}><IconX size={14} /></ActionIcon>
           </Tooltip>
-        ) : <div className="w-7" />}
+        ) : null}
+        </div>
       </div>
-      {problem && <Text size="xs" c="orange" mt={4} className="ml-[52px]">{problem}</Text>}
+      {problem && <Text size="xs" c="orange" mt={4} className="@lg:ml-[52px]">{problem}</Text>}
     </div>
   );
 }

@@ -1,5 +1,6 @@
-import { ActionIcon, Button, Card, Group, Stack, Text, Tooltip } from "@mantine/core";
-import { IconFilter, IconX } from "@tabler/icons-react";
+import { Button, Group, Stack, Text } from "@mantine/core";
+import { IconFilter } from "@tabler/icons-react";
+import type { ReactNode } from "react";
 
 import { t } from "../../i18n";
 import { ConditionGroup } from "./ConditionGroup";
@@ -9,29 +10,29 @@ import { emptyCond, type Column, type Cond, type Match } from "./model";
 // about the rows its conditions hold for, and the others get an empty
 // answer. Two questions with opposite conditions ask a different model
 // for different rows.
-export function OnlyWhen({ conds, match, columns, onChange, showProblems }: {
+export function OnlyWhen({ conds, match, columns, onChange, showProblems, tools }: {
   conds: Cond[]; match: Match; columns: Column[]; showProblems?: boolean;
+  // tools go at the end of its line.
+  tools?: ReactNode;
   onChange: (conds: Cond[], match: Match) => void;
 }) {
-  if (conds.length === 0) {
-    return (
-      <Button variant="subtle" size="compact-sm" leftSection={<IconFilter size={14} />} className="self-start" onClick={() => onChange([emptyCond()], "all")}>
-        {t("Only ask for some rows")}
-      </Button>
-    );
-  }
+  const some = conds.length > 0;
   return (
-    <Card padding="sm" radius="md" bg="var(--mantine-color-default-hover)">
-      <Stack gap={8}>
-        <Group justify="space-between">
-          <Text size="xs" fw={700} tt="uppercase" c="dimmed">{t("Only ask when")}</Text>
-          <Tooltip label={t("Ask about every row")}>
-            <ActionIcon size="sm" variant="subtle" color="gray" aria-label={t("Ask about every row")} onClick={() => onChange([], "all")}><IconX size={14} /></ActionIcon>
-          </Tooltip>
-        </Group>
-        <ConditionGroup conds={conds} match={match} columns={columns} listWide={false} showProblems={showProblems} onChange={onChange} />
-        <Text size="xs" c="dimmed">{t("Other rows get an empty answer, and this model isn't asked about them.")}</Text>
-      </Stack>
-    </Card>
+    <Stack gap={8}>
+      <Group gap={8} wrap="nowrap" className="min-w-0">
+        <IconFilter size={16} color="var(--mimir-faint)" className="shrink-0" />
+        <Text size="sm" className="min-w-0">{some ? t("Asked only when") : t("Asked for every row")}</Text>
+        <Button size="compact-sm" variant="subtle" className="shrink-0" onClick={() => onChange(some ? [] : [emptyCond()], "all")}>{some ? t("Ask for every row") : t("Only when…")}</Button>
+        {tools && <div className="ml-auto shrink-0">{tools}</div>}
+      </Group>
+      {some && (
+        <div className="soft">
+          <Stack gap={8}>
+            <ConditionGroup conds={conds} match={match} columns={columns} listWide={false} showProblems={showProblems} onChange={onChange} />
+            <Text size="xs" c="dimmed">{t("Other rows get an empty answer, and this model isn't asked about them.")}</Text>
+          </Stack>
+        </div>
+      )}
+    </Stack>
   );
 }

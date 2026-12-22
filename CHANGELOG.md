@@ -26,6 +26,25 @@
   in English, 96.170.512 in Indonesian), yes or no read as Yes and No,
   and dates as dates. Results tables give separators from 1,000 up.
 
+### Build your own, redesigned
+
+- **Set it on the left, see it on the right.** All four steps now have two
+  equal halves: what to set, and a preview of your first 20 rows that
+  follows every change. Each setting is one line that says in plain words
+  what it is set to, and opens when you want to change it.
+- **Every kind of result has its own preview:** bars for a ranked list and
+  a summary, each person's days (and a map) for a plan, a card for each
+  customer's recommendations, a trend for a timeline, and so on for all
+  nine.
+- **Names instead of ids.** The builder finds the column with the names,
+  such as customer_name for customer_id, and shows those. You can pick
+  another. Long ids are cut short in results; hover to see one whole.
+- **Lists with many columns stay readable.** The preview shows a name and
+  up to three values; open a row to see the rest, or see every column in
+  the full table.
+- **More room.** The sidebar folds to icons while you build, and comes
+  back as it was after.
+
 ### Recommend what similar customers nearby have, with no model
 
 - **Recommendations from what similar ones have.** In step 4 of Build your

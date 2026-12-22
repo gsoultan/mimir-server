@@ -19,7 +19,7 @@ export function ConditionGroup({ conds, match, columns, onChange, listWide = tru
   return (
     <Stack gap={8}>
       {conds.length > 1 && (
-        <div className="sm:ml-[52px] sm:max-w-[420px]">
+        <div className="@lg:ml-[52px] @lg:max-w-[420px]">
           <Choices label={t("Which must hold")} min={110} value={match} onChange={(v) => onChange(conds, v as Match)} data={[
             { value: "all", label: t("All of these") },
             { value: "any", label: t("Any of these") },
@@ -33,7 +33,7 @@ export function ConditionGroup({ conds, match, columns, onChange, listWide = tru
           onChange={(nc) => set(i, nc)}
           onRemove={conds.length > 1 ? () => onChange(conds.filter((_, j) => j !== i), match) : undefined} />
       ))}
-      <Button variant="subtle" size="compact-xs" leftSection={<IconPlus size={12} />} className="self-start sm:ml-[52px]"
+      <Button variant="subtle" size="compact-xs" leftSection={<IconPlus size={12} />} className="self-start @lg:ml-[52px]"
         onClick={() => onChange([...conds, emptyCond()], match)}>{t("And another condition")}</Button>
     </Stack>
   );

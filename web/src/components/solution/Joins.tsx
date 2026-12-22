@@ -1,11 +1,12 @@
-import { ActionIcon, Badge, Button, Card, Group, Select, Stack, Text, TextInput, Tooltip } from "@mantine/core";
+import { ActionIcon, Badge, Button, Group, Select, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconCircleCheck, IconColumns, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useEffect } from "react";
 
 import { t } from "../../i18n";
 import { below } from "../ResultShape";
 import type { SolutionJoin, SolutionList } from "../../api/gen/mimir/v1/solution_pb";
-import { ListSource, listOf, listReady, listRows, newList, useListColumns } from "../ListSource";
+import { ListPart, listOf, listReady, listRows, newList, useListColumns } from "../ListSource";
+import { Section } from "./Section";
 import { newKey, type Column, type Join } from "./model";
 
 export const newJoin = (list = ""): Join => ({ key: newKey(), list, column: "", listColumn: "", bring: [], several: "first", none: "empty", src: newList(list, "upload") });
@@ -20,8 +21,6 @@ export const joinReady = (j: Join) => !!j.list.trim() && j.bring.length > 0 && l
 export const joinsFor = (js: Join[]) => js.filter(joinReady).map((j) => ({ list: j.list.trim(), column: j.column, listColumn: j.listColumn, bring: j.bring, several: j.several, none: j.none }));
 // joinLists are the joins' lists, as the steps send them.
 export const joinLists = (js: Join[]) => js.filter(joinReady).map((j) => ({ name: j.list.trim(), rows: listRows(j.src, []) }));
-
-
 
 // Joins is "add columns from another list": each row gets columns of
 // another list's rows that match it by a key, such as each customer's
@@ -39,13 +38,12 @@ export function Joins({ joins, onChange, columns, canConnect, self, taken }: {
     while (used.includes(name)) name = t("Lookup {n}", { n: ++n });
     return newJoin(name);
   };
+  const brought = joins.filter(joinReady);
+  const says = joins.length === 0 ? t("None added") : brought.length === 0 ? t("Pick a list and the columns to bring") : t("{columns} from {lists}", { columns: brought.flatMap((j) => j.bring).join(", "), lists: brought.map((j) => j.list).join(", ") });
   return (
-    <Card withBorder radius="md" padding="md">
+    <Section icon={IconColumns} title={t("Columns from other lists")} tag={t("Optional")} need={joins.some((j) => !joinReady(j) && (j.bring.length > 0 || listReady(j.src, [])))} says={says}>
       <Stack gap="sm">
-        <div>
-          <Text fw={600}>{t("Add columns from another list")}</Text>
-          <Text size="sm" c="dimmed">{t("Bring in targets, debts or anything kept in another list. Its columns join each row, and math, decisions and filters can use them.")}</Text>
-        </div>
+        <Text size="sm" c="dimmed">{t("Bring in targets, debts or anything kept in another list. Its columns join each row, and math, decisions and filters can use them.")}</Text>
         {joins.map((j, i) => (
           <JoinCard key={j.key} join={j} columns={columns} canConnect={canConnect} self={self}
             clash={[...taken, ...joins.filter((_, k) => k !== i).map((x) => x.list)].some((n) => n.trim().toLowerCase() === j.list.trim().toLowerCase())}
@@ -53,7 +51,7 @@ export function Joins({ joins, onChange, columns, canConnect, self, taken }: {
         ))}
         <Group><Button variant="default" leftSection={<IconPlus size={16} />} onClick={() => onChange([...joins, fresh()])}>{joins.length ? t("Add another list") : t("Add a list")}</Button></Group>
       </Stack>
-    </Card>
+    </Section>
   );
 }
 
@@ -87,7 +85,7 @@ function JoinCard({ join, columns, canConnect, self, clash, onChange, onRemove }
     ? t("Without a match, every row gets the whole list worked out once, such as its total.")
     : t("Matched by {mine} = {theirs}. When none match, {none}.", { mine: column, theirs: listColumn, none: join.none === "drop" ? t("the row is left out") : t("the columns stay empty") });
   return (
-    <Card withBorder padding="md" radius="md">
+    <div className="soft">
       <Stack gap="sm">
         <Group justify="space-between" wrap="nowrap" align="flex-start">
           <TextInput {...below} className="flex-1" label={t("Name")} description={t("What this list is called in the steps, such as Receivables.")} maxLength={60}
@@ -95,13 +93,12 @@ function JoinCard({ join, columns, canConnect, self, clash, onChange, onRemove }
             error={clash ? t("Another list has this name.") : undefined} />
           <Tooltip label={t("Remove this")}><ActionIcon variant="subtle" color="gray" mt={26} aria-label={t("Remove this")} onClick={onRemove}><IconTrash size={16} /></ActionIcon></Tooltip>
         </Group>
-        <ListSource value={join.src} onChange={(src) => onChange({ ...join, src })} typedHeader={[]} typedLabels={[]} canConnect={canConnect} exclude={self}
+        <ListPart info={info} value={join.src} onChange={(src) => onChange({ ...join, src })} typedHeader={[]} typedLabels={[]} canConnect={canConnect} exclude={self}
           hint={t("A .csv or .xlsx file with a header row.")} />
         {theirs.length > 0 && (
           <>
-            <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+            <div className="two">
               <Select label={t("Match this list's")} data={columns} value={column || null} onChange={(v) => set({ column: v ?? "" })} searchable clearable leftSection={<IconColumns size={14} />} placeholder={t("Pick a column")} />
-              <Text size="sm" pb={8} visibleFrom="sm">{t("with")}</Text>
               <Select label={t("That list's")} data={theirs} value={listColumn || null} onChange={(v) => set({ listColumn: v ?? "" })} searchable clearable leftSection={<IconColumns size={14} />} placeholder={t("Pick a column")} />
             </div>
             <div>
@@ -119,7 +116,7 @@ function JoinCard({ join, columns, canConnect, self, clash, onChange, onRemove }
                 <Text size="xs" c="dimmed" mt={4}>{t("A column your list already has comes in with _2 after its name.")}</Text>
               )}
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="two">
               <Select label={t("When several rows match")} data={severals()} value={join.several} onChange={(v) => set({ several: v ?? "first" })} allowDeselect={false} />
               <Select label={t("When none match")} data={[{ value: "empty", label: t("Leave them empty") }, { value: "drop", label: t("Leave the row out") }]} value={join.none} onChange={(v) => set({ none: v ?? "empty" })} allowDeselect={false} disabled={!column} />
             </div>
@@ -127,7 +124,7 @@ function JoinCard({ join, columns, canConnect, self, clash, onChange, onRemove }
           </>
         )}
       </Stack>
-    </Card>
+    </div>
   );
 }
 

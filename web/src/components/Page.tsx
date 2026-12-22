@@ -11,7 +11,7 @@ export type Crumb = { label: string; to?: string };
 // text side by side, such as a query and its rows.
 export function Page({ title, intro, actions, crumbs, badge, wide, children }: { title: string; intro?: ReactNode; actions?: ReactNode; crumbs?: Crumb[]; badge?: ReactNode; wide?: boolean; children: ReactNode }) {
   return (
-    <Stack gap="lg" className={`mx-auto w-full ${wide ? "max-w-[1320px]" : "max-w-[1080px]"}`}>
+    <Stack gap="lg" className={`mx-auto w-full ${wide ? "max-w-[1360px]" : "max-w-[1080px]"}`}>
       <div>
         {crumbs && crumbs.length > 0 && (
           <Breadcrumbs separator={<IconChevronRight size={14} />} separatorMargin={6} mb="xs" visibleFrom="sm" fz="sm">

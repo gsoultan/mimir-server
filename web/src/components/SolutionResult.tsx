@@ -5,16 +5,17 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { SolutionResult, SolutionSteps } from "../api/gen/mimir/v1/solution_pb";
 import { isAdded } from "../lib/builtSteps";
 import { locale, t } from "../i18n";
+import { longId, nameColumn, nameFor, shortId } from "../lib/rowlook";
 import { fitPoints } from "../lib/visits";
 
 // The columns a shape adds, as the server names them.
-const colRank = "Rank", colWhy = "Why", colAssigned = "Assigned to", colPerson = "Person", colDay = "Day", colStop = "Stop", colGroup = "Group";
-const colArrive = "Arrive", colLeave = "Leave", colKm = "Km";
+export const colRank = "Rank", colWhy = "Why", colAssigned = "Assigned to", colPerson = "Person", colDay = "Day", colStop = "Stop", colGroup = "Group";
+export const colArrive = "Arrive", colLeave = "Leave", colKm = "Km";
 
 // Colours for groups and people, in the order they are given out.
-const palette = ["teal", "indigo", "orange", "grape", "cyan", "lime", "pink", "yellow", "blue", "red", "violet", "green"];
+export const palette = ["teal", "indigo", "orange", "grape", "cyan", "lime", "pink", "yellow", "blue", "red", "violet", "green"];
 
-type Notes = {
+export type Notes = {
   left_out?: number;
   people?: { name: string; rows: number; km?: number; days_off?: number; work_days?: number; lat?: number; lon?: number }[];
   days?: string[];
@@ -27,6 +28,9 @@ type Notes = {
   every?: string;
   value?: string;
   groups?: { name: string; rows: number; averages: Record<string, number>; about: string }[];
+  // The columns with each id's and each item's name, when there are any.
+  key_name?: string;
+  item_name?: string;
 };
 
 export type ResultData = { columns: string[]; rows: string[][]; notes?: string };
@@ -42,14 +46,14 @@ export function number(v: string | undefined): number | undefined {
   return pct ? n / 100 : n;
 }
 
-const fmt = (n: number) => n.toLocaleString(locale, { maximumFractionDigits: Math.abs(n) < 10 ? 2 : 0 });
+export const fmt = (n: number) => n.toLocaleString(locale, { maximumFractionDigits: Math.abs(n) < 10 ? 2 : 0 });
 
-function parseNotes(s?: string): Notes {
+export function parseNotes(s?: string): Notes {
   if (!s) return {};
   try { return JSON.parse(s) as Notes; } catch { return {}; }
 }
 
-const find = (cols: string[], name?: string) => name ? cols.findIndex((c) => c.toLowerCase() === name.toLowerCase()) : -1;
+export const find = (cols: string[], name?: string) => name ? cols.findIndex((c) => c.toLowerCase() === name.toLowerCase()) : -1;
 
 // shapeTitle names a result's shape for people, for its heading.
 export function shapeTitle(shape?: string): string {
@@ -96,7 +100,7 @@ function Bar({ value, most, color = "teal" }: { value: string; most: number; col
       <div className="h-2 flex-1 overflow-hidden rounded-full bg-[var(--mantine-color-default-hover)]">
         <div className="h-full rounded-full" style={{ width: `${w}%`, background: `var(--mantine-color-${color}-6)` }} />
       </div>
-      <Text size="sm" fw={600} className="w-16 shrink-0 text-right tabular-nums">{value}</Text>
+      <Text size="sm" fw={600} className="min-w-16 shrink-0 text-right tabular-nums">{shown("value", value, false)}</Text>
     </div>
   );
 }
@@ -135,10 +139,12 @@ export function chanceColumns(columns: string[], rows: string[][]): Set<number> 
 }
 
 // compactNumber is a big total in a few characters: 5.9M.
-const compactNumber = (n: number) => n.toLocaleString(locale, { notation: "compact", maximumFractionDigits: 1 });
+export const compactNumber = (n: number) => n.toLocaleString(locale, { notation: "compact", maximumFractionDigits: 1 });
 
-// Long is words too long for a cell: one or two lines, all of it on hover.
+// Long is words too long for a cell: one or two lines, all of it on
+// hover. An id nobody reads shows its first part.
 export function Long({ text, lines = 2 }: { text: string; lines?: number }) {
+  if (longId(text)) return <Tooltip label={text} withinPortal openDelay={200}><span className="cursor-help whitespace-nowrap">{shortId(text)}</span></Tooltip>;
   if (text.length <= 60) return <>{text}</>;
   return (
     <Tooltip label={text} multiline w={320} withinPortal openDelay={200}>
@@ -259,7 +265,10 @@ function Summary({ data }: ShapeProps) {
 function Alerts({ r, data, compact }: ShapeProps) {
   const { columns, rows } = data;
   const why = find(columns, colWhy);
-  const title = Math.max(0, find(columns, r?.key));
+  const key = find(columns, r?.key);
+  // Named by its name column, picked or found, rather than its id.
+  const named = find(columns, r?.keyName || nameFor(r?.key ?? "", columns) || (key < 0 ? nameColumn(columns[0] ?? "", columns, true) : ""));
+  const title = named >= 0 ? named : Math.max(0, key);
   const main = find(columns, r?.main);
   const rest = columns.map((_, i) => i).filter((i) => i !== why && i !== title && i !== main).slice(0, compact ? 2 : 4);
   if (rows.length === 0) return <Empty>{t("Nothing was flagged. No row matched a rule.")}</Empty>;
@@ -271,8 +280,8 @@ function Alerts({ r, data, compact }: ShapeProps) {
             <Group gap="sm" wrap="nowrap" className="min-w-0">
               <ThemeIcon variant="light" color="orange" size={30} radius="md" className="shrink-0"><IconAlertTriangle size={18} /></ThemeIcon>
               <div className="min-w-0">
-                <Text fw={650} truncate>{row[title]}</Text>
-                <Text size="xs" c="dimmed" lineClamp={1}>{rest.map((i) => `${columns[i]}: ${shown(columns[i], row[i], false)}`).join(" · ")}</Text>
+                <Text fw={650} truncate>{shortId(row[title] ?? "")}</Text>
+                <Text size="xs" c="dimmed" lineClamp={1}>{rest.map((i) => `${columns[i]}: ${shortId(shown(columns[i], row[i], false))}`).join(" · ")}</Text>
               </div>
             </Group>
             <Group gap={6} wrap="wrap" className="ml-auto">
@@ -397,7 +406,7 @@ function PlanByDay({ r, data, notes, compact }: ShapeProps) {
                     <ThemeIcon size={22} radius="xl" variant="light" className="shrink-0"><Text fz={11} fw={700}>{row[sc]}</Text></ThemeIcon>
                     <div className="min-w-0 flex-1">
                       <Group justify="space-between" gap={4} wrap="nowrap">
-                        <Text size="sm" fw={600} truncate>{row[title]}{title !== id && row[id] ? <Text span size="xs" c="dimmed" fw={400} ml={6}>{row[id]}</Text> : null}</Text>
+                        <Text size="sm" fw={600} truncate>{row[title]}{title !== id && row[id] ? <Text span size="xs" c="dimmed" fw={400} ml={6}>{shortId(row[id]!)}</Text> : null}</Text>
                         {routed && <Text size="xs" c="dimmed" className="shrink-0 tabular-nums">{row[ac]}</Text>}
                       </Group>
                       {rank >= 0 && row[rank] && <Text size="xs" truncate>{t("{name}: {value}", { name: columns[rank]!, value: shown(columns[rank], row[rank], chances.has(rank)) })}</Text>}
@@ -417,11 +426,11 @@ function PlanByDay({ r, data, notes, compact }: ShapeProps) {
   );
 }
 
-type MapStop = { lat: number; lon: number; name: string; arrive: string };
+export type MapStop = { lat: number; lon: number; name: string; arrive: string };
 
 // PlanMap draws one person's days as routes from where they start, north
 // up, a colour for each day.
-function PlanMap({ days, stops, start }: { days: string[]; stops: (day: string) => MapStop[]; start?: { lat?: number; lon?: number } }) {
+export function PlanMap({ days, stops, start }: { days: string[]; stops: (day: string) => MapStop[]; start?: { lat?: number; lon?: number } }) {
   const [hover, setHover] = useState<MapStop>();
   const w = 560, h = 360;
   const home = start?.lat || start?.lon ? { lat: start.lat ?? 0, lon: start.lon ?? 0 } : undefined;
@@ -473,15 +482,19 @@ function PlanMap({ days, stops, start }: { days: string[]; stops: (day: string) 
   );
 }
 
-function dayName(d: string): string {
+export function dayName(d: string): string {
   const at = new Date(`${d}T00:00:00`);
   if (Number.isNaN(at.getTime())) return d;
   return at.toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" });
 }
 
 // Recommended shows, for each id, its best items in order.
-function Recommended({ r, data, compact }: ShapeProps) {
+function Recommended({ r, data, notes, compact }: ShapeProps) {
   const { columns, rows } = data;
+  // Names show where the result has them; the id stays beside it. A looked
+  // up id has no notes, so its settings say what the names are called.
+  const nameAt = find(columns, notes.key_name ?? r?.keyName), itemAt = find(columns, notes.item_name ?? r?.itemName);
+  const itemOf = (row: string[]) => (itemAt > 2 && row[itemAt]) || row[2];
   const groups = useMemo(() => {
     const m = new Map<string, string[][]>();
     for (const row of rows) m.set(row[0] ?? "", [...(m.get(row[0] ?? "") ?? []), row]);
@@ -512,12 +525,12 @@ function Recommended({ r, data, compact }: ShapeProps) {
       <Group key={j} gap="xs" wrap="nowrap" align="flex-start">
         <RankBadge n={row[1] ?? ""} />
         <div className="min-w-0 flex-1">
-          <Text size="sm" lh={1.3} className="break-words">{row[2]}</Text>
+          <Text size="sm" lh={1.3} className="break-words">{itemOf(row)}</Text>
           {forAt >= 0 && row[forAt] === "reorder"
-            ? <Text size="xs" c="dimmed" className="tabular-nums">{t("{name}: {value}", { name: columns[forAt - 1] ?? "", value: row[forAt - 1] ?? "" })}</Text>
+            ? <Text size="xs" c="dimmed" className="tabular-nums">{t("{name}: {value}", { name: columns[forAt - 1] ?? "", value: shown(columns[forAt - 1], row[forAt - 1], false) })}</Text>
             : saysAt >= 0 && row[saysAt] ? <Text size="xs" c="dimmed" className="break-words">{row[saysAt]}</Text> : <Text size="xs" c="dimmed" className="tabular-nums">
               {usualAt >= 0 && row[usualAt]
-                ? t("{n} of {all} have it · usually {amount} an order", { n: row[3] ?? "", all: row[comparedAt] ?? "", amount: row[usualAt] })
+                ? t("{n} of {all} have it · usually {amount} an order", { n: row[3] ?? "", all: row[comparedAt] ?? "", amount: shown(columns[usualAt], row[usualAt], false) })
                 : t("{n} of {all} have it", { n: row[3] ?? "", all: row[comparedAt] ?? "" })}
             </Text>}
         </div>
@@ -525,8 +538,8 @@ function Recommended({ r, data, compact }: ShapeProps) {
     ) : (
       <Group key={j} gap="xs" wrap="nowrap">
         <RankBadge n={row[1] ?? ""} />
-        <Text size="sm" className="min-w-0 flex-1" truncate>{row[2]}</Text>
-        <Tooltip label={columns[3]}><Text size="sm" c="dimmed" className="tabular-nums">{row[3]}</Text></Tooltip>
+        <Text size="sm" className="min-w-0 flex-1" truncate>{itemOf(row)}</Text>
+        <Tooltip label={columns[3]}><Text size="sm" c="dimmed" className="tabular-nums">{shown(columns[3], row[3], false)}</Text></Tooltip>
       </Group>
     )
   );
@@ -535,8 +548,8 @@ function Recommended({ r, data, compact }: ShapeProps) {
     <SimpleGrid cols={groups.length === 1 ? 1 : { base: 1, sm: 2, lg: compact ? 2 : 3 }} spacing="sm">
       {groups.map(([key, items]) => (
         <Card key={key} withBorder padding="sm" radius="md">
-          <Text size="xs" c="dimmed">{columns[0]}</Text>
-          <Text fw={650} mb={6} truncate>{key}</Text>
+          <Text size="xs" c="dimmed" truncate>{nameAt > 0 && items[0]![nameAt] ? t("{name}: {value}", { name: columns[0]!, value: key }) : columns[0]}</Text>
+          <Text fw={650} mb={6} truncate>{(nameAt > 0 && items[0]![nameAt]) || key}</Text>
           {forAt >= 0 ? <>
             {items.some((row) => row[forAt] === "reorder") && <Text size="xs" fw={600} tt="uppercase" c="dimmed" mt={2} mb={4}>{t("Reorder")}</Text>}
             <Stack gap={4}>{items.filter((row) => row[forAt] === "reorder").map(line)}</Stack>
@@ -553,7 +566,7 @@ function Recommended({ r, data, compact }: ShapeProps) {
 }
 
 // Spark is a small line of a row's numbers over the periods.
-function Spark({ values }: { values: (number | undefined)[] }) {
+export function Spark({ values }: { values: (number | undefined)[] }) {
   const pts = values.map((v, i) => ({ i, v: v ?? 0 }));
   const top = Math.max(...pts.map((p) => p.v), 0), low = Math.min(...pts.map((p) => p.v), 0);
   const w = 96, h = 28, span = top - low || 1;
@@ -582,7 +595,9 @@ function Trend({ values }: { values: (number | undefined)[] }) {
 // which way it goes.
 function Timeline({ data, notes }: ShapeProps) {
   const { columns, rows } = data;
-  const periods = columns.slice(1);
+  // The name of each id, when there is one, comes after the periods.
+  const nameAt = find(columns, notes.key_name);
+  const periods = nameAt > 0 ? columns.slice(1, nameAt) : columns.slice(1);
   if (rows.length === 0) return <Empty>{t("No rows in this result.")}</Empty>;
   return (
     <Stack gap="xs">
@@ -598,12 +613,12 @@ function Timeline({ data, notes }: ShapeProps) {
           </Table.Thead>
           <Table.Tbody>
             {rows.map((row, j) => {
-              const values = row.slice(1).map(number);
+              const cells = row.slice(1, periods.length + 1), values = cells.map(number);
               return (
                 <Table.Tr key={j}>
-                  <Table.Td fw={600}>{row[0]}</Table.Td>
+                  <Table.Td fw={600}>{(nameAt > 0 && row[nameAt]) || row[0]}{nameAt > 0 && row[nameAt] && <Text size="xs" c="dimmed">{row[0]}</Text>}</Table.Td>
                   <Table.Td><Group gap={4} wrap="nowrap"><Spark values={values} /><Trend values={values} /></Group></Table.Td>
-                  {row.slice(1).map((v, i) => <Table.Td key={i} className="text-right tabular-nums">{v}</Table.Td>)}
+                  {cells.map((v, i) => <Table.Td key={i} className="text-right tabular-nums">{shown(periods[i], v, false)}</Table.Td>)}
                 </Table.Tr>
               );
             })}

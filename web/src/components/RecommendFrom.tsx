@@ -1,26 +1,25 @@
-import { Alert, Checkbox, Group, NumberInput, SegmentedControl, Select, Stack, Switch, Text } from "@mantine/core";
-import { IconMapPin } from "@tabler/icons-react";
-import { useEffect, type ReactNode } from "react";
+import { Checkbox, NumberInput, Stack, Switch, Text } from "@mantine/core";
+import { IconGift, IconListNumbers, IconMapPin, IconMessage2, IconRepeat, IconShoppingBag, IconStars, IconUser } from "@tabler/icons-react";
+import { useEffect } from "react";
 
-import { t } from "../i18n";
-import { ListSource, useListColumns, type ExtraList } from "./ListSource";
-import { below, guess, Settings, type Result } from "./ResultShape";
+import { locale, t } from "../i18n";
+import { nameColumn, nameFor } from "../lib/rowlook";
+import { ListPart, listReady, listSays, useListColumns, useListTitle, type ExtraList } from "./ListSource";
+import { below, guess, idNames, itemNames, type Result } from "./ResultShape";
 import { SayEditor } from "./SayEditor";
+import { Col, IdFields, idSays, num } from "./solution/fields";
+import { Section, Two } from "./solution/Section";
 
 // The name the list of who has what goes by.
 export const hasListName = "What each one has";
 
 // The columns that usually hold each of these.
-const idNames = ["customer_id", "customer", "client_id", "account_id", "outlet_id", "store_id", "id"];
-const itemNames = ["product", "product_name", "product_id", "item", "sku", "item_name", "article", "material"];
 const amountNames = ["quantity", "qty", "amount", "units", "volume", "total"];
 const sameNames = ["customer_category", "category", "segment", "customer_type", "type", "channel", "class", "industry", "kind", "group"];
 const latNames = ["latitude", "lat"];
 const lonNames = ["longitude", "lon", "lng", "long"];
 const kmNames = ["radius_km", "km", "radius", "distance_km"];
 const forecastNames = ["forecast", "units_next_month", "qty_next_month", "quantity_next_month", "next_order_qty", "predicted_qty", "prediction"];
-
-const pick = (cols: string[]) => [...new Set(cols)].map((c) => ({ value: c, label: c }));
 
 type Props = {
   r: Result; set: (p: Partial<Result>) => void;
@@ -36,9 +35,9 @@ type Props = {
 // fromSimilarFor fills in what a recommendation from similar ones needs,
 // from the columns' names, so people only check it.
 export function fromSimilarFor(r: Result, listColumns: string[]): Partial<Result> {
+  const key = r.key || guess(listColumns, ...idNames);
   return {
-    fromList: hasListName,
-    key: r.key || guess(listColumns, ...idNames),
+    fromList: hasListName, key, keyName: r.key ? r.keyName : nameFor(key, listColumns),
     same: r.same || guess(listColumns, ...sameNames),
     lat: r.lat || guess(listColumns, ...latNames),
     lon: r.lon || guess(listColumns, ...lonNames),
@@ -47,154 +46,139 @@ export function fromSimilarFor(r: Result, listColumns: string[]): Partial<Result
   };
 }
 
-function Part({ n, title, hint, children }: { n: number; title: string; hint: string; children: ReactNode }) {
-  return (
-    <Stack gap="sm">
-      <div>
-        <Text fw={650}>{n}. {title}</Text>
-        <Text size="sm" c="dimmed">{hint}</Text>
-      </div>
-      {children}
-    </Stack>
-  );
-}
+const isKm = (v: string) => Number.isFinite(Number(v));
 
-// RecommendFrom sets up recommendations: by a number in each row, or,
-// with no model at all, from what similar ones have, such as products
-// that customers of the same kind within a few km buy.
-export function RecommendFrom({ r, set, listColumns, all, list, onList, canConnect, self, forPlan }: Props) {
+// RecommendSections are the settings of recommendations: by a number in
+// each row, or, with no model at all, from what similar ones have, such
+// as products that customers of the same kind within a few km buy.
+export function RecommendSections({ r, set, listColumns, all, list, onList, canConnect, self, forPlan }: Props) {
   const fromSimilar = !!r.fromList;
   const info = useListColumns(fromSimilar ? list : undefined, []);
+  const title = useListTitle(list);
   const cols = info.columns;
-  const kmIsColumn = !!r.nearKm && !Number.isFinite(Number(r.nearKm));
-  const km = kmIsColumn ? 0 : Number(r.nearKm) || 0;
-  // A picker of the list of who has what's columns that says what it found.
-  const hasCol = (label: string, hint: string, key: "fromKey" | "item" | "fromAmount", names: string[], required: boolean) => {
-    const found = guess(cols, ...names);
-    return (
-      <Select {...below} withAsterisk={required} label={label} description={hint} data={pick(cols)} value={r[key] || null} searchable clearable={!required}
-        placeholder={found ? t("Found: {name}", { name: found }) : t("Pick a column")} onChange={(x) => set({ [key]: x ?? "" })} />
-    );
-  };
-  // Picked columns of the list of who has what are checked here, since
-  // they aren't the rows' own.
-  const fill = (cs: string[]) => {
-    const p: Partial<Result> = {};
-    if (!r.item || !cs.includes(r.item)) p.item = guess(cs, ...itemNames);
-    if (!r.fromAmount || !cs.includes(r.fromAmount)) p.fromAmount = guess(cs, ...amountNames);
-    if (r.fromKey && !cs.includes(r.fromKey)) p.fromKey = "";
-    if (!r.fromKey && r.key && !cs.some((c) => c.toLowerCase() === r.key.toLowerCase())) p.fromKey = guess(cs, ...idNames);
-    return p;
-  };
-  // Once a list's columns are read, the picks are filled in from their
-  // names; picks of columns it doesn't have are taken out.
+  const has = (cs: string[], c: string) => cs.some((x) => x.toLowerCase() === c.toLowerCase());
+  // Once the list of who has what is read, the picks of its columns are
+  // filled in from their names, and picks of columns it doesn't have are
+  // taken out.
   const colsKey = cols.join("\u0000");
   useEffect(() => {
     if (!fromSimilar || cols.length === 0) return;
-    const p = fill(cols);
+    const p: Partial<Result> = {};
+    if (!r.item || !has(cols, r.item)) {
+      p.item = guess(cols, "product_id", "item_id", "sku", ...itemNames);
+      p.itemName = nameColumn(p.item, cols) || nameColumn(p.item, all);
+    } else if (r.itemName && !has(cols, r.itemName) && !has(all, r.itemName)) p.itemName = nameColumn(r.item, cols);
+    if (!r.fromAmount || !has(cols, r.fromAmount)) p.fromAmount = guess(cols, ...amountNames);
+    if (r.fromKey && !has(cols, r.fromKey)) p.fromKey = "";
+    if (!r.fromKey && r.key && !has(cols, r.key)) p.fromKey = guess(cols, ...idNames);
     if ((Object.keys(p) as (keyof Result)[]).some((k) => p[k] !== r[k])) set(p);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fromSimilar, colsKey]);
+  const onSwitch = forPlan && (
+    <Section icon={IconGift} title={t("Offer products")} says={fromSimilar ? t("On, at each visit") : t("Off")}>
+      <Switch checked={fromSimilar} label={t("Offer products at each visit")}
+        description={t("Each visit lists what to reorder, from a forecast, and what to try, from what similar customers nearby buy. Leads get what to try.")}
+        onChange={(e) => set(e.currentTarget.checked ? { ...fromSimilarFor(r, listColumns), top: 3 } : { fromList: "", item: "", itemName: "", reorderItem: "", reorderBy: "", reorderTop: 0 })} />
+    </Section>
+  );
+  if (!fromSimilar) {
+    if (forPlan) return onSwitch;
+    return (
+      <>
+        <Section id="names" icon={IconUser} title={t("Who it's for")} need={!r.key} says={r.key ? idSays(r) : t("Pick the column with each row's id")}>
+          <Two><IdFields r={r} set={set} columns={listColumns} required /></Two>
+        </Section>
+        <Section id="item-names" icon={IconShoppingBag} title={t("What to recommend")} need={!r.item} says={!r.item ? t("Pick the column with each item") : r.itemName ? t("{id}, shown as {name}", { id: r.item, name: r.itemName }) : r.item}>
+          <Two>
+            <Col label={t("What to recommend")} hint={t("The column with each item: a product, a course…")} value={r.item} data={all} onChange={(item) => set({ item, itemName: nameColumn(item, all) })} required />
+            <Col label={t("Show as")} hint={t("The column with its name.")} placeholder={t("The id itself")} value={r.itemName} data={all.filter((c) => c !== r.item)} onChange={(itemName) => set({ itemName })} />
+          </Two>
+        </Section>
+        <Section icon={IconStars} title={t("Best by")} need={!r.by} start says={r.by ? t("{name}, up to {n} for each", { name: r.by, n: r.top || 3 }) : t("Pick the number that says which items are best")}>
+          <Two>
+            <Col label={t("Best by")} hint={t("Higher is better.")} placeholder={t("Pick a number")} value={r.by} data={all} onChange={(by) => set({ by })} required />
+            <NumberInput {...below} label={t("How many for each")} min={1} max={100} value={r.top || 3} onChange={(v) => set({ top: num(v, 3) })} />
+          </Two>
+        </Section>
+      </>
+    );
+  }
+  const kmIsColumn = !!r.nearKm && !isKm(r.nearKm);
+  const km = kmIsColumn ? 0 : Number(r.nearKm) || 0;
+  const keyInList = !r.key || has(cols, r.key);
   const reorder = !!(r.reorderItem || r.reorderBy);
-  const keyInList = !r.key || cols.some((c) => c.toLowerCase() === r.key.toLowerCase());
+  const listOk = listReady(list, []);
+  const place = r.lat && r.lon ? t("by {lat} and {lon}", { lat: r.lat, lon: r.lon }) : "";
+  const top = r.top || 10;
   return (
-    <Stack gap="lg">
-      {forPlan ? (
-        <Switch checked={fromSimilar} label={t("Offer products at each visit")}
-          description={t("Each visit lists what to reorder, from a forecast, and what to try, from what similar customers nearby buy. Leads get what to try.")}
-          onChange={(e) => set(e.currentTarget.checked ? { ...fromSimilarFor(r, listColumns), top: 3 } : { fromList: "", reorderItem: "", reorderBy: "", reorderTop: 0 })} />
-      ) : <Stack gap={4}>
-        <Text size="sm" fw={500}>{t("Recommend by")}</Text>
-        <SegmentedControl className="self-start" value={fromSimilar ? "similar" : "number"}
-          onChange={(v) => set(v === "similar" ? fromSimilarFor(r, listColumns) : { fromList: "" })}
-          data={[{ value: "similar", label: t("What similar ones have") }, { value: "number", label: t("A number in each row") }]} />
-        <Text size="xs" c="dimmed">{fromSimilar
-          ? t("No model needed: for each row, it counts what others like it have and it doesn't yet, such as the products that customers of the same kind nearby buy.")
-          : t("Each row is one id and one item, with a number that says how good the item is, such as a model's answer.")}</Text>
-      </Stack>}
-
-      {!fromSimilar && !forPlan && (
-        <Settings>
-          <Select {...below} label={t("What to recommend")} description={t("The column with each item: a product, a course…")} placeholder={t("Pick a column")} data={pick(all)} value={r.item || null} onChange={(v) => set({ item: v ?? "" })} searchable required />
-          <Select {...below} label={t("Best by")} description={t("The number that says which items are best: higher is better.")} placeholder={t("Pick a number")} data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable required />
-          <NumberInput {...below} label={t("How many for each")} description={t("Items to recommend for each id.")} min={1} max={100} value={r.top || 3} onChange={(v) => set({ top: typeof v === "number" ? v : 3 })} />
-        </Settings>
-      )}
-
-      {fromSimilar && <>
-        <Part n={1} title={t("Who to recommend for")} hint={t("Your list from step 1, one row for each customer, with where they are and what kind they are. To get them for one customer, look them up by id once it has run.")}>
-          <Settings>
-            <Select {...below} withAsterisk label={t("Each row's id")} description={t("Such as customer_id. It must be the same id as in the list below.")} data={pick(listColumns)} value={r.key || null} searchable
-              placeholder={t("Pick a column")} onChange={(x) => set({ key: x ?? "" })} />
-            <Select {...below} label={t("Similar when they share")} description={t("Optional: only others with the same value count, such as the same customer_category. Empty compares with everyone.")} data={pick(all)} value={r.same || null} searchable clearable
-              placeholder={t("Everyone")} onChange={(x) => set({ same: x ?? "" })} />
-          </Settings>
-        </Part>
-
-        <Part n={2} title={t("What each one has")} hint={t("A list of who bought what, such as order lines: one row each time, with who, the product, and how many. Read again on every run.")}>
-          <ListSource value={list} onChange={onList} typedHeader={[]} typedLabels={[]} canConnect={canConnect} exclude={self}
-            hint={t("Columns like customer_id, product and quantity.")} />
+    <>
+      {onSwitch}
+      <Section id="names" icon={IconUser} title={forPlan ? t("Who is compared") : t("Who it's for")} need={!r.key}
+        says={!r.key ? t("Pick the column with each row's id") : r.same ? t("{id}, compared with others of the same {column}", { id: r.keyName || r.key, column: r.same }) : t("{id}, compared with everyone", { id: r.keyName || r.key })}>
+        <Two>
+          <IdFields r={r} set={set} columns={listColumns} required />
+          <div className="full">
+            <Col label={t("Similar when they share")} hint={t("Such as customer_category. Empty compares with everyone.")} placeholder={t("Everyone")} value={r.same} data={all} onChange={(same) => set({ same })} />
+          </div>
+        </Two>
+      </Section>
+      <Section id="item-names" icon={IconShoppingBag} title={t("What each one has")} need={!listOk || !r.item || (cols.length > 0 && !keyInList && !r.fromKey)}
+        says={listOk ? listSays(title, info) : t("Pick a list of who bought what, such as order lines")}>
+        <Stack gap="md">
+          <ListPart info={info} value={list} onChange={onList} typedHeader={[]} typedLabels={[]} canConnect={canConnect} exclude={self} hint={t("Columns like customer_id, product and quantity.")} />
           {cols.length > 0 && (
-            <Settings>
-              {hasCol(t("What to recommend"), t("Such as product."), "item", itemNames, true)}
-              {hasCol(t("How many"), t("Optional: such as quantity. Shows how much the others usually take an order. A negative one is a return: when all of it went back, they don't count as having it."), "fromAmount", amountNames, false)}
-              {!keyInList && hasCol(t("Whose each row is"), t("This list has no {name} column. Pick the one with the same ids.", { name: r.key }), "fromKey", idNames, true)}
-            </Settings>
+            <Two>
+              <Col label={t("What to recommend")} hint={t("Such as product.")} value={r.item} data={cols} onChange={(item) => set({ item, itemName: nameColumn(item, cols) || nameColumn(item, all) })} required names={itemNames} />
+              <Col label={t("Show as")} hint={t("The column with its name.")} placeholder={t("The id itself")} value={r.itemName} data={[...cols, ...(r.itemName ? [r.itemName] : [])].filter((c) => c !== r.item)} onChange={(itemName) => set({ itemName })} />
+              {!keyInList && <Col label={t("Whose each row is")} hint={t("This list has no {name} column. Pick the one with the same ids.", { name: r.key })} value={r.fromKey} data={cols} onChange={(fromKey) => set({ fromKey })} required names={idNames} />}
+              <Col label={t("Amount")} hint={t("Optional. Shows what others usually take an order. A negative one counts as a return.")} placeholder={t("No amount")} value={r.fromAmount} data={cols} onChange={(fromAmount) => set({ fromAmount })} />
+            </Two>
           )}
-        </Part>
-
-        <Part n={3} title={t("How near")} hint={t("Only others within this distance of each row count, measured in a straight line on the map. With nobody that close, it compares with everyone similar and says so.")}>
-          <Settings>
-            <NumberInput {...below} label={t("Within")} rightSection={<Text size="sm" c="dimmed" pr="sm">km</Text>} rightSectionWidth={40} min={0} max={20000} decimalScale={2}
-              description={kmIsColumn ? t("Each row's own distance, from {name}.", { name: r.nearKm }) : t("Such as 5 for a city district or 50 for a region. 0 looks at any distance.")}
-              disabled={kmIsColumn} value={km || ""} placeholder={kmIsColumn ? r.nearKm : t("Any distance")}
-              onChange={(v) => set({ nearKm: typeof v === "number" && v > 0 ? String(v) : "" })} />
-            <Select {...below} label={t("Or each row's own distance")} description={t("Optional: a column of km, such as radius_km, so each customer can have their own.")} data={pick(all)} value={kmIsColumn ? r.nearKm : null} searchable clearable
-              placeholder={t("The same for everyone")} onChange={(x) => set({ nearKm: x ?? "5" })} />
-            {r.nearKm && <>
-              <Select {...below} withAsterisk label={t("Latitude")} description={t("In degrees, as maps show them, such as -6.2088. Decimal commas work too.")} data={pick(all)} value={r.lat || null} searchable
-                placeholder={guess(all, ...latNames) ? t("Found: {name}", { name: guess(all, ...latNames) }) : t("Pick a column")} onChange={(x) => set({ lat: x ?? "" })} />
-              <Select {...below} withAsterisk label={t("Longitude")} description={t("Such as 106.8456. If the two look swapped, the run says so.")} data={pick(all)} value={r.lon || null} searchable
-                placeholder={guess(all, ...lonNames) ? t("Found: {name}", { name: guess(all, ...lonNames) }) : t("Pick a column")} onChange={(x) => set({ lon: x ?? "" })} />
-            </>}
-          </Settings>
-          {r.nearKm && cols.length > 0 && !cols.some((c) => [r.lat, r.lon].includes(c)) && (
-            <Alert variant="light" color="gray" icon={<IconMapPin size={18} />}>
-              {t("Places come from your list in step 1, so keep every customer in it. The preview only compares with its first 20 rows; the run compares with all of them. Customers who are only in the list of who has what are compared too when it has the same latitude and longitude columns.")}
-            </Alert>
-          )}
-        </Part>
-
-        <Part n={4} title={t("How many to recommend")} hint={t("The best first: what the most similar ones have, then what they take most of.")}>
-          <Group align="flex-start" gap="lg">
-            <NumberInput label={t("For each row")} min={1} max={100} w={160} value={r.top || 10} onChange={(v) => set({ top: typeof v === "number" ? v : 10 })} />
-            <NumberInput label={t("Only when at least")} description={t("Of the similar ones, such as 80% for 8 of 10. Empty keeps all.")} min={0} max={100} suffix="%" w={220}
-              value={r.minShare || ""} placeholder={t("Any share")} onChange={(v) => set({ minShare: typeof v === "number" ? Math.min(100, Math.max(0, Math.round(v))) : 0 })} />
-            <Checkbox mt={30} checked={r.keepOwned} onChange={(e) => set({ keepOwned: e.currentTarget.checked })}
-              label={t("Also recommend what they already have")} description={t("Off: only what is new to them.")} />
-          </Group>
-        </Part>
-
-        <Part n={5} title={t("Reorder too")} hint={t("Optional. Put what each one already takes first, ranked by a forecast, such as a model's answer in step 2. Each row is then one product a customer takes; the first row of a customer gives its place and kind.")}>
-          <Switch checked={reorder} label={t("Also show what to reorder")} description={t("A lead, with no products yet, gets only what similar ones have.")}
+        </Stack>
+      </Section>
+      <Section icon={IconMapPin} title={t("How near")} need={!!r.nearKm && (!r.lat || !r.lon)}
+        says={!r.nearKm ? t("At any distance") : [kmIsColumn ? t("Each row's own distance, from {name}", { name: r.nearKm }) : t("Within {km} km", { km: km.toLocaleString(locale) }), place].filter(Boolean).join(", ")}>
+        <Two>
+          <NumberInput {...below} label={t("Within")} suffix=" km" min={0} max={20000} decimalScale={2} disabled={kmIsColumn} value={km || ""} placeholder={kmIsColumn ? r.nearKm : t("Any distance")}
+            description={t("In a straight line. Empty looks at any distance.")} onChange={(v) => set({ nearKm: num(v) > 0 ? String(v) : "" })} />
+          <Col label={t("Or each row's own distance")} hint={t("A column of km, such as radius_km.")} placeholder={t("The same for everyone")} value={kmIsColumn ? r.nearKm : ""} data={all} onChange={(v) => set({ nearKm: v || "5" })} />
+          {r.nearKm && <>
+            <Col label={t("Latitude")} value={r.lat} data={all} onChange={(lat) => set({ lat })} required names={latNames} />
+            <Col label={t("Longitude")} value={r.lon} data={all} onChange={(lon) => set({ lon })} required names={lonNames} />
+            <Text size="xs" c="dimmed" className="full">{t("With nobody that near, it compares with everyone similar and says so. The preview compares with the first 20 rows only; the run compares with all of them.")}</Text>
+          </>}
+        </Two>
+      </Section>
+      <Section icon={IconListNumbers} title={t("How many")}
+        says={[r.keepOwned ? t("Up to {n}, also what they already have", { n: top }) : t("Up to {n}, only what is new to them", { n: top }), r.minShare ? t("when at least {n}% have it", { n: r.minShare }) : ""].filter(Boolean).join(", ")}>
+        <Two>
+          <NumberInput {...below} label={t("For each row")} min={1} max={100} value={top} onChange={(v) => set({ top: num(v, 10) })} />
+          <NumberInput {...below} label={t("Only when at least")} description={t("Of the similar ones, such as 80% for 8 of 10.")} min={0} max={100} suffix="%" value={r.minShare || ""} placeholder={t("Any share")}
+            onChange={(v) => set({ minShare: Math.min(100, Math.max(0, Math.round(num(v)))) })} />
+          <Checkbox className="full" checked={r.keepOwned} onChange={(e) => set({ keepOwned: e.currentTarget.checked })} label={t("Also recommend what they already have")} />
+        </Two>
+      </Section>
+      <Section icon={IconRepeat} title={t("Reorder first")} need={reorder && (!r.reorderItem || !r.reorderBy)}
+        says={!reorder ? t("Off") : r.reorderBy ? t("Top {n}, by {name}", { n: r.reorderTop || 5, name: r.reorderBy }) : t("Pick what to rank them by")}>
+        <Stack gap="md">
+          <Switch checked={reorder} label={t("Also show what to reorder")} description={t("What each one already takes comes first, ranked by a forecast. Each row of your list is then one product a customer takes.")}
             onChange={(e) => set(e.currentTarget.checked
-              ? { reorderItem: guess(all, ...itemNames) || r.item, reorderBy: guess(all, ...forecastNames), reorderTop: 5 }
+              ? { reorderItem: guess(all, r.item, ...itemNames) || r.item, reorderBy: guess(all, ...forecastNames) || all.filter((c) => !listColumns.includes(c)).at(-1) || "", reorderTop: 5 }
               : { reorderItem: "", reorderBy: "", reorderTop: 0 })} />
           {reorder && (
-            <Settings>
-              <Select {...below} withAsterisk label={t("Product in each row")} description={t("What the customer already takes, such as product.")} data={pick(all)} value={r.reorderItem || null} searchable
-                placeholder={t("Pick a column")} onChange={(x) => set({ reorderItem: x ?? "" })} />
-              <Select {...below} withAsterisk label={t("Rank them by")} description={t("Such as the forecast of how much they'll order. More than 0 counts; the most first.")} data={pick(all)} value={r.reorderBy || null} searchable
-                placeholder={t("Pick a column")} onChange={(x) => set({ reorderBy: x ?? "" })} />
-              <NumberInput {...below} label={t("How many to reorder")} description={t("For each customer.")} min={1} max={100} value={r.reorderTop || 5} onChange={(v) => set({ reorderTop: typeof v === "number" ? v : 5 })} />
-            </Settings>
+            <Two>
+              <Col label={t("Product in each row")} hint={t("What the customer already takes.")} value={r.reorderItem} data={all} onChange={(reorderItem) => set({ reorderItem })} required />
+              <Col label={t("Rank them by")} hint={t("Such as a forecast. The most comes first.")} value={r.reorderBy} data={all} onChange={(reorderBy) => set({ reorderBy })} required />
+              <NumberInput {...below} label={t("How many to reorder")} min={1} max={100} value={r.reorderTop || 5} onChange={(v) => set({ reorderTop: num(v, 5) })} />
+            </Two>
           )}
-        </Part>
-
-        {!forPlan && <Part n={6} title={t("How each pick reads")} hint={t("Optional. Say it your way, in any language, and say it differently when more of them have it. With no lines, cards use the usual wording.")}>
-          <SayEditor lines={r.say} onChange={(say) => set({ say })} withUsual={!!r.fromAmount} km={r.nearKm ? (Number.isNaN(Number(r.nearKm)) ? "5" : r.nearKm) : ""} />
-        </Part>}
-      </>}
-    </Stack>
+        </Stack>
+      </Section>
+      {!forPlan && (
+        <Section icon={IconMessage2} title={t("Wording")} says={r.say.length === 0 ? t("The usual wording") : r.say.length === 1 ? t("1 line of your own") : t("{n} lines of your own", { n: r.say.length })}>
+          <SayEditor lines={r.say} onChange={(say) => set({ say })} withUsual={!!r.fromAmount} km={r.nearKm ? (kmIsColumn ? "5" : r.nearKm) : ""} />
+        </Section>
+      )}
+    </>
   );
 }

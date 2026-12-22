@@ -1,15 +1,18 @@
-import { Card, Chip, Group, NumberInput, SegmentedControl, Select, Stack, Switch, Text, TextInput } from "@mantine/core";
+import { NumberInput, Stack, Switch, Text, TextInput } from "@mantine/core";
+import { IconCalendarEvent, IconCar, IconGauge, IconSortDescending, IconUsers } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import { companyDaysOff, whoAmI } from "../api/queries";
-
-import { t } from "../i18n";
+import { locale, t } from "../i18n";
 import { weekdays } from "../lib/visits";
+import { Choices } from "./Choices";
 import { localToday, offDates } from "./DaysOff";
 import { AnchorLink } from "./links";
-import { ListSource, useListColumns, type ExtraList } from "./ListSource";
-import { below, guess, Order, People, Settings, type Result } from "./ResultShape";
+import { ListPart, listReady, listSays, useListColumns, useListTitle, type ExtraList } from "./ListSource";
+import { below, guess, Order, People, type Result } from "./ResultShape";
+import { byOrder, Col, num } from "./solution/fields";
+import { Section, Two } from "./solution/Section";
 
 // The names a plan's extra lists go by.
 export const peopleListName = "People";
@@ -18,37 +21,39 @@ export const daysOffListName = "Days off";
 // The columns of a list of days off typed in the builder.
 export const daysOffHeader = ["person", "date", "end"];
 
-type PlanProps = {
-  r: Result; set: (p: Partial<Result>) => void;
-  // all are the row's columns: the list's, every answer's and the steps'.
-  all: string[];
-  list: ExtraList; onList: (l: ExtraList) => void;
-  canConnect: boolean; self?: string;
-};
-
 // The columns that usually say whose a row is, and their person's name.
 export const ownerColumns = ["salesperson_id", "salesperson", "sales_id", "sales", "owner_id", "owner", "assigned_to", "person_id", "employee_id", "agent_id", "rep_id"];
 export const ownerNameColumns = ["salesperson_name", "sales_name", "owner_name", "person_name", "employee_name", "agent_name", "rep_name"];
 
-const pick = (cols: string[]) => [...new Set(cols)].map((c) => ({ value: c, label: c }));
+type Props = {
+  r: Result; set: (p: Partial<Result>) => void;
+  // all are the row's columns: the list's, every answer's and the steps'.
+  all: string[];
+  people: ExtraList; onPeople: (l: ExtraList) => void;
+  off: ExtraList; onOff: (l: ExtraList) => void;
+  canConnect: boolean; self?: string;
+  // children is what each visit offers, after the drive.
+  children?: ReactNode;
+};
 
-function Section({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
+// PlanSections are the settings of a plan by day.
+export function PlanSections(p: Props) {
   return (
-    <Stack gap="sm">
-      <div>
-        <Text fw={650}>{title}</Text>
-        <Text size="sm" c="dimmed">{hint}</Text>
-      </div>
-      {children}
-    </Stack>
+    <>
+      <WhoSection {...p} />
+      <DaysSection {...p} />
+      <FirstSection {...p} />
+      <CapSection {...p} />
+      <DriveSection {...p} />
+      {p.children}
+    </>
   );
 }
 
-// PlanPeople is step 5: who does the work, typed here or read from a
-// list, and which rows each takes.
-export function PlanPeople({ r, set, all, list, onList, canConnect, self }: PlanProps) {
-  const fromRows = r.peopleFromRows;
-  const fromList = !fromRows && !!r.peopleList;
+// WhoSection is who does the work: a column of the list, typed here or
+// another list, and which rows each takes.
+function WhoSection({ r, set, all, people: list, onPeople, canConnect, self }: Props) {
+  const fromRows = r.peopleFromRows, fromList = !fromRows && !!r.peopleList;
   const mode = fromRows ? "rows" : fromList ? "list" : "typed";
   // Changing where the people come from starts their columns over: a
   // column of a list of people isn't one of the rows'.
@@ -58,116 +63,92 @@ export function PlanPeople({ r, set, all, list, onList, canConnect, self }: Plan
     ...(v === "rows" && !r.matchColumn ? { matchColumn: guess(all, ...ownerColumns) } : {}),
     ...(v === "rows" ? { peopleName: guess(all, ...ownerNameColumns) } : {}),
   });
-  // A picker of the rows' own columns, for people taken from the rows.
-  const rowCol = (label: string, hint: string, key: keyof Result) => (
-    <Select {...below} label={label} description={hint} data={pick(all)} value={(r[key] as string) || null} searchable clearable
-      placeholder={t("Not in the list")} onChange={(x) => set({ [key]: x ?? "" } as Partial<Result>)} />
-  );
   const info = useListColumns(fromList ? list : undefined, []);
-  const cols = info.columns;
-  // A column picker that says which column was found for it.
-  const col = (label: string, hint: string, key: keyof Result, names: string[], required?: boolean) => {
-    const found = guess(cols, ...names);
-    const v = r[key] as string;
-    return (
-      <Select {...below} label={label} description={hint} data={pick(cols)} value={v || null} searchable clearable={!required}
-        placeholder={found ? t("Found: {name}", { name: found }) : t("Not in the list")}
-        onChange={(x) => set({ [key]: x ?? "" } as Partial<Result>)} />
-    );
-  };
+  const title = useListTitle(list);
+  const typed = r.people.filter((x) => x.name.trim()).length;
+  const need = fromRows ? !r.matchColumn : fromList ? !listReady(list, []) : typed === 0;
+  const who = fromRows ? (r.matchColumn ? t("One person for each {name}", { name: r.peopleName || r.matchColumn }) : t("Pick the column that says whose each row is"))
+    : fromList ? (need ? t("Pick the list of people") : listSays(title, info)) : typed === 0 ? t("Add the people who do the work") : typed === 1 ? t("1 person") : t("{n} people", { n: typed });
+  const says = !fromRows && !need && r.matchColumn ? t("{people}, matched by {name}", { people: who, name: r.matchColumn }) : who;
+  const from = fromRows ? all : info.columns;
+  const optional = fromRows ? t("Not in the list") : undefined;
+  const at = (label: string, key: "peopleLat" | "peopleLon" | "peopleStart" | "peopleEnd", names: string[], hint?: string) =>
+    <Col label={label} hint={hint} value={r[key]} data={from} onChange={(v) => set({ [key]: v })} placeholder={optional ?? t("Not in the list")} names={fromRows ? undefined : names} />;
+  const starts = r.route && <>
+    {at(t("Starts at latitude"), "peopleLat", ["lat", "latitude", "start_lat", "start_latitude"], t("Empty starts in the middle of their rows."))}
+    {at(t("Starts at longitude"), "peopleLon", ["lon", "lng", "long", "longitude", "start_lon", "start_longitude"])}
+    {at(t("Works from"), "peopleStart", ["start", "starts", "start_time", "from"], t("Such as 08:00."))}
+    {at(t("Works until"), "peopleEnd", ["end", "ends", "end_time", "finish", "until"], t("Such as 17:00."))}
+  </>;
   return (
-    <Stack gap="lg">
-      <Section title={t("Who does the work")} hint={t("The people the rows go to. Type a few, or read them from a list that stays up to date.")}>
-        <SegmentedControl value={mode} onChange={setMode}
-          data={[{ value: "rows", label: t("From your list") }, { value: "typed", label: t("Type them") }, { value: "list", label: t("From another list") }]} className="self-start" />
-        {fromRows && <>
-          <Text size="sm" c="dimmed">{t("Each different value in the column you pick becomes one person, who only takes the rows with their value. Nothing else to upload.")}</Text>
-          <Settings>
-            <Select {...below} withAsterisk label={t("Whose each row is")} description={t("Such as salesperson_id.")} data={pick(all)} value={r.matchColumn || null} searchable
-              placeholder={t("Pick a column")} onChange={(x) => set({ matchColumn: x ?? "" })} />
-            {rowCol(t("Their name"), t("Optional: a column with each person's name. Empty shows the value itself."), "peopleName")}
-            {r.route && <>
-              {rowCol(t("Starts at latitude"), t("Optional: where their day starts. Empty starts each day in the middle of their own rows."), "peopleLat")}
-              {rowCol(t("Longitude"), t("Optional: where their day starts."), "peopleLon")}
-              {rowCol(t("Works from"), t("Optional: when their day starts, such as 08:00."), "peopleStart")}
-              {rowCol(t("Works until"), t("Optional: when their day ends, such as 17:00."), "peopleEnd")}
-            </>}
-          </Settings>
-        </>}
-        {mode === "typed" && <People value={r.people} matching={!!r.matchColumn} places={r.route} onChange={(people) => set({ people })} />}
+    <Section icon={IconUsers} title={t("Who does the work")} says={says} need={need}>
+      <Stack gap="md">
+        <Choices label={t("Where the people come from")} min={120} value={mode} onChange={setMode}
+          data={[{ value: "rows", label: t("A column here") }, { value: "typed", label: t("Type them") }, { value: "list", label: t("Another list") }]} />
+        {fromRows && (
+          <Two>
+            <Col label={t("Whose each row is")} hint={t("Each value becomes one person, such as salesperson_id.")} value={r.matchColumn} data={all} onChange={(matchColumn) => set({ matchColumn })} required />
+            <Col label={t("Their name")} hint={t("Empty shows the value itself.")} placeholder={t("The value itself")} value={r.peopleName} data={all} onChange={(peopleName) => set({ peopleName })} />
+            {starts}
+          </Two>
+        )}
+        {mode === "typed" && <People value={r.people} matching={!!r.matchColumn} places={r.route} onChange={(v) => set({ people: v })} />}
         {fromList && <>
-          <ListSource value={list} onChange={onList} typedHeader={[]} typedLabels={[]} canConnect={canConnect} exclude={self}
-            hint={t("One person a row: their name, and what they take, such as their area.")} />
-          {cols.length > 0 && (
-            <Settings>
-              {col(t("Name"), t("Each person's name."), "peopleName", ["name", "salesperson", "person", "employee"], true)}
-              {col(t("Takes rows with"), t("Optional: the value each person takes, such as their area."), "peopleMatch", ["area", "region", "territory", "zone"])}
-              {col(t("At most"), t("Optional: the most rows each person takes in the whole plan."), "peopleLimit", ["limit", "most", "max", "max_visits"])}
-              {r.route && <>
-                {col(t("Starts at latitude"), t("Where each person's day starts."), "peopleLat", ["lat", "latitude"])}
-                {col(t("Longitude"), t("Where each person's day starts."), "peopleLon", ["lon", "lng", "long", "longitude"])}
-                {col(t("Works from"), t("Optional: when their day starts, such as 08:00."), "peopleStart", ["start", "starts", "start_time", "from"])}
-                {col(t("Works until"), t("Optional: when their day ends, such as 17:00."), "peopleEnd", ["end", "ends", "end_time", "finish", "until"])}
-              </>}
-            </Settings>
+          <ListPart info={info} value={list} onChange={onPeople} typedHeader={[]} typedLabels={[]} canConnect={canConnect} exclude={self} hint={t("One person a row: their name, and what they take, such as their area.")} />
+          {info.columns.length > 0 && (
+            <Two>
+              <Col label={t("Name")} hint={t("Each person's name.")} value={r.peopleName} data={info.columns} onChange={(peopleName) => set({ peopleName })} names={["name", "salesperson", "person", "employee"]} />
+              <Col label={t("Takes rows with")} hint={t("The value each person takes, such as their area.")} placeholder={t("Not in the list")} value={r.peopleMatch} data={info.columns} onChange={(peopleMatch) => set({ peopleMatch })} names={["area", "region", "territory", "zone"]} />
+              <Col label={t("At most")} hint={t("The most rows each takes in the whole plan.")} placeholder={t("Not in the list")} value={r.peopleLimit} data={info.columns} onChange={(peopleLimit) => set({ peopleLimit })} names={["limit", "most", "max", "max_visits"]} />
+              {starts}
+            </Two>
           )}
         </>}
-      </Section>
-      {!fromRows && <Section title={t("Which rows each person takes")} hint={t("Optional. Pick the column that says whose a row is, such as its region; each person then only takes rows with their value.")}>
-        <Settings>
-          <Select {...below} label={t("Match people by")} description={t("Empty: anyone takes any row.")} placeholder={t("Anyone takes any row")} clearable data={pick(all)}
-            value={r.matchColumn || null} onChange={(v) => set({ matchColumn: v ?? "" })} searchable />
-          <div />
-        </Settings>
-      </Section>}
-    </Stack>
+        {!fromRows && <Col label={t("Match people by")} hint={t("Each person then only takes rows with their value, such as their region.")} placeholder={t("Anyone takes any row")} value={r.matchColumn} data={all} onChange={(matchColumn) => set({ matchColumn })} />}
+      </Stack>
+    </Section>
   );
 }
 
-// PlanDays is step 6: which days, and who is off on which.
-export function PlanDays({ r, set, list, onList, canConnect, self }: PlanProps) {
+// DaysSection is which days, and who is off on which.
+function DaysSection({ r, set, off: list, onOff, canConnect, self }: Props) {
   const off = !!r.daysOffList;
   const info = useListColumns(off ? list : undefined, daysOffHeader);
-  const cols = info.columns;
   const typed = list.source === "typed";
-  const col = (label: string, hint: string, key: keyof Result, names: string[]) => {
-    const found = guess(cols, ...names);
-    return (
-      <Select {...below} label={label} description={hint} data={pick(cols)} value={(r[key] as string) || null} searchable clearable
-        placeholder={found ? t("Found: {name}", { name: found }) : t("Not in the list")} onChange={(x) => set({ [key]: x ?? "" } as Partial<Result>)} />
-    );
-  };
+  const need = off && !listReady(list, daysOffHeader);
+  const start = r.start ? new Date(`${r.start}T00:00:00`).toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" }) : "";
+  const says = need ? t("Add the days off, or turn them off")
+    : r.days === 1 ? (start ? t("1 working day, {date}", { date: start }) : t("1 working day, tomorrow"))
+    : start ? t("{n} working days from {date}", { n: r.days, date: start }) : t("{n} working days from tomorrow", { n: r.days });
+  const toggle = (d: number) => set({ weekdays: (r.weekdays.includes(d) ? r.weekdays.filter((x) => x !== d) : [...r.weekdays, d]).sort() });
   return (
-    <Stack gap="lg">
-      <Section title={t("Which days")} hint={t("The plan covers this many working days from the first one.")}>
-        <Settings>
+    <Section icon={IconCalendarEvent} title={t("Which days")} says={says} need={need} start>
+      <Stack gap="md">
+        <Two>
           <TextInput {...below} type="date" label={t("Start on")} description={t("Empty starts tomorrow, so a daily run always plans ahead.")} value={r.start} onChange={(e) => set({ start: e.currentTarget.value })} />
-          <NumberInput {...below} label={t("Days")} description={t("Working days to plan.")} min={1} max={60} value={r.days} onChange={(v) => set({ days: typeof v === "number" ? v : 5 })} />
-          <Stack gap={4} className="sm:col-span-2">
-            <Text size="sm" fw={500}>{t("Working days")}</Text>
-            <Chip.Group multiple value={r.weekdays.map(String)} onChange={(v) => set({ weekdays: v.map(Number).sort() })}>
-              <Group gap={6}>{weekdays.map((d, i) => <Chip key={i} value={String(i)} size="sm">{d}</Chip>)}</Group>
-            </Chip.Group>
-            <Text size="xs" c="dimmed">{t("Days not picked are skipped, such as weekends.")}</Text>
-          </Stack>
-        </Settings>
-      </Section>
-      <Section title={t("Days off")} hint={t("Leave, training or public holidays. Nobody is planned on their day off, and their rows go to someone else or wait.")}>
+          <NumberInput {...below} label={t("Working days")} description={t("How many to plan.")} min={1} max={60} value={r.days} onChange={(v) => set({ days: num(v, 5) })} />
+        </Two>
+        <div>
+          <Text size="sm" fw={500} mb={6}>{t("Days worked")}</Text>
+          <div className="days" role="group" aria-label={t("Days worked")}>
+            {[1, 2, 3, 4, 5, 6, 0].map((d) => <button key={d} type="button" className="day" aria-pressed={r.weekdays.includes(d)} data-on={r.weekdays.includes(d) || undefined} onClick={() => toggle(d)}>{weekdays[d]}</button>)}
+          </div>
+        </div>
         <CompanyDays r={r} set={set} />
-        <Switch label={t("Some people have days off")} checked={off} onChange={(e) => set({ daysOffList: e.currentTarget.checked ? list.name : "" })} />
+        <Switch label={t("Some people have days off")} description={t("Nobody is planned on their day off. Their rows go to someone else or wait.")} checked={off} onChange={(e) => set({ daysOffList: e.currentTarget.checked ? list.name : "" })} />
         {off && <>
-          <ListSource value={list} onChange={onList} typedHeader={daysOffHeader} typedLabels={[t("Person (empty: everyone)"), t("From"), t("To (optional)")]}
+          <ListPart info={info} value={list} onChange={onOff} typedHeader={daysOffHeader} typedLabels={[t("Person (empty: everyone)"), t("From"), t("To (optional)")]}
             canConnect={canConnect} exclude={self} hint={t("One day off a row: the person, the date, and the last date for a longer leave.")} />
-          {!typed && cols.length > 0 && (
-            <Settings>
-              {col(t("Person"), t("Whose day off. Empty rows are everyone's, such as a holiday."), "daysOffPerson", ["person", "name", "salesperson", "employee", "who"])}
-              {col(t("From"), t("The day off, or its first day."), "daysOffDate", ["date", "day_off", "start_date", "from", "leave_date"])}
-              {col(t("To"), t("Optional: the last day of a longer leave."), "daysOffEnd", ["end", "end_date", "to", "until", "last_day"])}
-            </Settings>
+          {!typed && info.columns.length > 0 && (
+            <Two>
+              <Col label={t("Person")} hint={t("Empty rows are everyone's, such as a holiday.")} placeholder={t("Not in the list")} value={r.daysOffPerson} data={info.columns} onChange={(daysOffPerson) => set({ daysOffPerson })} names={["person", "name", "salesperson", "employee", "who"]} />
+              <Col label={t("From")} hint={t("The day off, or its first day.")} placeholder={t("Not in the list")} value={r.daysOffDate} data={info.columns} onChange={(daysOffDate) => set({ daysOffDate })} names={["date", "day_off", "start_date", "from", "leave_date"]} />
+              <Col label={t("To")} hint={t("The last day of a longer leave.")} placeholder={t("Not in the list")} value={r.daysOffEnd} data={info.columns} onChange={(daysOffEnd) => set({ daysOffEnd })} names={["end", "end_date", "to", "until", "last_day"]} />
+            </Two>
           )}
         </>}
-      </Section>
-    </Stack>
+      </Stack>
+    </Section>
   );
 }
 
@@ -201,67 +182,62 @@ function CompanyDays({ r, set }: { r: Result; set: (p: Partial<Result>) => void 
   );
 }
 
-// PlanOrder is step 7: what goes first, how much a day, and whether to
-// plan the shortest drive.
-export function PlanOrder({ r, set, all, people }: Omit<PlanProps, "list" | "onList" | "canConnect" | "self"> & { people?: ExtraList }) {
-  // People from another list start where its columns say: asked here too,
-  // under the switch that needs them, as well as in step 5.
-  const fromList = !!r.peopleList && !r.peopleFromRows && !!people;
-  const info = useListColumns(fromList && r.route ? people : undefined, []);
-  const startCol = (label: string, hint: string, key: keyof Result, names: string[]) => {
-    const found = guess(info.columns, ...names);
-    return (
-      <Select {...below} label={label} description={hint} data={pick(info.columns)} value={(r[key] as string) || null} searchable clearable
-        placeholder={found ? t("Found: {name}", { name: found }) : t("Not in the list")} onChange={(x) => set({ [key]: x ?? "" } as Partial<Result>)} />
-    );
-  };
+// FirstSection is what goes first and how much fits in a day.
+function FirstSection({ r, set, all }: Props) {
+  const order = byOrder(r.by, r.ascending);
+  return (
+    <Section icon={IconSortDescending} title={t("What goes first")} says={r.perDay === 1 ? t("{order}, 1 row a day each", { order }) : t("{order}, up to {n} rows a day each", { order, n: r.perDay })}>
+      <Two>
+        <Col label={t("Put first")} hint={t("When there are more rows than time, the rest wait.")} placeholder={t("In list order")} value={r.by} data={all} onChange={(by) => set({ by })} />
+        <Order value={r.ascending} disabled={!r.by} onChange={(ascending) => set({ ascending })} />
+        <NumberInput {...below} label={t("Rows a day each")} description={t("The most one person does in a day.")} min={1} max={200} value={r.perDay} onChange={(v) => set({ perDay: num(v, 8) })} />
+        <Col label={t("Always plan")} hint={t("Rows with yes in this column go in before any other.")} placeholder={t("No must-do rows")} value={r.must} data={all} onChange={(must) => set({ must })} />
+      </Two>
+    </Section>
+  );
+}
+
+// CapSection is a cap a day on some rows, such as new leads.
+function CapSection({ r, set, all }: Props) {
+  const need = r.capPerDay > 0 && (!r.capColumn || !r.capValue);
+  return (
+    <Section icon={IconGauge} title={t("Daily cap")} need={need} says={r.capPerDay === 0 ? t("No cap") : need ? t("Say which rows it counts") : t("At most {n} a day where {column} is {value}", { n: r.capPerDay, column: r.capColumn, value: r.capValue })}>
+      <Stack gap="md">
+        <NumberInput {...below} label={t("At most")} description={t("Such as 2 new leads a day, so existing customers still get visits. 0 has no cap.")} min={0} max={200} value={r.capPerDay} onChange={(v) => set({ capPerDay: num(v) })} />
+        {r.capPerDay > 0 && (
+          <Two>
+            <Col label={t("Rows where")} value={r.capColumn} data={all} onChange={(capColumn) => set({ capColumn })} required />
+            <TextInput {...below} withAsterisk label={t("Is")} description={t("The value they have, such as lead.")} value={r.capValue} onChange={(e) => set({ capValue: e.currentTarget.value })} />
+          </Two>
+        )}
+      </Stack>
+    </Section>
+  );
+}
+
+// DriveSection plans each day as the shortest drive.
+function DriveSection({ r, set, all }: Props) {
   const route = (on: boolean) => set(on
     ? { route: true, lat: r.lat || guess(all, "lat", "latitude"), lon: r.lon || guess(all, "lon", "lng", "long", "longitude"), minutesColumn: r.minutesColumn || guess(all, "minutes", "visit_minutes", "duration"), opens: r.opens || guess(all, "opens", "open", "open_time"), closes: r.closes || guess(all, "closes", "close", "close_time") }
     : { route: false });
+  const need = r.route && (!r.lat || !r.lon);
+  const minutes = r.minutes || 30;
   return (
-    <Stack gap="lg">
-      <Section title={t("What goes first")} hint={t("When there are more rows than time, the ones that come first are planned and the rest wait.")}>
-        <Settings>
-          <Select {...below} label={t("Put first")} description={t("Rows with the most of this are planned first, such as a priority or a score.")} placeholder={t("In list order")} clearable data={pick(all)} value={r.by || null} onChange={(v) => set({ by: v ?? "" })} searchable />
-          <Order value={r.ascending} disabled={!r.by} onChange={(ascending) => set({ ascending })} />
-          <Select {...below} label={t("Always plan")} description={t("Optional: rows with yes in this column go in before any other.")} placeholder={t("No must-do rows")} clearable data={pick(all)} value={r.must || null} onChange={(v) => set({ must: v ?? "" })} searchable />
-          <NumberInput {...below} label={t("Rows a day each")} description={t("The most one person does in a day.")} min={1} max={200} value={r.perDay} onChange={(v) => set({ perDay: typeof v === "number" ? v : 8 })} />
-        </Settings>
-      </Section>
-      <Section title={t("A cap a day")} hint={t("Optional. For example at most 2 new leads a day, so existing customers still get visits.")}>
-        <div className="grid items-start gap-3 sm:grid-cols-3">
-          <NumberInput {...below} label={t("At most")} description={t("0 has no cap.")} min={0} max={200} value={r.capPerDay} onChange={(v) => set({ capPerDay: typeof v === "number" ? v : 0 })} />
-          <Select {...below} label={t("Rows where")} description={t("The column to look at.")} placeholder={t("Pick a column")} clearable disabled={!r.capPerDay} data={pick(all)} value={r.capColumn || null} onChange={(v) => set({ capColumn: v ?? "" })} searchable />
-          <TextInput {...below} label={t("Is")} description={t("The value they have, such as lead.")} disabled={!r.capPerDay} value={r.capValue} onChange={(e) => set({ capValue: e.currentTarget.value })} />
-        </div>
-      </Section>
-      <Section title={t("The shortest drive")} hint={t("With each row's place, every day becomes a route: the order to go in, when each stop is reached, and the km driven.")}>
-        <Switch label={t("Plan each day as a route")} checked={r.route} onChange={(e) => route(e.currentTarget.checked)} />
+    <Section icon={IconCar} title={t("Shortest drive")} need={need} says={!r.route ? t("Off") : need ? t("Pick the columns with each row's place") : r.minutesColumn ? t("On, time at each stop from {name}", { name: r.minutesColumn }) : minutes === 1 ? t("On, 1 minute at each stop") : t("On, {n} minutes at each stop", { n: minutes })}>
+      <Stack gap="md">
+        <Switch label={t("Plan each day as a route")} description={t("The order to go in, when each stop is reached, and the km driven.")} checked={r.route} onChange={(e) => route(e.currentTarget.checked)} />
         {r.route && (
-          <Settings>
-            <Select {...below} label={t("Latitude")} description={t("Each row's latitude, such as -6.2.")} data={pick(all)} value={r.lat || null} onChange={(v) => set({ lat: v ?? "" })} searchable required />
-            <Select {...below} label={t("Longitude")} description={t("Each row's longitude, such as 106.8.")} data={pick(all)} value={r.lon || null} onChange={(v) => set({ lon: v ?? "" })} searchable required />
-            <NumberInput {...below} label={t("Minutes at each stop")} description={t("Used when a row doesn't say.")} min={1} max={600} value={r.minutes || 30} onChange={(v) => set({ minutes: typeof v === "number" ? v : 30 })} />
-            <Select {...below} label={t("Minutes from a column")} description={t("Optional: how long each row takes.")} placeholder={t("The same for every stop")} clearable data={pick(all)} value={r.minutesColumn || null} onChange={(v) => set({ minutesColumn: v ?? "" })} searchable />
-            <Select {...below} label={t("Opens at")} description={t("Optional: a column with times such as 09:00.")} placeholder={t("Open all day")} clearable data={pick(all)} value={r.opens || null} onChange={(v) => set({ opens: v ?? "" })} searchable />
-            <Select {...below} label={t("Closes at")} description={t("Optional: a column with times such as 17:00.")} placeholder={t("Open all day")} clearable data={pick(all)} value={r.closes || null} onChange={(v) => set({ closes: v ?? "" })} searchable />
-            <NumberInput {...below} label={t("Average speed, km/h")} description={t("Empty uses 30 km/h, a city's speed.")} min={0} max={150} value={r.speedKmh || ""} onChange={(v) => set({ speedKmh: typeof v === "number" ? v : 0 })} />
-            <div />
-          </Settings>
+          <Two>
+            <Col label={t("Latitude")} value={r.lat} data={all} onChange={(lat) => set({ lat })} required />
+            <Col label={t("Longitude")} value={r.lon} data={all} onChange={(lon) => set({ lon })} required />
+            <NumberInput {...below} label={t("Minutes at each stop")} description={t("Used when a row doesn't say.")} min={1} max={600} value={minutes} onChange={(v) => set({ minutes: num(v, 30) })} />
+            <Col label={t("Minutes from a column")} placeholder={t("The same for every stop")} value={r.minutesColumn} data={all} onChange={(minutesColumn) => set({ minutesColumn })} />
+            <Col label={t("Opens at")} hint={t("A column with times such as 09:00.")} placeholder={t("Open all day")} value={r.opens} data={all} onChange={(opens) => set({ opens })} />
+            <Col label={t("Closes at")} hint={t("A column with times such as 17:00.")} placeholder={t("Open all day")} value={r.closes} data={all} onChange={(closes) => set({ closes })} />
+            <NumberInput {...below} label={t("Average speed, km/h")} description={t("Empty uses 30 km/h, a city's speed.")} min={0} max={150} value={r.speedKmh || ""} onChange={(v) => set({ speedKmh: num(v) })} />
+          </Two>
         )}
-        {r.route && fromList && info.columns.length > 0 && (
-          <Card withBorder radius="md" padding="md">
-            <Text fw={650}>{t("Where each person starts the day")}</Text>
-            <Text size="sm" c="dimmed" mb="sm">{t("From your list of people. Empty starts each person's day in the middle of their own rows.")}</Text>
-            <Settings>
-              {startCol(t("Starts at latitude"), t("Where each person's day starts."), "peopleLat", ["lat", "latitude", "start_lat", "start_latitude"])}
-              {startCol(t("Longitude"), t("Where each person's day starts."), "peopleLon", ["lon", "lng", "long", "longitude", "start_lon", "start_longitude"])}
-              {startCol(t("Works from"), t("Optional: when their day starts, such as 08:00."), "peopleStart", ["start", "starts", "start_time", "from"])}
-              {startCol(t("Works until"), t("Optional: when their day ends, such as 17:00."), "peopleEnd", ["end", "ends", "end_time", "finish", "until"])}
-            </Settings>
-          </Card>
-        )}
-      </Section>
-    </Stack>
+      </Stack>
+    </Section>
   );
 }

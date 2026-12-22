@@ -1,5 +1,5 @@
-import { ActionIcon, Button, Group, Menu, NumberInput, Paper, Select, Stack, Text, TextInput, Tooltip } from "@mantine/core";
-import { IconPlus, IconSparkles, IconTrash } from "@tabler/icons-react";
+import { ActionIcon, Button, Group, Menu, NumberInput, Select, Stack, Text, TextInput, Tooltip } from "@mantine/core";
+import { IconPlus, IconSparkles, IconX } from "@tabler/icons-react";
 import { useRef } from "react";
 
 import { t } from "../i18n";
@@ -96,19 +96,21 @@ export function SayEditor({ lines, onChange, withUsual, km }: Props) {
   return (
     <Stack gap="sm">
       {lines.map((l, i) => (
-        <Paper key={i} withBorder radius="md" p="sm">
-          <Group gap="xs" align="flex-end" wrap="wrap">
-            <Text size="sm" fw={600} pb={8}>{i === 0 ? t("When") : t("Else when")}</Text>
-            <Select aria-label={t("When")} data={whats} value={l.what || "always"} w={250} allowDeselect={false}
+        <div key={i} className="soft">
+          <Group justify="space-between" wrap="nowrap" mb={4}>
+            <Text size="sm" fw={600}>{i === 0 ? t("When") : t("Else when")}</Text>
+            <Tooltip label={t("Remove this line")}>
+              <ActionIcon variant="subtle" color="gray" aria-label={t("Remove this line")} onClick={() => onChange(lines.filter((_, j) => j !== i))}><IconX size={15} /></ActionIcon>
+            </Tooltip>
+          </Group>
+          <Group gap="xs" wrap="wrap">
+            <Select aria-label={t("When")} data={whats} value={l.what || "always"} className="min-w-[180px] flex-[2]" allowDeselect={false}
               onChange={(x) => set(i, { what: x ?? "always", op: x === "always" ? "" : l.op || "at_least", value: x === "share" && !l.value ? 80 : l.value })} />
             {l.what !== "always" && l.what !== "" && <>
-              <Select aria-label={t("Compared how")} data={ops} value={l.op || "at_least"} w={140} allowDeselect={false} onChange={(x) => set(i, { op: x ?? "at_least" })} />
-              <NumberInput aria-label={t("Value")} value={l.value} min={0} max={l.what === "share" ? 100 : undefined} suffix={l.what === "share" ? "%" : undefined} w={110}
+              <Select aria-label={t("Compared how")} data={ops} value={l.op || "at_least"} className="min-w-[110px] flex-1" allowDeselect={false} onChange={(x) => set(i, { op: x ?? "at_least" })} />
+              <NumberInput aria-label={t("Value")} value={l.value} min={0} max={l.what === "share" ? 100 : undefined} suffix={l.what === "share" ? "%" : undefined} className="min-w-[80px] flex-1"
                 onChange={(v) => set(i, { value: typeof v === "number" ? v : 0 })} />
             </>}
-            <Tooltip label={t("Remove this line")}>
-              <ActionIcon variant="subtle" color="gray" mb={4} ml="auto" aria-label={t("Remove this line")} onClick={() => onChange(lines.filter((_, j) => j !== i))}><IconTrash size={16} /></ActionIcon>
-            </Tooltip>
           </Group>
           <TextInput mt="xs" label={t("Say")} value={l.text} ref={(el) => { inputs.current[i] = el; }}
             placeholder={t("Write it in any language, such as: {have} of {of} stores near you buy {item}.")}
@@ -119,7 +121,7 @@ export function SayEditor({ lines, onChange, withUsual, km }: Props) {
               <Button key={v.tag} size="compact-xs" variant="light" radius="xl" onClick={() => put(i, v.tag)}>{v.label}</Button>
             ))}
           </Group>
-        </Paper>
+        </div>
       ))}
       <Group gap="xs">
         <Button size="xs" variant="light" leftSection={<IconPlus size={14} />} onClick={() => onChange([...lines, { what: lines.length ? "always" : "share", op: lines.length ? "" : "at_least", value: lines.length ? 0 : 80, text: "" }])}>
@@ -137,10 +139,10 @@ export function SayEditor({ lines, onChange, withUsual, km }: Props) {
         </Menu>
       </Group>
       {lines.length > 0 && (
-        <Paper radius="md" p="sm" bg="var(--mantine-color-default-hover)">
+        <div className="soft">
           <Text size="xs" c="dimmed">{t("For example, when 8 of 10 have cheese:")}</Text>
           <Text size="sm">{shown || t("No line holds, so the card shows the usual wording.")}</Text>
-        </Paper>
+        </div>
       )}
     </Stack>
   );
