@@ -1,7 +1,7 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Code, Group, List, Loader, Modal, Pagination, ScrollArea, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from "@mantine/core";
+import { Alert, Badge, Button, Card, Code, CopyButton, Group, List, Loader, Modal, Pagination, ScrollArea, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconRefresh, IconTrash } from "@tabler/icons-react";
+import { IconAlertCircle, IconCheck, IconCopy, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { keepPreviousData, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -54,10 +54,10 @@ function DatasetPage() {
       )}
     >
       {refresh.error && <Alert color="red" icon={<IconAlertCircle />}>{message(refresh.error)}</Alert>}
-      <SimpleGrid cols={{ base: 1, md: 2 }}>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Source d={d} madeFrom={data.madeFromQueries} madeFromDriver={data.madeFromDriver} />
         <UsedBy d={d} uses={data.uses} />
-      </SimpleGrid>
+      </div>
       <Inside d={d} />
       <Card withBorder radius="lg" padding="lg">
         <Group justify="space-between" wrap="wrap">
@@ -76,23 +76,25 @@ function DatasetPage() {
 // Source says where the rows came from and, for a database or storage,
 // that they are a copy as it was when last read.
 function Source({ d, madeFrom, madeFromDriver }: { d: Dataset; madeFrom: SourceQuery[]; madeFromDriver: string }) {
-  const rows: [string, ReactNode][] = [];
-  const code = (q: string) => <Code block className="whitespace-pre-wrap break-words">{q}</Code>;
+  // Short facts sit side by side; queries get their own full-width blocks
+  // below, so a long one never squeezes into a narrow column.
+  const facts: [string, ReactNode][] = [];
+  const queries: [string, string][] = [];
   if (d.origin === "query") {
-    rows.push([t("Database"), d.driver]);
-    rows.push([t("Query"), code(d.query)]);
+    facts.push([t("Database"), d.driver]);
+    queries.push([t("Query"), d.query]);
   } else if (madeFrom.length > 0) {
     // An order forecast or a model from a history made these rows from
     // what its queries gave.
-    rows.push([t("Database"), madeFromDriver]);
-    for (const q of madeFrom) rows.push([sourceQueryLabel(q), code(q.query)]);
+    facts.push([t("Database"), madeFromDriver]);
+    for (const q of madeFrom) queries.push([sourceQueryLabel(q), q.query]);
   } else if (d.origin === "storage" && d.storage) {
-    rows.push([t("Bucket"), d.storage.bucket]);
-    rows.push([t("Path"), d.storage.path || t("The whole bucket")]);
+    facts.push([t("Bucket"), d.storage.bucket]);
+    facts.push([t("Path"), d.storage.path || t("The whole bucket")]);
   }
-  if (fromSource(d)) rows.push([t("Last read"), d.refreshTime ? ago(d.refreshTime) : ago(d.createTime)]);
-  if (d.target) rows.push([t("Answer column"), d.target]);
-  if (d.skipped > 0n) rows.push([t("Left out"), t("{rows} with no answer or a missing photo", { rows: count(d.skipped, "row") })]);
+  if (fromSource(d)) facts.push([t("Last read"), d.refreshTime ? ago(d.refreshTime) : ago(d.createTime)]);
+  if (d.target) facts.push([t("Answer column"), d.target]);
+  if (d.skipped > 0n) facts.push([t("Left out"), t("{rows} with no answer or a missing photo", { rows: count(d.skipped, "row") })]);
   const intro =
     d.origin === "query" ? t("These rows are a copy of what the query gave when it was last read. The database may have changed since: read it again to bring them up to date. Models that learned from them only change when they learn again.")
     : d.origin === "storage" ? t("These rows are a copy of the files as they were when last read. Read them again to pick up changes.")
@@ -104,15 +106,54 @@ function Source({ d, madeFrom, madeFromDriver }: { d: Dataset; madeFrom: SourceQ
   return (
     <Card withBorder radius="lg" padding="lg">
       <Text fw={700}>{t("Where it comes from")}</Text>
-      <Text size="sm" c="dimmed" mb={rows.length ? "sm" : 0}>{intro}</Text>
-      {rows.length > 0 && (
-        <Table variant="vertical" withRowBorders={false} verticalSpacing={6}>
-          <Table.Tbody>
-            {rows.map(([k, v], i) => <Table.Tr key={i}><Table.Th w={130} fw={500} c="dimmed">{k}</Table.Th><Table.Td className="break-words">{v}</Table.Td></Table.Tr>)}
-          </Table.Tbody>
-        </Table>
+      <Text size="sm" c="dimmed">{intro}</Text>
+      {facts.length > 0 && (
+        <SimpleGrid cols={{ base: 2, sm: Math.min(4, facts.length) }} spacing="md" verticalSpacing="sm" mt="md">
+          {facts.map(([k, v], i) => (
+            <div key={i} className="min-w-0">
+              <Text size="xs" c="dimmed">{k}</Text>
+              <Text size="sm" fw={500} className="break-words">{v}</Text>
+            </div>
+          ))}
+        </SimpleGrid>
+      )}
+      {queries.length > 0 && (
+        <Stack gap="md" mt="md">
+          {queries.map(([label, q], i) => <QueryBlock key={i} label={label} query={q} />)}
+        </Stack>
       )}
     </Card>
+  );
+}
+
+// QueryBlock shows one query as written, with its own line breaks and a
+// sideways scroll instead of wrapping. A long one starts folded.
+function QueryBlock({ label, query }: { label: string; query: string }) {
+  const text = query.trim();
+  const lines = text.split("\n").length;
+  const long = lines > 12;
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="min-w-0">
+      <Group justify="space-between" gap="xs" mb={6} wrap="nowrap">
+        <Text size="xs" c="dimmed">{label}</Text>
+        <Group gap={4} wrap="nowrap">
+          {long && (
+            <Button size="compact-xs" variant="subtle" color="gray" onClick={() => setOpen(!open)}>
+              {open ? t("Show less") : t("Show all {n} lines", { n: lines })}
+            </Button>
+          )}
+          <CopyButton value={text}>
+            {({ copied, copy }) => (
+              <Button size="compact-xs" variant="subtle" color="gray" leftSection={copied ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={copy}>
+                {copied ? t("Copied") : t("Copy")}
+              </Button>
+            )}
+          </CopyButton>
+        </Group>
+      </Group>
+      <Code block fz="xs" className="whitespace-pre" style={{ maxHeight: long && !open ? 260 : undefined, overflow: "auto", lineHeight: 1.6, border: "1px solid var(--mimir-line)" }}>{text}</Code>
+    </div>
   );
 }
 
@@ -133,7 +174,7 @@ function UsedBy({ d, uses }: { d: Dataset; uses: DatasetUse[] }) {
   return (
     <Card withBorder radius="lg" padding="lg">
       <Text fw={700}>{t("Used by")}</Text>
-      <Text size="sm" c="dimmed" mb="sm">{uses.length === 0
+      <Text size="sm" c="dimmed" mb={uses.length ? "sm" : 0}>{uses.length === 0
         ? (madeByMimir(d) ? t("Nothing uses it any more, so it can go.") : t("Nothing uses it yet. Pick it when you teach a model, build a solution or score a list."))
         : t("These read it now, or learned from it.")}</Text>
       <Stack gap="sm">
