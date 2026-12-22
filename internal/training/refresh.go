@@ -44,6 +44,29 @@ func Refresh(ctx context.Context, st *store.Store, d store.Dataset) (store.Datas
 	return st.RefreshDataset(ctx, d, b)
 }
 
+// Requery reads the rows of query dataset d from another query, or
+// another path in its bucket, and stores them as a new dataset named
+// name, with d's connection, answer column and column kinds. d is left
+// as it is, for the models and runs that learned from it. The rows are
+// checked as Refresh checks them, so a query without the answer column
+// stores nothing.
+func Requery(ctx context.Context, st *store.Store, d store.Dataset, query, name string) (store.Dataset, error) {
+	nd := store.Dataset{
+		Name: name, Kind: d.Kind, Target: d.Target, Columns: d.Columns, TeamID: d.TeamID,
+		Driver: d.Driver, DSN: d.DSN, ConnectionID: d.ConnectionID, Query: query,
+	}
+	b, err := fetch(ctx, st, nd)
+	if err != nil {
+		return d, err
+	}
+	t, err := ParseTable(bytes.NewReader(b), nd.Target, Source{Columns: d.Columns}.Hints())
+	if err != nil {
+		return d, err
+	}
+	t.Describe(&nd)
+	return st.CreateDataset(ctx, nd, b)
+}
+
 func fetch(ctx context.Context, st *store.Store, d store.Dataset) ([]byte, error) {
 	if d.Driver == s3source.Driver {
 		c, err := s3source.Parse(d.DSN)

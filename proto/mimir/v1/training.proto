@@ -96,6 +96,9 @@ message RenewExamplesRequest {
   FileUse use = 4;
   // check_only says what changed without storing anything.
   bool check_only = 5;
+  // fresh learns from scratch instead of carrying on from the model, as
+  // in ModelService.TeachAgain.
+  bool fresh = 6;
 }
 
 // RenewCheck says what changed between the examples a model learned from
@@ -207,6 +210,16 @@ message ListExampleFilesResponse {
   // kind is the examples' kind, for the file types the dialog asks for.
   DatasetKind kind = 5;
   Renewal renewal = 6;
+  // query is the database query, or the path in the bucket, the model
+  // reads its rows from now, for a model taught from a database or
+  // storage; set only for people who may change it
+  // (ModelService.TeachAgain).
+  string query = 7;
+  // connection_id is the saved connection the query runs on; "" when it
+  // was typed in.
+  string connection_id = 8;
+  // answer_column is the column the model learns to answer.
+  string answer_column = 9;
 }
 
 message SetRenewalRequest {

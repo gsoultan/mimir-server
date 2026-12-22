@@ -48,6 +48,10 @@ service ModelService {
   // UseModelVersion makes one of a model's versions the one that answers,
   // such as to go back to an earlier one. The model keeps its id.
   rpc UseModelVersion(UseModelVersionRequest) returns (UseModelVersionResponse);
+  // DeleteModelVersion deletes one of a model's versions, such as one
+  // taught from wrong examples. The version answering now, and the one
+  // being tried, can't be deleted.
+  rpc DeleteModelVersion(DeleteModelVersionRequest) returns (DeleteModelVersionResponse);
   // GetModelQuality says how a model does in use: its answers each day,
   // the feedback apps sent on them (PredictService.SendFeedback) and how
   // many of those it got right, and whether the questions it is asked
@@ -130,9 +134,11 @@ service ModelService {
   // TeachAgain teaches a model that reads its examples from a database or
   // from storage again now, as keep learning does on its schedule: it
   // fetches the rows again and queues a pass that continues from the
-  // model and goes live only if it does at least as well. A model taught
-  // from an uploaded file learns again from a newer file, with
-  // DatasetService.RenewExamples.
+  // model and goes live only if it does at least as well. It can read
+  // from a changed query or storage path instead, and learn from scratch
+  // instead of carrying on, for when the rows it learned from were wrong.
+  // A model taught from an uploaded file learns again from a newer file,
+  // with DatasetService.RenewExamples.
   rpc TeachAgain(TeachAgainRequest) returns (TeachAgainResponse);
 }
 
@@ -351,6 +357,16 @@ message SetModelCutoffResponse {
 
 message TeachAgainRequest {
   string model_id = 1;
+  // query, when set and different, is a new database query, or a new
+  // path in the bucket for a model that reads storage, to read the rows
+  // from from now on. Its rows need the same answer column. Changing it
+  // takes the permission to query databases.
+  string query = 2;
+  // fresh learns from scratch instead of carrying on from the model, for
+  // when the rows it learned from were wrong. The pass goes live even if
+  // it scores lower than the version answering now, whose score came
+  // from those rows; the earlier versions stay.
+  bool fresh = 3;
 }
 
 message TeachAgainResponse {
@@ -569,6 +585,13 @@ message UseModelVersionRequest {
 message UseModelVersionResponse {
   Model model = 1;
 }
+
+message DeleteModelVersionRequest {
+  string model_id = 1;
+  string version_id = 2;
+}
+
+message DeleteModelVersionResponse {}
 
 message SaveArchitectureRequest {
   // name is what workers run it under: lower case letters, digits and

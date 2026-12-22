@@ -167,7 +167,10 @@ type RenewExamplesRequest struct {
 	// setting, and replaces when that is to ask.
 	Use FileUse `protobuf:"varint,4,opt,name=use,proto3,enum=mimir.v1.FileUse" json:"use,omitempty"`
 	// check_only says what changed without storing anything.
-	CheckOnly     bool `protobuf:"varint,5,opt,name=check_only,json=checkOnly,proto3" json:"check_only,omitempty"`
+	CheckOnly bool `protobuf:"varint,5,opt,name=check_only,json=checkOnly,proto3" json:"check_only,omitempty"`
+	// fresh learns from scratch instead of carrying on from the model, as
+	// in ModelService.TeachAgain.
+	Fresh         bool `protobuf:"varint,6,opt,name=fresh,proto3" json:"fresh,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -233,6 +236,13 @@ func (x *RenewExamplesRequest) GetUse() FileUse {
 func (x *RenewExamplesRequest) GetCheckOnly() bool {
 	if x != nil {
 		return x.CheckOnly
+	}
+	return false
+}
+
+func (x *RenewExamplesRequest) GetFresh() bool {
+	if x != nil {
+		return x.Fresh
 	}
 	return false
 }
@@ -844,8 +854,18 @@ type ListExampleFilesResponse struct {
 	// taught here.
 	Source string `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
 	// kind is the examples' kind, for the file types the dialog asks for.
-	Kind          DatasetKind `protobuf:"varint,5,opt,name=kind,proto3,enum=mimir.v1.DatasetKind" json:"kind,omitempty"`
-	Renewal       *Renewal    `protobuf:"bytes,6,opt,name=renewal,proto3" json:"renewal,omitempty"`
+	Kind    DatasetKind `protobuf:"varint,5,opt,name=kind,proto3,enum=mimir.v1.DatasetKind" json:"kind,omitempty"`
+	Renewal *Renewal    `protobuf:"bytes,6,opt,name=renewal,proto3" json:"renewal,omitempty"`
+	// query is the database query, or the path in the bucket, the model
+	// reads its rows from now, for a model taught from a database or
+	// storage; set only for people who may change it
+	// (ModelService.TeachAgain).
+	Query string `protobuf:"bytes,7,opt,name=query,proto3" json:"query,omitempty"`
+	// connection_id is the saved connection the query runs on; "" when it
+	// was typed in.
+	ConnectionId string `protobuf:"bytes,8,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	// answer_column is the column the model learns to answer.
+	AnswerColumn  string `protobuf:"bytes,9,opt,name=answer_column,json=answerColumn,proto3" json:"answer_column,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -920,6 +940,27 @@ func (x *ListExampleFilesResponse) GetRenewal() *Renewal {
 		return x.Renewal
 	}
 	return nil
+}
+
+func (x *ListExampleFilesResponse) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *ListExampleFilesResponse) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return ""
+}
+
+func (x *ListExampleFilesResponse) GetAnswerColumn() string {
+	if x != nil {
+		return x.AnswerColumn
+	}
+	return ""
 }
 
 type SetRenewalRequest struct {
@@ -9093,14 +9134,15 @@ var File_mimir_v1_training_proto protoreflect.FileDescriptor
 
 const file_mimir_v1_training_proto_rawDesc = "" +
 	"\n" +
-	"\x17mimir/v1/training.proto\x12\bmimir.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14mimir/v1/model.proto\x1a\x16mimir/v1/profile.proto\x1a\x17mimir/v1/template.proto\"\xa6\x01\n" +
+	"\x17mimir/v1/training.proto\x12\bmimir.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14mimir/v1/model.proto\x1a\x16mimir/v1/profile.proto\x1a\x17mimir/v1/template.proto\"\xbc\x01\n" +
 	"\x14RenewExamplesRequest\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x12\n" +
 	"\x04file\x18\x02 \x01(\fR\x04file\x12\x1b\n" +
 	"\tfile_name\x18\x03 \x01(\tR\bfileName\x12#\n" +
 	"\x03use\x18\x04 \x01(\x0e2\x11.mimir.v1.FileUseR\x03use\x12\x1d\n" +
 	"\n" +
-	"check_only\x18\x05 \x01(\bR\tcheckOnly\"\xe1\x04\n" +
+	"check_only\x18\x05 \x01(\bR\tcheckOnly\x12\x14\n" +
+	"\x05fresh\x18\x06 \x01(\bR\x05fresh\"\xe1\x04\n" +
 	"\n" +
 	"RenewCheck\x12\x12\n" +
 	"\x04rows\x18\x01 \x01(\x03R\x04rows\x12#\n" +
@@ -9165,14 +9207,17 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x0eversion_number\x18\v \x01(\x05R\rversionNumber\x12\x12\n" +
 	"\x04live\x18\f \x01(\bR\x04live\x12\x1a\n" +
 	"\baccuracy\x18\r \x01(\x01R\baccuracy\x12\x12\n" +
-	"\x04note\x18\x0e \x01(\tR\x04note\"\xed\x01\n" +
+	"\x04note\x18\x0e \x01(\tR\x04note\"\xcd\x02\n" +
 	"\x18ListExampleFilesResponse\x12+\n" +
 	"\x05files\x18\x01 \x03(\v2\x15.mimir.v1.ExampleFileR\x05files\x12\x1c\n" +
 	"\trenewable\x18\x02 \x01(\bR\trenewable\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x16\n" +
 	"\x06source\x18\x04 \x01(\tR\x06source\x12)\n" +
 	"\x04kind\x18\x05 \x01(\x0e2\x15.mimir.v1.DatasetKindR\x04kind\x12+\n" +
-	"\arenewal\x18\x06 \x01(\v2\x11.mimir.v1.RenewalR\arenewal\"x\n" +
+	"\arenewal\x18\x06 \x01(\v2\x11.mimir.v1.RenewalR\arenewal\x12\x14\n" +
+	"\x05query\x18\a \x01(\tR\x05query\x12#\n" +
+	"\rconnection_id\x18\b \x01(\tR\fconnectionId\x12#\n" +
+	"\ranswer_column\x18\t \x01(\tR\fanswerColumn\"x\n" +
 	"\x11SetRenewalRequest\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12#\n" +
 	"\revery_seconds\x18\x02 \x01(\x03R\feverySeconds\x12#\n" +

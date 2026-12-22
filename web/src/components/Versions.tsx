@@ -1,7 +1,7 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Group, Modal, Select, Stack, Text } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Card, Group, Modal, Select, Stack, Text, Tooltip } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconArrowBackUp, IconFlask } from "@tabler/icons-react";
+import { IconAlertCircle, IconArrowBackUp, IconFlask, IconTrash } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -23,13 +23,22 @@ const from: Record<ModelVersionSource, string> = {
 };
 
 // Versions lists the weights a model has had, newest first, and lets
-// people put an earlier one back, or try one on part of the questions
-// first (trialable). The model keeps its id, so apps carry on.
+// people put an earlier one back, try one on part of the questions first
+// (trialable), or delete one they won't want again. The model keeps its id, so apps carry on.
 export function Versions({ model: m, number, canWrite, trialable }: { model: Model; number: boolean; canWrite: boolean; trialable: boolean }) {
   const queryClient = useQueryClient();
   const { data, error } = useQuery(modelVersions(m.id));
   const [picked, setPicked] = useState<ModelVersion>();
   const [trying, setTrying] = useState<ModelVersion>();
+  const [deleting, setDeleting] = useState<ModelVersion>();
+  const remove = useMutation(ModelService.method.deleteModelVersion, {
+    onSuccess: async () => {
+      const n = deleting?.number;
+      setDeleting(undefined);
+      await queryClient.invalidateQueries({ queryKey: allModelQueries });
+      notifications.show({ color: "teal", message: t("Version {n} is deleted.", { n }) });
+    },
+  });
   const newShare = useMutation(ModelService.method.setNewVersionShare, {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: allModelQueries });
@@ -83,6 +92,13 @@ export function Versions({ model: m, number, canWrite, trialable }: { model: Mod
                   <Button size="xs" variant="light" leftSection={<IconArrowBackUp size={14} />} onClick={() => setPicked(v)}>
                     {t("Use this one")}
                   </Button>
+                  {m.trial?.versionId !== v.id && (
+                    <Tooltip label={t("Delete version {number}", { number: v.number })} withArrow>
+                      <ActionIcon size={30} variant="subtle" color="red" aria-label={t("Delete version {number}", { number: v.number })} onClick={() => { remove.reset(); setDeleting(v); }}>
+                        <IconTrash size={16} />
+                      </ActionIcon>
+                    </Tooltip>
+                  )}
                 </Group>
               )}
             </Group>
@@ -106,6 +122,16 @@ export function Versions({ model: m, number, canWrite, trialable }: { model: Mod
         )}
 
         <TryVersion model={m} version={trying} onClose={() => setTrying(undefined)} />
+
+        <Modal opened={!!deleting} onClose={() => setDeleting(undefined)} title={t("Delete version {number}?", { number: deleting?.number })} centered>
+          <Text mb="xs">{t("Its weights are deleted for good, so you can't switch back to it. The version answering now doesn't change.")}</Text>
+          <Text size="sm" c="dimmed" mb="lg">{t("The rows it learned from stay under Datasets. Delete them there once nothing uses them.")}</Text>
+          {remove.error && <Alert color="red" mb="md" icon={<IconAlertCircle />}>{message(remove.error)}</Alert>}
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setDeleting(undefined)}>{t("Cancel")}</Button>
+            <Button color="red" leftSection={<IconTrash size={16} />} loading={remove.isPending} onClick={() => deleting && remove.mutate({ modelId: m.id, versionId: deleting.id })}>{t("Delete version {number}", { number: deleting?.number })}</Button>
+          </Group>
+        </Modal>
 
         <Modal opened={!!picked} onClose={() => setPicked(undefined)} title={t("Answer with version {number}?", { number: picked?.number })} centered>
           <Text mb="lg">

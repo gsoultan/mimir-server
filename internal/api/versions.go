@@ -85,6 +85,34 @@ func (s *Service) UseModelVersion(ctx context.Context, req *connect.Request[mimi
 	return connect.NewResponse(&mimirv1.UseModelVersionResponse{Model: toProto(m)}), nil
 }
 
+// DeleteModelVersion deletes a version the model doesn't answer with,
+// such as one taught from wrong examples.
+func (s *Service) DeleteModelVersion(ctx context.Context, req *connect.Request[mimirv1.DeleteModelVersionRequest]) (*connect.Response[mimirv1.DeleteModelVersionResponse], error) {
+	m, err := s.get(ctx, req.Msg.GetModelId())
+	if err != nil {
+		return nil, err
+	}
+	vid := req.Msg.GetVersionId()
+	if !store.ValidID(vid) {
+		return nil, versionNotFound(vid)
+	}
+	v, err := s.store.DeleteVersion(ctx, m.ID, vid)
+	switch {
+	case errors.Is(err, store.ErrVersionNotFound):
+		return nil, versionNotFound(vid)
+	case errors.Is(err, store.ErrNotFound):
+		return nil, notFound(m.ID)
+	case errors.Is(err, store.ErrVersionInUse):
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("The model answers with this version now, or is trying it on part of its questions. Put another version live, or stop the trial, before deleting it."))
+	case err != nil:
+		return nil, s.internal(ctx, err)
+	}
+	p, _ := auth.From(ctx)
+	s.audit(ctx, p.Actor(), "model.version_delete", m.Name, fmt.Sprintf("deleted version %d", v.Number))
+	s.log.InfoContext(ctx, "model version deleted", "model_id", m.ID, "version", v.Number)
+	return connect.NewResponse(&mimirv1.DeleteModelVersionResponse{}), nil
+}
+
 func versionNotFound(id string) error {
 	return connect.NewError(connect.CodeNotFound, fmt.Errorf("No version with id %q.", id))
 }

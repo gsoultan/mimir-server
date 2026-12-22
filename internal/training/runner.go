@@ -561,14 +561,15 @@ func (r *Runner) train(ctx context.Context, j store.Job) (modelID string, err er
 			return "", err
 		}
 	} else if j.BaseModelID != "" {
-		// A keep-learning pass continues from the model the chain made.
-		if base, err = r.st.Get(ctx, j.BaseModelID); err == nil {
+		// A keep-learning pass continues from the model the chain made,
+		// unless asked to learn from scratch: it still becomes a version.
+		if base, err = r.st.Get(ctx, j.BaseModelID); err == nil && !j.Fresh {
 			if task.BaseWeights, err = r.st.Weights(base.ID); err != nil {
 				return "", fmt.Errorf("couldn't read the model to continue from: %w", err)
 			}
 			bs := arch.Resolve(a, arch.Spec{InputShape: base.InputShape, Labels: base.Labels})
 			task.BaseLabels, task.BaseFeatures = bs.Labels, base.Features
-		} else {
+		} else if err != nil {
 			base = store.Model{} // deleted since; start fresh
 		}
 	} else if j.StartFrom != "" {
@@ -672,7 +673,11 @@ func (r *Runner) train(ctx context.Context, j store.Job) (modelID string, err er
 		// well, so apps never get a worse answer without someone choosing it.
 		// A worse pass is still kept as a version, for someone to choose.
 		live, note, kept := true, "Updated the model with what it learned from the latest examples.", ""
-		if res.Fresh {
+		switch {
+		case j.Fresh:
+			note = "Learned from scratch, as asked, and replaced the model."
+			kept = "Learned from scratch, as asked."
+		case res.Fresh:
 			note = "The columns or answers changed, so it learned from scratch and replaced the model."
 			kept = "Learned from scratch: the columns or answers changed."
 		}
@@ -680,12 +685,15 @@ func (r *Runner) train(ctx context.Context, j store.Job) (modelID string, err er
 		// answering now can read them: a newer file's rows aren't the
 		// ones its own score came from.
 		was, same := base.Accuracy, false
-		if !res.Fresh {
+		if !res.Fresh && !j.Fresh {
 			if acc, ok := r.scoreBase(ctx, j, a, task, base, d); ok {
 				was, same = acc, true
 			}
 		}
-		if m.Accuracy+1e-9 < was {
+		// A pass asked to start over replaces examples that were wrong,
+		// so the version answering now scored on wrong rows: its score
+		// can't hold the pass back. Test questions still can.
+		if !j.Fresh && m.Accuracy+1e-9 < was {
 			live = false
 			if same {
 				note = fmt.Sprintf("Kept the previous version: on the same examples kept aside it got %.0f%% right, this pass %.0f%%.", was*100, m.Accuracy*100)

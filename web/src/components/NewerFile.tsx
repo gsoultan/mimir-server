@@ -1,5 +1,5 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Group, Loader, Modal, Radio, SegmentedControl, Stack, Text } from "@mantine/core";
+import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Modal, Radio, SegmentedControl, Stack, Text } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -99,6 +99,7 @@ export function RenewDialog({ model: m, kind, opened, onClose }: { model: Model;
   const navigate = useNavigate();
   const [file, setFile] = useState<{ name: string; bytes: Uint8Array; size: number }>();
   const [use, setUse] = useState<FileUse>(FileUse.UNSPECIFIED);
+  const [fresh, setFresh] = useState(false);
   const [pickError, setPickError] = useState("");
   const check = useMutation(DatasetService.method.renewExamples);
   const send = useMutation(DatasetService.method.renewExamples, {
@@ -114,7 +115,7 @@ export function RenewDialog({ model: m, kind, opened, onClose }: { model: Model;
       if (res.job) await navigate({ to: "/training/$id", params: { id: res.job.id } });
     },
   });
-  const close = () => { setFile(undefined); setUse(FileUse.UNSPECIFIED); setPickError(""); check.reset(); send.reset(); onClose(); };
+  const close = () => { setFile(undefined); setUse(FileUse.UNSPECIFIED); setFresh(false); setPickError(""); check.reset(); send.reset(); onClose(); };
   const zip = archive(kind);
 
   const run = (bytes: Uint8Array, name: string, u: FileUse) => check.mutate({ modelId: m.id, file: bytes, fileName: name, use: u, checkOnly: true });
@@ -201,8 +202,16 @@ export function RenewDialog({ model: m, kind, opened, onClose }: { model: Model;
               )}
             </div>
             {c.dataCheck && c.dataCheck.notes.some((n) => n.level !== "ok") && <DataCheck check={c.dataCheck} photos={zip && kind !== DatasetKind.SOUNDS} sounds={kind === DatasetKind.SOUNDS} />}
+            <Checkbox
+              checked={fresh}
+              onChange={(e) => setFresh(e.currentTarget.checked)}
+              label={t("Start from scratch")}
+              description={t("For when the examples it learned from were wrong: it forgets what it learned instead of carrying on.")}
+            />
             <Alert color="blue" variant="light" icon={<IconShieldCheck />}>
-              {c.relearns
+              {fresh
+                ? t("It learns from {n} examples from scratch, on the same settings as before. It doesn't have to score as well as the version answering now, as that score came from the old examples. Earlier versions stay under Versions, where you can switch back or delete them.", { n: c.learnRows.toLocaleString() })
+                : c.relearns
                 ? t("It learns from {n} examples from scratch, on the same settings as before. It goes live only if it does at least as well as the version answering now; otherwise it's kept as a version you can choose.", { n: c.learnRows.toLocaleString() })
                 : t("It carries on from the model as it is now, with {n} examples and the same settings. Both the version answering now and the new pass are scored on the same examples kept aside, and the new one goes live only if it does at least as well. Otherwise it's kept as a version you can choose.", { n: c.learnRows.toLocaleString() })}
             </Alert>
@@ -214,7 +223,7 @@ export function RenewDialog({ model: m, kind, opened, onClose }: { model: Model;
             leftSection={<IconFileUpload size={18} />}
             disabled={!file || !c || check.isPending}
             loading={send.isPending}
-            onClick={() => file && send.mutate({ modelId: m.id, file: file.bytes, fileName: file.name, use: chosen })}
+            onClick={() => file && send.mutate({ modelId: m.id, file: file.bytes, fileName: file.name, use: chosen, fresh })}
           >
             {t("Keep learning from it")}
           </Button>
@@ -268,18 +277,8 @@ export function WhereItLearns({ model: m, number, canWrite }: { model: Model; nu
   const { data } = useQuery(exampleFiles(m.id));
   const [open, setOpen] = useState(false);
   if (!data) return null;
-  if (!data.renewable) {
-    if (data.source !== "database" && data.source !== "storage") return null;
-    return (
-      <Card withBorder padding="lg">
-        <Text fw={700} mb={4}>{t("Where it learns from")}</Text>
-        <Text size="sm" c="dimmed">
-          {data.source === "database" ? t("A database query. It fetches new rows by itself when keep learning is on.") : t("Files in storage. It reads them again by itself when keep learning is on.")}{" "}
-          {m.jobId && <Link to="/training/$id" params={{ id: m.jobId }}>{t("Change how often")}</Link>}
-        </Text>
-      </Card>
-    );
-  }
+  // A database or storage has its own card, WhereItReads.
+  if (!data.renewable) return null;
   const files = data.files;
   const d = due(data.renewal);
   const every = data.renewal?.everySeconds ?? 0n;
