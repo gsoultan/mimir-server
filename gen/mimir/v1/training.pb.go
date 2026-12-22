@@ -4721,7 +4721,10 @@ type Job struct {
 	StartFromModelId string `protobuf:"bytes,32,opt,name=start_from_model_id,json=startFromModelId,proto3" json:"start_from_model_id,omitempty"`
 	// file is the newer file this pass learns from, when someone renewed
 	// the model's examples (RenewExamples). Set by GetJob.
-	File          *ExampleFile `protobuf:"bytes,33,opt,name=file,proto3" json:"file,omitempty"`
+	File *ExampleFile `protobuf:"bytes,33,opt,name=file,proto3" json:"file,omitempty"`
+	// forecast_id is the order forecast or model from orders that started
+	// the run, so its runs list under it; "" for any other run.
+	ForecastId    string `protobuf:"bytes,34,opt,name=forecast_id,json=forecastId,proto3" json:"forecast_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4985,6 +4988,13 @@ func (x *Job) GetFile() *ExampleFile {
 		return x.File
 	}
 	return nil
+}
+
+func (x *Job) GetForecastId() string {
+	if x != nil {
+		return x.ForecastId
+	}
+	return ""
 }
 
 // RunReport scores a finished run's model for its kind of answer. Which
@@ -9500,7 +9510,7 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\baccuracy\x18\x03 \x01(\x01R\baccuracy\x12\x19\n" +
 	"\bval_loss\x18\x04 \x01(\x01R\avalLoss\x12'\n" +
 	"\x0fduration_millis\x18\x05 \x01(\x03R\x0edurationMillis\x12#\n" +
-	"\rtypical_error\x18\x06 \x01(\x01R\ftypicalError\"\xc5\t\n" +
+	"\rtypical_error\x18\x06 \x01(\x01R\ftypicalError\"\xe6\t\n" +
 	"\x03Job\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -9542,7 +9552,9 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"check_note\x18\x1e \x01(\tR\tcheckNote\x12+\n" +
 	"\x06report\x18\x1f \x01(\v2\x13.mimir.v1.RunReportR\x06report\x12-\n" +
 	"\x13start_from_model_id\x18  \x01(\tR\x10startFromModelId\x12)\n" +
-	"\x04file\x18! \x01(\v2\x15.mimir.v1.ExampleFileR\x04file\"\xc3\x0e\n" +
+	"\x04file\x18! \x01(\v2\x15.mimir.v1.ExampleFileR\x04file\x12\x1f\n" +
+	"\vforecast_id\x18\" \x01(\tR\n" +
+	"forecastId\"\xc3\x0e\n" +
 	"\tRunReport\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1a\n" +
 	"\bexamples\x18\x02 \x01(\x03R\bexamples\x12\x1f\n" +

@@ -91,6 +91,9 @@ type TrainingJob struct {
 	// run's model again on parts of its examples and makes no model.
 	// Studies aren't listed among the runs.
 	StudyOf string
+	// ForecastID is the order forecast or model from orders that started
+	// this run, so its runs list under it; "" for any other run.
+	ForecastID string
 }
 
 // Aggregates: how many runs wait for each worker.
@@ -133,6 +136,7 @@ func (j *TrainingJob) Schema(t *storm.Table) {
 	t.Col(&j.CheckNote).Default("''")
 	t.Col(&j.Report).Default("'{}'")
 	t.Col(&j.StudyOf).Default("''").Immutable().NoIndex()
+	t.Col(&j.ForecastID).Default("''").Immutable().NoIndex()
 	// A run's studies, newest first. Partial: most runs are not studies.
 	t.Index(&j.StudyOf, storm.Desc(&j.CreateTime), storm.Desc(&j.ID)).Where(storm.RawSQL(`study_of <> ''`))
 	// A team's runs, newest first; also the team key's index.

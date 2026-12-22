@@ -914,6 +914,9 @@ message Job {
   // file is the newer file this pass learns from, when someone renewed
   // the model's examples (RenewExamples). Set by GetJob.
   ExampleFile file = 33;
+  // forecast_id is the order forecast or model from orders that started
+  // the run, so its runs list under it; "" for any other run.
+  string forecast_id = 34;
 }
 
 // RunReport scores a finished run's model for its kind of answer. Which
