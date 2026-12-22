@@ -1,5 +1,5 @@
 import { Badge, Card, Group, SimpleGrid, Text, ThemeIcon, Title } from "@mantine/core";
-import { IconArrowRight, IconChartLine, IconFileText, IconMessageQuestion, IconRoute, IconSparkles, type Icon } from "@tabler/icons-react";
+import { IconArrowRight, IconFileText, IconMessageQuestion, IconSparkles, type Icon } from "@tabler/icons-react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
@@ -17,7 +17,6 @@ export const Route = createFileRoute("/_app/solutions/new")({
 function NewSolution() {
   const { data: models } = useSuspenseQuery(listModels);
   const language = models.models.some((m) => m.language);
-  const forecasting = models.models.some((m) => !m.language);
   const { data: me } = useSuspenseQuery(whoAmI);
   const canMake = me.permissions.includes("models.write");
   return (
@@ -39,19 +38,7 @@ function NewSolution() {
         </Card>
       )}
       <Title order={3} fz="lg">{t("Ready-made")}</Title>
-      <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
-        {canMake && (
-          <Link to="/visits/forecasts/new" className="text-inherit no-underline">
-            <ReadyCard icon={IconChartLine} title={t("Forecast orders")} kind={t("Sales")}
-              hint={t("Who will order in the coming days and how much, from your order history. It teaches two models and puts their answers together.")}
-              uses={t("Needs order history; visit plans and your own solutions can use it")} />
-          </Link>
-        )}
-        <Link to="/visits/new" className="text-inherit no-underline">
-          <ReadyCard icon={IconRoute} title={t("Plan visits")} kind={t("Sales")}
-            hint={t("A route for each salesperson: who to visit, in what order, each day.")}
-            uses={forecasting ? t("Uses an order forecast or any model that ranks customers") : t("Works from a priority column; a model makes it better")} />
-        </Link>
+      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
         <Link to="/documents" search={{ new: true }} className="text-inherit no-underline">
           <ReadyCard icon={IconFileText} title={t("Ask your documents")} kind={t("Any work")}
             hint={t("Questions answered from handbooks, policies and recordings, with the passages each answer came from.")}
