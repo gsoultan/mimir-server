@@ -62,7 +62,11 @@ func (f *fakeDB) Read(ctx context.Context, op, driver, dsn, query string, arg []
 		return "", nil, err
 	}
 	row := make([]string, 2) // reused, as dbsource does
-	for i := range f.n {
+	n := f.n
+	if query == "endless" {
+		n = 1 << 40 // a table far bigger than anyone reads whole
+	}
+	for i := range n {
 		row[0], row[1] = strconv.Itoa(i), strconv.Itoa(i*2)
 		if !add(row) {
 			f.stopped.Add(1)
@@ -129,7 +133,7 @@ func TestWorkerReadsRows(t *testing.T) {
 		}
 	}
 	// Fetch's limit stops the worker's query early.
-	r, err = dbsource.Fetch(context.Background(), dbsource.Remote, src("w1").JSON(), "SELECT", 10, nil)
+	r, err = dbsource.Fetch(context.Background(), dbsource.Remote, src("w1").JSON(), "endless", 10, nil)
 	if err != nil || len(r.Rows) != 10 {
 		t.Fatalf("%d rows, %v", len(r.Rows), err)
 	}
