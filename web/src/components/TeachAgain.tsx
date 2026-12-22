@@ -1,20 +1,22 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Anchor, Button, Card, Checkbox, Code, CopyButton, Group, Modal, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Anchor, Button, Card, Checkbox, Group, Modal, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconCheck, IconCode, IconCopy, IconFolder, IconPencil, IconRefresh } from "@tabler/icons-react";
+import { IconAlertCircle, IconPencil, IconRefresh } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { message } from "../api/client";
 import { ModelService, type Model } from "../api/gen/mimir/v1/model_pb";
 import type { ListExampleFilesResponse } from "../api/gen/mimir/v1/training_pb";
-import { allDatasetQueries, allModelQueries, allTrainingQueries, exampleFiles, listConnections } from "../api/queries";
+import { allDatasetQueries, allModelQueries, allTrainingQueries, exampleFiles, listVisitForecasts } from "../api/queries";
 import { t } from "../i18n";
+import { fromOrders } from "../lib/forecasts";
 import { RenewDialog } from "./NewerFile";
+import { ForecastQueries } from "./ForecastQueries";
 import { QueryEditor } from "./QueryBuilder";
-import { dialectName } from "./SqlEditor";
+import { QueryText } from "./QueryText";
 
 // TeachAgain is the model page's button to teach a model again with newer
 // examples. A model taught from an uploaded file asks for the newer file;
@@ -171,11 +173,28 @@ export function TeachAgainDialog({ model: m, data, opened, onClose, change = fal
 
 // WhereItReads is the model page's card for a model that reads a database
 // or storage: the query or path it reads, for people who may change it,
-// and a way to change it when it was wrong.
+// and a way to change it when it was wrong. A model taught from a history
+// or orders shows the queries behind those, and one whose rows can't be
+// changed says why.
 export function WhereItReads({ model: m, canWrite }: { model: Model; canWrite: boolean }) {
   const { data } = useQuery(exampleFiles(m.id));
   const [open, setOpen] = useState(false);
-  if (!data || data.renewable || (data.source !== "database" && data.source !== "storage")) return null;
+  const { data: forecasts } = useQuery(listVisitForecasts);
+  const f = forecasts?.forecasts.find((x) => x.chanceModelId === m.id || x.amountModelId === m.id);
+  if (f) return <ForecastQueries f={f} canWrite={canWrite} home />;
+  if (!data || !forecasts || data.renewable) return null;
+  // Each teaching of a model from a history or orders makes a new model
+  // with its name; an older one points to the one in use.
+  const now = data.source === "" ? forecasts.forecasts.find((x) => fromOrders(x) && x.name === m.name) : undefined;
+  const newest = now?.chanceModelId || now?.amountModelId;
+  if (data.source !== "database" && data.source !== "storage") return data.reason ? (
+    <Card withBorder padding="lg">
+      <Text fw={700} mb={4}>{t("Where it learns from")}</Text>
+      {newest
+        ? <Text size="sm" c="dimmed">{t("A newer model with this name was taught since, and solutions use that one. Its queries are changed there.")}{" "}<Link to="/models/$id" params={{ id: newest }}>{t("Open the newest model")}</Link></Text>
+        : <Text size="sm" c="dimmed">{data.reason}</Text>}
+    </Card>
+  ) : null;
   const storage = data.source === "storage";
   return (
     <Card withBorder padding="lg">
@@ -196,53 +215,5 @@ export function WhereItReads({ model: m, canWrite }: { model: Model; canWrite: b
       {data.query && <QueryText text={data.query} connectionId={data.connectionId} storage={storage} />}
       {open && <TeachAgainDialog model={m} data={data} opened={open} onClose={() => setOpen(false)} change />}
     </Card>
-  );
-}
-
-// QueryText shows the query or path a model reads, as the query builder
-// shows one: wrapped to the width, folded when long, and copyable.
-function QueryText({ text, connectionId, storage }: { text: string; connectionId: string; storage: boolean }) {
-  const conns = useQuery(listConnections);
-  const kind = conns.data?.connections.find((c) => c.id === connectionId)?.kind;
-  const [open, setOpen] = useState(false);
-  const [folds, setFolds] = useState(false);
-  const code = useRef<HTMLPreElement>(null);
-  const body = text.trim();
-  const lines = body.split("\n").length;
-  useLayoutEffect(() => {
-    const el = code.current;
-    if (el && !open) setFolds(el.scrollHeight > el.clientHeight + 1);
-  }, [body, open]);
-  return (
-    <div className="overflow-hidden rounded-xl border border-[var(--mimir-line)]">
-      <div className="flex items-center gap-2 py-2 pl-4 pr-2">
-        <Group gap={6} className="min-w-0 flex-1" wrap="wrap">
-          {storage
-            ? <><IconFolder size={16} className="opacity-70" /><Text size="xs" fw={650} c="dimmed">{t("Path in the bucket")}</Text></>
-            : <><IconCode size={16} className="opacity-70" /><Text size="xs" fw={650} c="dimmed">{t("SQL · {dialect}", { dialect: dialectName(kind) })}</Text>
-              <Text size="xs" c="dimmed">· {lines === 1 ? t("1 line") : t("{n} lines", { n: lines })}</Text></>}
-        </Group>
-        <CopyButton value={body}>
-          {({ copied, copy }) => (
-            <Button size="compact-sm" variant="subtle" color="gray" leftSection={copied ? <IconCheck size={14} /> : <IconCopy size={14} />} onClick={copy}>
-              {copied ? t("Copied") : t("Copy")}
-            </Button>
-          )}
-        </CopyButton>
-      </div>
-      <div className="q-peek !rounded-none">
-        <Code block ref={code} className="q-peek-code" style={open ? { maxHeight: "none", color: "var(--mantine-color-text)" } : { color: "var(--mantine-color-text)" }}>{body}</Code>
-        {folds && !open && (
-          <div className="q-peek-more">
-            <Button size="compact-xs" variant="subtle" onClick={() => setOpen(true)}>{t("Show it all")}</Button>
-          </div>
-        )}
-      </div>
-      {open && (
-        <Group justify="center" py={6}>
-          <Button size="compact-xs" variant="subtle" color="gray" onClick={() => setOpen(false)}>{t("Show less")}</Button>
-        </Group>
-      )}
-    </div>
   );
 }

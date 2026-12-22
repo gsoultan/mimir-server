@@ -2093,27 +2093,36 @@ const (
 	dName          uint64 = 1 << 0
 	dDsn           uint64 = 1 << 1
 	dConnectionID  uint64 = 1 << 2
-	dFindings      uint64 = 1 << 3
-	dChanceJobID   uint64 = 1 << 4
-	dAmountJobID   uint64 = 1 << 5
-	dChanceModelID uint64 = 1 << 6
-	dAmountModelID uint64 = 1 << 7
-	dError         uint64 = 1 << 8
-	dTaughtAt      uint64 = 1 << 9
-	dTeaches       uint64 = 1 << 10
-	dRepeatSeconds uint64 = 1 << 11
-	dNextRun       uint64 = 1 << 12
-	dHistoryMonths uint64 = 1 << 13
-	dProof         uint64 = 1 << 14
+	dOrdersQuery   uint64 = 1 << 3
+	dVisitsQuery   uint64 = 1 << 4
+	dPromosQuery   uint64 = 1 << 5
+	dDaysOffQuery  uint64 = 1 << 6
+	dFindings      uint64 = 1 << 7
+	dChanceJobID   uint64 = 1 << 8
+	dAmountJobID   uint64 = 1 << 9
+	dChanceModelID uint64 = 1 << 10
+	dAmountModelID uint64 = 1 << 11
+	dError         uint64 = 1 << 12
+	dTaughtAt      uint64 = 1 << 13
+	dTeaches       uint64 = 1 << 14
+	dRepeatSeconds uint64 = 1 << 15
+	dNextRun       uint64 = 1 << 16
+	dHistoryMonths uint64 = 1 << 17
+	dProof         uint64 = 1 << 18
+	dSpec          uint64 = 1 << 19
 )
 
-const nUpdatable = 15
+const nUpdatable = 20
 
 // setFrags is every assignment this table can make, lowered at build time.
 var setFrags = [nUpdatable]runtime.Frag{
 	{A: "\"name\" = $", B: ""},            // name
 	{A: "\"dsn\" = $", B: ""},             // dsn
 	{A: "\"connection_id\" = $", B: ""},   // connection_id
+	{A: "\"orders_query\" = $", B: ""},    // orders_query
+	{A: "\"visits_query\" = $", B: ""},    // visits_query
+	{A: "\"promos_query\" = $", B: ""},    // promos_query
+	{A: "\"days_off_query\" = $", B: ""},  // days_off_query
 	{A: "\"findings\" = $", B: ""},        // findings
 	{A: "\"chance_job_id\" = $", B: ""},   // chance_job_id
 	{A: "\"amount_job_id\" = $", B: ""},   // amount_job_id
@@ -2126,6 +2135,7 @@ var setFrags = [nUpdatable]runtime.Frag{
 	{A: "\"next_run\" = $", B: ""},        // next_run
 	{A: "\"history_months\" = $", B: ""},  // history_months
 	{A: "\"proof\" = $", B: ""},           // proof
+	{A: "\"spec\" = $", B: ""},            // spec
 }
 
 // exprFrags is the SERVER-side assignment each column may take instead
@@ -2135,6 +2145,10 @@ var exprFrags = [nUpdatable]runtime.Frag{
 	{},                                  // name has no server-side form
 	{},                                  // dsn has no server-side form
 	{},                                  // connection_id has no server-side form
+	{},                                  // orders_query has no server-side form
+	{},                                  // visits_query has no server-side form
+	{},                                  // promos_query has no server-side form
+	{},                                  // days_off_query has no server-side form
 	{},                                  // findings has no server-side form
 	{},                                  // chance_job_id has no server-side form
 	{},                                  // amount_job_id has no server-side form
@@ -2147,6 +2161,7 @@ var exprFrags = [nUpdatable]runtime.Frag{
 	{A: "\"next_run\" = now()", B: ""},                        // next_run = the database's clock
 	{A: "\"history_months\" = \"history_months\" + 1", B: ""}, // history_months = its own value plus one
 	{}, // proof has no server-side form
+	{}, // spec has no server-side form
 }
 
 // addFrags adds a bound amount to a counter's own value. A column set
@@ -2158,6 +2173,10 @@ var addFrags = [nUpdatable]runtime.Frag{
 	{}, // name cannot be added to
 	{}, // dsn cannot be added to
 	{}, // connection_id cannot be added to
+	{}, // orders_query cannot be added to
+	{}, // visits_query cannot be added to
+	{}, // promos_query cannot be added to
+	{}, // days_off_query cannot be added to
 	{}, // findings cannot be added to
 	{}, // chance_job_id cannot be added to
 	{}, // amount_job_id cannot be added to
@@ -2170,6 +2189,7 @@ var addFrags = [nUpdatable]runtime.Frag{
 	{}, // next_run cannot be added to
 	{A: "\"history_months\" = \"history_months\" + $", B: ""}, // history_months = its own value plus an amount
 	{}, // proof cannot be added to
+	{}, // spec cannot be added to
 }
 
 // pkFrags addresses one row.
@@ -2345,6 +2365,30 @@ func (m *Mut) SetConnectionID(v string) {
 	m.expr &^= dConnectionID
 }
 
+func (m *Mut) SetOrdersQuery(v string) {
+	m.row.OrdersQuery = v
+	m.dirty |= dOrdersQuery
+	m.expr &^= dOrdersQuery
+}
+
+func (m *Mut) SetVisitsQuery(v string) {
+	m.row.VisitsQuery = v
+	m.dirty |= dVisitsQuery
+	m.expr &^= dVisitsQuery
+}
+
+func (m *Mut) SetPromosQuery(v string) {
+	m.row.PromosQuery = v
+	m.dirty |= dPromosQuery
+	m.expr &^= dPromosQuery
+}
+
+func (m *Mut) SetDaysOffQuery(v string) {
+	m.row.DaysOffQuery = v
+	m.dirty |= dDaysOffQuery
+	m.expr &^= dDaysOffQuery
+}
+
 func (m *Mut) SetFindings(v runtime.JSON) {
 	m.row.Findings = v
 	m.dirty |= dFindings
@@ -2494,6 +2538,12 @@ func (m *Mut) SetProof(v runtime.JSON) {
 	m.row.Proof = v
 	m.dirty |= dProof
 	m.expr &^= dProof
+}
+
+func (m *Mut) SetSpec(v runtime.JSON) {
+	m.row.Spec = v
+	m.dirty |= dSpec
+	m.expr &^= dSpec
 }
 
 // Ins stages a new row, with a setter for every insertable column. A column
@@ -2828,7 +2878,7 @@ var conflictSpecs = []string{
 
 // assignable is the columns target i may overwrite, given the mask.
 func assignable(i uint8, mask uint64) []string {
-	set := make([]string, 0, 15)
+	set := make([]string, 0, 20)
 	for j, bit := range assignBits[i] {
 		if mask&(1<<bit) != 0 {
 			set = append(set, assignNames[i][j])
@@ -2841,11 +2891,11 @@ func assignable(i uint8, mask uint64) []string {
 // of each column it may overwrite. An empty row is a target whose key
 // covers every updatable column.
 var assignBits = [1][]uint8{
-	{2, 5, 6, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23},
+	{2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 29},
 }
 
 var assignNames = [1][]string{
-	{"name", "dsn", "connection_id", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof"},
+	{"name", "dsn", "connection_id", "orders_query", "visits_query", "promos_query", "days_off_query", "findings", "chance_job_id", "amount_job_id", "chance_model_id", "amount_model_id", "error", "taught_at", "teaches", "repeat_seconds", "next_run", "history_months", "proof", "spec"},
 }
 
 // OnConflictID upserts on the unique index over (id).
@@ -2904,6 +2954,10 @@ var assignFor = map[string]string{
 	"name":            "\"name\" = EXCLUDED.\"name\"",
 	"dsn":             "\"dsn\" = EXCLUDED.\"dsn\"",
 	"connection_id":   "\"connection_id\" = EXCLUDED.\"connection_id\"",
+	"orders_query":    "\"orders_query\" = EXCLUDED.\"orders_query\"",
+	"visits_query":    "\"visits_query\" = EXCLUDED.\"visits_query\"",
+	"promos_query":    "\"promos_query\" = EXCLUDED.\"promos_query\"",
+	"days_off_query":  "\"days_off_query\" = EXCLUDED.\"days_off_query\"",
 	"findings":        "\"findings\" = EXCLUDED.\"findings\"",
 	"chance_job_id":   "\"chance_job_id\" = EXCLUDED.\"chance_job_id\"",
 	"amount_job_id":   "\"amount_job_id\" = EXCLUDED.\"amount_job_id\"",
@@ -2916,6 +2970,7 @@ var assignFor = map[string]string{
 	"next_run":        "\"next_run\" = EXCLUDED.\"next_run\"",
 	"history_months":  "\"history_months\" = EXCLUDED.\"history_months\"",
 	"proof":           "\"proof\" = EXCLUDED.\"proof\"",
+	"spec":            "\"spec\" = EXCLUDED.\"spec\"",
 }
 
 func assignExcluded(c string) string { return assignFor[c] }
@@ -3448,29 +3503,39 @@ func (m Mut) updateArgs(args []any) []any {
 		case 2:
 			args = append(args, m.row.ConnectionID)
 		case 3:
-			args = append(args, m.row.Findings.OrNull())
+			args = append(args, m.row.OrdersQuery)
 		case 4:
-			args = append(args, m.row.ChanceJobID)
+			args = append(args, m.row.VisitsQuery)
 		case 5:
-			args = append(args, m.row.AmountJobID)
+			args = append(args, m.row.PromosQuery)
 		case 6:
-			args = append(args, m.row.ChanceModelID)
+			args = append(args, m.row.DaysOffQuery)
 		case 7:
-			args = append(args, m.row.AmountModelID)
+			args = append(args, m.row.Findings.OrNull())
 		case 8:
-			args = append(args, m.row.Error)
+			args = append(args, m.row.ChanceJobID)
 		case 9:
-			args = append(args, m.row.TaughtAt.Arg())
+			args = append(args, m.row.AmountJobID)
 		case 10:
-			args = append(args, m.row.Teaches)
+			args = append(args, m.row.ChanceModelID)
 		case 11:
-			args = append(args, m.row.RepeatSeconds)
+			args = append(args, m.row.AmountModelID)
 		case 12:
-			args = append(args, m.row.NextRun.Arg())
+			args = append(args, m.row.Error)
 		case 13:
-			args = append(args, m.row.HistoryMonths)
+			args = append(args, m.row.TaughtAt.Arg())
 		case 14:
+			args = append(args, m.row.Teaches)
+		case 15:
+			args = append(args, m.row.RepeatSeconds)
+		case 16:
+			args = append(args, m.row.NextRun.Arg())
+		case 17:
+			args = append(args, m.row.HistoryMonths)
+		case 18:
 			args = append(args, m.row.Proof.OrNull())
+		case 19:
+			args = append(args, m.row.Spec.OrNull())
 		}
 	}
 	return args

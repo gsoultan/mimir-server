@@ -13,6 +13,7 @@ import { allVisitQueries, getVisitForecast, whoAmI } from "../../../../api/queri
 import { CsvDrop, type CsvFile } from "../../../../components/CsvDrop";
 import { andList, DaysOffPreview } from "../../../../components/DaysOff";
 import { ForecastProof } from "../../../../components/ForecastProof";
+import { ForecastQueries } from "../../../../components/ForecastQueries";
 import { HowItWorks } from "../../../../components/HowItWorks";
 import { AnchorLink, ButtonLink } from "../../../../components/links";
 import { Page } from "../../../../components/Page";
@@ -102,6 +103,7 @@ function ForecastPage() {
       {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
       {general ? <HistoryFound f={f} /> : <Found f={f} />}
       <Teaching f={f} busy={busy} />
+      <ForecastQueries f={f} canWrite={canChange} />
       {general && f.ready && canChange && <TryIt f={f} />}
       {f.ready && !one && <ForecastProof key={f.chanceModelId} id={f.id} />}
       {canChange && (

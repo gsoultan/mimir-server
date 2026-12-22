@@ -791,6 +791,9 @@ func (s *Service) visitForecastProto(ctx context.Context, fc store.VisitForecast
 	if !fc.Upload() {
 		out.Source, out.SourceDetail = "database", s.connectionLabel(ctx, fc.ConnectionID, fc.Driver)
 	}
+	if p, _ := auth.From(ctx); p.Can(auth.DatabaseQuery) {
+		out.Queries, out.ConnectionId = forecastQueries(fc), fc.ConnectionID
+	}
 	if fc.FromHistory() {
 		spec := specOf(fc)
 		var hf historyFindings

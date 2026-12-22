@@ -86,6 +86,12 @@ service VisitService {
   // ones, reads its findings again and, with teach, teaches it again. Its
   // plans keep using it.
   rpc RenewVisitForecast(RenewVisitForecastRequest) returns (RenewVisitForecastResponse);
+  // SetVisitForecastQuery puts right a query a forecast, or a model from
+  // orders or a history, reads its rows by (admins only). The new query
+  // is run and read first, and nothing changes unless its rows can be
+  // taught from. With teach, it is taught again on them, from scratch;
+  // the model in use answers until the new one is made.
+  rpc SetVisitForecastQuery(SetVisitForecastQueryRequest) returns (SetVisitForecastQueryResponse);
   // GetVisitForecastProof is how a taught forecast did on the latest
   // weeks its models never learned from. It is worked out on the first
   // ask after each teaching (a few seconds), then kept; again works it
@@ -715,6 +721,24 @@ message VisitForecast {
   // "amount" for a number or a count.
   HistorySpec history = 32;
   HistoryFindings history_findings = 33;
+  // queries are what it reads its rows by, and connection_id the saved
+  // connection they run on ("" when it was typed in); only for people
+  // who may query databases.
+  repeated ForecastQuery queries = 34;
+  string connection_id = 35;
+}
+
+// ForecastQuery is a query a forecast reads one of its tables by.
+message ForecastQuery {
+  // table is "orders", "visits", "promos" or "days_off"; or, on a model
+  // from a history, "log" for its history number log, or "details".
+  string table = 1;
+  int32 log = 2;
+  string query = 3;
+  // name is what the rows are, as a history names them.
+  string name = 4;
+  // columns are the columns its rows must have.
+  repeated string columns = 5;
 }
 
 // VisitForecastFindings are what the orders and visits show.
@@ -905,6 +929,20 @@ message RenewVisitForecastRequest {
 }
 
 message RenewVisitForecastResponse {
+  VisitForecast forecast = 1;
+}
+
+message SetVisitForecastQueryRequest {
+  string id = 1;
+  // table and log say which query, as in ForecastQuery.
+  string table = 2;
+  int32 log = 3;
+  string query = 4;
+  // teach teaches it again on the new rows at once.
+  bool teach = 5;
+}
+
+message SetVisitForecastQueryResponse {
   VisitForecast forecast = 1;
 }
 
