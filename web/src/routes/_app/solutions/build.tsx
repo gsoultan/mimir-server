@@ -32,7 +32,7 @@ import { forecastModels, fromOrders } from "../../../lib/forecasts";
 // The builder: the four steps of a solution, about anything. It makes a
 // new one, or changes the one ?id names.
 export const Route = createFileRoute("/_app/solutions/build")({
-  validateSearch: z.object({ id: z.string().optional() }),
+  validateSearch: z.object({ id: z.string().optional(), dataset: z.string().optional() }),
   loaderDeps: ({ search }) => ({ id: search.id }),
   loader: ({ context, deps }) => Promise.all([
     context.queryClient.ensureQueryData(listModels),
@@ -58,7 +58,7 @@ type Candidate = { by: string; name: string; group: string };
 let nextKey = 1;
 
 function Build() {
-  const { id } = Route.useSearch();
+  const { id, dataset: given } = Route.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: models } = useSuspenseQuery(listModels);
@@ -72,9 +72,9 @@ function Build() {
 
   const [name, setName] = useState(editing?.name ?? "");
   const [about, setAbout] = useState(editing?.about ?? "");
-  const [source, setSource] = useState<Source>(editing?.source === "dataset" || editing?.source === "query" ? editing.source : "upload");
+  const [source, setSource] = useState<Source>(editing?.source === "dataset" || editing?.source === "query" ? editing.source : !editing && given ? "dataset" : "upload");
   const [file, setFile] = useState<CsvFile>();
-  const [datasetId, setDatasetId] = useState(editing?.datasetId ?? "");
+  const [datasetId, setDatasetId] = useState(editing?.datasetId ?? given ?? "");
   // A query is read once Read the list is pressed: read is the connection
   // and query last read, so typing doesn't read the list on every key.
   const [connId, setConnId] = useState(editing?.connectionId ?? "");

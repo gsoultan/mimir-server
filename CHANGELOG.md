@@ -21,6 +21,33 @@
 - A worker that only reads data needs no models, and the console now
   welcomes a worker before it hands it any task.
 
+### One dataset per question, kept fresh and reused
+
+- **A model from your history keeps one dataset.** Before, each time such
+  a model learned it saved a new copy of its examples, named with the
+  day, so the Datasets page filled up with look-alikes. Now it has one
+  dataset named after the model, built again from the history each time
+  it learns. Refresh now on the dataset's page builds it again without
+  teaching. Models, solutions and scored lists that pick it read the
+  newest rows.
+- **Runs keep what they learned from.** A run learns from a version of
+  the dataset: its rows as they were when the run started. Versions are
+  listed on the dataset's page, with the run that learned from each, and
+  go once no run needs them. A refresh never changes what a run learned
+  from.
+- **Older copies are tidied up.** At start, the copies a model from a
+  history saved before become versions of its new dataset, and copies
+  nothing uses any more are deleted. Datasets of your own are left alone.
+- **A clearer Datasets page.** Each row says where its rows come from,
+  what uses it (the first one, then "+ N more", which lists them all)
+  and when its rows were last read. A dataset's page groups what uses it,
+  shows its versions, and has Use it, to teach a model, build a solution
+  or score a list from it.
+- API: Dataset.version_of and versions; GetDatasetResponse.versions,
+  version_uses, history_model_id and history_model_name; RefreshDataset
+  builds a history dataset again. store: datasets.version_of and
+  forecast_id (storm migration 0050).
+
 ### Standard JSON for a solution's API
 
 - **A second, standard API under /api/v2/solutions.** Every key is

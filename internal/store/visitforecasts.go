@@ -305,6 +305,29 @@ func (s *Store) ListVisitForecasts(ctx context.Context, teamID string) ([]VisitF
 	return out, nil
 }
 
+// HistoryModels returns the models from a history on the server, of
+// every team.
+func (s *Store) HistoryModels(ctx context.Context) ([]VisitForecast, error) {
+	rows, err := visitforecast.New().
+		Order(visitforecast.CreateTime.Asc(), visitforecast.ID.Asc()).
+		Limit(10000).
+		All(ctx, s.ex, nil)
+	if err != nil {
+		return nil, fmt.Errorf("store: history models: %w", err)
+	}
+	var out []VisitForecast
+	for _, r := range rows {
+		f, err := s.fromVisitForecast(r)
+		if err != nil {
+			return nil, err
+		}
+		if f.FromHistory() {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
 // SetVisitForecastFindings records what the history showed.
 func (s *Store) SetVisitForecastFindings(ctx context.Context, id string, findings []byte) error {
 	m := visitforecast.MutateKey(id)

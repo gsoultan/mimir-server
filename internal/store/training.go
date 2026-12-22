@@ -78,7 +78,19 @@ type Dataset struct {
 	// MadeFrom is the dataset these rows were made up like, by id; "" for
 	// real rows.
 	MadeFrom string
+	// VersionOf is the dataset these rows are an earlier read of: the
+	// rows a training run learned from, kept when that dataset was read
+	// again. "" for a dataset of its own.
+	VersionOf string
+	// ForecastID is the model from a history whose examples the dataset
+	// holds, so they can be built again; "" for everything else.
+	ForecastID string
 }
+
+// FromHistory reports whether the dataset's rows are the examples of a
+// model from a history. Unless it is a version, they can be built again
+// from it.
+func (d Dataset) FromHistory() bool { return d.ForecastID != "" }
 
 // FromQuery reports whether the dataset's rows come from a database or
 // from storage, so they can be fetched again.
@@ -267,6 +279,8 @@ func (s *Store) fromDataset(r dataset.Row) (Dataset, error) {
 		NumberTarget: r.NumberTarget,
 		Skipped:      r.Skipped,
 		MadeFrom:     r.MadeFrom,
+		VersionOf:    r.VersionOf,
+		ForecastID:   r.ForecastID,
 	}, nil
 }
 
@@ -290,8 +304,10 @@ func (s *Store) CreateDataset(ctx context.Context, d Dataset, csv []byte) (Datas
 		d.SizeBytes = int64(len(csv))
 	}
 	n := dataset.Create()
-	if d.FromQuery() {
-		d.Refreshed = d.Created
+	if d.FromQuery() || d.FromHistory() {
+		if d.Refreshed.IsZero() {
+			d.Refreshed = d.Created
+		}
 		n.SetRefreshTime(d.Refreshed)
 	}
 	n.SetID(d.ID)
@@ -317,6 +333,8 @@ func (s *Store) CreateDataset(ctx context.Context, d Dataset, csv []byte) (Datas
 	n.SetNumberTarget(d.NumberTarget)
 	n.SetSkipped(d.Skipped)
 	n.SetMadeFrom(d.MadeFrom)
+	n.SetVersionOf(d.VersionOf)
+	n.SetForecastID(d.ForecastID)
 	if _, err := n.Insert(ctx, s.ex); err != nil {
 		os.Remove(s.datasetFile(d))
 		return Dataset{}, fmt.Errorf("store: insert dataset: %w", err)
@@ -331,6 +349,7 @@ func (s *Store) RefreshDataset(ctx context.Context, d Dataset, csv []byte) (Data
 	}
 	d.SizeBytes, d.Refreshed = int64(len(csv)), now()
 	m := dataset.MutateKey(d.ID)
+	m.SetTarget(d.Target)
 	m.SetRows(d.Rows)
 	m.SetFeatures(strs(d.Features))
 	m.SetLabels(strs(d.Labels))
@@ -344,6 +363,135 @@ func (s *Store) RefreshDataset(ctx context.Context, d Dataset, csv []byte) (Data
 		return Dataset{}, fmt.Errorf("store: refresh dataset: %w", err)
 	}
 	return d, nil
+}
+
+// NewDatasetVersion keeps the rows d holds now as a dataset of their own,
+// a version of d, for a training run to learn from: d can then be read
+// again without changing what the run learned from. The version shares
+// d's file until d is read again, so it takes no room of its own until
+// then.
+func (s *Store) NewDatasetVersion(ctx context.Context, d Dataset) (Dataset, error) {
+	if d.Kind.Archive() {
+		return Dataset{}, fmt.Errorf("store: dataset version: %s holds photos", d.ID)
+	}
+	id, err := newID()
+	if err != nil {
+		return Dataset{}, err
+	}
+	v := d
+	v.ID, v.Created, v.VersionOf = id, now(), d.ID
+	read := d.Refreshed
+	if read.IsZero() {
+		read = d.Created
+	}
+	v.Name = trimDatasetName(fmt.Sprintf("%s, %s", d.Name, read.UTC().Format("2 Jan 2006 15:04")))
+	if err := linkOrCopy(s.DatasetPath(d.ID), s.DatasetPath(v.ID)); err != nil {
+		return Dataset{}, fmt.Errorf("store: dataset version: %w", err)
+	}
+	n := dataset.Create()
+	n.SetID(v.ID)
+	n.SetName(v.Name)
+	n.SetKind(int32(v.Kind))
+	n.SetRows(v.Rows)
+	n.SetFeatures(strs(v.Features))
+	n.SetLabels(strs(v.Labels))
+	n.SetInputShape(int64s(v.InputShape))
+	n.SetTarget(v.Target)
+	n.SetSizeBytes(v.SizeBytes)
+	n.SetCreateTime(v.Created)
+	if !v.Refreshed.IsZero() {
+		n.SetRefreshTime(v.Refreshed)
+	}
+	n.SetTeamID(v.TeamID)
+	n.SetColumns(doc(v.Columns))
+	n.SetNumberTarget(v.NumberTarget)
+	n.SetSkipped(v.Skipped)
+	n.SetVersionOf(v.VersionOf)
+	n.SetForecastID(v.ForecastID)
+	// A version keeps no connection: it is never read again.
+	v.Driver, v.DSN, v.ConnectionID, v.Query = "", "", "", ""
+	if _, err := n.Insert(ctx, s.ex); err != nil {
+		os.Remove(s.DatasetPath(v.ID))
+		return Dataset{}, fmt.Errorf("store: insert dataset version: %w", err)
+	}
+	return v, nil
+}
+
+// trimDatasetName keeps a name within what the name column takes.
+func trimDatasetName(s string) string {
+	r := []rune(s)
+	if len(r) > 100 {
+		return string(r[:99]) + "…"
+	}
+	return s
+}
+
+// DatasetVersions returns the versions of a dataset, newest first.
+func (s *Store) DatasetVersions(ctx context.Context, id string) ([]Dataset, error) {
+	rows, err := dataset.New().
+		Where(dataset.VersionOf.Eq(id)).
+		Order(dataset.CreateTime.Desc(), dataset.ID.Desc()).
+		Limit(1000).
+		All(ctx, s.ex, nil)
+	if err != nil {
+		return nil, fmt.Errorf("store: dataset versions: %w", err)
+	}
+	out := make([]Dataset, 0, len(rows))
+	for _, r := range rows {
+		d, err := s.fromDataset(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// SetDatasetVersionOf makes a dataset a version of another.
+func (s *Store) SetDatasetVersionOf(ctx context.Context, id, of string) error {
+	m := dataset.MutateKey(id)
+	m.SetVersionOf(of)
+	if err := m.Update(ctx, s.ex); err != nil {
+		if errors.Is(err, runtime.ErrNoRow) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("store: set dataset version: %w", err)
+	}
+	return nil
+}
+
+// HistoryDataset returns the dataset that holds the examples of a model
+// from a history, if it has one.
+func (s *Store) HistoryDataset(ctx context.Context, forecastID string) (Dataset, bool, error) {
+	r, ok, err := dataset.New().
+		Where(dataset.ForecastID.Eq(forecastID), dataset.VersionOf.Eq("")).
+		Order(dataset.CreateTime.Desc(), dataset.ID.Desc()).
+		One(ctx, s.ex)
+	if err != nil || !ok {
+		return Dataset{}, false, err
+	}
+	d, err := s.fromDataset(r)
+	return d, err == nil, err
+}
+
+// PruneDatasetVersions deletes the versions of a dataset that no training
+// run learns from any more, and says how many went.
+func (s *Store) PruneDatasetVersions(ctx context.Context, id string) (int, error) {
+	vs, err := s.DatasetVersions(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, v := range vs {
+		switch err := s.DeleteDataset(ctx, v.ID); {
+		case err == nil:
+			n++
+		case errors.Is(err, ErrDatasetInUse), errors.Is(err, ErrNotFound):
+		default:
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 // UpdateDatasetColumns changes how a dataset's columns are read: its

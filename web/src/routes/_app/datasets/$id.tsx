@@ -1,7 +1,7 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Code, CopyButton, Group, List, Loader, Modal, Pagination, ScrollArea, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from "@mantine/core";
+import { Alert, Badge, Button, Card, Code, CopyButton, Group, List, Loader, Menu, Modal, Pagination, ScrollArea, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconCheck, IconCopy, IconRefresh, IconTrash } from "@tabler/icons-react";
+import { IconAlertCircle, IconBox, IconCheck, IconChevronDown, IconCopy, IconHistory, IconLayoutGrid, IconListCheck, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { keepPreviousData, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -10,12 +10,12 @@ import { message } from "../../../api/client";
 import { DatasetKind, DatasetService, type Dataset, type DatasetUse, type SourceQuery } from "../../../api/gen/mimir/v1/training_pb";
 import { allDatasetQueries, datasetRows, getDataset } from "../../../api/queries";
 import { DataProfile, ProfileTabs } from "../../../components/DataProfile";
-import { fromSource, kindText, madeByMimir, OriginBadge, rowsText, UseLink, useKinds } from "../../../components/Datasets";
-import { ButtonLink } from "../../../components/links";
+import { fromSource, kindText, madeByMimir, OriginBadge, refreshable, rowsText, UseLink, useKinds } from "../../../components/Datasets";
+import { AnchorLink, ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
 import { ago, bytes } from "../../../lib/format";
 import { columnKinds, count } from "../../../lib/templates";
-import { t } from "../../../i18n";
+import { locale, t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/datasets/$id")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(getDataset(params.id)),
@@ -41,41 +41,144 @@ function DatasetPage() {
       notifications.show({ message: t("{name} now holds the latest {rows}.", { name: d.name, rows: rowsText(res.dataset ?? d) }) });
     },
   });
+  // What reads its versions shows as reading the dataset itself.
+  const uses = [...data.uses, ...data.versionUses.filter((u) => !data.uses.some((o) => o.kind === u.kind && o.id === u.id))];
   const facts = [kindText[d.kind], rowsText(d), d.sizeBytes > 0n ? bytes(d.sizeBytes) : ""].filter(Boolean).join(" · ");
+  const table = d.kind === DatasetKind.TABLE && !d.versionOf;
 
   return (
     <Page
       title={d.name}
       crumbs={[{ label: t("Datasets"), to: "/datasets" }, { label: d.name }]}
       badge={<OriginBadge d={d} />}
-      intro={t("{facts} · saved {when}", { facts, when: ago(d.createTime) })}
-      actions={fromSource(d) && (
-        <Button variant="default" leftSection={<IconRefresh size={18} />} loading={refresh.isPending} onClick={() => refresh.mutate({ id: d.id })}>{t("Read again")}</Button>
+      intro={refreshable(d) ? t("{facts} · refreshed {when}", { facts, when: ago(d.refreshTime ?? d.createTime) }) : t("{facts} · saved {when}", { facts, when: ago(d.createTime) })}
+      actions={(refreshable(d) || table) && (
+        <Group gap="xs" wrap="wrap">
+          {refreshable(d) && (
+            <Button variant="default" leftSection={<IconRefresh size={18} />} loading={refresh.isPending} onClick={() => refresh.mutate({ id: d.id })}>
+              {refresh.isPending ? t("Refreshing…") : t("Refresh now")}
+            </Button>
+          )}
+          {table && <UseIt d={d} />}
+        </Group>
       )}
     >
       {refresh.error && <Alert color="red" icon={<IconAlertCircle />}>{message(refresh.error)}</Alert>}
+      {d.versionOf && (
+        <Alert color="gray" icon={<IconHistory />}>
+          {t("These are the rows a training run learned from, kept as they were so you can always see what it learned. They aren't refreshed.")}{" "}
+          <AnchorLink to="/datasets/$id" params={{ id: d.versionOf }} fw={650}>{t("Go to the newest rows")}</AnchorLink>
+        </Alert>
+      )}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <Source d={d} madeFrom={data.madeFromQueries} madeFromDriver={data.madeFromDriver} />
-        <UsedBy d={d} uses={data.uses} />
+        <Stack gap="md" className="min-w-0">
+          <Source d={d} madeFrom={data.madeFromQueries} madeFromDriver={data.madeFromDriver} modelId={data.historyModelId} modelName={data.historyModelName} />
+          {data.versions.length > 0 && <Versions d={d} versions={data.versions} uses={data.versionUses} />}
+        </Stack>
+        <UsedBy d={d} uses={uses} />
       </div>
       <Inside d={d} />
       <Card withBorder radius="lg" padding="lg">
         <Group justify="space-between" wrap="wrap">
           <div className="min-w-0 flex-1 basis-[260px]">
             <Text fw={700}>{t("Delete this dataset")}</Text>
-            <Text size="sm" c="dimmed">{deleteHint(data.uses)}</Text>
+            <Text size="sm" c="dimmed">{d.origin === "history" && uses.some((u) => u.busy) ? t("Its model's latest teaching learned from it, so it stays while that model needs it.") : deleteHint(uses)}</Text>
           </div>
-          <Button color="red" variant="light" leftSection={<IconTrash size={16} />} disabled={data.uses.some((u) => u.busy)} onClick={() => setDeleting(true)}>{t("Delete…")}</Button>
+          <Button color="red" variant="light" leftSection={<IconTrash size={16} />} disabled={uses.some((u) => u.busy)} onClick={() => setDeleting(true)}>{t("Delete…")}</Button>
         </Group>
       </Card>
-      {deleting && <DeleteDataset d={d} uses={data.uses} onClose={() => setDeleting(false)} />}
+      {deleting && <DeleteDataset d={d} uses={uses} versions={data.versions.length} onClose={() => setDeleting(false)} />}
     </Page>
   );
 }
 
+// UseIt starts something new on the dataset: a model, a solution or a
+// scored list, each reading its newest rows.
+function UseIt({ d }: { d: Dataset }) {
+  const navigate = useNavigate();
+  return (
+    <Menu position="bottom-end" radius="md" shadow="md" width={250}>
+      <Menu.Target>
+        <Button leftSection={<IconPlus size={18} />} rightSection={<IconChevronDown size={16} />}>{t("Use it")}</Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Item onClick={() => navigate({ to: "/models/teach", search: { data: "table", dataset: d.id } })} leftSection={<IconBox size={16} />}>{t("Teach a new model with it")}</Menu.Item>
+        <Menu.Item onClick={() => navigate({ to: "/solutions/build", search: { dataset: d.id } })} leftSection={<IconLayoutGrid size={16} />}>{t("Build a solution on it")}</Menu.Item>
+        <Menu.Item onClick={() => navigate({ to: "/scoring", search: { dataset: d.id } })} leftSection={<IconListCheck size={16} />}>{t("Score it with a model")}</Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
+// Versions lists the rows each training run learned from, kept when the
+// dataset was refreshed.
+function Versions({ d, versions, uses }: { d: Dataset; versions: Dataset[]; uses: DatasetUse[] }) {
+  return (
+    <Card withBorder radius="lg" padding="lg">
+      <Text fw={700}>{t("Versions")}</Text>
+      <Text size="sm" c="dimmed" mb="sm">{t("A refresh replaces the rows, so models and solutions get the newest. The rows a run already learned from are kept here while that run is, so you can always see what it learned.")}</Text>
+      <Stack gap={0} hiddenFrom="sm" className="row-list">
+        <div className="py-2.5">
+          <Group gap={6}><Text size="sm" fw={650}>{when(d.refreshTime ?? d.createTime)}</Text><Badge size="sm" variant="light" color="teal">{t("Now")}</Badge></Group>
+          <Text size="sm" c="dimmed">{t("What models and solutions read now")}</Text>
+        </div>
+        {versions.map((v) => {
+          const runs = uses.filter((u) => u.datasetId === v.id && u.kind === "training_run");
+          return (
+            <Group key={v.id} justify="space-between" wrap="nowrap" align="flex-start" className="py-2.5">
+              <div className="min-w-0">
+                <Text size="sm">{when(v.refreshTime ?? v.createTime)}</Text>
+                {runs.length === 0 ? <Text size="sm" c="dimmed">{t("No run any more")}</Text> : runs.map((u) => <div key={u.id} className="truncate"><UseLink u={u} /></div>)}
+              </div>
+              <ButtonLink to="/datasets/$id" params={{ id: v.id }} size="compact-sm" variant="subtle" className="shrink-0">{t("See rows")}</ButtonLink>
+            </Group>
+          );
+        })}
+      </Stack>
+      <Table.ScrollContainer minWidth={300} visibleFrom="sm">
+        <Table verticalSpacing={8} fz="sm">
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>{t("Rows read")}</Table.Th>
+              <Table.Th ta="right">{t("Rows")}</Table.Th>
+              <Table.Th>{t("Learned by")}</Table.Th>
+              <Table.Th />
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            <Table.Tr>
+              <Table.Td><Group gap={6} wrap="nowrap"><Text size="sm" fw={650}>{when(d.refreshTime ?? d.createTime)}</Text><Badge size="sm" variant="light" color="teal">{t("Now")}</Badge></Group></Table.Td>
+              <Table.Td ta="right">{Number(d.rows).toLocaleString()}</Table.Td>
+              <Table.Td c="dimmed">{t("What models and solutions read now")}</Table.Td>
+              <Table.Td />
+            </Table.Tr>
+            {versions.map((v) => {
+              const runs = uses.filter((u) => u.datasetId === v.id && u.kind === "training_run");
+              return (
+                <Table.Tr key={v.id}>
+                  <Table.Td>{when(v.refreshTime ?? v.createTime)}</Table.Td>
+                  <Table.Td ta="right">{Number(v.rows).toLocaleString()}</Table.Td>
+                  <Table.Td>{runs.length === 0 ? <Text size="sm" c="dimmed">{t("No run any more")}</Text> : <Stack gap={2}>{runs.map((u) => <UseLink key={u.id} u={u} />)}</Stack>}</Table.Td>
+                  <Table.Td ta="right"><ButtonLink to="/datasets/$id" params={{ id: v.id }} size="compact-sm" variant="subtle">{t("See rows")}</ButtonLink></Table.Td>
+                </Table.Tr>
+              );
+            })}
+          </Table.Tbody>
+        </Table>
+      </Table.ScrollContainer>
+    </Card>
+  );
+}
+
+// when reads a time as a day and an hour, in the person's own zone.
+function when(ts: Dataset["createTime"]) {
+  if (!ts) return "";
+  return new Date(Number(ts.seconds) * 1000).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
 // Source says where the rows came from and, for a database or storage,
 // that they are a copy as it was when last read.
-function Source({ d, madeFrom, madeFromDriver }: { d: Dataset; madeFrom: SourceQuery[]; madeFromDriver: string }) {
+function Source({ d, madeFrom, madeFromDriver, modelId, modelName }: { d: Dataset; madeFrom: SourceQuery[]; madeFromDriver: string; modelId?: string; modelName?: string }) {
   // Short facts sit side by side; queries get their own full-width blocks
   // below, so a long one never squeezes into a narrow column.
   const facts: [string, ReactNode][] = [];
@@ -92,13 +195,15 @@ function Source({ d, madeFrom, madeFromDriver }: { d: Dataset; madeFrom: SourceQ
     facts.push([t("Bucket"), d.storage.bucket]);
     facts.push([t("Path"), d.storage.path || t("The whole bucket")]);
   }
-  if (fromSource(d)) facts.push([t("Last read"), d.refreshTime ? ago(d.refreshTime) : ago(d.createTime)]);
+  if (refreshable(d)) facts.push([t("Last read"), d.refreshTime ? ago(d.refreshTime) : ago(d.createTime)]);
   if (d.target) facts.push([t("Answer column"), d.target]);
   if (d.skipped > 0n) facts.push([t("Left out"), t("{rows} with no answer or a missing photo", { rows: count(d.skipped, "row") })]);
   const intro =
     d.origin === "query" ? t("These rows are a copy of what the query gave when it was last read. The database may have changed since: read it again to bring them up to date. Models that learned from them only change when they learn again.")
     : d.origin === "storage" ? t("These rows are a copy of the files as they were when last read. Read them again to pick up changes.")
     : d.origin === "made_up" ? t("These rows were made up to look like a real table, for when there were too few real ones.")
+    : d.origin === "history" && d.versionOf ? t("A model from your history built these rows from it when it learned.")
+    : d.origin === "history" ? t("Built from the history a model learns from. mimir builds these rows again each time that model learns, or when you press Refresh now, so whatever reads them gets the newest.")
     : d.origin === "forecast" ? t("An order forecast saved these rows from its orders and visits when it learned. It saves new ones each time it learns again.")
     : d.origin === "model_copy" ? t("A model saved its own copy of these examples when it learned again, so the model or run that shared them was left as it was.")
     : d.origin === "built_in" ? t("A set that comes with mimir.")
@@ -107,6 +212,12 @@ function Source({ d, madeFrom, madeFromDriver }: { d: Dataset; madeFrom: SourceQ
     <Card withBorder radius="lg" padding="lg">
       <Text fw={700}>{t("Where it comes from")}</Text>
       <Text size="sm" c="dimmed">{intro}</Text>
+      {modelId && (
+        <Group gap={8} mt="sm" wrap="nowrap" className="min-w-0">
+          <IconHistory size={16} className="shrink-0 opacity-60" />
+          <Text size="sm" className="min-w-0">{t("The model it's built for:")}{" "}<AnchorLink to="/models/$id" params={{ id: modelId }} fw={650}>{modelName}</AnchorLink></Text>
+        </Group>
+      )}
       {facts.length > 0 && (
         <SimpleGrid cols={{ base: 2, sm: Math.min(4, facts.length) }} spacing="md" verticalSpacing="sm" mt="md">
           {facts.map(([k, v], i) => (
@@ -171,28 +282,43 @@ function sourceQueryLabel(q: SourceQuery) {
 
 function UsedBy({ d, uses }: { d: Dataset; uses: DatasetUse[] }) {
   const forecastBusy = uses.some((u) => u.busy && u.kind === "visit_forecast");
+  // What people use first; the runs that learned from it last.
+  const kinds = Object.entries(useKinds).filter(([k]) => uses.some((u) => u.kind === k)).sort(([a], [b]) => Number(a === "training_run") - Number(b === "training_run"));
   return (
     <Card withBorder radius="lg" padding="lg">
-      <Text fw={700}>{t("Used by")}</Text>
+      <Text fw={700}>{t("What uses it")}</Text>
       <Text size="sm" c="dimmed" mb={uses.length ? "sm" : 0}>{uses.length === 0
         ? (madeByMimir(d) ? t("Nothing uses it any more, so it can go.") : t("Nothing uses it yet. Pick it when you teach a model, build a solution or score a list."))
         : t("These read it now, or learned from it.")}</Text>
-      <Stack gap="sm">
-        {uses.map((u) => {
-          const k = useKinds[u.kind] ?? useKinds.model!;
-          return (
-            <Group key={u.kind + u.id} wrap="nowrap" align="flex-start">
-              <ThemeIcon variant="light" size={34} radius="md"><k.icon size={18} /></ThemeIcon>
-              <div className="min-w-0">
-                <Group gap={6}><UseLink u={u} /><Badge size="xs" variant="default">{k.label}</Badge>{u.busy && <Badge size="xs" color="violet" variant="light">{u.kind === "training_run" && !forecastBusy ? t("Running") : t("In use")}</Badge>}</Group>
-              </div>
-            </Group>
-          );
-        })}
+      <Stack gap="md">
+        {kinds.map(([kind, k]) => (
+          <div key={kind} className="min-w-0">
+            <Text size="xs" fw={650} c="dimmed" tt="uppercase" mb={6}>{groupLabel[kind] ?? k.label}</Text>
+            <Stack gap={8}>
+              {uses.filter((u) => u.kind === kind).map((u) => (
+                <Group key={u.id} gap="sm" wrap="nowrap" className="min-w-0">
+                  <ThemeIcon variant="light" color="gray" size={30} radius="md"><k.icon size={16} /></ThemeIcon>
+                  <div className="min-w-0 flex-1 truncate"><UseLink u={u} /></div>
+                  {u.busy && <Badge size="xs" color="violet" variant="light" className="shrink-0">{u.kind === "training_run" && !forecastBusy && d.origin !== "history" ? t("Running") : t("In use")}</Badge>}
+                </Group>
+              ))}
+            </Stack>
+          </div>
+        ))}
       </Stack>
     </Card>
   );
 }
+
+const groupLabel: Record<string, string> = {
+  model: t("Models · learn from it"),
+  solution: t("Solutions · run on it"),
+  training_run: t("Training runs"),
+  scoring: t("Scored lists"),
+  visit_plan: t("Visit plans"),
+  visit_forecast: t("Order forecasts"),
+  benchmark: t("Benchmarks"),
+};
 
 // Inside shows what the dataset holds: its columns and a page of rows, the
 // start of its text, or its answers for photos and sounds.
@@ -279,7 +405,7 @@ function deleteHint(uses: DatasetUse[]) {
 }
 
 // DeleteDataset says, in plain words, what deleting changes, then deletes.
-function DeleteDataset({ d, uses, onClose }: { d: Dataset; uses: DatasetUse[]; onClose: () => void }) {
+function DeleteDataset({ d, uses, versions, onClose }: { d: Dataset; uses: DatasetUse[]; versions: number; onClose: () => void }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const of = (kind: string) => uses.filter((u) => u.kind === kind);
@@ -303,13 +429,16 @@ function DeleteDataset({ d, uses, onClose }: { d: Dataset; uses: DatasetUse[]; o
     ...of("visit_forecast").map((u) => t("The order forecast {name} keeps working. It saves new tables the next time it learns.", { name: u.name })),
     ...of("benchmark").map((u) => t("The benchmark {name} keeps its own copy of the test rows.", { name: u.name })),
     fromSource(d) && t("The database or storage it was read from isn't touched."),
+    d.origin === "history" && !d.versionOf && t("The model it was built for keeps working, and builds its rows again the next time it learns."),
   ].filter((x): x is string => Boolean(x));
 
   return (
     <Modal opened onClose={onClose} title={<Text fw={700} size="lg">{t("Delete {name}?", { name: d.name })}</Text>} radius="lg" centered>
       <Stack gap="md">
         {remove.error && <Alert color="red" icon={<IconAlertCircle />}>{message(remove.error)}</Alert>}
-        <Text size="sm">{t("Its {rows} are deleted from this server for good.", { rows: rowsText(d) })}</Text>
+        <Text size="sm">{versions === 0 ? t("Its {rows} are deleted from this server for good.", { rows: rowsText(d) })
+          : versions === 1 ? t("Its {rows} and its earlier version are deleted from this server for good.", { rows: rowsText(d) })
+          : t("Its {rows} and its {n} earlier versions are deleted from this server for good.", { rows: rowsText(d), n: versions })}</Text>
         {effects.length > 0 && (
           <div>
             <Text size="sm" fw={600} mb={4}>{t("What else changes")}</Text>

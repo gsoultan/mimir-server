@@ -1,7 +1,7 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Checkbox, Group, List, Modal, ScrollArea, SegmentedControl, Stack, Text, TextInput, ThemeIcon } from "@mantine/core";
+import { Alert, Button, Card, Checkbox, Group, List, Modal, Popover, ScrollArea, SegmentedControl, Stack, Text, TextInput, ThemeIcon, UnstyledButton } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconSearch, IconTable, IconTrash } from "@tabler/icons-react";
+import { IconAlertCircle, IconCircleDashed, IconPlus, IconSearch, IconTable, IconTrash } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
@@ -9,11 +9,11 @@ import { useState } from "react";
 import { message } from "../../../api/client";
 import { DatasetService, type Dataset, type DatasetDeleteFailure, type DatasetUse } from "../../../api/gen/mimir/v1/training_pb";
 import { allDatasetQueries, listDatasets } from "../../../api/queries";
-import { fromSource, kindIcon, kindText, madeByMimir, OriginBadge, rowsText, usesText } from "../../../components/Datasets";
+import { fromSource, kindIcon, kindText, madeByMimir, OriginBadge, origins, refreshHow, refreshedText, rowsText, UseLink, useKinds } from "../../../components/Datasets";
 import { AnchorLink, ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
-import { Row, RowList } from "../../../components/ui";
-import { ago, bytes } from "../../../lib/format";
+import { RowList } from "../../../components/ui";
+import { bytes } from "../../../lib/format";
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/datasets/")({
@@ -49,7 +49,7 @@ function Datasets() {
   return (
     <Page
       title={t("Datasets")}
-      intro={t("Every set of examples saved on this server. Open one to see what is in it and what uses it. To delete several at once, tick them in the list.")}
+      intro={t("Rows you can teach models with and run solutions on. One dataset can feed many models and solutions. Ones read from a database or built from your history can be refreshed, and the rows each run learned from are kept.")}
     >
       {data.datasets.length === 0 ? (
         <Card withBorder padding="xl" className="text-center">
@@ -92,6 +92,7 @@ function Datasets() {
                 )}
               </Group>
               <RowList>
+                <ListHead />
                 {list.map((d) => (
                   <DatasetRow key={d.id} d={d} uses={usesOf.get(d.id) ?? []} picked={picked.has(d.id)} onPick={busy(d) ? undefined : (on) => pick(d.id, on)} />
                 ))}
@@ -112,31 +113,111 @@ function Datasets() {
   );
 }
 
+// The list's columns from a tablet up: tick, icon, dataset, what uses it,
+// when its rows were read, and Open. On a phone each row stacks.
+const cols = "md:grid-cols-[20px_40px_minmax(0,1fr)_220px_170px_auto] md:items-center md:gap-4";
+
+function ListHead() {
+  return (
+    <div className={`hidden px-5 py-2.5 md:grid ${cols}`}>
+      <span /><span />
+      {[t("Dataset"), t("Used by"), t("Rows read")].map((h) => <Text key={h} size="xs" fw={650} c="dimmed" tt="uppercase">{h}</Text>)}
+      <span />
+    </div>
+  );
+}
+
 function DatasetRow({ d, uses, picked, onPick }: { d: Dataset; uses: DatasetUse[]; picked: boolean; onPick?: (on: boolean) => void }) {
   const Icon = kindIcon(d);
+  const facts = [kindText[d.kind], rowsText(d), d.sizeBytes > 0n ? bytes(d.sizeBytes) : ""].filter(Boolean).join(" · ");
+  const color = origins[d.origin]?.color ?? "gray";
   return (
-    <Row
-      lead={
-        <Checkbox
-          checked={picked && Boolean(onPick)}
-          disabled={!onPick}
-          onChange={(e) => onPick?.(e.currentTarget.checked)}
-          aria-label={onPick ? t("Select {name}", { name: d.name }) : t("{name} is in use right now, so it can't be deleted yet", { name: d.name })}
-          title={onPick ? undefined : t("In use right now")}
-        />
-      }
-      tone={uses.length > 0 ? "ok" : "idle"}
-      icon={<Icon size={20} />}
-      title={<Group gap="xs" wrap="nowrap"><AnchorLink fw={650} truncate to="/datasets/$id" params={{ id: d.id }} c="inherit">{d.name}</AnchorLink><OriginBadge d={d} /></Group>}
-      detail={<>
-        {[kindText[d.kind], rowsText(d), d.sizeBytes > 0n ? bytes(d.sizeBytes) : "", t("saved {when}", { when: ago(d.createTime) })].filter(Boolean).join(" · ")}
-        {fromSource(d) && d.refreshTime && <>{" · "}{t("last read {when}", { when: ago(d.refreshTime) })}</>}
-        <br />{usesText(uses)}
-      </>}
-    >
-      {uses.length === 0 && <Badge variant="light" color="gray" visibleFrom="sm">{t("Unused")}</Badge>}
-      <ButtonLink size="xs" variant="default" to="/datasets/$id" params={{ id: d.id }}>{t("Open")}</ButtonLink>
-    </Row>
+    <div className={`grid grid-cols-[20px_40px_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1.5 px-4 py-3.5 md:px-5 ${cols}`}>
+      <Checkbox
+        className="mt-2.5 md:mt-0"
+        checked={picked && Boolean(onPick)}
+        disabled={!onPick}
+        onChange={(e) => onPick?.(e.currentTarget.checked)}
+        aria-label={onPick ? t("Select {name}", { name: d.name }) : t("{name} is in use right now, so it can't be deleted yet", { name: d.name })}
+        title={onPick ? undefined : t("In use right now")}
+      />
+      <ThemeIcon size={40} radius="md" variant="light" color={color === "gray" ? "gray" : color}><Icon size={20} /></ThemeIcon>
+      <div className="min-w-0">
+        <Group gap={8} wrap="wrap" className="min-w-0" style={{ rowGap: 4 }}>
+          <AnchorLink fw={650} to="/datasets/$id" params={{ id: d.id }} c="inherit" className="min-w-0 max-w-full truncate max-md:whitespace-normal max-md:line-clamp-2">{d.name}</AnchorLink>
+          <OriginBadge d={d} />
+        </Group>
+        <Text size="sm" c="dimmed" className="md:truncate">
+          {facts}
+          {d.versions > 0 && <Text span size="xs" c="dimmed">{" · "}{d.versions === 1 ? t("1 earlier version") : t("{n} earlier versions", { n: d.versions })}</Text>}
+        </Text>
+      </div>
+      <ButtonLink size="xs" variant="default" to="/datasets/$id" params={{ id: d.id }} className="md:hidden">{t("Open")}</ButtonLink>
+      <div className="col-span-2 col-start-3 min-w-0 md:col-span-1 md:col-start-auto"><UsesCell uses={uses} /></div>
+      <div className="col-span-2 col-start-3 min-w-0 md:col-span-1 md:col-start-auto">
+        <Text size="sm">{refreshedText(d)}</Text>
+        {refreshHow(d) && <Text size="xs" c="dimmed">{refreshHow(d)}</Text>}
+      </div>
+      <ButtonLink size="xs" variant="default" to="/datasets/$id" params={{ id: d.id }} className="hidden md:inline-flex">{t("Open")}</ButtonLink>
+    </div>
+  );
+}
+
+// UsesCell names what uses a dataset: two at most, or the first and a
+// count that opens them all, so every row stays two lines tall.
+function UsesCell({ uses }: { uses: DatasetUse[] }) {
+  // Runs show on the dataset's own page; the list names what people use.
+  const named = uses.filter((u) => u.kind !== "training_run");
+  if (named.length === 0) {
+    const runs = uses.length;
+    return <Group gap={6} wrap="nowrap" c="dimmed"><IconCircleDashed size={15} /><Text size="sm" c="dimmed" truncate>{runs > 0 ? (runs === 1 ? t("1 training run") : t("{n} training runs", { n: runs })) : t("Nothing uses it yet")}</Text></Group>;
+  }
+  const shown = named.length > 2 ? named.slice(0, 1) : named;
+  return (
+    <Stack gap={3} className="min-w-0">
+      {shown.map((u) => <UseLine key={u.kind + u.id} u={u} />)}
+      {named.length > 2 && (
+        <Popover width={300} position="bottom-start" shadow="lg" radius="lg" withinPortal>
+          <Popover.Target>
+            <UnstyledButton className="flex items-center gap-1.5 text-left" c="var(--mantine-primary-color-filled)">
+              <IconPlus size={15} /><Text size="sm" fw={650} c="inherit">{t("{n} more", { n: named.length - 1 })}</Text>
+            </UnstyledButton>
+          </Popover.Target>
+          <Popover.Dropdown>
+            <Text fw={700} mb={4}>{t("Used by {n} things", { n: named.length })}</Text>
+            <ScrollArea.Autosize mah={320} type="auto">
+              <Stack gap={10}>
+                {Object.entries(useKinds).filter(([k]) => named.some((u) => u.kind === k)).map(([k, kind]) => (
+                  <div key={k}>
+                    <Text size="xs" fw={650} c="dimmed" tt="uppercase" mb={4}>{groupNames[k] ?? kind.label}</Text>
+                    <Stack gap={4}>{named.filter((u) => u.kind === k).map((u) => <UseLine key={u.id} u={u} link />)}</Stack>
+                  </div>
+                ))}
+              </Stack>
+            </ScrollArea.Autosize>
+          </Popover.Dropdown>
+        </Popover>
+      )}
+    </Stack>
+  );
+}
+
+const groupNames: Record<string, string> = {
+  model: t("Models"),
+  solution: t("Solutions"),
+  scoring: t("Scored lists"),
+  visit_plan: t("Visit plans"),
+  visit_forecast: t("Order forecasts"),
+  benchmark: t("Benchmarks"),
+};
+
+function UseLine({ u, link }: { u: DatasetUse; link?: boolean }) {
+  const K = (useKinds[u.kind] ?? useKinds.model!).icon;
+  return (
+    <Group gap={6} wrap="nowrap" className="min-w-0" title={u.name}>
+      <K size={15} className="shrink-0 opacity-60" />
+      {link ? <div className="min-w-0 truncate"><UseLink u={u} /></div> : <Text size="sm" fw={600} truncate>{u.name}</Text>}
+    </Group>
   );
 }
 

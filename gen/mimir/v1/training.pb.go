@@ -2004,8 +2004,17 @@ type Dataset struct {
 	// GetDataset work it out (empty elsewhere): "upload", "query",
 	// "storage", "made_up", "built_in", or, for tables mimir made itself,
 	// "forecast" (an order forecast's examples) and "model_copy" (a
-	// model's own copy of examples another model or run shared).
-	Origin        string `protobuf:"bytes,21,opt,name=origin,proto3" json:"origin,omitempty"`
+	// model's own copy of examples another model or run shared). "history"
+	// is the examples of a model from a history, built again from that
+	// history each time the model learns or the dataset is refreshed.
+	Origin string `protobuf:"bytes,21,opt,name=origin,proto3" json:"origin,omitempty"`
+	// version_of is set on the rows one training run learned from, kept
+	// when the dataset they came from was read again: that dataset's id.
+	// ListDatasets leaves such versions out while that dataset is there;
+	// GetDatasetResponse.versions lists them.
+	VersionOf string `protobuf:"bytes,22,opt,name=version_of,json=versionOf,proto3" json:"version_of,omitempty"`
+	// versions counts the kept versions, on ListDatasets.
+	Versions      int32 `protobuf:"varint,23,opt,name=versions,proto3" json:"versions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2185,6 +2194,20 @@ func (x *Dataset) GetOrigin() string {
 		return x.Origin
 	}
 	return ""
+}
+
+func (x *Dataset) GetVersionOf() string {
+	if x != nil {
+		return x.VersionOf
+	}
+	return ""
+}
+
+func (x *Dataset) GetVersions() int32 {
+	if x != nil {
+		return x.Versions
+	}
+	return 0
 }
 
 // DatasetUse is something that reads a dataset.
@@ -2484,8 +2507,17 @@ type GetDatasetResponse struct {
 	// database's driver; the connection itself is never returned.
 	MadeFromQueries []*SourceQuery `protobuf:"bytes,4,rep,name=made_from_queries,json=madeFromQueries,proto3" json:"made_from_queries,omitempty"`
 	MadeFromDriver  string         `protobuf:"bytes,5,opt,name=made_from_driver,json=madeFromDriver,proto3" json:"made_from_driver,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// versions are the earlier reads of the dataset that training runs
+	// learned from, newest first, and version_uses what reads each.
+	Versions    []*Dataset    `protobuf:"bytes,6,rep,name=versions,proto3" json:"versions,omitempty"`
+	VersionUses []*DatasetUse `protobuf:"bytes,7,rep,name=version_uses,json=versionUses,proto3" json:"version_uses,omitempty"`
+	// history_model_id and history_model_name are the model from a history
+	// whose examples the dataset holds; empty for any other dataset or
+	// when that model is gone.
+	HistoryModelId   string `protobuf:"bytes,8,opt,name=history_model_id,json=historyModelId,proto3" json:"history_model_id,omitempty"`
+	HistoryModelName string `protobuf:"bytes,9,opt,name=history_model_name,json=historyModelName,proto3" json:"history_model_name,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *GetDatasetResponse) Reset() {
@@ -2549,6 +2581,34 @@ func (x *GetDatasetResponse) GetMadeFromQueries() []*SourceQuery {
 func (x *GetDatasetResponse) GetMadeFromDriver() string {
 	if x != nil {
 		return x.MadeFromDriver
+	}
+	return ""
+}
+
+func (x *GetDatasetResponse) GetVersions() []*Dataset {
+	if x != nil {
+		return x.Versions
+	}
+	return nil
+}
+
+func (x *GetDatasetResponse) GetVersionUses() []*DatasetUse {
+	if x != nil {
+		return x.VersionUses
+	}
+	return nil
+}
+
+func (x *GetDatasetResponse) GetHistoryModelId() string {
+	if x != nil {
+		return x.HistoryModelId
+	}
+	return ""
+}
+
+func (x *GetDatasetResponse) GetHistoryModelName() string {
+	if x != nil {
+		return x.HistoryModelName
 	}
 	return ""
 }
@@ -9298,7 +9358,7 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\fmin_new_rows\x18\x03 \x01(\x03R\n" +
 	"minNewRows\"4\n" +
 	"\x11SetRepeatResponse\x12\x1f\n" +
-	"\x03job\x18\x01 \x01(\v2\r.mimir.v1.JobR\x03job\"\xb6\x05\n" +
+	"\x03job\x18\x01 \x01(\v2\r.mimir.v1.JobR\x03job\"\xf1\x05\n" +
 	"\aDataset\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12)\n" +
@@ -9324,7 +9384,10 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\astorage\x18\x12 \x01(\v2\x17.mimir.v1.StorageSourceR\astorage\x12\x1b\n" +
 	"\tmade_from\x18\x13 \x01(\tR\bmadeFrom\x12\x19\n" +
 	"\bmade_for\x18\x14 \x01(\tR\amadeFor\x12\x16\n" +
-	"\x06origin\x18\x15 \x01(\tR\x06origin\"w\n" +
+	"\x06origin\x18\x15 \x01(\tR\x06origin\x12\x1d\n" +
+	"\n" +
+	"version_of\x18\x16 \x01(\tR\tversionOf\x12\x1a\n" +
+	"\bversions\x18\x17 \x01(\x05R\bversions\"w\n" +
 	"\n" +
 	"DatasetUse\x12\x1d\n" +
 	"\n" +
@@ -9343,13 +9406,17 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\bdatasets\x18\x01 \x03(\v2\x11.mimir.v1.DatasetR\bdatasets\x12(\n" +
 	"\x04uses\x18\x02 \x03(\v2\x14.mimir.v1.DatasetUseR\x04uses\"#\n" +
 	"\x11GetDatasetRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\xff\x01\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\xbf\x03\n" +
 	"\x12GetDatasetResponse\x12+\n" +
 	"\adataset\x18\x01 \x01(\v2\x11.mimir.v1.DatasetR\adataset\x12%\n" +
 	"\x06sample\x18\x02 \x03(\v2\r.mimir.v1.RowR\x06sample\x12(\n" +
 	"\x04uses\x18\x03 \x03(\v2\x14.mimir.v1.DatasetUseR\x04uses\x12A\n" +
 	"\x11made_from_queries\x18\x04 \x03(\v2\x15.mimir.v1.SourceQueryR\x0fmadeFromQueries\x12(\n" +
-	"\x10made_from_driver\x18\x05 \x01(\tR\x0emadeFromDriver\"K\n" +
+	"\x10made_from_driver\x18\x05 \x01(\tR\x0emadeFromDriver\x12-\n" +
+	"\bversions\x18\x06 \x03(\v2\x11.mimir.v1.DatasetR\bversions\x127\n" +
+	"\fversion_uses\x18\a \x03(\v2\x14.mimir.v1.DatasetUseR\vversionUses\x12(\n" +
+	"\x10history_model_id\x18\b \x01(\tR\x0ehistoryModelId\x12,\n" +
+	"\x12history_model_name\x18\t \x01(\tR\x10historyModelName\"K\n" +
 	"\vSourceQuery\x12\x12\n" +
 	"\x04what\x18\x01 \x01(\tR\x04what\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -10136,145 +10203,147 @@ var file_mimir_v1_training_proto_depIdxs = []int32{
 	35,  // 34: mimir.v1.GetDatasetResponse.sample:type_name -> mimir.v1.Row
 	28,  // 35: mimir.v1.GetDatasetResponse.uses:type_name -> mimir.v1.DatasetUse
 	34,  // 36: mimir.v1.GetDatasetResponse.made_from_queries:type_name -> mimir.v1.SourceQuery
-	0,   // 37: mimir.v1.CreateDatasetRequest.kind:type_name -> mimir.v1.DatasetKind
-	40,  // 38: mimir.v1.CreateDatasetRequest.connection:type_name -> mimir.v1.Connection
-	37,  // 39: mimir.v1.CreateDatasetRequest.bucket:type_name -> mimir.v1.Bucket
-	37,  // 40: mimir.v1.TestBucketRequest.bucket:type_name -> mimir.v1.Bucket
-	0,   // 41: mimir.v1.TestBucketRequest.kind:type_name -> mimir.v1.DatasetKind
-	35,  // 42: mimir.v1.TestBucketResponse.sample:type_name -> mimir.v1.Row
-	40,  // 43: mimir.v1.TestQueryRequest.connection:type_name -> mimir.v1.Connection
-	35,  // 44: mimir.v1.TestQueryResponse.sample:type_name -> mimir.v1.Row
-	27,  // 45: mimir.v1.RefreshDatasetResponse.dataset:type_name -> mimir.v1.Dataset
-	27,  // 46: mimir.v1.CreateDatasetResponse.dataset:type_name -> mimir.v1.Dataset
-	119, // 47: mimir.v1.CreateDatasetResponse.check:type_name -> mimir.v1.DataCheck
-	49,  // 48: mimir.v1.DeleteDatasetsResponse.failed:type_name -> mimir.v1.DatasetDeleteFailure
-	35,  // 49: mimir.v1.ListDatasetRowsResponse.rows:type_name -> mimir.v1.Row
-	124, // 50: mimir.v1.ProfileDatasetResponse.profile:type_name -> mimir.v1.DataProfile
-	40,  // 51: mimir.v1.ProfileDataRequest.connection:type_name -> mimir.v1.Connection
-	124, // 52: mimir.v1.ProfileDataResponse.profile:type_name -> mimir.v1.DataProfile
-	120, // 53: mimir.v1.ModelData.create_time:type_name -> google.protobuf.Timestamp
-	57,  // 54: mimir.v1.ListModelDataResponse.data:type_name -> mimir.v1.ModelData
-	63,  // 55: mimir.v1.TrainingSettings.layers:type_name -> mimir.v1.Layer
-	62,  // 56: mimir.v1.TrainingSettings.rules:type_name -> mimir.v1.ColumnRule
-	61,  // 57: mimir.v1.TrainingSettings.days_off:type_name -> mimir.v1.DayOff
-	60,  // 58: mimir.v1.Job.settings:type_name -> mimir.v1.TrainingSettings
-	1,   // 59: mimir.v1.Job.status:type_name -> mimir.v1.JobStatus
-	64,  // 60: mimir.v1.Job.history:type_name -> mimir.v1.EpochResult
-	120, // 61: mimir.v1.Job.create_time:type_name -> google.protobuf.Timestamp
-	120, // 62: mimir.v1.Job.start_time:type_name -> google.protobuf.Timestamp
-	120, // 63: mimir.v1.Job.end_time:type_name -> google.protobuf.Timestamp
-	120, // 64: mimir.v1.Job.next_run_time:type_name -> google.protobuf.Timestamp
-	120, // 65: mimir.v1.Job.check_time:type_name -> google.protobuf.Timestamp
-	66,  // 66: mimir.v1.Job.report:type_name -> mimir.v1.RunReport
-	8,   // 67: mimir.v1.Job.file:type_name -> mimir.v1.ExampleFile
-	87,  // 68: mimir.v1.RunReport.classes:type_name -> mimir.v1.ClassScore
-	88,  // 69: mimir.v1.RunReport.confusion:type_name -> mimir.v1.ConfusionRow
-	89,  // 70: mimir.v1.RunReport.points:type_name -> mimir.v1.GuessPoint
-	86,  // 71: mimir.v1.RunReport.curves:type_name -> mimir.v1.AnswerCurve
-	81,  // 72: mimir.v1.RunReport.groups:type_name -> mimir.v1.GroupReport
-	20,  // 73: mimir.v1.RunReport.study:type_name -> mimir.v1.StudyReport
-	80,  // 74: mimir.v1.RunReport.spots:type_name -> mimir.v1.MapSpot
-	76,  // 75: mimir.v1.RunReport.taught:type_name -> mimir.v1.TaughtScores
-	77,  // 76: mimir.v1.RunReport.method:type_name -> mimir.v1.SearchMethod
-	67,  // 77: mimir.v1.RunReport.story:type_name -> mimir.v1.RunStory
-	68,  // 78: mimir.v1.RunStory.columns:type_name -> mimir.v1.StoryColumn
-	69,  // 79: mimir.v1.RunStory.drawn:type_name -> mimir.v1.StoryTree
-	71,  // 80: mimir.v1.RunStory.weights:type_name -> mimir.v1.StoryWeight
-	72,  // 81: mimir.v1.RunStory.map:type_name -> mimir.v1.StoryMap
-	74,  // 82: mimir.v1.RunStory.clues:type_name -> mimir.v1.StoryClue
-	75,  // 83: mimir.v1.RunStory.examples:type_name -> mimir.v1.StoryRow
-	70,  // 84: mimir.v1.StoryTree.nodes:type_name -> mimir.v1.StoryNode
-	73,  // 85: mimir.v1.StoryMap.points:type_name -> mimir.v1.StoryPoint
-	78,  // 86: mimir.v1.SearchMethod.parts:type_name -> mimir.v1.SearchPart
-	79,  // 87: mimir.v1.SearchMethod.trials:type_name -> mimir.v1.SearchTrial
-	117, // 88: mimir.v1.SearchTrial.settings:type_name -> mimir.v1.SearchTrial.SettingsEntry
-	82,  // 89: mimir.v1.GroupReport.fits:type_name -> mimir.v1.GroupFit
-	83,  // 90: mimir.v1.GroupReport.groups:type_name -> mimir.v1.GroupSummary
-	85,  // 91: mimir.v1.GroupReport.points:type_name -> mimir.v1.GroupPoint
-	84,  // 92: mimir.v1.GroupSummary.traits:type_name -> mimir.v1.GroupTrait
-	65,  // 93: mimir.v1.ListJobsResponse.jobs:type_name -> mimir.v1.Job
-	65,  // 94: mimir.v1.GetJobResponse.job:type_name -> mimir.v1.Job
-	60,  // 95: mimir.v1.CreateJobRequest.settings:type_name -> mimir.v1.TrainingSettings
-	65,  // 96: mimir.v1.CreateJobResponse.job:type_name -> mimir.v1.Job
-	100, // 97: mimir.v1.EstimateJobResponse.estimates:type_name -> mimir.v1.JobEstimate
-	99,  // 98: mimir.v1.EstimateJobResponse.memory:type_name -> mimir.v1.MemoryPlan
-	98,  // 99: mimir.v1.EstimateJobResponse.splits:type_name -> mimir.v1.SplitEstimate
-	65,  // 100: mimir.v1.CancelJobResponse.job:type_name -> mimir.v1.Job
-	65,  // 101: mimir.v1.ResumeJobResponse.job:type_name -> mimir.v1.Job
-	109, // 102: mimir.v1.AdviseKindResponse.profile:type_name -> mimir.v1.TableProfile
-	110, // 103: mimir.v1.AdviseKindResponse.kinds:type_name -> mimir.v1.KindAdvice
-	114, // 104: mimir.v1.AdviseKindResponse.test:type_name -> mimir.v1.QuickTestResult
-	111, // 105: mimir.v1.KindAdvice.reasons:type_name -> mimir.v1.KindReason
-	111, // 106: mimir.v1.KindAdvice.warnings:type_name -> mimir.v1.KindReason
-	114, // 107: mimir.v1.QuickTestResponse.test:type_name -> mimir.v1.QuickTestResult
-	115, // 108: mimir.v1.QuickTestResult.tries:type_name -> mimir.v1.QuickTry
-	30,  // 109: mimir.v1.DatasetService.ListDatasets:input_type -> mimir.v1.ListDatasetsRequest
-	32,  // 110: mimir.v1.DatasetService.GetDataset:input_type -> mimir.v1.GetDatasetRequest
-	36,  // 111: mimir.v1.DatasetService.CreateDataset:input_type -> mimir.v1.CreateDatasetRequest
-	46,  // 112: mimir.v1.DatasetService.DeleteDataset:input_type -> mimir.v1.DeleteDatasetRequest
-	47,  // 113: mimir.v1.DatasetService.DeleteDatasets:input_type -> mimir.v1.DeleteDatasetsRequest
-	50,  // 114: mimir.v1.DatasetService.ListDatasetRows:input_type -> mimir.v1.ListDatasetRowsRequest
-	52,  // 115: mimir.v1.DatasetService.ProfileDataset:input_type -> mimir.v1.ProfileDatasetRequest
-	54,  // 116: mimir.v1.DatasetService.ProfileData:input_type -> mimir.v1.ProfileDataRequest
-	56,  // 117: mimir.v1.DatasetService.ListModelData:input_type -> mimir.v1.ListModelDataRequest
-	41,  // 118: mimir.v1.DatasetService.TestQuery:input_type -> mimir.v1.TestQueryRequest
-	43,  // 119: mimir.v1.DatasetService.RefreshDataset:input_type -> mimir.v1.RefreshDatasetRequest
-	38,  // 120: mimir.v1.DatasetService.TestBucket:input_type -> mimir.v1.TestBucketRequest
-	14,  // 121: mimir.v1.DatasetService.CheckDataset:input_type -> mimir.v1.CheckDatasetRequest
-	12,  // 122: mimir.v1.DatasetService.MakeRows:input_type -> mimir.v1.MakeRowsRequest
-	2,   // 123: mimir.v1.DatasetService.RenewExamples:input_type -> mimir.v1.RenewExamplesRequest
-	5,   // 124: mimir.v1.DatasetService.TeachCheckedAnswers:input_type -> mimir.v1.TeachCheckedAnswersRequest
-	7,   // 125: mimir.v1.DatasetService.ListExampleFiles:input_type -> mimir.v1.ListExampleFilesRequest
-	10,  // 126: mimir.v1.DatasetService.SetRenewal:input_type -> mimir.v1.SetRenewalRequest
-	90,  // 127: mimir.v1.TrainingService.ListJobs:input_type -> mimir.v1.ListJobsRequest
-	92,  // 128: mimir.v1.TrainingService.GetJob:input_type -> mimir.v1.GetJobRequest
-	94,  // 129: mimir.v1.TrainingService.CreateJob:input_type -> mimir.v1.CreateJobRequest
-	107, // 130: mimir.v1.TrainingService.AdviseKind:input_type -> mimir.v1.AdviseKindRequest
-	112, // 131: mimir.v1.TrainingService.QuickTest:input_type -> mimir.v1.QuickTestRequest
-	96,  // 132: mimir.v1.TrainingService.EstimateJob:input_type -> mimir.v1.EstimateJobRequest
-	101, // 133: mimir.v1.TrainingService.CancelJob:input_type -> mimir.v1.CancelJobRequest
-	103, // 134: mimir.v1.TrainingService.ResumeJob:input_type -> mimir.v1.ResumeJobRequest
-	105, // 135: mimir.v1.TrainingService.DeleteJob:input_type -> mimir.v1.DeleteJobRequest
-	25,  // 136: mimir.v1.TrainingService.SetRepeat:input_type -> mimir.v1.SetRepeatRequest
-	23,  // 137: mimir.v1.TrainingService.CompareJobs:input_type -> mimir.v1.CompareJobsRequest
-	16,  // 138: mimir.v1.TrainingService.StartStudy:input_type -> mimir.v1.StartStudyRequest
-	18,  // 139: mimir.v1.TrainingService.GetStudy:input_type -> mimir.v1.GetStudyRequest
-	31,  // 140: mimir.v1.DatasetService.ListDatasets:output_type -> mimir.v1.ListDatasetsResponse
-	33,  // 141: mimir.v1.DatasetService.GetDataset:output_type -> mimir.v1.GetDatasetResponse
-	45,  // 142: mimir.v1.DatasetService.CreateDataset:output_type -> mimir.v1.CreateDatasetResponse
-	59,  // 143: mimir.v1.DatasetService.DeleteDataset:output_type -> mimir.v1.DeleteDatasetResponse
-	48,  // 144: mimir.v1.DatasetService.DeleteDatasets:output_type -> mimir.v1.DeleteDatasetsResponse
-	51,  // 145: mimir.v1.DatasetService.ListDatasetRows:output_type -> mimir.v1.ListDatasetRowsResponse
-	53,  // 146: mimir.v1.DatasetService.ProfileDataset:output_type -> mimir.v1.ProfileDatasetResponse
-	55,  // 147: mimir.v1.DatasetService.ProfileData:output_type -> mimir.v1.ProfileDataResponse
-	58,  // 148: mimir.v1.DatasetService.ListModelData:output_type -> mimir.v1.ListModelDataResponse
-	42,  // 149: mimir.v1.DatasetService.TestQuery:output_type -> mimir.v1.TestQueryResponse
-	44,  // 150: mimir.v1.DatasetService.RefreshDataset:output_type -> mimir.v1.RefreshDatasetResponse
-	39,  // 151: mimir.v1.DatasetService.TestBucket:output_type -> mimir.v1.TestBucketResponse
-	15,  // 152: mimir.v1.DatasetService.CheckDataset:output_type -> mimir.v1.CheckDatasetResponse
-	13,  // 153: mimir.v1.DatasetService.MakeRows:output_type -> mimir.v1.MakeRowsResponse
-	4,   // 154: mimir.v1.DatasetService.RenewExamples:output_type -> mimir.v1.RenewExamplesResponse
-	6,   // 155: mimir.v1.DatasetService.TeachCheckedAnswers:output_type -> mimir.v1.TeachCheckedAnswersResponse
-	9,   // 156: mimir.v1.DatasetService.ListExampleFiles:output_type -> mimir.v1.ListExampleFilesResponse
-	11,  // 157: mimir.v1.DatasetService.SetRenewal:output_type -> mimir.v1.SetRenewalResponse
-	91,  // 158: mimir.v1.TrainingService.ListJobs:output_type -> mimir.v1.ListJobsResponse
-	93,  // 159: mimir.v1.TrainingService.GetJob:output_type -> mimir.v1.GetJobResponse
-	95,  // 160: mimir.v1.TrainingService.CreateJob:output_type -> mimir.v1.CreateJobResponse
-	108, // 161: mimir.v1.TrainingService.AdviseKind:output_type -> mimir.v1.AdviseKindResponse
-	113, // 162: mimir.v1.TrainingService.QuickTest:output_type -> mimir.v1.QuickTestResponse
-	97,  // 163: mimir.v1.TrainingService.EstimateJob:output_type -> mimir.v1.EstimateJobResponse
-	102, // 164: mimir.v1.TrainingService.CancelJob:output_type -> mimir.v1.CancelJobResponse
-	104, // 165: mimir.v1.TrainingService.ResumeJob:output_type -> mimir.v1.ResumeJobResponse
-	106, // 166: mimir.v1.TrainingService.DeleteJob:output_type -> mimir.v1.DeleteJobResponse
-	26,  // 167: mimir.v1.TrainingService.SetRepeat:output_type -> mimir.v1.SetRepeatResponse
-	24,  // 168: mimir.v1.TrainingService.CompareJobs:output_type -> mimir.v1.CompareJobsResponse
-	17,  // 169: mimir.v1.TrainingService.StartStudy:output_type -> mimir.v1.StartStudyResponse
-	19,  // 170: mimir.v1.TrainingService.GetStudy:output_type -> mimir.v1.GetStudyResponse
-	140, // [140:171] is the sub-list for method output_type
-	109, // [109:140] is the sub-list for method input_type
-	109, // [109:109] is the sub-list for extension type_name
-	109, // [109:109] is the sub-list for extension extendee
-	0,   // [0:109] is the sub-list for field type_name
+	27,  // 37: mimir.v1.GetDatasetResponse.versions:type_name -> mimir.v1.Dataset
+	28,  // 38: mimir.v1.GetDatasetResponse.version_uses:type_name -> mimir.v1.DatasetUse
+	0,   // 39: mimir.v1.CreateDatasetRequest.kind:type_name -> mimir.v1.DatasetKind
+	40,  // 40: mimir.v1.CreateDatasetRequest.connection:type_name -> mimir.v1.Connection
+	37,  // 41: mimir.v1.CreateDatasetRequest.bucket:type_name -> mimir.v1.Bucket
+	37,  // 42: mimir.v1.TestBucketRequest.bucket:type_name -> mimir.v1.Bucket
+	0,   // 43: mimir.v1.TestBucketRequest.kind:type_name -> mimir.v1.DatasetKind
+	35,  // 44: mimir.v1.TestBucketResponse.sample:type_name -> mimir.v1.Row
+	40,  // 45: mimir.v1.TestQueryRequest.connection:type_name -> mimir.v1.Connection
+	35,  // 46: mimir.v1.TestQueryResponse.sample:type_name -> mimir.v1.Row
+	27,  // 47: mimir.v1.RefreshDatasetResponse.dataset:type_name -> mimir.v1.Dataset
+	27,  // 48: mimir.v1.CreateDatasetResponse.dataset:type_name -> mimir.v1.Dataset
+	119, // 49: mimir.v1.CreateDatasetResponse.check:type_name -> mimir.v1.DataCheck
+	49,  // 50: mimir.v1.DeleteDatasetsResponse.failed:type_name -> mimir.v1.DatasetDeleteFailure
+	35,  // 51: mimir.v1.ListDatasetRowsResponse.rows:type_name -> mimir.v1.Row
+	124, // 52: mimir.v1.ProfileDatasetResponse.profile:type_name -> mimir.v1.DataProfile
+	40,  // 53: mimir.v1.ProfileDataRequest.connection:type_name -> mimir.v1.Connection
+	124, // 54: mimir.v1.ProfileDataResponse.profile:type_name -> mimir.v1.DataProfile
+	120, // 55: mimir.v1.ModelData.create_time:type_name -> google.protobuf.Timestamp
+	57,  // 56: mimir.v1.ListModelDataResponse.data:type_name -> mimir.v1.ModelData
+	63,  // 57: mimir.v1.TrainingSettings.layers:type_name -> mimir.v1.Layer
+	62,  // 58: mimir.v1.TrainingSettings.rules:type_name -> mimir.v1.ColumnRule
+	61,  // 59: mimir.v1.TrainingSettings.days_off:type_name -> mimir.v1.DayOff
+	60,  // 60: mimir.v1.Job.settings:type_name -> mimir.v1.TrainingSettings
+	1,   // 61: mimir.v1.Job.status:type_name -> mimir.v1.JobStatus
+	64,  // 62: mimir.v1.Job.history:type_name -> mimir.v1.EpochResult
+	120, // 63: mimir.v1.Job.create_time:type_name -> google.protobuf.Timestamp
+	120, // 64: mimir.v1.Job.start_time:type_name -> google.protobuf.Timestamp
+	120, // 65: mimir.v1.Job.end_time:type_name -> google.protobuf.Timestamp
+	120, // 66: mimir.v1.Job.next_run_time:type_name -> google.protobuf.Timestamp
+	120, // 67: mimir.v1.Job.check_time:type_name -> google.protobuf.Timestamp
+	66,  // 68: mimir.v1.Job.report:type_name -> mimir.v1.RunReport
+	8,   // 69: mimir.v1.Job.file:type_name -> mimir.v1.ExampleFile
+	87,  // 70: mimir.v1.RunReport.classes:type_name -> mimir.v1.ClassScore
+	88,  // 71: mimir.v1.RunReport.confusion:type_name -> mimir.v1.ConfusionRow
+	89,  // 72: mimir.v1.RunReport.points:type_name -> mimir.v1.GuessPoint
+	86,  // 73: mimir.v1.RunReport.curves:type_name -> mimir.v1.AnswerCurve
+	81,  // 74: mimir.v1.RunReport.groups:type_name -> mimir.v1.GroupReport
+	20,  // 75: mimir.v1.RunReport.study:type_name -> mimir.v1.StudyReport
+	80,  // 76: mimir.v1.RunReport.spots:type_name -> mimir.v1.MapSpot
+	76,  // 77: mimir.v1.RunReport.taught:type_name -> mimir.v1.TaughtScores
+	77,  // 78: mimir.v1.RunReport.method:type_name -> mimir.v1.SearchMethod
+	67,  // 79: mimir.v1.RunReport.story:type_name -> mimir.v1.RunStory
+	68,  // 80: mimir.v1.RunStory.columns:type_name -> mimir.v1.StoryColumn
+	69,  // 81: mimir.v1.RunStory.drawn:type_name -> mimir.v1.StoryTree
+	71,  // 82: mimir.v1.RunStory.weights:type_name -> mimir.v1.StoryWeight
+	72,  // 83: mimir.v1.RunStory.map:type_name -> mimir.v1.StoryMap
+	74,  // 84: mimir.v1.RunStory.clues:type_name -> mimir.v1.StoryClue
+	75,  // 85: mimir.v1.RunStory.examples:type_name -> mimir.v1.StoryRow
+	70,  // 86: mimir.v1.StoryTree.nodes:type_name -> mimir.v1.StoryNode
+	73,  // 87: mimir.v1.StoryMap.points:type_name -> mimir.v1.StoryPoint
+	78,  // 88: mimir.v1.SearchMethod.parts:type_name -> mimir.v1.SearchPart
+	79,  // 89: mimir.v1.SearchMethod.trials:type_name -> mimir.v1.SearchTrial
+	117, // 90: mimir.v1.SearchTrial.settings:type_name -> mimir.v1.SearchTrial.SettingsEntry
+	82,  // 91: mimir.v1.GroupReport.fits:type_name -> mimir.v1.GroupFit
+	83,  // 92: mimir.v1.GroupReport.groups:type_name -> mimir.v1.GroupSummary
+	85,  // 93: mimir.v1.GroupReport.points:type_name -> mimir.v1.GroupPoint
+	84,  // 94: mimir.v1.GroupSummary.traits:type_name -> mimir.v1.GroupTrait
+	65,  // 95: mimir.v1.ListJobsResponse.jobs:type_name -> mimir.v1.Job
+	65,  // 96: mimir.v1.GetJobResponse.job:type_name -> mimir.v1.Job
+	60,  // 97: mimir.v1.CreateJobRequest.settings:type_name -> mimir.v1.TrainingSettings
+	65,  // 98: mimir.v1.CreateJobResponse.job:type_name -> mimir.v1.Job
+	100, // 99: mimir.v1.EstimateJobResponse.estimates:type_name -> mimir.v1.JobEstimate
+	99,  // 100: mimir.v1.EstimateJobResponse.memory:type_name -> mimir.v1.MemoryPlan
+	98,  // 101: mimir.v1.EstimateJobResponse.splits:type_name -> mimir.v1.SplitEstimate
+	65,  // 102: mimir.v1.CancelJobResponse.job:type_name -> mimir.v1.Job
+	65,  // 103: mimir.v1.ResumeJobResponse.job:type_name -> mimir.v1.Job
+	109, // 104: mimir.v1.AdviseKindResponse.profile:type_name -> mimir.v1.TableProfile
+	110, // 105: mimir.v1.AdviseKindResponse.kinds:type_name -> mimir.v1.KindAdvice
+	114, // 106: mimir.v1.AdviseKindResponse.test:type_name -> mimir.v1.QuickTestResult
+	111, // 107: mimir.v1.KindAdvice.reasons:type_name -> mimir.v1.KindReason
+	111, // 108: mimir.v1.KindAdvice.warnings:type_name -> mimir.v1.KindReason
+	114, // 109: mimir.v1.QuickTestResponse.test:type_name -> mimir.v1.QuickTestResult
+	115, // 110: mimir.v1.QuickTestResult.tries:type_name -> mimir.v1.QuickTry
+	30,  // 111: mimir.v1.DatasetService.ListDatasets:input_type -> mimir.v1.ListDatasetsRequest
+	32,  // 112: mimir.v1.DatasetService.GetDataset:input_type -> mimir.v1.GetDatasetRequest
+	36,  // 113: mimir.v1.DatasetService.CreateDataset:input_type -> mimir.v1.CreateDatasetRequest
+	46,  // 114: mimir.v1.DatasetService.DeleteDataset:input_type -> mimir.v1.DeleteDatasetRequest
+	47,  // 115: mimir.v1.DatasetService.DeleteDatasets:input_type -> mimir.v1.DeleteDatasetsRequest
+	50,  // 116: mimir.v1.DatasetService.ListDatasetRows:input_type -> mimir.v1.ListDatasetRowsRequest
+	52,  // 117: mimir.v1.DatasetService.ProfileDataset:input_type -> mimir.v1.ProfileDatasetRequest
+	54,  // 118: mimir.v1.DatasetService.ProfileData:input_type -> mimir.v1.ProfileDataRequest
+	56,  // 119: mimir.v1.DatasetService.ListModelData:input_type -> mimir.v1.ListModelDataRequest
+	41,  // 120: mimir.v1.DatasetService.TestQuery:input_type -> mimir.v1.TestQueryRequest
+	43,  // 121: mimir.v1.DatasetService.RefreshDataset:input_type -> mimir.v1.RefreshDatasetRequest
+	38,  // 122: mimir.v1.DatasetService.TestBucket:input_type -> mimir.v1.TestBucketRequest
+	14,  // 123: mimir.v1.DatasetService.CheckDataset:input_type -> mimir.v1.CheckDatasetRequest
+	12,  // 124: mimir.v1.DatasetService.MakeRows:input_type -> mimir.v1.MakeRowsRequest
+	2,   // 125: mimir.v1.DatasetService.RenewExamples:input_type -> mimir.v1.RenewExamplesRequest
+	5,   // 126: mimir.v1.DatasetService.TeachCheckedAnswers:input_type -> mimir.v1.TeachCheckedAnswersRequest
+	7,   // 127: mimir.v1.DatasetService.ListExampleFiles:input_type -> mimir.v1.ListExampleFilesRequest
+	10,  // 128: mimir.v1.DatasetService.SetRenewal:input_type -> mimir.v1.SetRenewalRequest
+	90,  // 129: mimir.v1.TrainingService.ListJobs:input_type -> mimir.v1.ListJobsRequest
+	92,  // 130: mimir.v1.TrainingService.GetJob:input_type -> mimir.v1.GetJobRequest
+	94,  // 131: mimir.v1.TrainingService.CreateJob:input_type -> mimir.v1.CreateJobRequest
+	107, // 132: mimir.v1.TrainingService.AdviseKind:input_type -> mimir.v1.AdviseKindRequest
+	112, // 133: mimir.v1.TrainingService.QuickTest:input_type -> mimir.v1.QuickTestRequest
+	96,  // 134: mimir.v1.TrainingService.EstimateJob:input_type -> mimir.v1.EstimateJobRequest
+	101, // 135: mimir.v1.TrainingService.CancelJob:input_type -> mimir.v1.CancelJobRequest
+	103, // 136: mimir.v1.TrainingService.ResumeJob:input_type -> mimir.v1.ResumeJobRequest
+	105, // 137: mimir.v1.TrainingService.DeleteJob:input_type -> mimir.v1.DeleteJobRequest
+	25,  // 138: mimir.v1.TrainingService.SetRepeat:input_type -> mimir.v1.SetRepeatRequest
+	23,  // 139: mimir.v1.TrainingService.CompareJobs:input_type -> mimir.v1.CompareJobsRequest
+	16,  // 140: mimir.v1.TrainingService.StartStudy:input_type -> mimir.v1.StartStudyRequest
+	18,  // 141: mimir.v1.TrainingService.GetStudy:input_type -> mimir.v1.GetStudyRequest
+	31,  // 142: mimir.v1.DatasetService.ListDatasets:output_type -> mimir.v1.ListDatasetsResponse
+	33,  // 143: mimir.v1.DatasetService.GetDataset:output_type -> mimir.v1.GetDatasetResponse
+	45,  // 144: mimir.v1.DatasetService.CreateDataset:output_type -> mimir.v1.CreateDatasetResponse
+	59,  // 145: mimir.v1.DatasetService.DeleteDataset:output_type -> mimir.v1.DeleteDatasetResponse
+	48,  // 146: mimir.v1.DatasetService.DeleteDatasets:output_type -> mimir.v1.DeleteDatasetsResponse
+	51,  // 147: mimir.v1.DatasetService.ListDatasetRows:output_type -> mimir.v1.ListDatasetRowsResponse
+	53,  // 148: mimir.v1.DatasetService.ProfileDataset:output_type -> mimir.v1.ProfileDatasetResponse
+	55,  // 149: mimir.v1.DatasetService.ProfileData:output_type -> mimir.v1.ProfileDataResponse
+	58,  // 150: mimir.v1.DatasetService.ListModelData:output_type -> mimir.v1.ListModelDataResponse
+	42,  // 151: mimir.v1.DatasetService.TestQuery:output_type -> mimir.v1.TestQueryResponse
+	44,  // 152: mimir.v1.DatasetService.RefreshDataset:output_type -> mimir.v1.RefreshDatasetResponse
+	39,  // 153: mimir.v1.DatasetService.TestBucket:output_type -> mimir.v1.TestBucketResponse
+	15,  // 154: mimir.v1.DatasetService.CheckDataset:output_type -> mimir.v1.CheckDatasetResponse
+	13,  // 155: mimir.v1.DatasetService.MakeRows:output_type -> mimir.v1.MakeRowsResponse
+	4,   // 156: mimir.v1.DatasetService.RenewExamples:output_type -> mimir.v1.RenewExamplesResponse
+	6,   // 157: mimir.v1.DatasetService.TeachCheckedAnswers:output_type -> mimir.v1.TeachCheckedAnswersResponse
+	9,   // 158: mimir.v1.DatasetService.ListExampleFiles:output_type -> mimir.v1.ListExampleFilesResponse
+	11,  // 159: mimir.v1.DatasetService.SetRenewal:output_type -> mimir.v1.SetRenewalResponse
+	91,  // 160: mimir.v1.TrainingService.ListJobs:output_type -> mimir.v1.ListJobsResponse
+	93,  // 161: mimir.v1.TrainingService.GetJob:output_type -> mimir.v1.GetJobResponse
+	95,  // 162: mimir.v1.TrainingService.CreateJob:output_type -> mimir.v1.CreateJobResponse
+	108, // 163: mimir.v1.TrainingService.AdviseKind:output_type -> mimir.v1.AdviseKindResponse
+	113, // 164: mimir.v1.TrainingService.QuickTest:output_type -> mimir.v1.QuickTestResponse
+	97,  // 165: mimir.v1.TrainingService.EstimateJob:output_type -> mimir.v1.EstimateJobResponse
+	102, // 166: mimir.v1.TrainingService.CancelJob:output_type -> mimir.v1.CancelJobResponse
+	104, // 167: mimir.v1.TrainingService.ResumeJob:output_type -> mimir.v1.ResumeJobResponse
+	106, // 168: mimir.v1.TrainingService.DeleteJob:output_type -> mimir.v1.DeleteJobResponse
+	26,  // 169: mimir.v1.TrainingService.SetRepeat:output_type -> mimir.v1.SetRepeatResponse
+	24,  // 170: mimir.v1.TrainingService.CompareJobs:output_type -> mimir.v1.CompareJobsResponse
+	17,  // 171: mimir.v1.TrainingService.StartStudy:output_type -> mimir.v1.StartStudyResponse
+	19,  // 172: mimir.v1.TrainingService.GetStudy:output_type -> mimir.v1.GetStudyResponse
+	142, // [142:173] is the sub-list for method output_type
+	111, // [111:142] is the sub-list for method input_type
+	111, // [111:111] is the sub-list for extension type_name
+	111, // [111:111] is the sub-list for extension extendee
+	0,   // [0:111] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_training_proto_init() }

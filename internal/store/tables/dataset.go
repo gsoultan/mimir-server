@@ -44,6 +44,15 @@ type Dataset struct {
 	// MadeFrom is the dataset whose rows these were made up like, by id;
 	// "" for real rows. The id stays when that dataset is deleted.
 	MadeFrom string
+	// VersionOf is the dataset these rows are an earlier read of, by id:
+	// the rows one training run learned from, kept when that dataset is
+	// read again. "" for a dataset of its own. The id stays when that
+	// dataset is deleted.
+	VersionOf string
+	// ForecastID is the model from a history (a visit_forecasts row) whose
+	// examples this dataset holds, so it can be built again from that
+	// history; "" for everything else.
+	ForecastID string
 }
 
 // Aggregates: how many datasets each team has.
@@ -71,6 +80,10 @@ func (d *Dataset) Schema(t *storm.Table) {
 	t.Col(&d.NumberTarget).Default("false")
 	t.Col(&d.Skipped).Default("0")
 	t.Col(&d.MadeFrom).Default("''").Immutable().NoIndex()
+	t.Col(&d.VersionOf).Default("''").NoIndex()
+	t.Index(&d.VersionOf)
+	t.Col(&d.ForecastID).Default("''").NoIndex()
+	t.Index(&d.ForecastID)
 	// A team's datasets, newest first; also the team key's index.
 	t.Col(&d.Team).NoIndex()
 	t.Index(&d.Team, storm.Desc(&d.CreateTime), storm.Desc(&d.ID))
