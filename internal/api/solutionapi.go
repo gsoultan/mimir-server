@@ -36,7 +36,7 @@ import (
 )
 
 // A solution's standard API gives its answers as JSON an app can rely
-// on: every key snake_case, values typed (numbers as numbers, yes or no
+// on: every key camelCase, as protobuf's JSON writes them, values typed (numbers as numbers, yes or no
 // as true or false, an empty cell as null), the rows under data, what
 // each key is under fields, the run under meta, and an error as
 // {"error": {...}}. The person picks, per solution, which columns it
@@ -92,12 +92,12 @@ type apiField struct {
 type fieldSetting struct {
 	Column       string      `json:"column"`
 	Key          string      `json:"key"`
-	DefaultKey   string      `json:"default_key"`
+	DefaultKey   string      `json:"defaultKey"`
 	Label        string      `json:"label"`
 	From         string      `json:"from"`
 	Question     string      `json:"question,omitempty"`
 	Type         string      `json:"type"`
-	DetectedType string      `json:"detected_type"`
+	DetectedType string      `json:"detectedType"`
 	On           bool        `json:"on"`
 	Main         bool        `json:"main,omitempty"`
 	Values       []string    `json:"values"`
@@ -117,8 +117,8 @@ type suggestion struct {
 var (
 	plainInteger = regexp.MustCompile(`^-?(0|[1-9]\d{0,14})$`)
 	jsonNumber   = regexp.MustCompile(`^-?(0|[1-9]\d*)(\.\d+)?([eE][-+]?\d+)?$`)
-	notSnake     = regexp.MustCompile(`[^a-z0-9]+`)
-	validKey     = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+	notWord      = regexp.MustCompile(`[^A-Za-z0-9]+`)
+	validKey     = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,63}$`)
 	// An id, a code or a phone number reads as written, never a number.
 	writtenName = regexp.MustCompile(`(?i)(^|[ _])(id|code|no|key|zip|phone|nik|npwp|sku)$`)
 	flagName    = regexp.MustCompile(`(?i)^(is|has|can|was|will|should)[ _]|[ _]flag$|^(active|enabled|flag)$`)
@@ -129,18 +129,27 @@ var (
 	noWords  = []string{"false", "no", "n", "tidak", "0"}
 )
 
-// snakeKey makes a column's name a key: "Next Order amount" is
-// next_order_amount.
-func snakeKey(name string) string {
-	k := strings.Trim(notSnake.ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "_"), "_")
+// camelKey makes a column's name a key, in camelCase as protobuf's JSON
+// and the rest of mimir's APIs write keys: "Next Order amount" is
+// nextOrderAmount, sales_person_id is salesPersonId.
+func camelKey(name string) string {
+	var b strings.Builder
+	for i, w := range strings.FieldsFunc(notWord.ReplaceAllString(strings.TrimSpace(name), " "), func(r rune) bool { return r == ' ' }) {
+		w = strings.ToLower(w)
+		if i > 0 {
+			w = strings.ToUpper(w[:1]) + w[1:]
+		}
+		b.WriteString(w)
+	}
+	k := b.String()
 	if k == "" {
 		return "field"
 	}
 	if k[0] >= '0' && k[0] <= '9' {
-		k = "f_" + k
+		k = "f" + k
 	}
 	if len(k) > 64 {
-		k = strings.TrimRight(k[:64], "_")
+		k = k[:64]
 	}
 	return k
 }
@@ -308,10 +317,10 @@ func buildFields(st store.SolutionSteps, header []string, sample [][]string, sav
 		if of, ok := repeats[i]; ok {
 			sug = &suggestion{Kind: "repeats", Column: header[of]}
 		}
-		key := snakeKey(h)
+		key := camelKey(h)
 		if n := used[key]; n > 0 {
 			used[key] = n + 1
-			key = fmt.Sprintf("%s_%d", key, n+1)
+			key = fmt.Sprintf("%s%d", key, n+1)
 		}
 		used[key]++
 		f := fieldSetting{Column: h, Key: key, DefaultKey: key, Label: h, From: from, Question: q, Type: typ, DetectedType: typ,
@@ -435,9 +444,9 @@ func writeAPI(w http.ResponseWriter, status int, v any) {
 
 // runMeta is what the API says about the run a result is from.
 func runMeta(sol store.Solution, run store.SolutionRun) map[string]any {
-	m := map[string]any{"solution_id": sol.ID, "run_id": run.ID}
+	m := map[string]any{"solutionId": sol.ID, "runId": run.ID}
 	if !run.Ended.IsZero() {
-		m["finished_at"] = run.Ended.UTC().Format(time.RFC3339)
+		m["finishedAt"] = run.Ended.UTC().Format(time.RFC3339)
 	}
 	return m
 }
@@ -554,7 +563,7 @@ func (s *Service) saveFields(ctx context.Context, sol store.Solution, body io.Re
 		}
 		key := strings.TrimSpace(f.Key)
 		if key != "" && !validKey.MatchString(key) {
-			return invalid("%q can't be a key. Use lowercase letters, digits and _, starting with a letter, such as next_order_amount.", key)
+			return invalid("%q can't be a key. Use letters and digits in camelCase, starting with a lowercase letter, such as nextOrderAmount.", key)
 		}
 		if key != "" {
 			if other, ok := keys[key]; ok && other != col {
@@ -783,7 +792,7 @@ func (s *Service) SolutionAnswersV2Handler() http.Handler {
 			}
 			data[i] = append(apiRow(fields, row), [2]any{"problem", problem})
 		}
-		writeAPI(w, http.StatusOK, map[string]any{"data": data, "fields": fields, "meta": map[string]any{"solution_id": sol.ID, "rows": len(rows)}})
+		writeAPI(w, http.StatusOK, map[string]any{"data": data, "fields": fields, "meta": map[string]any{"solutionId": sol.ID, "rows": len(rows)}})
 	})
 }
 

@@ -214,7 +214,7 @@ function PerRow({ s, sample, opened }: { s: Solution; sample?: string[]; opened:
           <CodeBlock code={curl} />
           <Text size="sm">{t("Or from JavaScript:")}</Text>
           <CodeBlock code={js} />
-          <Text size="sm" c="dimmed">{t("Every key is snake_case and every value typed. fields names each key for people and marks the solution's answer with main, so an app can show it first. problem says why a row couldn't be answered, or is null.")}</Text>
+          <Text size="sm" c="dimmed">{t("Every key is camelCase, like the rest of mimir's APIs, and every value typed. fields names each key for people and marks the solution's answer with main, so an app can show it first. problem says why a row couldn't be answered, or is null.")}</Text>
         </>} />
     </Stack>
   );

@@ -1,6 +1,7 @@
 import { locale, t } from "../i18n";
 
-// The standard API of a solution: every key snake_case, values typed, the
+// The standard API of a solution: every key camelCase, as protobuf's JSON
+// and the rest of mimir's APIs write them, values typed, the
 // rows under data, what each key is under fields. The person picks, per
 // solution, which columns it gives, under what key and as what type;
 // Mimir only suggests.
@@ -18,8 +19,8 @@ export type Suggestion = { kind: "repeats" | "type"; column?: string; type?: Fie
 
 // FieldSetting is a field as the person sets it.
 export type FieldSetting = {
-  column: string; key: string; default_key: string; label: string; from: string; question?: string;
-  type: FieldType; detected_type: FieldType; on: boolean; main?: boolean; values: string[]; suggestion?: Suggestion;
+  column: string; key: string; defaultKey: string; label: string; from: string; question?: string;
+  type: FieldType; detectedType: FieldType; on: boolean; main?: boolean; values: string[]; suggestion?: Suggestion;
   // kept: the person saw the suggestion and kept the field as it is.
   kept?: boolean;
 };
@@ -51,11 +52,11 @@ export function fromName(f: { from: string; question?: string }): string {
   return t("Your list");
 }
 
-const keyPattern = /^[a-z][a-z0-9_]{0,63}$/;
+const keyPattern = /^[a-z][A-Za-z0-9]{0,63}$/;
 
 // keyProblem says what is wrong with a key, or "" when it can be one.
 export function keyProblem(key: string, others: string[]): string {
-  if (!keyPattern.test(key)) return t("Use lowercase letters, digits and _, starting with a letter.");
+  if (!keyPattern.test(key)) return t("Use letters and digits in camelCase, starting with a lowercase letter, such as nextOrderAmount.");
   if (others.includes(key)) return t("Another field already uses this key.");
   return "";
 }
@@ -105,8 +106,8 @@ export function saveBody(fields: FieldSetting[]): string {
   return JSON.stringify({
     fields: fields.map((f) => ({
       column: f.column,
-      key: f.key === f.default_key ? "" : f.key,
-      type: f.type === f.detected_type ? "" : f.type,
+      key: f.key === f.defaultKey ? "" : f.key,
+      type: f.type === f.detectedType ? "" : f.type,
       on: f.on,
       kept: !!f.kept,
     })),

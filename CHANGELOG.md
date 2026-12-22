@@ -5,7 +5,8 @@
 ### Standard JSON for a solution's API
 
 - **A second, standard API under /api/v2/solutions.** Every key is
-  snake_case ("Next Order amount" is next_order_amount), and values are
+  camelCase, as in protobuf's JSON and the rest of mimir's APIs ("Next
+  Order amount" is nextOrderAmount, sales_person_id is salesPersonId), and values are
   typed: numbers as numbers, yes or no as true or false, an empty cell as
   null. Rows come under data, what each key is (its name for people, its
   type, where it comes from and which one is the answer) under fields,

@@ -36,9 +36,9 @@ func TestBuildFieldsPlan(t *testing.T) {
 	}
 	want := map[string][3]string{ // key, type, from
 		"Person": {"person", typeText, fromResult}, "Day": {"day", typeDate, fromResult}, "Stop": {"stop", typeInteger, fromResult},
-		"sales_person_id": {"sales_person_id", typeText, fromList}, "customer_id": {"customer_id", typeText, fromList},
-		"Next Order": {"next_order", typeNumber, fromQuestion}, "Next Order amount": {"next_order_amount", typeInteger, fromQuestion},
-		"Next Order why": {"next_order_why", typeText, fromQuestion}, "Rank": {"rank", typeInteger, fromResult},
+		"sales_person_id": {"salesPersonId", typeText, fromList}, "customer_id": {"customerId", typeText, fromList},
+		"Next Order": {"nextOrder", typeNumber, fromQuestion}, "Next Order amount": {"nextOrderAmount", typeInteger, fromQuestion},
+		"Next Order why": {"nextOrderWhy", typeText, fromQuestion}, "Rank": {"rank", typeInteger, fromResult},
 	}
 	for col, w := range want {
 		if f := by[col]; f.Key != w[0] || f.Type != w[1] || f.From != w[2] || !f.On {
@@ -60,7 +60,7 @@ func TestBuildFieldsPlan(t *testing.T) {
 		t.Errorf("Person after turning it off %+v", fs[0])
 	}
 	b, _ := json.Marshal(apiRow(apiFields(fs), sample[0]))
-	if got := string(b); got != `{"day":"2026-12-22","stop":1,"sales_person_id":"76b1","sales_person_name":"AMIRUDIN","customer_id":"4bad","rank":1,"next_order":77.56,"next_order_amount":96170512,"next_order_why":"0 orders in the last 30 days.","will_order":"yes"}` {
+	if got := string(b); got != `{"day":"2026-12-22","stop":1,"salesPersonId":"76b1","salesPersonName":"AMIRUDIN","customerId":"4bad","rank":1,"nextOrder":77.56,"nextOrderAmount":96170512,"nextOrderWhy":"0 orders in the last 30 days.","willOrder":"yes"}` {
 		t.Errorf("row %s", got)
 	}
 }
@@ -81,10 +81,9 @@ func TestTypedValue(t *testing.T) {
 			t.Errorf("typedValue(%q, %s) = %v, want %v", c.v, c.typ, got, c.want)
 		}
 	}
-	if k := snakeKey("Next Order likely why"); k != "next_order_likely_why" {
-		t.Error(k)
-	}
-	if k := snakeKey("2nd  Visit %"); k != "f_2nd_visit" {
-		t.Error(k)
+	for in, want := range map[string]string{"Next Order likely why": "nextOrderLikelyWhy", "sales_person_id": "salesPersonId", "2nd  Visit %": "f2ndVisit", "URL": "url", "%%": "field"} {
+		if k := camelKey(in); k != want {
+			t.Errorf("camelKey(%q) = %q, want %q", in, k, want)
+		}
 	}
 }

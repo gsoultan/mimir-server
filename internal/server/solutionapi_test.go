@@ -31,7 +31,7 @@ type v2Field struct {
 	Label        string `json:"label"`
 	From         string `json:"from"`
 	Type         string `json:"type"`
-	DetectedType string `json:"detected_type"`
+	DetectedType string `json:"detectedType"`
 	On           bool   `json:"on"`
 	Main         bool   `json:"main"`
 	Suggestion   *struct {
@@ -77,7 +77,7 @@ func TestSolutionStandardAPI(t *testing.T) {
 	waitSolution(t, sc, id)
 	base := srv.URL + "/api/v2/solutions/" + id
 
-	// Every column gets a snake_case key and a type; Mimir suggests, and
+	// Every column gets a camelCase key and a type; Mimir suggests, and
 	// changes nothing.
 	st, _, body := fetch(t, srv, "GET", base+"/fields", own.jar.cookie, "", nil)
 	var fs struct{ Data []v2Field }
@@ -91,7 +91,7 @@ func TestSolutionStandardAPI(t *testing.T) {
 			t.Fatalf("%s is off before anyone chose: %s", f.Column, body)
 		}
 	}
-	if f := by["Do next"]; f.Key != "do_next" || !f.Main || f.From != "combined" || f.Type != "text" {
+	if f := by["Do next"]; f.Key != "doNext" || !f.Main || f.From != "combined" || f.Type != "text" {
 		t.Fatalf("Do next %+v", f)
 	}
 	if f := by["price"]; f.Type != "integer" || f.From != "list" {
@@ -114,7 +114,7 @@ func TestSolutionStandardAPI(t *testing.T) {
 	}
 
 	// The person decides.
-	bad := `{"fields":[{"column":"Worth","key":"Worth USD"}]}`
+	bad := `{"fields":[{"column":"Worth","key":"worth_usd"}]}`
 	st, _, body = fetch(t, srv, "PUT", base+"/fields", own.jar.cookie, "application/json", []byte(bad))
 	var e v2Rows
 	if st != http.StatusBadRequest || json.Unmarshal(body, &e) != nil || e.Error == nil || e.Error.Code != "invalid_argument" || e.Error.Status != 400 {
@@ -124,7 +124,7 @@ func TestSolutionStandardAPI(t *testing.T) {
 	if st, _, body := fetch(t, srv, "PUT", base+"/fields", own.jar.cookie, "application/json", []byte(dup)); st != http.StatusBadRequest {
 		t.Fatalf("same key twice %d %s", st, body)
 	}
-	set := `{"fields":[{"column":"Worth","key":"worth_usd"},{"column":"is_fresh","type":"boolean"},{"column":"has_lid","kept":true},{"column":"crate_name","on":false}]}`
+	set := `{"fields":[{"column":"Worth","key":"worthUsd"},{"column":"is_fresh","type":"boolean"},{"column":"has_lid","kept":true},{"column":"crate_name","on":false}]}`
 	st, _, body = fetch(t, srv, "PUT", base+"/fields", own.jar.cookie, "application/json", []byte(set))
 	fs.Data = nil
 	if st != 200 || json.Unmarshal(body, &fs) != nil {
@@ -139,19 +139,19 @@ func TestSolutionStandardAPI(t *testing.T) {
 	// One id, as standard JSON.
 	st, _, body = fetch(t, srv, "GET", base+"/results/B", own.jar.cookie, "", nil)
 	var one v2Rows
-	if st != 200 || json.Unmarshal(body, &one) != nil || len(one.Data) != 1 || one.Meta["key"] != "B" || one.Meta["solution_id"] != id {
+	if st != 200 || json.Unmarshal(body, &one) != nil || len(one.Data) != 1 || one.Meta["key"] != "B" || one.Meta["solutionId"] != id {
 		t.Fatalf("lookup B %d %s", st, body)
 	}
 	b := one.Data[0]
-	if b["crate"] != "B" || b["price"] != 4.0 || b["is_fresh"] != false || b["has_lid"] != 0.0 || b["do_next"] != "Skip" || b["worth_usd"] == nil {
+	if b["crate"] != "B" || b["price"] != 4.0 || b["isFresh"] != false || b["hasLid"] != 0.0 || b["doNext"] != "Skip" || b["worthUsd"] == nil {
 		t.Fatalf("row B %v", b)
 	}
-	if _, ok := b["crate_name"]; ok {
+	if _, ok := b["crateName"]; ok {
 		t.Fatalf("crate_name was switched off: %v", b)
 	}
 	for k := range b {
-		if strings.ContainsAny(k, " ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
-			t.Fatalf("key %q isn't snake_case", k)
+		if strings.ContainsAny(k, " _") || k[0] < 'a' || k[0] > 'z' {
+			t.Fatalf("key %q isn't camelCase", k)
 		}
 	}
 	// An id that isn't there.
@@ -163,10 +163,10 @@ func TestSolutionStandardAPI(t *testing.T) {
 	// The whole result; a cell with no answer is null.
 	st, _, body = fetch(t, srv, "GET", base+"/results", own.jar.cookie, "", nil)
 	var all v2Rows
-	if st != 200 || json.Unmarshal(body, &all) != nil || len(all.Data) != 3 || len(all.Fields) != 6 || all.Meta["run_id"] == "" {
+	if st != 200 || json.Unmarshal(body, &all) != nil || len(all.Data) != 3 || len(all.Fields) != 6 || all.Meta["runId"] == "" {
 		t.Fatalf("results %d %s", st, body)
 	}
-	if c := all.Data[2]; c["crate"] != "C" || c["worth_usd"] != nil || c["is_fresh"] != true {
+	if c := all.Data[2]; c["crate"] != "C" || c["worthUsd"] != nil || c["isFresh"] != true {
 		t.Fatalf("row C %v", c)
 	}
 
@@ -176,10 +176,10 @@ func TestSolutionStandardAPI(t *testing.T) {
 	if st != 200 || json.Unmarshal(body, &ans) != nil || len(ans.Data) != 2 {
 		t.Fatalf("answers %d %s", st, body)
 	}
-	if a := ans.Data[0]; a["do_next"] != "Buy" || a["fruit"] != "apple" || a["problem"] != nil || a["worth_usd"] == nil {
+	if a := ans.Data[0]; a["doNext"] != "Buy" || a["fruit"] != "apple" || a["problem"] != nil || a["worthUsd"] == nil {
 		t.Fatalf("answer %v", a)
 	}
-	if a := ans.Data[1]; a["problem"] == nil || a["do_next"] != "Look" {
+	if a := ans.Data[1]; a["problem"] == nil || a["doNext"] != "Look" {
 		t.Fatalf("answer with a problem %v", a)
 	}
 
