@@ -142,7 +142,7 @@ func (h *History) Examples(today int) (Examples, error) {
 	stride := max(1, est/50_000) // rows kept to look for leaks
 
 	cols := s.Columns()
-	header := append(append([]string{s.Who(), AsOf}, cols...), s.AnswerColumn())
+	header := append(append(append(s.Who(), AsOf), cols...), s.AnswerColumn())
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
 	w.Write(header)
@@ -169,7 +169,7 @@ func (h *History) Examples(today int) (Examples, error) {
 			nNums = len(nums)
 			a := h.answer(e, day)
 			row = row[:0]
-			row = append(row, id, forecast.Date(day))
+			row = append(append(row, e.who...), forecast.Date(day))
 			for _, v := range nums {
 				row = append(row, num(v))
 			}

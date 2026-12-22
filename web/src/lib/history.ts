@@ -17,6 +17,30 @@ export const starts: { value: Start; label: string; rows: string; icon: string }
   { value: "other", label: t("Something else"), rows: "rows", icon: "adjustments" },
 ];
 
+// whoOf are the columns that together say what each answer of a model
+// from a history is about: a customer, or a customer and a product.
+export const whoOf = (spec?: HistorySpec): string[] => {
+  const l = spec?.logs[0];
+  return l ? [l.who, ...l.also].filter(Boolean) : [];
+};
+
+// joined names several columns in a sentence: "customer_id and product".
+export function joined(names: string[]): string {
+  if (names.length < 2) return names[0] ?? "";
+  return t("{names} and {last}", { names: names.slice(0, -1).join(", "), last: names[names.length - 1]! });
+}
+
+// matchWho lines up another table's columns with the ones each answer is
+// about, in their order: the column it was matched to before, else one
+// with the same name, else "" for one the table doesn't have.
+export function matchWho(who: string[], before: { who: string[]; cols: string[] }, columns: string[]): string[] {
+  return who.map((w) => {
+    const i = before.who.indexOf(w);
+    if (i >= 0 && i < before.cols.length && (before.cols[i] === "" || columns.includes(before.cols[i]!))) return before.cols[i]!;
+    return columns.find((c) => c.toLowerCase() === w.toLowerCase()) ?? "";
+  });
+}
+
 const whoWords = /(customer|company|client|account|machine|member|user|outlet|store|shop|device|patient|asset|vehicle|employee|supplier|vendor|partner)/i;
 const whenWords = /(date|time|_at$|^at$|^day$|timestamp|tanggal|tgl|created|period)/i;
 const notNumber = /(_id$|^id$|_no$|number|code|phone|zip|postal|year)/i;
@@ -55,7 +79,7 @@ export function one(s: string): string {
 
 // columnWords says what a column of the examples is, in a few words.
 export function columnWords(column: string, spec?: HistorySpec, answer?: string): string {
-  if (spec && column === spec.logs[0]?.who) return t("who");
+  if (whoOf(spec).includes(column)) return t("who");
   if (column === "as_of_date") return t("the past date");
   if (column === answer) return t("the answer");
   let m = /_last_(\d+)d$/.exec(column);
@@ -72,7 +96,7 @@ export function columnWords(column: string, spec?: HistorySpec, answer?: string)
 export function questionWords(spec: HistorySpec): string {
   const q = spec.question;
   if (!q) return "";
-  const who = spec.logs[0]?.who ?? "";
+  const who = joined(whoOf(spec));
   const rows = (spec.logs[q.log]?.name || "rows").replaceAll("_", " ");
   const where = q.where?.column ? (q.where.not ? t(" where {column} is not {value}", { column: q.where.column, value: q.where.value }) : t(" where {column} is {value}", { column: q.where.column, value: q.where.value })) : "";
   const n = q.aheadDays || 30;

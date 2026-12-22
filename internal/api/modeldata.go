@@ -138,7 +138,7 @@ func forecastData(fc store.VisitForecast) *mimirv1.ModelData {
 			return nil
 		}
 		l := spec.Logs[0]
-		return &mimirv1.ModelData{ConnectionId: fc.ConnectionID, Query: l.Query, Who: l.Who, When: l.When}
+		return &mimirv1.ModelData{ConnectionId: fc.ConnectionID, Query: l.Query, Who: l.Who, Also: l.Also, When: l.When}
 	}
 	return &mimirv1.ModelData{ConnectionId: fc.ConnectionID, Query: fc.OrdersQuery}
 }

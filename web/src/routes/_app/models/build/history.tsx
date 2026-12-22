@@ -20,7 +20,7 @@ import { QueryEditor } from "../../../../components/QueryBuilder";
 import { StatTile } from "../../../../components/ui";
 import { percent } from "../../../../lib/format";
 import { handoffOf, stem } from "../../../../lib/handoff";
-import { columnWords, guessWhen, guessWho, numberColumns, questionWords, slug, starts } from "../../../../lib/history";
+import { columnWords, guessWhen, guessWho, joined, matchWho, numberColumns, questionWords, slug, starts, whoOf } from "../../../../lib/history";
 import { download } from "../../../../lib/templates";
 import { historyChoices } from "../../../../lib/visits";
 import { t } from "../../../../i18n";
@@ -43,7 +43,13 @@ type Cond = { column: string; value: string; not: boolean };
 type Measure = { log: number; agg: string; column: string; where?: Cond; name: string };
 type Kind = "yes_no" | "number" | "count";
 type Question = { kind: Kind; log: number; column: string; where?: Cond; none: boolean; ahead: number };
-type Log = { who: string; when: string };
+// who are the columns that together say what each row is about. In a table
+// after the first they are in the first one's order, "" for one it
+// doesn't have.
+type Log = { who: string[]; when: string };
+
+// maxWho is how many columns an answer can be about together.
+const maxWho = 5;
 
 const aggs = () => [
   { value: "count", label: t("How many") },
@@ -104,10 +110,10 @@ function FromHistory() {
   const [example, setExample] = useState(false);
   const [tables, setTables] = useState<HistoryTable[]>([]);
   // 2. What it's about.
-  const [logs, setLogs] = useState<Log[]>(handed?.who && handed.when ? [{ who: handed.who, when: handed.when }] : []);
+  const [logs, setLogs] = useState<Log[]>(handed?.who && handed.when ? [{ who: [handed.who, ...(handed.also ?? [])], when: handed.when }] : []);
   const [measures, setMeasures] = useState<Measure[]>([]);
   const [keep, setKeep] = useState<string[]>([]);
-  const [detailsWho, setDetailsWho] = useState("");
+  const [detailsWho, setDetailsWho] = useState<string[]>([]);
   const [detailsCols, setDetailsCols] = useState<string[]>([]);
   // 3. What to predict.
   const [question, setQuestion] = useState<Question>({ kind: search.kind ?? "yes_no", log: 0, column: "", none: false, ahead: 30 });
@@ -126,10 +132,10 @@ function FromHistory() {
 
   const spec: HistorySpec = useMemo(() => ({
     $typeName: "mimir.v1.HistorySpec",
-    logs: sources.map((s, i) => ({ $typeName: "mimir.v1.HistoryLog", name: slug(s.name || `rows ${i + 1}`), who: logs[i]?.who ?? "", when: logs[i]?.when ?? "", query: from === "database" ? s.query.trim() : "" })),
+    logs: sources.map((s, i) => ({ $typeName: "mimir.v1.HistoryLog", name: slug(s.name || `rows ${i + 1}`), who: logs[i]?.who[0] ?? "", also: logs[i]?.who.slice(1) ?? [], when: logs[i]?.when ?? "", query: from === "database" ? s.query.trim() : "" })),
     measures: measures.map((m) => ({ $typeName: "mimir.v1.HistoryMeasure", log: m.log, agg: m.agg, column: m.agg === "count" ? "" : m.column, name: m.name, where: m.where?.column ? { $typeName: "mimir.v1.HistoryCond", ...m.where } : undefined })),
     keep: keep.map((column) => ({ $typeName: "mimir.v1.HistoryKeep", log: 0, column })),
-    details: details && detailsCols.length > 0 ? { $typeName: "mimir.v1.HistoryDetails", who: detailsWho, columns: detailsCols, query: from === "database" ? details.query.trim() : "" } : undefined,
+    details: details && detailsCols.length > 0 ? { $typeName: "mimir.v1.HistoryDetails", who: detailsWho[0] ?? "", also: detailsWho.slice(1), columns: detailsCols, query: from === "database" ? details.query.trim() : "" } : undefined,
     question: { $typeName: "mimir.v1.HistoryQuestion", kind: question.kind, log: question.log, column: question.kind === "number" ? question.column : "", none: question.kind === "yes_no" && question.none, aheadDays: question.ahead, name: "",
       where: question.where?.column ? { $typeName: "mimir.v1.HistoryCond", ...question.where } : undefined },
     recentDays: Number(recent) || 0, longerDays: Number(longer) || 0, usualDays: Number(usual) || 0,
@@ -143,15 +149,21 @@ function FromHistory() {
     onSuccess: (res) => {
       setTables(res.tables);
       // Guess what each table is about, the first time.
+      const had = (logs[0]?.who ?? []).filter((c) => res.tables[0]!.columns.includes(c));
+      const main = had.length > 0 ? had : [guessWho(res.tables[0]!.columns)];
+      const lined = (cols: string[], columns: string[]) => {
+        const m = matchWho(main, { who: logs[0]?.who ?? [], cols }, columns);
+        return m.some(Boolean) ? m : [guessWho(columns), ...main.slice(1).map(() => "")];
+      };
       const ls = res.tables.slice(0, sources.length).map((tb, i) => {
         const rows = tb.rows.map((r) => r.cells);
-        return { who: logs[i]?.who && tb.columns.includes(logs[i].who) ? logs[i].who : guessWho(tb.columns), when: logs[i]?.when && tb.columns.includes(logs[i].when) ? logs[i].when : guessWhen(tb.columns, rows) };
+        return { who: i === 0 ? main : lined(logs[i]?.who ?? [], tb.columns), when: logs[i]?.when && tb.columns.includes(logs[i].when) ? logs[i].when : guessWhen(tb.columns, rows) };
       });
       setLogs(ls);
       if (measures.length === 0) {
         const tb0 = res.tables[0]!;
         const l0 = ls[0]!;
-        const nums = numberColumns(tb0.columns, tb0.rows.map((r) => r.cells), [l0.who, l0.when]);
+        const nums = numberColumns(tb0.columns, tb0.rows.map((r) => r.cells), [...l0.who, l0.when]);
         const ms: Measure[] = [{ log: 0, agg: "count", column: "", name: "" }];
         if (nums[0]) ms.push({ log: 0, agg: "sum", column: nums[0], name: "" });
         for (let i = 1; i < ls.length; i++) ms.push({ log: i, agg: "count", column: "", name: "" });
@@ -161,7 +173,7 @@ function FromHistory() {
       if (details) {
         const dt = res.tables[sources.length];
         if (dt) {
-          setDetailsWho((w) => (w && dt.columns.includes(w) ? w : dt.columns.includes(ls[0]!.who) ? ls[0]!.who : guessWho(dt.columns)));
+          setDetailsWho((w) => lined(w, dt.columns));
           setDetailsCols((cs) => cs.filter((c) => dt.columns.includes(c)));
         }
       }
@@ -190,9 +202,9 @@ function FromHistory() {
     setFrom("upload");
     setSources(res.logCsvs.map((csv, i) => ({ name: ex.logs[i]?.name ?? "", file: { name: res.logNames[i] ?? `rows-${i + 1}.csv`, csv }, query: "" })));
     setDetails({ name: "companies", file: { name: res.detailsName, csv: res.detailsCsv }, query: "" });
-    setLogs(ex.logs.map((l) => ({ who: l.who, when: l.when })));
+    setLogs(ex.logs.map((l) => ({ who: [l.who, ...l.also], when: l.when })));
     setMeasures(ex.measures.map((m) => ({ log: m.log, agg: m.agg, column: m.column, name: m.name, where: m.where ? { column: m.where.column, value: m.where.value, not: m.where.not } : undefined })));
-    setDetailsWho(ex.details?.who ?? "");
+    setDetailsWho(ex.details ? [ex.details.who, ...ex.details.also] : []);
     setDetailsCols(ex.details?.columns ?? []);
     const q = ex.question!;
     // The example keeps the question already picked; only its details come
@@ -225,10 +237,10 @@ function FromHistory() {
     // Only once, for the table handed over when the page opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const aboutReady = logs.length === sources.length && logs.every((l) => l.who && l.when) && measures.length > 0 && measures.every((m) => m.agg === "count" || m.column)
-    && (!details || detailsCols.length === 0 || !!detailsWho);
+  const aboutReady = logs.length === sources.length && logs.every((l) => l.who.some(Boolean) && l.when) && measures.length > 0 && measures.every((m) => m.agg === "count" || m.column)
+    && (!details || detailsCols.length === 0 || detailsWho.some(Boolean));
   const questionReady = question.kind !== "number" || !!question.column;
-  const numbersIn = (log: number) => numberColumns(columns(log), rowsOf(log), [logs[log]?.who ?? "", logs[log]?.when ?? ""]);
+  const numbersIn = (log: number) => numberColumns(columns(log), rowsOf(log), [...(logs[log]?.who ?? []), logs[log]?.when ?? ""]);
   // pickKind changes what the model answers, wherever it is changed.
   const pickKind = (kind: Kind) => {
     setQuestion((q) => ({ ...q, kind, column: kind === "number" ? q.column || numbersIn(q.log)[0] || "" : q.column, none: kind === "yes_no" && q.none }));
@@ -240,7 +252,20 @@ function FromHistory() {
   const fromDB = from === "database";
   const error = peek.error ?? check.error ?? create.error ?? exampleData.error;
   const rowsName = (i: number) => (sources[i]?.name || t("rows")).trim();
-  const who = logs[0]?.who || t("id");
+  const main = logs[0]?.who ?? [];
+  const who = joined(main) || t("id");
+  // pickMain changes what each answer is about; the other tables' columns
+  // follow, and a column that names it isn't a detail too.
+  const pickMain = (next: string[]) => {
+    if (next.length === 0) return;
+    const line = (cols: string[], i: number) => {
+      const m = matchWho(next, { who: main, cols }, columns(i));
+      return m.some(Boolean) ? m : [guessWho(columns(i)), ...next.slice(1).map(() => "")];
+    };
+    setLogs((ls) => ls.map((l, i) => ({ ...l, who: i === 0 ? next : line(l.who, i) })));
+    if (details) setDetailsWho((w) => line(w, detailsAt));
+    setKeep((ks) => ks.filter((c) => !next.includes(c)));
+  };
 
   const teach = () => create.mutate({ name: name.trim(), history: spec, teach: true, historyMonths: Number(months), repeatSeconds: fromDB && weekly ? week : 0n, ...tablesIn() });
 
@@ -251,7 +276,7 @@ function FromHistory() {
       intro={t("Bring your raw records as they are, one row per thing that happened. mimir turns them into examples for you, so you don't have to add anything up first.")}
     >
       <Steps step={step} onStep={(n) => n < step && setStep(n)} />
-      <Answers kind={question.kind} sentence={step >= 3 && logs[0]?.who ? questionWords(spec) : ""} note={step === 2 ? aboutNote(question.kind) : ""} onPick={pickKind} />
+      <Answers kind={question.kind} sentence={step >= 3 && main.length > 0 ? questionWords(spec) : ""} note={step === 2 ? aboutNote(question.kind) : ""} onPick={pickKind} />
       {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
 
       {step === 1 && (
@@ -345,8 +370,19 @@ function FromHistory() {
           <Card withBorder padding={0}>
             {sources.map((_, i) => (
               <Ask key={i} n={i + 1} title={sources.length > 1 ? t("Who or what is each of the {rows} about?", { rows: rowsName(i) }) : t("Who or what should each answer be about?")}
-                hint={i === 0 ? whoHint(question.kind) : t("The same ids as in the {rows}.", { rows: rowsName(0) })}>
-                <Picks columns={columns(i)} value={logs[i]?.who ?? ""} onChange={(v) => setLogs((ls) => ls.map((l, j) => (j === i ? { ...l, who: v } : l)))} />
+                hint={i === 0 ? whoHint(question.kind) : main.length > 1 ? t("Say which column is which. A table with only some of them still helps: its rows then count for every {who} they fit.", { who }) : t("The same ids as in the {rows}.", { rows: rowsName(0) })}>
+                {i === 0 ? (
+                  <>
+                    <Chip.Group multiple value={main} onChange={pickMain}>
+                      <Group gap="xs" mt="xs">{columns(0).map((c) => <Chip key={c} value={c} size="sm" variant="outline" ff="monospace" disabled={main.length >= maxWho && !main.includes(c)}>{c}</Chip>)}</Group>
+                    </Chip.Group>
+                    <Text size="sm" c="dimmed" mt="xs">{main.length > 1
+                      ? t("One answer for each {who} together.", { who })
+                      : t("Is it about more than one thing together, such as each product a customer buys, or each machine at each site? Pick every column that names them.")}</Text>
+                  </>
+                ) : (
+                  <WhoIn main={main} columns={columns(i)} value={logs[i]?.who ?? []} onChange={(v) => setLogs((ls) => ls.map((l, j) => (j === i ? { ...l, who: v } : l)))} />
+                )}
                 <Text size="sm" fw={600} mt="sm">{t("Which column says when each row happened?")}</Text>
                 <Text size="sm" c="dimmed">{t("With the dates, mimir can look back from any day and check what came after it.")}</Text>
                 <Picks columns={columns(i)} value={logs[i]?.when ?? ""} onChange={(v) => setLogs((ls) => ls.map((l, j) => (j === i ? { ...l, when: v } : l)))} />
@@ -367,14 +403,16 @@ function FromHistory() {
             </Ask>
             <Ask n={sources.length + 2} title={t("Anything else known about each {who}?", { who })} hint={t("Optional. More clues: a column of the {rows} that describes each {who}, such as a category. mimir uses its latest value before each date.", { rows: rowsName(0), who })}>
               <Chip.Group multiple value={keep} onChange={setKeep}>
-                <Group gap="xs" mt="xs">{columns(0).filter((c) => c !== logs[0]?.who && c !== logs[0]?.when).map((c) => <Chip key={c} value={c} size="sm" variant="outline" ff="monospace">{c}</Chip>)}</Group>
+                <Group gap="xs" mt="xs">{columns(0).filter((c) => !main.includes(c) && c !== logs[0]?.when).map((c) => <Chip key={c} value={c} size="sm" variant="outline" ff="monospace">{c}</Chip>)}</Group>
               </Chip.Group>
               {details && tables[detailsAt] && (
                 <Stack gap="xs" mt="md">
                   <Text size="sm" fw={600}>{t("From the details table")}</Text>
-                  <Select label={t("Its id column")} data={columns(detailsAt)} value={detailsWho} onChange={(v) => setDetailsWho(v ?? "")} allowDeselect={false} className="max-w-xs" />
+                  {main.length > 1
+                    ? <WhoIn main={main} columns={columns(detailsAt)} value={detailsWho} onChange={setDetailsWho} />
+                    : <Select label={t("Its id column")} data={columns(detailsAt)} value={detailsWho[0] ?? null} onChange={(v) => setDetailsWho([v ?? ""])} allowDeselect={false} className="max-w-xs" />}
                   <Chip.Group multiple value={detailsCols} onChange={setDetailsCols}>
-                    <Group gap="xs">{columns(detailsAt).filter((c) => c !== detailsWho).map((c) => <Chip key={c} value={c} size="sm" variant="outline" ff="monospace">{c}</Chip>)}</Group>
+                    <Group gap="xs">{columns(detailsAt).filter((c) => !detailsWho.includes(c)).map((c) => <Chip key={c} value={c} size="sm" variant="outline" ff="monospace">{c}</Chip>)}</Group>
                   </Chip.Group>
                   <Alert color="orange" variant="light" icon={<IconAlertTriangle />}>
                     <Text size="sm">{t("These are today's values, used for every past date too. Leave out anything that changes because of what you predict, such as an \"account closed\" flag.")}</Text>
@@ -387,7 +425,7 @@ function FromHistory() {
             <Card withBorder padding={0}>
               <Text fw={650} p="md" pb="xs">{t("What mimir understood")}</Text>
               <RawTable table={tables[0]} roles={{
-                [logs[0]?.who ?? ""]: t("who"), [logs[0]?.when ?? ""]: t("when"),
+                ...Object.fromEntries(main.map((c) => [c, t("who")])), [logs[0]?.when ?? ""]: t("when"),
                 ...Object.fromEntries(measures.filter((m) => m.log === 0 && m.column).map((m) => [m.column, aggs().find((a) => a.value === m.agg)?.label ?? ""])),
               }} />
             </Card>
@@ -633,6 +671,21 @@ function Picks({ columns, value, onChange }: { columns: string[]; value: string;
   );
 }
 
+// WhoIn says which columns of another table name what each answer is
+// about. With one, it is a pick of that table's columns; with several,
+// each is matched to one of them, or to none.
+function WhoIn({ main, columns, value, onChange }: { main: string[]; columns: string[]; value: string[]; onChange: (v: string[]) => void }) {
+  if (main.length < 2) return <Picks columns={columns} value={value[0] ?? ""} onChange={(v) => onChange([v])} />;
+  return (
+    <Group gap="sm" mt="xs" align="flex-end">
+      {main.map((w, k) => (
+        <Select key={w} w={220} label={w} data={columns} value={value[k] || null} clearable placeholder={t("Not in this table")}
+          onChange={(v) => onChange(main.map((_, j) => (j === k ? v ?? "" : value[j] ?? "")))} />
+      ))}
+    </Group>
+  );
+}
+
 function MeasureRow({ m, logs, columns, onChange, onRemove }: { m: Measure; logs: string[]; columns: string[]; onChange: (m: Measure) => void; onRemove?: () => void }) {
   return (
     <Paper withBorder p="sm" radius="md">
@@ -696,7 +749,7 @@ function BuiltTable({ table, spec, answer }: { table: HistoryTable; spec: Histor
           ))}</Table.Tr>
         </Table.Thead>
         <Table.Tbody>{table.rows.map((r, i) => (
-          <Table.Tr key={i}>{r.cells.map((v, j) => <Table.Td key={j} ff="monospace" fw={j === 0 || j === last ? 650 : undefined} style={j === last ? sticky : undefined}>{v}</Table.Td>)}</Table.Tr>
+          <Table.Tr key={i}>{r.cells.map((v, j) => <Table.Td key={j} ff="monospace" fw={j < whoOf(spec).length || j === last ? 650 : undefined} style={j === last ? sticky : undefined}>{v}</Table.Td>)}</Table.Tr>
         ))}</Table.Tbody>
       </Table>
     </Table.ScrollContainer>

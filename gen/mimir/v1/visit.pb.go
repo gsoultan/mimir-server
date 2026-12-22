@@ -6734,7 +6734,12 @@ type HistoryLog struct {
 	Who  string `protobuf:"bytes,2,opt,name=who,proto3" json:"who,omitempty"`
 	When string `protobuf:"bytes,3,opt,name=when,proto3" json:"when,omitempty"`
 	// query reads it from the connection; "" for an uploaded table.
-	Query         string `protobuf:"bytes,4,opt,name=query,proto3" json:"query,omitempty"`
+	Query string `protobuf:"bytes,4,opt,name=query,proto3" json:"query,omitempty"`
+	// also are more columns that, together with who, say what each row is
+	// about, such as a product next to a customer. In a log after the
+	// first they are in the first log's order, "" (who too) for a column
+	// the log doesn't have.
+	Also          []string `protobuf:"bytes,5,rep,name=also,proto3" json:"also,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6795,6 +6800,13 @@ func (x *HistoryLog) GetQuery() string {
 		return x.Query
 	}
 	return ""
+}
+
+func (x *HistoryLog) GetAlso() []string {
+	if x != nil {
+		return x.Also
+	}
+	return nil
 }
 
 // HistoryCond keeps the rows whose column is value, or isn't when not.
@@ -6990,10 +7002,12 @@ func (x *HistoryKeep) GetColumn() string {
 
 // HistoryDetails is a table of one row per id, such as a customer list.
 type HistoryDetails struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Who           string                 `protobuf:"bytes,1,opt,name=who,proto3" json:"who,omitempty"`
-	Columns       []string               `protobuf:"bytes,2,rep,name=columns,proto3" json:"columns,omitempty"`
-	Query         string                 `protobuf:"bytes,3,opt,name=query,proto3" json:"query,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Who     string                 `protobuf:"bytes,1,opt,name=who,proto3" json:"who,omitempty"`
+	Columns []string               `protobuf:"bytes,2,rep,name=columns,proto3" json:"columns,omitempty"`
+	Query   string                 `protobuf:"bytes,3,opt,name=query,proto3" json:"query,omitempty"`
+	// also is as in a log after the first.
+	Also          []string `protobuf:"bytes,4,rep,name=also,proto3" json:"also,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7047,6 +7061,13 @@ func (x *HistoryDetails) GetQuery() string {
 		return x.Query
 	}
 	return ""
+}
+
+func (x *HistoryDetails) GetAlso() []string {
+	if x != nil {
+		return x.Also
+	}
+	return nil
 }
 
 type HistoryQuestion struct {
@@ -8462,13 +8483,14 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\vlonger_days\x18\a \x01(\x05R\n" +
 	"longerDays\x12\x1d\n" +
 	"\n" +
-	"usual_days\x18\b \x01(\x05R\tusualDays\"\\\n" +
+	"usual_days\x18\b \x01(\x05R\tusualDays\"p\n" +
 	"\n" +
 	"HistoryLog\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03who\x18\x02 \x01(\tR\x03who\x12\x12\n" +
 	"\x04when\x18\x03 \x01(\tR\x04when\x12\x14\n" +
-	"\x05query\x18\x04 \x01(\tR\x05query\"M\n" +
+	"\x05query\x18\x04 \x01(\tR\x05query\x12\x12\n" +
+	"\x04also\x18\x05 \x03(\tR\x04also\"M\n" +
 	"\vHistoryCond\x12\x16\n" +
 	"\x06column\x18\x01 \x01(\tR\x06column\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x10\n" +
@@ -8481,11 +8503,12 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x04name\x18\x05 \x01(\tR\x04name\"7\n" +
 	"\vHistoryKeep\x12\x10\n" +
 	"\x03log\x18\x01 \x01(\x05R\x03log\x12\x16\n" +
-	"\x06column\x18\x02 \x01(\tR\x06column\"R\n" +
+	"\x06column\x18\x02 \x01(\tR\x06column\"f\n" +
 	"\x0eHistoryDetails\x12\x10\n" +
 	"\x03who\x18\x01 \x01(\tR\x03who\x12\x18\n" +
 	"\acolumns\x18\x02 \x03(\tR\acolumns\x12\x14\n" +
-	"\x05query\x18\x03 \x01(\tR\x05query\"\xc3\x01\n" +
+	"\x05query\x18\x03 \x01(\tR\x05query\x12\x12\n" +
+	"\x04also\x18\x04 \x03(\tR\x04also\"\xc3\x01\n" +
 	"\x0fHistoryQuestion\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x10\n" +
 	"\x03log\x18\x02 \x01(\x05R\x03log\x12\x16\n" +

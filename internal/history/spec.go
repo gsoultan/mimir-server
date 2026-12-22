@@ -25,13 +25,16 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 // Spec says how to read the records and what to predict.
 type Spec struct {
-	// Logs are the records; the first is the main one. Each names the
-	// same ids in its Who column.
+	// Logs are the records; the first is the main one, and says what each
+	// answer is about: one column, such as a customer, or several
+	// together, such as a customer and a product. The other logs name the
+	// same ids, by all of those columns or some of them.
 	Logs []Log `json:"logs"`
 	// Measures are what is counted and added up over the recent past.
 	Measures []Measure `json:"measures"`
@@ -54,8 +57,13 @@ type Log struct {
 	Name string `json:"name"`
 	// Who is the column with the id each row is about, When the column
 	// with the date it happened.
-	Who  string `json:"who"`
-	When string `json:"when"`
+	Who string `json:"who"`
+	// Also are more columns that, together with Who, say what each row is
+	// about. In a log after the first they are in the main log's order,
+	// with "" (Who too) for a column the log doesn't have: visits that
+	// name the customer alone then count for each of their products.
+	Also []string `json:"also,omitempty"`
+	When string   `json:"when"`
 	// Query reads the log from a database; "" for an upload.
 	Query string `json:"query,omitempty"`
 }
@@ -94,9 +102,12 @@ type Keep struct {
 	Column string `json:"column"`
 }
 
-// Details is a table of one row per id.
+// Details is a table of one row per id, or per some of its columns: a
+// customer list when the ids are customers and products. Who and Also are
+// as in a log after the first.
 type Details struct {
 	Who     string   `json:"who"`
+	Also    []string `json:"also,omitempty"`
 	Columns []string `json:"columns"`
 	Query   string   `json:"query,omitempty"`
 }
@@ -133,6 +144,7 @@ type Lookback struct {
 // Limits on a spec.
 const (
 	MaxLogs     = 3
+	MaxWho      = 5
 	MaxMeasures = 12
 	MaxKeep     = 6
 	MaxDetails  = 10
@@ -168,9 +180,10 @@ func (s Spec) Check() error {
 	}
 	for i, l := range s.Logs {
 		what := s.logName(i)
+		if err := s.checkWho("the "+what, i == 0, l.Who, l.Also); err != nil {
+			return err
+		}
 		switch {
-		case strings.TrimSpace(l.Who) == "":
-			return bad("say which column of the %s names who or what each row is about", what)
 		case strings.TrimSpace(l.When) == "":
 			return bad("say which column of the %s says when it happened", what)
 		}
@@ -207,9 +220,10 @@ func (s Spec) Check() error {
 		}
 	}
 	if d := s.Details; d != nil {
+		if err := s.checkWho("the details table", false, d.Who, d.Also); err != nil {
+			return err
+		}
 		switch {
-		case strings.TrimSpace(d.Who) == "":
-			return bad("say which column of the details table has the id")
 		case len(d.Columns) == 0:
 			return bad("pick at least one column of the details table, or leave it out")
 		case len(d.Columns) > MaxDetails:
@@ -246,13 +260,52 @@ func (s Spec) Check() error {
 		return bad("learn from up to 120 months back, or from all of it")
 	}
 	seen := map[string]bool{}
-	for _, c := range append(s.Columns(), s.Logs[0].Who, AsOf, s.AnswerColumn()) {
+	who := s.Who()
+	for _, c := range who {
+		seen[c] = true
+	}
+	for _, c := range append(s.Columns(), AsOf, s.AnswerColumn()) {
+		if slices.Contains(who, c) {
+			return bad("%s already says what each answer is about; leave it out of the clues and the details", c)
+		}
 		if seen[c] {
 			return bad("two columns would both be called %s; give one of the measures another name", c)
 		}
 		seen[c] = true
 	}
 	return nil
+}
+
+// checkWho checks the columns that say what the rows of a table are
+// about: all of them in the main log, at least one in the others.
+func (s Spec) checkWho(table string, main bool, who string, also []string) error {
+	cols := whoColumns(who, also)
+	named := slices.DeleteFunc(slices.Clone(cols), func(c string) bool { return c == "" })
+	switch {
+	case len(named) == 0:
+		return bad("say which column of %s names who or what each row is about", table)
+	case main && len(named) < len(cols):
+		return bad("one of the columns that name what each row of %s is about is empty", table)
+	case len(cols) > MaxWho:
+		return bad("an answer can be about at most %d columns together", MaxWho)
+	case len(cols) > len(s.Who()):
+		return bad("%s names more columns than the %s say each answer is about", table, s.logName(0))
+	}
+	for i, c := range named {
+		if slices.ContainsFunc(named[:i], func(o string) bool { return strings.EqualFold(o, c) }) {
+			return bad("%s names the column %s twice", table, c)
+		}
+	}
+	return nil
+}
+
+// whoColumns are who and also together, without spaces around them.
+func whoColumns(who string, also []string) []string {
+	cols := make([]string, 0, 1+len(also))
+	for _, c := range append([]string{who}, also...) {
+		cols = append(cols, strings.TrimSpace(c))
+	}
+	return cols
 }
 
 func checkCond(c *Cond) error {
@@ -394,5 +447,38 @@ func (s Spec) AnswerColumn() string {
 	return fmt.Sprintf("%s_next_%dd", b, q.Ahead)
 }
 
-// Who is the id column of the examples: the main log's.
-func (s Spec) Who() string { return s.Logs[0].Who }
+// Who are the columns that together say what each answer is about, and
+// the id columns of the examples: the main log's.
+func (s Spec) Who() []string {
+	if len(s.Logs) == 0 {
+		return nil
+	}
+	return whoColumns(s.Logs[0].Who, s.Logs[0].Also)
+}
+
+// WhoAt is which column of log i holds the k-th of Who, "" when the log
+// doesn't have it; log -1 is the details table.
+func (s Spec) WhoAt(i, k int) string {
+	var cols []string
+	switch {
+	case i >= 0 && i < len(s.Logs):
+		cols = whoColumns(s.Logs[i].Who, s.Logs[i].Also)
+	case i < 0 && s.Details != nil:
+		cols = whoColumns(s.Details.Who, s.Details.Also)
+	}
+	if k >= len(cols) {
+		return ""
+	}
+	return cols[k]
+}
+
+// WhoWords are the columns of Who for people: "customer_id and product".
+func (s Spec) WhoWords() string { return Words(s.Who()) }
+
+// Words joins names for people: "a", "a and b", "a, b and c".
+func Words(names []string) string {
+	if n := len(names); n > 1 {
+		return strings.Join(names[:n-1], ", ") + " and " + names[n-1]
+	}
+	return strings.Join(names, "")
+}

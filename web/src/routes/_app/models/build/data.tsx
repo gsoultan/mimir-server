@@ -19,6 +19,7 @@ import { QueryEditor } from "../../../../components/QueryBuilder";
 import { ago } from "../../../../lib/format";
 import { goalOf } from "../../../../lib/goals";
 import { answerOf, handOff, wayOf, type Way } from "../../../../lib/handoff";
+import { joined } from "../../../../lib/history";
 import { locale, t } from "../../../../i18n";
 
 // /models/build/data is where a table model starts from people's own
@@ -101,6 +102,7 @@ function FromData() {
       connectionKind: fromDB ? connKind : undefined,
       query: fromDB ? query : undefined,
       who: way === "history" ? (like?.who || profile?.who) : undefined,
+      also: way === "history" && like?.who ? like.also : undefined,
       when: way === "history" ? (like?.when || profile?.when) : undefined,
       answer: way === "table" ? answer : undefined,
     });
@@ -202,7 +204,7 @@ function SameAs({ data, loading, onPick }: { data: ModelData[]; loading: boolean
             </Group>
             <Text size="xs" c="dimmed" truncate>
               {m.who
-                ? t("{kind} · a history of each {who} by {when} · taught {ago}", { kind: kindOf(m.connectionKind).label, who: m.who, when: m.when, ago: ago(m.createTime) })
+                ? t("{kind} · a history of each {who} by {when} · taught {ago}", { kind: kindOf(m.connectionKind).label, who: joined([m.who, ...m.also]), when: m.when, ago: ago(m.createTime) })
                 : m.answer
                   ? t("{kind} · answers {answer} · taught {ago}", { kind: kindOf(m.connectionKind).label, answer: m.answer, ago: ago(m.createTime) })
                   : t("{kind} · taught {ago}", { kind: kindOf(m.connectionKind).label, ago: ago(m.createTime) })}

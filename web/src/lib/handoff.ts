@@ -12,6 +12,9 @@ export type Handoff = {
   // who and when name the columns a history is about; answer the answer
   // column of a table.
   who?: string;
+  // also are more columns that, together with who, say what each answer
+  // is about.
+  also?: string[];
   when?: string;
   answer?: string;
 };

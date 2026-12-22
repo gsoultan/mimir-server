@@ -88,9 +88,12 @@ func answersOf(a arch.Architecture) string {
 // stepSource finds what answers a solution's questions, for one team:
 // models, other solutions and order forecasts. Forecasts are read once.
 type stepSource struct {
-	team      string
-	model     func(id string) (store.Model, error)
-	solution  func(id string) (store.Solution, error)
+	team     string
+	model    func(id string) (store.Model, error)
+	solution func(id string) (store.Solution, error)
+	// askedBy are the columns forecast id is asked by: the customer for
+	// one from orders, a history's own for the rest.
+	askedBy   func(id string) []string
 	forecasts map[string]*planForecast
 	failures  map[string]string
 	forecast  func(id string) (*planForecast, string)
@@ -190,6 +193,23 @@ func (s *Service) sourceFor(ctx context.Context, team string) *stepSource {
 			src.mu.Unlock()
 		}
 		return sol, err
+	}
+	asked := map[string][]string{}
+	src.askedBy = func(id string) []string {
+		src.mu.Lock()
+		cols, ok := asked[id]
+		src.mu.Unlock()
+		if ok {
+			return cols
+		}
+		cols = []string{forecast.ColCustomer}
+		if fc, err := s.store.GetVisitForecast(ctx, id); err == nil && fc.TeamID == team {
+			cols = askedBy(fc)
+		}
+		src.mu.Lock()
+		asked[id] = cols
+		src.mu.Unlock()
+		return cols
 	}
 	src.forecast = func(id string) (*planForecast, string) {
 		src.mu.Lock()
@@ -591,7 +611,7 @@ func (s *Service) forecastAsker(ctx context.Context, q store.SolutionQuestion, k
 		open := func() (runtime.Weights, error) { return s.store.OpenWeights(pm.m.ID) }
 		return s.answer(actx, pm.m, pm.a, pm.spec, load, open, input)
 	}
-	return rowAsker{added: added, byID: true, id: id, ask: func(row []string) asked {
+	return rowAsker{added: added, ids: []int{id}, ask: func(row []string) asked {
 		cust := ""
 		if id < len(row) {
 			cust = strings.TrimSpace(row[id])
@@ -868,7 +888,9 @@ func (s *Service) needs(st store.SolutionSteps, src *stepSource, depth int) []st
 				}
 			}
 		case q.ForecastID != "":
-			add(cmpOr(q.Matches[forecast.ColCustomer], forecast.ColCustomer))
+			for _, c := range src.askedBy(q.ForecastID) {
+				add(cmpOr(q.Matches[c], c))
+			}
 		default:
 			if m, err := src.model(q.ModelID); err == nil {
 				for _, c := range modelReads(m) {
@@ -1194,6 +1216,14 @@ func (s *Service) asks(st store.SolutionSteps, id string, src *stepSource, depth
 	return false
 }
 
+// askedBy are the columns forecast fc is asked by.
+func askedBy(fc store.VisitForecast) []string {
+	if fc.FromHistory() {
+		return specOf(fc).Who()
+	}
+	return []string{forecast.ColCustomer}
+}
+
 // fitOfForecast says how order forecast fc fits a list with header.
 func fitOfForecast(fc store.VisitForecast, header []string) *mimirv1.ModelFit {
 	f := &mimirv1.ModelFit{Kind: "forecast", ModelId: fc.ID, ModelName: fc.Name, Answers: "forecast"}
@@ -1208,11 +1238,7 @@ func fitOfForecast(fc store.VisitForecast, header []string) *mimirv1.ModelFit {
 		f.Why = "It isn't taught yet. Teach it, and use it once its models are made."
 		return f
 	}
-	idColumn := forecast.ColCustomer
-	if fc.FromHistory() {
-		idColumn = specOf(fc).Who()
-	}
-	fitOfColumns(f, []string{idColumn}, header)
+	fitOfColumns(f, askedBy(fc), header)
 	f.Adds = forecastColumns
 	if fc.Single() {
 		f.Adds = singleColumns
@@ -1467,9 +1493,10 @@ func (s *Service) solve(ctx context.Context, sol store.Solution, run store.Solut
 	result := sol.Steps.Result
 	if strings.TrimSpace(result.Key) == "" {
 		// With no id column picked, the one every question asks about by
-		// is the id, so an app can still look rows up by it.
-		if id := plan.askedID(); id >= 0 {
-			result.Key = plan.header[id]
+		// is the id, so an app can still look rows up by it; of several
+		// together, the first, such as the customer of each product.
+		if ids := plan.askedIDs(); len(ids) > 0 {
+			result.Key = plan.header[ids[0]]
 		}
 	}
 	shape, err := newShape(result, plan, lists)
@@ -1478,11 +1505,11 @@ func (s *Service) solve(ctx context.Context, sol store.Solution, run store.Solut
 	}
 	next := csvRows(cr)
 	total := int64(countRows(rows))
-	if id := plan.idOnly(); shape.expand == nil && id >= 0 && id == shape.key {
+	if ids := plan.idOnly(); shape.expand == nil && slices.Contains(ids, shape.key) {
 		// Every answer is about the row's id alone, so a list with an id
 		// on several rows (a log of orders) would give the same answers
 		// again and again: each id is asked about once, on its last row.
-		if next, total, err = lastPerID(rows, id); err != nil {
+		if next, total, err = lastPerID(rows, ids); err != nil {
 			return store.SolutionResults{}, err.Error()
 		}
 	}
@@ -1578,46 +1605,59 @@ func (s *Service) solve(ctx context.Context, sol store.Solution, run store.Solut
 	return res, ""
 }
 
-// idOnly is the list's column every question's answers depend on alone,
-// or -1 when any answer reads more of the row or only some rows are
-// asked about.
-func (p solutionPlan) idOnly() int {
+// idOnly are the list's columns every question's answers depend on
+// alone, or nil when any answer reads more of the row or only some rows
+// are asked about.
+func (p solutionPlan) idOnly() []int {
 	for _, q := range p.questions {
 		if q.only != nil {
-			return -1
+			return nil
 		}
 	}
-	return p.askedID()
+	return p.askedIDs()
 }
 
-// askedID is the list's column every question asks about by, such as
-// customer_id for models from a history, or -1 when a question reads
-// more of the row.
-func (p solutionPlan) askedID() int {
-	id := -1
+// askedIDs are the list's columns every question asks about by, such as
+// customer_id for models from a history, or nil when a question reads
+// more of the row or they ask by different ones.
+func (p solutionPlan) askedIDs() []int {
+	var ids []int
 	for i, q := range p.questions {
-		if !q.q.byID || (i > 0 && q.q.id != id) {
-			return -1
+		if len(q.q.ids) == 0 || (i > 0 && !slices.Equal(q.q.ids, ids)) {
+			return nil
 		}
-		id = q.q.id
+		ids = q.q.ids
 	}
-	if id >= len(p.header) {
-		return -1
+	if slices.ContainsFunc(ids, func(id int) bool { return id >= len(p.header) }) {
+		return nil
 	}
-	return id
+	return ids
 }
 
 // lastPerID gives the rows of a CSV (after its header) keeping, of the
-// rows that share an id in column id, only the last; rows with no id all
-// stay. It reads the list twice rather than holding its rows. n is how
+// rows that share an id in the columns ids, only the last; rows missing
+// one all stay. It reads the list twice rather than holding its rows. n is how
 // many rows it gives.
-func lastPerID(rows []byte, id int) (next rowSource, n int64, err error) {
+func lastPerID(rows []byte, ids []int) (next rowSource, n int64, err error) {
 	cr, _, err := readHeader(rows)
 	if err != nil {
 		return nil, 0, err
 	}
 	cr.ReuseRecord = true
 	last := map[string]int64{}
+	// The unit separator sits between the values of several columns.
+	keyOf := func(row []string) string {
+		if len(ids) == 1 {
+			return cell(row, ids[0])
+		}
+		vals := make([]string, len(ids))
+		for k, id := range ids {
+			if vals[k] = cell(row, id); vals[k] == "" {
+				return ""
+			}
+		}
+		return strings.Join(vals, "\x1f")
+	}
 	read := csvRows(cr)
 	var i int64
 	for ; ; i++ {
@@ -1628,7 +1668,7 @@ func lastPerID(rows []byte, id int) (next rowSource, n int64, err error) {
 		if err != nil {
 			return nil, 0, err
 		}
-		if k := cell(row, id); k != "" {
+		if k := keyOf(row); k != "" {
 			if _, ok := last[k]; !ok {
 				n++
 			}
@@ -1649,7 +1689,7 @@ func lastPerID(rows []byte, id int) (next rowSource, n int64, err error) {
 				return nil, err
 			}
 			i++
-			if k := cell(row, id); k == "" || last[k] == i {
+			if k := keyOf(row); k == "" || last[k] == i {
 				return row, nil
 			}
 		}
