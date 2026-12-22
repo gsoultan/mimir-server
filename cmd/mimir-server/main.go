@@ -44,6 +44,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/cluster"
 	"github.com/gsoultan/mimir-server/internal/config"
+	"github.com/gsoultan/mimir-server/internal/dbsource"
 	"github.com/gsoultan/mimir-server/internal/gpucloud"
 	"github.com/gsoultan/mimir-server/internal/memguard"
 	"github.com/gsoultan/mimir-server/internal/obs"
@@ -242,7 +243,11 @@ func run() error {
 		if dev := tensor.DefaultDevice(); dev.Name() != "cpu" {
 			device += ", " + dev.String()
 		}
-		err = worker.Run(ctx, worker.Config{Server: *serverURL, Token: *token, Name: *name, Device: device, Capacity: *capacity, Tasks: kind, Version: version, Log: log, DataDir: *data, Insecure: *insecure, CacheBytes: cacheBytes, Key: key, ExitWhenIdle: *exitWhenIdle, MemoryLimit: memLimit, Memory: memory, GPUs: spread}, builtin.Builtin(*data, memory.Limit()))
+		cfg := worker.Config{Server: *serverURL, Token: *token, Name: *name, Device: device, Capacity: *capacity, Tasks: kind, Version: version, Log: log, DataDir: *data, Insecure: *insecure, CacheBytes: cacheBytes, Key: key, ExitWhenIdle: *exitWhenIdle, MemoryLimit: memLimit, Memory: memory, GPUs: spread}
+		// Every worker can read databases on its network; whether it does
+		// is set on its page in the console (Settings → Workers).
+		cfg.Reader = dataReader{}
+		err = worker.Run(ctx, cfg, builtin.Builtin(*data, memory.Limit()))
 		if errors.Is(err, context.Canceled) {
 			return nil
 		}
@@ -420,6 +425,8 @@ func run() error {
 	}
 	svc.AllowPrivateWebhooks = *allowPrivate
 	svc.Pool = cluster.New(log)
+	// Connections that name workers to read them are read through them.
+	dbsource.SetRemote(cluster.Reader{Pool: svc.Pool})
 	svc.Version = version
 	svc.Pool.IdleTimeout = *workerIdle
 	svc.PredictTimeout = *predictTimeout

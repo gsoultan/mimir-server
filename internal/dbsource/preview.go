@@ -45,6 +45,10 @@ type Preview struct {
 // its first PreviewRows rows and how many rows it gives in all. Both
 // steps have a short time limit, so a slow query can't hold the server.
 func PreviewQuery(ctx context.Context, driver, dsn, query string, guard Guard) (Preview, error) {
+	if driver == Remote {
+		var p Preview
+		return p, describe(ctx, dsn, "preview", query, nil, &p)
+	}
 	query = strings.TrimRight(strings.TrimSpace(query), "; \n\t")
 	if query == "" {
 		return Preview{}, fmt.Errorf("%w: the query is empty", ErrBadQuery)

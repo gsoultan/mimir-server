@@ -109,6 +109,12 @@ message ConnectionSettings {
   string key_name = 16;
   string username = 17;
   map<string, string> headers = 18;
+
+  // via, for a database, names the workers (by id) that read it for the
+  // console, for a database only they can reach: the first one connected
+  // reads, and another takes over when it drops. Empty: the console
+  // connects itself.
+  repeated string via = 19;
 }
 
 // ConnectionUse is one thing that reads through a connection.

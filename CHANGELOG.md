@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Read a database only a worker can reach
+
+- **A database on a private network the console can't reach is read
+  through a worker on that network.** Turn on **Read databases on its
+  network** on the worker's page in the console (no flag or restart on
+  the worker), and pick it under **Who connects to it** on the
+  PostgreSQL or MySQL connection. Tables, previews, the query builder,
+  datasets, keep-learning and scoring all read through it; the worker
+  only needs outbound internet.
+- **Several workers can read one database.** The least busy one
+  connected reads; one that drops part way hands the read to the next,
+  which starts over. With none connected a read waits 30 seconds and
+  then says so; it never hangs.
+- **The rows can train anywhere.** They reach the console in chunks as
+  the database gives them, and a run on them trains on any worker, a
+  rented GPU or several workers together, on that network or not.
+- A worker that only reads data needs no models, and the console now
+  welcomes a worker before it hands it any task.
+
 ### Standard JSON for a solution's API
 
 - **A second, standard API under /api/v2/solutions.** Every key is

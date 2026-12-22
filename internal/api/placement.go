@@ -127,9 +127,12 @@ func (s *Service) ListWorkerChoices(ctx context.Context, _ *connect.Request[mimi
 		for _, st := range live[w.ID] {
 			c.Online = true
 			c.Device, c.Architectures, c.Trains, c.TrainingOnly = st.Hello.Device, st.Hello.Architectures, st.Trains, st.TrainingOnly
+			c.CanReadData = c.CanReadData || st.Hello.ReadsData
 			c.Capacity += st.Hello.Capacity
 			c.Busy += int32(st.Busy)
 		}
+		c.ReadData = w.ReadData
+		c.ReadsData = c.CanReadData && w.ReadData
 		res.Workers = append(res.Workers, c)
 	}
 	return connect.NewResponse(res), nil
@@ -259,6 +262,7 @@ func (s *Service) workerView(w store.Worker, live []cluster.Status, models, wait
 		pw.LastSeen = timestamppb.Now()
 		pw.Device, pw.Cpus, pw.MemoryBytes, pw.Gpus = st.Hello.Device, st.Hello.Cpus, st.Hello.MemoryBytes, st.Hello.Gpus
 		pw.Architectures, pw.Trains, pw.TrainingOnly = st.Hello.Architectures, st.Trains, st.TrainingOnly
+		pw.CanReadData = pw.CanReadData || st.Hello.ReadsData
 		pw.Capacity += st.Hello.Capacity
 		pw.Busy += int32(st.Busy)
 		pw.Version, pw.Address = st.Hello.Version, hostOf(st.Addr)
@@ -267,6 +271,8 @@ func (s *Service) workerView(w store.Worker, live []cluster.Status, models, wait
 			pw.ConnectTime = timestamppb.New(st.Since)
 		}
 	}
+	pw.ReadData = w.ReadData
+	pw.ReadsData = pw.CanReadData && w.ReadData
 	return pw
 }
 
@@ -328,6 +334,38 @@ func (s *Service) SetWorkerTasks(ctx context.Context, req *connect.Request[mimir
 		return nil, s.internal(ctx, err)
 	}
 	return connect.NewResponse(&mimirv1.SetWorkerTasksResponse{Worker: s.workerView(w, live[w.ID], models, waiting)}), nil
+}
+
+// SetWorkerReadData turns on or off, from the worker's page, whether it
+// reads databases on its network for the connections that name it.
+func (s *Service) SetWorkerReadData(ctx context.Context, req *connect.Request[mimirv1.SetWorkerReadDataRequest]) (*connect.Response[mimirv1.SetWorkerReadDataResponse], error) {
+	p, _ := auth.From(ctx)
+	w, err := s.worker(ctx, req.Msg.GetId())
+	if err != nil {
+		return nil, err
+	}
+	on := req.Msg.GetReadData()
+	if err := s.store.SetWorkerReadData(ctx, w.ID, on); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("That worker doesn't exist anymore."))
+		}
+		return nil, s.internal(ctx, err)
+	}
+	if s.Pool != nil {
+		s.Pool.SetReadData(w.ID, on)
+	}
+	w.ReadData = on
+	what := "stopped reading databases for connections"
+	if on {
+		what = "reads databases on its network for the connections that name it"
+	}
+	s.auditIn(ctx, "", p.Actor(), "worker.read_data", w.Name, what)
+	live := s.statuses()
+	models, waiting, err := s.store.Placement(ctx)
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	return connect.NewResponse(&mimirv1.SetWorkerReadDataResponse{Worker: s.workerView(w, live[w.ID], models, waiting)}), nil
 }
 
 // joinToken is what a person copies to a worker: the secret, then the

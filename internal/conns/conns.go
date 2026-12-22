@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -77,6 +78,35 @@ type Settings struct {
 	KeyName  string            `json:"key_name,omitempty"`
 	Username string            `json:"username,omitempty"`
 	Headers  map[string]string `json:"headers,omitempty"`
+
+	// Via names the workers, by id, that read a PostgreSQL or MySQL
+	// database for the console, one only machines on their network
+	// reach. Empty: the console connects itself.
+	Via []string `json:"via,omitempty"`
+}
+
+// MaxVia is the most workers one connection reads through.
+const MaxVia = 8
+
+// cleanVia trims and de-duplicates the workers a connection reads
+// through, keeping their order.
+func cleanVia(kind string, via []string) ([]string, error) {
+	var out []string
+	for _, id := range via {
+		if id = strings.TrimSpace(id); id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	if !dbsource.RemoteDriver(kind) {
+		return nil, bad("only a PostgreSQL or MySQL database can be read through a worker")
+	}
+	if len(out) > MaxVia {
+		return nil, bad("pick at most %d workers to read it", MaxVia)
+	}
+	return out, nil
 }
 
 // DefaultPort is the port a database kind listens on unless changed.
@@ -99,13 +129,17 @@ func Clean(kind string, s Settings, secret string) (Settings, error) {
 		&s.Bucket, &s.AccessKeyID, &s.Address, &s.Auth, &s.KeyIn, &s.KeyName, &s.Username} {
 		trim(p)
 	}
+	via, err := cleanVia(kind, s.Via)
+	if err != nil {
+		return s, err
+	}
 	switch kind {
 	case "postgres", "mysql":
 		if s.Raw {
 			if secret == "" {
 				return s, bad("the connection string is empty")
 			}
-			return Settings{Raw: true}, nil
+			return Settings{Raw: true, Via: via}, nil
 		}
 		if s.Host == "" {
 			return s, bad("give the server address")
@@ -132,7 +166,7 @@ func Clean(kind string, s Settings, secret string) (Settings, error) {
 		default:
 			return s, bad("choose whether to use a secure connection")
 		}
-		return Settings{Host: s.Host, Port: s.Port, Database: s.Database, User: s.User, SSL: s.SSL}, nil
+		return Settings{Host: s.Host, Port: s.Port, Database: s.Database, User: s.User, SSL: s.SSL, Via: via}, nil
 	case "sqlite":
 		if s.Path == "" {
 			return s, bad("give the path to the database file on the server")
@@ -170,8 +204,15 @@ func Clean(kind string, s Settings, secret string) (Settings, error) {
 }
 
 // Source is what a data source takes: the driver name as datasets store
-// it and the DSN, which holds the secret.
+// it and the DSN, which holds the secret. A database read through
+// workers is dbsource.Remote, its DSN naming them and their own.
 func Source(kind string, s Settings, secret string) (driver, dsn string) {
+	if len(s.Via) > 0 && dbsource.RemoteDriver(kind) {
+		direct := s
+		direct.Via = nil
+		d, dsn := Source(kind, direct, secret)
+		return dbsource.Remote, dbsource.RemoteSource{Workers: s.Via, Driver: d, DSN: dsn}.JSON()
+	}
 	switch kind {
 	case "postgres":
 		if s.Raw {
@@ -309,6 +350,14 @@ func Summary(kind string, s Settings) string {
 // connections hold them, into a kind, fields and secret.
 func FromSource(driver, dsn string) (kind string, s Settings, secret string, err error) {
 	switch driver {
+	case dbsource.Remote:
+		r, err := dbsource.ParseRemote(dsn)
+		if err != nil {
+			return "", Settings{}, "", err
+		}
+		kind, s, secret, err = FromSource(r.Driver, r.DSN)
+		s.Via = r.Workers
+		return kind, s, secret, err
 	case "postgres", "mysql", "sqlite":
 		s, secret, err = Parse(driver, dsn)
 		if err != nil {

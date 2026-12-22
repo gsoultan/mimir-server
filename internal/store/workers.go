@@ -43,6 +43,9 @@ type Worker struct {
 	// Tasks is what the console tells it to take: "all", "train" or
 	// "serve"; "" leaves it to the worker's own -tasks flag.
 	Tasks string
+	// ReadData lets it read databases on its network for connections
+	// that name it; set from its page, off until turned on.
+	ReadData bool
 }
 
 func fromWorker(r worker.Row) Worker {
@@ -55,7 +58,22 @@ func fromWorker(r worker.Row) Worker {
 		PublicKey:   r.PublicKey,
 		LastAddress: r.LastAddress,
 		Tasks:       r.Tasks,
+		ReadData:    r.ReadData,
 	}
+}
+
+// SetWorkerReadData records whether a worker reads databases for the
+// connections that name it.
+func (s *Store) SetWorkerReadData(ctx context.Context, id string, on bool) error {
+	m := worker.MutateKey(id)
+	m.SetReadData(on)
+	if err := m.Update(ctx, s.ex); err != nil {
+		if errors.Is(err, runtime.ErrNoRow) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("store: set worker read data: %w", err)
+	}
+	return nil
 }
 
 // SetWorkerTasks records what a worker is to take. A worker that only

@@ -50,6 +50,9 @@ const (
 	// WorkerServiceSetWorkerTasksProcedure is the fully-qualified name of the WorkerService's
 	// SetWorkerTasks RPC.
 	WorkerServiceSetWorkerTasksProcedure = "/mimir.v1.WorkerService/SetWorkerTasks"
+	// WorkerServiceSetWorkerReadDataProcedure is the fully-qualified name of the WorkerService's
+	// SetWorkerReadData RPC.
+	WorkerServiceSetWorkerReadDataProcedure = "/mimir.v1.WorkerService/SetWorkerReadData"
 	// WorkerServiceListWorkerChoicesProcedure is the fully-qualified name of the WorkerService's
 	// ListWorkerChoices RPC.
 	WorkerServiceListWorkerChoicesProcedure = "/mimir.v1.WorkerService/ListWorkerChoices"
@@ -83,6 +86,9 @@ type WorkerServiceClient interface {
 	// runs only) or "serve" (predictions only). Empty leaves it to the
 	// worker's own -tasks flag. It applies at once to a connected worker.
 	SetWorkerTasks(context.Context, *connect.Request[v1.SetWorkerTasksRequest]) (*connect.Response[v1.SetWorkerTasksResponse], error)
+	// SetWorkerReadData turns on or off whether a worker reads databases on
+	// its network for the connections that name it. It applies at once.
+	SetWorkerReadData(context.Context, *connect.Request[v1.SetWorkerReadDataRequest]) (*connect.Response[v1.SetWorkerReadDataResponse], error)
 	// ListWorkerChoices lists the workers a model or training run can be
 	// placed on, for anyone who can add models. It leaves out tokens,
 	// addresses and who added them.
@@ -155,6 +161,12 @@ func NewWorkerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(workerServiceMethods.ByName("SetWorkerTasks")),
 			connect.WithClientOptions(opts...),
 		),
+		setWorkerReadData: connect.NewClient[v1.SetWorkerReadDataRequest, v1.SetWorkerReadDataResponse](
+			httpClient,
+			baseURL+WorkerServiceSetWorkerReadDataProcedure,
+			connect.WithSchema(workerServiceMethods.ByName("SetWorkerReadData")),
+			connect.WithClientOptions(opts...),
+		),
 		listWorkerChoices: connect.NewClient[v1.ListWorkerChoicesRequest, v1.ListWorkerChoicesResponse](
 			httpClient,
 			baseURL+WorkerServiceListWorkerChoicesProcedure,
@@ -198,6 +210,7 @@ type workerServiceClient struct {
 	getWorker          *connect.Client[v1.GetWorkerRequest, v1.GetWorkerResponse]
 	replaceWorkerToken *connect.Client[v1.ReplaceWorkerTokenRequest, v1.ReplaceWorkerTokenResponse]
 	setWorkerTasks     *connect.Client[v1.SetWorkerTasksRequest, v1.SetWorkerTasksResponse]
+	setWorkerReadData  *connect.Client[v1.SetWorkerReadDataRequest, v1.SetWorkerReadDataResponse]
 	listWorkerChoices  *connect.Client[v1.ListWorkerChoicesRequest, v1.ListWorkerChoicesResponse]
 	link               *connect.Client[v1.LinkRequest, v1.LinkResponse]
 	getCloudGpu        *connect.Client[v1.GetCloudGpuRequest, v1.GetCloudGpuResponse]
@@ -233,6 +246,11 @@ func (c *workerServiceClient) ReplaceWorkerToken(ctx context.Context, req *conne
 // SetWorkerTasks calls mimir.v1.WorkerService.SetWorkerTasks.
 func (c *workerServiceClient) SetWorkerTasks(ctx context.Context, req *connect.Request[v1.SetWorkerTasksRequest]) (*connect.Response[v1.SetWorkerTasksResponse], error) {
 	return c.setWorkerTasks.CallUnary(ctx, req)
+}
+
+// SetWorkerReadData calls mimir.v1.WorkerService.SetWorkerReadData.
+func (c *workerServiceClient) SetWorkerReadData(ctx context.Context, req *connect.Request[v1.SetWorkerReadDataRequest]) (*connect.Response[v1.SetWorkerReadDataResponse], error) {
+	return c.setWorkerReadData.CallUnary(ctx, req)
 }
 
 // ListWorkerChoices calls mimir.v1.WorkerService.ListWorkerChoices.
@@ -277,6 +295,9 @@ type WorkerServiceHandler interface {
 	// runs only) or "serve" (predictions only). Empty leaves it to the
 	// worker's own -tasks flag. It applies at once to a connected worker.
 	SetWorkerTasks(context.Context, *connect.Request[v1.SetWorkerTasksRequest]) (*connect.Response[v1.SetWorkerTasksResponse], error)
+	// SetWorkerReadData turns on or off whether a worker reads databases on
+	// its network for the connections that name it. It applies at once.
+	SetWorkerReadData(context.Context, *connect.Request[v1.SetWorkerReadDataRequest]) (*connect.Response[v1.SetWorkerReadDataResponse], error)
 	// ListWorkerChoices lists the workers a model or training run can be
 	// placed on, for anyone who can add models. It leaves out tokens,
 	// addresses and who added them.
@@ -345,6 +366,12 @@ func NewWorkerServiceHandler(svc WorkerServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(workerServiceMethods.ByName("SetWorkerTasks")),
 		connect.WithHandlerOptions(opts...),
 	)
+	workerServiceSetWorkerReadDataHandler := connect.NewUnaryHandler(
+		WorkerServiceSetWorkerReadDataProcedure,
+		svc.SetWorkerReadData,
+		connect.WithSchema(workerServiceMethods.ByName("SetWorkerReadData")),
+		connect.WithHandlerOptions(opts...),
+	)
 	workerServiceListWorkerChoicesHandler := connect.NewUnaryHandler(
 		WorkerServiceListWorkerChoicesProcedure,
 		svc.ListWorkerChoices,
@@ -391,6 +418,8 @@ func NewWorkerServiceHandler(svc WorkerServiceHandler, opts ...connect.HandlerOp
 			workerServiceReplaceWorkerTokenHandler.ServeHTTP(w, r)
 		case WorkerServiceSetWorkerTasksProcedure:
 			workerServiceSetWorkerTasksHandler.ServeHTTP(w, r)
+		case WorkerServiceSetWorkerReadDataProcedure:
+			workerServiceSetWorkerReadDataHandler.ServeHTTP(w, r)
 		case WorkerServiceListWorkerChoicesProcedure:
 			workerServiceListWorkerChoicesHandler.ServeHTTP(w, r)
 		case WorkerServiceLinkProcedure:
@@ -432,6 +461,10 @@ func (UnimplementedWorkerServiceHandler) ReplaceWorkerToken(context.Context, *co
 
 func (UnimplementedWorkerServiceHandler) SetWorkerTasks(context.Context, *connect.Request[v1.SetWorkerTasksRequest]) (*connect.Response[v1.SetWorkerTasksResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.WorkerService.SetWorkerTasks is not implemented"))
+}
+
+func (UnimplementedWorkerServiceHandler) SetWorkerReadData(context.Context, *connect.Request[v1.SetWorkerReadDataRequest]) (*connect.Response[v1.SetWorkerReadDataResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.WorkerService.SetWorkerReadData is not implemented"))
 }
 
 func (UnimplementedWorkerServiceHandler) ListWorkerChoices(context.Context, *connect.Request[v1.ListWorkerChoicesRequest]) (*connect.Response[v1.ListWorkerChoicesResponse], error) {

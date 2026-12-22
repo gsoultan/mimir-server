@@ -31,9 +31,10 @@ type Row struct {
 	PublicKey   []byte
 	LastAddress string
 	Tasks       string
+	ReadData    bool
 }
 
-const nCols = 9
+const nCols = 10
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -43,10 +44,11 @@ type Query struct {
 	nt   uint8
 	top  uint8 // top-level conjuncts, ANDed at compile time
 
-	strs         [6]string
-	tims         [4]time.Time
-	byts         [2][]byte
-	ns, ntm, nby uint8
+	strs              [6]string
+	tims              [4]time.Time
+	bools             [4]bool
+	byts              [2][]byte
+	ns, ntm, nbo, nby uint8
 
 	anyStr [3][]string
 	nas    uint8
@@ -116,6 +118,8 @@ func (q *Query) cursor(col uint32, r Row) {
 		ok = runtime.Stash(q.strs[:], &q.ns, r.LastAddress)
 	case 8:
 		ok = runtime.Stash(q.strs[:], &q.ns, r.Tasks)
+	case 9:
+		ok = runtime.Stash(q.bools[:], &q.nbo, r.ReadData)
 	}
 	q.over = q.over || !ok
 }
@@ -250,8 +254,17 @@ type Pred struct {
 	op     runtime.Op
 	str    string
 	tim    time.Time
+	bol    bool
 	byt    []byte
 	anyStr []string
+}
+
+// b2i lets a bool ride in the numeric slot of a Pred.
+func b2i(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // ord is one column handle's ORDER BY term in direction dir.
@@ -269,6 +282,7 @@ var (
 	PublicKey   = NullBytesCol{6}
 	LastAddress = TextCol{7}
 	Tasks       = TextCol{8}
+	ReadData    = BoolCol{9}
 )
 
 // TextCol addresses a text column.
@@ -347,6 +361,17 @@ func (h NullBytesCol) Eq(v []byte) Pred    { return Pred{col: h.c, op: runtime.O
 func (h NullBytesCol) NotEq(v []byte) Pred { return Pred{col: h.c, op: runtime.OpNotEq, byt: v} }
 func (h NullBytesCol) IsNull() Pred        { return Pred{col: h.c, op: runtime.OpIsNull} }
 func (h NullBytesCol) IsNotNull() Pred     { return Pred{col: h.c, op: runtime.OpIsNotNull} }
+
+// BoolCol addresses a bool column.
+type BoolCol struct{ c uint8 }
+
+func (h BoolCol) Asc() Sort           { return ord(runtime.Asc, h.c) }
+func (h BoolCol) Desc() Sort          { return ord(runtime.Desc, h.c) }
+func (h BoolCol) AscNullsFirst() Sort { return ord(runtime.AscNullsFirst, h.c) }
+func (h BoolCol) DescNullsLast() Sort { return ord(runtime.DescNullsLast, h.c) }
+
+func (h BoolCol) Eq(v bool) Pred    { return Pred{col: h.c, op: runtime.OpEq, bol: v} }
+func (h BoolCol) NotEq(v bool) Pred { return Pred{col: h.c, op: runtime.OpNotEq, bol: v} }
 
 // Where applies predicates, ANDed together.
 func (q Query) Where(ps ...Pred) Query {
@@ -477,6 +502,8 @@ func (q *Query) leaf(p Pred) {
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
 		case 6:
 			ok = runtime.Stash(q.byts[:], &q.nby, p.byt)
+		case 9:
+			ok = runtime.Stash(q.bools[:], &q.nbo, p.bol)
 		}
 	}
 	if !ok {
@@ -589,8 +616,10 @@ func (q Query) TasksNotIn(v ...string) Query        { return q.Where(Tasks.NotIn
 func (q Query) TasksHasPrefix(v string) Query       { return q.Where(Tasks.HasPrefix(v)) }
 func (q Query) TasksHasSuffix(v string) Query       { return q.Where(Tasks.HasSuffix(v)) }
 func (q Query) TasksContains(v string) Query        { return q.Where(Tasks.Contains(v)) }
+func (q Query) ReadDataEq(v bool) Query             { return q.Where(ReadData.Eq(v)) }
+func (q Query) ReadDataNotEq(v bool) Query          { return q.Where(ReadData.NotEq(v)) }
 
-const selectPrefix = `SELECT "id", "create_time", "name", "token_hash", "created_by", "last_seen", "public_key", "last_address", "tasks" FROM "workers"`
+const selectPrefix = `SELECT "id", "create_time", "name", "token_hash", "created_by", "last_seen", "public_key", "last_address", "tasks", "read_data" FROM "workers"`
 const countPrefix = `SELECT count(*) FROM "workers"`
 const existsPrefix = `SELECT 1 FROM "workers"`
 const existsSuffix = ` LIMIT 1`
@@ -634,6 +663,7 @@ var orderTable = [nCols][4]string{
 	{"\"public_key\"", "\"public_key\" DESC", "\"public_key\" ASC NULLS FIRST", "\"public_key\" DESC NULLS LAST"},
 	{"\"last_address\"", "\"last_address\" DESC", "\"last_address\" ASC NULLS FIRST", "\"last_address\" DESC NULLS LAST"},
 	{"\"tasks\"", "\"tasks\" DESC", "\"tasks\" ASC NULLS FIRST", "\"tasks\" DESC NULLS LAST"},
+	{"\"read_data\"", "\"read_data\" DESC", "\"read_data\" ASC NULLS FIRST", "\"read_data\" DESC NULLS LAST"},
 }
 
 // identTable is each column's bare quoted name, for the left side of a
@@ -648,6 +678,7 @@ var identTable = [nCols]string{
 	"\"public_key\"",
 	"\"last_address\"",
 	"\"tasks\"",
+	"\"read_data\"",
 }
 
 var lowering = runtime.Lowering{
@@ -670,7 +701,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [9][34]runtime.Frag{
+var fragTable = [10][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -791,6 +822,10 @@ var fragTable = [9][34]runtime.Frag{
 		runtime.OpTextHasSuffix: {A: "\"tasks\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
 		runtime.OpTextContains:  {A: "\"tasks\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
 	},
+	{ // read_data
+		runtime.OpEq:    {A: "\"read_data\" = $"},
+		runtime.OpNotEq: {A: "\"read_data\" <> $"},
+	},
 }
 
 func fragOf(op, col uint32) runtime.Frag {
@@ -872,7 +907,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"name\", \"token_hash\", \"created_by\", \"last_seen\", \"public_key\", \"last_address\", \"tasks\" FROM \"workers\""
+	distinctTail = ") \"id\", \"create_time\", \"name\", \"token_hash\", \"created_by\", \"last_seen\", \"public_key\", \"last_address\", \"tasks\", \"read_data\" FROM \"workers\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1044,6 +1079,10 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 	r.PublicKey = runtime.Bytes(rv[6])
 	r.LastAddress = sl.Str(rv[7])
 	r.Tasks = sl.Str(rv[8])
+	if len(rv[9]) != 1 {
+		return runtime.ShapeErr("read_data", "bool", 1, rv[9])
+	}
+	r.ReadData = runtime.Bool(rv[9])
 	return nil
 }
 
@@ -1051,6 +1090,7 @@ type binder struct {
 	vals   []any
 	strs   [6]string
 	tims   [4]time.Time
+	bools  [4]bool
 	byts   [2][]byte
 	anyStr [3][]string
 	limit  int64
@@ -1078,7 +1118,7 @@ func putBinder(b *binder) {
 // own copies. Count and Exists stop here: they have no LIMIT or OFFSET.
 func (q Query) bindPreds(b *binder) []any {
 	v := b.vals[:0]
-	var ns, ntm, nby, nas uint8
+	var ns, ntm, nbo, nby, nas uint8
 	for i := uint8(0); i < q.nt; i++ {
 		t := q.toks[i]
 		// A predicate's value or a keyset cursor's: both use the arenas.
@@ -1102,6 +1142,8 @@ func (q Query) bindPreds(b *binder) []any {
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
 		case 6:
 			v = runtime.Bind(v, b.byts[:], q.byts[:], &nby)
+		case 9:
+			v = runtime.Bind(v, b.bools[:], q.bools[:], &nbo)
 		}
 	}
 	b.vals = v
@@ -1309,7 +1351,7 @@ func (q Query) Prepare(b *Binder) (string, []any) {
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "workers" ("id", "create_time", "name", "token_hash", "created_by", "last_seen", "public_key", "last_address", "tasks") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING "id", "create_time", "name", "token_hash", "created_by", "last_seen", "public_key", "last_address", "tasks"`
+const insertSQL = `INSERT INTO "workers" ("id", "create_time", "name", "token_hash", "created_by", "last_seen", "public_key", "last_address", "tasks", "read_data") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING "id", "create_time", "name", "token_hash", "created_by", "last_seen", "public_key", "last_address", "tasks", "read_data"`
 
 const updatePrefix = `UPDATE "workers" SET `
 const deletePrefix = `DELETE FROM "workers"`
@@ -1323,9 +1365,10 @@ const (
 	dPublicKey   uint64 = 1 << 3
 	dLastAddress uint64 = 1 << 4
 	dTasks       uint64 = 1 << 5
+	dReadData    uint64 = 1 << 6
 )
 
-const nUpdatable = 6
+const nUpdatable = 7
 
 // setFrags is every assignment this table can make, lowered at build time.
 var setFrags = [nUpdatable]runtime.Frag{
@@ -1335,6 +1378,7 @@ var setFrags = [nUpdatable]runtime.Frag{
 	{A: "\"public_key\" = $", B: ""},   // public_key
 	{A: "\"last_address\" = $", B: ""}, // last_address
 	{A: "\"tasks\" = $", B: ""},        // tasks
+	{A: "\"read_data\" = $", B: ""},    // read_data
 }
 
 // exprFrags is the SERVER-side assignment each column may take instead
@@ -1347,6 +1391,7 @@ var exprFrags = [nUpdatable]runtime.Frag{
 	{},                                  // public_key has no server-side form
 	{},                                  // last_address has no server-side form
 	{},                                  // tasks has no server-side form
+	{},                                  // read_data has no server-side form
 }
 
 // pkFrags addresses one row.
@@ -1367,9 +1412,10 @@ const (
 	iPublicKey   uint64 = 1 << 6
 	iLastAddress uint64 = 1 << 7
 	iTasks       uint64 = 1 << 8
+	iReadData    uint64 = 1 << 9
 )
 
-const nInsertable = 9
+const nInsertable = 10
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -1382,6 +1428,7 @@ var insCols = [nInsertable]string{
 	"\"public_key\"",
 	"\"last_address\"",
 	"\"tasks\"",
+	"\"read_data\"",
 }
 
 // insParts and insPlaceholder come from the back end at build time; the
@@ -1390,7 +1437,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"workers\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"token_hash\", \"created_by\", \"last_seen\", \"public_key\", \"last_address\", \"tasks\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"token_hash\", \"created_by\", \"last_seen\", \"public_key\", \"last_address\", \"tasks\", \"read_data\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -1409,7 +1456,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"token_hash\", \"created_by\", \"last_seen\", \"public_key\", \"last_address\", \"tasks\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"token_hash\", \"created_by\", \"last_seen\", \"public_key\", \"last_address\", \"tasks\", \"read_data\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -1512,6 +1559,12 @@ func (m *Mut) SetTasks(v string) {
 	m.expr &^= dTasks
 }
 
+func (m *Mut) SetReadData(v bool) {
+	m.row.ReadData = v
+	m.dirty |= dReadData
+	m.expr &^= dReadData
+}
+
 // Ins stages a new row, with a setter for every insertable column. A column
 // left unset is absent from the statement, so the database default applies;
 // a zero value that was set is written.
@@ -1557,6 +1610,8 @@ func (n *Ins) insertArgs(args []any) []any {
 			args = append(args, n.row.LastAddress)
 		case 8:
 			args = append(args, n.row.Tasks)
+		case 9:
+			args = append(args, n.row.ReadData)
 		}
 	}
 	return args
@@ -1614,6 +1669,11 @@ func (n *Ins) SetTasks(v string) {
 	n.set |= iTasks
 }
 
+func (n *Ins) SetReadData(v bool) {
+	n.row.ReadData = v
+	n.set |= iReadData
+}
+
 // The conflict encoding: 0 none, 1 DO NOTHING on any unique index,
 // 2+2*i target i DO UPDATE, 3+2*i target i DO NOTHING.
 const conflictAny = 1
@@ -1646,7 +1706,7 @@ var conflictSpecs = []string{
 
 // assignable is the columns target i may overwrite, given the mask.
 func assignable(i uint8, mask uint64) []string {
-	set := make([]string, 0, 6)
+	set := make([]string, 0, 7)
 	for j, bit := range assignBits[i] {
 		if mask&(1<<bit) != 0 {
 			set = append(set, assignNames[i][j])
@@ -1659,13 +1719,13 @@ func assignable(i uint8, mask uint64) []string {
 // of each column it may overwrite. An empty row is a target whose key
 // covers every updatable column.
 var assignBits = [2][]uint8{
-	{2, 3, 5, 6, 7, 8},
-	{2, 5, 6, 7, 8},
+	{2, 3, 5, 6, 7, 8, 9},
+	{2, 5, 6, 7, 8, 9},
 }
 
 var assignNames = [2][]string{
-	{"name", "token_hash", "last_seen", "public_key", "last_address", "tasks"},
-	{"name", "last_seen", "public_key", "last_address", "tasks"},
+	{"name", "token_hash", "last_seen", "public_key", "last_address", "tasks", "read_data"},
+	{"name", "last_seen", "public_key", "last_address", "tasks", "read_data"},
 }
 
 // OnConflictID upserts on the unique index over (id).
@@ -1714,6 +1774,7 @@ var assignFor = map[string]string{
 	"public_key":   "\"public_key\" = EXCLUDED.\"public_key\"",
 	"last_address": "\"last_address\" = EXCLUDED.\"last_address\"",
 	"tasks":        "\"tasks\" = EXCLUDED.\"tasks\"",
+	"read_data":    "\"read_data\" = EXCLUDED.\"read_data\"",
 }
 
 func assignExcluded(c string) string { return assignFor[c] }
@@ -1794,7 +1855,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0x1ff}
+		n := Ins{row: *r, set: 0x3ff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -1807,7 +1868,7 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 9)
+	args := make([]any, 0, 10)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -1817,6 +1878,7 @@ func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
 	args = append(args, r.PublicKey)
 	args = append(args, r.LastAddress)
 	args = append(args, r.Tasks)
+	args = append(args, r.ReadData)
 	rows, err := ex.Query(ctx, insertSQL, args)
 	if err != nil {
 		return err
@@ -1852,13 +1914,14 @@ var copyCols = []string{
 	"public_key",
 	"last_address",
 	"tasks",
+	"read_data",
 }
 
 // rowSource walks a []Row for CopyFrom without copying any of it.
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [9]any
+	buf  [10]any
 }
 
 func (s *rowSource) Next() bool {
@@ -1879,6 +1942,7 @@ func (s *rowSource) Values() []any {
 	s.buf[6] = &r.PublicKey
 	s.buf[7] = &r.LastAddress
 	s.buf[8] = &r.Tasks
+	s.buf[9] = &r.ReadData
 	return s.buf[:]
 }
 
@@ -1899,7 +1963,7 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0)
-	args := make([]any, 0, 9)
+	args := make([]any, 0, 10)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -1909,6 +1973,7 @@ func InsertOp(r Row) runtime.BatchOp {
 	args = append(args, r.PublicKey)
 	args = append(args, r.LastAddress)
 	args = append(args, r.Tasks)
+	args = append(args, r.ReadData)
 	return runtime.BatchOp{SQL: st.SQL, Args: args}
 }
 
@@ -2149,6 +2214,8 @@ func (m Mut) updateArgs(args []any) []any {
 			args = append(args, m.row.LastAddress)
 		case 5:
 			args = append(args, m.row.Tasks)
+		case 6:
+			args = append(args, m.row.ReadData)
 		}
 	}
 	return args

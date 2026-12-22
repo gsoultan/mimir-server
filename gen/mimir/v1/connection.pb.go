@@ -186,12 +186,17 @@ type ConnectionSettings struct {
 	// Web APIs. auth is "none", "key", "bearer" or "basic"; an API key
 	// goes in a header or the address (key_in "header" or "query") under
 	// key_name.
-	Address       string            `protobuf:"bytes,13,opt,name=address,proto3" json:"address,omitempty"`
-	Auth          string            `protobuf:"bytes,14,opt,name=auth,proto3" json:"auth,omitempty"`
-	KeyIn         string            `protobuf:"bytes,15,opt,name=key_in,json=keyIn,proto3" json:"key_in,omitempty"`
-	KeyName       string            `protobuf:"bytes,16,opt,name=key_name,json=keyName,proto3" json:"key_name,omitempty"`
-	Username      string            `protobuf:"bytes,17,opt,name=username,proto3" json:"username,omitempty"`
-	Headers       map[string]string `protobuf:"bytes,18,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Address  string            `protobuf:"bytes,13,opt,name=address,proto3" json:"address,omitempty"`
+	Auth     string            `protobuf:"bytes,14,opt,name=auth,proto3" json:"auth,omitempty"`
+	KeyIn    string            `protobuf:"bytes,15,opt,name=key_in,json=keyIn,proto3" json:"key_in,omitempty"`
+	KeyName  string            `protobuf:"bytes,16,opt,name=key_name,json=keyName,proto3" json:"key_name,omitempty"`
+	Username string            `protobuf:"bytes,17,opt,name=username,proto3" json:"username,omitempty"`
+	Headers  map[string]string `protobuf:"bytes,18,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// via, for a database, names the workers (by id) that read it for the
+	// console, for a database only they can reach: the first one connected
+	// reads, and another takes over when it drops. Empty: the console
+	// connects itself.
+	Via           []string `protobuf:"bytes,19,rep,name=via,proto3" json:"via,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -348,6 +353,13 @@ func (x *ConnectionSettings) GetUsername() string {
 func (x *ConnectionSettings) GetHeaders() map[string]string {
 	if x != nil {
 		return x.Headers
+	}
+	return nil
+}
+
+func (x *ConnectionSettings) GetVia() []string {
+	if x != nil {
+		return x.Via
 	}
 	return nil
 }
@@ -2484,7 +2496,7 @@ const file_mimir_v1_connection_proto_rawDesc = "" +
 	"\n" +
 	"created_by\x18\v \x01(\tR\tcreatedBy\x12;\n" +
 	"\vcreate_time\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"createTime\"\xb0\x04\n" +
+	"createTime\"\xc2\x04\n" +
 	"\x12ConnectionSettings\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\x05R\x04port\x12\x1a\n" +
@@ -2505,7 +2517,8 @@ const file_mimir_v1_connection_proto_rawDesc = "" +
 	"\x06key_in\x18\x0f \x01(\tR\x05keyIn\x12\x19\n" +
 	"\bkey_name\x18\x10 \x01(\tR\akeyName\x12\x1a\n" +
 	"\busername\x18\x11 \x01(\tR\busername\x12C\n" +
-	"\aheaders\x18\x12 \x03(\v2).mimir.v1.ConnectionSettings.HeadersEntryR\aheaders\x1a:\n" +
+	"\aheaders\x18\x12 \x03(\v2).mimir.v1.ConnectionSettings.HeadersEntryR\aheaders\x12\x10\n" +
+	"\x03via\x18\x13 \x03(\tR\x03via\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"G\n" +

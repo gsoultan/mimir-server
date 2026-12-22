@@ -69,6 +69,10 @@ func (t Table) Column(name string) (Column, bool) {
 // Tables lists what the connection can read, with each table's columns,
 // keys, indexes and size.
 func Tables(ctx context.Context, driver, dsn string, guard Guard) ([]Table, error) {
+	if driver == Remote {
+		var t []Table
+		return t, describe(ctx, dsn, "tables", "", nil, &t)
+	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	q, ok := catalog[driver]

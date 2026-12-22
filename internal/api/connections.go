@@ -79,6 +79,9 @@ func (s *Service) CreateConnection(ctx context.Context, req *connect.Request[mim
 		return nil, err
 	}
 	c := store.Connection{Name: name, Kind: kind, Settings: set, Secret: req.Msg.GetSecret(), TeamID: p.Team(), CreatedBy: p.Actor()}
+	if err := s.checkVia(ctx, set.Via); err != nil {
+		return nil, err
+	}
 	if err := s.checkSource(c.Source()); err != nil {
 		return nil, err
 	}
@@ -106,6 +109,9 @@ func (s *Service) UpdateConnection(ctx context.Context, req *connect.Request[mim
 		c.Secret = req.Msg.GetSecret()
 	}
 	if c.Settings, err = cleanConnection(c.Kind, req.Msg.GetSettings(), c.Secret); err != nil {
+		return nil, err
+	}
+	if err := s.checkVia(ctx, c.Settings.Via); err != nil {
 		return nil, err
 	}
 	if err := s.checkSource(c.Source()); err != nil {
@@ -328,7 +334,7 @@ func (s *Service) CheckQuery(ctx context.Context, req *connect.Request[mimirv1.C
 	if err != nil {
 		return nil, s.mapQuery(ctx, err)
 	}
-	tips := dbsource.Advise(dbsource.Advice{Driver: driver, Query: query, Plan: plan, Tables: tables,
+	tips := dbsource.Advise(dbsource.Advice{Driver: dbsource.Dialect(driver, dsn), Query: query, Plan: plan, Tables: tables,
 		Target: strings.TrimSpace(req.Msg.GetTarget()), KeepLearning: req.Msg.GetKeepLearning()})
 	res := &mimirv1.CheckQueryResponse{RowsRead: plan.RowsRead, RowsOut: plan.RowsOut}
 	for _, st := range plan.Steps {
@@ -439,10 +445,32 @@ func (s *Service) useBucket(ctx context.Context, b *mimirv1.Bucket) (*mimirv1.Bu
 		Bucket: sc.Bucket, AccessKeyId: sc.AccessKeyID, SecretAccessKey: sc.SecretAccessKey, ConnectionId: c.ID}, c.ID, nil
 }
 
+// checkVia makes sure the workers a connection reads through exist. They
+// needn't be connected: a read waits a little for one, then says so.
+func (s *Service) checkVia(ctx context.Context, via []string) error {
+	for _, id := range via {
+		if _, err := s.store.GetWorker(ctx, id); errors.Is(err, store.ErrNotFound) {
+			return invalid("One of the workers picked to read this database was deleted. Pick another.")
+		} else if err != nil {
+			return s.internal(ctx, err)
+		}
+	}
+	return nil
+}
+
 // checkSource refuses the server's own database and files: they hold
 // password hashes and sessions.
 func (s *Service) checkSource(driver, dsn string) error {
 	dsn = strings.TrimSpace(dsn)
+	if driver == dbsource.Remote {
+		// The worker opens the database on its own network, never a
+		// file of this server; it may still reach the server's database.
+		r, err := dbsource.ParseRemote(dsn)
+		if err != nil {
+			return invalid("%s", sentence(strings.TrimPrefix(err.Error(), "dbsource: bad query: ")))
+		}
+		driver, dsn = r.Driver, strings.TrimSpace(r.DSN)
+	}
 	if driver == "sqlite" {
 		path, ok := sqlitePath(dsn)
 		if !ok {
@@ -500,6 +528,12 @@ func sameSettings(a, b conns.Settings) bool {
 	if len(b.Headers) == 0 {
 		b.Headers = nil
 	}
+	if len(a.Via) == 0 {
+		a.Via = nil
+	}
+	if len(b.Via) == 0 {
+		b.Via = nil
+	}
 	return reflect.DeepEqual(a, b)
 }
 
@@ -507,14 +541,14 @@ func settingsOf(p *mimirv1.ConnectionSettings) conns.Settings {
 	return conns.Settings{Host: p.GetHost(), Port: int(p.GetPort()), Database: p.GetDatabase(), User: p.GetUser(), SSL: p.GetSsl(),
 		Path: p.GetPath(), Raw: p.GetRaw(), Endpoint: p.GetEndpoint(), Region: p.GetRegion(), AccountID: p.GetAccountId(),
 		Bucket: p.GetBucket(), AccessKeyID: p.GetAccessKeyId(), Address: p.GetAddress(), Auth: p.GetAuth(), KeyIn: p.GetKeyIn(),
-		KeyName: p.GetKeyName(), Username: p.GetUsername(), Headers: p.GetHeaders()}
+		KeyName: p.GetKeyName(), Username: p.GetUsername(), Headers: p.GetHeaders(), Via: p.GetVia()}
 }
 
 func settingsProto(s conns.Settings) *mimirv1.ConnectionSettings {
 	return &mimirv1.ConnectionSettings{Host: s.Host, Port: int32(s.Port), Database: s.Database, User: s.User, Ssl: s.SSL,
 		Path: s.Path, Raw: s.Raw, Endpoint: s.Endpoint, Region: s.Region, AccountId: s.AccountID, Bucket: s.Bucket,
 		AccessKeyId: s.AccessKeyID, Address: s.Address, Auth: s.Auth, KeyIn: s.KeyIn, KeyName: s.KeyName,
-		Username: s.Username, Headers: s.Headers}
+		Username: s.Username, Headers: s.Headers, Via: s.Via}
 }
 
 // connectionProto is a connection for clients: never its secret.

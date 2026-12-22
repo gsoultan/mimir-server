@@ -54,3 +54,17 @@ func (p *Pool) SetTasks(workerID, tasks string) {
 	}
 	p.wake() // a worker told to answer may take predictions that wait
 }
+
+// SetReadData turns on or off, at once, whether a connected worker reads
+// databases for the connections that name it. A read already running
+// finishes; reads waiting for a worker look again.
+func (p *Pool) SetReadData(workerID string, on bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, l := range p.links {
+		if l.worker.ID == workerID {
+			l.worker.ReadData = on
+		}
+	}
+	p.wake()
+}

@@ -770,6 +770,7 @@ func _assertWorkerShape(m m0.Worker) {
 		m.PublicKey,
 		m.LastAddress,
 		m.Tasks,
+		m.ReadData,
 	}
 }
 

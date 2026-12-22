@@ -77,8 +77,11 @@ type Guard func(network, address, database string) error
 // A PostgreSQL connection goes only where guard, when set, allows. A
 // MySQL server never gets to read files from this machine.
 func Fetch(ctx context.Context, driver, dsn, query string, limit int, guard Guard) (Result, error) {
-	if driver == WebAPI {
+	switch driver {
+	case WebAPI:
 		return fetchAPI(ctx, dsn, query, limit, 2)
+	case Remote:
+		return remoteFetch(ctx, dsn, query, limit)
 	}
 	return run(ctx, driver, dsn, query, limit, guard, 2)
 }
@@ -110,13 +113,24 @@ func run(ctx context.Context, driver, dsn, query string, limit int, guard Guard,
 type sink struct {
 	begin func(columns []string) error
 	add   func(row []string) bool
+	// reuse hands add the same row slice every time, for an add that
+	// copies what it keeps, so reading allocates nothing per row past the
+	// values themselves.
+	reuse bool
 }
 
 // Each runs query read-only, as Fetch does, and hands every row to add
 // as it is read, the columns to begin first; add returns false to stop.
 // Nothing bounds the rows but add and Timeout, so a caller can look at
 // more rows than it keeps. found is as in Result.
+//
+// A database read through workers (Remote) may call begin more than
+// once: when the worker reading drops part way, another starts over, and
+// whatever add was given before is to be dropped.
 func Each(ctx context.Context, driver, dsn, query string, guard Guard, begin func(columns []string) error, add func(row []string) bool) (found string, err error) {
+	if driver == Remote {
+		return remoteEach(ctx, dsn, query, begin, add)
+	}
 	if driver == WebAPI {
 		res, err := fetchAPI(ctx, dsn, query, math.MaxInt, 2)
 		if err != nil {
@@ -210,11 +224,17 @@ func stream(ctx context.Context, driver, dsn, query string, guard Guard, need in
 	for i := range vals {
 		ptrs[i] = &vals[i]
 	}
+	var row []string
+	if out.reuse {
+		row = make([]string, len(cols))
+	}
 	for rows.Next() {
 		if err := rows.Scan(ptrs...); err != nil {
 			return fmt.Errorf("%w: %v", ErrBadQuery, err)
 		}
-		row := make([]string, len(cols))
+		if !out.reuse {
+			row = make([]string, len(cols))
+		}
 		for i, v := range vals {
 			row[i] = text(v)
 		}
