@@ -6201,4 +6201,13 @@ export const id: Record<string, string> = {
   "Build a new query, or write SQL starting from the one it reads now. The rows need the answer column {column}.": "Susun kueri baru, atau tulis SQL mulai dari kueri yang dibaca sekarang. Barisnya harus punya kolom jawaban {column}.",
   "The rows it learned from before stay as they were. It reads the new query from now on, also when it keeps learning by itself.": "Baris yang dipelajari sebelumnya tetap seperti semula. Mulai sekarang model membaca kueri baru, termasuk saat terus belajar sendiri.",
   "Show it all": "Tampilkan semua",
+  "Who connects to it": "Siapa yang terhubung ke sana",
+  "Workers on its network": "Worker di jaringannya",
+  "Workers that read it": "Worker yang membacanya",
+  "For a database only machines on its own network can reach. The first one connected reads it, and another takes over if it drops.": "Untuk database yang hanya bisa dijangkau mesin di jaringannya sendiri. Worker pertama yang terhubung membacanya, dan worker lain mengambil alih jika yang itu terputus.",
+  "{name} (offline)": "{name} (offline)",
+  "{name} (doesn't read databases)": "{name} (tidak membaca database)",
+  "No connected worker reads databases yet. Start a worker on that network with -read-data, or set MIMIR_WORKER_READ_DATA=true in its worker.env.": "Belum ada worker terhubung yang membaca database. Jalankan worker di jaringan itu dengan -read-data, atau atur MIMIR_WORKER_READ_DATA=true di worker.env-nya.",
+  "Reads databases on its network for connections that name it.": "Membaca database di jaringannya untuk koneksi yang memilihnya.",
+  "a deleted worker": "worker yang sudah dihapus",
 };

@@ -1,6 +1,6 @@
 import { useMutation } from "@connectrpc/connect-query";
 import {
-  ActionIcon, Alert, Anchor, Badge, Button, Card, Group, Menu, Modal, NumberInput, PasswordInput, ScrollArea, SegmentedControl, Select, SimpleGrid,
+  ActionIcon, Alert, Anchor, Badge, Button, Card, Group, Menu, Modal, MultiSelect, NumberInput, PasswordInput, ScrollArea, SegmentedControl, Select, SimpleGrid,
   Stack, Table, Text, Textarea, TextInput, ThemeIcon, UnstyledButton,
 } from "@mantine/core";
 import {
@@ -13,7 +13,7 @@ import { useState } from "react";
 
 import { message } from "../api/client";
 import { ConnectionService, type SavedConnection, type TestConnectionResponse } from "../api/gen/mimir/v1/connection_pb";
-import { allConnectionQueries, listConnections } from "../api/queries";
+import { allConnectionQueries, listConnections, listWorkerChoices } from "../api/queries";
 import { filled, fieldsOf, noFields, settingsOf, suggestName, type Fields, type Kind } from "../lib/connections";
 import { ago } from "../lib/format";
 import { t } from "../i18n";
@@ -62,6 +62,7 @@ export function ConnectionFields({ kind, fields, onFields, secret, onSecret, has
     if (fields.raw) {
       return (
         <Stack gap="sm">
+          <ReadThrough via={fields.via} onChange={(via) => set({ via })} />
           <PasswordInput label={t("Connection string")} placeholder={kind === "postgres" ? "postgres://user:password@db.example.com:5432/shop" : "user:password@tcp(db.example.com:3306)/shop"}
             description={kept ?? t("Kept whole because it sets more than the fields can hold. Stored encrypted.")} value={secret} onChange={(e) => onSecret(e.currentTarget.value)} autoComplete="off" />
           <Anchor size="sm" component="button" type="button" onClick={() => set({ raw: false })} className="self-start">{t("Fill in the fields instead")}</Anchor>
@@ -70,6 +71,7 @@ export function ConnectionFields({ kind, fields, onFields, secret, onSecret, has
     }
     return (
       <Stack gap="sm">
+        <ReadThrough via={fields.via} onChange={(via) => set({ via })} />
         <SimpleGrid cols={cols}>
           <TextInput label={t("Server address")} description={t("A host name or IP address.")} placeholder="db.example.com" value={fields.host} onChange={(e) => set({ host: e.currentTarget.value })} />
           <NumberInput label={t("Port")} description={t("{name} uses {port} unless you changed it.", { name: kindOf(kind).label, port: defaultPort[kind] })} placeholder={String(defaultPort[kind])}
@@ -137,6 +139,46 @@ export function ConnectionFields({ kind, fields, onFields, secret, onSecret, has
       <TextInput label={t("Access key ID")} value={fields.accessKeyId} onChange={(e) => set({ accessKeyId: e.currentTarget.value })} autoComplete="off" />
       <PasswordInput label={t("Secret access key")} description={kept ?? t("Stored encrypted. Read access is enough.")} value={secret} onChange={(e) => onSecret(e.currentTarget.value)} autoComplete="off" />
     </SimpleGrid>
+  );
+}
+
+// ReadThrough says who connects to a database: this server, or workers on
+// the database's own network, for one only they can reach. Several can
+// be picked: the first one connected reads, and another takes over when
+// it drops.
+function ReadThrough({ via, onChange }: { via: string[]; onChange: (via: string[]) => void }) {
+  const { data, isError } = useQuery({ ...listWorkerChoices, retry: false });
+  const [workers, setWorkers] = useState(via.length > 0);
+  const all = data?.workers ?? [];
+  // Offline workers can't say whether they read data, so they stay
+  // choosable; an online one that doesn't read data can't be picked.
+  const choices = all.filter((w) => w.readsData || !w.online || via.includes(w.id)).map((w) => ({
+    value: w.id,
+    label: !w.online ? t("{name} (offline)", { name: w.name }) : w.readsData ? w.name : t("{name} (doesn't read databases)", { name: w.name }),
+  }));
+  const readers = all.filter((w) => w.online && w.readsData).length;
+  if (isError && via.length === 0) return null; // can't list workers: connect from here, as before
+  return (
+    <Stack gap={6}>
+      <div>
+        <Text size="sm" fw={500} mb={4}>{t("Who connects to it")}</Text>
+        <SegmentedControl value={workers ? "workers" : "here"} onChange={(v) => { setWorkers(v === "workers"); if (v === "here") onChange([]); }} data={[
+          { value: "here", label: t("This server") },
+          { value: "workers", label: t("Workers on its network") },
+        ]} />
+      </div>
+      {workers && (
+        <>
+          <MultiSelect label={t("Workers that read it")} description={t("For a database only machines on its own network can reach. The first one connected reads it, and another takes over if it drops.")}
+            placeholder={via.length ? undefined : t("Pick one or more")} data={choices} value={via} onChange={onChange} searchable />
+          {readers === 0 && (
+            <Alert color="yellow" icon={<IconInfoCircle size={16} />} p="xs">
+              <Text size="sm">{t("No connected worker reads databases yet. Start a worker on that network with -read-data, or set MIMIR_WORKER_READ_DATA=true in its worker.env.")}</Text>
+            </Alert>
+          )}
+        </>
+      )}
+    </Stack>
   );
 }
 
@@ -262,13 +304,13 @@ export function NewConnection({ opened, onClose, only, onSaved }: { opened: bool
         <TextInput label={t("Name")} description={t("What people see when they pick it.")} placeholder={suggestName(kind, fields) || t("Shop database")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} />
         <ConnectionFields kind={kind} fields={fields} onFields={edit} secret={secret} onSecret={(s) => { setSecret(s); test.reset(); }} compact />
         {kind === "webapi" && <TextInput label={t("Path to try")} placeholder="/orders?limit=5" value={path} onChange={(e) => { setPath(e.currentTarget.value); test.reset(); }} classNames={{ input: "font-mono" }} />}
-        <Group><Button variant="default" disabled={!ready} loading={test.isPending} onClick={() => test.mutate({ kind, settings: settingsOf(fields), secret, path })}>{t("Test the connection")}</Button></Group>
+        <Group><Button variant="default" disabled={!ready} loading={test.isPending} onClick={() => test.mutate({ kind, settings: settingsOf(fields, kind), secret, path })}>{t("Test the connection")}</Button></Group>
         {test.error && <Alert color="red" icon={<IconAlertCircle />}>{message(test.error)}</Alert>}
         {test.data && <TestResult res={test.data} />}
         <Alert variant="light" color="gray" icon={<IconInfoCircle />}>{t("It is saved under Connections, so you can pick it again for other models.")}</Alert>
         <Group justify="flex-end">
           <Button variant="default" onClick={close}>{t("Cancel")}</Button>
-          <Button disabled={!ready || !named} loading={create.isPending} onClick={() => create.mutate({ name: named, kind, settings: settingsOf(fields), secret })}>{t("Save and use it")}</Button>
+          <Button disabled={!ready || !named} loading={create.isPending} onClick={() => create.mutate({ name: named, kind, settings: settingsOf(fields, kind), secret })}>{t("Save and use it")}</Button>
         </Group>
       </Stack>
     </Modal>

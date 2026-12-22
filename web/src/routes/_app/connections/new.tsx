@@ -59,12 +59,12 @@ function AddConnection() {
             <ConnectionFields kind={kind} fields={fields} onFields={(f) => { setFields(f); test.reset(); }} secret={secret} onSecret={(s) => { setSecret(s); test.reset(); }} />
             {kind === "webapi" && <TextInput label={t("Path to try")} description={t("Added to the address, like /orders?limit=5.")} placeholder="/orders?limit=5" value={path} onChange={(e) => { setPath(e.currentTarget.value); test.reset(); }} classNames={{ input: "font-mono" }} />}
             {kind !== "webapi" && kindOf(kind).group === "storage" && <TextInput label={t("Folder to look in")} description={t("Optional. Empty looks in the whole bucket.")} placeholder="harvest/2026/" value={path} onChange={(e) => { setPath(e.currentTarget.value); test.reset(); }} />}
-            <Group><Button variant="default" disabled={!ready} loading={test.isPending} onClick={() => test.mutate({ kind, settings: settingsOf(fields), secret, path })}>{t("Test the connection")}</Button></Group>
+            <Group><Button variant="default" disabled={!ready} loading={test.isPending} onClick={() => test.mutate({ kind, settings: settingsOf(fields, kind), secret, path })}>{t("Test the connection")}</Button></Group>
             {test.error && <Alert color="red" icon={<IconAlertCircle />}>{message(test.error)}</Alert>}
             {test.data && <TestResult res={test.data} />}
             <Group justify="space-between" mt="md">
               <Button variant="default" onClick={() => setStep(0)}>{t("Back")}</Button>
-              <Button disabled={!ready || !named} loading={create.isPending} onClick={() => create.mutate({ name: named, kind, settings: settingsOf(fields), secret })}>{t("Save connection")}</Button>
+              <Button disabled={!ready || !named} loading={create.isPending} onClick={() => create.mutate({ name: named, kind, settings: settingsOf(fields, kind), secret })}>{t("Save connection")}</Button>
             </Group>
           </Stack>
         )}

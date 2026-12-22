@@ -71,8 +71,14 @@ func fetchPostgres(ctx context.Context, dsn, query string, guard Guard, need int
 	if err := out.begin(cols); err != nil {
 		return err
 	}
+	var row []string
+	if out.reuse {
+		row = make([]string, len(fields))
+	}
 	for rows.Next() {
-		row := make([]string, len(fields))
+		if !out.reuse {
+			row = make([]string, len(fields))
+		}
 		for i, raw := range rows.RawValues() {
 			v, err := cell(fields[i], raw)
 			if err != nil {

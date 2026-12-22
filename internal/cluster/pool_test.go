@@ -95,6 +95,13 @@ func scriptedWorker(t *testing.T, p *Pool, w store.Worker, hello *mimirv1.Hello)
 	if w, err := stream.Receive(); err != nil || w.GetWelcome() == nil {
 		t.Fatalf("welcome = %v, %v", w, err)
 	}
+	// The welcome comes just before the link joins the pool.
+	for deadline := time.Now().Add(5 * time.Second); !p.Online(w.ID); {
+		if time.Now().After(deadline) {
+			t.Fatal("the link never joined the pool")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	got := make(chan *mimirv1.LinkResponse, 16)
 	go func() {
 		defer close(got)

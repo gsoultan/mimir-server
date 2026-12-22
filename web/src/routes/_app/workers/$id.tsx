@@ -132,6 +132,9 @@ function WorkerPage() {
           {w.online && w.architectures.length > 0 && (
             <Text size="xs" c="dimmed" mt="md">{w.trainingOnly ? t("Teaches only") : w.trains ? t("Runs and teaches") : t("Runs only")}: {w.architectures.map(title).join(", ")}</Text>
           )}
+          {w.online && w.readsData && (
+            <Text size="xs" c="dimmed" mt={4}>{t("Reads databases on its network for connections that name it.")}</Text>
+          )}
         </Card>
 
         <Card withBorder padding="lg">

@@ -46,6 +46,10 @@ type Step struct {
 
 // Explain plans the query without running it.
 func Explain(ctx context.Context, driver, dsn, query string, tables []Table, guard Guard) (Plan, error) {
+	if driver == Remote {
+		var p Plan
+		return p, describe(ctx, dsn, "explain", query, tables, &p)
+	}
 	query = strings.TrimRight(strings.TrimSpace(query), "; \n\t")
 	if query == "" {
 		return Plan{}, fmt.Errorf("%w: the query is empty", ErrBadQuery)

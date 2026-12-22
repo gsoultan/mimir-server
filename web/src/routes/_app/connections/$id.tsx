@@ -2,13 +2,13 @@ import { useMutation } from "@connectrpc/connect-query";
 import { Alert, Badge, Button, Card, Group, Modal, SimpleGrid, Stack, Table, Text, TextInput, ThemeIcon } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconListCheck, IconPencil, IconRoute, IconSparkles, IconTable, IconTrendingUp } from "@tabler/icons-react";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { message } from "../../../api/client";
 import { ConnectionService, type ConnectionUse, type SavedConnection } from "../../../api/gen/mimir/v1/connection_pb";
-import { allConnectionQueries, getConnection } from "../../../api/queries";
+import { allConnectionQueries, getConnection, listWorkerChoices } from "../../../api/queries";
 import { ConnectionFields, fieldsOf, filled, kindOf, settingsOf, StatusBadge, TestResult, type Fields, type Kind } from "../../../components/Connections";
 import { AnchorLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
@@ -23,14 +23,16 @@ export const Route = createFileRoute("/_app/connections/$id")({
 const sslText: Record<string, string> = { prefer: t("If the server has it"), require: t("Always"), disable: t("Never") };
 const authText: Record<string, string> = { none: t("No sign-in"), key: t("API key"), bearer: t("Bearer token"), basic: t("User and password") };
 
-function details(c: SavedConnection): [string, string][] {
+function details(c: SavedConnection, workerName: (id: string) => string): [string, string][] {
   const s = c.settings!;
   const secret = c.hasSecret ? t("Stored, hidden") : t("None");
   switch (c.kind) {
     case "postgres":
-    case "mysql":
-      if (s.raw) return [[t("Connection string"), secret]];
-      return [[t("Server address"), s.host], [t("Port"), String(s.port)], [t("Database"), s.database], [t("User name"), s.user], [t("Password"), secret], [t("Secure connection"), sslText[s.ssl] ?? s.ssl]];
+    case "mysql": {
+      const who: [string, string] = [t("Who connects to it"), s.via.length ? s.via.map(workerName).join(", ") : t("This server")];
+      if (s.raw) return [who, [t("Connection string"), secret]];
+      return [who, [t("Server address"), s.host], [t("Port"), String(s.port)], [t("Database"), s.database], [t("User name"), s.user], [t("Password"), secret], [t("Secure connection"), sslText[s.ssl] ?? s.ssl]];
+    }
     case "sqlite":
       return [[t("Database file"), s.path]];
     case "webapi": {
@@ -74,6 +76,8 @@ function ConnectionPage() {
   const { id } = Route.useParams();
   const { data } = useSuspenseQuery(getConnection(id));
   const c = data.connection!;
+  const { data: workers } = useQuery({ ...listWorkerChoices, retry: false, enabled: (c.settings?.via.length ?? 0) > 0 });
+  const workerName = (id: string) => workers?.workers.find((w) => w.id === id)?.name ?? (workers ? t("a deleted worker") : "…");
   const k = kindOf(c.kind);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -107,7 +111,7 @@ function ConnectionPage() {
           <Text fw={700} mb="sm">{t("Details")}</Text>
           <Table variant="vertical" withRowBorders={false} verticalSpacing={6}>
             <Table.Tbody>
-              {details(c).map(([key, v]) => <Table.Tr key={key}><Table.Th w={170} fw={500} c="dimmed">{key}</Table.Th><Table.Td className="break-all">{v}</Table.Td></Table.Tr>)}
+              {details(c, workerName).map(([key, v]) => <Table.Tr key={key}><Table.Th w={170} fw={500} c="dimmed">{key}</Table.Th><Table.Td className="break-all">{v}</Table.Td></Table.Tr>)}
               <Table.Tr><Table.Th w={170} fw={500} c="dimmed">{t("Added")}</Table.Th><Table.Td>{c.createdBy ? t("By {who}, {when}", { who: c.createdBy, when: ago(c.createTime) }) : ago(c.createTime)}</Table.Td></Table.Tr>
               {c.checkTime && !c.checkOk && <Table.Tr><Table.Th w={170} fw={500} c="dimmed">{t("Last test")}</Table.Th><Table.Td c="red">{c.checkMessage}</Table.Td></Table.Tr>}
             </Table.Tbody>
@@ -166,12 +170,12 @@ function EditConnection({ c, onClose }: { c: SavedConnection; onClose: () => voi
         {save.error && <Alert color="red" icon={<IconAlertCircle />}>{message(save.error)}</Alert>}
         <TextInput label={t("Name")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} />
         <ConnectionFields kind={kind} fields={fields} onFields={(f) => { setFields(f); test.reset(); }} secret={secret} onSecret={(s) => { setSecret(s); test.reset(); }} hasSecret={c.hasSecret} compact />
-        <Group><Button variant="default" disabled={!ready} loading={test.isPending} onClick={() => test.mutate({ id: c.id, kind, settings: settingsOf(fields), secret, keepSecret: keep })}>{t("Test the connection")}</Button></Group>
+        <Group><Button variant="default" disabled={!ready} loading={test.isPending} onClick={() => test.mutate({ id: c.id, kind, settings: settingsOf(fields, kind), secret, keepSecret: keep })}>{t("Test the connection")}</Button></Group>
         {test.error && <Alert color="red" icon={<IconAlertCircle />}>{message(test.error)}</Alert>}
         {test.data && <TestResult res={test.data} />}
         <Group justify="flex-end">
           <Button variant="default" onClick={onClose}>{t("Cancel")}</Button>
-          <Button disabled={!ready || !name.trim()} loading={save.isPending} onClick={() => save.mutate({ id: c.id, name, settings: settingsOf(fields), secret, keepSecret: keep })}>{t("Save")}</Button>
+          <Button disabled={!ready || !name.trim()} loading={save.isPending} onClick={() => save.mutate({ id: c.id, name, settings: settingsOf(fields, kind), secret, keepSecret: keep })}>{t("Save")}</Button>
         </Group>
       </Stack>
     </Modal>

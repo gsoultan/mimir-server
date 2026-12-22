@@ -274,6 +274,51 @@ Language models (chat) are the exception: they run on the console
 itself, not on workers, so a console that serves them needs memory for
 them (see step 9) whatever the workers do.
 
+### Reading a database only a worker can reach
+
+A database on a private network the console can't reach is read through
+a worker on that network. The worker connects out to the console as
+always, so the network needs outbound internet only, and nothing opens
+a way in.
+
+1. On a machine in that network, start a worker as above with
+   `-read-data` (or `MIMIR_WORKER_READ_DATA=true` in `worker.env`). Its
+   page then says it reads databases on its network. A worker that only
+   reads data can run with `-tasks serve` and get no training runs, or
+   take runs too.
+2. Under **Connections**, add the PostgreSQL or MySQL database with the
+   address the worker uses (`db.internal:5432`, say), and under **Who
+   connects to it** pick **Workers on its network** and the worker. Pick
+   two or more on that network to keep reading when one is down: the
+   least busy one connected reads, and when it drops part way the next
+   starts the read over.
+3. Use the connection anywhere: tables, the query builder, previews,
+   datasets, keep-learning and scoring all read through the worker.
+
+The worker sends the rows to the console in chunks of about 1 MB as the
+database gives them. From there they go wherever rows the console read
+itself go, so a training run on them trains on any worker, on a rented
+GPU, or on several workers together (**Settings → Training**), on that
+network or not. To keep the rows on that network, pick a worker there
+under **Train on** when you start the run.
+
+If none of the connection's workers is connected, a read waits up to 30
+seconds for one to come back and then says so. A read gives up after 6
+minutes (the query's own limit is 5), and the worker stops the query as
+soon as the console has what it needs or stops waiting.
+
+Things to know:
+
+- **Only workers started with `-read-data` read.** Anyone who may add
+  connections can point one at any address the worker reaches, so turn
+  it on only on workers meant to reach that network, and give the
+  database a user that can only read.
+- **The password goes to the worker.** The console keeps it encrypted
+  and sends it over the worker's encrypted link with each read; the
+  worker keeps it only while it reads.
+- **SQLite files and storage** aren't read through workers: a SQLite
+  file would be one on the worker's own disk.
+
 ### Training on a rented GPU
 
 Instead of keeping a GPU machine of your own, the console can rent one by

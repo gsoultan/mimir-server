@@ -322,6 +322,13 @@ type Config struct {
 	// has run nothing for that long, so a machine rented by the minute
 	// stops when the work is done. Zero keeps it running.
 	ExitWhenIdle time.Duration
+	// Reader, when set, reads databases on this worker's network for the
+	// console: a connection there can name this worker to read it, for a
+	// database only machines on this network reach. Nil reads nothing.
+	Reader DataReader
+	// Reads is how many reads run at once; 0 means 4. A read waits on
+	// its database, not the CPU, so it takes no slot from Capacity.
+	Reads int
 }
 
 // DefaultCacheBytes is how many bytes of models a worker keeps when
@@ -363,8 +370,8 @@ func Run(ctx context.Context, cfg Config, handlers map[string]Handler) error {
 	if cfg.Server == "" || cfg.Token == "" {
 		return errors.New("worker: Server and Token are required")
 	}
-	if len(handlers) == 0 {
-		return errors.New("worker: no handlers")
+	if len(handlers) == 0 && cfg.Reader == nil {
+		return errors.New("worker: no handlers, and no Reader")
 	}
 	u, err := url.Parse(cfg.Server)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
@@ -559,7 +566,8 @@ func (w *worker) serve(ctx context.Context) error {
 	w.mu.Unlock()
 
 	archs := make([]string, 0, len(w.handlers))
-	trains := w.cfg.Tasks != TasksServe
+	// A worker that only reads data runs no models and trains nothing.
+	trains := w.cfg.Tasks != TasksServe && len(w.handlers) > 0
 	for name, h := range w.handlers {
 		archs = append(archs, name)
 		if _, ok := h.(Trainer); !ok {
@@ -568,7 +576,7 @@ func (w *worker) serve(ctx context.Context) error {
 	}
 	slices.Sort(archs)
 	hello := &mimirv1.Hello{Device: w.cfg.Device, Cpus: int32(runtime.NumCPU()), MemoryBytes: memory(), Architectures: archs, Trains: trains, TrainingOnly: w.cfg.Tasks == TasksTrain, Capacity: int32(w.cfg.Capacity), Gpus: int32(w.cfg.GPUs), Version: w.cfg.Version,
-		PublicKey: w.key.Public().(ed25519.PublicKey), Stats: w.stats.read()}
+		PublicKey: w.key.Public().(ed25519.PublicKey), Stats: w.stats.read(), ReadsData: w.cfg.Reader != nil}
 	if trains {
 		hello.GroupArchitectures = groupArchitectures(w.handlers)
 	}
@@ -616,6 +624,7 @@ func (w *worker) serve(ctx context.Context) error {
 	var tasks sync.WaitGroup
 	defer tasks.Wait()
 	slots := make(chan struct{}, w.cfg.Capacity)
+	reads := make(chan struct{}, cmp.Or(w.cfg.Reads, defaultReads))
 	for {
 		msg, err := stream.Receive()
 		if errors.Is(err, io.EOF) {
@@ -637,6 +646,15 @@ func (w *worker) serve(ctx context.Context) error {
 			// Loading takes no slot: predictions keep flowing, answered
 			// by the version already here until this one is in.
 			tasks.Go(func() { w.load(ctx, b.Load) })
+		case *mimirv1.LinkResponse_Read:
+			if w.cfg.Reader == nil {
+				// Only a console that ignored the hello asks: say so.
+				w.send(&mimirv1.LinkRequest{Body: &mimirv1.LinkRequest_ReadReply{ReadReply: &mimirv1.ReadReply{TaskId: b.Read.TaskId, Done: true, Error: "this worker doesn't read data; start it with -read-data"}}})
+				continue
+			}
+			tasks.Go(func() {
+				w.slot(ctx, reads, b.Read.TaskId, false, func(tctx context.Context) { w.read(tctx, b.Read) })
+			})
 		case *mimirv1.LinkResponse_GroupMean:
 			w.deliverMean(b.GroupMean)
 		case *mimirv1.LinkResponse_Forget:

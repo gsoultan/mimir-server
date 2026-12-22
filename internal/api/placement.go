@@ -127,6 +127,7 @@ func (s *Service) ListWorkerChoices(ctx context.Context, _ *connect.Request[mimi
 		for _, st := range live[w.ID] {
 			c.Online = true
 			c.Device, c.Architectures, c.Trains, c.TrainingOnly = st.Hello.Device, st.Hello.Architectures, st.Trains, st.TrainingOnly
+			c.ReadsData = c.ReadsData || st.Hello.ReadsData
 			c.Capacity += st.Hello.Capacity
 			c.Busy += int32(st.Busy)
 		}
@@ -259,6 +260,7 @@ func (s *Service) workerView(w store.Worker, live []cluster.Status, models, wait
 		pw.LastSeen = timestamppb.Now()
 		pw.Device, pw.Cpus, pw.MemoryBytes, pw.Gpus = st.Hello.Device, st.Hello.Cpus, st.Hello.MemoryBytes, st.Hello.Gpus
 		pw.Architectures, pw.Trains, pw.TrainingOnly = st.Hello.Architectures, st.Trains, st.TrainingOnly
+		pw.ReadsData = pw.ReadsData || st.Hello.ReadsData
 		pw.Capacity += st.Hello.Capacity
 		pw.Busy += int32(st.Busy)
 		pw.Version, pw.Address = st.Hello.Version, hostOf(st.Addr)

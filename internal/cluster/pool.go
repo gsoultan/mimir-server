@@ -83,6 +83,11 @@ type Pool struct {
 	// OnLink, when set, is called on its own goroutine once a worker's
 	// link is up, for example to hand it the models placed on it.
 	OnLink func(workerID string)
+	// ReadWait is how long a read through workers waits for one of them
+	// to connect; ReadLimit bounds one worker's go at a read. Zero means
+	// the defaults (see readWait and readLimit). Set them before the
+	// first read.
+	ReadWait, ReadLimit time.Duration
 
 	log      *slog.Logger
 	mu       sync.Mutex
@@ -167,6 +172,7 @@ type link struct {
 	loading map[string]string // model id to the version on its way down this link, from Warm
 	pending map[string]chan *mimirv1.LinkRequest
 	tasks   map[string]Task
+	reads   int // reads running through the link, to spread them
 	stats   *mimirv1.Stats
 	sampled time.Time
 	closed  chan struct{}
@@ -223,6 +229,12 @@ func (p *Pool) Serve(ctx context.Context, stream *connect.BidiStream[mimirv1.Lin
 
 	l := &link{pool: p, worker: w, hello: hello, join: j, wants: w.Tasks, since: time.Now(), stream: stream, sent: map[string]string{}, loading: map[string]string{}, pending: map[string]chan *mimirv1.LinkRequest{}, tasks: map[string]Task{}, closed: make(chan struct{}), dropped: make(chan struct{})}
 	l.note(p, hello.Stats)
+	// Welcome before the link joins the pool: a task picked for it the
+	// moment it joins must reach the worker after the welcome it waits
+	// for, never before.
+	if err := l.send(&mimirv1.LinkResponse{Body: &mimirv1.LinkResponse_Welcome{Welcome: &mimirv1.Welcome{WorkerId: w.ID, Name: w.Name, Tasks: w.Tasks}}}); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	p.seq++
 	l.id = fmt.Sprint(p.seq)
@@ -244,9 +256,6 @@ func (p *Pool) Serve(ctx context.Context, stream *connect.BidiStream[mimirv1.Lin
 	log.InfoContext(ctx, "worker: connected", "device", hello.Device, "architectures", hello.Architectures, "trains", hello.Trains, "training_only", hello.TrainingOnly, "tasks", w.Tasks)
 	defer log.InfoContext(ctx, "worker: disconnected")
 
-	if err := l.send(&mimirv1.LinkResponse{Body: &mimirv1.LinkResponse_Welcome{Welcome: &mimirv1.Welcome{WorkerId: w.ID, Name: w.Name, Tasks: w.Tasks}}}); err != nil {
-		return err
-	}
 	if p.OnLink != nil {
 		go safe.Run(nil, "handing a worker its models", func() { p.OnLink(w.ID) })
 	}
@@ -319,6 +328,8 @@ func (p *Pool) Serve(ctx context.Context, stream *connect.BidiStream[mimirv1.Lin
 			taskID = b.LoadResult.GetTaskId()
 		case *mimirv1.LinkRequest_GroupShare:
 			taskID = b.GroupShare.GetTaskId()
+		case *mimirv1.LinkRequest_ReadReply:
+			taskID = b.ReadReply.GetTaskId()
 		default:
 			continue // a second hello
 		}
@@ -497,12 +508,17 @@ func (p *Pool) reserveWait(ctx context.Context, archName string, train bool, wor
 
 // listen is open for a message that is no task: it takes no slot and
 // shows on no dashboard, only a channel for the reply. Close with hangUp.
-func (l *link) listen() (string, chan *mimirv1.LinkRequest) {
+func (l *link) listen() (string, chan *mimirv1.LinkRequest) { return l.listenN(1) }
+
+// listenN is listen for n replies in flight. A listener that stops
+// before the last reply hangs up and then drains its channel, so the
+// link never blocks on a reply nobody reads.
+func (l *link) listenN(n int) (string, chan *mimirv1.LinkRequest) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.seq++
 	id := fmt.Sprintf("%s-%d", l.id, l.seq)
-	ch := make(chan *mimirv1.LinkRequest, 1)
+	ch := make(chan *mimirv1.LinkRequest, n)
 	l.pending[id] = ch
 	return id, ch
 }

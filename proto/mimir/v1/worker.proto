@@ -100,6 +100,9 @@ message Worker {
   string tasks = 24;
   // gpus is how many GPUs it trains one run on together (see Hello.gpus).
   int32 gpus = 25;
+  // reads_data says it reads databases for connections that name it
+  // (see Hello.reads_data); false while it is offline.
+  bool reads_data = 26;
 }
 
 // Stats is how a worker's machine is doing.
@@ -234,6 +237,7 @@ message LinkRequest {
     Proof proof = 6;
     LoadResult load_result = 7;
     GroupShare group_share = 8;
+    ReadReply read_reply = 9;
   }
 }
 
@@ -248,6 +252,7 @@ message LinkResponse {
     LoadTask load = 6;
     GroupMean group_mean = 7;
     ForgetModel forget = 8;
+    ReadTask read = 9;
   }
 }
 
@@ -311,6 +316,9 @@ message Hello {
   // gpus is how many GPUs the worker trains one run on together, each
   // taking a share of every batch; 0 or 1 is one device.
   int32 gpus = 12;
+  // reads_data says the worker reads databases for the console (it was
+  // started with -read-data), for connections the console can't reach.
+  bool reads_data = 13;
 }
 
 // Heartbeat keeps the link alive and carries fresh stats.
@@ -445,6 +453,41 @@ message TrainResult {
 
 message CancelTask {
   string task_id = 1;
+}
+
+// ReadTask asks a worker that reads data (Hello.reads_data) to read a
+// database the console can't reach, read-only. op is "rows" (run query
+// and send back its rows), "tables" (list the tables), "explain" (plan
+// query; tables holds the JSON of the tables listed before) or "preview"
+// (the first rows of query, its column kinds and its row count). The
+// console sends CancelTask with the same task_id when it has what it
+// needs.
+message ReadTask {
+  string task_id = 1;
+  string op = 2;
+  string driver = 3;
+  string dsn = 4;
+  string query = 5;
+  bytes tables = 6;
+}
+
+// ReadReply carries a read's answer. For "rows" the first reply has the
+// columns and every reply some rows, in order; the last has done set.
+// The other ops send one reply with done set and their answer, as JSON,
+// in result. error is set when the read failed; bad_query says the query
+// or connection is at fault, which a person can fix.
+message ReadReply {
+  string task_id = 1;
+  repeated string columns = 2;
+  // cells are the rows one after another, len(columns) cells each.
+  repeated string cells = 3;
+  bool done = 4;
+  string error = 5;
+  bool bad_query = 6;
+  bytes result = 7;
+  // found says where in a web API's answer the rows were (see
+  // dbsource.Result.Found).
+  string found = 8;
 }
 
 // CloudGpu is a GPU rented by the minute for training, from Modal, AWS
