@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mimir/v1/profile.proto.
  */
 export const file_mimir_v1_profile: GenFile = /*@__PURE__*/
-  fileDesc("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ZXIYAiABKAgSJAoGdmFsdWVzGAMgAygLMhQubWltaXIudjEuVmFsdWVDb3VudBINCgVmb2N1cxgEIAEoCRIjCgVsaW5rcxgFIAMoCzIULm1pbWlyLnYxLkFuc3dlckxpbmsSEgoKZ2l2ZXNfYXdheRgGIAMoCSJiCgpBbnN3ZXJMaW5rEg4KBmNvbHVtbhgBIAEoCRINCgVyYW5nZRgCIAEoCBIlCgZncm91cHMYAyADKAsyFS5taW1pci52MS5BbnN3ZXJHcm91cBIOCgZzcHJlYWQYBCABKAEiUwoLQW5zd2VyR3JvdXASDQoFbGFiZWwYASABKAkSDAoEZnJvbRgCIAEoARIKCgJ0bxgDIAEoARIMCgRyb3dzGAQgASgDEg0KBXZhbHVlGAUgASgBIoEBCg5Qcm9maWxlRmluZGluZxIMCgRjb2RlGAEgASgJEg0KBWxldmVsGAIgASgJEg4KBmNvbHVtbhgDIAEoCRINCgVjb3VudBgEIAEoAxINCgV0b3RhbBgFIAEoAxIOCgZ2YWx1ZXMYBiADKAkSCQoBYRgHIAEoARIJCgFiGAggASgBKlUKCURhdGFTaGFwZRIaChZEQVRBX1NIQVBFX1VOU1BFQ0lGSUVEEAASFAoQREFUQV9TSEFQRV9UQUJMRRABEhYKEkRBVEFfU0hBUEVfSElTVE9SWRACQjdaNWdpdGh1Yi5jb20vZ3NvdWx0YW4vbWltaXItc2VydmVyL2dlbi9taW1pci92MTttaW1pcnYxYgZwcm90bzM");
+  fileDesc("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");
 
 /**
  * DataProfile describes what is in a table: each column, how full it is,
@@ -561,6 +561,51 @@ export type TimeProfile = Message<"mimir.v1.TimeProfile"> & {
    * @generated from field: int64 quiet_count = 18;
    */
   quietCount: bigint;
+
+  /**
+   * For a history, its cycle. stages count where each thing is between
+   * its last row and its next: well before its usual time, about at it,
+   * past it, gone quiet (as quiet_count), or with too few rows to tell.
+   *
+   * @generated from field: mimir.v1.CycleStages stages = 19;
+   */
+  stages?: CycleStages | undefined;
+
+  /**
+   * returns count the times between two rows of one thing in even steps,
+   * the last holding all longer ones; 8 in 10 are within return_most
+   * days.
+   *
+   * @generated from field: repeated mimir.v1.ReturnStep returns = 20;
+   */
+  returns: ReturnStep[];
+
+  /**
+   * @generated from field: double return_most = 21;
+   */
+  returnMost: number;
+
+  /**
+   * active says month by month how many things had a row; set for a
+   * history of 3 months or more, at most the last 36.
+   *
+   * @generated from field: repeated mimir.v1.ActiveMonth active = 22;
+   */
+  active: ActiveMonth[];
+
+  /**
+   * months compare January to December with a usual month: 1.2 is 20%
+   * more rows a day. Set once every month has been seen whole;
+   * months_seen is how often the least seen one has.
+   *
+   * @generated from field: repeated double months = 23;
+   */
+  months: number[];
+
+  /**
+   * @generated from field: int32 months_seen = 24;
+   */
+  monthsSeen: number;
 };
 
 /**
@@ -569,6 +614,117 @@ export type TimeProfile = Message<"mimir.v1.TimeProfile"> & {
  */
 export const TimeProfileSchema: GenMessage<TimeProfile> = /*@__PURE__*/
   messageDesc(file_mimir_v1_profile, 5);
+
+/**
+ * @generated from message mimir.v1.CycleStages
+ */
+export type CycleStages = Message<"mimir.v1.CycleStages"> & {
+  /**
+   * @generated from field: int64 early = 1;
+   */
+  early: bigint;
+
+  /**
+   * @generated from field: int64 due = 2;
+   */
+  due: bigint;
+
+  /**
+   * @generated from field: int64 late = 3;
+   */
+  late: bigint;
+
+  /**
+   * @generated from field: int64 quiet = 4;
+   */
+  quiet: bigint;
+
+  /**
+   * @generated from field: int64 unknown = 5;
+   */
+  unknown: bigint;
+};
+
+/**
+ * Describes the message mimir.v1.CycleStages.
+ * Use `create(CycleStagesSchema)` to create a new message.
+ */
+export const CycleStagesSchema: GenMessage<CycleStages> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_profile, 6);
+
+/**
+ * ReturnStep counts the times from from_days up to to_days; to_days is 0
+ * for the last step, which has no end.
+ *
+ * @generated from message mimir.v1.ReturnStep
+ */
+export type ReturnStep = Message<"mimir.v1.ReturnStep"> & {
+  /**
+   * @generated from field: double from_days = 1;
+   */
+  fromDays: number;
+
+  /**
+   * @generated from field: double to_days = 2;
+   */
+  toDays: number;
+
+  /**
+   * @generated from field: int64 count = 3;
+   */
+  count: bigint;
+};
+
+/**
+ * Describes the message mimir.v1.ReturnStep.
+ * Use `create(ReturnStepSchema)` to create a new message.
+ */
+export const ReturnStepSchema: GenMessage<ReturnStep> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_profile, 7);
+
+/**
+ * @generated from message mimir.v1.ActiveMonth
+ */
+export type ActiveMonth = Message<"mimir.v1.ActiveMonth"> & {
+  /**
+   * month is YYYY-MM.
+   *
+   * @generated from field: string month = 1;
+   */
+  month: string;
+
+  /**
+   * @generated from field: int64 active = 2;
+   */
+  active: bigint;
+
+  /**
+   * fresh had their first row this month, quiet their last before going
+   * quiet. The first month of a history has no fresh: it only starts there.
+   *
+   * @generated from field: int64 fresh = 3;
+   */
+  fresh: bigint;
+
+  /**
+   * @generated from field: int64 quiet = 4;
+   */
+  quiet: bigint;
+
+  /**
+   * partial says the history starts or ends inside the month.
+   *
+   * @generated from field: bool partial = 5;
+   */
+  partial: boolean;
+};
+
+/**
+ * Describes the message mimir.v1.ActiveMonth.
+ * Use `create(ActiveMonthSchema)` to create a new message.
+ */
+export const ActiveMonthSchema: GenMessage<ActiveMonth> = /*@__PURE__*/
+  messageDesc(file_mimir_v1_profile, 8);
 
 /**
  * @generated from message mimir.v1.TimeGap
@@ -595,7 +751,7 @@ export type TimeGap = Message<"mimir.v1.TimeGap"> & {
  * Use `create(TimeGapSchema)` to create a new message.
  */
 export const TimeGapSchema: GenMessage<TimeGap> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 6);
+  messageDesc(file_mimir_v1_profile, 9);
 
 /**
  * @generated from message mimir.v1.ThingProfile
@@ -632,7 +788,7 @@ export type ThingProfile = Message<"mimir.v1.ThingProfile"> & {
  * Use `create(ThingProfileSchema)` to create a new message.
  */
 export const ThingProfileSchema: GenMessage<ThingProfile> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 7);
+  messageDesc(file_mimir_v1_profile, 10);
 
 /**
  * AnswerProfile is what goes with the answer column.
@@ -686,7 +842,7 @@ export type AnswerProfile = Message<"mimir.v1.AnswerProfile"> & {
  * Use `create(AnswerProfileSchema)` to create a new message.
  */
 export const AnswerProfileSchema: GenMessage<AnswerProfile> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 8);
+  messageDesc(file_mimir_v1_profile, 11);
 
 /**
  * @generated from message mimir.v1.AnswerLink
@@ -724,7 +880,7 @@ export type AnswerLink = Message<"mimir.v1.AnswerLink"> & {
  * Use `create(AnswerLinkSchema)` to create a new message.
  */
 export const AnswerLinkSchema: GenMessage<AnswerLink> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 9);
+  messageDesc(file_mimir_v1_profile, 12);
 
 /**
  * @generated from message mimir.v1.AnswerGroup
@@ -764,7 +920,7 @@ export type AnswerGroup = Message<"mimir.v1.AnswerGroup"> & {
  * Use `create(AnswerGroupSchema)` to create a new message.
  */
 export const AnswerGroupSchema: GenMessage<AnswerGroup> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 10);
+  messageDesc(file_mimir_v1_profile, 13);
 
 /**
  * ProfileFinding is one thing worth a look, as a code and its numbers so
@@ -835,7 +991,7 @@ export type ProfileFinding = Message<"mimir.v1.ProfileFinding"> & {
  * Use `create(ProfileFindingSchema)` to create a new message.
  */
 export const ProfileFindingSchema: GenMessage<ProfileFinding> = /*@__PURE__*/
-  messageDesc(file_mimir_v1_profile, 11);
+  messageDesc(file_mimir_v1_profile, 14);
 
 /**
  * DataShape is how a table's rows relate to each other.

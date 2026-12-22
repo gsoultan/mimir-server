@@ -77,7 +77,7 @@ export function ProfileView({ p, intro }: { p?: Profile; intro?: ReactNode }) {
       {p.sample && sampled(p.sample) && <SampleCard s={p.sample} />}
       <Facts p={p} />
       <Findings p={p} />
-      {p.shape === DataShape.HISTORY && p.time && p.time.gapDays > 0 && <Rhythm p={p} tp={p.time} />}
+      {p.shape === DataShape.HISTORY && p.time && p.time.gapDays > 0 && <Cycle p={p} tp={p.time} />}
       {p.time && <OverTime p={p} tp={p.time} />}
       {p.answer && p.answer.links.length > 0 && <WithAnswer p={p} />}
       <Columns p={p} />
@@ -204,7 +204,7 @@ export function says(f: ProfileFinding, p: Profile): [string, string] {
 }
 
 // Bars draws counts as bars, with labels under some of them.
-function Bars({ values, labels, fadeLast, color = brand, w = 640, h = 140, label }: { values: number[]; labels?: [number, string][]; fadeLast?: boolean; color?: string; w?: number; h?: number; label: string }) {
+function Bars({ values, labels, fadeLast, mark, color = brand, w = 640, h = 140, label }: { values: number[]; labels?: [number, string][]; fadeLast?: boolean; mark?: number; color?: string; w?: number; h?: number; label: string }) {
   const top = Math.max(1, ...values) * 1.08;
   const bw = w / Math.max(1, values.length);
   const y = (v: number) => h - (v / top) * h;
@@ -213,15 +213,15 @@ function Bars({ values, labels, fadeLast, color = brand, w = 640, h = 140, label
       <line x1={0} x2={w} y1={y(top / 1.08)} y2={y(top / 1.08)} stroke="var(--mantine-color-default-border)" />
       <text x={0} y={y(top / 1.08) - 4} fontSize="11" fill="var(--mantine-color-dimmed)">{short(top / 1.08)}</text>
       {values.map((v, i) => (
-        <rect key={i} x={i * bw + bw * 0.12} y={y(v)} width={Math.max(1, bw * 0.76)} height={h - y(v)} rx={Math.min(3, bw / 4)} fill={color} opacity={fadeLast && i === values.length - 1 ? 0.35 : 0.85}>
+        <rect key={i} x={i * bw + bw * 0.12} y={y(v)} width={Math.max(1, bw * 0.76)} height={h - y(v)} rx={Math.min(3, bw / 4)} fill={color} opacity={fadeLast && i === values.length - 1 ? 0.35 : mark === undefined ? 0.85 : i === mark ? 1 : 0.4}>
           <title>{n(v)}</title>
         </rect>
       ))}
       {(labels ?? []).map(([i, s]) => {
-        // On narrow bars the first label starts at its bar and the last
+        // On bars narrower than it, the first label starts at its bar and the last
         // ends at it, so neither runs off the picture.
-        const end = bw < 36 && i >= values.length - 1 && i > 0;
-        const first = bw < 36 && i === labels![0]![0];
+        const end = s.length * 6 > bw && i >= values.length - 1 && i > 0;
+        const first = s.length * 6 > bw && i === labels![0]![0];
         return <text key={i} x={end ? w : i * bw + (first ? bw * 0.12 : bw / 2)} y={h + 16} fontSize="11" textAnchor={end ? "end" : first ? "start" : "middle"} fill="var(--mantine-color-dimmed)">{s}</text>;
       })}
     </svg>
@@ -270,13 +270,14 @@ function OverTime({ p, tp }: { p: Profile; tp: TimeProfile }) {
     last = m;
   });
   const days = weekdays();
-  const history = p.shape === DataShape.HISTORY;
-  const busiest = tp.busiest.slice(0, 5);
+  // The cycle shows who has the most rows when there is one.
+  const most = p.shape === DataShape.HISTORY && tp.gapDays <= 0 && tp.busiest.length > 0;
   // The pictures scale to their panel, so each is drawn about as wide as
   // it shows and their text keeps one size.
-  const others = (tp.hours.length === 24 ? 1 : 0) + (history && busiest.length > 0 ? 1 : 0);
-  const w = narrow ? 300 : [930, 440, 280][others]!;
+  const others = (tp.hours.length === 24 ? 1 : 0) + (most ? 1 : 0) + (tp.months.length === 12 ? 1 : 0);
+  const w = narrow ? 300 : [930, 440, 280, 440][others]!;
   const panels = [
+    ...(tp.months.length === 12 ? [<Seasons key="months" tp={tp} w={w} />] : []),
     <Panel key="days" title={t("Day of the week")}>
       <Bars values={tp.weekdays.map(Number)} labels={days.map((d, i) => [i, d])} w={w} h={100} label={t("Rows by day of the week")} />
     </Panel>,
@@ -288,86 +289,195 @@ function OverTime({ p, tp }: { p: Profile; tp: TimeProfile }) {
       </Panel>,
     );
   }
-  if (history && busiest.length > 0) {
-    panels.push(
-      <Panel key="most" title={t("Most rows")} say={t("The {who} with the most rows.", { who: p.who })}>
-        <Shares>{busiest.map((b) => <Share key={b.id} label={b.id} value={Number(b.rows)} of={Number(busiest[0]!.rows)} figure={n(b.rows)} />)}</Shares>
-      </Panel>,
-    );
-  }
+  if (most) panels.push(<MostRows key="most" p={p} tp={tp} />);
   return (
     <Card padding="lg">
       <Title order={3} fz="lg">{t("Over time")}</Title>
       <Text size="sm" c="dimmed" mb="sm">{tp.bucketDays === 30 ? t("Each bar is 30 days of {when}.", { when: p.when }) : t("Each bar is one week of {when}.", { when: p.when })}{tp.lastPartial ? ` ${t("The pale bar isn't a full one.")}` : ""}</Text>
       <Bars values={buckets} labels={labels} fadeLast={tp.lastPartial} w={narrow ? 340 : 960} h={120} label={t("Rows over time")} />
-      <SimpleGrid cols={{ base: 1, md: panels.length }} spacing="md" mt="md">{panels}</SimpleGrid>
+      <SimpleGrid cols={{ base: 1, md: panels.length === 4 ? 2 : panels.length }} spacing="md" mt="md">{panels}</SimpleGrid>
     </Card>
   );
 }
 
-// Rhythm says how often each thing of a history comes back, and which
-// have gone quiet: past twice their own usual gap without a row.
-function Rhythm({ p, tp }: { p: Profile; tp: TimeProfile }) {
+// Cycle shows how the things of a history come back: how long they take,
+// where each is now, who is active month by month, and who went quiet.
+function Cycle({ p, tp }: { p: Profile; tp: TimeProfile }) {
+  const who = p.who;
   const quiet = tp.quiet.slice(0, 5);
-  const more = Number(tp.quietCount) - quiet.length;
-  const band = tp.gapHigh > tp.gapLow;
-  // Nothing counts as quiet within a week, so with quick rows the line at
-  // twice the usual time would mark nothing.
-  const line = tp.gapDays * 2 >= 7;
-  const top = Math.max(tp.gapHigh, tp.gapDays * 2) * 1.15;
-  const at = (v: number) => `${Math.min(100, (v / top) * 100)}%`;
   return (
     <Card padding="lg">
-      <Title order={3} fz="lg">{t("How often each {who} comes back", { who: p.who })}</Title>
-      <Text size="sm" c="dimmed" mb="sm">{t("The time between two rows of the same {who}, by {when}.", { who: p.who, when: p.when })}</Text>
+      <Title order={3} fz="lg">{t("The cycle of each {who}", { who })}</Title>
+      <Text size="sm" c="dimmed" mb="sm">{t("How often the same {who} comes back, and which ones are late.", { who })}</Text>
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
-        <Paper withBorder radius="md" p="md">
-          <Text size="sm" c="dimmed">{t("Usually every")}</Text>
-          <Text ff="var(--font-display)" fz={30} fw={700} lh={1.15} style={{ letterSpacing: "-0.02em" }}>{gap(tp.gapDays)}</Text>
-          <div className="relative mt-6 h-2 rounded-full bg-[var(--mantine-color-default-border)]" aria-hidden="true">
-            {band && <span className="absolute inset-y-0 rounded-full bg-[var(--mantine-color-teal-3)]" style={{ left: at(tp.gapLow), width: `calc(${at(tp.gapHigh)} - ${at(tp.gapLow)})` }} />}
-            <span className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[var(--mantine-color-body)]" style={{ left: at(tp.gapDays), background: brand }} />
-            {line && <span className="absolute top-1/2 h-4 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded" style={{ left: at(tp.gapDays * 2), background: warm }} />}
-          </div>
-          <div className="relative mt-2 mb-3 h-4" aria-hidden="true">
-            <Text size="xs" c="dimmed" className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: at(tp.gapDays) }}>{gap(tp.gapDays)}</Text>
-            {line && <Text size="xs" c="dimmed" className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: at(tp.gapDays * 2) }}>{gap(tp.gapDays * 2)}</Text>}
-          </div>
-          <Text size="sm" c="dimmed">
-            {band
-              ? t("Half of the {who} usually come back every {low} to {high}.", { who: p.who, low: gap(tp.gapLow), high: gap(tp.gapHigh) })
-              : t("Most {who} come back at about the same pace.", { who: p.who })}
-            {" "}{line
-              ? t("Past the orange line, twice the usual time, a typical {who} counts as gone quiet.", { who: p.who })
-              : t("A {who} counts as gone quiet after a week without a row, or twice its usual time if that is longer.", { who: p.who })}
-          </Text>
-        </Paper>
-        <Paper withBorder radius="md" p="md">
-          <Group justify="space-between" mb={6}>
-            <Text fw={650} size="sm">{t("Gone quiet")}</Text>
-            {tp.quietCount > 0n && <Badge variant="light" color="orange" radius="xl">{n(tp.quietCount)}</Badge>}
-          </Group>
+        <ComeBack tp={tp} />
+        <WhereNow p={p} tp={tp} />
+      </SimpleGrid>
+      {tp.active.length > 0 && <div className="mt-4"><Active tp={tp} /></div>}
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md" mt="md">
+        <Panel title={t("Gone quiet the longest")} say={quiet.length > 0 ? t("No row for more than twice their own usual time, and at least a week.") : undefined}>
           {quiet.length === 0
-            ? <Text size="sm" c="dimmed">{t("None. Every {who} still has rows about as often as usual.", { who: p.who })}</Text>
-            : (
-              <Stack gap={0}>
-                {quiet.map((b) => (
-                  <Group key={b.id} justify="space-between" wrap="nowrap" py={6} className="border-b border-[var(--mantine-color-default-border)] last:border-b-0">
-                    <Text size="sm" truncate title={b.id}>{b.id}</Text>
-                    <Text size="sm" c="dimmed" className="shrink-0 tabular-nums">{t("last on {date}", { date: day(b.last) })}</Text>
-                  </Group>
-                ))}
-              </Stack>
-            )}
-          {quiet.length > 0 && (
-            <Text size="sm" c="dimmed" mt={8}>
-              {more > 0 ? t("Longest ago first, and {n} more.", { n: n(more) }) : t("Longest ago first.")}
-              {" "}{t("Each has gone more than twice its own usual time, and at least a week, without a row.")}
-            </Text>
-          )}
-        </Paper>
+            ? <Text size="sm" c="dimmed">{t("None. Every {who} still has rows about as often as usual.", { who })}</Text>
+            : quiet.map((b) => (
+              <Group key={b.id} justify="space-between" wrap="nowrap" py={3}>
+                <Text size="sm" truncate title={b.id}>{b.id}</Text>
+                <Text size="sm" c="dimmed" className="shrink-0 tabular-nums">{t("last on {date}", { date: day(b.last) })}</Text>
+              </Group>
+            ))}
+        </Panel>
+        <MostRows p={p} tp={tp} />
       </SimpleGrid>
     </Card>
+  );
+}
+
+function MostRows({ p, tp }: { p: Profile; tp: TimeProfile }) {
+  const busiest = tp.busiest.slice(0, 5);
+  return (
+    <Panel title={t("Most rows")} say={t("The {who} with the most rows.", { who: p.who })}>
+      <Shares>{busiest.map((b) => <Share key={b.id} label={b.id} value={Number(b.rows)} of={Number(busiest[0]!.rows)} figure={n(b.rows)} />)}</Shares>
+    </Panel>
+  );
+}
+
+// ComeBack is how long things take between two rows.
+function ComeBack({ tp }: { tp: TimeProfile }) {
+  const narrow = useMediaQuery("(max-width: 36em)");
+  const steps = tp.returns;
+  const ends: [number, string][] = [];
+  const every = Math.max(1, Math.ceil(steps.length / 5));
+  steps.forEach((r, i) => {
+    if (i === steps.length - 1) ends.push([i, t("{n}+", { n: gap(r.fromDays) })]);
+    else if (i % every === 0 && steps.length - 1 - i >= every) ends.push([i, i === 0 ? "0" : gap(r.fromDays)]);
+  });
+  const at = steps.findIndex((r) => tp.gapDays >= r.fromDays && (tp.gapDays < r.toDays || r.toDays === 0));
+  return (
+    <Paper withBorder radius="md" p="md">
+      <Text fw={650} size="sm">{t("How long until they come back")}</Text>
+      <Text ff="var(--font-display)" fz={26} fw={700} lh={1.3} style={{ letterSpacing: "-0.02em" }}>{t("Usually {time}", { time: gap(tp.gapDays) })}</Text>
+      <Bars values={steps.map((r) => Number(r.count))} labels={ends} mark={at} w={narrow ? 300 : 440} h={90} label={t("How long until they come back")} />
+      <Text size="sm" c="dimmed" mt={4}>{t("The bar that stands out is the usual time. 8 in 10 returns happen within {time}.", { time: gap(tp.returnMost) })}</Text>
+    </Paper>
+  );
+}
+
+// WhereNow counts the things by where they are in their own cycle.
+function WhereNow({ p, tp }: { p: Profile; tp: TimeProfile }) {
+  const s = tp.stages;
+  if (!s) return null;
+  const all = [
+    { key: "early", label: t("On time"), say: t("came back lately"), v: Number(s.early), color: "var(--mantine-color-teal-3)" },
+    { key: "due", label: t("Due about now"), say: t("near their usual time"), v: Number(s.due), color: brand },
+    { key: "late", label: t("Late"), say: t("past their usual time"), v: Number(s.late), color: "var(--mantine-color-orange-3)" },
+    { key: "quiet", label: t("Gone quiet"), say: t("more than twice their usual time"), v: Number(s.quiet), color: warm },
+    { key: "unknown", label: t("Too new to tell"), say: t("fewer than 3 rows"), v: Number(s.unknown), color: "var(--mantine-color-gray-4)" },
+  ].filter((x) => x.v > 0 || x.key !== "unknown");
+  return (
+    <Paper withBorder radius="md" p="md">
+      <Text fw={650} size="sm">{t("Where each one is now")}</Text>
+      <Text size="sm" c="dimmed" mb="sm">{t("Each {who} against its own usual time, on {date}.", { who: p.who, date: day(tp.to) })}</Text>
+      <div className="mb-3 flex h-3 gap-0.5 overflow-hidden rounded-full" aria-hidden="true">
+        {all.filter((x) => x.v > 0).map((x) => <span key={x.key} className="min-w-1" style={{ flexGrow: x.v, flexBasis: 0, background: x.color }} />)}
+      </div>
+      <Stack gap={6}>
+        {all.map((x) => (
+          <Group key={x.key} gap="xs" wrap="nowrap">
+            <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: x.color }} />
+            <Text size="sm" className="min-w-0 flex-1">{x.label} <Text span size="sm" c="dimmed">{x.say}</Text></Text>
+            <Text size="sm" fw={600} className="shrink-0 tabular-nums">{n(x.v)}</Text>
+          </Group>
+        ))}
+      </Stack>
+    </Paper>
+  );
+}
+
+const yearBefore = (m: string) => `${Number(m.slice(0, 4)) - 1}${m.slice(4)}`;
+const monthDate = (m: string) => new Date(m + "-01T00:00:00");
+
+// Active is how many things had a row each month, those new to it, and
+// those who went quiet after it.
+function Active({ tp }: { tp: TimeProfile }) {
+  const narrow = useMediaQuery("(max-width: 36em)");
+  const list = tp.active;
+  const whole = list.filter((m) => !m.partial);
+  // The last whole month against the same one a year before, so a season
+  // doesn't read as growth or loss, or the first when there's no such one.
+  const z = whole[whole.length - 1];
+  const a = whole.find((m) => m.month === yearBefore(z!.month)) ?? whole[0];
+  const name = (m: string) => monthDate(m).toLocaleDateString(locale, { month: "long", year: "numeric" });
+  const w = narrow ? 300 : 930, h = 110, low = list.some((m) => m.quiet > 0) ? 34 : 4;
+  const top = Math.max(1, ...list.map((m) => Number(m.active))) * 1.08;
+  const lost = Math.max(1, ...list.map((m) => Number(m.quiet)));
+  const bw = w / list.length;
+  const y = (v: number) => (v / top) * h;
+  const say = a && z && a !== z
+    ? Number(z.active) < Number(a.active) * 0.95
+      ? t("Fewer than before: {n} were active in {month}, down from {was} in {before}.", { n: n(z.active), month: name(z.month), was: n(a.active), before: name(a.month) })
+      : Number(z.active) > Number(a.active) * 1.05
+        ? t("More than before: {n} were active in {month}, up from {was} in {before}.", { n: n(z.active), month: name(z.month), was: n(a.active), before: name(a.month) })
+        : t("About as many as before: {n} were active in {month}, and {was} in {before}.", { n: n(z.active), month: name(z.month), was: n(a.active), before: name(a.month) })
+    : undefined;
+  const every = Math.ceil(list.length / (narrow ? 4 : 12));
+  const legend = [[t("Active"), brand, 0.85], [t("of them new"), "var(--mantine-color-teal-3)", 1], [t("Went quiet after it"), warm, 1]] as const;
+  return (
+    <Paper withBorder radius="md" p="md">
+      <Group justify="space-between" gap="xs" mb={6}>
+        <Text fw={650} size="sm">{t("How many are active each month")}</Text>
+        <Group gap="md">
+          {legend.map(([l, c, o]) => <Group key={l} gap={6} wrap="nowrap"><span aria-hidden="true" className="size-2.5 rounded-full" style={{ background: c, opacity: o }} /><Text size="xs" c="dimmed">{l}</Text></Group>)}
+        </Group>
+      </Group>
+      <svg viewBox={`0 -14 ${w} ${h + low + 34}`} className="w-full" role="img" aria-label={t("How many are active each month")}>
+        <line x1={0} x2={w} y1={h - y(top / 1.08)} y2={h - y(top / 1.08)} stroke="var(--mantine-color-default-border)" />
+        <text x={0} y={h - y(top / 1.08) - 4} fontSize="11" fill="var(--mantine-color-dimmed)">{short(top / 1.08)}</text>
+        {list.map((m, i) => {
+          const act = Number(m.active), fresh = Math.min(act, Number(m.fresh)), q = Number(m.quiet);
+          const x = i * bw + bw * 0.14, bar = bw * 0.72;
+          return (
+            <g key={m.month} opacity={m.partial ? 0.45 : 1}>
+              <title>{t("{month}: {n} active, {fresh} new, {quiet} went quiet", { month: name(m.month), n: n(act), fresh: n(fresh), quiet: n(q) })}</title>
+              <rect x={x} width={bar} y={h - y(act)} height={y(act)} rx={3} fill={brand} opacity={0.85} />
+              {fresh > 0 && <rect x={x} width={bar} y={h - y(act)} height={Math.max(2, y(fresh))} rx={2} fill="var(--mantine-color-teal-3)" />}
+              {q > 0 && <rect x={x} width={bar} y={h + 3} height={Math.max(2, (q / lost) * (low - 14))} rx={2} fill={warm} />}
+              {q > 0 && bw > 22 && <text x={x + bar / 2} y={h + 3 + Math.max(2, (q / lost) * (low - 14)) + 11} fontSize="10" textAnchor="middle" fill="var(--mantine-color-dimmed)">{n(q)}</text>}
+              {i % every === 0 && <text x={i === 0 && bw < 30 ? 0 : x + bar / 2} y={h + low + 14} fontSize="11" textAnchor={i === 0 && bw < 30 ? "start" : "middle"} fill="var(--mantine-color-dimmed)">{monthDate(m.month).toLocaleDateString(locale, monthDate(m.month).getMonth() === 0 ? { year: "numeric" } : { month: "short" })}</text>}
+            </g>
+          );
+        })}
+      </svg>
+      <Text size="sm" c="dimmed" mt={4}>{say}{list.some((m) => m.partial) ? ` ${t("Pale months aren't whole.")}` : ""}</Text>
+    </Paper>
+  );
+}
+
+// Seasons compares the months of the year with a usual one.
+function Seasons({ tp, w }: { tp: TimeProfile; w: number }) {
+  const ms = tp.months;
+  const name = (i: number, how: "short" | "long") => new Date(2024, i, 1).toLocaleDateString(locale, { month: how });
+  const hi = ms.indexOf(Math.max(...ms)), lo = ms.indexOf(Math.min(...ms));
+  const off = Math.max(0.1, ...ms.map((v) => Math.abs(v - 1)));
+  const flat = ms.every((v) => Math.abs(v - 1) < 0.1);
+  const h = 100, bw = w / 12, mid = h / 2;
+  const say = flat
+    ? t("Every month is about the same.")
+    : t("{high} is the busiest, {up} above a usual month. {low} is the slowest, {down} below.", { high: name(hi, "long"), up: percent(ms[hi]! - 1), low: name(lo, "long"), down: percent(1 - ms[lo]!) });
+  return (
+    <Panel title={t("Time of year")} say={<>{say}{tp.monthsSeen < 2 ? ` ${t("It has seen some months only once, so this may be chance.")}` : ""}</>}>
+      <svg viewBox={`0 -14 ${w} ${h + 34}`} className="w-full" role="img" aria-label={t("Time of year")}>
+        {ms.map((v, i) => {
+          const tall = Math.max(1.5, (Math.abs(v - 1) / off) * (mid - 2));
+          return (
+            <g key={i}>
+              <title>{`${name(i, "long")}: ${v >= 1 ? "+" : "−"}${percent(Math.abs(v - 1))}`}</title>
+              <rect x={i * bw + bw * 0.14} width={bw * 0.72} y={v >= 1 ? mid - tall : mid} height={tall} rx={2} fill={v >= 1 ? brand : "var(--mantine-color-teal-3)"} opacity={0.9} />
+              <text x={i * bw + bw / 2} y={h + 16} fontSize="11" textAnchor="middle" fill="var(--mantine-color-dimmed)">{bw < 30 ? name(i, "short").slice(0, 1) : name(i, "short")}</text>
+            </g>
+          );
+        })}
+        <line x1={0} x2={w} y1={mid} y2={mid} stroke="var(--mantine-color-dimmed)" strokeOpacity={0.5} />
+      </svg>
+    </Panel>
   );
 }
 

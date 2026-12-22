@@ -804,13 +804,30 @@ type TimeProfile struct {
 	// rows of one thing in days (and the range for the middle half of
 	// things), the things with most rows, and the things gone quiet: past
 	// twice their own usual gap, and at least a week, since their last row.
-	Things        int64           `protobuf:"varint,12,opt,name=things,proto3" json:"things,omitempty"`
-	GapDays       float64         `protobuf:"fixed64,13,opt,name=gap_days,json=gapDays,proto3" json:"gap_days,omitempty"`
-	GapLow        float64         `protobuf:"fixed64,14,opt,name=gap_low,json=gapLow,proto3" json:"gap_low,omitempty"`
-	GapHigh       float64         `protobuf:"fixed64,15,opt,name=gap_high,json=gapHigh,proto3" json:"gap_high,omitempty"`
-	Busiest       []*ThingProfile `protobuf:"bytes,16,rep,name=busiest,proto3" json:"busiest,omitempty"`
-	Quiet         []*ThingProfile `protobuf:"bytes,17,rep,name=quiet,proto3" json:"quiet,omitempty"`
-	QuietCount    int64           `protobuf:"varint,18,opt,name=quiet_count,json=quietCount,proto3" json:"quiet_count,omitempty"`
+	Things     int64           `protobuf:"varint,12,opt,name=things,proto3" json:"things,omitempty"`
+	GapDays    float64         `protobuf:"fixed64,13,opt,name=gap_days,json=gapDays,proto3" json:"gap_days,omitempty"`
+	GapLow     float64         `protobuf:"fixed64,14,opt,name=gap_low,json=gapLow,proto3" json:"gap_low,omitempty"`
+	GapHigh    float64         `protobuf:"fixed64,15,opt,name=gap_high,json=gapHigh,proto3" json:"gap_high,omitempty"`
+	Busiest    []*ThingProfile `protobuf:"bytes,16,rep,name=busiest,proto3" json:"busiest,omitempty"`
+	Quiet      []*ThingProfile `protobuf:"bytes,17,rep,name=quiet,proto3" json:"quiet,omitempty"`
+	QuietCount int64           `protobuf:"varint,18,opt,name=quiet_count,json=quietCount,proto3" json:"quiet_count,omitempty"`
+	// For a history, its cycle. stages count where each thing is between
+	// its last row and its next: well before its usual time, about at it,
+	// past it, gone quiet (as quiet_count), or with too few rows to tell.
+	Stages *CycleStages `protobuf:"bytes,19,opt,name=stages,proto3" json:"stages,omitempty"`
+	// returns count the times between two rows of one thing in even steps,
+	// the last holding all longer ones; 8 in 10 are within return_most
+	// days.
+	Returns    []*ReturnStep `protobuf:"bytes,20,rep,name=returns,proto3" json:"returns,omitempty"`
+	ReturnMost float64       `protobuf:"fixed64,21,opt,name=return_most,json=returnMost,proto3" json:"return_most,omitempty"`
+	// active says month by month how many things had a row; set for a
+	// history of 3 months or more, at most the last 36.
+	Active []*ActiveMonth `protobuf:"bytes,22,rep,name=active,proto3" json:"active,omitempty"`
+	// months compare January to December with a usual month: 1.2 is 20%
+	// more rows a day. Set once every month has been seen whole;
+	// months_seen is how often the least seen one has.
+	Months        []float64 `protobuf:"fixed64,23,rep,packed,name=months,proto3" json:"months,omitempty"`
+	MonthsSeen    int32     `protobuf:"varint,24,opt,name=months_seen,json=monthsSeen,proto3" json:"months_seen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -971,6 +988,266 @@ func (x *TimeProfile) GetQuietCount() int64 {
 	return 0
 }
 
+func (x *TimeProfile) GetStages() *CycleStages {
+	if x != nil {
+		return x.Stages
+	}
+	return nil
+}
+
+func (x *TimeProfile) GetReturns() []*ReturnStep {
+	if x != nil {
+		return x.Returns
+	}
+	return nil
+}
+
+func (x *TimeProfile) GetReturnMost() float64 {
+	if x != nil {
+		return x.ReturnMost
+	}
+	return 0
+}
+
+func (x *TimeProfile) GetActive() []*ActiveMonth {
+	if x != nil {
+		return x.Active
+	}
+	return nil
+}
+
+func (x *TimeProfile) GetMonths() []float64 {
+	if x != nil {
+		return x.Months
+	}
+	return nil
+}
+
+func (x *TimeProfile) GetMonthsSeen() int32 {
+	if x != nil {
+		return x.MonthsSeen
+	}
+	return 0
+}
+
+type CycleStages struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Early         int64                  `protobuf:"varint,1,opt,name=early,proto3" json:"early,omitempty"`
+	Due           int64                  `protobuf:"varint,2,opt,name=due,proto3" json:"due,omitempty"`
+	Late          int64                  `protobuf:"varint,3,opt,name=late,proto3" json:"late,omitempty"`
+	Quiet         int64                  `protobuf:"varint,4,opt,name=quiet,proto3" json:"quiet,omitempty"`
+	Unknown       int64                  `protobuf:"varint,5,opt,name=unknown,proto3" json:"unknown,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CycleStages) Reset() {
+	*x = CycleStages{}
+	mi := &file_mimir_v1_profile_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CycleStages) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CycleStages) ProtoMessage() {}
+
+func (x *CycleStages) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_profile_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CycleStages.ProtoReflect.Descriptor instead.
+func (*CycleStages) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *CycleStages) GetEarly() int64 {
+	if x != nil {
+		return x.Early
+	}
+	return 0
+}
+
+func (x *CycleStages) GetDue() int64 {
+	if x != nil {
+		return x.Due
+	}
+	return 0
+}
+
+func (x *CycleStages) GetLate() int64 {
+	if x != nil {
+		return x.Late
+	}
+	return 0
+}
+
+func (x *CycleStages) GetQuiet() int64 {
+	if x != nil {
+		return x.Quiet
+	}
+	return 0
+}
+
+func (x *CycleStages) GetUnknown() int64 {
+	if x != nil {
+		return x.Unknown
+	}
+	return 0
+}
+
+// ReturnStep counts the times from from_days up to to_days; to_days is 0
+// for the last step, which has no end.
+type ReturnStep struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	FromDays      float64                `protobuf:"fixed64,1,opt,name=from_days,json=fromDays,proto3" json:"from_days,omitempty"`
+	ToDays        float64                `protobuf:"fixed64,2,opt,name=to_days,json=toDays,proto3" json:"to_days,omitempty"`
+	Count         int64                  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReturnStep) Reset() {
+	*x = ReturnStep{}
+	mi := &file_mimir_v1_profile_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReturnStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReturnStep) ProtoMessage() {}
+
+func (x *ReturnStep) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_profile_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReturnStep.ProtoReflect.Descriptor instead.
+func (*ReturnStep) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ReturnStep) GetFromDays() float64 {
+	if x != nil {
+		return x.FromDays
+	}
+	return 0
+}
+
+func (x *ReturnStep) GetToDays() float64 {
+	if x != nil {
+		return x.ToDays
+	}
+	return 0
+}
+
+func (x *ReturnStep) GetCount() int64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+type ActiveMonth struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// month is YYYY-MM.
+	Month  string `protobuf:"bytes,1,opt,name=month,proto3" json:"month,omitempty"`
+	Active int64  `protobuf:"varint,2,opt,name=active,proto3" json:"active,omitempty"`
+	// fresh had their first row this month, quiet their last before going
+	// quiet. The first month of a history has no fresh: it only starts there.
+	Fresh int64 `protobuf:"varint,3,opt,name=fresh,proto3" json:"fresh,omitempty"`
+	Quiet int64 `protobuf:"varint,4,opt,name=quiet,proto3" json:"quiet,omitempty"`
+	// partial says the history starts or ends inside the month.
+	Partial       bool `protobuf:"varint,5,opt,name=partial,proto3" json:"partial,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ActiveMonth) Reset() {
+	*x = ActiveMonth{}
+	mi := &file_mimir_v1_profile_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ActiveMonth) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ActiveMonth) ProtoMessage() {}
+
+func (x *ActiveMonth) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_profile_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ActiveMonth.ProtoReflect.Descriptor instead.
+func (*ActiveMonth) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ActiveMonth) GetMonth() string {
+	if x != nil {
+		return x.Month
+	}
+	return ""
+}
+
+func (x *ActiveMonth) GetActive() int64 {
+	if x != nil {
+		return x.Active
+	}
+	return 0
+}
+
+func (x *ActiveMonth) GetFresh() int64 {
+	if x != nil {
+		return x.Fresh
+	}
+	return 0
+}
+
+func (x *ActiveMonth) GetQuiet() int64 {
+	if x != nil {
+		return x.Quiet
+	}
+	return 0
+}
+
+func (x *ActiveMonth) GetPartial() bool {
+	if x != nil {
+		return x.Partial
+	}
+	return false
+}
+
 type TimeGap struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	From          string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
@@ -982,7 +1259,7 @@ type TimeGap struct {
 
 func (x *TimeGap) Reset() {
 	*x = TimeGap{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[6]
+	mi := &file_mimir_v1_profile_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -994,7 +1271,7 @@ func (x *TimeGap) String() string {
 func (*TimeGap) ProtoMessage() {}
 
 func (x *TimeGap) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[6]
+	mi := &file_mimir_v1_profile_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1007,7 +1284,7 @@ func (x *TimeGap) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimeGap.ProtoReflect.Descriptor instead.
 func (*TimeGap) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{6}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *TimeGap) GetFrom() string {
@@ -1044,7 +1321,7 @@ type ThingProfile struct {
 
 func (x *ThingProfile) Reset() {
 	*x = ThingProfile{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[7]
+	mi := &file_mimir_v1_profile_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1056,7 +1333,7 @@ func (x *ThingProfile) String() string {
 func (*ThingProfile) ProtoMessage() {}
 
 func (x *ThingProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[7]
+	mi := &file_mimir_v1_profile_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1069,7 +1346,7 @@ func (x *ThingProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThingProfile.ProtoReflect.Descriptor instead.
 func (*ThingProfile) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{7}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ThingProfile) GetId() string {
@@ -1128,7 +1405,7 @@ type AnswerProfile struct {
 
 func (x *AnswerProfile) Reset() {
 	*x = AnswerProfile{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[8]
+	mi := &file_mimir_v1_profile_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1140,7 +1417,7 @@ func (x *AnswerProfile) String() string {
 func (*AnswerProfile) ProtoMessage() {}
 
 func (x *AnswerProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[8]
+	mi := &file_mimir_v1_profile_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1153,7 +1430,7 @@ func (x *AnswerProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerProfile.ProtoReflect.Descriptor instead.
 func (*AnswerProfile) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{8}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *AnswerProfile) GetColumn() string {
@@ -1214,7 +1491,7 @@ type AnswerLink struct {
 
 func (x *AnswerLink) Reset() {
 	*x = AnswerLink{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[9]
+	mi := &file_mimir_v1_profile_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1226,7 +1503,7 @@ func (x *AnswerLink) String() string {
 func (*AnswerLink) ProtoMessage() {}
 
 func (x *AnswerLink) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[9]
+	mi := &file_mimir_v1_profile_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1239,7 +1516,7 @@ func (x *AnswerLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerLink.ProtoReflect.Descriptor instead.
 func (*AnswerLink) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{9}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *AnswerLink) GetColumn() string {
@@ -1285,7 +1562,7 @@ type AnswerGroup struct {
 
 func (x *AnswerGroup) Reset() {
 	*x = AnswerGroup{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[10]
+	mi := &file_mimir_v1_profile_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1297,7 +1574,7 @@ func (x *AnswerGroup) String() string {
 func (*AnswerGroup) ProtoMessage() {}
 
 func (x *AnswerGroup) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[10]
+	mi := &file_mimir_v1_profile_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1310,7 +1587,7 @@ func (x *AnswerGroup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerGroup.ProtoReflect.Descriptor instead.
 func (*AnswerGroup) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{10}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *AnswerGroup) GetLabel() string {
@@ -1382,7 +1659,7 @@ type ProfileFinding struct {
 
 func (x *ProfileFinding) Reset() {
 	*x = ProfileFinding{}
-	mi := &file_mimir_v1_profile_proto_msgTypes[11]
+	mi := &file_mimir_v1_profile_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1394,7 +1671,7 @@ func (x *ProfileFinding) String() string {
 func (*ProfileFinding) ProtoMessage() {}
 
 func (x *ProfileFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_profile_proto_msgTypes[11]
+	mi := &file_mimir_v1_profile_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1407,7 +1684,7 @@ func (x *ProfileFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProfileFinding.ProtoReflect.Descriptor instead.
 func (*ProfileFinding) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{11}
+	return file_mimir_v1_profile_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ProfileFinding) GetCode() string {
@@ -1541,7 +1818,7 @@ const file_mimir_v1_profile_proto_rawDesc = "" +
 	"\n" +
 	"ValueCount\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +
-	"\x05count\x18\x02 \x01(\x03R\x05count\"\x9f\x04\n" +
+	"\x05count\x18\x02 \x01(\x03R\x05count\"\x87\x06\n" +
 	"\vTimeProfile\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x12\n" +
@@ -1563,7 +1840,32 @@ const file_mimir_v1_profile_proto_rawDesc = "" +
 	"\abusiest\x18\x10 \x03(\v2\x16.mimir.v1.ThingProfileR\abusiest\x12,\n" +
 	"\x05quiet\x18\x11 \x03(\v2\x16.mimir.v1.ThingProfileR\x05quiet\x12\x1f\n" +
 	"\vquiet_count\x18\x12 \x01(\x03R\n" +
-	"quietCount\"A\n" +
+	"quietCount\x12-\n" +
+	"\x06stages\x18\x13 \x01(\v2\x15.mimir.v1.CycleStagesR\x06stages\x12.\n" +
+	"\areturns\x18\x14 \x03(\v2\x14.mimir.v1.ReturnStepR\areturns\x12\x1f\n" +
+	"\vreturn_most\x18\x15 \x01(\x01R\n" +
+	"returnMost\x12-\n" +
+	"\x06active\x18\x16 \x03(\v2\x15.mimir.v1.ActiveMonthR\x06active\x12\x16\n" +
+	"\x06months\x18\x17 \x03(\x01R\x06months\x12\x1f\n" +
+	"\vmonths_seen\x18\x18 \x01(\x05R\n" +
+	"monthsSeen\"y\n" +
+	"\vCycleStages\x12\x14\n" +
+	"\x05early\x18\x01 \x01(\x03R\x05early\x12\x10\n" +
+	"\x03due\x18\x02 \x01(\x03R\x03due\x12\x12\n" +
+	"\x04late\x18\x03 \x01(\x03R\x04late\x12\x14\n" +
+	"\x05quiet\x18\x04 \x01(\x03R\x05quiet\x12\x18\n" +
+	"\aunknown\x18\x05 \x01(\x03R\aunknown\"X\n" +
+	"\n" +
+	"ReturnStep\x12\x1b\n" +
+	"\tfrom_days\x18\x01 \x01(\x01R\bfromDays\x12\x17\n" +
+	"\ato_days\x18\x02 \x01(\x01R\x06toDays\x12\x14\n" +
+	"\x05count\x18\x03 \x01(\x03R\x05count\"\x81\x01\n" +
+	"\vActiveMonth\x12\x14\n" +
+	"\x05month\x18\x01 \x01(\tR\x05month\x12\x16\n" +
+	"\x06active\x18\x02 \x01(\x03R\x06active\x12\x14\n" +
+	"\x05fresh\x18\x03 \x01(\x03R\x05fresh\x12\x14\n" +
+	"\x05quiet\x18\x04 \x01(\x03R\x05quiet\x12\x18\n" +
+	"\apartial\x18\x05 \x01(\bR\apartial\"A\n" +
 	"\aTimeGap\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x12\n" +
@@ -1621,7 +1923,7 @@ func file_mimir_v1_profile_proto_rawDescGZIP() []byte {
 }
 
 var file_mimir_v1_profile_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_mimir_v1_profile_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_mimir_v1_profile_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_mimir_v1_profile_proto_goTypes = []any{
 	(DataShape)(0),         // 0: mimir.v1.DataShape
 	(*DataProfile)(nil),    // 1: mimir.v1.DataProfile
@@ -1630,33 +1932,39 @@ var file_mimir_v1_profile_proto_goTypes = []any{
 	(*ColumnProfile)(nil),  // 4: mimir.v1.ColumnProfile
 	(*ValueCount)(nil),     // 5: mimir.v1.ValueCount
 	(*TimeProfile)(nil),    // 6: mimir.v1.TimeProfile
-	(*TimeGap)(nil),        // 7: mimir.v1.TimeGap
-	(*ThingProfile)(nil),   // 8: mimir.v1.ThingProfile
-	(*AnswerProfile)(nil),  // 9: mimir.v1.AnswerProfile
-	(*AnswerLink)(nil),     // 10: mimir.v1.AnswerLink
-	(*AnswerGroup)(nil),    // 11: mimir.v1.AnswerGroup
-	(*ProfileFinding)(nil), // 12: mimir.v1.ProfileFinding
+	(*CycleStages)(nil),    // 7: mimir.v1.CycleStages
+	(*ReturnStep)(nil),     // 8: mimir.v1.ReturnStep
+	(*ActiveMonth)(nil),    // 9: mimir.v1.ActiveMonth
+	(*TimeGap)(nil),        // 10: mimir.v1.TimeGap
+	(*ThingProfile)(nil),   // 11: mimir.v1.ThingProfile
+	(*AnswerProfile)(nil),  // 12: mimir.v1.AnswerProfile
+	(*AnswerLink)(nil),     // 13: mimir.v1.AnswerLink
+	(*AnswerGroup)(nil),    // 14: mimir.v1.AnswerGroup
+	(*ProfileFinding)(nil), // 15: mimir.v1.ProfileFinding
 }
 var file_mimir_v1_profile_proto_depIdxs = []int32{
 	4,  // 0: mimir.v1.DataProfile.columns:type_name -> mimir.v1.ColumnProfile
 	0,  // 1: mimir.v1.DataProfile.shape:type_name -> mimir.v1.DataShape
 	6,  // 2: mimir.v1.DataProfile.time:type_name -> mimir.v1.TimeProfile
-	9,  // 3: mimir.v1.DataProfile.answer:type_name -> mimir.v1.AnswerProfile
-	12, // 4: mimir.v1.DataProfile.findings:type_name -> mimir.v1.ProfileFinding
+	12, // 3: mimir.v1.DataProfile.answer:type_name -> mimir.v1.AnswerProfile
+	15, // 4: mimir.v1.DataProfile.findings:type_name -> mimir.v1.ProfileFinding
 	2,  // 5: mimir.v1.DataProfile.sample:type_name -> mimir.v1.SampleReport
 	3,  // 6: mimir.v1.SampleReport.checks:type_name -> mimir.v1.SampleCheck
 	5,  // 7: mimir.v1.ColumnProfile.top:type_name -> mimir.v1.ValueCount
-	7,  // 8: mimir.v1.TimeProfile.gaps:type_name -> mimir.v1.TimeGap
-	8,  // 9: mimir.v1.TimeProfile.busiest:type_name -> mimir.v1.ThingProfile
-	8,  // 10: mimir.v1.TimeProfile.quiet:type_name -> mimir.v1.ThingProfile
-	5,  // 11: mimir.v1.AnswerProfile.values:type_name -> mimir.v1.ValueCount
-	10, // 12: mimir.v1.AnswerProfile.links:type_name -> mimir.v1.AnswerLink
-	11, // 13: mimir.v1.AnswerLink.groups:type_name -> mimir.v1.AnswerGroup
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	10, // 8: mimir.v1.TimeProfile.gaps:type_name -> mimir.v1.TimeGap
+	11, // 9: mimir.v1.TimeProfile.busiest:type_name -> mimir.v1.ThingProfile
+	11, // 10: mimir.v1.TimeProfile.quiet:type_name -> mimir.v1.ThingProfile
+	7,  // 11: mimir.v1.TimeProfile.stages:type_name -> mimir.v1.CycleStages
+	8,  // 12: mimir.v1.TimeProfile.returns:type_name -> mimir.v1.ReturnStep
+	9,  // 13: mimir.v1.TimeProfile.active:type_name -> mimir.v1.ActiveMonth
+	5,  // 14: mimir.v1.AnswerProfile.values:type_name -> mimir.v1.ValueCount
+	13, // 15: mimir.v1.AnswerProfile.links:type_name -> mimir.v1.AnswerLink
+	14, // 16: mimir.v1.AnswerLink.groups:type_name -> mimir.v1.AnswerGroup
+	17, // [17:17] is the sub-list for method output_type
+	17, // [17:17] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_profile_proto_init() }
@@ -1670,7 +1978,7 @@ func file_mimir_v1_profile_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_profile_proto_rawDesc), len(file_mimir_v1_profile_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   12,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

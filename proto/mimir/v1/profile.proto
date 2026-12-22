@@ -172,6 +172,51 @@ message TimeProfile {
   repeated ThingProfile busiest = 16;
   repeated ThingProfile quiet = 17;
   int64 quiet_count = 18;
+  // For a history, its cycle. stages count where each thing is between
+  // its last row and its next: well before its usual time, about at it,
+  // past it, gone quiet (as quiet_count), or with too few rows to tell.
+  CycleStages stages = 19;
+  // returns count the times between two rows of one thing in even steps,
+  // the last holding all longer ones; 8 in 10 are within return_most
+  // days.
+  repeated ReturnStep returns = 20;
+  double return_most = 21;
+  // active says month by month how many things had a row; set for a
+  // history of 3 months or more, at most the last 36.
+  repeated ActiveMonth active = 22;
+  // months compare January to December with a usual month: 1.2 is 20%
+  // more rows a day. Set once every month has been seen whole;
+  // months_seen is how often the least seen one has.
+  repeated double months = 23;
+  int32 months_seen = 24;
+}
+
+message CycleStages {
+  int64 early = 1;
+  int64 due = 2;
+  int64 late = 3;
+  int64 quiet = 4;
+  int64 unknown = 5;
+}
+
+// ReturnStep counts the times from from_days up to to_days; to_days is 0
+// for the last step, which has no end.
+message ReturnStep {
+  double from_days = 1;
+  double to_days = 2;
+  int64 count = 3;
+}
+
+message ActiveMonth {
+  // month is YYYY-MM.
+  string month = 1;
+  int64 active = 2;
+  // fresh had their first row this month, quiet their last before going
+  // quiet. The first month of a history has no fresh: it only starts there.
+  int64 fresh = 3;
+  int64 quiet = 4;
+  // partial says the history starts or ends inside the month.
+  bool partial = 5;
 }
 
 message TimeGap {

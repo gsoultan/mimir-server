@@ -42,10 +42,18 @@
 - **One row of facts, then what matters.** The figures along the top share
   one panel, panels are white with soft boxes inside, and each picture
   is as large as what it says.
-- **How often each one comes back has its own section.** It shows the
-  usual time between two rows of the same customer, machine or account,
-  the range half of them keep to, when one counts as gone quiet, and who
-  has.
+- **The cycle of a history, in pictures.** For any history of customers,
+  machines, patients or accounts:
+  - *How long until they come back* shows the usual time between two rows
+    and how soon 8 in 10 return.
+  - *Where each one is now* counts who is on time, due about now, late,
+    gone quiet or too new to tell, each against its own usual time.
+  - *How many are active each month* shows who had rows, who was new and
+    who went quiet after that month, against the same month a year before
+    when there is one.
+  - *Time of year* shows the busy and slow months against a usual one,
+    once every month of the year has been seen, and says when some were
+    seen only once.
 - **Columns are a list, not cards.** Each line says what is in the column,
   such as "Drinks 69%, Snacks 20%" or "35,000 to 6,145,000, half are
   under 628,000", with a small picture, and mentions empty cells only

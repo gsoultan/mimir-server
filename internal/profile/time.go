@@ -94,6 +94,7 @@ func timeProfile(b []byte, when, who int, now time.Time) *mimirv1.TimeProfile {
 	lastEnd := start.AddDate(0, 0, n*step-1)
 	tp.LastPartial = lastEnd.After(lastDay)
 	tp.Gaps = gaps(perDay, start)
+	tp.Months, tp.MonthsSeen = seasons(perDay, start, firstDay, lastDay)
 	if who >= 0 {
 		history(tp, things, last)
 	}
@@ -146,9 +147,11 @@ func history(tp *mimirv1.TimeProfile, things map[string][]int64, last time.Time)
 		s    []int64
 	}
 	all := make([]thing, 0, len(things))
-	var usual []float64
+	first := last.Unix()
+	var usual, every []float64
 	for id, s := range things {
 		slices.Sort(s)
+		first = min(first, s[0])
 		u := slices.Compact(slices.Clone(s))
 		th := thing{id: id, rows: len(s), s: s}
 		if len(u) >= 3 {
@@ -156,6 +159,7 @@ func history(tp *mimirv1.TimeProfile, things map[string][]int64, last time.Time)
 			for i := 1; i < len(u); i++ {
 				g = append(g, float64(u[i]-u[i-1])/86400)
 			}
+			every = append(every, g...)
 			slices.Sort(g)
 			th.gap = quantile(g, 0.5)
 			usual = append(usual, th.gap)
@@ -181,15 +185,30 @@ func history(tp *mimirv1.TimeProfile, things map[string][]int64, last time.Time)
 	}
 	end := last.Unix()
 	var quiet []thing
+	st := &mimirv1.CycleStages{}
+	months := newMonths(time.Unix(first, 0).UTC(), last)
 	for _, t := range all {
-		if t.gap <= 0 {
-			continue
-		}
 		since := float64(end-t.s[len(t.s)-1]) / 86400
-		if since > math.Max(2*t.gap, 7) {
+		gone := false
+		switch {
+		case t.gap <= 0:
+			st.Unknown++
+		case since > math.Max(2*t.gap, 7):
+			gone = true
 			quiet = append(quiet, t)
+		case since < 0.75*t.gap:
+			st.Early++
+		case since <= 1.25*t.gap:
+			st.Due++
+		default:
+			st.Late++
 		}
+		months.add(t.s, gone)
 	}
+	st.Quiet = int64(len(quiet))
+	tp.Stages = st
+	tp.Returns, tp.ReturnMost = returns(every)
+	tp.Active = months.list
 	// Longest quiet first.
 	sort.Slice(quiet, func(i, j int) bool { return quiet[i].s[len(quiet[i].s)-1] < quiet[j].s[len(quiet[j].s)-1] })
 	tp.QuietCount = int64(len(quiet))
