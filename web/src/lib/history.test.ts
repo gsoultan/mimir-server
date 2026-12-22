@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 
-import { columnWords, guessWhen, guessWho, numberColumns, one, slug } from "./history";
+import { create } from "@bufbuild/protobuf";
+
+import { HistorySpecSchema } from "../api/gen/mimir/v1/visit_pb";
+import { columnWords, guessWhen, guessWho, joined, matchWho, numberColumns, one, questionWords, slug, whoOf } from "./history";
 
 describe("guessing the columns", () => {
   const columns = ["invoice_no", "date", "company_id", "total_amount", "status"];
@@ -36,5 +39,28 @@ describe("names", () => {
     expect(columnWords("total_amount_trend_90d")).toBe("change in %, last 90 days");
     expect(columnWords("days_since_last_invoice")).toBe("days since the last");
     expect(columnWords("invoice_next_30d", undefined, "invoice_next_30d")).toBe("the answer");
+  });
+});
+
+describe("answers about several columns together", () => {
+  const spec = create(HistorySpecSchema, {
+    logs: [{ name: "orders", who: "customer_id", also: ["product"], when: "date" }],
+    question: { kind: "count", log: 0, aheadDays: 30 },
+  });
+
+  test("in words", () => {
+    expect(whoOf(spec)).toEqual(["customer_id", "product"]);
+    expect(whoOf(create(HistorySpecSchema, { logs: [{ who: "machine_id" }] }))).toEqual(["machine_id"]);
+    expect(joined(["a", "b", "c"])).toBe("a, b and c");
+    expect(columnWords("product", spec)).toBe("who");
+    expect(questionWords(spec)).toBe("How many orders each customer_id and product will have in the next 30 days.");
+  });
+
+  test("lined up with another table", () => {
+    const none = { who: [], cols: [] };
+    expect(matchWho(["customer_id", "product"], none, ["visit_no", "Customer_ID"])).toEqual(["Customer_ID", ""]);
+    // What was matched by hand stays when a column is added before it.
+    expect(matchWho(["site", "customer_id"], { who: ["customer_id"], cols: ["cust"] }, ["cust", "site"])).toEqual(["site", "cust"]);
+    expect(matchWho(["customer_id"], { who: ["customer_id"], cols: ["gone"] }, ["cust"])).toEqual([""]);
   });
 });

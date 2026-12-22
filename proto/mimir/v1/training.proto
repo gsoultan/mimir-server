@@ -730,6 +730,9 @@ message ModelData {
   // answer is the answer column of a table; empty for a history.
   string answer = 9;
   google.protobuf.Timestamp create_time = 10;
+  // also are the columns that, together with who, say what each answer
+  // of a model from a history is about.
+  repeated string also = 11;
 }
 
 message ListModelDataResponse {

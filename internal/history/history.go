@@ -33,8 +33,10 @@ type event struct {
 	keep []string
 }
 
-// entity is one id's rows, per log, oldest first.
+// entity is one id's rows, per log, oldest first. Rows of a log that
+// names only some of the id's columns are shared by every id they fit.
 type entity struct {
+	who     []string
 	logs    [][]event
 	first   int
 	details []string
@@ -46,6 +48,73 @@ type logSlots struct {
 	nums  []int
 	conds []resolved
 	keeps []int // header index of each Keep of this log
+}
+
+// table is how a log's or the details table's rows name what they are
+// about: the header index of each of Spec.Who, -1 for one it lacks.
+type table struct {
+	at   []int
+	full bool // it has them all
+}
+
+// tableOf finds the columns of Who in log i's header (-1 the details).
+func (s Spec) tableOf(i int, header []string, what string) (table, error) {
+	t := table{at: make([]int, len(s.Who())), full: true}
+	for k := range t.at {
+		c := s.WhoAt(i, k)
+		if c == "" {
+			t.at[k], t.full = -1, false
+			continue
+		}
+		if t.at[k] = columnAt(header, c); t.at[k] < 0 {
+			return t, bad("the %s have no column %s", what, c)
+		}
+	}
+	return t, nil
+}
+
+// key is the id a row names, by the columns the table has; "" when one
+// of them is empty.
+func (t table) key(row []string) string {
+	return keyOf(t.at, func(k int) string { return cell(row, t.at[k]) })
+}
+
+// of is the key of the table's rows about an id.
+func (t table) of(who []string) string {
+	return keyOf(t.at, func(k int) string { return who[k] })
+}
+
+// who are the values of a row's id.
+func (t table) who(row []string) []string {
+	vals := make([]string, len(t.at))
+	for k, at := range t.at {
+		vals[k] = cell(row, at)
+	}
+	return vals
+}
+
+// keySep sits between the values of an id of several columns; no table
+// has it in a cell.
+const keySep = "\x1f"
+
+// keyOf joins the values of the columns that are there; "" when one is
+// empty.
+func keyOf(at []int, value func(k int) string) string {
+	key, first := "", true
+	for k, a := range at {
+		if a < 0 {
+			continue
+		}
+		v := value(k)
+		if v == "" {
+			return ""
+		}
+		if !first {
+			key += keySep
+		}
+		key, first = key+v, false
+	}
+	return key
 }
 
 type resolved struct {
@@ -76,6 +145,17 @@ type History struct {
 	measures []measureAt
 	question measureAt
 	keepAt   [][2]int // per Keep: log, slot
+
+	// tables are how each log names its ids. shared are the rows of the
+	// logs that name only some of the id's columns, by those; an id seen
+	// there alone, such as a known customer with a new product, is still
+	// described by them.
+	tables []table
+	shared []map[string][]event
+	// detailsBy are the same for a details table that names only some of
+	// the columns, read as detailsTable says.
+	detailsTable table
+	detailsBy    map[string][]string
 }
 
 // Read reads the logs (CSV with a header row, in the order of s.Logs)
@@ -89,7 +169,8 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 		return nil, bad("bring every history: %d of %d came", len(logs), len(s.Logs))
 	}
 	h := &History{Spec: s, ents: map[string]*entity{}, First: math.MaxInt, Last: math.MinInt, QLast: math.MinInt,
-		Rows: make([]int, len(s.Logs)), Skipped: make([]int, len(s.Logs)), slots: make([]logSlots, len(s.Logs))}
+		Rows: make([]int, len(s.Logs)), Skipped: make([]int, len(s.Logs)), slots: make([]logSlots, len(s.Logs)),
+		tables: make([]table, len(s.Logs)), shared: make([]map[string][]event, len(s.Logs))}
 	headers := make([][]string, len(s.Logs))
 	tables := make([][][]string, len(s.Logs))
 	for i, b := range logs {
@@ -163,9 +244,13 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 	}
 
 	for i, l := range s.Logs {
-		who, err := col(i, l.Who)
+		tb, err := s.tableOf(i, headers[i], s.logName(i))
 		if err != nil {
 			return nil, err
+		}
+		h.tables[i] = tb
+		if !tb.full {
+			h.shared[i] = map[string][]event{}
 		}
 		when, err := col(i, l.When)
 		if err != nil {
@@ -173,16 +258,11 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 		}
 		sl := h.slots[i]
 		for _, row := range tables[i] {
-			id := cell(row, who)
+			id := tb.key(row)
 			d, ok := forecast.ParseDay(cell(row, when))
 			if id == "" || !ok || d > today {
 				h.Skipped[i]++
 				continue
-			}
-			e := h.ents[id]
-			if e == nil {
-				e = &entity{logs: make([][]event, len(s.Logs)), first: math.MaxInt}
-				h.ents[id] = e
 			}
 			ev := event{day: d}
 			if len(sl.nums) > 0 {
@@ -203,44 +283,79 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 					ev.keep[j] = cell(row, c)
 				}
 			}
-			e.logs[i] = append(e.logs[i], ev)
 			h.Rows[i]++
+			if !tb.full {
+				h.shared[i][id] = append(h.shared[i][id], ev)
+				continue
+			}
+			e := h.ents[id]
+			if e == nil {
+				e = &entity{who: tb.who(row), logs: make([][]event, len(s.Logs)), first: math.MaxInt}
+				h.ents[id] = e
+			}
+			e.logs[i] = append(e.logs[i], ev)
 		}
 	}
 	if h.Rows[0] == 0 {
-		return nil, bad("no row of the %s could be read: each needs a %s and a date in %s", s.logName(0), s.Logs[0].Who, s.Logs[0].When)
+		return nil, bad("no row of the %s could be read: each needs a %s and a date in %s", s.logName(0), s.WhoWords(), s.Logs[0].When)
 	}
 	// Only the last months, when asked.
 	from := math.MinInt
 	if s.Months > 0 {
 		last := math.MinInt
+		latest := func(evs []event) {
+			for _, ev := range evs {
+				last = max(last, ev.day)
+			}
+		}
 		for _, e := range h.ents {
 			for _, evs := range e.logs {
-				for _, ev := range evs {
-					last = max(last, ev.day)
-				}
+				latest(evs)
+			}
+		}
+		for _, by := range h.shared {
+			for _, evs := range by {
+				latest(evs)
 			}
 		}
 		from = last - int(float64(s.Months)*forecast.MonthDays)
 	}
+	// tidy puts rows of log i in order, without those too old.
+	tidy := func(i int, evs []event) []event {
+		if from > math.MinInt {
+			evs = slices.DeleteFunc(evs, func(ev event) bool { return ev.day < from })
+		}
+		slices.SortStableFunc(evs, func(a, b event) int { return cmp.Compare(a.day, b.day) })
+		if len(evs) > 0 {
+			h.Last = max(h.Last, evs[len(evs)-1].day)
+			if i == q.Log {
+				h.QLast = max(h.QLast, evs[len(evs)-1].day)
+			}
+		}
+		return evs
+	}
+	for i, by := range h.shared {
+		for k, evs := range by {
+			by[k] = tidy(i, evs)
+		}
+	}
 	for id, e := range h.ents {
 		any := false
 		for i := range e.logs {
-			evs := e.logs[i]
-			if from > math.MinInt {
-				evs = slices.DeleteFunc(evs, func(ev event) bool { return ev.day < from })
+			if !h.tables[i].full {
+				// These rows are about more than this id, so they don't
+				// say since when it is known.
+				e.logs[i] = h.shared[i][h.tables[i].of(e.who)]
+				continue
 			}
-			slices.SortStableFunc(evs, func(a, b event) int { return cmp.Compare(a.day, b.day) })
+			evs := tidy(i, e.logs[i])
 			e.logs[i] = evs
 			if len(evs) == 0 {
 				continue
 			}
 			any = true
 			e.first = min(e.first, evs[0].day)
-			h.First, h.Last = min(h.First, evs[0].day), max(h.Last, evs[len(evs)-1].day)
-			if i == q.Log {
-				h.QLast = max(h.QLast, evs[len(evs)-1].day)
-			}
+			h.First = min(h.First, evs[0].day)
 		}
 		if !any {
 			delete(h.ents, id)
@@ -260,9 +375,17 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 		if err != nil {
 			return nil, bad("the details: %v", err)
 		}
-		who := columnAt(header, d.Who)
-		if who < 0 {
-			return nil, bad("the details have no column %s", d.Who)
+		tb, err := s.tableOf(-1, header, "details")
+		if err != nil {
+			return nil, err
+		}
+		h.detailsTable = tb
+		known := map[string]bool{}
+		if !tb.full {
+			h.detailsBy = map[string][]string{}
+			for _, e := range h.ents {
+				known[tb.of(e.who)] = true
+			}
 		}
 		at := make([]int, len(d.Columns))
 		for j, c := range d.Columns {
@@ -271,15 +394,29 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 			}
 		}
 		for _, row := range rows {
-			e := h.ents[cell(row, who)]
-			if e == nil {
+			id := tb.key(row)
+			e := h.ents[id]
+			if id == "" || (tb.full && e == nil) {
 				continue
 			}
-			e.details = make([]string, len(at))
+			vals := make([]string, len(at))
 			for j, c := range at {
-				e.details[j] = cell(row, c)
+				vals[j] = cell(row, c)
 			}
-			h.DetailRows++
+			if tb.full {
+				e.details = vals
+				h.DetailRows++
+				continue
+			}
+			h.detailsBy[id] = vals
+			if known[id] {
+				h.DetailRows++
+			}
+		}
+		for _, e := range h.ents {
+			if !tb.full {
+				e.details = h.detailsBy[tb.of(e.who)]
+			}
 		}
 	}
 	return h, nil
@@ -288,8 +425,30 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 // Entities is how many ids the history names.
 func (h *History) Entities() int { return len(h.ids) }
 
-// Known reports whether the history has rows about id.
-func (h *History) Known(id string) bool { return h.ents[strings.TrimSpace(id)] != nil }
+// find is the entity of the id with the values who, in the order of
+// Spec.Who. One with no rows of its own still has the rows and details
+// of the tables that name only some of its columns.
+func (h *History) find(who []string, day int) *entity {
+	vals := make([]string, len(h.Spec.Who()))
+	for k := range vals {
+		if k < len(who) {
+			vals[k] = strings.TrimSpace(who[k])
+		}
+	}
+	if e := h.ents[keyOf(make([]int, len(vals)), func(k int) string { return vals[k] })]; e != nil {
+		return e
+	}
+	e := &entity{who: vals, logs: make([][]event, len(h.Spec.Logs)), first: day}
+	for i, by := range h.shared {
+		if by != nil {
+			e.logs[i] = by[h.tables[i].of(vals)]
+		}
+	}
+	if h.detailsBy != nil {
+		e.details = h.detailsBy[h.detailsTable.of(vals)]
+	}
+	return e
+}
 
 func columnAt(header []string, name string) int {
 	name = strings.TrimSpace(name)
@@ -468,25 +627,24 @@ func (h *History) answer(e *entity, day int) float64 {
 	return 0
 }
 
-// At describes id as of day, for asking a model: each column of
-// Spec.Columns by name, as text, and why, in a few words for people.
-// An id with no rows is described as one never seen.
-func (h *History) At(id string, day int) (fields map[string]string, why string) {
-	id = strings.TrimSpace(id)
-	e := h.ents[id]
-	if e == nil {
-		e = &entity{logs: make([][]event, len(h.Spec.Logs)), first: day}
-	}
+// At describes an id as of day, for asking a model: each column of
+// Spec.Columns by name, as text, and why, in a few words for people. who
+// are the id's values, one for each of Spec.Who. An id with no rows is
+// described as one never seen.
+func (h *History) At(day int, who ...string) (fields map[string]string, why string) {
+	e := h.find(who, day)
 	nums, texts := h.describe(e, day)
 	cols := h.Spec.Columns()
-	fields = make(map[string]string, len(cols)+2)
+	fields = make(map[string]string, len(cols)+len(e.who)+1)
 	for i, v := range nums {
 		fields[cols[i]] = num(v)
 	}
 	for i, v := range texts {
 		fields[cols[len(nums)+i]] = v
 	}
-	fields[h.Spec.Who()] = id
+	for k, c := range h.Spec.Who() {
+		fields[c] = e.who[k]
+	}
 	fields[AsOf] = forecast.Date(day)
 	return fields, h.why(e, day)
 }

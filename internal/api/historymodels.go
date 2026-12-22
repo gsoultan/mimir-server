@@ -41,7 +41,7 @@ import (
 
 // A model from a history is a visit forecast row with a Spec: one model,
 // taught from any raw records (history.Spec) instead of orders, which a
-// solution asks by the main history's id column. Its question is
+// solution asks by the main history's id columns. Its question is
 // QuestionChance for a yes-or-no question and QuestionAmount for a
 // number or a count, so it is stored, taught, settled and asked as a
 // model from orders is.
@@ -81,7 +81,7 @@ func condProto(c *history.Cond) *mimirv1.HistoryCond {
 func historySpecOf(p *mimirv1.HistorySpec) history.Spec {
 	var s history.Spec
 	for _, l := range p.GetLogs() {
-		s.Logs = append(s.Logs, history.Log{Name: strings.TrimSpace(l.GetName()), Who: strings.TrimSpace(l.GetWho()), When: strings.TrimSpace(l.GetWhen()), Query: strings.TrimSpace(l.GetQuery())})
+		s.Logs = append(s.Logs, history.Log{Name: strings.TrimSpace(l.GetName()), Who: strings.TrimSpace(l.GetWho()), Also: l.GetAlso(), When: strings.TrimSpace(l.GetWhen()), Query: strings.TrimSpace(l.GetQuery())})
 	}
 	for _, m := range p.GetMeasures() {
 		s.Measures = append(s.Measures, history.Measure{Log: int(m.GetLog()), Agg: m.GetAgg(), Column: strings.TrimSpace(m.GetColumn()), Where: condOf(m.GetWhere()), Name: strings.TrimSpace(m.GetName())})
@@ -89,8 +89,8 @@ func historySpecOf(p *mimirv1.HistorySpec) history.Spec {
 	for _, k := range p.GetKeep() {
 		s.Keep = append(s.Keep, history.Keep{Log: int(k.GetLog()), Column: strings.TrimSpace(k.GetColumn())})
 	}
-	if d := p.GetDetails(); d != nil && (d.GetWho() != "" || len(d.GetColumns()) > 0) {
-		s.Details = &history.Details{Who: strings.TrimSpace(d.GetWho()), Columns: d.GetColumns(), Query: strings.TrimSpace(d.GetQuery())}
+	if d := p.GetDetails(); d != nil && (d.GetWho() != "" || len(d.GetAlso()) > 0 || len(d.GetColumns()) > 0) {
+		s.Details = &history.Details{Who: strings.TrimSpace(d.GetWho()), Also: d.GetAlso(), Columns: d.GetColumns(), Query: strings.TrimSpace(d.GetQuery())}
 	}
 	q := p.GetQuestion()
 	s.Question = history.Question{Kind: q.GetKind(), Log: int(q.GetLog()), Column: strings.TrimSpace(q.GetColumn()), Where: condOf(q.GetWhere()),
@@ -102,7 +102,7 @@ func historySpecOf(p *mimirv1.HistorySpec) history.Spec {
 func historySpecProto(s history.Spec) *mimirv1.HistorySpec {
 	out := &mimirv1.HistorySpec{RecentDays: int32(s.Look.Recent), LongerDays: int32(s.Look.Longer), UsualDays: int32(s.Look.Usual)}
 	for _, l := range s.Logs {
-		out.Logs = append(out.Logs, &mimirv1.HistoryLog{Name: l.Name, Who: l.Who, When: l.When, Query: l.Query})
+		out.Logs = append(out.Logs, &mimirv1.HistoryLog{Name: l.Name, Who: l.Who, Also: l.Also, When: l.When, Query: l.Query})
 	}
 	for _, m := range s.Measures {
 		out.Measures = append(out.Measures, &mimirv1.HistoryMeasure{Log: int32(m.Log), Agg: m.Agg, Column: m.Column, Where: condProto(m.Where), Name: m.Name})
@@ -111,7 +111,7 @@ func historySpecProto(s history.Spec) *mimirv1.HistorySpec {
 		out.Keep = append(out.Keep, &mimirv1.HistoryKeep{Log: int32(k.Log), Column: k.Column})
 	}
 	if d := s.Details; d != nil {
-		out.Details = &mimirv1.HistoryDetails{Who: d.Who, Columns: d.Columns, Query: d.Query}
+		out.Details = &mimirv1.HistoryDetails{Who: d.Who, Also: d.Also, Columns: d.Columns, Query: d.Query}
 	}
 	q := s.Question
 	out.Question = &mimirv1.HistoryQuestion{Kind: q.Kind, Log: int32(q.Log), Column: q.Column, Where: condProto(q.Where), None: q.None, AheadDays: int32(q.Ahead), Name: q.Name}
@@ -553,19 +553,44 @@ func (s *Service) historyForPlan(ctx context.Context, fc store.VisitForecast) (*
 	return pf, ""
 }
 
+// idsIn finds the list's column for each of the columns who that name
+// what a model from a history answers about: the one matched to it, the
+// one with its name, or one with a name like it that no other took.
+// missing is the first with none.
+func idsIn(who []string, matches map[string]string, known []string) (ids []int, missing string) {
+	ids = make([]int, len(who))
+	left := slices.Clone(known)
+	take := func(k, at int) {
+		if ids[k] = at; at >= 0 {
+			left[at] = ""
+		}
+	}
+	for k, w := range who {
+		take(k, slices.Index(known, cmpOr(matches[w], w)))
+	}
+	for k, w := range who {
+		if ids[k] < 0 {
+			if like := suggest(left, w); like != "" {
+				take(k, slices.Index(left, like))
+			}
+		}
+		if ids[k] < 0 {
+			return nil, w
+		}
+	}
+	return ids, ""
+}
+
 // historyAsker asks a model from a history about each row's id: the
-// row's id is described as of today from the records, the same way the
+// row's id, one column or several together, is described as of today from the records, the same way the
 // examples were, and the model answers its one number: the chance of a
 // yes, or the count or total it expects.
 func (s *Service) historyAsker(ctx context.Context, q store.SolutionQuestion, known []string, f *planForecast) (rowAsker, string) {
 	h := f.general
 	who := h.Spec.Who()
-	id := slices.Index(known, cmpOr(q.Matches[who], who))
-	if id < 0 {
-		id = slices.Index(known, suggest(known, who))
-	}
-	if id < 0 {
-		return rowAsker{}, fmt.Sprintf("%s: pick the column with the %s; the model knows them by it.", q.Label, who)
+	ids, missing := idsIn(who, q.Matches, known)
+	if missing != "" {
+		return rowAsker{}, fmt.Sprintf("%s: pick the column with the %s; the model knows them by it.", q.Label, missing)
 	}
 	m := f.chance
 	if f.question == store.QuestionAmount {
@@ -578,15 +603,14 @@ func (s *Service) historyAsker(ctx context.Context, q store.SolutionQuestion, kn
 	today := forecast.Day(time.Now())
 	added := append(append([]string{colAnswer}, singleColumns...), colProblem)
 	timeout := cmp.Or(s.PredictTimeout, DefaultPredictTimeout)
-	return rowAsker{added: added, byID: true, id: id, ask: func(row []string) asked {
-		key := ""
-		if id < len(row) {
-			key = strings.TrimSpace(row[id])
+	return rowAsker{added: added, ids: ids, ask: func(row []string) asked {
+		vals := make([]string, len(ids))
+		for k, id := range ids {
+			if vals[k] = cell(row, id); vals[k] == "" {
+				return problem(len(added), "no "+who[k])
+			}
 		}
-		if key == "" {
-			return problem(len(added), "no "+who)
-		}
-		fields, why := h.At(key, today)
+		fields, why := h.At(today, vals...)
 		in := make(map[string]string, len(fields))
 		for k, v := range fields {
 			if reads(pm.m, k) {

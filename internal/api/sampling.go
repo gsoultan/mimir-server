@@ -97,34 +97,53 @@ type historyRead func(i int, query string, p sample.Plan) (dbsource.Result, samp
 func sampleHistory(spec history.Spec, read historyRead) (map[int][]byte, []byte, error) {
 	var parts []sample.Part
 	var at []int
+	// An answer about several columns together is sampled by one of them:
+	// the first that every table has, so each customer is kept with all
+	// of their products, visits and details.
+	k := sampledBy(spec)
 	for i, l := range spec.Logs {
 		if l.Query == "" {
 			continue
 		}
-		r, rep, err := read(i, l.Query, sample.Plan{Who: l.Who, When: l.When})
+		r, rep, err := read(i, l.Query, sample.Plan{Who: spec.WhoAt(i, k), When: l.When})
 		if err != nil {
 			return nil, nil, err
 		}
-		parts = append(parts, sample.Part{Result: &r, Report: &rep, Who: l.Who, When: l.When})
+		parts = append(parts, sample.Part{Result: &r, Report: &rep, Who: spec.WhoAt(i, k), When: l.When})
 		at = append(at, i)
 	}
 	if d := spec.Details; d != nil && d.Query != "" {
-		r, rep, err := read(-1, d.Query, sample.Plan{Who: d.Who})
+		r, rep, err := read(-1, d.Query, sample.Plan{Who: spec.WhoAt(-1, k)})
 		if err != nil {
 			return nil, nil, err
 		}
-		parts = append(parts, sample.Part{Result: &r, Report: &rep, Who: d.Who})
+		parts = append(parts, sample.Part{Result: &r, Report: &rep, Who: spec.WhoAt(-1, k)})
 		at = append(at, -1)
 	}
 	sample.Align(parts, sample.Seed)
 	logs := map[int][]byte{}
 	var det []byte
-	for k, p := range parts {
-		if at[k] < 0 {
+	for j, p := range parts {
+		if at[j] < 0 {
 			det = p.Result.CSV()
 			continue
 		}
-		logs[at[k]] = p.Result.CSV()
+		logs[at[j]] = p.Result.CSV()
 	}
 	return logs, det, nil
+}
+
+// sampledBy is which of spec's Who columns its tables are sampled by:
+// the first that every table read by a query has, else the first.
+func sampledBy(spec history.Spec) int {
+	for k := range spec.Who() {
+		all := spec.Details == nil || spec.Details.Query == "" || spec.WhoAt(-1, k) != ""
+		for i, l := range spec.Logs {
+			all = all && (l.Query == "" || spec.WhoAt(i, k) != "")
+		}
+		if all {
+			return k
+		}
+	}
+	return 0
 }

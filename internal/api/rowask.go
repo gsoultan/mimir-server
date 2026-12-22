@@ -32,10 +32,9 @@ type rowAsker struct {
 	// colProblem, which says why a row wasn't answered.
 	added []string
 	ask   func(row []string) asked
-	// byID, when set, says its answers depend on the row's id alone: the
-	// column at id of the row it reads, whatever else the row holds.
-	byID bool
-	id   int
+	// ids, when set, says its answers depend on the row's id alone: the
+	// columns at ids of the row it reads, whatever else the row holds.
+	ids []int
 }
 
 // newRowAsker makes a rowAsker for model m over a table with header.

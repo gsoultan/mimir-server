@@ -90,8 +90,8 @@ func TestNoFuture(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range full.ids[:40] {
-		a, whyA := full.At(id, cut)
-		b, whyB := past.At(id, cut)
+		a, whyA := full.At(cut, id)
+		b, whyB := past.At(cut, id)
 		for k, v := range a {
 			if b[k] != v {
 				t.Fatalf("%s %s: %s with the future, %s without", id, k, v, b[k])
@@ -143,7 +143,7 @@ func TestAnswersAndWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	day, _ := forecast.ParseDay("2026-02-15")
-	f, why := h.At("a", day)
+	f, why := h.At(day, "a")
 	want := map[string]string{
 		"invoices_last_30d": "2", "invoices_last_60d": "3", // 20 Jan and 10 Feb; 1 Jan too
 		"amount_last_30d": "12", "amount_last_60d": "22", "max_amount_last_60d": "10",
@@ -165,7 +165,7 @@ func TestAnswersAndWindows(t *testing.T) {
 		t.Errorf("answer %v, want 12", got)
 	}
 	// Someone never seen is described as such.
-	f, why = h.At("zz", day)
+	f, why = h.At(day, "zz")
 	if f["invoices_last_30d"] != "0" || f["days_since_last_invoice"] != "365" || why != "No invoices yet." {
 		t.Errorf("unknown: %v %q", f, why)
 	}
@@ -295,5 +295,132 @@ func TestAgoAndOne(t *testing.T) {
 	}
 	if got := one("orders"); got != "order" {
 		t.Errorf("one(orders) = %q", got)
+	}
+}
+
+// TestSeveralColumns asks about machines at sites: the readings name
+// both, the visits only the site, and the details only the machine model.
+func TestSeveralColumns(t *testing.T) {
+	readings := "site,machine,at,wear\n" +
+		"north,m1,2026-01-01,10\n" +
+		"north,m1,2026-02-01,5\n" +
+		"north,m2,2026-02-05,7\n" +
+		"south,m1,2026-02-09,3\n" +
+		"south,,2026-02-09,99\n" + // names no machine
+		"south,m1,2026-03-01,4\n"
+	visits := "place,on\nnorth,2025-06-01\nnorth,2026-02-10\nnorth,2026-02-11\nwest,2026-02-12\n"
+	list := "type,made_by\nm1,Acme\nm2,Bolt\nm3,Cog\n"
+	s := Spec{Logs: []Log{
+		{Name: "readings", Who: "site", Also: []string{"machine"}, When: "at"},
+		{Name: "visits", Who: "place", Also: []string{""}, When: "on"},
+	},
+		Measures: []Measure{{Agg: Count}, {Agg: Sum, Column: "wear"}, {Log: 1, Agg: Count}},
+		Details:  &Details{Also: []string{"type"}, Columns: []string{"made_by"}},
+		Question: Question{Kind: Number, Column: "wear", Ahead: 30},
+		Look:     Lookback{Recent: 30, Longer: 60}}
+	h, err := Read(s, [][]byte{[]byte(readings), []byte(visits)}, []byte(list), today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Entities() != 3 || h.Rows[0] != 5 || h.Skipped[0] != 1 || h.Rows[1] != 4 || h.DetailRows != 2 {
+		t.Fatalf("entities %d, rows %v, skipped %v, details %d", h.Entities(), h.Rows, h.Skipped, h.DetailRows)
+	}
+	// A visit before any reading doesn't make the history longer.
+	if got := forecast.Date(h.First); got != "2026-01-01" {
+		t.Errorf("first %s", got)
+	}
+	day, _ := forecast.ParseDay("2026-02-15")
+	for _, c := range []struct {
+		who  []string
+		want map[string]string
+	}{
+		{[]string{"north", "m1"}, map[string]string{"site": "north", "machine": "m1", "readings_last_60d": "2", "wear_last_60d": "15", "visits_last_30d": "2", "made_by": "Acme", "days_since_first_reading": "45"}},
+		{[]string{"north", " m2 "}, map[string]string{"machine": "m2", "wear_last_60d": "7", "visits_last_30d": "2", "made_by": "Bolt", "days_since_first_reading": "10"}},
+		{[]string{"south", "m1"}, map[string]string{"wear_last_60d": "3", "visits_last_30d": "0", "made_by": "Acme"}},
+		// Never read there, but the site and the machine are known.
+		{[]string{"west", "m3"}, map[string]string{"site": "west", "readings_last_60d": "0", "visits_last_30d": "1", "made_by": "Cog"}},
+		{[]string{"nowhere", "m9"}, map[string]string{"visits_last_30d": "0", "made_by": ""}},
+	} {
+		f, _ := h.At(day, c.who...)
+		for k, v := range c.want {
+			if f[k] != v {
+				t.Errorf("%v: %s = %q, want %q", c.who, k, f[k], v)
+			}
+		}
+	}
+}
+
+// TestSeveralColumnsTeachTheSame makes the same examples from an id in
+// two columns as from the two written together in one.
+func TestSeveralColumnsTeachTheSame(t *testing.T) {
+	inv, _, _ := Example(today)
+	header, rows := readAll(t, inv)
+	id := slices.Index(header, "company_id")
+	write := func(cols []string, cells func(r []string, n int) []string) []byte {
+		var b bytes.Buffer
+		w := csv.NewWriter(&b)
+		w.Write(append(slices.Clone(header), cols...))
+		for n, r := range rows {
+			w.Write(append(slices.Clone(r), cells(r, n)...))
+		}
+		w.Flush()
+		return b.Bytes()
+	}
+	product := func(n int) string { return []string{"tea", "coffee", "milk"}[n%3] }
+	two := write([]string{"product"}, func(_ []string, n int) []string { return []string{product(n)} })
+	one := write([]string{"both"}, func(r []string, n int) []string { return []string{r[id] + "\x1f" + product(n)} })
+
+	spec := ExampleSpec()
+	spec.Logs, spec.Details, spec.Measures = spec.Logs[:1], nil, []Measure{{Agg: Count}, {Agg: Sum, Column: "total_amount"}}
+	teach := func(b []byte, who string, also ...string) ([]string, [][]string) {
+		s := spec
+		s.Logs = []Log{spec.Logs[0]}
+		s.Logs[0].Who, s.Logs[0].Also = who, also
+		h, err := Read(s, [][]byte{b}, nil, today)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ex, err := h.Examples(today)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return readAll(t, ex.Table)
+	}
+	h2, r2 := teach(two, "company_id", "product")
+	h1, r1 := teach(one, "both")
+	if !slices.Equal(h2[:3], []string{"company_id", "product", AsOf}) || !slices.Equal(h2[2:], h1[1:]) || len(r1) != len(r2) {
+		t.Fatalf("headers %v and %v, %d and %d rows", h1, h2, len(r1), len(r2))
+	}
+	for i := range r1 {
+		if r1[i][0] != r2[i][0]+"\x1f"+r2[i][1] || !slices.Equal(r1[i][1:], r2[i][2:]) {
+			t.Fatalf("row %d: %v and %v", i, r1[i], r2[i])
+		}
+	}
+}
+
+func TestCheckSeveralColumns(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*Spec)
+		says   string
+	}{
+		"empty in the main":   {func(s *Spec) { s.Logs[0].Also = []string{""} }, "is empty"},
+		"twice":               {func(s *Spec) { s.Logs[0].Also = []string{"Company_ID"} }, "twice"},
+		"too many":            {func(s *Spec) { s.Logs[0].Also = []string{"a", "b", "c", "d", "e"} }, "at most 5"},
+		"none in the visits":  {func(s *Spec) { s.Logs[1].Who, s.Logs[1].Also = "", []string{""} }, "say which column of the visits"},
+		"more in the visits":  {func(s *Spec) { s.Logs[1].Also = []string{"product"} }, "more columns"},
+		"none in the details": {func(s *Spec) { s.Details.Who = "" }, "details table"},
+		"a detail too":        {func(s *Spec) { s.Logs[0].Also = []string{"product"}; s.Keep = []Keep{{Column: "product"}} }, "product already says"},
+	} {
+		s := ExampleSpec()
+		s.Logs = slices.Clone(s.Logs)
+		d := *s.Details
+		s.Details = &d
+		c.change(&s)
+		if err := s.Check(); !errors.Is(err, ErrSpec) || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if got := Words([]string{"a", "b", "c"}); got != "a, b and c" {
+		t.Errorf("words %q", got)
 	}
 }

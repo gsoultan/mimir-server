@@ -20,7 +20,7 @@ import { UsedBy } from "../../../../components/UsedBy";
 import { StatTile, StatusPill } from "../../../../components/ui";
 import { ago, percent } from "../../../../lib/format";
 import { forecastState, forecastTeaching, forecastTone, fromOrders } from "../../../../lib/forecasts";
-import { columnWords, fromHistory, questionWords } from "../../../../lib/history";
+import { columnWords, fromHistory, joined, questionWords, whoOf } from "../../../../lib/history";
 import { forecastKey, useUsedBy } from "../../../../lib/usedby";
 import { usePins } from "../../../../lib/solutions";
 import { historyChoices } from "../../../../lib/visits";
@@ -269,7 +269,7 @@ function Teaching({ f, busy }: { f: VisitForecast; busy: boolean }) {
           <StatusPill tone={forecastTone(f)}>{forecastState(f)}</StatusPill>
         </Group>
         {f.history ? (
-          <Text size="sm" c="dimmed">{t("One model, from a look at every {who} on past dates, a week apart: {question} A solution asks it by {who}, and it answers with why.", { who: f.history.logs[0]?.who ?? "", question: questionWords(f.history) })}</Text>
+          <Text size="sm" c="dimmed">{t("One model, from a look at every {who} on past dates, a week apart: {question} A solution asks it by {who}, and it answers with why.", { who: joined(whoOf(f.history)), question: questionWords(f.history) })}</Text>
         ) : <Text size="sm" c="dimmed">{f.question === "chance"
           ? t("One model, from snapshots of every customer each week: will they order within the next 1 to 31 days. A solution asks it by customer_id, and it answers the chance, from 0 to 1, and why.")
           : f.question === "amount"
@@ -304,6 +304,7 @@ function Teaching({ f, busy }: { f: VisitForecast; busy: boolean }) {
 function HistoryFound({ f }: { f: VisitForecast }) {
   const h = f.historyFindings;
   const spec = f.history!;
+  const who = whoOf(spec);
   if (!h) return null;
   return (
     <Card withBorder padding="lg">
@@ -327,9 +328,9 @@ function HistoryFound({ f }: { f: VisitForecast }) {
           </Alert>
         )}
         <div>
-          <Text size="sm" fw={600} mb={6}>{t("What it looks at for each {who}", { who: spec.logs[0]?.who ?? "" })}</Text>
+          <Text size="sm" fw={600} mb={6}>{t("What it looks at for each {who}", { who: joined(who) })}</Text>
           <Group gap={6}>
-            {h.columns.filter((c) => c !== "as_of_date" && c !== spec.logs[0]?.who && c !== h.answer).map((c) => (
+            {h.columns.filter((c) => c !== "as_of_date" && !who.includes(c) && c !== h.answer).map((c) => (
               <Tooltip key={c} label={columnWords(c, spec, h.answer)}><Badge variant="light" color="gray" tt="none" ff="monospace" fw={500}>{c}</Badge></Tooltip>
             ))}
           </Group>
@@ -339,17 +340,19 @@ function HistoryFound({ f }: { f: VisitForecast }) {
   );
 }
 
-// TryIt asks a model from a history about one id, the way a solution does.
+// TryIt asks a model from a history about one id, the way a solution does:
+// one box for each column the answers are about.
 function TryIt({ f }: { f: VisitForecast }) {
-  const who = f.history?.logs[0]?.who ?? "id";
-  const [id, setId] = useState("");
+  const who = whoOf(f.history);
+  const [ids, setIds] = useState<string[]>([]);
   const [tried, setTried] = useState<TrySolutionResponse>();
   const ask = useMutation(SolutionService.method.trySolution, { onSuccess: setTried });
+  const values = who.map((_, i) => (ids[i] ?? "").trim());
+  const ready = values.every(Boolean);
   const go = () => {
-    const v = id.trim();
-    if (!v) return;
-    const cell = /[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v;
-    ask.mutate({ rows: { csv: new TextEncoder().encode(`${who}\n${cell}\n`) }, steps: { questions: [{ forecastId: f.id, label: "answer" }] } });
+    if (!ready) return;
+    const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
+    ask.mutate({ rows: { csv: new TextEncoder().encode(`${who.map(cell).join(",")}\n${values.map(cell).join(",")}\n`) }, steps: { questions: [{ forecastId: f.id, label: "answer" }] } });
   };
   const cols = tried?.columns ?? [];
   const row = tried?.rows[0]?.values ?? [];
@@ -359,10 +362,13 @@ function TryIt({ f }: { f: VisitForecast }) {
     <Card withBorder padding="lg">
       <Stack gap="sm">
         <Title order={2}>{t("Try it")}</Title>
-        <Text size="sm" c="dimmed">{t("Type a {who} to see what the model answers today, and why.", { who })}</Text>
+        <Text size="sm" c="dimmed">{t("Type a {who} to see what the model answers today, and why.", { who: joined(who) })}</Text>
         <Group gap="xs" align="flex-end">
-          <TextInput label={who} value={id} onChange={(e) => setId(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && go()} className="min-w-0 flex-1 basis-60" ff="monospace" />
-          <Button variant="light" loading={ask.isPending} disabled={!id.trim()} onClick={go}>{t("Ask")}</Button>
+          {who.map((w, i) => (
+            <TextInput key={w} label={w} value={ids[i] ?? ""} onChange={(e) => { const v = e.currentTarget.value; setIds((xs) => who.map((_, j) => (j === i ? v : xs[j] ?? ""))); }}
+              onKeyDown={(e) => e.key === "Enter" && go()} className="min-w-0 flex-1 basis-60" ff="monospace" />
+          ))}
+          <Button variant="light" loading={ask.isPending} disabled={!ready} onClick={go}>{t("Ask")}</Button>
         </Group>
         {ask.error && <Alert color="red" icon={<IconAlertCircle />}>{message(ask.error)}</Alert>}
         {answer !== undefined && (

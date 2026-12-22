@@ -27,6 +27,10 @@ func TestForecastData(t *testing.T) {
 	if d == nil || d.GetConnectionId() != "c1" || d.GetQuery() != "SELECT * FROM orders" || d.GetWho() != "customer" || d.GetWhen() != "day" {
 		t.Errorf("history = %v", d)
 	}
+	both := []byte(`{"logs":[{"name":"orders","who":"customer","also":["product"],"when":"day","query":"SELECT * FROM orders"}],"question":{"kind":"yes_no","log":0,"ahead_days":30}}`)
+	if d := forecastData(store.VisitForecast{Driver: "postgres", ConnectionID: "c1", Spec: both}); d.GetWho() != "customer" || len(d.GetAlso()) != 1 || d.GetAlso()[0] != "product" {
+		t.Errorf("history of several columns = %v", d)
+	}
 	d = forecastData(store.VisitForecast{Driver: "postgres", ConnectionID: "c1", OrdersQuery: "SELECT * FROM o"})
 	if d == nil || d.GetQuery() != "SELECT * FROM o" || d.GetWho() != "" {
 		t.Errorf("orders = %v", d)

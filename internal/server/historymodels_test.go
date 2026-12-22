@@ -211,3 +211,99 @@ func onlyRows(t *testing.T, b []byte, col string, keep map[string]bool) []byte {
 	w.Flush()
 	return out.Bytes()
 }
+
+// TestModelOfSeveralColumns teaches a model whose answers are about a
+// company and a product together, next to visits and a company list that
+// name the company alone, and asks it by both columns.
+func TestModelOfSeveralColumns(t *testing.T) {
+	ctx := context.Background()
+	srv := newServer(t)
+	own := owner(t, srv)
+	vc := mimirv1connect.NewVisitServiceClient(srv.Client(), srv.URL, connect.WithInterceptors(own.jar))
+	sc := mimirv1connect.NewSolutionServiceClient(srv.Client(), srv.URL, connect.WithInterceptors(own.jar))
+	runSolutions(t)
+
+	ex, err := vc.GetHistoryExample(ctx, connect.NewRequest(&mimirv1.GetHistoryExampleRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep := map[string]bool{}
+	for n := 1; n <= 25; n++ {
+		keep["CO-"+strconv.Itoa(10000 + n)[1:]] = true
+	}
+	all, err := csv.NewReader(bytes.NewReader(onlyRows(t, ex.Msg.GetLogCsvs()[0], "company_id", keep))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	w := csv.NewWriter(&b)
+	for i, r := range all {
+		w.Write(append(r, []string{"tea", "coffee"}[i%2]))
+		if i == 0 {
+			b.Reset()
+			w = csv.NewWriter(&b)
+			w.Write(append(r, "product"))
+		}
+	}
+	w.Flush()
+	logs := [][]byte{b.Bytes(), onlyRows(t, ex.Msg.GetLogCsvs()[1], "company_id", keep)}
+	spec := proto.Clone(ex.Msg.GetSpec()).(*mimirv1.HistorySpec)
+	spec.Logs[0].Also = []string{"product"}
+
+	made, err := vc.CreateVisitForecast(ctx, connect.NewRequest(&mimirv1.CreateVisitForecastRequest{Name: "Buys it again?", History: spec, LogCsvs: logs, DetailsCsv: ex.Msg.GetDetailsCsv(), Teach: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := made.Msg.GetForecast().GetId()
+	runner.Tick(ctx)
+	runner.Tick(ctx)
+	got, err := vc.GetVisitForecast(ctx, connect.NewRequest(&mimirv1.GetVisitForecastRequest{Id: id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := got.Msg.GetForecast()
+	if l := g.GetHistory().GetLogs(); !g.GetReady() || g.GetHistoryFindings().GetEntities() != 50 || !slices.Equal(l[0].GetAlso(), []string{"product"}) {
+		t.Fatalf("after teaching: %v", g)
+	}
+
+	rows := &mimirv1.SolutionRows{Csv: []byte("company_id,item\nCO-0001,tea\nCO-0001,coffee\nCO-0002,\nCO-0002,cake\n")}
+	fit, err := sc.CheckSolution(ctx, connect.NewRequest(&mimirv1.CheckSolutionRequest{Rows: rows, ForecastIds: []string{id}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := fit.Msg.GetFits()[0]; !f.GetFits() || !slices.Equal(f.GetReads(), []string{"company_id", "product"}) || !slices.Equal(f.GetMissing(), []string{"product"}) {
+		t.Fatalf("fit %v", f)
+	}
+	steps := &mimirv1.SolutionSteps{Questions: []*mimirv1.SolutionQuestion{{ForecastId: id, Label: "Buys it"}}}
+	if _, err := sc.TrySolution(ctx, connect.NewRequest(&mimirv1.TrySolutionRequest{Rows: rows, Steps: steps})); err == nil || !strings.Contains(err.Error(), "pick the column with the product") {
+		t.Fatalf("no product column: %v", err)
+	}
+	steps.Questions[0].Matches = map[string]string{"product": "item"}
+	try, err := sc.TrySolution(ctx, connect.NewRequest(&mimirv1.TrySolutionRequest{Rows: rows, Steps: steps}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, why, wrong := slices.Index(try.Msg.GetColumns(), "Buys it"), slices.Index(try.Msg.GetColumns(), "Buys it why"), len(try.Msg.GetColumns())-1
+	r := try.Msg.GetRows()
+	if r[0].GetValues()[at] == "" || r[0].GetValues()[why] == r[1].GetValues()[why] || !strings.Contains(r[2].GetValues()[wrong], "no product") ||
+		!strings.HasPrefix(r[3].GetValues()[why], "No invoices yet") {
+		t.Fatalf("tried %v %v", try.Msg.GetColumns(), r)
+	}
+
+	// Over the invoices, each company and product is asked about once,
+	// and a company is looked up with all of its products.
+	run := proto.Clone(steps).(*mimirv1.SolutionSteps)
+	run.Questions[0].Matches = nil
+	run.Result = &mimirv1.SolutionResult{Shape: "ranked", By: "Buys it", Keep: []string{"company_id", "product", "Buys it"}}
+	cr, err := sc.CreateSolution(ctx, connect.NewRequest(&mimirv1.CreateSolutionRequest{Name: "Who buys what", Rows: &mimirv1.SolutionRows{Csv: logs[0]}, Steps: run}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := waitSolution(t, sc, cr.Msg.GetSolution().GetId()).GetSolution().GetResult(); r.GetRows() != 50 || r.GetKeys() != 25 {
+		t.Fatalf("run: %v", r)
+	}
+	lk, err := sc.LookupSolution(ctx, connect.NewRequest(&mimirv1.LookupSolutionRequest{Id: cr.Msg.GetSolution().GetId(), Keys: []string{"CO-0001"}}))
+	if err != nil || len(lk.Msg.GetFound()) != 1 || len(lk.Msg.GetFound()[0].GetRows()) != 2 {
+		t.Fatalf("one company's products: %v %v", lk, err)
+	}
+}

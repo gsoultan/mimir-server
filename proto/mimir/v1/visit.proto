@@ -1161,6 +1161,11 @@ message HistoryLog {
   string when = 3;
   // query reads it from the connection; "" for an uploaded table.
   string query = 4;
+  // also are more columns that, together with who, say what each row is
+  // about, such as a product next to a customer. In a log after the
+  // first they are in the first log's order, "" (who too) for a column
+  // the log doesn't have.
+  repeated string also = 5;
 }
 
 // HistoryCond keeps the rows whose column is value, or isn't when not.
@@ -1190,6 +1195,8 @@ message HistoryDetails {
   string who = 1;
   repeated string columns = 2;
   string query = 3;
+  // also is as in a log after the first.
+  repeated string also = 4;
 }
 
 message HistoryQuestion {

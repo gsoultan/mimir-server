@@ -3973,8 +3973,11 @@ type ModelData struct {
 	Who  string `protobuf:"bytes,7,opt,name=who,proto3" json:"who,omitempty"`
 	When string `protobuf:"bytes,8,opt,name=when,proto3" json:"when,omitempty"`
 	// answer is the answer column of a table; empty for a history.
-	Answer        string                 `protobuf:"bytes,9,opt,name=answer,proto3" json:"answer,omitempty"`
-	CreateTime    *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	Answer     string                 `protobuf:"bytes,9,opt,name=answer,proto3" json:"answer,omitempty"`
+	CreateTime *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	// also are the columns that, together with who, say what each answer
+	// of a model from a history is about.
+	Also          []string `protobuf:"bytes,11,rep,name=also,proto3" json:"also,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4075,6 +4078,13 @@ func (x *ModelData) GetAnswer() string {
 func (x *ModelData) GetCreateTime() *timestamppb.Timestamp {
 	if x != nil {
 		return x.CreateTime
+	}
+	return nil
+}
+
+func (x *ModelData) GetAlso() []string {
+	if x != nil {
+		return x.Also
 	}
 	return nil
 }
@@ -9390,7 +9400,7 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x06answer\x18\x04 \x01(\tR\x06answer\"F\n" +
 	"\x13ProfileDataResponse\x12/\n" +
 	"\aprofile\x18\x01 \x01(\v2\x15.mimir.v1.DataProfileR\aprofile\"\x16\n" +
-	"\x14ListModelDataRequest\"\xcd\x02\n" +
+	"\x14ListModelDataRequest\"\xe1\x02\n" +
 	"\tModelData\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x1d\n" +
 	"\n" +
@@ -9404,7 +9414,8 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x06answer\x18\t \x01(\tR\x06answer\x12;\n" +
 	"\vcreate_time\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"createTime\"@\n" +
+	"createTime\x12\x12\n" +
+	"\x04also\x18\v \x03(\tR\x04also\"@\n" +
 	"\x15ListModelDataResponse\x12'\n" +
 	"\x04data\x18\x01 \x03(\v2\x13.mimir.v1.ModelDataR\x04data\"\x17\n" +
 	"\x15DeleteDatasetResponse\"\xa3\x03\n" +
