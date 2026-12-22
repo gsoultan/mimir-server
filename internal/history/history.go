@@ -704,7 +704,9 @@ func (h *History) why(e *entity, day int) string {
 		at.cond = h.question.cond
 	}
 	var out string
-	if last := lastOf(evs, at); last < 0 {
+	if last := lastOf(evs, at); len(evs) == 0 {
+		out = fmt.Sprintf("No %s yet.", words)
+	} else if last < 0 {
 		out = fmt.Sprintf("No %s%s yet.", words, where)
 	} else {
 		recent := aggregate(evs, day, l.Recent, Count, at)
