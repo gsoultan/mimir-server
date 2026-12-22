@@ -7,6 +7,8 @@ import { SolutionService, type Solution } from "../api/gen/mimir/v1/solution_pb"
 import { t } from "../i18n";
 import { CodeBlock } from "./CodeBlock";
 import { CsvDrop, type CsvFile } from "./CsvDrop";
+import { SolutionAPIFields } from "./SolutionAPIFields";
+import { numeric, shownValue, v2, type APIField, type APIRows } from "../lib/apifields";
 import { AnchorLink } from "./links";
 
 type Answer = { status: number; ms: number; body: string; json?: unknown };
@@ -103,17 +105,29 @@ function Copy({ code }: { code: string }) {
   );
 }
 
-// Records is a table of answers: one record for each row, column by column.
-function Records({ columns, rows, main }: { columns: string[]; rows: Record<string, unknown>[]; main?: string }) {
+// Records is a table of answers: one record for each row, field by
+// field, as people read them: numbers with separators, yes or no, dates.
+function Records({ fields, rows }: { fields: APIField[]; rows: Record<string, unknown>[] }) {
+  const cols = rows.some((r) => "problem" in r) && !fields.some((f) => f.key === "problem") ? [...fields, { key: "problem", label: t("Problem"), from: "mimir", type: "text" } as APIField] : fields;
   return (
     <Table.ScrollContainer minWidth={420}>
       <Table fz="sm" striped>
-        <Table.Thead><Table.Tr><Table.Th>#</Table.Th>{columns.map((c) => <Table.Th key={c} className="whitespace-nowrap">{c}</Table.Th>)}</Table.Tr></Table.Thead>
+        <Table.Thead><Table.Tr><Table.Th>#</Table.Th>{cols.map((c) => <Table.Th key={c.key} className={`whitespace-nowrap ${numeric(c.type) ? "text-right" : ""}`}>{c.label}</Table.Th>)}</Table.Tr></Table.Thead>
         <Table.Tbody>
           {rows.map((a, i) => (
             <Table.Tr key={i}>
               <Table.Td>{i + 1}</Table.Td>
-              {columns.map((c) => <Table.Td key={c} className={c === "problem" ? "text-[var(--mantine-color-red-7)]" : c === main ? "font-semibold" : undefined}>{String(a[c] ?? "")}</Table.Td>)}
+              {cols.map((c) => (
+                <Table.Td key={c.key} className={[
+                  c.key === "problem" ? "text-[var(--mantine-color-red-7)]" : "",
+                  c.main ? "font-semibold" : "",
+                  numeric(c.type) ? "text-right tabular-nums whitespace-nowrap" : "",
+                ].join(" ")}>
+                  {c.key === "problem" ? String(a[c.key] ?? "") : c.type === "boolean" && typeof a[c.key] === "boolean"
+                    ? <Badge variant="light" color={a[c.key] ? "teal" : "gray"}>{shownValue(a[c.key], c.type)}</Badge>
+                    : shownValue(a[c.key], c.type)}
+                </Table.Td>
+              ))}
             </Table.Tr>
           ))}
         </Table.Tbody>
@@ -123,7 +137,7 @@ function Records({ columns, rows, main }: { columns: string[]; rows: Record<stri
 }
 
 // Answered shows an answer as records, as JSON, and as the code for an app.
-function Answered({ answer, records, app }: { answer?: Answer; records: ReactNode; app: ReactNode }) {
+function Answered({ answer, records, app, fields }: { answer?: Answer; records: ReactNode; app: ReactNode; fields: ReactNode }) {
   const [tab, setTab] = useState<string | null>("records");
   const err = errorOf(answer);
   useEffect(() => { if (answer) setTab(err ? "json" : "records"); }, [answer, err]);
@@ -132,6 +146,7 @@ function Answered({ answer, records, app }: { answer?: Answer; records: ReactNod
       <Tabs.List>
         <Tabs.Tab value="records">{t("Records")}</Tabs.Tab>
         <Tabs.Tab value="json">JSON</Tabs.Tab>
+        <Tabs.Tab value="fields">{t("Fields")}</Tabs.Tab>
         <Tabs.Tab value="app">{t("For your app")}</Tabs.Tab>
         <Status answer={answer} />
       </Tabs.List>
@@ -141,6 +156,7 @@ function Answered({ answer, records, app }: { answer?: Answer; records: ReactNod
       <Tabs.Panel value="json" pt="md">
         {answer ? <CodeBlock code={answer.body} /> : <Text size="sm" c="dimmed">{t("Press Send to see the answer.")}</Text>}
       </Tabs.Panel>
+      <Tabs.Panel value="fields" pt="md">{fields}</Tabs.Panel>
       <Tabs.Panel value="app" pt="md"><Stack gap="sm">{app}</Stack></Tabs.Panel>
     </Tabs>
   );
@@ -161,12 +177,12 @@ function PerRow({ s, sample, opened }: { s: Solution; sample?: string[]; opened:
       onSuccess: (r) => {
         const cols = s.result?.columns ?? [];
         const fields = Object.fromEntries(r.columns.map((c, i) => [c, r.first[i] ?? sample?.[cols.indexOf(c)] ?? ""]));
-        setBody(JSON.stringify({ id: s.id, rows: [{ fields }] }, null, 2));
+        setBody(JSON.stringify({ rows: [fields] }, null, 2));
       },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened, s.id]);
-  const path = "/mimir.v1.SolutionService/AnswerSolution";
+  const path = `${v2(s.id)}/answers`;
   const url = `${location.origin}${path}`;
   let valid = true;
   try { JSON.parse(body); } catch { valid = false; }
@@ -177,14 +193,13 @@ function PerRow({ s, sample, opened }: { s: Solution; sample?: string[]; opened:
   };
   const oneLine = body.replace(/\s*\n\s*/g, " ");
   const curl = `curl ${url} \\\n  -H 'Authorization: ${key}' \\\n  -H 'Content-Type: application/json' \\\n  -d '${oneLine}'`;
-  const js = `const res = await fetch("${url}", {\n  method: "POST",\n  headers: { Authorization: "${key}", "Content-Type": "application/json" },\n  body: JSON.stringify(${body.replace(/\n/g, "\n  ")}),\n});\nconst { columns, main, answers } = await res.json();`;
-  const got = answer?.json as { columns?: string[]; main?: string; answers?: { values?: Record<string, string>; problem?: string }[] } | undefined;
-  const columns = got?.columns ?? [];
+  const js = `const res = await fetch("${url}", {\n  method: "POST",\n  headers: { Authorization: "${key}", "Content-Type": "application/json" },\n  body: JSON.stringify(${body.replace(/\n/g, "\n  ")}),\n});\nconst { data, fields } = await res.json();`;
+  const got = answer?.json as APIRows | undefined;
   return (
     <Stack gap="md">
       <When title={t("For a form or a screen in your app")}>{t("Send one row, or up to 100, and get every answer back in a moment. Nothing is kept, and each call runs your models again.")}</When>
       <Endpoint method="POST" path={path} />
-      <Textarea label={t("Request")} description={t("Each row by the list's column names.")} autosize minRows={4} maxRows={14} value={body} onChange={(e) => setBody(e.currentTarget.value)}
+      <Textarea label={t("Request")} description={t("Each row by the list's column names. Numbers can be sent as numbers.")} autosize minRows={4} maxRows={14} value={body} onChange={(e) => setBody(e.currentTarget.value)}
         error={valid || !body ? undefined : t("This isn't valid JSON yet.")} styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
         placeholder={check.isPending ? t("Reading the list's columns…") : undefined} />
       <Group justify="space-between">
@@ -192,13 +207,14 @@ function PerRow({ s, sample, opened }: { s: Solution; sample?: string[]; opened:
         <Button leftSection={<IconSend size={16} />} loading={sending} disabled={!valid} onClick={send}>{t("Send")}</Button>
       </Group>
       <Answered answer={answer}
-        records={<Records columns={columns} main={got?.main} rows={(got?.answers ?? []).map((a) => ({ ...a.values, problem: a.problem }))} />}
+        records={<Records fields={got?.fields ?? []} rows={got?.data ?? []} />}
+        fields={<SolutionAPIFields solutionId={s.id} />}
         app={<>
           <Text size="sm">{t("With curl:")}</Text>
           <CodeBlock code={curl} />
           <Text size="sm">{t("Or from JavaScript:")}</Text>
           <CodeBlock code={js} />
-          <Text size="sm" c="dimmed">{t("main names the column with the solution's answer, so an app can show it first.")}</Text>
+          <Text size="sm" c="dimmed">{t("Every key is snake_case and every value typed. fields names each key for people and marks the solution's answer with main, so an app can show it first. problem says why a row couldn't be answered, or is null.")}</Text>
         </>} />
     </Stack>
   );
@@ -213,7 +229,7 @@ function PerId({ s, hasKeys, sample }: { s: Solution; hasKeys: boolean; sample?:
   const [id, setId] = useState(first);
   const [answer, setAnswer] = useState<Answer>();
   const [sending, setSending] = useState(false);
-  const path = `/api/solutions/${s.id}/results/${encodeURIComponent(id || "{id}")}`;
+  const path = `${v2(s.id)}/results/${encodeURIComponent(id || "{id}")}`;
   const url = `${location.origin}${path}`;
   const send = async () => {
     setSending(true);
@@ -221,9 +237,8 @@ function PerId({ s, hasKeys, sample }: { s: Solution; hasKeys: boolean; sample?:
     setSending(false);
   };
   const curl = `curl '${url}' \\\n  -H 'Authorization: ${key}'`;
-  const js = `const res = await fetch("${url}", {\n  headers: { Authorization: "${key}" },\n});\nconst { key, rows, finished } = await res.json();`;
-  const got = answer?.json as { rows?: Record<string, unknown>[] } | undefined;
-  const columns = Object.keys(got?.rows?.[0] ?? {});
+  const js = `const res = await fetch("${url}", {\n  headers: { Authorization: "${key}" },\n});\nconst { data, fields, meta } = await res.json();`;
+  const got = answer?.json as APIRows | undefined;
   return (
     <Stack gap="md">
       <When title={t("For a screen about one customer, machine or order")}>{t("Get one id's rows from the newest result in a moment. Nothing runs again, so it costs nothing, and it is as fresh as the last run.")}</When>
@@ -239,13 +254,14 @@ function PerId({ s, hasKeys, sample }: { s: Solution; hasKeys: boolean; sample?:
             <Button leftSection={<IconSend size={16} />} loading={sending} disabled={!id.trim()} onClick={send}>{t("Send")}</Button>
           </Group>
           <Answered answer={answer}
-            records={<Records columns={columns} rows={got?.rows ?? []} main={s.steps?.result?.main} />}
+            records={<Records fields={got?.fields ?? []} rows={got?.data ?? []} />}
+            fields={<SolutionAPIFields solutionId={s.id} />}
             app={<>
               <Group justify="space-between"><Text size="sm">{t("With curl:")}</Text><Copy code={curl} /></Group>
               <CodeBlock code={curl} />
               <Text size="sm">{t("Or from JavaScript:")}</Text>
               <CodeBlock code={js} />
-              <Text size="sm" c="dimmed">{t("An id that isn't in the newest result answers 404.")}</Text>
+              <Text size="sm" c="dimmed">{t("An id that isn't in the newest result answers 404, with the reason under error.message.")}</Text>
             </>} />
         </>
       )}
@@ -296,7 +312,7 @@ function WholeList({ s }: { s: Solution }) {
   };
   const origin = location.origin;
   const runId = run?.id ?? "{run}";
-  const curl = `# 1. Send the list: a .csv or .xlsx file\ncurl ${origin}${runsPath} \\\n  -H 'Authorization: ${key}' \\\n  -F file=@customers.csv\n\n# 2. See how far it is\ncurl ${origin}${runPath(runId)} \\\n  -H 'Authorization: ${key}'\n\n# 3. Get the result once status is JOB_STATUS_SUCCEEDED\ncurl -o result.xlsx '${origin}${runPath(runId)}/results?format=xlsx' \\\n  -H 'Authorization: ${key}'`;
+  const curl = `# 1. Send the list: a .csv or .xlsx file\ncurl ${origin}${runsPath} \\\n  -H 'Authorization: ${key}' \\\n  -F file=@customers.csv\n\n# 2. See how far it is\ncurl ${origin}${runPath(runId)} \\\n  -H 'Authorization: ${key}'\n\n# 3. Get the result once status is JOB_STATUS_SUCCEEDED\ncurl -o result.xlsx '${origin}${runPath(runId)}/results?format=xlsx' \\\n  -H 'Authorization: ${key}'\n\n# Or as standard JSON: data, fields and meta\ncurl '${origin}${v2(s.id)}/runs/${runId}/results' \\\n  -H 'Authorization: ${key}'`;
   const done = run?.status === "JOB_STATUS_SUCCEEDED";
   const rows = Number(run?.rows ?? 0), answered = Number(run?.done ?? 0);
   const err = errorOf(answer);
@@ -321,7 +337,8 @@ function WholeList({ s }: { s: Solution }) {
           {done && (
             <Group gap="xs" mt={4}>
               <Text size="sm">{t("{n} rows answered. Download the result:", { n: answered.toLocaleString() })}</Text>
-              {(["xlsx", "csv", "json", "pdf"] as const).map((f) => <Anchor key={f} size="sm" href={`${runPath(run.id!)}/results?format=${f}`} download>{f.toUpperCase()}</Anchor>)}
+              {(["xlsx", "csv", "pdf"] as const).map((f) => <Anchor key={f} size="sm" href={`${runPath(run.id!)}/results?format=${f}`} download>{f.toUpperCase()}</Anchor>)}
+              <Anchor size="sm" href={`${v2(s.id)}/runs/${run.id}/results`} download={`${run.id}.json`}>JSON</Anchor>
             </Group>
           )}
         </Card>

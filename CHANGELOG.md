@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Standard JSON for a solution's API
+
+- **A second, standard API under /api/v2/solutions.** Every key is
+  snake_case ("Next Order amount" is next_order_amount), and values are
+  typed: numbers as numbers, yes or no as true or false, an empty cell as
+  null. Rows come under data, what each key is (its name for people, its
+  type, where it comes from and which one is the answer) under fields,
+  and the run under meta. An error is {"error": {"code", "message",
+  "status"}}. It looks up one id (GET .../results/{key}), gives the
+  newest or one run's whole result (GET .../results,
+  .../runs/{run}/results) and answers rows now (POST .../answers). The
+  first API under /api/solutions stays as it was.
+- **You pick what the API gives.** A Fields tab in Try the API turns each
+  column on or off, renames its key and sets its type. Mimir only
+  suggests: a column that repeats another, such as a plan's Person when
+  it is the rows' sales_person_name, and a column that looks like yes or
+  no (only yes and no, or only 0 and 1 with a name like has_ or is_).
+  Nothing changes until you save, and Keep hides a suggestion. Results
+  and downloads keep every column.
+- **Try the API reads like a table.** Numbers get separators (96,170,512
+  in English, 96.170.512 in Indonesian), yes or no read as Yes and No,
+  and dates as dates. Results tables give separators from 1,000 up.
+
 ### Recommend what similar customers nearby have, with no model
 
 - **Recommendations from what similar ones have.** In step 4 of Build your

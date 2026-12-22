@@ -124,7 +124,7 @@ export function shown(column: string | undefined, v: string | undefined, chance:
   const n = number(raw);
   if (n === undefined || !/^-?[\d.,]+$/.test(raw.trim())) return raw;
   if (chance) return `${(Math.round(n * 1000) / 10).toLocaleString(locale)}%`;
-  if (Math.abs(n) >= 10000 || /\.\d{3,}$/.test(raw.trim())) return n.toLocaleString(locale, { maximumFractionDigits: Math.abs(n) >= 100 ? 0 : 2 });
+  if (Math.abs(n) >= 1000 || /\.\d{3,}$/.test(raw.trim())) return n.toLocaleString(locale, { maximumFractionDigits: Math.abs(n) >= 100 ? 0 : 2 });
   return raw;
 }
 
