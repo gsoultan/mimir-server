@@ -1060,6 +1060,9 @@ func (s *Store) DeleteSolution(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if err := s.deleteSolutionAPIFields(ctx, id); err != nil {
+		return fmt.Errorf("store: delete solution: %w", err)
+	}
 	return os.RemoveAll(s.SolutionDir(id))
 }
 
