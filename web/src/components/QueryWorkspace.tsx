@@ -32,7 +32,7 @@ export function QueryWorkspace({ connectionId, title, names, current, start, mod
   const [spec, setSpec] = useState<Spec>(start ?? noSpec);
   const { sql: built, error: buildError } = useBuilt(connectionId, spec);
   const [sql, setSql] = useState(current);
-  const [tries, setTries] = useState(current.trim() ? 1 : 0);
+  const [tries, setTries] = useState(current.trim() && (startMode === "sql" || start) ? 1 : 0);
   const [pane, setPane] = useState<"left" | "query" | "rows">(startMode === "pick" ? "left" : "query");
   const [rowsHeight, setRowsHeight] = useState<number>();
   const view = useRef<EditorView>(null);

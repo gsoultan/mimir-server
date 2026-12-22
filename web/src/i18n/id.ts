@@ -6198,4 +6198,7 @@ export const id: Record<string, string> = {
   "The rows it learned from stay under Datasets. Delete them there once nothing uses them.": "Baris yang dipelajarinya tetap ada di Dataset. Hapus di sana setelah tidak ada yang memakainya.",
   "For when the examples it learned from were wrong: it forgets what it learned instead of carrying on.": "Untuk saat contoh yang dipelajari ternyata salah: model melupakan apa yang sudah dipelajari, bukan melanjutkannya.",
   "It learns from {n} examples from scratch, on the same settings as before. It doesn't have to score as well as the version answering now, as that score came from the old examples. Earlier versions stay under Versions, where you can switch back or delete them.": "Model belajar dari {n} contoh dari nol, dengan pengaturan yang sama seperti sebelumnya. Versi ini tidak harus sebagus versi yang menjawab sekarang, karena skor itu berasal dari contoh lama. Versi sebelumnya tetap ada di Versi, tempat Anda bisa kembali ke sana atau menghapusnya.",
+  "Build a new query, or write SQL starting from the one it reads now. The rows need the answer column {column}.": "Susun kueri baru, atau tulis SQL mulai dari kueri yang dibaca sekarang. Barisnya harus punya kolom jawaban {column}.",
+  "The rows it learned from before stay as they were. It reads the new query from now on, also when it keeps learning by itself.": "Baris yang dipelajari sebelumnya tetap seperti semula. Mulai sekarang model membaca kueri baru, termasuk saat terus belajar sendiri.",
+  "Show it all": "Tampilkan semua",
 };
