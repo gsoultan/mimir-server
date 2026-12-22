@@ -404,3 +404,98 @@ func TestPlanWithOffers(t *testing.T) {
 		t.Fatalf("got\n%s\nwant\n%s", strings.Join(visits, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestRecommendSimilarNames(t *testing.T) {
+	header := []string{"customer_id", "name", "customer_category", "product_id", "units"}
+	plan := solutionPlan{header: header, columns: header}
+	lists := map[string]extraList{"orders": {name: "Orders", header: []string{"customer_id", "product_id", "name"}, rows: [][]string{
+		{"C1", "P1", "Flour"}, {"C2", "P1", "Flour"}, {"C2", "P2", ""}, {"C2", "P2", "Yeast"}, {"C2", "P3", ""},
+	}}}
+	r := store.SolutionResult{Shape: store.ShapeRecommend, Key: "customer_id", KeyName: "name", FromList: "orders", Item: "product_id", ItemName: "name", Top: 5,
+		ReorderItem: "product_id", ReorderBy: "units", Say: []store.SolutionSay{{What: "always", Text: "Try {item}"}}}
+	sh, err := newShape(r, plan, lists)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := sh.apply(rowsOf([][]string{{"C1", "", "bakery", "P1", "4"}, {"C1", "Toko Maju", "bakery", "", ""}, {"C9", "", "bakery", "", ""}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := append([][]string{out.header}, readAll(t, out.rows)...)
+	// The names come last, and the second name column gets its own name.
+	want := []string{
+		"customer_id|Rank|product_id|Similar that have it|Compared with|Within km|Says|units|For|name|name name",
+		"C1|1|P1|||||4|reorder|Toko Maju|Flour",
+		"C1|1|P2|1|1||Try Yeast||new|Toko Maju|Yeast",
+		"C1|2|P3|1|1||Try P3||new|Toko Maju|",
+	}
+	for i, w := range want {
+		if g := strings.Join(got[i], "|"); g != w {
+			t.Errorf("row %d: %s, want %s", i, g, w)
+		}
+	}
+	if n, _ := out.notes.(map[string]any); n["key_name"] != "name" || n["item_name"] != "name name" {
+		t.Errorf("notes %v", out.notes)
+	}
+	// A plan's offers go by name too.
+	r.Shape, r.PeopleFromRows, r.MatchColumn = store.ShapePlan, true, "customer_category"
+	if sh, err = newShape(r, plan, lists); err != nil {
+		t.Fatal(err)
+	}
+	held, err := sh.withOffers([]held{{row: []string{"C1", "Toko Maju", "bakery", "P1", "4"}, cells: []string{"C1"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := strings.Join(held[0].cells, "|"); g != "C1|Flour (4)|Yeast (1/1); P3 (1/1)" {
+		t.Errorf("offers %s", g)
+	}
+	r.Shape, r.ItemName = store.ShapeRecommend, "nope"
+	if _, err := newShape(r, plan, lists); err == nil || !strings.Contains(err.Error(), "no column called nope") {
+		t.Errorf("a name column that isn't there: %v", err)
+	}
+}
+
+func TestResultNames(t *testing.T) {
+	header := []string{"id", "customer", "product_id", "product", "score", "date"}
+	plan := solutionPlan{header: header, columns: header}
+	rows := [][]string{{"C1", "Toko Maju", "P1", "Flour", "3", "2026-01-01"}, {"C1", "Toko Maju", "P2", "Yeast", "9", "2026-01-02"}}
+	r := store.SolutionResult{Shape: store.ShapeRecommend, Key: "id", KeyName: "customer", Item: "product_id", ItemName: "product", By: "score", Top: 1}
+	sh, err := newShape(r, plan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := sh.apply(rowsOf(rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := strings.Join(out.header, "|") + "/" + strings.Join(readAll(t, out.rows)[0], "|"); g != "id|Rank|product_id|score|customer|product/C1|1|P2|9|Toko Maju|Yeast" {
+		t.Error(g)
+	}
+	// Without names the result is as it always was.
+	r.KeyName, r.ItemName = "", ""
+	if sh, err = newShape(r, plan, nil); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = sh.apply(rowsOf(rows)); err != nil || strings.Join(out.header, "|") != "id|Rank|product_id|score" || out.notes != nil {
+		t.Errorf("%v %v %v", out.header, out.notes, err)
+	}
+	r = store.SolutionResult{Shape: store.ShapeTimeline, Key: "id", KeyName: "customer", Date: "date", Value: "score", Ahead: 2}
+	if sh, err = newShape(r, plan, nil); err != nil {
+		t.Fatal(err)
+	}
+	out, err = sh.apply(rowsOf([][]string{{"C1", "Toko Maju", "", "", "5", sh.periods[0]}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := strings.Join(readAll(t, out.rows)[0], "|"); g != "C1|5||Toko Maju" || out.header[3] != "customer" {
+		t.Errorf("%v %s", out.header, g)
+	}
+	// Keeping some columns keeps the name.
+	r = store.SolutionResult{Key: "id", KeyName: "customer", Keep: []string{"score"}}
+	if sh, err = newShape(r, plan, nil); err != nil {
+		t.Fatal(err)
+	}
+	if g := strings.Join(sh.keptHeader(), "|"); !strings.Contains(g, "customer") {
+		t.Error(g)
+	}
+}

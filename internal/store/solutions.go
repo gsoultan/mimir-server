@@ -276,6 +276,11 @@ type SolutionResult struct {
 	ReorderItem string `json:"reorder_item,omitempty"`
 	ReorderBy   string `json:"reorder_by,omitempty"`
 	ReorderTop  int    `json:"reorder_top,omitempty"`
+	// KeyName and ItemName are columns with the name to show for each Key
+	// and Item: KeyName one of the rows', ItemName one of FromList's, or
+	// of the rows' without one.
+	KeyName  string `json:"key_name,omitempty"`
+	ItemName string `json:"item_name,omitempty"`
 	// A timeline asks about each Key's latest row moved Ahead periods of
 	// Every ("day", "week" or "month") along its Date column, and gives
 	// Value for each.

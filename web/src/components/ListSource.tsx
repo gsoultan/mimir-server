@@ -1,6 +1,6 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useMutation } from "@connectrpc/connect-query";
-import { ActionIcon, Alert, Badge, Button, Group, Loader, Select, Stack, Text, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, Group, Loader, Select, Stack, Text, TextInput, ThemeIcon } from "@mantine/core";
 import { IconAlertCircle, IconDatabase, IconKeyboard, IconPlus, IconSparkles, IconTable, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type CSSProperties } from "react";
@@ -8,8 +8,8 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { message } from "../api/client";
 import { SolutionRowsSchema, SolutionService, type SolutionList } from "../api/gen/mimir/v1/solution_pb";
 import { DatasetKind } from "../api/gen/mimir/v1/training_pb";
-import { listDatasets, listSolutions } from "../api/queries";
-import { t } from "../i18n";
+import { listConnections, listDatasets, listSolutions, whoAmI } from "../api/queries";
+import { locale, t } from "../i18n";
 import { Choices } from "./Choices";
 import { ConnectionPicker } from "./Connections";
 import { CsvDrop, type CsvFile } from "./CsvDrop";
@@ -100,6 +100,51 @@ export function useListColumns(l: ExtraList | undefined, typedHeader: string[]):
   return { columns: [], reading: check.isPending, error };
 }
 
+type ListInfo = ReturnType<typeof useListColumns>;
+
+// useListTitle is what a list is, in a few words: its file, table,
+// connection or solution. "" until one is picked.
+export function useListTitle(l: ExtraList): string {
+  const me = useQuery(whoAmI);
+  const { data: conns } = useQuery({ ...listConnections, enabled: l.source === "query" && !!me.data?.permissions.includes("databases.query") });
+  const { data: datasets } = useQuery(listDatasets);
+  const { data: sols } = useQuery(listSolutions);
+  switch (l.source) {
+    case "typed": return l.typed.some((r) => r.some((c) => c.trim())) ? t("Typed here") : "";
+    case "upload": return l.file?.name ?? (l.saved ? t("The file you uploaded") : "");
+    case "dataset": return datasets?.datasets.find((d) => d.id === l.datasetId)?.name ?? "";
+    case "solution": return sols?.solutions.find((s) => s.id === l.solutionId)?.name ?? "";
+    case "query": return l.read ? conns?.connections.find((c) => c.id === l.connId)?.name ?? t("A database") : "";
+  }
+}
+
+const rowCount = (n: number) => n === 1 ? t("1 row") : t("{n} rows", { n: n.toLocaleString(locale) });
+
+// listSays is a list in one line, such as "Athena, 41,293 rows".
+export const listSays = (title: string, info: ListInfo) => title && info.rows !== undefined ? t("{name}, {rows}", { name: title, rows: rowCount(info.rows) }) : title;
+
+// ListPart is a list as one line once it is picked, with Change to pick
+// another; before that it is ListSource. info is what useListColumns read.
+export function ListPart({ info, ...p }: Parameters<typeof ListSource>[0] & { info: ListInfo }) {
+  const l = p.value;
+  const [open, setOpen] = useState(false);
+  const title = useListTitle(l);
+  if (open || l.source === "typed" || !title || info.error || !info.columns.length) {
+    return <ListSource {...p} onChange={(next) => { p.onChange(next); if (next.source !== "typed" && listReady(next, p.typedHeader)) setOpen(false); }} />;
+  }
+  const I = { upload: IconUpload, dataset: IconTable, solution: IconSparkles, query: IconDatabase }[l.source];
+  return (
+    <div className="conn-row">
+      <ThemeIcon size={36} radius="md" bg="var(--mimir-surface)" c="var(--mantine-color-text)" className="shrink-0"><I size={18} /></ThemeIcon>
+      <div className="min-w-0 flex-1">
+        <Text size="sm" fw={650} className="break-words" lh={1.35}>{title}</Text>
+        <Text size="xs" c="dimmed">{[info.rows !== undefined ? rowCount(info.rows) : "", l.source === "query" || l.source === "solution" ? t("read again on every run") : ""].filter(Boolean).join(", ")}</Text>
+      </div>
+      <Button variant="default" size="xs" onClick={() => setOpen(true)}>{t("Change")}</Button>
+    </div>
+  );
+}
+
 // ListSource picks where a list comes from: typed here, a file, a
 // database, a table already here or another solution's latest result.
 export function ListSource({ value: l, onChange, typedHeader, typedLabels, canConnect, exclude, hint }: {
@@ -118,12 +163,12 @@ export function ListSource({ value: l, onChange, typedHeader, typedLabels, canCo
   const solutions = (sols?.solutions ?? []).filter((s) => s.id !== exclude).map((s) => ({ value: s.id, label: s.name }));
   return (
     <Stack gap="sm">
-      <Choices label={t("Where the rows come from")} value={l.source} onChange={(v) => set({ source: v as ExtraList["source"] })} data={[
+      <Choices label={t("Where the rows come from")} min={136} value={l.source} onChange={(v) => set({ source: v as ExtraList["source"] })} data={[
         ...(typedHeader.length ? [{ value: "typed", label: t("Type them"), icon: IconKeyboard }] : []),
-        { value: "upload", label: t("Upload a file"), icon: IconUpload },
-        ...(canConnect || l.source === "query" ? [{ value: "query", label: t("From a database"), icon: IconDatabase }] : []),
-        { value: "dataset", label: t("A table here"), icon: IconTable },
-        { value: "solution", label: t("A solution's result"), icon: IconSparkles },
+        { value: "upload", label: t("Upload"), icon: IconUpload },
+        ...(canConnect || l.source === "query" ? [{ value: "query", label: t("Database"), icon: IconDatabase }] : []),
+        { value: "dataset", label: t("Table here"), icon: IconTable },
+        { value: "solution", label: t("A solution"), icon: IconSparkles },
       ]} />
       {l.source === "typed" && <TypedRows header={typedLabels} rows={l.typed} onChange={(typed) => set({ typed })} />}
       {l.source === "upload" && (
@@ -153,7 +198,7 @@ export function ListSource({ value: l, onChange, typedHeader, typedLabels, canCo
       {info.error && <Alert color="red" icon={<IconAlertCircle />}>{info.error}</Alert>}
       {l.source !== "typed" && info.columns.length > 0 && (
         <Group gap={6}>
-          {info.rows !== undefined && <Badge variant="light" color="gray">{info.rows === 1 ? t("1 row") : t("{n} rows", { n: info.rows.toLocaleString() })}</Badge>}
+          {info.rows !== undefined && <Badge variant="light" color="gray">{info.rows === 1 ? t("1 row") : t("{n} rows", { n: info.rows.toLocaleString(locale) })}</Badge>}
           <Text size="xs" c="dimmed" truncate className="min-w-0 flex-1">{info.columns.join(", ")}</Text>
         </Group>
       )}
@@ -175,20 +220,20 @@ function TypedRows({ header, rows, onChange }: { header: string[]; rows: string[
   // On a phone each row's fields stack, each saying what it is; wider,
   // they line up under one header.
   const cols = { "--cols": `repeat(${header.length}, minmax(0, 1fr)) auto` } as CSSProperties;
-  const grid = "grid gap-2 sm:[grid-template-columns:var(--cols)]";
+  const grid = "grid gap-2 @lg:[grid-template-columns:var(--cols)]";
   return (
-    <Stack gap={6}>
-      <div className={`hidden sm:grid ${grid}`} style={cols}>
+    <Stack gap={6} className="sized">
+      <div className={`hidden @lg:grid ${grid}`} style={cols}>
         {header.map((h) => <Text key={h} size="xs" fw={600} c="dimmed">{h}</Text>)}
         <span />
       </div>
       {shown.map((r, i) => (
-        <div key={i} className={`${grid} items-center rounded-md max-sm:border max-sm:border-[var(--mantine-color-default-border)] max-sm:p-2`} style={cols}>
+        <div key={i} className={`${grid} items-center rounded-[14px] @max-lg:bg-[var(--mimir-sunken)] @max-lg:p-3`} style={cols}>
           {header.map((h, j) => (
             <TextInput key={h} size="sm" aria-label={h} placeholder={h} value={r[j] ?? ""} onChange={(e) => setAt(i, j, e.currentTarget.value)}
               onPaste={(e) => { if (paste(i, e.clipboardData.getData("text"))) e.preventDefault(); }} />
           ))}
-          <ActionIcon variant="subtle" color="gray" className="max-sm:justify-self-end" aria-label={t("Remove this row")} onClick={() => onChange(shown.filter((_, k) => k !== i))}><IconTrash size={14} /></ActionIcon>
+          <ActionIcon variant="subtle" color="gray" className="@max-lg:justify-self-end" aria-label={t("Remove this row")} onClick={() => onChange(shown.filter((_, k) => k !== i))}><IconTrash size={14} /></ActionIcon>
         </div>
       ))}
       <Group justify="space-between">

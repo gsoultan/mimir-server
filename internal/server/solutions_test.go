@@ -104,6 +104,10 @@ func TestBuildASolution(t *testing.T) {
 		!slices.Equal(f[0].GetAdds(), []string{"confidence"}) || len(chk.Msg.GetFirst()) != len(chk.Msg.GetColumns()) {
 		t.Fatalf("check %v", chk.Msg)
 	}
+	// The list's first rows come along, for the preview.
+	if sm := chk.Msg.GetSample(); len(sm) != 3 || !slices.Equal(sm[0].GetValues(), []string{"A", "1.1", "0.9", "10"}) {
+		t.Fatalf("sample %v", sm)
+	}
 
 	steps := &mimirv1.SolutionSteps{
 		Questions: []*mimirv1.SolutionQuestion{{ModelId: modelID, Label: "Fruit", Matches: map[string]string{"width": "w", "height": "h"}}},

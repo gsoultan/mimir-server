@@ -126,7 +126,7 @@ function SolutionPage() {
         </Card>
       )}
       {result && (
-        <SimpleGrid cols={{ base: 2, sm: 4 }} spacing={{ base: "xs", sm: "md" }}>
+        <SimpleGrid cols={{ base: 2, md: 4 }} spacing={{ base: "xs", sm: "md" }}>
           <StatTile value={Number(result.done).toLocaleString()} label={t("rows answered")} hint={t("of {n}", { n: Number(result.rows).toLocaleString() })} />
           <StatTile value={Number(result.failed).toLocaleString()} label={t("rows that need a look")} hint={result.failed > 0n ? t("The problem column says why") : undefined} />
           <StatTile value={Number(result.results).toLocaleString()} label={result.results === 1n ? t("row in the result") : t("rows in the result")} hint={shapeTitle(shape)} />

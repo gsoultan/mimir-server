@@ -6,7 +6,7 @@ import { Spotlight, spotlight, type SpotlightActionData } from "@mantine/spotlig
 import { IconAlertCircle, IconBox, IconDeviceDesktop, IconKey, IconLanguage, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconMenu2, IconMoon, IconPlus, IconSearch, IconSelector, IconShieldLock, IconSun, IconWifiOff } from "@tabler/icons-react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useMemo, type ReactElement } from "react";
+import { useEffect, useMemo, useState, type ReactElement } from "react";
 
 import { message } from "../api/client";
 import { AuthService } from "../api/gen/mimir/v1/access_pb";
@@ -98,8 +98,15 @@ function Layout() {
   // The sidebar can shrink to icons to give the page more room. The choice
   // stays on this device. Phones keep their own bottom bar and menu.
   const [narrow, setNarrow] = useLocalStorage({ key: "mimir.sidebar.narrow", defaultValue: false, getInitialValueInEffect: false });
-  const slim = narrow && !phone;
-  useHotkeys([["mod+K", () => spotlight.open()], ["mod+B", () => setNarrow((v) => !v)]]);
+  // Building a solution needs the room, so the sidebar starts as icons
+  // there. Opening it there holds until the page is left, and what is
+  // saved for the other pages stays as it is.
+  const roomy = path.startsWith("/solutions/build");
+  const [opened, setOpened] = useState(false);
+  useEffect(() => { if (!roomy) setOpened(false); }, [roomy]);
+  const slim = (roomy ? !opened : narrow) && !phone;
+  const toggleSide = () => roomy ? setOpened((v) => !v) : setNarrow((v) => !v);
+  useHotkeys([["mod+K", () => spotlight.open()], ["mod+B", toggleSide]]);
 
   // Search finds pages and models, and offers the common next steps.
   const actions = useMemo<SpotlightActionData[]>(() => [
@@ -192,7 +199,7 @@ function Layout() {
         <AppShell.Section grow component={ScrollArea} mt="sm" scrollbars="y">{links(undefined, slim)}</AppShell.Section>
         <AppShell.Section pt="sm" style={{ borderTop: "1px solid var(--mimir-line)" }}>
           {settings && <SideLink item={settings} active={isActive(path, settings)} icons={slim} />}
-          <SideToggle slim={slim} onToggle={() => setNarrow((v) => !v)} />
+          <SideToggle slim={slim} onToggle={toggleSide} />
           {account}
         </AppShell.Section>
       </AppShell.Navbar>

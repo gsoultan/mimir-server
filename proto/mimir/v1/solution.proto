@@ -373,6 +373,15 @@ message SolutionResult {
   string reorder_item = 59;
   string reorder_by = 60;
   int32 reorder_top = 61;
+  // key_name and item_name are columns with the name to show for each
+  // key and item, such as customer_name for customer_id, for results
+  // that would otherwise only show an id. key_name is a column of the
+  // rows; item_name one of from_list, or of the rows when there is no
+  // from_list. Recommendations and timelines add them as their last
+  // columns, and their notes' key_name and item_name say what those are
+  // called; the other columns stay as they are.
+  string key_name = 62;
+  string item_name = 63;
 }
 
 // SolutionSay is one line of wording for a recommendation from similar
@@ -539,6 +548,9 @@ message CheckSolutionResponse {
   repeated string first = 4;
   // kinds say what each of columns holds, from the first rows.
   repeated SolutionColumn kinds = 5;
+  // sample is the list's first 20 rows, to look through before anything
+  // is asked about them.
+  repeated Row sample = 6;
 }
 
 // SolutionColumn is what a list's column holds, so the builder offers

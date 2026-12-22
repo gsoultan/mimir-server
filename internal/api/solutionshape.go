@@ -80,6 +80,8 @@ type shape struct {
 	plan solutionPlan
 	// The columns it reads, as indexes into plan.columns; -1 for unset.
 	key, main, by, groupBy, match, item, date, value int
+	// The rows' columns with the name of each key and each item.
+	keyName, itemName int
 	// A plan's columns: must go in, place, minutes, opening times, cap.
 	must, lat, lon, minutes, opens, closes, cap int
 	keep                                        []int
@@ -128,7 +130,7 @@ func newShape(r store.SolutionResult, plan solutionPlan, lists map[string]extraL
 	if _, ok := shapeNames[r.Shape]; !ok {
 		return nil, errShape("%q isn't a shape a result can take", r.Shape)
 	}
-	sh := &shape{r: r, plan: plan, key: -1, main: -1, by: -1, groupBy: -1, match: -1, item: -1, date: -1, value: -1,
+	sh := &shape{r: r, plan: plan, key: -1, main: -1, by: -1, groupBy: -1, match: -1, item: -1, date: -1, value: -1, keyName: -1, itemName: -1,
 		must: -1, lat: -1, lon: -1, minutes: -1, opens: -1, closes: -1, cap: -1, peopleName: -1, peopleLat: -1, peopleLon: -1, peopleStart: -1, peopleEnd: -1}
 	cols := plan.columns
 	find := func(name, what string, need bool) (int, error) {
@@ -153,6 +155,9 @@ func newShape(r store.SolutionResult, plan solutionPlan, lists map[string]extraL
 	if sh.main, err = find(cmp.Or(r.Main, plan.main), "that is the answer", false); err != nil {
 		return nil, err
 	}
+	if sh.keyName, err = find(r.KeyName, "with each id's name", false); err != nil {
+		return nil, err
+	}
 	for _, k := range r.Keep {
 		i, err := find(k, "the columns to keep", true)
 		if err != nil {
@@ -163,7 +168,7 @@ func newShape(r store.SolutionResult, plan solutionPlan, lists map[string]extraL
 		}
 	}
 	if len(sh.keep) > 0 {
-		for _, i := range []int{sh.main, sh.key} {
+		for _, i := range []int{sh.main, sh.key, sh.keyName} {
 			if i >= 0 && !slices.Contains(sh.keep, i) {
 				sh.keep = append(sh.keep, i)
 			}
@@ -363,6 +368,9 @@ func newShape(r store.SolutionResult, plan solutionPlan, lists map[string]extraL
 			return nil, err
 		}
 		if sh.by, err = find(r.By, "to pick the best by", true); err != nil {
+			return nil, err
+		}
+		if sh.itemName, err = find(r.ItemName, "with each item's name", false); err != nil {
 			return nil, err
 		}
 	case store.ShapeTimeline:
@@ -976,6 +984,7 @@ func planDays(r store.SolutionResult) []string {
 
 func (sh *shape) recommend(next rowSource) (shaped, error) {
 	var order []string
+	names := firstNames{}
 	best := map[string][]held{}
 	for {
 		row, err := next()
@@ -989,7 +998,8 @@ func (sh *shape) recommend(next rowSource) (shaped, error) {
 		if id == "" {
 			continue
 		}
-		h := held{cells: []string{cell(row, sh.item), cell(row, sh.by)}}
+		names.see(id, cell(row, sh.keyName))
+		h := held{cells: []string{cell(row, sh.item), cell(row, sh.by), cell(row, sh.itemName)}}
 		h.n, h.isN = number(h.cells[1])
 		list, ok := best[id]
 		if !ok {
@@ -1016,16 +1026,72 @@ func (sh *shape) recommend(next rowSource) (shaped, error) {
 	var out [][]string
 	for _, id := range order {
 		for i, h := range best[id] {
-			out = append(out, []string{id, strconv.Itoa(i + 1), h.cells[0], h.cells[1]})
+			out = append(out, sh.withNames([]string{id, strconv.Itoa(i + 1), h.cells[0], h.cells[1]}, names[id], h.cells[2]))
 		}
 	}
 	cols := sh.plan.columns
-	return shaped{header: []string{cols[sh.key], colRank, cols[sh.item], cols[sh.by]}, rows: sliceRows(out), key: 0}, nil
+	header := []string{cols[sh.key], colRank, cols[sh.item], cols[sh.by]}
+	itemName := ""
+	if sh.itemName >= 0 {
+		itemName = cols[sh.itemName]
+	}
+	header, notes := sh.nameHeader(header, itemName)
+	return shaped{header: header, rows: sliceRows(out), key: 0, notes: notesOrNil(notes)}, nil
+}
+
+// firstNames is each id's name: the first one its rows give.
+type firstNames map[string]string
+
+func (f firstNames) see(id, name string) {
+	if name != "" && f[id] == "" {
+		f[id] = name
+	}
+}
+
+// nameHeader adds the columns that hold each key's and each item's name
+// to header, as the result's last columns, and notes what they are
+// called. itemName is the item's column, or "" for none. A name header
+// already has gets " name" after it, so no two columns share one.
+func (sh *shape) nameHeader(header []string, itemName string) ([]string, map[string]any) {
+	notes := map[string]any{}
+	add := func(note, name string) {
+		for slices.ContainsFunc(header, func(h string) bool { return strings.EqualFold(h, name) }) {
+			name += " name"
+		}
+		header = append(header, name)
+		notes[note] = name
+	}
+	if sh.keyName >= 0 {
+		add("key_name", sh.plan.columns[sh.keyName])
+	}
+	if itemName != "" {
+		add("item_name", itemName)
+	}
+	return header, notes
+}
+
+// withNames adds a row's cells for nameHeader's columns.
+func (sh *shape) withNames(row []string, key, item string) []string {
+	if sh.keyName >= 0 {
+		row = append(row, key)
+	}
+	if sh.itemName >= 0 || (sh.similar != nil && sh.similar.listName >= 0) {
+		row = append(row, item)
+	}
+	return row
+}
+
+func notesOrNil(notes map[string]any) any {
+	if len(notes) == 0 {
+		return nil
+	}
+	return notes
 }
 
 func (sh *shape) timeline(next rowSource) (shaped, error) {
 	var order []string
 	values := map[string]map[string]string{}
+	names := firstNames{}
 	for {
 		row, err := next()
 		if err != nil {
@@ -1040,6 +1106,7 @@ func (sh *shape) timeline(next rowSource) (shaped, error) {
 			order = append(order, id)
 		}
 		values[id][cell(row, sh.date)] = cell(row, sh.value)
+		names.see(id, cell(row, sh.keyName))
 	}
 	out := make([][]string, 0, len(order))
 	for _, id := range order {
@@ -1047,12 +1114,12 @@ func (sh *shape) timeline(next rowSource) (shaped, error) {
 		for _, p := range sh.periods {
 			row = append(row, values[id][p])
 		}
-		out = append(out, row)
+		out = append(out, sh.withNames(row, names[id], ""))
 	}
 	header := append([]string{sh.plan.columns[sh.key]}, sh.periods...)
-	return shaped{header: header, rows: sliceRows(out), key: 0, notes: map[string]any{
-		"periods": sh.periods, "every": sh.r.Every, "value": sh.plan.columns[sh.value],
-	}}, nil
+	header, notes := sh.nameHeader(header, "")
+	notes["periods"], notes["every"], notes["value"] = sh.periods, sh.r.Every, sh.plan.columns[sh.value]
+	return shaped{header: header, rows: sliceRows(out), key: 0, notes: notes}, nil
 }
 
 // groupNote describes one group for people.
