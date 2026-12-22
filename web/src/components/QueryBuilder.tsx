@@ -72,9 +72,12 @@ function rowsText(n: bigint | number) {
 // target is the answer column when known; keepLearning says the rows are
 // read again on a schedule; names are the column names this query should
 // give, so the builder can offer them when renaming.
-export function QueryEditor({ connectionId, query, onQuery, target = "", keepLearning = false, label, description, placeholder, compact, names }: {
+export function QueryEditor({ connectionId, query, onQuery, target = "", keepLearning = false, label, description, placeholder, compact, names, startSql = "" }: {
   connectionId: string; query: string; onQuery: (q: string) => void; target?: string; keepLearning?: boolean;
   label?: string; description?: string; placeholder?: string;
+  // startSql is what writing SQL starts from while there is no query yet,
+  // such as the query being replaced.
+  startSql?: string;
   // minRows is kept for callers; the query shows as a card now.
   minRows?: number;
   // stacked is kept for callers; the query always takes the full width now.
@@ -141,7 +144,7 @@ export function QueryEditor({ connectionId, query, onQuery, target = "", keepLea
         </QueryCard>
       )}
       {open && (
-        <QueryWorkspace connectionId={connectionId} title={label} names={names} current={query} start={fromPicks} mode={open}
+        <QueryWorkspace connectionId={connectionId} title={label} names={names} current={empty ? startSql : query} start={fromPicks} mode={open}
           onClose={() => setOpen(undefined)}
           onUse={(q, spec) => { onQuery(q); setPicked(spec ? { connectionId, spec, query: q.trim() } : undefined); setOpen(undefined); }} />
       )}
