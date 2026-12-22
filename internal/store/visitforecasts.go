@@ -390,6 +390,21 @@ func (s *Store) SetVisitForecastHistory(ctx context.Context, id string, months i
 	return forecastUpdate(ctx, s, m)
 }
 
+// SetVisitForecastQueries keeps f's queries, its Spec's included, with
+// the findings read by them, in place of the ones before.
+func (s *Store) SetVisitForecastQueries(ctx context.Context, f VisitForecast, findings []byte) error {
+	m := visitforecast.MutateKey(f.ID)
+	m.SetOrdersQuery(f.OrdersQuery)
+	m.SetVisitsQuery(f.VisitsQuery)
+	m.SetPromosQuery(f.PromosQuery)
+	m.SetDaysOffQuery(f.DaysOffQuery)
+	if f.FromHistory() {
+		m.SetSpec(f.Spec)
+	}
+	m.SetFindings(findings)
+	return forecastUpdate(ctx, s, m)
+}
+
 // DueVisitForecasts returns the forecasts due to be taught again at at,
 // and moves each one's next time on by its interval, so another server
 // doesn't take it too. A forecast another server moved first is left out.

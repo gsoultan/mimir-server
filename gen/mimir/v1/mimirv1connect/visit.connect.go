@@ -89,6 +89,9 @@ const (
 	// VisitServiceRenewVisitForecastProcedure is the fully-qualified name of the VisitService's
 	// RenewVisitForecast RPC.
 	VisitServiceRenewVisitForecastProcedure = "/mimir.v1.VisitService/RenewVisitForecast"
+	// VisitServiceSetVisitForecastQueryProcedure is the fully-qualified name of the VisitService's
+	// SetVisitForecastQuery RPC.
+	VisitServiceSetVisitForecastQueryProcedure = "/mimir.v1.VisitService/SetVisitForecastQuery"
 	// VisitServiceGetVisitForecastProofProcedure is the fully-qualified name of the VisitService's
 	// GetVisitForecastProof RPC.
 	VisitServiceGetVisitForecastProofProcedure = "/mimir.v1.VisitService/GetVisitForecastProof"
@@ -168,6 +171,12 @@ type VisitServiceClient interface {
 	// ones, reads its findings again and, with teach, teaches it again. Its
 	// plans keep using it.
 	RenewVisitForecast(context.Context, *connect.Request[v1.RenewVisitForecastRequest]) (*connect.Response[v1.RenewVisitForecastResponse], error)
+	// SetVisitForecastQuery puts right a query a forecast, or a model from
+	// orders or a history, reads its rows by (admins only). The new query
+	// is run and read first, and nothing changes unless its rows can be
+	// taught from. With teach, it is taught again on them, from scratch;
+	// the model in use answers until the new one is made.
+	SetVisitForecastQuery(context.Context, *connect.Request[v1.SetVisitForecastQueryRequest]) (*connect.Response[v1.SetVisitForecastQueryResponse], error)
 	// GetVisitForecastProof is how a taught forecast did on the latest
 	// weeks its models never learned from. It is worked out on the first
 	// ask after each teaching (a few seconds), then kept; again works it
@@ -327,6 +336,12 @@ func NewVisitServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(visitServiceMethods.ByName("RenewVisitForecast")),
 			connect.WithClientOptions(opts...),
 		),
+		setVisitForecastQuery: connect.NewClient[v1.SetVisitForecastQueryRequest, v1.SetVisitForecastQueryResponse](
+			httpClient,
+			baseURL+VisitServiceSetVisitForecastQueryProcedure,
+			connect.WithSchema(visitServiceMethods.ByName("SetVisitForecastQuery")),
+			connect.WithClientOptions(opts...),
+		),
 		getVisitForecastProof: connect.NewClient[v1.GetVisitForecastProofRequest, v1.GetVisitForecastProofResponse](
 			httpClient,
 			baseURL+VisitServiceGetVisitForecastProofProcedure,
@@ -403,6 +418,7 @@ type visitServiceClient struct {
 	setVisitForecastRepeat  *connect.Client[v1.SetVisitForecastRepeatRequest, v1.SetVisitForecastRepeatResponse]
 	setVisitForecastHistory *connect.Client[v1.SetVisitForecastHistoryRequest, v1.SetVisitForecastHistoryResponse]
 	renewVisitForecast      *connect.Client[v1.RenewVisitForecastRequest, v1.RenewVisitForecastResponse]
+	setVisitForecastQuery   *connect.Client[v1.SetVisitForecastQueryRequest, v1.SetVisitForecastQueryResponse]
 	getVisitForecastProof   *connect.Client[v1.GetVisitForecastProofRequest, v1.GetVisitForecastProofResponse]
 	getForecastCustomer     *connect.Client[v1.GetForecastCustomerRequest, v1.GetForecastCustomerResponse]
 	getVisitPlanResults     *connect.Client[v1.GetVisitPlanResultsRequest, v1.GetVisitPlanResultsResponse]
@@ -508,6 +524,11 @@ func (c *visitServiceClient) RenewVisitForecast(ctx context.Context, req *connec
 	return c.renewVisitForecast.CallUnary(ctx, req)
 }
 
+// SetVisitForecastQuery calls mimir.v1.VisitService.SetVisitForecastQuery.
+func (c *visitServiceClient) SetVisitForecastQuery(ctx context.Context, req *connect.Request[v1.SetVisitForecastQueryRequest]) (*connect.Response[v1.SetVisitForecastQueryResponse], error) {
+	return c.setVisitForecastQuery.CallUnary(ctx, req)
+}
+
 // GetVisitForecastProof calls mimir.v1.VisitService.GetVisitForecastProof.
 func (c *visitServiceClient) GetVisitForecastProof(ctx context.Context, req *connect.Request[v1.GetVisitForecastProofRequest]) (*connect.Response[v1.GetVisitForecastProofResponse], error) {
 	return c.getVisitForecastProof.CallUnary(ctx, req)
@@ -601,6 +622,12 @@ type VisitServiceHandler interface {
 	// ones, reads its findings again and, with teach, teaches it again. Its
 	// plans keep using it.
 	RenewVisitForecast(context.Context, *connect.Request[v1.RenewVisitForecastRequest]) (*connect.Response[v1.RenewVisitForecastResponse], error)
+	// SetVisitForecastQuery puts right a query a forecast, or a model from
+	// orders or a history, reads its rows by (admins only). The new query
+	// is run and read first, and nothing changes unless its rows can be
+	// taught from. With teach, it is taught again on them, from scratch;
+	// the model in use answers until the new one is made.
+	SetVisitForecastQuery(context.Context, *connect.Request[v1.SetVisitForecastQueryRequest]) (*connect.Response[v1.SetVisitForecastQueryResponse], error)
 	// GetVisitForecastProof is how a taught forecast did on the latest
 	// weeks its models never learned from. It is worked out on the first
 	// ask after each teaching (a few seconds), then kept; again works it
@@ -756,6 +783,12 @@ func NewVisitServiceHandler(svc VisitServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(visitServiceMethods.ByName("RenewVisitForecast")),
 		connect.WithHandlerOptions(opts...),
 	)
+	visitServiceSetVisitForecastQueryHandler := connect.NewUnaryHandler(
+		VisitServiceSetVisitForecastQueryProcedure,
+		svc.SetVisitForecastQuery,
+		connect.WithSchema(visitServiceMethods.ByName("SetVisitForecastQuery")),
+		connect.WithHandlerOptions(opts...),
+	)
 	visitServiceGetVisitForecastProofHandler := connect.NewUnaryHandler(
 		VisitServiceGetVisitForecastProofProcedure,
 		svc.GetVisitForecastProof,
@@ -848,6 +881,8 @@ func NewVisitServiceHandler(svc VisitServiceHandler, opts ...connect.HandlerOpti
 			visitServiceSetVisitForecastHistoryHandler.ServeHTTP(w, r)
 		case VisitServiceRenewVisitForecastProcedure:
 			visitServiceRenewVisitForecastHandler.ServeHTTP(w, r)
+		case VisitServiceSetVisitForecastQueryProcedure:
+			visitServiceSetVisitForecastQueryHandler.ServeHTTP(w, r)
 		case VisitServiceGetVisitForecastProofProcedure:
 			visitServiceGetVisitForecastProofHandler.ServeHTTP(w, r)
 		case VisitServiceGetForecastCustomerProcedure:
@@ -947,6 +982,10 @@ func (UnimplementedVisitServiceHandler) SetVisitForecastHistory(context.Context,
 
 func (UnimplementedVisitServiceHandler) RenewVisitForecast(context.Context, *connect.Request[v1.RenewVisitForecastRequest]) (*connect.Response[v1.RenewVisitForecastResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.VisitService.RenewVisitForecast is not implemented"))
+}
+
+func (UnimplementedVisitServiceHandler) SetVisitForecastQuery(context.Context, *connect.Request[v1.SetVisitForecastQueryRequest]) (*connect.Response[v1.SetVisitForecastQueryResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.VisitService.SetVisitForecastQuery is not implemented"))
 }
 
 func (UnimplementedVisitServiceHandler) GetVisitForecastProof(context.Context, *connect.Request[v1.GetVisitForecastProofRequest]) (*connect.Response[v1.GetVisitForecastProofResponse], error) {
