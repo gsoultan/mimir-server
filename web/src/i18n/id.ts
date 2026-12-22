@@ -140,6 +140,8 @@ export const id: Record<string, string> = {
   " about {speed} word pieces a second": " sekitar {speed} potongan kata per detik",
   "Copied": "Tersalin",
   "Copy": "Salin",
+  "Show less": "Tampilkan lebih sedikit",
+  "Show all {n} lines": "Tampilkan semua {n} baris",
   "Try again": "Coba lagi",
   "This chat is nearly as long as": "Obrolan ini hampir sepanjang yang",
   "can remember. Start a new chat for the best answers.": "bisa diingat. Mulai obrolan baru untuk jawaban terbaik.",
