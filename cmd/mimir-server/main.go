@@ -146,7 +146,6 @@ func run() error {
 	cacheMB := flag.Int("model-cache-mb", env.int("MIMIR_MODEL_CACHE_MB", api.DefaultModelCacheBytes>>20), "console and worker: how many MB of models to keep loaded, by file size; the least recently used are dropped first, and the last one loaded always stays; 0 for no limit ($MIMIR_MODEL_CACHE_MB)")
 	maxUploads := flag.Int("max-uploads", env.int("MIMIR_MAX_UPLOADS", server.DefaultMaxUploads), "console: how many model and dataset uploads to take at once; each is held in memory, so more are refused until one finishes ($MIMIR_MAX_UPLOADS)")
 	trainingJobs := flag.Int("training-jobs", env.int("MIMIR_TRAINING_JOBS", 0), "console: how many training jobs run at once (default: one per training slot of the connected workers, plus one for a standalone server that trains here, at least 2) ($MIMIR_TRAINING_JOBS)")
-	readData := flag.Bool("read-data", env.bool("MIMIR_WORKER_READ_DATA", false), "worker: read PostgreSQL and MySQL databases on this machine's network for the console, for connections that name this worker, when the console can't reach them itself ($MIMIR_WORKER_READ_DATA)")
 	trainHere := flag.Bool("train-here", env.bool("MIMIR_TRAIN_HERE", true), "standalone: train runs in this process when no worker takes them, until Settings → Workers says otherwise; false leaves every run to workers, so training never slows the API served here ($MIMIR_TRAIN_HERE)")
 	webhookWorkers := flag.Int("webhook-workers", env.int("MIMIR_WEBHOOK_WORKERS", 0), "console: how many webhooks are sent to at once; each webhook still gets its events one at a time, in order (default 8) ($MIMIR_WEBHOOK_WORKERS)")
 	memoryLimit := flag.String("memory-limit", os.Getenv("MIMIR_MEMORY_LIMIT"), "console and worker: the most memory this process lets itself use, such as 6GiB or 75% (of the container's or machine's memory), or off; as it nears it, loaded models are let go, training here waits or stops and goes back in the queue, and new model loads and uploads are turned away, so the process slows down instead of running out. Default: $GOMEMLIMIT, else 85% of the container's memory limit, else of the machine's ($MIMIR_MEMORY_LIMIT)")
@@ -245,10 +244,9 @@ func run() error {
 			device += ", " + dev.String()
 		}
 		cfg := worker.Config{Server: *serverURL, Token: *token, Name: *name, Device: device, Capacity: *capacity, Tasks: kind, Version: version, Log: log, DataDir: *data, Insecure: *insecure, CacheBytes: cacheBytes, Key: key, ExitWhenIdle: *exitWhenIdle, MemoryLimit: memLimit, Memory: memory, GPUs: spread}
-		if *readData {
-			cfg.Reader = dataReader{}
-			log.Info("worker: reads databases for the console")
-		}
+		// Every worker can read databases on its network; whether it does
+		// is set on its page in the console (Settings → Workers).
+		cfg.Reader = dataReader{}
 		err = worker.Run(ctx, cfg, builtin.Builtin(*data, memory.Limit()))
 		if errors.Is(err, context.Canceled) {
 			return nil

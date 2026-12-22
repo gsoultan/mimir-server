@@ -21,8 +21,9 @@ import (
 
 // DataReader reads databases on the worker's network for the console,
 // for connections the console itself can't reach. The server's binary
-// gives one when started with -read-data; a worker without one reads
-// nothing and the console never asks it to.
+// always gives one, and the console asks it to read only once reading
+// is turned on on the worker's page; a worker without one reads nothing
+// and the console never asks it to.
 type DataReader interface {
 	// Read runs op ("rows", "tables", "explain" or "preview") read-only
 	// on the database driver and dsn name. A "rows" read hands begin the

@@ -1,6 +1,6 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Code, Group, Modal, RingProgress, SegmentedControl, Select, SimpleGrid, Stack, Table, Text, Title, Tooltip } from "@mantine/core";
+import { Alert, Badge, Button, Card, Code, Group, Modal, RingProgress, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, Title, Tooltip } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { IconAlertCircle, IconArrowLeft, IconKey, IconLock, IconLockOpen, IconTrash } from "@tabler/icons-react";
@@ -70,6 +70,15 @@ function WorkerPage() {
       await queryClient.invalidateQueries({ queryKey: allModelQueries });
       const w = res.worker;
       notifications.show({ color: "teal", message: w?.tasks === "train" ? t("{name} now only teaches. Models that ran only there run wherever there's room.", { name: w.name }) : w?.tasks === "serve" ? t("{name} now only answers. Runs that waited for it go to any worker that teaches.", { name: w.name }) : w?.tasks === "all" ? t("{name} now runs and teaches.", { name: w.name }) : t("{name} takes what it was started with.", { name: w?.name }) });
+    },
+  });
+  const setReadData = useMutation(WorkerService.method.setWorkerReadData, {
+    onSuccess: async (res) => {
+      await refresh();
+      const w = res.worker;
+      notifications.show({ color: "teal", message: w?.readData
+        ? t("{name} now reads databases on its network for the connections that name it.", { name: w.name })
+        : t("{name} no longer reads databases. A read already running finishes.", { name: w?.name }) });
     },
   });
   if (!data?.worker) return null;
@@ -155,6 +164,16 @@ function WorkerPage() {
           />
           {w.online && w.tasks === "train" && !w.trains && <Alert color="yellow" icon={<IconAlertCircle />} mt="sm">{t("This worker can't teach, so set to teach only it does nothing. Pick another choice.")}</Alert>}
           {setTasks.error && <Alert color="red" icon={<IconAlertCircle />} mt="sm">{message(setTasks.error)}</Alert>}
+          <Switch
+            mt="md"
+            label={t("Read databases on its network")}
+            description={t("For a database only machines on its own network can reach: connections that name this worker read through it, and the rows come here. Turn it on only on workers meant to reach that network. It applies at once.")}
+            checked={w.readData}
+            disabled={setReadData.isPending}
+            onChange={(e) => setReadData.mutate({ id: w.id, readData: e.currentTarget.checked })}
+          />
+          {w.online && w.readData && !w.canReadData && <Alert color="yellow" icon={<IconAlertCircle />} mt="sm">{t("This worker's version can't read databases. Update it, and it starts reading when it reconnects.")}</Alert>}
+          {setReadData.error && <Alert color="red" icon={<IconAlertCircle />} mt="sm">{message(setReadData.error)}</Alert>}
         </Card>
 
         <Card withBorder padding="lg">

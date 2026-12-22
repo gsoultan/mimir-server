@@ -272,6 +272,7 @@ var Required = map[string]Permission{
 	"/mimir.v1.WorkerService/GetWorker":                 WorkersManage,
 	"/mimir.v1.WorkerService/ReplaceWorkerToken":        WorkersManage,
 	"/mimir.v1.WorkerService/SetWorkerTasks":            WorkersManage,
+	"/mimir.v1.WorkerService/SetWorkerReadData":         WorkersManage,
 	"/mimir.v1.WorkerService/ListWorkerChoices":         ModelsWrite,
 	"/mimir.v1.ModelService/SetModelWorker":             ModelsWrite,
 	"/mimir.v1.WorkerService/CreateWorker":              WorkersManage,

@@ -37,7 +37,7 @@ import (
 )
 
 // countingReader reads with dbsource, as a worker started with
-// -read-data does, and counts its reads.
+// every mimir-server worker does, and counts its reads.
 type countingReader struct{ reads atomic.Int32 }
 
 func (c *countingReader) Read(ctx context.Context, op, driver, dsn, query string, arg []byte, begin func([]string) error, add func([]string) bool) (string, []byte, error) {
@@ -73,6 +73,22 @@ func readingWorker(t *testing.T, own clients, url, name string, r worker.DataRea
 	}
 	t.Cleanup(stop)
 	waitOnline(t, own, id, true)
+	// Reading is off until it is turned on on the worker's page, with no
+	// flag or restart on the worker.
+	got, err := own.workers.GetWorker(context.Background(), connect.NewRequest(&mimirv1.GetWorkerRequest{Id: id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := got.Msg.GetWorker(); !w.GetCanReadData() || w.GetReadData() || w.GetReadsData() {
+		t.Fatalf("a new worker: can %v, set %v, reads %v; want able, off", w.GetCanReadData(), w.GetReadData(), w.GetReadsData())
+	}
+	on, err := own.workers.SetWorkerReadData(context.Background(), connect.NewRequest(&mimirv1.SetWorkerReadDataRequest{Id: id, ReadData: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := on.Msg.GetWorker(); !w.GetReadData() || !w.GetReadsData() {
+		t.Fatalf("turned on: set %v, reads %v", w.GetReadData(), w.GetReadsData())
+	}
 	return id, stop
 }
 
@@ -142,7 +158,16 @@ func TestReadThroughWorker(t *testing.T) {
 	var readA, readB countingReader
 	a, stopA := readingWorker(t, own, srv.URL, "inside-a", &readA)
 	b, _ := readingWorker(t, own, srv.URL, "inside-b", &readB)
-	joinWorker(t, own, srv.URL, "outside") // trains, reads nothing
+	out, _, _ := joinWorker(t, own, srv.URL, "outside") // trains, can't read
+	// Turning reading on for a worker that can't read changes the setting
+	// but not what it does.
+	set0, err := own.workers.SetWorkerReadData(ctx, connect.NewRequest(&mimirv1.SetWorkerReadDataRequest{Id: out, ReadData: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := set0.Msg.GetWorker(); w.GetCanReadData() || w.GetReadsData() || !w.GetReadData() {
+		t.Fatalf("a worker that can't read: can %v, reads %v, set %v", w.GetCanReadData(), w.GetReadsData(), w.GetReadData())
+	}
 
 	choices, err := own.workers.ListWorkerChoices(ctx, connect.NewRequest(&mimirv1.ListWorkerChoicesRequest{}))
 	if err != nil {
@@ -223,6 +248,24 @@ func TestReadThroughWorker(t *testing.T) {
 	}
 	if acc := job.GetHistory()[len(job.GetHistory())-1].GetAccuracy(); acc < 0.95 {
 		t.Fatalf("accuracy %v", acc)
+	}
+
+	// Turned off on its page, a worker stops reading at once while it
+	// stays connected; the other reads.
+	if _, err := own.workers.SetWorkerReadData(ctx, connect.NewRequest(&mimirv1.SetWorkerReadDataRequest{Id: b, ReadData: false})); err != nil {
+		t.Fatal(err)
+	}
+	beforeA, beforeB := readA.reads.Load(), readB.reads.Load()
+	for range 3 {
+		if prev, err = own.conns.PreviewQuery(ctx, connect.NewRequest(&mimirv1.PreviewQueryRequest{ConnectionId: connID, Query: "SELECT * FROM fruit"})); err != nil || prev.Msg.GetRows() != 1200 {
+			t.Fatalf("with a reader off: %v, %v", prev, err)
+		}
+	}
+	if readB.reads.Load() != beforeB || readA.reads.Load()-beforeA != 3 {
+		t.Fatalf("with inside-b off: a read %d, b read %d", readA.reads.Load()-beforeA, readB.reads.Load()-beforeB)
+	}
+	if _, err := own.workers.SetWorkerReadData(ctx, connect.NewRequest(&mimirv1.SetWorkerReadDataRequest{Id: b, ReadData: true})); err != nil {
+		t.Fatal(err)
 	}
 
 	// With one reading worker down, the other reads.

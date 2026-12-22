@@ -34,7 +34,7 @@ type clientStream = *connect.BidiStreamForClient[mimirv1.LinkRequest, mimirv1.Li
 // reader joins p as a worker that reads data, for the test to answer.
 func reader(t *testing.T, p *Pool, id string) (clientStream, <-chan *mimirv1.LinkResponse) {
 	t.Helper()
-	return scriptedWorker(t, p, store.Worker{ID: id, Name: id}, &mimirv1.Hello{Capacity: 1, ReadsData: true})
+	return scriptedWorker(t, p, store.Worker{ID: id, Name: id, ReadData: true}, &mimirv1.Hello{Capacity: 1, ReadsData: true})
 }
 
 // nextRead waits for the read the pool sends down a link.
@@ -257,6 +257,39 @@ func TestReadPicksReaders(t *testing.T) {
 			}
 		default:
 		}
+	}
+}
+
+// A worker that can read but has reading off on its page isn't asked;
+// turned on, it reads at once, and a read waiting for it gets it.
+func TestReadOffOnPage(t *testing.T) {
+	p := testPool()
+	p.ReadWait = 100 * time.Millisecond
+	w, got := scriptedWorker(t, p, store.Worker{ID: "off", Name: "off"}, &mimirv1.Hello{Capacity: 1, ReadsData: true})
+	var c collect
+	if r := within(t, readRows(p, context.Background(), src("off"), &c)); !errors.Is(r.err, ErrNoReader) {
+		t.Fatalf("a worker with reading off was asked: %v", r.err)
+	}
+	select {
+	case m := <-got:
+		if m.GetRead() != nil {
+			t.Fatal("a read went to a worker with reading off")
+		}
+	default:
+	}
+	p.ReadWait = 5 * time.Second
+	res := readRows(p, context.Background(), src("off"), &c)
+	time.Sleep(20 * time.Millisecond) // the read is waiting for a reader
+	p.SetReadData("off", true)
+	task := nextRead(t, got)
+	reply(t, w, &mimirv1.ReadReply{TaskId: task.TaskId, Columns: []string{"a"}, Cells: []string{"1"}, Done: true})
+	if r := within(t, res); r.err != nil || len(c.rows) != 1 {
+		t.Fatalf("turned on: %v, %d rows", r.err, len(c.rows))
+	}
+	p.SetReadData("off", false)
+	p.ReadWait = 100 * time.Millisecond
+	if r := within(t, readRows(p, context.Background(), src("off"), &c)); !errors.Is(r.err, ErrNoReader) {
+		t.Fatalf("turned off again: %v", r.err)
 	}
 }
 

@@ -88,7 +88,7 @@ func realReader(t testing.TB, p *Pool, id string, db worker.DataReader) {
 func realWorker(t testing.TB, p *Pool, id string, db worker.DataReader, handlers map[string]worker.Handler) {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.Handle(mimirv1connect.NewWorkerServiceHandler(linkService{pool: p, worker: store.Worker{ID: id, Name: id}}))
+	mux.Handle(mimirv1connect.NewWorkerServiceHandler(linkService{pool: p, worker: store.Worker{ID: id, Name: id, ReadData: true}}))
 	srv := httptest.NewUnstartedServer(mux)
 	srv.EnableHTTP2 = true
 	srv.Config.Protocols = new(http.Protocols)
@@ -196,7 +196,7 @@ func TestWorkerWithoutReader(t *testing.T) {
 	}
 	p.mu.Unlock()
 	_, err := Reader{p}.Rows(context.Background(), src("w1"), "SELECT", func([]string) error { return nil }, func([]string) bool { return true })
-	if !errors.Is(err, ErrWorkerFailed) || !strings.Contains(err.Error(), "-read-data") {
+	if !errors.Is(err, ErrWorkerFailed) || !strings.Contains(err.Error(), "can't read databases") {
 		t.Fatalf("err = %v", err)
 	}
 }

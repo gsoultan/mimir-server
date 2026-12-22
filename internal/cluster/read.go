@@ -50,7 +50,7 @@ const (
 )
 
 // ErrNoReader is a read whose workers are all away.
-var ErrNoReader = fmt.Errorf("%w: none of the workers that read this database is connected. Start one of them, or check it under Settings → Workers", dbsource.ErrBadQuery)
+var ErrNoReader = fmt.Errorf("%w: none of the workers that read this database is connected with reading turned on. Start one of them, or turn on Read databases on its page under Settings → Workers", dbsource.ErrBadQuery)
 
 // errLost is an attempt whose worker dropped; another may take over.
 var errLost = errors.New("cluster: the reading worker dropped")
@@ -134,7 +134,8 @@ func (p *Pool) read(ctx context.Context, src dbsource.RemoteSource, t *mimirv1.R
 }
 
 // readLink returns the link to read through: of the workers named, the
-// connected ones that read data and weren't tried yet, the one with the
+// connected ones that can read data, are set to on their page, and
+// weren't tried yet, the one with the
 // fewest reads running, earlier names first on a tie. With none it waits
 // up to readWait for one to connect.
 func (p *Pool) readLink(ctx context.Context, workers []string, tried map[*link]bool) (*link, error) {
@@ -147,7 +148,7 @@ func (p *Pool) readLink(ctx context.Context, workers []string, tried map[*link]b
 		bestRank, bestReads := 0, 0
 		for _, l := range p.links {
 			rank := slices.Index(workers, l.worker.ID)
-			if rank < 0 || !l.hello.GetReadsData() || tried[l] {
+			if rank < 0 || !l.hello.GetReadsData() || !l.worker.ReadData || tried[l] {
 				continue
 			}
 			l.mu.Lock()

@@ -20,8 +20,8 @@ import (
 	"github.com/gsoultan/mimir-server/worker"
 )
 
-// dataReader is a worker started with -read-data reading databases on
-// its network for the console.
+// dataReader reads databases on the worker's network for the console,
+// when the worker's page in the console says it may.
 type dataReader struct{}
 
 var _ worker.DataReader = dataReader{}

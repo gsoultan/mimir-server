@@ -649,7 +649,7 @@ func (w *worker) serve(ctx context.Context) error {
 		case *mimirv1.LinkResponse_Read:
 			if w.cfg.Reader == nil {
 				// Only a console that ignored the hello asks: say so.
-				w.send(&mimirv1.LinkRequest{Body: &mimirv1.LinkRequest_ReadReply{ReadReply: &mimirv1.ReadReply{TaskId: b.Read.TaskId, Done: true, Error: "this worker doesn't read data; start it with -read-data"}}})
+				w.send(&mimirv1.LinkRequest{Body: &mimirv1.LinkRequest_ReadReply{ReadReply: &mimirv1.ReadReply{TaskId: b.Read.TaskId, Done: true, Error: "this worker can't read databases: it has no data reader (worker.Config.Reader); update it to a mimir-server worker that reads them"}}})
 				continue
 			}
 			tasks.Go(func() {

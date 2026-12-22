@@ -31,6 +31,9 @@ type Worker struct {
 	// Tasks is the work the console gives the worker, set from its page:
 	// "all", "train" or "serve"; "" leaves it to the worker's own -tasks.
 	Tasks string
+	// ReadData lets the worker read databases on its network for
+	// connections that name it, set from its page; off until turned on.
+	ReadData bool
 }
 
 func (w *Worker) Schema(t *storm.Table) {
@@ -38,4 +41,5 @@ func (w *Worker) Schema(t *storm.Table) {
 	t.Col(&w.CreatedBy).Immutable()
 	t.Col(&w.LastAddress).Default("''")
 	t.Col(&w.Tasks).Default("''")
+	t.Col(&w.ReadData).Default("false")
 }

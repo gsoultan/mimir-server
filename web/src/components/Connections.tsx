@@ -150,13 +150,16 @@ function ReadThrough({ via, onChange }: { via: string[]; onChange: (via: string[
   const { data, isError } = useQuery({ ...listWorkerChoices, retry: false });
   const [workers, setWorkers] = useState(via.length > 0);
   const all = data?.workers ?? [];
-  // Offline workers can't say whether they read data, so they stay
-  // choosable; an online one that doesn't read data can't be picked.
-  const choices = all.filter((w) => w.readsData || !w.online || via.includes(w.id)).map((w) => ({
+  // Workers with reading turned on on their page can be picked, and ones
+  // already picked stay so they can be taken off.
+  const choices = all.filter((w) => w.readData || via.includes(w.id)).map((w) => ({
     value: w.id,
-    label: !w.online ? t("{name} (offline)", { name: w.name }) : w.readsData ? w.name : t("{name} (doesn't read databases)", { name: w.name }),
+    label: !w.readData ? t("{name} (reading is off)", { name: w.name })
+      : !w.online ? t("{name} (offline)", { name: w.name })
+      : w.readsData ? w.name : t("{name} (needs an update to read databases)", { name: w.name }),
   }));
-  const readers = all.filter((w) => w.online && w.readsData).length;
+  const readers = all.filter((w) => w.readsData).length;
+  const turnedOn = all.filter((w) => w.readData).length;
   if (isError && via.length === 0) return null; // can't list workers: connect from here, as before
   return (
     <Stack gap={6}>
@@ -173,7 +176,9 @@ function ReadThrough({ via, onChange }: { via: string[]; onChange: (via: string[
             placeholder={via.length ? undefined : t("Pick one or more")} data={choices} value={via} onChange={onChange} searchable />
           {readers === 0 && (
             <Alert color="yellow" icon={<IconInfoCircle size={16} />} p="xs">
-              <Text size="sm">{t("No connected worker reads databases yet. Start a worker on that network with -read-data, or set MIMIR_WORKER_READ_DATA=true in its worker.env.")}</Text>
+              <Text size="sm">{turnedOn === 0
+                ? t("No worker reads databases yet. Open a worker on that network under Settings → Workers and turn on Read databases on its network.")
+                : t("None of the workers that read databases is connected right now. Reads wait for one to come back.")}</Text>
             </Alert>
           )}
         </>

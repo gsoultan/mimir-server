@@ -30,6 +30,9 @@ service WorkerService {
   // runs only) or "serve" (predictions only). Empty leaves it to the
   // worker's own -tasks flag. It applies at once to a connected worker.
   rpc SetWorkerTasks(SetWorkerTasksRequest) returns (SetWorkerTasksResponse);
+  // SetWorkerReadData turns on or off whether a worker reads databases on
+  // its network for the connections that name it. It applies at once.
+  rpc SetWorkerReadData(SetWorkerReadDataRequest) returns (SetWorkerReadDataResponse);
   // ListWorkerChoices lists the workers a model or training run can be
   // placed on, for anyone who can add models. It leaves out tokens,
   // addresses and who added them.
@@ -101,8 +104,14 @@ message Worker {
   // gpus is how many GPUs it trains one run on together (see Hello.gpus).
   int32 gpus = 25;
   // reads_data says it reads databases for connections that name it
-  // (see Hello.reads_data); false while it is offline.
+  // now: read_data is on, and it is connected and able to.
   bool reads_data = 26;
+  // read_data is the console's choice, from the worker's page: read
+  // databases on its network for the connections that name it.
+  bool read_data = 27;
+  // can_read_data says the connected worker is able to read databases
+  // (Hello.reads_data); false while it is offline.
+  bool can_read_data = 28;
 }
 
 // Stats is how a worker's machine is doing.
@@ -191,6 +200,15 @@ message SetWorkerTasksRequest {
 }
 
 message SetWorkerTasksResponse {
+  Worker worker = 1;
+}
+
+message SetWorkerReadDataRequest {
+  string id = 1;
+  bool read_data = 2;
+}
+
+message SetWorkerReadDataResponse {
   Worker worker = 1;
 }
 
@@ -316,8 +334,9 @@ message Hello {
   // gpus is how many GPUs the worker trains one run on together, each
   // taking a share of every batch; 0 or 1 is one device.
   int32 gpus = 12;
-  // reads_data says the worker reads databases for the console (it was
-  // started with -read-data), for connections the console can't reach.
+  // reads_data says the worker can read databases on its network for
+  // the console (every mimir-server worker can); whether it does is
+  // the console's choice, Worker.read_data.
   bool reads_data = 13;
 }
 
@@ -455,7 +474,7 @@ message CancelTask {
   string task_id = 1;
 }
 
-// ReadTask asks a worker that reads data (Hello.reads_data) to read a
+// ReadTask asks a worker that reads data (Worker.reads_data) to read a
 // database the console can't reach, read-only. op is "rows" (run query
 // and send back its rows), "tables" (list the tables), "explain" (plan
 // query; tables holds the JSON of the tables listed before) or "preview"

@@ -281,11 +281,12 @@ a worker on that network. The worker connects out to the console as
 always, so the network needs outbound internet only, and nothing opens
 a way in.
 
-1. On a machine in that network, start a worker as above with
-   `-read-data` (or `MIMIR_WORKER_READ_DATA=true` in `worker.env`). Its
-   page then says it reads databases on its network. A worker that only
-   reads data can run with `-tasks serve` and get no training runs, or
-   take runs too.
+1. On a machine in that network, start a worker as above. In the
+   console, open it under **Settings → Workers** and turn on **Read
+   databases on its network**. It applies at once, with no restart, and
+   turning it off stops new reads straight away. A worker that only
+   reads data can be set to take predictions only and get no training
+   runs, or take runs too.
 2. Under **Connections**, add the PostgreSQL or MySQL database with the
    address the worker uses (`db.internal:5432`, say), and under **Who
    connects to it** pick **Workers on its network** and the worker. Pick
@@ -309,10 +310,12 @@ soon as the console has what it needs or stops waiting.
 
 Things to know:
 
-- **Only workers started with `-read-data` read.** Anyone who may add
-  connections can point one at any address the worker reaches, so turn
-  it on only on workers meant to reach that network, and give the
-  database a user that can only read.
+- **Only workers with reading turned on read.** It is off for every
+  worker until someone who may manage workers turns it on. Anyone who
+  may add connections can then point one at any address the worker
+  reaches, so turn it on only on workers meant to reach that network,
+  and give the database a user that can only read. A worker older than
+  this version can't read; its page says to update it.
 - **The password goes to the worker.** The console keeps it encrypted
   and sends it over the worker's encrypted link with each read; the
   worker keeps it only while it reads.

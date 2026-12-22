@@ -67,8 +67,14 @@ type Worker struct {
 	// gpus is how many GPUs it trains one run on together (see Hello.gpus).
 	Gpus int32 `protobuf:"varint,25,opt,name=gpus,proto3" json:"gpus,omitempty"`
 	// reads_data says it reads databases for connections that name it
-	// (see Hello.reads_data); false while it is offline.
-	ReadsData     bool `protobuf:"varint,26,opt,name=reads_data,json=readsData,proto3" json:"reads_data,omitempty"`
+	// now: read_data is on, and it is connected and able to.
+	ReadsData bool `protobuf:"varint,26,opt,name=reads_data,json=readsData,proto3" json:"reads_data,omitempty"`
+	// read_data is the console's choice, from the worker's page: read
+	// databases on its network for the connections that name it.
+	ReadData bool `protobuf:"varint,27,opt,name=read_data,json=readData,proto3" json:"read_data,omitempty"`
+	// can_read_data says the connected worker is able to read databases
+	// (Hello.reads_data); false while it is offline.
+	CanReadData   bool `protobuf:"varint,28,opt,name=can_read_data,json=canReadData,proto3" json:"can_read_data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -281,6 +287,20 @@ func (x *Worker) GetGpus() int32 {
 func (x *Worker) GetReadsData() bool {
 	if x != nil {
 		return x.ReadsData
+	}
+	return false
+}
+
+func (x *Worker) GetReadData() bool {
+	if x != nil {
+		return x.ReadData
+	}
+	return false
+}
+
+func (x *Worker) GetCanReadData() bool {
+	if x != nil {
+		return x.CanReadData
 	}
 	return false
 }
@@ -991,6 +1011,102 @@ func (x *SetWorkerTasksResponse) GetWorker() *Worker {
 	return nil
 }
 
+type SetWorkerReadDataRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ReadData      bool                   `protobuf:"varint,2,opt,name=read_data,json=readData,proto3" json:"read_data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetWorkerReadDataRequest) Reset() {
+	*x = SetWorkerReadDataRequest{}
+	mi := &file_mimir_v1_worker_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetWorkerReadDataRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetWorkerReadDataRequest) ProtoMessage() {}
+
+func (x *SetWorkerReadDataRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_worker_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetWorkerReadDataRequest.ProtoReflect.Descriptor instead.
+func (*SetWorkerReadDataRequest) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *SetWorkerReadDataRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SetWorkerReadDataRequest) GetReadData() bool {
+	if x != nil {
+		return x.ReadData
+	}
+	return false
+}
+
+type SetWorkerReadDataResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Worker        *Worker                `protobuf:"bytes,1,opt,name=worker,proto3" json:"worker,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetWorkerReadDataResponse) Reset() {
+	*x = SetWorkerReadDataResponse{}
+	mi := &file_mimir_v1_worker_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetWorkerReadDataResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetWorkerReadDataResponse) ProtoMessage() {}
+
+func (x *SetWorkerReadDataResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mimir_v1_worker_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetWorkerReadDataResponse.ProtoReflect.Descriptor instead.
+func (*SetWorkerReadDataResponse) Descriptor() ([]byte, []int) {
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *SetWorkerReadDataResponse) GetWorker() *Worker {
+	if x != nil {
+		return x.Worker
+	}
+	return nil
+}
+
 type ListWorkerChoicesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -999,7 +1115,7 @@ type ListWorkerChoicesRequest struct {
 
 func (x *ListWorkerChoicesRequest) Reset() {
 	*x = ListWorkerChoicesRequest{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[11]
+	mi := &file_mimir_v1_worker_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1011,7 +1127,7 @@ func (x *ListWorkerChoicesRequest) String() string {
 func (*ListWorkerChoicesRequest) ProtoMessage() {}
 
 func (x *ListWorkerChoicesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[11]
+	mi := &file_mimir_v1_worker_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1024,7 +1140,7 @@ func (x *ListWorkerChoicesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkerChoicesRequest.ProtoReflect.Descriptor instead.
 func (*ListWorkerChoicesRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{11}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{13}
 }
 
 type ListWorkerChoicesResponse struct {
@@ -1036,7 +1152,7 @@ type ListWorkerChoicesResponse struct {
 
 func (x *ListWorkerChoicesResponse) Reset() {
 	*x = ListWorkerChoicesResponse{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[12]
+	mi := &file_mimir_v1_worker_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1048,7 +1164,7 @@ func (x *ListWorkerChoicesResponse) String() string {
 func (*ListWorkerChoicesResponse) ProtoMessage() {}
 
 func (x *ListWorkerChoicesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[12]
+	mi := &file_mimir_v1_worker_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1061,7 +1177,7 @@ func (x *ListWorkerChoicesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkerChoicesResponse.ProtoReflect.Descriptor instead.
 func (*ListWorkerChoicesResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{12}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ListWorkerChoicesResponse) GetWorkers() []*Worker {
@@ -1079,7 +1195,7 @@ type ListWorkersRequest struct {
 
 func (x *ListWorkersRequest) Reset() {
 	*x = ListWorkersRequest{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[13]
+	mi := &file_mimir_v1_worker_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1091,7 +1207,7 @@ func (x *ListWorkersRequest) String() string {
 func (*ListWorkersRequest) ProtoMessage() {}
 
 func (x *ListWorkersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[13]
+	mi := &file_mimir_v1_worker_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1104,7 +1220,7 @@ func (x *ListWorkersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkersRequest.ProtoReflect.Descriptor instead.
 func (*ListWorkersRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{13}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{15}
 }
 
 type ListWorkersResponse struct {
@@ -1119,7 +1235,7 @@ type ListWorkersResponse struct {
 
 func (x *ListWorkersResponse) Reset() {
 	*x = ListWorkersResponse{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[14]
+	mi := &file_mimir_v1_worker_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1131,7 +1247,7 @@ func (x *ListWorkersResponse) String() string {
 func (*ListWorkersResponse) ProtoMessage() {}
 
 func (x *ListWorkersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[14]
+	mi := &file_mimir_v1_worker_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1144,7 +1260,7 @@ func (x *ListWorkersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkersResponse.ProtoReflect.Descriptor instead.
 func (*ListWorkersResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{14}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListWorkersResponse) GetWorkers() []*Worker {
@@ -1170,7 +1286,7 @@ type CreateWorkerRequest struct {
 
 func (x *CreateWorkerRequest) Reset() {
 	*x = CreateWorkerRequest{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[15]
+	mi := &file_mimir_v1_worker_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1182,7 +1298,7 @@ func (x *CreateWorkerRequest) String() string {
 func (*CreateWorkerRequest) ProtoMessage() {}
 
 func (x *CreateWorkerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[15]
+	mi := &file_mimir_v1_worker_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1195,7 +1311,7 @@ func (x *CreateWorkerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateWorkerRequest.ProtoReflect.Descriptor instead.
 func (*CreateWorkerRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{15}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *CreateWorkerRequest) GetName() string {
@@ -1217,7 +1333,7 @@ type CreateWorkerResponse struct {
 
 func (x *CreateWorkerResponse) Reset() {
 	*x = CreateWorkerResponse{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[16]
+	mi := &file_mimir_v1_worker_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1229,7 +1345,7 @@ func (x *CreateWorkerResponse) String() string {
 func (*CreateWorkerResponse) ProtoMessage() {}
 
 func (x *CreateWorkerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[16]
+	mi := &file_mimir_v1_worker_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1242,7 +1358,7 @@ func (x *CreateWorkerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateWorkerResponse.ProtoReflect.Descriptor instead.
 func (*CreateWorkerResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{16}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *CreateWorkerResponse) GetWorker() *Worker {
@@ -1268,7 +1384,7 @@ type DeleteWorkerRequest struct {
 
 func (x *DeleteWorkerRequest) Reset() {
 	*x = DeleteWorkerRequest{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[17]
+	mi := &file_mimir_v1_worker_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1280,7 +1396,7 @@ func (x *DeleteWorkerRequest) String() string {
 func (*DeleteWorkerRequest) ProtoMessage() {}
 
 func (x *DeleteWorkerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[17]
+	mi := &file_mimir_v1_worker_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1293,7 +1409,7 @@ func (x *DeleteWorkerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteWorkerRequest.ProtoReflect.Descriptor instead.
 func (*DeleteWorkerRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{17}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *DeleteWorkerRequest) GetId() string {
@@ -1311,7 +1427,7 @@ type DeleteWorkerResponse struct {
 
 func (x *DeleteWorkerResponse) Reset() {
 	*x = DeleteWorkerResponse{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[18]
+	mi := &file_mimir_v1_worker_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1323,7 +1439,7 @@ func (x *DeleteWorkerResponse) String() string {
 func (*DeleteWorkerResponse) ProtoMessage() {}
 
 func (x *DeleteWorkerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[18]
+	mi := &file_mimir_v1_worker_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1336,7 +1452,7 @@ func (x *DeleteWorkerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteWorkerResponse.ProtoReflect.Descriptor instead.
 func (*DeleteWorkerResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{18}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{20}
 }
 
 // LinkRequest is what a worker sends on its link.
@@ -1360,7 +1476,7 @@ type LinkRequest struct {
 
 func (x *LinkRequest) Reset() {
 	*x = LinkRequest{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[19]
+	mi := &file_mimir_v1_worker_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1372,7 +1488,7 @@ func (x *LinkRequest) String() string {
 func (*LinkRequest) ProtoMessage() {}
 
 func (x *LinkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[19]
+	mi := &file_mimir_v1_worker_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1385,7 +1501,7 @@ func (x *LinkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkRequest.ProtoReflect.Descriptor instead.
 func (*LinkRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{19}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *LinkRequest) GetBody() isLinkRequest_Body {
@@ -1555,7 +1671,7 @@ type LinkResponse struct {
 
 func (x *LinkResponse) Reset() {
 	*x = LinkResponse{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[20]
+	mi := &file_mimir_v1_worker_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1567,7 +1683,7 @@ func (x *LinkResponse) String() string {
 func (*LinkResponse) ProtoMessage() {}
 
 func (x *LinkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[20]
+	mi := &file_mimir_v1_worker_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1580,7 +1696,7 @@ func (x *LinkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkResponse.ProtoReflect.Descriptor instead.
 func (*LinkResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{20}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *LinkResponse) GetBody() isLinkResponse_Body {
@@ -1746,7 +1862,7 @@ type LoadTask struct {
 
 func (x *LoadTask) Reset() {
 	*x = LoadTask{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[21]
+	mi := &file_mimir_v1_worker_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1758,7 +1874,7 @@ func (x *LoadTask) String() string {
 func (*LoadTask) ProtoMessage() {}
 
 func (x *LoadTask) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[21]
+	mi := &file_mimir_v1_worker_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1771,7 +1887,7 @@ func (x *LoadTask) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadTask.ProtoReflect.Descriptor instead.
 func (*LoadTask) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{21}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *LoadTask) GetTaskId() string {
@@ -1820,7 +1936,7 @@ type LoadResult struct {
 
 func (x *LoadResult) Reset() {
 	*x = LoadResult{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[22]
+	mi := &file_mimir_v1_worker_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1832,7 +1948,7 @@ func (x *LoadResult) String() string {
 func (*LoadResult) ProtoMessage() {}
 
 func (x *LoadResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[22]
+	mi := &file_mimir_v1_worker_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1845,7 +1961,7 @@ func (x *LoadResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadResult.ProtoReflect.Descriptor instead.
 func (*LoadResult) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{22}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *LoadResult) GetTaskId() string {
@@ -1874,7 +1990,7 @@ type ForgetModel struct {
 
 func (x *ForgetModel) Reset() {
 	*x = ForgetModel{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[23]
+	mi := &file_mimir_v1_worker_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1886,7 +2002,7 @@ func (x *ForgetModel) String() string {
 func (*ForgetModel) ProtoMessage() {}
 
 func (x *ForgetModel) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[23]
+	mi := &file_mimir_v1_worker_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1899,7 +2015,7 @@ func (x *ForgetModel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgetModel.ProtoReflect.Descriptor instead.
 func (*ForgetModel) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{23}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ForgetModel) GetModelId() string {
@@ -1919,7 +2035,7 @@ type Challenge struct {
 
 func (x *Challenge) Reset() {
 	*x = Challenge{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[24]
+	mi := &file_mimir_v1_worker_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1931,7 +2047,7 @@ func (x *Challenge) String() string {
 func (*Challenge) ProtoMessage() {}
 
 func (x *Challenge) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[24]
+	mi := &file_mimir_v1_worker_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1944,7 +2060,7 @@ func (x *Challenge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Challenge.ProtoReflect.Descriptor instead.
 func (*Challenge) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{24}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Challenge) GetNonce() []byte {
@@ -1965,7 +2081,7 @@ type Proof struct {
 
 func (x *Proof) Reset() {
 	*x = Proof{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[25]
+	mi := &file_mimir_v1_worker_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1977,7 +2093,7 @@ func (x *Proof) String() string {
 func (*Proof) ProtoMessage() {}
 
 func (x *Proof) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[25]
+	mi := &file_mimir_v1_worker_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1990,7 +2106,7 @@ func (x *Proof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Proof.ProtoReflect.Descriptor instead.
 func (*Proof) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{25}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Proof) GetSignature() []byte {
@@ -2025,8 +2141,9 @@ type Hello struct {
 	// gpus is how many GPUs the worker trains one run on together, each
 	// taking a share of every batch; 0 or 1 is one device.
 	Gpus int32 `protobuf:"varint,12,opt,name=gpus,proto3" json:"gpus,omitempty"`
-	// reads_data says the worker reads databases for the console (it was
-	// started with -read-data), for connections the console can't reach.
+	// reads_data says the worker can read databases on its network for
+	// the console (every mimir-server worker can); whether it does is
+	// the console's choice, Worker.read_data.
 	ReadsData     bool `protobuf:"varint,13,opt,name=reads_data,json=readsData,proto3" json:"reads_data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2034,7 +2151,7 @@ type Hello struct {
 
 func (x *Hello) Reset() {
 	*x = Hello{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[26]
+	mi := &file_mimir_v1_worker_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2046,7 +2163,7 @@ func (x *Hello) String() string {
 func (*Hello) ProtoMessage() {}
 
 func (x *Hello) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[26]
+	mi := &file_mimir_v1_worker_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2059,7 +2176,7 @@ func (x *Hello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hello.ProtoReflect.Descriptor instead.
 func (*Hello) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{26}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Hello) GetDevice() string {
@@ -2163,7 +2280,7 @@ type Heartbeat struct {
 
 func (x *Heartbeat) Reset() {
 	*x = Heartbeat{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[27]
+	mi := &file_mimir_v1_worker_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2175,7 +2292,7 @@ func (x *Heartbeat) String() string {
 func (*Heartbeat) ProtoMessage() {}
 
 func (x *Heartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[27]
+	mi := &file_mimir_v1_worker_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2188,7 +2305,7 @@ func (x *Heartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
 func (*Heartbeat) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{27}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *Heartbeat) GetStats() *Stats {
@@ -2211,7 +2328,7 @@ type Welcome struct {
 
 func (x *Welcome) Reset() {
 	*x = Welcome{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[28]
+	mi := &file_mimir_v1_worker_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2223,7 +2340,7 @@ func (x *Welcome) String() string {
 func (*Welcome) ProtoMessage() {}
 
 func (x *Welcome) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[28]
+	mi := &file_mimir_v1_worker_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2236,7 +2353,7 @@ func (x *Welcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Welcome.ProtoReflect.Descriptor instead.
 func (*Welcome) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{28}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Welcome) GetWorkerId() string {
@@ -2273,7 +2390,7 @@ type ModelSpec struct {
 
 func (x *ModelSpec) Reset() {
 	*x = ModelSpec{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[29]
+	mi := &file_mimir_v1_worker_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2285,7 +2402,7 @@ func (x *ModelSpec) String() string {
 func (*ModelSpec) ProtoMessage() {}
 
 func (x *ModelSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[29]
+	mi := &file_mimir_v1_worker_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2298,7 +2415,7 @@ func (x *ModelSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelSpec.ProtoReflect.Descriptor instead.
 func (*ModelSpec) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{29}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ModelSpec) GetInputShape() []int64 {
@@ -2348,7 +2465,7 @@ type PredictTask struct {
 
 func (x *PredictTask) Reset() {
 	*x = PredictTask{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[30]
+	mi := &file_mimir_v1_worker_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2360,7 +2477,7 @@ func (x *PredictTask) String() string {
 func (*PredictTask) ProtoMessage() {}
 
 func (x *PredictTask) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[30]
+	mi := &file_mimir_v1_worker_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2373,7 +2490,7 @@ func (x *PredictTask) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PredictTask.ProtoReflect.Descriptor instead.
 func (*PredictTask) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{30}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *PredictTask) GetTaskId() string {
@@ -2439,7 +2556,7 @@ type PredictResult struct {
 
 func (x *PredictResult) Reset() {
 	*x = PredictResult{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[31]
+	mi := &file_mimir_v1_worker_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2451,7 +2568,7 @@ func (x *PredictResult) String() string {
 func (*PredictResult) ProtoMessage() {}
 
 func (x *PredictResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[31]
+	mi := &file_mimir_v1_worker_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2464,7 +2581,7 @@ func (x *PredictResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PredictResult.ProtoReflect.Descriptor instead.
 func (*PredictResult) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{31}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *PredictResult) GetTaskId() string {
@@ -2548,7 +2665,7 @@ type TrainTask struct {
 
 func (x *TrainTask) Reset() {
 	*x = TrainTask{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[32]
+	mi := &file_mimir_v1_worker_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2560,7 +2677,7 @@ func (x *TrainTask) String() string {
 func (*TrainTask) ProtoMessage() {}
 
 func (x *TrainTask) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[32]
+	mi := &file_mimir_v1_worker_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2573,7 +2690,7 @@ func (x *TrainTask) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TrainTask.ProtoReflect.Descriptor instead.
 func (*TrainTask) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{32}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *TrainTask) GetTaskId() string {
@@ -2717,7 +2834,7 @@ type GroupShare struct {
 
 func (x *GroupShare) Reset() {
 	*x = GroupShare{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[33]
+	mi := &file_mimir_v1_worker_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2729,7 +2846,7 @@ func (x *GroupShare) String() string {
 func (*GroupShare) ProtoMessage() {}
 
 func (x *GroupShare) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[33]
+	mi := &file_mimir_v1_worker_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2742,7 +2859,7 @@ func (x *GroupShare) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupShare.ProtoReflect.Descriptor instead.
 func (*GroupShare) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{33}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *GroupShare) GetTaskId() string {
@@ -2785,7 +2902,7 @@ type GroupMean struct {
 
 func (x *GroupMean) Reset() {
 	*x = GroupMean{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[34]
+	mi := &file_mimir_v1_worker_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2797,7 +2914,7 @@ func (x *GroupMean) String() string {
 func (*GroupMean) ProtoMessage() {}
 
 func (x *GroupMean) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[34]
+	mi := &file_mimir_v1_worker_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2810,7 +2927,7 @@ func (x *GroupMean) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupMean.ProtoReflect.Descriptor instead.
 func (*GroupMean) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{34}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *GroupMean) GetTaskId() string {
@@ -2847,7 +2964,7 @@ type TrainProgress struct {
 
 func (x *TrainProgress) Reset() {
 	*x = TrainProgress{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[35]
+	mi := &file_mimir_v1_worker_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2859,7 +2976,7 @@ func (x *TrainProgress) String() string {
 func (*TrainProgress) ProtoMessage() {}
 
 func (x *TrainProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[35]
+	mi := &file_mimir_v1_worker_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2872,7 +2989,7 @@ func (x *TrainProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TrainProgress.ProtoReflect.Descriptor instead.
 func (*TrainProgress) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{35}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *TrainProgress) GetTaskId() string {
@@ -2935,7 +3052,7 @@ type TrainResult struct {
 
 func (x *TrainResult) Reset() {
 	*x = TrainResult{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[36]
+	mi := &file_mimir_v1_worker_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2947,7 +3064,7 @@ func (x *TrainResult) String() string {
 func (*TrainResult) ProtoMessage() {}
 
 func (x *TrainResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[36]
+	mi := &file_mimir_v1_worker_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2960,7 +3077,7 @@ func (x *TrainResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TrainResult.ProtoReflect.Descriptor instead.
 func (*TrainResult) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{36}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *TrainResult) GetTaskId() string {
@@ -3042,7 +3159,7 @@ type CancelTask struct {
 
 func (x *CancelTask) Reset() {
 	*x = CancelTask{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[37]
+	mi := &file_mimir_v1_worker_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3054,7 +3171,7 @@ func (x *CancelTask) String() string {
 func (*CancelTask) ProtoMessage() {}
 
 func (x *CancelTask) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[37]
+	mi := &file_mimir_v1_worker_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3067,7 +3184,7 @@ func (x *CancelTask) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelTask.ProtoReflect.Descriptor instead.
 func (*CancelTask) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{37}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *CancelTask) GetTaskId() string {
@@ -3077,7 +3194,7 @@ func (x *CancelTask) GetTaskId() string {
 	return ""
 }
 
-// ReadTask asks a worker that reads data (Hello.reads_data) to read a
+// ReadTask asks a worker that reads data (Worker.reads_data) to read a
 // database the console can't reach, read-only. op is "rows" (run query
 // and send back its rows), "tables" (list the tables), "explain" (plan
 // query; tables holds the JSON of the tables listed before) or "preview"
@@ -3098,7 +3215,7 @@ type ReadTask struct {
 
 func (x *ReadTask) Reset() {
 	*x = ReadTask{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[38]
+	mi := &file_mimir_v1_worker_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3110,7 +3227,7 @@ func (x *ReadTask) String() string {
 func (*ReadTask) ProtoMessage() {}
 
 func (x *ReadTask) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[38]
+	mi := &file_mimir_v1_worker_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3123,7 +3240,7 @@ func (x *ReadTask) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadTask.ProtoReflect.Descriptor instead.
 func (*ReadTask) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{38}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ReadTask) GetTaskId() string {
@@ -3192,7 +3309,7 @@ type ReadReply struct {
 
 func (x *ReadReply) Reset() {
 	*x = ReadReply{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[39]
+	mi := &file_mimir_v1_worker_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3204,7 +3321,7 @@ func (x *ReadReply) String() string {
 func (*ReadReply) ProtoMessage() {}
 
 func (x *ReadReply) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[39]
+	mi := &file_mimir_v1_worker_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3217,7 +3334,7 @@ func (x *ReadReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadReply.ProtoReflect.Descriptor instead.
 func (*ReadReply) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{39}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ReadReply) GetTaskId() string {
@@ -3334,7 +3451,7 @@ type CloudGpu struct {
 
 func (x *CloudGpu) Reset() {
 	*x = CloudGpu{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[40]
+	mi := &file_mimir_v1_worker_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3346,7 +3463,7 @@ func (x *CloudGpu) String() string {
 func (*CloudGpu) ProtoMessage() {}
 
 func (x *CloudGpu) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[40]
+	mi := &file_mimir_v1_worker_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3359,7 +3476,7 @@ func (x *CloudGpu) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloudGpu.ProtoReflect.Descriptor instead.
 func (*CloudGpu) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{40}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *CloudGpu) GetEnabled() bool {
@@ -3503,7 +3620,7 @@ type GetCloudGpuRequest struct {
 
 func (x *GetCloudGpuRequest) Reset() {
 	*x = GetCloudGpuRequest{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[41]
+	mi := &file_mimir_v1_worker_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3515,7 +3632,7 @@ func (x *GetCloudGpuRequest) String() string {
 func (*GetCloudGpuRequest) ProtoMessage() {}
 
 func (x *GetCloudGpuRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[41]
+	mi := &file_mimir_v1_worker_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3528,7 +3645,7 @@ func (x *GetCloudGpuRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCloudGpuRequest.ProtoReflect.Descriptor instead.
 func (*GetCloudGpuRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{41}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{43}
 }
 
 type GetCloudGpuResponse struct {
@@ -3542,7 +3659,7 @@ type GetCloudGpuResponse struct {
 
 func (x *GetCloudGpuResponse) Reset() {
 	*x = GetCloudGpuResponse{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[42]
+	mi := &file_mimir_v1_worker_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3554,7 +3671,7 @@ func (x *GetCloudGpuResponse) String() string {
 func (*GetCloudGpuResponse) ProtoMessage() {}
 
 func (x *GetCloudGpuResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[42]
+	mi := &file_mimir_v1_worker_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3567,7 +3684,7 @@ func (x *GetCloudGpuResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCloudGpuResponse.ProtoReflect.Descriptor instead.
 func (*GetCloudGpuResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{42}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *GetCloudGpuResponse) GetCloudGpu() *CloudGpu {
@@ -3602,7 +3719,7 @@ type CloudGpuProvider struct {
 
 func (x *CloudGpuProvider) Reset() {
 	*x = CloudGpuProvider{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[43]
+	mi := &file_mimir_v1_worker_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3614,7 +3731,7 @@ func (x *CloudGpuProvider) String() string {
 func (*CloudGpuProvider) ProtoMessage() {}
 
 func (x *CloudGpuProvider) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[43]
+	mi := &file_mimir_v1_worker_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3627,7 +3744,7 @@ func (x *CloudGpuProvider) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloudGpuProvider.ProtoReflect.Descriptor instead.
 func (*CloudGpuProvider) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{43}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *CloudGpuProvider) GetId() string {
@@ -3682,7 +3799,7 @@ type CloudGpuChoice struct {
 
 func (x *CloudGpuChoice) Reset() {
 	*x = CloudGpuChoice{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[44]
+	mi := &file_mimir_v1_worker_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3694,7 +3811,7 @@ func (x *CloudGpuChoice) String() string {
 func (*CloudGpuChoice) ProtoMessage() {}
 
 func (x *CloudGpuChoice) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[44]
+	mi := &file_mimir_v1_worker_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3707,7 +3824,7 @@ func (x *CloudGpuChoice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloudGpuChoice.ProtoReflect.Descriptor instead.
 func (*CloudGpuChoice) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{44}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *CloudGpuChoice) GetId() string {
@@ -3748,7 +3865,7 @@ type UpdateCloudGpuRequest struct {
 
 func (x *UpdateCloudGpuRequest) Reset() {
 	*x = UpdateCloudGpuRequest{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[45]
+	mi := &file_mimir_v1_worker_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3760,7 +3877,7 @@ func (x *UpdateCloudGpuRequest) String() string {
 func (*UpdateCloudGpuRequest) ProtoMessage() {}
 
 func (x *UpdateCloudGpuRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[45]
+	mi := &file_mimir_v1_worker_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3773,7 +3890,7 @@ func (x *UpdateCloudGpuRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateCloudGpuRequest.ProtoReflect.Descriptor instead.
 func (*UpdateCloudGpuRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{45}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *UpdateCloudGpuRequest) GetEnabled() bool {
@@ -3876,7 +3993,7 @@ type UpdateCloudGpuResponse struct {
 
 func (x *UpdateCloudGpuResponse) Reset() {
 	*x = UpdateCloudGpuResponse{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[46]
+	mi := &file_mimir_v1_worker_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3888,7 +4005,7 @@ func (x *UpdateCloudGpuResponse) String() string {
 func (*UpdateCloudGpuResponse) ProtoMessage() {}
 
 func (x *UpdateCloudGpuResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[46]
+	mi := &file_mimir_v1_worker_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3901,7 +4018,7 @@ func (x *UpdateCloudGpuResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateCloudGpuResponse.ProtoReflect.Descriptor instead.
 func (*UpdateCloudGpuResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{46}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *UpdateCloudGpuResponse) GetCloudGpu() *CloudGpu {
@@ -3919,7 +4036,7 @@ type StopCloudGpuRequest struct {
 
 func (x *StopCloudGpuRequest) Reset() {
 	*x = StopCloudGpuRequest{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[47]
+	mi := &file_mimir_v1_worker_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3931,7 +4048,7 @@ func (x *StopCloudGpuRequest) String() string {
 func (*StopCloudGpuRequest) ProtoMessage() {}
 
 func (x *StopCloudGpuRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[47]
+	mi := &file_mimir_v1_worker_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3944,7 +4061,7 @@ func (x *StopCloudGpuRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopCloudGpuRequest.ProtoReflect.Descriptor instead.
 func (*StopCloudGpuRequest) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{47}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{49}
 }
 
 type StopCloudGpuResponse struct {
@@ -3956,7 +4073,7 @@ type StopCloudGpuResponse struct {
 
 func (x *StopCloudGpuResponse) Reset() {
 	*x = StopCloudGpuResponse{}
-	mi := &file_mimir_v1_worker_proto_msgTypes[48]
+	mi := &file_mimir_v1_worker_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3968,7 +4085,7 @@ func (x *StopCloudGpuResponse) String() string {
 func (*StopCloudGpuResponse) ProtoMessage() {}
 
 func (x *StopCloudGpuResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mimir_v1_worker_proto_msgTypes[48]
+	mi := &file_mimir_v1_worker_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3981,7 +4098,7 @@ func (x *StopCloudGpuResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopCloudGpuResponse.ProtoReflect.Descriptor instead.
 func (*StopCloudGpuResponse) Descriptor() ([]byte, []int) {
-	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{48}
+	return file_mimir_v1_worker_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *StopCloudGpuResponse) GetCloudGpu() *CloudGpu {
@@ -3995,7 +4112,7 @@ var File_mimir_v1_worker_proto protoreflect.FileDescriptor
 
 const file_mimir_v1_worker_proto_rawDesc = "" +
 	"\n" +
-	"\x15mimir/v1/worker.proto\x12\bmimir.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14mimir/v1/model.proto\x1a\x17mimir/v1/training.proto\"\xb6\x06\n" +
+	"\x15mimir/v1/worker.proto\x12\bmimir.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14mimir/v1/model.proto\x1a\x17mimir/v1/training.proto\"\xf7\x06\n" +
 	"\x06Worker\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -4027,7 +4144,9 @@ const file_mimir_v1_worker_proto_rawDesc = "" +
 	"\x05tasks\x18\x18 \x01(\tR\x05tasks\x12\x12\n" +
 	"\x04gpus\x18\x19 \x01(\x05R\x04gpus\x12\x1d\n" +
 	"\n" +
-	"reads_data\x18\x1a \x01(\bR\treadsData\"\xf7\x02\n" +
+	"reads_data\x18\x1a \x01(\bR\treadsData\x12\x1b\n" +
+	"\tread_data\x18\x1b \x01(\bR\breadData\x12\"\n" +
+	"\rcan_read_data\x18\x1c \x01(\bR\vcanReadData\"\xf7\x02\n" +
 	"\x05Stats\x12\x1f\n" +
 	"\vcpu_percent\x18\x01 \x01(\x01R\n" +
 	"cpuPercent\x12*\n" +
@@ -4084,6 +4203,11 @@ const file_mimir_v1_worker_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05tasks\x18\x02 \x01(\tR\x05tasks\"B\n" +
 	"\x16SetWorkerTasksResponse\x12(\n" +
+	"\x06worker\x18\x01 \x01(\v2\x10.mimir.v1.WorkerR\x06worker\"G\n" +
+	"\x18SetWorkerReadDataRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
+	"\tread_data\x18\x02 \x01(\bR\breadData\"E\n" +
+	"\x19SetWorkerReadDataResponse\x12(\n" +
 	"\x06worker\x18\x01 \x01(\v2\x10.mimir.v1.WorkerR\x06worker\"\x1a\n" +
 	"\x18ListWorkerChoicesRequest\"G\n" +
 	"\x19ListWorkerChoicesResponse\x12*\n" +
@@ -4325,14 +4449,15 @@ const file_mimir_v1_worker_proto_rawDesc = "" +
 	"\tcloud_gpu\x18\x01 \x01(\v2\x12.mimir.v1.CloudGpuR\bcloudGpu\"\x15\n" +
 	"\x13StopCloudGpuRequest\"G\n" +
 	"\x14StopCloudGpuResponse\x12/\n" +
-	"\tcloud_gpu\x18\x01 \x01(\v2\x12.mimir.v1.CloudGpuR\bcloudGpu2\x92\a\n" +
+	"\tcloud_gpu\x18\x01 \x01(\v2\x12.mimir.v1.CloudGpuR\bcloudGpu2\xf0\a\n" +
 	"\rWorkerService\x12O\n" +
 	"\vListWorkers\x12\x1c.mimir.v1.ListWorkersRequest\x1a\x1d.mimir.v1.ListWorkersResponse\"\x03\x90\x02\x01\x12M\n" +
 	"\fCreateWorker\x12\x1d.mimir.v1.CreateWorkerRequest\x1a\x1e.mimir.v1.CreateWorkerResponse\x12M\n" +
 	"\fDeleteWorker\x12\x1d.mimir.v1.DeleteWorkerRequest\x1a\x1e.mimir.v1.DeleteWorkerResponse\x12I\n" +
 	"\tGetWorker\x12\x1a.mimir.v1.GetWorkerRequest\x1a\x1b.mimir.v1.GetWorkerResponse\"\x03\x90\x02\x01\x12_\n" +
 	"\x12ReplaceWorkerToken\x12#.mimir.v1.ReplaceWorkerTokenRequest\x1a$.mimir.v1.ReplaceWorkerTokenResponse\x12S\n" +
-	"\x0eSetWorkerTasks\x12\x1f.mimir.v1.SetWorkerTasksRequest\x1a .mimir.v1.SetWorkerTasksResponse\x12a\n" +
+	"\x0eSetWorkerTasks\x12\x1f.mimir.v1.SetWorkerTasksRequest\x1a .mimir.v1.SetWorkerTasksResponse\x12\\\n" +
+	"\x11SetWorkerReadData\x12\".mimir.v1.SetWorkerReadDataRequest\x1a#.mimir.v1.SetWorkerReadDataResponse\x12a\n" +
 	"\x11ListWorkerChoices\x12\".mimir.v1.ListWorkerChoicesRequest\x1a#.mimir.v1.ListWorkerChoicesResponse\"\x03\x90\x02\x01\x129\n" +
 	"\x04Link\x12\x15.mimir.v1.LinkRequest\x1a\x16.mimir.v1.LinkResponse(\x010\x01\x12O\n" +
 	"\vGetCloudGpu\x12\x1c.mimir.v1.GetCloudGpuRequest\x1a\x1d.mimir.v1.GetCloudGpuResponse\"\x03\x90\x02\x01\x12S\n" +
@@ -4351,7 +4476,7 @@ func file_mimir_v1_worker_proto_rawDescGZIP() []byte {
 	return file_mimir_v1_worker_proto_rawDescData
 }
 
-var file_mimir_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
+var file_mimir_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
 var file_mimir_v1_worker_proto_goTypes = []any{
 	(*Worker)(nil),                     // 0: mimir.v1.Worker
 	(*Stats)(nil),                      // 1: mimir.v1.Stats
@@ -4364,61 +4489,63 @@ var file_mimir_v1_worker_proto_goTypes = []any{
 	(*ReplaceWorkerTokenResponse)(nil), // 8: mimir.v1.ReplaceWorkerTokenResponse
 	(*SetWorkerTasksRequest)(nil),      // 9: mimir.v1.SetWorkerTasksRequest
 	(*SetWorkerTasksResponse)(nil),     // 10: mimir.v1.SetWorkerTasksResponse
-	(*ListWorkerChoicesRequest)(nil),   // 11: mimir.v1.ListWorkerChoicesRequest
-	(*ListWorkerChoicesResponse)(nil),  // 12: mimir.v1.ListWorkerChoicesResponse
-	(*ListWorkersRequest)(nil),         // 13: mimir.v1.ListWorkersRequest
-	(*ListWorkersResponse)(nil),        // 14: mimir.v1.ListWorkersResponse
-	(*CreateWorkerRequest)(nil),        // 15: mimir.v1.CreateWorkerRequest
-	(*CreateWorkerResponse)(nil),       // 16: mimir.v1.CreateWorkerResponse
-	(*DeleteWorkerRequest)(nil),        // 17: mimir.v1.DeleteWorkerRequest
-	(*DeleteWorkerResponse)(nil),       // 18: mimir.v1.DeleteWorkerResponse
-	(*LinkRequest)(nil),                // 19: mimir.v1.LinkRequest
-	(*LinkResponse)(nil),               // 20: mimir.v1.LinkResponse
-	(*LoadTask)(nil),                   // 21: mimir.v1.LoadTask
-	(*LoadResult)(nil),                 // 22: mimir.v1.LoadResult
-	(*ForgetModel)(nil),                // 23: mimir.v1.ForgetModel
-	(*Challenge)(nil),                  // 24: mimir.v1.Challenge
-	(*Proof)(nil),                      // 25: mimir.v1.Proof
-	(*Hello)(nil),                      // 26: mimir.v1.Hello
-	(*Heartbeat)(nil),                  // 27: mimir.v1.Heartbeat
-	(*Welcome)(nil),                    // 28: mimir.v1.Welcome
-	(*ModelSpec)(nil),                  // 29: mimir.v1.ModelSpec
-	(*PredictTask)(nil),                // 30: mimir.v1.PredictTask
-	(*PredictResult)(nil),              // 31: mimir.v1.PredictResult
-	(*TrainTask)(nil),                  // 32: mimir.v1.TrainTask
-	(*GroupShare)(nil),                 // 33: mimir.v1.GroupShare
-	(*GroupMean)(nil),                  // 34: mimir.v1.GroupMean
-	(*TrainProgress)(nil),              // 35: mimir.v1.TrainProgress
-	(*TrainResult)(nil),                // 36: mimir.v1.TrainResult
-	(*CancelTask)(nil),                 // 37: mimir.v1.CancelTask
-	(*ReadTask)(nil),                   // 38: mimir.v1.ReadTask
-	(*ReadReply)(nil),                  // 39: mimir.v1.ReadReply
-	(*CloudGpu)(nil),                   // 40: mimir.v1.CloudGpu
-	(*GetCloudGpuRequest)(nil),         // 41: mimir.v1.GetCloudGpuRequest
-	(*GetCloudGpuResponse)(nil),        // 42: mimir.v1.GetCloudGpuResponse
-	(*CloudGpuProvider)(nil),           // 43: mimir.v1.CloudGpuProvider
-	(*CloudGpuChoice)(nil),             // 44: mimir.v1.CloudGpuChoice
-	(*UpdateCloudGpuRequest)(nil),      // 45: mimir.v1.UpdateCloudGpuRequest
-	(*UpdateCloudGpuResponse)(nil),     // 46: mimir.v1.UpdateCloudGpuResponse
-	(*StopCloudGpuRequest)(nil),        // 47: mimir.v1.StopCloudGpuRequest
-	(*StopCloudGpuResponse)(nil),       // 48: mimir.v1.StopCloudGpuResponse
-	nil,                                // 49: mimir.v1.PredictTask.TraceEntry
-	nil,                                // 50: mimir.v1.TrainTask.TraceEntry
-	(*timestamppb.Timestamp)(nil),      // 51: google.protobuf.Timestamp
-	(*Column)(nil),                     // 52: mimir.v1.Column
-	(*Tensor)(nil),                     // 53: mimir.v1.Tensor
-	(*TrainingSettings)(nil),           // 54: mimir.v1.TrainingSettings
-	(DatasetKind)(0),                   // 55: mimir.v1.DatasetKind
-	(*EpochResult)(nil),                // 56: mimir.v1.EpochResult
+	(*SetWorkerReadDataRequest)(nil),   // 11: mimir.v1.SetWorkerReadDataRequest
+	(*SetWorkerReadDataResponse)(nil),  // 12: mimir.v1.SetWorkerReadDataResponse
+	(*ListWorkerChoicesRequest)(nil),   // 13: mimir.v1.ListWorkerChoicesRequest
+	(*ListWorkerChoicesResponse)(nil),  // 14: mimir.v1.ListWorkerChoicesResponse
+	(*ListWorkersRequest)(nil),         // 15: mimir.v1.ListWorkersRequest
+	(*ListWorkersResponse)(nil),        // 16: mimir.v1.ListWorkersResponse
+	(*CreateWorkerRequest)(nil),        // 17: mimir.v1.CreateWorkerRequest
+	(*CreateWorkerResponse)(nil),       // 18: mimir.v1.CreateWorkerResponse
+	(*DeleteWorkerRequest)(nil),        // 19: mimir.v1.DeleteWorkerRequest
+	(*DeleteWorkerResponse)(nil),       // 20: mimir.v1.DeleteWorkerResponse
+	(*LinkRequest)(nil),                // 21: mimir.v1.LinkRequest
+	(*LinkResponse)(nil),               // 22: mimir.v1.LinkResponse
+	(*LoadTask)(nil),                   // 23: mimir.v1.LoadTask
+	(*LoadResult)(nil),                 // 24: mimir.v1.LoadResult
+	(*ForgetModel)(nil),                // 25: mimir.v1.ForgetModel
+	(*Challenge)(nil),                  // 26: mimir.v1.Challenge
+	(*Proof)(nil),                      // 27: mimir.v1.Proof
+	(*Hello)(nil),                      // 28: mimir.v1.Hello
+	(*Heartbeat)(nil),                  // 29: mimir.v1.Heartbeat
+	(*Welcome)(nil),                    // 30: mimir.v1.Welcome
+	(*ModelSpec)(nil),                  // 31: mimir.v1.ModelSpec
+	(*PredictTask)(nil),                // 32: mimir.v1.PredictTask
+	(*PredictResult)(nil),              // 33: mimir.v1.PredictResult
+	(*TrainTask)(nil),                  // 34: mimir.v1.TrainTask
+	(*GroupShare)(nil),                 // 35: mimir.v1.GroupShare
+	(*GroupMean)(nil),                  // 36: mimir.v1.GroupMean
+	(*TrainProgress)(nil),              // 37: mimir.v1.TrainProgress
+	(*TrainResult)(nil),                // 38: mimir.v1.TrainResult
+	(*CancelTask)(nil),                 // 39: mimir.v1.CancelTask
+	(*ReadTask)(nil),                   // 40: mimir.v1.ReadTask
+	(*ReadReply)(nil),                  // 41: mimir.v1.ReadReply
+	(*CloudGpu)(nil),                   // 42: mimir.v1.CloudGpu
+	(*GetCloudGpuRequest)(nil),         // 43: mimir.v1.GetCloudGpuRequest
+	(*GetCloudGpuResponse)(nil),        // 44: mimir.v1.GetCloudGpuResponse
+	(*CloudGpuProvider)(nil),           // 45: mimir.v1.CloudGpuProvider
+	(*CloudGpuChoice)(nil),             // 46: mimir.v1.CloudGpuChoice
+	(*UpdateCloudGpuRequest)(nil),      // 47: mimir.v1.UpdateCloudGpuRequest
+	(*UpdateCloudGpuResponse)(nil),     // 48: mimir.v1.UpdateCloudGpuResponse
+	(*StopCloudGpuRequest)(nil),        // 49: mimir.v1.StopCloudGpuRequest
+	(*StopCloudGpuResponse)(nil),       // 50: mimir.v1.StopCloudGpuResponse
+	nil,                                // 51: mimir.v1.PredictTask.TraceEntry
+	nil,                                // 52: mimir.v1.TrainTask.TraceEntry
+	(*timestamppb.Timestamp)(nil),      // 53: google.protobuf.Timestamp
+	(*Column)(nil),                     // 54: mimir.v1.Column
+	(*Tensor)(nil),                     // 55: mimir.v1.Tensor
+	(*TrainingSettings)(nil),           // 56: mimir.v1.TrainingSettings
+	(DatasetKind)(0),                   // 57: mimir.v1.DatasetKind
+	(*EpochResult)(nil),                // 58: mimir.v1.EpochResult
 }
 var file_mimir_v1_worker_proto_depIdxs = []int32{
-	51, // 0: mimir.v1.Worker.last_seen:type_name -> google.protobuf.Timestamp
-	51, // 1: mimir.v1.Worker.create_time:type_name -> google.protobuf.Timestamp
+	53, // 0: mimir.v1.Worker.last_seen:type_name -> google.protobuf.Timestamp
+	53, // 1: mimir.v1.Worker.create_time:type_name -> google.protobuf.Timestamp
 	1,  // 2: mimir.v1.Worker.stats:type_name -> mimir.v1.Stats
-	51, // 3: mimir.v1.Worker.connect_time:type_name -> google.protobuf.Timestamp
-	51, // 4: mimir.v1.WorkerSample.time:type_name -> google.protobuf.Timestamp
-	51, // 5: mimir.v1.WorkerTask.start_time:type_name -> google.protobuf.Timestamp
-	51, // 6: mimir.v1.WorkerItem.time:type_name -> google.protobuf.Timestamp
+	53, // 3: mimir.v1.Worker.connect_time:type_name -> google.protobuf.Timestamp
+	53, // 4: mimir.v1.WorkerSample.time:type_name -> google.protobuf.Timestamp
+	53, // 5: mimir.v1.WorkerTask.start_time:type_name -> google.protobuf.Timestamp
+	53, // 6: mimir.v1.WorkerItem.time:type_name -> google.protobuf.Timestamp
 	0,  // 7: mimir.v1.GetWorkerResponse.worker:type_name -> mimir.v1.Worker
 	2,  // 8: mimir.v1.GetWorkerResponse.samples:type_name -> mimir.v1.WorkerSample
 	3,  // 9: mimir.v1.GetWorkerResponse.tasks:type_name -> mimir.v1.WorkerTask
@@ -4426,77 +4553,80 @@ var file_mimir_v1_worker_proto_depIdxs = []int32{
 	4,  // 11: mimir.v1.GetWorkerResponse.runs:type_name -> mimir.v1.WorkerItem
 	4,  // 12: mimir.v1.GetWorkerResponse.events:type_name -> mimir.v1.WorkerItem
 	0,  // 13: mimir.v1.SetWorkerTasksResponse.worker:type_name -> mimir.v1.Worker
-	0,  // 14: mimir.v1.ListWorkerChoicesResponse.workers:type_name -> mimir.v1.Worker
-	0,  // 15: mimir.v1.ListWorkersResponse.workers:type_name -> mimir.v1.Worker
-	0,  // 16: mimir.v1.CreateWorkerResponse.worker:type_name -> mimir.v1.Worker
-	26, // 17: mimir.v1.LinkRequest.hello:type_name -> mimir.v1.Hello
-	31, // 18: mimir.v1.LinkRequest.predict_result:type_name -> mimir.v1.PredictResult
-	35, // 19: mimir.v1.LinkRequest.train_progress:type_name -> mimir.v1.TrainProgress
-	36, // 20: mimir.v1.LinkRequest.train_result:type_name -> mimir.v1.TrainResult
-	27, // 21: mimir.v1.LinkRequest.heartbeat:type_name -> mimir.v1.Heartbeat
-	25, // 22: mimir.v1.LinkRequest.proof:type_name -> mimir.v1.Proof
-	22, // 23: mimir.v1.LinkRequest.load_result:type_name -> mimir.v1.LoadResult
-	33, // 24: mimir.v1.LinkRequest.group_share:type_name -> mimir.v1.GroupShare
-	39, // 25: mimir.v1.LinkRequest.read_reply:type_name -> mimir.v1.ReadReply
-	28, // 26: mimir.v1.LinkResponse.welcome:type_name -> mimir.v1.Welcome
-	30, // 27: mimir.v1.LinkResponse.predict:type_name -> mimir.v1.PredictTask
-	32, // 28: mimir.v1.LinkResponse.train:type_name -> mimir.v1.TrainTask
-	37, // 29: mimir.v1.LinkResponse.cancel:type_name -> mimir.v1.CancelTask
-	24, // 30: mimir.v1.LinkResponse.challenge:type_name -> mimir.v1.Challenge
-	21, // 31: mimir.v1.LinkResponse.load:type_name -> mimir.v1.LoadTask
-	34, // 32: mimir.v1.LinkResponse.group_mean:type_name -> mimir.v1.GroupMean
-	23, // 33: mimir.v1.LinkResponse.forget:type_name -> mimir.v1.ForgetModel
-	38, // 34: mimir.v1.LinkResponse.read:type_name -> mimir.v1.ReadTask
-	29, // 35: mimir.v1.LoadTask.spec:type_name -> mimir.v1.ModelSpec
-	1,  // 36: mimir.v1.Hello.stats:type_name -> mimir.v1.Stats
-	1,  // 37: mimir.v1.Heartbeat.stats:type_name -> mimir.v1.Stats
-	52, // 38: mimir.v1.ModelSpec.columns:type_name -> mimir.v1.Column
-	29, // 39: mimir.v1.PredictTask.spec:type_name -> mimir.v1.ModelSpec
-	53, // 40: mimir.v1.PredictTask.input:type_name -> mimir.v1.Tensor
-	49, // 41: mimir.v1.PredictTask.trace:type_name -> mimir.v1.PredictTask.TraceEntry
-	53, // 42: mimir.v1.PredictResult.output:type_name -> mimir.v1.Tensor
-	53, // 43: mimir.v1.PredictResult.probabilities:type_name -> mimir.v1.Tensor
-	54, // 44: mimir.v1.TrainTask.settings:type_name -> mimir.v1.TrainingSettings
-	55, // 45: mimir.v1.TrainTask.dataset_kind:type_name -> mimir.v1.DatasetKind
-	56, // 46: mimir.v1.TrainTask.history:type_name -> mimir.v1.EpochResult
-	52, // 47: mimir.v1.TrainTask.columns:type_name -> mimir.v1.Column
-	50, // 48: mimir.v1.TrainTask.trace:type_name -> mimir.v1.TrainTask.TraceEntry
-	56, // 49: mimir.v1.TrainProgress.history:type_name -> mimir.v1.EpochResult
-	56, // 50: mimir.v1.TrainResult.history:type_name -> mimir.v1.EpochResult
-	29, // 51: mimir.v1.TrainResult.spec:type_name -> mimir.v1.ModelSpec
-	51, // 52: mimir.v1.CloudGpu.state_time:type_name -> google.protobuf.Timestamp
-	40, // 53: mimir.v1.GetCloudGpuResponse.cloud_gpu:type_name -> mimir.v1.CloudGpu
-	43, // 54: mimir.v1.GetCloudGpuResponse.providers:type_name -> mimir.v1.CloudGpuProvider
-	44, // 55: mimir.v1.CloudGpuProvider.gpus:type_name -> mimir.v1.CloudGpuChoice
-	40, // 56: mimir.v1.UpdateCloudGpuResponse.cloud_gpu:type_name -> mimir.v1.CloudGpu
-	40, // 57: mimir.v1.StopCloudGpuResponse.cloud_gpu:type_name -> mimir.v1.CloudGpu
-	13, // 58: mimir.v1.WorkerService.ListWorkers:input_type -> mimir.v1.ListWorkersRequest
-	15, // 59: mimir.v1.WorkerService.CreateWorker:input_type -> mimir.v1.CreateWorkerRequest
-	17, // 60: mimir.v1.WorkerService.DeleteWorker:input_type -> mimir.v1.DeleteWorkerRequest
-	5,  // 61: mimir.v1.WorkerService.GetWorker:input_type -> mimir.v1.GetWorkerRequest
-	7,  // 62: mimir.v1.WorkerService.ReplaceWorkerToken:input_type -> mimir.v1.ReplaceWorkerTokenRequest
-	9,  // 63: mimir.v1.WorkerService.SetWorkerTasks:input_type -> mimir.v1.SetWorkerTasksRequest
-	11, // 64: mimir.v1.WorkerService.ListWorkerChoices:input_type -> mimir.v1.ListWorkerChoicesRequest
-	19, // 65: mimir.v1.WorkerService.Link:input_type -> mimir.v1.LinkRequest
-	41, // 66: mimir.v1.WorkerService.GetCloudGpu:input_type -> mimir.v1.GetCloudGpuRequest
-	45, // 67: mimir.v1.WorkerService.UpdateCloudGpu:input_type -> mimir.v1.UpdateCloudGpuRequest
-	47, // 68: mimir.v1.WorkerService.StopCloudGpu:input_type -> mimir.v1.StopCloudGpuRequest
-	14, // 69: mimir.v1.WorkerService.ListWorkers:output_type -> mimir.v1.ListWorkersResponse
-	16, // 70: mimir.v1.WorkerService.CreateWorker:output_type -> mimir.v1.CreateWorkerResponse
-	18, // 71: mimir.v1.WorkerService.DeleteWorker:output_type -> mimir.v1.DeleteWorkerResponse
-	6,  // 72: mimir.v1.WorkerService.GetWorker:output_type -> mimir.v1.GetWorkerResponse
-	8,  // 73: mimir.v1.WorkerService.ReplaceWorkerToken:output_type -> mimir.v1.ReplaceWorkerTokenResponse
-	10, // 74: mimir.v1.WorkerService.SetWorkerTasks:output_type -> mimir.v1.SetWorkerTasksResponse
-	12, // 75: mimir.v1.WorkerService.ListWorkerChoices:output_type -> mimir.v1.ListWorkerChoicesResponse
-	20, // 76: mimir.v1.WorkerService.Link:output_type -> mimir.v1.LinkResponse
-	42, // 77: mimir.v1.WorkerService.GetCloudGpu:output_type -> mimir.v1.GetCloudGpuResponse
-	46, // 78: mimir.v1.WorkerService.UpdateCloudGpu:output_type -> mimir.v1.UpdateCloudGpuResponse
-	48, // 79: mimir.v1.WorkerService.StopCloudGpu:output_type -> mimir.v1.StopCloudGpuResponse
-	69, // [69:80] is the sub-list for method output_type
-	58, // [58:69] is the sub-list for method input_type
-	58, // [58:58] is the sub-list for extension type_name
-	58, // [58:58] is the sub-list for extension extendee
-	0,  // [0:58] is the sub-list for field type_name
+	0,  // 14: mimir.v1.SetWorkerReadDataResponse.worker:type_name -> mimir.v1.Worker
+	0,  // 15: mimir.v1.ListWorkerChoicesResponse.workers:type_name -> mimir.v1.Worker
+	0,  // 16: mimir.v1.ListWorkersResponse.workers:type_name -> mimir.v1.Worker
+	0,  // 17: mimir.v1.CreateWorkerResponse.worker:type_name -> mimir.v1.Worker
+	28, // 18: mimir.v1.LinkRequest.hello:type_name -> mimir.v1.Hello
+	33, // 19: mimir.v1.LinkRequest.predict_result:type_name -> mimir.v1.PredictResult
+	37, // 20: mimir.v1.LinkRequest.train_progress:type_name -> mimir.v1.TrainProgress
+	38, // 21: mimir.v1.LinkRequest.train_result:type_name -> mimir.v1.TrainResult
+	29, // 22: mimir.v1.LinkRequest.heartbeat:type_name -> mimir.v1.Heartbeat
+	27, // 23: mimir.v1.LinkRequest.proof:type_name -> mimir.v1.Proof
+	24, // 24: mimir.v1.LinkRequest.load_result:type_name -> mimir.v1.LoadResult
+	35, // 25: mimir.v1.LinkRequest.group_share:type_name -> mimir.v1.GroupShare
+	41, // 26: mimir.v1.LinkRequest.read_reply:type_name -> mimir.v1.ReadReply
+	30, // 27: mimir.v1.LinkResponse.welcome:type_name -> mimir.v1.Welcome
+	32, // 28: mimir.v1.LinkResponse.predict:type_name -> mimir.v1.PredictTask
+	34, // 29: mimir.v1.LinkResponse.train:type_name -> mimir.v1.TrainTask
+	39, // 30: mimir.v1.LinkResponse.cancel:type_name -> mimir.v1.CancelTask
+	26, // 31: mimir.v1.LinkResponse.challenge:type_name -> mimir.v1.Challenge
+	23, // 32: mimir.v1.LinkResponse.load:type_name -> mimir.v1.LoadTask
+	36, // 33: mimir.v1.LinkResponse.group_mean:type_name -> mimir.v1.GroupMean
+	25, // 34: mimir.v1.LinkResponse.forget:type_name -> mimir.v1.ForgetModel
+	40, // 35: mimir.v1.LinkResponse.read:type_name -> mimir.v1.ReadTask
+	31, // 36: mimir.v1.LoadTask.spec:type_name -> mimir.v1.ModelSpec
+	1,  // 37: mimir.v1.Hello.stats:type_name -> mimir.v1.Stats
+	1,  // 38: mimir.v1.Heartbeat.stats:type_name -> mimir.v1.Stats
+	54, // 39: mimir.v1.ModelSpec.columns:type_name -> mimir.v1.Column
+	31, // 40: mimir.v1.PredictTask.spec:type_name -> mimir.v1.ModelSpec
+	55, // 41: mimir.v1.PredictTask.input:type_name -> mimir.v1.Tensor
+	51, // 42: mimir.v1.PredictTask.trace:type_name -> mimir.v1.PredictTask.TraceEntry
+	55, // 43: mimir.v1.PredictResult.output:type_name -> mimir.v1.Tensor
+	55, // 44: mimir.v1.PredictResult.probabilities:type_name -> mimir.v1.Tensor
+	56, // 45: mimir.v1.TrainTask.settings:type_name -> mimir.v1.TrainingSettings
+	57, // 46: mimir.v1.TrainTask.dataset_kind:type_name -> mimir.v1.DatasetKind
+	58, // 47: mimir.v1.TrainTask.history:type_name -> mimir.v1.EpochResult
+	54, // 48: mimir.v1.TrainTask.columns:type_name -> mimir.v1.Column
+	52, // 49: mimir.v1.TrainTask.trace:type_name -> mimir.v1.TrainTask.TraceEntry
+	58, // 50: mimir.v1.TrainProgress.history:type_name -> mimir.v1.EpochResult
+	58, // 51: mimir.v1.TrainResult.history:type_name -> mimir.v1.EpochResult
+	31, // 52: mimir.v1.TrainResult.spec:type_name -> mimir.v1.ModelSpec
+	53, // 53: mimir.v1.CloudGpu.state_time:type_name -> google.protobuf.Timestamp
+	42, // 54: mimir.v1.GetCloudGpuResponse.cloud_gpu:type_name -> mimir.v1.CloudGpu
+	45, // 55: mimir.v1.GetCloudGpuResponse.providers:type_name -> mimir.v1.CloudGpuProvider
+	46, // 56: mimir.v1.CloudGpuProvider.gpus:type_name -> mimir.v1.CloudGpuChoice
+	42, // 57: mimir.v1.UpdateCloudGpuResponse.cloud_gpu:type_name -> mimir.v1.CloudGpu
+	42, // 58: mimir.v1.StopCloudGpuResponse.cloud_gpu:type_name -> mimir.v1.CloudGpu
+	15, // 59: mimir.v1.WorkerService.ListWorkers:input_type -> mimir.v1.ListWorkersRequest
+	17, // 60: mimir.v1.WorkerService.CreateWorker:input_type -> mimir.v1.CreateWorkerRequest
+	19, // 61: mimir.v1.WorkerService.DeleteWorker:input_type -> mimir.v1.DeleteWorkerRequest
+	5,  // 62: mimir.v1.WorkerService.GetWorker:input_type -> mimir.v1.GetWorkerRequest
+	7,  // 63: mimir.v1.WorkerService.ReplaceWorkerToken:input_type -> mimir.v1.ReplaceWorkerTokenRequest
+	9,  // 64: mimir.v1.WorkerService.SetWorkerTasks:input_type -> mimir.v1.SetWorkerTasksRequest
+	11, // 65: mimir.v1.WorkerService.SetWorkerReadData:input_type -> mimir.v1.SetWorkerReadDataRequest
+	13, // 66: mimir.v1.WorkerService.ListWorkerChoices:input_type -> mimir.v1.ListWorkerChoicesRequest
+	21, // 67: mimir.v1.WorkerService.Link:input_type -> mimir.v1.LinkRequest
+	43, // 68: mimir.v1.WorkerService.GetCloudGpu:input_type -> mimir.v1.GetCloudGpuRequest
+	47, // 69: mimir.v1.WorkerService.UpdateCloudGpu:input_type -> mimir.v1.UpdateCloudGpuRequest
+	49, // 70: mimir.v1.WorkerService.StopCloudGpu:input_type -> mimir.v1.StopCloudGpuRequest
+	16, // 71: mimir.v1.WorkerService.ListWorkers:output_type -> mimir.v1.ListWorkersResponse
+	18, // 72: mimir.v1.WorkerService.CreateWorker:output_type -> mimir.v1.CreateWorkerResponse
+	20, // 73: mimir.v1.WorkerService.DeleteWorker:output_type -> mimir.v1.DeleteWorkerResponse
+	6,  // 74: mimir.v1.WorkerService.GetWorker:output_type -> mimir.v1.GetWorkerResponse
+	8,  // 75: mimir.v1.WorkerService.ReplaceWorkerToken:output_type -> mimir.v1.ReplaceWorkerTokenResponse
+	10, // 76: mimir.v1.WorkerService.SetWorkerTasks:output_type -> mimir.v1.SetWorkerTasksResponse
+	12, // 77: mimir.v1.WorkerService.SetWorkerReadData:output_type -> mimir.v1.SetWorkerReadDataResponse
+	14, // 78: mimir.v1.WorkerService.ListWorkerChoices:output_type -> mimir.v1.ListWorkerChoicesResponse
+	22, // 79: mimir.v1.WorkerService.Link:output_type -> mimir.v1.LinkResponse
+	44, // 80: mimir.v1.WorkerService.GetCloudGpu:output_type -> mimir.v1.GetCloudGpuResponse
+	48, // 81: mimir.v1.WorkerService.UpdateCloudGpu:output_type -> mimir.v1.UpdateCloudGpuResponse
+	50, // 82: mimir.v1.WorkerService.StopCloudGpu:output_type -> mimir.v1.StopCloudGpuResponse
+	71, // [71:83] is the sub-list for method output_type
+	59, // [59:71] is the sub-list for method input_type
+	59, // [59:59] is the sub-list for extension type_name
+	59, // [59:59] is the sub-list for extension extendee
+	0,  // [0:59] is the sub-list for field type_name
 }
 
 func init() { file_mimir_v1_worker_proto_init() }
@@ -4506,7 +4636,7 @@ func file_mimir_v1_worker_proto_init() {
 	}
 	file_mimir_v1_model_proto_init()
 	file_mimir_v1_training_proto_init()
-	file_mimir_v1_worker_proto_msgTypes[19].OneofWrappers = []any{
+	file_mimir_v1_worker_proto_msgTypes[21].OneofWrappers = []any{
 		(*LinkRequest_Hello)(nil),
 		(*LinkRequest_PredictResult)(nil),
 		(*LinkRequest_TrainProgress)(nil),
@@ -4517,7 +4647,7 @@ func file_mimir_v1_worker_proto_init() {
 		(*LinkRequest_GroupShare)(nil),
 		(*LinkRequest_ReadReply)(nil),
 	}
-	file_mimir_v1_worker_proto_msgTypes[20].OneofWrappers = []any{
+	file_mimir_v1_worker_proto_msgTypes[22].OneofWrappers = []any{
 		(*LinkResponse_Welcome)(nil),
 		(*LinkResponse_Predict)(nil),
 		(*LinkResponse_Train)(nil),
@@ -4534,7 +4664,7 @@ func file_mimir_v1_worker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mimir_v1_worker_proto_rawDesc), len(file_mimir_v1_worker_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   51,
+			NumMessages:   53,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

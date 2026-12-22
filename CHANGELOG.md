@@ -5,8 +5,9 @@
 ### Read a database only a worker can reach
 
 - **A database on a private network the console can't reach is read
-  through a worker on that network.** Start the worker with
-  `-read-data`, and pick it under **Who connects to it** on the
+  through a worker on that network.** Turn on **Read databases on its
+  network** on the worker's page in the console (no flag or restart on
+  the worker), and pick it under **Who connects to it** on the
   PostgreSQL or MySQL connection. Tables, previews, the query builder,
   datasets, keep-learning and scoring all read through it; the worker
   only needs outbound internet.
