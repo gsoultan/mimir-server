@@ -29,8 +29,11 @@ import (
 type event struct {
 	day  int
 	nums []float64
-	ok   []bool
-	keep []string
+	// known is, for a log with days between two dates, the later day each
+	// number needs, so none is used before both have come.
+	known []int
+	ok    []bool
+	keep  []string
 }
 
 // entity is one id's rows, per log, oldest first. Rows of a log that
@@ -45,10 +48,14 @@ type entity struct {
 // logSlots are where a log's measures and question read: the header
 // index of each number column, and each condition.
 type logSlots struct {
-	nums  []int
+	nums  []numAt
 	conds []resolved
 	keeps []int // header index of each Keep of this log
 }
+
+// numAt is where a number is read: the header index of its column, and
+// of the date it counts days from, -1 for a plain number.
+type numAt struct{ col, from int }
 
 // table is how a log's or the details table's rows name what they are
 // about: the header index of each of Spec.Who, -1 for one it lacks.
@@ -188,10 +195,16 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 		return at, nil
 	}
 	// Where each measure and the question read.
-	num := func(i int, name string) (int, error) {
-		at, err := col(i, name)
-		if err != nil {
+	num := func(i int, name, from string) (int, error) {
+		at := numAt{from: -1}
+		var err error
+		if at.col, err = col(i, name); err != nil {
 			return -1, err
+		}
+		if from != "" {
+			if at.from, err = col(i, from); err != nil {
+				return -1, err
+			}
 		}
 		if j := slices.Index(h.slots[i].nums, at); j >= 0 {
 			return j, nil
@@ -214,7 +227,7 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 		at := measureAt{num: -1}
 		var err error
 		if m.Agg != Count {
-			if at.num, err = num(m.Log, m.Column); err != nil {
+			if at.num, err = num(m.Log, m.Column, m.From); err != nil {
 				return nil, err
 			}
 		}
@@ -227,7 +240,7 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 	h.question = measureAt{num: -1}
 	var err error
 	if q.Kind == Number {
-		if h.question.num, err = num(q.Log, q.Column); err != nil {
+		if h.question.num, err = num(q.Log, q.Column, ""); err != nil {
 			return nil, err
 		}
 	}
@@ -268,7 +281,14 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 			if len(sl.nums) > 0 {
 				ev.nums = make([]float64, len(sl.nums))
 				for j, c := range sl.nums {
-					ev.nums[j] = number(cell(row, c))
+					if c.from < 0 {
+						ev.nums[j] = number(cell(row, c.col))
+						continue
+					}
+					if ev.known == nil {
+						ev.known = make([]int, len(sl.nums))
+					}
+					ev.nums[j], ev.known[j] = daysBetween(cell(row, c.from), cell(row, c.col))
 				}
 			}
 			if len(sl.conds) > 0 {
@@ -483,6 +503,17 @@ func number(s string) float64 {
 	return v
 }
 
+// daysBetween is the days from one date cell to another and the later of
+// the two, NaN when either isn't a date.
+func daysBetween(from, to string) (days float64, known int) {
+	a, ok := forecast.ParseDay(from)
+	b, ok2 := forecast.ParseDay(to)
+	if !ok || !ok2 {
+		return math.NaN(), math.MinInt
+	}
+	return float64(b - a), max(a, b)
+}
+
 // never is how many days "no row yet" counts as.
 func (h *History) never() float64 { return float64(max(365, h.Spec.Look.Usual)) }
 
@@ -572,6 +603,9 @@ func aggregate(evs []event, day, n int, agg string, at measureAt) float64 {
 		if agg == Count {
 			count++
 			continue
+		}
+		if ev.known != nil && ev.known[at.num] >= day {
+			continue // one of its dates hadn't come yet
 		}
 		v := ev.nums[at.num]
 		if math.IsNaN(v) {

@@ -96,7 +96,7 @@ func historyColumns(spec history.Spec, i int) []string {
 	add(spec.Logs[i].When)
 	for _, m := range spec.Measures {
 		if m.Log == i {
-			add(m.Column)
+			add(m.Column, m.From)
 			cond(m.Where)
 		}
 	}

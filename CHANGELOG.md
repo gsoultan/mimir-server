@@ -26,10 +26,30 @@
 - **A history added on the first step gets its clue.** Visits or payments
   added after the orders came from the first page start with a count of
   their rows, as when they are all added together.
+- **Days between two dates.** A clue can now be the days from one date
+  column to another on each row, such as from a due date to a payment
+  date, or from opened to closed: averaged, added up, or the highest or
+  lowest, below 0 when the second date comes first. A row counts only
+  once both dates have passed, so a ticket still open on a past date
+  doesn't tell the model when it will close.
 - **Moving a clue to another history keeps its condition.** The column is
   kept when that history has it, else picked again.
 - **Deleting a model from a history deletes the models it taught.** They
   no longer stay on Models and in solutions' pickers under its name.
+
+### Look at your data: easier to read
+
+- **One row of facts, then what matters.** The figures along the top share
+  one panel, panels are white with soft boxes inside, and each picture
+  is as large as what it says.
+- **How often each one comes back has its own section.** It shows the
+  usual time between two rows of the same customer, machine or account,
+  the range half of them keep to, when one counts as gone quiet, and who
+  has.
+- **Columns are a list, not cards.** Each line says what is in the column,
+  such as "Drinks 69%, Snacks 20%" or "35,000 to 6,145,000, half are
+  under 628,000", with a small picture, and mentions empty cells only
+  when there are some. A wide table shows 12 columns first.
 
 ### Solutions
 

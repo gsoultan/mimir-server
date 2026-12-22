@@ -450,3 +450,35 @@ func TestCheckSeveralColumns(t *testing.T) {
 		t.Errorf("words %q", got)
 	}
 }
+
+// Days between two dates of a row are a number like any other, below 0
+// when the second comes first, and stay out until both have come.
+func TestDaysBetween(t *testing.T) {
+	log := "ticket,who,opened,due,closed\n" +
+		"1,a,2026-03-01,2026-03-05,2026-03-15\n" + // 10 late
+		"2,a,2026-03-02,2026-03-10,2026-03-08\n" + // 2 early
+		"3,a,2026-03-03,2026-03-10,2026-04-20\n" + // closed later than the day asked about
+		"4,a,2026-03-04,2026-03-10,\n" // still open
+	s := Spec{Logs: []Log{{Name: "tickets", Who: "who", When: "opened"}},
+		Measures: []Measure{{Agg: Count}, {Agg: Avg, Column: "closed", From: "due"}, {Agg: Min, Column: "closed", From: "due", Name: "best"}},
+		Question: Question{Kind: YesNo, Ahead: 30}}
+	h, err := Read(s, [][]byte{[]byte(log)}, nil, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day, _ := forecast.ParseDay("2026-03-20")
+	got, _ := h.At(day, "a")
+	for k, want := range map[string]string{"tickets_last_30d": "4", "avg_days_due_to_closed_last_30d": "4", "best_last_30d": "-2"} {
+		if got[k] != want {
+			t.Errorf("%s is %q, want %q", k, got[k], want)
+		}
+	}
+	s.Measures[1].From = "closed"
+	if err := s.Check(); err == nil {
+		t.Error("days from a date to itself were taken")
+	}
+	s.Measures[1].From = "gone"
+	if _, err := Read(s, [][]byte{[]byte(log)}, nil, today); err == nil {
+		t.Error("a missing date column was taken")
+	}
+}

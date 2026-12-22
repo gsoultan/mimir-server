@@ -40,7 +40,8 @@ export const Route = createFileRoute("/_app/models/build/history")({
 
 type Source = { name: string; file?: CsvFile; query: string };
 type Cond = { column: string; value: string; not: boolean };
-type Measure = { log: number; agg: string; column: string; where?: Cond; name: string };
+// A measure with from counts the days from that date column to column.
+type Measure = { log: number; agg: string; column: string; from?: string; where?: Cond; name: string };
 type Kind = "yes_no" | "number" | "count";
 type Question = { kind: Kind; log: number; column: string; where?: Cond; none: boolean; ahead: number };
 // who are the columns that together say what each row is about. In a table
@@ -133,7 +134,7 @@ function FromHistory() {
   const spec: HistorySpec = useMemo(() => ({
     $typeName: "mimir.v1.HistorySpec",
     logs: sources.map((s, i) => ({ $typeName: "mimir.v1.HistoryLog", name: slug(s.name || `rows ${i + 1}`), who: logs[i]?.who[0] ?? "", also: logs[i]?.who.slice(1) ?? [], when: logs[i]?.when ?? "", query: from === "database" ? s.query.trim() : "" })),
-    measures: measures.map((m) => ({ $typeName: "mimir.v1.HistoryMeasure", log: m.log, agg: m.agg, column: m.agg === "count" ? "" : m.column, name: m.name, where: m.where?.column ? { $typeName: "mimir.v1.HistoryCond", ...m.where } : undefined })),
+    measures: measures.map((m) => ({ $typeName: "mimir.v1.HistoryMeasure", log: m.log, agg: m.agg, column: m.agg === "count" ? "" : m.column, from: m.agg === "count" ? "" : m.from ?? "", name: m.name, where: m.where?.column ? { $typeName: "mimir.v1.HistoryCond", ...m.where } : undefined })),
     keep: keep.map((column) => ({ $typeName: "mimir.v1.HistoryKeep", log: 0, column })),
     details: details && detailsCols.length > 0 ? { $typeName: "mimir.v1.HistoryDetails", who: detailsWho[0] ?? "", also: detailsWho.slice(1), columns: detailsCols, query: from === "database" ? details.query.trim() : "" } : undefined,
     question: { $typeName: "mimir.v1.HistoryQuestion", kind: question.kind, log: question.log, column: question.kind === "number" ? question.column : "", none: question.kind === "yes_no" && question.none, aheadDays: question.ahead, name: "",
@@ -212,7 +213,7 @@ function FromHistory() {
     setSources(res.logCsvs.map((csv, i) => ({ name: ex.logs[i]?.name ?? "", file: { name: res.logNames[i] ?? `rows-${i + 1}.csv`, csv }, query: "" })));
     setDetails({ name: "companies", file: { name: res.detailsName, csv: res.detailsCsv }, query: "" });
     setLogs(ex.logs.map((l) => ({ who: [l.who, ...l.also], when: l.when })));
-    setMeasures(ex.measures.map((m) => ({ log: m.log, agg: m.agg, column: m.column, name: m.name, where: m.where ? { column: m.where.column, value: m.where.value, not: m.where.not } : undefined })));
+    setMeasures(ex.measures.map((m) => ({ log: m.log, agg: m.agg, column: m.column, from: m.from || undefined, name: m.name, where: m.where ? { column: m.where.column, value: m.where.value, not: m.where.not } : undefined })));
     setDetailsWho(ex.details ? [ex.details.who, ...ex.details.also] : []);
     setDetailsCols(ex.details?.columns ?? []);
     const q = ex.question!;
@@ -246,7 +247,7 @@ function FromHistory() {
     // Only once, for the table handed over when the page opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const aboutReady = logs.length === sources.length && logs.every((l) => l.who.some(Boolean) && l.when) && measures.length > 0 && measures.every((m) => m.agg === "count" || m.column)
+  const aboutReady = logs.length === sources.length && logs.every((l) => l.who.some(Boolean) && l.when) && measures.length > 0 && measures.every((m) => m.agg === "count" || (m.column && m.from !== ""))
     && (!details || detailsCols.length === 0 || detailsWho.some(Boolean));
   const questionReady = question.kind !== "number" || !!question.column;
   const numbersIn = (log: number) => numberColumns(columns(log), rowsOf(log), [...(logs[log]?.who ?? []), logs[log]?.when ?? ""]);
@@ -406,6 +407,7 @@ function FromHistory() {
                 <Group gap="xs">
                   <Button size="xs" variant="default" leftSection={<IconPlus size={14} />} onClick={() => setMeasures((ms) => [...ms, { log: 0, agg: "sum", column: "", name: "" }])}>{t("Add up a column")}</Button>
                   <Button size="xs" variant="default" leftSection={<IconPlus size={14} />} onClick={() => setMeasures((ms) => [...ms, { log: 0, agg: "count", column: "", name: "", where: { column: "", value: "", not: false } }])}>{t("Count only some rows")}</Button>
+                  <Button size="xs" variant="default" leftSection={<IconPlus size={14} />} onClick={() => setMeasures((ms) => [...ms, { log: 0, agg: "avg", column: "", from: "", name: "" }])}>{t("Days between two dates")}</Button>
                 </Group>
                 <Text size="xs" c="dimmed">{t("Two clues are always included: how many days since the last row of each {who}, and how many days usually pass between their rows.", { who })}</Text>
               </Stack>
@@ -702,18 +704,20 @@ function MeasureRow({ m, logs, columns, columnsIn, onChange, onRemove }: { m: Me
   const moveTo = (log: number) => {
     const cols = columnsIn(log);
     const keep = (c: string) => (cols.includes(c) ? c : "");
-    onChange({ ...m, log, column: keep(m.column), where: m.where ? { ...m.where, column: keep(m.where.column) } : undefined });
+    onChange({ ...m, log, column: keep(m.column), from: m.from === undefined ? undefined : keep(m.from), where: m.where ? { ...m.where, column: keep(m.where.column) } : undefined });
   };
   return (
     <Paper withBorder p="sm" radius="md">
       <Stack gap="xs">
         <Group gap="xs" wrap="wrap" align="flex-end">
-          <Select w={140} label={t("What")} data={aggs()} value={m.agg} allowDeselect={false} onChange={(v) => onChange({ ...m, agg: v ?? "count" })} />
-          {m.agg !== "count" && <Select w={190} label={t("Of the column")} data={columns} value={m.column || null} placeholder={t("Pick a column")} onChange={(v) => onChange({ ...m, column: v ?? "" })} />}
+          <Select w={140} label={t("What")} data={m.from === undefined ? aggs() : aggs().filter((a) => a.value !== "count")} value={m.agg} allowDeselect={false} onChange={(v) => onChange({ ...m, agg: v ?? "count" })} />
+          {m.from !== undefined && <Select w={190} label={t("Days from")} data={columns} value={m.from || null} placeholder={t("Pick a date")} onChange={(v) => onChange({ ...m, from: v ?? "" })} />}
+          {m.agg !== "count" && <Select w={190} label={m.from === undefined ? t("Of the column") : t("to")} data={columns} value={m.column || null} placeholder={t("Pick a column")} onChange={(v) => onChange({ ...m, column: v ?? "" })} />}
           {logs.length > 1 && <Select w={150} label={t("In the")} data={logs.map((l, i) => ({ value: String(i), label: l }))} value={String(m.log)} allowDeselect={false} onChange={(v) => moveTo(Number(v))} />}
           <TextInput w={170} label={t("Called")} placeholder={t("as it comes")} value={m.name} onChange={(e) => onChange({ ...m, name: e.currentTarget.value })} />
           {onRemove && <ActionIcon variant="subtle" color="gray" size={36} aria-label={t("Remove")} onClick={onRemove}><IconTrash size={16} /></ActionIcon>}
         </Group>
+        {m.from !== undefined && <Text size="xs" c="dimmed">{t("Such as from a due date to a payment date. It is below 0 when the second date comes first, and a row counts once both dates have passed.")}</Text>}
         <CondEditor cond={m.where} columns={columns} label={t("Only rows where")} onChange={(c) => onChange({ ...m, where: c })} />
       </Stack>
     </Paper>

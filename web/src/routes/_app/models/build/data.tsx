@@ -171,8 +171,8 @@ function FromData() {
           <ProfileView p={profile} intro={
             <Text size="sm" c="dimmed">
               {way === "history"
-                ? t("A profile of {name}: is it complete, what's odd, and how it moves over time. mimir reads it as a history of each {who} by {when}.", { name, who: profile.who, when: profile.when })
-                : t("A profile of {name}: what's in each column, what's odd, and what goes with the answer.", { name })}
+                ? t("What's in {name}, before anything is taught. mimir reads it as a history of each {who}, by {when}.", { name, who: profile.who, when: profile.when })
+                : t("What's in {name}, before anything is taught. mimir reads it as a table, one row per thing.", { name })}
               {" "}<Anchor component="button" type="button" size="sm" onClick={() => setStep(1)}>{t("Read it another way")}</Anchor>
             </Text>
           } />

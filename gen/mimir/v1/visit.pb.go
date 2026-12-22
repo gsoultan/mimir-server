@@ -7110,7 +7110,10 @@ type HistoryMeasure struct {
 	Column string       `protobuf:"bytes,3,opt,name=column,proto3" json:"column,omitempty"`
 	Where  *HistoryCond `protobuf:"bytes,4,opt,name=where,proto3" json:"where,omitempty"`
 	// name starts its column names; "" makes one.
-	Name          string `protobuf:"bytes,5,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,5,opt,name=name,proto3" json:"name,omitempty"`
+	// from, a date column, makes each row's number the days from it to
+	// column, another date; "" reads column as a number.
+	From          string `protobuf:"bytes,6,opt,name=from,proto3" json:"from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7176,6 +7179,13 @@ func (x *HistoryMeasure) GetWhere() *HistoryCond {
 func (x *HistoryMeasure) GetName() string {
 	if x != nil {
 		return x.Name
+	}
+	return ""
+}
+
+func (x *HistoryMeasure) GetFrom() string {
+	if x != nil {
+		return x.From
 	}
 	return ""
 }
@@ -8744,13 +8754,14 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\vHistoryCond\x12\x16\n" +
 	"\x06column\x18\x01 \x01(\tR\x06column\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x10\n" +
-	"\x03not\x18\x03 \x01(\bR\x03not\"\x8d\x01\n" +
+	"\x03not\x18\x03 \x01(\bR\x03not\"\xa1\x01\n" +
 	"\x0eHistoryMeasure\x12\x10\n" +
 	"\x03log\x18\x01 \x01(\x05R\x03log\x12\x10\n" +
 	"\x03agg\x18\x02 \x01(\tR\x03agg\x12\x16\n" +
 	"\x06column\x18\x03 \x01(\tR\x06column\x12+\n" +
 	"\x05where\x18\x04 \x01(\v2\x15.mimir.v1.HistoryCondR\x05where\x12\x12\n" +
-	"\x04name\x18\x05 \x01(\tR\x04name\"7\n" +
+	"\x04name\x18\x05 \x01(\tR\x04name\x12\x12\n" +
+	"\x04from\x18\x06 \x01(\tR\x04from\"7\n" +
 	"\vHistoryKeep\x12\x10\n" +
 	"\x03log\x18\x01 \x01(\x05R\x03log\x12\x16\n" +
 	"\x06column\x18\x02 \x01(\tR\x06column\"f\n" +
