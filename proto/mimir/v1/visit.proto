@@ -689,6 +689,9 @@ message VisitForecast {
   double chance_score = 12;
   double amount_mae = 13;
   double chance_baseline = 21;
+  // amount_baseline_mae is how far off always answering the average
+  // amount is, on the same weeks: the error to beat.
+  double amount_baseline_mae = 36;
   // error is why the last teaching couldn't start.
   string error = 14;
   string created_by = 15;

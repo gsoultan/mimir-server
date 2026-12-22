@@ -649,25 +649,98 @@ func (h *History) At(day int, who ...string) (fields map[string]string, why stri
 	return fields, h.why(e, day)
 }
 
-// why says in a few words what an id's recent past shows.
+// why says in a few words what an id's recent past shows: the rows the
+// question is about (only those it counts, when it has a condition),
+// then each other log, with the rows its counted measures keep.
 func (h *History) why(e *entity, day int) string {
 	s := h.Spec
-	rows := s.logName(0)
-	evs := before(e.logs[0], day)
-	if len(evs) == 0 {
-		return fmt.Sprintf("No %s yet.", strings.ReplaceAll(rows, "_", " "))
+	q := s.Question
+	main := q.Log
+	if main < 0 || main >= len(s.Logs) {
+		main = 0
 	}
 	l := s.Look
-	recent := aggregate(evs, day, l.Recent, Count, measureAt{num: -1, cond: -1})
-	longer := aggregate(evs, day, l.Longer, Count, measureAt{num: -1, cond: -1})
-	last := day - evs[len(evs)-1].day
-	words := strings.ReplaceAll(rows, "_", " ")
-	counted := num(recent) + " " + words
-	if recent == 1 {
-		counted = "1 " + one(words)
+	words, where := strings.ReplaceAll(s.logName(main), "_", " "), ""
+	if q.Where != nil && main == q.Log {
+		where = " " + condWords(*q.Where)
 	}
-	return fmt.Sprintf("%s in the last %d days and %s in the last %d; the last one %s.",
-		counted, l.Recent, num(longer), l.Longer, ago(last))
+	evs := before(e.logs[main], day)
+	at := measureAt{num: -1, cond: -1}
+	if main == q.Log {
+		at.cond = h.question.cond
+	}
+	var out string
+	if last := lastOf(evs, at); last < 0 {
+		out = fmt.Sprintf("No %s%s yet.", words, where)
+	} else {
+		recent := aggregate(evs, day, l.Recent, Count, at)
+		longer := aggregate(evs, day, l.Longer, Count, at)
+		out = fmt.Sprintf("%s in the last %d days and %s in the last %d; the last one %s.",
+			counted(recent, words)+where, l.Recent, num(longer), l.Longer, ago(day-evs[last].day))
+	}
+	for i := range s.Logs {
+		if i == main {
+			continue
+		}
+		out += " " + h.logWhy(e, day, i)
+	}
+	return out
+}
+
+// logWhy says what log i shows of an id: how many rows lately, how many
+// of them each counted measure with a condition keeps, and the last one.
+func (h *History) logWhy(e *entity, day, i int) string {
+	s := h.Spec
+	l := s.Look
+	words := strings.ReplaceAll(s.logName(i), "_", " ")
+	evs := before(e.logs[i], day)
+	if len(evs) == 0 {
+		return fmt.Sprintf("No %s yet.", words)
+	}
+	all := measureAt{num: -1, cond: -1}
+	recent := aggregate(evs, day, l.Recent, Count, all)
+	out := fmt.Sprintf("%s in the last %d days", counted(recent, words), l.Recent)
+	if recent > 0 {
+		var kept []string
+		for k, m := range s.Measures {
+			if m.Log != i || m.Agg != Count || m.Where == nil {
+				continue
+			}
+			n := aggregate(evs, day, l.Recent, Count, h.measures[k])
+			kept = append(kept, fmt.Sprintf("%s %s", num(n), condWords(*m.Where)))
+		}
+		if len(kept) > 0 {
+			out += " (" + strings.Join(kept, ", ") + ")"
+		}
+	}
+	return out + fmt.Sprintf(", the last one %s.", ago(day-evs[len(evs)-1].day))
+}
+
+// counted says n rows of words: "1 visit", "3 visits".
+func counted(n float64, words string) string {
+	if n == 1 {
+		return "1 " + one(words)
+	}
+	return num(n) + " " + words
+}
+
+// condWords says a condition in a few words: "where outcome is no order".
+func condWords(c Cond) string {
+	if c.Not {
+		return fmt.Sprintf("where %s is not %s", c.Column, c.Value)
+	}
+	return fmt.Sprintf("where %s is %s", c.Column, c.Value)
+}
+
+// lastOf is the index of the last row of evs that at's condition keeps,
+// -1 for none.
+func lastOf(evs []event, at measureAt) int {
+	for j := len(evs) - 1; j >= 0; j-- {
+		if at.cond < 0 || evs[j].ok[at.cond] {
+			return j
+		}
+	}
+	return -1
 }
 
 // ago says how long ago something was, in days.

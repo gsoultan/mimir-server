@@ -169,6 +169,15 @@ function FromHistory() {
         for (let i = 1; i < ls.length; i++) ms.push({ log: i, agg: "count", column: "", name: "" });
         setMeasures(ms);
         if (question.kind === "number" && nums[0]) { const c = nums[0]; setQuestion((q) => ({ ...q, column: c })); }
+      } else {
+        // A history added after the clues were picked, such as visits
+        // next to orders brought from the first page, starts with a count
+        // of its rows, as it would have with the others.
+        setMeasures((ms) => {
+          const more: Measure[] = [];
+          for (let i = 1; i < ls.length; i++) if (!ms.some((m) => m.log === i)) more.push({ log: i, agg: "count", column: "", name: "" });
+          return more.length > 0 ? [...ms, ...more] : ms;
+        });
       }
       if (details) {
         const dt = res.tables[sources.length];
@@ -391,7 +400,7 @@ function FromHistory() {
             <Ask n={sources.length + 1} title={t("Which clues should mimir learn from?")} hint={cluesHint(question.kind, who)}>
               <Stack gap="xs" mt="xs">
                 {measures.map((m, k) => (
-                  <MeasureRow key={k} m={m} logs={sources.map((_, i) => rowsName(i))} columns={columns(m.log)}
+                  <MeasureRow key={k} m={m} logs={sources.map((_, i) => rowsName(i))} columns={columns(m.log)} columnsIn={columns}
                     onChange={(x) => setMeasures((ms) => ms.map((y, j) => (j === k ? x : y)))} onRemove={measures.length > 1 ? () => setMeasures((ms) => ms.filter((_, j) => j !== k)) : undefined} />
                 ))}
                 <Group gap="xs">
@@ -686,14 +695,22 @@ function WhoIn({ main, columns, value, onChange }: { main: string[]; columns: st
   );
 }
 
-function MeasureRow({ m, logs, columns, onChange, onRemove }: { m: Measure; logs: string[]; columns: string[]; onChange: (m: Measure) => void; onRemove?: () => void }) {
+function MeasureRow({ m, logs, columns, columnsIn, onChange, onRemove }: { m: Measure; logs: string[]; columns: string[]; columnsIn: (log: number) => string[]; onChange: (m: Measure) => void; onRemove?: () => void }) {
+  // Moving a clue to another table keeps what it can: a column that table
+  // has too, and the condition, whose column is picked again when that
+  // table doesn't have it.
+  const moveTo = (log: number) => {
+    const cols = columnsIn(log);
+    const keep = (c: string) => (cols.includes(c) ? c : "");
+    onChange({ ...m, log, column: keep(m.column), where: m.where ? { ...m.where, column: keep(m.where.column) } : undefined });
+  };
   return (
     <Paper withBorder p="sm" radius="md">
       <Stack gap="xs">
         <Group gap="xs" wrap="wrap" align="flex-end">
           <Select w={140} label={t("What")} data={aggs()} value={m.agg} allowDeselect={false} onChange={(v) => onChange({ ...m, agg: v ?? "count" })} />
           {m.agg !== "count" && <Select w={190} label={t("Of the column")} data={columns} value={m.column || null} placeholder={t("Pick a column")} onChange={(v) => onChange({ ...m, column: v ?? "" })} />}
-          {logs.length > 1 && <Select w={150} label={t("In the")} data={logs.map((l, i) => ({ value: String(i), label: l }))} value={String(m.log)} allowDeselect={false} onChange={(v) => onChange({ ...m, log: Number(v), column: "", where: undefined })} />}
+          {logs.length > 1 && <Select w={150} label={t("In the")} data={logs.map((l, i) => ({ value: String(i), label: l }))} value={String(m.log)} allowDeselect={false} onChange={(v) => moveTo(Number(v))} />}
           <TextInput w={170} label={t("Called")} placeholder={t("as it comes")} value={m.name} onChange={(e) => onChange({ ...m, name: e.currentTarget.value })} />
           {onRemove && <ActionIcon variant="subtle" color="gray" size={36} aria-label={t("Remove")} onClick={onRemove}><IconTrash size={16} /></ActionIcon>}
         </Group>

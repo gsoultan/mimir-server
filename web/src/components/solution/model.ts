@@ -11,7 +11,10 @@ import type { ExtraList } from "../ListSource";
 export type Kind = "number" | "chance" | "date" | "yesno" | "words" | "";
 
 // Column is a column a step can read, with what it holds.
-export type Column = { name: string; kind: Kind; values: string[]; min?: number; max?: number; from: "list" | "answer" | "step" | "join" };
+// expected marks a number answer that already counts the rows with
+// nothing ahead as 0, such as how much a model from a history says a
+// customer will buy: it is the expected amount, chance and all.
+export type Column = { name: string; kind: Kind; values: string[]; min?: number; max?: number; from: "list" | "answer" | "step" | "join"; expected?: boolean };
 
 export type Cond = { column: string; op: string; value: string; value2: string; valueColumn: string };
 export type Match = "all" | "any" | "none";

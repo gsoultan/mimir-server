@@ -189,3 +189,30 @@ func TestEmptyAndOk(t *testing.T) {
 		t.Errorf("a clean table should only say ok: %v", p.Findings)
 	}
 }
+
+// A row id isn't who a history is about, the column that repeats is:
+// whether the id has more values than are counted, or comes back on a
+// few lines of one order.
+func TestHistoryNotByRowID(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		rows, each int
+	}{{"long", 2*maxDistinct + 3000, 1}, {"order lines", 3000, 4}} {
+		var b strings.Builder
+		b.WriteString("order_id,customer_id,order_date,amount\n")
+		for i := range tc.rows {
+			o := i
+			if tc.each > 1 {
+				o = i * (tc.each - 1) / tc.each // every few rows, two lines of one order
+			}
+			fmt.Fprintf(&b, "O-%06d,C-%03d,2026-%02d-%02d,%d\n", o, i%120, 1+i%12, 1+i%28, 100+i%50)
+		}
+		p, err := Of([]byte(b.String()), Options{Now: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Who != "customer_id" {
+			t.Errorf("%s: who %q, want customer_id", tc.name, p.Who)
+		}
+	}
+}

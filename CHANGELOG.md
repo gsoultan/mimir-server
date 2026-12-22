@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+### Models from a history: clearer picks, reasons and amounts
+
+- **mimir no longer picks a row id as who a history is about.** An
+  order, invoice or reading id comes back on one row, or a few lines of
+  one order, so it has no history. The column a history is about now
+  needs at least two rows per id on average, and one with more values
+  than are counted is never it. Orders with an `order_id` and a
+  `customer_id` are now read as each customer's history.
+- **The reason names every history.** Next to the main rows it says, for
+  each other history such as visits or payments, how many there were
+  lately, how many each counted clue keeps ("2 where outcome is no
+  order") and the last one. When the question counts only some rows,
+  such as one product, the reason counts those.
+- **How much and how many are taught for many zeros.** Many ids have
+  nothing in the days ahead, so these models now use the boosted trees
+  made for counts and amounts that are often 0. Ids that stopped get an
+  amount near 0 instead of one their own chance says they won't reach,
+  and on the example orders the amount was off by less (848,456 instead
+  of 906,110).
+- **An amount says what it beats.** Its page shows how far off always
+  guessing the average is, on the same weeks.
+- **A history added on the first step gets its clue.** Visits or payments
+  added after the orders came from the first page start with a count of
+  their rows, as when they are all added together.
+- **Moving a clue to another history keeps its condition.** The column is
+  kept when that history has it, else picked again.
+- **Deleting a model from a history deletes the models it taught.** They
+  no longer stay on Models and in solutions' pickers under its name.
+
+### Solutions
+
+- **No Chance × Amount for an amount that already counts the chance.**
+  When the amount comes from a model from a history, Put together says
+  it is already the expected amount instead of offering to multiply.
+- **A percent condition starts at the 50% it shows.** Before, the slider
+  showed 50% but was empty until moved, and Next stayed off.
+
 ### Read a database only a worker can reach
 
 - **A database on a private network the console can't reach is read

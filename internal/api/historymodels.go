@@ -507,7 +507,7 @@ func (s *Service) teachHistory(ctx context.Context, fc store.VisitForecast, h *h
 	set.Epochs, set.HoldOut = 1, hold // boosted trees learn in one go
 	archName := forecastChanceArch
 	if spec.Question.Kind != history.YesNo {
-		archName = forecastAmountArch
+		archName = historyAmountArch
 	}
 	job, err := s.store.CreateJob(ctx, store.Job{
 		Name: fc.Name, Description: historyTaught,

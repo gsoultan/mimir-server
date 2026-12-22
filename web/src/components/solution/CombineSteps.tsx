@@ -49,7 +49,7 @@ export function CombineSteps({ steps, onChange, columns, tried, showProblems }: 
   const known = useRef(new Set(steps.map((s) => s.key)));
   return (
     <>
-      {(ideas.length > 0 || already) && (
+      {(ideas.length > 0 || already || (pair.chance && pair.amount?.expected)) && (
         <div className="px-5 pb-4">
           {ideas.length > 0 && (
             <Group gap={8}>
@@ -59,6 +59,9 @@ export function CombineSteps({ steps, onChange, columns, tried, showProblems }: 
                   styles={{ root: { height: "auto", minHeight: 26, paddingBlock: 3 }, label: { whiteSpace: "normal", textAlign: "left" } }}>{s.label}</Button>
               ))}
             </Group>
+          )}
+          {!already && pair.chance && pair.amount?.expected && (
+            <Text size="xs" c="dimmed" mt={8}>{t("\"{amount}\" already counts those with nothing in the days ahead as 0, so it is already the expected amount. Rank or plan by it directly: multiplying it by \"{chance}\" would count the chance twice.", { amount: pair.amount.name, chance: pair.chance.name })}</Text>
           )}
           {already && pair.chance && pair.amount && (
             <Text size="xs" c="dimmed" mt={8}>{t("\"{name}\" is already the expected value: {chance} × {amount}. Rank or plan by it directly.", { name: already.name, chance: pair.chance.name, amount: pair.amount.name })}</Text>
@@ -322,7 +325,7 @@ function suggestions(cols: Column[], steps: Step[]): { label: string; make: () =
   // twice.
   const { chance, amount, already } = valuePair(cols);
   const names = new Set(cols.map((c) => c.name));
-  if (chance && amount && !already && !steps.some((s) => s.kind === "math" && s.math.includes(ref(chance.name)) && s.math.includes(ref(amount.name)))) {
+  if (chance && amount && !already && !amount.expected && !steps.some((s) => s.kind === "math" && s.math.includes(ref(chance.name)) && s.math.includes(ref(amount.name)))) {
     const name = names.has(t("Value")) ? t("Expected value") : t("Value");
     out.push({ label: t("{name} = {a} × {b}", { name, a: chance.name, b: amount.name }), make: () => newMath(name, `${ref(chance.name)} * ${ref(amount.name)}`) });
   }

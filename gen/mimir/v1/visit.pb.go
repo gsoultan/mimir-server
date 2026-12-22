@@ -3394,6 +3394,9 @@ type VisitForecast struct {
 	ChanceScore    float64 `protobuf:"fixed64,12,opt,name=chance_score,json=chanceScore,proto3" json:"chance_score,omitempty"`
 	AmountMae      float64 `protobuf:"fixed64,13,opt,name=amount_mae,json=amountMae,proto3" json:"amount_mae,omitempty"`
 	ChanceBaseline float64 `protobuf:"fixed64,21,opt,name=chance_baseline,json=chanceBaseline,proto3" json:"chance_baseline,omitempty"`
+	// amount_baseline_mae is how far off always answering the average
+	// amount is, on the same weeks: the error to beat.
+	AmountBaselineMae float64 `protobuf:"fixed64,36,opt,name=amount_baseline_mae,json=amountBaselineMae,proto3" json:"amount_baseline_mae,omitempty"`
 	// error is why the last teaching couldn't start.
 	Error         string                 `protobuf:"bytes,14,opt,name=error,proto3" json:"error,omitempty"`
 	CreatedBy     string                 `protobuf:"bytes,15,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
@@ -3559,6 +3562,13 @@ func (x *VisitForecast) GetAmountMae() float64 {
 func (x *VisitForecast) GetChanceBaseline() float64 {
 	if x != nil {
 		return x.ChanceBaseline
+	}
+	return 0
+}
+
+func (x *VisitForecast) GetAmountBaselineMae() float64 {
+	if x != nil {
+		return x.AmountBaselineMae
 	}
 	return 0
 }
@@ -8391,7 +8401,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x0fsalespeople_csv\x18\x02 \x01(\fR\x0esalespeopleCsv\x127\n" +
 	"\vsalespeople\x18\x03 \x03(\v2\x15.mimir.v1.SalespersonR\vsalespeople\x12%\n" +
 	"\x0ecustomers_name\x18\x04 \x01(\tR\rcustomersName\x12)\n" +
-	"\x10salespeople_name\x18\x05 \x01(\tR\x0fsalespeopleName\"\xb5\n" +
+	"\x10salespeople_name\x18\x05 \x01(\tR\x0fsalespeopleName\"\xe5\n" +
 	"\n" +
 	"\rVisitForecast\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -8409,7 +8419,8 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\fchance_score\x18\f \x01(\x01R\vchanceScore\x12\x1d\n" +
 	"\n" +
 	"amount_mae\x18\r \x01(\x01R\tamountMae\x12'\n" +
-	"\x0fchance_baseline\x18\x15 \x01(\x01R\x0echanceBaseline\x12\x14\n" +
+	"\x0fchance_baseline\x18\x15 \x01(\x01R\x0echanceBaseline\x12.\n" +
+	"\x13amount_baseline_mae\x18$ \x01(\x01R\x11amountBaselineMae\x12\x14\n" +
 	"\x05error\x18\x0e \x01(\tR\x05error\x12\x1d\n" +
 	"\n" +
 	"created_by\x18\x0f \x01(\tR\tcreatedBy\x12;\n" +

@@ -171,6 +171,32 @@ func TestAnswersAndWindows(t *testing.T) {
 	}
 }
 
+func TestWhyNamesEveryLog(t *testing.T) {
+	orders := "who,day,kind\n" +
+		"a,2026-01-20,Drinks\n" +
+		"a,2026-02-01,Snacks\n" +
+		"a,2026-02-10,Snacks\n"
+	visits := "who,day,outcome\n" +
+		"a,2026-01-30,order\n" +
+		"a,2026-02-05,no order\n" +
+		"a,2026-02-12,no order\n"
+	s := Spec{Logs: []Log{{Name: "orders", Who: "who", When: "day"}, {Name: "visits", Who: "who", When: "day"}},
+		Measures: []Measure{{Agg: Count}, {Log: 1, Agg: Count}, {Log: 1, Agg: Count, Where: &Cond{Column: "outcome", Value: "no order"}, Name: "visits_no_order"}},
+		Question: Question{Kind: YesNo, Where: &Cond{Column: "kind", Value: "Drinks"}, Ahead: 30},
+		Look:     Lookback{Recent: 30, Longer: 60}}
+	h, err := Read(s, [][]byte{[]byte(orders), []byte(visits)}, nil, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day, _ := forecast.ParseDay("2026-02-15")
+	_, why := h.At(day, "a")
+	want := "1 order where kind is Drinks in the last 30 days and 1 in the last 60; the last one 26 days ago. " +
+		"3 visits in the last 30 days (2 where outcome is no order), the last one 3 days ago."
+	if why != want {
+		t.Errorf("why\n got %q\nwant %q", why, want)
+	}
+}
+
 func TestTooLittleHistory(t *testing.T) {
 	inv, vis, com := Example(today)
 	cut := today - 112
