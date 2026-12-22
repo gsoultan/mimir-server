@@ -209,6 +209,8 @@ func _assertDatasetShape(m m0.Dataset) {
 		m.NumberTarget,
 		m.Skipped,
 		m.MadeFrom,
+		m.VersionOf,
+		m.ForecastID,
 	}
 }
 

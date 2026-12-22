@@ -914,6 +914,8 @@ func (s *Service) KickVisitPlans() {
 // short goes back in the queue at the next start.
 func (s *Service) RunVisitPlans(ctx context.Context, every time.Duration) {
 	s.planner.init()
+	// Models from a history taught before each kept one dataset get theirs.
+	s.GroupHistoryDatasets(ctx)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	t := time.NewTicker(every)

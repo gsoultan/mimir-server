@@ -25,7 +25,7 @@ import { progress, repeats, resultsURL, scores, statusText, waiting } from "../.
 import { t } from "../../../i18n";
 
 export const Route = createFileRoute("/_app/scoring/")({
-  validateSearch: z.object({ model: z.string().optional() }),
+  validateSearch: z.object({ model: z.string().optional(), dataset: z.string().optional() }),
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(listScorings),
     context.queryClient.ensureQueryData(listModels),
@@ -36,12 +36,12 @@ export const Route = createFileRoute("/_app/scoring/")({
 });
 
 function Scorings() {
-  const { model } = Route.useSearch();
+  const { model, dataset } = Route.useSearch();
   const { data } = useSuspenseQuery({ ...listScorings, refetchInterval: (q) => (q.state.data?.scorings.some(waiting) ? 2000 : false) });
   const { data: models } = useSuspenseQuery(listModels);
   const { data: archs } = useSuspenseQuery(listArchitectures);
   const fit = models.models.filter((m) => scores(archs.architectures.find((a) => a.name === m.architecture)));
-  const [adding, setAdding] = useState(model !== undefined);
+  const [adding, setAdding] = useState(model !== undefined || dataset !== undefined);
 
   return (
     <Page
@@ -86,12 +86,12 @@ function Scorings() {
           ))}
         </RowList>
       )}
-      <NewScoring open={adding} onClose={() => setAdding(false)} modelId={model} models={fit.map((m) => ({ value: m.id, label: m.name }))} />
+      <NewScoring open={adding} onClose={() => setAdding(false)} modelId={model} datasetId={dataset} models={fit.map((m) => ({ value: m.id, label: m.name }))} />
     </Page>
   );
 }
 
-function NewScoring({ open, onClose, modelId, models }: { open: boolean; onClose: () => void; modelId?: string; models: { value: string; label: string }[] }) {
+function NewScoring({ open, onClose, modelId, datasetId, models }: { open: boolean; onClose: () => void; modelId?: string; datasetId?: string; models: { value: string; label: string }[] }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: me } = useSuspenseQuery(whoAmI);
@@ -99,9 +99,11 @@ function NewScoring({ open, onClose, modelId, models }: { open: boolean; onClose
   const canConnect = me.permissions.includes("databases.query");
   const tables = datasets.datasets.filter((d) => d.kind === DatasetKind.TABLE).map((d) => ({ value: d.id, label: t("{name} ({n2} rows)", { name: d.name, n2: Number(d.rows).toLocaleString() }) }));
   const [model, setModel] = useState<string | null>(models.find((m) => m.value === modelId)?.value ?? models.at(0)?.value ?? null);
-  const [source, setSource] = useState("upload");
+  // A dataset picked on its own page comes in as datasetId.
+  const given = tables.find((d) => d.value === datasetId)?.value;
+  const [source, setSource] = useState(given ? "dataset" : "upload");
   const [file, setFile] = useState<{ name: string; csv: Uint8Array }>();
-  const [dataset, setDataset] = useState<string | null>(tables.at(0)?.value ?? null);
+  const [dataset, setDataset] = useState<string | null>(given ?? tables.at(0)?.value ?? null);
   const [conn, setConn] = useState<SavedConnection>();
   const [query, setQuery] = useState("");
   const [bucket, setBucket] = useState<SavedConnection>();

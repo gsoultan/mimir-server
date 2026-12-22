@@ -47,6 +47,9 @@ const (
 	OriginBuiltIn   = "built_in"
 	OriginForecast  = "forecast"
 	OriginModelCopy = "model_copy"
+	// OriginHistory is the examples of a model from a history, which can
+	// be built again from it: a dataset people pick like their own.
+	OriginHistory = "history"
 )
 
 // DatasetUse is something that reads a dataset. Kind is "training_run",
@@ -72,6 +75,9 @@ type DatasetUsage struct {
 
 // Origin says where a dataset came from, given what its uses say.
 func (d Dataset) Origin(u DatasetUsage) string {
+	if d.FromHistory() {
+		return OriginHistory
+	}
 	if o := u.Origin[d.ID]; o != "" {
 		return o
 	}

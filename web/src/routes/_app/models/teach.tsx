@@ -52,6 +52,8 @@ export const Route = createFileRoute("/_app/models/teach")({
     answer: z.enum(["yes_no", "group", "number"]).optional(),
     // handoff carries the table picked on Start from your data.
     handoff: z.string().optional(),
+    // dataset is a dataset already here to teach from, picked on its page.
+    dataset: z.string().optional(),
   }),
   loader: ({ context }) => Promise.all([
     context.queryClient.ensureQueryData(listDatasets),
@@ -168,8 +170,9 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const { queryClient } = Route.useRouteContext();
   const fitting = sets.datasets.filter((d) => dataTypeOfKind(d.kind).includes(dataType));
   const [step, setStep] = useState(0);
-  const [source, setSource] = useState<Source>(search.example && tpl && !tpl.team ? "example" : fitting.length > 0 && !tpl ? "existing" : "upload");
-  const [existing, setExisting] = useState(fitting[0]?.id ?? "");
+  const given = fitting.find((d) => d.id === search.dataset);
+  const [source, setSource] = useState<Source>(given ? "existing" : search.example && tpl && !tpl.team ? "example" : fitting.length > 0 && !tpl ? "existing" : "upload");
+  const [existing, setExisting] = useState(given?.id ?? fitting[0]?.id ?? "");
   const [upload, setUpload] = useState<Upload>();
   const [target, setTarget] = useState("");
   const [fileError, setFileError] = useState<string>();

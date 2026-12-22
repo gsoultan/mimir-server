@@ -1,9 +1,10 @@
 import { Badge } from "@mantine/core";
-import { IconBox, IconDatabase, IconFileText, IconLayoutGrid, IconListCheck, IconPhoto, IconRoute, IconSchool, IconTable, IconTrendingUp, IconTrophy, IconWaveSine, type Icon } from "@tabler/icons-react";
+import { IconBox, IconDatabase, IconFileText, IconHistory, IconLayoutGrid, IconListCheck, IconPhoto, IconRoute, IconSchool, IconTable, IconTrendingUp, IconTrophy, IconWaveSine, type Icon } from "@tabler/icons-react";
 
 import { DatasetKind, type Dataset, type DatasetUse } from "../api/gen/mimir/v1/training_pb";
 import { count } from "../lib/templates";
 import { t } from "../i18n";
+import { ago } from "../lib/format";
 import { AnchorLink } from "./links";
 
 // Where a dataset came from. "forecast" and "model_copy" are tables mimir
@@ -12,6 +13,7 @@ export const origins: Record<string, { label: string; color: string }> = {
   upload: { label: t("Uploaded"), color: "gray" },
   query: { label: t("From a database"), color: "blue" },
   storage: { label: t("From storage"), color: "blue" },
+  history: { label: t("From your history"), color: "teal" },
   made_up: { label: t("Made-up rows"), color: "grape" },
   built_in: { label: t("Built in"), color: "gray" },
   forecast: { label: t("Order forecast"), color: "orange" },
@@ -24,6 +26,23 @@ export const madeByMimir = (d: Dataset) => d.origin === "forecast" || d.origin =
 // read again and may have changed since.
 export const fromSource = (d: Dataset) => d.origin === "query" || d.origin === "storage";
 
+// refreshable says the rows can be read or built again: from a database,
+// storage or a model's history. A version stays as a run learned it.
+export const refreshable = (d: Dataset) => !d.versionOf && (fromSource(d) || d.origin === "history");
+
+// refreshedText says when the rows were last read, or saved for an upload.
+export function refreshedText(d: Dataset) {
+  if (refreshable(d)) return t("Refreshed {when}", { when: ago(d.refreshTime ?? d.createTime) });
+  return t("Saved {when}", { when: ago(d.createTime) });
+}
+
+// refreshHow says what brings a dataset's rows up to date.
+export function refreshHow(d: Dataset) {
+  if (d.origin === "history") return t("Each time its model learns");
+  if (refreshable(d)) return t("When you press Refresh");
+  if (d.origin === "upload") return t("Upload a newer file to change it");
+  return "";
+}
 export function OriginBadge({ d }: { d: Dataset }) {
   const o = origins[d.origin];
   return o ? <Badge variant="light" color={o.color}>{o.label}</Badge> : null;
@@ -40,6 +59,7 @@ export const kindText: Record<number, string> = {
 };
 
 export function kindIcon(d: Dataset): Icon {
+  if (d.origin === "history") return IconHistory;
   if (fromSource(d)) return IconDatabase;
   switch (d.kind) {
     case DatasetKind.PHOTOS:

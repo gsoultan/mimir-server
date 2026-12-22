@@ -493,8 +493,14 @@ func (s *Service) teachHistory(ctx context.Context, fc store.VisitForecast, h *h
 	if err != nil {
 		return fail(capital(err.Error()) + ".")
 	}
-	d.Name, d.TeamID = trimName(fmt.Sprintf("%s, %s", fc.Name, time.Now().UTC().Format("2 Jan 2006"))), fc.TeamID
-	if d, err = s.store.CreateDataset(ctx, d, ex.Table); err != nil {
+	// The rows go into the model's own dataset, and the run learns from
+	// a version of it, which stays as it is when the dataset is built
+	// again.
+	lead, err := s.saveHistoryRows(ctx, fc, d, ex.Table)
+	if err != nil {
+		return fc, s.internal(ctx, err)
+	}
+	if d, err = s.store.NewDatasetVersion(ctx, lead); err != nil {
 		return fc, s.internal(ctx, err)
 	}
 	set := training.SettingsFor(d)
@@ -509,6 +515,9 @@ func (s *Service) teachHistory(ctx context.Context, fc store.VisitForecast, h *h
 	})
 	if err != nil {
 		return fc, s.internal(ctx, err)
+	}
+	if _, err := s.store.PruneDatasetVersions(ctx, lead.ID); err != nil {
+		s.log.WarnContext(ctx, "history model: prune versions", "forecast_id", fc.ID, "error", err)
 	}
 	var chance, amount string
 	if fc.Question == store.QuestionChance {

@@ -14,6 +14,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -63,9 +64,27 @@ func (s *Service) ListDatasets(ctx context.Context, _ *connect.Request[mimirv1.L
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
-	res := &mimirv1.ListDatasetsResponse{Uses: datasetUsesProto(usage.Uses)}
+	// A version shows as the dataset it is a version of, and what reads it
+	// as reading that dataset, while that dataset is there.
+	lead := map[string]string{}
+	have := make(map[string]bool, len(ds))
 	for _, d := range ds {
+		have[d.ID] = true
+	}
+	versions := map[string]int32{}
+	for _, d := range ds {
+		if d.VersionOf != "" && have[d.VersionOf] {
+			lead[d.ID] = d.VersionOf
+			versions[d.VersionOf]++
+		}
+	}
+	res := &mimirv1.ListDatasetsResponse{Uses: datasetUsesProto(leadUses(usage.Uses, lead))}
+	for _, d := range ds {
+		if lead[d.ID] != "" {
+			continue
+		}
 		dp := datasetProto(d)
+		dp.Versions = versions[d.ID]
 		dp.Origin = d.Origin(usage)
 		// The examples an order forecast taught its models with are its
 		// own, not lists people brought: say so, so pickers can leave
@@ -76,6 +95,26 @@ func (s *Service) ListDatasets(ctx context.Context, _ *connect.Request[mimirv1.L
 		res.Datasets = append(res.Datasets, dp)
 	}
 	return connect.NewResponse(res), nil
+}
+
+// leadUses moves the uses of each version in lead (version id to the
+// dataset it is a version of) onto that dataset, once each.
+func leadUses(us []store.DatasetUse, lead map[string]string) []store.DatasetUse {
+	out := make([]store.DatasetUse, 0, len(us))
+	seen := map[[3]string]int{}
+	for _, u := range us {
+		if l := lead[u.DatasetID]; l != "" {
+			u.DatasetID = l
+		}
+		k := [3]string{u.DatasetID, u.Kind, u.ID}
+		if i, ok := seen[k]; ok {
+			out[i].Busy = out[i].Busy || u.Busy
+			continue
+		}
+		seen[k] = len(out)
+		out = append(out, u)
+	}
+	return out
 }
 
 func datasetUsesProto(us []store.DatasetUse) []*mimirv1.DatasetUse {
@@ -236,7 +275,29 @@ func (s *Service) GetDataset(ctx context.Context, req *connect.Request[mimirv1.G
 	}
 	res := &mimirv1.GetDatasetResponse{Dataset: datasetProto(d), Uses: datasetUsesProto(usage.Uses)}
 	res.Dataset.Origin = d.Origin(usage)
-	if res.Dataset.Origin == store.OriginForecast {
+	versions, err := s.store.DatasetVersions(ctx, d.ID)
+	if err != nil {
+		return nil, s.internal(ctx, err)
+	}
+	for _, v := range versions {
+		vu, err := s.store.DatasetUses(ctx, p.Team(), v.ID)
+		if err != nil {
+			return nil, s.internal(ctx, err)
+		}
+		res.Versions = append(res.Versions, datasetProto(v))
+		res.VersionUses = append(res.VersionUses, datasetUsesProto(vu.Uses)...)
+	}
+	res.Dataset.Versions = int32(len(versions))
+	if d.FromHistory() && d.VersionOf == "" {
+		if err := s.historyOfDataset(ctx, res, d); err != nil {
+			return nil, s.internal(ctx, err)
+		}
+		// The model it teaches is the one its newest run made, if the
+		// forecast doesn't name it yet.
+		if i := slices.IndexFunc(res.VersionUses, func(u *mimirv1.DatasetUse) bool { return u.GetKind() == "model" }); i >= 0 && res.HistoryModelId == "" {
+			res.HistoryModelId, res.HistoryModelName = res.VersionUses[i].GetId(), res.VersionUses[i].GetName()
+		}
+	} else if res.Dataset.Origin == store.OriginForecast {
 		if err := s.madeFromQueries(ctx, res, usage.Uses); err != nil {
 			return nil, s.internal(ctx, err)
 		}
@@ -537,12 +598,19 @@ func (s *Service) RefreshDataset(ctx context.Context, req *connect.Request[mimir
 	if err != nil {
 		return nil, err
 	}
-	if !d.FromQuery() {
+	switch {
+	case d.VersionOf != "":
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("These are the rows a training run learned from, kept as they were. Refresh the dataset they are a version of instead."))
+	case d.FromHistory():
+		if d, err = s.refreshHistoryDataset(ctx, d); err != nil {
+			return nil, err
+		}
+	case !d.FromQuery():
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("These examples were uploaded, so there's nothing to fetch again."))
-	}
-	d, err = training.Refresh(ctx, s.store, d)
-	if err != nil {
-		return nil, s.refreshError(ctx, err)
+	default:
+		if d, err = training.Refresh(ctx, s.store, d); err != nil {
+			return nil, s.refreshError(ctx, err)
+		}
 	}
 	s.audit(ctx, p.Actor(), "dataset.refresh", d.Name, fmt.Sprintf("%d rows", d.Rows))
 	return connect.NewResponse(&mimirv1.RefreshDatasetResponse{Dataset: datasetProto(d)}), nil
@@ -617,31 +685,59 @@ func (s *Service) DeleteDatasets(ctx context.Context, req *connect.Request[mimir
 // and records it in the audit log.
 func (s *Service) deleteDataset(ctx context.Context, d store.Dataset, deleteRuns bool) error {
 	p, _ := auth.From(ctx)
-	runs := 0
-	var err error
-	if deleteRuns {
-		runs, err = s.store.DeleteDatasetAndRuns(ctx, d.ID)
-		if errors.Is(err, store.ErrDatasetInUse) {
-			return connect.NewError(connect.CodeFailedPrecondition, errors.New("A training run is still learning from these examples, or an order forecast's latest teaching needs them. Try again once it is done."))
-		}
-	} else {
-		err = s.store.DeleteDataset(ctx, d.ID)
-		if errors.Is(err, store.ErrDatasetInUse) {
-			return connect.NewError(connect.CodeFailedPrecondition, errors.New("Training runs still use these examples. Delete those runs first."))
-		}
-	}
-	if errors.Is(err, store.ErrNotFound) {
-		return connect.NewError(connect.CodeNotFound, errors.New("No such dataset."))
-	}
+	// Its versions go first, with their runs when those go too: what
+	// reads them shows as reading the dataset itself.
+	versions, err := s.store.DatasetVersions(ctx, d.ID)
 	if err != nil {
 		return s.internal(ctx, err)
 	}
+	runs := 0
+	for _, v := range versions {
+		n, err := s.deleteRows(ctx, v.ID, deleteRuns)
+		if connect.CodeOf(err) == connect.CodeNotFound {
+			continue // gone since the list was read
+		}
+		if err != nil {
+			return err
+		}
+		runs += n
+	}
+	n, err := s.deleteRows(ctx, d.ID, deleteRuns)
+	if err != nil {
+		return err
+	}
+	runs += n
 	detail := ""
 	if runs > 0 {
 		detail = fmt.Sprintf("with %d training runs", runs)
 	}
 	s.audit(ctx, p.Actor(), "dataset.delete", d.Name, detail)
 	return nil
+}
+
+// deleteRows deletes one dataset, and the runs that learned from it when
+// deleteRuns is set, and says how many runs went.
+func (s *Service) deleteRows(ctx context.Context, id string, deleteRuns bool) (int, error) {
+	runs := 0
+	var err error
+	if deleteRuns {
+		runs, err = s.store.DeleteDatasetAndRuns(ctx, id)
+		if errors.Is(err, store.ErrDatasetInUse) {
+			return 0, connect.NewError(connect.CodeFailedPrecondition, errors.New("A training run is still learning from these examples, or an order forecast's latest teaching needs them. Try again once it is done."))
+		}
+	} else {
+		err = s.store.DeleteDataset(ctx, id)
+		if errors.Is(err, store.ErrDatasetInUse) {
+			return 0, connect.NewError(connect.CodeFailedPrecondition, errors.New("Training runs still use these examples. Delete those runs first."))
+		}
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return 0, connect.NewError(connect.CodeNotFound, errors.New("No such dataset."))
+	}
+	if err != nil {
+		return 0, s.internal(ctx, err)
+	}
+	return runs, nil
 }
 
 // Jobs
@@ -807,6 +903,13 @@ func (s *Service) CreateJob(ctx context.Context, req *connect.Request[mimirv1.Cr
 		}
 		if m.Architecture != a.Name {
 			return nil, invalid("%s can only start from another %s model.", a.Title, a.Title)
+		}
+	}
+	if d.FromHistory() && d.VersionOf == "" {
+		// The run learns from the rows as they are now, kept as a version,
+		// so the dataset can be built again without changing them.
+		if d, err = s.store.NewDatasetVersion(ctx, d); err != nil {
+			return nil, s.internal(ctx, err)
 		}
 	}
 	j, err := s.store.CreateJob(ctx, store.Job{Name: name, Description: desc, Architecture: a.Name, DatasetID: d.ID, Settings: set, CreatedBy: p.Actor(), RepeatSeconds: repeat, TeamID: p.Team(), RunOn: runOn, MinNewRows: minRows, TrainedRows: d.Rows, BaseModelID: from, StartFrom: start})
@@ -1092,8 +1195,37 @@ func (s *Service) madeFromQueries(ctx context.Context, res *mimirv1.GetDatasetRe
 	if err != nil {
 		return err
 	}
-	if p, _ := auth.From(ctx); fc.TeamID != p.Team() || fc.Driver == "" {
+	s.sourceQueries(ctx, res, fc)
+	return nil
+}
+
+// historyOfDataset fills in the model from a history whose examples d
+// holds, and the queries it reads them with.
+func (s *Service) historyOfDataset(ctx context.Context, res *mimirv1.GetDatasetResponse, d store.Dataset) error {
+	fc, err := s.store.GetVisitForecast(ctx, d.ForecastID)
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if p, _ := auth.From(ctx); fc.TeamID != p.Team() {
+		return nil
+	}
+	if id := cmp.Or(fc.ChanceModelID, fc.AmountModelID); id != "" {
+		if m, err := s.store.Get(ctx, id); err == nil {
+			res.HistoryModelId, res.HistoryModelName = m.ID, m.Name
+		}
+	}
+	s.sourceQueries(ctx, res, fc)
+	return nil
+}
+
+// sourceQueries lists the database queries fc reads, as it reads them
+// now; none when it reads uploaded files.
+func (s *Service) sourceQueries(ctx context.Context, res *mimirv1.GetDatasetResponse, fc store.VisitForecast) {
+	if p, _ := auth.From(ctx); fc.TeamID != p.Team() || fc.Driver == "" {
+		return
 	}
 	add := func(what, name, q string) {
 		if q = strings.TrimSpace(q); q != "" {
@@ -1117,7 +1249,6 @@ func (s *Service) madeFromQueries(ctx context.Context, res *mimirv1.GetDatasetRe
 	if len(res.MadeFromQueries) > 0 {
 		res.MadeFromDriver = fc.Driver
 	}
-	return nil
 }
 
 func (s *Service) getDataset(ctx context.Context, id string) (store.Dataset, error) {
@@ -1197,6 +1328,7 @@ func datasetProto(d store.Dataset) *mimirv1.Dataset {
 		Architectures: training.Architectures(d),
 		Driver:        d.Driver, Query: d.Query, // never the connection string
 		Columns: columnsProto(d.Columns), NumberTarget: d.NumberTarget, Skipped: d.Skipped, MadeFrom: d.MadeFrom,
+		VersionOf: d.VersionOf,
 	}
 	if d.Driver == s3source.Driver {
 		// The path is in storage, not a query; the keys stay here.

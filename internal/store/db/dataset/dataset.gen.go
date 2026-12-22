@@ -42,9 +42,11 @@ type Row struct {
 	NumberTarget bool
 	Skipped      int64
 	MadeFrom     string
+	VersionOf    string
+	ForecastID   string
 }
 
-const nCols = 20
+const nCols = 22
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -145,6 +147,10 @@ func (q *Query) cursor(col uint32, r Row) {
 		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.Skipped))
 	case 19:
 		ok = runtime.Stash(q.strs[:], &q.ns, r.MadeFrom)
+	case 20:
+		ok = runtime.Stash(q.strs[:], &q.ns, r.VersionOf)
+	case 21:
+		ok = runtime.Stash(q.strs[:], &q.ns, r.ForecastID)
 	}
 	q.over = q.over || !ok
 }
@@ -321,6 +327,8 @@ var (
 	NumberTarget = BoolCol{17}
 	Skipped      = Int64Col{18}
 	MadeFrom     = TextCol{19}
+	VersionOf    = TextCol{20}
+	ForecastID   = TextCol{21}
 )
 
 // TextCol addresses a text column.
@@ -683,7 +691,7 @@ func (q *Query) leaf(p Pred) {
 	case runtime.ArglessOp(p.op):
 	case runtime.ListOp(p.op):
 		switch p.col {
-		case 0, 2, 3, 6, 7, 9, 11, 12, 13, 14, 16, 19:
+		case 0, 2, 3, 6, 7, 9, 11, 12, 13, 14, 16, 19, 20, 21:
 			ok = runtime.Stash(q.anyStr[:], &q.nas, p.anyStr)
 		case 4:
 			ok = runtime.Stash(q.anyI32[:], &q.nai32, p.anyI32)
@@ -692,7 +700,7 @@ func (q *Query) leaf(p Pred) {
 		}
 	default:
 		switch p.col {
-		case 0, 2, 3, 9, 11, 12, 13, 14, 19:
+		case 0, 2, 3, 9, 11, 12, 13, 14, 19, 20, 21:
 			ok = runtime.Stash(q.strs[:], &q.ns, p.str)
 		case 1, 15:
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
@@ -904,8 +912,36 @@ func (q Query) MadeFromNotIn(v ...string) Query         { return q.Where(MadeFro
 func (q Query) MadeFromHasPrefix(v string) Query        { return q.Where(MadeFrom.HasPrefix(v)) }
 func (q Query) MadeFromHasSuffix(v string) Query        { return q.Where(MadeFrom.HasSuffix(v)) }
 func (q Query) MadeFromContains(v string) Query         { return q.Where(MadeFrom.Contains(v)) }
+func (q Query) VersionOfEq(v string) Query              { return q.Where(VersionOf.Eq(v)) }
+func (q Query) VersionOfNotEq(v string) Query           { return q.Where(VersionOf.NotEq(v)) }
+func (q Query) VersionOfGt(v string) Query              { return q.Where(VersionOf.Gt(v)) }
+func (q Query) VersionOfGte(v string) Query             { return q.Where(VersionOf.Gte(v)) }
+func (q Query) VersionOfLt(v string) Query              { return q.Where(VersionOf.Lt(v)) }
+func (q Query) VersionOfLte(v string) Query             { return q.Where(VersionOf.Lte(v)) }
+func (q Query) VersionOfEqLower(v string) Query         { return q.Where(VersionOf.EqLower(v)) }
+func (q Query) VersionOfLike(v string) Query            { return q.Where(VersionOf.Like(v)) }
+func (q Query) VersionOfILike(v string) Query           { return q.Where(VersionOf.ILike(v)) }
+func (q Query) VersionOfIn(v ...string) Query           { return q.Where(VersionOf.In(v...)) }
+func (q Query) VersionOfNotIn(v ...string) Query        { return q.Where(VersionOf.NotIn(v...)) }
+func (q Query) VersionOfHasPrefix(v string) Query       { return q.Where(VersionOf.HasPrefix(v)) }
+func (q Query) VersionOfHasSuffix(v string) Query       { return q.Where(VersionOf.HasSuffix(v)) }
+func (q Query) VersionOfContains(v string) Query        { return q.Where(VersionOf.Contains(v)) }
+func (q Query) ForecastIDEq(v string) Query             { return q.Where(ForecastID.Eq(v)) }
+func (q Query) ForecastIDNotEq(v string) Query          { return q.Where(ForecastID.NotEq(v)) }
+func (q Query) ForecastIDGt(v string) Query             { return q.Where(ForecastID.Gt(v)) }
+func (q Query) ForecastIDGte(v string) Query            { return q.Where(ForecastID.Gte(v)) }
+func (q Query) ForecastIDLt(v string) Query             { return q.Where(ForecastID.Lt(v)) }
+func (q Query) ForecastIDLte(v string) Query            { return q.Where(ForecastID.Lte(v)) }
+func (q Query) ForecastIDEqLower(v string) Query        { return q.Where(ForecastID.EqLower(v)) }
+func (q Query) ForecastIDLike(v string) Query           { return q.Where(ForecastID.Like(v)) }
+func (q Query) ForecastIDILike(v string) Query          { return q.Where(ForecastID.ILike(v)) }
+func (q Query) ForecastIDIn(v ...string) Query          { return q.Where(ForecastID.In(v...)) }
+func (q Query) ForecastIDNotIn(v ...string) Query       { return q.Where(ForecastID.NotIn(v...)) }
+func (q Query) ForecastIDHasPrefix(v string) Query      { return q.Where(ForecastID.HasPrefix(v)) }
+func (q Query) ForecastIDHasSuffix(v string) Query      { return q.Where(ForecastID.HasSuffix(v)) }
+func (q Query) ForecastIDContains(v string) Query       { return q.Where(ForecastID.Contains(v)) }
 
-const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "kind", "rows", "features", "labels", "input_shape", "target", "size_bytes", "driver", "dsn", "connection_id", "source_query", "refresh_time", "columns", "number_target", "skipped", "made_from" FROM "datasets"`
+const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "kind", "rows", "features", "labels", "input_shape", "target", "size_bytes", "driver", "dsn", "connection_id", "source_query", "refresh_time", "columns", "number_target", "skipped", "made_from", "version_of", "forecast_id" FROM "datasets"`
 const countPrefix = `SELECT count(*) FROM "datasets"`
 const existsPrefix = `SELECT 1 FROM "datasets"`
 const existsSuffix = ` LIMIT 1`
@@ -960,6 +996,8 @@ var orderTable = [nCols][4]string{
 	{"\"number_target\"", "\"number_target\" DESC", "\"number_target\" ASC NULLS FIRST", "\"number_target\" DESC NULLS LAST"},
 	{"\"skipped\"", "\"skipped\" DESC", "\"skipped\" ASC NULLS FIRST", "\"skipped\" DESC NULLS LAST"},
 	{"\"made_from\"", "\"made_from\" DESC", "\"made_from\" ASC NULLS FIRST", "\"made_from\" DESC NULLS LAST"},
+	{"\"version_of\"", "\"version_of\" DESC", "\"version_of\" ASC NULLS FIRST", "\"version_of\" DESC NULLS LAST"},
+	{"\"forecast_id\"", "\"forecast_id\" DESC", "\"forecast_id\" ASC NULLS FIRST", "\"forecast_id\" DESC NULLS LAST"},
 }
 
 // identTable is each column's bare quoted name, for the left side of a
@@ -985,6 +1023,8 @@ var identTable = [nCols]string{
 	"\"number_target\"",
 	"\"skipped\"",
 	"\"made_from\"",
+	"\"version_of\"",
+	"\"forecast_id\"",
 }
 
 var lowering = runtime.Lowering{
@@ -1007,7 +1047,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [20][34]runtime.Frag{
+var fragTable = [22][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -1240,6 +1280,38 @@ var fragTable = [20][34]runtime.Frag{
 		runtime.OpTextHasSuffix: {A: "\"made_from\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
 		runtime.OpTextContains:  {A: "\"made_from\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
 	},
+	{ // version_of
+		runtime.OpEq:            {A: "\"version_of\" = $"},
+		runtime.OpNotEq:         {A: "\"version_of\" <> $"},
+		runtime.OpGt:            {A: "\"version_of\" > $"},
+		runtime.OpGte:           {A: "\"version_of\" >= $"},
+		runtime.OpLt:            {A: "\"version_of\" < $"},
+		runtime.OpLte:           {A: "\"version_of\" <= $"},
+		runtime.OpEqLower:       {A: "lower(\"version_of\") = lower($", B: ")"},
+		runtime.OpLike:          {A: "\"version_of\" LIKE $"},
+		runtime.OpILike:         {A: "\"version_of\" ILIKE $"},
+		runtime.OpIn:            {A: "\"version_of\" = ANY($", B: ")"},
+		runtime.OpNotIn:         {A: "\"version_of\" <> ALL($", B: ")"},
+		runtime.OpTextHasPrefix: {A: "\"version_of\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+		runtime.OpTextHasSuffix: {A: "\"version_of\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
+		runtime.OpTextContains:  {A: "\"version_of\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+	},
+	{ // forecast_id
+		runtime.OpEq:            {A: "\"forecast_id\" = $"},
+		runtime.OpNotEq:         {A: "\"forecast_id\" <> $"},
+		runtime.OpGt:            {A: "\"forecast_id\" > $"},
+		runtime.OpGte:           {A: "\"forecast_id\" >= $"},
+		runtime.OpLt:            {A: "\"forecast_id\" < $"},
+		runtime.OpLte:           {A: "\"forecast_id\" <= $"},
+		runtime.OpEqLower:       {A: "lower(\"forecast_id\") = lower($", B: ")"},
+		runtime.OpLike:          {A: "\"forecast_id\" LIKE $"},
+		runtime.OpILike:         {A: "\"forecast_id\" ILIKE $"},
+		runtime.OpIn:            {A: "\"forecast_id\" = ANY($", B: ")"},
+		runtime.OpNotIn:         {A: "\"forecast_id\" <> ALL($", B: ")"},
+		runtime.OpTextHasPrefix: {A: "\"forecast_id\" LIKE (replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+		runtime.OpTextHasSuffix: {A: "\"forecast_id\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
+		runtime.OpTextContains:  {A: "\"forecast_id\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
+	},
 }
 
 func fragOf(op, col uint32) runtime.Frag {
@@ -1321,7 +1393,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"kind\", \"rows\", \"features\", \"labels\", \"input_shape\", \"target\", \"size_bytes\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"refresh_time\", \"columns\", \"number_target\", \"skipped\", \"made_from\" FROM \"datasets\""
+	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"kind\", \"rows\", \"features\", \"labels\", \"input_shape\", \"target\", \"size_bytes\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"refresh_time\", \"columns\", \"number_target\", \"skipped\", \"made_from\", \"version_of\", \"forecast_id\" FROM \"datasets\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1529,6 +1601,8 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 	}
 	r.Skipped = runtime.Int8(rv[18])
 	r.MadeFrom = sl.Str(rv[19])
+	r.VersionOf = sl.Str(rv[20])
+	r.ForecastID = sl.Str(rv[21])
 	return decErr
 }
 
@@ -1581,7 +1655,7 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		case runtime.ListOp(op):
 			switch t.Col() {
-			case 0, 2, 3, 6, 7, 9, 11, 12, 13, 14, 16, 19:
+			case 0, 2, 3, 6, 7, 9, 11, 12, 13, 14, 16, 19, 20, 21:
 				v = runtime.Bind(v, b.anyStr[:], q.anyStr[:], &nas)
 			case 4:
 				v = runtime.Bind(v, b.anyI32[:], q.anyI32[:], &nai32)
@@ -1591,7 +1665,7 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		}
 		switch t.Col() {
-		case 0, 2, 3, 9, 11, 12, 13, 14, 19:
+		case 0, 2, 3, 9, 11, 12, 13, 14, 19, 20, 21:
 			v = runtime.Bind(v, b.strs[:], q.strs[:], &ns)
 		case 1, 15:
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
@@ -1906,7 +1980,7 @@ var errPerTeamOrdered = errors.New(
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "datasets" ("id", "create_time", "name", "team_id", "kind", "rows", "features", "labels", "input_shape", "target", "size_bytes", "driver", "dsn", "connection_id", "source_query", "refresh_time", "columns", "number_target", "skipped", "made_from") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING "id", "create_time", "name", "team_id", "kind", "rows", "features", "labels", "input_shape", "target", "size_bytes", "driver", "dsn", "connection_id", "source_query", "refresh_time", "columns", "number_target", "skipped", "made_from"`
+const insertSQL = `INSERT INTO "datasets" ("id", "create_time", "name", "team_id", "kind", "rows", "features", "labels", "input_shape", "target", "size_bytes", "driver", "dsn", "connection_id", "source_query", "refresh_time", "columns", "number_target", "skipped", "made_from", "version_of", "forecast_id") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING "id", "create_time", "name", "team_id", "kind", "rows", "features", "labels", "input_shape", "target", "size_bytes", "driver", "dsn", "connection_id", "source_query", "refresh_time", "columns", "number_target", "skipped", "made_from", "version_of", "forecast_id"`
 
 const updatePrefix = `UPDATE "datasets" SET `
 const deletePrefix = `DELETE FROM "datasets"`
@@ -1927,9 +2001,11 @@ const (
 	dColumns      uint64 = 1 << 10
 	dNumberTarget uint64 = 1 << 11
 	dSkipped      uint64 = 1 << 12
+	dVersionOf    uint64 = 1 << 13
+	dForecastID   uint64 = 1 << 14
 )
 
-const nUpdatable = 13
+const nUpdatable = 15
 
 // setFrags is every assignment this table can make, lowered at build time.
 var setFrags = [nUpdatable]runtime.Frag{
@@ -1946,6 +2022,8 @@ var setFrags = [nUpdatable]runtime.Frag{
 	{A: "\"columns\" = $", B: ""},       // columns
 	{A: "\"number_target\" = $", B: ""}, // number_target
 	{A: "\"skipped\" = $", B: ""},       // skipped
+	{A: "\"version_of\" = $", B: ""},    // version_of
+	{A: "\"forecast_id\" = $", B: ""},   // forecast_id
 }
 
 // exprFrags is the SERVER-side assignment each column may take instead
@@ -1965,6 +2043,8 @@ var exprFrags = [nUpdatable]runtime.Frag{
 	{},                                     // columns has no server-side form
 	{},                                     // number_target has no server-side form
 	{A: "\"skipped\" = \"skipped\" + 1", B: ""}, // skipped = its own value plus one
+	{}, // version_of has no server-side form
+	{}, // forecast_id has no server-side form
 }
 
 // addFrags adds a bound amount to a counter's own value. A column set
@@ -1986,6 +2066,8 @@ var addFrags = [nUpdatable]runtime.Frag{
 	{}, // columns cannot be added to
 	{}, // number_target cannot be added to
 	{A: "\"skipped\" = \"skipped\" + $", B: ""}, // skipped = its own value plus an amount
+	{}, // version_of cannot be added to
+	{}, // forecast_id cannot be added to
 }
 
 // pkFrags addresses one row.
@@ -2017,9 +2099,11 @@ const (
 	iNumberTarget uint64 = 1 << 17
 	iSkipped      uint64 = 1 << 18
 	iMadeFrom     uint64 = 1 << 19
+	iVersionOf    uint64 = 1 << 20
+	iForecastID   uint64 = 1 << 21
 )
 
-const nInsertable = 20
+const nInsertable = 22
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -2043,6 +2127,8 @@ var insCols = [nInsertable]string{
 	"\"number_target\"",
 	"\"skipped\"",
 	"\"made_from\"",
+	"\"version_of\"",
+	"\"forecast_id\"",
 }
 
 // insParts and insPlaceholder come from the back end at build time; the
@@ -2051,7 +2137,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"datasets\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"kind\", \"rows\", \"features\", \"labels\", \"input_shape\", \"target\", \"size_bytes\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"refresh_time\", \"columns\", \"number_target\", \"skipped\", \"made_from\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"kind\", \"rows\", \"features\", \"labels\", \"input_shape\", \"target\", \"size_bytes\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"refresh_time\", \"columns\", \"number_target\", \"skipped\", \"made_from\", \"version_of\", \"forecast_id\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -2070,7 +2156,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"kind\", \"rows\", \"features\", \"labels\", \"input_shape\", \"target\", \"size_bytes\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"refresh_time\", \"columns\", \"number_target\", \"skipped\", \"made_from\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"kind\", \"rows\", \"features\", \"labels\", \"input_shape\", \"target\", \"size_bytes\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"refresh_time\", \"columns\", \"number_target\", \"skipped\", \"made_from\", \"version_of\", \"forecast_id\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -2266,6 +2352,18 @@ func (m *Mut) AddSkipped(n int64) {
 	m.expr |= dSkipped
 }
 
+func (m *Mut) SetVersionOf(v string) {
+	m.row.VersionOf = v
+	m.dirty |= dVersionOf
+	m.expr &^= dVersionOf
+}
+
+func (m *Mut) SetForecastID(v string) {
+	m.row.ForecastID = v
+	m.dirty |= dForecastID
+	m.expr &^= dForecastID
+}
+
 // Ins stages a new row, with a setter for every insertable column. A column
 // left unset is absent from the statement, so the database default applies;
 // a zero value that was set is written.
@@ -2337,6 +2435,10 @@ func (n *Ins) insertArgs(args []any) []any {
 			args = append(args, n.row.Skipped)
 		case 19:
 			args = append(args, n.row.MadeFrom)
+		case 20:
+			args = append(args, n.row.VersionOf)
+		case 21:
+			args = append(args, n.row.ForecastID)
 		}
 	}
 	return args
@@ -2486,6 +2588,16 @@ func (n *Ins) SetMadeFrom(v string) {
 	n.set |= iMadeFrom
 }
 
+func (n *Ins) SetVersionOf(v string) {
+	n.row.VersionOf = v
+	n.set |= iVersionOf
+}
+
+func (n *Ins) SetForecastID(v string) {
+	n.row.ForecastID = v
+	n.set |= iForecastID
+}
+
 // The conflict encoding: 0 none, 1 DO NOTHING on any unique index,
 // 2+2*i target i DO UPDATE, 3+2*i target i DO NOTHING.
 const conflictAny = 1
@@ -2521,7 +2633,7 @@ var conflictSpecs = []string{
 
 // assignable is the columns target i may overwrite, given the mask.
 func assignable(i uint8, mask uint64) []string {
-	set := make([]string, 0, 13)
+	set := make([]string, 0, 15)
 	for j, bit := range assignBits[i] {
 		if mask&(1<<bit) != 0 {
 			set = append(set, assignNames[i][j])
@@ -2534,11 +2646,11 @@ func assignable(i uint8, mask uint64) []string {
 // of each column it may overwrite. An empty row is a target whose key
 // covers every updatable column.
 var assignBits = [1][]uint8{
-	{2, 5, 6, 7, 8, 9, 10, 12, 13, 15, 16, 17, 18},
+	{2, 5, 6, 7, 8, 9, 10, 12, 13, 15, 16, 17, 18, 20, 21},
 }
 
 var assignNames = [1][]string{
-	{"name", "rows", "features", "labels", "input_shape", "target", "size_bytes", "dsn", "connection_id", "refresh_time", "columns", "number_target", "skipped"},
+	{"name", "rows", "features", "labels", "input_shape", "target", "size_bytes", "dsn", "connection_id", "refresh_time", "columns", "number_target", "skipped", "version_of", "forecast_id"},
 }
 
 // OnConflictID upserts on the unique index over (id).
@@ -2607,6 +2719,8 @@ var assignFor = map[string]string{
 	"columns":       "\"columns\" = EXCLUDED.\"columns\"",
 	"number_target": "\"number_target\" = EXCLUDED.\"number_target\"",
 	"skipped":       "\"skipped\" = EXCLUDED.\"skipped\"",
+	"version_of":    "\"version_of\" = EXCLUDED.\"version_of\"",
+	"forecast_id":   "\"forecast_id\" = EXCLUDED.\"forecast_id\"",
 }
 
 func assignExcluded(c string) string { return assignFor[c] }
@@ -2694,7 +2808,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0xfffff}
+		n := Ins{row: *r, set: 0x3fffff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -2707,7 +2821,7 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 20)
+	args := make([]any, 0, 22)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -2728,6 +2842,8 @@ func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
 	args = append(args, r.NumberTarget)
 	args = append(args, r.Skipped)
 	args = append(args, r.MadeFrom)
+	args = append(args, r.VersionOf)
+	args = append(args, r.ForecastID)
 	rows, err := ex.Query(ctx, insertSQL, args)
 	if err != nil {
 		return err
@@ -2774,13 +2890,15 @@ var copyCols = []string{
 	"number_target",
 	"skipped",
 	"made_from",
+	"version_of",
+	"forecast_id",
 }
 
 // rowSource walks a []Row for CopyFrom without copying any of it.
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [20]any
+	buf  [22]any
 }
 
 func (s *rowSource) Next() bool {
@@ -2812,6 +2930,8 @@ func (s *rowSource) Values() []any {
 	s.buf[17] = &r.NumberTarget
 	s.buf[18] = &r.Skipped
 	s.buf[19] = &r.MadeFrom
+	s.buf[20] = &r.VersionOf
+	s.buf[21] = &r.ForecastID
 	return s.buf[:]
 }
 
@@ -2832,7 +2952,7 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0, 0)
-	args := make([]any, 0, 20)
+	args := make([]any, 0, 22)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -2853,6 +2973,8 @@ func InsertOp(r Row) runtime.BatchOp {
 	args = append(args, r.NumberTarget)
 	args = append(args, r.Skipped)
 	args = append(args, r.MadeFrom)
+	args = append(args, r.VersionOf)
+	args = append(args, r.ForecastID)
 	return runtime.BatchOp{SQL: st.SQL, Args: args}
 }
 
@@ -3118,6 +3240,10 @@ func (m Mut) updateArgs(args []any) []any {
 			args = append(args, m.row.NumberTarget)
 		case 12:
 			args = append(args, m.row.Skipped)
+		case 13:
+			args = append(args, m.row.VersionOf)
+		case 14:
+			args = append(args, m.row.ForecastID)
 		}
 	}
 	return args
