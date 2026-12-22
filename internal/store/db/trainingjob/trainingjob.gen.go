@@ -49,6 +49,7 @@ type Row struct {
 	ParentID      string
 	BaseModelID   string
 	StartFrom     string
+	Fresh         bool
 	Note          string
 	RunOn         string
 	Layers        string
@@ -66,7 +67,7 @@ type Row struct {
 	StudyOf       string
 }
 
-const nCols = 42
+const nCols = 43
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -189,30 +190,32 @@ func (q *Query) cursor(col uint32, r Row) {
 	case 26:
 		ok = runtime.Stash(q.strs[:], &q.ns, r.StartFrom)
 	case 27:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.Note)
+		ok = runtime.Stash(q.bools[:], &q.nbo, r.Fresh)
 	case 28:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.RunOn)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.Note)
 	case 29:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.Layers)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.RunOn)
 	case 30:
-		ok = runtime.Stash(q.bools[:], &q.nbo, r.Balance)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.Layers)
 	case 31:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.Rules)
+		ok = runtime.Stash(q.bools[:], &q.nbo, r.Balance)
 	case 32:
-		ok = runtime.Stash(q.strs[:], &q.ns, r.Also)
+		ok = runtime.Stash(q.strs[:], &q.ns, r.Rules)
 	case 33:
-		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.Groups))
+		ok = runtime.Stash(q.strs[:], &q.ns, r.Also)
 	case 34:
+		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.Groups))
+	case 35:
 		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.Workers))
-	case 36:
-		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.MinNewRows))
 	case 37:
-		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.TrainedRows))
+		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.MinNewRows))
 	case 38:
-		ok = runtime.Stash(q.tims[:], &q.ntm, r.CheckTime.V)
+		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.TrainedRows))
 	case 39:
+		ok = runtime.Stash(q.tims[:], &q.ntm, r.CheckTime.V)
+	case 40:
 		ok = runtime.Stash(q.strs[:], &q.ns, r.CheckNote)
-	case 41:
+	case 42:
 		ok = runtime.Stash(q.strs[:], &q.ns, r.StudyOf)
 	}
 	q.over = q.over || !ok
@@ -398,21 +401,22 @@ var (
 	ParentID      = TextCol{24}
 	BaseModelID   = TextCol{25}
 	StartFrom     = TextCol{26}
-	Note          = TextCol{27}
-	RunOn         = TextCol{28}
-	Layers        = TextCol{29}
-	Balance       = BoolCol{30}
-	Rules         = TextCol{31}
-	Also          = TextCol{32}
-	Groups        = Int64Col{33}
-	Workers       = Int64Col{34}
-	DaysOff       = JSONCol{35}
-	MinNewRows    = Int64Col{36}
-	TrainedRows   = Int64Col{37}
-	CheckTime     = NullTimeCol{38}
-	CheckNote     = TextCol{39}
-	Report        = JSONCol{40}
-	StudyOf       = TextCol{41}
+	Fresh         = BoolCol{27}
+	Note          = TextCol{28}
+	RunOn         = TextCol{29}
+	Layers        = TextCol{30}
+	Balance       = BoolCol{31}
+	Rules         = TextCol{32}
+	Also          = TextCol{33}
+	Groups        = Int64Col{34}
+	Workers       = Int64Col{35}
+	DaysOff       = JSONCol{36}
+	MinNewRows    = Int64Col{37}
+	TrainedRows   = Int64Col{38}
+	CheckTime     = NullTimeCol{39}
+	CheckNote     = TextCol{40}
+	Report        = JSONCol{41}
+	StudyOf       = TextCol{42}
 )
 
 // TextCol addresses a text column.
@@ -742,26 +746,26 @@ func (q *Query) leaf(p Pred) {
 	case runtime.ArglessOp(p.op):
 	case runtime.ListOp(p.op):
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 12, 16, 17, 18, 19, 24, 25, 26, 27, 28, 29, 31, 32, 35, 39, 40, 41:
+		case 0, 2, 3, 4, 5, 6, 12, 16, 17, 18, 19, 24, 25, 26, 28, 29, 30, 32, 33, 36, 40, 41, 42:
 			ok = runtime.Stash(q.anyStr[:], &q.nas, p.anyStr)
-		case 7, 8, 13, 14, 15, 22, 33, 34, 36, 37:
+		case 7, 8, 13, 14, 15, 22, 34, 35, 37, 38:
 			ok = runtime.Stash(q.anyI64[:], &q.nai64, p.anyI64)
 		case 11:
 			ok = runtime.Stash(q.anyI32[:], &q.nai32, p.anyI32)
 		}
 	default:
 		switch p.col {
-		case 0, 2, 3, 4, 5, 6, 12, 17, 18, 19, 24, 25, 26, 27, 28, 29, 31, 32, 39, 41:
+		case 0, 2, 3, 4, 5, 6, 12, 17, 18, 19, 24, 25, 26, 28, 29, 30, 32, 33, 40, 42:
 			ok = runtime.Stash(q.strs[:], &q.ns, p.str)
-		case 1, 20, 21, 23, 38:
+		case 1, 20, 21, 23, 39:
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
-		case 7, 8, 11, 13, 14, 15, 22, 33, 34, 36, 37:
+		case 7, 8, 11, 13, 14, 15, 22, 34, 35, 37, 38:
 			ok = runtime.Stash(q.nums[:], &q.nn, p.num)
 		case 9, 10:
 			ok = runtime.Stash(q.f64s[:], &q.nf, p.f64)
-		case 16, 35, 40:
+		case 16, 36, 41:
 			ok = runtime.Stash(q.jsns[:], &q.njs, p.jsn)
-		case 30:
+		case 27, 31:
 			ok = runtime.Stash(q.bools[:], &q.nbo, p.bol)
 		}
 	}
@@ -1062,6 +1066,8 @@ func (q Query) StartFromNotIn(v ...string) Query        { return q.Where(StartFr
 func (q Query) StartFromHasPrefix(v string) Query       { return q.Where(StartFrom.HasPrefix(v)) }
 func (q Query) StartFromHasSuffix(v string) Query       { return q.Where(StartFrom.HasSuffix(v)) }
 func (q Query) StartFromContains(v string) Query        { return q.Where(StartFrom.Contains(v)) }
+func (q Query) FreshEq(v bool) Query                    { return q.Where(Fresh.Eq(v)) }
+func (q Query) FreshNotEq(v bool) Query                 { return q.Where(Fresh.NotEq(v)) }
 func (q Query) NoteEq(v string) Query                   { return q.Where(Note.Eq(v)) }
 func (q Query) NoteNotEq(v string) Query                { return q.Where(Note.NotEq(v)) }
 func (q Query) NoteGt(v string) Query                   { return q.Where(Note.Gt(v)) }
@@ -1215,7 +1221,7 @@ func (q Query) StudyOfHasPrefix(v string) Query         { return q.Where(StudyOf
 func (q Query) StudyOfHasSuffix(v string) Query         { return q.Where(StudyOf.HasSuffix(v)) }
 func (q Query) StudyOfContains(v string) Query          { return q.Where(StudyOf.Contains(v)) }
 
-const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "description", "architecture", "dataset_id", "epochs", "batch_size", "learning_rate", "hold_out", "status", "error", "epoch", "step", "steps_per_epoch", "history", "model_id", "worker", "created_by", "start_time", "end_time", "repeat_seconds", "next_run", "parent_id", "base_model_id", "start_from", "note", "run_on", "layers", "balance", "rules", "also", "groups", "workers", "days_off", "min_new_rows", "trained_rows", "check_time", "check_note", "report", "study_of" FROM "training_jobs"`
+const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "description", "architecture", "dataset_id", "epochs", "batch_size", "learning_rate", "hold_out", "status", "error", "epoch", "step", "steps_per_epoch", "history", "model_id", "worker", "created_by", "start_time", "end_time", "repeat_seconds", "next_run", "parent_id", "base_model_id", "start_from", "fresh", "note", "run_on", "layers", "balance", "rules", "also", "groups", "workers", "days_off", "min_new_rows", "trained_rows", "check_time", "check_note", "report", "study_of" FROM "training_jobs"`
 const countPrefix = `SELECT count(*) FROM "training_jobs"`
 const existsPrefix = `SELECT 1 FROM "training_jobs"`
 const existsSuffix = ` LIMIT 1`
@@ -1277,6 +1283,7 @@ var orderTable = [nCols][4]string{
 	{"\"parent_id\"", "\"parent_id\" DESC", "\"parent_id\" ASC NULLS FIRST", "\"parent_id\" DESC NULLS LAST"},
 	{"\"base_model_id\"", "\"base_model_id\" DESC", "\"base_model_id\" ASC NULLS FIRST", "\"base_model_id\" DESC NULLS LAST"},
 	{"\"start_from\"", "\"start_from\" DESC", "\"start_from\" ASC NULLS FIRST", "\"start_from\" DESC NULLS LAST"},
+	{"\"fresh\"", "\"fresh\" DESC", "\"fresh\" ASC NULLS FIRST", "\"fresh\" DESC NULLS LAST"},
 	{"\"note\"", "\"note\" DESC", "\"note\" ASC NULLS FIRST", "\"note\" DESC NULLS LAST"},
 	{"\"run_on\"", "\"run_on\" DESC", "\"run_on\" ASC NULLS FIRST", "\"run_on\" DESC NULLS LAST"},
 	{"\"layers\"", "\"layers\" DESC", "\"layers\" ASC NULLS FIRST", "\"layers\" DESC NULLS LAST"},
@@ -1324,6 +1331,7 @@ var identTable = [nCols]string{
 	"\"parent_id\"",
 	"\"base_model_id\"",
 	"\"start_from\"",
+	"\"fresh\"",
 	"\"note\"",
 	"\"run_on\"",
 	"\"layers\"",
@@ -1361,7 +1369,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [42][34]runtime.Frag{
+var fragTable = [43][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -1705,6 +1713,10 @@ var fragTable = [42][34]runtime.Frag{
 		runtime.OpTextHasSuffix: {A: "\"start_from\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_')) ESCAPE '!'"},
 		runtime.OpTextContains:  {A: "\"start_from\" LIKE ('%' || replace(replace(replace($", B: ", '!', '!!'), '%', '!%'), '_', '!_') || '%') ESCAPE '!'"},
 	},
+	{ // fresh
+		runtime.OpEq:    {A: "\"fresh\" = $"},
+		runtime.OpNotEq: {A: "\"fresh\" <> $"},
+	},
 	{ // note
 		runtime.OpEq:            {A: "\"note\" = $"},
 		runtime.OpNotEq:         {A: "\"note\" <> $"},
@@ -1968,7 +1980,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"dataset_id\", \"epochs\", \"batch_size\", \"learning_rate\", \"hold_out\", \"status\", \"error\", \"epoch\", \"step\", \"steps_per_epoch\", \"history\", \"model_id\", \"worker\", \"created_by\", \"start_time\", \"end_time\", \"repeat_seconds\", \"next_run\", \"parent_id\", \"base_model_id\", \"start_from\", \"note\", \"run_on\", \"layers\", \"balance\", \"rules\", \"also\", \"groups\", \"workers\", \"days_off\", \"min_new_rows\", \"trained_rows\", \"check_time\", \"check_note\", \"report\", \"study_of\" FROM \"training_jobs\""
+	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"dataset_id\", \"epochs\", \"batch_size\", \"learning_rate\", \"hold_out\", \"status\", \"error\", \"epoch\", \"step\", \"steps_per_epoch\", \"history\", \"model_id\", \"worker\", \"created_by\", \"start_time\", \"end_time\", \"repeat_seconds\", \"next_run\", \"parent_id\", \"base_model_id\", \"start_from\", \"fresh\", \"note\", \"run_on\", \"layers\", \"balance\", \"rules\", \"also\", \"groups\", \"workers\", \"days_off\", \"min_new_rows\", \"trained_rows\", \"check_time\", \"check_note\", \"report\", \"study_of\" FROM \"training_jobs\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -2191,39 +2203,43 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 	r.ParentID = sl.Str(rv[24])
 	r.BaseModelID = sl.Str(rv[25])
 	r.StartFrom = sl.Str(rv[26])
-	r.Note = sl.Str(rv[27])
-	r.RunOn = sl.Str(rv[28])
-	r.Layers = sl.Str(rv[29])
-	if len(rv[30]) != 1 {
-		return runtime.ShapeErr("balance", "bool", 1, rv[30])
+	if len(rv[27]) != 1 {
+		return runtime.ShapeErr("fresh", "bool", 1, rv[27])
 	}
-	r.Balance = runtime.Bool(rv[30])
-	r.Rules = sl.Str(rv[31])
-	r.Also = sl.Str(rv[32])
-	if len(rv[33]) != 8 {
-		return runtime.ShapeErr("groups", "int8", 8, rv[33])
+	r.Fresh = runtime.Bool(rv[27])
+	r.Note = sl.Str(rv[28])
+	r.RunOn = sl.Str(rv[29])
+	r.Layers = sl.Str(rv[30])
+	if len(rv[31]) != 1 {
+		return runtime.ShapeErr("balance", "bool", 1, rv[31])
 	}
-	r.Groups = runtime.Int8(rv[33])
+	r.Balance = runtime.Bool(rv[31])
+	r.Rules = sl.Str(rv[32])
+	r.Also = sl.Str(rv[33])
 	if len(rv[34]) != 8 {
-		return runtime.ShapeErr("workers", "int8", 8, rv[34])
+		return runtime.ShapeErr("groups", "int8", 8, rv[34])
 	}
-	r.Workers = runtime.Int8(rv[34])
-	r.DaysOff = runtime.JSON(runtime.JSONB(rv[35], sl))
-	if len(rv[36]) != 8 {
-		return runtime.ShapeErr("min_new_rows", "int8", 8, rv[36])
+	r.Groups = runtime.Int8(rv[34])
+	if len(rv[35]) != 8 {
+		return runtime.ShapeErr("workers", "int8", 8, rv[35])
 	}
-	r.MinNewRows = runtime.Int8(rv[36])
+	r.Workers = runtime.Int8(rv[35])
+	r.DaysOff = runtime.JSON(runtime.JSONB(rv[36], sl))
 	if len(rv[37]) != 8 {
-		return runtime.ShapeErr("trained_rows", "int8", 8, rv[37])
+		return runtime.ShapeErr("min_new_rows", "int8", 8, rv[37])
 	}
-	r.TrainedRows = runtime.Int8(rv[37])
-	if b := rv[38]; b != nil && len(b) != 8 {
+	r.MinNewRows = runtime.Int8(rv[37])
+	if len(rv[38]) != 8 {
+		return runtime.ShapeErr("trained_rows", "int8", 8, rv[38])
+	}
+	r.TrainedRows = runtime.Int8(rv[38])
+	if b := rv[39]; b != nil && len(b) != 8 {
 		return runtime.ShapeErr("check_time", "timestamptz", 8, b)
 	}
-	r.CheckTime = runtime.Nullable(rv[38], runtime.Timestamptz)
-	r.CheckNote = sl.Str(rv[39])
-	r.Report = runtime.JSON(runtime.JSONB(rv[40], sl))
-	r.StudyOf = sl.Str(rv[41])
+	r.CheckTime = runtime.Nullable(rv[39], runtime.Timestamptz)
+	r.CheckNote = sl.Str(rv[40])
+	r.Report = runtime.JSON(runtime.JSONB(rv[41], sl))
+	r.StudyOf = sl.Str(rv[42])
 	return nil
 }
 
@@ -2277,9 +2293,9 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		case runtime.ListOp(op):
 			switch t.Col() {
-			case 0, 2, 3, 4, 5, 6, 12, 16, 17, 18, 19, 24, 25, 26, 27, 28, 29, 31, 32, 35, 39, 40, 41:
+			case 0, 2, 3, 4, 5, 6, 12, 16, 17, 18, 19, 24, 25, 26, 28, 29, 30, 32, 33, 36, 40, 41, 42:
 				v = runtime.Bind(v, b.anyStr[:], q.anyStr[:], &nas)
-			case 7, 8, 13, 14, 15, 22, 33, 34, 36, 37:
+			case 7, 8, 13, 14, 15, 22, 34, 35, 37, 38:
 				v = runtime.Bind(v, b.anyI64[:], q.anyI64[:], &nai64)
 			case 11:
 				v = runtime.Bind(v, b.anyI32[:], q.anyI32[:], &nai32)
@@ -2287,17 +2303,17 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		}
 		switch t.Col() {
-		case 0, 2, 3, 4, 5, 6, 12, 17, 18, 19, 24, 25, 26, 27, 28, 29, 31, 32, 39, 41:
+		case 0, 2, 3, 4, 5, 6, 12, 17, 18, 19, 24, 25, 26, 28, 29, 30, 32, 33, 40, 42:
 			v = runtime.Bind(v, b.strs[:], q.strs[:], &ns)
-		case 1, 20, 21, 23, 38:
+		case 1, 20, 21, 23, 39:
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
-		case 7, 8, 11, 13, 14, 15, 22, 33, 34, 36, 37:
+		case 7, 8, 11, 13, 14, 15, 22, 34, 35, 37, 38:
 			v = runtime.Bind(v, b.nums[:], q.nums[:], &nn)
 		case 9, 10:
 			v = runtime.Bind(v, b.f64s[:], q.f64s[:], &nf)
-		case 16, 35, 40:
+		case 16, 36, 41:
 			v = runtime.Bind(v, b.jsns[:], q.jsns[:], &njs)
-		case 30:
+		case 27, 31:
 			v = runtime.Bind(v, b.bools[:], q.bools[:], &nbo)
 		}
 	}
@@ -2606,7 +2622,7 @@ var errPerRunOnOrdered = errors.New(
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "training_jobs" ("id", "create_time", "name", "team_id", "description", "architecture", "dataset_id", "epochs", "batch_size", "learning_rate", "hold_out", "status", "error", "epoch", "step", "steps_per_epoch", "history", "model_id", "worker", "created_by", "start_time", "end_time", "repeat_seconds", "next_run", "parent_id", "base_model_id", "start_from", "note", "run_on", "layers", "balance", "rules", "also", "groups", "workers", "days_off", "min_new_rows", "trained_rows", "check_time", "check_note", "report", "study_of") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42) RETURNING "id", "create_time", "name", "team_id", "description", "architecture", "dataset_id", "epochs", "batch_size", "learning_rate", "hold_out", "status", "error", "epoch", "step", "steps_per_epoch", "history", "model_id", "worker", "created_by", "start_time", "end_time", "repeat_seconds", "next_run", "parent_id", "base_model_id", "start_from", "note", "run_on", "layers", "balance", "rules", "also", "groups", "workers", "days_off", "min_new_rows", "trained_rows", "check_time", "check_note", "report", "study_of"`
+const insertSQL = `INSERT INTO "training_jobs" ("id", "create_time", "name", "team_id", "description", "architecture", "dataset_id", "epochs", "batch_size", "learning_rate", "hold_out", "status", "error", "epoch", "step", "steps_per_epoch", "history", "model_id", "worker", "created_by", "start_time", "end_time", "repeat_seconds", "next_run", "parent_id", "base_model_id", "start_from", "fresh", "note", "run_on", "layers", "balance", "rules", "also", "groups", "workers", "days_off", "min_new_rows", "trained_rows", "check_time", "check_note", "report", "study_of") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43) RETURNING "id", "create_time", "name", "team_id", "description", "architecture", "dataset_id", "epochs", "batch_size", "learning_rate", "hold_out", "status", "error", "epoch", "step", "steps_per_epoch", "history", "model_id", "worker", "created_by", "start_time", "end_time", "repeat_seconds", "next_run", "parent_id", "base_model_id", "start_from", "fresh", "note", "run_on", "layers", "balance", "rules", "also", "groups", "workers", "days_off", "min_new_rows", "trained_rows", "check_time", "check_note", "report", "study_of"`
 
 const updatePrefix = `UPDATE "training_jobs" SET `
 const deletePrefix = `DELETE FROM "training_jobs"`
@@ -2772,24 +2788,25 @@ const (
 	iParentID      uint64 = 1 << 24
 	iBaseModelID   uint64 = 1 << 25
 	iStartFrom     uint64 = 1 << 26
-	iNote          uint64 = 1 << 27
-	iRunOn         uint64 = 1 << 28
-	iLayers        uint64 = 1 << 29
-	iBalance       uint64 = 1 << 30
-	iRules         uint64 = 1 << 31
-	iAlso          uint64 = 1 << 32
-	iGroups        uint64 = 1 << 33
-	iWorkers       uint64 = 1 << 34
-	iDaysOff       uint64 = 1 << 35
-	iMinNewRows    uint64 = 1 << 36
-	iTrainedRows   uint64 = 1 << 37
-	iCheckTime     uint64 = 1 << 38
-	iCheckNote     uint64 = 1 << 39
-	iReport        uint64 = 1 << 40
-	iStudyOf       uint64 = 1 << 41
+	iFresh         uint64 = 1 << 27
+	iNote          uint64 = 1 << 28
+	iRunOn         uint64 = 1 << 29
+	iLayers        uint64 = 1 << 30
+	iBalance       uint64 = 1 << 31
+	iRules         uint64 = 1 << 32
+	iAlso          uint64 = 1 << 33
+	iGroups        uint64 = 1 << 34
+	iWorkers       uint64 = 1 << 35
+	iDaysOff       uint64 = 1 << 36
+	iMinNewRows    uint64 = 1 << 37
+	iTrainedRows   uint64 = 1 << 38
+	iCheckTime     uint64 = 1 << 39
+	iCheckNote     uint64 = 1 << 40
+	iReport        uint64 = 1 << 41
+	iStudyOf       uint64 = 1 << 42
 )
 
-const nInsertable = 42
+const nInsertable = 43
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -2820,6 +2837,7 @@ var insCols = [nInsertable]string{
 	"\"parent_id\"",
 	"\"base_model_id\"",
 	"\"start_from\"",
+	"\"fresh\"",
 	"\"note\"",
 	"\"run_on\"",
 	"\"layers\"",
@@ -2843,7 +2861,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"training_jobs\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"dataset_id\", \"epochs\", \"batch_size\", \"learning_rate\", \"hold_out\", \"status\", \"error\", \"epoch\", \"step\", \"steps_per_epoch\", \"history\", \"model_id\", \"worker\", \"created_by\", \"start_time\", \"end_time\", \"repeat_seconds\", \"next_run\", \"parent_id\", \"base_model_id\", \"start_from\", \"note\", \"run_on\", \"layers\", \"balance\", \"rules\", \"also\", \"groups\", \"workers\", \"days_off\", \"min_new_rows\", \"trained_rows\", \"check_time\", \"check_note\", \"report\", \"study_of\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"dataset_id\", \"epochs\", \"batch_size\", \"learning_rate\", \"hold_out\", \"status\", \"error\", \"epoch\", \"step\", \"steps_per_epoch\", \"history\", \"model_id\", \"worker\", \"created_by\", \"start_time\", \"end_time\", \"repeat_seconds\", \"next_run\", \"parent_id\", \"base_model_id\", \"start_from\", \"fresh\", \"note\", \"run_on\", \"layers\", \"balance\", \"rules\", \"also\", \"groups\", \"workers\", \"days_off\", \"min_new_rows\", \"trained_rows\", \"check_time\", \"check_note\", \"report\", \"study_of\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -2862,7 +2880,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"dataset_id\", \"epochs\", \"batch_size\", \"learning_rate\", \"hold_out\", \"status\", \"error\", \"epoch\", \"step\", \"steps_per_epoch\", \"history\", \"model_id\", \"worker\", \"created_by\", \"start_time\", \"end_time\", \"repeat_seconds\", \"next_run\", \"parent_id\", \"base_model_id\", \"start_from\", \"note\", \"run_on\", \"layers\", \"balance\", \"rules\", \"also\", \"groups\", \"workers\", \"days_off\", \"min_new_rows\", \"trained_rows\", \"check_time\", \"check_note\", \"report\", \"study_of\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"dataset_id\", \"epochs\", \"batch_size\", \"learning_rate\", \"hold_out\", \"status\", \"error\", \"epoch\", \"step\", \"steps_per_epoch\", \"history\", \"model_id\", \"worker\", \"created_by\", \"start_time\", \"end_time\", \"repeat_seconds\", \"next_run\", \"parent_id\", \"base_model_id\", \"start_from\", \"fresh\", \"note\", \"run_on\", \"layers\", \"balance\", \"rules\", \"also\", \"groups\", \"workers\", \"days_off\", \"min_new_rows\", \"trained_rows\", \"check_time\", \"check_note\", \"report\", \"study_of\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -3360,34 +3378,36 @@ func (n *Ins) insertArgs(args []any) []any {
 		case 26:
 			args = append(args, n.row.StartFrom)
 		case 27:
-			args = append(args, n.row.Note)
+			args = append(args, n.row.Fresh)
 		case 28:
-			args = append(args, n.row.RunOn)
+			args = append(args, n.row.Note)
 		case 29:
-			args = append(args, n.row.Layers)
+			args = append(args, n.row.RunOn)
 		case 30:
-			args = append(args, n.row.Balance)
+			args = append(args, n.row.Layers)
 		case 31:
-			args = append(args, n.row.Rules)
+			args = append(args, n.row.Balance)
 		case 32:
-			args = append(args, n.row.Also)
+			args = append(args, n.row.Rules)
 		case 33:
-			args = append(args, n.row.Groups)
+			args = append(args, n.row.Also)
 		case 34:
-			args = append(args, n.row.Workers)
+			args = append(args, n.row.Groups)
 		case 35:
-			args = append(args, n.row.DaysOff.OrNull())
+			args = append(args, n.row.Workers)
 		case 36:
-			args = append(args, n.row.MinNewRows)
+			args = append(args, n.row.DaysOff.OrNull())
 		case 37:
-			args = append(args, n.row.TrainedRows)
+			args = append(args, n.row.MinNewRows)
 		case 38:
-			args = append(args, n.row.CheckTime.Arg())
+			args = append(args, n.row.TrainedRows)
 		case 39:
-			args = append(args, n.row.CheckNote)
+			args = append(args, n.row.CheckTime.Arg())
 		case 40:
-			args = append(args, n.row.Report.OrNull())
+			args = append(args, n.row.CheckNote)
 		case 41:
+			args = append(args, n.row.Report.OrNull())
+		case 42:
 			args = append(args, n.row.StudyOf)
 		}
 	}
@@ -3647,6 +3667,11 @@ func (n *Ins) SetStartFrom(v string) {
 	n.set |= iStartFrom
 }
 
+func (n *Ins) SetFresh(v bool) {
+	n.row.Fresh = v
+	n.set |= iFresh
+}
+
 func (n *Ins) SetNote(v string) {
 	n.row.Note = v
 	n.set |= iNote
@@ -3797,7 +3822,7 @@ func assignable(i uint8, mask uint64) []string {
 // of each column it may overwrite. An empty row is a target whose key
 // covers every updatable column.
 var assignBits = [1][]uint8{
-	{2, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 27, 28, 36, 37, 38, 39, 40},
+	{2, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 28, 29, 37, 38, 39, 40, 41},
 }
 
 var assignNames = [1][]string{
@@ -3985,7 +4010,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0x3ffffffffff}
+		n := Ins{row: *r, set: 0x7ffffffffff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -3998,7 +4023,7 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 42)
+	args := make([]any, 0, 43)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -4026,6 +4051,7 @@ func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
 	args = append(args, r.ParentID)
 	args = append(args, r.BaseModelID)
 	args = append(args, r.StartFrom)
+	args = append(args, r.Fresh)
 	args = append(args, r.Note)
 	args = append(args, r.RunOn)
 	args = append(args, r.Layers)
@@ -4094,6 +4120,7 @@ var copyCols = []string{
 	"parent_id",
 	"base_model_id",
 	"start_from",
+	"fresh",
 	"note",
 	"run_on",
 	"layers",
@@ -4115,7 +4142,7 @@ var copyCols = []string{
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [42]any
+	buf  [43]any
 }
 
 func (s *rowSource) Next() bool {
@@ -4154,21 +4181,22 @@ func (s *rowSource) Values() []any {
 	s.buf[24] = &r.ParentID
 	s.buf[25] = &r.BaseModelID
 	s.buf[26] = &r.StartFrom
-	s.buf[27] = &r.Note
-	s.buf[28] = &r.RunOn
-	s.buf[29] = &r.Layers
-	s.buf[30] = &r.Balance
-	s.buf[31] = &r.Rules
-	s.buf[32] = &r.Also
-	s.buf[33] = &r.Groups
-	s.buf[34] = &r.Workers
-	s.buf[35] = &r.DaysOff
-	s.buf[36] = &r.MinNewRows
-	s.buf[37] = &r.TrainedRows
-	s.buf[38] = r.CheckTime.Ptr()
-	s.buf[39] = &r.CheckNote
-	s.buf[40] = &r.Report
-	s.buf[41] = &r.StudyOf
+	s.buf[27] = &r.Fresh
+	s.buf[28] = &r.Note
+	s.buf[29] = &r.RunOn
+	s.buf[30] = &r.Layers
+	s.buf[31] = &r.Balance
+	s.buf[32] = &r.Rules
+	s.buf[33] = &r.Also
+	s.buf[34] = &r.Groups
+	s.buf[35] = &r.Workers
+	s.buf[36] = &r.DaysOff
+	s.buf[37] = &r.MinNewRows
+	s.buf[38] = &r.TrainedRows
+	s.buf[39] = r.CheckTime.Ptr()
+	s.buf[40] = &r.CheckNote
+	s.buf[41] = &r.Report
+	s.buf[42] = &r.StudyOf
 	return s.buf[:]
 }
 
@@ -4189,7 +4217,7 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0, 0)
-	args := make([]any, 0, 42)
+	args := make([]any, 0, 43)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -4217,6 +4245,7 @@ func InsertOp(r Row) runtime.BatchOp {
 	args = append(args, r.ParentID)
 	args = append(args, r.BaseModelID)
 	args = append(args, r.StartFrom)
+	args = append(args, r.Fresh)
 	args = append(args, r.Note)
 	args = append(args, r.RunOn)
 	args = append(args, r.Layers)

@@ -36,6 +36,10 @@ import (
 // requested id.
 var ErrVersionNotFound = errors.New("store: model version not found")
 
+// ErrVersionInUse reports that a version can't be deleted because the
+// model answers with it now, or tries it on part of its questions.
+var ErrVersionInUse = errors.New("store: model version in use")
+
 // VersionSource says where a version's weights came from. It is the
 // column's own type, so the values and their CHECK are declared once.
 type VersionSource = tables.VersionSource
@@ -284,6 +288,37 @@ func (s *Store) UseVersion(ctx context.Context, modelID, versionID string) (Mode
 		return Model{}, err
 	}
 	return s.Get(ctx, modelID)
+}
+
+// DeleteVersion deletes one of a model's versions and its weights. The
+// version answering now and the one on trial stay: ErrVersionInUse.
+func (s *Store) DeleteVersion(ctx context.Context, modelID, versionID string) (Version, error) {
+	defer s.models.forget()
+	v, err := s.GetVersion(ctx, modelID, versionID)
+	if err != nil {
+		return Version{}, err
+	}
+	err = storm.InTx(ctx, s.ex, func(ex storm.Executor) error {
+		r, err := s.lockModel(ctx, ex, modelID)
+		if err != nil {
+			return err
+		}
+		if r.VersionID == v.ID || r.TrialVersionID == v.ID {
+			return ErrVersionInUse
+		}
+		if err := modelversion.Delete(ctx, ex, v.ID); err != nil {
+			if errors.Is(err, runtime.ErrNoRow) {
+				return ErrVersionNotFound
+			}
+			return fmt.Errorf("store: delete version: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return Version{}, err
+	}
+	os.Remove(s.versionPath(v.ID))
+	return v, nil
 }
 
 // lockModel locks a model's row for the rest of transaction ex, so

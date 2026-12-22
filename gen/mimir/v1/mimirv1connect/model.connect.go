@@ -69,6 +69,9 @@ const (
 	// ModelServiceUseModelVersionProcedure is the fully-qualified name of the ModelService's
 	// UseModelVersion RPC.
 	ModelServiceUseModelVersionProcedure = "/mimir.v1.ModelService/UseModelVersion"
+	// ModelServiceDeleteModelVersionProcedure is the fully-qualified name of the ModelService's
+	// DeleteModelVersion RPC.
+	ModelServiceDeleteModelVersionProcedure = "/mimir.v1.ModelService/DeleteModelVersion"
 	// ModelServiceGetModelQualityProcedure is the fully-qualified name of the ModelService's
 	// GetModelQuality RPC.
 	ModelServiceGetModelQualityProcedure = "/mimir.v1.ModelService/GetModelQuality"
@@ -176,6 +179,10 @@ type ModelServiceClient interface {
 	// UseModelVersion makes one of a model's versions the one that answers,
 	// such as to go back to an earlier one. The model keeps its id.
 	UseModelVersion(context.Context, *connect.Request[v1.UseModelVersionRequest]) (*connect.Response[v1.UseModelVersionResponse], error)
+	// DeleteModelVersion deletes one of a model's versions, such as one
+	// taught from wrong examples. The version answering now, and the one
+	// being tried, can't be deleted.
+	DeleteModelVersion(context.Context, *connect.Request[v1.DeleteModelVersionRequest]) (*connect.Response[v1.DeleteModelVersionResponse], error)
 	// GetModelQuality says how a model does in use: its answers each day,
 	// the feedback apps sent on them (PredictService.SendFeedback) and how
 	// many of those it got right, and whether the questions it is asked
@@ -244,9 +251,11 @@ type ModelServiceClient interface {
 	// TeachAgain teaches a model that reads its examples from a database or
 	// from storage again now, as keep learning does on its schedule: it
 	// fetches the rows again and queues a pass that continues from the
-	// model and goes live only if it does at least as well. A model taught
-	// from an uploaded file learns again from a newer file, with
-	// DatasetService.RenewExamples.
+	// model and goes live only if it does at least as well. It can read
+	// from a changed query or storage path instead, and learn from scratch
+	// instead of carrying on, for when the rows it learned from were wrong.
+	// A model taught from an uploaded file learns again from a newer file,
+	// with DatasetService.RenewExamples.
 	TeachAgain(context.Context, *connect.Request[v1.TeachAgainRequest]) (*connect.Response[v1.TeachAgainResponse], error)
 }
 
@@ -336,6 +345,12 @@ func NewModelServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			httpClient,
 			baseURL+ModelServiceUseModelVersionProcedure,
 			connect.WithSchema(modelServiceMethods.ByName("UseModelVersion")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteModelVersion: connect.NewClient[v1.DeleteModelVersionRequest, v1.DeleteModelVersionResponse](
+			httpClient,
+			baseURL+ModelServiceDeleteModelVersionProcedure,
+			connect.WithSchema(modelServiceMethods.ByName("DeleteModelVersion")),
 			connect.WithClientOptions(opts...),
 		),
 		getModelQuality: connect.NewClient[v1.GetModelQualityRequest, v1.GetModelQualityResponse](
@@ -470,6 +485,7 @@ type modelServiceClient struct {
 	deleteArchitecture *connect.Client[v1.DeleteArchitectureRequest, v1.DeleteArchitectureResponse]
 	listModelVersions  *connect.Client[v1.ListModelVersionsRequest, v1.ListModelVersionsResponse]
 	useModelVersion    *connect.Client[v1.UseModelVersionRequest, v1.UseModelVersionResponse]
+	deleteModelVersion *connect.Client[v1.DeleteModelVersionRequest, v1.DeleteModelVersionResponse]
 	getModelQuality    *connect.Client[v1.GetModelQualityRequest, v1.GetModelQualityResponse]
 	getModelExample    *connect.Client[v1.GetModelExampleRequest, v1.GetModelExampleResponse]
 	startModelTrial    *connect.Client[v1.StartModelTrialRequest, v1.StartModelTrialResponse]
@@ -548,6 +564,11 @@ func (c *modelServiceClient) ListModelVersions(ctx context.Context, req *connect
 // UseModelVersion calls mimir.v1.ModelService.UseModelVersion.
 func (c *modelServiceClient) UseModelVersion(ctx context.Context, req *connect.Request[v1.UseModelVersionRequest]) (*connect.Response[v1.UseModelVersionResponse], error) {
 	return c.useModelVersion.CallUnary(ctx, req)
+}
+
+// DeleteModelVersion calls mimir.v1.ModelService.DeleteModelVersion.
+func (c *modelServiceClient) DeleteModelVersion(ctx context.Context, req *connect.Request[v1.DeleteModelVersionRequest]) (*connect.Response[v1.DeleteModelVersionResponse], error) {
+	return c.deleteModelVersion.CallUnary(ctx, req)
 }
 
 // GetModelQuality calls mimir.v1.ModelService.GetModelQuality.
@@ -672,6 +693,10 @@ type ModelServiceHandler interface {
 	// UseModelVersion makes one of a model's versions the one that answers,
 	// such as to go back to an earlier one. The model keeps its id.
 	UseModelVersion(context.Context, *connect.Request[v1.UseModelVersionRequest]) (*connect.Response[v1.UseModelVersionResponse], error)
+	// DeleteModelVersion deletes one of a model's versions, such as one
+	// taught from wrong examples. The version answering now, and the one
+	// being tried, can't be deleted.
+	DeleteModelVersion(context.Context, *connect.Request[v1.DeleteModelVersionRequest]) (*connect.Response[v1.DeleteModelVersionResponse], error)
 	// GetModelQuality says how a model does in use: its answers each day,
 	// the feedback apps sent on them (PredictService.SendFeedback) and how
 	// many of those it got right, and whether the questions it is asked
@@ -740,9 +765,11 @@ type ModelServiceHandler interface {
 	// TeachAgain teaches a model that reads its examples from a database or
 	// from storage again now, as keep learning does on its schedule: it
 	// fetches the rows again and queues a pass that continues from the
-	// model and goes live only if it does at least as well. A model taught
-	// from an uploaded file learns again from a newer file, with
-	// DatasetService.RenewExamples.
+	// model and goes live only if it does at least as well. It can read
+	// from a changed query or storage path instead, and learn from scratch
+	// instead of carrying on, for when the rows it learned from were wrong.
+	// A model taught from an uploaded file learns again from a newer file,
+	// with DatasetService.RenewExamples.
 	TeachAgain(context.Context, *connect.Request[v1.TeachAgainRequest]) (*connect.Response[v1.TeachAgainResponse], error)
 }
 
@@ -828,6 +855,12 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 		ModelServiceUseModelVersionProcedure,
 		svc.UseModelVersion,
 		connect.WithSchema(modelServiceMethods.ByName("UseModelVersion")),
+		connect.WithHandlerOptions(opts...),
+	)
+	modelServiceDeleteModelVersionHandler := connect.NewUnaryHandler(
+		ModelServiceDeleteModelVersionProcedure,
+		svc.DeleteModelVersion,
+		connect.WithSchema(modelServiceMethods.ByName("DeleteModelVersion")),
 		connect.WithHandlerOptions(opts...),
 	)
 	modelServiceGetModelQualityHandler := connect.NewUnaryHandler(
@@ -971,6 +1004,8 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 			modelServiceListModelVersionsHandler.ServeHTTP(w, r)
 		case ModelServiceUseModelVersionProcedure:
 			modelServiceUseModelVersionHandler.ServeHTTP(w, r)
+		case ModelServiceDeleteModelVersionProcedure:
+			modelServiceDeleteModelVersionHandler.ServeHTTP(w, r)
 		case ModelServiceGetModelQualityProcedure:
 			modelServiceGetModelQualityHandler.ServeHTTP(w, r)
 		case ModelServiceGetModelExampleProcedure:
@@ -1062,6 +1097,10 @@ func (UnimplementedModelServiceHandler) ListModelVersions(context.Context, *conn
 
 func (UnimplementedModelServiceHandler) UseModelVersion(context.Context, *connect.Request[v1.UseModelVersionRequest]) (*connect.Response[v1.UseModelVersionResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.UseModelVersion is not implemented"))
+}
+
+func (UnimplementedModelServiceHandler) DeleteModelVersion(context.Context, *connect.Request[v1.DeleteModelVersionRequest]) (*connect.Response[v1.DeleteModelVersionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.DeleteModelVersion is not implemented"))
 }
 
 func (UnimplementedModelServiceHandler) GetModelQuality(context.Context, *connect.Request[v1.GetModelQualityRequest]) (*connect.Response[v1.GetModelQualityResponse], error) {

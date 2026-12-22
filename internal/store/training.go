@@ -173,6 +173,9 @@ type Job struct {
 	// StartFrom is a model a new job starts from: it keeps what that model
 	// learned and learns its own answers on top, as a new model.
 	StartFrom string
+	// Fresh makes a pass that continues a model (BaseModelID) learn from
+	// scratch, for when the examples it learned from were wrong.
+	Fresh bool
 	// StudyOf, when set, makes the job a study of that run: it teaches
 	// the run's model again on parts of its examples and makes no model.
 	StudyOf   string
@@ -452,6 +455,7 @@ func fromJob(r trainingjob.Row) Job {
 		ParentID:      r.ParentID,
 		BaseModelID:   r.BaseModelID,
 		StartFrom:     r.StartFrom,
+		Fresh:         r.Fresh,
 		StudyOf:       r.StudyOf,
 		Note:          r.Note,
 		CreatedBy:     r.CreatedBy,
@@ -507,6 +511,7 @@ func (s *Store) CreateJob(ctx context.Context, j Job) (Job, error) {
 	n.SetParentID(j.ParentID)
 	n.SetBaseModelID(j.BaseModelID)
 	n.SetStartFrom(j.StartFrom)
+	n.SetFresh(j.Fresh)
 	n.SetTeamID(j.TeamID)
 	n.SetRunOn(j.RunOn)
 	n.SetMinNewRows(j.MinNewRows)

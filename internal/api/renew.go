@@ -122,6 +122,16 @@ func (s *Service) renewable(ctx context.Context, m store.Model) (renewSource, er
 	if errors.Is(err, store.ErrNotFound) && id != j.DatasetID {
 		d, err = s.store.GetDataset(ctx, j.DatasetID)
 	}
+	// A model that reads a database or storage reads where its newest
+	// pass did: the query or path may have changed since the version
+	// answering now, and that pass may not have gone live.
+	if err == nil && d.FromQuery() {
+		if passes, perr := s.store.PassesOf(ctx, m.ID); perr == nil && len(passes) > 0 && passes[0].DatasetID != d.ID {
+			if nd, nerr := s.store.GetDataset(ctx, passes[0].DatasetID); nerr == nil && nd.FromQuery() {
+				d = nd
+			}
+		}
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		return no("The examples this model learned from were deleted. Teach a new model from the file instead.")
 	}
@@ -537,7 +547,7 @@ func (s *Service) renew(ctx context.Context, req *mimirv1.RenewExamplesRequest) 
 	j, err := s.store.CreateJob(ctx, store.Job{
 		Name: m.Name, Description: src.job.Description, Architecture: m.Architecture, DatasetID: d.ID,
 		Settings: src.job.Settings, CreatedBy: p.Actor(), TeamID: m.TeamID, RunOn: src.job.RunOn,
-		ParentID: parent, BaseModelID: m.ID, TrainedRows: d.Rows,
+		ParentID: parent, BaseModelID: m.ID, TrainedRows: d.Rows, Fresh: req.GetFresh(),
 		Note: fmt.Sprintf("Learned from %s (%s).", name, how),
 	})
 	if err != nil {
@@ -597,6 +607,9 @@ func (s *Service) ListExampleFiles(ctx context.Context, req *connect.Request[mim
 	}
 	if src.data.ID != "" {
 		res.Source, res.Kind = source(src.data), mimirv1.DatasetKind(src.data.Kind)
+		if p, _ := auth.From(ctx); src.data.FromQuery() && p.Can(auth.DatabaseQuery) && p.Can(auth.ModelsWrite) {
+			res.Query, res.ConnectionId, res.AnswerColumn = src.data.Query, src.data.ConnectionID, src.data.Target
+		}
 	}
 	if src.root.ID == "" {
 		return connect.NewResponse(res), nil

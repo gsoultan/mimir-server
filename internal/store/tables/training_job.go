@@ -49,8 +49,12 @@ type TrainingJob struct {
 	// StartFrom is the model a new run starts from, keeping what it
 	// learned and learning new answers on top; "" starts from scratch.
 	StartFrom string
-	Note      string
-	RunOn     string // the worker asked to run it, by id; "" for any
+	// Fresh makes a pass that continues a model learn from scratch
+	// instead of from what the model learned, for when its old examples
+	// were wrong. It still becomes a version of the same model.
+	Fresh bool
+	Note  string
+	RunOn string // the worker asked to run it, by id; "" for any
 	// Layers is the design of a table model someone shaped themselves, as
 	// arch.FormatLayers writes it; "" is the usual shape.
 	Layers string
@@ -112,6 +116,7 @@ func (j *TrainingJob) Schema(t *storm.Table) {
 	t.Col(&j.ParentID).Default("''").Immutable()
 	t.Col(&j.BaseModelID).Default("''").Immutable()
 	t.Col(&j.StartFrom).Default("''").Immutable()
+	t.Col(&j.Fresh).Default("false").Immutable()
 	t.Col(&j.Note).Default("''")
 	t.Col(&j.RunOn).Default("''")
 	t.Col(&j.Layers).Default("''").Immutable()

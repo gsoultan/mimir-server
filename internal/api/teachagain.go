@@ -14,12 +14,15 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"connectrpc.com/connect"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
 	"github.com/gsoultan/mimir-server/internal/auth"
+	"github.com/gsoultan/mimir-server/internal/s3source"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/training"
 )
@@ -27,7 +30,9 @@ import (
 // TeachAgain implements ModelService.TeachAgain: a model that reads its
 // examples from a database or from storage fetches them again now and
 // queues a pass that continues from it, as its keep-learning schedule
-// would. A model taught from an uploaded file is pointed to a newer file.
+// would. A changed query or storage path is read into a dataset of its
+// own, which later passes read too; fresh has the pass learn from
+// scratch. A model taught from an uploaded file is pointed to a newer file.
 func (s *Service) TeachAgain(ctx context.Context, req *connect.Request[mimirv1.TeachAgainRequest]) (*connect.Response[mimirv1.TeachAgainResponse], error) {
 	p, _ := auth.From(ctx)
 	m, err := s.get(ctx, req.Msg.GetModelId())
@@ -61,7 +66,20 @@ func (s *Service) TeachAgain(ctx context.Context, req *connect.Request[mimirv1.T
 		}
 	}
 
-	d, err := training.Refresh(ctx, s.store, src.data)
+	query := strings.TrimSpace(req.Msg.GetQuery())
+	changed := query != "" && query != src.data.Query
+	if changed && !p.Can(auth.DatabaseQuery) {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("Only admins can change where a model's rows come from."))
+	}
+	var d store.Dataset
+	if changed {
+		// The rows the model learned from stay as they were, for the
+		// versions taught from them; the new ones are a dataset of their
+		// own, and the passes from now on read it.
+		d, err = training.Requery(ctx, s.store, src.data, query, copyName(m.Name))
+	} else {
+		d, err = training.Refresh(ctx, s.store, src.data)
+	}
 	if err != nil {
 		return nil, s.refreshError(ctx, err)
 	}
@@ -72,8 +90,14 @@ func (s *Service) TeachAgain(ctx context.Context, req *connect.Request[mimirv1.T
 	next := store.Job{
 		Name: m.Name, Description: src.job.Description, Architecture: m.Architecture, DatasetID: d.ID,
 		Settings: src.job.Settings, CreatedBy: p.Actor(), TeamID: m.TeamID, RunOn: src.job.RunOn,
-		ParentID: parent, BaseModelID: m.ID, TrainedRows: d.Rows,
+		ParentID: parent, BaseModelID: m.ID, TrainedRows: d.Rows, Fresh: req.Msg.GetFresh(),
 		Note: "Taught again by hand, from the rows fetched just now.",
+	}
+	if changed {
+		next.Note = "Taught again by hand, from a changed query."
+		if d.Driver == s3source.Driver {
+			next.Note = "Taught again by hand, from a changed path in storage."
+		}
 	}
 	// A keep-learning schedule moves to this pass, as a scheduled pass
 	// takes it, so new rows are counted from here and the next pass
@@ -95,7 +119,14 @@ func (s *Service) TeachAgain(ctx context.Context, req *connect.Request[mimirv1.T
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
-	s.audit(ctx, p.Actor(), "model.teach_again", m.Name, fmt.Sprintf("%d rows", d.Rows))
+	detail := fmt.Sprintf("%d rows", d.Rows)
+	if changed {
+		detail += ", changed where they come from"
+	}
+	if next.Fresh {
+		detail += ", from scratch"
+	}
+	s.audit(ctx, p.Actor(), "model.teach_again", m.Name, detail)
 	s.emitIn(ctx, m.TeamID, "training.queued", jobEvent(j, d.Name))
 	if s.KickTraining != nil {
 		s.KickTraining()

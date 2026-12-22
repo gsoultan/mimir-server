@@ -24,7 +24,7 @@ import { RunOnItsOwn } from "../../../components/RunOnItsOwn";
 import { RunsOn } from "../../../components/Placement";
 import { InUse } from "../../../components/InUse";
 import { Versions } from "../../../components/Versions";
-import { TeachAgain } from "../../../components/TeachAgain";
+import { TeachAgain, WhereItReads } from "../../../components/TeachAgain";
 import { RenewalPill, RenewalSettings, WhereItLearns } from "../../../components/NewerFile";
 import { ago, bytes } from "../../../lib/format";
 import { isVisitModel, scores } from "../../../lib/scoring";
@@ -210,6 +210,7 @@ function ModelDetails() {
             {arch && arch.output !== "transcript" && arch.output !== "matches" && <HowItLearns arch={arch} report={report} />}
             {explains(m, arch) && m.jobId !== "" && <FairAcrossGroups model={m} />}
             {!plain && <WhereItLearns model={m} number={number} canWrite={canWrite} />}
+            {!plain && <WhereItReads model={m} canWrite={canWrite} />}
             <UsedBy uses={usedBy.get(m.id) ?? []} />
             {media && (
               <Card withBorder padding="lg">

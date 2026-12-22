@@ -557,6 +557,7 @@ func _assertTrainingJobShape(m m0.TrainingJob) {
 		m.ParentID,
 		m.BaseModelID,
 		m.StartFrom,
+		m.Fresh,
 		m.Note,
 		m.RunOn,
 		m.Layers,
