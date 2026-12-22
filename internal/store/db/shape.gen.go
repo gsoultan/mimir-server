@@ -573,6 +573,7 @@ func _assertTrainingJobShape(m m0.TrainingJob) {
 		m.CheckNote,
 		m.Report,
 		m.StudyOf,
+		m.ForecastID,
 	}
 }
 

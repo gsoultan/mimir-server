@@ -81,6 +81,19 @@ func TestModelsFromOrders(t *testing.T) {
 			t.Fatalf("after teaching %s: %v", f.GetName(), g)
 		}
 	}
+	// Each run names the model from orders that started it, so the
+	// Training page lists it under that one.
+	tc := mimirv1connect.NewTrainingServiceClient(srv.Client(), srv.URL, connect.WithInterceptors(own.jar))
+	jobs, err := tc.ListJobs(ctx, connect.NewRequest(&mimirv1.ListJobsRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range jobs.Msg.GetJobs() {
+		want := map[string]string{will.GetChanceJobId(): will.GetId(), much.GetAmountJobId(): much.GetId()}[j.GetId()]
+		if j.GetForecastId() != want {
+			t.Fatalf("run %s names forecast %q, not %q", j.GetName(), j.GetForecastId(), want)
+		}
+	}
 
 	// The chance model reads its own windows' columns.
 	mc := mimirv1connect.NewModelServiceClient(srv.Client(), srv.URL, connect.WithInterceptors(own.jar))

@@ -29,8 +29,9 @@ export function UsedBy({ uses }: { uses: Use[] }) {
   );
 }
 
-function UseLink({ use: u }: { use: Use }) {
-  const p = { fw: 650, c: "inherit", truncate: true } as const;
+// UseLink is a use's name, linking to its page.
+export function UseLink({ use: u, size, c = "inherit" }: { use: Use; size?: string; c?: string }) {
+  const p = { fw: 650, c, truncate: true, size } as const;
   switch (u.kind) {
     case "plan": return <AnchorLink {...p} to="/visits/$id" params={{ id: u.id }}>{u.name}</AnchorLink>;
     case "scoring": return <AnchorLink {...p} to="/scoring/$id" params={{ id: u.id }}>{u.name}</AnchorLink>;

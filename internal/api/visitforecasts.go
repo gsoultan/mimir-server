@@ -647,6 +647,7 @@ func (s *Service) teachForecast(ctx context.Context, fc store.VisitForecast, h *
 		return s.store.CreateJob(ctx, store.Job{
 			Name: job, Description: desc,
 			Architecture: archName, DatasetID: d.ID, Settings: set, CreatedBy: actor, TeamID: fc.TeamID, TrainedRows: d.Rows,
+			ForecastID: fc.ID,
 		})
 	}
 	// A model from orders alone teaches only its own run; its name is

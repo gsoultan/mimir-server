@@ -1215,7 +1215,7 @@ func jobProto(j store.Job, datasetName string) *mimirv1.Job {
 		Id: j.ID, Name: j.Name, Description: j.Description, Architecture: j.Architecture, DatasetId: j.DatasetID, DatasetName: datasetName,
 		Settings: &mimirv1.TrainingSettings{Epochs: int32(j.Settings.Epochs), BatchSize: int32(j.Settings.BatchSize), LearningRate: j.Settings.LearningRate, HoldOut: j.Settings.HoldOut, Layers: cluster.LayersToProto(j.Settings.Layers), Balance: j.Settings.Balance, Rules: cluster.RulesToProto(j.Settings.Rules), Groups: int32(j.Settings.Groups), Workers: int32(j.Settings.Workers), Also: arch.ParseAlso(j.Settings.Also), DaysOff: cluster.DaysOffToProto(j.Settings.DaysOff)},
 		Status:   mimirv1.JobStatus(j.Status), Error: j.Error, Epoch: int32(j.Epoch), ModelId: j.ModelID, Worker: j.Worker, CreatedBy: j.CreatedBy,
-		RepeatSeconds: j.RepeatSeconds, ParentId: j.ParentID, BaseModelId: j.BaseModelID, Note: j.Note, RunOn: j.RunOn,
+		RepeatSeconds: j.RepeatSeconds, ParentId: j.ParentID, ForecastId: j.ForecastID, BaseModelId: j.BaseModelID, Note: j.Note, RunOn: j.RunOn,
 		MinNewRows: j.MinNewRows, TrainedRows: j.TrainedRows, CheckNote: j.CheckNote, StartFromModelId: j.StartFrom,
 		CreateTime: timestamppb.New(j.Created), Accuracy: accuracy(j), StepsPerEpoch: int32(j.StepsPerEpoch), Step: int32(j.Step),
 	}

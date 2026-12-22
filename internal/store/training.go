@@ -176,6 +176,9 @@ type Job struct {
 	// Fresh makes a pass that continues a model (BaseModelID) learn from
 	// scratch, for when the examples it learned from were wrong.
 	Fresh bool
+	// ForecastID is the order forecast or model from orders that started
+	// the run; "" for any other run.
+	ForecastID string
 	// StudyOf, when set, makes the job a study of that run: it teaches
 	// the run's model again on parts of its examples and makes no model.
 	StudyOf   string
@@ -456,6 +459,7 @@ func fromJob(r trainingjob.Row) Job {
 		BaseModelID:   r.BaseModelID,
 		StartFrom:     r.StartFrom,
 		Fresh:         r.Fresh,
+		ForecastID:    r.ForecastID,
 		StudyOf:       r.StudyOf,
 		Note:          r.Note,
 		CreatedBy:     r.CreatedBy,
@@ -512,6 +516,7 @@ func (s *Store) CreateJob(ctx context.Context, j Job) (Job, error) {
 	n.SetBaseModelID(j.BaseModelID)
 	n.SetStartFrom(j.StartFrom)
 	n.SetFresh(j.Fresh)
+	n.SetForecastID(j.ForecastID)
 	n.SetTeamID(j.TeamID)
 	n.SetRunOn(j.RunOn)
 	n.SetMinNewRows(j.MinNewRows)
