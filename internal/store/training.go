@@ -25,6 +25,7 @@ import (
 	"github.com/gsoultan/storm/v2"
 	"github.com/gsoultan/storm/v2/runtime"
 
+	"github.com/gsoultan/mimir-server/internal/cleanup"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store/db/dataset"
 	"github.com/gsoultan/mimir-server/internal/store/db/trainingjob"
@@ -89,6 +90,11 @@ type Dataset struct {
 	// Sample says how the rows were picked when a query gave more than a
 	// model learns from at once; nil when every row was kept.
 	Sample *DatasetSample
+	// Fixes are the fixes people picked for the rows, in order. They are
+	// made again each time the rows are read anew; the rows as they came
+	// are kept beside them (see ReadRawDataset), so a fix can be taken
+	// back.
+	Fixes []cleanup.Fix
 }
 
 // DatasetSample says which rows of a big query a dataset keeps.
@@ -273,6 +279,12 @@ func (s *Store) DatasetDir() string { return filepath.Join(filepath.Dir(s.weight
 // DatasetPath is where a table dataset's CSV lives.
 func (s *Store) DatasetPath(id string) string { return filepath.Join(s.DatasetDir(), id+".csv") }
 
+// rawPath is where a table dataset's rows are kept as they came, before
+// its fixes, while it has any.
+func (s *Store) rawPath(id string) string {
+	return filepath.Join(s.DatasetDir(), id+".before-fixes.csv")
+}
+
 // archivePath is where a photo dataset's ZIP lives.
 func (s *Store) archivePath(id string) string { return filepath.Join(s.DatasetDir(), id+".zip") }
 
@@ -293,6 +305,46 @@ func (s *Store) ReadDataset(id string) ([]byte, error) {
 		return nil, ErrNotFound
 	}
 	return b, err
+}
+
+// ReadRawDataset returns a table dataset's rows as they came, before its
+// fixes: the same as its file when it has none.
+func (s *Store) ReadRawDataset(d Dataset) ([]byte, error) {
+	if len(d.Fixes) > 0 {
+		b, err := os.ReadFile(s.rawPath(d.ID))
+		if err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return b, err
+		}
+	}
+	return s.DatasetFile(d)
+}
+
+// KeepRawDataset keeps raw as the rows of table dataset d before its
+// fixes, or lets them go when d has no fixes. Call it before the fixed
+// rows are stored.
+func (s *Store) KeepRawDataset(d Dataset, raw []byte) error {
+	if len(d.Fixes) == 0 {
+		if err := os.Remove(s.rawPath(d.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(s.DatasetDir(), 0o750); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(s.rawPath(d.ID), raw); err != nil {
+		return fmt.Errorf("store: keep rows before fixes: %w", err)
+	}
+	return nil
+}
+
+// FixDataset stores table dataset d's fixes, its rows as they came (raw)
+// and as the fixes leave them (csv).
+func (s *Store) FixDataset(ctx context.Context, d Dataset, raw, csv []byte) (Dataset, error) {
+	if err := s.KeepRawDataset(d, raw); err != nil {
+		return Dataset{}, err
+	}
+	return s.RenewDataset(ctx, d, csv)
 }
 
 // JobDir is where a job keeps its checkpoint.
@@ -329,6 +381,7 @@ func (s *Store) fromDataset(r dataset.Row) (Dataset, error) {
 		VersionOf:    r.VersionOf,
 		ForecastID:   r.ForecastID,
 		Sample:       sampleOf(r.Sample),
+		Fixes:        fromDoc[cleanup.Fix](r.Fixes),
 	}, nil
 }
 
@@ -384,6 +437,7 @@ func (s *Store) CreateDataset(ctx context.Context, d Dataset, csv []byte) (Datas
 	n.SetVersionOf(d.VersionOf)
 	n.SetForecastID(d.ForecastID)
 	n.SetSample(sampleDoc(d.Sample))
+	n.SetFixes(doc(d.Fixes))
 	if _, err := n.Insert(ctx, s.ex); err != nil {
 		os.Remove(s.datasetFile(d))
 		return Dataset{}, fmt.Errorf("store: insert dataset: %w", err)
@@ -409,6 +463,7 @@ func (s *Store) RefreshDataset(ctx context.Context, d Dataset, csv []byte) (Data
 	m.SetNumberTarget(d.NumberTarget)
 	m.SetSkipped(d.Skipped)
 	m.SetSample(sampleDoc(d.Sample))
+	m.SetFixes(doc(d.Fixes))
 	if err := m.Update(ctx, s.ex); err != nil && !errors.Is(err, runtime.ErrNoRow) {
 		return Dataset{}, fmt.Errorf("store: refresh dataset: %w", err)
 	}
@@ -459,6 +514,7 @@ func (s *Store) NewDatasetVersion(ctx context.Context, d Dataset) (Dataset, erro
 	n.SetVersionOf(v.VersionOf)
 	n.SetForecastID(v.ForecastID)
 	n.SetSample(sampleDoc(v.Sample))
+	n.SetFixes(doc(v.Fixes))
 	// A version keeps no connection: it is never read again.
 	v.Driver, v.DSN, v.ConnectionID, v.Query = "", "", "", ""
 	if _, err := n.Insert(ctx, s.ex); err != nil {
@@ -615,7 +671,7 @@ func (s *Store) DeleteDataset(ctx context.Context, id string) error {
 		}
 		return fmt.Errorf("store: delete dataset: %w", err)
 	}
-	for _, p := range []string{s.DatasetPath(id), s.archivePath(id)} {
+	for _, p := range []string{s.DatasetPath(id), s.archivePath(id), s.rawPath(id)} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

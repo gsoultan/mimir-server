@@ -68,6 +68,9 @@ const (
 	// DatasetServiceRefreshDatasetProcedure is the fully-qualified name of the DatasetService's
 	// RefreshDataset RPC.
 	DatasetServiceRefreshDatasetProcedure = "/mimir.v1.DatasetService/RefreshDataset"
+	// DatasetServiceFixDatasetProcedure is the fully-qualified name of the DatasetService's FixDataset
+	// RPC.
+	DatasetServiceFixDatasetProcedure = "/mimir.v1.DatasetService/FixDataset"
 	// DatasetServiceTestBucketProcedure is the fully-qualified name of the DatasetService's TestBucket
 	// RPC.
 	DatasetServiceTestBucketProcedure = "/mimir.v1.DatasetService/TestBucket"
@@ -159,6 +162,11 @@ type DatasetServiceClient interface {
 	TestQuery(context.Context, *connect.Request[v1.TestQueryRequest]) (*connect.Response[v1.TestQueryResponse], error)
 	// RefreshDataset runs a dataset's query again and replaces its rows.
 	RefreshDataset(context.Context, *connect.Request[v1.RefreshDatasetRequest]) (*connect.Response[v1.RefreshDatasetResponse], error)
+	// FixDataset sets the fixes of a table dataset's rows, such as one value
+	// written several ways read as one, and makes them on its rows now. They
+	// are made again each time the rows are read anew, and the rows as they
+	// came are kept, so leaving a fix out of the list takes it back.
+	FixDataset(context.Context, *connect.Request[v1.FixDatasetRequest]) (*connect.Response[v1.FixDatasetResponse], error)
 	// TestBucket reads a file or folder from S3-compatible storage and says
 	// what is there, so the answer column can be picked before anything is
 	// saved.
@@ -272,6 +280,12 @@ func NewDatasetServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(datasetServiceMethods.ByName("RefreshDataset")),
 			connect.WithClientOptions(opts...),
 		),
+		fixDataset: connect.NewClient[v1.FixDatasetRequest, v1.FixDatasetResponse](
+			httpClient,
+			baseURL+DatasetServiceFixDatasetProcedure,
+			connect.WithSchema(datasetServiceMethods.ByName("FixDataset")),
+			connect.WithClientOptions(opts...),
+		),
 		testBucket: connect.NewClient[v1.TestBucketRequest, v1.TestBucketResponse](
 			httpClient,
 			baseURL+DatasetServiceTestBucketProcedure,
@@ -331,6 +345,7 @@ type datasetServiceClient struct {
 	listModelData       *connect.Client[v1.ListModelDataRequest, v1.ListModelDataResponse]
 	testQuery           *connect.Client[v1.TestQueryRequest, v1.TestQueryResponse]
 	refreshDataset      *connect.Client[v1.RefreshDatasetRequest, v1.RefreshDatasetResponse]
+	fixDataset          *connect.Client[v1.FixDatasetRequest, v1.FixDatasetResponse]
 	testBucket          *connect.Client[v1.TestBucketRequest, v1.TestBucketResponse]
 	checkDataset        *connect.Client[v1.CheckDatasetRequest, v1.CheckDatasetResponse]
 	makeRows            *connect.Client[v1.MakeRowsRequest, v1.MakeRowsResponse]
@@ -393,6 +408,11 @@ func (c *datasetServiceClient) TestQuery(ctx context.Context, req *connect.Reque
 // RefreshDataset calls mimir.v1.DatasetService.RefreshDataset.
 func (c *datasetServiceClient) RefreshDataset(ctx context.Context, req *connect.Request[v1.RefreshDatasetRequest]) (*connect.Response[v1.RefreshDatasetResponse], error) {
 	return c.refreshDataset.CallUnary(ctx, req)
+}
+
+// FixDataset calls mimir.v1.DatasetService.FixDataset.
+func (c *datasetServiceClient) FixDataset(ctx context.Context, req *connect.Request[v1.FixDatasetRequest]) (*connect.Response[v1.FixDatasetResponse], error) {
+	return c.fixDataset.CallUnary(ctx, req)
 }
 
 // TestBucket calls mimir.v1.DatasetService.TestBucket.
@@ -461,6 +481,11 @@ type DatasetServiceHandler interface {
 	TestQuery(context.Context, *connect.Request[v1.TestQueryRequest]) (*connect.Response[v1.TestQueryResponse], error)
 	// RefreshDataset runs a dataset's query again and replaces its rows.
 	RefreshDataset(context.Context, *connect.Request[v1.RefreshDatasetRequest]) (*connect.Response[v1.RefreshDatasetResponse], error)
+	// FixDataset sets the fixes of a table dataset's rows, such as one value
+	// written several ways read as one, and makes them on its rows now. They
+	// are made again each time the rows are read anew, and the rows as they
+	// came are kept, so leaving a fix out of the list takes it back.
+	FixDataset(context.Context, *connect.Request[v1.FixDatasetRequest]) (*connect.Response[v1.FixDatasetResponse], error)
 	// TestBucket reads a file or folder from S3-compatible storage and says
 	// what is there, so the answer column can be picked before anything is
 	// saved.
@@ -570,6 +595,12 @@ func NewDatasetServiceHandler(svc DatasetServiceHandler, opts ...connect.Handler
 		connect.WithSchema(datasetServiceMethods.ByName("RefreshDataset")),
 		connect.WithHandlerOptions(opts...),
 	)
+	datasetServiceFixDatasetHandler := connect.NewUnaryHandler(
+		DatasetServiceFixDatasetProcedure,
+		svc.FixDataset,
+		connect.WithSchema(datasetServiceMethods.ByName("FixDataset")),
+		connect.WithHandlerOptions(opts...),
+	)
 	datasetServiceTestBucketHandler := connect.NewUnaryHandler(
 		DatasetServiceTestBucketProcedure,
 		svc.TestBucket,
@@ -637,6 +668,8 @@ func NewDatasetServiceHandler(svc DatasetServiceHandler, opts ...connect.Handler
 			datasetServiceTestQueryHandler.ServeHTTP(w, r)
 		case DatasetServiceRefreshDatasetProcedure:
 			datasetServiceRefreshDatasetHandler.ServeHTTP(w, r)
+		case DatasetServiceFixDatasetProcedure:
+			datasetServiceFixDatasetHandler.ServeHTTP(w, r)
 		case DatasetServiceTestBucketProcedure:
 			datasetServiceTestBucketHandler.ServeHTTP(w, r)
 		case DatasetServiceCheckDatasetProcedure:
@@ -702,6 +735,10 @@ func (UnimplementedDatasetServiceHandler) TestQuery(context.Context, *connect.Re
 
 func (UnimplementedDatasetServiceHandler) RefreshDataset(context.Context, *connect.Request[v1.RefreshDatasetRequest]) (*connect.Response[v1.RefreshDatasetResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.RefreshDataset is not implemented"))
+}
+
+func (UnimplementedDatasetServiceHandler) FixDataset(context.Context, *connect.Request[v1.FixDatasetRequest]) (*connect.Response[v1.FixDatasetResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.DatasetService.FixDataset is not implemented"))
 }
 
 func (UnimplementedDatasetServiceHandler) TestBucket(context.Context, *connect.Request[v1.TestBucketRequest]) (*connect.Response[v1.TestBucketResponse], error) {

@@ -212,6 +212,7 @@ func _assertDatasetShape(m m0.Dataset) {
 		m.VersionOf,
 		m.ForecastID,
 		m.Sample,
+		m.Fixes,
 	}
 }
 

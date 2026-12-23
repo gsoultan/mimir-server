@@ -45,9 +45,10 @@ type Row struct {
 	VersionOf    string
 	ForecastID   string
 	Sample       runtime.JSON
+	Fixes        runtime.JSON
 }
 
-const nCols = 23
+const nCols = 24
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -331,6 +332,7 @@ var (
 	VersionOf    = TextCol{20}
 	ForecastID   = TextCol{21}
 	Sample       = JSONCol{22}
+	Fixes        = JSONCol{23}
 )
 
 // TextCol addresses a text column.
@@ -693,7 +695,7 @@ func (q *Query) leaf(p Pred) {
 	case runtime.ArglessOp(p.op):
 	case runtime.ListOp(p.op):
 		switch p.col {
-		case 0, 2, 3, 6, 7, 9, 11, 12, 13, 14, 16, 19, 20, 21, 22:
+		case 0, 2, 3, 6, 7, 9, 11, 12, 13, 14, 16, 19, 20, 21, 22, 23:
 			ok = runtime.Stash(q.anyStr[:], &q.nas, p.anyStr)
 		case 4:
 			ok = runtime.Stash(q.anyI32[:], &q.nai32, p.anyI32)
@@ -708,7 +710,7 @@ func (q *Query) leaf(p Pred) {
 			ok = runtime.Stash(q.tims[:], &q.ntm, p.tim)
 		case 4, 5, 10, 18:
 			ok = runtime.Stash(q.nums[:], &q.nn, p.num)
-		case 16, 22:
+		case 16, 22, 23:
 			ok = runtime.Stash(q.jsns[:], &q.njs, p.jsn)
 		case 17:
 			ok = runtime.Stash(q.bools[:], &q.nbo, p.bol)
@@ -948,8 +950,14 @@ func (q Query) SampleHasAnyKey(v ...string) Query       { return q.Where(Sample.
 func (q Query) SampleHasAllKeys(v ...string) Query      { return q.Where(Sample.HasAllKeys(v...)) }
 func (q Query) SampleTextLikeAny(v ...string) Query     { return q.Where(Sample.TextLikeAny(v...)) }
 func (q Query) SampleIsEmpty() Query                    { return q.Where(Sample.IsEmpty()) }
+func (q Query) FixesContains(v runtime.JSON) Query      { return q.Where(Fixes.Contains(v)) }
+func (q Query) FixesContainedBy(v runtime.JSON) Query   { return q.Where(Fixes.ContainedBy(v)) }
+func (q Query) FixesHasAnyKey(v ...string) Query        { return q.Where(Fixes.HasAnyKey(v...)) }
+func (q Query) FixesHasAllKeys(v ...string) Query       { return q.Where(Fixes.HasAllKeys(v...)) }
+func (q Query) FixesTextLikeAny(v ...string) Query      { return q.Where(Fixes.TextLikeAny(v...)) }
+func (q Query) FixesIsEmpty() Query                     { return q.Where(Fixes.IsEmpty()) }
 
-const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "kind", "rows", "features", "labels", "input_shape", "target", "size_bytes", "driver", "dsn", "connection_id", "source_query", "refresh_time", "columns", "number_target", "skipped", "made_from", "version_of", "forecast_id", "sample" FROM "datasets"`
+const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "kind", "rows", "features", "labels", "input_shape", "target", "size_bytes", "driver", "dsn", "connection_id", "source_query", "refresh_time", "columns", "number_target", "skipped", "made_from", "version_of", "forecast_id", "sample", "fixes" FROM "datasets"`
 const countPrefix = `SELECT count(*) FROM "datasets"`
 const existsPrefix = `SELECT 1 FROM "datasets"`
 const existsSuffix = ` LIMIT 1`
@@ -1007,6 +1015,7 @@ var orderTable = [nCols][4]string{
 	{"\"version_of\"", "\"version_of\" DESC", "\"version_of\" ASC NULLS FIRST", "\"version_of\" DESC NULLS LAST"},
 	{"\"forecast_id\"", "\"forecast_id\" DESC", "\"forecast_id\" ASC NULLS FIRST", "\"forecast_id\" DESC NULLS LAST"},
 	{"\"sample\"", "\"sample\" DESC", "\"sample\" ASC NULLS FIRST", "\"sample\" DESC NULLS LAST"},
+	{"\"fixes\"", "\"fixes\" DESC", "\"fixes\" ASC NULLS FIRST", "\"fixes\" DESC NULLS LAST"},
 }
 
 // identTable is each column's bare quoted name, for the left side of a
@@ -1035,6 +1044,7 @@ var identTable = [nCols]string{
 	"\"version_of\"",
 	"\"forecast_id\"",
 	"\"sample\"",
+	"\"fixes\"",
 }
 
 var lowering = runtime.Lowering{
@@ -1057,7 +1067,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [23][34]runtime.Frag{
+var fragTable = [24][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -1330,6 +1340,14 @@ var fragTable = [23][34]runtime.Frag{
 		runtime.OpJSONTextLikeAny: {A: "COALESCE(\"sample\"::text, '') LIKE ANY($", B: ")"},
 		runtime.OpJSONIsEmpty:     {A: "COALESCE(\"sample\"::text, '') IN ('', 'null', '[]', '{}')"},
 	},
+	{ // fixes
+		runtime.OpJSONContains:    {A: "\"fixes\" @> $"},
+		runtime.OpJSONContainedBy: {A: "\"fixes\" <@ $"},
+		runtime.OpHasAnyKey:       {A: "\"fixes\" ?| $"},
+		runtime.OpHasAllKeys:      {A: "\"fixes\" ?& $"},
+		runtime.OpJSONTextLikeAny: {A: "COALESCE(\"fixes\"::text, '') LIKE ANY($", B: ")"},
+		runtime.OpJSONIsEmpty:     {A: "COALESCE(\"fixes\"::text, '') IN ('', 'null', '[]', '{}')"},
+	},
 }
 
 func fragOf(op, col uint32) runtime.Frag {
@@ -1411,7 +1429,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"kind\", \"rows\", \"features\", \"labels\", \"input_shape\", \"target\", \"size_bytes\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"refresh_time\", \"columns\", \"number_target\", \"skipped\", \"made_from\", \"version_of\", \"forecast_id\", \"sample\" FROM \"datasets\""
+	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"kind\", \"rows\", \"features\", \"labels\", \"input_shape\", \"target\", \"size_bytes\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"refresh_time\", \"columns\", \"number_target\", \"skipped\", \"made_from\", \"version_of\", \"forecast_id\", \"sample\", \"fixes\" FROM \"datasets\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1622,6 +1640,7 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 	r.VersionOf = sl.Str(rv[20])
 	r.ForecastID = sl.Str(rv[21])
 	r.Sample = runtime.JSON(runtime.JSONB(rv[22], sl))
+	r.Fixes = runtime.JSON(runtime.JSONB(rv[23], sl))
 	return decErr
 }
 
@@ -1674,7 +1693,7 @@ func (q Query) bindPreds(b *binder) []any {
 			continue
 		case runtime.ListOp(op):
 			switch t.Col() {
-			case 0, 2, 3, 6, 7, 9, 11, 12, 13, 14, 16, 19, 20, 21, 22:
+			case 0, 2, 3, 6, 7, 9, 11, 12, 13, 14, 16, 19, 20, 21, 22, 23:
 				v = runtime.Bind(v, b.anyStr[:], q.anyStr[:], &nas)
 			case 4:
 				v = runtime.Bind(v, b.anyI32[:], q.anyI32[:], &nai32)
@@ -1690,7 +1709,7 @@ func (q Query) bindPreds(b *binder) []any {
 			v = runtime.Bind(v, b.tims[:], q.tims[:], &ntm)
 		case 4, 5, 10, 18:
 			v = runtime.Bind(v, b.nums[:], q.nums[:], &nn)
-		case 16, 22:
+		case 16, 22, 23:
 			v = runtime.Bind(v, b.jsns[:], q.jsns[:], &njs)
 		case 17:
 			v = runtime.Bind(v, b.bools[:], q.bools[:], &nbo)
@@ -1999,7 +2018,7 @@ var errPerTeamOrdered = errors.New(
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "datasets" ("id", "create_time", "name", "team_id", "kind", "rows", "features", "labels", "input_shape", "target", "size_bytes", "driver", "dsn", "connection_id", "source_query", "refresh_time", "columns", "number_target", "skipped", "made_from", "version_of", "forecast_id", "sample") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23) RETURNING "id", "create_time", "name", "team_id", "kind", "rows", "features", "labels", "input_shape", "target", "size_bytes", "driver", "dsn", "connection_id", "source_query", "refresh_time", "columns", "number_target", "skipped", "made_from", "version_of", "forecast_id", "sample"`
+const insertSQL = `INSERT INTO "datasets" ("id", "create_time", "name", "team_id", "kind", "rows", "features", "labels", "input_shape", "target", "size_bytes", "driver", "dsn", "connection_id", "source_query", "refresh_time", "columns", "number_target", "skipped", "made_from", "version_of", "forecast_id", "sample", "fixes") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24) RETURNING "id", "create_time", "name", "team_id", "kind", "rows", "features", "labels", "input_shape", "target", "size_bytes", "driver", "dsn", "connection_id", "source_query", "refresh_time", "columns", "number_target", "skipped", "made_from", "version_of", "forecast_id", "sample", "fixes"`
 
 const updatePrefix = `UPDATE "datasets" SET `
 const deletePrefix = `DELETE FROM "datasets"`
@@ -2023,9 +2042,10 @@ const (
 	dVersionOf    uint64 = 1 << 13
 	dForecastID   uint64 = 1 << 14
 	dSample       uint64 = 1 << 15
+	dFixes        uint64 = 1 << 16
 )
 
-const nUpdatable = 16
+const nUpdatable = 17
 
 // setFrags is every assignment this table can make, lowered at build time.
 var setFrags = [nUpdatable]runtime.Frag{
@@ -2045,6 +2065,7 @@ var setFrags = [nUpdatable]runtime.Frag{
 	{A: "\"version_of\" = $", B: ""},    // version_of
 	{A: "\"forecast_id\" = $", B: ""},   // forecast_id
 	{A: "\"sample\" = $", B: ""},        // sample
+	{A: "\"fixes\" = $", B: ""},         // fixes
 }
 
 // exprFrags is the SERVER-side assignment each column may take instead
@@ -2067,6 +2088,7 @@ var exprFrags = [nUpdatable]runtime.Frag{
 	{}, // version_of has no server-side form
 	{}, // forecast_id has no server-side form
 	{}, // sample has no server-side form
+	{}, // fixes has no server-side form
 }
 
 // addFrags adds a bound amount to a counter's own value. A column set
@@ -2091,6 +2113,7 @@ var addFrags = [nUpdatable]runtime.Frag{
 	{}, // version_of cannot be added to
 	{}, // forecast_id cannot be added to
 	{}, // sample cannot be added to
+	{}, // fixes cannot be added to
 }
 
 // pkFrags addresses one row.
@@ -2125,9 +2148,10 @@ const (
 	iVersionOf    uint64 = 1 << 20
 	iForecastID   uint64 = 1 << 21
 	iSample       uint64 = 1 << 22
+	iFixes        uint64 = 1 << 23
 )
 
-const nInsertable = 23
+const nInsertable = 24
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -2154,6 +2178,7 @@ var insCols = [nInsertable]string{
 	"\"version_of\"",
 	"\"forecast_id\"",
 	"\"sample\"",
+	"\"fixes\"",
 }
 
 // insParts and insPlaceholder come from the back end at build time; the
@@ -2162,7 +2187,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"datasets\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"kind\", \"rows\", \"features\", \"labels\", \"input_shape\", \"target\", \"size_bytes\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"refresh_time\", \"columns\", \"number_target\", \"skipped\", \"made_from\", \"version_of\", \"forecast_id\", \"sample\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"kind\", \"rows\", \"features\", \"labels\", \"input_shape\", \"target\", \"size_bytes\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"refresh_time\", \"columns\", \"number_target\", \"skipped\", \"made_from\", \"version_of\", \"forecast_id\", \"sample\", \"fixes\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -2181,7 +2206,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"kind\", \"rows\", \"features\", \"labels\", \"input_shape\", \"target\", \"size_bytes\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"refresh_time\", \"columns\", \"number_target\", \"skipped\", \"made_from\", \"version_of\", \"forecast_id\", \"sample\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"kind\", \"rows\", \"features\", \"labels\", \"input_shape\", \"target\", \"size_bytes\", \"driver\", \"dsn\", \"connection_id\", \"source_query\", \"refresh_time\", \"columns\", \"number_target\", \"skipped\", \"made_from\", \"version_of\", \"forecast_id\", \"sample\", \"fixes\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -2395,6 +2420,12 @@ func (m *Mut) SetSample(v runtime.JSON) {
 	m.expr &^= dSample
 }
 
+func (m *Mut) SetFixes(v runtime.JSON) {
+	m.row.Fixes = v
+	m.dirty |= dFixes
+	m.expr &^= dFixes
+}
+
 // Ins stages a new row, with a setter for every insertable column. A column
 // left unset is absent from the statement, so the database default applies;
 // a zero value that was set is written.
@@ -2472,6 +2503,8 @@ func (n *Ins) insertArgs(args []any) []any {
 			args = append(args, n.row.ForecastID)
 		case 22:
 			args = append(args, n.row.Sample.OrNull())
+		case 23:
+			args = append(args, n.row.Fixes.OrNull())
 		}
 	}
 	return args
@@ -2636,6 +2669,11 @@ func (n *Ins) SetSample(v runtime.JSON) {
 	n.set |= iSample
 }
 
+func (n *Ins) SetFixes(v runtime.JSON) {
+	n.row.Fixes = v
+	n.set |= iFixes
+}
+
 // The conflict encoding: 0 none, 1 DO NOTHING on any unique index,
 // 2+2*i target i DO UPDATE, 3+2*i target i DO NOTHING.
 const conflictAny = 1
@@ -2671,7 +2709,7 @@ var conflictSpecs = []string{
 
 // assignable is the columns target i may overwrite, given the mask.
 func assignable(i uint8, mask uint64) []string {
-	set := make([]string, 0, 16)
+	set := make([]string, 0, 17)
 	for j, bit := range assignBits[i] {
 		if mask&(1<<bit) != 0 {
 			set = append(set, assignNames[i][j])
@@ -2684,11 +2722,11 @@ func assignable(i uint8, mask uint64) []string {
 // of each column it may overwrite. An empty row is a target whose key
 // covers every updatable column.
 var assignBits = [1][]uint8{
-	{2, 5, 6, 7, 8, 9, 10, 12, 13, 15, 16, 17, 18, 20, 21, 22},
+	{2, 5, 6, 7, 8, 9, 10, 12, 13, 15, 16, 17, 18, 20, 21, 22, 23},
 }
 
 var assignNames = [1][]string{
-	{"name", "rows", "features", "labels", "input_shape", "target", "size_bytes", "dsn", "connection_id", "refresh_time", "columns", "number_target", "skipped", "version_of", "forecast_id", "sample"},
+	{"name", "rows", "features", "labels", "input_shape", "target", "size_bytes", "dsn", "connection_id", "refresh_time", "columns", "number_target", "skipped", "version_of", "forecast_id", "sample", "fixes"},
 }
 
 // OnConflictID upserts on the unique index over (id).
@@ -2760,6 +2798,7 @@ var assignFor = map[string]string{
 	"version_of":    "\"version_of\" = EXCLUDED.\"version_of\"",
 	"forecast_id":   "\"forecast_id\" = EXCLUDED.\"forecast_id\"",
 	"sample":        "\"sample\" = EXCLUDED.\"sample\"",
+	"fixes":         "\"fixes\" = EXCLUDED.\"fixes\"",
 }
 
 func assignExcluded(c string) string { return assignFor[c] }
@@ -2847,7 +2886,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0x7fffff}
+		n := Ins{row: *r, set: 0xffffff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -2860,7 +2899,7 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 23)
+	args := make([]any, 0, 24)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -2884,6 +2923,7 @@ func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
 	args = append(args, r.VersionOf)
 	args = append(args, r.ForecastID)
 	args = append(args, r.Sample.OrNull())
+	args = append(args, r.Fixes.OrNull())
 	rows, err := ex.Query(ctx, insertSQL, args)
 	if err != nil {
 		return err
@@ -2933,13 +2973,14 @@ var copyCols = []string{
 	"version_of",
 	"forecast_id",
 	"sample",
+	"fixes",
 }
 
 // rowSource walks a []Row for CopyFrom without copying any of it.
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [23]any
+	buf  [24]any
 }
 
 func (s *rowSource) Next() bool {
@@ -2974,6 +3015,7 @@ func (s *rowSource) Values() []any {
 	s.buf[20] = &r.VersionOf
 	s.buf[21] = &r.ForecastID
 	s.buf[22] = &r.Sample
+	s.buf[23] = &r.Fixes
 	return s.buf[:]
 }
 
@@ -2994,7 +3036,7 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0, 0)
-	args := make([]any, 0, 23)
+	args := make([]any, 0, 24)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -3018,6 +3060,7 @@ func InsertOp(r Row) runtime.BatchOp {
 	args = append(args, r.VersionOf)
 	args = append(args, r.ForecastID)
 	args = append(args, r.Sample.OrNull())
+	args = append(args, r.Fixes.OrNull())
 	return runtime.BatchOp{SQL: st.SQL, Args: args}
 }
 
@@ -3289,6 +3332,8 @@ func (m Mut) updateArgs(args []any) []any {
 			args = append(args, m.row.ForecastID)
 		case 15:
 			args = append(args, m.row.Sample.OrNull())
+		case 16:
+			args = append(args, m.row.Fixes.OrNull())
 		}
 	}
 	return args
