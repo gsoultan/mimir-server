@@ -206,6 +206,13 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 	if t.Arch.Answers() == arch.Number {
 		lossFn, scores = numberLoss(spec.TargetStd), numberScores(spec.TargetStd)
 	}
+	// The epoch that did best on the rows kept aside is the one kept, as
+	// Keras's restore_best_weights does: on a small table later epochs
+	// can learn the rows by heart and grow surer of wrong answers.
+	// On a tie the later epoch is kept. A run in a group, or one being
+	// studied, keeps its last epoch.
+	keepBest := testSet != nil && group == nil && passed == nil
+	var best bestEpoch
 	opts := []train.Option{
 		train.Loss(lossFn),
 		train.Epochs(s.Epochs),
@@ -229,6 +236,12 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 				history = history[:e.Epoch-1] // resumed: replace what the checkpoint replays
 			}
 			history = append(history, ep)
+			if v, ok := e.Metrics["val_loss"]; ok && keepBest && v == v && (best.weights == nil || v <= best.loss) {
+				var buf bytes.Buffer
+				if err := mim.Save(ctx, &buf, model, nil); err == nil {
+					best = bestEpoch{epoch: e.Epoch, loss: v, weights: buf.Bytes()}
+				}
+			}
 			progress(e.Epoch, 0, steps, history)
 			if passed != nil {
 				return passed(model, e.Epoch)
@@ -266,6 +279,13 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 	progress(len(history), 0, steps, history)
 	if err := train.Fit(ctx, model, opt, trainSet, opts...); err != nil {
 		return Result{}, err
+	}
+	if n := len(history); best.weights != nil && n > 0 && best.epoch < history[n-1].Epoch {
+		// The history keeps every epoch run, so the chart shows where
+		// it began to overfit; the report scores the epoch kept.
+		if err := load(best.weights, model); err != nil {
+			return Result{}, fmt.Errorf("couldn't go back to epoch %d: %w", best.epoch, err)
+		}
 	}
 	if testSet == nil && (group == nil || t.Group.Rank() == 0) {
 		// Nothing was held out, so score on what it learned from; better
@@ -311,6 +331,13 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 		report.SizeBytes = int64(buf.Len())
 	}
 	return Result{Weights: buf.Bytes(), History: history, Spec: spec, Features: features, Columns: l.Columns, Fresh: fresh, Report: report, Devices: len(devs)}, nil
+}
+
+// bestEpoch is the epoch that did best on the rows kept aside so far.
+type bestEpoch struct {
+	epoch   int
+	loss    float64
+	weights []byte
 }
 
 // PreciseBatches is how many training batches a network's batch norm
