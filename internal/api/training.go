@@ -41,6 +41,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/templates"
+	"github.com/gsoultan/mimir-server/internal/tidy"
 	"github.com/gsoultan/mimir-server/internal/training"
 )
 
@@ -242,12 +243,30 @@ func (s *Service) ProfileData(ctx context.Context, req *connect.Request[mimirv1.
 	if len(b) == 0 {
 		return nil, invalid("Give a table to look at: a CSV file or a query.")
 	}
-	pr, err := profile.Of(b, profile.Options{Answer: strings.TrimSpace(msg.GetAnswer())})
+	t := tidy.Read(b, tidy.Options{Query: report != nil})
+	pr, err := profile.Of(t.CSV, profile.Options{Answer: strings.TrimSpace(msg.GetAnswer()), Read: t.Columns})
 	if err != nil {
 		return nil, invalid("The rows couldn't be read: %v", err)
 	}
 	pr.Sample = report
 	return connect.NewResponse(&mimirv1.ProfileDataResponse{Profile: pr}), nil
+}
+
+// tidyCSV puts an uploaded table in plain form.
+func tidyCSV(b []byte) []byte {
+	if len(b) == 0 {
+		return b
+	}
+	return tidy.Read(b, tidy.Options{}).CSV
+}
+
+// tidyArchive puts the table of an uploaded ZIP in plain form.
+func tidyArchive(b []byte, known []schema.Column) ([]byte, []schema.Column, error) {
+	if len(b) == 0 {
+		return b, nil, nil // describePhotoTable says so
+	}
+	out, cols, err := training.TidyArchive(b, known)
+	return out, cols, badTable(err)
 }
 
 // tableCSV writes columns and rows as CSV, the shape profile reads.
@@ -394,7 +413,9 @@ func (s *Service) CreateDataset(ctx context.Context, req *connect.Request[mimirv
 		if len(file) > maxCSVBytes {
 			return nil, invalid("That file is too big. Tables up to 64 MB work here.")
 		}
-		d, check, err = describeTable(file, strings.TrimSpace(req.Msg.GetTarget()), tpl, nil)
+		t := tidy.Read(file, tidy.Options{Query: query != ""})
+		file = t.CSV
+		d, check, err = describeTable(file, strings.TrimSpace(req.Msg.GetTarget()), tpl, nil, t.Known())
 		if query != "" {
 			d.Driver, d.DSN, d.Query, d.ConnectionID = conn.GetDriver(), conn.GetDsn(), query, connID
 		}
@@ -405,7 +426,10 @@ func (s *Service) CreateDataset(ctx context.Context, req *connect.Request[mimirv
 	case store.DatasetPhotos:
 		d, check, err = describePhotos(file, tpl)
 	case store.DatasetPhotoTable:
-		d, check, err = describePhotoTable(file, strings.TrimSpace(req.Msg.GetTarget()), tpl, nil)
+		var known []schema.Column
+		if file, known, err = tidyArchive(file, nil); err == nil {
+			d, check, err = describePhotoTable(file, strings.TrimSpace(req.Msg.GetTarget()), tpl, nil, known)
+		}
 	case store.DatasetText:
 		d, err = describeText(file)
 	case store.DatasetSounds:
@@ -556,6 +580,7 @@ func (s *Service) TestBucket(ctx context.Context, req *connect.Request[mimirv1.T
 		if err != nil {
 			return nil, err
 		}
+		b = tidy.Read(b, tidy.Options{}).CSV
 		rows := training.Sample(b, 5)
 		if len(rows) == 0 || len(rows[0]) < 2 {
 			return nil, invalid("The first row should name at least two columns, separated by commas.")

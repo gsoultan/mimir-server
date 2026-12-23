@@ -41,7 +41,7 @@ func historyRows(h *history.History) (store.Dataset, []byte, error) {
 	if err != nil {
 		return store.Dataset{}, nil, errors.New(capital(strings.TrimPrefix(err.Error(), "history: ")) + ".")
 	}
-	d, _, err := describeTable(ex.Table, h.Spec.AnswerColumn(), nil, nil)
+	d, _, err := describeTable(ex.Table, h.Spec.AnswerColumn(), nil, nil, h.Spec.Known())
 	if err != nil {
 		return store.Dataset{}, nil, errors.New(capital(err.Error()) + ".")
 	}

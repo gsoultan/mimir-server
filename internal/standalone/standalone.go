@@ -286,7 +286,7 @@ func example(c schema.Column) string {
 	case schema.YesNo:
 		return "yes"
 	case schema.Number:
-		return strconv.FormatFloat(c.Fill, 'g', 4, 64)
+		return c.Write(strconv.FormatFloat(c.Fill, 'g', 4, 64))
 	}
 	return "..."
 }

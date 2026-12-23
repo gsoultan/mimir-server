@@ -4,6 +4,7 @@ import {
 } from "@tabler/icons-react";
 
 import { t } from "../i18n";
+import { splitLine } from "../lib/cells";
 
 // Result is the result's settings as the builder keeps them; they go to
 // the server as SolutionResult.
@@ -110,7 +111,7 @@ export function Order({ value, disabled, onChange }: { value: boolean; disabled?
 export function People({ value, matching, places, onChange }: { value: Person[]; matching: boolean; places?: boolean; onChange: (v: Person[]) => void }) {
   const setAt = (i: number, p: Partial<Person>) => onChange(value.map((x, j) => (j === i ? { ...x, ...p } : x)));
   const paste = (text: string) => {
-    const rows = text.split(/\r?\n/).map((l) => l.split(/[,\t]/).map((x) => x.trim())).filter((p) => p[0]);
+    const rows = text.split(/\r?\n/).map(splitLine).filter((p) => p[0]);
     if (rows.length < 2) return false;
     onChange([...value.filter((p) => p.name), ...rows.map(([name, match, limit, lat, lon, start, end]) => ({
       ...newPerson(), name: name!, match: match ?? "", limit: Number(limit) || 0, lat: Number(lat) || 0, lon: Number(lon) || 0, start: start ?? "", end: end ?? "",

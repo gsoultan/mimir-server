@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { message } from "../api/client";
 import type { Architecture, Column, Model } from "../api/gen/mimir/v1/model_pb";
+import { fieldText } from "../lib/cells";
 import { exampleRow } from "../lib/example";
 import { percent } from "../lib/format";
 import { columnLabel as label } from "../lib/whatif";
@@ -169,14 +170,14 @@ export function Ask({ model, arch, answer, where, explainable, sample }: { model
   const topK = ranked ? Math.max(Math.min(arch.items, model.labels.length), 1) : 3;
   const filled = wantsSound ? !!sound : raw
     ? rawValues.length === want && rawValues.every(Number.isFinite)
-    : (!wantsPhoto || !!photo) && columns.every((c) => c.kind !== "number" || (values[c.name] ?? "") !== "");
+    : (!wantsPhoto || !!photo) && columns.every((c) => c.kind !== "number" || c.blank || (values[c.name] ?? "") !== "");
   const ask = async () => {
     if (wantsSound) return predict.mutate({ sound: new Uint8Array(await sound!.arrayBuffer()), topK });
     if (draw) return predict.mutate({ input: { shape, values: Array.from(pad.current!.read()) }, topK: 3 });
     if (raw) return predict.mutate({ input: { shape, values: rawValues }, topK });
     if (inOrder) return predict.mutate({ input: { shape, values: columns.map((c) => Number(values[c.name] ?? 0)) }, topK });
     const fields: Record<string, string> = {};
-    for (const c of columns) fields[c.name] = String(values[c.name] ?? "");
+    for (const c of columns) fields[c.name] = fieldText(c, values[c.name]);
     setAsked(fields);
     predict.mutate({ fields, photo: photo ? new Uint8Array(await photo.arrayBuffer()) : undefined, topK });
   };
@@ -422,13 +423,13 @@ function Field({ column: c, value, onChange }: { column: Column; value: number |
       return (
         <Stack gap={4}>
           <Text size="sm" fw={500}>{label(c.name)}</Text>
-          <SegmentedControl className="self-start" data={[{ value: "yes", label: t("Yes") }, { value: "no", label: t("No") }]} value={String(value || "no")} onChange={onChange} />
+          <SegmentedControl className="self-start" data={[{ value: "yes", label: t("Yes") }, { value: "no", label: t("No") }, ...(c.blank ? [{ value: "", label: t("Not known") }] : [])]} value={String(value || (c.blank ? "" : "no"))} onChange={onChange} />
         </Stack>
       );
     case "text":
       return <Textarea label={label(c.name)} autosize minRows={2} value={String(value)} onChange={(e) => onChange(e.currentTarget.value)} />;
     case "number":
-      return <NumberInput label={label(c.name)} value={value} onChange={onChange} decimalScale={6} />;
+      return <NumberInput label={label(c.name)} value={value} onChange={onChange} decimalScale={6} placeholder={c.blank ? t("Leave empty if not known") : undefined} />;
   }
   return <TextInput label={label(c.name)} value={String(value)} onChange={(e) => onChange(e.currentTarget.value)} />;
 }

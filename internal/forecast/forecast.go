@@ -33,6 +33,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gsoultan/mimir-server/internal/tidy"
 )
 
 // Column names the models read. The window and the yes-or-no label use
@@ -283,7 +285,7 @@ func ordered(s string) (yes, known bool) {
 }
 
 func readCSV(b []byte) ([]string, [][]string, error) {
-	r := csv.NewReader(bytes.NewReader(b))
+	r := csv.NewReader(bytes.NewReader(tidy.Commas(b)))
 	r.FieldsPerRecord = -1
 	r.ReuseRecord = false
 	header, err := r.Read()

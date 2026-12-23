@@ -174,8 +174,11 @@ func CheckTable(t *Template, tab *training.Table, match map[string]string, missi
 				"They read as the column's average. Fix them if they're typos.")
 		}
 		if share := float64(cc.Empty) / float64(max(tab.Rows, 1)); share > 0.2 {
-			c.note(warn, fmt.Sprintf("%s is empty in %d%% of rows.", cc.Found, int(math.Round(share*100))),
-				"Empty number cells read as the column's average; empty words read as unknown. Fill in what you can.")
+			means := "Empty number cells read as the column's average; empty words read as unknown. Fill in what you can."
+			if slices.ContainsFunc(tab.Columns, func(x schema.Column) bool { return x.Blank && x.Name == cc.Found }) {
+				means = "The model is told which are empty, so it can learn from that too. Fill in what you can."
+			}
+			c.note(warn, fmt.Sprintf("%s is empty in %d%% of rows.", cc.Found, int(math.Round(share*100))), means)
 		}
 		if columnNotes(c, cc, tab) {
 			continue

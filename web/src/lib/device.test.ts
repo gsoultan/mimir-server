@@ -14,7 +14,7 @@ test("device describes a model the way the browser runtime reads it", () => {
     architecture: "table-mlp",
     inputShape: [3n],
     labels: ["no", "yes"],
-    columns: [create(ColumnSchema, { name: "plan", kind: "category", values: ["basic", "pro"] }), create(ColumnSchema, { name: "seats", kind: "number", fill: 12 })],
+    columns: [create(ColumnSchema, { name: "plan", kind: "category", values: ["basic", "pro"] }), create(ColumnSchema, { name: "seats", kind: "number", fill: 12, reads: "comma", blank: true })],
   });
   expect(device(m)).toEqual({
     id: "m1",
@@ -23,7 +23,7 @@ test("device describes a model the way the browser runtime reads it", () => {
     inputShape: [3],
     labels: ["no", "yes"],
     features: [],
-    columns: [{ name: "plan", kind: "category", values: ["basic", "pro"], fill: 0 }, { name: "seats", kind: "number", values: [], fill: 12 }],
+    columns: [{ name: "plan", kind: "category", values: ["basic", "pro"], fill: 0, reads: "", blank: false }, { name: "seats", kind: "number", values: [], fill: 12, reads: "comma", blank: true }],
   });
 });
 

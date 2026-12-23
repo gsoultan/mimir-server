@@ -2,6 +2,8 @@ import { Alert, Group, SimpleGrid, Stack, Table, Text } from "@mantine/core";
 import { IconCalendarOff, IconCircleCheck } from "@tabler/icons-react";
 
 import { locale, t } from "../i18n";
+import { isoDay } from "../lib/cells";
+import { parse } from "../lib/csv";
 import { StatusPill } from "./ui";
 
 // DayOffRow is one row of a days-off list: a day, or days in a row (end
@@ -15,50 +17,20 @@ const endCols = ["end_date", "until", "until_date", "to", "to_date", "end"];
 const whoCols = ["salesperson_id", "salesperson", "sales_id", "employee_id", "person_id", "user_id"];
 const nameCols = ["name", "holiday", "reason", "description", "note", "title"];
 
-// splitCsv splits CSV text into rows of cells, minding quotes.
-function splitCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [], cell = "", quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (quoted) {
-      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
-      else if (c === '"') quoted = false;
-      else cell += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ",") { row.push(cell); cell = ""; }
-    else if (c === "\n" || c === "\r") {
-      if (c === "\r" && text[i + 1] === "\n") i++;
-      row.push(cell); cell = "";
-      if (row.some((v) => v.trim() !== "")) rows.push(row);
-      row = [];
-    } else cell += c;
-  }
-  row.push(cell);
-  if (row.some((v) => v.trim() !== "")) rows.push(row);
-  return rows;
-}
-
-// isoDate reads the date part of a cell as YYYY-MM-DD, or "".
-function isoDate(s: string): string {
-  const m = /^(\d{4})[-/](\d{2})[-/](\d{2})/.exec(s.trim());
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : "";
-}
-
 // readDaysOff reads a days-off file the way the server does, so the page
 // can show it before it is sent. Rows without a date are left out.
 export function readDaysOff(csv: Uint8Array): { rows: DayOffRow[]; hasDate: boolean } {
-  const [header, ...rest] = splitCsv(new TextDecoder().decode(csv));
-  if (!header) return { rows: [], hasDate: false };
+  const { columns: header, rows: rest } = parse(new TextDecoder().decode(csv));
+  if (header.length === 0) return { rows: [], hasDate: false };
   const names = header.map((h) => h.trim().toLowerCase());
   const col = (want: string[]) => { for (const w of want) { const i = names.indexOf(w); if (i >= 0) return i; } return -1; };
   const cs = col(startCols), ce = col(endCols), cw = col(whoCols), cn = col(nameCols);
   if (cs < 0) return { rows: [], hasDate: false };
   const rows: DayOffRow[] = [];
   for (const r of rest) {
-    const date = isoDate(r[cs] ?? "");
+    const date = isoDay(r[cs] ?? "");
     if (!date) continue;
-    const end = ce >= 0 ? isoDate(r[ce] ?? "") : "";
+    const end = ce >= 0 ? isoDay(r[ce] ?? "") : "";
     rows.push({ date, endDate: end && end !== date ? end : "", salespersonId: cw >= 0 ? (r[cw] ?? "").trim() : "", name: cn >= 0 ? (r[cn] ?? "").trim() : "" });
   }
   rows.sort((a, b) => a.date.localeCompare(b.date));

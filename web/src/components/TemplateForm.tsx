@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import type { Template, TemplateColumn, TemplateInput, TemplateInputSchema } from "../api/gen/mimir/v1/template_pb";
 import { t } from "../i18n";
-import { parse, profile } from "../lib/csv";
+import { number, parse, profile } from "../lib/csv";
 import { columnKinds } from "../lib/templates";
 
 // A column as the form holds it. key keeps React rows steady while
@@ -104,7 +104,7 @@ export function TemplateForm({ initial, saving, error, onSave, onCancel, saveLab
     const cols = prof.map((c, i) => col({
       name: c.name,
       kind: i === prof.length - 1 ? answerKind[kind]! : c.kind === "number" || c.kind === "yesno" || c.kind === "text" ? c.kind : "category",
-      example: c.samples[0] ?? "",
+      example: c.kind === "number" ? String(number(c.samples[0] ?? "", c.comma) ?? "") : c.samples[0] ?? "",
     }));
     set({ columns: cols, kind });
     setFileNote(t("Filled in {n} columns from {name}. The last one is the answer; move another to the end if that's not right. Nothing from the file is saved but the column names and one example each.", { n: cols.length, name: f.name }));

@@ -267,6 +267,7 @@ function Tried({ report, num, k }: { report: RunReport; num: boolean; k: number 
 // question is a tree node in words; yesLeft says "yes" goes left.
 function question(n: StoryNode): { text: string; yesLeft: boolean } {
   if (n.in.length > 0) return { text: t("{column} is {values}?", { column: n.column, values: n.in.slice(0, 2).join(", ") + (n.in.length > 2 ? "…" : "") }), yesLeft: true };
+  if (n.is === "empty") return { text: t("{column} is empty?", { column: n.column }), yesLeft: false };
   if (n.is) return { text: t("{column} is {value}?", { column: n.column, value: n.is }), yesLeft: false };
   const at = Math.abs(n.at - Math.round(n.at)) === 0.5 ? Math.floor(n.at) : number(n.at, 2);
   return { text: t("{column} {at} or less?", { column: n.column, at: String(at) }), yesLeft: true };
@@ -289,6 +290,7 @@ const cut = (x: string, n: number) => (x.length > n ? x.slice(0, n - 1) + "…" 
 // condition is a tree node's question without its column.
 function condition(n: StoryNode): string {
   if (n.in.length > 0) return t("is {values}?", { values: n.in.slice(0, 2).join(", ") + (n.in.length > 2 ? "…" : "") });
+  if (n.is === "empty") return t("is empty?");
   if (n.is) return t("is {value}?", { value: n.is });
   const at = Math.abs(n.at - Math.round(n.at)) === 0.5 ? Math.floor(n.at) : number(n.at, 2);
   return t("{at} or less?", { at: String(at) });

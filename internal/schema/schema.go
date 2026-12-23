@@ -29,6 +29,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/gsoultan/mimir-server/internal/plain"
 )
 
 // Kind is what a column holds.
@@ -88,6 +90,63 @@ type Column struct {
 	// are 0 for columns read before they were kept.
 	Min float64 `json:"min,omitempty"`
 	Max float64 `json:"max,omitempty"`
+	// Reads is how people write the column's cells, so 1.250 in a
+	// question is read as it was in the examples. "" is a column read
+	// before this was kept: its cells are read as they were then.
+	Reads plain.Style `json:"reads,omitempty"`
+	// Blank is set on a number or yes-or-no column that often has empty
+	// cells: it becomes one more number, 1 when the cell is empty, so a
+	// model can learn from what is missing.
+	Blank bool `json:"blank,omitempty"`
+}
+
+// IsEmpty ends the name of the number that says a cell is empty.
+const IsEmpty = " is empty"
+
+// Plain is cell v of the column as the examples hold it: 1250 for 1.250
+// in a column written with dots between thousands, 2026-12-31 for
+// 31/12/2026 and nothing for N/A. A column without Reads leaves v as it
+// is.
+func (c Column) Plain(v string) string {
+	if c.Reads == "" {
+		return v
+	}
+	if plain.Empty(v) {
+		return ""
+	}
+	switch c.Kind {
+	case Number:
+		if plain.EmptyWord(v) {
+			return ""
+		}
+		if out, _, ok := plain.Number(v, c.Reads); ok {
+			return out
+		}
+	case Date:
+		if IsPlainDate(v) {
+			return v
+		}
+		if out, _, ok := plain.Date(v, c.Reads); ok {
+			return out
+		}
+	case YesNo:
+		if plain.EmptyWord(v) {
+			return ""
+		}
+	}
+	return v
+}
+
+// Write is number v, as a program writes it, for a cell of the column:
+// 1.125 where that would be read as 1125 becomes 1.1250.
+func (c Column) Write(v string) string {
+	if c.Reads != plain.Comma {
+		return v
+	}
+	if _, mark, ok := plain.Number(v, plain.Usual); ok && mark == plain.EitherDot {
+		return v + "0"
+	}
+	return v
 }
 
 // Width is how many numbers the column becomes. A photo is read
@@ -102,6 +161,9 @@ func (c Column) Width() int {
 		return DateWidth
 	case Photo, ID:
 		return 0
+	}
+	if c.Blank {
+		return 2
 	}
 	return 1
 }
@@ -125,6 +187,9 @@ func (c Column) Features() []string {
 		return []string{c.Name + " year", c.Name + " month", c.Name + " weekday", c.Name + " day"}
 	case Photo, ID:
 		return nil
+	}
+	if c.Blank {
+		return []string{c.Name, c.Name + IsEmpty}
 	}
 	return []string{c.Name}
 }
@@ -423,6 +488,9 @@ func EncodeRow(dst []float32, cols []Column, cells []string, miss func(j int)) [
 func encode(dst []float32, cols []Column, cell func(i int) string, miss func(j int)) []float32 {
 	for i, c := range cols {
 		v := strings.TrimSpace(cell(i))
+		if c.Reads != "" {
+			v = c.Plain(v)
+		}
 		switch c.Kind {
 		case Number:
 			f, ok := parseNumber(v)
@@ -433,9 +501,15 @@ func encode(dst []float32, cols []Column, cell func(i int) string, miss func(j i
 				}
 			}
 			dst = append(dst, float32(f))
+			if c.Blank {
+				dst = append(dst, float32(b2i(!ok)))
+			}
 		case YesNo:
-			b, _ := parseYesNo(v)
+			b, ok := parseYesNo(v)
 			dst = append(dst, b)
+			if c.Blank {
+				dst = append(dst, float32(b2i(!ok)))
+			}
 		case Category:
 			at := slices.Index(c.Values, v)
 			for j := range c.Values {
@@ -472,6 +546,14 @@ func parseNumber(v string) (float64, bool) {
 	if err != nil {
 		f, err = strconv.ParseFloat(separators.Replace(v), 64)
 	}
+	if err != nil {
+		// Rp 1.250.000, (500) and 12% are numbers too.
+		out, _, ok := plain.Number(v, plain.Usual)
+		if !ok {
+			return 0, false
+		}
+		f, err = strconv.ParseFloat(out, 64)
+	}
 	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 		return 0, false
 	}
@@ -486,13 +568,8 @@ func ParseYesNo(v string) (yes, ok bool) {
 
 // parseYesNo reads yes/no words as 1 or 0.
 func parseYesNo(v string) (float32, bool) {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "yes", "y", "true", "t", "1":
-		return 1, true
-	case "no", "n", "false", "f", "0":
-		return 0, true
-	}
-	return 0, false
+	yes, ok := plain.YesNo(v)
+	return float32(b2i(yes)), ok
 }
 
 // Words splits text into lowercase words: runs of letters and digits.

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
+	"github.com/gsoultan/mimir-server/internal/tidy"
 )
 
 var now = time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
@@ -213,6 +214,31 @@ func TestHistoryNotByRowID(t *testing.T) {
 		}
 		if p.Who != "customer_id" {
 			t.Errorf("%s: who %q, want customer_id", tc.name, p.Who)
+		}
+	}
+}
+
+// Cells that could mean something else are pointed out with how they
+// were read; a file that shows how it is written has none.
+func TestSaysHowItRead(t *testing.T) {
+	look := func(csv string) *mimirv1.DataProfile {
+		td := tidy.Read([]byte(csv), tidy.Options{})
+		p, err := Of(td.CSV, Options{Now: now, Read: td.Columns})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := look("harga,berat,tanggal\n950,1.250,05/12/2026\n1.250,2.750,06/12/2026\n12.500,3.125,07/12/2026\n2.000,4.500,08/12/2026\n")
+	for code, want := range map[string][]string{"read_thousands": {"1.250", "1250"}, "read_decimals": {"1.250", "1.250"}, "read_day_first": {"05/12/2026", "2026-12-05"}} {
+		if f := find(p, code); f == nil || fmt.Sprint(f.Values) != fmt.Sprint(want) {
+			t.Errorf("%s is %v, want %v", code, f, want)
+		}
+	}
+	p = look("harga,tanggal\nRp 950,31/12/2026\nRp 1.250,06/12/2026\n")
+	for _, code := range []string{"read_thousands", "read_decimals", "read_day_first"} {
+		if f := find(p, code); f != nil {
+			t.Errorf("a clear file has %v", f)
 		}
 	}
 }

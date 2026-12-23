@@ -195,6 +195,11 @@ type Column struct {
 	Fill   float64  // what an empty number cell reads as
 	// Min and Max are a number column's range in the examples.
 	Min, Max float64
+	// Reads is how people write the column's cells, such as "comma" for
+	// 1.250,5; the rows sent are plain already. Blank says that an empty
+	// cell is one more number the model reads, 1 when it is empty.
+	Reads string
+	Blank bool
 }
 
 // TrainTask asks for a model to be trained.
@@ -991,7 +996,7 @@ func epochsFromProto(h []*mimirv1.EpochResult) []Epoch {
 func columnsToProto(cols []Column) []*mimirv1.Column {
 	out := make([]*mimirv1.Column, len(cols))
 	for i, c := range cols {
-		out[i] = &mimirv1.Column{Name: c.Name, Kind: c.Kind, Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max}
+		out[i] = &mimirv1.Column{Name: c.Name, Kind: c.Kind, Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max, Reads: c.Reads, Blank: c.Blank}
 	}
 	return out
 }
@@ -999,7 +1004,7 @@ func columnsToProto(cols []Column) []*mimirv1.Column {
 func columnsFromProto(cols []*mimirv1.Column) []Column {
 	out := make([]Column, len(cols))
 	for i, c := range cols {
-		out[i] = Column{Name: c.GetName(), Kind: c.GetKind(), Values: c.GetValues(), Fill: c.GetFill(), Min: c.GetMin(), Max: c.GetMax()}
+		out[i] = Column{Name: c.GetName(), Kind: c.GetKind(), Values: c.GetValues(), Fill: c.GetFill(), Min: c.GetMin(), Max: c.GetMax(), Reads: c.GetReads(), Blank: c.GetBlank()}
 	}
 	return out
 }

@@ -92,12 +92,12 @@ export const categoryLabel = (cats: { id: string; label: string }[], id: string)
 
 // The colour of a column kind's pill.
 export const columnKinds: Record<string, { label: string; color: string; hint: string }> = {
-  number: { label: t("Number"), color: "blue", hint: t("any number, no currency signs") },
+  number: { label: t("Number"), color: "blue", hint: t("any number, like 1250.5 or Rp 1.250.000") },
   category: { label: t("Category"), color: "grape", hint: t("a word from a short list, like a plan name") },
-  yesno: { label: t("Yes / no"), color: "teal", hint: t("yes or no, 1 or 0, true or false") },
+  yesno: { label: t("Yes / no"), color: "teal", hint: t("yes or no, ya or tidak, 1 or 0, true or false") },
   text: { label: t("Text"), color: "cyan", hint: t("words as people wrote them, one per cell") },
   photo: { label: t("Photo"), color: "yellow", hint: t("the photo's file name, like photos/1001.jpg") },
-  date: { label: t("Date"), color: "orange", hint: t("a day or a time, like 2024-07-02") },
+  date: { label: t("Date"), color: "orange", hint: t("a day or a time, like 2024-07-02 or 31/12/2024") },
 };
 
 export const kindColor = (kind: string) => (kind === "yes_no" ? "teal" : kind === "number" ? "orange" : kind === "ranked" ? "violet" : "indigo");

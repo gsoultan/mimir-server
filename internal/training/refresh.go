@@ -17,12 +17,15 @@ import (
 	"context"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/gsoultan/mimir-server/internal/s3source"
 	rowsample "github.com/gsoultan/mimir-server/internal/sample"
+	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/tidy"
 )
 
 // Refresh runs a query dataset's query again, or reads its files from
@@ -36,7 +39,8 @@ func Refresh(ctx context.Context, st *store.Store, d store.Dataset) (store.Datas
 	if err != nil {
 		return d, err
 	}
-	t, err := ParseTable(bytes.NewReader(b), d.Target, Source{Columns: d.Columns}.Hints())
+	b, known := Tidy(b, d)
+	t, err := ParseTable(bytes.NewReader(b), d.Target, Source{Columns: d.Columns}.Hints(), known...)
 	if err != nil {
 		return d, err
 	}
@@ -59,12 +63,33 @@ func Requery(ctx context.Context, st *store.Store, d store.Dataset, query, name 
 	if err != nil {
 		return d, err
 	}
-	t, err := ParseTable(bytes.NewReader(b), nd.Target, Source{Columns: d.Columns}.Hints())
+	b, known := Tidy(b, d)
+	t, err := ParseTable(bytes.NewReader(b), nd.Target, Source{Columns: d.Columns}.Hints(), known...)
 	if err != nil {
 		return d, err
 	}
 	t.Describe(&nd)
 	return st.CreateDataset(ctx, nd, b)
+}
+
+// Tidy puts newer rows of dataset d in plain form, as d's own are, and
+// returns its columns with how they are written. A dataset read before
+// that was kept stays as its models were taught: its rows come back as
+// they are.
+func Tidy(b []byte, d store.Dataset) ([]byte, []schema.Column) {
+	if !slices.ContainsFunc(d.Columns, func(c schema.Column) bool { return c.Reads != "" }) {
+		return b, nil
+	}
+	t := tidy.Read(b, tidy.Options{Query: d.FromQuery() && d.Driver != s3source.Driver, Known: d.Columns})
+	known := t.Known()
+	for i, c := range known {
+		for _, was := range d.Columns {
+			if was.Name == c.Name {
+				known[i].Blank = was.Blank
+			}
+		}
+	}
+	return t.CSV, known
 }
 
 func fetch(ctx context.Context, st *store.Store, d store.Dataset) ([]byte, error) {

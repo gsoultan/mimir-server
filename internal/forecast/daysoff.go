@@ -19,6 +19,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/gsoultan/mimir-server/internal/tidy"
 )
 
 // Days off are optional. A days-off list says which days nobody works,
@@ -73,7 +75,7 @@ var (
 // several days in a row, salesperson_id when it is one salesperson's
 // leave, and a name. A list with a header and no rows is no days off.
 func ReadDaysOff(b []byte) ([]DayOff, error) {
-	header, rows, err := readCSV(b)
+	header, rows, err := readCSV(tidy.Read(b, tidy.Options{}).CSV)
 	if err != nil {
 		return nil, fmt.Errorf("days off: %w", err)
 	}

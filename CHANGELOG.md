@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Data is read the way people write it
+
+New data, from a file, a query or a bucket, is now put in plain form when
+it comes in, and mimir remembers how each column was written.
+
+- **Numbers.** `1.250.000`, `1.250,50`, `Rp 1.250.000`, `$40`, `(500)`
+  and `12%` are numbers. Whether `1.250` is a thousand or one and a
+  quarter is read from the rest of the column and the file; when that
+  doesn't tell, *Look at your data* shows how it was read.
+- **Dates.** `31/12/2026`, `31-12-2026`, `31 Desember 2026`, `20261231`
+  and the day numbers Excel keeps are dates. The day comes before the
+  month unless the column shows otherwise.
+- **Files.** Semicolons, tabs and bars between the cells work as commas
+  do, and so does Excel's `sep=;` line.
+- **Yes and no.** `ya` and `tidak` work in any capitals. In a history,
+  the average of a yes or no column is the share of yes, and a condition
+  on `yes` also finds `ya`, `true` and `1`.
+- **Unknown is not zero, or no.** `NULL`, `N/A`, `-` and the like count
+  as empty. A number or yes or no column that is often empty tells the
+  model so, and such a question can be left open when asking. An average
+  over no rows is empty instead of 0.
+- **Models and datasets from before read as they did.** They learned from
+  numbers read the old way, so nothing they answer changes. Bring the
+  data again as a new dataset, or build the history again, to have it
+  read the new way. A list scored with an
+  older model gains only the new separators.
+
 ### Models from a history: clearer picks, reasons and amounts
 
 - **mimir no longer picks a row id as who a history is about.** An

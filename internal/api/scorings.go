@@ -39,6 +39,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/s3source"
 	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/tidy"
 	"github.com/gsoultan/mimir-server/internal/training"
 )
 
@@ -168,7 +169,7 @@ func (s *Service) CreateScoring(ctx context.Context, req *connect.Request[mimirv
 		if len(msg.GetCsv()) > maxCSVBytes {
 			return nil, invalid("That file is too big. Tables up to %d MB work here.", maxCSVBytes>>20)
 		}
-		rows, source = msg.GetCsv(), "the uploaded file"
+		rows, source = tidy.Commas(msg.GetCsv()), "the uploaded file"
 	case conn != nil || query != "":
 		if !p.Can(auth.DatabaseQuery) {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("Only admins can connect a database."))
@@ -190,6 +191,7 @@ func (s *Service) CreateScoring(ctx context.Context, req *connect.Request[mimirv
 		if rows, err = s.readBucket(ctx, cl, path, store.DatasetTable); err != nil {
 			return nil, err
 		}
+		rows = tidy.Commas(rows)
 		source = cl.Conn().Bucket + "/" + path
 		sc.Driver, sc.DSN, sc.Query, sc.ConnectionID = s3source.Driver, cl.Conn().JSON(), path, bucketID
 	default:
@@ -758,6 +760,7 @@ func (s *Service) score1(ctx context.Context, sc store.Scoring) (store.ScoringRe
 	if failure != "" {
 		return store.ScoringResult{}, failure
 	}
+	rows = tidy.Commas(rows)
 	total := int64(countRows(rows))
 	cr := csv.NewReader(bytes.NewReader(rows))
 	cr.FieldsPerRecord, cr.LazyQuotes, cr.ReuseRecord = -1, true, false

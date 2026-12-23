@@ -100,10 +100,14 @@ func (s *Service) newExplainer(m store.Model) (*explainer, error) {
 func typicalCell(c schema.Column) string {
 	switch c.Kind {
 	case schema.Number:
-		return strconv.FormatFloat(c.Fill, 'g', 4, 64)
+		return c.Write(strconv.FormatFloat(c.Fill, 'g', 4, 64))
 	case schema.Category:
 		if len(c.Values) > 0 {
 			return c.Values[0]
+		}
+	case schema.YesNo:
+		if c.Blank { // an empty cell says something of its own
+			return "no"
 		}
 	}
 	return ""

@@ -92,7 +92,9 @@ func Encode(a arch.Architecture, cols []schema.Column, features []string, fields
 	}
 	for _, c := range cols {
 		if v := strings.TrimSpace(fields[c.Name]); c.Kind == schema.Number && v != "" {
-			if _, ok := schema.ParseNumber(v); !ok {
+			if p := c.Plain(v); p == "" {
+				continue // N/A: nothing is known
+			} else if _, ok := schema.ParseNumber(p); !ok {
 				return nil, bad("%s needs a number; %q isn't one.", c.Name, v)
 			}
 		}

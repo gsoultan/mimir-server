@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/gsoultan/mimir-server/internal/netguard"
+	"github.com/gsoultan/mimir-server/internal/tidy"
 )
 
 // WebAPI is the driver name for rows read from a web API: the
@@ -399,7 +400,7 @@ func flatten(prefix string, obj map[string]any, row map[string]string) {
 }
 
 func csvRows(body []byte, limit int) (Result, error) {
-	r := csv.NewReader(bytes.NewReader(body))
+	r := csv.NewReader(bytes.NewReader(tidy.Commas(body)))
 	r.FieldsPerRecord, r.LazyQuotes = -1, true
 	head, err := r.Read()
 	if err != nil {

@@ -187,6 +187,11 @@ func (h *History) Examples(today int) (Examples, error) {
 				show[id] = append(rs, slices.Clone(row))
 			}
 			if s.Question.Kind == YesNo && ex.Rows%stride == 0 {
+				for j, v := range nums {
+					if math.IsNaN(v) {
+						nums[j] = math.Inf(-1) // unknown, apart from every number
+					}
+				}
 				leakX = append(leakX, nums)
 				leakY = append(leakY, a > 0)
 			}

@@ -35,7 +35,7 @@ export function device(m: Model) {
     inputShape: m.inputShape.map(Number),
     labels: m.labels,
     features: m.features,
-    columns: m.columns.map((c) => ({ name: c.name, kind: c.kind, values: c.values, fill: c.fill })),
+    columns: m.columns.map((c) => ({ name: c.name, kind: c.kind, values: c.values, fill: c.fill, reads: c.reads, blank: c.blank })),
     ...(m.cutoff ? { cutoff: { label: m.cutoff.label, percent: m.cutoff.percent } } : {}),
   };
 }

@@ -9,6 +9,7 @@ import { message } from "../api/client";
 import { PredictService, type Column, type Model } from "../api/gen/mimir/v1/model_pb";
 import { columnLabel, movable, numberRange, sliderStep } from "../lib/whatif";
 import { locale, t } from "../i18n";
+import { fieldText } from "../lib/cells";
 import type { Answer, Question } from "./Ask";
 
 const num = (v: number) => v.toLocaleString(locale, { maximumFractionDigits: 4 });
@@ -119,7 +120,7 @@ function Mover({ column: c, value, was, onChange }: { column: Column; value: str
     return (
       <Stack gap={4}>
         <Text size="sm" fw={500}>{name}</Text>
-        <SegmentedControl className="self-start" data={[{ value: "yes", label: t("Yes") }, { value: "no", label: t("No") }]} value={value || "no"} onChange={onChange} />
+        <SegmentedControl className="self-start" data={[{ value: "yes", label: t("Yes") }, { value: "no", label: t("No") }, ...(c.blank ? [{ value: "", label: t("Not known") }] : [])]} value={value || (c.blank ? "" : "no")} onChange={onChange} />
       </Stack>
     );
   }
@@ -134,14 +135,14 @@ function Mover({ column: c, value, was, onChange }: { column: Column; value: str
     <Stack gap={4}>
       <Group justify="space-between" wrap="nowrap">
         <Text size="sm" fw={500} truncate>{name}</Text>
-        <Text size="sm" ff="monospace">{num(n)}</Text>
+        <Text size="sm" ff="monospace">{c.blank && value.trim() === "" ? t("Not known") : num(n)}</Text>
       </Group>
       <Slider
         min={lo}
         max={hi}
         step={step}
         value={n}
-        onChange={(v) => onChange(String(Number(v.toFixed(places))))}
+        onChange={(v) => onChange(fieldText(c, Number(v.toFixed(places))))}
         label={num}
         marks={[{ value: start }]}
         aria-label={name}

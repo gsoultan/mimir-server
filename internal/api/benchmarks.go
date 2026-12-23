@@ -36,6 +36,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/tidy"
 	"github.com/gsoultan/mimir-server/internal/training"
 )
 
@@ -156,7 +157,7 @@ func (s *Service) CreateBenchmark(ctx context.Context, req *connect.Request[mimi
 	var rows []byte
 	var n int
 	if up := msg.GetCsv(); len(up) > 0 {
-		if rows, n, err = testRows(up, table, d.Target); err != nil {
+		if rows, n, err = testRows(plainRows(up, d), table, d.Target); err != nil {
 			return nil, invalid("%v", err)
 		}
 	} else {
@@ -453,6 +454,12 @@ func (s *Service) benchmarkHeader(b store.Benchmark) ([]string, error) {
 		header[i] = strings.TrimSpace(strings.TrimPrefix(header[i], "\ufeff"))
 	}
 	return header, nil
+}
+
+// plainRows are test rows written as dataset d's are.
+func plainRows(b []byte, d store.Dataset) []byte {
+	b, _ = training.Tidy(tidy.Commas(b), d)
+	return b
 }
 
 // testRows checks uploaded test rows against the dataset they test: the

@@ -107,7 +107,7 @@ func (s *Service) MakeRows(ctx context.Context, req *connect.Request[mimirv1.Mak
 		return nil, invalid("That many rows would be over 64 MB. Make fewer.")
 	}
 	file := buf.Bytes()
-	made, check, err := describeTable(file, d.Target, nil, nil)
+	made, check, err := describeTable(file, d.Target, nil, nil, d.Columns)
 	if err != nil {
 		return nil, err
 	}

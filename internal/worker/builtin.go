@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 
 	"github.com/gsoultan/mimir-server/internal/arch"
+	"github.com/gsoultan/mimir-server/internal/plain"
 	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
@@ -133,7 +134,7 @@ func (h *handler) Train(ctx context.Context, t worker.TrainTask, progress func(w
 		src = training.Source{Kind: store.DatasetText, CSV: t.Dataset.Text}
 	}
 	for _, c := range t.Dataset.Columns {
-		src.Columns = append(src.Columns, schema.Column{Name: c.Name, Kind: schema.Kind(c.Kind), Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max})
+		src.Columns = append(src.Columns, schema.Column{Name: c.Name, Kind: schema.Kind(c.Kind), Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max, Reads: plain.Style(c.Reads), Blank: c.Blank})
 	}
 	task := training.Task{
 		Arch:          h.a,
@@ -162,7 +163,7 @@ func (h *handler) Train(ctx context.Context, t worker.TrainTask, progress func(w
 		out.Report, _ = json.Marshal(res.Report)
 	}
 	for _, c := range res.Columns {
-		out.Columns = append(out.Columns, worker.Column{Name: c.Name, Kind: string(c.Kind), Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max})
+		out.Columns = append(out.Columns, worker.Column{Name: c.Name, Kind: string(c.Kind), Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max, Reads: string(c.Reads), Blank: c.Blank})
 	}
 	return out, nil
 }
