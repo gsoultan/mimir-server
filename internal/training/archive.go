@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/gsoultan/mimir-server/internal/schema"
+	"github.com/gsoultan/mimir-server/internal/tidy"
 )
 
 // Limits on uploaded photo archives.
@@ -155,6 +156,49 @@ func (a *Archive) Table() (name string, b []byte, err error) {
 	}
 	b, err = a.read(name, 64<<20)
 	return name, b, err
+}
+
+// TidyArchive puts the table of the ZIP b in plain form (see package
+// tidy) and returns its columns with how they are written. A ZIP whose
+// table is plain already comes back as it is.
+func TidyArchive(b []byte, known []schema.Column) ([]byte, []schema.Column, error) {
+	a, err := OpenArchive(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	name, table, err := a.Table()
+	if err != nil {
+		return nil, nil, err
+	}
+	t := tidy.Read(table, tidy.Options{Known: known})
+	if len(t.CSV) == 0 || &t.CSV[0] == &table[0] {
+		return b, t.Known(), nil
+	}
+	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: that isn't a ZIP file", ErrBadTable)
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, f := range zr.File {
+		if f.Name != a.files[name].Name {
+			if err := zw.Copy(f); err != nil {
+				return nil, nil, err
+			}
+			continue
+		}
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: f.Name, Method: zip.Deflate, Modified: f.Modified})
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, err := w.Write(t.CSV); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return nil, nil, err
+	}
+	return buf.Bytes(), t.Known(), nil
 }
 
 // Find returns the path of the photo a table cell names, looked up next

@@ -106,7 +106,7 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 		return nil, err
 	}
 	var orders, visits []byte
-	promos := msg.GetPromosCsv()
+	promos := tidyCSV(msg.GetPromosCsv())
 	if len(promos) > maxCSVBytes {
 		return nil, invalid("That file is too big. Tables up to %d MB work here; for more, read them from a database.", maxCSVBytes>>20)
 	}
@@ -127,7 +127,7 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 		if len(msg.GetOrdersCsv()) > maxCSVBytes || len(msg.GetVisitsCsv()) > maxCSVBytes {
 			return nil, invalid("That file is too big. Tables up to %d MB work here; for more, read them from a database.", maxCSVBytes>>20)
 		}
-		orders, visits = msg.GetOrdersCsv(), msg.GetVisitsCsv()
+		orders, visits = tidyCSV(msg.GetOrdersCsv()), tidyCSV(msg.GetVisitsCsv())
 	case oq != "":
 		if conn == nil {
 			return nil, invalid("Pick the database to query.")
@@ -374,7 +374,7 @@ func (s *Service) RenewVisitForecast(ctx context.Context, req *connect.Request[m
 	if st := s.forecastStatus(ctx, fc); st == store.JobQueued || st == store.JobRunning {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("It is being taught now; wait for that to finish."))
 	}
-	orders, visits, promos := msg.GetOrdersCsv(), msg.GetVisitsCsv(), msg.GetPromosCsv()
+	orders, visits, promos := tidyCSV(msg.GetOrdersCsv()), tidyCSV(msg.GetVisitsCsv()), tidyCSV(msg.GetPromosCsv())
 	if len(promos) == 0 {
 		promos = nil
 	} else if _, err := forecast.ReadPromos(promos); err != nil {
@@ -674,7 +674,7 @@ func (s *Service) teachForecast(ctx context.Context, fc store.VisitForecast, h *
 	hold := math.Min(0.3, math.Max(0.1, 8/weeks))
 	date := time.Now().UTC().Format("2 Jan 2006")
 	start := func(table []byte, target, archName, what string) (store.Job, error) {
-		d, _, err := describeTable(table, target, nil, nil)
+		d, _, err := describeTable(table, target, nil, nil, nil)
 		if err != nil {
 			return store.Job{}, err
 		}

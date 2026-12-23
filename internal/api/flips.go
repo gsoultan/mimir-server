@@ -72,7 +72,7 @@ func (e *explainer) flipCandidates(row map[string]string, done map[string]bool) 
 		cur := row[c.Name]
 		switch c.Kind {
 		case schema.Number:
-			f, ok := schema.ParseNumber(cur)
+			f, ok := schema.ParseNumber(c.Plain(cur))
 			if !ok {
 				f = c.Fill
 			}
@@ -84,7 +84,7 @@ func (e *explainer) flipCandidates(row map[string]string, done map[string]bool) 
 				if whole {
 					v = math.Round(v)
 				}
-				to := strconv.FormatFloat(v, 'g', 4, 64)
+				to := c.Write(strconv.FormatFloat(v, 'g', 4, 64))
 				if g, _ := schema.ParseNumber(to); g == f || seen[to] {
 					continue
 				}
@@ -144,6 +144,9 @@ func (e *explainer) top(probs []float32) int {
 
 // emptyAs is what an empty cell of column c reads as, in words.
 func emptyAs(c schema.Column) string {
+	if c.Blank {
+		return "empty"
+	}
 	switch c.Kind {
 	case schema.Number:
 		return strconv.FormatFloat(c.Fill, 'g', 4, 64)

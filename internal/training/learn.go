@@ -260,6 +260,13 @@ func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) 
 	if err := mim.Save(ctx, &buf, got.Module, &mim.SaveOptions{Metadata: map[string]any{arch.ShapeKey: got.Shape}}); err != nil {
 		return Result{}, fmt.Errorf("couldn't save the model: %w", err)
 	}
+	for i, c := range got.Columns {
+		for _, was := range t.Source.Columns {
+			if was.Name == c.Name {
+				got.Columns[i].Reads = was.Reads
+			}
+		}
+	}
 	features := schema.Features(got.Columns)
 	var report *store.Report
 	if p := got.Plan; p != nil {

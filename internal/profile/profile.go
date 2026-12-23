@@ -19,6 +19,7 @@ import (
 	"time"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
+	"github.com/gsoultan/mimir-server/internal/tidy"
 )
 
 const (
@@ -40,6 +41,9 @@ type Options struct {
 	Answer string
 	// Now is today, for dates in the future; zero means time.Now.
 	Now time.Time
+	// Read is how package tidy read each column, to say where a cell
+	// could mean something else.
+	Read []tidy.Column
 }
 
 type column struct {
@@ -173,7 +177,7 @@ func Of(b []byte, o Options) (*mimirv1.DataProfile, error) {
 	if answer >= 0 {
 		p.Answer = answerProfile(kept, p.Columns, answer, who, codes)
 	}
-	p.Findings = findings(&p, cols)
+	p.Findings = findings(&p, cols, o.Read)
 	return &p, nil
 }
 

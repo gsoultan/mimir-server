@@ -232,7 +232,7 @@ func onEarth(lat, lon float64) bool {
 
 // readTable reads a CSV with a header row.
 func readTable(b []byte) ([]string, [][]string, error) {
-	r := csv.NewReader(bytes.NewReader(b))
+	r := csv.NewReader(bytes.NewReader(tidyCSV(b)))
 	r.FieldsPerRecord, r.LazyQuotes, r.ReuseRecord = -1, true, false
 	header, err := r.Read()
 	if err != nil {

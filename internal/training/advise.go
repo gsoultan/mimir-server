@@ -36,7 +36,7 @@ func ProfileOf(src Source, number bool) (arch.TableProfile, error) {
 	if src.Kind != store.DatasetTable {
 		return arch.TableProfile{}, fmt.Errorf("%w: only tables get a recommendation", ErrBadTable)
 	}
-	t, err := ParseTable(bytes.NewReader(src.CSV), src.Target, src.Hints())
+	t, err := ParseTable(bytes.NewReader(src.CSV), src.Target, src.Hints(), src.Columns...)
 	if err != nil {
 		return arch.TableProfile{}, err
 	}

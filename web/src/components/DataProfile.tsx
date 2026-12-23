@@ -191,6 +191,12 @@ export function says(f: ProfileFinding, p: Profile): [string, string] {
       return [t("{column} is empty in {n} rows ({pct}).", { column: f.column, n: n(f.count), pct: percent(Number(f.count) / Math.max(1, Number(f.total))) }), t("Check whether it's missing on purpose.")];
     case "variants":
       return [t("{column} writes {count} values {total} ways.", { column: f.column, count: n(f.count), total: n(f.total) }), t("For example {examples}. Upper and lower case count as different values.", { examples: f.values.map((v) => `“${v}”`).join(", ") })];
+    case "read_thousands":
+      return [t("{column} is read as thousands.", { column: f.column }), t("{cell} counts as {value}. If the dot stands before decimals, write a comma there instead and bring the file again.", { cell: f.values[0] ?? "", value: number(Number(f.values[1])) })];
+    case "read_decimals":
+      return [t("Check how {column} is read.", { column: f.column }), t("{cell} counts as {value}, with decimals. If it means thousands, take the dots out and bring the file again.", { cell: f.values[0] ?? "", value: f.values[1] ?? "" })];
+    case "read_day_first":
+      return [t("Check the dates in {column}.", { column: f.column }), t("{cell} is read as {day}, with the day before the month. If the month comes first, write dates like 2026-12-31 and bring the file again.", { cell: f.values[0] ?? "", day: day(f.values[1] ?? "") })];
     case "same":
       return [t("{column} is {value} in every row,", { column: f.column, value: f.values[0] ?? "" }), t("so it can't tell rows apart.")];
     case "no_day":

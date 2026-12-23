@@ -482,3 +482,54 @@ func TestDaysBetween(t *testing.T) {
 		t.Error("a missing date column was taken")
 	}
 }
+
+// In plain form a history reads Indonesian numbers and dates, leaves out
+// cells that say nothing, averages yes and no as the share of yes, and
+// has nothing to say of rows it doesn't have.
+func TestPlainly(t *testing.T) {
+	log := "pelanggan;tanggal;jumlah;lunas;status\n" +
+		"a;01/03/2026;1.250;Ya;aktif\n" +
+		"a;02/03/2026;950;TIDAK;aktif\n" +
+		"a;03/03/2026;2.500;ya;aktif\n" +
+		"a;13/03/2026;NULL;ya;batal\n" +
+		"b;2 Maret 2026;1.000;;aktif\n" +
+		"NULL;03/03/2026;9.000;ya;aktif\n" +
+		"c;01/10/2025;5.000;ya;aktif\n"
+	s := Spec{Logs: []Log{{Name: "orders", Who: "pelanggan", When: "tanggal"}},
+		Measures: []Measure{{Agg: Count}, {Agg: Sum, Column: "jumlah"}, {Agg: Avg, Column: "jumlah"}, {Agg: Avg, Column: "lunas"},
+			{Agg: Count, Name: "paid", Where: &Cond{Column: "lunas", Value: "true"}}},
+		Question: Question{Kind: YesNo, Ahead: 30}, Reads: Plainly}
+	h, err := Read(s, [][]byte{[]byte(log)}, nil, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day, _ := forecast.ParseDay("2026-03-20")
+	for who, wants := range map[string]map[string]string{
+		"a": {"orders_last_30d": "4", "jumlah_last_30d": "4700", "avg_jumlah_last_30d": "1566.67", "avg_lunas_last_30d": "0.75", "paid_last_30d": "3"},
+		"b": {"orders_last_30d": "1", "jumlah_last_30d": "1000", "avg_lunas_last_30d": "", "paid_last_30d": "0"},
+		"c": {"orders_last_30d": "0", "jumlah_last_30d": "0", "avg_jumlah_last_30d": "", "avg_lunas_last_30d": ""},
+	} {
+		got, _ := h.At(day, who)
+		for k, want := range wants {
+			if v, ok := got[k]; !ok || v != want {
+				t.Errorf("%s: %s is %q (there: %v), want %q", who, k, v, ok, want)
+			}
+		}
+	}
+	if slices.ContainsFunc(h.ids, func(id string) bool { return strings.EqualFold(id, "null") }) {
+		t.Errorf("NULL became someone: %v", h.ids)
+	}
+
+	// A history from before reads as it did: 1.250 is one and a quarter,
+	// and an average of no rows is 0.
+	s.Reads = 0
+	old := "pelanggan,tanggal,jumlah,lunas,status\na,2026-03-01,1.250,yes,aktif\nb,2025-10-01,3,yes,aktif\n"
+	if h, err = Read(s, [][]byte{[]byte(old)}, nil, today); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := h.At(day, "a")
+	b, _ := h.At(day, "b")
+	if a["jumlah_last_30d"] != "1.25" || a["paid_last_30d"] != "0" || b["avg_jumlah_last_30d"] != "0" {
+		t.Errorf("an old history reads %v and %v", a, b)
+	}
+}

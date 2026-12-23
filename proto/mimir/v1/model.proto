@@ -860,6 +860,15 @@ message Column {
   // in the examples; both 0 for models taught before they were kept.
   double min = 5;
   double max = 6;
+  // reads is how people write the column's cells: "usual" for 1,250.5 and
+  // 31/12/2026, "comma" for 1.250,5, "month_first" for 12/31/2026,
+  // "serial" for a spreadsheet's day numbers and "unix" for seconds since
+  // 1970. A question's cells are read that way too. "" is a column read
+  // before this was kept.
+  string reads = 7;
+  // blank is set on a number or yes-or-no column with empty cells: that a
+  // cell is empty is one more thing the model reads.
+  bool blank = 8;
 }
 
 // ModelStatus says whether a model can answer.

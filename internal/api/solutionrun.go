@@ -42,6 +42,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/safe"
 	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/tidy"
 	"github.com/gsoultan/mimir-server/internal/training"
 )
 
@@ -1089,7 +1090,7 @@ func listFile(b []byte) ([]byte, error) {
 		}
 		return out, nil
 	}
-	return b, nil
+	return tidy.Commas(b), nil
 }
 
 // normal turns a column name into lower-case letters and digits, so

@@ -173,6 +173,11 @@ func decodeRow(x []float32, cols []schema.Column) []string {
 	at := 0
 	for _, c := range cols {
 		w := c.Width()
+		if c.Blank && x[at+1] > 0.5 {
+			out = append(out, "")
+			at += w
+			continue
+		}
 		switch c.Kind {
 		case schema.Number:
 			out = append(out, numberText(float64(x[at])))
@@ -340,6 +345,9 @@ func readTrees(ctx context.Context, m *tree.Module, cols []schema.Column, n, dep
 				c := cols[names[f]]
 				n.Column = c.Name
 				n.At = float64(threshold[node])
+				if c.Blank && int(f) > firstFeature(cols, names[f]) {
+					n.Is = "empty"
+				}
 				if c.Kind == schema.Category {
 					// A one-hot split: at most 0.5 goes left, "not this value".
 					n.Is = c.Values[int(f)-firstFeature(cols, names[f])]
@@ -469,10 +477,16 @@ func readWeights(ctx context.Context, m *linear.Module, d tabular.Data, cols []s
 		sw := store.StoryWeight{Column: c.Name, Weight: v}
 		switch c.Kind {
 		case schema.Number:
+			if f > firstFeature(cols, names[f]) {
+				continue // that the cell is empty
+			}
 			sw.Weight, sw.Per = v*std[f], numberText(std[f])
 		case schema.Category:
 			sw.Value = c.Values[f-firstFeature(cols, names[f])]
 		case schema.YesNo:
+			if f > firstFeature(cols, names[f]) {
+				continue
+			}
 			sw.Value = "yes"
 		case schema.Text:
 			continue
@@ -541,7 +555,7 @@ func storyMap(ctx context.Context, mod nn.Module, d tabular.Data, cols []schema.
 	var picks []pick
 	names := featureColumns(cols)
 	for f := range d.Features {
-		if cols[names[f]].Kind != schema.Number {
+		if cols[names[f]].Kind != schema.Number || f > firstFeature(cols, names[f]) {
 			continue
 		}
 		shuffled := tabular.Data{Features: sample.Features, X: slices.Clone(sample.X), Y: sample.Y}
@@ -591,7 +605,7 @@ func clues(d tabular.Data, cols []schema.Column, rows []int, row, focus int) []s
 		cl := store.StoryClue{Column: c.Name}
 		switch c.Kind {
 		case schema.Number:
-			if math.IsNaN(float64(x[at])) {
+			if math.IsNaN(float64(x[at])) || c.Blank && x[at+1] > 0.5 {
 				break
 			}
 			above := float64(x[at]) > mean[at]

@@ -10,6 +10,7 @@ import { SolutionRowsSchema, SolutionService, type SolutionList } from "../api/g
 import { DatasetKind } from "../api/gen/mimir/v1/training_pb";
 import { listConnections, listDatasets, listSolutions, whoAmI } from "../api/queries";
 import { locale, t } from "../i18n";
+import { splitLine } from "../lib/cells";
 import { Choices } from "./Choices";
 import { ConnectionPicker } from "./Connections";
 import { CsvDrop, type CsvFile } from "./CsvDrop";
@@ -212,7 +213,7 @@ function TypedRows({ header, rows, onChange }: { header: string[]; rows: string[
   const shown = rows.length ? rows : [header.map(() => "")];
   const setAt = (i: number, j: number, v: string) => onChange(shown.map((r, k) => k === i ? r.map((c, m) => m === j ? v : c) : r));
   const paste = (i: number, text: string) => {
-    const lines = text.split(/\r?\n/).filter((x) => x.trim()).map((x) => x.split(/\t|,/).map((c) => c.trim()));
+    const lines = text.split(/\r?\n/).filter((x) => x.trim()).map((x) => splitLine(x));
     if (lines.length < 2 && (lines[0]?.length ?? 0) < 2) return false;
     onChange([...shown.slice(0, i), ...lines.map((c) => header.map((_, m) => c[m] ?? "")), ...shown.slice(i + 1)]);
     return true;

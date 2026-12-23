@@ -1,5 +1,6 @@
 import type { HistorySpec, VisitForecast } from "../api/gen/mimir/v1/visit_pb";
 import { t } from "../i18n";
+import { isDay, yesNo } from "./cells";
 
 // A model from a history is taught from raw records, one row per thing
 // that happened, as its spec says; it is kept as a visit forecast with a
@@ -55,7 +56,7 @@ export function guessWho(columns: string[]): string {
 
 // guessWhen picks the column that most likely says when a row happened.
 export function guessWhen(columns: string[], rows: string[][]): string {
-  const dated = columns.find((c, i) => whenWords.test(c) && rows.some((r) => /^\d{4}-\d{2}-\d{2}|^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/.test(r[i] ?? "")));
+  const dated = columns.find((c, i) => whenWords.test(c) && rows.some((r) => isDay((r[i] ?? "").trim())));
   return dated ?? columns.find((c) => whenWords.test(c)) ?? "";
 }
 
@@ -64,6 +65,13 @@ export function numberColumns(columns: string[], rows: string[][], skip: string[
   return columns.filter((c, i) => !skip.includes(c) && !notNumber.test(c) && rows.length > 0
     && rows.every((r) => (r[i] ?? "").trim() === "" || /^-?[\d,]+(\.\d+)?$/.test((r[i] ?? "").trim()))
     && rows.some((r) => (r[i] ?? "").trim() !== ""));
+}
+
+// yesNoColumn says whether a column holds yes and no.
+export function yesNoColumn(columns: string[], rows: string[][], column: string): boolean {
+  const i = columns.indexOf(column);
+  const cells = i < 0 ? [] : rows.map((r) => (r[i] ?? "").trim()).filter((v) => v !== "");
+  return cells.length > 0 && cells.every((v) => yesNo(v) !== undefined);
 }
 
 // slug makes a column name as the server does: lower case, words joined by _.

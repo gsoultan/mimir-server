@@ -19,6 +19,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/gsoultan/mimir-server/internal/tidy"
 )
 
 // Promos are optional. The orders can name the promo each line was bought
@@ -62,7 +64,7 @@ var (
 // ReadPromos reads a promo list: promo, start_date and end_date, and
 // optionally product, customer_category and branch.
 func ReadPromos(b []byte) ([]Promo, error) {
-	header, rows, err := readCSV(b)
+	header, rows, err := readCSV(tidy.Read(b, tidy.Options{}).CSV)
 	if err != nil {
 		return nil, fmt.Errorf("promos: %w", err)
 	}

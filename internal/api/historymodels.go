@@ -36,6 +36,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/runtime"
 	"github.com/gsoultan/mimir-server/internal/sample"
 	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/tidy"
 	"github.com/gsoultan/mimir-server/internal/training"
 )
 
@@ -239,6 +240,13 @@ func (s *Service) PeekHistory(ctx context.Context, req *connect.Request[mimirv1.
 			if err != nil {
 				return nil, err
 			}
+			b, err := tableCSV(r.Columns, r.Rows)
+			if err != nil {
+				return nil, s.internal(ctx, err)
+			}
+			if _, rows, err := forecast.ReadCSV(tidy.Read(b, tidy.Options{Query: true}).CSV); err == nil {
+				r.Rows = rows
+			}
 			out.Tables = append(out.Tables, historyTableProto(r.Columns, r.Rows))
 			continue
 		}
@@ -253,7 +261,7 @@ func (s *Service) PeekHistory(ctx context.Context, req *connect.Request[mimirv1.
 			out.Tables = append(out.Tables, &mimirv1.HistoryTable{})
 			continue
 		}
-		header, rows, err := forecast.ReadCSV(b)
+		header, rows, err := forecast.ReadCSV(tidy.Read(b, tidy.Options{}).CSV)
 		if err != nil {
 			return nil, invalid("%s.", capital(err.Error()))
 		}
@@ -276,6 +284,7 @@ func readHistory(spec history.Spec, logs [][]byte, details []byte, months int64)
 func (s *Service) CheckHistory(ctx context.Context, req *connect.Request[mimirv1.CheckHistoryRequest]) (*connect.Response[mimirv1.CheckHistoryResponse], error) {
 	msg := req.Msg
 	spec := historySpecOf(msg.GetSpec())
+	spec.Reads = history.Plainly
 	if err := spec.Check(); err != nil {
 		return nil, specError(err)
 	}
@@ -341,6 +350,7 @@ func (s *Service) GetHistoryExample(_ context.Context, _ *connect.Request[mimirv
 func (s *Service) createHistoryModel(ctx context.Context, msg *mimirv1.CreateVisitForecastRequest) (*connect.Response[mimirv1.CreateVisitForecastResponse], error) {
 	p, _ := auth.From(ctx)
 	spec := historySpecOf(msg.GetHistory())
+	spec.Reads = history.Plainly
 	if err := spec.Check(); err != nil {
 		return nil, specError(err)
 	}
@@ -489,7 +499,7 @@ func (s *Service) teachHistory(ctx context.Context, fc store.VisitForecast, h *h
 	// Score on the latest eight weeks or so: the rows are dated, so the
 	// latest are kept aside.
 	hold := math.Min(0.3, math.Max(0.1, 8/math.Max(float64(ex.Dates), 1)))
-	d, _, err := describeTable(ex.Table, spec.AnswerColumn(), nil, nil)
+	d, _, err := describeTable(ex.Table, spec.AnswerColumn(), nil, nil, spec.Known())
 	if err != nil {
 		return fail(capital(err.Error()) + ".")
 	}

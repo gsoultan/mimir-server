@@ -1,8 +1,5 @@
 import type { Column } from "../api/gen/mimir/v1/model_pb";
-
-// yesNo reads a yes/no cell the way the server does: yes, y, true, t or
-// 1 are yes; anything else is no.
-const yesNo = (s: string) => (["yes", "y", "true", "t", "1"].includes(s.trim().toLowerCase()) ? "yes" : "no");
+import { yesNo } from "./cells";
 
 // roundLike rounds a made-up number to a precision its column's range
 // suits: whole numbers for whole ranges or wide ones, else a decimal or
@@ -28,7 +25,7 @@ export function exampleRow(columns: Column[], row: Record<string, string> = {}, 
     if (real !== undefined && real.trim() !== "") {
       const n = Number(real);
       if (c.kind === "number" && Number.isFinite(n)) v[c.name] = n;
-      else if (c.kind === "yesno") v[c.name] = yesNo(real);
+      else if (c.kind === "yesno") v[c.name] = yesNo(real) ? "yes" : "no";
       else if (c.kind !== "number") v[c.name] = real;
       if (c.name in v) continue;
     }

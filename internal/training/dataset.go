@@ -38,6 +38,7 @@ import (
 	"github.com/gsoultan/mimir/tensor"
 
 	"github.com/gsoultan/mimir-server/internal/arch"
+	"github.com/gsoultan/mimir-server/internal/plain"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/synth"
@@ -106,17 +107,24 @@ type Profile struct {
 	TellsAnswer bool
 }
 
+// minBlank is the fewest empty cells, and one in a hundred, that make it
+// worth telling a model which cells of a column are empty.
+const minBlank = 5
+
 // MaxDistinct is as far as a column's different values are counted.
 const MaxDistinct = 1001
 
 // ParseTable reads a CSV with a header row. target names the answer
 // column; empty means the last column. hints, when set, give a column's
-// kind instead of guessing it from its cells.
+// kind instead of guessing it from its cells. known are the table's
+// columns as package tidy or an earlier read found them: when they say how
+// their cells are written, the table is in plain form, and a column that
+// often has empty cells gets a number for that (schema.Column.Blank).
 //
 // It reads the CSV twice, once to find the columns and once to turn the
 // rows into numbers, so a table's cells are never all in memory at once:
 // r is read whole first unless it can seek.
-func ParseTable(r io.Reader, target string, hints map[string]schema.Kind) (*Table, error) {
+func ParseTable(r io.Reader, target string, hints map[string]schema.Kind, known ...schema.Column) (*Table, error) {
 	rs, ok := r.(io.ReadSeeker)
 	if !ok {
 		b, err := io.ReadAll(r)
@@ -205,6 +213,13 @@ func ParseTable(r io.Reader, target string, hints map[string]schema.Kind) (*Tabl
 
 	// First pass: the columns, and the answers.
 	detect := schema.NewDetector(inputs, hints)
+	reads := map[string]schema.Column{} // how each column is written
+	for _, c := range known {
+		if c.Reads != "" {
+			reads[c.Name] = c
+		}
+	}
+	empty := make([]int, len(inputs))
 	t.Answers = map[string]int{}
 	t.Numeric = true
 	var (
@@ -219,6 +234,9 @@ func ParseTable(r io.Reader, target string, hints map[string]schema.Kind) (*Tabl
 		t.Rows++
 		for j, v := range cells {
 			detect.Add(j, v)
+			if v == "" {
+				empty[j]++
+			}
 		}
 		if t.Numeric {
 			if f, ok := schema.ParseNumber(answer); ok {
@@ -262,6 +280,14 @@ func ParseTable(r io.Reader, target string, hints map[string]schema.Kind) (*Tabl
 			return nil
 		})
 	})
+	if len(reads) > 0 {
+		for j := range t.Columns {
+			c := &t.Columns[j]
+			c.Reads = cmp.Or(reads[c.Name].Reads, plain.Usual)
+			c.Blank = (c.Kind == schema.Number || c.Kind == schema.YesNo) && empty[j] < t.Rows &&
+				(reads[c.Name].Blank || empty[j] >= minBlank && empty[j]*100 >= t.Rows)
+		}
+	}
 	photos := slices.IndexFunc(t.Columns, func(c schema.Column) bool { return c.Kind == schema.Photo })
 	if photos >= 0 && slices.ContainsFunc(t.Columns[photos+1:], func(c schema.Column) bool { return c.Kind == schema.Photo }) {
 		return nil, fmt.Errorf("%w: only one photo column per row works here", ErrBadTable)
@@ -802,7 +828,7 @@ type Loaded struct {
 func Load(ctx context.Context, src Source, a arch.Architecture, s store.Settings, seed uint64) (Loaded, error) {
 	switch src.Kind {
 	case store.DatasetTable:
-		t, err := ParseTable(bytes.NewReader(src.CSV), src.Target, src.Hints())
+		t, err := ParseTable(bytes.NewReader(src.CSV), src.Target, src.Hints(), src.Columns...)
 		if err != nil {
 			return Loaded{}, err
 		}
@@ -830,7 +856,7 @@ func Load(ctx context.Context, src Source, a arch.Architecture, s store.Settings
 		if err != nil {
 			return Loaded{}, err
 		}
-		t, err := ParseTable(bytes.NewReader(b), src.Target, src.Hints())
+		t, err := ParseTable(bytes.NewReader(b), src.Target, src.Hints(), src.Columns...)
 		if err != nil {
 			return Loaded{}, err
 		}
@@ -1127,7 +1153,8 @@ func Architectures(d store.Dataset) []string {
 // balance adds made-up rows of each rare answer to train, a table's
 // examples, between real rows with that answer, until each answer has as
 // many as the most common one: SMOTE. A number blends between the two
-// rows; a category, yes-or-no or text is copied whole from one of them.
+// rows; a category, yes-or-no or text, and a number that may be empty, is
+// copied whole from one of them.
 // Rows kept aside for scoring are never used or added to. std is each
 // number's spread, so near is judged fairly across columns. It returns
 // the examples and how many were made.
@@ -1139,7 +1166,7 @@ func (t *Table) balance(train Set, std []float32, seed uint64) (Set, int) {
 	f := len(t.Features)
 	groups := make([]synth.Group, 0, len(t.Columns))
 	for _, c := range t.Columns {
-		groups = append(groups, synth.Group{Width: c.Width(), Blend: c.Kind == schema.Number})
+		groups = append(groups, synth.Group{Width: c.Width(), Blend: c.Kind == schema.Number && !c.Blank})
 	}
 	scale := make([]float32, len(std))
 	for i, s := range std {

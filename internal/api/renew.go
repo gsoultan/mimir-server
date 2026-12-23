@@ -39,6 +39,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/auth"
 	"github.com/gsoultan/mimir-server/internal/s3source"
+	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
 	"github.com/gsoultan/mimir-server/internal/templates"
 	"github.com/gsoultan/mimir-server/internal/training"
@@ -251,6 +252,10 @@ func (s *Service) checkRenewal(ctx context.Context, m store.Model, src renewSour
 		s.log.WarnContext(ctx, "renew: the examples' file is missing", "dataset_id", d.ID, "error", err)
 		old = nil
 	}
+	known := d.Columns
+	if d.Kind == store.DatasetTable {
+		file, known = training.Tidy(file, d)
+	}
 	if old != nil && bytes.Equal(old, file) {
 		return renewed{}, sameFile()
 	}
@@ -283,7 +288,7 @@ func (s *Service) checkRenewal(ctx context.Context, m store.Model, src renewSour
 		return renewed{}, invalid("The file has no rows. Check that the export finished before you upload it.")
 	}
 	hints := training.Source{Columns: d.Columns}.Hints()
-	t, err := training.ParseTable(bytes.NewReader(file), d.Target, hints)
+	t, err := training.ParseTable(bytes.NewReader(file), d.Target, hints, known...)
 	if err != nil {
 		return renewed{}, badTable(err)
 	}
@@ -323,7 +328,7 @@ func (s *Service) checkRenewal(ctx context.Context, m store.Model, src renewSour
 		if len(merged) > maxCSVBytes {
 			return renewed{}, invalid("Added together, the examples would be bigger than 64 MB. Choose Replace, with a file of the rows to keep.")
 		}
-		if t, err = training.ParseTable(bytes.NewReader(merged), d.Target, hints); err != nil {
+		if t, err = training.ParseTable(bytes.NewReader(merged), d.Target, hints, known...); err != nil {
 			if strings.Contains(err.Error(), "rows") {
 				return renewed{}, invalid("Added together, the examples would have more than %d rows. Choose Replace, with a file of the rows to keep.", training.MaxRows)
 			}
@@ -357,7 +362,13 @@ func (s *Service) checkArchive(d store.Dataset, file []byte, use store.FileUse, 
 	case store.DatasetPhotos:
 		nd, check, err = describePhotos(file, nil)
 	case store.DatasetPhotoTable:
-		nd, check, err = describePhotoTable(file, d.Target, nil, nil)
+		var known []schema.Column
+		if slices.ContainsFunc(d.Columns, func(c schema.Column) bool { return c.Reads != "" }) {
+			if file, known, err = tidyArchive(file, d.Columns); err != nil {
+				return renewed{}, err
+			}
+		}
+		nd, check, err = describePhotoTable(file, d.Target, nil, nil, known)
 	case store.DatasetSounds:
 		nd, check, err = describeSounds(file)
 	case store.DatasetBoxes:

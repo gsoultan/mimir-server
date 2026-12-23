@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gsoultan/mimir-server/internal/plain"
 	"github.com/gsoultan/mimir-server/internal/schema"
 )
 
@@ -64,6 +65,8 @@ type Column struct {
 	High float64 `json:"high,omitempty"`
 	// Values are a category or key column's values, as schema has them.
 	Values []string `json:"values,omitempty"`
+	// Reads is how people write the cells of a question, as schema has it.
+	Reads plain.Style `json:"reads,omitempty"`
 }
 
 // Change is a column whose recent cells differ from the examples'.
@@ -101,7 +104,7 @@ func size(c Column) int {
 // bucket returns which bucket cell v of c falls in, and v as a number
 // when it is one.
 func bucket(c Column, v string) (int, float64, bool) {
-	v = strings.TrimSpace(v)
+	v = strings.TrimSpace(schema.Column{Kind: c.Kind, Reads: c.Reads}.Plain(v))
 	if v == "" {
 		return 0, 0, false
 	}
@@ -202,7 +205,7 @@ func (b *Builder) Columns() []Column {
 		if !Checked(c.Kind) {
 			continue
 		}
-		col := Column{Name: c.Name, Kind: c.Kind, Rows: b.rows}
+		col := Column{Name: c.Name, Kind: c.Kind, Rows: b.rows, Reads: c.Reads}
 		if c.Kind == schema.Category || c.Kind == schema.Key {
 			col.Values = c.Values
 		}

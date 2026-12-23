@@ -4789,8 +4789,17 @@ type Column struct {
 	Fill float64 `protobuf:"fixed64,4,opt,name=fill,proto3" json:"fill,omitempty"`
 	// min and max are the smallest and largest numbers a number column held
 	// in the examples; both 0 for models taught before they were kept.
-	Min           float64 `protobuf:"fixed64,5,opt,name=min,proto3" json:"min,omitempty"`
-	Max           float64 `protobuf:"fixed64,6,opt,name=max,proto3" json:"max,omitempty"`
+	Min float64 `protobuf:"fixed64,5,opt,name=min,proto3" json:"min,omitempty"`
+	Max float64 `protobuf:"fixed64,6,opt,name=max,proto3" json:"max,omitempty"`
+	// reads is how people write the column's cells: "usual" for 1,250.5 and
+	// 31/12/2026, "comma" for 1.250,5, "month_first" for 12/31/2026,
+	// "serial" for a spreadsheet's day numbers and "unix" for seconds since
+	// 1970. A question's cells are read that way too. "" is a column read
+	// before this was kept.
+	Reads string `protobuf:"bytes,7,opt,name=reads,proto3" json:"reads,omitempty"`
+	// blank is set on a number or yes-or-no column with empty cells: that a
+	// cell is empty is one more thing the model reads.
+	Blank         bool `protobuf:"varint,8,opt,name=blank,proto3" json:"blank,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4865,6 +4874,20 @@ func (x *Column) GetMax() float64 {
 		return x.Max
 	}
 	return 0
+}
+
+func (x *Column) GetReads() string {
+	if x != nil {
+		return x.Reads
+	}
+	return ""
+}
+
+func (x *Column) GetBlank() bool {
+	if x != nil {
+		return x.Blank
+	}
+	return false
 }
 
 // Model is a trained model stored on the server.
@@ -7580,14 +7603,16 @@ const file_mimir_v1_model_proto_rawDesc = "" +
 	"\x06splits\x18\x13 \x01(\bR\x06splits\x12\x1d\n" +
 	"\n" +
 	"split_rows\x18\x14 \x01(\x05R\tsplitRows\x12\x16\n" +
-	"\x06shares\x18\x15 \x01(\bR\x06shares\"\x80\x01\n" +
+	"\x06shares\x18\x15 \x01(\bR\x06shares\"\xac\x01\n" +
 	"\x06Column\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06values\x18\x03 \x03(\tR\x06values\x12\x12\n" +
 	"\x04fill\x18\x04 \x01(\x01R\x04fill\x12\x10\n" +
 	"\x03min\x18\x05 \x01(\x01R\x03min\x12\x10\n" +
-	"\x03max\x18\x06 \x01(\x01R\x03max\"\xdb\a\n" +
+	"\x03max\x18\x06 \x01(\x01R\x03max\x12\x14\n" +
+	"\x05reads\x18\a \x01(\tR\x05reads\x12\x14\n" +
+	"\x05blank\x18\b \x01(\bR\x05blank\"\xdb\a\n" +
 	"\x05Model\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +

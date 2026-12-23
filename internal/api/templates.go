@@ -91,11 +91,11 @@ func (s *Service) CheckDataset(ctx context.Context, req *connect.Request[mimirv1
 	var check *mimirv1.DataCheck
 	switch d.Kind {
 	case store.DatasetTable:
-		nd, check, err = describeTable(b, target, tpl, match)
+		nd, check, err = describeTable(b, target, tpl, match, d.Columns)
 	case store.DatasetPhotos:
 		nd, check, err = describePhotos(b, tpl)
 	case store.DatasetPhotoTable:
-		nd, check, err = describePhotoTable(b, target, tpl, match)
+		nd, check, err = describePhotoTable(b, target, tpl, match, d.Columns)
 	case store.DatasetSounds:
 		nd, check, err = describeSounds(b)
 	case store.DatasetBoxes:
@@ -136,7 +136,7 @@ func badTable(err error) error {
 
 // parseMatched parses a table, reading its columns as tpl says when
 // given. given pairs template columns with differently named ones.
-func parseMatched(b []byte, target string, tpl *templates.Template, given map[string]string, hints map[string]schema.Kind) (*training.Table, map[string]string, error) {
+func parseMatched(b []byte, target string, tpl *templates.Template, given map[string]string, hints map[string]schema.Kind, known []schema.Column) (*training.Table, map[string]string, error) {
 	var match map[string]string
 	if tpl != nil {
 		var header []string
@@ -149,14 +149,15 @@ func parseMatched(b []byte, target string, tpl *templates.Template, given map[st
 		}
 		hints = tpl.Hints(match)
 	}
-	t, err := training.ParseTable(bytes.NewReader(b), target, hints)
+	t, err := training.ParseTable(bytes.NewReader(b), target, hints, known...)
 	return t, match, badTable(err)
 }
 
 // describeTable reads an uploaded table into a dataset row and checks
-// it, against tpl when given.
-func describeTable(b []byte, target string, tpl *templates.Template, given map[string]string) (store.Dataset, *mimirv1.DataCheck, error) {
-	t, match, err := parseMatched(b, target, tpl, given, nil)
+// it, against tpl when given. known are its columns as package tidy or an
+// earlier read found them.
+func describeTable(b []byte, target string, tpl *templates.Template, given map[string]string, known []schema.Column) (store.Dataset, *mimirv1.DataCheck, error) {
+	t, match, err := parseMatched(b, target, tpl, given, nil, known)
 	if err != nil {
 		return store.Dataset{}, nil, err
 	}
@@ -174,7 +175,7 @@ func describeTable(b []byte, target string, tpl *templates.Template, given map[s
 				}
 			}
 		}
-		if t, err = training.ParseTable(bytes.NewReader(b), t.Target, hints); err != nil {
+		if t, err = training.ParseTable(bytes.NewReader(b), t.Target, hints, known...); err != nil {
 			return store.Dataset{}, nil, badTable(err)
 		}
 	}
@@ -186,7 +187,7 @@ func describeTable(b []byte, target string, tpl *templates.Template, given map[s
 }
 
 // describePhotoTable reads a ZIP of a data.csv and its photos.
-func describePhotoTable(b []byte, target string, tpl *templates.Template, given map[string]string) (store.Dataset, *mimirv1.DataCheck, error) {
+func describePhotoTable(b []byte, target string, tpl *templates.Template, given map[string]string, known []schema.Column) (store.Dataset, *mimirv1.DataCheck, error) {
 	if len(b) == 0 {
 		return store.Dataset{}, nil, invalid("The file is empty. Upload a ZIP with data.csv and a photos folder.")
 	}
@@ -198,7 +199,7 @@ func describePhotoTable(b []byte, target string, tpl *templates.Template, given 
 	if err != nil {
 		return store.Dataset{}, nil, badTable(err)
 	}
-	t, match, err := parseMatched(csvBytes, target, tpl, given, nil)
+	t, match, err := parseMatched(csvBytes, target, tpl, given, nil, known)
 	if err != nil {
 		return store.Dataset{}, nil, err
 	}

@@ -52,10 +52,10 @@ group("profile", () => {
     expect(answer(many[1]!).level).toBe("warn");
   });
   test("spots one answer spelled several ways", () => {
-    const cols = profile(parse("x,y\n" + Array.from({ length: 60 }, (_, i) => `${i % 3},${["yes", "Yes", "no", "no "][i % 4]}`).join("\n")));
-    expect(cols[1]!.alike).toEqual([["yes", "Yes"]]);
+    const cols = profile(parse("x,y\n" + Array.from({ length: 60 }, (_, i) => `${i % 3},${["basic", "Basic", "pro", "pro "][i % 4]}`).join("\n")));
+    expect(cols[1]!.alike).toEqual([["basic", "Basic"]]);
     expect(answer(cols[1]!).level).toBe("warn");
-    expect(answer(cols[1]!).detail).toContain("“yes” and “Yes”");
+    expect(answer(cols[1]!).detail).toContain("“basic” and “Basic”");
   });
   test("tips on columns that tell the model nothing", () => {
     expect(tips(cols, "left").map((t) => t.column)).toEqual(["customer_id"]);

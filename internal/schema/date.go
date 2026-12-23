@@ -23,6 +23,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/gsoultan/mimir-server/internal/plain"
 )
 
 // DateWidth is how many numbers a date column becomes: when, as a year
@@ -37,8 +39,33 @@ var DateLayouts = []string{
 }
 
 // ParseDate reads a date or time cell, in any of the ways a table may
-// write one.
+// write one. Of 05/12/2026 it reads the day first. A number, such as
+// 20261231, isn't one here: only its column can tell (see package tidy).
 func ParseDate(v string) (time.Time, bool) {
+	if t, ok := parseLayouts(v); ok {
+		return t, true
+	}
+	if !strings.ContainsAny(v, "/-. ") {
+		return time.Time{}, false
+	}
+	out, _, ok := plain.Date(v, plain.Usual)
+	if !ok {
+		return time.Time{}, false
+	}
+	return parseLayouts(out)
+}
+
+// IsPlainDate reports whether v is a date written year first, as every
+// part of mimir reads one.
+func IsPlainDate(v string) bool {
+	if len(v) < 7 || v[4] != '-' {
+		return false
+	}
+	_, ok := parseLayouts(v)
+	return ok
+}
+
+func parseLayouts(v string) (time.Time, bool) {
 	v = strings.TrimSpace(v)
 	// Every layout starts with a digit or a month's name; anything else
 	// is not a date, and is turned away before trying them all.

@@ -6,16 +6,27 @@ import (
 	"strings"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
+	"github.com/gsoultan/mimir-server/internal/tidy"
 )
 
 // findings lists what's worth a look, most important first.
-func findings(p *mimirv1.DataProfile, cols []*column) []*mimirv1.ProfileFinding {
+func findings(p *mimirv1.DataProfile, cols []*column, read []tidy.Column) []*mimirv1.ProfileFinding {
 	var out []*mimirv1.ProfileFinding
 	add := func(f *mimirv1.ProfileFinding) { out = append(out, f) }
 	if a := p.Answer; a != nil {
 		for _, c := range a.GivesAway {
 			add(&mimirv1.ProfileFinding{Code: "gives_away", Level: "bad", Column: c})
 		}
+	}
+	for _, c := range read {
+		if c.Doubt == "" {
+			continue
+		}
+		f := &mimirv1.ProfileFinding{Code: "read_" + string(c.Doubt), Level: "warn", Column: c.Name, Values: []string{c.Cell, c.Read}}
+		if c.Doubt == tidy.Thousands {
+			f.Level = "info"
+		}
+		add(f)
 	}
 	if p.Duplicates > 0 {
 		add(&mimirv1.ProfileFinding{Code: "duplicates", Level: "warn", Count: p.Duplicates, Total: p.Read})

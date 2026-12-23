@@ -21,6 +21,8 @@ import (
 	"strings"
 
 	"github.com/gsoultan/mimir-server/internal/forecast"
+	"github.com/gsoultan/mimir-server/internal/plain"
+	"github.com/gsoultan/mimir-server/internal/tidy"
 )
 
 // event is one row of a log: its day, the numbers the spec reads from
@@ -181,6 +183,9 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 	headers := make([][]string, len(s.Logs))
 	tables := make([][][]string, len(s.Logs))
 	for i, b := range logs {
+		if s.Reads >= Plainly {
+			b = tidy.Read(b, tidy.Options{Query: s.Logs[i].Query != ""}).CSV
+		}
 		header, rows, err := forecast.ReadCSV(b)
 		if err != nil {
 			return nil, bad("the %s: %v", s.logName(i), err)
@@ -220,7 +225,7 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 		if err != nil {
 			return -1, err
 		}
-		h.slots[i].conds = append(h.slots[i].conds, resolved{at, norm(c.Value), c.Not})
+		h.slots[i].conds = append(h.slots[i].conds, resolved{at, s.norm(c.Value), c.Not})
 		return len(h.slots[i].conds) - 1, nil
 	}
 	for _, m := range s.Measures {
@@ -282,7 +287,7 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 				ev.nums = make([]float64, len(sl.nums))
 				for j, c := range sl.nums {
 					if c.from < 0 {
-						ev.nums[j] = number(cell(row, c.col))
+						ev.nums[j] = s.number(cell(row, c.col))
 						continue
 					}
 					if ev.known == nil {
@@ -294,7 +299,7 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 			if len(sl.conds) > 0 {
 				ev.ok = make([]bool, len(sl.conds))
 				for j, c := range sl.conds {
-					ev.ok[j] = (norm(cell(row, c.col)) == c.val) != c.not
+					ev.ok[j] = (s.norm(cell(row, c.col)) == c.val) != c.not
 				}
 			}
 			if len(sl.keeps) > 0 {
@@ -340,8 +345,8 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 		}
 		from = last - int(float64(s.Months)*forecast.MonthDays)
 	}
-	// tidy puts rows of log i in order, without those too old.
-	tidy := func(i int, evs []event) []event {
+	// inOrder puts rows of log i in order, without those too old.
+	inOrder := func(i int, evs []event) []event {
 		if from > math.MinInt {
 			evs = slices.DeleteFunc(evs, func(ev event) bool { return ev.day < from })
 		}
@@ -356,7 +361,7 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 	}
 	for i, by := range h.shared {
 		for k, evs := range by {
-			by[k] = tidy(i, evs)
+			by[k] = inOrder(i, evs)
 		}
 	}
 	for id, e := range h.ents {
@@ -368,7 +373,7 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 				e.logs[i] = h.shared[i][h.tables[i].of(e.who)]
 				continue
 			}
-			evs := tidy(i, e.logs[i])
+			evs := inOrder(i, e.logs[i])
 			e.logs[i] = evs
 			if len(evs) == 0 {
 				continue
@@ -391,6 +396,9 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 	}
 	slices.Sort(h.ids)
 	if d := s.Details; d != nil && len(details) > 0 {
+		if s.Reads >= Plainly {
+			details = tidy.Read(details, tidy.Options{Query: d.Query != ""}).CSV
+		}
 		header, rows, err := forecast.ReadCSV(details)
 		if err != nil {
 			return nil, bad("the details: %v", err)
@@ -489,6 +497,32 @@ func cell(row []string, i int) string {
 
 func norm(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
+// norm is a cell as a condition compares it: capitals and spaces aside
+// and, in plain form, with yes, ya, true and 1 the same.
+func (s Spec) norm(v string) string {
+	v = norm(v)
+	if s.Reads < Plainly {
+		return v
+	}
+	// A letter alone may stand for something else, such as N for north.
+	if yes, ok := plain.YesNo(v); ok && (len(v) > 1 || v == "1" || v == "0") {
+		return map[bool]string{true: "1", false: "0"}[yes]
+	}
+	return v
+}
+
+// number is a cell as a number; in plain form, yes is 1 and no is 0, so
+// their average is the share of yes.
+func (s Spec) number(v string) float64 {
+	f := number(v)
+	if s.Reads >= Plainly && math.IsNaN(f) {
+		if yes, ok := plain.YesNo(v); ok {
+			return map[bool]float64{true: 1, false: 0}[yes]
+		}
+	}
+	return f
+}
+
 // number reads a number as tables write them, 1,250.5 too; NaN when the
 // cell isn't one.
 func number(s string) float64 {
@@ -527,7 +561,13 @@ func (h *History) describe(e *entity, day int) (nums []float64, texts []string) 
 	for k, m := range s.Measures {
 		at := h.measures[k]
 		evs := before(e.logs[m.Log], day)
-		nums = append(nums, aggregate(evs, day, l.Recent, m.Agg, at), aggregate(evs, day, l.Longer, m.Agg, at))
+		for _, n := range [...]int{l.Recent, l.Longer} {
+			v, any := aggregate(evs, day, n, m.Agg, at)
+			if !any && s.Reads >= Plainly && m.Agg != Count && m.Agg != Sum {
+				v = math.NaN() // no row to average: unknown, not 0
+			}
+			nums = append(nums, v)
+		}
 	}
 	for i := range s.Logs {
 		m, ok := s.trended(i)
@@ -536,8 +576,9 @@ func (h *History) describe(e *entity, day int) (nums []float64, texts []string) 
 		}
 		at := h.measures[slices.IndexFunc(s.Measures, func(x Measure) bool { return x == m })]
 		evs := before(e.logs[i], day)
-		now := aggregate(evs, day, l.Longer, m.Agg, at)
-		then := aggregate(evs, day, 2*l.Longer, m.Agg, at) - now
+		now, _ := aggregate(evs, day, l.Longer, m.Agg, at)
+		both, _ := aggregate(evs, day, 2*l.Longer, m.Agg, at)
+		then := both - now
 		trend := 0.0
 		switch {
 		case then > 0:
@@ -591,8 +632,8 @@ func before(evs []event, day int) []event {
 }
 
 // aggregate adds up the rows of evs (all before day) in the last n days
-// as agg says. With no row, it is 0.
-func aggregate(evs []event, day, n int, agg string, at measureAt) float64 {
+// as agg says. With no row, it is 0 and not any.
+func aggregate(evs []event, day, n int, agg string, at measureAt) (v float64, any bool) {
 	count, sum := 0, 0.0
 	hi, lo := math.Inf(-1), math.Inf(1)
 	for j := len(evs) - 1; j >= 0 && day-evs[j].day <= n; j-- {
@@ -617,17 +658,17 @@ func aggregate(evs []event, day, n int, agg string, at measureAt) float64 {
 	}
 	switch {
 	case agg == Count:
-		return float64(count)
+		return float64(count), count > 0
 	case count == 0:
-		return 0
+		return 0, false
 	case agg == Sum:
-		return sum
+		return sum, true
 	case agg == Avg:
-		return sum / float64(count)
+		return sum / float64(count), true
 	case agg == Max:
-		return hi
+		return hi, true
 	}
-	return lo
+	return lo, true
 }
 
 // answer is what happened to e in the n days from day, as the question
@@ -709,8 +750,8 @@ func (h *History) why(e *entity, day int) string {
 	} else if last < 0 {
 		out = fmt.Sprintf("No %s%s yet.", words, where)
 	} else {
-		recent := aggregate(evs, day, l.Recent, Count, at)
-		longer := aggregate(evs, day, l.Longer, Count, at)
+		recent, _ := aggregate(evs, day, l.Recent, Count, at)
+		longer, _ := aggregate(evs, day, l.Longer, Count, at)
 		out = fmt.Sprintf("%s in the last %d days and %s in the last %d; the last one %s.",
 			counted(recent, words)+where, l.Recent, num(longer), l.Longer, ago(day-evs[last].day))
 	}
@@ -734,7 +775,7 @@ func (h *History) logWhy(e *entity, day, i int) string {
 		return fmt.Sprintf("No %s yet.", words)
 	}
 	all := measureAt{num: -1, cond: -1}
-	recent := aggregate(evs, day, l.Recent, Count, all)
+	recent, _ := aggregate(evs, day, l.Recent, Count, all)
 	out := fmt.Sprintf("%s in the last %d days", counted(recent, words), l.Recent)
 	if recent > 0 {
 		var kept []string
@@ -742,7 +783,7 @@ func (h *History) logWhy(e *entity, day, i int) string {
 			if m.Log != i || m.Agg != Count || m.Where == nil {
 				continue
 			}
-			n := aggregate(evs, day, l.Recent, Count, h.measures[k])
+			n, _ := aggregate(evs, day, l.Recent, Count, h.measures[k])
 			kept = append(kept, fmt.Sprintf("%s %s", num(n), condWords(*m.Where)))
 		}
 		if len(kept) > 0 {
@@ -790,4 +831,10 @@ func ago(days int) string {
 	return fmt.Sprintf("%d days ago", days)
 }
 
-func num(v float64) string { return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64) }
+// num writes a number for a cell; one that isn't known is empty.
+func num(v float64) string {
+	if math.IsNaN(v) {
+		return ""
+	}
+	return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
+}

@@ -27,6 +27,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/gsoultan/mimir-server/internal/plain"
+	"github.com/gsoultan/mimir-server/internal/schema"
 )
 
 // Spec says how to read the records and what to predict.
@@ -48,6 +51,24 @@ type Spec struct {
 	Look     Lookback `json:"look"`
 	// Months keeps only the last that many months of rows; 0 keeps all.
 	Months int `json:"months,omitempty"`
+	// Reads is Plainly for a spec whose tables are put in plain form
+	// first (see package tidy), so 1.250,50, 31 Desember 2026 and NULL
+	// read as people mean them, yes and no can be averaged, and an
+	// average of nothing is unknown. 0 is a spec made before that: its
+	// model keeps being told about its ids as it was taught.
+	Reads int `json:"reads,omitempty"`
+}
+
+// Plainly is Spec.Reads for tables put in plain form first.
+const Plainly = 1
+
+// Known are the columns of the examples as training.ParseTable takes
+// them: written plainly, or nil for a spec made before that was kept.
+func (s Spec) Known() []schema.Column {
+	if s.Reads == 0 {
+		return nil
+	}
+	return []schema.Column{{Name: s.Logs[0].Who, Reads: plain.Usual}}
 }
 
 // Log is one table of records.

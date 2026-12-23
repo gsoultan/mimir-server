@@ -1,4 +1,6 @@
 import { locale, t } from "../i18n";
+import { amount, emptyCell, emptyWord, isDay, separator, yesNo, type Mark } from "./cells";
+
 // A look inside a table before it is sent anywhere: its columns, what
 // each one holds, and what a model would answer if a column were the
 // answer. The server does the real reading; this is enough to pick the
@@ -6,11 +8,14 @@ import { locale, t } from "../i18n";
 
 export type Parsed = { columns: string[]; rows: string[][] };
 
-// parse reads CSV text with a header row: quoted cells, commas and line
-// breaks inside quotes, CRLF and a BOM. When the text is cut short (only
+// parse reads CSV text with a header row: commas, semicolons, tabs or bars
+// between cells, quoted cells, commas and line breaks inside quotes, CRLF
+// and a BOM. Cells that say nothing, such as NULL, come back empty. When the text is cut short (only
 // the start of a file was read), the last, incomplete row is dropped.
 export function parse(text: string, { maxRows = Infinity, cut = false } = {}): Parsed {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  const { sep, from } = separator(text);
+  text = text.slice(from);
   const records: string[][] = [];
   let row: string[] = [];
   let cell = "";
@@ -28,7 +33,7 @@ export function parse(text: string, { maxRows = Infinity, cut = false } = {}): P
       cell += ch; i++; continue;
     }
     if (ch === '"') { quoted = true; i++; continue; }
-    if (ch === ",") { row.push(cell); cell = ""; i++; continue; }
+    if (ch === sep) { row.push(cell); cell = ""; i++; continue; }
     if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && text[i + 1] === "\n") i++;
       i++;
@@ -48,7 +53,7 @@ export function parse(text: string, { maxRows = Infinity, cut = false } = {}): P
   }
   const columns = (records[0] ?? []).map((c) => c.trim());
   const rows = records.slice(1, 1 + maxRows).map((r) => {
-    const out = r.map((c) => c.trim());
+    const out = r.map((c) => (emptyCell(c) ? "" : c.trim()));
     while (out.length < columns.length) out.push("");
     return out.length > columns.length ? out.slice(0, columns.length) : out;
   });
@@ -78,6 +83,8 @@ export type Column = {
   min?: number;
   max?: number;
   mean?: number;
+  // comma is whether they have commas before their decimals, 1.250,50.
+  comma?: boolean;
   // For text: words per cell.
   words?: number;
   // samples are a few different values, in the order they appear.
@@ -87,26 +94,74 @@ export type Column = {
   alike: string[][];
 };
 
-const yes = new Set(["yes", "y", "true", "t", "1"]);
-const no = new Set(["no", "n", "false", "f", "0"]);
 const idName = /(^|[_\s-])(id|no|nr|num|number|code|key|uuid|guid)$|^id[_\s-]|^(id|uuid|guid)$/i;
 const dateName = /date|time|^day$|^week$|^month$|period|created|closed|ordered|_at$|tanggal|tgl/i;
 
 // number reads a cell the way the server does: 1,200 and 1 200 are
-// numbers too.
-export function number(v: string): number | undefined {
-  if (v === "") return undefined;
-  let f = Number(v);
-  if (Number.isNaN(f)) f = Number(v.replace(/[,\s_]/g, ""));
-  if (v.replace(/[,\s_]/g, "") === "" || Number.isNaN(f) || !Number.isFinite(f)) return undefined;
-  return f;
+// numbers too, and so are Rp 1.250.000 and 12%. comma is whether the
+// column has commas before its decimals, so that 1.250 is 1250.
+export const number = (v: string, comma = false): number | undefined => amount(v, comma)?.value;
+
+export const isDate = isDay;
+
+// moneyName is a name of a column that holds money, whose three digits
+// after a dot are thousands.
+const moneyName = /(^|[_\s.-])(harga|price|amount|biaya|cost|gaji|salary|omzet|omset|revenue|nominal|bayar|pembayaran|payment|rupiah|rp|idr|tagihan|pendapatan|income|subtotal|sales|penjualan|balance|saldo|fee)($|[_\s.-])/i;
+
+// commas tells which columns of numbers have commas before their decimals,
+// as in 1.250,50, the way the server does: from a column's own cells
+// first, then from the rest of the file.
+function commas(columns: string[], rows: string[][]): boolean[] {
+  const seen = columns.map((name, j) => {
+    const n: Record<Mark, number> & { big: number; small: number; rupiah: number } = { none: 0, dots: 0, commas: 0, eitherDot: 0, eitherComma: 0, big: 0, small: 0, rupiah: 0 };
+    let numbers = false;
+    for (const r of rows) {
+      const v = r[j] ?? "";
+      if (v === "" || emptyWord(v)) continue;
+      const a = amount(v);
+      if (!a) return undefined;
+      numbers = true;
+      n[a.mark]++;
+      if (a.mark === "none") n[Math.abs(a.value) > 999 ? "big" : "small"]++;
+      if (/^[\s(+-]*(rp|idr)|idr$/i.test(v)) n.rupiah++;
+    }
+    return numbers && !idName.test(name) ? n : undefined;
+  });
+  let dotted = 0;
+  let comma = 0;
+  for (const n of seen) {
+    if (n && (n.dots > n.commas || (n.rupiah > 0 && n.commas === 0))) dotted++;
+    else if (n && n.commas > n.dots) comma++;
+  }
+  const abroad = dotted > comma;
+  return seen.map((n, j) => {
+    if (!n) return false;
+    if (n.dots !== n.commas) return n.dots > n.commas;
+    if (n.dots > 0 || (n.eitherDot > 0 && n.eitherComma > 0)) return false;
+    if (n.eitherComma > 0) return abroad;
+    if (n.eitherDot === 0) return false;
+    if (n.rupiah > 0) return true;
+    return n.big === 0 && (abroad || (n.small > 0 && n.eitherDot >= 3) || moneyName.test(columns[j]!));
+  });
 }
 
-const dateRe = /^(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}\/\d{1,2}\/\d{1,2})([ T]\d{1,2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})?)?$/;
-export const isDate = (v: string) => dateRe.test(v);
+// oneSpelling counts Ya, YA and ya as one answer, spelled as it is most
+// often, as the server does. Beside Y, T is tidak.
+function oneSpelling(count: Map<string, number>) {
+  const best = new Map<string, [string, number]>();
+  for (const [v, n] of count) {
+    const [b, m] = best.get(v.toLowerCase()) ?? [v, 0];
+    const most = count.get(b)!;
+    best.set(v.toLowerCase(), [n > most || (n === most && v < b) ? v : b, m + n]);
+  }
+  const letters = best.size === 2 && best.has("y") && best.has("t");
+  count.clear();
+  for (const [low, [v, n]] of best) count.set(letters ? (low === "y" ? "ya" : "tidak") : v, n);
+}
 
 // profile describes each column from the rows given.
 export function profile({ columns, rows }: Parsed): Column[] {
+  const comma = commas(columns, rows);
   return columns.map((name, j) => {
     const count = new Map<string, number>();
     let filled = 0;
@@ -121,6 +176,7 @@ export function profile({ columns, rows }: Parsed): Column[] {
     let sentences = 0;
     let uuids = 0;
     let codes = 0;
+    let unknown = 0; // words such as "none", empty in all but a column of words
     const samples: string[] = [];
     for (const r of rows) {
       const v = r[j] ?? "";
@@ -128,11 +184,13 @@ export function profile({ columns, rows }: Parsed): Column[] {
       filled++;
       count.set(v, (count.get(v) ?? 0) + 1);
       if (samples.length < 3 && !samples.includes(v)) samples.push(v);
-      const f = number(v);
-      if (f === undefined) numbers = false;
-      else { sum += f; min = Math.min(min, f); max = Math.max(max, f); }
-      const low = v.toLowerCase();
-      if (!yes.has(low) && !no.has(low)) yesno = false;
+      const f = emptyWord(v) ? undefined : number(v, comma[j]);
+      if (emptyWord(v)) unknown++;
+      else {
+        if (f === undefined) numbers = false;
+        else { sum += f; min = Math.min(min, f); max = Math.max(max, f); }
+        if (yesNo(v) === undefined) yesno = false;
+      }
       if (isDate(v)) dates++;
       if (uuid.test(v)) uuids++;
       else if (code.test(v)) codes++;
@@ -141,6 +199,12 @@ export function profile({ columns, rows }: Parsed): Column[] {
       length += v.length;
       if (w >= 3) sentences++;
     }
+    const told = filled - unknown;
+    if (told > 0 && (numbers || yesno || dates * 10 >= told * 9)) {
+      for (const v of [...count.keys()]) if (emptyWord(v)) count.delete(v);
+      filled = told;
+      if (yesno && !numbers) oneSpelling(count);
+    } else if (told === 0) numbers = yesno = false;
     const distinct = count.size;
     const top = [...count.entries()].map(([value, c]) => ({ value, count: c })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value)).slice(0, 5);
     let kind: Kind;
@@ -160,7 +224,7 @@ export function profile({ columns, rows }: Parsed): Column[] {
     }
     const alike = [...byKey.values()].filter((g) => g.length > 1).slice(0, 5);
     const col: Column = { name, kind, filled, distinct, top, samples, alike };
-    if (kind === "number" && filled > 0) { col.min = min; col.max = max; col.mean = sum / filled; }
+    if (kind === "number" && filled > 0) { col.min = min; col.max = max; col.mean = sum / filled; col.comma = comma[j]; }
     if (kind === "text") col.words = words / filled;
     return col;
   });
@@ -230,12 +294,12 @@ export function answer(c: Column, role: Role = ""): Answer {
     case "text":
       return { what: t("free text"), detail: t("About {n1} words per row.", { n1: Math.round(c.words ?? 0) }), level: "bad", problem: t("A model here can't write text as an answer. Pick a column that holds a yes or no, a group, or a number.") };
     case "yesno": {
-      const y = c.top.find((t) => yes.has(t.value.toLowerCase()))?.value ?? c.top[0]!.value;
+      const y = c.top.find((t) => yesNo(t.value))?.value ?? c.top[0]!.value;
       return { what: t("yes or no"), detail: t("{y} of 100 rows say {y2}; a model that beats that has learned something.", { y: share(y), y2: y }), ...(c.distinct < 2 ? { level: "bad" as const, problem: t("Every row says {value}, so there is nothing to tell apart.", { value: c.top[0]!.value }) } : share(y) >= 95 || share(y) <= 5 ? { level: "warn" as const, problem: t("One answer is rare. It can still learn, but it needs many more of the rare rows to answer them well.") } : {}) };
     }
     case "number": {
       if (c.distinct === 1) return { what: t("a number"), detail: t("Every row says {value}.", { value: c.top[0]!.value }), level: "bad", problem: t("Every row holds the same number, so there is nothing to learn.") };
-      const whole = c.distinct <= 10 && c.top.every((t) => Number.isInteger(number(t.value)));
+      const whole = c.distinct <= 10 && c.top.every((t) => Number.isInteger(number(t.value, c.comma)));
       return whole
         ? { what: t("one of {distinct} values", { distinct: c.distinct }), detail: t("{name} is {n2}{n3}. It reads as groups to pick from, not as an amount.", { name: c.name, n2: c.top.map((t) => t.value).join(", "), n3: c.distinct > 5 ? "…" : "" }) }
         : { what: t("a number"), detail: t("From {n1} to {n2}, usually about {n3}.", { n1: fmt(c.min!), n2: fmt(c.max!), n3: fmt(c.mean!) }) };
@@ -269,7 +333,7 @@ export function shapeOf(c: Column): Shape | undefined {
   const kind = c.kind === "text" && c.distinct <= 50 ? "category" : c.kind;
   if (kind === "yesno" || ((kind === "category" || kind === "number") && c.distinct === 2)) return "yes_no";
   if (kind === "category") return "group";
-  if (kind === "number") return c.distinct <= 10 && c.top.every((x) => Number.isInteger(number(x.value))) ? "group" : "number";
+  if (kind === "number") return c.distinct <= 10 && c.top.every((x) => Number.isInteger(number(x.value, c.comma))) ? "group" : "number";
   return undefined;
 }
 

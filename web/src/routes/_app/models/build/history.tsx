@@ -20,7 +20,7 @@ import { QueryEditor } from "../../../../components/QueryBuilder";
 import { StatTile } from "../../../../components/ui";
 import { percent } from "../../../../lib/format";
 import { handoffOf, stem } from "../../../../lib/handoff";
-import { columnWords, guessWhen, guessWho, joined, matchWho, numberColumns, questionWords, slug, starts, whoOf } from "../../../../lib/history";
+import { columnWords, guessWhen, guessWho, joined, matchWho, numberColumns, questionWords, slug, starts, whoOf, yesNoColumn } from "../../../../lib/history";
 import { download } from "../../../../lib/templates";
 import { historyChoices } from "../../../../lib/visits";
 import { t } from "../../../../i18n";
@@ -401,7 +401,7 @@ function FromHistory() {
             <Ask n={sources.length + 1} title={t("Which clues should mimir learn from?")} hint={cluesHint(question.kind, who)}>
               <Stack gap="xs" mt="xs">
                 {measures.map((m, k) => (
-                  <MeasureRow key={k} m={m} logs={sources.map((_, i) => rowsName(i))} columns={columns(m.log)} columnsIn={columns}
+                  <MeasureRow key={k} m={m} logs={sources.map((_, i) => rowsName(i))} columns={columns(m.log)} columnsIn={columns} share={m.agg === "avg" && yesNoColumn(columns(m.log), rowsOf(m.log), m.column)}
                     onChange={(x) => setMeasures((ms) => ms.map((y, j) => (j === k ? x : y)))} onRemove={measures.length > 1 ? () => setMeasures((ms) => ms.filter((_, j) => j !== k)) : undefined} />
                 ))}
                 <Group gap="xs">
@@ -697,7 +697,7 @@ function WhoIn({ main, columns, value, onChange }: { main: string[]; columns: st
   );
 }
 
-function MeasureRow({ m, logs, columns, columnsIn, onChange, onRemove }: { m: Measure; logs: string[]; columns: string[]; columnsIn: (log: number) => string[]; onChange: (m: Measure) => void; onRemove?: () => void }) {
+function MeasureRow({ m, share, logs, columns, columnsIn, onChange, onRemove }: { m: Measure; share: boolean; logs: string[]; columns: string[]; columnsIn: (log: number) => string[]; onChange: (m: Measure) => void; onRemove?: () => void }) {
   // Moving a clue to another table keeps what it can: a column that table
   // has too, and the condition, whose column is picked again when that
   // table doesn't have it.
@@ -718,6 +718,7 @@ function MeasureRow({ m, logs, columns, columnsIn, onChange, onRemove }: { m: Me
           {onRemove && <ActionIcon variant="subtle" color="gray" size={36} aria-label={t("Remove")} onClick={onRemove}><IconTrash size={16} /></ActionIcon>}
         </Group>
         {m.from !== undefined && <Text size="xs" c="dimmed">{t("Such as from a due date to a payment date. It is below 0 when the second date comes first, and a row counts once both dates have passed.")}</Text>}
+        {share && m.from === undefined && <Text size="xs" c="dimmed">{t("The average of a yes or no column is the share of yes: 0.25 is 1 in 4.")}</Text>}
         <CondEditor cond={m.where} columns={columns} label={t("Only rows where")} onChange={(c) => onChange({ ...m, where: c })} />
       </Stack>
     </Paper>
