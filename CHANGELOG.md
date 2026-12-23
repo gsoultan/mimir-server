@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Bigger history files
+
+**From a history** and a solution's list now take files up to 256 MB, as
+datasets do. They stopped at 16 MB, so the daily sales of a chain of
+shops were turned away.
+
 ### Say what a worker does when you add it
 
 **Add a worker** now asks **What should it do?**: *Teaches and answers*,

@@ -307,3 +307,20 @@ func TestModelOfSeveralColumns(t *testing.T) {
 		t.Fatalf("one company's products: %v %v", lk, err)
 	}
 }
+
+// TestHistoryUploadOver16MB sends a history bigger than what a prediction
+// may be: a chain's daily sales are, so histories take what datasets do.
+func TestHistoryUploadOver16MB(t *testing.T) {
+	ctx := context.Background()
+	srv := newServer(t)
+	own := owner(t, srv)
+	vc := mimirv1connect.NewVisitServiceClient(srv.Client(), srv.URL, connect.WithInterceptors(own.jar))
+	big := append([]byte("store,date,sales\n"), bytes.Repeat([]byte("1101,2026-10-05,5230.75\n"), 17<<20/24)...)
+	r, err := vc.PeekHistory(ctx, connect.NewRequest(&mimirv1.PeekHistoryRequest{Csvs: [][]byte{big}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tb := r.Msg.GetTables(); len(tb) != 1 || !slices.Equal(tb[0].GetColumns(), []string{"store", "date", "sales"}) {
+		t.Fatalf("peek %v", tb)
+	}
+}
