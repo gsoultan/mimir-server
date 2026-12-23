@@ -1,11 +1,12 @@
-import { Alert, Badge, Button, Card, Drawer, Group, Loader, Paper, SegmentedControl, SimpleGrid, Stack, Text, Title, UnstyledButton } from "@mantine/core";
+import { Alert, Badge, Button, Card, Drawer, Group, Loader, Menu, Paper, SegmentedControl, SimpleGrid, Stack, Text, Title, UnstyledButton } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { IconAlertCircle, IconChevronRight } from "@tabler/icons-react";
+import { IconAlertCircle, IconArrowBackUp, IconChevronDown, IconChevronRight, IconListSearch, IconWand } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
 import { message } from "../api/client";
 import { DataShape, type AnswerLink, type ColumnProfile, type DataProfile as Profile, type ProfileFinding, type TimeProfile } from "../api/gen/mimir/v1/profile_pb";
+import type { DatasetFix, RowMatch } from "../api/gen/mimir/v1/training_pb";
 import { profileDataset } from "../api/queries";
 import { locale, t } from "../i18n";
 import { percent } from "../lib/format";
@@ -58,25 +59,41 @@ const weekdayLong = (i: number) => new Date(2024, 0, 1 + i).toLocaleDateString(l
 // DataProfile shows what is in a table dataset: a few numbers, what's
 // worth a look, how its rows move over time, what goes with its answer
 // and each column.
-export function DataProfile({ datasetId }: { datasetId: string }) {
+export function DataProfile({ datasetId, tools }: { datasetId: string; tools?: FixTools }) {
   const q = useQuery(profileDataset(datasetId));
   if (q.error) return <Alert color="red" icon={<IconAlertCircle />}>{message(q.error)}</Alert>;
   if (!q.data) {
     return <Card padding="lg"><Group gap="xs"><Loader size="sm" /><Text size="sm" c="dimmed">{t("Looking through every row…")}</Text></Group></Card>;
   }
-  return <ProfileView p={q.data.profile} />;
+  return <ProfileView p={q.data.profile} tools={tools} />;
 }
+
+// NewFix is a fix to add to a dataset's list.
+export type NewFix = Pick<DatasetFix, "kind" | "column" | "values">;
+
+// FixTools let a saved dataset's profile fix what it finds and show the
+// rows behind it.
+export type FixTools = {
+  // fixes are the dataset's fixes now, in order.
+  fixes: DatasetFix[];
+  // answer is the answer column, which can't be left out.
+  answer: string;
+  busy: boolean;
+  onFix: (fixes: NewFix[]) => void;
+  onShow: (match: Pick<RowMatch, "finding" | "column" | "values">, title: string) => void;
+};
 
 // ProfileView shows a profile worked out already, such as one of a table
 // that isn't saved yet; intro replaces the line saying how mimir read it.
-export function ProfileView({ p, intro }: { p?: Profile; intro?: ReactNode }) {
+export function ProfileView({ p, intro, tools }: { p?: Profile; intro?: ReactNode; tools?: FixTools }) {
   if (!p || p.rows === 0n) return <Card padding="lg"><Text size="sm" c="dimmed">{t("It has no rows to describe.")}</Text></Card>;
   return (
     <Stack gap="md">
       {intro ?? <Text size="sm" c="dimmed">{readAs(p)}</Text>}
       {p.sample && sampled(p.sample) && <SampleCard s={p.sample} />}
+      {tools && tools.fixes.length > 0 && <Fixes tools={tools} />}
       <Facts p={p} />
-      <Findings p={p} />
+      <Findings p={p} tools={tools} />
       {p.shape === DataShape.HISTORY && p.time && p.time.gapDays > 0 && <Cycle p={p} tp={p.time} />}
       {p.time && <OverTime p={p} tp={p.time} />}
       {p.answer && p.answer.links.length > 0 && <WithAnswer p={p} />}
@@ -134,7 +151,7 @@ const marks = {
   info: { sign: "i", cls: "bg-[var(--mantine-color-blue-light)] text-[var(--mantine-color-blue-9)]" },
 };
 
-function Findings({ p }: { p: Profile }) {
+function Findings({ p, tools }: { p: Profile; tools?: FixTools }) {
   const looks = p.findings.filter((f) => f.level === "warn" || f.level === "bad").length;
   return (
     <Card padding="lg">
@@ -151,7 +168,107 @@ function Findings({ p }: { p: Profile }) {
           return (
             <Group key={i} wrap="nowrap" align="flex-start" gap="sm">
               <span aria-hidden="true" className={`flex size-6 shrink-0 items-center justify-center rounded-full text-sm font-extrabold ${m.cls}`}>{m.sign}</span>
+              <div className="min-w-0 flex-1">
+                <Text size="sm"><b>{title}</b> <Text span c="dimmed" size="sm">{body}</Text></Text>
+                {tools && <FindingActions f={f} title={title} tools={tools} />}
+              </div>
+            </Group>
+          );
+        })}
+      </Stack>
+    </Card>
+  );
+}
+
+// shows are the findings whose rows can be shown.
+const shows = new Set(["duplicates", "empty", "code", "variants", "future"]);
+
+// fixesFor are the fixes that deal with a finding, with what their
+// button says; the first is the one to suggest.
+function fixesFor(f: ProfileFinding, answer: string): { fix: NewFix; label: string }[] {
+  const drop = { fix: { kind: "drop", column: f.column, values: [] }, label: t("Leave {column} out", { column: f.column }) };
+  switch (f.code) {
+    case "variants":
+      return [{ fix: { kind: "spellings", column: f.column, values: [] }, label: t("Read them as one") }];
+    case "code":
+      return [{ fix: { kind: "code", column: f.column, values: f.values }, label: t("Read them as empty") }];
+    case "duplicates":
+      return [{ fix: { kind: "duplicates", column: "", values: [] }, label: t("Leave the copies out") }];
+    case "empty":
+      return [{ fix: { kind: "fill", column: f.column, values: [] }, label: t("Fill in the usual value") }, ...(f.column === answer ? [] : [drop])];
+    case "gives_away":
+    case "same":
+      return f.column === answer ? [] : [drop];
+  }
+  return [];
+}
+
+function FindingActions({ f, title, tools }: { f: ProfileFinding; title: string; tools: FixTools }) {
+  const options = fixesFor(f, tools.answer).filter((o) => !tools.fixes.some((x) => x.kind === o.fix.kind && x.column === o.fix.column));
+  const show = shows.has(f.code) && (f.code === "duplicates" || f.column !== "");
+  if (!show && options.length === 0) return null;
+  const add = (fix: NewFix) => tools.onFix([...tools.fixes, fix]);
+  return (
+    <Group gap={6} mt={6}>
+      {options.length === 1 && (
+        <Button size="compact-xs" variant="light" leftSection={<IconWand size={13} />} loading={tools.busy} onClick={() => add(options[0]!.fix)}>{options[0]!.label}</Button>
+      )}
+      {options.length > 1 && (
+        <Menu position="bottom-start" withinPortal>
+          <Menu.Target>
+            <Button size="compact-xs" variant="light" leftSection={<IconWand size={13} />} rightSection={<IconChevronDown size={13} />} loading={tools.busy}>{t("Fix it")}</Button>
+          </Menu.Target>
+          <Menu.Dropdown>
+            {options.map((o) => <Menu.Item key={o.fix.kind} onClick={() => add(o.fix)}>{o.label}</Menu.Item>)}
+          </Menu.Dropdown>
+        </Menu>
+      )}
+      {show && (
+        <Button size="compact-xs" variant="subtle" color="gray" leftSection={<IconListSearch size={13} />} onClick={() => tools.onShow({ finding: f.code, column: f.code === "duplicates" ? "" : f.column, values: f.code === "code" ? f.values : [] }, title)}>
+          {t("Show the rows")}
+        </Button>
+      )}
+    </Group>
+  );
+}
+
+// fixSays puts a fix that was made into a title and what it changed.
+export function fixSays(f: DatasetFix): [string, string] {
+  const c = Number(f.changed);
+  switch (f.kind) {
+    case "spellings":
+      return [t("{column}: each value is written one way.", { column: f.column }), c === 1 ? t("1 cell changed.") : t("{n} cells changed.", { n: n(c) })];
+    case "code":
+      return [t("{column}: {values} reads as empty.", { column: f.column, values: f.values.join(", ") }), c === 1 ? t("1 cell changed.") : t("{n} cells changed.", { n: n(c) })];
+    case "duplicates":
+      return [t("Exact copies of a row are left out."), c === 1 ? t("1 row left out.") : t("{n} rows left out.", { n: n(c) })];
+    case "fill":
+      return [t("{column}: empty cells get the usual value.", { column: f.column }), c === 1 ? t("1 cell filled in.") : t("{n} cells filled in.", { n: n(c) })];
+    case "drop":
+      return [t("{column} is left out.", { column: f.column }), t("Models don't learn from it.")];
+  }
+  return [f.kind, ""];
+}
+
+// Fixes lists the fixes made on a dataset's rows, each with a way to take
+// it back.
+function Fixes({ tools }: { tools: FixTools }) {
+  return (
+    <Card padding="lg">
+      <Group justify="space-between" mb={4}>
+        <Title order={3} fz="lg">{t("Fixes made")}</Title>
+        {tools.fixes.length > 1 && <Button size="compact-xs" variant="subtle" color="gray" loading={tools.busy} onClick={() => tools.onFix([])}>{t("Take them all back")}</Button>}
+      </Group>
+      <Text size="sm" c="dimmed" mb="sm">{t("mimir makes these again each time the rows are read anew, so refreshed or newer rows come out the same. The rows as they came are kept, so you can take a fix back.")}</Text>
+      <Stack gap="xs">
+        {tools.fixes.map((f, i) => {
+          const [title, body] = fixSays(f);
+          return (
+            <Group key={`${f.kind}-${f.column}`} wrap="nowrap" align="flex-start" gap="sm">
+              <span aria-hidden="true" className={`flex size-6 shrink-0 items-center justify-center rounded-full text-sm font-extrabold ${marks.ok.cls}`}>{marks.ok.sign}</span>
               <Text size="sm" className="min-w-0 flex-1"><b>{title}</b> <Text span c="dimmed" size="sm">{body}</Text></Text>
+              <Button size="compact-xs" variant="subtle" color="gray" leftSection={<IconArrowBackUp size={13} />} loading={tools.busy}
+                onClick={() => tools.onFix(tools.fixes.filter((_, j) => j !== i))}>{t("Take back")}</Button>
             </Group>
           );
         })}

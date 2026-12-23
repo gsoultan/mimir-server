@@ -118,6 +118,9 @@ type Service struct {
 	TrainHereDefault bool
 	trainHere        atomic.Bool
 	groupWorkers     atomic.Int32
+	// stopOnBadData stops a run from starting on a table whose profile
+	// finds something serious (see Training.StopOnBadData).
+	stopOnBadData atomic.Bool
 	// Updater checks for and installs new versions; nil when updates are
 	// turned off (-updates=false).
 	Updater    *update.Updater

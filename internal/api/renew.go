@@ -38,6 +38,7 @@ import (
 	"github.com/gsoultan/mimir-server/gen/mimir/v1/mimirv1connect"
 	"github.com/gsoultan/mimir-server/internal/arch"
 	"github.com/gsoultan/mimir-server/internal/auth"
+	"github.com/gsoultan/mimir-server/internal/cleanup"
 	"github.com/gsoultan/mimir-server/internal/s3source"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
@@ -234,6 +235,7 @@ type renewed struct {
 	use   store.FileUse
 	data  store.Dataset // the examples as they will be
 	file  []byte        // what the examples' file will hold
+	raw   []byte        // file before the examples' fixes; nil without any
 	added int64
 	sum   string
 }
@@ -247,7 +249,8 @@ func (s *Service) checkRenewal(ctx context.Context, m store.Model, src renewSour
 	}
 	sum := sha256.Sum256(file)
 	out := renewed{sum: hex.EncodeToString(sum[:])}
-	old, err := s.store.DatasetFile(d)
+	// Compared and added to as they came, before any fixes.
+	old, err := s.store.ReadRawDataset(d)
 	if err != nil {
 		s.log.WarnContext(ctx, "renew: the examples' file is missing", "dataset_id", d.ID, "error", err)
 		old = nil
@@ -339,13 +342,22 @@ func (s *Service) checkRenewal(ctx context.Context, m store.Model, src renewSour
 		out.added = int64(t.Rows) - int64(change.Overlap)
 	}
 	nd := d
+	var raw []byte
+	if len(d.Fixes) > 0 {
+		// The newer rows are cleaned as the examples are.
+		raw = learn
+		learn, nd.Fixes = cleanup.Apply(raw, d.Fixes)
+		if t, err = training.ParseTable(bytes.NewReader(learn), d.Target, hints, known...); err != nil {
+			return renewed{}, badTable(err)
+		}
+	}
 	t.Describe(&nd)
 	c.LearnRows = nd.Rows
 	c.FewerRows = use == store.FileReplace && nd.Rows*2 < d.Rows
 	c.NewAnswers = newAnswers(d, nd)
 	c.Relearns = !change.SameColumns() || len(c.NewAnswers) > 0
 	c.DataCheck = templates.CheckTable(nil, t, nil, nil)
-	out.data, out.file = nd, learn
+	out.data, out.file, out.raw = nd, learn, raw
 	return out, nil
 }
 
@@ -519,8 +531,20 @@ func (s *Service) renew(ctx context.Context, req *mimirv1.RenewExamplesRequest) 
 			return nil, s.internal(ctx, err)
 		}
 		out.OwnCopy = true
-	} else if d, err = s.store.RenewDataset(ctx, d, r.file); err != nil {
-		return nil, s.internal(ctx, err)
+		if r.raw != nil {
+			if err := s.store.KeepRawDataset(d, r.raw); err != nil {
+				return nil, s.internal(ctx, err)
+			}
+		}
+	} else {
+		if r.raw != nil {
+			if err := s.store.KeepRawDataset(d, r.raw); err != nil {
+				return nil, s.internal(ctx, err)
+			}
+		}
+		if d, err = s.store.RenewDataset(ctx, d, r.file); err != nil {
+			return nil, s.internal(ctx, err)
+		}
 	}
 
 	// Only the newest file waits: a pass still waiting for an earlier

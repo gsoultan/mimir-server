@@ -23,7 +23,7 @@ import { ago, bytes } from "../../lib/format";
 import { t } from "../../i18n";
 
 export const Route = createFileRoute("/_app/settings")({
-  validateSearch: z.object({ tab: z.enum(["audit", "teams", "database", "alerts", "retention", "security", "signin", "workers", "limits", "usage", "daysoff"]).optional() }),
+  validateSearch: z.object({ tab: z.enum(["audit", "teams", "database", "alerts", "retention", "security", "signin", "workers", "limits", "usage", "daysoff", "data"]).optional() }),
   loader: async ({ context }) => {
     const me = await context.queryClient.ensureQueryData(whoAmI);
     // Admins run their team; the server-wide tabs are the owners'.
@@ -64,6 +64,7 @@ function Settings() {
             <Tabs.Tab value="security">{t("Security")}</Tabs.Tab>
             <Tabs.Tab value="signin">{t("Sign-in")}</Tabs.Tab>
             <Tabs.Tab value="workers">{t("Workers")}</Tabs.Tab>
+            <Tabs.Tab value="data">{t("Data checks")}</Tabs.Tab>
             <Tabs.Tab value="limits">{t("Limits")}</Tabs.Tab>
           </>}
           <Tabs.Tab value="usage">{t("Usage")}</Tabs.Tab>
@@ -78,6 +79,7 @@ function Settings() {
           <Tabs.Panel value="security" pt={wide ? 0 : "md"}><SecurityPolicy /></Tabs.Panel>
           <Tabs.Panel value="signin" pt={wide ? 0 : "md"}><SignInProviders /></Tabs.Panel>
           <Tabs.Panel value="workers" pt={wide ? 0 : "md"}><Workers /></Tabs.Panel>
+          <Tabs.Panel value="data" pt={wide ? 0 : "md"}><DataChecks /></Tabs.Panel>
           <Tabs.Panel value="limits" pt={wide ? 0 : "md"}><Limits /></Tabs.Panel>
         </>}
         <Tabs.Panel value="usage" pt={wide ? 0 : "md"}><Usage /></Tabs.Panel>
@@ -176,6 +178,31 @@ function Alerts() {
         <Group><Button type="submit" loading={save.isPending}>{t("Save alert settings")}</Button><Text size="sm" c="dimmed">{t("Save first, then send a test.")}</Text></Group>
       </Stack>
     </form>
+  );
+}
+
+// DataChecks says whether a serious problem in a table stops teaching, or
+// only warns.
+function DataChecks() {
+  const { data } = useSuspenseQuery(settings);
+  const queryClient = useQueryClient();
+  const training = data.training;
+  const save = useMutation(SettingsService.method.updateTraining, {
+    onSuccess: async (res) => {
+      await queryClient.invalidateQueries({ queryKey: allSettingsQueries });
+      notifications.show({ color: "teal", message: res.training?.stopOnBadData ? t("Teaching now stops when the data has a serious problem.") : t("A serious problem in the data now only warns.") });
+    },
+  });
+  return (
+    <Card withBorder radius="lg" padding="lg" className="max-w-xl">
+      <Title order={2} fz="lg" mb={4}>{t("Before teaching")}</Title>
+      <Stack gap="sm">
+        <Text size="sm" c="dimmed">{t("mimir looks through a table before a model learns from it. Some problems are serious: a column that gives the answer away, four weeks or more with no rows at all, or one row in ten that is a copy of another. Off, mimir only points them out on the dataset's Profile tab. On, teaching doesn't start until they are fixed.")}</Text>
+        <Switch label={t("Stop teaching when the data has a serious problem")} checked={training?.stopOnBadData ?? false} disabled={save.isPending}
+          onChange={(e) => save.mutate({ trainHere: training?.trainHere ?? false, stopOnBadData: e.currentTarget.checked })} />
+        {save.error && <Alert color="red" icon={<IconAlertCircle />}>{message(save.error)}</Alert>}
+      </Stack>
+    </Card>
   );
 }
 

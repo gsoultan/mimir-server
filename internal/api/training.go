@@ -169,7 +169,16 @@ func (s *Service) ListDatasetRows(ctx context.Context, req *connect.Request[mimi
 		res.Text, res.TextCut = string(b), cut
 		return connect.NewResponse(res), nil
 	}
-	header, rows, total := training.Page(b, int(offset), int(limit))
+	var header []string
+	var rows [][]string
+	var total int
+	if m := req.Msg.GetMatch(); m.GetFinding() != "" {
+		if header, rows, total, err = matchedRows(b, m, int(offset), int(limit)); err != nil {
+			return nil, err
+		}
+	} else {
+		header, rows, total = training.Page(b, int(offset), int(limit))
+	}
 	res.Columns, res.Total = header, int64(total)
 	for _, r := range rows {
 		res.Rows = append(res.Rows, &mimirv1.Row{Values: r})
@@ -932,6 +941,9 @@ func (s *Service) CreateJob(ctx context.Context, req *connect.Request[mimirv1.Cr
 			return nil, invalid("%s can only start from another %s model.", a.Title, a.Title)
 		}
 	}
+	if found := s.badData(ctx, d); len(found) > 0 {
+		return nil, stoppedByData(d, found)
+	}
 	if d.FromHistory() && d.VersionOf == "" {
 		// The run learns from the rows as they are now, kept as a version,
 		// so the dataset can be built again without changing them.
@@ -1355,7 +1367,7 @@ func datasetProto(d store.Dataset) *mimirv1.Dataset {
 		Architectures: training.Architectures(d),
 		Driver:        d.Driver, Query: d.Query, // never the connection string
 		Columns: columnsProto(d.Columns), NumberTarget: d.NumberTarget, Skipped: d.Skipped, MadeFrom: d.MadeFrom,
-		VersionOf: d.VersionOf,
+		VersionOf: d.VersionOf, Fixes: fixesProto(d.Fixes),
 	}
 	if d.Driver == s3source.Driver {
 		// The path is in storage, not a query; the keys stay here.

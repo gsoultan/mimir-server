@@ -818,7 +818,12 @@ type Training struct {
 	// group_workers above 1 lets one run train on up to that many workers
 	// together, each learning from its share of the examples, when that
 	// many are free. 0 or 1 trains every run on one worker.
-	GroupWorkers  int32 `protobuf:"varint,3,opt,name=group_workers,json=groupWorkers,proto3" json:"group_workers,omitempty"`
+	GroupWorkers int32 `protobuf:"varint,3,opt,name=group_workers,json=groupWorkers,proto3" json:"group_workers,omitempty"`
+	// stop_on_bad_data stops a run from starting on a table whose profile
+	// finds something serious (a "bad" ProfileFinding), such as a column
+	// that gives the answer away or weeks with no rows. Off, those only
+	// warn.
+	StopOnBadData bool `protobuf:"varint,4,opt,name=stop_on_bad_data,json=stopOnBadData,proto3" json:"stop_on_bad_data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -874,11 +879,20 @@ func (x *Training) GetGroupWorkers() int32 {
 	return 0
 }
 
+func (x *Training) GetStopOnBadData() bool {
+	if x != nil {
+		return x.StopOnBadData
+	}
+	return false
+}
+
 type UpdateTrainingRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	TrainHere bool                   `protobuf:"varint,1,opt,name=train_here,json=trainHere,proto3" json:"train_here,omitempty"`
 	// group_workers, when set, replaces Training.group_workers.
-	GroupWorkers  *int32 `protobuf:"varint,2,opt,name=group_workers,json=groupWorkers,proto3,oneof" json:"group_workers,omitempty"`
+	GroupWorkers *int32 `protobuf:"varint,2,opt,name=group_workers,json=groupWorkers,proto3,oneof" json:"group_workers,omitempty"`
+	// stop_on_bad_data, when set, replaces Training.stop_on_bad_data.
+	StopOnBadData *bool `protobuf:"varint,3,opt,name=stop_on_bad_data,json=stopOnBadData,proto3,oneof" json:"stop_on_bad_data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -925,6 +939,13 @@ func (x *UpdateTrainingRequest) GetGroupWorkers() int32 {
 		return *x.GroupWorkers
 	}
 	return 0
+}
+
+func (x *UpdateTrainingRequest) GetStopOnBadData() bool {
+	if x != nil && x.StopOnBadData != nil {
+		return *x.StopOnBadData
+	}
+	return false
 }
 
 type UpdateTrainingResponse struct {
@@ -2616,17 +2637,20 @@ const file_mimir_v1_settings_proto_rawDesc = "" +
 	"\tretention\x18\x03 \x01(\v2\x13.mimir.v1.RetentionR\tretention\x12.\n" +
 	"\bsecurity\x18\x04 \x01(\v2\x12.mimir.v1.SecurityR\bsecurity\x12(\n" +
 	"\x06limits\x18\x05 \x01(\v2\x10.mimir.v1.LimitsR\x06limits\x12.\n" +
-	"\btraining\x18\x06 \x01(\v2\x12.mimir.v1.TrainingR\btraining\"t\n" +
+	"\btraining\x18\x06 \x01(\v2\x12.mimir.v1.TrainingR\btraining\"\x9d\x01\n" +
 	"\bTraining\x12\x1d\n" +
 	"\n" +
 	"train_here\x18\x01 \x01(\bR\ttrainHere\x12$\n" +
 	"\x0ecan_train_here\x18\x02 \x01(\bR\fcanTrainHere\x12#\n" +
-	"\rgroup_workers\x18\x03 \x01(\x05R\fgroupWorkers\"r\n" +
+	"\rgroup_workers\x18\x03 \x01(\x05R\fgroupWorkers\x12'\n" +
+	"\x10stop_on_bad_data\x18\x04 \x01(\bR\rstopOnBadData\"\xb5\x01\n" +
 	"\x15UpdateTrainingRequest\x12\x1d\n" +
 	"\n" +
 	"train_here\x18\x01 \x01(\bR\ttrainHere\x12(\n" +
-	"\rgroup_workers\x18\x02 \x01(\x05H\x00R\fgroupWorkers\x88\x01\x01B\x10\n" +
-	"\x0e_group_workers\"H\n" +
+	"\rgroup_workers\x18\x02 \x01(\x05H\x00R\fgroupWorkers\x88\x01\x01\x12,\n" +
+	"\x10stop_on_bad_data\x18\x03 \x01(\bH\x01R\rstopOnBadData\x88\x01\x01B\x10\n" +
+	"\x0e_group_workersB\x13\n" +
+	"\x11_stop_on_bad_data\"H\n" +
 	"\x16UpdateTrainingResponse\x12.\n" +
 	"\btraining\x18\x01 \x01(\v2\x12.mimir.v1.TrainingR\btraining\"\xab\x01\n" +
 	"\x06Limits\x124\n" +
