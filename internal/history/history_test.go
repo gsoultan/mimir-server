@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/gsoultan/mimir-server/internal/forecast"
+	"github.com/gsoultan/mimir-server/internal/schema"
 )
 
 const today = 20_800 // 2026-12-14
@@ -531,5 +532,13 @@ func TestPlainly(t *testing.T) {
 	b, _ := h.At(day, "b")
 	if a["jumlah_last_30d"] != "1.25" || a["paid_last_30d"] != "0" || b["avg_jumlah_last_30d"] != "0" {
 		t.Errorf("an old history reads %v and %v", a, b)
+	}
+}
+
+func TestKindsLeavesOutWhoAndWhen(t *testing.T) {
+	s := Spec{Logs: []Log{{Name: "invoices", Who: "customer", When: "date"}}}
+	k := s.Kinds()
+	if k["customer"] != schema.ID || k[AsOf] != schema.ID || len(k) != 2 {
+		t.Errorf("kinds %v, want the id and the date alone, as ids", k)
 	}
 }

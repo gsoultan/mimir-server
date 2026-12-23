@@ -2,10 +2,36 @@
 
 ## Unreleased
 
+### History models keep a network when it does better
+
+A model made **From a history** now teaches boosted trees and a neural
+network on the same examples, and keeps the one with the lower error on
+the latest dates, which neither learned from. The run's **How it learns**
+card shows how both did. It also no longer learns from the id or the
+date a row is described on, only from what the past says: a model that
+did would remember one shop in one month. On the 1,115 Rossmann shops,
+the next month's sales came out 4.5% off instead of 10.5%. An amount still never comes out below 0. Both
+are also on the teach page, as *Boosted trees or a network*
+(`table-either`, `number-either`). A run split between several workers
+teaches the trees alone.
+
+### Recommendations go by how often, not how many
+
+A **Recommend** model counted pieces, so a customer who once bought 1,000
+napkins looked like someone who only wants napkins. It now goes by how
+often someone picked an item, and by the amount only in a table with one
+row per person and item. On two years of real shop orders, 35% of
+customers bought one of its ten new suggestions within a month; it was
+22%, less than for simply suggesting the most popular products (23%).
+Its score hides the last *new* item each person picked, by date when the
+table has one; hiding a repeat purchase made every score look worse than
+it was.
+
 ### Bigger history files
 
 **From a history** and a solution's list now take files up to 256 MB, as
-datasets do. They stopped at 16 MB, so the daily sales of a chain of
+datasets do. A solution's other lists, such as who bought what, hold up to
+1,000,000 rows, up from 100,000. They stopped at 16 MB, so the daily sales of a chain of
 shops were turned away.
 
 ### Say what a worker does when you add it

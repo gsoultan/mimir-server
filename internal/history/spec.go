@@ -71,6 +71,21 @@ func (s Spec) Known() []schema.Column {
 	return []schema.Column{{Name: s.Logs[0].Who, Reads: plain.Usual}}
 }
 
+// Kinds are the examples' columns that say which row is which, not what
+// is likely: the id and the date it is described on. A model that learned
+// from them would remember what happened to one id in one month, such as
+// a shop whose records stopped for half a year, instead of what the past
+// says about what comes next, and today's date is always past every date
+// it learned from. The date still says which examples are the latest, to
+// score on.
+func (s Spec) Kinds() map[string]schema.Kind {
+	out := map[string]schema.Kind{AsOf: schema.ID}
+	for _, c := range s.Who() {
+		out[c] = schema.ID
+	}
+	return out
+}
+
 // Log is one table of records.
 type Log struct {
 	// Name says what a row is, in the plural, such as "invoices". It

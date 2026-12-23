@@ -499,7 +499,7 @@ func (s *Service) teachHistory(ctx context.Context, fc store.VisitForecast, h *h
 	// Score on the latest eight weeks or so: the rows are dated, so the
 	// latest are kept aside.
 	hold := math.Min(0.3, math.Max(0.1, 8/math.Max(float64(ex.Dates), 1)))
-	d, _, err := describeTable(ex.Table, spec.AnswerColumn(), nil, nil, spec.Known())
+	d, err := describeExamples(ex.Table, spec)
 	if err != nil {
 		return fail(capital(err.Error()) + ".")
 	}
@@ -514,8 +514,8 @@ func (s *Service) teachHistory(ctx context.Context, fc store.VisitForecast, h *h
 		return fc, s.internal(ctx, err)
 	}
 	set := training.SettingsFor(d)
-	set.Epochs, set.HoldOut = 1, hold // boosted trees learn in one go
-	archName := forecastChanceArch
+	set.Epochs, set.HoldOut = 1, hold // boosted trees learn in one go; the network beside them takes its usual passes
+	archName := historyChanceArch
 	if spec.Question.Kind != history.YesNo {
 		archName = historyAmountArch
 	}

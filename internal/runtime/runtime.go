@@ -136,7 +136,11 @@ func Build(a arch.Architecture, spec arch.Spec, weights []byte) (nn.Module, erro
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrBadWeights, err)
 		}
-		s, _ := md[arch.ShapeKey].(string)
+		s, ok := md[arch.ShapeKey].(string)
+		if !ok && a.Rival != nil {
+			// The network did better than what the Learner made.
+			return Build(*a.Rival, spec, weights)
+		}
 		if m, err = a.Learner.Build(s); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrBadWeights, err)
 		}

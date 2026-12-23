@@ -766,6 +766,24 @@ var learned = []Architecture{
 		Input:       Table, AnyText: true, Output: Number, Learner: auto,
 	},
 	{
+		Name:        "table-either",
+		Title:       "Boosted trees or a network",
+		Description: "Teaches boosted trees and a neural network on the same rows and keeps the one that does better on the rows kept aside. A network often wins when the answer follows amounts closely, trees when it depends on limits and categories.",
+		Input:       Table, AnyText: true, Learner: boosting, Rules: true,
+		Rival: &Architecture{Name: "table-either", Input: Table, Designable: true, New: func(s Spec) nn.Module {
+			return nn.NewSequential(tableNet(s, len(s.Labels))...)
+		}},
+	},
+	{
+		Name:        "number-either",
+		Title:       "Boosted trees or a network for an amount",
+		Description: "Teaches boosted trees and a neural network on the same rows and keeps the one that does better on the rows kept aside. For a number that is never below 0, like sales next month or orders a week.",
+		Input:       Table, AnyText: true, Output: Number, Learner: counts, Rules: true,
+		Rival: &Architecture{Name: "number-either", Input: Table, Output: Number, Designable: true, New: func(s Spec) nn.Module {
+			return nn.NewSequential(append(tableNet(s, 1), NewUnscale(s.TargetMean, s.TargetStd), NewFloor())...)
+		}},
+	},
+	{
 		Name:        "number-counts",
 		Title:       "Counts and amounts with many zeros",
 		Description: "Boosted trees for a number that is never below 0 and is often exactly 0, like orders a week, visits a month or the cost of a claim. It never answers below 0, and a few very large values don't pull the other answers about.",

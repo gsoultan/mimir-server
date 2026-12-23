@@ -204,8 +204,8 @@ type Taught struct {
 // Method is what an automatic search kept and what it tried.
 type Method struct {
 	// Kind is the kind kept: "boost", "forest", "linear", "svm",
-	// "knn", "bayes", or "stack" for a blend of Parts. Trees is how
-	// many trees a tree model kept has.
+	// "knn", "bayes", "network", or "stack" for a blend of Parts. Trees is
+	// how many trees a tree model kept has.
 	Kind  string       `json:"kind"`
 	Parts []MethodPart `json:"parts,omitempty"`
 	Trees int          `json:"trees,omitempty"`

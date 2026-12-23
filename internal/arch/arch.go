@@ -141,6 +141,29 @@ func (u *Unscale) Forward(x *tensor.Tensor) *tensor.Tensor {
 	return x.Mul(u.Std.Value()).Add(u.Mean.Value())
 }
 
+// Floor is the last layer of a network for an amount that is never below
+// 0: an answer below it becomes 0. While the network learns it lets
+// answers through, so one below 0 is still pulled up.
+type Floor struct{ training atomic.Bool }
+
+// NewFloor returns a Floor, set to learn.
+func NewFloor() *Floor {
+	f := &Floor{}
+	f.training.Store(true)
+	return f
+}
+
+// SetTraining switches between learning and answering.
+func (f *Floor) SetTraining(on bool) { f.training.Store(on) }
+
+// Forward returns x, with no value below 0 when answering.
+func (f *Floor) Forward(x *tensor.Tensor) *tensor.Tensor {
+	if f.training.Load() {
+		return x
+	}
+	return x.ReLU()
+}
+
 // PhotoNet reads a photo and a row of numbers together: a small picture
 // network and a small table network each sum up their part, and a last
 // layer weighs both.
@@ -221,6 +244,10 @@ type Architecture struct {
 	AnyText bool
 	// Designable says its hidden layers can be designed (Spec.Layers).
 	Designable bool
+	// Rival, with a Learner, is a network taught on the same rows: the
+	// one of the two that does better on the rows kept aside is kept.
+	// It is not registered on its own.
+	Rival *Architecture
 	// Rules says its answer can be kept going one way as a number column
 	// rises (Inputs.Rules).
 	Rules bool

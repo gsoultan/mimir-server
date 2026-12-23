@@ -105,7 +105,12 @@ func Fit(ctx context.Context, t Task, progress Progress) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res, err := fitLoaded(ctx, t, l, progress, nil)
+	var res Result
+	if hasRival(t, l) {
+		res, t, err = fitEither(ctx, t, l, progress)
+	} else {
+		res, err = fitLoaded(ctx, t, l, progress, nil)
+	}
 	if res.Report != nil {
 		res.Report.Left = l.Left
 	}
