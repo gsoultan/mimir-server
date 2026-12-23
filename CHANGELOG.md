@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Say what a worker does when you add it
+
+**Add a worker** now asks **What should it do?**: *Teaches and answers*,
+*Teaches only* or *Answers only*. The worker takes that as soon as it
+connects, so there's no `-tasks` flag to set on the machine, and the
+token dialog says what it will do. Worker cards show the choice too, and
+the cards and pages now use the same three names.
+
 ### More accurate tables, networks and text
 
 Found by scoring every table model against XGBoost, LightGBM,

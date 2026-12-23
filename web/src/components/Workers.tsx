@@ -1,8 +1,8 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Code, CopyButton, Group, Modal, Progress, Select, SimpleGrid, Stack, Switch, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Badge, Button, Card, Code, CopyButton, Group, Modal, Progress, Radio, Select, SimpleGrid, Stack, Switch, Text, TextInput, Title } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconAlertTriangle, IconCheck, IconChevronRight, IconCopy, IconLock, IconLockOpen } from "@tabler/icons-react";
+import { IconAlertCircle, IconAlertTriangle, IconArrowsExchange, IconCheck, IconChevronRight, IconCopy, IconLock, IconLockOpen, IconMessageCheck, IconSchool } from "@tabler/icons-react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -32,9 +32,11 @@ export function Workers() {
   const queryClient = useQueryClient();
   const [adding, add] = useDisclosure(false);
   const [name, setName] = useState("");
+  const [tasks, setTasks] = useState("");
   const [token, setToken] = useState<string>();
+  const [madeTasks, setMadeTasks] = useState("");
   const create = useMutation(WorkerService.method.createWorker, {
-    onSuccess: async (res) => { await queryClient.invalidateQueries({ queryKey: allWorkerQueries }); add.close(); setName(""); setToken(res.token); },
+    onSuccess: async (res) => { await queryClient.invalidateQueries({ queryKey: allWorkerQueries }); add.close(); setName(""); setMadeTasks(tasks); setTasks(""); setToken(res.token); },
   });
   const ws = data.workers;
   const online = ws.filter((w) => w.online);
@@ -100,16 +102,56 @@ export function Workers() {
       <Modal opened={adding} onClose={add.close} title={t("Add a worker")} centered>
         <Stack>
           <TextInput label={t("Name")} description={t("Where it runs, for example gpu-box or Mac mini.")} value={name} onChange={(e) => setName(e.currentTarget.value)} maxLength={100} data-autofocus />
+          <Radio.Group label={t("What should it do?")} description={t("You can change this any time on the worker's page.")} value={tasks} onChange={setTasks}>
+            <Stack gap="xs" mt="xs">
+              {roleChoices().map((c) => (
+                <Radio.Card key={c.value} value={c.value} radius="md" p="md">
+                  <Group wrap="nowrap" align="flex-start">
+                    <Radio.Indicator />
+                    <div className="flex-1">
+                      <Group gap="xs"><Text fw={600}>{c.label}</Text>{c.value === "" && <Badge color="teal" variant="light">{t("Usual choice")}</Badge>}</Group>
+                      <Text size="sm" c="dimmed">{c.text}</Text>
+                    </div>
+                    <c.Icon size={20} color="var(--mantine-color-dimmed)" />
+                  </Group>
+                </Radio.Card>
+              ))}
+            </Stack>
+          </Radio.Group>
           {create.error && <Alert color="red" icon={<IconAlertCircle />}>{message(create.error)}</Alert>}
           <Group justify="flex-end">
             <Button variant="default" onClick={add.close}>{t("Cancel")}</Button>
-            <Button loading={create.isPending} disabled={!name.trim()} onClick={() => create.mutate({ name })}>{t("Make a token")}</Button>
+            <Button loading={create.isPending} disabled={!name.trim()} onClick={() => create.mutate({ name, tasks })}>{t("Make a token")}</Button>
           </Group>
         </Stack>
       </Modal>
-      <TokenModal token={token} onClose={() => setToken(undefined)} />
+      <TokenModal token={token} tasks={madeTasks} onClose={() => setToken(undefined)} />
     </Stack>
   );
+}
+
+// roleChoices are what a worker can be told to do. "" leaves it to the
+// worker's own -tasks flag, which takes everything unless set otherwise.
+function roleChoices() {
+  return [
+    { value: "", label: t("Teaches and answers"), Icon: IconArrowsExchange, text: t("Learns new models and answers your apps. A good fit when this is your only extra machine.") },
+    { value: "train", label: t("Teaches only"), Icon: IconSchool, text: t("Learns new models, on a machine with a GPU or lots of cores. Your apps never wait on it, so training can't slow them down.") },
+    { value: "serve", label: t("Answers only"), Icon: IconMessageCheck, text: t("Answers your apps with the models that are ready. It never trains, so answers stay quick.") },
+  ];
+}
+
+// workerRole is what a worker does now: what it reports when online, or
+// what it was told to do when it isn't.
+function workerRole(w: Worker): "all" | "train" | "serve" {
+  if (w.online) return w.trainingOnly ? "train" : !w.trains ? "serve" : "all";
+  return w.tasks === "train" ? "train" : w.tasks === "serve" ? "serve" : "all";
+}
+
+function RoleBadge({ w }: { w: Worker }) {
+  const role = workerRole(w);
+  const Icon = role === "train" ? IconSchool : role === "serve" ? IconMessageCheck : IconArrowsExchange;
+  const label = role === "train" ? t("Teaches only") : role === "serve" ? t("Answers only") : t("Teaches and answers");
+  return <Badge variant="light" color={role === "train" ? "violet" : role === "serve" ? "blue" : "gray"} leftSection={<Icon size={12} />} className="normal-case">{label}</Badge>;
 }
 
 function Tile({ label, value, hint, bar }: { label: string; value: string; hint?: string; bar?: number }) {
@@ -159,6 +201,7 @@ function WorkerCard({ w, rented, gpuProvider = "" }: { w: Worker; rented: boolea
           <IconChevronRight size={16} color="var(--mantine-color-dimmed)" />
         </Group>
       </Group>
+      <Group mb="sm"><RoleBadge w={w} /></Group>
       {w.online && s ? (
         <Stack gap={8}>
           <Meter label="CPU" pct={s.cpuPercent} detail={t("{cpuPercent}% of {cpus} CPUs", { cpuPercent: Math.round(s.cpuPercent), cpus: w.cpus })} />
@@ -171,9 +214,7 @@ function WorkerCard({ w, rented, gpuProvider = "" }: { w: Worker; rented: boolea
       <Group gap="md" mt="sm">
         {w.online && <Text size="xs" c="dimmed">{w.busy}{" "}{t("of")}{" "}{w.capacity}{" "}{t("tasks")}</Text>}
         {w.online && w.gpus > 1 && <Text size="xs" c="dimmed">{t("teaches on")}{" "}{w.gpus}{" "}{t("GPUs at once")}</Text>}
-        {w.online && w.trainingOnly && <Text size="xs" c="dimmed">{t("teaches only")}</Text>}
         {short && <Text size="xs" c="yellow.8">{s?.memoryPressure === 2 ? t("memory critical: answering only") : t("memory low: not teaching")}</Text>}
-        {w.online && !w.trains && !w.trainingOnly && <Text size="xs" c="dimmed">{t("answers only")}</Text>}
         {w.models > 0 && <Text size="xs" c="dimmed">{w.models === 1 ? t("1 model here") : t("{n} models here", { n: w.models })}</Text>}
         {w.waiting > 0 && <Text size="xs" c="dimmed">{w.waiting}{" "}{t("waiting")}</Text>}
         {w.online && s && <Text size="xs" c="dimmed">{t("up")}{" "}{duration(s.uptimeSeconds)}</Text>}
@@ -242,10 +283,18 @@ function TrainTogether() {
 }
 
 // TokenModal shows a new worker token once, with the command to run.
-export function TokenModal({ token, onClose }: { token?: string; onClose: () => void }) {
+// tasks, for a worker just added, is what it was told to do.
+export function TokenModal({ token, tasks, onClose }: { token?: string; tasks?: string; onClose: () => void }) {
   const command = `mimir-server -role=worker -server ${location.origin} -token ${token ?? "…"}`;
   return (
     <Modal opened={!!token} onClose={onClose} title={t("Run this on the worker machine")} centered closeOnClickOutside={false} size="lg">
+      {tasks !== undefined && (
+        <Alert color="teal" variant="light" mb="sm" icon={tasks === "train" ? <IconSchool /> : tasks === "serve" ? <IconMessageCheck /> : <IconArrowsExchange />}>
+          {tasks === "train" ? t("It will teach only as soon as it connects. You don't need to add anything to the command.")
+            : tasks === "serve" ? t("It will answer only as soon as it connects. You don't need to add anything to the command.")
+            : t("It will teach and answer as soon as it connects. You don't need to add anything to the command.")}
+        </Alert>
+      )}
       <Text size="sm" mb="sm">{t("The token is shown once. Install the same mimir-server binary there and run:")}</Text>
       <Group wrap="nowrap" align="flex-start">
         <Code block className="flex-1 break-all">{command}</Code>
@@ -254,7 +303,7 @@ export function TokenModal({ token, onClose }: { token?: string; onClose: () => 
         </CopyButton>
       </Group>
       <Text size="xs" c="dimmed" mt="sm">{t("The worker makes its own key the first time it connects, and from then on only that machine can use this token. If you rebuild the machine, make a new token on the worker's page.")}{token?.includes(".") && t(" The token also carries this console's fingerprint, so the worker checks it reached the right console.")}
-        {" "}{t("You can put the token in the MIMIR_WORKER_TOKEN environment variable instead of -token.")}{" "}{t("Add -tasks train to make the worker only teach, or -tasks serve to make it only answer, so training never slows the machines that answer.")}</Text>
+        {" "}{t("You can put the token in the MIMIR_WORKER_TOKEN environment variable instead of -token.")}</Text>
       <Group justify="flex-end" mt="lg"><Button onClick={onClose}>{t("I've saved it")}</Button></Group>
     </Modal>
   );

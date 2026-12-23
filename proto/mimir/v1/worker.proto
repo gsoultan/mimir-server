@@ -229,6 +229,10 @@ message ListWorkersResponse {
 
 message CreateWorkerRequest {
   string name = 1;
+  // tasks is what the new worker takes, as SetWorkerTasks: "all",
+  // "train" (training runs only) or "serve" (predictions only). Empty
+  // leaves it to the -tasks flag the worker is started with.
+  string tasks = 2;
 }
 
 message CreateWorkerResponse {

@@ -232,9 +232,10 @@ connects out to the console; it needs no open ports.
 
 A worker takes predictions and training runs alike unless you tell it
 which: `train` for training runs only, `serve` for predictions only. Set
-it where the worker starts (`-tasks`, or `MIMIR_WORKER_TASKS` in
-`worker.env`) or from the console, under **What it takes** on the
-worker's page, which applies at once and wins over the flag. Three
+it in the console when you add the worker (**What should it do?** in
+**Add a worker**) or later under **What it takes** on the worker's page,
+which applies at once and wins over the flag; or where the worker starts
+(`-tasks`, or `MIMIR_WORKER_TASKS` in `worker.env`). Three
 shapes, from one machine up:
 
 1. **One machine.** The unit from step 1 as it is (`-role standalone`):
@@ -266,8 +267,8 @@ until then, so the API sees no error and no slow first request.
 Whatever the shape, a run with no worker to take it waits in the queue
 and starts when one connects, and a worker that stops hands its runs
 back to the queue to resume from their checkpoints. Each worker's page
-under **Settings → Workers** says what it takes (*Teaches only*, *Runs
-only*, or *Runs and teaches*); the teach wizard only offers workers that
+under **Settings → Workers** says what it takes (*Teaches only*, *Answers
+only*, or *Teaches and answers*); the teach wizard only offers workers that
 train, and a model's **Runs on** choice only offers workers that answer.
 
 Language models (chat) are the exception: they run on the console

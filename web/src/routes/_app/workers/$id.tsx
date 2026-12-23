@@ -139,7 +139,7 @@ function WorkerPage() {
             </Stack>
           )}
           {w.online && w.architectures.length > 0 && (
-            <Text size="xs" c="dimmed" mt="md">{w.trainingOnly ? t("Teaches only") : w.trains ? t("Runs and teaches") : t("Runs only")}: {w.architectures.map(title).join(", ")}</Text>
+            <Text size="xs" c="dimmed" mt="md">{w.trainingOnly ? t("Teaches only") : w.trains ? t("Teaches and answers") : t("Answers only")}: {w.architectures.map(title).join(", ")}</Text>
           )}
           {w.online && w.readsData && (
             <Text size="xs" c="dimmed" mt={4}>{t("Reads databases on its network for connections that name it.")}</Text>
@@ -157,7 +157,7 @@ function WorkerPage() {
             allowDeselect={false}
             data={[
               { value: "", label: t("As started (its -tasks flag)") },
-              { value: "all", label: t("Runs and teaches") },
+              { value: "all", label: t("Teaches and answers") },
               { value: "train", label: t("Teaches only") },
               { value: "serve", label: t("Answers only") },
             ]}

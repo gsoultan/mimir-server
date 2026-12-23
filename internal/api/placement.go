@@ -300,6 +300,17 @@ func (s *Service) ReplaceWorkerToken(ctx context.Context, req *connect.Request[m
 	return connect.NewResponse(&mimirv1.ReplaceWorkerTokenResponse{Token: s.joinToken(token)}), nil
 }
 
+// workerTasks checks what a worker is told to take: "all", "train",
+// "serve", or "" for what it was started with.
+func workerTasks(v string) (string, error) {
+	tasks := strings.ToLower(strings.TrimSpace(v))
+	switch tasks {
+	case "", "all", "train", "serve":
+		return tasks, nil
+	}
+	return "", invalid("A worker takes all work, train (training runs only) or serve (predictions only); leave it empty to use what the worker was started with.")
+}
+
 // SetWorkerTasks tells a worker what to take, from its page.
 func (s *Service) SetWorkerTasks(ctx context.Context, req *connect.Request[mimirv1.SetWorkerTasksRequest]) (*connect.Response[mimirv1.SetWorkerTasksResponse], error) {
 	p, _ := auth.From(ctx)
@@ -307,11 +318,9 @@ func (s *Service) SetWorkerTasks(ctx context.Context, req *connect.Request[mimir
 	if err != nil {
 		return nil, err
 	}
-	tasks := strings.ToLower(strings.TrimSpace(req.Msg.GetTasks()))
-	switch tasks {
-	case "", "all", "train", "serve":
-	default:
-		return nil, invalid("A worker takes all work, train (training runs only) or serve (predictions only); leave it empty to use what the worker was started with.")
+	tasks, err := workerTasks(req.Msg.GetTasks())
+	if err != nil {
+		return nil, err
 	}
 	if err := s.store.SetWorkerTasks(ctx, w.ID, tasks); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
