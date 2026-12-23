@@ -77,9 +77,9 @@ jobs:
           test -z "$(gofmt -l cmd internal worker)"
           go vet ./...
           # The training package learns real models; under -race, and run
-          # beside the server tests, it can take past 20 minutes, so give it
-          # room.
-          go test -race -timeout 30m ./...
+          # beside the server tests, it takes 13 to 21 minutes, and on a slow
+          # runner it was still learning after 30, so give it room.
+          go test -race -timeout 60m ./...
       - name: Known vulnerabilities
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
