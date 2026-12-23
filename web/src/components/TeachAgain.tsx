@@ -10,9 +10,10 @@ import { useState } from "react";
 import { message } from "../api/client";
 import { ModelService, type Model } from "../api/gen/mimir/v1/model_pb";
 import type { ListExampleFilesResponse } from "../api/gen/mimir/v1/training_pb";
-import { allDatasetQueries, allModelQueries, allTrainingQueries, exampleFiles, listVisitForecasts } from "../api/queries";
+import { allDatasetQueries, allModelQueries, allTrainingQueries, exampleFiles, getJob, listVisitForecasts } from "../api/queries";
 import { t } from "../i18n";
-import { fromOrders } from "../lib/forecasts";
+import { forecastOf, taughtThrough } from "../lib/runGroups";
+import { ButtonLink } from "./links";
 import { RenewDialog } from "./NewerFile";
 import { ForecastQueries } from "./ForecastQueries";
 import { QueryEditor } from "./QueryBuilder";
@@ -180,19 +181,32 @@ export function WhereItReads({ model: m, canWrite }: { model: Model; canWrite: b
   const { data } = useQuery(exampleFiles(m.id));
   const [open, setOpen] = useState(false);
   const { data: forecasts } = useQuery(listVisitForecasts);
-  const f = forecasts?.forecasts.find((x) => x.chanceModelId === m.id || x.amountModelId === m.id);
-  if (f) return <ForecastQueries f={f} canWrite={canWrite} home />;
-  if (!data || !forecasts || data.renewable) return null;
-  // Each teaching of a model from a history or orders makes a new model
-  // with its name; an older one points to the one in use.
-  const now = data.source === "" ? forecasts.forecasts.find((x) => fromOrders(x) && x.name === m.name) : undefined;
-  const newest = now?.chanceModelId || now?.amountModelId;
+  const run = useQuery({ ...getJob(m.jobId), enabled: m.jobId !== "" });
+  if (!data || !forecasts || (m.jobId !== "" && run.isPending)) return null;
+  // The run says what taught the model even when the model was renamed.
+  const job = run.data?.job;
+  const by = { id: m.jobId, name: job?.name || m.name, description: job?.description || m.description, forecastId: job?.forecastId ?? "" };
+  const f = forecasts.forecasts.find((x) => x.chanceModelId === m.id || x.amountModelId === m.id) ?? (m.jobId ? forecastOf(by, forecasts.forecasts) : undefined);
+  if (f) return <ForecastQueries f={f} canWrite={canWrite} modelId={m.id} />;
+  if (data.renewable) return null;
+  const through = taughtThrough(by.description);
+  if (through) return (
+    <Card withBorder padding="lg">
+      <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
+        <div className="min-w-0 flex-1 basis-72">
+          <Text fw={700} mb={4}>{t("Where it learns from")}</Text>
+          <Text size="sm" c="dimmed">{through === "history"
+            ? t("The history that taught this model was deleted, and its queries went with it. The model still answers, but it can't learn again. To use a new query, build the model again, then pick the new one in your solutions.")
+            : t("The orders or forecast that taught this model were deleted, and their queries went with them. The model still answers, but it can't learn again.")}</Text>
+        </div>
+        {canWrite && through === "history" && <ButtonLink to="/models/build/history" leftSection={<IconRefresh size={18} />}>{t("Build it again")}</ButtonLink>}
+      </Group>
+    </Card>
+  );
   if (data.source !== "database" && data.source !== "storage") return data.reason ? (
     <Card withBorder padding="lg">
       <Text fw={700} mb={4}>{t("Where it learns from")}</Text>
-      {newest
-        ? <Text size="sm" c="dimmed">{t("A newer model with this name was taught since, and solutions use that one. Its queries are changed there.")}{" "}<Link to="/models/$id" params={{ id: newest }}>{t("Open the newest model")}</Link></Text>
-        : <Text size="sm" c="dimmed">{data.reason}</Text>}
+      <Text size="sm" c="dimmed">{data.reason}</Text>
     </Card>
   ) : null;
   const storage = data.source === "storage";

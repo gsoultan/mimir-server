@@ -13,6 +13,7 @@ export type RunGroup =
   | { kind: "forecast"; key: string; name: string; forecast: VisitForecast; runs: Job[] }
   | { kind: "plan"; key: string; name: string; plan: VisitPlan; runs: Job[] };
 
+const taughtFromHistory = "Taught from a history; a solution asks it by id.";
 const taughtFromOrders = "Taught from orders; a solution asks it by customer_id.";
 const taughtByForecast = "Taught by the visit forecast ";
 
@@ -21,13 +22,18 @@ const millis = (j: Job) => (j.createTime ? timestampMs(j.createTime) : 0);
 // forecastOf finds the forecast that started a run: the one it names, the
 // one whose last teaching it is, or for a run from before runs named
 // theirs, the only forecast its name and description fit.
-function forecastOf(j: Job, forecasts: VisitForecast[]): VisitForecast | undefined {
+export function forecastOf(j: Pick<Job, "id" | "name" | "description" | "forecastId">, forecasts: VisitForecast[]): VisitForecast | undefined {
   if (j.forecastId) return forecasts.find((f) => f.id === j.forecastId);
   const current = forecasts.find((f) => f.chanceJobId === j.id || f.amountJobId === j.id);
   if (current) return current;
-  const fits = forecasts.filter((f) => (j.description === taughtFromOrders && j.name === f.name) || j.description === taughtByForecast + f.name + ".");
+  const fits = forecasts.filter((f) => ((f.history ? j.description === taughtFromHistory : j.description === taughtFromOrders) && j.name === f.name) || j.description === taughtByForecast + f.name + ".");
   return fits.length === 1 ? fits[0] : undefined;
 }
+
+// taughtThrough says a run was started by a model from a history, a model
+// from orders or an order forecast, by what the server wrote on it.
+export const taughtThrough = (description: string): "history" | "orders" | undefined =>
+  description === taughtFromHistory ? "history" : description === taughtFromOrders || description.startsWith(taughtByForecast) ? "orders" : undefined;
 
 // groupRuns puts each run under what it belongs to. Runs of one model,
 // the first run and its keep-learning passes, share a row; runs a
