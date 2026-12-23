@@ -1,12 +1,24 @@
 package profile
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
 	"github.com/gsoultan/mimir-server/internal/tidy"
+)
+
+// What makes a finding serious ("bad"): enough to stop teaching when the
+// training setting says so.
+const (
+	// LongGap is how many days with no rows at all make a gap serious:
+	// four weeks of missing data.
+	LongGap = 28
+	// ManyCopies is the percent of rows that, as exact copies of others,
+	// is serious.
+	ManyCopies = 10
 )
 
 // findings lists what's worth a look, most important first.
@@ -29,11 +41,19 @@ func findings(p *mimirv1.DataProfile, cols []*column, read []tidy.Column) []*mim
 		add(f)
 	}
 	if p.Duplicates > 0 {
-		add(&mimirv1.ProfileFinding{Code: "duplicates", Level: "warn", Count: p.Duplicates, Total: p.Read})
+		level := "warn"
+		if p.Duplicates*100 >= ManyCopies*p.Read {
+			level = "bad"
+		}
+		add(&mimirv1.ProfileFinding{Code: "duplicates", Level: level, Count: p.Duplicates, Total: p.Read})
 	}
 	if t := p.Time; t != nil {
 		for _, g := range t.Gaps {
-			add(&mimirv1.ProfileFinding{Code: "gap", Level: "warn", Column: p.When, Count: int64(g.Days), Values: []string{g.From, g.To}})
+			level := "warn"
+			if g.Days >= LongGap {
+				level = "bad"
+			}
+			add(&mimirv1.ProfileFinding{Code: "gap", Level: level, Column: p.When, Count: int64(g.Days), Values: []string{g.From, g.To}})
 		}
 		if t.QuietCount > 0 {
 			f := &mimirv1.ProfileFinding{Code: "quiet", Level: "warn", Column: p.Who, Count: t.QuietCount, Total: t.Things}
@@ -194,4 +214,26 @@ func sortByCount(v []string, counts map[string]int64) {
 			v[j], v[j-1] = v[j-1], v[j]
 		}
 	}
+}
+
+// Says puts a serious finding in a sentence, for a message from the
+// server. The web app words every finding itself.
+func Says(f *mimirv1.ProfileFinding, p *mimirv1.DataProfile) string {
+	switch f.GetCode() {
+	case "gives_away":
+		answer := ""
+		if p.GetAnswer() != nil {
+			answer = p.GetAnswer().GetColumn()
+		}
+		return fmt.Sprintf("%s gives the answer away: it matches %s in nearly every row.", f.GetColumn(), answer)
+	case "gap":
+		v := f.GetValues()
+		if len(v) == 2 {
+			return fmt.Sprintf("Nothing from %s to %s, %d days with no rows at all.", v[0], v[1], f.GetCount())
+		}
+		return fmt.Sprintf("%d days with no rows at all.", f.GetCount())
+	case "duplicates":
+		return fmt.Sprintf("%d of %d rows are exact copies of others.", f.GetCount(), f.GetTotal())
+	}
+	return f.GetCode() + "."
 }

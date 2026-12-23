@@ -52,6 +52,11 @@ service DatasetService {
   rpc TestQuery(TestQueryRequest) returns (TestQueryResponse);
   // RefreshDataset runs a dataset's query again and replaces its rows.
   rpc RefreshDataset(RefreshDatasetRequest) returns (RefreshDatasetResponse);
+  // FixDataset sets the fixes of a table dataset's rows, such as one value
+  // written several ways read as one, and makes them on its rows now. They
+  // are made again each time the rows are read anew, and the rows as they
+  // came are kept, so leaving a fix out of the list takes it back.
+  rpc FixDataset(FixDatasetRequest) returns (FixDatasetResponse);
   // TestBucket reads a file or folder from S3-compatible storage and says
   // what is there, so the answer column can be picked before anything is
   // saved.
@@ -488,6 +493,36 @@ message Dataset {
   // Only method, seen, kept, groups, groups_kept, who, answer, from and
   // capped are set.
   SampleReport sample = 24;
+  // fixes are the fixes made on a table's rows, in order (see
+  // DatasetService.FixDataset).
+  repeated DatasetFix fixes = 25;
+}
+
+// DatasetFix is one fix made on a table's rows.
+message DatasetFix {
+  // kind is what it does: "spellings" reads one value written several
+  // ways in column as the way most rows write it; "code" reads values in
+  // column (numbers such as -999) as empty; "duplicates" leaves out rows
+  // that are exact copies of an earlier one; "fill" fills column's empty
+  // cells with its usual value (the middle number, or the most common
+  // value); "drop" leaves column out.
+  string kind = 1;
+  string column = 2;
+  repeated string values = 3;
+  // changed counts the cells, or for duplicates the rows, the fix changed
+  // when the rows were last read. Set by the server.
+  int64 changed = 4;
+}
+
+message FixDatasetRequest {
+  string id = 1;
+  // fixes replace the dataset's fixes, in the order they are made. Empty
+  // takes every fix back.
+  repeated DatasetFix fixes = 2;
+}
+
+message FixDatasetResponse {
+  Dataset dataset = 1;
 }
 
 // DatasetUse is something that reads a dataset.
@@ -710,6 +745,18 @@ message ListDatasetRowsRequest {
   // 200 (0 means 50).
   int64 offset = 2;
   int64 limit = 3;
+  // match, when set, returns only the rows behind something the profile
+  // found, and total counts those.
+  RowMatch match = 4;
+}
+
+// RowMatch picks the rows behind a ProfileFinding: finding is its code,
+// one of "duplicates", "empty", "code", "variants" or "future", with its
+// column and, for "code", its values.
+message RowMatch {
+  string finding = 1;
+  string column = 2;
+  repeated string values = 3;
 }
 
 message ListDatasetRowsResponse {

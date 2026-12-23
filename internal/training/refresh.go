@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/gsoultan/mimir-server/internal/cleanup"
 	"github.com/gsoultan/mimir-server/internal/s3source"
 	rowsample "github.com/gsoultan/mimir-server/internal/sample"
 	"github.com/gsoultan/mimir-server/internal/schema"
@@ -40,13 +41,17 @@ func Refresh(ctx context.Context, st *store.Store, d store.Dataset) (store.Datas
 	if err != nil {
 		return d, err
 	}
-	b, known := Tidy(b, d)
+	raw, known := Tidy(b, d)
+	b, d.Fixes = cleanup.Apply(raw, d.Fixes)
 	t, err := ParseTable(bytes.NewReader(b), d.Target, Source{Columns: d.Columns}.Hints(), known...)
 	if err != nil {
 		return d, err
 	}
 	t.Describe(&d)
 	d.Sample = sampled
+	if err := st.KeepRawDataset(d, raw); err != nil {
+		return d, err
+	}
 	return st.RefreshDataset(ctx, d, b)
 }
 
@@ -66,13 +71,18 @@ func Requery(ctx context.Context, st *store.Store, d store.Dataset, query, name 
 		return d, err
 	}
 	nd.Sample = sampled
-	b, known := Tidy(b, d)
+	raw, known := Tidy(b, d)
+	// The new rows are cleaned as d's are.
+	b, nd.Fixes = cleanup.Apply(raw, d.Fixes)
 	t, err := ParseTable(bytes.NewReader(b), nd.Target, Source{Columns: d.Columns}.Hints(), known...)
 	if err != nil {
 		return d, err
 	}
 	t.Describe(&nd)
-	return st.CreateDataset(ctx, nd, b)
+	if nd, err = st.CreateDataset(ctx, nd, b); err != nil {
+		return nd, err
+	}
+	return nd, st.KeepRawDataset(nd, raw)
 }
 
 // Tidy puts newer rows of dataset d in plain form, as d's own are, and

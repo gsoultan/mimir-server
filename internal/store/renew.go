@@ -267,6 +267,7 @@ func (s *Store) RenewDataset(ctx context.Context, d Dataset, file []byte) (Datas
 	m.SetColumns(doc(d.Columns))
 	m.SetNumberTarget(d.NumberTarget)
 	m.SetSkipped(d.Skipped)
+	m.SetFixes(doc(d.Fixes))
 	if err := m.Update(ctx, s.ex); err != nil {
 		if errors.Is(err, runtime.ErrNoRow) {
 			return Dataset{}, ErrNotFound

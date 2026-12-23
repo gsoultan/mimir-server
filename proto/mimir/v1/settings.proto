@@ -141,12 +141,19 @@ message Training {
   // together, each learning from its share of the examples, when that
   // many are free. 0 or 1 trains every run on one worker.
   int32 group_workers = 3;
+  // stop_on_bad_data stops a run from starting on a table whose profile
+  // finds something serious (a "bad" ProfileFinding), such as a column
+  // that gives the answer away or weeks with no rows. Off, those only
+  // warn.
+  bool stop_on_bad_data = 4;
 }
 
 message UpdateTrainingRequest {
   bool train_here = 1;
   // group_workers, when set, replaces Training.group_workers.
   optional int32 group_workers = 2;
+  // stop_on_bad_data, when set, replaces Training.stop_on_bad_data.
+  optional bool stop_on_bad_data = 3;
 }
 
 message UpdateTrainingResponse {

@@ -57,6 +57,10 @@ type Training struct {
 	// GroupWorkers above 1 lets one run train on up to that many workers
 	// together.
 	GroupWorkers int `json:"group_workers,omitempty"`
+	// StopOnBadData stops a run from starting on a table whose profile
+	// finds something serious, such as a column that gives the answer
+	// away. Off, those only warn.
+	StopOnBadData bool `json:"stop_on_bad_data,omitempty"`
 }
 
 // MaxGroupWorkers bounds Training.GroupWorkers.
@@ -90,6 +94,7 @@ func (s *Service) LoadTrainingSetting(ctx context.Context) error {
 	}
 	s.trainHere.Store(t.TrainHere)
 	s.groupWorkers.Store(int32(t.GroupWorkers))
+	s.stopOnBadData.Store(t.StopOnBadData)
 	return nil
 }
 
@@ -103,13 +108,16 @@ func (s *Service) TrainsHere() bool { return s.Local && s.trainHere.Load() }
 func (s *Service) GroupWorkers() int { return int(s.groupWorkers.Load()) }
 
 func (s *Service) trainingProto() *mimirv1.Training {
-	return &mimirv1.Training{TrainHere: s.trainHere.Load(), CanTrainHere: s.Local, GroupWorkers: s.groupWorkers.Load()}
+	return &mimirv1.Training{TrainHere: s.trainHere.Load(), CanTrainHere: s.Local, GroupWorkers: s.groupWorkers.Load(), StopOnBadData: s.stopOnBadData.Load()}
 }
 
 // UpdateTraining turns training on this console on or off.
 func (s *Service) UpdateTraining(ctx context.Context, req *connect.Request[mimirv1.UpdateTrainingRequest]) (*connect.Response[mimirv1.UpdateTrainingResponse], error) {
 	p, _ := auth.From(ctx)
-	t := Training{TrainHere: req.Msg.GetTrainHere(), GroupWorkers: s.GroupWorkers()}
+	t := Training{TrainHere: req.Msg.GetTrainHere(), GroupWorkers: s.GroupWorkers(), StopOnBadData: s.stopOnBadData.Load()}
+	if req.Msg.StopOnBadData != nil {
+		t.StopOnBadData = req.Msg.GetStopOnBadData()
+	}
 	if req.Msg.GroupWorkers != nil {
 		t.GroupWorkers = int(req.Msg.GetGroupWorkers())
 		if t.GroupWorkers < 0 || t.GroupWorkers > MaxGroupWorkers {
@@ -121,6 +129,7 @@ func (s *Service) UpdateTraining(ctx context.Context, req *connect.Request[mimir
 	}
 	s.trainHere.Store(t.TrainHere)
 	s.groupWorkers.Store(int32(t.GroupWorkers))
+	s.stopOnBadData.Store(t.StopOnBadData)
 	what := "training runs wait for a worker; this console trains none itself"
 	if t.TrainHere {
 		what = "this console trains runs itself when no worker takes them"
@@ -129,6 +138,9 @@ func (s *Service) UpdateTraining(ctx context.Context, req *connect.Request[mimir
 		what += fmt.Sprintf("; a run trains on up to %d workers together", t.GroupWorkers)
 	} else {
 		what += "; each run trains on one worker"
+	}
+	if t.StopOnBadData {
+		what += "; a run doesn't start on data with a serious problem"
 	}
 	s.audit(ctx, p.Actor(), "settings.training", "", what)
 	if s.KickTraining != nil {

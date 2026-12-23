@@ -1,7 +1,7 @@
 import { useMutation } from "@connectrpc/connect-query";
-import { Alert, Badge, Button, Card, Code, CopyButton, Group, List, Loader, Menu, Modal, Pagination, ScrollArea, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Code, CopyButton, Group, List, Loader, Menu, Modal, Pagination, ScrollArea, SimpleGrid, Stack, Table, Text, ThemeIcon, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconAlertCircle, IconBox, IconCheck, IconChevronDown, IconCopy, IconHistory, IconLayoutGrid, IconListCheck, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
+import { IconAlertCircle, IconBox, IconCheck, IconChevronDown, IconCopy, IconHistory, IconLayoutGrid, IconListCheck, IconListSearch, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { keepPreviousData, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -9,7 +9,8 @@ import { useState, type ReactNode } from "react";
 import { message } from "../../../api/client";
 import { DatasetKind, DatasetService, type Dataset, type DatasetUse, type SourceQuery } from "../../../api/gen/mimir/v1/training_pb";
 import { allDatasetQueries, datasetRows, getDataset } from "../../../api/queries";
-import { DataProfile, ProfileTabs } from "../../../components/DataProfile";
+import type { RowMatch } from "../../../api/gen/mimir/v1/training_pb";
+import { DataProfile, ProfileTabs, type FixTools, type NewFix } from "../../../components/DataProfile";
 import { fromSource, kindText, madeByMimir, OriginBadge, refreshable, rowsText, UseLink, useKinds } from "../../../components/Datasets";
 import { AnchorLink, ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
@@ -328,9 +329,30 @@ const groupLabel: Record<string, string> = {
 function Inside({ d }: { d: Dataset }) {
   const [page, setPage] = useState(1);
   const [view, setView] = useState("rows");
+  // match picks the rows behind something the profile found.
+  const [match, setMatch] = useState<{ match: Pick<RowMatch, "finding" | "column" | "values">; title: string }>();
+  const queryClient = useQueryClient();
   const table = d.kind === DatasetKind.TABLE || d.kind === DatasetKind.PHOTO_TABLE;
   const readable = table || d.kind === DatasetKind.TEXT;
-  const rows = useQuery({ ...datasetRows(d.id, (page - 1) * perPage, perPage), enabled: readable, placeholderData: keepPreviousData });
+  const rows = useQuery({ ...datasetRows(d.id, (page - 1) * perPage, perPage, match?.match), enabled: readable, placeholderData: keepPreviousData });
+  const fix = useMutation(DatasetService.method.fixDataset, {
+    onSuccess: async (res, req) => {
+      setMatch(undefined);
+      await queryClient.invalidateQueries({ queryKey: allDatasetQueries });
+      const nd = res.dataset ?? d;
+      notifications.show({ color: "teal", message: (req.fixes?.length ?? 0) < d.fixes.length
+        ? t("Fix taken back. {name} now holds {rows}.", { name: d.name, rows: rowsText(nd) })
+        : t("Fixed. {name} now holds {rows}.", { name: d.name, rows: rowsText(nd) }) });
+    },
+  });
+  // Only a table of its own can be fixed: not a version, nor rows mimir
+  // builds from a history.
+  const fixable = d.kind === DatasetKind.TABLE && !d.versionOf && d.origin !== "history";
+  const tools: FixTools | undefined = fixable ? {
+    fixes: d.fixes, answer: d.target, busy: fix.isPending,
+    onFix: (fixes: NewFix[]) => fix.mutate({ id: d.id, fixes: fixes.map((f) => ({ kind: f.kind, column: f.column, values: f.values })) }),
+    onShow: (m, title) => { setMatch({ match: m, title }); setPage(1); setView("rows"); },
+  } : undefined;
   const total = Number(rows.data?.total ?? 0);
   const pages = Math.max(1, Math.ceil(total / perPage));
   const kinds = new Map(d.columns.map((c) => [c.name, c.kind]));
@@ -347,7 +369,14 @@ function Inside({ d }: { d: Dataset }) {
           : d.kind === DatasetKind.TEXT ? t("The start of the writing a language model learns from.")
           : t("Photos and sounds aren't shown here. These are the answers they are sorted into.")}
       </Text>
-      {table && view === "profile" ? <DataProfile datasetId={d.id} /> : !readable ? (
+      {fix.error && <Alert color="red" icon={<IconAlertCircle />} mb="sm" withCloseButton onClose={() => fix.reset()}>{message(fix.error)}</Alert>}
+      {match && view === "rows" && (
+        <Alert color="blue" variant="light" icon={<IconListSearch />} mb="sm">
+          {t("Only the rows behind “{title}”", { title: match.title })}{" "}
+          <Anchor component="button" type="button" size="sm" fw={650} onClick={() => { setMatch(undefined); setPage(1); }}>{t("Show every row")}</Anchor>
+        </Alert>
+      )}
+      {table && view === "profile" ? <DataProfile datasetId={d.id} tools={tools} /> : !readable ? (
         <Card withBorder radius="lg" padding="lg">
           {d.labels.length === 0 ? <Text size="sm" c="dimmed">{t("No answers are listed for it.")}</Text>
             : <Group gap={6}>{d.labels.map((l) => <Badge key={l} variant="light" color="gray">{l}</Badge>)}</Group>}
@@ -388,7 +417,7 @@ function Inside({ d }: { d: Dataset }) {
             </Table>
           </Table.ScrollContainer>
           <Group justify="space-between" px="md" py="sm" wrap="wrap" style={{ borderTop: "1px solid var(--mimir-line)" }}>
-            <Text size="sm" c="dimmed">{total === 0 ? t("It has no rows.") : t("Rows {from} to {to} of {total}", { from: ((page - 1) * perPage + 1).toLocaleString(), to: Math.min(page * perPage, total).toLocaleString(), total: total.toLocaleString() })}</Text>
+            <Text size="sm" c="dimmed">{total === 0 ? (match ? t("No rows match any more.") : t("It has no rows.")) : t("Rows {from} to {to} of {total}", { from: ((page - 1) * perPage + 1).toLocaleString(), to: Math.min(page * perPage, total).toLocaleString(), total: total.toLocaleString() })}</Text>
             {pages > 1 && <Pagination size="sm" total={pages} value={page} onChange={setPage} siblings={1} boundaries={1} />}
           </Group>
         </Card>
