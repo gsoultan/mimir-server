@@ -67,8 +67,17 @@ const (
 	// MaxValues is how many values of a category column are kept, most
 	// common first. Rarer values all read as "something else".
 	MaxValues = 50
-	// TextDims is how many numbers a text column becomes.
+	// TextDims is how many numbers a text column read before Column.Dims
+	// was kept becomes, and the fewest a text column becomes.
 	TextDims = 128
+	// WideText is how many numbers a text column found now becomes: its
+	// words are hashed into that many counts, and with 128 a table of a
+	// few thousand different words put a dozen in each, so spam and
+	// ordinary messages shared most of their numbers (SMS spam: 94.4%
+	// right with 128, 97.3% with 1024). Several text columns share
+	// textBudget between them.
+	WideText   = 1024
+	textBudget = 2048
 	// MaxWidth bounds how many numbers one row becomes.
 	MaxWidth = 4096
 	// MaxWords is how much of a long text is read.
@@ -98,6 +107,27 @@ type Column struct {
 	// cells: it becomes one more number, 1 when the cell is empty, so a
 	// model can learn from what is missing.
 	Blank bool `json:"blank,omitempty"`
+	// Dims is how many numbers a text column becomes; 0, for a column
+	// read before it was kept, is TextDims.
+	Dims int `json:"dims,omitempty"`
+}
+
+// textDims is how many numbers text column c becomes.
+func (c Column) textDims() int {
+	if c.Dims > 0 {
+		return c.Dims
+	}
+	return TextDims
+}
+
+// textDimsFor is how many numbers each of n text columns becomes: WideText
+// for one or two, fewer for more, so they fit MaxWidth beside the rest.
+func textDimsFor(n int) int {
+	d := WideText
+	for n > 0 && d > TextDims && d*n > textBudget {
+		d /= 2
+	}
+	return d
 }
 
 // IsEmpty ends the name of the number that says a cell is empty.
@@ -156,7 +186,7 @@ func (c Column) Width() int {
 	case Category:
 		return len(c.Values)
 	case Text:
-		return TextDims
+		return c.textDims()
 	case Date:
 		return DateWidth
 	case Photo, ID:
@@ -178,7 +208,7 @@ func (c Column) Features() []string {
 		}
 		return out
 	case Text:
-		out := make([]string, TextDims)
+		out := make([]string, c.textDims())
 		for i := range out {
 			out[i] = fmt.Sprintf("%s#%d", c.Name, i)
 		}
@@ -417,6 +447,17 @@ func (d *Detector) Columns(replay func(add func(j int, v string))) []Column {
 			cols[j].Values = topValues(c.count)
 		}
 	}
+	texts := 0
+	for _, c := range cols {
+		if c.Kind == Text {
+			texts++
+		}
+	}
+	for j := range cols {
+		if cols[j].Kind == Text {
+			cols[j].Dims = textDimsFor(texts)
+		}
+	}
 	if len(recount) > 0 {
 		counts := map[int]map[string]int{}
 		for _, j := range recount {
@@ -516,7 +557,7 @@ func encode(dst []float32, cols []Column, cell func(i int) string, miss func(j i
 				dst = append(dst, float32(b2i(j == at)))
 			}
 		case Text:
-			dst = encodeText(dst, v)
+			dst = encodeText(dst, v, c.textDims())
 		case Date:
 			dst = encodeDate(dst, c, v)
 		case Key:
@@ -595,7 +636,7 @@ func CountWords(s string) int {
 	return n
 }
 
-// encodeText appends TextDims numbers for the text s to dst: each word
+// encodeText appends dims numbers for the text s to dst: each word
 // lands in a slot chosen by its hash, so no vocabulary needs keeping, and
 // the counts are scaled to length 1 so long and short messages compare.
 // Only the first MaxWords words count.
@@ -603,10 +644,10 @@ func CountWords(s string) int {
 // The words are those of Words, and the hash is 32-bit FNV-1a of each
 // word's bytes, computed as the text is read so that a large table's text
 // cells are encoded without copying any of them.
-func encodeText(dst []float32, s string) []float32 {
+func encodeText(dst []float32, s string, dims int) []float32 {
 	const offset32, prime32 = 2166136261, 16777619
 	at := len(dst)
-	dst = append(dst, make([]float32, TextDims)...)
+	dst = append(dst, make([]float32, dims)...)
 	out := dst[at:]
 	words := 0
 	h, in := uint32(offset32), false
@@ -624,7 +665,7 @@ func encodeText(dst []float32, s string) []float32 {
 			continue
 		}
 		if in {
-			out[h%TextDims]++
+			out[h%uint32(dims)]++
 			h, in = offset32, false
 			if words++; words == MaxWords {
 				break
@@ -632,7 +673,7 @@ func encodeText(dst []float32, s string) []float32 {
 		}
 	}
 	if in && words < MaxWords {
-		out[h%TextDims]++
+		out[h%uint32(dims)]++
 	}
 	var norm float64
 	for i, n := range out {

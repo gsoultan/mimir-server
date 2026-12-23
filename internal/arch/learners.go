@@ -480,6 +480,7 @@ var nearest = &Learner{
 		if err != nil {
 			return nil, "", err
 		}
+		keepOneHot(m)
 		if progress != nil {
 			progress(1, 1)
 		}
@@ -493,6 +494,30 @@ var nearest = &Learner{
 		}
 		return neighbors.NewModule(s), nil
 	},
+}
+
+// keepOneHot leaves a feature that holds only 0 and 1, such as one value
+// of a category, unscaled, as scikit-learn's usual pipeline does:
+// standardized, a rare category's 1 lies many deviations from its 0 and
+// swamps every other column in the distance, so neighbours would be
+// picked by rare values alone. Every other feature stays standardized.
+func keepOneHot(m *neighbors.Model) {
+	f, n := m.Features, len(m.Y)
+	for j := range f {
+		mean, std := float64(m.Mean[j]), float64(m.Std[j])
+		binary := true
+		for i := 0; i < n && binary; i++ {
+			v := float64(m.X[i*f+j])*std + mean
+			binary = math.Abs(v) < 1e-4 || math.Abs(v-1) < 1e-4
+		}
+		if !binary || std == 1 {
+			continue
+		}
+		for i := range n {
+			m.X[i*f+j] *= m.Std[j]
+		}
+		m.Std[j] = 1
+	}
 }
 
 var naiveBayes = &Learner{
