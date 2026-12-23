@@ -530,7 +530,7 @@ var recommender = &Learner{
 			iid[v] = i
 		}
 		events := make([]recommend.Event, 0, len(c.Rows))
-		for _, r := range c.Rows {
+		for _, r := range byDate(c, rest) {
 			u, v := strings.TrimSpace(r[who]), strings.TrimSpace(r[item])
 			if u == "" || v == "" {
 				continue
@@ -556,11 +556,14 @@ var recommender = &Learner{
 		} else {
 			// Picks weigh 1+alpha each; a firmer penalty keeps a person of
 			// a few picks from fitting only those.
-			opts = append(opts, recommend.L2(10))
+			opts = append(opts, recommend.L2(10), recommend.Alpha(1))
 		}
-		// Score it by hiding each person's last event, then learn from
-		// everything.
+		// Score it by hiding the last item each person picked for the
+		// first time, then learn from everything.
 		train, held := holdLast(events)
+		if !ratings {
+			train, events = interest(train), interest(events)
+		}
 		hit := 0.0
 		if len(held) > 0 {
 			m, err := recommend.Fit(ctx, len(users), len(items), train, opts...)
@@ -617,19 +620,86 @@ func index(cells []string) []string {
 
 func distinct(cells []string) int { return len(index(cells)) }
 
-// holdLast splits events into each user's last one, for users with more
-// than one, and the rest.
+// byDate is a table's rows, oldest first when one of the columns cols
+// holds dates, and as they come otherwise.
+func byDate(c Cells, cols []int) [][]string {
+	for _, j := range cols {
+		if !dates(c.column(j)) {
+			continue
+		}
+		type dated struct {
+			at  time.Time
+			row []string
+		}
+		ds := make([]dated, len(c.Rows))
+		for i, r := range c.Rows {
+			at, _ := parseDate(strings.TrimSpace(r[j]))
+			ds[i] = dated{at, r}
+		}
+		slices.SortStableFunc(ds, func(a, b dated) int { return a.at.Compare(b.at) })
+		out := make([][]string, len(ds))
+		for i, d := range ds {
+			out[i] = d.row
+		}
+		return out
+	}
+	return c.Rows
+}
+
+// interest turns picks into how much each person likes each item, one
+// event a pair. Someone who picked an item in many rows likes it more,
+// but the tenth time says less than the second. How many they took in one
+// row says little: a shop orders napkins by the hundred and lamps one at
+// a time, and counting pieces makes everyone's taste napkins. Only when
+// every pair has a single row, as in a table of totals, do the amounts
+// say how much.
+func interest(events []recommend.Event) []recommend.Event {
+	at := map[[2]int]int{}
+	var out []recommend.Event
+	var rows []float32
+	for _, e := range events {
+		k := [2]int{e.User, e.Item}
+		i, ok := at[k]
+		if !ok {
+			i = len(out)
+			at[k] = i
+			out, rows = append(out, recommend.Event{User: e.User, Item: e.Item}), append(rows, 0)
+		}
+		out[i].Value += e.Value
+		rows[i]++
+	}
+	totals := len(out) == len(events)
+	for i := range out {
+		n := rows[i]
+		if totals {
+			n = out[i].Value
+		}
+		out[i].Value = float32(math.Log1p(float64(n)))
+	}
+	return out
+}
+
+// holdLast splits events, oldest first, into the last item each user with
+// more than one picked for the first time, and the events of all their
+// other items. Hiding an item someone keeps picking would ask for one
+// they already have, which nobody needs recommended.
 func holdLast(events []recommend.Event) (train, held []recommend.Event) {
 	last, count := map[int]int{}, map[int]int{}
+	seen := map[[2]int]bool{}
 	for i, e := range events {
-		last[e.User] = i
-		count[e.User]++
+		if k := [2]int{e.User, e.Item}; !seen[k] {
+			seen[k] = true
+			last[e.User] = i
+			count[e.User]++
+		}
 	}
 	for i, e := range events {
-		if count[e.User] > 1 && last[e.User] == i {
-			held = append(held, e)
-		} else {
+		l := last[e.User]
+		switch {
+		case count[e.User] < 2 || events[l].Item != e.Item:
 			train = append(train, e)
+		case i == l:
+			held = append(held, e)
 		}
 	}
 	return train, held
