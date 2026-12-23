@@ -91,7 +91,11 @@ type Measure struct {
 	Log    int    `json:"log"`
 	Agg    string `json:"agg"`
 	Column string `json:"column,omitempty"`
-	Where  *Cond  `json:"where,omitempty"`
+	// From, when set, makes each row's number the days from this date
+	// column to Column, such as from a due date to a payment date: below
+	// 0 when Column comes first. A row counts once both days are past.
+	From  string `json:"from,omitempty"`
+	Where *Cond  `json:"where,omitempty"`
 	// Name is the start of the measure's column names; "" makes one.
 	Name string `json:"name,omitempty"`
 }
@@ -203,6 +207,9 @@ func (s Spec) Check() error {
 		case Sum, Avg, Max, Min:
 			if strings.TrimSpace(m.Column) == "" {
 				return bad("say which column to add up")
+			}
+			if m.From != "" && strings.EqualFold(strings.TrimSpace(m.From), strings.TrimSpace(m.Column)) {
+				return bad("pick two different dates to count the days between")
 			}
 		default:
 			return bad("a measure must count, add up, average, or take the highest or lowest")
@@ -354,14 +361,18 @@ func (s Spec) base(m Measure) string {
 	if strings.TrimSpace(m.Name) != "" {
 		return slug(m.Name)
 	}
+	col := slug(m.Column)
+	if m.From != "" {
+		col = "days_" + slug(m.From) + "_to_" + col
+	}
 	var b string
 	switch m.Agg {
 	case Count:
 		b = s.logName(m.Log)
 	case Sum:
-		b = slug(m.Column)
+		b = col
 	default:
-		b = m.Agg + "_" + slug(m.Column)
+		b = m.Agg + "_" + col
 	}
 	if w := m.Where; w != nil {
 		v := slug(w.Value)
@@ -411,7 +422,7 @@ func (s Spec) Columns() []string {
 // is a column too.
 func (s Spec) trended(i int) (Measure, bool) {
 	for _, m := range s.Measures {
-		if m.Log == i && (m.Agg == Count || m.Agg == Sum) {
+		if m.Log == i && (m.Agg == Count || m.Agg == Sum && m.From == "") {
 			return m, true
 		}
 	}

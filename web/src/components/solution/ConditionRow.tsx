@@ -1,5 +1,6 @@
 import { ActionIcon, Autocomplete, Badge, Group, NumberInput, Select, Slider, TagsInput, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconCalendar, IconColumns, IconHash, IconLetterCase, IconPercentage, IconToggleLeft, IconX } from "@tabler/icons-react";
+import { useEffect } from "react";
 
 import { t } from "../../i18n";
 import { condProblem, defaultOp, emptyCond, months, opOf, opsFor, weekdays, type Column, type Cond, type Kind } from "./model";
@@ -157,10 +158,14 @@ function ValuePicker({ cond, col, others, onChange }: { cond: Cond; col?: Column
   );
 }
 
-// PercentSlider picks a percent in steps of 5.
+// PercentSlider picks a percent in steps of 5. With no value yet it
+// starts at the 50% it shows, so what is shown is what is saved.
 function PercentSlider({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const n = /%$/.test(value) ? parseFloat(value) : value === "" ? NaN : parseFloat(value) * (parseFloat(value) <= 1 ? 100 : 1);
   const v = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 50;
+  useEffect(() => {
+    if (value === "") onChange("50%");
+  }, [value, onChange]);
   return (
     <Group gap="xs" wrap="nowrap">
       <Slider className="flex-1" min={0} max={100} step={5} value={v} label={(x) => `${x}%`} onChange={(x) => onChange(`${x}%`)} aria-label={t("Percent")} />

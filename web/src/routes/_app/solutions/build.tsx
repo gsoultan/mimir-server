@@ -202,7 +202,7 @@ function Build() {
   const answerInfo = (q: Question): Column[] => namesOf(q).map((name, i) => {
     const answers = fits.get(q.by)?.answers;
     const kind = / (chance|confidence)$/i.test(name) || (i === 0 && answers === "chance") ? "chance" : i === 0 && answers === "number" ? "number" : i > 0 && / (why|suggestions)$/i.test(name) ? "words" : "";
-    return { name, kind, values: [], from: "answer" };
+    return { name, kind, values: [], from: "answer", expected: kind === "number" && q.by.startsWith("forecast:") };
   });
   // Two questions with the same name, or an answer named like one of the
   // list's columns, still give one column: a pick list can't show a name

@@ -84,7 +84,7 @@ func historySpecOf(p *mimirv1.HistorySpec) history.Spec {
 		s.Logs = append(s.Logs, history.Log{Name: strings.TrimSpace(l.GetName()), Who: strings.TrimSpace(l.GetWho()), Also: l.GetAlso(), When: strings.TrimSpace(l.GetWhen()), Query: strings.TrimSpace(l.GetQuery())})
 	}
 	for _, m := range p.GetMeasures() {
-		s.Measures = append(s.Measures, history.Measure{Log: int(m.GetLog()), Agg: m.GetAgg(), Column: strings.TrimSpace(m.GetColumn()), Where: condOf(m.GetWhere()), Name: strings.TrimSpace(m.GetName())})
+		s.Measures = append(s.Measures, history.Measure{Log: int(m.GetLog()), Agg: m.GetAgg(), Column: strings.TrimSpace(m.GetColumn()), From: strings.TrimSpace(m.GetFrom()), Where: condOf(m.GetWhere()), Name: strings.TrimSpace(m.GetName())})
 	}
 	for _, k := range p.GetKeep() {
 		s.Keep = append(s.Keep, history.Keep{Log: int(k.GetLog()), Column: strings.TrimSpace(k.GetColumn())})
@@ -105,7 +105,7 @@ func historySpecProto(s history.Spec) *mimirv1.HistorySpec {
 		out.Logs = append(out.Logs, &mimirv1.HistoryLog{Name: l.Name, Who: l.Who, Also: l.Also, When: l.When, Query: l.Query})
 	}
 	for _, m := range s.Measures {
-		out.Measures = append(out.Measures, &mimirv1.HistoryMeasure{Log: int32(m.Log), Agg: m.Agg, Column: m.Column, Where: condProto(m.Where), Name: m.Name})
+		out.Measures = append(out.Measures, &mimirv1.HistoryMeasure{Log: int32(m.Log), Agg: m.Agg, Column: m.Column, From: m.From, Where: condProto(m.Where), Name: m.Name})
 	}
 	for _, k := range s.Keep {
 		out.Keep = append(out.Keep, &mimirv1.HistoryKeep{Log: int32(k.Log), Column: k.Column})
@@ -507,7 +507,7 @@ func (s *Service) teachHistory(ctx context.Context, fc store.VisitForecast, h *h
 	set.Epochs, set.HoldOut = 1, hold // boosted trees learn in one go
 	archName := forecastChanceArch
 	if spec.Question.Kind != history.YesNo {
-		archName = forecastAmountArch
+		archName = historyAmountArch
 	}
 	job, err := s.store.CreateJob(ctx, store.Job{
 		Name: fc.Name, Description: historyTaught,

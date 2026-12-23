@@ -689,6 +689,9 @@ message VisitForecast {
   double chance_score = 12;
   double amount_mae = 13;
   double chance_baseline = 21;
+  // amount_baseline_mae is how far off always answering the average
+  // amount is, on the same weeks: the error to beat.
+  double amount_baseline_mae = 36;
   // error is why the last teaching couldn't start.
   string error = 14;
   string created_by = 15;
@@ -1221,6 +1224,9 @@ message HistoryMeasure {
   HistoryCond where = 4;
   // name starts its column names; "" makes one.
   string name = 5;
+  // from, a date column, makes each row's number the days from it to
+  // column, another date; "" reads column as a number.
+  string from = 6;
 }
 
 message HistoryKeep {

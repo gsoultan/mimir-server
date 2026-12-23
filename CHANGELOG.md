@@ -2,6 +2,71 @@
 
 ## Unreleased
 
+### Models from a history: clearer picks, reasons and amounts
+
+- **mimir no longer picks a row id as who a history is about.** An
+  order, invoice or reading id comes back on one row, or a few lines of
+  one order, so it has no history. The column a history is about now
+  needs at least two rows per id on average, and one with more values
+  than are counted is never it. Orders with an `order_id` and a
+  `customer_id` are now read as each customer's history.
+- **The reason names every history.** Next to the main rows it says, for
+  each other history such as visits or payments, how many there were
+  lately, how many each counted clue keeps ("2 where outcome is no
+  order") and the last one. When the question counts only some rows,
+  such as one product, the reason counts those.
+- **How much and how many are taught for many zeros.** Many ids have
+  nothing in the days ahead, so these models now use the boosted trees
+  made for counts and amounts that are often 0. Ids that stopped get an
+  amount near 0 instead of one their own chance says they won't reach,
+  and on the example orders the amount was off by less (848,456 instead
+  of 906,110).
+- **An amount says what it beats.** Its page shows how far off always
+  guessing the average is, on the same weeks.
+- **A history added on the first step gets its clue.** Visits or payments
+  added after the orders came from the first page start with a count of
+  their rows, as when they are all added together.
+- **Days between two dates.** A clue can now be the days from one date
+  column to another on each row, such as from a due date to a payment
+  date, or from opened to closed: averaged, added up, or the highest or
+  lowest, below 0 when the second date comes first. A row counts only
+  once both dates have passed, so a ticket still open on a past date
+  doesn't tell the model when it will close.
+- **Moving a clue to another history keeps its condition.** The column is
+  kept when that history has it, else picked again.
+- **Deleting a model from a history deletes the models it taught.** They
+  no longer stay on Models and in solutions' pickers under its name.
+
+### Look at your data: easier to read
+
+- **One row of facts, then what matters.** The figures along the top share
+  one panel, panels are white with soft boxes inside, and each picture
+  is as large as what it says.
+- **The cycle of a history, in pictures.** For any history of customers,
+  machines, patients or accounts:
+  - *How long until they come back* shows the usual time between two rows
+    and how soon 8 in 10 return.
+  - *Where each one is now* counts who is on time, due about now, late,
+    gone quiet or too new to tell, each against its own usual time.
+  - *How many are active each month* shows who had rows, who was new and
+    who went quiet after that month, against the same month a year before
+    when there is one.
+  - *Time of year* shows the busy and slow months against a usual one,
+    once every month of the year has been seen, and says when some were
+    seen only once.
+- **Columns are a list, not cards.** Each line says what is in the column,
+  such as "Drinks 69%, Snacks 20%" or "35,000 to 6,145,000, half are
+  under 628,000", with a small picture, and mentions empty cells only
+  when there are some. A wide table shows 12 columns first.
+
+### Solutions
+
+- **No Chance × Amount for an amount that already counts the chance.**
+  When the amount comes from a model from a history, Put together says
+  it is already the expected amount instead of offering to multiply.
+- **A percent condition starts at the 50% it shows.** Before, the slider
+  showed 50% but was empty until moved, and Next stayed off.
+
 ### Read a database only a worker can reach
 
 - **A database on a private network the console can't reach is read

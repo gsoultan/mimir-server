@@ -171,6 +171,32 @@ func TestAnswersAndWindows(t *testing.T) {
 	}
 }
 
+func TestWhyNamesEveryLog(t *testing.T) {
+	orders := "who,day,kind\n" +
+		"a,2026-01-20,Drinks\n" +
+		"a,2026-02-01,Snacks\n" +
+		"a,2026-02-10,Snacks\n"
+	visits := "who,day,outcome\n" +
+		"a,2026-01-30,order\n" +
+		"a,2026-02-05,no order\n" +
+		"a,2026-02-12,no order\n"
+	s := Spec{Logs: []Log{{Name: "orders", Who: "who", When: "day"}, {Name: "visits", Who: "who", When: "day"}},
+		Measures: []Measure{{Agg: Count}, {Log: 1, Agg: Count}, {Log: 1, Agg: Count, Where: &Cond{Column: "outcome", Value: "no order"}, Name: "visits_no_order"}},
+		Question: Question{Kind: YesNo, Where: &Cond{Column: "kind", Value: "Drinks"}, Ahead: 30},
+		Look:     Lookback{Recent: 30, Longer: 60}}
+	h, err := Read(s, [][]byte{[]byte(orders), []byte(visits)}, nil, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day, _ := forecast.ParseDay("2026-02-15")
+	_, why := h.At(day, "a")
+	want := "1 order where kind is Drinks in the last 30 days and 1 in the last 60; the last one 26 days ago. " +
+		"3 visits in the last 30 days (2 where outcome is no order), the last one 3 days ago."
+	if why != want {
+		t.Errorf("why\n got %q\nwant %q", why, want)
+	}
+}
+
 func TestTooLittleHistory(t *testing.T) {
 	inv, vis, com := Example(today)
 	cut := today - 112
@@ -422,5 +448,37 @@ func TestCheckSeveralColumns(t *testing.T) {
 	}
 	if got := Words([]string{"a", "b", "c"}); got != "a, b and c" {
 		t.Errorf("words %q", got)
+	}
+}
+
+// Days between two dates of a row are a number like any other, below 0
+// when the second comes first, and stay out until both have come.
+func TestDaysBetween(t *testing.T) {
+	log := "ticket,who,opened,due,closed\n" +
+		"1,a,2026-03-01,2026-03-05,2026-03-15\n" + // 10 late
+		"2,a,2026-03-02,2026-03-10,2026-03-08\n" + // 2 early
+		"3,a,2026-03-03,2026-03-10,2026-04-20\n" + // closed later than the day asked about
+		"4,a,2026-03-04,2026-03-10,\n" // still open
+	s := Spec{Logs: []Log{{Name: "tickets", Who: "who", When: "opened"}},
+		Measures: []Measure{{Agg: Count}, {Agg: Avg, Column: "closed", From: "due"}, {Agg: Min, Column: "closed", From: "due", Name: "best"}},
+		Question: Question{Kind: YesNo, Ahead: 30}}
+	h, err := Read(s, [][]byte{[]byte(log)}, nil, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day, _ := forecast.ParseDay("2026-03-20")
+	got, _ := h.At(day, "a")
+	for k, want := range map[string]string{"tickets_last_30d": "4", "avg_days_due_to_closed_last_30d": "4", "best_last_30d": "-2"} {
+		if got[k] != want {
+			t.Errorf("%s is %q, want %q", k, got[k], want)
+		}
+	}
+	s.Measures[1].From = "closed"
+	if err := s.Check(); err == nil {
+		t.Error("days from a date to itself were taken")
+	}
+	s.Measures[1].From = "gone"
+	if _, err := Read(s, [][]byte{[]byte(log)}, nil, today); err == nil {
+		t.Error("a missing date column was taken")
 	}
 }

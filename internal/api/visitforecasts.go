@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,12 @@ import (
 const (
 	forecastChanceArch = "table-boost"
 	forecastAmountArch = "number-boost"
+	// historyAmountArch answers how much or how many from a history: many
+	// ids have nothing in the days ahead, so the answer is often exactly
+	// 0, never below it, and a few large ones shouldn't pull the rest
+	// about. Trees fit to the squared error give lapsed ids an amount
+	// their own chance says they won't spend.
+	historyAmountArch = "number-counts"
 )
 
 // forecastFindings are a forecast's findings as kept: what the history
@@ -452,6 +459,15 @@ func (s *Service) DeleteVisitForecast(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, err
 	}
+	// Its models go with it: they answer only through it, and left behind
+	// they would still be offered by name in solutions and on Models.
+	c, a := s.forecastJobs(ctx, fc)
+	var models []string
+	for _, id := range []string{fc.ChanceModelID, fc.AmountModelID, c.ModelID, a.ModelID} {
+		if id != "" && !slices.Contains(models, id) {
+			models = append(models, id)
+		}
+	}
 	if err := s.store.DeleteVisitForecast(ctx, fc.ID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, noVisitForecast()
@@ -459,7 +475,38 @@ func (s *Service) DeleteVisitForecast(ctx context.Context, req *connect.Request[
 		return nil, s.internal(ctx, err)
 	}
 	s.audit(ctx, p.Actor(), "visit_forecast.deleted", fc.Name, "")
+	for _, id := range models {
+		s.dropForecastModel(ctx, id)
+	}
 	return connect.NewResponse(&mimirv1.DeleteVisitForecastResponse{}), nil
+}
+
+// dropForecastModel deletes a model a deleted forecast taught, as
+// DeleteModel does. One already gone, or still the base of a fine-tune,
+// stays as it is.
+func (s *Service) dropForecastModel(ctx context.Context, id string) {
+	m, err := s.store.Get(ctx, id)
+	if err != nil {
+		return
+	}
+	if tunes, err := s.store.FineTunes(ctx, id); err != nil || len(tunes) > 0 {
+		return
+	}
+	s.cache.Forget(id)
+	s.forgetPuller(id)
+	s.forgetTrial(id)
+	if err := s.store.Delete(ctx, id); err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			s.log.WarnContext(ctx, "visit forecast: delete model", "model_id", id, "error", err)
+		}
+		return
+	}
+	if s.Pool != nil {
+		s.Pool.Forget(id, "")
+	}
+	p, _ := auth.From(ctx)
+	s.audit(ctx, p.Actor(), "model.delete", m.Name, "")
+	s.emit(ctx, "model.deleted", modelEvent(m, p))
 }
 
 func (s *Service) GetVisitForecastExample(_ context.Context, _ *connect.Request[mimirv1.GetVisitForecastExampleRequest]) (*connect.Response[mimirv1.GetVisitForecastExampleResponse], error) {
@@ -806,7 +853,7 @@ func (s *Service) visitForecastProto(ctx context.Context, fc store.VisitForecast
 		out.ChanceScore, out.ChanceBaseline = r.Accuracy, r.Baseline
 	}
 	if r := a.Report; r != nil {
-		out.AmountMae = r.MAE
+		out.AmountMae, out.AmountBaselineMae = r.MAE, r.BaseMAE
 	}
 	if !fc.TaughtAt.IsZero() {
 		out.TaughtTime = timestamppb.New(fc.TaughtAt)

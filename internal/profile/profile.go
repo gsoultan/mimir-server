@@ -401,7 +401,10 @@ func (c *column) dateStats(cp *mimirv1.ColumnProfile) {
 var whoName = regexp.MustCompile(`(?i)(^|[_\s-])(id|code|no|number|nr|key)$|^(customer|client|machine|device|account|user|member|store|outlet|shop|patient|employee|sensor|meter|vehicle|asset|site|branch|company|supplier|vendor|product|sku|item|tenant|student)s?([_\s-]|$)|(customer|client|machine|device|account|user|member|patient|employee|sensor|vehicle|company)`)
 
 // findWho picks the column a history's rows are about: named like an id
-// or a thing (customer_id, machine), with values that repeat.
+// or a thing (customer_id, machine), with values that come back on at
+// least two rows each, on average. An order or reading id is on one row,
+// or a few lines of one order: it has no history to learn from, even when
+// it has more different values than are counted.
 func findWho(cols []*mimirv1.ColumnProfile, answer int) int {
 	best, bestScore := -1, 0
 	for i, c := range cols {
@@ -416,7 +419,7 @@ func findWho(cols []*mimirv1.ColumnProfile, answer int) int {
 		if c.Kind == "number" && c.Min != math.Trunc(c.Min) {
 			continue
 		}
-		if !whoName.MatchString(c.Name) || c.Distinct < 2 || float64(c.Distinct) > 0.8*float64(c.Filled) {
+		if !whoName.MatchString(c.Name) || c.DistinctMore || c.Distinct < 2 || float64(c.Distinct) > 0.5*float64(c.Filled) {
 			continue
 		}
 		score := 1

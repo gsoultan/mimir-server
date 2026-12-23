@@ -29,8 +29,11 @@ import (
 type event struct {
 	day  int
 	nums []float64
-	ok   []bool
-	keep []string
+	// known is, for a log with days between two dates, the later day each
+	// number needs, so none is used before both have come.
+	known []int
+	ok    []bool
+	keep  []string
 }
 
 // entity is one id's rows, per log, oldest first. Rows of a log that
@@ -45,10 +48,14 @@ type entity struct {
 // logSlots are where a log's measures and question read: the header
 // index of each number column, and each condition.
 type logSlots struct {
-	nums  []int
+	nums  []numAt
 	conds []resolved
 	keeps []int // header index of each Keep of this log
 }
+
+// numAt is where a number is read: the header index of its column, and
+// of the date it counts days from, -1 for a plain number.
+type numAt struct{ col, from int }
 
 // table is how a log's or the details table's rows name what they are
 // about: the header index of each of Spec.Who, -1 for one it lacks.
@@ -188,10 +195,16 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 		return at, nil
 	}
 	// Where each measure and the question read.
-	num := func(i int, name string) (int, error) {
-		at, err := col(i, name)
-		if err != nil {
+	num := func(i int, name, from string) (int, error) {
+		at := numAt{from: -1}
+		var err error
+		if at.col, err = col(i, name); err != nil {
 			return -1, err
+		}
+		if from != "" {
+			if at.from, err = col(i, from); err != nil {
+				return -1, err
+			}
 		}
 		if j := slices.Index(h.slots[i].nums, at); j >= 0 {
 			return j, nil
@@ -214,7 +227,7 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 		at := measureAt{num: -1}
 		var err error
 		if m.Agg != Count {
-			if at.num, err = num(m.Log, m.Column); err != nil {
+			if at.num, err = num(m.Log, m.Column, m.From); err != nil {
 				return nil, err
 			}
 		}
@@ -227,7 +240,7 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 	h.question = measureAt{num: -1}
 	var err error
 	if q.Kind == Number {
-		if h.question.num, err = num(q.Log, q.Column); err != nil {
+		if h.question.num, err = num(q.Log, q.Column, ""); err != nil {
 			return nil, err
 		}
 	}
@@ -268,7 +281,14 @@ func Read(s Spec, logs [][]byte, details []byte, today int) (*History, error) {
 			if len(sl.nums) > 0 {
 				ev.nums = make([]float64, len(sl.nums))
 				for j, c := range sl.nums {
-					ev.nums[j] = number(cell(row, c))
+					if c.from < 0 {
+						ev.nums[j] = number(cell(row, c.col))
+						continue
+					}
+					if ev.known == nil {
+						ev.known = make([]int, len(sl.nums))
+					}
+					ev.nums[j], ev.known[j] = daysBetween(cell(row, c.from), cell(row, c.col))
 				}
 			}
 			if len(sl.conds) > 0 {
@@ -483,6 +503,17 @@ func number(s string) float64 {
 	return v
 }
 
+// daysBetween is the days from one date cell to another and the later of
+// the two, NaN when either isn't a date.
+func daysBetween(from, to string) (days float64, known int) {
+	a, ok := forecast.ParseDay(from)
+	b, ok2 := forecast.ParseDay(to)
+	if !ok || !ok2 {
+		return math.NaN(), math.MinInt
+	}
+	return float64(b - a), max(a, b)
+}
+
 // never is how many days "no row yet" counts as.
 func (h *History) never() float64 { return float64(max(365, h.Spec.Look.Usual)) }
 
@@ -573,6 +604,9 @@ func aggregate(evs []event, day, n int, agg string, at measureAt) float64 {
 			count++
 			continue
 		}
+		if ev.known != nil && ev.known[at.num] >= day {
+			continue // one of its dates hadn't come yet
+		}
 		v := ev.nums[at.num]
 		if math.IsNaN(v) {
 			continue
@@ -649,25 +683,100 @@ func (h *History) At(day int, who ...string) (fields map[string]string, why stri
 	return fields, h.why(e, day)
 }
 
-// why says in a few words what an id's recent past shows.
+// why says in a few words what an id's recent past shows: the rows the
+// question is about (only those it counts, when it has a condition),
+// then each other log, with the rows its counted measures keep.
 func (h *History) why(e *entity, day int) string {
 	s := h.Spec
-	rows := s.logName(0)
-	evs := before(e.logs[0], day)
-	if len(evs) == 0 {
-		return fmt.Sprintf("No %s yet.", strings.ReplaceAll(rows, "_", " "))
+	q := s.Question
+	main := q.Log
+	if main < 0 || main >= len(s.Logs) {
+		main = 0
 	}
 	l := s.Look
-	recent := aggregate(evs, day, l.Recent, Count, measureAt{num: -1, cond: -1})
-	longer := aggregate(evs, day, l.Longer, Count, measureAt{num: -1, cond: -1})
-	last := day - evs[len(evs)-1].day
-	words := strings.ReplaceAll(rows, "_", " ")
-	counted := num(recent) + " " + words
-	if recent == 1 {
-		counted = "1 " + one(words)
+	words, where := strings.ReplaceAll(s.logName(main), "_", " "), ""
+	if q.Where != nil && main == q.Log {
+		where = " " + condWords(*q.Where)
 	}
-	return fmt.Sprintf("%s in the last %d days and %s in the last %d; the last one %s.",
-		counted, l.Recent, num(longer), l.Longer, ago(last))
+	evs := before(e.logs[main], day)
+	at := measureAt{num: -1, cond: -1}
+	if main == q.Log {
+		at.cond = h.question.cond
+	}
+	var out string
+	if last := lastOf(evs, at); len(evs) == 0 {
+		out = fmt.Sprintf("No %s yet.", words)
+	} else if last < 0 {
+		out = fmt.Sprintf("No %s%s yet.", words, where)
+	} else {
+		recent := aggregate(evs, day, l.Recent, Count, at)
+		longer := aggregate(evs, day, l.Longer, Count, at)
+		out = fmt.Sprintf("%s in the last %d days and %s in the last %d; the last one %s.",
+			counted(recent, words)+where, l.Recent, num(longer), l.Longer, ago(day-evs[last].day))
+	}
+	for i := range s.Logs {
+		if i == main {
+			continue
+		}
+		out += " " + h.logWhy(e, day, i)
+	}
+	return out
+}
+
+// logWhy says what log i shows of an id: how many rows lately, how many
+// of them each counted measure with a condition keeps, and the last one.
+func (h *History) logWhy(e *entity, day, i int) string {
+	s := h.Spec
+	l := s.Look
+	words := strings.ReplaceAll(s.logName(i), "_", " ")
+	evs := before(e.logs[i], day)
+	if len(evs) == 0 {
+		return fmt.Sprintf("No %s yet.", words)
+	}
+	all := measureAt{num: -1, cond: -1}
+	recent := aggregate(evs, day, l.Recent, Count, all)
+	out := fmt.Sprintf("%s in the last %d days", counted(recent, words), l.Recent)
+	if recent > 0 {
+		var kept []string
+		for k, m := range s.Measures {
+			if m.Log != i || m.Agg != Count || m.Where == nil {
+				continue
+			}
+			n := aggregate(evs, day, l.Recent, Count, h.measures[k])
+			kept = append(kept, fmt.Sprintf("%s %s", num(n), condWords(*m.Where)))
+		}
+		if len(kept) > 0 {
+			out += " (" + strings.Join(kept, ", ") + ")"
+		}
+	}
+	return out + fmt.Sprintf(", the last one %s.", ago(day-evs[len(evs)-1].day))
+}
+
+// counted says n rows of words: "1 visit", "3 visits".
+func counted(n float64, words string) string {
+	if n == 1 {
+		return "1 " + one(words)
+	}
+	return num(n) + " " + words
+}
+
+// condWords says a condition in a few words: "where outcome is no order".
+func condWords(c Cond) string {
+	if c.Not {
+		return fmt.Sprintf("where %s is not %s", c.Column, c.Value)
+	}
+	return fmt.Sprintf("where %s is %s", c.Column, c.Value)
+}
+
+// lastOf is the index of the last row of evs that at's condition keeps,
+// -1 for none.
+func lastOf(evs []event, at measureAt) int {
+	for j := len(evs) - 1; j >= 0; j-- {
+		if at.cond < 0 || evs[j].ok[at.cond] {
+			return j
+		}
+	}
+	return -1
 }
 
 // ago says how long ago something was, in days.
