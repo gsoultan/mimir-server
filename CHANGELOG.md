@@ -15,8 +15,8 @@ them learned from.
   does. On credit-g the AUC went from 0.70 to 0.81.
 - **A network keeps its best pass.** When a network starts to
   overfit, the model kept is the one from the pass with the lowest loss
-  on the rows kept aside, not the last one. On credit-g the table network's
-  log loss went from 1.36 to 0.51.
+  on the rows kept aside, not the last one. The chart still shows every
+  pass. On credit-g the table network's log loss went from 1.36 to 0.51.
 - **Text is read into 1,024 numbers per column instead of 128**, so
   fewer words share a number (up to 2,048 across all text columns).
   On the SMS spam set, accuracy rose from about 94-95% to about 97-98%.

@@ -29,7 +29,7 @@ import (
 
 // TestNetworkKeepsBestEpoch checks that a network whose later epochs do
 // worse on the rows kept aside hands over the epoch that did best, and
-// that its history and report are that epoch's.
+// while its history still shows every epoch run.
 func TestNetworkKeepsBestEpoch(t *testing.T) {
 	// Answers that are coin flips: whatever it learns beyond the first
 	// epoch or two is the rows by heart, so the held-out loss climbs.
@@ -48,19 +48,19 @@ func TestNetworkKeepsBestEpoch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := len(res.History)
-	if n == 0 || n > s.Epochs {
-		t.Fatalf("%d epochs in the history", n)
+	if len(res.History) != s.Epochs {
+		t.Fatalf("%d epochs in the history, want all %d run", len(res.History), s.Epochs)
 	}
-	last := res.History[n-1].ValLoss
-	for _, e := range res.History[:n-1] {
-		if e.ValLoss < last {
-			t.Fatalf("kept epoch %d with held-out loss %v, but epoch %d had %v", n, last, e.Epoch, e.ValLoss)
+	best := res.History[0]
+	for _, e := range res.History[1:] {
+		if e.ValLoss <= best.ValLoss {
+			best = e
 		}
 	}
-	if n == s.Epochs {
+	if best.Epoch == s.Epochs {
 		t.Fatalf("the last epoch was the best on coin flips; the test learned nothing about keeping the best")
 	}
+	last := best.ValLoss
 	// The model handed over scores the kept epoch's loss on the same rows.
 	l, err := Load(context.Background(), src, a, s, 42)
 	if err != nil {

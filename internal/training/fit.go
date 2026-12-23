@@ -209,7 +209,8 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 	// The epoch that did best on the rows kept aside is the one kept, as
 	// Keras's restore_best_weights does: on a small table later epochs
 	// can learn the rows by heart and grow surer of wrong answers.
-	// A run in a group, or one being studied, keeps its last epoch.
+	// On a tie the later epoch is kept. A run in a group, or one being
+	// studied, keeps its last epoch.
 	keepBest := testSet != nil && group == nil && passed == nil
 	var best bestEpoch
 	opts := []train.Option{
@@ -235,7 +236,7 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 				history = history[:e.Epoch-1] // resumed: replace what the checkpoint replays
 			}
 			history = append(history, ep)
-			if v, ok := e.Metrics["val_loss"]; ok && keepBest && v == v && (best.weights == nil || v < best.loss) {
+			if v, ok := e.Metrics["val_loss"]; ok && keepBest && v == v && (best.weights == nil || v <= best.loss) {
 				var buf bytes.Buffer
 				if err := mim.Save(ctx, &buf, model, nil); err == nil {
 					best = bestEpoch{epoch: e.Epoch, loss: v, weights: buf.Bytes()}
@@ -280,15 +281,11 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 		return Result{}, err
 	}
 	if n := len(history); best.weights != nil && n > 0 && best.epoch < history[n-1].Epoch {
+		// The history keeps every epoch run, so the chart shows where
+		// it began to overfit; the report scores the epoch kept.
 		if err := load(best.weights, model); err != nil {
 			return Result{}, fmt.Errorf("couldn't go back to epoch %d: %w", best.epoch, err)
 		}
-		// The history ends at the epoch kept, so the model's scores are
-		// its own; the epochs after it taught it nothing it kept.
-		for len(history) > 0 && history[len(history)-1].Epoch > best.epoch {
-			history = history[:len(history)-1]
-		}
-		progress(len(history), 0, steps, history)
 	}
 	if testSet == nil && (group == nil || t.Group.Rank() == 0) {
 		// Nothing was held out, so score on what it learned from; better
