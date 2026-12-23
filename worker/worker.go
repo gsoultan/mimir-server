@@ -110,6 +110,9 @@ type Settings struct {
 	// from, between real rows with that answer, as SMOTE does; the rows
 	// kept aside for scoring stay real.
 	Balance bool
+	// LearnAll teaches the model once more after it is scored, on every
+	// row, the ones kept aside for scoring too.
+	LearnAll bool
 	// Rules, when set, keep a boosted-tree model's answer going one way
 	// as a number column rises.
 	Rules []Rule
@@ -920,7 +923,7 @@ func (w *worker) train(ctx context.Context, t *mimirv1.TrainTask) {
 	}
 	task := TrainTask{
 		JobID: t.JobId, Architecture: t.Architecture,
-		Settings:    Settings{Epochs: int(t.GetSettings().GetEpochs()), BatchSize: int(t.GetSettings().GetBatchSize()), LearningRate: t.GetSettings().GetLearningRate(), HoldOut: t.GetSettings().GetHoldOut(), Layers: layersFromProto(t.GetSettings().GetLayers()), Balance: t.GetSettings().GetBalance(), Rules: rulesFromProto(t.GetSettings().GetRules()), Groups: int(t.GetSettings().GetGroups()), Study: t.GetSettings().GetStudy(), Also: t.GetSettings().GetAlso(), DaysOff: daysOffFromProto(t.GetSettings().GetDaysOff())},
+		Settings:    Settings{Epochs: int(t.GetSettings().GetEpochs()), BatchSize: int(t.GetSettings().GetBatchSize()), LearningRate: t.GetSettings().GetLearningRate(), HoldOut: t.GetSettings().GetHoldOut(), Layers: layersFromProto(t.GetSettings().GetLayers()), Balance: t.GetSettings().GetBalance(), LearnAll: t.GetSettings().GetLearnAll(), Rules: rulesFromProto(t.GetSettings().GetRules()), Groups: int(t.GetSettings().GetGroups()), Study: t.GetSettings().GetStudy(), Also: t.GetSettings().GetAlso(), DaysOff: daysOffFromProto(t.GetSettings().GetDaysOff())},
 		Dataset:     Dataset{Kind: kind, CSV: t.Csv, Target: t.Target, Archive: t.Archive, Text: t.Text, Columns: columnsFromProto(t.Columns)},
 		History:     epochsFromProto(t.History),
 		BaseWeights: t.BaseWeights, BaseLabels: t.BaseLabels, BaseFeatures: t.BaseFeatures, BaseAdapter: t.BaseAdapter,

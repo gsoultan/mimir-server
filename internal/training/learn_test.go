@@ -253,3 +253,32 @@ func checkStory(t *testing.T, name string, s *store.Story) {
 		t.Errorf("labels %v shares %v", s.Labels, s.Shares)
 	}
 }
+
+// TestRowsTaughtAndLearnAll counts the rows a boosted model learns from,
+// those boosting keeps back, and with LearnAll teaches it once more from
+// every row, keeping the scores from the rows kept aside.
+func TestRowsTaughtAndLearnAll(t *testing.T) {
+	a, _ := arch.Lookup("table-boost")
+	src := Source{Kind: store.DatasetTable, CSV: dropColumn(learnedTable(1000, false), "amount"), Target: "label"}
+	s := store.Settings{Epochs: 1, BatchSize: 64, LearningRate: 1e-3, HoldOut: 0.2}
+	res, err := Fit(context.Background(), Task{Arch: a, Source: src, Settings: s}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := res.Report
+	if r == nil || r.TaughtRows != 800 || r.HeldBack != 80 || r.LearnedAll || r.Examples+r.Copies != 200 {
+		t.Fatalf("report %+v", r)
+	}
+	s.LearnAll = true
+	all, err := Fit(context.Background(), Task{Arch: a, Source: src, Settings: s}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ra := all.Report
+	if ra == nil || !ra.LearnedAll || ra.TaughtRows != 1000 || ra.HeldBack != 100 || ra.Accuracy != r.Accuracy || ra.Examples != r.Examples {
+		t.Fatalf("learned all: report %+v", ra)
+	}
+	if string(all.Weights) == string(res.Weights) {
+		t.Error("learning from every row left the model as it was")
+	}
+}

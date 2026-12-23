@@ -109,7 +109,40 @@ func Fit(ctx context.Context, t Task, progress Progress) (Result, error) {
 	if res.Report != nil {
 		res.Report.Left = l.Left
 	}
+	if err == nil && learnsAll(t, l) {
+		res, err = learnAll(ctx, t, res)
+	}
 	return res, err
+}
+
+// learnsAll says a run asked to learn once more from every row after it
+// is scored, and can: a table, with rows kept aside, on one machine.
+func learnsAll(t Task, l Loaded) bool {
+	return t.Settings.LearnAll && t.Source.Kind == store.DatasetTable && l.Test != nil && !t.grouped()
+}
+
+// learnAll teaches t's model once more from every row, the ones kept
+// aside for scoring too, and returns scored with that model in place of
+// its own. The scores stay the ones scored had on the rows kept aside:
+// with none left over, there is nothing new to score on.
+func learnAll(ctx context.Context, t Task, scored Result) (Result, error) {
+	t.Settings.HoldOut = 0
+	t.CheckpointDir = "" // the checkpoints are of the model that was scored
+	l, err := Load(ctx, t.Source, t.Arch, t.Settings, 42)
+	if err != nil {
+		return Result{}, err
+	}
+	all, err := fitLoaded(ctx, t, l, func(int, int, int, []store.Epoch) {}, nil)
+	if err != nil {
+		return Result{}, err
+	}
+	scored.Weights, scored.Spec, scored.Features, scored.Columns, scored.Fresh = all.Weights, all.Spec, all.Features, all.Columns, all.Fresh
+	if r := scored.Report; r != nil {
+		r.LearnedAll = true
+		r.Left = l.Left
+		r.TaughtRows, r.HeldBack = rowsTaught(l, t.Arch)
+	}
+	return scored, nil
 }
 
 // fitLoaded trains a task on examples already loaded. passed, when set,
@@ -254,6 +287,7 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 		if report, err = Score(ctx, model, set, t.Arch, spec.Labels); err == nil {
 			report.OnTraining = testSet == nil
 			report.Made, report.Copies = l.Made, l.Copies
+			report.TaughtRows, report.HeldBack = rowsTaught(l, t.Arch)
 			if len(report.Curves) > 0 {
 				report.Learned = labelCounts(trainSet, len(spec.Labels))
 			}

@@ -3871,6 +3871,14 @@ type VisitForecastFindings struct {
 	// was read to two months on, for everyone and for one salesperson, up
 	// to 200: what a plan would keep clear.
 	DaysOffComing []*DayOff `protobuf:"bytes,34,rep,name=days_off_coming,json=daysOffComing,proto3" json:"days_off_coming,omitempty"`
+	// sample_seen is set when the queries gave more orders and visits than
+	// are read at once: only the newest sample_kept of them were kept, of
+	// every customer, from sample_from (YYYY-MM-DD) on. sample_capped says
+	// a query gave more rows than are even read.
+	SampleSeen    int64  `protobuf:"varint,35,opt,name=sample_seen,json=sampleSeen,proto3" json:"sample_seen,omitempty"`
+	SampleKept    int64  `protobuf:"varint,36,opt,name=sample_kept,json=sampleKept,proto3" json:"sample_kept,omitempty"`
+	SampleFrom    string `protobuf:"bytes,37,opt,name=sample_from,json=sampleFrom,proto3" json:"sample_from,omitempty"`
+	SampleCapped  bool   `protobuf:"varint,38,opt,name=sample_capped,json=sampleCapped,proto3" json:"sample_capped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4141,6 +4149,34 @@ func (x *VisitForecastFindings) GetDaysOffComing() []*DayOff {
 		return x.DaysOffComing
 	}
 	return nil
+}
+
+func (x *VisitForecastFindings) GetSampleSeen() int64 {
+	if x != nil {
+		return x.SampleSeen
+	}
+	return 0
+}
+
+func (x *VisitForecastFindings) GetSampleKept() int64 {
+	if x != nil {
+		return x.SampleKept
+	}
+	return 0
+}
+
+func (x *VisitForecastFindings) GetSampleFrom() string {
+	if x != nil {
+		return x.SampleFrom
+	}
+	return ""
+}
+
+func (x *VisitForecastFindings) GetSampleCapped() bool {
+	if x != nil {
+		return x.SampleCapped
+	}
+	return false
 }
 
 type CreateVisitForecastRequest struct {
@@ -8463,7 +8499,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x03log\x18\x02 \x01(\x05R\x03log\x12\x14\n" +
 	"\x05query\x18\x03 \x01(\tR\x05query\x12\x12\n" +
 	"\x04name\x18\x04 \x01(\tR\x04name\x12\x18\n" +
-	"\acolumns\x18\x05 \x03(\tR\acolumns\"\xa1\b\n" +
+	"\acolumns\x18\x05 \x03(\tR\acolumns\"\xa9\t\n" +
 	"\x15VisitForecastFindings\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x12\n" +
@@ -8506,7 +8542,14 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"dayOffName\x12$\n" +
 	"\x0eday_off_before\x18  \x01(\x01R\fdayOffBefore\x12\"\n" +
 	"\rday_off_after\x18! \x01(\x01R\vdayOffAfter\x128\n" +
-	"\x0fdays_off_coming\x18\" \x03(\v2\x10.mimir.v1.DayOffR\rdaysOffComing\"\xe5\x05\n" +
+	"\x0fdays_off_coming\x18\" \x03(\v2\x10.mimir.v1.DayOffR\rdaysOffComing\x12\x1f\n" +
+	"\vsample_seen\x18# \x01(\x03R\n" +
+	"sampleSeen\x12\x1f\n" +
+	"\vsample_kept\x18$ \x01(\x03R\n" +
+	"sampleKept\x12\x1f\n" +
+	"\vsample_from\x18% \x01(\tR\n" +
+	"sampleFrom\x12#\n" +
+	"\rsample_capped\x18& \x01(\bR\fsampleCapped\"\xe5\x05\n" +
 	"\x1aCreateVisitForecastRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +

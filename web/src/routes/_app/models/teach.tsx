@@ -209,6 +209,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const [rate, setRate] = useState<number | string>(0.005);
   const [holdOut, setHoldOut] = useState<number | string>(20);
   const [balance, setBalance] = useState(false);
+  const [learnAll, setLearnAll] = useState(false);
   const [runWorkers, setRunWorkers] = useState(0);
   // The saved connection the rows are read through, and its kind.
   const [connId, setConnId] = useState("");
@@ -440,11 +441,13 @@ function Wizard({ data: dataType }: { data: DataType }) {
   // Rows of rarer answers can be made up for a table model that picks
   // one answer from a few.
   const balanceable = dataset?.kind === DatasetKind.TABLE && dataset.labels.length >= 2 && !dataset.numberTarget && chosenArch?.input === "table" && chosenArch.output === "class" && !chosenArch.target;
+  // A table model can learn once more from every row once it is scored.
+  const learnsAll = dataset?.kind === DatasetKind.TABLE && chosenArch?.input === "table" && (chosenArch.output === "class" || chosenArch.output === "number") && (!expert || Number(holdOut) > 0);
   const start = () => dataset && createJob.mutate({
     name, description, architecture: arch, datasetId: dataset.id, repeatSeconds: fromQuery ? BigInt(repeat) : 0n, minNewRows: fromQuery && repeat !== "0" ? BigInt(waitRows) : 0n, workerId: runOn, startFromModelId: earlier.some((m) => m.id === startFrom) ? startFrom : "",
     // Outside the expert settings, zero lets the server pick what suits the examples.
     settings: {
-      epochs: chosenEpochs, batchSize: expert ? Number(batch) : 0, learningRate: expert ? Number(rate) : 0, holdOut: expert ? Number(holdOut) / 100 : 0.2, balance: balanceable && balance,
+      epochs: chosenEpochs, batchSize: expert ? Number(batch) : 0, learningRate: expert ? Number(rate) : 0, holdOut: expert ? Number(holdOut) / 100 : 0.2, balance: balanceable && balance, learnAll: learnsAll && learnAll,
       layers: chosenArch?.designable ? layersOf(size, shapeSteps, inputs) : [],
       rules: chosenRules,
       also: chosenAlso,
@@ -772,6 +775,15 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 onChange={(e) => setBalance(e.currentTarget.checked)}
                 label={t("Make up extra rows of the rarer answers")}
                 description={t("When one answer is much rarer than the others, the model can learn to ignore it. This makes up new rows of each rarer answer, between real rows that have it, until every answer has as many as the most common one. The rows kept aside for scoring stay real.")}
+              />
+            )}
+            {learnsAll && (
+              <Switch
+                mt="lg"
+                checked={learnAll}
+                onChange={(e) => setLearnAll(e.currentTarget.checked)}
+                label={t("Learn from every row at the end")}
+                description={t("Once it is scored on the rows kept aside, it learns once more from all the rows, those too, so none go unused. The scores stay the ones from before. It takes about twice as long, and isn't done when the run is split between workers.")}
               />
             )}
             <UnstyledButton mt="md" onClick={toggle} className="text-sm text-[var(--mantine-color-teal-7)] underline">{expert ? t("Hide expert settings") : t("Expert settings")}</UnstyledButton>

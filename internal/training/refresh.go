@@ -14,6 +14,7 @@ package training
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"runtime/debug"
@@ -35,7 +36,7 @@ func Refresh(ctx context.Context, st *store.Store, d store.Dataset) (store.Datas
 	if !d.FromQuery() {
 		return d, nil
 	}
-	b, err := fetch(ctx, st, d)
+	b, sampled, err := fetch(ctx, st, d)
 	if err != nil {
 		return d, err
 	}
@@ -45,6 +46,7 @@ func Refresh(ctx context.Context, st *store.Store, d store.Dataset) (store.Datas
 		return d, err
 	}
 	t.Describe(&d)
+	d.Sample = sampled
 	return st.RefreshDataset(ctx, d, b)
 }
 
@@ -59,10 +61,11 @@ func Requery(ctx context.Context, st *store.Store, d store.Dataset, query, name 
 		Name: name, Kind: d.Kind, Target: d.Target, Columns: d.Columns, TeamID: d.TeamID,
 		Driver: d.Driver, DSN: d.DSN, ConnectionID: d.ConnectionID, Query: query,
 	}
-	b, err := fetch(ctx, st, nd)
+	b, sampled, err := fetch(ctx, st, nd)
 	if err != nil {
 		return d, err
 	}
+	nd.Sample = sampled
 	b, known := Tidy(b, d)
 	t, err := ParseTable(bytes.NewReader(b), nd.Target, Source{Columns: d.Columns}.Hints(), known...)
 	if err != nil {
@@ -92,25 +95,36 @@ func Tidy(b []byte, d store.Dataset) ([]byte, []schema.Column) {
 	return t.CSV, known
 }
 
-func fetch(ctx context.Context, st *store.Store, d store.Dataset) ([]byte, error) {
+func fetch(ctx context.Context, st *store.Store, d store.Dataset) ([]byte, *store.DatasetSample, error) {
 	if d.Driver == s3source.Driver {
 		c, err := s3source.Parse(d.DSN)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		cl, err := s3source.New(c)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return cl.Table(ctx, d.Query, MaxTableBytes)
+		b, err := cl.Table(ctx, d.Query, MaxTableBytes)
+		return b, nil, err
 	}
 	// The same rows a new dataset from the query keeps: all of them when
 	// they fit, or a sample that stands for them.
-	r, _, err := rowsample.Fetch(ctx, d.Driver, d.DSN, d.Query, st.RefuseOwnDatabase, rowsample.Plan{Max: MaxRows, Memory: rowsample.Memory(), Answer: d.Target})
+	r, rep, err := rowsample.Fetch(ctx, d.Driver, d.DSN, d.Query, st.RefuseOwnDatabase, rowsample.Plan{Max: MaxRows, Memory: rowsample.Memory(), Answer: d.Target})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return r.CSV(), nil
+	return r.CSV(), SampleOf(rep), nil
+}
+
+// SampleOf is what a dataset keeps of how its rows were picked from a
+// query; nil when every row was kept.
+func SampleOf(r rowsample.Report) *store.DatasetSample {
+	if (r.Method == "" || r.Method == rowsample.All) && !r.Capped {
+		return nil
+	}
+	return &store.DatasetSample{Method: cmp.Or(r.Method, rowsample.All), Seen: r.Seen, Kept: r.Kept, Groups: r.Groups, GroupsKept: r.GroupsKept,
+		Who: r.Who, Answer: r.Answer, From: r.From, Capped: r.Capped}
 }
 
 // ClaimLease is how long a claimed keep-learning pass is left to this

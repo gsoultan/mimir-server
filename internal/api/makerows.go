@@ -63,7 +63,7 @@ func (s *Service) MakeRows(ctx context.Context, req *connect.Request[mimirv1.Mak
 	}
 	// Rows a benchmark keeps for testing aren't learned from here either,
 	// or models taught on the made-up rows would have seen the test.
-	if b, err = training.WithoutBenchmarks(ctx, s.store, d.ID, b); err != nil {
+	if b, _, err = training.WithoutBenchmarks(ctx, s.store, d.ID, b); err != nil {
 		return nil, s.internal(ctx, err)
 	}
 	header, rows, err := readCSV(b)

@@ -65,6 +65,8 @@ type Findings struct {
 	PromoLift  float64 `json:",omitempty"`
 	// DaysOff is what the days-off list shows; nil without one.
 	DaysOff *DaysOffFound `json:",omitempty"`
+	// Sampled says only the newest rows of a query were kept.
+	Sampled *Sampled `json:",omitempty"`
 	// Problem says why teaching can't start, for people; "" when it can.
 	Problem string
 }
@@ -72,7 +74,7 @@ type Findings struct {
 // Find looks over h as of day today.
 func (h *History) Find(today int) Findings {
 	f := Findings{From: Date(h.First), To: Date(h.Last), Days: h.Last - h.First + 1, Customers: len(h.Customers), Orders: h.Orders, Visits: h.Visits, Skipped: h.Skipped, Products: h.Products,
-		Kinds: h.Kinds, KindColumn: h.KindColumn, KindIgnored: h.KindIgnored, PromoNames: h.PromoNames}
+		Kinds: h.Kinds, KindColumn: h.KindColumn, KindIgnored: h.KindIgnored, PromoNames: h.PromoNames, Sampled: h.Sampled}
 	if h.Promoted() {
 		f.Promos, f.PromosSoon, f.PromoLift = h.promoNames(), h.PromosSoon(today, 30), h.PromoLift(today)
 	}

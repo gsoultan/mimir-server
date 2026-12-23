@@ -172,6 +172,9 @@ type History struct {
 
 	// Look is how far back customers' numbers look; zero is the default.
 	Look Lookback
+	// Sampled is set when a query gave more rows than are read, so only
+	// the newest were kept.
+	Sampled *Sampled
 
 	mu    sync.Mutex
 	pairs *together // made on the first Suggest
@@ -201,6 +204,29 @@ var (
 	colBranch = []string{"branch", "customer_branch", "area", "territory", "region"}
 	colPromo  = []string{"promo", "promo_name", "promo_code", "promotion", "campaign"}
 )
+
+// OrderColumns names the customer and date columns of the orders, as
+// Read finds them; "" for one it doesn't find.
+func OrderColumns(header []string) (customer, day string) {
+	return columnName(header, columnIndex(header, colCustomer)), columnName(header, columnIndex(header, colOrderDay))
+}
+
+// VisitColumns names the customer and date columns of the visits, as
+// Read finds them; "" for one it doesn't find.
+func VisitColumns(header []string) (customer, day string) {
+	return columnName(header, columnIndex(header, colCustomer)), columnName(header, columnIndex(header, colVisitDay))
+}
+
+// Sampled says that a query gave more orders or visits than are read, so
+// only the newest were kept.
+type Sampled struct {
+	// Seen counts the rows the queries gave and Kept those kept.
+	Seen, Kept int64
+	// From is the earliest day kept, as 2006-01-02.
+	From string `json:",omitempty"`
+	// Capped says a query gave more rows than are even read.
+	Capped bool `json:",omitempty"`
+}
 
 // Too many kinds means the column is an id or a name, not a kind.
 const maxKinds = 50

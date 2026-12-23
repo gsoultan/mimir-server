@@ -116,6 +116,7 @@ func reportProto(r *store.Report) *mimirv1.RunReport {
 		Accuracy: r.Accuracy, MacroF1: r.MacroF1, LogLoss: r.LogLoss,
 		Mae: r.MAE, Rmse: r.RMSE, R2: r.R2, Within10: r.Within10,
 		K: int32(r.K), HitAt: r.HitAt, Mrr: r.MRR, Ndcg: r.NDCG, Made: int64(r.Made), Left: int64(r.Left), Parts: int32(r.Parts),
+		Skipped: r.Skipped, Benchmark: int64(r.Benchmark), TaughtRows: int64(r.TaughtRows), HeldBack: int64(r.HeldBack), QuerySeen: r.QuerySeen, QueryKept: r.QueryKept, LearnedAll: r.LearnedAll,
 		AccuracyLow: r.AccuracyLow, AccuracyHigh: r.AccuracyHigh, MaeLow: r.MAELow, MaeHigh: r.MAEHigh,
 		Baseline: r.Baseline, BaselineLabel: r.BaselineLabel, Copies: int64(r.Copies),
 		Ap50: r.AP50, Ap75: r.AP75, Tokens: r.Tokens, BeforeAccuracy: r.BeforeAccuracy, BeforeLoss: r.BeforeLoss,

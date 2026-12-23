@@ -13,6 +13,7 @@ import { DataProfile, ProfileTabs } from "../../../components/DataProfile";
 import { fromSource, kindText, madeByMimir, OriginBadge, refreshable, rowsText, UseLink, useKinds } from "../../../components/Datasets";
 import { AnchorLink, ButtonLink } from "../../../components/links";
 import { Page } from "../../../components/Page";
+import { SampleNote, sampled } from "../../../components/SampleCard";
 import { ago, bytes } from "../../../lib/format";
 import { columnKinds, count } from "../../../lib/templates";
 import { locale, t } from "../../../i18n";
@@ -197,6 +198,7 @@ function Source({ d, madeFrom, madeFromDriver, modelId, modelName }: { d: Datase
   }
   if (refreshable(d)) facts.push([t("Last read"), d.refreshTime ? ago(d.refreshTime) : ago(d.createTime)]);
   if (d.target) facts.push([t("Answer column"), d.target]);
+  if (d.sample && sampled(d.sample)) facts.push([t("Rows kept"), t("{kept} of the {seen} the query gave", { kept: d.sample.kept.toLocaleString(), seen: d.sample.seen.toLocaleString() })]);
   if (d.skipped > 0n) facts.push([t("Left out"), t("{rows} with no answer or a missing photo", { rows: count(d.skipped, "row") })]);
   const intro =
     d.origin === "query" ? t("These rows are a copy of what the query gave when it was last read. The database may have changed since: read it again to bring them up to date. Models that learned from them only change when they learn again.")
@@ -228,6 +230,7 @@ function Source({ d, madeFrom, madeFromDriver, modelId, modelName }: { d: Datase
           ))}
         </SimpleGrid>
       )}
+      {d.sample && sampled(d.sample) && <div className="mt-3"><SampleNote s={d.sample} /></div>}
       {queries.length > 0 && (
         <Stack gap="md" mt="md">
           {queries.map(([label, q], i) => <QueryBlock key={i} label={label} query={q} />)}

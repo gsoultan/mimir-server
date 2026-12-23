@@ -140,6 +140,7 @@ func learn(ctx context.Context, t Task, l Loaded, spec arch.Spec, progress Progr
 	if err == nil {
 		report.OnTraining = l.Test == nil
 		report.Made, report.Copies = l.Made, l.Copies
+		report.TaughtRows, report.HeldBack = rowsTaught(l, t.Arch)
 		if t.learnsInParts() {
 			report.Parts = t.Group.Size()
 		}
@@ -344,4 +345,13 @@ func cellsDaysOff(ds []store.DayOff) []arch.DayOff {
 		out = append(out, arch.DayOff{First: first, Last: last, Name: d.Name})
 	}
 	return out
+}
+
+// rowsTaught counts the real rows in the share l learns from, and those
+// of them a model of type a keeps back to know when to stop.
+func rowsTaught(l Loaded, a arch.Architecture) (taught, heldBack int) {
+	if l.Train == nil {
+		return 0, 0
+	}
+	return setRows(realOnly(l.Train)), a.Learner.HeldBack(setRows(l.Train))
 }
