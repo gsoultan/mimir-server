@@ -49,6 +49,22 @@ export function SampleCard({ s }: { s: SampleReport }) {
   );
 }
 
+// SampleNote says, in a few lines, that a dataset or run keeps only some
+// of the rows its query gave, and how they were picked.
+export function SampleNote({ s }: { s: SampleReport }) {
+  return (
+    <Group align="flex-start" wrap="nowrap" gap="sm" p="sm" style={{ background: "var(--mantine-color-default-hover)", borderRadius: 12 }}>
+      <IconArrowsShuffle size={18} color="var(--mantine-color-teal-6)" style={{ flex: "none", marginTop: 2 }} />
+      <Stack gap={4} className="min-w-0">
+        <Text size="sm" fw={600}>{title(s)}</Text>
+        <Text size="sm" c="dimmed">{body(s)}</Text>
+        {s.capped && <Text size="sm" c="orange.8">{t("The query gave more rows than mimir reads, so it stopped at {n}.", { n: n(s.seen) })}</Text>}
+        <Text size="sm" c="dimmed">{t("To learn from more of them, leave out columns the model doesn't need, or narrow the query.")}</Text>
+      </Stack>
+    </Group>
+  );
+}
+
 function title(s: SampleReport) {
   switch (s.method) {
     case "whole":

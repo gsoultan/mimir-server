@@ -94,6 +94,11 @@ type Plan struct {
 	Decide func(columns []string, rows [][]string) (answer, who, when string)
 	// Seed makes the picking repeatable; the same seed picks the same rows.
 	Seed uint64
+	// Newest keeps the newest rows by When, of every id, however many ids
+	// there are: for rows that are all needed up to now, such as a
+	// forecast's orders, where leaving a customer out would leave them
+	// out of every plan.
+	Newest bool
 }
 
 // Report says what was kept and why.
@@ -377,6 +382,8 @@ func (s *Sampler) choose() {
 		s.setColumns(cmpOr(s.plan.Answer, a), cmpOr(s.plan.Who, w), cmpOr(s.plan.When, t))
 	}
 	switch {
+	case s.plan.Newest && s.ti >= 0:
+		s.mode = Recent
 	case s.wi >= 0 && s.ti >= 0 && s.distinct(s.wi, MinGroups) < MinGroups:
 		s.mode = Recent
 	case s.wi >= 0:

@@ -542,8 +542,9 @@ func (r *Runner) train(ctx context.Context, j store.Job) (modelID string, err er
 	if err != nil {
 		return "", err
 	}
+	benchmarked := 0 // rows a benchmark tests on, which it doesn't learn from
 	if src.Kind == store.DatasetTable {
-		if src.CSV, err = r.withoutBenchmarks(ctx, d.ID, src.CSV); err != nil {
+		if src.CSV, benchmarked, err = WithoutBenchmarks(ctx, r.st, d.ID, src.CSV); err != nil {
 			return "", err
 		}
 	}
@@ -626,6 +627,10 @@ func (r *Runner) train(ctx context.Context, j store.Job) (modelID string, err er
 		return "", err
 	}
 	if res.Report != nil {
+		res.Report.Benchmark, res.Report.Skipped = benchmarked, d.Skipped
+		if sm := d.Sample; sm != nil {
+			res.Report.QuerySeen, res.Report.QueryKept = sm.Seen, sm.Kept
+		}
 		if err := r.st.SetJobReport(ctx, j.ID, res.Report); err != nil {
 			r.log.Warn("training: couldn't store the run's report", "job_id", j.ID, "err", err)
 		}
@@ -883,18 +888,12 @@ func friendly(err error) string {
 	return "Training stopped with an error: " + err.Error()
 }
 
-// withoutBenchmarks leaves out of a dataset's rows those its benchmarks
-// test on, so no model learns the answers to its own test.
-func (r *Runner) withoutBenchmarks(ctx context.Context, datasetID string, table []byte) ([]byte, error) {
-	return WithoutBenchmarks(ctx, r.st, datasetID, table)
-}
-
 // WithoutBenchmarks is a dataset's table without the rows its benchmarks
-// froze, which nothing may learn from.
-func WithoutBenchmarks(ctx context.Context, st *store.Store, datasetID string, table []byte) ([]byte, error) {
+// froze, which nothing may learn from, and how many it left out.
+func WithoutBenchmarks(ctx context.Context, st *store.Store, datasetID string, table []byte) ([]byte, int, error) {
 	bs, err := st.DatasetBenchmarks(ctx, datasetID)
 	if err != nil || len(bs) == 0 {
-		return table, err
+		return table, 0, err
 	}
 	var frozen [][]byte
 	for _, b := range bs {
@@ -903,10 +902,9 @@ func WithoutBenchmarks(ctx context.Context, st *store.Store, datasetID string, t
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("couldn't read the benchmark %q: %w", b.Name, err)
+			return nil, 0, fmt.Errorf("couldn't read the benchmark %q: %w", b.Name, err)
 		}
 		frozen = append(frozen, rows)
 	}
-	out, _, err := Without(table, frozen...)
-	return out, err
+	return Without(table, frozen...)
 }

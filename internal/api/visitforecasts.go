@@ -106,6 +106,7 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 		return nil, err
 	}
 	var orders, visits []byte
+	var sampled *forecast.Sampled
 	promos := tidyCSV(msg.GetPromosCsv())
 	if len(promos) > maxCSVBytes {
 		return nil, invalid("That file is too big. Tables up to %d MB work here; for more, read them from a database.", maxCSVBytes>>20)
@@ -135,13 +136,14 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 		if !p.Can(auth.DatabaseQuery) {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("Only admins can connect a database."))
 		}
-		if orders, err = s.fetchRows(ctx, conn, oq, training.MaxRows); err != nil {
+		if err := s.checkSource(conn.GetDriver(), strings.TrimSpace(conn.GetDsn())); err != nil {
 			return nil, err
 		}
-		if vq != "" {
-			if visits, err = s.fetchRows(ctx, conn, vq, training.MaxRows); err != nil {
-				return nil, err
+		if orders, visits, sampled, err = fetchOrders(ctx, conn.GetDriver(), strings.TrimSpace(conn.GetDsn()), oq, vq, s.store.RefuseOwnDatabase, training.MaxRows); err != nil {
+			if errors.Is(err, dbsource.ErrBadQuery) {
+				return nil, invalid("%s", strings.TrimPrefix(err.Error(), "dbsource: bad query: "))
 			}
+			return nil, s.internal(ctx, err)
 		}
 		if pq != "" {
 			if promos, err = s.fetchRows(ctx, conn, pq, forecast.MaxPromos); err != nil {
@@ -174,7 +176,7 @@ func (s *Service) CreateVisitForecast(ctx context.Context, req *connect.Request[
 	}
 	h, err := readRecent(orders, visits, promos, fc.HistoryMonths)
 	if err == nil {
-		h.Look = lookOf(fc)
+		h.Look, h.Sampled = lookOf(fc), sampled
 		err = s.addDaysOff(ctx, h, daysOff, dq != "")
 	}
 	if err != nil {
@@ -541,6 +543,7 @@ func (s *Service) forecastHistory(ctx context.Context, fc store.VisitForecast) (
 		return nil, "This is a model from a history, not from orders and visits."
 	}
 	var orders, visits, promos []byte
+	var sampled *forecast.Sampled
 	promos, _ = os.ReadFile(s.store.VisitForecastPromosPath(fc.ID))    // an uploaded promo list, if any
 	daysOff, _ := os.ReadFile(s.store.VisitForecastDaysOffPath(fc.ID)) // an uploaded days-off list, if any
 	if fc.Upload() {
@@ -550,17 +553,9 @@ func (s *Service) forecastHistory(ctx context.Context, fc store.VisitForecast) (
 		}
 		visits, _ = os.ReadFile(s.store.VisitForecastVisitsPath(fc.ID)) // they may have been left out
 	} else {
-		r, err := dbsource.Fetch(ctx, fc.Driver, fc.DSN, fc.OrdersQuery, training.MaxRows, s.store.RefuseOwnDatabase)
-		if err != nil {
-			return nil, fmt.Sprintf("The orders query didn't give rows: %v", strings.TrimPrefix(err.Error(), "dbsource: bad query: "))
-		}
-		orders = r.CSV()
-		if fc.VisitsQuery != "" {
-			r, err := dbsource.Fetch(ctx, fc.Driver, fc.DSN, fc.VisitsQuery, training.MaxRows, s.store.RefuseOwnDatabase)
-			if err != nil {
-				return nil, fmt.Sprintf("The visits query didn't give rows: %v", strings.TrimPrefix(err.Error(), "dbsource: bad query: "))
-			}
-			visits = r.CSV()
+		var err error
+		if orders, visits, sampled, err = fetchOrders(ctx, fc.Driver, fc.DSN, fc.OrdersQuery, fc.VisitsQuery, s.store.RefuseOwnDatabase, training.MaxRows); err != nil {
+			return nil, fmt.Sprintf("The orders or visits query didn't give rows: %v", strings.TrimPrefix(err.Error(), "dbsource: bad query: "))
 		}
 		if fc.PromosQuery != "" {
 			r, err := dbsource.Fetch(ctx, fc.Driver, fc.DSN, fc.PromosQuery, forecast.MaxPromos, s.store.RefuseOwnDatabase)
@@ -579,7 +574,7 @@ func (s *Service) forecastHistory(ctx context.Context, fc store.VisitForecast) (
 	}
 	h, err := readRecent(orders, visits, promos, fc.HistoryMonths)
 	if err == nil {
-		h.Look = lookOf(fc)
+		h.Look, h.Sampled = lookOf(fc), sampled
 		err = s.addDaysOff(ctx, h, daysOff, fc.DaysOffQuery != "")
 	}
 	if err != nil {
@@ -827,6 +822,10 @@ func (s *Service) visitForecastProto(ctx context.Context, fc store.VisitForecast
 		},
 		PromosQuery: fc.PromosQuery, Promos: found.Promos > 0,
 		DaysOffQuery: fc.DaysOffQuery, DaysOff: found.DaysOff != nil,
+	}
+	if sm := found.Sampled; sm != nil {
+		f := out.Findings
+		f.SampleSeen, f.SampleKept, f.SampleFrom, f.SampleCapped = sm.Seen, sm.Kept, sm.From, sm.Capped
 	}
 	if d := found.DaysOff; d != nil {
 		f := out.Findings

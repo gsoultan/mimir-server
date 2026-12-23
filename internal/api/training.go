@@ -350,6 +350,7 @@ func (s *Service) CreateDataset(ctx context.Context, req *connect.Request[mimirv
 	}
 	kind := store.DatasetKind(req.Msg.GetKind())
 	var file []byte
+	var sampled *store.DatasetSample // how a query's rows were picked, when they were
 	query := strings.TrimSpace(req.Msg.GetQuery())
 	conn, connID, err := s.useConnection(ctx, req.Msg.GetConnection())
 	if err != nil {
@@ -377,11 +378,11 @@ func (s *Service) CreateDataset(ctx context.Context, req *connect.Request[mimirv
 		if kind != store.DatasetTable {
 			return nil, invalid("A query gives a table; choose the table kind.")
 		}
-		r, _, err := s.fetchSample(ctx, conn, query, sample.Plan{Answer: strings.TrimSpace(req.Msg.GetTarget())})
+		r, rep, err := s.fetchSample(ctx, conn, query, sample.Plan{Answer: strings.TrimSpace(req.Msg.GetTarget())})
 		if err != nil {
 			return nil, err
 		}
-		file = r.CSV()
+		file, sampled = r.CSV(), training.SampleOf(rep)
 	case bucket != nil:
 		if !p.Can(auth.DatabaseQuery) {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("Only admins can connect storage."))
@@ -418,6 +419,7 @@ func (s *Service) CreateDataset(ctx context.Context, req *connect.Request[mimirv
 		d, check, err = describeTable(file, strings.TrimSpace(req.Msg.GetTarget()), tpl, nil, t.Known())
 		if query != "" {
 			d.Driver, d.DSN, d.Query, d.ConnectionID = conn.GetDriver(), conn.GetDsn(), query, connID
+			d.Sample = sampled
 		}
 		if stored != nil {
 			// Kept so the tables can be fetched again. Photos are read once.
@@ -819,7 +821,7 @@ func (s *Service) CreateJob(ctx context.Context, req *connect.Request[mimirv1.Cr
 		return nil, err
 	}
 	st := req.Msg.GetSettings()
-	set := store.Settings{Epochs: int(st.GetEpochs()), BatchSize: int(st.GetBatchSize()), LearningRate: st.GetLearningRate(), HoldOut: st.GetHoldOut(), Balance: st.GetBalance()}
+	set := store.Settings{Epochs: int(st.GetEpochs()), BatchSize: int(st.GetBatchSize()), LearningRate: st.GetLearningRate(), HoldOut: st.GetHoldOut(), Balance: st.GetBalance(), LearnAll: st.GetLearnAll()}
 	if set.Balance && !canBalance(d, a) {
 		return nil, invalid("Making up rows of rarer answers works for a table whose model picks one answer from a few.")
 	}
@@ -1364,13 +1366,17 @@ func datasetProto(d store.Dataset) *mimirv1.Dataset {
 	if !d.Refreshed.IsZero() {
 		out.RefreshTime = timestamppb.New(d.Refreshed)
 	}
+	if sm := d.Sample; sm != nil {
+		out.Sample = &mimirv1.SampleReport{Method: sm.Method, Seen: sm.Seen, Kept: sm.Kept, Groups: sm.Groups, GroupsKept: sm.GroupsKept,
+			Who: sm.Who, Answer: sm.Answer, From: sm.From, Capped: sm.Capped}
+	}
 	return out
 }
 
 func jobProto(j store.Job, datasetName string) *mimirv1.Job {
 	out := &mimirv1.Job{
 		Id: j.ID, Name: j.Name, Description: j.Description, Architecture: j.Architecture, DatasetId: j.DatasetID, DatasetName: datasetName,
-		Settings: &mimirv1.TrainingSettings{Epochs: int32(j.Settings.Epochs), BatchSize: int32(j.Settings.BatchSize), LearningRate: j.Settings.LearningRate, HoldOut: j.Settings.HoldOut, Layers: cluster.LayersToProto(j.Settings.Layers), Balance: j.Settings.Balance, Rules: cluster.RulesToProto(j.Settings.Rules), Groups: int32(j.Settings.Groups), Workers: int32(j.Settings.Workers), Also: arch.ParseAlso(j.Settings.Also), DaysOff: cluster.DaysOffToProto(j.Settings.DaysOff)},
+		Settings: &mimirv1.TrainingSettings{Epochs: int32(j.Settings.Epochs), BatchSize: int32(j.Settings.BatchSize), LearningRate: j.Settings.LearningRate, HoldOut: j.Settings.HoldOut, Layers: cluster.LayersToProto(j.Settings.Layers), Balance: j.Settings.Balance, LearnAll: j.Settings.LearnAll, Rules: cluster.RulesToProto(j.Settings.Rules), Groups: int32(j.Settings.Groups), Workers: int32(j.Settings.Workers), Also: arch.ParseAlso(j.Settings.Also), DaysOff: cluster.DaysOffToProto(j.Settings.DaysOff)},
 		Status:   mimirv1.JobStatus(j.Status), Error: j.Error, Epoch: int32(j.Epoch), ModelId: j.ModelID, Worker: j.Worker, CreatedBy: j.CreatedBy,
 		RepeatSeconds: j.RepeatSeconds, ParentId: j.ParentID, ForecastId: j.ForecastID, BaseModelId: j.BaseModelID, Note: j.Note, RunOn: j.RunOn,
 		MinNewRows: j.MinNewRows, TrainedRows: j.TrainedRows, CheckNote: j.CheckNote, StartFromModelId: j.StartFrom,

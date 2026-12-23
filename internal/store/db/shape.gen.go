@@ -211,6 +211,7 @@ func _assertDatasetShape(m m0.Dataset) {
 		m.MadeFrom,
 		m.VersionOf,
 		m.ForecastID,
+		m.Sample,
 	}
 }
 
@@ -564,6 +565,7 @@ func _assertTrainingJobShape(m m0.TrainingJob) {
 		m.RunOn,
 		m.Layers,
 		m.Balance,
+		m.LearnAll,
 		m.Rules,
 		m.Also,
 		m.Groups,

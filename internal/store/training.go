@@ -14,6 +14,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -85,6 +86,47 @@ type Dataset struct {
 	// ForecastID is the model from a history whose examples the dataset
 	// holds, so they can be built again; "" for everything else.
 	ForecastID string
+	// Sample says how the rows were picked when a query gave more than a
+	// model learns from at once; nil when every row was kept.
+	Sample *DatasetSample
+}
+
+// DatasetSample says which rows of a big query a dataset keeps.
+type DatasetSample struct {
+	// Method is how they were picked: "random", "stratified" (at random
+	// within each answer), "whole" (every row of ids picked at random) or
+	// "recent" (every id, its most recent rows).
+	Method string `json:"method"`
+	// Seen counts the rows the query gave, Kept those kept.
+	Seen int64 `json:"seen"`
+	Kept int64 `json:"kept"`
+	// Groups estimates the different ids (Who) and GroupsKept those kept,
+	// for "whole"; From is the earliest day kept, for "recent".
+	Groups     int64  `json:"groups,omitempty"`
+	GroupsKept int64  `json:"groups_kept,omitempty"`
+	Who        string `json:"who,omitempty"`
+	Answer     string `json:"answer,omitempty"`
+	From       string `json:"from,omitempty"`
+	// Capped says the query gave more rows than are even read.
+	Capped bool `json:"capped,omitempty"`
+}
+
+// sampleDoc keeps a dataset's sample in its jsonb column; nil is {}.
+func sampleDoc(s *DatasetSample) runtime.JSON {
+	if s == nil {
+		return runtime.JSON("{}")
+	}
+	b, _ := json.Marshal(s) // plain fields only, so it can't fail
+	return b
+}
+
+// sampleOf reads a dataset's sample back; {} is nil.
+func sampleOf(j runtime.JSON) *DatasetSample {
+	var s DatasetSample
+	if err := j.Unmarshal(&s); err != nil || s.Method == "" {
+		return nil
+	}
+	return &s
 }
 
 // FromHistory reports whether the dataset's rows are the examples of a
@@ -126,6 +168,11 @@ type Settings struct {
 	// rows to learn from as the most common one. The rows kept aside for
 	// scoring stay real.
 	Balance bool
+	// LearnAll teaches the model once more after it is scored, on every
+	// row, the ones kept aside for scoring too, so the model it makes
+	// learned from all of them. Its scores are still the ones on the rows
+	// kept aside, from before.
+	LearnAll bool
 	// Rules keep a boosted-tree model's answer going one way as a number
 	// column rises, as arch.FormatRules writes them; "" is none.
 	Rules string
@@ -281,6 +328,7 @@ func (s *Store) fromDataset(r dataset.Row) (Dataset, error) {
 		MadeFrom:     r.MadeFrom,
 		VersionOf:    r.VersionOf,
 		ForecastID:   r.ForecastID,
+		Sample:       sampleOf(r.Sample),
 	}, nil
 }
 
@@ -335,6 +383,7 @@ func (s *Store) CreateDataset(ctx context.Context, d Dataset, csv []byte) (Datas
 	n.SetMadeFrom(d.MadeFrom)
 	n.SetVersionOf(d.VersionOf)
 	n.SetForecastID(d.ForecastID)
+	n.SetSample(sampleDoc(d.Sample))
 	if _, err := n.Insert(ctx, s.ex); err != nil {
 		os.Remove(s.datasetFile(d))
 		return Dataset{}, fmt.Errorf("store: insert dataset: %w", err)
@@ -359,6 +408,7 @@ func (s *Store) RefreshDataset(ctx context.Context, d Dataset, csv []byte) (Data
 	m.SetColumns(doc(d.Columns))
 	m.SetNumberTarget(d.NumberTarget)
 	m.SetSkipped(d.Skipped)
+	m.SetSample(sampleDoc(d.Sample))
 	if err := m.Update(ctx, s.ex); err != nil && !errors.Is(err, runtime.ErrNoRow) {
 		return Dataset{}, fmt.Errorf("store: refresh dataset: %w", err)
 	}
@@ -408,6 +458,7 @@ func (s *Store) NewDatasetVersion(ctx context.Context, d Dataset) (Dataset, erro
 	n.SetSkipped(v.Skipped)
 	n.SetVersionOf(v.VersionOf)
 	n.SetForecastID(v.ForecastID)
+	n.SetSample(sampleDoc(v.Sample))
 	// A version keeps no connection: it is never read again.
 	v.Driver, v.DSN, v.ConnectionID, v.Query = "", "", "", ""
 	if _, err := n.Insert(ctx, s.ex); err != nil {
@@ -586,6 +637,7 @@ func fromJob(r trainingjob.Row) Job {
 			HoldOut:      r.HoldOut,
 			Layers:       r.Layers,
 			Balance:      r.Balance,
+			LearnAll:     r.LearnAll,
 			Rules:        r.Rules,
 			Also:         r.Also,
 			Groups:       int(r.Groups),
@@ -650,6 +702,7 @@ func (s *Store) CreateJob(ctx context.Context, j Job) (Job, error) {
 	n.SetHoldOut(j.Settings.HoldOut)
 	n.SetLayers(j.Settings.Layers)
 	n.SetBalance(j.Settings.Balance)
+	n.SetLearnAll(j.Settings.LearnAll)
 	n.SetRules(j.Settings.Rules)
 	n.SetAlso(j.Settings.Also)
 	n.SetGroups(int64(j.Settings.Groups))

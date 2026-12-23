@@ -225,6 +225,10 @@ function Found({ f }: { f: VisitForecast }) {
           {found.promoList > 0 && found.promosSoon > 0 && <List.Item>{found.promosSoon === 1 ? t("1 promo runs in the coming 4 weeks.") : t("{n} promos run in the coming 4 weeks.", { n: found.promosSoon })}</List.Item>}
           {found.promoLift > 0 && <List.Item>{t("During promos, customers order about {x} times their usual amount.", { x: found.promoLift.toLocaleString() })}</List.Item>}
           {found.promoList === 0 && found.promoNames > 0 && <List.Item>{t("The orders name {n} promos. Add a promo list with start and end dates, and the forecast learns from them too.", { n: found.promoNames.toLocaleString() })}</List.Item>}
+          {found.sampleSeen > 0n && <List.Item>{found.sampleFrom
+            ? t("The queries gave {seen} rows, more than a forecast learns from at once, so it keeps the newest {kept}, from {from} on, for every customer.", { seen: found.sampleSeen.toLocaleString(), kept: found.sampleKept.toLocaleString(), from: found.sampleFrom })
+            : t("The queries gave {seen} rows, more than a forecast learns from at once, so it keeps {kept} of them.", { seen: found.sampleSeen.toLocaleString(), kept: found.sampleKept.toLocaleString() })}
+            {found.sampleCapped && <>{" "}{t("A query gave more rows than mimir reads, so it stopped reading early. Narrow the query to the months you need.")}</>}</List.Item>}
           {found.skipped > 0 && <List.Item>{t("{n} rows couldn't be read (no customer or no date) and were left out.", { n: found.skipped.toLocaleString() })}</List.Item>}
           {!f.daysOff && <List.Item>{t("Add days off, such as holidays and leave, and the forecast learns what the days around them do; plans leave them out.")}</List.Item>}
         </List>

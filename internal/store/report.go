@@ -41,6 +41,22 @@ type Report struct {
 	// Left counts rows left out so the run fit the memory it could use
 	// (see Settings.Budget).
 	Left int `json:"left,omitempty"`
+	// What it learned from, beside Left: Skipped counts the dataset's rows
+	// with no answer, Benchmark those a benchmark of the dataset tests on,
+	// which no model learns from; TaughtRows the real rows in the share it
+	// learned from, and HeldBack those of them boosting kept back to know
+	// when to stop adding trees. QuerySeen and QueryKept are set when the
+	// dataset kept only QueryKept of the QuerySeen rows its query gave.
+	Skipped    int64 `json:"skipped,omitempty"`
+	Benchmark  int   `json:"benchmark,omitempty"`
+	TaughtRows int   `json:"taught_rows,omitempty"`
+	HeldBack   int   `json:"held_back,omitempty"`
+	QuerySeen  int64 `json:"query_seen,omitempty"`
+	QueryKept  int64 `json:"query_kept,omitempty"`
+	// LearnedAll says the model was taught once more after it was scored,
+	// from every row, the ones kept aside too (Settings.LearnAll); its
+	// scores are from before, on the rows kept aside.
+	LearnedAll bool `json:"learned_all,omitempty"`
 	// Parts is how many workers each learned a model from a share of the
 	// rows, merged into this one; 0 when one learned it all.
 	Parts int `json:"parts,omitempty"`

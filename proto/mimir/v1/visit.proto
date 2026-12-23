@@ -813,6 +813,14 @@ message VisitForecastFindings {
   // was read to two months on, for everyone and for one salesperson, up
   // to 200: what a plan would keep clear.
   repeated DayOff days_off_coming = 34;
+  // sample_seen is set when the queries gave more orders and visits than
+  // are read at once: only the newest sample_kept of them were kept, of
+  // every customer, from sample_from (YYYY-MM-DD) on. sample_capped says
+  // a query gave more rows than are even read.
+  int64 sample_seen = 35;
+  int64 sample_kept = 36;
+  string sample_from = 37;
+  bool sample_capped = 38;
 }
 
 message CreateVisitForecastRequest {

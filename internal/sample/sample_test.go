@@ -317,3 +317,18 @@ func TestAlign(t *testing.T) {
 		t.Errorf("kept %d/%d and %d", a.Report.Kept, len(a.Result.Rows), len(b.Result.Rows))
 	}
 }
+
+// TestNewest keeps the newest rows of every id when asked, however many
+// ids there are, where Whole would keep some ids' whole histories.
+func TestNewest(t *testing.T) {
+	rows := orders(5000)
+	got, r := run([]string{"customer_id", "order_date", "amount"}, Plan{Max: 20_000, Who: "customer_id", When: "order_date", Newest: true}, rows)
+	if r.Method != Recent || len(got) != 20_000 || r.From == "" {
+		t.Fatalf("method %s, kept %d, from %q", r.Method, len(got), r.From)
+	}
+	for _, row := range got {
+		if d, _ := time.Parse(time.DateOnly, row[1]); d.Format(time.DateOnly) < r.From {
+			t.Fatalf("kept %s, before %s", row[1], r.From)
+		}
+	}
+}
