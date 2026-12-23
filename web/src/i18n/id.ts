@@ -6364,7 +6364,6 @@ export const id: Record<string, string> = {
   "The rows need these columns: {columns}.": "Barisnya harus punya kolom ini: {columns}.",
   "It learns from scratch on the new rows and makes a new model. Until that is ready, the model now keeps answering; then solutions switch to the new one by themselves. An app that asks this model by its own id must be given the new id.": "Model belajar dari nol dari baris yang baru dan menjadi model baru. Sebelum model baru siap, model yang sekarang tetap menjawab; setelah itu solusi beralih sendiri ke model baru. Aplikasi yang memakai ID model ini secara langsung harus diberi ID yang baru.",
   "It learns from scratch on the new rows. Plans keep using the models it has now until the new ones are ready.": "Belajar dari nol dari baris yang baru. Rencana tetap memakai model yang sekarang sampai yang baru siap.",
-  "A newer model with this name was taught since, and solutions use that one. Its queries are changed there.": "Setelah model ini, ada model baru dengan nama yang sama, dan solusi memakai yang baru itu. Kuerinya diubah di sana.",
   "Open the newest model": "Buka model terbaru",
   // routes/_app/training/index.tsx (one row per model)
   "Each model once, with when it learns again and every run it has had.": "Setiap model sekali saja, dengan kapan model belajar lagi dan semua pelatihannya.",
@@ -6459,4 +6458,8 @@ export const id: Record<string, string> = {
   "yes or no, ya or tidak, 1 or 0, true or false": "ya atau tidak, yes atau no, 1 atau 0, true atau false",
   "a day or a time, like 2024-07-02 or 31/12/2024": "hari atau waktu, seperti 2024-07-02 atau 31/12/2024",
   "The average of a yes or no column is the share of yes: 0.25 is 1 in 4.": "Rata-rata kolom ya atau tidak adalah porsi jawaban ya: 0,25 berarti 1 dari 4.",
+  "The history that taught this model was deleted, and its queries went with it. The model still answers, but it can't learn again. To use a new query, build the model again, then pick the new one in your solutions.": "Riwayat yang mengajari model ini sudah dihapus, dan kuerinya ikut terhapus. Model ini masih menjawab, tetapi tidak bisa belajar lagi. Untuk memakai kueri baru, buat lagi modelnya, lalu pilih yang baru di solusi Anda.",
+  "The orders or forecast that taught this model were deleted, and their queries went with them. The model still answers, but it can't learn again.": "Pesanan atau prakiraan yang mengajari model ini sudah dihapus, dan kuerinya ikut terhapus. Model ini masih menjawab, tetapi tidak bisa belajar lagi.",
+  "Build it again": "Buat lagi",
+  "This is an older model. It was taught again since, and solutions that ask through its history or orders use the newest one.": "Ini model lama. Setelah itu model diajari lagi, dan solusi yang bertanya lewat riwayat atau pesanannya memakai yang terbaru.",
 };

@@ -31,13 +31,17 @@ function tableName(q: ForecastQuery): string {
 
 // ForecastQueries is the card for a model taught from a history or from
 // orders, or an order forecast: the queries it reads its rows by, and a
-// way to change each when it was wrong. home links to its own page, for
-// when the card shows on a model's page.
-export function ForecastQueries({ f, canWrite, home = false }: { f: VisitForecast; canWrite: boolean; home?: boolean }) {
+// way to change each when it was wrong. modelId is the model whose
+// page the card is on, which links to its own page, and to the model in
+// use when this one was taught before it.
+export function ForecastQueries({ f, canWrite, modelId = "" }: { f: VisitForecast; canWrite: boolean; modelId?: string }) {
   const [changing, setChanging] = useState<ForecastQuery>();
   const busy = forecastTeaching(f);
   const database = f.source === "database";
-  const link = home && <Link to="/visits/forecasts/$id" params={{ id: f.id }}>{t("Open its settings")}</Link>;
+  // Each teaching makes a new model; the one in use is the newest.
+  const newest = f.chanceModelId || f.amountModelId;
+  const older = modelId !== "" && newest !== "" && modelId !== f.chanceModelId && modelId !== f.amountModelId;
+  const link = modelId !== "" && <Link to="/visits/forecasts/$id" params={{ id: f.id }}>{t("Open its settings")}</Link>;
   return (
     <Card withBorder padding="lg">
       <Text fw={700} mb={4}>{t("Where it learns from")}</Text>
@@ -53,6 +57,12 @@ export function ForecastQueries({ f, canWrite, home = false }: { f: VisitForecas
               : t("{n} database queries. They are run again each time it learns.", { n: f.queries.length })}{" "}
         {link}
       </Text>
+      {older && (
+        <Text size="sm" mt="xs">
+          {t("This is an older model. It was taught again since, and solutions that ask through its history or orders use the newest one.")}{" "}
+          <Link to="/models/$id" params={{ id: newest }}>{t("Open the newest model")}</Link>
+        </Text>
+      )}
       {f.queries.length > 0 && (
         <Stack gap="lg" mt="md">
           {f.queries.map((q) => (
