@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Recommendations say why they came out empty
+
+A recommendation from similar customers could finish with no rows and
+no reason. It now says why, on the result and the preview:
+
+- **The list of who bought what has no column to match on.** When
+  *Share the same* is, say, country, but the order lines have no country,
+  each customer was only compared with the other customers in the
+  solution's own rows, so one customer on its own got nothing. It now
+  says to add the column to that list or stop matching on it.
+- **Nobody got a recommendation**, and how many customers had no one
+  like them to compare with, already had everything the others have, or
+  got nothing because no item reached the *at least % have it* share.
+
 ### Say what a worker does when you add it
 
 **Add a worker** now asks **What should it do?**: *Teaches and answers*,

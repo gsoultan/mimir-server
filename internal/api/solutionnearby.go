@@ -441,6 +441,10 @@ func (sh *shape) recommendSimilar(next rowSource) (shaped, error) {
 	usual := make([]float64, len(itemNames))
 	var touched, near []int
 	var out [][]string
+	// Why ids got nothing new, for people: nobody like them to compare
+	// with, they have all the others have, or none of it is had by
+	// enough of them.
+	var lonely, hasAll, tooFew int
 	for n, a := range asks {
 		alike := func(u int) bool {
 			return u != a.self && (fs.same < 0 || a.same < 0 || ones[u].same == a.same)
@@ -550,8 +554,15 @@ func (sh *shape) recommendSimilar(next rowSource) (shaped, error) {
 		slices.SortFunc(touched, func(x, y int) int {
 			return cmp.Or(cmp.Compare(with[y], with[x]), cmp.Compare(usual[y], usual[x]), strings.Compare(itemNames[x], itemNames[y]))
 		})
+		switch {
+		case len(near) == 0:
+			lonely++
+		case len(touched) == 0:
+			hasAll++
+		}
 		if m := sh.r.MinShare; m > 0 {
 			// Only what at least m percent of them have: 8 of 10 is 80.
+			before := len(touched)
 			touched = slices.DeleteFunc(touched, func(i int) bool {
 				if with[i]*100 < m*len(near) {
 					with[i], amounts[i] = 0, amounts[i][:0]
@@ -559,6 +570,9 @@ func (sh *shape) recommendSimilar(next rowSource) (shaped, error) {
 				}
 				return false
 			})
+			if before > 0 && len(touched) == 0 {
+				tooFew++
+			}
 		}
 		for _, i := range touched[:min(len(touched), sh.r.Top)] {
 			rank++
@@ -583,7 +597,46 @@ func (sh *shape) recommendSimilar(next rowSource) (shaped, error) {
 			with[i], amounts[i] = 0, amounts[i][:0]
 		}
 	}
+	if w := sh.similarWarnings(len(asks), len(out), lonely, hasAll, tooFew); len(w) > 0 {
+		notes["warnings"] = w
+	}
 	return shaped{header: header, rows: sliceRows(out), key: 0, notes: notesOrNil(notes)}, nil
+}
+
+// similarWarnings says, for people, why ids got no recommendation from
+// similar ones: of asked ids, got rows came out; lonely had nobody like
+// them to compare with, hasAll already have all the others have, and
+// tooFew had nothing enough of them have.
+func (sh *shape) similarWarnings(asked, got, lonely, hasAll, tooFew int) []string {
+	fs, cols := sh.similar, sh.plan.columns
+	l := fs.list
+	var w []string
+	if fs.same >= 0 && fs.listSame < 0 {
+		// Only the ids among the rows say what they are, so everyone
+		// else in the list is never alike.
+		w = append(w, fmt.Sprintf("%s has no %s column, so each row is only compared with the other rows here, not with everyone in %s. Add %s to %s, or stop matching on it.",
+			l.name, cols[fs.same], l.name, cols[fs.same], l.name))
+	}
+	if asked == 0 {
+		return append(w, fmt.Sprintf("No row has a %s, so there was no one to recommend for.", cols[sh.key]))
+	}
+	if got == 0 {
+		w = append(w, "Nobody got a recommendation.")
+	}
+	if lonely > 0 {
+		what := "else in " + l.name
+		if fs.same >= 0 {
+			what = fmt.Sprintf("with the same %s in %s", cols[fs.same], l.name)
+		}
+		w = append(w, fmt.Sprintf("%d of %d had no one %s to compare with.", lonely, asked, what))
+	}
+	if hasAll > 0 {
+		w = append(w, fmt.Sprintf("%d of %d already have everything the ones like them have.", hasAll, asked))
+	}
+	if tooFew > 0 {
+		w = append(w, fmt.Sprintf("%d of %d got nothing because no item is had by at least %d%% of the ones like them. Try a lower share.", tooFew, asked, sh.r.MinShare))
+	}
+	return w
 }
 
 // placeCount counts places read, and those that only make sense with
