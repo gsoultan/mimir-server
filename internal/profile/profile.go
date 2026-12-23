@@ -9,6 +9,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"io"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"regexp"
@@ -308,8 +309,19 @@ func top(counts map[string]int64, n int) []*mimirv1.ValueCount {
 	return out
 }
 
+// maxCodes is the most values on each side taken for codes for "no
+// value": a system has one or a few, not dozens.
+const maxCodes = 3
+
+// nines matches the numbers people write for "no value": 999, -9999.
+var nines = regexp.MustCompile(`^-?999+$`)
+
 // codes finds values that look like codes for "no value": common (at
-// least 3 rows) and far beyond the rest, as -999 among temperatures.
+// least 3 rows), far beyond the middle half, and alone out there, as -999
+// among temperatures. Prices with a long tail also have common values far
+// from the middle, such as a product sold ten times for 1,999, but with
+// others around and beyond them; those are real, unless they are all
+// nines.
 func (c *column) codes() map[float64]bool {
 	if len(c.nums) < 20 {
 		return nil
@@ -322,13 +334,33 @@ func (c *column) codes() map[float64]bool {
 		return nil
 	}
 	out := map[float64]bool{}
+	rows := map[float64]int64{}
 	for v, n := range c.counts {
-		f, ok := number(v)
-		if !ok || n < 3 {
-			continue
+		if f, ok := number(v); ok {
+			rows[f] += int64(n)
 		}
-		if f < q1-10*iqr || f > q3+10*iqr {
+	}
+	for _, f := range s {
+		rows[f] += 0 // seen, though past the values counted
+	}
+	values := slices.Sorted(maps.Keys(rows))
+	far := func(f float64) bool { return rows[f] >= 3 && (f < q1-10*iqr || f > q3+10*iqr) }
+	for _, f := range values {
+		if far(f) && nines.MatchString(strconv.FormatFloat(f, 'f', -1, 64)) {
 			out[f] = true
+		}
+	}
+	// From each end inwards: a code is farther from the next value than
+	// the rest are from each other.
+	lo, hi := 0, len(values)-1
+	for range maxCodes {
+		if hi-lo >= 2 && far(values[hi]) && values[hi]-values[hi-1] > values[hi-1]-values[lo] {
+			out[values[hi]] = true
+			hi--
+		}
+		if hi-lo >= 2 && far(values[lo]) && values[lo+1]-values[lo] > values[hi]-values[lo+1] {
+			out[values[lo]] = true
+			lo++
 		}
 	}
 	return out

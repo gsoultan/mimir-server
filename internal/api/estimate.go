@@ -224,6 +224,8 @@ func (s *Service) EstimateJob(ctx context.Context, req *connect.Request[mimirv1.
 		names[w.ID] = w.Name
 		switch {
 		case w.Name == "" || w.Name == cloudName:
+		case w.Tasks == "serve":
+			// It only answers, so a run never goes to it.
 		case slices.Contains(rented, w.ID):
 			// The rented machines past the first are guessed as one GPU.
 		default:

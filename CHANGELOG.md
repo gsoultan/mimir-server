@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Models taught on a worker answer from tables with text
+
+A model taught on a worker from a table with a text column could not
+answer: every question came back with "Send 1151 numbers; got 255". The
+server and the worker did not tell each other how wide the text was. They
+do now, and models already taught that way answer again without teaching
+them anew. Update the workers along with the server.
+
+### Smaller fixes to data checks
+
+- An order number that repeats on each of the order's lines is read as an
+  ID, not as text, when it is a UUID.
+- **Profile** no longer calls dear things' prices "a code for no value".
+  A value is one only when it is all nines, or stands alone far from the
+  rest.
+- A worker that only answers is no longer offered a guess of how long
+  teaching on it would take.
+- **Use from your app** shows a date in a date column's example.
+
 ### History models keep a network when it does better
 
 A model made **From a history** now teaches boosted trees and a neural

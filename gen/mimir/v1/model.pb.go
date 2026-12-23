@@ -4799,7 +4799,10 @@ type Column struct {
 	Reads string `protobuf:"bytes,7,opt,name=reads,proto3" json:"reads,omitempty"`
 	// blank is set on a number or yes-or-no column with empty cells: that a
 	// cell is empty is one more thing the model reads.
-	Blank         bool `protobuf:"varint,8,opt,name=blank,proto3" json:"blank,omitempty"`
+	Blank bool `protobuf:"varint,8,opt,name=blank,proto3" json:"blank,omitempty"`
+	// dims is how many numbers a text column becomes. 0 is a column read
+	// before this was kept: it becomes 128.
+	Dims          int32 `protobuf:"varint,9,opt,name=dims,proto3" json:"dims,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4888,6 +4891,13 @@ func (x *Column) GetBlank() bool {
 		return x.Blank
 	}
 	return false
+}
+
+func (x *Column) GetDims() int32 {
+	if x != nil {
+		return x.Dims
+	}
+	return 0
 }
 
 // Model is a trained model stored on the server.
@@ -7603,7 +7613,7 @@ const file_mimir_v1_model_proto_rawDesc = "" +
 	"\x06splits\x18\x13 \x01(\bR\x06splits\x12\x1d\n" +
 	"\n" +
 	"split_rows\x18\x14 \x01(\x05R\tsplitRows\x12\x16\n" +
-	"\x06shares\x18\x15 \x01(\bR\x06shares\"\xac\x01\n" +
+	"\x06shares\x18\x15 \x01(\bR\x06shares\"\xc0\x01\n" +
 	"\x06Column\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
@@ -7612,7 +7622,8 @@ const file_mimir_v1_model_proto_rawDesc = "" +
 	"\x03min\x18\x05 \x01(\x01R\x03min\x12\x10\n" +
 	"\x03max\x18\x06 \x01(\x01R\x03max\x12\x14\n" +
 	"\x05reads\x18\a \x01(\tR\x05reads\x12\x14\n" +
-	"\x05blank\x18\b \x01(\bR\x05blank\"\xdb\a\n" +
+	"\x05blank\x18\b \x01(\bR\x05blank\x12\x12\n" +
+	"\x04dims\x18\t \x01(\x05R\x04dims\"\xdb\a\n" +
 	"\x05Model\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +

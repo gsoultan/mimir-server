@@ -869,6 +869,9 @@ message Column {
   // blank is set on a number or yes-or-no column with empty cells: that a
   // cell is empty is one more thing the model reads.
   bool blank = 8;
+  // dims is how many numbers a text column becomes. 0 is a column read
+  // before this was kept: it becomes 128.
+  int32 dims = 9;
 }
 
 // ModelStatus says whether a model can answer.

@@ -112,6 +112,32 @@ type Column struct {
 	Dims int `json:"dims,omitempty"`
 }
 
+// Sized returns cols with the width of a text column that lost it worked
+// out from features, the names of the numbers the model reads. Workers
+// used to send columns back without it, so a model taught on one was
+// asked with too few numbers. cols itself is left alone.
+func Sized(cols []Column, features []string) []Column {
+	out := cols
+	for i, c := range cols {
+		if c.Kind != Text || c.Dims > 0 {
+			continue
+		}
+		n := 0
+		for _, f := range features {
+			if rest, ok := strings.CutPrefix(f, c.Name+"#"); ok && rest == strconv.Itoa(n) {
+				n++
+			}
+		}
+		if n > TextDims {
+			if &out[0] == &cols[0] {
+				out = slices.Clone(cols)
+			}
+			out[i].Dims = n
+		}
+	}
+	return out
+}
+
 // textDims is how many numbers text column c becomes.
 func (c Column) textDims() int {
 	if c.Dims > 0 {
@@ -706,7 +732,11 @@ func (c *detected) likelyID() bool {
 	if c.firsts == nil || c.idCells < minIDCells || c.filled < minIDCells {
 		return false
 	}
-	if float64(len(c.firsts)) < 0.98*float64(c.idCells) || c.looked > 0 && c.dates*10 >= c.looked*9 {
+	distinct := 0.98
+	if c.uuids*10 >= c.idCells*9 {
+		distinct = 0.5 // an order's id repeats on each of its lines, and is no more to read for it
+	}
+	if float64(len(c.firsts)) < distinct*float64(c.idCells) || c.looked > 0 && c.dates*10 >= c.looked*9 {
 		return false // repeats, or times: every row's own moment, still worth learning from
 	}
 	most := 0.9 * float64(c.idCells)

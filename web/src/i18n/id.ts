@@ -285,6 +285,7 @@ export const id: Record<string, string> = {
   "The answer column is": "Kolom jawabannya adalah",
   "What it learns to find.": "Yang dipelajarinya untuk ditemukan.",
   "Download the list": "Unduh daftarnya",
+  "an ID, to tell rows apart": "sebuah ID, untuk membedakan baris",
   "an ID, different in every row": "sebuah ID, berbeda di setiap baris",
   "yes or no": "ya atau tidak",
   "always the same": "selalu sama",

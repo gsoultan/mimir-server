@@ -450,7 +450,7 @@ func fromModel(r model.Row) Model {
 		JobID:        r.JobID,
 		TeamID:       r.TeamID.V,
 		WorkerID:     r.WorkerID,
-		Columns:      fromDoc[schema.Column](r.Columns),
+		Columns:      schema.Sized(fromDoc[schema.Column](r.Columns), fromStrs(r.Features)),
 		Language:     Language{Instructions: r.Instructions, Temperature: r.Temperature, MaxTokens: int(r.MaxTokens)},
 		OnDevice:     r.OnDevice,
 		VersionID:    r.VersionID,

@@ -1023,7 +1023,7 @@ func toProto(m store.Model) *mimirv1.Model {
 func columnsProto(cols []schema.Column) []*mimirv1.Column {
 	out := make([]*mimirv1.Column, len(cols))
 	for i, c := range cols {
-		out[i] = &mimirv1.Column{Name: c.Name, Kind: string(c.Kind), Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max, Reads: string(c.Reads), Blank: c.Blank}
+		out[i] = &mimirv1.Column{Name: c.Name, Kind: string(c.Kind), Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max, Reads: string(c.Reads), Blank: c.Blank, Dims: int32(c.Dims)}
 	}
 	return out
 }
