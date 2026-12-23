@@ -1278,8 +1278,12 @@ func (x *ListWorkersResponse) GetSecureJoin() bool {
 }
 
 type CreateWorkerRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// tasks is what the new worker takes, as SetWorkerTasks: "all",
+	// "train" (training runs only) or "serve" (predictions only). Empty
+	// leaves it to the -tasks flag the worker is started with.
+	Tasks         string `protobuf:"bytes,2,opt,name=tasks,proto3" json:"tasks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1317,6 +1321,13 @@ func (*CreateWorkerRequest) Descriptor() ([]byte, []int) {
 func (x *CreateWorkerRequest) GetName() string {
 	if x != nil {
 		return x.Name
+	}
+	return ""
+}
+
+func (x *CreateWorkerRequest) GetTasks() string {
+	if x != nil {
+		return x.Tasks
 	}
 	return ""
 }
@@ -4216,9 +4227,10 @@ const file_mimir_v1_worker_proto_rawDesc = "" +
 	"\x13ListWorkersResponse\x12*\n" +
 	"\aworkers\x18\x01 \x03(\v2\x10.mimir.v1.WorkerR\aworkers\x12\x1f\n" +
 	"\vsecure_join\x18\x02 \x01(\bR\n" +
-	"secureJoin\")\n" +
+	"secureJoin\"?\n" +
 	"\x13CreateWorkerRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"V\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05tasks\x18\x02 \x01(\tR\x05tasks\"V\n" +
 	"\x14CreateWorkerResponse\x12(\n" +
 	"\x06worker\x18\x01 \x01(\v2\x10.mimir.v1.WorkerR\x06worker\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\"%\n" +

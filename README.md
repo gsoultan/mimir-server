@@ -1324,7 +1324,7 @@ other, give each worker a job with `-tasks` (or `$MIMIR_WORKER_TASKS`):
   predictions, and a model it trains is left on *Automatic*, so the
   serving workers answer it. Its page says **Teaches only**.
 - `-tasks serve` answers predictions only. The console sends it no runs,
-  and the teach wizard won't offer it. Its page says **Runs only**.
+  and the teach wizard won't offer it. Its page says **Answers only**.
 
 ```sh
 # on the GPU box
@@ -1341,9 +1341,12 @@ provider also offers machines with 4 or 8 GPUs, which train a run on all
 of them at once (see below). See
 [Training on a rented GPU](docs/deploy.md#training-on-a-rented-gpu).
 
-You can also decide this from the console: each worker's page under
-**Settings → Workers** has a **What it takes** choice (*As started*,
-*Runs and teaches*, *Teaches only*, *Answers only*) that applies at once
+You can also decide this from the console, with no flag on the machine.
+**Add a worker** asks **What should it do?** (*Teaches and answers*,
+*Teaches only* or *Answers only*), and the worker takes that as soon as
+it connects. Each worker's page under **Settings → Workers** has a
+**What it takes** choice (*As started*, *Teaches and answers*, *Teaches
+only*, *Answers only*) for changing it later, which applies at once
 to a connected worker. Told to teach only, the models placed on it go back
 to *Automatic*; told to answer only, the runs waiting for it do.
 

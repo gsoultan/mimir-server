@@ -488,6 +488,33 @@ func TestWorkerTasks(t *testing.T) {
 	}
 }
 
+// TestCreateWorkerTasks picks what a worker takes when adding it: the
+// choice holds before it connects and wins over the -tasks it starts
+// with.
+func TestCreateWorkerTasks(t *testing.T) {
+	srv := newServer(t)
+	ctx := context.Background()
+	own := owner(t, srv)
+	svc.Local, runner.Local = false, false
+
+	if _, err := own.workers.CreateWorker(ctx, connect.NewRequest(&mimirv1.CreateWorkerRequest{Name: "odd-box", Tasks: "sometimes"})); code(err) != connect.CodeInvalidArgument {
+		t.Fatalf("odd tasks: %v", err)
+	}
+	created, err := own.workers.CreateWorker(ctx, connect.NewRequest(&mimirv1.CreateWorkerRequest{Name: "gpu-box", Tasks: " Train "}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Msg.GetWorker().GetId()
+	ls, err := own.workers.ListWorkers(ctx, connect.NewRequest(&mimirv1.ListWorkersRequest{}))
+	if err != nil || len(ls.Msg.GetWorkers()) != 1 || ls.Msg.GetWorkers()[0].GetTasks() != "train" {
+		t.Fatalf("before it connects: %v, %v", ls, err)
+	}
+	runWorkerFor(t, srv.URL, created.Msg.GetToken(), t.TempDir(), worker.TasksAll)
+	if w := waitOnline(t, own, id, true); !w.GetTrainingOnly() || !w.GetTrains() || w.GetTasks() != "train" {
+		t.Fatalf("worker added to teach only reports %v", w)
+	}
+}
+
 // TestTrainHereSetting turns training on the console itself off from
 // Settings: a run nobody else can take waits, and runs again when it is
 // turned back on.

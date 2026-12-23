@@ -57,15 +57,19 @@ func (s *Service) CreateWorker(ctx context.Context, req *connect.Request[mimirv1
 	if err != nil {
 		return nil, err
 	}
+	tasks, err := workerTasks(req.Msg.GetTasks())
+	if err != nil {
+		return nil, err
+	}
 	token, hash, err := auth.NewToken(WorkerPrefix)
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
-	w, err := s.store.CreateWorker(ctx, store.Worker{Name: name, CreatedBy: p.Actor()}, hash)
+	w, err := s.store.CreateWorker(ctx, store.Worker{Name: name, CreatedBy: p.Actor(), Tasks: tasks}, hash)
 	if err != nil {
 		return nil, s.internal(ctx, err)
 	}
-	s.audit(ctx, p.Actor(), "worker.create", w.Name, "")
+	s.audit(ctx, p.Actor(), "worker.create", w.Name, map[string]string{"": "", "all": "takes predictions and training runs", "train": "takes training runs only", "serve": "takes predictions only"}[tasks])
 	return connect.NewResponse(&mimirv1.CreateWorkerResponse{Worker: workerProto(w), Token: s.joinToken(token)}), nil
 }
 

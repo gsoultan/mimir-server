@@ -121,6 +121,7 @@ func (s *Store) CreateWorker(ctx context.Context, w Worker, tokenHash string) (W
 	n.SetTokenHash(tokenHash)
 	n.SetCreatedBy(w.CreatedBy)
 	n.SetCreateTime(w.Created)
+	n.SetTasks(w.Tasks)
 	if _, err := n.Insert(ctx, s.ex); err != nil {
 		return Worker{}, fmt.Errorf("store: insert worker: %w", err)
 	}
