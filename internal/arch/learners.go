@@ -66,6 +66,9 @@ type Learner struct {
 	// mean of their weights. It returns the model and its shape, as Fit
 	// does. A Learner with Merge can be split between workers.
 	Merge func(mods []nn.Module, weights []float64) (nn.Module, string, error)
+	// HoldsBack says Fit keeps back some of the rows it is given, to know
+	// when to stop, as boosting does (see HeldBack).
+	HoldsBack bool
 	// SplitRows, when above 0, is the fewest rows a table needs before
 	// Merge splits it between workers, in place of the usual.
 	SplitRows int
@@ -106,6 +109,21 @@ func boostRows(n int, in Inputs) []tree.Option {
 		return nil
 	}
 	return []tree.Option{tree.Subsample(0.5)}
+}
+
+// HeldBack is about how many of rows rows Fit keeps back to know when to
+// stop, and so doesn't learn from; 0 for a learner that learns from all.
+func (l *Learner) HeldBack(rows int) int {
+	if l == nil || !l.HoldsBack || rows < 50 {
+		return 0
+	}
+	return min(max(int(math.Round(holdBack*float64(rows))), 1), rows-1)
+}
+
+// holdingBack marks l as one that keeps rows back (see HeldBack).
+func holdingBack(l *Learner) *Learner {
+	l.HoldsBack = true
+	return l
 }
 
 // boostValidation holds back some of d's rows to stop boosting once more
@@ -233,7 +251,7 @@ func merging(l *Learner, merge func([]nn.Module, []float64) (nn.Module, string, 
 	return l
 }
 
-var boosting = sharing(merging(withColumns(
+var boosting = holdingBack(sharing(merging(withColumns(
 	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
 		opts := []tree.Option{tree.Trees(boostTrees), tree.LearningRate(0.05), tree.MinLeaf(5)}
 		opts = append(opts, boostRows(d.Rows(), in)...)
@@ -257,14 +275,14 @@ var boosting = sharing(merging(withColumns(
 		}
 		s, err := shapeJSON(m.Shape())
 		return m.Module(), s, err
-	}, buildTree), mergeTrees))
+	}, buildTree), mergeTrees)))
 
 // xgboost learns boosted trees with XGBoost's own default settings, read
 // as XGBoost parameters: a learning rate of 0.3, trees 6 deep, an L2
 // penalty of 1 on leaf values and 255 bins a column. Early stopping on
 // held-back rows picks the number of trees, as XGBoost's
 // early_stopping_rounds does.
-var xgboost = sharing(merging(withColumns(
+var xgboost = holdingBack(sharing(merging(withColumns(
 	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
 		params := map[string]any{"objective": "reg:squarederror", "n_estimators": boostTrees}
 		switch {
@@ -290,14 +308,14 @@ var xgboost = sharing(merging(withColumns(
 		}
 		s, err := shapeJSON(m.Shape())
 		return m.Module(), s, err
-	}, buildTree), mergeTrees))
+	}, buildTree), mergeTrees)))
 
 // counts learns a number that is never below 0 and often 0, such as
 // orders a week or a claim's cost, with boosted trees on its log: Poisson
 // for whole numbers, Tweedie for amounts. A plain number model can
 // answer below 0 for such numbers, and is pulled about by the few large
 // ones.
-var counts = sharing(merging(withColumns(
+var counts = holdingBack(sharing(merging(withColumns(
 	func(ctx context.Context, d tabular.Data, task tabular.Task, classes int, in Inputs, progress func(int, int)) (nn.Module, string, error) {
 		whole, any := true, false
 		for _, y := range d.Y {
@@ -333,7 +351,7 @@ var counts = sharing(merging(withColumns(
 		}
 		s, err := shapeJSON(m.Shape())
 		return m.Module(), s, err
-	}, buildTree), mergeTrees))
+	}, buildTree), mergeTrees)))
 
 // countPower is the Tweedie power for amounts: midway between Poisson
 // counts and amounts that are never 0, which suits most.
@@ -462,6 +480,7 @@ var nearest = &Learner{
 		if err != nil {
 			return nil, "", err
 		}
+		keepOneHot(m)
 		if progress != nil {
 			progress(1, 1)
 		}
@@ -475,6 +494,30 @@ var nearest = &Learner{
 		}
 		return neighbors.NewModule(s), nil
 	},
+}
+
+// keepOneHot leaves a feature that holds only 0 and 1, such as one value
+// of a category, unscaled, as scikit-learn's usual pipeline does:
+// standardized, a rare category's 1 lies many deviations from its 0 and
+// swamps every other column in the distance, so neighbours would be
+// picked by rare values alone. Every other feature stays standardized.
+func keepOneHot(m *neighbors.Model) {
+	f, n := m.Features, len(m.Y)
+	for j := range f {
+		mean, std := float64(m.Mean[j]), float64(m.Std[j])
+		binary := true
+		for i := 0; i < n && binary; i++ {
+			v := float64(m.X[i*f+j])*std + mean
+			binary = math.Abs(v) < 1e-4 || math.Abs(v-1) < 1e-4
+		}
+		if !binary || std == 1 {
+			continue
+		}
+		for i := range n {
+			m.X[i*f+j] *= m.Std[j]
+		}
+		m.Std[j] = 1
+	}
 }
 
 var naiveBayes = &Learner{

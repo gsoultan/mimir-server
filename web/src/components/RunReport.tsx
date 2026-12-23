@@ -51,9 +51,10 @@ function Scores({ report: r }: { report: Report }) {
         : t("{n1} rows picked for scoring were exact copies of rows it learned from, so they weren't scored.", { n1: r.copies.toLocaleString() })}</Text>}
       {unsure(r) && <Text size="sm" c="dimmed">{t("Only {n1} examples were scored, so on new ones the score could be quite different. More rows, or keeping more of them aside, makes it surer.", { n1: r.examples.toLocaleString() })}</Text>}
       {r.parts > 1 && <Text size="sm" c="dimmed">{t("{n} workers shared this run. Each learned from its own share of the rows, and mimir combined what they learned into this one model.", { n: r.parts })}</Text>}
-      {r.left > 0n && <Text size="sm" c="dimmed">{t("It left out {n} rows so it fit this server's memory. Each answer kept its share of the rows it learned from.", { n: r.left.toLocaleString() })}</Text>}
+      {r.left > 0n && r.taughtRows === 0n && <Text size="sm" c="dimmed">{t("It left out {n} rows so it fit this server's memory. Each answer kept its share of the rows it learned from.", { n: r.left.toLocaleString() })}</Text>}
       {r.made > 0n && <Text size="sm" c="dimmed">{t("It also learned from {n1} made-up rows of the rarer answers. None of them were scored.", { n1: r.made.toLocaleString() })}</Text>}
       <ScoresCard report={r} />
+      {r.taughtRows > 0n && <RowsUsed r={r} />}
       {r.kind === "number" && r.points.length > 1 && <Scatter r={r} />}
       {(r.kind === "class" || r.kind === "ranked") && <Labels r={r} />}
       {r.kind === "boxes" && <Boxes r={r} />}
@@ -289,5 +290,36 @@ function Confusion({ r }: { r: Report }) {
         </table>
       </div>
     </div>
+  );
+}
+
+// RowsUsed says which rows the model learned from and which it didn't,
+// and why: the ones a query's sample, an empty answer, a benchmark, the
+// server's memory, scoring or boosting left out.
+function RowsUsed({ r }: { r: Report }) {
+  const n = (v: bigint | number) => v.toLocaleString();
+  const lines: [string, string][] = [];
+  if (r.querySeen > 0n) lines.push([n(r.querySeen - r.queryKept), t("left out of what the query gave, as it gave more than a model learns from at once")]);
+  if (r.skipped > 0n) lines.push([n(r.skipped), t("had no answer, so there was nothing to learn")]);
+  if (r.benchmark > 0n) lines.push([n(r.benchmark), t("are what a benchmark of these examples tests on, which no model learns from")]);
+  if (r.left > 0n) lines.push([n(r.left), t("were left out so it fit this server's memory, each answer keeping its share")]);
+  const aside = r.examples + r.copies;
+  if (!r.onTraining && aside > 0n && !r.learnedAll) lines.push([n(aside), t("were kept aside to score it")]);
+  if (r.heldBack > 0n) lines.push([n(r.heldBack), t("were kept back while the trees grew, to know when more trees stopped helping")]);
+  const learned = r.taughtRows - r.heldBack;
+  return (
+    <Stack gap={6} p="md" style={{ background: "var(--mantine-color-default-hover)", borderRadius: 12 }}>
+      <Text size="sm" fw={600}>{t("It learned from {n} rows", { n: n(learned) })}</Text>
+      {lines.length > 0 && <Text size="sm" c="dimmed">{t("Of the rows it was given:")}</Text>}
+      {lines.map(([k, v], i) => (
+        <Group key={i} gap="sm" wrap="nowrap" align="baseline">
+          <Text size="sm" fw={600} w={90} ta="right" className="shrink-0 tabular-nums">{k}</Text>
+          <Text size="sm" c="dimmed">{v}</Text>
+        </Group>
+      ))}
+      {r.learnedAll && <Text size="sm" c="dimmed">{t("After it was scored, it learned once more from every row, the ones kept aside too. The scores are from before that.")}</Text>}
+      {!r.learnedAll && !r.onTraining && <Text size="sm" c="dimmed">{t("To learn from the rows kept aside too, turn on Learn from every row at the end when you teach it.")}</Text>}
+      {(r.querySeen > 0n || r.left > 0n) && <Text size="sm" c="dimmed">{t("To fit more rows, leave out columns the model doesn't need.")}</Text>}
+    </Stack>
   );
 }

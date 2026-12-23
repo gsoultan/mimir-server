@@ -10,6 +10,52 @@ connects, so there's no `-tasks` flag to set on the machine, and the
 token dialog says what it will do. Worker cards show the choice too, and
 the cards and pages now use the same three names.
 
+### More accurate tables, networks and text
+
+Found by scoring every table model against XGBoost, LightGBM,
+scikit-learn, PyTorch and TensorFlow on public datasets, on rows none of
+them learned from.
+
+- **Nearest neighbours no longer let rare categories decide.** A
+  category column is a set of 0/1 columns; scaling them like numbers made
+  a rare category's column huge, so one mismatch outweighed every other
+  column. They are left as 0 and 1 now, as scikit-learn's usual recipe
+  does. On credit-g the AUC went from 0.70 to 0.81.
+- **A network keeps its best pass.** When a network starts to
+  overfit, the model kept is the one from the pass with the lowest loss
+  on the rows kept aside, not the last one. The chart still shows every
+  pass. On credit-g the table network's log loss went from 1.36 to 0.51.
+- **Text is read into 1,024 numbers per column instead of 128**, so
+  fewer words share a number (up to 2,048 across all text columns).
+  On the SMS spam set, accuracy rose from about 94-95% to about 97-98%.
+  Models taught before keep reading text the way they learned it.
+
+### Which rows a model learns from, said plainly
+
+Some rows were left out of training without a word. Now each one is
+counted, and two of them can be changed.
+
+- **Rows used, on every run.** A run's Scores tab says how many rows the
+  model learned from, and how many were left out and why: left out of a
+  big query's sample, no answer, kept for a benchmark, too many for the
+  server's memory, kept aside to score it, and the 10% boosted trees keep
+  back to know when to stop. Runs from before show it once taught again.
+- **Learn from every row at the end.** A new switch when teaching a
+  table model: once it is scored on the rows kept aside, it learns once
+  more from all of them, so none go unused. The scores stay the ones from
+  before. Not for runs split between workers.
+- **Datasets from a query say when they are a sample.** A query that
+  gives more rows than a model learns from at once keeps a sample, as
+  before; the dataset's page now says how many of how many and how they
+  were picked, and so does each refresh.
+- **Order forecasts no longer stop at the first 1,000,000 rows.** A
+  query that gave more kept the first million in whatever order the
+  database sent them, which could drop the newest orders. Now it keeps
+  the newest, of every customer, with the visits starting on the same
+  day, and the forecast's page says so.
+- store: datasets.sample and training_jobs.learn_all (storm migrations
+  0051 and 0052).
+
 ### Data is read the way people write it
 
 New data, from a file, a query or a bucket, is now put in plain form when

@@ -61,6 +61,9 @@ type TrainingJob struct {
 	// Balance makes up extra rows of rare answers to learn from, between
 	// real ones, as SMOTE does; the rows kept aside for scoring stay real.
 	Balance bool
+	// LearnAll teaches the model once more after it is scored, on every
+	// row, the ones kept aside for scoring too.
+	LearnAll bool
 	// Rules keep a boosted-tree model's answer going one way as a number
 	// column rises, as arch.FormatRules writes them; "" is none.
 	Rules string
@@ -124,6 +127,7 @@ func (j *TrainingJob) Schema(t *storm.Table) {
 	t.Col(&j.RunOn).Default("''")
 	t.Col(&j.Layers).Default("''").Immutable()
 	t.Col(&j.Balance).Default("false").Immutable()
+	t.Col(&j.LearnAll).Default("false").Immutable()
 	t.Col(&j.Rules).Default("''").Immutable()
 	t.Col(&j.Also).Default("''").Immutable()
 	t.Col(&j.Groups).Default("0").Immutable()

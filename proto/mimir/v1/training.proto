@@ -483,6 +483,11 @@ message Dataset {
   string version_of = 22;
   // versions counts the kept versions, on ListDatasets.
   int32 versions = 23;
+  // sample is set when the query gave more rows than a model learns from
+  // at once: which of them the dataset keeps and how they were picked.
+  // Only method, seen, kept, groups, groups_kept, who, answer, from and
+  // capped are set.
+  SampleReport sample = 24;
 }
 
 // DatasetUse is something that reads a dataset.
@@ -830,6 +835,10 @@ message TrainingSettings {
   // workers when that many are connected. Only for model types that can
   // be split (ArchitectureInfo.splits).
   int32 workers = 13;
+  // learn_all teaches the model once more after it is scored, on every
+  // row, the ones kept aside for scoring too. Its scores stay the ones on
+  // the rows kept aside. Tables only.
+  bool learn_all = 14;
 }
 
 // DayOff is a day, or days in a row, nobody works; or, with
@@ -1092,6 +1101,22 @@ message RunReport {
   // story is what the training page draws of a table run, step by step;
   // unset for other runs and runs from before it was kept.
   RunStory story = 59;
+  // What it learned from, beside left: skipped counts the dataset's rows
+  // with no answer, benchmark those a benchmark of the dataset tests on,
+  // which no model learns from; taught_rows the real rows in the share it
+  // learned from, and held_back those of them boosted trees kept back to
+  // know when to stop adding trees. query_seen and query_kept are set
+  // when the dataset kept only query_kept of the query_seen rows its
+  // query gave. 0 when unknown, as for runs before they were counted.
+  int64 skipped = 62;
+  int64 benchmark = 63;
+  int64 taught_rows = 64;
+  int64 held_back = 65;
+  int64 query_seen = 66;
+  int64 query_kept = 67;
+  // learned_all says the model was taught once more after it was scored,
+  // from every row, the ones kept aside too; its scores are from before.
+  bool learned_all = 68;
 }
 
 // RunStory is what the training page draws of a table run, from its own

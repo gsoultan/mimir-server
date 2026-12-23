@@ -53,6 +53,10 @@ type Dataset struct {
 	// examples this dataset holds, so it can be built again from that
 	// history; "" for everything else.
 	ForecastID string
+	// Sample is how the rows were picked when a query gave more than a
+	// model learns from at once, as jsonb (store.DatasetSample); {} when
+	// every row was kept.
+	Sample storm.JSON
 }
 
 // Aggregates: how many datasets each team has.
@@ -84,6 +88,7 @@ func (d *Dataset) Schema(t *storm.Table) {
 	t.Index(&d.VersionOf)
 	t.Col(&d.ForecastID).Default("''").NoIndex()
 	t.Index(&d.ForecastID)
+	t.Col(&d.Sample).Default("'{}'")
 	// A team's datasets, newest first; also the team key's index.
 	t.Col(&d.Team).NoIndex()
 	t.Index(&d.Team, storm.Desc(&d.CreateTime), storm.Desc(&d.ID))

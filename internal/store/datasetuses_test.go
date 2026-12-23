@@ -103,3 +103,41 @@ func TestDatasetUsesAndDeleteWithRuns(t *testing.T) {
 		t.Fatalf("delete unused = %d, %v", n, err)
 	}
 }
+
+// TestDatasetSampleAndLearnAll keeps how a dataset's rows were picked
+// from its query, through a refresh and into a version, and a run's
+// LearnAll setting.
+func TestDatasetSampleAndLearnAll(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	sm := &DatasetSample{Method: "stratified", Seen: 3_000_000, Kept: 1_000_000, Answer: "approved"}
+	d, err := s.CreateDataset(ctx, Dataset{Name: "loans", Kind: DatasetTable, Rows: 1, Features: []string{"a"}, Driver: "sqlite", Query: "SELECT 1", Sample: sm}, []byte("a,b\n1,2\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetDataset(ctx, d.ID)
+	if err != nil || got.Sample == nil || *got.Sample != *sm {
+		t.Fatalf("sample %+v, err %v", got.Sample, err)
+	}
+	v, err := s.NewDatasetVersion(ctx, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gv, err := s.GetDataset(ctx, v.ID); err != nil || gv.Sample == nil || gv.Sample.Seen != sm.Seen {
+		t.Fatalf("version sample %+v, err %v", gv.Sample, err)
+	}
+	got.Sample = nil
+	if _, err := s.RefreshDataset(ctx, got, []byte("a,b\n1,2\n")); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := s.GetDataset(ctx, d.ID); err != nil || again.Sample != nil {
+		t.Fatalf("after a refresh that kept every row: sample %+v, err %v", again.Sample, err)
+	}
+	j, err := s.CreateJob(ctx, Job{Name: "run", Architecture: "table-boost", DatasetID: d.ID, Settings: Settings{HoldOut: 0.2, LearnAll: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gj, err := s.GetJob(ctx, j.ID); err != nil || !gj.Settings.LearnAll {
+		t.Fatalf("settings %+v, err %v", gj.Settings, err)
+	}
+}
