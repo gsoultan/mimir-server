@@ -23,13 +23,13 @@ import (
 )
 
 // referenceText is the text encoding as first written, word by word.
-func referenceText(s string) []float32 {
-	out := make([]float32, TextDims)
+func referenceText(s string, dims int) []float32 {
+	out := make([]float32, dims)
 	words := Words(s)
 	for _, w := range words[:min(len(words), MaxWords)] {
 		h := fnv.New32a()
 		h.Write([]byte(w))
-		out[h.Sum32()%TextDims]++
+		out[h.Sum32()%uint32(dims)]++
 	}
 	var norm float64
 	for i, n := range out {
@@ -66,14 +66,16 @@ var texts = []string{
 
 func TestEncodeTextMatchesReference(t *testing.T) {
 	for _, s := range texts {
-		want := referenceText(s)
-		got := encodeText(nil, s)
-		if !slices.Equal(got, want) {
-			t.Errorf("encodeText(%q) differs from the reference encoding", s)
-		}
-		// Appended after other numbers, and the same.
-		if got := encodeText([]float32{1, 2}, s); !slices.Equal(got[2:], want) || got[0] != 1 || got[1] != 2 {
-			t.Errorf("encodeText(%q) appended wrongly", s)
+		for _, dims := range []int{TextDims, WideText} {
+			want := referenceText(s, dims)
+			got := encodeText(nil, s, dims)
+			if !slices.Equal(got, want) {
+				t.Errorf("encodeText(%q, %d) differs from the reference encoding", s, dims)
+			}
+			// Appended after other numbers, and the same.
+			if got := encodeText([]float32{1, 2}, s, dims); !slices.Equal(got[2:], want) || got[0] != 1 || got[1] != 2 {
+				t.Errorf("encodeText(%q, %d) appended wrongly", s, dims)
+			}
 		}
 		if got, want := CountWords(s), len(Words(s)); got != want {
 			t.Errorf("CountWords(%q) = %d, want %d", s, got, want)
@@ -199,6 +201,28 @@ func TestIDName(t *testing.T) {
 	}{{"id", true}, {"order_id", true}, {"customerId", true}, {"OrderID", true}, {"invoice_no", true}, {"UUID", true}, {"paid", false}, {"valid", false}, {"amount", false}, {"Grid", false}} {
 		if IDName(c.name) != c.want {
 			t.Errorf("IDName(%q) = %v", c.name, !c.want)
+		}
+	}
+}
+
+// TestTextColumnWidth checks that a text column found now becomes
+// WideText numbers, several share the budget, and one read before Dims
+// was kept still becomes TextDims, as the models made from it expect.
+func TestTextColumnWidth(t *testing.T) {
+	cols := Detect([]string{"note"}, [][]string{{"the parcel came late", "great service"}}, map[string]Kind{"note": Text})
+	if cols[0].Dims != WideText || cols[0].Width() != WideText || len(cols[0].Features()) != WideText {
+		t.Fatalf("a new text column: dims %d, width %d, want %d", cols[0].Dims, cols[0].Width(), WideText)
+	}
+	if got := EncodeRow(nil, cols, []string{"great service"}, nil); len(got) != WideText {
+		t.Fatalf("a new text column encodes %d numbers, want %d", len(got), WideText)
+	}
+	old := Column{Name: "note", Kind: Text}
+	if old.Width() != TextDims || len(EncodeRow(nil, []Column{old}, []string{"great service"}, nil)) != TextDims {
+		t.Fatalf("a text column read before Dims was kept must stay %d numbers", TextDims)
+	}
+	for n, want := range map[int]int{1: 1024, 2: 1024, 3: 512, 4: 512, 8: 256, 16: 128, 40: 128} {
+		if got := textDimsFor(n); got != want {
+			t.Errorf("textDimsFor(%d) = %d, want %d", n, got, want)
 		}
 	}
 }
