@@ -10,7 +10,7 @@ import type { DatasetFix, RowMatch } from "../api/gen/mimir/v1/training_pb";
 import { profileDataset } from "../api/queries";
 import { locale, t } from "../i18n";
 import { percent } from "../lib/format";
-import { number, short } from "../lib/report";
+import { number, short, span as spanOf } from "../lib/report";
 import { count } from "../lib/templates";
 import { SampleCard, sampled } from "./SampleCard";
 
@@ -605,7 +605,7 @@ function Seasons({ tp, w }: { tp: TimeProfile; w: number }) {
 }
 
 function linkLabel(l: AnswerLink, g: AnswerLink["groups"][number]) {
-  return l.range ? `${short(g.from)} – ${short(g.to)}` : g.label;
+  return l.range ? spanOf(g.from, g.to) : g.label;
 }
 
 function WithAnswer({ p }: { p: Profile }) {
