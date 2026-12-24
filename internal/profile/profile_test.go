@@ -2,6 +2,7 @@ package profile
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -240,5 +241,38 @@ func TestSaysHowItRead(t *testing.T) {
 		if f := find(p, code); f != nil {
 			t.Errorf("a clear file has %v", f)
 		}
+	}
+}
+
+func TestCodesAreNotDearThings(t *testing.T) {
+	codesOf := func(cells ...string) map[float64]bool {
+		c := &column{counts: map[string]int64{}}
+		add := func(v string, times int) {
+			f, _ := strconv.ParseFloat(v, 64)
+			c.counts[v] += int64(times)
+			for range times {
+				c.nums = append(c.nums, f)
+			}
+		}
+		for i := range 200 {
+			add(strconv.Itoa(20+i%60), 1)
+		}
+		for _, v := range cells {
+			add(v, 5)
+		}
+		return c.codes()
+	}
+	// A shop's dear products sell a few times each at the same price.
+	if got := codesOf("1199", "1349.99", "1999", "2200", "6735", "4799"); len(got) != 0 {
+		t.Errorf("real prices taken for codes: %v", got)
+	}
+	for _, v := range []string{"-999", "9999", "99999", "-1000000", "65535"} {
+		f, _ := strconv.ParseFloat(v, 64)
+		if got := codesOf(v); len(got) != 1 || !got[f] {
+			t.Errorf("codes with %s: %v", v, got)
+		}
+	}
+	if got := codesOf("-999", "9999", "1999", "2500"); len(got) != 2 {
+		t.Errorf("two codes among dear things: %v", got)
 	}
 }

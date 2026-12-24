@@ -146,6 +146,9 @@ func storyFamily(name, shape string) string {
 	if p, ok := arch.AutoPickOf(shape); ok {
 		return p.Family
 	}
+	if a, ok := arch.Lookup(name); ok && a.Rival != nil {
+		return "boost" // its trees; a network kept in their place has no story
+	}
 	return arch.FamilyOf(name)
 }
 

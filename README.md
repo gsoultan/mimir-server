@@ -393,7 +393,9 @@ with XGBoost's own default settings), random forests (`table-forest`,
 `number-forest`) and logistic and linear regression (`table-linear`,
 `number-linear`), support vector machines (`table-svm`, `number-svm`, on
 up to 10,000 rows), nearest neighbours (`table-knn`, `number-knn`) and
-naive Bayes (`table-bayes`). `table-auto` and `number-auto` try them all
+naive Bayes (`table-bayes`). `table-either` and `number-either` teach
+boosted trees and a network on the same rows and keep the one that does
+better on the rows kept aside, as models from a history do. `table-auto` and `number-auto` try them all
 with a range of settings, score each on rows held out by
 cross-validation, and keep the best (mimir's `automl` package); they are
 the default for tables.

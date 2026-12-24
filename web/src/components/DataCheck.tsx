@@ -161,7 +161,7 @@ export function DataCheck({ check, template, photos, sounds, onMatch, busy }: {
 // How the server reads a column, in plain words.
 function holds(c: Check["columns"][number], rows: bigint): string {
   const filled = rows - c.empty;
-  if (filled >= 20n && c.distinct >= (filled < 1001n ? filled : 1001n) && c.foundKind !== "number" && c.foundKind !== "date") return t("an ID, different in every row");
+  if (filled >= 20n && c.distinct >= (filled < 1001n ? filled : 1001n) && c.foundKind !== "number" && c.foundKind !== "date") return t("an ID, to tell rows apart");
   switch (c.foundKind) {
     case "number": return "numbers";
     case "yesno": return t("yes or no");

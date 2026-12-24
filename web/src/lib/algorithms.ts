@@ -3,7 +3,7 @@ import { t } from "../i18n";
 // The kinds of model a table can learn with, in plain words, for people
 // who don't know them: wherever the app names one, on a model's "How it
 // learns" card and when teaching.
-export type Family = "boost" | "forest" | "linear" | "svm" | "neighbors" | "bayes" | "stack";
+export type Family = "boost" | "forest" | "linear" | "svm" | "neighbors" | "bayes" | "network" | "stack";
 
 export type Kind = {
   name: string;
@@ -81,6 +81,15 @@ export function kind(f: string, number = false): Kind | undefined {
         bad: t("When columns say almost the same thing, so it counts the same clue twice."),
         color: "#c9a227",
       };
+    case "network":
+      return {
+        name: t("Neural network"),
+        idea: t("Layers of small calculators that adjust themselves a little after each example, until their answers match."),
+        like: t("Learning to throw darts: after each throw you adjust your aim a little."),
+        good: t("Answers that rise and fall smoothly with the numbers, like next month's sales with last month's."),
+        bad: t("Very few rows, or when you need to explain the answer."),
+        color: "var(--run-2)",
+      };
     case "stack":
       return {
         name: t("A mix of the best"),
@@ -104,6 +113,9 @@ export function familyOf(arch: string): Family | undefined {
 
 export const isAuto = (arch: string) => arch === "table-auto" || arch === "number-auto";
 
+// isEither is a type that keeps trees or a network, whichever did better.
+export const isEither = (arch: string) => arch === "table-either" || arch === "number-either";
+
 // idea is how the other kinds of model learn, in a sentence, with an
 // everyday comparison.
 export function idea(arch: string): { idea: string; like: string } | undefined {
@@ -111,6 +123,8 @@ export function idea(arch: string): { idea: string; like: string } | undefined {
   if (/-mlp$|^photo-table$/.test(arch)) return { idea: t("Layers of small calculators that adjust themselves a little after each example, until their answers match."), like: t("Learning to throw darts: after each throw you adjust your aim a little.") };
   if (/cnn$|^photo-(resnet|mobilenet)$/.test(arch)) return { idea: t("Looks at a photo in small patches, first finding edges, then shapes, then whole things."), like: t("Recognising a friend's face from the eyes, the nose and the smile together.") };
   switch (arch) {
+    case "table-either":
+    case "number-either": return { idea: t("It teaches boosted trees and a neural network on the same rows, and keeps the one that does better on rows neither learned from."), like: t("Asking two experts with different habits, and hiring the one who was right more often.") };
     case "number-counts": return { idea: t("Boosted decision trees made for counts and amounts that can't go below zero."), like: t("Guessing how many items a shop sells a day: never fewer than none, sometimes many more than usual.") };
     case "few-answers": return { idea: t("Learns from the rows that have answers, fills in the ones it's very sure of, and learns again."), like: t("A new employee who learns from a few labelled files, then sorts the obvious ones alone.") };
     case "rating-scale": return { idea: t("Like boosted trees, but it knows the answers are in order."), like: t("Guessing a film's star rating, where 4 is closer to 5 than to 1.") };

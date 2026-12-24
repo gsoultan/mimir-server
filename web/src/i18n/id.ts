@@ -285,6 +285,7 @@ export const id: Record<string, string> = {
   "The answer column is": "Kolom jawabannya adalah",
   "What it learns to find.": "Yang dipelajarinya untuk ditemukan.",
   "Download the list": "Unduh daftarnya",
+  "an ID, to tell rows apart": "sebuah ID, untuk membedakan baris",
   "an ID, different in every row": "sebuah ID, berbeda di setiap baris",
   "yes or no": "ya atau tidak",
   "always the same": "selalu sama",
@@ -6525,4 +6526,9 @@ export const id: Record<string, string> = {
   "Only the rows behind “{title}”": "Hanya baris di balik “{title}”",
   "Show every row": "Tampilkan semua baris",
   "No rows match any more.": "Sudah tidak ada baris yang cocok.",
+  "Neural network": "Jaringan saraf",
+  "Answers that rise and fall smoothly with the numbers, like next month's sales with last month's.": "Jawaban yang naik turun dengan mulus mengikuti angkanya, seperti penjualan bulan depan mengikuti bulan lalu.",
+  "Very few rows, or when you need to explain the answer.": "Baris sangat sedikit, atau jika Anda perlu menjelaskan jawabannya.",
+  "It teaches boosted trees and a neural network on the same rows, and keeps the one that does better on rows neither learned from.": "Model ini mengajari pohon boosting dan jaringan saraf dengan baris yang sama, lalu memakai yang hasilnya lebih baik pada baris yang belum dipelajari keduanya.",
+  "Asking two experts with different habits, and hiring the one who was right more often.": "Bertanya kepada dua ahli dengan kebiasaan berbeda, lalu mempekerjakan yang lebih sering benar.",
 };

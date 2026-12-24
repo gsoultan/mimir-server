@@ -88,7 +88,7 @@ func fromVersion(r modelversion.Row) Version {
 		InputShape: fromInt64s(r.InputShape),
 		Labels:     fromStrs(r.Labels),
 		Features:   fromStrs(r.Features),
-		Columns:    fromDoc[schema.Column](r.Columns),
+		Columns:    schema.Sized(fromDoc[schema.Column](r.Columns), fromStrs(r.Features)),
 		JobID:      r.JobID,
 		Accuracy:   r.Accuracy,
 		Note:       r.Note,

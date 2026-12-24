@@ -45,7 +45,10 @@ const (
 	// 0, never below it, and a few large ones shouldn't pull the rest
 	// about. Trees fit to the squared error give lapsed ids an amount
 	// their own chance says they won't spend.
-	historyAmountArch = "number-counts"
+	// A network is taught beside the trees and kept when it does better.
+	historyAmountArch = "number-either"
+	// historyChanceArch answers whether something happens, from a history.
+	historyChanceArch = "table-either"
 )
 
 // forecastFindings are a forecast's findings as kept: what the history

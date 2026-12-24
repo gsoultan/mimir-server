@@ -471,7 +471,7 @@ func columnNotes(c check, cc *mimirv1.ColumnCheck, tab *training.Table) bool {
 	switch {
 	case id:
 		c.note(info, fmt.Sprintf("%s looks like an ID.", cc.Found),
-			"It's different in every row, so it tells the model nothing about a new row. It does no harm; just don't expect it to help.")
+			"It only tells rows apart, so it tells the model nothing about a new row. It does no harm; just don't expect it to help.")
 	case cc.Distinct == 1 && cc.FoundKind != string(schema.Number):
 		c.note(info, fmt.Sprintf("%s is the same in every row.", cc.Found), "It tells the model nothing. It does no harm.")
 	case cc.TellsAnswer:

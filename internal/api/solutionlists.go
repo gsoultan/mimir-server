@@ -39,7 +39,7 @@ import (
 // Limits on a solution's other lists.
 const (
 	maxSolutionLists = 10
-	maxListRows      = 100_000
+	maxListRows      = 1_000_000 // two years of a shop's order lines are about 700,000
 )
 
 // extraList is another list as read for one run or try.

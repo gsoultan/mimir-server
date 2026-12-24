@@ -13,6 +13,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/gsoultan/mimir-server/internal/forecast"
 	"github.com/gsoultan/mimir-server/internal/history"
 	"github.com/gsoultan/mimir-server/internal/store"
+	"github.com/gsoultan/mimir-server/internal/training"
 )
 
 // A model from a history keeps its examples in one dataset of its own,
@@ -41,11 +43,23 @@ func historyRows(h *history.History) (store.Dataset, []byte, error) {
 	if err != nil {
 		return store.Dataset{}, nil, errors.New(capital(strings.TrimPrefix(err.Error(), "history: ")) + ".")
 	}
-	d, _, err := describeTable(ex.Table, h.Spec.AnswerColumn(), nil, nil, h.Spec.Known())
+	d, err := describeExamples(ex.Table, h.Spec)
 	if err != nil {
 		return store.Dataset{}, nil, errors.New(capital(err.Error()) + ".")
 	}
 	return d, ex.Table, nil
+}
+
+// describeExamples reads the examples of a history into a dataset row,
+// with the columns the model must not learn from marked as ids.
+func describeExamples(table []byte, spec history.Spec) (store.Dataset, error) {
+	t, err := training.ParseTable(bytes.NewReader(table), spec.AnswerColumn(), spec.Kinds(), spec.Known()...)
+	if err != nil {
+		return store.Dataset{}, badTable(err)
+	}
+	d := store.Dataset{Kind: store.DatasetTable}
+	t.Describe(&d)
+	return d, nil
 }
 
 // saveHistoryRows puts fresh examples (d, read from table) into fc's

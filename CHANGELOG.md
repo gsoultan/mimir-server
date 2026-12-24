@@ -30,6 +30,57 @@ them learned from.
   On the SMS spam set, accuracy rose from about 94-95% to about 97-98%.
   Models taught before keep reading text the way they learned it.
 
+### Models taught on a worker answer from tables with text
+
+A model taught on a worker from a table with a text column could not
+answer: every question came back with "Send 1151 numbers; got 255". The
+server and the worker did not tell each other how wide the text was. They
+do now, and models already taught that way answer again without teaching
+them anew. Update the workers along with the server.
+
+### Smaller fixes to data checks
+
+- An order number that repeats on each of the order's lines is read as an
+  ID, not as text, when it is a UUID.
+- **Profile** no longer calls dear things' prices "a code for no value".
+  A value is one only when it is all nines, or stands alone far from the
+  rest.
+- A worker that only answers is no longer offered a guess of how long
+  teaching on it would take.
+- **Use from your app** shows a date in a date column's example.
+
+### History models keep a network when it does better
+
+A model made **From a history** now teaches boosted trees and a neural
+network on the same examples, and keeps the one with the lower error on
+the latest dates, which neither learned from. The run's **How it learns**
+card shows how both did. It also no longer learns from the id or the
+date a row is described on, only from what the past says: a model that
+did would remember one shop in one month. On the 1,115 Rossmann shops,
+the next month's sales came out 4.5% off instead of 10.5%. An amount still never comes out below 0. Both
+are also on the teach page, as *Boosted trees or a network*
+(`table-either`, `number-either`). A run split between several workers
+teaches the trees alone.
+
+### Recommendations go by how often, not how many
+
+A **Recommend** model counted pieces, so a customer who once bought 1,000
+napkins looked like someone who only wants napkins. It now goes by how
+often someone picked an item, and by the amount only in a table with one
+row per person and item. On two years of real shop orders, 35% of
+customers bought one of its ten new suggestions within a month; it was
+22%, less than for simply suggesting the most popular products (23%).
+Its score hides the last *new* item each person picked, by date when the
+table has one; hiding a repeat purchase made every score look worse than
+it was.
+
+### Bigger history files
+
+**From a history** and a solution's list now take files up to 256 MB, as
+datasets do. A solution's other lists, such as who bought what, hold up to
+1,000,000 rows, up from 100,000. They stopped at 16 MB, so the daily sales of a chain of
+shops were turned away.
+
 ### Which rows a model learns from, said plainly
 
 Some rows were left out of training without a word. Now each one is

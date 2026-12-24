@@ -36,7 +36,7 @@ const BudgetShare = 0.8
 func copies(a arch.Architecture) float64 {
 	name := a.Name
 	switch {
-	case strings.Contains(name, "forest"), strings.Contains(name, "boost"), strings.Contains(name, "auto"), strings.Contains(name, "counts"):
+	case strings.Contains(name, "forest"), strings.Contains(name, "boost"), strings.Contains(name, "auto"), strings.Contains(name, "counts"), strings.Contains(name, "either"):
 		return 6
 	case strings.Contains(name, "linear"), strings.Contains(name, "logistic"):
 		return 4

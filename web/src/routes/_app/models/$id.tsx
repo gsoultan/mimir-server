@@ -95,7 +95,7 @@ function ModelDetails() {
   const wantsSound = arch?.input === "sound";
   const columns = arch?.input === "image" || arch?.input === "scene" || wantsSound ? [] : m.columns.length > 0 ? m.columns.filter((c) => c.kind !== "photo" && c.kind !== "id") : m.features.map((name) => ({ name, kind: "number" }));
   const named = columns.length > 0 || wantsPhoto || wantsSound;
-  const sample = (c: { kind: string; values?: string[] }) => c.kind === "number" ? "1.5" : c.kind === "yesno" ? "yes" : c.kind === "category" || c.kind === "key" ? c.values?.[0] ?? "a" : t("some words");
+  const sample = (c: { kind: string; values?: string[] }) => c.kind === "number" ? "1.5" : c.kind === "yesno" ? "yes" : c.kind === "category" || c.kind === "key" ? c.values?.[0] ?? "a" : c.kind === "date" ? "2026-01-31" : c.kind === "id" ? "1042" : t("some words");
   const fields = JSON.stringify(Object.fromEntries(columns.map((c) => [c.name, sample(c)])));
   const body = (id: string) => named
     ? `{"${id}": "${m.id}"${columns.length > 0 ? `, "fields": ${fields}` : ""}${wantsPhoto ? t(", \"photo\": \"<the photo, base64>\"") : ""}${wantsSound ? t(", \"sound\": \"<the WAV file, base64>\"") : ""}}`
