@@ -68,6 +68,12 @@ func TestHeldOut(t *testing.T) {
 	if e, _ := strconv.Atoi(os.Getenv("MIMIR_STOP")); e > 0 {
 		StopAfter = e
 	}
+	if os.Getenv("MIMIR_COSINE") != "" {
+		Plateau = false
+	}
+	if v, _ := strconv.ParseFloat(os.Getenv("MIMIR_LR"), 64); v > 0 {
+		s.LearningRate = v
+	}
 	seed, _ := strconv.Atoi(os.Getenv("MIMIR_SEED"))
 	nn.ManualSeed(uint64(seed + 1))
 	start := time.Now()

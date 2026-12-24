@@ -218,10 +218,16 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 	// studied, keeps its last epoch.
 	keepBest := testSet != nil && group == nil && passed == nil
 	var best bestEpoch
+	schedule := optim.Cosine(s.LearningRate, s.LearningRate/20, s.Epochs)
+	plateau := keepBest && t.Source.Kind == store.DatasetTable && Plateau
+	rate, stalled := s.LearningRate, 0
+	if plateau {
+		schedule = func(int) float64 { return rate }
+	}
 	opts := []train.Option{
 		train.Loss(lossFn),
 		train.Epochs(s.Epochs),
-		train.Schedule(optim.Cosine(s.LearningRate, s.LearningRate/20, s.Epochs)),
+		train.Schedule(schedule),
 		train.OnBatch(func(b train.Batch) error {
 			if group != nil && ((b.Index+1)%GroupSyncSteps == 0 || b.Index+1 == steps) {
 				if err := group.average(ctx, 1); err != nil {
@@ -246,6 +252,9 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 				if err := mim.Save(ctx, &buf, model, nil); err == nil {
 					best = bestEpoch{epoch: e.Epoch, loss: v, weights: buf.Bytes()}
 				}
+				stalled = 0
+			} else if stalled++; plateau && stalled%PlateauAfter == 0 {
+				rate /= 2
 			}
 			progress(e.Epoch, 0, steps, history)
 			if passed != nil {
@@ -347,6 +356,15 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 // StopAfter is how many epochs a table network goes on without doing
 // better on the rows kept aside before it stops.
 var StopAfter = 8
+
+// Plateau holds a table network's learning rate while the rows kept
+// aside improve and halves it each time they go PlateauAfter epochs
+// without doing better, in place of the cosine schedule, which can't know
+// when an early stop comes and would stop with the rate still high.
+var (
+	Plateau      = true
+	PlateauAfter = 3
+)
 
 // bestEpoch is the epoch that did best on the rows kept aside so far.
 type bestEpoch struct {
