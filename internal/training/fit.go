@@ -222,7 +222,8 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 	plateau := keepBest && t.Source.Kind == store.DatasetTable && Plateau
 	rate, stalled := s.LearningRate, 0
 	if plateau {
-		schedule = func(int) float64 { return rate }
+		cosine := schedule
+		schedule = func(epoch int) float64 { return min(rate, cosine(epoch)) }
 	}
 	opts := []train.Option{
 		train.Loss(lossFn),
@@ -357,10 +358,11 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 // better on the rows kept aside before it stops.
 var StopAfter = 8
 
-// Plateau holds a table network's learning rate while the rows kept
-// aside improve and halves it each time they go PlateauAfter epochs
-// without doing better, in place of the cosine schedule, which can't know
-// when an early stop comes and would stop with the rate still high.
+// Plateau halves a table network's learning rate each time the rows kept
+// aside go PlateauAfter epochs without doing better. The cosine schedule
+// over Epochs still caps it, so a run that never stalls ends on a low
+// rate as before; alone, the cosine can't know when an early stop comes
+// and would stop with the rate still high.
 var (
 	Plateau      = true
 	PlateauAfter = 3
