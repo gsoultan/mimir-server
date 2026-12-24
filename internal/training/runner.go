@@ -36,9 +36,12 @@ import (
 
 // Defaults apply where a job leaves a setting at zero. Tables are usually
 // small, so they take smaller steps more often and learn a bit faster.
+// A table network's Epochs is the most it trains: with rows kept aside it
+// stops once they go StopAfter epochs without doing better, as PyTorch and
+// Keras users stop theirs, and keeps the epoch that did best.
 var (
 	Defaults      = store.Settings{Epochs: 5, BatchSize: 64, LearningRate: 1e-3, HoldOut: 0.2}
-	TableDefaults = store.Settings{Epochs: 10, BatchSize: 32, LearningRate: 5e-3, HoldOut: 0.2}
+	TableDefaults = store.Settings{Epochs: 40, BatchSize: 32, LearningRate: 5e-3, HoldOut: 0.2}
 	// PhotoDefaults suit a few hundred photos per answer: smaller batches
 	// and a larger step than the digits need, so it settles in a few passes.
 	PhotoDefaults = store.Settings{Epochs: 10, BatchSize: 32, LearningRate: 3e-3, HoldOut: 0.2}

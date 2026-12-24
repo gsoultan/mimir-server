@@ -265,6 +265,12 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 	if testSet != nil {
 		opts = append(opts, train.Eval(testSet, scores...))
 	}
+	if keepBest && t.Source.Kind == store.DatasetTable {
+		// A table network stops once the rows kept aside have gone
+		// StopAfter epochs without doing better, and keeps its best epoch,
+		// so Epochs is the most it trains rather than what it must.
+		opts = append(opts, train.EarlyStopping("val_loss", StopAfter))
+	}
 	// Under a compute budget (see runtime.SetComputeBudget) a batch too
 	// big for it is split into chunks that add up to the same step,
 	// rather than failing or running out of memory: a run trains in the
@@ -337,6 +343,10 @@ func fitLoaded(ctx context.Context, t Task, l Loaded, progress Progress, passed 
 	}
 	return Result{Weights: buf.Bytes(), History: history, Spec: spec, Features: features, Columns: l.Columns, Fresh: fresh, Report: report, Devices: len(devs)}, nil
 }
+
+// StopAfter is how many epochs a table network goes on without doing
+// better on the rows kept aside before it stops.
+var StopAfter = 8
 
 // bestEpoch is the epoch that did best on the rows kept aside so far.
 type bestEpoch struct {

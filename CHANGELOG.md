@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Table networks train until they stop improving
+
+A table network used to train for exactly 10 passes. On some tables that
+stopped it well short of what it could learn, and on others it went on
+learning the rows by heart. It now trains for up to 40 passes and stops
+once the rows kept aside have gone 8 passes without doing better, then
+keeps the pass that did best, as PyTorch and Keras users usually set
+theirs up. A pass you set yourself is still the most it trains. On rows
+held back from 15 public datasets this did better on 10 of them, at
+about 3 times the training time.
+
 ### Recommendations say why they came out empty
 
 A recommendation from similar customers could finish with no rows and

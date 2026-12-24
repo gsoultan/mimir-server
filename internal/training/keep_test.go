@@ -28,8 +28,9 @@ import (
 )
 
 // TestNetworkKeepsBestEpoch checks that a network whose later epochs do
-// worse on the rows kept aside hands over the epoch that did best, and
-// while its history still shows every epoch run.
+// worse on the rows kept aside stops StopAfter epochs after its best,
+// hands over the epoch that did best, and its history still shows every
+// epoch run.
 func TestNetworkKeepsBestEpoch(t *testing.T) {
 	// Answers that are coin flips: whatever it learns beyond the first
 	// epoch or two is the rows by heart, so the held-out loss climbs.
@@ -48,13 +49,18 @@ func TestNetworkKeepsBestEpoch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.History) != s.Epochs {
-		t.Fatalf("%d epochs in the history, want all %d run", len(res.History), s.Epochs)
-	}
 	best := res.History[0]
 	for _, e := range res.History[1:] {
 		if e.ValLoss <= best.ValLoss {
 			best = e
+		}
+	}
+	if n := len(res.History); n >= s.Epochs || n > best.Epoch+StopAfter {
+		t.Fatalf("%d epochs run of %d, best %d: want it to stop %d after its best", n, s.Epochs, best.Epoch, StopAfter)
+	}
+	for i, e := range res.History {
+		if e.Epoch != i+1 {
+			t.Fatalf("history entry %d is epoch %d, want every epoch run", i, e.Epoch)
 		}
 	}
 	if best.Epoch == s.Epochs {
