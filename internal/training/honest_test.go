@@ -65,6 +65,15 @@ func TestHeldOut(t *testing.T) {
 	if e, _ := strconv.Atoi(os.Getenv("MIMIR_EPOCHS")); e > 0 {
 		s.Epochs = e
 	}
+	if e, _ := strconv.Atoi(os.Getenv("MIMIR_STOP")); e > 0 {
+		StopAfter = e
+	}
+	if os.Getenv("MIMIR_COSINE") != "" {
+		Plateau = false
+	}
+	if v, _ := strconv.ParseFloat(os.Getenv("MIMIR_LR"), 64); v > 0 {
+		s.LearningRate = v
+	}
 	seed, _ := strconv.Atoi(os.Getenv("MIMIR_SEED"))
 	nn.ManualSeed(uint64(seed + 1))
 	start := time.Now()
@@ -150,6 +159,10 @@ func TestHeldOut(t *testing.T) {
 	if len(res.History) > 0 {
 		info["internal_score"] = res.History[len(res.History)-1].Accuracy
 		info["epochs"] = len(res.History)
+	}
+	if r := res.Report; r != nil {
+		// How the kept model did on the rows it held back from train.
+		info["kept_accuracy"], info["kept_rmse"] = r.Accuracy, r.RMSE
 	}
 	j, _ := json.Marshal(info)
 	os.WriteFile(out+".json", j, 0o644)
