@@ -499,3 +499,74 @@ func TestResultNames(t *testing.T) {
 		t.Error(g)
 	}
 }
+
+// warningsOf runs a recommendation from similar ones and returns its rows
+// and the warnings it notes.
+func warningsOf(t *testing.T, r store.SolutionResult, header []string, rows [][]string, orders extraList) ([][]string, []string) {
+	t.Helper()
+	plan := solutionPlan{header: header, columns: header}
+	r.Shape, r.Key, r.FromList, r.Item = store.ShapeRecommend, "customer_id", "orders", "product"
+	sh, err := newShape(r, plan, map[string]extraList{"orders": orders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := sh.apply(rowsOf(rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := readAll(t, out.rows)
+	notes, _ := out.notes.(map[string]any)
+	w, _ := notes["warnings"].([]string)
+	return got, w
+}
+
+func hasWarning(w []string, part string) bool {
+	return slices.ContainsFunc(w, func(s string) bool { return strings.Contains(s, part) })
+}
+
+func TestRecommendSimilarSaysWhyEmpty(t *testing.T) {
+	orders := extraList{name: "Orders", header: []string{"customer_id", "product"}, rows: [][]string{
+		{"C1", "flour"}, {"C2", "flour"}, {"C2", "yeast"}, {"C3", "flour"}, {"C3", "sugar"},
+	}}
+	header := []string{"customer_id", "country"}
+
+	// Matching on a country the order lines don't have: C1, asked on its
+	// own, is like nobody in them.
+	got, w := warningsOf(t, store.SolutionResult{Same: "country", Top: 5}, header, [][]string{{"C1", "UK"}}, orders)
+	if len(got) != 0 {
+		t.Fatalf("got %v, want nothing", got)
+	}
+	for _, part := range []string{"Orders has no country column", "Nobody got a recommendation", "1 of 1 had no one with the same country in Orders"} {
+		if !hasWarning(w, part) {
+			t.Errorf("no warning with %q in %q", part, w)
+		}
+	}
+
+	// With the country in the order lines, C1 is compared with C2 and C3.
+	withCountry := extraList{name: "Orders", header: []string{"customer_id", "product", "country"}}
+	for _, r := range orders.rows {
+		withCountry.rows = append(withCountry.rows, append(slices.Clone(r), "UK"))
+	}
+	got, w = warningsOf(t, store.SolutionResult{Same: "country", Top: 5}, header, [][]string{{"C1", "UK"}}, withCountry)
+	if len(got) != 2 || len(w) != 0 {
+		t.Fatalf("got %v, warnings %q; want yeast and sugar and no warnings", got, w)
+	}
+
+	// Each of yeast and sugar is had by 1 of 2: none reaches 80%.
+	got, w = warningsOf(t, store.SolutionResult{MinShare: 80, Top: 5}, header[:1], [][]string{{"C1"}}, orders)
+	if len(got) != 0 || !hasWarning(w, "1 of 1 got nothing because no item is had by at least 80%") {
+		t.Fatalf("got %v, warnings %q", got, w)
+	}
+
+	// C4 has all the others have, so it gets nothing new.
+	all := extraList{name: "Orders", header: orders.header, rows: append(slices.Clone(orders.rows), []string{"C4", "flour"}, []string{"C4", "yeast"}, []string{"C4", "sugar"})}
+	got, w = warningsOf(t, store.SolutionResult{Top: 5}, header[:1], [][]string{{"C4"}}, all)
+	if len(got) != 0 || !hasWarning(w, "1 of 1 already have everything") {
+		t.Fatalf("got %v, warnings %q", got, w)
+	}
+
+	// No ids at all.
+	if _, w = warningsOf(t, store.SolutionResult{Top: 5}, header[:1], [][]string{{""}}, orders); !hasWarning(w, "No row has a customer_id") {
+		t.Fatalf("warnings %q", w)
+	}
+}
