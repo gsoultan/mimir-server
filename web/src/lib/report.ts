@@ -12,6 +12,13 @@ export function short(n: number) {
   return n.toLocaleString(locale, { notation: "compact", maximumFractionDigits: 1 });
 }
 
+// span labels a group of numbers by its lowest and highest value, or by
+// the one value when they read the same, so a group of zeros says "0".
+export function span(from: number, to: number) {
+  const a = short(from), b = short(to);
+  return a === b ? a : `${a} – ${b}`;
+}
+
 // balanced says one answer is rare (under a fifth of the examples), so
 // macro F1 is the fairer score: a model that never says it still gets
 // high accuracy.
