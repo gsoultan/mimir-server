@@ -99,7 +99,7 @@ function Training() {
   return (
     <Page
       title={t("Training")}
-      intro={t("Each model once, with when it learns again and every run it has had.")}
+      intro={t("Every model you have taught, when it learns again, and each time it has learned so far.")}
       actions={
         <Group gap="xs">
           {canCompare && (
@@ -248,7 +248,7 @@ function Title({ g }: { g: RunGroup }) {
 
 function kindWord(g: RunGroup): string {
   if (g.kind === "plan") return t("Visit plan");
-  if (g.kind === "forecast") return fromOrders(g.forecast) ? t("Model from orders") : t("Order forecast");
+  if (g.kind === "forecast") return g.forecast.history ? t("Model from a history") : fromOrders(g.forecast) ? t("Model from orders") : t("Order forecast");
   return t("Model");
 }
 

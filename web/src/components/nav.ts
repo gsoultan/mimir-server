@@ -82,6 +82,9 @@ export const nav: NavItem[] = [...menuItems, ...extra, settingsItem, deviceItem,
 
 export function isActive(path: string, item: NavItem) {
   const match = (to: string) => (to === "/" ? path === "/" : path === to || path.startsWith(to + "/"));
+  // A model built from a history lives under /visits/forecasts, but its
+  // page says Models in its crumbs, so the menu shows Models too.
+  if (path.startsWith("/visits/forecasts")) return item.to === "/models";
   if (item.to === "/models" && ["/models/build", "/models/teach", "/models/new", "/models/finetune"].some((p) => path.startsWith(p))) return false;
   return match(item.to) || (item.also ?? []).some(match);
 }
