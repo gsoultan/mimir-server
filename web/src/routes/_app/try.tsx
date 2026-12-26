@@ -44,10 +44,10 @@ function Try() {
   const model = data.models.find((m) => m.id === selected) ?? data.models[0];
   if (!model) {
     return (
-      <Page title={t("Try a model")}>
+      <Page title={t("Try a model")} intro={t("Ask a model a question here and see its answer, before your apps rely on it.")}>
         <Card withBorder radius="lg" padding="xl">
           <Text mb="md">{t("Build or upload a model first, then come back to try it.")}</Text>
-          <ButtonLink to="/models/build">{t("Build a model")}</ButtonLink>
+          <ButtonLink to="/models/build" className="self-start">{t("Build a model")}</ButtonLink>
         </Card>
       </Page>
     );

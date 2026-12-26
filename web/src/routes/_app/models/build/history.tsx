@@ -90,6 +90,13 @@ const cluesHint = (k: Kind, who: string) =>
   : k === "number" ? t("For each {who}, mimir sums up their recent rows into clues, such as how many there were and their total. It learns how these clues lead to the amount. We picked some for you; change them as you like.", { who })
   : t("For each {who}, mimir sums up their recent rows into clues, such as how many there were and their total. It learns how these clues lead to the count. We picked some for you; change them as you like.", { who });
 
+// learnNote says, above the clues, how they lead to the answer: they are
+// what mimir learns from, not what it predicts.
+const learnNote = (k: Kind, who: string) =>
+  k === "yes_no" ? t("Clues are what mimir looks at to work out each {who}'s chance of a yes. It learns from all of them together. None of them is the answer: you say what counts as a yes on the next page.", { who })
+  : k === "number" ? t("Clues are what mimir looks at to work out how much each {who} will have. It learns from all of them together. None of them is the answer: you pick what to add up on the next page.", { who })
+  : t("Clues are what mimir looks at to work out how many each {who} will have. It learns from all of them together. None of them is the answer: you pick what to count on the next page.", { who });
+
 function FromHistory() {
   const search = Route.useSearch();
   const start = starts.find((s) => s.value === search.start) ?? starts[0]!;
@@ -277,6 +284,19 @@ function FromHistory() {
     setKeep((ks) => ks.filter((c) => !next.includes(c)));
   };
 
+  // clueNames lists, in words, every clue the model learns from: the ones
+  // picked on the "What it's about" step and the two always included.
+  const clueNames = [
+    ...measures.map((m) => m.name.trim() || (m.agg === "count"
+      ? t("How many {rows}", { rows: rowsName(m.log) })
+      : m.from !== undefined ? t("Days from {from} to {to}", { from: m.from || "…", to: m.column || "…" })
+      : t("{what}: {column}", { what: aggs().find((a) => a.value === m.agg)?.label ?? "", column: m.column || "…" }))),
+    ...keep,
+    ...(details ? detailsCols : []),
+    t("Days since the last one"),
+    t("Usual days between them"),
+  ];
+
   const teach = () => create.mutate({ name: name.trim(), history: spec, teach: true, historyMonths: Number(months), repeatSeconds: fromDB && weekly ? week : 0n, ...tablesIn() });
 
   return (
@@ -398,6 +418,12 @@ function FromHistory() {
                 <Picks columns={columns(i)} value={logs[i]?.when ?? ""} onChange={(v) => setLogs((ls) => ls.map((l, j) => (j === i ? { ...l, when: v } : l)))} />
               </Ask>
             ))}
+          </Card>
+          <Card withBorder padding={0}>
+            <Stack gap={4} p="md" pb={0}>
+              <Title order={2}>{t("What mimir learns from")}</Title>
+              <Text size="sm" c="dimmed">{learnNote(question.kind, who)}</Text>
+            </Stack>
             <Ask n={sources.length + 1} title={t("Which clues should mimir learn from?")} hint={cluesHint(question.kind, who)}>
               <Stack gap="xs" mt="xs">
                 {measures.map((m, k) => (
@@ -412,7 +438,7 @@ function FromHistory() {
                 <Text size="xs" c="dimmed">{t("Two clues are always included: how many days since the last row of each {who}, and how many days usually pass between their rows.", { who })}</Text>
               </Stack>
             </Ask>
-            <Ask n={sources.length + 2} title={t("Anything else known about each {who}?", { who })} hint={t("Optional. More clues: a column of the {rows} that describes each {who}, such as a category. mimir uses its latest value before each date.", { rows: rowsName(0), who })}>
+            <Ask n={sources.length + 2} title={t("More clues: what else describes each {who}?", { who })} hint={t("Optional. Tick the columns of the {rows} that describe each {who}, such as a category. mimir learns from them along with the clues above, using the latest value from before each date.", { rows: rowsName(0), who })}>
               <Chip.Group multiple value={keep} onChange={setKeep}>
                 <Group gap="xs" mt="xs">{columns(0).filter((c) => !main.includes(c) && c !== logs[0]?.when).map((c) => <Chip key={c} value={c} size="sm" variant="outline" ff="monospace">{c}</Chip>)}</Group>
               </Chip.Group>
@@ -461,8 +487,8 @@ function FromHistory() {
               <Group gap="xs" align="center" wrap="wrap">
                 {question.kind === "yes_no" && <Text fw={550}>{t("Will each {who} have", { who })}</Text>}
                 {question.kind === "yes_no" && (
-                  <Select w={170} data={[{ value: "some", label: t("at least one") }, { value: "none", label: t("no") }]} value={question.none ? "none" : "some"} allowDeselect={false}
-                    onChange={(v) => setQuestion((q) => ({ ...q, none: v === "none" }))} aria-label={t("At least one, or none")} />
+                  <Select w={170} data={[{ value: "some", label: t("any") }, { value: "none", label: t("no") }]} value={question.none ? "none" : "some"} allowDeselect={false}
+                    onChange={(v) => setQuestion((q) => ({ ...q, none: v === "none" }))} aria-label={t("Any, or none")} />
                 )}
                 {question.kind === "number" && <Text fw={550}>{t("How much")}</Text>}
                 {question.kind === "number" && (
@@ -485,6 +511,13 @@ function FromHistory() {
               </Group>
               <CondEditor cond={question.where} columns={columns(question.log)} label={t("Count only rows where")}
                 onChange={(c) => setQuestion((q) => ({ ...q, where: c }))} />
+              <Paper withBorder p="md" radius="md">
+                <Text size="sm" fw={600}>{t("To answer this, mimir learns from these clues about each {who}:", { who })}</Text>
+                <Group gap={6} mt="xs">
+                  {clueNames.map((c, i) => <Badge key={i} variant="outline" color="teal" tt="none" fw={500} size="lg" radius="sm">{c}</Badge>)}
+                </Group>
+                <Anchor component="button" type="button" size="sm" mt="xs" onClick={() => setStep(2)}>{t("Change the clues")}</Anchor>
+              </Paper>
               <Alert color="gray" variant="light" icon={<IconInfoCircle />}>
                 <Text size="sm">{question.kind === "yes_no"
                   ? t("One model answers one question. Want to know how much as well? Teach this one, then build a second model from the same history and pick How much? there.")
@@ -562,7 +595,10 @@ function FromHistory() {
                 <StatTile value={percent(found.happened)} label={question.kind === "yes_no" ? t("answered yes") : t("had any {rows}", { rows: rowsName(question.log) })} />
               </SimpleGrid>
               <Card withBorder padding={0}>
-                <Text fw={650} p="md" pb="xs">{t("Some of the examples")}</Text>
+                <Stack gap={2} p="md" pb="xs">
+                  <Text fw={650}>{t("Some of the examples")}</Text>
+                  <Text size="sm" c="dimmed">{t("The columns between the date and the last one are the clues mimir learns from. The last column, in orange, is the answer it learns to predict. Scroll sideways to see every clue.")}</Text>
+                </Stack>
                 <BuiltTable table={checked.sample} spec={spec} answer={found.answer} />
               </Card>
               <Card withBorder padding="lg">
@@ -771,7 +807,7 @@ function BuiltTable({ table, spec, answer }: { table: HistoryTable; spec: Histor
           ))}</Table.Tr>
         </Table.Thead>
         <Table.Tbody>{table.rows.map((r, i) => (
-          <Table.Tr key={i}>{r.cells.map((v, j) => <Table.Td key={j} ff="monospace" fw={j < whoOf(spec).length || j === last ? 650 : undefined} style={j === last ? sticky : undefined}>{v}</Table.Td>)}</Table.Tr>
+          <Table.Tr key={i}>{r.cells.map((v, j) => <Table.Td key={j} ff="monospace" className="whitespace-nowrap" fw={j < whoOf(spec).length || j === last ? 650 : undefined} style={j === last ? sticky : undefined}>{v}</Table.Td>)}</Table.Tr>
         ))}</Table.Tbody>
       </Table>
     </Table.ScrollContainer>

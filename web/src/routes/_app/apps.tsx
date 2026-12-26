@@ -57,7 +57,7 @@ function Apps() {
   const curl = `curl ${location.origin}/mimir.v1.PredictService/Predict \\
   -H 'Authorization: Bearer mimir_...' \\
   -H 'Content-Type: application/json' \\
-  -d '{"modelId": "${example?.id ?? t("<model id>")}", "input": {"values": [ /* 784 numbers from 0 to 1 */ ]}}'`;
+  -d '{"modelId": "${example?.id ?? t("<model id>")}", "input": {"values": [ /* one number for each input, in the order its page lists them */ ]}}'`;
   const grpc = `grpcurl -plaintext -H 'Authorization: Bearer mimir_...' \\
   -d '{"model_id": "${example?.id ?? t("<model id>")}", "input": {"values": [...]}}' \\
   ${location.host} mimir.v1.PredictService/Predict`;

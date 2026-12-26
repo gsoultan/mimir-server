@@ -28,7 +28,9 @@ function Build() {
       const n = data.templates.filter((t) => t.kind === g.id).length;
       return n === 1 ? t("1 template") : t("{n} templates", { n });
     }
-    return g.learn ? t("From a table, no code") : g.ready === "file" ? t("Bring a model file") : t("Guide and starter code");
+    // The badge on the card already says No code, so this says what it learns from.
+    if (g.learn) return g.data === "boxes" ? t("Learns from your photos") : t("Learns from a table");
+    return g.ready === "file" ? t("Bring a model file") : t("Guide and starter code");
   };
 
   return (

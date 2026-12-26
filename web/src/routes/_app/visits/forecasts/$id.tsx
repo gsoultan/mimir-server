@@ -275,7 +275,7 @@ function Teaching({ f, busy }: { f: VisitForecast; busy: boolean }) {
           <StatusPill tone={forecastTone(f)}>{forecastState(f)}</StatusPill>
         </Group>
         {f.history ? (
-          <Text size="sm" c="dimmed">{t("One model, from a look at every {who} on past dates, a week apart: {question} A solution asks it by {who}, and it answers with why.", { who: joined(whoOf(f.history)), question: questionWords(f.history) })}</Text>
+          <Text size="sm" c="dimmed">{t("It answers one question: {question} It learned from every {who} on past dates, a week apart. A solution asks it by {who}, and it answers with why.", { who: joined(whoOf(f.history)), question: questionWords(f.history) })}</Text>
         ) : <Text size="sm" c="dimmed">{f.question === "chance"
           ? t("One model, from snapshots of every customer each week: will they order within the next 1 to 31 days. A solution asks it by customer_id, and it answers the chance, from 0 to 1, and why.")
           : f.question === "amount"
@@ -287,7 +287,7 @@ function Teaching({ f, busy }: { f: VisitForecast; busy: boolean }) {
         {f.teaches > 0 && (
           <SimpleGrid cols={{ base: 1, sm: 3 }} spacing={{ base: "xs", sm: "md" }}>
             <StatTile value={found.examples.toLocaleString()} label={t("examples learned from")} hint={f.history ? (f.question === "chance" ? t("{pct} of them answered yes", { pct: percent(found.bought) }) : t("{pct} of them had any {rows}", { pct: percent(found.bought), rows: (f.history.logs[f.history.question?.log ?? 0]?.name || t("rows")).replaceAll("_", " ") })) : t("{pct} of them ordered", { pct: percent(found.bought) })} />
-            {f.question !== "amount" && <StatTile value={f.chanceScore ? percent(f.chanceScore) : "–"} label={f.history ? t("yes or no, right") : t("order or not, right")} hint={f.chanceScore ? t("on the latest weeks; always giving the most common answer gets {pct}", { pct: percent(f.chanceBaseline) }) : undefined} />}
+            {f.question !== "amount" && <StatTile value={f.chanceScore ? percent(f.chanceScore) : "–"} label={f.history ? t("of its yes or no answers right") : t("of its order or not answers right")} hint={f.chanceScore ? t("on the latest weeks; always giving the most common answer gets {pct}", { pct: percent(f.chanceBaseline) }) : undefined} />}
             {f.question !== "chance" && <StatTile value={f.amountMae ? Math.round(f.amountMae).toLocaleString() : "–"} label={f.history ? t("off by, on average") : t("amount off by, on average")} hint={f.amountMae ? (f.amountBaselineMae ? t("on the latest weeks; always guessing the average is off by {n}", { n: Math.round(f.amountBaselineMae).toLocaleString() }) : t("on the latest weeks")) : undefined} />}
           </SimpleGrid>
         )}
@@ -334,7 +334,8 @@ function HistoryFound({ f }: { f: VisitForecast }) {
           </Alert>
         )}
         <div>
-          <Text size="sm" fw={600} mb={6}>{t("What it looks at for each {who}", { who: joined(who) })}</Text>
+          <Text size="sm" fw={600}>{t("The clues it learns from, for each {who}", { who: joined(who) })}</Text>
+          <Text size="xs" c="dimmed" mb={6}>{t("Each one is worked out from rows before the date it answers for. Point at one to see what it means.")}</Text>
           <Group gap={6}>
             {h.columns.filter((c) => c !== "as_of_date" && !who.includes(c) && c !== h.answer).map((c) => (
               <Tooltip key={c} label={columnWords(c, spec, h.answer)}><Badge variant="light" color="gray" tt="none" ff="monospace" fw={500}>{c}</Badge></Tooltip>
@@ -371,7 +372,7 @@ function TryIt({ f }: { f: VisitForecast }) {
         <Text size="sm" c="dimmed">{t("Type a {who} to see what the model answers today, and why.", { who: joined(who) })}</Text>
         <Group gap="xs" align="flex-end">
           {who.map((w, i) => (
-            <TextInput key={w} label={w} value={ids[i] ?? ""} onChange={(e) => { const v = e.currentTarget.value; setIds((xs) => who.map((_, j) => (j === i ? v : xs[j] ?? ""))); }}
+            <TextInput key={w} label={w} placeholder={t("Type it here")} value={ids[i] ?? ""} onChange={(e) => { const v = e.currentTarget.value; setIds((xs) => who.map((_, j) => (j === i ? v : xs[j] ?? ""))); }}
               onKeyDown={(e) => e.key === "Enter" && go()} className="min-w-0 flex-1 basis-60" ff="monospace" />
           ))}
           <Button variant="light" loading={ask.isPending} disabled={!ready} onClick={go}>{t("Ask")}</Button>
