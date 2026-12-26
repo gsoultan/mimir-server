@@ -5532,6 +5532,8 @@ export const id: Record<string, string> = {
   "usual days between": "jarak hari biasa",
   "when": "kapan",
   "who": "siapa",
+  "clue": "petunjuk",
+  "mimir learns from the clues and the columns it adds up, and from the counts and days between rows it works out itself. Who and when only say which rows belong together.": "mimir belajar dari petunjuk dan kolom yang dijumlahkannya, juga dari jumlah baris dan jarak hari antarbaris yang ia hitung sendiri. Siapa dan kapan hanya menunjukkan baris mana yang saling terkait.",
   "will each {who} have": "yang akan dimiliki tiap {who}",
   "yes or no, right": "ya atau tidak, benar",
   "{columns} alone tells the answer almost every time. That usually means it is written after what you predict. Check it, and remove it if so.": "{columns} saja hampir selalu menebak jawabannya. Biasanya itu berarti nilainya ditulis setelah hal yang Anda prediksi. Periksa, dan hapus bila memang begitu.",
