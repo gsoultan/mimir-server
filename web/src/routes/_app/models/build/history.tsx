@@ -460,11 +460,27 @@ function FromHistory() {
           </Card>
           {tables[0] && (
             <Card withBorder padding={0}>
-              <Text fw={650} p="md" pb="xs">{t("What mimir understood")}</Text>
-              <RawTable table={tables[0]} roles={{
-                ...Object.fromEntries(main.map((c) => [c, t("who")])), [logs[0]?.when ?? ""]: t("when"),
-                ...Object.fromEntries(measures.filter((m) => m.log === 0 && m.column).map((m) => [m.column, aggs().find((a) => a.value === m.agg)?.label ?? ""])),
-              }} />
+              <Text fw={650} p="md" pb={0}>{t("What mimir understood")}</Text>
+              <Text size="sm" c="dimmed" px="md" pb="xs">{t("mimir learns from the clues and the columns it adds up, and from the counts and days between rows it works out itself. Who and when only say which rows belong together.")}</Text>
+              {sources.map((_, i) => tables[i] && (
+                <div key={i}>
+                  {sources.length > 1 && <Text size="sm" fw={600} px="md" pt="xs">{rowsName(i)}</Text>}
+                  <RawTable table={tables[i]} roles={{
+                    ...Object.fromEntries((i === 0 ? main : logs[i]?.who ?? []).filter(Boolean).map((c) => [c, t("who")])), [logs[i]?.when ?? ""]: t("when"),
+                    ...Object.fromEntries((i === 0 ? keep : []).map((c) => [c, t("clue")])),
+                    ...Object.fromEntries(measures.filter((m) => m.log === i && m.column).map((m) => [m.column, aggs().find((a) => a.value === m.agg)?.label ?? ""])),
+                  }} />
+                </div>
+              ))}
+              {details && tables[detailsAt] && detailsCols.length > 0 && (
+                <>
+                  <Text size="sm" fw={600} px="md" pt="xs">{t("From the details table")}</Text>
+                  <RawTable table={tables[detailsAt]} roles={{
+                    ...Object.fromEntries(detailsWho.filter(Boolean).map((c) => [c, t("who")])),
+                    ...Object.fromEntries(detailsCols.map((c) => [c, t("clue")])),
+                  }} />
+                </>
+              )}
             </Card>
           )}
           <Footer back={() => setStep(1)} next={<Button rightSection={<IconArrowRight size={18} />} disabled={!aboutReady} onClick={() => setStep(3)}>{t("Next")}</Button>} />
