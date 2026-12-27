@@ -11,6 +11,7 @@ replacement is in and tested.
 | --- | --- | --- |
 | Runtime | goroutines | [kinetio](https://github.com/gsoultan/kinetio), thread-per-core |
 | HTTP, gRPC, gRPC-Web, Connect | net/http, connect-go | [kinetio-http](https://github.com/gsoultan/kinetio-http) |
+| Service layers (transport, endpoint, service, usecase, repository) | hand-written in `internal/api` | [beerus](https://github.com/gsoultan/beerus) (kakarot for Rust), from stage 4; its repositories use stormbreaker, not its own PostgreSQL client |
 | API types and service traits | buf + protoc-gen-go | `kinetio-http-build`, from the same `proto/` files |
 | Records and migrations | [storm](https://github.com/gsoultan/storm) on caduceus | [stormbreaker](https://github.com/gsoultan/stormbreaker) on [dbio](https://github.com/gsoultan/dbio) |
 | Models and training | mimir | mimir's Rust code (ferrostat), per the ferrostat switch plan |
@@ -49,15 +50,16 @@ working.
    `grpc.health.v1` (gRPC, gRPC-Web and Connect) answered as the Go server
    answers them; the whole API generated from `proto/mimir/v1` (`mimir-api`);
    the first store models (`teams`, `users`) with the schema check.
-2. **Store.** Every table as a stormbreaker model (`mimir-store`, all 40),
+2. **Store** (done). Every table as a stormbreaker model (`mimir-store`, all 40),
    matched by the schema check, with tests that each model reads its table
    and that rows go in and come back. The store's reads and writes
    (`internal/store`) move with the services that use them, in stages 4 to 8,
    as async functions on stormbreaker's kinetio API, each tested against the
    Go server's behaviour.
-3. **Side by side.** The Rust server in front, passing every call it does not
-   serve yet to the Go server, so each service can move on its own and be
-   switched back. Serves `web/dist` the way the Go server does.
+3. **Side by side** (done). The Rust server in front, passing every call it
+   does not serve yet to the Go server (`--upstream`), so each service can
+   move on its own and be switched back. It serves `web/dist` the way the Go
+   server does. See "Running side by side" below.
 4. **Accounts.** Sign-in and sessions, users, teams, API keys, the audit log,
    settings and secrets (`AuthService`, `UserService`, `ApiKeyService`,
    `TeamService`, `AuditService`, `SettingsService`).
@@ -83,10 +85,51 @@ The schema test needs a database the Go server (or its migrations in
 `internal/store/migrations`) has set up; without `MIMIR_TEST_DATABASE_URL` it
 skips. Run the server with:
 
-    cargo run --bin mimir-server-rs -- --addr :8081 --database-url postgres://...
+    cargo run --bin mimir-server-rs -- --addr :8080 --database-url postgres://... \
+        --upstream http://127.0.0.1:8081
+
+### Running side by side
+
+The Rust server takes the public address and the Go server listens where
+only it can reach, trusting it as a proxy:
+
+    mimir-server -addr 127.0.0.1:8081 -trusted-proxies 127.0.0.1
+    mimir-server-rs --addr :8080 --upstream http://127.0.0.1:8081 \
+        --database-url postgres://... --web-dir web/dist
+
+`rust/crates/mimir-server/src/front.rs` decides who answers: the health
+checks and the web app here, everything else the Go server (`/mimir.v1.*`,
+`/grpc.*`, `/api/*`, `/v1/*`, `/auth/sso/*`, `/mcp`, `/metrics`). A ported
+service moves out of that list. The Go server gets each call over HTTP/2
+without TLS, streamed both ways with its trailers, so gRPC, gRPC-Web,
+Connect, uploads and the worker link pass through. It sees the host the
+client asked for, and the client's address as it would have seen it:
+`--trusted-proxies` on the Rust server says whose X-Forwarded-For and
+X-Forwarded-Proto to pass on, and a client on the same machine is passed on
+as one. `/readyz` also waits for the Go server.
+
+This was checked against the Go server itself: first-run setup and sign-in
+(cookies), the sessions list (client addresses, with and without a trusted
+proxy), the same answers over gRPC, gRPC-Web and Connect, a 60 MB upload
+over HTTP/1.1 and HTTP/2, a cross-site request refused, and a worker
+linking through it and showing online. `tests/front.rs` covers the same
+against a stand-in, without Go.
+
+Where it differs from the Go server for now:
+
+- An answer the Go server cuts off part way ends cleanly over HTTP/1.1
+  (kinetio-http's streamed responses have no way to abort yet); over HTTP/2
+  the missing trailers still show it.
+- The web app's files are served whole: no byte ranges, and a directory
+  path gets the app's index rather than a listing.
+- HSTS goes out on answers from here only when a trusted proxy says the
+  request came over HTTPS; the Rust server does not serve TLS yet.
 
 ### Known gaps upstream
 
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
   storm names it `uq_<table>_<column>`, and compares check expressions as
   written. The Rust models spell both the way PostgreSQL reports them.
+- kinetio-http comes from its main branch at the merge of
+  gsoultan/kinetio-http#27 (an HTTP/2 request naming its own host, and
+  writing a stream while reading it) until a release carries it.

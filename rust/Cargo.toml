@@ -13,9 +13,9 @@ publish = false
 
 [workspace.dependencies]
 # Networking: kinetio (the thread-per-core runtime) and kinetio-http.
-kinetio = "0.3.3"
-kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "bf4a10a8b40c2e0aa6daf3d63038743544280ea4" }
-kinetio-http-build = { git = "https://github.com/gsoultan/kinetio-http", rev = "bf4a10a8b40c2e0aa6daf3d63038743544280ea4" }
+kinetio = "0.3.4"
+kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "d02e31f50637d562067c17b8814629199e8799a3" }
+kinetio-http-build = { git = "https://github.com/gsoultan/kinetio-http", rev = "d02e31f50637d562067c17b8814629199e8799a3" }
 # Every database call and migration goes through stormbreaker, which runs on
 # dbio's PostgreSQL driver.
 stormbreaker = { git = "https://github.com/gsoultan/stormbreaker", rev = "5c051e5af3d4574278e508506492c85e4f400190", default-features = false, features = ["postgres", "kinetio"] }

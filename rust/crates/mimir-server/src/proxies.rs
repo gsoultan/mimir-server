@@ -1,0 +1,146 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! The reverse proxies whose forwarding headers are believed, as the Go
+//! server's internal/auth/proxy.go reads `-trusted-proxies`.
+
+use std::fmt;
+use std::net::IpAddr;
+
+/// Trusted proxy addresses and ranges. Empty trusts no one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Proxies {
+    nets: Vec<(IpAddr, u8)>,
+}
+
+/// An entry of the list that is not an address or a CIDR range.
+#[derive(Debug, PartialEq, Eq)]
+pub struct BadEntry(pub String);
+
+impl fmt::Display for BadEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "trusted proxy {:?}: not an address or CIDR range",
+            self.0
+        )
+    }
+}
+
+impl Proxies {
+    /// Reads a comma-separated list such as `10.0.0.0/8, 127.0.0.1, ::1`.
+    pub fn parse(list: &str) -> Result<Proxies, BadEntry> {
+        let mut nets = Vec::new();
+        for item in list.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+            let bad = || BadEntry(item.to_owned());
+            let (addr, bits) = match item.split_once('/') {
+                Some((addr, bits)) => {
+                    let addr: IpAddr = addr.parse().map_err(|_| bad())?;
+                    let bits: u8 = bits.parse().map_err(|_| bad())?;
+                    (addr, bits)
+                }
+                None => {
+                    let addr: IpAddr = item.parse().map_err(|_| bad())?;
+                    (addr, if addr.is_ipv4() { 32 } else { 128 })
+                }
+            };
+            let max = if addr.is_ipv4() { 32 } else { 128 };
+            if bits > max {
+                return Err(bad());
+            }
+            // An IPv4 range written as IPv4-mapped IPv6 is the IPv4 range.
+            let (addr, bits) = match addr {
+                IpAddr::V6(v6) if bits >= 96 => match v6.to_ipv4_mapped() {
+                    Some(v4) => (IpAddr::V4(v4), bits - 96),
+                    None => (addr, bits),
+                },
+                _ => (addr, bits),
+            };
+            nets.push((addr, bits));
+        }
+        Ok(Proxies { nets })
+    }
+
+    /// Whether `addr` is a trusted proxy.
+    pub fn trusts(&self, addr: IpAddr) -> bool {
+        let addr = unmap(addr);
+        self.nets
+            .iter()
+            .any(|&(net, bits)| contains(net, bits, addr))
+    }
+
+    /// Whether any proxy is trusted.
+    pub fn any(&self) -> bool {
+        !self.nets.is_empty()
+    }
+}
+
+fn unmap(addr: IpAddr) -> IpAddr {
+    match addr {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(addr, IpAddr::V4),
+        IpAddr::V4(_) => addr,
+    }
+}
+
+fn contains(net: IpAddr, bits: u8, addr: IpAddr) -> bool {
+    match (net, addr) {
+        (IpAddr::V4(n), IpAddr::V4(a)) => {
+            let mask = u32::MAX.checked_shl(32 - u32::from(bits)).unwrap_or(0);
+            u32::from(n) & mask == u32::from(a) & mask
+        }
+        (IpAddr::V6(n), IpAddr::V6(a)) => {
+            let mask = u128::MAX.checked_shl(128 - u32::from(bits)).unwrap_or(0);
+            u128::from(n) & mask == u128::from(a) & mask
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse()
+            .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+    }
+
+    #[test]
+    fn ranges_and_addresses() {
+        let p = Proxies::parse(" 10.0.0.0/8, 127.0.0.1 ,::1, ,192.168.1.0/24").unwrap_or_default();
+        assert!(p.any());
+        assert!(p.trusts(ip("10.200.3.4")));
+        assert!(p.trusts(ip("127.0.0.1")));
+        assert!(p.trusts(ip("::1")));
+        assert!(p.trusts(ip("::ffff:10.1.2.3")));
+        assert!(p.trusts(ip("192.168.1.77")));
+        assert!(!p.trusts(ip("192.168.2.1")));
+        assert!(!p.trusts(ip("127.0.0.2")));
+        assert!(!p.trusts(ip("8.8.8.8")));
+    }
+
+    #[test]
+    fn mapped_ranges_and_whole_space() {
+        let p = Proxies::parse("::ffff:10.0.0.0/104, 0.0.0.0/0").unwrap_or_default();
+        assert!(p.trusts(ip("10.9.9.9")));
+        assert!(p.trusts(ip("8.8.8.8")));
+        assert!(!p.trusts(ip("2001:db8::1")));
+    }
+
+    #[test]
+    fn empty_trusts_no_one() {
+        let p = Proxies::parse("").unwrap_or_default();
+        assert!(!p.any());
+        assert!(!p.trusts(ip("127.0.0.1")));
+    }
+
+    #[test]
+    fn bad_entries() {
+        for bad in ["nope", "10.0.0.0/33", "::1/129", "10.0.0.0/x"] {
+            assert_eq!(Proxies::parse(bad), Err(BadEntry(bad.to_owned())), "{bad}");
+        }
+    }
+}
