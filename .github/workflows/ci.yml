@@ -99,6 +99,46 @@ jobs:
           version: "~> v2"
           args: check
 
+  rust:
+    # The Rust port (rust/), growing beside the Go server. Its store models
+    # are checked against the schema the Go server's migrations make.
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      MIMIR_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/mimir_rust
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable
+      - name: Set up the Go server's schema
+        run: |
+          createdb mimir_rust
+          for f in $(ls ../internal/store/migrations/*.up.sql | sort); do
+            psql -q -v ON_ERROR_STOP=1 -d mimir_rust -f "$f"
+          done
+      - name: Format, lint and test
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
   helm:
     name: Kubernetes chart
     runs-on: ubuntu-24.04
