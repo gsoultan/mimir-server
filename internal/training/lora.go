@@ -19,7 +19,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -262,7 +261,8 @@ func (w *Writing) Describe(d *store.Dataset) {
 func fitLoRA(ctx context.Context, t Task, progress Progress) (Result, error) {
 	s := t.Settings
 	if len(t.BaseWeights) == 0 {
-		return Result{}, errors.New("training: a fine-tune needs the language model it starts from")
+		// No model to start from: teach one from scratch.
+		return teachLanguage(ctx, t, progress)
 	}
 	w, err := ParseText(t.Source.CSV)
 	if err != nil {

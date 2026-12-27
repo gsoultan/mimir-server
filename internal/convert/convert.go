@@ -227,3 +227,40 @@ func trim(err error) string {
 	}
 	return s
 }
+
+// Language builds the forward pass of a language model taught from
+// scratch: b is a Mimir Model file of its weights and metadata alone,
+// named as a GGUF file names them, as mimir's llm.Teach writes it. It
+// returns the whole Mimir Model file, which runs and fine-tunes as one
+// converted from GGUF does.
+func Language(b []byte) ([]byte, error) {
+	f, err := mim.Parse(b)
+	if err != nil {
+		return nil, fmt.Errorf("convert: %w", err)
+	}
+	md, err := f.Metadata()
+	if err != nil {
+		return nil, fmt.Errorf("convert: %w", err)
+	}
+	src := &importer.Source{Format: "gguf", Metadata: md}
+	for i := range f.NumTensors() {
+		ti := f.TensorAt(i)
+		src.Tensors = append(src.Tensors, importer.Tensor{Name: ti.Name, DType: ti.DType, Shape: ti.Shape, Data: f.TensorData(ti)})
+	}
+	arch, _ := md["general.architecture"].(string)
+	if !slices.Contains(importer.LlamaArchitectures, arch) {
+		return nil, unsupported("a language model of the %q architecture can't be built", arch)
+	}
+	if err := buildLanguage(src, arch); err != nil {
+		return nil, err
+	}
+	w := mim.NewWriter()
+	if err := src.AddTo(w); err != nil {
+		return nil, unsupported("%s", trim(err))
+	}
+	var out bytes.Buffer
+	if _, err := w.WriteTo(&out); err != nil {
+		return nil, fmt.Errorf("convert: %w", err)
+	}
+	return out.Bytes(), nil
+}

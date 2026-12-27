@@ -39,18 +39,20 @@ var mediaModels = []Architecture{
 	{
 		Name:        SpeechToText,
 		Title:       "Speech to text",
-		Description: "Writes down what people say in a recording, such as a call or a meeting, in about 100 languages, or translates it into English. Upload a ZIP of a Whisper model folder from Hugging Face, such as openai/whisper-small.",
+		Description: "Writes down what people say in a recording, such as a call or a meeting. Teach one from scratch on a ZIP of WAV recordings, with a folder for each phrase named by the words said in it, such as \"turn left\": a few hundred recordings make it hear a handful of commands, but free speech needs hundreds of hours of recordings with their words to make a start, and thousands to write it down well. Or upload a ZIP of a Whisper model folder from Hugging Face, such as openai/whisper-small, which already hears about 100 languages.",
 		Input:       Recording,
 		Output:      Transcript,
 		File:        true,
+		FromFolders: true,
 	},
 	{
 		Name:        PhotoSearch,
 		Title:       "Photo search by words",
-		Description: "Finds the photos that fit a few words, such as \"a red dress\" or \"a cracked screen\", and sorts photos into labels you name, without teaching it first. Upload a ZIP of a CLIP model folder from Hugging Face, such as openai/clip-vit-base-patch32.",
+		Description: "Finds the photos that fit a few words, such as \"a red dress\" or \"a cracked screen\", and sorts photos into labels you name. Teach one from scratch on a ZIP of photos with a folder for each thing they show, named in words, such as \"red dress\": a few hundred photos for each folder find those things again, but finding photos by any words you type takes millions of photos with their words. Or upload a ZIP of a CLIP model folder from Hugging Face, such as openai/clip-vit-base-patch32, which already knows a great many things.",
 		Input:       PhotosAndWords,
 		Output:      Matches,
 		File:        true,
+		FromFolders: true,
 	},
 }
 

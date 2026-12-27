@@ -277,3 +277,14 @@ func (lm *LanguageModel) CompletionTokens(prompt, completion string) (ids []int3
 	}
 	return ids, learn
 }
+
+// PlainChat writes a whole chat, every turn, in the plain format a
+// language model with no chat format of its own is written to, as a model
+// taught from scratch learns chats.
+func PlainChat(msgs []Message) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		b.WriteString(plainChat.turn(m.Role, m.Content))
+	}
+	return b.String()
+}
