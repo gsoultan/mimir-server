@@ -75,8 +75,11 @@ func TestFineTune(t *testing.T) {
 		}
 		return res.Msg.GetJob(), nil
 	}
-	if _, err := job("No base", ""); code(err) != connect.CodeInvalidArgument {
-		t.Errorf("fine-tune of nothing: %v", err)
+	// No base model teaches a new one from scratch.
+	if j, err := job("From scratch", ""); err != nil {
+		t.Errorf("teach from scratch: %v", err)
+	} else if _, err := own.training.CancelJob(ctx, connect.NewRequest(&mimirv1.CancelJobRequest{Id: j.GetId()})); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := own.training.CreateJob(ctx, connect.NewRequest(&mimirv1.CreateJobRequest{Name: "Table", Architecture: "table-mlp", DatasetId: ds.Msg.GetDataset().GetId()})); code(err) != connect.CodeInvalidArgument {
 		t.Errorf("table model on writing: %v", err)
