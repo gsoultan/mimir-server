@@ -4,15 +4,16 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The Rust mimir-server, stage 1: it starts, answers the health checks the
-//! Go server answers (/healthz, /readyz and grpc.health.v1 over gRPC,
-//! gRPC-Web and Connect), and checks it can reach the database. The API
-//! services move over in later stages; see docs/rust-port.md.
+//! The Rust mimir-server. It answers the health checks the Go server
+//! answers (/healthz, /readyz and grpc.health.v1 over gRPC, gRPC-Web and
+//! Connect), serves the web app, and stands in front of the Go server,
+//! passing it every call not ported yet (`--upstream`). The API services
+//! move over one at a time; see docs/rust-port.md.
 
-mod config;
-mod health;
+use mimir_server::{config, front, health, proxies, ui, upstream};
 
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use kinetio_http::grpc::{Health, Routes};
 use kinetio_http::Server;
@@ -30,6 +31,23 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let proxies = match proxies::Proxies::parse(&cfg.trusted_proxies) {
+        Ok(proxies) => proxies,
+        Err(err) => {
+            eprintln!("mimir-server-rs: --trusted-proxies: {err}");
+            return ExitCode::from(2);
+        }
+    };
+    if proxies.any() {
+        eprintln!(
+            "mimir-server-rs: believing X-Forwarded-For and X-Forwarded-Proto from {}",
+            cfg.trusted_proxies
+        );
+    }
+    match &cfg.upstream {
+        Some(url) => eprintln!("mimir-server-rs: passing calls not served here to {url}"),
+        None => eprintln!("mimir-server-rs: no --upstream: calls not served here answer 404"),
+    }
     match &cfg.database_url {
         Some(url) => check_schema(url),
         None => eprintln!(
@@ -50,13 +68,20 @@ fn main() -> ExitCode {
         }
     };
     let database_url = cfg.database_url;
+    let upstream_url = cfg.upstream;
+    let web_dir = cfg.web_dir;
     let result = server.serve(|_core| {
-        // Each core keeps its own pool: a kinetio connection stays on the
-        // core that opened it.
+        // Each core keeps its own pool and its own connection to the Go
+        // server: a kinetio connection stays on the core that opened it.
         let db = health::Database::new(database_url.clone());
-        Routes::new()
+        let proxies = Rc::new(proxies.clone());
+        let upstream = upstream_url
+            .as_deref()
+            .map(|url| upstream::Upstream::new(url, proxies.clone()));
+        let local = Routes::new()
             .add_service(health.clone())
-            .fallback(health::router(db))
+            .fallback(health::router(db, upstream.clone()));
+        front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies)
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,

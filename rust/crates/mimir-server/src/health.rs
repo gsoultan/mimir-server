@@ -15,6 +15,8 @@ use kinetio_http::routing::get;
 use kinetio_http::{Request, Response, Router, StatusCode};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use crate::upstream::Upstream;
+
 /// How long /readyz waits for the database, as in Go.
 const READY_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -72,11 +74,12 @@ impl Database {
     }
 }
 
-/// The plain HTTP health routes.
-pub fn router(db: Database) -> Router {
+/// The plain HTTP health routes. With a Go server behind this one, ready
+/// also means the Go server takes a connection: most calls still go there.
+pub fn router(db: Database, upstream: Option<Upstream>) -> Router {
     Router::new().route("/healthz", get(live)).route(
         "/readyz",
-        get(async move |_req: Request<'_>| ready(&db).await),
+        get(async move |_req: Request<'_>| ready(&db, upstream.as_ref()).await),
     )
 }
 
@@ -91,8 +94,22 @@ async fn live(_req: Request<'_>) -> Response {
     plain(StatusCode::OK, "ok\n")
 }
 
-/// 200 when the database answers within [`READY_TIMEOUT`], 503 otherwise.
-async fn ready(db: &Database) -> Response {
+/// 200 when the database (and the Go server, if there is one) answers
+/// within [`READY_TIMEOUT`], 503 otherwise.
+async fn ready(db: &Database, upstream: Option<&Upstream>) -> Response {
+    if let Some(upstream) = upstream {
+        match kinetio::time::timeout(READY_TIMEOUT, upstream.ping()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                eprintln!("readyz: the Go server is unreachable: {err}");
+                return plain(StatusCode::SERVICE_UNAVAILABLE, "upstream unreachable\n");
+            }
+            Err(_) => {
+                eprintln!("readyz: the Go server did not answer within {READY_TIMEOUT:?}");
+                return plain(StatusCode::SERVICE_UNAVAILABLE, "upstream unreachable\n");
+            }
+        }
+    }
     match kinetio::time::timeout(READY_TIMEOUT, db.ping()).await {
         Ok(Ok(())) => plain(StatusCode::OK, "ok\n"),
         Ok(Err(err)) => {
