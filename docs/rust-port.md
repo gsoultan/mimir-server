@@ -90,7 +90,3 @@ skips. Run the server with:
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
   storm names it `uq_<table>_<column>`, and compares check expressions as
   written. The Rust models spell both the way PostgreSQL reports them.
-- `rust/Cargo.toml` takes stormbreaker from the commit of
-  gsoultan/stormbreaker#13 (composite keys, index options, generated columns,
-  `tsvector`), which the `answer_days`, `passages` and other tables need;
-  it moves to stormbreaker's main once that merges.

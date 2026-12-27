@@ -957,7 +957,7 @@ dependencies = [
 [[package]]
 name = "stormbreaker"
 version = "0.1.0"
-source = "git+https://github.com/gsoultan/stormbreaker?rev=e327fffcef6a179acd054f6cf4268070fe334538#e327fffcef6a179acd054f6cf4268070fe334538"
+source = "git+https://github.com/gsoultan/stormbreaker?rev=5c051e5af3d4574278e508506492c85e4f400190#5c051e5af3d4574278e508506492c85e4f400190"
 dependencies = [
  "chrono",
  "dbio-core",
@@ -973,7 +973,7 @@ dependencies = [
 [[package]]
 name = "stormbreaker-macros"
 version = "0.1.0"
-source = "git+https://github.com/gsoultan/stormbreaker?rev=e327fffcef6a179acd054f6cf4268070fe334538#e327fffcef6a179acd054f6cf4268070fe334538"
+source = "git+https://github.com/gsoultan/stormbreaker?rev=5c051e5af3d4574278e508506492c85e4f400190#5c051e5af3d4574278e508506492c85e4f400190"
 dependencies = [
  "proc-macro2",
  "quote",
