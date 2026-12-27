@@ -130,6 +130,6 @@ Where it differs from the Go server for now:
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
   storm names it `uq_<table>_<column>`, and compares check expressions as
   written. The Rust models spell both the way PostgreSQL reports them.
-- kinetio-http comes from the commit of gsoultan/kinetio-http#27 (an HTTP/2
-  request naming its own host, and writing a stream while reading it),
-  until that merges.
+- kinetio-http comes from its main branch at the merge of
+  gsoultan/kinetio-http#27 (an HTTP/2 request naming its own host, and
+  writing a stream while reading it) until a release carries it.
