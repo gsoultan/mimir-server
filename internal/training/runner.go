@@ -656,6 +656,11 @@ func (r *Runner) train(ctx context.Context, j store.Job) (modelID string, err er
 			m.BaseModelID = tuned.BaseModelID
 		}
 	}
+	// A search model taught from scratch runs on the console, as the
+	// ones uploaded do.
+	if a.Teach != nil {
+		m.WorkerID = ""
+	}
 	// A model trained on a worker stays there, unless that worker only
 	// trains: then it runs wherever there is room.
 	if t, ok := r.Remote.(TrainingOnly); ok && j.RunOn != "" && t.TrainingOnly(j.RunOn) {

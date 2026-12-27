@@ -230,6 +230,36 @@ func collect(ctx context.Context, s Set) (tabular.Data, error) {
 }
 
 // learnCells fits a Learner that reads a table's cells themselves.
+// teachFile builds a File architecture's model from scratch from a
+// table, by its Teach: the result's weights are the whole Mimir Model
+// file.
+func teachFile(ctx context.Context, t Task, progress Progress) (Result, error) {
+	if t.Source.Kind != store.DatasetTable {
+		return Result{}, fmt.Errorf("%w: %s learns from a table; upload a CSV", ErrBadTable, t.Arch.Title)
+	}
+	c, err := readCells(t.Source)
+	if err != nil {
+		return Result{}, err
+	}
+	start, last := time.Now(), time.Time{}
+	progress(0, 0, 1, nil)
+	got, err := t.Arch.Teach(ctx, c, func(done, total int) {
+		if time.Since(last) > time.Second || done == total {
+			last = time.Now()
+			progress(0, done, total, nil)
+		}
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
+		return Result{}, fmt.Errorf("%w: %v", ErrBadTable, err)
+	}
+	history := []store.Epoch{{Epoch: 1, Millis: time.Since(start).Milliseconds(), Accuracy: got.Accuracy}}
+	progress(1, 0, 1, history)
+	return Result{Weights: got.File, History: history}, nil
+}
+
 func learnCells(ctx context.Context, t Task, progress Progress) (Result, error) {
 	if t.Source.Kind != store.DatasetTable {
 		return Result{}, fmt.Errorf("%w: %s learns from a table; upload a CSV", ErrBadTable, t.Arch.Title)

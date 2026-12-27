@@ -1071,6 +1071,15 @@ func Architectures(d store.Dataset) []string {
 	for _, a := range arch.Every() {
 		switch d.Kind {
 		case store.DatasetTable:
+			if a.Teach != nil {
+				// A search model learns from text: passages in the answer
+				// column, with the questions they answer beside them or
+				// alone.
+				if !d.NumberTarget && (schema.HasText(d.Columns) || len(d.Labels) > 50) {
+					out = append(out, a.Name)
+				}
+				continue
+			}
 			if a.Input != arch.Table {
 				continue
 			}

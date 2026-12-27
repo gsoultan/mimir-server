@@ -38,18 +38,20 @@ var searchModels = []Architecture{
 	{
 		Name:        TextEmbedding,
 		Title:       "Document search",
-		Description: "Turns passages and questions into numbers that say what they mean, so a collection of documents finds the passages that answer a question even when they use other words. Faster and better at finding than a language model. Upload a ZIP of an embedding model folder from Hugging Face, such as BAAI/bge-small-en-v1.5, or intfloat/multilingual-e5-small for Indonesian and other languages.",
+		Description: "Turns passages and questions into numbers that say what they mean, so a collection of documents finds the passages that answer a question even when they use other words. Faster and better at finding than a language model. Teach one from scratch on a table of your own: a column of passages, like answers or articles, and beside it a column of the questions each answers, or the passages alone. A few hundred examples make a start; a few thousand make it good. Or upload a ZIP of an embedding model folder from Hugging Face, such as BAAI/bge-small-en-v1.5, or intfloat/multilingual-e5-small for Indonesian and other languages.",
 		Input:       Passages,
 		Output:      Embeddings,
 		File:        true,
+		Teach:       teachSearch(false),
 	},
 	{
 		Name:        Reranker,
 		Title:       "Search re-ranker",
-		Description: "Reads a question together with each passage a search found and puts the ones that really answer it first, so a collection's answers rest on the right passages and it can say when the documents don't hold the answer. Upload a ZIP of a cross-encoder folder from Hugging Face, such as cross-encoder/ms-marco-MiniLM-L6-v2, or BAAI/bge-reranker-v2-m3 for Indonesian and other languages.",
+		Description: "Reads a question together with each passage a search found and puts the ones that really answer it first, so a collection's answers rest on the right passages and it can say when the documents don't hold the answer. Teach one from scratch on a table of your own: a column of passages and beside it a column of the questions each answers. A few hundred examples make a start; a few thousand make it good. Or upload a ZIP of a cross-encoder folder from Hugging Face, such as cross-encoder/ms-marco-MiniLM-L6-v2, or BAAI/bge-reranker-v2-m3 for Indonesian and other languages.",
 		Input:       Passages,
 		Output:      Relevance,
 		File:        true,
+		Teach:       teachSearch(true),
 	},
 }
 
