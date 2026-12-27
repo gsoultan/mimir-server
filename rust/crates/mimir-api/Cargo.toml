@@ -1,0 +1,17 @@
+[package]
+name = "mimir-api"
+description = "mimir-server's API types and service traits, generated from proto/ by kinetio-http-build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+kinetio-http.workspace = true
+
+[build-dependencies]
+kinetio-http-build.workspace = true
+
+[lints]
+workspace = true

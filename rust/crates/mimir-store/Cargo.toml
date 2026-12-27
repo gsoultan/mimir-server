@@ -1,0 +1,15 @@
+[package]
+name = "mimir-store"
+description = "mimir-server's records in PostgreSQL, through stormbreaker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+stormbreaker.workspace = true
+chrono.workspace = true
+
+[lints]
+workspace = true
