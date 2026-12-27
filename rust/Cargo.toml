@@ -20,7 +20,7 @@ kinetio-http-build = "0.2.5"
 # dbio's PostgreSQL driver.
 stormbreaker = { version = "0.1.0", default-features = false, features = ["postgres", "kinetio"] }
 # The service layers: beerus, the Rust port of kakarot (crate `kakarot`).
-kakarot = { git = "https://github.com/gsoultan/beerus", rev = "3b306663c7cbb1a960c8371d670bd0dadf91c6b4" }
+kakarot = { git = "https://github.com/gsoultan/beerus", rev = "d0edb20a33673b408142d32a5fdfb03d067e64a8" }
 # Token hashes, as the Go server makes them.
 sha2 = "0.10"
 # Passwords (argon2id), authenticator codes (HMAC-SHA-1), sealed secrets

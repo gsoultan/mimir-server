@@ -190,11 +190,6 @@ Where they differ from the Go server for now:
 
 ### Known gaps upstream
 
-- kakarot is pinned to the commit of
-  [beerus PR 3](https://github.com/gsoultan/beerus/pull/3), which lets an
-  endpoint add response headers (the sign-in cookie). Move the pin to main
-  once it merges.
-
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
   storm names it `uq_<table>_<column>`, and compares check expressions as
   written. The Rust models spell both the way PostgreSQL reports them.

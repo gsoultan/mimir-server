@@ -527,7 +527,7 @@ dependencies = [
 [[package]]
 name = "kakarot"
 version = "0.1.0"
-source = "git+https://github.com/gsoultan/beerus?rev=3b306663c7cbb1a960c8371d670bd0dadf91c6b4#3b306663c7cbb1a960c8371d670bd0dadf91c6b4"
+source = "git+https://github.com/gsoultan/beerus?rev=d0edb20a33673b408142d32a5fdfb03d067e64a8#d0edb20a33673b408142d32a5fdfb03d067e64a8"
 dependencies = [
  "kakarot-macros",
  "kinetio",
@@ -537,7 +537,7 @@ dependencies = [
 [[package]]
 name = "kakarot-macros"
 version = "0.1.0"
-source = "git+https://github.com/gsoultan/beerus?rev=3b306663c7cbb1a960c8371d670bd0dadf91c6b4#3b306663c7cbb1a960c8371d670bd0dadf91c6b4"
+source = "git+https://github.com/gsoultan/beerus?rev=d0edb20a33673b408142d32a5fdfb03d067e64a8#d0edb20a33673b408142d32a5fdfb03d067e64a8"
 
 [[package]]
 name = "kinetio"
