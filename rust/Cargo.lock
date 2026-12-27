@@ -198,8 +198,9 @@ dependencies = [
 
 [[package]]
 name = "dbio-mysql"
-version = "0.1.0"
-source = "git+https://github.com/gsoultan/dbio?rev=a42ba36d249525ac139b1229adb43029d52a7a73#a42ba36d249525ac139b1229adb43029d52a7a73"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4361ee9f4c00fd1ec687d679bb97f104824a0eb507b893ffe7373b64d6628ef"
 dependencies = [
  "dbio-core",
  "hmac",
@@ -582,6 +583,7 @@ name = "mimir-store"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "serde_json",
  "stormbreaker",
 ]
 
@@ -955,7 +957,7 @@ dependencies = [
 [[package]]
 name = "stormbreaker"
 version = "0.1.0"
-source = "git+https://github.com/gsoultan/stormbreaker?rev=04aead7ae325a41b13c3429a4b231dec31a4d9a9#04aead7ae325a41b13c3429a4b231dec31a4d9a9"
+source = "git+https://github.com/gsoultan/stormbreaker?rev=e327fffcef6a179acd054f6cf4268070fe334538#e327fffcef6a179acd054f6cf4268070fe334538"
 dependencies = [
  "chrono",
  "dbio-core",
@@ -971,7 +973,7 @@ dependencies = [
 [[package]]
 name = "stormbreaker-macros"
 version = "0.1.0"
-source = "git+https://github.com/gsoultan/stormbreaker?rev=04aead7ae325a41b13c3429a4b231dec31a4d9a9#04aead7ae325a41b13c3429a4b231dec31a4d9a9"
+source = "git+https://github.com/gsoultan/stormbreaker?rev=e327fffcef6a179acd054f6cf4268070fe334538#e327fffcef6a179acd054f6cf4268070fe334538"
 dependencies = [
  "proc-macro2",
  "quote",
