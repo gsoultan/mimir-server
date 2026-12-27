@@ -974,7 +974,8 @@ func (s *Service) fineTuneFrom(ctx context.Context, a arch.Architecture, base st
 		return "", nil
 	}
 	if base == "" {
-		return "", invalid("Pick the language model to fine-tune.")
+		// No model to start from: the run teaches one from scratch.
+		return "", nil
 	}
 	m, err := s.get(ctx, base)
 	if err != nil {
