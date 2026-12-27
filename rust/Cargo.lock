@@ -3,12 +3,59 @@
 version = 4
 
 [[package]]
+name = "aead"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d122413f284cf2d62fb1b7db97e02edb8cda96d769b16e443a4f6195e35662b0"
+dependencies = [
+ "crypto-common 0.1.7",
+ "generic-array",
+]
+
+[[package]]
+name = "aes"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0"
+dependencies = [
+ "cfg-if",
+ "cipher",
+ "cpufeatures 0.2.17",
+]
+
+[[package]]
+name = "aes-gcm"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "831010a0f742e1209b3bcea8fab6a8e149051ba6099432c8cb2cc117dec3ead1"
+dependencies = [
+ "aead",
+ "aes",
+ "cipher",
+ "ctr",
+ "ghash",
+ "subtle",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "argon2"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c3610892ee6e0cbce8ae2700349fcf8f98adb0dbfbee85aec3c9179d29cc072"
+dependencies = [
+ "base64ct",
+ "blake2",
+ "cpufeatures 0.2.17",
+ "password-hash",
 ]
 
 [[package]]
@@ -24,10 +71,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
+name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+
+[[package]]
 name = "base64ct"
 version = "1.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
+
+[[package]]
+name = "blake2"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46502ad458c9a52b69d4d4d32775c788b7a1b85e8bc9d482d92250fc0e3f8efe"
+dependencies = [
+ "digest 0.10.7",
+]
 
 [[package]]
 name = "block-buffer"
@@ -117,6 +179,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cipher"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad"
+dependencies = [
+ "crypto-common 0.1.7",
+ "inout",
+]
+
+[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -165,6 +237,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
 dependencies = [
  "generic-array",
+ "rand_core 0.6.4",
  "typenum",
 ]
 
@@ -175,6 +248,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "ctr"
+version = "0.9.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0369ee1ad671834580515889b80f2ea915f23b8be8d0daa4bbaf2ac5c7590835"
+dependencies = [
+ "cipher",
 ]
 
 [[package]]
@@ -203,7 +285,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4361ee9f4c00fd1ec687d679bb97f104824a0eb507b893ffe7373b64d6628ef"
 dependencies = [
  "dbio-core",
- "hmac",
+ "hmac 0.13.0",
  "rand_core 0.6.4",
  "rsa",
  "sha1 0.10.7",
@@ -218,7 +300,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e37e3fdfe5fd54fc919ab720a22006d38953a93414741e586438f7ed6763280e"
 dependencies = [
  "dbio-core",
- "hmac",
+ "hmac 0.13.0",
  "md-5",
  "sha2 0.11.3",
 ]
@@ -243,6 +325,7 @@ dependencies = [
  "block-buffer 0.10.4",
  "const-oid 0.9.6",
  "crypto-common 0.1.7",
+ "subtle",
 ]
 
 [[package]]
@@ -338,10 +421,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghash"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1"
+dependencies = [
+ "opaque-debug",
+ "polyval",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+
+[[package]]
+name = "hmac"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
+dependencies = [
+ "digest 0.10.7",
+]
 
 [[package]]
 name = "hmac"
@@ -396,6 +498,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "inout"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01"
+dependencies = [
+ "generic-array",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -414,6 +525,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kakarot"
+version = "0.1.0"
+source = "git+https://github.com/gsoultan/beerus?rev=d0edb20a33673b408142d32a5fdfb03d067e64a8#d0edb20a33673b408142d32a5fdfb03d067e64a8"
+dependencies = [
+ "kakarot-macros",
+ "kinetio",
+ "kinetio-http",
+]
+
+[[package]]
+name = "kakarot-macros"
+version = "0.1.0"
+source = "git+https://github.com/gsoultan/beerus?rev=d0edb20a33673b408142d32a5fdfb03d067e64a8#d0edb20a33673b408142d32a5fdfb03d067e64a8"
+
+[[package]]
 name = "kinetio"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -424,8 +550,9 @@ dependencies = [
 
 [[package]]
 name = "kinetio-http"
-version = "0.2.4"
-source = "git+https://github.com/gsoultan/kinetio-http?rev=d02e31f50637d562067c17b8814629199e8799a3#d02e31f50637d562067c17b8814629199e8799a3"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff9f2f3f778c61cce670e59c41316907e41714a117d408682dfda36e85ec0df2"
 dependencies = [
  "kinetio-http-codec",
  "kinetio-http-compress",
@@ -440,31 +567,36 @@ dependencies = [
 
 [[package]]
 name = "kinetio-http-build"
-version = "0.2.4"
-source = "git+https://github.com/gsoultan/kinetio-http?rev=d02e31f50637d562067c17b8814629199e8799a3#d02e31f50637d562067c17b8814629199e8799a3"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3decf111e77871dcee5a5675991d4e90b910f205c7dcc2e16048308d68ce18ac"
 
 [[package]]
 name = "kinetio-http-codec"
-version = "0.2.4"
-source = "git+https://github.com/gsoultan/kinetio-http?rev=d02e31f50637d562067c17b8814629199e8799a3#d02e31f50637d562067c17b8814629199e8799a3"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "576f6e8fb5b5d8992fcc7a9ff74cdc94210a4082cf202291b7e6ccd0a0c501aa"
 dependencies = [
  "kinetio-http-core",
 ]
 
 [[package]]
 name = "kinetio-http-compress"
-version = "0.2.4"
-source = "git+https://github.com/gsoultan/kinetio-http?rev=d02e31f50637d562067c17b8814629199e8799a3#d02e31f50637d562067c17b8814629199e8799a3"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05c2c4f36aff21df47d5f1ed58038ba1070727b65ee1061df8c457d70c88e121"
 
 [[package]]
 name = "kinetio-http-core"
-version = "0.2.4"
-source = "git+https://github.com/gsoultan/kinetio-http?rev=d02e31f50637d562067c17b8814629199e8799a3#d02e31f50637d562067c17b8814629199e8799a3"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "443b0577ffabc59f9b9c06dabf6d91a157ada6ff18a82814f91c87689054976a"
 
 [[package]]
 name = "kinetio-http-grpc"
-version = "0.2.4"
-source = "git+https://github.com/gsoultan/kinetio-http?rev=d02e31f50637d562067c17b8814629199e8799a3#d02e31f50637d562067c17b8814629199e8799a3"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3de6ec0963d26122178cdd203fb265157b3400f2a9677b88da400aab97cddc6"
 dependencies = [
  "kinetio-http-compress",
  "kinetio-http-core",
@@ -475,8 +607,9 @@ dependencies = [
 
 [[package]]
 name = "kinetio-http-io"
-version = "0.2.4"
-source = "git+https://github.com/gsoultan/kinetio-http?rev=d02e31f50637d562067c17b8814629199e8799a3#d02e31f50637d562067c17b8814629199e8799a3"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f309fad17e6b5065b67d03ab9cefc37abc668bc46e5fa66e1eb48561c04bdd2"
 dependencies = [
  "kinetio",
  "kinetio-http-codec",
@@ -487,26 +620,30 @@ dependencies = [
 
 [[package]]
 name = "kinetio-http-json"
-version = "0.2.4"
-source = "git+https://github.com/gsoultan/kinetio-http?rev=d02e31f50637d562067c17b8814629199e8799a3#d02e31f50637d562067c17b8814629199e8799a3"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46a91f852f84e3cfe74133db88c3532cd28aa0afa5d6e97719a14a351b0d6747"
 
 [[package]]
 name = "kinetio-http-macros"
-version = "0.2.4"
-source = "git+https://github.com/gsoultan/kinetio-http?rev=d02e31f50637d562067c17b8814629199e8799a3#d02e31f50637d562067c17b8814629199e8799a3"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f0ea11cbb10691c0b4338ec6a02143263c67a38043fdaee8cd4a7b44c5316ee"
 
 [[package]]
 name = "kinetio-http-protobuf"
-version = "0.2.4"
-source = "git+https://github.com/gsoultan/kinetio-http?rev=d02e31f50637d562067c17b8814629199e8799a3#d02e31f50637d562067c17b8814629199e8799a3"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7c686d4845daecdafb30a6769ad14341e7475bcb6b8da9a0ef5552de2348f76"
 dependencies = [
  "kinetio-http-json",
 ]
 
 [[package]]
 name = "kinetio-http-service"
-version = "0.2.4"
-source = "git+https://github.com/gsoultan/kinetio-http?rev=d02e31f50637d562067c17b8814629199e8799a3#d02e31f50637d562067c17b8814629199e8799a3"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ff8223064cf3092b745f637fc6013f3d60b01166e5f6d3a72b016fcabec63c3"
 dependencies = [
  "kinetio-http-core",
 ]
@@ -572,10 +709,21 @@ dependencies = [
 name = "mimir-server"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
+ "argon2",
+ "base64",
+ "chrono",
+ "getrandom 0.3.4",
+ "hmac 0.12.1",
+ "kakarot",
  "kinetio",
  "kinetio-http",
+ "mimir-api",
  "mimir-store",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
  "stormbreaker",
+ "uuid",
 ]
 
 [[package]]
@@ -639,6 +787,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "opaque-debug"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
+
+[[package]]
+name = "password-hash"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "346f04948ba92c43e8469c1ee6736c7563d71012b17d40745260fe106aac2166"
+dependencies = [
+ "base64ct",
+ "rand_core 0.6.4",
+ "subtle",
+]
+
+[[package]]
 name = "pem-rfc7468"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -672,6 +837,18 @@ checksum = "f950b2377845cebe5cf8b5165cb3cc1a5e0fa5cfa3e1f7f55707d8fd82e0a7b7"
 dependencies = [
  "der",
  "spki",
+]
+
+[[package]]
+name = "polyval"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d1fe60d06143b2430aa532c94cfe9e29783047f06c0d7fd359a9a51b729fa25"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "opaque-debug",
+ "universal-hash",
 ]
 
 [[package]]
@@ -957,7 +1134,8 @@ dependencies = [
 [[package]]
 name = "stormbreaker"
 version = "0.1.0"
-source = "git+https://github.com/gsoultan/stormbreaker?rev=5c051e5af3d4574278e508506492c85e4f400190#5c051e5af3d4574278e508506492c85e4f400190"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "027a57a02f59953bbf66d3e7dd132d1e936c267ddc8837a8e73722b781e2f019"
 dependencies = [
  "chrono",
  "dbio-core",
@@ -973,7 +1151,8 @@ dependencies = [
 [[package]]
 name = "stormbreaker-macros"
 version = "0.1.0"
-source = "git+https://github.com/gsoultan/stormbreaker?rev=5c051e5af3d4574278e508506492c85e4f400190#5c051e5af3d4574278e508506492c85e4f400190"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d256fadc6914d172523b6321029ddd4a5140b2d6de170a4b785765c909e3b47"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1058,6 +1237,16 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "universal-hash"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc1de2c688dc15305988b563c3854064043356019f97a4b46276fe734c4f07ea"
+dependencies = [
+ "crypto-common 0.1.7",
+ "subtle",
+]
 
 [[package]]
 name = "uuid"

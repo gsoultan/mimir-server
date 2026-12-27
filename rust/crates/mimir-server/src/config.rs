@@ -17,6 +17,9 @@ usage: mimir-server-rs [flags]
                         or 127.0.0.1:8080 for this machine only ($MIMIR_ADDR; default :8080)
   --database-url URL    the PostgreSQL database for the server's own records, such as
                         postgres://mimir:secret@localhost:5432/mimir ($MIMIR_DATABASE_URL)
+  --log-database-url URL
+                        the audit log's database, when the Go server keeps it apart from
+                        the main one ($MIMIR_LOG_DATABASE_URL; default the main one)
   --upstream URL        the Go mimir-server this one stands in front of, such as
                         http://127.0.0.1:8081: every call not served here yet goes to it,
                         over HTTP/2 without TLS ($MIMIR_UPSTREAM)
@@ -25,6 +28,11 @@ usage: mimir-server-rs [flags]
                         comma-separated addresses and CIDR ranges of reverse proxies whose
                         X-Forwarded-For and X-Forwarded-Proto headers to believe, such as
                         10.0.0.0/8,127.0.0.1; by default no one's are ($MIMIR_TRUSTED_PROXIES)
+  --data DIR            the Go server's data folder, where it keeps secret.key (default ./data)
+  --secret-key-file FILE
+                        the key the Go server seals stored secrets with, when it isn't the
+                        data folder's ($MIMIR_SECRET_KEY_FILE); $MIMIR_SECRET_KEY, the key
+                        itself, comes first
   --help                show this
 ";
 
@@ -35,12 +43,19 @@ pub struct Config {
     pub addr: String,
     /// The database for the server's records, if one is set.
     pub database_url: Option<String>,
+    /// A second database for the audit log, if the Go server keeps it
+    /// apart from the main one.
+    pub log_database_url: Option<String>,
     /// The Go server's base URL, if this one stands in front of it.
     pub upstream: Option<String>,
     /// Where the built web app is.
     pub web_dir: String,
     /// The reverse proxies whose forwarding headers are believed, unparsed.
     pub trusted_proxies: String,
+    /// The Go server's data folder.
+    pub data: String,
+    /// The file holding the key stored secrets are sealed with, if set.
+    pub secret_key_file: Option<String>,
 }
 
 /// Why the settings could not be read.
@@ -76,9 +91,12 @@ impl Config {
     ) -> Result<Config, Error> {
         let mut addr = None;
         let mut database_url = None;
+        let mut log_database_url = None;
         let mut upstream = None;
         let mut web_dir = None;
         let mut trusted_proxies = None;
+        let mut data = None;
+        let mut secret_key_file = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             // Go's flag package takes -flag and --flag, and -flag=value.
@@ -94,9 +112,12 @@ impl Config {
                 "h" | "help" => return Err(Error::Help),
                 "addr" => &mut addr,
                 "database-url" => &mut database_url,
+                "log-database-url" => &mut log_database_url,
                 "upstream" => &mut upstream,
                 "web-dir" => &mut web_dir,
                 "trusted-proxies" => &mut trusted_proxies,
+                "data" => &mut data,
+                "secret-key-file" => &mut secret_key_file,
                 _ => return Err(Error::Unknown(arg)),
             };
             let value = match inline {
@@ -111,6 +132,9 @@ impl Config {
         let database_url = database_url
             .or_else(|| env("MIMIR_DATABASE_URL"))
             .filter(|v| !v.is_empty());
+        let log_database_url = log_database_url
+            .or_else(|| env("MIMIR_LOG_DATABASE_URL"))
+            .filter(|v| !v.is_empty());
         let upstream = upstream
             .or_else(|| env("MIMIR_UPSTREAM"))
             .filter(|v| !v.is_empty());
@@ -120,12 +144,19 @@ impl Config {
         let trusted_proxies = trusted_proxies
             .or_else(|| env("MIMIR_TRUSTED_PROXIES"))
             .unwrap_or_default();
+        let data = data.unwrap_or_else(|| "./data".to_owned());
+        let secret_key_file = secret_key_file
+            .or_else(|| env("MIMIR_SECRET_KEY_FILE"))
+            .filter(|v| !v.is_empty());
         Ok(Config {
             addr: socket_addr(&addr),
             database_url,
+            log_database_url,
             upstream,
             web_dir,
             trusted_proxies,
+            data,
+            secret_key_file,
         })
     }
 }
@@ -154,9 +185,12 @@ mod tests {
             Ok(Config {
                 addr: "0.0.0.0:8080".into(),
                 database_url: None,
+                log_database_url: None,
                 upstream: None,
                 web_dir: "web/dist".into(),
                 trusted_proxies: String::new(),
+                data: "./data".into(),
+                secret_key_file: None,
             })
         );
     }
@@ -166,9 +200,11 @@ mod tests {
         let env = |name: &str| match name {
             "MIMIR_ADDR" => Some("127.0.0.1:9000".to_owned()),
             "MIMIR_DATABASE_URL" => Some("postgres://env/db".to_owned()),
+            "MIMIR_LOG_DATABASE_URL" => Some("postgres://env/log".to_owned()),
             "MIMIR_UPSTREAM" => Some("http://127.0.0.1:8081".to_owned()),
             "MIMIR_WEB_DIR" => Some("/srv/web".to_owned()),
             "MIMIR_TRUSTED_PROXIES" => Some("10.0.0.0/8".to_owned()),
+            "MIMIR_SECRET_KEY_FILE" => Some("/etc/mimir/key".to_owned()),
             _ => None,
         };
         let cfg = Config::parse(args(&["-addr", ":7000"]), env);
@@ -177,9 +213,12 @@ mod tests {
             Ok(Config {
                 addr: "0.0.0.0:7000".into(),
                 database_url: Some("postgres://env/db".into()),
+                log_database_url: Some("postgres://env/log".into()),
                 upstream: Some("http://127.0.0.1:8081".into()),
                 web_dir: "/srv/web".into(),
                 trusted_proxies: "10.0.0.0/8".into(),
+                data: "./data".into(),
+                secret_key_file: Some("/etc/mimir/key".into()),
             })
         );
         let cfg = Config::parse(args(&["--database-url=postgres://flag/db"]), env);
@@ -188,9 +227,12 @@ mod tests {
             Ok(Config {
                 addr: "127.0.0.1:9000".into(),
                 database_url: Some("postgres://flag/db".into()),
+                log_database_url: Some("postgres://env/log".into()),
                 upstream: Some("http://127.0.0.1:8081".into()),
                 web_dir: "/srv/web".into(),
                 trusted_proxies: "10.0.0.0/8".into(),
+                data: "./data".into(),
+                secret_key_file: Some("/etc/mimir/key".into()),
             })
         );
     }
