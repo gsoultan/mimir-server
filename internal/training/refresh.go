@@ -91,9 +91,9 @@ func Requery(ctx context.Context, st *store.Store, d store.Dataset, query, name 
 // they are.
 func Tidy(b []byte, d store.Dataset) ([]byte, []schema.Column) {
 	if !slices.ContainsFunc(d.Columns, func(c schema.Column) bool { return c.Reads != "" }) {
-		// Nothing to put in plain form; the columns still carry what a
-		// person picked, such as the date column.
-		return b, d.Columns
+		// Nothing to put in plain form; only what a person picked, such
+		// as the date column, is passed on.
+		return b, keepPicks(nil, d.Columns)
 	}
 	t := tidy.Read(b, tidy.Options{Query: d.FromQuery() && d.Driver != s3source.Driver, Known: d.Columns})
 	known := t.Known()
