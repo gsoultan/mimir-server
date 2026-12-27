@@ -13,16 +13,63 @@
 
 mod tables;
 
-pub use tables::{Team, User};
+pub use tables::{
+    Answer, AnswerDay, ApiKey, ApiKeyModel, Architecture, AuditEvent, Benchmark, BenchmarkScore,
+    Collection, Connection, DataCheck, Dataset, Delivery, Document, ExampleFile, KnownAnswer,
+    MlModel, ModelVersion, Passage, RecoveryCode, Scoring, Session, Setting, SignInIdentity,
+    Solution, SolutionPin, SolutionRun, Team, TestQuestion, TrainingJob, Usage, User, UserModel,
+    UserTemplate, VisitForecast, VisitPlan, VisitPlanSalesperson, Webhook, Worker, WorkerSample,
+};
 
 use stormbreaker::driver::postgres::PgDb;
 use stormbreaker::migrate::{self, AutoOptions, Plan};
 use stormbreaker::schema::TableDef;
 use stormbreaker::Model;
 
-/// The tables the Rust port knows so far.
-pub fn tables() -> [&'static TableDef; 2] {
-    [Team::TABLE, User::TABLE]
+/// Every table of the Go server's store.
+pub fn tables() -> [&'static TableDef; 40] {
+    [
+        Team::TABLE,
+        User::TABLE,
+        Answer::TABLE,
+        AnswerDay::TABLE,
+        ApiKey::TABLE,
+        ApiKeyModel::TABLE,
+        Architecture::TABLE,
+        AuditEvent::TABLE,
+        Benchmark::TABLE,
+        BenchmarkScore::TABLE,
+        Collection::TABLE,
+        Connection::TABLE,
+        DataCheck::TABLE,
+        Dataset::TABLE,
+        Delivery::TABLE,
+        Document::TABLE,
+        ExampleFile::TABLE,
+        KnownAnswer::TABLE,
+        MlModel::TABLE,
+        ModelVersion::TABLE,
+        Passage::TABLE,
+        RecoveryCode::TABLE,
+        Scoring::TABLE,
+        Session::TABLE,
+        Setting::TABLE,
+        SignInIdentity::TABLE,
+        Solution::TABLE,
+        SolutionPin::TABLE,
+        SolutionRun::TABLE,
+        TestQuestion::TABLE,
+        TrainingJob::TABLE,
+        Usage::TABLE,
+        UserModel::TABLE,
+        UserTemplate::TABLE,
+        VisitForecast::TABLE,
+        VisitPlan::TABLE,
+        VisitPlanSalesperson::TABLE,
+        Webhook::TABLE,
+        Worker::TABLE,
+        WorkerSample::TABLE,
+    ]
 }
 
 /// How the live database differs from [`tables`]: the steps that would make

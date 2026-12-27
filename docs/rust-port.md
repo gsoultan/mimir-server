@@ -49,9 +49,12 @@ working.
    `grpc.health.v1` (gRPC, gRPC-Web and Connect) answered as the Go server
    answers them; the whole API generated from `proto/mimir/v1` (`mimir-api`);
    the first store models (`teams`, `users`) with the schema check.
-2. **Store.** Every table as a stormbreaker model, matched by
-   the schema check, and the store's reads and writes (`internal/store`) as
-   async functions on stormbreaker's kinetio API.
+2. **Store.** Every table as a stormbreaker model (`mimir-store`, all 40),
+   matched by the schema check, with tests that each model reads its table
+   and that rows go in and come back. The store's reads and writes
+   (`internal/store`) move with the services that use them, in stages 4 to 8,
+   as async functions on stormbreaker's kinetio API, each tested against the
+   Go server's behaviour.
 3. **Side by side.** The Rust server in front, passing every call it does not
    serve yet to the Go server, so each service can move on its own and be
    switched back. Serves `web/dist` the way the Go server does.
@@ -84,10 +87,6 @@ skips. Run the server with:
 
 ### Known gaps upstream
 
-- stormbreaker pins a dbio revision that predates dbio's move to kinetio 0.3,
-  which puts two kinetio runtimes in one binary ("not inside a kinetio
-  runtime" on the first query). `rust/Cargo.toml` patches in the released
-  dbio 0.1.1 until stormbreaker moves up.
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
   storm names it `uq_<table>_<column>`, and compares check expressions as
   written. The Rust models spell both the way PostgreSQL reports them.

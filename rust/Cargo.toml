@@ -18,7 +18,7 @@ kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "bf4a10
 kinetio-http-build = { git = "https://github.com/gsoultan/kinetio-http", rev = "bf4a10a8b40c2e0aa6daf3d63038743544280ea4" }
 # Every database call and migration goes through stormbreaker, which runs on
 # dbio's PostgreSQL driver.
-stormbreaker = { git = "https://github.com/gsoultan/stormbreaker", rev = "04aead7ae325a41b13c3429a4b231dec31a4d9a9", default-features = false, features = ["postgres", "kinetio"] }
+stormbreaker = { git = "https://github.com/gsoultan/stormbreaker", rev = "5c051e5af3d4574278e508506492c85e4f400190", default-features = false, features = ["postgres", "kinetio"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 mimir-store = { path = "crates/mimir-store" }
 
@@ -29,11 +29,3 @@ unsafe_code = "forbid"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
-
-# stormbreaker pins a dbio from before dbio moved to kinetio 0.3, which
-# would put two kinetio runtimes in one binary: a dbio connection opened on
-# kinetio-http's runtime then fails with "not inside a kinetio runtime".
-# Take the released dbio, on kinetio 0.3, until stormbreaker moves up itself.
-[patch."https://github.com/gsoultan/dbio"]
-dbio-core = "0.1.1"
-dbio-postgres = "0.1.1"
