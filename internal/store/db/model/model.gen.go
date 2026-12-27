@@ -55,9 +55,10 @@ type Row struct {
 	CutoffLabel       string
 	CutoffPercent     int32
 	ReviewBelow       int32
+	RetrainOnAlert    bool
 }
 
-const nCols = 33
+const nCols = 34
 
 // Query is a value type: composing one allocates nothing. Predicates
 // are a postfix token stream, so disjunction and negation are
@@ -185,6 +186,8 @@ func (q *Query) cursor(col uint32, r Row) {
 		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.CutoffPercent))
 	case 32:
 		ok = runtime.Stash(q.nums[:], &q.nn, int64(r.ReviewBelow))
+	case 33:
+		ok = runtime.Stash(q.bools[:], &q.nbo, r.RetrainOnAlert)
 	}
 	q.over = q.over || !ok
 }
@@ -375,6 +378,7 @@ var (
 	CutoffLabel       = TextCol{30}
 	CutoffPercent     = Int32Col{31}
 	ReviewBelow       = Int32Col{32}
+	RetrainOnAlert    = BoolCol{33}
 )
 
 // TextCol addresses a text column.
@@ -773,7 +777,7 @@ func (q *Query) leaf(p Pred) {
 			ok = runtime.Stash(q.jsns[:], &q.njs, p.jsn)
 		case 14, 17:
 			ok = runtime.Stash(q.f64s[:], &q.nf, p.f64)
-		case 19, 24:
+		case 19, 24, 33:
 			ok = runtime.Stash(q.bools[:], &q.nbo, p.bol)
 		}
 	}
@@ -1095,8 +1099,10 @@ func (q Query) ReviewBelowLt(v int32) Query           { return q.Where(ReviewBel
 func (q Query) ReviewBelowLte(v int32) Query          { return q.Where(ReviewBelow.Lte(v)) }
 func (q Query) ReviewBelowIn(v ...int32) Query        { return q.Where(ReviewBelow.In(v...)) }
 func (q Query) ReviewBelowNotIn(v ...int32) Query     { return q.Where(ReviewBelow.NotIn(v...)) }
+func (q Query) RetrainOnAlertEq(v bool) Query         { return q.Where(RetrainOnAlert.Eq(v)) }
+func (q Query) RetrainOnAlertNotEq(v bool) Query      { return q.Where(RetrainOnAlert.NotEq(v)) }
 
-const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for", "cutoff_label", "cutoff_percent", "review_below" FROM "models"`
+const selectPrefix = `SELECT "id", "create_time", "name", "team_id", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for", "cutoff_label", "cutoff_percent", "review_below", "retrain_on_alert" FROM "models"`
 const countPrefix = `SELECT count(*) FROM "models"`
 const existsPrefix = `SELECT 1 FROM "models"`
 const existsSuffix = ` LIMIT 1`
@@ -1164,6 +1170,7 @@ var orderTable = [nCols][4]string{
 	{"\"cutoff_label\"", "\"cutoff_label\" DESC", "\"cutoff_label\" ASC NULLS FIRST", "\"cutoff_label\" DESC NULLS LAST"},
 	{"\"cutoff_percent\"", "\"cutoff_percent\" DESC", "\"cutoff_percent\" ASC NULLS FIRST", "\"cutoff_percent\" DESC NULLS LAST"},
 	{"\"review_below\"", "\"review_below\" DESC", "\"review_below\" ASC NULLS FIRST", "\"review_below\" DESC NULLS LAST"},
+	{"\"retrain_on_alert\"", "\"retrain_on_alert\" DESC", "\"retrain_on_alert\" ASC NULLS FIRST", "\"retrain_on_alert\" DESC NULLS LAST"},
 }
 
 // identTable is each column's bare quoted name, for the left side of a
@@ -1202,6 +1209,7 @@ var identTable = [nCols]string{
 	"\"cutoff_label\"",
 	"\"cutoff_percent\"",
 	"\"review_below\"",
+	"\"retrain_on_alert\"",
 }
 
 var lowering = runtime.Lowering{
@@ -1224,7 +1232,7 @@ func orderOf(dir, col uint32) string {
 
 // fragTable is every predicate this table can produce, lowered at build
 // time. Runtime splices; it never formats.
-var fragTable = [33][34]runtime.Frag{
+var fragTable = [34][34]runtime.Frag{
 	{ // id
 		runtime.OpEq:            {A: "\"id\" = $"},
 		runtime.OpNotEq:         {A: "\"id\" <> $"},
@@ -1599,6 +1607,10 @@ var fragTable = [33][34]runtime.Frag{
 		runtime.OpIn:    {A: "\"review_below\" = ANY($", B: ")"},
 		runtime.OpNotIn: {A: "\"review_below\" <> ALL($", B: ")"},
 	},
+	{ // retrain_on_alert
+		runtime.OpEq:    {A: "\"retrain_on_alert\" = $"},
+		runtime.OpNotEq: {A: "\"retrain_on_alert\" <> $"},
+	},
 }
 
 func fragOf(op, col uint32) runtime.Frag {
@@ -1680,7 +1692,7 @@ func (q Query) existsStmt(toks []runtime.Tok) *runtime.Stmt { return existsStmtF
 const (
 	distinctOpen = "SELECT DISTINCT ON ("
 	distinctSep  = ", "
-	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"size_bytes\", \"sha256\", \"update_time\", \"input_shape\", \"labels\", \"features\", \"columns\", \"job_id\", \"accuracy\", \"worker_id\", \"instructions\", \"temperature\", \"max_tokens\", \"on_device\", \"version_id\", \"base_model_id\", \"trial_version_id\", \"trial_share\", \"trial_shadow\", \"trial_start\", \"new_version_share\", \"renew_every_seconds\", \"renew_use\", \"renew_warned_for\", \"cutoff_label\", \"cutoff_percent\", \"review_below\" FROM \"models\""
+	distinctTail = ") \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"size_bytes\", \"sha256\", \"update_time\", \"input_shape\", \"labels\", \"features\", \"columns\", \"job_id\", \"accuracy\", \"worker_id\", \"instructions\", \"temperature\", \"max_tokens\", \"on_device\", \"version_id\", \"base_model_id\", \"trial_version_id\", \"trial_share\", \"trial_shadow\", \"trial_start\", \"new_version_share\", \"renew_every_seconds\", \"renew_use\", \"renew_warned_for\", \"cutoff_label\", \"cutoff_percent\", \"review_below\", \"retrain_on_alert\" FROM \"models\""
 )
 
 // distinctCaches are AllDistinctOn's, without and with an offset. The
@@ -1928,6 +1940,10 @@ func scan(rv [][]byte, r *Row, sl *runtime.Slab) error {
 		return runtime.ShapeErr("review_below", "int4", 4, rv[32])
 	}
 	r.ReviewBelow = runtime.Int4(rv[32])
+	if len(rv[33]) != 1 {
+		return runtime.ShapeErr("retrain_on_alert", "bool", 1, rv[33])
+	}
+	r.RetrainOnAlert = runtime.Bool(rv[33])
 	return decErr
 }
 
@@ -2001,7 +2017,7 @@ func (q Query) bindPreds(b *binder) []any {
 			v = runtime.Bind(v, b.jsns[:], q.jsns[:], &njs)
 		case 14, 17:
 			v = runtime.Bind(v, b.f64s[:], q.f64s[:], &nf)
-		case 19, 24:
+		case 19, 24, 33:
 			v = runtime.Bind(v, b.bools[:], q.bools[:], &nbo)
 		}
 	}
@@ -2408,7 +2424,7 @@ var errPerWorkerOrdered = errors.New(
 
 // insertSQL does not vary: the column list is fixed by the table, so
 // the placeholders are known at build time and nothing is spliced.
-const insertSQL = `INSERT INTO "models" ("id", "create_time", "name", "team_id", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for", "cutoff_label", "cutoff_percent", "review_below") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33) RETURNING "id", "create_time", "name", "team_id", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for", "cutoff_label", "cutoff_percent", "review_below"`
+const insertSQL = `INSERT INTO "models" ("id", "create_time", "name", "team_id", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for", "cutoff_label", "cutoff_percent", "review_below", "retrain_on_alert") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34) RETURNING "id", "create_time", "name", "team_id", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for", "cutoff_label", "cutoff_percent", "review_below", "retrain_on_alert"`
 
 const updatePrefix = `UPDATE "models" SET `
 const deletePrefix = `DELETE FROM "models"`
@@ -2446,9 +2462,10 @@ const (
 	dCutoffLabel       uint64 = 1 << 27
 	dCutoffPercent     uint64 = 1 << 28
 	dReviewBelow       uint64 = 1 << 29
+	dRetrainOnAlert    uint64 = 1 << 30
 )
 
-const nUpdatable = 30
+const nUpdatable = 31
 
 // setFrags is every assignment this table can make, lowered at build time.
 var setFrags = [nUpdatable]runtime.Frag{
@@ -2482,6 +2499,7 @@ var setFrags = [nUpdatable]runtime.Frag{
 	{A: "\"cutoff_label\" = $", B: ""},        // cutoff_label
 	{A: "\"cutoff_percent\" = $", B: ""},      // cutoff_percent
 	{A: "\"review_below\" = $", B: ""},        // review_below
+	{A: "\"retrain_on_alert\" = $", B: ""},    // retrain_on_alert
 }
 
 // exprFrags is the SERVER-side assignment each column may take instead
@@ -2518,6 +2536,7 @@ var exprFrags = [nUpdatable]runtime.Frag{
 	{}, // cutoff_label has no server-side form
 	{A: "\"cutoff_percent\" = \"cutoff_percent\" + 1", B: ""}, // cutoff_percent = its own value plus one
 	{A: "\"review_below\" = \"review_below\" + 1", B: ""},     // review_below = its own value plus one
+	{}, // retrain_on_alert has no server-side form
 }
 
 // addFrags adds a bound amount to a counter's own value. A column set
@@ -2556,6 +2575,7 @@ var addFrags = [nUpdatable]runtime.Frag{
 	{}, // cutoff_label cannot be added to
 	{A: "\"cutoff_percent\" = \"cutoff_percent\" + $", B: ""}, // cutoff_percent = its own value plus an amount
 	{A: "\"review_below\" = \"review_below\" + $", B: ""},     // review_below = its own value plus an amount
+	{}, // retrain_on_alert cannot be added to
 }
 
 // pkFrags addresses one row.
@@ -2600,9 +2620,10 @@ const (
 	iCutoffLabel       uint64 = 1 << 30
 	iCutoffPercent     uint64 = 1 << 31
 	iReviewBelow       uint64 = 1 << 32
+	iRetrainOnAlert    uint64 = 1 << 33
 )
 
-const nInsertable = 33
+const nInsertable = 34
 
 // insCols is the quoted column name for each insert bit.
 var insCols = [nInsertable]string{
@@ -2639,6 +2660,7 @@ var insCols = [nInsertable]string{
 	"\"cutoff_label\"",
 	"\"cutoff_percent\"",
 	"\"review_below\"",
+	"\"retrain_on_alert\"",
 }
 
 // insParts and insPlaceholder come from the back end at build time; the
@@ -2647,7 +2669,7 @@ var insParts = runtime.InsertParts{Open: " (", Sep: ", ", Mid: ") VALUES (", Clo
 var insPlaceholder = runtime.Placeholder{}
 
 const insPrefix = "INSERT INTO \"models\""
-const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"size_bytes\", \"sha256\", \"update_time\", \"input_shape\", \"labels\", \"features\", \"columns\", \"job_id\", \"accuracy\", \"worker_id\", \"instructions\", \"temperature\", \"max_tokens\", \"on_device\", \"version_id\", \"base_model_id\", \"trial_version_id\", \"trial_share\", \"trial_shadow\", \"trial_start\", \"new_version_share\", \"renew_every_seconds\", \"renew_use\", \"renew_warned_for\", \"cutoff_label\", \"cutoff_percent\", \"review_below\""
+const insReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"size_bytes\", \"sha256\", \"update_time\", \"input_shape\", \"labels\", \"features\", \"columns\", \"job_id\", \"accuracy\", \"worker_id\", \"instructions\", \"temperature\", \"max_tokens\", \"on_device\", \"version_id\", \"base_model_id\", \"trial_version_id\", \"trial_share\", \"trial_shadow\", \"trial_start\", \"new_version_share\", \"renew_every_seconds\", \"renew_use\", \"renew_warned_for\", \"cutoff_label\", \"cutoff_percent\", \"review_below\", \"retrain_on_alert\""
 
 var insCache = runtime.NewMaskCache()
 
@@ -2666,7 +2688,7 @@ var updOpCache = runtime.NewMaskCache()
 // part of it. Without it m.Row() would hold what the row held BEFORE
 // the statement, so a caller reading back the counter it just
 // incremented would get the old number and never know.
-const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"size_bytes\", \"sha256\", \"update_time\", \"input_shape\", \"labels\", \"features\", \"columns\", \"job_id\", \"accuracy\", \"worker_id\", \"instructions\", \"temperature\", \"max_tokens\", \"on_device\", \"version_id\", \"base_model_id\", \"trial_version_id\", \"trial_share\", \"trial_shadow\", \"trial_start\", \"new_version_share\", \"renew_every_seconds\", \"renew_use\", \"renew_warned_for\", \"cutoff_label\", \"cutoff_percent\", \"review_below\""
+const updReturning = " RETURNING \"id\", \"create_time\", \"name\", \"team_id\", \"description\", \"architecture\", \"size_bytes\", \"sha256\", \"update_time\", \"input_shape\", \"labels\", \"features\", \"columns\", \"job_id\", \"accuracy\", \"worker_id\", \"instructions\", \"temperature\", \"max_tokens\", \"on_device\", \"version_id\", \"base_model_id\", \"trial_version_id\", \"trial_share\", \"trial_shadow\", \"trial_start\", \"new_version_share\", \"renew_every_seconds\", \"renew_use\", \"renew_warned_for\", \"cutoff_label\", \"cutoff_percent\", \"review_below\", \"retrain_on_alert\""
 
 // Masks reports how many distinct UPDATE shapes have compiled.
 func Masks() int { return updCache.Masks() }
@@ -3069,6 +3091,12 @@ func (m *Mut) AddReviewBelow(n int32) {
 	m.expr |= dReviewBelow
 }
 
+func (m *Mut) SetRetrainOnAlert(v bool) {
+	m.row.RetrainOnAlert = v
+	m.dirty |= dRetrainOnAlert
+	m.expr &^= dRetrainOnAlert
+}
+
 // Ins stages a new row, with a setter for every insertable column. A column
 // left unset is absent from the statement, so the database default applies;
 // a zero value that was set is written.
@@ -3166,6 +3194,8 @@ func (n *Ins) insertArgs(args []any) []any {
 			args = append(args, n.row.CutoffPercent)
 		case 32:
 			args = append(args, n.row.ReviewBelow)
+		case 33:
+			args = append(args, n.row.RetrainOnAlert)
 		}
 	}
 	return args
@@ -3457,6 +3487,11 @@ func (n *Ins) AddReviewBelowOnConflict(v int32) {
 	n.add |= iReviewBelow
 }
 
+func (n *Ins) SetRetrainOnAlert(v bool) {
+	n.row.RetrainOnAlert = v
+	n.set |= iRetrainOnAlert
+}
+
 // The conflict encoding: 0 none, 1 DO NOTHING on any unique index,
 // 2+2*i target i DO UPDATE, 3+2*i target i DO NOTHING.
 const conflictAny = 1
@@ -3492,7 +3527,7 @@ var conflictSpecs = []string{
 
 // assignable is the columns target i may overwrite, given the mask.
 func assignable(i uint8, mask uint64) []string {
-	set := make([]string, 0, 30)
+	set := make([]string, 0, 31)
 	for j, bit := range assignBits[i] {
 		if mask&(1<<bit) != 0 {
 			set = append(set, assignNames[i][j])
@@ -3505,11 +3540,11 @@ func assignable(i uint8, mask uint64) []string {
 // of each column it may overwrite. An empty row is a target whose key
 // covers every updatable column.
 var assignBits = [1][]uint8{
-	{2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32},
+	{2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33},
 }
 
 var assignNames = [1][]string{
-	{"name", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for", "cutoff_label", "cutoff_percent", "review_below"},
+	{"name", "description", "architecture", "size_bytes", "sha256", "update_time", "input_shape", "labels", "features", "columns", "job_id", "accuracy", "worker_id", "instructions", "temperature", "max_tokens", "on_device", "version_id", "base_model_id", "trial_version_id", "trial_share", "trial_shadow", "trial_start", "new_version_share", "renew_every_seconds", "renew_use", "renew_warned_for", "cutoff_label", "cutoff_percent", "review_below", "retrain_on_alert"},
 }
 
 // OnConflictID upserts on the unique index over (id).
@@ -3609,6 +3644,7 @@ var assignFor = map[string]string{
 	"cutoff_label":        "\"cutoff_label\" = EXCLUDED.\"cutoff_label\"",
 	"cutoff_percent":      "\"cutoff_percent\" = EXCLUDED.\"cutoff_percent\"",
 	"review_below":        "\"review_below\" = EXCLUDED.\"review_below\"",
+	"retrain_on_alert":    "\"retrain_on_alert\" = EXCLUDED.\"retrain_on_alert\"",
 }
 
 func assignExcluded(c string) string { return assignFor[c] }
@@ -3696,7 +3732,7 @@ func Inserts() int { return insCache.Masks() }
 // the row back so database defaults land in r.
 func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 	if Hooks.BeforeCreate != nil {
-		n := Ins{row: *r, set: 0x1ffffffff}
+		n := Ins{row: *r, set: 0x3ffffffff}
 		if err := hooks.Apply(ctx, ex, Hooks.BeforeCreate, &n); err != nil {
 			return err
 		}
@@ -3709,7 +3745,7 @@ func Insert(ctx context.Context, ex runtime.Executor, r *Row) error {
 }
 
 func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
-	args := make([]any, 0, 33)
+	args := make([]any, 0, 34)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -3743,6 +3779,7 @@ func insertRow(ctx context.Context, ex runtime.Executor, r *Row) error {
 	args = append(args, r.CutoffLabel)
 	args = append(args, r.CutoffPercent)
 	args = append(args, r.ReviewBelow)
+	args = append(args, r.RetrainOnAlert)
 	rows, err := ex.Query(ctx, insertSQL, args)
 	if err != nil {
 		return err
@@ -3802,13 +3839,14 @@ var copyCols = []string{
 	"cutoff_label",
 	"cutoff_percent",
 	"review_below",
+	"retrain_on_alert",
 }
 
 // rowSource walks a []Row for CopyFrom without copying any of it.
 type rowSource struct {
 	rows []Row
 	i    int
-	buf  [33]any
+	buf  [34]any
 }
 
 func (s *rowSource) Next() bool {
@@ -3853,6 +3891,7 @@ func (s *rowSource) Values() []any {
 	s.buf[30] = &r.CutoffLabel
 	s.buf[31] = &r.CutoffPercent
 	s.buf[32] = &r.ReviewBelow
+	s.buf[33] = &r.RetrainOnAlert
 	return s.buf[:]
 }
 
@@ -3873,7 +3912,7 @@ func InsertAll(ctx context.Context, ex runtime.Executor, rows []Row) (int64, err
 func InsertOp(r Row) runtime.BatchOp {
 	const mask = 1<<nInsertable - 1 // every insertable column
 	st := stmtForInsertNoReturn(mask, 0, 0)
-	args := make([]any, 0, 33)
+	args := make([]any, 0, 34)
 	args = append(args, r.ID)
 	args = append(args, r.CreateTime)
 	args = append(args, r.Name)
@@ -3907,6 +3946,7 @@ func InsertOp(r Row) runtime.BatchOp {
 	args = append(args, r.CutoffLabel)
 	args = append(args, r.CutoffPercent)
 	args = append(args, r.ReviewBelow)
+	args = append(args, r.RetrainOnAlert)
 	return runtime.BatchOp{SQL: st.SQL, Args: args}
 }
 
@@ -4206,6 +4246,8 @@ func (m Mut) updateArgs(args []any) []any {
 			args = append(args, m.row.CutoffPercent)
 		case 29:
 			args = append(args, m.row.ReviewBelow)
+		case 30:
+			args = append(args, m.row.RetrainOnAlert)
 		}
 	}
 	return args

@@ -214,6 +214,14 @@ message DataCheck {
   // pictures draw a table's columns and answers before any model learns
   // from them; unset for photos and sounds, or a table under 20 rows.
   DataPictures pictures = 16;
+  // date_column names the column that says when each row happened, when
+  // there is one: the model is scored on the latest rows by it, not on
+  // random ones. date_columns are the columns that may say when, for a
+  // person to pick from; date_picked is the one a person picked, which
+  // may not hold dates, or empty when the table picks.
+  string date_column = 17;
+  repeated string date_columns = 18;
+  string date_picked = 19;
 }
 
 // DataPictures are worked out from the rows of an uploaded table, or from

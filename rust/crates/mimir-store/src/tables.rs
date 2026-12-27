@@ -1284,6 +1284,8 @@ pub struct MlModel {
     pub cutoff_percent: i32,
     #[storm(default = "0")]
     pub review_below: i32,
+    #[storm(default = "false")]
+    pub retrain_on_alert: bool,
 }
 
 /// The `passages` table. Go: `tables.Passage`.

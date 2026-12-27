@@ -14,8 +14,10 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -87,15 +89,23 @@ func (s *Service) CheckDataset(ctx context.Context, req *connect.Request[mimirv1
 	if tpl == nil {
 		target = d.Target
 	}
+	known := d.Columns
+	if req.Msg.DateColumn != nil {
+		date := strings.TrimSpace(req.Msg.GetDateColumn())
+		if date != "" && date == d.Target {
+			return nil, invalid("%s is the answer the model learns, so it can't also say when each row happened. Pick another column.", date)
+		}
+		known = withDate(d.Columns, date)
+	}
 	var nd store.Dataset
 	var check *mimirv1.DataCheck
 	switch d.Kind {
 	case store.DatasetTable:
-		nd, check, err = describeTable(b, target, tpl, match, d.Columns)
+		nd, check, err = describeTable(b, target, tpl, match, known)
 	case store.DatasetPhotos:
 		nd, check, err = describePhotos(b, tpl)
 	case store.DatasetPhotoTable:
-		nd, check, err = describePhotoTable(b, target, tpl, match, d.Columns)
+		nd, check, err = describePhotoTable(b, target, tpl, match, known)
 	case store.DatasetSounds:
 		nd, check, err = describeSounds(b)
 	case store.DatasetBoxes:
@@ -110,9 +120,29 @@ func (s *Service) CheckDataset(ctx context.Context, req *connect.Request[mimirv1
 		if d, err = s.store.UpdateDatasetColumns(ctx, d); err != nil {
 			return nil, s.internal(ctx, err)
 		}
-		s.audit(ctx, p.Actor(), "dataset.columns", d.Name, "answer: "+d.Target)
+		detail := "answer: " + d.Target
+		if req.Msg.DateColumn != nil {
+			detail += ", when each row happened: " + cmp.Or(req.Msg.GetDateColumn(), "picked by mimir")
+		}
+		s.audit(ctx, p.Actor(), "dataset.columns", d.Name, detail)
 	}
 	return connect.NewResponse(&mimirv1.CheckDatasetResponse{Check: check, Dataset: datasetProto(d)}), nil
+}
+
+// withDate returns a copy of cols with date as the column a person picked
+// as saying when each row happened (schema.Column.When); "" picks none,
+// so a column named like a time is used.
+func withDate(cols []schema.Column, date string) []schema.Column {
+	out := slices.Clone(cols)
+	found := false
+	for i := range out {
+		out[i].When = date != "" && out[i].Name == date
+		found = found || out[i].When
+	}
+	if date != "" && !found {
+		out = append(out, schema.Column{Name: date, When: true})
+	}
+	return out
 }
 
 // kindOf is the dataset kind a template's data makes.

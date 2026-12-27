@@ -125,6 +125,9 @@ const (
 	ModelServiceListReviewsProcedure = "/mimir.v1.ModelService/ListReviews"
 	// ModelServiceTeachAgainProcedure is the fully-qualified name of the ModelService's TeachAgain RPC.
 	ModelServiceTeachAgainProcedure = "/mimir.v1.ModelService/TeachAgain"
+	// ModelServiceSetRetrainOnAlertProcedure is the fully-qualified name of the ModelService's
+	// SetRetrainOnAlert RPC.
+	ModelServiceSetRetrainOnAlertProcedure = "/mimir.v1.ModelService/SetRetrainOnAlert"
 	// PredictServicePredictProcedure is the fully-qualified name of the PredictService's Predict RPC.
 	PredictServicePredictProcedure = "/mimir.v1.PredictService/Predict"
 	// PredictServiceGenerateProcedure is the fully-qualified name of the PredictService's Generate RPC.
@@ -257,6 +260,13 @@ type ModelServiceClient interface {
 	// A model taught from an uploaded file learns again from a newer file,
 	// with DatasetService.RenewExamples.
 	TeachAgain(context.Context, *connect.Request[v1.TeachAgainRequest]) (*connect.Response[v1.TeachAgainResponse], error)
+	// SetRetrainOnAlert has a model taught again on its own when it gets
+	// clearly fewer answers right in use (model.accuracy_dropped) or its
+	// questions change a lot (model.data_changed): one that reads its
+	// examples from a database or storage fetches them again, and one taught
+	// from an uploaded table adds its checked answers to them. At most once
+	// a week; the pass goes live only if it does at least as well.
+	SetRetrainOnAlert(context.Context, *connect.Request[v1.SetRetrainOnAlertRequest]) (*connect.Response[v1.SetRetrainOnAlertResponse], error)
 }
 
 // NewModelServiceClient constructs a client for the mimir.v1.ModelService service. By default, it
@@ -468,6 +478,12 @@ func NewModelServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(modelServiceMethods.ByName("TeachAgain")),
 			connect.WithClientOptions(opts...),
 		),
+		setRetrainOnAlert: connect.NewClient[v1.SetRetrainOnAlertRequest, v1.SetRetrainOnAlertResponse](
+			httpClient,
+			baseURL+ModelServiceSetRetrainOnAlertProcedure,
+			connect.WithSchema(modelServiceMethods.ByName("SetRetrainOnAlert")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -504,6 +520,7 @@ type modelServiceClient struct {
 	setReviewBelow     *connect.Client[v1.SetReviewBelowRequest, v1.SetReviewBelowResponse]
 	listReviews        *connect.Client[v1.ListReviewsRequest, v1.ListReviewsResponse]
 	teachAgain         *connect.Client[v1.TeachAgainRequest, v1.TeachAgainResponse]
+	setRetrainOnAlert  *connect.Client[v1.SetRetrainOnAlertRequest, v1.SetRetrainOnAlertResponse]
 }
 
 // ListArchitectures calls mimir.v1.ModelService.ListArchitectures.
@@ -661,6 +678,11 @@ func (c *modelServiceClient) TeachAgain(ctx context.Context, req *connect.Reques
 	return c.teachAgain.CallUnary(ctx, req)
 }
 
+// SetRetrainOnAlert calls mimir.v1.ModelService.SetRetrainOnAlert.
+func (c *modelServiceClient) SetRetrainOnAlert(ctx context.Context, req *connect.Request[v1.SetRetrainOnAlertRequest]) (*connect.Response[v1.SetRetrainOnAlertResponse], error) {
+	return c.setRetrainOnAlert.CallUnary(ctx, req)
+}
+
 // ModelServiceHandler is an implementation of the mimir.v1.ModelService service.
 type ModelServiceHandler interface {
 	// ListArchitectures returns the model architectures this server can build.
@@ -771,6 +793,13 @@ type ModelServiceHandler interface {
 	// A model taught from an uploaded file learns again from a newer file,
 	// with DatasetService.RenewExamples.
 	TeachAgain(context.Context, *connect.Request[v1.TeachAgainRequest]) (*connect.Response[v1.TeachAgainResponse], error)
+	// SetRetrainOnAlert has a model taught again on its own when it gets
+	// clearly fewer answers right in use (model.accuracy_dropped) or its
+	// questions change a lot (model.data_changed): one that reads its
+	// examples from a database or storage fetches them again, and one taught
+	// from an uploaded table adds its checked answers to them. At most once
+	// a week; the pass goes live only if it does at least as well.
+	SetRetrainOnAlert(context.Context, *connect.Request[v1.SetRetrainOnAlertRequest]) (*connect.Response[v1.SetRetrainOnAlertResponse], error)
 }
 
 // NewModelServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -978,6 +1007,12 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(modelServiceMethods.ByName("TeachAgain")),
 		connect.WithHandlerOptions(opts...),
 	)
+	modelServiceSetRetrainOnAlertHandler := connect.NewUnaryHandler(
+		ModelServiceSetRetrainOnAlertProcedure,
+		svc.SetRetrainOnAlert,
+		connect.WithSchema(modelServiceMethods.ByName("SetRetrainOnAlert")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/mimir.v1.ModelService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ModelServiceListArchitecturesProcedure:
@@ -1042,6 +1077,8 @@ func NewModelServiceHandler(svc ModelServiceHandler, opts ...connect.HandlerOpti
 			modelServiceListReviewsHandler.ServeHTTP(w, r)
 		case ModelServiceTeachAgainProcedure:
 			modelServiceTeachAgainHandler.ServeHTTP(w, r)
+		case ModelServiceSetRetrainOnAlertProcedure:
+			modelServiceSetRetrainOnAlertHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1173,6 +1210,10 @@ func (UnimplementedModelServiceHandler) ListReviews(context.Context, *connect.Re
 
 func (UnimplementedModelServiceHandler) TeachAgain(context.Context, *connect.Request[v1.TeachAgainRequest]) (*connect.Response[v1.TeachAgainResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.TeachAgain is not implemented"))
+}
+
+func (UnimplementedModelServiceHandler) SetRetrainOnAlert(context.Context, *connect.Request[v1.SetRetrainOnAlertRequest]) (*connect.Response[v1.SetRetrainOnAlertResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("mimir.v1.ModelService.SetRetrainOnAlert is not implemented"))
 }
 
 // PredictServiceClient is a client for the mimir.v1.PredictService service.

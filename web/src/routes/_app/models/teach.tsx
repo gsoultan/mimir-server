@@ -1,5 +1,5 @@
 import { useMutation, useQuery as useRPC } from "@connectrpc/connect-query";
-import { Alert, Anchor, Badge, Button, Card, Collapse, Group, MultiSelect, NumberInput, Radio, SegmentedControl, Select, SimpleGrid, Stack, Stepper, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Checkbox, Collapse, Group, MultiSelect, NumberInput, Radio, SegmentedControl, Select, SimpleGrid, Stack, Stepper, Switch, Table, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
 import { Dropzone, type FileWithPath } from "@mantine/dropzone";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -29,6 +29,7 @@ import { Page } from "../../../components/Page";
 import { useWorkerChoices, WorkerSelect } from "../../../components/Placement";
 import { RunEstimate } from "../../../components/RunEstimate";
 import { RunWorkers } from "../../../components/RunWorkers";
+import { ScoredOn } from "../../../components/ScoredOn";
 import { answer, guess, parse, profile, roleOf, type Role, type Shape } from "../../../lib/csv";
 import { goalOf, goals } from "../../../lib/goals";
 import { handoffOf } from "../../../lib/handoff";
@@ -382,6 +383,15 @@ function Wizard({ data: dataType }: { data: DataType }) {
     checkDataset.mutate({ datasetId: dataset.id, templateId: tpl?.id ?? "", match: m, apply: true });
   }
 
+  // pickDate keeps the column that says when each row happened, with the
+  // template's columns as matched, and checks again.
+  function pickDate(column: string) {
+    if (!dataset || !check) return;
+    const m: Record<string, string> = {};
+    if (tpl) for (const c of check.columns) if (c.found) m[c.name] = c.found;
+    checkDataset.mutate({ datasetId: dataset.id, templateId: tpl?.id ?? "", match: m, apply: true, dateColumn: column });
+  }
+
   // Models that read the answer column as something else are offered
   // only when asked for.
   const allowed = archs.architectures.filter((a) => dataset?.architectures.includes(a.name) && (role ? a.name === search.arch : !a.target));
@@ -392,6 +402,11 @@ function Wizard({ data: dataType }: { data: DataType }) {
   const advisable = dataset?.kind === DatasetKind.TABLE && !tpl && !role && allowed.some((a) => /^(table|number)-(boost|forest|linear|svm|knn|bayes)$/.test(a.name));
   const { data: advice } = useQuery({ ...adviseKind(dataset?.id ?? "", goal, !!dataset?.numberTarget), enabled: advisable });
   const advised = advisable ? advice?.kinds.find((k) => allowed.some((a) => a.name === k.architecture)) : undefined;
+  // Columns that alone give the answer away, from the data check or the
+  // advice: teaching waits until someone says they checked them.
+  const givesAway = [...new Set([...(check?.columns.filter((c) => c.tellsAnswer && c.found).map((c) => c.found) ?? []), ...(advisable ? advice?.profile?.givesAway ?? [] : [])])];
+  const [giveawayChecked, setGiveawayChecked] = useState(false);
+  useEffect(() => setGiveawayChecked(false), [dataset?.id]);
   const quick = adviceScores(advisable ? advice : undefined);
   useEffect(() => {
     if (advised && !touched) setArch(advised.architecture);
@@ -604,7 +619,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
             {checkDataset.error && <Alert mt="md" color="red" icon={<IconAlertCircle />}>{message(checkDataset.error)}</Alert>}
             {dataset && check && (
               <div className="mt-6">
-                <DataCheck check={check} template={tpl?.id} photos={dataset.kind === DatasetKind.PHOTOS} sounds={dataset.kind === DatasetKind.SOUNDS} onMatch={match} busy={checkDataset.isPending} />
+                <DataCheck check={check} template={tpl?.id} photos={dataset.kind === DatasetKind.PHOTOS} sounds={dataset.kind === DatasetKind.SOUNDS} onMatch={match} onDate={tpl ? pickDate : undefined} busy={checkDataset.isPending} />
               </div>
             )}
           </Stepper.Step>
@@ -752,6 +767,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
           </Stepper.Step>
 
           <Stepper.Step label={steps[2]} description={t("Then start")}>
+            {dataset?.kind === DatasetKind.TABLE && !tpl && !role && <div className="mt-4"><ScoredOn datasetId={dataset.id} /></div>}
             {chosenArch?.learned ? (
               <Text mt="md" size="sm">{chosenArch.title}{" "}{t("learns from the whole table in one go")}{chosenArch.target ? "" : t(", and stops on its own once more would not help")}{t(", so there is nothing to choose here.")}</Text>
             ) : (
@@ -851,6 +867,13 @@ function Wizard({ data: dataType }: { data: DataType }) {
                 how: chosenArch?.learned ? t("in one go") : t("over {chosenEpochs} passes", { chosenEpochs }),
                 repeat: fromQuery && repeat !== "0" ? t(", then keep learning {n1}{n2}", { n1: repeatChoices.find((c) => c.value === repeat)!.label.toLowerCase(), n2: waitRows > 0 ? t(" once {n1} new rows are in", { n1: waitRows.toLocaleString() }) : "" }) : "",
               })}{" "}{archive ? t("When it's done you can try it with one photo, or send it new ones from your apps.") : t("When it's done you can try it with one row, or send it new ones from your apps.")}{" "}{t("You can stop it any time and pick up later.")}</Text>
+            {givesAway.length > 0 && (
+              <Alert mt="md" color="orange" icon={<IconAlertTriangle />} title={givesAway.length === 1 ? t("A column may give the answer away") : t("Some columns may give the answer away")}>
+                <Text size="sm">{t("{columns} alone tells the answer almost every time. That usually means it is written after what you predict. Check it, and remove it if so.", { columns: givesAway.join(", ") })}{" "}{t("Otherwise the model scores well here and poorly in use.")}</Text>
+                <Checkbox mt="sm" checked={giveawayChecked} onChange={(e) => setGiveawayChecked(e.currentTarget.checked)}
+                  label={givesAway.length === 1 ? t("I checked it: it is known before the answer, so teach with it.") : t("I checked them: they are known before the answer, so teach with them.")} />
+              </Alert>
+            )}
             {createJob.error && <Alert mt="md" color="red" icon={<IconAlertCircle />}>{message(createJob.error)}</Alert>}
           </Stepper.Step>
         </Stepper>
@@ -865,7 +888,7 @@ function Wizard({ data: dataType }: { data: DataType }) {
             </Button>
           )}
           {step === 1 && <Button onClick={() => setStep(2)} disabled={!arch || !name.trim() || needsAlso}>{t("Continue")}</Button>}
-          {step === 2 && <Button loading={createJob.isPending} disabled={!dataset || !arch || !name.trim() || needsAlso} onClick={start}>{t("Start teaching")}</Button>}
+          {step === 2 && <Button loading={createJob.isPending} disabled={!dataset || !arch || !name.trim() || needsAlso || (givesAway.length > 0 && !giveawayChecked)} onClick={start}>{t("Start teaching")}</Button>}
         </Group>
       </Card>
       {!tpl && (

@@ -276,3 +276,28 @@ func TestCodesAreNotDearThings(t *testing.T) {
 		t.Errorf("two codes among dear things: %v", got)
 	}
 }
+
+// A number column filled in only once the answer is known gives it away,
+// and is a serious finding, as a category column that does is.
+func TestNumberGivesAway(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("tickets,days_to_close,price,closed\n")
+	for i := range 600 {
+		closed, days := "no", -1
+		if i%3 == 0 {
+			closed, days = "yes", 1+i%20
+		}
+		fmt.Fprintf(&b, "%d,%d,%d,%s\n", i%7, days, (i*7)%50, closed)
+	}
+	p, err := Of([]byte(b.String()), Options{Answer: "closed", Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.GetAnswer().GetGivesAway(); len(got) != 1 || got[0] != "days_to_close" {
+		t.Fatalf("gives away %v, want days_to_close", got)
+	}
+	f := find(p, "gives_away")
+	if f == nil || f.Column != "days_to_close" || f.Level != "bad" {
+		t.Fatalf("finding %v", f)
+	}
+}

@@ -120,6 +120,9 @@ type Model struct {
 	// ReviewBelow is the percent sure under which its answers wait in the
 	// review queue for someone to confirm or correct; 0 queues none.
 	ReviewBelow int
+	// RetrainOnAlert has it taught again on its own when it gets fewer
+	// answers right in use, or its questions change a lot.
+	RetrainOnAlert bool
 }
 
 // Cutoff has a yes/no model say Label whenever it gives it a chance of at
@@ -464,8 +467,9 @@ func fromModel(r model.Row) Model {
 			Every: time.Duration(r.RenewEverySeconds) * time.Second, Use: FileUse(r.RenewUse),
 			WarnedFor: r.RenewWarnedFor.V.UTC(),
 		},
-		Cutoff:      Cutoff{Label: r.CutoffLabel, Percent: int(r.CutoffPercent)},
-		ReviewBelow: int(r.ReviewBelow),
+		Cutoff:         Cutoff{Label: r.CutoffLabel, Percent: int(r.CutoffPercent)},
+		ReviewBelow:    int(r.ReviewBelow),
+		RetrainOnAlert: r.RetrainOnAlert,
 	}
 }
 

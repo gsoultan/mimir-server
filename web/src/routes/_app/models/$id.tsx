@@ -198,13 +198,13 @@ function ModelDetails() {
             {!plain && (
               <SimpleGrid cols={{ base: 2, md: 4 }}>
                 <StatTile value={Number(quality?.weekAnswers ?? 0n).toLocaleString()} label={t("answers this week")} />
-                <StatTile value={checked > 0 ? `${Math.round((quality?.weekAccuracy ?? 0) * 100)} of 100` : "–"} label={number ? t("close this week") : t("right this week")} hint={checked > 0 ? t("of {n1} checked", { n1: checked.toLocaleString() }) : t("once apps send answers back")} />
+                <StatTile value={checked > 0 ? `${Math.round((quality?.weekAccuracy ?? 0) * 100)} of 100` : "–"} label={number ? t("close this week") : t("right this week")} hint={checked > 0 ? liveGap(quality?.weekAccuracy ?? 0, m.accuracy, checked) : t("unknown: no app sends answers back")} />
                 <StatTile value={m.accuracy > 0 ? `${Math.round(m.accuracy * 100)} of 100` : "–"} label={t("when taught")} hint={report ? <Link to="/models/$id" params={{ id: m.id }} search={{ tab: "scores" }}>{grade ? t("{word}: see the test scores", { word: gradeWordOf(grade.grade) }) : t("See the test scores")}</Link> : m.jobId ? <Link to="/training/$id" params={{ id: m.jobId }}>{t("See how it learned")}</Link> : undefined} />
                 <StatTile value={bytes(m.sizeBytes)} label={t("model size")} hint={arch?.title} />
               </SimpleGrid>
             )}
             <SimpleGrid cols={{ base: 1, md: explains(m, arch) ? 2 : 1 }}>
-              {!plain && <InUse model={m} number={number} />}
+              {!plain && <InUse model={m} number={number} canWrite={canWrite} />}
               {explains(m, arch) && <ColumnsThatMatter model={m} />}
             </SimpleGrid>
             {arch && arch.output !== "transcript" && arch.output !== "matches" && <HowItLearns arch={arch} report={report} />}
@@ -342,3 +342,17 @@ function ModelDetails() {
 }
 
 // CodeBlock is a request to copy, with a copy button in its corner.
+
+// liveGap compares how often a model was right this week, over checked
+// answers sent back, with its score when taught: the gap that says it
+// does worse in use than it learned to. Under 20 checked answers are too
+// few to compare.
+function liveGap(week: number, taught: number, checked: number) {
+  const n = checked.toLocaleString();
+  if (taught <= 0) return t("of {n1} checked", { n1: n });
+  if (checked < 20) return t("of {n1} checked, too few to compare with when taught", { n1: n });
+  const gap = Math.round((week - taught) * 100);
+  if (gap <= -3) return t("{pts} points below when taught, of {n1} checked", { pts: -gap, n1: n });
+  if (gap >= 3) return t("{pts} points above when taught, of {n1} checked", { pts: gap, n1: n });
+  return t("about the same as when taught, of {n1} checked", { n1: n });
+}

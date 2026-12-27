@@ -158,9 +158,18 @@ func CheckTable(t *Template, tab *training.Table, match map[string]string, missi
 	}
 
 	rowsNote(c, t, int64(tab.Rows), "rows")
-	if tab.DateColumn != "" && !cellsModel(t) {
+	c.DateColumn, c.DateColumns, c.DatePicked = tab.DateColumn, tab.DateColumns, tab.DatePicked
+	switch {
+	case cellsModel(t):
+	case tab.DatePicked != "" && tab.DateColumn != tab.DatePicked:
+		c.note(warn, fmt.Sprintf("%s doesn't hold dates in most rows.", tab.DatePicked),
+			"So the model is scored on random rows, which can make it look better than it will do in use. Pick the column that says when each row happened, or let mimir pick.")
+	case tab.DateColumn != "":
 		c.note(info, fmt.Sprintf("Scored on the latest rows by %s.", tab.DateColumn),
 			"The rows held out to score the model are the most recent ones, not random ones, so its accuracy is what to expect when it learns from the past and answers the future.")
+	case len(tab.DateColumns) > 0:
+		c.note(info, "Scored on random rows.",
+			"If the rows come from over time, pick the column that says when each row happened. The model is then scored on the latest rows, which is what to expect in use.")
 	}
 	if tab.Skipped > 0 {
 		c.note(info, plural(tab.Skipped, "row has", "rows have")+" no answer.", "They are left out.")
@@ -474,6 +483,9 @@ func columnNotes(c check, cc *mimirv1.ColumnCheck, tab *training.Table) bool {
 			"It only tells rows apart, so it tells the model nothing about a new row. It does no harm; just don't expect it to help.")
 	case cc.Distinct == 1 && cc.FoundKind != string(schema.Number):
 		c.note(info, fmt.Sprintf("%s is the same in every row.", cc.Found), "It tells the model nothing. It does no harm.")
+	case cc.TellsAnswer && cc.FoundKind == string(schema.Number):
+		c.note(warn, fmt.Sprintf("%s gives the answer away.", cc.Found),
+			fmt.Sprintf("%s on its own tells the answer in nearly every row. If it's only known once the answer is (like days until a ticket closed), or worked out from the answer, take it out of the file: the model would score well here and poorly in use.", cc.Found))
 	case cc.TellsAnswer:
 		c.note(warn, fmt.Sprintf("%s gives the answer away.", cc.Found),
 			fmt.Sprintf("Every value of %s goes with exactly one answer. If it's the answer under another name, or only known once the answer is (like a reason for leaving), take it out of the file: the model would score well here and poorly in use.", cc.Found))

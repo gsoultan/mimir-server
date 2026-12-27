@@ -1194,7 +1194,11 @@ type CheckDatasetRequest struct {
 	Match map[string]string `protobuf:"bytes,3,rep,name=match,proto3" json:"match,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// apply keeps the match: the answer column and column kinds change to
 	// the template's, for the models taught from the dataset from now on.
-	Apply         bool `protobuf:"varint,4,opt,name=apply,proto3" json:"apply,omitempty"`
+	Apply bool `protobuf:"varint,4,opt,name=apply,proto3" json:"apply,omitempty"`
+	// date_column, when set, picks the column that says when each row
+	// happened, so the model is scored on the latest rows by it; empty lets
+	// mimir pick one named like a time. Kept with apply.
+	DateColumn    *string `protobuf:"bytes,5,opt,name=date_column,json=dateColumn,proto3,oneof" json:"date_column,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1255,6 +1259,13 @@ func (x *CheckDatasetRequest) GetApply() bool {
 		return x.Apply
 	}
 	return false
+}
+
+func (x *CheckDatasetRequest) GetDateColumn() string {
+	if x != nil && x.DateColumn != nil {
+		return *x.DateColumn
+	}
+	return ""
 }
 
 type CheckDatasetResponse struct {
@@ -9647,18 +9658,21 @@ const file_mimir_v1_training_proto_rawDesc = "" +
 	"\x04name\x18\x03 \x01(\tR\x04name\"j\n" +
 	"\x10MakeRowsResponse\x12+\n" +
 	"\adataset\x18\x01 \x01(\v2\x11.mimir.v1.DatasetR\adataset\x12)\n" +
-	"\x05check\x18\x02 \x01(\v2\x13.mimir.v1.DataCheckR\x05check\"\xe5\x01\n" +
+	"\x05check\x18\x02 \x01(\v2\x13.mimir.v1.DataCheckR\x05check\"\x9b\x02\n" +
 	"\x13CheckDatasetRequest\x12\x1d\n" +
 	"\n" +
 	"dataset_id\x18\x01 \x01(\tR\tdatasetId\x12\x1f\n" +
 	"\vtemplate_id\x18\x02 \x01(\tR\n" +
 	"templateId\x12>\n" +
 	"\x05match\x18\x03 \x03(\v2(.mimir.v1.CheckDatasetRequest.MatchEntryR\x05match\x12\x14\n" +
-	"\x05apply\x18\x04 \x01(\bR\x05apply\x1a8\n" +
+	"\x05apply\x18\x04 \x01(\bR\x05apply\x12$\n" +
+	"\vdate_column\x18\x05 \x01(\tH\x00R\n" +
+	"dateColumn\x88\x01\x01\x1a8\n" +
 	"\n" +
 	"MatchEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"n\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x0e\n" +
+	"\f_date_column\"n\n" +
 	"\x14CheckDatasetResponse\x12)\n" +
 	"\x05check\x18\x01 \x01(\v2\x13.mimir.v1.DataCheckR\x05check\x12+\n" +
 	"\adataset\x18\x02 \x01(\v2\x11.mimir.v1.DatasetR\adataset\"*\n" +
@@ -10744,6 +10758,7 @@ func file_mimir_v1_training_proto_init() {
 	file_mimir_v1_model_proto_init()
 	file_mimir_v1_profile_proto_init()
 	file_mimir_v1_template_proto_init()
+	file_mimir_v1_training_proto_msgTypes[12].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

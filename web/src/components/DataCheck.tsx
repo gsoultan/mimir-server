@@ -6,6 +6,7 @@ import type { DataCheck as Check } from "../api/gen/mimir/v1/template_pb";
 import { count, download } from "../lib/templates";
 import { t } from "../i18n";
 import { DataPictures } from "./DataPictures";
+import { DateChoice } from "./ScoredOn";
 
 const marks = {
   ok: { sign: "✓", cls: "bg-[var(--mantine-color-teal-light)] text-[var(--mantine-color-teal-8)]" },
@@ -33,16 +34,25 @@ function answers(c: Check) {
   return t("{count} found: {top}{more}.", { count: count(c.answers.length, "answer"), top: top.join(", "), more });
 }
 
+// isDateNote says a note is about which rows the model is scored on,
+// which the date choice says itself.
+function isDateNote(title: string) {
+  return title === "Scored on random rows." || title.startsWith("Scored on the latest rows by ") || title.endsWith(" doesn't hold dates in most rows.");
+}
+
 // DataCheck shows how well uploaded data fits, and lets people match
 // columns the server couldn't find by name. onMatch gets the template
 // column and the dataset column picked for it, "" for none.
-export function DataCheck({ check, template, photos, sounds, onMatch, busy }: {
+export function DataCheck({ check, template, photos, sounds, onMatch, onDate, busy }: {
   check: Check;
   template?: string;
   photos?: boolean;
   // sounds marks folders of sounds rather than photos.
   sounds?: boolean;
   onMatch?: (column: string, found: string) => void;
+  // onDate, when set, lets people pick the column that says when each
+  // row happened ("" lets mimir pick).
+  onDate?: (column: string) => void;
   busy?: boolean;
 }) {
   const answer = check.columns.find((c) => c.answer);
@@ -142,7 +152,10 @@ export function DataCheck({ check, template, photos, sounds, onMatch, busy }: {
               {!template && <Columns check={check} />}
             </>
           )}
-          {notes.map((n, i) => (
+          {onDate && (check.dateColumns.length > 0 || !!check.datePicked) && (
+            <Row level="info"><DateChoice check={check} busy={busy} onPick={onDate} /></Row>
+          )}
+          {notes.filter((n) => !onDate || !isDateNote(n.title)).map((n, i) => (
             <Row key={i} level={n.level as Level}>
               <b>{n.title}</b> {n.body}
               {check.missingPhotos.length > 0 && /no photo/.test(n.title) && (

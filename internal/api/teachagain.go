@@ -34,8 +34,18 @@ import (
 // own, which later passes read too; fresh has the pass learn from
 // scratch. A model taught from an uploaded file is pointed to a newer file.
 func (s *Service) TeachAgain(ctx context.Context, req *connect.Request[mimirv1.TeachAgainRequest]) (*connect.Response[mimirv1.TeachAgainResponse], error) {
+	res, err := s.teachAgain(ctx, req.Msg, "")
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(res), nil
+}
+
+// teachAgain is TeachAgain; why, when set, says what had the model taught
+// again, for the pass's note, in place of a person asking.
+func (s *Service) teachAgain(ctx context.Context, req *mimirv1.TeachAgainRequest, why string) (*mimirv1.TeachAgainResponse, error) {
 	p, _ := auth.From(ctx)
-	m, err := s.get(ctx, req.Msg.GetModelId())
+	m, err := s.get(ctx, req.GetModelId())
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +76,7 @@ func (s *Service) TeachAgain(ctx context.Context, req *connect.Request[mimirv1.T
 		}
 	}
 
-	query := strings.TrimSpace(req.Msg.GetQuery())
+	query := strings.TrimSpace(req.GetQuery())
 	changed := query != "" && query != src.data.Query
 	if changed && !p.Can(auth.DatabaseQuery) {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("Only admins can change where a model's rows come from."))
@@ -90,8 +100,11 @@ func (s *Service) TeachAgain(ctx context.Context, req *connect.Request[mimirv1.T
 	next := store.Job{
 		Name: m.Name, Description: src.job.Description, Architecture: m.Architecture, DatasetID: d.ID,
 		Settings: src.job.Settings, CreatedBy: p.Actor(), TeamID: m.TeamID, RunOn: src.job.RunOn,
-		ParentID: parent, BaseModelID: m.ID, TrainedRows: d.Rows, Fresh: req.Msg.GetFresh(),
+		ParentID: parent, BaseModelID: m.ID, TrainedRows: d.Rows, Fresh: req.GetFresh(),
 		Note: "Taught again by hand, from the rows fetched just now.",
+	}
+	if why != "" {
+		next.Note = "Taught again on its own, from the rows fetched just now: " + why
 	}
 	if changed {
 		next.Note = "Taught again by hand, from a changed query."
@@ -131,5 +144,5 @@ func (s *Service) TeachAgain(ctx context.Context, req *connect.Request[mimirv1.T
 	if s.KickTraining != nil {
 		s.KickTraining()
 	}
-	return connect.NewResponse(&mimirv1.TeachAgainResponse{JobId: j.ID, Rows: d.Rows}), nil
+	return &mimirv1.TeachAgainResponse{JobId: j.ID, Rows: d.Rows}, nil
 }

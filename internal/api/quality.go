@@ -309,16 +309,25 @@ func (s *Service) CheckQuality(ctx context.Context) error {
 			return err
 		}
 		live, trained := q.accuracy()*100, m.Accuracy*100
+		said, job := s.retrainOnAlert(ctx, m, fmt.Sprintf("it got %.0f%% right in the last week, against %.0f%% when it was trained.", live, trained), now)
 		if s.Notifier != nil {
+			next := "Look at its versions on the model's page, or teach it again with newer examples."
+			if said != "" {
+				next = said
+			}
 			s.Notifier.Notify(ctx, "Accuracy dropped: "+m.Name, fmt.Sprintf(
-				"%s got %.0f%% of the last week's answers right, by the feedback apps sent on %d of them. It got %.0f%% right when it was trained.\n\nLook at its versions on the model's page, or teach it again with newer examples.",
-				m.Name, live, q.feedback, trained))
+				"%s got %.0f%% of the last week's answers right, by the feedback apps sent on %d of them. It got %.0f%% right when it was trained.\n\n%s",
+				m.Name, live, q.feedback, trained, next))
 		}
-		s.emitIn(ctx, m.TeamID, "model.accuracy_dropped", map[string]any{
+		event := map[string]any{
 			"model":    map[string]any{"id": m.ID, "name": m.Name, "architecture": m.Architecture, "version_id": m.VersionID},
 			"week":     map[string]any{"answers": q.answers, "feedback": q.feedback, "accuracy": q.accuracy()},
 			"accuracy": m.Accuracy,
-		})
+		}
+		if said != "" {
+			event["retrain"] = map[string]any{"job_id": job, "note": said}
+		}
+		s.emitIn(ctx, m.TeamID, "model.accuracy_dropped", event)
 		s.log.WarnContext(ctx, "model accuracy dropped", "model_id", m.ID, "week_accuracy", q.accuracy(), "trained_accuracy", m.Accuracy, "feedback", q.feedback)
 	}
 	return nil

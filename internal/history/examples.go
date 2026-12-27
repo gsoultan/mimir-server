@@ -18,9 +18,9 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"sort"
 
 	"github.com/gsoultan/mimir-server/internal/forecast"
+	"github.com/gsoultan/mimir-server/internal/leak"
 )
 
 // Learning needs.
@@ -240,39 +240,14 @@ func (h *History) Examples(today int) (Examples, error) {
 
 // leaks reports whether column j of xs alone gives the answer ys almost
 // every time: one cut-off splits them 99.5% right, while both answers
-// are common.
+// are common (see leak.Cut).
 func leaks(xs [][]float64, ys []bool, j int) bool {
-	n := len(ys)
-	if n < 200 {
+	if len(xs) == 0 || math.IsNaN(xs[0][j]) {
 		return false
 	}
-	yes := 0
-	for _, y := range ys {
-		if y {
-			yes++
-		}
+	col := make([]float64, len(xs))
+	for i, x := range xs {
+		col[i] = x[j]
 	}
-	if yes < n/20 || yes > n-n/20 {
-		return false
-	}
-	idx := make([]int, n)
-	for i := range idx {
-		idx[i] = i
-	}
-	sort.SliceStable(idx, func(a, b int) bool { return xs[idx[a]][j] < xs[idx[b]][j] })
-	// Rows at or below a cut-off read "no", above it "yes"; or the other
-	// way round.
-	best, belowYes := 0, 0
-	for k := 0; k < n; k++ {
-		if ys[idx[k]] {
-			belowYes++
-		}
-		if k+1 < n && xs[idx[k+1]][j] == xs[idx[k]][j] {
-			continue
-		}
-		below := k + 1
-		right := (below - belowYes) + (yes - belowYes) // no below, yes above
-		best = max(best, right, n-right)
-	}
-	return float64(best) >= 0.995*float64(n) && !math.IsNaN(xs[0][j])
+	return leak.Cut(col, ys)
 }
