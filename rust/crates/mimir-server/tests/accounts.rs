@@ -143,6 +143,16 @@ fn call_full(
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
+/// One test at a time: one of them changes the server-wide two-step
+/// policy for a moment, which would trip the others.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// A fresh UUID-shaped id, so runs and tests never meet.
 fn id() -> String {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -207,6 +217,7 @@ fn accounts_answer_as_go_does() {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
     };
+    let _one_at_a_time = serial();
     let db = PgDb::connect(&url).unwrap();
     let suffix = id();
     let mut team = tables::Team {
@@ -464,6 +475,7 @@ fn account_writes_as_go_does() {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
     };
+    let _one_at_a_time = serial();
     let db = PgDb::connect(&url).unwrap();
     let suffix = id();
     let mut team = tables::Team {
@@ -769,4 +781,292 @@ fn account_writes_as_go_does() {
         .delete(&db)
         .unwrap();
     team.delete(&db).unwrap();
+}
+
+#[test]
+fn user_and_team_writes_as_go_does() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("Home {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let owner = user(&db, &home.id, &format!("own-{suffix}@example.com"), 4, "");
+    let admin = user(&db, &home.id, &format!("adm-{suffix}@example.com"), 3, "");
+    let ed = user(
+        &db,
+        &home.id,
+        &format!("ed-{suffix}@example.com"),
+        2,
+        "sealed",
+    );
+    let (_, owner_cookie) = session(&db, &owner);
+    let (_, admin_cookie) = session(&db, &admin);
+    let (_, ed_cookie) = session(&db, &ed);
+    let secret = format!("mimir_{}", id().replace('-', ""));
+    tables::ApiKey {
+        id: id(),
+        user_id: ed.id.clone(),
+        name: "ci".into(),
+        prefix: secret[..14].into(),
+        secret_hash: hash_token(&secret),
+        role: 2,
+        all_models: false,
+        create_time: at("2026-01-03T00:00:00Z"),
+        last_used: None,
+    }
+    .insert(&db)
+    .unwrap();
+
+    let rust = server(url);
+    let a = rust.addr;
+    let as_owner = [("cookie", owner_cookie.as_str()), ("user-agent", CHROME)];
+    let as_admin = [("cookie", admin_cookie.as_str()), ("user-agent", CHROME)];
+    let as_ed = [("cookie", ed_cookie.as_str()), ("user-agent", CHROME)];
+
+    // Teams: made, named twice, renamed.
+    let away_name = format!("Away {suffix}");
+    let (status, body) = call(
+        a,
+        "TeamService/CreateTeam",
+        &format!(r#"{{"name":"  {away_name} "}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!(r#""name":"{away_name}""#)), "{body}");
+    let away = field(&body, "id").to_owned();
+    let (status, body) = call(
+        a,
+        "TeamService/CreateTeam",
+        &format!(r#"{{"name":"{away_name}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("There's already a team with that name."),
+        "{body}"
+    );
+    let (status, body) = call(a, "TeamService/CreateTeam", r#"{"name":" "}"#, &as_owner);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body.contains("Give the team a name of up to 100 characters."),
+        "{body}"
+    );
+    let (status, _) = call(a, "TeamService/CreateTeam", r#"{"name":"x"}"#, &as_admin);
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = call(
+        a,
+        "TeamService/UpdateTeam",
+        &format!(r#"{{"id":"{away}","name":"{away_name} 2"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(&format!(r#""name":"{away_name} 2""#)),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "TeamService/UpdateTeam",
+        &format!(r#"{{"id":"{away}","name":"Home {suffix}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, body) = call(
+        a,
+        "TeamService/UpdateTeam",
+        r#"{"id":"nope","name":"x"}"#,
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("No such team."), "{body}");
+
+    // People: admins manage their team's non-admins only; nobody demotes
+    // themselves; only owners move people.
+    let upd = |who: &[(&str, &str)], body: String| call(a, "UserService/UpdateUser", &body, who);
+    let (status, _) = upd(
+        &as_admin,
+        format!(
+            r#"{{"id":"{}","name":"x","access":{{"role":"ROLE_VIEWER"}}}}"#,
+            owner.id
+        ),
+    );
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = upd(
+        &as_admin,
+        format!(
+            r#"{{"id":"{}","name":"Admin","access":{{"role":"ROLE_EDITOR"}}}}"#,
+            admin.id
+        ),
+    );
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = upd(
+        &as_owner,
+        format!(
+            r#"{{"id":"{}","name":"Own","access":{{"role":"ROLE_ADMIN"}}}}"#,
+            owner.id
+        ),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body.contains("You can't disable or demote yourself."),
+        "{body}"
+    );
+    let (status, body) = upd(
+        &as_admin,
+        format!(
+            r#"{{"id":"{}","name":"Ed","access":{{"role":"ROLE_EDITOR"}},"teamId":"{away}"}}"#,
+            ed.id
+        ),
+    );
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        body.contains("Only owners can move people between teams."),
+        "{body}"
+    );
+    let (status, body) = upd(
+        &as_admin,
+        format!(
+            r#"{{"id":"{}","name":" ","access":{{"role":"ROLE_EDITOR"}}}}"#,
+            ed.id
+        ),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body.contains("Give the person a name of up to 100 characters."),
+        "{body}"
+    );
+    let (status, body) = upd(&as_admin, r#"{"id":"nope"}"#.into());
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("No such user."), "{body}");
+
+    // An admin renames the editor and makes them a viewer: their sessions
+    // end, their key stays.
+    let (status, body) = upd(
+        &as_admin,
+        format!(
+            r#"{{"id":"{}","name":"  Eddie ","access":{{"role":"ROLE_VIEWER"}}}}"#,
+            ed.id
+        ),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(r#""name":"Eddie""#) && body.contains(r#""role":"ROLE_VIEWER""#),
+        "{body}"
+    );
+    assert!(
+        body.contains(&format!(r#""teamName":"Home {suffix}""#)),
+        "{body}"
+    );
+    let (status, _) = call(a, "AuthService/WhoAmI", "{}", &as_ed);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let bearer = format!("Bearer {secret}");
+    let (status, _) = call(a, "AuthService/WhoAmI", "{}", &[("authorization", &bearer)]);
+    assert_eq!(status, StatusCode::OK);
+
+    // Two-step reset, a new password (which revokes the key, as it's
+    // someone else's account), and a move to the other team.
+    let (status, body) = upd(
+        &as_owner,
+        format!(
+            r#"{{"id":"{}","name":"Eddie","access":{{"role":"ROLE_VIEWER"}},"resetTwoFactor":true,"newPassword":"a new password","teamId":"{away}"}}"#,
+            ed.id
+        ),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("twoFactor"), "{body}");
+    assert!(
+        body.contains(&format!(r#""teamName":"{away_name} 2""#)),
+        "{body}"
+    );
+    let (status, _) = call(a, "AuthService/WhoAmI", "{}", &[("authorization", &bearer)]);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body, _) = call_full(
+        a,
+        "AuthService/SignIn",
+        &format!(r#"{{"email":"{}","password":"a new password"}}"#, ed.email),
+        &[("user-agent", CHROME)],
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!(r#""teamId":"{away}""#)), "{body}");
+
+    // The only owner can't step down; a team with people can't go.
+    let (status, body) = upd(
+        &as_owner,
+        format!(
+            r#"{{"id":"{}","name":"Own","access":{{"role":"ROLE_OWNER"}},"disabled":true}}"#,
+            owner.id
+        ),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("disable or demote yourself"), "{body}");
+    let (status, body) = call(
+        a,
+        "TeamService/DeleteTeam",
+        &format!(r#"{{"id":"{away}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains(r#""code":"failed_precondition""#), "{body}");
+    tables::User::query()
+        .filter(tables::User::ID.eq(ed.id.clone()))
+        .delete(&db)
+        .unwrap();
+    let (status, body) = call(
+        a,
+        "TeamService/DeleteTeam",
+        &format!(r#"{{"id":"{away}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = call(
+        a,
+        "TeamService/DeleteTeam",
+        &format!(r#"{{"id":"{away}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let events = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .all(&db)
+        .unwrap();
+    assert!(
+        events.iter().any(
+            |e| e.action == "user.move" && e.detail == format!("Home {suffix} → {away_name} 2")
+        ),
+        "{events:?}"
+    );
+    let actions: Vec<String> = events.into_iter().map(|e| e.action).collect();
+    for want in [
+        "team.create",
+        "team.rename",
+        "team.delete",
+        "user.update",
+        "user.move",
+        "user.two_factor_reset",
+        "user.password_reset",
+    ] {
+        assert!(
+            actions.iter().any(|a| a == want),
+            "no {want} in {actions:?}"
+        );
+    }
+
+    tables::User::query()
+        .filter(tables::User::TEAM_ID.eq(Some(home.id.clone())))
+        .delete(&db)
+        .unwrap();
+    tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .delete(&db)
+        .unwrap();
+    home.delete(&db).unwrap();
 }

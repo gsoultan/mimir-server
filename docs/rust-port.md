@@ -68,7 +68,8 @@ working.
    `ListUsers`, `ListApiKeys`, `ListTeams` and `ListAuditEvents`; and
    `SignIn`, `SignOut`, `ChangePassword`, `RevokeSessions`, the two-step
    calls (`StartTwoFactor`, `EnableTwoFactor`, `VerifySecondFactor`,
-   `DisableTwoFactor`), `CreateApiKey` and `RevokeApiKey`.
+   `DisableTwoFactor`), `CreateApiKey`, `RevokeApiKey`, `UpdateUser`,
+   `CreateTeam`, `UpdateTeam` and `DeleteTeam`.
 5. **Data.** Datasets, saved connections (external databases through dbio's
    drivers), templates, webhooks, documents and media.
 6. **Models and predictions.** `ModelService` and `PredictService`, on mimir's
@@ -159,6 +160,12 @@ made and revoked, sessions ended, and the sign-in limit. Answers and cookies
 match apart from the error detail below. A session made by one server works
 on the other, and an authenticator key one seals the other opens.
 `tests/accounts.rs` covers these too.
+
+`UpdateUser` and the team writes were checked the same way (36 calls:
+names taken, blank and too long, who may change whom, demoting or
+disabling oneself, the last owner, moves between teams, two-step reset,
+a new password, a team still in use) with the same answers and the same
+audit events.
 
 What the writes need to know:
 

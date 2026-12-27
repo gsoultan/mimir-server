@@ -432,7 +432,7 @@ fn signed_out() -> Error {
     Error::new(Code::UNAUTHORIZED, "Sign in to continue.")
 }
 
-fn forbidden() -> Error {
+pub fn forbidden() -> Error {
     Error::new(Code::FORBIDDEN, "You don't have permission to do that.")
 }
 
