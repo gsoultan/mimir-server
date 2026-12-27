@@ -8,6 +8,7 @@
 //! health checks and the web app), the Go server behind it for the rest.
 //! A path moves here from [`Route::Upstream`] as its service is ported.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use kinetio_http::stream::{BodyReader, ResponseWriter};
@@ -26,6 +27,29 @@ const SECURE_SESSION_COOKIE: &str = "__Host-mimir_session";
 const GO_PREFIXES: [&str; 5] = ["/mimir.v1.", "/grpc.", "/api/", "/v1/", "/auth/sso/"];
 const GO_PATHS: [&str; 2] = ["/mcp", "/metrics"];
 
+/// The security headers the Go server's `harden` puts on every answer.
+const HARDEN: [(&str, &str); 7] = [
+    ("x-content-type-options", "nosniff"),
+    ("x-frame-options", "DENY"),
+    ("referrer-policy", "same-origin"),
+    ("permissions-policy", "camera=(), microphone=(), geolocation=()"),
+    ("cross-origin-opener-policy", "same-origin"),
+    ("cross-origin-resource-policy", "same-origin"),
+    (
+        "content-security-policy",
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
+    ),
+];
+
+/// The answer to a cross-site request that carries a session.
+const CROSS_SITE: &str = "Cross-site requests can't use your sign-in.\n";
+
+/// Added to them when the browser came over HTTPS.
+const HSTS: (&str, &str) = (
+    "strict-transport-security",
+    "max-age=31536000; includeSubDomains",
+);
+
 /// Who answers a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -37,7 +61,8 @@ pub enum Route {
     Upstream,
 }
 
-/// Which of the three answers `path`.
+/// Which of the three answers `path`, before any API method is served
+/// here.
 pub fn route(path: &str) -> Route {
     if path == "/healthz" || path == "/readyz" || path.starts_with("/grpc.health.v1.Health/") {
         return Route::Local;
@@ -51,6 +76,8 @@ pub fn route(path: &str) -> Route {
 /// The server's root service.
 pub struct Front<L> {
     local: L,
+    /// The API methods served here, as `/package.Service/Method`.
+    served: HashSet<String>,
     ui: Ui,
     upstream: Option<Upstream>,
     proxies: Rc<Proxies>,
@@ -60,10 +87,26 @@ impl<L: Service> Front<L> {
     pub fn new(local: L, ui: Ui, upstream: Option<Upstream>, proxies: Rc<Proxies>) -> Front<L> {
         Front {
             local,
+            served: HashSet::new(),
             ui,
             upstream,
             proxies,
         }
+    }
+
+    /// Serve these API methods here rather than pass them on: a service
+    /// moves here method by method.
+    pub fn serving(mut self, paths: impl IntoIterator<Item = String>) -> Front<L> {
+        self.served.extend(paths);
+        self
+    }
+
+    /// Who answers `path`.
+    fn route(&self, path: &str) -> Route {
+        if self.served.contains(path) {
+            return Route::Local;
+        }
+        route(path)
     }
 
     /// Whether the browser reached us over HTTPS: a trusted proxy's word,
@@ -87,26 +130,20 @@ impl<L: Service> Front<L> {
         has_cookie(req, name) && !same_origin(req)
     }
 
-    /// The Go server's `harden` headers, on an answer given here.
+    /// The Go server's `harden` headers for an answer given here.
+    fn harden_headers(
+        &self,
+        req: &Request<'_>,
+    ) -> impl Iterator<Item = (&'static str, &'static str)> {
+        HARDEN.into_iter().chain(self.https(req).then_some(HSTS))
+    }
+
+    /// `response` with the `harden` headers.
     fn harden(&self, req: &Request<'_>, response: Response) -> Response {
-        let mut response = response
-            .header("x-content-type-options", "nosniff")
-            .header("x-frame-options", "DENY")
-            .header("referrer-policy", "same-origin")
-            .header("permissions-policy", "camera=(), microphone=(), geolocation=()")
-            .header("cross-origin-opener-policy", "same-origin")
-            .header("cross-origin-resource-policy", "same-origin")
-            .header(
-                "content-security-policy",
-                "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
-            );
-        if self.https(req) {
-            response = response.header(
-                "strict-transport-security",
-                "max-age=31536000; includeSubDomains",
-            );
-        }
-        response
+        self.harden_headers(req)
+            .fold(response, |response, (name, value)| {
+                response.header(name, value)
+            })
     }
 
     fn not_served(&self, req: &Request<'_>) -> Response {
@@ -119,12 +156,11 @@ impl<L: Service> Front<L> {
 
 impl<L: Service> Service for Front<L> {
     async fn call(&self, req: Request<'_>) -> Response {
-        let route = route(req.path());
+        let route = self.route(req.path());
         if route != Route::Upstream && self.cross_site(&req) {
             return self.harden(
                 &req,
-                Response::text("Cross-site requests can't use your sign-in.\n")
-                    .status(StatusCode::FORBIDDEN),
+                Response::text(CROSS_SITE).status(StatusCode::FORBIDDEN),
             );
         }
         match route {
@@ -142,7 +178,7 @@ impl<L: Service> Service for Front<L> {
     }
 
     fn is_stream(&self, req: &Request<'_>) -> bool {
-        match route(req.path()) {
+        match self.route(req.path()) {
             Route::Local => self.local.is_stream(req),
             Route::Ui => false,
             Route::Upstream => self.upstream.is_some(),
@@ -150,9 +186,29 @@ impl<L: Service> Service for Front<L> {
     }
 
     async fn call_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
-        match (route(req.path()), &self.upstream) {
+        match (self.route(req.path()), &self.upstream) {
             (Route::Upstream, Some(upstream)) => upstream.forward(req, body, response).await,
-            (Route::Local, _) => self.local.call_stream(req, body, response).await,
+            (Route::Local, _) => {
+                // The streamed calls served here (gRPC, gRPC-Web and
+                // Connect) get what `call` gives the others: a cross-site
+                // request with a session is refused, and every answer
+                // carries the `harden` headers.
+                let mut headers = HeaderList::new();
+                for (name, value) in self.harden_headers(&req) {
+                    // Constant, valid headers: insert cannot fail.
+                    let _ = headers.insert(name, value);
+                }
+                let mut response = response;
+                if self.cross_site(&req) {
+                    let _ = headers.insert("content-type", "text/plain; charset=utf-8");
+                    response.send_head(StatusCode::FORBIDDEN, headers);
+                    let _ = response.write(CROSS_SITE.as_bytes()).await;
+                    response.finish(None);
+                    return;
+                }
+                response.add_headers(headers);
+                self.local.call_stream(req, body, response).await
+            }
             _ => response.respond(StatusCode::NOT_FOUND, HeaderList::new()),
         }
     }

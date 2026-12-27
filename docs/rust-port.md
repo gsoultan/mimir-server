@@ -60,9 +60,15 @@ working.
    does not serve yet to the Go server (`--upstream`), so each service can
    move on its own and be switched back. It serves `web/dist` the way the Go
    server does. See "Running side by side" below.
-4. **Accounts.** Sign-in and sessions, users, teams, API keys, the audit log,
-   settings and secrets (`AuthService`, `UserService`, `ApiKeyService`,
-   `TeamService`, `AuditService`, `SettingsService`).
+4. **Accounts** (in progress). Sign-in and sessions, users, teams, API
+   keys, the audit log, settings and secrets (`AuthService`, `UserService`,
+   `ApiKeyService`, `TeamService`, `AuditService`, `SettingsService`). It
+   moves a method at a time; see "Accounts" below. Served here so far: the
+   caller check every call goes through; `WhoAmI`, `ListSessions`,
+   `ListUsers`, `ListApiKeys`, `ListTeams` and `ListAuditEvents`; and
+   `SignIn`, `SignOut`, `ChangePassword`, `RevokeSessions`, the two-step
+   calls (`StartTwoFactor`, `EnableTwoFactor`, `VerifySecondFactor`,
+   `DisableTwoFactor`), `CreateApiKey` and `RevokeApiKey`.
 5. **Data.** Datasets, saved connections (external databases through dbio's
    drivers), templates, webhooks, documents and media.
 6. **Models and predictions.** `ModelService` and `PredictService`, on mimir's
@@ -98,7 +104,8 @@ only it can reach, trusting it as a proxy:
         --database-url postgres://... --web-dir web/dist
 
 `rust/crates/mimir-server/src/front.rs` decides who answers: the health
-checks and the web app here, everything else the Go server (`/mimir.v1.*`,
+checks, the web app and the API methods ported so far here, everything else
+the Go server (`/mimir.v1.*`,
 `/grpc.*`, `/api/*`, `/v1/*`, `/auth/sso/*`, `/mcp`, `/metrics`). A ported
 service moves out of that list. The Go server gets each call over HTTP/2
 without TLS, streamed both ways with its trailers, so gRPC, gRPC-Web,
@@ -125,11 +132,64 @@ Where it differs from the Go server for now:
 - HSTS goes out on answers from here only when a trusted proxy says the
   request came over HTTPS; the Rust server does not serve TLS yet.
 
+### Accounts
+
+The account calls are built on beerus (crate `kakarot`):
+`rust/crates/mimir-server/src/accounts/store.rs` is the repository, on
+stormbreaker's async API; `accounts/service.rs` holds the endpoints and binds
+them with `kakarot::grpcx`, which answers gRPC, gRPC-Web and Connect from the
+types `mimir-api` generates; `auth.rs` is internal/auth: the permissions each
+role has, and the guard that signs in every call by session cookie or API key
+and checks it may be made. Sessions and keys are read from the tables the Go
+server writes, so a sign-in on either server counts on both. Each method
+served here is listed with `Front::serving`; the service's other methods
+still go to the Go server.
+
+Those six calls were checked against the Go server: the same bytes over
+Connect (binary and JSON) and gRPC, for an owner, a viewer and an API key,
+with no cookie, a stale one, and one from another browser (which ends the
+session, as in Go). `tests/accounts.rs` covers them, the two-step policy and
+the audit log's pages on a database built by the Go migrations.
+
+The writes were checked the same way, one account on each server, call for
+call: sign-in (wrong password, the cookie it sets, a pending one with
+two-step on), sign-out (both cookies cleared), password change, two-step set
+up, confirmed, used with a code and a recovery code and turned off, API keys
+made and revoked, sessions ended, and the sign-in limit. Answers and cookies
+match apart from the error detail below. A session made by one server works
+on the other, and an authenticator key one seals the other opens.
+`tests/accounts.rs` covers these too.
+
+What the writes need to know:
+
+- `secret.rs` opens and seals authenticator keys as the Go server does
+  (AES-256-GCM, `enc:v1:`), with the same key: `$MIMIR_SECRET_KEY`, else
+  `--secret-key-file` (`$MIMIR_SECRET_KEY_FILE`), else `<data>/secret.key`
+  (`--data`, default `./data`, as Go's `-data`). The Rust server never makes
+  the key; the Go server does on its first start. Without one, the two-step calls
+  fail with an internal error and the log says the key is missing.
+- `password.rs` hashes with argon2id at the Go server's settings, so each
+  checks the other's hashes. Hashing runs off the core, a few at a time.
+- The sign-in limits (`limiter.rs`) count per process, as Go's do per
+  process: during the move a client trying both servers gets each server's
+  budget.
+- The Go server keeps an API key it has checked for 2 seconds, so a key
+  revoked here still works there for up to 2 seconds.
+- `CreateUser` and `DeleteUser` stay with the Go server until webhooks move
+  (stage 5): both send one.
+
+Where they differ from the Go server for now:
+
+- An error carries a `google.rpc.ErrorInfo` detail (beerus adds one) besides
+  the same code and message. Connect and gRPC clients, the web app among
+  them, show the message as before.
+- Answers have no `X-Request-Id` header.
+- The audit log's own database comes from `--log-database-url` (or
+  `$MIMIR_LOG_DATABASE_URL`) only, not from the Go server's configuration
+  file.
+
 ### Known gaps upstream
 
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
   storm names it `uq_<table>_<column>`, and compares check expressions as
   written. The Rust models spell both the way PostgreSQL reports them.
-- kinetio-http comes from its main branch at the merge of
-  gsoultan/kinetio-http#27 (an HTTP/2 request naming its own host, and
-  writing a stream while reading it) until a release carries it.

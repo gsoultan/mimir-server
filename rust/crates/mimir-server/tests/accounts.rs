@@ -1,0 +1,772 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! The account calls served here, on rows written the way the Go server
+//! writes them: sign-in by session cookie and API key, permissions, the
+//! two-step policy, and what each list answers. Needs
+//! MIMIR_TEST_DATABASE_URL (a database the Go server's migrations made);
+//! without it the test says so and passes. docs/rust-port.md has the
+//! side-by-side check against the Go server itself.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::net::SocketAddr;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use kinetio_http::client::Client;
+use kinetio_http::grpc::Routes;
+use kinetio_http::{serve_on, Config, Shutdown, StatusCode};
+use mimir_server::accounts::service::Accounts;
+use mimir_server::auth::{agent_hash, device, hash_token, Guard};
+use mimir_server::db::Database;
+use mimir_server::front::Front;
+use mimir_server::health;
+use mimir_server::proxies::Proxies;
+use mimir_server::secret::SecretBox;
+use mimir_server::ui::Ui;
+use mimir_server::{password, totp};
+use mimir_store as tables;
+use stormbreaker::driver::postgres::PgDb;
+use stormbreaker::{Crud, Model};
+
+/// The key the server under test seals authenticator keys with.
+const KEY: [u8; 32] = [5; 32];
+
+const CHROME: &str =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36";
+
+struct Running {
+    addr: SocketAddr,
+    shutdown: Shutdown,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.shutdown.shutdown();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The Rust server with nothing behind it: only what it serves answers.
+fn server(url: String) -> Running {
+    let shutdown = Shutdown::new();
+    let handle = shutdown.clone();
+    let (tx, rx) = mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        kinetio::Runtime::new().unwrap().block_on(async move {
+            let listener = kinetio::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            tx.send(listener.local_addr().unwrap()).unwrap();
+            let db = Database::new(Some(url));
+            let proxies = Rc::new(Proxies::parse("").unwrap());
+            let guard = Guard::new(db.clone(), proxies.clone());
+            let accounts =
+                Accounts::new(db.clone(), db.clone(), Some(SecretBox::new(&KEY))).services(&guard);
+            let served = accounts.paths();
+            let local = Routes::new()
+                .add_service(accounts.auth)
+                .add_service(accounts.users)
+                .add_service(accounts.api_keys)
+                .add_service(accounts.audit)
+                .add_service(accounts.teams)
+                .fallback(health::router(db, None));
+            let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
+            serve_on(listener, front, Config::default(), Some(handle))
+                .await
+                .unwrap();
+        });
+    });
+    let addr = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    Running {
+        addr,
+        shutdown,
+        thread: Some(thread),
+    }
+}
+
+/// A Connect JSON call: the status and the body.
+fn call(
+    addr: SocketAddr,
+    method: &str,
+    body: &str,
+    headers: &[(&str, &str)],
+) -> (StatusCode, String) {
+    let (status, body, _) = call_full(addr, method, body, headers);
+    (status, body)
+}
+
+/// A Connect JSON call: the status, the body and the cookies set.
+fn call_full(
+    addr: SocketAddr,
+    method: &str,
+    body: &str,
+    headers: &[(&str, &str)],
+) -> (StatusCode, String, Vec<String>) {
+    let url = format!("http://{addr}/mimir.v1.{method}");
+    let body = body.to_owned();
+    let headers: Vec<(String, String)> = headers
+        .iter()
+        .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+        .collect();
+    kinetio::Runtime::new().unwrap().block_on(async move {
+        let mut req = Client::new()
+            .post(&url)
+            .header("content-type", "application/json")
+            .body(body.into_bytes());
+        for (n, v) in &headers {
+            req = req.header(n, v);
+        }
+        let res = req.send().await.unwrap();
+        let cookies = res
+            .headers()
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case("set-cookie"))
+            .map(|(_, v)| v.to_owned())
+            .collect();
+        (
+            res.status(),
+            res.text().unwrap_or_default().to_owned(),
+            cookies,
+        )
+    })
+}
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+/// A fresh UUID-shaped id, so runs and tests never meet.
+fn id() -> String {
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let t = u64::try_from(Utc::now().timestamp_nanos_opt().unwrap()).unwrap();
+    format!(
+        "{:08x}-{:04x}-7{:03x}-8{:03x}-{:012x}",
+        (t >> 32) as u32,
+        (t >> 16) & 0xffff,
+        t & 0xfff,
+        n & 0xfff,
+        std::process::id() as u64 * 4096 + n
+    )
+}
+
+fn at(s: &str) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+}
+
+fn user(db: &PgDb, team: &str, email: &str, role: i32, totp: &str) -> tables::User {
+    let mut u = tables::User {
+        id: id(),
+        email: email.into(),
+        name: email.split('@').next().unwrap().into(),
+        password_hash: "x".into(),
+        role,
+        all_models: role >= 3,
+        disabled: false,
+        create_time: at("2026-01-02T03:04:05.678Z"),
+        last_sign_in: None,
+        totp_secret: totp.into(),
+        totp_pending: String::new(),
+        totp_last_step: 0,
+        team_id: Some(team.into()),
+    };
+    u.insert(db).unwrap();
+    u
+}
+
+/// A session for `u` from Chrome, and its cookie.
+fn session(db: &PgDb, u: &tables::User) -> (tables::Session, String) {
+    let token = format!("tok-{}", id());
+    let now = Utc::now();
+    let mut s = tables::Session {
+        id: id(),
+        token_hash: hash_token(&token),
+        user_id: u.id.clone(),
+        agent_hash: agent_hash(&device(CHROME)),
+        device: device(CHROME),
+        ip: "127.0.0.1".into(),
+        pending: false,
+        create_time: now,
+        last_seen: now - chrono::Duration::minutes(5),
+        expire_time: now + chrono::Duration::days(30),
+    };
+    s.insert(db).unwrap();
+    (s, format!("mimir_session={token}"))
+}
+
+#[test]
+fn accounts_answer_as_go_does() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut team = tables::Team {
+        id: id(),
+        name: format!("Zeta {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    team.insert(&db).unwrap();
+    let owner = user(&db, &team.id, &format!("owner-{suffix}@example.com"), 4, "");
+    let viewer = user(
+        &db,
+        &team.id,
+        &format!("viewer-{suffix}@example.com"),
+        1,
+        "sealed",
+    );
+    let (owner_session, owner_cookie) = session(&db, &owner);
+    let (_, viewer_cookie) = session(&db, &viewer);
+    let secret = format!("mimir_{}", id().replace('-', ""));
+    let mut key = tables::ApiKey {
+        id: id(),
+        user_id: viewer.id.clone(),
+        name: "ci".into(),
+        prefix: secret[..14].into(),
+        secret_hash: hash_token(&secret),
+        role: 2,
+        all_models: true,
+        create_time: at("2026-01-03T00:00:00Z"),
+        last_used: None,
+    };
+    key.insert(&db).unwrap();
+    for (n, action) in ["user.create", "apikey.create", "team.rename"]
+        .iter()
+        .enumerate()
+    {
+        tables::AuditEvent {
+            id: id(),
+            time: at("2026-01-04T00:00:00Z") + chrono::Duration::seconds(n as i64),
+            actor: owner.email.clone(),
+            action: (*action).into(),
+            target: format!("t{n}"),
+            detail: String::new(),
+            team_id: Some(team.id.clone()),
+        }
+        .insert(&db)
+        .unwrap();
+    }
+
+    let rust = server(url);
+    let a = rust.addr;
+    let as_owner = [("cookie", owner_cookie.as_str()), ("user-agent", CHROME)];
+    let as_viewer = [("cookie", viewer_cookie.as_str()), ("user-agent", CHROME)];
+
+    // Who am I, by cookie: the team's name, the role's permissions and
+    // this browser's session.
+    let (status, body) = call(a, "AuthService/WhoAmI", "{}", &as_owner);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(&format!(r#""teamName":"Zeta {suffix}""#)),
+        "{body}"
+    );
+    assert!(body.contains(r#""role":"ROLE_OWNER""#), "{body}");
+    assert!(body.contains(r#""teams.manage""#), "{body}");
+    assert!(
+        body.contains(&format!(r#""sessionId":"{}""#, owner_session.id)),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#""createTime":"2026-01-02T03:04:05.678Z""#),
+        "{body}"
+    );
+
+    // Nobody, a stale cookie, and the wrong browser are all signed out;
+    // the wrong browser also ends the session.
+    let (status, body) = call(a, "AuthService/WhoAmI", "{}", &[]);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body.contains("Sign in to continue."), "{body}");
+    let (status, _) = call(
+        a,
+        "AuthService/WhoAmI",
+        "{}",
+        &[("cookie", "mimir_session=nope")],
+    );
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = call(
+        a,
+        "AuthService/ListSessions",
+        "{}",
+        &[("cookie", &viewer_cookie), ("user-agent", "curl/8.5.0")],
+    );
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = call(a, "AuthService/WhoAmI", "{}", &as_viewer);
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "the session should have ended"
+    );
+
+    // An API key: its access capped by its owner's, and its use noted.
+    let bearer = format!("Bearer {secret}");
+    let as_key = [("authorization", bearer.as_str())];
+    let (status, body) = call(a, "AuthService/WhoAmI", "{}", &as_key);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""role":"ROLE_VIEWER""#), "{body}");
+    assert!(!body.contains("sessionId"), "{body}");
+    let (status, body) = call(a, "ApiKeyService/ListApiKeys", "{}", &as_key);
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(r#""prefix":""#) && body.contains("lastUsedTime"),
+        "{body}"
+    );
+    let (status, body) = call(a, "UserService/ListUsers", "{}", &as_key);
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        body.contains("You don't have permission to do that."),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "AuthService/WhoAmI",
+        "{}",
+        &[("authorization", "Bearer mimir_nope")],
+    );
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body.contains("That API key isn't valid."), "{body}");
+    let (status, body) = call(
+        a,
+        "AuthService/WhoAmI",
+        "{}",
+        &[("authorization", "Basic eDp5")],
+    );
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body.contains("Use an API key"), "{body}");
+
+    // Lists.
+    let (status, body) = call(a, "AuthService/ListSessions", "{}", &as_owner);
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(r#""current":true"#) && body.contains("Chrome on Linux"),
+        "{body}"
+    );
+    let (status, body) = call(a, "UserService/ListUsers", "{}", &as_owner);
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(&viewer.email) && body.contains(r#""twoFactor":true"#),
+        "{body}"
+    );
+    let (status, body) = call(a, "TeamService/ListTeams", "{}", &as_owner);
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains(&format!(
+            r#""name":"Zeta {suffix}","createTime":"2026-01-01T00:00:00Z","members":2"#
+        )),
+        "{body}"
+    );
+
+    // The audit log, a page at a time, newest first.
+    let (status, body) = call(
+        a,
+        "AuditService/ListAuditEvents",
+        r#"{"pageSize":2}"#,
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK);
+    let page: Vec<&str> = body
+        .match_indices(r#""action":""#)
+        .map(|(i, _)| &body[i + 10..i + 21])
+        .collect();
+    assert_eq!(page.len(), 2, "{body}");
+    assert!(body.contains("nextPageToken"), "{body}");
+    let (status, body) = call(
+        a,
+        "AuditService/ListAuditEvents",
+        r#"{"pageToken":"../x"}"#,
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("That page token isn't valid."), "{body}");
+
+    // A policy that makes everyone use two-step verification: only WhoAmI
+    // (which says so) and setting it up are left.
+    let mut policy = tables::Setting {
+        key: "security".into(),
+        value: r#"{"two_factor":3}"#.into(),
+    };
+    let had = tables::Setting::find(&db, "security".to_owned()).unwrap();
+    policy
+        .upsert(
+            &db,
+            stormbreaker::OnConflict::columns([tables::Setting::KEY.any()]).update_all(),
+        )
+        .unwrap();
+    let (status, body) = call(a, "AuthService/WhoAmI", "{}", &as_owner);
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(r#""mustSetUpTwoFactor":true"#), "{body}");
+    let (status, body) = call(a, "AuthService/ListSessions", "{}", &as_owner);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains(r#""code":"failed_precondition""#), "{body}");
+    match had {
+        Some(mut old) => {
+            let _ = old
+                .upsert(
+                    &db,
+                    stormbreaker::OnConflict::columns([tables::Setting::KEY.any()]).update_all(),
+                )
+                .unwrap();
+        }
+        None => {
+            policy.delete(&db).unwrap();
+        }
+    }
+
+    // A call not served here answers 404 with no server behind.
+    let (status, _) = call(a, "UserService/DeleteUser", "{}", &as_owner);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Clean up: the users' sessions and keys go with them.
+    tables::User::query()
+        .filter(tables::User::TEAM_ID.eq(Some(team.id.clone())))
+        .delete(&db)
+        .unwrap();
+    tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(team.id.clone())))
+        .delete(&db)
+        .unwrap();
+    team.delete(&db).unwrap();
+}
+
+/// The `name=value` of the session cookie a response set.
+fn session_cookie(cookies: &[String]) -> String {
+    let c = cookies
+        .iter()
+        .find(|c| c.starts_with("mimir_session=") && !c.starts_with("mimir_session=;"))
+        .unwrap_or_else(|| panic!("no session cookie in {cookies:?}"));
+    c.split(';').next().unwrap().to_owned()
+}
+
+/// A JSON string field of a body, crudely.
+fn field<'a>(body: &'a str, name: &str) -> &'a str {
+    let key = format!(r#""{name}":""#);
+    let i = body
+        .find(&key)
+        .unwrap_or_else(|| panic!("no {name} in {body}"))
+        + key.len();
+    &body[i..i + body[i..].find('"').unwrap()]
+}
+
+fn now_code(secret: &str) -> String {
+    totp::code(secret, totp::step_of(Utc::now().timestamp())).unwrap()
+}
+
+#[test]
+fn account_writes_as_go_does() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut team = tables::Team {
+        id: id(),
+        name: format!("Writes {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    team.insert(&db).unwrap();
+    let email = format!("ann-{suffix}@example.com");
+    let mut ann = user(&db, &team.id, &email, 2, "");
+    ann.password_hash = kinetio::block_on(password::hash("first password".into())).unwrap();
+    ann.update(&db).unwrap();
+
+    let rust = server(url);
+    let a = rust.addr;
+    let sign_in = |pw: &str| {
+        call_full(
+            a,
+            "AuthService/SignIn",
+            &format!(
+                r#"{{"email":" {} ","password":"{pw}"}}"#,
+                email.to_uppercase()
+            ),
+            &[("user-agent", CHROME)],
+        )
+    };
+
+    // A wrong password, then the right one: a cookie as Go sets it.
+    let (status, body, _) = sign_in("wrong password");
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body.contains("Wrong email or password."), "{body}");
+    let (status, body, cookies) = sign_in("first password");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(&format!(r#""teamName":"Writes {suffix}""#)),
+        "{body}"
+    );
+    assert!(body.contains("lastSignInTime"), "{body}");
+    assert_eq!(cookies.len(), 1, "{cookies:?}");
+    assert!(
+        cookies[0].ends_with("; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax"),
+        "{cookies:?}"
+    );
+    let first = session_cookie(&cookies);
+    let me = |cookie: &str| {
+        call(
+            a,
+            "AuthService/WhoAmI",
+            "{}",
+            &[("cookie", cookie), ("user-agent", CHROME)],
+        )
+        .0
+    };
+    assert_eq!(me(&first), StatusCode::OK);
+    let as_ann = |cookie: &str, method: &str, body: &str| {
+        call_full(
+            a,
+            method,
+            body,
+            &[("cookie", cookie), ("user-agent", CHROME)],
+        )
+    };
+
+    // A password change needs the current one, and starts a new session.
+    let (status, body, _) = as_ann(
+        &first,
+        "AuthService/ChangePassword",
+        r#"{"currentPassword":"nope","newPassword":"second password"}"#,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("Your password doesn't match."), "{body}");
+    let (status, body, _) = as_ann(
+        &first,
+        "AuthService/ChangePassword",
+        r#"{"currentPassword":"first password","newPassword":"short"}"#,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body.contains("Passwords need at least 10 characters."),
+        "{body}"
+    );
+    let (status, body, cookies) = as_ann(
+        &first,
+        "AuthService/ChangePassword",
+        r#"{"currentPassword":"first password","newPassword":"second password"}"#,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let second = session_cookie(&cookies);
+    assert_eq!(me(&first), StatusCode::UNAUTHORIZED);
+    assert_eq!(me(&second), StatusCode::OK);
+
+    // Two-step verification: start, confirm with a code, get recovery
+    // codes; other sessions end, this one stays.
+    let (_, _, cookies) = sign_in("second password");
+    let elsewhere = session_cookie(&cookies);
+    let (status, body, _) = as_ann(
+        &second,
+        "AuthService/StartTwoFactor",
+        r#"{"password":"second password"}"#,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let secret = field(&body, "secret").to_owned();
+    assert!(
+        body.contains(&format!("otpauth://totp/mimir:{email}?algorithm=SHA1&digits=6&issuer=mimir&period=30&secret={secret}")),
+        "{body}"
+    );
+    let stored = tables::User::find(&db, ann.id.clone()).unwrap().unwrap();
+    assert!(stored.totp_pending.starts_with("enc:v1:"), "sealed at rest");
+    let (status, body, _) = as_ann(
+        &second,
+        "AuthService/EnableTwoFactor",
+        r#"{"code":"000000"}"#,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body, _) = as_ann(
+        &second,
+        "AuthService/EnableTwoFactor",
+        &format!(r#"{{"code":"{}"}}"#, now_code(&secret)),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let codes: Vec<String> = body
+        .split('"')
+        .filter(|s| s.len() == 14 && s.matches('-').count() == 2)
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(codes.len(), 8, "{body}");
+    assert_eq!(me(&second), StatusCode::OK);
+    assert_eq!(me(&elsewhere), StatusCode::UNAUTHORIZED);
+
+    // Signing out clears both cookies and ends the session.
+    let (status, _, cookies) = as_ann(&second, "AuthService/SignOut", "{}");
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        cookies,
+        [
+            "mimir_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+            "__Host-mimir_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
+        ]
+    );
+    assert_eq!(me(&second), StatusCode::UNAUTHORIZED);
+
+    // With two-step on, the password gives a pending session that only the
+    // code step takes; a recovery code finishes it.
+    let (status, body, cookies) = sign_in("second password");
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(r#""secondFactorRequired":true"#), "{body}");
+    assert!(cookies[0].contains("Max-Age=600;"), "{cookies:?}");
+    let pending = session_cookie(&cookies);
+    assert_eq!(me(&pending), StatusCode::UNAUTHORIZED);
+    let (status, body, _) = as_ann(
+        &pending,
+        "AuthService/VerifySecondFactor",
+        r#"{"code":"123456"}"#,
+    );
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(body.contains("That code isn't right."), "{body}");
+    let (status, body, cookies) = as_ann(
+        &pending,
+        "AuthService/VerifySecondFactor",
+        &format!(r#"{{"code":"{}"}}"#, codes[0].to_uppercase()),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(r#""recoveryCodesLeft":7"#) && body.contains(r#""usedRecoveryCode":true"#),
+        "{body}"
+    );
+    let third = session_cookie(&cookies);
+    assert_eq!(me(&pending), StatusCode::UNAUTHORIZED);
+    assert_eq!(me(&third), StatusCode::OK);
+    let (status, body, _) = as_ann(&third, "AuthService/WhoAmI", "{}");
+    assert!(
+        status == StatusCode::OK && body.contains(r#""twoFactor":true"#),
+        "{body}"
+    );
+
+    // A used recovery code doesn't work twice, nor does a code the
+    // authenticator already gave.
+    let (status, body, _) = as_ann(
+        &third,
+        "AuthService/DisableTwoFactor",
+        &format!(r#"{{"password":"second password","code":"{}"}}"#, codes[0]),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("already used"), "{body}");
+    let (status, body, _) = as_ann(
+        &third,
+        "AuthService/DisableTwoFactor",
+        &format!(r#"{{"password":"second password","code":"{}"}}"#, codes[1]),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored = tables::User::find(&db, ann.id.clone()).unwrap().unwrap();
+    assert!(stored.totp_secret.is_empty());
+
+    // API keys: made once, shown once, revoked.
+    let (status, body, _) = as_ann(
+        &third,
+        "ApiKeyService/CreateApiKey",
+        r#"{"name":"  ci  ","access":{"role":"ROLE_OWNER"}}"#,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body.contains("You can't give a role higher than your own."),
+        "{body}"
+    );
+    let (status, body, _) = as_ann(
+        &third,
+        "ApiKeyService/CreateApiKey",
+        r#"{"name":"  ci  ","access":{"role":"ROLE_VIEWER"}}"#,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let key = field(&body, "secret").to_owned();
+    let key_id = field(&body, "id").to_owned();
+    assert!(
+        key.starts_with("mimir_") && body.contains(r#""name":"ci""#),
+        "{body}"
+    );
+    assert_eq!(field(&body, "prefix"), &key[..14]);
+    let bearer = format!("Bearer {key}");
+    let (status, body) = call(a, "AuthService/WhoAmI", "{}", &[("authorization", &bearer)]);
+    assert!(
+        status == StatusCode::OK && body.contains(r#""role":"ROLE_VIEWER""#),
+        "{body}"
+    );
+    let (status, _) = call(
+        a,
+        "ApiKeyService/CreateApiKey",
+        r#"{"name":"x","access":{"role":"ROLE_VIEWER"}}"#,
+        &[("authorization", &bearer)],
+    );
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let revoke = format!(r#"{{"id":"{key_id}"}}"#);
+    let (status, body, _) = as_ann(&third, "ApiKeyService/RevokeApiKey", &revoke);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body, _) = as_ann(&third, "ApiKeyService/RevokeApiKey", &revoke);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("No such key."), "{body}");
+    let (status, _) = call(a, "AuthService/WhoAmI", "{}", &[("authorization", &bearer)]);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Ending other sessions, and one by id.
+    let (_, _, cookies) = sign_in("second password");
+    let other = session_cookie(&cookies);
+    let (status, body, _) = as_ann(&third, "AuthService/RevokeSessions", "{}");
+    assert!(
+        status == StatusCode::OK && body.contains(r#""revoked":1"#),
+        "{body}"
+    );
+    assert_eq!(me(&other), StatusCode::UNAUTHORIZED);
+    let (_, body, _) = as_ann(&third, "AuthService/WhoAmI", "{}");
+    let current = field(&body, "sessionId").to_owned();
+    let (status, body, _) = as_ann(
+        &third,
+        "AuthService/RevokeSessions",
+        &format!(r#"{{"id":"{current}"}}"#),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("Use Sign out for this device."), "{body}");
+
+    // The audit log has what happened, as Go words it.
+    let actions: Vec<String> = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(team.id.clone())))
+        .order_by(tables::AuditEvent::ID.asc())
+        .all(&db)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.action)
+        .collect();
+    for want in [
+        "user.signin_failed",
+        "user.signin",
+        "user.password_changed",
+        "user.two_factor_on",
+        "user.code_failed",
+        "user.two_factor_off",
+        "apikey.create",
+        "apikey.revoke",
+        "user.sessions_revoked",
+    ] {
+        assert!(
+            actions.iter().any(|a| a == want),
+            "no {want} in {actions:?}"
+        );
+    }
+
+    // Guessing runs out of tries.
+    let mut limited = None;
+    for _ in 0..12 {
+        let (status, body, _) = sign_in("wrong again");
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            limited = Some(body);
+            break;
+        }
+    }
+    let body = limited.expect("sign-in should be rate limited");
+    assert!(body.contains("Too many attempts. Try again in"), "{body}");
+
+    tables::User::query()
+        .filter(tables::User::TEAM_ID.eq(Some(team.id.clone())))
+        .delete(&db)
+        .unwrap();
+    tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(team.id.clone())))
+        .delete(&db)
+        .unwrap();
+    team.delete(&db).unwrap();
+}

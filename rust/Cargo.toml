@@ -14,11 +14,25 @@ publish = false
 [workspace.dependencies]
 # Networking: kinetio (the thread-per-core runtime) and kinetio-http.
 kinetio = "0.3.4"
-kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "d02e31f50637d562067c17b8814629199e8799a3" }
-kinetio-http-build = { git = "https://github.com/gsoultan/kinetio-http", rev = "d02e31f50637d562067c17b8814629199e8799a3" }
+kinetio-http = "0.2.5"
+kinetio-http-build = "0.2.5"
 # Every database call and migration goes through stormbreaker, which runs on
 # dbio's PostgreSQL driver.
-stormbreaker = { git = "https://github.com/gsoultan/stormbreaker", rev = "5c051e5af3d4574278e508506492c85e4f400190", default-features = false, features = ["postgres", "kinetio"] }
+stormbreaker = { version = "0.1.0", default-features = false, features = ["postgres", "kinetio"] }
+# The service layers: beerus, the Rust port of kakarot (crate `kakarot`).
+kakarot = { git = "https://github.com/gsoultan/beerus", rev = "d0edb20a33673b408142d32a5fdfb03d067e64a8" }
+# Token hashes, as the Go server makes them.
+sha2 = "0.10"
+# Passwords (argon2id), authenticator codes (HMAC-SHA-1), sealed secrets
+# (AES-256-GCM), random tokens and record ids (UUIDv7), all as the Go
+# server makes and reads them.
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+hmac = "0.12"
+sha1 = "0.10"
+aes-gcm = "0.10"
+getrandom = "0.3"
+base64 = "0.22"
+uuid = { version = "1", default-features = false, features = ["v7", "std"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 mimir-store = { path = "crates/mimir-store" }
 

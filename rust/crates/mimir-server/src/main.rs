@@ -10,7 +10,9 @@
 //! passing it every call not ported yet (`--upstream`). The API services
 //! move over one at a time; see docs/rust-port.md.
 
-use mimir_server::{config, front, health, proxies, ui, upstream};
+use mimir_server::accounts::service::Accounts;
+use mimir_server::auth::Guard;
+use mimir_server::{config, db, front, health, proxies, secret, ui, upstream};
 
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -54,6 +56,24 @@ fn main() -> ExitCode {
             "mimir-server-rs: no database yet: /readyz answers 503 until --database-url or $MIMIR_DATABASE_URL is set"
         ),
     }
+    let secrets = match secret::load(
+        std::env::var(secret::ENV).ok().as_deref(),
+        cfg.secret_key_file.as_deref(),
+        &cfg.data,
+    ) {
+        Ok(Some(key)) => Some(secret::SecretBox::new(&key)),
+        Ok(None) => {
+            eprintln!(
+                "mimir-server-rs: no secret key in {} yet: two-step verification answers an error until the Go server has made it",
+                cfg.data
+            );
+            None
+        }
+        Err(err) => {
+            eprintln!("mimir-server-rs: {err}");
+            return ExitCode::from(2);
+        }
+    };
     eprintln!("mimir-server-rs: listening on {}", cfg.addr);
 
     let health = Health::new();
@@ -68,20 +88,30 @@ fn main() -> ExitCode {
         }
     };
     let database_url = cfg.database_url;
+    let log_database_url = cfg.log_database_url.or_else(|| database_url.clone());
     let upstream_url = cfg.upstream;
     let web_dir = cfg.web_dir;
     let result = server.serve(|_core| {
         // Each core keeps its own pool and its own connection to the Go
         // server: a kinetio connection stays on the core that opened it.
-        let db = health::Database::new(database_url.clone());
+        let db = db::Database::new(database_url.clone());
+        let log = db::Database::new(log_database_url.clone());
         let proxies = Rc::new(proxies.clone());
         let upstream = upstream_url
             .as_deref()
             .map(|url| upstream::Upstream::new(url, proxies.clone()));
+        let guard = Guard::new(db.clone(), proxies.clone());
+        let accounts = Accounts::new(db.clone(), log, secrets.clone()).services(&guard);
+        let served = accounts.paths();
         let local = Routes::new()
             .add_service(health.clone())
+            .add_service(accounts.auth)
+            .add_service(accounts.users)
+            .add_service(accounts.api_keys)
+            .add_service(accounts.audit)
+            .add_service(accounts.teams)
             .fallback(health::router(db, upstream.clone()));
-        front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies)
+        front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies).serving(served)
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,

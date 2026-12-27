@@ -76,6 +76,54 @@ impl Proxies {
     pub fn any(&self) -> bool {
         !self.nets.is_empty()
     }
+
+    /// The address a request came from, as Go's `ClientIP`: the peer,
+    /// unless it is a trusted proxy; then the nearest address in
+    /// `X-Forwarded-For` that isn't one of ours, read from the right, since
+    /// only the entries our own proxies appended can be believed.
+    /// `forwarded_for` is each `X-Forwarded-For` header in order.
+    pub fn client_ip<'a>(
+        &self,
+        peer: Option<IpAddr>,
+        forwarded_for: impl IntoIterator<Item = &'a str>,
+    ) -> String {
+        let Some(peer) = peer else {
+            return String::new();
+        };
+        let peer = unmap(peer);
+        if !self.trusts(peer) {
+            return peer.to_string();
+        }
+        let hops: Vec<&str> = forwarded_for
+            .into_iter()
+            .flat_map(|v| v.split(','))
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .collect();
+        for (i, hop) in hops.iter().enumerate().rev() {
+            let Some(addr) = parse_host(hop) else {
+                return (*hop).to_owned(); // garbage our proxy passed on: report it as is
+            };
+            if !self.trusts(addr) || i == 0 {
+                return addr.to_string();
+            }
+        }
+        peer.to_string()
+    }
+}
+
+/// An address alone, or with a port, as Go's `parseHost` reads it.
+fn parse_host(s: &str) -> Option<IpAddr> {
+    if let Ok(a) = s.parse::<std::net::SocketAddr>() {
+        return Some(unmap(a.ip()));
+    }
+    let bare = s
+        .strip_prefix('[')
+        .and_then(|r| r.strip_suffix(']'))
+        .unwrap_or(s);
+    // A zone (fe80::1%eth0) is dropped, as Go's WithZone("").
+    let bare = bare.split('%').next().unwrap_or(bare);
+    bare.parse::<IpAddr>().ok().map(unmap)
 }
 
 fn unmap(addr: IpAddr) -> IpAddr {
@@ -118,6 +166,25 @@ mod tests {
         assert!(p.trusts(ip("::ffff:10.1.2.3")));
         assert!(p.trusts(ip("192.168.1.77")));
         assert!(!p.trusts(ip("192.168.2.1")));
+        let none = Proxies::default();
+        assert_eq!(
+            none.client_ip(Some(ip("10.0.0.5")), ["1.2.3.4"]),
+            "10.0.0.5"
+        );
+        assert_eq!(
+            p.client_ip(Some(ip("10.0.0.5")), ["1.2.3.4, 10.1.1.1"]),
+            "1.2.3.4"
+        );
+        assert_eq!(
+            p.client_ip(Some(ip("10.0.0.5")), ["9.9.9.9", "1.2.3.4:555"]),
+            "1.2.3.4"
+        );
+        assert_eq!(p.client_ip(Some(ip("10.0.0.5")), ["10.2.2.2"]), "10.2.2.2");
+        assert_eq!(p.client_ip(Some(ip("10.0.0.5")), ["junk"]), "junk");
+        assert_eq!(
+            p.client_ip(Some(ip("::ffff:10.0.0.5")), Vec::<&str>::new()),
+            "10.0.0.5"
+        );
         assert!(!p.trusts(ip("127.0.0.2")));
         assert!(!p.trusts(ip("8.8.8.8")));
     }
