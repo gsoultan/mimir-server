@@ -976,7 +976,8 @@ dependencies = [
 [[package]]
 name = "stormbreaker"
 version = "0.1.0"
-source = "git+https://github.com/gsoultan/stormbreaker?rev=300cd0557da895966545dba28313c514bc70e950#300cd0557da895966545dba28313c514bc70e950"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "027a57a02f59953bbf66d3e7dd132d1e936c267ddc8837a8e73722b781e2f019"
 dependencies = [
  "chrono",
  "dbio-core",
@@ -992,7 +993,8 @@ dependencies = [
 [[package]]
 name = "stormbreaker-macros"
 version = "0.1.0"
-source = "git+https://github.com/gsoultan/stormbreaker?rev=300cd0557da895966545dba28313c514bc70e950#300cd0557da895966545dba28313c514bc70e950"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d256fadc6914d172523b6321029ddd4a5140b2d6de170a4b785765c909e3b47"
 dependencies = [
  "proc-macro2",
  "quote",
