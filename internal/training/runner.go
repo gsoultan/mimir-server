@@ -557,10 +557,11 @@ func (r *Runner) train(ctx context.Context, j store.Job) (modelID string, err er
 		task.Settings.Budget = int64(float64(r.memory.Limit()) * BudgetShare)
 	}
 	var base, tuned store.Model
-	if a.Answers() == arch.Written {
+	if a.Answers() == arch.Written && j.BaseModelID != "" {
 		// A fine-tune starts from the language model it names: its file,
 		// or, for a fine-tune of a fine-tune, the first one's base model
-		// with that one's adapter.
+		// with that one's adapter. With none named, the run teaches one
+		// from scratch.
 		if tuned, err = r.fineTuneBase(ctx, j, &task); err != nil {
 			return "", err
 		}
@@ -656,9 +657,9 @@ func (r *Runner) train(ctx context.Context, j store.Job) (modelID string, err er
 			m.BaseModelID = tuned.BaseModelID
 		}
 	}
-	// A search model taught from scratch runs on the console, as the
-	// ones uploaded do.
-	if a.Teach != nil {
+	// A search or language model taught from scratch runs on the
+	// console, as the ones uploaded do.
+	if a.Teach != nil || a.Answers() == arch.Written {
 		m.WorkerID = ""
 	}
 	// A model trained on a worker stays there, unless that worker only

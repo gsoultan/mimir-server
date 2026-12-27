@@ -62,7 +62,9 @@ function FineTune() {
   const languageModels = models.models.filter((m) => m.architecture === "language-model");
   const writings = sets.datasets.filter((d) => d.kind === DatasetKind.TEXT);
 
+  // An empty base teaches a new language model from scratch.
   const [base, setBase] = useState(search.model && languageModels.some((m) => m.id === search.model) ? search.model : languageModels[0]?.id ?? "");
+  const scratch = base === "";
   const from = languageModels.find((m) => m.id === base);
   const [source, setSource] = useState<"upload" | "existing">("upload");
   const [upload, setUpload] = useState<Upload>();
@@ -87,7 +89,7 @@ function FineTune() {
   const createJob = useMutation(TrainingService.method.createJob, {
     onSuccess: async (res) => {
       await queryClient.invalidateQueries({ queryKey: allTrainingQueries });
-      notifications.show({ color: "teal", icon: <IconCheck size={18} />, message: t("Fine-tuning has started. You can watch it learn.") });
+      notifications.show({ color: "teal", icon: <IconCheck size={18} />, message: scratch ? t("Teaching has started. You can watch it learn.") : t("Fine-tuning has started. You can watch it learn.") });
       await navigate({ to: "/training/$id", params: { id: res.job!.id } });
     },
   });
@@ -97,7 +99,7 @@ function FineTune() {
       if (res.dataset) teach(res.dataset.id);
     },
   });
-  const modelName = name.trim() || t("{n1} (your writing)", { n1: from?.name ?? t("Model") });
+  const modelName = name.trim() || (scratch ? t("My language model") : t("{n1} (your writing)", { n1: from?.name ?? t("Model") }));
   // Zero settings let the server pick what suits a fine-tune.
   const teach = (datasetId: string) => createJob.mutate({
     name: modelName, architecture: "language-model", datasetId, baseModelId: base, workerId: runOn,
@@ -109,14 +111,6 @@ function FineTune() {
   };
   const busy = createDataset.isPending || createJob.isPending;
   const error = createDataset.error ?? createJob.error;
-
-  if (languageModels.length === 0) {
-    return (
-      <Page title={t("Fine-tune a language model")} crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: "Fine-tune" }]} intro={t("Teach a language model how you write and answer.")}>
-        <Alert color="blue">{t("Add a language model first: upload a GGUF file under")}{" "}<Link to="/models/new">{t("Add a model")}</Link>.</Alert>
-      </Page>
-    );
-  }
 
   return (
     <Page
@@ -130,11 +124,14 @@ function FineTune() {
             <Select
               label={t("Language model")}
               description={t("The model to start from. A fine-tune of a fine-tune keeps learning from where that one left off.")}
-              data={languageModels.map((m) => ({ value: m.id, label: m.baseModelName ? t("{name} (fine-tune of {base})", { name: m.name, base: m.baseModelName }) : m.name }))}
+              data={[...languageModels.map((m) => ({ value: m.id, label: m.baseModelName ? t("{name} (fine-tune of {base})", { name: m.name, base: m.baseModelName }) : m.name })), { value: "", label: t("None: teach a new one from scratch") }]}
               value={base}
-              onChange={(v) => v && setBase(v)}
+              onChange={(v) => v !== null && setBase(v)}
               allowDeselect={false}
             />
+            {scratch && (
+              <Alert color="blue">{t("A model taught from scratch learns only from your writing, so it writes like it and knows what it says, but not much else. A few megabytes of writing make a start; tens of megabytes make it good. For a model that already knows the world, upload a GGUF file under")}{" "}<Link to="/models/new">{t("Add a model")}</Link>{" "}{t("and fine-tune that.")}</Alert>
+            )}
             {writings.length > 0 && (
               <SegmentedControl
                 value={source}
@@ -168,7 +165,7 @@ function FineTune() {
                 {fileError && <Alert color="red" icon={<IconAlertCircle />}>{fileError}</Alert>}
               </>
             )}
-            <TextInput label={t("Name of the fine-tune")} placeholder={modelName} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
+            <TextInput label={scratch ? t("Name of the model") : t("Name of the fine-tune")} placeholder={modelName} maxLength={100} value={name} onChange={(e) => setName(e.currentTarget.value)} />
             <div>
               <Text size="sm" fw={500} mb={4}>{t("How long")}</Text>
               <SegmentedControl fullWidth value={epochs} onChange={setEpochs} data={presets.map((p) => ({ value: p.value, label: p.label }))} />
@@ -186,7 +183,7 @@ function FineTune() {
             )}
             {error && <Alert color="red" icon={<IconAlertCircle />}>{message(error)}</Alert>}
             <Group justify="flex-end">
-              <Button loading={busy} disabled={!base || (source === "upload" ? !upload : !existing)} onClick={start}>{t("Start fine-tuning")}</Button>
+              <Button loading={busy} disabled={source === "upload" ? !upload : !existing} onClick={start}>{scratch ? t("Start teaching") : t("Start fine-tuning")}</Button>
             </Group>
           </Stack>
         </Card>
