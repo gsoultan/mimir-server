@@ -16,6 +16,10 @@ kinetio.workspace = true
 kinetio-http.workspace = true
 stormbreaker.workspace = true
 mimir-store.workspace = true
+mimir-api = { path = "../mimir-api" }
+kakarot.workspace = true
+sha2.workspace = true
+chrono.workspace = true
 
 [lints]
 workspace = true

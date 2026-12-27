@@ -60,9 +60,12 @@ working.
    does not serve yet to the Go server (`--upstream`), so each service can
    move on its own and be switched back. It serves `web/dist` the way the Go
    server does. See "Running side by side" below.
-4. **Accounts.** Sign-in and sessions, users, teams, API keys, the audit log,
-   settings and secrets (`AuthService`, `UserService`, `ApiKeyService`,
-   `TeamService`, `AuditService`, `SettingsService`).
+4. **Accounts** (in progress). Sign-in and sessions, users, teams, API
+   keys, the audit log, settings and secrets (`AuthService`, `UserService`,
+   `ApiKeyService`, `TeamService`, `AuditService`, `SettingsService`). It
+   moves a method at a time; see "Accounts" below. Served here so far: the
+   caller check every call goes through, and `WhoAmI`, `ListSessions`,
+   `ListUsers`, `ListApiKeys`, `ListTeams` and `ListAuditEvents`.
 5. **Data.** Datasets, saved connections (external databases through dbio's
    drivers), templates, webhooks, documents and media.
 6. **Models and predictions.** `ModelService` and `PredictService`, on mimir's
@@ -98,7 +101,8 @@ only it can reach, trusting it as a proxy:
         --database-url postgres://... --web-dir web/dist
 
 `rust/crates/mimir-server/src/front.rs` decides who answers: the health
-checks and the web app here, everything else the Go server (`/mimir.v1.*`,
+checks, the web app and the API methods ported so far here, everything else
+the Go server (`/mimir.v1.*`,
 `/grpc.*`, `/api/*`, `/v1/*`, `/auth/sso/*`, `/mcp`, `/metrics`). A ported
 service moves out of that list. The Go server gets each call over HTTP/2
 without TLS, streamed both ways with its trailers, so gRPC, gRPC-Web,
@@ -125,11 +129,45 @@ Where it differs from the Go server for now:
 - HSTS goes out on answers from here only when a trusted proxy says the
   request came over HTTPS; the Rust server does not serve TLS yet.
 
+### Accounts
+
+The account calls are built on beerus (crate `kakarot`):
+`rust/crates/mimir-server/src/accounts/store.rs` is the repository, on
+stormbreaker's async API; `accounts/service.rs` holds the endpoints and binds
+them with `kakarot::grpcx`, which answers gRPC, gRPC-Web and Connect from the
+types `mimir-api` generates; `auth.rs` is internal/auth: the permissions each
+role has, and the guard that signs in every call by session cookie or API key
+and checks it may be made. Sessions and keys are read from the tables the Go
+server writes, so a sign-in on either server counts on both. Each method
+served here is listed with `Front::serving`; the service's other methods
+still go to the Go server.
+
+Those six calls were checked against the Go server: the same bytes over
+Connect (binary and JSON) and gRPC, for an owner, a viewer and an API key,
+with no cookie, a stale one, and one from another browser (which ends the
+session, as in Go). `tests/accounts.rs` covers them, the two-step policy and
+the audit log's pages on a database built by the Go migrations.
+
+Where they differ from the Go server for now:
+
+- An error carries a `google.rpc.ErrorInfo` detail (beerus adds one) besides
+  the same code and message. Connect and gRPC clients, the web app among
+  them, show the message as before.
+- Answers have no `X-Request-Id` header.
+- The audit log's own database comes from `--log-database-url` (or
+  `$MIMIR_LOG_DATABASE_URL`) only, not from the Go server's configuration
+  file.
+
 ### Known gaps upstream
 
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
   storm names it `uq_<table>_<column>`, and compares check expressions as
   written. The Rust models spell both the way PostgreSQL reports them.
-- kinetio-http comes from its main branch at the merge of
-  gsoultan/kinetio-http#27 (an HTTP/2 request naming its own host, and
-  writing a stream while reading it) until a release carries it.
+- kinetio-http comes from the commit of gsoultan/kinetio-http#28
+  (headers a wrapper adds to a streamed answer, so the front's security
+  headers reach gRPC and Connect answers too), on top of #27, until it
+  merges.
+- stormbreaker comes from the commit of gsoultan/stormbreaker#15
+  (`count_by_async`, for the team list's counts) until it merges.
+- beerus's crates ask for kinetio-http from crates.io; `[patch.crates-io]`
+  in `rust/Cargo.toml` gives them the one above.

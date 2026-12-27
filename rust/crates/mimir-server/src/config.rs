@@ -17,6 +17,9 @@ usage: mimir-server-rs [flags]
                         or 127.0.0.1:8080 for this machine only ($MIMIR_ADDR; default :8080)
   --database-url URL    the PostgreSQL database for the server's own records, such as
                         postgres://mimir:secret@localhost:5432/mimir ($MIMIR_DATABASE_URL)
+  --log-database-url URL
+                        the audit log's database, when the Go server keeps it apart from
+                        the main one ($MIMIR_LOG_DATABASE_URL; default the main one)
   --upstream URL        the Go mimir-server this one stands in front of, such as
                         http://127.0.0.1:8081: every call not served here yet goes to it,
                         over HTTP/2 without TLS ($MIMIR_UPSTREAM)
@@ -35,6 +38,9 @@ pub struct Config {
     pub addr: String,
     /// The database for the server's records, if one is set.
     pub database_url: Option<String>,
+    /// A second database for the audit log, if the Go server keeps it
+    /// apart from the main one.
+    pub log_database_url: Option<String>,
     /// The Go server's base URL, if this one stands in front of it.
     pub upstream: Option<String>,
     /// Where the built web app is.
@@ -76,6 +82,7 @@ impl Config {
     ) -> Result<Config, Error> {
         let mut addr = None;
         let mut database_url = None;
+        let mut log_database_url = None;
         let mut upstream = None;
         let mut web_dir = None;
         let mut trusted_proxies = None;
@@ -94,6 +101,7 @@ impl Config {
                 "h" | "help" => return Err(Error::Help),
                 "addr" => &mut addr,
                 "database-url" => &mut database_url,
+                "log-database-url" => &mut log_database_url,
                 "upstream" => &mut upstream,
                 "web-dir" => &mut web_dir,
                 "trusted-proxies" => &mut trusted_proxies,
@@ -111,6 +119,9 @@ impl Config {
         let database_url = database_url
             .or_else(|| env("MIMIR_DATABASE_URL"))
             .filter(|v| !v.is_empty());
+        let log_database_url = log_database_url
+            .or_else(|| env("MIMIR_LOG_DATABASE_URL"))
+            .filter(|v| !v.is_empty());
         let upstream = upstream
             .or_else(|| env("MIMIR_UPSTREAM"))
             .filter(|v| !v.is_empty());
@@ -123,6 +134,7 @@ impl Config {
         Ok(Config {
             addr: socket_addr(&addr),
             database_url,
+            log_database_url,
             upstream,
             web_dir,
             trusted_proxies,
@@ -154,6 +166,7 @@ mod tests {
             Ok(Config {
                 addr: "0.0.0.0:8080".into(),
                 database_url: None,
+                log_database_url: None,
                 upstream: None,
                 web_dir: "web/dist".into(),
                 trusted_proxies: String::new(),
@@ -166,6 +179,7 @@ mod tests {
         let env = |name: &str| match name {
             "MIMIR_ADDR" => Some("127.0.0.1:9000".to_owned()),
             "MIMIR_DATABASE_URL" => Some("postgres://env/db".to_owned()),
+            "MIMIR_LOG_DATABASE_URL" => Some("postgres://env/log".to_owned()),
             "MIMIR_UPSTREAM" => Some("http://127.0.0.1:8081".to_owned()),
             "MIMIR_WEB_DIR" => Some("/srv/web".to_owned()),
             "MIMIR_TRUSTED_PROXIES" => Some("10.0.0.0/8".to_owned()),
@@ -177,6 +191,7 @@ mod tests {
             Ok(Config {
                 addr: "0.0.0.0:7000".into(),
                 database_url: Some("postgres://env/db".into()),
+                log_database_url: Some("postgres://env/log".into()),
                 upstream: Some("http://127.0.0.1:8081".into()),
                 web_dir: "/srv/web".into(),
                 trusted_proxies: "10.0.0.0/8".into(),
@@ -188,6 +203,7 @@ mod tests {
             Ok(Config {
                 addr: "127.0.0.1:9000".into(),
                 database_url: Some("postgres://flag/db".into()),
+                log_database_url: Some("postgres://env/log".into()),
                 upstream: Some("http://127.0.0.1:8081".into()),
                 web_dir: "/srv/web".into(),
                 trusted_proxies: "10.0.0.0/8".into(),
