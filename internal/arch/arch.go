@@ -276,6 +276,11 @@ type Architecture struct {
 	// scratch from a table's own text, in place of a file someone
 	// uploads: it returns the whole Mimir Model file.
 	Teach func(ctx context.Context, c Cells, progress func(done, total int)) (Taught, error)
+	// FromFolders marks a File architecture that package training can
+	// build from scratch from a ZIP of photos or recordings sorted into
+	// one folder for each thing they show or say, in place of a file
+	// someone uploads.
+	FromFolders bool
 	// File marks the architecture of Mimir Model (.mim) files, which hold
 	// their model's graph as well as its weights and so run as they are.
 	// Their shape and labels come from the file.
@@ -314,9 +319,11 @@ func (a Architecture) Answers() Output {
 func (a Architecture) Fixed() bool { return len(a.Spec.InputShape) > 0 }
 
 // Trainable reports whether the server can teach models of this shape: a
-// language model learns by fine-tuning, a file with Teach from scratch,
-// the other files not at all.
-func (a Architecture) Trainable() bool { return !a.File || a.Answers() == Written || a.Teach != nil }
+// language model learns by fine-tuning, a file with Teach or FromFolders
+// from scratch, the other files not at all.
+func (a Architecture) Trainable() bool {
+	return !a.File || a.Answers() == Written || a.Teach != nil || a.FromFolders
+}
 
 // Taught is what a Teach made.
 type Taught struct {

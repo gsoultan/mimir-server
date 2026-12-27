@@ -1130,11 +1130,11 @@ func Architectures(d store.Dataset) []string {
 				out = append(out, a.Name)
 			}
 		case store.DatasetPhotos:
-			if a.Input == arch.Image && !a.Fixed() {
+			if a.Input == arch.Image && !a.Fixed() || a.FromFolders && a.Input == arch.PhotosAndWords {
 				out = append(out, a.Name)
 			}
 		case store.DatasetSounds:
-			if a.Input == arch.Sound {
+			if a.Input == arch.Sound || a.FromFolders && a.Input == arch.Recording {
 				out = append(out, a.Name)
 			}
 		case store.DatasetBoxes:

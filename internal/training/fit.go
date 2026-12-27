@@ -95,6 +95,9 @@ func Fit(ctx context.Context, t Task, progress Progress) (Result, error) {
 	if t.Arch.Teach != nil {
 		return teachFile(ctx, t, progress)
 	}
+	if t.Arch.FromFolders {
+		return teachFolders(ctx, t, progress)
+	}
 	if t.Arch.Answers() == arch.Written {
 		return fitLoRA(ctx, t, progress)
 	}

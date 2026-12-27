@@ -48,8 +48,9 @@ function AddModel() {
   const { kind } = Route.useSearch();
   // Whole model files (Mimir Model, ONNX, GGUF) are what most people
   // upload; weights for a kind mimir teaches come after, folded away.
-  // A search model can be taught from scratch, and uploaded whole too.
-  const isWhole = (a: { trainable: boolean; input: string }) => !a.trainable || a.input === "passages";
+  // Search, speech to text and photo search models can be taught from
+  // scratch, and uploaded whole too.
+  const isWhole = (a: { trainable: boolean; input: string }) => !a.trainable || ["passages", "recording", "photos_words"].includes(a.input);
   const wholeKinds = data.architectures.filter(isWhole);
   const weightKinds = data.architectures.filter((a) => !isWhole(a));
   const [arch, setArch] = useState(data.architectures.find((a) => a.name === kind)?.name ?? wholeKinds[0]?.name ?? data.architectures[0]?.name ?? "");

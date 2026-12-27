@@ -657,9 +657,9 @@ func (r *Runner) train(ctx context.Context, j store.Job) (modelID string, err er
 			m.BaseModelID = tuned.BaseModelID
 		}
 	}
-	// A search or language model taught from scratch runs on the
-	// console, as the ones uploaded do.
-	if a.Teach != nil || a.Answers() == arch.Written {
+	// A search, language, speech or photo search model taught from
+	// scratch runs on the console, as the ones uploaded do.
+	if a.OnConsole() {
 		m.WorkerID = ""
 	}
 	// A model trained on a worker stays there, unless that worker only
