@@ -163,11 +163,5 @@ Where they differ from the Go server for now:
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
   storm names it `uq_<table>_<column>`, and compares check expressions as
   written. The Rust models spell both the way PostgreSQL reports them.
-- kinetio-http comes from the commit of gsoultan/kinetio-http#28
-  (headers a wrapper adds to a streamed answer, so the front's security
-  headers reach gRPC and Connect answers too), on top of #27, until it
-  merges.
-- stormbreaker comes from the commit of gsoultan/stormbreaker#15
-  (`count_by_async`, for the team list's counts) until it merges.
 - beerus's crates ask for kinetio-http from crates.io; `[patch.crates-io]`
-  in `rust/Cargo.toml` gives them the one above.
+  in `rust/Cargo.toml` gives them the same commit as ours.

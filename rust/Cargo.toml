@@ -14,11 +14,11 @@ publish = false
 [workspace.dependencies]
 # Networking: kinetio (the thread-per-core runtime) and kinetio-http.
 kinetio = "0.3.4"
-kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "f62c56c17a8dc5feab7bb52c5bddcd448851fe89" }
-kinetio-http-build = { git = "https://github.com/gsoultan/kinetio-http", rev = "f62c56c17a8dc5feab7bb52c5bddcd448851fe89" }
+kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "95b4975b3348ae5b9c6557652e43ef2bec3fe647" }
+kinetio-http-build = { git = "https://github.com/gsoultan/kinetio-http", rev = "95b4975b3348ae5b9c6557652e43ef2bec3fe647" }
 # Every database call and migration goes through stormbreaker, which runs on
 # dbio's PostgreSQL driver.
-stormbreaker = { git = "https://github.com/gsoultan/stormbreaker", rev = "c91ffc1382b56634313766a1d4a11a948c7e0b4a", default-features = false, features = ["postgres", "kinetio"] }
+stormbreaker = { git = "https://github.com/gsoultan/stormbreaker", rev = "300cd0557da895966545dba28313c514bc70e950", default-features = false, features = ["postgres", "kinetio"] }
 # The service layers: beerus, the Rust port of kakarot (crate `kakarot`).
 kakarot = { git = "https://github.com/gsoultan/beerus", rev = "921758315fc9bb20da2282638d2cd649dc883798" }
 # Token hashes, as the Go server makes them.
@@ -29,7 +29,7 @@ mimir-store = { path = "crates/mimir-store" }
 # beerus asks for kinetio-http from crates.io; this gives it the one above,
 # so both speak the same types.
 [patch.crates-io]
-kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "f62c56c17a8dc5feab7bb52c5bddcd448851fe89" }
+kinetio-http = { git = "https://github.com/gsoultan/kinetio-http", rev = "95b4975b3348ae5b9c6557652e43ef2bec3fe647" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
