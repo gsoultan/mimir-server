@@ -64,8 +64,11 @@ working.
    keys, the audit log, settings and secrets (`AuthService`, `UserService`,
    `ApiKeyService`, `TeamService`, `AuditService`, `SettingsService`). It
    moves a method at a time; see "Accounts" below. Served here so far: the
-   caller check every call goes through, and `WhoAmI`, `ListSessions`,
-   `ListUsers`, `ListApiKeys`, `ListTeams` and `ListAuditEvents`.
+   caller check every call goes through; `WhoAmI`, `ListSessions`,
+   `ListUsers`, `ListApiKeys`, `ListTeams` and `ListAuditEvents`; and
+   `SignIn`, `SignOut`, `ChangePassword`, `RevokeSessions`, the two-step
+   calls (`StartTwoFactor`, `EnableTwoFactor`, `VerifySecondFactor`,
+   `DisableTwoFactor`), `CreateApiKey` and `RevokeApiKey`.
 5. **Data.** Datasets, saved connections (external databases through dbio's
    drivers), templates, webhooks, documents and media.
 6. **Models and predictions.** `ModelService` and `PredictService`, on mimir's
@@ -148,6 +151,33 @@ with no cookie, a stale one, and one from another browser (which ends the
 session, as in Go). `tests/accounts.rs` covers them, the two-step policy and
 the audit log's pages on a database built by the Go migrations.
 
+The writes were checked the same way, one account on each server, call for
+call: sign-in (wrong password, the cookie it sets, a pending one with
+two-step on), sign-out (both cookies cleared), password change, two-step set
+up, confirmed, used with a code and a recovery code and turned off, API keys
+made and revoked, sessions ended, and the sign-in limit. Answers and cookies
+match apart from the error detail below. A session made by one server works
+on the other, and an authenticator key one seals the other opens.
+`tests/accounts.rs` covers these too.
+
+What the writes need to know:
+
+- `secret.rs` opens and seals authenticator keys as the Go server does
+  (AES-256-GCM, `enc:v1:`), with the same key: `$MIMIR_SECRET_KEY`, else
+  `--secret-key-file` (`$MIMIR_SECRET_KEY_FILE`), else `<data>/secret.key`
+  (`--data`, default `./data`, as Go's `-data`). The Rust server never makes
+  the key; the Go server does on its first start. Without one, the two-step calls
+  fail with an internal error and the log says the key is missing.
+- `password.rs` hashes with argon2id at the Go server's settings, so each
+  checks the other's hashes. Hashing runs off the core, a few at a time.
+- The sign-in limits (`limiter.rs`) count per process, as Go's do per
+  process: during the move a client trying both servers gets each server's
+  budget.
+- The Go server keeps an API key it has checked for 2 seconds, so a key
+  revoked here still works there for up to 2 seconds.
+- `CreateUser` and `DeleteUser` stay with the Go server until webhooks move
+  (stage 5): both send one.
+
 Where they differ from the Go server for now:
 
 - An error carries a `google.rpc.ErrorInfo` detail (beerus adds one) besides
@@ -159,6 +189,11 @@ Where they differ from the Go server for now:
   file.
 
 ### Known gaps upstream
+
+- kakarot is pinned to the commit of
+  [beerus PR 3](https://github.com/gsoultan/beerus/pull/3), which lets an
+  endpoint add response headers (the sign-in cookie). Move the pin to main
+  once it merges.
 
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
   storm names it `uq_<table>_<column>`, and compares check expressions as

@@ -28,6 +28,11 @@ usage: mimir-server-rs [flags]
                         comma-separated addresses and CIDR ranges of reverse proxies whose
                         X-Forwarded-For and X-Forwarded-Proto headers to believe, such as
                         10.0.0.0/8,127.0.0.1; by default no one's are ($MIMIR_TRUSTED_PROXIES)
+  --data DIR            the Go server's data folder, where it keeps secret.key (default ./data)
+  --secret-key-file FILE
+                        the key the Go server seals stored secrets with, when it isn't the
+                        data folder's ($MIMIR_SECRET_KEY_FILE); $MIMIR_SECRET_KEY, the key
+                        itself, comes first
   --help                show this
 ";
 
@@ -47,6 +52,10 @@ pub struct Config {
     pub web_dir: String,
     /// The reverse proxies whose forwarding headers are believed, unparsed.
     pub trusted_proxies: String,
+    /// The Go server's data folder.
+    pub data: String,
+    /// The file holding the key stored secrets are sealed with, if set.
+    pub secret_key_file: Option<String>,
 }
 
 /// Why the settings could not be read.
@@ -86,6 +95,8 @@ impl Config {
         let mut upstream = None;
         let mut web_dir = None;
         let mut trusted_proxies = None;
+        let mut data = None;
+        let mut secret_key_file = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             // Go's flag package takes -flag and --flag, and -flag=value.
@@ -105,6 +116,8 @@ impl Config {
                 "upstream" => &mut upstream,
                 "web-dir" => &mut web_dir,
                 "trusted-proxies" => &mut trusted_proxies,
+                "data" => &mut data,
+                "secret-key-file" => &mut secret_key_file,
                 _ => return Err(Error::Unknown(arg)),
             };
             let value = match inline {
@@ -131,6 +144,10 @@ impl Config {
         let trusted_proxies = trusted_proxies
             .or_else(|| env("MIMIR_TRUSTED_PROXIES"))
             .unwrap_or_default();
+        let data = data.unwrap_or_else(|| "./data".to_owned());
+        let secret_key_file = secret_key_file
+            .or_else(|| env("MIMIR_SECRET_KEY_FILE"))
+            .filter(|v| !v.is_empty());
         Ok(Config {
             addr: socket_addr(&addr),
             database_url,
@@ -138,6 +155,8 @@ impl Config {
             upstream,
             web_dir,
             trusted_proxies,
+            data,
+            secret_key_file,
         })
     }
 }
@@ -170,6 +189,8 @@ mod tests {
                 upstream: None,
                 web_dir: "web/dist".into(),
                 trusted_proxies: String::new(),
+                data: "./data".into(),
+                secret_key_file: None,
             })
         );
     }
@@ -183,6 +204,7 @@ mod tests {
             "MIMIR_UPSTREAM" => Some("http://127.0.0.1:8081".to_owned()),
             "MIMIR_WEB_DIR" => Some("/srv/web".to_owned()),
             "MIMIR_TRUSTED_PROXIES" => Some("10.0.0.0/8".to_owned()),
+            "MIMIR_SECRET_KEY_FILE" => Some("/etc/mimir/key".to_owned()),
             _ => None,
         };
         let cfg = Config::parse(args(&["-addr", ":7000"]), env);
@@ -195,6 +217,8 @@ mod tests {
                 upstream: Some("http://127.0.0.1:8081".into()),
                 web_dir: "/srv/web".into(),
                 trusted_proxies: "10.0.0.0/8".into(),
+                data: "./data".into(),
+                secret_key_file: Some("/etc/mimir/key".into()),
             })
         );
         let cfg = Config::parse(args(&["--database-url=postgres://flag/db"]), env);
@@ -207,6 +231,8 @@ mod tests {
                 upstream: Some("http://127.0.0.1:8081".into()),
                 web_dir: "/srv/web".into(),
                 trusted_proxies: "10.0.0.0/8".into(),
+                data: "./data".into(),
+                secret_key_file: Some("/etc/mimir/key".into()),
             })
         );
     }

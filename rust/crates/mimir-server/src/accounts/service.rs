@@ -8,6 +8,7 @@
 //! security.go and teams.go answer them.
 
 use std::rc::Rc;
+use std::time::Instant;
 
 use chrono::{DateTime, Utc};
 use kakarot::grpcx::{self, Named};
@@ -16,9 +17,23 @@ use mimir_api::google::protobuf::Timestamp;
 use mimir_api::mimir::v1 as pb;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::store;
+use super::store::{self, NewEvent, NewKey, NewSession};
 use crate::auth::{self, internal, permissions, Access, Guard, Principal, User};
 use crate::db::Database;
+use crate::limiter::{sign_in_backoff, sign_in_limiter, too_many};
+use crate::password::{self, PasswordError, KEY_PREFIX, MAX_PASSWORD, MIN_PASSWORD};
+use crate::secret::SecretBox;
+use crate::totp;
+
+/// The name authenticator apps show next to the account.
+const ISSUER: &str = "mimir";
+
+/// How long a sign-in lasts, and half of one that waits for its code.
+const SESSION_TTL_SECS: i64 = 30 * 24 * 3600;
+const PENDING_TTL_SECS: i64 = 10 * 60;
+
+/// The longest name of a thing, in characters.
+const MAX_NAME: usize = 100;
 
 kakarot::grpc_service!(pub AuthService = "mimir.v1.AuthService");
 kakarot::grpc_service!(pub UserService = "mimir.v1.UserService");
@@ -33,6 +48,9 @@ pub struct Accounts {
     /// The audit log's database: the main one unless the Go server keeps
     /// the log apart.
     log: Database,
+    /// What authenticator keys are sealed with; `None` until the Go
+    /// server has made its key.
+    secrets: Option<SecretBox>,
 }
 
 /// The account services, ready for `Routes::add_service`, and the paths
@@ -61,8 +79,8 @@ impl Services {
 }
 
 impl Accounts {
-    pub fn new(db: Database, log: Database) -> Accounts {
-        Accounts { db, log }
+    pub fn new(db: Database, log: Database, secrets: Option<SecretBox>) -> Accounts {
+        Accounts { db, log, secrets }
     }
 
     async fn db(&self) -> Result<AsyncPgDb> {
@@ -75,8 +93,22 @@ impl Accounts {
 
         let auth = grpcx::Service::<AuthService>::new(&[]);
         auth.intercept(guard.interceptor());
+        auth.unary("SignIn", endpoint(&s, Accounts::sign_in));
+        auth.unary("SignOut", endpoint(&s, Accounts::sign_out));
         auth.unary("WhoAmI", endpoint(&s, Accounts::who_am_i));
+        auth.unary("ChangePassword", endpoint(&s, Accounts::change_password));
+        auth.unary(
+            "VerifySecondFactor",
+            endpoint(&s, Accounts::verify_second_factor),
+        );
+        auth.unary("StartTwoFactor", endpoint(&s, Accounts::start_two_factor));
+        auth.unary("EnableTwoFactor", endpoint(&s, Accounts::enable_two_factor));
+        auth.unary(
+            "DisableTwoFactor",
+            endpoint(&s, Accounts::disable_two_factor),
+        );
         auth.unary("ListSessions", endpoint(&s, Accounts::list_sessions));
+        auth.unary("RevokeSessions", endpoint(&s, Accounts::revoke_sessions));
 
         let users = grpcx::Service::<UserService>::new(&[]);
         users.intercept(guard.interceptor());
@@ -85,6 +117,8 @@ impl Accounts {
         let api_keys = grpcx::Service::<ApiKeyService>::new(&[]);
         api_keys.intercept(guard.interceptor());
         api_keys.unary("ListApiKeys", endpoint(&s, Accounts::list_api_keys));
+        api_keys.unary("CreateApiKey", endpoint(&s, Accounts::create_api_key));
+        api_keys.unary("RevokeApiKey", endpoint(&s, Accounts::revoke_api_key));
 
         let audit = grpcx::Service::<AuditService>::new(&[]);
         audit.intercept(guard.interceptor());
@@ -183,15 +217,8 @@ impl Accounts {
         let db = self.db().await?;
         let api_keys = store::list_api_keys(&db, &p.user.id)
             .await?
-            .into_iter()
-            .map(|k| pb::ApiKey {
-                access: Some(access_proto(&k.access)),
-                create_time: Some(timestamp(k.created)),
-                last_used_time: k.last_used.map(timestamp),
-                id: k.id,
-                name: k.name,
-                prefix: k.prefix,
-            })
+            .iter()
+            .map(key_proto)
             .collect();
         Ok(pb::ListApiKeysResponse { api_keys })
     }
@@ -259,6 +286,539 @@ impl Accounts {
             .collect();
         Ok(res)
     }
+
+    async fn log(&self) -> Result<AsyncPgDb> {
+        self.log
+            .get()
+            .await
+            .map_err(|e| internal("log database", e))
+    }
+
+    fn secrets(&self) -> Result<&SecretBox> {
+        self.secrets.as_ref().ok_or_else(|| {
+            internal(
+                "two-step verification",
+                "no secret key: start the Go server once to make it",
+            )
+        })
+    }
+
+    /// Records an event, logging rather than failing: the action already
+    /// happened. Go's `auditIn`.
+    async fn audit_in(&self, team: &str, actor: &str, action: &str, target: &str, detail: &str) {
+        let done = match self.log().await {
+            Ok(log) => {
+                store::audit(
+                    &log,
+                    NewEvent {
+                        team,
+                        actor,
+                        action,
+                        target,
+                        detail,
+                    },
+                )
+                .await
+            }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = done {
+            eprintln!("mimir-server-rs: audit {action} failed: {e:?}");
+        }
+    }
+
+    /// Records an event in the caller's team. Go's `audit`.
+    async fn audit(&self, p: &Principal, action: &str, target: &str, detail: &str) {
+        self.audit_in(p.team(), &actor(p), action, target, detail)
+            .await;
+    }
+
+    /// Starts a session for `u` and sets its cookie on the response. A
+    /// pending one is the short-lived half of a sign-in that still needs
+    /// its second factor.
+    async fn sign_in_as(
+        &self,
+        ctx: &Ctx,
+        db: &AsyncPgDb,
+        u: &User,
+        pending: bool,
+    ) -> Result<auth::Session> {
+        let from = auth::caller(ctx);
+        let (token, hash) =
+            password::new_token("").ok_or_else(|| internal("session", "no randomness"))?;
+        let ttl = if pending {
+            PENDING_TTL_SECS
+        } else {
+            SESSION_TTL_SECS
+        };
+        let session = store::create_session(
+            db,
+            NewSession {
+                token_hash: &hash,
+                user_id: &u.id,
+                device: &auth::device(&from.user_agent),
+                ip: &from.ip,
+                pending,
+                expires: Utc::now() + chrono::Duration::seconds(ttl),
+            },
+        )
+        .await?;
+        kakarot::grpcx::add_header(ctx, "set-cookie", &session_cookie(&token, from.https, ttl));
+        Ok(session)
+    }
+
+    /// The caller's user with their team's name, as Go's `userProto`.
+    async fn user_with_team(&self, db: &AsyncPgDb, u: &User) -> Result<pb::User> {
+        let mut up = user_proto(u);
+        if let Some(name) = store::team_name(db, &u.team_id).await? {
+            up.team_name = name;
+        }
+        Ok(up)
+    }
+
+    async fn sign_in(&self, ctx: Ctx, req: pb::SignInRequest) -> Result<pb::SignInResponse> {
+        let email = normalize_email(&req.email);
+        let from = auth::caller(&ctx);
+        // Guessing is slowed per address (a hard budget, so one address
+        // can't try many accounts quickly) and per account and address
+        // together (a growing delay). Nothing is keyed on the account
+        // alone: anyone could then lock its owner out by failing on purpose.
+        let ip_key = format!("ip:{}", from.ip);
+        let pair_key = format!("signin:{email}|{}", from.ip);
+        let now = Instant::now();
+        let wait = sign_in_limiter()
+            .wait(&[&ip_key], now)
+            .max(sign_in_backoff().wait(&pair_key, now));
+        if !wait.is_zero() {
+            return Err(Error::new(auth::rate_limited(), too_many(wait)));
+        }
+        let fail = || {
+            let now = Instant::now();
+            sign_in_limiter().fail(&[&ip_key], now);
+            sign_in_backoff().fail(&pair_key, now);
+        };
+        let db = self.db().await?;
+        let Some(u) = store::user_by_email(&db, &email).await? else {
+            // Hash anyway so a missing user takes as long as a wrong password.
+            password::check(password::DUMMY_HASH.to_owned(), req.password).await;
+            fail();
+            return Err(bad_sign_in());
+        };
+        if !password::check(u.password_hash.0.clone(), req.password).await {
+            fail();
+            self.audit_in(
+                &u.team_id,
+                &email,
+                "user.signin_failed",
+                &email,
+                &from.whence(),
+            )
+            .await;
+            return Err(bad_sign_in());
+        }
+        if u.disabled {
+            return Err(Error::new(
+                Code::FORBIDDEN,
+                "This account is disabled. Ask an admin to enable it.",
+            ));
+        }
+        // Only this account's streak from here ends: the address's budget
+        // stays, so signing in to an account of one's own can't reset it.
+        sign_in_backoff().clear(&pair_key);
+        // A stale cookie from before never carries over: the browser always
+        // leaves with a token minted for this sign-in.
+        if !from.any_session_token.is_empty() {
+            if let Err(e) =
+                store::delete_session(&db, &auth::hash_token(&from.any_session_token)).await
+            {
+                eprintln!("mimir-server-rs: end old session: {e:?}");
+            }
+        }
+        if u.two_factor {
+            // Half way there: a short-lived cookie only the code step accepts.
+            self.sign_in_as(&ctx, &db, &u, true).await?;
+            return Ok(pb::SignInResponse {
+                user: None,
+                second_factor_required: true,
+            });
+        }
+        let session = self.sign_in_as(&ctx, &db, &u, false).await?;
+        let mut user = self.user_with_team(&db, &u).await?;
+        user.last_sign_in_time = Some(timestamp(session.created));
+        self.audit_in(
+            &u.team_id,
+            &u.email,
+            "user.signin",
+            &u.email,
+            &from.whence(),
+        )
+        .await;
+        Ok(pb::SignInResponse {
+            user: Some(user),
+            second_factor_required: false,
+        })
+    }
+
+    async fn sign_out(&self, ctx: Ctx, _req: pb::SignOutRequest) -> Result<pb::SignOutResponse> {
+        let from = auth::caller(&ctx);
+        if !from.any_session_token.is_empty() {
+            let db = self.db().await?;
+            store::delete_session(&db, &auth::hash_token(&from.any_session_token)).await?;
+        }
+        for name in [auth::SESSION_COOKIE, auth::SECURE_SESSION_COOKIE] {
+            kakarot::grpcx::add_header(&ctx, "set-cookie", &clear_cookie(name));
+        }
+        Ok(pb::SignOutResponse {})
+    }
+
+    async fn change_password(
+        &self,
+        ctx: Ctx,
+        req: pb::ChangePasswordRequest,
+    ) -> Result<pb::ChangePasswordResponse> {
+        let p = caller(&ctx)?;
+        self.prove_identity(&ctx, p, req.current_password).await?;
+        let hash = hash_password(req.new_password).await?;
+        let db = self.db().await?;
+        store::set_password(&db, &p.user.id, &hash, false).await?;
+        // That ended every session, this one too; start a fresh one.
+        self.sign_in_as(&ctx, &db, &p.user, false).await?;
+        self.audit(p, "user.password_changed", &p.user.email, "")
+            .await;
+        Ok(pb::ChangePasswordResponse {})
+    }
+
+    /// Checks the password for a sensitive change, so a stolen cookie alone
+    /// can't make it. Failures count against the sign-in limiter.
+    async fn prove_identity(&self, ctx: &Ctx, p: &Principal, password: String) -> Result<()> {
+        if p.session.is_none() {
+            return Err(api_key_no());
+        }
+        let from = auth::caller(ctx);
+        let (user_key, ip_key) = (format!("user:{}", p.user.id), format!("ip:{}", from.ip));
+        let keys = [user_key.as_str(), ip_key.as_str()];
+        let wait = sign_in_limiter().wait(&keys, Instant::now());
+        if !wait.is_zero() {
+            return Err(Error::new(auth::rate_limited(), too_many(wait)));
+        }
+        if !password::check(p.user.password_hash.0.clone(), password).await {
+            sign_in_limiter().fail(&keys, Instant::now());
+            return Err(invalid("Your password doesn't match."));
+        }
+        sign_in_limiter().clear(&keys);
+        Ok(())
+    }
+
+    /// Checks `code`, a current code from the user's authenticator or one
+    /// of their recovery codes, and spends it so it can't be used again.
+    /// Whoever gets here knows the password, so the account's own budget
+    /// counts as well as the address's, and each failure past a few makes
+    /// the next guess wait longer. A wrong or reused code is Unauthenticated.
+    /// Returns whether a recovery code was used and how many are left.
+    async fn spend_second_factor(
+        &self,
+        ctx: &Ctx,
+        db: &AsyncPgDb,
+        u: &User,
+        code: &str,
+    ) -> Result<(bool, i64)> {
+        let from = auth::caller(ctx);
+        let streak = format!("2fa:{}", u.id);
+        let ip_key = format!("ip:{}", from.ip);
+        let keys = [streak.as_str(), ip_key.as_str()];
+        let now = Instant::now();
+        let wait = sign_in_limiter()
+            .wait(&keys, now)
+            .max(sign_in_backoff().wait(&streak, now));
+        if !wait.is_zero() {
+            return Err(Error::new(auth::rate_limited(), too_many(wait)));
+        }
+        let fail = || {
+            let now = Instant::now();
+            sign_in_limiter().fail(&keys, now);
+            sign_in_backoff().fail(&streak, now);
+        };
+        let spent = if totp::looks_like_recovery_code(code) {
+            let hash = auth::hash_token(&totp::normalize_recovery_code(code));
+            let (used, left) = store::use_recovery_code(db, &u.id, &hash).await?;
+            if !used {
+                fail();
+                self.audit_in(
+                    &u.team_id,
+                    &u.email,
+                    "user.code_failed",
+                    &u.email,
+                    "recovery code",
+                )
+                .await;
+                return Err(Error::new(
+                    Code::UNAUTHORIZED,
+                    "That recovery code isn't right, or was already used.",
+                ));
+            }
+            (true, left)
+        } else {
+            let secret = self
+                .secrets()?
+                .open(&u.totp_secret.0, &totp_context(&u.id))
+                .map_err(|e| internal("open totp", e))?;
+            match totp::check(&secret, code, Utc::now().timestamp()) {
+                Some(step) => {
+                    if !store::use_totp_step(db, &u.id, step).await? {
+                        return Err(Error::new(
+                            Code::UNAUTHORIZED,
+                            "That code was already used. Wait for the next one.",
+                        ));
+                    }
+                }
+                None => {
+                    fail();
+                    self.audit_in(&u.team_id, &u.email, "user.code_failed", &u.email, "")
+                        .await;
+                    return Err(Error::new(
+                        Code::UNAUTHORIZED,
+                        "That code isn't right. Check the time on your phone and try again.",
+                    ));
+                }
+            }
+            (false, 0)
+        };
+        sign_in_limiter().clear(&keys);
+        sign_in_backoff().clear(&streak);
+        Ok(spent)
+    }
+
+    /// Asks for a current code before a change to two-step verification
+    /// itself, when it is on, so a stolen cookie and password can't turn it
+    /// off or swap in another authenticator. Call it after `prove_identity`.
+    async fn prove_second_factor(
+        &self,
+        ctx: &Ctx,
+        db: &AsyncPgDb,
+        u: &User,
+        code: &str,
+    ) -> Result<()> {
+        if !u.two_factor {
+            return Ok(());
+        }
+        if code.trim().is_empty() {
+            return Err(invalid(
+                "Enter a code from your authenticator app, or a recovery code.",
+            ));
+        }
+        match self.spend_second_factor(ctx, db, u, code).await {
+            // The person is signed in: a wrong code is a bad field, not a
+            // lost session.
+            Err(e) if e.is(Code::UNAUTHORIZED) => Err(invalid(&e.message)),
+            other => other.map(|_| ()),
+        }
+    }
+
+    async fn verify_second_factor(
+        &self,
+        ctx: Ctx,
+        req: pb::VerifySecondFactorRequest,
+    ) -> Result<pb::VerifySecondFactorResponse> {
+        let Some(p) =
+            auth::principal(&ctx).filter(|p| p.session.as_ref().is_some_and(|s| s.pending))
+        else {
+            return Err(Error::new(
+                auth::must_enroll_code(),
+                "Sign in with your password first.",
+            ));
+        };
+        let u = &p.user;
+        let db = self.db().await?;
+        let (recovery, left) = self.spend_second_factor(&ctx, &db, u, &req.code).await?;
+        // The pending session is spent; the real one gets a brand-new token.
+        let from = auth::caller(&ctx);
+        if let Err(e) = store::delete_session(&db, &auth::hash_token(&from.any_session_token)).await
+        {
+            eprintln!("mimir-server-rs: end pending session: {e:?}");
+        }
+        let session = self.sign_in_as(&ctx, &db, u, false).await?;
+        let mut user = self.user_with_team(&db, u).await?;
+        user.last_sign_in_time = Some(timestamp(session.created));
+        let note = if recovery { ", recovery code" } else { "" };
+        self.audit_in(
+            &u.team_id,
+            &u.email,
+            "user.signin",
+            &u.email,
+            &format!("{}{note}", from.whence()),
+        )
+        .await;
+        Ok(pb::VerifySecondFactorResponse {
+            user: Some(user),
+            recovery_codes_left: i32::try_from(left).unwrap_or(i32::MAX),
+            used_recovery_code: recovery,
+        })
+    }
+
+    async fn start_two_factor(
+        &self,
+        ctx: Ctx,
+        req: pb::StartTwoFactorRequest,
+    ) -> Result<pb::StartTwoFactorResponse> {
+        let p = caller(&ctx)?;
+        self.prove_identity(&ctx, p, req.password).await?;
+        let db = self.db().await?;
+        self.prove_second_factor(&ctx, &db, &p.user, &req.code)
+            .await?;
+        let secret = totp::new_secret().ok_or_else(|| internal("totp", "no randomness"))?;
+        let sealed = self
+            .secrets()?
+            .seal(&secret, &totp_context(&p.user.id))
+            .map_err(|e| internal("seal totp", e))?;
+        store::set_pending_totp(&db, &p.user.id, &sealed).await?;
+        Ok(pb::StartTwoFactorResponse {
+            otpauth_url: totp::otpauth_url(&secret, ISSUER, &p.user.email),
+            secret,
+        })
+    }
+
+    async fn enable_two_factor(
+        &self,
+        ctx: Ctx,
+        req: pb::EnableTwoFactorRequest,
+    ) -> Result<pb::EnableTwoFactorResponse> {
+        let p = caller(&ctx)?;
+        let Some(session) = &p.session else {
+            return Err(api_key_no());
+        };
+        if p.user.totp_pending.0.is_empty() {
+            return Err(Error::new(
+                auth::must_enroll_code(),
+                "Scan the code first, then enter what the app shows.",
+            ));
+        }
+        let pending = self
+            .secrets()?
+            .open(&p.user.totp_pending.0, &totp_context(&p.user.id))
+            .map_err(|e| internal("open totp", e))?;
+        let Some(step) = totp::check(&pending, &req.code, Utc::now().timestamp()) else {
+            return Err(invalid(
+                "That code isn't right. Make sure you scanned the latest code and try the next number the app shows.",
+            ));
+        };
+        let (codes, hashes) = totp::new_recovery_codes()
+            .ok_or_else(|| internal("recovery codes", "no randomness"))?;
+        let db = self.db().await?;
+        store::enable_totp(&db, &p.user.id, &session.id, &hashes).await?;
+        if let Err(e) = store::use_totp_step(&db, &p.user.id, step).await {
+            eprintln!("mimir-server-rs: totp step: {e:?}");
+        }
+        self.audit(p, "user.two_factor_on", &p.user.email, "").await;
+        Ok(pb::EnableTwoFactorResponse {
+            recovery_codes: codes,
+        })
+    }
+
+    async fn disable_two_factor(
+        &self,
+        ctx: Ctx,
+        req: pb::DisableTwoFactorRequest,
+    ) -> Result<pb::DisableTwoFactorResponse> {
+        let p = caller(&ctx)?;
+        self.prove_identity(&ctx, p, req.password).await?;
+        let db = self.db().await?;
+        if store::must_enroll(&db, &p.user).await? {
+            return Err(Error::new(
+                auth::must_enroll_code(),
+                "Two-step verification is required for your account on this server.",
+            ));
+        }
+        self.prove_second_factor(&ctx, &db, &p.user, &req.code)
+            .await?;
+        store::disable_totp(&db, &p.user.id).await?;
+        self.audit(p, "user.two_factor_off", &p.user.email, "")
+            .await;
+        Ok(pb::DisableTwoFactorResponse {})
+    }
+
+    async fn revoke_sessions(
+        &self,
+        ctx: Ctx,
+        req: pb::RevokeSessionsRequest,
+    ) -> Result<pb::RevokeSessionsResponse> {
+        let p = caller(&ctx)?;
+        let Some(session) = &p.session else {
+            return Err(api_key_no());
+        };
+        let db = self.db().await?;
+        let n = if req.id.is_empty() {
+            store::revoke_other_sessions(&db, &p.user.id, &session.id).await?
+        } else {
+            if req.id == session.id {
+                return Err(invalid("Use Sign out for this device."));
+            }
+            u64::from(valid_id(&req.id) && store::revoke_session(&db, &p.user.id, &req.id).await?)
+        };
+        self.audit(
+            p,
+            "user.sessions_revoked",
+            &p.user.email,
+            &format!("{n} sessions"),
+        )
+        .await;
+        Ok(pb::RevokeSessionsResponse {
+            revoked: i32::try_from(n).unwrap_or(i32::MAX),
+        })
+    }
+
+    async fn create_api_key(
+        &self,
+        ctx: Ctx,
+        req: pb::CreateApiKeyRequest,
+    ) -> Result<pb::CreateApiKeyResponse> {
+        let p = caller(&ctx)?;
+        if p.key.is_some() {
+            return Err(Error::new(
+                Code::FORBIDDEN,
+                "API keys can't make more keys. Sign in on the web.",
+            ));
+        }
+        let name = clean_name("key", &req.name)?;
+        let db = self.db().await?;
+        let access = clean_access(&db, p, req.access.as_ref(), p.team()).await?;
+        let (secret, hash) =
+            password::new_token(KEY_PREFIX).ok_or_else(|| internal("api key", "no randomness"))?;
+        let prefix: String = secret.chars().take(KEY_PREFIX.len() + 8).collect();
+        let k = store::create_api_key(
+            &db,
+            NewKey {
+                user_id: &p.user.id,
+                name: &name,
+                prefix: &prefix,
+                access: &access,
+            },
+            &hash,
+        )
+        .await?;
+        self.audit(p, "apikey.create", &k.name, &describe_access(&k.access))
+            .await;
+        Ok(pb::CreateApiKeyResponse {
+            api_key: Some(key_proto(&k)),
+            secret,
+        })
+    }
+
+    async fn revoke_api_key(
+        &self,
+        ctx: Ctx,
+        req: pb::RevokeApiKeyRequest,
+    ) -> Result<pb::RevokeApiKeyResponse> {
+        let p = caller(&ctx)?;
+        let gone = valid_id(&req.id) && {
+            let db = self.db().await?;
+            store::delete_api_key(&db, &p.user.id, &req.id).await?
+        };
+        if !gone {
+            return Err(Error::new(Code::NOT_FOUND, "No such key."));
+        }
+        self.audit(p, "apikey.revoke", &req.id, "").await;
+        Ok(pb::RevokeApiKeyResponse {})
+    }
 }
 
 /// An endpoint calling `f` on the shared state.
@@ -271,6 +831,162 @@ where
     let s = s.clone();
     let f = Rc::new(f);
     Endpoint::new(async move |ctx: Ctx, req: Req| f(&s, ctx, req).await)
+}
+
+/// Who the audit log names for the caller: Go's `Principal.Actor`.
+fn actor(p: &Principal) -> String {
+    match &p.key {
+        Some(k) => format!("key {} ({})", k.name, p.user.email),
+        None => p.user.email.clone(),
+    }
+}
+
+/// Binds a user's authenticator key when sealed; the confirmed and the
+/// pending column share it.
+fn totp_context(user_id: &str) -> String {
+    format!("users.totp:{user_id}")
+}
+
+fn invalid(msg: &str) -> Error {
+    Error::new(Code::INVALID, msg.to_owned())
+}
+
+fn bad_sign_in() -> Error {
+    Error::new(Code::UNAUTHORIZED, "Wrong email or password.")
+}
+
+fn api_key_no() -> Error {
+    Error::new(
+        Code::FORBIDDEN,
+        "API keys can't change account security. Sign in on the web.",
+    )
+}
+
+/// Lower case, trimmed: Go's `NormalizeEmail`.
+pub fn normalize_email(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
+/// A new password hashed, with the Go server's messages when it can't be.
+async fn hash_password(pw: String) -> Result<String> {
+    password::hash(pw).await.map_err(|e| match e {
+        PasswordError::TooShort => invalid(&format!(
+            "Passwords need at least {MIN_PASSWORD} characters."
+        )),
+        PasswordError::TooLong => invalid(&format!(
+            "Passwords can have at most {MAX_PASSWORD} characters."
+        )),
+        PasswordError::Failed => internal("hash password", "argon2"),
+    })
+}
+
+/// The name of a thing, such as "key", by the store's rules: trimmed, 1 to
+/// 100 characters.
+pub fn clean_name(thing: &str, name: &str) -> Result<String> {
+    let n = name.trim();
+    if n.is_empty() || n.chars().count() > MAX_NAME {
+        return Err(invalid(&format!(
+            "Give the {thing} a name of up to {MAX_NAME} characters."
+        )));
+    }
+    Ok(n.to_owned())
+}
+
+/// Requested access checked and capped at the caller's own; models must
+/// belong to `team`. Go's `cleanAccess`.
+async fn clean_access(
+    db: &AsyncPgDb,
+    p: &Principal,
+    a: Option<&pb::Access>,
+    team: &str,
+) -> Result<Access> {
+    let a = a.cloned().unwrap_or_default();
+    let role = a.role as i32;
+    if !(auth::VIEWER..=auth::OWNER).contains(&role) {
+        return Err(invalid("Pick a role: viewer, editor, admin or owner."));
+    }
+    if role > p.access.role {
+        return Err(invalid("You can't give a role higher than your own."));
+    }
+    if role >= auth::ADMIN && !p.can(auth::USERS_ADMIN) {
+        return Err(invalid("Only owners can make admins and owners."));
+    }
+    let mut out = Access {
+        role,
+        all_models: a.all_models || role >= auth::ADMIN,
+        model_ids: Vec::new(),
+    };
+    if out.all_models {
+        if !p.access.all_models {
+            return Err(invalid("You can only share models you can reach yourself."));
+        }
+        return Ok(out);
+    }
+    for id in a.model_ids {
+        if !valid_id(&id) || out.model_ids.contains(&id) {
+            continue;
+        }
+        match store::model_team(db, &id).await? {
+            Some(t) if t == team => {}
+            _ => {
+                return Err(invalid(
+                    "One of the chosen models no longer exists in this team.",
+                ))
+            }
+        }
+        if !p.access.allows(&id) {
+            return Err(invalid("You can only share models you can reach yourself."));
+        }
+        out.model_ids.push(id);
+    }
+    Ok(out)
+}
+
+/// "viewer, 2 models" and the like, for the audit log.
+fn describe_access(a: &Access) -> String {
+    let role = ["", "viewer", "editor", "admin", "owner"]
+        .get(usize::try_from(a.role).unwrap_or(0))
+        .copied()
+        .unwrap_or("");
+    if a.all_models {
+        return format!("{role}, all models");
+    }
+    match a.model_ids.len() {
+        1 => format!("{role}, 1 model"),
+        n => format!("{role}, {n} models"),
+    }
+}
+
+fn key_proto(k: &auth::ApiKey) -> pb::ApiKey {
+    pb::ApiKey {
+        id: k.id.clone(),
+        name: k.name.clone(),
+        prefix: k.prefix.clone(),
+        access: Some(access_proto(&k.access)),
+        create_time: Some(timestamp(k.created)),
+        last_used_time: k.last_used.map(timestamp),
+    }
+}
+
+/// The sign-in cookie, as Go's `http.Cookie.String` writes it.
+fn session_cookie(token: &str, secure: bool, max_age: i64) -> String {
+    let name = if secure {
+        auth::SECURE_SESSION_COOKIE
+    } else {
+        auth::SESSION_COOKIE
+    };
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{name}={token}; Path=/; Max-Age={max_age}; HttpOnly{secure}; SameSite=Lax")
+}
+
+/// A cookie that removes the sign-in cookie of that name.
+fn clear_cookie(name: &str) -> String {
+    let secure = if name == auth::SECURE_SESSION_COOKIE {
+        "; Secure"
+    } else {
+        ""
+    };
+    format!("{name}=; Path=/; Max-Age=0; HttpOnly{secure}; SameSite=Lax")
 }
 
 /// The caller the guard let in.

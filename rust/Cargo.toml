@@ -20,9 +20,19 @@ kinetio-http-build = "0.2.5"
 # dbio's PostgreSQL driver.
 stormbreaker = { version = "0.1.0", default-features = false, features = ["postgres", "kinetio"] }
 # The service layers: beerus, the Rust port of kakarot (crate `kakarot`).
-kakarot = { git = "https://github.com/gsoultan/beerus", rev = "921758315fc9bb20da2282638d2cd649dc883798" }
+kakarot = { git = "https://github.com/gsoultan/beerus", rev = "3b306663c7cbb1a960c8371d670bd0dadf91c6b4" }
 # Token hashes, as the Go server makes them.
 sha2 = "0.10"
+# Passwords (argon2id), authenticator codes (HMAC-SHA-1), sealed secrets
+# (AES-256-GCM), random tokens and record ids (UUIDv7), all as the Go
+# server makes and reads them.
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+hmac = "0.12"
+sha1 = "0.10"
+aes-gcm = "0.10"
+getrandom = "0.3"
+base64 = "0.22"
+uuid = { version = "1", default-features = false, features = ["v7", "std"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 mimir-store = { path = "crates/mimir-store" }
 

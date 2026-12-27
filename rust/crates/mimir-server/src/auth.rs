@@ -110,7 +110,18 @@ pub fn effective(user: &Access, key: &Access) -> Access {
     }
 }
 
-/// An account, without its password or authenticator secrets.
+/// A stored secret that `Debug` never prints: a password hash, or an
+/// authenticator key still sealed as the store keeps it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Hidden(pub String);
+
+impl std::fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_empty() { "\"\"" } else { "…" })
+    }
+}
+
+/// An account.
 #[derive(Clone, Debug, Default)]
 pub struct User {
     pub id: String,
@@ -123,6 +134,11 @@ pub struct User {
     /// Whether sign-in needs a code from an authenticator.
     pub two_factor: bool,
     pub team_id: String,
+    pub password_hash: Hidden,
+    /// The confirmed authenticator key, sealed.
+    pub totp_secret: Hidden,
+    /// A key shown but not yet confirmed, sealed.
+    pub totp_pending: Hidden,
 }
 
 /// One signed-in browser.
@@ -267,6 +283,52 @@ pub fn https(req: &Request<'_>, proxies: &Proxies) -> bool {
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
 }
 
+/// Where a call came from: what the guard read from the request for the
+/// calls that need it.
+#[derive(Clone, Debug, Default)]
+pub struct Caller {
+    /// The client's address, through trusted proxies.
+    pub ip: String,
+    /// Whether the browser reached the server over HTTPS.
+    pub https: bool,
+    pub user_agent: String,
+    /// The session cookie, whichever name it has, for ending the session
+    /// the browser still names (as Go's `SessionToken`).
+    pub any_session_token: String,
+}
+
+impl Caller {
+    fn of(req: &Request<'_>, proxies: &Proxies) -> Caller {
+        let xff = req
+            .headers()
+            .iter()
+            .filter(|h| h.name.eq_ignore_ascii_case("x-forwarded-for"))
+            .filter_map(|h| std::str::from_utf8(h.value).ok());
+        let secure = cookie(req, SECURE_SESSION_COOKIE);
+        Caller {
+            ip: proxies.client_ip(req.peer().map(|p| p.ip()), xff),
+            https: https(req, proxies),
+            user_agent: req.header("user-agent").unwrap_or("").to_owned(),
+            any_session_token: if secure.is_empty() {
+                cookie(req, SESSION_COOKIE)
+            } else {
+                secure
+            }
+            .to_owned(),
+        }
+    }
+
+    /// Where the call came from, for the audit log: Go's `whence`.
+    pub fn whence(&self) -> String {
+        format!("{}, {}", self.ip, device(&self.user_agent).to_lowercase())
+    }
+}
+
+/// Where the call `ctx` belongs to came from.
+pub fn caller(ctx: &Ctx) -> Caller {
+    ctx.value::<Caller>().cloned().unwrap_or_default()
+}
+
 /// What a sign-in that still needs its code may call.
 const PENDING_ALLOWED: [&str; 2] = [
     "/mimir.v1.AuthService/VerifySecondFactor",
@@ -343,12 +405,17 @@ const REQUIRED: [(&str, &str); 37] = [
     ),
 ];
 
-/// The FailedPrecondition code, for a caller who must set up two-step
-/// verification first.
+/// The FailedPrecondition code, such as for a caller who must set up
+/// two-step verification first.
 pub fn must_enroll_code() -> Code {
     let code = Code::new("failed_precondition");
     kakarot::grpcx::register_code(code, kinetio_http::grpc::Code::FailedPrecondition);
     code
+}
+
+/// The ResourceExhausted code, for too many tries.
+pub fn rate_limited() -> Code {
+    Code::new("rate_limited")
 }
 
 /// The Go server's answer to a failure of its own: the cause is logged,
@@ -393,6 +460,7 @@ impl Guard {
     /// The caller signed in and allowed to call `req`'s procedure, or why
     /// not.
     pub async fn check(&self, ctx: Ctx, req: &Request<'_>) -> Result<Ctx, Error> {
+        let ctx = ctx.with_value(Caller::of(req, &self.proxies));
         let proc = req.path();
         let mut p = self.authenticate(req).await?;
         if p.as_ref()

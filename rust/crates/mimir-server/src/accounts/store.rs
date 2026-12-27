@@ -12,11 +12,12 @@ use std::collections::HashMap;
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use kakarot::Error;
 use mimir_store as tables;
-use stormbreaker::aio::AsyncCrud;
-use stormbreaker::driver::postgres::AsyncPgDb;
+use stormbreaker::aio::{AsyncCrud, AsyncDatabase, AsyncTransaction};
+use stormbreaker::driver::postgres::{AsyncPgDb, AsyncPgTx};
 use stormbreaker::prelude::*;
+use stormbreaker::Select;
 
-use crate::auth::{agent_hash, internal, Access, ApiKey, Session, User, ADMIN};
+use crate::auth::{agent_hash, internal, Access, ApiKey, Hidden, Session, User, ADMIN};
 
 /// How long nobody may use a session before it ends, before its expiry.
 pub const SESSION_IDLE: Duration = Duration::days(7);
@@ -59,6 +60,9 @@ fn user_of(r: tables::User) -> User {
         // Sealed or not, an empty value is the only one that means none.
         two_factor: !r.totp_secret.is_empty(),
         team_id: r.team_id.unwrap_or_default(),
+        password_hash: Hidden(r.password_hash),
+        totp_secret: Hidden(r.totp_secret),
+        totp_pending: Hidden(r.totp_pending),
     }
 }
 
@@ -93,11 +97,24 @@ fn session_of(r: &tables::Session) -> Session {
 
 /// A user by id, with their model grants.
 pub async fn user(db: &AsyncPgDb, id: &str) -> Result<Option<User>, Error> {
-    let row = tables::User::query()
-        .filter(tables::User::ID.eq(id.to_owned()))
-        .first_async(db)
-        .await
-        .map_err(db_err("get user"))?;
+    one_user(
+        db,
+        tables::User::query().filter(tables::User::ID.eq(id.to_owned())),
+    )
+    .await
+}
+
+/// A user by sign-in address, with their model grants.
+pub async fn user_by_email(db: &AsyncPgDb, email: &str) -> Result<Option<User>, Error> {
+    one_user(
+        db,
+        tables::User::query().filter(tables::User::EMAIL.eq(email.to_owned())),
+    )
+    .await
+}
+
+async fn one_user(db: &AsyncPgDb, q: Select<tables::User>) -> Result<Option<User>, Error> {
+    let row = q.first_async(db).await.map_err(db_err("get user"))?;
     let Some(row) = row else {
         return Ok(None);
     };
@@ -498,6 +515,359 @@ pub async fn list_audit_events(
             detail: r.detail,
         })
         .collect())
+}
+
+/// A new record id: a UUIDv7, as the Go server makes them.
+pub fn new_id() -> String {
+    uuid::Uuid::now_v7().to_string()
+}
+
+/// A session to start.
+pub struct NewSession<'a> {
+    pub token_hash: &'a str,
+    pub user_id: &'a str,
+    pub device: &'a str,
+    pub ip: &'a str,
+    /// Half a sign-in: it still needs the second factor.
+    pub pending: bool,
+    pub expires: DateTime<Utc>,
+}
+
+/// Records a session. A full one notes the user's sign-in time.
+pub async fn create_session(db: &AsyncPgDb, new: NewSession<'_>) -> Result<Session, Error> {
+    let t = now();
+    let mut row = tables::Session {
+        id: new_id(),
+        token_hash: new.token_hash.to_owned(),
+        user_id: new.user_id.to_owned(),
+        agent_hash: agent_hash(new.device),
+        device: new.device.to_owned(),
+        ip: new.ip.to_owned(),
+        pending: new.pending,
+        create_time: t,
+        last_seen: t,
+        expire_time: new
+            .expires
+            .duration_trunc(Duration::milliseconds(1))
+            .unwrap_or(new.expires),
+    };
+    row.insert_async(db)
+        .await
+        .map_err(db_err("create session"))?;
+    if !new.pending {
+        tables::User::query()
+            .filter(tables::User::ID.eq(new.user_id.to_owned()))
+            .update_async(db, vec![tables::User::LAST_SIGN_IN.set(Some(t))])
+            .await
+            .map_err(db_err("last sign-in"))?;
+    }
+    Ok(session_of(&row))
+}
+
+/// Ends the session a token belongs to, if any.
+pub async fn delete_session(db: &AsyncPgDb, token_hash: &str) -> Result<(), Error> {
+    tables::Session::query()
+        .filter(tables::Session::TOKEN_HASH.eq(token_hash.to_owned()))
+        .delete_async(db)
+        .await
+        .map_err(db_err("delete session"))?;
+    Ok(())
+}
+
+/// Ends one of a user's sessions by id; whether there was one.
+pub async fn revoke_session(db: &AsyncPgDb, user_id: &str, id: &str) -> Result<bool, Error> {
+    let n = tables::Session::query()
+        .filter(tables::Session::ID.eq(id.to_owned()))
+        .filter(tables::Session::USER_ID.eq(user_id.to_owned()))
+        .delete_async(db)
+        .await
+        .map_err(db_err("revoke session"))?;
+    Ok(n > 0)
+}
+
+/// Ends every session of a user but `keep`; how many.
+pub async fn revoke_other_sessions(
+    db: &AsyncPgDb,
+    user_id: &str,
+    keep: &str,
+) -> Result<u64, Error> {
+    tables::Session::query()
+        .filter(tables::Session::USER_ID.eq(user_id.to_owned()))
+        .filter(tables::Session::ID.ne(keep.to_owned()))
+        .delete_async(db)
+        .await
+        .map_err(db_err("revoke sessions"))
+}
+
+async fn revoke_other_sessions_in(tx: &AsyncPgTx, user_id: &str, keep: &str) -> Result<u64, Error> {
+    tables::Session::query()
+        .filter(tables::Session::USER_ID.eq(user_id.to_owned()))
+        .filter(tables::Session::ID.ne(keep.to_owned()))
+        .delete_async(tx)
+        .await
+        .map_err(db_err("revoke sessions"))
+}
+
+/// Replaces a user's password hash and ends all their sessions; with
+/// `revoke_keys`, deletes their API keys too.
+pub async fn set_password(
+    db: &AsyncPgDb,
+    id: &str,
+    hash: &str,
+    revoke_keys: bool,
+) -> Result<(), Error> {
+    let tx = db.begin().await.map_err(db_err("begin"))?;
+    tables::User::query()
+        .filter(tables::User::ID.eq(id.to_owned()))
+        .update_async(&tx, vec![tables::User::PASSWORD_HASH.set(hash.to_owned())])
+        .await
+        .map_err(db_err("set password"))?;
+    tables::Session::query()
+        .filter(tables::Session::USER_ID.eq(id.to_owned()))
+        .delete_async(&tx)
+        .await
+        .map_err(db_err("end sessions"))?;
+    if revoke_keys {
+        tables::ApiKey::query()
+            .filter(tables::ApiKey::USER_ID.eq(id.to_owned()))
+            .delete_async(&tx)
+            .await
+            .map_err(db_err("revoke api keys"))?;
+    }
+    tx.commit().await.map_err(db_err("commit"))
+}
+
+/// Stores an authenticator key, sealed, that the user has been shown but
+/// has not confirmed.
+pub async fn set_pending_totp(db: &AsyncPgDb, user_id: &str, sealed: &str) -> Result<(), Error> {
+    tables::User::query()
+        .filter(tables::User::ID.eq(user_id.to_owned()))
+        .update_async(db, vec![tables::User::TOTP_PENDING.set(sealed.to_owned())])
+        .await
+        .map_err(db_err("pending totp"))?;
+    Ok(())
+}
+
+/// Promotes the pending key, stores the recovery codes' hashes and ends
+/// every other session, so a hijacked one can't ride along. Both columns
+/// seal with the user's one context, so the sealed value moves as it is.
+pub async fn enable_totp(
+    db: &AsyncPgDb,
+    user_id: &str,
+    keep_session: &str,
+    code_hashes: &[String],
+) -> Result<(), Error> {
+    let tx = db.begin().await.map_err(db_err("begin"))?;
+    let row = tables::User::query()
+        .filter(tables::User::ID.eq(user_id.to_owned()))
+        .for_update()
+        .first_async(&tx)
+        .await
+        .map_err(db_err("enable totp"))?;
+    if let Some(r) = row.filter(|r| !r.totp_pending.is_empty()) {
+        tables::User::query()
+            .filter(tables::User::ID.eq(user_id.to_owned()))
+            .update_async(
+                &tx,
+                vec![
+                    tables::User::TOTP_SECRET.set(r.totp_pending),
+                    tables::User::TOTP_PENDING.set(String::new()),
+                    tables::User::TOTP_LAST_STEP.set(0i64),
+                ],
+            )
+            .await
+            .map_err(db_err("enable totp"))?;
+    }
+    replace_recovery_codes(&tx, user_id, code_hashes).await?;
+    revoke_other_sessions_in(&tx, user_id, keep_session).await?;
+    tx.commit().await.map_err(db_err("commit"))
+}
+
+/// Turns two-step verification off and drops the recovery codes.
+pub async fn disable_totp(db: &AsyncPgDb, user_id: &str) -> Result<(), Error> {
+    let tx = db.begin().await.map_err(db_err("begin"))?;
+    tables::User::query()
+        .filter(tables::User::ID.eq(user_id.to_owned()))
+        .update_async(
+            &tx,
+            vec![
+                tables::User::TOTP_SECRET.set(String::new()),
+                tables::User::TOTP_PENDING.set(String::new()),
+                tables::User::TOTP_LAST_STEP.set(0i64),
+            ],
+        )
+        .await
+        .map_err(db_err("disable totp"))?;
+    replace_recovery_codes(&tx, user_id, &[]).await?;
+    tx.commit().await.map_err(db_err("commit"))
+}
+
+async fn replace_recovery_codes(
+    tx: &AsyncPgTx,
+    user_id: &str,
+    hashes: &[String],
+) -> Result<(), Error> {
+    tables::RecoveryCode::query()
+        .filter(tables::RecoveryCode::USER_ID.eq(user_id.to_owned()))
+        .delete_async(tx)
+        .await
+        .map_err(db_err("recovery codes"))?;
+    for h in hashes {
+        tables::RecoveryCode {
+            user_id: user_id.to_owned(),
+            code_hash: h.clone(),
+        }
+        .insert_async(tx)
+        .await
+        .map_err(db_err("recovery code"))?;
+    }
+    Ok(())
+}
+
+/// Records that a code for `step` was accepted, refusing a replay;
+/// whether the step was new. The row lock makes the check and the write
+/// one step: two requests with the same code can't both see the old one.
+pub async fn use_totp_step(db: &AsyncPgDb, user_id: &str, step: i64) -> Result<bool, Error> {
+    let tx = db.begin().await.map_err(db_err("begin"))?;
+    let row = tables::User::query()
+        .filter(tables::User::ID.eq(user_id.to_owned()))
+        .for_update()
+        .first_async(&tx)
+        .await
+        .map_err(db_err("totp step"))?;
+    if row.is_none_or(|r| r.totp_last_step >= step) {
+        tx.rollback().await.map_err(db_err("rollback"))?;
+        return Ok(false);
+    }
+    tables::User::query()
+        .filter(tables::User::ID.eq(user_id.to_owned()))
+        .update_async(&tx, vec![tables::User::TOTP_LAST_STEP.set(step)])
+        .await
+        .map_err(db_err("totp step"))?;
+    tx.commit().await.map_err(db_err("commit"))?;
+    Ok(true)
+}
+
+/// Spends a recovery code: whether it was there, and how many are left.
+pub async fn use_recovery_code(
+    db: &AsyncPgDb,
+    user_id: &str,
+    code_hash: &str,
+) -> Result<(bool, i64), Error> {
+    let used = tables::RecoveryCode::query()
+        .filter(tables::RecoveryCode::USER_ID.eq(user_id.to_owned()))
+        .filter(tables::RecoveryCode::CODE_HASH.eq(code_hash.to_owned()))
+        .delete_async(db)
+        .await
+        .map_err(db_err("use recovery code"))?
+        > 0;
+    let left = tables::RecoveryCode::query()
+        .filter(tables::RecoveryCode::USER_ID.eq(user_id.to_owned()))
+        .count_async(db)
+        .await
+        .map_err(db_err("count recovery codes"))?;
+    Ok((used, left))
+}
+
+/// An API key to store.
+pub struct NewKey<'a> {
+    pub user_id: &'a str,
+    pub name: &'a str,
+    pub prefix: &'a str,
+    pub access: &'a Access,
+}
+
+/// Stores a key whose secret hashes to `secret_hash`, with its model grants.
+pub async fn create_api_key(
+    db: &AsyncPgDb,
+    new: NewKey<'_>,
+    secret_hash: &str,
+) -> Result<ApiKey, Error> {
+    let access = normalize(new.access.clone());
+    let mut row = tables::ApiKey {
+        id: new_id(),
+        user_id: new.user_id.to_owned(),
+        name: new.name.to_owned(),
+        prefix: new.prefix.to_owned(),
+        secret_hash: secret_hash.to_owned(),
+        role: access.role,
+        all_models: access.all_models,
+        create_time: now(),
+        last_used: None,
+    };
+    let tx = db.begin().await.map_err(db_err("begin"))?;
+    row.insert_async(&tx).await.map_err(db_err("insert key"))?;
+    for m in &access.model_ids {
+        tables::ApiKeyModel {
+            key_id: row.id.clone(),
+            model_id: m.clone(),
+        }
+        .insert_async(&tx)
+        .await
+        .map_err(db_err("grant model"))?;
+    }
+    tx.commit().await.map_err(db_err("commit"))?;
+    let mut key = key_of(row);
+    key.access = access;
+    Ok(key)
+}
+
+/// Removes one of a user's keys; whether there was one.
+pub async fn delete_api_key(db: &AsyncPgDb, user_id: &str, id: &str) -> Result<bool, Error> {
+    let n = tables::ApiKey::query()
+        .filter(tables::ApiKey::ID.eq(id.to_owned()))
+        .filter(tables::ApiKey::USER_ID.eq(user_id.to_owned()))
+        .delete_async(db)
+        .await
+        .map_err(db_err("delete key"))?;
+    Ok(n > 0)
+}
+
+/// Admins and owners reach every model; whoever reaches every model has no
+/// list of them.
+pub fn normalize(mut a: Access) -> Access {
+    if a.role >= ADMIN {
+        a.all_models = true;
+    }
+    if a.all_models {
+        a.model_ids.clear();
+    }
+    a
+}
+
+/// The team a model belongs to: `None` when there is no such model.
+pub async fn model_team(db: &AsyncPgDb, id: &str) -> Result<Option<String>, Error> {
+    let row = tables::MlModel::query()
+        .filter(tables::MlModel::ID.eq(id.to_owned()))
+        .first_async(db)
+        .await
+        .map_err(db_err("get model"))?;
+    Ok(row.map(|m| m.team_id.unwrap_or_default()))
+}
+
+/// An event for the record of who did what.
+pub struct NewEvent<'a> {
+    pub team: &'a str,
+    pub actor: &'a str,
+    pub action: &'a str,
+    pub target: &'a str,
+    pub detail: &'a str,
+}
+
+/// Appends an event to the log database.
+pub async fn audit(log: &AsyncPgDb, e: NewEvent<'_>) -> Result<(), Error> {
+    tables::AuditEvent {
+        id: new_id(),
+        time: now(),
+        actor: e.actor.to_owned(),
+        action: e.action.to_owned(),
+        target: e.target.to_owned(),
+        detail: e.detail.to_owned(),
+        team_id: (!e.team.is_empty()).then(|| e.team.to_owned()),
+    }
+    .insert_async(log)
+    .await
+    .map_err(db_err("audit"))
 }
 
 #[cfg(test)]

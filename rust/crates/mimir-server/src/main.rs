@@ -12,7 +12,7 @@
 
 use mimir_server::accounts::service::Accounts;
 use mimir_server::auth::Guard;
-use mimir_server::{config, db, front, health, proxies, ui, upstream};
+use mimir_server::{config, db, front, health, proxies, secret, ui, upstream};
 
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -56,6 +56,24 @@ fn main() -> ExitCode {
             "mimir-server-rs: no database yet: /readyz answers 503 until --database-url or $MIMIR_DATABASE_URL is set"
         ),
     }
+    let secrets = match secret::load(
+        std::env::var(secret::ENV).ok().as_deref(),
+        cfg.secret_key_file.as_deref(),
+        &cfg.data,
+    ) {
+        Ok(Some(key)) => Some(secret::SecretBox::new(&key)),
+        Ok(None) => {
+            eprintln!(
+                "mimir-server-rs: no secret key in {} yet: two-step verification answers an error until the Go server has made it",
+                cfg.data
+            );
+            None
+        }
+        Err(err) => {
+            eprintln!("mimir-server-rs: {err}");
+            return ExitCode::from(2);
+        }
+    };
     eprintln!("mimir-server-rs: listening on {}", cfg.addr);
 
     let health = Health::new();
@@ -83,7 +101,7 @@ fn main() -> ExitCode {
             .as_deref()
             .map(|url| upstream::Upstream::new(url, proxies.clone()));
         let guard = Guard::new(db.clone(), proxies.clone());
-        let accounts = Accounts::new(db.clone(), log).services(&guard);
+        let accounts = Accounts::new(db.clone(), log, secrets.clone()).services(&guard);
         let served = accounts.paths();
         let local = Routes::new()
             .add_service(health.clone())
