@@ -118,8 +118,12 @@ fn go_server() -> Running {
 }
 
 /// A built web app with an index, a fingerprinted script and its gzip copy.
+/// Each call gets its own folder: tests run at once, and rewriting a file
+/// another test is reading would hand it an empty page.
 fn web_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("mimir-front-test-{}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("mimir-front-test-{}-{n}", std::process::id()));
     std::fs::create_dir_all(dir.join("assets")).unwrap();
     std::fs::write(
         dir.join("index.html"),
