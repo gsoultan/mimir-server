@@ -110,6 +110,7 @@ fn main() -> ExitCode {
             .add_service(accounts.api_keys)
             .add_service(accounts.audit)
             .add_service(accounts.teams)
+            .add_service(accounts.settings)
             .fallback(health::router(db, upstream.clone()));
         front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies).serving(served)
     });

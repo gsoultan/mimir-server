@@ -40,6 +40,7 @@ kakarot::grpc_service!(pub UserService = "mimir.v1.UserService");
 kakarot::grpc_service!(pub ApiKeyService = "mimir.v1.ApiKeyService");
 kakarot::grpc_service!(pub AuditService = "mimir.v1.AuditService");
 kakarot::grpc_service!(pub TeamService = "mimir.v1.TeamService");
+kakarot::grpc_service!(pub SettingsService = "mimir.v1.SettingsService");
 
 /// What the account calls read from.
 #[derive(Clone)]
@@ -61,6 +62,8 @@ pub struct Services {
     pub api_keys: grpcx::Service<ApiKeyService>,
     pub audit: grpcx::Service<AuditService>,
     pub teams: grpcx::Service<TeamService>,
+    /// Only the account setting, the two-step policy, so far.
+    pub settings: grpcx::Service<SettingsService>,
 }
 
 impl Services {
@@ -74,6 +77,7 @@ impl Services {
             .chain(of(&self.api_keys))
             .chain(of(&self.audit))
             .chain(of(&self.teams))
+            .chain(of(&self.settings))
             .collect()
     }
 }
@@ -131,6 +135,9 @@ impl Accounts {
         teams.unary("CreateTeam", endpoint(&s, Accounts::create_team));
         teams.unary("UpdateTeam", endpoint(&s, Accounts::update_team));
         teams.unary("DeleteTeam", endpoint(&s, Accounts::delete_team));
+        let settings = grpcx::Service::<SettingsService>::new(&[]);
+        settings.intercept(guard.interceptor());
+        settings.unary("UpdateSecurity", endpoint(&s, Accounts::update_security));
 
         Services {
             auth,
@@ -138,6 +145,7 @@ impl Accounts {
             api_keys,
             audit,
             teams,
+            settings,
         }
     }
 
@@ -1019,6 +1027,56 @@ impl Accounts {
         }
         self.audit(p, "team.delete", &t.name, "").await;
         Ok(pb::DeleteTeamResponse {})
+    }
+}
+
+impl Accounts {
+    async fn update_security(
+        &self,
+        ctx: Ctx,
+        req: pb::UpdateSecurityRequest,
+    ) -> Result<pb::UpdateSecurityResponse> {
+        let p = caller(&ctx)?;
+        let policy = req
+            .security
+            .map(|s| s.two_factor as i32)
+            .unwrap_or_default();
+        let word = match policy {
+            1 => "optional",
+            2 => "required for admins",
+            3 => "required for everyone",
+            _ => return Err(invalid("Choose who must use two-step verification.")),
+        };
+        // Whoever turns the requirement on must already meet it, or they'd
+        // lock themselves out of Settings on the next click.
+        if policy != 1 && !p.user.two_factor {
+            return Err(invalid(
+                "Set up two-step verification on your own account first.",
+            ));
+        }
+        let db = self.db().await?;
+        store::set_two_factor_policy(&db, policy).await?;
+        self.audit(
+            p,
+            "settings.security",
+            "",
+            &format!("two-step verification: {word}"),
+        )
+        .await;
+        Ok(pb::UpdateSecurityResponse {
+            security: Some(pb::Security {
+                two_factor: two_factor_policy(policy),
+            }),
+        })
+    }
+}
+
+fn two_factor_policy(n: i32) -> pb::TwoFactorPolicy {
+    match n {
+        1 => pb::TwoFactorPolicy::Optional,
+        2 => pb::TwoFactorPolicy::Admins,
+        3 => pb::TwoFactorPolicy::Everyone,
+        _ => pb::TwoFactorPolicy::Unspecified,
     }
 }
 

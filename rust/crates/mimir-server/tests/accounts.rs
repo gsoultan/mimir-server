@@ -79,6 +79,7 @@ fn server(url: String) -> Running {
                 .add_service(accounts.api_keys)
                 .add_service(accounts.audit)
                 .add_service(accounts.teams)
+                .add_service(accounts.settings)
                 .fallback(health::router(db, None));
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
             serve_on(listener, front, Config::default(), Some(handle))
@@ -1034,6 +1035,56 @@ fn user_and_team_writes_as_go_does() {
     );
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    // The two-step policy: only a known one, and only by someone who
+    // already meets it.
+    let (status, body) = call(
+        a,
+        "SettingsService/UpdateSecurity",
+        r#"{"security":{}}"#,
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body.contains("Choose who must use two-step verification."),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "SettingsService/UpdateSecurity",
+        r#"{"security":{"twoFactor":"TWO_FACTOR_POLICY_ADMINS"}}"#,
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("on your own account first"), "{body}");
+    let had = tables::Setting::find(&db, "security".to_owned()).unwrap();
+    let (status, body) = call(
+        a,
+        "SettingsService/UpdateSecurity",
+        r#"{"security":{"twoFactor":"TWO_FACTOR_POLICY_OPTIONAL"}}"#,
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("TWO_FACTOR_POLICY_OPTIONAL"), "{body}");
+    let now = tables::Setting::find(&db, "security".to_owned())
+        .unwrap()
+        .unwrap();
+    assert_eq!(now.value, r#"{"two_factor":1}"#);
+    match had {
+        Some(mut old) => {
+            old.upsert(
+                &db,
+                stormbreaker::OnConflict::columns([tables::Setting::KEY.any()]).update_all(),
+            )
+            .unwrap();
+        }
+        None => {
+            now.delete(&db).unwrap();
+        }
+    }
+    // The rest of Settings is still the Go server's.
+    let (status, _) = call(a, "SettingsService/GetSettings", "{}", &as_owner);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
     let events = tables::AuditEvent::query()
         .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
         .all(&db)
@@ -1053,6 +1104,7 @@ fn user_and_team_writes_as_go_does() {
         "user.move",
         "user.two_factor_reset",
         "user.password_reset",
+        "settings.security",
     ] {
         assert!(
             actions.iter().any(|a| a == want),

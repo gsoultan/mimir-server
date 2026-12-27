@@ -69,7 +69,8 @@ working.
    `SignIn`, `SignOut`, `ChangePassword`, `RevokeSessions`, the two-step
    calls (`StartTwoFactor`, `EnableTwoFactor`, `VerifySecondFactor`,
    `DisableTwoFactor`), `CreateApiKey`, `RevokeApiKey`, `UpdateUser`,
-   `CreateTeam`, `UpdateTeam` and `DeleteTeam`.
+   `CreateTeam`, `UpdateTeam`, `DeleteTeam` and, of `SettingsService`, the
+   two-step policy (`UpdateSecurity`).
 5. **Data.** Datasets, saved connections (external databases through dbio's
    drivers), templates, webhooks, documents and media.
 6. **Models and predictions.** `ModelService` and `PredictService`, on mimir's
@@ -165,7 +166,20 @@ on the other, and an authenticator key one seals the other opens.
 names taken, blank and too long, who may change whom, demoting or
 disabling oneself, the last owner, moves between teams, two-step reset,
 a new password, a team still in use) with the same answers and the same
-audit events.
+audit events. So was `UpdateSecurity`.
+
+What stays with the Go server, and why:
+
+- `CreateUser` and `DeleteUser` send webhooks, which move in stage 5.
+- First-run setup (`GetSetupState`, `CheckDatabase`, `Setup`) writes the
+  Go server's configuration file and brings its database up while it
+  runs; it moves with the switch in stage 8.
+- The rest of `SettingsService`: the Go server keeps the training setting
+  in memory (`UpdateTraining`, and `GetSettings`, which reports it), sends
+  alerts, installs updates and counts usage. Each moves with what it
+  configures: training in stage 7, alerts, limits, usage and updates in
+  stage 8. The two-step policy is only read from the database, so it
+  moved now.
 
 What the writes need to know:
 

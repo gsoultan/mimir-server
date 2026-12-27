@@ -707,6 +707,21 @@ pub async fn end_sessions(db: &AsyncPgDb, user_id: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// Stores the security policy as the Go server does: `{"two_factor":N}`.
+pub async fn set_two_factor_policy(db: &AsyncPgDb, policy: i32) -> Result<(), Error> {
+    tables::Setting {
+        key: KEY_SECURITY.to_owned(),
+        value: format!(r#"{{"two_factor":{policy}}}"#),
+    }
+    .upsert_async(
+        db,
+        stormbreaker::OnConflict::columns([tables::Setting::KEY.any()]).update_all(),
+    )
+    .await
+    .map_err(db_err("set security"))?;
+    Ok(())
+}
+
 /// One line of the record of who did what.
 #[derive(Clone, Debug)]
 pub struct AuditEvent {
