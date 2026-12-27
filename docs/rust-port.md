@@ -163,5 +163,3 @@ Where they differ from the Go server for now:
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
   storm names it `uq_<table>_<column>`, and compares check expressions as
   written. The Rust models spell both the way PostgreSQL reports them.
-- beerus's crates ask for kinetio-http from crates.io; `[patch.crates-io]`
-  in `rust/Cargo.toml` gives them the same commit as ours.
