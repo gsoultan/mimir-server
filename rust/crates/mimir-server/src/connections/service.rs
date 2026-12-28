@@ -18,7 +18,9 @@ use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use super::build;
 use super::conns::{self, REMOTE};
+use super::fetch;
 use super::own;
 use super::source;
 use super::store::{self, Connection, Delete, New, Write};
@@ -94,6 +96,8 @@ impl Connections {
             endpoint(&s, Connections::parse_connection_string),
         );
         svc.unary("ListTables", endpoint(&s, Connections::list_tables));
+        svc.unary("BuildQuery", endpoint(&s, Connections::build_query));
+        svc.unary("PreviewQuery", endpoint(&s, Connections::preview_query));
         svc.unary("TestConnection", endpoint(&s, Connections::test_connection));
         svc.unary(
             "DeleteConnection",
@@ -326,6 +330,139 @@ impl Connections {
         })
     }
 
+    /// Go's `BuildQuery`: the SQL for what was picked, in the connection's
+    /// dialect.
+    async fn build_query(
+        &self,
+        ctx: Ctx,
+        req: pb::BuildQueryRequest,
+    ) -> Result<pb::BuildQueryResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let c = self.owned(&db, p, &req.connection_id).await?;
+        drop(db);
+        if !conns::is_database(&c.kind) {
+            return Err(invalid("Pick a database connection to build a query."));
+        }
+        let sp = req.spec.unwrap_or_default();
+        let spec = build::Spec {
+            table: sp.table,
+            columns: sp.columns,
+            join: sp
+                .join
+                .filter(|j| !j.table.is_empty())
+                .map(|j| build::Join {
+                    table: j.table,
+                    column: j.column,
+                    r#ref: j.r#ref,
+                    columns: j.columns,
+                }),
+            filters: sp
+                .filters
+                .into_iter()
+                .map(|f| build::Filter {
+                    column: f.column,
+                    op: f.op,
+                    value: f.value,
+                    unit: f.unit,
+                })
+                .collect(),
+            order_by: sp.order_by,
+            desc: sp.desc,
+            limit: sp.limit,
+            renames: sp
+                .renames
+                .into_iter()
+                .map(|r| build::Rename {
+                    column: r.column,
+                    joined: r.joined,
+                    name: r.name,
+                })
+                .collect(),
+            measures: sp
+                .measures
+                .into_iter()
+                .map(|m| build::Measure {
+                    r#fn: m.r#fn,
+                    column: m.column,
+                    joined: m.joined,
+                    name: m.name,
+                })
+                .collect(),
+        };
+        let query = build::build(&c.kind, &spec).map_err(|msg| invalid(&sentence(&msg)))?;
+        Ok(pb::BuildQueryResponse { query })
+    }
+
+    /// Go's `databaseSource`: the driver and DSN of a saved database
+    /// connection, checked against the server's own data.
+    async fn database_source(&self, ctx: &Ctx, id: &str) -> Result<(String, String)> {
+        let p = caller(ctx)?;
+        let db = self.db().await?;
+        let c = self.owned(&db, p, id).await?;
+        drop(db);
+        if !conns::is_database(&c.kind) {
+            return Err(invalid("Pick a database connection."));
+        }
+        let (driver, dsn) = conns::source(&c.kind, &c.settings, &c.secret);
+        self.check_source(&driver, &dsn)?;
+        Ok((driver, dsn))
+    }
+
+    /// Go's `PreviewQuery`: a query run read-only, its first rows, what
+    /// each column holds and how many rows there are.
+    async fn preview_query(
+        &self,
+        ctx: Ctx,
+        req: pb::PreviewQueryRequest,
+    ) -> Result<pb::PreviewQueryResponse> {
+        let (driver, dsn) = self.database_source(&ctx, &req.connection_id).await?;
+        let query = req.query.trim();
+        if query.is_empty() {
+            return Err(invalid("Write or build a query first."));
+        }
+        if driver != "postgres" && driver != "mysql" {
+            return Err(pass_to_go(
+                &ctx,
+                "Reading this kind of database isn't served here yet.",
+            ));
+        }
+        let own = self.db.url().and_then(own::OwnDatabase::new);
+        let p = match fetch::preview(&driver, &dsn, own.as_ref(), query).await {
+            Ok(p) => p,
+            Err(f) => return Err(self.query_failed(&ctx, f)),
+        };
+        Ok(pb::PreviewQueryResponse {
+            columns: p
+                .columns
+                .into_iter()
+                .zip(p.kinds)
+                .map(|(name, kind)| pb::PreviewColumn {
+                    name,
+                    kind: kind.to_owned(),
+                })
+                .collect(),
+            sample: p
+                .rows
+                .into_iter()
+                .map(|values| pb::PreviewRow { values })
+                .collect(),
+            rows: p.total,
+        })
+    }
+
+    /// Go's `mapQuery`: a reason people can act on, or the Go server.
+    fn query_failed(&self, ctx: &Ctx, f: source::Failure) -> Error {
+        match f {
+            source::Failure::Bad(msg) => invalid(&sentence(&msg)),
+            source::Failure::TimedOut => invalid("The database took too long to answer."),
+            source::Failure::NotHere(why) => pass_to_go(
+                ctx,
+                &format!("Reading this database isn't served here yet ({why})."),
+            ),
+        }
+    }
+
     /// Go's `TestConnection`: connects and says what it found. A connection
     /// that doesn't work is a result, not an error, so people can read
     /// why. Databases read through workers, SQLite files, storage and web
@@ -412,6 +549,9 @@ impl Connections {
         match source::tables(driver, dsn, own.as_ref()).await {
             Ok(t) => Ok(Ok(t)),
             Err(source::Failure::Bad(msg)) => Ok(Err(msg)),
+            Err(source::Failure::TimedOut) => {
+                Ok(Err("the database took too long to answer".into()))
+            }
             Err(source::Failure::NotHere(why)) => Err(pass_to_go(
                 ctx,
                 &format!("Reading this database isn't served here yet ({why})."),
@@ -564,7 +704,7 @@ pub fn paths(svc: &grpcx::Service<ConnectionService>) -> Vec<String> {
 /// The methods served here for some requests only, the rest passed to the
 /// Go server (see [`crate::front::Front::partly`]).
 pub fn partly() -> Vec<String> {
-    ["ListTables", "TestConnection"]
+    ["ListTables", "TestConnection", "PreviewQuery"]
         .iter()
         .map(|m| format!("/{}/{m}", ConnectionService::NAME))
         .collect()

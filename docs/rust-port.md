@@ -314,8 +314,20 @@ know, a MySQL network other than tcp or unix). `Front::partly` marks such
 a method: the front reads the request whole, lets the Rust handler try it
 and relays its answer as it comes, unless the handler answered with
 `front::pass_to_go`, whose header sends the same request to the Go server
-instead. `BuildQuery`, `CheckQuery` and `PreviewQuery` stay with the Go
-server for now.
+instead. `CheckQuery` stays with the Go server for now.
+
+`BuildQuery` is served here: `connections/build.rs` ports `dbsource.Build`,
+and `testdata/build.json` holds the Go code's own queries for 33 specs in
+each of the four dialects, which a test checks one by one. `PreviewQuery`
+is served for PostgreSQL and MySQL (`connections/fetch.rs`): the same
+checks on the query, the first 20 rows in one read-only transaction, then
+`SELECT COUNT(*)` when there may be more, with Go's 30- and 15-second
+bounds. Values are written as Go writes them: caduceus's natural types for
+PostgreSQL (booleans as 1 and 0, times in RFC 3339 in the server's zone,
+floats in Go's shortest form) and go-sql-driver's for MySQL. Two cases are
+passed to Go rather than imitated: a PostgreSQL array, which Go writes as
+a Go slice, and a MySQL connection with `parseTime` whose rows carry a
+date or time.
 
 A failure reads in dbio's words rather than caduceus's or
 go-sql-driver's: "Couldn't connect: i/o: Connection refused (os error

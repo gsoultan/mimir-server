@@ -1989,7 +1989,7 @@ fn saved_connections_as_go_keeps_them() {
     );
     assert_eq!(status, StatusCode::NOT_FOUND);
     // Querying through one is still the Go server's.
-    let (status, _) = call(a, "ConnectionService/BuildQuery", "{}", &as_admin);
+    let (status, _) = call(a, "ConnectionService/CheckQuery", "{}", &as_admin);
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Made: fields checked and filled in, the secret kept apart.
@@ -2201,7 +2201,9 @@ fn outside_databases_are_read_as_go_reads_them() {
              CREATE INDEX ON customers(email);
              CREATE TABLE orders(id int PRIMARY KEY, customer_id bigint REFERENCES customers(id), placed timestamptz);
              CREATE SCHEMA sales;
-             CREATE TABLE sales.leads(id serial PRIMARY KEY, score real);",
+             CREATE TABLE sales.leads(id serial PRIMARY KEY, score real);
+             INSERT INTO customers(name, email) SELECT 'c' || g, NULL FROM generate_series(1, 25) g;
+             INSERT INTO orders VALUES (1, 1, '2024-02-29 10:11:12+00');",
         )
         .unwrap();
 
@@ -2347,4 +2349,59 @@ fn outside_databases_are_read_as_go_reads_them() {
         &as_admin,
     );
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Queries are written as Go writes them.
+    let (status, body) = call(
+        a,
+        "ConnectionService/BuildQuery",
+        &format!(
+            r#"{{"connectionId":"{shop}","spec":{{"table":"Orders","columns":["id","Total"],"filters":[{{"column":"x","op":"contains","value":"a%"}}],"limit":"5"}}}}"#
+        ),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        r#"{"query":"SELECT id, \"Total\"\nFROM \"Orders\"\nWHERE x LIKE '%a\\%%' ESCAPE '\\'\nLIMIT 5"}"#
+    );
+    let (status, body) = call(
+        a,
+        "ConnectionService/BuildQuery",
+        &format!(r#"{{"connectionId":"{api}","spec":{{"table":"x"}}}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("Pick a database connection to build a query."),
+        "{body}"
+    );
+
+    // Tried: the first rows, values as Go writes them, and how many in all.
+    let preview = |q: &str| {
+        call(
+            a,
+            "ConnectionService/PreviewQuery",
+            &format!(
+                r#"{{"connectionId":"{shop}","query":{}}}"#,
+                serde_json::Value::String(q.into())
+            ),
+            &as_admin,
+        )
+    };
+    let (status, body) = preview("select id, name, email from customers order by id;");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.starts_with(r#"{"columns":[{"name":"id","kind":"number"},{"name":"name","kind":"text"},{"name":"email","kind":"empty"}],"sample":[{"values":["1","c1",""]}"#),
+        "{body}"
+    );
+    assert!(body.ends_with(r#""rows":"25"}"#), "{body}");
+    let (status, body) = preview("select id, placed from orders");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"["1","2024-02-29T"#), "{body}");
+    let (status, body) = preview("delete from customers");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("Only a SELECT can be tried"), "{body}");
+    let (status, body) = preview("select * from nope");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("relation"), "{body}");
 }

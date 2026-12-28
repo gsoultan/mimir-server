@@ -11,7 +11,9 @@
 //! pasted connection string, are served here. Every call that reaches the
 //! outside source stays with the Go server for now.
 
+pub mod build;
 pub mod conns;
+pub mod fetch;
 pub mod own;
 pub mod service;
 pub mod source;
