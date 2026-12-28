@@ -114,6 +114,14 @@ only it can reach, trusting it as a proxy:
     mimir-server-rs --addr :8080 --upstream http://127.0.0.1:8081 \
         --database-url postgres://... --web-dir web/dist
 
+The container image holds both (`/usr/local/bin/mimir-server-rs`, with
+the web app in `/usr/share/mimir/web`), on distroless's cc image since
+the Rust server links glibc for its TLS library. In the Helm chart,
+`console.rust.enabled` runs it in the console pod in front of the Go
+server, which moves to port 8081 and trusts 127.0.0.1 and ::1 only; off
+by default, and turning it off goes back to the Go server alone. The
+Dockerfile's header shows the same with `docker run`.
+
 `rust/crates/mimir-server/src/front.rs` decides who answers: the health
 checks, the web app and the API methods ported so far here, everything else
 the Go server (`/mimir.v1.*`,
