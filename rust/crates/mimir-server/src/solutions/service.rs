@@ -48,11 +48,11 @@ const MAX_LIST_ROWS: usize = 1_000_000;
 /// What the solution calls read from.
 #[derive(Clone)]
 pub struct Solutions {
-    db: Database,
-    secrets: Option<SecretBox>,
+    pub(super) db: Database,
+    pub(super) secrets: Option<SecretBox>,
     /// The Go server's data directory: solutions/ is in it.
-    data: String,
-    record: Recorder,
+    pub(super) data: String,
+    pub(super) record: Recorder,
 }
 
 fn no_solution() -> Error {
@@ -108,7 +108,7 @@ impl Solutions {
         }
     }
 
-    async fn db(&self) -> Result<AsyncPgDb> {
+    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -119,6 +119,7 @@ impl Solutions {
         svc.intercept(guard.interceptor());
         svc.unary("ListSolutions", endpoint(&s, Solutions::list));
         svc.unary("GetSolution", endpoint(&s, Solutions::get));
+        svc.unary("CheckSolution", endpoint(&s, Solutions::check));
         svc.unary("ListSolutionRuns", endpoint(&s, Solutions::runs));
         svc.unary("GetSolutionRun", endpoint(&s, Solutions::get_run));
         svc.unary("LookupSolution", endpoint(&s, Solutions::lookup));
@@ -131,7 +132,7 @@ impl Solutions {
 
     /// Go's `getSolution`: one the caller's team owns; others read as
     /// missing.
-    async fn owned(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<Solution> {
+    pub(super) async fn owned(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<Solution> {
         if !valid_id(id) {
             return Err(no_solution());
         }
@@ -804,6 +805,12 @@ impl Index {
 }
 
 /// The paths of the methods served, for the front.
+/// The calls answered here that pass some requests to the Go server:
+/// `CheckSolution` with rows, lists or steps only it reads.
+pub fn partly() -> Vec<String> {
+    vec![format!("/{}/CheckSolution", SolutionService::NAME)]
+}
+
 pub fn paths(svc: &grpcx::Service<SolutionService>) -> Vec<String> {
     svc.methods()
         .into_iter()
