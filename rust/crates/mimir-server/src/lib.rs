@@ -12,6 +12,7 @@ pub mod config;
 pub mod connections;
 pub mod db;
 pub mod front;
+pub mod gourl;
 pub mod health;
 pub mod limiter;
 pub mod password;

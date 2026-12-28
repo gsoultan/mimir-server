@@ -27,6 +27,11 @@ impl Database {
         }
     }
 
+    /// The URL it connects with.
+    pub fn url(&self) -> Option<&str> {
+        self.url.as_deref()
+    }
+
     /// Whether a URL was given at all.
     pub fn configured(&self) -> bool {
         self.url.is_some()

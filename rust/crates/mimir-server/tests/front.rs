@@ -356,3 +356,119 @@ fn says_so_when_the_go_server_is_gone() {
     let (status, _, _) = get_text(&format!("http://{}/healthz", rust.addr), &[]);
     assert_eq!(status, StatusCode::OK);
 }
+
+kakarot::grpc_service!(SplitService = "mimir.v1.SplitService");
+
+/// A method served here for some requests: "go" is passed on, "big" is a
+/// long answer that has to be relayed in pieces, anything else is answered.
+fn split_front(upstream: SocketAddr) -> Running {
+    use mimir_api::mimir::v1 as pb;
+    Running::start(move || {
+        let proxies = Rc::new(Proxies::parse("").unwrap());
+        let upstream = Upstream::new(&format!("http://{upstream}"), proxies.clone());
+        let svc = kakarot::grpcx::Service::<SplitService>::new(&[]);
+        svc.unary(
+            "Pick",
+            kakarot::Endpoint::new(
+                async |ctx: kakarot::Ctx,
+                       req: pb::ListTablesRequest|
+                       -> kakarot::Result<pb::ListTablesResponse> {
+                    let name = match req.connection_id.as_str() {
+                        "go" => return Err(mimir_server::front::pass_to_go(&ctx, "not here")),
+                        "big" => "x".repeat(300_000),
+                        other => format!("here {other}"),
+                    };
+                    Ok(pb::ListTablesResponse {
+                        tables: vec![pb::DbTable {
+                            name,
+                            ..Default::default()
+                        }],
+                    })
+                },
+            ),
+        );
+        let local = Routes::new().add_service(svc);
+        Front::new(local, Ui::new(web_dir()), Some(upstream), proxies)
+            .partly(["/mimir.v1.SplitService/Pick".to_owned()])
+    })
+}
+
+/// The stand-in Go server's side of the split method: says what it got.
+fn split_go() -> Running {
+    Running::start(|| {
+        Router::new().route(
+            "/mimir.v1.SplitService/Pick",
+            stream(
+                Method::Post,
+                async |_: Request<'_>, mut body: BodyReader, out: ResponseWriter| {
+                    let mut got = Vec::new();
+                    while let Ok(1..) = body.read(&mut got).await {}
+                    let mut headers = HeaderList::new();
+                    headers.insert("content-type", "application/json").unwrap();
+                    headers.insert("x-from", "go").unwrap();
+                    let mut out = out;
+                    out.send_head(StatusCode::OK, headers);
+                    let mut answer = format!(
+                        r#"{{"tables":[{{"name":"go saw {}"}}]}}"#,
+                        String::from_utf8_lossy(&got).replace('"', "'")
+                    )
+                    .into_bytes();
+                    let _ = out.write_vec(&mut answer).await;
+                    out.finish(None);
+                },
+            ),
+        )
+    })
+}
+
+fn post_json(url: &str, body: &str) -> (StatusCode, String, Vec<(String, String)>) {
+    let (url, body) = (url.to_owned(), body.to_owned());
+    run(async move {
+        let res = Client::new()
+            .post(&url)
+            .header("content-type", "application/json")
+            .body(body.into_bytes())
+            .send()
+            .await
+            .unwrap();
+        let headers = res
+            .headers()
+            .iter()
+            .map(|(n, v)| (n.to_owned(), v.to_owned()))
+            .collect();
+        (
+            res.status(),
+            res.text().unwrap_or_default().to_owned(),
+            headers,
+        )
+    })
+}
+
+#[test]
+fn a_method_served_in_part_passes_the_rest_on() {
+    let go = split_go();
+    let rust = split_front(go.addr);
+    let url = format!("http://{}/mimir.v1.SplitService/Pick", rust.addr);
+
+    let (status, body, headers) = post_json(&url, r#"{"connectionId":"one"}"#);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, r#"{"tables":[{"name":"here one"}]}"#);
+    assert_eq!(header(&headers, "x-from"), None);
+    assert_eq!(header(&headers, "x-mimir-pass-to-go"), None);
+    assert_eq!(header(&headers, "x-content-type-options"), Some("nosniff"));
+
+    // Passed on whole: the Go server reads the request as it was sent.
+    let (status, body, headers) = post_json(&url, r#"{"connectionId":"go"}"#);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        r#"{"tables":[{"name":"go saw {'connectionId':'go'}"}]}"#
+    );
+    assert_eq!(header(&headers, "x-from"), Some("go"));
+    assert_eq!(header(&headers, "x-mimir-pass-to-go"), None);
+
+    // An answer past the writer's buffer is relayed as it comes.
+    let (status, body, _) = post_json(&url, r#"{"connectionId":"big"}"#);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.len(), 300_000 + r#"{"tables":[{"name":""}]}"#.len());
+}

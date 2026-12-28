@@ -76,8 +76,10 @@ working.
    Served here so far: every `WebhookService` call (see "Webhooks" below),
    and of `TemplateService` the catalog and the templates teams make
    (`ListTemplates`, `CreateTemplate`, `UpdateTemplate`, `DeleteTemplate`;
-   see "Templates" below), and of `ConnectionService` listing, viewing and
-   deleting saved connections (see "Saved connections" below).
+   see "Templates" below), and of `ConnectionService` listing, viewing, making,
+   changing and deleting saved connections, reading connection strings, and
+   trying a PostgreSQL or MySQL connection and listing its tables (see
+   "Saved connections" below).
 6. **Models and predictions.** `ModelService` and `PredictService`, on mimir's
    Rust engine. Waits on the ferrostat switch reaching the model types
    mimir-server serves.
@@ -271,15 +273,69 @@ Secrets are opened with the Go server's key and context
 whether there is one. A connection still read by a dataset, scoring,
 visit plan, visit forecast or solution can't be deleted, as in Go.
 
-Making and changing a connection, parsing a connection string, and every
-call that reaches the source (`TestConnection`, `ListTables`,
-`BuildQuery`, `CheckQuery`, `PreviewQuery`) stay with the Go server: they
-check addresses, buckets and web APIs with the Go server's drivers and
-move with them.
+`CreateConnection`, `UpdateConnection` and `ParseConnectionString` are
+served here too. The fields are checked and filled in as Go's
+`internal/conns` does (`Clean`, `Parse`), with the same refusals, and the
+DSN a connection makes (`Source`) is written byte for byte as Go writes it:
+changing a connection seals the new DSN into every dataset, scoring, visit
+plan, visit forecast and solution that reads through it, in one
+transaction, as Go does. To read addresses and connection strings as Go
+does, `src/gourl.rs` follows Go's `net/url` and `net.SplitHostPort`, and
+`connections/conns.rs` follows go-sql-driver/mysql's `ParseDSN` and
+`FormatDSN`. `testdata/conns.json` holds the Go code's own answers to 100
+cases of `Parse`, `Clean` and `Source`, and a test checks each. A
+connection may not point at the server's own database (read as caduceus
+reads a connection string) or into its data directory (`--data`).
 
-Checked against the Go server with connections it made (PostgreSQL,
-MySQL by connection string, SQLite and a web API): 11 calls on each, the
-same answers.
+`TestConnection` and `ListTables` are served here for PostgreSQL and MySQL
+databases, which are opened through dbio's drivers (`dbio-postgres`,
+`dbio-mysql`) on kinetio, read-only, with Go's 30-second connect and
+5-minute I/O bounds. `connections/source.rs` runs Go's four catalog queries
+(`internal/dbsource/inspect.go`) word for word in one read-only transaction
+and builds the tables the same way: names, kinds, keys, indexes,
+references, estimated rows, sorted by name. A test of the saved connection
+records its result as Go's `SetConnectionCheck` does; a test of other
+settings doesn't. These are the team's own databases, so their catalog
+queries are the feature itself, as in Go; the server's own records still
+go only through stormbreaker.
+
+The server's own database is refused twice, as in Go: by the connection
+string before connecting, and by where the connection really landed
+(`own::OwnDatabase`, Go's `RefuseOwnDatabase`). dbio has no dial hook, so
+the second check asks the server it reached for its database, address and
+port (`current_database()`, `inet_server_addr()`, `inet_server_port()`)
+before anything is read, and judges them as Go judges the address dialled:
+another name, address or socket of this machine is still this machine.
+
+The rest is passed to the Go server, request by request: SQLite files,
+databases read through workers, storage and web API tests, and a
+connection string dbio's drivers don't read (a libpq keyword it doesn't
+know, a MySQL network other than tcp or unix). `Front::partly` marks such
+a method: the front reads the request whole, lets the Rust handler try it
+and relays its answer as it comes, unless the handler answered with
+`front::pass_to_go`, whose header sends the same request to the Go server
+instead. `BuildQuery`, `CheckQuery` and `PreviewQuery` stay with the Go
+server for now.
+
+A failure reads in dbio's words rather than caduceus's or
+go-sql-driver's: "Couldn't connect: i/o: Connection refused (os error
+111)." where Go says "Couldn't connect: caduceus/wire: connecting to
+host=... : dial tcp ...: connect: connection refused.", and MySQL's
+"ERROR 1045" where Go has "Error 1045". The outcome and the server's own
+message are the same. dbio doesn't connect to an IPv4-mapped IPv6 address
+(`[::ffff:127.0.0.1]`), which Go does.
+
+Checked against the Go server: 11 calls on connections Go made, then 30
+calls making, changing and parsing connections (each kind, the refusals,
+a taken name, the server's own database and data directory): the same
+answers on both, apart from the ErrorInfo detail. A connection the Rust
+server made opens and tests on the Go server. Then 55 calls listing tables
+and testing connections on PostgreSQL 16 and MariaDB 10.11 (two users,
+views, a materialized view, another schema, keyword and odd raw strings,
+a refused port, a missing database, TLS asked of a server without it, bad
+passwords, the recorded check, unsaved and changed settings, SQLite and a
+web API passed on): every success and every message of the server's own is
+the same byte for byte; the 21 that differ are the driver failures above.
 
 ### Known gaps upstream
 

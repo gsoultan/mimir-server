@@ -7,11 +7,14 @@
 //! Saved connections: the databases, buckets and web APIs a team reads
 //! data from (internal/conns, and internal/api's connections.go).
 //!
-//! Listing, viewing and deleting them are served here. Making and changing
-//! them, and every call that reaches the outside source, stay with the Go
-//! server for now: they check the source with the Go server's drivers.
+//! Listing, viewing, making, changing and deleting them, and reading a
+//! pasted connection string, are served here. Every call that reaches the
+//! outside source stays with the Go server for now.
 
+pub mod conns;
+pub mod own;
 pub mod service;
+pub mod source;
 pub mod store;
 
 use std::collections::HashMap;

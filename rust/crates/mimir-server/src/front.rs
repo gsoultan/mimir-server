@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use kinetio_http::stream::{BodyReader, ResponseWriter};
 use kinetio_http::{HeaderList, Request, Response, Service, StatusCode};
+use kinetio_http_service::stream::exchange;
 
 use crate::proxies::Proxies;
 use crate::ui::Ui;
@@ -78,6 +79,9 @@ pub struct Front<L> {
     local: L,
     /// The API methods served here, as `/package.Service/Method`.
     served: HashSet<String>,
+    /// Of those, the ones served here for some requests only: an answer
+    /// carrying [`PASS_HEADER`] goes to the Go server instead.
+    partly: HashSet<String>,
     ui: Ui,
     upstream: Option<Upstream>,
     proxies: Rc<Proxies>,
@@ -88,6 +92,7 @@ impl<L: Service> Front<L> {
         Front {
             local,
             served: HashSet::new(),
+            partly: HashSet::new(),
             ui,
             upstream,
             proxies,
@@ -98,6 +103,17 @@ impl<L: Service> Front<L> {
     /// moves here method by method.
     pub fn serving(mut self, paths: impl IntoIterator<Item = String>) -> Front<L> {
         self.served.extend(paths);
+        self
+    }
+
+    /// Serve these API methods here for the requests their handlers take,
+    /// and pass the rest to the Go server: a handler answers with
+    /// [`pass_to_go`] for a request it can't serve yet. Unary methods only.
+    pub fn partly(mut self, paths: impl IntoIterator<Item = String>) -> Front<L> {
+        for p in paths {
+            self.served.insert(p.clone());
+            self.partly.insert(p);
+        }
         self
     }
 
@@ -188,7 +204,20 @@ impl<L: Service> Service for Front<L> {
     async fn call_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
         match (self.route(req.path()), &self.upstream) {
             (Route::Upstream, Some(upstream)) => upstream.forward(req, body, response).await,
-            (Route::Local, _) => {
+            (Route::Local, Some(upstream)) if self.partly.contains(req.path()) => {
+                self.local_or_go(req, body, response, upstream).await
+            }
+            (Route::Local, _) => self.local_stream(req, body, response).await,
+            _ => response.respond(StatusCode::NOT_FOUND, HeaderList::new()),
+        }
+    }
+}
+
+impl<L: Service> Front<L> {
+    /// A streamed call served here.
+    async fn local_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
+        {
+            {
                 // The streamed calls served here (gRPC, gRPC-Web and
                 // Connect) get what `call` gives the others: a cross-site
                 // request with a session is refused, and every answer
@@ -209,9 +238,119 @@ impl<L: Service> Service for Front<L> {
                 response.add_headers(headers);
                 self.local.call_stream(req, body, response).await
             }
-            _ => response.respond(StatusCode::NOT_FOUND, HeaderList::new()),
         }
     }
+
+    /// A call served here unless its handler passes it on: the request is
+    /// read whole so that it can go to the Go server after all.
+    async fn local_or_go(
+        &self,
+        req: Request<'_>,
+        mut body: BodyReader,
+        mut response: ResponseWriter,
+        upstream: &Upstream,
+    ) {
+        let mut bytes = Vec::new();
+        loop {
+            match body.read(&mut bytes).await {
+                Ok(0) => break,
+                Ok(_) if bytes.len() > MAX_PASSED_BODY => {
+                    return response.respond(StatusCode::PAYLOAD_TOO_LARGE, HeaderList::new())
+                }
+                Ok(_) => {}
+                Err(_) => return,
+            }
+        }
+        let (reader, writer, here) = exchange();
+        here.deliver(|b| b.extend_from_slice(&bytes));
+        here.end();
+        // The answer is relayed as it comes, unless its head says to pass.
+        let relay = async {
+            let head = std::future::poll_fn(|cx| {
+                here.set_waker(Some(cx.waker().clone()));
+                match here.take_head() {
+                    Some(h) => std::task::Poll::Ready(h),
+                    None => std::task::Poll::Pending,
+                }
+            })
+            .await;
+            if head.headers.get(PASS_HEADER).is_some() {
+                // Let the handler finish its answer, unread, so that it
+                // never waits on a full buffer.
+                std::future::poll_fn(|cx| {
+                    here.set_waker(Some(cx.waker().clone()));
+                    here.outbound(Vec::clear);
+                    if here.take_finish().is_some() || here.is_drained() {
+                        return std::task::Poll::Ready(());
+                    }
+                    std::task::Poll::Pending
+                })
+                .await;
+                return Some(response);
+            }
+            if head.end {
+                response.respond(head.status, head.headers);
+                return None;
+            }
+            response.send_head(head.status, head.headers);
+            loop {
+                let step = std::future::poll_fn(|cx| {
+                    here.set_waker(Some(cx.waker().clone()));
+                    let mut chunk = Vec::new();
+                    here.outbound(|o| std::mem::swap(&mut chunk, o));
+                    if !chunk.is_empty() {
+                        return std::task::Poll::Ready(Ok(chunk));
+                    }
+                    if let Some(trailers) = here.take_finish() {
+                        return std::task::Poll::Ready(Err(Some(trailers)));
+                    }
+                    if here.is_drained() {
+                        return std::task::Poll::Ready(Err(None));
+                    }
+                    std::task::Poll::Pending
+                })
+                .await;
+                match step {
+                    Ok(mut chunk) => {
+                        if response.write_vec(&mut chunk).await.is_err() {
+                            here.close();
+                            return None;
+                        }
+                    }
+                    Err(Some(trailers)) => {
+                        response.finish(trailers);
+                        return None;
+                    }
+                    Err(None) => {
+                        response.finish(None);
+                        return None;
+                    }
+                }
+            }
+        };
+        let (_, passed) =
+            kinetio::future::join(self.local_stream(req, reader, writer), relay).await;
+        if let Some(response) = passed {
+            let (reader, _unused, again) = exchange();
+            again.deliver(|b| b.extend_from_slice(&bytes));
+            again.end();
+            upstream.forward(req, reader, response).await;
+        }
+    }
+}
+
+/// The response header a handler sets to have its call passed to the Go
+/// server: see [`Front::partly`].
+pub const PASS_HEADER: &str = "x-mimir-pass-to-go";
+
+/// The most a call passed on may send.
+const MAX_PASSED_BODY: usize = 16 << 20;
+
+/// The answer of a handler that can't serve this request yet: in front of
+/// the Go server it goes there; alone, the caller reads `why`.
+pub fn pass_to_go(ctx: &kakarot::Ctx, why: &str) -> kakarot::Error {
+    kakarot::grpcx::add_header(ctx, PASS_HEADER, "1");
+    kakarot::Error::new(kakarot::Code::INVALID, why)
 }
 
 /// Whether `req` carries the cookie `name` with a value.
