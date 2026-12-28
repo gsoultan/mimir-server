@@ -820,17 +820,25 @@ and a million photos are about 7 GB, on disk rather than in memory.
    caps, and several ZIPs can add to one dataset.
 2. Keep the originals, as they came, in shards: for previews, and for a
    later model that trains at another size.
-3. Decode each photo once into training shards of fixed-size records
-   (label and pixels), about 64 MB a file. Unlike WebDataset's JPEGs,
-   whose sizes vary so they are read in order and shuffled within a
-   buffer, photo i sits at byte i × 6,912: training gets a true random
-   order and never decodes a JPEG twice. Rebuilt from the originals if
-   the training size changes.
-4. Train by streaming the shards (ferrostat's loader): a few batches read
-   ahead, random flips as they go. A batch of 64 is about 1.8 MB as
-   floats, so with four read ahead the loader holds 10 to 20 MB whatever
-   the count, sized from the training memory budget the server already
-   keeps (`sample.Memory`).
+3. Decode each photo once into training shards that hold pixels only:
+   48×48 photos, one byte a colour, packed photo, row, column, colour,
+   stored once as they came (not flipped, not shifted). Each shard holds
+   the same number of photos, 8,192 (about 57 MB), and the last one
+   fewer, so photo i is in shard i / 8,192 at byte (i % 8,192) × 6,912.
+   The labels of all photos go in a separate small file, kept in memory
+   for the whole set. Each shard also keeps, per colour, the count, sum
+   and sum of squares of its bytes, so training can skip its own pass for
+   the colours' mean and spread. Unlike WebDataset's JPEGs, whose sizes
+   vary so they are read in order and shuffled within a buffer, this
+   gives training a true random order and never decodes a JPEG twice.
+   Rebuilt from the originals if the training size changes.
+4. Train by streaming the shards, with ferrostat's shard reader (to be
+   written there once this format is used): a few batches read ahead,
+   under a memory limit the server passes in, sized from the training
+   memory budget it already keeps (`sample.Memory`). Ferrostat's image
+   network does the random mirroring and shifts of up to 2 pixels
+   itself. A batch of 64 is about 1.8 MB as floats, so the reader holds
+   10 to 20 MB whatever the count.
 5. Newer photos add shards rather than rewrite the set.
 
 Gembit agreed to this design on 2026-12-28, to be built once the port is
