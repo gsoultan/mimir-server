@@ -8,6 +8,7 @@
 
 pub mod accounts;
 pub mod auth;
+pub mod benchmarks;
 pub mod config;
 pub mod connections;
 pub mod csv;
@@ -18,14 +19,18 @@ pub mod front;
 pub mod gourl;
 pub mod health;
 pub mod limiter;
+pub mod models;
 pub mod password;
 pub mod plain;
 pub mod proxies;
+pub mod scorings;
 pub mod secret;
 pub mod settings;
+pub mod solutions;
 pub mod templates;
 pub mod text;
 pub mod totp;
 pub mod ui;
 pub mod upstream;
+pub mod visits;
 pub mod webhooks;

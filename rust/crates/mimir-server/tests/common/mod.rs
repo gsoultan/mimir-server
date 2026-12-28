@@ -29,17 +29,22 @@ pub use kinetio_http::grpc::Routes;
 pub use kinetio_http::{serve_on, Config, Shutdown, StatusCode};
 pub use mimir_server::accounts::service::Accounts;
 pub use mimir_server::auth::{agent_hash, device, hash_token, Guard};
+pub use mimir_server::benchmarks::{self, service::Benchmarks};
 pub use mimir_server::connections::{self, service::Connections};
 pub use mimir_server::datasets::{self, service::Datasets};
 pub use mimir_server::db::Database;
 pub use mimir_server::documents::{self, service::Documents};
 pub use mimir_server::front::Front;
 pub use mimir_server::health;
+pub use mimir_server::models::{self, Models};
 pub use mimir_server::proxies::Proxies;
+pub use mimir_server::scorings::{self, service::Scorings};
 pub use mimir_server::secret::SecretBox;
 pub use mimir_server::settings::{self, service::Settings};
+pub use mimir_server::solutions::{self, service::Solutions};
 pub use mimir_server::templates::{self, service::Templates};
 pub use mimir_server::ui::Ui;
+pub use mimir_server::visits::{self, service::Visits};
 pub use mimir_server::webhooks::{self, service::Webhooks};
 pub use mimir_server::{password, totp};
 pub use mimir_store as tables;
@@ -125,6 +130,41 @@ pub fn server(url: String) -> Running {
                 Some(SecretBox::new(&KEY)),
                 test_data().display().to_string(),
             );
+            let benches = Benchmarks::new(
+                db.clone(),
+                test_data().display().to_string(),
+                accounts.recorder(),
+            )
+            .service(&guard);
+            let scores = Scorings::new(
+                db.clone(),
+                Some(SecretBox::new(&KEY)),
+                test_data().display().to_string(),
+                accounts.recorder(),
+            )
+            .service(&guard);
+            let plans = Visits::new(
+                db.clone(),
+                Some(SecretBox::new(&KEY)),
+                test_data().display().to_string(),
+                accounts.recorder(),
+            )
+            .service(&guard);
+            let sols = Solutions::new(
+                db.clone(),
+                Some(SecretBox::new(&KEY)),
+                test_data().display().to_string(),
+                accounts.recorder(),
+            )
+            .service(&guard);
+            let trained = Models::new(
+                db.clone(),
+                test_data().display().to_string(),
+                accounts.recorder(),
+            );
+            trained.add_dataset_calls(&sets);
+            let model_calls = trained.service(&guard);
+            let training = trained.training_service(&guard);
             let accounts = accounts.services(&guard);
             let signin = config.services(&guard, &accounts);
             let mut served = accounts.paths();
@@ -134,6 +174,12 @@ pub fn server(url: String) -> Running {
             served.extend(connections::service::paths(&saved));
             served.extend(datasets::service::paths(&sets));
             served.extend(documents::service::paths(&docs));
+            served.extend(benchmarks::service::paths(&benches));
+            served.extend(scorings::service::paths(&scores));
+            served.extend(solutions::service::paths(&sols));
+            served.extend(models::service::paths(&model_calls));
+            served.extend(models::jobs::paths(&training));
+            served.extend(visits::service::paths(&plans));
             let local = Routes::new()
                 .add_service(accounts.auth)
                 .add_service(accounts.users)
@@ -147,6 +193,12 @@ pub fn server(url: String) -> Running {
                 .add_service(sets)
                 .add_service(docs)
                 .add_service(signin)
+                .add_service(benches)
+                .add_service(scores)
+                .add_service(sols)
+                .add_service(model_calls)
+                .add_service(training)
+                .add_service(plans)
                 .fallback(health::router(db, None));
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
             serve_on(listener, front, Config::default(), Some(handle))
