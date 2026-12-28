@@ -23,6 +23,7 @@ pub mod plain;
 pub mod proxies;
 pub mod scorings;
 pub mod secret;
+pub mod solutions;
 pub mod templates;
 pub mod text;
 pub mod totp;

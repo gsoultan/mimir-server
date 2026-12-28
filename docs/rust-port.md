@@ -444,8 +444,49 @@ them by an admin, an editor and a viewer, the same scored benchmark read
 through both servers, scorings of an upload, a dataset and a PostgreSQL
 query read and put on and off a schedule, and the audit events.
 
+### Solutions
+
+`ListSolutions`, `GetSolution` (with the first 100 rows of the newest
+result), `ListSolutionRuns`, `GetSolutionRun`, `LookupSolution`,
+`DeleteSolution`, `ListSolutionPins`, `PinSolution` and `UnpinSolution`
+are served here (`solutions/`). Steps are read from their JSON as Go's
+encoding/json reads them into `store.SolutionSteps` (a value of the wrong
+type is left empty, the rest still read) and sent as Go's
+`solutionProto`, `resultProto` and `listsProto` send them: where the rows
+and each list come from in words, a kept list's columns and rows, and the
+name of the model, solution or order forecast that answers each question.
+A run's notes go out as PostgreSQL prints the jsonb, which is what Go
+sends. `LookupSolution` reads the keys file a run wrote (Go's
+`strconv.Unquote` is ported for it) or, without one, the result's columns
+named like ids, from the offsets Go's csv reader gives; Go keeps those in
+memory between calls, which only saves time, so here each call reads
+them again. Deleting refuses while a run runs and takes the solution's API
+settings and folder with it (`solution.deleted` in the audit log). Pins
+are checked as Go's `livePins` checks them, with the visit forecasts,
+visit plans and document collections they may point at.
+
+The rest stays with the Go server. `TrySolution` and `AnswerSolution`
+answer rows with the models in Go's ML engine. `CreateSolution`,
+`UpdateSolution`, `RunSolution` and `StartSolutionRun` queue a run and
+wake Go's solver loop in memory (`KickSolutions`); from here a run would
+wait for the loop's next 30-second tick. `CancelSolution` stops a run Go
+is running. `CheckSolution` needs no model or memory, but it reads rows
+from uploads, Excel workbooks, datasets and queries and checks them with
+Go's step planner (`planSolution`), which is not ported yet.
+
+Side by side with the Go server (`cmp_solutions.py`), 74 calls over
+solutions from an upload, a dataset, lists, another solution and groups
+(with notes), by an admin, an editor and a viewer, and the same solutions
+read through both servers, gave the same answers, except that ten
+`LookupSolution` answers list each row's `fields` in another order (see
+below).
+
 ### Known gaps upstream
 
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
   storm names it `uq_<table>_<column>`, and compares check expressions as
   written. The Rust models spell both the way PostgreSQL reports them.
+- kinetio-http generates proto map fields as `HashMap` and writes them in
+  its order, where Go's protojson sorts the keys: the same object, with its
+  keys in another order (`SolutionInput.fields` in `LookupSolution`,
+  `SolutionQuestion.matches` in a solution's steps).

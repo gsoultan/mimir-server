@@ -38,6 +38,7 @@ pub use mimir_server::health;
 pub use mimir_server::proxies::Proxies;
 pub use mimir_server::scorings::{self, service::Scorings};
 pub use mimir_server::secret::SecretBox;
+pub use mimir_server::solutions::{self, service::Solutions};
 pub use mimir_server::templates::{self, service::Templates};
 pub use mimir_server::ui::Ui;
 pub use mimir_server::webhooks::{self, service::Webhooks};
@@ -125,6 +126,13 @@ pub fn server(url: String) -> Running {
                 accounts.recorder(),
             )
             .service(&guard);
+            let sols = Solutions::new(
+                db.clone(),
+                Some(SecretBox::new(&KEY)),
+                test_data().display().to_string(),
+                accounts.recorder(),
+            )
+            .service(&guard);
             let accounts = accounts.services(&guard);
             let mut served = accounts.paths();
             served.extend(webhooks::service::paths(&hooks));
@@ -133,6 +141,7 @@ pub fn server(url: String) -> Running {
             served.extend(datasets::service::paths(&sets));
             served.extend(benchmarks::service::paths(&benches));
             served.extend(scorings::service::paths(&scores));
+            served.extend(solutions::service::paths(&sols));
             let local = Routes::new()
                 .add_service(accounts.auth)
                 .add_service(accounts.users)
@@ -146,6 +155,7 @@ pub fn server(url: String) -> Running {
                 .add_service(sets)
                 .add_service(benches)
                 .add_service(scores)
+                .add_service(sols)
                 .fallback(health::router(db, None));
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
             serve_on(listener, front, Config::default(), Some(handle))
