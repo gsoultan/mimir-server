@@ -1002,6 +1002,7 @@ func toProto(m store.Model) *mimirv1.Model {
 
 		NewVersionShare: int32(m.NewVersionShare),
 		ReviewBelow:     int32(m.ReviewBelow),
+		RetrainOnAlert:  m.RetrainOnAlert,
 		Renewal:         &mimirv1.Renewal{EverySeconds: int64(m.Renew.Every / time.Second), Use: mimirv1.FileUse(m.Renew.Use)},
 	}
 	if t := m.Trial; t.On() {
@@ -1023,7 +1024,7 @@ func toProto(m store.Model) *mimirv1.Model {
 func columnsProto(cols []schema.Column) []*mimirv1.Column {
 	out := make([]*mimirv1.Column, len(cols))
 	for i, c := range cols {
-		out[i] = &mimirv1.Column{Name: c.Name, Kind: string(c.Kind), Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max, Reads: string(c.Reads), Blank: c.Blank, Dims: int32(c.Dims)}
+		out[i] = &mimirv1.Column{Name: c.Name, Kind: string(c.Kind), Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max, Reads: string(c.Reads), Blank: c.Blank, Dims: int32(c.Dims), When: c.When}
 	}
 	return out
 }

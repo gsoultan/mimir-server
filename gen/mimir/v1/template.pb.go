@@ -1202,7 +1202,15 @@ type DataCheck struct {
 	RowsGreat int64 `protobuf:"varint,15,opt,name=rows_great,json=rowsGreat,proto3" json:"rows_great,omitempty"`
 	// pictures draw a table's columns and answers before any model learns
 	// from them; unset for photos and sounds, or a table under 20 rows.
-	Pictures      *DataPictures `protobuf:"bytes,16,opt,name=pictures,proto3" json:"pictures,omitempty"`
+	Pictures *DataPictures `protobuf:"bytes,16,opt,name=pictures,proto3" json:"pictures,omitempty"`
+	// date_column names the column that says when each row happened, when
+	// there is one: the model is scored on the latest rows by it, not on
+	// random ones. date_columns are the columns that may say when, for a
+	// person to pick from; date_picked is the one a person picked, which
+	// may not hold dates, or empty when the table picks.
+	DateColumn    string   `protobuf:"bytes,17,opt,name=date_column,json=dateColumn,proto3" json:"date_column,omitempty"`
+	DateColumns   []string `protobuf:"bytes,18,rep,name=date_columns,json=dateColumns,proto3" json:"date_columns,omitempty"`
+	DatePicked    string   `protobuf:"bytes,19,opt,name=date_picked,json=datePicked,proto3" json:"date_picked,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1347,6 +1355,27 @@ func (x *DataCheck) GetPictures() *DataPictures {
 		return x.Pictures
 	}
 	return nil
+}
+
+func (x *DataCheck) GetDateColumn() string {
+	if x != nil {
+		return x.DateColumn
+	}
+	return ""
+}
+
+func (x *DataCheck) GetDateColumns() []string {
+	if x != nil {
+		return x.DateColumns
+	}
+	return nil
+}
+
+func (x *DataCheck) GetDatePicked() string {
+	if x != nil {
+		return x.DatePicked
+	}
+	return ""
 }
 
 // DataPictures are worked out from the rows of an uploaded table, or from
@@ -2131,7 +2160,7 @@ const file_mimir_v1_template_proto_rawDesc = "" +
 	"\x1aGetTemplateExampleResponse\x12\x1b\n" +
 	"\tfile_name\x18\x01 \x01(\tR\bfileName\x12!\n" +
 	"\fcontent_type\x18\x02 \x01(\tR\vcontentType\x12\x12\n" +
-	"\x04data\x18\x03 \x01(\fR\x04data\"\xe2\x04\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\"\xc7\x05\n" +
 	"\tDataCheck\x12\x12\n" +
 	"\x04rows\x18\x01 \x01(\x03R\x04rows\x12\x18\n" +
 	"\askipped\x18\x02 \x01(\x03R\askipped\x12#\n" +
@@ -2150,7 +2179,12 @@ const file_mimir_v1_template_proto_rawDesc = "" +
 	"\trows_good\x18\x0e \x01(\x03R\browsGood\x12\x1d\n" +
 	"\n" +
 	"rows_great\x18\x0f \x01(\x03R\trowsGreat\x122\n" +
-	"\bpictures\x18\x10 \x01(\v2\x16.mimir.v1.DataPicturesR\bpictures\"\xd3\x03\n" +
+	"\bpictures\x18\x10 \x01(\v2\x16.mimir.v1.DataPicturesR\bpictures\x12\x1f\n" +
+	"\vdate_column\x18\x11 \x01(\tR\n" +
+	"dateColumn\x12!\n" +
+	"\fdate_columns\x18\x12 \x03(\tR\vdateColumns\x12\x1f\n" +
+	"\vdate_picked\x18\x13 \x01(\tR\n" +
+	"datePicked\"\xd3\x03\n" +
 	"\fDataPictures\x12\x12\n" +
 	"\x04rows\x18\x01 \x01(\x03R\x04rows\x120\n" +
 	"\asignals\x18\x02 \x03(\v2\x16.mimir.v1.ColumnSignalR\asignals\x12\x1a\n" +

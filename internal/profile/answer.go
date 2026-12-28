@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	mimirv1 "github.com/gsoultan/mimir-server/gen/mimir/v1"
+	"github.com/gsoultan/mimir-server/internal/leak"
 )
 
 var positive = map[string]bool{"yes": true, "true": true, "1": true, "y": true, "ya": true, "t": true}
@@ -63,7 +64,7 @@ func answerProfile(rows [][]string, cols []*mimirv1.ColumnProfile, answer, who i
 		default:
 			continue
 		}
-		if givesAway(rows, j, answer) {
+		if givesAway(rows, j, answer) || c.Kind == "number" && (ap.Number || len(ap.Values) == 2) && numberGivesAway(rows, j, y, ap.Number) {
 			ap.GivesAway = append(ap.GivesAway, c.Name)
 			continue
 		}
@@ -173,6 +174,35 @@ func givesAway(rows [][]string, col, answer int) bool {
 		answers[bestA] = true
 	}
 	return len(answers) >= 2 && float64(pure) >= 0.99*float64(n)
+}
+
+// numberGivesAway reports whether number column col alone gives the
+// answer away (see package leak): one cut-off of it sorts a yes-or-no
+// answer almost every time, or it moves with a number answer almost on a
+// straight line. Of several answers, one is often told apart by a single
+// number for real, so they aren't judged. Codes such as -1 count as numbers here: "-1 until it
+// closed" gives away whether it closed.
+func numberGivesAway(rows [][]string, col int, y func([]string) (float64, bool), numberAnswer bool) bool {
+	var xs, ys []float64
+	for _, r := range rows {
+		f, ok := y(r)
+		if !ok {
+			continue
+		}
+		x, ok := number(r[col])
+		if !ok {
+			x = math.NaN()
+		}
+		xs, ys = append(xs, x), append(ys, f)
+	}
+	if numberAnswer {
+		return leak.Line(xs, ys)
+	}
+	is := make([]bool, len(ys))
+	for i, f := range ys {
+		is[i] = f == 1
+	}
+	return leak.Cut(xs, is)
 }
 
 func values(rows [][]string, col int, y func([]string) (float64, bool)) *mimirv1.AnswerLink {

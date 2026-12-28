@@ -111,9 +111,22 @@ func (s *Service) checkData(ctx context.Context, id string, now time.Time) error
 		return err
 	}
 	if alert {
-		s.alertData(ctx, m, d.Questions, big)
+		said, job := s.retrainOnAlert(ctx, m, fmt.Sprintf("the questions it gets look different from what it learned from, in %s.", columnsSaid(big)), now)
+		s.alertData(ctx, m, d.Questions, big, said, job)
 	}
 	return nil
+}
+
+// columnsSaid names the columns that changed, for a sentence.
+func columnsSaid(big []drift.Change) string {
+	names := make([]string, len(big))
+	for i, c := range big {
+		names[i] = c.Column
+	}
+	if len(names) == 1 {
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // baseline describes the examples m's live version learned from, or nil
@@ -143,24 +156,34 @@ func (s *Service) baseline(ctx context.Context, m store.Model) []drift.Column {
 }
 
 // alertData tells owners, and webhooks, that m's questions changed.
-func (s *Service) alertData(ctx context.Context, m store.Model, questions int64, big []drift.Change) {
+// said, when set, says it is being taught again on its own (see
+// retrainOnAlert), with job its run.
+func (s *Service) alertData(ctx context.Context, m store.Model, questions int64, big []drift.Change, said, job string) {
 	if s.Notifier != nil {
 		var lines []string
 		for _, c := range big {
 			lines = append(lines, fmt.Sprintf("- %s: %s", c.Column, c.Summary))
 		}
+		next := "Check that the app asking sends what it used to, or teach the model again with newer examples."
+		if said != "" {
+			next = "Check that the app asking sends what it used to. " + said
+		}
 		s.Notifier.Notify(ctx, "Questions look different: "+m.Name, fmt.Sprintf(
-			"The last %d questions sent to %s look different from the examples it learned from:\n\n%s\n\nIts answers may be less reliable. Check that the app asking sends what it used to, or teach the model again with newer examples.",
-			questions, m.Name, strings.Join(lines, "\n")))
+			"The last %d questions sent to %s look different from the examples it learned from:\n\n%s\n\nIts answers may be less reliable. %s",
+			questions, m.Name, strings.Join(lines, "\n"), next))
 	}
 	cols := make([]map[string]any, len(big))
 	for i, c := range big {
 		cols[i] = map[string]any{"column": c.Column, "score": c.Score, "summary": c.Summary}
 	}
-	s.emitIn(ctx, m.TeamID, "model.data_changed", map[string]any{
+	event := map[string]any{
 		"model":     map[string]any{"id": m.ID, "name": m.Name, "architecture": m.Architecture, "version_id": m.VersionID},
 		"questions": questions,
 		"columns":   cols,
-	})
+	}
+	if said != "" {
+		event["retrain"] = map[string]any{"job_id": job, "note": said}
+	}
+	s.emitIn(ctx, m.TeamID, "model.data_changed", event)
 	s.log.WarnContext(ctx, "model questions changed", "model_id", m.ID, "columns", len(big), "questions", questions)
 }

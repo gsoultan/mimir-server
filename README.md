@@ -986,7 +986,38 @@ examples it learned from; mostly 150 to 400 in recent questions", alerts
 owners and sends a `model.data_changed` webhook. Each change alerts once,
 and again after a week if it lasts. `GetModelQuality` returns the check
 in its `data_*` fields. Uploaded models, whose examples the server never
-saw, aren't checked.
+saw, aren't checked. When no app sends answers back, the model's page
+says plainly that how often it is right in use is unknown; when some do,
+it shows how many points above or below its score when trained it is.
+
+Either alert can also teach the model again on its own. Turn on **Teach
+it again on its own when it gets worse** under *How it does in use*
+(`ModelService.SetRetrainOnAlert`): a model that reads its examples from
+a database or storage fetches its rows again, and one taught from an
+uploaded table adds its checked answers to its examples. It happens at
+most once a week per model, the pass goes live only if it does at least
+as well as the version answering now, and the alert and its webhook (a
+`retrain` field with the run's `job_id`) say what was done.
+
+### Scores that hold up in use
+
+A score is only worth what the rows held out for it are like. When a
+table has a column that says when each row happened, the latest rows are
+held out, so the score is what to expect when the model learns from the
+past and answers the future. mimir picks a column named like a time, or
+the table's only date column; on the last step of teaching (or in the
+template's data check) **When each row happened** picks another, or says
+the rows are scored at random. The pick stays with the dataset
+(`CheckDatasetRequest.date_column`).
+
+A column only known once the answer is gives the answer away: the model
+scores well and does poorly in use. The data check flags a category
+column whose every value goes with one answer, and a number column that
+alone sorts a yes-or-no answer right in 99.5% of rows (such as *days until closed*
+beside *closed*) or lies almost on a straight line with a number answer.
+Teaching waits until someone ticks that they checked such columns, and
+with *Stop teaching when the data has a serious problem* on, the server
+refuses the run.
 
 ## Use it from your app
 

@@ -140,6 +140,22 @@ service ModelService {
   // A model taught from an uploaded file learns again from a newer file,
   // with DatasetService.RenewExamples.
   rpc TeachAgain(TeachAgainRequest) returns (TeachAgainResponse);
+  // SetRetrainOnAlert has a model taught again on its own when it gets
+  // clearly fewer answers right in use (model.accuracy_dropped) or its
+  // questions change a lot (model.data_changed): one that reads its
+  // examples from a database or storage fetches them again, and one taught
+  // from an uploaded table adds its checked answers to them. At most once
+  // a week; the pass goes live only if it does at least as well.
+  rpc SetRetrainOnAlert(SetRetrainOnAlertRequest) returns (SetRetrainOnAlertResponse);
+}
+
+message SetRetrainOnAlertRequest {
+  string model_id = 1;
+  bool on = 2;
+}
+
+message SetRetrainOnAlertResponse {
+  Model model = 1;
 }
 
 // KnownAnswer is an answer a table model gives without being asked, to
@@ -872,6 +888,10 @@ message Column {
   // dims is how many numbers a text column becomes. 0 is a column read
   // before this was kept: it becomes 128.
   int32 dims = 9;
+  // when is set on the column a person picked as saying when each row
+  // happened (DatasetService.CheckDataset's date_column): the model is
+  // scored on the latest rows by it.
+  bool when = 10;
 }
 
 // ModelStatus says whether a model can answer.
@@ -944,6 +964,9 @@ message Model {
   // review_below is the percent sure under which its answers wait in its
   // review queue (ListReviews); 0 when it has none.
   int32 review_below = 27;
+  // retrain_on_alert says it is taught again on its own when an alert
+  // about it fires (SetRetrainOnAlert).
+  bool retrain_on_alert = 28;
 }
 
 // FileUse says how a newer file's rows join a model's examples.

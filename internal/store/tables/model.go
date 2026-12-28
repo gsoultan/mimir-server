@@ -79,6 +79,11 @@ type Model struct {
 	// sure of to its review queue, where people confirm or correct them;
 	// 0 sends none.
 	ReviewBelow int32
+	// RetrainOnAlert has the model taught again on its own when it gets
+	// fewer answers right in use, or its questions change a lot: from its
+	// database rows fetched again, or its checked answers added to its
+	// examples. A pass still goes live only if it does at least as well.
+	RetrainOnAlert bool
 }
 
 // Aggregates: how many models each team has, and how many are placed on
@@ -117,6 +122,7 @@ func (m *Model) Schema(t *storm.Table) {
 	t.Col(&m.CutoffLabel).Default("''")
 	t.Col(&m.CutoffPercent).Default("0")
 	t.Col(&m.ReviewBelow).Default("0")
+	t.Col(&m.RetrainOnAlert).Default("false")
 	// A team's models, newest first; also the team key's index.
 	t.Col(&m.Team).NoIndex()
 	t.Index(&m.Team, storm.Desc(&m.CreateTime), storm.Desc(&m.ID))

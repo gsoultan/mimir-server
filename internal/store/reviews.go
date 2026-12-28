@@ -95,3 +95,18 @@ func (s *Store) CheckedAnswers(ctx context.Context, modelID string, limit int) (
 	}
 	return out, nil
 }
+
+// SetRetrainOnAlert sets whether a model is taught again on its own when
+// it gets fewer answers right in use, or its questions change a lot.
+func (s *Store) SetRetrainOnAlert(ctx context.Context, modelID string, on bool) (Model, error) {
+	defer s.models.forget()
+	u := model.MutateKey(modelID)
+	u.SetRetrainOnAlert(on)
+	if err := u.Update(ctx, s.ex); err != nil {
+		if errors.Is(err, runtime.ErrNoRow) {
+			return Model{}, ErrNotFound
+		}
+		return Model{}, fmt.Errorf("store: set retrain on alert: %w", err)
+	}
+	return s.Get(ctx, modelID)
+}

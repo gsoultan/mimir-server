@@ -263,6 +263,10 @@ message CheckDatasetRequest {
   // apply keeps the match: the answer column and column kinds change to
   // the template's, for the models taught from the dataset from now on.
   bool apply = 4;
+  // date_column, when set, picks the column that says when each row
+  // happened, so the model is scored on the latest rows by it; empty lets
+  // mimir pick one named like a time. Kept with apply.
+  optional string date_column = 5;
 }
 
 message CheckDatasetResponse {

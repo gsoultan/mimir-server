@@ -1045,7 +1045,7 @@ func EpochsToProto(h []store.Epoch) []*mimirv1.EpochResult {
 func ColumnsToProto(cols []schema.Column) []*mimirv1.Column {
 	out := make([]*mimirv1.Column, len(cols))
 	for i, c := range cols {
-		out[i] = &mimirv1.Column{Name: c.Name, Kind: string(c.Kind), Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max, Reads: string(c.Reads), Blank: c.Blank, Dims: int32(c.Dims)}
+		out[i] = &mimirv1.Column{Name: c.Name, Kind: string(c.Kind), Values: c.Values, Fill: c.Fill, Min: c.Min, Max: c.Max, Reads: string(c.Reads), Blank: c.Blank, Dims: int32(c.Dims), When: c.When}
 	}
 	return out
 }
@@ -1054,7 +1054,7 @@ func ColumnsToProto(cols []schema.Column) []*mimirv1.Column {
 func ColumnsFromProto(cols []*mimirv1.Column) []schema.Column {
 	out := make([]schema.Column, len(cols))
 	for i, c := range cols {
-		out[i] = schema.Column{Name: c.GetName(), Kind: schema.Kind(c.GetKind()), Values: c.GetValues(), Fill: c.GetFill(), Min: c.GetMin(), Max: c.GetMax(), Reads: plain.Style(c.GetReads()), Blank: c.GetBlank(), Dims: int(c.GetDims())}
+		out[i] = schema.Column{Name: c.GetName(), Kind: schema.Kind(c.GetKind()), Values: c.GetValues(), Fill: c.GetFill(), Min: c.GetMin(), Max: c.GetMax(), Reads: plain.Style(c.GetReads()), Blank: c.GetBlank(), Dims: int(c.GetDims()), When: c.GetWhen()}
 	}
 	return out
 }

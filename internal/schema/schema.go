@@ -110,6 +110,10 @@ type Column struct {
 	// Dims is how many numbers a text column becomes; 0, for a column
 	// read before it was kept, is TextDims.
 	Dims int `json:"dims,omitempty"`
+	// When is set on the column a person picked as saying when each row
+	// happened: a model is scored on the latest rows by it. Unset, a
+	// column named like a time is used, when there is one.
+	When bool `json:"when,omitempty"`
 }
 
 // Sized returns cols with the width of a text column that lost it worked

@@ -172,7 +172,7 @@ func TidyArchive(b []byte, known []schema.Column) ([]byte, []schema.Column, erro
 	}
 	t := tidy.Read(table, tidy.Options{Known: known})
 	if len(t.CSV) == 0 || &t.CSV[0] == &table[0] {
-		return b, t.Known(), nil
+		return b, keepPicks(t.Known(), known), nil
 	}
 	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 	if err != nil {
@@ -198,7 +198,7 @@ func TidyArchive(b []byte, known []schema.Column) ([]byte, []schema.Column, erro
 	if err := zw.Close(); err != nil {
 		return nil, nil, err
 	}
-	return buf.Bytes(), t.Known(), nil
+	return buf.Bytes(), keepPicks(t.Known(), known), nil
 }
 
 // Find returns the path of the photo a table cell names, looked up next

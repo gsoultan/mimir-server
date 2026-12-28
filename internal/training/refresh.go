@@ -91,7 +91,9 @@ func Requery(ctx context.Context, st *store.Store, d store.Dataset, query, name 
 // they are.
 func Tidy(b []byte, d store.Dataset) ([]byte, []schema.Column) {
 	if !slices.ContainsFunc(d.Columns, func(c schema.Column) bool { return c.Reads != "" }) {
-		return b, nil
+		// Nothing to put in plain form; only what a person picked, such
+		// as the date column, is passed on.
+		return b, keepPicks(nil, d.Columns)
 	}
 	t := tidy.Read(b, tidy.Options{Query: d.FromQuery() && d.Driver != s3source.Driver, Known: d.Columns})
 	known := t.Known()
@@ -102,7 +104,24 @@ func Tidy(b []byte, d store.Dataset) ([]byte, []schema.Column) {
 			}
 		}
 	}
-	return t.CSV, known
+	return t.CSV, keepPicks(known, d.Columns)
+}
+
+// keepPicks returns known with what a person picked on the columns was,
+// which a fresh read of the cells can't know: the column that says when
+// each row happened.
+func keepPicks(known, was []schema.Column) []schema.Column {
+	for _, w := range was {
+		if !w.When {
+			continue
+		}
+		if i := slices.IndexFunc(known, func(c schema.Column) bool { return c.Name == w.Name }); i >= 0 {
+			known[i].When = true
+		} else {
+			known = append(known, schema.Column{Name: w.Name, When: true})
+		}
+	}
+	return known
 }
 
 func fetch(ctx context.Context, st *store.Store, d store.Dataset) ([]byte, *store.DatasetSample, error) {

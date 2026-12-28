@@ -38,6 +38,7 @@ import (
 	"github.com/gsoultan/mimir/tensor"
 
 	"github.com/gsoultan/mimir-server/internal/arch"
+	"github.com/gsoultan/mimir-server/internal/leak"
 	"github.com/gsoultan/mimir-server/internal/plain"
 	"github.com/gsoultan/mimir-server/internal/schema"
 	"github.com/gsoultan/mimir-server/internal/store"
@@ -87,6 +88,11 @@ type Table struct {
 	// answer the future.
 	DateColumn string
 	When       []int64
+	// DateColumns are the columns that may say when each row happened, for
+	// a person to pick from; DatePicked is the one a person picked, kept as
+	// schema.Column.When, or "" to let the table pick.
+	DateColumns []string
+	DatePicked  string
 }
 
 // timeWords name a column that may say when a row happened.
@@ -101,9 +107,10 @@ type Profile struct {
 	// MaxDistinct; more reads as MaxDistinct.
 	Distinct int
 	// TellsAnswer is set on a category or yes-or-no column each of whose
-	// values goes with exactly one answer: it gives the answer away, so
-	// it is either the answer under another name or only known once the
-	// answer is.
+	// values goes with exactly one answer, or a number column that alone
+	// gives the answer almost every time (see package leak): it gives the
+	// answer away, so it is either the answer under another name or only
+	// known once the answer is.
 	TellsAnswer bool
 }
 
@@ -336,16 +343,23 @@ func ParseTable(r io.Reader, target string, hints map[string]schema.Kind, known 
 		}
 	}
 	row := 0
-	// A date column named like a time says when; else any column named
-	// like one.
-	date := slices.IndexFunc(t.Columns, func(c schema.Column) bool {
-		return c.Kind == schema.Date && timeWords.MatchString(strings.ToLower(c.Name))
-	})
+	date := t.pickDate(known)
+	// A number column alone may give the answer away too (see package
+	// leak): its numbers, NaN where a cell holds none, are kept for up to
+	// leakRows rows spread over the table, with each row's answer.
+	stride := max(1, (t.Rows+leakRows-1)/leakRows)
+	nums := make([][]float64, len(t.Columns))
+	offset := make([]int, len(t.Columns))
 	for j, c := range t.Columns {
-		if date < 0 && c.Kind != schema.Number && timeWords.MatchString(strings.ToLower(c.Name)) {
-			date = j
+		if j > 0 {
+			offset[j] = offset[j-1] + len(t.Columns[j-1].Features())
+		}
+		if c.Kind == schema.Number && (t.Y != nil || t.Numeric) {
+			nums[j] = make([]float64, 0, min(t.Rows, leakRows))
 		}
 	}
+	var leakRowsKept []int
+	unread := make([]bool, len(t.Columns))
 	dated, filled := 0, 0
 	err = rows(func(cells []string, _ string) error {
 		if date >= 0 {
@@ -392,7 +406,22 @@ func ParseTable(r io.Reader, target string, hints map[string]schema.Kind, known 
 		if photos >= 0 {
 			t.Photos = append(t.Photos, strings.Clone(cells[photos]))
 		}
-		t.X = schema.EncodeRow(t.X, t.Columns, cells, func(j int) { t.Profile[j].Unreadable++ })
+		at := len(t.X)
+		clear(unread)
+		t.X = schema.EncodeRow(t.X, t.Columns, cells, func(j int) { t.Profile[j].Unreadable++; unread[j] = true })
+		if (row-1)%stride == 0 {
+			leakRowsKept = append(leakRowsKept, row-1)
+			for j, kept := range nums {
+				if kept == nil {
+					continue
+				}
+				f := float64(t.X[at+offset[j]])
+				if cells[j] == "" || unread[j] {
+					f = math.NaN()
+				}
+				nums[j] = append(kept, f)
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -415,12 +444,95 @@ func ParseTable(r io.Reader, target string, hints map[string]schema.Kind, known 
 			t.Profile[j].TellsAnswer = false
 		}
 	}
+	// After the rule above, which is for columns of a few values: a
+	// number column may give the answer away with any number of them.
+	t.numberLeaks(nums, leakRowsKept)
 	if date >= 0 && filled > 0 && dated*10 >= filled*9 && dated*2 >= t.Rows {
 		t.DateColumn = t.Columns[date].Name
 	} else {
 		t.When = nil
 	}
 	return t, nil
+}
+
+// leakRows is how many rows, spread over a table, are looked at to find
+// a number column that gives the answer away.
+const leakRows = 50_000
+
+// pickDate finds the input column that says when each row happened, or
+// -1: the one a person picked (schema.Column.When, in known), else a date
+// column named like a time, else any column named like one, else the
+// table's only date column. It also lists DateColumns, the ones a person
+// may pick from, and keeps the pick on t.Columns, so it stays with the
+// dataset. Whether the column holds dates is only known once its cells
+// are read.
+func (t *Table) pickDate(known []schema.Column) int {
+	named := func(c schema.Column) bool { return timeWords.MatchString(strings.ToLower(c.Name)) }
+	dates := 0
+	for _, c := range t.Columns {
+		if c.Kind == schema.Date || c.Kind != schema.Number && named(c) {
+			t.DateColumns = append(t.DateColumns, c.Name)
+		}
+		if c.Kind == schema.Date {
+			dates++
+		}
+	}
+	for _, c := range known {
+		if !c.When {
+			continue
+		}
+		t.DatePicked = c.Name
+		if j := slices.IndexFunc(t.Columns, func(x schema.Column) bool { return x.Name == c.Name }); j >= 0 {
+			t.Columns[j].When = true
+			if !slices.Contains(t.DateColumns, c.Name) {
+				t.DateColumns = append(t.DateColumns, c.Name)
+			}
+			return j
+		}
+		break
+	}
+	date := slices.IndexFunc(t.Columns, func(c schema.Column) bool { return c.Kind == schema.Date && named(c) })
+	if date < 0 {
+		date = slices.IndexFunc(t.Columns, func(c schema.Column) bool { return c.Kind != schema.Number && named(c) })
+	}
+	if date < 0 && dates == 1 {
+		date = slices.IndexFunc(t.Columns, func(c schema.Column) bool { return c.Kind == schema.Date })
+	}
+	return date
+}
+
+// numberLeaks marks the number columns that alone give the answer away
+// (Profile.TellsAnswer): one cut-off of the column sorts a yes-or-no
+// answer almost every time, or, for a number answer, the column moves
+// with it almost on a straight line. nums are each number column's
+// numbers in the rows kept, nil for other columns.
+func (t *Table) numberLeaks(nums [][]float64, rows []int) {
+	var ys []float64
+	// Only a yes-or-no answer is judged by a cut-off: of several answers,
+	// one is often told apart by a single number for real, as the
+	// shortest petals tell one kind of iris.
+	twoAnswers := t.Y != nil && len(t.Classes) == 2
+	if t.Numeric && t.V != nil {
+		ys = make([]float64, len(rows))
+		for k, i := range rows {
+			ys[k] = float64(t.V[i])
+		}
+	}
+	is := make([]bool, len(rows))
+	for j, xs := range nums {
+		if xs == nil || t.Profile[j].TellsAnswer {
+			continue
+		}
+		if twoAnswers {
+			for k, i := range rows {
+				is[k] = t.Y[i] == 1
+			}
+			t.Profile[j].TellsAnswer = leak.Cut(xs, is)
+		}
+		if !t.Profile[j].TellsAnswer && ys != nil && leak.Line(xs, ys) {
+			t.Profile[j].TellsAnswer = true
+		}
+	}
 }
 
 // keep narrows the table to the given rows, in order.

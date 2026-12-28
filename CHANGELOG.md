@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Models that score well but do poorly in use
+
+A model can score well when taught and much worse once it answers real
+questions. mimir now does more to catch that, and to put it right:
+
+- **Scored on the latest rows.** A table's only date column now says when
+  each row happened even when its name doesn't look like a time, and on
+  the last step of teaching **When each row happened** lets you pick the
+  column, kept with the dataset. With one, the model is scored on the
+  latest rows, as it will be used; without, the data check says the rows
+  are scored at random.
+- **Number columns that give the answer away.** A number column that
+  alone sorts a yes-or-no answer almost every time (days until a ticket closed
+  beside whether it closed), or moves with a number answer almost on a
+  straight line, is now flagged like a category column that does. Teaching
+  waits until you tick that you checked such columns, and *Stop teaching
+  when the data has a serious problem* refuses the run.
+- **The gap in use.** The model's page says how many points above or
+  below its score when taught it is this week, and says plainly when no
+  app sends answers back, so how often it is right in use is unknown.
+- **Taught again on its own.** *Teach it again on its own when it gets
+  worse* has a model whose accuracy drops, or whose questions change a
+  lot, fetch its database rows again or add its checked answers, and
+  learn from them: at most once a week, live only if it does at least as
+  well.
+
 ### Table networks train until they stop improving
 
 A table network used to train for exactly 10 passes. On some tables that
