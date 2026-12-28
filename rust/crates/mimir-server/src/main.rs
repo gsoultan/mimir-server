@@ -14,6 +14,7 @@ use mimir_server::accounts::service::Accounts;
 use mimir_server::auth::Guard;
 use mimir_server::connections::{self, service::Connections};
 use mimir_server::datasets::{self, service::Datasets};
+use mimir_server::documents::{self, service::Documents};
 use mimir_server::settings::{self, service::Settings};
 use mimir_server::templates::{self, service::Templates};
 use mimir_server::webhooks::service::Webhooks;
@@ -98,6 +99,7 @@ fn main() -> ExitCode {
     let web_dir = cfg.web_dir;
     let allow_private_webhooks = cfg.allow_private_webhooks;
     let data = cfg.data.clone();
+    let standalone = cfg.role == "standalone";
     let result = server.serve(|_core| {
         // Each core keeps its own pool and its own connection to the Go
         // server: a kinetio connection stays on the core that opened it.
@@ -131,6 +133,8 @@ fn main() -> ExitCode {
             accounts.recorder(),
         )
         .service(&guard);
+        let docs = Documents::new(db.clone(), accounts.recorder(), data.clone(), standalone)
+            .service(&guard);
         let config = Settings::new(
             db.clone(),
             accounts.recorder(),
@@ -145,6 +149,7 @@ fn main() -> ExitCode {
         served.extend(templates::service::paths(&templates));
         served.extend(connections::service::paths(&saved));
         served.extend(datasets::service::paths(&sets));
+        served.extend(documents::service::paths(&docs));
         let local = Routes::new()
             .add_service(health.clone())
             .add_service(accounts.auth)
@@ -157,6 +162,7 @@ fn main() -> ExitCode {
             .add_service(templates)
             .add_service(saved)
             .add_service(sets)
+            .add_service(docs)
             .add_service(signin)
             .fallback(health::router(db, upstream.clone()));
         front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies)
@@ -164,6 +170,7 @@ fn main() -> ExitCode {
             .partly(connections::service::partly())
             .partly(datasets::service::partly())
             .partly(settings::service::partly())
+            .partly(documents::service::partly())
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,

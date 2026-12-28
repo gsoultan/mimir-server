@@ -13,6 +13,7 @@ pub mod connections;
 pub mod csv;
 pub mod datasets;
 pub mod db;
+pub mod documents;
 pub mod front;
 pub mod gourl;
 pub mod health;

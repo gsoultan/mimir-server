@@ -35,6 +35,8 @@ usage: mimir-server-rs [flags]
                         itself, comes first
   --allow-private-webhooks
                         let webhooks point at local and private addresses (for development)
+  --role ROLE           the Go server's -role: standalone (the default), console or worker;
+                        some calls go to the Go server when it leaves models to workers
   --help                show this
 ";
 
@@ -60,6 +62,8 @@ pub struct Config {
     pub secret_key_file: Option<String>,
     /// Whether webhooks may point at local and private addresses.
     pub allow_private_webhooks: bool,
+    /// The Go server's `-role`.
+    pub role: String,
 }
 
 /// Why the settings could not be read.
@@ -102,6 +106,7 @@ impl Config {
         let mut data = None;
         let mut secret_key_file = None;
         let mut allow_private_webhooks = false;
+        let mut role = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             // Go's flag package takes -flag and --flag, and -flag=value.
@@ -132,6 +137,7 @@ impl Config {
                 "trusted-proxies" => &mut trusted_proxies,
                 "data" => &mut data,
                 "secret-key-file" => &mut secret_key_file,
+                "role" => &mut role,
                 _ => return Err(Error::Unknown(arg)),
             };
             let value = match inline {
@@ -172,6 +178,7 @@ impl Config {
             data,
             secret_key_file,
             allow_private_webhooks,
+            role: role.unwrap_or_else(|| "standalone".to_owned()),
         })
     }
 }
@@ -207,6 +214,7 @@ mod tests {
                 data: "./data".into(),
                 secret_key_file: None,
                 allow_private_webhooks: false,
+                role: "standalone".into(),
             })
         );
     }
@@ -236,6 +244,7 @@ mod tests {
                 data: "./data".into(),
                 secret_key_file: Some("/etc/mimir/key".into()),
                 allow_private_webhooks: false,
+                role: "standalone".into(),
             })
         );
         let cfg = Config::parse(args(&["--database-url=postgres://flag/db"]), env);
@@ -251,6 +260,7 @@ mod tests {
                 data: "./data".into(),
                 secret_key_file: Some("/etc/mimir/key".into()),
                 allow_private_webhooks: false,
+                role: "standalone".into(),
             })
         );
     }

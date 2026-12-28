@@ -499,6 +499,60 @@ characters, where Go's `encoding/json` writes `\u003c`, `\u003e` and
 `\u0026`. The message is the same once read; kinetio-http writes the
 Connect error body.
 
+### Documents
+
+`documents/` serves the `DocumentService` calls that are the server's own
+records and files, as internal/api's documents.go and collection_media.go
+answer them: `ListCollections`, `GetCollection`, `CreateCollection`,
+`UpdateCollection`, `GetDocument` (with its passages), `GetDocumentFile`
+and `GetThumbnails`. Rows are read and written through stormbreaker as
+internal/store's documents.go does; files are read from the Go server's
+data folder (`<data>/documents/<collection>/<document>`, a photo's
+thumbnail beside it as `<document>.jpg`).
+
+- A collection's models are checked as Go checks them (`get`,
+  `searchModel`, `LanguageModel`, `checkMedia`): by id or by the name apps
+  send (Go's `APIName`), in the caller's team and access, and of the right
+  type, built in (`datasets/architectures.json`) or described (the
+  `architectures` table, which the Go server holds in memory and reloads
+  on each change).
+- A file's media type is Go's `contentType`, then `mime.TypeByExtension`:
+  Go's built-in table, then the machine's freedesktop globs2 (or else
+  mime.types), read the way Go reads them (`documents/mime.rs`), so a
+  .tsv, .log or .yaml file gets the same type from both.
+- The Go server runs language, speech and photo models only as
+  `-role standalone`; otherwise it refuses a collection's models. The Rust
+  server's `--role` (default `standalone`) says which, and with another
+  role `CreateCollection` and `UpdateCollection` go to the Go server
+  (`Front::partly`).
+
+What stays with the Go server, and why:
+
+- `AddDocument`: it wakes the Go server's document reader, which
+  otherwise looks at its queue every 30 seconds; added here, a document
+  would wait up to that long.
+- `DeleteDocument` and `DeleteCollection`: the Go server keeps the
+  passages of the last four collections searched in memory and drops a
+  collection's when one of these runs; deleted here, its searches would
+  still find a deleted document's passages.
+- `Search`, `Ask` and `SortPhotos`, and all of `MediaService`
+  (`Transcribe`, `MatchPhotos`): they embed, re-rank, write, listen and
+  look with the Go engine's models, and search the passages it holds in
+  memory.
+
+Checked against the Go server (one team on each, models written as rows,
+documents added and read by the Go server): 114 calls making, listing,
+viewing and changing collections (each refusal, models by id and by name,
+two models with one name, another team's, a deleted language model, a
+viewer who may use only some models), and viewing documents, passages,
+files (text, Markdown, TSV, log, YAML, HTML, WAV, PNG, a file gone) and
+thumbnails. Every answer reads the same and the audit events match; one
+message differs in its bytes only (a quoted `<` in a model id, as under
+"Settings, sign-in and setup"). The Go server trusts a model's row for 2
+seconds (`modelCacheTTL`), so for that long after a model is deleted it
+still takes it where this server refuses it. `tests/documents.rs` covers
+these calls.
+
 ### Known gaps upstream
 
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
