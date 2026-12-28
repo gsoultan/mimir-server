@@ -1,0 +1,451 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! The dataset calls served here beyond listing and paging: fixing a
+//! table's rows, the rows a finding picks, test queries, where models'
+//! data came from and what a history's examples were made from.
+
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+mod common;
+use common::*;
+
+use serde_json::{json, Value};
+
+fn team(db: &PgDb, name: &str) -> tables::Team {
+    let mut t = tables::Team {
+        id: id(),
+        name: format!("{name} {}", id()),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    t.insert(db).unwrap();
+    t
+}
+
+fn audit_of(db: &PgDb, team: &str, action: &str) -> Vec<tables::AuditEvent> {
+    tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(team.to_owned())))
+        .filter(tables::AuditEvent::ACTION.eq(action.to_owned()))
+        .all(db)
+        .unwrap()
+}
+
+fn clean_up(db: &PgDb, team: &tables::Team) {
+    tables::Dataset::query()
+        .filter(tables::Dataset::TEAM_ID.eq(Some(team.id.clone())))
+        .delete(db)
+        .unwrap();
+    tables::User::query()
+        .filter(tables::User::TEAM_ID.eq(Some(team.id.clone())))
+        .delete(db)
+        .unwrap();
+    tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(team.id.clone())))
+        .delete(db)
+        .unwrap();
+    team.clone().delete(db).unwrap();
+}
+
+fn model(team: &str, name: &str) -> tables::MlModel {
+    tables::MlModel {
+        id: id(),
+        name: name.into(),
+        description: String::new(),
+        architecture: "table-forest".into(),
+        size_bytes: 10,
+        sha256: "0".repeat(64),
+        create_time: at("2026-03-01T00:00:00Z"),
+        update_time: at("2026-03-01T00:00:00Z"),
+        input_shape: vec![1],
+        labels: vec![],
+        features: vec![],
+        job_id: String::new(),
+        accuracy: 0.0,
+        team_id: Some(team.into()),
+        worker_id: String::new(),
+        columns: json!([]),
+        instructions: String::new(),
+        temperature: 0.0,
+        max_tokens: 256,
+        on_device: false,
+        version_id: String::new(),
+        base_model_id: String::new(),
+        trial_version_id: String::new(),
+        trial_share: 0,
+        trial_shadow: false,
+        trial_start: None,
+        new_version_share: 0,
+        renew_every_seconds: 0,
+        renew_use: 0,
+        renew_warned_for: None,
+        cutoff_label: String::new(),
+        cutoff_percent: 0,
+        review_below: 0,
+        retrain_on_alert: false,
+    }
+}
+
+fn forecast(team: &str) -> tables::VisitForecast {
+    tables::VisitForecast {
+        id: id(),
+        create_time: at("2026-03-01T00:00:00Z"),
+        name: "visits".into(),
+        team_id: Some(team.into()),
+        driver: "postgres".into(),
+        dsn: String::new(),
+        orders_query: " select * from orders ".into(),
+        visits_query: String::new(),
+        findings: json!({}),
+        chance_job_id: String::new(),
+        amount_job_id: String::new(),
+        chance_model_id: String::new(),
+        amount_model_id: String::new(),
+        error: String::new(),
+        created_by: String::new(),
+        taught_at: None,
+        teaches: 0,
+        repeat_seconds: 0,
+        next_run: None,
+        history_months: 0,
+        proof: json!({}),
+        connection_id: String::new(),
+        promos_query: String::new(),
+        days_off_query: "select day from holidays".into(),
+        question: String::new(),
+        recent_days: 0,
+        longer_days: 0,
+        average_days: 0,
+        ahead_days: 0,
+        spec: json!({}),
+    }
+}
+
+#[test]
+fn tables_are_fixed_as_go_fixes_them() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = team(&db, "Fixes");
+    let admin = user(&db, &home.id, &format!("fix-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let dir = test_data().join("datasets");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Twelve rows: a code for "no value", a repeated row and a city
+    // written three ways.
+    let raw = "city,n,churned\n\
+        Jakarta,1,yes\njakarta,2,no\nJAKARTA ,-999,yes\nBandung,3,no\n\
+        Bandung,4,yes\nSurabaya,5,no\nSurabaya,6,yes\nMedan,7,no\n\
+        Medan,8,yes\nBogor,9,no\nBogor,10,yes\nBogor,10,yes\n";
+    let mut churn = dataset(&home.id, "churn", 1, "2026-02-01T00:00:00Z");
+    churn.columns = json!([]);
+    churn.insert(&db).unwrap();
+    let file = dir.join(format!("{}.csv", churn.id));
+    let kept = dir.join(format!("{}.before-fixes.csv", churn.id));
+    std::fs::write(&file, raw).unwrap();
+    let mut text = dataset(&home.id, "notes", 5, "2026-02-02T00:00:00Z");
+    text.insert(&db).unwrap();
+    let mut version = dataset(&home.id, "churn", 1, "2026-02-03T00:00:00Z");
+    version.version_of = churn.id.clone();
+    version.insert(&db).unwrap();
+    let mut history = dataset(&home.id, "visits", 1, "2026-02-04T00:00:00Z");
+    history.forecast_id = id();
+    history.insert(&db).unwrap();
+    let mut lost = dataset(&home.id, "lost", 1, "2026-02-05T00:00:00Z");
+    lost.insert(&db).unwrap();
+
+    let rust = server(url.clone());
+    let a = rust.addr;
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let fix = |id: &str, fixes: Value| {
+        call(
+            a,
+            "DatasetService/FixDataset",
+            &json!({"id": id, "fixes": fixes}).to_string(),
+            &as_admin,
+        )
+    };
+
+    let (status, body) = fix(
+        &churn.id,
+        json!([
+            {"kind": " code ", "column": "n", "values": [" -999 ", ""]},
+            {"kind": "duplicates"},
+            {"kind": "spellings", "column": "city"},
+        ]),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let d = &v["dataset"];
+    assert_eq!(d["rows"], "11", "{body}");
+    assert_eq!(
+        d["fixes"],
+        json!([
+            {"kind": "code", "column": "n", "values": ["-999"], "changed": "1"},
+            {"kind": "duplicates", "changed": "1"},
+            {"kind": "spellings", "column": "city", "changed": "2"},
+        ])
+    );
+    // The tie between three spellings goes to the one that sorts first.
+    assert_eq!(d["features"][0], "city=JAKARTA");
+    assert_eq!(d["features"].as_array().unwrap().last().unwrap(), "n");
+    assert_eq!(d["labels"], json!(["no", "yes"]));
+    let fixed = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        fixed.starts_with("city,n,churned\nJAKARTA ,1,yes\nJAKARTA ,2,no\nJAKARTA ,,yes\n"),
+        "{fixed}"
+    );
+    assert_eq!(d["sizeBytes"], fixed.len().to_string());
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), raw);
+    let row = tables::Dataset::find(&db, churn.id.clone())
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.rows, 11);
+    assert_eq!(row.fixes.as_array().unwrap().len(), 3);
+    assert_eq!(row.columns.as_array().unwrap().len(), 2);
+    let events = audit_of(&db, &home.id, "dataset.fix");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].target, "churn");
+    assert_eq!(
+        events[0].detail,
+        "code n, duplicates, spellings city; 11 rows"
+    );
+
+    // Fixes are made on the rows as they came: one left out is taken back.
+    let (status, body) = fix(&churn.id, json!([{"kind": "drop", "column": "city"}]));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["dataset"]["rows"], "12");
+    assert_eq!(v["dataset"]["features"], json!(["n"]));
+    assert!(std::fs::read_to_string(&file)
+        .unwrap()
+        .starts_with("n,churned\n1,yes\n2,no\n-999,yes\n"));
+    let (status, body) = fix(&churn.id, json!([]));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), raw);
+    assert!(!kept.exists());
+    let events = audit_of(&db, &home.id, "dataset.fix");
+    assert!(events
+        .iter()
+        .any(|e| e.detail == "every fix taken back; 12 rows"));
+
+    // What can't be fixed says why, as Go says it.
+    let bad = |id: &str, fixes: Value, code: StatusCode, msg: &str| {
+        let (status, body) = fix(id, fixes);
+        assert_eq!(status, code, "{body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["message"], msg, "{body}");
+    };
+    bad(
+        &text.id,
+        json!([]),
+        StatusCode::BAD_REQUEST,
+        "Only the rows of a table can be fixed here.",
+    );
+    bad(
+        &version.id,
+        json!([]),
+        StatusCode::BAD_REQUEST,
+        "These are the rows a training run learned from, kept as they were. Fix the dataset they are a version of instead.",
+    );
+    bad(
+        &history.id,
+        json!([]),
+        StatusCode::BAD_REQUEST,
+        "mimir builds these rows from a history each time it learns, so fix the history's own files instead.",
+    );
+    let many: Vec<Value> = (0..51).map(|_| json!({"kind": "duplicates"})).collect();
+    bad(
+        &churn.id,
+        Value::from(many),
+        StatusCode::BAD_REQUEST,
+        "A dataset keeps at most 50 fixes.",
+    );
+    bad(
+        &churn.id,
+        json!([{"kind": "fill", "column": "nope"}]),
+        StatusCode::BAD_REQUEST,
+        "There's no \"nope\" column.",
+    );
+    bad(
+        &churn.id,
+        json!([{"kind": "drop", "column": "churned"}]),
+        StatusCode::BAD_REQUEST,
+        "Churned is the answer, so it can't be left out.",
+    );
+    bad(
+        &churn.id,
+        json!([{"kind": "code", "column": "n", "values": ["x"]}]),
+        StatusCode::BAD_REQUEST,
+        "\"x\" isn't a number.",
+    );
+    bad(
+        &churn.id,
+        json!([{"kind": "drop", "column": "n"}, {"kind": "drop", "column": "city"}]),
+        StatusCode::BAD_REQUEST,
+        "a table needs at least one column to read and one answer column",
+    );
+    bad(
+        &lost.id,
+        json!([]),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Something went wrong on the server. Please try again.",
+    );
+    bad("nope", json!([]), StatusCode::NOT_FOUND, "No such dataset.");
+
+    // The rows behind a finding, a page at a time.
+    let rows = |m: Value, offset: i64| {
+        call(
+            a,
+            "DatasetService/ListDatasetRows",
+            &json!({"id": churn.id, "match": m, "offset": offset, "limit": 2}).to_string(),
+            &as_admin,
+        )
+    };
+    let (status, body) = rows(json!({"finding": "variants", "column": "city"}), 1);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["total"], "3");
+    assert_eq!(v["columns"], json!(["city", "n", "churned"]));
+    assert_eq!(
+        v["rows"],
+        json!([{"values": ["jakarta", "2", "no"]}, {"values": ["JAKARTA", "-999", "yes"]}])
+    );
+    let (status, body) = rows(
+        json!({"finding": "code", "column": "n", "values": ["-999"]}),
+        0,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""total":"1""#), "{body}");
+    let (status, body) = rows(json!({"finding": "duplicates"}), 5);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, r#"{"columns":["city","n","churned"],"total":"1"}"#);
+    let (status, body) = rows(json!({"finding": "outliers", "column": "n"}), 0);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains(r#"Mimir can't pick the rows for \"outliers\"."#),
+        "{body}"
+    );
+    let (status, body) = rows(json!({"finding": "empty", "column": "nope"}), 0);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains(r#"There's no \"nope\" column."#), "{body}");
+
+    clean_up(&db, &home);
+    for p in [&file, &kept] {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+#[test]
+fn queries_are_tested_and_histories_shown_as_go_does() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = team(&db, "Queries");
+    let admin = user(&db, &home.id, &format!("q-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let viewer = user(&db, &home.id, &format!("qv-{}@example.com", id()), 1, "");
+    let (_, viewer_cookie) = session(&db, &viewer);
+
+    let rust = server(url.clone());
+    let a = rust.addr;
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let as_viewer = [("cookie", viewer_cookie.as_str()), ("user-agent", CHROME)];
+    let test = |conn: Value, query: &str| {
+        call(
+            a,
+            "DatasetService/TestQuery",
+            &json!({"connection": conn, "query": query}).to_string(),
+            &as_admin,
+        )
+    };
+
+    // Another database on the same server may be read.
+    let other = with_database(&url, "postgres");
+    let (status, body) = test(
+        json!({"driver": "postgres", "dsn": other}),
+        " select n, n % 2 as odd from generate_series(1, 7) n ",
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["columns"], json!(["n", "odd"]));
+    assert_eq!(v["rows"], "7");
+    assert_eq!(v["sample"].as_array().unwrap().len(), 5);
+    assert_eq!(v["sample"][0], json!({"values": ["1", "1"]}));
+    let (status, body) = test(json!({"driver": "postgres", "dsn": other}), "select 1");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("at least two columns"), "{body}");
+    let (status, body) = test(json!({"driver": "postgres", "dsn": url}), "select 1, 2");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = test(json!({"driver": "postgres", "dsn": ""}), "select 1, 2");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = test(json!({"connectionId": id()}), "select 1, 2");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    // A viewer may not query, and sees no model data.
+    let (status, _) = call(a, "DatasetService/TestQuery", "{}", &as_viewer);
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = call(a, "DatasetService/ListModelData", "{}", &as_admin);
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "{}"));
+
+    // A history's examples name the forecast's model and queries.
+    let model = model(&home.id, "visit chance");
+    model.clone().insert(&db).unwrap();
+    let mut fc = forecast(&home.id);
+    fc.chance_model_id = model.id.clone();
+    fc.clone().insert(&db).unwrap();
+    let mut history = dataset(&home.id, "visits", 1, "2026-02-04T00:00:00Z");
+    history.forecast_id = fc.id.clone();
+    history.insert(&db).unwrap();
+    let (status, body) = call(
+        a,
+        "DatasetService/GetDataset",
+        &json!({"id": history.id}).to_string(),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["dataset"]["origin"], "history");
+    assert_eq!(v["madeFromDriver"], "postgres", "{body}");
+    assert_eq!(
+        v["madeFromQueries"],
+        json!([
+            {"what": "orders", "query": "select * from orders"},
+            {"what": "days_off", "query": "select day from holidays"},
+        ])
+    );
+    assert_eq!(v["historyModelId"], model.id.as_str(), "{body}");
+    assert_eq!(v["historyModelName"], "visit chance", "{body}");
+    // A forecast that reads a history names its logs.
+    fc.spec = json!({"logs": [{"name": "store_visits", "query": " select * from v "}], "details": {"query": "select 1"}});
+    tables::VisitForecast::query()
+        .filter(tables::VisitForecast::ID.eq(fc.id.clone()))
+        .update(&db, vec![tables::VisitForecast::SPEC.set(fc.spec.clone())])
+        .unwrap();
+    let (_, body) = call(
+        a,
+        "DatasetService/GetDataset",
+        &json!({"id": history.id}).to_string(),
+        &as_admin,
+    );
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v["madeFromQueries"],
+        json!([
+            {"what": "history", "name": "store visits", "query": "select * from v"},
+            {"what": "details", "query": "select 1"},
+        ]),
+        "{body}"
+    );
+    model.delete(&db).unwrap();
+    fc.delete(&db).unwrap();
+    clean_up(&db, &home);
+}

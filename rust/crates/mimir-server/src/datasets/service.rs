@@ -5,11 +5,10 @@
 // at the root of this repository.
 
 //! `DatasetService`, answered as internal/api's training.go answers it:
-//! listing datasets, viewing one, paging through its rows and deleting
-//! datasets. A dataset from a history, one an order forecast made, and a
-//! photo table are still viewed by the Go server, rows picked by a
-//! finding are still paged there, and every other dataset call is passed
-//! to it.
+//! listing datasets, viewing one, paging through its rows (or those a
+//! finding picks), fixing a table's rows and deleting datasets. A photo
+//! table is still viewed by the Go server, which reads its archive, and
+//! every call not served here is passed to it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -23,9 +22,12 @@ use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::archs::{self, Shape, Trait};
+use super::fixes;
+use super::sources;
 use super::store::{self, Use, ORIGIN_FORECAST};
 use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal};
+use crate::connections::service::Connections;
 use crate::csv;
 use crate::db::Database;
 use crate::front::pass_to_go;
@@ -36,12 +38,14 @@ kakarot::grpc_service!(pub DatasetService = "mimir.v1.DatasetService");
 /// What the dataset calls read from.
 #[derive(Clone)]
 pub struct Datasets {
-    db: Database,
-    secrets: Option<SecretBox>,
+    pub(super) db: Database,
+    pub(super) secrets: Option<SecretBox>,
     /// The Go server's data directory (`-data`): its datasets/ holds each
     /// table's CSV.
-    data: String,
-    record: Recorder,
+    pub(super) data: String,
+    pub(super) record: Recorder,
+    /// The saved connections a query names.
+    pub(super) conns: Connections,
 }
 
 /// Go's `maxDeleteDatasets`: how many datasets one DeleteDatasets call
@@ -58,15 +62,17 @@ impl Datasets {
         data: String,
         record: Recorder,
     ) -> Datasets {
+        let conns = Connections::new(db.clone(), record.clone(), secrets.clone(), data.clone());
         Datasets {
             db,
             secrets,
             data,
             record,
+            conns,
         }
     }
 
-    async fn db(&self) -> Result<AsyncPgDb> {
+    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -80,12 +86,15 @@ impl Datasets {
         svc.unary("ListDatasetRows", endpoint(&s, Datasets::list_dataset_rows));
         svc.unary("DeleteDataset", endpoint(&s, Datasets::delete_dataset));
         svc.unary("DeleteDatasets", endpoint(&s, Datasets::delete_datasets));
+        svc.unary("TestQuery", endpoint(&s, Datasets::test_query));
+        svc.unary("ListModelData", endpoint(&s, Datasets::list_model_data));
+        svc.unary("FixDataset", endpoint(&s, Datasets::fix_dataset));
         svc
     }
 
     /// Go's `datasetProto`: the dataset as the API shows it, never its
     /// connection string.
-    fn proto(&self, d: &tables::Dataset, customs: &[Trait]) -> pb::Dataset {
+    pub(super) fn proto(&self, d: &tables::Dataset, customs: &[Trait]) -> pb::Dataset {
         let columns = columns_of(&d.columns);
         let pairs: Vec<(String, String)> = columns
             .iter()
@@ -192,7 +201,12 @@ impl Datasets {
     }
 
     /// One of the caller's team's datasets, or "No such dataset.".
-    async fn owned(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<tables::Dataset> {
+    pub(super) async fn owned(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        id: &str,
+    ) -> Result<tables::Dataset> {
         let missing = || Error::new(Code::NOT_FOUND, "No such dataset.");
         if !valid_id(id) {
             return Err(missing());
@@ -203,9 +217,9 @@ impl Datasets {
         }
     }
 
-    /// Go's `GetDataset`, with its first rows. A dataset from a history,
-    /// one an order forecast made and a photo table go to the Go server,
-    /// which reads their history, queries or archive.
+    /// Go's `GetDataset`, with its first rows, and for a dataset from a
+    /// history or an order forecast what it was made from. A photo table
+    /// goes to the Go server, which reads its archive.
     async fn get_dataset(
         &self,
         ctx: Ctx,
@@ -216,18 +230,6 @@ impl Datasets {
         let d = self.owned(&db, p, &req.id).await?;
         let usage = store::uses(&db, p.team(), Some(&d.id)).await?;
         let origin = store::origin(&d, &usage);
-        if !d.forecast_id.is_empty() && d.version_of.is_empty() {
-            return Err(pass_to_go(
-                &ctx,
-                "A dataset from a history isn't served here yet.",
-            ));
-        }
-        if origin == ORIGIN_FORECAST {
-            return Err(pass_to_go(
-                &ctx,
-                "A forecast's dataset isn't served here yet.",
-            ));
-        }
         if d.kind == archs::PHOTO_TABLE {
             return Err(pass_to_go(&ctx, "A photo table isn't served here yet."));
         }
@@ -246,6 +248,19 @@ impl Datasets {
         }
         dataset.versions = i32::try_from(versions.len()).unwrap_or(i32::MAX);
         res.dataset = Some(dataset);
+        if !d.forecast_id.is_empty() && d.version_of.is_empty() {
+            sources::history_of_dataset(&db, p, &mut res, &d).await?;
+            // The model it teaches is the one its newest run made, if the
+            // forecast doesn't name it yet.
+            if res.history_model_id.is_empty() {
+                if let Some(u) = res.version_uses.iter().find(|u| u.kind == "model") {
+                    res.history_model_id = u.id.clone();
+                    res.history_model_name = u.name.clone();
+                }
+            }
+        } else if origin == ORIGIN_FORECAST {
+            sources::made_from_queries(&db, p, &mut res, &usage.uses).await?;
+        }
         if d.kind == archs::TABLE {
             if let Some(b) = self.read(&d.id) {
                 res.sample = sample(&b, 5)
@@ -257,9 +272,9 @@ impl Datasets {
         Ok(res)
     }
 
-    /// Go's `ListDatasetRows`: a page of a table's rows, or the start of a
-    /// text. Photos and sounds have none. Rows picked by a finding, and a
-    /// photo table's, are paged by the Go server.
+    /// Go's `ListDatasetRows`: a page of a table's rows, or of those a
+    /// finding picks, or the start of a text. Photos and sounds have none.
+    /// A photo table's rows are paged by the Go server.
     async fn list_dataset_rows(
         &self,
         ctx: Ctx,
@@ -286,12 +301,6 @@ impl Datasets {
             }
             _ => return Ok(res), // photos and sounds have no rows to show
         }
-        if req.r#match.as_ref().is_some_and(|m| !m.finding.is_empty()) {
-            return Err(pass_to_go(
-                &ctx,
-                "Rows picked by a finding aren't served here yet.",
-            ));
-        }
         let Some(b) = self.read(&d.id) else {
             return Err(Error::new(
                 Code::NOT_FOUND,
@@ -304,7 +313,10 @@ impl Datasets {
             res.text_cut = cut;
             return Ok(res);
         }
-        let (header, rows, total) = page(&b, offset, limit);
+        let (header, rows, total) = match req.r#match.as_ref().filter(|m| !m.finding.is_empty()) {
+            Some(m) => fixes::matched_rows(&b, m, offset, limit)?,
+            None => page(&b, offset, limit),
+        };
         res.columns = header;
         res.total = i64::try_from(total).unwrap_or(i64::MAX);
         res.rows = rows.into_iter().map(|values| pb::Row { values }).collect();
@@ -423,7 +435,7 @@ impl Datasets {
     }
 
     /// Go's `ReadDataset`: a table's CSV, else a photo ZIP.
-    fn read(&self, id: &str) -> Option<Vec<u8>> {
+    pub(super) fn read(&self, id: &str) -> Option<Vec<u8>> {
         let dir = PathBuf::from(&self.data).join("datasets");
         std::fs::read(dir.join(format!("{id}.csv")))
             .or_else(|_| std::fs::read(dir.join(format!("{id}.zip"))))
@@ -451,7 +463,11 @@ fn sample(b: &[u8], n: usize) -> Vec<Vec<String>> {
 /// Go's `training.Page`: the header and the rows from offset, at most
 /// limit of them, each cell trimmed, and how many rows there are; a
 /// broken record is skipped.
-fn page(b: &[u8], offset: usize, limit: usize) -> (Vec<String>, Vec<Vec<String>>, usize) {
+pub(super) fn page(
+    b: &[u8],
+    offset: usize,
+    limit: usize,
+) -> (Vec<String>, Vec<Vec<String>>, usize) {
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;
     let mut header: Option<Vec<String>> = None;
@@ -460,7 +476,7 @@ fn page(b: &[u8], offset: usize, limit: usize) -> (Vec<String>, Vec<Vec<String>>
     loop {
         let rec = match r.read() {
             csv::Read::Record(rec) => rec,
-            csv::Read::Broken => continue,
+            csv::Read::Broken(_) => continue,
             csv::Read::End => break,
         };
         let rec: Vec<String> = rec.into_iter().map(|c| c.trim().to_owned()).collect();
@@ -624,13 +640,13 @@ pub fn paths(svc: &grpcx::Service<DatasetService>) -> Vec<String> {
 /// The methods served here for some requests only (see
 /// [`crate::front::Front::partly`]).
 pub fn partly() -> Vec<String> {
-    ["GetDataset", "ListDatasetRows"]
+    ["GetDataset", "ListDatasetRows", "TestQuery"]
         .iter()
         .map(|m| format!("/{}/{m}", DatasetService::NAME))
         .collect()
 }
 
-fn endpoint<Req, Resp, F>(s: &Rc<Datasets>, f: F) -> Endpoint<Req, Resp>
+pub(super) fn endpoint<Req, Resp, F>(s: &Rc<Datasets>, f: F) -> Endpoint<Req, Resp>
 where
     Req: 'static,
     Resp: 'static,
@@ -641,7 +657,7 @@ where
     Endpoint::new(async move |ctx: Ctx, req: Req| f(&s, ctx, req).await)
 }
 
-fn caller(ctx: &Ctx) -> Result<&Principal> {
+pub(super) fn caller(ctx: &Ctx) -> Result<&Principal> {
     auth::principal(ctx).ok_or_else(|| Error::new(Code::UNAUTHORIZED, "Sign in to continue."))
 }
 

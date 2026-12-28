@@ -389,11 +389,10 @@ Go server, listing and viewing uploads, a text dataset, rows from a
 PostgreSQL query, a training run's uses and a described model type gave
 the same answers.
 
-Three kinds of dataset are still viewed by the Go server, through
-`Front::partly`: the examples of a history (which read the history), one
-an order forecast made (which lists the queries it came from), and a photo
-table (whose rows are inside its ZIP). A photo table's rows, and rows
-picked by a data finding (Go's `cleanup.Rows`), are paged there too.
+A photo table is still viewed by the Go server, through `Front::partly`
+(its rows are inside its ZIP), and its rows are paged there too. The
+examples of a history, a dataset an order forecast made and rows picked by
+a data finding are served here now (see "Datasets: the rest" below).
 
 `ListDatasetRows` pages a table's rows as `training.Page` does, skipping
 a broken record, and gives a text dataset's first 20,000 bytes cut back to
@@ -406,6 +405,60 @@ checkpoint folders, and a `dataset.delete` event in the audit log.
 Side by side with the Go server, 18 calls paging tables and texts and
 deleting datasets with and without their runs gave the same answers.
 Every other `DatasetService` call is passed to the Go server.
+
+### Datasets: the rest
+
+Served here besides the calls above: `FixDataset`, `TestQuery`,
+`ListModelData`, `GetDataset` for a history's examples and a dataset an
+order forecast made, and `ListDatasetRows` for the rows a data finding
+picks.
+
+- `FixDataset` (`datasets/fixes.rs`) is internal/api's datafixes.go: the
+  same checks and messages, the fixes made by a port of package cleanup
+  (`datasets/cleanup.rs`) on the rows as they came (`<id>.before-fixes.csv`
+  when the dataset has fixes, else `<id>.csv`), the table read again by a
+  port of `training.ParseTable` and `Describe` (`datasets/table.rs`, with
+  package leak), both files written as `writeFileAtomic` writes them (a
+  `.upload-` file beside, synced, renamed; mode 0600), the row updated
+  through stormbreaker as `RenewDataset` updates it, and a `dataset.fix`
+  audit event. As in Go, a table whose file is missing answers Internal.
+- `ListDatasetRows` with a match is Go's `matchedRows` and `cleanup.Rows`;
+  "today" for a date in the future is the day in Go's `time.Local` (the
+  zone in `$TZ`, else `/etc/localtime`), read from the zone file.
+- `TestQuery` and `ListModelData` (`datasets/sources.rs`) read a saved
+  connection through `connections/` and run the query with its PostgreSQL
+  and MySQL readers. SQLite, web API and other sources still go to the Go
+  server through `Front::partly`.
+- `GetDataset` names a history's model and its log queries, or the
+  queries of the order forecast that saved a dataset, as Go's
+  `historyOfDataset` and `madeFromQueries` do.
+
+The table reading is checked against the Go code's own answers:
+`testdata/tables.json`, written by a temporary Go program, holds Go's
+reading of 389 dates in five styles, 501 number cells, 317 tables (91 of
+them refused; columns, features, profile, encoded rows and the rest
+compared, the encoded rows by hash), 264 sets of fixes (checks, fixed CSV
+and counts) and 528 finding picks; the unit tests check every one. Go's
+encoding/csv is ported whole (`csv.rs`: errors, `FieldsPerRecord`,
+`LazyQuotes`, the writer), as are the parts of Go's `time.Parse` and
+`strconv.ParseFloat` the tables need (`datasets/gotime.rs`, `dates.rs`,
+`schema.rs`) and Go's Unicode letter and digit tables
+(`datasets/unicode.rs`). serde_json reads numbers with `float_roundtrip`,
+so a column's numbers read from the database come back as Go wrote them.
+
+Side by side with the Go server (`cmp_datasets.py`), 74 calls gave the
+same answers but one: 33 fixes and their refusals (with the files they
+left on disk and the audit events), 13 finding picks, 18 test queries,
+model data as admin, editor and viewer, and histories and forecasts. The
+one difference is the driver's own words when a database can't be
+reached ("dial tcp 127.0.0.1:1: connect: connection refused" against
+"Connection refused (os error 111)"), which come from the database
+drivers, as for `TestConnection`.
+
+Still answered by the Go server, and why:
+
+- `RenewExamples` and `TeachCheckedAnswers`: they start training (the Go
+  ML engine) and take a lock the Go server keeps in memory.
 
 ### Known gaps upstream
 
