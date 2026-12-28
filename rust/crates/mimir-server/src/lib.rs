@@ -16,6 +16,8 @@ pub mod limiter;
 pub mod password;
 pub mod proxies;
 pub mod secret;
+pub mod templates;
+pub mod text;
 pub mod totp;
 pub mod ui;
 pub mod upstream;

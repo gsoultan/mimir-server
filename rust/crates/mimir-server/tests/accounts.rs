@@ -31,6 +31,7 @@ use mimir_server::front::Front;
 use mimir_server::health;
 use mimir_server::proxies::Proxies;
 use mimir_server::secret::SecretBox;
+use mimir_server::templates::{self, service::Templates};
 use mimir_server::ui::Ui;
 use mimir_server::webhooks::{self, service::Webhooks};
 use mimir_server::{password, totp};
@@ -79,9 +80,11 @@ fn server(url: String) -> Running {
                 false,
             )
             .service(&guard);
+            let templates = Templates::new(db.clone(), accounts.recorder()).service(&guard);
             let accounts = accounts.services(&guard);
             let mut served = accounts.paths();
             served.extend(webhooks::service::paths(&hooks));
+            served.extend(templates::service::paths(&templates));
             let local = Routes::new()
                 .add_service(accounts.auth)
                 .add_service(accounts.users)
@@ -90,6 +93,7 @@ fn server(url: String) -> Running {
                 .add_service(accounts.teams)
                 .add_service(accounts.settings)
                 .add_service(hooks)
+                .add_service(templates)
                 .fallback(health::router(db, None));
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
             serve_on(listener, front, Config::default(), Some(handle))
@@ -1597,6 +1601,219 @@ fn users_come_and_go_as_go_tells_of_it() {
         .filter(tables::Webhook::ID.eq(hook))
         .delete(&db)
         .unwrap();
+    tables::User::query()
+        .filter(tables::User::TEAM_ID.eq(Some(home.id.clone())))
+        .delete(&db)
+        .unwrap();
+    tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .delete(&db)
+        .unwrap();
+    home.delete(&db).unwrap();
+}
+
+#[test]
+fn templates_as_go_keeps_them() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("Tpl {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let admin = user(&db, &home.id, &format!("adm-{suffix}@example.com"), 3, "");
+    let ed = user(&db, &home.id, &format!("ed-{suffix}@example.com"), 2, "");
+    let ed2 = user(&db, &home.id, &format!("ed2-{suffix}@example.com"), 2, "");
+    let (_, admin_cookie) = session(&db, &admin);
+    let (_, ed_cookie) = session(&db, &ed);
+    let (_, ed2_cookie) = session(&db, &ed2);
+    let rust = server(url);
+    let a = rust.addr;
+    let as_admin = [("cookie", admin_cookie.as_str()), ("user-agent", CHROME)];
+    let as_ed = [("cookie", ed_cookie.as_str()), ("user-agent", CHROME)];
+    let as_ed2 = [("cookie", ed2_cookie.as_str()), ("user-agent", CHROME)];
+
+    // The catalog, as the Go server lists it.
+    let (status, body) = call(a, "TemplateService/ListTemplates", "{}", &as_ed);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""categories":[{"id":""#), "{body}");
+    assert!(!body.contains(r#""team":true"#), "{body}");
+
+    let good = r#"{"name":" Churn ","question":"Will they leave?","kind":"yes_no","columns":[{"name":"Months","kind":"number","examples":[" 3 ",""]},{"name":"Note","kind":"text","optional":true},{"name":"Left","kind":"whatever","meaning":"They left","optional":true}],"tips":[" ask "," "]"#;
+    for (input, want) in [
+        (r#"{}"#.to_owned(), "Fill in the template."),
+        (
+            r#"{"template":{"name":" "}}"#.to_owned(),
+            "Write a name.",
+        ),
+        (
+            r#"{"template":{"name":"x","question":"q","kind":"rank"}}"#.to_owned(),
+            "Pick what the answer is: yes or no, a group, or a number.",
+        ),
+        (
+            r#"{"template":{"name":"x","question":"q","kind":"number","columns":[{"name":"a"}]}}"#.to_owned(),
+            "Add at least two columns: one the model reads and the answer.",
+        ),
+        (
+            r#"{"template":{"name":"x","question":"q","kind":"number","columns":[{"name":"--","kind":"number"},{"name":"b"}]}}"#.to_owned(),
+            r#"Column \"--\" needs a letter or digit in its name."#,
+        ),
+        (
+            r#"{"template":{"name":"x","question":"q","kind":"number","columns":[{"name":"A b","kind":"number"},{"name":"ab"}]}}"#.to_owned(),
+            r#"Two columns are called \"ab\". Give each column its own name."#,
+        ),
+        (
+            r#"{"template":{"name":"x","question":"q","kind":"number","columns":[{"name":"a","kind":"photo"},{"name":"b"}]}}"#.to_owned(),
+            r#"Pick the kind of value for column \"a\"."#,
+        ),
+        (
+            r#"{"template":{"name":"x","question":"q","kind":"number","rowsMin":"5","columns":[{"name":"a","kind":"number"},{"name":"b"}]}}"#.to_owned(),
+            "Rows to start should be between 10 and 10000000.",
+        ),
+    ] {
+        let (status, body) = call(a, "TemplateService/CreateTemplate", &input, &as_ed);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{input}: {body}");
+        assert!(body.contains(want), "{input}: {body}");
+    }
+
+    // Made by an editor.
+    let (status, body) = call(
+        a,
+        "TemplateService/CreateTemplate",
+        &format!(r#"{{"template":{good}}}}}"#),
+        &as_ed,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for want in [
+        r#""name":"Churn""#,
+        r#""category":"team""#,
+        r#""data":"text""#,
+        r#""predicts":"They left""#,
+        r#""rowsMin":"500""#,
+        r#""rowsGood":"2500""#,
+        r#""rowsGreat":"10000""#,
+        r#""tips":["ask"]"#,
+        r#"{"name":"Months","kind":"number","examples":["3"]}"#,
+        r#"{"name":"Note","kind":"text","optional":true}"#,
+        r#"{"name":"Left","kind":"yesno","meaning":"They left"}"#,
+        r#""architecture":"text-mlp""#,
+        r#""team":true"#,
+        r#""mine":true"#,
+        r#""canEdit":true"#,
+    ] {
+        assert!(body.contains(want), "no {want} in {body}");
+    }
+    let tid = field(&body, "id").to_owned();
+    let (status, body) = call(
+        a,
+        "TemplateService/CreateTemplate",
+        &format!(r#"{{"template":{good}}}}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains(r#"Your team already has a template called \"Churn\". Pick another name."#),
+        "{body}"
+    );
+
+    // Another editor sees it and can't change it; an admin can.
+    let (status, body) = call(a, "TemplateService/ListTemplates", "{}", &as_ed2);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!(r#""id":"{tid}""#)), "{body}");
+    assert!(
+        body.contains(&format!(r#""madeBy":"ed-{suffix}""#)),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "TemplateService/DeleteTemplate",
+        &format!(r#"{{"id":"{tid}"}}"#),
+        &as_ed2,
+    );
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(
+        body.contains("Only the person who made this template, or an admin, can change it."),
+        "{body}"
+    );
+    let private = good.replace(" Churn ", "Churn 2") + r#","private":true"#;
+    let (status, body) = call(
+        a,
+        "TemplateService/UpdateTemplate",
+        &format!(r#"{{"id":"{tid}","template":{private}}}}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""name":"Churn 2""#), "{body}");
+    assert!(body.contains(r#""private":true"#), "{body}");
+    assert!(!body.contains(r#""mine":true"#), "{body}");
+    assert!(
+        body.contains(&format!(r#""madeBy":"ed-{suffix}""#)),
+        "{body}"
+    );
+
+    // Private now: only its maker sees it.
+    let (_, body) = call(a, "TemplateService/ListTemplates", "{}", &as_ed2);
+    assert!(!body.contains(&tid), "{body}");
+    let (_, body) = call(a, "TemplateService/ListTemplates", "{}", &as_ed);
+    assert!(body.contains(&tid), "{body}");
+
+    // The catalog's own can't be changed.
+    let (_, body) = call(a, "TemplateService/ListTemplates", "{}", &as_ed);
+    // The last in the list is the catalog's.
+    let last = body.rfind(r#"{"id":""#).unwrap();
+    let builtin = field(&body[last..], "id").to_owned();
+    let (status, body) = call(
+        a,
+        "TemplateService/DeleteTemplate",
+        &format!(r#"{{"id":"{builtin}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(
+        body.contains("Templates that come with mimir can't be changed. Make a copy instead."),
+        "{body}"
+    );
+
+    let (status, body) = call(
+        a,
+        "TemplateService/DeleteTemplate",
+        &format!(r#"{{"id":"{tid}"}}"#),
+        &as_ed,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(
+        a,
+        "TemplateService/DeleteTemplate",
+        &format!(r#"{{"id":"{tid}"}}"#),
+        &as_ed,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains("No such template."), "{body}");
+
+    let got: Vec<(String, String)> = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .all(&db)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.action, e.target))
+        .collect();
+    for want in [
+        ("template.create", "Churn"),
+        ("template.update", "Churn 2"),
+        ("template.delete", "Churn 2"),
+    ] {
+        assert!(
+            got.iter().any(|g| (g.0.as_str(), g.1.as_str()) == want),
+            "no {want:?} in {got:?}"
+        );
+    }
+
     tables::User::query()
         .filter(tables::User::TEAM_ID.eq(Some(home.id.clone())))
         .delete(&db)

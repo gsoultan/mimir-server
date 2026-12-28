@@ -27,6 +27,8 @@ getrandom.workspace = true
 base64.workspace = true
 uuid.workspace = true
 chrono.workspace = true
+# Template bodies, kept as JSON as the Go server keeps them.
+serde_json = "1"
 
 [lints]
 workspace = true

@@ -73,7 +73,10 @@ working.
    of `SettingsService`, the two-step policy (`UpdateSecurity`).
 5. **Data** (in progress). Datasets, saved connections (external databases
    through dbio's drivers), templates, webhooks, documents and media.
-   Served here so far: every `WebhookService` call; see "Webhooks" below.
+   Served here so far: every `WebhookService` call (see "Webhooks" below),
+   and of `TemplateService` the catalog and the templates teams make
+   (`ListTemplates`, `CreateTemplate`, `UpdateTemplate`, `DeleteTemplate`;
+   see "Templates" below).
 6. **Models and predictions.** `ModelService` and `PredictService`, on mimir's
    Rust engine. Waits on the ferrostat switch reaching the model types
    mimir-server serves.
@@ -240,6 +243,24 @@ deliveries, a test event and sending one again. `CreateUser` and
 Checked against the Go server call for call (45 calls), with Go's
 dispatcher delivering what each server queued: the same answers, and the
 same payloads at the receiver.
+
+### Templates
+
+The catalog is the Go server's own `internal/templates/catalog.json`, built
+into the Rust server from its place in the Go tree, so both list the same
+templates in the same order; it moves into `rust/` when the Go code goes.
+A team's templates are kept in `user_templates` as the Go server keeps
+them.
+
+Two calls stay with the Go server for now: `GetTemplateExample` makes
+example data with the Go server's generators, and `DraftTemplate` reads a
+trained model, which moves in stage 6.
+
+Checked against the Go server, 29 calls on each: the list, each refusal
+and its message, a name already taken, a private template, and a
+template made here then opened by the Go server (`GetTemplateExample`).
+All 29 answers matched. Deleting one of the catalog's templates is refused
+on both, with the same message.
 
 ### Known gaps upstream
 

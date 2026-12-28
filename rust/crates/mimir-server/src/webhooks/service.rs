@@ -21,6 +21,7 @@ use crate::auth::{self, internal, Guard, Principal};
 use crate::db::Database;
 use crate::password;
 use crate::secret::SecretBox;
+use crate::text::go_quote;
 
 kakarot::grpc_service!(pub WebhookService = "mimir.v1.WebhookService");
 
@@ -318,24 +319,6 @@ fn invalid(msg: &str) -> Error {
     Error::new(Code::INVALID, msg.to_owned())
 }
 
-/// A string as Go's `%q` writes it, for the printable text a person types.
-fn go_quote(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => out.push_str(&format!("\\x{:02x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 /// The paths of the methods served, for the front.
 pub fn paths(svc: &grpcx::Service<WebhookService>) -> Vec<String> {
     svc.methods()
@@ -376,16 +359,5 @@ fn delivery_proto(d: &Delivery) -> pb::Delivery {
         last_attempt_time: d.last_attempt.map(timestamp),
         next_attempt_time: d.next_attempt.map(timestamp),
         payload: d.payload.clone(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn quotes_as_go_does() {
-        assert_eq!(go_quote("a\"b\\c\n"), r#""a\"b\\c\n""#);
-        assert_eq!(go_quote("x\u{1}"), r#""x\x01""#);
     }
 }
