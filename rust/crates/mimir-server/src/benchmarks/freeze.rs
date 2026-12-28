@@ -19,8 +19,8 @@ pub const MAX_ROWS: usize = 10000;
 pub enum Refused {
     /// A message for people, as Go words it after "training: bad table: ".
     Bad(String),
-    /// The table doesn't read cleanly here (a broken record, or bytes that
-    /// aren't UTF-8): the Go server words that, so it answers.
+    /// The table has bytes that aren't UTF-8, which Go keeps as they are:
+    /// the Go server answers.
     Unread,
 }
 
@@ -108,8 +108,9 @@ impl Pcg {
     }
 }
 
-/// Go's `readRecords`: the header, trimmed, and the rows.
-fn read_records(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), Refused> {
+/// Go's `readRecords`: the header, trimmed, and the rows. A broken record
+/// is refused with encoding/csv's words for it.
+pub fn read_records(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), Refused> {
     if std::str::from_utf8(b).is_err() {
         return Err(Refused::Unread);
     }
@@ -117,17 +118,17 @@ fn read_records(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), Refused> {
     r.trim_leading_space = true;
     let header = match r.read() {
         csv::Read::End => return Err(Refused::Bad("the table is empty".to_owned())),
-        csv::Read::Broken(_) => return Err(Refused::Unread),
+        csv::Read::Broken(e) => return Err(Refused::Bad(e.to_string())),
         csv::Read::Record(h) => h
             .into_iter()
-            .map(|c| c.trim_start_matches('\u{feff}').trim().to_owned())
+            .map(|c| c.strip_prefix('\u{feff}').unwrap_or(&c).trim().to_owned())
             .collect(),
     };
     let mut rows = Vec::new();
     loop {
         match r.read() {
             csv::Read::End => return Ok((header, rows)),
-            csv::Read::Broken(_) => return Err(Refused::Unread),
+            csv::Read::Broken(e) => return Err(Refused::Bad(e.to_string())),
             csv::Read::Record(row) => rows.push(row),
         }
     }
@@ -281,9 +282,19 @@ mod tests {
                 "keeping 1 rows aside leaves too few to learn from".into()
             ))
         );
+        // encoding/csv's words, from Go 1.27.
         assert_eq!(
             freeze(b"a\n\"x\"y\n1\n2\n3\n", 0.2, 1, MAX_ROWS),
-            Err(Refused::Unread)
+            Err(Refused::Bad(
+                "parse error on line 2, column 3: extraneous or missing \" in quoted-field".into()
+            ))
         );
+        assert_eq!(
+            freeze(b"a,b\n1,x\"y\n", 0.2, 1, MAX_ROWS),
+            Err(Refused::Bad(
+                "parse error on line 2, column 4: bare \" in non-quoted-field".into()
+            ))
+        );
+        assert_eq!(freeze(b"a\n\xff\n", 0.2, 1, MAX_ROWS), Err(Refused::Unread));
     }
 }

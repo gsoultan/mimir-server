@@ -627,10 +627,9 @@ database go out as Go's `reportProto` and `fillBases` give them
 (`benchmarks/report.rs`); serde_json reads numbers with `float_roundtrip`
 so a stored score keeps its last digit, as Go's encoding/json keeps it.
 `GetBenchmark` lists the team's models that could take the test, as
-Go's `fits` decides. Two calls stay with the Go server:
-`ScoreModels` runs models on the rows in Go's ML engine, and a benchmark
-made from uploaded rows (`csv`) goes there through `Front::partly`
-because it is cleaned by Go's `tidy` package.
+Go's `fits` decides. `ScoreModels` stays with the Go server: it runs
+models on the rows in Go's ML engine. A benchmark made from uploaded rows
+is made here too (see "Checking solutions" below).
 
 `ListScorings`, `GetScoring` (with the first ten rows of the results),
 `SetScoringRepeat` and `DeleteScoring` are served here (`scorings/`). The
@@ -675,9 +674,7 @@ answer rows with the models in Go's ML engine. `CreateSolution`,
 `UpdateSolution`, `RunSolution` and `StartSolutionRun` queue a run and
 wake Go's solver loop in memory (`KickSolutions`); from here a run would
 wait for the loop's next 30-second tick. `CancelSolution` stops a run Go
-is running. `CheckSolution` needs no model or memory, but it reads rows
-from uploads, Excel workbooks, datasets and queries and checks them with
-Go's step planner (`planSolution`), which is not ported yet.
+is running. `CheckSolution` is served here (see below).
 
 Side by side with the Go server (`cmp_solutions.py`), 74 calls over
 solutions from an upload, a dataset, lists, another solution and groups
@@ -685,6 +682,85 @@ solutions from an upload, a dataset, lists, another solution and groups
 read through both servers, gave the same answers, except that ten
 `LookupSolution` answers list each row's `fields` in another order (see
 below).
+
+### Checking solutions, and benchmarks from uploads
+
+`CheckSolution` is served here (`solutions/check.rs`), through
+`Front::partly`. Rows are read as Go's `requestRows` reads them: an
+upload (CSV, or the first sheet of an Excel workbook), a dataset, a query
+on a saved PostgreSQL or MySQL connection (through `connections/fetch.rs`)
+or the rows a solution keeps. What each column holds is Go's
+`profileColumns` (api's own solutioncolumns.go, not internal/profile),
+ported in `check.rs`. Models, solutions and order forecasts are fitted to
+the rows with a port of Go's step planner (`planSolution`, in
+`solutions/plan.rs`), its conditions (`cond.rs`, dates read with
+`datasets/gotime.rs`) and its math (`math.rs`). Checking a taught order
+forecast settles it as Go does (the models its teaching made, set on it,
+and the teaching noted in its proof).
+
+Passed to the Go server: rows and lists that aren't UTF-8; a web API,
+SQLite or a database reached through a worker; a query that runs past the
+time limit (Go says why); a plan that asks an order forecast's history or
+a details model's extractor (read from its weights); math longer than 2000
+nodes; and the Excel workbooks the port below leaves to Go.
+
+Excel workbooks are read by a port of what Go reads with excelize v2.11.1
+(`OpenReader`, `GetSheetList`, `Rows` on the first sheet and
+`Columns`), in `solutions/excel/`: a ZIP reader (stored and deflated
+entries, through kinetio-http's inflate; `zip.rs`), Go's `encoding/xml`
+decoder with its errors and name spaces (`xml.rs`), `xml.Unmarshal` into
+the excelize structs (`schema.rs`, driven by `tables.rs`, a table written
+by reflection from the excelize structs by a Go program), strconv's
+parsing and float formatting (`gostr.rs`) and excelize's row reader and
+cell formatting (`sheet.rs`). Error messages are Go's own, raw where Go
+returns them raw (`strconv.Atoi: parsing "x": invalid syntax`, `XML syntax
+error on line 1: ...`). Left to Go: number formats other than General and
+`@` (dates, percents, decimals), date cells, Strict Open XML, encodings
+other than UTF-8, element names that aren't ASCII, encrypted and older
+(.xls) files, ZIP64, and sheets or shared strings over 16 MiB. A table
+bigger than 64 MB is refused at the same row as Go refuses it (its
+`csv.Writer` buffering is counted). Checked against Go's own
+`workbookCSV` on 199 workbooks (openpyxl, xlsxwriter, LibreOffice and
+hand-made ZIPs with broken or odd XML in every part excelize reads):
+187 read the same, to the byte or the error, and 12 go to Go; none
+differ. `EXCEL_CORPUS=<folder> EXCEL_CORPUS_OUT=<file> cargo test -p
+mimir-server --lib -- --ignored corpus` writes the Rust side.
+
+Go's bugs kept: an Excel file with an empty or missing workbook part (or
+no package relationships) is "it isn't an Excel workbook", since
+excelize's `workbookReader` returns `io.EOF`; a cell's `s` attribute that
+isn't a number drops the cell's value. As in Go, shared strings are read
+with the first row, so a workbook whose first sheet is empty never
+reports broken ones.
+
+`CreateBenchmark` with uploaded rows is served here: the rows get commas
+between their cells and are put in plain form as the dataset's columns
+were written (Go's `training.Tidy`, with `tidy.Options{Query, Known}`;
+`datasets/tidy.rs`), then checked as Go's `testRows` checks them. A
+broken record, in the upload or in the table a benchmark is frozen from,
+is refused with encoding/csv's own words (`parse error on line 3, column
+4: bare " in non-quoted-field`). A table or upload with bytes that aren't
+UTF-8 still goes to the Go server through `Front::partly`, since Go keeps
+such bytes as they are.
+
+`tests/solvers.rs` checks both on a real database. Side by side with the
+Go server: `cmp_check.py`, 242 `CheckSolution` calls (CSV, datasets,
+queries, stored rows, parents, models, solutions, forecasts, refusals,
+permissions, and every workbook above), gave the same answers but for
+eight that differ in bytes only: five error messages where Go escapes
+`<`, `>` and `&`, and three where a number of 1e21 or more is written
+`1e21` and Go writes `1e+21` (see Known gaps upstream). Through the Rust
+server alone, 189 of the 201 Excel calls were answered here.
+`cmp_benchcsv.py`, 43 benchmark calls and files (semicolons, `sep=;`, a
+BOM, thousands dots, day-first and month-first dates, missing words for
+nothing, every refusal, an editor and a viewer, and the audit events),
+gave the same answers.
+
+What differs: in front of the Go server, a call served here in part
+(`CheckSolution`, `CreateBenchmark`) is read whole first, up to 16 MiB
+(`front.rs`), so that it can still go to Go. Go's `SolutionService` takes
+up to 256 MiB and reads uploads up to 64 MB, so an upload between 16 MiB
+and 64 MB is refused here with 413 where Go reads it.
 
 ### Models and training runs
 
@@ -1003,6 +1079,8 @@ Still answered by the Go server, and why:
   (`pg_database_size`), so `GetDatabaseInfo` stays with the Go server.
 - kinetio-http writes a Connect error's message without escaping `<`, `>`
   and `&`, where connect-go (Go's `encoding/json`) escapes them.
+- kinetio-http writes a double of 1e21 or more as `1e21`, where Go's
+  protojson writes `1e+21` (the same number once read).
 - kinetio-http generates proto map fields as `HashMap` and writes them in
   its order, where Go's protojson sorts the keys: the same object, with its
   keys in another order (`SolutionInput.fields` in `LookupSolution`,

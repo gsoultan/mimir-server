@@ -6,10 +6,11 @@
 
 //! `BenchmarkService`, answered as internal/api's benchmarks.go answers
 //! it: listing benchmarks, viewing one with its leaderboard, freezing a new
-//! one from a table dataset, and deleting one. Scoring models
-//! (`ScoreModels`) runs them in the Go server's engine and stays there, and
-//! a benchmark made from uploaded rows is made there too, since its rows
-//! are put in plain form by the Go server's tidy package.
+//! one from a table dataset or from uploaded rows (put in plain form as
+//! the dataset's columns are written, internal/tidy), and deleting one.
+//! Scoring models (`ScoreModels`) runs them in the Go server's engine and
+//! stays there. A table or upload with bytes that aren't UTF-8 is made by
+//! the Go server, which keeps such bytes as they are.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -195,12 +196,6 @@ impl Benchmarks {
         req: pb::CreateBenchmarkRequest,
     ) -> Result<pb::CreateBenchmarkResponse> {
         let p = caller(&ctx)?;
-        if !req.csv.is_empty() {
-            return Err(pass_to_go(
-                &ctx,
-                "A benchmark from uploaded rows isn't made here yet.",
-            ));
-        }
         let name = clean_name("benchmark", &req.name)?;
         let desc = req.description.trim();
         if desc.chars().count() > MAX_DESCRIPTION {
@@ -224,19 +219,25 @@ impl Benchmarks {
             )));
         }
         let table = self.read_dataset(&d.id)?;
-        let mut share = req.share;
-        if share == 0.0 {
-            share = DEFAULT_SHARE;
-        }
-        if share < 0.05 || share > 0.5 {
-            return Err(invalid("Keep between 5% and 50% of the rows aside."));
-        }
-        let seed = freeze::fnv64a(&format!("{}{name}", d.id));
-        let (rows, n) = match freeze::freeze(&table, share, seed, freeze::MAX_ROWS) {
-            Ok(v) => v,
-            Err(Refused::Bad(why)) => return Err(invalid(why)),
-            Err(Refused::Unread) => {
-                return Err(pass_to_go(&ctx, "This table is read by the Go server."));
+        let unread = || pass_to_go(&ctx, "This table is read by the Go server.");
+        let (rows, n) = if !req.csv.is_empty() {
+            if std::str::from_utf8(&req.csv).is_err() || std::str::from_utf8(&table).is_err() {
+                return Err(unread());
+            }
+            test_rows(plain_rows(&req.csv, &d), &table, &d.target).map_err(invalid)?
+        } else {
+            let mut share = req.share;
+            if share == 0.0 {
+                share = DEFAULT_SHARE;
+            }
+            if share < 0.05 || share > 0.5 {
+                return Err(invalid("Keep between 5% and 50% of the rows aside."));
+            }
+            let seed = freeze::fnv64a(&format!("{}{name}", d.id));
+            match freeze::freeze(&table, share, seed, freeze::MAX_ROWS) {
+                Ok(v) => v,
+                Err(Refused::Bad(why)) => return Err(invalid(why)),
+                Err(Refused::Unread) => return Err(unread()),
             }
         };
         let kind = if d.number_target { NUMBER } else { "class" };
@@ -473,6 +474,89 @@ pub fn paths(svc: &grpcx::Service<BenchmarkService>) -> Vec<String> {
         .into_iter()
         .map(|m| format!("/{}/{m}", BenchmarkService::NAME))
         .collect()
+}
+
+/// Go's `plainRows`: uploaded test rows with commas between their cells,
+/// put in plain form as the dataset's columns are written
+/// (`training.Tidy`).
+fn plain_rows(up: &[u8], d: &tables::Dataset) -> Vec<u8> {
+    use crate::datasets::{schema::Column, tidy};
+    let b = tidy::commas(up);
+    let cols: Vec<Column> = d
+        .columns
+        .as_array()
+        .map(|a| a.iter().map(Column::from_json).collect())
+        .unwrap_or_default();
+    if !cols.iter().any(|c| !c.reads.is_empty()) {
+        return b;
+    }
+    let query = !d.driver.is_empty() && d.driver != "s3";
+    tidy::read(&b, query, &cols).csv
+}
+
+/// Go's `testRows`: uploaded test rows checked against the table they
+/// test (the same columns, with the answer column, and at most the row
+/// limit), and how many rows they hold.
+fn test_rows(
+    up: Vec<u8>,
+    table: &[u8],
+    target: &str,
+) -> std::result::Result<(Vec<u8>, usize), String> {
+    fn reader(b: &[u8]) -> csv::Reader<'_> {
+        let mut r = csv::Reader::new(b);
+        r.trim_leading_space = true;
+        r
+    }
+    fn header(r: &mut csv::Reader<'_>) -> Option<Vec<String>> {
+        let csv::Read::Record(h) = r.read() else {
+            return None;
+        };
+        Some(
+            h.into_iter()
+                .map(|c| c.strip_prefix('\u{feff}').unwrap_or(&c).trim().to_owned())
+                .collect(),
+        )
+    }
+    let want = header(&mut reader(table)).ok_or_else(|| "the dataset can't be read".to_owned())?;
+    let mut r = reader(&up);
+    let got =
+        header(&mut r).ok_or_else(|| "the test rows aren't a CSV with a header".to_owned())?;
+    let mut target = target.to_owned();
+    if target.is_empty() {
+        if let Some(last) = want.last() {
+            target = last.clone();
+        }
+    }
+    if !got.contains(&target) {
+        return Err(format!(
+            "the test rows need the answer column {}",
+            go_quote(&target)
+        ));
+    }
+    if let Some(c) = want.iter().find(|c| !got.contains(c)) {
+        return Err(format!(
+            "the test rows need the dataset's {} column",
+            go_quote(c)
+        ));
+    }
+    let mut n = 0;
+    loop {
+        match r.read() {
+            csv::Read::Record(_) => n += 1,
+            csv::Read::End => break,
+            csv::Read::Broken(e) => return Err(format!("the test rows can't be read: {e}")),
+        }
+    }
+    if n == 0 {
+        return Err("the test has no rows".to_owned());
+    }
+    if n > freeze::MAX_ROWS {
+        return Err(format!(
+            "a test holds at most {} rows; this has {n}",
+            freeze::MAX_ROWS
+        ));
+    }
+    Ok((up, n))
 }
 
 /// The methods served here for some requests only (see

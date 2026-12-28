@@ -702,7 +702,11 @@ impl Visits {
 
     /// Go's `settleForecast`: the models of a finished teaching put in
     /// use, once every run it needs made one.
-    async fn settle(&self, db: &AsyncPgDb, mut fc: tables::VisitForecast) -> tables::VisitForecast {
+    pub(crate) async fn settle(
+        &self,
+        db: &AsyncPgDb,
+        mut fc: tables::VisitForecast,
+    ) -> tables::VisitForecast {
         let (c, a) = self.forecast_jobs(db, &fc).await;
         let (need_c, need_a) = needs(&fc);
         if teaching_status(&fc, &c, &a) != store::JOB_SUCCEEDED
@@ -1025,13 +1029,13 @@ fn needs(fc: &tables::VisitForecast) -> (bool, bool) {
 }
 
 /// Go's `VisitForecast.Ready`.
-fn ready(fc: &tables::VisitForecast) -> bool {
+pub(crate) fn ready(fc: &tables::VisitForecast) -> bool {
     let (c, a) = needs(fc);
     (!c || !fc.chance_model_id.is_empty()) && (!a || !fc.amount_model_id.is_empty())
 }
 
 /// Go's `VisitForecast.FromHistory`: a spec longer than "{}" as kept.
-pub(super) fn from_history(fc: &tables::VisitForecast) -> bool {
+pub(crate) fn from_history(fc: &tables::VisitForecast) -> bool {
     match &fc.spec {
         Value::Object(o) => !o.is_empty(),
         Value::Array(a) => !a.is_empty(),
