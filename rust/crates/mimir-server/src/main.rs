@@ -15,6 +15,7 @@ use mimir_server::auth::Guard;
 use mimir_server::benchmarks::{self, service::Benchmarks};
 use mimir_server::connections::{self, service::Connections};
 use mimir_server::datasets::{self, service::Datasets};
+use mimir_server::models::{self, Models};
 use mimir_server::scorings::{self, service::Scorings};
 use mimir_server::settings::{self, service::Settings};
 use mimir_server::solutions::{self, service::Solutions};
@@ -156,6 +157,10 @@ fn main() -> ExitCode {
             accounts.recorder(),
         )
         .service(&guard);
+        let trained = Models::new(db.clone(), data.clone(), accounts.recorder());
+        trained.add_dataset_calls(&sets);
+        let model_calls = trained.service(&guard);
+        let training = trained.training_service(&guard);
         let accounts = accounts.services(&guard);
         let signin = config.services(&guard, &accounts);
         let mut served = accounts.paths();
@@ -167,6 +172,8 @@ fn main() -> ExitCode {
         served.extend(benchmarks::service::paths(&benches));
         served.extend(scorings::service::paths(&scores));
         served.extend(solutions::service::paths(&sols));
+        served.extend(models::service::paths(&model_calls));
+        served.extend(models::jobs::paths(&training));
         let local = Routes::new()
             .add_service(health.clone())
             .add_service(accounts.auth)
@@ -183,6 +190,8 @@ fn main() -> ExitCode {
             .add_service(benches)
             .add_service(scores)
             .add_service(sols)
+            .add_service(model_calls)
+            .add_service(training)
             .fallback(health::router(db, upstream.clone()));
         front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies)
             .serving(served)
@@ -190,6 +199,7 @@ fn main() -> ExitCode {
             .partly(datasets::service::partly())
             .partly(settings::service::partly())
             .partly(benchmarks::service::partly())
+            .partly(models::service::partly())
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,

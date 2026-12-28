@@ -18,6 +18,7 @@ pub mod front;
 pub mod gourl;
 pub mod health;
 pub mod limiter;
+pub mod models;
 pub mod password;
 pub mod plain;
 pub mod proxies;

@@ -571,6 +571,56 @@ solutions from an upload, a dataset, lists, another solution and groups
 read through both servers, gave the same answers, except that ten
 `LookupSolution` answers list each row's `fields` in another order (see
 below).
+### Models and training runs
+
+Served here (`models/`), the calls that read and write rows and files
+only. Of `ModelService`: `ListArchitectures`, `ListModels`, `GetModel`,
+`UpdateModel`, `ListModelVersions`, `DeleteModelVersion`,
+`GetModelQuality`, `GetModelExample`, `StartModelTrial`, `GetModelTrial`,
+`SetNewVersionShare`, `SetModelCutoff`, `ListKnownAnswers`,
+`ListTestQuestions`, `SaveTestQuestion`, `DeleteTestQuestion`,
+`SetReviewBelow` and `SetRetrainOnAlert`. Of `TrainingService`: `ListJobs`,
+`GetJob`, `DeleteJob`, `SetRepeat`, `CompareJobs` and `GetStudy`. Of
+`DatasetService`: `ListExampleFiles` and `SetRenewal`, which answer with
+models (Go's `renew.go`). A model is answered as Go's `toProto` answers it
+(`models/proto.rs`, once for every call), runs as `jobToProto` with the
+whole run report; audit events, `model.updated` webhook events and files
+on disk (a model's first version kept beside its weights, a run's
+checkpoint folder removed with it) are Go's. The built-in model types are
+in `models/architectures.json`, written by the Go code from `arch.All()`
+with what `ListArchitectures` shows of each; write it again with
+`datasets/architectures.json`. Types people describe are read from the
+`architectures` table on each call.
+
+Passed to the Go server, because Go holds what they read or change in
+memory or they need its ML engine: `CreateModel` (converts weights),
+`DeleteModel`, `SetModelWorker` and `UseModelVersion` (its loaded-model
+cache, worker pool and trial state), `SaveArchitecture` and
+`DeleteArchitecture` (its registry of types), `GetDeviceModel` (reads the
+weights), `StopModelTrial` (its trial state), `SaveKnownAnswer` and
+`DeleteKnownAnswer` (its known-answer cache), `RunTestQuestions` and
+`CheckGroups` (they predict), `ListReviews` (it first flushes the answers
+Go queues in memory) and `TeachAgain`; of `TrainingService`, `CreateJob`,
+`QuickTest`, `StartStudy`, `ResumeJob` and `CancelJob` (the runner),
+`AdviseKind` (its profile and quick-test cache) and `EstimateJob` (its GPU
+fleet). `GetModelExample` passes a photo table's model to Go through
+`Front::partly`.
+
+What differs: Go keeps model rows for two seconds, so a change made here
+can take that long to show in Go's own calls (as with datasets); a webhook
+event written here waits for Go's next poll of the deliveries; proto maps
+(a test question's fields) come out of the Rust API types in any order,
+where Go's protojson sorts their keys; and a request enum number the
+proto doesn't name can't be read here.
+
+`tests/models.rs` checks the calls on rows written as Go writes them.
+Side by side with the Go server (two teams set up through it: table,
+number and PostgreSQL-query models, a pass that kept a second version,
+a study, answers with feedback, a known answer, a model from before
+versions were kept, a viewer limited to one model and an editor), 244
+calls covering every served method with its errors and permissions gave
+the same answers, audit events and webhook payloads, once times, ids, the
+time a pass took and map key order were set aside.
 
 ### Known gaps upstream
 
@@ -584,4 +634,5 @@ below).
 - kinetio-http generates proto map fields as `HashMap` and writes them in
   its order, where Go's protojson sorts the keys: the same object, with its
   keys in another order (`SolutionInput.fields` in `LookupSolution`,
-  `SolutionQuestion.matches` in a solution's steps).
+  `SolutionQuestion.matches` in a solution's steps, a test question's
+  `fields`).
