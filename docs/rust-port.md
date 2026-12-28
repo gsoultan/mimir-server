@@ -187,12 +187,15 @@ What stays with the Go server, and why:
 - First-run setup (`GetSetupState`, `CheckDatabase`, `Setup`) writes the
   Go server's configuration file and brings its database up while it
   runs; it moves with the switch in stage 8.
+  (A server that has its database now has these answered here; see
+  "Settings, sign-in and setup".)
 - The rest of `SettingsService`: the Go server keeps the training setting
   in memory (`UpdateTraining`, and `GetSettings`, which reports it), sends
   alerts, installs updates and counts usage. Each moves with what it
   configures: training in stage 7, alerts, limits, usage and updates in
   stage 8. The two-step policy is only read from the database, so it
-  moved now.
+  moved now. (Alerts, retention and the company's days off have moved
+  since; see "Settings, sign-in and setup".)
 
 What the writes need to know:
 
@@ -259,7 +262,8 @@ them.
 
 Two calls stay with the Go server for now: `GetTemplateExample` makes
 example data with the Go server's generators, and `DraftTemplate` reads a
-trained model, which moves in stage 6.
+trained model, which moves in stage 6. (`DraftTemplate` has moved since: it reads only
+the model's row; see "Settings, sign-in and setup".)
 
 Checked against the Go server, 29 calls on each: the list, each refusal
 and its message, a name already taken, a private template, and a
@@ -407,8 +411,100 @@ Side by side with the Go server, 18 calls paging tables and texts and
 deleting datasets with and without their runs gave the same answers.
 Every other `DatasetService` call is passed to the Go server.
 
+### Settings, sign-in and setup
+
+`settings/` serves the settings the Go server reads from the database each
+time it needs them, and leaves to it those it keeps in memory.
+
+Served here:
+
+- `SettingsService`: `UpdateAlerts`, `UpdateRetention`,
+  `GetCompanyDaysOff`, `UpdateCompanyDaysOff` (and `UpdateSecurity`, under
+  Accounts). The Go notifier reads the alert settings again for each alert
+  and its janitor reads the retention on each run, so a change made here
+  takes effect there as one made there does.
+- `SignInService`: `ListSignInOptions`, `ListSignInProviders`,
+  `SaveSignInProvider`, `DeleteSignInProvider`. The sign-in redirects
+  (`/auth/sso/`) stay with the Go server.
+- `AuthService`: `GetSetupState`, `CheckDatabase`, `Setup`, for a server
+  that has its database: the setup state, and the refusals once it is set
+  up.
+- `TemplateService/DraftTemplate` (`templates/draft.rs`): it reads the
+  model's row, its run and its dataset, never the weights.
+
+Settings are kept as Go keeps them: the same JSON byte for byte (field
+order, `omitempty`, `<`, `>` and `&` escaped), and the keys starting with
+`alerts.`, `cloud.` and `signin.` sealed with the server's key under
+`settings.value:<key>` (`settings/store.rs`, `settings/gojson.rs`). A
+change that reads a setting and writes it back (alerts, sign-in providers)
+holds the row with `SELECT ... FOR UPDATE` in a transaction, where Go
+holds a mutex; while both servers serve these calls, one change on each
+at the same moment can still lose one of the two.
+
+The company's days off are read with ports of Go's `encoding/csv` reader
+and writer, `time.Parse`, internal/plain, internal/schema's date checks,
+internal/tidy and forecast's `ReadDaysOff` (`settings/tidy.rs`,
+`settings/daysoff.rs`). Checked against the Go code itself on 1,261 cases
+(101 number cells and 66 date cells, each in five styles; 213 CSV reads with
+three separators, 71 whole lists through tidy and `ReadDaysOff`): all the
+same. A query is run through the saved connections' fetch (`connections/`)
+with Go's limit of 5,000 rows and its 5-minute timeout.
+
+Passed to the Go server through `Front::partly`:
+
+- `UpdateAlerts` with a to address that has a name, quotes or comments,
+  which Go's `mail.ParseAddress` reads.
+- `SaveSignInProvider` for a Google or OpenID Connect provider turned on:
+  the Go server fetches the issuer's discovery document and keeps it for
+  the redirects.
+- `UpdateCompanyDaysOff` with a file that isn't UTF-8, and both days-off
+  calls for a query through a connection the fetch here doesn't read
+  (SQLite, a worker).
+- `GetSetupState`, `CheckDatabase` and `Setup` on a server without a
+  database, and `Setup` that would make the first owner: the setup token
+  lives in the Go server's memory.
+
+What stays with the Go server, and why:
+
+- `GetSettings` and `UpdateTraining`: the training setting is atomics in
+  the Go server (`trainHere`, `groupWorkers`, `stopOnBadData`) that its
+  trainer reads, and `UpdateTraining` wakes the trainer.
+- `SendTestAlert`: it sends through the Go server's notifier, the sender
+  real alerts use.
+- `UpdateLimits` and `GetUsage`: the meter keeps the limits and the counts
+  not yet written in memory.
+- `GetAbout`, `GetUpdates`, `CheckForUpdates`, `InstallUpdate`,
+  `UpdateAutoUpdates`: the build, start time and worker pools of the
+  running process, and the updater, which keeps its state in memory.
+- `GetDatabaseInfo`: it asks PostgreSQL for the database's size
+  (`pg_database_size`), which stormbreaker's query builder can't say; see
+  "Known gaps upstream".
+- `TemplateService/GetTemplateExample` is not held back by memory or the
+  engine: it is a function of the template. It makes its files with Go's
+  `math/rand/v2` (PCG, seeded by the template id), `image/jpeg` and
+  `archive/zip`, and answering byte for byte needs ports of those; not
+  done yet.
+
+Side by side with the Go server (one team on each, the settings rows
+cleared between the runs): 194 calls on settings, sign-in, days off
+(uploads and PostgreSQL queries) and setup, then what the Go server reads
+back (`GetSettings`), the audit events and the rows stored; and 14
+`DraftTemplate` calls on models the Go server trained. Every answer reads
+the same; three error messages differ in their bytes only, as below.
+`tests/settings.rs` and `tests/draft_template.rs` cover them.
+
+Where they differ from the Go server: an error message with `<`, `>` or
+`&` (a quoted email address or domain, a model id) comes as those
+characters, where Go's `encoding/json` writes `\u003c`, `\u003e` and
+`\u0026`. The message is the same once read; kinetio-http writes the
+Connect error body.
+
 ### Known gaps upstream
 
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
   storm names it `uq_<table>_<column>`, and compares check expressions as
   written. The Rust models spell both the way PostgreSQL reports them.
+- stormbreaker's query builder can't ask for a database's size
+  (`pg_database_size`), so `GetDatabaseInfo` stays with the Go server.
+- kinetio-http writes a Connect error's message without escaping `<`, `>`
+  and `&`, where connect-go (Go's `encoding/json`) escapes them.
