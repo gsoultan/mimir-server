@@ -7,12 +7,14 @@
 //! Saved connections in the store: internal/store's connections.go, on
 //! stormbreaker's async API.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, DurationRound, Utc};
 use kakarot::Error;
 use mimir_store as tables;
+use stormbreaker::aio::{AsyncCrud, AsyncDatabase, AsyncTransaction};
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
+use super::conns::{settings_json, source};
 use super::Settings;
 use crate::auth::internal;
 use crate::secret::SecretBox;
@@ -183,4 +185,207 @@ pub async fn delete(db: &AsyncPgDb, id: &str) -> Result<Delete, Error> {
         .await
         .map_err(db_err("delete connection"))?;
     Ok(Delete::Done)
+}
+
+fn is_unique(e: &stormbreaker::Error) -> bool {
+    matches!(
+        e,
+        stormbreaker::Error::Constraint(c) if matches!(c.kind, stormbreaker::ConstraintKind::Unique)
+    )
+}
+
+fn now() -> DateTime<Utc> {
+    let t = Utc::now();
+    t.duration_trunc(chrono::Duration::milliseconds(1))
+        .unwrap_or(t)
+}
+
+/// What a write came to.
+pub enum Write {
+    Done(Box<Connection>),
+    /// The team has a connection by that name.
+    NameTaken,
+}
+
+/// A connection to save.
+pub struct New<'a> {
+    pub name: &'a str,
+    pub kind: &'a str,
+    pub settings: &'a Settings,
+    pub secret: &'a str,
+    pub team: &'a str,
+    pub created_by: &'a str,
+}
+
+/// Saves a connection, its secret sealed. Go's `CreateConnection`.
+pub async fn create(db: &AsyncPgDb, box_: &SecretBox, new: New<'_>) -> Result<Write, Error> {
+    let id = crate::accounts::store::new_id();
+    let team = if new.team.is_empty() {
+        crate::webhooks::store::DEFAULT_TEAM
+    } else {
+        new.team
+    };
+    let sealed = box_
+        .seal(new.secret, &format!("connections.secret:{id}"))
+        .map_err(|e| internal("seal connection secret", e))?;
+    let mut row = tables::Connection {
+        id,
+        create_time: now(),
+        name: new.name.to_owned(),
+        team_id: Some(team.to_owned()),
+        kind: new.kind.to_owned(),
+        settings: settings_json(new.settings),
+        secret: sealed,
+        check_time: None,
+        check_ok: false,
+        check_message: String::new(),
+        created_by: new.created_by.to_owned(),
+    };
+    match row.insert_async(db).await {
+        Ok(_) => {}
+        Err(e) if is_unique(&e) => return Ok(Write::NameTaken),
+        Err(e) => return Err(internal("insert connection", e)),
+    }
+    Ok(Write::Done(Box::new(Connection {
+        id: row.id,
+        name: row.name,
+        kind: row.kind,
+        settings: new.settings.clone(),
+        secret: new.secret.to_owned(),
+        check_time: None,
+        check_ok: false,
+        check_message: String::new(),
+        created_by: row.created_by,
+        created: row.create_time,
+        team_id: team.to_owned(),
+    })))
+}
+
+/// Changes a connection's name, fields and secret, and seals its new DSN
+/// into every row that reads through it, each bound to its own row, in one
+/// transaction. Go's `UpdateConnection`: the last check is left as it was.
+pub async fn update(db: &AsyncPgDb, box_: &SecretBox, c: &Connection) -> Result<Write, Error> {
+    let seal = |plain: &str, context: String| {
+        box_.seal(plain, &context)
+            .map_err(|e| internal("seal connection", e))
+    };
+    let tx = db.begin().await.map_err(db_err("begin"))?;
+    let changed = tables::Connection::query()
+        .filter(tables::Connection::ID.eq(c.id.clone()))
+        .update_async(
+            &tx,
+            vec![
+                tables::Connection::NAME.set(c.name.clone()),
+                tables::Connection::SETTINGS.set(settings_json(&c.settings)),
+                tables::Connection::SECRET
+                    .set(seal(&c.secret, format!("connections.secret:{}", c.id))?),
+            ],
+        )
+        .await;
+    match changed {
+        Ok(0) => {
+            tx.rollback().await.map_err(db_err("rollback"))?;
+            return Err(internal("update connection", "no such connection"));
+        }
+        Ok(_) => {}
+        Err(e) if is_unique(&e) => {
+            tx.rollback().await.map_err(db_err("rollback"))?;
+            return Ok(Write::NameTaken);
+        }
+        Err(e) => return Err(internal("update connection", e)),
+    }
+    let (_, dsn) = source(&c.kind, &c.settings, &c.secret);
+    let id = c.id.clone();
+    for r in tables::Dataset::query()
+        .filter(tables::Dataset::CONNECTION_ID.eq(id.clone()))
+        .all_async(&tx)
+        .await
+        .map_err(db_err("datasets of connection"))?
+    {
+        tables::Dataset::query()
+            .filter(tables::Dataset::ID.eq(r.id.clone()))
+            .update_async(
+                &tx,
+                vec![tables::Dataset::DSN.set(seal(&dsn, format!("datasets.dsn:{}", r.id))?)],
+            )
+            .await
+            .map_err(db_err("rewrite dataset connection"))?;
+    }
+    for r in tables::Scoring::query()
+        .filter(tables::Scoring::CONNECTION_ID.eq(id.clone()))
+        .all_async(&tx)
+        .await
+        .map_err(db_err("scorings of connection"))?
+    {
+        tables::Scoring::query()
+            .filter(tables::Scoring::ID.eq(r.id.clone()))
+            .update_async(
+                &tx,
+                vec![tables::Scoring::DSN.set(seal(&dsn, format!("scorings.dsn:{}", r.id))?)],
+            )
+            .await
+            .map_err(db_err("rewrite scoring connection"))?;
+    }
+    for r in tables::VisitPlan::query()
+        .filter(tables::VisitPlan::CONNECTION_ID.eq(id.clone()))
+        .all_async(&tx)
+        .await
+        .map_err(db_err("visit plans of connection"))?
+    {
+        tables::VisitPlan::query()
+            .filter(tables::VisitPlan::ID.eq(r.id.clone()))
+            .update_async(
+                &tx,
+                vec![tables::VisitPlan::DSN.set(seal(&dsn, format!("visit_plans.dsn:{}", r.id))?)],
+            )
+            .await
+            .map_err(db_err("rewrite visit plan connection"))?;
+    }
+    for r in tables::VisitForecast::query()
+        .filter(tables::VisitForecast::CONNECTION_ID.eq(id.clone()))
+        .all_async(&tx)
+        .await
+        .map_err(db_err("visit forecasts of connection"))?
+    {
+        tables::VisitForecast::query()
+            .filter(tables::VisitForecast::ID.eq(r.id.clone()))
+            .update_async(
+                &tx,
+                vec![tables::VisitForecast::DSN
+                    .set(seal(&dsn, format!("visit_forecasts.dsn:{}", r.id))?)],
+            )
+            .await
+            .map_err(db_err("rewrite forecast connection"))?;
+    }
+    for r in tables::Solution::query()
+        .filter(tables::Solution::CONNECTION_ID.eq(id.clone()))
+        .all_async(&tx)
+        .await
+        .map_err(db_err("solutions of connection"))?
+    {
+        tables::Solution::query()
+            .filter(tables::Solution::ID.eq(r.id.clone()))
+            .update_async(
+                &tx,
+                vec![tables::Solution::DSN.set(seal(&dsn, format!("solutions.dsn:{}", r.id))?)],
+            )
+            .await
+            .map_err(db_err("rewrite solution connection"))?;
+    }
+    tx.commit().await.map_err(db_err("commit"))?;
+    match get(db, box_, &c.id).await? {
+        Some(c) => Ok(Write::Done(Box::new(c))),
+        None => Err(internal("update connection", "no such connection")),
+    }
+}
+
+/// Whether a worker by this id exists. Go's `GetWorker`, as `checkVia`
+/// asks it.
+pub async fn worker_exists(db: &AsyncPgDb, id: &str) -> Result<bool, Error> {
+    Ok(tables::Worker::query()
+        .filter(tables::Worker::ID.eq(id.to_owned()))
+        .first_async(db)
+        .await
+        .map_err(db_err("worker"))?
+        .is_some())
 }

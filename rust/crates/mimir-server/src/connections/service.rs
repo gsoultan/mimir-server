@@ -5,7 +5,10 @@
 // at the root of this repository.
 
 //! `ConnectionService`, answered as internal/api's connections.go answers
-//! it: `ListConnections`, `GetConnection` and `DeleteConnection` so far.
+//! it: listing, viewing, making, changing and deleting saved connections,
+//! and reading a pasted connection string, so far. The calls that reach
+//! the outside source (trying a connection, its tables, queries) stay with
+//! the Go server.
 
 use std::rc::Rc;
 
@@ -14,12 +17,15 @@ use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::store::{self, Connection, Delete};
+use super::conns::{self, REMOTE};
+use super::own;
+use super::store::{self, Connection, Delete, New, Write};
 use super::{summary, Settings};
-use crate::accounts::service::{timestamp, valid_id, Recorder};
+use crate::accounts::service::{actor, clean_name, timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal};
 use crate::db::Database;
 use crate::secret::SecretBox;
+use crate::text::go_quote;
 
 kakarot::grpc_service!(pub ConnectionService = "mimir.v1.ConnectionService");
 
@@ -29,14 +35,23 @@ pub struct Connections {
     db: Database,
     record: Recorder,
     secrets: Option<SecretBox>,
+    /// The server's data directory (`-data`), which no SQLite connection
+    /// may point into.
+    data: String,
 }
 
 impl Connections {
-    pub fn new(db: Database, record: Recorder, secrets: Option<SecretBox>) -> Connections {
+    pub fn new(
+        db: Database,
+        record: Recorder,
+        secrets: Option<SecretBox>,
+        data: String,
+    ) -> Connections {
         Connections {
             db,
             record,
             secrets,
+            data,
         }
     }
 
@@ -63,6 +78,18 @@ impl Connections {
             endpoint(&s, Connections::list_connections),
         );
         svc.unary("GetConnection", endpoint(&s, Connections::get_connection));
+        svc.unary(
+            "CreateConnection",
+            endpoint(&s, Connections::create_connection),
+        );
+        svc.unary(
+            "UpdateConnection",
+            endpoint(&s, Connections::update_connection),
+        );
+        svc.unary(
+            "ParseConnectionString",
+            endpoint(&s, Connections::parse_connection_string),
+        );
         svc.unary(
             "DeleteConnection",
             endpoint(&s, Connections::delete_connection),
@@ -119,6 +146,136 @@ impl Connections {
         })
     }
 
+    async fn create_connection(
+        &self,
+        ctx: Ctx,
+        req: pb::CreateConnectionRequest,
+    ) -> Result<pb::CreateConnectionResponse> {
+        let p = caller(&ctx)?;
+        let name = clean_name("connection", &req.name)?;
+        let kind = req.kind.as_str();
+        let settings = clean_connection(kind, req.settings.as_ref(), &req.secret)?;
+        let db = self.db().await?;
+        self.check_via(&db, &settings.via).await?;
+        let (driver, dsn) = conns::source(kind, &settings, &req.secret);
+        self.check_source(&driver, &dsn)?;
+        let new = New {
+            name: &name,
+            kind,
+            settings: &settings,
+            secret: &req.secret,
+            team: p.team(),
+            created_by: &actor(p),
+        };
+        let c = match store::create(&db, self.secrets()?, new).await? {
+            Write::Done(c) => c,
+            Write::NameTaken => return Err(name_taken(&name)),
+        };
+        self.record
+            .audit(
+                p,
+                "connection.create",
+                &c.name,
+                &summary(&c.kind, &c.settings),
+            )
+            .await;
+        Ok(pb::CreateConnectionResponse {
+            connection: Some(connection_proto(&c, 0)),
+        })
+    }
+
+    async fn update_connection(
+        &self,
+        ctx: Ctx,
+        req: pb::UpdateConnectionRequest,
+    ) -> Result<pb::UpdateConnectionResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let mut c = self.owned(&db, p, &req.id).await?;
+        c.name = clean_name("connection", &req.name)?;
+        if !req.keep_secret {
+            c.secret = req.secret.clone();
+        }
+        c.settings = clean_connection(&c.kind, req.settings.as_ref(), &c.secret)?;
+        self.check_via(&db, &c.settings.via).await?;
+        let (driver, dsn) = conns::source(&c.kind, &c.settings, &c.secret);
+        self.check_source(&driver, &dsn)?;
+        let c = match store::update(&db, self.secrets()?, &c).await? {
+            Write::Done(c) => c,
+            // Go words this one with the name as sent, before trimming.
+            Write::NameTaken => return Err(name_taken(&req.name)),
+        };
+        let uses = store::uses(&db, &c.id).await?;
+        self.record
+            .audit(
+                p,
+                "connection.update",
+                &c.name,
+                &summary(&c.kind, &c.settings),
+            )
+            .await;
+        Ok(pb::UpdateConnectionResponse {
+            connection: Some(connection_proto(&c, uses.len())),
+        })
+    }
+
+    async fn parse_connection_string(
+        &self,
+        _ctx: Ctx,
+        req: pb::ParseConnectionStringRequest,
+    ) -> Result<pb::ParseConnectionStringResponse> {
+        let (settings, secret) =
+            conns::parse(&req.kind, req.connection_string.trim()).map_err(bad_connection)?;
+        Ok(pb::ParseConnectionStringResponse {
+            settings: Some(settings_proto(&settings)),
+            secret,
+        })
+    }
+
+    /// Go's `checkVia`: the workers a connection reads through exist.
+    async fn check_via(&self, db: &AsyncPgDb, via: &[String]) -> Result<()> {
+        for id in via {
+            if !store::worker_exists(db, id).await? {
+                return Err(invalid(
+                    "One of the workers picked to read this database was deleted. Pick another.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Go's `checkSource`: never the server's own database or files.
+    fn check_source(&self, driver: &str, dsn: &str) -> Result<()> {
+        let mut driver = driver.to_owned();
+        let mut dsn = dsn.trim().to_owned();
+        if driver == REMOTE {
+            // The worker opens the database on its own network; a saved
+            // connection's workers and driver are already checked.
+            let v: serde_json::Value = serde_json::from_str(&dsn).unwrap_or_default();
+            driver = v["driver"].as_str().unwrap_or_default().to_owned();
+            dsn = v["dsn"].as_str().unwrap_or_default().trim().to_owned();
+        }
+        if driver == "sqlite" {
+            let bad = || invalid("That file path isn't valid.");
+            let path = own::sqlite_path(&dsn).ok_or_else(bad)?;
+            if own::inside_data(&path, &self.data).ok_or_else(bad)? {
+                return Err(invalid(
+                    "That file is part of this server's own data. Point at another database.",
+                ));
+            }
+        }
+        if driver == "postgres" {
+            if let Some(ours) = self.db.url() {
+                if own::is_own_database(ours, &dsn) {
+                    return Err(invalid(
+                        "That is this server's own database. Point at another database.",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     async fn delete_connection(
         &self,
         ctx: Ctx,
@@ -138,10 +295,82 @@ impl Connections {
     }
 }
 
+fn invalid(msg: &str) -> Error {
+    Error::new(Code::INVALID, msg)
+}
+
+fn name_taken(name: &str) -> Error {
+    Error::new(
+        Code::CONFLICT,
+        format!(
+            "There's already a connection called {}. Pick another name.",
+            go_quote(name)
+        ),
+    )
+}
+
+/// Go's `sentence`: trimmed, a capital first and a full stop last.
+fn sentence(msg: &str) -> String {
+    let msg = msg.trim();
+    let mut chars = msg.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut out: String = first.to_uppercase().collect();
+    out.push_str(chars.as_str());
+    if !out.ends_with('.') {
+        out.push('.');
+    }
+    out
+}
+
+/// Go's `badConnection`: the reason, as a sentence.
+fn bad_connection(msg: String) -> Error {
+    invalid(&sentence(&msg))
+}
+
+/// Go's `cleanConnection`.
+fn clean_connection(
+    kind: &str,
+    p: Option<&pb::ConnectionSettings>,
+    secret: &str,
+) -> Result<Settings> {
+    conns::clean(kind, &settings_of(p), secret).map_err(bad_connection)
+}
+
+/// Go's `settingsOf`.
+fn settings_of(p: Option<&pb::ConnectionSettings>) -> Settings {
+    let Some(p) = p else {
+        return Settings::default();
+    };
+    Settings {
+        host: p.host.clone(),
+        port: i64::from(p.port),
+        database: p.database.clone(),
+        user: p.user.clone(),
+        ssl: p.ssl.clone(),
+        path: p.path.clone(),
+        raw: p.raw,
+        endpoint: p.endpoint.clone(),
+        region: p.region.clone(),
+        account_id: p.account_id.clone(),
+        bucket: p.bucket.clone(),
+        access_key_id: p.access_key_id.clone(),
+        address: p.address.clone(),
+        auth: p.auth.clone(),
+        key_in: p.key_in.clone(),
+        key_name: p.key_name.clone(),
+        username: p.username.clone(),
+        headers: p.headers.clone(),
+        via: p.via.clone(),
+    }
+}
+
 fn settings_proto(s: &Settings) -> pb::ConnectionSettings {
     pb::ConnectionSettings {
         host: s.host.clone(),
-        port: i32::try_from(s.port).unwrap_or_default(),
+        // Go's int32(s.Port), which wraps.
+        port: s.port as i32,
         database: s.database.clone(),
         user: s.user.clone(),
         ssl: s.ssl.clone(),

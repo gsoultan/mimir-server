@@ -1213,7 +1213,7 @@ fn user_event(p: &Principal, u: &User) -> Json {
 }
 
 /// Who the audit log names for the caller: Go's `Principal.Actor`.
-fn actor(p: &Principal) -> String {
+pub fn actor(p: &Principal) -> String {
     match &p.key {
         Some(k) => format!("key {} ({})", k.name, p.user.email),
         None => p.user.email.clone(),

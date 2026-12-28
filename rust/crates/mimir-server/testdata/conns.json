@@ -1,0 +1,1246 @@
+{
+ "parse": [
+  {
+   "Kind": "postgres",
+   "In": "postgres://alice:s3cret@db.example.com:5433/shop",
+   "settings": {
+    "host": "db.example.com",
+    "port": 5433,
+    "database": "shop",
+    "user": "alice",
+    "ssl": "prefer"
+   },
+   "secret": "s3cret",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgresql://alice@db.example.com/shop?sslmode=require",
+   "settings": {
+    "host": "db.example.com",
+    "database": "shop",
+    "user": "alice",
+    "ssl": "require"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgres://al%40ice:p%3Ass%2Fw@db/shop%20db?sslmode=verify-full",
+   "settings": {
+    "host": "db",
+    "database": "shop db",
+    "user": "al@ice",
+    "ssl": "require"
+   },
+   "secret": "p:ss/w",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgres://u:p@db/shop?sslmode=disable\u0026application_name=x",
+   "settings": {
+    "raw": true
+   },
+   "secret": "postgres://u:p@db/shop?sslmode=disable\u0026application_name=x",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgres://u:p@h1:1,h2:2/d",
+   "settings": {
+    "raw": true
+   },
+   "secret": "postgres://u:p@h1:1,h2:2/d",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgres://u:p@db/d?host=/tmp",
+   "settings": {
+    "raw": true
+   },
+   "secret": "postgres://u:p@db/d?host=/tmp",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "host=db user=u dbname=d",
+   "settings": {
+    "raw": true
+   },
+   "secret": "host=db user=u dbname=d",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "db.example.com",
+   "settings": {},
+   "secret": "",
+   "err": "a PostgreSQL connection string starts with postgres://"
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgres://u:p@[::1]:6000/d",
+   "settings": {
+    "host": "::1",
+    "port": 6000,
+    "database": "d",
+    "user": "u",
+    "ssl": "prefer"
+   },
+   "secret": "p",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgres://u:p@db:99999999999/d",
+   "settings": {
+    "host": "db",
+    "port": 99999999999,
+    "database": "d",
+    "user": "u",
+    "ssl": "prefer"
+   },
+   "secret": "p",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgres://u:p@db:x/d",
+   "settings": {},
+   "secret": "",
+   "err": "a PostgreSQL connection string starts with postgres://"
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgres:opaque",
+   "settings": {
+    "ssl": "prefer"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgres://db",
+   "settings": {
+    "host": "db",
+    "ssl": "prefer"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "mysql://u@h/d",
+   "settings": {},
+   "secret": "",
+   "err": "a PostgreSQL connection string starts with postgres://"
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgres://u:p@db/d?sslmode=prefer",
+   "settings": {
+    "host": "db",
+    "database": "d",
+    "user": "u",
+    "ssl": "prefer"
+   },
+   "secret": "p",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgres://u:p%zz@db/d",
+   "settings": {},
+   "secret": "",
+   "err": "a PostgreSQL connection string starts with postgres://"
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgres://u:p%zz@db/d=1",
+   "settings": {
+    "raw": true
+   },
+   "secret": "postgres://u:p%zz@db/d=1",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "  postgres://u@db/d  ",
+   "settings": {
+    "host": "db",
+    "database": "d",
+    "user": "u",
+    "ssl": "prefer"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "postgres",
+   "In": "",
+   "settings": {},
+   "secret": "",
+   "err": "paste a connection string"
+  },
+  {
+   "Kind": "postgres",
+   "In": "postgres://u:p@db/d?;x=1",
+   "settings": {
+    "host": "db",
+    "database": "d",
+    "user": "u",
+    "ssl": "prefer"
+   },
+   "secret": "p",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "user:pass@tcp(db.example.com:3306)/shop",
+   "settings": {
+    "host": "db.example.com",
+    "port": 3306,
+    "database": "shop",
+    "user": "user",
+    "ssl": "prefer"
+   },
+   "secret": "pass",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "mysql://user:pass@tcp(db.example.com)/shop?tls=true",
+   "settings": {
+    "host": "db.example.com",
+    "port": 3306,
+    "database": "shop",
+    "user": "user",
+    "ssl": "require"
+   },
+   "secret": "pass",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "user@tcp(db:3307)/shop?tls=skip-verify\u0026parseTime=true",
+   "settings": {
+    "host": "db",
+    "port": 3307,
+    "database": "shop",
+    "user": "user",
+    "ssl": "require"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "user:p@ss:w/rd@tcp(db:3307)/shop?tls=false",
+   "settings": {
+    "host": "db",
+    "port": 3307,
+    "database": "shop",
+    "user": "user",
+    "ssl": "disable"
+   },
+   "secret": "p@ss:w/rd",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "user:pass@unix(/tmp/mysql.sock)/shop",
+   "settings": {
+    "raw": true
+   },
+   "secret": "user:pass@unix(/tmp/mysql.sock)/shop",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "user:pass@/shop",
+   "settings": {
+    "host": "127.0.0.1",
+    "port": 3306,
+    "database": "shop",
+    "user": "user",
+    "ssl": "prefer"
+   },
+   "secret": "pass",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "/shop",
+   "settings": {
+    "host": "127.0.0.1",
+    "port": 3306,
+    "database": "shop",
+    "ssl": "prefer"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "user:pass@tcp(db:3306/shop",
+   "settings": {},
+   "secret": "",
+   "err": "that isn't a MySQL connection string, like user:password@tcp(db.example.com:3306)/shop"
+  },
+  {
+   "Kind": "mysql",
+   "In": "user:pass@tcp(db:3306)shop",
+   "settings": {},
+   "secret": "",
+   "err": "that isn't a MySQL connection string, like user:password@tcp(db.example.com:3306)/shop"
+  },
+  {
+   "Kind": "mysql",
+   "In": "nonsense",
+   "settings": {},
+   "secret": "",
+   "err": "that isn't a MySQL connection string, like user:password@tcp(db.example.com:3306)/shop"
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(db)/shop?parseTime=maybe",
+   "settings": {},
+   "secret": "",
+   "err": "that isn't a MySQL connection string, like user:password@tcp(db.example.com:3306)/shop"
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(db)/shop?timeout=5s\u0026readTimeout=1m30s\u0026writeTimeout=.5s",
+   "settings": {
+    "host": "db",
+    "port": 3306,
+    "database": "shop",
+    "user": "u",
+    "ssl": "prefer"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(db)/shop?timeout=5",
+   "settings": {},
+   "secret": "",
+   "err": "that isn't a MySQL connection string, like user:password@tcp(db.example.com:3306)/shop"
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(db)/shop?tls=custom",
+   "settings": {},
+   "secret": "",
+   "err": "that isn't a MySQL connection string, like user:password@tcp(db.example.com:3306)/shop"
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(db)/shop?tls=PREFERRED",
+   "settings": {
+    "host": "db",
+    "port": 3306,
+    "database": "shop",
+    "user": "u",
+    "ssl": "prefer"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(db)/shop?loc=Asia%2FJakarta",
+   "settings": {
+    "host": "db",
+    "port": 3306,
+    "database": "shop",
+    "user": "u",
+    "ssl": "prefer"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(db)/shop?loc=Nowhere%2FCity",
+   "settings": {},
+   "secret": "",
+   "err": "that isn't a MySQL connection string, like user:password@tcp(db.example.com:3306)/shop"
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(db)/shop?serverPubKey=k",
+   "settings": {},
+   "secret": "",
+   "err": "that isn't a MySQL connection string, like user:password@tcp(db.example.com:3306)/shop"
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(db)/shop?maxAllowedPacket=x",
+   "settings": {},
+   "secret": "",
+   "err": "that isn't a MySQL connection string, like user:password@tcp(db.example.com:3306)/shop"
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(db)/shop?foo=%zz",
+   "settings": {},
+   "secret": "",
+   "err": "that isn't a MySQL connection string, like user:password@tcp(db.example.com:3306)/shop"
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(db)/sh%20op?foo=bar",
+   "settings": {
+    "host": "db",
+    "port": 3306,
+    "database": "sh op",
+    "user": "u",
+    "ssl": "prefer"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(db)/sh%zzop",
+   "settings": {},
+   "secret": "",
+   "err": "that isn't a MySQL connection string, like user:password@tcp(db.example.com:3306)/shop"
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp([::1]:3306)/shop",
+   "settings": {
+    "host": "::1",
+    "port": 3306,
+    "database": "shop",
+    "user": "u",
+    "ssl": "prefer"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(::1)/shop",
+   "settings": {
+    "host": "::1",
+    "port": 3306,
+    "database": "shop",
+    "user": "u",
+    "ssl": "prefer"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@udp(db)/shop",
+   "settings": {
+    "raw": true
+   },
+   "secret": "u@udp(db)/shop",
+   "err": ""
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@udp/shop",
+   "settings": {},
+   "secret": "",
+   "err": "that isn't a MySQL connection string, like user:password@tcp(db.example.com:3306)/shop"
+  },
+  {
+   "Kind": "mysql",
+   "In": "u@tcp(db)/shop?interpolateParams=true\u0026collation=gbk_bin",
+   "settings": {},
+   "secret": "",
+   "err": "that isn't a MySQL connection string, like user:password@tcp(db.example.com:3306)/shop"
+  },
+  {
+   "Kind": "sqlite",
+   "In": "file:/data/x.db",
+   "settings": {
+    "path": "/data/x.db"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "sqlite",
+   "In": "/data/x.db",
+   "settings": {
+    "path": "/data/x.db"
+   },
+   "secret": "",
+   "err": ""
+  },
+  {
+   "Kind": "webapi",
+   "In": "https://x",
+   "settings": {},
+   "secret": "",
+   "err": "only databases have a connection string"
+  }
+ ],
+ "clean": [
+  {
+   "kind": "postgres",
+   "in": {
+    "host": " db.example.com ",
+    "database": "shop",
+    "user": "alice"
+   },
+   "secret": "s3cret",
+   "out": {
+    "host": "db.example.com",
+    "port": 5432,
+    "database": "shop",
+    "user": "alice",
+    "ssl": "prefer"
+   },
+   "err": "",
+   "driver": "postgres",
+   "dsn": "postgres://alice:s3cret@db.example.com:5432/shop?sslmode=prefer"
+  },
+  {
+   "kind": "postgres",
+   "in": {
+    "host": "db",
+    "port": 6000,
+    "database": "my shop/x?",
+    "user": "al@ice:x",
+    "ssl": "require"
+   },
+   "secret": "p@ss:w/rd ?#%",
+   "out": {
+    "host": "db",
+    "port": 6000,
+    "database": "my shop/x?",
+    "user": "al@ice:x",
+    "ssl": "require"
+   },
+   "err": "",
+   "driver": "postgres",
+   "dsn": "postgres://al%40ice%3Ax:p%40ss%3Aw%2Frd%20%3F%23%25@db:6000/my%20shop/x%3F?sslmode=require"
+  },
+  {
+   "kind": "postgres",
+   "in": {
+    "host": "::1",
+    "database": "d",
+    "user": "u",
+    "ssl": "disable"
+   },
+   "secret": "",
+   "out": {
+    "host": "::1",
+    "port": 5432,
+    "database": "d",
+    "user": "u",
+    "ssl": "disable"
+   },
+   "err": "",
+   "driver": "postgres",
+   "dsn": "postgres://u:@[::1]:5432/d?sslmode=disable"
+  },
+  {
+   "kind": "postgres",
+   "in": {
+    "host": "db",
+    "database": "d",
+    "user": "u",
+    "via": [
+     " w1 ",
+     "w2",
+     "w1",
+     ""
+    ]
+   },
+   "secret": "p",
+   "out": {
+    "host": "db",
+    "port": 5432,
+    "database": "d",
+    "user": "u",
+    "ssl": "prefer",
+    "via": [
+     "w1",
+     "w2"
+    ]
+   },
+   "err": "",
+   "driver": "worker",
+   "dsn": "{\"workers\":[\"w1\",\"w2\"],\"driver\":\"postgres\",\"dsn\":\"postgres://u:p@db:5432/d?sslmode=prefer\"}"
+  },
+  {
+   "kind": "postgres",
+   "in": {
+    "host": "x",
+    "raw": true,
+    "via": [
+     "w"
+    ]
+   },
+   "secret": "host=db user=u",
+   "out": {
+    "raw": true,
+    "via": [
+     "w"
+    ]
+   },
+   "err": "",
+   "driver": "worker",
+   "dsn": "{\"workers\":[\"w\"],\"driver\":\"postgres\",\"dsn\":\"host=db user=u\"}"
+  },
+  {
+   "kind": "postgres",
+   "in": {
+    "raw": true
+   },
+   "secret": "",
+   "out": {},
+   "err": "the connection string is empty",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "postgres",
+   "in": {},
+   "secret": "",
+   "out": {},
+   "err": "give the server address",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "postgres",
+   "in": {
+    "host": "a b"
+   },
+   "secret": "",
+   "out": {},
+   "err": "the server address is just a host name or IP address, like db.example.com",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "postgres",
+   "in": {
+    "host": "db",
+    "port": 70000
+   },
+   "secret": "",
+   "out": {},
+   "err": "the port is a number from 1 to 65535",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "postgres",
+   "in": {
+    "host": "db",
+    "port": -1
+   },
+   "secret": "",
+   "out": {},
+   "err": "the port is a number from 1 to 65535",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "postgres",
+   "in": {
+    "host": "db"
+   },
+   "secret": "",
+   "out": {},
+   "err": "name the database",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "postgres",
+   "in": {
+    "host": "db",
+    "database": "d"
+   },
+   "secret": "",
+   "out": {},
+   "err": "give the user name",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "postgres",
+   "in": {
+    "host": "db",
+    "database": "d",
+    "user": "u",
+    "ssl": "maybe"
+   },
+   "secret": "",
+   "out": {},
+   "err": "choose whether to use a secure connection",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "postgres",
+   "in": {
+    "host": "db",
+    "database": "d",
+    "user": "u",
+    "via": [
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6",
+     "7",
+     "8",
+     "9"
+    ]
+   },
+   "secret": "",
+   "out": {},
+   "err": "pick at most 8 workers to read it",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "mysql",
+   "in": {
+    "host": "db.example.com",
+    "database": "shop",
+    "user": "alice"
+   },
+   "secret": "s3cret",
+   "out": {
+    "host": "db.example.com",
+    "port": 3306,
+    "database": "shop",
+    "user": "alice",
+    "ssl": "prefer"
+   },
+   "err": "",
+   "driver": "mysql",
+   "dsn": "alice:s3cret@tcp(db.example.com:3306)/shop?tls=preferred"
+  },
+  {
+   "kind": "mysql",
+   "in": {
+    "host": "db",
+    "port": 3307,
+    "database": "my shop/é",
+    "user": "al@ice",
+    "ssl": "require"
+   },
+   "secret": "p@ss:w/rd",
+   "out": {
+    "host": "db",
+    "port": 3307,
+    "database": "my shop/é",
+    "user": "al@ice",
+    "ssl": "require"
+   },
+   "err": "",
+   "driver": "mysql",
+   "dsn": "al@ice:p@ss:w/rd@tcp(db:3307)/my%20shop%2F%C3%A9?tls=true"
+  },
+  {
+   "kind": "mysql",
+   "in": {
+    "host": "::1",
+    "database": "d",
+    "user": "u",
+    "ssl": "disable"
+   },
+   "secret": "",
+   "out": {
+    "host": "::1",
+    "port": 3306,
+    "database": "d",
+    "user": "u",
+    "ssl": "disable"
+   },
+   "err": "",
+   "driver": "mysql",
+   "dsn": "u@tcp([::1]:3306)/d?tls=false"
+  },
+  {
+   "kind": "mysql",
+   "in": {
+    "host": "db",
+    "database": "d",
+    "user": "u",
+    "via": [
+     "w"
+    ]
+   },
+   "secret": "p",
+   "out": {
+    "host": "db",
+    "port": 3306,
+    "database": "d",
+    "user": "u",
+    "ssl": "prefer",
+    "via": [
+     "w"
+    ]
+   },
+   "err": "",
+   "driver": "worker",
+   "dsn": "{\"workers\":[\"w\"],\"driver\":\"mysql\",\"dsn\":\"u:p@tcp(db:3306)/d?tls=preferred\"}"
+  },
+  {
+   "kind": "sqlite",
+   "in": {
+    "host": "ignored",
+    "path": " /data/x.db ",
+    "via": [
+     "w"
+    ]
+   },
+   "secret": "",
+   "out": {},
+   "err": "only a PostgreSQL or MySQL database can be read through a worker",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "sqlite",
+   "in": {
+    "path": "/data/x.db"
+   },
+   "secret": "",
+   "out": {
+    "path": "/data/x.db"
+   },
+   "err": "",
+   "driver": "sqlite",
+   "dsn": "/data/x.db"
+  },
+  {
+   "kind": "sqlite",
+   "in": {},
+   "secret": "",
+   "out": {},
+   "err": "give the path to the database file on the server",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "s3",
+   "in": {
+    "endpoint": "ignored",
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "secret": "SK",
+   "out": {
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "err": "",
+   "driver": "s3",
+   "dsn": "{\"provider\":\"s3\",\"endpoint\":\"\",\"region\":\"\",\"bucket\":\"b\",\"access_key_id\":\"AK\",\"secret_access_key\":\"SK\"}"
+  },
+  {
+   "kind": "s3",
+   "in": {
+    "region": "eu-west-1",
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "secret": "SK",
+   "out": {
+    "region": "eu-west-1",
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "err": "",
+   "driver": "s3",
+   "dsn": "{\"provider\":\"s3\",\"endpoint\":\"\",\"region\":\"eu-west-1\",\"bucket\":\"b\",\"access_key_id\":\"AK\",\"secret_access_key\":\"SK\"}"
+  },
+  {
+   "kind": "s3",
+   "in": {
+    "region": "EU",
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "secret": "SK",
+   "out": {},
+   "err": "\"EU\" isn't an AWS region; it looks like us-east-1",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "s3",
+   "in": {
+    "bucket": "b/c",
+    "access_key_id": "AK"
+   },
+   "secret": "SK",
+   "out": {},
+   "err": "add the bucket's name, without slashes",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "s3",
+   "in": {
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "secret": "",
+   "out": {},
+   "err": "add the access key ID and secret access key",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "r2",
+   "in": {
+    "account_id": "ABC123",
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "secret": "SK",
+   "out": {
+    "account_id": "ABC123",
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "err": "",
+   "driver": "s3",
+   "dsn": "{\"provider\":\"r2\",\"endpoint\":\"\",\"region\":\"\",\"account_id\":\"ABC123\",\"bucket\":\"b\",\"access_key_id\":\"AK\",\"secret_access_key\":\"SK\"}"
+  },
+  {
+   "kind": "r2",
+   "in": {
+    "account_id": "abc-1",
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "secret": "SK",
+   "out": {},
+   "err": "add the Cloudflare account ID; it's on the R2 page of the Cloudflare dashboard",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "other",
+   "in": {
+    "endpoint": "https://minio.example.com/",
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "secret": "SK",
+   "out": {
+    "endpoint": "https://minio.example.com/",
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "err": "",
+   "driver": "s3",
+   "dsn": "{\"provider\":\"other\",\"endpoint\":\"https://minio.example.com/\",\"region\":\"\",\"bucket\":\"b\",\"access_key_id\":\"AK\",\"secret_access_key\":\"SK\"}"
+  },
+  {
+   "kind": "other",
+   "in": {
+    "endpoint": "https://minio.example.com/x",
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "secret": "SK",
+   "out": {},
+   "err": "the storage address should look like https://storage.example.com, with nothing after the name",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "other",
+   "in": {
+    "endpoint": "ftp://minio",
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "secret": "SK",
+   "out": {},
+   "err": "the storage address should look like https://storage.example.com, with nothing after the name",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "other",
+   "in": {
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "secret": "SK",
+   "out": {},
+   "err": "add the storage address, like https://minio.example.com",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "other",
+   "in": {
+    "endpoint": "http://u:p@minio:9000",
+    "bucket": "b",
+    "access_key_id": "AK"
+   },
+   "secret": "SK",
+   "out": {},
+   "err": "the storage address should look like https://storage.example.com, with nothing after the name",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://api.example.com/v1"
+   },
+   "secret": "",
+   "out": {
+    "address": "https://api.example.com/v1",
+    "auth": "none"
+   },
+   "err": "",
+   "driver": "webapi",
+   "dsn": "{\"address\":\"https://api.example.com/v1\",\"auth\":\"none\"}"
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://api.example.com/v1",
+    "auth": "key",
+    "key_in": "header",
+    "key_name": "X-Key",
+    "username": "drop"
+   },
+   "secret": "k",
+   "out": {
+    "address": "https://api.example.com/v1",
+    "auth": "key",
+    "key_in": "header",
+    "key_name": "X-Key"
+   },
+   "err": "",
+   "driver": "webapi",
+   "dsn": "{\"address\":\"https://api.example.com/v1\",\"auth\":\"key\",\"key_in\":\"header\",\"key_name\":\"X-Key\",\"secret\":\"k\"}"
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://api.example.com/v1",
+    "auth": "key",
+    "key_in": "body",
+    "key_name": "X-Key"
+   },
+   "secret": "k",
+   "out": {},
+   "err": "send the key in a header or in the address",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://api.example.com/v1",
+    "auth": "key",
+    "key_in": "query"
+   },
+   "secret": "k",
+   "out": {},
+   "err": "name the header or address parameter the key goes in",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://api.example.com/v1",
+    "auth": "key",
+    "key_in": "query",
+    "key_name": "k"
+   },
+   "secret": "",
+   "out": {},
+   "err": "the key is empty",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://api.example.com/v1",
+    "auth": "bearer"
+   },
+   "secret": "",
+   "out": {},
+   "err": "the token is empty",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://api.example.com/v1",
+    "auth": "bearer"
+   },
+   "secret": "t\u003co\u003ek\u0026n",
+   "out": {
+    "address": "https://api.example.com/v1",
+    "auth": "bearer"
+   },
+   "err": "",
+   "driver": "webapi",
+   "dsn": "{\"address\":\"https://api.example.com/v1\",\"auth\":\"bearer\",\"secret\":\"t\\u003co\\u003ek\\u0026n\"}"
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://api.example.com",
+    "auth": "basic",
+    "username": "u"
+   },
+   "secret": "p",
+   "out": {
+    "address": "https://api.example.com",
+    "auth": "basic",
+    "username": "u"
+   },
+   "err": "",
+   "driver": "webapi",
+   "dsn": "{\"address\":\"https://api.example.com\",\"auth\":\"basic\",\"username\":\"u\",\"secret\":\"p\"}"
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://api.example.com",
+    "auth": "basic"
+   },
+   "secret": "p",
+   "out": {},
+   "err": "the user name is empty",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://api.example.com",
+    "auth": "magic"
+   },
+   "secret": "p",
+   "out": {},
+   "err": "choose how the API signs in",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "api.example.com"
+   },
+   "secret": "",
+   "out": {},
+   "err": "the address should start with https:// and name a server",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://u:p@api.example.com"
+   },
+   "secret": "",
+   "out": {},
+   "err": "put the user and password in their own fields, not in the address",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://api.example.com",
+    "headers": {
+     "B_b": "2",
+     "X-A": "1"
+    }
+   },
+   "secret": "",
+   "out": {
+    "address": "https://api.example.com",
+    "auth": "none",
+    "headers": {
+     "B_b": "2",
+     "X-A": "1"
+    }
+   },
+   "err": "",
+   "driver": "webapi",
+   "dsn": "{\"address\":\"https://api.example.com\",\"auth\":\"none\",\"headers\":{\"B_b\":\"2\",\"X-A\":\"1\"}}"
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://api.example.com",
+    "headers": {
+     "Bad Name": "1"
+    }
+   },
+   "secret": "",
+   "out": {},
+   "err": "\"Bad Name\" isn't a header name",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "webapi",
+   "in": {
+    "address": "https://api.example.com",
+    "headers": {
+     "Cookie": "1"
+    }
+   },
+   "secret": "",
+   "out": {},
+   "err": "\"Cookie\" isn't a header name",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "nope",
+   "in": {},
+   "secret": "",
+   "out": {},
+   "err": "choose what to connect",
+   "driver": "",
+   "dsn": ""
+  },
+  {
+   "kind": "sqlite",
+   "in": {
+    "path": "/x",
+    "via": [
+     "w"
+    ]
+   },
+   "secret": "",
+   "out": {},
+   "err": "only a PostgreSQL or MySQL database can be read through a worker",
+   "driver": "",
+   "dsn": ""
+  }
+ ]
+}

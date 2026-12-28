@@ -1,0 +1,302 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! The server's own database and files, which a connection may not point
+//! at: they hold password hashes and sessions. Go's `checkSource`, with
+//! `store.IsOwnDatabase` and `sqlitePath`.
+
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+
+use crate::gourl;
+
+/// Where a PostgreSQL connection string leads: the first host, its port and
+/// the database, as caduceus's `wire.ParseConfig` reads them, environment
+/// defaults included. `None` when it doesn't read.
+pub fn pg_target(dsn: &str) -> Option<(String, u16, String)> {
+    let mut settings = if dsn.starts_with("postgres://") || dsn.starts_with("postgresql://") {
+        pg_url(dsn)?
+    } else {
+        pg_keywords(dsn)?
+    };
+    for (env, key) in [
+        ("PGHOST", "host"),
+        ("PGPORT", "port"),
+        ("PGDATABASE", "dbname"),
+        ("PGUSER", "user"),
+        ("PGHOSTADDR", "hostaddr"),
+    ] {
+        if !settings.contains_key(key) {
+            if let Ok(v) = std::env::var(env) {
+                settings.insert(key.to_owned(), v);
+            }
+        }
+    }
+    let get = |k: &str| settings.get(k).cloned().unwrap_or_default();
+    let mut hosts: Vec<String> = get("host").split(',').map(str::to_owned).collect();
+    let ports: Vec<String> = get("port").split(',').map(str::to_owned).collect();
+    let addr_text = get("hostaddr");
+    let mut addrs = vec![String::new(); hosts.len()];
+    if !addr_text.is_empty() {
+        addrs = addr_text.split(',').map(str::to_owned).collect();
+        if hosts.len() == 1 && hosts[0].is_empty() {
+            hosts = vec![String::new(); addrs.len()];
+        }
+        if addrs.len() != hosts.len()
+            || addrs
+                .iter()
+                .any(|a| !a.is_empty() && a.parse::<std::net::IpAddr>().is_err())
+        {
+            return None;
+        }
+    }
+    if ports.len() != 1 && ports.len() != hosts.len() {
+        return None;
+    }
+    let port_text = ports.first()?;
+    let port = if port_text.is_empty() {
+        5432
+    } else {
+        match port_text.parse::<u16>() {
+            Ok(p) if p != 0 && port_text.bytes().all(|b| b.is_ascii_digit()) => p,
+            _ => return None,
+        }
+    };
+    let host = match (hosts.first()?.as_str(), addrs.first()?.as_str()) {
+        ("", "") => "localhost".to_owned(),
+        ("", a) => a.to_owned(),
+        (h, _) => h.to_owned(),
+    };
+    let mut user = get("user");
+    if user.is_empty() {
+        user = std::env::var("USER")
+            .or_else(|_| std::env::var("LOGNAME"))
+            .ok()?;
+    }
+    let mut database = get("dbname");
+    if database.is_empty() {
+        database = user;
+    }
+    Some((host, port, database))
+}
+
+fn pg_url(text: &str) -> Option<HashMap<String, String>> {
+    // caduceus cuts the hosts out first: url.Parse refuses several.
+    let (scheme, rest) = text.split_once("://")?;
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    let at = authority.rfind('@').map_or(0, |i| i + 1);
+    let host_part = &authority[at..];
+    let without = format!("{scheme}://{}{}", &authority[..at], &rest[end..]);
+    let parsed = gourl::parse(&without).ok()?;
+    let mut settings = HashMap::new();
+    if let Some((user, password)) = parsed.user.clone() {
+        settings.insert("user".to_owned(), user);
+        if let Some(p) = password {
+            settings.insert("password".to_owned(), p);
+        }
+    }
+    if !host_part.is_empty() {
+        let mut hosts = Vec::new();
+        let mut ports = Vec::new();
+        for part in host_part.split(',') {
+            let (host, port) = match part.strip_prefix('[') {
+                Some(rest) => {
+                    let (h, p) = rest.split_once(']').unwrap_or((rest, ""));
+                    (h, p.strip_prefix(':').unwrap_or(p))
+                }
+                None => part.split_once(':').unwrap_or((part, "")),
+            };
+            hosts.push(gourl::path_unescape(host).unwrap_or_else(|_| host.to_owned()));
+            ports.push(port.to_owned());
+        }
+        let hosts = hosts.join(",");
+        let ports = ports.join(",");
+        if !hosts.is_empty() {
+            settings.insert("host".to_owned(), hosts);
+            if !ports.trim_matches(',').is_empty() {
+                settings.insert("port".to_owned(), ports);
+            }
+        }
+    }
+    let database = parsed.path.strip_prefix('/').unwrap_or(&parsed.path);
+    if !database.is_empty() {
+        settings.insert("dbname".to_owned(), database.to_owned());
+    }
+    for (k, v) in parsed.query() {
+        settings.insert(k, v);
+    }
+    Some(settings)
+}
+
+fn pg_keywords(text: &str) -> Option<HashMap<String, String>> {
+    let mut settings = HashMap::new();
+    let ws = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r');
+    let mut text = text.trim();
+    while !text.is_empty() {
+        let equals = text.find('=')?;
+        if equals == 0 {
+            return None;
+        }
+        let key = text[..equals].trim().to_owned();
+        let rest = text[equals + 1..].trim_start_matches(ws);
+        let quoted = rest.starts_with('\'');
+        let rest = if quoted { &rest[1..] } else { rest };
+        let mut value = Vec::new();
+        let b = rest.as_bytes();
+        let mut i = 0;
+        let mut end = None;
+        while i < b.len() {
+            let c = b[i];
+            if c == b'\\' && i + 1 < b.len() {
+                i += 1;
+                value.push(b[i]);
+            } else if quoted && c == b'\'' {
+                end = Some(i + 1);
+                break;
+            } else if !quoted && matches!(c, b' ' | b'\t' | b'\n' | b'\r') {
+                end = Some(i);
+                break;
+            } else {
+                value.push(c);
+            }
+            i += 1;
+        }
+        if quoted && end.is_none() {
+            return None;
+        }
+        settings.insert(key, String::from_utf8_lossy(&value).into_owned());
+        text = rest[end.unwrap_or(b.len())..].trim();
+    }
+    Some(settings)
+}
+
+/// Go's `sameHost`: the loopback names and a local socket directory are
+/// one machine.
+fn same_host(a: &str, b: &str) -> bool {
+    let local = |h: &str| matches!(h, "localhost" | "127.0.0.1" | "::1") || h.starts_with('/');
+    a.eq_ignore_ascii_case(b) || (local(a) && local(b))
+}
+
+/// Go's `IsOwnDatabase`: whether `theirs` opens the database at `ours`.
+pub fn is_own_database(ours: &str, theirs: &str) -> bool {
+    let (Some(t), Some(o)) = (pg_target(theirs), pg_target(ours)) else {
+        return false;
+    };
+    t.2 == o.2 && t.1 == o.1 && same_host(&t.0, &o.0)
+}
+
+/// Go's `sqlitePath`: the file a SQLite DSN names.
+pub fn sqlite_path(dsn: &str) -> Option<String> {
+    let mut path = dsn.strip_prefix("file:").unwrap_or(dsn);
+    path = path.split('#').next().unwrap_or("");
+    path = path.split('?').next().unwrap_or("");
+    let joined;
+    if let Some(rest) = path.strip_prefix("//") {
+        let (host, p) = rest.split_once('/')?;
+        if !host.is_empty() && host != "localhost" {
+            return None;
+        }
+        joined = format!("/{p}");
+        path = &joined;
+    }
+    let path = gourl::path_unescape(path).ok()?;
+    if path.is_empty() || path.contains('\0') {
+        return None;
+    }
+    Some(path)
+}
+
+/// Go's `filepath.Clean`.
+fn clean(p: &Path) -> PathBuf {
+    let mut out: Vec<Component> = Vec::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => match out.last() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::RootDir) => {}
+                _ => out.push(c),
+            },
+            c => out.push(c),
+        }
+    }
+    if out.is_empty() {
+        return PathBuf::from(".");
+    }
+    out.iter().collect()
+}
+
+/// Go's `filepath.Abs` and then `filepath.EvalSymlinks` when it works.
+fn real(p: &str) -> Option<PathBuf> {
+    let p = Path::new(p);
+    let abs = if p.is_absolute() {
+        clean(p)
+    } else {
+        clean(&std::env::current_dir().ok()?.join(p))
+    };
+    Some(std::fs::canonicalize(&abs).unwrap_or(abs))
+}
+
+/// Whether a SQLite file is, or is inside, the server's data directory.
+/// `None` when the path isn't valid.
+pub fn inside_data(path: &str, data: &str) -> Option<bool> {
+    let abs = real(path)?;
+    let Some(data) = real(data) else {
+        return Some(false);
+    };
+    Some(abs == data || abs.starts_with(&data))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets_as_caduceus_reads_them() {
+        assert_eq!(
+            pg_target("postgres://u:p@db.example.com:6543/shop?sslmode=require"),
+            Some(("db.example.com".to_owned(), 6543, "shop".to_owned()))
+        );
+        assert_eq!(
+            pg_target("postgres://u@h1:1,h2:2/d"),
+            Some(("h1".to_owned(), 1, "d".to_owned()))
+        );
+        assert_eq!(
+            pg_target("host=/tmp port=5433 dbname='my db' user=x"),
+            Some(("/tmp".to_owned(), 5433, "my db".to_owned()))
+        );
+        assert_eq!(
+            pg_target("postgres://alice@localhost"),
+            Some(("localhost".to_owned(), 5432, "alice".to_owned()))
+        );
+        assert_eq!(pg_target("postgres://u@h:0/d"), None);
+        assert!(is_own_database(
+            "postgres://a:b@127.0.0.1:5432/mimir",
+            "postgres://c:d@localhost/mimir?sslmode=disable"
+        ));
+        assert!(!is_own_database(
+            "postgres://a:b@127.0.0.1:5432/mimir",
+            "postgres://c:d@localhost/other"
+        ));
+    }
+
+    #[test]
+    fn sqlite_paths_as_go_reads_them() {
+        assert_eq!(sqlite_path("file:/a/b.db?mode=ro").unwrap(), "/a/b.db");
+        assert_eq!(sqlite_path("file://localhost/a%20b.db").unwrap(), "/a b.db");
+        assert_eq!(sqlite_path("file://other/a.db"), None);
+        assert_eq!(sqlite_path("rel.db").unwrap(), "rel.db");
+        assert_eq!(
+            inside_data("/srv/data/x/../mimir.db", "/srv/data"),
+            Some(true)
+        );
+        assert_eq!(inside_data("/srv/database.db", "/srv/data"), Some(false));
+    }
+}

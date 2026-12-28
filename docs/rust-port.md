@@ -76,8 +76,8 @@ working.
    Served here so far: every `WebhookService` call (see "Webhooks" below),
    and of `TemplateService` the catalog and the templates teams make
    (`ListTemplates`, `CreateTemplate`, `UpdateTemplate`, `DeleteTemplate`;
-   see "Templates" below), and of `ConnectionService` listing, viewing and
-   deleting saved connections (see "Saved connections" below).
+   see "Templates" below), and of `ConnectionService` listing, viewing, making,
+   changing and deleting saved connections and reading connection strings (see "Saved connections" below).
 6. **Models and predictions.** `ModelService` and `PredictService`, on mimir's
    Rust engine. Waits on the ferrostat switch reaching the model types
    mimir-server serves.
@@ -271,15 +271,29 @@ Secrets are opened with the Go server's key and context
 whether there is one. A connection still read by a dataset, scoring,
 visit plan, visit forecast or solution can't be deleted, as in Go.
 
-Making and changing a connection, parsing a connection string, and every
-call that reaches the source (`TestConnection`, `ListTables`,
-`BuildQuery`, `CheckQuery`, `PreviewQuery`) stay with the Go server: they
-check addresses, buckets and web APIs with the Go server's drivers and
-move with them.
+`CreateConnection`, `UpdateConnection` and `ParseConnectionString` are
+served here too. The fields are checked and filled in as Go's
+`internal/conns` does (`Clean`, `Parse`), with the same refusals, and the
+DSN a connection makes (`Source`) is written byte for byte as Go writes it:
+changing a connection seals the new DSN into every dataset, scoring, visit
+plan, visit forecast and solution that reads through it, in one
+transaction, as Go does. To read addresses and connection strings as Go
+does, `src/gourl.rs` follows Go's `net/url` and `net.SplitHostPort`, and
+`connections/conns.rs` follows go-sql-driver/mysql's `ParseDSN` and
+`FormatDSN`. `testdata/conns.json` holds the Go code's own answers to 100
+cases of `Parse`, `Clean` and `Source`, and a test checks each. A
+connection may not point at the server's own database (read as caduceus
+reads a connection string) or into its data directory (`--data`).
 
-Checked against the Go server with connections it made (PostgreSQL,
-MySQL by connection string, SQLite and a web API): 11 calls on each, the
-same answers.
+Every call that reaches the source (`TestConnection`, `ListTables`,
+`BuildQuery`, `CheckQuery`, `PreviewQuery`) stays with the Go server for
+now. It moves next, opening PostgreSQL and MySQL through dbio's drivers.
+
+Checked against the Go server: 11 calls on connections Go made, then 30
+calls making, changing and parsing connections (each kind, the refusals,
+a taken name, the server's own database and data directory): the same
+answers on both, apart from the ErrorInfo detail. A connection the Rust
+server made opens and tests on the Go server.
 
 ### Known gaps upstream
 

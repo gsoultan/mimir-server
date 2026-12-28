@@ -95,6 +95,7 @@ fn main() -> ExitCode {
     let upstream_url = cfg.upstream;
     let web_dir = cfg.web_dir;
     let allow_private_webhooks = cfg.allow_private_webhooks;
+    let data = cfg.data.clone();
     let result = server.serve(|_core| {
         // Each core keeps its own pool and its own connection to the Go
         // server: a kinetio connection stays on the core that opened it.
@@ -114,8 +115,13 @@ fn main() -> ExitCode {
         )
         .service(&guard);
         let templates = Templates::new(db.clone(), accounts.recorder()).service(&guard);
-        let saved =
-            Connections::new(db.clone(), accounts.recorder(), secrets.clone()).service(&guard);
+        let saved = Connections::new(
+            db.clone(),
+            accounts.recorder(),
+            secrets.clone(),
+            data.clone(),
+        )
+        .service(&guard);
         let accounts = accounts.services(&guard);
         let mut served = accounts.paths();
         served.extend(webhooks::service::paths(&hooks));

@@ -61,6 +61,11 @@ impl Drop for Running {
     }
 }
 
+/// The database the tests run against.
+fn url_of_test() -> String {
+    std::env::var("MIMIR_TEST_DATABASE_URL").unwrap_or_default()
+}
+
 /// The Rust server with nothing behind it: only what it serves answers.
 fn server(url: String) -> Running {
     let shutdown = Shutdown::new();
@@ -82,9 +87,16 @@ fn server(url: String) -> Running {
             )
             .service(&guard);
             let templates = Templates::new(db.clone(), accounts.recorder()).service(&guard);
-            let saved =
-                Connections::new(db.clone(), accounts.recorder(), Some(SecretBox::new(&KEY)))
-                    .service(&guard);
+            let saved = Connections::new(
+                db.clone(),
+                accounts.recorder(),
+                Some(SecretBox::new(&KEY)),
+                std::env::temp_dir()
+                    .join("mimir-rs-data")
+                    .display()
+                    .to_string(),
+            )
+            .service(&guard);
             let accounts = accounts.services(&guard);
             let mut served = accounts.paths();
             served.extend(webhooks::service::paths(&hooks));
@@ -1832,7 +1844,7 @@ fn templates_as_go_keeps_them() {
 }
 
 #[test]
-fn saved_connections_as_go_shows_them() {
+fn saved_connections_as_go_keeps_them() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -1976,9 +1988,142 @@ fn saved_connections_as_go_shows_them() {
         &as_admin,
     );
     assert_eq!(status, StatusCode::NOT_FOUND);
-    // Making one is still the Go server's.
-    let (status, _) = call(a, "ConnectionService/CreateConnection", "{}", &as_admin);
+    // Trying one is still the Go server's.
+    let (status, _) = call(a, "ConnectionService/TestConnection", "{}", &as_admin);
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Made: fields checked and filled in, the secret kept apart.
+    let (status, body) = call(
+        a,
+        "ConnectionService/CreateConnection",
+        r#"{"name":" Warehouse ","kind":"mysql","settings":{"host":" wh.example.com ","database":"stock","user":"ro"},"secret":"pw"}"#,
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for want in [
+        r#""name":"Warehouse""#,
+        r#""summary":"wh.example.com:3306 / stock""#,
+        r#""ssl":"prefer""#,
+        r#""hasSecret":true"#,
+    ] {
+        assert!(body.contains(want), "no {want} in {body}");
+    }
+    assert!(!body.contains("\"pw\""), "{body}");
+    let (status, body) = call(
+        a,
+        "ConnectionService/CreateConnection",
+        r#"{"name":"Warehouse","kind":"sqlite","settings":{"path":"/srv/other.db"}}"#,
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains(r#"There's already a connection called \"Warehouse\". Pick another name."#),
+        "{body}"
+    );
+    for (req, want) in [
+        (
+            r#"{"name":"X","kind":"postgres","settings":{"host":"db"}}"#,
+            "Name the database.",
+        ),
+        (
+            r#"{"name":"X","kind":"s3","settings":{"bucket":"b","region":"EU","accessKeyId":"k"},"secret":"s"}"#,
+            r#"\"EU\" isn't an AWS region; it looks like us-east-1."#,
+        ),
+        (
+            r#"{"name":"X","kind":"postgres","settings":{"host":"db","database":"d","user":"u","via":["no-such-worker"]}}"#,
+            "One of the workers picked to read this database was deleted. Pick another.",
+        ),
+        (r#"{"name":"X","kind":"telnet"}"#, "Choose what to connect."),
+    ] {
+        let (status, body) = call(a, "ConnectionService/CreateConnection", req, &as_admin);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{req}: {body}");
+        assert!(body.contains(want), "{req}: no {want} in {body}");
+    }
+    // Never the server's own database.
+    let own = connections::own::pg_target(&url_of_test()).unwrap();
+    let (status, body) = call(
+        a,
+        "ConnectionService/CreateConnection",
+        &format!(
+            r#"{{"name":"Own","kind":"postgres","settings":{{"host":"{}","port":{},"database":"{}","user":"x"}}}}"#,
+            own.0, own.1, own.2
+        ),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("That is this server's own database. Point at another database."),
+        "{body}"
+    );
+
+    // Changed: what reads through it gets the new address.
+    let (status, body) = call(
+        a,
+        "ConnectionService/UpdateConnection",
+        &format!(
+            r#"{{"id":"{shop}","name":"Shop 2","settings":{{"host":"db2.example.com","port":6000,"database":"shop","user":"reader","ssl":"require"}},"keepSecret":true}}"#
+        ),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(r#""summary":"db2.example.com:6000 / shop""#) && body.contains(r#""uses":1"#),
+        "{body}"
+    );
+    let row = tables::Solution::query()
+        .filter(tables::Solution::ID.eq(sol.id.clone()))
+        .first(&db)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        box_.open(&row.dsn, &format!("solutions.dsn:{}", sol.id))
+            .unwrap(),
+        "postgres://reader:pw@db2.example.com:6000/shop?sslmode=require"
+    );
+    let (status, body) = call(
+        a,
+        "ConnectionService/UpdateConnection",
+        &format!(r#"{{"id":"{shop}","name":"Warehouse","settings":{{"host":"db"}}}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("Name the database."), "{body}");
+    let (status, body) = call(
+        a,
+        "ConnectionService/UpdateConnection",
+        &format!(r#"{{"id":"{shop}","name":"x","settings":{{}}}}"#),
+        &as_stranger,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    // A pasted string read into fields.
+    let (status, body) = call(
+        a,
+        "ConnectionService/ParseConnectionString",
+        r#"{"kind":"postgres","connectionString":" postgres://al%40ice:s3cret@db:5433/shop?sslmode=verify-full "}"#,
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for want in [
+        r#""host":"db""#,
+        r#""port":5433"#,
+        r#""user":"al@ice""#,
+        r#""ssl":"require""#,
+        r#""secret":"s3cret""#,
+    ] {
+        assert!(body.contains(want), "no {want} in {body}");
+    }
+    let (status, body) = call(
+        a,
+        "ConnectionService/ParseConnectionString",
+        r#"{"kind":"mysql","connectionString":"nonsense"}"#,
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("That isn't a MySQL connection string"),
+        "{body}"
+    );
 
     let events = tables::AuditEvent::query()
         .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
@@ -1990,6 +2135,21 @@ fn saved_connections_as_go_shows_them() {
             .any(|e| e.action == "connection.delete" && e.target == "Bucket"),
         "{events:?}"
     );
+    for (action, target, detail) in [
+        (
+            "connection.create",
+            "Warehouse",
+            "wh.example.com:3306 / stock",
+        ),
+        ("connection.update", "Shop 2", "db2.example.com:6000 / shop"),
+    ] {
+        assert!(
+            events
+                .iter()
+                .any(|e| e.action == action && e.target == target && e.detail == detail),
+            "no {action} in {events:?}"
+        );
+    }
 
     sol.delete(&db).unwrap();
     for t in [&home.id, &other.id] {
