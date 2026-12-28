@@ -103,12 +103,33 @@ fn hex_float(s: &str) -> Option<f64> {
 /// Go's `plain.Number`: a number people wrote, as a program writes it.
 /// `comma` is the style with the comma before the decimals.
 pub fn number(v: &str, comma: bool) -> Option<String> {
+    number_mark(v, comma).map(|(out, _)| out)
+}
+
+/// Go's `plain.Mark`: what a number cell shows of how its column is
+/// written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// The cell reads the same in either style, like 950.
+    None = 0,
+    /// Only the style with dots between thousands reads it well.
+    Dots = 1,
+    /// Only the usual style reads it well.
+    Commas = 2,
+    /// One dot before three digits, like 1.250.
+    EitherDot = 3,
+    /// One comma before three digits, like 1,250.
+    EitherComma = 4,
+}
+
+/// Go's `plain.Number` with the mark it gives.
+pub fn number_mark(v: &str, comma: bool) -> Option<(String, Mark)> {
     let v = v.trim();
     if v.is_empty() {
         return None;
     }
     if digits(v) {
-        return Some(v.to_owned());
+        return Some((v.to_owned(), Mark::None));
     }
     let (mut body, neg, mut touched) = strip(v);
     if body.is_empty() {
@@ -125,7 +146,7 @@ pub fn number(v: &str, comma: bool) -> Option<String> {
                 if !touched {
                     if let Some(f) = go_parse_float(v) {
                         if f.is_finite() && !v.contains(['x', 'X']) {
-                            return Some(v.to_owned());
+                            return Some((v.to_owned(), Mark::None));
                         }
                     }
                 }
@@ -148,8 +169,9 @@ pub fn number(v: &str, comma: bool) -> Option<String> {
             return None;
         }
         let b = format!("{}{}", whole.replace(sep, ""), rest.replacen(',', ".", 1));
-        return valid(&b).then(|| write(&b, neg, true, v));
+        return valid(&b).then(|| (write(&b, neg, true, v), Mark::None));
     }
+    let mut mark = Mark::None;
     if dots > 0 && commas > 0 {
         // The last one comes before the decimals.
         if body.rfind(',') > body.rfind('.') {
@@ -158,12 +180,14 @@ pub fn number(v: &str, comma: bool) -> Option<String> {
                 return None;
             }
             body = format!("{}.{}", body[..i].replace('.', ""), &body[i + 1..]);
+            mark = Mark::Dots;
         } else {
             let i = body.find('.')?;
             if dots > 1 || !grouped(&body[..i], ',') {
                 return None;
             }
             body = format!("{}{}", body[..i].replace(',', ""), &body[i..]);
+            mark = Mark::Commas;
         }
         touched = true;
     } else if dots > 1 {
@@ -171,22 +195,31 @@ pub fn number(v: &str, comma: bool) -> Option<String> {
             return None;
         }
         body = body.replace('.', "");
+        mark = Mark::Dots;
         touched = true;
     } else if commas > 1 {
         if !grouped(&body, ',') {
             return None;
         }
         body = body.replace(',', "");
+        mark = Mark::Commas;
         touched = true;
     } else if dots == 1 {
-        if grouped(&body, '.') && comma {
-            body = body.replacen('.', "", 1);
-            touched = true;
+        mark = Mark::Commas;
+        if grouped(&body, '.') {
+            mark = Mark::EitherDot;
+            if comma {
+                body = body.replacen('.', "", 1);
+                touched = true;
+            }
         }
     } else if commas == 1 {
-        let either = grouped(&body, ',');
+        mark = Mark::Dots;
+        if grouped(&body, ',') {
+            mark = Mark::EitherComma;
+        }
         touched = true;
-        body = if either && !comma {
+        body = if mark == Mark::EitherComma && !comma {
             body.replacen(',', "", 1)
         } else {
             body.replacen(',', ".", 1)
@@ -195,16 +228,67 @@ pub fn number(v: &str, comma: bool) -> Option<String> {
     if !valid(&body) {
         return None;
     }
-    Some(write(&body, neg, touched, v))
+    Some((write(&body, neg, touched, v), mark))
+}
+
+/// Go's `plain.Empty`: a cell that says nothing is known.
+pub fn empty(v: &str) -> bool {
+    let v = v.trim();
+    if v.len() > 9 {
+        return false;
+    }
+    matches!(
+        crate::datasets::schema::go_lower(v).as_str(),
+        "" | "-"
+            | "--"
+            | "---"
+            | "\u{2014}"
+            | "\u{2013}"
+            | "null"
+            | "(null)"
+            | "<null>"
+            | "\\n"
+            | "n/a"
+            | "#n/a"
+            | "<na>"
+            | "nan"
+            | "nat"
+            | "#null!"
+            | "#value!"
+            | "#ref!"
+            | "#div/0!"
+            | "#num!"
+            | "#name?"
+    )
+}
+
+/// Go's `plain.EmptyWord`: a word that says nothing is known in a column
+/// of numbers, dates or yes and no.
+pub fn empty_word(v: &str) -> bool {
+    matches!(
+        crate::datasets::schema::go_lower(v.trim()).as_str(),
+        "none" | "na" | "nil" | "n.a." | "kosong" | "tidak ada" | "unknown" | "?"
+    )
+}
+
+/// Go's `plain.Clean`: v without the spaces tables pick up at its ends.
+pub fn clean(v: &str) -> &str {
+    let b = v.as_bytes();
+    if b.first().is_some_and(u8::is_ascii) && b.last().is_some_and(u8::is_ascii) {
+        return v.trim();
+    }
+    v.trim_matches([
+        ' ', '\t', '\r', '\n', '\u{a0}', '\u{200b}', '\u{feff}', '\u{202f}',
+    ])
 }
 
 /// Whether v is digits alone.
-fn digits(v: &str) -> bool {
+pub(crate) fn digits(v: &str) -> bool {
     !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Whether body is digits with at most one dot.
-fn valid(body: &str) -> bool {
+pub(crate) fn valid(body: &str) -> bool {
     let mut n = 0;
     for b in body.bytes() {
         if b.is_ascii_digit() {
@@ -219,7 +303,7 @@ fn valid(body: &str) -> bool {
 /// Go's `grouped`: digits in groups apart by sep, three in the last one
 /// and two or three in those before it; the first one to three digits,
 /// not starting with 0. Without a sep, any digits will do.
-fn grouped(v: &str, sep: char) -> bool {
+pub(crate) fn grouped(v: &str, sep: char) -> bool {
     let parts: Vec<&str> = v.split(sep).collect();
     if parts.len() == 1 {
         return digits(v);
@@ -239,7 +323,7 @@ fn grouped(v: &str, sep: char) -> bool {
 }
 
 /// Go's `write`: body with its sign. An untouched cell stays as written.
-fn write(body: &str, neg: bool, touched: bool, was: &str) -> String {
+pub(crate) fn write(body: &str, neg: bool, touched: bool, was: &str) -> String {
     if !touched {
         return was.to_owned();
     }
@@ -264,7 +348,7 @@ fn write(body: &str, neg: bool, touched: bool, was: &str) -> String {
 
 /// Go's `strip`: the sign, the money and the percent sign taken off a
 /// number. touched is whether what is left must be written anew.
-fn strip(v: &str) -> (String, bool, bool) {
+pub(crate) fn strip(v: &str) -> (String, bool, bool) {
     let bytes = v.as_bytes();
     let starts = bytes.first().is_some_and(u8::is_ascii_digit);
     let ends = bytes.last().is_some_and(u8::is_ascii_digit);

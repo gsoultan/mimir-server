@@ -9,7 +9,7 @@
 //! with FNV-1a of the dataset's id and the benchmark's name) and written
 //! as Go's encoding/csv writes them.
 
-use crate::tidy;
+use crate::csv;
 
 /// Go's `training.MaxBenchmarkRows`.
 pub const MAX_ROWS: usize = 10000;
@@ -114,20 +114,24 @@ pub fn read_records(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), Refused
     if std::str::from_utf8(b).is_err() {
         return Err(Refused::Unread);
     }
-    let mut r = tidy::Reader::new(b, ',', true);
-    let bad = |e: tidy::ParseError| Refused::Bad(e.to_string());
-    let header = match r.read().map_err(bad)? {
-        None => return Err(Refused::Bad("the table is empty".to_owned())),
-        Some(h) => h
+    let mut r = csv::Reader::new(b);
+    r.trim_leading_space = true;
+    let header = match r.read() {
+        csv::Read::End => return Err(Refused::Bad("the table is empty".to_owned())),
+        csv::Read::Broken(e) => return Err(Refused::Bad(e.to_string())),
+        csv::Read::Record(h) => h
             .into_iter()
-            .map(|c| c.trim_start_matches('\u{feff}').trim().to_owned())
+            .map(|c| c.strip_prefix('\u{feff}').unwrap_or(&c).trim().to_owned())
             .collect(),
     };
     let mut rows = Vec::new();
-    while let Some(row) = r.read().map_err(bad)? {
-        rows.push(row);
+    loop {
+        match r.read() {
+            csv::Read::End => return Ok((header, rows)),
+            csv::Read::Broken(e) => return Err(Refused::Bad(e.to_string())),
+            csv::Read::Record(row) => rows.push(row),
+        }
     }
-    Ok((header, rows))
 }
 
 /// Go's `training.Freeze`: share of a table's rows, at most `max`, picked

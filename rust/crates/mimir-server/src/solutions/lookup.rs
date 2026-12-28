@@ -165,7 +165,7 @@ pub fn scan_keys(path: &Path, col: usize) -> io::Result<Vec<KeyAt>> {
         let at = i64::try_from(b.len() - r.remaining()).unwrap_or(i64::MAX);
         match r.read() {
             csv::Read::End => break,
-            csv::Read::Broken => continue,
+            csv::Read::Broken(_) => continue,
             csv::Read::Record(row) => {
                 if std::mem::take(&mut first) {
                     continue; // the header

@@ -1254,7 +1254,7 @@ pub(super) fn random_row(
     loop {
         let rec = match r.read() {
             csv::Read::Record(rec) => rec,
-            csv::Read::Broken => continue,
+            csv::Read::Broken(_) => continue,
             csv::Read::End => break,
         };
         if header.is_none() {

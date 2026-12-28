@@ -35,7 +35,6 @@ use crate::db::Database;
 use crate::front::pass_to_go;
 use crate::scorings::models::{self, caller, endpoint, invalid, job_status, JOB_SUCCEEDED, NUMBER};
 use crate::text::go_quote;
-use crate::tidy;
 
 kakarot::grpc_service!(pub BenchmarkService = "mimir.v1.BenchmarkService");
 
@@ -477,29 +476,22 @@ pub fn paths(svc: &grpcx::Service<BenchmarkService>) -> Vec<String> {
         .collect()
 }
 
-/// The methods served here for some requests only (see
-/// [`crate::front::Front::partly`]).
 /// Go's `plainRows`: uploaded test rows with commas between their cells,
 /// put in plain form as the dataset's columns are written
 /// (`training.Tidy`).
 fn plain_rows(up: &[u8], d: &tables::Dataset) -> Vec<u8> {
+    use crate::datasets::{schema::Column, tidy};
     let b = tidy::commas(up);
-    let cols = d.columns.as_array().map(Vec::as_slice).unwrap_or(&[]);
-    let reads = |c: &Value| c["reads"].as_str().unwrap_or("").to_owned();
-    if !cols.iter().any(|c| !reads(c).is_empty()) {
+    let cols: Vec<Column> = d
+        .columns
+        .as_array()
+        .map(|a| a.iter().map(Column::from_json).collect())
+        .unwrap_or_default();
+    if !cols.iter().any(|c| !c.reads.is_empty()) {
         return b;
     }
-    let o = tidy::Options {
-        query: !d.driver.is_empty() && d.driver != "s3",
-        known: cols
-            .iter()
-            .map(|c| {
-                let name = c["name"].as_str().unwrap_or("").to_owned();
-                (name, tidy::style_of(&reads(c)))
-            })
-            .collect(),
-    };
-    tidy::read_with(&b, &o)
+    let query = !d.driver.is_empty() && d.driver != "s3";
+    tidy::read(&b, query, &cols).csv
 }
 
 /// Go's `testRows`: uploaded test rows checked against the table they
@@ -510,17 +502,23 @@ fn test_rows(
     table: &[u8],
     target: &str,
 ) -> std::result::Result<(Vec<u8>, usize), String> {
-    fn header(r: &mut tidy::Reader<'_>) -> Option<Vec<String>> {
-        let h = r.read().ok().flatten()?;
+    fn reader(b: &[u8]) -> csv::Reader<'_> {
+        let mut r = csv::Reader::new(b);
+        r.trim_leading_space = true;
+        r
+    }
+    fn header(r: &mut csv::Reader<'_>) -> Option<Vec<String>> {
+        let csv::Read::Record(h) = r.read() else {
+            return None;
+        };
         Some(
             h.into_iter()
-                .map(|c| c.trim_start_matches('\u{feff}').trim().to_owned())
+                .map(|c| c.strip_prefix('\u{feff}').unwrap_or(&c).trim().to_owned())
                 .collect(),
         )
     }
-    let want = header(&mut tidy::Reader::new(table, ',', true))
-        .ok_or_else(|| "the dataset can't be read".to_owned())?;
-    let mut r = tidy::Reader::new(&up, ',', true);
+    let want = header(&mut reader(table)).ok_or_else(|| "the dataset can't be read".to_owned())?;
+    let mut r = reader(&up);
     let got =
         header(&mut r).ok_or_else(|| "the test rows aren't a CSV with a header".to_owned())?;
     let mut target = target.to_owned();
@@ -544,9 +542,9 @@ fn test_rows(
     let mut n = 0;
     loop {
         match r.read() {
-            Ok(Some(_)) => n += 1,
-            Ok(None) => break,
-            Err(e) => return Err(format!("the test rows can't be read: {e}")),
+            csv::Read::Record(_) => n += 1,
+            csv::Read::End => break,
+            csv::Read::Broken(e) => return Err(format!("the test rows can't be read: {e}")),
         }
     }
     if n == 0 {
@@ -561,6 +559,8 @@ fn test_rows(
     Ok((up, n))
 }
 
+/// The methods served here for some requests only (see
+/// [`crate::front::Front::partly`]).
 pub fn partly() -> Vec<String> {
     vec![format!("/{}/CreateBenchmark", BenchmarkService::NAME)]
 }

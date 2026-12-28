@@ -13,9 +13,9 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::datasets::gotime::{self, parse, Tok, Tok::*};
 use crate::plain::go_parse_float;
 use crate::text::go_quote;
-use crate::tidy::{layouts, parse};
 
 /// Go's `unicode.IsLetter`.
 pub fn is_letter(c: char) -> bool {
@@ -187,16 +187,51 @@ pub fn parse_number(s: &str) -> Option<f64> {
     Some(out)
 }
 
-/// Days from 1970-01-01 to y-m-d.
-pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
+/// The layouts Go's `parseDate` tries, in its order: "2006-01-02",
+/// RFC 3339, "2006-01-02T15:04:05", "2006-01-02 15:04:05",
+/// "2006-01-02 15:04" and "2006/01/02".
+const DATE_LAYOUTS: [&[Tok]; 6] = [
+    &[LongYear, Lit("-"), ZeroMonth, Lit("-"), ZeroDay],
+    gotime::RFC3339,
+    &[
+        LongYear,
+        Lit("-"),
+        ZeroMonth,
+        Lit("-"),
+        ZeroDay,
+        Lit("T"),
+        Hour,
+        Lit(":"),
+        ZeroMinute,
+        Lit(":"),
+        ZeroSecond,
+    ],
+    &[
+        LongYear,
+        Lit("-"),
+        ZeroMonth,
+        Lit("-"),
+        ZeroDay,
+        Lit(" "),
+        Hour,
+        Lit(":"),
+        ZeroMinute,
+        Lit(":"),
+        ZeroSecond,
+    ],
+    &[
+        LongYear,
+        Lit("-"),
+        ZeroMonth,
+        Lit("-"),
+        ZeroDay,
+        Lit(" "),
+        Hour,
+        Lit(":"),
+        ZeroMinute,
+    ],
+    &[LongYear, Lit("/"), ZeroMonth, Lit("/"), ZeroDay],
+];
 
 /// Go's `parseDate` (solutioncond.go): a date as days since 1970-01-01.
 pub fn parse_date(s: &str) -> Option<f64> {
@@ -204,19 +239,10 @@ pub fn parse_date(s: &str) -> Option<f64> {
     if s.len() < 8 || !s.as_bytes()[0].is_ascii_digit() {
         return None;
     }
-    for l in [
-        layouts::DATE_ONLY,
-        layouts::RFC3339,
-        layouts::T_SECONDS,
-        layouts::DATE_TIME,
-        layouts::SPACE_MINUTES,
-        layouts::SLASHED,
-    ] {
+    for l in DATE_LAYOUTS {
         if let Some(t) = parse(l, s) {
             #[allow(clippy::cast_precision_loss)]
-            return Some(
-                days_from_civil(i64::from(t.year), i64::from(t.month), i64::from(t.day)) as f64,
-            );
+            return Some(gotime::days_from_civil(t.year, t.month, t.day) as f64);
         }
     }
     None

@@ -36,7 +36,6 @@ use crate::datasets::store as datasets;
 use crate::front::pass_to_go;
 use crate::scorings::models::{self, caller, invalid};
 use crate::text::go_quote;
-use crate::tidy;
 use crate::visits::service::Visits;
 
 /// Go's `maxCSVBytes` (`training.MaxTableBytes`).
@@ -114,7 +113,7 @@ fn list_file(b: &[u8]) -> Read<Vec<u8>> {
     if std::str::from_utf8(b).is_err() {
         return Err(Unread::Pass("These rows are read by the Go server.".into()));
     }
-    Ok(tidy::commas(b))
+    Ok(crate::datasets::tidy::commas(b))
 }
 
 /// Go's `readHeader`: a CSV's header, cleaned, and a reader after it.
@@ -142,7 +141,7 @@ fn count_rows(b: &[u8]) -> i64 {
     loop {
         match r.read() {
             csv::Read::End => return n.max(0),
-            csv::Read::Broken => continue,
+            csv::Read::Broken(_) => continue,
             csv::Read::Record(_) => n += 1,
         }
     }
@@ -168,7 +167,7 @@ fn read_list(name: &str, b: &[u8]) -> std::result::Result<(Vec<String>, usize), 
     loop {
         match r.read() {
             csv::Read::End => return Ok((header, n)),
-            csv::Read::Broken => continue,
+            csv::Read::Broken(_) => continue,
             csv::Read::Record(_) => {
                 if n >= MAX_LIST_ROWS {
                     return Err(format!("{name} has more than {MAX_LIST_ROWS} rows"));
@@ -306,7 +305,9 @@ impl Solutions {
         )
         .await
         {
-            Ok(r) => Ok(Fetched::Rows(tidy::write_csv(&r.columns, &r.rows))),
+            Ok(r) => Ok(Fetched::Rows(
+                csv::write_all(&r.columns, &r.rows).into_bytes(),
+            )),
             Err(Failure::Bad(msg)) => Ok(Fetched::Bad(msg)),
             Err(Failure::TimedOut) => Err(Unread::Pass(
                 "The database took too long; the Go server says why.".into(),
@@ -628,7 +629,7 @@ impl Solutions {
         while sample.len() < COLUMN_SAMPLE {
             match cr.read() {
                 csv::Read::Record(r) => sample.push(r),
-                csv::Read::Broken => continue,
+                csv::Read::Broken(_) => continue,
                 csv::Read::End => break,
             }
         }

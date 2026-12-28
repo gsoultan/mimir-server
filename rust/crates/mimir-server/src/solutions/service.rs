@@ -688,7 +688,7 @@ fn read_list(b: &[u8]) -> Option<(Vec<String>, usize)> {
     loop {
         match r.read() {
             crate::csv::Read::End => return Some((header, n)),
-            crate::csv::Read::Broken => continue,
+            crate::csv::Read::Broken(_) => continue,
             crate::csv::Read::Record(_) => {
                 if n >= MAX_LIST_ROWS {
                     return None;
