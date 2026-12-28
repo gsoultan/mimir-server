@@ -123,7 +123,13 @@ fn main() -> ExitCode {
             data.clone(),
         )
         .service(&guard);
-        let sets = Datasets::new(db.clone(), secrets.clone(), data.clone()).service(&guard);
+        let sets = Datasets::new(
+            db.clone(),
+            secrets.clone(),
+            data.clone(),
+            accounts.recorder(),
+        )
+        .service(&guard);
         let accounts = accounts.services(&guard);
         let mut served = accounts.paths();
         served.extend(webhooks::service::paths(&hooks));

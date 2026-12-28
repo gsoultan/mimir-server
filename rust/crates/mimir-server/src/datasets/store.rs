@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use kakarot::Error;
 use mimir_store as tables;
+use stormbreaker::aio::{AsyncDatabase, AsyncTransaction};
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
@@ -270,4 +271,157 @@ pub async fn uses(db: &AsyncPgDb, team: &str, dataset: Option<&str>) -> Result<U
     other!(VisitPlan, "visit_plan", "dataset uses: visit plans");
     other!(Benchmark, "benchmark", "dataset uses: benchmarks");
     Ok(out)
+}
+
+/// What deleting a dataset came to.
+#[derive(Debug, PartialEq)]
+pub enum Delete {
+    /// Gone, with this many of its training runs (studies not counted).
+    Done(usize),
+    Missing,
+    /// Training runs still read it (or, with its runs, one is waiting or
+    /// running, or an order forecast's latest teaching started one).
+    InUse,
+}
+
+fn is_foreign_key(e: &stormbreaker::Error) -> bool {
+    matches!(
+        e,
+        stormbreaker::Error::Constraint(c) if matches!(c.kind, stormbreaker::ConstraintKind::ForeignKey)
+    )
+}
+
+/// The files a dataset keeps under `data`: its CSV, its photo ZIP and its
+/// rows as they came before fixes. Go's `DatasetPath`, `archivePath` and
+/// `rawPath`.
+fn files(data: &str, id: &str) -> [std::path::PathBuf; 3] {
+    let dir = std::path::Path::new(data).join("datasets");
+    [
+        dir.join(format!("{id}.csv")),
+        dir.join(format!("{id}.zip")),
+        dir.join(format!("{id}.before-fixes.csv")),
+    ]
+}
+
+fn remove_files(data: &str, id: &str) -> Result<(), Error> {
+    for p in files(data, id) {
+        match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(internal("remove dataset file", e));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Go's `DeleteDataset`: removes a dataset and its files, refusing while
+/// training runs point at it.
+pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<Delete, Error> {
+    let used = tables::TrainingJob::query()
+        .filter(tables::TrainingJob::DATASET_ID.eq(id.to_owned()))
+        .exists_async(db)
+        .await
+        .map_err(db_err("delete dataset"))?;
+    if used {
+        return Ok(Delete::InUse);
+    }
+    let n = match tables::Dataset::query()
+        .filter(tables::Dataset::ID.eq(id.to_owned()))
+        .delete_async(db)
+        .await
+    {
+        Ok(n) => n,
+        Err(e) if is_foreign_key(&e) => return Ok(Delete::InUse), // a run arrived since
+        Err(e) => return Err(internal("delete dataset", e)),
+    };
+    if n == 0 {
+        return Ok(Delete::Missing);
+    }
+    remove_files(data, id)?;
+    Ok(Delete::Done(0))
+}
+
+/// Go's `DeleteDatasetAndRuns`: deletes the training runs that learned
+/// from a dataset, then the dataset, all at once or not at all; the
+/// models they made stay. A run waiting or running, or one an order
+/// forecast's latest teaching started, keeps them all.
+pub async fn delete_with_runs(db: &AsyncPgDb, data: &str, id: &str) -> Result<Delete, Error> {
+    let tx = db.begin().await.map_err(db_err("begin"))?;
+    let (done, jobs) = match delete_in(&tx, id).await {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = tx.rollback().await;
+            return Err(e);
+        }
+    };
+    if !matches!(done, Delete::Done(_)) {
+        tx.rollback().await.map_err(db_err("rollback"))?;
+        return Ok(done);
+    }
+    tx.commit().await.map_err(db_err("commit"))?;
+    for j in jobs {
+        // Go's `JobDir`: beside the models directory.
+        let _ = std::fs::remove_dir_all(std::path::Path::new(data).join("training").join(j));
+    }
+    remove_files(data, id)?;
+    Ok(done)
+}
+
+async fn delete_in<E>(tx: &E, id: &str) -> Result<(Delete, Vec<String>), Error>
+where
+    E: stormbreaker::aio::AsyncExecutor
+        + stormbreaker::shard::Reaches<stormbreaker::shard::Unsharded>
+        + ?Sized,
+{
+    let rows = tables::TrainingJob::query()
+        .filter(tables::TrainingJob::DATASET_ID.eq(id.to_owned()))
+        .for_update()
+        .limit(10000)
+        .all_async(tx)
+        .await
+        .map_err(db_err("delete dataset and runs"))?;
+    if rows
+        .iter()
+        .any(|r| r.status == JOB_QUEUED || r.status == JOB_RUNNING)
+    {
+        return Ok((Delete::InUse, Vec::new()));
+    }
+    let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+    if !ids.is_empty() {
+        for col in [
+            tables::VisitForecast::CHANCE_JOB_ID,
+            tables::VisitForecast::AMOUNT_JOB_ID,
+        ] {
+            let busy = tables::VisitForecast::query()
+                .filter(col.is_in(ids.iter().cloned()))
+                .exists_async(tx)
+                .await
+                .map_err(db_err("delete dataset and runs"))?;
+            if busy {
+                return Ok((Delete::InUse, Vec::new()));
+            }
+        }
+    }
+    let runs = rows.iter().filter(|r| r.study_of.is_empty()).count();
+    for r in &rows {
+        tables::TrainingJob::query()
+            .filter(tables::TrainingJob::ID.eq(r.id.clone()))
+            .delete_async(tx)
+            .await
+            .map_err(db_err("delete dataset and runs"))?;
+    }
+    let n = match tables::Dataset::query()
+        .filter(tables::Dataset::ID.eq(id.to_owned()))
+        .delete_async(tx)
+        .await
+    {
+        Ok(n) => n,
+        Err(e) if is_foreign_key(&e) => return Ok((Delete::InUse, Vec::new())),
+        Err(e) => return Err(internal("delete dataset and runs", e)),
+    };
+    if n == 0 {
+        return Ok((Delete::Missing, Vec::new()));
+    }
+    Ok((Delete::Done(runs), ids))
 }

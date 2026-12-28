@@ -366,7 +366,8 @@ the same byte for byte; the 21 that differ are the driver failures above.
 
 ### Datasets
 
-`ListDatasets` and `GetDataset` are served here (`datasets/`). The rows
+`ListDatasets`, `GetDataset`, `ListDatasetRows`, `DeleteDataset` and
+`DeleteDatasets` are served here (`datasets/`). The rows
 are read through stormbreaker as internal/store reads them, and what reads
 each dataset (training runs and their models, solutions, scorings, visit
 plans, order forecasts, benchmarks) as Go's `DatasetUses` gathers it:
@@ -391,8 +392,20 @@ the same answers.
 Three kinds of dataset are still viewed by the Go server, through
 `Front::partly`: the examples of a history (which read the history), one
 an order forecast made (which lists the queries it came from), and a photo
-table (whose rows are inside its ZIP). Every other `DatasetService` call
-is passed to the Go server.
+table (whose rows are inside its ZIP). A photo table's rows, and rows
+picked by a data finding (Go's `cleanup.Rows`), are paged there too.
+
+`ListDatasetRows` pages a table's rows as `training.Page` does, skipping
+a broken record, and gives a text dataset's first 20,000 bytes cut back to
+whole characters. Deleting goes as Go's `deleteDataset` goes: a dataset's
+versions first, then the dataset, with their training runs in one
+transaction when asked (refused while a run waits or runs, or an order
+forecast's latest teaching started one), then its files and the runs'
+checkpoint folders, and a `dataset.delete` event in the audit log.
+`DeleteDatasets` deletes each on its own and says which stayed and why.
+Side by side with the Go server, 18 calls paging tables and texts and
+deleting datasets with and without their runs gave the same answers.
+Every other `DatasetService` call is passed to the Go server.
 
 ### Known gaps upstream
 

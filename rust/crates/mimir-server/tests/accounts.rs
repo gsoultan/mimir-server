@@ -104,6 +104,7 @@ fn server(url: String) -> Running {
                 db.clone(),
                 Some(SecretBox::new(&KEY)),
                 test_data().display().to_string(),
+                accounts.recorder(),
             )
             .service(&guard);
             let accounts = accounts.services(&guard);
@@ -2639,4 +2640,173 @@ fn datasets_are_listed_as_go_lists_them() {
     assert!(body.contains("isn't served here yet"), "{body}");
     let (status, _) = get("nope");
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn dataset_rows_are_paged_and_datasets_deleted_as_go_does() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("Dataset rows {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let admin = user(&db, &home.id, &format!("rows-{suffix}@example.com"), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let dir = test_data().join("datasets");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mut table = dataset(&home.id, "table", 1, "2026-02-01T00:00:00Z");
+    table.insert(&db).unwrap();
+    let csv: String = std::iter::once("n, half\n".to_owned())
+        .chain((1..=60).map(|i| format!("{i}, {}\n", i / 2)))
+        .chain(std::iter::once("\"broken\n".to_owned()))
+        .collect();
+    std::fs::write(dir.join(format!("{}.csv", table.id)), csv).unwrap();
+    let mut text = dataset(&home.id, "text", 5, "2026-02-02T00:00:00Z");
+    text.insert(&db).unwrap();
+    std::fs::write(dir.join(format!("{}.csv", text.id)), "Hello there.").unwrap();
+    let mut photos = dataset(&home.id, "photos", 3, "2026-02-03T00:00:00Z");
+    photos.insert(&db).unwrap();
+    let mut lost = dataset(&home.id, "lost", 1, "2026-02-04T00:00:00Z");
+    lost.insert(&db).unwrap();
+    // One a waiting run holds, one a finished run learned from (and a
+    // version of it), and one nothing reads.
+    let mut held = dataset(&home.id, "held", 1, "2026-02-05T00:00:00Z");
+    held.insert(&db).unwrap();
+    run_on(&home.id, &held.id, 1).insert(&db).unwrap();
+    let mut taught = dataset(&home.id, "taught", 1, "2026-02-06T00:00:00Z");
+    taught.insert(&db).unwrap();
+    let mut version = dataset(&home.id, "taught", 1, "2026-02-07T00:00:00Z");
+    version.version_of = taught.id.clone();
+    version.insert(&db).unwrap();
+    let mut done = run_on(&home.id, &taught.id, 4);
+    done.insert(&db).unwrap();
+    std::fs::write(dir.join(format!("{}.csv", taught.id)), "a\n1\n").unwrap();
+    let job_dir = test_data().join("training").join(&done.id);
+    std::fs::create_dir_all(&job_dir).unwrap();
+
+    let rust = server(url.clone());
+    let a = rust.addr;
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let rows = |body: &str| call(a, "DatasetService/ListDatasetRows", body, &as_admin);
+
+    let (status, body) = rows(&format!(r#"{{"id":"{}"}}"#, table.id));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["columns"], serde_json::json!(["n", "half"]));
+    assert_eq!(v["total"], "60");
+    assert_eq!(v["rows"].as_array().unwrap().len(), 50);
+    assert_eq!(v["rows"][0], serde_json::json!({"values":["1","0"]}));
+    let (_, body) = rows(&format!(r#"{{"id":"{}","offset":58,"limit":5}}"#, table.id));
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v["rows"],
+        serde_json::json!([{"values":["59","29"]},{"values":["60","30"]}])
+    );
+    let (_, body) = rows(&format!(r#"{{"id":"{}"}}"#, text.id));
+    assert_eq!(body, r#"{"text":"Hello there."}"#);
+    let (status, body) = rows(&format!(r#"{{"id":"{}"}}"#, photos.id));
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "{}"));
+    let (status, body) = rows(&format!(r#"{{"id":"{}"}}"#, lost.id));
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(
+        body.contains("The rows of lost are missing from the server."),
+        "{body}"
+    );
+    // Rows a finding picks are still the Go server's.
+    let (status, body) = rows(&format!(
+        r#"{{"id":"{}","match":{{"finding":"blank","column":"n"}}}}"#,
+        table.id
+    ));
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("aren't served here yet"), "{body}");
+
+    let delete = |id: &str, runs: bool| {
+        call(
+            a,
+            "DatasetService/DeleteDataset",
+            &format!(r#"{{"id":"{id}","deleteRuns":{runs}}}"#),
+            &as_admin,
+        )
+    };
+    let (status, body) = delete(&taught.id, false);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("Training runs still use these examples. Delete those runs first."),
+        "{body}"
+    );
+    let (status, body) = delete(&held.id, true);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("A training run is still learning"), "{body}");
+    let (status, body) = delete(&taught.id, true);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!dir.join(format!("{}.csv", taught.id)).exists());
+    assert!(!job_dir.exists());
+    for gone in [&taught.id, &version.id] {
+        assert!(tables::Dataset::query()
+            .filter(tables::Dataset::ID.eq(gone.clone()))
+            .first(&db)
+            .unwrap()
+            .is_none());
+    }
+    let (status, _) = delete(&taught.id, true);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body) = call(
+        a,
+        "DatasetService/DeleteDatasets",
+        &format!(
+            r#"{{"ids":["{}","{}","{}","nope"]}}"#,
+            photos.id, held.id, photos.id
+        ),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["deletedIds"], serde_json::json!([photos.id]));
+    assert_eq!(
+        v["failed"],
+        serde_json::json!([
+            {"id": held.id, "name": "held", "reason": "Training runs still use these examples. Delete those runs first."},
+            {"id": "nope", "reason": "No such dataset."}
+        ])
+    );
+    let (status, body) = call(a, "DatasetService/DeleteDatasets", "{}", &as_admin);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("Pick at least one dataset to delete."),
+        "{body}"
+    );
+
+    let events = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .all(&db)
+        .unwrap();
+    let mut seen: Vec<(String, String, String)> = events
+        .into_iter()
+        .map(|e| (e.action, e.target, e.detail))
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            (
+                "dataset.delete".to_owned(),
+                "photos".to_owned(),
+                String::new()
+            ),
+            (
+                "dataset.delete".to_owned(),
+                "taught".to_owned(),
+                "with 1 training runs".to_owned()
+            ),
+        ]
+    );
 }

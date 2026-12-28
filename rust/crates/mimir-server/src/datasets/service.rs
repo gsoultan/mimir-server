@@ -5,9 +5,11 @@
 // at the root of this repository.
 
 //! `DatasetService`, answered as internal/api's training.go answers it:
-//! listing datasets and viewing one. A dataset from a history, one an
-//! order forecast made, and a photo table are still viewed by the Go
-//! server, and every other dataset call is passed to it.
+//! listing datasets, viewing one, paging through its rows and deleting
+//! datasets. A dataset from a history, one an order forecast made, and a
+//! photo table are still viewed by the Go server, rows picked by a
+//! finding are still paged there, and every other dataset call is passed
+//! to it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -22,7 +24,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::archs::{self, Shape, Trait};
 use super::store::{self, Use, ORIGIN_FORECAST};
-use crate::accounts::service::{timestamp, valid_id};
+use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal};
 use crate::csv;
 use crate::db::Database;
@@ -39,11 +41,29 @@ pub struct Datasets {
     /// The Go server's data directory (`-data`): its datasets/ holds each
     /// table's CSV.
     data: String,
+    record: Recorder,
 }
 
+/// Go's `maxDeleteDatasets`: how many datasets one DeleteDatasets call
+/// takes.
+const MAX_DELETE: usize = 500;
+
+/// Go's `maxPreviewText`: how much of a text dataset its rows show.
+const MAX_PREVIEW_TEXT: usize = 20000;
+
 impl Datasets {
-    pub fn new(db: Database, secrets: Option<SecretBox>, data: String) -> Datasets {
-        Datasets { db, secrets, data }
+    pub fn new(
+        db: Database,
+        secrets: Option<SecretBox>,
+        data: String,
+        record: Recorder,
+    ) -> Datasets {
+        Datasets {
+            db,
+            secrets,
+            data,
+            record,
+        }
     }
 
     async fn db(&self) -> Result<AsyncPgDb> {
@@ -57,6 +77,9 @@ impl Datasets {
         svc.intercept(guard.interceptor());
         svc.unary("ListDatasets", endpoint(&s, Datasets::list_datasets));
         svc.unary("GetDataset", endpoint(&s, Datasets::get_dataset));
+        svc.unary("ListDatasetRows", endpoint(&s, Datasets::list_dataset_rows));
+        svc.unary("DeleteDataset", endpoint(&s, Datasets::delete_dataset));
+        svc.unary("DeleteDatasets", endpoint(&s, Datasets::delete_datasets));
         svc
     }
 
@@ -234,6 +257,171 @@ impl Datasets {
         Ok(res)
     }
 
+    /// Go's `ListDatasetRows`: a page of a table's rows, or the start of a
+    /// text. Photos and sounds have none. Rows picked by a finding, and a
+    /// photo table's, are paged by the Go server.
+    async fn list_dataset_rows(
+        &self,
+        ctx: Ctx,
+        req: pb::ListDatasetRowsRequest,
+    ) -> Result<pb::ListDatasetRowsResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let d = self.owned(&db, p, &req.id).await?;
+        let offset = usize::try_from(req.offset.max(0)).unwrap_or(0);
+        let limit = if req.limit <= 0 {
+            50
+        } else {
+            req.limit.min(200)
+        };
+        let limit = usize::try_from(limit).unwrap_or(50);
+        let mut res = pb::ListDatasetRowsResponse::default();
+        match d.kind {
+            archs::TABLE | archs::TEXT => {}
+            archs::PHOTO_TABLE => {
+                return Err(pass_to_go(
+                    &ctx,
+                    "A photo table's rows aren't served here yet.",
+                ));
+            }
+            _ => return Ok(res), // photos and sounds have no rows to show
+        }
+        if req.r#match.as_ref().is_some_and(|m| !m.finding.is_empty()) {
+            return Err(pass_to_go(
+                &ctx,
+                "Rows picked by a finding aren't served here yet.",
+            ));
+        }
+        let Some(b) = self.read(&d.id) else {
+            return Err(Error::new(
+                Code::NOT_FOUND,
+                format!("The rows of {} are missing from the server.", d.name),
+            ));
+        };
+        if d.kind == archs::TEXT {
+            let (text, cut) = preview_text(&b);
+            res.text = text;
+            res.text_cut = cut;
+            return Ok(res);
+        }
+        let (header, rows, total) = page(&b, offset, limit);
+        res.columns = header;
+        res.total = i64::try_from(total).unwrap_or(i64::MAX);
+        res.rows = rows.into_iter().map(|values| pb::Row { values }).collect();
+        Ok(res)
+    }
+
+    /// Go's `DeleteDataset`.
+    async fn delete_dataset(
+        &self,
+        ctx: Ctx,
+        req: pb::DeleteDatasetRequest,
+    ) -> Result<pb::DeleteDatasetResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let d = self.owned(&db, p, &req.id).await?;
+        self.delete(&db, p, &d, req.delete_runs).await?;
+        Ok(pb::DeleteDatasetResponse::default())
+    }
+
+    /// Go's `DeleteDatasets`: each dataset on its own, so one that can't go
+    /// yet doesn't keep the others, saying which stayed and why.
+    async fn delete_datasets(
+        &self,
+        ctx: Ctx,
+        req: pb::DeleteDatasetsRequest,
+    ) -> Result<pb::DeleteDatasetsResponse> {
+        let p = caller(&ctx)?;
+        if req.ids.is_empty() {
+            return Err(Error::new(
+                Code::INVALID,
+                "Pick at least one dataset to delete.",
+            ));
+        }
+        if req.ids.len() > MAX_DELETE {
+            return Err(Error::new(
+                Code::INVALID,
+                format!("Delete at most {MAX_DELETE} datasets at once."),
+            ));
+        }
+        let db = self.db().await?;
+        let mut res = pb::DeleteDatasetsResponse::default();
+        let mut seen = std::collections::HashSet::new();
+        for id in &req.ids {
+            if !seen.insert(id.as_str()) {
+                continue;
+            }
+            let (name, done) = match self.owned(&db, p, id).await {
+                Ok(d) => {
+                    let done = self.delete(&db, p, &d, req.delete_runs).await;
+                    (d.name, done)
+                }
+                Err(e) => (String::new(), Err(e)),
+            };
+            match done {
+                Ok(()) => res.deleted_ids.push(id.clone()),
+                // Every failure is reported, a server one too, so the
+                // datasets already deleted are still listed as deleted.
+                Err(e) => res.failed.push(pb::DatasetDeleteFailure {
+                    id: id.clone(),
+                    name,
+                    reason: e.message,
+                }),
+            }
+        }
+        Ok(res)
+    }
+
+    /// Go's `deleteDataset`: d's versions, then d, with their training runs
+    /// when `with_runs` is set, recorded in the audit log.
+    async fn delete(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        d: &tables::Dataset,
+        with_runs: bool,
+    ) -> Result<()> {
+        let mut runs = 0;
+        for v in store::versions(db, &d.id).await? {
+            match self.delete_one(db, &v.id, with_runs).await {
+                Err(e) if e.is(Code::NOT_FOUND) => continue, // gone since the list was read
+                r => runs += r?,
+            }
+        }
+        runs += self.delete_one(db, &d.id, with_runs).await?;
+        let detail = if runs > 0 {
+            format!("with {runs} training runs")
+        } else {
+            String::new()
+        };
+        self.record
+            .audit(p, "dataset.delete", &d.name, &detail)
+            .await;
+        Ok(())
+    }
+
+    /// Go's `deleteRows`: one dataset, and its runs when `with_runs` is
+    /// set; how many runs went.
+    async fn delete_one(&self, db: &AsyncPgDb, id: &str, with_runs: bool) -> Result<usize> {
+        let done = if with_runs {
+            store::delete_with_runs(db, &self.data, id).await?
+        } else {
+            store::delete(db, &self.data, id).await?
+        };
+        match done {
+            store::Delete::Done(n) => Ok(n),
+            store::Delete::Missing => Err(Error::new(Code::NOT_FOUND, "No such dataset.")),
+            store::Delete::InUse if with_runs => Err(Error::new(
+                auth::failed_precondition(),
+                "A training run is still learning from these examples, or an order forecast's latest teaching needs them. Try again once it is done.",
+            )),
+            store::Delete::InUse => Err(Error::new(
+                auth::failed_precondition(),
+                "Training runs still use these examples. Delete those runs first.",
+            )),
+        }
+    }
+
     /// Go's `ReadDataset`: a table's CSV, else a photo ZIP.
     fn read(&self, id: &str) -> Option<Vec<u8>> {
         let dir = PathBuf::from(&self.data).join("datasets");
@@ -258,6 +446,49 @@ fn sample(b: &[u8], n: usize) -> Vec<Vec<String>> {
         }
     }
     out
+}
+
+/// Go's `training.Page`: the header and the rows from offset, at most
+/// limit of them, each cell trimmed, and how many rows there are; a
+/// broken record is skipped.
+fn page(b: &[u8], offset: usize, limit: usize) -> (Vec<String>, Vec<Vec<String>>, usize) {
+    let mut r = csv::Reader::new(b);
+    r.trim_leading_space = true;
+    let mut header: Option<Vec<String>> = None;
+    let mut rows = Vec::new();
+    let mut total = 0;
+    loop {
+        let rec = match r.read() {
+            csv::Read::Record(rec) => rec,
+            csv::Read::Broken => continue,
+            csv::Read::End => break,
+        };
+        let rec: Vec<String> = rec.into_iter().map(|c| c.trim().to_owned()).collect();
+        if header.is_none() {
+            header = Some(rec);
+            continue;
+        }
+        if total >= offset && rows.len() < limit {
+            rows.push(rec);
+        }
+        total += 1;
+    }
+    (header.unwrap_or_default(), rows, total)
+}
+
+/// The start of a text dataset, cut at [`MAX_PREVIEW_TEXT`] bytes back to
+/// whole characters, and whether it was cut.
+fn preview_text(b: &[u8]) -> (String, bool) {
+    if b.len() <= MAX_PREVIEW_TEXT {
+        return (String::from_utf8_lossy(b).into_owned(), false);
+    }
+    let head = b.get(..MAX_PREVIEW_TEXT).unwrap_or(b);
+    let good = match std::str::from_utf8(head) {
+        Ok(s) => s,
+        // Go drops bytes from the end until what is left reads whole.
+        Err(e) => std::str::from_utf8(head.get(..e.valid_up_to()).unwrap_or(&[])).unwrap_or(""),
+    };
+    (good.to_owned(), true)
 }
 
 /// Go's `leadUses`: the uses of each version moved onto the dataset it is
@@ -393,7 +624,10 @@ pub fn paths(svc: &grpcx::Service<DatasetService>) -> Vec<String> {
 /// The methods served here for some requests only (see
 /// [`crate::front::Front::partly`]).
 pub fn partly() -> Vec<String> {
-    vec![format!("/{}/GetDataset", DatasetService::NAME)]
+    ["GetDataset", "ListDatasetRows"]
+        .iter()
+        .map(|m| format!("/{}/{m}", DatasetService::NAME))
+        .collect()
 }
 
 fn endpoint<Req, Resp, F>(s: &Rc<Datasets>, f: F) -> Endpoint<Req, Resp>
@@ -424,6 +658,29 @@ mod tests {
         assert_eq!(rows[1], vec!["1", "x"]);
         assert_eq!(rows[3], vec!["3", "z\""]);
         assert_eq!(sample(b"a\nb\"c\nd\n", 5), vec![vec!["a".to_owned()]]);
+    }
+
+    #[test]
+    fn pages_as_go_pages() {
+        let (h, rows, total) = page(b"a, b\n1,x\n\"broken\n", 0, 5);
+        assert_eq!(h, vec!["a", "b"]);
+        assert_eq!(rows, vec![vec!["1", "x"]]);
+        assert_eq!(total, 1);
+        let (_, rows, total) = page(b"a\n1\n2\n3\n4\n", 1, 2);
+        assert_eq!(rows, vec![vec!["2"], vec!["3"]]);
+        assert_eq!(total, 4);
+        let (_, rows, _) = page(b"a\n1\n", 9, 2);
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn text_is_cut_on_whole_characters() {
+        let mut b = vec![b'x'; MAX_PREVIEW_TEXT - 1];
+        b.extend("é and more".as_bytes());
+        let (t, cut) = preview_text(&b);
+        assert!(cut);
+        assert_eq!(t.len(), MAX_PREVIEW_TEXT - 1);
+        assert_eq!(preview_text(b"short"), ("short".to_owned(), false));
     }
 
     #[test]

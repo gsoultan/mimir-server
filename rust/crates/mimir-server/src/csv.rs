@@ -148,15 +148,19 @@ impl<'a> Reader<'a> {
                             line = l;
                             pos = 0;
                         }
-                        None => {
+                        None if self.lazy_quotes => {
                             // The end inside quotes: what came is the field.
                             fields.push(String::from_utf8_lossy(&buf).into_owned());
                             break 'field;
                         }
+                        // Go's ErrQuote: the quotes never closed.
+                        None => return Read::Broken,
                     }
-                } else {
+                } else if self.lazy_quotes {
                     fields.push(String::from_utf8_lossy(&buf).into_owned());
                     break 'field;
+                } else {
+                    return Read::Broken;
                 }
             }
         }
@@ -200,5 +204,8 @@ mod tests {
             vec![Read::Broken, rec(&["ok"]), rec(&["multi\nline", "z"])]
         );
         assert_eq!(all("a,\n"), vec![rec(&["a", ""])]);
+        // Quotes that never close break the last record.
+        assert_eq!(all("a\n\"open\n"), vec![rec(&["a"]), Read::Broken]);
+        assert_eq!(all("a\n\"open"), vec![rec(&["a"]), Read::Broken]);
     }
 }
