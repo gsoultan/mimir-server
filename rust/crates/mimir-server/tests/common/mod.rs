@@ -29,12 +29,14 @@ pub use kinetio_http::grpc::Routes;
 pub use kinetio_http::{serve_on, Config, Shutdown, StatusCode};
 pub use mimir_server::accounts::service::Accounts;
 pub use mimir_server::auth::{agent_hash, device, hash_token, Guard};
+pub use mimir_server::benchmarks::{self, service::Benchmarks};
 pub use mimir_server::connections::{self, service::Connections};
 pub use mimir_server::datasets::{self, service::Datasets};
 pub use mimir_server::db::Database;
 pub use mimir_server::front::Front;
 pub use mimir_server::health;
 pub use mimir_server::proxies::Proxies;
+pub use mimir_server::scorings::{self, service::Scorings};
 pub use mimir_server::secret::SecretBox;
 pub use mimir_server::templates::{self, service::Templates};
 pub use mimir_server::ui::Ui;
@@ -110,12 +112,27 @@ pub fn server(url: String) -> Running {
                 accounts.recorder(),
             )
             .service(&guard);
+            let benches = Benchmarks::new(
+                db.clone(),
+                test_data().display().to_string(),
+                accounts.recorder(),
+            )
+            .service(&guard);
+            let scores = Scorings::new(
+                db.clone(),
+                Some(SecretBox::new(&KEY)),
+                test_data().display().to_string(),
+                accounts.recorder(),
+            )
+            .service(&guard);
             let accounts = accounts.services(&guard);
             let mut served = accounts.paths();
             served.extend(webhooks::service::paths(&hooks));
             served.extend(templates::service::paths(&templates));
             served.extend(connections::service::paths(&saved));
             served.extend(datasets::service::paths(&sets));
+            served.extend(benchmarks::service::paths(&benches));
+            served.extend(scorings::service::paths(&scores));
             let local = Routes::new()
                 .add_service(accounts.auth)
                 .add_service(accounts.users)
@@ -127,6 +144,8 @@ pub fn server(url: String) -> Running {
                 .add_service(templates)
                 .add_service(saved)
                 .add_service(sets)
+                .add_service(benches)
+                .add_service(scores)
                 .fallback(health::router(db, None));
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
             serve_on(listener, front, Config::default(), Some(handle))

@@ -8,6 +8,7 @@
 
 pub mod accounts;
 pub mod auth;
+pub mod benchmarks;
 pub mod config;
 pub mod connections;
 pub mod csv;
@@ -20,6 +21,7 @@ pub mod limiter;
 pub mod password;
 pub mod plain;
 pub mod proxies;
+pub mod scorings;
 pub mod secret;
 pub mod templates;
 pub mod text;

@@ -29,8 +29,9 @@ getrandom.workspace = true
 base64.workspace = true
 uuid.workspace = true
 chrono.workspace = true
-# Template bodies, kept as JSON as the Go server keeps them.
-serde_json = "1"
+# Template bodies, kept as JSON as the Go server keeps them. float_roundtrip
+# reads numbers exactly, as Go's encoding/json does (stored reports).
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # Query plans and tips are read with the Go code's own patterns (RE2 syntax).
 regex = "1"
 # Saved connections reach outside databases through dbio's drivers.

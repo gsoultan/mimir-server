@@ -407,6 +407,43 @@ Side by side with the Go server, 18 calls paging tables and texts and
 deleting datasets with and without their runs gave the same answers.
 Every other `DatasetService` call is passed to the Go server.
 
+### Benchmarks and scorings
+
+`ListBenchmarks`, `GetBenchmark`, `CreateBenchmark` and `DeleteBenchmark`
+are served here (`benchmarks/`). A benchmark is made from a table dataset
+as Go makes it: the rows kept aside are picked by a port of
+`training.Freeze` (`benchmarks/freeze.rs`), which draws with Go's
+`math/rand/v2` PCG and `Perm`, seeded by FNV-64a of the dataset's id and
+the name, and writes them as Go's `csv.Writer` does, so the same dataset
+and name keep the same rows on either server; tests check it against
+Go's own draws. The file is written as `writeFileAtomic` writes it, and a
+`benchmark.created` event says how many rows. Reports read from the
+database go out as Go's `reportProto` and `fillBases` give them
+(`benchmarks/report.rs`); serde_json reads numbers with `float_roundtrip`
+so a stored score keeps its last digit, as Go's encoding/json keeps it.
+`GetBenchmark` lists the team's models that could take the test, as
+Go's `fits` decides. Two calls stay with the Go server:
+`ScoreModels` runs models on the rows in Go's ML engine, and a benchmark
+made from uploaded rows (`csv`) goes there through `Front::partly`
+because it is cleaned by Go's `tidy` package.
+
+`ListScorings`, `GetScoring` (with the first ten rows of the results),
+`SetScoringRepeat` and `DeleteScoring` are served here (`scorings/`). The
+schedule is kept in the database as Go keeps it (`repeat_seconds`,
+`next_run`), with a `scoring.repeat` event that says it the way Go's
+`time.Duration` prints; deleting is refused while it runs and takes the
+input, result and part files with it. `CreateScoring` and `RunScoring`
+stay with the Go server: they wake Go's scorer loop in memory
+(`KickScorings`), and from here a scoring would wait up to the loop's 30
+seconds. `CancelScoring` cancels a scoring Go is running, which only that
+process can do.
+
+Side by side with the Go server (`cmp_benchscore.py`), 72 calls gave the
+same answers: making benchmarks with every refusal, reading and deleting
+them by an admin, an editor and a viewer, the same scored benchmark read
+through both servers, scorings of an upload, a dataset and a PostgreSQL
+query read and put on and off a schedule, and the audit events.
+
 ### Known gaps upstream
 
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
