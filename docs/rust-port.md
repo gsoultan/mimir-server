@@ -809,18 +809,36 @@ today the ZIP is read into memory and every photo, shrunk to 48×48, stays
 in memory for the whole training run (`internal/training/dataset.go`).
 The plan follows how PyTorch (`DataLoader`, WebDataset tar shards) and
 TensorFlow (`tf.data` over TFRecord shards) do it, where memory depends on
-the batch, not on the dataset:
+the batch, not on the dataset, but uses what mimir knows: every photo is
+trained on at 48×48 (`schema.PhotoSize`), so each is exactly 6,912 bytes,
+and a million photos are about 7 GB, on disk rather than in memory.
 
-1. Upload in chunks that can resume, saved to disk as they arrive (as
-   `POST /api/uploads` already does for model files), or read from the
-   customer's S3 bucket. A disk quota instead of a file cap, and several
-   ZIPs can add to one dataset.
-2. Unpack once into shards of a few hundred MB, with each photo's place
-   and label kept in the database.
-3. Train by streaming the shards (ferrostat's side): shuffle the shards
-   and a buffer within them, decode and resize in parallel, keep a few
-   batches in memory.
- Today those caps are:
+1. Upload in parts of 8 MiB that resume after a dropped connection,
+   saved to the data folder as they arrive (as `POST /api/uploads`
+   already does for model files), or read from the customer's S3
+   bucket. A disk quota per team in place of the 200 MB and 30,000-photo
+   caps, and several ZIPs can add to one dataset.
+2. Keep the originals, as they came, in shards: for previews, and for a
+   later model that trains at another size.
+3. Decode each photo once into training shards of fixed-size records
+   (label and pixels), about 64 MB a file. Unlike WebDataset's JPEGs,
+   whose sizes vary so they are read in order and shuffled within a
+   buffer, photo i sits at byte i × 6,912: training gets a true random
+   order and never decodes a JPEG twice. Rebuilt from the originals if
+   the training size changes.
+4. Train by streaming the shards (ferrostat's loader): a few batches read
+   ahead, random flips as they go. A batch of 64 is about 1.8 MB as
+   floats, so with four read ahead the loader holds 10 to 20 MB whatever
+   the count, sized from the training memory budget the server already
+   keeps (`sample.Memory`).
+5. Newer photos add shards rather than rewrite the set.
+
+What decided it: memory fixed whatever the size; uploads that survive a
+dropped connection; fast reads (large reads, decoding once); the same
+files on local disk and S3; no Python and no new dependencies; adding
+photos without rebuilding the set.
+
+Today those caps are:
 a photo ZIP of 200 MB (`MaxArchiveBytes`), 30,000 photos and 100,000
 files; an upload message of 256 MiB; a table of 1,000,000 rows
 (`training.MaxRows`). From a database, at most 50,000,000 rows are read
