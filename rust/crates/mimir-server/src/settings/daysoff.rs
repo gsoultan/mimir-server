@@ -97,7 +97,7 @@ pub fn parse_day(s: &str) -> Option<i64> {
 
 /// Go's `numberDay`: Unix seconds or milliseconds from 2001 to 2100, or a
 /// Julian day number.
-fn number_day(s: &str) -> Option<i64> {
+pub fn number_day(s: &str) -> Option<i64> {
     let f = go_parse_float(s)?;
     const FROM: f64 = 978_307_200.0;
     const TO: f64 = 4_102_444_800.0;
@@ -113,7 +113,7 @@ fn number_day(s: &str) -> Option<i64> {
 }
 
 /// Go's `strings.EqualFold(h, n)` for an ASCII `n`.
-fn fold_eq(h: &str, n: &str) -> bool {
+pub fn fold_eq(h: &str, n: &str) -> bool {
     let mut hs = h.chars();
     for nc in n.chars() {
         let Some(hc) = hs.next() else {
@@ -129,24 +129,24 @@ fn fold_eq(h: &str, n: &str) -> bool {
     hs.next().is_none()
 }
 
-fn column_index(header: &[String], names: &[&str]) -> Option<usize> {
+pub fn column_index(header: &[String], names: &[&str]) -> Option<usize> {
     names
         .iter()
         .find_map(|n| header.iter().position(|h| fold_eq(h.trim(), n)))
 }
 
-fn column_name(header: &[String], i: Option<usize>) -> String {
+pub fn column_name(header: &[String], i: Option<usize>) -> String {
     i.and_then(|i| header.get(i))
         .map(|h| h.trim().to_owned())
         .unwrap_or_default()
 }
 
-fn cell(row: &[String], i: Option<usize>) -> &str {
+pub fn cell(row: &[String], i: Option<usize>) -> &str {
     i.and_then(|i| row.get(i)).map_or("", |c| c.trim())
 }
 
 /// Go's `readCSV`: the header and the rows, with commas between cells.
-fn read_csv(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+pub fn read_csv(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
     let b = tidy::commas(b);
     let mut r = Reader::new(&b, ',', false);
     let mut header = match r.read() {
@@ -171,23 +171,23 @@ fn read_csv(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
 
 /// Why rows couldn't be read: Go's `unread`.
 #[derive(Default)]
-struct Unread {
+pub struct Unread {
     reasons: Vec<(String, String, usize)>,
 }
 
 impl Unread {
-    fn skip(&mut self, key: &str, text: String) {
+    pub fn skip(&mut self, key: &str, text: String) {
         match self.reasons.iter_mut().find(|r| r.0 == key) {
             Some(r) => r.2 += 1,
             None => self.reasons.push((key.to_owned(), text, 1)),
         }
     }
 
-    fn empty(&mut self, column: &str) {
+    pub fn empty(&mut self, column: &str) {
         self.skip(&format!("{column}:empty"), format!("{column} was empty"));
     }
 
-    fn bad(&mut self, column: &str, value: &str, what: &str) {
+    pub fn bad(&mut self, column: &str, value: &str, what: &str) {
         let value = if value.chars().count() > 40 {
             format!("{}…", value.chars().take(40).collect::<String>())
         } else {
@@ -199,7 +199,7 @@ impl Unread {
         );
     }
 
-    fn explain(&self, one: &str, many: &str, rows: usize) -> String {
+    pub fn explain(&self, one: &str, many: &str, rows: usize) -> String {
         if rows == 0 {
             return format!("the {many} have no rows: when they come from a database query, the query returned nothing, so check its WHERE filter and that it reads the right database");
         }
@@ -236,7 +236,7 @@ impl Unread {
 }
 
 /// `n` with commas between thousands: Go's `thousands`.
-fn thousands(n: usize) -> String {
+pub fn thousands(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {

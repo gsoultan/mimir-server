@@ -81,6 +81,10 @@ pub struct Spec {
     pub details: Option<Details>,
     pub question: Question,
     pub look: Look,
+    /// Go's `Months`: only the last that many months of rows; 0 all.
+    pub months: i64,
+    /// Go's `Reads`: `Plainly` (1) for tables put in plain form first.
+    pub reads: i64,
 }
 
 // The kinds of question and of measure.
@@ -167,6 +171,85 @@ impl Spec {
                 longer: n(&v["look"], "longer"),
                 usual: n(&v["look"], "usual"),
             },
+            months: n(v, "months"),
+            reads: n(v, "reads"),
+        }
+        .normal()
+    }
+
+    /// Go's `historySpecOf`: the spec a request gives, trimmed, with its
+    /// defaults.
+    pub fn from_proto(p: Option<&pb::HistorySpec>) -> Spec {
+        let d = pb::HistorySpec::default();
+        let p = p.unwrap_or(&d);
+        let cond = |c: &Option<pb::HistoryCond>| {
+            c.as_ref()
+                .filter(|c| !c.column.trim().is_empty())
+                .map(|c| Cond {
+                    column: c.column.trim().to_owned(),
+                    value: c.value.clone(),
+                    not: c.not,
+                })
+        };
+        let q = p.question.clone().unwrap_or_default();
+        Spec {
+            logs: p
+                .logs
+                .iter()
+                .map(|l| Log {
+                    name: l.name.trim().to_owned(),
+                    who: l.who.trim().to_owned(),
+                    also: l.also.clone(),
+                    when: l.when.trim().to_owned(),
+                    query: l.query.trim().to_owned(),
+                })
+                .collect(),
+            measures: p
+                .measures
+                .iter()
+                .map(|m| Measure {
+                    log: i64::from(m.log),
+                    agg: m.agg.clone(),
+                    column: m.column.trim().to_owned(),
+                    from: m.from.trim().to_owned(),
+                    r#where: cond(&m.r#where),
+                    name: m.name.trim().to_owned(),
+                })
+                .collect(),
+            keep: p
+                .keep
+                .iter()
+                .map(|k| Keep {
+                    log: i64::from(k.log),
+                    column: k.column.trim().to_owned(),
+                })
+                .collect(),
+            details: p
+                .details
+                .as_ref()
+                .filter(|d| !d.who.is_empty() || !d.also.is_empty() || !d.columns.is_empty())
+                .map(|d| Details {
+                    who: d.who.trim().to_owned(),
+                    also: d.also.clone(),
+                    columns: d.columns.clone(),
+                    query: d.query.trim().to_owned(),
+                }),
+            question: Question {
+                kind: q.kind.clone(),
+                log: i64::from(q.log),
+                column: q.column.trim().to_owned(),
+                r#where: cond(&q.r#where),
+                none: q.none,
+                ahead: i64::from(q.ahead_days),
+                name: q.name.trim().to_owned(),
+            },
+            look: Look {
+                recent: i64::from(p.recent_days),
+                longer: i64::from(p.longer_days),
+                usual: i64::from(p.usual_days),
+            },
+            months: 0,
+            reads: 0,
         }
         .normal()
     }
@@ -208,7 +291,7 @@ impl Spec {
         cols.get(k).cloned().unwrap_or_default()
     }
 
-    fn log_name(&self, i: i64) -> String {
+    pub fn log_name(&self, i: i64) -> String {
         if let Some(l) = usize::try_from(i).ok().and_then(|i| self.logs.get(i)) {
             if !l.name.trim().is_empty() {
                 return slug(&l.name);
@@ -423,7 +506,7 @@ fn i32(v: i64) -> i32 {
 }
 
 /// Go's `whoColumns`: who and also, each trimmed.
-fn who_columns(who: &str, also: &[String]) -> Vec<String> {
+pub fn who_columns(who: &str, also: &[String]) -> Vec<String> {
     std::iter::once(who)
         .chain(also.iter().map(String::as_str))
         .map(|c| c.trim().to_owned())

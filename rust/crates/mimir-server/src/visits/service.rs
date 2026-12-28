@@ -40,11 +40,11 @@ kakarot::grpc_service!(pub VisitService = "mimir.v1.VisitService");
 /// What the visit calls read from.
 #[derive(Clone)]
 pub struct Visits {
-    db: Database,
-    secrets: Option<SecretBox>,
+    pub(super) db: Database,
+    pub(super) secrets: Option<SecretBox>,
     /// The Go server's data directory (`-data`): visit_plans/ and
     /// visit_forecasts/ hold their files.
-    data: String,
+    pub(super) data: String,
     record: Recorder,
 }
 
@@ -64,7 +64,7 @@ fn no_forecast() -> Error {
     Error::new(Code::NOT_FOUND, "That visit forecast doesn't exist.")
 }
 
-fn invalid(msg: impl Into<String>) -> Error {
+pub(super) fn invalid(msg: impl Into<String>) -> Error {
     Error::new(Code::INVALID, msg)
 }
 
@@ -78,7 +78,7 @@ impl Visits {
         }
     }
 
-    async fn db(&self) -> Result<AsyncPgDb> {
+    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -132,6 +132,12 @@ impl Visits {
             "GetHistoryExample",
             endpoint(&s, Visits::get_history_example),
         );
+        svc.unary(
+            "GetForecastCustomer",
+            endpoint(&s, Visits::get_forecast_customer),
+        );
+        svc.unary("PeekHistory", endpoint(&s, Visits::peek_history));
+        svc.unary("CheckHistory", endpoint(&s, Visits::check_history));
         svc
     }
 
@@ -544,10 +550,8 @@ impl Visits {
         Ok(pb::DeleteVisitPlanResponse::default())
     }
 
-    /// Go's `GetVisitPlanResults` for a plan that has none to show yet:
-    /// one made without a forecast, not made, or whose forecast was
-    /// deleted. The results themselves read the forecast's orders with
-    /// Go's forecast engine, so the Go server gives those.
+    /// Go's `GetVisitPlanResults`: how a plan's visits went, by the
+    /// orders of the forecast it was made with (see `reading.rs`).
     async fn get_visit_plan_results(
         &self,
         ctx: Ctx,
@@ -573,13 +577,13 @@ impl Visits {
         if plan.runs == 0 {
             return say("The plan isn't made yet.");
         }
-        if self.forecast_for(&db, p, &forecast).await.is_err() {
+        let Ok(fc) = self.forecast_for(&db, p, &forecast).await else {
             return say("The plan's sales forecast was deleted, so its orders can't be read.");
-        }
-        Err(pass_to_go(
-            &ctx,
-            "A plan's results read its forecast's orders, which isn't served here yet.",
-        ))
+        };
+        drop(db);
+        Ok(pb::GetVisitPlanResultsResponse {
+            results: Some(self.plan_results(&ctx, &plan, &fc).await?),
+        })
     }
 
     /// Go's `GetVisitPlanExample`. An example for a model adds the
@@ -662,7 +666,7 @@ impl Visits {
     }
 
     /// Go's `getVisitForecast`: one of the caller's team's forecasts.
-    async fn forecast_for(
+    pub(super) async fn forecast_for(
         &self,
         db: &AsyncPgDb,
         p: &Principal,
@@ -1027,7 +1031,7 @@ fn ready(fc: &tables::VisitForecast) -> bool {
 }
 
 /// Go's `VisitForecast.FromHistory`: a spec longer than "{}" as kept.
-fn from_history(fc: &tables::VisitForecast) -> bool {
+pub(super) fn from_history(fc: &tables::VisitForecast) -> bool {
     match &fc.spec {
         Value::Object(o) => !o.is_empty(),
         Value::Array(a) => !a.is_empty(),
@@ -1640,6 +1644,9 @@ pub fn partly() -> Vec<String> {
         "DeleteVisitForecast",
         "GetVisitPlanResults",
         "GetVisitPlanExample",
+        "GetForecastCustomer",
+        "PeekHistory",
+        "CheckHistory",
     ]
     .iter()
     .map(|m| format!("/{}/{m}", VisitService::NAME))
@@ -1657,7 +1664,7 @@ where
     Endpoint::new(async move |ctx: Ctx, req: Req| f(&s, ctx, req).await)
 }
 
-fn caller(ctx: &Ctx) -> Result<&Principal> {
+pub(super) fn caller(ctx: &Ctx) -> Result<&Principal> {
     auth::principal(ctx).ok_or_else(|| Error::new(Code::UNAUTHORIZED, "Sign in to continue."))
 }
 

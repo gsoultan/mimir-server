@@ -121,6 +121,21 @@ pub async fn plan_people(
     Ok((rows, total))
 }
 
+/// All of a plan's salespeople, by name. Go's `AllPlanSalespeople`.
+pub async fn all_plan_people(
+    db: &AsyncPgDb,
+    plan_id: &str,
+) -> Result<Vec<tables::VisitPlanSalesperson>, Error> {
+    type P = tables::VisitPlanSalesperson;
+    P::query()
+        .filter(P::PLAN_ID.eq(plan_id.to_owned()))
+        .order_by(P::NAME.asc())
+        .order_by(P::SALESPERSON_ID.asc())
+        .all_async(db)
+        .await
+        .map_err(db_err("plan salespeople"))
+}
+
 /// One salesperson's part of a plan. Go's `GetPlanSalesperson`.
 pub async fn plan_person(
     db: &AsyncPgDb,

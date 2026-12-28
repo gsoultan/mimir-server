@@ -1581,8 +1581,9 @@ impl Seen {
         !self.not_nums && self.nums > 0
     }
 
-    /// Go's `settle`, with no earlier column known and not a query.
-    fn settle(&mut self, abroad: bool) {
+    /// Go's `settle`, with no earlier column known; `query` for the rows
+    /// of a database.
+    fn settle(&mut self, query: bool, abroad: bool) {
         let told = self.filled - self.maybe;
         let named = date_name(&self.name);
         if told == 0 {
@@ -1601,7 +1602,7 @@ impl Seen {
             (self.is, self.reads, self.changes) = (What::Dates, Style::Unix, true);
         } else if self.numeric() && !self.id {
             self.is = What::Numbers;
-            self.settle_numbers(abroad);
+            self.settle_numbers(query, abroad);
             self.changes =
                 self.touched > 0 || self.reads == Style::Comma && self.e_dot + self.e_com > 0;
         } else if self.yes == told && !self.numeric() {
@@ -1615,7 +1616,7 @@ impl Seen {
         self.changes = self.changes || self.missing > 0;
     }
 
-    fn settle_numbers(&mut self, abroad: bool) {
+    fn settle_numbers(&mut self, query: bool, abroad: bool) {
         if self.dots != self.commas {
             if self.dots > self.commas {
                 self.reads = Style::Comma;
@@ -1629,7 +1630,11 @@ impl Seen {
         } else if self.rupiah > 0 {
             self.reads = Style::Comma;
         } else if self.big > 0 {
-        } else if abroad || self.small > 0 && self.e_dot >= 3 || money_name(&self.name) {
+        } else if abroad {
+            self.reads = Style::Comma; // thousands
+        } else if query {
+            // A database's numbers have all their decimals.
+        } else if self.small > 0 && self.e_dot >= 3 || money_name(&self.name) {
             self.reads = Style::Comma; // thousands
         }
         // Otherwise decimals: the usual style.
@@ -1707,7 +1712,7 @@ impl Seen {
     }
 }
 
-fn look(b: &[u8], sep: char) -> Result<Vec<Seen>, ParseError> {
+fn look(b: &[u8], sep: char, query: bool) -> Result<Vec<Seen>, ParseError> {
     let mut r = Reader::new(b, sep, sep != '\t');
     let Some(header) = r.read()? else {
         return Ok(Vec::new());
@@ -1734,7 +1739,7 @@ fn look(b: &[u8], sep: char) -> Result<Vec<Seen>, ParseError> {
     }
     let abroad = dotted > comma || sep == ';' && comma == 0;
     for c in &mut cols {
-        c.settle(abroad);
+        c.settle(query, abroad);
     }
     Ok(cols)
 }
@@ -1764,8 +1769,15 @@ fn rewrite(b: &[u8], sep: char, cols: Option<&[Seen]>) -> Result<Vec<u8>, ParseE
 /// Go's `tidy.Read(b, tidy.Options{}).CSV`: the table in plain form, or
 /// as it came when it needs no change or can't be read.
 pub fn read(b: &[u8]) -> Vec<u8> {
+    read_with(b, false)
+}
+
+/// Go's `tidy.Read(b, tidy.Options{Query: query}).CSV`: with `query`, the
+/// rows of a database, whose numbers have a dot before all their
+/// decimals.
+pub fn read_with(b: &[u8], query: bool) -> Vec<u8> {
     let (sep, from) = separator(b);
-    let cols = match look(&b[from..], sep) {
+    let cols = match look(&b[from..], sep, query) {
         Ok(cols) if !cols.is_empty() => cols,
         _ => return b.to_vec(),
     };
