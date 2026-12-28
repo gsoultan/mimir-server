@@ -15,10 +15,10 @@
 use super::jpeg::{self, Rgba};
 use super::zip;
 use super::{flate, Column, Template, NUMBER, PHOTOS, PHOTO_TABLE, YES_NO};
+use crate::csv::write_record;
 use crate::gomath::{erf, exp, pow, tanh};
 use crate::gorand::{Pcg, Rand};
 use crate::plain::parse_number;
-use crate::settings::tidy::write_record;
 
 /// Rows of a table template's example.
 pub const EXAMPLE_ROWS: usize = 2000;
