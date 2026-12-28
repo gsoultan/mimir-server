@@ -43,6 +43,7 @@ pub use mimir_server::settings::{self, service::Settings};
 pub use mimir_server::solutions::{self, service::Solutions};
 pub use mimir_server::templates::{self, service::Templates};
 pub use mimir_server::ui::Ui;
+pub use mimir_server::visits::{self, service::Visits};
 pub use mimir_server::webhooks::{self, service::Webhooks};
 pub use mimir_server::{password, totp};
 pub use mimir_store as tables;
@@ -134,6 +135,13 @@ pub fn server(url: String) -> Running {
                 accounts.recorder(),
             )
             .service(&guard);
+            let plans = Visits::new(
+                db.clone(),
+                Some(SecretBox::new(&KEY)),
+                test_data().display().to_string(),
+                accounts.recorder(),
+            )
+            .service(&guard);
             let sols = Solutions::new(
                 db.clone(),
                 Some(SecretBox::new(&KEY)),
@@ -162,6 +170,7 @@ pub fn server(url: String) -> Running {
             served.extend(solutions::service::paths(&sols));
             served.extend(models::service::paths(&model_calls));
             served.extend(models::jobs::paths(&training));
+            served.extend(visits::service::paths(&plans));
             let local = Routes::new()
                 .add_service(accounts.auth)
                 .add_service(accounts.users)
@@ -179,6 +188,7 @@ pub fn server(url: String) -> Running {
                 .add_service(sols)
                 .add_service(model_calls)
                 .add_service(training)
+                .add_service(plans)
                 .fallback(health::router(db, None));
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
             serve_on(listener, front, Config::default(), Some(handle))

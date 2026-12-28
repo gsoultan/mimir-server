@@ -498,6 +498,7 @@ Where they differ from the Go server: an error message with `<`, `>` or
 characters, where Go's `encoding/json` writes `\u003c`, `\u003e` and
 `\u0026`. The message is the same once read; kinetio-http writes the
 Connect error body.
+
 ### Benchmarks and scorings
 
 `ListBenchmarks`, `GetBenchmark`, `CreateBenchmark` and `DeleteBenchmark`
@@ -571,6 +572,7 @@ solutions from an upload, a dataset, lists, another solution and groups
 read through both servers, gave the same answers, except that ten
 `LookupSolution` answers list each row's `fields` in another order (see
 below).
+
 ### Models and training runs
 
 Served here (`models/`), the calls that read and write rows and files
@@ -622,6 +624,88 @@ calls covering every served method with its errors and permissions gave
 the same answers, audit events and webhook payloads, once times, ids, the
 time a pass took and map key order were set aside.
 
+### Visit plans and forecasts
+
+Of `VisitService`'s 28 calls, these are served here (`visits/`):
+`PlanVisits`, `ListVisitPlans`, `GetVisitPlan`, `ListPlanSalespeople`,
+`GetSalespersonPlan`, `DeleteVisitPlan`, `ListVisitForecasts`,
+`GetVisitForecast`, `SetVisitForecastRepeat`, `GetVisitForecastExample`
+and `GetHistoryExample`, and through `Front::partly` `SetVisitPlanRepeat`,
+`DeleteVisitForecast`, `GetVisitPlanResults` and `GetVisitPlanExample`.
+
+`PlanVisits` is a port of internal/visit's route planner
+(`visits/route.rs`): cheapest insertion with Go's own sin, cos and asin
+(`visits/gomath.rs`, the pure-Go Cephes code Go uses on amd64, so
+distances come out to the same bits) and its messages, numbers in them
+written as Go's `%g`. `testdata/visits.json` holds the Go planner's
+answers for 220 requests and 50 refusals, written by a temporary Go
+program (since deleted); a test checks each one. JSON numbers are read
+with serde_json's `float_roundtrip`, as Go reads them to the nearest
+float; without it some coordinates read one bit off and a stop moved.
+
+The made-up examples (`visits/example.rs`) are drawn as internal/visit,
+internal/forecast and internal/history draw them, from a port of Go's
+math/rand/v2 (`visits/gorand.rs`: PCG-DXSM, `IntN`, `Float64`, `Shuffle`
+and `NormFloat64` with Go's ziggurat tables) and Go's amd64 `math.Log`
+(log_amd64.s, in the assembly's order: with Rust's `ln` 3 in a million
+normal draws came out one bit off). Their CSV is written as Go's
+encoding/csv writes it. `testdata/visit_examples.json`, written by a
+temporary Go program (since deleted), holds Go's draws for many seeds,
+the hash of a million normal draws, and the examples for 18 days; a test
+checks them. The day is today's date where the server runs, as Go's
+`time.Now()` gives it (`TZ`, else /etc/localtime).
+
+Plans, their salespeople and forecasts are read and changed through
+stormbreaker as internal/store does: a plan whose model the caller may not
+see reads as missing (one whose model was deleted still opens, but is left
+out of the list, as in Go), salespeople are paged, searched (LIKE, escaped)
+and ordered as `ListPlanSalespeople` does, a salesperson's days are worded
+in the language asked with internal/forecast/reasons (read from the Go
+tree's own JSON files, `visits/reasons.rs`), and a history forecast's spec
+and findings are shown as historymodels.go shows them
+(`visits/history.rs`). Viewing a forecast settles it as Go's
+`settleForecast` does: the models of a finished teaching are put in use
+and the teaching noted once in its proof. Deleting a plan or a forecast
+removes its files under the data folder and writes the same audit events.
+
+A schedule (`SetVisitPlanRepeat`) is worked out in the plan's time zone,
+read from the system's zoneinfo files as `time.LoadLocation` reads them
+(`visits/zone.rs`); one whose clocks change from the day before to 16 days
+on, or a zone this host can't read (`Local`, Go's built-in copy), is passed
+to the Go server. A forecast that taught models is deleted by the Go
+server, which also deletes the models and forgets them where it keeps them
+loaded. `GetVisitPlanResults` answers here when there are no results to
+show (no forecast, not made, forecast deleted); the results themselves
+read the forecast's orders, and go to the Go server. `GetVisitPlanExample`
+for a model goes to the Go server, which checks the model against its ML
+architectures (`scorable`, `arch.Resolve`) before adding the columns the
+model reads.
+
+Staying in the Go server, and why:
+
+- `CreateVisitPlan` and `RunVisitPlan` wake Go's plan loop
+  (`KickVisitPlans`), which makes the plan in memory and asks its model or
+  forecast in the ML engine; `CancelVisitPlan` stops that running plan;
+  `SimulateVisitPlan` asks the model.
+- `CreateVisitForecast`, `TeachVisitForecast`, `RenewVisitForecast`,
+  `SetVisitForecastQuery` and `SetVisitForecastHistory` read the order
+  history with the forecast and history engines and start teaching in
+  Go's trainer (worker pool, training limit); `GetVisitForecastProof`
+  runs the forecast's models on the weeks kept aside.
+- `GetForecastCustomer`, the results of `GetVisitPlanResults`,
+  `PeekHistory` and `CheckHistory` are plain computation in Go's forecast
+  and history engines (about 6,500 lines), not ported yet.
+- `GetVisitPlanExample` for a model: see above.
+
+Side by side with the Go server (two teams, each making the same plans
+from an upload, a PostgreSQL query and a forecast, and the same forecasts
+from uploads, a query and a history), 132 calls and 27 checks of audit
+events, files and a settled forecast's row gave the same answers, with
+reasons in English and Indonesian, schedules in Jakarta, New York and UTC,
+the three examples, and every refusal. One difference is left: the Rust JSON writer gives a
+map field's entries (a reason's `values`) in hash order, Go's protojson
+sorts them; the objects are the same.
+
 ### Known gaps upstream
 
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
@@ -635,4 +719,4 @@ time a pass took and map key order were set aside.
   its order, where Go's protojson sorts the keys: the same object, with its
   keys in another order (`SolutionInput.fields` in `LookupSolution`,
   `SolutionQuestion.matches` in a solution's steps, a test question's
-  `fields`).
+  `fields`, a visit reason's values).
