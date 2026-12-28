@@ -804,9 +804,23 @@ refused, that a small one goes through, and that the slots come back.
 ### Later: uploads of 1 GB and more
 
 Gembit chose to keep Go's limits during the port and add large uploads
-once Rust serves datasets on its own. That work saves an upload to disk as
-it arrives, as `POST /api/uploads` already does for model files, reads
-the ZIP or CSV from there, and raises the caps. Today those caps are:
+once Rust serves datasets on its own. Raising the caps alone would not do:
+today the ZIP is read into memory and every photo, shrunk to 48×48, stays
+in memory for the whole training run (`internal/training/dataset.go`).
+The plan follows how PyTorch (`DataLoader`, WebDataset tar shards) and
+TensorFlow (`tf.data` over TFRecord shards) do it, where memory depends on
+the batch, not on the dataset:
+
+1. Upload in chunks that can resume, saved to disk as they arrive (as
+   `POST /api/uploads` already does for model files), or read from the
+   customer's S3 bucket. A disk quota instead of a file cap, and several
+   ZIPs can add to one dataset.
+2. Unpack once into shards of a few hundred MB, with each photo's place
+   and label kept in the database.
+3. Train by streaming the shards (ferrostat's side): shuffle the shards
+   and a buffer within them, decode and resize in parallel, keep a few
+   batches in memory.
+ Today those caps are:
 a photo ZIP of 200 MB (`MaxArchiveBytes`), 30,000 photos and 100,000
 files; an upload message of 256 MiB; a table of 1,000,000 rows
 (`training.MaxRows`). From a database, at most 50,000,000 rows are read
