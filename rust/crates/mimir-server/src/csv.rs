@@ -124,6 +124,12 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// How many bytes are still to read: the input's length less this is
+    /// Go's `InputOffset`.
+    pub fn remaining(&self) -> usize {
+        self.rest.len()
+    }
+
     /// Go's `readLine`: the next line with its \n, \r\n read as \n, and a
     /// \r before the end dropped; empty at the end.
     fn read_line(&mut self) -> Vec<u8> {

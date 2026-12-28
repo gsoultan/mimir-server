@@ -187,12 +187,15 @@ What stays with the Go server, and why:
 - First-run setup (`GetSetupState`, `CheckDatabase`, `Setup`) writes the
   Go server's configuration file and brings its database up while it
   runs; it moves with the switch in stage 8.
+  (A server that has its database now has these answered here; see
+  "Settings, sign-in and setup".)
 - The rest of `SettingsService`: the Go server keeps the training setting
   in memory (`UpdateTraining`, and `GetSettings`, which reports it), sends
   alerts, installs updates and counts usage. Each moves with what it
   configures: training in stage 7, alerts, limits, usage and updates in
   stage 8. The two-step policy is only read from the database, so it
-  moved now.
+  moved now. (Alerts, retention and the company's days off have moved
+  since; see "Settings, sign-in and setup".)
 
 What the writes need to know:
 
@@ -259,7 +262,8 @@ them.
 
 Two calls stay with the Go server for now: `GetTemplateExample` makes
 example data with the Go server's generators, and `DraftTemplate` reads a
-trained model, which moves in stage 6.
+trained model, which moves in stage 6. (`DraftTemplate` has moved since: it reads only
+the model's row; see "Settings, sign-in and setup".)
 
 Checked against the Go server, 29 calls on each: the list, each refusal
 and its message, a name already taken, a private template, and a
@@ -406,6 +410,301 @@ Side by side with the Go server, 18 calls paging tables and texts and
 deleting datasets with and without their runs gave the same answers.
 Every other `DatasetService` call is passed to the Go server.
 
+### Settings, sign-in and setup
+
+`settings/` serves the settings the Go server reads from the database each
+time it needs them, and leaves to it those it keeps in memory.
+
+Served here:
+
+- `SettingsService`: `UpdateAlerts`, `UpdateRetention`,
+  `GetCompanyDaysOff`, `UpdateCompanyDaysOff` (and `UpdateSecurity`, under
+  Accounts). The Go notifier reads the alert settings again for each alert
+  and its janitor reads the retention on each run, so a change made here
+  takes effect there as one made there does.
+- `SignInService`: `ListSignInOptions`, `ListSignInProviders`,
+  `SaveSignInProvider`, `DeleteSignInProvider`. The sign-in redirects
+  (`/auth/sso/`) stay with the Go server.
+- `AuthService`: `GetSetupState`, `CheckDatabase`, `Setup`, for a server
+  that has its database: the setup state, and the refusals once it is set
+  up.
+- `TemplateService/DraftTemplate` (`templates/draft.rs`): it reads the
+  model's row, its run and its dataset, never the weights.
+
+Settings are kept as Go keeps them: the same JSON byte for byte (field
+order, `omitempty`, `<`, `>` and `&` escaped), and the keys starting with
+`alerts.`, `cloud.` and `signin.` sealed with the server's key under
+`settings.value:<key>` (`settings/store.rs`, `settings/gojson.rs`). A
+change that reads a setting and writes it back (alerts, sign-in providers)
+holds the row with `SELECT ... FOR UPDATE` in a transaction, where Go
+holds a mutex; while both servers serve these calls, one change on each
+at the same moment can still lose one of the two.
+
+The company's days off are read with ports of Go's `encoding/csv` reader
+and writer, `time.Parse`, internal/plain, internal/schema's date checks,
+internal/tidy and forecast's `ReadDaysOff` (`settings/tidy.rs`,
+`settings/daysoff.rs`). Checked against the Go code itself on 1,261 cases
+(101 number cells and 66 date cells, each in five styles; 213 CSV reads with
+three separators, 71 whole lists through tidy and `ReadDaysOff`): all the
+same. A query is run through the saved connections' fetch (`connections/`)
+with Go's limit of 5,000 rows and its 5-minute timeout.
+
+Passed to the Go server through `Front::partly`:
+
+- `UpdateAlerts` with a to address that has a name, quotes or comments,
+  which Go's `mail.ParseAddress` reads.
+- `SaveSignInProvider` for a Google or OpenID Connect provider turned on:
+  the Go server fetches the issuer's discovery document and keeps it for
+  the redirects.
+- `UpdateCompanyDaysOff` with a file that isn't UTF-8, and both days-off
+  calls for a query through a connection the fetch here doesn't read
+  (SQLite, a worker).
+- `GetSetupState`, `CheckDatabase` and `Setup` on a server without a
+  database, and `Setup` that would make the first owner: the setup token
+  lives in the Go server's memory.
+
+What stays with the Go server, and why:
+
+- `GetSettings` and `UpdateTraining`: the training setting is atomics in
+  the Go server (`trainHere`, `groupWorkers`, `stopOnBadData`) that its
+  trainer reads, and `UpdateTraining` wakes the trainer.
+- `SendTestAlert`: it sends through the Go server's notifier, the sender
+  real alerts use.
+- `UpdateLimits` and `GetUsage`: the meter keeps the limits and the counts
+  not yet written in memory.
+- `GetAbout`, `GetUpdates`, `CheckForUpdates`, `InstallUpdate`,
+  `UpdateAutoUpdates`: the build, start time and worker pools of the
+  running process, and the updater, which keeps its state in memory.
+- `GetDatabaseInfo`: it asks PostgreSQL for the database's size
+  (`pg_database_size`), which stormbreaker's query builder can't say; see
+  "Known gaps upstream".
+- `TemplateService/GetTemplateExample` is not held back by memory or the
+  engine: it is a function of the template. It makes its files with Go's
+  `math/rand/v2` (PCG, seeded by the template id), `image/jpeg` and
+  `archive/zip`, and answering byte for byte needs ports of those; not
+  done yet.
+
+Side by side with the Go server (one team on each, the settings rows
+cleared between the runs): 194 calls on settings, sign-in, days off
+(uploads and PostgreSQL queries) and setup, then what the Go server reads
+back (`GetSettings`), the audit events and the rows stored; and 14
+`DraftTemplate` calls on models the Go server trained. Every answer reads
+the same; three error messages differ in their bytes only, as below.
+`tests/settings.rs` and `tests/draft_template.rs` cover them.
+
+Where they differ from the Go server: an error message with `<`, `>` or
+`&` (a quoted email address or domain, a model id) comes as those
+characters, where Go's `encoding/json` writes `\u003c`, `\u003e` and
+`\u0026`. The message is the same once read; kinetio-http writes the
+Connect error body.
+
+### Benchmarks and scorings
+
+`ListBenchmarks`, `GetBenchmark`, `CreateBenchmark` and `DeleteBenchmark`
+are served here (`benchmarks/`). A benchmark is made from a table dataset
+as Go makes it: the rows kept aside are picked by a port of
+`training.Freeze` (`benchmarks/freeze.rs`), which draws with Go's
+`math/rand/v2` PCG and `Perm`, seeded by FNV-64a of the dataset's id and
+the name, and writes them as Go's `csv.Writer` does, so the same dataset
+and name keep the same rows on either server; tests check it against
+Go's own draws. The file is written as `writeFileAtomic` writes it, and a
+`benchmark.created` event says how many rows. Reports read from the
+database go out as Go's `reportProto` and `fillBases` give them
+(`benchmarks/report.rs`); serde_json reads numbers with `float_roundtrip`
+so a stored score keeps its last digit, as Go's encoding/json keeps it.
+`GetBenchmark` lists the team's models that could take the test, as
+Go's `fits` decides. Two calls stay with the Go server:
+`ScoreModels` runs models on the rows in Go's ML engine, and a benchmark
+made from uploaded rows (`csv`) goes there through `Front::partly`
+because it is cleaned by Go's `tidy` package.
+
+`ListScorings`, `GetScoring` (with the first ten rows of the results),
+`SetScoringRepeat` and `DeleteScoring` are served here (`scorings/`). The
+schedule is kept in the database as Go keeps it (`repeat_seconds`,
+`next_run`), with a `scoring.repeat` event that says it the way Go's
+`time.Duration` prints; deleting is refused while it runs and takes the
+input, result and part files with it. `CreateScoring` and `RunScoring`
+stay with the Go server: they wake Go's scorer loop in memory
+(`KickScorings`), and from here a scoring would wait up to the loop's 30
+seconds. `CancelScoring` cancels a scoring Go is running, which only that
+process can do.
+
+Side by side with the Go server (`cmp_benchscore.py`), 72 calls gave the
+same answers: making benchmarks with every refusal, reading and deleting
+them by an admin, an editor and a viewer, the same scored benchmark read
+through both servers, scorings of an upload, a dataset and a PostgreSQL
+query read and put on and off a schedule, and the audit events.
+
+### Solutions
+
+`ListSolutions`, `GetSolution` (with the first 100 rows of the newest
+result), `ListSolutionRuns`, `GetSolutionRun`, `LookupSolution`,
+`DeleteSolution`, `ListSolutionPins`, `PinSolution` and `UnpinSolution`
+are served here (`solutions/`). Steps are read from their JSON as Go's
+encoding/json reads them into `store.SolutionSteps` (a value of the wrong
+type is left empty, the rest still read) and sent as Go's
+`solutionProto`, `resultProto` and `listsProto` send them: where the rows
+and each list come from in words, a kept list's columns and rows, and the
+name of the model, solution or order forecast that answers each question.
+A run's notes go out as PostgreSQL prints the jsonb, which is what Go
+sends. `LookupSolution` reads the keys file a run wrote (Go's
+`strconv.Unquote` is ported for it) or, without one, the result's columns
+named like ids, from the offsets Go's csv reader gives; Go keeps those in
+memory between calls, which only saves time, so here each call reads
+them again. Deleting refuses while a run runs and takes the solution's API
+settings and folder with it (`solution.deleted` in the audit log). Pins
+are checked as Go's `livePins` checks them, with the visit forecasts,
+visit plans and document collections they may point at.
+
+The rest stays with the Go server. `TrySolution` and `AnswerSolution`
+answer rows with the models in Go's ML engine. `CreateSolution`,
+`UpdateSolution`, `RunSolution` and `StartSolutionRun` queue a run and
+wake Go's solver loop in memory (`KickSolutions`); from here a run would
+wait for the loop's next 30-second tick. `CancelSolution` stops a run Go
+is running. `CheckSolution` needs no model or memory, but it reads rows
+from uploads, Excel workbooks, datasets and queries and checks them with
+Go's step planner (`planSolution`), which is not ported yet.
+
+Side by side with the Go server (`cmp_solutions.py`), 74 calls over
+solutions from an upload, a dataset, lists, another solution and groups
+(with notes), by an admin, an editor and a viewer, and the same solutions
+read through both servers, gave the same answers, except that ten
+`LookupSolution` answers list each row's `fields` in another order (see
+below).
+
+### Models and training runs
+
+Served here (`models/`), the calls that read and write rows and files
+only. Of `ModelService`: `ListArchitectures`, `ListModels`, `GetModel`,
+`UpdateModel`, `ListModelVersions`, `DeleteModelVersion`,
+`GetModelQuality`, `GetModelExample`, `StartModelTrial`, `GetModelTrial`,
+`SetNewVersionShare`, `SetModelCutoff`, `ListKnownAnswers`,
+`ListTestQuestions`, `SaveTestQuestion`, `DeleteTestQuestion`,
+`SetReviewBelow` and `SetRetrainOnAlert`. Of `TrainingService`: `ListJobs`,
+`GetJob`, `DeleteJob`, `SetRepeat`, `CompareJobs` and `GetStudy`. Of
+`DatasetService`: `ListExampleFiles` and `SetRenewal`, which answer with
+models (Go's `renew.go`). A model is answered as Go's `toProto` answers it
+(`models/proto.rs`, once for every call), runs as `jobToProto` with the
+whole run report; audit events, `model.updated` webhook events and files
+on disk (a model's first version kept beside its weights, a run's
+checkpoint folder removed with it) are Go's. The built-in model types are
+in `models/architectures.json`, written by the Go code from `arch.All()`
+with what `ListArchitectures` shows of each; write it again with
+`datasets/architectures.json`. Types people describe are read from the
+`architectures` table on each call.
+
+Passed to the Go server, because Go holds what they read or change in
+memory or they need its ML engine: `CreateModel` (converts weights),
+`DeleteModel`, `SetModelWorker` and `UseModelVersion` (its loaded-model
+cache, worker pool and trial state), `SaveArchitecture` and
+`DeleteArchitecture` (its registry of types), `GetDeviceModel` (reads the
+weights), `StopModelTrial` (its trial state), `SaveKnownAnswer` and
+`DeleteKnownAnswer` (its known-answer cache), `RunTestQuestions` and
+`CheckGroups` (they predict), `ListReviews` (it first flushes the answers
+Go queues in memory) and `TeachAgain`; of `TrainingService`, `CreateJob`,
+`QuickTest`, `StartStudy`, `ResumeJob` and `CancelJob` (the runner),
+`AdviseKind` (its profile and quick-test cache) and `EstimateJob` (its GPU
+fleet). `GetModelExample` passes a photo table's model to Go through
+`Front::partly`.
+
+What differs: Go keeps model rows for two seconds, so a change made here
+can take that long to show in Go's own calls (as with datasets); a webhook
+event written here waits for Go's next poll of the deliveries; proto maps
+(a test question's fields) come out of the Rust API types in any order,
+where Go's protojson sorts their keys; and a request enum number the
+proto doesn't name can't be read here.
+
+`tests/models.rs` checks the calls on rows written as Go writes them.
+Side by side with the Go server (two teams set up through it: table,
+number and PostgreSQL-query models, a pass that kept a second version,
+a study, answers with feedback, a known answer, a model from before
+versions were kept, a viewer limited to one model and an editor), 244
+calls covering every served method with its errors and permissions gave
+the same answers, audit events and webhook payloads, once times, ids, the
+time a pass took and map key order were set aside.
+
+### Visit plans and forecasts
+
+Of `VisitService`'s 28 calls, these are served here (`visits/`):
+`PlanVisits`, `ListVisitPlans`, `GetVisitPlan`, `ListPlanSalespeople`,
+`GetSalespersonPlan`, `DeleteVisitPlan`, `ListVisitForecasts`,
+`GetVisitForecast`, `SetVisitForecastRepeat`, `GetVisitForecastExample`
+and `GetHistoryExample`, and through `Front::partly` `SetVisitPlanRepeat`,
+`DeleteVisitForecast`, `GetVisitPlanResults` and `GetVisitPlanExample`.
+
+`PlanVisits` is a port of internal/visit's route planner
+(`visits/route.rs`): cheapest insertion with Go's own sin, cos and asin
+(`visits/gomath.rs`, the pure-Go Cephes code Go uses on amd64, so
+distances come out to the same bits) and its messages, numbers in them
+written as Go's `%g`. `testdata/visits.json` holds the Go planner's
+answers for 220 requests and 50 refusals, written by a temporary Go
+program (since deleted); a test checks each one. JSON numbers are read
+with serde_json's `float_roundtrip`, as Go reads them to the nearest
+float; without it some coordinates read one bit off and a stop moved.
+
+The made-up examples (`visits/example.rs`) are drawn as internal/visit,
+internal/forecast and internal/history draw them, from a port of Go's
+math/rand/v2 (`visits/gorand.rs`: PCG-DXSM, `IntN`, `Float64`, `Shuffle`
+and `NormFloat64` with Go's ziggurat tables) and Go's amd64 `math.Log`
+(log_amd64.s, in the assembly's order: with Rust's `ln` 3 in a million
+normal draws came out one bit off). Their CSV is written as Go's
+encoding/csv writes it. `testdata/visit_examples.json`, written by a
+temporary Go program (since deleted), holds Go's draws for many seeds,
+the hash of a million normal draws, and the examples for 18 days; a test
+checks them. The day is today's date where the server runs, as Go's
+`time.Now()` gives it (`TZ`, else /etc/localtime).
+
+Plans, their salespeople and forecasts are read and changed through
+stormbreaker as internal/store does: a plan whose model the caller may not
+see reads as missing (one whose model was deleted still opens, but is left
+out of the list, as in Go), salespeople are paged, searched (LIKE, escaped)
+and ordered as `ListPlanSalespeople` does, a salesperson's days are worded
+in the language asked with internal/forecast/reasons (read from the Go
+tree's own JSON files, `visits/reasons.rs`), and a history forecast's spec
+and findings are shown as historymodels.go shows them
+(`visits/history.rs`). Viewing a forecast settles it as Go's
+`settleForecast` does: the models of a finished teaching are put in use
+and the teaching noted once in its proof. Deleting a plan or a forecast
+removes its files under the data folder and writes the same audit events.
+
+A schedule (`SetVisitPlanRepeat`) is worked out in the plan's time zone,
+read from the system's zoneinfo files as `time.LoadLocation` reads them
+(`visits/zone.rs`); one whose clocks change from the day before to 16 days
+on, or a zone this host can't read (`Local`, Go's built-in copy), is passed
+to the Go server. A forecast that taught models is deleted by the Go
+server, which also deletes the models and forgets them where it keeps them
+loaded. `GetVisitPlanResults` answers here when there are no results to
+show (no forecast, not made, forecast deleted); the results themselves
+read the forecast's orders, and go to the Go server. `GetVisitPlanExample`
+for a model goes to the Go server, which checks the model against its ML
+architectures (`scorable`, `arch.Resolve`) before adding the columns the
+model reads.
+
+Staying in the Go server, and why:
+
+- `CreateVisitPlan` and `RunVisitPlan` wake Go's plan loop
+  (`KickVisitPlans`), which makes the plan in memory and asks its model or
+  forecast in the ML engine; `CancelVisitPlan` stops that running plan;
+  `SimulateVisitPlan` asks the model.
+- `CreateVisitForecast`, `TeachVisitForecast`, `RenewVisitForecast`,
+  `SetVisitForecastQuery` and `SetVisitForecastHistory` read the order
+  history with the forecast and history engines and start teaching in
+  Go's trainer (worker pool, training limit); `GetVisitForecastProof`
+  runs the forecast's models on the weeks kept aside.
+- `GetForecastCustomer`, the results of `GetVisitPlanResults`,
+  `PeekHistory` and `CheckHistory` are plain computation in Go's forecast
+  and history engines (about 6,500 lines), not ported yet.
+- `GetVisitPlanExample` for a model: see above.
+
+Side by side with the Go server (two teams, each making the same plans
+from an upload, a PostgreSQL query and a forecast, and the same forecasts
+from uploads, a query and a history), 132 calls and 27 checks of audit
+events, files and a settled forecast's row gave the same answers, with
+reasons in English and Indonesian, schedules in Jakarta, New York and UTC,
+the three examples, and every refusal. One difference is left: the Rust JSON writer gives a
+map field's entries (a reason's `values`) in hash order, Go's protojson
+sorts them; the objects are the same.
+
 ### Datasets: the rest
 
 Served here besides the calls above: `FixDataset`, `TestQuery`,
@@ -465,3 +764,12 @@ Still answered by the Go server, and why:
 - stormbreaker names a column-level `unique` `<table>_<column>_key`, where
   storm names it `uq_<table>_<column>`, and compares check expressions as
   written. The Rust models spell both the way PostgreSQL reports them.
+- stormbreaker's query builder can't ask for a database's size
+  (`pg_database_size`), so `GetDatabaseInfo` stays with the Go server.
+- kinetio-http writes a Connect error's message without escaping `<`, `>`
+  and `&`, where connect-go (Go's `encoding/json`) escapes them.
+- kinetio-http generates proto map fields as `HashMap` and writes them in
+  its order, where Go's protojson sorts the keys: the same object, with its
+  keys in another order (`SolutionInput.fields` in `LookupSolution`,
+  `SolutionQuestion.matches` in a solution's steps, a test question's
+  `fields`, a visit reason's values).
