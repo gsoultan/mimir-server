@@ -26,7 +26,9 @@ use mimir_server::solutions::{self, service::Solutions};
 use mimir_server::templates::{self, service::Templates};
 use mimir_server::visits::{self, service::Visits};
 use mimir_server::webhooks::service::Webhooks;
-use mimir_server::{config, db, front, health, limits, proxies, secret, ui, upstream, webhooks};
+use mimir_server::{
+    config, db, front, health, limits, proxies, secret, ui, uploads, upstream, webhooks,
+};
 
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -108,6 +110,8 @@ fn main() -> ExitCode {
     let allow_private_webhooks = cfg.allow_private_webhooks;
     let data = cfg.data.clone();
     let standalone = cfg.role == "standalone";
+    // One gate for every core, as the Go server has one.
+    let gate = uploads::Gate::new(cfg.max_uploads);
     let result = server.serve(|_core| {
         // Each core keeps its own pool and its own connection to the Go
         // server: a kinetio connection stays on the core that opened it.
@@ -234,6 +238,7 @@ fn main() -> ExitCode {
             .partly(visits::service::partly())
             .partly(templates::service::partly())
             .partly(solutions::service::partly())
+            .uploads(gate.clone())
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,

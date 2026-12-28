@@ -10,6 +10,7 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kinetio_http::stream::{BodyReader, ResponseWriter};
 use kinetio_http::{HeaderList, Request, Response, Service, StatusCode};
@@ -17,6 +18,7 @@ use kinetio_http_service::stream::exchange;
 
 use crate::proxies::Proxies;
 use crate::ui::Ui;
+use crate::uploads;
 use crate::upstream::Upstream;
 
 /// The session cookies, as internal/auth/interceptor.go names them.
@@ -85,6 +87,8 @@ pub struct Front<L> {
     ui: Ui,
     upstream: Option<Upstream>,
     proxies: Rc<Proxies>,
+    /// How many uploads are read here at once, when capped.
+    uploads: Option<Arc<uploads::Gate>>,
 }
 
 impl<L: Service> Front<L> {
@@ -96,7 +100,15 @@ impl<L: Service> Front<L> {
             ui,
             upstream,
             proxies,
+            uploads: None,
         }
+    }
+
+    /// Cap the uploads read here at once with `gate`, which every core
+    /// shares: internal/server/uploads.go.
+    pub fn uploads(mut self, gate: Arc<uploads::Gate>) -> Front<L> {
+        self.uploads = Some(gate);
+        self
     }
 
     /// Serve these API methods here rather than pass them on: a service
@@ -202,7 +214,19 @@ impl<L: Service> Service for Front<L> {
     }
 
     async fn call_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
-        match (self.route(req.path()), &self.upstream) {
+        let route = self.route(req.path());
+        // Held until the call is answered. A cross-site request is
+        // refused before the gate, as Go's `harden` runs first.
+        let _slot = match (&self.uploads, route) {
+            (Some(gate), Route::Local) if carries_large_file(&req) && !self.cross_site(&req) => {
+                match gate.take() {
+                    Some(slot) => Some(slot),
+                    None => return self.refuse_upload(&req, response).await,
+                }
+            }
+            _ => None,
+        };
+        match (route, &self.upstream) {
             (Route::Upstream, Some(upstream)) => upstream.forward(req, body, response).await,
             (Route::Local, Some(upstream)) if self.partly.contains(req.path()) => {
                 self.local_or_go(req, body, response, upstream).await
@@ -214,6 +238,46 @@ impl<L: Service> Service for Front<L> {
 }
 
 impl<L: Service> Front<L> {
+    /// Go's `uploadGate.refuse` for an upload over the cap: in Connect's,
+    /// gRPC's or gRPC-Web's shape when the caller speaks one, else as
+    /// text.
+    async fn refuse_upload(&self, req: &Request<'_>, mut response: ResponseWriter) {
+        let mut headers = HeaderList::new();
+        for (name, value) in self.harden_headers(req) {
+            // Constant, valid headers: insert cannot fail.
+            let _ = headers.insert(name, value);
+        }
+        let kind = req.header("content-type").unwrap_or_default();
+        let kind = kind.split(';').next().unwrap_or_default().trim();
+        if kind.starts_with("application/grpc") {
+            // Trailers-only: the status rides in the head.
+            let reply = if kind.starts_with("application/grpc-web") {
+                "application/grpc-web+proto"
+            } else {
+                "application/grpc"
+            };
+            let _ = headers.insert("content-type", reply);
+            let _ = headers.insert("grpc-status", "8");
+            let _ = headers.insert("grpc-message", uploads::BUSY);
+            return response.respond(StatusCode::OK, headers);
+        }
+        let connect = matches!(kind, "application/json" | "application/proto")
+            || req.header("connect-protocol-version").is_some();
+        let body = if connect {
+            let _ = headers.insert("content-type", "application/json");
+            format!(
+                r#"{{"code":"resource_exhausted","message":"{}"}}"#,
+                uploads::BUSY
+            )
+        } else {
+            let _ = headers.insert("content-type", "text/plain; charset=utf-8");
+            format!("{}\n", uploads::BUSY)
+        };
+        response.send_head(StatusCode::TOO_MANY_REQUESTS, headers);
+        let _ = response.write(body.as_bytes()).await;
+        response.finish(None);
+    }
+
     /// A streamed call served here.
     async fn local_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
         {
@@ -253,16 +317,27 @@ impl<L: Service> Front<L> {
         // As much as the call may send to the Go server: its message,
         // at Go's limit for the service, in one envelope.
         let most = crate::limits::for_path(req.path()).saturating_add(ENVELOPE);
+        // It must keep coming, as Go bounds an upload's reading: two
+        // minutes and a second a MiB.
+        let size = content_length(&req).map_or(most as u64, |n| n.min(most as u64));
         let mut bytes = Vec::new();
-        loop {
-            match body.read(&mut bytes).await {
-                Ok(0) => break,
-                Ok(_) if bytes.len() > most => {
-                    return response.respond(StatusCode::PAYLOAD_TOO_LARGE, HeaderList::new())
+        let read = async {
+            loop {
+                match body.read(&mut bytes).await {
+                    Ok(0) => return true,
+                    Ok(_) if bytes.len() > most => return false,
+                    Ok(_) => {}
+                    Err(_) => return false,
                 }
-                Ok(_) => {}
-                Err(_) => return,
             }
+        };
+        match kinetio::time::timeout(uploads::patience(size), read).await {
+            Ok(true) => {}
+            Ok(false) if bytes.len() > most => {
+                return response.respond(StatusCode::PAYLOAD_TOO_LARGE, HeaderList::new())
+            }
+            Ok(false) => return,
+            Err(_) => return response.respond(StatusCode::REQUEST_TIMEOUT, HeaderList::new()),
         }
         let (reader, writer, here) = exchange();
         here.deliver(|b| b.extend_from_slice(&bytes));
@@ -357,6 +432,18 @@ pub fn pass_to_go(ctx: &kakarot::Ctx, why: &str) -> kakarot::Error {
 }
 
 /// Whether `req` carries the cookie `name` with a value.
+/// The length a request says its body has, if it says.
+fn content_length(req: &Request<'_>) -> Option<u64> {
+    req.header("content-length")?.trim().parse().ok()
+}
+
+/// Whether the request carries a whole file and doesn't say it is small:
+/// what Go's upload gate counts.
+fn carries_large_file(req: &Request<'_>) -> bool {
+    uploads::carries_file(req.path())
+        && !content_length(req).is_some_and(|n| n <= uploads::SMALL_UPLOAD)
+}
+
 fn has_cookie(req: &Request<'_>, name: &str) -> bool {
     req.headers()
         .iter()

@@ -777,6 +777,41 @@ words ("the request is over the limit of N bytes") rather than
 connect-go's. `tests/limits.rs` sends a 6.7 MiB benchmark upload, which is
 read, and a sign-in that opens to 17 MiB, which is refused.
 
+### Upload gate
+
+Go's upload gate (internal/server/uploads.go) is in `uploads.rs`: at most
+`--max-uploads` (`$MIMIR_MAX_UPLOADS`, default 4) calls that carry a whole
+file are read at once, across every core. These are `CreateModel`,
+`CreateDataset`, `RenewExamples`, `POST /api/uploads`, the audio calls and
+`/api/models/{id}/examples`. One that says it is at most 1 MiB skips the
+gate. Past the cap, an upload is refused at once with Go's words, "The
+server is busy with other uploads. Try again in a moment.": Connect's
+`resource_exhausted` (429), gRPC's status 8, or text. The gate counts the
+uploads read here, the ones served here and the ones read whole so that
+they can still go to Go. Calls passed to Go unread are left to Go's own
+gate. A cross-site request is refused before the gate, as Go's `harden`
+runs first. One difference helps memory: a call here checks the sign-in
+before it reads the message, so an upload without one is turned away
+unread, where connect-go reads the whole message first.
+
+A call read whole in front of Go must arrive within Go's patience: two
+minutes plus a second a MiB, else 408. Not ported yet: Go's memory guard,
+which refuses uploads read into memory while memory is critical, and that
+same patience for uploads served here alone, with no Go server behind.
+`tests/limits.rs` holds four uploads open and checks that a fifth is
+refused, that a small one goes through, and that the slots come back.
+
+### Later: uploads of 1 GB and more
+
+Gembit chose to keep Go's limits during the port and add large uploads
+once Rust serves datasets on its own. That work saves an upload to disk as
+it arrives, as `POST /api/uploads` already does for model files, reads
+the ZIP or CSV from there, and raises the caps. Today those caps are:
+a photo ZIP of 200 MB (`MaxArchiveBytes`), 30,000 photos and 100,000
+files; an upload message of 256 MiB; a table of 1,000,000 rows
+(`training.MaxRows`). From a database, at most 50,000,000 rows are read
+for the sample (`sample.MaxScan`).
+
 ### Models and training runs
 
 Served here (`models/`), the calls that read and write rows and files

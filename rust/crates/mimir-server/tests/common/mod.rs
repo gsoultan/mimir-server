@@ -45,6 +45,7 @@ pub use mimir_server::settings::{self, service::Settings};
 pub use mimir_server::solutions::{self, service::Solutions};
 pub use mimir_server::templates::{self, service::Templates};
 pub use mimir_server::ui::Ui;
+pub use mimir_server::uploads;
 pub use mimir_server::visits::{self, service::Visits};
 pub use mimir_server::webhooks::{self, service::Webhooks};
 pub use mimir_server::{password, totp};
@@ -212,7 +213,9 @@ pub fn server(url: String) -> Running {
                 large,
                 limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
             );
-            let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
+            let front = Front::new(local, Ui::new("/nonexistent"), None, proxies)
+                .serving(served)
+                .uploads(uploads::Gate::new(uploads::DEFAULT_MAX_UPLOADS));
             serve_on(listener, front, Config::default(), Some(handle))
                 .await
                 .unwrap();
