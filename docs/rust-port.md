@@ -556,7 +556,9 @@ these calls.
 `TemplateService/GetTemplateExample` hands out a catalog template's
 made-up example data (`templates/example.rs`), the same bytes as the Go
 server's `templates.Example`: a CSV for the 85 table and text templates,
-a ZIP of JPEG photo folders for the 12 photo templates. Its refusals are
+a ZIP of JPEG photo folders for the 12 photo templates, and a ZIP of a
+data.csv and the photos it names for the 3 photos-with-details
+templates. All 100 are made here. Its refusals are
 Go's: no template, a team's own template ("Templates your team makes
 don't come with example data."), and any other id, including another
 team's template, named as Go's `%q` names it.
@@ -579,7 +581,16 @@ lines name only the order, so Go's `Sprintf` adds
 are drawn pixel by pixel as Go draws them and written with a port of Go's
 image/jpeg encoder (`templates/jpeg.rs`: baseline 4:2:0, Go's integer
 DCT, quality 85) into a ZIP written as Go's archive/zip writes one
-(`templates/zip.rs`: stored entries, data descriptors, no times).
+(`templates/zip.rs`: data descriptors, no times; photos stored, data.csv
+deflated). The deflating is a port of Go 1.27's compress/flate at level
+5, the level archive/zip uses (`templates/flate.rs`): the level-5 matcher
+with its two hash tables, the tokens and their size estimate, Huffman
+codes built and length-limited as Go builds them, and Go's choice per
+block between stored, fixed, a new dynamic table or the last one reused.
+`testdata/flate.json`, from another temporary Go test, holds Go's own
+output for 42 inputs (catalog CSVs cut at block edges, random bytes,
+skewed and repeating input, up to 400,000 bytes); the test checks them
+all.
 
 `testdata/template_examples.json`, written by a temporary Go test (since
 deleted), holds Go 1.27's own output for every catalog template (its
@@ -588,19 +599,15 @@ name, type, length and SHA-256), for three more seeds, and on both
 values each of Exp, Erf, Tanh, Pow and Log and a million normal and
 exponential draws; the tests check every one.
 
-Still made by the Go server, through `Front::partly`: the 3
-photos-with-details templates (`listing-photo-check`,
-`defect-with-details`, `warranty-claim`), whose ZIP holds data.csv
-compressed with Go 1.27's compress/flate at level 5, which is not
-ported; and every example when this server is built for anything but
-amd64 (`x86_64`), since Go works some of its math out another way there.
+Made by the Go server, through `Front::partly`, only when this server is
+built for anything but amd64 (`x86_64`): every example then, since Go
+works some of its math out another way there.
 If the Go server runs with `GODEBUG=cpu.fma=off` on a processor with FMA,
 its numbers can differ in the last place from this server's; none of the
 catalog's examples changes between the two paths today.
 
 Side by side with the Go server: 111 calls, the example of each of the
-100 templates (the photos-with-details ones answered by the Go server
-through this one), by an owner, an admin and a viewer, and each refusal
+100 templates, by an owner, an admin and a viewer, and each refusal
 (no id, an unknown id, one needing quotes, an unknown UUID, the team's
 own template, another team's, signed out). All 111 answers are the same,
 byte for byte (leaving out the ErrorInfo detail this server's errors

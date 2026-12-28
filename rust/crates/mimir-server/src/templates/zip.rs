@@ -11,6 +11,8 @@
 
 /// Go's `zip.Store`.
 pub const STORE: u16 = 0;
+/// Go's `zip.Deflate`.
+pub const DEFLATE: u16 = 8;
 
 struct Entry {
     name: String,

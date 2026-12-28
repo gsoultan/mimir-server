@@ -25,7 +25,10 @@ fn sha(b: &[u8]) -> String {
         .collect()
 }
 
+/// Go's math is matched as amd64 works it out; elsewhere the Go server
+/// makes the examples.
 #[test]
+#[cfg(target_arch = "x86_64")]
 fn examples_answer_as_go_does() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
@@ -81,7 +84,7 @@ fn examples_answer_as_go_does() {
     let (_, all) = mimir_server::templates::all();
     // One template of each kind of data.
     let mut checked = 0;
-    for data in ["table", "text", "photos"] {
+    for data in ["table", "text", "photos", "photo_table"] {
         let t = all.iter().find(|t| t.data == data).unwrap();
         let (status, body) = example(&t.id, &as_owner);
         assert_eq!(status, StatusCode::OK, "{}: {body}", t.id);
@@ -95,13 +98,7 @@ fn examples_answer_as_go_does() {
         assert_eq!(sha(&bytes), w["sha256"].as_str().unwrap(), "{}", t.id);
         checked += 1;
     }
-    assert_eq!(checked, 3);
-
-    // A photos-with-details example is the Go server's to make.
-    let t = all.iter().find(|t| t.data == "photo_table").unwrap();
-    let (status, body) = example(&t.id, &as_owner);
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("made by the Go server"), "{body}");
+    assert_eq!(checked, 4);
 
     let (status, body) = call(a, "TemplateService/GetTemplateExample", "{}", &as_owner);
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");

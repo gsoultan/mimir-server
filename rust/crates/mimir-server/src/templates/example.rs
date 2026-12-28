@@ -14,7 +14,7 @@
 
 use super::jpeg::{self, Rgba};
 use super::zip;
-use super::{Column, Template, NUMBER, PHOTOS, PHOTO_TABLE, YES_NO};
+use super::{flate, Column, Template, NUMBER, PHOTOS, PHOTO_TABLE, YES_NO};
 use crate::gomath::{erf, exp, pow, tanh};
 use crate::gorand::{Pcg, Rand};
 use crate::plain::parse_number;
@@ -61,10 +61,9 @@ pub struct Example {
 
 /// Whether this server makes the template's example as the Go server
 /// does. Go's math is matched as amd64 works it out, so elsewhere the Go
-/// server makes them all; and the photos-with-details ZIPs hold a CSV
-/// compressed with Go's compress/flate, which is not ported.
-pub fn made_here(t: &Template) -> bool {
-    cfg!(target_arch = "x86_64") && t.data != PHOTO_TABLE
+/// server makes them all.
+pub fn made_here(_t: &Template) -> bool {
+    cfg!(target_arch = "x86_64")
 }
 
 /// Go's `templates.Example`: the same template always gives the same data.
@@ -1094,10 +1093,8 @@ impl Gen<'_> {
         let table = csv(&self.table(EXAMPLE_PHOTO_ROWS));
         let pics = self.photos.take().map(|(_, p)| p).unwrap_or_default();
         let mut z = zip::Writer::new();
-        // Go deflates data.csv (compress/flate, level 5), which is not
-        // ported: stored here, these examples are left to the Go server
-        // (`made_here`).
-        z.add("data.csv", zip::STORE, &table, &table);
+        // archive/zip's Create deflates, at compress/flate's level 5.
+        z.add("data.csv", zip::DEFLATE, &table, &flate::compress(&table));
         let classes = self.answers().len();
         for (name, answer) in pics {
             let jpg = jpeg::encode(&self.picture(answer, classes), 85);
@@ -1331,8 +1328,7 @@ mod tests {
             made += 1;
         }
         assert!(bad.is_empty(), "{} differ: {bad:?}", bad.len());
-        // All but the three photos-with-details templates.
-        assert_eq!((made, all.len()), (97, 100));
+        assert_eq!((made, all.len()), (100, 100));
     }
 
     /// The generators from other seeds, and with the other `math.Exp` path.
@@ -1360,7 +1356,9 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 3 * 85 + 12);
+        // Every table and text template from three seeds, the photo ones
+        // (with details or without) from seed 1.
+        assert_eq!(checked, 3 * 85 + 15);
         crate::gomath::tests::with_fma(false, || {
             for t in all.iter().filter(|t| made_here(t)) {
                 let want = &d["nofma"]["examples"][&t.id];

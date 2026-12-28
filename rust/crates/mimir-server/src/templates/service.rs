@@ -151,7 +151,7 @@ impl Templates {
             if !example::made_here(t) {
                 return Err(pass_to_go(
                     &ctx,
-                    "This template's example is made by the Go server.",
+                    "Examples are made by the Go server on this machine.",
                 ));
             }
             let ex = example::example(t);
@@ -484,9 +484,12 @@ pub fn paths(svc: &grpcx::Service<TemplateService>) -> Vec<String> {
 }
 
 /// The methods served here for some requests only (see
-/// [`crate::front::Front::partly`]): the examples of templates made by the
-/// Go server alone.
+/// [`crate::front::Front::partly`]): none on amd64; elsewhere the Go
+/// server makes the examples (see [`example::made_here`]).
 pub fn partly() -> Vec<String> {
+    if cfg!(target_arch = "x86_64") {
+        return Vec::new();
+    }
     vec![format!("/{}/GetTemplateExample", TemplateService::NAME)]
 }
 
