@@ -389,3 +389,26 @@ pub async fn worker_exists(db: &AsyncPgDb, id: &str) -> Result<bool, Error> {
         .map_err(db_err("worker"))?
         .is_some())
 }
+
+/// Records how a test of the saved connection went (Go's
+/// `SetConnectionCheck`); the message is kept to 1,000 bytes.
+pub async fn set_check(db: &AsyncPgDb, id: &str, ok: bool, msg: &str) -> Result<(), Error> {
+    let mut end = msg.len().min(1000);
+    while !msg.is_char_boundary(end) {
+        end -= 1;
+    }
+    let msg = msg.get(..end).unwrap_or_default();
+    tables::Connection::query()
+        .filter(tables::Connection::ID.eq(id.to_owned()))
+        .update_async(
+            db,
+            vec![
+                tables::Connection::CHECK_TIME.set(Some(Utc::now())),
+                tables::Connection::CHECK_OK.set(ok),
+                tables::Connection::CHECK_MESSAGE.set(msg.to_owned()),
+            ],
+        )
+        .await
+        .map_err(db_err("set connection check"))?;
+    Ok(())
+}

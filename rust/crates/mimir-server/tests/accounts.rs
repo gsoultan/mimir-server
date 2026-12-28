@@ -1988,8 +1988,8 @@ fn saved_connections_as_go_keeps_them() {
         &as_admin,
     );
     assert_eq!(status, StatusCode::NOT_FOUND);
-    // Trying one is still the Go server's.
-    let (status, _) = call(a, "ConnectionService/TestConnection", "{}", &as_admin);
+    // Querying through one is still the Go server's.
+    let (status, _) = call(a, "ConnectionService/BuildQuery", "{}", &as_admin);
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Made: fields checked and filled in, the secret kept apart.
@@ -2168,4 +2168,183 @@ fn saved_connections_as_go_keeps_them() {
     }
     home.delete(&db).unwrap();
     other.delete(&db).unwrap();
+}
+
+/// `url` with another database name.
+fn with_database(url: &str, name: &str) -> String {
+    let (base, query) = url.split_once('?').unwrap_or((url, ""));
+    let (server, _) = base.rsplit_once('/').unwrap();
+    if query.is_empty() {
+        format!("{server}/{name}")
+    } else {
+        format!("{server}/{name}?{query}")
+    }
+}
+
+#[test]
+fn outside_databases_are_read_as_go_reads_them() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    // A team's own database, beside the server's on the same server.
+    let outside = with_database(&url, "mimir_rs_outside");
+    let mut admin_conn = dbio_postgres::Conn::connect(&url).unwrap();
+    let _ = admin_conn.batch_execute("CREATE DATABASE mimir_rs_outside");
+    let mut theirs = dbio_postgres::Conn::connect(&outside).unwrap();
+    theirs
+        .batch_execute(
+            "DROP SCHEMA IF EXISTS sales CASCADE;
+             DROP TABLE IF EXISTS orders, customers CASCADE;
+             CREATE TABLE customers(id bigserial PRIMARY KEY, name text NOT NULL, email varchar(200), notes jsonb);
+             CREATE INDEX ON customers(email);
+             CREATE TABLE orders(id int PRIMARY KEY, customer_id bigint REFERENCES customers(id), placed timestamptz);
+             CREATE SCHEMA sales;
+             CREATE TABLE sales.leads(id serial PRIMARY KEY, score real);",
+        )
+        .unwrap();
+
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("Outside {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let admin = user(&db, &home.id, &format!("out-{suffix}@example.com"), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let rust = server(url.clone());
+    let a = rust.addr;
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let create = |name: &str, kind: &str, settings: &str, secret: &str| {
+        let (status, body) = call(
+            a,
+            "ConnectionService/CreateConnection",
+            &format!(
+                r#"{{"name":"{name}","kind":"{kind}","settings":{settings},"secret":{}}}"#,
+                serde_json::Value::String(secret.into())
+            ),
+            &as_admin,
+        );
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        v["connection"]["id"].as_str().unwrap().to_owned()
+    };
+    let shop = create("Shop", "postgres", r#"{"raw":true}"#, &outside);
+
+    let (status, body) = call(
+        a,
+        "ConnectionService/ListTables",
+        &format!(r#"{{"connectionId":"{shop}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Sorted by name, public tables bare, the rest schema-qualified; the
+    // keys, indexes and references as the catalog has them.
+    assert!(
+        body.contains(
+            r#"{"name":"customers","rows":"-1","columns":[{"name":"id","type":"bigint","kind":"number","key":true,"indexed":true},{"name":"name","type":"text","kind":"text"},{"name":"email","type":"character varying","kind":"text","nullable":true,"indexed":true},{"name":"notes","type":"jsonb","kind":"text","nullable":true,"large":true}]}"#
+        ),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"{"name":"customer_id","type":"bigint","kind":"number","nullable":true,"refTable":"customers","refColumn":"id"}"#),
+        "{body}"
+    );
+    let c = body.find(r#""name":"customers""#).unwrap();
+    let o = body.find(r#""name":"orders""#).unwrap();
+    let l = body.find(r#""name":"sales.leads""#).unwrap();
+    assert!(c < o && o < l, "{body}");
+
+    let (status, body) = call(
+        a,
+        "ConnectionService/TestConnection",
+        &format!(r#"{{"id":"{shop}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        r#"{"ok":true,"message":"Connected. This user can read 3 tables.","tables":3}"#
+    );
+    let saved = tables::Connection::find(&db, shop.clone())
+        .unwrap()
+        .unwrap();
+    assert!(saved.check_ok && saved.check_time.is_some());
+    assert_eq!(
+        saved.check_message,
+        "Connected. This user can read 3 tables."
+    );
+
+    // Settings that aren't the saved ones are tried, not recorded.
+    let wrong = with_database(&url, "mimir_rs_nowhere");
+    let (status, body) = call(
+        a,
+        "ConnectionService/TestConnection",
+        &format!(
+            r#"{{"id":"{shop}","settings":{{"raw":true}},"secret":{}}}"#,
+            serde_json::Value::String(wrong)
+        ),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.starts_with(r#"{"message":"Couldn't connect: "#),
+        "{body}"
+    );
+    assert!(body.contains("mimir_rs_nowhere"), "{body}");
+    let saved = tables::Connection::find(&db, shop.clone())
+        .unwrap()
+        .unwrap();
+    assert!(saved.check_ok, "the saved test stands");
+
+    // Never the server's own database.
+    let (status, body) = call(
+        a,
+        "ConnectionService/TestConnection",
+        &format!(
+            r#"{{"kind":"postgres","settings":{{"raw":true}},"secret":{}}}"#,
+            serde_json::Value::String(url.clone())
+        ),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("That is this server's own database."),
+        "{body}"
+    );
+
+    // What isn't read here yet says so; in front of the Go server it goes
+    // there instead.
+    let (status, body) = call(
+        a,
+        "ConnectionService/TestConnection",
+        r#"{"kind":"sqlite","settings":{"path":"/srv/shop.db"}}"#,
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("isn't served here yet"), "{body}");
+    let api = create(
+        "Api",
+        "webapi",
+        r#"{"address":"https://api.example.com/v1"}"#,
+        "",
+    );
+    let (status, body) = call(
+        a,
+        "ConnectionService/ListTables",
+        &format!(r#"{{"connectionId":"{api}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("Pick a database connection."), "{body}");
+    let (status, _) = call(
+        a,
+        "ConnectionService/ListTables",
+        r#"{"connectionId":"nope"}"#,
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

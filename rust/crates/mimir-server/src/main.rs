@@ -139,7 +139,9 @@ fn main() -> ExitCode {
             .add_service(templates)
             .add_service(saved)
             .fallback(health::router(db, upstream.clone()));
-        front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies).serving(served)
+        front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies)
+            .serving(served)
+            .partly(connections::service::partly())
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,

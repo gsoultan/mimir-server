@@ -6,9 +6,10 @@
 
 //! `ConnectionService`, answered as internal/api's connections.go answers
 //! it: listing, viewing, making, changing and deleting saved connections,
-//! and reading a pasted connection string, so far. The calls that reach
-//! the outside source (trying a connection, its tables, queries) stay with
-//! the Go server.
+//! reading a pasted connection string, and trying a PostgreSQL or MySQL
+//! database and listing its tables through dbio. The rest that reaches an
+//! outside source (SQLite files, databases read through workers, storage,
+//! web APIs, queries) is passed to the Go server.
 
 use std::rc::Rc;
 
@@ -19,11 +20,13 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::conns::{self, REMOTE};
 use super::own;
+use super::source;
 use super::store::{self, Connection, Delete, New, Write};
 use super::{summary, Settings};
 use crate::accounts::service::{actor, clean_name, timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal};
 use crate::db::Database;
+use crate::front::pass_to_go;
 use crate::secret::SecretBox;
 use crate::text::go_quote;
 
@@ -90,6 +93,8 @@ impl Connections {
             "ParseConnectionString",
             endpoint(&s, Connections::parse_connection_string),
         );
+        svc.unary("ListTables", endpoint(&s, Connections::list_tables));
+        svc.unary("TestConnection", endpoint(&s, Connections::test_connection));
         svc.unary(
             "DeleteConnection",
             endpoint(&s, Connections::delete_connection),
@@ -276,6 +281,144 @@ impl Connections {
         Ok(())
     }
 
+    /// Go's `ListTables`: what a saved database connection can read.
+    async fn list_tables(
+        &self,
+        ctx: Ctx,
+        req: pb::ListTablesRequest,
+    ) -> Result<pb::ListTablesResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let c = self.owned(&db, p, &req.connection_id).await?;
+        drop(db);
+        if !conns::is_database(&c.kind) {
+            return Err(invalid("Pick a database connection."));
+        }
+        let (driver, dsn) = conns::source(&c.kind, &c.settings, &c.secret);
+        self.check_source(&driver, &dsn)?;
+        let tables = match self.tables(&ctx, &driver, &dsn).await? {
+            Ok(t) => t,
+            Err(msg) => return Err(invalid(&sentence(&msg))),
+        };
+        Ok(pb::ListTablesResponse {
+            tables: tables
+                .into_iter()
+                .map(|t| pb::DbTable {
+                    name: t.name,
+                    rows: t.rows,
+                    columns: t
+                        .columns
+                        .into_iter()
+                        .map(|c| pb::DbColumn {
+                            name: c.name,
+                            r#type: c.kind_name,
+                            kind: c.kind,
+                            nullable: c.nullable,
+                            key: c.key,
+                            indexed: c.indexed,
+                            large: c.large,
+                            ref_table: c.ref_table,
+                            ref_column: c.ref_column,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        })
+    }
+
+    /// Go's `TestConnection`: connects and says what it found. A connection
+    /// that doesn't work is a result, not an error, so people can read
+    /// why. Databases read through workers, SQLite files, storage and web
+    /// APIs are still tried by the Go server.
+    async fn test_connection(
+        &self,
+        ctx: Ctx,
+        req: pb::TestConnectionRequest,
+    ) -> Result<pb::TestConnectionResponse> {
+        let p = caller(&ctx)?;
+        let mut saved = None;
+        let mut kind = req.kind.clone();
+        let mut secret = req.secret.clone();
+        if !req.id.is_empty() {
+            let db = self.db().await?;
+            let c = self.owned(&db, p, &req.id).await?;
+            kind = c.kind.clone();
+            if req.settings.is_none() || req.keep_secret {
+                secret = c.secret.clone();
+            }
+            saved = Some(c);
+        }
+        let settings = match (&req.settings, &saved) {
+            (None, Some(c)) => c.settings.clone(),
+            _ => clean_connection(&kind, req.settings.as_ref(), &secret)?,
+        };
+        if !conns::is_database(&kind) {
+            if conns::is_storage(&kind) || kind == "webapi" {
+                return Err(pass_to_go(
+                    &ctx,
+                    "Testing this kind of connection isn't served here yet.",
+                ));
+            }
+            return Err(invalid("Choose what to connect."));
+        }
+        let (driver, dsn) = conns::source(&kind, &settings, &secret);
+        self.check_source(&driver, &dsn)?;
+        let res = match self.tables(&ctx, &driver, &dsn).await? {
+            Ok(tables) => {
+                let n = tables.len();
+                pb::TestConnectionResponse {
+                    ok: true,
+                    message: if n == 1 {
+                        "Connected. This user can read 1 table.".to_owned()
+                    } else {
+                        format!("Connected. This user can read {n} tables.")
+                    },
+                    tables: i32::try_from(n).unwrap_or(i32::MAX),
+                    ..Default::default()
+                }
+            }
+            Err(msg) => pb::TestConnectionResponse {
+                message: sentence(&msg),
+                ..Default::default()
+            },
+        };
+        // Recorded only when it was a test of the connection as saved.
+        if let Some(c) = &saved {
+            if req.settings.is_none() || (settings == c.settings && secret == c.secret) {
+                let db = self.db().await?;
+                // A failure is logged where it's made; the answer stands.
+                let _ = store::set_check(&db, &c.id, res.ok, &res.message).await;
+            }
+        }
+        Ok(res)
+    }
+
+    /// The tables a PostgreSQL or MySQL database lists, read here through
+    /// dbio; `Ok(Err(why))` when it can't be read, in words for people. A
+    /// database this server doesn't read yet goes to the Go server.
+    async fn tables(
+        &self,
+        ctx: &Ctx,
+        driver: &str,
+        dsn: &str,
+    ) -> Result<std::result::Result<Vec<source::Table>, String>> {
+        if driver != "postgres" && driver != "mysql" {
+            return Err(pass_to_go(
+                ctx,
+                "Reading this kind of database isn't served here yet.",
+            ));
+        }
+        let own = self.db.url().and_then(own::OwnDatabase::new);
+        match source::tables(driver, dsn, own.as_ref()).await {
+            Ok(t) => Ok(Ok(t)),
+            Err(source::Failure::Bad(msg)) => Ok(Err(msg)),
+            Err(source::Failure::NotHere(why)) => Err(pass_to_go(
+                ctx,
+                &format!("Reading this database isn't served here yet ({why})."),
+            )),
+        }
+    }
+
     async fn delete_connection(
         &self,
         ctx: Ctx,
@@ -414,6 +557,15 @@ fn connection_proto(c: &Connection, uses: usize) -> pb::SavedConnection {
 pub fn paths(svc: &grpcx::Service<ConnectionService>) -> Vec<String> {
     svc.methods()
         .into_iter()
+        .map(|m| format!("/{}/{m}", ConnectionService::NAME))
+        .collect()
+}
+
+/// The methods served here for some requests only, the rest passed to the
+/// Go server (see [`crate::front::Front::partly`]).
+pub fn partly() -> Vec<String> {
+    ["ListTables", "TestConnection"]
+        .iter()
         .map(|m| format!("/{}/{m}", ConnectionService::NAME))
         .collect()
 }

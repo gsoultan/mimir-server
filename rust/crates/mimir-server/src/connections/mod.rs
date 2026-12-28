@@ -14,6 +14,7 @@
 pub mod conns;
 pub mod own;
 pub mod service;
+pub mod source;
 pub mod store;
 
 use std::collections::HashMap;

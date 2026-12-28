@@ -9,6 +9,7 @@
 //! `store.IsOwnDatabase` and `sqlitePath`.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, Ipv6Addr, ToSocketAddrs};
 use std::path::{Component, Path, PathBuf};
 
 use crate::gourl;
@@ -189,6 +190,126 @@ pub fn is_own_database(ours: &str, theirs: &str) -> bool {
     t.2 == o.2 && t.1 == o.1 && same_host(&t.0, &o.0)
 }
 
+/// The server's own PostgreSQL database, judged by the address a
+/// connection actually reached (Go's `RefuseOwnDatabase`): a fallback
+/// host, a resolved name or another spelling of this machine (127.0.0.2, a
+/// socket, the machine's own address) reaches the same answer as the name
+/// in our own URL. Another database on the same server is fine.
+pub struct OwnDatabase {
+    database: String,
+    ends: Vec<dbio_postgres::Host>,
+}
+
+/// What [`OwnDatabase::reached`] refuses with.
+pub const OWN_DATABASE: &str = "that is this server's own database; point at another database";
+
+impl OwnDatabase {
+    /// Ours, from the URL the server keeps its records at.
+    pub fn new(url: &str) -> Option<OwnDatabase> {
+        let (_, _, database) = pg_target(url)?;
+        let cfg: dbio_postgres::Config = url.parse().ok()?;
+        Some(OwnDatabase {
+            database,
+            ends: cfg.hosts().to_vec(),
+        })
+    }
+
+    /// Whether a connection that reached `database` at `ip` (`None`: a
+    /// socket) and `port` is ours.
+    pub fn reached(&self, ip: Option<IpAddr>, port: u16, database: &str) -> bool {
+        if database != self.database {
+            return false;
+        }
+        let ip = ip.map(unmap);
+        for end in &self.ends {
+            let (host, end_port, mut local) = match end {
+                dbio_postgres::Host::Tcp(h, p) => (h.as_str(), *p, false),
+                dbio_postgres::Host::Unix(_, p) => ("", *p, true),
+            };
+            if end_port != port {
+                continue;
+            }
+            if !local {
+                let addrs: Vec<IpAddr> = match host.parse::<IpAddr>() {
+                    Ok(a) => vec![a],
+                    Err(_) => (host, end_port)
+                        .to_socket_addrs()
+                        .map(|a| a.map(|s| s.ip()).collect())
+                        .unwrap_or_default(),
+                };
+                for a in addrs {
+                    let a = unmap(a);
+                    if Some(a) == ip {
+                        return true;
+                    }
+                    local = local || on_this_machine(a);
+                }
+            }
+            // Our database is on this machine: so is anything reached
+            // through a socket or at one of this machine's own addresses.
+            if local && ip.is_none_or(on_this_machine) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn unmap(a: IpAddr) -> IpAddr {
+    match a {
+        IpAddr::V6(v) => v.to_ipv4_mapped().map_or(a, IpAddr::V4),
+        v4 => v4,
+    }
+}
+
+/// Go's `onThisMachine`: loopback, the unspecified address, or one of this
+/// machine's interface addresses.
+pub fn on_this_machine(ip: IpAddr) -> bool {
+    ip.is_loopback() || ip.is_unspecified() || interface_addrs().contains(&ip)
+}
+
+/// This machine's own addresses, as Linux lists them: the local routes of
+/// /proc/net/fib_trie and the addresses in /proc/net/if_inet6.
+fn interface_addrs() -> Vec<IpAddr> {
+    let mut out = Vec::new();
+    if let Ok(trie) = std::fs::read_to_string("/proc/net/fib_trie") {
+        let mut last: Option<IpAddr> = None;
+        for line in trie.lines() {
+            let t = line.trim_start();
+            if let Some(rest) = t.strip_prefix("|-- ") {
+                last = rest.trim().parse().ok();
+            } else if t.starts_with("/32 host LOCAL") {
+                if let Some(a) = last {
+                    if !out.contains(&a) {
+                        out.push(a);
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(v6) = std::fs::read_to_string("/proc/net/if_inet6") {
+        for line in v6.lines() {
+            let Some(hex) = line.split_whitespace().next() else {
+                continue;
+            };
+            if hex.len() != 32 {
+                continue;
+            }
+            let mut b = [0u8; 16];
+            let ok = b.iter_mut().enumerate().all(|(i, x)| {
+                hex.get(i * 2..i * 2 + 2)
+                    .and_then(|h| u8::from_str_radix(h, 16).ok())
+                    .map(|v| *x = v)
+                    .is_some()
+            });
+            if ok {
+                out.push(IpAddr::V6(Ipv6Addr::from(b)));
+            }
+        }
+    }
+    out
+}
+
 /// Go's `sqlitePath`: the file a SQLite DSN names.
 pub fn sqlite_path(dsn: &str) -> Option<String> {
     let mut path = dsn.strip_prefix("file:").unwrap_or(dsn);
@@ -298,5 +419,31 @@ mod tests {
             Some(true)
         );
         assert_eq!(inside_data("/srv/database.db", "/srv/data"), Some(false));
+    }
+
+    #[test]
+    fn our_database_is_known_by_where_a_connection_lands() {
+        let ip = |s: &str| Some(s.parse::<IpAddr>().unwrap());
+        let ours = OwnDatabase::new("postgres://u:p@127.0.0.1:5433/mimir").unwrap();
+        assert!(ours.reached(ip("127.0.0.1"), 5433, "mimir"));
+        // Another spelling of this machine, or a socket, is still ours.
+        assert!(ours.reached(ip("127.0.0.2"), 5433, "mimir"));
+        assert!(ours.reached(ip("::ffff:127.0.0.1"), 5433, "mimir"));
+        assert!(ours.reached(None, 5433, "mimir"));
+        // Another database, port or machine is not.
+        assert!(!ours.reached(ip("127.0.0.1"), 5433, "shop"));
+        assert!(!ours.reached(ip("127.0.0.1"), 5432, "mimir"));
+        assert!(!ours.reached(ip("192.0.2.7"), 5433, "mimir"));
+
+        let away = OwnDatabase::new("postgres://u@192.0.2.7:5432/mimir").unwrap();
+        assert!(away.reached(ip("192.0.2.7"), 5432, "mimir"));
+        assert!(!away.reached(ip("127.0.0.1"), 5432, "mimir"));
+        assert!(!away.reached(None, 5432, "mimir"));
+
+        let socket =
+            OwnDatabase::new("host=/run/postgresql port=5432 dbname=mimir user=u").unwrap();
+        assert!(socket.reached(None, 5432, "mimir"));
+        assert!(socket.reached(ip("127.0.0.1"), 5432, "mimir"));
+        assert!(!socket.reached(ip("192.0.2.7"), 5432, "mimir"));
     }
 }

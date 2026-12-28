@@ -30,6 +30,16 @@ pub fn remote_driver(kind: &str) -> bool {
     kind == "postgres" || kind == "mysql"
 }
 
+/// Whether a kind is a database (`conns.Database`).
+pub fn is_database(kind: &str) -> bool {
+    matches!(kind, "postgres" | "mysql" | "sqlite")
+}
+
+/// Whether a kind is S3-compatible storage (`conns.Storage`).
+pub fn is_storage(kind: &str) -> bool {
+    matches!(kind, "s3" | "r2" | "other")
+}
+
 /// The port a database kind listens on unless changed.
 pub fn default_port(kind: &str) -> i64 {
     match kind {
