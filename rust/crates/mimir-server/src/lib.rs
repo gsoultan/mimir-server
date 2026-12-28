@@ -21,6 +21,7 @@ pub mod gorand;
 pub mod gourl;
 pub mod health;
 pub mod limiter;
+pub mod limits;
 pub mod models;
 pub mod password;
 pub mod plain;

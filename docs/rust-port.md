@@ -756,11 +756,26 @@ BOM, thousands dots, day-first and month-first dates, missing words for
 nothing, every refusal, an editor and a viewer, and the audit events),
 gave the same answers.
 
-What differs: in front of the Go server, a call served here in part
-(`CheckSolution`, `CreateBenchmark`) is read whole first, up to 16 MiB
-(`front.rs`), so that it can still go to Go. Go's `SolutionService` takes
-up to 256 MiB and reads uploads up to 64 MB, so an upload between 16 MiB
-and 64 MB is refused here with 413 where Go reads it.
+In front of the Go server, a call served here in part (`CheckSolution`,
+`CreateBenchmark`) is read whole first, so that it can still go to Go, up
+to Go's limit for its service (`limits.rs`, below).
+
+### Request size limits
+
+Each call served here reads a request message up to the limit Go's
+handler sets for its service (`ReadMaxBytes` in internal/server/server.go),
+in `limits.rs`: 256 MiB for `DatasetService`, `BenchmarkService`,
+`ScoringService`, `VisitService`, `SolutionService` and `ModelService`
+(Go's `maxModelBytes`, and `--max-model-mb` at its default), 80 MiB for
+`DocumentService` (`api.MaxDocumentBytes` plus `maxPredictBytes`), and
+16 MiB for the rest (`maxPredictBytes`). One set of gRPC routes has one
+limit, so `main.rs` builds three and `limits::Split` sends each call to
+the one that serves its service. Before this, every call served here
+stopped at kinetio-http's default of 4 MiB. A message over the limit is
+refused with `resource_exhausted`, as Go refuses it, in kinetio-http's
+words ("the request is over the limit of N bytes") rather than
+connect-go's. `tests/limits.rs` sends a 6.7 MiB benchmark upload, which is
+read, and a sign-in that opens to 17 MiB, which is refused.
 
 ### Models and training runs
 

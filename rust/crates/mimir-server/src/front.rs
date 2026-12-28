@@ -250,11 +250,14 @@ impl<L: Service> Front<L> {
         mut response: ResponseWriter,
         upstream: &Upstream,
     ) {
+        // As much as the call may send to the Go server: its message,
+        // at Go's limit for the service, in one envelope.
+        let most = crate::limits::for_path(req.path()).saturating_add(ENVELOPE);
         let mut bytes = Vec::new();
         loop {
             match body.read(&mut bytes).await {
                 Ok(0) => break,
-                Ok(_) if bytes.len() > MAX_PASSED_BODY => {
+                Ok(_) if bytes.len() > most => {
                     return response.respond(StatusCode::PAYLOAD_TOO_LARGE, HeaderList::new())
                 }
                 Ok(_) => {}
@@ -343,8 +346,8 @@ impl<L: Service> Front<L> {
 /// server: see [`Front::partly`].
 pub const PASS_HEADER: &str = "x-mimir-pass-to-go";
 
-/// The most a call passed on may send.
-const MAX_PASSED_BODY: usize = 16 << 20;
+/// The bytes of a gRPC or Connect envelope around one message.
+const ENVELOPE: usize = 5;
 
 /// The answer of a handler that can't serve this request yet: in front of
 /// the Go server it goes there; alone, the caller reads `why`.

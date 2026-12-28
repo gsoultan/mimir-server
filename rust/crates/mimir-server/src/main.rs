@@ -26,7 +26,7 @@ use mimir_server::solutions::{self, service::Solutions};
 use mimir_server::templates::{self, service::Templates};
 use mimir_server::visits::{self, service::Visits};
 use mimir_server::webhooks::service::Webhooks;
-use mimir_server::{config, db, front, health, proxies, secret, ui, upstream, webhooks};
+use mimir_server::{config, db, front, health, limits, proxies, secret, ui, upstream, webhooks};
 
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -191,7 +191,9 @@ fn main() -> ExitCode {
         served.extend(models::service::paths(&model_calls));
         served.extend(models::jobs::paths(&training));
         served.extend(visits::service::paths(&plans));
-        let local = Routes::new()
+        // Each set reads messages up to Go's limit for its services.
+        let small = Routes::new()
+            .max_message_size(limits::SMALL)
             .add_service(health.clone())
             .add_service(accounts.auth)
             .add_service(accounts.users)
@@ -202,16 +204,25 @@ fn main() -> ExitCode {
             .add_service(hooks)
             .add_service(templates)
             .add_service(saved)
-            .add_service(sets)
-            .add_service(docs)
             .add_service(signin)
+            .add_service(training)
+            .fallback(health::router(db, upstream.clone()));
+        let large = Routes::new()
+            .max_message_size(limits::LARGE)
+            .add_service(sets)
             .add_service(benches)
             .add_service(scores)
             .add_service(sols)
             .add_service(model_calls)
-            .add_service(training)
-            .add_service(plans)
-            .fallback(health::router(db, upstream.clone()));
+            .add_service(plans);
+        let documents = Routes::new()
+            .max_message_size(limits::DOCUMENTS)
+            .add_service(docs);
+        let local = limits::Split::new(
+            &limits::LARGE_SERVICES,
+            large,
+            limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
+        );
         front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies)
             .serving(served)
             .partly(connections::service::partly())

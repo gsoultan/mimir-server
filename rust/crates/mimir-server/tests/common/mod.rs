@@ -36,6 +36,7 @@ pub use mimir_server::db::Database;
 pub use mimir_server::documents::{self, service::Documents};
 pub use mimir_server::front::Front;
 pub use mimir_server::health;
+pub use mimir_server::limits;
 pub use mimir_server::models::{self, Models};
 pub use mimir_server::proxies::Proxies;
 pub use mimir_server::scorings::{self, service::Scorings};
@@ -180,7 +181,9 @@ pub fn server(url: String) -> Running {
             served.extend(models::service::paths(&model_calls));
             served.extend(models::jobs::paths(&training));
             served.extend(visits::service::paths(&plans));
-            let local = Routes::new()
+            // As main.rs builds them: each set reads messages up to Go's limit.
+            let small = Routes::new()
+                .max_message_size(limits::SMALL)
                 .add_service(accounts.auth)
                 .add_service(accounts.users)
                 .add_service(accounts.api_keys)
@@ -190,16 +193,25 @@ pub fn server(url: String) -> Running {
                 .add_service(hooks)
                 .add_service(templates)
                 .add_service(saved)
-                .add_service(sets)
-                .add_service(docs)
                 .add_service(signin)
+                .add_service(training)
+                .fallback(health::router(db, None));
+            let large = Routes::new()
+                .max_message_size(limits::LARGE)
+                .add_service(sets)
                 .add_service(benches)
                 .add_service(scores)
                 .add_service(sols)
                 .add_service(model_calls)
-                .add_service(training)
-                .add_service(plans)
-                .fallback(health::router(db, None));
+                .add_service(plans);
+            let documents = Routes::new()
+                .max_message_size(limits::DOCUMENTS)
+                .add_service(docs);
+            let local = limits::Split::new(
+                &limits::LARGE_SERVICES,
+                large,
+                limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
+            );
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
             serve_on(listener, front, Config::default(), Some(handle))
                 .await
