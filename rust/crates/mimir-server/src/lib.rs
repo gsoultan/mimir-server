@@ -26,4 +26,5 @@ pub mod text;
 pub mod totp;
 pub mod ui;
 pub mod upstream;
+pub mod visits;
 pub mod webhooks;

@@ -15,6 +15,7 @@ use mimir_server::auth::Guard;
 use mimir_server::connections::{self, service::Connections};
 use mimir_server::datasets::{self, service::Datasets};
 use mimir_server::templates::{self, service::Templates};
+use mimir_server::visits::{self, service::Visits};
 use mimir_server::webhooks::service::Webhooks;
 use mimir_server::{config, db, front, health, proxies, secret, ui, upstream, webhooks};
 
@@ -130,12 +131,20 @@ fn main() -> ExitCode {
             accounts.recorder(),
         )
         .service(&guard);
+        let plans = Visits::new(
+            db.clone(),
+            secrets.clone(),
+            data.clone(),
+            accounts.recorder(),
+        )
+        .service(&guard);
         let accounts = accounts.services(&guard);
         let mut served = accounts.paths();
         served.extend(webhooks::service::paths(&hooks));
         served.extend(templates::service::paths(&templates));
         served.extend(connections::service::paths(&saved));
         served.extend(datasets::service::paths(&sets));
+        served.extend(visits::service::paths(&plans));
         let local = Routes::new()
             .add_service(health.clone())
             .add_service(accounts.auth)
@@ -148,11 +157,13 @@ fn main() -> ExitCode {
             .add_service(templates)
             .add_service(saved)
             .add_service(sets)
+            .add_service(plans)
             .fallback(health::router(db, upstream.clone()));
         front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies)
             .serving(served)
             .partly(connections::service::partly())
             .partly(datasets::service::partly())
+            .partly(visits::service::partly())
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,
