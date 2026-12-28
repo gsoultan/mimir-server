@@ -26,12 +26,15 @@ use kinetio_http::grpc::Routes;
 use kinetio_http::{serve_on, Config, Shutdown, StatusCode};
 use mimir_server::accounts::service::Accounts;
 use mimir_server::auth::{agent_hash, device, hash_token, Guard};
+use mimir_server::connections::{self, service::Connections};
 use mimir_server::db::Database;
 use mimir_server::front::Front;
 use mimir_server::health;
 use mimir_server::proxies::Proxies;
 use mimir_server::secret::SecretBox;
+use mimir_server::templates::{self, service::Templates};
 use mimir_server::ui::Ui;
+use mimir_server::webhooks::{self, service::Webhooks};
 use mimir_server::{password, totp};
 use mimir_store as tables;
 use stormbreaker::driver::postgres::PgDb;
@@ -70,9 +73,23 @@ fn server(url: String) -> Running {
             let db = Database::new(Some(url));
             let proxies = Rc::new(Proxies::parse("").unwrap());
             let guard = Guard::new(db.clone(), proxies.clone());
-            let accounts =
-                Accounts::new(db.clone(), db.clone(), Some(SecretBox::new(&KEY))).services(&guard);
-            let served = accounts.paths();
+            let accounts = Accounts::new(db.clone(), db.clone(), Some(SecretBox::new(&KEY)));
+            let hooks = Webhooks::new(
+                db.clone(),
+                accounts.recorder(),
+                Some(SecretBox::new(&KEY)),
+                false,
+            )
+            .service(&guard);
+            let templates = Templates::new(db.clone(), accounts.recorder()).service(&guard);
+            let saved =
+                Connections::new(db.clone(), accounts.recorder(), Some(SecretBox::new(&KEY)))
+                    .service(&guard);
+            let accounts = accounts.services(&guard);
+            let mut served = accounts.paths();
+            served.extend(webhooks::service::paths(&hooks));
+            served.extend(templates::service::paths(&templates));
+            served.extend(connections::service::paths(&saved));
             let local = Routes::new()
                 .add_service(accounts.auth)
                 .add_service(accounts.users)
@@ -80,6 +97,9 @@ fn server(url: String) -> Running {
                 .add_service(accounts.audit)
                 .add_service(accounts.teams)
                 .add_service(accounts.settings)
+                .add_service(hooks)
+                .add_service(templates)
+                .add_service(saved)
                 .fallback(health::router(db, None));
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
             serve_on(listener, front, Config::default(), Some(handle))
@@ -432,7 +452,7 @@ fn accounts_answer_as_go_does() {
     }
 
     // A call not served here answers 404 with no server behind.
-    let (status, _) = call(a, "UserService/DeleteUser", "{}", &as_owner);
+    let (status, _) = call(a, "ModelService/DeleteModel", "{}", &as_owner);
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Clean up: the users' sessions and keys go with them.
@@ -1121,4 +1141,871 @@ fn user_and_team_writes_as_go_does() {
         .delete(&db)
         .unwrap();
     home.delete(&db).unwrap();
+}
+
+#[test]
+fn webhooks_as_go_keeps_them() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("Hooks {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let mut other = tables::Team {
+        id: id(),
+        name: format!("Other {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    other.insert(&db).unwrap();
+    let owner = user(&db, &home.id, &format!("own-{suffix}@example.com"), 4, "");
+    let ed = user(&db, &home.id, &format!("ed-{suffix}@example.com"), 2, "");
+    let stranger = user(&db, &other.id, &format!("str-{suffix}@example.com"), 4, "");
+    let (_, owner_cookie) = session(&db, &owner);
+    let (_, ed_cookie) = session(&db, &ed);
+    let (_, stranger_cookie) = session(&db, &stranger);
+
+    let rust = server(url);
+    let a = rust.addr;
+    let as_owner = [("cookie", owner_cookie.as_str()), ("user-agent", CHROME)];
+    let as_ed = [("cookie", ed_cookie.as_str()), ("user-agent", CHROME)];
+    let as_stranger = [("cookie", stranger_cookie.as_str()), ("user-agent", CHROME)];
+
+    // Editors don't manage webhooks.
+    let (status, _) = call(a, "WebhookService/ListWebhooks", "{}", &as_ed);
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Addresses and events are checked with Go's words.
+    for (body, want) in [
+        (
+            r#"{"name":"x","url":"example.com/hook"}"#,
+            "Enter a full address, like https://example.com/hook.",
+        ),
+        (
+            r#"{"name":"x","url":"http://example.com/hook"}"#,
+            "Use an https:// address, so the data stays private on the way.",
+        ),
+        (
+            r#"{"name":"x","url":"ftp://example.com/hook"}"#,
+            "The address must start with https://.",
+        ),
+        (
+            r#"{"name":"x","url":"https://u:p@example.com/hook"}"#,
+            "Don't put a username or password in the address.",
+        ),
+        (
+            r#"{"name":"x","url":"https://10.0.0.1/hook"}"#,
+            "That address points inside this network, which webhooks can't reach.",
+        ),
+        (
+            r#"{"name":"x","url":"https://example.com/hook","events":["nope"]}"#,
+            r#"Unknown event \"nope\"."#,
+        ),
+    ] {
+        let (status, got) = call(a, "WebhookService/CreateWebhook", body, &as_owner);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {got}");
+        assert!(got.contains(want), "{body}: {got}");
+    }
+
+    // Made: shown once with its secret, events kept once each.
+    let (status, body) = call(
+        a,
+        "WebhookService/CreateWebhook",
+        r#"{"name":" CRM ","url":" https://example.com/hook ","events":["user.created","user.created","user.deleted"]}"#,
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""secret":"whsec_"#), "{body}");
+    assert!(body.contains(r#""name":"CRM""#), "{body}");
+    assert!(
+        body.contains(r#""url":"https://example.com/hook""#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#""events":["user.created","user.deleted"]"#),
+        "{body}"
+    );
+    let hook = field(&body, "id").to_owned();
+    let secret = field(&body, "secret").to_owned();
+    let row = tables::Webhook::query()
+        .filter(tables::Webhook::ID.eq(hook.clone()))
+        .first(&db)
+        .unwrap()
+        .unwrap();
+    assert!(row.secret.starts_with("enc:v1:"), "{}", row.secret);
+    let opened = SecretBox::new(&KEY)
+        .open(&row.secret, &format!("webhooks.secret:{hook}"))
+        .unwrap();
+    assert_eq!(opened, secret);
+    assert_eq!(row.team_id.as_deref(), Some(home.id.as_str()));
+    assert!(row.enabled);
+
+    // Another team doesn't see it.
+    let (status, body) = call(a, "WebhookService/ListWebhooks", "{}", &as_stranger);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains(&hook), "{body}");
+    let (status, body) = call(
+        a,
+        "WebhookService/SendTestEvent",
+        &format!(r#"{{"id":"{hook}"}}"#),
+        &as_stranger,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("No such webhook."), "{body}");
+
+    // A test event waits in the outbox for the Go server to send it.
+    let (status, body) = call(
+        a,
+        "WebhookService/SendTestEvent",
+        &format!(r#"{{"id":"{hook}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(r#""status":"DELIVERY_STATUS_PENDING""#),
+        "{body}"
+    );
+    let first = field(&body, "id").to_owned();
+    let d = tables::Delivery::query()
+        .filter(tables::Delivery::ID.eq(first.clone()))
+        .first(&db)
+        .unwrap()
+        .unwrap();
+    assert_eq!(d.event_type, "test");
+    assert_eq!(d.status, 1);
+    assert_eq!(d.next_attempt, Some(d.create_time));
+    let want = format!(r#"{{"id":"{}","type":"test","time":""#, d.event_id);
+    assert!(d.payload.starts_with(&want), "{}", d.payload);
+    assert!(
+        d.payload.ends_with(&format!(
+            r#"","data":{{"message":"This is a test from mimir.","sent_by":"own-{suffix}@example.com"}}}}"#
+        )),
+        "{}",
+        d.payload
+    );
+
+    // Sent again: a new delivery of the same event.
+    let (status, body) = call(
+        a,
+        "WebhookService/Redeliver",
+        &format!(r#"{{"id":"{first}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let second = field(&body, "id").to_owned();
+    assert_ne!(second, first);
+    assert!(body.contains(&d.event_id), "{body}");
+    let (status, body) = call(
+        a,
+        "WebhookService/Redeliver",
+        &format!(r#"{{"id":"{first}"}}"#),
+        &as_stranger,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("No such delivery."), "{body}");
+
+    // Newest first, a page at a time.
+    let (status, body) = call(
+        a,
+        "WebhookService/ListDeliveries",
+        &format!(r#"{{"webhookId":"{hook}","pageSize":1}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&second) && !body.contains(&first), "{body}");
+    assert!(
+        body.contains(&format!(r#""nextPageToken":"{second}""#)),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "WebhookService/ListDeliveries",
+        &format!(r#"{{"webhookId":"{hook}","pageSize":1,"pageToken":"{second}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(&first) && !body.contains("nextPageToken"),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "WebhookService/ListDeliveries",
+        &format!(r#"{{"webhookId":"{hook}","pageToken":"nope"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("That page token isn't valid."), "{body}");
+
+    // The list has every event type and each webhook's last delivery.
+    let (status, body) = call(a, "WebhookService/ListWebhooks", "{}", &as_owner);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""eventTypes":["#), "{body}");
+    assert!(
+        body.contains(&format!(r#""lastDelivery":{{"id":"{second}""#)),
+        "{body}"
+    );
+
+    // Changed and turned off.
+    let (status, body) = call(
+        a,
+        "WebhookService/UpdateWebhook",
+        &format!(
+            r#"{{"id":"{hook}","name":"CRM 2","url":"https://example.org/h","events":[],"enabled":false}}"#
+        ),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""name":"CRM 2""#), "{body}");
+    assert!(!body.contains(r#""enabled":true"#), "{body}");
+
+    // Deleted with its deliveries.
+    let (status, body) = call(
+        a,
+        "WebhookService/DeleteWebhook",
+        &format!(r#"{{"id":"{hook}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let left = tables::Delivery::query()
+        .filter(tables::Delivery::WEBHOOK_ID.eq(hook.clone()))
+        .count(&db)
+        .unwrap();
+    assert_eq!(left, 0);
+    let (status, _) = call(
+        a,
+        "WebhookService/DeleteWebhook",
+        &format!(r#"{{"id":"{hook}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let events = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .all(&db)
+        .unwrap();
+    let got: Vec<(String, String, String)> = events
+        .iter()
+        .map(|e| (e.action.clone(), e.target.clone(), e.detail.clone()))
+        .collect();
+    for want in [
+        ("webhook.create", "CRM", "https://example.com/hook"),
+        ("webhook.update", "CRM 2", "https://example.org/h, disabled"),
+        ("webhook.delete", "CRM 2", ""),
+    ] {
+        assert!(
+            got.iter()
+                .any(|g| (g.0.as_str(), g.1.as_str(), g.2.as_str()) == want),
+            "no {want:?} in {got:?}"
+        );
+    }
+
+    for t in [&home.id, &other.id] {
+        tables::User::query()
+            .filter(tables::User::TEAM_ID.eq(Some(t.clone())))
+            .delete(&db)
+            .unwrap();
+        tables::AuditEvent::query()
+            .filter(tables::AuditEvent::TEAM_ID.eq(Some(t.clone())))
+            .delete(&db)
+            .unwrap();
+    }
+    home.delete(&db).unwrap();
+    other.delete(&db).unwrap();
+}
+
+#[test]
+fn users_come_and_go_as_go_tells_of_it() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("People {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let owner = user(&db, &home.id, &format!("own-{suffix}@example.com"), 4, "");
+    let admin = user(&db, &home.id, &format!("adm-{suffix}@example.com"), 3, "");
+    let (_, owner_cookie) = session(&db, &owner);
+    let (_, admin_cookie) = session(&db, &admin);
+    let rust = server(url);
+    let a = rust.addr;
+    let as_owner = [("cookie", owner_cookie.as_str()), ("user-agent", CHROME)];
+    let as_admin = [("cookie", admin_cookie.as_str()), ("user-agent", CHROME)];
+
+    // A webhook that hears about people.
+    let (status, body) = call(
+        a,
+        "WebhookService/CreateWebhook",
+        r#"{"name":"HR","url":"https://example.com/hr","events":["user.created","user.deleted"]}"#,
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let hook = field(&body, "id").to_owned();
+
+    for (email, want) in [
+        (
+            "Bob <bob@example.com>",
+            "That doesn't look like an email address.",
+        ),
+        ("bob", "That doesn't look like an email address."),
+    ] {
+        let (status, body) = call(
+            a,
+            "UserService/CreateUser",
+            &format!(
+                r#"{{"email":"{email}","name":"Bob","password":"correct horse battery","access":{{"role":"ROLE_EDITOR"}}}}"#
+            ),
+            &as_admin,
+        );
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains(want), "{body}");
+    }
+    let (status, body) = call(
+        a,
+        "UserService/CreateUser",
+        &format!(
+            r#"{{"email":"bob-{suffix}@example.com","name":"Bob","password":"short","access":{{"role":"ROLE_EDITOR"}}}}"#
+        ),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("Passwords need at least"), "{body}");
+
+    // Made, with the address as Go keeps it.
+    let bob = format!("bob-{suffix}@example.com");
+    let (status, body) = call(
+        a,
+        "UserService/CreateUser",
+        &format!(
+            r#"{{"email":"  BOB-{}@Example.com ","name":" Bob ","password":"correct horse battery","access":{{"role":"ROLE_EDITOR"}}}}"#,
+            suffix.to_uppercase()
+        ),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!(r#""email":"{bob}""#)), "{body}");
+    assert!(body.contains(r#""name":"Bob""#), "{body}");
+    let bob_id = field(&body, "id").to_owned();
+    let row = tables::User::query()
+        .filter(tables::User::ID.eq(bob_id.clone()))
+        .first(&db)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.team_id.as_deref(), Some(home.id.as_str()));
+    assert_eq!(row.role, 2);
+    assert!(
+        row.password_hash.starts_with("$argon2id$"),
+        "{}",
+        row.password_hash
+    );
+    let (status, body) = call(
+        a,
+        "UserService/CreateUser",
+        &format!(
+            r#"{{"email":"{bob}","name":"Bob 2","password":"correct horse battery","access":{{"role":"ROLE_VIEWER"}}}}"#
+        ),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("Someone already has that email address."),
+        "{body}"
+    );
+
+    // Admins can't remove owners; nobody removes themselves.
+    let (status, _) = call(
+        a,
+        "UserService/DeleteUser",
+        &format!(r#"{{"id":"{}"}}"#, owner.id),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = call(
+        a,
+        "UserService/DeleteUser",
+        &format!(r#"{{"id":"{}"}}"#, owner.id),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("You can't delete yourself. Ask another owner."),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "UserService/DeleteUser",
+        &format!(r#"{{"id":"{bob_id}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(tables::User::query()
+        .filter(tables::User::ID.eq(bob_id.clone()))
+        .first(&db)
+        .unwrap()
+        .is_none());
+    let (status, body) = call(
+        a,
+        "UserService/DeleteUser",
+        &format!(r#"{{"id":"{bob_id}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("No such user."), "{body}");
+
+    // Both told to the webhook, for the Go server to send.
+    let ds = tables::Delivery::query()
+        .filter(tables::Delivery::WEBHOOK_ID.eq(hook.clone()))
+        .order_by(tables::Delivery::ID.asc())
+        .all(&db)
+        .unwrap();
+    let types: Vec<&str> = ds.iter().map(|d| d.event_type.as_str()).collect();
+    assert_eq!(types, ["user.created", "user.deleted"]);
+    let actor = format!("adm-{suffix}@example.com");
+    for d in &ds {
+        assert_eq!(d.status, 1);
+        assert!(
+            d.payload.ends_with(&format!(
+                r#"","data":{{"actor":"{actor}","user":{{"email":"{bob}","id":"{bob_id}","name":"Bob"}}}}}}"#
+            )),
+            "{}",
+            d.payload
+        );
+    }
+
+    let actions: Vec<(String, String, String)> = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .all(&db)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.action, e.target, e.detail))
+        .collect();
+    for want in [
+        ("user.create", bob.as_str(), "editor, 0 models"),
+        ("user.delete", bob.as_str(), ""),
+    ] {
+        assert!(
+            actions
+                .iter()
+                .any(|g| (g.0.as_str(), g.1.as_str(), g.2.as_str()) == want),
+            "no {want:?} in {actions:?}"
+        );
+    }
+
+    tables::Webhook::query()
+        .filter(tables::Webhook::ID.eq(hook))
+        .delete(&db)
+        .unwrap();
+    tables::User::query()
+        .filter(tables::User::TEAM_ID.eq(Some(home.id.clone())))
+        .delete(&db)
+        .unwrap();
+    tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .delete(&db)
+        .unwrap();
+    home.delete(&db).unwrap();
+}
+
+#[test]
+fn templates_as_go_keeps_them() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("Tpl {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let admin = user(&db, &home.id, &format!("adm-{suffix}@example.com"), 3, "");
+    let ed = user(&db, &home.id, &format!("ed-{suffix}@example.com"), 2, "");
+    let ed2 = user(&db, &home.id, &format!("ed2-{suffix}@example.com"), 2, "");
+    let (_, admin_cookie) = session(&db, &admin);
+    let (_, ed_cookie) = session(&db, &ed);
+    let (_, ed2_cookie) = session(&db, &ed2);
+    let rust = server(url);
+    let a = rust.addr;
+    let as_admin = [("cookie", admin_cookie.as_str()), ("user-agent", CHROME)];
+    let as_ed = [("cookie", ed_cookie.as_str()), ("user-agent", CHROME)];
+    let as_ed2 = [("cookie", ed2_cookie.as_str()), ("user-agent", CHROME)];
+
+    // The catalog, as the Go server lists it.
+    let (status, body) = call(a, "TemplateService/ListTemplates", "{}", &as_ed);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""categories":[{"id":""#), "{body}");
+    assert!(!body.contains(r#""team":true"#), "{body}");
+
+    let good = r#"{"name":" Churn ","question":"Will they leave?","kind":"yes_no","columns":[{"name":"Months","kind":"number","examples":[" 3 ",""]},{"name":"Note","kind":"text","optional":true},{"name":"Left","kind":"whatever","meaning":"They left","optional":true}],"tips":[" ask "," "]"#;
+    for (input, want) in [
+        (r#"{}"#.to_owned(), "Fill in the template."),
+        (
+            r#"{"template":{"name":" "}}"#.to_owned(),
+            "Write a name.",
+        ),
+        (
+            r#"{"template":{"name":"x","question":"q","kind":"rank"}}"#.to_owned(),
+            "Pick what the answer is: yes or no, a group, or a number.",
+        ),
+        (
+            r#"{"template":{"name":"x","question":"q","kind":"number","columns":[{"name":"a"}]}}"#.to_owned(),
+            "Add at least two columns: one the model reads and the answer.",
+        ),
+        (
+            r#"{"template":{"name":"x","question":"q","kind":"number","columns":[{"name":"--","kind":"number"},{"name":"b"}]}}"#.to_owned(),
+            r#"Column \"--\" needs a letter or digit in its name."#,
+        ),
+        (
+            r#"{"template":{"name":"x","question":"q","kind":"number","columns":[{"name":"A b","kind":"number"},{"name":"ab"}]}}"#.to_owned(),
+            r#"Two columns are called \"ab\". Give each column its own name."#,
+        ),
+        (
+            r#"{"template":{"name":"x","question":"q","kind":"number","columns":[{"name":"a","kind":"photo"},{"name":"b"}]}}"#.to_owned(),
+            r#"Pick the kind of value for column \"a\"."#,
+        ),
+        (
+            r#"{"template":{"name":"x","question":"q","kind":"number","rowsMin":"5","columns":[{"name":"a","kind":"number"},{"name":"b"}]}}"#.to_owned(),
+            "Rows to start should be between 10 and 10000000.",
+        ),
+    ] {
+        let (status, body) = call(a, "TemplateService/CreateTemplate", &input, &as_ed);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{input}: {body}");
+        assert!(body.contains(want), "{input}: {body}");
+    }
+
+    // Made by an editor.
+    let (status, body) = call(
+        a,
+        "TemplateService/CreateTemplate",
+        &format!(r#"{{"template":{good}}}}}"#),
+        &as_ed,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for want in [
+        r#""name":"Churn""#,
+        r#""category":"team""#,
+        r#""data":"text""#,
+        r#""predicts":"They left""#,
+        r#""rowsMin":"500""#,
+        r#""rowsGood":"2500""#,
+        r#""rowsGreat":"10000""#,
+        r#""tips":["ask"]"#,
+        r#"{"name":"Months","kind":"number","examples":["3"]}"#,
+        r#"{"name":"Note","kind":"text","optional":true}"#,
+        r#"{"name":"Left","kind":"yesno","meaning":"They left"}"#,
+        r#""architecture":"text-mlp""#,
+        r#""team":true"#,
+        r#""mine":true"#,
+        r#""canEdit":true"#,
+    ] {
+        assert!(body.contains(want), "no {want} in {body}");
+    }
+    let tid = field(&body, "id").to_owned();
+    let (status, body) = call(
+        a,
+        "TemplateService/CreateTemplate",
+        &format!(r#"{{"template":{good}}}}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains(r#"Your team already has a template called \"Churn\". Pick another name."#),
+        "{body}"
+    );
+
+    // Another editor sees it and can't change it; an admin can.
+    let (status, body) = call(a, "TemplateService/ListTemplates", "{}", &as_ed2);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!(r#""id":"{tid}""#)), "{body}");
+    assert!(
+        body.contains(&format!(r#""madeBy":"ed-{suffix}""#)),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "TemplateService/DeleteTemplate",
+        &format!(r#"{{"id":"{tid}"}}"#),
+        &as_ed2,
+    );
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(
+        body.contains("Only the person who made this template, or an admin, can change it."),
+        "{body}"
+    );
+    let private = good.replace(" Churn ", "Churn 2") + r#","private":true"#;
+    let (status, body) = call(
+        a,
+        "TemplateService/UpdateTemplate",
+        &format!(r#"{{"id":"{tid}","template":{private}}}}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""name":"Churn 2""#), "{body}");
+    assert!(body.contains(r#""private":true"#), "{body}");
+    assert!(!body.contains(r#""mine":true"#), "{body}");
+    assert!(
+        body.contains(&format!(r#""madeBy":"ed-{suffix}""#)),
+        "{body}"
+    );
+
+    // Private now: only its maker sees it.
+    let (_, body) = call(a, "TemplateService/ListTemplates", "{}", &as_ed2);
+    assert!(!body.contains(&tid), "{body}");
+    let (_, body) = call(a, "TemplateService/ListTemplates", "{}", &as_ed);
+    assert!(body.contains(&tid), "{body}");
+
+    // The catalog's own can't be changed.
+    let (_, body) = call(a, "TemplateService/ListTemplates", "{}", &as_ed);
+    // The last in the list is the catalog's.
+    let last = body.rfind(r#"{"id":""#).unwrap();
+    let builtin = field(&body[last..], "id").to_owned();
+    let (status, body) = call(
+        a,
+        "TemplateService/DeleteTemplate",
+        &format!(r#"{{"id":"{builtin}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(
+        body.contains("Templates that come with mimir can't be changed. Make a copy instead."),
+        "{body}"
+    );
+
+    let (status, body) = call(
+        a,
+        "TemplateService/DeleteTemplate",
+        &format!(r#"{{"id":"{tid}"}}"#),
+        &as_ed,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(
+        a,
+        "TemplateService/DeleteTemplate",
+        &format!(r#"{{"id":"{tid}"}}"#),
+        &as_ed,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains("No such template."), "{body}");
+
+    let got: Vec<(String, String)> = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .all(&db)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.action, e.target))
+        .collect();
+    for want in [
+        ("template.create", "Churn"),
+        ("template.update", "Churn 2"),
+        ("template.delete", "Churn 2"),
+    ] {
+        assert!(
+            got.iter().any(|g| (g.0.as_str(), g.1.as_str()) == want),
+            "no {want:?} in {got:?}"
+        );
+    }
+
+    tables::User::query()
+        .filter(tables::User::TEAM_ID.eq(Some(home.id.clone())))
+        .delete(&db)
+        .unwrap();
+    tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .delete(&db)
+        .unwrap();
+    home.delete(&db).unwrap();
+}
+
+#[test]
+fn saved_connections_as_go_shows_them() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("Conn {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let mut other = tables::Team {
+        id: id(),
+        name: format!("Conn other {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    other.insert(&db).unwrap();
+    let admin = user(&db, &home.id, &format!("adm-{suffix}@example.com"), 3, "");
+    let stranger = user(&db, &other.id, &format!("str-{suffix}@example.com"), 4, "");
+    let (_, admin_cookie) = session(&db, &admin);
+    let (_, stranger_cookie) = session(&db, &stranger);
+    let box_ = SecretBox::new(&KEY);
+    let conn = |name: &str, kind: &str, settings: serde_json::Value, secret: &str| {
+        let cid = id();
+        let mut c = tables::Connection {
+            id: cid.clone(),
+            create_time: at("2026-01-02T00:00:00Z"),
+            name: name.into(),
+            team_id: Some(home.id.clone()),
+            kind: kind.into(),
+            settings,
+            secret: box_
+                .seal(secret, &format!("connections.secret:{cid}"))
+                .unwrap(),
+            check_time: None,
+            check_ok: false,
+            check_message: String::new(),
+            created_by: "adm".into(),
+        };
+        c.insert(&db).unwrap();
+        cid
+    };
+    let shop = conn(
+        "Shop",
+        "postgres",
+        serde_json::json!({"host":"db.example.com","port":5432,"database":"shop","user":"reader","ssl":"prefer"}),
+        "pw",
+    );
+    let bucket = conn(
+        "Bucket",
+        "r2",
+        serde_json::json!({"bucket":"b1","account_id":"acc"}),
+        "",
+    );
+    let mut sol = tables::Solution {
+        id: id(),
+        create_time: at("2026-01-03T00:00:00Z"),
+        name: "Reorder".into(),
+        team_id: Some(home.id.clone()),
+        about: String::new(),
+        dataset_id: String::new(),
+        steps: serde_json::json!({}),
+        created_by: String::new(),
+        driver: String::new(),
+        dsn: String::new(),
+        connection_id: shop.clone(),
+        source_query: String::new(),
+    };
+    sol.insert(&db).unwrap();
+
+    let rust = server(url);
+    let a = rust.addr;
+    let as_admin = [("cookie", admin_cookie.as_str()), ("user-agent", CHROME)];
+    let as_stranger = [("cookie", stranger_cookie.as_str()), ("user-agent", CHROME)];
+
+    let (status, body) = call(a, "ConnectionService/ListConnections", "{}", &as_admin);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let b = body.find(r#""name":"Bucket""#).unwrap();
+    let s = body.find(r#""name":"Shop""#).unwrap();
+    assert!(b < s, "by name: {body}");
+    for want in [
+        r#""summary":"db.example.com:5432 / shop""#,
+        r#""summary":"bucket b1""#,
+        r#""hasSecret":true"#,
+        r#""uses":1"#,
+    ] {
+        assert!(body.contains(want), "no {want} in {body}");
+    }
+    assert!(!body.contains("\"pw\""), "{body}");
+    let (_, body) = call(a, "ConnectionService/ListConnections", "{}", &as_stranger);
+    assert!(!body.contains(&shop), "{body}");
+
+    let (status, body) = call(
+        a,
+        "ConnectionService/GetConnection",
+        &format!(r#"{{"id":"{shop}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(&format!(
+            r#""uses":[{{"kind":"solution","id":"{}","name":"Reorder"}}]"#,
+            sol.id
+        )),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "ConnectionService/GetConnection",
+        &format!(r#"{{"id":"{shop}"}}"#),
+        &as_stranger,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains("No such connection."), "{body}");
+
+    // In use: kept. Free: gone.
+    let (status, body) = call(
+        a,
+        "ConnectionService/DeleteConnection",
+        &format!(r#"{{"id":"{shop}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("Something still reads through this connection."),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "ConnectionService/DeleteConnection",
+        &format!(r#"{{"id":"{bucket}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = call(
+        a,
+        "ConnectionService/DeleteConnection",
+        &format!(r#"{{"id":"{bucket}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Making one is still the Go server's.
+    let (status, _) = call(a, "ConnectionService/CreateConnection", "{}", &as_admin);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let events = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .all(&db)
+        .unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.action == "connection.delete" && e.target == "Bucket"),
+        "{events:?}"
+    );
+
+    sol.delete(&db).unwrap();
+    for t in [&home.id, &other.id] {
+        tables::Connection::query()
+            .filter(tables::Connection::TEAM_ID.eq(Some(t.clone())))
+            .delete(&db)
+            .unwrap();
+        tables::User::query()
+            .filter(tables::User::TEAM_ID.eq(Some(t.clone())))
+            .delete(&db)
+            .unwrap();
+        tables::AuditEvent::query()
+            .filter(tables::AuditEvent::TEAM_ID.eq(Some(t.clone())))
+            .delete(&db)
+            .unwrap();
+    }
+    home.delete(&db).unwrap();
+    other.delete(&db).unwrap();
 }
