@@ -833,7 +833,8 @@ and a million photos are about 7 GB, on disk rather than in memory.
    keeps (`sample.Memory`).
 5. Newer photos add shards rather than rewrite the set.
 
-What decided it: memory fixed whatever the size; uploads that survive a
+Gembit agreed to this design on 2026-12-28, to be built once the port is
+done. What decided it: memory fixed whatever the size; uploads that survive a
 dropped connection; fast reads (large reads, decoding once); the same
 files on local disk and S3; no Python and no new dependencies; adding
 photos without rebuilding the set.
