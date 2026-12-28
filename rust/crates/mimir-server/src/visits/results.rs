@@ -17,8 +17,8 @@ use serde_json::Value;
 use super::forecast::{History, MAX_WINDOW};
 use super::gosort::{compare_f64, sort_func};
 use super::reasons::{self, Part};
+use crate::datasets::gotime::{self, Tok, Tok::*};
 use crate::settings::daysoff::date;
-use crate::settings::tidy::{self, layouts};
 
 /// Go's `storyDays`: how far back a customer's story goes.
 const STORY_DAYS: i64 = 365;
@@ -86,12 +86,13 @@ pub fn customer(h: &History, id: &str, lang: &str, now: i64) -> pb::ForecastCust
     out
 }
 
+/// Go's `time.DateOnly`.
+const DATE_ONLY: &[Tok] = &[LongYear, Lit("-"), ZeroMonth, Lit("-"), ZeroDay];
+
 /// A date as `time.Parse(time.DateOnly, s)` reads it, as a day.
 fn date_only(s: &str) -> Option<i64> {
-    let t = tidy::parse(layouts::DATE_ONLY, s)?;
-    let d = chrono::NaiveDate::from_ymd_opt(t.year, t.month, t.day)?;
-    let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)?;
-    Some((d - epoch).num_days())
+    let t = gotime::parse(DATE_ONLY, s)?;
+    Some(gotime::days_from_civil(t.year, t.month, t.day))
 }
 
 /// One salesperson of a plan, as `planResults` reads them.

@@ -10,7 +10,9 @@
 
 use chrono::{Datelike, NaiveDate};
 
-use super::tidy::{self, layouts, Reader};
+use crate::csv::{Read, Reader};
+use crate::datasets::gotime::{self, Tok, Tok::*};
+use crate::datasets::tidy;
 use crate::plain::go_parse_float;
 use crate::text::go_quote;
 
@@ -65,31 +67,75 @@ fn day(year: i32, month: u32, d: u32) -> Option<i64> {
     Some((t - epoch).num_days())
 }
 
+const DATE_ONLY: &[Tok] = &[LongYear, Lit("-"), ZeroMonth, Lit("-"), ZeroDay];
+const DATE_TIME: &[Tok] = &[
+    LongYear,
+    Lit("-"),
+    ZeroMonth,
+    Lit("-"),
+    ZeroDay,
+    Lit(" "),
+    Hour,
+    Lit(":"),
+    ZeroMinute,
+    Lit(":"),
+    ZeroSecond,
+];
+const T_SECONDS: &[Tok] = &[
+    LongYear,
+    Lit("-"),
+    ZeroMonth,
+    Lit("-"),
+    ZeroDay,
+    Lit("T"),
+    Hour,
+    Lit(":"),
+    ZeroMinute,
+    Lit(":"),
+    ZeroSecond,
+];
+const DATE_TIME_FRAC: &[Tok] = &[
+    LongYear,
+    Lit("-"),
+    ZeroMonth,
+    Lit("-"),
+    ZeroDay,
+    Lit(" "),
+    Hour,
+    Lit(":"),
+    ZeroMinute,
+    Lit(":"),
+    ZeroSecond,
+    Frac9,
+];
+
+/// forecast's `dateLayouts`.
+const DATE_LAYOUTS: [&[Tok]; 9] = [
+    DATE_ONLY,
+    gotime::RFC3339,
+    DATE_TIME,
+    T_SECONDS,
+    DATE_TIME_FRAC,
+    &[LongYear, Lit("/"), ZeroMonth, Lit("/"), ZeroDay],
+    &[ZeroDay, Lit("/"), ZeroMonth, Lit("/"), LongYear],
+    &[Day, Lit("/"), NumMonth, Lit("/"), LongYear],
+    &[ZeroDay, Lit("-"), ZeroMonth, Lit("-"), LongYear],
+];
+
 /// Go's `parseDay`: a date as tables and databases write one.
 pub fn parse_day(s: &str) -> Option<i64> {
     if s.is_empty() {
         return None;
     }
-    use layouts::*;
-    for l in [
-        DATE_ONLY,
-        RFC3339,
-        DATE_TIME,
-        T_SECONDS,
-        DATE_TIME_FRAC,
-        SLASHED,
-        DAY_SLASH,
-        SHORT_DAY_SLASH,
-        DAY_DASH,
-    ] {
-        if let Some(t) = tidy::parse(l, s) {
-            return day(t.year, t.month, t.day);
+    for l in DATE_LAYOUTS {
+        if let Some(t) = gotime::parse(l, s) {
+            return day(i32::try_from(t.year).ok()?, t.month, t.day);
         }
     }
     // A timestamp with a zone name or more digits: the date is enough.
     if s.len() >= 10 {
-        if let Some(t) = s.get(..10).and_then(|d| tidy::parse(DATE_ONLY, d)) {
-            return day(t.year, t.month, t.day);
+        if let Some(t) = s.get(..10).and_then(|d| gotime::parse(DATE_ONLY, d)) {
+            return day(i32::try_from(t.year).ok()?, t.month, t.day);
         }
     }
     number_day(s)
@@ -148,11 +194,11 @@ pub fn cell(row: &[String], i: Option<usize>) -> &str {
 /// Go's `readCSV`: the header and the rows, with commas between cells.
 pub fn read_csv(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
     let b = tidy::commas(b);
-    let mut r = Reader::new(&b, ',', false);
+    let mut r = Reader::new(&b);
     let mut header = match r.read() {
-        Ok(Some(h)) => h,
-        Ok(None) => return Err("the table is empty".into()),
-        Err(e) => return Err(format!("the table can't be read: {e}")),
+        Read::Record(h) => h,
+        Read::End => return Err("the table is empty".into()),
+        Read::Broken(e) => return Err(format!("the table can't be read: {e}")),
     };
     if let Some(h) = header.first_mut() {
         if let Some(s) = h.strip_prefix('\u{feff}') {
@@ -162,9 +208,9 @@ pub fn read_csv(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
     let mut rows = Vec::new();
     loop {
         match r.read() {
-            Ok(Some(row)) => rows.push(row),
-            Ok(None) => return Ok((header, rows)),
-            Err(e) => return Err(format!("the table can't be read: {e}")),
+            Read::Record(row) => rows.push(row),
+            Read::End => return Ok((header, rows)),
+            Read::Broken(e) => return Err(format!("the table can't be read: {e}")),
         }
     }
 }
@@ -251,7 +297,8 @@ pub fn thousands(n: usize) -> String {
 /// Go's `forecast.ReadDaysOff`: the days off in a CSV, by start, or why
 /// they can't be read.
 pub fn read(b: &[u8]) -> Result<Vec<DayOff>, String> {
-    let (header, rows) = read_csv(&tidy::read(b)).map_err(|e| format!("days off: {e}"))?;
+    let (header, rows) =
+        read_csv(&tidy::read(b, false, &[]).csv).map_err(|e| format!("days off: {e}"))?;
     let Some(cs) = column_index(&header, &COL_START) else {
         return Err("the days off need a date column".into());
     };

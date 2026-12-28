@@ -493,8 +493,8 @@ fn plans_are_planned_listed_and_shown_as_go_shows_them() {
     assert_eq!(status, StatusCode::OK, "{b}");
     assert_eq!(b["plan"]["name"], "Secret");
 
-    // Results: what has none to show is answered here; the rest reads the
-    // forecast's orders in the Go server.
+    // Results: what has none to show, and a forecast whose orders can't
+    // be read (tests/forecast.rs reads ones that can).
     let fc = forecast(&h.team.id, "Orders");
     fc.clone().insert(&h.db).unwrap();
     let mut ranked = plan(&h.team.id, "Ranked", "2026-03-01T00:00:08Z");
@@ -523,12 +523,10 @@ fn plans_are_planned_listed_and_shown_as_go_shows_them() {
         assert_eq!(b, json!({"results": {"problem": problem}}));
     }
     let (status, b) = results(&ranked.id);
+    assert_eq!(status, StatusCode::OK, "{b}");
     assert_eq!(
-        (status, b["message"].as_str()),
-        (
-            StatusCode::BAD_REQUEST,
-            Some("A plan's results read its forecast's orders, which isn't served here yet.")
-        )
+        b,
+        json!({"results": {"problem": "The uploaded orders are gone. Make a new forecast with the files."}})
     );
 }
 

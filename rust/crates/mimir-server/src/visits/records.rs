@@ -16,9 +16,9 @@ use std::rc::Rc;
 
 use super::forecast::{equal_fold, go_lower, MONTH_DAYS};
 use super::history::{who_columns, Cond, Spec};
+use crate::datasets::tidy;
 use crate::plain::{go_parse_float, yes_no};
 use crate::settings::daysoff::{self, parse_day, read_csv};
-use crate::settings::tidy;
 
 /// Go's `history.Plainly`.
 pub const PLAINLY: i64 = 1;
@@ -585,7 +585,7 @@ impl History {
         let mut tables = Vec::with_capacity(nl);
         for (i, b) in logs.iter().enumerate() {
             let b = if s.reads >= PLAINLY {
-                tidy::read_with(b, !s.logs[i].query.is_empty())
+                tidy::read(b, !s.logs[i].query.is_empty(), &[]).csv
             } else {
                 b.clone()
             };
@@ -820,7 +820,7 @@ impl History {
         h.ids.sort();
         if let Some(d) = s.details.as_ref().filter(|_| !details.is_empty()) {
             let b = if s.reads >= PLAINLY {
-                tidy::read_with(details, !d.query.is_empty())
+                tidy::read(details, !d.query.is_empty(), &[]).csv
             } else {
                 details.to_vec()
             };

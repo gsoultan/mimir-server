@@ -12,10 +12,10 @@
 use std::collections::{HashMap, HashSet};
 
 use super::reasons::{self, Part};
+use crate::datasets::tidy;
 use crate::settings::daysoff::{
     self, cell, column_index, column_name, parse_day, read_csv, DayOff, Unread,
 };
-use crate::settings::tidy;
 
 /// Go's `never`: "no order yet" or "no visit yet", in days.
 pub const NEVER: f64 = 365.0;
@@ -933,7 +933,8 @@ pub fn go_max(a: f64, b: f64) -> f64 {
 /// Go's `forecast.ReadPromos`: a promo list by start, or why it can't be
 /// read.
 pub fn read_promos(b: &[u8]) -> Result<Vec<Promo>, String> {
-    let (header, rows) = read_csv(&tidy::read(b)).map_err(|e| format!("promos: {e}"))?;
+    let (header, rows) =
+        read_csv(&tidy::read(b, false, &[]).csv).map_err(|e| format!("promos: {e}"))?;
     let cn = column_index(&header, &COL_PROMO_NAME);
     let cs = column_index(&header, &COL_PROMO_START);
     let ce = column_index(&header, &COL_PROMO_END);

@@ -27,11 +27,10 @@ use super::{example, store};
 use crate::auth::{failed_precondition, internal, Principal, DATABASE_QUERY};
 use crate::connections::store as saved;
 use crate::connections::{conns, fetch, own, source};
+use crate::datasets::tidy;
 use crate::front::pass_to_go;
 use crate::settings::daysoff::{self, DayOff, MAX_DAYS_OFF};
-use crate::settings::{
-    tidy, CompanyDaysOff, DAYS_OFF_QUERY, DAYS_OFF_UPLOAD, KEY_COMPANY_DAYS_OFF,
-};
+use crate::settings::{CompanyDaysOff, DAYS_OFF_QUERY, DAYS_OFF_UPLOAD, KEY_COMPANY_DAYS_OFF};
 
 /// Go's `peekRows`: how many rows `PeekHistory` shows of each table.
 const PEEK_ROWS: usize = 6;
@@ -64,6 +63,11 @@ fn pick_database() -> Error {
 
 fn only_admins() -> Error {
     Error::new(Code::FORBIDDEN, "Only admins can connect a database.")
+}
+
+/// A query's rows as Go's `dbsource.Result.CSV` writes them.
+fn write_csv(columns: &[String], rows: &[Vec<String>]) -> Vec<u8> {
+    crate::csv::write_all(columns, rows).into_bytes()
 }
 
 /// A query's rows, or why they couldn't be read for people.
@@ -366,7 +370,7 @@ impl Visits {
                 ));
             }
             let rows = drop_copies(&cols, rows, "");
-            out.push(tidy::write_csv(&cols, &rows));
+            out.push(write_csv(&cols, &rows));
         }
         let visits = out.pop().unwrap_or_default();
         let orders = out.pop().unwrap_or_default();
@@ -406,7 +410,7 @@ impl Visits {
                     .run_query(ctx, &driver, &dsn, &c.query, MAX_DAYS_OFF)
                     .await?
                 {
-                    Fetch::Rows((cols, rows)) => tidy::write_csv(&cols, &rows),
+                    Fetch::Rows((cols, rows)) => write_csv(&cols, &rows),
                     Fetch::Failed(_) => return Ok(Vec::new()),
                 }
             }
@@ -468,7 +472,7 @@ impl Visits {
                     .run_query(ctx, &fc.driver, &dsn, &fc.promos_query, MAX_PROMOS)
                     .await?
                 {
-                    Fetch::Rows((cols, rows)) => promos = tidy::write_csv(&cols, &rows),
+                    Fetch::Rows((cols, rows)) => promos = write_csv(&cols, &rows),
                     Fetch::Failed(msg) => {
                         return Ok(Err(format!("The promos query didn't give rows: {msg}")))
                     }
@@ -479,7 +483,7 @@ impl Visits {
                     .run_query(ctx, &fc.driver, &dsn, &fc.days_off_query, MAX_DAYS_OFF)
                     .await?
                 {
-                    Fetch::Rows((cols, rows)) => days_off = tidy::write_csv(&cols, &rows),
+                    Fetch::Rows((cols, rows)) => days_off = write_csv(&cols, &rows),
                     Fetch::Failed(msg) => {
                         return Ok(Err(format!("The days off query didn't give rows: {msg}")))
                     }
@@ -602,8 +606,8 @@ impl Visits {
                     return Err(only_admins());
                 }
                 let (cols, mut rows) = self.fetch_up_to(&ctx, c, q, PEEK_ROWS).await?;
-                let b = tidy::write_csv(&cols, &rows);
-                if let Ok((_, tidied)) = daysoff::read_csv(&tidy::read_with(&b, true)) {
+                let b = write_csv(&cols, &rows);
+                if let Ok((_, tidied)) = daysoff::read_csv(&tidy::read(&b, true, &[]).csv) {
                     rows = tidied;
                 }
                 out.tables.push(table_proto(cols, rows));
@@ -639,7 +643,7 @@ impl Visits {
                 return Err(only_admins());
             }
             let (cols, rows) = self.fetch_sample(ctx, c, &q, &spec.who_at(i, k)).await?;
-            let b = tidy::write_csv(&cols, &rows);
+            let b = write_csv(&cols, &rows);
             match usize::try_from(i) {
                 Ok(i) => read[i] = Some(b),
                 Err(_) => read_det = Some(b),
@@ -811,8 +815,8 @@ fn peek_table(b: &[u8]) -> Result<pb::HistoryTable> {
     if b.is_empty() {
         return Ok(pb::HistoryTable::default());
     }
-    let (header, mut rows) =
-        daysoff::read_csv(&tidy::read(b)).map_err(|e| invalid(format!("{}.", capital(&e))))?;
+    let (header, mut rows) = daysoff::read_csv(&tidy::read(b, false, &[]).csv)
+        .map_err(|e| invalid(format!("{}.", capital(&e))))?;
     rows.truncate(PEEK_ROWS);
     Ok(table_proto(header, rows))
 }

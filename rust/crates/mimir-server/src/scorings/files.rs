@@ -64,7 +64,7 @@ fn records(
     while rows.len() < n {
         match r.read() {
             csv::Read::Record(row) if whole || r.remaining() > 0 => rows.push(row),
-            csv::Read::Broken if o.skip_broken && (whole || r.remaining() > 0) => continue,
+            csv::Read::Broken(_) if o.skip_broken && (whole || r.remaining() > 0) => continue,
             _ if !whole => return None,
             _ => break,
         }

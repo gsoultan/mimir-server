@@ -393,11 +393,10 @@ Go server, listing and viewing uploads, a text dataset, rows from a
 PostgreSQL query, a training run's uses and a described model type gave
 the same answers.
 
-Three kinds of dataset are still viewed by the Go server, through
-`Front::partly`: the examples of a history (which read the history), one
-an order forecast made (which lists the queries it came from), and a photo
-table (whose rows are inside its ZIP). A photo table's rows, and rows
-picked by a data finding (Go's `cleanup.Rows`), are paged there too.
+A photo table is still viewed by the Go server, through `Front::partly`
+(its rows are inside its ZIP), and its rows are paged there too. The
+examples of a history, a dataset an order forecast made and rows picked by
+a data finding are served here now (see "Datasets: the rest" below).
 
 `ListDatasetRows` pages a table's rows as `training.Page` does, skipping
 a broken record, and gives a text dataset's first 20,000 bytes cut back to
@@ -443,8 +442,8 @@ at the same moment can still lose one of the two.
 
 The company's days off are read with ports of Go's `encoding/csv` reader
 and writer, `time.Parse`, internal/plain, internal/schema's date checks,
-internal/tidy and forecast's `ReadDaysOff` (`settings/tidy.rs`,
-`settings/daysoff.rs`). Checked against the Go code itself on 1,261 cases
+internal/tidy and forecast's `ReadDaysOff` (`csv.rs`, `datasets/gotime.rs`,
+`datasets/tidy.rs`, shared with datasets, and `settings/daysoff.rs`). Checked against the Go code itself on 1,261 cases
 (101 number cells and 66 date cells, each in five styles; 213 CSV reads with
 three separators, 71 whole lists through tidy and `ReadDaysOff`): all the
 same. A query is run through the saved connections' fetch (`connections/`)
@@ -705,6 +704,120 @@ reasons in English and Indonesian, schedules in Jakarta, New York and UTC,
 the three examples, and every refusal. One difference is left: the Rust JSON writer gives a
 map field's entries (a reason's `values`) in hash order, Go's protojson
 sorts them; the objects are the same.
+
+### Datasets: the rest
+
+Served here besides the calls above: `CreateDataset` for an uploaded
+table and the built-in digits, `CheckDataset` for a table (and for
+writing, which Go doesn't check), `ProfileDataset`, `ProfileData`,
+`FixDataset`, `TestQuery`, `ListModelData`, `RefreshDataset`'s refusals,
+`GetDataset` for a history's examples and a dataset an order forecast
+made, and `ListDatasetRows` for the rows a data finding picks.
+
+- `CreateDataset` and `CheckDataset` (`datasets/create.rs`) are Go's, with
+  `describeTable` and `parseMatched` (`datasets/check.rs`): the upload
+  tidied by a port of internal/tidy (`datasets/tidy.rs`), read by the port
+  of `training.ParseTable`, checked by a port of templates' `CheckTable`,
+  `suggest`, `Match` and `Hints`, and pictured by a port of `Pictures`
+  and `picture.Plane` (`datasets/pictures.rs`, with Go's math/rand/v2 PCG
+  from `visits/gorand.rs`, so the same table draws the same map). A
+  template is a built-in one or one the caller's team made and can see,
+  as Go's `template` finds it. The file is written as Go's
+  `store.CreateDataset` writes it (`<id>.csv`, `writeFileAtomic`) before
+  the row is inserted through stormbreaker, and removed when the insert
+  fails; `dataset.create` and `dataset.columns` audit events as in Go.
+  Go's `CheckDataset` has no case for writing (text): it answers no check
+  and, when applied, keeps an empty description (no rows, no labels). That
+  is kept, as Go does it; the file isn't touched.
+- `ProfileDataset` and `ProfileData` (`datasets/profiles.rs`) are a port
+  of package profile (`datasets/profile.rs`), the upload tidied first.
+- `RefreshDataset` refuses a training run's version and an upload here;
+  rows fetched again come from the Go server.
+- `FixDataset` (`datasets/fixes.rs`) is internal/api's datafixes.go: the
+  same checks and messages, the fixes made by a port of package cleanup
+  (`datasets/cleanup.rs`) on the rows as they came (`<id>.before-fixes.csv`
+  when the dataset has fixes, else `<id>.csv`), the table read again by a
+  port of `training.ParseTable` and `Describe` (`datasets/table.rs`, with
+  package leak), both files written as `writeFileAtomic` writes them (a
+  `.upload-` file beside, synced, renamed; mode 0600), the row updated
+  through stormbreaker as `RenewDataset` updates it, and a `dataset.fix`
+  audit event. As in Go, a table whose file is missing answers Internal.
+- `ListDatasetRows` with a match is Go's `matchedRows` and `cleanup.Rows`;
+  "today" for a date in the future is the day in Go's `time.Local` (the
+  zone in `$TZ`, else `/etc/localtime`), read from the zone file.
+- `TestQuery` and `ListModelData` (`datasets/sources.rs`) read a saved
+  connection through `connections/` and run the query with its PostgreSQL
+  and MySQL readers. SQLite, web API and other sources still go to the Go
+  server through `Front::partly`.
+- `GetDataset` names a history's model and its log queries, or the
+  queries of the order forecast that saved a dataset, as Go's
+  `historyOfDataset` and `madeFromQueries` do.
+
+Checked against the Go code's own answers, written into testdata by a
+temporary Go program, every case in the unit tests:
+
+- `testdata/tables.json`: Go's reading of 389 dates in five styles, 501
+  number cells, 317 tables (91 of them refused; columns, features,
+  profile, encoded rows and the rest compared, the encoded rows by hash),
+  264 sets of fixes (checks, fixed CSV and counts) and 528 finding picks.
+- `testdata/tidy.json`: 422 files through tidy (separators, decimal
+  commas, thousands, day-first dates, BOMs), Go's sort order on ties for
+  `sort.Slice` and `slices.SortFunc` (`datasets/gosort.rs`, a port of
+  pdqsort), 3,000 PCG draws, and 908 profiles (tidy files, history and
+  answer tables, the 317 tables, and two past the row and number limits).
+- `testdata/check.json`: 699 checks with their pictures (the 317 tables;
+  the 73 table templates' example data with the template, without it, and
+  with columns renamed and paired by hand; 160 templates on tables they
+  weren't made for; three larger tables, one past the 5,000 rows the
+  pictures sample), and the model types whose learner reads cells. Go adds
+  up entropies over its maps in a random order, so between two runs of
+  the Go code itself a score of 0 can come out 1e-16 and a float32 one
+  step off; the test allows 1e-5 and either order for scores of about 0.
+
+Go's encoding/csv is ported whole (`csv.rs`: errors, `FieldsPerRecord`,
+`LazyQuotes`, the writer, a separator other than a comma), as are the
+parts of Go's `time.Parse` and `strconv.ParseFloat` the tables need
+(`datasets/gotime.rs`, `dates.rs`, `schema.rs`) and Go's Unicode letter
+and digit tables (`datasets/unicode.rs`). serde_json reads numbers with
+`float_roundtrip`, so a column's numbers read from the database come back
+as Go wrote them. Settings' days off read through the same tidy, csv and
+time ports.
+
+Side by side with the Go server (`cmp_datasets.py`), 192 calls gave the
+same answers but one: 35 creates (tables with and without built-in, team
+and private templates, photo-like file names, the digits, the refusals,
+and the passed example, text, photos and query), 24 checks (templates,
+pairs, dates, applied, writing, digits, refusals), 8 refreshes, 31
+profiles and 21 profiled uploads, 33 fixes and their refusals (with the
+files they left on disk and the audit events), 13 finding picks, 18 test
+queries, model data as admin, editor and viewer, and histories and
+forecasts. The one difference is the driver's own words when a database
+can't be reached ("dial tcp 127.0.0.1:1: connect: connection refused"
+against "Connection refused (os error 111)"), which come from the
+database drivers, as for `TestConnection`. Of 90 answers compared byte
+for byte, 88 are the same bytes; in the other two one double of a map
+point is written `164.10000610351563` where Go writes `…562`: the value
+is exactly halfway at 17 digits, the shared JSON writer rounds up and Go
+to even, and both read back as the same number.
+
+Still answered by the Go server, and why:
+
+- `RenewExamples` and `TeachCheckedAnswers`: they start training (the Go
+  ML engine) and take a lock the Go server keeps in memory.
+- `MakeRows`: made-up rows from package synth, seeded from the clock, not
+  ported yet.
+- `TestBucket`, and creating, checking or refreshing from storage: there
+  is no S3 client here.
+- Creating or refreshing from a database query, and `ProfileData` on a
+  query: package sample picks the rows with a bound from the machine's
+  memory.
+- Photos, sounds, boxes and photo tables (creating, checking, profiling,
+  viewing a photo table): their ZIP archives are read by the Go server.
+- Writing for a language model (`CreateDataset` with text): Go's
+  encoding/json error words are part of the answer.
+- A template's example data (`CreateDataset` with `example`): templates'
+  `Example` isn't ported.
+- Refreshing a history's dataset: built again by the Go server.
 
 ### Known gaps upstream
 
