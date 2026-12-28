@@ -77,9 +77,11 @@ working.
    and of `TemplateService` the catalog and the templates teams make
    (`ListTemplates`, `CreateTemplate`, `UpdateTemplate`, `DeleteTemplate`;
    see "Templates" below), and of `ConnectionService` listing, viewing, making,
-   changing and deleting saved connections, reading connection strings, and
-   trying a PostgreSQL or MySQL connection and listing its tables (see
-   "Saved connections" below).
+   changing and deleting saved connections, reading connection strings,
+   trying a PostgreSQL or MySQL connection, listing its tables, and
+   building, checking and previewing queries on it (see "Saved
+   connections" below), and of `DatasetService` listing datasets and
+   viewing one (`ListDatasets`, `GetDataset`; see "Datasets" below).
 6. **Models and predictions.** `ModelService` and `PredictService`, on mimir's
    Rust engine. Waits on the ferrostat switch reaching the model types
    mimir-server serves.
@@ -361,6 +363,36 @@ a refused port, a missing database, TLS asked of a server without it, bad
 passwords, the recorded check, unsaved and changed settings, SQLite and a
 web API passed on): every success and every message of the server's own is
 the same byte for byte; the 21 that differ are the driver failures above.
+
+### Datasets
+
+`ListDatasets` and `GetDataset` are served here (`datasets/`). The rows
+are read through stormbreaker as internal/store reads them, and what reads
+each dataset (training runs and their models, solutions, scorings, visit
+plans, order forecasts, benchmarks) as Go's `DatasetUses` gathers it:
+a version shows as the dataset it is a version of, origins come from the
+same rules, and a dataset in storage shows its bucket and path, never its
+keys. `GetDataset` gives a table's first five rows, read with a port of
+Go's encoding/csv (`csv.rs`) as `training.Sample` reads them.
+
+Which model types can learn from each dataset is Go's
+`training.Architectures`, ported in `datasets/archs.rs`. What it needs of
+each built-in model type is in `datasets/architectures.json`, written by
+the Go code from `arch.All()`; write it again when a built-in type is
+added or changed. Model types people describe come from the
+`architectures` table. Numbers are read as Go's `schema.ParseNumber` and
+`plain.Number` read them (`plain.rs`), Go's hexadecimal floats included.
+`testdata/datasets.json` holds the Go code's own answers for 754 datasets
+and 60 number cells, which tests check one by one. Side by side with the
+Go server, listing and viewing uploads, a text dataset, rows from a
+PostgreSQL query, a training run's uses and a described model type gave
+the same answers.
+
+Three kinds of dataset are still viewed by the Go server, through
+`Front::partly`: the examples of a history (which read the history), one
+an order forecast made (which lists the queries it came from), and a photo
+table (whose rows are inside its ZIP). Every other `DatasetService` call
+is passed to the Go server.
 
 ### Known gaps upstream
 

@@ -27,6 +27,7 @@ use kinetio_http::{serve_on, Config, Shutdown, StatusCode};
 use mimir_server::accounts::service::Accounts;
 use mimir_server::auth::{agent_hash, device, hash_token, Guard};
 use mimir_server::connections::{self, service::Connections};
+use mimir_server::datasets::{self, service::Datasets};
 use mimir_server::db::Database;
 use mimir_server::front::Front;
 use mimir_server::health;
@@ -66,6 +67,11 @@ fn url_of_test() -> String {
     std::env::var("MIMIR_TEST_DATABASE_URL").unwrap_or_default()
 }
 
+/// The data folder the test server reads files from.
+fn test_data() -> std::path::PathBuf {
+    std::env::temp_dir().join("mimir-rs-data")
+}
+
 /// The Rust server with nothing behind it: only what it serves answers.
 fn server(url: String) -> Running {
     let shutdown = Shutdown::new();
@@ -91,10 +97,13 @@ fn server(url: String) -> Running {
                 db.clone(),
                 accounts.recorder(),
                 Some(SecretBox::new(&KEY)),
-                std::env::temp_dir()
-                    .join("mimir-rs-data")
-                    .display()
-                    .to_string(),
+                test_data().display().to_string(),
+            )
+            .service(&guard);
+            let sets = Datasets::new(
+                db.clone(),
+                Some(SecretBox::new(&KEY)),
+                test_data().display().to_string(),
             )
             .service(&guard);
             let accounts = accounts.services(&guard);
@@ -102,6 +111,7 @@ fn server(url: String) -> Running {
             served.extend(webhooks::service::paths(&hooks));
             served.extend(templates::service::paths(&templates));
             served.extend(connections::service::paths(&saved));
+            served.extend(datasets::service::paths(&sets));
             let local = Routes::new()
                 .add_service(accounts.auth)
                 .add_service(accounts.users)
@@ -112,6 +122,7 @@ fn server(url: String) -> Running {
                 .add_service(hooks)
                 .add_service(templates)
                 .add_service(saved)
+                .add_service(sets)
                 .fallback(health::router(db, None));
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
             serve_on(listener, front, Config::default(), Some(handle))
@@ -2437,4 +2448,195 @@ fn outside_databases_are_read_as_go_reads_them() {
     let (status, body) = check("delete from customers", "");
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.contains("Only a SELECT can be checked."), "{body}");
+}
+
+fn dataset(team: &str, name: &str, kind: i32, at: &str) -> tables::Dataset {
+    tables::Dataset {
+        id: id(),
+        name: name.into(),
+        kind,
+        rows: 3,
+        features: vec!["age".into()],
+        labels: vec!["no".into(), "yes".into()],
+        input_shape: vec![1],
+        target: "churned".into(),
+        size_bytes: 30,
+        create_time: self::at(at),
+        driver: String::new(),
+        dsn: String::new(),
+        source_query: String::new(),
+        refresh_time: None,
+        team_id: Some(team.into()),
+        columns: serde_json::json!([{"name":"age","kind":"number","fill":40.5,"max":60,"reads":"usual"}]),
+        number_target: false,
+        skipped: 0,
+        made_from: String::new(),
+        connection_id: String::new(),
+        version_of: String::new(),
+        forecast_id: String::new(),
+        sample: serde_json::json!({}),
+        fixes: serde_json::json!([]),
+    }
+}
+
+fn run_on(team: &str, dataset: &str, status: i32) -> tables::TrainingJob {
+    tables::TrainingJob {
+        id: id(),
+        name: "nightly".into(),
+        description: String::new(),
+        architecture: "table-forest".into(),
+        dataset_id: dataset.into(),
+        epochs: 1,
+        batch_size: 32,
+        learning_rate: 0.005,
+        hold_out: 0.2,
+        status,
+        error: String::new(),
+        epoch: 0,
+        step: 0,
+        steps_per_epoch: 0,
+        history: serde_json::json!([]),
+        model_id: String::new(),
+        worker: String::new(),
+        created_by: String::new(),
+        create_time: at("2026-03-01T00:00:00Z"),
+        start_time: None,
+        end_time: None,
+        repeat_seconds: 0,
+        next_run: None,
+        parent_id: String::new(),
+        base_model_id: String::new(),
+        note: String::new(),
+        team_id: Some(team.into()),
+        run_on: String::new(),
+        layers: String::new(),
+        min_new_rows: 0,
+        trained_rows: 0,
+        check_time: None,
+        check_note: String::new(),
+        report: serde_json::json!({}),
+        start_from: String::new(),
+        balance: false,
+        rules: String::new(),
+        groups: 0,
+        study_of: String::new(),
+        also: String::new(),
+        days_off: serde_json::json!([]),
+        workers: 0,
+        fresh: false,
+        forecast_id: String::new(),
+        learn_all: false,
+    }
+}
+
+#[test]
+fn datasets_are_listed_as_go_lists_them() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("Datasets {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let admin = user(&db, &home.id, &format!("ds-{suffix}@example.com"), 3, "");
+    let (_, cookie) = session(&db, &admin);
+
+    // An upload, a version of it a run learned from, rows from storage,
+    // and the examples of a history.
+    let mut churn = dataset(&home.id, "churn", 1, "2026-02-01T00:00:00Z");
+    churn.insert(&db).unwrap();
+    let mut kept = dataset(&home.id, "churn", 1, "2026-02-02T00:00:00Z");
+    kept.version_of = churn.id.clone();
+    kept.insert(&db).unwrap();
+    let mut stored = dataset(&home.id, "stored", 1, "2026-02-03T00:00:00Z");
+    stored.driver = "s3".into();
+    stored.source_query = "exports/churn.csv".into();
+    stored.dsn = SecretBox::new(&KEY)
+        .seal(
+            r#"{"provider":"r2","endpoint":"https://acct.r2.cloudflarestorage.com","region":"auto","bucket":"exports","access_key_id":"k","secret_access_key":"s"}"#,
+            &format!("datasets.dsn:{}", stored.id),
+        )
+        .unwrap();
+    stored.insert(&db).unwrap();
+    let mut history = dataset(&home.id, "history", 1, "2026-02-04T00:00:00Z");
+    history.forecast_id = id();
+    history.insert(&db).unwrap();
+    run_on(&home.id, &kept.id, 1).insert(&db).unwrap();
+    let dir = test_data().join("datasets");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("{}.csv", churn.id)),
+        "age, churned\n31, yes\n\n45,\"no\"\n",
+    )
+    .unwrap();
+
+    let rust = server(url.clone());
+    let a = rust.addr;
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let (status, body) = call(a, "DatasetService/ListDatasets", "{}", &as_admin);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let names: Vec<&str> = v["datasets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["name"].as_str().unwrap())
+        .collect();
+    // Newest first; the version shows as the dataset it is a version of.
+    assert_eq!(names, ["history", "stored", "churn"]);
+    let d = &v["datasets"][2];
+    assert_eq!(d["versions"], 1);
+    assert_eq!(d["origin"], "upload");
+    assert!(d["architectures"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("table-forest")));
+    assert_eq!(
+        d["columns"],
+        serde_json::json!([{"name":"age","kind":"number","fill":40.5,"max":60,"reads":"usual"}])
+    );
+    assert_eq!(v["datasets"][0]["origin"], "history");
+    assert_eq!(
+        v["datasets"][1]["storage"],
+        serde_json::json!({"provider":"r2","endpoint":"https://acct.r2.cloudflarestorage.com","bucket":"exports","path":"exports/churn.csv"})
+    );
+    assert!(v["datasets"][1].get("query").is_none(), "{body}");
+    assert_eq!(v["datasets"][1]["origin"], "storage");
+    // The run on the version reads the dataset, and holds it.
+    assert_eq!(
+        v["uses"],
+        serde_json::json!([{"datasetId": churn.id, "kind": "training_run", "id": v["uses"][0]["id"], "name": "nightly", "busy": true}])
+    );
+
+    let get = |id: &str| {
+        call(
+            a,
+            "DatasetService/GetDataset",
+            &format!(r#"{{"id":"{id}"}}"#),
+            &as_admin,
+        )
+    };
+    let (status, body) = get(&churn.id);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v["sample"],
+        serde_json::json!([{"values":["age","churned"]},{"values":["31","yes"]},{"values":["45","no"]}])
+    );
+    assert_eq!(v["versions"][0]["id"], kept.id.as_str());
+    assert_eq!(v["versionUses"][0]["busy"], true);
+    assert!(v.get("uses").is_none(), "{body}");
+    assert_eq!(v["dataset"]["versions"], 1);
+    // A history's examples are still the Go server's.
+    let (status, body) = get(&history.id);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("isn't served here yet"), "{body}");
+    let (status, _) = get("nope");
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
