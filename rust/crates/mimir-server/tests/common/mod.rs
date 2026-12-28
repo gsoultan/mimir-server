@@ -33,6 +33,7 @@ pub use mimir_server::benchmarks::{self, service::Benchmarks};
 pub use mimir_server::connections::{self, service::Connections};
 pub use mimir_server::datasets::{self, service::Datasets};
 pub use mimir_server::db::Database;
+pub use mimir_server::documents::{self, service::Documents};
 pub use mimir_server::front::Front;
 pub use mimir_server::health;
 pub use mimir_server::models::{self, Models};
@@ -116,6 +117,13 @@ pub fn server(url: String) -> Running {
                 accounts.recorder(),
             )
             .service(&guard);
+            let docs = Documents::new(
+                db.clone(),
+                accounts.recorder(),
+                test_data().display().to_string(),
+                true,
+            )
+            .service(&guard);
             let config = Settings::new(
                 db.clone(),
                 accounts.recorder(),
@@ -165,6 +173,7 @@ pub fn server(url: String) -> Running {
             served.extend(templates::service::paths(&templates));
             served.extend(connections::service::paths(&saved));
             served.extend(datasets::service::paths(&sets));
+            served.extend(documents::service::paths(&docs));
             served.extend(benchmarks::service::paths(&benches));
             served.extend(scorings::service::paths(&scores));
             served.extend(solutions::service::paths(&sols));
@@ -182,6 +191,7 @@ pub fn server(url: String) -> Running {
                 .add_service(templates)
                 .add_service(saved)
                 .add_service(sets)
+                .add_service(docs)
                 .add_service(signin)
                 .add_service(benches)
                 .add_service(scores)

@@ -10,11 +10,15 @@
 //! passing it every call not ported yet (`--upstream`). The API services
 //! move over one at a time; see docs/rust-port.md.
 
+// Every service adds a layer to the router's type.
+#![recursion_limit = "256"]
+
 use mimir_server::accounts::service::Accounts;
 use mimir_server::auth::Guard;
 use mimir_server::benchmarks::{self, service::Benchmarks};
 use mimir_server::connections::{self, service::Connections};
 use mimir_server::datasets::{self, service::Datasets};
+use mimir_server::documents::{self, service::Documents};
 use mimir_server::models::{self, Models};
 use mimir_server::scorings::{self, service::Scorings};
 use mimir_server::settings::{self, service::Settings};
@@ -103,6 +107,7 @@ fn main() -> ExitCode {
     let web_dir = cfg.web_dir;
     let allow_private_webhooks = cfg.allow_private_webhooks;
     let data = cfg.data.clone();
+    let standalone = cfg.role == "standalone";
     let result = server.serve(|_core| {
         // Each core keeps its own pool and its own connection to the Go
         // server: a kinetio connection stays on the core that opened it.
@@ -136,6 +141,8 @@ fn main() -> ExitCode {
             accounts.recorder(),
         )
         .service(&guard);
+        let docs = Documents::new(db.clone(), accounts.recorder(), data.clone(), standalone)
+            .service(&guard);
         let config = Settings::new(
             db.clone(),
             accounts.recorder(),
@@ -177,6 +184,7 @@ fn main() -> ExitCode {
         served.extend(templates::service::paths(&templates));
         served.extend(connections::service::paths(&saved));
         served.extend(datasets::service::paths(&sets));
+        served.extend(documents::service::paths(&docs));
         served.extend(benchmarks::service::paths(&benches));
         served.extend(scorings::service::paths(&scores));
         served.extend(solutions::service::paths(&sols));
@@ -195,6 +203,7 @@ fn main() -> ExitCode {
             .add_service(templates)
             .add_service(saved)
             .add_service(sets)
+            .add_service(docs)
             .add_service(signin)
             .add_service(benches)
             .add_service(scores)
@@ -208,9 +217,11 @@ fn main() -> ExitCode {
             .partly(connections::service::partly())
             .partly(datasets::service::partly())
             .partly(settings::service::partly())
+            .partly(documents::service::partly())
             .partly(benchmarks::service::partly())
             .partly(models::service::partly())
             .partly(visits::service::partly())
+            .partly(templates::service::partly())
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,

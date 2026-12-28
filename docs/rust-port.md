@@ -262,8 +262,9 @@ them.
 
 Two calls stay with the Go server for now: `GetTemplateExample` makes
 example data with the Go server's generators, and `DraftTemplate` reads a
-trained model, which moves in stage 6. (`DraftTemplate` has moved since: it reads only
-the model's row; see "Settings, sign-in and setup".)
+trained model, which moves in stage 6. (Both have moved since:
+`DraftTemplate` reads only the model's row, see "Settings, sign-in and
+setup"; `GetTemplateExample` is under "Template examples".)
 
 Checked against the Go server, 29 calls on each: the list, each refusal
 and its message, a name already taken, a private template, and a
@@ -478,11 +479,8 @@ What stays with the Go server, and why:
 - `GetDatabaseInfo`: it asks PostgreSQL for the database's size
   (`pg_database_size`), which stormbreaker's query builder can't say; see
   "Known gaps upstream".
-- `TemplateService/GetTemplateExample` is not held back by memory or the
-  engine: it is a function of the template. It makes its files with Go's
-  `math/rand/v2` (PCG, seeded by the template id), `image/jpeg` and
-  `archive/zip`, and answering byte for byte needs ports of those; not
-  done yet.
+- `TemplateService/GetTemplateExample` was listed here; it is served now,
+  see "Template examples".
 
 Side by side with the Go server (one team on each, the settings rows
 cleared between the runs): 194 calls on settings, sign-in, days off
@@ -497,6 +495,122 @@ Where they differ from the Go server: an error message with `<`, `>` or
 characters, where Go's `encoding/json` writes `\u003c`, `\u003e` and
 `\u0026`. The message is the same once read; kinetio-http writes the
 Connect error body.
+
+### Documents
+
+`documents/` serves the `DocumentService` calls that are the server's own
+records and files, as internal/api's documents.go and collection_media.go
+answer them: `ListCollections`, `GetCollection`, `CreateCollection`,
+`UpdateCollection`, `GetDocument` (with its passages), `GetDocumentFile`
+and `GetThumbnails`. Rows are read and written through stormbreaker as
+internal/store's documents.go does; files are read from the Go server's
+data folder (`<data>/documents/<collection>/<document>`, a photo's
+thumbnail beside it as `<document>.jpg`).
+
+- A collection's models are checked as Go checks them (`get`,
+  `searchModel`, `LanguageModel`, `checkMedia`): by id or by the name apps
+  send (Go's `APIName`), in the caller's team and access, and of the right
+  type, built in (`datasets/architectures.json`) or described (the
+  `architectures` table, which the Go server holds in memory and reloads
+  on each change).
+- A file's media type is Go's `contentType`, then `mime.TypeByExtension`:
+  Go's built-in table, then the machine's freedesktop globs2 (or else
+  mime.types), read the way Go reads them (`documents/mime.rs`), so a
+  .tsv, .log or .yaml file gets the same type from both.
+- The Go server runs language, speech and photo models only as
+  `-role standalone`; otherwise it refuses a collection's models. The Rust
+  server's `--role` (default `standalone`) says which, and with another
+  role `CreateCollection` and `UpdateCollection` go to the Go server
+  (`Front::partly`).
+
+What stays with the Go server, and why:
+
+- `AddDocument`: it wakes the Go server's document reader, which
+  otherwise looks at its queue every 30 seconds; added here, a document
+  would wait up to that long.
+- `DeleteDocument` and `DeleteCollection`: the Go server keeps the
+  passages of the last four collections searched in memory and drops a
+  collection's when one of these runs; deleted here, its searches would
+  still find a deleted document's passages.
+- `Search`, `Ask` and `SortPhotos`, and all of `MediaService`
+  (`Transcribe`, `MatchPhotos`): they embed, re-rank, write, listen and
+  look with the Go engine's models, and search the passages it holds in
+  memory.
+
+Checked against the Go server (one team on each, models written as rows,
+documents added and read by the Go server): 114 calls making, listing,
+viewing and changing collections (each refusal, models by id and by name,
+two models with one name, another team's, a deleted language model, a
+viewer who may use only some models), and viewing documents, passages,
+files (text, Markdown, TSV, log, YAML, HTML, WAV, PNG, a file gone) and
+thumbnails. Every answer reads the same and the audit events match; one
+message differs in its bytes only (a quoted `<` in a model id, as under
+"Settings, sign-in and setup"). The Go server trusts a model's row for 2
+seconds (`modelCacheTTL`), so for that long after a model is deleted it
+still takes it where this server refuses it. `tests/documents.rs` covers
+these calls.
+
+### Template examples
+
+`TemplateService/GetTemplateExample` hands out a catalog template's
+made-up example data (`templates/example.rs`), the same bytes as the Go
+server's `templates.Example`: a CSV for the 85 table and text templates,
+a ZIP of JPEG photo folders for the 12 photo templates, and a ZIP of a
+data.csv and the photos it names for the 3 photos-with-details
+templates. All 100 are made here. Its refusals are
+Go's: no template, a team's own template ("Templates your team makes
+don't come with example data."), and any other id, including another
+team's template, named as Go's `%q` names it.
+
+The data is drawn as internal/templates/example.go draws it, value for
+value in the same order: Go's math/rand/v2 PCG seeded with the FNV-1a hash
+of the template id (`gorand.rs`, which now also has `ExpFloat64` with Go's
+tables and `Perm`), worked through Go's own math as amd64 runs it
+(`gomath.rs`: the assembly `math.Exp`, on its FMA path when the processor
+has AVX and FMA as Go picks it, and on the other path otherwise;
+`math.Pow`, `math.Erf` and `math.Tanh` on top of it, and `math.Log`).
+`NormFloat64` now takes Go's `math.Exp` too, where it took Rust's.
+`gorand.rs` and `gomath.rs` moved up from `visits/` for this;
+`visits::gorand` and `visits::gomath` still name them. Numbers are
+written with two decimals or none, as `strconv.FormatFloat` writes them
+(Rust's fixed formatting rounds the exact value, ties to even, as Go's
+does), and one of Go's quirks is kept: two of each three order-message
+lines name only the order, so Go's `Sprintf` adds
+`%!(EXTRA string=<date>)` after them, and so does this server. The photos
+are drawn pixel by pixel as Go draws them and written with a port of Go's
+image/jpeg encoder (`templates/jpeg.rs`: baseline 4:2:0, Go's integer
+DCT, quality 85) into a ZIP written as Go's archive/zip writes one
+(`templates/zip.rs`: data descriptors, no times; photos stored, data.csv
+deflated). The deflating is a port of Go 1.27's compress/flate at level
+5, the level archive/zip uses (`templates/flate.rs`): the level-5 matcher
+with its two hash tables, the tokens and their size estimate, Huffman
+codes built and length-limited as Go builds them, and Go's choice per
+block between stored, fixed, a new dynamic table or the last one reused.
+`testdata/flate.json`, from another temporary Go test, holds Go's own
+output for 42 inputs (catalog CSVs cut at block edges, random bytes,
+skewed and repeating input, up to 400,000 bytes); the test checks them
+all.
+
+`testdata/template_examples.json`, written by a temporary Go test (since
+deleted), holds Go 1.27's own output for every catalog template (its
+name, type, length and SHA-256), for three more seeds, and on both
+`math.Exp` paths (`GODEBUG=cpu.fma=off`), and the hashes of 200,000
+values each of Exp, Erf, Tanh, Pow and Log and a million normal and
+exponential draws; the tests check every one.
+
+Made by the Go server, through `Front::partly`, only when this server is
+built for anything but amd64 (`x86_64`): every example then, since Go
+works some of its math out another way there.
+If the Go server runs with `GODEBUG=cpu.fma=off` on a processor with FMA,
+its numbers can differ in the last place from this server's; none of the
+catalog's examples changes between the two paths today.
+
+Side by side with the Go server: 111 calls, the example of each of the
+100 templates, by an owner, an admin and a viewer, and each refusal
+(no id, an unknown id, one needing quotes, an unknown UUID, the team's
+own template, another team's, signed out). All 111 answers are the same,
+byte for byte (leaving out the ErrorInfo detail this server's errors
+carry). `tests/template_example.rs` covers them.
 
 ### Benchmarks and scorings
 
@@ -636,7 +750,7 @@ in "Forecast and history reading" below).
 
 `PlanVisits` is a port of internal/visit's route planner
 (`visits/route.rs`): cheapest insertion with Go's own sin, cos and asin
-(`visits/gomath.rs`, the pure-Go Cephes code Go uses on amd64, so
+(`gomath.rs`, the pure-Go Cephes code Go uses on amd64, so
 distances come out to the same bits) and its messages, numbers in them
 written as Go's `%g`. `testdata/visits.json` holds the Go planner's
 answers for 220 requests and 50 refusals, written by a temporary Go
@@ -646,7 +760,7 @@ float; without it some coordinates read one bit off and a stop moved.
 
 The made-up examples (`visits/example.rs`) are drawn as internal/visit,
 internal/forecast and internal/history draw them, from a port of Go's
-math/rand/v2 (`visits/gorand.rs`: PCG-DXSM, `IntN`, `Float64`, `Shuffle`
+math/rand/v2 (`gorand.rs`: PCG-DXSM, `IntN`, `Float64`, `Shuffle`
 and `NormFloat64` with Go's ziggurat tables) and Go's amd64 `math.Log`
 (log_amd64.s, in the assembly's order: with Rust's `ln` 3 in a million
 normal draws came out one bit off). Their CSV is written as Go's
