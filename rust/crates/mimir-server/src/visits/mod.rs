@@ -7,7 +7,9 @@
 //! Visit plans and order forecasts (`VisitService`), as internal/api's
 //! visits.go, visitplans.go and visitforecasts.go answer them.
 
+pub mod example;
 pub mod gomath;
+pub mod gorand;
 pub mod history;
 pub mod reasons;
 pub mod route;

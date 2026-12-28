@@ -931,3 +931,79 @@ fn forecasts_are_settled_shown_and_deleted_as_go_does() {
         ]
     );
 }
+
+#[test]
+fn examples_are_made_as_go_makes_them() {
+    if url_of_test().is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    use base64::Engine;
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let _one_at_a_time = serial();
+    let h = home(&[]);
+    let rust = server(url_of_test());
+    let a = rust.addr;
+    let ask = |method: &str, body: &str| {
+        let (status, body) = call(a, method, body, &as_(&h.editor));
+        (status, get(&body))
+    };
+
+    let (status, b) = ask("VisitService/GetVisitPlanExample", "{}");
+    assert_eq!(status, StatusCode::OK, "{b}");
+    let (customers, people) = visits::example::visits("");
+    assert_eq!(b["customersCsv"], b64(&customers));
+    assert_eq!(b["salespeopleCsv"], b64(&people));
+    assert_eq!(b["customersName"], "example-customers.csv");
+    assert_eq!(b["salespeopleName"], "example-salespeople.csv");
+    assert_eq!(
+        b["salespeople"][0],
+        json!({"id": "S-01", "name": "Andi", "startLatitude": -6.138, "startLongitude": 106.865,
+               "dayStartMinute": 480, "dayEndMinute": 1020, "maxVisits": 8, "area": "North",
+               "monthlyTarget": 32000000})
+    );
+    assert_eq!(b["salespeople"].as_array().map(Vec::len), Some(4));
+
+    // An example for a model reads the model's columns, in Go.
+    let (status, b) = ask(
+        "VisitService/GetVisitPlanExample",
+        &format!(r#"{{"modelId":"{}"}}"#, id()),
+    );
+    assert_eq!(
+        (status, b["message"].as_str()),
+        (
+            StatusCode::BAD_REQUEST,
+            Some("An example for a model reads the model's columns, which isn't served here yet.")
+        )
+    );
+
+    let today = visits::example::today();
+    let (status, b) = ask("VisitService/GetVisitForecastExample", "{}");
+    assert_eq!(status, StatusCode::OK, "{b}");
+    let (orders, visits_, promos) = visits::example::orders(today);
+    assert_eq!(b["ordersCsv"], b64(&orders));
+    assert_eq!(b["visitsCsv"], b64(&visits_));
+    assert_eq!(b["promosCsv"], b64(&promos));
+    assert_eq!(b["daysOffCsv"], b64(&visits::example::days_off(today)));
+    for (k, v) in [
+        ("ordersName", "example-orders.csv"),
+        ("visitsName", "example-visits.csv"),
+        ("promosName", "example-promos.csv"),
+        ("daysOffName", "example-days-off.csv"),
+    ] {
+        assert_eq!(b[k], v);
+    }
+
+    let (status, b) = ask("VisitService/GetHistoryExample", "{}");
+    assert_eq!(status, StatusCode::OK, "{b}");
+    let (invoices, visits_, companies) = visits::example::history(today);
+    assert_eq!(b["logCsvs"], json!([b64(&invoices), b64(&visits_)]));
+    assert_eq!(
+        b["logNames"],
+        json!(["example-invoices.csv", "example-visits.csv"])
+    );
+    assert_eq!(b["detailsCsv"], b64(&companies));
+    assert_eq!(b["detailsName"], "example-companies.csv");
+    assert_eq!(b["spec"]["logs"][1]["name"], "visits");
+    assert_eq!(b["spec"]["question"]["name"], "invoice_next_30d");
+}

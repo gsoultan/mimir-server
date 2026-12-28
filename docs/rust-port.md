@@ -412,9 +412,9 @@ Every other `DatasetService` call is passed to the Go server.
 Of `VisitService`'s 28 calls, these are served here (`visits/`):
 `PlanVisits`, `ListVisitPlans`, `GetVisitPlan`, `ListPlanSalespeople`,
 `GetSalespersonPlan`, `DeleteVisitPlan`, `ListVisitForecasts`,
-`GetVisitForecast` and `SetVisitForecastRepeat`, and through
-`Front::partly` `SetVisitPlanRepeat`, `DeleteVisitForecast` and
-`GetVisitPlanResults`.
+`GetVisitForecast`, `SetVisitForecastRepeat`, `GetVisitForecastExample`
+and `GetHistoryExample`, and through `Front::partly` `SetVisitPlanRepeat`,
+`DeleteVisitForecast`, `GetVisitPlanResults` and `GetVisitPlanExample`.
 
 `PlanVisits` is a port of internal/visit's route planner
 (`visits/route.rs`): cheapest insertion with Go's own sin, cos and asin
@@ -425,6 +425,18 @@ answers for 220 requests and 50 refusals, written by a temporary Go
 program (since deleted); a test checks each one. JSON numbers are read
 with serde_json's `float_roundtrip`, as Go reads them to the nearest
 float; without it some coordinates read one bit off and a stop moved.
+
+The made-up examples (`visits/example.rs`) are drawn as internal/visit,
+internal/forecast and internal/history draw them, from a port of Go's
+math/rand/v2 (`visits/gorand.rs`: PCG-DXSM, `IntN`, `Float64`, `Shuffle`
+and `NormFloat64` with Go's ziggurat tables) and Go's amd64 `math.Log`
+(log_amd64.s, in the assembly's order: with Rust's `ln` 3 in a million
+normal draws came out one bit off). Their CSV is written as Go's
+encoding/csv writes it. `testdata/visit_examples.json`, written by a
+temporary Go program (since deleted), holds Go's draws for many seeds,
+the hash of a million normal draws, and the examples for 18 days; a test
+checks them. The day is today's date where the server runs, as Go's
+`time.Now()` gives it (`TZ`, else /etc/localtime).
 
 Plans, their salespeople and forecasts are read and changed through
 stormbreaker as internal/store does: a plan whose model the caller may not
@@ -447,7 +459,10 @@ to the Go server. A forecast that taught models is deleted by the Go
 server, which also deletes the models and forgets them where it keeps them
 loaded. `GetVisitPlanResults` answers here when there are no results to
 show (no forecast, not made, forecast deleted); the results themselves
-read the forecast's orders, and go to the Go server.
+read the forecast's orders, and go to the Go server. `GetVisitPlanExample`
+for a model goes to the Go server, which checks the model against its ML
+architectures (`scorable`, `arch.Resolve`) before adding the columns the
+model reads.
 
 Staying in the Go server, and why:
 
@@ -461,17 +476,16 @@ Staying in the Go server, and why:
   Go's trainer (worker pool, training limit); `GetVisitForecastProof`
   runs the forecast's models on the weeks kept aside.
 - `GetForecastCustomer`, the results of `GetVisitPlanResults`,
-  `PeekHistory`, `CheckHistory` and the three examples
-  (`GetVisitPlanExample`, `GetVisitForecastExample`, `GetHistoryExample`)
-  are plain computation in Go's forecast and history engines (about 6,500
-  lines) and math/rand/v2, not ported yet.
+  `PeekHistory` and `CheckHistory` are plain computation in Go's forecast
+  and history engines (about 6,500 lines), not ported yet.
+- `GetVisitPlanExample` for a model: see above.
 
 Side by side with the Go server (two teams, each making the same plans
 from an upload, a PostgreSQL query and a forecast, and the same forecasts
-from uploads, a query and a history), 120 calls and 27 checks of audit
+from uploads, a query and a history), 132 calls and 27 checks of audit
 events, files and a settled forecast's row gave the same answers, with
 reasons in English and Indonesian, schedules in Jakarta, New York and UTC,
-and every refusal. One difference is left: the Rust JSON writer gives a
+the three examples, and every refusal. One difference is left: the Rust JSON writer gives a
 map field's entries (a reason's `values`) in hash order, Go's protojson
 sorts them; the objects are the same.
 

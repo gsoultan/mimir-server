@@ -23,6 +23,7 @@ use mimir_store as tables;
 use serde_json::{json, Value};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use super::example;
 use super::history::{self, Spec};
 use super::reasons::{self, Part};
 use super::route;
@@ -118,6 +119,18 @@ impl Visits {
         svc.unary(
             "DeleteVisitForecast",
             endpoint(&s, Visits::delete_visit_forecast),
+        );
+        svc.unary(
+            "GetVisitPlanExample",
+            endpoint(&s, Visits::get_visit_plan_example),
+        );
+        svc.unary(
+            "GetVisitForecastExample",
+            endpoint(&s, Visits::get_visit_forecast_example),
+        );
+        svc.unary(
+            "GetHistoryExample",
+            endpoint(&s, Visits::get_history_example),
         );
         svc
     }
@@ -567,6 +580,85 @@ impl Visits {
             &ctx,
             "A plan's results read its forecast's orders, which isn't served here yet.",
         ))
+    }
+
+    /// Go's `GetVisitPlanExample`. An example for a model adds the
+    /// columns the model reads, which isn't served here yet.
+    async fn get_visit_plan_example(
+        &self,
+        ctx: Ctx,
+        req: pb::GetVisitPlanExampleRequest,
+    ) -> Result<pb::GetVisitPlanExampleResponse> {
+        if !req.model_id.is_empty() {
+            return Err(pass_to_go(
+                &ctx,
+                "An example for a model reads the model's columns, which isn't served here yet.",
+            ));
+        }
+        let (customers, people) = example::visits("");
+        Ok(pb::GetVisitPlanExampleResponse {
+            customers_csv: customers,
+            salespeople_csv: people,
+            salespeople: example::TEAM
+                .iter()
+                .map(|sp| pb::Salesperson {
+                    id: sp.id.to_owned(),
+                    name: sp.name.to_owned(),
+                    area: sp.area.to_owned(),
+                    start_latitude: sp.lat,
+                    start_longitude: sp.lon,
+                    day_start_minute: i32_of(sp.start),
+                    day_end_minute: i32_of(sp.end),
+                    max_visits: i32_of(sp.max_visits),
+                    monthly_target: sp.target,
+                    ..Default::default()
+                })
+                .collect(),
+            customers_name: "example-customers.csv".to_owned(),
+            salespeople_name: "example-salespeople.csv".to_owned(),
+        })
+    }
+
+    /// Go's `GetVisitForecastExample`: orders, visits, promotions and days
+    /// off up to today.
+    async fn get_visit_forecast_example(
+        &self,
+        _ctx: Ctx,
+        _req: pb::GetVisitForecastExampleRequest,
+    ) -> Result<pb::GetVisitForecastExampleResponse> {
+        let today = example::today();
+        let (orders, visits, promos) = example::orders(today);
+        Ok(pb::GetVisitForecastExampleResponse {
+            orders_csv: orders,
+            visits_csv: visits,
+            promos_csv: promos,
+            orders_name: "example-orders.csv".to_owned(),
+            visits_name: "example-visits.csv".to_owned(),
+            promos_name: "example-promos.csv".to_owned(),
+            days_off_csv: example::days_off(today),
+            days_off_name: "example-days-off.csv".to_owned(),
+        })
+    }
+
+    /// Go's `GetHistoryExample`: invoices, visits and companies up to today,
+    /// with the spec that reads them.
+    async fn get_history_example(
+        &self,
+        _ctx: Ctx,
+        _req: pb::GetHistoryExampleRequest,
+    ) -> Result<pb::GetHistoryExampleResponse> {
+        let (invoices, visits, companies) = example::history(example::today());
+        let spec = serde_json::from_str::<Value>(example::HISTORY_SPEC).unwrap_or(Value::Null);
+        Ok(pb::GetHistoryExampleResponse {
+            log_csvs: vec![invoices, visits],
+            log_names: vec![
+                "example-invoices.csv".to_owned(),
+                "example-visits.csv".to_owned(),
+            ],
+            details_csv: companies,
+            details_name: "example-companies.csv".to_owned(),
+            spec: Some(Spec::of(&spec).normal().proto()),
+        })
     }
 
     /// Go's `getVisitForecast`: one of the caller's team's forecasts.
@@ -1077,9 +1169,9 @@ fn findings_proto(f: &Value) -> pb::VisitForecastFindings {
                     .map(|c| {
                         let (start, end) = (jn(c, "Start"), jn(c, "End"));
                         pb::DayOff {
-                            date: day_date(start),
+                            date: example::date(start),
                             end_date: if end != start {
-                                day_date(end)
+                                example::date(end)
                             } else {
                                 String::new()
                             },
@@ -1092,13 +1184,6 @@ fn findings_proto(f: &Value) -> pb::VisitForecastFindings {
             .unwrap_or_default();
     }
     out
-}
-
-/// Go's `forecast.Date`: a day counted from 1970-01-01 as YYYY-MM-DD.
-fn day_date(d: i64) -> String {
-    DateTime::from_timestamp(d.saturating_mul(86400), 0)
-        .map(|t| t.format("%Y-%m-%d").to_string())
-        .unwrap_or_default()
 }
 
 /// A plan's schedule: Go's `VisitSchedule`.
@@ -1554,6 +1639,7 @@ pub fn partly() -> Vec<String> {
         "SetVisitPlanRepeat",
         "DeleteVisitForecast",
         "GetVisitPlanResults",
+        "GetVisitPlanExample",
     ]
     .iter()
     .map(|m| format!("/{}/{m}", VisitService::NAME))
@@ -1628,7 +1714,7 @@ mod tests {
             go_time(at("2026-12-28T10:00:00.120Z")),
             "2026-12-28T10:00:00.12Z"
         );
-        assert_eq!(day_date(0), "1970-01-01");
-        assert_eq!(day_date(20815), "2026-12-28");
+        assert_eq!(example::date(0), "1970-01-01");
+        assert_eq!(example::date(20815), "2026-12-28");
     }
 }
