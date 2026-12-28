@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use super::conns;
+use super::fetch::{my_bad, my_connect_failed};
 use super::own::{OwnDatabase, OWN_DATABASE};
 
 /// A wait bound on one look at a database (`dbsource.Timeout`).
@@ -59,6 +60,8 @@ pub enum Failure {
     /// Something only the Go server reads yet: a setting dbio's drivers
     /// don't take, such as a libpq keyword or a named TLS config.
     NotHere(String),
+    /// A wait ran out.
+    TimedOut,
 }
 
 struct Catalog {
@@ -121,6 +124,52 @@ type Rows = Vec<Vec<String>>;
 const REACHED: &str = "SELECT current_database()::text, host(inet_server_addr()), \
 COALESCE(inet_server_port(), current_setting('port')::int)::text";
 
+/// A PostgreSQL connection for reading, each wait bounded by `wait`, and
+/// never the server's own database: where it really landed is asked of
+/// the server it reached before anything is read.
+pub(super) async fn pg_conn(
+    dsn: &str,
+    own: Option<&OwnDatabase>,
+    wait: Duration,
+) -> Result<dbio_postgres::kinetio::Conn, Failure> {
+    let connect_failed = |e: &dyn std::fmt::Display| Failure::Bad(format!("couldn't connect: {e}"));
+    let mut cfg: dbio_postgres::Config = dsn
+        .parse()
+        .map_err(|e: dbio_postgres::Error| Failure::NotHere(e.to_string()))?;
+    cfg.connect_timeout(CONNECT_TIMEOUT).io_timeout(Some(wait));
+    let mut conn = dbio_postgres::kinetio::Conn::connect_config(&cfg)
+        .await
+        .map_err(|e| connect_failed(&e))?;
+    if let Some(own) = own {
+        let (database, ip, port): (String, Option<String>, String) = conn
+            .query_one(REACHED, &())
+            .await
+            .map_err(|e| connect_failed(&e))?;
+        let ip = match ip {
+            Some(ip) => Some(ip.parse().map_err(|_| connect_failed(&OWN_DATABASE))?),
+            None => None,
+        };
+        if own.reached(ip, port.parse().unwrap_or(0), &database) {
+            return Err(connect_failed(&OWN_DATABASE));
+        }
+    }
+    Ok(conn)
+}
+
+/// A MySQL connection for reading, each wait bounded by `wait`, and
+/// whether its DSN asks for `parseTime`.
+pub(super) async fn my_conn(
+    dsn: &str,
+    wait: Duration,
+) -> Result<(dbio_mysql::kinetio::Conn, bool), Failure> {
+    let (mut cfg, parse_time) = mysql_config(dsn)?;
+    cfg.io_timeout(Some(wait));
+    let conn = dbio_mysql::kinetio::Conn::connect_config(&cfg)
+        .await
+        .map_err(|e| my_connect_failed(&e))?;
+    Ok((conn, parse_time))
+}
+
 /// Runs the catalog queries in one read-only transaction.
 async fn read_catalog(
     driver: &str,
@@ -128,106 +177,69 @@ async fn read_catalog(
     c: &Catalog,
     own: Option<&OwnDatabase>,
 ) -> Result<[Rows; 4], Failure> {
-    let bad = |e: &dyn std::fmt::Display| Failure::Bad(e.to_string());
-    let connect_failed = |e: &dyn std::fmt::Display| Failure::Bad(format!("couldn't connect: {e}"));
+    let queries = [c.tables.as_str(), c.columns, c.indexes, c.foreign];
+    let mut out: [Rows; 4] = Default::default();
     match driver {
         "postgres" => {
-            use dbio_postgres::kinetio::Conn;
-            let mut cfg: dbio_postgres::Config = dsn
-                .parse()
-                .map_err(|e: dbio_postgres::Error| Failure::NotHere(e.to_string()))?;
-            cfg.connect_timeout(CONNECT_TIMEOUT)
-                .io_timeout(Some(TIMEOUT));
-            let mut conn = Conn::connect_config(&cfg)
-                .await
-                .map_err(|e| connect_failed(&e))?;
+            let bad = |e: dbio_postgres::Error| Failure::Bad(e.to_string());
+            let mut conn = pg_conn(dsn, own, TIMEOUT).await?;
             let mut tx = conn
                 .transaction_with(dbio_postgres::TxOptions {
                     read_only: true,
                     ..Default::default()
                 })
                 .await
-                .map_err(|e| connect_failed(&e))?;
-            if let Some(own) = own {
-                // Where the connection really landed, as the server sees
-                // it, before anything is read.
-                let (database, ip, port): (String, Option<String>, String) = tx
-                    .query_one(REACHED, &())
-                    .await
-                    .map_err(|e| connect_failed(&e))?;
-                let ip = match ip {
-                    Some(ip) => Some(ip.parse().map_err(|_| connect_failed(&OWN_DATABASE))?),
-                    None => None,
-                };
-                if own.reached(ip, port.parse().unwrap_or(0), &database) {
-                    return Err(connect_failed(&OWN_DATABASE));
-                }
-            }
-            let mut out: [Rows; 4] = Default::default();
-            for (slot, sql) in
-                out.iter_mut()
-                    .zip([c.tables.as_str(), c.columns, c.indexes, c.foreign])
-            {
-                let mut rows = tx.query(sql, &()).await.map_err(|e| bad(&e))?;
+                .map_err(|e| Failure::Bad(format!("couldn't connect: {e}")))?;
+            for (slot, sql) in out.iter_mut().zip(queries) {
+                let mut rows = tx.query(sql, &()).await.map_err(bad)?;
                 // Past the cap the rows are read and dropped, so the
                 // next query finds the connection ready.
-                while let Some(row) = rows.next().await.map_err(|e| bad(&e))? {
+                while let Some(row) = rows.next().await.map_err(bad)? {
                     if slot.len() >= MAX_CATALOG {
                         continue;
                     }
                     let mut cells = Vec::with_capacity(row.len());
                     for i in 0..row.len() {
-                        let v: Option<String> = row.get(i).map_err(|e| bad(&e))?;
+                        let v: Option<String> = row.get(i).map_err(bad)?;
                         cells.push(v.unwrap_or_default());
                     }
                     slot.push(cells);
                 }
             }
             let _ = tx.rollback().await;
-            Ok(out)
         }
         "mysql" => {
-            use dbio_mysql::kinetio::Conn;
-            let cfg = mysql_config(dsn)?;
-            let mut conn = Conn::connect_config(&cfg)
-                .await
-                .map_err(|e| connect_failed(&e))?;
+            let (mut conn, _) = my_conn(dsn, TIMEOUT).await?;
             let mut tx = conn
                 .transaction_with(dbio_mysql::TxOptions {
                     read_only: true,
                     ..Default::default()
                 })
                 .await
-                .map_err(|e| connect_failed(&e))?;
-            let mut out: [Rows; 4] = Default::default();
-            for (slot, sql) in
-                out.iter_mut()
-                    .zip([c.tables.as_str(), c.columns, c.indexes, c.foreign])
-            {
-                let mut rows = tx.query(sql, &()).await.map_err(|e| bad(&e))?;
-                // Past the cap the rows are read and dropped, so the
-                // next query finds the connection ready.
-                while let Some(row) = rows.next().await.map_err(|e| bad(&e))? {
+                .map_err(|e| my_connect_failed(&e))?;
+            for (slot, sql) in out.iter_mut().zip(queries) {
+                let mut rows = tx.query(sql, &()).await.map_err(|e| my_bad(&e))?;
+                while let Some(row) = rows.next().await.map_err(|e| my_bad(&e))? {
                     if slot.len() >= MAX_CATALOG {
                         continue;
                     }
                     let mut cells = Vec::with_capacity(row.len());
                     for i in 0..row.len() {
-                        let v: Option<String> = row.get(i).map_err(|e| bad(&e))?;
+                        let v: Option<String> = row.get(i).map_err(|e| my_bad(&e))?;
                         cells.push(v.unwrap_or_default());
                     }
                     slot.push(cells);
                 }
             }
             let _ = tx.rollback().await;
-            Ok(out)
         }
-        other => Err(Failure::NotHere(format!("driver {other}"))),
+        other => return Err(Failure::NotHere(format!("driver {other}"))),
     }
+    Ok(out)
 }
 
 /// A MySQL DSN, as go-sql-driver/mysql reads it, as dbio's settings.
-fn mysql_config(dsn: &str) -> Result<dbio_mysql::Config, Failure> {
+fn mysql_config(dsn: &str) -> Result<(dbio_mysql::Config, bool), Failure> {
     let d = conns::parse_mysql(dsn).map_err(Failure::NotHere)?;
     let mut cfg = dbio_mysql::Config::new();
     match d.net.as_str() {
@@ -259,7 +271,7 @@ fn mysql_config(dsn: &str) -> Result<dbio_mysql::Config, Failure> {
         .ssl_mode(ssl)
         .connect_timeout(CONNECT_TIMEOUT)
         .io_timeout(Some(TIMEOUT));
-    Ok(cfg)
+    Ok((cfg, d.parse_time))
 }
 
 /// How a query names schema.table: the bare name in PostgreSQL's public

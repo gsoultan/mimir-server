@@ -1,0 +1,3466 @@
+[
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "orders",
+   "Columns": [
+    "id",
+    "total"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT id, total\nFROM orders",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "Orders",
+   "Columns": [
+    "Order Id",
+    "select",
+    "a.b",
+    "x\"y",
+    "x`y"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT \"Order Id\", \"select\", a.b, \"x\"\"y\", \"x`y\"\nFROM \"Orders\"",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "sales.leads",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "id",
+   "Desc": true,
+   "Limit": 10,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT id\nFROM sales.leads\nORDER BY id DESC\nLIMIT 10",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": " ",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "pick a table"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": null,
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "pick at least one column"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": null,
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT j.name\nFROM t t\nJOIN c j ON j.id = t.cid",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "say how the tables link"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id",
+    "name"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "two columns would both be called \"name\"; rename one"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id",
+    "name"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": [
+    {
+     "Column": "name",
+     "Joined": true,
+     "Name": "customer"
+    }
+   ],
+   "Measures": null
+  },
+  "query": "SELECT t.id, t.name, j.name AS customer\nFROM t t\nJOIN c j ON j.id = t.cid",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": [
+    {
+     "Column": "id",
+     "Joined": false,
+     "Name": " Order ID "
+    },
+    {
+     "Column": "x",
+     "Joined": false,
+     "Name": ""
+    },
+    {
+     "Column": "y",
+     "Joined": false,
+     "Name": "y"
+    }
+   ],
+   "Measures": null
+  },
+  "query": "SELECT id AS \"Order ID\"\nFROM t",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": [
+    {
+     "Column": "id",
+     "Joined": false,
+     "Name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    }
+   ],
+   "Measures": null
+  },
+  "query": "",
+  "err": "\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\" is too long for a name; keep it to 63 letters"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id",
+    "ID"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "two columns would both be called \"ID\"; rename one"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": null,
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "SELECT COUNT(*) AS row_count\nFROM t",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "sum_amount_",
+   "Desc": true,
+   "Limit": 5,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "sum",
+     "Column": "Amount ($)",
+     "Joined": false,
+     "Name": ""
+    },
+    {
+     "Fn": "count_distinct",
+     "Column": "cust",
+     "Joined": false,
+     "Name": ""
+    },
+    {
+     "Fn": "avg",
+     "Column": "x",
+     "Joined": false,
+     "Name": "Average X"
+    }
+   ]
+  },
+  "query": "SELECT region, SUM(\"Amount ($)\") AS sum_amount_, COUNT(DISTINCT cust) AS count_distinct_cust, AVG(x) AS \"Average X\"\nFROM t\nGROUP BY region\nORDER BY sum_amount_ DESC\nLIMIT 5",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "median",
+     "Column": "x",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "pick how to add the rows up"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "sum",
+     "Column": " ",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "pick a column to add up"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "max",
+     "Column": "x",
+     "Joined": true,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "x is from a linked table, but there isn't one"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": null
+   },
+   "Filters": null,
+   "OrderBy": "region",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "min",
+     "Column": "x",
+     "Joined": true,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "SELECT t.region, MIN(j.x) AS min_x\nFROM t t\nJOIN c j ON j.id = t.cid\nGROUP BY t.region\nORDER BY t.region",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "",
+     "Joined": false,
+     "Name": "region"
+    }
+   ]
+  },
+  "query": "",
+  "err": "two columns would both be called \"region\"; rename one"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "",
+     "Joined": false,
+     "Name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   ]
+  },
+  "query": "",
+  "err": "\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" is too long for a name; keep it to 63 letters"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "eq",
+     "Value": " 42 ",
+     "Unit": ""
+    },
+    {
+     "Column": "b",
+     "Op": "ne",
+     "Value": "O'Brien",
+     "Unit": ""
+    },
+    {
+     "Column": "c",
+     "Op": "gt",
+     "Value": "-1.5",
+     "Unit": ""
+    },
+    {
+     "Column": "d",
+     "Op": "ge",
+     "Value": "1e5",
+     "Unit": ""
+    },
+    {
+     "Column": "e",
+     "Op": "lt",
+     "Value": "a\\b",
+     "Unit": ""
+    },
+    {
+     "Column": "f",
+     "Op": "le",
+     "Value": ".5",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT a\nFROM t\nWHERE a = 42\n  AND b <> 'O''Brien'\n  AND c > -1.5\n  AND d >= '1e5'\n  AND e < 'a\\b'\n  AND f <= '.5'",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "empty",
+     "Value": "",
+     "Unit": ""
+    },
+    {
+     "Column": "b",
+     "Op": "not_empty",
+     "Value": "",
+     "Unit": ""
+    },
+    {
+     "Column": "c",
+     "Op": "contains",
+     "Value": "50%_off\\'x",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT a\nFROM t\nWHERE a IS NULL\n  AND b IS NOT NULL\n  AND c LIKE '%50\\%\\_off\\\\''x%' ESCAPE '\\'",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "30",
+     "Unit": "days"
+    },
+    {
+     "Column": "e",
+     "Op": "last",
+     "Value": "+2",
+     "Unit": "months"
+    },
+    {
+     "Column": "f",
+     "Op": "last",
+     "Value": " 1 ",
+     "Unit": "years"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT a\nFROM t\nWHERE d > now() - interval '30 days'\n  AND e > now() - interval '2 months'\n  AND f > now() - interval '1 years'",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "0",
+     "Unit": "days"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "give a whole number for how far back"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "100001",
+     "Unit": "days"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "give a whole number for how far back"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "3",
+     "Unit": "weeks"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "pick days, months or years"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "3.5",
+     "Unit": "days"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "give a whole number for how far back"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": " ",
+     "Op": "eq",
+     "Value": "1",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "a condition needs a column"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "like",
+     "Value": "1",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "pick what the condition checks"
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "b"
+    ]
+   },
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "eq",
+     "Value": "x",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "a",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT t.a, j.b\nFROM t t\nJOIN c j ON j.id = t.cid\nWHERE t.a = 'x'\nORDER BY t.a",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "Total Sales",
+   "Desc": false,
+   "Limit": -1,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT a\nFROM t\nORDER BY \"Total Sales\"",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "_ok",
+    "9lives",
+    "user",
+    "émile"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT _ok, \"9lives\", \"user\", \"émile\"\nFROM t",
+  "err": ""
+ },
+ {
+  "Driver": "postgres",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "Ünï Cödé",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "SELECT a, COUNT(\"Ünï Cödé\") AS count__n_c_d_\nFROM t\nGROUP BY a",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "orders",
+   "Columns": [
+    "id",
+    "total"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT id, total\nFROM orders",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "Orders",
+   "Columns": [
+    "Order Id",
+    "select",
+    "a.b",
+    "x\"y",
+    "x`y"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT `Order Id`, `select`, a.b, `x\"y`, `x``y`\nFROM `Orders`",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "sales.leads",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "id",
+   "Desc": true,
+   "Limit": 10,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT id\nFROM sales.leads\nORDER BY id DESC\nLIMIT 10",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": " ",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "pick a table"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": null,
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "pick at least one column"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": null,
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT j.name\nFROM t t\nJOIN c j ON j.id = t.cid",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "say how the tables link"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id",
+    "name"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "two columns would both be called \"name\"; rename one"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id",
+    "name"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": [
+    {
+     "Column": "name",
+     "Joined": true,
+     "Name": "customer"
+    }
+   ],
+   "Measures": null
+  },
+  "query": "SELECT t.id, t.name, j.name AS customer\nFROM t t\nJOIN c j ON j.id = t.cid",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": [
+    {
+     "Column": "id",
+     "Joined": false,
+     "Name": " Order ID "
+    },
+    {
+     "Column": "x",
+     "Joined": false,
+     "Name": ""
+    },
+    {
+     "Column": "y",
+     "Joined": false,
+     "Name": "y"
+    }
+   ],
+   "Measures": null
+  },
+  "query": "SELECT id AS `Order ID`\nFROM t",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": [
+    {
+     "Column": "id",
+     "Joined": false,
+     "Name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    }
+   ],
+   "Measures": null
+  },
+  "query": "",
+  "err": "\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\" is too long for a name; keep it to 63 letters"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id",
+    "ID"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "two columns would both be called \"ID\"; rename one"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": null,
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "SELECT COUNT(*) AS row_count\nFROM t",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "sum_amount_",
+   "Desc": true,
+   "Limit": 5,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "sum",
+     "Column": "Amount ($)",
+     "Joined": false,
+     "Name": ""
+    },
+    {
+     "Fn": "count_distinct",
+     "Column": "cust",
+     "Joined": false,
+     "Name": ""
+    },
+    {
+     "Fn": "avg",
+     "Column": "x",
+     "Joined": false,
+     "Name": "Average X"
+    }
+   ]
+  },
+  "query": "SELECT region, SUM(`Amount ($)`) AS sum_amount_, COUNT(DISTINCT cust) AS count_distinct_cust, AVG(x) AS `Average X`\nFROM t\nGROUP BY region\nORDER BY sum_amount_ DESC\nLIMIT 5",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "median",
+     "Column": "x",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "pick how to add the rows up"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "sum",
+     "Column": " ",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "pick a column to add up"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "max",
+     "Column": "x",
+     "Joined": true,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "x is from a linked table, but there isn't one"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": null
+   },
+   "Filters": null,
+   "OrderBy": "region",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "min",
+     "Column": "x",
+     "Joined": true,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "SELECT t.region, MIN(j.x) AS min_x\nFROM t t\nJOIN c j ON j.id = t.cid\nGROUP BY t.region\nORDER BY t.region",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "",
+     "Joined": false,
+     "Name": "region"
+    }
+   ]
+  },
+  "query": "",
+  "err": "two columns would both be called \"region\"; rename one"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "",
+     "Joined": false,
+     "Name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   ]
+  },
+  "query": "",
+  "err": "\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" is too long for a name; keep it to 63 letters"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "eq",
+     "Value": " 42 ",
+     "Unit": ""
+    },
+    {
+     "Column": "b",
+     "Op": "ne",
+     "Value": "O'Brien",
+     "Unit": ""
+    },
+    {
+     "Column": "c",
+     "Op": "gt",
+     "Value": "-1.5",
+     "Unit": ""
+    },
+    {
+     "Column": "d",
+     "Op": "ge",
+     "Value": "1e5",
+     "Unit": ""
+    },
+    {
+     "Column": "e",
+     "Op": "lt",
+     "Value": "a\\b",
+     "Unit": ""
+    },
+    {
+     "Column": "f",
+     "Op": "le",
+     "Value": ".5",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT a\nFROM t\nWHERE a = 42\n  AND b <> 'O''Brien'\n  AND c > -1.5\n  AND d >= '1e5'\n  AND e < 'a\\\\b'\n  AND f <= '.5'",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "empty",
+     "Value": "",
+     "Unit": ""
+    },
+    {
+     "Column": "b",
+     "Op": "not_empty",
+     "Value": "",
+     "Unit": ""
+    },
+    {
+     "Column": "c",
+     "Op": "contains",
+     "Value": "50%_off\\'x",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT a\nFROM t\nWHERE a IS NULL\n  AND b IS NOT NULL\n  AND c LIKE '%50\\\\%\\\\_off\\\\\\\\''x%' ESCAPE '\\\\'",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "30",
+     "Unit": "days"
+    },
+    {
+     "Column": "e",
+     "Op": "last",
+     "Value": "+2",
+     "Unit": "months"
+    },
+    {
+     "Column": "f",
+     "Op": "last",
+     "Value": " 1 ",
+     "Unit": "years"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT a\nFROM t\nWHERE d > NOW() - INTERVAL 30 DAY\n  AND e > NOW() - INTERVAL 2 MONTH\n  AND f > NOW() - INTERVAL 1 YEAR",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "0",
+     "Unit": "days"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "give a whole number for how far back"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "100001",
+     "Unit": "days"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "give a whole number for how far back"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "3",
+     "Unit": "weeks"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "pick days, months or years"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "3.5",
+     "Unit": "days"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "give a whole number for how far back"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": " ",
+     "Op": "eq",
+     "Value": "1",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "a condition needs a column"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "like",
+     "Value": "1",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "pick what the condition checks"
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "b"
+    ]
+   },
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "eq",
+     "Value": "x",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "a",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT t.a, j.b\nFROM t t\nJOIN c j ON j.id = t.cid\nWHERE t.a = 'x'\nORDER BY t.a",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "Total Sales",
+   "Desc": false,
+   "Limit": -1,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT a\nFROM t\nORDER BY `Total Sales`",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "_ok",
+    "9lives",
+    "user",
+    "émile"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT _ok, `9lives`, `user`, `émile`\nFROM t",
+  "err": ""
+ },
+ {
+  "Driver": "mysql",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "Ünï Cödé",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "SELECT a, COUNT(`Ünï Cödé`) AS count__n_c_d_\nFROM t\nGROUP BY a",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "orders",
+   "Columns": [
+    "id",
+    "total"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT id, total\nFROM orders",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "Orders",
+   "Columns": [
+    "Order Id",
+    "select",
+    "a.b",
+    "x\"y",
+    "x`y"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT \"Order Id\", \"select\", a.b, \"x\"\"y\", \"x`y\"\nFROM \"Orders\"",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "sales.leads",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "id",
+   "Desc": true,
+   "Limit": 10,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT id\nFROM sales.leads\nORDER BY id DESC\nLIMIT 10",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": " ",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "pick a table"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": null,
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "pick at least one column"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": null,
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT j.name\nFROM t t\nJOIN c j ON j.id = t.cid",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "say how the tables link"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id",
+    "name"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "two columns would both be called \"name\"; rename one"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id",
+    "name"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": [
+    {
+     "Column": "name",
+     "Joined": true,
+     "Name": "customer"
+    }
+   ],
+   "Measures": null
+  },
+  "query": "SELECT t.id, t.name, j.name AS customer\nFROM t t\nJOIN c j ON j.id = t.cid",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": [
+    {
+     "Column": "id",
+     "Joined": false,
+     "Name": " Order ID "
+    },
+    {
+     "Column": "x",
+     "Joined": false,
+     "Name": ""
+    },
+    {
+     "Column": "y",
+     "Joined": false,
+     "Name": "y"
+    }
+   ],
+   "Measures": null
+  },
+  "query": "SELECT id AS \"Order ID\"\nFROM t",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": [
+    {
+     "Column": "id",
+     "Joined": false,
+     "Name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    }
+   ],
+   "Measures": null
+  },
+  "query": "",
+  "err": "\"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\" is too long for a name; keep it to 63 letters"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id",
+    "ID"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "two columns would both be called \"ID\"; rename one"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": null,
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "SELECT COUNT(*) AS row_count\nFROM t",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "sum_amount_",
+   "Desc": true,
+   "Limit": 5,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "sum",
+     "Column": "Amount ($)",
+     "Joined": false,
+     "Name": ""
+    },
+    {
+     "Fn": "count_distinct",
+     "Column": "cust",
+     "Joined": false,
+     "Name": ""
+    },
+    {
+     "Fn": "avg",
+     "Column": "x",
+     "Joined": false,
+     "Name": "Average X"
+    }
+   ]
+  },
+  "query": "SELECT region, SUM(\"Amount ($)\") AS sum_amount_, COUNT(DISTINCT cust) AS count_distinct_cust, AVG(x) AS \"Average X\"\nFROM t\nGROUP BY region\nORDER BY sum_amount_ DESC\nLIMIT 5",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "median",
+     "Column": "x",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "pick how to add the rows up"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "sum",
+     "Column": " ",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "pick a column to add up"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "max",
+     "Column": "x",
+     "Joined": true,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "x is from a linked table, but there isn't one"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": null
+   },
+   "Filters": null,
+   "OrderBy": "region",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "min",
+     "Column": "x",
+     "Joined": true,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "SELECT t.region, MIN(j.x) AS min_x\nFROM t t\nJOIN c j ON j.id = t.cid\nGROUP BY t.region\nORDER BY t.region",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "",
+     "Joined": false,
+     "Name": "region"
+    }
+   ]
+  },
+  "query": "",
+  "err": "two columns would both be called \"region\"; rename one"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "",
+     "Joined": false,
+     "Name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   ]
+  },
+  "query": "",
+  "err": "\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" is too long for a name; keep it to 63 letters"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "eq",
+     "Value": " 42 ",
+     "Unit": ""
+    },
+    {
+     "Column": "b",
+     "Op": "ne",
+     "Value": "O'Brien",
+     "Unit": ""
+    },
+    {
+     "Column": "c",
+     "Op": "gt",
+     "Value": "-1.5",
+     "Unit": ""
+    },
+    {
+     "Column": "d",
+     "Op": "ge",
+     "Value": "1e5",
+     "Unit": ""
+    },
+    {
+     "Column": "e",
+     "Op": "lt",
+     "Value": "a\\b",
+     "Unit": ""
+    },
+    {
+     "Column": "f",
+     "Op": "le",
+     "Value": ".5",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT a\nFROM t\nWHERE a = 42\n  AND b <> 'O''Brien'\n  AND c > -1.5\n  AND d >= '1e5'\n  AND e < 'a\\b'\n  AND f <= '.5'",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "empty",
+     "Value": "",
+     "Unit": ""
+    },
+    {
+     "Column": "b",
+     "Op": "not_empty",
+     "Value": "",
+     "Unit": ""
+    },
+    {
+     "Column": "c",
+     "Op": "contains",
+     "Value": "50%_off\\'x",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT a\nFROM t\nWHERE a IS NULL\n  AND b IS NOT NULL\n  AND c LIKE '%50\\%\\_off\\\\''x%' ESCAPE '\\'",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "30",
+     "Unit": "days"
+    },
+    {
+     "Column": "e",
+     "Op": "last",
+     "Value": "+2",
+     "Unit": "months"
+    },
+    {
+     "Column": "f",
+     "Op": "last",
+     "Value": " 1 ",
+     "Unit": "years"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT a\nFROM t\nWHERE d > datetime('now', '-30 days')\n  AND e > datetime('now', '-2 months')\n  AND f > datetime('now', '-1 years')",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "0",
+     "Unit": "days"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "give a whole number for how far back"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "100001",
+     "Unit": "days"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "give a whole number for how far back"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "3",
+     "Unit": "weeks"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "pick days, months or years"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "3.5",
+     "Unit": "days"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "give a whole number for how far back"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": " ",
+     "Op": "eq",
+     "Value": "1",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "a condition needs a column"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "like",
+     "Value": "1",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "pick what the condition checks"
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "b"
+    ]
+   },
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "eq",
+     "Value": "x",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "a",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT t.a, j.b\nFROM t t\nJOIN c j ON j.id = t.cid\nWHERE t.a = 'x'\nORDER BY t.a",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "Total Sales",
+   "Desc": false,
+   "Limit": -1,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT a\nFROM t\nORDER BY \"Total Sales\"",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "_ok",
+    "9lives",
+    "user",
+    "émile"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "SELECT _ok, \"9lives\", \"user\", \"émile\"\nFROM t",
+  "err": ""
+ },
+ {
+  "Driver": "sqlite",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "Ünï Cödé",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "SELECT a, COUNT(\"Ünï Cödé\") AS count__n_c_d_\nFROM t\nGROUP BY a",
+  "err": ""
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "orders",
+   "Columns": [
+    "id",
+    "total"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "Orders",
+   "Columns": [
+    "Order Id",
+    "select",
+    "a.b",
+    "x\"y",
+    "x`y"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "sales.leads",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "id",
+   "Desc": true,
+   "Limit": 10,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": " ",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": null,
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": null,
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id",
+    "name"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id",
+    "name"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "name"
+    ]
+   },
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": [
+    {
+     "Column": "name",
+     "Joined": true,
+     "Name": "customer"
+    }
+   ],
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": [
+    {
+     "Column": "id",
+     "Joined": false,
+     "Name": " Order ID "
+    },
+    {
+     "Column": "x",
+     "Joined": false,
+     "Name": ""
+    },
+    {
+     "Column": "y",
+     "Joined": false,
+     "Name": "y"
+    }
+   ],
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": [
+    {
+     "Column": "id",
+     "Joined": false,
+     "Name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    }
+   ],
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "id",
+    "ID"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": null,
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "sum_amount_",
+   "Desc": true,
+   "Limit": 5,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "sum",
+     "Column": "Amount ($)",
+     "Joined": false,
+     "Name": ""
+    },
+    {
+     "Fn": "count_distinct",
+     "Column": "cust",
+     "Joined": false,
+     "Name": ""
+    },
+    {
+     "Fn": "avg",
+     "Column": "x",
+     "Joined": false,
+     "Name": "Average X"
+    }
+   ]
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "median",
+     "Column": "x",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "sum",
+     "Column": " ",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "max",
+     "Column": "x",
+     "Joined": true,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": null
+   },
+   "Filters": null,
+   "OrderBy": "region",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "min",
+     "Column": "x",
+     "Joined": true,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "region"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "",
+     "Joined": false,
+     "Name": "region"
+    }
+   ]
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "",
+     "Joined": false,
+     "Name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   ]
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "eq",
+     "Value": " 42 ",
+     "Unit": ""
+    },
+    {
+     "Column": "b",
+     "Op": "ne",
+     "Value": "O'Brien",
+     "Unit": ""
+    },
+    {
+     "Column": "c",
+     "Op": "gt",
+     "Value": "-1.5",
+     "Unit": ""
+    },
+    {
+     "Column": "d",
+     "Op": "ge",
+     "Value": "1e5",
+     "Unit": ""
+    },
+    {
+     "Column": "e",
+     "Op": "lt",
+     "Value": "a\\b",
+     "Unit": ""
+    },
+    {
+     "Column": "f",
+     "Op": "le",
+     "Value": ".5",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "empty",
+     "Value": "",
+     "Unit": ""
+    },
+    {
+     "Column": "b",
+     "Op": "not_empty",
+     "Value": "",
+     "Unit": ""
+    },
+    {
+     "Column": "c",
+     "Op": "contains",
+     "Value": "50%_off\\'x",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "30",
+     "Unit": "days"
+    },
+    {
+     "Column": "e",
+     "Op": "last",
+     "Value": "+2",
+     "Unit": "months"
+    },
+    {
+     "Column": "f",
+     "Op": "last",
+     "Value": " 1 ",
+     "Unit": "years"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "0",
+     "Unit": "days"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "100001",
+     "Unit": "days"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "3",
+     "Unit": "weeks"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "d",
+     "Op": "last",
+     "Value": "3.5",
+     "Unit": "days"
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": " ",
+     "Op": "eq",
+     "Value": "1",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "like",
+     "Value": "1",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": {
+    "Table": "c",
+    "Column": "cid",
+    "Ref": "id",
+    "Columns": [
+     "b"
+    ]
+   },
+   "Filters": [
+    {
+     "Column": "a",
+     "Op": "eq",
+     "Value": "x",
+     "Unit": ""
+    }
+   ],
+   "OrderBy": "a",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "Total Sales",
+   "Desc": false,
+   "Limit": -1,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "_ok",
+    "9lives",
+    "user",
+    "émile"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": null
+  },
+  "query": "",
+  "err": "only databases take a query"
+ },
+ {
+  "Driver": "webapi",
+  "Spec": {
+   "Table": "t",
+   "Columns": [
+    "a"
+   ],
+   "Join": null,
+   "Filters": null,
+   "OrderBy": "",
+   "Desc": false,
+   "Limit": 0,
+   "Renames": null,
+   "Measures": [
+    {
+     "Fn": "count",
+     "Column": "Ünï Cödé",
+     "Joined": false,
+     "Name": ""
+    }
+   ]
+  },
+  "query": "",
+  "err": "only databases take a query"
+ }
+]

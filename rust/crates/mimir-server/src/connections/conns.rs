@@ -624,6 +624,8 @@ pub struct MysqlDsn {
     pub addr: String,
     pub db_name: String,
     pub tls: String,
+    /// Dates and times read into Go times (`parseTime`).
+    pub parse_time: bool,
 }
 
 const UNSAFE_COLLATIONS: &[&str] = &[
@@ -703,6 +705,7 @@ struct MysqlParams {
     tls: String,
     collation: String,
     interpolate: bool,
+    parse_time: bool,
     server_pub_key: String,
 }
 
@@ -732,11 +735,11 @@ fn parse_mysql_params(params: &str) -> Result<MysqlParams, String> {
             | "columnsWithAlias"
             | "compress"
             | "multiStatements"
-            | "parseTime"
             | "rejectReadOnly" => {
                 bool_value()?;
             }
             "interpolateParams" => p.interpolate = bool_value()?,
+            "parseTime" => p.parse_time = bool_value()?,
             "charset" => {}
             "collation" => p.collation = value.to_owned(),
             "loc" => {
@@ -782,6 +785,7 @@ fn parse_mysql_params(params: &str) -> Result<MysqlParams, String> {
 }
 
 fn normalize_mysql(mut c: MysqlDsn, p: &MysqlParams) -> Result<MysqlDsn, String> {
+    c.parse_time = p.parse_time;
     if p.interpolate && !p.collation.is_empty() && UNSAFE_COLLATIONS.contains(&p.collation.as_str())
     {
         return Err(
