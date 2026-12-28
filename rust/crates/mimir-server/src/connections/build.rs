@@ -296,7 +296,7 @@ fn atoi(s: &str) -> Option<i64> {
 }
 
 /// The moment `n` units before now, in the driver's dialect.
-fn ago(driver: &str, n: i64, unit: &str) -> Result<String, String> {
+pub(super) fn ago(driver: &str, n: i64, unit: &str) -> Result<String, String> {
     let u = match unit {
         "days" => "day",
         "months" => "month",

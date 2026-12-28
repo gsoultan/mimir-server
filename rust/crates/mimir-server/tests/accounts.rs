@@ -1988,9 +1988,6 @@ fn saved_connections_as_go_keeps_them() {
         &as_admin,
     );
     assert_eq!(status, StatusCode::NOT_FOUND);
-    // Querying through one is still the Go server's.
-    let (status, _) = call(a, "ConnectionService/CheckQuery", "{}", &as_admin);
-    assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Made: fields checked and filled in, the secret kept apart.
     let (status, body) = call(
@@ -2404,4 +2401,40 @@ fn outside_databases_are_read_as_go_reads_them() {
     let (status, body) = preview("select * from nope");
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.contains("relation"), "{body}");
+
+    // Checked: the database's own plan, read as Go reads it, and tips.
+    let check = |q: &str, target: &str| {
+        call(
+            a,
+            "ConnectionService/CheckQuery",
+            &format!(
+                r#"{{"connectionId":"{shop}","query":{},"target":"{target}"}}"#,
+                serde_json::Value::String(q.into())
+            ),
+            &as_admin,
+        )
+    };
+    let (status, body) = check(
+        "select id, name, email from customers where name = 'c1'",
+        "email",
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(r#"{"kind":"scan","table":"customers","rows":"#),
+        "{body}"
+    );
+    assert!(body.contains(r#""columns":["name"]}"#), "{body}");
+    assert!(
+        body.contains(r#""title":"Your answer column can be empty","why":"Rows where email is empty can't teach anything. Leave them out.","query":"select id, name, email from customers where name = 'c1'\n  AND email IS NOT NULL"}"#),
+        "{body}"
+    );
+    let (status, body) = check("select id from orders", "");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(r#""tips":[{"level":"ok","title":"Nothing slow found""#),
+        "{body}"
+    );
+    let (status, body) = check("delete from customers", "");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("Only a SELECT can be checked."), "{body}");
 }

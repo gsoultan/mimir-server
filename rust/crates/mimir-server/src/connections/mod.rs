@@ -8,10 +8,12 @@
 //! data from (internal/conns, and internal/api's connections.go).
 //!
 //! Listing, viewing, making, changing and deleting them, and reading a
-//! pasted connection string, are served here. Every call that reaches the
-//! outside source stays with the Go server for now.
+//! pasted connection string, are served here, as are testing, listing
+//! tables, building, checking and previewing queries on PostgreSQL and
+//! MySQL databases. The rest is passed to the Go server.
 
 pub mod build;
+pub mod check;
 pub mod conns;
 pub mod fetch;
 pub mod own;

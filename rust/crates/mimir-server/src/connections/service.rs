@@ -19,6 +19,7 @@ use mimir_api::mimir::v1 as pb;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::build;
+use super::check;
 use super::conns::{self, REMOTE};
 use super::fetch;
 use super::own;
@@ -98,6 +99,7 @@ impl Connections {
         svc.unary("ListTables", endpoint(&s, Connections::list_tables));
         svc.unary("BuildQuery", endpoint(&s, Connections::build_query));
         svc.unary("PreviewQuery", endpoint(&s, Connections::preview_query));
+        svc.unary("CheckQuery", endpoint(&s, Connections::check_query));
         svc.unary("TestConnection", endpoint(&s, Connections::test_connection));
         svc.unary(
             "DeleteConnection",
@@ -451,6 +453,62 @@ impl Connections {
         })
     }
 
+    /// Go's `CheckQuery`: plans a query without running it and says how to
+    /// make it faster.
+    async fn check_query(
+        &self,
+        ctx: Ctx,
+        req: pb::CheckQueryRequest,
+    ) -> Result<pb::CheckQueryResponse> {
+        let (driver, dsn) = self.database_source(&ctx, &req.connection_id).await?;
+        let query = req.query.trim();
+        if query.is_empty() {
+            return Err(invalid("Write or build a query first."));
+        }
+        let tables = match self.tables(&ctx, &driver, &dsn).await? {
+            Ok(t) => t,
+            Err(msg) => return Err(invalid(&sentence(&msg))),
+        };
+        let own = self.db.url().and_then(own::OwnDatabase::new);
+        let plan = match check::explain(&driver, &dsn, own.as_ref(), query, &tables).await {
+            Ok(p) => p,
+            Err(f) => return Err(self.query_failed(&ctx, f)),
+        };
+        let tips = check::advise(&check::Advice {
+            driver: &driver,
+            query,
+            plan: &plan,
+            tables: &tables,
+            target: req.target.trim(),
+            keep_learning: req.keep_learning,
+        });
+        Ok(pb::CheckQueryResponse {
+            rows_read: plan.rows_read,
+            rows_out: plan.rows_out,
+            steps: plan
+                .steps
+                .into_iter()
+                .map(|s| pb::PlanStep {
+                    kind: s.kind,
+                    table: s.table,
+                    rows: s.rows,
+                    columns: s.columns,
+                })
+                .collect(),
+            tips: tips
+                .into_iter()
+                .map(|t| pb::QueryTip {
+                    level: t.level,
+                    kind: t.kind,
+                    title: t.title,
+                    why: t.why,
+                    sql: t.sql,
+                    query: t.query,
+                })
+                .collect(),
+        })
+    }
+
     /// Go's `mapQuery`: a reason people can act on, or the Go server.
     fn query_failed(&self, ctx: &Ctx, f: source::Failure) -> Error {
         match f {
@@ -704,7 +762,7 @@ pub fn paths(svc: &grpcx::Service<ConnectionService>) -> Vec<String> {
 /// The methods served here for some requests only, the rest passed to the
 /// Go server (see [`crate::front::Front::partly`]).
 pub fn partly() -> Vec<String> {
-    ["ListTables", "TestConnection", "PreviewQuery"]
+    ["ListTables", "TestConnection", "PreviewQuery", "CheckQuery"]
         .iter()
         .map(|m| format!("/{}/{m}", ConnectionService::NAME))
         .collect()

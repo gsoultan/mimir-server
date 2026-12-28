@@ -314,7 +314,7 @@ know, a MySQL network other than tcp or unix). `Front::partly` marks such
 a method: the front reads the request whole, lets the Rust handler try it
 and relays its answer as it comes, unless the handler answered with
 `front::pass_to_go`, whose header sends the same request to the Go server
-instead. `CheckQuery` stays with the Go server for now.
+instead.
 
 `BuildQuery` is served here: `connections/build.rs` ports `dbsource.Build`,
 and `testdata/build.json` holds the Go code's own queries for 33 specs in
@@ -328,6 +328,19 @@ floats in Go's shortest form) and go-sql-driver's for MySQL. Two cases are
 passed to Go rather than imitated: a PostgreSQL array, which Go writes as
 a Go slice, and a MySQL connection with `parseTime` whose rows carry a
 date or time.
+
+`CheckQuery` is served for PostgreSQL and MySQL too
+(`connections/check.rs`): Go's `Explain` and `Advise`, with the same
+patterns (Go's RE2 expressions, through the `regex` crate) and the same
+words. The database's own `EXPLAIN (FORMAT JSON)` or `EXPLAIN FORMAT=JSON`
+runs in a read-only transaction as a preview does, is read into steps,
+filled in from the catalog, and turned into tips: indexes for whole-table
+reads, sorts and links, naming columns instead of `*`, a sample of many
+rows, rows with no answer, and recent rows for keep learning. Side by side
+with the Go server on 150,000-row tables in PostgreSQL and MariaDB, 32
+checks gave the same plans and tips. With this, every `ConnectionService`
+method is served here, and only SQLite files and worker-read databases
+are still passed to Go.
 
 A failure reads in dbio's words rather than caduceus's or
 go-sql-driver's: "Couldn't connect: i/o: Connection refused (os error
