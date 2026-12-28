@@ -448,6 +448,280 @@ fn per_team(
         .collect())
 }
 
+/// A team by id with its counts.
+pub async fn get_team(db: &AsyncPgDb, id: &str) -> Result<Option<Team>, Error> {
+    let row = tables::Team::query()
+        .filter(tables::Team::ID.eq(id.to_owned()))
+        .first_async(db)
+        .await
+        .map_err(db_err("get team"))?;
+    let Some(r) = row else {
+        return Ok(None);
+    };
+    let team = Some(id.to_owned());
+    let members = tables::User::query()
+        .filter(tables::User::TEAM_ID.eq(team.clone()))
+        .count_async(db)
+        .await
+        .map_err(db_err("count members"))?;
+    let models = tables::MlModel::query()
+        .filter(tables::MlModel::TEAM_ID.eq(team.clone()))
+        .count_async(db)
+        .await
+        .map_err(db_err("count models"))?;
+    let datasets = tables::Dataset::query()
+        .filter(tables::Dataset::TEAM_ID.eq(team))
+        .count_async(db)
+        .await
+        .map_err(db_err("count datasets"))?;
+    Ok(Some(Team {
+        id: r.id,
+        name: r.name,
+        created: r.create_time,
+        members: count_i64(members),
+        models: count_i64(models),
+        datasets: count_i64(datasets),
+    }))
+}
+
+fn count_i64<N: TryInto<i64>>(n: N) -> i64 {
+    n.try_into().unwrap_or(i64::MAX)
+}
+
+fn is_unique(e: &stormbreaker::Error) -> bool {
+    matches!(
+        e,
+        stormbreaker::Error::Constraint(c) if matches!(c.kind, stormbreaker::ConstraintKind::Unique)
+    )
+}
+
+/// What a team write came to.
+pub enum TeamWrite {
+    Done(Team),
+    /// Another team has that name.
+    NameTaken,
+    Missing,
+}
+
+/// Adds an empty team.
+pub async fn create_team(db: &AsyncPgDb, name: &str) -> Result<TeamWrite, Error> {
+    let mut row = tables::Team {
+        id: new_id(),
+        name: name.to_owned(),
+        create_time: now(),
+    };
+    match row.insert_async(db).await {
+        Ok(_) => {}
+        Err(e) if is_unique(&e) => return Ok(TeamWrite::NameTaken),
+        Err(e) => return Err(internal("create team", e)),
+    }
+    Ok(match get_team(db, &row.id).await? {
+        Some(t) => TeamWrite::Done(t),
+        None => TeamWrite::Missing,
+    })
+}
+
+/// Changes a team's name.
+pub async fn rename_team(db: &AsyncPgDb, id: &str, name: &str) -> Result<TeamWrite, Error> {
+    let n = match tables::Team::query()
+        .filter(tables::Team::ID.eq(id.to_owned()))
+        .update_async(db, vec![tables::Team::NAME.set(name.to_owned())])
+        .await
+    {
+        Ok(n) => n,
+        Err(e) if is_unique(&e) => return Ok(TeamWrite::NameTaken),
+        Err(e) => return Err(internal("rename team", e)),
+    };
+    if n == 0 {
+        return Ok(TeamWrite::Missing);
+    }
+    Ok(match get_team(db, id).await? {
+        Some(t) => TeamWrite::Done(t),
+        None => TeamWrite::Missing,
+    })
+}
+
+/// What deleting a team came to.
+pub enum TeamDelete {
+    Done,
+    Missing,
+    /// People, models, examples, training runs, visit plans or visit
+    /// forecasts are left in it.
+    InUse,
+}
+
+/// Removes a team with nothing left in it. Its webhooks go with it; its
+/// audit events stay.
+pub async fn delete_team(db: &AsyncPgDb, id: &str) -> Result<TeamDelete, Error> {
+    let tx = db.begin().await.map_err(db_err("begin"))?;
+    // Lock the team so nothing joins it between the counts and the delete.
+    let locked = tables::Team::query()
+        .filter(tables::Team::ID.eq(id.to_owned()))
+        .for_update()
+        .first_async(&tx)
+        .await
+        .map_err(db_err("delete team"))?;
+    if locked.is_none() {
+        tx.rollback().await.map_err(db_err("rollback"))?;
+        return Ok(TeamDelete::Missing);
+    }
+    let team = Some(id.to_owned());
+    let used = [
+        tables::User::query()
+            .filter(tables::User::TEAM_ID.eq(team.clone()))
+            .count_async(&tx)
+            .await,
+        tables::MlModel::query()
+            .filter(tables::MlModel::TEAM_ID.eq(team.clone()))
+            .count_async(&tx)
+            .await,
+        tables::Dataset::query()
+            .filter(tables::Dataset::TEAM_ID.eq(team.clone()))
+            .count_async(&tx)
+            .await,
+        tables::TrainingJob::query()
+            .filter(tables::TrainingJob::TEAM_ID.eq(team.clone()))
+            .count_async(&tx)
+            .await,
+        tables::VisitPlan::query()
+            .filter(tables::VisitPlan::TEAM_ID.eq(team.clone()))
+            .count_async(&tx)
+            .await,
+        tables::VisitForecast::query()
+            .filter(tables::VisitForecast::TEAM_ID.eq(team))
+            .count_async(&tx)
+            .await,
+    ];
+    for n in used {
+        if n.map_err(db_err("delete team"))? > 0 {
+            tx.rollback().await.map_err(db_err("rollback"))?;
+            return Ok(TeamDelete::InUse);
+        }
+    }
+    let n = tables::Team::query()
+        .filter(tables::Team::ID.eq(id.to_owned()))
+        .delete_async(&tx)
+        .await
+        .map_err(db_err("delete team"))?;
+    tx.commit().await.map_err(db_err("commit"))?;
+    Ok(if n == 0 {
+        TeamDelete::Missing
+    } else {
+        TeamDelete::Done
+    })
+}
+
+/// How many enabled owners there are.
+pub async fn count_owners(db: &AsyncPgDb) -> Result<i64, Error> {
+    let n = tables::User::query()
+        .filter(tables::User::ROLE.eq(crate::auth::OWNER))
+        .filter(tables::User::DISABLED.eq(false))
+        .count_async(db)
+        .await
+        .map_err(db_err("count owners"))?;
+    Ok(count_i64(n))
+}
+
+/// Puts a user in another team. Their model grants go, their API keys are
+/// revoked and their sessions end except `keep_session`, since all were
+/// for the old team's models.
+pub async fn move_user(
+    db: &AsyncPgDb,
+    id: &str,
+    team: &str,
+    keep_session: &str,
+) -> Result<(), Error> {
+    let tx = db.begin().await.map_err(db_err("begin"))?;
+    tables::User::query()
+        .filter(tables::User::ID.eq(id.to_owned()))
+        .update_async(&tx, vec![tables::User::TEAM_ID.set(Some(team.to_owned()))])
+        .await
+        .map_err(db_err("move user"))?;
+    tables::UserModel::query()
+        .filter(tables::UserModel::USER_ID.eq(id.to_owned()))
+        .delete_async(&tx)
+        .await
+        .map_err(db_err("move user"))?;
+    tables::ApiKey::query()
+        .filter(tables::ApiKey::USER_ID.eq(id.to_owned()))
+        .delete_async(&tx)
+        .await
+        .map_err(db_err("move user"))?;
+    revoke_other_sessions_in(&tx, id, keep_session).await?;
+    tx.commit().await.map_err(db_err("commit"))
+}
+
+/// Changes a user's name, access and disabled flag; the user as they are
+/// now, or `None` when there is no such user.
+pub async fn update_user(
+    db: &AsyncPgDb,
+    id: &str,
+    name: &str,
+    access: &Access,
+    disabled: bool,
+) -> Result<Option<User>, Error> {
+    let access = normalize(access.clone());
+    let tx = db.begin().await.map_err(db_err("begin"))?;
+    let n = tables::User::query()
+        .filter(tables::User::ID.eq(id.to_owned()))
+        .update_async(
+            &tx,
+            vec![
+                tables::User::NAME.set(name.to_owned()),
+                tables::User::ROLE.set(access.role),
+                tables::User::ALL_MODELS.set(access.all_models),
+                tables::User::DISABLED.set(disabled),
+            ],
+        )
+        .await
+        .map_err(db_err("update user"))?;
+    if n == 0 {
+        tx.rollback().await.map_err(db_err("rollback"))?;
+        return Ok(None);
+    }
+    tables::UserModel::query()
+        .filter(tables::UserModel::USER_ID.eq(id.to_owned()))
+        .delete_async(&tx)
+        .await
+        .map_err(db_err("clear user models"))?;
+    for m in &access.model_ids {
+        tables::UserModel {
+            user_id: id.to_owned(),
+            model_id: m.clone(),
+        }
+        .insert_async(&tx)
+        .await
+        .map_err(db_err("grant model"))?;
+    }
+    tx.commit().await.map_err(db_err("commit"))?;
+    user(db, id).await
+}
+
+/// Signs a user out everywhere.
+pub async fn end_sessions(db: &AsyncPgDb, user_id: &str) -> Result<(), Error> {
+    tables::Session::query()
+        .filter(tables::Session::USER_ID.eq(user_id.to_owned()))
+        .delete_async(db)
+        .await
+        .map_err(db_err("end sessions"))?;
+    Ok(())
+}
+
+/// Stores the security policy as the Go server does: `{"two_factor":N}`.
+pub async fn set_two_factor_policy(db: &AsyncPgDb, policy: i32) -> Result<(), Error> {
+    tables::Setting {
+        key: KEY_SECURITY.to_owned(),
+        value: format!(r#"{{"two_factor":{policy}}}"#),
+    }
+    .upsert_async(
+        db,
+        stormbreaker::OnConflict::columns([tables::Setting::KEY.any()]).update_all(),
+    )
+    .await
+    .map_err(db_err("set security"))?;
+    Ok(())
+}
+
 /// One line of the record of who did what.
 #[derive(Clone, Debug)]
 pub struct AuditEvent {

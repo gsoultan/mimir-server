@@ -17,7 +17,7 @@ use mimir_api::google::protobuf::Timestamp;
 use mimir_api::mimir::v1 as pb;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::store::{self, NewEvent, NewKey, NewSession};
+use super::store::{self, NewEvent, NewKey, NewSession, TeamDelete, TeamWrite};
 use crate::auth::{self, internal, permissions, Access, Guard, Principal, User};
 use crate::db::Database;
 use crate::limiter::{sign_in_backoff, sign_in_limiter, too_many};
@@ -40,6 +40,7 @@ kakarot::grpc_service!(pub UserService = "mimir.v1.UserService");
 kakarot::grpc_service!(pub ApiKeyService = "mimir.v1.ApiKeyService");
 kakarot::grpc_service!(pub AuditService = "mimir.v1.AuditService");
 kakarot::grpc_service!(pub TeamService = "mimir.v1.TeamService");
+kakarot::grpc_service!(pub SettingsService = "mimir.v1.SettingsService");
 
 /// What the account calls read from.
 #[derive(Clone)]
@@ -61,6 +62,8 @@ pub struct Services {
     pub api_keys: grpcx::Service<ApiKeyService>,
     pub audit: grpcx::Service<AuditService>,
     pub teams: grpcx::Service<TeamService>,
+    /// Only the account setting, the two-step policy, so far.
+    pub settings: grpcx::Service<SettingsService>,
 }
 
 impl Services {
@@ -74,6 +77,7 @@ impl Services {
             .chain(of(&self.api_keys))
             .chain(of(&self.audit))
             .chain(of(&self.teams))
+            .chain(of(&self.settings))
             .collect()
     }
 }
@@ -113,6 +117,7 @@ impl Accounts {
         let users = grpcx::Service::<UserService>::new(&[]);
         users.intercept(guard.interceptor());
         users.unary("ListUsers", endpoint(&s, Accounts::list_users));
+        users.unary("UpdateUser", endpoint(&s, Accounts::update_user));
 
         let api_keys = grpcx::Service::<ApiKeyService>::new(&[]);
         api_keys.intercept(guard.interceptor());
@@ -127,6 +132,12 @@ impl Accounts {
         let teams = grpcx::Service::<TeamService>::new(&[]);
         teams.intercept(guard.interceptor());
         teams.unary("ListTeams", endpoint(&s, Accounts::list_teams));
+        teams.unary("CreateTeam", endpoint(&s, Accounts::create_team));
+        teams.unary("UpdateTeam", endpoint(&s, Accounts::update_team));
+        teams.unary("DeleteTeam", endpoint(&s, Accounts::delete_team));
+        let settings = grpcx::Service::<SettingsService>::new(&[]);
+        settings.intercept(guard.interceptor());
+        settings.unary("UpdateSecurity", endpoint(&s, Accounts::update_security));
 
         Services {
             auth,
@@ -134,6 +145,7 @@ impl Accounts {
             api_keys,
             audit,
             teams,
+            settings,
         }
     }
 
@@ -232,14 +244,7 @@ impl Accounts {
         let teams = store::list_teams(&db)
             .await?
             .into_iter()
-            .map(|t| pb::Team {
-                create_time: Some(timestamp(t.created)),
-                members: clamp(t.members),
-                models: clamp(t.models),
-                datasets: clamp(t.datasets),
-                id: t.id,
-                name: t.name,
-            })
+            .map(team_proto)
             .collect();
         Ok(pb::ListTeamsResponse { teams })
     }
@@ -818,6 +823,275 @@ impl Accounts {
         }
         self.audit(p, "apikey.revoke", &req.id, "").await;
         Ok(pb::RevokeApiKeyResponse {})
+    }
+}
+
+impl Accounts {
+    /// A user the caller may manage: anyone for owners, their own team's
+    /// people for admins. Others read as missing. Go's `getUser`.
+    async fn managed_user(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<User> {
+        let missing = || Error::new(Code::NOT_FOUND, "No such user.");
+        if !valid_id(id) {
+            return Err(missing());
+        }
+        let u = store::user(db, id).await?.ok_or_else(missing)?;
+        if u.team_id != p.team() && !p.can(auth::TEAMS_MANAGE) {
+            return Err(missing());
+        }
+        Ok(u)
+    }
+
+    /// The team a person should be in: `current` when none is asked for;
+    /// any existing team for owners; otherwise only the current one.
+    async fn pick_team(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        asked: &str,
+        current: &str,
+    ) -> Result<String> {
+        if asked.is_empty() || asked == current {
+            return Ok(current.to_owned());
+        }
+        if !p.can(auth::TEAMS_MANAGE) {
+            return Err(Error::new(
+                Code::FORBIDDEN,
+                "Only owners can move people between teams.",
+            ));
+        }
+        if !valid_id(asked) {
+            return Err(invalid("Pick a team from the list."));
+        }
+        if store::team_name(db, asked).await?.is_none() {
+            return Err(invalid("That team no longer exists."));
+        }
+        Ok(asked.to_owned())
+    }
+
+    async fn require_another_owner(&self, db: &AsyncPgDb) -> Result<()> {
+        if store::count_owners(db).await? <= 1 {
+            return Err(invalid(
+                "This is the only owner. Make someone else an owner first.",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn update_user(
+        &self,
+        ctx: Ctx,
+        req: pb::UpdateUserRequest,
+    ) -> Result<pb::UpdateUserResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let target = self.managed_user(&db, p, &req.id).await?;
+        // Admins can't touch admins or owners; only owners can.
+        if target.access.role >= auth::ADMIN && !p.can(auth::USERS_ADMIN) {
+            return Err(auth::forbidden());
+        }
+        let name = clean_name("person", &req.name)?;
+        let team = self
+            .pick_team(&db, p, &req.team_id, &target.team_id)
+            .await?;
+        let access = clean_access(&db, p, req.access.as_ref(), &team).await?;
+        let disabled = req.disabled;
+        if target.id == p.user.id && (disabled || access.role < p.access.role) {
+            return Err(invalid(
+                "You can't disable or demote yourself. Ask another owner.",
+            ));
+        }
+        if target.access.role == auth::OWNER && (access.role != auth::OWNER || disabled) {
+            self.require_another_owner(&db).await?;
+        }
+        if team != target.team_id {
+            // Their keys and sign-ins were for the old team; a person moving
+            // themselves keeps this browser signed in.
+            let keep = match &p.session {
+                Some(s) if target.id == p.user.id => s.id.as_str(),
+                _ => "",
+            };
+            store::move_user(&db, &target.id, &team, keep).await?;
+            let names = store::team_names(&db).await.unwrap_or_default();
+            let name_of = |id: &str| names.get(id).cloned().unwrap_or_default();
+            self.audit(
+                p,
+                "user.move",
+                &target.email,
+                &format!("{} → {}", name_of(&target.team_id), name_of(&team)),
+            )
+            .await;
+        }
+        let mut u = store::update_user(&db, &target.id, &name, &access, disabled)
+            .await?
+            .ok_or_else(|| internal("update user", "no such user"))?;
+        // A smaller role or a disabled account takes effect at once, in
+        // every browser the person is signed in on.
+        if disabled || access.role < target.access.role {
+            store::end_sessions(&db, &u.id).await?;
+        }
+        if req.reset_two_factor && target.two_factor {
+            store::disable_totp(&db, &u.id).await?;
+            store::end_sessions(&db, &u.id).await?;
+            u.two_factor = false;
+            self.audit(p, "user.two_factor_reset", &u.email, "").await;
+        }
+        if !req.new_password.is_empty() {
+            let hash = hash_password(req.new_password).await?;
+            // Someone else resetting the password suggests the account was
+            // in the wrong hands, so its API keys go too. A routine change
+            // of one's own password keeps them.
+            let other = u.id != p.user.id;
+            store::set_password(&db, &u.id, &hash, other).await?;
+            let detail = if other { "API keys revoked" } else { "" };
+            self.audit(p, "user.password_reset", &u.email, detail).await;
+        }
+        let note = if u.disabled { ", disabled" } else { "" };
+        self.audit(
+            p,
+            "user.update",
+            &u.email,
+            &format!("{}{note}", describe_access(&u.access)),
+        )
+        .await;
+        Ok(pb::UpdateUserResponse {
+            user: Some(self.user_with_team(&db, &u).await?),
+        })
+    }
+
+    /// A team the caller named, or "No such team.". Go's `getTeam`.
+    async fn named_team(&self, db: &AsyncPgDb, id: &str) -> Result<store::Team> {
+        let missing = || Error::new(Code::NOT_FOUND, "No such team.");
+        if !valid_id(id) {
+            return Err(missing());
+        }
+        store::get_team(db, id).await?.ok_or_else(missing)
+    }
+
+    async fn create_team(
+        &self,
+        ctx: Ctx,
+        req: pb::CreateTeamRequest,
+    ) -> Result<pb::CreateTeamResponse> {
+        let p = caller(&ctx)?;
+        let name = clean_name("team", &req.name)?;
+        let db = self.db().await?;
+        let t = match store::create_team(&db, &name).await? {
+            TeamWrite::Done(t) => t,
+            TeamWrite::NameTaken => return Err(name_taken()),
+            TeamWrite::Missing => return Err(internal("create team", "gone at once")),
+        };
+        self.audit(p, "team.create", &t.name, "").await;
+        Ok(pb::CreateTeamResponse {
+            team: Some(team_proto(t)),
+        })
+    }
+
+    async fn update_team(
+        &self,
+        ctx: Ctx,
+        req: pb::UpdateTeamRequest,
+    ) -> Result<pb::UpdateTeamResponse> {
+        let p = caller(&ctx)?;
+        let name = clean_name("team", &req.name)?;
+        let db = self.db().await?;
+        let old = self.named_team(&db, &req.id).await?;
+        let t = match store::rename_team(&db, &old.id, &name).await? {
+            TeamWrite::Done(t) => t,
+            TeamWrite::NameTaken => return Err(name_taken()),
+            TeamWrite::Missing => return Err(Error::new(Code::NOT_FOUND, "No such team.")),
+        };
+        self.audit(p, "team.rename", &t.name, &format!("was {}", old.name))
+            .await;
+        Ok(pb::UpdateTeamResponse {
+            team: Some(team_proto(t)),
+        })
+    }
+
+    async fn delete_team(
+        &self,
+        ctx: Ctx,
+        req: pb::DeleteTeamRequest,
+    ) -> Result<pb::DeleteTeamResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let t = self.named_team(&db, &req.id).await?;
+        match store::delete_team(&db, &t.id).await? {
+            TeamDelete::Done => {}
+            TeamDelete::Missing => return Err(Error::new(Code::NOT_FOUND, "No such team.")),
+            TeamDelete::InUse => {
+                return Err(Error::new(
+                    auth::must_enroll_code(),
+                    "This team still has people, models, examples or training runs. Move or delete them first.",
+                ))
+            }
+        }
+        self.audit(p, "team.delete", &t.name, "").await;
+        Ok(pb::DeleteTeamResponse {})
+    }
+}
+
+impl Accounts {
+    async fn update_security(
+        &self,
+        ctx: Ctx,
+        req: pb::UpdateSecurityRequest,
+    ) -> Result<pb::UpdateSecurityResponse> {
+        let p = caller(&ctx)?;
+        let policy = req
+            .security
+            .map(|s| s.two_factor as i32)
+            .unwrap_or_default();
+        let word = match policy {
+            1 => "optional",
+            2 => "required for admins",
+            3 => "required for everyone",
+            _ => return Err(invalid("Choose who must use two-step verification.")),
+        };
+        // Whoever turns the requirement on must already meet it, or they'd
+        // lock themselves out of Settings on the next click.
+        if policy != 1 && !p.user.two_factor {
+            return Err(invalid(
+                "Set up two-step verification on your own account first.",
+            ));
+        }
+        let db = self.db().await?;
+        store::set_two_factor_policy(&db, policy).await?;
+        self.audit(
+            p,
+            "settings.security",
+            "",
+            &format!("two-step verification: {word}"),
+        )
+        .await;
+        Ok(pb::UpdateSecurityResponse {
+            security: Some(pb::Security {
+                two_factor: two_factor_policy(policy),
+            }),
+        })
+    }
+}
+
+fn two_factor_policy(n: i32) -> pb::TwoFactorPolicy {
+    match n {
+        1 => pb::TwoFactorPolicy::Optional,
+        2 => pb::TwoFactorPolicy::Admins,
+        3 => pb::TwoFactorPolicy::Everyone,
+        _ => pb::TwoFactorPolicy::Unspecified,
+    }
+}
+
+fn name_taken() -> Error {
+    Error::new(Code::CONFLICT, "There's already a team with that name.")
+}
+
+fn team_proto(t: store::Team) -> pb::Team {
+    pb::Team {
+        create_time: Some(timestamp(t.created)),
+        members: clamp(t.members),
+        models: clamp(t.models),
+        datasets: clamp(t.datasets),
+        id: t.id,
+        name: t.name,
     }
 }
 
