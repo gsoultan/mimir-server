@@ -21,6 +21,7 @@ pub mod password;
 pub mod plain;
 pub mod proxies;
 pub mod secret;
+pub mod settings;
 pub mod templates;
 pub mod text;
 pub mod totp;
