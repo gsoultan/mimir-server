@@ -2282,10 +2282,13 @@ fn datasets_are_listed_as_go_lists_them() {
     assert_eq!(v["versionUses"][0]["busy"], true);
     assert!(v.get("uses").is_none(), "{body}");
     assert_eq!(v["dataset"]["versions"], 1);
-    // A history's examples are still the Go server's.
+    // A history's examples are served too; this one's forecast is gone.
     let (status, body) = get(&history.id);
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("isn't served here yet"), "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["dataset"]["origin"],
+        "history"
+    );
     let (status, _) = get("nope");
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
@@ -2368,13 +2371,16 @@ fn dataset_rows_are_paged_and_datasets_deleted_as_go_does() {
         body.contains("The rows of lost are missing from the server."),
         "{body}"
     );
-    // Rows a finding picks are still the Go server's.
+    // Rows a finding picks are served too (tests/datasets.rs).
     let (status, body) = rows(&format!(
         r#"{{"id":"{}","match":{{"finding":"blank","column":"n"}}}}"#,
         table.id
     ));
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("aren't served here yet"), "{body}");
+    assert!(
+        body.contains(r#"Mimir can't pick the rows for \"blank\"."#),
+        "{body}"
+    );
 
     let delete = |id: &str, runs: bool| {
         call(

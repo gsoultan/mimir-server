@@ -4,25 +4,82 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! CSV read as Go's encoding/csv reads it, with a comma between fields and
-//! any number of fields a record: empty lines skipped, \r\n read as \n,
-//! quotes doubled inside quoted fields, and a broken record an error that
-//! the next read carries on after.
+//! CSV read and written as Go's encoding/csv reads and writes it, with a
+//! comma between fields: empty lines skipped, \r\n read as \n, quotes
+//! doubled inside quoted fields, and a broken record an error, worded as
+//! Go words it, that the next read carries on after.
 
-/// Go's `csv.Reader` with `Comma` ',' and `FieldsPerRecord` -1.
+use std::fmt;
+
+/// What broke a record: Go's `csv.ParseError`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseError {
+    pub start_line: usize,
+    pub line: usize,
+    pub column: usize,
+    pub kind: ErrorKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// Go's `ErrBareQuote`.
+    BareQuote,
+    /// Go's `ErrQuote`.
+    Quote,
+    /// Go's `ErrFieldCount`.
+    FieldCount,
+}
+
+impl fmt::Display for ErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ErrorKind::BareQuote => "bare \" in non-quoted-field",
+            ErrorKind::Quote => "extraneous or missing \" in quoted-field",
+            ErrorKind::FieldCount => "wrong number of fields",
+        })
+    }
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.kind == ErrorKind::FieldCount {
+            return write!(f, "record on line {}: {}", self.line, self.kind);
+        }
+        if self.start_line != self.line {
+            return write!(
+                f,
+                "record on line {}; parse error on line {}, column {}: {}",
+                self.start_line, self.line, self.column, self.kind
+            );
+        }
+        write!(
+            f,
+            "parse error on line {}, column {}: {}",
+            self.line, self.column, self.kind
+        )
+    }
+}
+
+/// Go's `csv.Reader` with `Comma` ','.
 pub struct Reader<'a> {
     rest: &'a [u8],
     /// Go's `TrimLeadingSpace`.
     pub trim_leading_space: bool,
     /// Go's `LazyQuotes`.
     pub lazy_quotes: bool,
+    /// Go's `FieldsPerRecord`: 0 takes the first record's count, a
+    /// negative number any count.
+    pub fields_per_record: i64,
+    /// Go's `Comma`: the byte between fields.
+    pub comma: u8,
+    num_line: usize,
 }
 
 /// What one read gives: a record, a broken one, or the end.
 #[derive(Debug, PartialEq)]
 pub enum Read {
     Record(Vec<String>),
-    Broken,
+    Broken(ParseError),
     End,
 }
 
@@ -30,8 +87,32 @@ fn length_nl(b: &[u8]) -> usize {
     usize::from(b.last() == Some(&b'\n'))
 }
 
-fn is_space(c: char) -> bool {
-    c.is_whitespace()
+/// The length of the leading white space of b, as `unicode.IsSpace`
+/// finds it; a byte that isn't UTF-8 ends it.
+fn leading_space(b: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while i < b.len() {
+        let rest = b.get(i..)?;
+        let n = match rest.first() {
+            Some(&c) if c < 0x80 => 1,
+            Some(&c) if c >= 0xf0 => 4,
+            Some(&c) if c >= 0xe0 => 3,
+            _ => 2,
+        };
+        let ch = rest
+            .get(..n)
+            .and_then(|s| std::str::from_utf8(s).ok())
+            .and_then(|s| s.chars().next());
+        match ch {
+            Some(c) if c.is_whitespace() => i += n,
+            _ => return Some(i),
+        }
+    }
+    None
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
 }
 
 impl<'a> Reader<'a> {
@@ -40,6 +121,9 @@ impl<'a> Reader<'a> {
             rest: b,
             trim_leading_space: false,
             lazy_quotes: false,
+            fields_per_record: -1,
+            comma: b',',
+            num_line: 0,
         }
     }
 
@@ -50,10 +134,11 @@ impl<'a> Reader<'a> {
     }
 
     /// Go's `readLine`: the next line with its \n, \r\n read as \n, and a
-    /// \r before the end dropped. None at the end.
-    fn read_line(&mut self) -> Option<Vec<u8>> {
+    /// \r before the end dropped; empty at the end.
+    fn read_line(&mut self) -> Vec<u8> {
+        self.num_line += 1;
         if self.rest.is_empty() {
-            return None;
+            return Vec::new();
         }
         let (line, rest) = match self.rest.iter().position(|&c| c == b'\n') {
             Some(i) => self.rest.split_at(i + 1),
@@ -61,61 +146,73 @@ impl<'a> Reader<'a> {
         };
         self.rest = rest;
         let mut line = line.to_vec();
+        if line.last() != Some(&b'\n') && line.last() == Some(&b'\r') {
+            line.pop();
+        }
         let n = line.len();
         if n >= 2 && line[n - 2] == b'\r' && line[n - 1] == b'\n' {
             line.truncate(n - 2);
             line.push(b'\n');
-        } else if rest.is_empty() && line.last() == Some(&b'\r') {
-            line.pop();
         }
-        Some(line)
-    }
-
-    fn trim_start(&self, line: &[u8]) -> usize {
-        if !self.trim_leading_space {
-            return 0;
-        }
-        let s = String::from_utf8_lossy(line);
-        // Map back to bytes: count the bytes of the leading space runes.
-        let mut i = 0;
-        for c in s.chars() {
-            if !is_space(c) {
-                return i;
-            }
-            i += c.len_utf8();
-        }
-        line.len()
+        line
     }
 
     /// Go's `Read`.
     pub fn read(&mut self) -> Read {
         // Empty lines are skipped.
         let mut line = loop {
-            match self.read_line() {
-                None => return Read::End,
-                Some(l) if l.len() == length_nl(&l) => continue,
-                Some(l) => break l,
+            let l = self.read_line();
+            if l.is_empty() {
+                return Read::End;
+            }
+            if l.len() != length_nl(&l) {
+                break l;
             }
         };
+        let rec_line = self.num_line;
+        let mut pos_line = self.num_line;
+        let mut col = 1usize;
         let mut fields: Vec<String> = Vec::new();
-        let mut pos = 0usize;
+        let mut at = 0usize;
+        let mut err: Option<ParseError> = None;
+        let fail = |line, column, kind| ParseError {
+            start_line: rec_line,
+            line,
+            column,
+            kind,
+        };
         'field: loop {
-            pos += self.trim_start(&line[pos..]);
-            let cur = &line[pos..];
+            if self.trim_leading_space {
+                let cur = line.get(at..).unwrap_or(&[]);
+                let i = match leading_space(cur) {
+                    Some(i) => i,
+                    None => {
+                        col -= length_nl(cur);
+                        cur.len()
+                    }
+                };
+                at += i;
+                col += i;
+            }
+            let cur = line.get(at..).unwrap_or(&[]);
             if cur.first() != Some(&b'"') {
                 // A field without quotes.
-                let i = cur.iter().position(|&c| c == b',');
+                let i = cur.iter().position(|&c| c == self.comma);
                 let field = match i {
-                    Some(i) => &cur[..i],
-                    None => &cur[..cur.len() - length_nl(cur)],
+                    Some(i) => cur.get(..i).unwrap_or(&[]),
+                    None => cur.get(..cur.len() - length_nl(cur)).unwrap_or(&[]),
                 };
-                if !self.lazy_quotes && field.contains(&b'"') {
-                    return Read::Broken;
+                if !self.lazy_quotes {
+                    if let Some(j) = field.iter().position(|&c| c == b'"') {
+                        err = Some(fail(self.num_line, col + j, ErrorKind::BareQuote));
+                        break 'field;
+                    }
                 }
-                fields.push(String::from_utf8_lossy(field).into_owned());
+                fields.push(text(field));
                 match i {
                     Some(i) => {
-                        pos += i + 1;
+                        at += i + 1;
+                        col += i + 1;
                         continue 'field;
                     }
                     None => break 'field,
@@ -123,55 +220,136 @@ impl<'a> Reader<'a> {
             }
             // A quoted field.
             let mut buf: Vec<u8> = Vec::new();
-            pos += 1;
+            at += 1;
+            col += 1;
             loop {
-                let cur = &line[pos..];
+                let cur = line.get(at..).unwrap_or(&[]);
                 if let Some(i) = cur.iter().position(|&c| c == b'"') {
-                    buf.extend_from_slice(&cur[..i]);
-                    pos += i + 1;
-                    let after = &line[pos..];
+                    buf.extend_from_slice(cur.get(..i).unwrap_or(&[]));
+                    at += i + 1;
+                    col += i + 1;
+                    let after = line.get(at..).unwrap_or(&[]);
                     match after.first() {
                         Some(b'"') => {
                             buf.push(b'"');
-                            pos += 1;
+                            at += 1;
+                            col += 1;
                         }
-                        Some(b',') => {
-                            pos += 1;
-                            fields.push(String::from_utf8_lossy(&buf).into_owned());
+                        Some(&c) if c == self.comma => {
+                            at += 1;
+                            col += 1;
+                            fields.push(text(&buf));
                             continue 'field;
                         }
                         _ if length_nl(after) == after.len() => {
-                            fields.push(String::from_utf8_lossy(&buf).into_owned());
+                            fields.push(text(&buf));
                             break 'field;
                         }
                         _ if self.lazy_quotes => buf.push(b'"'),
-                        _ => return Read::Broken,
+                        _ => {
+                            err = Some(fail(self.num_line, col - 1, ErrorKind::Quote));
+                            break 'field;
+                        }
                     }
                 } else if !cur.is_empty() {
                     buf.extend_from_slice(cur);
-                    match self.read_line() {
-                        Some(l) => {
-                            line = l;
-                            pos = 0;
-                        }
-                        None if self.lazy_quotes => {
-                            // The end inside quotes: what came is the field.
-                            fields.push(String::from_utf8_lossy(&buf).into_owned());
-                            break 'field;
-                        }
-                        // Go's ErrQuote: the quotes never closed.
-                        None => return Read::Broken,
+                    col += cur.len();
+                    line = self.read_line();
+                    at = 0;
+                    if !line.is_empty() {
+                        pos_line += 1;
+                        col = 1;
                     }
-                } else if self.lazy_quotes {
-                    fields.push(String::from_utf8_lossy(&buf).into_owned());
-                    break 'field;
                 } else {
-                    return Read::Broken;
+                    // The end inside quotes.
+                    if !self.lazy_quotes {
+                        err = Some(fail(pos_line, col, ErrorKind::Quote));
+                        break 'field;
+                    }
+                    fields.push(text(&buf));
+                    break 'field;
                 }
             }
         }
-        Read::Record(fields)
+        if self.fields_per_record > 0 {
+            if err.is_none() && i64::try_from(fields.len()).ok() != Some(self.fields_per_record) {
+                err = Some(ParseError {
+                    start_line: rec_line,
+                    line: rec_line,
+                    column: 1,
+                    kind: ErrorKind::FieldCount,
+                });
+            }
+        } else if self.fields_per_record == 0 {
+            self.fields_per_record = i64::try_from(fields.len()).unwrap_or(i64::MAX);
+        }
+        match err {
+            Some(e) => Read::Broken(e),
+            None => Read::Record(fields),
+        }
     }
+
+    /// Go's `ReadAll`: every record, or the first error.
+    pub fn read_all(&mut self) -> Result<Vec<Vec<String>>, ParseError> {
+        let mut out = Vec::new();
+        loop {
+            match self.read() {
+                Read::Record(r) => out.push(r),
+                Read::Broken(e) => return Err(e),
+                Read::End => return Ok(out),
+            }
+        }
+    }
+}
+
+/// Go's `fieldNeedsQuotes`.
+fn needs_quotes(field: &str) -> bool {
+    if field.is_empty() {
+        return false;
+    }
+    if field == "\\." {
+        return true;
+    }
+    if field
+        .bytes()
+        .any(|c| matches!(c, b'\n' | b'\r' | b'"' | b','))
+    {
+        return true;
+    }
+    field.chars().next().is_some_and(char::is_whitespace)
+}
+
+/// Go's `csv.Writer.Write`: one record, ending in \n.
+pub fn write_record(out: &mut String, record: &[String]) {
+    for (n, field) in record.iter().enumerate() {
+        if n > 0 {
+            out.push(',');
+        }
+        if !needs_quotes(field) {
+            out.push_str(field);
+            continue;
+        }
+        out.push('"');
+        for c in field.chars() {
+            if c == '"' {
+                out.push_str("\"\"");
+            } else {
+                out.push(c);
+            }
+        }
+        out.push('"');
+    }
+    out.push('\n');
+}
+
+/// A header and rows as Go's csv.Writer writes them.
+pub fn write_all(header: &[String], rows: &[Vec<String>]) -> String {
+    let mut out = String::new();
+    write_record(&mut out, header);
+    for r in rows {
+        write_record(&mut out, r);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -195,6 +373,13 @@ mod tests {
         Read::Record(v.iter().map(|s| (*s).to_owned()).collect())
     }
 
+    fn broken(r: &Read) -> String {
+        match r {
+            Read::Broken(e) => e.to_string(),
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[test]
     fn reads_as_go_reads() {
         assert_eq!(
@@ -205,13 +390,38 @@ mod tests {
                 rec(&["last"])
             ]
         );
+        let r = all("a\"b,c\nok\n\"multi\nline\",z\n");
         assert_eq!(
-            all("a\"b,c\nok\n\"multi\nline\",z\n"),
-            vec![Read::Broken, rec(&["ok"]), rec(&["multi\nline", "z"])]
+            broken(&r[0]),
+            "parse error on line 1, column 2: bare \" in non-quoted-field"
         );
+        assert_eq!(&r[1..], &[rec(&["ok"]), rec(&["multi\nline", "z"])]);
         assert_eq!(all("a,\n"), vec![rec(&["a", ""])]);
         // Quotes that never close break the last record.
-        assert_eq!(all("a\n\"open\n"), vec![rec(&["a"]), Read::Broken]);
-        assert_eq!(all("a\n\"open"), vec![rec(&["a"]), Read::Broken]);
+        let r = all("a\n\"open\n");
+        assert_eq!(
+            broken(&r[1]),
+            "parse error on line 2, column 7: extraneous or missing \" in quoted-field"
+        );
+        let r = all("a\n\"x\ny\"z\n");
+        assert_eq!(
+            broken(&r[1]),
+            "record on line 2; parse error on line 3, column 2: extraneous or missing \" in quoted-field"
+        );
+        let mut r = Reader::new(b"a,b\n1\n");
+        r.fields_per_record = 0;
+        r.read();
+        assert_eq!(
+            broken(&r.read()),
+            "record on line 2: wrong number of fields"
+        );
+    }
+
+    #[test]
+    fn writes_as_go_writes() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+        let mut out = String::new();
+        write_record(&mut out, &s(&["a", "", " b", "c,d", "e\"f", "\\.", "g\nh"]));
+        assert_eq!(out, "a,,\" b\",\"c,d\",\"e\"\"f\",\"\\.\",\"g\nh\"\n");
     }
 }

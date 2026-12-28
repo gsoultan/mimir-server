@@ -117,7 +117,7 @@ fn read_records(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), Refused> {
     r.trim_leading_space = true;
     let header = match r.read() {
         csv::Read::End => return Err(Refused::Bad("the table is empty".to_owned())),
-        csv::Read::Broken => return Err(Refused::Unread),
+        csv::Read::Broken(_) => return Err(Refused::Unread),
         csv::Read::Record(h) => h
             .into_iter()
             .map(|c| c.trim_start_matches('\u{feff}').trim().to_owned())
@@ -127,7 +127,7 @@ fn read_records(b: &[u8]) -> Result<(Vec<String>, Vec<Vec<String>>), Refused> {
     loop {
         match r.read() {
             csv::Read::End => return Ok((header, rows)),
-            csv::Read::Broken => return Err(Refused::Unread),
+            csv::Read::Broken(_) => return Err(Refused::Unread),
             csv::Read::Record(row) => rows.push(row),
         }
     }
