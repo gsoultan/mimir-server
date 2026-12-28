@@ -33,6 +33,8 @@ usage: mimir-server-rs [flags]
                         the key the Go server seals stored secrets with, when it isn't the
                         data folder's ($MIMIR_SECRET_KEY_FILE); $MIMIR_SECRET_KEY, the key
                         itself, comes first
+  --allow-private-webhooks
+                        let webhooks point at local and private addresses (for development)
   --help                show this
 ";
 
@@ -56,6 +58,8 @@ pub struct Config {
     pub data: String,
     /// The file holding the key stored secrets are sealed with, if set.
     pub secret_key_file: Option<String>,
+    /// Whether webhooks may point at local and private addresses.
+    pub allow_private_webhooks: bool,
 }
 
 /// Why the settings could not be read.
@@ -97,6 +101,7 @@ impl Config {
         let mut trusted_proxies = None;
         let mut data = None;
         let mut secret_key_file = None;
+        let mut allow_private_webhooks = false;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             // Go's flag package takes -flag and --flag, and -flag=value.
@@ -108,6 +113,15 @@ impl Config {
                 Some((name, value)) => (name, Some(value.to_owned())),
                 None => (flag, None),
             };
+            // A switch, as Go's boolean flags: bare, or =true / =false.
+            if name == "allow-private-webhooks" {
+                allow_private_webhooks = match inline.as_deref() {
+                    None | Some("true" | "1" | "t" | "T" | "TRUE" | "True") => true,
+                    Some("false" | "0" | "f" | "F" | "FALSE" | "False") => false,
+                    Some(_) => return Err(Error::Unknown(arg)),
+                };
+                continue;
+            }
             let slot = match name {
                 "h" | "help" => return Err(Error::Help),
                 "addr" => &mut addr,
@@ -157,6 +171,7 @@ impl Config {
             trusted_proxies,
             data,
             secret_key_file,
+            allow_private_webhooks,
         })
     }
 }
@@ -191,6 +206,7 @@ mod tests {
                 trusted_proxies: String::new(),
                 data: "./data".into(),
                 secret_key_file: None,
+                allow_private_webhooks: false,
             })
         );
     }
@@ -219,6 +235,7 @@ mod tests {
                 trusted_proxies: "10.0.0.0/8".into(),
                 data: "./data".into(),
                 secret_key_file: Some("/etc/mimir/key".into()),
+                allow_private_webhooks: false,
             })
         );
         let cfg = Config::parse(args(&["--database-url=postgres://flag/db"]), env);
@@ -233,6 +250,7 @@ mod tests {
                 trusted_proxies: "10.0.0.0/8".into(),
                 data: "./data".into(),
                 secret_key_file: Some("/etc/mimir/key".into()),
+                allow_private_webhooks: false,
             })
         );
     }
@@ -252,5 +270,24 @@ mod tests {
             Err(Error::Unknown("stray".into()))
         );
         assert_eq!(Config::parse(args(&["-help"]), |_| None), Err(Error::Help));
+    }
+
+    #[test]
+    fn switches_as_go_reads_them() {
+        let on = |list: &[&str]| {
+            Config::parse(args(list), |_| None).map(|c| (c.allow_private_webhooks, c.addr))
+        };
+        assert_eq!(
+            on(&["--allow-private-webhooks", "--addr", ":1"]),
+            Ok((true, "0.0.0.0:1".into()))
+        );
+        assert_eq!(
+            on(&["-allow-private-webhooks=false"]),
+            Ok((false, "0.0.0.0:8080".into()))
+        );
+        assert_eq!(
+            on(&["-allow-private-webhooks=maybe"]),
+            Err(Error::Unknown("-allow-private-webhooks=maybe".into()))
+        );
     }
 }

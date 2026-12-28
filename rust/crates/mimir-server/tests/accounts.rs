@@ -32,6 +32,7 @@ use mimir_server::health;
 use mimir_server::proxies::Proxies;
 use mimir_server::secret::SecretBox;
 use mimir_server::ui::Ui;
+use mimir_server::webhooks::{self, service::Webhooks};
 use mimir_server::{password, totp};
 use mimir_store as tables;
 use stormbreaker::driver::postgres::PgDb;
@@ -70,9 +71,17 @@ fn server(url: String) -> Running {
             let db = Database::new(Some(url));
             let proxies = Rc::new(Proxies::parse("").unwrap());
             let guard = Guard::new(db.clone(), proxies.clone());
-            let accounts =
-                Accounts::new(db.clone(), db.clone(), Some(SecretBox::new(&KEY))).services(&guard);
-            let served = accounts.paths();
+            let accounts = Accounts::new(db.clone(), db.clone(), Some(SecretBox::new(&KEY)));
+            let hooks = Webhooks::new(
+                db.clone(),
+                accounts.recorder(),
+                Some(SecretBox::new(&KEY)),
+                false,
+            )
+            .service(&guard);
+            let accounts = accounts.services(&guard);
+            let mut served = accounts.paths();
+            served.extend(webhooks::service::paths(&hooks));
             let local = Routes::new()
                 .add_service(accounts.auth)
                 .add_service(accounts.users)
@@ -80,6 +89,7 @@ fn server(url: String) -> Running {
                 .add_service(accounts.audit)
                 .add_service(accounts.teams)
                 .add_service(accounts.settings)
+                .add_service(hooks)
                 .fallback(health::router(db, None));
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
             serve_on(listener, front, Config::default(), Some(handle))
@@ -432,7 +442,7 @@ fn accounts_answer_as_go_does() {
     }
 
     // A call not served here answers 404 with no server behind.
-    let (status, _) = call(a, "UserService/DeleteUser", "{}", &as_owner);
+    let (status, _) = call(a, "ModelService/DeleteModel", "{}", &as_owner);
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Clean up: the users' sessions and keys go with them.
@@ -1112,6 +1122,481 @@ fn user_and_team_writes_as_go_does() {
         );
     }
 
+    tables::User::query()
+        .filter(tables::User::TEAM_ID.eq(Some(home.id.clone())))
+        .delete(&db)
+        .unwrap();
+    tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .delete(&db)
+        .unwrap();
+    home.delete(&db).unwrap();
+}
+
+#[test]
+fn webhooks_as_go_keeps_them() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("Hooks {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let mut other = tables::Team {
+        id: id(),
+        name: format!("Other {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    other.insert(&db).unwrap();
+    let owner = user(&db, &home.id, &format!("own-{suffix}@example.com"), 4, "");
+    let ed = user(&db, &home.id, &format!("ed-{suffix}@example.com"), 2, "");
+    let stranger = user(&db, &other.id, &format!("str-{suffix}@example.com"), 4, "");
+    let (_, owner_cookie) = session(&db, &owner);
+    let (_, ed_cookie) = session(&db, &ed);
+    let (_, stranger_cookie) = session(&db, &stranger);
+
+    let rust = server(url);
+    let a = rust.addr;
+    let as_owner = [("cookie", owner_cookie.as_str()), ("user-agent", CHROME)];
+    let as_ed = [("cookie", ed_cookie.as_str()), ("user-agent", CHROME)];
+    let as_stranger = [("cookie", stranger_cookie.as_str()), ("user-agent", CHROME)];
+
+    // Editors don't manage webhooks.
+    let (status, _) = call(a, "WebhookService/ListWebhooks", "{}", &as_ed);
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Addresses and events are checked with Go's words.
+    for (body, want) in [
+        (
+            r#"{"name":"x","url":"example.com/hook"}"#,
+            "Enter a full address, like https://example.com/hook.",
+        ),
+        (
+            r#"{"name":"x","url":"http://example.com/hook"}"#,
+            "Use an https:// address, so the data stays private on the way.",
+        ),
+        (
+            r#"{"name":"x","url":"ftp://example.com/hook"}"#,
+            "The address must start with https://.",
+        ),
+        (
+            r#"{"name":"x","url":"https://u:p@example.com/hook"}"#,
+            "Don't put a username or password in the address.",
+        ),
+        (
+            r#"{"name":"x","url":"https://10.0.0.1/hook"}"#,
+            "That address points inside this network, which webhooks can't reach.",
+        ),
+        (
+            r#"{"name":"x","url":"https://example.com/hook","events":["nope"]}"#,
+            r#"Unknown event \"nope\"."#,
+        ),
+    ] {
+        let (status, got) = call(a, "WebhookService/CreateWebhook", body, &as_owner);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {got}");
+        assert!(got.contains(want), "{body}: {got}");
+    }
+
+    // Made: shown once with its secret, events kept once each.
+    let (status, body) = call(
+        a,
+        "WebhookService/CreateWebhook",
+        r#"{"name":" CRM ","url":" https://example.com/hook ","events":["user.created","user.created","user.deleted"]}"#,
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""secret":"whsec_"#), "{body}");
+    assert!(body.contains(r#""name":"CRM""#), "{body}");
+    assert!(
+        body.contains(r#""url":"https://example.com/hook""#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#""events":["user.created","user.deleted"]"#),
+        "{body}"
+    );
+    let hook = field(&body, "id").to_owned();
+    let secret = field(&body, "secret").to_owned();
+    let row = tables::Webhook::query()
+        .filter(tables::Webhook::ID.eq(hook.clone()))
+        .first(&db)
+        .unwrap()
+        .unwrap();
+    assert!(row.secret.starts_with("enc:v1:"), "{}", row.secret);
+    let opened = SecretBox::new(&KEY)
+        .open(&row.secret, &format!("webhooks.secret:{hook}"))
+        .unwrap();
+    assert_eq!(opened, secret);
+    assert_eq!(row.team_id.as_deref(), Some(home.id.as_str()));
+    assert!(row.enabled);
+
+    // Another team doesn't see it.
+    let (status, body) = call(a, "WebhookService/ListWebhooks", "{}", &as_stranger);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains(&hook), "{body}");
+    let (status, body) = call(
+        a,
+        "WebhookService/SendTestEvent",
+        &format!(r#"{{"id":"{hook}"}}"#),
+        &as_stranger,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("No such webhook."), "{body}");
+
+    // A test event waits in the outbox for the Go server to send it.
+    let (status, body) = call(
+        a,
+        "WebhookService/SendTestEvent",
+        &format!(r#"{{"id":"{hook}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(r#""status":"DELIVERY_STATUS_PENDING""#),
+        "{body}"
+    );
+    let first = field(&body, "id").to_owned();
+    let d = tables::Delivery::query()
+        .filter(tables::Delivery::ID.eq(first.clone()))
+        .first(&db)
+        .unwrap()
+        .unwrap();
+    assert_eq!(d.event_type, "test");
+    assert_eq!(d.status, 1);
+    assert_eq!(d.next_attempt, Some(d.create_time));
+    let want = format!(r#"{{"id":"{}","type":"test","time":""#, d.event_id);
+    assert!(d.payload.starts_with(&want), "{}", d.payload);
+    assert!(
+        d.payload.ends_with(&format!(
+            r#"","data":{{"message":"This is a test from mimir.","sent_by":"own-{suffix}@example.com"}}}}"#
+        )),
+        "{}",
+        d.payload
+    );
+
+    // Sent again: a new delivery of the same event.
+    let (status, body) = call(
+        a,
+        "WebhookService/Redeliver",
+        &format!(r#"{{"id":"{first}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let second = field(&body, "id").to_owned();
+    assert_ne!(second, first);
+    assert!(body.contains(&d.event_id), "{body}");
+    let (status, body) = call(
+        a,
+        "WebhookService/Redeliver",
+        &format!(r#"{{"id":"{first}"}}"#),
+        &as_stranger,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("No such delivery."), "{body}");
+
+    // Newest first, a page at a time.
+    let (status, body) = call(
+        a,
+        "WebhookService/ListDeliveries",
+        &format!(r#"{{"webhookId":"{hook}","pageSize":1}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&second) && !body.contains(&first), "{body}");
+    assert!(
+        body.contains(&format!(r#""nextPageToken":"{second}""#)),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "WebhookService/ListDeliveries",
+        &format!(r#"{{"webhookId":"{hook}","pageSize":1,"pageToken":"{second}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(&first) && !body.contains("nextPageToken"),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "WebhookService/ListDeliveries",
+        &format!(r#"{{"webhookId":"{hook}","pageToken":"nope"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("That page token isn't valid."), "{body}");
+
+    // The list has every event type and each webhook's last delivery.
+    let (status, body) = call(a, "WebhookService/ListWebhooks", "{}", &as_owner);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""eventTypes":["#), "{body}");
+    assert!(
+        body.contains(&format!(r#""lastDelivery":{{"id":"{second}""#)),
+        "{body}"
+    );
+
+    // Changed and turned off.
+    let (status, body) = call(
+        a,
+        "WebhookService/UpdateWebhook",
+        &format!(
+            r#"{{"id":"{hook}","name":"CRM 2","url":"https://example.org/h","events":[],"enabled":false}}"#
+        ),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""name":"CRM 2""#), "{body}");
+    assert!(!body.contains(r#""enabled":true"#), "{body}");
+
+    // Deleted with its deliveries.
+    let (status, body) = call(
+        a,
+        "WebhookService/DeleteWebhook",
+        &format!(r#"{{"id":"{hook}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let left = tables::Delivery::query()
+        .filter(tables::Delivery::WEBHOOK_ID.eq(hook.clone()))
+        .count(&db)
+        .unwrap();
+    assert_eq!(left, 0);
+    let (status, _) = call(
+        a,
+        "WebhookService/DeleteWebhook",
+        &format!(r#"{{"id":"{hook}"}}"#),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let events = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .all(&db)
+        .unwrap();
+    let got: Vec<(String, String, String)> = events
+        .iter()
+        .map(|e| (e.action.clone(), e.target.clone(), e.detail.clone()))
+        .collect();
+    for want in [
+        ("webhook.create", "CRM", "https://example.com/hook"),
+        ("webhook.update", "CRM 2", "https://example.org/h, disabled"),
+        ("webhook.delete", "CRM 2", ""),
+    ] {
+        assert!(
+            got.iter()
+                .any(|g| (g.0.as_str(), g.1.as_str(), g.2.as_str()) == want),
+            "no {want:?} in {got:?}"
+        );
+    }
+
+    for t in [&home.id, &other.id] {
+        tables::User::query()
+            .filter(tables::User::TEAM_ID.eq(Some(t.clone())))
+            .delete(&db)
+            .unwrap();
+        tables::AuditEvent::query()
+            .filter(tables::AuditEvent::TEAM_ID.eq(Some(t.clone())))
+            .delete(&db)
+            .unwrap();
+    }
+    home.delete(&db).unwrap();
+    other.delete(&db).unwrap();
+}
+
+#[test]
+fn users_come_and_go_as_go_tells_of_it() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("People {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let owner = user(&db, &home.id, &format!("own-{suffix}@example.com"), 4, "");
+    let admin = user(&db, &home.id, &format!("adm-{suffix}@example.com"), 3, "");
+    let (_, owner_cookie) = session(&db, &owner);
+    let (_, admin_cookie) = session(&db, &admin);
+    let rust = server(url);
+    let a = rust.addr;
+    let as_owner = [("cookie", owner_cookie.as_str()), ("user-agent", CHROME)];
+    let as_admin = [("cookie", admin_cookie.as_str()), ("user-agent", CHROME)];
+
+    // A webhook that hears about people.
+    let (status, body) = call(
+        a,
+        "WebhookService/CreateWebhook",
+        r#"{"name":"HR","url":"https://example.com/hr","events":["user.created","user.deleted"]}"#,
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let hook = field(&body, "id").to_owned();
+
+    for (email, want) in [
+        (
+            "Bob <bob@example.com>",
+            "That doesn't look like an email address.",
+        ),
+        ("bob", "That doesn't look like an email address."),
+    ] {
+        let (status, body) = call(
+            a,
+            "UserService/CreateUser",
+            &format!(
+                r#"{{"email":"{email}","name":"Bob","password":"correct horse battery","access":{{"role":"ROLE_EDITOR"}}}}"#
+            ),
+            &as_admin,
+        );
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains(want), "{body}");
+    }
+    let (status, body) = call(
+        a,
+        "UserService/CreateUser",
+        &format!(
+            r#"{{"email":"bob-{suffix}@example.com","name":"Bob","password":"short","access":{{"role":"ROLE_EDITOR"}}}}"#
+        ),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("Passwords need at least"), "{body}");
+
+    // Made, with the address as Go keeps it.
+    let bob = format!("bob-{suffix}@example.com");
+    let (status, body) = call(
+        a,
+        "UserService/CreateUser",
+        &format!(
+            r#"{{"email":"  BOB-{}@Example.com ","name":" Bob ","password":"correct horse battery","access":{{"role":"ROLE_EDITOR"}}}}"#,
+            suffix.to_uppercase()
+        ),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!(r#""email":"{bob}""#)), "{body}");
+    assert!(body.contains(r#""name":"Bob""#), "{body}");
+    let bob_id = field(&body, "id").to_owned();
+    let row = tables::User::query()
+        .filter(tables::User::ID.eq(bob_id.clone()))
+        .first(&db)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.team_id.as_deref(), Some(home.id.as_str()));
+    assert_eq!(row.role, 2);
+    assert!(
+        row.password_hash.starts_with("$argon2id$"),
+        "{}",
+        row.password_hash
+    );
+    let (status, body) = call(
+        a,
+        "UserService/CreateUser",
+        &format!(
+            r#"{{"email":"{bob}","name":"Bob 2","password":"correct horse battery","access":{{"role":"ROLE_VIEWER"}}}}"#
+        ),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.contains("Someone already has that email address."),
+        "{body}"
+    );
+
+    // Admins can't remove owners; nobody removes themselves.
+    let (status, _) = call(
+        a,
+        "UserService/DeleteUser",
+        &format!(r#"{{"id":"{}"}}"#, owner.id),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = call(
+        a,
+        "UserService/DeleteUser",
+        &format!(r#"{{"id":"{}"}}"#, owner.id),
+        &as_owner,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("You can't delete yourself. Ask another owner."),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "UserService/DeleteUser",
+        &format!(r#"{{"id":"{bob_id}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(tables::User::query()
+        .filter(tables::User::ID.eq(bob_id.clone()))
+        .first(&db)
+        .unwrap()
+        .is_none());
+    let (status, body) = call(
+        a,
+        "UserService/DeleteUser",
+        &format!(r#"{{"id":"{bob_id}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("No such user."), "{body}");
+
+    // Both told to the webhook, for the Go server to send.
+    let ds = tables::Delivery::query()
+        .filter(tables::Delivery::WEBHOOK_ID.eq(hook.clone()))
+        .order_by(tables::Delivery::ID.asc())
+        .all(&db)
+        .unwrap();
+    let types: Vec<&str> = ds.iter().map(|d| d.event_type.as_str()).collect();
+    assert_eq!(types, ["user.created", "user.deleted"]);
+    let actor = format!("adm-{suffix}@example.com");
+    for d in &ds {
+        assert_eq!(d.status, 1);
+        assert!(
+            d.payload.ends_with(&format!(
+                r#"","data":{{"actor":"{actor}","user":{{"email":"{bob}","id":"{bob_id}","name":"Bob"}}}}}}"#
+            )),
+            "{}",
+            d.payload
+        );
+    }
+
+    let actions: Vec<(String, String, String)> = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .all(&db)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.action, e.target, e.detail))
+        .collect();
+    for want in [
+        ("user.create", bob.as_str(), "editor, 0 models"),
+        ("user.delete", bob.as_str(), ""),
+    ] {
+        assert!(
+            actions
+                .iter()
+                .any(|g| (g.0.as_str(), g.1.as_str(), g.2.as_str()) == want),
+            "no {want:?} in {actions:?}"
+        );
+    }
+
+    tables::Webhook::query()
+        .filter(tables::Webhook::ID.eq(hook))
+        .delete(&db)
+        .unwrap();
     tables::User::query()
         .filter(tables::User::TEAM_ID.eq(Some(home.id.clone())))
         .delete(&db)

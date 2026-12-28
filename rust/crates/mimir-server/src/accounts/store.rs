@@ -697,6 +697,79 @@ pub async fn update_user(
     user(db, id).await
 }
 
+/// What adding a user came to.
+pub enum UserWrite {
+    Done(Box<User>),
+    /// Someone already signs in with that address.
+    EmailTaken,
+}
+
+/// Adds a user and their model grants in one transaction. Go's
+/// `Store.CreateUser`.
+pub async fn create_user(
+    db: &AsyncPgDb,
+    email: &str,
+    name: &str,
+    password_hash: &str,
+    access: &Access,
+    team: &str,
+) -> Result<UserWrite, Error> {
+    let access = normalize(access.clone());
+    let id = new_id();
+    let tx = db.begin().await.map_err(db_err("begin"))?;
+    let mut row = tables::User {
+        id: id.clone(),
+        email: email.to_owned(),
+        name: name.to_owned(),
+        password_hash: password_hash.to_owned(),
+        role: access.role,
+        all_models: access.all_models,
+        disabled: false,
+        create_time: now(),
+        last_sign_in: None,
+        totp_secret: String::new(),
+        totp_pending: String::new(),
+        totp_last_step: 0,
+        team_id: Some(team.to_owned()),
+    };
+    match row.insert_async(&tx).await {
+        Ok(_) => {}
+        Err(e) if is_unique(&e) => {
+            tx.rollback().await.map_err(db_err("rollback"))?;
+            return Ok(UserWrite::EmailTaken);
+        }
+        Err(e) => {
+            let _ = tx.rollback().await;
+            return Err(internal("insert user", e));
+        }
+    }
+    for m in &access.model_ids {
+        tables::UserModel {
+            user_id: id.clone(),
+            model_id: m.clone(),
+        }
+        .insert_async(&tx)
+        .await
+        .map_err(db_err("grant model"))?;
+    }
+    tx.commit().await.map_err(db_err("commit"))?;
+    user(db, &id)
+        .await?
+        .map(|u| UserWrite::Done(Box::new(u)))
+        .ok_or_else(|| internal("create user", "gone at once"))
+}
+
+/// Removes a user; their sessions, keys and grants go with them through
+/// the schema.
+pub async fn delete_user(db: &AsyncPgDb, id: &str) -> Result<(), Error> {
+    tables::User::query()
+        .filter(tables::User::ID.eq(id.to_owned()))
+        .delete_async(db)
+        .await
+        .map_err(db_err("delete user"))?;
+    Ok(())
+}
+
 /// Signs a user out everywhere.
 pub async fn end_sessions(db: &AsyncPgDb, user_id: &str) -> Result<(), Error> {
     tables::Session::query()

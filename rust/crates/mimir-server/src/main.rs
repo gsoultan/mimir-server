@@ -12,7 +12,8 @@
 
 use mimir_server::accounts::service::Accounts;
 use mimir_server::auth::Guard;
-use mimir_server::{config, db, front, health, proxies, secret, ui, upstream};
+use mimir_server::webhooks::service::Webhooks;
+use mimir_server::{config, db, front, health, proxies, secret, ui, upstream, webhooks};
 
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -91,6 +92,7 @@ fn main() -> ExitCode {
     let log_database_url = cfg.log_database_url.or_else(|| database_url.clone());
     let upstream_url = cfg.upstream;
     let web_dir = cfg.web_dir;
+    let allow_private_webhooks = cfg.allow_private_webhooks;
     let result = server.serve(|_core| {
         // Each core keeps its own pool and its own connection to the Go
         // server: a kinetio connection stays on the core that opened it.
@@ -101,8 +103,17 @@ fn main() -> ExitCode {
             .as_deref()
             .map(|url| upstream::Upstream::new(url, proxies.clone()));
         let guard = Guard::new(db.clone(), proxies.clone());
-        let accounts = Accounts::new(db.clone(), log, secrets.clone()).services(&guard);
-        let served = accounts.paths();
+        let accounts = Accounts::new(db.clone(), log, secrets.clone());
+        let hooks = Webhooks::new(
+            db.clone(),
+            accounts.recorder(),
+            secrets.clone(),
+            allow_private_webhooks,
+        )
+        .service(&guard);
+        let accounts = accounts.services(&guard);
+        let mut served = accounts.paths();
+        served.extend(webhooks::service::paths(&hooks));
         let local = Routes::new()
             .add_service(health.clone())
             .add_service(accounts.auth)
@@ -111,6 +122,7 @@ fn main() -> ExitCode {
             .add_service(accounts.audit)
             .add_service(accounts.teams)
             .add_service(accounts.settings)
+            .add_service(hooks)
             .fallback(health::router(db, upstream.clone()));
         front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies).serving(served)
     });

@@ -19,3 +19,4 @@ pub mod secret;
 pub mod totp;
 pub mod ui;
 pub mod upstream;
+pub mod webhooks;

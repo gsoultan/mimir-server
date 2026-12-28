@@ -68,11 +68,12 @@ working.
    `ListUsers`, `ListApiKeys`, `ListTeams` and `ListAuditEvents`; and
    `SignIn`, `SignOut`, `ChangePassword`, `RevokeSessions`, the two-step
    calls (`StartTwoFactor`, `EnableTwoFactor`, `VerifySecondFactor`,
-   `DisableTwoFactor`), `CreateApiKey`, `RevokeApiKey`, `UpdateUser`,
-   `CreateTeam`, `UpdateTeam`, `DeleteTeam` and, of `SettingsService`, the
-   two-step policy (`UpdateSecurity`).
-5. **Data.** Datasets, saved connections (external databases through dbio's
-   drivers), templates, webhooks, documents and media.
+   `DisableTwoFactor`), `CreateApiKey`, `RevokeApiKey`, `CreateUser`,
+   `UpdateUser`, `DeleteUser`, `CreateTeam`, `UpdateTeam`, `DeleteTeam` and,
+   of `SettingsService`, the two-step policy (`UpdateSecurity`).
+5. **Data** (in progress). Datasets, saved connections (external databases
+   through dbio's drivers), templates, webhooks, documents and media.
+   Served here so far: every `WebhookService` call; see "Webhooks" below.
 6. **Models and predictions.** `ModelService` and `PredictService`, on mimir's
    Rust engine. Waits on the ferrostat switch reaching the model types
    mimir-server serves.
@@ -168,9 +169,13 @@ disabling oneself, the last owner, moves between teams, two-step reset,
 a new password, a team still in use) with the same answers and the same
 audit events. So was `UpdateSecurity`.
 
+`CreateUser` and `DeleteUser` moved with webhooks (stage 5), since both
+send one; see "Webhooks". Checked the same way: addresses Go's
+`mail.ParseAddress` refuses or rewrites, short passwords, roles above the
+caller's, a taken address, who may delete whom, oneself and the last owner.
+
 What stays with the Go server, and why:
 
-- `CreateUser` and `DeleteUser` send webhooks, which move in stage 5.
 - First-run setup (`GetSetupState`, `CheckDatabase`, `Setup`) writes the
   Go server's configuration file and brings its database up while it
   runs; it moves with the switch in stage 8.
@@ -196,8 +201,9 @@ What the writes need to know:
   budget.
 - The Go server keeps an API key it has checked for 2 seconds, so a key
   revoked here still works there for up to 2 seconds.
-- `CreateUser` and `DeleteUser` stay with the Go server until webhooks move
-  (stage 5): both send one.
+- Which permission each call needs is the Go server's table
+  (`auth.Required`), copied whole into `auth.rs`; a test reads the Go file
+  and fails when the two differ.
 
 Where they differ from the Go server for now:
 
@@ -208,6 +214,32 @@ Where they differ from the Go server for now:
 - The audit log's own database comes from `--log-database-url` (or
   `$MIMIR_LOG_DATABASE_URL`) only, not from the Go server's configuration
   file.
+
+### Webhooks
+
+All of `WebhookService` is served here: the webhooks themselves, their
+deliveries, a test event and sending one again. `CreateUser` and
+`DeleteUser` queue `user.created` and `user.deleted` here too.
+
+- Deliveries go through the database, as in Go: a call adds a pending row
+  to `deliveries`, and the Go server's dispatcher sends it, signs it and
+  retries it. Only one dispatcher runs, so nothing is sent twice; it moves
+  to Rust with the switch in stage 8.
+- The Go server's dispatcher looks for due deliveries every 5 seconds, and
+  starts at once only for what it queued itself. So an event queued here
+  goes out within 5 seconds rather than straight away.
+- Payloads are written byte for byte as Go's `encoding/json` writes them
+  (keys sorted, `<`, `>` and `&` escaped), so a receiver can't tell which
+  server queued an event.
+- Secrets are sealed with the same key and context as in Go
+  (`webhooks.secret:<id>`), so the Go dispatcher signs with them.
+- Addresses are checked as Go checks them. `--allow-private-webhooks` (as
+  Go's `-allow-private-webhooks`) lets them point inside the network, for
+  testing.
+
+Checked against the Go server call for call (45 calls), with Go's
+dispatcher delivering what each server queued: the same answers, and the
+same payloads at the receiver.
 
 ### Known gaps upstream
 

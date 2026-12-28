@@ -353,10 +353,121 @@ const PUBLIC: [&str; 6] = [
     "/mimir.v1.SignInService/ListSignInOptions",
 ];
 
-/// The permission each procedure served here needs: the Go server's
-/// `Required` for the account services. "" is any signed-in caller; a
-/// procedure missing here is refused.
-const REQUIRED: [(&str, &str); 37] = [
+/// The permission each procedure needs: the Go server's `Required`
+/// (internal/auth/interceptor.go), every service. "" is any signed-in
+/// caller; a procedure missing here is refused.
+const REQUIRED: &[(&str, &str)] = &[
+    ("/mimir.v1.ModelService/ListArchitectures", MODELS_READ),
+    ("/mimir.v1.ModelService/SaveArchitecture", MODELS_WRITE),
+    ("/mimir.v1.ModelService/DeleteArchitecture", MODELS_WRITE),
+    ("/mimir.v1.ModelService/GetDeviceModel", MODELS_PREDICT),
+    ("/mimir.v1.ModelService/ListModels", MODELS_READ),
+    ("/mimir.v1.ModelService/GetModel", MODELS_READ),
+    ("/mimir.v1.ModelService/CreateModel", MODELS_WRITE),
+    ("/mimir.v1.ModelService/UpdateModel", MODELS_WRITE),
+    ("/mimir.v1.ModelService/DeleteModel", MODELS_WRITE),
+    ("/mimir.v1.ModelService/ListModelVersions", MODELS_READ),
+    ("/mimir.v1.ModelService/UseModelVersion", MODELS_WRITE),
+    ("/mimir.v1.ModelService/DeleteModelVersion", MODELS_WRITE),
+    ("/mimir.v1.ModelService/GetModelQuality", MODELS_READ),
+    ("/mimir.v1.ModelService/GetModelExample", MODELS_WRITE),
+    ("/mimir.v1.ModelService/StartModelTrial", MODELS_WRITE),
+    ("/mimir.v1.ModelService/StopModelTrial", MODELS_WRITE),
+    ("/mimir.v1.ModelService/GetModelTrial", MODELS_READ),
+    ("/mimir.v1.ModelService/SetNewVersionShare", MODELS_WRITE),
+    ("/mimir.v1.ModelService/SetModelCutoff", MODELS_WRITE),
+    ("/mimir.v1.ModelService/ListKnownAnswers", MODELS_READ),
+    ("/mimir.v1.ModelService/SaveKnownAnswer", MODELS_WRITE),
+    ("/mimir.v1.ModelService/DeleteKnownAnswer", MODELS_WRITE),
+    ("/mimir.v1.ModelService/ListTestQuestions", MODELS_READ),
+    ("/mimir.v1.ModelService/SaveTestQuestion", MODELS_WRITE),
+    ("/mimir.v1.ModelService/DeleteTestQuestion", MODELS_WRITE),
+    ("/mimir.v1.ModelService/RunTestQuestions", MODELS_WRITE),
+    ("/mimir.v1.ModelService/CheckGroups", MODELS_PREDICT),
+    ("/mimir.v1.ModelService/SetReviewBelow", MODELS_WRITE),
+    ("/mimir.v1.ModelService/SetRetrainOnAlert", MODELS_WRITE),
+    ("/mimir.v1.ModelService/ListReviews", MODELS_PREDICT),
+    ("/mimir.v1.ModelService/TeachAgain", MODELS_WRITE),
+    ("/mimir.v1.PredictService/SendFeedback", MODELS_PREDICT),
+    ("/mimir.v1.PredictService/Predict", MODELS_PREDICT),
+    ("/mimir.v1.VisitService/PlanVisits", MODELS_PREDICT),
+    ("/mimir.v1.VisitService/SimulateVisitPlan", MODELS_WRITE),
+    ("/mimir.v1.VisitService/CreateVisitPlan", MODELS_WRITE),
+    ("/mimir.v1.VisitService/ListVisitPlans", MODELS_READ),
+    ("/mimir.v1.VisitService/GetVisitPlan", MODELS_READ),
+    ("/mimir.v1.VisitService/ListPlanSalespeople", MODELS_READ),
+    ("/mimir.v1.VisitService/GetSalespersonPlan", MODELS_READ),
+    ("/mimir.v1.VisitService/RunVisitPlan", MODELS_WRITE),
+    ("/mimir.v1.VisitService/CancelVisitPlan", MODELS_WRITE),
+    ("/mimir.v1.VisitService/SetVisitPlanRepeat", MODELS_WRITE),
+    ("/mimir.v1.VisitService/GetVisitPlanExample", MODELS_READ),
+    ("/mimir.v1.VisitService/DeleteVisitPlan", MODELS_WRITE),
+    ("/mimir.v1.VisitService/CreateVisitForecast", MODELS_WRITE),
+    ("/mimir.v1.VisitService/ListVisitForecasts", MODELS_READ),
+    ("/mimir.v1.VisitService/GetVisitForecast", MODELS_READ),
+    ("/mimir.v1.VisitService/TeachVisitForecast", MODELS_WRITE),
+    (
+        "/mimir.v1.VisitService/SetVisitForecastRepeat",
+        MODELS_WRITE,
+    ),
+    (
+        "/mimir.v1.VisitService/SetVisitForecastHistory",
+        MODELS_WRITE,
+    ),
+    ("/mimir.v1.VisitService/RenewVisitForecast", MODELS_WRITE),
+    (
+        "/mimir.v1.VisitService/SetVisitForecastQuery",
+        DATABASE_QUERY,
+    ),
+    ("/mimir.v1.VisitService/GetVisitForecastProof", MODELS_READ),
+    ("/mimir.v1.VisitService/GetForecastCustomer", MODELS_READ),
+    ("/mimir.v1.VisitService/GetVisitPlanResults", MODELS_READ),
+    ("/mimir.v1.VisitService/DeleteVisitForecast", MODELS_WRITE),
+    (
+        "/mimir.v1.VisitService/GetVisitForecastExample",
+        MODELS_READ,
+    ),
+    ("/mimir.v1.VisitService/GetHistoryExample", MODELS_READ),
+    ("/mimir.v1.VisitService/PeekHistory", MODELS_WRITE),
+    ("/mimir.v1.VisitService/CheckHistory", MODELS_WRITE),
+    ("/mimir.v1.PredictService/Generate", MODELS_PREDICT),
+    ("/mimir.v1.PredictService/GenerateStream", MODELS_PREDICT),
+    ("/mimir.v1.PredictService/Chat", MODELS_PREDICT),
+    ("/mimir.v1.PredictService/Explain", MODELS_PREDICT),
+    ("/mimir.v1.PredictService/ExplainModel", MODELS_PREDICT),
+    ("/mimir.v1.PredictService/FindFlips", MODELS_PREDICT),
+    ("/mimir.v1.MediaService/Transcribe", MODELS_PREDICT),
+    ("/mimir.v1.MediaService/MatchPhotos", MODELS_PREDICT),
+    ("/mimir.v1.DatasetService/ListDatasets", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/GetDataset", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/ProfileDataset", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/ProfileData", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/ListModelData", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/CreateDataset", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/DeleteDataset", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/DeleteDatasets", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/ListDatasetRows", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/CheckDataset", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/MakeRows", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/RenewExamples", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/TeachCheckedAnswers", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/ListExampleFiles", MODELS_READ),
+    ("/mimir.v1.DatasetService/SetRenewal", MODELS_WRITE),
+    ("/mimir.v1.TemplateService/ListTemplates", MODELS_READ),
+    ("/mimir.v1.TemplateService/GetTemplateExample", MODELS_READ),
+    ("/mimir.v1.TemplateService/CreateTemplate", MODELS_WRITE),
+    ("/mimir.v1.TemplateService/UpdateTemplate", MODELS_WRITE),
+    ("/mimir.v1.TemplateService/DeleteTemplate", MODELS_WRITE),
+    ("/mimir.v1.TemplateService/DraftTemplate", MODELS_READ),
+    ("/mimir.v1.TrainingService/ListJobs", MODELS_WRITE),
+    ("/mimir.v1.TrainingService/GetJob", MODELS_WRITE),
+    ("/mimir.v1.TrainingService/CreateJob", MODELS_WRITE),
+    ("/mimir.v1.TrainingService/EstimateJob", MODELS_WRITE),
+    ("/mimir.v1.TrainingService/AdviseKind", MODELS_WRITE),
+    ("/mimir.v1.TrainingService/QuickTest", MODELS_WRITE),
+    ("/mimir.v1.TrainingService/CancelJob", MODELS_WRITE),
+    ("/mimir.v1.TrainingService/ResumeJob", MODELS_WRITE),
+    ("/mimir.v1.TrainingService/DeleteJob", MODELS_WRITE),
     ("/mimir.v1.AuthService/WhoAmI", ""),
     ("/mimir.v1.AuthService/ChangePassword", ""),
     ("/mimir.v1.AuthService/VerifySecondFactor", ""),
@@ -373,10 +484,13 @@ const REQUIRED: [(&str, &str); 37] = [
     ("/mimir.v1.ApiKeyService/CreateApiKey", KEYS_MANAGE),
     ("/mimir.v1.ApiKeyService/RevokeApiKey", KEYS_MANAGE),
     ("/mimir.v1.AuditService/ListAuditEvents", AUDIT_READ),
-    ("/mimir.v1.TeamService/ListTeams", TEAMS_MANAGE),
-    ("/mimir.v1.TeamService/CreateTeam", TEAMS_MANAGE),
-    ("/mimir.v1.TeamService/UpdateTeam", TEAMS_MANAGE),
-    ("/mimir.v1.TeamService/DeleteTeam", TEAMS_MANAGE),
+    ("/mimir.v1.WebhookService/ListWebhooks", WEBHOOKS_MANAGE),
+    ("/mimir.v1.WebhookService/CreateWebhook", WEBHOOKS_MANAGE),
+    ("/mimir.v1.WebhookService/UpdateWebhook", WEBHOOKS_MANAGE),
+    ("/mimir.v1.WebhookService/DeleteWebhook", WEBHOOKS_MANAGE),
+    ("/mimir.v1.WebhookService/SendTestEvent", WEBHOOKS_MANAGE),
+    ("/mimir.v1.WebhookService/ListDeliveries", WEBHOOKS_MANAGE),
+    ("/mimir.v1.WebhookService/Redeliver", WEBHOOKS_MANAGE),
     ("/mimir.v1.SettingsService/GetSettings", SETTINGS_MANAGE),
     ("/mimir.v1.SettingsService/UpdateAlerts", SETTINGS_MANAGE),
     ("/mimir.v1.SettingsService/SendTestAlert", SETTINGS_MANAGE),
@@ -399,8 +513,108 @@ const REQUIRED: [(&str, &str); 37] = [
         "/mimir.v1.SettingsService/UpdateCompanyDaysOff",
         SETTINGS_MANAGE,
     ),
+    ("/mimir.v1.DatasetService/TestQuery", DATABASE_QUERY),
+    ("/mimir.v1.DatasetService/TestBucket", DATABASE_QUERY),
+    (
+        "/mimir.v1.ConnectionService/ListConnections",
+        DATABASE_QUERY,
+    ),
+    ("/mimir.v1.ConnectionService/GetConnection", DATABASE_QUERY),
+    (
+        "/mimir.v1.ConnectionService/CreateConnection",
+        DATABASE_QUERY,
+    ),
+    (
+        "/mimir.v1.ConnectionService/UpdateConnection",
+        DATABASE_QUERY,
+    ),
+    (
+        "/mimir.v1.ConnectionService/DeleteConnection",
+        DATABASE_QUERY,
+    ),
+    ("/mimir.v1.ConnectionService/TestConnection", DATABASE_QUERY),
+    (
+        "/mimir.v1.ConnectionService/ParseConnectionString",
+        DATABASE_QUERY,
+    ),
+    ("/mimir.v1.ConnectionService/ListTables", DATABASE_QUERY),
+    ("/mimir.v1.ConnectionService/BuildQuery", DATABASE_QUERY),
+    ("/mimir.v1.ConnectionService/CheckQuery", DATABASE_QUERY),
+    ("/mimir.v1.ConnectionService/PreviewQuery", DATABASE_QUERY),
+    ("/mimir.v1.DatasetService/RefreshDataset", MODELS_WRITE),
+    ("/mimir.v1.DatasetService/FixDataset", MODELS_WRITE),
+    ("/mimir.v1.TrainingService/SetRepeat", MODELS_WRITE),
+    ("/mimir.v1.TrainingService/CompareJobs", MODELS_WRITE),
+    ("/mimir.v1.TrainingService/StartStudy", MODELS_WRITE),
+    ("/mimir.v1.TrainingService/GetStudy", MODELS_WRITE),
+    ("/mimir.v1.BenchmarkService/ListBenchmarks", MODELS_WRITE),
+    ("/mimir.v1.BenchmarkService/GetBenchmark", MODELS_WRITE),
+    ("/mimir.v1.BenchmarkService/CreateBenchmark", MODELS_WRITE),
+    ("/mimir.v1.BenchmarkService/DeleteBenchmark", MODELS_WRITE),
+    ("/mimir.v1.BenchmarkService/ScoreModels", MODELS_WRITE),
+    ("/mimir.v1.ScoringService/ListScorings", MODELS_WRITE),
+    ("/mimir.v1.ScoringService/GetScoring", MODELS_WRITE),
+    ("/mimir.v1.ScoringService/CreateScoring", MODELS_WRITE),
+    ("/mimir.v1.ScoringService/RunScoring", MODELS_WRITE),
+    ("/mimir.v1.ScoringService/CancelScoring", MODELS_WRITE),
+    ("/mimir.v1.ScoringService/SetScoringRepeat", MODELS_WRITE),
+    ("/mimir.v1.ScoringService/DeleteScoring", MODELS_WRITE),
+    ("/mimir.v1.DocumentService/ListCollections", MODELS_READ),
+    ("/mimir.v1.SolutionService/ListSolutions", MODELS_READ),
+    ("/mimir.v1.SolutionService/GetSolution", MODELS_READ),
+    ("/mimir.v1.SolutionService/CheckSolution", MODELS_WRITE),
+    ("/mimir.v1.SolutionService/TrySolution", MODELS_WRITE),
+    ("/mimir.v1.SolutionService/CreateSolution", MODELS_WRITE),
+    ("/mimir.v1.SolutionService/UpdateSolution", MODELS_WRITE),
+    ("/mimir.v1.SolutionService/RunSolution", MODELS_WRITE),
+    ("/mimir.v1.SolutionService/CancelSolution", MODELS_WRITE),
+    ("/mimir.v1.SolutionService/DeleteSolution", MODELS_WRITE),
+    ("/mimir.v1.SolutionService/AnswerSolution", MODELS_PREDICT),
+    ("/mimir.v1.SolutionService/ListSolutionRuns", MODELS_READ),
+    ("/mimir.v1.SolutionService/StartSolutionRun", MODELS_PREDICT),
+    ("/mimir.v1.SolutionService/GetSolutionRun", MODELS_PREDICT),
+    ("/mimir.v1.SolutionService/LookupSolution", MODELS_PREDICT),
+    ("/mimir.v1.SolutionService/ListSolutionPins", MODELS_READ),
+    ("/mimir.v1.SolutionService/PinSolution", MODELS_READ),
+    ("/mimir.v1.SolutionService/UnpinSolution", MODELS_READ),
+    ("/mimir.v1.DocumentService/GetCollection", MODELS_READ),
+    ("/mimir.v1.DocumentService/CreateCollection", MODELS_WRITE),
+    ("/mimir.v1.DocumentService/UpdateCollection", MODELS_WRITE),
+    ("/mimir.v1.DocumentService/DeleteCollection", MODELS_WRITE),
+    ("/mimir.v1.DocumentService/AddDocument", MODELS_WRITE),
+    ("/mimir.v1.DocumentService/GetDocument", MODELS_READ),
+    ("/mimir.v1.DocumentService/GetDocumentFile", MODELS_READ),
+    ("/mimir.v1.DocumentService/GetThumbnails", MODELS_READ),
+    ("/mimir.v1.DocumentService/DeleteDocument", MODELS_WRITE),
+    ("/mimir.v1.DocumentService/Search", MODELS_PREDICT),
+    ("/mimir.v1.DocumentService/Ask", MODELS_PREDICT),
+    ("/mimir.v1.DocumentService/SortPhotos", MODELS_PREDICT),
+    ("/mimir.v1.WorkerService/ListWorkers", WORKERS_MANAGE),
+    ("/mimir.v1.WorkerService/GetWorker", WORKERS_MANAGE),
+    ("/mimir.v1.WorkerService/ReplaceWorkerToken", WORKERS_MANAGE),
+    ("/mimir.v1.WorkerService/SetWorkerTasks", WORKERS_MANAGE),
+    ("/mimir.v1.WorkerService/SetWorkerReadData", WORKERS_MANAGE),
+    ("/mimir.v1.WorkerService/ListWorkerChoices", MODELS_WRITE),
+    ("/mimir.v1.ModelService/SetModelWorker", MODELS_WRITE),
+    ("/mimir.v1.WorkerService/CreateWorker", WORKERS_MANAGE),
+    ("/mimir.v1.WorkerService/DeleteWorker", WORKERS_MANAGE),
+    ("/mimir.v1.WorkerService/GetCloudGpu", WORKERS_MANAGE),
+    ("/mimir.v1.WorkerService/UpdateCloudGpu", WORKERS_MANAGE),
+    ("/mimir.v1.WorkerService/StopCloudGpu", WORKERS_MANAGE),
+    ("/mimir.v1.TeamService/ListTeams", TEAMS_MANAGE),
+    ("/mimir.v1.TeamService/CreateTeam", TEAMS_MANAGE),
+    ("/mimir.v1.TeamService/UpdateTeam", TEAMS_MANAGE),
+    ("/mimir.v1.TeamService/DeleteTeam", TEAMS_MANAGE),
     (
         "/mimir.v1.SignInService/ListSignInProviders",
+        SETTINGS_MANAGE,
+    ),
+    (
+        "/mimir.v1.SignInService/SaveSignInProvider",
+        SETTINGS_MANAGE,
+    ),
+    (
+        "/mimir.v1.SignInService/DeleteSignInProvider",
         SETTINGS_MANAGE,
     ),
 ];
@@ -557,8 +771,54 @@ impl Guard {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    /// The table is the Go server's, procedure for procedure: a method added
+    /// there fails here until it is added here too.
+    #[test]
+    fn required_is_gos() {
+        let go = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../internal/auth/interceptor.go"
+        ))
+        .unwrap();
+        let body = &go[go.find("var Required = map[string]Permission{").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let go_names = |perm: &str| match perm {
+            "ModelsRead" => MODELS_READ,
+            "ModelsPredict" => MODELS_PREDICT,
+            "ModelsWrite" => MODELS_WRITE,
+            "UsersRead" => USERS_READ,
+            "UsersWrite" => USERS_WRITE,
+            "UsersAdmin" => USERS_ADMIN,
+            "AuditRead" => AUDIT_READ,
+            "KeysManage" => KEYS_MANAGE,
+            "WebhooksManage" => WEBHOOKS_MANAGE,
+            "SettingsManage" => SETTINGS_MANAGE,
+            "WorkersManage" => WORKERS_MANAGE,
+            "TeamsManage" => TEAMS_MANAGE,
+            "DatabaseQuery" => DATABASE_QUERY,
+            "\"\"" => "",
+            other => panic!("unknown permission {other}"),
+        };
+        let mut want = Vec::new();
+        for line in body.lines() {
+            let line = line.trim();
+            let Some(rest) = line.strip_prefix("\"/mimir.v1.") else {
+                continue;
+            };
+            let (name, perm) = rest.split_once("\":").unwrap();
+            let perm = perm.trim().trim_end_matches(',');
+            want.push((format!("/mimir.v1.{name}"), go_names(perm)));
+        }
+        let have: Vec<(String, &str)> = REQUIRED
+            .iter()
+            .map(|(n, p)| ((*n).to_owned(), *p))
+            .collect();
+        assert_eq!(have, want);
+    }
 
     #[test]
     fn roles_grow() {

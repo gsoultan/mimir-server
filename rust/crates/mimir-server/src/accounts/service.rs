@@ -17,13 +17,15 @@ use mimir_api::google::protobuf::Timestamp;
 use mimir_api::mimir::v1 as pb;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::store::{self, NewEvent, NewKey, NewSession, TeamDelete, TeamWrite};
+use super::store::{self, NewEvent, NewKey, NewSession, TeamDelete, TeamWrite, UserWrite};
 use crate::auth::{self, internal, permissions, Access, Guard, Principal, User};
 use crate::db::Database;
 use crate::limiter::{sign_in_backoff, sign_in_limiter, too_many};
 use crate::password::{self, PasswordError, KEY_PREFIX, MAX_PASSWORD, MIN_PASSWORD};
 use crate::secret::SecretBox;
 use crate::totp;
+use crate::webhooks::service::emit_in;
+use crate::webhooks::Json;
 
 /// The name authenticator apps show next to the account.
 const ISSUER: &str = "mimir";
@@ -52,6 +54,51 @@ pub struct Accounts {
     /// What authenticator keys are sealed with; `None` until the Go
     /// server has made its key.
     secrets: Option<SecretBox>,
+}
+
+/// Writes the audit log, as Go's `audit` and `auditIn` do.
+#[derive(Clone)]
+pub struct Recorder {
+    log: Database,
+}
+
+impl Recorder {
+    /// Records an event, logging rather than failing: the action already
+    /// happened.
+    pub async fn audit_in(
+        &self,
+        team: &str,
+        actor: &str,
+        action: &str,
+        target: &str,
+        detail: &str,
+    ) {
+        let done = match self.log.get().await {
+            Ok(log) => {
+                store::audit(
+                    &log,
+                    NewEvent {
+                        team,
+                        actor,
+                        action,
+                        target,
+                        detail,
+                    },
+                )
+                .await
+            }
+            Err(e) => Err(internal("log database", e)),
+        };
+        if let Err(e) = done {
+            eprintln!("mimir-server-rs: audit {action} failed: {e:?}");
+        }
+    }
+
+    /// Records an event in the caller's team.
+    pub async fn audit(&self, p: &Principal, action: &str, target: &str, detail: &str) {
+        self.audit_in(p.team(), &actor(p), action, target, detail)
+            .await;
+    }
 }
 
 /// The account services, ready for `Routes::add_service`, and the paths
@@ -117,7 +164,9 @@ impl Accounts {
         let users = grpcx::Service::<UserService>::new(&[]);
         users.intercept(guard.interceptor());
         users.unary("ListUsers", endpoint(&s, Accounts::list_users));
+        users.unary("CreateUser", endpoint(&s, Accounts::create_user));
         users.unary("UpdateUser", endpoint(&s, Accounts::update_user));
+        users.unary("DeleteUser", endpoint(&s, Accounts::delete_user));
 
         let api_keys = grpcx::Service::<ApiKeyService>::new(&[]);
         api_keys.intercept(guard.interceptor());
@@ -292,13 +341,6 @@ impl Accounts {
         Ok(res)
     }
 
-    async fn log(&self) -> Result<AsyncPgDb> {
-        self.log
-            .get()
-            .await
-            .map_err(|e| internal("log database", e))
-    }
-
     fn secrets(&self) -> Result<&SecretBox> {
         self.secrets.as_ref().ok_or_else(|| {
             internal(
@@ -311,24 +353,15 @@ impl Accounts {
     /// Records an event, logging rather than failing: the action already
     /// happened. Go's `auditIn`.
     async fn audit_in(&self, team: &str, actor: &str, action: &str, target: &str, detail: &str) {
-        let done = match self.log().await {
-            Ok(log) => {
-                store::audit(
-                    &log,
-                    NewEvent {
-                        team,
-                        actor,
-                        action,
-                        target,
-                        detail,
-                    },
-                )
-                .await
-            }
-            Err(e) => Err(e),
-        };
-        if let Err(e) = done {
-            eprintln!("mimir-server-rs: audit {action} failed: {e:?}");
+        self.recorder()
+            .audit_in(team, actor, action, target, detail)
+            .await;
+    }
+
+    /// What writes the audit log, for the services beside this one.
+    pub fn recorder(&self) -> Recorder {
+        Recorder {
+            log: self.log.clone(),
         }
     }
 
@@ -877,6 +910,63 @@ impl Accounts {
         Ok(())
     }
 
+    async fn create_user(
+        &self,
+        ctx: Ctx,
+        req: pb::CreateUserRequest,
+    ) -> Result<pb::CreateUserResponse> {
+        let p = caller(&ctx)?;
+        let (email, name) = clean_user(&req.email, &req.name)?;
+        let db = self.db().await?;
+        let team = self.pick_team(&db, p, &req.team_id, p.team()).await?;
+        let access = clean_access(&db, p, req.access.as_ref(), &team).await?;
+        let hash = hash_password(req.password).await?;
+        let u = match store::create_user(&db, &email, &name, &hash, &access, &team).await? {
+            UserWrite::Done(u) => *u,
+            UserWrite::EmailTaken => {
+                return Err(Error::new(
+                    Code::CONFLICT,
+                    "Someone already has that email address.",
+                ))
+            }
+        };
+        self.audit(p, "user.create", &u.email, &describe_access(&u.access))
+            .await;
+        emit_in(&db, &u.team_id, "user.created", &user_event(p, &u)).await;
+        Ok(pb::CreateUserResponse {
+            user: Some(self.user_with_team(&db, &u).await?),
+        })
+    }
+
+    async fn delete_user(
+        &self,
+        ctx: Ctx,
+        req: pb::DeleteUserRequest,
+    ) -> Result<pb::DeleteUserResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let target = self.managed_user(&db, p, &req.id).await?;
+        if target.access.role >= auth::ADMIN && !p.can(auth::USERS_ADMIN) {
+            return Err(auth::forbidden());
+        }
+        if target.id == p.user.id {
+            return Err(invalid("You can't delete yourself. Ask another owner."));
+        }
+        if target.access.role == auth::OWNER {
+            self.require_another_owner(&db).await?;
+        }
+        store::delete_user(&db, &target.id).await?;
+        self.audit(p, "user.delete", &target.email, "").await;
+        emit_in(
+            &db,
+            &target.team_id,
+            "user.deleted",
+            &user_event(p, &target),
+        )
+        .await;
+        Ok(pb::DeleteUserResponse {})
+    }
+
     async fn update_user(
         &self,
         ctx: Ctx,
@@ -1107,6 +1197,21 @@ where
     Endpoint::new(async move |ctx: Ctx, req: Req| f(&s, ctx, req).await)
 }
 
+/// What a `user.created` or `user.deleted` event says.
+fn user_event(p: &Principal, u: &User) -> Json {
+    Json::map(vec![
+        (
+            "user",
+            Json::map(vec![
+                ("id", Json::str(&u.id)),
+                ("email", Json::str(&u.email)),
+                ("name", Json::str(&u.name)),
+            ]),
+        ),
+        ("actor", Json::str(&actor(p))),
+    ])
+}
+
 /// Who the audit log names for the caller: Go's `Principal.Actor`.
 fn actor(p: &Principal) -> String {
     match &p.key {
@@ -1138,7 +1243,52 @@ fn api_key_no() -> Error {
 
 /// Lower case, trimmed: Go's `NormalizeEmail`.
 pub fn normalize_email(s: &str) -> String {
-    s.trim().to_lowercase()
+    // Letter by letter, as Go's `strings.ToLower` maps them.
+    s.trim().chars().flat_map(char::to_lowercase).collect()
+}
+
+/// An email address and a person's name, checked as Go's `cleanUser`
+/// checks them.
+fn clean_user(email: &str, name: &str) -> Result<(String, String)> {
+    let email = normalize_email(email);
+    if email.len() > 254 || !plain_address(&email) {
+        return Err(invalid("That doesn't look like an email address."));
+    }
+    Ok((email, clean_name("person", name)?))
+}
+
+/// Whether `s` is an address that Go's `mail.ParseAddress` reads back as
+/// exactly `s`: a dot-atom, `@`, and a dot-atom or an IPv4 literal. A
+/// quoted local part, a display name or a comment never reads back the same.
+pub fn plain_address(s: &str) -> bool {
+    fn atext(c: char) -> bool {
+        !matches!(
+            c,
+            '(' | ')' | '<' | '>' | '[' | ']' | ':' | ';' | '@' | '\\' | ',' | '"'
+        ) && (('!'..='~').contains(&c) || !c.is_ascii())
+    }
+    fn dot_atom(a: &str) -> bool {
+        !a.is_empty()
+            && !a.starts_with('.')
+            && !a.ends_with('.')
+            && !a.contains("..")
+            && a.chars().all(|c| c == '.' || atext(c))
+    }
+    let Some((local, domain)) = s.split_once('@') else {
+        return false;
+    };
+    if !dot_atom(local) {
+        return false;
+    }
+    match domain.strip_prefix('[').and_then(|d| d.strip_suffix(']')) {
+        Some(lit) => {
+            lit.parse::<std::net::Ipv4Addr>().is_ok()
+                || lit
+                    .parse::<std::net::Ipv6Addr>()
+                    .is_ok_and(|a| a.to_ipv4_mapped().is_some())
+        }
+        None => dot_atom(domain),
+    }
 }
 
 /// A new password hashed, with the Go server's messages when it can't be.
@@ -1342,7 +1492,43 @@ pub fn valid_id(id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_id;
+    use super::{plain_address, valid_id};
+
+    #[test]
+    fn addresses_as_go_reads_them() {
+        // What Go's mail.ParseAddress gives back unchanged, from a Go run.
+        for (addr, ok) in [
+            ("a@b", true),
+            ("a.b@c.d", true),
+            (".a@b", false),
+            ("a.@b", false),
+            ("a..b@c", false),
+            ("a@b.", false),
+            ("a@.b", false),
+            ("\"a\"@b", false),
+            ("a b@c", false),
+            ("<a@b>", false),
+            ("a@b (c)", false),
+            ("a@[1.2.3.4]", true),
+            ("a@[::ffff:1.2.3.4]", true),
+            ("a@[ipv6:::1]", false),
+            ("a@[1.2.3]", false),
+            ("ü@ß.de", true),
+            ("a+b!#$%&'*/=?^_`{|}~-@x", true),
+            ("a@b@c", false),
+            ("@b", false),
+            ("a@", false),
+            ("a(b)@c", false),
+            ("a@b,c@d", false),
+            ("a@b;", false),
+            ("g:a@b;", false),
+            ("a\\b@c", false),
+            ("a@[1.2.3.4", false),
+            ("a@b c", false),
+        ] {
+            assert_eq!(plain_address(addr), ok, "{addr}");
+        }
+    }
 
     #[test]
     fn ids_like_go() {
