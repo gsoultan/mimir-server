@@ -6,7 +6,8 @@
 
 //! `DatasetService`, answered as internal/api's training.go answers it:
 //! listing datasets, viewing one, paging through its rows (or those a
-//! finding picks), fixing a table's rows and deleting datasets. A photo
+//! finding picks), creating, checking, profiling and fixing tables, and
+//! deleting datasets. A photo
 //! table is still viewed by the Go server, which reads its archive, and
 //! every call not served here is passed to it.
 
@@ -91,6 +92,9 @@ impl Datasets {
         svc.unary("FixDataset", endpoint(&s, Datasets::fix_dataset));
         svc.unary("ProfileDataset", endpoint(&s, Datasets::profile_dataset));
         svc.unary("ProfileData", endpoint(&s, Datasets::profile_data));
+        svc.unary("CreateDataset", endpoint(&s, Datasets::create_dataset));
+        svc.unary("CheckDataset", endpoint(&s, Datasets::check_dataset));
+        svc.unary("RefreshDataset", endpoint(&s, Datasets::refresh_dataset));
         svc
     }
 
@@ -447,7 +451,7 @@ impl Datasets {
 
 /// Go's `training.Sample`: the header and up to n rows, each cell
 /// trimmed, until the first broken record.
-fn sample(b: &[u8], n: usize) -> Vec<Vec<String>> {
+pub(super) fn sample(b: &[u8], n: usize) -> Vec<Vec<String>> {
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;
     let mut out = Vec::new();
@@ -648,6 +652,9 @@ pub fn partly() -> Vec<String> {
         "TestQuery",
         "ProfileDataset",
         "ProfileData",
+        "CreateDataset",
+        "CheckDataset",
+        "RefreshDataset",
     ]
     .iter()
     .map(|m| format!("/{}/{m}", DatasetService::NAME))

@@ -566,3 +566,214 @@ fn tables_are_profiled_as_go_profiles_them() {
 
     clean_up(&db, &home);
 }
+
+#[test]
+fn tables_are_created_checked_and_refreshed_as_go_does() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = team(&db, "Creates");
+    let admin = user(&db, &home.id, &format!("make-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let dir = test_data().join("datasets");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rust = server(url.clone());
+    let a = rust.addr;
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let create = |req: Value| {
+        call(
+            a,
+            "DatasetService/CreateDataset",
+            &req.to_string(),
+            &as_admin,
+        )
+    };
+    let check = |req: Value| {
+        call(
+            a,
+            "DatasetService/CheckDataset",
+            &req.to_string(),
+            &as_admin,
+        )
+    };
+    let refresh = |id: &str| {
+        call(
+            a,
+            "DatasetService/RefreshDataset",
+            &json!({ "id": id }).to_string(),
+            &as_admin,
+        )
+    };
+    use base64::Engine;
+    let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+
+    // A semicolon table is tidied, stored with commas, checked and pictured.
+    let mut csv =
+        String::from("Weight (kg);distance_km;destination;fragile;cash_on_delivery;carrier\n");
+    for i in 0..30 {
+        csv.push_str(&format!(
+            "{},{};{};{};{};{};{}\n",
+            1 + i % 7,
+            i % 10,
+            10 + (i * 37) % 400,
+            ["Jakarta", "Bandung", "Medan"][i % 3],
+            ["yes", "no"][i % 2],
+            ["no", "yes", "no"][i % 3],
+            ["JNE", "SiCepat", "J&T"][(i * 7) % 3],
+        ));
+    }
+    let (status, body) = create(json!({
+        "name": "  shipments ", "kind": "DATASET_KIND_TABLE", "csv": b64(&csv), "target": " carrier "
+    }));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let d = &v["dataset"];
+    assert_eq!(d["name"], "shipments");
+    assert_eq!(d["kind"], "DATASET_KIND_TABLE");
+    assert_eq!(d["rows"], "30", "{body}");
+    assert_eq!(d["target"], "carrier");
+    assert_eq!(v["check"]["answerColumn"], "carrier", "{body}");
+    assert_eq!(v["check"]["rows"], "30");
+    assert_eq!(v["check"]["pictures"]["rows"], "30", "{body}");
+    let ship = d["id"].as_str().unwrap().to_owned();
+    let stored = std::fs::read_to_string(dir.join(format!("{ship}.csv"))).unwrap();
+    assert!(stored.starts_with("Weight (kg),distance_km,"), "{stored}");
+    assert!(stored.contains("\n1.0,10,Jakarta,yes,no,JNE\n"), "{stored}");
+    let row = tables::Dataset::query()
+        .filter(tables::Dataset::ID.eq(ship.clone()))
+        .first(&db)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.team_id.as_deref(), Some(home.id.as_str()));
+    assert_eq!(row.size_bytes, stored.len() as i64);
+    assert_eq!(row.labels, ["J&T", "JNE", "SiCepat"]);
+    assert_eq!(row.fixes, json!([]));
+    assert_eq!(row.sample, json!({}));
+    let made = audit_of(&db, &home.id, "dataset.create");
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].target, "shipments");
+    assert_eq!(made[0].detail, "30 rows");
+
+    // The built-in digits have no file.
+    let (status, body) = create(json!({ "name": "digits", "kind": "DATASET_KIND_MNIST" }));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["dataset"]["rows"], "60000");
+    assert_eq!(v["dataset"]["inputShape"], json!(["1", "28", "28"]));
+    assert_eq!(v["dataset"]["labels"].as_array().unwrap().len(), 10);
+    assert!(v.get("check").is_none(), "{body}");
+    let digits = v["dataset"]["id"].as_str().unwrap().to_owned();
+    assert!(!dir.join(format!("{digits}.csv")).exists());
+
+    for (req, want) in [
+        (json!({ "name": " ", "kind": "DATASET_KIND_TABLE" }), "Give the dataset a name of up to 100 characters."),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE" }), "The file is empty. Upload a CSV with a header row."),
+        (json!({ "name": "x" }), "Choose a table (CSV), photos or sounds (ZIP), writing for a language model (text or JSON Lines) or the built-in handwritten digits."),
+        (json!({ "name": "x", "templateId": "nope" }), "There's no template called \\\"nope\\\"."),
+        (json!({ "name": "x", "templateId": id() }), "There's no template called"),
+        (json!({ "name": "x", "example": true }), "Pick a template to use its example data."),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "csv": b64("a,b\n1,2\n") }), "at least 10 rows with an answer are needed to learn anything"),
+        (json!({ "name": "x", "example": true, "templateId": "best-carrier" }), "example data is made by the Go server"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1" }), "fetched by the Go server"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "connection": {} }), "fetched by the Go server"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_PHOTOS", "archive": b64("PK") }), "read by the Go server"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TEXT", "text": b64("hello") }), "read by the Go server"),
+    ] {
+        let (status, body) = create(req.clone());
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{req}: {body}");
+        assert!(body.contains(want), "{req}: {body}");
+    }
+    assert_eq!(audit_of(&db, &home.id, "dataset.create").len(), 2);
+
+    // Checked again against a template, and kept.
+    let (status, body) = check(json!({ "datasetId": ship, "templateId": "best-carrier" }));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["check"]["answerColumn"], "carrier", "{body}");
+    assert_eq!(v["check"]["columns"][0]["name"], "weight_kg", "{body}");
+    assert_eq!(v["check"]["columns"][0]["found"], "Weight (kg)", "{body}");
+    assert!(audit_of(&db, &home.id, "dataset.columns").is_empty());
+    let (status, body) = check(json!({ "datasetId": ship, "dateColumn": " carrier " }));
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("carrier is the answer the model learns, so it can't also say when each row happened. Pick another column."), "{body}");
+    let (status, body) = check(json!({
+        "datasetId": ship, "templateId": "best-carrier", "apply": true, "dateColumn": "",
+        "match": { "carrier": "destination" }
+    }));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["dataset"]["target"], "destination", "{body}");
+    let row = tables::Dataset::query()
+        .filter(tables::Dataset::ID.eq(ship.clone()))
+        .first(&db)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.target, "destination");
+    assert_eq!(row.labels, ["Bandung", "Jakarta", "Medan"]);
+    let kept = audit_of(&db, &home.id, "dataset.columns");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        kept[0].detail,
+        "answer: destination, when each row happened: picked by mimir"
+    );
+
+    let (status, body) = check(json!({ "datasetId": digits }));
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("The built-in handwritten digits are ready as they are."),
+        "{body}"
+    );
+    let mut photos = dataset(&home.id, "shop", 3, "2026-02-03T00:00:00Z");
+    photos.insert(&db).unwrap();
+    let (status, body) = check(json!({ "datasetId": photos.id }));
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("checked by the Go server"), "{body}");
+    let (status, body) = check(json!({ "datasetId": ship, "templateId": "nope" }));
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("There's no template called"), "{body}");
+    let (status, _) = check(json!({ "datasetId": id() }));
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Go has no check for writing: applying one keeps an empty description.
+    let mut text = dataset(&home.id, "notes", 5, "2026-02-02T00:00:00Z");
+    text.insert(&db).unwrap();
+    std::fs::write(dir.join(format!("{}.csv", text.id)), "some words").unwrap();
+    let (status, body) = check(json!({ "datasetId": text.id, "apply": true }));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(v.get("check").is_none(), "{body}");
+    assert!(v["dataset"].get("rows").is_none(), "{body}");
+
+    // Refreshing: only rows from somewhere can be fetched again.
+    let (status, body) = refresh(&ship);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains(r#""code":"failed_precondition""#), "{body}");
+    assert!(
+        body.contains("These examples were uploaded, so there's nothing to fetch again."),
+        "{body}"
+    );
+    let mut version = dataset(&home.id, "v1", 1, "2026-02-04T00:00:00Z");
+    version.version_of = ship.clone();
+    version.insert(&db).unwrap();
+    let (status, body) = refresh(&version.id);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("Refresh the dataset they are a version of instead."),
+        "{body}"
+    );
+    let mut queried = dataset(&home.id, "q", 1, "2026-02-04T00:00:00Z");
+    queried.driver = "postgres".into();
+    queried.insert(&db).unwrap();
+    let (status, body) = refresh(&queried.id);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("fetched again by the Go server"), "{body}");
+    let (status, _) = refresh(&id());
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    for f in [&ship, &text.id] {
+        let _ = std::fs::remove_file(dir.join(format!("{f}.csv")));
+    }
+    clean_up(&db, &home);
+}

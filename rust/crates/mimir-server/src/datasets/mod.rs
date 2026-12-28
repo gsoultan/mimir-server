@@ -8,11 +8,14 @@
 //! the dataset half).
 
 pub mod archs;
+pub mod check;
 pub mod cleanup;
+mod create;
 pub mod dates;
 pub mod fixes;
 pub mod gosort;
 pub mod gotime;
+pub mod pictures;
 pub mod profile;
 mod profiles;
 pub mod schema;
