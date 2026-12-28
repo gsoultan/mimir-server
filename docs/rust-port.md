@@ -76,7 +76,8 @@ working.
    Served here so far: every `WebhookService` call (see "Webhooks" below),
    and of `TemplateService` the catalog and the templates teams make
    (`ListTemplates`, `CreateTemplate`, `UpdateTemplate`, `DeleteTemplate`;
-   see "Templates" below).
+   see "Templates" below), and of `ConnectionService` listing, viewing and
+   deleting saved connections (see "Saved connections" below).
 6. **Models and predictions.** `ModelService` and `PredictService`, on mimir's
    Rust engine. Waits on the ferrostat switch reaching the model types
    mimir-server serves.
@@ -261,6 +262,24 @@ and its message, a name already taken, a private template, and a
 template made here then opened by the Go server (`GetTemplateExample`).
 All 29 answers matched. Deleting one of the catalog's templates is refused
 on both, with the same message.
+
+### Saved connections
+
+`ListConnections`, `GetConnection` and `DeleteConnection` are served here.
+Secrets are opened with the Go server's key and context
+(`connections.secret:<id>`) and never leave the server: the API says only
+whether there is one. A connection still read by a dataset, scoring,
+visit plan, visit forecast or solution can't be deleted, as in Go.
+
+Making and changing a connection, parsing a connection string, and every
+call that reaches the source (`TestConnection`, `ListTables`,
+`BuildQuery`, `CheckQuery`, `PreviewQuery`) stay with the Go server: they
+check addresses, buckets and web APIs with the Go server's drivers and
+move with them.
+
+Checked against the Go server with connections it made (PostgreSQL,
+MySQL by connection string, SQLite and a web API): 11 calls on each, the
+same answers.
 
 ### Known gaps upstream
 

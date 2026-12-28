@@ -26,6 +26,7 @@ use kinetio_http::grpc::Routes;
 use kinetio_http::{serve_on, Config, Shutdown, StatusCode};
 use mimir_server::accounts::service::Accounts;
 use mimir_server::auth::{agent_hash, device, hash_token, Guard};
+use mimir_server::connections::{self, service::Connections};
 use mimir_server::db::Database;
 use mimir_server::front::Front;
 use mimir_server::health;
@@ -81,10 +82,14 @@ fn server(url: String) -> Running {
             )
             .service(&guard);
             let templates = Templates::new(db.clone(), accounts.recorder()).service(&guard);
+            let saved =
+                Connections::new(db.clone(), accounts.recorder(), Some(SecretBox::new(&KEY)))
+                    .service(&guard);
             let accounts = accounts.services(&guard);
             let mut served = accounts.paths();
             served.extend(webhooks::service::paths(&hooks));
             served.extend(templates::service::paths(&templates));
+            served.extend(connections::service::paths(&saved));
             let local = Routes::new()
                 .add_service(accounts.auth)
                 .add_service(accounts.users)
@@ -94,6 +99,7 @@ fn server(url: String) -> Running {
                 .add_service(accounts.settings)
                 .add_service(hooks)
                 .add_service(templates)
+                .add_service(saved)
                 .fallback(health::router(db, None));
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
             serve_on(listener, front, Config::default(), Some(handle))
@@ -1823,4 +1829,183 @@ fn templates_as_go_keeps_them() {
         .delete(&db)
         .unwrap();
     home.delete(&db).unwrap();
+}
+
+#[test]
+fn saved_connections_as_go_shows_them() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("Conn {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let mut other = tables::Team {
+        id: id(),
+        name: format!("Conn other {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    other.insert(&db).unwrap();
+    let admin = user(&db, &home.id, &format!("adm-{suffix}@example.com"), 3, "");
+    let stranger = user(&db, &other.id, &format!("str-{suffix}@example.com"), 4, "");
+    let (_, admin_cookie) = session(&db, &admin);
+    let (_, stranger_cookie) = session(&db, &stranger);
+    let box_ = SecretBox::new(&KEY);
+    let conn = |name: &str, kind: &str, settings: serde_json::Value, secret: &str| {
+        let cid = id();
+        let mut c = tables::Connection {
+            id: cid.clone(),
+            create_time: at("2026-01-02T00:00:00Z"),
+            name: name.into(),
+            team_id: Some(home.id.clone()),
+            kind: kind.into(),
+            settings,
+            secret: box_
+                .seal(secret, &format!("connections.secret:{cid}"))
+                .unwrap(),
+            check_time: None,
+            check_ok: false,
+            check_message: String::new(),
+            created_by: "adm".into(),
+        };
+        c.insert(&db).unwrap();
+        cid
+    };
+    let shop = conn(
+        "Shop",
+        "postgres",
+        serde_json::json!({"host":"db.example.com","port":5432,"database":"shop","user":"reader","ssl":"prefer"}),
+        "pw",
+    );
+    let bucket = conn(
+        "Bucket",
+        "r2",
+        serde_json::json!({"bucket":"b1","account_id":"acc"}),
+        "",
+    );
+    let mut sol = tables::Solution {
+        id: id(),
+        create_time: at("2026-01-03T00:00:00Z"),
+        name: "Reorder".into(),
+        team_id: Some(home.id.clone()),
+        about: String::new(),
+        dataset_id: String::new(),
+        steps: serde_json::json!({}),
+        created_by: String::new(),
+        driver: String::new(),
+        dsn: String::new(),
+        connection_id: shop.clone(),
+        source_query: String::new(),
+    };
+    sol.insert(&db).unwrap();
+
+    let rust = server(url);
+    let a = rust.addr;
+    let as_admin = [("cookie", admin_cookie.as_str()), ("user-agent", CHROME)];
+    let as_stranger = [("cookie", stranger_cookie.as_str()), ("user-agent", CHROME)];
+
+    let (status, body) = call(a, "ConnectionService/ListConnections", "{}", &as_admin);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let b = body.find(r#""name":"Bucket""#).unwrap();
+    let s = body.find(r#""name":"Shop""#).unwrap();
+    assert!(b < s, "by name: {body}");
+    for want in [
+        r#""summary":"db.example.com:5432 / shop""#,
+        r#""summary":"bucket b1""#,
+        r#""hasSecret":true"#,
+        r#""uses":1"#,
+    ] {
+        assert!(body.contains(want), "no {want} in {body}");
+    }
+    assert!(!body.contains("\"pw\""), "{body}");
+    let (_, body) = call(a, "ConnectionService/ListConnections", "{}", &as_stranger);
+    assert!(!body.contains(&shop), "{body}");
+
+    let (status, body) = call(
+        a,
+        "ConnectionService/GetConnection",
+        &format!(r#"{{"id":"{shop}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(&format!(
+            r#""uses":[{{"kind":"solution","id":"{}","name":"Reorder"}}]"#,
+            sol.id
+        )),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "ConnectionService/GetConnection",
+        &format!(r#"{{"id":"{shop}"}}"#),
+        &as_stranger,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains("No such connection."), "{body}");
+
+    // In use: kept. Free: gone.
+    let (status, body) = call(
+        a,
+        "ConnectionService/DeleteConnection",
+        &format!(r#"{{"id":"{shop}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("Something still reads through this connection."),
+        "{body}"
+    );
+    let (status, body) = call(
+        a,
+        "ConnectionService/DeleteConnection",
+        &format!(r#"{{"id":"{bucket}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = call(
+        a,
+        "ConnectionService/DeleteConnection",
+        &format!(r#"{{"id":"{bucket}"}}"#),
+        &as_admin,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Making one is still the Go server's.
+    let (status, _) = call(a, "ConnectionService/CreateConnection", "{}", &as_admin);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let events = tables::AuditEvent::query()
+        .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))
+        .all(&db)
+        .unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.action == "connection.delete" && e.target == "Bucket"),
+        "{events:?}"
+    );
+
+    sol.delete(&db).unwrap();
+    for t in [&home.id, &other.id] {
+        tables::Connection::query()
+            .filter(tables::Connection::TEAM_ID.eq(Some(t.clone())))
+            .delete(&db)
+            .unwrap();
+        tables::User::query()
+            .filter(tables::User::TEAM_ID.eq(Some(t.clone())))
+            .delete(&db)
+            .unwrap();
+        tables::AuditEvent::query()
+            .filter(tables::AuditEvent::TEAM_ID.eq(Some(t.clone())))
+            .delete(&db)
+            .unwrap();
+    }
+    home.delete(&db).unwrap();
+    other.delete(&db).unwrap();
 }

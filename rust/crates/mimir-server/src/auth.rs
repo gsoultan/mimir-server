@@ -627,6 +627,11 @@ pub fn must_enroll_code() -> Code {
     code
 }
 
+/// The FailedPrecondition code, for a change the state doesn't allow yet.
+pub fn failed_precondition() -> Code {
+    must_enroll_code()
+}
+
 /// The ResourceExhausted code, for too many tries.
 pub fn rate_limited() -> Code {
     Code::new("rate_limited")

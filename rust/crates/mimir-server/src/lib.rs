@@ -9,6 +9,7 @@
 pub mod accounts;
 pub mod auth;
 pub mod config;
+pub mod connections;
 pub mod db;
 pub mod front;
 pub mod health;
