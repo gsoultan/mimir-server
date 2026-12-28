@@ -895,7 +895,7 @@ made, and `ListDatasetRows` for the rows a data finding picks.
   of `training.ParseTable`, checked by a port of templates' `CheckTable`,
   `suggest`, `Match` and `Hints`, and pictured by a port of `Pictures`
   and `picture.Plane` (`datasets/pictures.rs`, with Go's math/rand/v2 PCG
-  from `visits/gorand.rs`, so the same table draws the same map). A
+  from `gorand.rs`, so the same table draws the same map). A
   template is a built-in one or one the caller's team made and can see,
   as Go's `template` finds it. The file is written as Go's
   `store.CreateDataset` writes it (`<id>.csv`, `writeFileAtomic`) before
