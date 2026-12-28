@@ -221,6 +221,7 @@ fn main() -> ExitCode {
             .partly(benchmarks::service::partly())
             .partly(models::service::partly())
             .partly(visits::service::partly())
+            .partly(templates::service::partly())
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,

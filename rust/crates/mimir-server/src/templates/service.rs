@@ -5,9 +5,8 @@
 // at the root of this repository.
 
 //! `TemplateService`, answered as internal/api's templates.go and
-//! usertemplates.go answer it. `DraftTemplate` is in draft.rs.
-//! `GetTemplateExample` (which makes example data with the Go server's
-//! generators) stays with the Go server for now.
+//! usertemplates.go answer it. `DraftTemplate` is in draft.rs, and the
+//! example data `GetTemplateExample` hands out is made in example.rs.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -17,12 +16,14 @@ use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use super::example;
 use super::store::{self, UserTemplate, Write};
 use super::{key, Column, Template, GROUP, NUMBER, TABLE, TEAM_CATEGORY, TEXT, YES_NO};
 use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::accounts::store as accounts;
 use crate::auth::{self, internal, Guard, Principal};
 use crate::db::Database;
+use crate::front::pass_to_go;
 use crate::text::go_quote;
 
 kakarot::grpc_service!(pub TemplateService = "mimir.v1.TemplateService");
@@ -61,6 +62,10 @@ impl Templates {
         svc.unary("UpdateTemplate", endpoint(&s, Templates::update_template));
         svc.unary("DeleteTemplate", endpoint(&s, Templates::delete_template));
         svc.unary("DraftTemplate", endpoint(&s, Templates::draft_template));
+        svc.unary(
+            "GetTemplateExample",
+            endpoint(&s, Templates::get_template_example),
+        );
         svc
     }
 
@@ -128,6 +133,49 @@ impl Templates {
                 .collect(),
             templates,
         })
+    }
+
+    /// A catalog template's made-up example data. Go's
+    /// `GetTemplateExample`, with its `template` lookup.
+    async fn get_template_example(
+        &self,
+        ctx: Ctx,
+        req: pb::GetTemplateExampleRequest,
+    ) -> Result<pb::GetTemplateExampleResponse> {
+        let p = caller(&ctx)?;
+        let id = req.template_id;
+        if id.is_empty() {
+            return Err(invalid("Pick a template."));
+        }
+        if let Some(t) = super::get(&id) {
+            if !example::made_here(t) {
+                return Err(pass_to_go(
+                    &ctx,
+                    "This template's example is made by the Go server.",
+                ));
+            }
+            let ex = example::example(t);
+            return Ok(pb::GetTemplateExampleResponse {
+                file_name: ex.file_name,
+                content_type: ex.content_type.to_owned(),
+                data: ex.data,
+            });
+        }
+        // A team's template the caller sees has no example; any other id
+        // (or a database that fails) names no template, as in Go.
+        if valid_id(&id) {
+            if let Ok(db) = self.db().await {
+                if self.seen(&db, p, &id).await.is_ok() {
+                    return Err(invalid(
+                        "Templates your team makes don't come with example data.",
+                    ));
+                }
+            }
+        }
+        Err(Error::new(
+            Code::INVALID,
+            format!("There's no template called {}.", go_quote(&id)),
+        ))
     }
 
     async fn create_template(
@@ -433,6 +481,13 @@ pub fn paths(svc: &grpcx::Service<TemplateService>) -> Vec<String> {
         .into_iter()
         .map(|m| format!("/{}/{m}", TemplateService::NAME))
         .collect()
+}
+
+/// The methods served here for some requests only (see
+/// [`crate::front::Front::partly`]): the examples of templates made by the
+/// Go server alone.
+pub fn partly() -> Vec<String> {
+    vec![format!("/{}/GetTemplateExample", TemplateService::NAME)]
 }
 
 /// An endpoint calling `f` on the shared state.

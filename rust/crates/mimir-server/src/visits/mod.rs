@@ -8,8 +8,8 @@
 //! visits.go, visitplans.go and visitforecasts.go answer them.
 
 pub mod example;
-pub mod gomath;
-pub mod gorand;
+// Go's math and math/rand/v2, now shared with the template examples.
+pub use crate::{gomath, gorand};
 pub mod history;
 pub mod reasons;
 pub mod route;

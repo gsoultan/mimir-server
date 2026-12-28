@@ -16,6 +16,8 @@ pub mod datasets;
 pub mod db;
 pub mod documents;
 pub mod front;
+pub mod gomath;
+pub mod gorand;
 pub mod gourl;
 pub mod health;
 pub mod limiter;
