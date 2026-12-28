@@ -5,9 +5,9 @@
 // at the root of this repository.
 
 //! `TemplateService`, answered as internal/api's templates.go and
-//! usertemplates.go answer it. `GetTemplateExample` (which makes example
-//! data) and `DraftTemplate` (which reads a model) stay with the Go server
-//! for now.
+//! usertemplates.go answer it. `DraftTemplate` is in draft.rs.
+//! `GetTemplateExample` (which makes example data with the Go server's
+//! generators) stays with the Go server for now.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -47,7 +47,7 @@ impl Templates {
         Templates { db, record }
     }
 
-    async fn db(&self) -> Result<AsyncPgDb> {
+    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -60,6 +60,7 @@ impl Templates {
         svc.unary("CreateTemplate", endpoint(&s, Templates::create_template));
         svc.unary("UpdateTemplate", endpoint(&s, Templates::update_template));
         svc.unary("DeleteTemplate", endpoint(&s, Templates::delete_template));
+        svc.unary("DraftTemplate", endpoint(&s, Templates::draft_template));
         svc
     }
 
