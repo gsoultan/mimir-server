@@ -34,6 +34,7 @@ pub use mimir_server::datasets::{self, service::Datasets};
 pub use mimir_server::db::Database;
 pub use mimir_server::front::Front;
 pub use mimir_server::health;
+pub use mimir_server::models::{self, Models};
 pub use mimir_server::proxies::Proxies;
 pub use mimir_server::secret::SecretBox;
 pub use mimir_server::templates::{self, service::Templates};
@@ -110,12 +111,22 @@ pub fn server(url: String) -> Running {
                 accounts.recorder(),
             )
             .service(&guard);
+            let trained = Models::new(
+                db.clone(),
+                test_data().display().to_string(),
+                accounts.recorder(),
+            );
+            trained.add_dataset_calls(&sets);
+            let model_calls = trained.service(&guard);
+            let training = trained.training_service(&guard);
             let accounts = accounts.services(&guard);
             let mut served = accounts.paths();
             served.extend(webhooks::service::paths(&hooks));
             served.extend(templates::service::paths(&templates));
             served.extend(connections::service::paths(&saved));
             served.extend(datasets::service::paths(&sets));
+            served.extend(models::service::paths(&model_calls));
+            served.extend(models::jobs::paths(&training));
             let local = Routes::new()
                 .add_service(accounts.auth)
                 .add_service(accounts.users)
@@ -127,6 +138,8 @@ pub fn server(url: String) -> Running {
                 .add_service(templates)
                 .add_service(saved)
                 .add_service(sets)
+                .add_service(model_calls)
+                .add_service(training)
                 .fallback(health::router(db, None));
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies).serving(served);
             serve_on(listener, front, Config::default(), Some(handle))
