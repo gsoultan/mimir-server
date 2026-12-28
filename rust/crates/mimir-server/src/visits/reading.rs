@@ -146,18 +146,26 @@ fn sampled_by(spec: &Spec) -> usize {
 /// `json.Unmarshal` reads it into an int: the key in any case, 0 when it
 /// isn't a whole number.
 fn order_delay(findings: &Value) -> i64 {
+    // Go sets the field from each key that names it, in the order the
+    // keys come (a jsonb column keeps them by length, then bytes: the
+    // order here for keys of one length); a value that isn't a whole
+    // number leaves it as it was.
     let Some(m) = findings.as_object() else {
         return 0;
     };
-    m.get("OrderDelay")
-        .or_else(|| {
-            m.iter()
-                .find(|(k, _)| forecast::equal_fold(k, "OrderDelay"))
-                .map(|(_, v)| v)
-        })
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
+    m.iter()
+        .filter(|(k, _)| forecast::equal_fold(k, "OrderDelay"))
+        .fold(0, |delay, (_, v)| v.as_i64().unwrap_or(delay))
 }
+
+/// Whether every table given is UTF-8, as this server reads tables. Go
+/// reads the others byte by byte, and fails to send what holds them.
+fn all_utf8<'a>(tables: impl IntoIterator<Item = &'a [u8]>) -> bool {
+    tables.into_iter().all(|b| std::str::from_utf8(b).is_ok())
+}
+
+/// The answer for tables that aren't UTF-8: the Go server's.
+const NOT_UTF8: &str = "A table that isn't UTF-8 is read by the Go server.";
 
 /// Go's `historyTableProto`.
 fn table_proto(columns: Vec<String>, rows: Vec<Vec<String>>) -> pb::HistoryTable {
@@ -490,6 +498,9 @@ impl Visits {
                 }
             }
         }
+        if !all_utf8([&orders[..], &visits, &promos, &days_off]) {
+            return Err(pass_to_go(ctx, NOT_UTF8));
+        }
         let mut h = match read_forecast(&orders, &visits, &promos, fc.history_months) {
             Ok(h) => h,
             Err(e) if e == GO_PANICS => {
@@ -587,6 +598,9 @@ impl Visits {
         req: pb::PeekHistoryRequest,
     ) -> Result<pb::PeekHistoryResponse> {
         let p = caller(&ctx)?;
+        if !all_utf8(req.csvs.iter().map(Vec::as_slice)) {
+            return Err(pass_to_go(&ctx, NOT_UTF8));
+        }
         let n = req.csvs.len().max(req.queries.len());
         if n == 0 || n > MAX_LOGS + 1 {
             return Err(invalid(format!(
@@ -661,6 +675,14 @@ impl Visits {
         req: pb::CheckHistoryRequest,
     ) -> Result<pb::CheckHistoryResponse> {
         let p = caller(&ctx)?;
+        if !all_utf8(
+            req.log_csvs
+                .iter()
+                .map(Vec::as_slice)
+                .chain([&req.details_csv[..]]),
+        ) {
+            return Err(pass_to_go(&ctx, NOT_UTF8));
+        }
         let spec = spec_of(req.spec.as_ref())?;
         let months = i64::from(req.history_months);
         check_history_months(months)?;
@@ -1184,6 +1206,22 @@ mod tests {
             let s = d["s"].as_str().unwrap();
             assert_eq!(daysoff::parse_day(s.trim()), d["d"].as_i64(), "{s:?}");
         }
+    }
+
+    #[test]
+    fn order_delay_is_read_as_go_unmarshals_it() {
+        let d = |v: Value| order_delay(&v);
+        assert_eq!(d(serde_json::json!({"OrderDelay": 3})), 3);
+        assert_eq!(d(serde_json::json!({"orderdelay": 4})), 4);
+        // Keys come in order; the last that names the field wins, and one
+        // that isn't a whole number leaves it as it was.
+        assert_eq!(d(serde_json::json!({"OrderDelay": 3, "orderDelay": 5})), 5);
+        assert_eq!(
+            d(serde_json::json!({"OrderDelay": 2, "orderdelay": 1.5})),
+            2
+        );
+        assert_eq!(d(serde_json::json!({"OrderDelay": "7"})), 0);
+        assert_eq!(d(serde_json::json!([])), 0);
     }
 
     #[test]

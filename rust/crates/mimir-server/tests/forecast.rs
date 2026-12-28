@@ -299,6 +299,13 @@ fn histories_are_peeked_and_checked_as_go_does() {
         b["message"],
         "Reading this kind of database isn't served here yet."
     );
+    // A table that isn't UTF-8 goes to the Go server, which reads it byte
+    // by byte; alone, the server says so.
+    let (_, b) = peek(&h.owner, json!({"csvs": ["bmFtZQpKb3PpCg=="]}));
+    assert_eq!(
+        b["message"],
+        "A table that isn't UTF-8 is read by the Go server."
+    );
     let (status, b) = peek(
         &h.owner,
         json!({"queries": ["select 1"], "connection": {"connectionId": id()}}),
@@ -562,7 +569,7 @@ fn forecast_customers_and_plan_results_are_read_as_go_reads_them() {
         longer: 60,
         average: 180,
     };
-    let lib = read_as_library(&orders, &visits, &promos, &days_off, look.clone());
+    let lib = read_as_library(&orders, &visits, &promos, &days_off, look);
 
     let rust = server(url_of_test());
     let a = rust.addr;
@@ -684,7 +691,7 @@ fn forecast_customers_and_plan_results_are_read_as_go_reads_them() {
         assert_eq!(status, StatusCode::OK, "{out}");
     };
     let mut theirs_off = read_forecast(&orders, &visits, &promos, 0).unwrap();
-    theirs_off.look = look.clone();
+    theirs_off.look = look;
     let ds = settings::daysoff::read(&company).unwrap();
     add_days_off(&mut theirs_off, &[], false, ds).unwrap();
     set_company(&company);

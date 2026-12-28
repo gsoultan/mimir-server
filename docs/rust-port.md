@@ -630,7 +630,9 @@ Of `VisitService`'s 28 calls, these are served here (`visits/`):
 `GetSalespersonPlan`, `DeleteVisitPlan`, `ListVisitForecasts`,
 `GetVisitForecast`, `SetVisitForecastRepeat`, `GetVisitForecastExample`
 and `GetHistoryExample`, and through `Front::partly` `SetVisitPlanRepeat`,
-`DeleteVisitForecast`, `GetVisitPlanResults` and `GetVisitPlanExample`.
+`DeleteVisitForecast`, `GetVisitPlanResults`, `GetVisitPlanExample`,
+`GetForecastCustomer`, `PeekHistory` and `CheckHistory` (the last four
+in "Forecast and history reading" below).
 
 `PlanVisits` is a port of internal/visit's route planner
 (`visits/route.rs`): cheapest insertion with Go's own sin, cos and asin
@@ -675,7 +677,8 @@ to the Go server. A forecast that taught models is deleted by the Go
 server, which also deletes the models and forgets them where it keeps them
 loaded. `GetVisitPlanResults` answers here when there are no results to
 show (no forecast, not made, forecast deleted); the results themselves
-read the forecast's orders, and go to the Go server. `GetVisitPlanExample`
+read the forecast's orders (see "Forecast and history reading").
+`GetVisitPlanExample`
 for a model goes to the Go server, which checks the model against its ML
 architectures (`scorable`, `arch.Resolve`) before adding the columns the
 model reads.
@@ -691,9 +694,6 @@ Staying in the Go server, and why:
   history with the forecast and history engines and start teaching in
   Go's trainer (worker pool, training limit); `GetVisitForecastProof`
   runs the forecast's models on the weeks kept aside.
-- `GetForecastCustomer`, the results of `GetVisitPlanResults`,
-  `PeekHistory` and `CheckHistory` are plain computation in Go's forecast
-  and history engines (about 6,500 lines), not ported yet.
 - `GetVisitPlanExample` for a model: see above.
 
 Side by side with the Go server (two teams, each making the same plans
@@ -704,6 +704,67 @@ reasons in English and Indonesian, schedules in Jakarta, New York and UTC,
 the three examples, and every refusal. One difference is left: the Rust JSON writer gives a
 map field's entries (a reason's `values`) in hash order, Go's protojson
 sorts them; the objects are the same.
+
+### Forecast and history reading
+
+`GetForecastCustomer`, the results of `GetVisitPlanResults`,
+`PeekHistory` and `CheckHistory` are served here (`visits/reading.rs`),
+through `Front::partly`. They read a forecast's orders or a history's
+records with ports of Go's engines:
+
+- `visits/forecast.rs`: internal/forecast's `Read` (columns found by
+  name, order lines merged by order id, kinds and branches, the reasons a
+  row can't be read), `ReadPromos`, `ReadDaysOff`, `Recent` and the
+  outlook a customer's story and a plan's results read (features, trend,
+  likely day, reason parts). `parseAmount` is Go's: currency signs by
+  Unicode's Sc table, `(12)` negative, a dot or comma before three digits
+  read as Go reads it.
+- `visits/records.rs`: internal/history's spec checks (every message),
+  `Read`, `Find` (findings, fixes for a short history, the day it will be
+  ready) and `Examples` (dates, step, the sample table, leak checks).
+- `visits/results.rs`: visitresults.go's customer story and plan results.
+- `visits/gosort.rs`: Go's `slices.SortFunc` (pdqsort, not stable), so
+  ties come out in Go's order.
+
+Tables come from the forecast's files under the data folder, from
+uploads, or from a query on the team's PostgreSQL or MySQL database
+(`connections::fetch`, dbio), saved connection or not. A history's query
+is served when internal/sample would keep every row (up to 10,000, with
+exact copies left out once an id column is found); a forecast's up to
+training's 1,000,000. Days off come from the forecast, a query asked for
+(none read is a list of none), or else the company's from Settings.
+
+Passed to the Go server: a query that gives more rows than that (Go
+samples them by the machine's memory), another database (SQLite, a web
+API), a table that isn't UTF-8 (Go reads it byte by byte and fails to
+send a cell that holds such bytes), and an order amount of a lone `(`,
+on which Go's `parseAmount` panics.
+
+`testdata/visit_results.json`, `visit_histories.json` and
+`visit_amounts.json` hold Go's own answers, written by temporary Go
+programs (since deleted): 150 forecasts (the example on 7 days and cut
+short, 110 made-up order tables written the many ways tables come, 23
+that can't be read) with 684 customer stories and 244 plan results; 191
+`CheckHistory` and `PeekHistory` requests (the history example on several
+days and cut short, 61 spec variants and every refusal, 50 made-up
+histories, 38 peeks); and 397 amounts and 108 dates. The unit tests in
+`visits/reading.rs` compare every answer; `tests/forecast.rs` sends the
+history cases through the server, and reads forecasts and histories from
+files, uploads, queries and the company's days off.
+
+Side by side with the Go server (`cmp_forecast.py`: each team makes the
+same 27 forecasts from the example, made-up tables, PostgreSQL queries
+with text and typed columns, a saved connection, broken queries, a
+deleted file and a history, and 12 plans whose days are moved back), 308
+calls gave the same answers: customer stories in four languages, plan
+results, the company's days off by upload and by query, 86 history
+checks and peeks from the testdata, and checks and peeks of PostgreSQL
+and MySQL queries, typed columns, too many rows, other teams' and storage
+connections, the server's own database and every refusal. One differs: a
+PostgreSQL query with fewer than two columns that fails while it runs
+(`select 1/0`). Go reads the columns before the failure and says the
+query needs two; `connections::fetch` gets the failure first and gives
+the database's error.
 
 ### Datasets: the rest
 
