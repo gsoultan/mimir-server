@@ -22,7 +22,6 @@ use mimir_api::mimir::v1 as pb;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::daysoff::{self, DayOff};
-use super::tidy;
 use super::{
     store, CompanyDaysOff, Email, Retention, Telegram, DAYS_OFF_NONE, DAYS_OFF_QUERY,
     DAYS_OFF_UPLOAD, DEFAULT_RETENTION, KEY_COMPANY_DAYS_OFF, KEY_EMAIL, KEY_RETENTION,
@@ -33,6 +32,7 @@ use crate::auth::{self, internal, Guard, Principal, SETTINGS_MANAGE};
 use crate::connections::service::Connections;
 use crate::connections::store as saved;
 use crate::connections::{conns, fetch, own, source};
+use crate::csv;
 use crate::db::Database;
 use crate::front::pass_to_go;
 use crate::secret::SecretBox;
@@ -355,7 +355,7 @@ impl Settings {
                 )
                 .await;
                 match r {
-                    Ok(r) => tidy::write_csv(&r.columns, &r.rows),
+                    Ok(r) => csv::write_all(&r.columns, &r.rows).into_bytes(),
                     Err(source::Failure::Bad(msg)) => {
                         return Ok((
                             Vec::new(),

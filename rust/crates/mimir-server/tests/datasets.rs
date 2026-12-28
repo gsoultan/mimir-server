@@ -449,3 +449,120 @@ fn queries_are_tested_and_histories_shown_as_go_does() {
     fc.delete(&db).unwrap();
     clean_up(&db, &home);
 }
+
+#[test]
+fn tables_are_profiled_as_go_profiles_them() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = team(&db, "Profiles");
+    let admin = user(&db, &home.id, &format!("prof-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let dir = test_data().join("datasets");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let raw = "city,n,churned\n\
+        Jakarta,1,yes\njakarta,2,no\nJAKARTA ,-999,yes\nBandung,3,no\n\
+        Bandung,4,yes\nSurabaya,5,no\nSurabaya,6,yes\nMedan,7,no\n\
+        Medan,8,yes\nBogor,9,no\nBogor,10,yes\nBogor,10,yes\n";
+    let mut churn = dataset(&home.id, "churn", 1, "2026-02-01T00:00:00Z");
+    churn.target = "churned".into();
+    churn.insert(&db).unwrap();
+    std::fs::write(dir.join(format!("{}.csv", churn.id)), raw).unwrap();
+    let mut text = dataset(&home.id, "notes", 5, "2026-02-02T00:00:00Z");
+    text.insert(&db).unwrap();
+    let mut photos = dataset(&home.id, "shop", 4, "2026-02-03T00:00:00Z");
+    photos.insert(&db).unwrap();
+    let mut lost = dataset(&home.id, "lost", 1, "2026-02-05T00:00:00Z");
+    lost.insert(&db).unwrap();
+
+    let rust = server(url.clone());
+    let a = rust.addr;
+    let as_admin = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let profile = |id: &str| {
+        call(
+            a,
+            "DatasetService/ProfileDataset",
+            &json!({ "id": id }).to_string(),
+            &as_admin,
+        )
+    };
+
+    let (status, body) = profile(&churn.id);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let p = &v["profile"];
+    assert_eq!(p["rows"], "12", "{body}");
+    assert_eq!(p["duplicates"], "1", "{body}");
+    assert_eq!(p["shape"], "DATA_SHAPE_TABLE");
+    assert_eq!(p["columns"][2]["role"], "answer");
+    assert_eq!(p["answer"]["column"], "churned");
+    assert_eq!(p["answer"]["focus"], "yes");
+    let codes: Vec<&str> = p["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes, ["duplicates", "variants"], "{body}");
+    assert_eq!(
+        p["findings"][1]["values"],
+        json!(["JAKARTA", "Jakarta", "jakarta"])
+    );
+
+    let (status, body) = profile(&text.id);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, "{}");
+    let (status, body) = profile(&lost.id);
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(
+        body.contains("The rows of lost are missing from the server."),
+        "{body}"
+    );
+    let (status, body) = profile(&photos.id);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("A photo table isn't profiled here yet."),
+        "{body}"
+    );
+    let (status, _) = profile(&id());
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // An upload is tidied first: semicolons, and 1.250 read as 1250.
+    let data = |req: Value| call(a, "DatasetService/ProfileData", &req.to_string(), &as_admin);
+    use base64::Engine;
+    let csv = "harga;kota\n1.250;Jakarta\n2.500;Bandung\n3.750;Jakarta\n";
+    let b64 = base64::engine::general_purpose::STANDARD.encode(csv);
+    let (status, body) = data(json!({ "csv": b64, "answer": " kota " }));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let p = &v["profile"];
+    assert_eq!(p["rows"], "3", "{body}");
+    assert_eq!(p["columns"][0]["kind"], "number");
+    assert_eq!(p["columns"][0]["max"], 3750.0);
+    assert_eq!(p["columns"][1]["role"], "answer");
+    assert_eq!(p["findings"][0]["code"], "read_thousands", "{body}");
+    assert_eq!(p["findings"][0]["values"], json!(["1.250", "1250"]));
+
+    let (status, body) = data(json!({}));
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("Give a table to look at: a CSV file or a query."),
+        "{body}"
+    );
+    let (status, body) =
+        data(json!({ "csv": base64::engine::general_purpose::STANDARD.encode("\"a\nb") }));
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("The rows couldn't be read: record on line 1; parse error on line 2, column 2: extraneous or missing \\\" in quoted-field"),
+        "{body}"
+    );
+    let (status, body) = data(json!({ "query": "select 1" }));
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("sampled by the Go server"), "{body}");
+
+    clean_up(&db, &home);
+}

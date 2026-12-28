@@ -12,8 +12,9 @@ use super::gotime::{self, parse, GoTime, Tok, Tok::*};
 use crate::plain::digits;
 
 /// Go's `plain.Style`, for dates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Style {
+    #[default]
     Usual,
     Comma,
     MonthFirst,

@@ -2377,7 +2377,10 @@ fn dataset_rows_are_paged_and_datasets_deleted_as_go_does() {
         table.id
     ));
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains(r#"Mimir can't pick the rows for \"blank\"."#), "{body}");
+    assert!(
+        body.contains(r#"Mimir can't pick the rows for \"blank\"."#),
+        "{body}"
+    );
 
     let delete = |id: &str, runs: bool| {
         call(

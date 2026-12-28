@@ -70,6 +70,8 @@ pub struct Reader<'a> {
     /// Go's `FieldsPerRecord`: 0 takes the first record's count, a
     /// negative number any count.
     pub fields_per_record: i64,
+    /// Go's `Comma`: the byte between fields.
+    pub comma: u8,
     num_line: usize,
 }
 
@@ -120,6 +122,7 @@ impl<'a> Reader<'a> {
             trim_leading_space: false,
             lazy_quotes: false,
             fields_per_record: -1,
+            comma: b',',
             num_line: 0,
         }
     }
@@ -194,7 +197,7 @@ impl<'a> Reader<'a> {
             let cur = line.get(at..).unwrap_or(&[]);
             if cur.first() != Some(&b'"') {
                 // A field without quotes.
-                let i = cur.iter().position(|&c| c == b',');
+                let i = cur.iter().position(|&c| c == self.comma);
                 let field = match i {
                     Some(i) => cur.get(..i).unwrap_or(&[]),
                     None => cur.get(..cur.len() - length_nl(cur)).unwrap_or(&[]),
@@ -232,7 +235,7 @@ impl<'a> Reader<'a> {
                             at += 1;
                             col += 1;
                         }
-                        Some(b',') => {
+                        Some(&c) if c == self.comma => {
                             at += 1;
                             col += 1;
                             fields.push(text(&buf));

@@ -89,6 +89,8 @@ impl Datasets {
         svc.unary("TestQuery", endpoint(&s, Datasets::test_query));
         svc.unary("ListModelData", endpoint(&s, Datasets::list_model_data));
         svc.unary("FixDataset", endpoint(&s, Datasets::fix_dataset));
+        svc.unary("ProfileDataset", endpoint(&s, Datasets::profile_dataset));
+        svc.unary("ProfileData", endpoint(&s, Datasets::profile_data));
         svc
     }
 
@@ -640,10 +642,16 @@ pub fn paths(svc: &grpcx::Service<DatasetService>) -> Vec<String> {
 /// The methods served here for some requests only (see
 /// [`crate::front::Front::partly`]).
 pub fn partly() -> Vec<String> {
-    ["GetDataset", "ListDatasetRows", "TestQuery"]
-        .iter()
-        .map(|m| format!("/{}/{m}", DatasetService::NAME))
-        .collect()
+    [
+        "GetDataset",
+        "ListDatasetRows",
+        "TestQuery",
+        "ProfileDataset",
+        "ProfileData",
+    ]
+    .iter()
+    .map(|m| format!("/{}/{m}", DatasetService::NAME))
+    .collect()
 }
 
 pub(super) fn endpoint<Req, Resp, F>(s: &Rc<Datasets>, f: F) -> Endpoint<Req, Resp>

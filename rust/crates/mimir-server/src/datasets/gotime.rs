@@ -15,6 +15,8 @@ pub enum Tok {
     Lit(&'static str),
     LongYear,
     ZeroMonth,
+    /// 1
+    NumMonth,
     ZeroDay,
     Day,
     Month,
@@ -25,6 +27,8 @@ pub enum Tok {
     ZeroSecond,
     Pm,
     ColonTz,
+    /// .999999999: a fraction of a second, if there is one.
+    Frac9,
 }
 
 use Tok::*;
@@ -420,6 +424,25 @@ fn skip<'a>(mut value: &'a [u8], prefix: &str) -> Option<&'a [u8]> {
     Some(value)
 }
 
+/// A fraction of a second after the seconds, any number of digits, as
+/// Go reads one: its nanoseconds and the rest of the value.
+fn fraction(v: &[u8]) -> Option<(u32, &[u8])> {
+    if v.len() < 2 || !(v[0] == b'.' || v[0] == b',') || !digit(v, 1) {
+        return None;
+    }
+    let mut n = 2;
+    while digit(v, n) {
+        n += 1;
+    }
+    let take = n.min(10);
+    let digits = std::str::from_utf8(v.get(1..take)?).ok()?;
+    let mut ns: u64 = digits.parse().ok()?;
+    for _ in take..10 {
+        ns *= 10;
+    }
+    Some((u32::try_from(ns).ok()?, v.get(n..)?))
+}
+
 /// Go's `time.Parse(layout, value)`, for the layouts above, in UTC
 /// unless the value names its zone.
 pub fn parse(layout: &[Tok], value: &str) -> Option<GoTime> {
@@ -442,8 +465,8 @@ pub fn parse(layout: &[Tok], value: &str) -> Option<GoTime> {
                 year = std::str::from_utf8(p).ok()?.parse().ok()?;
                 v = v.get(4..)?;
             }
-            ZeroMonth => {
-                let (m, rest) = getnum(v, true)?;
+            ZeroMonth | NumMonth => {
+                let (m, rest) = getnum(v, matches!(tok, ZeroMonth))?;
                 if m == 0 || m > 12 {
                     return None;
                 }
@@ -489,19 +512,15 @@ pub fn parse(layout: &[Tok], value: &str) -> Option<GoTime> {
                 sec = s;
                 v = rest;
                 // Parts of a second the layout doesn't name are read too.
-                if v.len() >= 2 && (v[0] == b'.' || v[0] == b',') && digit(v, 1) {
-                    let mut n = 2;
-                    while digit(v, n) {
-                        n += 1;
-                    }
-                    let take = n.min(10);
-                    let digits = std::str::from_utf8(v.get(1..take)?).ok()?;
-                    let mut ns: u64 = digits.parse().ok()?;
-                    for _ in take..10 {
-                        ns *= 10;
-                    }
-                    nsec = u32::try_from(ns).ok()?;
-                    v = v.get(n..)?;
+                if let Some((ns, rest)) = fraction(v) {
+                    nsec = ns;
+                    v = rest;
+                }
+            }
+            Frac9 => {
+                if let Some((ns, rest)) = fraction(v) {
+                    nsec = ns;
+                    v = rest;
                 }
             }
             Pm => {
