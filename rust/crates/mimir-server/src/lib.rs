@@ -28,6 +28,7 @@ pub mod settings;
 pub mod solutions;
 pub mod templates;
 pub mod text;
+pub mod tidy;
 pub mod totp;
 pub mod ui;
 pub mod upstream;

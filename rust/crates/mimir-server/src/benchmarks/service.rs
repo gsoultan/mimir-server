@@ -6,10 +6,11 @@
 
 //! `BenchmarkService`, answered as internal/api's benchmarks.go answers
 //! it: listing benchmarks, viewing one with its leaderboard, freezing a new
-//! one from a table dataset, and deleting one. Scoring models
-//! (`ScoreModels`) runs them in the Go server's engine and stays there, and
-//! a benchmark made from uploaded rows is made there too, since its rows
-//! are put in plain form by the Go server's tidy package.
+//! one from a table dataset or from uploaded rows (put in plain form as
+//! the dataset's columns are written, internal/tidy), and deleting one.
+//! Scoring models (`ScoreModels`) runs them in the Go server's engine and
+//! stays there. A table or upload with bytes that aren't UTF-8 is made by
+//! the Go server, which keeps such bytes as they are.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -34,6 +35,7 @@ use crate::db::Database;
 use crate::front::pass_to_go;
 use crate::scorings::models::{self, caller, endpoint, invalid, job_status, JOB_SUCCEEDED, NUMBER};
 use crate::text::go_quote;
+use crate::tidy;
 
 kakarot::grpc_service!(pub BenchmarkService = "mimir.v1.BenchmarkService");
 
@@ -195,12 +197,6 @@ impl Benchmarks {
         req: pb::CreateBenchmarkRequest,
     ) -> Result<pb::CreateBenchmarkResponse> {
         let p = caller(&ctx)?;
-        if !req.csv.is_empty() {
-            return Err(pass_to_go(
-                &ctx,
-                "A benchmark from uploaded rows isn't made here yet.",
-            ));
-        }
         let name = clean_name("benchmark", &req.name)?;
         let desc = req.description.trim();
         if desc.chars().count() > MAX_DESCRIPTION {
@@ -224,19 +220,25 @@ impl Benchmarks {
             )));
         }
         let table = self.read_dataset(&d.id)?;
-        let mut share = req.share;
-        if share == 0.0 {
-            share = DEFAULT_SHARE;
-        }
-        if share < 0.05 || share > 0.5 {
-            return Err(invalid("Keep between 5% and 50% of the rows aside."));
-        }
-        let seed = freeze::fnv64a(&format!("{}{name}", d.id));
-        let (rows, n) = match freeze::freeze(&table, share, seed, freeze::MAX_ROWS) {
-            Ok(v) => v,
-            Err(Refused::Bad(why)) => return Err(invalid(why)),
-            Err(Refused::Unread) => {
-                return Err(pass_to_go(&ctx, "This table is read by the Go server."));
+        let unread = || pass_to_go(&ctx, "This table is read by the Go server.");
+        let (rows, n) = if !req.csv.is_empty() {
+            if std::str::from_utf8(&req.csv).is_err() || std::str::from_utf8(&table).is_err() {
+                return Err(unread());
+            }
+            test_rows(plain_rows(&req.csv, &d), &table, &d.target).map_err(invalid)?
+        } else {
+            let mut share = req.share;
+            if share == 0.0 {
+                share = DEFAULT_SHARE;
+            }
+            if share < 0.05 || share > 0.5 {
+                return Err(invalid("Keep between 5% and 50% of the rows aside."));
+            }
+            let seed = freeze::fnv64a(&format!("{}{name}", d.id));
+            match freeze::freeze(&table, share, seed, freeze::MAX_ROWS) {
+                Ok(v) => v,
+                Err(Refused::Bad(why)) => return Err(invalid(why)),
+                Err(Refused::Unread) => return Err(unread()),
             }
         };
         let kind = if d.number_target { NUMBER } else { "class" };
@@ -477,6 +479,88 @@ pub fn paths(svc: &grpcx::Service<BenchmarkService>) -> Vec<String> {
 
 /// The methods served here for some requests only (see
 /// [`crate::front::Front::partly`]).
+/// Go's `plainRows`: uploaded test rows with commas between their cells,
+/// put in plain form as the dataset's columns are written
+/// (`training.Tidy`).
+fn plain_rows(up: &[u8], d: &tables::Dataset) -> Vec<u8> {
+    let b = tidy::commas(up);
+    let cols = d.columns.as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let reads = |c: &Value| c["reads"].as_str().unwrap_or("").to_owned();
+    if !cols.iter().any(|c| !reads(c).is_empty()) {
+        return b;
+    }
+    let o = tidy::Options {
+        query: !d.driver.is_empty() && d.driver != "s3",
+        known: cols
+            .iter()
+            .map(|c| {
+                let name = c["name"].as_str().unwrap_or("").to_owned();
+                (name, tidy::style_of(&reads(c)))
+            })
+            .collect(),
+    };
+    tidy::read_with(&b, &o)
+}
+
+/// Go's `testRows`: uploaded test rows checked against the table they
+/// test (the same columns, with the answer column, and at most the row
+/// limit), and how many rows they hold.
+fn test_rows(
+    up: Vec<u8>,
+    table: &[u8],
+    target: &str,
+) -> std::result::Result<(Vec<u8>, usize), String> {
+    fn header(r: &mut tidy::Reader<'_>) -> Option<Vec<String>> {
+        let h = r.read().ok().flatten()?;
+        Some(
+            h.into_iter()
+                .map(|c| c.trim_start_matches('\u{feff}').trim().to_owned())
+                .collect(),
+        )
+    }
+    let want = header(&mut tidy::Reader::new(table, ',', true))
+        .ok_or_else(|| "the dataset can't be read".to_owned())?;
+    let mut r = tidy::Reader::new(&up, ',', true);
+    let got =
+        header(&mut r).ok_or_else(|| "the test rows aren't a CSV with a header".to_owned())?;
+    let mut target = target.to_owned();
+    if target.is_empty() {
+        if let Some(last) = want.last() {
+            target = last.clone();
+        }
+    }
+    if !got.contains(&target) {
+        return Err(format!(
+            "the test rows need the answer column {}",
+            go_quote(&target)
+        ));
+    }
+    if let Some(c) = want.iter().find(|c| !got.contains(c)) {
+        return Err(format!(
+            "the test rows need the dataset's {} column",
+            go_quote(c)
+        ));
+    }
+    let mut n = 0;
+    loop {
+        match r.read() {
+            Ok(Some(_)) => n += 1,
+            Ok(None) => break,
+            Err(e) => return Err(format!("the test rows can't be read: {e}")),
+        }
+    }
+    if n == 0 {
+        return Err("the test has no rows".to_owned());
+    }
+    if n > freeze::MAX_ROWS {
+        return Err(format!(
+            "a test holds at most {} rows; this has {n}",
+            freeze::MAX_ROWS
+        ));
+    }
+    Ok((up, n))
+}
+
 pub fn partly() -> Vec<String> {
     vec![format!("/{}/CreateBenchmark", BenchmarkService::NAME)]
 }

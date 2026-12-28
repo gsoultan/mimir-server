@@ -514,10 +514,9 @@ database go out as Go's `reportProto` and `fillBases` give them
 (`benchmarks/report.rs`); serde_json reads numbers with `float_roundtrip`
 so a stored score keeps its last digit, as Go's encoding/json keeps it.
 `GetBenchmark` lists the team's models that could take the test, as
-Go's `fits` decides. Two calls stay with the Go server:
-`ScoreModels` runs models on the rows in Go's ML engine, and a benchmark
-made from uploaded rows (`csv`) goes there through `Front::partly`
-because it is cleaned by Go's `tidy` package.
+Go's `fits` decides. `ScoreModels` stays with the Go server: it runs
+models on the rows in Go's ML engine. A benchmark made from uploaded rows
+is made here too (see "Checking solutions" below).
 
 `ListScorings`, `GetScoring` (with the first ten rows of the results),
 `SetScoringRepeat` and `DeleteScoring` are served here (`scorings/`). The
@@ -572,6 +571,22 @@ solutions from an upload, a dataset, lists, another solution and groups
 read through both servers, gave the same answers, except that ten
 `LookupSolution` answers list each row's `fields` in another order (see
 below).
+
+### Checking solutions, and benchmarks from uploads
+
+`CreateBenchmark` with uploaded rows is served here: the rows get commas
+between their cells and are put in plain form as the dataset's columns
+were written (Go's `training.Tidy`, with `tidy.Options{Query, Known}`;
+`tidy.rs`, now at the crate root, takes both), then checked as Go's
+`testRows` checks them. A broken record, in the upload or in the table a
+benchmark is frozen from, is refused with encoding/csv's own words
+(`parse error on line 3, column 4: bare " in non-quoted-field`). A table
+or upload with bytes that aren't UTF-8 still goes to the Go server through
+`Front::partly`, since Go keeps such bytes as they are. Side by side with
+the Go server (`cmp_benchcsv.py`), 43 calls and files gave the same
+answers: semicolons, `sep=;`, a BOM, thousands dots, day-first and
+month-first dates, missing words for nothing, every refusal, an editor
+and a viewer, and the audit events.
 
 ### Models and training runs
 

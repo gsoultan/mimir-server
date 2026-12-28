@@ -5,10 +5,11 @@
 // at the root of this repository.
 
 //! A table as people bring it, put in plain form as internal/tidy's `Read`
-//! does with no earlier columns known (`tidy.Options{}`), which is how the
-//! company's days off are read: commas between cells, numbers and dates
-//! written one way, nothing for a missing value. With it the parts of
-//! internal/plain, internal/schema, encoding/csv and time.Parse it
+//! does: commas between cells, numbers and dates written one way, nothing
+//! for a missing value. The company's days off are read with no earlier
+//! columns known (`tidy.Options{}`); a benchmark's uploaded rows with the
+//! columns of the dataset they test (`training.Tidy`). With it the parts
+//! of internal/plain, internal/schema, encoding/csv and time.Parse it
 //! stands on, each as the Go code does it.
 
 use std::collections::HashMap;
@@ -1581,8 +1582,9 @@ impl Seen {
         !self.not_nums && self.nums > 0
     }
 
-    /// Go's `settle`, with no earlier column known and not a query.
-    fn settle(&mut self, abroad: bool) {
+    /// Go's `settle`. `query` is set for a database's rows; `known` is how
+    /// an earlier version of the table wrote the column.
+    fn settle(&mut self, query: bool, abroad: bool, known: Option<Style>) {
         let told = self.filled - self.maybe;
         let named = date_name(&self.name);
         if told == 0 {
@@ -1591,17 +1593,20 @@ impl Seen {
             && (self.compact < self.days || named || told >= 3 && self.compact == told)
         {
             self.is = What::Dates;
-            if self.month_first > 0 && self.day_first == 0 {
+            if (self.month_first > 0 || known == Some(Style::MonthFirst)) && self.day_first == 0 {
                 self.reads = Style::MonthFirst;
             }
             self.changes = self.plain_days < told;
-        } else if self.numeric() && self.serial == told && named {
+        } else if self.numeric() && self.serial == told && (named || known == Some(Style::Serial)) {
             (self.is, self.reads, self.changes) = (What::Dates, Style::Serial, true);
-        } else if self.numeric() && self.unix == told && (named || clock_name(&self.name)) {
+        } else if self.numeric()
+            && self.unix == told
+            && (named || clock_name(&self.name) || known == Some(Style::Unix))
+        {
             (self.is, self.reads, self.changes) = (What::Dates, Style::Unix, true);
         } else if self.numeric() && !self.id {
             self.is = What::Numbers;
-            self.settle_numbers(abroad);
+            self.settle_numbers(query, abroad, known);
             self.changes =
                 self.touched > 0 || self.reads == Style::Comma && self.e_dot + self.e_com > 0;
         } else if self.yes == told && !self.numeric() {
@@ -1615,8 +1620,10 @@ impl Seen {
         self.changes = self.changes || self.missing > 0;
     }
 
-    fn settle_numbers(&mut self, abroad: bool) {
-        if self.dots != self.commas {
+    fn settle_numbers(&mut self, query: bool, abroad: bool, known: Option<Style>) {
+        if known == Some(Style::Comma) {
+            self.reads = Style::Comma;
+        } else if self.dots != self.commas {
             if self.dots > self.commas {
                 self.reads = Style::Comma;
             }
@@ -1629,7 +1636,11 @@ impl Seen {
         } else if self.rupiah > 0 {
             self.reads = Style::Comma;
         } else if self.big > 0 {
-        } else if abroad || self.small > 0 && self.e_dot >= 3 || money_name(&self.name) {
+        } else if abroad {
+            self.reads = Style::Comma; // thousands
+        } else if query {
+            // A database's decimals are all there.
+        } else if self.small > 0 && self.e_dot >= 3 || money_name(&self.name) {
             self.reads = Style::Comma; // thousands
         }
         // Otherwise decimals: the usual style.
@@ -1707,7 +1718,29 @@ impl Seen {
     }
 }
 
-fn look(b: &[u8], sep: char) -> Result<Vec<Seen>, ParseError> {
+/// What is known of a table: Go's `tidy.Options`.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// The rows of a database, whose numbers have all their decimals.
+    pub query: bool,
+    /// The columns of an earlier version of the table, by name, with how
+    /// each was written (None for a style Go's `plain` doesn't name).
+    pub known: Vec<(String, Option<Style>)>,
+}
+
+/// A style by the name Go's `plain.Style` gives it.
+pub fn style_of(name: &str) -> Option<Style> {
+    match name {
+        "usual" => Some(Style::Usual),
+        "comma" => Some(Style::Comma),
+        "month_first" => Some(Style::MonthFirst),
+        "serial" => Some(Style::Serial),
+        "unix" => Some(Style::Unix),
+        _ => None,
+    }
+}
+
+fn look(b: &[u8], sep: char, o: &Options) -> Result<Vec<Seen>, ParseError> {
     let mut r = Reader::new(b, sep, sep != '\t');
     let Some(header) = r.read()? else {
         return Ok(Vec::new());
@@ -1734,7 +1767,14 @@ fn look(b: &[u8], sep: char) -> Result<Vec<Seen>, ParseError> {
     }
     let abroad = dotted > comma || sep == ';' && comma == 0;
     for c in &mut cols {
-        c.settle(abroad);
+        // Go's map: the last of a name wins.
+        let known = o
+            .known
+            .iter()
+            .rev()
+            .find(|(n, _)| *n == c.name)
+            .and_then(|(_, s)| *s);
+        c.settle(o.query, abroad, known);
     }
     Ok(cols)
 }
@@ -1764,8 +1804,13 @@ fn rewrite(b: &[u8], sep: char, cols: Option<&[Seen]>) -> Result<Vec<u8>, ParseE
 /// Go's `tidy.Read(b, tidy.Options{}).CSV`: the table in plain form, or
 /// as it came when it needs no change or can't be read.
 pub fn read(b: &[u8]) -> Vec<u8> {
+    read_with(b, &Options::default())
+}
+
+/// Go's `tidy.Read(b, o).CSV`.
+pub fn read_with(b: &[u8], o: &Options) -> Vec<u8> {
     let (sep, from) = separator(b);
-    let cols = match look(&b[from..], sep) {
+    let cols = match look(&b[from..], sep, o) {
         Ok(cols) if !cols.is_empty() => cols,
         _ => return b.to_vec(),
     };
@@ -1912,5 +1957,40 @@ mod tests {
         let plain = b"date,name\n2026-12-31,x\n";
         assert_eq!(read(plain), plain.to_vec());
         assert_eq!(commas(b"a|b\n1|2\n"), b"a,b\n1,2\n".to_vec());
+    }
+
+    #[test]
+    fn known_columns_and_queries_are_read_as_go_reads_them() {
+        let known = |name: &str, style: &str| Options {
+            query: false,
+            known: vec![(name.to_owned(), style_of(style))],
+        };
+        // 1.250 alone could be decimals; a column known to have commas
+        // before its decimals reads it as thousands.
+        assert_eq!(read(b"qty\n1.250\n"), b"qty\n1.250\n".to_vec());
+        assert_eq!(
+            read_with(b"qty\n1.250\n", &known("qty", "comma")),
+            b"qty\n1250\n".to_vec()
+        );
+        // The last of a name wins, as in Go's map.
+        let mut o = known("qty", "comma");
+        o.known.push(("qty".into(), style_of("")));
+        assert_eq!(read_with(b"qty\n1.250\n", &o), b"qty\n1.250\n".to_vec());
+        // A price's dot is thousands, but not in a database's rows.
+        assert_eq!(read(b"harga\n1.250\n"), b"harga\n1250\n".to_vec());
+        let q = Options {
+            query: true,
+            known: Vec::new(),
+        };
+        assert_eq!(read_with(b"harga\n1.250\n", &q), b"harga\n1.250\n".to_vec());
+        assert_eq!(
+            read_with(b"day\n05/06/2026\n", &known("day", "month_first")),
+            b"day\n2026-05-06\n".to_vec()
+        );
+        assert_eq!(read(b"day\n05/06/2026\n"), b"day\n2026-06-05\n".to_vec());
+        assert_eq!(
+            read_with(b"n\n46022\n", &known("n", "serial")),
+            b"n\n2025-12-31\n".to_vec()
+        );
     }
 }

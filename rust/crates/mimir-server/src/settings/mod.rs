@@ -16,7 +16,7 @@ pub mod gojson;
 pub mod service;
 pub mod signin;
 pub mod store;
-pub mod tidy;
+pub use crate::tidy;
 
 use serde_json::Value;
 
