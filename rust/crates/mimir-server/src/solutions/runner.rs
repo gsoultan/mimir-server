@@ -28,6 +28,7 @@ use super::service::Solutions;
 use super::shape::{Shape, Shaped, Stream};
 use super::sources::AllSent;
 use super::store::{self, Solution};
+use crate::app::{Core, Shared};
 use crate::asking::Stopping;
 use crate::background::runs::{remove, Ended, Runs, BROKE, CHECK, PAGE};
 use crate::background::{caught, Every, Queue, Stop};
@@ -44,6 +45,28 @@ const PIECE: usize = 64 << 10;
 /// Said by work that was cancelled, which no one reads.
 const STOPPED: &str = "stopped";
 const NOT_WRITTEN: &str = "The results couldn't be written.";
+
+/// The runner as the server starts it, on a thread of its own. What a
+/// stopped server left half done goes back in the queue first.
+pub async fn serve(shared: Shared, stop: Stop) {
+    let core = Core::new(&shared);
+    let runs = Runs::of(&core);
+    let mut again = Every::new(AGAIN);
+    loop {
+        let back = async { queue::reset(&runs.db().await?).await };
+        match stop.or(back).await {
+            Some(Ok(_)) => {
+                let queue = shared.solutions.clone();
+                return run(core.solutions(), runs, queue, stop, LOOK).await;
+            }
+            Some(Err(e)) => eprintln!("solution: {}", e.message),
+            None => return,
+        }
+        if !again.beat(&stop).await {
+            return;
+        }
+    }
+}
 
 /// Runs queued solution runs until it is time to stop, looking every
 /// `every` and on each kick of `queue`, and queues those with a schedule
