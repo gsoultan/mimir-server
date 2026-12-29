@@ -2073,9 +2073,16 @@ fn outside_databases_are_read() {
     // libpq's own form, with settings for the session, and arrays, which
     // are written as Go writes a list.
     let at = connections::own::pg_target(&outside).unwrap();
+    let who = outside
+        .split_once("://")
+        .unwrap()
+        .1
+        .split_once('@')
+        .unwrap();
+    let (user, password) = who.0.split_once(':').unwrap_or((who.0, ""));
     let words = |more: &str| {
         let (host, port, database) = &at;
-        let login = "user=postgres password=pg";
+        let login = format!("user={user} password='{password}'");
         format!("host={host} port={port} dbname={database} {login} {more}")
     };
     let settings = "sslmode=disable search_path='sales, public' application_name='mimir test' \

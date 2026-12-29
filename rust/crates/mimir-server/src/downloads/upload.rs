@@ -176,7 +176,7 @@ impl Uploads {
     pub async fn receive(
         &self,
         req: &Request<'_>,
-        body: BodyReader,
+        mut body: BodyReader,
         p: &Principal,
     ) -> Result<Reply> {
         let over = || {
@@ -192,6 +192,7 @@ impl Uploads {
             .header("content-length")
             .and_then(|v| v.trim().parse::<u64>().ok());
         if said.is_some_and(|n| n > self.most) {
+            passed_over(&mut body).await;
             return Err(over());
         }
         let limit = patience(said.unwrap_or(self.most));
@@ -202,9 +203,12 @@ impl Uploads {
             )
         };
         let (file, mut upload) = self.create().await.map_err(|e| internal("upload", e))?;
-        upload.size = match kinetio::time::timeout(limit, self.write(&file, body)).await {
+        upload.size = match kinetio::time::timeout(limit, self.write(&file, &mut body)).await {
             Ok(Ok(Some(n))) => n,
-            Ok(Ok(None)) => return Err(over()),
+            Ok(Ok(None)) => {
+                passed_over(&mut body).await;
+                return Err(over());
+            }
             Ok(Err(Broken::Disk(e))) => return Err(internal("write upload", e)),
             Ok(Err(Broken::Caller)) | Err(_) => return Err(stopped()),
         };
@@ -240,7 +244,7 @@ impl Uploads {
     async fn write(
         &self,
         file: &kinetio::fs::File,
-        mut body: BodyReader,
+        body: &mut BodyReader,
     ) -> std::result::Result<Option<u64>, Broken> {
         let mut piece: Vec<u8> = Vec::with_capacity(PIECE);
         let mut size = 0u64;
@@ -262,6 +266,20 @@ impl Uploads {
             }
         }
     }
+}
+
+/// Throws away what is left of a refused file, for as long as a small one
+/// takes to arrive. Most programs send all of a file before they read the
+/// answer, and answering first closes the connection under them: they then
+/// see a lost connection instead of the reason.
+async fn passed_over(body: &mut BodyReader) {
+    let rest = async {
+        let mut piece = Vec::with_capacity(PIECE);
+        while matches!(body.read(&mut piece).await, Ok(n) if n > 0) {
+            piece.clear();
+        }
+    };
+    let _ = kinetio::time::timeout(Duration::from_secs(5), rest).await;
 }
 
 /// Why an upload wasn't written.
