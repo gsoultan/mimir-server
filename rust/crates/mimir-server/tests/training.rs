@@ -334,8 +334,14 @@ fn the_setting_says_who_teaches() {
         too_many.unwrap_err()["message"],
         "A run can train on 1 to 16 workers together."
     );
-    let off = set(&school, json!({"trainHere": false, "stopOnBadData": true}));
-    assert_eq!(off, json!({"canTrainHere": true, "stopOnBadData": true}));
+    let off = set(
+        &school,
+        json!({"trainHere": false, "groupWorkers": 2, "stopOnBadData": true}),
+    );
+    assert_eq!(
+        off,
+        json!({"canTrainHere": true, "groupWorkers": 2, "stopOnBadData": true})
+    );
     let run = school.queue(&loans, "table-boost", json!({})).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(school.job(&run)["status"], "JOB_STATUS_QUEUED");
@@ -351,6 +357,9 @@ fn the_setting_says_who_teaches() {
         all["retention"].is_object() && all["security"].is_object(),
         "{all}"
     );
-    set(&school, json!({"trainHere": true, "stopOnBadData": false}));
+    set(
+        &school,
+        json!({"trainHere": true, "groupWorkers": 1, "stopOnBadData": false}),
+    );
     school.finished(&run);
 }
