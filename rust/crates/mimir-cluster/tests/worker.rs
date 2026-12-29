@@ -457,9 +457,11 @@ impl Rows for Keep {
         assert_eq!(columns, ["n", "text"]);
         Ok(())
     }
-    fn add(&mut self, row: &mut [String]) -> bool {
-        self.0.push(row.to_vec());
-        self.0.len() != self.1
+    fn room(&self) -> usize {
+        self.1 - self.0.len()
+    }
+    async fn add(&mut self, mut rows: Vec<Vec<String>>) {
+        self.0.append(&mut rows);
     }
 }
 
@@ -483,7 +485,7 @@ async fn a_worker_reads_databases() {
         let found = within(server.pool.rows(&source, query, &mut keep)).await;
         found.map(|found| (found, keep.0))
     };
-    let (found, rows) = read("10000", 0).await.unwrap();
+    let (found, rows) = read("10000", usize::MAX).await.unwrap();
     assert_eq!((found.as_str(), rows.len()), ("10000 rows", 10_000));
     assert!(rows
         .iter()
@@ -492,13 +494,13 @@ async fn a_worker_reads_databases() {
     // Enough is enough: the worker stops reading.
     let (_, rows) = read("100000000", 5000).await.unwrap();
     assert_eq!(rows.len(), 5000);
-    assert_eq!(read("0", 0).await.unwrap().1.len(), 0);
-    let bad = read("bad", 0).await.unwrap_err();
+    assert_eq!(read("0", usize::MAX).await.unwrap().1.len(), 0);
+    let bad = read("bad", usize::MAX).await.unwrap_err();
     assert!(bad.is_bad_query() && bad.to_string().contains("no such table"));
     let tables = server.pool.describe(&source, "tables", "0", b"").await;
     assert_eq!(tables.unwrap(), b"[]");
     // A read nobody waits for is dropped.
-    let waiting = timeout(Duration::from_millis(100), read("wait", 0)).await;
+    let waiting = timeout(Duration::from_millis(100), read("wait", usize::MAX)).await;
     assert!(waiting.is_err());
     within(async {
         while running.get() > 0 {

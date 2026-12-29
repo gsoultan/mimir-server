@@ -653,13 +653,10 @@ fn plan_repeats_and_deletes_are_kept_as_go_keeps_them() {
     assert_eq!(b["plan"]["schedule"], Value::Null);
     assert_eq!(b["plan"]["nextRunTime"], Value::Null);
 
-    // A zone whose clocks this server doesn't read goes to the Go server.
+    // A zone this host has no file for goes to the Go server.
     let (status, b) = repeat(&local.id, r#","schedule":{"atMinute":60}"#);
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        b["message"],
-        "A schedule in a time zone whose clocks change isn't served here yet."
-    );
+    assert_eq!(b["message"], "This host has no file for the time zone.");
     // Every hour needs no zone.
     let (status, _) = repeat(&local.id, r#","repeatSeconds":3600"#);
     assert_eq!(status, StatusCode::OK);
@@ -949,7 +946,7 @@ fn examples_are_made_as_go_makes_them() {
 
     let (status, b) = ask("VisitService/GetVisitPlanExample", "{}");
     assert_eq!(status, StatusCode::OK, "{b}");
-    let (customers, people) = visits::example::visits("");
+    let (customers, people) = visits::example::visits("", &[]);
     assert_eq!(b["customersCsv"], b64(&customers));
     assert_eq!(b["salespeopleCsv"], b64(&people));
     assert_eq!(b["customersName"], "example-customers.csv");
@@ -962,16 +959,14 @@ fn examples_are_made_as_go_makes_them() {
     );
     assert_eq!(b["salespeople"].as_array().map(Vec::len), Some(4));
 
-    // An example for a model reads the model's columns, in Go.
-    let (status, b) = ask(
-        "VisitService/GetVisitPlanExample",
-        &format!(r#"{{"modelId":"{}"}}"#, id()),
-    );
+    // An example for a model has its columns, so the model must be there.
+    let (missing, body) = (id(), |id: &str| format!(r#"{{"modelId":"{id}"}}"#));
+    let (status, b) = ask("VisitService/GetVisitPlanExample", &body(&missing));
     assert_eq!(
         (status, b["message"].as_str()),
         (
-            StatusCode::BAD_REQUEST,
-            Some("An example for a model reads the model's columns, which isn't served here yet.")
+            StatusCode::NOT_FOUND,
+            Some(format!("No model with id \"{missing}\".").as_str())
         )
     );
 

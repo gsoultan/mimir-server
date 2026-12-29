@@ -17,6 +17,7 @@ use mimir_data::schema::{encode_row, Column, Detector, ID, PHOTO};
 
 use crate::error::{Error, Result};
 use crate::kinds;
+use crate::kinds::scenes::{Boxed, Scored};
 use crate::module::Module;
 use crate::rules::Rules;
 use crate::tensors::Tensors;
@@ -281,6 +282,8 @@ pub enum How {
     Table(fn(&Data, Task, &Inputs<'_>, &dyn Watch) -> Result<Made>),
     /// From its cells.
     Cells(fn(&Cells, &dyn Watch) -> Result<Learned>),
+    /// From photos and what is where in them, gone over so many times.
+    Boxes(fn(&Boxed, usize, &dyn Watch) -> Result<Scored>),
 }
 
 /// Makes one model of a few, each weighed.

@@ -35,7 +35,7 @@ use crate::benchmarks::store::fail_unfinished;
 use crate::models::reminders;
 use crate::webhooks::dispatch::{self, Dispatcher};
 use crate::workers::{self, Workers};
-use crate::{scorings, usage};
+use crate::{scorings, solutions, usage};
 
 /// How long the loops have to finish what they are doing once the server
 /// has answered its last call. What is cut short waits in its queue for the
@@ -79,8 +79,9 @@ impl Loops {
             all.join("training", tell, thread);
         }
         all.own("scorings", shared, scorings::runner::serve)?;
-        // The other runners go here, a line each: solutions, visit plans
-        // and documents.
+        all.own("solutions", shared, solutions::runner::serve)?;
+        // The other runners go here, a line each: visit plans and
+        // documents.
         Ok(all)
     }
 

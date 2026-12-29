@@ -246,6 +246,17 @@ pub fn count_users(url: &str) -> Result<i64, String> {
     n.map_err(|e| format!("store: count users: {e}"))
 }
 
+/// A stored setting that isn't sealed, or "" when unset.
+pub fn setting(url: &str, key: &str) -> Result<String, String> {
+    let db = connect(url)?;
+    let row = tables::Setting::query()
+        .filter(tables::Setting::KEY.eq(key.to_owned()))
+        .first(&db);
+    db.close();
+    row.map(|r| r.map(|r| r.value).unwrap_or_default())
+        .map_err(|e| format!("store: get setting: {e}"))
+}
+
 /// Seals, in one transaction, every stored secret still in plain text, and
 /// proves that every sealed one opens with this key, so a server started
 /// with the wrong key stops here rather than failing each webhook later.

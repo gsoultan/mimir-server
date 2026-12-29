@@ -536,7 +536,11 @@ impl Runner {
     fn end(&self, j: &Job, run: &Run, made: Result<String>) -> End {
         let e = match made {
             Ok(model) => {
-                self.log(Level::Info, &j.id, &format!("done: model {model}"));
+                let made = match model.is_empty() {
+                    true => "done".to_owned(), // a study
+                    false => format!("done: model {model}"),
+                };
+                self.log(Level::Info, &j.id, &made);
                 return End {
                     model,
                     ..End::new(JobStatus::Succeeded, "")

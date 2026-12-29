@@ -6,13 +6,14 @@
 
 //! What a solution's conditions are checked against when it is planned,
 //! and how cells read as numbers, dates and yes or no: internal/api's
-//! solutioncond.go. Only the checks a plan makes are here; rows are
-//! answered by the Go server.
+//! solutioncond.go. A plan makes conditions ready once, with the place of
+//! each column they look at, and then tests them for every row.
 
 use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::calc::{At, Calc, Env, ListCalc, Over};
 use crate::datasets::gotime::{self, parse, Tok, Tok::*};
 use crate::plain::go_parse_float;
 use crate::text::go_quote;
@@ -304,9 +305,93 @@ fn op_words(op: &str) -> String {
     }
 }
 
-/// Go's `newCond`: whether the condition compares with the whole list,
-/// or why it can't be planned.
-fn check_cond(c: &Condition, known: &[String]) -> Result<bool, String> {
+/// A word or number a cell is compared with, made ready once.
+#[derive(Clone, Debug)]
+struct Word {
+    word: String,
+    num: Option<f64>,
+}
+
+impl Word {
+    fn of(s: &str) -> Word {
+        Word {
+            word: norm_word(s),
+            num: parse_number(s),
+        }
+    }
+
+    /// Go's `sameCell`: as numbers when both are, else as words.
+    fn is(&self, cell: &str) -> bool {
+        match (self.num, parse_number(cell)) {
+            (Some(x), Some(y)) => x == y,
+            _ => self.word == norm_word(cell),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Order {
+    Over,
+    AtLeast,
+    Under,
+    AtMost,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Part {
+    Contains,
+    Lacks,
+    Starts,
+    Ends,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ago {
+    Over,
+    Last,
+    Next,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Rank {
+    Top,
+    Bottom,
+    Above,
+    Below,
+}
+
+/// What a condition tests.
+#[derive(Clone, Debug)]
+enum Test {
+    Empty(bool),
+    Truth(bool),
+    Order(Order, f64),
+    Between(f64, f64),
+    Equal(bool, Word),
+    OneOf(bool, Vec<Word>),
+    Part(Part, String),
+    /// Before or after a date; today when it is none.
+    Before(bool, Option<f64>),
+    Ago(Ago, f64),
+    Weekday(Vec<i64>),
+    Month(Vec<i64>),
+    Changed(f64),
+    /// Against the whole list, by its place among the step's lists.
+    Rank(Rank, f64, usize),
+}
+
+/// One condition, ready to test: Go's `cond`.
+#[derive(Clone, Debug)]
+struct Cond {
+    col: At,
+    /// The column the value is in, when it's another column.
+    with: Option<At>,
+    test: Test,
+}
+
+/// Go's `newCond`: the condition made ready, or why it can't be. What it
+/// compares over the whole list is added to `lists`.
+fn new_cond(c: &Condition, known: &[String], lists: &mut Vec<ListCalc>) -> Result<Cond, String> {
     let col = c.column.trim();
     let op = go_lower(c.op.trim());
     let with = c.value_column.trim();
@@ -341,28 +426,43 @@ fn check_cond(c: &Condition, known: &[String]) -> Result<bool, String> {
             Ok(())
         }
     };
-    match needs {
+    let order = |v: f64| match op.as_str() {
+        "over" => Test::Order(Order::Over, v),
+        "at_least" => Test::Order(Order::AtLeast, v),
+        "under" => Test::Order(Order::Under, v),
+        _ => Test::Order(Order::AtMost, v),
+    };
+    let test = match needs {
+        Needs::Number if !with.is_empty() && op != "between" => order(0.0),
         Needs::Number => {
-            if !(!with.is_empty() && op != "between") {
-                need_value()?;
-                if parse_number(val).is_none() {
-                    return Err(format!("{} isn't a number", go_quote(val)));
-                }
-                if op == "between" && parse_number(&c.value2).is_none() {
+            need_value()?;
+            let Some(v) = parse_number(val) else {
+                return Err(format!("{} isn't a number", go_quote(val)));
+            };
+            if op == "between" {
+                let Some(v2) = parse_number(&c.value2) else {
                     return Err("between needs two numbers, such as 10 and 20".into());
-                }
+                };
+                Test::Between(v.min(v2), v.max(v2))
+            } else {
+                order(v)
             }
         }
         Needs::Date => {
+            let mut when = None;
             if with.is_empty() {
                 need_value()?;
-                if norm_word(val) != "today" && parse_date(val).is_none() {
-                    return Err(format!(
-                        "{} isn't a date: write it as 2026-12-31, or today",
-                        go_quote(val)
-                    ));
+                if norm_word(val) != "today" {
+                    when = parse_date(val);
+                    if when.is_none() {
+                        return Err(format!(
+                            "{} isn't a date: write it as 2026-12-31, or today",
+                            go_quote(val)
+                        ));
+                    }
                 }
             }
+            Test::Before(op == "before", when)
         }
         Needs::Days | Needs::Percent => {
             if !with.is_empty() && op != "changed_over" {
@@ -371,17 +471,46 @@ fn check_cond(c: &Condition, known: &[String]) -> Result<bool, String> {
                     op_words(&op)
                 ));
             }
-            match parse_number(val) {
-                Some(v) if v >= 0.0 => {}
-                _ => return Err(format!("{} needs a number, such as 30", op_words(&op))),
+            let Some(mut v) = parse_number(val).filter(|v| *v >= 0.0) else {
+                return Err(format!("{} needs a number, such as 30", op_words(&op)));
+            };
+            if needs == Needs::Percent && !val.ends_with('%') && v > 1.0 {
+                v /= 100.0; // "10" means 10%
             }
             if op == "changed_over" && with.is_empty() {
                 return Err("changed by more than needs the column to compare with".into());
+            }
+            let mut rank = |r: Rank| {
+                lists.push(ListCalc {
+                    over: Over::Rank,
+                    of: Calc::Col(At::of(col, known)),
+                    group: None,
+                });
+                Test::Rank(r, v, lists.len() - 1)
+            };
+            match op.as_str() {
+                "days_ago_over" => Test::Ago(Ago::Over, v),
+                "within_last" => Test::Ago(Ago::Last, v),
+                "within_next" => Test::Ago(Ago::Next, v),
+                "top" => rank(Rank::Top),
+                "bottom" => rank(Rank::Bottom),
+                _ => Test::Changed(v),
             }
         }
         Needs::Words => {
             if with.is_empty() {
                 need_value()?;
+            }
+            let part = |p| Test::Part(p, norm_word(val));
+            match op.as_str() {
+                "one_of" | "not_one_of" => Test::OneOf(
+                    op == "one_of",
+                    split_words(val).iter().map(|w| Word::of(w)).collect(),
+                ),
+                "contains" => part(Part::Contains),
+                "not_contains" => part(Part::Lacks),
+                "starts" => part(Part::Starts),
+                _ => part(Part::Ends),
             }
         }
         Needs::Weekdays | Needs::Months => {
@@ -390,43 +519,206 @@ fn check_cond(c: &Condition, known: &[String]) -> Result<bool, String> {
             } else {
                 (0, 6)
             };
-            let words = split_words(val);
-            for w in &words {
+            let mut set = Vec::new();
+            for w in split_words(val) {
                 match w.parse::<i64>() {
-                    Ok(n) if (lo..=hi).contains(&n) => {}
+                    Ok(n) if (lo..=hi).contains(&n) => set.push(n),
                     _ => return Err(format!("{} takes numbers from {lo} to {hi}", op_words(&op))),
                 }
             }
-            if words.is_empty() {
+            if set.is_empty() {
                 return Err(format!("{} needs at least one", op_words(&op)));
             }
+            if needs == Needs::Months {
+                Test::Month(set)
+            } else {
+                Test::Weekday(set)
+            }
         }
-        Needs::None => {}
-    }
-    Ok(list)
+        Needs::None => match op.as_str() {
+            "empty" | "not_empty" => Test::Empty(op == "empty"),
+            "yes" | "no" => Test::Truth(op == "yes"),
+            "equal" | "not" => Test::Equal(op == "equal", Word::of(val)),
+            _ => {
+                lists.push(ListCalc {
+                    over: Over::Mean,
+                    of: Calc::Col(At::of(col, known)),
+                    group: (!with.is_empty()).then(|| At::of(with, known)),
+                });
+                let r = if op == "above_avg" {
+                    Rank::Above
+                } else {
+                    Rank::Below
+                };
+                Test::Rank(r, 0.0, lists.len() - 1)
+            }
+        },
+    };
+    Ok(Cond {
+        col: At::of(col, known),
+        with: (!with.is_empty()).then(|| At::of(with, known)),
+        test,
+    })
 }
 
-/// Go's `newCondGroup`, for a plan: whether the conditions compare with
-/// the whole list, or why they can't be planned. `what` names them for
-/// people.
-pub fn check_group(
-    what: &str,
-    r#match: &str,
-    conds: &[Condition],
-    known: &[String],
-) -> Result<bool, String> {
-    match go_lower(r#match.trim()).as_str() {
-        "" | "all" | "any" | "none" => {}
-        _ => return Err(format!("{what}: conditions are joined by all, any or none")),
+impl Cond {
+    fn holds(&self, row: &[String], env: &Env<'_>) -> bool {
+        let cell = self.col.text(row).trim();
+        let other = self.with.map(|w| w.text(row).trim());
+        match &self.test {
+            Test::Empty(want) => cell.is_empty() == *want,
+            Test::Truth(want) => truth(cell) == Some(*want),
+            Test::Order(o, want) => {
+                let Some(v) = parse_number(cell) else {
+                    return false;
+                };
+                let want = match other {
+                    None => *want,
+                    Some(other) => match parse_number(other) {
+                        Some(w) => w,
+                        None => return false,
+                    },
+                };
+                match o {
+                    Order::Over => v > want,
+                    Order::AtLeast => v >= want,
+                    Order::Under => v < want,
+                    Order::AtMost => v <= want,
+                }
+            }
+            Test::Between(lo, hi) => parse_number(cell).is_some_and(|v| v >= *lo && v <= *hi),
+            Test::Equal(want, word) => {
+                let same = match other {
+                    Some(other) => Word::of(other).is(cell),
+                    None => word.is(cell),
+                };
+                same == *want
+            }
+            Test::OneOf(want, words) => {
+                let within = match other {
+                    Some(other) => split_words(other).iter().any(|w| Word::of(w).is(cell)),
+                    None => words.iter().any(|w| w.is(cell)),
+                };
+                !cell.is_empty() && within == *want
+            }
+            Test::Part(p, w) => {
+                let theirs = other.map(norm_word);
+                let w = theirs.as_ref().unwrap_or(w).as_str();
+                let s = norm_word(cell);
+                match p {
+                    Part::Contains => s.contains(w),
+                    Part::Lacks => !s.contains(w),
+                    Part::Starts => s.starts_with(w),
+                    Part::Ends => s.ends_with(w),
+                }
+            }
+            Test::Before(before, when) => {
+                let Some(d) = parse_date(cell) else {
+                    return false;
+                };
+                let want = match other {
+                    None => when.unwrap_or(env.today),
+                    Some(other) => match parse_date(other) {
+                        Some(w) => w,
+                        None => return false,
+                    },
+                };
+                if *before {
+                    d < want
+                } else {
+                    d > want
+                }
+            }
+            Test::Ago(ago, n) => {
+                let Some(d) = parse_date(cell) else {
+                    return false;
+                };
+                match ago {
+                    Ago::Over => env.today - d > *n,
+                    Ago::Last => d <= env.today && env.today - d <= *n,
+                    Ago::Next => d >= env.today && d - env.today <= *n,
+                }
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            Test::Weekday(set) => parse_date(cell)
+                // 1970-01-01 was a Thursday, and a week starts on Sunday.
+                .is_some_and(|d| set.contains(&(d as i64 + 4).rem_euclid(7))),
+            #[allow(clippy::cast_possible_truncation)]
+            Test::Month(set) => parse_date(cell)
+                .is_some_and(|d| set.contains(&i64::from(gotime::civil_from_days(d as i64).1))),
+            Test::Changed(most) => {
+                let was = other.and_then(parse_number).filter(|w| *w != 0.0);
+                match (parse_number(cell), was) {
+                    (Some(v), Some(was)) => (v - was).abs() / was.abs() > *most,
+                    _ => false,
+                }
+            }
+            Test::Rank(r, share, list) => {
+                let got = env.lists.get(*list).and_then(|l| l.get(env.row));
+                let (Some(v), Some(got)) = (parse_number(cell), got.filter(|g| !g.is_nan())) else {
+                    return false;
+                };
+                match r {
+                    Rank::Top => *got >= 1.0 - share,
+                    Rank::Bottom => got <= share,
+                    Rank::Above => v > *got,
+                    Rank::Below => v < *got,
+                }
+            }
+        }
     }
-    if conds.is_empty() {
-        return Err(format!("{what} needs at least one condition"));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Join {
+    All,
+    Any,
+    None,
+}
+
+/// Conditions joined by all (the default), any or none: Go's `condGroup`.
+#[derive(Clone, Debug)]
+pub struct Group {
+    join: Join,
+    conds: Vec<Cond>,
+}
+
+impl Group {
+    /// Go's `newCondGroup`: conditions made ready for rows whose first
+    /// columns are `known`, or why they can't be. `what` names them for
+    /// people. What they compare over the whole list is added to `lists`.
+    pub fn new(
+        what: &str,
+        r#match: &str,
+        conds: &[Condition],
+        known: &[String],
+        lists: &mut Vec<ListCalc>,
+    ) -> Result<Group, String> {
+        let join = match go_lower(r#match.trim()).as_str() {
+            "" | "all" => Join::All,
+            "any" => Join::Any,
+            "none" => Join::None,
+            _ => return Err(format!("{what}: conditions are joined by all, any or none")),
+        };
+        if conds.is_empty() {
+            return Err(format!("{what} needs at least one condition"));
+        }
+        let conds = conds
+            .iter()
+            .map(|c| new_cond(c, known, lists).map_err(|e| format!("{what}: {e}")))
+            .collect::<Result<_, _>>()?;
+        Ok(Group { join, conds })
     }
-    let mut wide = false;
-    for c in conds {
-        wide |= check_cond(c, known).map_err(|e| format!("{what}: {e}"))?;
+
+    /// Whether the conditions hold for a row. Go's `condGroup.holds`.
+    pub fn holds(&self, row: &[String], env: &Env<'_>) -> bool {
+        let mut conds = self.conds.iter();
+        match self.join {
+            Join::All => conds.all(|c| c.holds(row, env)),
+            Join::Any => conds.any(|c| c.holds(row, env)),
+            Join::None => !conds.any(|c| c.holds(row, env)),
+        }
     }
-    Ok(wide)
 }
 
 #[cfg(test)]
@@ -477,6 +769,107 @@ mod tests {
         assert_eq!(split_words("a, B;c|| "), ["a", "b", "c"]);
         assert!(!eq_fold("Straße", "STRASSE"));
         assert!(eq_fold("Customer", "cUSTOMER"));
+    }
+
+    /// Whether the conditions compare with the whole list, or why they
+    /// can't be made ready.
+    fn check_group(
+        what: &str,
+        r#match: &str,
+        conds: &[Condition],
+        known: &[String],
+    ) -> Result<bool, String> {
+        let mut lists = Vec::new();
+        Group::new(what, r#match, conds, known, &mut lists).map(|_| !lists.is_empty())
+    }
+
+    fn strs(s: &[&str]) -> Vec<String> {
+        s.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// The cases of Go's TestSolutionConditions.
+    #[test]
+    fn conditions_hold_as_in_go() {
+        let known = strs(&[
+            "debt",
+            "chance",
+            "category",
+            "languages",
+            "lang",
+            "last_order",
+            "due",
+            "was",
+            "flag",
+            "note",
+        ]);
+        let row = strs(&[
+            "1,500,000,000",
+            "0.22",
+            " Retail ",
+            "en, id",
+            "ID",
+            "2026-08-01",
+            "2026-12-12",
+            "100",
+            "ya",
+            "Call Back later",
+        ]);
+        let env = Env {
+            today: parse_date("2026-12-09").unwrap(),
+            ..Env::default()
+        };
+        let holds = |join: &str, conds: &[Condition]| {
+            Group::new("t", join, conds, &known, &mut Vec::new())
+                .unwrap()
+                .holds(&row, &env)
+        };
+        let with = |col: &str, op: &str, value: &str, other: &str| Condition {
+            value_column: other.into(),
+            ..cond(col, op, value)
+        };
+        for (c, want) in [
+            (cond("debt", "over", "1 billion"), true),
+            (cond("debt", "at_most", "1,000,000,000"), false),
+            (cond("chance", "under", "30%"), true),
+            (
+                Condition {
+                    value2: "0.25".into(),
+                    ..cond("chance", "between", "0.2")
+                },
+                true,
+            ),
+            (cond("chance", "at_least", "22%"), true),
+            (cond("category", "equal", "retail"), true),
+            (cond("category", "not", "retail"), false),
+            (cond("category", "one_of", "Wholesale, Retail"), true),
+            (cond("category", "not_one_of", "Wholesale, Retail"), false),
+            (with("lang", "one_of", "", "languages"), true),
+            (cond("note", "contains", "call  back"), true),
+            (cond("note", "not_contains", "soon"), true),
+            (cond("note", "starts", "call"), true),
+            (cond("note", "ends", "now"), false),
+            (cond("note", "empty", ""), false),
+            (cond("flag", "yes", ""), true),
+            (cond("flag", "no", ""), false),
+            (cond("last_order", "days_ago_over", "90"), true),
+            (cond("last_order", "within_last", "30"), false),
+            (cond("due", "within_next", "7"), true),
+            (with("last_order", "before", "", "due"), true),
+            (cond("last_order", "month", "8"), true),
+            (cond("due", "after", "today"), true),
+            (cond("last_order", "after", "Today"), false),
+            (cond("due", "weekday", "6"), true),
+            (with("debt", "changed_over", "50", "was"), true),
+            (with("debt", "over", "", "was"), true),
+            // Without the whole list's numbers it can't hold.
+            (cond("debt", "top", "100%"), false),
+        ] {
+            assert_eq!(holds("", std::slice::from_ref(&c)), want, "{c:?}");
+        }
+        let two = [cond("debt", "under", "1"), cond("flag", "yes", "")];
+        assert!(holds("any", &two));
+        assert!(!holds("none", &two));
+        assert!(!holds("all", &two));
     }
 
     #[test]

@@ -131,7 +131,11 @@ pub fn schedule(st: &Value) -> Option<pb::SolutionSchedule> {
 
 /// Go's `resultProto`: a result without a shape is a table.
 pub fn result(st: &Value) -> pb::SolutionResult {
-    let r = &st["result"];
+    result_of(&st["result"])
+}
+
+/// The result `r` of a solution's steps: see [`result`].
+pub fn result_of(r: &Value) -> pb::SolutionResult {
     let mut shape = s(r, "shape");
     if shape.is_empty() {
         shape = "table".to_owned();

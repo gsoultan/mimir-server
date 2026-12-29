@@ -20,10 +20,10 @@ use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
-use super::archives::is_archive;
 use super::archs;
 use super::cleanup::{self, Fix, Match};
 use super::gotime;
+use super::keep;
 use super::schema::Column;
 use super::service::{caller, page, Datasets};
 use super::store;
@@ -161,11 +161,7 @@ impl Datasets {
     /// Go's `datasetFile`: where `d`'s examples are kept, a table's CSV or
     /// a ZIP.
     pub(super) fn file_path(&self, d: &tables::Dataset) -> PathBuf {
-        if is_archive(d.kind) {
-            self.dataset_dir().join(format!("{}.zip", d.id))
-        } else {
-            self.table_path(&d.id)
-        }
+        keep::file_path(&self.data, d)
     }
 
     /// Go's `ReadRawDataset`: a table's rows before its fixes, when it has
@@ -177,7 +173,7 @@ impl Datasets {
                 other => return other,
             }
         }
-        files::read(self.table_path(&d.id)).await
+        files::read(self.file_path(d)).await
     }
 
     /// Go's `KeepRawDataset`: raw kept as the rows before d's fixes, or

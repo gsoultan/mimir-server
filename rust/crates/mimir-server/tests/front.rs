@@ -27,6 +27,7 @@ use kinetio_http::{
 };
 use mimir_server::front::Front;
 use mimir_server::health;
+use mimir_server::memguard::Guard;
 use mimir_server::proxies::Proxies;
 use mimir_server::ui::Ui;
 use mimir_server::upstream::Upstream;
@@ -147,6 +148,7 @@ fn front(upstream: Option<SocketAddr>, trusted: &str) -> Running {
             .fallback(health::router(
                 health::Database::new(None),
                 upstream.clone(),
+                Guard::off(),
             ));
         Front::new(local, Ui::new(web), upstream, proxies)
     })
