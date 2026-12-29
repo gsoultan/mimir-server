@@ -436,7 +436,7 @@ fn declare(env: &Env<impl Fn(&str) -> Option<String>>) -> Flags {
     f.string("trusted-model-keys", env.text("MIMIR_TRUSTED_MODEL_KEYS"), "console: file of the public keys whose signed .mim files uploads may be, as mim-sign -keygen writes them (PEM, or one base64 key per line); a signed file by any other key, or one changed since it was signed, is refused ($MIMIR_TRUSTED_MODEL_KEYS)");
     f.bool("require-signed-models", env.bool("MIMIR_REQUIRE_SIGNED_MODELS", false), "console: refuse every uploaded model that isn't a .mim file signed by one of -trusted-model-keys ($MIMIR_REQUIRE_SIGNED_MODELS)");
     f.string("upstream", env.text("MIMIR_UPSTREAM"), "the Go mimir-server this one stands in front of, such as http://127.0.0.1:8081: every call not served here yet goes to it, over HTTP/2 without TLS ($MIMIR_UPSTREAM)");
-    f.string("web-dir", env.or("MIMIR_WEB_DIR", "web/dist"), "the built web app to serve ($MIMIR_WEB_DIR)");
+    f.string("web-dir", env.or("MIMIR_WEB_DIR", ""), "a folder with the built web app to serve instead of the one inside the server ($MIMIR_WEB_DIR)");
     f
 }
 
@@ -563,7 +563,7 @@ mod tests {
                 log_database_url: None,
                 config_file: None,
                 upstream: None,
-                web_dir: "web/dist".into(),
+                web_dir: String::new(),
                 trusted_proxies: String::new(),
                 data: "./data".into(),
                 secret_key_file: None,

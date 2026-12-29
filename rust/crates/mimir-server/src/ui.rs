@@ -4,31 +4,57 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The web app from the built `web/dist`, as the Go server's `uiHandler`
-//! in internal/server/server.go serves it: unknown paths without an
+//! The web app, built into the server (build.rs) or, while it is being
+//! worked on, from a folder (`--web-dir`): unknown paths without an
 //! extension fall back to index.html so the app's own routes survive a
 //! reload, fingerprinted files are cached for good, and the Brotli or gzip
 //! copy the build stored goes out when the browser takes it.
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use kinetio_http::{Method, Request, Response, StatusCode};
+use kinetio_http::{Body, Method, Request, Response, StatusCode};
 
-/// The built web app on disk.
+use crate::files;
+
+/// A set of files by name, sorted.
+type Built = &'static [(&'static str, &'static [u8])];
+
+/// The web app this server was built with.
+static BUILT: Built = include!(concat!(env!("OUT_DIR"), "/web.rs"));
+
+/// The largest file unpacked for a browser that takes no copy: far more
+/// than any the app has.
+const MAX_FILE: u64 = 64 << 20;
+
+/// The built web app.
 #[derive(Clone, Debug)]
 pub struct Ui {
-    root: Rc<Path>,
+    from: Source,
+}
+
+/// Where its files are.
+#[derive(Clone, Debug)]
+enum Source {
+    Server(Built),
+    Folder(Rc<Path>),
 }
 
 /// The copies the build stores, smallest first.
 const ENCODINGS: [(&str, &str); 2] = [("br", ".br"), ("gzip", ".gz")];
 
 impl Ui {
+    /// The app in the folder `root`, or the one built into the server when
+    /// that names none.
     pub fn new(root: impl Into<PathBuf>) -> Ui {
-        Ui {
-            root: Rc::from(root.into()),
-        }
+        let root = root.into();
+        let from = if root.as_os_str().is_empty() {
+            Source::Server(BUILT)
+        } else {
+            Source::Folder(Rc::from(root))
+        };
+        Ui { from }
     }
 
     /// Answers a request for the app.
@@ -42,7 +68,7 @@ impl Ui {
         if name.is_empty() {
             name = "index.html".to_owned();
         }
-        if !self.is_file(&name).await {
+        if !self.has(&name).await {
             if extension(&name).is_some() {
                 return text(StatusCode::NOT_FOUND, "404 page not found\n");
             }
@@ -87,7 +113,7 @@ impl Ui {
                 response = response.header("vary", "Accept-Encoding");
             }
         }
-        match kinetio::fs::read(self.root.join(&file)).await {
+        match self.read(&file).await {
             Ok(bytes) => response.body(bytes),
             Err(err) => {
                 eprintln!("ui: read {file}: {err}");
@@ -99,11 +125,49 @@ impl Ui {
         }
     }
 
-    async fn is_file(&self, name: &str) -> bool {
-        kinetio::fs::metadata(self.root.join(name))
-            .await
-            .is_ok_and(|m| m.is_file())
+    /// Whether the app has the file `name`, even if only packed.
+    async fn has(&self, name: &str) -> bool {
+        match &self.from {
+            Source::Server(built) => {
+                find(built, name).is_some() || find(built, &format!("{name}.gz")).is_some()
+            }
+            Source::Folder(_) => self.is_file(name).await,
+        }
     }
+
+    async fn is_file(&self, name: &str) -> bool {
+        match &self.from {
+            Source::Server(built) => find(built, name).is_some(),
+            Source::Folder(root) => kinetio::fs::metadata(root.join(name))
+                .await
+                .is_ok_and(|m| m.is_file()),
+        }
+    }
+
+    /// A file's bytes; those of one kept only packed, unpacked.
+    async fn read(&self, name: &str) -> std::io::Result<Body> {
+        let built = match &self.from {
+            Source::Folder(root) => return Ok(kinetio::fs::read(root.join(name)).await?.into()),
+            Source::Server(built) => built,
+        };
+        if let Some(bytes) = find(built, name) {
+            return Ok(Body::Static(bytes));
+        }
+        let Some(packed) = find(built, &format!("{name}.gz")) else {
+            return Err(std::io::ErrorKind::NotFound.into());
+        };
+        let unpacked = files::aside(move || {
+            let mut out = Vec::new();
+            let mut from = flate2::read::GzDecoder::new(packed).take(MAX_FILE);
+            from.read_to_end(&mut out).map(|_| out)
+        });
+        Ok(unpacked.await?.into())
+    }
+}
+
+fn find(built: Built, name: &str) -> Option<&'static [u8]> {
+    let at = built.binary_search_by(|(n, _)| (*n).cmp(name)).ok()?;
+    built.get(at).map(|(_, bytes)| *bytes)
 }
 
 fn text(status: StatusCode, body: &'static str) -> Response {
@@ -213,6 +277,36 @@ mod tests {
         assert_eq!(clean("/a%00"), None);
         assert_eq!(clean("/bad%zz"), None);
         assert_eq!(clean("/cut%2"), None);
+    }
+
+    #[test]
+    fn files_kept_packed_go_out_packed_or_not() {
+        use std::io::Write as _;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(b"let a = 1;").unwrap();
+        let gz: &'static [u8] = gz.finish().unwrap().leak();
+        let files: Vec<(&'static str, &'static [u8])> =
+            vec![("assets/a.js.gz", gz), ("index.html", b"<p>")];
+        let ui = Ui {
+            from: Source::Server(files.leak()),
+        };
+        kinetio::Runtime::new().unwrap().block_on(async move {
+            for (name, want) in [
+                ("assets/a.js.gz", gz),
+                ("assets/a.js", &b"let a = 1;"[..]),
+                ("index.html", b"<p>"),
+            ] {
+                let got = ui.read(name).await.unwrap();
+                assert_eq!(got.as_bytes(), want, "{name}");
+            }
+            assert!(ui.read("assets/b.js").await.is_err());
+            assert!(ui.has("assets/a.js").await && !ui.is_file("assets/a.js").await);
+        });
+    }
+
+    #[test]
+    fn the_files_built_in_are_sorted() {
+        assert!(BUILT.is_sorted_by_key(|(name, _)| *name));
     }
 
     #[test]
