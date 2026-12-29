@@ -4,35 +4,73 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The calls that change what the server keeps in memory of documents: the
+//! The library: a server's collections with what searches them, asks about
+//! them and reads what is added. Here are the calls that add and delete;
+//! [`super::search`] and [`super::ask`] have the others.
+//!
+//! These calls change or use what one process keeps in its memory: the
 //! reader's queue and the passages ready to be searched. A server with a Go
-//! server behind it leaves them to that one, which holds both.
+//! server behind it leaves them to that one.
 
-use kakarot::{Ctx, Error, Result};
+use std::rc::Rc;
+
+use kakarot::grpcx;
+use kakarot::{Ctx, Error, Result, ServerStream};
 use mimir_api::mimir::v1 as pb;
 use mimir_docs::Kind;
 use mimir_store as tables;
 
-use super::photos;
-use super::service::{caller, document_proto, invalid, no_collection, no_document, MAX_NAME};
-use super::service::{seen_collection, seen_document, Documents};
+use super::service::{
+    caller, document_proto, endpoint, invalid, no_collection, no_document, seen_collection,
+    seen_document, DocumentService, Documents, MAX_NAME,
+};
 use super::store::{self, PHOTOS, QUEUED, RUNNING};
 use super::Together;
 use crate::accounts::service::actor;
 use crate::accounts::store::new_id;
 use crate::auth::{failed_precondition, internal, Principal};
+use crate::predict::Asks;
 use crate::webhooks::store::DEFAULT_TEAM;
 
 /// Go's `MaxDocumentBytes`: the largest document taken.
 const MAX_BYTES: usize = 64 << 20;
+/// The largest photo taken.
+const MAX_PHOTO: usize = mimir_arch::media::MAX_BYTES;
 
-/// What these calls are made with on one core.
-pub struct Own {
+/// A server's collections on one core. Whatever answers from them, such as
+/// the OpenAI-compatible API, asks through it.
+pub struct Library {
     pub(super) docs: Documents,
     pub(super) together: Together,
+    pub(super) asks: Rc<Asks>,
 }
 
-impl Own {
+impl Library {
+    pub fn new(docs: Documents, together: Together, asks: Rc<Asks>) -> Rc<Library> {
+        Rc::new(Library {
+            docs,
+            together,
+            asks,
+        })
+    }
+
+    /// Adds the calls that need what the server keeps in its memory.
+    pub fn add_calls(self: &Rc<Self>, svc: &grpcx::Service<DocumentService>) {
+        svc.unary(
+            "DeleteCollection",
+            endpoint(self, Library::delete_collection),
+        );
+        svc.unary("AddDocument", endpoint(self, Library::add_document));
+        svc.unary("DeleteDocument", endpoint(self, Library::delete_document));
+        svc.unary("Search", endpoint(self, Library::search));
+        svc.unary("SortPhotos", endpoint(self, Library::sort_photos));
+        let library = self.clone();
+        svc.server_stream(
+            "Ask",
+            ServerStream::new(move |ctx, req| library.ask(ctx, req)),
+        );
+    }
+
     pub(super) async fn delete_collection(
         &self,
         ctx: Ctx,
@@ -175,11 +213,7 @@ fn checked(c: &tables::Collection, req: &pb::AddDocumentRequest) -> Result<(Stri
         }
         (Some(kind), false) => kind,
     };
-    let most = if takes_photos {
-        photos::MAX_BYTES
-    } else {
-        MAX_BYTES
-    };
+    let most = if takes_photos { MAX_PHOTO } else { MAX_BYTES };
     if req.data.is_empty() {
         return Err(invalid(&format!("{name} is empty.")));
     }
@@ -205,4 +239,76 @@ fn short_name(name: &str) -> String {
     out.push('…');
     out.push_str(ending);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn add(kind: &str, speech: &str, name: &str, bytes: usize) -> Result<(String, Kind)> {
+        let c = tables::Collection {
+            id: String::new(),
+            create_time: store::now(),
+            name: "c".into(),
+            team_id: None,
+            embedding_model_id: String::new(),
+            language_model_id: String::new(),
+            instructions: String::new(),
+            created_by: String::new(),
+            kind: kind.into(),
+            speech_model_id: speech.into(),
+            rerank_model_id: String::new(),
+        };
+        let req = pb::AddDocumentRequest {
+            name: name.into(),
+            data: vec![1; bytes],
+            ..Default::default()
+        };
+        checked(&c, &req)
+    }
+
+    fn refused(kind: &str, name: &str, bytes: usize) -> String {
+        add(kind, "", name, bytes)
+            .err()
+            .map_or(String::new(), |e| e.message)
+    }
+
+    #[test]
+    fn files_are_checked_as_go_checks_them() {
+        for (name, want) in [
+            (" guide.md ", "guide.md"),
+            ("C:\\files\\Guide.PDF", "Guide.PDF"),
+            ("a/b/notes.txt/", "notes.txt"),
+        ] {
+            let got = add("documents", "", name, 1).ok();
+            assert_eq!(got.map(|(n, _)| n).as_deref(), Some(want));
+        }
+        let heard = add("documents", "m", "call.wav", 1);
+        assert!(matches!(heard, Ok((_, Kind::Audio))));
+        for (kind, name, bytes, want) in [
+            ("documents", " / ", 1, "Give the file's name, with its extension."),
+            ("documents", "", 1, "Give the file's name, with its extension."),
+            ("photos", "notes.txt", 1, "notes.txt isn't a photo: a photo collection takes JPG, PNG and GIF files."),
+            ("documents", "a.png", 1, "a.png is a photo: put photos in a photo collection, which finds them by words."),
+            ("documents", "a.xyz", 1, "a.xyz can't be read: add text (.txt, .md), web pages (.html), Word documents (.docx), PDFs or recordings (.wav, .mp3)."),
+            ("documents", "a.wav", 1, "a.wav is a recording: choose a model that writes down recordings in the collection's settings first."),
+            ("documents", "a.txt", 0, "a.txt is empty."),
+            ("photos", "a.png", MAX_PHOTO + 1, "a.png is more than 20 MB."),
+            ("documents", "a.txt", MAX_BYTES + 1, "a.txt is more than 64 MB."),
+        ] {
+            assert_eq!(refused(kind, name, bytes), want);
+        }
+    }
+
+    #[test]
+    fn long_names_are_cut_before_their_ending() {
+        assert_eq!(short_name("a.txt"), "a.txt");
+        let long = "é".repeat(120);
+        assert_eq!(
+            short_name(&format!("{long}.txt")),
+            format!("{}….txt", "é".repeat(95))
+        );
+        let odd = format!("{long}.a-long-ending");
+        assert_eq!(short_name(&odd), format!("{}…", "é".repeat(99)));
+    }
 }

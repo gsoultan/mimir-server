@@ -10,7 +10,7 @@
 //! collections, and viewing documents, their passages, files and
 //! thumbnails.
 //!
-//! The others are in [`super::calls`], [`super::search`] and
+//! The others are in [`super::library`], [`super::search`] and
 //! [`super::ask`]. While a Go server is behind this one they stay with it,
 //! which holds what they need in its memory: `AddDocument` wakes its
 //! document reader, `DeleteDocument` and `DeleteCollection` drop the
@@ -26,9 +26,8 @@ use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::calls::Own;
+use super::mime;
 use super::store::{self, DOCUMENTS, PHOTOS};
-use super::{mime, Together};
 use crate::accounts::service::{actor, timestamp, valid_id, Recorder};
 use crate::accounts::store::new_id;
 use crate::auth::{self, internal, Guard, Principal};
@@ -85,17 +84,6 @@ impl Documents {
             alone: true,
             ..self
         }
-    }
-
-    /// Adds the calls that need what the server keeps in its memory.
-    pub fn add_own_calls(&self, svc: &grpcx::Service<DocumentService>, together: Together) {
-        let s = Rc::new(Own {
-            docs: self.clone(),
-            together,
-        });
-        svc.unary("DeleteCollection", endpoint(&s, Own::delete_collection));
-        svc.unary("AddDocument", endpoint(&s, Own::add_document));
-        svc.unary("DeleteDocument", endpoint(&s, Own::delete_document));
     }
 
     pub(super) async fn db(&self) -> Result<AsyncPgDb> {
@@ -797,7 +785,7 @@ pub fn partly() -> Vec<String> {
 }
 
 /// An endpoint calling `f` on the shared state.
-fn endpoint<S, Req, Resp, F>(s: &Rc<S>, f: F) -> Endpoint<Req, Resp>
+pub(super) fn endpoint<S, Req, Resp, F>(s: &Rc<S>, f: F) -> Endpoint<Req, Resp>
 where
     S: 'static,
     Req: 'static,

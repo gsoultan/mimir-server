@@ -52,7 +52,7 @@ fn upper(s: &str) -> String {
 }
 
 /// Go's `mediaError`: why a run failed, as the caller reads it.
-pub(super) fn unfinished(e: mimir_runtime::Error, capital: bool) -> Error {
+pub(crate) fn unfinished(e: mimir_runtime::Error, capital: bool) -> Error {
     use mimir_runtime::Error as E;
     match e.root() {
         E::BadInput(_) | E::TooLong { .. } => {

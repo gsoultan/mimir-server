@@ -8,13 +8,14 @@
 //! find by words (internal/api's documents.go and collection_media.go,
 //! internal/store's documents.go).
 
-mod asks;
-mod calls;
+pub mod ask;
 pub mod index;
 mod lexemes;
+pub mod library;
 pub mod mime;
 mod photos;
 pub mod reader;
+mod search;
 pub mod service;
 pub mod store;
 mod words;

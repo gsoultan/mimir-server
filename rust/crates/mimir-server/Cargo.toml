@@ -50,8 +50,6 @@ dbio-mysql = { version = "0.1.1", features = ["kinetio", "tls"] }
 # What kinetio-http's TLS stands on: a certificate's fingerprint and trust,
 # the console's own certificate, and the signatures of sign-in providers.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
-# Photos in collections, read as the models crate reads those of examples.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif"] }
 # Backups and releases are tar.gz files.
 flate2 = "1"
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }

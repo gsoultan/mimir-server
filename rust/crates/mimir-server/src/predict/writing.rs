@@ -36,7 +36,7 @@ const DEFAULT_TOKENS: i32 = 128;
 const MAX_TOKENS: i32 = 1024;
 const MAX_TEMPERATURE: f64 = 2.0;
 /// In bytes.
-pub(super) const MAX_PROMPT: usize = 64 << 10;
+pub(crate) const MAX_PROMPT: usize = 64 << 10;
 /// In characters.
 const MAX_INSTRUCTIONS: usize = 8000;
 const MAX_MESSAGES: usize = 200;
@@ -122,7 +122,7 @@ impl Files {
 }
 
 /// Checks a chat as Go's `checkChat` does.
-fn check_chat(all: &[Message]) -> Result<()> {
+pub(crate) fn check_chat(all: &[Message]) -> Result<()> {
     if all.last().is_none_or(|m| m.role != ROLE_USER) {
         return Err(invalid("A chat must end with a message from the user."));
     }
@@ -527,6 +527,6 @@ fn count(n: usize) -> i32 {
     i32::try_from(n).unwrap_or(i32::MAX)
 }
 
-pub(super) fn duration_micros(d: Duration) -> i64 {
+pub(crate) fn duration_micros(d: Duration) -> i64 {
     i64::try_from(d.as_micros()).unwrap_or(i64::MAX)
 }

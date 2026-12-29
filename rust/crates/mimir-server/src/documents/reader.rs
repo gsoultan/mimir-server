@@ -12,8 +12,9 @@
 //! memory is that one document is read at a time: at most 64 MB of file,
 //! 32 MB of text, 50,000 passages and, for a photo, 50 million dots.
 
+use std::future::Future;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mimir_docs::{split, split_said, Kind, Said};
@@ -24,12 +25,16 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use super::index::pack;
 use super::service::{MATCHES, TRANSCRIPT};
 use super::store::{self, Read, MAX_PASSAGES};
-use super::{asks, photos, Together};
-use crate::asking::Shelved;
-use crate::background::runs::Runs;
+use super::{photos, Together};
+use crate::accounts::service::Recorder;
+use crate::app::Core;
+use crate::asking::{Shelf, Shelved};
 use crate::background::{caught, Every, Stop};
+use crate::db::Database;
 use crate::files::aside;
 use crate::log;
+use crate::predict::media::read_photo;
+use crate::predict::{Asker, Asks};
 
 /// How many passages are embedded at a time: Go's `embedBatch`.
 const BATCH: usize = 16;
@@ -44,21 +49,45 @@ const LONGEST_RECORDING: Duration = Duration::from_secs(12 * 60 * 60);
 const BROKE: &str = "Something went wrong on the server; add it again.";
 const NO_COLLECTION: &str = "Its collection is gone.";
 
+/// What reading documents takes on one core.
+#[derive(Clone)]
+pub struct Reading {
+    db: Database,
+    /// The data folder.
+    data: String,
+    record: Recorder,
+    shelf: Shelf,
+    asks: Rc<Asks>,
+    together: Together,
+}
+
+impl Reading {
+    pub fn new(c: &Core) -> Reading {
+        Reading {
+            db: c.db.clone(),
+            data: c.shared.data.clone(),
+            record: c.record.clone(),
+            shelf: c.shelf.clone(),
+            asks: Asks::new(c),
+            together: c.shared.documents.clone(),
+        }
+    }
+}
+
 /// Reads queued documents until it is time to stop, looking every `every`
 /// and whenever one is added. One cut short when the server stops is read
 /// again at the next start.
-pub async fn run(runs: Runs, together: Together, stop: Stop, every: Duration) {
+pub async fn run(reading: Reading, stop: Stop, every: Duration) {
     let mut every = Every::new(every);
     let mut reader = Reader {
-        runs,
-        together,
+        with: reading,
         half_read: HalfRead::All,
     };
     loop {
         if stop.or(reader.work_off()).await.is_none() {
             return;
         }
-        if !every.beat_or(&stop, &reader.together.added).await {
+        if !every.beat_or(&stop, &reader.with.together.added).await {
             return;
         }
     }
@@ -74,8 +103,7 @@ enum HalfRead {
 }
 
 struct Reader {
-    runs: Runs,
-    together: Together,
+    with: Reading,
     half_read: HalfRead,
 }
 
@@ -88,7 +116,8 @@ impl Reader {
     }
 
     async fn try_work_off(&mut self) -> Result<(), kakarot::Error> {
-        let db = self.runs.db().await?;
+        let db = self.with.db.get().await;
+        let db = db.map_err(|e| crate::auth::internal("database", e))?;
         match &self.half_read {
             HalfRead::All => store::reset_running_documents(&db, None).await?,
             HalfRead::These(ids) if ids.is_empty() => {}
@@ -108,12 +137,12 @@ impl Reader {
     /// couldn't be recorded. Go's `readDocument`.
     async fn read(&self, db: &AsyncPgDb, d: &tables::Document) -> bool {
         let began = Instant::now();
-        let reading = One {
-            runs: &self.runs,
+        let one = One {
+            with: &self.with,
             db,
             d,
         };
-        let done = caught("reading a document", reading.passages()).await;
+        let done = caught("reading a document", one.passages()).await;
         let done = done.unwrap_or_else(|| Err(BROKE.to_owned()));
         let (count, failure) = match &done {
             Ok(read) => (read.len(), None),
@@ -124,7 +153,7 @@ impl Reader {
             log::error("documents: finish", &[id(), ("error", e.message.into())]);
             return false;
         }
-        self.together.indexes.forget(&d.collection_id);
+        self.with.together.indexes.forget(&d.collection_id);
         let Some(why) = failure else {
             let took = format!(
                 "{:?}",
@@ -138,7 +167,7 @@ impl Reader {
         };
         log::warn("document not read", &[id(), ("error", why.as_str().into())]);
         let team = d.team_id.as_deref().unwrap_or("");
-        let record = &self.runs.record;
+        let record = &self.with.record;
         record
             .audit_in(team, "server", "document.failed", &d.name, &why)
             .await;
@@ -148,7 +177,7 @@ impl Reader {
 
 /// A document being read.
 struct One<'a> {
-    runs: &'a Runs,
+    with: &'a Reading,
     db: &'a AsyncPgDb,
     d: &'a tables::Document,
 }
@@ -161,7 +190,7 @@ impl One<'_> {
         let c = c.ok().flatten().ok_or(NO_COLLECTION)?;
         let model = self.model(&c.embedding_model_id).await;
         let model = model.ok_or("The collection's embedding model is gone.")?;
-        let path = store::document_path(&self.runs.data, &c.id, &self.d.id);
+        let path = store::document_path(&self.with.data, &c.id, &self.d.id);
         match Kind::named(&self.d.kind) {
             Some(Kind::Photo) => self.photo(&model, &c.id, path).await,
             Some(Kind::Audio) => {
@@ -177,8 +206,8 @@ impl One<'_> {
     }
 
     /// A model by its id, whoever may use it.
-    async fn model(&self, id: &str) -> Option<std::rc::Rc<Shelved>> {
-        self.runs.shelf.get(self.db, id).await.ok().flatten()
+    async fn model(&self, id: &str) -> Option<Rc<Shelved>> {
+        self.with.shelf.get(self.db, id).await.ok().flatten()
     }
 
     /// What is said in a recording, in passages that know when. Go's
@@ -189,11 +218,18 @@ impl One<'_> {
             return Err("The collection has no model that writes down recordings; choose one in its settings and add it again.".to_owned());
         }
         let m = self.model(&c.speech_model_id).await.ok_or("The model that writes down the collection's recordings is gone; choose another in its settings and add it again.")?;
-        let engine = self.runs.shelf.engine();
-        let ready = asks::media(&m, TRANSCRIPT, engine.local()).map_err(|e| e.message)?;
-        let said = asks::listen(engine, ready, recording, LONGEST_RECORDING).await;
-        let said = said.map_err(|e| format!("It couldn't be written down: {}", e.message))?;
-        Ok(split_said(&said))
+        let asks = &self.with.asks;
+        asks.check_media(&m.row, TRANSCRIPT)
+            .map_err(|e| e.message)?;
+        let listening = asks.listen(Asker::Server, &m, recording, "", false);
+        let done = in_time(LONGEST_RECORDING, listening).await;
+        let done = done.map_err(|why| format!("It couldn't be written down: {why}"))?;
+        let said = done.heard.segments.into_iter().map(|s| Said {
+            start: s.start,
+            end: s.end,
+            text: s.text,
+        });
+        Ok(split_said(&said.collect::<Vec<_>>()))
     }
 
     /// The passages with their embeddings, a batch at a time.
@@ -217,12 +253,12 @@ impl One<'_> {
             if batch.is_empty() {
                 return Ok(out);
             }
-            let texts: Arc<[String]> = batch.iter().map(|s| s.text.clone()).collect();
-            let shelf = &self.runs.shelf;
-            let done = asks::embed(self.db, shelf, model, texts, Purpose::Document, LONGEST).await;
-            let vectors =
-                done.map_err(|e| format!("Its passages couldn't be embedded: {}", e.message))?;
-            out.extend(batch.into_iter().zip(vectors).map(|(s, v)| Read {
+            let texts = batch.iter().map(|s| s.text.clone()).collect();
+            let asks = &self.with.asks;
+            let embedding = asks.embed(Asker::Server, model, texts, Purpose::Document);
+            let made = in_time(LONGEST, embedding).await;
+            let made = made.map_err(|why| format!("Its passages couldn't be embedded: {why}"))?;
+            out.extend(batch.into_iter().zip(made.vectors).map(|(s, v)| Read {
                 text: s.text,
                 vector: pack(&v),
                 start: s.start,
@@ -246,21 +282,24 @@ impl One<'_> {
         path: PathBuf,
     ) -> Result<Vec<Read>, String> {
         let data = file(path).await?;
-        let engine = self.runs.shelf.engine();
-        let ready = asks::media(model, MATCHES, engine.local()).map_err(|e| e.message)?;
+        let asks = &self.with.asks;
+        asks.check_media(&model.row, MATCHES)
+            .map_err(|e| e.message)?;
         let made = aside(move || {
-            let p = photos::read(&data)?;
-            Some((photos::seen(&p), photos::thumbnail(&p)))
+            let photo = read_photo(&data)?;
+            let thumbnail = photos::thumbnail(&photo);
+            Some((photo, thumbnail))
         });
-        let (seen, thumbnail) = made.await.ok_or(
+        let (photo, thumbnail) = made.await.ok_or(
             "It isn't a JPG, PNG or GIF photo of at most 50 megapixels that the server can read.",
         )?;
         if self.count(collection).await? >= MAX_PASSAGES {
             return Err(format!("The collection holds {MAX_PASSAGES} photos, the most it can; make another collection for more."));
         }
-        let looked = asks::look(engine, ready, seen, LONGEST).await;
-        let vector = looked.map_err(|e| format!("It couldn't be looked at: {}", e.message))?;
-        let at = store::thumbnail_path(&self.runs.data, collection, &self.d.id);
+        let looking = photos::embed_photo(asks, model, photo);
+        let vector = in_time(LONGEST, looking).await;
+        let vector = vector.map_err(|why| format!("It couldn't be looked at: {why}"))?;
+        let at = store::thumbnail_path(&self.with.data, collection, &self.d.id);
         if let Err(e) = store::save_thumbnail(at, thumbnail).await {
             let id = ("document_id", (&self.d.id).into());
             log::warn(
@@ -273,6 +312,17 @@ impl One<'_> {
             vector: pack(&vector),
             ..Read::default()
         }])
+    }
+}
+
+/// What a model comes to within `limit`, or why it doesn't.
+async fn in_time<T>(
+    limit: Duration,
+    work: impl Future<Output = kakarot::Result<T>>,
+) -> Result<T, String> {
+    match kinetio::time::timeout(limit, work).await {
+        Ok(done) => done.map_err(|e| e.message),
+        Err(_) => Err("The request ended before the model finished.".to_owned()),
     }
 }
 

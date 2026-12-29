@@ -24,6 +24,7 @@ use crate::benchmarks::service::Benchmarks;
 use crate::connections::service::Connections;
 use crate::datasets::service::Datasets;
 use crate::db::Database;
+use crate::documents::library::Library;
 use crate::documents::service::Documents;
 use crate::downloads::upload::Uploads;
 use crate::downloads::{self, Downloads};
@@ -260,9 +261,9 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         Connections::new(db.clone(), record(), secrets.clone(), data.clone()).service(guard);
     let tables = Datasets::new(db.clone(), secrets.clone(), data.clone(), record());
     let sets = tables.service(guard);
-    let library = Documents::new(db.clone(), record(), data.clone(), s.standalone);
-    let library = if s.alone() { library.alone() } else { library };
-    let docs = library.service(guard);
+    let kept = Documents::new(db.clone(), record(), data.clone(), s.standalone);
+    let kept = if s.alone() { kept.alone() } else { kept };
+    let docs = kept.service(guard);
     let config = Settings::new(db.clone(), record(), secrets.clone(), data.clone())
         .first_owner(c.accounts.clone(), s.opening.clone());
     let benches = Benchmarks::new(db.clone(), data.clone(), record()).service(guard);
@@ -303,7 +304,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());
         usage::service::add_calls(&accounts.settings, db.clone(), s.meter.clone(), record());
         scored.add_queue_calls(&scores, tables, s.scorings.clone());
-        library.add_own_calls(&docs, s.documents.clone());
+        Library::new(kept, s.documents.clone(), asks.clone()).add_calls(&docs);
     }
 
     let mut served = accounts.paths();

@@ -8,6 +8,7 @@
 //! photos that fit a few words or the label each fits best (`Search` and
 //! `SortPhotos` in internal/api's documents.go and collection_media.go).
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -15,34 +16,31 @@ use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_runtime::Purpose;
 use mimir_store as tables;
-use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::calls::Own;
 use super::index::Index;
+use super::library::Library;
+use super::photos;
 use super::service::{caller, invalid, seen_collection, MATCHES};
 use super::store::{self, PHOTOS};
 use super::words::Scored;
-use super::asks;
-use crate::asking::Ready;
-use crate::auth::failed_precondition;
+use crate::asking::Shelved;
+use crate::auth::{failed_precondition, Principal};
 use crate::files::{aside, work};
+use crate::predict::media::MAX_MATCH_TEXT as MAX_PHRASE;
+use crate::predict::writing::{duration_micros, MAX_PROMPT as MAX_QUESTION};
+use crate::predict::Asker;
 
 /// How many passages a search gives when it doesn't say.
 const DEFAULT: usize = 5;
 /// The most a search gives, of documents and of photos.
 const MOST: usize = 20;
 const MOST_PHOTOS: usize = 60;
-/// Go's `maxPrompt`: the longest question, in bytes.
-pub(super) const MAX_QUESTION: usize = 64 << 10;
 /// How many passages the search finds are given to a collection's re-ranker,
 /// which puts the ones that answer the question best first.
 const RERANKED: usize = 20;
 /// The least chance of answering the question a re-ranker may give a
 /// passage for it to be used.
 const LEAST_CHANCE: f64 = 0.1;
-/// The most characters words for a photo take; the model reads a short
-/// phrase.
-const MAX_PHRASE: usize = 300;
 /// Go's `MaxSortLabels`: the most labels photos are sorted into.
 const MAX_LABELS: usize = 64;
 
@@ -56,14 +54,15 @@ pub(super) fn count(asked: i32, most: usize, otherwise: usize) -> Option<usize> 
     }
 }
 
-impl Own {
+impl Library {
     pub(super) async fn search(
         &self,
         ctx: Ctx,
         req: pb::SearchRequest,
     ) -> Result<pb::SearchResponse> {
+        let p = caller(&ctx)?;
         let db = self.docs.db().await?;
-        let c = seen_collection(&db, caller(&ctx)?, &req.collection_id).await?;
+        let c = seen_collection(&db, p, &req.collection_id).await?;
         let photos = c.kind == PHOTOS;
         let most = if photos { MOST_PHOTOS } else { MOST };
         let Some(n) = count(req.limit, most, DEFAULT) else {
@@ -77,17 +76,17 @@ impl Own {
             )));
         }
         let passages = if photos {
-            self.find_photos(&ctx, &db, &c, query, n).await?
+            self.find_photos(&ctx, p, &c, query, n).await?
         } else {
-            self.find(&ctx, &db, &c, query, n).await?
+            self.find(&ctx, p, &c, query, n).await?
         };
         Ok(pb::SearchResponse { passages })
     }
 
     /// The collection's passages in memory, read when they aren't.
-    async fn index(&self, db: &AsyncPgDb, collection: &str) -> Result<Arc<Index>> {
-        let read = || store::load_index(db, collection);
-        self.together.indexes.get(collection, read).await
+    async fn index(&self, c: &tables::Collection) -> Result<Arc<Index>> {
+        let read = || async { store::load_index(&self.docs.db().await?, &c.id).await };
+        self.together.indexes.get(&c.id, read).await
     }
 
     /// Up to `n` of a collection's passages that best answer the question,
@@ -95,18 +94,19 @@ impl Own {
     pub(super) async fn find(
         &self,
         ctx: &Ctx,
-        db: &AsyncPgDb,
+        p: &Principal,
         c: &tables::Collection,
         question: &str,
         n: usize,
     ) -> Result<Vec<pb::Passage>> {
-        let model = self.asks.embedding_model(ctx, &c.embedding_model_id).await?;
-        let index = self.index(db, &c.id).await?;
+        let model = self.asks.embedding_model(p, &c.embedding_model_id).await?;
+        let index = self.index(c).await?;
         if index.is_empty() {
             return Ok(Vec::new());
         }
         let asked = vec![question.to_owned()];
-        let made = self.asks.embed(ctx, &model, asked, Purpose::Query).await?;
+        let by = Asker::Caller(ctx, p);
+        let made = self.asks.embed(by, &model, asked, Purpose::Query).await?;
         let vector = made.vectors.into_iter().next().unwrap_or_default();
         let rerank = !c.rerank_model_id.is_empty();
         let keep = if rerank { n.max(RERANKED) } else { n };
@@ -118,7 +118,7 @@ impl Own {
         if !rerank || found.is_empty() {
             return Ok(found);
         }
-        self.rerank(ctx, c, question, found, n).await
+        self.rerank(ctx, p, c, question, found, n).await
     }
 
     /// Has the collection's re-ranker score the passages found against the
@@ -127,17 +127,24 @@ impl Own {
     async fn rerank(
         &self,
         ctx: &Ctx,
+        p: &Principal,
         c: &tables::Collection,
         question: &str,
         mut found: Vec<pb::Passage>,
         n: usize,
     ) -> Result<Vec<pb::Passage>> {
-        let model = self.asks.rerank_model(ctx, &c.rerank_model_id).await;
+        let model = self.asks.rerank_model(p, &c.rerank_model_id).await;
         let model = model.map_err(|e| {
-            gone(e, || format!("The re-ranker for {} is gone; choose another in its settings, or none.", c.name))
+            gone(e, || {
+                format!(
+                    "The re-ranker for {} is gone; choose another in its settings, or none.",
+                    c.name
+                )
+            })
         })?;
         let texts = found.iter().map(|p| p.text.clone()).collect();
-        let chances = self.asks.rank(ctx, &model, question, texts).await?;
+        let by = Asker::Caller(ctx, p);
+        let chances = self.asks.rank(by, &model, question, texts).await?;
         for (p, chance) in found.iter_mut().zip(chances) {
             p.score = chance;
         }
@@ -148,9 +155,24 @@ impl Own {
     }
 
     /// A photo collection's model, ready to be asked: Go's `photoModel`.
-    async fn photo_model(&self, ctx: &Ctx, c: &tables::Collection) -> Result<Ready> {
-        let model = self.asks.media_model(ctx, &c.embedding_model_id, MATCHES).await;
-        model.map_err(|e| gone(e, || format!("The photo search model of {} is gone.", c.name)))
+    async fn photo_model(
+        &self,
+        ctx: &Ctx,
+        p: &Principal,
+        c: &tables::Collection,
+    ) -> Result<Rc<Shelved>> {
+        let model = self
+            .asks
+            .media_model(p, &c.embedding_model_id, MATCHES)
+            .await;
+        let model = model.map_err(|e| {
+            gone(e, || {
+                format!("The photo search model of {} is gone.", c.name)
+            })
+        })?;
+        let db = self.docs.db().await?;
+        self.asks.admit_asker(&db, Asker::Caller(ctx, p)).await?;
+        Ok(model)
     }
 
     /// Up to `n` of a photo collection's photos that best fit the words,
@@ -158,7 +180,7 @@ impl Own {
     async fn find_photos(
         &self,
         ctx: &Ctx,
-        db: &AsyncPgDb,
+        p: &Principal,
         c: &tables::Collection,
         phrase: &str,
         n: usize,
@@ -166,14 +188,14 @@ impl Own {
         if phrase.chars().count() > MAX_PHRASE {
             return Err(invalid(&format!("Describe the photo in at most {MAX_PHRASE} characters; the model reads a short phrase.")));
         }
-        let model = self.photo_model(ctx, c).await?;
-        let index = self.index(db, &c.id).await?;
+        let model = self.photo_model(ctx, p, c).await?;
+        let index = self.index(c).await?;
         if index.is_empty() {
             return Ok(Vec::new());
         }
-        let vector = asks::phrase(self.asks.engine(), &model, phrase.to_owned()).await?;
+        let vector = photos::embed_words(&self.asks, &model, phrase).await?;
         let found = work(index.work(), move || {
-            let mut found = index.compare(&vector, n);
+            let mut found = index.nearest(&vector, n);
             for s in &mut found {
                 s.score = (s.score * 1e4).round() / 1e4;
             }
@@ -188,21 +210,25 @@ impl Own {
         ctx: Ctx,
         req: pb::SortPhotosRequest,
     ) -> Result<pb::SortPhotosResponse> {
+        let p = caller(&ctx)?;
         let db = self.docs.db().await?;
-        let c = seen_collection(&db, caller(&ctx)?, &req.collection_id).await?;
+        let c = seen_collection(&db, p, &req.collection_id).await?;
         if c.kind != PHOTOS {
-            return Err(invalid(&format!("{} holds documents; only photos are sorted into labels.", c.name)));
+            return Err(invalid(&format!(
+                "{} holds documents; only photos are sorted into labels.",
+                c.name
+            )));
         }
         let labels = labels(&req.labels)?;
-        let model = self.photo_model(&ctx, &c).await?;
-        let index = self.index(&db, &c.id).await?;
+        let model = self.photo_model(&ctx, p, &c).await?;
+        let index = self.index(&c).await?;
         let began = Instant::now();
         let (photos, index) = aside(move || (index.unit_vectors(), index)).await;
-        let chances = asks::sort(self.asks.engine(), &model, photos, labels).await?;
+        let chances = photos::sort(&self.asks, &model, photos, labels).await?;
         let photos = aside(move || sorted(&index, &chances)).await;
         Ok(pb::SortPhotosResponse {
             photos,
-            duration_micros: i64::try_from(began.elapsed().as_micros()).unwrap_or(i64::MAX),
+            duration_micros: duration_micros(began.elapsed()),
         })
     }
 }
@@ -241,12 +267,16 @@ fn labels(asked: &[String]) -> Result<Vec<String>> {
             return Err(invalid("A label can't be empty."));
         }
         if l.chars().count() > MAX_PHRASE {
-            return Err(invalid(&format!("A label can be at most {MAX_PHRASE} characters; the model reads a short phrase.")));
+            return Err(invalid(&format!(
+                "A label can be at most {MAX_PHRASE} characters; the model reads a short phrase."
+            )));
         }
         out.push(l.to_owned());
     }
     if !(2..=MAX_LABELS).contains(&out.len()) {
-        return Err(invalid(&format!("Give between 2 and {MAX_LABELS} labels to sort the photos into.")));
+        return Err(invalid(&format!(
+            "Give between 2 and {MAX_LABELS} labels to sort the photos into."
+        )));
     }
     Ok(out)
 }
@@ -273,8 +303,8 @@ fn sorted(index: &Index, chances: &[Vec<f64>]) -> Vec<pb::SortedPhoto> {
         })
         .collect();
     out.sort_by(|a, b| {
-        let key = |p: &pb::SortedPhoto| (p.document_name.clone(), p.document_id.clone());
-        key(a).cmp(&key(b))
+        let by_name = a.document_name.cmp(&b.document_name);
+        by_name.then_with(|| a.document_id.cmp(&b.document_id))
     });
     out
 }
