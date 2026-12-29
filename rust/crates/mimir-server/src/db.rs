@@ -11,6 +11,8 @@ use std::rc::Rc;
 
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use crate::dburl::Target;
+
 /// A database this core reaches, through its own pool: a kinetio
 /// connection stays on the core that opened it. Clones share the pool.
 #[derive(Clone)]
@@ -46,7 +48,11 @@ impl Database {
         if let Some(db) = existing {
             return Ok(db);
         }
-        let db = AsyncPgDb::connect(url).await.map_err(|e| e.to_string())?;
+        let target = Target::parse(url)?;
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let db = AsyncPgDb::connect_with(&target.url, target.per_core(cores))
+            .await
+            .map_err(|e| e.to_string())?;
         // Another call on this core may have connected meanwhile; keep the
         // first pool so every caller shares one.
         let mut slot = self.pool.borrow_mut();

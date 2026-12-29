@@ -8,12 +8,14 @@
 
 pub mod accounts;
 pub mod auth;
+pub mod backup;
 pub mod benchmarks;
 pub mod config;
 pub mod config_file;
 pub mod connections;
 pub mod datasets;
 pub mod db;
+pub mod dburl;
 pub mod documents;
 pub mod files;
 pub mod flags;
@@ -25,6 +27,7 @@ pub mod limits;
 pub mod log;
 pub mod memguard;
 pub mod models;
+pub mod pages;
 pub mod password;
 pub mod proxies;
 pub mod scorings;
@@ -33,7 +36,11 @@ pub mod seen;
 pub mod settings;
 pub mod signing;
 pub mod solutions;
+pub mod start;
+pub mod stop;
+pub mod tar;
 pub mod templates;
+pub mod tls;
 pub mod totp;
 pub mod ui;
 pub mod uploads;
@@ -42,3 +49,10 @@ pub mod visits;
 pub mod webhooks;
 
 pub use mimir_data::{csv, gomath, gorand, plain, text};
+
+/// This build's version, set at build time through `MIMIR_VERSION` as Go's
+/// is with `-X main.version`: a release's tag, or "dev".
+pub const VERSION: &str = match option_env!("MIMIR_VERSION") {
+    Some(version) => version,
+    None => "dev",
+};

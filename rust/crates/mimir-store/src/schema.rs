@@ -12,7 +12,7 @@
 
 use chrono::{DateTime, Utc};
 use stormbreaker::driver::postgres::PgDb;
-use stormbreaker::migrate::{self, AutoOptions, Change, Object, Plan};
+use stormbreaker::migrate::{self, AutoOptions, Change, ChangeKind, Object, Plan};
 use stormbreaker::prelude::*;
 use stormbreaker::schema::TableDef;
 
@@ -76,6 +76,26 @@ fn wanted(log: bool) -> Vec<&'static TableDef> {
 /// database is most likely a newer version's.
 pub fn bring_up(db: &PgDb, log: bool) -> stormbreaker::Result<Plan> {
     migrate::auto(db, &wanted(log), options())
+}
+
+/// Whether the database has none of this server's tables, so that making
+/// them can't touch anything another server looks after.
+pub fn is_new(db: &PgDb, log: bool) -> stormbreaker::Result<bool> {
+    let wanted = wanted(log);
+    let plan = migrate::plan(db, &wanted, &options().declared_only())?;
+    let missing = plan
+        .changes
+        .iter()
+        .filter(|c| c.kind == ChangeKind::CreateTable)
+        .count();
+    Ok(missing == wanted.len())
+}
+
+/// Whether the database has no tables at all yet, so that a backup can go
+/// into it without replacing anything.
+pub fn is_empty(db: &PgDb) -> stormbreaker::Result<bool> {
+    let plan = migrate::plan(db, &[], &options())?;
+    Ok(!plan.changes.iter().any(|c| c.kind == ChangeKind::DropTable))
 }
 
 /// One change [`bring_up`] would make.

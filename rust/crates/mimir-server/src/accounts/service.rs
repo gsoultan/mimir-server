@@ -134,7 +134,7 @@ impl Accounts {
         Accounts { db, log, secrets }
     }
 
-    async fn db(&self) -> Result<AsyncPgDb> {
+    pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -378,7 +378,7 @@ impl Accounts {
     /// Starts a session for `u` and sets its cookie on the response. A
     /// pending one is the short-lived half of a sign-in that still needs
     /// its second factor.
-    async fn sign_in_as(
+    pub(crate) async fn sign_in_as(
         &self,
         ctx: &Ctx,
         db: &AsyncPgDb,
@@ -410,7 +410,7 @@ impl Accounts {
     }
 
     /// The caller's user with their team's name, as Go's `userProto`.
-    async fn user_with_team(&self, db: &AsyncPgDb, u: &User) -> Result<pb::User> {
+    pub(crate) async fn user_with_team(&self, db: &AsyncPgDb, u: &User) -> Result<pb::User> {
         let mut up = user_proto(u);
         if let Some(name) = store::team_name(db, &u.team_id).await? {
             up.team_name = name;
@@ -1306,6 +1306,18 @@ async fn hash_password(pw: String) -> Result<String> {
         )),
         PasswordError::Failed => internal("hash password", "argon2"),
     })
+}
+
+/// The first owner's details checked and their password hashed, as (hash,
+/// email, name): Go's `NewOwner`.
+pub async fn new_owner(
+    email: &str,
+    name: &str,
+    password: String,
+) -> Result<(String, String, String)> {
+    let (email, name) = clean_user(email, name)?;
+    let hash = hash_password(password).await?;
+    Ok((hash, email, name))
 }
 
 /// The name of a thing, such as "key", by the store's rules: trimmed, 1 to
