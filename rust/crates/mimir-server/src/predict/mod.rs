@@ -12,19 +12,32 @@
 //! - [`known`]: answers people gave a model to give without being asked.
 //! - [`exams`]: a version's answers to a model's test questions.
 //! - [`trials`]: a version tried on part of the questions, or on copies.
+//! - [`writing`]: language models writing, whole or piece by piece.
+//! - [`search`]: embeddings, and passages put in order.
+//! - [`media`]: recordings written down, photos matched with words.
+//! - [`finding`]: which model one of these calls means.
+//!
+//! Documents and the OpenAI-style API have models write, embed, rank and
+//! listen through the public methods of [`Asks`].
 
 mod ask;
 mod exams;
+pub mod finding;
 mod known;
+pub mod media;
+mod places;
 mod remembered;
+pub mod search;
 mod trials;
+pub mod writing;
 
 use std::rc::Rc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 
 use kakarot::grpcx::{self, Named};
-use kakarot::{Ctx, Endpoint, Result};
+use kakarot::{Ctx, Endpoint, Result, ServerStream};
+use mimir_runtime::{Cache, Cancel};
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
@@ -41,7 +54,9 @@ use crate::usage::Meter;
 pub use trials::forget;
 
 use known::Known;
+use places::Places;
 use remembered::Remembered;
+use writing::Files;
 
 kakarot::grpc_service!(pub PredictService = "mimir.v1.PredictService");
 
@@ -50,6 +65,46 @@ kakarot::grpc_service!(pub PredictService = "mimir.v1.PredictService");
 pub struct Together {
     /// How many shadow answers are being worked out.
     shadows: AtomicUsize,
+    /// Room for the models that hold a thread while they work.
+    places: Places,
+    /// Whether language models answer with a smaller one guessing ahead.
+    helpers: bool,
+}
+
+impl Together {
+    /// `helper_models` is the flag of that name: only "on" uses helpers
+    /// here, since they are slower on a processor.
+    pub fn new(helper_models: &str) -> Together {
+        Together {
+            helpers: helper_models == "on",
+            ..Together::default()
+        }
+    }
+}
+
+/// Who has a model asked, for the limits on predictions.
+#[derive(Clone, Copy)]
+pub enum Asker<'a> {
+    /// The caller of a call. When they are over a limit, the answer to the
+    /// call says when to try again.
+    Caller(&'a Ctx, &'a Principal),
+    /// The server itself, which no limit counts.
+    Server,
+}
+
+/// Tells work to stop when whoever waits for it is gone.
+struct Stopping(Cancel);
+
+impl Stopping {
+    fn new() -> Stopping {
+        Stopping(Cancel::new())
+    }
+}
+
+impl Drop for Stopping {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
 }
 
 /// What asking models takes on one core.
@@ -65,6 +120,10 @@ pub struct Asks {
     known: Remembered<Vec<Known>>,
     /// The versions on trial of the models asked lately.
     tried: Remembered<Option<Rc<Ready>>>,
+    /// The models of the teams that asked by name lately.
+    teams: Remembered<Vec<tables::MlModel>>,
+    /// The helpers of the language models asked lately.
+    helpers: Remembered<Option<Files>>,
 }
 
 impl Asks {
@@ -79,6 +138,8 @@ impl Asks {
             together: c.shared.together.clone(),
             known: Remembered::new(known::KEEP, changes.clone()),
             tried: Remembered::new(trials::KEEP, changes.clone()),
+            teams: Remembered::new(finding::KEEP, changes.clone()),
+            helpers: Remembered::new(writing::HELPER_KEEP, changes.clone()),
         })
     }
 
@@ -87,6 +148,17 @@ impl Asks {
         let svc = grpcx::Service::<PredictService>::new(&[]);
         svc.intercept(guard.interceptor());
         svc.unary("Predict", endpoint(self, Asks::predict));
+        svc.unary("Generate", endpoint(self, Asks::generate));
+        let asks = self.clone();
+        svc.server_stream(
+            "GenerateStream",
+            ServerStream::new(move |ctx, req| asks.generate_stream(ctx, req)),
+        );
+        let asks = self.clone();
+        svc.server_stream(
+            "Chat",
+            ServerStream::new(move |ctx, req| asks.chat(ctx, req)),
+        );
         svc
     }
 
@@ -105,6 +177,32 @@ impl Asks {
     /// The engine the models are asked through.
     pub fn engine(&self) -> &Engine {
         self.shelf.engine()
+    }
+
+    /// Counts one more prediction of whoever asks, unless they are over a
+    /// limit.
+    async fn admit_asker(&self, db: &AsyncPgDb, by: Asker<'_>) -> Result<()> {
+        match by {
+            Asker::Caller(ctx, p) => self.admit(ctx, db, p).await,
+            Asker::Server => Ok(()),
+        }
+    }
+
+    /// Has the models of the console work on a thread that may block. The
+    /// work is told to stop when this is dropped, as when the caller goes
+    /// away.
+    async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Cache, &Cancel) -> mimir_runtime::Result<T> + Send + 'static,
+    ) -> mimir_runtime::Result<T> {
+        let place = self.together.places.take().await;
+        let stop = Stopping::new();
+        let (cache, cancel) = (self.engine().cache().clone(), stop.0.clone());
+        kinetio::spawn_blocking(move || {
+            let _place = place;
+            work(&cache, &cancel)
+        })
+        .await
     }
 
     /// Go's `getForAnswer`: a model of the caller's team that the caller
