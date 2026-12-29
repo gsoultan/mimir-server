@@ -7,7 +7,7 @@
 //! Benchmarks: fixed tests frozen from a table dataset that models are
 //! scored on the same way (internal/api's benchmarks.go).
 
-pub mod freeze;
 pub mod report;
+pub mod scoring;
 pub mod service;
 pub mod store;

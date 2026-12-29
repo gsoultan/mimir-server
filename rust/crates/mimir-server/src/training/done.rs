@@ -73,6 +73,7 @@ pub async fn tell(desk: &Desk, id: &str) -> Result<()> {
                 // So the first question is answered as quickly as the rest.
                 desk.workers.warm_model(&m.id);
             }
+            desk.core.scoring().on_benchmarks(&db, &j).await;
             let body = format!(
                 "{} learned from {dataset} and gets {right} of held-out examples right. It's ready to try.",
                 j.name

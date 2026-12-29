@@ -8,9 +8,8 @@
 //! it: listing benchmarks, viewing one with its leaderboard, freezing a new
 //! one from a table dataset or from uploaded rows (put in plain form as
 //! the dataset's columns are written, internal/tidy), and deleting one.
-//! Scoring models (`ScoreModels`) runs them in the Go server's engine and
-//! stays there. A table or upload with bytes that aren't UTF-8 is made by
-//! the Go server, which keeps such bytes as they are.
+//! Scoring models (`ScoreModels`) is in [`super::scoring`], for a server
+//! that asks them itself.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -19,10 +18,10 @@ use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
+use mimir_training::holdout::{freeze, MAX_BENCHMARK_ROWS};
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::freeze::{self, Refused};
 use super::report;
 use super::store;
 use crate::accounts::service::{actor, clean_name, timestamp, valid_id, Recorder};
@@ -32,7 +31,6 @@ use crate::datasets::archs::{Trait, TABLE};
 use crate::datasets::store as datasets;
 use crate::db::Database;
 use crate::files;
-use crate::front::pass_to_go;
 use crate::scorings::models::{self, caller, endpoint, invalid, job_status, JOB_SUCCEEDED, NUMBER};
 use crate::text::go_quote;
 
@@ -105,7 +103,12 @@ impl Benchmarks {
 
     /// One of the caller's team's benchmarks, or "No such benchmark.". Go's
     /// `getBenchmark`.
-    async fn owned(&self, db: &AsyncPgDb, team: &str, id: &str) -> Result<tables::Benchmark> {
+    pub(super) async fn owned(
+        &self,
+        db: &AsyncPgDb,
+        team: &str,
+        id: &str,
+    ) -> Result<tables::Benchmark> {
         let missing = || Error::new(Code::NOT_FOUND, "No such benchmark.");
         if !valid_id(id) {
             return Err(missing());
@@ -175,7 +178,7 @@ impl Benchmarks {
     }
 
     /// Go's `benchmarkHeader`: a benchmark's column names.
-    async fn header(&self, id: &str) -> Result<Vec<String>> {
+    pub(super) async fn header(&self, id: &str) -> Result<Vec<String>> {
         let b = files::read(store::path(&self.data, id))
             .await
             .map_err(|e| internal("read benchmark", e))?;
@@ -190,7 +193,9 @@ impl Benchmarks {
         }
     }
 
-    /// Go's `CreateBenchmark`. Uploaded rows go to the Go server.
+    /// Go's `CreateBenchmark`. In rows taken from a dataset, bytes that
+    /// aren't UTF-8 become the replacement sign, which is how every reader
+    /// here reads them.
     async fn create(
         &self,
         ctx: Ctx,
@@ -222,11 +227,7 @@ impl Benchmarks {
         let table = files::dataset(&self.data, &d.id)
             .await
             .map_err(|e| internal("read dataset", e))?;
-        let unread = || pass_to_go(&ctx, "This table is read by the Go server.");
         let (rows, n) = if !req.csv.is_empty() {
-            if std::str::from_utf8(&req.csv).is_err() || std::str::from_utf8(&table).is_err() {
-                return Err(unread());
-            }
             test_rows(plain_rows(&req.csv, &d), &table, &d.target).map_err(invalid)?
         } else {
             let mut share = req.share;
@@ -236,15 +237,14 @@ impl Benchmarks {
             if share < 0.05 || share > 0.5 {
                 return Err(invalid("Keep between 5% and 50% of the rows aside."));
             }
-            let seed = freeze::fnv64a(&format!("{}{name}", d.id));
+            let seed = fnv64a(&format!("{}{name}", d.id));
             let frozen = files::work(table.len(), move || {
-                freeze::freeze(&table, share, seed, freeze::MAX_ROWS)
+                freeze(&table, share, seed, MAX_BENCHMARK_ROWS)
             });
-            match frozen.await {
-                Ok(v) => v,
-                Err(Refused::Bad(why)) => return Err(invalid(why)),
-                Err(Refused::Unread) => return Err(unread()),
-            }
+            frozen.await.map_err(|e| match e {
+                mimir_training::Error::Table(why) => invalid(why),
+                e => invalid(e.to_string()),
+            })?
         };
         let kind = if d.number_target { NUMBER } else { "class" };
         let mut target = d.target.clone();
@@ -343,6 +343,13 @@ pub fn fits(
     Ok(())
 }
 
+/// Go's `hash/fnv` New64a over s.
+fn fnv64a(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h: u64, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
 /// Go's `rare`: one answer is under a fifth of the examples.
 #[allow(clippy::cast_precision_loss)]
 fn rare(r: &Value) -> bool {
@@ -357,15 +364,28 @@ fn rare(r: &Value) -> bool {
         .any(|c| (support(c) as f64) / (total as f64) < 0.2)
 }
 
+/// The headline of a test where one answer is rare.
+const BALANCED: &str = "balanced score (macro F1)";
+
 /// Go's `metric`: the headline score's name, and whether lower is better.
 fn metric(b: &tables::Benchmark, r: Option<&Value>) -> (&'static str, bool) {
     if b.kind == NUMBER {
         return ("average miss (MAE)", true);
     }
     if r.is_some_and(rare) {
-        return ("balanced score (macro F1)", false);
+        return (BALANCED, false);
     }
     ("right answers", false)
+}
+
+/// Go's `headlineOf`: the number of a report the leaderboard goes by.
+pub(super) fn headline(b: &tables::Benchmark, r: &Value) -> f64 {
+    let of = match metric(b, Some(r)).0 {
+        _ if b.kind == NUMBER => "mae",
+        BALANCED => "macro_f1",
+        _ => "accuracy",
+    };
+    r[of].as_f64().unwrap_or(0.0)
 }
 
 /// Go's `reportOf`: a stored report, when there is one.
@@ -451,7 +471,7 @@ pub fn benchmark_proto(
 }
 
 /// Go's `scoreProto`.
-fn score_proto(sc: &tables::BenchmarkScore, m: &tables::MlModel) -> pb::BenchmarkScore {
+pub(super) fn score_proto(sc: &tables::BenchmarkScore, m: &tables::MlModel) -> pb::BenchmarkScore {
     pb::BenchmarkScore {
         model_id: m.id.clone(),
         model_name: m.name.clone(),
@@ -548,19 +568,13 @@ fn test_rows(
     if n == 0 {
         return Err("the test has no rows".to_owned());
     }
-    if n > freeze::MAX_ROWS {
+    if n > MAX_BENCHMARK_ROWS {
         return Err(format!(
             "a test holds at most {} rows; this has {n}",
-            freeze::MAX_ROWS
+            MAX_BENCHMARK_ROWS
         ));
     }
     Ok((up, n))
-}
-
-/// The methods served here for some requests only (see
-/// [`crate::front::Front::partly`]).
-pub fn partly() -> Vec<String> {
-    vec![format!("/{}/CreateBenchmark", BenchmarkService::NAME)]
 }
 
 #[cfg(test)]

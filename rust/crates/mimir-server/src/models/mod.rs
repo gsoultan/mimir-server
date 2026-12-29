@@ -18,6 +18,7 @@ pub mod architectures;
 pub mod archs;
 pub mod create;
 pub mod event;
+pub mod groups;
 pub mod jobs;
 pub mod keep;
 pub mod proto;
