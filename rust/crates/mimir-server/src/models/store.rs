@@ -38,7 +38,7 @@ pub(super) const VERSION_UPLOADED: i32 = 1;
 pub(super) const VERSION_TRAINED: i32 = 2;
 
 /// Go's `KeptVersions`: twice this many versions are listed.
-const KEPT_VERSIONS: u64 = 20;
+pub const KEPT_VERSIONS: u64 = 20;
 
 /// Go's `MaxKnownAnswers` and `MaxTestQuestions`.
 const MAX_KNOWN_ANSWERS: u64 = 1000;
@@ -158,7 +158,7 @@ pub async fn version(
     Ok(v.filter(|v| v.model_id == model_id))
 }
 
-pub(super) async fn lock_model<E>(tx: &E, id: &str) -> Result<Option<tables::MlModel>, Error>
+pub async fn lock_model<E>(tx: &E, id: &str) -> Result<Option<tables::MlModel>, Error>
 where
     E: stormbreaker::aio::AsyncExecutor
         + stormbreaker::shard::Reaches<stormbreaker::shard::Unsharded>

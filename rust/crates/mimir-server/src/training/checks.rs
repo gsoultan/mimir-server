@@ -459,7 +459,6 @@ mod tests {
                 .map(|(c, d)| pb::ColumnRule {
                     column: (*c).into(),
                     direction: (*d).into(),
-                    ..pb::ColumnRule::default()
                 })
                 .collect(),
             ..pb::TrainingSettings::default()

@@ -12,6 +12,7 @@
 mod common;
 
 use std::fmt::Write as _;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -33,6 +34,7 @@ struct School {
     data: PathBuf,
     cookie: String,
     team: String,
+    addr: SocketAddr,
     /// What runs, in the order it stops: the calls, then the queue.
     open: Option<(Running, Teaching)>,
 }
@@ -56,16 +58,24 @@ impl School {
             data,
             cookie,
             team,
+            addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             open: None,
         };
-        school.start();
+        // To write testdata/taught.json: a Go server that teaches, on the
+        // test database.
+        match std::env::var("MIMIR_GO_SERVER") {
+            Ok(go) => school.addr = go.parse().unwrap(),
+            Err(_) => school.start(),
+        }
         Some(school)
     }
 
     fn start(&mut self) {
         let shared = alone(self.url.clone(), &self.data);
         let teaching = shared.teacher.start(&shared).unwrap();
-        self.open = Some((serve(shared), teaching));
+        let calls = serve(shared);
+        self.addr = calls.addr;
+        self.open = Some((calls, teaching));
     }
 
     /// Stops the server as a signal would, and says whether the queue
@@ -77,9 +87,8 @@ impl School {
     }
 
     fn call(&self, method: &str, req: &Value) -> Result<Value, Value> {
-        let addr = self.open.as_ref().unwrap().0.addr;
         let headers = [("cookie", self.cookie.as_str()), ("user-agent", CHROME)];
-        let (status, body) = call(addr, method, &req.to_string(), &headers);
+        let (status, body) = call(self.addr, method, &req.to_string(), &headers);
         match status == StatusCode::OK {
             true => Ok(json(&body)),
             false => Err(json(&body)),
@@ -564,4 +573,192 @@ fn the_setting_says_who_teaches() {
         json!({"trainHere": true, "groupWorkers": 1, "stopOnBadData": false}),
     );
     school.finished(&run);
+}
+
+/// What the database holds of a run, its model and the model's version,
+/// without ids and times.
+fn stored(school: &School, run: &str) -> Value {
+    let db = &school.db;
+    let mut j = tables::TrainingJob::find(db, run.to_owned())
+        .unwrap()
+        .unwrap();
+    let m = tables::MlModel::find(db, j.model_id.clone())
+        .unwrap()
+        .unwrap();
+    let of = tables::ModelVersion::MODEL_ID.eq(m.id.clone());
+    let v = tables::ModelVersion::query().filter(of).all(db).unwrap();
+    assert_eq!(v.len(), 1);
+    let v = &v[0];
+    assert_eq!((&v.id, &v.sha256), (&m.version_id, &m.sha256));
+    assert_eq!((&v.job_id, &m.job_id), (&j.id, &j.id));
+    assert!(j.start_time.is_some() && j.end_time >= j.start_time);
+    for pass in j.history.as_array_mut().unwrap() {
+        assert!(pass.as_object_mut().unwrap().remove("millis").is_some());
+    }
+    let report = j.report.as_object_mut().unwrap();
+    report.remove("ms_per_example");
+    json!({
+        "job": {
+            "name": j.name, "description": j.description, "architecture": j.architecture,
+            "epochs": j.epochs, "batch_size": j.batch_size, "learning_rate": j.learning_rate,
+            "hold_out": j.hold_out, "status": j.status, "error": j.error, "epoch": j.epoch,
+            "step": j.step, "steps_per_epoch": j.steps_per_epoch, "history": j.history,
+            "worker": j.worker, "repeat_seconds": j.repeat_seconds, "note": j.note,
+            "run_on": j.run_on, "layers": j.layers, "min_new_rows": j.min_new_rows,
+            "trained_rows": j.trained_rows, "check_note": j.check_note, "report": j.report,
+            "start_from": j.start_from, "balance": j.balance, "rules": j.rules,
+        },
+        "model": {
+            "name": m.name, "description": m.description, "architecture": m.architecture,
+            "size_bytes": m.size_bytes, "input_shape": m.input_shape, "labels": m.labels,
+            "features": m.features, "accuracy": m.accuracy, "worker_id": m.worker_id,
+            "columns": m.columns, "instructions": m.instructions, "temperature": m.temperature,
+            "max_tokens": m.max_tokens, "on_device": m.on_device, "base_model_id": m.base_model_id,
+        },
+        "version": {
+            "number": v.number, "source": v.source, "size_bytes": v.size_bytes,
+            "input_shape": v.input_shape, "labels": v.labels, "features": v.features,
+            "columns": v.columns, "accuracy": v.accuracy, "note": v.note,
+        },
+    })
+}
+
+/// What a run learns by itself: the two servers start networks from other
+/// weights and grow trees in another order, so only the kind of value is the
+/// same.
+const LEARNED: [&str; 22] = [
+    "loss",
+    "val_loss",
+    "log_loss",
+    "mae",
+    "mae_low",
+    "mae_high",
+    "mape",
+    "rmse",
+    "accuracy_low",
+    "accuracy_high",
+    "size_bytes",
+    "learned",
+    "confusion",
+    "curves",
+    "drawn",
+    "trees",
+    "weights",
+    "guess",
+    "precision",
+    "recall",
+    "f1",
+    "macro_f1",
+];
+
+/// How good it became. Three passes of a network end 0.3 apart from one run
+/// to the next on the Go server too; how near the two are after a whole run
+/// is tried in mimir-training.
+const SCORES: [&str; 5] = ["accuracy", "balanced_accuracy", "auc", "r2", "within10"];
+
+/// The kind of a value, for one that is learned.
+fn kind(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "nothing",
+        Value::Bool(_) => "yes or no",
+        Value::Number(_) => "a number",
+        Value::String(_) => "text",
+        Value::Array(_) => "a list",
+        Value::Object(_) => "a map",
+    }
+}
+
+/// The real answers of a report's points, in order of size: which comes
+/// first follows the shuffling.
+fn reals(points: &Value) -> Vec<f64> {
+    let points = points.as_array().map_or(&[][..], Vec::as_slice);
+    let mut reals: Vec<f64> = points.iter().filter_map(|p| p["real"].as_f64()).collect();
+    reals.sort_by(f64::total_cmp);
+    reals
+}
+
+/// Where `got` isn't what `want` is, with numbers up to `off` apart.
+fn apart(at: &str, got: &Value, want: &Value, off: f64, out: &mut Vec<String>) {
+    match (got, want) {
+        (Value::Object(g), Value::Object(w)) => {
+            for k in g.keys().chain(w.keys().filter(|k| !g.contains_key(*k))) {
+                let null = Value::Null;
+                let (g, w) = (g.get(k).unwrap_or(&null), w.get(k).unwrap_or(&null));
+                let at = format!("{at}.{k}");
+                match k.as_str() {
+                    k if LEARNED.contains(&k) => {
+                        if kind(g) != kind(w) {
+                            out.push(format!("{at}: {}, want {}", kind(g), kind(w)));
+                        }
+                    }
+                    k if SCORES.contains(&k) => apart(&at, g, w, 0.3, out),
+                    "points" => {
+                        if reals(g) != reals(w) {
+                            out.push(format!("{at}: other answers"));
+                        }
+                    }
+                    _ => apart(&at, g, w, off, out),
+                }
+            }
+        }
+        (Value::Array(g), Value::Array(w)) if g.len() == w.len() => {
+            for (i, (g, w)) in g.iter().zip(w).enumerate() {
+                apart(&format!("{at}[{i}]"), g, w, off, out);
+            }
+        }
+        (Value::Number(g), Value::Number(w)) => {
+            let (g, w) = (g.as_f64().unwrap(), w.as_f64().unwrap());
+            if (g - w).abs() > off * w.abs().max(1.0) {
+                out.push(format!("{at}: {g}, want {w}"));
+            }
+        }
+        (g, w) if g == w => {}
+        (g, w) => out.push(format!("{at}: {g}, want {w}")),
+    }
+}
+
+/// The runs, models and versions of the same data are what the Go server left
+/// (testdata/taught.json), but for what was learned. A Go server wrote that:
+///
+///     MIMIR_GO_SERVER=127.0.0.1:8080 cargo test -p mimir-server --test training what_is_stored
+#[test]
+fn what_is_stored_is_what_go_stores() {
+    let _one = serial();
+    let Some(school) = School::new("Stored") else {
+        return;
+    };
+    let loans = school.table("Loans", &loans(300), "paid");
+    let homes = school.table("Homes", &homes(300), "price");
+    let mut got = serde_json::Map::new();
+    for (of, arch, settings) in [
+        (&loans, "table-boost", json!({})),
+        (&loans, "table-linear", json!({"balance": true})),
+        (
+            &loans,
+            "table-mlp",
+            json!({"epochs": 3, "layers": [{"kind": "dense", "units": 16}]}),
+        ),
+        (&homes, "number-boost", json!({"holdOut": 0.3})),
+        (&homes, "number-forest", json!({})),
+        (&homes, "number-mlp", json!({"epochs": 3})),
+    ] {
+        let run = school.queue(of, arch, settings).unwrap();
+        school.finished(&run);
+        got.insert(arch.to_owned(), stored(&school, &run));
+    }
+    let got = Value::Object(got);
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/taught.json");
+    if std::env::var("MIMIR_GO_SERVER").is_ok() {
+        std::fs::write(file, serde_json::to_string(&got).unwrap()).unwrap();
+        return;
+    }
+    let want: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let mut wrong = Vec::new();
+    apart("", &got, &want, 1e-6, &mut wrong);
+    assert!(
+        wrong.is_empty(),
+        "{} apart:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
 }

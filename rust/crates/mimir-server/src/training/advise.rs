@@ -178,11 +178,9 @@ impl Training {
                 rare_label: profile.rare_label,
                 gives_away: profile.gives_away,
                 dated: profile.dated,
-                ..pb::TableProfile::default()
             }),
             kinds: kinds.into_iter().map(advice_proto).collect(),
             test: test.as_deref().map(test_proto),
-            ..pb::AdviseKindResponse::default()
         })
     }
 
@@ -195,7 +193,6 @@ impl Training {
         let of = Tested::of(&d, number);
         let answer = |r: &QuickResult| pb::QuickTestResponse {
             test: Some(test_proto(r)),
-            ..pb::QuickTestResponse::default()
         };
         if let Some(r) = self.tests().get(&of) {
             return Ok(answer(&r));
@@ -301,7 +298,6 @@ fn advice_proto(k: Advice) -> pb::KindAdvice {
                 of: count(r.of),
                 share: r.share,
                 name: r.name,
-                ..pb::KindReason::default()
             })
             .collect()
     };
@@ -311,7 +307,6 @@ fn advice_proto(k: Advice) -> pb::KindAdvice {
         reasons: reasons(k.reasons),
         warnings: reasons(k.warnings),
         poor: k.poor,
-        ..pb::KindAdvice::default()
     }
 }
 
@@ -324,7 +319,6 @@ fn test_proto(r: &QuickResult) -> pb::QuickTestResult {
         high: q.high,
         millis: q.millis,
         failed: q.failed,
-        ..pb::QuickTry::default()
     });
     pb::QuickTestResult {
         rows: count(r.rows),
@@ -334,7 +328,6 @@ fn test_proto(r: &QuickResult) -> pb::QuickTestResult {
         baseline_label: r.baseline_label.clone(),
         tries: tries.collect(),
         close: r.close,
-        ..pb::QuickTestResult::default()
     }
 }
 

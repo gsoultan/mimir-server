@@ -78,7 +78,7 @@ struct Pace {
 /// The speeds of finished runs, latest first. `rows` has each dataset's
 /// examples, by id.
 fn paces(mut jobs: Vec<tables::TrainingJob>, rows: &HashMap<&str, i64>) -> Vec<Pace> {
-    jobs.sort_by(|a, b| b.end_time.cmp(&a.end_time));
+    jobs.sort_by_key(|j| std::cmp::Reverse(j.end_time));
     jobs.into_iter()
         .filter(|j| j.status == JOB_SUCCEEDED && j.study_of.is_empty())
         .filter_map(|j| {
@@ -608,7 +608,6 @@ impl Training {
                 chip: m.chip,
                 keep,
                 by_hardware: g.by_hardware,
-                ..pb::JobEstimate::default()
             });
         }
         out.estimates.sort_by_key(|e| e.seconds);

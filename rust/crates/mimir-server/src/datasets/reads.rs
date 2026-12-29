@@ -324,7 +324,7 @@ impl Datasets {
     ) -> Result<Sampled> {
         let dsn = conn.dsn.trim();
         self.conns.check_source(&conn.driver, dsn)?;
-        self.sampled(&conn.driver, dsn, query, by, decide)
+        self.sampled(self.memory(), &conn.driver, dsn, query, by, decide)
             .await
             .map_err(|f| match ReadFailed::from(f) {
                 ReadFailed::Query(why) => invalid(why),
@@ -333,8 +333,10 @@ impl Datasets {
             })
     }
 
+    /// Rows that fit `memory` bytes while a model learns from them.
     async fn sampled(
         &self,
+        memory: i64,
         driver: &str,
         dsn: &str,
         query: &str,
@@ -344,7 +346,7 @@ impl Datasets {
         let ours = self.db.url().and_then(own::OwnDatabase::new);
         let plan = Plan {
             max: MAX_ROWS,
-            memory: memory(),
+            memory,
             by,
             decide,
             ..Plan::default()
@@ -465,7 +467,7 @@ impl Datasets {
             answer: target.to_owned(),
             ..By::default()
         };
-        let s = self.sampled(driver, dsn, query, by, None).await?;
+        let s = self.sampled(memory(), driver, dsn, query, by, None).await?;
         Ok((s.csv, sample_json(&s.report)))
     }
 

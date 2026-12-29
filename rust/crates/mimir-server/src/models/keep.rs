@@ -31,10 +31,25 @@ use crate::{documents, scorings};
 /// The most scorings and collections of one model read at once.
 const MOST_ROWS: u64 = 100_000;
 
-/// How a language model answers until someone says otherwise. Go's
-/// `DefaultLanguage`.
-const TEMPERATURE: f64 = 0.7;
-const MAX_TOKENS: i32 = 256;
+/// How a language model answers a chat until someone says otherwise. Every
+/// model has these settings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chat {
+    pub instructions: String,
+    pub temperature: f64,
+    pub max_tokens: i32,
+}
+
+impl Default for Chat {
+    /// Go's `DefaultLanguage`.
+    fn default() -> Chat {
+        Chat {
+            instructions: String::new(),
+            temperature: 0.7,
+            max_tokens: 256,
+        }
+    }
+}
 
 /// What is known of a model before it has an id.
 #[derive(Clone, Debug, Default)]
@@ -56,6 +71,7 @@ pub struct NewModel {
     pub worker_id: String,
     /// The model a fine-tune runs on.
     pub base_model_id: String,
+    pub chat: Chat,
 }
 
 impl NewModel {
@@ -85,9 +101,9 @@ impl NewModel {
                 Value::Null => Value::Array(Vec::new()),
                 columns => columns,
             },
-            instructions: String::new(),
-            temperature: TEMPERATURE,
-            max_tokens: MAX_TOKENS,
+            instructions: self.chat.instructions,
+            temperature: self.chat.temperature,
+            max_tokens: self.chat.max_tokens,
             on_device: false,
             version_id: new_id(),
             base_model_id: self.base_model_id,

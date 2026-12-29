@@ -86,7 +86,6 @@ fn counted(photos: usize, things: &Counts) -> Check {
     let answers = things.iter().map(|(name, &n)| pb::AnswerCount {
         value: name.clone(),
         count: count(n),
-        ..pb::AnswerCount::default()
     });
     Check(pb::DataCheck {
         rows: count(photos),
