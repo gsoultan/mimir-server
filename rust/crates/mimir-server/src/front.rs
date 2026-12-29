@@ -14,12 +14,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use kinetio_http::stream::{BodyReader, ResponseWriter};
-use kinetio_http::{HeaderList, Request, Response, Service, StatusCode};
+use kinetio_http::{HeaderList, Method, Request, Response, Service, StatusCode};
 use kinetio_http_service::stream::exchange;
 
 use crate::pages::Pages;
 use crate::proxies::Proxies;
 use crate::seen::Changes;
+use crate::sso::redirects::is_callback;
 use crate::ui::Ui;
 use crate::uploads;
 use crate::upstream::Upstream;
@@ -201,8 +202,12 @@ impl<L: Service> Front<L> {
     }
 
     /// The Go server's `harden`: a request carrying a session cookie from
-    /// another site is refused.
+    /// another site is refused, but for a sign-in provider sending the
+    /// browser back.
     fn cross_site(&self, req: &Request<'_>) -> bool {
+        if req.method() == Method::Get && is_callback(req.path()) {
+            return false;
+        }
         let https = self.https(req);
         let name = if https {
             SECURE_SESSION_COOKIE

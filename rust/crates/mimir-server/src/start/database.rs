@@ -204,7 +204,7 @@ fn first_team(db: &PgDb) -> stormbreaker::Result<()> {
 }
 
 /// The time to the millisecond, as Go's store writes it.
-pub(super) fn now() -> chrono::DateTime<Utc> {
+pub(crate) fn now() -> chrono::DateTime<Utc> {
     use chrono::DurationRound as _;
     let t = Utc::now();
     t.duration_trunc(chrono::Duration::milliseconds(1))

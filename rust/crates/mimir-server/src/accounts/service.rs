@@ -56,6 +56,17 @@ pub struct Accounts {
     secrets: Option<SecretBox>,
 }
 
+/// Someone new an outside sign-in provider vouched for.
+pub(crate) struct Newcomer<'a> {
+    pub email: &'a str,
+    /// What the provider calls them; may be empty.
+    pub name: &'a str,
+    pub team: &'a str,
+    pub role: i32,
+    /// Who the audit log says made the account.
+    pub actor: &'a str,
+}
+
 /// Writes the audit log, as Go's `audit` and `auditIn` do.
 #[derive(Clone)]
 pub struct Recorder {
@@ -386,6 +397,20 @@ impl Accounts {
         pending: bool,
     ) -> Result<auth::Session> {
         let from = auth::caller(ctx);
+        let (session, cookie) = self.start_session(db, &from, u, pending).await?;
+        kakarot::grpcx::add_header(ctx, "set-cookie", &cookie);
+        Ok(session)
+    }
+
+    /// Starts a session for `u`, who asked `from` there; with the cookie to
+    /// set.
+    pub(crate) async fn start_session(
+        &self,
+        db: &AsyncPgDb,
+        from: &auth::Caller,
+        u: &User,
+        pending: bool,
+    ) -> Result<(auth::Session, String)> {
         let (token, hash) =
             password::new_token("").ok_or_else(|| internal("session", "no randomness"))?;
         let ttl = if pending {
@@ -405,8 +430,43 @@ impl Accounts {
             },
         )
         .await?;
-        kakarot::grpcx::add_header(ctx, "set-cookie", &session_cookie(&token, from.https, ttl));
-        Ok(session)
+        Ok((session, session_cookie(&token, from.https, ttl)))
+    }
+
+    /// Makes the account of someone an outside provider vouched for: Go's
+    /// `createSSOUser`. `None` when their address can't be an account's.
+    pub(crate) async fn add_newcomer(
+        &self,
+        db: &AsyncPgDb,
+        new: &Newcomer<'_>,
+    ) -> Result<Option<User>> {
+        let Ok((email, _)) = clean_user(new.email, "x") else {
+            return Ok(None);
+        };
+        let name = clean_name("person", new.name).unwrap_or_else(|_| {
+            let before = email.split('@').next().unwrap_or_default();
+            before.chars().take(MAX_NAME).collect()
+        });
+        // They sign in through the provider; a password nobody knows keeps
+        // the password form shut until an admin sets one.
+        let (secret, _) =
+            password::new_token("").ok_or_else(|| internal("password", "no randomness"))?;
+        let hash = hash_password(secret).await?;
+        let access = Access {
+            role: new.role,
+            all_models: true,
+            model_ids: Vec::new(),
+        };
+        let u = match store::create_user(db, &email, &name, &hash, &access, new.team).await? {
+            UserWrite::Done(u) => *u,
+            // Signed up twice at once; the other one made it.
+            UserWrite::EmailTaken => return store::user_by_email(db, &email).await,
+        };
+        let detail = describe_access(&u.access);
+        self.audit_in(&u.team_id, new.actor, "user.create", &u.email, &detail)
+            .await;
+        emit_in(db, &u.team_id, "user.created", &made_event(new.actor, &u)).await;
+        Ok(Some(u))
     }
 
     /// The caller's user with their team's name, as Go's `userProto`.
@@ -1203,6 +1263,10 @@ where
 
 /// What a `user.created` or `user.deleted` event says.
 fn user_event(p: &Principal, u: &User) -> Json {
+    made_event(&actor(p), u)
+}
+
+fn made_event(actor: &str, u: &User) -> Json {
     Json::map(vec![
         (
             "user",
@@ -1212,7 +1276,7 @@ fn user_event(p: &Principal, u: &User) -> Json {
                 ("name", Json::str(&u.name)),
             ]),
         ),
-        ("actor", Json::str(&actor(p))),
+        ("actor", Json::str(actor)),
     ])
 }
 

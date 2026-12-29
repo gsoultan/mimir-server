@@ -26,6 +26,7 @@ use mimir_server::scorings::{self, service::Scorings};
 use mimir_server::seen::Changes;
 use mimir_server::settings::{self, service::Settings};
 use mimir_server::solutions::{self, service::Solutions};
+use mimir_server::sso::redirects::Redirects;
 use mimir_server::start::boot::{self, Ready};
 use mimir_server::start::ops;
 use mimir_server::templates::{self, service::Templates};
@@ -182,7 +183,13 @@ fn serve(cfg: config::Config) -> Result<(), String> {
         let training = trained.training_service(&guard);
         let mut pages = Pages::new();
         if let Some(url) = &database_url {
-            pages = pages.backup(Download::new(guard.clone(), url.clone()));
+            pages = pages
+                .backup(Download::new(guard.clone(), url.clone()))
+                .sso(Redirects::new(
+                    config.clone(),
+                    accounts.clone(),
+                    proxies.clone(),
+                ));
         }
         let accounts = accounts.services(&guard);
         let signin = config.services(&guard, &accounts);

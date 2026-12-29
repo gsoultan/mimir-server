@@ -38,6 +38,7 @@ use crate::csv;
 use crate::db::Database;
 use crate::front::pass_to_go;
 use crate::secret::SecretBox;
+use crate::sso::client::Client;
 use crate::start::owner::{self, Opening};
 use crate::text::go_quote;
 
@@ -57,6 +58,8 @@ pub struct Settings {
     conns: Connections,
     /// What makes the first owner, on a server that stands alone.
     first: Option<(Accounts, Opening)>,
+    /// The sign-in providers, as this core knows them.
+    pub(crate) sso: Client,
 }
 
 impl Settings {
@@ -74,6 +77,7 @@ impl Settings {
             secrets,
             conns,
             first: None,
+            sso: Client::new(),
         }
     }
 
@@ -86,7 +90,7 @@ impl Settings {
         }
     }
 
-    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
+    pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -578,9 +582,7 @@ pub fn partly() -> Vec<String> {
     let settings = ["UpdateAlerts", "GetCompanyDaysOff", "UpdateCompanyDaysOff"]
         .iter()
         .map(|m| format!("/{}/{m}", SettingsService::NAME));
-    auth.chain(settings)
-        .chain(super::signin::partly())
-        .collect()
+    auth.chain(settings).collect()
 }
 
 pub(super) fn endpoint<Req, Resp, F>(s: &Rc<Settings>, f: F) -> Endpoint<Req, Resp>

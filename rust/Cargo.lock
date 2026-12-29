@@ -930,6 +930,7 @@ dependencies = [
  "kinetio",
  "kinetio-http",
  "kinetio-http-service",
+ "kinetio-http-tls",
  "mimir-api",
  "mimir-data",
  "mimir-store",

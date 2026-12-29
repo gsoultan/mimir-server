@@ -5,18 +5,20 @@
 // at the root of this repository.
 
 //! The paths that are neither an API call nor the web app: the backup
-//! download. Each is served here once it has its part; without it the path
+//! download and the sign-in redirects. Each is served here once it has its part; without it the path
 //! goes where it went before.
 
 use kinetio_http::stream::ResponseWriter;
-use kinetio_http::{HeaderList, Method, Request, StatusCode};
+use kinetio_http::{HeaderList, Method, Request, Response, StatusCode};
 
 use crate::backup::download::Download;
+use crate::sso::redirects::{self, Redirects};
 
 /// The handlers there are.
 #[derive(Clone, Default)]
 pub struct Pages {
     backup: Option<Download>,
+    sso: Option<Redirects>,
 }
 
 impl Pages {
@@ -30,9 +32,16 @@ impl Pages {
         self
     }
 
+    /// Serve the redirects under `/auth/sso/`.
+    pub fn sso(mut self, redirects: Redirects) -> Pages {
+        self.sso = Some(redirects);
+        self
+    }
+
     /// Whether `path` is served here.
     pub fn takes(&self, path: &str) -> bool {
-        path == "/api/backup" && self.backup.is_some()
+        (path == "/api/backup" && self.backup.is_some())
+            || (path.starts_with(redirects::PATH) && self.sso.is_some())
     }
 
     pub async fn serve(&self, req: &Request<'_>, response: ResponseWriter) {
@@ -42,9 +51,22 @@ impl Pages {
             let _ = headers.insert("allow", "GET, HEAD");
             return response.respond(StatusCode::METHOD_NOT_ALLOWED, headers);
         }
-        match &self.backup {
-            Some(backup) => backup.serve(req, response).await,
-            None => response.respond(StatusCode::NOT_FOUND, HeaderList::new()),
+        match (&self.sso, &self.backup) {
+            (Some(sso), _) if req.path().starts_with(redirects::PATH) => {
+                send(sso.serve(req).await, response).await;
+            }
+            (_, Some(backup)) => backup.serve(req, response).await,
+            _ => response.respond(StatusCode::NOT_FOUND, HeaderList::new()),
         }
     }
+}
+
+/// Sends a whole answer.
+async fn send(answer: Response, mut response: ResponseWriter) {
+    let (status, headers, body) = answer.into_parts();
+    response.send_head(status, headers);
+    if !body.as_bytes().is_empty() {
+        let _ = response.write(body.as_bytes()).await;
+    }
+    response.finish(None);
 }
