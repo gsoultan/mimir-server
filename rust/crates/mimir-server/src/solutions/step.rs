@@ -5,8 +5,7 @@
 // at the root of this repository.
 
 //! The steps that put a solution's answers together for a row: math, a
-//! decision, or keeping only some rows (Go's `combiner`, solutionmath.go),
-//! and what a try counts of them (solutionchecks.go).
+//! decision, or keeping only some rows, and what a try counts of them.
 
 use mimir_api::mimir::v1 as pb;
 
@@ -77,10 +76,10 @@ fn ready_math(
 }
 
 impl Step {
-    /// Go's `newCombiner`: the step made ready against the columns it may
-    /// read (the list's, the answers' and earlier steps'), or why it can't
-    /// be. `words` are the answers' columns that hold words. `at` is left
-    /// for the plan to fill, except where it changes an earlier column.
+    /// The step made ready against the columns it may read (the list's, the
+    /// answers' and earlier steps'), or why it can't be. `words` are the
+    /// answers' columns that hold words. `at` is left for the plan to fill,
+    /// except where it changes an earlier column.
     pub fn new(c: &Combine, known: &[String], words: &[(String, String)]) -> Result<Step, String> {
         let name = c.name.trim();
         let mut lists = Vec::new();
@@ -178,7 +177,7 @@ impl Step {
         !self.lists.is_empty()
     }
 
-    /// The step worked out for a row. Go's `workEnv`.
+    /// The step worked out for a row.
     pub fn work(&self, row: &[String], env: &Env<'_>) -> Worked {
         let said = |cell: String, rule| Worked {
             cell: Some(cell),
@@ -220,10 +219,10 @@ impl Step {
     }
 }
 
-/// What each step did while a try answered its rows: how many rows a
-/// question asked about, each rule held for, a keep step kept, and math
-/// couldn't work out. The builder shows them beside each step, so a rule
-/// that never holds, or always does, is plain to see. Go's `stepChecks`.
+/// What each step did while a try answered its rows: how many rows a question
+/// asked about, each rule held for, a keep step kept, and math couldn't work
+/// out. The builder shows them beside each step, so a rule that never holds,
+/// or always does, is plain to see.
 #[derive(Debug, Default)]
 pub struct Checks {
     asked: Vec<i32>,

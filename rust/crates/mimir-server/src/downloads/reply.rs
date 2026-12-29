@@ -181,7 +181,7 @@ async fn send_pages(to: &mut ResponseWriter, mut pages: Box<dyn Pages>) -> Resul
 /// How an error is written.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Shape {
-    /// Go's `uploadError`: `{"code", "message"}`.
+    /// `{"code", "message"}`.
     Plain,
     /// Go's `apiError`, for the paths under /api/v2:
     /// `{"error": {"code", "message", "status"}}`.
@@ -230,8 +230,8 @@ pub fn refuse(e: &Error, shape: Shape) -> Reply {
     reply
 }
 
-/// Go's `plainNumber`, up to 15 characters: a cell that is a number to an
-/// app. One with leading zeros isn't: an id like 007 stays text.
+/// Up to 15 characters: a cell that is a number to an app. One with leading
+/// zeros isn't: an id like 007 stays text.
 pub fn plain_number(v: &str) -> bool {
     let digits = v.strip_prefix('-').unwrap_or(v);
     let (whole, part) = match digits.split_once('.') {
@@ -242,7 +242,7 @@ pub fn plain_number(v: &str) -> bool {
     v.len() < 16 && all(whole) && (whole == "0" || !whole.starts_with('0')) && part.is_none_or(all)
 }
 
-/// Go's `jsonValue`: a cell as JSON, a number when it is one, else text.
+/// A cell as JSON, a number when it is one, else text.
 pub fn json_value(v: &str) -> String {
     if plain_number(v) {
         v.to_owned()
@@ -251,7 +251,7 @@ pub fn json_value(v: &str) -> String {
     }
 }
 
-/// Go's `downloadName`: a name made safe for a file.
+/// A name made safe for a file.
 pub fn file_name(name: &str) -> String {
     let safe: String = name
         .chars()
@@ -324,9 +324,8 @@ fn part_of(range: Option<&str>, size: u64) -> Part {
     Part::Some(from, last.min(size - 1) - from + 1)
 }
 
-/// `file` as Go's `http.ServeContent` serves it: 304 when the caller has it
-/// as it is, a part when one is asked for. `reply` has the headers and
-/// loses its body.
+/// `file`: 304 when the caller has it as it is, a part when one is asked for.
+/// `reply` has the headers and loses its body.
 pub fn serve_content(
     req: &Request<'_>,
     file: kinetio::fs::File,
@@ -380,7 +379,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_and_names_read_as_go_does() {
+    fn numbers_and_names_read() {
         for v in ["0", "-1", "1.50", "-0.0", "123456789012345"] {
             assert!(plain_number(v), "{v}");
         }

@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `GetDeviceModel`: a model someone allowed to run on devices, for a
-//! browser to answer with, as internal/api's device.go has it.
+//! `GetDeviceModel`: a model someone allowed to run on devices, for a browser
+//! to answer with.
 
 use kakarot::grpcx;
 use kakarot::{Code, Ctx, Error, Result};

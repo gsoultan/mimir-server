@@ -5,8 +5,7 @@
 // at the root of this repository.
 
 //! Scoring models on benchmarks: each of a benchmark's rows is asked of the
-//! model, and how it did is summed up for the leaderboard. Go's
-//! `ScoreModels`, `ScoreOnBenchmarks`, `scoreLater` and `score`.
+//! model, and how it did is summed up for the leaderboard.
 //!
 //! A score waits in memory for its turn, so those a stopped server left are
 //! marked as failed when it starts (`store::fail_unfinished`).
@@ -107,8 +106,8 @@ impl Scoring {
         svc.unary("ScoreModels", Endpoint::new(call));
     }
 
-    /// Go's `ScoreModels`: queues the models that can take the benchmark,
-    /// none of them unless they all can.
+    /// Queues the models that can take the benchmark, none of them unless they
+    /// all can.
     async fn score_models(
         &self,
         ctx: Ctx,
@@ -146,8 +145,8 @@ impl Scoring {
     }
 
     /// Scores a model a run just made on the benchmarks frozen from the
-    /// dataset it learned from, so the leaderboard keeps up. Go's
-    /// `ScoreOnBenchmarks`; what goes wrong is logged.
+    /// dataset it learned from, so the leaderboard keeps up. What goes wrong
+    /// is logged.
     pub async fn on_benchmarks(&self, db: &AsyncPgDb, j: &tables::TrainingJob) {
         if j.model_id.is_empty() {
             return;
@@ -187,7 +186,7 @@ impl Scoring {
     }
 
     /// Scores a model on a benchmark once it has a turn, as a task of this
-    /// core. Go's `scoreLater`.
+    /// core.
     fn later(&self, id: String, b: tables::Benchmark, m: tables::MlModel) {
         let s = self.clone();
         drop(kinetio::spawn(async move {
@@ -214,8 +213,8 @@ impl Scoring {
         store::finish(&self.models.db().await?, id, done).await
     }
 
-    /// Asks a model each of a benchmark's rows and sums up how it did, or
-    /// says why it couldn't, for people. Go's `score`.
+    /// Asks a model each of a benchmark's rows and sums up how it did, or says
+    /// why it couldn't, for people.
     async fn score(
         &self,
         b: &tables::Benchmark,

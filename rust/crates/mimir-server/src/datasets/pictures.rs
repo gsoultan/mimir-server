@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The pictures of a table before any model learns from it, as Go's
-//! `templates.Pictures` and `picture.Plane` draw them: how much each
-//! column says about the answer, which columns go together, the rows on
-//! a map and how a number answer is spread.
+//! The pictures of a table before any model learns from it: how much each
+//! column says about the answer, which columns go together, the rows on a map
+//! and how a number answer is spread.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -21,7 +20,6 @@ use super::table::{Profile, Table};
 use crate::gomath;
 use crate::gorand::{Pcg, Rand};
 
-/// Go's `MinPictureRows`.
 pub const MIN_PICTURE_ROWS: usize = 20;
 const PICTURE_ROWS: usize = 5000;
 const MAP_POINTS: usize = 400;
@@ -102,7 +100,7 @@ fn perm(rng: &mut Rand, n: usize) -> Vec<usize> {
     p
 }
 
-/// Go's `Pictures`; None for a table of fewer than MIN_PICTURE_ROWS rows.
+/// None for a table of fewer than MIN_PICTURE_ROWS rows.
 pub fn pictures(tab: &Table) -> Option<pb::DataPictures> {
     if tab.rows < MIN_PICTURE_ROWS {
         return None;
@@ -560,8 +558,8 @@ fn go_int(f: f64) -> i64 {
     }
 }
 
-/// Go's `steps`: numbers cut into at most k steps of about as many rows
-/// each, equal numbers in one step.
+/// Numbers cut into at most k steps of about as many rows each, equal numbers
+/// in one step.
 fn steps(v: &[f64], k: usize) -> Vec<usize> {
     let mut s = v.to_vec();
     gosort::sort_by(&mut s, go_less);
@@ -595,7 +593,7 @@ fn fk(f: f64) -> u64 {
     }
 }
 
-/// Go's `codes`: the different values numbered from 0.
+/// The different values numbered from 0.
 fn codes(v: &[f64]) -> Vec<usize> {
     let mut seen: HashMap<u64, usize> = HashMap::new();
     v.iter()
@@ -654,7 +652,7 @@ fn mutual(a: &[usize], b: &[usize]) -> f64 {
     m.max(0.0)
 }
 
-/// Go's `rank`: places from 1, equal values sharing their average.
+/// Places from 1, equal values sharing their average.
 fn rank(v: &[f64]) -> Vec<f64> {
     let mut idx: Vec<usize> = (0..v.len()).collect();
     idx.sort_by(|&a, &b| go_cmp(v[a], v[b]));
@@ -732,8 +730,8 @@ fn normalize(v: &mut [f64]) -> bool {
     true
 }
 
-/// Go's `picture.Plane`: the two directions the rows of z (n × d) spread
-/// most along, and the share of the spread they keep.
+/// The two directions the rows of z (n × d) spread most along, and the share
+/// of the spread they keep.
 fn plane(z: &[f64], n: usize, d: usize, rng: &mut Rand) -> (Vec<f64>, Vec<f64>, f64) {
     let total: f64 = z.iter().fold(0.0, |s, v| s + v * v);
     let (v1, l1) = top_direction(z, n, d, None, rng);
@@ -804,7 +802,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ranks_and_steps_as_go_does() {
+    fn ranks_and_steps() {
         assert_eq!(rank(&[3.0, 1.0, 3.0, 2.0]), vec![3.5, 1.0, 3.5, 2.0]);
         assert_eq!(steps(&[1.0, 2.0, 2.0, 3.0, 4.0], 2), vec![0, 1, 1, 1, 1]);
         assert_eq!(codes(&[2.0, -0.0, 0.0, 2.0]), vec![0, 1, 1, 0]);

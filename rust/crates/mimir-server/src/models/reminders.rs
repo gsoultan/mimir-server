@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Tells a team's webhooks when a newer file of a model's examples is late:
-//! the `RunFileReminders` and `RemindFiles` of internal/api/renew.go. The
-//! model's page says so too, from ListExampleFiles.
+//! Tells a team's webhooks when a newer file of a model's examples is late.
+//! The model's page says so too, from ListExampleFiles.
 
 use std::time::Duration;
 

@@ -29,7 +29,7 @@ use super::{dial, trusted, Error, Reach};
 /// The longest head of an answer that is read.
 const MAX_HEAD: usize = 64 * 1024;
 
-/// How long an idle connection is kept, as Go keeps them.
+/// How long an idle connection is kept.
 const IDLE: Duration = Duration::from_secs(90);
 
 /// How a client reaches out.

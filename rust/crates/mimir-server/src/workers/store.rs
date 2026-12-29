@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The worker repository: internal/store's workers.go and samples.go, on
-//! stormbreaker's async API.
+//! The worker repository.
 
 use std::collections::HashMap;
 
@@ -22,7 +21,7 @@ use tables::{AuditEvent, MlModel, TrainingJob, Worker, WorkerSample};
 use crate::accounts::store::new_id;
 use crate::auth::internal;
 
-/// A run that waits for something to train it: Go's `JobQueued`.
+/// A run that waits for something to train it.
 const QUEUED: i32 = 1;
 
 /// The most workers listed, of all there are.
@@ -236,7 +235,7 @@ pub async fn set_key(db: &AsyncPgDb, id: &str, key: &[u8]) -> Result<bool, Error
     Ok(n > 0)
 }
 
-/// Records where a worker connected from. Best effort, as in Go.
+/// Records where a worker connected from. Best effort.
 pub async fn set_address(db: &AsyncPgDb, id: &str, addr: &str) {
     let set = vec![Worker::LAST_ADDRESS.set(addr.to_owned())];
     let _ = change(db, id, set, "set worker address").await;
@@ -575,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn samples_are_averaged_as_go_does() {
+    fn samples_are_averaged() {
         let since = DateTime::from_timestamp_millis(0).unwrap_or_default();
         let rows = vec![
             sample(0, 10.0, 1, 0, 2),

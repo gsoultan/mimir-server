@@ -5,8 +5,8 @@
 // at the root of this repository.
 
 //! Math worked out for rows: `mathNode.evalV`, `workList` and the cells it
-//! gives (internal/api's solutionmath.go). A step's math is made ready once,
-//! with the place of every column it reads, then worked for every row.
+//! gives. A step's math is made ready once, with the place of every column it
+//! reads, then worked for every row.
 
 use std::collections::HashMap;
 
@@ -15,7 +15,7 @@ use mimir_data::gotime;
 use super::cond::{eq_fold, go_lower, norm_word, parse_date, parse_number};
 use super::math::{list_func, Node};
 
-/// A worked-out value: a number, or a date (days since 1970). Go's `mval`.
+/// A worked-out value: a number, or a date (days since 1970).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Val {
     pub v: f64,
@@ -26,7 +26,7 @@ fn num(v: f64) -> Option<Val> {
     Some(Val { v, date: false })
 }
 
-/// What a row is worked with besides its cells: Go's `mathEnv`.
+/// What a row is worked with besides its cells.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Env<'a> {
     /// Today, as days since 1970, where the server runs.
@@ -70,7 +70,7 @@ impl At {
         self.at.and_then(|i| row.get(i)).map_or("", String::as_str)
     }
 
-    /// The cell as a number, else as a date. Go's `mathEnv.cell`.
+    /// The cell as a number, else as a date.
     fn value(&self, row: &[String], env: &Env<'_>) -> Option<Val> {
         let s = self.text(row).trim();
         if s.is_empty() && self.today {
@@ -180,8 +180,8 @@ impl Calc {
         }
     }
 
-    /// Its value for a row; none when a column isn't a number, a division
-    /// is by zero, or dates and numbers don't go together. Go's `evalV`.
+    /// Its value for a row; none when a column isn't a number, a division is
+    /// by zero, or dates and numbers don't go together.
     pub fn work(&self, row: &[String], env: &Env<'_>) -> Option<Val> {
         match self {
             Calc::Num(v) => num(*v),
@@ -236,7 +236,7 @@ impl Calc {
         }
     }
 
-    /// The value as a cell: a number, a date, or empty. Go's `mathCell`.
+    /// The value as a cell: a number, a date, or empty.
     pub fn cell(&self, row: &[String], env: &Env<'_>) -> String {
         match self.work(row, env) {
             None => String::new(),
@@ -313,7 +313,6 @@ impl ListCalc {
     /// The function worked out over every row: rank is a row's place from 0
     /// (lowest) to 1 (highest); mean, highest, lowest and total are over all
     /// rows, or the rows of the same group. NaN where a row has no number.
-    /// Go's `workList`.
     pub fn work<R: AsRef<[String]>>(&self, rows: &[R], today: f64) -> Vec<f64> {
         let env = Env {
             today,
@@ -373,7 +372,7 @@ impl ListCalc {
     }
 }
 
-/// Go's `formatDate`: days since 1970 as a date.
+/// Days since 1970 as a date.
 pub fn format_date(d: f64) -> String {
     #[allow(clippy::cast_possible_truncation)]
     let (y, m, d) = gotime::civil_from_days(d.floor() as i64);
@@ -383,8 +382,8 @@ pub fn format_date(d: f64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// Go's `roundCell`: a worked-out number as people read it, two decimals
-/// from 1 up and four below, without trailing zeros.
+/// A worked-out number as people read it, two decimals from 1 up and four
+/// below, without trailing zeros.
 pub fn round_cell(v: f64) -> String {
     let places = if v.abs() < 1.0 { 4 } else { 2 };
     let mut s = format!("{v:.places$}");
@@ -419,7 +418,7 @@ mod tests {
 
     /// The cases of Go's TestSolutionMath and their like.
     #[test]
-    fn math_is_worked_as_go_works_it() {
+    fn math_is_worked() {
         let h = ["price", "Qty", "when", "until", "name"];
         let r = ["1,200", "3", "2026-01-30", "2026-02-02", "Ani"];
         for (src, want) in [

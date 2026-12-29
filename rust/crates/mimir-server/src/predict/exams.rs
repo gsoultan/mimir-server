@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! How a version of a model does on the model's test questions
-//! (`RunTestQuestions`), as internal/exam has it.
+//! (`RunTestQuestions`).
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -120,8 +120,7 @@ impl Asks {
     }
 }
 
-/// Go's `RunTestQuestions`: how many of its test questions the live
-/// version, or another, gets right.
+/// How many of its test questions the live version, or another, gets right.
 async fn run(
     asks: &Asks,
     models: &Models,

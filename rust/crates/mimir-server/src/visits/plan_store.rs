@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Visit plans as they are made: put in the queue, claimed by whoever
-//! makes them, and finished. The part of internal/store's visitplans.go
-//! that writes them.
+//! Visit plans as they are made: put in the queue, claimed by whoever makes
+//! them, and finished.
 
 use chrono::{DateTime, Duration, Utc};
 use kakarot::Error;
@@ -30,9 +29,8 @@ use crate::files;
 /// How many salespeople are written at once.
 const WRITE_AT_ONCE: usize = 500;
 
-/// Go's `NextVisitRun` for a plan made again every `seconds` or on
-/// `schedule`: none when it isn't. A zone this host can't tell plans in
-/// UTC, as Go does for one it doesn't know.
+/// For a plan made again every `seconds` or on `schedule`: none when it isn't.
+/// A zone this host can't tell plans in UTC for one it doesn't know.
 fn next_run(
     seconds: i64,
     schedule: &Value,
@@ -100,9 +98,9 @@ pub fn blank() -> Plan {
     }
 }
 
-/// Go's `CreateVisitPlan`: the plan in the queue, with the customers and
-/// salespeople it was given kept as files for its first run. `plan.id` is
-/// set, and `plan.dsn` sealed for it, by the caller.
+/// The plan in the queue, with the customers and salespeople it was given kept
+/// as files for its first run. `plan.id` is set, and `plan.dsn` sealed for it,
+/// by the caller.
 pub async fn create(
     db: &AsyncPgDb,
     data: &str,
@@ -140,8 +138,8 @@ pub async fn create(
     Ok(plan)
 }
 
-/// Takes the oldest plan in the queue that isn't one of `skip` and marks
-/// it being made; none when there is none. Go's `ClaimVisitPlan`.
+/// Takes the oldest plan in the queue that isn't one of `skip` and marks it
+/// being made; none when there is none.
 pub async fn claim(db: &AsyncPgDb, skip: &[String]) -> Result<Option<Plan>, Error> {
     let tx = db.begin().await.map_err(db_err("claim visit plan"))?;
     let done = claim_in(&tx, skip).await;
@@ -203,8 +201,7 @@ where
     Ok(Some(plan))
 }
 
-/// Writes down what a plan being made is at and how far it is. Go's
-/// `VisitPlanProgress`.
+/// Writes down what a plan being made is at and how far it is.
 pub async fn progress(
     db: &AsyncPgDb,
     id: &str,
@@ -238,10 +235,9 @@ pub async fn still_wanted(db: &AsyncPgDb, id: &str) -> Result<bool, Error> {
         .map_err(db_err("visit plan status"))
 }
 
-/// Ends a plan being made: with what it came to, in place of its last
-/// run's, or failed with why; and says when it is made next. A plan
-/// cancelled meanwhile stays cancelled, and there is none to give back.
-/// Go's `FinishVisitPlan`.
+/// Ends a plan being made: with what it came to, in place of its last run's,
+/// or failed with why; and says when it is made next. A plan cancelled
+/// meanwhile stays cancelled, and there is none to give back.
 pub async fn finish(
     db: &AsyncPgDb,
     id: &str,
@@ -382,7 +378,6 @@ where
 }
 
 /// Stops a plan that waits or is being made, and says whether it did.
-/// Go's `CancelVisitPlan`.
 pub async fn cancel(db: &AsyncPgDb, id: &str) -> Result<bool, Error> {
     let n = Plan::query()
         .filter(Plan::ID.eq(id.to_owned()))
@@ -400,8 +395,8 @@ pub async fn cancel(db: &AsyncPgDb, id: &str) -> Result<bool, Error> {
     Ok(n > 0)
 }
 
-/// Queues a plan that doesn't wait and isn't being made, and says whether
-/// it did. Go's `RequeueVisitPlan`.
+/// Queues a plan that doesn't wait and isn't being made, and says whether it
+/// did.
 pub async fn requeue(db: &AsyncPgDb, id: &str) -> Result<bool, Error> {
     let n = Plan::query()
         .filter(Plan::ID.eq(id.to_owned()))
@@ -419,7 +414,7 @@ pub async fn requeue(db: &AsyncPgDb, id: &str) -> Result<bool, Error> {
     Ok(n > 0)
 }
 
-/// Queues the repeating plans due at `at`. Go's `QueueDueVisitPlans`.
+/// Queues the repeating plans due at `at`.
 pub async fn queue_due(db: &AsyncPgDb, at: DateTime<Utc>) -> Result<u64, Error> {
     Plan::query()
         .filter(Plan::REPEAT_SECONDS.gt(0))
@@ -439,8 +434,8 @@ pub async fn queue_due(db: &AsyncPgDb, at: DateTime<Utc>) -> Result<u64, Error> 
         .map_err(db_err("queue due visit plans"))
 }
 
-/// Queues again the plans a server that stopped left half made. Go's
-/// `ResetRunningVisitPlans`: for the start, before any plan is claimed.
+/// Queues again the plans a server that stopped left half made. For the start,
+/// before any plan is claimed.
 pub async fn reset_running(db: &AsyncPgDb) -> Result<u64, Error> {
     Plan::query()
         .filter(Plan::STATUS.eq(JOB_RUNNING))

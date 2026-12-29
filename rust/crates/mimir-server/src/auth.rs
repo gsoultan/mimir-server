@@ -4,11 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Who is calling and what they may do: internal/auth (principal.go,
-//! interceptor.go, device.go, password.go) for the calls served here. A
-//! caller signs in with the browser's session cookie or an API key, read
-//! from the same tables the Go server writes, so a sign-in on either server
-//! counts on both.
+//! Who is calling and what they may do. A caller signs in with the browser's
+//! session cookie or an API key.
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -53,8 +50,7 @@ pub const WORKERS_MANAGE: &str = "workers.manage";
 pub const TEAMS_MANAGE: &str = "teams.manage";
 pub const DATABASE_QUERY: &str = "databases.query";
 
-/// Each permission and the least role that has it, in the Go server's
-/// order.
+/// Each permission and the least role that has it.
 const GRANTED: [(&str, i32); 13] = [
     (MODELS_READ, VIEWER),
     (MODELS_PREDICT, VIEWER),
@@ -71,7 +67,7 @@ const GRANTED: [(&str, i32); 13] = [
     (TEAMS_MANAGE, OWNER),
 ];
 
-/// What a role may do, in the Go server's order.
+/// What a role may do.
 pub fn permissions(role: i32) -> Vec<&'static str> {
     GRANTED
         .iter()
@@ -328,8 +324,8 @@ pub struct Caller {
     /// Whether the browser reached the server over HTTPS.
     pub https: bool,
     pub user_agent: String,
-    /// The session cookie, whichever name it has, for ending the session
-    /// the browser still names (as Go's `SessionToken`).
+    /// The session cookie, whichever name it has, for ending the session the
+    /// browser still names.
     pub any_session_token: String,
 }
 
@@ -355,7 +351,7 @@ impl Caller {
         }
     }
 
-    /// Where the call came from, for the audit log: Go's `whence`.
+    /// Where the call came from, for the audit log.
     pub fn whence(&self) -> String {
         format!("{}, {}", self.ip, device(&self.user_agent).to_lowercase())
     }
@@ -673,7 +669,7 @@ pub fn rate_limited() -> Code {
     Code::new("rate_limited")
 }
 
-/// The Go server's answer to a failure of its own: the cause is logged,
+/// The answer to a failure of the server's own: the cause is logged,
 /// never shown.
 pub fn internal(what: &str, cause: impl std::fmt::Display) -> Error {
     let error = format!("{what}: {cause}");
@@ -692,8 +688,7 @@ pub fn forbidden() -> Error {
     Error::new(Code::FORBIDDEN, "You don't have permission to do that.")
 }
 
-/// Signs in the caller of every call served here and checks they may make
-/// it: internal/auth's interceptor.
+/// Signs in the caller of every call served here and checks they may make it.
 #[derive(Clone)]
 pub struct Guard {
     db: Database,

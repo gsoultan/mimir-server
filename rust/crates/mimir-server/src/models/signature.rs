@@ -4,10 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Which model files the server takes, by their signatures: internal/api's
-//! signing.go. Checking a signature against its file follows mimir-model's
-//! spec/signing.md: an Ed25519 signature over the tensor table and the
-//! SHA-256 of every section but its own.
+//! Which model files the server takes, by their signatures. Checking a
+//! signature against its file follows mimir-model's spec/signing.md: an
+//! Ed25519 signature over the tensor table and the SHA-256 of every section
+//! but its own.
 
 use aws_lc_rs::signature::{UnparsedPublicKey, ED25519};
 use mim::{Code, File, HashAlg, Section, SectionKind, Sha256, Signature};
@@ -19,7 +19,7 @@ use crate::text::go_quote;
 /// Starts every signed message.
 const DOMAIN: &[u8] = b"mim-signature-v1\0";
 
-/// Whose models the server takes. Go's `ModelSigning`.
+/// Whose models the server takes.
 #[derive(Clone, Debug, Default)]
 pub struct Rules {
     /// The keys whose signatures are trusted. When there are any, a file
@@ -74,7 +74,7 @@ impl Rules {
     }
 }
 
-/// Go's `fileName`: what an uploaded file is called in a message.
+/// What an uploaded file is called in a message.
 pub fn file_name(f: Option<Format>) -> &'static str {
     match f {
         Some(Format::Onnx) => "ONNX model",

@@ -4,12 +4,12 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Explaining an answer (Go's explain.go). Each column's effect is its
-//! Shapley value: the average change it makes to the answer when it is
-//! added to the typical row, over every order the columns could be added
-//! in. With few columns that differ from the typical row, every mix of
-//! them is asked; with more, a sample of orders is. The effects then add
-//! up to the answer less the typical row's.
+//! Explaining an answer. Each column's effect is its Shapley value: the
+//! average change it makes to the answer when it is added to the typical row,
+//! over every order the columns could be added in. With few columns that
+//! differ from the typical row, every mix of them is asked; with more, a
+//! sample of orders is. The effects then add up to the answer less the typical
+//! row's.
 //!
 //! Each column fills a stretch of its own in the numbers a model reads, so
 //! a mix of two rows is put together from the numbers of both, and no text
@@ -91,14 +91,12 @@ fn typical_cell(c: &Column) -> String {
     }
 }
 
-/// A number to four digits: Go's `FormatFloat(v, 'g', 4, 64)`, whose e is
-/// small where Excel's is not.
+/// A number to four digits: whose e is small where Excel's is not.
 pub(super) fn four_digits(v: f64) -> String {
     format_g(v, 4).replace('E', "e")
 }
 
-/// A number to four digits, as the cells of column c write one: Go's
-/// `Write`.
+/// A number to four digits, as the cells of column c write one.
 pub(super) fn written(c: &Column, v: f64) -> String {
     let mut out = four_digits(v);
     let either = |s: &str| number_mark(s, false).is_some_and(|(_, mark)| mark == Mark::EitherDot);
@@ -129,7 +127,7 @@ fn largest(p: &[f32]) -> usize {
     best.0
 }
 
-/// Go's `joinFew`: the first n of a list, quoted.
+/// The first n of a list, quoted.
 fn few(all: &[String], n: usize) -> String {
     let mut out: Vec<String> = all.iter().take(n).map(|s| go_quote(s)).collect();
     if all.len() > n {
@@ -138,7 +136,7 @@ fn few(all: &[String], n: usize) -> String {
     format!("[{}]", out.join(" "))
 }
 
-/// Why a model couldn't be asked, as Go's `explainError` says it.
+/// Why a model couldn't be asked.
 fn unanswered(f: &Fault) -> Error {
     match f {
         Fault::Model(e) if e.is_too_big() => too_big(e),
@@ -459,8 +457,8 @@ fn first_rows(path: &std::path::Path) -> Vec<Row> {
 }
 
 impl Asks {
-    /// What explains the answers of the model with this id, for a caller
-    /// who may ask it. Go's `newExplainer`.
+    /// What explains the answers of the model with this id, for a caller who
+    /// may ask it.
     pub(super) async fn explainer(
         &self,
         db: &AsyncPgDb,
@@ -472,7 +470,6 @@ impl Asks {
         Ok((s, e))
     }
 
-    /// Go's `Explain`.
     pub(super) async fn explain(
         self: &Rc<Self>,
         ctx: Ctx,
@@ -505,7 +502,6 @@ impl Asks {
         })
     }
 
-    /// Go's `ExplainModel`.
     pub(super) async fn explain_model(
         self: &Rc<Self>,
         ctx: Ctx,

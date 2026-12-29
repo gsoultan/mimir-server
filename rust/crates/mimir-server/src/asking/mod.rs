@@ -5,8 +5,7 @@
 // at the root of this repository.
 
 //! Asking trained models questions: what `Predict`, scorings, solutions,
-//! benchmarks and forecasts share (Go's `Service.run` and `Service.answer`
-//! in internal/api).
+//! benchmarks and forecasts share.
 //!
 //! There is one [`Engine`] for the whole server. It holds the loaded models
 //! and the workers' pool, and every core asks through it. Asking never

@@ -4,18 +4,11 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `DocumentService`, answered as internal/api's documents.go and
-//! collection_media.go answer it. Here are the calls that are the server's
-//! own records and files: listing, viewing, making and changing
-//! collections, and viewing documents, their passages, files and
-//! thumbnails.
+//! `DocumentService`. Here are the calls that are the server's own records and
+//! files: listing, viewing, making and changing collections, and viewing
+//! documents, their passages, files and thumbnails.
 //!
-//! The others are in [`super::library`], [`super::search`] and
-//! [`super::ask`]. While a Go server is behind this one they stay with it,
-//! which holds what they need in its memory: `AddDocument` wakes its
-//! document reader, `DeleteDocument` and `DeleteCollection` drop the
-//! passages its searches keep in memory, and `Search`, `Ask` and
-//! `SortPhotos` embed, rank and write with its models.
+//! The others are in [`super::library`], [`super::search`] and [`super::ask`]: `AddDocument` wakes the document reader, `DeleteDocument` and `DeleteCollection` drop the passages kept in memory for searches, and `Search`, `Ask` and `SortPhotos` embed, rank and write with models.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -40,11 +33,11 @@ use crate::webhooks::store::DEFAULT_TEAM;
 
 kakarot::grpc_service!(pub DocumentService = "mimir.v1.DocumentService");
 
-/// Go's `store.MaxName`: the most characters of a name.
+/// The most characters of a name.
 pub(super) const MAX_NAME: usize = 100;
 /// Go's `maxInstructions`, in characters.
 const MAX_INSTRUCTIONS: usize = 8000;
-/// Go's `MaxThumbnails`: the most thumbnails one call asks for.
+/// The most thumbnails one call asks for.
 const MAX_THUMBNAILS: usize = 100;
 
 /// What a model answers, as package arch names it.
@@ -408,12 +401,12 @@ impl Documents {
 
 const PHOTOS_HAVE_NO_MODELS: &str = "A photo collection is found by words; it has no model that answers, writes down recordings or re-ranks, and no instructions.";
 
-/// Reads and checks the models a collection names, as internal/api's
-/// `get`, `searchModel`, `LanguageModel` and `checkMedia` do.
+/// Reads and checks the models a collection names, `searchModel`,
+/// `LanguageModel` and `checkMedia` do.
 struct Models<'a> {
     db: &'a AsyncPgDb,
     p: &'a Principal,
-    /// The model types people described, as the Go server holds them.
+    /// The model types people described.
     customs: &'a [Architecture],
     /// Whether this server runs models itself.
     local: bool,
@@ -426,8 +419,7 @@ pub(super) fn not_here(which: &str) -> Error {
 }
 
 impl Models<'_> {
-    /// What the model's type answers, or "" for a type no one knows. Go's
-    /// `arch.Lookup(...).Answers()`.
+    /// What the model's type answers, or "" for a type no one knows.
     fn answers_of(&self, m: &tables::MlModel) -> &str {
         archs::lookup(&m.architecture, self.customs).map_or("", |a| a.answers.as_str())
     }
@@ -453,8 +445,8 @@ impl Models<'_> {
         }
     }
 
-    /// The model `r`, an id or the name apps send, when it answers as one
-    /// of `want`. Go's `searchModel`.
+    /// The model `r`, an id or the name apps send, when it answers as one of
+    /// `want`.
     async fn search_model(&self, r: &str, want: &[&str], what: &str) -> Result<tables::MlModel> {
         let wanted = |m: &tables::MlModel| want.contains(&self.answers_of(m));
         let m = if valid_id(r) {
@@ -489,7 +481,7 @@ impl Models<'_> {
         Ok(m)
     }
 
-    /// Go's `EmbeddingModel`: an embedding model, or a language model.
+    /// An embedding model, or a language model.
     async fn embedding(&self, r: &str) -> Result<tables::MlModel> {
         self.search_model(
             r,
@@ -499,13 +491,12 @@ impl Models<'_> {
         .await
     }
 
-    /// Go's `RerankModel`.
     async fn reranker(&self, r: &str) -> Result<tables::MlModel> {
         self.search_model(r, &[RELEVANCE], "a search re-ranker")
             .await
     }
 
-    /// Go's `LanguageModel`: by id, or by the name apps send.
+    /// By id, or by the name apps send.
     async fn language(&self, r: &str) -> Result<tables::MlModel> {
         let m = if valid_id(r) {
             self.get(r).await?
@@ -546,7 +537,7 @@ impl Models<'_> {
         Ok(m)
     }
 
-    /// Go's `collectionSpeech`: the speech model `id`, or none for "".
+    /// The speech model `id`, or none for "".
     async fn speech(&self, id: &str) -> Result<Option<tables::MlModel>> {
         if id.is_empty() {
             return Ok(None);
@@ -556,7 +547,6 @@ impl Models<'_> {
         Ok(Some(m))
     }
 
-    /// Go's `checkMedia`.
     fn check_media(&self, m: &tables::MlModel, want: &str) -> Result<()> {
         if self.answers(m, want) {
             if self.local {
@@ -574,7 +564,7 @@ impl Models<'_> {
     }
 }
 
-/// The names of the models the caller may see, by id. Go's `modelNames`.
+/// The names of the models the caller may see, by id.
 async fn model_names(db: &AsyncPgDb, p: &Principal) -> Result<HashMap<String, String>> {
     Ok(store::team_models(db, p.team())
         .await?
@@ -584,8 +574,8 @@ async fn model_names(db: &AsyncPgDb, p: &Principal) -> Result<HashMap<String, St
         .collect())
 }
 
-/// A collection the caller may see: one of their team's, whose embedding
-/// model they may use. Others read as missing. Go's `getCollection`.
+/// A collection the caller may see: one of their team's, whose embedding model
+/// they may use. Others read as missing.
 pub(super) async fn seen_collection(
     db: &AsyncPgDb,
     p: &Principal,
@@ -605,8 +595,8 @@ pub(super) async fn seen_collection(
     }
 }
 
-/// A document in a collection the caller may see, and the collection. Go's `getDocument`:
-/// when its collection can't be read, for any reason, it is missing.
+/// A document in a collection the caller may see, and the collection. When its
+/// collection can't be read, for any reason, it is missing.
 pub(super) async fn seen_document(
     db: &AsyncPgDb,
     p: &Principal,
@@ -624,7 +614,6 @@ pub(super) async fn seen_document(
     }
 }
 
-/// Go's `store.ParseName("collection", ...)`.
 fn parse_name(s: &str) -> Result<String> {
     let s = s.trim();
     if s.is_empty() || s.chars().count() > MAX_NAME {
@@ -635,7 +624,6 @@ fn parse_name(s: &str) -> Result<String> {
     Ok(s.to_owned())
 }
 
-/// Go's `collectionInstructions`.
 fn collection_instructions(s: &str) -> Result<String> {
     let s = s.trim();
     if s.chars().count() > MAX_INSTRUCTIONS {
@@ -646,9 +634,8 @@ fn collection_instructions(s: &str) -> Result<String> {
     Ok(s.to_owned())
 }
 
-/// What apps send for a model or collection to the OpenAI-compatible API:
-/// its name in lower case, with dashes for spaces and other signs. Go's
-/// `APIName`.
+/// What apps send for a model or collection to the OpenAI-compatible API: its
+/// name in lower case, with dashes for spaces and other signs.
 pub fn api_name(name: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
@@ -664,7 +651,7 @@ pub fn api_name(name: &str) -> String {
     out.trim_matches(['-', '.']).to_owned()
 }
 
-/// Go's `unicode.ToLower`: one letter for one.
+/// One letter for one.
 fn go_lower(c: char) -> char {
     if c == '\u{130}' {
         return 'i';
@@ -772,7 +759,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn api_names_as_go_writes_them() {
+    fn api_names() {
         for (name, want) in [
             ("Help Desk", "help-desk"),
             ("  Policies (2026)!  ", "policies-2026"),
@@ -787,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn names_and_instructions_as_go_checks_them() {
+    fn names_and_instructions() {
         assert_eq!(parse_name("  Help  ").ok().as_deref(), Some("Help"));
         assert!(parse_name("   ").is_err());
         assert!(parse_name(&"é".repeat(100)).is_ok());

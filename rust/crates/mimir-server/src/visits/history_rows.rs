@@ -4,11 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The dataset a model from a history keeps its examples in, as
-//! internal/api's historydatasets.go keeps it: one of the model's own,
-//! named after it and built again from the history each time it learns, or
-//! when someone refreshes it. Each run learns from a version of it, the
-//! rows as they were when the run started, kept while a run needs them.
+//! The dataset a model from a history keeps its examples in: one of the
+//! model's own, named after it and built again from the history each time it
+//! learns, or when someone refreshes it. Each run learns from a version of it,
+//! the rows as they were when the run started, kept while a run needs them.
 
 use crate::log;
 use chrono::NaiveDate;
@@ -30,9 +29,9 @@ use crate::datasets::table::Described;
 use crate::files;
 use crate::models;
 
-/// Whether `name` is what a model from a history called the examples it
-/// kept when it learned, before it had a dataset of its own: "<model>, 22
-/// Dec 2026". Go's `savedByHistory`.
+/// Whether `name` is what a model from a history called the examples it kept
+/// when it learned, before it had a dataset of its own: "<model>, 22 Dec
+/// 2026".
 fn saved_by_history(name: &str, model: &str) -> bool {
     let date = name
         .strip_prefix(model)
@@ -63,16 +62,16 @@ fn saved_by_history(name: &str, model: &str) -> bool {
     NaiveDate::from_ymd_opt(year, month, day).is_some()
 }
 
-/// The examples of `h` as of `today`, and what a dataset says of them; or
-/// why it gives none, for people. Go's `historyRows`.
+/// The examples of `h` as of `today`, and what a dataset says of them; or why
+/// it gives none, for people.
 fn rows(h: &records::History, today: i64) -> std::result::Result<(Described, Vec<u8>), String> {
     let ex = h.examples(today).map_err(|e| capital(&e) + ".")?;
     Ok((describe_examples(&ex.table, &h.spec)?, ex.table))
 }
 
 impl Visits {
-    /// Go's `saveHistoryRows`: puts fresh examples in `fc`'s dataset,
-    /// making it the first time, and gives that dataset.
+    /// Puts fresh examples in `fc`'s dataset, making it the first time, and
+    /// gives that dataset.
     pub(super) async fn save_history_rows(
         &self,
         db: &AsyncPgDb,
@@ -110,9 +109,9 @@ impl Visits {
             .filter(move |j| j.description == HISTORY_TAUGHT && j.name == name))
     }
 
-    /// Go's `adoptHistoryCopies`: makes the datasets `fc` kept before it
-    /// had one of its own, one each time it learned, versions of `lead`,
-    /// and deletes those no run learns from any more.
+    /// Makes the datasets `fc` kept before it had one of its own, one each
+    /// time it learned, versions of `lead`, and deletes those no run learns
+    /// from any more.
     async fn adopt_history_copies(
         &self,
         db: &AsyncPgDb,
@@ -142,10 +141,9 @@ impl Visits {
         Ok(())
     }
 
-    /// Go's `GroupHistoryDatasets`: gives each model from a history that
-    /// has none a dataset of its own, from the examples it kept last, with
-    /// the earlier ones as its versions. For servers that taught such
-    /// models before they kept one dataset each.
+    /// Gives each model from a history that has none a dataset of its own,
+    /// from the examples it kept last, with the earlier ones as its versions.
+    /// For servers that taught such models before they kept one dataset each.
     pub(super) async fn group_history_datasets(&self) {
         let models = async {
             let db = self.db().await?;
@@ -193,8 +191,8 @@ impl Visits {
         self.adopt_history_copies(db, fc, &lead).await
     }
 
-    /// Go's `refreshHistoryDataset`: builds a model from a history's
-    /// dataset again from that history, without teaching the model.
+    /// Builds a model from a history's dataset again from that history,
+    /// without teaching the model.
     pub(crate) async fn refresh_history_dataset(
         &self,
         db: &AsyncPgDb,

@@ -4,12 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The PostgreSQL URLs the Go server takes, as dbio's driver reads them.
-//! Go's driver also accepts settings for its pool (`pool_max_conns` and
-//! the like) and any setting of the database's sessions, which dbio
-//! refuses to read in a URL: the first become a [`PoolConfig`], the second
-//! go in the `options` a connection starts with. The defaults are those of
-//! internal/store/store.go's `poolDefaults`.
+//! The PostgreSQL URLs of the settings, as dbio's driver reads them. The versions before 0.8 also took settings for its pool (`pool_max_conns` and the like)
+//! and any setting of the database's sessions, which dbio refuses to read in a
+//! URL: the first become a [`PoolConfig`], the second go in the `options` a
+//! connection starts with.
 
 use std::time::Duration;
 
@@ -19,7 +17,7 @@ use crate::flags::parse_duration;
 use crate::gourl::{self, Url};
 
 /// The most connections a server holds open, when the URL names no other
-/// number: Go's `defaultMaxConns`. The cores share it out.
+/// number. The cores share it out.
 const MAX_CONNS: usize = 16;
 
 /// The fewest connections a core gets, so a call holding one can still get
@@ -66,7 +64,7 @@ pub struct Target {
 }
 
 impl Target {
-    /// Reads a URL as the Go server takes it.
+    /// Reads a URL.
     pub fn parse(raw: &str) -> Result<Target, String> {
         let raw = raw.trim();
         let url = gourl::parse(raw)?;
@@ -181,8 +179,7 @@ fn pool_setting(pool: &mut PoolConfig, key: &str, value: &str) -> Result<(), Str
     Ok(())
 }
 
-/// The URL without its password and settings, for logs and screens: Go's
-/// `Redact`.
+/// The URL without its password and settings, for logs and screens.
 pub fn redact(raw: &str) -> String {
     let Ok(url) = gourl::parse(raw) else {
         return "(database)".to_owned();
@@ -206,8 +203,7 @@ pub fn redact(raw: &str) -> String {
     )
 }
 
-/// `msg` without the password in `raw`, for errors shown or logged: Go's
-/// `setup.Scrub`.
+/// `msg` without the password in `raw`, for errors shown or logged.
 pub fn scrub(msg: &str, raw: &str) -> String {
     let Ok(url) = gourl::parse(raw) else {
         return msg.to_owned();
@@ -223,8 +219,7 @@ pub fn scrub(msg: &str, raw: &str) -> String {
         .replace(&gourl::path_escape(&password), "xxxxx")
 }
 
-/// Refuses what isn't a PostgreSQL URL, with an error fit to show: Go's
-/// `setup.CheckURL`.
+/// Refuses what isn't a PostgreSQL URL, with an error fit to show.
 pub fn check(raw: &str, what: &str) -> Result<(), String> {
     let good = gourl::parse(raw.trim()).is_ok_and(|url| {
         (url.scheme == "postgres" || url.scheme == "postgresql")
@@ -309,7 +304,6 @@ mod tests {
         assert_eq!(scrub("same", "postgres://db/m"), "same");
     }
 
-    /// internal/setup's `CheckURL`.
     #[test]
     fn only_postgresql_urls_pass() {
         for good in [

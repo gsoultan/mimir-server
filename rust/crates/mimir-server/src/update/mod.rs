@@ -7,7 +7,6 @@
 //! Keeping mimir-server up to date: it asks GitHub for the newest release,
 //! downloads the file for this machine, checks it against the release's
 //! SHA256SUMS, makes sure it runs here, and restarts the server on it.
-//! internal/update.
 //!
 //! The new program is kept in the data folder, under `updates/`, and never
 //! written over the installed one. The data folder is the one place the
@@ -108,7 +107,7 @@ impl std::fmt::Display for Error {
     }
 }
 
-/// The machine a release's file is for, in Go's words.
+/// The machine a release's file is for.
 #[derive(Clone, Debug)]
 struct Machine {
     os: &'static str,

@@ -419,7 +419,7 @@ mod tests {
 
     /// Answers checked against Go's workbookCSV on the same files.
     #[test]
-    fn reads_workbooks_as_go_reads_them() {
+    fn reads_workbooks() {
         let read = |b: &[u8]| workbook_csv(b, 64 << 20);
         let why = |b: &[u8]| match read(b) {
             Err(Bad(e)) => e,
@@ -540,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn paths_as_go_writes_them() {
+    fn paths() {
         assert_eq!(
             clean("xl/./worksheets/../worksheets//sheet1.xml"),
             "xl/worksheets/sheet1.xml"

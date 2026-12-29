@@ -25,8 +25,7 @@ enum When {
     Usual,
 }
 
-/// One line of wording: a sentence, and when it is used. Go's
-/// `SolutionSay`.
+/// One line of wording: a sentence, and when it is used.
 #[derive(Clone)]
 pub struct Say {
     when: When,
@@ -70,9 +69,8 @@ impl Say {
         (1..).zip(lines).map(ready).collect()
     }
 
-    /// The first of `say` that holds for an item `p` that some of `of`
-    /// others have, with its values put in; empty when none does. Go's
-    /// `sayLine`.
+    /// The first of `say` that holds for an item `p` that some of `of` others
+    /// have, with its values put in; empty when none does.
     #[allow(clippy::cast_precision_loss)]
     pub fn line(say: &[Say], item: &str, p: &Pick, of: usize, km: &str) -> String {
         let have = p.with as f64;
@@ -135,8 +133,7 @@ fn fill(text: &str, value: impl Fn(&str) -> Option<String>) -> String {
     out
 }
 
-/// Why ids got no recommendation from similar ones. Go's
-/// `similarWarnings`.
+/// Why ids got no recommendation from similar ones.
 pub fn warnings(s: &Similar, cols: &Columns, f: &Found) -> Vec<String> {
     let list = &s.list.name;
     let mut out = Vec::new();

@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Generates the API from the same .proto files the Go server and the web
-//! app use (../../../proto), so all three speak one API.
+//! Generates the API from the .proto files the web app uses too (../../../proto), so both speak one API.
 
 use std::path::{Path, PathBuf};
 

@@ -20,7 +20,7 @@ use super::plan::date;
 use super::ready::{Checking, Columns};
 use super::{stream, Reader, Shaped, Source, Stop, Stream, MAX_ROWS};
 
-/// Go's `maxTimeline`: the most periods it looks ahead.
+/// The most periods it looks ahead.
 const MAX_AHEAD: i32 = 52;
 
 pub struct Timeline {
@@ -48,7 +48,7 @@ struct Latest {
 /// When the time isn't one: Go's zero time, before every other.
 const NO_TIME: (i64, u32) = (-62_135_596_800, 0);
 
-/// The dates of `ahead` periods after the day `from`. Go's `periodsAhead`.
+/// The dates of `ahead` periods after the day `from`.
 pub fn periods_ahead(from: i64, every: &str, ahead: usize) -> Vec<String> {
     let mut d = from;
     (0..ahead)
@@ -56,8 +56,8 @@ pub fn periods_ahead(from: i64, every: &str, ahead: usize) -> Vec<String> {
             d = match every {
                 "day" => d + 1,
                 "week" => d + 7,
-                // A day the month doesn't have runs on into the next, as in
-                // Go: 31 January and a month is 3 March.
+                // A day the month doesn't have runs on into the next: 31
+                // January and a month is 3 March.
                 _ => match civil_from_days(d) {
                     (y, 12, day) => days_from_civil(y + 1, 1, day),
                     (y, m, day) => days_from_civil(y, m + 1, day),
@@ -101,8 +101,8 @@ impl Timeline {
         })
     }
 
-    /// One row for each period ahead from each id's latest row, its date
-    /// set to the period's. Go's `expandTimeline`.
+    /// One row for each period ahead from each id's latest row, its date set
+    /// to the period's.
     pub fn expand(
         &self,
         cols: &Columns,

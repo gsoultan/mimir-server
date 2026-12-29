@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The GPU rented by the hour while training waits: internal/api's gpu.go,
-//! over the fleet in `mimir-cluster`. The settings live here, sealed in
-//! the `cloud.gpu` setting, with the workers its machines join as.
+//! The GPU rented by the hour while training waits. The settings live here,
+//! sealed in the `cloud.gpu` setting, with the workers its machines join as.
 //!
 //! Changes to the setting take turns, on every core, so that two of them
 //! can't lose one another.
@@ -577,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn the_log_says_what_go_says() {
+    fn the_log_says() {
         let mut c = Config {
             enabled: true,
             provider: "modal".into(),

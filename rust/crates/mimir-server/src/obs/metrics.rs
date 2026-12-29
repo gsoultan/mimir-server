@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The server's metrics, by name: internal/obs/metrics.go.
+//! The server's metrics, by name.
 
 use std::time::Duration;
 
@@ -325,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn models_are_counted_as_go_counts_them() {
+    fn models_are_counted() {
         let m = Metrics::new();
         let waited = [Duration::from_micros(40), Duration::from_micros(300)];
         m.observe_batch("mimir", 2, &waited, Duration::from_millis(2), false);

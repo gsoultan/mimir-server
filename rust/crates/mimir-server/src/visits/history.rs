@@ -4,10 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What a model from a history is taught by, between the API and the
-//! spec kept with it (`mimir_visits::history`, a port of
-//! internal/history): internal/api's `historySpecOf`, `historySpecProto`
-//! and `historyFindingsProto`.
+//! What a model from a history is taught by, between the API and the spec kept
+//! with it.
 
 use serde_json::Value;
 
@@ -18,8 +16,7 @@ fn i32(v: i64) -> i32 {
     i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
 }
 
-/// Go's `historySpecOf`: the spec a request gives, trimmed, with its
-/// defaults.
+/// The spec a request gives, trimmed, with its defaults.
 pub fn spec_from_proto(p: Option<&pb::HistorySpec>) -> Spec {
     let d = pb::HistorySpec::default();
     let p = p.unwrap_or(&d);
@@ -95,7 +92,6 @@ pub fn spec_from_proto(p: Option<&pb::HistorySpec>) -> Spec {
     .normal()
 }
 
-/// Go's `historySpecProto`.
 pub fn spec_proto(spec: &Spec) -> pb::HistorySpec {
     let cond = |c: &Option<Cond>| {
         c.as_ref().map(|c| pb::HistoryCond {
@@ -166,7 +162,7 @@ fn n(v: &Value, k: &str) -> i64 {
     v[k].as_i64().unwrap_or(0)
 }
 
-/// Go's `historyFindingsProto`, from the findings as kept.
+/// From the findings as kept.
 pub fn findings_proto(f: &Value, spec: &Spec) -> pb::HistoryFindings {
     let ints = |k: &str| -> Vec<i32> {
         f[k].as_array()

@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Photos and sounds as the numbers models read (Go's
-//! internal/schema/photo.go and sound.go).
+//! Photos and sounds as the numbers models read.
 
 use std::io::Cursor;
 
@@ -27,7 +26,7 @@ pub const SOUND_SAMPLES: usize = 16_000;
 pub const MAX_BYTES: usize = 20 << 20;
 const MAX_DOTS: u64 = 50_000_000;
 
-/// Why a file can't be read, as the Go server words it.
+/// Why a file can't be read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unreadable(pub String);
 

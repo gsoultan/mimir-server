@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Cells as people write them: numbers with thousands apart, money and
-//! percent signs, and yes-or-no words. Go's `internal/plain` (the number
-//! part) and `schema.ParseNumber`.
+//! Cells as people write them: numbers with thousands apart, money and percent
+//! signs, and yes-or-no words.
 
 /// The money signs a number may carry, before it or after it.
 const MONEY: [&str; 19] = [
@@ -14,7 +13,7 @@ const MONEY: [&str; 19] = [
     "$", "€", "£", "¥", "₹",
 ];
 
-/// Go's `plain.YesNo`: yes/no words as true or false.
+/// Yes/no words as true or false.
 pub fn yes_no(v: &str) -> Option<bool> {
     if v.len() > 12 {
         return None;
@@ -26,8 +25,7 @@ pub fn yes_no(v: &str) -> Option<bool> {
     }
 }
 
-/// Go's `schema.ParseNumber`: a number cell, as programs or people write
-/// it; never NaN or infinite.
+/// A number cell, as programs or people write it; never NaN or infinite.
 pub fn parse_number(v: &str) -> Option<f64> {
     let v = v.trim();
     if v.is_empty() {
@@ -100,14 +98,13 @@ fn hex_float(s: &str) -> Option<f64> {
     f.is_finite().then_some(f)
 }
 
-/// Go's `plain.Number`: a number people wrote, as a program writes it.
-/// `comma` is the style with the comma before the decimals.
+/// A number people wrote, as a program writes it. `comma` is the style with
+/// the comma before the decimals.
 pub fn number(v: &str, comma: bool) -> Option<String> {
     number_mark(v, comma).map(|(out, _)| out)
 }
 
-/// Go's `plain.Mark`: what a number cell shows of how its column is
-/// written.
+/// What a number cell shows of how its column is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
     /// The cell reads the same in either style, like 950.
@@ -231,7 +228,7 @@ pub fn number_mark(v: &str, comma: bool) -> Option<(String, Mark)> {
     Some((write(&body, neg, touched, v), mark))
 }
 
-/// Go's `plain.Empty`: a cell that says nothing is known.
+/// A cell that says nothing is known.
 pub fn empty(v: &str) -> bool {
     let v = v.trim();
     if v.len() > 9 {
@@ -262,8 +259,8 @@ pub fn empty(v: &str) -> bool {
     )
 }
 
-/// Go's `plain.EmptyWord`: a word that says nothing is known in a column
-/// of numbers, dates or yes and no.
+/// A word that says nothing is known in a column of numbers, dates or yes and
+/// no.
 pub fn empty_word(v: &str) -> bool {
     matches!(
         crate::schema::go_lower(v.trim()).as_str(),
@@ -271,7 +268,7 @@ pub fn empty_word(v: &str) -> bool {
     )
 }
 
-/// Go's `plain.Clean`: v without the spaces tables pick up at its ends.
+/// V without the spaces tables pick up at its ends.
 pub fn clean(v: &str) -> &str {
     let b = v.as_bytes();
     if b.first().is_some_and(u8::is_ascii) && b.last().is_some_and(u8::is_ascii) {
@@ -300,9 +297,9 @@ pub fn valid(body: &str) -> bool {
     n > 0 && body.matches('.').count() <= 1
 }
 
-/// Go's `grouped`: digits in groups apart by sep, three in the last one
-/// and two or three in those before it; the first one to three digits,
-/// not starting with 0. Without a sep, any digits will do.
+/// Digits in groups apart by sep, three in the last one and two or three in
+/// those before it; the first one to three digits, not starting with 0.
+/// Without a sep, any digits will do.
 pub fn grouped(v: &str, sep: char) -> bool {
     let parts: Vec<&str> = v.split(sep).collect();
     if parts.len() == 1 {
@@ -322,7 +319,7 @@ pub fn grouped(v: &str, sep: char) -> bool {
     true
 }
 
-/// Go's `write`: body with its sign. An untouched cell stays as written.
+/// Body with its sign. An untouched cell stays as written.
 pub fn write(body: &str, neg: bool, touched: bool, was: &str) -> String {
     if !touched {
         return was.to_owned();
@@ -346,8 +343,8 @@ pub fn write(body: &str, neg: bool, touched: bool, was: &str) -> String {
     }
 }
 
-/// Go's `strip`: the sign, the money and the percent sign taken off a
-/// number. touched is whether what is left must be written anew.
+/// The sign, the money and the percent sign taken off a number. touched is
+/// whether what is left must be written anew.
 pub fn strip(v: &str) -> (String, bool, bool) {
     let bytes = v.as_bytes();
     let starts = bytes.first().is_some_and(u8::is_ascii_digit);
@@ -424,7 +421,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_read_as_go_reads_them() {
+    fn numbers_read() {
         let all: serde_json::Value =
             serde_json::from_str(include_str!("../testdata/datasets.json")).unwrap();
         for n in all["numbers"].as_array().unwrap() {

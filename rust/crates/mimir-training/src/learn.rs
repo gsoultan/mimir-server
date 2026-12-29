@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Teaching the kinds that learn from a whole table at once: trees,
-//! straight lines and the like (Go's learn.go).
+//! Teaching the kinds that learn from a whole table at once: trees, straight
+//! lines and the like.
 
 use std::time::Instant;
 

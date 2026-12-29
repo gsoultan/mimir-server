@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Teaching a model on a worker, or on several together: `Train` of
-//! internal/cluster/pool.go and group.go.
+//! Teaching a model on a worker, or on several together.
 
 use std::collections::HashMap;
 use std::future::{poll_fn, Future};

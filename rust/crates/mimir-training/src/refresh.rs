@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Fetching a dataset's rows again, from its query or its bucket, checked
-//! the way an upload is, and when a job that keeps learning has enough new
-//! ones for its next pass (Go's refresh.go).
+//! Fetching a dataset's rows again, from its query or its bucket, checked the
+//! way an upload is, and when a job that keeps learning has enough new ones
+//! for its next pass.
 
 use std::time::Duration;
 

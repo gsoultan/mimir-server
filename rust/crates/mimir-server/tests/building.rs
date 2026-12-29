@@ -5,8 +5,7 @@
 // at the root of this repository.
 
 //! Solutions built, run in the background and asked by apps, against a real
-//! database and a model the Go server taught: internal/server's
-//! solutions_test.go and its neighbours. Needs MIMIR_TEST_DATABASE_URL;
+//! database and a model the Go server taught. Needs MIMIR_TEST_DATABASE_URL;
 //! without it each test passes untried.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
@@ -496,7 +495,7 @@ fn keep_steps_leave_out_what_an_app_still_gets_answered() {
 }
 
 #[test]
-fn one_id_on_several_rows_is_asked_about_as_go_does_and_runs_go_after_each_other() {
+fn one_id_on_several_rows_is_asked_about_and_runs_go_after_each_other() {
     let _one = serial();
     let Some(h) = house("Followers", true) else {
         return;

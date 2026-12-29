@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Solutions that run again on their own (internal/api's
-//! solutionschedule.go): every hour, day or week at a time, or each time
-//! another solution of the team finishes.
+//! Solutions that run again on their own: every hour, day or week at a time,
+//! or each time another solution of the team finishes.
 
 use crate::log;
 use chrono::{DateTime, Days, Duration, NaiveDateTime, NaiveTime, Timelike as _, Utc};
@@ -23,8 +22,8 @@ const BY_THE_CLOCK: &str = "schedule";
 /// When a schedule without a time runs: 06:00.
 const EARLY: u32 = 6 * 60;
 
-/// Minutes after midnight of a time written HH:MM, or of a number of
-/// minutes; none when it is neither. Go's `minuteOf`.
+/// Minutes after midnight of a time written HH:MM, or of a number of minutes;
+/// none when it is neither.
 pub fn minute_of(s: &str) -> Option<u32> {
     let Some((h, m)) = s.split_once(':') else {
         let f: f64 = s.parse().ok()?;
@@ -38,7 +37,7 @@ pub fn minute_of(s: &str) -> Option<u32> {
 }
 
 /// The newest time at or before `now` that a solution's `schedule` says to
-/// run; none when it runs only after another solution. Go's `lastDue`.
+/// run; none when it runs only after another solution.
 pub fn last_due(schedule: &Value, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     let text = |k: &str| schedule[k].as_str().unwrap_or("");
     let zone = match zone::find(text("time_zone")) {
@@ -80,8 +79,8 @@ fn weekday(t: NaiveDateTime) -> u32 {
     t.weekday().num_days_from_sunday()
 }
 
-/// Queues a run of a scheduled solution; false when one is waiting
-/// already, or it is gone. Go's `startScheduled`.
+/// Queues a run of a scheduled solution; false when one is waiting already, or
+/// it is gone.
 async fn begin(db: &AsyncPgDb, data: &str, id: &str) -> bool {
     match queue::start(db, data, id, None, BY_THE_CLOCK).await {
         Ok(_) => true,
@@ -97,7 +96,6 @@ async fn begin(db: &AsyncPgDb, data: &str, id: &str) -> bool {
 }
 
 /// Queues a run of each solution whose time has come since it last ran.
-/// Go's `runSchedules`.
 pub async fn run_due(db: &AsyncPgDb, data: &str, now: DateTime<Utc>) -> kakarot::Result<()> {
     let mut due: Vec<(String, DateTime<Utc>)> = queue::scheduled(db, None)
         .await?
@@ -115,8 +113,7 @@ pub async fn run_due(db: &AsyncPgDb, data: &str, now: DateTime<Utc>) -> kakarot:
     Ok(())
 }
 
-/// Queues the solutions of `team` that run after solution `id`. Go's
-/// `runAfter`.
+/// Queues the solutions of `team` that run after solution `id`.
 pub async fn run_after(db: &AsyncPgDb, data: &str, team: &str, id: &str) -> kakarot::Result<()> {
     let after = |s: &Scheduled| s.schedule["after"].as_str() == Some(id) && s.id != id;
     for s in queue::scheduled(db, Some(team))
@@ -140,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn minutes_read_as_go_reads_them() {
+    fn minutes_read() {
         for (s, want) in [
             ("06:00", Some(360)),
             ("6:5", Some(365)),

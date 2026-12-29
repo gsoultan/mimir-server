@@ -4,15 +4,14 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A request's steps as they are kept: Go's `conditionsOf`,
-//! `solutionRulesOf` and `resultOf` (solutionsbuilt.go), as the JSON of
-//! the store's `SolutionSteps`: a field left empty isn't written.
-//! `steps.rs` reads it back.
+//! A request's steps as they are kept: as the JSON of the store's
+//! `SolutionSteps`: a field left empty isn't written. `steps.rs` reads it
+//! back.
 
 use mimir_api::mimir::v1 as pb;
 use serde_json::{Map, Value};
 
-/// A JSON object being made, as Go's `omitempty` writes one.
+/// A JSON object being made.
 #[derive(Default)]
 pub struct Object(Map<String, Value>);
 
@@ -186,7 +185,7 @@ fn say(l: &pb::SolutionSay) -> Option<Value> {
     })
 }
 
-/// A result's settings. Go's `resultOf`.
+/// A result's settings.
 pub fn result(r: &pb::SolutionResult) -> Value {
     let sums = r.sums.iter().map(|m| {
         Object::default()

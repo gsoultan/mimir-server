@@ -5,10 +5,9 @@
 // at the root of this repository.
 
 //! `TeachAgain`: a model that reads its examples from a database or from
-//! storage fetches them again now, and a run is queued that goes on from
-//! it. `TeachCheckedAnswers`: the answers people checked join a table's
-//! examples. And both of them when an alert fires, with nobody asking:
-//! Go's `retrainOnAlert`.
+//! storage fetches them again now, and a run is queued that goes on from it.
+//! `TeachCheckedAnswers`: the answers people checked join a table's examples.
+//! And both of them when an alert fires, with nobody asking.
 
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
@@ -36,7 +35,7 @@ use crate::storage;
 use crate::training::done::job_event;
 use mimir_data::gofmt::sprint_float;
 
-/// Who asks when an alert has a model taught again: Go's `retrainActor`.
+/// Who asks when an alert has a model taught again.
 const ALERTS: &str = "mimir";
 
 impl Again {
@@ -288,8 +287,8 @@ fn note(d: &tables::Dataset, changed: bool, why: &str) -> String {
     said.to_owned()
 }
 
-/// Checked answers as rows with the examples' columns: each question's
-/// cells, and the right answer in `target`. Go's `checkedRowsCSV`.
+/// Checked answers as rows with the examples' columns: each question's cells,
+/// and the right answer in `target`.
 fn rows_of(cols: &[String], target: &str, answers: &[tables::Answer]) -> Vec<u8> {
     let mut out = String::new();
     write_record(&mut out, cols);

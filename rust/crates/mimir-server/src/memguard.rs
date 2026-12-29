@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Keeps the process inside a memory budget, as internal/memguard does, so
-//! it slows down and sheds work as memory runs short instead of being
-//! killed for running out.
+//! Keeps the process inside a memory budget, so it slows down and sheds work
+//! as memory runs short instead of being killed for running out.
 //!
 //! A [`Guard`] knows the budget, from a setting, `$GOMEMLIMIT`, the
 //! container's memory limit or the machine's memory. It watches how much

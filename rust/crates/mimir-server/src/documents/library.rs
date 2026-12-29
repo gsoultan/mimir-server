@@ -9,8 +9,7 @@
 //! [`super::search`] and [`super::ask`] have the others.
 //!
 //! These calls change or use what one process keeps in its memory: the
-//! reader's queue and the passages ready to be searched. A server with a Go
-//! server behind it leaves them to that one.
+//! reader's queue and the passages ready to be searched.
 
 use std::rc::Rc;
 
@@ -32,7 +31,7 @@ use crate::auth::{failed_precondition, internal, Principal};
 use crate::predict::Asks;
 use crate::webhooks::store::DEFAULT_TEAM;
 
-/// Go's `MaxDocumentBytes`: the largest document taken.
+/// The largest document taken.
 const MAX_BYTES: usize = 64 << 20;
 /// The largest photo taken.
 const MAX_PHOTO: usize = mimir_arch::media::MAX_BYTES;
@@ -224,7 +223,6 @@ fn checked(c: &tables::Collection, req: &pb::AddDocumentRequest) -> Result<(Stri
 }
 
 /// Keeps a file name within a name's length, cutting before the extension.
-/// Go's `shortName`.
 fn short_name(name: &str) -> String {
     let count = |s: &str| s.chars().count();
     if count(name) <= MAX_NAME {
@@ -274,7 +272,7 @@ mod tests {
     }
 
     #[test]
-    fn files_are_checked_as_go_checks_them() {
+    fn files_are_checked() {
         for (name, want) in [
             (" guide.md ", "guide.md"),
             ("C:\\files\\Guide.PDF", "Guide.PDF"),

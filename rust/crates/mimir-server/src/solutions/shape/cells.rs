@@ -22,8 +22,7 @@ pub trait Cells {
     /// Cell `i` as it is; empty past the row's end.
     fn raw(&self, i: usize) -> &str;
 
-    /// Cell `i` without the space around it; empty for no column. Go's
-    /// `cell`.
+    /// Cell `i` without the space around it; empty for no column.
     fn cell(&self, i: Option<usize>) -> &str {
         i.map_or("", |i| self.raw(i).trim())
     }
@@ -66,7 +65,7 @@ impl<'a> Ticks<'a> {
     }
 }
 
-/// Go's `number`: a cell as a number; "1,200", "45%" and "$3.5" read too.
+/// A cell as a number; "1,200", "45%" and "$3.5" read too.
 pub fn number(v: &str) -> Option<f64> {
     let v = v.trim();
     if v.is_empty() {
@@ -117,7 +116,7 @@ fn atoi(s: &str) -> Option<i64> {
     s.parse().ok()
 }
 
-/// Go's `minuteOf`: minutes after midnight, from a number or HH:MM.
+/// Minutes after midnight, from a number or HH:MM.
 pub fn minute_of(s: &str) -> Option<i64> {
     if s.is_empty() {
         return None;
@@ -131,12 +130,11 @@ pub fn minute_of(s: &str) -> Option<i64> {
     (0.0..=24.0 * 60.0).contains(&f).then_some(f as i64)
 }
 
-/// Go's `clockOf`: minutes after midnight as HH:MM.
+/// Minutes after midnight as HH:MM.
 pub fn clock_of(m: i64) -> String {
     format!("{:02}:{:02}", m / 60, m % 60)
 }
 
-/// Go's `yes`.
 pub fn yes(s: &str) -> bool {
     matches!(
         lower(s.trim()).as_ref(),
@@ -144,12 +142,11 @@ pub fn yes(s: &str) -> bool {
     )
 }
 
-/// Go's `onEarth`: whether this is a place. 0, 0 is read as none.
+/// Whether this is a place. 0, 0 is read as none.
 pub fn on_earth(lat: f64, lon: f64) -> bool {
     (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) && !(lat == 0.0 && lon == 0.0)
 }
 
-/// Go's `arch.ParseDate`.
 pub fn parse_date(v: &str) -> Option<GoTime> {
     dates::parse_date(v.trim())
 }
@@ -164,7 +161,7 @@ pub fn today_utc() -> i64 {
     chrono::Utc::now().timestamp().div_euclid(86_400)
 }
 
-/// A number of the notes: whole ones without a point, as Go writes them.
+/// A number of the notes: whole ones without a point.
 pub fn json_number(v: f64) -> Value {
     #[allow(clippy::cast_possible_truncation)]
     if v.fract() == 0.0 && v.abs() < 1e15 {
@@ -174,7 +171,6 @@ pub fn json_number(v: f64) -> Value {
     }
 }
 
-/// Go's `math.Round(v * by) / by`.
 pub fn round_to(v: f64, by: f64) -> f64 {
     (v * by).round() / by
 }

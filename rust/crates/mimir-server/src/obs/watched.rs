@@ -4,11 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What goes around everything a core serves: each request gets its id, a
-//! line in the log and its place in the metrics and in a trace, and one
-//! whose handler breaks gets an answer and leaves the others alone. The
-//! outer handlers of internal/server/server.go: `obs.RequestIDs`,
-//! `obs.TraceHTTP`, `Metrics.HTTP`, `safe.HTTP` and `logRequests`.
+//! What goes around everything a core serves: each request gets its id, a line
+//! in the log and its place in the metrics and in a trace, and one whose
+//! handler breaks gets an answer and leaves the others alone.
 
 use std::cell::Cell;
 use std::future::{poll_fn, Future};
@@ -44,7 +42,7 @@ const QUIET: [&str; 3] = ["/healthz", "/readyz", "/metrics"];
 /// How much is done for each request.
 #[derive(Clone, Debug)]
 pub enum Watching {
-    /// Nothing: the Go server behind this one does it.
+    /// Nothing.
     Nothing,
     /// An id and a log line: a server that isn't set up yet.
     Requests,
@@ -183,7 +181,7 @@ impl Drop for Seen {
     }
 }
 
-/// The protocol as Go's `Request.Proto` names it.
+/// The protocol.
 fn proto(version: Version) -> &'static str {
     match version {
         Version::Http10 => "HTTP/1.0",

@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Go's `CheckSolution` (solutionsbuilt.go): what each column of a list
-//! holds (`profileColumns`, solutioncolumns.go), and how models, solutions
-//! and order forecasts fit it.
+//! What each column of a list holds, and how models, solutions and order
+//! forecasts fit it.
 
 use std::collections::HashMap;
 
@@ -21,10 +20,8 @@ use crate::datasets::store as datasets;
 use crate::rows::Held;
 use crate::scorings::models::{self, caller, invalid};
 
-/// Go's `columnSample` and `columnValues`.
 const COLUMN_SAMPLE: usize = 2000;
 const COLUMN_VALUES: usize = 30;
-/// Go's `solutionTryRows`.
 pub(super) const TRY_ROWS: usize = 20;
 
 /// Why rows without a header can't be read.
@@ -51,7 +48,7 @@ fn go_max(a: f64, b: f64) -> f64 {
     a.max(b)
 }
 
-/// Go's `profileColumns`: what each column holds, from a sample of rows.
+/// What each column holds, from a sample of rows.
 pub fn profile_columns(header: &[String], rows: &[Vec<String>]) -> Vec<pb::SolutionColumn> {
     let mut out = Vec::with_capacity(header.len());
     for (i, name) in header.iter().enumerate() {
@@ -122,7 +119,6 @@ pub fn profile_columns(header: &[String], rows: &[Vec<String>]) -> Vec<pb::Solut
 }
 
 impl Solutions {
-    /// Go's `CheckSolution`.
     pub(super) async fn check(
         &self,
         ctx: Ctx,
@@ -201,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn profiles_columns_as_go_does() {
+    fn profiles_columns() {
         let header: Vec<String> = ["n", "p", "d", "y", "w", "e", "pct"]
             .iter()
             .map(|s| (*s).to_owned())
@@ -229,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn least_and_most_as_go_has_them() {
+    fn least_and_most() {
         assert_eq!(go_min(f64::INFINITY, 2.0), 2.0);
         assert!(go_min(1.0, f64::NAN).is_nan());
         assert!(go_min(0.0, -0.0).is_sign_negative());

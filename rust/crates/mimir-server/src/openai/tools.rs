@@ -105,7 +105,7 @@ fn name_fits(n: &str) -> bool {
 
 impl ToolUse {
     /// Checks a request's tools and `tool_choice`: `None` when the model is
-    /// offered no tools, as for "none". Go's `readTools`.
+    /// offered no tools, as for "none".
     pub fn of(
         tools: Vec<Tool>,
         choice: Option<&RawValue>,
@@ -412,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn tools_are_checked_as_go_checks_them() {
+    fn tools_are_checked() {
         let of = |t: &str, choice: Option<&str>| {
             let choice = choice.map(raw);
             ToolUse::of(tools(t), choice.as_deref(), None).map(|u| u.is_some())
@@ -459,7 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn the_model_reads_the_tools_as_go_writes_them() {
+    fn the_model_reads_the_tools() {
         let all = offered(None, None).instructions();
         assert!(all.contains("<tools>\n{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"The weather \\u003cnow\\u003e\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}}}}}\n{\"type\":\"function\",\"function\":{\"name\":\"now\"}}\n</tools>"), "{all}");
         assert!(all.ends_with("</tool_call>"));

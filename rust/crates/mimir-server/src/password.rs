@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Passwords and tokens, as internal/auth/password.go makes them: argon2id
-//! hashes in the PHC form Go writes, and random secrets whose SHA-256 the
-//! store keeps.
+//! Passwords and tokens: argon2id hashes in the PHC form Go writes, and random
+//! secrets whose SHA-256 the store keeps.
 
 use std::sync::{Condvar, Mutex, PoisonError};
 
@@ -16,7 +15,7 @@ use base64::Engine;
 
 use crate::auth::hash_token;
 
-// Argon2id parameters, per the OWASP 2024 recommendation, as in Go.
+// Argon2id parameters, per the OWASP 2024 recommendation.
 const TIME: u32 = 2;
 const MEMORY: u32 = 19 * 1024; // KiB
 const THREADS: u32 = 1;
@@ -44,8 +43,8 @@ pub enum PasswordError {
     Failed,
 }
 
-/// How many hashes run at once: one per CPU, as in Go. Each takes 19 MiB
-/// and a whole CPU, so more at once would only add memory.
+/// How many hashes run at once: one per CPU. Each takes 19 MiB and a whole
+/// CPU, so more at once would only add memory.
 struct Slots {
     free: Mutex<usize>,
     freed: Condvar,

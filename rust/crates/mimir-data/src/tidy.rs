@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A table people bring put in plain form, as Go's package tidy puts it:
-//! commas between the cells, 1250000.5 for a number, 2026-12-31 for a
-//! date and nothing for a missing value, after looking at a whole column
-//! before touching a cell.
+//! A table people bring put in plain form: commas between the cells, 1250000.5
+//! for a number, 2026-12-31 for a date and nothing for a missing value, after
+//! looking at a whole column before touching a cell.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -17,12 +16,12 @@ use crate::dates::{self, Order, Style};
 use crate::plain::{self, Mark};
 use crate::schema::{self, go_lower, Column};
 
-/// What a column's cells didn't settle: Go's `tidy.Doubt`.
+/// What a column's cells didn't settle.
 pub const THOUSANDS: &str = "thousands";
 pub const DECIMALS: &str = "decimals";
 pub const DAY_FIRST: &str = "day_first";
 
-/// What was found of one column: Go's `tidy.Column`.
+/// What was found of one column.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TidyColumn {
     pub name: String,
@@ -36,7 +35,7 @@ pub struct TidyColumn {
     pub missing: i64,
 }
 
-/// A table in plain form: Go's `tidy.Table`.
+/// A table in plain form.
 #[derive(Clone, Debug, Default)]
 pub struct Tidied {
     pub csv: Vec<u8>,
@@ -44,8 +43,7 @@ pub struct Tidied {
 }
 
 impl Tidied {
-    /// Go's `Known`: the columns with how they are written, for
-    /// `parse_table`.
+    /// The columns with how they are written, for `parse_table`.
     pub fn known(&self) -> Vec<Column> {
         self.columns
             .iter()
@@ -69,8 +67,8 @@ pub fn style_name(s: Style) -> &'static str {
     }
 }
 
-/// Go's `tidy.Read`: the CSV b in plain form. One that needs no change
-/// comes back as it is, and so does one that can't be read.
+/// The CSV b in plain form. One that needs no change comes back as it is, and
+/// so does one that can't be read.
 pub fn read(b: &[u8], query: bool, known: &[Column]) -> Tidied {
     let (sep, from) = separator(b);
     let rest = b.get(from..).unwrap_or_default();
@@ -97,7 +95,7 @@ pub fn read(b: &[u8], query: bool, known: &[Column]) -> Tidied {
     out
 }
 
-/// Go's `tidy.Commas`: b with commas between its cells, whatever it had.
+/// B with commas between its cells, whatever it had.
 pub fn commas(b: &[u8]) -> Vec<u8> {
     let (sep, from) = separator(b);
     if sep == b',' && from == 0 {
@@ -113,8 +111,8 @@ fn blank(b: &[u8]) -> bool {
     String::from_utf8_lossy(b).trim().is_empty()
 }
 
-/// Go's `separator`: what stands between the cells, and where the table
-/// starts (after a `sep=;` line).
+/// What stands between the cells, and where the table starts (after a `sep=;`
+/// line).
 fn separator(b: &[u8]) -> (u8, usize) {
     let head = b.strip_prefix(BOM).unwrap_or(b);
     let start = b.len() - head.len();
@@ -149,8 +147,8 @@ fn separator(b: &[u8]) -> (u8, usize) {
     (best, 0)
 }
 
-/// Go's `firstLines`: the first n lines that aren't blank; a line break
-/// inside quotes doesn't end one.
+/// The first n lines that aren't blank; a line break inside quotes doesn't end
+/// one.
 fn first_lines(b: &[u8], n: usize) -> Vec<&[u8]> {
     let mut out = Vec::new();
     let (mut quoted, mut at) = (false, 0);
@@ -178,7 +176,7 @@ fn first_lines(b: &[u8], n: usize) -> Vec<&[u8]> {
     out
 }
 
-/// Go's `count`: sep in line outside quotes.
+/// Sep in line outside quotes.
 fn count(line: &[u8], sep: u8) -> usize {
     let (mut n, mut quoted) = (0, false);
     for &c in line {
@@ -207,7 +205,7 @@ enum What {
     YesNo,
 }
 
-/// What the cells of one column show: Go's `seen`.
+/// What the cells of one column show.
 #[derive(Default)]
 struct Seen {
     col: TidyColumn,
@@ -272,7 +270,6 @@ fn matches(re: &LazyLock<Option<regex::Regex>>, s: &str) -> bool {
     re.as_ref().is_some_and(|r| r.is_match(s))
 }
 
-/// Go's `plain.Rupiah`.
 pub fn rupiah(v: &str) -> bool {
     let v = go_lower(v.trim_start_matches([' ', '\t', '(', '-', '+']));
     v.starts_with("rp") || v.starts_with("idr") || v.ends_with("idr")
@@ -283,8 +280,8 @@ fn number(v: &str, s: Style) -> Option<(String, Mark)> {
     plain::number_mark(v, s == Style::Comma)
 }
 
-/// Go's `look`: every cell read once to work out how each column is
-/// written; None when a record is broken.
+/// Every cell read once to work out how each column is written; None when a
+/// record is broken.
 fn look(b: &[u8], sep: u8, query: bool, known: &[Column]) -> Option<Vec<Seen>> {
     let mut r = reader(b, sep);
     let header = match r.read() {
@@ -443,7 +440,7 @@ impl Seen {
         !self.not_nums && self.nums > 0
     }
 
-    /// Go's `settle`: how the column is written.
+    /// How the column is written.
     fn settle(&mut self, query: bool, abroad: bool, known: &str) {
         let told = self.filled - self.maybe;
         let named = matches(&DATE_NAME, &self.col.name);
@@ -492,8 +489,7 @@ impl Seen {
         self.changes = self.changes || self.col.missing > 0;
     }
 
-    /// Go's `settleNumbers`: dots between thousands told from dots
-    /// before decimals.
+    /// Dots between thousands told from dots before decimals.
     fn settle_numbers(&mut self, query: bool, abroad: bool, known: &str) {
         if known == "comma" {
             self.reads = Style::Comma;
@@ -531,8 +527,8 @@ impl Seen {
             .unwrap_or_default();
     }
 
-    /// Go's `settleWords`: each answer written one way, as it is most
-    /// often written; in a column of Y and T, T is tidak.
+    /// Each answer written one way, as it is most often written; in a column
+    /// of Y and T, T is tidak.
     fn settle_words(&mut self) {
         if self.spellings.len() > 12 {
             return;
@@ -573,7 +569,7 @@ impl Seen {
         self.respell = respell;
     }
 
-    /// Go's `cell`: v in plain form.
+    /// V in plain form.
     fn cell(&self, v: &str) -> String {
         let v = plain::clean(v);
         if plain::empty(v) || self.is != What::Words && plain::empty_word(v) {
@@ -604,8 +600,8 @@ impl Seen {
     }
 }
 
-/// Go's `rewrite`: b with commas between its cells, each in plain form
-/// when cols are given; None when a record is broken.
+/// B with commas between its cells, each in plain form when cols are given;
+/// None when a record is broken.
 fn rewrite(b: &[u8], sep: u8, cols: Option<&[Seen]>) -> Option<Vec<u8>> {
     let mut r = reader(b, sep);
     let mut out = String::with_capacity(b.len() + b.len() / 16);
@@ -650,7 +646,7 @@ mod tests {
 
     /// testdata/tidy.json holds the Go code's own tidying of tables.
     #[test]
-    fn tables_are_tidied_as_go_tidies_them() {
+    fn tables_are_tidied() {
         let all: Value = serde_json::from_str(include_str!("../testdata/tidy.json")).unwrap();
         let mut bad = Vec::new();
         for (n, c) in all["tidy"].as_array().unwrap().iter().enumerate() {
@@ -701,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn days_off_lists_are_tidied_as_go_tidies_them() {
+    fn days_off_lists_are_tidied() {
         let got = read(
             b"date;name\n31/12/2026;Tahun Baru\n01/01/2027;\n",
             false,

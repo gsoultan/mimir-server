@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How long a run would take, what it would cost on a rented GPU and
-//! whether it fits the memory here: Go's `EstimateJob`
-//! (internal/api/estimate.go).
+//! How long a run would take, what it would cost on a rented GPU and whether
+//! it fits the memory here.
 //!
 //! Each finished run gives a pace: the time it learned for, per example
 //! and pass. A new run's guess in a place is the middle pace of the latest
@@ -48,7 +47,7 @@ const PACE_RUNS: usize = 10;
 /// is paid for too.
 const CLOUD_START: f64 = 4.0 * 60.0;
 
-/// The fewest rows a run is narrowed to. Go's `MinRows`.
+/// The fewest rows a run is narrowed to.
 const MIN_ROWS: usize = 10;
 
 /// The time a run takes is scaled by cores to this power: a run on 4 cores
@@ -329,8 +328,8 @@ fn splits(
     let mut known: Vec<f64> = paces.map(|g| g.millis).collect();
     let borrowed = known.is_empty();
     if borrowed {
-        // Without a rented GPU this server's own paces ("") don't count, as
-        // in Go: its hardware says little of the workers'.
+        // Without a rented GPU this server's own paces ("") don't count: its
+        // hardware says little of the workers'.
         let rented = cloud.map_or("", |c| c.name.as_str());
         let elsewhere = t.alone(&a.name).filter(|(place, _)| *place != rented);
         known.extend(elsewhere.map(|(_, xs)| median(xs)).min_by(f64::total_cmp));

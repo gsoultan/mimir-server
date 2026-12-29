@@ -4,13 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `VisitService`, answered as internal/api's visits.go, visitplans.go
-//! and visitforecasts.go answer it. Here are the service, planning routes
-//! (`PlanVisits`), and listing, viewing, scheduling and deleting saved
-//! plans and order forecasts; making plans is in `planning.rs`, making and
-//! teaching forecasts in `forecasts.rs` and `teaching.rs`. What needs a
-//! part of the server that isn't given ([`Partners`]) stays with the Go
-//! server.
+//! `VisitService`. Here are the service, planning routes (`PlanVisits`), and
+//! listing, viewing, scheduling and deleting saved plans and order forecasts;
+//! making plans is in `planning.rs`, making and teaching forecasts in
+//! `forecasts.rs` and `teaching.rs`. [`Partners`] is what they use of the rest of the server.
 
 use crate::log;
 use std::collections::HashMap;
@@ -54,12 +51,11 @@ pub struct Visits {
     pub(super) partners: Option<Rc<Partners>>,
 }
 
-/// Go's `minScoringRepeat` and `maxScoringRepeat`: how often a plan may
-/// be made again.
+/// How often a plan may be made again.
 const MIN_PLAN_REPEAT: i64 = 3600;
 const MAX_PLAN_REPEAT: i64 = 30 * 24 * 3600;
 
-/// Go's `maxTeachings`: how many teachings a forecast's proof remembers.
+/// How many teachings a forecast's proof remembers.
 const MAX_TEACHINGS: usize = 52;
 
 fn no_plan() -> Error {
@@ -195,8 +191,8 @@ impl Visits {
         svc
     }
 
-    /// Go's `openSecret` on a row's connection string: a row whose string
-    /// can't be opened reads as a failure, as in Go.
+    /// On a row's connection string: a row whose string can't be opened reads
+    /// as a failure.
     fn check_dsn(&self, dsn: &str, context: &str) -> Result<()> {
         match &self.secrets {
             Some(b) if !dsn.is_empty() => b
@@ -216,7 +212,6 @@ impl Visits {
             .is_ok()
     }
 
-    /// Go's `PlanVisits`.
     async fn plan_visits(
         &self,
         _ctx: Ctx,
@@ -292,8 +287,8 @@ impl Visits {
         })
     }
 
-    /// Go's `get` on a model: missing unless it is the caller's team's
-    /// and their access reaches it. Ok(None) is Go's NotFound.
+    /// Missing unless it is the caller's team's and their access reaches it.
+    /// Ok(None) is Go's NotFound.
     async fn model_for(
         &self,
         db: &AsyncPgDb,
@@ -308,8 +303,8 @@ impl Visits {
             .filter(|m| m.team_id.as_deref() == Some(p.team()) && p.access.allows(&m.id)))
     }
 
-    /// Go's `getVisitPlan`: a plan the caller may see; others read as
-    /// missing, a plan whose model they may not see too.
+    /// A plan the caller may see; others read as missing, a plan whose model
+    /// they may not see too.
     pub(crate) async fn plan_for(
         &self,
         db: &AsyncPgDb,
@@ -386,8 +381,7 @@ impl Visits {
         out
     }
 
-    /// Go's `ListVisitPlans`: a plan whose model is outside the caller's
-    /// access is left out.
+    /// A plan whose model is outside the caller's access is left out.
     async fn list_visit_plans(
         &self,
         ctx: Ctx,
@@ -422,7 +416,6 @@ impl Visits {
         Ok(res)
     }
 
-    /// Go's `GetVisitPlan`.
     async fn get_visit_plan(
         &self,
         ctx: Ctx,
@@ -436,7 +429,6 @@ impl Visits {
         })
     }
 
-    /// Go's `ListPlanSalespeople`.
     async fn list_plan_salespeople(
         &self,
         ctx: Ctx,
@@ -472,8 +464,8 @@ impl Visits {
         })
     }
 
-    /// Go's `GetSalespersonPlan`: from the plan asked for, or else the
-    /// caller's team's plan made most recently that has them.
+    /// From the plan asked for, or else the caller's team's plan made most
+    /// recently that has them.
     async fn get_salesperson_plan(
         &self,
         ctx: Ctx,
@@ -503,7 +495,6 @@ impl Visits {
         })
     }
 
-    /// Go's `latestSalespersonPlan`.
     async fn latest_salesperson_plan(
         &self,
         db: &AsyncPgDb,
@@ -535,8 +526,8 @@ impl Visits {
         ))
     }
 
-    /// Go's `SetVisitPlanRepeat`. A schedule in a time zone this host has
-    /// no file for goes to the Go server, which has every zone built in.
+    /// A schedule in a time zone this host has no file for goes to the Go
+    /// server, which has every zone built in.
     async fn set_visit_plan_repeat(
         &self,
         ctx: Ctx,
@@ -580,7 +571,7 @@ impl Visits {
         })
     }
 
-    /// Go's `DeleteVisitPlan`: not while it is being made.
+    /// Not while it is being made.
     async fn delete_visit_plan(
         &self,
         ctx: Ctx,
@@ -601,8 +592,8 @@ impl Visits {
         Ok(pb::DeleteVisitPlanResponse::default())
     }
 
-    /// Go's `GetVisitPlanResults`: how a plan's visits went, by the
-    /// orders of the forecast it was made with (see `reading.rs`).
+    /// How a plan's visits went, by the orders of the forecast it was made
+    /// with (see `reading.rs`).
     async fn get_visit_plan_results(
         &self,
         ctx: Ctx,
@@ -637,8 +628,7 @@ impl Visits {
         })
     }
 
-    /// Go's `GetVisitForecastExample`: orders, visits, promotions and days
-    /// off up to today.
+    /// Orders, visits, promotions and days off up to today.
     async fn get_visit_forecast_example(
         &self,
         _ctx: Ctx,
@@ -658,8 +648,8 @@ impl Visits {
         })
     }
 
-    /// Go's `GetHistoryExample`: invoices, visits and companies up to today,
-    /// with the spec that reads them.
+    /// Invoices, visits and companies up to today, with the spec that reads
+    /// them.
     async fn get_history_example(
         &self,
         _ctx: Ctx,
@@ -679,7 +669,7 @@ impl Visits {
         })
     }
 
-    /// Go's `getVisitForecast`: one of the caller's team's forecasts.
+    /// One of the caller's team's forecasts.
     pub(super) async fn forecast_for(
         &self,
         db: &AsyncPgDb,
@@ -699,8 +689,7 @@ impl Visits {
         Ok(fc)
     }
 
-    /// Go's `forecastJobs`: the last teaching's runs; a missing one is
-    /// the zero run.
+    /// The last teaching's runs; a missing one is the zero run.
     async fn forecast_jobs(&self, db: &AsyncPgDb, fc: &tables::VisitForecast) -> (Job, Job) {
         let get = async |id: &str| {
             if id.is_empty() {
@@ -714,14 +703,14 @@ impl Visits {
         (get(&fc.chance_job_id).await, get(&fc.amount_job_id).await)
     }
 
-    /// Go's `forecastStatus`: how a forecast's last teaching goes.
+    /// How a forecast's last teaching goes.
     pub(super) async fn forecast_status(&self, db: &AsyncPgDb, fc: &tables::VisitForecast) -> i32 {
         let (c, a) = self.forecast_jobs(db, fc).await;
         teaching(fc, &c, &a)
     }
 
-    /// Go's `settleForecast`: the models of a finished teaching put in
-    /// use, once every run it needs made one.
+    /// The models of a finished teaching put in use, once every run it needs
+    /// made one.
     pub(crate) async fn settle(
         &self,
         db: &AsyncPgDb,
@@ -754,8 +743,8 @@ impl Visits {
         fc
     }
 
-    /// Go's `noteTeaching`: the teaching that made the forecast's current
-    /// models added to its proof, once.
+    /// The teaching that made the forecast's current models added to its
+    /// proof, once.
     pub(super) async fn note_teaching(&self, db: &AsyncPgDb, fc: &tables::VisitForecast) {
         if fc.chance_model_id.is_empty() {
             return;
@@ -800,7 +789,7 @@ impl Visits {
         }
     }
 
-    /// Go's `visitForecastProto`: the forecast settled first.
+    /// The forecast settled first.
     pub(super) async fn forecast_proto(
         &self,
         db: &AsyncPgDb,
@@ -881,7 +870,7 @@ impl Visits {
         out
     }
 
-    /// Go's `connectionLabel`: the saved connection's name, or the driver.
+    /// The saved connection's name, or the driver.
     async fn connection_label(&self, db: &AsyncPgDb, id: &str, driver: &str) -> String {
         if !id.is_empty() {
             if let Ok(Some(c)) = store::connection(db, id).await {
@@ -893,7 +882,6 @@ impl Visits {
         driver.to_owned()
     }
 
-    /// Go's `ListVisitForecasts`.
     async fn list_visit_forecasts(
         &self,
         ctx: Ctx,
@@ -912,7 +900,6 @@ impl Visits {
         Ok(out)
     }
 
-    /// Go's `GetVisitForecast`.
     async fn get_visit_forecast(
         &self,
         ctx: Ctx,
@@ -926,7 +913,6 @@ impl Visits {
         })
     }
 
-    /// Go's `SetVisitForecastRepeat`.
     async fn set_visit_forecast_repeat(
         &self,
         ctx: Ctx,
@@ -991,7 +977,7 @@ impl Visits {
     }
 }
 
-/// A training run as a forecast reads it. Go's `store.Job`, the parts used.
+/// A training run as a forecast reads it. The parts used.
 #[derive(Clone, Debug, Default)]
 struct Job {
     id: String,
@@ -1001,7 +987,7 @@ struct Job {
     report: Option<Report>,
 }
 
-/// Go's `store.Report`, the scores a forecast shows.
+/// The scores a forecast shows.
 #[derive(Clone, Debug, Default)]
 struct Report {
     accuracy: f64,
@@ -1013,7 +999,7 @@ struct Report {
 impl Job {
     fn of(j: &tables::TrainingJob) -> Job {
         let r = &j.report;
-        // Go's `reportOf`: none without a kind.
+        // None without a kind.
         let report = r["kind"]
             .as_str()
             .is_some_and(|k| !k.is_empty())
@@ -1033,19 +1019,17 @@ impl Job {
     }
 }
 
-/// Go's `VisitForecast.Needs`: whether it teaches the chance model, and
-/// the amount one.
+/// Whether it teaches the chance model, and the amount one.
 pub(super) fn needs(fc: &tables::VisitForecast) -> (bool, bool) {
     (fc.question != "amount", fc.question != "chance")
 }
 
-/// Go's `VisitForecast.Ready`.
 pub(crate) fn ready(fc: &tables::VisitForecast) -> bool {
     let (c, a) = needs(fc);
     (!c || !fc.chance_model_id.is_empty()) && (!a || !fc.amount_model_id.is_empty())
 }
 
-/// Go's `VisitForecast.FromHistory`: a spec longer than "{}" as kept.
+/// A spec longer than "{}" as kept.
 pub(crate) fn from_history(fc: &tables::VisitForecast) -> bool {
     match &fc.spec {
         Value::Object(o) => !o.is_empty(),
@@ -1064,7 +1048,6 @@ fn teaching(fc: &tables::VisitForecast, c: &Job, a: &Job) -> i32 {
     }
 }
 
-/// Go's `teachingStatus`.
 fn teaching_status(fc: &tables::VisitForecast, c: &Job, a: &Job) -> i32 {
     let (need_c, need_a) = needs(fc);
     let (c, a) = match (need_c, need_a) {
@@ -1089,7 +1072,7 @@ fn teaching_status(fc: &tables::VisitForecast, c: &Job, a: &Job) -> i32 {
     }
 }
 
-/// Go's `forecastQueries`: the queries the forecast reads its tables by.
+/// The queries the forecast reads its tables by.
 fn forecast_queries(fc: &tables::VisitForecast, spec: Option<&Spec>) -> Vec<pb::ForecastQuery> {
     if fc.driver.is_empty() {
         return Vec::new();
@@ -1144,7 +1127,7 @@ fn forecast_queries(fc: &tables::VisitForecast, spec: Option<&Spec>) -> Vec<pb::
     .collect()
 }
 
-/// The findings of an order forecast as kept (Go's `forecastFindings`).
+/// The findings of an order forecast as kept.
 fn findings_proto(f: &Value) -> pb::VisitForecastFindings {
     let mut out = pb::VisitForecastFindings {
         from: js(f, "From"),
@@ -1215,14 +1198,14 @@ fn findings_proto(f: &Value) -> pb::VisitForecastFindings {
     out
 }
 
-/// A plan's schedule: Go's `VisitSchedule`.
+/// A plan's schedule.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Schedule {
     pub at_minute: i64,
     pub weekdays: Vec<i64>,
 }
 
-/// Go's `scheduleOf`: none for "{}".
+/// None for "{}".
 pub(super) fn schedule_of(v: &Value) -> Option<Schedule> {
     let o = v.as_object()?;
     if o.is_empty() {
@@ -1246,8 +1229,8 @@ pub(super) fn schedule_json(sched: Option<&Schedule>) -> Value {
     }
 }
 
-/// Go's `planRepeat`: every seconds, or on a schedule (which wins, kept
-/// with a day as its seconds); neither makes the plan once.
+/// Every seconds, or on a schedule (which wins, kept with a day as its
+/// seconds); neither makes the plan once.
 pub(super) fn plan_repeat(
     plan: &tables::VisitPlan,
     mut seconds: i64,
@@ -1298,7 +1281,7 @@ pub(super) fn plan_repeat(
     Ok((seconds, sched))
 }
 
-/// Go's `scheduleText`: "06:00 on Mon, Tue".
+/// "06:00 on Mon, Tue".
 fn schedule_text(sc: &Schedule) -> String {
     let at = format!("{:02}:{:02}", sc.at_minute / 60, sc.at_minute % 60);
     if sc.weekdays.is_empty() {
@@ -1341,7 +1324,7 @@ fn go_time(t: DateTime<Utc>) -> String {
     format!("{base}.{}Z", frac.trim_end_matches('0'))
 }
 
-/// Go's `planSource`: where a plan's customers come from, in words.
+/// Where a plan's customers come from, in words.
 fn plan_source(plan: &tables::VisitPlan, dataset: &str) -> String {
     if !plan.customers_query.is_empty() {
         return format!("{}: {}", plan.driver, plan.customers_query);
@@ -1479,7 +1462,7 @@ pub(super) fn plan_proto(
     out
 }
 
-/// Go's `planSalespersonProto`, from the row's own columns.
+/// From the row's own columns.
 fn person_proto(sp: &tables::VisitPlanSalesperson) -> pb::PlanSalesperson {
     pb::PlanSalesperson {
         id: sp.salesperson_id.clone(),
@@ -1496,8 +1479,8 @@ fn person_proto(sp: &tables::VisitPlanSalesperson) -> pb::PlanSalesperson {
     }
 }
 
-/// Go's `plannedCustomer`: a `PlanStop` as kept, its reason worded in
-/// lang (a plan made before reasons had parts keeps its English one).
+/// A `PlanStop` as kept, its reason worded in lang (a plan made before reasons
+/// had parts keeps its English one).
 fn planned_customer(c: &Value, lang: &str) -> pb::PlannedCustomer {
     let reason_parts = reasons::parts_from_json(&c["reason_parts"]);
     let offer_parts = reasons::parts_from_json(&c["offer_parts"]);
@@ -1553,9 +1536,8 @@ fn part_proto(p: &Part) -> pb::ReasonPart {
     }
 }
 
-/// Go's `salespersonPlanProto`: their days and the likely customers left
-/// over, from the row's detail. A detail that isn't an object reads as no
-/// days, as in Go.
+/// Their days and the likely customers left over, from the row's detail. A
+/// detail that isn't an object reads as no days.
 pub(super) fn person_plan_proto(
     sp: &tables::VisitPlanSalesperson,
     lang: &str,
@@ -1640,7 +1622,7 @@ pub(super) fn jstrs(v: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Go's `int32(n)`: the low 32 bits.
+/// The low 32 bits.
 pub(super) fn i32_of(n: i64) -> i32 {
     n as i32
 }
@@ -1678,7 +1660,7 @@ mod tests {
     }
 
     #[test]
-    fn words_schedules_as_go_does() {
+    fn words_schedules() {
         let daily = Schedule {
             at_minute: 6 * 60,
             weekdays: vec![],
@@ -1694,7 +1676,7 @@ mod tests {
     }
 
     #[test]
-    fn words_durations_and_times_as_go_does() {
+    fn words_durations_and_times() {
         assert_eq!(go_duration(3600), "1h0m0s");
         assert_eq!(go_duration(86400), "24h0m0s");
         assert_eq!(go_duration(5400), "1h30m0s");

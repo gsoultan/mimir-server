@@ -4,11 +4,11 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `GET /api/backup`: an admin's download of the main database, as
-//! pg_dump's custom format (restore it with pg_restore). A plain download
-//! rather than an API call, so that the browser can save it. The dump goes
-//! to a temporary file first, so one that fails half way is an error and
-//! not a cut-off download. internal/server/server.go's `backupHandler`.
+//! `GET /api/backup`: an admin's download of the main database, as pg_dump's
+//! custom format (restore it with pg_restore). A plain download rather than an
+//! API call, so that the browser can save it. The dump goes to a temporary
+//! file first, so one that fails half way is an error and not a cut-off
+//! download.
 
 use std::fs::File;
 use std::io::Read as _;
@@ -142,7 +142,6 @@ async fn send(req: &Request<'_>, mut response: ResponseWriter, file: File, size:
     }
 }
 
-/// Go's `http.Error`.
 async fn refuse(mut response: ResponseWriter, status: StatusCode, why: &str) {
     let mut headers = HeaderList::new();
     let _ = headers.insert("content-type", "text/plain; charset=utf-8");

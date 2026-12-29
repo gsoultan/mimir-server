@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The account calls served here, answered as internal/api's access.go,
-//! security.go and teams.go answer them.
+//! The account calls, answered here.
 
 use crate::log;
 use std::rc::Rc;
@@ -50,11 +49,9 @@ kakarot::grpc_service!(pub SettingsService = "mimir.v1.SettingsService");
 #[derive(Clone)]
 pub struct Accounts {
     db: Database,
-    /// The audit log's database: the main one unless the Go server keeps
-    /// the log apart.
+    /// The audit log's database: the main one unless the settings keep the log apart.
     log: Database,
-    /// What authenticator keys are sealed with; `None` until the Go
-    /// server has made its key.
+    /// What authenticator keys are sealed with; `None` on a server without a key.
     secrets: Option<SecretBox>,
 }
 
@@ -69,7 +66,7 @@ pub(crate) struct Newcomer<'a> {
     pub actor: &'a str,
 }
 
-/// Writes the audit log, as Go's `audit` and `auditIn` do.
+/// Writes the audit log.
 #[derive(Clone)]
 pub struct Recorder {
     log: Database,
@@ -369,7 +366,7 @@ impl Accounts {
     }
 
     /// Records an event, logging rather than failing: the action already
-    /// happened. Go's `auditIn`.
+    /// happened.
     async fn audit_in(&self, team: &str, actor: &str, action: &str, target: &str, detail: &str) {
         self.recorder()
             .audit_in(team, actor, action, target, detail)
@@ -383,7 +380,7 @@ impl Accounts {
         }
     }
 
-    /// Records an event in the caller's team. Go's `audit`.
+    /// Records an event in the caller's team.
     async fn audit(&self, p: &Principal, action: &str, target: &str, detail: &str) {
         self.audit_in(p.team(), &actor(p), action, target, detail)
             .await;
@@ -436,8 +433,8 @@ impl Accounts {
         Ok((session, session_cookie(&token, from.https, ttl)))
     }
 
-    /// Makes the account of someone an outside provider vouched for: Go's
-    /// `createSSOUser`. `None` when their address can't be an account's.
+    /// Makes the account of someone an outside provider vouched for. `None`
+    /// when their address can't be an account's.
     pub(crate) async fn add_newcomer(
         &self,
         db: &AsyncPgDb,
@@ -472,7 +469,7 @@ impl Accounts {
         Ok(Some(u))
     }
 
-    /// The caller's user with their team's name, as Go's `userProto`.
+    /// The caller's user with their team's name.
     pub(crate) async fn user_with_team(&self, db: &AsyncPgDb, u: &User) -> Result<pb::User> {
         let mut up = user_proto(u);
         if let Some(name) = store::team_name(db, &u.team_id).await? {
@@ -937,7 +934,7 @@ impl Accounts {
 
 impl Accounts {
     /// A user the caller may manage: anyone for owners, their own team's
-    /// people for admins. Others read as missing. Go's `getUser`.
+    /// people for admins. Others read as missing.
     async fn managed_user(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<User> {
         let missing = || Error::new(Code::NOT_FOUND, "No such user.");
         if !valid_id(id) {
@@ -1124,7 +1121,7 @@ impl Accounts {
         })
     }
 
-    /// A team the caller named, or "No such team.". Go's `getTeam`.
+    /// A team the caller named, or "No such team.".
     async fn named_team(&self, db: &AsyncPgDb, id: &str) -> Result<store::Team> {
         let missing = || Error::new(Code::NOT_FOUND, "No such team.");
         if !valid_id(id) {
@@ -1292,7 +1289,7 @@ fn made_event(actor: &str, u: &User) -> Json {
     ])
 }
 
-/// Who the audit log names for the caller: Go's `Principal.Actor`.
+/// Who the audit log names for the caller.
 pub fn actor(p: &Principal) -> String {
     match &p.key {
         Some(k) => format!("key {} ({})", k.name, p.user.email),
@@ -1321,14 +1318,13 @@ fn api_key_no() -> Error {
     )
 }
 
-/// Lower case, trimmed: Go's `NormalizeEmail`.
+/// Lower case, trimmed.
 pub fn normalize_email(s: &str) -> String {
     // Letter by letter, as Go's `strings.ToLower` maps them.
     s.trim().chars().flat_map(char::to_lowercase).collect()
 }
 
-/// An email address and a person's name, checked as Go's `cleanUser`
-/// checks them.
+/// An email address and a person's name.
 fn clean_user(email: &str, name: &str) -> Result<(String, String)> {
     let email = normalize_email(email);
     if email.len() > 254 || !plain_address(&email) {
@@ -1343,7 +1339,7 @@ fn plain_address(s: &str) -> bool {
     mailaddr::address(s).is_some_and(|a| a == s)
 }
 
-/// A new password hashed, with the Go server's messages when it can't be.
+/// A new password hashed, or why it can't be.
 async fn hash_password(pw: String) -> Result<String> {
     password::hash(pw).await.map_err(|e| match e {
         PasswordError::TooShort => invalid(&format!(
@@ -1357,7 +1353,7 @@ async fn hash_password(pw: String) -> Result<String> {
 }
 
 /// The first owner's details checked and their password hashed, as (hash,
-/// email, name): Go's `NewOwner`.
+/// email, name).
 pub async fn new_owner(
     email: &str,
     name: &str,
@@ -1380,8 +1376,8 @@ pub fn clean_name(thing: &str, name: &str) -> Result<String> {
     Ok(n.to_owned())
 }
 
-/// Requested access checked and capped at the caller's own; models must
-/// belong to `team`. Go's `cleanAccess`.
+/// Requested access checked and capped at the caller's own; models must belong
+/// to `team`.
 async fn clean_access(
     db: &AsyncPgDb,
     p: &Principal,
@@ -1456,7 +1452,7 @@ fn key_proto(k: &auth::ApiKey) -> pb::ApiKey {
     }
 }
 
-/// The sign-in cookie, as Go's `http.Cookie.String` writes it.
+/// The sign-in cookie.
 fn session_cookie(token: &str, secure: bool, max_age: i64) -> String {
     let name = if secure {
         auth::SECURE_SESSION_COOKIE
@@ -1559,7 +1555,7 @@ mod tests {
     use super::{plain_address, valid_id};
 
     #[test]
-    fn addresses_as_go_reads_them() {
+    fn addresses() {
         // What Go's mail.ParseAddress gives back unchanged, from a Go run.
         for (addr, ok) in [
             ("a@b", true),

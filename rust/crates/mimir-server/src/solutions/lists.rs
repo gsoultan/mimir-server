@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The lists a solution keeps besides its rows (internal/api's
-//! solutionlists.go): read for a run or a try, and their rows added under
-//! the solution's own.
+//! The lists a solution keeps besides its rows: read for a run or a try, and
+//! their rows added under the solution's own.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -18,13 +17,12 @@ use super::plan::{list_key, normal};
 use super::steps::{arr, s};
 use crate::csv::{self, Read, Reader};
 
-/// Go's `maxListRows`.
 pub const MAX_LIST_ROWS: usize = 1_000_000;
 
 /// The column that says which list a row came from.
 const COL_ROW_KIND: &str = "Kind";
 
-/// Another list as read for one run or try: Go's `extraList`.
+/// Another list as read for one run or try.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct List {
     pub name: String,
@@ -36,7 +34,7 @@ pub struct List {
 pub type Lists = HashMap<String, Arc<List>>;
 
 impl List {
-    /// The column called `name`, case and spacing aside. Go's `col`.
+    /// The column called `name`, case and spacing aside.
     pub fn col(&self, name: &str) -> Option<usize> {
         let name = name.trim();
         if name.is_empty() {
@@ -49,8 +47,7 @@ impl List {
         })
     }
 
-    /// A list read from its CSV; the error is for people, without its
-    /// point. Go's `readList`.
+    /// A list read from its CSV; the error is for people, without its point.
     pub fn read(name: &str, b: &[u8]) -> Result<List, String> {
         let mut r = Reader::new(b);
         r.lazy_quotes = true;
@@ -87,7 +84,7 @@ impl List {
 /// The rows of the lists the steps add under `rows`, a CSV with a header.
 /// Columns are matched by name; one only some lists have is empty in the
 /// others' rows. With any kind set, a Kind column says where each row came
-/// from. The error is for people, without its point. Go's `unionRows`.
+/// from. The error is for people, without its point.
 pub fn union_rows(rows: Vec<u8>, steps: &Value, lists: &Lists) -> Result<Vec<u8>, String> {
     let adds = arr(steps, "adds");
     if adds.is_empty() {

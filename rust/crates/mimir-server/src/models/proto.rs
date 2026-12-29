@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Models, versions, runs and their reports as the API shows them: Go's
-//! `toProto`, `versionProto`, `jobProto`, `reportProto` and `fileProto`,
-//! reading the rows as internal/store reads them.
+//! Models, versions, runs and their reports as the API shows them: reading the
+//! rows.
 
 use std::collections::HashMap;
 
@@ -20,12 +19,10 @@ use serde_json::{Map, Number, Value};
 use super::archs::{self, Registry};
 use crate::accounts::service::timestamp;
 
-/// Go's `schema.TextDims`: how many numbers a text column becomes unless
-/// it says otherwise.
+/// How many numbers a text column becomes unless it says otherwise.
 pub const TEXT_DIMS: i32 = 128;
 
-/// Go's `timestamppb.New(time.Time{})`: what a time that was never set
-/// shows as where Go writes it anyway.
+/// What a time that was never set shows as where Go writes it anyway.
 pub fn zero_time() -> Timestamp {
     Timestamp {
         seconds: -62_135_596_800,
@@ -80,7 +77,6 @@ fn list<'a>(v: &'a Value, k: &str) -> &'a [Value] {
     v[k].as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
-/// Go's `fromDoc[schema.Column]` and `columnsProto`.
 pub fn columns_of(v: &Value) -> Vec<pb::Column> {
     let Some(a) = v.as_array() else {
         return Vec::new();
@@ -101,9 +97,8 @@ pub fn columns_of(v: &Value) -> Vec<pb::Column> {
         .collect()
 }
 
-/// Go's `schema.Sized`: a text column that says nothing of its size takes
-/// as many numbers as the features named after it, when more than
-/// [`TEXT_DIMS`].
+/// A text column that says nothing of its size takes as many numbers as the
+/// features named after it, when more than [`TEXT_DIMS`].
 pub fn sized(mut cols: Vec<pb::Column>, features: &[String]) -> Vec<pb::Column> {
     for c in &mut cols {
         if c.kind != "text" || c.dims > 0 {
@@ -123,7 +118,7 @@ pub fn sized(mut cols: Vec<pb::Column>, features: &[String]) -> Vec<pb::Column> 
     cols
 }
 
-/// A model's or version's columns as Go reads them.
+/// A model's or version's columns.
 pub fn columns(v: &Value, features: &[String]) -> Vec<pb::Column> {
     sized(columns_of(v), features)
 }
@@ -140,8 +135,8 @@ fn number(x: f64) -> Value {
     }
 }
 
-/// Go's `doc(cols)`: columns as `json.Marshal` writes `schema.Column`,
-/// empty fields left out; none is `[]`.
+/// Columns as `json.Marshal` writes `schema.Column`, empty fields left out;
+/// none is `[]`.
 pub fn columns_doc(cols: &[pb::Column]) -> Value {
     Value::Array(
         cols.iter()
@@ -178,12 +173,11 @@ pub fn columns_doc(cols: &[pb::Column]) -> Value {
     )
 }
 
-/// Go's `Trial.On`.
 pub fn trial_on(m: &tables::MlModel) -> bool {
     !m.trial_version_id.is_empty()
 }
 
-/// Go's `runtime.Cutoff.Fits`: on, two labels, and one of them.
+/// On, two labels, and one of them.
 pub fn cutoff_fits(label: &str, percent: i32, labels: &[String]) -> bool {
     !label.is_empty()
         && (1..=99).contains(&percent)
@@ -191,7 +185,7 @@ pub fn cutoff_fits(label: &str, percent: i32, labels: &[String]) -> bool {
         && labels.iter().any(|l| l == label)
 }
 
-/// Go's `cutoffFor`: the cut-off a model answers by, if any.
+/// The cut-off a model answers by, if any.
 pub fn cutoff_for(m: &tables::MlModel, a: &Architecture, labels: &[String]) -> Option<pb::Cutoff> {
     if a.answers != archs::CLASS || !cutoff_fits(&m.cutoff_label, m.cutoff_percent, labels) {
         return None;
@@ -202,14 +196,13 @@ pub fn cutoff_for(m: &tables::MlModel, a: &Architecture, labels: &[String]) -> O
     })
 }
 
-/// Go's `isLanguage`.
 pub fn is_language(m: &tables::MlModel, reg: &Registry) -> bool {
     reg.lookup(&m.architecture)
         .is_some_and(|a| a.answers == archs::WRITTEN)
 }
 
-/// Go's `APIName`: the name in lower case, every run of other signs a
-/// dash, without dashes or dots at the ends.
+/// The name in lower case, every run of other signs a dash, without dashes or
+/// dots at the ends.
 pub fn api_name(name: &str) -> String {
     let mut out = String::new();
     let mut run = false;
@@ -229,7 +222,6 @@ fn file_use(n: i32) -> pb::FileUse {
     pb::FileUse::from_number(n).unwrap_or_default()
 }
 
-/// Go's `toProto`.
 pub fn model_proto(m: &tables::MlModel, reg: &Registry) -> pb::Model {
     let a = reg.lookup(&m.architecture);
     let mut out = pb::Model {
@@ -285,7 +277,6 @@ pub fn model_proto(m: &tables::MlModel, reg: &Registry) -> pb::Model {
     out
 }
 
-/// Go's `versionProto`.
 pub fn version_proto(v: &tables::ModelVersion, live: bool) -> pb::ModelVersion {
     pb::ModelVersion {
         id: v.id.clone(),
@@ -301,8 +292,7 @@ pub fn version_proto(v: &tables::ModelVersion, live: bool) -> pb::ModelVersion {
     }
 }
 
-/// Go's `fileProto`: an example file, with the version its pass made
-/// when `v` is set.
+/// An example file, with the version its pass made when `v` is set.
 pub fn file_proto(
     f: &tables::ExampleFile,
     v: Option<&tables::ModelVersion>,
@@ -328,11 +318,10 @@ pub fn file_proto(
     out
 }
 
-/// Go's `RenewGrace`: how long after a newer file was due the model is
-/// late.
+/// How long after a newer file was due the model is late.
 const RENEW_GRACE_SECS: i64 = 2 * 24 * 3600;
 
-/// Go's `renewDue`: when the next file is due, and whether it is late.
+/// When the next file is due, and whether it is late.
 pub fn renew_due(
     every_secs: i64,
     last: Option<DateTime<Utc>>,
@@ -347,7 +336,6 @@ pub fn renew_due(
     Some((due, now > due + chrono::Duration::milliseconds(grace_ms)))
 }
 
-/// Go's `renewalProto`.
 pub fn renewal_proto(
     m: &tables::MlModel,
     last: Option<DateTime<Utc>>,
@@ -425,7 +413,7 @@ pub fn rules(s: &str) -> Vec<pb::ColumnRule> {
     out
 }
 
-/// Go's `arch.ParseAlso`: one column a line.
+/// One column a line.
 pub fn also(s: &str) -> Vec<String> {
     s.split('\n')
         .map(str::trim)
@@ -434,7 +422,6 @@ pub fn also(s: &str) -> Vec<String> {
         .collect()
 }
 
-/// Go's `readDaysOff` and `cluster.DaysOffToProto`.
 pub fn days_off(v: &Value) -> Vec<pb::DayOff> {
     let Some(a) = v.as_array() else {
         return Vec::new();
@@ -452,7 +439,6 @@ pub fn days_off(v: &Value) -> Vec<pb::DayOff> {
         .collect()
 }
 
-/// Go's `fromDoc[Epoch]`.
 pub fn history(v: &Value) -> Vec<pb::EpochResult> {
     let Some(a) = v.as_array() else {
         return Vec::new();
@@ -469,7 +455,7 @@ pub fn history(v: &Value) -> Vec<pb::EpochResult> {
         .collect()
 }
 
-/// Go's `accuracy`: the last epoch's.
+/// The last epoch's.
 pub fn accuracy(j: &tables::TrainingJob) -> f64 {
     j.history
         .as_array()
@@ -478,7 +464,6 @@ pub fn accuracy(j: &tables::TrainingJob) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Go's `jobProto`.
 pub fn job_proto(j: &tables::TrainingJob, dataset_name: &str) -> pb::Job {
     pb::Job {
         id: j.id.clone(),
@@ -531,8 +516,7 @@ pub fn job_proto(j: &tables::TrainingJob, dataset_name: &str) -> pb::Job {
     }
 }
 
-/// Go's `reportProto`, from the report a run keeps (Go's `reportOf`: none
-/// without a kind).
+/// From the report a run keeps (Go's `reportOf`: none without a kind).
 pub fn report_proto(r: &Value) -> Option<pb::RunReport> {
     let kind = str_of(r, "kind");
     if kind.is_empty() {
@@ -761,8 +745,8 @@ pub fn report_proto(r: &Value) -> Option<pb::RunReport> {
     Some(out)
 }
 
-/// Go's `fillBases`: the plain guesses and the scores older reports left
-/// out, worked out from what they have.
+/// The plain guesses and the scores older reports left out, worked out from
+/// what they have.
 pub fn fill_bases(out: &mut pb::RunReport) {
     if out.base_rmse == 0.0 && out.rmse > 0.0 && out.r2 < 1.0 {
         out.base_rmse = out.rmse / (1.0 - out.r2).sqrt();
@@ -809,7 +793,6 @@ pub fn fill_bases(out: &mut pb::RunReport) {
     }
 }
 
-/// Go's `storyProto`.
 fn story_proto(s: &Value) -> Option<pb::RunStory> {
     if !s.is_object() {
         return None;
@@ -923,14 +906,14 @@ mod tests {
     }
 
     #[test]
-    fn api_names_as_go_makes_them() {
+    fn api_names() {
         assert_eq!(api_name("My Chat  Bot v2.1!"), "my-chat-bot-v2.1");
         assert_eq!(api_name("--Ünïcode--"), "n-code");
         assert_eq!(api_name("..x.."), "x");
     }
 
     #[test]
-    fn settings_parse_as_go_parses_them() {
+    fn settings_parse() {
         let l = layers("dense:64,dropout:0.2,dense:+8");
         assert_eq!(l.len(), 3);
         assert_eq!(l[2].units, 8);
@@ -953,7 +936,7 @@ mod tests {
     }
 
     #[test]
-    fn renewals_fall_due_as_go_says() {
+    fn renewals_fall_due() {
         let last = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
             .unwrap()
             .with_timezone(&Utc);

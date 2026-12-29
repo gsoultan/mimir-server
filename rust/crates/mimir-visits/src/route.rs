@@ -19,12 +19,11 @@ use std::collections::HashMap;
 use mimir_data::gomath::{self, g};
 use mimir_data::text::go_quote;
 
-/// Go's `visit.MaxStops`, `MaxDays` and `MaxRoutes`.
 pub const MAX_STOPS: usize = 2000;
 pub const MAX_DAYS: i64 = 31;
 pub const MAX_ROUTES: i64 = 1000;
 
-/// A customer or lead to visit. Go's `visit.Stop`.
+/// A customer or lead to visit.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stop {
     pub id: String,
@@ -49,8 +48,7 @@ pub struct Stop {
     pub day: i64,
 }
 
-/// Someone who visits, starting and ending each day at lat, lon. Go's
-/// `visit.Salesperson`.
+/// Someone who visits, starting and ending each day at lat, lon.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Salesperson {
     pub id: String,
@@ -66,7 +64,7 @@ pub struct Salesperson {
     pub off: Vec<i64>,
 }
 
-/// What to plan. Go's `visit.Request`.
+/// What to plan.
 #[derive(Clone, Debug, Default)]
 pub struct Request {
     pub stops: Vec<Stop>,
@@ -113,7 +111,7 @@ pub struct Plan {
 
 const EARTH_KM: f64 = 6371.0;
 
-/// Go's `distanceKm`: the haversine distance.
+/// The haversine distance.
 pub fn distance_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     let r = std::f64::consts::PI / 180.0; // Go's math.Pi / 180, to the bit
     let h = |v: f64| {
@@ -149,8 +147,8 @@ impl Planner {
         self.stops.len() + s
     }
 
-    /// Go's `schedule`: whether order keeps every opening time, the day's
-    /// end and the visit limit, and the minute it ends back home.
+    /// Whether order keeps every opening time, the day's end and the visit
+    /// limit, and the minute it ends back home.
     fn schedule(&self, person: usize, order: &[usize]) -> (f64, bool) {
         let Some(sp) = self.people.get(person) else {
             return (0.0, false);
@@ -192,14 +190,14 @@ impl Planner {
         (t, t <= sp.end as f64)
     }
 
-    /// Go's `length`: the minutes a route takes, waits included.
+    /// The minutes a route takes, waits included.
     fn length(&self, person: usize, order: &[usize]) -> f64 {
         let (end, _) = self.schedule(person, order);
         end - self.people.get(person).map_or(0.0, |p| p.start as f64)
     }
 
-    /// Go's `insertAll`: each stop of order where it adds the least time
-    /// to a route it fits; those that fit nowhere come back.
+    /// Each stop of order where it adds the least time to a route it fits;
+    /// those that fit nowhere come back.
     fn insert_all(&self, routes: &mut [Day], order: &[usize]) -> Vec<usize> {
         let mut left = Vec::new();
         for &i in order {
@@ -244,8 +242,8 @@ impl Planner {
         left
     }
 
-    /// Go's `improve`: shortens r by reversing stretches of it while that
-    /// keeps every opening time.
+    /// Shortens r by reversing stretches of it while that keeps every opening
+    /// time.
     fn improve(&self, r: &mut Day) {
         let mut better = true;
         while better {
@@ -273,8 +271,7 @@ impl Planner {
     }
 }
 
-/// Go's `dayCost`: the minutes a day later, or a day away from a stop's
-/// best day, costs.
+/// The minutes a day later, or a day away from a stop's best day, costs.
 const DAY_COST: f64 = 20.0;
 
 /// Go's `max(a, b)` on floats: a NaN wins.
@@ -299,18 +296,16 @@ fn place(lat: f64, lon: f64) -> bool {
     lat.abs() <= 90.0 && lon.abs() <= 180.0 && !lat.is_nan() && !lon.is_nan()
 }
 
-/// Go's `round1`.
 pub fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
-/// Go's `int(math.Round(v))`.
 fn round_int(v: f64) -> i64 {
     v.round() as i64
 }
 
-/// Go's `visit.Make`: the plan, or why the request can't be planned, in
-/// Go's words (without its "visit: bad request: " prefix).
+/// The plan, or why the request can't be planned, in Go's words (without its
+/// "visit: bad request: " prefix).
 pub fn make(req: &Request) -> Result<Plan, String> {
     let days = if req.days == 0 { 1 } else { req.days };
     let speed = if req.speed_kmh == 0.0 {
@@ -594,7 +589,7 @@ mod tests {
     /// testdata/visits.json holds Go's own plans for 220 requests (and
     /// why it refused the bad ones), written by the Go code itself.
     #[test]
-    fn plans_as_go_plans() {
+    fn plans() {
         let all: Value = serde_json::from_str(include_str!("../testdata/visits.json")).unwrap();
         assert_eq!(
             (std::f64::consts::PI / 180.0).to_bits(),

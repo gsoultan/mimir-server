@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Kinds that read a table's cells, taught here from the tables the Go
-//! server taught them from. Each must come out about as good as Go's, by
-//! the figures it reports itself.
+//! Kinds that read a table's cells, taught here from the tables the Go server
+//! taught them from. Each must come out about as good, by the figures it
+//! reports itself.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -64,7 +64,7 @@ impl Taught {
         self.go.history[0][name].as_f64().expect("a figure")
     }
 
-    /// The questions and answers are named as Go's.
+    /// The questions and answers are named.
     fn same_names(&self) {
         assert_eq!(self.learned.labels, self.go.spec.labels, "labels");
         assert_eq!(self.learned.columns, self.go.columns, "columns");

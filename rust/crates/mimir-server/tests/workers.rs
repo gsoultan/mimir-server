@@ -7,7 +7,6 @@
 //! The calls about workers and the workers' own links, on a server of
 //! several cores, with this program as the worker. Needs
 //! MIMIR_TEST_DATABASE_URL; without it the tests say so and pass.
-//! go_workers.rs has the same links with the Go program at the other end.
 
 #![allow(
     clippy::unwrap_used,
@@ -409,7 +408,7 @@ fn a_model_placed_on_a_worker_is_answered_there() {
     let machine = Machine::start_in(data, &console.url(), &token, &crew);
     until("the weights to come back", || crew.holds(&m.id));
 
-    // Where it can't go, in Go's words.
+    // Where it can't go.
     let (status, body) = place(&m.id, "019b0000-0000-7000-8000-000000000000");
     assert_eq!((status, &body["code"]), (404, &"not_found".into()));
     let chat = p.model("Chat", "language-model");

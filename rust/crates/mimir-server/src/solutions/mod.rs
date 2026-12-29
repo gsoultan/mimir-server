@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! Solutions: steps people put together over their models, run on lists of
-//! rows (internal/api's solutions*.go).
+//! rows.
 
 pub mod answer;
 pub mod calc;

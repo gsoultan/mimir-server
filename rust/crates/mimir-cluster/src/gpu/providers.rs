@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Where a GPU can be rented, and which: internal/gpucloud/providers.go.
+//! Where a GPU can be rented, and which.
 
 /// One machine a provider rents, as offered in the console.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

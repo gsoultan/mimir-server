@@ -172,7 +172,7 @@ fn head(out: &mut String, name: &str, help: &str, kind: &str) {
     let _ = writeln!(out, "# HELP {name} {help}\n# TYPE {name} {kind}");
 }
 
-/// A count as Go writes it: as a float.
+/// A count: as a float.
 #[allow(clippy::cast_precision_loss)] // Prometheus keeps floats
 fn number(n: u64) -> String {
     gomath::g(n as f64)
@@ -204,7 +204,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn counters_are_written_as_go_writes_them() {
+    fn counters_are_written() {
         let c = Counters::new("made_total", "Things made.");
         let mut out = String::new();
         c.write(&mut out);

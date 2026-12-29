@@ -4,10 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A backup of a console: a folder holding a dump of the main database, one
-//! of the log database when the audit log has its own, an archive of the
-//! data folder and a manifest saying what made it. `mimir-server backup`
-//! writes one and `mimir-server restore` puts it back. internal/backup.
+//! A backup of a console: a folder holding a dump of the main database, one of
+//! the log database when the audit log has its own, an archive of the data
+//! folder and a manifest saying what made it. `mimir-server backup` writes one
+//! and `mimir-server restore` puts it back.
 //!
 //! The secret key is never in a backup. The manifest records only an id of
 //! it, so a restore can tell the right key from the wrong one before it
@@ -53,7 +53,7 @@ pub struct Manifest {
     pub files: bool,
 }
 
-/// An error with the package's name before it, as Go says it.
+/// An error with the package's name before it.
 fn said(e: &std::io::Error) -> String {
     format!("backup: {}", plain(e))
 }
@@ -214,7 +214,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// internal/backup's `TestPrune`.
     #[test]
     fn prunes_whole_backups_only() {
         let parent = folder("prune");

@@ -4,10 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Queued solution runs, one at a time in the background: Go's
-//! `RunSolutions`. Each answers every row of its list into a file, shapes
-//! those into the result its team downloads, and notes where each id's
-//! rows are in it, for apps that look them up.
+//! Queued solution runs, one at a time in the background. Each answers every
+//! row of its list into a file, shapes those into the result its team
+//! downloads, and notes where each id's rows are in it, for apps that look
+//! them up.
 
 use crate::log;
 use std::collections::HashMap;
@@ -133,8 +133,7 @@ impl Runner {
         Ok(())
     }
 
-    /// Runs one claimed run to its end and records how it went. Go's
-    /// `runSolution`.
+    /// Runs one claimed run to its end and records how it went.
     async fn run_one(&self, db: &AsyncPgDb, run: &SolutionRun) {
         let began = Instant::now();
         let (id, data) = (&run.id, &self.runs.data);
@@ -426,7 +425,7 @@ struct List {
 
 impl List {
     /// A table's rows. With `ids`, of the rows that share an id in those
-    /// columns only the last; rows missing one all stay. Go's `lastPerID`.
+    /// columns only the last; rows missing one all stay.
     async fn of(rows: Held, ids: Vec<usize>) -> List {
         if ids.is_empty() {
             let total = rows.count().await;
@@ -511,8 +510,8 @@ fn key_of(row: &[String], ids: &[usize]) -> Option<String> {
     Some(key)
 }
 
-/// Makes the result of the answered rows in the file `all`, and writes it
-/// to `result`, with where each id is in it to `keys`. Go's `writeResult`.
+/// Makes the result of the answered rows in the file `all`, and writes it to
+/// `result`, with where each id is in it to `keys`.
 fn shaped(
     shape: &Shape,
     all: &Path,

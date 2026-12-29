@@ -4,11 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A newer file of a model's examples sent by an app, for exports that run
-//! on a schedule: POST /api/models/{id}/examples, as a form (the file in
-//! "file", and "use" replace or add) or as the body itself
-//! (?use=add&name=customers.csv). It answers as `RenewExamples` does, in
-//! JSON. Go's `ExamplesHandler`.
+//! A newer file of a model's examples sent by an app, for exports that run on
+//! a schedule: POST /api/models/{id}/examples, as a form (the file in "file",
+//! and "use" replace or add) or as the body itself
+//! (?use=add&name=customers.csv). It answers as `RenewExamples` does, in JSON.
 
 use kakarot::{Code, Error, Result};
 use kinetio::time::timeout;
@@ -47,7 +46,7 @@ struct Said<'a> {
 impl Said<'_> {
     /// The form's field, or else the address's.
     fn get(&self, name: &str) -> String {
-        // The last one of a name counts, as in Go.
+        // The last one of a name counts.
         let field = self.fields.iter().rev().find(|(k, _)| k == name);
         match field {
             Some((_, v)) => v.clone(),

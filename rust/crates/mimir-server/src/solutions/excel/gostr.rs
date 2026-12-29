@@ -424,7 +424,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn formats_floats_as_go_does() {
+    fn formats_floats() {
         for (x, p, want) in [
             (1_234_567_890_123.0, 10, "1.23456789E+12"),
             (1_234_567_890_123.0, 15, "1234567890123"),
@@ -452,7 +452,7 @@ mod tests {
 
     /// What Go's ParseFloat says of each, for 64 and for 32 bits.
     #[test]
-    fn parses_odd_floats_as_go_parses_them() {
+    fn parses_odd_floats() {
         let refused = |s: &str, bits| parse_float(s, bits).unwrap_err();
         for (s, v, w) in [
             ("1_000", 1e3, 1e3),
@@ -507,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_as_go_parses() {
+    fn parses() {
         assert_eq!(parse_float("NaN", 64).map(f64::is_nan), Ok(true));
         assert_eq!(parse_float("-inf", 64), Ok(f64::NEG_INFINITY));
         assert_eq!(parse_float("Infinity", 64), Ok(f64::INFINITY));

@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `DatasetService`, answered as internal/api's training.go answers it:
-//! listing datasets, viewing one, paging through its rows (or those a
-//! finding picks), creating, checking, profiling and fixing tables, making
-//! rows up, and deleting datasets.
+//! `DatasetService`: listing datasets, viewing one, paging through its rows
+//! (or those a finding picks), creating, checking, profiling and fixing
+//! tables, making rows up, and deleting datasets.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -40,7 +39,7 @@ kakarot::grpc_service!(pub DatasetService = "mimir.v1.DatasetService");
 pub struct Datasets {
     pub(super) db: Database,
     pub(super) secrets: Option<SecretBox>,
-    /// The Go server's data directory (`-data`): its datasets/ holds each
+    /// The data folder (`-data`): its datasets/ holds each
     /// table's CSV.
     pub(super) data: String,
     pub(super) record: Recorder,
@@ -51,11 +50,10 @@ pub struct Datasets {
     memory: memguard::Guard,
 }
 
-/// Go's `maxDeleteDatasets`: how many datasets one DeleteDatasets call
-/// takes.
+/// How many datasets one DeleteDatasets call takes.
 const MAX_DELETE: usize = 500;
 
-/// Go's `maxPreviewText`: how much of a text dataset its rows show.
+/// How much of a text dataset its rows show.
 const MAX_PREVIEW_TEXT: usize = 20000;
 
 impl Datasets {
@@ -85,7 +83,7 @@ impl Datasets {
         }
     }
 
-    /// The memory there is to learn with: Go's `trainingMemory`.
+    /// The memory there is to learn with.
     pub(super) fn memory(&self) -> i64 {
         match self.memory.limit() {
             limit if limit > 0 => limit,
@@ -120,8 +118,7 @@ impl Datasets {
         svc
     }
 
-    /// Go's `datasetProto`: the dataset as the API shows it, never its
-    /// connection string.
+    /// The dataset as the API shows it, never its connection string.
     pub(super) fn proto(&self, d: tables::Dataset, customs: &[Architecture]) -> pb::Dataset {
         let columns = columns_of(&d.columns);
         let architectures = learners(&d, customs);
@@ -172,9 +169,8 @@ impl Datasets {
         }
     }
 
-    /// Go's `ListDatasets`: a version shows as the dataset it is a version
-    /// of, and what reads it as reading that dataset, while that one is
-    /// there.
+    /// A version shows as the dataset it is a version of, and what reads it as
+    /// reading that dataset, while that one is there.
     async fn list_datasets(
         &self,
         ctx: Ctx,
@@ -236,7 +232,7 @@ impl Datasets {
     }
 
     /// The team's datasets that are tables, for tools that read their rows;
-    /// none for someone who may not read datasets. Go's `TableDatasets`.
+    /// none for someone who may not read datasets.
     pub(crate) async fn tables(&self, p: &Principal) -> Result<Vec<tables::Dataset>> {
         if !p.can(MODELS_WRITE) {
             return Ok(Vec::new());
@@ -246,8 +242,7 @@ impl Datasets {
         Ok(all)
     }
 
-    /// One of those, with its rows as CSV below their header. Go's
-    /// `DatasetTable`.
+    /// One of those, with its rows as CSV below their header.
     pub(crate) async fn table(
         &self,
         p: &Principal,
@@ -309,7 +304,7 @@ impl Datasets {
         }
         let first = match d.kind {
             archs::TABLE => self.first_rows(&d.id, 5).await,
-            // One that can't be read shows no rows, as in Go.
+            // One that can't be read shows no rows.
             archs::PHOTO_TABLE => match self.rows_of(&d).await {
                 Ok(Some(b)) => Some(files::work(b.len(), move || sample(&b, 5)).await),
                 _ => None,
@@ -322,8 +317,8 @@ impl Datasets {
         Ok(res)
     }
 
-    /// Go's `ListDatasetRows`: a page of a table's rows, or of those a
-    /// finding picks, or the start of a text. Photos and sounds have none.
+    /// A page of a table's rows, or of those a finding picks, or the start of
+    /// a text. Photos and sounds have none.
     async fn list_dataset_rows(
         &self,
         ctx: Ctx,
@@ -368,7 +363,6 @@ impl Datasets {
         Ok(res)
     }
 
-    /// Go's `DeleteDataset`.
     async fn delete_dataset(
         &self,
         ctx: Ctx,
@@ -381,8 +375,8 @@ impl Datasets {
         Ok(pb::DeleteDatasetResponse::default())
     }
 
-    /// Go's `DeleteDatasets`: each dataset on its own, so one that can't go
-    /// yet doesn't keep the others, saying which stayed and why.
+    /// Each dataset on its own, so one that can't go yet doesn't keep the
+    /// others, saying which stayed and why.
     async fn delete_datasets(
         &self,
         ctx: Ctx,
@@ -429,8 +423,8 @@ impl Datasets {
         Ok(res)
     }
 
-    /// Go's `deleteDataset`: d's versions, then d, with their training runs
-    /// when `with_runs` is set, recorded in the audit log.
+    /// D's versions, then d, with their training runs when `with_runs` is set,
+    /// recorded in the audit log.
     async fn delete(
         &self,
         db: &AsyncPgDb,
@@ -457,8 +451,7 @@ impl Datasets {
         Ok(())
     }
 
-    /// Go's `deleteRows`: one dataset, and its runs when `with_runs` is
-    /// set; how many runs went.
+    /// One dataset, and its runs when `with_runs` is set; how many runs went.
     async fn delete_one(&self, db: &AsyncPgDb, id: &str, with_runs: bool) -> Result<usize> {
         let done = if with_runs {
             store::delete_with_runs(db, &self.data, id).await?
@@ -479,7 +472,7 @@ impl Datasets {
         }
     }
 
-    /// Go's `ReadDataset`: a table's CSV, else a photo ZIP.
+    /// A table's CSV, else a photo ZIP.
     pub(crate) async fn read(&self, id: &str) -> Option<Vec<u8>> {
         files::dataset(&self.data, id).await.ok()
     }
@@ -506,8 +499,7 @@ fn is_table(kind: i32) -> bool {
     matches!(kind, archs::TABLE | archs::PHOTO_TABLE)
 }
 
-/// The names of the model types that can learn from `d`. Go's
-/// `training.Architectures`.
+/// The names of the model types that can learn from `d`.
 pub fn learners(d: &tables::Dataset, customs: &[Architecture]) -> Vec<String> {
     let columns = columns_of(&d.columns);
     let pairs: Vec<(&str, &str)> = columns
@@ -526,8 +518,8 @@ pub fn learners(d: &tables::Dataset, customs: &[Architecture]) -> Vec<String> {
     archs::architectures(&shape, customs)
 }
 
-/// Go's `training.Sample`: the header and up to n rows, each cell
-/// trimmed, until the first broken record.
+/// The header and up to n rows, each cell trimmed, until the first broken
+/// record.
 pub(super) fn sample(b: &[u8], n: usize) -> Vec<Vec<String>> {
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;
@@ -543,9 +535,8 @@ pub(super) fn sample(b: &[u8], n: usize) -> Vec<Vec<String>> {
     out
 }
 
-/// Go's `training.Page`: the header and the rows from offset, at most
-/// limit of them, each cell trimmed, and how many rows there are; a
-/// broken record is skipped.
+/// The header and the rows from offset, at most limit of them, each cell
+/// trimmed, and how many rows there are; a broken record is skipped.
 pub(super) fn page(
     b: &[u8],
     offset: usize,
@@ -594,8 +585,8 @@ fn preview_text(b: &[u8]) -> (String, bool) {
     (good.to_owned(), true)
 }
 
-/// Go's `leadUses`: the uses of each version moved onto the dataset it is
-/// a version of, once each.
+/// The uses of each version moved onto the dataset it is a version of, once
+/// each.
 fn lead_uses(us: &[Use], lead: &HashMap<String, String>) -> Vec<Use> {
     let mut out: Vec<Use> = Vec::with_capacity(us.len());
     let mut seen: HashMap<(String, &'static str, String), usize> = HashMap::new();
@@ -656,7 +647,6 @@ fn strs_of(v: &Value, k: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Go's `fromDoc[schema.Column]` and `columnsProto`.
 fn columns_of(v: &Value) -> Vec<pb::Column> {
     let Some(a) = v.as_array() else {
         return Vec::new();
@@ -680,7 +670,6 @@ fn columns_of(v: &Value) -> Vec<pb::Column> {
         .collect()
 }
 
-/// Go's `fromDoc[cleanup.Fix]` and `fixesProto`.
 fn fixes_of(v: &Value) -> Vec<pb::DatasetFix> {
     let Some(a) = v.as_array() else {
         return Vec::new();
@@ -695,7 +684,7 @@ fn fixes_of(v: &Value) -> Vec<pb::DatasetFix> {
         .collect()
 }
 
-/// Go's `sampleOf`: how a query's rows were picked, when they were.
+/// How a query's rows were picked, when they were.
 fn sample_of(v: &Value) -> Option<pb::SampleReport> {
     let method = str_of(v, "method");
     if method.is_empty() {
@@ -745,7 +734,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn samples_as_go_takes_them() {
+    fn samples() {
         let rows = sample(b"a, b\n1, x \n\n2,y\n3,\"z\"\"\"\n4,w\n5,v\n6,u\n", 5);
         assert_eq!(rows.len(), 6);
         assert_eq!(rows[0], vec!["a", "b"]);
@@ -755,7 +744,7 @@ mod tests {
     }
 
     #[test]
-    fn pages_as_go_pages() {
+    fn pages() {
         let (h, rows, total) = page(b"a, b\n1,x\n\"broken\n", 0, 5);
         assert_eq!(h, vec!["a", "b"]);
         assert_eq!(rows, vec![vec!["1", "x"]]);

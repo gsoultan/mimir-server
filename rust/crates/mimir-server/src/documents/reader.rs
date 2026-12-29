@@ -5,8 +5,7 @@
 // at the root of this repository.
 
 //! Reads added documents in the background, one at a time: their text, cut
-//! into passages, each with an embedding (`RunDocuments` in internal/api's
-//! documents.go, and collection_media.go for recordings and photos).
+//! into passages, each with an embedding.
 //!
 //! The files are read and split on threads that may block. What limits
 //! memory is that one document is read at a time: at most 64 MB of file,
@@ -36,7 +35,7 @@ use crate::log;
 use crate::predict::media::read_photo;
 use crate::predict::{Asker, Asks};
 
-/// How many passages are embedded at a time: Go's `embedBatch`.
+/// How many passages are embedded at a time.
 const BATCH: usize = 16;
 /// How long a model may take over one batch of passages or one photo,
 /// loading it included. No working one comes near it; a stuck one lets the
@@ -143,7 +142,7 @@ impl Reader {
     }
 
     /// Reads one claimed document and records how it went; false when that
-    /// couldn't be recorded. Go's `readDocument`.
+    /// couldn't be recorded.
     async fn read(&self, db: &AsyncPgDb, d: &tables::Document) -> bool {
         let began = Instant::now();
         let one = One {
@@ -193,7 +192,7 @@ struct One<'a> {
 
 impl One<'_> {
     /// The document's passages with their embeddings, or in plain words why
-    /// there are none. Go's `read1`.
+    /// there are none.
     async fn passages(&self) -> Result<Vec<Read>, String> {
         let c = store::get_collection(self.db, &self.d.collection_id).await;
         let c = c.ok().flatten().ok_or(NO_COLLECTION)?;
@@ -219,8 +218,7 @@ impl One<'_> {
         self.with.shelf.get(self.db, id).await.ok().flatten()
     }
 
-    /// What is said in a recording, in passages that know when. Go's
-    /// `hear`.
+    /// What is said in a recording, in passages that know when.
     async fn hear(&self, c: &tables::Collection, path: PathBuf) -> Result<Vec<Said>, String> {
         let recording = file(path).await?;
         if c.speech_model_id.is_empty() {
@@ -282,8 +280,7 @@ impl One<'_> {
     }
 
     /// A photo's passage: its embedding, and its name as its text, so its
-    /// words can be found too. Keeps a thumbnail to show it by. Go's
-    /// `readPhoto`.
+    /// words can be found too. Keeps a thumbnail to show it by.
     async fn photo(
         &self,
         model: &Shelved,

@@ -4,18 +4,15 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Why a customer is worth a visit, worded in a language: Go's
-//! `forecast.ReasonPart` and `forecast.Word`. A reason is kept as parts,
-//! each a code and the values its wording needs; the wording of each code
-//! is the Go server's own internal/forecast/reasons/<language>.json, built
-//! in from its place in the Go tree (the web app reads the same files).
+//! Why a customer is worth a visit, worded in a language. A reason is kept as
+//! parts, each a code and the values its wording needs.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use serde_json::Value;
 
-/// One sentence or phrase of a reason. Go's `forecast.ReasonPart`.
+/// One sentence or phrase of a reason.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Part {
     pub code: String,
@@ -49,8 +46,7 @@ fn catalogs() -> &'static HashMap<&'static str, Catalog> {
     })
 }
 
-/// Go's `forecast.Language`: lang when reasons have wording in it ("id",
-/// "id-ID", "ID"), else English.
+/// Lang when reasons have wording in it ("id", "id-ID", "ID"), else English.
 pub fn language(lang: &str) -> &'static str {
     let lang = lang.trim().to_lowercase();
     let all = catalogs();
@@ -65,8 +61,8 @@ pub fn language(lang: &str) -> &'static str {
     ENGLISH
 }
 
-/// Go's `wording`: the singular form when one is asked for and there is
-/// one, then the usual form, then English's.
+/// The singular form when one is asked for and there is one, then the usual
+/// form, then English's.
 fn wording(lang: &str, code: &str, one: bool) -> &'static str {
     let all = catalogs();
     for l in [lang, ENGLISH] {
@@ -84,7 +80,7 @@ fn wording(lang: &str, code: &str, one: bool) -> &'static str {
 }
 
 impl Part {
-    /// Go's `ReasonPart.Word`: the part worded in lang.
+    /// The part worded in lang.
     pub fn word(&self, lang: &str) -> String {
         let lang = language(lang);
         let one = self.values.get("n").is_some_and(|n| n == "1");
@@ -117,13 +113,13 @@ impl Part {
         b
     }
 
-    /// Go's `With`: the part holding phrase `q` by `name`.
+    /// The part holding phrase `q` by `name`.
     pub fn with(mut self, name: &str, q: Part) -> Part {
         self.parts.insert(name.to_owned(), q);
         self
     }
 
-    /// The part as Go keeps it in JSON.
+    /// The part in JSON.
     pub fn to_json(&self) -> Value {
         let mut m = serde_json::Map::new();
         m.insert("code".into(), self.code.as_str().into());
@@ -143,7 +139,7 @@ impl Part {
         Value::Object(m)
     }
 
-    /// A part as Go keeps it in JSON: code, values, parts and items.
+    /// A part in JSON: code, values, parts and items.
     pub fn from_json(v: &Value) -> Part {
         Part {
             code: v["code"].as_str().unwrap_or("").to_owned(),
@@ -168,15 +164,14 @@ impl Part {
     }
 }
 
-/// A list of parts as Go keeps it in JSON.
+/// A list of parts in JSON.
 pub fn parts_from_json(v: &Value) -> Vec<Part> {
     v.as_array()
         .map(|a| a.iter().map(Part::from_json).collect())
         .unwrap_or_default()
 }
 
-/// Go's `forecast.Word`: the parts worded in lang, one sentence after
-/// another.
+/// The parts worded in lang, one sentence after another.
 pub fn word(lang: &str, parts: &[Part]) -> String {
     let lang = language(lang);
     let words: Vec<String> = parts
@@ -255,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn picks_languages_as_go_does() {
+    fn picks_languages() {
         assert_eq!(language("id"), "id");
         assert_eq!(language(" ID-id "), "id");
         assert_eq!(language("fr"), "en");
@@ -263,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn words_reasons_as_go_does() {
+    fn words_reasons() {
         let s = part("season", &[("n", "1")]);
         assert_eq!(
             s.word("en"),

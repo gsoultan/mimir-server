@@ -62,8 +62,8 @@ fn parts(said: &str) -> (&str, Vec<usize>) {
     (name, dims.map(|d| d.parse().unwrap()).collect())
 }
 
-/// Weights that are waves, as big as keeps a deep network's numbers in
-/// hand, as the Go code made them for its answers.
+/// Weights that are waves, as big as keeps a deep network's numbers in hand
+/// for its answers.
 fn made_up(kind: &str, names: &[String]) -> Tensors {
     let mut t = Tensors::new();
     for (k, said) in names.iter().enumerate() {
@@ -111,7 +111,7 @@ fn asked(kind: &str) -> Vec<f32> {
 }
 
 #[test]
-fn networks_answer_as_the_go_servers() {
+fn networks_answer() {
     for (kind, told) in told() {
         let file = made_up(&kind, &told.names).write().unwrap();
         let model = open(lookup(&kind).unwrap(), &spec(&kind), &file).unwrap();

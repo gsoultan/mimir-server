@@ -84,8 +84,7 @@ pub struct Job {
     pub trained_rows: i64,
 }
 
-/// How a query's rows were picked, when it gave more than are kept (Go's
-/// `store.DatasetSample`).
+/// How a query's rows were picked, when it gave more than are kept.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sample {
@@ -244,7 +243,7 @@ pub trait Jobs: Send + Sync {
 /// Where examples are kept.
 pub trait Datasets: Send + Sync {
     fn dataset(&self, id: &str) -> Result<Dataset>;
-    /// Reads its file (Go's `SourceOf`).
+    /// Reads its file.
     fn source(&self, d: &Dataset) -> Result<Source>;
     /// The rows its benchmarks froze.
     fn benchmarks(&self, id: &str) -> Result<Vec<Benchmark>>;

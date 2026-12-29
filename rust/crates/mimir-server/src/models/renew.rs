@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Newer example files for a model, as internal/api's renew.go answers
-//! for them: `DatasetService`'s ListExampleFiles and SetRenewal, and what
-//! SetRetrainOnAlert asks of a model. [`crate::again`] teaches a model from
-//! a newer file.
+//! Newer example files for a model for them: `DatasetService`'s
+//! ListExampleFiles and SetRenewal, and what SetRetrainOnAlert asks of a
+//! model. [`crate::again`] teaches a model from a newer file.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -29,23 +28,20 @@ use crate::datasets::archs::{BOXES, MNIST, PHOTOS, PHOTO_TABLE, SOUNDS, TABLE, T
 use crate::datasets::service::DatasetService;
 use crate::datasets::store::FORECAST_TAUGHT;
 
-/// Go's `historyTaught`: the description of a model a history taught.
+/// The description of a model a history taught.
 const HISTORY_TAUGHT: &str = "Taught from a history; a solution asks it by id.";
 
-/// Go's `fromOrdersTaught`.
 const FROM_ORDERS_TAUGHT: &str = "Taught from orders; a solution asks it by customer_id.";
 
-/// Go's `s3source.Driver`.
 const STORAGE: &str = "s3";
 
 /// Go's `MinRenewEvery` and `store.MaxRenewEvery`, in seconds.
 const MIN_RENEW_EVERY: i64 = 24 * 3600;
 const MAX_RENEW_EVERY: i64 = 366 * 24 * 3600;
 
-/// Go's `fileUseNames`.
 const FILE_USES: [&str; 3] = ["ask", "replace", "add"];
 
-/// Go's `renewSource`: where a model's examples come from.
+/// Where a model's examples come from.
 pub(crate) struct Source {
     /// The run that made the version answering now.
     pub(crate) job: tables::TrainingJob,
@@ -54,7 +50,7 @@ pub(crate) struct Source {
     pub(crate) data: tables::Dataset,
 }
 
-/// Go's `source`: how a model's examples arrive.
+/// How a model's examples arrive.
 fn source(d: &tables::Dataset) -> &'static str {
     if d.driver == STORAGE {
         "storage"
@@ -65,7 +61,6 @@ fn source(d: &tables::Dataset) -> &'static str {
     }
 }
 
-/// Go's `kindWord`.
 pub(crate) fn kind_word(k: i32) -> &'static str {
     match k {
         PHOTOS | PHOTO_TABLE | BOXES => "photos",
@@ -79,9 +74,9 @@ fn dataset_kind(k: i32) -> pb::DatasetKind {
 }
 
 impl Models {
-    /// Go's `renewable`: where a model's examples come from, and why a
-    /// newer file can't renew them (Go's FailedPrecondition), when it
-    /// can't. A server failure is the error.
+    /// Where a model's examples come from, and why a newer file can't renew
+    /// them (Go's FailedPrecondition), when it can't. A server failure is the
+    /// error.
     pub(crate) async fn renewable(
         &self,
         db: &AsyncPgDb,
@@ -181,8 +176,7 @@ impl Models {
         Ok((src, None))
     }
 
-    /// Go's `retrainable`: why a model can't be taught again on its own
-    /// when an alert fires.
+    /// Why a model can't be taught again on its own when an alert fires.
     pub(super) async fn retrainable(
         &self,
         db: &AsyncPgDb,
@@ -208,8 +202,8 @@ impl Models {
         }
     }
 
-    /// Go's `ListExampleFiles`: the files a model learned from, newest
-    /// first, its first run's examples last, and when a newer one is due.
+    /// The files a model learned from, newest first, its first run's examples
+    /// last, and when a newer one is due.
     async fn list_example_files(
         &self,
         ctx: Ctx,
@@ -282,8 +276,7 @@ impl Models {
         Ok(res)
     }
 
-    /// Go's `SetRenewal`: how often a newer file is expected, and how its
-    /// rows join the examples.
+    /// How often a newer file is expected, and how its rows join the examples.
     async fn set_renewal(
         &self,
         ctx: Ctx,
@@ -349,7 +342,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn words_as_go_writes_them() {
+    fn words() {
         assert_eq!(kind_word(PHOTO_TABLE), "photos");
         assert_eq!(kind_word(SOUNDS), "sounds");
         assert_eq!(kind_word(TABLE), "a table");

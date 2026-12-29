@@ -5,9 +5,8 @@
 // at the root of this repository.
 
 //! `DocumentService` served here: collections made, listed, viewed and
-//! changed, and documents, their passages, files and thumbnails viewed,
-//! as the Go server answers them. Needs MIMIR_TEST_DATABASE_URL; without
-//! it the test says so and passes.
+//! changed, and documents, their passages, files and thumbnails viewed. Needs
+//! MIMIR_TEST_DATABASE_URL; without it the test says so and passes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -82,7 +81,7 @@ fn post(addr: SocketAddr, method: &str, body: Value, who: &[(&str, &str)]) -> (u
 }
 
 #[test]
-fn collections_and_documents_answer_as_go_does() {
+fn collections_and_documents_answer() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

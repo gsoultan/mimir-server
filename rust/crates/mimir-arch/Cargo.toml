@@ -13,7 +13,7 @@ ferrostat.workspace = true
 mim.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-# Reading the photos people upload: JPG, PNG and GIF, as the Go server did.
+# Reading the photos people upload: JPG, PNG and GIF.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif"] }
 
 [dev-dependencies]

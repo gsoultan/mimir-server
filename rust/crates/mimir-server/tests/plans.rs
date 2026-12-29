@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What of VisitService asks models or queues work, on a Rust server with
-//! nothing behind it: plans tried and made, forecasts made, taught, proved
+//! What of VisitService asks models or queues work: plans tried and made, forecasts made, taught, proved
 //! and deleted, and the loop that works through the plans. The models are
 //! ones the Go server taught (testdata/asked_forecasts). Needs
 //! MIMIR_TEST_DATABASE_URL; without it each test says so and passes.

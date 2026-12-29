@@ -4,10 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Keeping a process within a memory budget, so that it slows down and
-//! sheds work as memory runs short instead of being killed for running
-//! out: internal/memguard. The budget comes from a setting, `$GOMEMLIMIT`,
-//! the container's limit or the machine's memory.
+//! Keeping a process within a memory budget, so that it slows down and sheds
+//! work as memory runs short instead of being killed for running out. The
+//! budget comes from a setting, `$GOMEMLIMIT`, the container's limit or the
+//! machine's memory.
 
 use mimir_log as log;
 use std::fmt;

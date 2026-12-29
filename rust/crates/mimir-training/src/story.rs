@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What the training page draws of a table's run, step by step, from the
-//! run's own rows and model: what it read, how it split them, and pictures
-//! of how its kind of model learned (Go's story.go).
+//! What the training page draws of a table's run, step by step, from the run's
+//! own rows and model: what it read, how it split them, and pictures of how
+//! its kind of model learned.
 
 use mimir_arch::kinds::auto;
 use mimir_arch::{Data, Module, Tensors};
@@ -227,7 +227,7 @@ fn value_of(own: &[f32]) -> Option<usize> {
     own.iter().rposition(|&v| v > 0.5)
 }
 
-/// A number with up to 6 digits, as Go's `%.6g` writes it.
+/// A number with up to 6 digits.
 fn number(v: f64) -> String {
     if v.is_nan() {
         return String::new();

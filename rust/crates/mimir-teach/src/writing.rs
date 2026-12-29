@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Reading the writing a language model learns from (Go's `ParseText`).
+//! Reading the writing a language model learns from.
 
 use mimir_data::text::go_quote;
 
@@ -91,7 +91,7 @@ impl Writing {
     }
 
     /// The names of the kinds of example there are: "chats", "prompts" and
-    /// "passages" (Go's `Describe`).
+    /// "passages".
     pub fn kinds(&self) -> Vec<&'static str> {
         [
             ("chats", self.chats),
@@ -110,7 +110,6 @@ impl Writing {
                 continue;
             }
             let example = Line::read(line)
-                .map_err(|e| format!("not a JSON object: {e}"))
                 .and_then(Line::example)
                 .map_err(|e| Error::Table(format!("line {}: {e}", n + 1)))?;
             let Some(example) = example else { continue };
@@ -189,48 +188,49 @@ struct Line {
     text: Option<String>,
 }
 
-/// The type of [`Line::messages`] in Go, as its errors name it.
-const MESSAGES: &str =
-    r#"[]struct { Role string "json:\"role\""; Content string "json:\"content\"" }"#;
-const MESSAGE: &str =
-    r#"struct { Role string "json:\"role\""; Content string "json:\"content\"" }"#;
-
 /// Reads a string into to; null clears it, and any other value is an
 /// error.
 fn text(c: &mut Cursor<'_>, field: &str, to: &mut Option<String>) -> Result<(), String> {
     match c.kind() {
         Kind::String => *to = Some(c.string()),
         Kind::Null => *to = None,
-        other => return Err(mismatch(other, field, "string")),
+        other => return Err(mismatch(other, field, "text")),
     }
     Ok(())
 }
 
+/// Says that a field holds something else than it should.
 fn mismatch(is: Kind, field: &str, wants: &str) -> String {
-    let is = is.name();
-    format!("json: cannot unmarshal {is} into Go struct field {field} of type {wants}")
+    format!("\"{field}\" has to be {wants}, not {}", said(is))
+}
+
+/// What a value is, for people.
+fn said(is: Kind) -> &'static str {
+    match is {
+        Kind::Null => "null",
+        Kind::Bool => "true or false",
+        Kind::Number => "a number",
+        Kind::String => "text",
+        Kind::Array => "a list",
+        Kind::Object => "an object",
+    }
 }
 
 impl Line {
     fn read(line: &str) -> Result<Line, String> {
-        check(line)?;
+        check(line).map_err(|e| format!("not a JSON object: {e}"))?;
         let mut c = Cursor::new(line);
         let mut l = Line::default();
         match c.kind() {
             Kind::Object => {}
             Kind::Null => return Ok(l),
-            other => {
-                let is = other.name();
-                return Err(format!(
-                    "json: cannot unmarshal {is} into Go value of type training.line"
-                ));
-            }
+            other => return Err(format!("not a JSON object but {}", said(other))),
         }
         c.members(|key, c| match key.to_ascii_lowercase().as_str() {
             "messages" => l.read_messages(c),
-            "prompt" => text(c, "line.prompt", &mut l.prompt),
-            "completion" => text(c, "line.completion", &mut l.completion),
-            "text" => text(c, "line.text", &mut l.text),
+            "prompt" => text(c, "prompt", &mut l.prompt),
+            "completion" => text(c, "completion", &mut l.completion),
+            "text" => text(c, "text", &mut l.text),
             _ => Ok(()),
         })?;
         Ok(l)
@@ -243,11 +243,11 @@ impl Line {
                 self.messages = None;
                 return Ok(());
             }
-            other => return Err(mismatch(other, "line.messages", MESSAGES)),
+            other => return Err(mismatch(other, "messages", "a list")),
         }
         let mut messages = Vec::new();
         c.members(|_, c| {
-            let at = format!("line.messages.{}", messages.len());
+            let at = format!("messages[{}]", messages.len());
             let mut m = Message::default();
             match c.kind() {
                 Kind::Object => c.members(|key, c| {
@@ -264,12 +264,7 @@ impl Line {
                     Ok(())
                 })?,
                 Kind::Null => {}
-                other => {
-                    let is = other.name();
-                    return Err(format!(
-                        "json: cannot unmarshal {is} into {at} of type {MESSAGE}"
-                    ));
-                }
+                other => return Err(mismatch(other, &at, "an object")),
             }
             messages.push(m);
             Ok(())

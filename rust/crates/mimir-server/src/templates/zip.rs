@@ -9,9 +9,7 @@
 //! the data, no times, no extra fields, then the central directory and
 //! its end record. Archives this small never need Zip64.
 
-/// Go's `zip.Store`.
 pub const STORE: u16 = 0;
-/// Go's `zip.Deflate`.
 pub const DEFLATE: u16 = 8;
 
 struct Entry {
@@ -30,8 +28,8 @@ pub struct Writer {
     dir: Vec<Entry>,
 }
 
-/// Go's `detectUTF8`: whether the name needs the UTF-8 flag (it holds a
-/// byte outside the ASCII most code pages share).
+/// Whether the name needs the UTF-8 flag (it holds a byte outside the ASCII
+/// most code pages share).
 fn needs_utf8(name: &str) -> bool {
     name.chars()
         .any(|r| (r as u32) < 0x20 || (r as u32) > 0x7d || r == '\\')
@@ -160,7 +158,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn crc_as_go_sums() {
+    fn crc() {
         assert_eq!(crc32(b""), 0);
         assert_eq!(
             crc32(b"The quick brown fox jumps over the lazy dog"),

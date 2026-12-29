@@ -69,8 +69,8 @@ impl Upload {
     }
 }
 
-/// Zipping a folder puts everything under that folder's name; this drops
-/// it, as the Go server does, while there are folders or a table under it.
+/// Zipping a folder puts everything under that folder's name; this drops it,
+/// while there are folders or a table under it.
 fn without_shared_folder(mut files: BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
     loop {
         let top = files.keys().next().and_then(|n| n.split_once('/'));

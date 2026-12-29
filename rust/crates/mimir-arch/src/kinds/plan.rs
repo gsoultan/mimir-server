@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Plan ahead: which action leads to the most in total from a situation,
-//! now and in the steps after it (Go's internal/arch/plan.go).
+//! Plan ahead: which action leads to the most in total from a situation, now
+//! and in the steps after it.
 //!
 //! It learns from a log of journeys, such as each customer's offers and
 //! calls in turn and what each brought. The answer column is the action

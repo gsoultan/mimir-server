@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A visit plan made: internal/api's `makePlan` around the working out
-//! that is in mimir-visits. Models and solutions are asked here, a few
-//! hundred customers at a time; the tables and the days are worked
-//! through on other threads.
+//! A visit plan made. Models and solutions are asked here, a few hundred
+//! customers at a time; the tables and the days are worked through on other
+//! threads.
 
 use crate::log;
 use std::cell::Cell;
@@ -42,17 +41,17 @@ use crate::text::go_quote;
 
 /// How many customers a model or a solution is asked about at a time.
 pub(super) const CHUNK: usize = 512;
-/// Go's `scoringCheck`: how often a plan being made says how far it is and
-/// looks whether it is still wanted.
+/// How often a plan being made says how far it is and looks whether it is
+/// still wanted.
 const CHECK: Duration = Duration::from_secs(2);
 /// The most threads that plan salespeople's days for one plan.
 const THREADS: usize = 4;
 
 /// Why no plan came of making one.
 pub(super) enum Halt {
-    /// Something people can put right: Go's `planFailure`.
+    /// Something people can put right.
     Failed(String),
-    /// Someone cancelled it: Go's `errPlanStopped`.
+    /// Someone cancelled it.
     Stopped,
     /// The server couldn't, or hands it to another.
     Broke(Error),
@@ -71,7 +70,7 @@ impl From<Error> for Halt {
 }
 
 /// A forecast readied for a plan: its models in use and its history read
-/// fresh. Go's `planForecast`.
+/// fresh.
 pub(super) struct Ready {
     pub name: String,
     pub history: Arc<History>,
@@ -79,7 +78,7 @@ pub(super) struct Ready {
     pub amount: tables::MlModel,
 }
 
-/// What a plan is made from. Go's `planInput`.
+/// What a plan is made from.
 #[derive(Default)]
 pub(super) struct Making {
     pub settings: Settings,
@@ -146,8 +145,7 @@ impl<'a> Progress<'a> {
     }
 }
 
-/// How model `m` ranks customers, or why it can't, for people. Go's
-/// `newPlanModel`.
+/// How model `m` ranks customers, or why it can't, for people.
 pub(super) fn ranker(m: &tables::MlModel, customs: &[Architecture]) -> Result<Ranker, String> {
     let t = models::scorable(models::lookup(&m.architecture, customs))
         .map_err(|why| format!("{} can't plan visits: {why}.", m.name))?;
@@ -165,7 +163,6 @@ pub(super) fn reader(m: &tables::MlModel) -> Result<Ranker, String> {
 }
 
 /// The number in a solution's answer: "1,200", "45%" and "$3.5" read too.
-/// Go's `number`.
 fn number(cell: &str) -> Option<f64> {
     let v = cell.trim();
     if v.is_empty() {
@@ -250,8 +247,8 @@ async fn plan_days(days: Days, progress: &Progress<'_>) -> Result<Outcome, Halt>
     .await)
 }
 
-/// Asks a model about every customer, handing each lot of answers to
-/// `take` with where it starts. Go's `askAll`.
+/// Asks a model about every customer, handing each lot of answers to `take`
+/// with where it starts.
 async fn ask_all(
     (visits, partners): (&Visits, &Partners),
     (m, ranker): (&tables::MlModel, &Ranker),
@@ -285,7 +282,6 @@ impl Visits {
         }
     }
 
-    /// Go's `makePlan`.
     pub(super) async fn make_plan(
         &self,
         job: Making,
@@ -343,8 +339,7 @@ impl Visits {
     }
 
     /// Answers every customer row with solution `sol` and puts its answer
-    /// `column` (its main one when "") in the customers' priority. Go's
-    /// `rankBySolution`.
+    /// `column` (its main one when "") in the customers' priority.
     async fn rank(
         &self,
         mut start: Start,

@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How much an action changes the outcome for a row: who buys because of
-//! the coupon rather than anyway (who-to-target, Go's
-//! internal/arch/uplift.go).
+//! How much an action changes the outcome for a row: who buys because of the
+//! coupon rather than anyway (who-to-target).
 
 use std::sync::Arc;
 

@@ -4,9 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The update calls of `SettingsService` and automatic updates:
-//! internal/api/updates.go. They are served by a server that stands alone;
-//! in front of a Go server that one updates itself.
+//! The update calls of `SettingsService` and automatic updates.
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -392,7 +390,7 @@ mod tests {
         assert!(read("nonsense").is_err() && read(r#"{"auto":"yes"}"#).is_err());
     }
 
-    /// Go's `TestUpdates` with updates turned off: nothing to check.
+    /// Nothing to check.
     #[test]
     fn updates_turned_off() {
         let upkeep = Upkeep::new(None, true, Arc::default());

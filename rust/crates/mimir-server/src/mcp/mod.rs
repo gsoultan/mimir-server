@@ -4,13 +4,12 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! AI assistants use the server's models through the Model Context
-//! Protocol, at /mcp over its Streamable HTTP transport. Claude, ChatGPT,
-//! Cursor and other MCP clients connect with a mimir API key and get tools
-//! to list the models and collections the key may use, ask a model about
-//! one row, score a whole table, and search or ask a collection of
-//! documents. Keys, per-model access and limits apply as for any other
-//! call. internal/mcp.
+//! AI assistants use the server's models through the Model Context Protocol,
+//! at /mcp over its Streamable HTTP transport. Claude, ChatGPT, Cursor and
+//! other MCP clients connect with a mimir API key and get tools to list the
+//! models and collections the key may use, ask a model about one row, score a
+//! whole table, and search or ask a collection of documents. Keys, per-model
+//! access and limits apply as for any other call.
 //!
 //! The server is stateless: every request stands alone, so it hands out no
 //! session id and opens no stream of its own (GET is refused, as the
@@ -307,7 +306,7 @@ fn empty() -> Body {
     Body::Whole(Vec::new())
 }
 
-/// A few words of plain text, as Go's `http.Error` sends them.
+/// A few words of plain text.
 fn plain(status: StatusCode, words: &str) -> Reply {
     let body = Body::Whole(format!("{words}\n").into_bytes());
     Reply::new(status, "text/plain; charset=utf-8", body)
@@ -319,6 +318,7 @@ fn said(status: StatusCode, answer: &impl Serialize) -> Reply {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

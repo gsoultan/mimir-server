@@ -4,10 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How large a request message each service reads: the `ReadMaxBytes` the
-//! Go server gives each handler in internal/server/server.go. A call served
-//! here takes what the same call takes there, so an upload that works
-//! against the Go server works against this one.
+//! How large a request message each service reads. They are what the versions before 0.8 took, so an upload that worked still does.
 //!
 //! One set of gRPC routes has one limit, so the services are split over
 //! four: [`Split`] sends each request to the set that serves its service.
@@ -15,17 +12,17 @@
 use kinetio_http::stream::{BodyReader, ResponseWriter};
 use kinetio_http::{Request, Response, Service};
 
-/// Most services: Go's `maxPredictBytes`.
+/// Most services.
 pub const SMALL: usize = 16 << 20;
 
 /// The services that take uploads: Go's `maxModelBytes` (and the model
 /// upload limit, `--max-model-mb`, at its default).
 pub const LARGE: usize = 256 << 20;
 
-/// Documents: Go's `api.MaxDocumentBytes + maxPredictBytes`.
+/// Documents.
 pub const DOCUMENTS: usize = (64 << 20) + SMALL;
 
-/// Recordings and photos: Go's `maxMediaBytes`.
+/// Recordings and photos.
 pub const MEDIA: usize = 128 << 20;
 
 /// The services Go reads [`LARGE`] messages for, of those served here.

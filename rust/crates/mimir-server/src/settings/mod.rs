@@ -4,13 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The server's settings kept in the database: alerts, how long history
-//! is kept, the ways to sign in and the company's days off, read and
-//! written as internal/api's settings.go, signin.go and companydaysoff.go
-//! and internal/alert keep them, first-run setup's questions, and what the
-//! server says about itself: its version, its updates and its database.
-//! What one process keeps in its memory (the updater, the size of its
-//! queues) is served only by a server that stands alone.
+//! The server's settings kept in the database.
 
 pub mod about;
 pub mod company;
@@ -21,21 +15,21 @@ pub mod signin;
 pub mod store;
 pub mod updates;
 
-/// A list of days off as internal/forecast's `ReadDaysOff` reads it.
+/// A list of days off.
 pub use mimir_visits::daysoff;
 
 use serde_json::Value;
 
 use gojson::{Obj, Read};
 
-/// Settings keys, as Go names them.
+/// Settings keys.
 pub const KEY_EMAIL: &str = "alerts.email";
 pub const KEY_TELEGRAM: &str = "alerts.telegram";
 pub const KEY_RETENTION: &str = "retention";
 pub const KEY_SIGN_IN: &str = "signin.providers";
 pub const KEY_COMPANY_DAYS_OFF: &str = "company.days_off";
 
-/// How to send mail: internal/alert's `Email`.
+/// How to send mail.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Email {
     pub enabled: bool,
@@ -75,7 +69,7 @@ impl Email {
     }
 }
 
-/// How to message a chat through a bot: internal/alert's `Telegram`.
+/// How to message a chat through a bot.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Telegram {
     pub enabled: bool,
@@ -102,15 +96,14 @@ impl Telegram {
     }
 }
 
-/// How long history is kept, in days; 0 audit days is forever. Go's
-/// `Retention`.
+/// How long history is kept, in days; 0 audit days is forever.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Retention {
     pub audit_days: i64,
     pub delivery_days: i64,
 }
 
-/// What applies until an admin changes it: Go's `DefaultRetention`.
+/// What applies until an admin changes it.
 pub const DEFAULT_RETENTION: Retention = Retention {
     audit_days: 365,
     delivery_days: 30,
@@ -134,7 +127,7 @@ impl Retention {
             .end()
     }
 
-    /// Go's `CheckRetention`: the days, or why they are out of range.
+    /// The days, or why they are out of range.
     pub fn check(audit_days: i64, delivery_days: i64) -> Result<Retention, &'static str> {
         if !(0..=3650).contains(&audit_days) || !(1..=3650).contains(&delivery_days) {
             return Err("Keep audit events for 0 (forever) to 3650 days, and deliveries for 1 to 3650 days.");
@@ -146,13 +139,12 @@ impl Retention {
     }
 }
 
-/// The kinds of sign-in provider: internal/sso's `Kind`, the values of
-/// `SignInKind`.
+/// The kinds of sign-in provider.
 pub const GOOGLE: i64 = 1;
 pub const GITHUB: i64 = 2;
 pub const OIDC: i64 = 3;
 
-/// One way to sign in, as an owner set it up: internal/sso's `Provider`.
+/// One way to sign in, as an owner set it up.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Provider {
     pub id: String,
@@ -167,7 +159,7 @@ pub struct Provider {
     pub rules: Vec<Rule>,
 }
 
-/// Gives someone new an account in a team: internal/sso's `Rule`.
+/// Gives someone new an account in a team.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rule {
     pub domain: String,
@@ -214,7 +206,7 @@ impl Provider {
             .end()
     }
 
-    /// Who vouches for the provider's people: Go's `IssuerURL`.
+    /// Who vouches for the provider's people.
     pub fn issuer_url(&self) -> String {
         match self.kind {
             GOOGLE => "https://accounts.google.com".into(),
@@ -245,13 +237,13 @@ impl Rule {
     }
 }
 
-/// The providers as Go's `json.Marshal([]sso.Provider)` writes them.
+/// The providers.
 pub fn providers_json(ps: &[Provider]) -> String {
     let items: Vec<String> = ps.iter().map(Provider::to_json).collect();
     format!("[{}]", items.join(","))
 }
 
-/// The providers a stored setting holds; `null` is none, as in Go.
+/// The providers a stored setting holds; `null` is none.
 pub fn providers_from_json(v: &Value) -> Result<Vec<Provider>, String> {
     match v {
         Value::Null => Ok(Vec::new()),
@@ -260,7 +252,7 @@ pub fn providers_from_json(v: &Value) -> Result<Vec<Provider>, String> {
     }
 }
 
-/// Where the company's days off come from: Go's `companyDaysOff`.
+/// Where the company's days off come from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CompanyDaysOff {
     pub source: String,
@@ -305,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn alerts_are_written_as_go_writes_them() {
+    fn alerts_are_written() {
         let e = Email {
             enabled: true,
             host: "smtp.example.com".into(),
@@ -351,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn providers_are_written_as_go_writes_them() {
+    fn providers_are_written() {
         let p = Provider {
             id: "okta".into(),
             kind: OIDC,
@@ -377,7 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn days_off_setting_is_written_as_go_writes_it() {
+    fn days_off_setting_is_written() {
         assert_eq!(CompanyDaysOff::default().to_json(), "{}");
         let c = CompanyDaysOff {
             source: "query".into(),

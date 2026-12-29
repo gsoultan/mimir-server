@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How a finished run's model did on the examples kept aside, as the
-//! database keeps it and the web app shows it (Go's `store.Report`).
+//! How a finished run's model did on the examples kept aside, as the database
+//! keeps it and the web app shows it.
 
 use std::collections::BTreeMap;
 
@@ -558,7 +558,7 @@ impl Report {
         json::write(self)
     }
 
-    /// A stored report; None when there is none (Go's `reportOf`).
+    /// A stored report; None when there is none.
     pub fn from_json(b: &str) -> Option<Report> {
         serde_json::from_str(b)
             .ok()
@@ -588,7 +588,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_report_is_written_as_go_writes_it() {
+    fn a_report_is_written() {
         let r = Report {
             kind: "class".into(),
             examples: 40,

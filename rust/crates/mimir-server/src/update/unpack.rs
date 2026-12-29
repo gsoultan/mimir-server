@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Taking the program out of a downloaded release and trying it: the end
-//! of internal/update/updater.go. All of it blocks, so it runs off the
-//! cores.
+//! Taking the program out of a downloaded release and trying it. All of it
+//! blocks, so it runs off the cores.
 
 use std::fs::File;
 use std::io::{self, Read as _, Seek as _, SeekFrom};

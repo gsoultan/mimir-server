@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Teaching a neural network, a batch at a time (Go's fit.go).
+//! Teaching a neural network, a batch at a time.
 
 use std::fs;
 use std::ops::ControlFlow;

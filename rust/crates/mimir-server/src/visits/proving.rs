@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `GetVisitForecastProof`: how a forecast did on the latest weeks, which
-//! its models never learned from, and which columns it leans on, as
-//! internal/api's visitproof.go works it out. The answer is kept with the
-//! forecast until its models change or someone asks again.
+//! `GetVisitForecastProof`: how a forecast did on the latest weeks, which its
+//! models never learned from, and which columns it leans on. The answer is
+//! kept with the forecast until its models change or someone asks again.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,8 +32,7 @@ use crate::accounts::service::timestamp;
 use crate::auth::internal;
 use crate::files;
 
-/// Go's `maxLeanRows`: the most rows shuffled for each column, so a check
-/// stays quick.
+/// The most rows shuffled for each column, so a check stays quick.
 const MAX_LEAN_ROWS: usize = 1500;
 
 /// How far a forecast's ranking falls when columns are shuffled between
@@ -185,7 +183,7 @@ fn i32_of(n: i64) -> i32 {
     i32::try_from(n).unwrap_or(i32::MAX)
 }
 
-/// Go's `proofProto`: a kept proof as people see it.
+/// A kept proof as people see it.
 fn proof_proto(p: &Value) -> pb::VisitForecastProof {
     let list = |k: &str| p[k].as_array().map_or(&[][..], Vec::as_slice);
     let mut out = pb::VisitForecastProof {
@@ -273,7 +271,6 @@ fn teaching_proto(t: &Value) -> pb::VisitForecastTeaching {
 }
 
 impl Visits {
-    /// Go's `GetVisitForecastProof`.
     pub(super) async fn get_visit_forecast_proof(
         &self,
         ctx: Ctx,
@@ -319,7 +316,7 @@ impl Visits {
     }
 }
 
-/// Go's `prove`: the forecast's models asked about the latest weeks.
+/// The forecast's models asked about the latest weeks.
 async fn prove_ready(
     (partners, db): (&Partners, &AsyncPgDb),
     ready: Ready,

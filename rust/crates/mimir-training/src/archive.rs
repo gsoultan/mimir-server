@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! An uploaded ZIP: photos or sounds sorted into one folder per answer, or
-//! a data.csv with the photos it names (Go's archive.go).
+//! An uploaded ZIP: photos or sounds sorted into one folder per answer, or a
+//! data.csv with the photos it names.
 
 use std::collections::BTreeMap;
 

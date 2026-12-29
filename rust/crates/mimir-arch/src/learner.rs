@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Teaching a model from a whole table at once, as trees and straight
-//! lines learn (Go's `arch.Learner`), rather than a network step by step.
+//! Teaching a model from a whole table at once, as trees and straight lines
+//! learn, rather than a network step by step.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -65,7 +65,7 @@ impl Watch for Stage<'_> {
     }
 }
 
-/// What a table model answers (Go's `tabular.Task`).
+/// What a table model answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Task {
     /// A number.
@@ -84,7 +84,7 @@ impl Task {
     }
 }
 
-/// Rows of numbers and their answers (Go's `tabular.Data`).
+/// Rows of numbers and their answers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Data {
     /// The rows end to end, `features` numbers each; NaN is missing.
@@ -119,8 +119,8 @@ impl Data {
         out
     }
 
-    /// Parts the rows at random into those to learn from and the share
-    /// kept aside, the same way for the same seed (Go's `Split`).
+    /// Parts the rows at random into those to learn from and the share kept
+    /// aside, the same way for the same seed.
     pub fn split(&self, aside: f64, seed: u64) -> (Data, Data) {
         let n = self.rows();
         let perm = Rand::new(Pcg::new(seed, 0x73_706c_6974)).perm(n);
@@ -158,7 +158,7 @@ pub fn matrix(x: &[f32], width: usize) -> Result<Matrix> {
     )?)
 }
 
-/// What a learner knows of a table beyond its numbers (Go's `Inputs`).
+/// What a learner knows of a table beyond its numbers.
 #[derive(Clone, Default)]
 pub struct Inputs<'a> {
     /// The columns the numbers come from; empty when unknown.
@@ -181,8 +181,7 @@ pub struct DayOff {
     pub name: String,
 }
 
-/// A table as text, for a learner that reads the cells themselves (Go's
-/// `Cells`).
+/// A table as text, for a learner that reads the cells themselves.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cells {
     pub header: Vec<String>,
@@ -259,7 +258,7 @@ impl Cells {
 /// shape noted.
 pub type Made = Tensors;
 
-/// What fitting a table's cells, or photos, made (Go's `Learned`).
+/// What fitting a table's cells, or photos, made.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Learned {
     /// The model's weights, with its shape noted.

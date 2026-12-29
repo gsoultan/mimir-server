@@ -270,7 +270,6 @@ mod tests {
         Settings::read(&with(set), WHO).unwrap()
     }
 
-    /// internal/obs/trace_test.go's `TestTracingOff`.
     #[test]
     fn it_is_off_until_a_collector_is_named() {
         let off = with(&[("OTEL_EXPORTER_OTLP_ENDPOINT", "")]);
@@ -324,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn addresses_are_put_together_as_go_does() {
+    fn addresses_are_put_together() {
         let of = |set: &[(&str, &str)]| url(&with(set));
         for (given, made) in [
             ("https://c.example", "https://c.example/v1/traces"),

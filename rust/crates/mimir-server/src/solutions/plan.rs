@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A solution's steps made ready for a list: Go's `planSolution`
-//! (solutionrun.go): the columns each step adds, what answers each
-//! question, which column is the answer, and why the steps can't be
-//! planned, worded as Go words it. `answer.rs` works a plan for rows.
+//! A solution's steps made ready for a list: the columns each step adds, what
+//! answers each question, which column is the answer, and why the steps can't
+//! be planned. `answer.rs` works a plan for rows.
 //!
 //! Planning reads solutions, models, forecasts and lists. They are read
 //! beforehand where they can be (`Source`); one that wasn't stops the
@@ -35,11 +34,8 @@ use crate::scorings::models::{self as models, CLASS, DETAILS, RANKED, SEVERAL};
 use crate::text::go_quote;
 use crate::visits::asking::{ForecastAsker, ReadyForecast};
 
-/// Go's `maxSolutionDepth`.
 pub const MAX_DEPTH: usize = 3;
-/// Go's `maxNestedAsks`.
 pub const MAX_NESTED_ASKS: usize = 10_000;
-/// Go's `colProblem`, `colAnswer`, `colConfidence` and `colSuggestions`.
 pub const COL_PROBLEM: &str = "problem";
 const COL_ANSWER: &str = "predicted";
 const COL_CONFIDENCE: &str = "confidence";
@@ -71,7 +67,6 @@ fn conds(v: &Value, k: &str) -> Vec<Condition> {
         .collect()
 }
 
-/// Go's `store.SolutionQuestion`.
 #[derive(Clone, Debug, Default)]
 pub struct Question {
     pub model_id: String,
@@ -93,7 +88,6 @@ impl Question {
             .map(|(_, v)| v.as_str())
     }
 
-    /// Go's `cmpOr(q.Matches[c], c)`.
     fn or_match<'a>(&'a self, c: &'a str) -> &'a str {
         match self.matched(c) {
             Some(v) if !v.is_empty() => v,
@@ -102,7 +96,6 @@ impl Question {
     }
 }
 
-/// Go's `store.SolutionJoin`.
 #[derive(Clone, Debug, Default)]
 pub struct Join {
     pub list: String,
@@ -113,7 +106,6 @@ pub struct Join {
     pub none: String,
 }
 
-/// Go's `store.SolutionRule`.
 #[derive(Clone, Debug, Default)]
 pub struct Rule {
     pub label: String,
@@ -126,7 +118,7 @@ pub struct Rule {
 }
 
 impl Rule {
-    /// Go's `Conditions`: the rule's conditions, its old single one too.
+    /// The rule's conditions, its old single one too.
     pub(super) fn conditions(&self) -> Vec<Condition> {
         if !self.when.is_empty() || self.column.is_empty() {
             return self.when.clone();
@@ -140,7 +132,6 @@ impl Rule {
     }
 }
 
-/// Go's `store.SolutionCombine`.
 #[derive(Clone, Debug, Default)]
 pub struct Combine {
     pub kind: String,
@@ -154,7 +145,6 @@ pub struct Combine {
     pub r#match: String,
 }
 
-/// Go's `store.SolutionList`.
 #[derive(Clone, Debug, Default)]
 pub struct ListRef {
     pub name: String,
@@ -303,8 +293,8 @@ pub struct Source {
     /// The lists of each solution, by its id, or why they can't be read;
     /// those of the one being run or tried are what it was given.
     pub lists: HashMap<String, Result<Arc<Lists>, String>>,
-    /// Go's `reached`: how many questions per row asking a solution comes
-    /// to, all levels down, by its id.
+    /// How many questions per row asking a solution comes to, all levels down,
+    /// by its id.
     reached: RefCell<HashMap<String, usize>>,
 }
 
@@ -347,7 +337,6 @@ impl Source {
         })
     }
 
-    /// Go's `nestedAsks`.
     fn nested_asks(&self, st: &Steps, depth: usize) -> Result<usize, Stop> {
         let mut n = 0usize;
         for q in &st.questions {
@@ -374,7 +363,7 @@ impl Source {
     }
 }
 
-/// Go's `askedBy`: the columns forecast fc is asked by.
+/// The columns forecast fc is asked by.
 pub fn asked_by(fc: &tables::VisitForecast) -> Vec<String> {
     if crate::visits::service::from_history(fc) {
         return crate::visits::history::Spec::of(&fc.spec).normal().who();
@@ -382,7 +371,7 @@ pub fn asked_by(fc: &tables::VisitForecast) -> Vec<String> {
     vec![COL_CUSTOMER.to_owned()]
 }
 
-/// Go's `unique`: name, or name_2, name_3... when columns has it.
+/// Name, or name_2, name_3... when columns has it.
 pub fn unique(columns: &[String], name: &str) -> String {
     if !columns.iter().any(|c| c == name) {
         return name.to_owned();
@@ -393,7 +382,7 @@ pub fn unique(columns: &[String], name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Go's `normal`: lower-case letters and digits only.
+/// Lower-case letters and digits only.
 pub fn normal(name: &str) -> String {
     go_lower(name)
         .chars()
@@ -401,7 +390,7 @@ pub fn normal(name: &str) -> String {
         .collect()
 }
 
-/// Go's `suggest`: the list column most likely to hold column want.
+/// The list column most likely to hold column want.
 pub fn suggest(header: &[String], want: &str) -> String {
     let w = normal(want);
     if w.is_empty() {
@@ -420,7 +409,7 @@ pub fn suggest(header: &[String], want: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A solution's steps made ready for a list: Go's `solutionPlan`.
+/// A solution's steps made ready for a list.
 pub struct Plan {
     /// How many of `columns` are the list's own.
     pub header: usize,
@@ -473,8 +462,8 @@ impl Plan {
     }
 
     /// The columns of the list every question asks about by, such as
-    /// customer_id for models from a history; none when one reads more of
-    /// the row, or they ask by different ones. Go's `askedIDs`.
+    /// customer_id for models from a history; none when one reads more of the
+    /// row, or they ask by different ones.
     pub fn asked_ids(&self) -> &[usize] {
         let mut ids: &[usize] = &[];
         for (i, q) in self.questions.iter().enumerate() {
@@ -494,7 +483,6 @@ impl Plan {
 
     /// The columns of the list every answer depends on alone; none when an
     /// answer reads more of the row or only some rows are asked about.
-    /// Go's `idOnly`.
     pub fn id_only(&self) -> &[usize] {
         if self.questions.iter().any(|q| q.only.is_some()) {
             return &[];
@@ -503,7 +491,7 @@ impl Plan {
     }
 }
 
-/// Go's `answerColumns`: what model m's answer fills, the answer first.
+/// What model m's answer fills, the answer first.
 pub fn answer_columns(t: &Architecture, m: &tables::MlModel) -> Vec<String> {
     let mut added = vec![COL_ANSWER.to_owned()];
     match t.answers.as_str() {
@@ -515,7 +503,6 @@ pub fn answer_columns(t: &Architecture, m: &tables::MlModel) -> Vec<String> {
     added
 }
 
-/// Go's `mainColumn`.
 fn main_column(st: &Steps, added: &[String]) -> String {
     if !st.main.is_empty() {
         if let Some(c) = added.iter().find(|c| eq_fold(c, &st.main)) {
@@ -530,20 +517,17 @@ fn main_column(st: &Steps, added: &[String]) -> String {
     added.first().cloned().unwrap_or_default()
 }
 
-/// Go's `listKey`.
 pub fn list_key(name: &str) -> String {
     go_lower(name.trim())
 }
 
-/// Go's `wordColumns`.
 fn word_column(c: &str) -> bool {
     c == "why" || c == COL_SUGGESTIONS
 }
 
 impl Source {
-    /// Go's `planSolution`: steps made ready for a list with header;
-    /// depth is how deep it is (1 for a solution itself) and path the
-    /// solutions above it.
+    /// Steps made ready for a list with header; depth is how deep it is (1 for
+    /// a solution itself) and path the solutions above it.
     pub fn plan(
         &self,
         header: &[String],
@@ -692,8 +676,7 @@ impl Source {
         Ok((Asker::Model(a), added))
     }
 
-    /// Go's `solutionAsker`: another solution's answers, its main answer
-    /// first.
+    /// Another solution's answers, its main answer first.
     fn solution_asker(
         &self,
         q: &Question,
@@ -756,8 +739,8 @@ impl Source {
         Ok((Asker::Solution(Box::new(Nested { plan: sp, order })), names))
     }
 
-    /// Go's `needs`: the list columns steps read, in the order first read,
-    /// mapped through each question's matches.
+    /// The list columns steps read, in the order first read, mapped through
+    /// each question's matches.
     pub fn needs(&self, st: &Steps, depth: usize) -> Result<Vec<String>, Stop> {
         let mut out: Vec<String> = Vec::new();
         let mut made: Vec<String> = Vec::new();
@@ -831,7 +814,7 @@ impl Source {
         Ok(out)
     }
 
-    /// Go's `asks`: whether steps ask solution id, directly or deeper.
+    /// Whether steps ask solution id, directly or deeper.
     pub fn asks(&self, st: &Steps, id: &str, depth: usize) -> Result<bool, Stop> {
         if depth > MAX_DEPTH + 1 {
             return Ok(false);
@@ -852,8 +835,8 @@ impl Source {
         Ok(false)
     }
 
-    /// Go's `solutionAdds`: the columns solution sol adds as a question,
-    /// after its main answer; none when it can't be planned.
+    /// The columns solution sol adds as a question, after its main answer;
+    /// none when it can't be planned.
     fn solution_adds(&self, sol: &Sol) -> Result<Vec<String>, Stop> {
         let needs = self.needs(&sol.steps, 1)?;
         let sp = match self.plan(&needs, &sol.steps, 2, std::slice::from_ref(&sol.id)) {
@@ -868,8 +851,8 @@ impl Source {
             .collect())
     }
 
-    /// Go's `fitOfSolution`: how solution sol fits a list with header, as
-    /// a question of solution parent ("" for a new one).
+    /// How solution sol fits a list with header, as a question of solution
+    /// parent ("" for a new one).
     pub fn fit_of_solution(
         &self,
         sol: &Sol,
@@ -899,7 +882,6 @@ impl Source {
     }
 }
 
-/// Go's `fitOfColumns`.
 fn fit_of_columns(f: &mut pb::ModelFit, reads: Vec<String>, header: &[String]) {
     for n in &reads {
         if header.contains(n) {
@@ -912,7 +894,7 @@ fn fit_of_columns(f: &mut pb::ModelFit, reads: Vec<String>, header: &[String]) {
     f.reads = reads;
 }
 
-/// Go's `fitOf`: how model m fits a list with header.
+/// How model m fits a list with header.
 pub fn fit_of(m: &tables::MlModel, header: &[String], customs: &[Architecture]) -> pb::ModelFit {
     let mut f = pb::ModelFit {
         kind: "model".into(),
@@ -945,7 +927,7 @@ pub fn fit_of(m: &tables::MlModel, header: &[String], customs: &[Architecture]) 
     f
 }
 
-/// Go's `fitOfForecast`: how order forecast fc, settled, fits a list.
+/// How order forecast fc, settled, fits a list.
 pub fn fit_of_forecast(fc: &tables::VisitForecast, header: &[String]) -> pb::ModelFit {
     let single = !fc.question.is_empty();
     let mut f = pb::ModelFit {
@@ -1040,7 +1022,7 @@ mod tests {
     }
 
     #[test]
-    fn plans_as_go_plans() {
+    fn plans() {
         let mut src = Source::default();
         src.models.insert(
             "m".into(),
@@ -1119,7 +1101,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_as_go_refuses() {
+    fn refuses() {
         let mut src = Source::default();
         src.models.insert(
             "m".into(),

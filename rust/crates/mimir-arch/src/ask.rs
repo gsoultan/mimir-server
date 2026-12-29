@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! From a question's fields to the numbers a model reads (Go's
-//! internal/ask), as its examples were.
+//! From a question's fields to the numbers a model reads, as its examples
+//! were.
 
 use std::collections::HashMap;
 

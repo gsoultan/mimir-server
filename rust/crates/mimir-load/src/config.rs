@@ -131,7 +131,7 @@ pub fn truth(v: &str) -> Option<bool> {
     }
 }
 
-/// Reads a time as Go writes one, such as 1m30s or 1.5h.
+/// Reads a time, such as 1m30s or 1.5h.
 fn duration(mut v: &str) -> Option<Duration> {
     if v == "0" {
         return Some(Duration::ZERO);
@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn flags_are_read_as_the_go_program_read_them() {
+    fn flags_are_read() {
         let c = read(&[]).unwrap().unwrap();
         assert_eq!((&*c.setup_token, c.teams), ("from env", 4));
         let c = read(&[

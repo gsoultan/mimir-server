@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What the server calls outside itself: webhooks, storage, web APIs, mail
-//! and chat. One client for all of them, on kinetio, with a bound on every
-//! wait and internal/netguard's rule: an address is judged after its name
-//! is resolved, right before it is dialled, so a name can't point a
+//! What the server calls outside itself: webhooks, storage, web APIs, mail and
+//! chat. One client for all of them, on kinetio: an address is judged after
+//! its name is resolved, right before it is dialled, so a name can't point a
 //! connection somewhere it was refused.
 
 pub mod http;
@@ -28,8 +27,7 @@ pub use crate::webhooks::internal;
 const LEAST_DIAL: Duration = Duration::from_secs(2);
 
 /// Whether `ip` is where a cloud serves instance metadata, or link-local,
-/// where no storage or database a person means lives: Go's
-/// `netguard.Metadata`.
+/// where no storage or database a person means lives.
 pub fn metadata(ip: IpAddr) -> bool {
     let ip = ip.to_canonical();
     match ip {
@@ -269,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn errors_read_as_go_writes_them() {
+    fn errors_read() {
         let refused = io::Error::from_raw_os_error(111);
         let to = "127.0.0.1:9".parse().unwrap();
         assert_eq!(

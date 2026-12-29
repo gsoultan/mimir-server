@@ -10,7 +10,7 @@ use mimir_arch::answer::{softmax, top, top_with};
 
 pub use mimir_arch::answer::{found, Cutoff, Found, Guess};
 
-/// A model's answer for one input (Go's `runtime.Result`).
+/// A model's answer for one input.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Answer {
     /// The raw output, one value per label.

@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Teaching order forecasts and models from a history: their examples
-//! made into datasets and a training run started on each, when someone
-//! asks (`TeachVisitForecast`) or when one is due to learn again. Go's
-//! `teachForecast`, `teachHistory` and `teachDueForecasts`.
+//! Teaching order forecasts and models from a history: their examples made
+//! into datasets and a training run started on each, when someone asks
+//! (`TeachVisitForecast`) or when one is due to learn again.
 
 use crate::log;
 use chrono::Utc;
@@ -39,11 +38,11 @@ use crate::datasets::table::{parse_table, Described};
 use crate::files;
 use crate::training::calls::Training;
 
-/// Go's `fromOrdersTaught`: describes a model taught from orders alone.
+/// Describes a model taught from orders alone.
 const FROM_ORDERS_TAUGHT: &str = "Taught from orders; a solution asks it by customer_id.";
-/// Go's `historyTaught`: describes a model taught from a history.
+/// Describes a model taught from a history.
 pub(super) const HISTORY_TAUGHT: &str = "Taught from a history; a solution asks it by id.";
-/// Go's `QuestionChance`: whether they order. The other is how much.
+/// Whether they order. The other is how much.
 pub(super) const QUESTION_CHANCE: &str = "chance";
 pub(super) const QUESTION_AMOUNT: &str = "amount";
 
@@ -143,9 +142,9 @@ fn from_orders(h: &History, today: i64, (chance, amount): (bool, bool)) -> Taugh
     }
 }
 
-/// Go's `describeExamples`: the examples of a history read into what a
-/// dataset says of them, with the columns the model must not learn from
-/// marked as ids. The error is in Go's words, its code first.
+/// The examples of a history read into what a dataset says of them, with the
+/// columns the model must not learn from marked as ids. The error is in Go's
+/// words, its code first.
 pub(super) fn describe_examples(csv: &[u8], spec: &Spec) -> std::result::Result<Described, String> {
     parse_table(csv, &spec.answer_column(), &spec.kinds(), &spec.known())
         .map(|t| t.describe())
@@ -235,8 +234,7 @@ impl Visits {
         )
     }
 
-    /// Go's `TeachVisitForecast`: the examples made again from the newest
-    /// rows, and learned.
+    /// The examples made again from the newest rows, and learned.
     pub(super) async fn teach_visit_forecast(
         &self,
         ctx: Ctx,
@@ -263,9 +261,9 @@ impl Visits {
         })
     }
 
-    /// Go's `teachForecast`: makes the tables of examples from `h` and
-    /// starts a run on each. A history that can't be taught is written
-    /// down on the forecast, and is an error for people.
+    /// Makes the tables of examples from `h` and starts a run on each. A
+    /// history that can't be taught is written down on the forecast, and is an
+    /// error for people.
     pub(super) async fn teach_forecast(
         &self,
         db: &AsyncPgDb,
@@ -376,9 +374,8 @@ impl Visits {
             .ok_or_else(|| internal("get visit forecast", "gone"))
     }
 
-    /// Go's `teachHistory`: the examples go into the model's own dataset,
-    /// and a run learns from a version of it, which stays as it is when
-    /// the dataset is built again.
+    /// The examples go into the model's own dataset, and a run learns from a
+    /// version of it, which stays as it is when the dataset is built again.
     pub(super) async fn teach_history(
         &self,
         db: &AsyncPgDb,
@@ -426,9 +423,9 @@ impl Visits {
             .await
     }
 
-    /// Go's `modelHistory`: a model from a history's records, kept from
-    /// the upload or read again by their queries, and what they show; or
-    /// why they can't be read, for people.
+    /// A model from a history's records, kept from the upload or read again by
+    /// their queries, and what they show; or why they can't be read, for
+    /// people.
     pub(super) async fn model_history(
         &self,
         fc: &Forecast,
@@ -493,9 +490,8 @@ impl Visits {
         Ok((logs, details))
     }
 
-    /// Go's `teachDueForecasts`: the forecasts whose time it is taught
-    /// again. Without a queue for their runs they are left for whoever has
-    /// one.
+    /// The forecasts whose time it is taught again. Without a queue for their
+    /// runs they are left for whoever has one.
     pub(super) async fn teach_due_forecasts(&self, db: &AsyncPgDb) {
         let Some(partners) = self.partners.clone() else {
             return;
@@ -553,8 +549,7 @@ fn reason<T>(
     }
 }
 
-/// Go's `whatOf`: the name of a history's table, -1 for the details, as
-/// people read it.
+/// The name of a history's table, -1 for the details, as people read it.
 fn table_name(spec: &Spec, i: i64) -> String {
     let Ok(i) = usize::try_from(i) else {
         return "details".to_owned();

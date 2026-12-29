@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What the kinds that look for things in a photo share: the photos they
-//! learn from, with a box around each thing or a mask, and learning from
-//! them a few at a time (Go's `arch.Boxed` and the loops of find.go and
-//! outline.go).
+//! What the kinds that look for things in a photo share: the photos they learn
+//! from, with a box around each thing or a mask, and learning from them a few
+//! at a time.
 
 use ferrostat::nn::{optim::Optimizer, Module as Layered};
 use ferrostat::tensor::{Tape, Var};

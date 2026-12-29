@@ -17,8 +17,7 @@
 //! - [`role`] and [`reads`] are the other end: this program as a worker.
 //!
 //! The links and the rented machines are kept in memory, so one process
-//! has to have them all: while the Go server is behind this one, it does,
-//! and none of this is served here.
+//! has to have them all: the console.
 
 pub mod builtin;
 pub mod digits;
@@ -101,8 +100,7 @@ impl Default for Options {
 /// What the rest of the server does when workers come, go or change.
 /// Called from any core, and must not wait.
 pub trait Around: Send + Sync {
-    /// Runs that wait may have something to teach them now: Go's
-    /// `KickTraining`.
+    /// Runs that wait may have something to teach them now.
     fn training(&self) {}
     /// A model may be answered for elsewhere now: a copy of it loaded here
     /// is no use any more.
@@ -311,8 +309,8 @@ fn host_of(addr: &str) -> String {
     }
 }
 
-/// The address a request came from, as the Go server writes it: an IPv4
-/// one on an IPv6 socket as plain IPv4.
+/// The address a request came from: an IPv4 one on an IPv6 socket as plain
+/// IPv4.
 fn address(peer: Option<SocketAddr>) -> String {
     let Some(peer) = peer else {
         return String::new();
@@ -363,7 +361,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_and_addresses_as_go_names_them() {
+    fn keys_and_addresses() {
         // Fingerprint([]byte("key")) in Go.
         assert_eq!(fingerprint(b"key"), "SHA256:LHDhK3oGRvkiefQn");
         assert_eq!(host_of("[::1]:80"), "::1");

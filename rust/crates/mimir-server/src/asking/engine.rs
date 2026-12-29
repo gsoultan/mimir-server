@@ -23,17 +23,16 @@ use super::model::Ready;
 use super::pullers::Pullers;
 use crate::files;
 
-/// Go's `DefaultModelCacheBytes`: how many bytes of models stay loaded.
+/// How many bytes of models stay loaded.
 pub const DEFAULT_CACHE_BYTES: u64 = 4 << 30;
-/// Go's `DefaultPredictTimeout`: how long one answer may take, loading the
-/// model included.
+/// How long one answer may take, loading the model included.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How many questions of one list wait for a model of this process at once:
 /// enough to answer them many at a time, few enough for the last of them to
 /// be in time.
 const HERE_AT_ONCE: usize = 256;
-/// How many of them workers are sent at once: Go's `scoringAsk`.
+/// How many of them workers are sent at once.
 const AWAY_AT_ONCE: usize = 16;
 
 /// What an engine is made of.
@@ -100,7 +99,7 @@ pub enum Fault {
 }
 
 impl fmt::Display for Fault {
-    /// As the Go server's `answer` says it.
+    /// What people are told.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Fault::Model(e) => e.fmt(f),

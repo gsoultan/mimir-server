@@ -46,8 +46,8 @@ pub struct RawBox {
     pub y2: f64,
 }
 
-/// What the boxes.csv in a ZIP says: the photos, the boxes in each, and
-/// the kinds of thing there are (Go's `BoxTable`).
+/// What the boxes.csv in a ZIP says: the photos, the boxes in each, and the
+/// kinds of thing there are.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoxTable {
     /// The photos named, as found in the ZIP.
@@ -136,9 +136,8 @@ impl Columns {
     }
 }
 
-/// Reads the table of boxes in a ZIP (Go's `ReadBoxes`): one row a thing,
-/// its photo, what it is, and where, by its top left corner and size or by
-/// two corners.
+/// Reads the table of boxes in a ZIP: one row a thing, its photo, what it is,
+/// and where, by its top left corner and size or by two corners.
 pub fn read_boxes(files: &dyn Files) -> Result<BoxTable> {
     let Some((name, table)) = files.table() else {
         return bad_table("the ZIP needs a boxes.csv saying where each thing is");
@@ -216,9 +215,9 @@ pub(crate) fn held(photos: usize, hold_out: f64) -> usize {
     ((photos as f64 * hold_out + 0.5) as usize).min(photos)
 }
 
-/// Reads the photos of a ZIP and their boxes, shuffled the same way for
-/// the same seed, with the hold_out share of them kept aside (Go's
-/// `loadBoxed`). It also says how many photos couldn't be read.
+/// Reads the photos of a ZIP and their boxes, shuffled the same way for the
+/// same seed, with the hold_out share of them kept aside. It also says how
+/// many photos couldn't be read.
 pub fn load(
     files: &dyn Files,
     hold_out: f64,

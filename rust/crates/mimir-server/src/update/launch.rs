@@ -4,12 +4,11 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Starting a version kept by an update in place of the installed one:
-//! internal/update/launch.go.
+//! Starting a version kept by an update in place of the installed one.
 //!
-//! The kept version and what is known of it, `current.json`, are in the
-//! data folder's `updates` folder. Both are as the Go server keeps them,
-//! since either server may find what the other left.
+//! The kept version and what is known of it, `current.json`, are in the data
+//! folder's `updates` folder. Both are, since either server may find what the
+//! other left.
 
 use std::io::{self, Read as _, Write};
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -292,7 +291,6 @@ mod tests {
         args.iter().map(|a| (*a).to_owned()).collect()
     }
 
-    /// Go's `TestDataDir`.
     #[test]
     fn the_data_folder_of_a_command_line() {
         for (line, want) in [
@@ -352,7 +350,6 @@ mod tests {
         (path, String::from_utf8(said).unwrap())
     }
 
-    /// Go's `TestLaunchSwitchesToNewerKeptVersion`.
     #[test]
     fn switches_to_a_newer_kept_version() {
         let (data, path) = keep("0.4.0");
@@ -370,7 +367,6 @@ mod tests {
         }
     }
 
-    /// Go's `TestLaunchSetsAsideAVersionThatNeverStarts`.
     #[test]
     fn sets_aside_a_version_that_never_starts() {
         let (data, path) = keep("0.4.0");
@@ -389,7 +385,6 @@ mod tests {
         assert_eq!(start(&data, "0.3.0"), (None, String::new()));
     }
 
-    /// Go's `TestLaunchIgnoresAChangedFile`.
     #[test]
     fn ignores_a_changed_file() {
         let (data, path) = keep("0.4.0");
@@ -399,7 +394,6 @@ mod tests {
         assert!(said.contains("missing or changed"), "{said}");
     }
 
-    /// Go's `TestLaunchDropsAVersionOlderThanTheInstalledOne`.
     #[test]
     fn drops_a_version_older_than_the_installed_one() {
         let (data, path) = keep("0.4.0");
@@ -407,7 +401,7 @@ mod tests {
         assert!(!path.exists());
     }
 
-    /// A manifest the Go server wrote reads the same, and one that names a
+    /// A manifest version 0.7 wrote reads the same, and one that names a
     /// path elsewhere is set aside without touching what it names.
     #[test]
     fn reads_go_s_manifest() {

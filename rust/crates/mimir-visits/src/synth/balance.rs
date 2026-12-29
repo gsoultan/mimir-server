@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Go's `Balance`: extra rows of the answers that come less often.
+//! Extra rows of the answers that come less often.
 
 use mimir_data::gorand::{Pcg, Rand};
 use std::collections::BTreeMap;
@@ -96,7 +96,7 @@ impl Rows<'_> {
     }
 }
 
-/// Go's `Float32`: [0, 1) in steps of 2^-24.
+/// [0, 1) in steps of 2^-24.
 fn float32(r: &mut Rand) -> f32 {
     let u = (r.uint64() >> 32) as u32;
     (u << 8 >> 8) as f32 / (1_u32 << 24) as f32

@@ -6,7 +6,7 @@
 
 //! What a finished run hands back: the model's file, and how it did.
 
-/// A model made as a whole file (Go's `arch.Taught`).
+/// A model made as a whole file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Taught {
     /// The model, a `.mim` file.

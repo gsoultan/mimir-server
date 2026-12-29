@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The templates teams make: internal/store's usertemplates.go, on
-//! stormbreaker's async API.
+//! The templates teams make.
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use kakarot::Error;
@@ -27,7 +26,7 @@ pub struct UserTemplate {
     pub updated: DateTime<Utc>,
     pub name: String,
     pub team_id: String,
-    /// The template itself, as Go's `templates.Template` writes it.
+    /// The template itself.
     pub body: Value,
     /// Shown only to the person who made it.
     pub private: bool,

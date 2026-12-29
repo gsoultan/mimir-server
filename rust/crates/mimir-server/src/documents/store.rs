@@ -4,9 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Collections, their documents and passages: internal/store's
-//! documents.go, on stormbreaker's async API. The files live where the Go
-//! server keeps them: `<data>/documents/<collection>/<document>`, and a
+//! Collections, their documents and passages. The files are in `<data>/documents/<collection>/<document>`, and a
 //! photo's thumbnail beside it as `<document>.jpg`.
 
 use std::path::{Path, PathBuf};
@@ -25,14 +23,14 @@ use crate::benchmarks::store::make_dir;
 use crate::datasets::fixes::write_file_atomic;
 use crate::files::aside;
 
-/// Go's `store.MaxPassages`: the most passages one collection holds.
+/// The most passages one collection holds.
 pub const MAX_PASSAGES: u64 = 50000;
 
 /// Kinds of collection.
 pub const DOCUMENTS: &str = "documents";
 pub const PHOTOS: &str = "photos";
 
-/// What a document is up to, as its row says it: Go's `JobStatus`.
+/// What a document is up to, as its row says it.
 pub const QUEUED: i32 = 1;
 pub const RUNNING: i32 = 2;
 pub const SUCCEEDED: i32 = 3;
@@ -45,28 +43,28 @@ fn db_err(what: &'static str) -> impl Fn(stormbreaker::Error) -> Error {
     move |e| internal(what, e)
 }
 
-/// Go's `store.now`: the time to the millisecond, in UTC.
+/// The time to the millisecond, in UTC.
 pub fn now() -> DateTime<Utc> {
     let t = Utc::now();
     t.duration_trunc(Duration::milliseconds(1)).unwrap_or(t)
 }
 
-/// Where a collection's files live. Go's `DocumentDir`.
+/// Where a collection's files live.
 pub fn document_dir(data: &str, collection: &str) -> PathBuf {
     Path::new(data).join("documents").join(collection)
 }
 
-/// Where a document's file lives. Go's `DocumentPath`.
+/// Where a document's file lives.
 pub fn document_path(data: &str, collection: &str, id: &str) -> PathBuf {
     document_dir(data, collection).join(id)
 }
 
-/// Where a photo's small JPG lives. Go's `ThumbnailPath`.
+/// Where a photo's small JPG lives.
 pub fn thumbnail_path(data: &str, collection: &str, id: &str) -> PathBuf {
     document_dir(data, collection).join(format!("{id}.jpg"))
 }
 
-/// A team's collections by name. Go's `ListCollections`.
+/// A team's collections by name.
 pub async fn list_collections(
     db: &AsyncPgDb,
     team: &str,
@@ -81,7 +79,7 @@ pub async fn list_collections(
         .map_err(db_err("list collections"))
 }
 
-/// One collection. Go's `GetCollection`.
+/// One collection.
 pub async fn get_collection(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Collection>, Error> {
     tables::Collection::query()
         .filter(tables::Collection::ID.eq(id.to_owned()))
@@ -90,7 +88,7 @@ pub async fn get_collection(db: &AsyncPgDb, id: &str) -> Result<Option<tables::C
         .map_err(db_err("get collection"))
 }
 
-/// Adds a collection. Go's `CreateCollection`.
+/// Adds a collection.
 pub async fn create_collection(db: &AsyncPgDb, row: &mut tables::Collection) -> Result<(), Error> {
     row.insert_async(db)
         .await
@@ -99,7 +97,7 @@ pub async fn create_collection(db: &AsyncPgDb, row: &mut tables::Collection) -> 
 }
 
 /// Changes a collection's name, models and instructions; false when it is
-/// gone. Go's `UpdateCollection`.
+/// gone.
 pub async fn update_collection(db: &AsyncPgDb, c: &tables::Collection) -> Result<bool, Error> {
     let n = tables::Collection::query()
         .filter(tables::Collection::ID.eq(c.id.clone()))
@@ -118,8 +116,7 @@ pub async fn update_collection(db: &AsyncPgDb, c: &tables::Collection) -> Result
     Ok(n > 0)
 }
 
-/// Every document of a team's, for totals per collection. Go's
-/// `TeamDocuments`.
+/// Every document of a team's, for totals per collection.
 pub async fn team_documents(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::Document>, Error> {
     tables::Document::query()
         .filter(tables::Document::TEAM_ID.eq(Some(team.to_owned())))
@@ -129,7 +126,7 @@ pub async fn team_documents(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::Do
         .map_err(db_err("team documents"))
 }
 
-/// A collection's documents, newest first. Go's `ListDocuments`.
+/// A collection's documents, newest first.
 pub async fn list_documents(
     db: &AsyncPgDb,
     collection: &str,
@@ -144,7 +141,7 @@ pub async fn list_documents(
         .map_err(db_err("list documents"))
 }
 
-/// One document. Go's `GetDocument`.
+/// One document.
 pub async fn get_document(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Document>, Error> {
     tables::Document::query()
         .filter(tables::Document::ID.eq(id.to_owned()))
@@ -153,7 +150,7 @@ pub async fn get_document(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Doc
         .map_err(db_err("get document"))
 }
 
-/// A document's passages in order. Go's `DocumentPassages`.
+/// A document's passages in order.
 pub async fn document_passages(
     db: &AsyncPgDb,
     document: &str,
@@ -167,7 +164,7 @@ pub async fn document_passages(
         .map_err(db_err("document passages"))
 }
 
-/// A team's models, newest first. Go's `store.List`.
+/// A team's models, newest first.
 pub async fn team_models(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::MlModel>, Error> {
     tables::MlModel::query()
         .filter(tables::MlModel::TEAM_ID.eq(Some(team.to_owned())))
@@ -179,7 +176,7 @@ pub async fn team_models(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::MlMod
         .map_err(db_err("list models"))
 }
 
-/// One model. Go's `store.Get`.
+/// One model.
 pub async fn get_model(db: &AsyncPgDb, id: &str) -> Result<Option<tables::MlModel>, Error> {
     tables::MlModel::query()
         .filter(tables::MlModel::ID.eq(id.to_owned()))
@@ -189,7 +186,7 @@ pub async fn get_model(db: &AsyncPgDb, id: &str) -> Result<Option<tables::MlMode
 }
 
 /// Deletes a collection with its documents, their passages and files; false
-/// when it is gone. Go's `DeleteCollection`.
+/// when it is gone.
 pub async fn delete_collection(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool, Error> {
     let n = tables::Collection::query()
         .filter(tables::Collection::ID.eq(id.to_owned()))
@@ -206,7 +203,7 @@ pub async fn delete_collection(db: &AsyncPgDb, data: &str, id: &str) -> Result<b
     Ok(true)
 }
 
-/// Keeps a document's file and queues it to be read. Go's `AddDocument`.
+/// Keeps a document's file and queues it to be read.
 pub async fn add_document(
     db: &AsyncPgDb,
     data: &str,
@@ -227,7 +224,7 @@ pub async fn add_document(
 }
 
 /// Deletes a document that isn't being read, with its passages and files;
-/// false when there is none. Go's `DeleteDocument`.
+/// false when there is none.
 pub async fn delete_document(
     db: &AsyncPgDb,
     data: &str,
@@ -261,7 +258,7 @@ fn missing_is_fine(done: std::io::Result<()>) -> std::io::Result<()> {
     }
 }
 
-/// Keeps a photo's small JPG. Go's `SaveThumbnail`.
+/// Keeps a photo's small JPG.
 pub async fn save_thumbnail(path: PathBuf, jpg: Vec<u8>) -> std::io::Result<()> {
     aside(move || write_file_atomic(&path, &jpg)).await
 }
@@ -281,8 +278,8 @@ async fn finish<T>(
     }
 }
 
-/// Takes the document queued first to be read, if there is one that no
-/// other server has taken. Go's `ClaimDocument`.
+/// Takes the document queued first to be read, if there is one that no other
+/// server has taken.
 pub async fn claim_document(db: &AsyncPgDb) -> Result<Option<tables::Document>, Error> {
     type D = tables::Document;
     let tx = db.begin().await.map_err(db_err("claim document"))?;
@@ -320,9 +317,8 @@ pub struct Read {
     pub end: f64,
 }
 
-/// Ends a document being read: with its passages, which replace any it had,
-/// or failed with why. A document deleted meanwhile is not an error. Go's
-/// `FinishDocument`.
+/// Ends a document being read: with its passages, which replace any it had, or
+/// failed with why. A document deleted meanwhile is not an error.
 pub async fn finish_document(
     db: &AsyncPgDb,
     id: &str,
@@ -390,8 +386,7 @@ async fn insert_passages(
     }
 }
 
-/// How many passages a collection's documents have. Go's
-/// `CollectionPassages`.
+/// How many passages a collection's documents have.
 pub async fn count_passages(db: &AsyncPgDb, collection: &str) -> Result<u64, Error> {
     let n = tables::Passage::query()
         .filter(tables::Passage::COLLECTION_ID.eq(collection.to_owned()))
@@ -402,8 +397,7 @@ pub async fn count_passages(db: &AsyncPgDb, collection: &str) -> Result<u64, Err
 }
 
 /// Queues again documents that read as being read: those with these ids, or
-/// all that a previous process left half read. Go's
-/// `ResetRunningDocuments`.
+/// all that a previous process left half read.
 pub async fn reset_running_documents(db: &AsyncPgDb, ids: Option<&[String]>) -> Result<(), Error> {
     type D = tables::Document;
     let mut running = D::query().filter(D::STATUS.eq(RUNNING));

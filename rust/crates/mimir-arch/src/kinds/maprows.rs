@@ -5,9 +5,8 @@
 // at the root of this repository.
 
 //! Map rows: a table's rows drawn on a map of two directions, so that rows
-//! alike fall near each other (Go's internal/arch/maprows.go). It is
-//! principal component analysis on every column, each evened out first. A
-//! new row can be put on the same map.
+//! alike fall near each other. It is principal component analysis on every
+//! column, each evened out first. A new row can be put on the same map.
 
 mod directions;
 

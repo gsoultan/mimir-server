@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Teaching mimir-server's models: from what someone uploaded to a model
-//! and its report, and the queue of jobs that asks for it (Go's
-//! internal/training).
+//! Teaching mimir-server's models: from what someone uploaded to a model and
+//! its report, and the queue of jobs that asks for it.
 //!
 //! [`fit`] does one run. A [`Task`] says what kind of model, from which
 //! [`Source`], with which [`Settings`]; it reads and splits the examples,

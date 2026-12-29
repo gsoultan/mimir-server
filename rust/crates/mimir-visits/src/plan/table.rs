@@ -37,8 +37,7 @@ pub(super) const SINCE_VISIT: &[&str] = &["days_since_last_visit"];
 pub(super) const MORE_KINDS: [&str; 3] = ["category", "type", "kind"];
 pub(super) const BRANCH: &[&str] = &["branch", "customer_branch", "area", "territory", "region"];
 
-/// Finds the first of `names` in `header`, ignoring case. Go's
-/// `columnIndex`.
+/// Finds the first of `names` in `header`, ignoring case.
 pub fn column(header: &[String], names: &[&str]) -> Option<usize> {
     crate::daysoff::column_index(header, names)
 }
@@ -55,7 +54,7 @@ pub struct Table {
 }
 
 impl Table {
-    /// Reads a CSV with a header row. Go's `readTable`.
+    /// Reads a CSV with a header row.
     pub fn read(b: &[u8]) -> Result<Table, String> {
         let tidied;
         let b = if b.is_empty() {
@@ -112,8 +111,7 @@ impl Table {
         self.text.get(start..*self.ends.get(at)?)
     }
 
-    /// A cell without the space around it; "" when it isn't there. Go's
-    /// `cell`.
+    /// A cell without the space around it; "" when it isn't there.
     pub fn cell(&self, row: usize, col: Option<usize>) -> &str {
         col.and_then(|c| self.raw(row, c)).map_or("", str::trim)
     }
@@ -126,12 +124,11 @@ impl Table {
     }
 }
 
-/// Go's `cleanHeader`.
 fn clean_header(h: &str) -> String {
     h.strip_prefix('\u{feff}').unwrap_or(h).trim().to_owned()
 }
 
-/// How many rows a CSV has under its header. Go's `countRows`.
+/// How many rows a CSV has under its header.
 pub fn count_rows(b: &[u8]) -> usize {
     let mut r = Reader::new(b);
     r.lazy_quotes = true;
@@ -161,7 +158,7 @@ pub(super) fn atoi(s: &str) -> Result<i64, i64> {
     })
 }
 
-/// Reads minutes after midnight, as a number or HH:MM. Go's `minuteOf`.
+/// Reads minutes after midnight, as a number or HH:MM.
 pub(super) fn minute_of(s: &str) -> Option<i64> {
     if s.is_empty() {
         return None;
@@ -175,7 +172,6 @@ pub(super) fn minute_of(s: &str) -> Option<i64> {
     (0.0..=24.0 * 60.0).contains(&f).then_some(f as i64)
 }
 
-/// Go's `yes`.
 pub(super) fn yes(s: &str) -> bool {
     matches!(
         crate::forecast::go_lower(s.trim()).as_str(),
@@ -183,13 +179,13 @@ pub(super) fn yes(s: &str) -> bool {
     )
 }
 
-/// Whether `lat`, `lon` is a place; 0, 0 is read as none. Go's `onEarth`.
+/// Whether `lat`, `lon` is a place; 0, 0 is read as none.
 pub(super) fn on_earth(lat: f64, lon: f64) -> bool {
     (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) && !(lat == 0.0 && lon == 0.0)
 }
 
-/// Reads an amount such as 35000000 or 35,000,000; 0 when it is blank,
-/// bad or below 0. Go's `money`.
+/// Reads an amount such as 35000000 or 35,000,000; 0 when it is blank, bad or
+/// below 0.
 pub(super) fn money(s: &str) -> f64 {
     let v = if s.contains(',') {
         go_parse_float(&s.replace(',', ""))
@@ -240,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn cells_read_as_go_reads_them() {
+    fn cells_read() {
         assert_eq!(minute_of("08:30"), Some(510));
         assert_eq!(minute_of("8:5"), Some(485));
         assert_eq!(minute_of("08:30:59"), Some(510));

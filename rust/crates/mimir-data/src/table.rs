@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A table of examples read as the Go server reads it: Go's
-//! `training.ParseTable` and `Table.Describe`, with package leak, which
-//! tells a number column that gives the answer away.
+//! A table of examples: with package leak, which tells a number column that
+//! gives the answer away.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -20,9 +19,7 @@ pub const MAX_ROWS: usize = 1_000_000;
 pub const MAX_FEATURES: usize = 1000;
 pub const MAX_CLASSES: usize = 1000;
 pub const MIN_ROWS: usize = 10;
-/// Go's `MaxTableBytes`.
 pub const MAX_TABLE_BYTES: usize = 64 << 20;
-/// Go's `MaxDistinct`.
 pub const MAX_DISTINCT: usize = 1001;
 const MIN_BLANK: usize = 5;
 const LEAK_ROWS: usize = 50_000;
@@ -34,7 +31,7 @@ static TIME_WORDS: LazyLock<Option<regex::Regex>> = LazyLock::new(|| {
     .ok()
 });
 
-/// How full and readable one input column is: Go's `training.Profile`.
+/// How full and readable one input column is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Profile {
     pub empty: usize,
@@ -44,7 +41,7 @@ pub struct Profile {
     pub tells_answer: bool,
 }
 
-/// A parsed table: Go's `training.Table`.
+/// A parsed table.
 #[derive(Debug, Default)]
 pub struct Table {
     pub header: Vec<String>,
@@ -69,7 +66,7 @@ pub struct Table {
     pub date_picked: String,
 }
 
-/// What a dataset row says about a parsed table: Go's `Describe`.
+/// What a dataset row says about a parsed table.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Described {
     pub rows: i64,
@@ -83,7 +80,6 @@ pub struct Described {
 }
 
 impl Table {
-    /// Go's `Describe`.
     pub fn describe(&self) -> Described {
         let n = i64::try_from(self.features.len()).unwrap_or(0);
         let input_shape = if schema::photo_column(&self.columns).is_some() {
@@ -103,8 +99,8 @@ impl Table {
         }
     }
 
-    /// Go's `pickDate`: the input column that says when each row
-    /// happened, and the ones a person may pick from.
+    /// The input column that says when each row happened, and the ones a
+    /// person may pick from.
     fn pick_date(&mut self, known: &[Column]) -> Option<usize> {
         let named = |c: &Column| {
             TIME_WORDS
@@ -147,7 +143,6 @@ impl Table {
         date
     }
 
-    /// Go's `numberLeaks`.
     fn number_leaks(&mut self, nums: &[Option<Vec<f64>>], rows: &[usize]) {
         let classes = self.classes.as_ref().map_or(0, Vec::len);
         let two = !self.y.is_empty() && classes == 2;
@@ -227,10 +222,10 @@ fn each_row(
     }
 }
 
-/// Go's `training.ParseTable`: a CSV with a header row, `target` naming
-/// the answer column (the last when empty), `hints` giving a column's
-/// kind, `known` the columns as tidy or an earlier read found them. The
-/// error is what follows Go's "training: bad table: ".
+/// A CSV with a header row, `target` naming the answer column (the last when
+/// empty), `hints` giving a column's kind, `known` the columns as tidy or an
+/// earlier read found them. The error is what follows Go's "training: bad
+/// table: ".
 pub fn parse_table(
     b: &[u8],
     target: &str,
@@ -560,8 +555,8 @@ pub fn parse_table(
     Ok(t)
 }
 
-/// Go's `leak.Cut`: one cut-off of xs splits ys right for 99.5% of the
-/// rows, while both answers are common.
+/// One cut-off of xs splits ys right for 99.5% of the rows, while both answers
+/// are common.
 pub fn cut(xs: &[f64], ys: &[bool]) -> bool {
     let mut idx = Vec::with_capacity(xs.len());
     let mut yes = 0usize;
@@ -594,7 +589,7 @@ pub fn cut(xs: &[f64], ys: &[bool]) -> bool {
     best as f64 >= 0.995 * n as f64
 }
 
-/// Go's `leak.Line`: xs and ys lie almost on a straight line.
+/// Xs and ys lie almost on a straight line.
 pub fn line(xs: &[f64], ys: &[f64]) -> bool {
     let (mut n, mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0f64, 0f64, 0f64, 0f64, 0f64, 0f64);
     for (i, &x) in xs.iter().enumerate() {
@@ -643,7 +638,7 @@ mod tests {
     /// testdata/tables.json holds the Go code's own reading of 317
     /// tables: what each describes, or why it can't be read.
     #[test]
-    fn tables_read_as_go_reads_them() {
+    fn tables_read() {
         let all: Value = serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let mut bad = Vec::new();
         for (n, c) in all["tables"].as_array().unwrap().iter().enumerate() {

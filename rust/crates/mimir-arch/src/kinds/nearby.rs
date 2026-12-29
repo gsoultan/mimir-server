@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Recommend nearby: what customers of the same kind within a distance
-//! buy, that this customer doesn't yet (Go's internal/arch/nearby.go).
+//! Recommend nearby: what customers of the same kind within a distance buy,
+//! that this customer doesn't yet.
 
 use std::collections::{BTreeMap, HashMap};
 use std::f32::consts::PI;

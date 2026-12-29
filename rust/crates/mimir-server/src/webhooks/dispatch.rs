@@ -4,15 +4,14 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Sends what is due in the outbox: internal/webhook's `Dispatcher`.
+//! Sends what is due in the outbox.
 //!
 //! Each event is signed, retried for about a day, and never sent to a
 //! private address unless the server allows it. Different webhooks are sent
 //! to at the same time, so a slow endpoint holds up only its own events;
 //! each webhook gets its events one at a time, in order.
 //!
-//! Only one dispatcher may run against a database, or events go out twice:
-//! the switch starts [`Dispatcher::run`] once the Go server's has stopped.
+//! Only one dispatcher may run against a database, or events go out twice.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -69,7 +68,7 @@ const ANSWER: usize = 64 << 10;
 static QUEUED: LazyLock<Kick> = LazyLock::new(Kick::default);
 
 /// What wakes the server's own dispatcher as soon as there is something to
-/// send: Go's `Service.Kick`.
+/// send.
 pub fn queued() -> Kick {
     QUEUED.clone()
 }
@@ -371,7 +370,7 @@ impl Dispatcher {
     }
 }
 
-/// The last part of an error, what a person needs: Go's `shortErr`.
+/// The last part of an error, what a person needs.
 fn short(e: &Error) -> String {
     let s = e.to_string();
     s.rsplit_once(": ")
@@ -422,7 +421,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn signed_as_go_signs() {
+    fn signed() {
         let at = DateTime::from_timestamp(1_767_323_045, 0).unwrap();
         // Printed by Go's webhook.Sign for the same secret, time and body.
         assert_eq!(

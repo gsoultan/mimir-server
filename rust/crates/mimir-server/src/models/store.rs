@@ -4,10 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Models, their versions, trials and cases, training runs and example
-//! files, through stormbreaker, as internal/store's store.go, versions.go,
-//! trials.go, cases.go, answers.go, datachecks.go, renew.go and
-//! training.go read and write them.
+//! Models, their versions, trials and cases, training runs and example files,
+//! through stormbreaker.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,19 +26,16 @@ use crate::accounts::store::new_id;
 use crate::auth::internal;
 use crate::files::aside;
 
-// Go's `JobRunning` and `JobSucceeded`.
 pub const JOB_QUEUED: i32 = 1;
 pub const JOB_RUNNING: i32 = 2;
 pub const JOB_SUCCEEDED: i32 = 3;
 
-// Go's `VersionUploaded` and `VersionTrained`.
 pub(super) const VERSION_UPLOADED: i32 = 1;
 pub(super) const VERSION_TRAINED: i32 = 2;
 
-/// Go's `KeptVersions`: twice this many versions are listed.
+/// Twice this many versions are listed.
 pub const KEPT_VERSIONS: u64 = 20;
 
-/// Go's `MaxKnownAnswers` and `MaxTestQuestions`.
 const MAX_KNOWN_ANSWERS: u64 = 1000;
 pub const MAX_TEST_QUESTIONS: u64 = 500;
 
@@ -55,7 +50,7 @@ fn is_foreign_key(e: &stormbreaker::Error) -> bool {
     )
 }
 
-/// Go's `now`: the time as the database keeps it, to the millisecond.
+/// The time as the database keeps it, to the millisecond.
 pub fn now() -> DateTime<Utc> {
     ms(Utc::now())
 }
@@ -64,12 +59,12 @@ fn ms(t: DateTime<Utc>) -> DateTime<Utc> {
     t.duration_trunc(Duration::milliseconds(1)).unwrap_or(t)
 }
 
-/// Go's `path`: a model's live weights.
+/// A model's live weights.
 pub fn weights_path(data: &str, id: &str) -> PathBuf {
     Path::new(data).join("models").join(format!("{id}.mim"))
 }
 
-/// Go's `versionPath`: a version's weights.
+/// A version's weights.
 pub fn version_path(data: &str, id: &str) -> PathBuf {
     Path::new(data)
         .join("models")
@@ -77,12 +72,12 @@ pub fn version_path(data: &str, id: &str) -> PathBuf {
         .join(format!("{id}.mim"))
 }
 
-/// Go's `JobDir`: what a run keeps while it learns.
+/// What a run keeps while it learns.
 pub fn job_dir(data: &str, id: &str) -> PathBuf {
     Path::new(data).join("training").join(id)
 }
 
-/// One model. Go's `Get`.
+/// One model.
 pub async fn model(db: &AsyncPgDb, id: &str) -> Result<Option<tables::MlModel>, Error> {
     tables::MlModel::query()
         .filter(tables::MlModel::ID.eq(id.to_owned()))
@@ -91,7 +86,7 @@ pub async fn model(db: &AsyncPgDb, id: &str) -> Result<Option<tables::MlModel>, 
         .map_err(db_err("get model"))
 }
 
-/// A team's models, newest first. Go's `List`.
+/// A team's models, newest first.
 pub async fn models(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::MlModel>, Error> {
     tables::MlModel::query()
         .filter(tables::MlModel::TEAM_ID.eq(Some(team.to_owned())))
@@ -114,8 +109,7 @@ pub async fn registry(db: &AsyncPgDb) -> Result<Registry, Error> {
     Ok(Registry::new(&rows))
 }
 
-/// Changes a model's row, as Go's `MutateKey(id)...Update` does, and reads
-/// it back; None when there is no such model.
+/// Changes a model's row, and reads it back; None when there is no such model.
 pub async fn set_model(
     db: &AsyncPgDb,
     id: &str,
@@ -132,8 +126,7 @@ pub async fn set_model(
     model(db, id).await
 }
 
-/// A model's versions, newest first. Go's `ListVersions` after
-/// `ensureVersion`.
+/// A model's versions, newest first.
 pub async fn versions(db: &AsyncPgDb, model_id: &str) -> Result<Vec<tables::ModelVersion>, Error> {
     tables::ModelVersion::query()
         .filter(tables::ModelVersion::MODEL_ID.eq(model_id.to_owned()))
@@ -144,7 +137,7 @@ pub async fn versions(db: &AsyncPgDb, model_id: &str) -> Result<Vec<tables::Mode
         .map_err(db_err("list versions"))
 }
 
-/// One of a model's versions. Go's `GetVersion`.
+/// One of a model's versions.
 pub async fn version(
     db: &AsyncPgDb,
     model_id: &str,
@@ -172,8 +165,8 @@ where
         .map_err(db_err("lock model"))
 }
 
-/// Go's `ensureVersion`: a model from before versions were kept gets its
-/// weights kept as version 1. None when the model is gone.
+/// A model from before versions were kept gets its weights kept as version 1.
+/// None when the model is gone.
 pub async fn ensure_version(
     db: &AsyncPgDb,
     data: &str,
@@ -268,8 +261,7 @@ pub enum VersionDelete {
     NoVersion,
 }
 
-/// Go's `DeleteVersion`: a version neither live nor tried, and its
-/// weights.
+/// A version neither live nor tried, and its weights.
 pub async fn delete_version(
     db: &AsyncPgDb,
     data: &str,
@@ -320,9 +312,8 @@ where
     })
 }
 
-/// Go's `StartTrial`: the model tries version `v` on `share` percent of
-/// its questions, or on a copy of each when `shadow`. None when the
-/// model is gone.
+/// The model tries version `v` on `share` percent of its questions, or on a
+/// copy of each when `shadow`. None when the model is gone.
 pub async fn start_trial(
     db: &AsyncPgDb,
     data: &str,
@@ -370,8 +361,8 @@ pub async fn start_trial(
     model(db, model_id).await
 }
 
-/// Go's `StopTrial`: the live version answers every question again. `None`
-/// when the model is gone.
+/// The live version answers every question again. `None` when the model is
+/// gone.
 pub async fn stop_trial(db: &AsyncPgDb, model_id: &str) -> Result<Option<tables::MlModel>, Error> {
     let none = vec![
         tables::MlModel::TRIAL_VERSION_ID.set(String::new()),
@@ -382,7 +373,7 @@ pub async fn stop_trial(db: &AsyncPgDb, model_id: &str) -> Result<Option<tables:
     set_model(db, model_id, none).await
 }
 
-/// Go's `VersionTally`: what one version answered since a time.
+/// What one version answered since a time.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Tally {
     pub answers: i64,
@@ -392,7 +383,7 @@ pub struct Tally {
     pub agree: i64,
 }
 
-/// Go's `TrialTallies`: each version's answers since `since`.
+/// Each version's answers since `since`.
 pub async fn tallies(
     db: &AsyncPgDb,
     model_id: &str,
@@ -427,13 +418,12 @@ pub async fn tallies(
     Ok(out)
 }
 
-/// Go's `Day`: the UTC day a time falls on.
+/// The UTC day a time falls on.
 pub fn day(t: DateTime<Utc>) -> DateTime<Utc> {
     t.duration_trunc(Duration::days(1)).unwrap_or(t)
 }
 
-/// Go's `AnswerDays` for one model: its days from the one `since` falls
-/// on.
+/// Its days from the one `since` falls on.
 pub async fn answer_days(
     db: &AsyncPgDb,
     model_id: &str,
@@ -450,7 +440,6 @@ pub async fn answer_days(
         .map_err(db_err("answer days"))
 }
 
-/// Go's `GetDataCheck`.
 pub async fn data_check(
     db: &AsyncPgDb,
     model_id: &str,
@@ -462,7 +451,6 @@ pub async fn data_check(
         .map_err(db_err("get data check"))
 }
 
-/// Go's `ListKnownAnswers`.
 pub async fn known_answers(
     db: &AsyncPgDb,
     model_id: &str,
@@ -477,8 +465,7 @@ pub async fn known_answers(
         .map_err(db_err("list known answers"))
 }
 
-/// Go's `SaveKnownAnswer`: a new one, or a change to one, which keeps its
-/// hits.
+/// A new one, or a change to one, which keeps its hits.
 pub async fn save_known_answer(
     db: &AsyncPgDb,
     k: NewCase<'_>,
@@ -551,7 +538,7 @@ async fn known_answer(
     Ok(k.filter(|k| k.model_id == model_id))
 }
 
-/// Go's `DeleteKnownAnswer`: false when the model has no such one.
+/// False when the model has no such one.
 pub async fn delete_known_answer(db: &AsyncPgDb, model_id: &str, id: &str) -> Result<bool, Error> {
     if known_answer(db, model_id, id).await?.is_none() {
         return Ok(false);
@@ -564,7 +551,6 @@ pub async fn delete_known_answer(db: &AsyncPgDb, model_id: &str, id: &str) -> Re
     Ok(n > 0)
 }
 
-/// Go's `ListTestQuestions`.
 pub async fn test_questions(
     db: &AsyncPgDb,
     model_id: &str,
@@ -579,7 +565,6 @@ pub async fn test_questions(
         .map_err(db_err("list test questions"))
 }
 
-/// Go's `jsonFields`.
 fn fields_doc(f: &std::collections::BTreeMap<String, String>) -> Value {
     Value::Object(
         f.iter()
@@ -607,7 +592,6 @@ pub struct NewCase<'a> {
     pub created_by: &'a str,
 }
 
-/// Go's `SaveTestQuestion`.
 pub async fn save_test_question(
     db: &AsyncPgDb,
     q: NewCase<'_>,
@@ -663,7 +647,7 @@ pub async fn save_test_question(
     Ok(CaseWrite::Done(Box::new(was)))
 }
 
-/// Go's `testQuestion`: one of a model's test questions.
+/// One of a model's test questions.
 async fn test_question(
     db: &AsyncPgDb,
     model_id: &str,
@@ -677,7 +661,7 @@ async fn test_question(
     Ok(q.filter(|q| q.model_id == model_id))
 }
 
-/// Go's `DeleteTestQuestion`: false when the model has no such question.
+/// False when the model has no such question.
 pub async fn delete_test_question(db: &AsyncPgDb, model_id: &str, id: &str) -> Result<bool, Error> {
     if test_question(db, model_id, id).await?.is_none() {
         return Ok(false);
@@ -690,7 +674,7 @@ pub async fn delete_test_question(db: &AsyncPgDb, model_id: &str, id: &str) -> R
     Ok(n > 0)
 }
 
-/// One training run. Go's `GetJob`.
+/// One training run.
 pub async fn job(db: &AsyncPgDb, id: &str) -> Result<Option<tables::TrainingJob>, Error> {
     tables::TrainingJob::query()
         .filter(tables::TrainingJob::ID.eq(id.to_owned()))
@@ -699,7 +683,7 @@ pub async fn job(db: &AsyncPgDb, id: &str) -> Result<Option<tables::TrainingJob>
         .map_err(db_err("get job"))
 }
 
-/// A team's runs that aren't studies, newest first. Go's `ListJobs`.
+/// A team's runs that aren't studies, newest first.
 pub async fn jobs(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::TrainingJob>, Error> {
     tables::TrainingJob::query()
         .filter(tables::TrainingJob::TEAM_ID.eq(Some(team.to_owned())))
@@ -712,7 +696,7 @@ pub async fn jobs(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::TrainingJob>
         .map_err(db_err("list jobs"))
 }
 
-/// The newest study of a run. Go's `LatestStudy`.
+/// The newest study of a run.
 pub async fn latest_study(db: &AsyncPgDb, id: &str) -> Result<Option<tables::TrainingJob>, Error> {
     tables::TrainingJob::query()
         .filter(tables::TrainingJob::STUDY_OF.eq(id.to_owned()))
@@ -723,7 +707,7 @@ pub async fn latest_study(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Tra
         .map_err(db_err("latest study"))
 }
 
-/// The passes that continued a model, newest first. Go's `PassesOf`.
+/// The passes that continued a model, newest first.
 pub async fn passes_of(db: &AsyncPgDb, model_id: &str) -> Result<Vec<tables::TrainingJob>, Error> {
     tables::TrainingJob::query()
         .filter(tables::TrainingJob::BASE_MODEL_ID.eq(model_id.to_owned()))
@@ -735,8 +719,7 @@ pub async fn passes_of(db: &AsyncPgDb, model_id: &str) -> Result<Vec<tables::Tra
         .map_err(db_err("passes of model"))
 }
 
-/// Go's `SetRepeat`: a run learns again every `seconds`, once
-/// `min_new_rows` are in; 0 stops it.
+/// A run learns again every `seconds`, once `min_new_rows` are in; 0 stops it.
 pub async fn set_repeat(
     db: &AsyncPgDb,
     id: &str,
@@ -759,7 +742,6 @@ pub async fn set_repeat(
     Ok(())
 }
 
-/// Go's `SetTrainedRows`.
 pub async fn set_trained_rows(db: &AsyncPgDb, id: &str, rows: i64) -> Result<(), Error> {
     tables::TrainingJob::query()
         .filter(tables::TrainingJob::ID.eq(id.to_owned()))
@@ -769,9 +751,8 @@ pub async fn set_trained_rows(db: &AsyncPgDb, id: &str, rows: i64) -> Result<(),
     Ok(())
 }
 
-/// Go's `DeleteJob`: a run that isn't running and its studies that
-/// aren't, then what it kept while it learned; false when it is gone or
-/// running.
+/// A run that isn't running and its studies that aren't, then what it kept
+/// while it learned; false when it is gone or running.
 pub async fn delete_job(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool, Error> {
     let tx = db.begin().await.map_err(db_err("begin"))?;
     let done = async {
@@ -820,7 +801,7 @@ pub async fn delete_job(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool, Er
     }
 }
 
-/// A model's newer example files, newest first. Go's `ExampleFiles`.
+/// A model's newer example files, newest first.
 pub async fn example_files(
     db: &AsyncPgDb,
     model_id: &str,
@@ -836,7 +817,7 @@ pub async fn example_files(
         .map_err(db_err("example files"))
 }
 
-/// The file a pass of a model learned from. Go's `ExampleFileOf`.
+/// The file a pass of a model learned from.
 pub async fn example_file_of(
     db: &AsyncPgDb,
     model_id: &str,
@@ -853,8 +834,7 @@ pub async fn example_file_of(
         .map_err(db_err("example file of"))
 }
 
-/// The models that expect newer files, in every team. Go's
-/// `RenewingModels`.
+/// The models that expect newer files, in every team.
 pub async fn renewing(db: &AsyncPgDb) -> Result<Vec<tables::MlModel>, Error> {
     tables::MlModel::query()
         .filter(tables::MlModel::RENEW_EVERY_SECONDS.gt(0))
@@ -867,7 +847,6 @@ pub async fn renewing(db: &AsyncPgDb) -> Result<Vec<tables::MlModel>, Error> {
 
 /// Records that a model's file due at `due` is late; false when that was
 /// already, here or by another server, so each late file is told of once.
-/// Go's `ClaimRenewWarning`.
 pub async fn claim_renew_warning(
     db: &AsyncPgDb,
     model_id: &str,
@@ -883,8 +862,7 @@ pub async fn claim_renew_warning(
     Ok(claimed > 0)
 }
 
-/// The names of a team's datasets by id, for the runs that learned from
-/// them. Go's `datasetNames`.
+/// The names of a team's datasets by id, for the runs that learned from them.
 pub async fn dataset_names(db: &AsyncPgDb, team: &str) -> Result<HashMap<String, String>, Error> {
     Ok(crate::datasets::store::list(db, team)
         .await?

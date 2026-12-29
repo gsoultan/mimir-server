@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Outlining things in photos (Go's internal/arch/outline.go): a U-Net says
-//! what is at every dot of a photo.
+//! Outlining things in photos: a U-Net says what is at every dot of a photo.
 
 use std::sync::Arc;
 
@@ -241,8 +240,8 @@ impl Shares {
     }
 }
 
-/// How well the outlines said match the ones there are, from 0 to 1; both
-/// hold a class for every dot (Go's `ThingsIoU`).
+/// How well the outlines said match the ones there are, from 0 to 1; both hold
+/// a class for every dot.
 pub fn things_iou(said: &[usize], is: &[usize], classes: usize) -> f64 {
     let mut share = Shares::new(classes);
     for (&said, &is) in said.iter().zip(is) {
@@ -251,8 +250,8 @@ pub fn things_iou(said: &[usize], is: &[usize], classes: usize) -> f64 {
     share.things()
 }
 
-/// How much of a photo each label covers, from 0 to 1, by an outliner's
-/// answer for it (Go's `Outlined`).
+/// How much of a photo each label covers, from 0 to 1, by an outliner's answer
+/// for it.
 pub fn outlined(out: &[f32], labels: &[String]) -> Vec<f64> {
     let mut shares = vec![0.0; labels.len()];
     for &v in out {

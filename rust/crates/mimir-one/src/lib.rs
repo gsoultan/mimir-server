@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! One model over HTTP, without the rest of the server: no database, no
-//! web app, no accounts (Go's internal/standalone, the part that answers).
-//! The server writes a pack, a folder of [`INFO_FILE`] and
+//! One model over HTTP, without the rest of the server: no database, no web
+//! app, no accounts. The server writes a pack, a folder of [`INFO_FILE`] and
 //! [`WEIGHTS_FILE`]; [`Pack::read`] reads it and [`App`] answers with it.
 
 use std::fmt;

@@ -201,9 +201,8 @@ impl Asks {
         .await
     }
 
-    /// Go's `getForAnswer`: a model of the caller's team that the caller
-    /// may reach, remembered from a moment ago. Any other reads as
-    /// missing, so the ids don't leak.
+    /// A model of the caller's team that the caller may reach, remembered from
+    /// a moment ago. Any other reads as missing, so the ids don't leak.
     async fn model(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<Rc<Shelved>> {
         if !valid_id(id) {
             return Err(not_found(id));

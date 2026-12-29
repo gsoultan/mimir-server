@@ -109,8 +109,7 @@ fn file(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// A dataset's file, and all else a run reads its examples with: Go's
-/// `SourceOf`.
+/// A dataset's file, and all else a run reads its examples with.
 pub fn source(data: &str, d: &Dataset) -> Result<Source> {
     let dir = Path::new(data).join("datasets");
     if d.kind == DatasetKind::Mnist {

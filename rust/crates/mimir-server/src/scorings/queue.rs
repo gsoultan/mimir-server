@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The queue of scorings, as internal/store's scorings.go keeps it: a
-//! row's status says whether it waits, runs or ended.
+//! The queue of scorings: a row's status says whether it waits, runs or ended.
 
 use chrono::{DateTime, Utc};
 use kakarot::Result;
@@ -34,7 +33,7 @@ pub struct Results {
 }
 
 /// Queues the repeating scorings whose next run is due at `at`; one still
-/// waiting or running is left to finish. Go's `QueueDueScorings`.
+/// waiting or running is left to finish.
 pub async fn queue_due(db: &AsyncPgDb, at: DateTime<Utc>) -> Result<u64> {
     Row::query()
         .filter(Row::REPEAT_SECONDS.gt(0))
@@ -54,9 +53,9 @@ pub async fn queue_due(db: &AsyncPgDb, at: DateTime<Utc>) -> Result<u64> {
         .map_err(|e| internal("queue due scorings", e))
 }
 
-/// Takes the oldest waiting scoring not in `skip` and marks it running,
-/// from no rows done; none when nothing waits. Two servers take two
-/// different ones, and neither waits for the other. Go's `ClaimScoring`.
+/// Takes the oldest waiting scoring not in `skip` and marks it running, from
+/// no rows done; none when nothing waits. Two servers take two different ones,
+/// and neither waits for the other.
 pub async fn claim(
     db: &AsyncPgDb,
     secrets: Option<&SecretBox>,
@@ -106,8 +105,7 @@ pub async fn claim(
     open(secrets, row).map(Some)
 }
 
-/// Records how far a running scoring is. One a person just deleted is
-/// left. Go's `ScoringProgress`.
+/// Records how far a running scoring is. One a person just deleted is left.
 pub async fn progress(db: &AsyncPgDb, id: &str, rows: i64, done: i64, failed: i64) -> Result<()> {
     Row::query()
         .filter(Row::ID.eq(id.to_owned()))
@@ -135,9 +133,9 @@ pub async fn still_running(db: &AsyncPgDb, id: &str) -> Result<bool> {
         .map_err(|e| internal("scoring status", e))
 }
 
-/// Ends a running scoring, with its results or why it failed, and plans
-/// its next run when it repeats. False when it was cancelled meanwhile,
-/// and stays so. Go's `FinishScoring`.
+/// Ends a running scoring, with its results or why it failed, and plans its
+/// next run when it repeats. False when it was cancelled meanwhile, and stays
+/// so.
 pub async fn finish(
     db: &AsyncPgDb,
     id: &str,
@@ -189,8 +187,7 @@ pub async fn finish(
     Ok(true)
 }
 
-/// Stops a waiting or running scoring and says whether it did. Go's
-/// `CancelScoring`.
+/// Stops a waiting or running scoring and says whether it did.
 pub async fn cancel(db: &AsyncPgDb, id: &str) -> Result<bool> {
     Row::query()
         .filter(Row::ID.eq(id.to_owned()))
@@ -207,8 +204,7 @@ pub async fn cancel(db: &AsyncPgDb, id: &str) -> Result<bool> {
         .map_err(|e| internal("cancel scoring", e))
 }
 
-/// Queues a scoring that isn't waiting or running, and says whether it
-/// did. Go's `RequeueScoring`.
+/// Queues a scoring that isn't waiting or running, and says whether it did.
 pub async fn requeue(db: &AsyncPgDb, id: &str) -> Result<bool> {
     Row::query()
         .filter(Row::ID.eq(id.to_owned()))
@@ -226,9 +222,8 @@ pub async fn requeue(db: &AsyncPgDb, id: &str) -> Result<bool> {
         .map_err(|e| internal("requeue scoring", e))
 }
 
-/// Queues again the scorings a server that stopped left running; they
-/// start over. The switch calls this before it starts the runner. Go's
-/// `ResetRunningScorings`.
+/// Queues again the scorings a server that stopped left running; they start
+/// over. For before the runner starts.
 pub async fn reset(db: &AsyncPgDb) -> Result<u64> {
     Row::query()
         .filter(Row::STATUS.eq(JOB_RUNNING))

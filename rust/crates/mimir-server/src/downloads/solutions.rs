@@ -5,8 +5,7 @@
 // at the root of this repository.
 
 //! A solution's results over plain HTTP: its first API, which gives them as
-//! CSV, JSON, Excel or PDF files, as internal/api/solutionsbuilt.go does,
-//! and the standard one under /api/v2, as internal/api/solutionapi.go does.
+//! CSV, JSON, Excel or PDF files, and the standard one under /api/v2.
 
 use std::collections::HashMap;
 use std::io;
@@ -45,8 +44,7 @@ use crate::solutions::store::{self, Solution};
 use crate::uploads::patience;
 use crate::{files, multipart};
 
-/// The largest body read here: a solution's fields. What is past it is
-/// left, as Go's `io.LimitReader` leaves it.
+/// The largest body read here: a solution's fields. What is past it is left.
 const MAX_BODY: usize = 1 << 20;
 
 /// The largest body of rows to answer read here.
@@ -85,7 +83,7 @@ async fn run_of(
     }
 }
 
-/// Go's `SolutionResultsHandler`: the newest result.
+/// The newest result.
 pub async fn results(s: &Solutions, req: &Request<'_>, p: &Principal, id: &str) -> Result<Reply> {
     let db = s.db().await?;
     let sol = s.owned(&db, p, id).await?;
@@ -98,7 +96,7 @@ pub async fn results(s: &Solutions, req: &Request<'_>, p: &Principal, id: &str) 
     }
 }
 
-/// Go's `SolutionRunResultsHandler`: one run's result.
+/// One run's result.
 pub async fn run_results(
     s: &Solutions,
     req: &Request<'_>,
@@ -113,7 +111,7 @@ pub async fn run_results(
     download(s, req, &sol, &run).await
 }
 
-/// Go's `SolutionRunHandler`: how far a run is.
+/// How far a run is.
 pub async fn run(s: &Solutions, p: &Principal, id: &str, run: &str) -> Result<Reply> {
     let (_, run) = run_of(s, p, id, run).await?;
     Ok(Reply::new(
@@ -123,7 +121,7 @@ pub async fn run(s: &Solutions, p: &Principal, id: &str, run: &str) -> Result<Re
     ))
 }
 
-/// Go's `SolutionKeyHandler`: the newest result's rows for one id.
+/// The newest result's rows for one id.
 pub async fn key(s: &Solutions, p: &Principal, id: &str, key: &str) -> Result<Reply> {
     let db = s.db().await?;
     let sol = s.owned(&db, p, id).await?;
@@ -162,7 +160,7 @@ fn not_in(key: &str) -> Error {
     )
 }
 
-/// Go's `download`: a run's result in the format asked for, CSV when none.
+/// A run's result in the format asked for, CSV when none.
 async fn download(
     s: &Solutions,
     req: &Request<'_>,
@@ -258,7 +256,7 @@ async fn open(path: PathBuf) -> Result<(Vec<String>, Rows)> {
         .map_err(|_| removed())
 }
 
-/// Rows as a JSON array of objects, by column. Go's `writeJSON`.
+/// Rows as a JSON array of objects, by column.
 struct Objects {
     /// The columns' names, quoted.
     names: Vec<String>,
@@ -343,8 +341,8 @@ impl Make for Rows2 {
     }
 }
 
-/// What the standard API says about the run a result is of. Go's
-/// `runMeta`, a map whose keys come sorted.
+/// What the standard API says about the run a result is of. A map whose keys
+/// come sorted.
 fn meta(sol: &Solution, run: &tables::SolutionRun, key: Option<&str>) -> String {
     let mut o = Obj::new();
     if let Some(t) = run.end_time {
@@ -360,8 +358,7 @@ fn meta(sol: &Solution, run: &tables::SolutionRun, key: Option<&str>) -> String 
     o.str("runId", &run.id).str("solutionId", &sol.row.id).end()
 }
 
-/// What the person set for the solution's fields. Go's
-/// `SolutionAPIFields`.
+/// What the person set for the solution's fields.
 async fn saved(s: &Solutions, db: &AsyncPgDb, sol: &Solution) -> Result<Vec<Saved>> {
     let kept = settings::get(db, s.secrets.as_ref(), &store::api_setting(&sol.row.id)).await?;
     if kept.is_empty() {
@@ -371,7 +368,6 @@ async fn saved(s: &Solutions, db: &AsyncPgDb, sol: &Solution) -> Result<Vec<Save
 }
 
 /// The fields of the result file at `path`, and its rows from the first.
-/// Go's `runFields`.
 async fn open_fields(
     s: &Solutions,
     db: &AsyncPgDb,
@@ -407,7 +403,6 @@ async fn latest(db: &AsyncPgDb, sol: &Solution) -> Result<tables::SolutionRun> {
     })
 }
 
-/// Go's `serveAPIResult`.
 async fn serve(
     s: &Solutions,
     req: &Request<'_>,
@@ -440,7 +435,7 @@ async fn serve(
     ))
 }
 
-/// Go's `SolutionResultsV2Handler`: the newest result, every row.
+/// The newest result, every row.
 pub async fn results2(s: &Solutions, req: &Request<'_>, p: &Principal, id: &str) -> Result<Reply> {
     let db = s.db().await?;
     let sol = s.owned(&db, p, id).await?;
@@ -448,7 +443,7 @@ pub async fn results2(s: &Solutions, req: &Request<'_>, p: &Principal, id: &str)
     serve(s, req, &db, &sol, &run).await
 }
 
-/// Go's `SolutionRunResultsV2Handler`: one run's result.
+/// One run's result.
 pub async fn run_results2(
     s: &Solutions,
     req: &Request<'_>,
@@ -464,7 +459,7 @@ pub async fn run_results2(
     serve(s, req, &db, &sol, &run).await
 }
 
-/// Go's `SolutionKeyV2Handler`: one id's rows of the newest result.
+/// One id's rows of the newest result.
 pub async fn key2(s: &Solutions, p: &Principal, id: &str, key: &str) -> Result<Reply> {
     let db = s.db().await?;
     let sol = s.owned(&db, p, id).await?;
@@ -493,8 +488,8 @@ pub async fn key2(s: &Solutions, p: &Principal, id: &str, key: &str) -> Result<R
     Ok(Reply::json(StatusCode::OK, o.end()))
 }
 
-/// Go's `SolutionFieldsV2Handler`: what the standard API gives for each
-/// column, after keeping what the person set when they sent any.
+/// What the standard API gives for each column, after keeping what the person
+/// set when they sent any.
 pub async fn fields(
     s: &Solutions,
     p: &Principal,
@@ -522,8 +517,8 @@ pub async fn fields(
     Ok(Reply::json(StatusCode::OK, o.end()))
 }
 
-/// Go's `SolutionRunsHandler`: a whole list to run the solution on, as the
-/// body or as a form's field "file".
+/// A whole list to run the solution on, as the body or as a form's field
+/// "file".
 pub async fn runs(
     s: &Solved,
     req: &Request<'_>,
@@ -586,8 +581,7 @@ async fn whole(req: &Request<'_>, mut body: BodyReader) -> Option<Vec<u8>> {
     matches!(read, Ok(true)).then_some(out)
 }
 
-/// Go's `SolutionAnswersV2Handler`: rows answered straight away, nothing
-/// kept.
+/// Rows answered straight away, nothing kept.
 pub async fn answers(s: &Solved, body: BodyReader, p: &Principal, id: &str) -> Result<Reply> {
     let db = s.solutions.db().await?;
     let sol = s.solutions.owned(&db, p, id).await?;
@@ -660,8 +654,7 @@ fn rows_sent(body: &[u8]) -> Option<Vec<HashMap<String, String>>> {
         .collect()
 }
 
-/// A JSON value as a cell: a number as written, true or false, null as
-/// empty. Go's `cellOf`.
+/// A JSON value as a cell: a number as written, true or false, null as empty.
 fn cell_of(v: Json) -> String {
     match v {
         Json::Null => String::new(),
@@ -698,7 +691,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_come_as_go_reads_them() {
+    fn rows_come() {
         let sent = br#"{"Rows":[{"id":"a","n":1.50,"yes":true,"no":null,"l":[1,"x"]},null]} left"#;
         let rows = rows_sent(sent).unwrap();
         let cell = |k: &str| rows[0][k].as_str();

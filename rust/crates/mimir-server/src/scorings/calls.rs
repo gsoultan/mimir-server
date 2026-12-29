@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The calls that queue scorings and stop them: Go's `CreateScoring`,
-//! `RunScoring` and `CancelScoring`. They need the runner in this process,
-//! so they are served only where it runs.
+//! The calls that queue scorings and stop them. They need the runner in this
+//! process, so they are served only where it runs.
 
 use std::rc::Rc;
 
@@ -81,8 +80,7 @@ struct Found {
 }
 
 impl Queued {
-    /// Go's `CreateScoring`: checks the rows now, and leaves answering them
-    /// to the runner.
+    /// Checks the rows now, and leaves answering them to the runner.
     async fn create(
         &self,
         ctx: Ctx,
@@ -211,8 +209,8 @@ impl Queued {
         })
     }
 
-    /// Go's `store.CreateScoring`: the scoring queued, its rows kept for
-    /// the runner: an upload's for good, others until the first run.
+    /// The scoring queued, its rows kept for the runner: an upload's for good,
+    /// others until the first run.
     async fn insert(
         &self,
         db: &AsyncPgDb,
@@ -266,7 +264,7 @@ impl Queued {
         Ok(id)
     }
 
-    /// Go's `RunScoring`: queues it to be answered again.
+    /// Queues it to be answered again.
     async fn run(&self, ctx: Ctx, req: pb::RunScoringRequest) -> Result<pb::RunScoringResponse> {
         let p = caller(&ctx)?;
         let db = self.scorings.db().await?;
@@ -287,7 +285,6 @@ impl Queued {
         })
     }
 
-    /// Go's `CancelScoring`.
     async fn cancel(
         &self,
         ctx: Ctx,
@@ -341,8 +338,7 @@ fn check_repeat(seconds: i64, driver: &str) -> Result<()> {
     Ok(())
 }
 
-/// The rows, when they are a table with a column model `m` reads: Go's
-/// `checkScoringRows`.
+/// The rows, when they are a table with a column model `m` reads.
 fn check_rows(csv: Vec<u8>, m: &tables::MlModel) -> Result<Vec<u8>> {
     let Some((header, rows)) = Held::open(csv) else {
         return Err(invalid(

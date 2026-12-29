@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Reading and writing ZIP files (Go's `archive/zip`): stored and deflated
-//! entries, ZIP64 for long lists, every size checked against the file.
+//! Reading and writing ZIP files: stored and deflated entries, ZIP64 for long
+//! lists, every size checked against the file.
 
 use std::io::Read;
 

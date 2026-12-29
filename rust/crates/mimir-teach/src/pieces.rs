@@ -381,8 +381,8 @@ impl Bpe {
     }
 }
 
-/// How CLIP's text encoder reads a text, as Go's reads it; the models
-/// taught read through ferrostat's, which the tests compare with this.
+/// How CLIP's text encoder reads a text; the models taught read through
+/// ferrostat's, which the tests compare with this.
 #[cfg(test)]
 pub(crate) struct PhotoWords {
     bpe: Bpe,
@@ -557,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn pieces_are_learned_as_go_learns_them() {
+    fn pieces_are_learned() {
         let go = go();
         let p = learn_pieces(&go.texts, 600);
         assert_eq!(p.tokens, go.pieces.tokens);
@@ -566,7 +566,7 @@ mod tests {
     }
 
     #[test]
-    fn photo_words_are_learned_as_go_learns_them() {
+    fn photo_words_are_learned() {
         let go = go();
         let (tokens, merges) = learn_photo_words(&go.texts, 900);
         assert_eq!(tokens, go.clip_tokens);
@@ -575,7 +575,7 @@ mod tests {
     }
 
     #[test]
-    fn spoken_words_are_learned_and_spelled_as_go_does() {
+    fn spoken_words_are_learned_and_spelled() {
         let go = go();
         let s = Spelling::learn(&go.texts, 700);
         assert_eq!(s.tokens, go.byte_tokens);
@@ -592,7 +592,7 @@ mod tests {
     }
 
     #[test]
-    fn texts_split_into_words_as_go_splits_them() {
+    fn texts_split_into_words() {
         assert_eq!(
             photo_words("it's a dog's toy!!'s 12 ab"),
             ["it", "'s", "a", "dog", "'s", "toy", "!!'", "s", "1", "2", "ab"]

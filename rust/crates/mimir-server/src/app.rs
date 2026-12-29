@@ -596,16 +596,18 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
     );
     let local = fleet.program_before(local);
-    let files = Downloads::new(guard.clone(), scored, solved, planned)
-        .uploads(s.uploads.clone())
-        .again(Again::new(c))
-        .models(trained.clone())
-        .solved(c.solutions().beside(s.solutions.clone()));
+    let files = Downloads {
+        guard: guard.clone(),
+        scorings: scored,
+        solutions: solved,
+        visits: planned,
+        uploads: s.uploads.clone(),
+        models: trained.clone(),
+        solved: c.solutions().beside(s.solutions.clone()),
+        again: Again::new(c),
+    };
     let plain = |req: &kinetio_http::Request<'_>| {
-        downloads::serves_all(req)
-            || openai::serves(req)
-            || mcp::serves(req)
-            || askdata::serves(req)
+        downloads::serves(req) || openai::serves(req) || mcp::serves(req) || askdata::serves(req)
     };
     let tools = Toolbox::new(asks.clone(), library.clone(), trained, tables);
     let local = Before {

@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How a discount moves the chance of closing a deal, and which keeps the
-//! most (discount-response, Go's internal/arch/b2b.go).
+//! How a discount moves the chance of closing a deal, and which keeps the most
+//! (discount-response).
 
 use std::sync::Arc;
 

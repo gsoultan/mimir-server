@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Asking one model about the rows of a table (Go's rowask.go), many rows
-//! at a time. Scorings and solutions share it.
+//! Asking one model about the rows of a table, many rows at a time. Scorings
+//! and solutions share it.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -19,7 +19,7 @@ use super::model::Ready;
 use crate::files;
 use crate::solutions::excel::gostr::format_g;
 
-/// Go's `maxTopK`: the most answers one question lists.
+/// The most answers one question lists.
 pub const MAX_TOP_K: usize = 100;
 
 /// What a row's answer fills.
@@ -32,15 +32,13 @@ const COL_PROBLEM: &str = "problem";
 const UNREADABLE: &str = "The model couldn't be read.";
 
 /// One row's answer, as cells of the result: the last says why it has none.
-/// Go's `asked`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cells {
     pub cells: Vec<String>,
     pub bad: bool,
 }
 
-/// A row without an answer, with why in the last of its n cells. Go's
-/// `problem`.
+/// A row without an answer, with why in the last of its n cells.
 pub fn problem(n: usize, why: impl Into<String>) -> Cells {
     let mut cells = vec![String::new(); n];
     if let Some(last) = cells.last_mut() {
@@ -49,8 +47,8 @@ pub fn problem(n: usize, why: impl Into<String>) -> Cells {
     Cells { cells, bad: true }
 }
 
-/// Go's `scorable`: why a kind of model can't answer a table's rows; the
-/// kind is `None` when it is gone from this server.
+/// Why a kind of model can't answer a table's rows; the kind is `None` when it
+/// is gone from this server.
 pub fn unfit(m: Option<&Ready>) -> Option<&'static str> {
     let Some(m) = m else {
         return Some("its type isn't available on this server anymore");
@@ -74,8 +72,7 @@ pub struct RowAsker {
     reads: Vec<(String, usize)>,
 }
 
-/// The columns the answers of m fill, the answer first. Go's
-/// `answerColumns`.
+/// The columns the answers of m fill, the answer first.
 fn answer_columns(m: &Ready) -> Vec<String> {
     let mut added = vec![COL_ANSWER.to_owned()];
     match m.kind.answers.as_str() {
@@ -275,7 +272,7 @@ impl RowAsker {
     }
 }
 
-/// What is wrong with a question, for whoever asked it. Go's `ask.Reason`.
+/// What is wrong with a question, for whoever asked it.
 pub fn reason(e: &mimir_arch::Error) -> String {
     match e {
         mimir_arch::Error::Question(m) => m.clone(),

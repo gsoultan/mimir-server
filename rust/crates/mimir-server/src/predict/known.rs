@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Known answers: what people gave a model to say to some questions
-//! without being asked, as internal/api's cases.go has it.
+//! Known answers: what people gave a model to say to some questions without
+//! being asked.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -69,8 +69,7 @@ fn plain(c: char) -> char {
     }
 }
 
-/// Whether two texts are the same but for the case of their letters. Go's
-/// `strings.EqualFold`.
+/// Whether two texts are the same but for the case of their letters.
 fn equal_fold(a: &str, b: &str) -> bool {
     a == b || a.chars().map(plain).eq(b.chars().map(plain))
 }
@@ -94,8 +93,8 @@ impl Known {
     }
 }
 
-/// The known answer for `fields`: of those that match, the one that names
-/// the most columns, then the oldest. Go's `PickKnown`.
+/// The known answer for `fields`: of those that match, the one that names the
+/// most columns, then the oldest.
 fn pick<'a>(all: &'a [Known], fields: &HashMap<String, String>) -> Option<&'a Known> {
     let mut best: Option<&Known> = None;
     for k in all {
@@ -171,8 +170,7 @@ impl Asks {
     }
 }
 
-/// Go's `SaveKnownAnswer`: a new one, or a change to one, which keeps its
-/// hits.
+/// A new one, or a change to one, which keeps its hits.
 async fn save(
     asks: &Asks,
     models: &Models,
@@ -215,7 +213,6 @@ async fn save(
     })
 }
 
-/// Go's `DeleteKnownAnswer`.
 async fn delete(
     asks: &Asks,
     models: &Models,
@@ -283,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    fn letters_fold_as_go_folds_them() {
+    fn letters_fold() {
         for (a, b, same) in [
             ("K", "\u{212a}", true), // the Kelvin sign
             ("s", "\u{17f}", true),  // the long s

@@ -5,11 +5,10 @@
 // at the root of this repository.
 
 //! "Offer too": the products and promos a customer doesn't buy yet that
-//! customers like them do, as internal/forecast's products.go and
-//! offers.go work them out. A plan picks whom to compare with: everyone,
-//! the customers within some kilometres, or a branch, and whether only
-//! customers of the same kind count. With too few to compare with, the
-//! circle widens and the reason says so.
+//! customers like them do. A plan picks whom to compare with: everyone, the
+//! customers within some kilometres, or a branch, and whether only customers
+//! of the same kind count. With too few to compare with, the circle widens and
+//! the reason says so.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -21,14 +20,14 @@ use crate::forecast::{equal_fold, go_lower, go_max, go_min, part, Customer, Hist
 use crate::gosort::{compare_f64, sort_func};
 use crate::reasons::Part;
 
-/// The most products one customer is offered: Go's `MaxSuggestions`.
+/// The most products one customer is offered.
 const MAX_SUGGESTIONS: usize = 3;
 /// A circle needs this many customers who buy named products.
 const MIN_PEERS: i64 = 5;
 /// An item needs this many buyers in the circle, and this share of it.
 const MIN_BUYERS: i64 = 3;
 const MIN_SHARE: f64 = 0.3;
-/// The widest circle a plan can ask for, in kilometres: Go's `MaxKm`.
+/// The widest circle a plan can ask for, in kilometres.
 pub const MAX_KM: f64 = 200.0;
 /// The most promos one customer is offered.
 const MAX_OFFER_PROMOS: usize = 1;
@@ -38,7 +37,7 @@ pub const SCOPE_NEAR: &str = "near";
 /// Compare with the customers of a branch.
 pub const SCOPE_BRANCH: &str = "branch";
 
-/// Go's `Scope`: whom a customer is compared with.
+/// Whom a customer is compared with.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scope {
     /// "" for everyone, `SCOPE_NEAR` or `SCOPE_BRANCH`.
@@ -51,7 +50,7 @@ pub struct Scope {
     pub same_kind: bool,
 }
 
-/// Go's `Place`: what a plan's customer list says of a customer.
+/// What a plan's customer list says of a customer.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Place {
     pub lat: f64,
@@ -61,8 +60,8 @@ pub struct Place {
     pub branch: String,
 }
 
-/// Go's `Suggestion`: one item offered, and how many of how many
-/// customers compared with buy it (0 when no circle was counted).
+/// One item offered, and how many of how many customers compared with buy it
+/// (0 when no circle was counted).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Suggestion {
     pub item: String,
@@ -89,7 +88,7 @@ impl Suggestion {
     }
 }
 
-/// Go's `Offer`: what a customer is offered, and why.
+/// What a customer is offered, and why.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Offer {
     pub products: Vec<String>,
@@ -100,9 +99,8 @@ pub struct Offer {
     pub widened: bool,
 }
 
-/// Go's `together`: which products each customer bought, and how many
-/// customers bought each one and each pair. A product is its place in
-/// `names`, which are in order.
+/// Which products each customer bought, and how many customers bought each one
+/// and each pair. A product is its place in `names`, which are in order.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Together {
     names: Vec<String>,
@@ -181,9 +179,9 @@ impl Together {
         }
     }
 
-    /// Go's `Suggest`: up to three products the buyer of `mine` hasn't
-    /// bought that customers who buy what they buy often buy too. One
-    /// needs at least two such customers.
+    /// Up to three products the buyer of `mine` hasn't bought that customers
+    /// who buy what they buy often buy too. One needs at least two such
+    /// customers.
     fn suggest(&self, mine: &[usize]) -> Vec<usize> {
         if mine.is_empty() {
             return Vec::new();
@@ -215,7 +213,7 @@ impl Together {
     }
 }
 
-/// Go's `circle`: one way of picking whom to compare with.
+/// One way of picking whom to compare with.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 struct Circle {
     mode: String,
@@ -223,8 +221,8 @@ struct Circle {
     kind: String,
 }
 
-/// Go's `circleCounts`: how many are in a circle, how many of them buy
-/// named products, and how many buy each product or joined each promo.
+/// How many are in a circle, how many of them buy named products, and how many
+/// buy each product or joined each promo.
 #[derive(Clone, Debug, Default)]
 struct Counts {
     peers: i64,
@@ -233,7 +231,7 @@ struct Counts {
     promos: Vec<i64>,
 }
 
-/// Go's `Offers`: works out Offer too for the customers of a plan.
+/// Works out Offer too for the customers of a plan.
 pub struct Offers<'a> {
     h: &'a History,
     scope: Scope,
@@ -264,8 +262,7 @@ static NO_PLACE: Place = Place {
 };
 
 impl History {
-    /// Go's `Offers`: readies Offer too for a plan made on day `today`
-    /// for `days` days.
+    /// Readies Offer too for a plan made on day `today` for `days` days.
     pub fn offers<'a>(
         &'a self,
         mut scope: Scope,
@@ -311,12 +308,11 @@ impl History {
     }
 }
 
-/// Go's `cellOf`.
 fn square(lat: f64, lon: f64, cell: f64) -> (i64, i64) {
     ((lat / cell).floor() as i64, (lon / cell).floor() as i64)
 }
 
-/// Go's `km`: the great-circle distance between two places.
+/// The great-circle distance between two places.
 fn km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     const R: f64 = 6371.0;
     let rad = std::f64::consts::PI / 180.0;
@@ -327,9 +323,9 @@ fn km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 }
 
 impl<'a> Offers<'a> {
-    /// Go's `findPromos`: the promos that can be offered, and who joined
-    /// each. With a promo list, those running in the plan's days; else
-    /// those the orders name in the last 30 days.
+    /// The promos that can be offered, and who joined each. With a promo list,
+    /// those running in the plan's days; else those the orders name in the
+    /// last 30 days.
     fn find_promos(&mut self) {
         let h = self.h;
         if !h.promoted() && h.promo_column.is_empty() {
@@ -371,9 +367,8 @@ impl<'a> Offers<'a> {
         }
     }
 
-    /// Go's `joinedPromo`: whether c joined promo `name`, by an order
-    /// naming it or, without a promo column, by one while a promo of that
-    /// name open to them ran.
+    /// Whether c joined promo `name`, by an order naming it or, without a
+    /// promo column, by one while a promo of that name open to them ran.
     fn joined_promo(&self, c: &Customer, name: &str) -> bool {
         if !self.h.promo_column.is_empty() {
             return c.orders.iter().any(|o| o.promos.iter().any(|p| p == name));
@@ -403,7 +398,7 @@ impl<'a> Offers<'a> {
         self.h.customers.get(id).map_or("", |c| &c.branch)
     }
 
-    /// Go's `who`: a circle worded for a reason.
+    /// A circle worded for a reason.
     fn who(&self, c: &Circle) -> Part {
         let km = format!("{}", self.scope.km);
         let (near, branch) = (c.mode == SCOPE_NEAR, c.mode == SCOPE_BRANCH);
@@ -469,11 +464,10 @@ impl<'a> Offers<'a> {
         n
     }
 
-    /// Go's `counts`: the counts of customer `id`'s circle c, which are
-    /// kept when it is the same for every customer; and how many in it
-    /// are peers and buy products, `id` themselves left out. (What `id`
-    /// bought or joined is never offered to them, so the counts of those
-    /// don't matter.)
+    /// The counts of customer `id`'s circle c, which are kept when it is the
+    /// same for every customer; and how many in it are peers and buy products,
+    /// `id` themselves left out. (What `id` bought or joined is never offered
+    /// to them, so the counts of those don't matter.)
     fn counts(&mut self, id: &str, c: &Circle) -> (Rc<Counts>, i64, i64) {
         if c.mode == SCOPE_NEAR {
             let n = self.count(self.near(id).into_iter().filter(|&q| q != id), c);
@@ -521,7 +515,7 @@ impl<'a> Offers<'a> {
         c
     }
 
-    /// Go's `For`: what customer `id` is offered.
+    /// What customer `id` is offered.
     pub fn of(&mut self, id: &str) -> Offer {
         let kind = if self.scope.same_kind {
             self.kind_of(id)
@@ -670,8 +664,8 @@ impl<'a> Offers<'a> {
         }
     }
 
-    /// Go's `openTo`: whether promo `name` is open to c: with a promo
-    /// list, one of its runs in the plan's days is.
+    /// Whether promo `name` is open to c: with a promo list, one of its runs
+    /// in the plan's days is.
     fn open_to(&self, c: &Customer, name: &str) -> bool {
         !self.h.promoted()
             || self.h.promo_list.iter().any(|p| {

@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The connected workers and who gets which work: internal/cluster's
-//! pool.go and slots.go. One [`Pool`] is shared by every core. What it
-//! knows sits behind one mutex, held only to look and to count, never
-//! while waiting or while a message is made.
+//! The connected workers and who gets which work. One [`Pool`] is shared by
+//! every core. What it knows sits behind one mutex, held only to look and to
+//! count, never while waiting or while a message is made.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;

@@ -21,7 +21,6 @@ fn shape_of(a: &Architecture) -> Vec<i64> {
     a.input_shape.iter().map(size).collect()
 }
 
-/// Go's `archProto`.
 pub fn proto(a: &Architecture) -> pb::Architecture {
     pb::Architecture {
         name: a.name.clone(),
@@ -48,12 +47,12 @@ pub fn proto(a: &Architecture) -> pb::Architecture {
     }
 }
 
-/// How many times a study teaches a model of a type without a learner of
-/// its own, as every described type is: Go's `StudyFits`.
+/// How many times a study teaches a model of a type without a learner of its
+/// own, as every described type is.
 const NETWORK_STUDY_FITS: i32 = 11;
 
-/// A model type someone described: Go's `customArch`, with what Go's
-/// helpers say of a type that is no file and has no learner.
+/// A model type someone described: with what Go's helpers say of a type that
+/// is no file and has no learner.
 pub fn custom(a: &tables::Architecture) -> Architecture {
     Architecture {
         name: a.name.clone(),
@@ -75,7 +74,7 @@ pub fn custom(a: &tables::Architecture) -> Architecture {
 }
 
 /// The model types the server knows: the built-in ones and those people
-/// described, as Go's `arch.Lookup` and `arch.Every` see them.
+/// described.
 #[derive(Clone, Debug, Default)]
 pub struct Registry {
     /// Sorted by name, without names a built-in type has.
@@ -83,8 +82,7 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// The registry with `rows`, the `architectures` table: Go's
-    /// `LoadArchitectures` and `SetCustom`.
+    /// The registry with `rows`, the `architectures` table.
     pub fn new(rows: &[tables::Architecture]) -> Registry {
         let mut customs: Vec<Architecture> = rows
             .iter()
@@ -95,24 +93,22 @@ impl Registry {
         Registry { customs }
     }
 
-    /// Go's `arch.Lookup`.
     pub fn lookup(&self, name: &str) -> Option<&Architecture> {
         lookup(name, &self.customs)
     }
 
-    /// Go's `arch.Every`: the built-in types, then the described ones.
+    /// The built-in types, then the described ones.
     pub fn every(&self) -> impl Iterator<Item = &Architecture> {
         mimir_arch::registry::all().iter().chain(&self.customs)
     }
 }
 
-/// Go's `arch.Lookup`: a built-in type by name, else one people described.
+/// A built-in type by name, else one people described.
 pub fn lookup<'a>(name: &str, customs: &'a [Architecture]) -> Option<&'a Architecture> {
     mimir_arch::lookup(name).or_else(|| customs.iter().find(|a| a.name == name))
 }
 
-/// Go's `arch.Resolve`: the built-in shape and labels of a fixed type, else
-/// the stored ones.
+/// The built-in shape and labels of a fixed type, else the stored ones.
 pub fn resolve<'a>(
     a: Option<&'a Architecture>,
     shape: &'a [i64],

@@ -4,11 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `ModelService`, answered as internal/api answers it (api.go,
-//! versions.go, trials.go, cutoff.go, quality.go, modelexample.go,
-//! cases.go, reviews.go, retrain.go): listing and reading models and
-//! their versions, renaming them, trying a version, cut-offs, test
-//! questions and what they ask for review.
+//! `ModelService`: listing and reading models and their versions, renaming
+//! them, trying a version, cut-offs, test questions and what they ask for
+//! review.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -41,7 +39,7 @@ kakarot::grpc_service!(pub ModelService = "mimir.v1.ModelService");
 #[derive(Clone)]
 pub struct Models {
     db: Database,
-    /// The Go server's data directory (`-data`): models/ holds the
+    /// The data folder (`-data`): models/ holds the
     /// weights, datasets/ the examples, training/ what runs keep.
     pub(super) data: String,
     pub(crate) record: Recorder,
@@ -52,18 +50,15 @@ const MAX_INSTRUCTIONS: usize = 8000;
 const MAX_TEMPERATURE: f64 = 2.0;
 const MAX_TOKENS: i32 = 1024;
 
-/// Go's `store.MaxDescription`.
 const MAX_DESCRIPTION: usize = 500;
 
-/// Go's `MaxDeviceBytes`: the largest model a browser takes.
+/// The largest model a browser takes.
 const MAX_DEVICE_BYTES: i64 = 50 << 20;
 
-// Go's `qualityMinFeedback`, `qualityDrop` and `qualityWeek`.
 pub(crate) const QUALITY_MIN_FEEDBACK: i64 = 20;
 const QUALITY_DROP: f64 = 0.10;
 const QUALITY_WEEK_DAYS: i64 = 7;
 
-// Go's `maxCaseNote`, `maxCaseLabel` and `maxCaseValue`.
 const MAX_CASE_NOTE: usize = 500;
 const MAX_CASE_VALUE: usize = 1000;
 
@@ -128,8 +123,8 @@ impl Models {
         svc
     }
 
-    /// Go's `get`: one of the caller's team's models that the caller may
-    /// reach; any other reads as missing, so the ids don't leak.
+    /// One of the caller's team's models that the caller may reach; any other
+    /// reads as missing, so the ids don't leak.
     pub(crate) async fn get(
         &self,
         db: &AsyncPgDb,
@@ -147,7 +142,6 @@ impl Models {
         }
     }
 
-    /// Go's `ListArchitectures`.
     async fn list_architectures(
         &self,
         _ctx: Ctx,
@@ -160,8 +154,8 @@ impl Models {
         })
     }
 
-    /// Go's `ListModels`: the team's models the caller may reach, newest
-    /// first, each fine-tune with the name of the model it started from.
+    /// The team's models the caller may reach, newest first, each fine-tune
+    /// with the name of the model it started from.
     async fn list_models(
         &self,
         ctx: Ctx,
@@ -195,7 +189,6 @@ impl Models {
         Ok((models, reg))
     }
 
-    /// Go's `GetModel`.
     async fn get_model(&self, ctx: Ctx, req: pb::GetModelRequest) -> Result<pb::GetModelResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
@@ -210,8 +203,8 @@ impl Models {
         Ok(pb::GetModelResponse { model: Some(out) })
     }
 
-    /// Go's `UpdateModel`: a new name and description, a language model's
-    /// default settings, and whether it may run on devices.
+    /// A new name and description, a language model's default settings, and
+    /// whether it may run on devices.
     async fn update_model(
         &self,
         ctx: Ctx,
@@ -291,8 +284,8 @@ impl Models {
         })
     }
 
-    /// Go's `ListVersions`, after `ensureVersion` keeps an older model's
-    /// weights as its first version.
+    /// After `ensureVersion` keeps an older model's weights as its first
+    /// version.
     pub(super) async fn versions_of(
         &self,
         db: &AsyncPgDb,
@@ -308,7 +301,6 @@ impl Models {
         Ok((fresh, vs))
     }
 
-    /// Go's `ListModelVersions`.
     async fn list_model_versions(
         &self,
         ctx: Ctx,
@@ -326,8 +318,7 @@ impl Models {
         })
     }
 
-    /// Go's `DeleteModelVersion`: a version the model neither answers with
-    /// nor tries.
+    /// A version the model neither answers with nor tries.
     async fn delete_model_version(
         &self,
         ctx: Ctx,
@@ -364,8 +355,8 @@ impl Models {
         Ok(pb::DeleteModelVersionResponse::default())
     }
 
-    /// Go's `GetModelQuality`: answers and feedback per day, the last
-    /// week's accuracy against the trained one, and the latest data check.
+    /// Answers and feedback per day, the last week's accuracy against the
+    /// trained one, and the latest data check.
     async fn get_model_quality(
         &self,
         ctx: Ctx,
@@ -426,8 +417,8 @@ impl Models {
         Ok(res)
     }
 
-    /// Go's `GetModelExample`: one row of the examples the model learned
-    /// from, by the columns it asks for.
+    /// One row of the examples the model learned from, by the columns it asks
+    /// for.
     async fn get_model_example(
         &self,
         ctx: Ctx,
@@ -473,8 +464,8 @@ impl Models {
         Ok(res)
     }
 
-    /// Go's `examplesOf`: the table the model learned from last, by its
-    /// newest file or else its run, when that is the team's table.
+    /// The table the model learned from last, by its newest file or else its
+    /// run, when that is the team's table.
     async fn examples_of(
         &self,
         db: &AsyncPgDb,
@@ -510,8 +501,8 @@ impl Models {
         Ok(None)
     }
 
-    /// Go's `StartModelTrial`: a version answers part of the questions, or
-    /// a copy of each, beside the live one.
+    /// A version answers part of the questions, or a copy of each, beside the
+    /// live one.
     async fn start_model_trial(
         &self,
         ctx: Ctx,
@@ -564,7 +555,7 @@ impl Models {
         })
     }
 
-    /// Go's `trialChanged`: the audit log and a `model.updated` event.
+    /// The audit log and a `model.updated` event.
     pub(crate) async fn trial_changed(
         &self,
         db: &AsyncPgDb,
@@ -587,8 +578,7 @@ impl Models {
         event::emit(db, p, "model.updated", ev).await;
     }
 
-    /// Go's `GetModelTrial`: how the live and the tried version did since
-    /// the trial began.
+    /// How the live and the tried version did since the trial began.
     async fn get_model_trial(
         &self,
         ctx: Ctx,
@@ -640,8 +630,8 @@ impl Models {
         Ok(res)
     }
 
-    /// Go's `SetNewVersionShare`: how much of the questions a better
-    /// version is tried on before it goes live.
+    /// How much of the questions a better version is tried on before it goes
+    /// live.
     async fn set_new_version_share(
         &self,
         ctx: Ctx,
@@ -677,8 +667,8 @@ impl Models {
         })
     }
 
-    /// Go's `SetModelCutoff`: a model with two answers says one from a
-    /// chance of it on, or whichever is likelier.
+    /// A model with two answers says one from a chance of it on, or whichever
+    /// is likelier.
     async fn set_model_cutoff(
         &self,
         ctx: Ctx,
@@ -749,8 +739,7 @@ impl Models {
         })
     }
 
-    /// Go's `caseModel`: a model that known answers and test questions
-    /// suit, and its type.
+    /// A model that known answers and test questions suit, and its type.
     pub(crate) async fn case_model(
         &self,
         db: &AsyncPgDb,
@@ -778,7 +767,6 @@ impl Models {
         Ok((m, a))
     }
 
-    /// Go's `ListKnownAnswers`.
     async fn list_known_answers(
         &self,
         ctx: Ctx,
@@ -793,7 +781,6 @@ impl Models {
         })
     }
 
-    /// Go's `ListTestQuestions`.
     async fn list_test_questions(
         &self,
         ctx: Ctx,
@@ -808,7 +795,7 @@ impl Models {
         })
     }
 
-    /// Go's `SaveTestQuestion`: a new question, or a change to one.
+    /// A new question, or a change to one.
     async fn save_test_question(
         &self,
         ctx: Ctx,
@@ -856,7 +843,6 @@ impl Models {
         })
     }
 
-    /// Go's `DeleteTestQuestion`.
     async fn delete_test_question(
         &self,
         ctx: Ctx,
@@ -874,7 +860,7 @@ impl Models {
         Ok(pb::DeleteTestQuestionResponse::default())
     }
 
-    /// Go's `SetReviewBelow`: answers less sure than this go for review.
+    /// Answers less sure than this go for review.
     async fn set_review_below(
         &self,
         ctx: Ctx,
@@ -916,8 +902,7 @@ impl Models {
         })
     }
 
-    /// Go's `SetRetrainOnAlert`: the model is taught again on its own when
-    /// an alert about it fires.
+    /// The model is taught again on its own when an alert about it fires.
     async fn set_retrain_on_alert(
         &self,
         ctx: Ctx,
@@ -960,7 +945,7 @@ fn go_zero_time() -> DateTime<Utc> {
     DateTime::from_timestamp(-62_135_596_800, 0).unwrap_or(DateTime::<Utc>::MIN_UTC)
 }
 
-/// Go's `tally`: a stretch of days' answers.
+/// A stretch of days' answers.
 #[derive(Default)]
 pub(crate) struct Week {
     pub(crate) answers: i64,
@@ -976,8 +961,8 @@ impl Week {
         self.correct as f64 / self.feedback as f64
     }
 
-    /// Go's `dropped`: enough feedback says the model does clearly worse
-    /// than when it was trained.
+    /// Enough feedback says the model does clearly worse than when it was
+    /// trained.
     pub(crate) fn dropped(&self, trained: f64) -> bool {
         trained > 0.0
             && self.feedback >= QUALITY_MIN_FEEDBACK
@@ -985,7 +970,7 @@ impl Week {
     }
 }
 
-/// Go's `week`: the last seven days', today's included.
+/// The last seven days', today's included.
 pub(crate) fn week(days: &[tables::AnswerDay], now: DateTime<Utc>) -> Week {
     let from =
         store::day(now - chrono::Duration::days(QUALITY_WEEK_DAYS) + chrono::Duration::days(1));
@@ -998,8 +983,7 @@ pub(crate) fn week(days: &[tables::AnswerDay], now: DateTime<Utc>) -> Week {
     t
 }
 
-/// Go's `trialable`: why a model can't try a version on part of its
-/// questions.
+/// Why a model can't try a version on part of its questions.
 fn trialable(m: &tables::MlModel, a: &Architecture) -> Option<&'static str> {
     if !m.base_model_id.is_empty() || a.answers == archs::WRITTEN {
         return Some("Language models can't be tried on part of their questions.");
@@ -1018,7 +1002,7 @@ fn trialable(m: &tables::MlModel, a: &Architecture) -> Option<&'static str> {
     }
 }
 
-/// Go's `reviewable`: why none of a model's answers can go for review.
+/// Why none of a model's answers can go for review.
 fn reviewable(m: &tables::MlModel, reg: &Registry) -> Option<String> {
     match reg.lookup(&m.architecture) {
         None => Some("This model's type isn't known to this server.".to_owned()),
@@ -1030,7 +1014,7 @@ fn reviewable(m: &tables::MlModel, reg: &Registry) -> Option<String> {
     }
 }
 
-/// Go's `deviceRefusal`: why a model may not run in a browser.
+/// Why a model may not run in a browser.
 pub(crate) fn device_refusal(m: &tables::MlModel, reg: &Registry) -> Option<String> {
     let Some(a) = reg.lookup(&m.architecture) else {
         return Some(format!(
@@ -1059,7 +1043,7 @@ pub(crate) fn device_refusal(m: &tables::MlModel, reg: &Registry) -> Option<Stri
     })
 }
 
-/// Go's `checkLanguage`: a language model's new default settings.
+/// A language model's new default settings.
 fn check_language(l: &pb::LanguageSettings) -> Result<(String, f64, i32)> {
     let instructions = l.instructions.trim().to_owned();
     let temperature = f64::from(l.temperature);
@@ -1079,7 +1063,6 @@ fn check_language(l: &pb::LanguageSettings) -> Result<(String, f64, i32)> {
     Ok((instructions, temperature, l.max_tokens))
 }
 
-/// Go's `ParseDescription`.
 pub(crate) fn clean_description(d: &str) -> Result<String> {
     let d = d.trim();
     if d.chars().count() > MAX_DESCRIPTION {
@@ -1095,8 +1078,8 @@ fn equal_fold(a: &str, b: &str) -> bool {
     a == b || a.to_lowercase() == b.to_lowercase()
 }
 
-/// Go's `caseFields`: the fields of a case by the model's own column
-/// names, each trimmed, the empty ones left out.
+/// The fields of a case by the model's own column names, each trimmed, the
+/// empty ones left out.
 pub(crate) fn case_fields(
     m: &tables::MlModel,
     fields: &HashMap<String, String>,
@@ -1130,7 +1113,7 @@ pub(crate) fn case_fields(
     Ok(out)
 }
 
-/// Go's `joinLabels`: at most ten, then how many more.
+/// At most ten, then how many more.
 pub(super) fn join_labels(labels: &[String]) -> String {
     const MOST: usize = 10;
     if labels.len() > MOST {
@@ -1143,7 +1126,7 @@ pub(super) fn join_labels(labels: &[String]) -> String {
     labels.join(", ")
 }
 
-/// Go's `caseAnswer`: the answer of a case as the model gives it.
+/// The answer of a case as the model gives it.
 pub(crate) fn case_answer(
     m: &tables::MlModel,
     a: &Architecture,
@@ -1167,7 +1150,6 @@ pub(crate) fn case_answer(
     }
 }
 
-/// Go's `cleanNote`.
 pub(crate) fn clean_note(note: &str) -> Result<String> {
     let note = note.trim();
     if note.chars().count() > MAX_CASE_NOTE {
@@ -1194,7 +1176,7 @@ pub(crate) fn describe_case(
     format!("{} → {answer}", parts.join(", "))
 }
 
-/// Go's `fieldsOf`: a case's fields, none when they don't read as text.
+/// A case's fields, none when they don't read as text.
 pub(crate) fn fields_of(v: &serde_json::Value) -> HashMap<String, String> {
     let Some(o) = v.as_object() else {
         return HashMap::new();
@@ -1207,7 +1189,6 @@ pub(crate) fn fields_of(v: &serde_json::Value) -> HashMap<String, String> {
         .collect()
 }
 
-/// Go's `knownToProto`.
 pub(crate) fn known_proto(k: &tables::KnownAnswer) -> pb::KnownAnswer {
     pb::KnownAnswer {
         id: k.id.clone(),
@@ -1221,7 +1202,6 @@ pub(crate) fn known_proto(k: &tables::KnownAnswer) -> pb::KnownAnswer {
     }
 }
 
-/// Go's `testToProto`.
 fn test_proto(q: &tables::TestQuestion) -> pb::TestQuestion {
     pb::TestQuestion {
         id: q.id.clone(),
@@ -1243,7 +1223,7 @@ impl Pick {
         Pick(u64::from_le_bytes(b))
     }
 
-    /// A number from 0 to n-1, as Go's `rand.IntN`.
+    /// A number from 0 to n-1.
     pub(super) fn below(&mut self, n: u64) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
@@ -1253,9 +1233,8 @@ impl Pick {
     }
 }
 
-/// Go's `training.RandomRow`: the header and one row picked at random
-/// among those with an answer, each cell trimmed; a broken line is
-/// skipped.
+/// The header and one row picked at random among those with an answer, each
+/// cell trimmed; a broken line is skipped.
 pub(super) fn random_row(
     b: &[u8],
     target: &str,
@@ -1389,7 +1368,7 @@ mod tests {
     }
 
     #[test]
-    fn cases_are_checked_as_go_checks_them() {
+    fn cases_are_checked() {
         let m = model(
             serde_json::json!([{"name":"Age","kind":"number"},{"name":"plan","kind":"category"}]),
             &["no", "yes"],

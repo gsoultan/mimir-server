@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A stored report (internal/store's `Report`, kept as JSON) as the API
-//! sends it: Go's `reportOf`, `reportProto`, `storyProto` and `fillBases`.
+//! A stored report as the API sends it.
 
 use mimir_api::mimir::v1 as pb;
 use serde_json::Value;
@@ -54,7 +53,7 @@ fn ints(v: &Value) -> Vec<i64> {
         .unwrap_or_default()
 }
 
-/// Go's `reportOf` then `reportProto`: none when nothing is stored.
+/// None when nothing is stored.
 pub fn proto(v: &Value) -> Option<pb::RunReport> {
     let kind = s(v, "kind");
     if kind.is_empty() {
@@ -282,7 +281,6 @@ pub fn proto(v: &Value) -> Option<pb::RunReport> {
     Some(out)
 }
 
-/// Go's `storyProto`.
 fn story(v: &Value) -> Option<pb::RunStory> {
     if !v.is_object() {
         return None;
@@ -370,8 +368,8 @@ fn story(v: &Value) -> Option<pb::RunStory> {
     })
 }
 
-/// Go's `fillBases`: for reports kept before they held them, the scores
-/// to judge a model against that its other scores give exactly.
+/// For reports kept before they held them, the scores to judge a model against
+/// that its other scores give exactly.
 #[allow(clippy::cast_precision_loss)]
 fn fill_bases(out: &mut pb::RunReport) {
     if out.base_rmse == 0.0 && out.rmse > 0.0 && out.r2 < 1.0 {

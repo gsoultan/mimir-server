@@ -4,11 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What gives way as memory runs short, so that the server slows down
-//! rather than run out: loaded models are let go, no more are loaded,
-//! computations take smaller pieces, and the owners are told. `WatchMemory`
-//! in internal/api/api.go and `ThrottleCompute` in internal/runtime.
-//! Uploads are turned away by [`crate::uploads::Gate`].
+//! What gives way as memory runs short, so that the server slows down rather
+//! than run out: loaded models are let go, no more are loaded, computations
+//! take smaller pieces, and the owners are told. Uploads are turned away by
+//! [`crate::uploads::Gate`].
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,7 +19,7 @@ use crate::background::{Kick, Stop};
 use crate::log;
 use crate::memguard::{format_bytes, Guard, Level, LowMemory};
 
-/// The least time between two alerts: Go's `memoryAlertEvery`.
+/// The least time between two alerts.
 const ALERT_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// Has `cache` and the computations of this process give way as `memory`
@@ -58,8 +57,8 @@ pub fn watch(memory: &Guard, cache: &Cache) -> Kick {
     critical
 }
 
-/// The part of a memory budget that computations may hold at once; the rest
-/// is for loaded models and requests: Go's `computeShare`.
+/// The part of a memory budget that computations may hold at once; the rest is
+/// for loaded models and requests.
 fn compute_share(limit: i64) -> u64 {
     u64::try_from(limit).unwrap_or(0) / 4 * 3
 }

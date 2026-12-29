@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `WebhookService`, answered as internal/api's webhooks.go answers it.
+//! `WebhookService`.
 
 use crate::log;
 use std::rc::Rc;
@@ -282,8 +282,8 @@ impl Webhooks {
     }
 }
 
-/// Announces an event to one team's webhooks, as Go's `emitIn` does: it
-/// never fails the caller, since the change already happened.
+/// Announces an event to one team's webhooks: it never fails the caller, since
+/// the change already happened.
 pub async fn emit_in(db: &AsyncPgDb, team: &str, event_type: &str, data: &Json) {
     if team.is_empty() {
         return;

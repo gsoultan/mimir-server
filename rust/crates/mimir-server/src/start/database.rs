@@ -187,7 +187,7 @@ pub struct Found {
     pub has_accounts: bool,
 }
 
-/// Connects without changing anything: Go's `CheckDatabase`.
+/// Connects without changing anything.
 pub fn check(url: &str) -> Result<Found, String> {
     let db = connect(url)?;
     let version = db
@@ -226,9 +226,9 @@ pub fn setting(url: &str, key: &str) -> Result<String, String> {
 }
 
 /// Seals, in one transaction, every stored secret still in plain text, and
-/// proves that every sealed one opens with this key, so a server started
-/// with the wrong key stops here rather than failing each webhook later.
-/// Returns how many it sealed. Go's `sealLegacy`.
+/// proves that every sealed one opens with this key, so a server started with
+/// the wrong key stops here rather than failing each webhook later. Returns
+/// how many it sealed.
 ///
 /// A row is replaced only while it still holds the text read, so servers
 /// starting together seal each row once.
@@ -266,7 +266,7 @@ macro_rules! seal_column {
     }};
 }
 
-/// The columns that hold secrets: Go's `sealedColumns`.
+/// The columns that hold secrets.
 fn seal_all(tx: &PgTx, secrets: &SecretBox) -> Result<usize, Error> {
     let settings = crate::settings::store::sealed;
     Ok(seal_column!(

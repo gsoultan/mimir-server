@@ -4,10 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The id every request has: the caller's `X-Request-Id` when it is a
-//! sensible one, else a new one. It goes back with the answer, and every
-//! line logged while the request is worked on carries it, so that one can
-//! be found from the other. internal/obs/requestid.go.
+//! The id every request has: the caller's `X-Request-Id` when it is a sensible
+//! one, else a new one. It goes back with the answer, and every line logged
+//! while the request is worked on carries it, so that one can be found from
+//! the other.
 
 use std::cell::RefCell;
 use std::future::{poll_fn, Future};

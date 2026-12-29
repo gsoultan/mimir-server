@@ -8,7 +8,7 @@
 //! passages has it: which words a stored document holds, and what a word
 //! of a question becomes to be compared with them.
 //!
-//! The Go server has the database match them. stormbreaker can't ask for a
+//! The versions before 0.8 had the database match them. stormbreaker can't ask for a
 //! match with a column that is a document already, and the passages of a
 //! collection are in memory for the search by meaning anyway, so their
 //! words are kept beside them and matched there, without another trip to

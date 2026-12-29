@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How well a model finds the things in photos (Go's `boxReport`).
+//! How well a model finds the things in photos.
 
 use ferrostat::vision::{average_precision, iou, Detection};
 use mimir_arch::answer::FIND_THRESHOLD;

@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Benchmarks and their scores, through stormbreaker, as internal/store's
-//! benchmarks.go keeps them: a row each, and the frozen rows in
-//! `<data>/benchmarks/<id>.csv`.
+//! Benchmarks and their scores, through stormbreaker: a row each, and the
+//! frozen rows in `<data>/benchmarks/<id>.csv`.
 
 use std::path::{Path, PathBuf};
 
@@ -22,27 +21,24 @@ use crate::accounts::store::new_id;
 use crate::auth::internal;
 use crate::scorings::models::{JOB_FAILED, JOB_QUEUED, JOB_RUNNING, JOB_SUCCEEDED};
 
-/// Go's `DefaultTeam`.
 const DEFAULT_TEAM: &str = "01900000-0000-7000-8000-000000000001";
 
-/// Go's `store.now()`: to the millisecond.
+/// To the millisecond.
 pub fn now() -> DateTime<Utc> {
     let t = Utc::now();
     t.duration_trunc(chrono::Duration::milliseconds(1))
         .unwrap_or(t)
 }
 
-/// Go's `BenchmarkDir`.
 pub fn dir(data: &str) -> PathBuf {
     Path::new(data).join("benchmarks")
 }
 
-/// Go's `BenchmarkPath`.
 pub fn path(data: &str, id: &str) -> PathBuf {
     dir(data).join(format!("{id}.csv"))
 }
 
-/// Go's `writeFileAtomic`: a temporary file beside path, then a rename.
+/// A temporary file beside path, then a rename.
 pub fn write_atomic(path: &Path, b: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     let parent = path.parent().unwrap_or(Path::new("."));
@@ -72,7 +68,7 @@ pub fn make_dir(p: &Path) -> std::io::Result<()> {
         .create(p)
 }
 
-/// One benchmark. Go's `GetBenchmark`.
+/// One benchmark.
 pub async fn get(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Benchmark>> {
     tables::Benchmark::query()
         .filter(tables::Benchmark::ID.eq(id.to_owned()))
@@ -81,7 +77,7 @@ pub async fn get(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Benchmark>> 
         .map_err(|e| internal("get benchmark", e))
 }
 
-/// A team's benchmarks, newest first. Go's `ListBenchmarks`.
+/// A team's benchmarks, newest first.
 pub async fn list(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::Benchmark>> {
     tables::Benchmark::query()
         .filter(tables::Benchmark::TEAM_ID.eq(Some(team.to_owned())))
@@ -93,8 +89,7 @@ pub async fn list(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::Benchmark>> 
         .map_err(|e| internal("list benchmarks", e))
 }
 
-/// The benchmarks frozen from a dataset, oldest first. Go's
-/// `DatasetBenchmarks`.
+/// The benchmarks frozen from a dataset, oldest first.
 pub async fn of_dataset(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::Benchmark>> {
     tables::Benchmark::query()
         .filter(tables::Benchmark::DATASET_ID.eq(id.to_owned()))
@@ -106,7 +101,7 @@ pub async fn of_dataset(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::Benchmar
         .map_err(|e| internal("dataset benchmarks", e))
 }
 
-/// Every score on a benchmark, in no set order. Go's `BenchmarkScores`.
+/// Every score on a benchmark, in no set order.
 pub async fn scores(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::BenchmarkScore>> {
     tables::BenchmarkScore::query()
         .filter(tables::BenchmarkScore::BENCHMARK_ID.eq(id.to_owned()))
@@ -116,9 +111,8 @@ pub async fn scores(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::BenchmarkSco
         .map_err(|e| internal("list scores", e))
 }
 
-/// Marks a model as waiting to be scored on a benchmark, with the weights
-/// it has now. A model scored before keeps its row, started over. Go's
-/// `QueueScore`.
+/// Marks a model as waiting to be scored on a benchmark, with the weights it
+/// has now. A model scored before keeps its row, started over.
 pub async fn queue(
     db: &AsyncPgDb,
     benchmark: &str,
@@ -158,15 +152,14 @@ pub async fn queue(
     Ok(kept.unwrap_or(row))
 }
 
-/// Marks a score as being worked out; whether it is still there. Go's
-/// `SetScoreRunning`.
+/// Marks a score as being worked out; whether it is still there.
 pub async fn set_running(db: &AsyncPgDb, id: &str) -> Result<bool> {
     let set = vec![tables::BenchmarkScore::STATUS.set(JOB_RUNNING)];
     update(db, id, set).await
 }
 
-/// Stores how a score came out: its headline and report, or why it failed.
-/// One deleted meanwhile is let go. Go's `FinishScore`.
+/// Stores how a score came out: its headline and report, or why it failed. One
+/// deleted meanwhile is let go.
 pub async fn finish(
     db: &AsyncPgDb,
     id: &str,
@@ -199,9 +192,8 @@ async fn update(
     Ok(n > 0)
 }
 
-/// Marks scores begun before `then` and left waiting or running by a
-/// stopped server as failed, so none waits for ever. Go's
-/// `FailUnfinishedScores`.
+/// Marks scores begun before `then` and left waiting or running by a stopped
+/// server as failed, so none waits for ever.
 pub async fn fail_unfinished(db: &AsyncPgDb, then: DateTime<Utc>) -> Result<u64> {
     const WHY: &str = "The server stopped before this score was finished. Score it again.";
     tables::BenchmarkScore::query()
@@ -231,8 +223,7 @@ pub struct New<'a> {
     pub team_id: &'a str,
 }
 
-/// Go's `CreateBenchmark`: the rows are written first, so a benchmark is
-/// never without them.
+/// The rows are written first, so a benchmark is never without them.
 pub async fn create(
     db: &AsyncPgDb,
     data: &str,
@@ -268,8 +259,7 @@ pub async fn create(
     Ok(row)
 }
 
-/// Go's `DeleteBenchmark`: the row (its scores go with it), then its
-/// rows; whether it was there.
+/// The row (its scores go with it), then its rows; whether it was there.
 pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool> {
     let n = tables::Benchmark::query()
         .filter(tables::Benchmark::ID.eq(id.to_owned()))

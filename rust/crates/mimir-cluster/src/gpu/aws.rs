@@ -89,7 +89,7 @@ struct Image {
 /// The image made last of those listed.
 fn newest_image(answer: &Element) -> Option<Image> {
     let made = |i: &&Element| i.text_at(&["creationDate"]).to_owned();
-    // The first of those made at the same moment, as Go picks.
+    // The first of those made at the same moment.
     let newest =
         answer.items(&["imagesSet"]).reduce(
             |most, i| {
@@ -314,7 +314,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_machine_is_asked_for_as_go_asks() {
+    fn a_machine_is_asked_for() {
         let go = include_str!("../../testdata/aws.json");
         let go: serde_json::Value = serde_json::from_str(go).unwrap();
         let mut m = machine();

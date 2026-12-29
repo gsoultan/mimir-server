@@ -4,10 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Log lines as the Go server writes them with log/slog: one JSON object a
-//! line on standard error while serving, `key=value` text for the commands
-//! people run by hand. Only the fields differ from line to line, so what
-//! reads the Go server's logs reads these.
+//! Log lines with log/slog: one JSON object a line on standard error while
+//! serving, `key=value` text for the commands people run by hand. Only the fields differ from line to line, and what read the logs of the versions before 0.8 reads these.
 
 pub mod request_id;
 

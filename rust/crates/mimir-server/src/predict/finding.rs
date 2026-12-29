@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Which model a call means: language, embedding, re-ranking and speech
-//! models are asked by their id or by the name apps send, as internal/api
-//! has it.
+//! Which model a call means: language, embedding, re-ranking and speech models
+//! are asked by their id or by the name apps send.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -38,17 +37,17 @@ fn answers(m: &tables::MlModel, want: &str) -> bool {
     built_in(m).is_some_and(|a| a.answers == want)
 }
 
-/// Whether a model writes text. Go's `isLanguage`.
+/// Whether a model writes text.
 pub fn is_language(m: &tables::MlModel) -> bool {
     answers(m, output::WRITTEN)
 }
 
-/// Whether a model is made to embed texts. Go's `isEmbedding`.
+/// Whether a model is made to embed texts.
 pub fn is_embedding(m: &tables::MlModel) -> bool {
     answers(m, EMBEDDINGS)
 }
 
-/// Whether a model puts passages in order. Go's `isReranker`.
+/// Whether a model puts passages in order.
 pub fn is_reranker(m: &tables::MlModel) -> bool {
     answers(m, RELEVANCE)
 }
@@ -118,8 +117,8 @@ impl Asks {
         again.ok_or_else(|| not_found(&m.id))
     }
 
-    /// Go's `LanguageModel`: the language model with this id or API name,
-    /// for a caller who may ask it.
+    /// The language model with this id or API name, for a caller who may ask
+    /// it.
     pub async fn language_model(&self, p: &Principal, reference: &str) -> Result<Rc<Shelved>> {
         let m = if valid_id(reference) {
             self.model(&self.db().await?, p, reference).await?
@@ -147,19 +146,18 @@ impl Asks {
         Ok(m)
     }
 
-    /// Go's `LanguageModels`: the language models the caller may ask.
+    /// The language models the caller may ask.
     pub async fn language_models(&self, p: &Principal) -> Result<Vec<tables::MlModel>> {
         self.usable(p, is_language).await
     }
 
-    /// Go's `SearchModels`: the embedding models and re-rankers the caller
-    /// may use.
+    /// The embedding models and re-rankers the caller may use.
     pub async fn search_models(&self, p: &Principal) -> Result<Vec<tables::MlModel>> {
         self.usable(p, |m| is_embedding(m) || is_reranker(m)).await
     }
 
-    /// Go's `searchModel`: the model `reference`, an id or the name apps
-    /// send, among those the caller may use that `is` fits.
+    /// The model `reference`, an id or the name apps send, among those the
+    /// caller may use that `is` fits.
     async fn search_model(
         &self,
         p: &Principal,
@@ -187,14 +185,14 @@ impl Asks {
         Ok(m)
     }
 
-    /// Go's `EmbeddingModel`: a model that makes embeddings, which is an
-    /// embedding model or a language model.
+    /// A model that makes embeddings, which is an embedding model or a
+    /// language model.
     pub async fn embedding_model(&self, p: &Principal, reference: &str) -> Result<Rc<Shelved>> {
         let what = "an embedding model or a language model";
         self.search_model(p, reference, embeds, what).await
     }
 
-    /// Go's `RerankModel`: a model that puts passages in order.
+    /// A model that puts passages in order.
     pub async fn rerank_model(&self, p: &Principal, reference: &str) -> Result<Rc<Shelved>> {
         let what = "a search re-ranker";
         self.search_model(p, reference, is_reranker, what).await
@@ -240,8 +238,7 @@ impl Asks {
         Ok(m)
     }
 
-    /// Go's `checkMedia`: why a model can't be asked here for what `want`
-    /// says, if it can't.
+    /// Why a model can't be asked here for what `want` says, if it can't.
     pub(crate) fn check_media(&self, m: &tables::MlModel, want: &str) -> Result<()> {
         let Some(a) = built_in(m).filter(|a| a.answers == want) else {
             let what = if want == TRANSCRIPT {

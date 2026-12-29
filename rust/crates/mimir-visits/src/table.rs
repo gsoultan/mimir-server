@@ -42,7 +42,7 @@ impl Csv {
         self.out.push(b'"');
     }
 
-    /// The next cell, a number as Go's `num` writes it: to cents.
+    /// The next cell, a number: to cents.
     pub fn number(&mut self, v: f64) {
         self.comma();
         write_cents(&mut self.out, v);
@@ -82,7 +82,6 @@ impl Csv {
     }
 }
 
-/// Go's `strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)`.
 fn write_cents(out: &mut Vec<u8>, v: f64) {
     let r = (v * 100.0).round() / 100.0;
     if r.is_infinite() {
@@ -93,14 +92,13 @@ fn write_cents(out: &mut Vec<u8>, v: f64) {
     let _ = write!(out, "{r}");
 }
 
-/// A number as text, to cents: internal/forecast's `num`.
+/// A number as text, to cents.
 pub(crate) fn cents(v: f64) -> String {
     let mut out = Vec::new();
     write_cents(&mut out, v);
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// Go's `fieldNeedsQuotes`.
 fn needs_quotes(field: &str) -> bool {
     if field.is_empty() {
         return false;
@@ -117,7 +115,6 @@ fn needs_quotes(field: &str) -> bool {
     field.chars().next().is_some_and(go_space)
 }
 
-/// Go's `unicode.IsSpace`.
 fn go_space(c: char) -> bool {
     matches!(
         c,
@@ -131,7 +128,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn writes_csv_as_go_does() {
+    fn writes_csv() {
         let mut c = Csv::default();
         c.write(&["a", "", "b,c", "say \"hi\"", " lead", r"\.", "x\ny"]);
         assert_eq!(

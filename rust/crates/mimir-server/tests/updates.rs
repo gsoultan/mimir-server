@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The update calls and `GetAbout` on a console that serves on its own:
-//! internal/server's updates_test.go and about_test.go. And the start that
-//! switches to a version an update kept.
+//! The update calls and `GetAbout` on a console that serves on its own. And
+//! the start that switches to a version an update kept.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

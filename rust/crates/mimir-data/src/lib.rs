@@ -4,10 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What every part of the server shares when it reads tables: CSV, the
-//! columns of a table and the numbers a row becomes, tidying and cleaning,
-//! and the arithmetic, random numbers and sorting that must come out as the
-//! Go server's do, so models and answers made there stay the same here.
+//! What every part of the server shares when it reads tables: CSV, the columns
+//! of a table and the numbers a row becomes, tidying and cleaning, and the
+//! arithmetic, random numbers and sorting that must come out, so models and
+//! answers made there stay the same here.
 
 pub mod cleanup;
 pub mod csv;

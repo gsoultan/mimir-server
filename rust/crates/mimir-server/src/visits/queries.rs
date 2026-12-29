@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `SetVisitForecastQuery`: a query a forecast or a model from a history
-//! is taught by put right, as internal/api's forecastquery.go does it. The
-//! rows are read by the new query before anything is kept, so one that
-//! fails or gives too little changes nothing.
+//! `SetVisitForecastQuery`: a query a forecast or a model from a history is
+//! taught by put right. The rows are read by the new query before anything is
+//! kept, so one that fails or gives too little changes nothing.
 
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
@@ -22,8 +21,8 @@ use crate::accounts::service::actor;
 use crate::auth::MODELS_WRITE;
 use crate::files;
 
-/// `fc` reading a table by query `q` instead; none when it doesn't read
-/// that table by a query. Go's `withQuery`.
+/// `fc` reading a table by query `q` instead; none when it doesn't read that
+/// table by a query.
 fn with_query(fc: &Forecast, table: &str, log: i32, q: &str) -> Option<Forecast> {
     if fc.driver.is_empty() {
         return None;

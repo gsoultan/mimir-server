@@ -4,14 +4,13 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Go 1.27's compress/flate at level 5, the level archive/zip deflates
-//! with, so a ZIP's deflated file comes out byte for byte as the Go server
-//! writes it: the fast level-5 matcher (level5.go, deflatefast.go), the
-//! tokens and their size estimate (token.go), Huffman codes built and
-//! length-limited as huffman_code.go builds them, and the block choices of
-//! huffman_bit_writer.go (stored, fixed, dynamic, a table reused). One
-//! `Write` of everything, then `Close`, as the zip writer does it.
-//! testdata/flate.json holds Go's own output for many inputs.
+//! Go 1.27's compress/flate at level 5, the level archive/zip deflates with,
+//! so a ZIP's deflated file comes out byte for byte: the fast level-5 matcher
+//! (level5.go, deflatefast.go), the tokens and their size estimate (token.go),
+//! Huffman codes built and length-limited as huffman_code.go builds them, and
+//! the block choices of huffman_bit_writer.go (stored, fixed, dynamic, a table
+//! reused). One `Write` of everything, then `Close`, as the zip writer does
+//! it. testdata/flate.json holds Go's own output for many inputs.
 
 const MAX_STORE_BLOCK_SIZE: usize = 65535;
 const MAX_MATCH_LENGTH: i32 = 258;
@@ -22,7 +21,6 @@ const BASE_MATCH_OFFSET: i32 = 1;
 const BASE_MATCH_LENGTH: i32 = 3;
 const MAX_MATCH_OFFSET: i32 = 1 << 15;
 const ALLOC_HISTORY: usize = MAX_STORE_BLOCK_SIZE * 5;
-/// Go's `(1 << 31) - allocHistory - maxStoreBlockSize - 1`.
 const BUFFER_RESET: i32 = i32::MAX - ALLOC_HISTORY as i32 - MAX_STORE_BLOCK_SIZE as i32;
 
 const LENGTH_SHIFT: u32 = 22;
@@ -115,7 +113,6 @@ struct Compressor {
 }
 
 impl Compressor {
-    /// Go's `deflateFast`.
     fn step(&mut self) {
         let end = self.window_end;
         let window = &self.window[..end];
@@ -263,7 +260,6 @@ impl L5 {
         s
     }
 
-    /// Go's `fastEncL5.encode`.
     fn encode(&mut self, dst: &mut Tokens, src: &[u8]) {
         const INPUT_MARGIN: i32 = 12 - 1;
         const MIN_NON_LITERAL_BLOCK_SIZE: usize = 1 + 1 + INPUT_MARGIN as usize;
@@ -475,7 +471,6 @@ impl L5 {
     }
 }
 
-/// Go's `tokens`.
 struct Tokens {
     extra_hist: [u16; 32],
     off_hist: [u16; 32],
@@ -549,7 +544,7 @@ impl Tokens {
         &self.tokens[..self.n.min(self.tokens.len())]
     }
 
-    /// Go's `EstimatedBits`: the Shannon size of the tokens, roughly.
+    /// The Shannon size of the tokens, roughly.
     fn estimated_bits(&self) -> i64 {
         let mut shannon = 0.0_f32;
         let mut bits: i64 = 0;
@@ -605,7 +600,7 @@ fn go_max32(a: f32, b: f32) -> f32 {
     }
 }
 
-/// Go's `mFastLog2`, its constants as Go rounds them to float32.
+/// Go's `mFastLog2`, its constants to float32.
 fn fast_log2(val: f32) -> f32 {
     let (a, b, c) = (
         f32::from_bits(0xbeb0_8ff9), // -0.34484843
@@ -663,8 +658,8 @@ struct LevelInfo {
     needed: i32,
 }
 
-/// Go's `huffmanEncoder`. `codes` is as long as Go's slice's capacity:
-/// Go reads past its length up to there.
+/// `codes` is as long as Go's slice's capacity: Go reads past its length up to
+/// there.
 #[derive(Clone)]
 struct Encoder {
     codes: Vec<Hcode>,
@@ -706,7 +701,6 @@ impl Encoder {
         total
     }
 
-    /// Go's `huffmanEncoder.generate`.
     fn generate(&mut self, freq: &[u16], max_bits: i32) {
         let mut list: Vec<Node> = Vec::with_capacity(freq.len() + 1);
         for (i, &f) in freq.iter().enumerate() {
@@ -732,8 +726,7 @@ impl Encoder {
         self.assign(&counts, &mut list);
     }
 
-    /// Go's `bitCounts`: how many literals get each code length, at most
-    /// `max_bits` long.
+    /// How many literals get each code length, at most `max_bits` long.
     fn bit_counts(&mut self, list: &[Node], max_bits: i32) -> Vec<i32> {
         let n = list.len() as i32;
         let mut list = list.to_vec();
@@ -813,7 +806,6 @@ impl Encoder {
         self.bit_count[..=mb].to_vec()
     }
 
-    /// Go's `assignEncodingAndSize`.
     fn assign(&mut self, bit_count: &[i32], list: &mut [Node]) {
         let mut code: u16 = 0;
         let mut end = list.len();
@@ -967,9 +959,8 @@ impl BitWriter {
         !(0..256).any(|i| t.lit_hist[i] != 0 && lit.code(i) == 0)
     }
 
-    /// Go's `generateCodegen`: the code lengths of both tables, run-length
-    /// coded.
-    /// The offsets come from the literals-only table when `huff`.
+    /// The code lengths of both tables, run-length coded. The offsets come
+    /// from the literals-only table when `huff`.
     fn generate_codegen(&mut self, num_literals: usize, num_offsets: usize, huff: bool) {
         self.codegen_freq = [0; CODEGEN_CODE_COUNT];
         let lit_enc = &self.literal_encoding;
@@ -1183,7 +1174,6 @@ impl BitWriter {
         self.write_tokens(tokens.slice(), Table::Fixed);
     }
 
-    /// Go's `writeBlockDynamic`.
     fn write_block_dynamic(&mut self, tokens: &mut Tokens, eof: bool, input: &[u8], sync: bool) {
         let sync = sync || eof;
         if sync {
@@ -1342,7 +1332,7 @@ impl BitWriter {
         }
     }
 
-    /// Go's `writeBlockHuff`: literals only, with a table of their own.
+    /// Literals only, with a table of their own.
     fn write_block_huff(&mut self, eof: bool, input: &[u8], sync: bool) {
         const NUM_LITERALS: usize = END_BLOCK_MARKER + 1;
         const NUM_OFFSETS: usize = 1;
@@ -1415,7 +1405,6 @@ impl BitWriter {
     }
 }
 
-/// Go's `lengthCodes`.
 const LENGTH_CODES: [u8; 256] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14,
     14, 15, 15, 15, 15, 16, 16, 16, 16, 16, 16, 16, 16, 17, 17, 17, 17, 17, 17, 17, 17, 18, 18, 18,
@@ -1430,7 +1419,6 @@ const LENGTH_CODES: [u8; 256] = [
     27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 28,
 ];
 
-/// Go's `lengthCodes1`.
 const LENGTH_CODES1: [u8; 256] = [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 13, 13, 14, 14, 14, 14, 15, 15,
     15, 15, 16, 16, 16, 16, 17, 17, 17, 17, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18, 18, 18, 19, 19,
@@ -1445,7 +1433,6 @@ const LENGTH_CODES1: [u8; 256] = [
     28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 29,
 ];
 
-/// Go's `offsetCodes`.
 const OFFSET_CODES: [u32; 256] = [
     0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8, 9, 9, 9, 9, 9, 9, 9, 9,
     10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 11, 11,
@@ -1460,7 +1447,6 @@ const OFFSET_CODES: [u32; 256] = [
     15, 15, 15, 15, 15, 15, 15, 15,
 ];
 
-/// Go's `offsetCodes14`.
 const OFFSET_CODES14: [u32; 256] = [
     14, 15, 16, 17, 18, 18, 19, 19, 20, 20, 20, 20, 21, 21, 21, 21, 22, 22, 22, 22, 22, 22, 22, 22,
     23, 23, 23, 23, 23, 23, 23, 23, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24,
@@ -1475,24 +1461,20 @@ const OFFSET_CODES14: [u32; 256] = [
     29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29,
 ];
 
-/// Go's `lengthExtraBits`.
 const LENGTH_EXTRA_BITS: [u8; 32] = [
     0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0, 0, 0, 0,
 ];
 
-/// Go's `lengthBase`.
 const LENGTH_BASE: [u8; 32] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128,
     160, 192, 224, 255, 0, 0, 0,
 ];
 
-/// Go's `offsetExtraBits`.
 const OFFSET_EXTRA_BITS: [u8; 32] = [
     0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
     13, 14, 14,
 ];
 
-/// Go's `offsetCombined`.
 const OFFSET_COMBINED: [u32; 32] = [
     0x0, 0x0, 0x0, 0x0, 0x401, 0x601, 0x802, 0xc02, 0x1003, 0x1803, 0x2004, 0x3004, 0x4005, 0x6005,
     0x8006, 0xc006, 0x10007, 0x18007, 0x20008, 0x30008, 0x40009, 0x60009, 0x8000a, 0xc000a,
@@ -1570,7 +1552,7 @@ mod tests {
     /// Byte for byte as Go 1.27's `flate.NewWriter(w, 5)` deflates: short,
     /// long, text, random and skewed input, across block edges.
     #[test]
-    fn deflates_as_go_does() {
+    fn deflates() {
         let d: serde_json::Value =
             serde_json::from_str(include_str!("../../testdata/flate.json")).unwrap();
         let want = d["vectors"].as_array().unwrap();

@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A collection's passages in memory, ready to be searched by meaning and
-//! by words, and the few collections all cores of the server keep so
-//! (`indexCache` in internal/api's documents.go).
+//! A collection's passages in memory, ready to be searched by meaning and by
+//! words, and the few collections all cores of the server keep so.
 //!
 //! A passage is matched two ways: by meaning, comparing the question's
 //! embedding with every passage's, and by words, through the words
@@ -50,17 +49,16 @@ const GRAPH_SEARCH: usize = 128;
 /// their words.
 const MATCHED: usize = 400;
 
-/// How many collections stay in memory: Go's `indexes`.
+/// How many collections stay in memory.
 const MOST: usize = 4;
 /// How many bytes they may come to together.
 const MOST_BYTES: usize = 1 << 30;
 /// How long whoever asks for a collection waits for it to be read.
 const PATIENCE: Duration = Duration::from_secs(120);
 
-/// An embedding in a byte per number: a float32 scale, then each number
-/// over the scale as a signed byte. Embeddings are compared by angle, which
-/// this keeps to within a percent or so, at a quarter of the memory. Go's
-/// `quantize`.
+/// An embedding in a byte per number: a float32 scale, then each number over
+/// the scale as a signed byte. Embeddings are compared by angle, which this
+/// keeps to within a percent or so, at a quarter of the memory.
 pub fn pack(v: &[f32]) -> Vec<u8> {
     let most = v.iter().fold(0f64, |m, &x| m.max(f64::from(x).abs()));
     let scale = (most / 127.0) as f32;
@@ -541,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn packs_as_go_does() {
+    fn packs() {
         // quantize([0.5, -1, 0.25, 0.004]) and quantize of zeros.
         let v = pack(&[0.5, -1.0, 0.25, 0.004]);
         assert_eq!(v[..4], ((1.0f64 / 127.0) as f32).to_le_bytes());

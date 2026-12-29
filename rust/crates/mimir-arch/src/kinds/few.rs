@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! A category learned from a table where only some rows have an answer
-//! (few-answers, Go's internal/arch/semi.go).
+//! (few-answers).
 
 use std::collections::HashMap;
 

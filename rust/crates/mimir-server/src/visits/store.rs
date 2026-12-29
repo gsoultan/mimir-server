@@ -5,8 +5,7 @@
 // at the root of this repository.
 
 //! Visit plans and order forecasts in the database and the data folder,
-//! through stormbreaker, as internal/store's visitplans.go and
-//! visitforecasts.go keep them.
+//! through stormbreaker.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -38,7 +37,7 @@ pub fn now() -> DateTime<Utc> {
         .unwrap_or(t)
 }
 
-/// One plan. Go's `GetVisitPlan`.
+/// One plan.
 pub async fn plan(db: &AsyncPgDb, id: &str) -> Result<Option<tables::VisitPlan>, Error> {
     tables::VisitPlan::query()
         .filter(tables::VisitPlan::ID.eq(id.to_owned()))
@@ -47,7 +46,7 @@ pub async fn plan(db: &AsyncPgDb, id: &str) -> Result<Option<tables::VisitPlan>,
         .map_err(db_err("get visit plan"))
 }
 
-/// A team's plans, newest first. Go's `ListVisitPlans`.
+/// A team's plans, newest first.
 pub async fn plans(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::VisitPlan>, Error> {
     tables::VisitPlan::query()
         .filter(tables::VisitPlan::TEAM_ID.eq(Some(team.to_owned())))
@@ -59,7 +58,7 @@ pub async fn plans(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::VisitPlan>,
         .map_err(db_err("list visit plans"))
 }
 
-/// Picks a plan's salespeople to list. Go's `PlanSalespeopleQuery`.
+/// Picks a plan's salespeople to list.
 pub struct PeopleQuery<'a> {
     pub area: &'a str,
     pub search: &'a str,
@@ -69,8 +68,7 @@ pub struct PeopleQuery<'a> {
     pub offset: i64,
 }
 
-/// One page of a plan's salespeople and how many match in all. Go's
-/// `ListPlanSalespeople`.
+/// One page of a plan's salespeople and how many match in all.
 pub async fn plan_people(
     db: &AsyncPgDb,
     plan_id: &str,
@@ -121,7 +119,7 @@ pub async fn plan_people(
     Ok((rows, total))
 }
 
-/// All of a plan's salespeople, by name. Go's `AllPlanSalespeople`.
+/// All of a plan's salespeople, by name.
 pub async fn all_plan_people(
     db: &AsyncPgDb,
     plan_id: &str,
@@ -161,7 +159,7 @@ pub async fn plan_people_by_id(
         .map_err(db_err("plan salespeople"))
 }
 
-/// One salesperson's part of a plan. Go's `GetPlanSalesperson`.
+/// One salesperson's part of a plan.
 pub async fn plan_person(
     db: &AsyncPgDb,
     plan_id: &str,
@@ -176,8 +174,8 @@ pub async fn plan_person(
         .map_err(db_err("get plan salesperson"))
 }
 
-/// Go's `SetVisitPlanRepeat`: how often a plan is made again, on what
-/// schedule, and when next; false when the plan is gone.
+/// How often a plan is made again, on what schedule, and when next; false when
+/// the plan is gone.
 pub async fn set_plan_repeat(
     db: &AsyncPgDb,
     id: &str,
@@ -200,7 +198,6 @@ pub async fn set_plan_repeat(
     Ok(n > 0)
 }
 
-/// Go's `VisitPlanCustomersPath` and `VisitPlanSalespeoplePath`.
 pub(super) fn plan_files(data: &str, id: &str) -> [PathBuf; 2] {
     let dir = Path::new(data).join("visit_plans");
     [
@@ -219,9 +216,8 @@ pub(super) fn remove(paths: &[PathBuf], what: &'static str) -> Result<(), Error>
     Ok(())
 }
 
-/// Go's `DeleteVisitPlan`: the plan, its salespeople (by the foreign
-/// key) and its files; false when there is no such plan that isn't
-/// running.
+/// The plan, its salespeople (by the foreign key) and its files; false when
+/// there is no such plan that isn't running.
 pub async fn delete_plan(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool, Error> {
     let n = tables::VisitPlan::query()
         .filter(tables::VisitPlan::ID.eq(id.to_owned()))
@@ -236,7 +232,7 @@ pub async fn delete_plan(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool, E
     Ok(true)
 }
 
-/// One model. Go's `Get`.
+/// One model.
 pub async fn model(db: &AsyncPgDb, id: &str) -> Result<Option<tables::MlModel>, Error> {
     tables::MlModel::query()
         .filter(tables::MlModel::ID.eq(id.to_owned()))
@@ -245,7 +241,7 @@ pub async fn model(db: &AsyncPgDb, id: &str) -> Result<Option<tables::MlModel>, 
         .map_err(db_err("get model"))
 }
 
-/// A team's models, newest first. Go's `List`.
+/// A team's models, newest first.
 pub async fn team_models(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::MlModel>, Error> {
     tables::MlModel::query()
         .filter(tables::MlModel::TEAM_ID.eq(Some(team.to_owned())))
@@ -257,7 +253,7 @@ pub async fn team_models(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::MlMod
         .map_err(db_err("list models"))
 }
 
-/// A dataset's name, when there is one. Go's `GetDataset`.
+/// A dataset's name, when there is one.
 pub async fn dataset_name(db: &AsyncPgDb, id: &str) -> Result<Option<String>, Error> {
     Ok(tables::Dataset::query()
         .filter(tables::Dataset::ID.eq(id.to_owned()))
@@ -267,8 +263,7 @@ pub async fn dataset_name(db: &AsyncPgDb, id: &str) -> Result<Option<String>, Er
         .map(|d| d.name))
 }
 
-/// The names of a team's datasets (the newest 1000), by id. Go's
-/// `datasetNames`.
+/// The names of a team's datasets (the newest 1000), by id.
 pub async fn dataset_names(db: &AsyncPgDb, team: &str) -> Result<HashMap<String, String>, Error> {
     Ok(tables::Dataset::query()
         .filter(tables::Dataset::TEAM_ID.eq(Some(team.to_owned())))
@@ -283,7 +278,7 @@ pub async fn dataset_names(db: &AsyncPgDb, team: &str) -> Result<HashMap<String,
         .collect())
 }
 
-/// One solution. Go's `GetSolution`.
+/// One solution.
 pub async fn solution(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Solution>, Error> {
     tables::Solution::query()
         .filter(tables::Solution::ID.eq(id.to_owned()))
@@ -292,7 +287,7 @@ pub async fn solution(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Solutio
         .map_err(db_err("get solution"))
 }
 
-/// One saved connection. Go's `GetConnection`.
+/// One saved connection.
 pub async fn connection(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Connection>, Error> {
     tables::Connection::query()
         .filter(tables::Connection::ID.eq(id.to_owned()))
@@ -301,7 +296,7 @@ pub async fn connection(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Conne
         .map_err(db_err("get connection"))
 }
 
-/// One training run. Go's `GetJob`.
+/// One training run.
 pub async fn job(db: &AsyncPgDb, id: &str) -> Result<Option<tables::TrainingJob>, Error> {
     tables::TrainingJob::query()
         .filter(tables::TrainingJob::ID.eq(id.to_owned()))
@@ -321,7 +316,7 @@ pub async fn has_fine_tunes(db: &AsyncPgDb, id: &str) -> Result<bool, Error> {
         .map_err(db_err("fine-tunes"))
 }
 
-/// One forecast. Go's `GetVisitForecast`.
+/// One forecast.
 pub async fn forecast(db: &AsyncPgDb, id: &str) -> Result<Option<tables::VisitForecast>, Error> {
     tables::VisitForecast::query()
         .filter(tables::VisitForecast::ID.eq(id.to_owned()))
@@ -330,7 +325,7 @@ pub async fn forecast(db: &AsyncPgDb, id: &str) -> Result<Option<tables::VisitFo
         .map_err(db_err("get visit forecast"))
 }
 
-/// A team's forecasts, newest first. Go's `ListVisitForecasts`.
+/// A team's forecasts, newest first.
 pub async fn forecasts(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::VisitForecast>, Error> {
     tables::VisitForecast::query()
         .filter(tables::VisitForecast::TEAM_ID.eq(Some(team.to_owned())))
@@ -342,7 +337,7 @@ pub async fn forecasts(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::VisitFo
         .map_err(db_err("list visit forecasts"))
 }
 
-/// Go's `forecastUpdate`: false when the forecast is gone.
+/// False when the forecast is gone.
 pub(super) async fn forecast_update(
     db: &AsyncPgDb,
     id: &str,
@@ -356,8 +351,7 @@ pub(super) async fn forecast_update(
     Ok(n > 0)
 }
 
-/// Go's `SetVisitForecastRepeat`: how often a forecast is taught again;
-/// 0 stops it.
+/// How often a forecast is taught again; 0 stops it.
 pub async fn set_forecast_repeat(db: &AsyncPgDb, id: &str, seconds: i64) -> Result<bool, Error> {
     let next = (seconds > 0).then(|| now() + chrono::Duration::seconds(seconds));
     forecast_update(
@@ -371,7 +365,7 @@ pub async fn set_forecast_repeat(db: &AsyncPgDb, id: &str, seconds: i64) -> Resu
     .await
 }
 
-/// Go's `SetVisitForecastModels`: the models plans use.
+/// The models plans use.
 pub async fn set_forecast_models(
     db: &AsyncPgDb,
     id: &str,
@@ -389,12 +383,10 @@ pub async fn set_forecast_models(
     .await
 }
 
-/// Go's `SetVisitForecastProof`.
 pub async fn set_forecast_proof(db: &AsyncPgDb, id: &str, proof: Value) -> Result<bool, Error> {
     forecast_update(db, id, vec![tables::VisitForecast::PROOF.set(proof)]).await
 }
 
-/// Go's `maxLogFiles`.
 pub(super) const MAX_LOG_FILES: usize = 3;
 
 /// The files a forecast keeps: Go's `removeVisitForecastFiles` list.
@@ -417,8 +409,8 @@ pub fn forecast_file(data: &str, id: &str, what: &str) -> PathBuf {
         .join(format!("{id}.{what}.csv"))
 }
 
-/// Go's `DeleteVisitForecast`: the forecast and its files; its runs and
-/// models stay. False when there is no such forecast.
+/// The forecast and its files; its runs and models stay. False when there is
+/// no such forecast.
 pub async fn delete_forecast(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool, Error> {
     let n = tables::VisitForecast::query()
         .filter(tables::VisitForecast::ID.eq(id.to_owned()))

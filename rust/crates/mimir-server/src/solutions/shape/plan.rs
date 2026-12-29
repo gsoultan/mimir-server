@@ -28,7 +28,6 @@ const PERSON: &str = "Person";
 const DAY: &str = "Day";
 const STOP: &str = "Stop";
 
-/// Go's `maxShapePlanDays` and `maxPlanPerDay`.
 const MAX_DAYS: i32 = 60;
 const MAX_PER_DAY: i32 = 200;
 
@@ -165,7 +164,6 @@ impl Plan {
     }
 
     /// Its working days: as many as it has from its start on its weekdays.
-    /// Go's `planDays`.
     fn working_days(&self) -> Vec<i64> {
         let from = self.start.unwrap_or_else(|| today_utc() + 1);
         // 1970-01-01 was a Thursday.
@@ -219,8 +217,7 @@ impl Plan {
     }
 
     /// Spreads the best rows over each person's working days, each to the
-    /// person with the fewest so far, on their first day with room. Go's
-    /// `planRows`.
+    /// person with the fewest so far, on their first day with room.
     fn fill<'a>(&self, mut w: Work<'_, 'a>, rows: Vec<Held>) -> Result<Shaped<'a>, String> {
         let mut load: Vec<Load> = w
             .people
@@ -344,7 +341,7 @@ impl Load {
     }
 }
 
-/// What the notes say of one person. Go's `planShare`.
+/// What the notes say of one person.
 #[derive(Clone, Copy, Default)]
 pub struct Share {
     pub rows: usize,
@@ -355,7 +352,7 @@ pub struct Share {
 }
 
 impl Work<'_, '_> {
-    /// What a plan found besides its rows. Go's `planNotes`.
+    /// What a plan found besides its rows.
     pub fn notes(&self, left: usize, share: impl Fn(usize) -> Share) -> Map<String, Value> {
         let people: Vec<Value> = self
             .people

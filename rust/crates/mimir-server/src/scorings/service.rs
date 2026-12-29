@@ -4,11 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `ScoringService`, answered as internal/api's scorings.go answers it:
-//! listing scorings, viewing one with its first results, changing how
-//! often it runs again, and deleting one. Making, running and cancelling a
-//! scoring stay with the Go server: each wakes or stops the Go server's
-//! scoring runner, which answers the rows with the model.
+//! `ScoringService`: listing scorings, viewing one with its first results,
+//! changing how often it runs again, and deleting one. Making, running and cancelling one are in [`super::queue`].
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -33,11 +30,10 @@ use crate::secret::SecretBox;
 
 kakarot::grpc_service!(pub ScoringService = "mimir.v1.ScoringService");
 
-/// Go's `minScoringRepeat` and `maxScoringRepeat`.
 pub(super) const MIN_REPEAT: i64 = 3600;
 pub(super) const MAX_REPEAT: i64 = 30 * 24 * 3600;
 
-/// Go's `scoringSample`: how many result rows GetScoring returns.
+/// How many result rows GetScoring returns.
 const SAMPLE: usize = 10;
 
 /// What the scoring calls read from.
@@ -45,7 +41,7 @@ const SAMPLE: usize = 10;
 pub struct Scorings {
     db: Database,
     secrets: Option<SecretBox>,
-    /// The Go server's data directory: scorings/ is in it.
+    /// The data folder: scorings/ is in it.
     pub(crate) data: String,
     pub(super) record: Recorder,
 }
@@ -81,7 +77,7 @@ impl Scorings {
         svc
     }
 
-    /// Go's `ListScorings`: only scorings of models the caller reaches.
+    /// Only scorings of models the caller reaches.
     async fn list(
         &self,
         ctx: Ctx,
@@ -115,8 +111,8 @@ impl Scorings {
         Ok(res)
     }
 
-    /// Go's `getScoring`: a scoring and its model, when the caller may see
-    /// both; others read as missing.
+    /// A scoring and its model, when the caller may see both; others read as
+    /// missing.
     pub(crate) async fn owned(
         &self,
         db: &AsyncPgDb,
@@ -136,8 +132,7 @@ impl Scorings {
         Ok((sc, m))
     }
 
-    /// Go's `Service.scoringProto`: with the dataset's and connection's
-    /// names, whichever team they are in.
+    /// With the dataset's and connection's names, whichever team they are in.
     async fn proto(&self, db: &AsyncPgDb, sc: &Scoring, m: &tables::MlModel) -> pb::Scoring {
         let mut set = String::new();
         if !sc.row.dataset_id.is_empty() {
@@ -151,7 +146,6 @@ impl Scorings {
         scoring_proto(sc, &m.name, &set, &conn)
     }
 
-    /// Go's `connectionLabel`.
     async fn connection_label(&self, db: &AsyncPgDb, id: &str, driver: &str) -> String {
         if !id.is_empty() {
             if let Some(b) = &self.secrets {
@@ -217,7 +211,6 @@ impl Scorings {
         Ok(res)
     }
 
-    /// Go's `SetScoringRepeat`.
     async fn set_repeat(
         &self,
         ctx: Ctx,
@@ -256,7 +249,6 @@ impl Scorings {
         })
     }
 
-    /// Go's `DeleteScoring`.
     async fn delete(
         &self,
         ctx: Ctx,
@@ -282,7 +274,7 @@ fn no_scoring() -> Error {
     Error::new(Code::NOT_FOUND, "No such scoring.")
 }
 
-/// Go's `modelNames`: the models the caller may see, by id.
+/// The models the caller may see, by id.
 async fn model_names(db: &AsyncPgDb, p: &Principal) -> Result<HashMap<String, String>> {
     Ok(models::list(db, p.team())
         .await?
@@ -322,7 +314,6 @@ fn bucket_of(dsn: &str) -> Option<String> {
     }
 }
 
-/// Go's `scoringProto`.
 fn scoring_proto(sc: &Scoring, model: &str, dataset: &str, conn: &str) -> pb::Scoring {
     let r = &sc.row;
     let mut out = pb::Scoring {
@@ -387,7 +378,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn durations_read_as_go_writes_them() {
+    fn durations_read() {
         assert_eq!(go_duration(3600), "1h0m0s");
         assert_eq!(go_duration(5430), "1h30m30s");
         assert_eq!(go_duration(30 * 24 * 3600), "720h0m0s");
@@ -396,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn buckets_are_read_as_go_reads_them() {
+    fn buckets_are_read() {
         assert_eq!(
             bucket_of(r#"{"bucket":"b","provider":"s3"}"#).as_deref(),
             Some("b")

@@ -129,7 +129,7 @@ fn of(f: &Fixture) -> Cells {
 /// What a question to each kind names and what it answers are the Go
 /// server's.
 #[test]
-fn asks_and_answers_what_the_go_server_did() {
+fn asks_and_answers() {
     for (name, _) in KINDS {
         let Some(f) = common::one(name).filter(|f| !f.data.is_empty()) else {
             continue;

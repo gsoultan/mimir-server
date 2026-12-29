@@ -4,10 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What a sales team's history shows before anything is taught, and the
-//! tables two models learn from: internal/forecast's teach.go, with the
-//! columns of its forecast.go, promos.go and daysoff.go that name what a
-//! model reads.
+//! What a sales team's history shows before anything is taught, and the tables
+//! two models learn from.
 
 use std::collections::{HashMap, HashSet};
 
@@ -55,7 +53,7 @@ pub const DAYS_OFF_COLUMNS: [&str; 3] = [
     "days_since_last_day_off",
 ];
 
-/// The window lengths examples are made for, in days: Go's `Windows`.
+/// The window lengths examples are made for, in days.
 const WINDOWS: [i64; 9] = [1, 2, 3, 5, 7, 10, 14, 21, 31];
 /// How much order history teaching needs: three months.
 pub const MIN_HISTORY_DAYS: i64 = 90;
@@ -64,7 +62,7 @@ pub const MIN_HISTORY_DAYS: i64 = 90;
 const MAX_EXAMPLE_ROWS: i64 = 400_000;
 
 impl Look {
-    /// Go's `Lookback.Check`: why it can't be used, for people.
+    /// Why it can't be used, for people.
     pub fn check(self) -> Result<(), String> {
         let d = self.days();
         if !(7..=180).contains(&d.recent) {
@@ -88,8 +86,8 @@ impl Look {
         Ok(())
     }
 
-    /// Go's `LookColumns`: `FEATURE_COLUMNS`, where a window other than
-    /// the usual one says its days, as orders_last_45d.
+    /// `FEATURE_COLUMNS`, where a window other than the usual one says its
+    /// days, as orders_last_45d.
     pub fn columns(self) -> Vec<String> {
         let l = self.days();
         let mut cols: Vec<String> = FEATURE_COLUMNS.iter().map(|&c| c.to_owned()).collect();
@@ -114,7 +112,7 @@ impl Look {
     }
 }
 
-/// Go's `modelColumns`: what a model reads.
+/// What a model reads.
 fn model_columns(promos: bool, days_off: bool, look: Look) -> Vec<String> {
     let mut cols = look.columns();
     if promos {
@@ -167,8 +165,7 @@ impl Features {
 }
 
 impl Customer {
-    /// Go's `window`: how many orders in the `n` days from `day`, and
-    /// what they come to.
+    /// How many orders in the `n` days from `day`, and what they come to.
     pub fn window(&self, day: i64, n: i64) -> (usize, f64) {
         let from = self.orders.partition_point(|o| o.day < day);
         let (mut orders, mut amount) = (0, 0.0);
@@ -183,7 +180,7 @@ impl Customer {
     }
 }
 
-/// Go's `DaysOffFound`: what a days-off list shows.
+/// What a days-off list shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DaysOffFound {
     /// The days off for everyone in the history, and the days of one
@@ -203,8 +200,7 @@ pub struct DaysOffFound {
     pub coming: Vec<DayOff>,
 }
 
-/// Go's `forecast.Findings`: what the history shows, before anything is
-/// taught.
+/// What the history shows, before anything is taught.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Findings {
     pub from: String,
@@ -305,9 +301,8 @@ impl DaysOffFound {
 }
 
 impl Findings {
-    /// The findings as Go keeps them with a forecast, with `examples` and
-    /// the share of them that `bought` once it was taught (internal/api's
-    /// `forecastFindings`).
+    /// The findings with a forecast, with `examples` and the share of them
+    /// that `bought` once it was taught.
     pub fn to_json(&self, examples: usize, bought: f64) -> Value {
         let mut f = Fields::default();
         f.set("From", self.from.as_str());
@@ -351,7 +346,7 @@ impl Findings {
     }
 }
 
-/// Go's `Examples`: the tables two models learn from.
+/// The tables two models learn from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Examples {
     /// One row for each customer, day and window, with whether they
@@ -392,8 +387,8 @@ impl Tally {
 }
 
 impl History {
-    /// Go's `Sold`: what customer `id` ordered on the days from `from` up
-    /// to, not with, `to`.
+    /// What customer `id` ordered on the days from `from` up to, not with,
+    /// `to`.
     pub fn sold(&self, id: &str, from: i64, to: i64) -> f64 {
         match self.customers.get(id) {
             Some(c) if to > from => c.window(from, to - from).1,
@@ -401,7 +396,7 @@ impl History {
         }
     }
 
-    /// Go's `LastVisit`: the last day customer `id` was visited.
+    /// The last day customer `id` was visited.
     pub fn last_visit(&self, id: &str) -> Option<i64> {
         self.customers.get(id)?.visits.last().map(|v| v.day)
     }
@@ -413,8 +408,8 @@ impl History {
         ids
     }
 
-    /// Go's `PromoLift`: the average of how much more each customer
-    /// orders during promos, for at least five who show it.
+    /// The average of how much more each customer orders during promos, for at
+    /// least five who show it.
     fn promo_lift(&self, day: i64) -> f64 {
         let (mut sum, mut n) = (0.0, 0);
         for id in self.ids() {
@@ -433,7 +428,7 @@ impl History {
         (sum / f64::from(n) * 10.0).round() / 10.0
     }
 
-    /// Go's `OffForAll`: whether `day` is a day off for everyone.
+    /// Whether `day` is a day off for everyone.
     fn off_for_all(&self, day: i64) -> bool {
         self.days_off
             .iter()
@@ -442,7 +437,6 @@ impl History {
             .any(|d| d.everyone() && d.covers(day))
     }
 
-    /// Go's `FindDaysOff`.
     fn find_days_off(&self, list: &[DayOff], today: i64) -> DaysOffFound {
         let mut out = DaysOffFound::default();
         let mut seen: HashSet<i64> = HashSet::new();
@@ -477,9 +471,8 @@ impl History {
         out
     }
 
-    /// Go's `dayOffLift`: the day off, by name, that orders move most
-    /// around, with how the two weeks before it and the week after it
-    /// compare with a usual day.
+    /// The day off, by name, that orders move most around, with how the two
+    /// weeks before it and the week after it compare with a usual day.
     fn day_off_lift(&self, list: &[DayOff]) -> Option<(String, f64, f64)> {
         #[derive(Default)]
         struct Sums {
@@ -549,7 +542,7 @@ impl History {
         found.filter(|_| best >= 0.1)
     }
 
-    /// Go's `Find`: what the history shows as of day `today`.
+    /// What the history shows as of day `today`.
     pub fn find(&self, today: i64) -> Findings {
         let mut f = Findings {
             from: date(self.first),
@@ -600,11 +593,11 @@ impl History {
         f
     }
 
-    /// Go's `Examples`: every step days (a week, or more for large
-    /// histories) from three months in, each customer seen by then as on
-    /// that day, with two windows picked by turn, and whether and how
-    /// much they ordered in each. Windows that end in the last `delay`
-    /// days, or after `today`, are left out: their orders may not be in.
+    /// Every step days (a week, or more for large histories) from three months
+    /// in, each customer seen by then as on that day, with two windows picked
+    /// by turn, and whether and how much they ordered in each. Windows that
+    /// end in the last `delay` days, or after `today`, are left out: their
+    /// orders may not be in.
     pub fn examples(&self, today: i64, delay: i64) -> Result<Examples, String> {
         let end = (self.last + 1).min(today) - delay;
         let need = MIN_HISTORY_DAYS.max(self.look.days().longer);
@@ -727,8 +720,8 @@ pub(crate) fn fnv32a(s: &str) -> u32 {
     })
 }
 
-/// Go's `pickWindows`: two window lengths for a customer and day, by
-/// turn, so every length is seen about as often.
+/// Two window lengths for a customer and day, by turn, so every length is seen
+/// about as often.
 fn pick_windows(id: &str, day: i64) -> [i64; 2] {
     let n = WINDOWS.len();
     // Days before 1970 count back from the first window; Go would stop

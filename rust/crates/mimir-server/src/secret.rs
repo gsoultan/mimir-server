@@ -4,15 +4,12 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Secrets sealed at rest, as internal/secret seals them: AES-256-GCM,
-//! bound to the table, column and row they are stored in, written as
-//! `enc:v1:` and the base64 of a random nonce and the ciphertext. A value
-//! without the prefix is plaintext from before sealing and reads as it is.
+//! Secrets sealed at rest: AES-256-GCM, bound to the table, column and row
+//! they are stored in, written as `enc:v1:` and the base64 of a random nonce
+//! and the ciphertext. A value without the prefix is plaintext from before
+//! sealing and reads as it is.
 //!
-//! The key is the Go server's: `$MIMIR_SECRET_KEY`, then the key file it
-//! names, then `secret.key` in its data folder. In front of a Go server this
-//! one only reads that key ([`load`]); on its own it makes the key on its
-//! first start, as the Go server does ([`load_or_make`]).
+//! The key is `$MIMIR_SECRET_KEY`, else the key file the settings name, else `secret.key` in its data folder. The first start makes that one ([`load_or_make`]); the commands run by hand only read it ([`load`]).
 
 use std::path::Path;
 
@@ -228,9 +225,8 @@ pub fn key_id(key: &[u8; KEY_SIZE]) -> String {
     sum.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-/// The Go server's key: `env` (`$MIMIR_SECRET_KEY`) first, then `file`,
-/// then `secret.key` in `data_dir`. `None` when there is none yet: the Go
-/// server has not started on that folder.
+/// The server's key: `env` (`$MIMIR_SECRET_KEY`) first, then `file`,
+/// then `secret.key` in `data_dir`. `None` when there is none yet: no server has started on that folder.
 pub fn load(
     env: Option<&str>,
     file: Option<&str>,
@@ -281,7 +277,7 @@ mod tests {
 
     #[test]
     fn opens_what_go_sealed() {
-        // internal/secret: New(bytes.Repeat([]byte{1}, 32)).Seal(...)
+        // New(bytes.Repeat([]byte{1}, 32)).Seal(...)
         let b = SecretBox::new(&[1; KEY_SIZE]);
         let go = "enc:v1:TBeXVrFj2CDUeXZrLvwUMUNYccsrRN3X3i7d6RvGRfj8LoRrRMpx+a8ouY4";
         assert_eq!(b.open(go, "users.totp:u1").unwrap(), "JBSWY3DPEHPK3PXP");
@@ -348,7 +344,7 @@ mod tests {
 
     #[test]
     fn key_ids_are_gos() {
-        // internal/secret: KeyID(bytes.Repeat([]byte{1}, 32))
+        // KeyID(bytes.Repeat([]byte{1}, 32))
         assert_eq!(key_id(&[1; KEY_SIZE]), "c58f3a890cff0a50");
     }
 }

@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! One link of a worker, from hello to its end: `serve` of
-//! worker/worker.go. Everything here stays on the core the worker runs
-//! on; work done on other threads speaks to it over channels.
+//! One link of a worker, from hello to its end. Everything here stays on the
+//! core the worker runs on; work done on other threads speaks to it over
+//! channels.
 
 use mimir_log as log;
 use std::cell::{Cell, RefCell};

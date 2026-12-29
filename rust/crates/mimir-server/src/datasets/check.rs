@@ -26,7 +26,6 @@ pub(super) const BAD: &str = "bad";
 pub(super) const WARN: &str = "warn";
 pub(super) const INFO: &str = "info";
 
-/// Go's `MaxMissingPhotos`.
 pub const MAX_MISSING_PHOTOS: usize = 1000;
 
 /// Go's `Ranked` template kind.
@@ -35,8 +34,8 @@ const RANKED: &str = "ranked";
 /// The model types that read only the columns their template names.
 const CELLS_ONLY: [&str; 3] = ["recommend", "recommend-nearby", "forecast"];
 
-/// The built-in model types whose learner reads a table's cells itself
-/// (Go's `Learner.Cells`), as testdata/check.json has Go list them.
+/// The built-in model types whose learner reads a table's cells itself, as
+/// testdata/check.json has Go list them.
 pub const CELLS_LEARNERS: [&str; 24] = [
     "best-action",
     "discount-response",
@@ -64,8 +63,8 @@ pub const CELLS_LEARNERS: [&str; 24] = [
     "who-to-target",
 ];
 
-/// Go's `Template.Match`: each template column paired with a column of
-/// the header, given pairs first, then by name.
+/// Each template column paired with a column of the header, given pairs first,
+/// then by name.
 pub fn match_columns(
     t: &Template,
     header: &[String],
@@ -97,7 +96,7 @@ pub fn match_columns(
     out
 }
 
-/// Go's `Template.Hints`: the kinds the template gives matched columns.
+/// The kinds the template gives matched columns.
 pub fn hints(t: &Template, m: &HashMap<String, String>) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for c in t.inputs() {
@@ -124,7 +123,7 @@ impl Check {
         });
     }
 
-    /// Go's `finish`: the notes worst first, and the verdict.
+    /// The notes worst first, and the verdict.
     pub(super) fn finish(mut self) -> pb::DataCheck {
         let rank = |l: &str| match l {
             BAD => 0,
@@ -162,7 +161,7 @@ fn kind_word(k: &str) -> &str {
     }
 }
 
-/// Go's `thousands`: 12,000.
+/// 12,000.
 fn thousands(n: i64) -> String {
     let s = n.to_string();
     let b = s.as_bytes();
@@ -191,7 +190,7 @@ static ID_NAME: LazyLock<Option<Regex>> = LazyLock::new(|| {
         .ok()
 });
 
-/// Go's `IsID`: a checked column that looks like an ID.
+/// A checked column that looks like an ID.
 pub fn is_id(cc: &pb::ColumnCheck, rows: i64) -> bool {
     let filled = rows - cc.empty;
     let most = i64::try_from(MAX_DISTINCT).unwrap_or(i64::MAX);
@@ -203,7 +202,6 @@ pub fn is_id(cc: &pb::ColumnCheck, rows: i64) -> bool {
                 .is_some_and(|r| r.is_match(&go_lower(&cc.found))))
 }
 
-/// Go's `cellsModel`.
 fn cells_model(t: Option<&Template>) -> bool {
     t.is_some_and(|t| CELLS_LEARNERS.contains(&t.architecture()))
 }
@@ -221,8 +219,8 @@ fn round(f: f64) -> i64 {
     f.round() as i64
 }
 
-/// Go's `columnNotes`: that a column is an ID, never changes or gives
-/// the answer away. True when it was an ID or empty.
+/// That a column is an ID, never changes or gives the answer away. True when
+/// it was an ID or empty.
 fn column_notes(c: &mut Check, cc: &pb::ColumnCheck, tab: &Table) -> bool {
     let rows = i64::try_from(tab.rows).unwrap_or(0);
     let filled = rows - cc.empty;
@@ -276,9 +274,8 @@ fn rows_note(c: &mut Check, t: Option<&Template>, rows: i64, unit: &str) {
     }
 }
 
-/// Go's `CheckTable`: a parsed table checked, against t when given.
-/// `m` pairs template columns with the table's; `missing` names rows
-/// whose photo isn't there.
+/// A parsed table checked, against t when given. `m` pairs template columns
+/// with the table's; `missing` names rows whose photo isn't there.
 pub fn check_table(
     t: Option<&Template>,
     tab: &Table,
@@ -626,7 +623,6 @@ static NAMES: LazyLock<Names> = LazyLock::new(|| {
 }
 });
 
-/// Go's `templates.yesNo`.
 fn yes_no(v: &str) -> Option<bool> {
     match go_lower(v.trim()).as_str() {
         "yes" | "y" | "true" | "1" => Some(true),
@@ -649,7 +645,7 @@ fn yes_share(tab: &Table) -> (String, i64) {
     (yes, share)
 }
 
-/// Go's `readable`: customer_id becomes customer.
+/// Customer_id becomes customer.
 fn readable(name: &str) -> String {
     let mut n = go_lower(name);
     for s in ["_id", "_code", "_name", " id"] {
@@ -661,7 +657,7 @@ fn readable(name: &str) -> String {
     n.replace('_', " ")
 }
 
-/// Go's `plural2`: customer_id becomes customers.
+/// Customer_id becomes customers.
 fn plural2(name: &str) -> String {
     if name.is_empty() {
         return String::new();
@@ -682,8 +678,8 @@ fn title(name: &str) -> String {
 
 const MAX_IDEAS: usize = 4;
 
-/// Go's `suggest`: what else the table can answer, the templates that
-/// fit it, and the columns that would let it answer more.
+/// What else the table can answer, the templates that fit it, and the columns
+/// that would let it answer more.
 fn suggest(c: &mut Check, t: Option<&Template>, tab: &Table) {
     let header = &tab.header;
     let lower: Vec<String> = header.iter().map(|h| go_lower(h)).collect();
@@ -856,9 +852,9 @@ fn suggest(c: &mut Check, t: Option<&Template>, tab: &Table) {
     }
 }
 
-/// Go's `parseMatched`: a table parsed, its columns read as tpl says
-/// when given; `given` pairs template columns with differently named
-/// ones. The error is the message for people (Go's `badTable`).
+/// A table parsed, its columns read as tpl says when given; `given` pairs
+/// template columns with differently named ones. The error is the message for
+/// people.
 pub fn parse_matched(
     b: &[u8],
     target: &str,
@@ -881,9 +877,8 @@ pub fn parse_matched(
     Ok((tab, m))
 }
 
-/// Go's `describeTable`: an uploaded table read and checked, against
-/// tpl when given, with its pictures. `known` are its columns as tidy or
-/// an earlier read found them.
+/// An uploaded table read and checked, against tpl when given, with its
+/// pictures. `known` are its columns as tidy or an earlier read found them.
 pub fn describe_table(
     b: &[u8],
     target: &str,
@@ -925,7 +920,7 @@ pub(super) mod tests {
     use serde_json::Value;
 
     #[test]
-    fn writes_counts_as_go_does() {
+    fn writes_counts() {
         assert_eq!(thousands(0), "0");
         assert_eq!(thousands(999), "999");
         assert_eq!(thousands(12000), "12,000");
@@ -1032,7 +1027,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn tables_are_checked_as_go_checks_them() {
+    fn tables_are_checked() {
         let all: Value = serde_json::from_str(include_str!("../../testdata/check.json")).unwrap();
         let tables: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),

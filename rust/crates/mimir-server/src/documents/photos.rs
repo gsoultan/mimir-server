@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The photos of a collection: looked at by its photo search model, and as
-//! the small JPG the console shows (internal/api's collection_media.go).
+//! The photos of a collection: looked at by its photo search model, and as the
+//! small JPG the console shows.
 
 use kakarot::{Error, Result};
 use mimir_runtime::{open_weights, Cancel, Photo, Photos};
@@ -18,7 +18,7 @@ use crate::predict::search::unfinished;
 use crate::predict::Asks;
 use crate::templates::jpeg::{encode, Rgba};
 
-/// The longer side of a photo's thumbnail: Go's `thumbSide`.
+/// The longer side of a photo's thumbnail.
 const THUMBNAIL: usize = 320;
 /// How well a thumbnail is kept, from 1 to 100.
 const QUALITY: i32 = 80;
@@ -85,7 +85,7 @@ pub fn thumbnail(photo: &Photo) -> Vec<u8> {
 }
 
 /// The words of a photo's file name, as its passage's text: "red-dress_2.jpg"
-/// is "red dress 2". Go's `photoWords`.
+/// is "red dress 2".
 pub fn words(name: &str) -> String {
     let name = name
         .rfind('.')

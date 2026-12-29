@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Tracing: following a request through the console, the workers it hands
-//! work to and rented GPUs, in the form OpenTelemetry collectors take
-//! (internal/obs/trace.go in Go).
+//! Tracing: following a request through the console, the workers it hands work
+//! to and rented GPUs, in the form OpenTelemetry collectors take.
 //!
 //! It is off until the standard variables name a collector (see
 //! [`Settings`]). Off, [`start`] costs a look at one word and nothing is

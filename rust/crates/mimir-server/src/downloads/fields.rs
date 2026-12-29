@@ -24,8 +24,7 @@ use crate::solutions::plan::COL_PROBLEM;
 use crate::solutions::steps::{arr, s};
 use crate::text::go_quote;
 
-/// How many rows of a result its fields' types are read from. Go's
-/// `fieldSample`.
+/// How many rows of a result its fields' types are read from.
 pub const SAMPLE: usize = 500;
 
 /// The most fields one call sets.
@@ -38,13 +37,11 @@ const BOOLEAN: &str = "boolean";
 const DATE: &str = "date";
 const DATE_TIME: &str = "datetime";
 
-/// Go's `time.DateOnly`.
 const DATE_ONLY: &[Tok] = &[LongYear, Lit("-"), ZeroMonth, Lit("-"), ZeroDay];
 
-/// Go's `fieldTypes`.
 const TYPES: [&str; 6] = [TEXT, INTEGER, NUMBER, BOOLEAN, DATE, DATE_TIME];
 
-/// The columns a result's shape adds. Go's `shapeColumns`.
+/// The columns a result's shape adds.
 const SHAPE_COLUMNS: [&str; 11] = [
     "Rank",
     "Why",
@@ -79,7 +76,7 @@ static FLAG: LazyLock<Option<Regex>> = LazyLock::new(|| {
     pattern(r"(?i)^(is|has|can|was|will|should)[ _]|[ _]flag$|^(active|enabled|flag)$")
 });
 
-/// What a person set for one column. Go's `store.SolutionAPIField`.
+/// What a person set for one column.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Saved {
     pub column: String,
@@ -129,7 +126,7 @@ impl Saved {
     }
 
     /// What a person sent, checked: `{"fields": [{"column", "key", "type",
-    /// "on", "kept"}]}`. Go's `saveFields`.
+    /// "on", "kept"}]}`.
     pub fn sent(body: &[u8]) -> Result<Vec<Saved>, Error> {
         let invalid = |m: String| Error::new(Code::INVALID, m);
         let unread = || {
@@ -207,7 +204,7 @@ impl Saved {
     }
 }
 
-/// The first JSON value of `body`, as Go's `json.Decoder` reads one.
+/// The first JSON value of `body`.
 pub fn first_json(body: &[u8]) -> Option<Value> {
     serde_json::Deserializer::from_slice(body)
         .into_iter::<Value>()
@@ -215,7 +212,7 @@ pub fn first_json(body: &[u8]) -> Option<Value> {
         .ok()
 }
 
-/// Go's `validKey`: up to 64 letters and digits after a small letter.
+/// Up to 64 letters and digits after a small letter.
 fn valid_key(k: &str) -> bool {
     k.len() <= 64
         && k.starts_with(|c: char| c.is_ascii_lowercase())
@@ -230,8 +227,7 @@ pub enum Suggestion {
     Boolean(&'static str),
 }
 
-/// One column of a result, as the API gives it and as it could. Go's
-/// `fieldSetting`.
+/// One column of a result, as the API gives it and as it could.
 #[derive(Clone, Debug)]
 pub struct Field {
     pub column: String,
@@ -281,7 +277,7 @@ impl Field {
         o.end()
     }
 
-    /// The field as a result's `fields` describe it. Go's `apiField`.
+    /// The field as a result's `fields` describe it.
     fn json(&self) -> String {
         Obj::new()
             .str("key", &self.key)
@@ -301,7 +297,6 @@ pub fn fields_json(all: &[Field]) -> String {
 }
 
 /// Adds a result's row as a JSON object: each switched-on field, typed.
-/// Go's `apiRow`.
 pub fn row_json(all: &[Field], row: &[String], out: &mut String) {
     out.push('{');
     let mut first = true;
@@ -316,8 +311,8 @@ pub fn row_json(all: &[Field], row: &[String], out: &mut String) {
     out.push('}');
 }
 
-/// A cell as JSON of its field's type: null when empty, and as it is
-/// written when it isn't of that type. Go's `typedValue`.
+/// A cell as JSON of its field's type: null when empty, and as it is written
+/// when it isn't of that type.
 fn typed(v: &str, kind: &str) -> String {
     let t = v.trim();
     if t.is_empty() {
@@ -338,7 +333,7 @@ fn is(v: &str, words: &[&str]) -> bool {
     words.contains(&v.trim().to_lowercase().as_str())
 }
 
-/// Go's `jsonNumber`: digits as JSON writes a number.
+/// Digits as JSON writes a number.
 fn json_number(v: &str) -> bool {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let v = v.strip_prefix('-').unwrap_or(v);
@@ -356,7 +351,7 @@ fn json_number(v: &str) -> bool {
         && power.is_none_or(|p| digits(p.strip_prefix(['-', '+']).unwrap_or(p)))
 }
 
-/// Go's `plainInteger`: up to 15 digits, without leading zeros.
+/// Up to 15 digits, without leading zeros.
 fn plain_integer(v: &str) -> bool {
     let d = v.strip_prefix('-').unwrap_or(v);
     (1..=15).contains(&d.len())
@@ -364,8 +359,8 @@ fn plain_integer(v: &str) -> bool {
         && (d == "0" || !d.starts_with('0'))
 }
 
-/// Go's `camelKey`: a column's name as a key, as the rest of the APIs
-/// write them: "Next Order amount" is nextOrderAmount.
+/// A column's name as a key, as the rest of the APIs write them: "Next Order
+/// amount" is nextOrderAmount.
 pub fn camel_key(name: &str) -> String {
     let mut key = String::new();
     for word in name
@@ -391,7 +386,7 @@ pub fn camel_key(name: &str) -> String {
 }
 
 /// Where a result's column comes from, and for a question's answer which
-/// question. Go's `fromOf`.
+/// question.
 fn from_of(steps: &Value, column: &str) -> (&'static str, String) {
     for q in arr(steps, "questions") {
         let label = s(q, "label");
@@ -419,7 +414,6 @@ fn from_of(steps: &Value, column: &str) -> (&'static str, String) {
 }
 
 /// The type a column's values show, and up to five different ones of them.
-/// Go's `detectType`.
 fn detect(name: &str, values: &[String]) -> (&'static str, Vec<String>) {
     let mut seen: Vec<String> = Vec::new();
     let (mut ints, mut nums, mut dates, mut times, mut truths) = (true, true, true, true, true);
@@ -461,7 +455,7 @@ fn only(values: &[String], words: impl Fn(&str) -> bool) -> bool {
 }
 
 /// Whether two columns hold the same value in every row, and more than one
-/// value in all. Go's `sameValues`.
+/// value in all.
 fn same(a: &[String], b: &[String]) -> bool {
     let (mut first, mut more) = ("", false);
     for (x, y) in a.iter().zip(b) {
@@ -515,9 +509,8 @@ fn repeats(result: &Value, header: &[String], cols: &[Vec<String>]) -> HashMap<u
     out
 }
 
-/// A result's fields, from its header, a sample of its rows, the
-/// solution's steps and what the person set; `main` names the column that
-/// is the answer. Go's `buildFields`.
+/// A result's fields, from its header, a sample of its rows, the solution's
+/// steps and what the person set; `main` names the column that is the answer.
 pub fn build(
     steps: &Value,
     header: &[String],
@@ -605,7 +598,6 @@ mod tests {
         v.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    /// Go's `TestBuildFieldsPlan`.
     #[test]
     fn a_plan_s_fields() {
         let steps = serde_json::json!({
@@ -701,7 +693,6 @@ mod tests {
         );
     }
 
-    /// Go's `TestTypedValue`.
     #[test]
     fn values_take_their_type() {
         for (v, kind, want) in [

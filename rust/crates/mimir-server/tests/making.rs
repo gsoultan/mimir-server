@@ -5,8 +5,8 @@
 // at the root of this repository.
 
 //! Models made from files, replaced and deleted, and the model types
-//! people describe, on the server that has nothing behind it. Needs
-//! MIMIR_TEST_DATABASE_URL (a database the Go server's migrations made);
+//! people describe. Needs
+//! MIMIR_TEST_DATABASE_URL (a database `mimir-server migrate` made);
 //! without it the tests say so and pass.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

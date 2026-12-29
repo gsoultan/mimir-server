@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Release versions, compared the way the Go server compares them:
-//! internal/update/version.go.
+//! Release versions, compared.
 
 use std::cmp::Ordering;
 
@@ -83,9 +82,9 @@ fn compare_pre(a: &str, b: &str) -> Ordering {
 mod tests {
     use super::*;
 
-    /// Go's `TestNewer`, and a few more.
+    /// And a few more.
     #[test]
-    fn newer_as_go_says() {
+    fn newer_as_expected() {
         for (a, b, want) in [
             ("0.4.0", "0.3.9", true),
             ("v0.4.0", "0.4.0", false),

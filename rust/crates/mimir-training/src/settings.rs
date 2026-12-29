@@ -4,14 +4,13 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A run's settings and what its passes gave, as the Go server keeps them
-//! with a job (internal/store/training.go).
+//! A run's settings and what its passes gave with a job.
 
 use serde::{Deserialize, Serialize};
 
 use crate::json::{empty, or_empty};
 
-/// Where a dataset's examples come from (Go's `store.DatasetKind`).
+/// Where a dataset's examples come from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(i32)]
 pub enum DatasetKind {
@@ -41,7 +40,7 @@ impl DatasetKind {
             .find(|k| *k as i32 == n)
     }
 
-    /// Whether the file is a ZIP rather than text (Go's `Archive`).
+    /// Whether the file is a ZIP rather than text.
     pub fn archive(self) -> bool {
         use DatasetKind::*;
         matches!(self, Photos | PhotoTable | Sounds | Boxes)
@@ -61,7 +60,7 @@ pub struct DayOff {
     pub name: String,
 }
 
-/// A job's training knobs (Go's `store.Settings`).
+/// A job's training knobs.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct Settings {
@@ -127,8 +126,7 @@ impl Settings {
         }
     }
 
-    /// The settings where a job leaves one at zero, for a dataset of kind
-    /// k (Go's `DefaultsFor`).
+    /// The settings where a job leaves one at zero, for a dataset of kind k.
     pub fn defaults_for(k: DatasetKind) -> Settings {
         match k {
             DatasetKind::Table => TABLE_DEFAULTS,
@@ -141,10 +139,10 @@ impl Settings {
         }
     }
 
-    /// The defaults for a dataset of kind k with this many rows (Go's
-    /// `SettingsFor`). A large table takes larger batches: a step costs
-    /// nearly the same for 32 rows as for a few hundred. It still takes at
-    /// least a thousand steps an epoch, enough to learn as well.
+    /// The defaults for a dataset of kind k with this many rows. A large table
+    /// takes larger batches: a step costs nearly the same for 32 rows as for a
+    /// few hundred. It still takes at least a thousand steps an epoch, enough
+    /// to learn as well.
     pub fn for_rows(k: DatasetKind, rows: i64) -> Settings {
         let mut s = Settings::defaults_for(k);
         if k == DatasetKind::Table {

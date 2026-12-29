@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Solutions, their runs and pins, through stormbreaker, as internal/store's
-//! solutions.go and solutionpins.go keep them: a row each, and the files in
-//! `<data>/solutions/<id>/`.
+//! Solutions, their runs and pins, through stormbreaker: a row each, and the
+//! files in `<data>/solutions/<id>/`.
 
 use std::path::{Path, PathBuf};
 
@@ -21,32 +20,30 @@ use crate::auth::internal;
 use crate::scorings::models::{JOB_RUNNING, JOB_SUCCEEDED};
 use crate::secret::SecretBox;
 
-/// Go's `MaxSolutionPins`.
 pub const MAX_PINS: usize = 5;
 
-/// Go's `solutionRunsKept` and `maxQueuedRuns`: how many runs are listed.
+/// How many runs are listed.
 const RUNS_LISTED: u64 = 20 + 10;
 
-/// A solution with its DSN opened. Go's `store.Solution`.
+/// A solution with its DSN opened.
 pub struct Solution {
     pub row: tables::Solution,
     pub dsn: String,
 }
 
 impl Solution {
-    /// The team it belongs to; "" when none. Go's `TeamID`.
+    /// The team it belongs to; "" when none.
     pub fn team(&self) -> &str {
         self.row.team_id.as_deref().unwrap_or("")
     }
 
-    /// Go's `Steps`, as stored.
+    /// As stored.
     pub fn steps(&self) -> &Value {
         &self.row.steps
     }
 }
 
-/// Go's `openSecret`: a sealed value opened with its context; a plain one
-/// as it is.
+/// A sealed value opened with its context; a plain one as it is.
 pub fn open(secrets: Option<&SecretBox>, v: &str, context: &str) -> Result<String> {
     match secrets {
         Some(b) => b.open(v, context).map_err(|e| internal("open dsn", e)),
@@ -60,19 +57,18 @@ pub fn sealed_for(id: &str) -> String {
     format!("solutions.dsn:{id}")
 }
 
-/// Go's `fromSolution`: a solution whose DSN can't be opened is an error.
+/// A solution whose DSN can't be opened is an error.
 pub fn of(secrets: Option<&SecretBox>, row: tables::Solution) -> Result<Solution> {
     let dsn = open(secrets, &row.dsn, &sealed_for(&row.id))?;
     Ok(Solution { row, dsn })
 }
 
-/// Go's `SolutionDir`.
 pub fn dir(data: &str, id: &str) -> PathBuf {
     Path::new(data).join("solutions").join(id)
 }
 
-/// Go's `SolutionListPath`: a list's kept file, its name lowered with
-/// anything but a-z and 0-9 an underscore.
+/// A list's kept file, its name lowered with anything but a-z and 0-9 an
+/// underscore.
 pub fn list_path(data: &str, id: &str, name: &str) -> PathBuf {
     let mut b = String::new();
     // Rune by rune, as Go's strings.ToLower maps them.
@@ -86,7 +82,7 @@ pub fn list_path(data: &str, id: &str, name: &str) -> PathBuf {
     dir(data, id).join(format!("list-{b}.csv"))
 }
 
-/// Go's `SolutionRowsPath`: an upload's saved rows.
+/// An upload's saved rows.
 pub fn rows_path(data: &str, id: &str) -> PathBuf {
     dir(data, id).join("rows.csv")
 }
@@ -104,39 +100,36 @@ pub fn made(data: &str, r: &tables::SolutionRun) -> [PathBuf; 3] {
     [all_path(data, r), result_path(data, r), keys_path(data, r)]
 }
 
-/// Every file a run may have, ended or not. Go's `runFiles`.
+/// Every file a run may have, ended or not.
 pub fn run_files(data: &str, r: &tables::SolutionRun) -> Vec<PathBuf> {
     let all = made(data, r).into_iter().chain([input_path(data, r)]);
     all.flat_map(|at| [part(&at), at]).collect()
 }
 
-/// Go's `RunResultPath`.
 pub fn result_path(data: &str, r: &tables::SolutionRun) -> PathBuf {
     dir(data, &r.solution_id).join(format!("{}.csv", r.id))
 }
 
-/// Go's `RunAllPath`: every row with all its answers.
+/// Every row with all its answers.
 pub fn all_path(data: &str, r: &tables::SolutionRun) -> PathBuf {
     dir(data, &r.solution_id).join(format!("{}.all.csv", r.id))
 }
 
-/// Go's `RunInputPath`: the rows an app sent for one run.
+/// The rows an app sent for one run.
 pub fn input_path(data: &str, r: &tables::SolutionRun) -> PathBuf {
     dir(data, &r.solution_id).join(format!("{}.in.csv", r.id))
 }
 
-/// Go's `solutionAPISetting`: the setting that keeps what a solution's API
-/// gives.
+/// The setting that keeps what a solution's API gives.
 pub fn api_setting(id: &str) -> String {
     format!("solution_api_fields:{id}")
 }
 
-/// Go's `RunKeysPath`.
 pub fn keys_path(data: &str, r: &tables::SolutionRun) -> PathBuf {
     dir(data, &r.solution_id).join(format!("{}.keys", r.id))
 }
 
-/// One solution. Go's `GetSolution`.
+/// One solution.
 pub async fn get(
     db: &AsyncPgDb,
     secrets: Option<&SecretBox>,
@@ -151,7 +144,7 @@ pub async fn get(
         .transpose()
 }
 
-/// A team's solutions, newest first. Go's `ListSolutions`.
+/// A team's solutions, newest first.
 pub async fn list(
     db: &AsyncPgDb,
     secrets: Option<&SecretBox>,
@@ -170,7 +163,7 @@ pub async fn list(
         .collect()
 }
 
-/// One run. Go's `GetSolutionRun`.
+/// One run.
 pub async fn run(db: &AsyncPgDb, id: &str) -> Result<Option<tables::SolutionRun>> {
     tables::SolutionRun::query()
         .filter(tables::SolutionRun::ID.eq(id.to_owned()))
@@ -179,7 +172,7 @@ pub async fn run(db: &AsyncPgDb, id: &str) -> Result<Option<tables::SolutionRun>
         .map_err(|e| internal("get solution run", e))
 }
 
-/// A solution's runs, newest first. Go's `ListSolutionRuns`.
+/// A solution's runs, newest first.
 pub async fn runs(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::SolutionRun>> {
     tables::SolutionRun::query()
         .filter(tables::SolutionRun::SOLUTION_ID.eq(id.to_owned()))
@@ -191,8 +184,7 @@ pub async fn runs(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::SolutionRun>> 
         .map_err(|e| internal("list solution runs", e))
 }
 
-/// The newest run of each solution. Go's `LatestSolutionRuns`, which
-/// reads them with DISTINCT ON.
+/// The newest run of each solution. Which reads them with DISTINCT ON.
 pub async fn latest_runs(
     db: &AsyncPgDb,
     ids: &[String],
@@ -215,7 +207,7 @@ pub async fn latest_runs(
     Ok(out)
 }
 
-/// The newest run of one solution. Go's `latestOf`.
+/// The newest run of one solution.
 pub async fn latest_run(db: &AsyncPgDb, id: &str) -> Result<Option<tables::SolutionRun>> {
     tables::SolutionRun::query()
         .filter(tables::SolutionRun::SOLUTION_ID.eq(id.to_owned()))
@@ -226,7 +218,7 @@ pub async fn latest_run(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Solut
         .map_err(|e| internal("latest solution runs", e))
 }
 
-/// A solution's newest finished run. Go's `LatestSolutionResult`.
+/// A solution's newest finished run.
 pub async fn latest_result(db: &AsyncPgDb, id: &str) -> Result<Option<tables::SolutionRun>> {
     tables::SolutionRun::query()
         .filter(tables::SolutionRun::SOLUTION_ID.eq(id.to_owned()))
@@ -245,8 +237,7 @@ pub enum Deleted {
     Missing,
 }
 
-/// Go's `DeleteSolution`: not while a run runs; then its API settings and
-/// its folder.
+/// Not while a run runs; then its API settings and its folder.
 pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<Deleted> {
     let tx = db.begin().await.map_err(|e| internal("begin", e))?;
     let busy = tables::SolutionRun::query()
@@ -293,14 +284,14 @@ pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<Deleted> {
     }
 }
 
-/// A pin: what kind of solution and which. Go's `store.SolutionPin`.
+/// A pin: what kind of solution and which.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pin {
     pub kind: String,
     pub r#ref: String,
 }
 
-/// A user's pins, in their order. Go's `solutionPins`.
+/// A user's pins, in their order.
 async fn pins_in<E>(ex: &E, user: &str) -> Result<Vec<Pin>>
 where
     E: stormbreaker::aio::AsyncExecutor
@@ -324,7 +315,6 @@ where
         .collect())
 }
 
-/// Go's `SolutionPins`.
 pub async fn pins(db: &AsyncPgDb, user: &str) -> Result<Vec<Pin>> {
     pins_in(db, user).await
 }
@@ -351,8 +341,8 @@ pub enum Pinned {
     TooMany,
 }
 
-/// Go's `PinSolution`: drops the pins in `drop`, then adds `p` after the
-/// others, unless it is there already or there are five.
+/// Drops the pins in `drop`, then adds `p` after the others, unless it is
+/// there already or there are five.
 pub async fn pin(db: &AsyncPgDb, user: &str, p: &Pin, drop: &[Pin]) -> Result<Pinned> {
     let tx = db.begin().await.map_err(|e| internal("begin", e))?;
     let out = pin_in(&tx, user, p, drop).await;
@@ -406,7 +396,7 @@ where
     Ok(Pinned::Pins(pins_in(tx, user).await?))
 }
 
-/// Go's `UnpinSolution`: the pins left.
+/// The pins left.
 pub async fn unpin(db: &AsyncPgDb, user: &str, p: &Pin) -> Result<Vec<Pin>> {
     unpin_in(db, user, p).await?;
     pins_in(db, user).await
@@ -500,8 +490,7 @@ mod tests {
 
     #[test]
     fn prints_jsonb_as_postgres_does() {
-        // What PostgreSQL 16 printed for this value, read back as Go wrote
-        // it.
+        // What PostgreSQL 16 printed for this value, read back.
         let v: Value = serde_json::from_str(
             r#"{"b":1e-07,"aa":[1,2.5,{"z":"<&>é\u0001\n\""}],"a":1e21,"c":-0,"d":0.1,"é":true,"ab":null}"#,
         )
@@ -513,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn names_list_files_as_go_does() {
+    fn names_list_files() {
         assert_eq!(
             list_path("/d", "s", "Price List-2 é"),
             Path::new("/d/solutions/s/list-price_list_2__.csv")

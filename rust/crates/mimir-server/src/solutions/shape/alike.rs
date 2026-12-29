@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Who has what, who is like whom, and what those like each id have that
-//! it doesn't: the counting under recommendations from similar ids
-//! ([`super::similar`]). Go's `recommendSimilar`.
+//! Who has what, who is like whom, and what those like each id have that it
+//! doesn't: the counting under recommendations from similar ids
+//! ([`super::similar`]).
 //!
 //! An id is compared with the ones near it, or, when no distance is set or
 //! nobody is near, with everyone like it. What everyone like it has is
@@ -55,7 +55,7 @@ impl Has {
     }
 }
 
-/// One id of the list. Go's `similarOne`.
+/// One id of the list.
 #[derive(Default)]
 struct One {
     spot: Spot,

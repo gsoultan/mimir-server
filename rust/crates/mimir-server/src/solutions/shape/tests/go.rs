@@ -113,7 +113,7 @@ fn differs(case: &Value) -> Option<String> {
 }
 
 #[test]
-fn makes_what_go_makes() {
+fn makes() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/shapes.json.gz");
     let mut b = Vec::new();
     flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())

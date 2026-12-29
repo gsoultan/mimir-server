@@ -33,8 +33,7 @@ pub fn sprint_float(x: f64) -> String {
     format!("{x}")
 }
 
-/// A whole number of seconds as Go's `time.Duration.String` writes it:
-/// "24h0m0s", "15m0s", "59s".
+/// A whole number of seconds: "24h0m0s", "15m0s", "59s".
 pub fn duration_secs(secs: i64) -> String {
     let neg = secs < 0;
     let s = secs.unsigned_abs();
@@ -68,8 +67,7 @@ fn decimal(n: u128, unit: u128) -> String {
     format!("{whole}.{digits}")
 }
 
-/// A duration as Go's `time.Duration.String` writes it: "45s", "1m0s",
-/// "1.5s", "2ms".
+/// A duration: "45s", "1m0s", "1.5s", "2ms".
 pub fn duration(d: std::time::Duration) -> String {
     let nanos = d.as_nanos();
     let (unit, name) = match nanos {
@@ -94,7 +92,7 @@ pub fn duration(d: std::time::Duration) -> String {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     #[test]
-    fn any_duration_as_go_prints_it() {
+    fn any_duration() {
         use std::time::Duration;
         for (d, want) in [
             (Duration::ZERO, "0s"),
@@ -111,7 +109,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn floats_as_go_prints_them() {
+    fn floats() {
         // What Go 1.25's fmt.Sprint wrote for each.
         for (x, want) in [
             (1234567.0, "1.234567e+06"),
@@ -131,7 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn durations_as_go_prints_them() {
+    fn durations() {
         for (s, want) in [
             (86400, "24h0m0s"),
             (90000, "25h0m0s"),

@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What can go wrong with work handed to a worker, in the Go server's
-//! words.
+//! What can go wrong with work handed to a worker, in the words the workers of every version use.
 
 use std::fmt;
 use std::time::Duration;
@@ -93,8 +92,7 @@ impl Error {
         Error::BadQuery(rest.to_owned())
     }
 
-    /// Whether a person can fix it by changing the query or connection:
-    /// Go's `errors.Is(err, dbsource.ErrBadQuery)`.
+    /// Whether a person can fix it by changing the query or connection.
     pub fn is_bad_query(&self) -> bool {
         matches!(
             self,
@@ -103,7 +101,7 @@ impl Error {
     }
 
     /// Whether the worker went away, so that the work may be handed to
-    /// another: Go's `errors.Is(err, training.ErrWorkerLost)`.
+    /// another.
     pub fn is_lost(&self) -> bool {
         matches!(self, Error::LinkLost | Error::MemberLost(_))
     }

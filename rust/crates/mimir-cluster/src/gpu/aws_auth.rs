@@ -395,7 +395,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn calls_are_signed_as_go_signs_them() {
+    fn calls_are_signed() {
         let go = include_str!("../../testdata/aws.json");
         let go: Value = serde_json::from_str(go).unwrap();
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(go["at"].as_u64().unwrap());

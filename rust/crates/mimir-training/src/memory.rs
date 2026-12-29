@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How much memory a run takes, and narrowing a table to what fits (Go's
-//! memplan.go).
+//! How much memory a run takes, and narrowing a table to what fits.
 
 use std::collections::HashMap;
 

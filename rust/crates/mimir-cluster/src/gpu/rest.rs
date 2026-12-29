@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Calling a provider's JSON API: internal/gpucloud/rest.go.
+//! Calling a provider's JSON API.
 
 use std::time::Duration;
 
@@ -233,7 +233,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn errors_are_read_as_go_reads_them() {
+    fn errors_are_read() {
         let cases = include_str!("../../testdata/gpu-messages.json");
         let cases: Vec<Value> = serde_json::from_str(cases).unwrap();
         assert!(cases.len() > 10);

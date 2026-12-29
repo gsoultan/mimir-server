@@ -124,7 +124,7 @@ fn forecast(team: &str) -> tables::VisitForecast {
 }
 
 #[test]
-fn tables_are_fixed_as_go_fixes_them() {
+fn tables_are_fixed() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -235,7 +235,7 @@ fn tables_are_fixed_as_go_fixes_them() {
         .iter()
         .any(|e| e.detail == "every fix taken back; 12 rows"));
 
-    // What can't be fixed says why, as Go says it.
+    // What can't be fixed says why.
     let bad = |id: &str, fixes: Value, code: StatusCode, msg: &str| {
         let (status, body) = fix(id, fixes);
         assert_eq!(status, code, "{body}");
@@ -343,7 +343,7 @@ fn tables_are_fixed_as_go_fixes_them() {
 }
 
 #[test]
-fn queries_are_tested_and_histories_shown_as_go_does() {
+fn queries_are_tested_and_histories_shown() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -451,7 +451,7 @@ fn queries_are_tested_and_histories_shown_as_go_does() {
 }
 
 #[test]
-fn tables_are_profiled_as_go_profiles_them() {
+fn tables_are_profiled() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -569,7 +569,7 @@ fn tables_are_profiled_as_go_profiles_them() {
 }
 
 #[test]
-fn tables_are_created_checked_and_refreshed_as_go_does() {
+fn tables_are_created_checked_and_refreshed() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -800,7 +800,7 @@ fn zipped(files: &[(&str, &str)]) -> Vec<u8> {
 /// ZIPs of photos and sounds: kept as they came, or with the table beside
 /// the photos in plain form, and read again from there.
 #[test]
-fn zips_are_created_shown_and_checked_as_go_does() {
+fn zips_are_created_shown_and_checked() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

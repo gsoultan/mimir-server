@@ -30,10 +30,9 @@ pub fn top(c: &Checking<'_>) -> usize {
         .unwrap_or(TOP)
 }
 
-/// Adds the columns that hold each id's and each item's name to `header`,
-/// as the result's last, and says in the notes what they are called. A
-/// name `header` already has gets " name" after it, so no two columns share
-/// one. Go's `nameHeader`.
+/// Adds the columns that hold each id's and each item's name to `header`, as
+/// the result's last, and says in the notes what they are called. A name
+/// `header` already has gets " name" after it, so no two columns share one.
 pub fn name_header(
     cols: &Columns,
     header: &mut Vec<String>,

@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What is in a table, as Go's package profile describes it: each column,
-//! how full it is, what's odd about it, how the rows move over time and
-//! what goes with the answer, from one pass over the CSV.
+//! What is in a table: each column, how full it is, what's odd about it, how
+//! the rows move over time and what goes with the answer, from one pass over
+//! the CSV.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -31,13 +31,13 @@ const KEEP_NUMBERS: usize = 200_000;
 const KEEP_ROWS: usize = 50_000;
 /// Values on each side taken for codes for "no value".
 const MAX_CODES: usize = 3;
-/// Days with no rows that make a gap serious: Go's `LongGap`.
+/// Days with no rows that make a gap serious.
 pub const LONG_GAP: i32 = 28;
-/// Percent of copied rows that is serious: Go's `ManyCopies`.
+/// Percent of copied rows that is serious.
 pub const MANY_COPIES: i64 = 10;
 const DAY: i64 = 86_400;
 
-/// What the profile is told about the table: Go's `profile.Options`.
+/// What the profile is told about the table.
 #[derive(Default)]
 pub struct Options<'a> {
     pub answer: &'a str,
@@ -72,7 +72,7 @@ struct Col {
     words: i64,
 }
 
-/// Go's `profile.number`: plain digits, a point and a sign; finite.
+/// Plain digits, a point and a sign; finite.
 fn number(v: &str) -> Option<f64> {
     go_float(v).filter(|f| f.is_finite())
 }
@@ -141,9 +141,8 @@ const L_DMY_HM: &[Tok] = &[
     ZeroMinute,
 ];
 
-/// Go's `profile.layouts`. Its last, "2006-01-02 15:04:05.000", reads
-/// nothing the one with seconds doesn't: Go reads a fraction after the
-/// seconds of any layout.
+/// Its last, "2006-01-02 15:04:05.000", reads nothing the one with seconds
+/// doesn't: Go reads a fraction after the seconds of any layout.
 const LAYOUTS: [&[Tok]; 10] = [
     L_DATE,
     L_DATE_HM,
@@ -157,7 +156,7 @@ const LAYOUTS: [&[Tok]; 10] = [
     L_DMY_HM,
 ];
 
-/// Go's `profile.date`: a cell read as a date, day first when ambiguous.
+/// A cell read as a date, day first when ambiguous.
 fn date(v: &str) -> Option<GoTime> {
     if v.len() < 8 || v.len() > 35 {
         return None;
@@ -168,7 +167,6 @@ fn date(v: &str) -> Option<GoTime> {
 /// Go's zero time, January 1 of year 1, as seconds since 1970.
 const ZERO: (i64, u32) = (-62_135_596_800, 0);
 
-/// Go's `time.Time.IsZero`.
 fn is_zero(t: &GoTime) -> bool {
     instant(t) == ZERO
 }
@@ -267,7 +265,7 @@ impl Col {
         "category"
     }
 
-    /// Go's `codes`: values that look like codes for "no value".
+    /// Values that look like codes for "no value".
     fn codes(&self) -> HashSet<u64> {
         let mut out = HashSet::new();
         if self.nums.len() < 20 {
@@ -440,8 +438,8 @@ fn reader(b: &[u8]) -> csv::Reader<'_> {
     r
 }
 
-/// Go's `profile.Of`: a CSV table with a header row profiled. The error
-/// is Go's text for a header that can't be read.
+/// A CSV table with a header row profiled. The error is Go's text for a header
+/// that can't be read.
 pub fn of(b: &[u8], o: &Options) -> Result<pb::DataProfile, String> {
     let mut r = reader(b);
     let header: Vec<String> = match r.read() {
@@ -570,7 +568,7 @@ static WHO_NAME: LazyLock<Option<regex::Regex>> = LazyLock::new(|| {
     regex::Regex::new(r"(?i)(^|[_\t\n\f\r -])(id|code|no|number|nr|key)$|^(customer|client|machine|device|account|user|member|store|outlet|shop|patient|employee|sensor|meter|vehicle|asset|site|branch|company|supplier|vendor|product|sku|item|tenant|student)s?([_\t\n\f\r -]|$)|(customer|client|machine|device|account|user|member|patient|employee|sensor|vehicle|company)").ok()
 });
 
-/// Go's `findWho`: the column a history's rows are about.
+/// The column a history's rows are about.
 fn find_who(cols: &[pb::ColumnProfile], answer: Option<usize>) -> Option<usize> {
     let (mut best, mut best_score) = (None, 0);
     for (i, c) in cols.iter().enumerate() {
@@ -642,7 +640,7 @@ fn add_date(secs: i64, months: i64, days: i64) -> i64 {
     (gotime::days_from_civil(y, m, 1) + i64::from(t.day) - 1 + days) * DAY + secs.rem_euclid(DAY)
 }
 
-/// Go's `timeProfile`: how the rows spread over time.
+/// How the rows spread over time.
 fn time_profile(b: &[u8], when: usize, who: Option<usize>, now: i64) -> Option<pb::TimeProfile> {
     let mut r = reader(b);
     if !matches!(r.read(), csv::Read::Record(_)) {
@@ -737,7 +735,7 @@ fn time_profile(b: &[u8], when: usize, who: Option<usize>, now: i64) -> Option<p
     Some(tp)
 }
 
-/// Go's `gaps`: stretches with no rows much longer than the usual gap.
+/// Stretches with no rows much longer than the usual gap.
 fn gaps(per_day: &HashMap<i64, i64>, start: i64) -> Vec<pb::TimeGap> {
     let mut ds: Vec<i64> = per_day.keys().copied().collect();
     ds.sort_unstable();
@@ -781,8 +779,8 @@ fn thing_proto(t: &Thing) -> pb::ThingProfile {
     }
 }
 
-/// Go's `history`: how often each thing has a row, which have the most,
-/// and which have gone quiet.
+/// How often each thing has a row, which have the most, and which have gone
+/// quiet.
 fn history(
     tp: &mut pb::TimeProfile,
     mut things: HashMap<String, Vec<i64>>,
@@ -880,7 +878,7 @@ const RETURN_WIDTHS: [f64; 15] = [
     365.,
 ];
 
-/// Go's `returns`: the times between rows counted in even steps.
+/// The times between rows counted in even steps.
 fn returns(every: &mut [f64]) -> (Vec<pb::ReturnStep>, f64) {
     if every.is_empty() {
         return (Vec::new(), 0.0);
@@ -925,7 +923,7 @@ fn month_start(m: i64) -> i64 {
     gotime::days_from_civil(y, mo, 1) * DAY
 }
 
-/// Go's `months`: how many things have a row in each month.
+/// How many things have a row in each month.
 struct Months {
     from: i64,
     start: i64,
@@ -998,7 +996,7 @@ impl Months {
     }
 }
 
-/// Go's `seasons`: the months of the year compared by rows a day.
+/// The months of the year compared by rows a day.
 fn seasons(per_day: &HashMap<i64, i64>, start: i64, first: i64, last: i64) -> (Vec<f64>, i32) {
     let mut sum = [0f64; 12];
     let mut seen = [0i32; 12];
@@ -1046,7 +1044,7 @@ fn positive(v: &str) -> bool {
     )
 }
 
-/// Go's `answerProfile`: each column compared on its own with the answer.
+/// Each column compared on its own with the answer.
 fn answer_profile(
     rows: &[Vec<String>],
     cols: &[pb::ColumnProfile],
@@ -1137,7 +1135,7 @@ fn answer_profile(
     ap
 }
 
-/// Go's `focus`: the answer whose share is shown.
+/// The answer whose share is shown.
 fn focus(top: &[pb::ValueCount]) -> String {
     if top.len() < 2 {
         return String::new();
@@ -1178,7 +1176,7 @@ fn cell(r: &[String], i: usize) -> &str {
     r.get(i).map_or("", String::as_str)
 }
 
-/// Go's `givesAway`: a column whose values each go with one answer.
+/// A column whose values each go with one answer.
 fn gives_away(rows: &[Vec<String>], col: usize, answer: usize) -> bool {
     let mut by: HashMap<&str, HashMap<&str, usize>> = HashMap::new();
     let mut n = 0usize;
@@ -1342,7 +1340,7 @@ fn finding(code: &str, level: &str) -> pb::ProfileFinding {
     }
 }
 
-/// Go's `findings`: what's worth a look, most important first.
+/// What's worth a look, most important first.
 fn findings(p: &pb::DataProfile, cols: &[Col], read: &[TidyColumn]) -> Vec<pb::ProfileFinding> {
     let mut out = Vec::new();
     if let Some(a) = &p.answer {
@@ -1548,7 +1546,7 @@ fn code_finding(cp: &pb::ColumnProfile, c: &Col) -> Option<pb::ProfileFinding> {
     Some(f)
 }
 
-/// Go's `variants`: one value written several ways.
+/// One value written several ways.
 fn variants(cp: &pb::ColumnProfile, c: &Col) -> Option<pb::ProfileFinding> {
     if c.more {
         return None;
@@ -1602,7 +1600,7 @@ fn variants(cp: &pb::ColumnProfile, c: &Col) -> Option<pb::ProfileFinding> {
     Some(f)
 }
 
-/// Go's `profile.Says`: a serious finding in a sentence.
+/// A serious finding in a sentence.
 pub fn says(f: &pb::ProfileFinding, p: &pb::DataProfile) -> String {
     match f.code.as_str() {
         "gives_away" => {
@@ -1673,7 +1671,7 @@ mod tests {
     /// tidied first, as ProfileData tidies them), of its tidy cases and
     /// of every table in testdata/tables.json.
     #[test]
-    fn tables_are_profiled_as_go_profiles_them() {
+    fn tables_are_profiled() {
         let all: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../mimir-data/testdata/tidy.json"

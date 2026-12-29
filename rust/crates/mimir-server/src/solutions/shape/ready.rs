@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A result's settings checked against the columns of the answered rows.
-//! Go's `newShape`: the checks go in its order, so that the first thing
-//! wrong is the same one.
+//! A result's settings checked against the columns of the answered rows. The
+//! checks go in its order, so that the first thing wrong is the same one.
 
 use std::sync::Arc;
 
@@ -26,10 +25,9 @@ use super::Lists;
 use crate::solutions::cond::eq_fold;
 use crate::text::go_quote;
 
-/// Go's `maxShapeTop`.
 const MAX_TOP: i32 = 1_000_000;
 
-/// The shapes and what people call them. Go's `shapeNames`.
+/// The shapes and what people call them.
 const NAMES: [(&str, &str); 9] = [
     ("table", "table"),
     ("ranked", "ranked list"),
@@ -84,8 +82,7 @@ pub struct Keep {
 }
 
 impl Keep {
-    /// The row's kept cells, padded with empty ones when it is short. Go's
-    /// `project`.
+    /// The row's kept cells, padded with empty ones when it is short.
     pub fn take(&self, mut row: Vec<String>) -> Vec<String> {
         if self.all {
             row.resize(self.at.len(), String::new());
@@ -150,8 +147,8 @@ impl Columns {
             .collect()
     }
 
-    /// Where the id column is in a result with `before` columns ahead of
-    /// the kept ones. Go's `keptKey`.
+    /// Where the id column is in a result with `before` columns ahead of the
+    /// kept ones.
     pub fn kept_key(&self, before: usize) -> Option<usize> {
         self.keep.place(self.key).map(|i| i + before)
     }

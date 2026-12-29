@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Documents (Go's internal/docread and internal/vecindex): the text of the
-//! files people keep their knowledge in, cut into passages a few paragraphs
-//! long, and the passages nearest a question.
+//! Documents: the text of the files people keep their knowledge in, cut into
+//! passages a few paragraphs long, and the passages nearest a question.
 //!
 //! - [`read`]: the text of a file.
 //! - [`split`]: from a text to passages.

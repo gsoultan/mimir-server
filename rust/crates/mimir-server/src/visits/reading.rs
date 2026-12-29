@@ -792,7 +792,7 @@ mod tests {
     /// can't be read, or some customers' stories (GetForecastCustomer)
     /// and how made up plans went (GetVisitPlanResults).
     #[test]
-    fn forecasts_answer_as_go_answers() {
+    fn forecasts_answer() {
         let all: Value =
             serde_json::from_str(include_str!("../../testdata/visit_results.json")).unwrap();
         let (mut customers, mut plans, mut problems) = (0, 0, 0);
@@ -931,7 +931,7 @@ mod tests {
     /// on several days and cut short, read by many specs (and every way a
     /// spec can be wrong), and made up histories and tables.
     #[test]
-    fn histories_answer_as_go_answers() {
+    fn histories_answer() {
         let all: Value =
             serde_json::from_str(include_str!("../../testdata/visit_histories.json")).unwrap();
         let today = all["today"].as_i64().unwrap();
@@ -1024,7 +1024,7 @@ mod tests {
     /// testdata/visit_amounts.json holds what Go's `parseAmount` and
     /// `ParseDay` make of many cells.
     #[test]
-    fn amounts_and_days_read_as_go_reads_them() {
+    fn amounts_and_days_read() {
         let all: Value =
             serde_json::from_str(include_str!("../../testdata/visit_amounts.json")).unwrap();
         for a in all["amounts"].as_array().unwrap() {
@@ -1051,7 +1051,7 @@ mod tests {
     }
 
     #[test]
-    fn order_delay_is_read_as_go_unmarshals_it() {
+    fn order_delay_is_read() {
         let d = |v: Value| order_delay(&v);
         assert_eq!(d(serde_json::json!({"OrderDelay": 3})), 3);
         assert_eq!(d(serde_json::json!({"orderdelay": 4})), 4);

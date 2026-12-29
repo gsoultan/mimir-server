@@ -5,8 +5,7 @@
 // at the root of this repository.
 
 //! Answering questions from a collection's documents: `Ask`, and what the
-//! OpenAI-compatible API and other apps answer with (`Ground` and
-//! `WriteGrounded` in internal/api's documents.go).
+//! OpenAI-compatible API and other apps answer with.
 
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -31,8 +30,7 @@ use crate::predict::Asker;
 /// at most.
 pub const DEFAULT_SOURCES: usize = 5;
 const MOST_SOURCES: usize = 10;
-/// How many of the chat's last messages the model reads besides the
-/// question: Go's `askHistory`.
+/// How many of the chat's last messages the model reads besides the question.
 const HISTORY: usize = 6;
 /// A question shorter than this, in characters, is searched with the one
 /// before it.
@@ -130,9 +128,8 @@ fn too_long(e: &Error) -> bool {
 
 impl Library {
     /// Finds the passages of collection `c` that answer the last question of
-    /// `chat`, for its language model to answer from. `extra` are
-    /// instructions to add to the collection's, such as an app's. Go's
-    /// `Ground`.
+    /// `chat`, for its language model to answer from. `extra` are instructions
+    /// to add to the collection's, such as an app's.
     pub async fn ground(
         &self,
         ctx: &Ctx,
@@ -181,10 +178,10 @@ impl Library {
         })
     }
 
-    /// Has the language model answer from the sources, with fewer of them
-    /// when the question is too long for it with all, and gives the answer
-    /// and how many of the sources it was given. `w` says how to write; what
-    /// comes from `g`. Go's `WriteGrounded`.
+    /// Has the language model answer from the sources, with fewer of them when
+    /// the question is too long for it with all, and gives the answer and how
+    /// many of the sources it was given. `w` says how to write; what comes
+    /// from `g`.
     pub async fn write_grounded(
         &self,
         by: Asker<'_>,
@@ -212,7 +209,7 @@ impl Library {
     }
 
     /// The collections the caller may ask: those of documents whose models
-    /// they may use. Go's `Collections`.
+    /// they may use.
     pub async fn collections(&self, p: &Principal) -> Result<Vec<tables::Collection>> {
         let mut all = store::list_collections(&self.docs.db().await?, p.team()).await?;
         all.retain(|c| {
@@ -223,8 +220,7 @@ impl Library {
         Ok(all)
     }
 
-    /// The collection apps call `name` in the OpenAI-compatible API. Go's
-    /// `CollectionByAPIName`.
+    /// The collection apps call `name` in the OpenAI-compatible API.
     pub async fn collection_by_api_name(
         &self,
         p: &Principal,
@@ -246,9 +242,9 @@ impl Library {
         }
     }
 
-    /// Go's `Ask`: the sources go out with the first text, once the model
-    /// has taken the question, since one too long with all of them is asked
-    /// again with fewer.
+    /// The sources go out with the first text, once the model has taken the
+    /// question, since one too long with all of them is asked again with
+    /// fewer.
     pub(super) fn ask(self: &Rc<Self>, ctx: Ctx, req: pb::AskRequest) -> Messages<pb::AskResponse> {
         let library = self.clone();
         Messages::generate(async move |to| {
@@ -360,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn times_read_as_go_writes_them() {
+    fn times_read() {
         for (seconds, want) in [
             (0.0, "0:00"),
             (59.9, "0:59"),

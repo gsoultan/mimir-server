@@ -4,14 +4,14 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! CSV read and written as Go's encoding/csv reads and writes it, with a
-//! comma between fields: empty lines skipped, \r\n read as \n, quotes
-//! doubled inside quoted fields, and a broken record an error, worded as
-//! Go words it, that the next read carries on after.
+//! CSV read and written as Go's encoding/csv reads and writes it, with a comma
+//! between fields: empty lines skipped, \r\n read as \n, quotes doubled inside
+//! quoted fields, and a broken record an error, that the next read carries on
+//! after.
 
 use std::fmt;
 
-/// What broke a record: Go's `csv.ParseError`.
+/// What broke a record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseError {
     pub start_line: usize,
@@ -22,11 +22,8 @@ pub struct ParseError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
-    /// Go's `ErrBareQuote`.
     BareQuote,
-    /// Go's `ErrQuote`.
     Quote,
-    /// Go's `ErrFieldCount`.
     FieldCount,
 }
 
@@ -63,14 +60,11 @@ impl fmt::Display for ParseError {
 /// Go's `csv.Reader` with `Comma` ','.
 pub struct Reader<'a> {
     rest: &'a [u8],
-    /// Go's `TrimLeadingSpace`.
     pub trim_leading_space: bool,
-    /// Go's `LazyQuotes`.
     pub lazy_quotes: bool,
-    /// Go's `FieldsPerRecord`: 0 takes the first record's count, a
-    /// negative number any count.
+    /// 0 takes the first record's count, a negative number any count.
     pub fields_per_record: i64,
-    /// Go's `Comma`: the byte between fields.
+    /// The byte between fields.
     pub comma: u8,
     num_line: usize,
     /// The line being read, kept so that its memory is used again.
@@ -172,8 +166,8 @@ impl<'a> Reader<'a> {
         self.rest.len()
     }
 
-    /// Go's `readLine`: the next line with its \n, \r\n read as \n, and a
-    /// \r before the end dropped; empty at the end.
+    /// The next line with its \n, \r\n read as \n, and a \r before the end
+    /// dropped; empty at the end.
     fn read_line(&mut self, line: &mut Vec<u8>) {
         line.clear();
         self.num_line += 1;
@@ -195,7 +189,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go's `Read`.
     pub fn read(&mut self) -> Read {
         let mut rec = Record::default();
         match self.read_into(&mut rec) {
@@ -344,7 +337,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go's `ReadAll`: every record, or the first error.
+    /// Every record, or the first error.
     pub fn read_all(&mut self) -> Result<Vec<Vec<String>>, ParseError> {
         let mut out = Vec::new();
         loop {
@@ -357,7 +350,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Go's `fieldNeedsQuotes`.
 fn needs_quotes(field: &str) -> bool {
     if field.is_empty() {
         return false;
@@ -374,7 +366,7 @@ fn needs_quotes(field: &str) -> bool {
     field.chars().next().is_some_and(char::is_whitespace)
 }
 
-/// Go's `csv.Writer.Write`: one record, ending in \n.
+/// One record, ending in \n.
 pub fn write_record(out: &mut String, record: &[String]) {
     write_cells(out, record.iter().map(String::as_str));
 }
@@ -441,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_as_go_reads() {
+    fn reads() {
         assert_eq!(
             all("a, b,c\r\n\n\"x,\"\"y\"\"\",2\nlast"),
             vec![
@@ -478,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_as_go_writes() {
+    fn writes() {
         let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
         let mut out = String::new();
         write_record(&mut out, &s(&["a", "", " b", "c,d", "e\"f", "\\.", "g\nh"]));

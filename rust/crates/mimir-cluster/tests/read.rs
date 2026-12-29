@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Databases read through workers the tests speak for. After
-//! internal/cluster/read_test.go.
+//! Databases read through workers the tests speak for.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

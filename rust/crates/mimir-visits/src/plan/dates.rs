@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The days a plan visits on: from its start, without the weekdays it
-//! skips and the days off, and each salesperson's own leave among them.
-//! Go's `planDates` and `applyDaysOff`.
+//! The days a plan visits on: from its start, without the weekdays it skips
+//! and the days off, and each salesperson's own leave among them.
 
 use std::collections::{HashMap, HashSet};
 
@@ -113,8 +112,8 @@ pub(super) fn apply_days_off(dates: &[i64], list: &[DayOff], people: &[Person]) 
 }
 
 /// The plan day, from 1, to visit a customer whose next order a forecast
-/// expects on plan day `likely`: the last date before that order's day,
-/// or the first; 0 when `likely` is 0. Go's `visitDay`.
+/// expects on plan day `likely`: the last date before that order's day, or the
+/// first; 0 when `likely` is 0.
 pub(super) fn visit_day(dates: &[i64], today: i64, likely: i64) -> i64 {
     if likely <= 0 {
         return 0;

@@ -10,8 +10,8 @@
 
 use std::net::IpAddr;
 
-/// The address in `s`, without the name and comments around it, or none
-/// when `s` isn't one address: Go's `mail.ParseAddress`.
+/// The address in `s`, without the name and comments around it, or none when
+/// `s` isn't one address.
 pub fn address(s: &str) -> Option<String> {
     let mut p = Parser { s };
     let mut found = p.mailboxes(true)?;

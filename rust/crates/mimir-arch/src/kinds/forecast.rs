@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Forecast: the values to come from the values so far (the forecaster of
-//! Go's internal/arch/cells.go). The answer column is the value; a date
-//! column says when, and a category column, when there is one and dates
-//! repeat, which series each row is of.
+//! Forecast: the values to come from the values so far. The answer column is
+//! the value; a date column says when, and a category column, when there is
+//! one and dates repeat, which series each row is of.
 //!
 //! What it learns is kept as a table of the values to come: asking only
 //! looks them up.

@@ -116,8 +116,7 @@ pub async fn read(req: &Request<'_>, mut body: BodyReader, most: usize) -> Optio
     matches!(read, Ok(true)).then_some(out)
 }
 
-/// `body` as text. Broken letters are read as the replacement character, as
-/// Go does.
+/// `body` as text. Broken letters are read as the replacement character.
 pub fn text_of(body: Vec<u8>) -> String {
     String::from_utf8(body).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }

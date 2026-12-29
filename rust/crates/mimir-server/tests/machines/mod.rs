@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What the tests about workers share: the Rust server on several cores
+//! What the tests about workers share: the server on several cores
 //! taking workers, and this program as a worker, with small stand-ins for
 //! what answers and teaches where the link is what's tested.
 
@@ -50,7 +50,7 @@ use crate::common::*;
 /// How many cores the server under test runs on.
 pub const CORES: usize = 3;
 
-/// The Rust server with nothing behind it, taking workers.
+/// The server, taking workers.
 pub struct Console {
     pub addr: SocketAddr,
     pub machines: Shared,

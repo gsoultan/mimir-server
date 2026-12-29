@@ -158,7 +158,6 @@ fn updater(at: &Folder, api: &str, current: &str) -> (Arc<Updater>, Arc<AtomicUs
     (Arc::new(updater), restarts)
 }
 
-/// Go's `TestCheck`.
 #[test]
 fn finds_a_newer_version() {
     let at = Folder::new();
@@ -182,7 +181,7 @@ fn finds_a_newer_version() {
     assert_eq!(status("0.3.0", true).blocked, Some(Block::NoDownload));
 }
 
-/// Go's `TestInstall`, from files on another host sent in pieces.
+/// From files on another host sent in pieces.
 #[test]
 fn installs_a_newer_version() {
     let at = Folder::new();
@@ -253,9 +252,6 @@ fn refused(made: (Vec<u8>, String), current: &str) -> String {
     why.to_string()
 }
 
-/// Go's `TestInstallRefusesAMismatchedDownload`,
-/// `TestInstallRefusesAProgramThatDoesNotRun` and
-/// `TestInstallWhenUpToDate`.
 #[test]
 fn refuses_what_it_should() {
     let good = b"#!/bin/sh\nexit 0\n";

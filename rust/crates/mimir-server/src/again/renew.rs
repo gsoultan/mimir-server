@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `RenewExamples`: a newer file of what a model learned from, checked
-//! against its examples, stored as them, and a run queued that learns from
-//! it. Go's `renew`.
+//! `RenewExamples`: a newer file of what a model learned from, checked against
+//! its examples, stored as them, and a run queued that learns from it.
 
 use kakarot::{Ctx, Result};
 use mimir_api::mimir::v1 as pb;
@@ -244,7 +243,7 @@ fn how_of(req: &pb::RenewExamplesRequest, m: &tables::MlModel) -> pb::FileUse {
     }
 }
 
-/// A file's base name for the list of files: Go's `cleanFileName`.
+/// A file's base name for the list of files.
 fn file_name(name: &str, zip: bool) -> String {
     let path = name.replace('\\', "/");
     let base = path.trim_end_matches('/').rsplit('/').next();
@@ -270,7 +269,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn files_are_named_as_go_names_them() {
+    fn files_are_named() {
         for (name, want) in [
             ("customers.csv", "customers.csv"),
             ("C:\\exports\\may 2026.csv ", "may 2026.csv"),

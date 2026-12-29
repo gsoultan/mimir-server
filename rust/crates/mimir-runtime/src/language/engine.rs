@@ -9,7 +9,7 @@
 //! models.
 //!
 //! Both compute the same, but the graph rounds what quantized weights are
-//! multiplied with to 8 bits, as the Go server and llama.cpp do, which is
+//! multiplied with to 8 bits, as llama.cpp does, which is
 //! faster and moves the logits a little.
 
 use ferrostat::llm::{LoraConfig, Pretrained, PROJECTIONS};

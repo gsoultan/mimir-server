@@ -27,9 +27,9 @@ impl Similar {
         reorder.into_iter().chain([TRY.to_owned()]).collect()
     }
 
-    /// Makes a plan's rows one visit for each id, put first by the sum of
-    /// its rows' numbers, and adds what to offer at it. `by` is the column
-    /// that says which rows come first. Go's `withOffers`.
+    /// Makes a plan's rows one visit for each id, put first by the sum of its
+    /// rows' numbers, and adds what to offer at it. `by` is the column that
+    /// says which rows come first.
     pub fn offers(
         &self,
         cols: &Columns,

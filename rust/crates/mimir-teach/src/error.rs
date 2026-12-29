@@ -11,11 +11,10 @@ use std::fmt;
 /// An error of this crate.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
-    /// What was uploaded can't be learned from. The message is for the
-    /// person who uploaded it (Go's `ErrBadTable`).
+    /// What was uploaded can't be learned from. The message is for the person
+    /// who uploaded it.
     Table(String),
-    /// A model's file doesn't fit what it is used for (Go's
-    /// `runtime.ErrBadWeights`).
+    /// A model's file doesn't fit what it is used for.
     Weights(String),
     /// Whoever watches the run stopped it.
     Stopped,
@@ -31,7 +30,7 @@ pub(crate) fn bad_table<T>(message: impl Into<String>) -> Result<T> {
 }
 
 impl fmt::Display for Error {
-    /// Writes the error as the Go server does.
+    /// Writes the error.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Table(m) => write!(f, "training: bad table: {m}"),

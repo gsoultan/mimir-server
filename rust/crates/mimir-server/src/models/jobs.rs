@@ -4,11 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `TrainingService`, answered as internal/api answers it (training.go,
-//! compare.go, study.go): listing and reading runs, comparing them,
-//! their studies, how often they learn again, and deleting them.
-//! Starting, stopping, resuming, studying, estimating and trying runs
-//! need the queue and the workers: [`crate::training::calls`] has those.
+//! `TrainingService`: listing and reading runs, comparing them, their studies,
+//! how often they learn again, and deleting them. Starting, stopping,
+//! resuming, studying, estimating and trying runs need the queue and the
+//! workers: [`crate::training::calls`] has those.
 
 use std::rc::Rc;
 
@@ -28,13 +27,10 @@ use crate::datasets::archs::TABLE;
 
 kakarot::grpc_service!(pub TrainingService = "mimir.v1.TrainingService");
 
-/// Go's `maxCompare`.
 const MAX_COMPARE: usize = 6;
 
-/// Go's `MaxMinNewRows`.
 const MAX_MIN_NEW_ROWS: i64 = 1_000_000_000;
 
-/// Go's `training.StudyMinRows`.
 const STUDY_MIN_ROWS: i64 = 25;
 
 fn no_run() -> Error {
@@ -56,7 +52,7 @@ impl Models {
         svc
     }
 
-    /// Go's `getJob`: one of the caller's team's runs.
+    /// One of the caller's team's runs.
     pub(crate) async fn job(
         &self,
         db: &AsyncPgDb,
@@ -72,7 +68,6 @@ impl Models {
         }
     }
 
-    /// Go's `jobWithDataset`.
     pub(crate) async fn with_dataset(
         &self,
         db: &AsyncPgDb,
@@ -87,7 +82,7 @@ impl Models {
         Ok(job_proto(j, &name))
     }
 
-    /// Go's `ListJobs`: the team's runs, newest first, without studies.
+    /// The team's runs, newest first, without studies.
     async fn list_jobs(&self, ctx: Ctx, _req: pb::ListJobsRequest) -> Result<pb::ListJobsResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
@@ -101,8 +96,7 @@ impl Models {
         })
     }
 
-    /// Go's `GetJob`: one run with its report, and the file a pass learned
-    /// from.
+    /// One run with its report, and the file a pass learned from.
     async fn get_job(&self, ctx: Ctx, req: pb::GetJobRequest) -> Result<pb::GetJobResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
@@ -115,7 +109,7 @@ impl Models {
         Ok(pb::GetJobResponse { job: Some(jp) })
     }
 
-    /// Go's `DeleteJob`: a run that isn't running, and its studies.
+    /// A run that isn't running, and its studies.
     async fn delete_job(
         &self,
         ctx: Ctx,
@@ -136,8 +130,8 @@ impl Models {
         Ok(pb::DeleteJobResponse::default())
     }
 
-    /// Go's `SetRepeat`: a run that reads a database learns again on a
-    /// schedule, once enough new rows are in.
+    /// A run that reads a database learns again on a schedule, once enough new
+    /// rows are in.
     async fn set_repeat(
         &self,
         ctx: Ctx,
@@ -190,8 +184,8 @@ impl Models {
         })
     }
 
-    /// Go's `CompareJobs`: two to six runs side by side, what differs in
-    /// how they were set up, and the best that finished.
+    /// Two to six runs side by side, what differs in how they were set up, and
+    /// the best that finished.
     async fn compare_jobs(
         &self,
         ctx: Ctx,
@@ -230,8 +224,7 @@ impl Models {
         })
     }
 
-    /// Go's `GetStudy`: whether a run can be studied, and its latest
-    /// study.
+    /// Whether a run can be studied, and its latest study.
     async fn get_study(&self, ctx: Ctx, req: pb::GetStudyRequest) -> Result<pb::GetStudyResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
@@ -254,8 +247,8 @@ impl Models {
         Ok(out)
     }
 
-    /// Go's `studyable`: the name of the dataset the run learned from, and
-    /// why it can't be studied ("" when it can).
+    /// The name of the dataset the run learned from, and why it can't be
+    /// studied ("" when it can).
     pub(crate) async fn studyable(
         &self,
         db: &AsyncPgDb,
@@ -302,13 +295,13 @@ pub fn paths(svc: &grpcx::Service<TrainingService>) -> Vec<String> {
 }
 
 /// Refuses a keep-learning schedule on uploaded examples, which change only
-/// when someone gives a newer file. Go's `uploadSchedule`.
+/// when someone gives a newer file.
 pub(crate) fn upload_schedule() -> Error {
     invalid("A file you upload only changes when you upload a newer one, so it can't keep learning on a schedule. Upload newer files from the model's page instead.")
 }
 
-/// Go's `checkRepeat`: off, or between an hour (a quarter of an hour when
-/// it waits for new rows) and 90 days.
+/// Off, or between an hour (a quarter of an hour when it waits for new rows)
+/// and 90 days.
 pub(crate) fn check_repeat(seconds: i64, min_new_rows: i64) -> Result<()> {
     if !(0..=MAX_MIN_NEW_ROWS).contains(&min_new_rows) {
         return Err(invalid(&format!(
@@ -328,7 +321,7 @@ pub(crate) fn check_repeat(seconds: i64, min_new_rows: i64) -> Result<()> {
     Ok(())
 }
 
-/// One setting of a run, as Go's `differs` compares them.
+/// One setting of a run.
 #[derive(PartialEq)]
 enum Setting<'a> {
     Text(&'a str),
@@ -337,7 +330,7 @@ enum Setting<'a> {
     Bool(bool),
 }
 
-/// Go's `differs`: the settings that are not the same in every run.
+/// The settings that are not the same in every run.
 fn differs(js: &[tables::TrainingJob]) -> Vec<String> {
     type Of = fn(&tables::TrainingJob) -> Setting<'_>;
     let fields: [(&str, Of); 13] = [
@@ -365,8 +358,7 @@ fn differs(js: &[tables::TrainingJob]) -> Vec<String> {
         .collect()
 }
 
-/// Go's `best`: the finished run with the highest accuracy, the first of
-/// equals.
+/// The finished run with the highest accuracy, the first of equals.
 fn best(js: &[tables::TrainingJob]) -> String {
     let (mut id, mut top) = (String::new(), -1.0);
     for j in js {
@@ -436,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn runs_compare_as_go_compares_them() {
+    fn runs_compare() {
         let a = run("a", JOB_SUCCEEDED, 0.8);
         let mut b = run("b", JOB_SUCCEEDED, 0.9);
         b.epochs = 5;
