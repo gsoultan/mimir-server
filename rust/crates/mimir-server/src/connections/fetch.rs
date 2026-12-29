@@ -19,6 +19,7 @@ use chrono::{DateTime, Local, NaiveDate, Offset, TimeZone, Utc};
 use super::conns::REMOTE;
 use super::source::{my_conn, pg_conn, Failure};
 use super::webapi;
+use crate::workers::remote;
 
 /// The most columns a query may give (`dbsource.MaxColumns`).
 pub const MAX_COLUMNS: usize = 1001;
@@ -128,6 +129,12 @@ impl Batch {
     }
 }
 
+/// Whether queries on databases of `driver` run here: through dbio, or
+/// through workers.
+pub fn reads(driver: &str) -> bool {
+    matches!(driver, "postgres" | "mysql") || (driver == REMOTE && remote::is_on())
+}
+
 /// Go's `run`: `query` read-only, its first `limit` rows kept, wanting at
 /// least `need` columns. Each wait is bounded by `wait`.
 pub async fn run(
@@ -139,6 +146,9 @@ pub async fn run(
     need: usize,
     wait: Duration,
 ) -> Result<Fetched, Failure> {
+    if driver == REMOTE {
+        return remote::rows(dsn, query, limit).await;
+    }
     let mut first = First {
         out: Fetched::default(),
         limit,
@@ -192,6 +202,14 @@ pub async fn each<S: Sink>(
     if driver == webapi::DRIVER {
         return run_api(dsn, query, need, out).await;
     }
+    if driver == REMOTE {
+        // Kept whole, as another worker starts the read over when the
+        // first one drops part way.
+        let got = remote::rows(dsn, query, MAX_ROWS).await?;
+        out.begin(got.columns);
+        hand_all(got.rows, out).await;
+        return Ok(String::new());
+    }
     if !matches!(driver, "postgres" | "mysql" | "sqlite" | REMOTE) {
         return Err(Failure::Bad("choose postgres, mysql or sqlite".into()));
     }
@@ -218,11 +236,17 @@ async fn run_api<S: Sink>(
 ) -> Result<String, Failure> {
     let answer = webapi::fetch(dsn, path, webapi::MAX_ROWS, need).await?;
     out.begin(answer.columns);
-    let mut rows = answer.rows.into_iter();
+    hand_all(answer.rows, out).await;
+    Ok(answer.found)
+}
+
+/// Hands over rows already read, a batch at a time.
+async fn hand_all<S: Sink>(rows: Vec<Vec<String>>, out: &mut S) {
+    let mut rows = rows.into_iter();
     loop {
         let batch: Vec<_> = rows.by_ref().take(out.room()).collect();
         if batch.is_empty() {
-            return Ok(answer.found);
+            return;
         }
         out.add(batch).await;
     }

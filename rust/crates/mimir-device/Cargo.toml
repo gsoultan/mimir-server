@@ -1,0 +1,19 @@
+[package]
+name = "mimir-device"
+description = "Answers with one model away from the server: in a browser, or in mimir-one"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+mimir-arch.workspace = true
+mimir-data.workspace = true
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+flate2 = "1"
+
+[lints]
+workspace = true

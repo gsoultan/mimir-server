@@ -27,8 +27,10 @@ use super::{
     DAYS_OFF_UPLOAD, DEFAULT_RETENTION, KEY_COMPANY_DAYS_OFF, KEY_EMAIL, KEY_RETENTION,
     KEY_TELEGRAM,
 };
-use crate::accounts::service::{plain_address, AuthService, Recorder, Services, SettingsService};
 use crate::alerts::{self, Notifier};
+use crate::accounts::service::{
+    plain_address, Accounts, AuthService, Recorder, Services, SettingsService,
+};
 use crate::auth::{self, internal, Guard, Principal, SETTINGS_MANAGE};
 use crate::connections::service::Connections;
 use crate::connections::store as saved;
@@ -37,6 +39,8 @@ use crate::csv;
 use crate::db::Database;
 use crate::front::pass_to_go;
 use crate::secret::SecretBox;
+use crate::sso::client::Client;
+use crate::start::owner::{self, Opening};
 use crate::text::go_quote;
 
 /// The most a file of the company's days off may hold.
@@ -58,6 +62,10 @@ pub struct Settings {
     conns: Connections,
     /// Sends the test alerts, as real ones are sent.
     notifier: Notifier,
+    /// What makes the first owner, on a server that stands alone.
+    first: Option<(Accounts, Opening)>,
+    /// The sign-in providers, as this core knows them.
+    pub(crate) sso: Client,
 }
 
 impl Settings {
@@ -76,10 +84,21 @@ impl Settings {
             secrets,
             conns,
             notifier,
+            first: None,
+            sso: Client::new(),
         }
     }
 
-    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
+    /// The same calls on a server that makes its own first owner, for
+    /// whoever knows the token `opening` holds.
+    pub fn first_owner(self, accounts: Accounts, opening: Opening) -> Settings {
+        Settings {
+            first: Some((accounts, opening)),
+            ..self
+        }
+    }
+
+    pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -308,11 +327,11 @@ impl Settings {
         ))
     }
 
-    /// Go's `Setup` for a server that already has its owner. Making the
-    /// first owner needs the one-time setup token, which only the Go
-    /// server knows (it made it at start and keeps it in memory), so that
-    /// is passed to it.
-    async fn setup(&self, ctx: Ctx, _req: pb::SetupRequest) -> Result<pb::SetupResponse> {
+    /// Go's `Setup`. Making the first owner needs the one-time setup token,
+    /// which the server that made it at its start keeps in memory: this one
+    /// when it stands alone, else the Go server, which the call is passed
+    /// to.
+    async fn setup(&self, ctx: Ctx, req: pb::SetupRequest) -> Result<pb::SetupResponse> {
         if !self.db.configured() {
             return Err(pass_to_go(
                 &ctx,
@@ -326,10 +345,14 @@ impl Settings {
                 "This server is already set up. Sign in instead.",
             ));
         }
-        Err(pass_to_go(
-            &ctx,
-            "The first owner is made by the Go server, which holds the setup token.",
-        ))
+        drop(db);
+        match &self.first {
+            Some((accounts, opening)) => owner::make(accounts, opening, &ctx, req).await,
+            None => Err(pass_to_go(
+                &ctx,
+                "The first owner is made by the Go server, which holds the setup token.",
+            )),
+        }
     }
 
     async fn load_company_days_off(&self, db: &AsyncPgDb) -> Result<CompanyDaysOff> {
@@ -552,7 +575,7 @@ fn telegram_proto(t: &Telegram) -> pb::TelegramAlerts {
     }
 }
 
-fn retention_proto(r: Retention) -> pb::Retention {
+pub(crate) fn retention_proto(r: Retention) -> pb::Retention {
     pb::Retention {
         audit_days: r.audit_days as i32,
         delivery_days: r.delivery_days as i32,
@@ -590,9 +613,7 @@ pub fn partly() -> Vec<String> {
     let settings = ["UpdateAlerts", "GetCompanyDaysOff", "UpdateCompanyDaysOff"]
         .iter()
         .map(|m| format!("/{}/{m}", SettingsService::NAME));
-    auth.chain(settings)
-        .chain(super::signin::partly())
-        .collect()
+    auth.chain(settings).collect()
 }
 
 pub(super) fn endpoint<Req, Resp, F>(s: &Rc<Settings>, f: F) -> Endpoint<Req, Resp>

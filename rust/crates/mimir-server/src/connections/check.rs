@@ -14,29 +14,36 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::build::{ago, quote};
+use super::conns::REMOTE;
 use super::fetch::{self, first_word};
 use super::own::OwnDatabase;
 use super::source::{Column, Failure, Table};
+use crate::workers::remote;
 
 /// How a database means to run a query. Go's `dbsource.Plan`.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 pub struct Plan {
     /// About how many rows the database reads and gives back; -1 unknown.
     pub rows_read: i64,
     pub rows_out: i64,
+    #[serde(deserialize_with = "remote::list")]
     pub steps: Vec<Step>,
 }
 
 /// One part of a plan. Go's `dbsource.Step`.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 pub struct Step {
     /// "scan", "index", "join", "sort", "group" or "other".
     pub kind: String,
     pub table: String,
     pub rows: i64,
+    #[serde(deserialize_with = "remote::list")]
     pub columns: Vec<String>,
 }
 
@@ -99,6 +106,9 @@ pub async fn explain(
     query: &str,
     tables: &[Table],
 ) -> Result<Plan, Failure> {
+    if driver == REMOTE {
+        return remote::explain(dsn, query, tables).await;
+    }
     let query = query.trim().trim_end_matches([';', ' ', '\n', '\t']);
     if query.is_empty() {
         return Err(bad("the query is empty"));

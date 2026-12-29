@@ -314,13 +314,9 @@ pub fn cookie<'a>(req: &'a Request<'_>, name: &str) -> &'a str {
         .unwrap_or("")
 }
 
-/// Whether the browser reached the server over HTTPS: a trusted proxy's
-/// word, since this server serves plain HTTP.
+/// Whether the browser reached the server over HTTPS.
 pub fn https(req: &Request<'_>, proxies: &Proxies) -> bool {
-    req.peer().is_some_and(|p| proxies.trusts(p.ip()))
-        && req
-            .header("x-forwarded-proto")
-            .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
+    proxies.https(req.peer().map(|p| p.ip()), req.header("x-forwarded-proto"))
 }
 
 /// Where a call came from: what the guard read from the request for the
@@ -338,7 +334,8 @@ pub struct Caller {
 }
 
 impl Caller {
-    fn of(req: &Request<'_>, proxies: &Proxies) -> Caller {
+    /// Reads it from the request, believing `proxies`.
+    pub fn of(req: &Request<'_>, proxies: &Proxies) -> Caller {
         let xff = req
             .headers()
             .iter()
@@ -740,12 +737,7 @@ impl Guard {
         } else {
             ctx.with_value(Caller::of(req, &self.proxies))
         };
-        let mut p = match self.recall(req)? {
-            Known::Caller(p) => p,
-            // Boxed: this is rare and large, and every call makes room for
-            // what it awaits.
-            Known::Ask(ask) => Box::pin(self.look_up(ask)).await?,
-        };
+        let mut p = self.caller(req).await?;
         if p.as_ref()
             .is_some_and(|p| p.session.as_ref().is_some_and(|s| s.pending))
             && !PENDING_ALLOWED.contains(&proc)
@@ -775,6 +767,17 @@ impl Guard {
             ));
         }
         Ok(ctx)
+    }
+
+    /// The caller, `None` when anonymous, or an error when credentials were
+    /// offered but are wrong.
+    pub async fn caller(&self, req: &Request<'_>) -> Result<Option<Rc<Principal>>, Error> {
+        match self.recall(req)? {
+            Known::Caller(p) => Ok(p),
+            // Boxed: this is rare and large, and every call makes room for
+            // what it awaits.
+            Known::Ask(ask) => Box::pin(self.look_up(ask)).await,
+        }
     }
 
     /// The caller, `None` when anonymous, if that can be told without

@@ -1,0 +1,532 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! Reading what was uploaded into the examples of one kind of model: its
+//! questions, its answers, and those kept aside (the loading half of Go's
+//! dataset.go).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use mimir_arch::media::{PHOTO_PIXELS, PHOTO_SIZE, SOUND_SAMPLES};
+use mimir_arch::registry::output;
+use mimir_arch::{Architecture, Spec, Watch};
+use mimir_data::csv;
+use mimir_data::schema::{self, Column};
+use mimir_data::table::{self, Table, MIN_ROWS};
+
+use crate::archive::{photo_labels, sound_labels, Archive, Folders, MAX_PHOTOS};
+use crate::balance::balance;
+use crate::digits;
+use crate::error::{Error, Result};
+use crate::examples::{split, Answers, Examples, Inputs, Parting, Pool};
+use crate::memory::{fit_memory, keep};
+use crate::settings::{DatasetKind, Settings};
+
+/// Where a job's examples come from: a table, a ZIP, or writing held in
+/// memory, or the built-in handwritten digits in a folder.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Source {
+    pub kind: DatasetKind,
+    /// The CSV of a table, the ZIP of the photo and sound kinds, or the
+    /// writing a language model learns from.
+    pub file: Vec<u8>,
+    /// The answer column, or empty for the last.
+    pub target: String,
+    /// The dataset's columns as first found; their kinds are kept, so a
+    /// column read as text stays text.
+    pub columns: Vec<Column>,
+    /// Where the handwritten digits are (see [`crate::digits`]).
+    pub digits: PathBuf,
+}
+
+impl Source {
+    /// The column kinds the source was first read with.
+    pub fn hints(&self) -> HashMap<String, String> {
+        hints(&self.columns)
+    }
+
+    /// The table the source is.
+    pub fn table(&self) -> Result<Table> {
+        self.parse(&self.file)
+    }
+
+    fn parse(&self, b: &[u8]) -> Result<Table> {
+        table::parse_table(b, &self.target, &self.hints(), &self.columns).map_err(Error::Table)
+    }
+}
+
+/// Each column's kind, by its name.
+pub(crate) fn hints(columns: &[Column]) -> HashMap<String, String> {
+    let kind = |c: &Column| (c.name.clone(), c.kind.clone());
+    columns.iter().map(kind).collect()
+}
+
+/// A source made ready for one kind of model.
+#[derive(Debug)]
+pub struct Loaded {
+    pub train: Examples,
+    /// None when nothing is held out.
+    pub test: Option<Examples>,
+    pub spec: Spec,
+    /// The numbers of a table row.
+    pub features: Vec<String>,
+    /// The input columns.
+    pub columns: Vec<Column>,
+    /// Examples left out: an empty answer, or a photo missing or
+    /// unreadable.
+    pub skipped: usize,
+    /// The date column whose latest rows were held out for scoring; empty
+    /// when they were picked at random.
+    pub held_out_by: String,
+    /// The made-up rows of rare answers added to `train` (see
+    /// `Settings::balance`).
+    pub made: usize,
+    /// Rows left out so the run fits the memory it may use (see
+    /// `Settings::budget`).
+    pub left: usize,
+}
+
+/// A source's examples for learning and scoring a model of kind a, and the
+/// spec it learns: shape, answers, and for tables the columns and their
+/// averages and spreads.
+pub fn load(
+    src: &Source,
+    a: &Architecture,
+    s: &Settings,
+    seed: u64,
+    watch: &dyn Watch,
+) -> Result<Loaded> {
+    match src.kind {
+        DatasetKind::Table => load_table(src, a, s, seed),
+        DatasetKind::Photos => load_photos(src, s, seed, watch),
+        DatasetKind::Sounds => load_sounds(src, s, seed, watch),
+        DatasetKind::PhotoTable => load_photo_table(src, a, s, seed, watch),
+        DatasetKind::Mnist => load_digits(src, s, seed),
+        k => Err(Error::Other(format!(
+            "training: unknown dataset kind {}",
+            k as i32
+        ))),
+    }
+}
+
+fn load_table(src: &Source, a: &Architecture, s: &Settings, seed: u64) -> Result<Loaded> {
+    let mut t = src.table()?;
+    if schema::photo_column(&t.columns).is_some() {
+        return Err(Error::table("a table with a photo column needs its photos; upload a ZIP with the table and the photos"));
+    }
+    let left = fit_memory(&mut t, a, s.budget);
+    let inputs = Inputs::Rows {
+        x: std::mem::take(&mut t.x),
+        width: t.features.len(),
+    };
+    let mut l = from_table(t, a, s, seed, inputs)?;
+    l.left = left;
+    if s.balance && a.answers != output::NUMBER {
+        if let Some(more) = balance(&l.train, &l.columns, &l.spec.std, seed) {
+            l.made = more.made();
+            l.train = more;
+        }
+    }
+    Ok(l)
+}
+
+/// Reads a data.csv and the photos it names.
+fn load_photo_table(
+    src: &Source,
+    a: &Architecture,
+    s: &Settings,
+    seed: u64,
+    watch: &dyn Watch,
+) -> Result<Loaded> {
+    let zip = Archive::open(&src.file)?;
+    let (name, csv) = zip.table()?;
+    let mut t = src.parse(&csv)?;
+    if schema::photo_column(&t.columns).is_none() {
+        return Err(Error::table("no column of data.csv names the photos"));
+    }
+    let mut kept = Vec::new();
+    let mut pixels = Vec::new();
+    for (i, cell) in t.photos.iter().enumerate() {
+        go_on(watch)?;
+        let Some(photo) = zip.find(&name, cell).and_then(|p| zip.photo(p).ok()) else {
+            continue;
+        };
+        kept.push(i);
+        pixels.extend(photo);
+        if kept.len() > MAX_PHOTOS {
+            return Err(Error::Table(format!("at most {MAX_PHOTOS} photos")));
+        }
+    }
+    let skipped = t.rows - kept.len();
+    keep(&mut t, &kept);
+    t.skipped += skipped;
+    if t.rows < MIN_ROWS {
+        return Err(Error::Table(format!(
+            "only {} rows have a photo the server can read; at least {MIN_ROWS} are needed",
+            t.rows
+        )));
+    }
+    let inputs = Inputs::Photos {
+        pixels,
+        size: PHOTO_PIXELS,
+        x: std::mem::take(&mut t.x),
+        width: t.features.len(),
+    };
+    from_table(t, a, s, seed, inputs)
+}
+
+/// Splits a parsed table for a model of kind a; inputs are its rows.
+fn from_table(
+    t: Table,
+    a: &Architecture,
+    s: &Settings,
+    seed: u64,
+    inputs: Inputs,
+) -> Result<Loaded> {
+    let shape = vec![inputs.width()];
+    let rows = match &inputs {
+        Inputs::Rows { x, .. } | Inputs::Photos { x, .. } => x.as_slice(),
+        Inputs::Sounds { .. } => &[],
+    };
+    let (mean, std) = stats(rows, t.features.len(), t.rows);
+    let mut spec = Spec {
+        input_shape: shape.clone(),
+        mean,
+        std,
+        ..Spec::default()
+    };
+    let quoted = mimir_data::text::go_quote(&t.target);
+    let answers = if a.answers == output::NUMBER {
+        if !t.numeric {
+            return Err(Error::Table(format!(
+                "a number model needs a number in every row of {quoted}"
+            )));
+        }
+        let (mean, std) = stats(&t.v, 1, t.rows);
+        spec.labels = vec![t.target];
+        spec.target_mean = mean.first().copied().unwrap_or_default();
+        spec.target_std = std.first().copied().unwrap_or(1.0);
+        Answers::Numbers(t.v)
+    } else {
+        spec.labels = t.classes.ok_or_else(|| {
+            Error::Table(format!("the {quoted} column has too many different values to pick from; try a number model"))
+        })?;
+        Answers::Labels(
+            t.y.iter()
+                .map(|&c| usize::try_from(c).unwrap_or(0))
+                .collect(),
+        )
+    };
+    let how = Parting {
+        when: &t.when,
+        ..parting(s, seed)
+    };
+    let (train, test) = split(Pool { inputs, answers }, shape, &how)?;
+    let held_out_by = if test.is_some() {
+        t.date_column
+    } else {
+        String::new()
+    };
+    Ok(Loaded {
+        train,
+        test,
+        spec,
+        features: t.features,
+        columns: t.columns,
+        skipped: t.skipped,
+        held_out_by,
+        made: 0,
+        left: 0,
+    })
+}
+
+fn parting(s: &Settings, seed: u64) -> Parting<'static> {
+    Parting {
+        when: &[],
+        aside: s.hold_out,
+        seed,
+        batch: s.batch_size,
+    }
+}
+
+/// Fails when whoever watches the run stopped it.
+pub(crate) fn go_on(watch: &dyn Watch) -> Result<()> {
+    if watch.stopped() {
+        return Err(Error::Stopped);
+    }
+    Ok(())
+}
+
+/// Reads every file of the folders called labels, in order: their numbers
+/// end to end, the place of each one's label, and how many couldn't be
+/// read.
+fn read_folders<T>(
+    folders: &Folders,
+    labels: &[String],
+    watch: &dyn Watch,
+    read: impl Fn(&str) -> Result<Vec<T>>,
+) -> Result<(Vec<T>, Vec<usize>, usize)> {
+    let (mut all, mut classes, mut skipped) = (Vec::new(), Vec::new(), 0);
+    for (c, label) in labels.iter().enumerate() {
+        for name in folders.get(label).into_iter().flatten() {
+            go_on(watch)?;
+            match read(name) {
+                Ok(one) => {
+                    all.extend(one);
+                    classes.push(c);
+                }
+                Err(_) => skipped += 1,
+            }
+        }
+    }
+    Ok((all, classes, skipped))
+}
+
+/// Reads a ZIP of photos sorted into one folder per answer.
+fn load_photos(src: &Source, s: &Settings, seed: u64, watch: &dyn Watch) -> Result<Loaded> {
+    let zip = Archive::open(&src.file)?;
+    let (folders, _) = zip.folders();
+    let labels = photo_labels(&folders)?;
+    let (pixels, classes, skipped) = read_folders(&folders, &labels, watch, |n| zip.photo(n))?;
+    if classes.len() < MIN_ROWS {
+        return Err(Error::Table(format!(
+            "only {} photos could be read; at least {MIN_ROWS} are needed",
+            classes.len()
+        )));
+    }
+    let inputs = Inputs::Photos {
+        pixels,
+        size: PHOTO_PIXELS,
+        x: Vec::new(),
+        width: 0,
+    };
+    let shape = vec![3, PHOTO_SIZE, PHOTO_SIZE];
+    from_folders(inputs, classes, labels, shape, s, seed, skipped)
+}
+
+/// Reads a ZIP of sounds sorted into one folder per answer.
+fn load_sounds(src: &Source, s: &Settings, seed: u64, watch: &dyn Watch) -> Result<Loaded> {
+    let zip = Archive::open(&src.file)?;
+    let (folders, _) = zip.folders_of(schema::is_sound_name);
+    let labels = sound_labels(&folders)?;
+    let (samples, classes, skipped) = read_folders(&folders, &labels, watch, |n| zip.sound(n))?;
+    if classes.len() < MIN_ROWS {
+        return Err(Error::Table(format!(
+            "only {} sounds could be read; at least {MIN_ROWS} are needed. Sounds must be WAV files",
+            classes.len()
+        )));
+    }
+    let inputs = Inputs::Sounds {
+        samples,
+        size: SOUND_SAMPLES,
+    };
+    from_folders(
+        inputs,
+        classes,
+        labels,
+        vec![SOUND_SAMPLES],
+        s,
+        seed,
+        skipped,
+    )
+}
+
+fn from_folders(
+    inputs: Inputs,
+    classes: Vec<usize>,
+    labels: Vec<String>,
+    shape: Vec<usize>,
+    s: &Settings,
+    seed: u64,
+    skipped: usize,
+) -> Result<Loaded> {
+    let pool = Pool {
+        inputs,
+        answers: Answers::Labels(classes),
+    };
+    let (train, test) = split(pool, shape.clone(), &parting(s, seed))?;
+    Ok(Loaded {
+        skipped,
+        ..Loaded::plain(train, test, shape, labels)
+    })
+}
+
+fn load_digits(src: &Source, s: &Settings, seed: u64) -> Result<Loaded> {
+    let (train, test) = digits::read(&src.digits)?;
+    let shape = vec![1, digits::SIDE, digits::SIDE];
+    let whole = |pool: Pool| {
+        let n = match &pool.answers {
+            Answers::Labels(y) => y.len(),
+            Answers::Numbers(y) => y.len(),
+        };
+        Examples::new(
+            pool.into(),
+            (0..n).collect(),
+            shape.clone(),
+            s.batch_size,
+            seed,
+        )
+    };
+    let labels = (0..10).map(|d| d.to_string()).collect();
+    Ok(Loaded::plain(
+        whole(train),
+        Some(whole(test)),
+        shape.clone(),
+        labels,
+    ))
+}
+
+impl Loaded {
+    /// Examples that aren't from a table.
+    fn plain(
+        train: Examples,
+        test: Option<Examples>,
+        shape: Vec<usize>,
+        labels: Vec<String>,
+    ) -> Loaded {
+        Loaded {
+            train,
+            test,
+            spec: Spec {
+                input_shape: shape,
+                labels,
+                ..Spec::default()
+            },
+            features: Vec::new(),
+            columns: Vec::new(),
+            skipped: 0,
+            held_out_by: String::new(),
+            made: 0,
+            left: 0,
+        }
+    }
+}
+
+/// The average and spread of each of width numbers over rows of them. A
+/// constant one gets a spread of 1, so it divides safely.
+pub(crate) fn stats(x: &[f32], width: usize, rows: usize) -> (Vec<f32>, Vec<f32>) {
+    if rows == 0 || width == 0 {
+        return (vec![0.0; width], vec![1.0; width]);
+    }
+    let mut sum = vec![0.0f64; width];
+    for row in x.chunks_exact(width) {
+        for (sum, &v) in sum.iter_mut().zip(row) {
+            *sum += f64::from(v);
+        }
+    }
+    let mean: Vec<f32> = sum.iter().map(|s| (s / rows as f64) as f32).collect();
+    let mut square = vec![0.0f64; width];
+    for row in x.chunks_exact(width) {
+        for ((square, &v), &mean) in square.iter_mut().zip(row).zip(&mean) {
+            let d = f64::from(v) - f64::from(mean);
+            *square += d * d;
+        }
+    }
+    let spread = |s: &f64| {
+        let s = (s / rows as f64).sqrt();
+        if s < 1e-6 {
+            1.0
+        } else {
+            s as f32
+        }
+    };
+    (mean, square.iter().map(spread).collect())
+}
+
+/// The header and the first n rows of a CSV, as text (Go's `Sample`).
+pub fn sample(b: &[u8], n: usize) -> Vec<Vec<String>> {
+    let mut r = csv::Reader::new(b);
+    r.trim_leading_space = true;
+    let mut out = Vec::new();
+    while out.len() < n + 1 {
+        let csv::Read::Record(rec) = r.read() else {
+            break;
+        };
+        out.push(rec.iter().map(|v| v.trim().to_owned()).collect());
+    }
+    out
+}
+
+/// A CSV table's header, up to limit of its rows from offset (counted from
+/// 0, after the header) and how many rows it has in all (Go's `Page`). A
+/// broken line is skipped, as reading the table does.
+pub fn page(b: &[u8], offset: usize, limit: usize) -> (Vec<String>, Vec<Vec<String>>, usize) {
+    let mut r = csv::Reader::new(b);
+    r.trim_leading_space = true;
+    let mut header: Option<Vec<String>> = None;
+    let (mut rows, mut total) = (Vec::new(), 0);
+    loop {
+        let rec = match r.read() {
+            csv::Read::Record(rec) => rec,
+            csv::Read::End => break,
+            csv::Read::Broken(_) => continue,
+        };
+        let trimmed = || rec.iter().map(|v| v.trim().to_owned()).collect();
+        if header.is_none() {
+            header = Some(trimmed());
+            continue;
+        }
+        if total >= offset && rows.len() < limit {
+            rows.push(trimmed());
+        }
+        total += 1;
+    }
+    (header.unwrap_or_default(), rows, total)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use mimir_arch::{lookup, Unwatched};
+
+    use super::*;
+
+    #[test]
+    fn a_page_of_a_table() {
+        let b = b"name, age\nann, 30\nbob,41\ncid,52\n";
+        let (header, rows, total) = page(b, 1, 5);
+        assert_eq!((header, total), (vec!["name".into(), "age".into()], 3));
+        assert_eq!(rows, [["bob", "41"], ["cid", "52"]]);
+        assert_eq!(page(b, 10, 5).1.len(), 0);
+        assert_eq!(page(b"", 0, 5), (Vec::new(), Vec::new(), 0));
+        assert_eq!(sample(b, 1), [["name", "age"], ["ann", "30"]]);
+    }
+
+    #[test]
+    fn what_a_table_cant_teach_is_said() {
+        let say = |csv: String, kind: &str| {
+            let src = Source {
+                file: csv.into_bytes(),
+                ..Source::default()
+            };
+            let s = Settings::defaults_for(DatasetKind::Table);
+            load(&src, lookup(kind).unwrap(), &s, 42, &Unwatched)
+                .unwrap_err()
+                .to_string()
+        };
+        let words: String = (0..20).map(|i| format!("{i},a{}\n", i % 3)).collect();
+        assert_eq!(
+            say(format!("x,y\n{words}"), "number-mlp"),
+            "training: bad table: a number model needs a number in every row of \"y\""
+        );
+        let many: String = (0..1200).map(|i| format!("{i},a{i}\n")).collect();
+        assert_eq!(
+            say(format!("x,y\n{many}"), "table-mlp"),
+            "training: bad table: the \"y\" column has too many different values to pick from; try a number model"
+        );
+        assert_eq!(
+            say("x,y\n1,2\n".into(), "table-mlp"),
+            "training: bad table: at least 10 rows with an answer are needed to learn anything"
+        );
+    }
+
+    #[test]
+    fn averages_and_spreads() {
+        let (mean, std) = stats(&[1.0, 5.0, 3.0, 5.0], 2, 2);
+        assert_eq!((mean, std), (vec![2.0, 5.0], vec![1.0, 1.0]));
+    }
+}

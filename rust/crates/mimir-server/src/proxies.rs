@@ -14,6 +14,22 @@ use std::net::IpAddr;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Proxies {
     nets: Vec<(IpAddr, u8)>,
+    /// Whether this server speaks TLS itself, so every request came over
+    /// HTTPS.
+    tls: bool,
+}
+
+/// The list as it is read, for logs and the setup screen.
+impl fmt::Display for Proxies {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, (addr, bits)) in self.nets.iter().enumerate() {
+            if i > 0 {
+                f.write_str(",")?;
+            }
+            write!(f, "{addr}/{bits}")?;
+        }
+        Ok(())
+    }
 }
 
 /// An entry of the list that is not an address or a CIDR range.
@@ -61,7 +77,30 @@ impl Proxies {
             };
             nets.push((addr, bits));
         }
-        Ok(Proxies { nets })
+        Ok(Proxies { nets, tls: false })
+    }
+
+    /// The same proxies for a server that speaks TLS itself, or doesn't.
+    pub fn with_tls(self, tls: bool) -> Proxies {
+        Proxies { tls, ..self }
+    }
+
+    /// Whether the browser behind a request reached us over HTTPS: TLS
+    /// served here, or the word of a trusted proxy. `forwarded` is its
+    /// `X-Forwarded-Proto`. Go's `Proxies.HTTPS`.
+    pub fn https(&self, peer: Option<IpAddr>, forwarded: Option<&str>) -> bool {
+        self.tls
+            || peer.is_some_and(|p| self.trusts(p))
+                && forwarded.is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
+    }
+
+    /// How a request that says nothing of it reached this server.
+    pub fn scheme(&self) -> &'static str {
+        if self.tls {
+            "https"
+        } else {
+            "http"
+        }
     }
 
     /// Whether `addr` is a trusted proxy.

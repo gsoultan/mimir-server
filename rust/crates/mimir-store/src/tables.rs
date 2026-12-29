@@ -61,6 +61,12 @@ pub struct Team {
     index(
         name = "ix_users_team_id_create_time_id",
         columns("team_id", "create_time", "id")
+    ),
+    foreign_key(
+        name = "fk_users_team_id",
+        columns("team_id"),
+        references = "teams",
+        ref_columns("id")
     )
 )]
 pub struct User {
@@ -94,7 +100,6 @@ pub struct User {
     #[storm(default = "0")]
     pub totp_last_step: i64,
     /// The person's team, if any.
-    #[storm(references = "teams(id)")]
     pub team_id: Option<String>,
 }
 
