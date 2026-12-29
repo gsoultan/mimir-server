@@ -22,7 +22,7 @@ use mimir_server::settings::{about, updates::Upkeep};
 use mimir_server::start::{boot, ops};
 use mimir_server::update::launch;
 use mimir_server::workers::role;
-use mimir_server::{config, config::PROGRAM, health, log, shedding, stop};
+use mimir_server::{config, config::PROGRAM, gpu, health, log, shedding, stop};
 
 fn main() -> ExitCode {
     about::started();
@@ -54,6 +54,7 @@ fn main() -> ExitCode {
 /// Gets ready and serves, or works for another server, until told to stop.
 /// True when that was to start again on a new version.
 fn serve(cfg: config::Config) -> Result<bool, String> {
+    gpu::start(cfg.gpus);
     if cfg.role == "worker" {
         return role::run(&cfg).map(|()| false);
     }

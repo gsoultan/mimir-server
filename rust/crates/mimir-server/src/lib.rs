@@ -30,6 +30,7 @@ pub mod files;
 pub mod flags;
 pub mod front;
 pub mod gourl;
+pub mod gpu;
 pub mod health;
 pub mod limiter;
 pub mod limits;

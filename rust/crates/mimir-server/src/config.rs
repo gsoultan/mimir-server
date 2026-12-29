@@ -413,7 +413,7 @@ fn declare(env: &Env<impl Fn(&str) -> Option<String>>) -> Flags {
     f.secret("token", env.text("MIMIR_WORKER_TOKEN"), "worker: the token made under Settings → Workers ($MIMIR_WORKER_TOKEN)");
     f.string("name", "", "worker: a name for the logs");
     f.int("capacity", 0, "worker: how many tasks to run at once (default: the CPU count)");
-    f.int("gpus", 0, "how many GPUs one training run uses together, each taking a share of every batch (default: every GPU)");
+    f.int("gpus", 0, "below 0, models compute on the processor even where there is a GPU; otherwise on the first GPU. A run uses one, however many are asked for");
     f.int("max-model-mb", 256, "console: the largest model file an upload may be, in MB; a GGUF language model is often larger. The console streams uploads to disk, so their size takes disk rather than memory");
     f.string("trusted-proxies", env.text("MIMIR_TRUSTED_PROXIES"), "console: comma-separated addresses and CIDR ranges of reverse proxies whose X-Forwarded-For and X-Forwarded-Proto headers to believe, such as 10.0.0.0/8,127.0.0.1; by default no one's are ($MIMIR_TRUSTED_PROXIES)");
     f.string("secret-key-file", env.text("MIMIR_SECRET_KEY_FILE"), "console: file holding the key stored secrets are encrypted with, 32 bytes as base64 or hex ($MIMIR_SECRET_KEY_FILE); $MIMIR_SECRET_KEY, the key itself, comes first; with neither, the key is <data>/secret.key, made on first start");

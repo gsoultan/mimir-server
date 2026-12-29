@@ -37,7 +37,7 @@ pub struct Start {
     pub tasks: String,
     /// How many tasks run at once, 0 for one for each CPU: `-capacity`.
     pub capacity: usize,
-    /// How many devices one training run uses together; 1 without GPUs.
+    /// How many devices one training run uses together: one, so far.
     pub gpus: i32,
     /// Allows a server without encryption on another machine: `-insecure`.
     pub insecure: bool,
@@ -55,8 +55,7 @@ pub struct Start {
 }
 
 impl Start {
-    /// What the program's flags say. No GPU is looked for: ferrostat runs
-    /// on the processor here, so `-gpus` has nothing to choose from.
+    /// What the program's flags say.
     pub fn of(flags: &Flags) -> Start {
         let w = &flags.worker;
         Start {
