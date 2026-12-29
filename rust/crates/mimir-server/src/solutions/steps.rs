@@ -125,6 +125,8 @@ pub fn schedule(st: &Value) -> Option<pb::SolutionSchedule> {
         weekday: i(sc, "weekday"),
         time_zone: s(sc, "time_zone"),
         after: s(sc, "after"),
+        day: i(sc, "day"),
+        month: i(sc, "month"),
     })
 }
 

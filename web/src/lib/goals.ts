@@ -77,7 +77,7 @@ export const goals: Goal[] = [
   {
     id: "forecast", title: t("Forecast over time"), example: t("Sales each day next month"), ready: "ready", arch: "forecast",
     intro: t("From what happened each day so far, the model says what comes next: ask it for any day up to a month ahead."),
-    learn: { amount: t("a year of days, or 3 months at least"), time: t("under a minute to teach"), answer: t("“About 214 units, 7 days ahead”"), data: t("Upload a table with one row per day (or hour, week or month): the date and the value. A column like store gives each its own forecast. Say which column is the value.") },
+    learn: { amount: t("a year of days, or 3 months at least"), time: t("under a minute to teach"), answer: t("“About 214 units, 7 days ahead”"), data: t("Upload a table with one row per day (or hour, week, month, quarter, half year or year): the date and the value. A column like store or salesman gives each its own forecast. Say which column is the value. Leave out a period that hasn't finished, or it looks like a drop.") },
     sample: { name: "daily-sales.csv", columns: ["day", "store", "units"], rows: [["2026-09-01", "north", "182"], ["2026-09-01", "south", "96"], ["2026-09-02", "north", "175"], ["2026-09-02", "south", "101"], ["2026-09-03", "north", "240"]] },
   },
   {

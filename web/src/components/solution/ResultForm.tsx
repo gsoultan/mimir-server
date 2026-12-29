@@ -1,4 +1,4 @@
-import { ActionIcon, Button, Group, Input, MultiSelect, NumberInput, SegmentedControl, Select, Stack, Text, TextInput, ThemeIcon, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Button, Group, Input, MultiSelect, NumberInput, Select, Stack, Text, TextInput, ThemeIcon, UnstyledButton } from "@mantine/core";
 import { IconCalendarEvent, IconChartDots3, IconChartLine, IconClock, IconColumns, IconFlag, IconHash, IconMapPin, IconPlus, IconSortDescending, IconSum, IconUsers, IconUsersGroup, IconX } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
 
@@ -6,6 +6,7 @@ import { locale, t } from "../../i18n";
 import { nameFor } from "../../lib/rowlook";
 import { opNames } from "../../lib/builtSteps";
 import { weekdays } from "../../lib/visits";
+import { periodName } from "../../lib/history";
 import type { ExtraList } from "../ListSource";
 import { PlanSections } from "../PlanSteps";
 import { fromSimilarFor, RecommendSections } from "../RecommendFrom";
@@ -15,7 +16,23 @@ import type { Column } from "./model";
 import { bold, Section, Sentence, Two } from "./Section";
 import { Toggle } from "./Toggle";
 
-export type Schedule = { every: string; at: string; weekday: number; after: string; timeZone: string };
+// A schedule runs every hour, day, week (on weekday), or month, quarter,
+// half year or year (on day of the month, 0 the last, in month of the
+// period, 0 the last).
+export type Schedule = { every: string; at: string; weekday: number; day: number; month: number; after: string; timeZone: string };
+const monthsIn: Record<string, number> = { month: 1, quarter: 3, semester: 6, year: 12 };
+const monthName = (m: number) => new Date(2024, m - 1, 1).toLocaleDateString(locale, { month: "long" });
+// onWords says the day a monthly to yearly schedule runs on.
+function onWords(sc: Schedule): string {
+  const n = monthsIn[sc.every] ?? 0;
+  const day = sc.day ? t("day {n}", { n: sc.day }) : t("the last day");
+  if (n === 1) return day;
+  if (sc.every === "year") return t("{day} of {month}", { day, month: monthName(sc.month || 12) });
+  const m = sc.month || n;
+  const period = sc.every === "quarter" ? t("quarter") : t("half year");
+  if (m === n && !sc.day) return t("the last day of the {period}", { period });
+  return m === n ? t("{day} of the last month of the {period}", { day, period }) : t("{day} of month {m} of the {period}", { day, m, period });
+}
 
 export type FormProps = {
   r: Result; set: (p: Partial<Result>) => void;
@@ -182,6 +199,7 @@ function sentence({ r, answers }: FormProps): string {
       const v = { name: what ? bold(what) : t("number"), n: bold(r.ahead) }, one = r.ahead === 1;
       return r.every === "day" ? (one ? t("Each one gets its {name} for the coming day.", v) : t("Each one gets its {name} for the coming {n} days.", v))
         : r.every === "month" ? (one ? t("Each one gets its {name} for the coming month.", v) : t("Each one gets its {name} for the coming {n} months.", v))
+        : r.every !== "week" ? (one ? t("Each one gets its {name} for the coming {period}.", { ...v, period: periodName(r.every) }) : t("Each one gets its {name} for the coming {n} {periods}.", { ...v, periods: periodName(r.every, r.ahead) }))
         : one ? t("Each one gets its {name} for the coming week.", v) : t("Each one gets its {name} for the coming {n} weeks.", v);
     }
     case "groups": return r.using.length ? t("Rows split into {n} groups that are alike in {columns}.", { n: bold(r.count), columns: bold(words(r.using)) }) : t("Rows split into {n} groups that are alike. Pick the numbers to compare.", { n: bold(r.count) });
@@ -271,9 +289,9 @@ function Sections(p: FormProps) {
           <Section icon={IconCalendarEvent} title={t("How far ahead")} says={aheadSays(r)} start>
             <Two>
               <Input.Wrapper label={t("By")} labelElement="div" className="min-w-0">
-                <SegmentedControl fullWidth value={r.every} onChange={(every) => set({ every })} aria-label={t("By")} data={[{ value: "day", label: t("Day") }, { value: "week", label: t("Week") }, { value: "month", label: t("Month") }]} />
+                <Select allowDeselect={false} value={r.every} onChange={(every) => set({ every: every ?? "week" })} aria-label={t("By")} data={[{ value: "day", label: t("Day") }, { value: "week", label: t("Week") }, { value: "month", label: t("Month") }, { value: "quarter", label: t("Quarter") }, { value: "semester", label: t("Half year") }, { value: "year", label: t("Year") }]} />
               </Input.Wrapper>
-              <NumberInput {...below} label={r.every === "day" ? t("How many days") : r.every === "month" ? t("How many months") : t("How many weeks")} min={1} max={52} value={r.ahead} onChange={(v) => set({ ahead: num(v, 4) })} />
+              <NumberInput {...below} label={r.every === "day" ? t("How many days") : r.every === "month" ? t("How many months") : r.every === "week" ? t("How many weeks") : t("How many {periods}", { periods: periodName(r.every, 2) })} min={1} max={52} value={r.ahead} onChange={(v) => set({ ahead: num(v, 4) })} />
             </Two>
           </Section>
         </>
@@ -293,7 +311,8 @@ function Sections(p: FormProps) {
   return null;
 }
 
-const aheadSays = (r: Result) => r.every === "day" ? (r.ahead === 1 ? t("1 day") : t("{n} days", { n: r.ahead })) : r.every === "month" ? (r.ahead === 1 ? t("1 month") : t("{n} months", { n: r.ahead })) : r.ahead === 1 ? t("1 week") : t("{n} weeks", { n: r.ahead });
+const aheadSays = (r: Result) => r.every === "day" ? (r.ahead === 1 ? t("1 day") : t("{n} days", { n: r.ahead })) : r.every === "month" ? (r.ahead === 1 ? t("1 month") : t("{n} months", { n: r.ahead }))
+  : r.every !== "week" ? t("{n} {periods}", { n: r.ahead, periods: periodName(r.every, r.ahead) }) : r.ahead === 1 ? t("1 week") : t("{n} weeks", { n: r.ahead });
 const sumsSay = (sums: Result["sums"]) => { const s = words(sums.filter((x) => x.how === "count" || x.column).map(sumWords)); return s ? s.charAt(0).toUpperCase() + s.slice(1) : t("Pick what to work out"); };
 
 // Who is the id a result is made for, and the name shown for it.
@@ -377,7 +396,12 @@ function Rules({ value, columns, onChange }: { value: Result["rules"]; columns: 
 function WhenItRuns({ value: sc, onChange, solutions }: { value: Schedule; onChange: (s: Schedule) => void; solutions: { value: string; label: string }[] }) {
   const set = (p: Partial<Schedule>) => onChange({ ...sc, ...p });
   const after = solutions.find((s) => s.value === sc.after)?.label;
-  const clock = sc.every === "hour" ? t("Every hour") : sc.every === "day" ? t("Every day at {time}", { time: sc.at }) : sc.every === "week" ? t("Every {day} at {time}", { day: weekdays[sc.weekday] ?? "", time: sc.at }) : "";
+  const clock = sc.every === "hour" ? t("Every hour") : sc.every === "day" ? t("Every day at {time}", { time: sc.at }) : sc.every === "week" ? t("Every {day} at {time}", { day: weekdays[sc.weekday] ?? "", time: sc.at })
+    : sc.every === "month" ? t("Every month on {on} at {time}", { on: onWords(sc), time: sc.at })
+    : sc.every === "quarter" ? t("Every quarter on {on} at {time}", { on: onWords(sc), time: sc.at })
+    : sc.every === "semester" ? t("Every half year on {on} at {time}", { on: onWords(sc), time: sc.at })
+    : sc.every === "year" ? t("Every year on {on} at {time}", { on: onWords(sc), time: sc.at }) : "";
+  const n = monthsIn[sc.every] ?? 0;
   const says = clock ? (after ? t("{when}, and after {name}", { when: clock, name: after }) : clock) : after ? t("When I ask, and after {name}", { name: after }) : t("When I ask");
   return (
     <Section icon={IconClock} title={t("When it runs")} says={says}>
@@ -386,6 +410,7 @@ function WhenItRuns({ value: sc, onChange, solutions }: { value: Schedule; onCha
           <Text size="sm" fw={500} mb={3}>{t("Run it again")}</Text>
           <Select aria-label={t("Run it again")} allowDeselect={false} value={sc.every || "ask"} onChange={(v) => set({ every: v === "ask" ? "" : v ?? "" })} data={[
             { value: "ask", label: t("When I ask") }, { value: "hour", label: t("Every hour") }, { value: "day", label: t("Every day") }, { value: "week", label: t("Every week") },
+            { value: "month", label: t("Every month") }, { value: "quarter", label: t("Every quarter") }, { value: "semester", label: t("Every half year") }, { value: "year", label: t("Every year") },
           ]} />
           <Text size="xs" c="dimmed" mt={5}>{t("On its own, its result is fresh when people open it. A list from a database is read again on every run.")}</Text>
         </div>
@@ -393,7 +418,17 @@ function WhenItRuns({ value: sc, onChange, solutions }: { value: Schedule; onCha
           {sc.every === "week" && (
             <Select {...below} label={t("On")} allowDeselect={false} data={weekdays.map((d, i) => ({ value: String(i), label: d }))} value={String(sc.weekday)} onChange={(v) => set({ weekday: Number(v ?? 1) })} />
           )}
-          {(sc.every === "day" || sc.every === "week") && (
+          {n > 1 && (
+            <Select {...below} label={t("In")} allowDeselect={false} value={String(sc.month || n)} onChange={(v) => set({ month: Number(v) === n ? 0 : Number(v) })}
+              description={sc.every === "quarter" ? t("Quarters start in January, April, July and October.") : sc.every === "semester" ? t("Half years start in January and July.") : undefined}
+              data={Array.from({ length: n }, (_, i) => ({ value: String(i + 1), label: sc.every === "year" ? monthName(i + 1) : i + 1 === n ? t("The last month") : i === 0 ? t("The first month") : t("Month {n}", { n: i + 1 }) }))} />
+          )}
+          {n > 0 && (
+            <Select {...below} label={t("On")} allowDeselect={false} value={String(sc.day)} onChange={(v) => set({ day: Number(v ?? 0) })}
+              description={t("A shorter month runs on its last day.")}
+              data={[{ value: "0", label: t("The last day") }, ...Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: t("Day {n}", { n: i + 1 }) }))]} />
+          )}
+          {(sc.every === "day" || sc.every === "week" || n > 0) && (
             <TextInput {...below} type="time" label={t("At")} description={t("In your time zone: {zone}.", { zone: sc.timeZone })} value={sc.at} onChange={(e) => set({ at: e.currentTarget.value })} />
           )}
           {sc.every === "hour" && (
