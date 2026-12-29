@@ -30,8 +30,11 @@ pub use kinetio_http::grpc::Health;
 pub use kinetio_http::{serve_on, Config, Shutdown, StatusCode};
 pub use mimir_server::app::{self, Core, Shared};
 pub use mimir_server::auth::{agent_hash, device, hash_token};
+pub use mimir_server::db::Database;
 pub use mimir_server::secret::SecretBox;
-pub use mimir_server::{downloads, password, quality, totp, usage};
+pub use mimir_server::{
+    connections, downloads, password, quality, scorings, solutions, totp, usage, visits,
+};
 pub use mimir_store as tables;
 pub use stormbreaker::driver::postgres::PgDb;
 pub use stormbreaker::{Crud, Model};
