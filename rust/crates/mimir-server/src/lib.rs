@@ -36,5 +36,6 @@ pub mod uploads;
 pub mod upstream;
 pub mod visits;
 pub mod webhooks;
+pub mod workers;
 
 pub use mimir_data::{csv, gomath, gorand, plain, text};

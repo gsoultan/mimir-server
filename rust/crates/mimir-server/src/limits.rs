@@ -26,13 +26,14 @@ pub const LARGE: usize = 256 << 20;
 pub const DOCUMENTS: usize = (64 << 20) + SMALL;
 
 /// The services Go reads [`LARGE`] messages for, of those served here.
-pub const LARGE_SERVICES: [&str; 6] = [
+pub const LARGE_SERVICES: [&str; 7] = [
     "mimir.v1.DatasetService",
     "mimir.v1.BenchmarkService",
     "mimir.v1.ScoringService",
     "mimir.v1.VisitService",
     "mimir.v1.SolutionService",
     "mimir.v1.ModelService",
+    "mimir.v1.WorkerService",
 ];
 
 /// The services Go reads [`DOCUMENTS`] messages for.

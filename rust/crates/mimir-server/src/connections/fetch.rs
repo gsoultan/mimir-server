@@ -15,7 +15,9 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveDate, Offset, TimeZone, Utc};
 
+use super::conns::REMOTE;
 use super::source::{my_conn, pg_conn, Failure};
+use crate::workers::remote;
 
 /// The most columns a query may give (`dbsource.MaxColumns`).
 pub const MAX_COLUMNS: usize = 1001;
@@ -52,6 +54,41 @@ pub fn timed_out(e: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
+/// Takes what a query gives as it comes.
+#[allow(async_fn_in_trait)]
+pub trait Sink {
+    /// The columns, before any row.
+    fn begin(&mut self, columns: Vec<String>);
+    /// One row, whose cells may be taken out; `false` when no more are
+    /// wanted.
+    async fn row(&mut self, cells: &mut Vec<String>) -> bool;
+}
+
+/// Keeps the first rows.
+struct First {
+    limit: usize,
+    kept: Fetched,
+}
+
+impl Sink for First {
+    fn begin(&mut self, columns: Vec<String>) {
+        self.kept.columns = columns;
+    }
+
+    async fn row(&mut self, cells: &mut Vec<String>) -> bool {
+        if self.kept.rows.len() < self.limit {
+            self.kept.rows.push(std::mem::take(cells));
+        }
+        self.kept.rows.len() < self.limit
+    }
+}
+
+/// Whether queries on databases of `driver` run here: through dbio, or
+/// through workers.
+pub fn reads(driver: &str) -> bool {
+    matches!(driver, "postgres" | "mysql") || (driver == REMOTE && remote::is_on())
+}
+
 /// Go's `run`: `query` read-only, its first `limit` rows kept, wanting at
 /// least `need` columns. Each wait is bounded by `wait`.
 pub async fn run(
@@ -63,6 +100,29 @@ pub async fn run(
     need: usize,
     wait: Duration,
 ) -> Result<Fetched, Failure> {
+    if driver == REMOTE {
+        return remote::rows(dsn, query, limit).await;
+    }
+    let mut first = First {
+        limit,
+        kept: Fetched::default(),
+    };
+    each(driver, dsn, own, query, need, wait, &mut first).await?;
+    Ok(first.kept)
+}
+
+/// Go's `stream`: runs `query` read-only and hands its rows to `to` until
+/// it wants no more, wanting at least `need` columns. Each wait is bounded
+/// by `wait`.
+pub async fn each(
+    driver: &str,
+    dsn: &str,
+    own: Option<&super::own::OwnDatabase>,
+    query: &str,
+    need: usize,
+    wait: Duration,
+    to: &mut impl Sink,
+) -> Result<(), Failure> {
     if dsn.trim().is_empty() {
         return Err(Failure::Bad("the connection is empty".into()));
     }
@@ -70,8 +130,8 @@ pub async fn run(
         return Err(Failure::Bad("the query is empty".into()));
     }
     match driver {
-        "postgres" => run_pg(dsn, own, query, limit, need, wait).await,
-        "mysql" => run_my(dsn, query, limit, need, wait).await,
+        "postgres" => run_pg(dsn, own, query, need, wait, to).await,
+        "mysql" => run_my(dsn, query, need, wait, to).await,
         other => Err(Failure::NotHere(format!("driver {other}"))),
     }
 }
@@ -87,10 +147,10 @@ async fn run_pg(
     dsn: &str,
     own: Option<&super::own::OwnDatabase>,
     query: &str,
-    limit: usize,
     need: usize,
     wait: Duration,
-) -> Result<Fetched, Failure> {
+    to: &mut impl Sink,
+) -> Result<(), Failure> {
     let mut conn = pg_conn(dsn, own, wait).await?;
     let mut tx = conn
         .transaction_with(dbio_postgres::TxOptions {
@@ -107,20 +167,16 @@ async fn run_pg(
     if columns.len() > MAX_COLUMNS {
         return Err(too_many_columns());
     }
-    let mut out = Fetched {
-        columns: columns.iter().map(|c| c.name().to_owned()).collect(),
-        rows: Vec::new(),
-    };
     for c in columns {
         if GO_ARRAYS.contains(&c.type_oid()) {
             return Err(Failure::NotHere(format!("array column {}", c.name())));
         }
     }
-    while out.rows.len() < limit {
-        let Some(row) = rows.next().await.map_err(|e| pg_bad(&e))? else {
-            break;
-        };
-        let mut cells = Vec::with_capacity(row.len());
+    to.begin(columns.iter().map(|c| c.name().to_owned()).collect());
+    let mut cells = Vec::new();
+    while let Some(row) = rows.next().await.map_err(|e| pg_bad(&e))? {
+        cells.clear();
+        cells.reserve(row.len());
         for (i, col) in row.columns().iter().enumerate() {
             let v = pg_cell(col.type_oid(), row.raw(i), || {
                 row.get::<Option<String>, _>(i)
@@ -136,10 +192,13 @@ async fn run_pg(
             })?;
             cells.push(v);
         }
-        out.rows.push(cells);
+        if !to.row(&mut cells).await {
+            // The rest is left unread: the connection closes with the
+            // query.
+            break;
+        }
     }
-    // The rest is left unread: the connection closes with the query.
-    Ok(out)
+    Ok(())
 }
 
 fn my_err(e: &dbio_mysql::Error) -> String {
@@ -169,10 +228,10 @@ pub fn my_connect_failed(e: &dbio_mysql::Error) -> Failure {
 async fn run_my(
     dsn: &str,
     query: &str,
-    limit: usize,
     need: usize,
     wait: Duration,
-) -> Result<Fetched, Failure> {
+    to: &mut impl Sink,
+) -> Result<(), Failure> {
     let (mut conn, parse_time) = my_conn(dsn, wait).await?;
     let mut tx = conn
         .transaction_with(dbio_mysql::TxOptions {
@@ -182,27 +241,27 @@ async fn run_my(
         .await
         .map_err(|e| my_connect_failed(&e))?;
     let mut rows = tx.query(query, &()).await.map_err(|e| my_bad(&e))?;
-    let mut out = Fetched::default();
     let mut begun = false;
-    while out.rows.len() < limit {
-        let Some(row) = rows.next().await.map_err(|e| my_bad(&e))? else {
-            break;
-        };
+    let mut cells = Vec::new();
+    while let Some(row) = rows.next().await.map_err(|e| my_bad(&e))? {
         if !begun {
             begun = true;
-            out.columns = begin_my(row.columns(), need, parse_time)?;
+            to.begin(begin_my(row.columns(), need, parse_time)?);
         }
-        let mut cells = Vec::with_capacity(row.len());
+        cells.clear();
+        cells.reserve(row.len());
         for (i, col) in row.columns().iter().enumerate() {
             cells.push(my_cell(col, row.raw(i)).map_err(Failure::Bad)?);
         }
-        out.rows.push(cells);
+        if !to.row(&mut cells).await {
+            break;
+        }
     }
     if !begun {
         // No rows: the columns are still the result's.
-        out.columns = begin_my(rows.columns(), need, parse_time)?;
+        to.begin(begin_my(rows.columns(), need, parse_time)?);
     }
-    Ok(out)
+    Ok(())
 }
 
 fn begin_my(
@@ -443,6 +502,9 @@ pub async fn preview(
     own: Option<&super::own::OwnDatabase>,
     query: &str,
 ) -> Result<Preview, Failure> {
+    if driver == REMOTE {
+        return remote::preview(dsn, query).await;
+    }
     let query = query.trim().trim_end_matches([';', ' ', '\n', '\t']);
     if query.is_empty() {
         return Err(Failure::Bad("the query is empty".into()));

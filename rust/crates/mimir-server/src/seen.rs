@@ -138,6 +138,7 @@ const ANSWERS: &[&str] = &[
     "PredictService/Predict",
     "PredictService/SendFeedback",
     "SolutionService/AnswerSolution",
+    "WorkerService/Link",
 ];
 
 /// The services about people and what they may do.
