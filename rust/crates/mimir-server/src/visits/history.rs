@@ -80,6 +80,10 @@ pub fn spec_from_proto(p: Option<&pb::HistorySpec>) -> Spec {
             none: q.none,
             ahead: i64::from(q.ahead_days),
             name: q.name.trim().to_owned(),
+            period: q.period.clone(),
+            count: i64::from(q.count),
+            skip: i64::from(q.skip),
+            rest: q.rest,
         },
         look: Look {
             recent: i64::from(p.recent_days),
@@ -150,6 +154,10 @@ pub fn spec_proto(spec: &Spec) -> pb::HistorySpec {
             none: q.none,
             ahead_days: i32(q.ahead),
             name: q.name.clone(),
+            period: q.period.clone(),
+            count: i32(q.count),
+            skip: i32(q.skip),
+            rest: q.rest,
         }),
     }
 }

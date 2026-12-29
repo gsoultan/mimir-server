@@ -18,7 +18,7 @@ use super::cond::go_lower;
 use super::input::{self, Object};
 use super::lists::union_rows;
 use super::plan::{list_key, Plan, Source, Steps};
-use super::schedule::minute_of;
+use super::schedule::{minute_of, months_in};
 use super::service::Solutions;
 use super::shape::Shape;
 use super::sources::AllSent;
@@ -247,8 +247,21 @@ impl Solutions {
         let Some(s) = given.filter(|s| !s.every.is_empty() || !s.after.is_empty()) else {
             return Ok(None);
         };
-        if !matches!(s.every.as_str(), "" | "hour" | "day" | "week") {
-            return Err(invalid("Run it every hour, day or week."));
+        let months = months_in(&s.every);
+        if months.is_none() && !matches!(s.every.as_str(), "" | "hour" | "day" | "week") {
+            return Err(invalid(
+                "Run it every hour, day, week, month, quarter, half year or year.",
+            ));
+        }
+        // Only monthly to yearly runs have a day and a month.
+        let (day, month) = months.map_or((0, 0), |_| (s.day, s.month));
+        if !(0..=31).contains(&day) {
+            return Err(invalid(
+                "Pick a day of the month from 1 to 31, or the last day.",
+            ));
+        }
+        if u32::try_from(month).map_or(true, |m| m > months.unwrap_or(0)) {
+            return Err(invalid("Pick a month of the period, or the last one."));
         }
         let (at, zone) = (s.at.trim(), s.time_zone.trim());
         if !at.is_empty() && minute_of(at).is_none() {
@@ -266,7 +279,9 @@ impl Solutions {
             .text("at", at)
             .int("weekday", s.weekday)
             .text("time_zone", zone)
-            .text("after", &s.after);
+            .text("after", &s.after)
+            .int("day", day)
+            .int("month", month);
         Ok(Some(kept.done()))
     }
 

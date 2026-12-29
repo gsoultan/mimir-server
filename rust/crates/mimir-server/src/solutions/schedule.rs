@@ -4,11 +4,15 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Solutions that run again on their own: every hour, day or week at a time,
-//! or each time another solution of the team finishes.
+//! Solutions that run again on their own: every hour, day, week, month,
+//! quarter, half year or year at a time, or each time another solution of the
+//! team finishes.
 
 use crate::log;
-use chrono::{DateTime, Days, Duration, NaiveDateTime, NaiveTime, Timelike as _, Utc};
+use chrono::{
+    DateTime, Datelike as _, Days, Duration, Months, NaiveDate, NaiveDateTime, NaiveTime,
+    Timelike as _, Utc,
+};
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
@@ -46,7 +50,7 @@ pub fn last_due(schedule: &Value, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     };
     let at = minute_of(text("at")).unwrap_or(EARLY);
     let local = zone.local(now);
-    let on = |day: chrono::NaiveDate, minute: u32| -> NaiveDateTime {
+    let on = |day: NaiveDate, minute: u32| -> NaiveDateTime {
         // 24:00 is the next day's midnight.
         day.and_time(NaiveTime::MIN) + Duration::minutes(i64::from(minute))
     };
@@ -69,13 +73,56 @@ pub fn last_due(schedule: &Value, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
             }
             Some(zone.at(on(day, at)))
         }
+        every => {
+            let n = months_in(every)?;
+            let pick = |k: &str| u32::try_from(schedule[k].as_i64().unwrap_or(0)).unwrap_or(0);
+            let (day, month) = (pick("day"), pick("month"));
+            // The first month of the period now is in, and of those before.
+            let today = local.date();
+            let mut first = today
+                .with_day(1)?
+                .checked_sub_months(Months::new(today.month0() % n))?;
+            loop {
+                let t = zone.at(on(day_of_period(first, n, day, month)?, at));
+                if t <= now {
+                    return Some(t);
+                }
+                first = first.checked_sub_months(Months::new(n))?;
+            }
+        }
+    }
+}
+
+/// How many months a monthly to yearly period has; none for what isn't one.
+pub(super) fn months_in(every: &str) -> Option<u32> {
+    match every {
+        "month" => Some(1),
+        "quarter" => Some(3),
+        "semester" => Some(6),
+        "year" => Some(12),
         _ => None,
     }
 }
 
+/// The day a period of `n` months from `first` runs on: `day` of its
+/// `month`-th month. 0 is the last month or day, and so is a day the month
+/// doesn't have.
+fn day_of_period(first: NaiveDate, n: u32, day: u32, month: u32) -> Option<NaiveDate> {
+    let month = if (1..=n).contains(&month) { month } else { n };
+    let start = first.checked_add_months(Months::new(month - 1))?;
+    match day {
+        0 => None,
+        day => start.with_day(day),
+    }
+    .or_else(|| {
+        start
+            .checked_add_months(Months::new(1))?
+            .checked_sub_days(Days::new(1))
+    })
+}
+
 /// The day of the week, 0 for Sunday.
 fn weekday(t: NaiveDateTime) -> u32 {
-    use chrono::Datelike as _;
     t.weekday().num_days_from_sunday()
 }
 
@@ -186,5 +233,102 @@ mod tests {
             assert_eq!(last_due(&schedule, now), Some(t(want)), "{schedule}");
         }
         assert_eq!(last_due(&json!({"after": "x"}), now), None);
+    }
+
+    /// Monthly to yearly schedules on fixed dates: the last day, a day past
+    /// a short month's end, 29 February, the month of a quarter, half year or
+    /// year, and a run time a clock change skips.
+    #[test]
+    fn the_newest_time_by_the_calendar() {
+        let (jkt, ber) = ("Asia/Jakarta", "Europe/Berlin");
+        for (zone, schedule, now, want) in [
+            (
+                jkt,
+                json!({"every": "month"}),
+                "2026-12-29T10:00:00+07:00",
+                "2026-11-30T06:00:00+07:00",
+            ),
+            (
+                jkt,
+                json!({"every": "month"}),
+                "2026-12-31T06:00:00+07:00",
+                "2026-12-31T06:00:00+07:00",
+            ),
+            (
+                jkt,
+                json!({"every": "month", "day": 31}),
+                "2027-03-15T00:00:00+07:00",
+                "2027-02-28T06:00:00+07:00",
+            ),
+            (
+                jkt,
+                json!({"every": "month", "day": 30}),
+                "2028-03-01T00:00:00+07:00",
+                "2028-02-29T06:00:00+07:00",
+            ),
+            (
+                jkt,
+                json!({"every": "month", "day": 1, "at": "08:00"}),
+                "2027-01-01T07:59:00+07:00",
+                "2026-12-01T08:00:00+07:00",
+            ),
+            (
+                jkt,
+                json!({"every": "quarter"}),
+                "2026-12-29T00:00:00+07:00",
+                "2026-09-30T06:00:00+07:00",
+            ),
+            (
+                jkt,
+                json!({"every": "quarter", "day": 1, "month": 1}),
+                "2026-12-29T00:00:00+07:00",
+                "2026-10-01T06:00:00+07:00",
+            ),
+            (
+                jkt,
+                json!({"every": "quarter", "day": 15, "month": 2}),
+                "2026-11-14T00:00:00+07:00",
+                "2026-08-15T06:00:00+07:00",
+            ),
+            (
+                jkt,
+                json!({"every": "semester"}),
+                "2026-12-29T00:00:00+07:00",
+                "2026-06-30T06:00:00+07:00",
+            ),
+            (
+                jkt,
+                json!({"every": "year", "at": "23:00"}),
+                "2026-12-31T22:00:00+07:00",
+                "2025-12-31T23:00:00+07:00",
+            ),
+            (
+                jkt,
+                json!({"every": "year", "month": 2, "day": 29}),
+                "2027-06-01T00:00:00+07:00",
+                "2027-02-28T06:00:00+07:00",
+            ),
+            (
+                ber,
+                json!({"every": "month", "at": "02:30"}),
+                "2026-04-02T00:00:00+02:00",
+                "2026-03-31T02:30:00+02:00",
+            ),
+        ] {
+            let mut schedule = schedule;
+            schedule["time_zone"] = zone.into();
+            assert_eq!(last_due(&schedule, t(now)), Some(t(want)), "{schedule}");
+        }
+        // The clocks go back on 25 October 2026 in Berlin, so 02:30 comes
+        // twice, and forward on 29 March, so it doesn't come at all; the run
+        // is on that day either way.
+        for (day, now, on) in [
+            (25, "2026-10-26T00:00:00+01:00", "2026-10-25"),
+            (29, "2026-03-30T00:00:00+02:00", "2026-03-29"),
+        ] {
+            let schedule = json!({"every": "month", "day": day, "at": "02:30", "time_zone": ber});
+            let got = last_due(&schedule, t(now)).unwrap();
+            assert_eq!(got.date_naive().to_string(), on);
+        }
     }
 }

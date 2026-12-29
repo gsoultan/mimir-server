@@ -21,6 +21,7 @@ use mimir_arch::kinds::details::Details;
 use mimir_arch::kinds::learner;
 use mimir_arch::learner::{DayOff, How, Learned};
 use mimir_arch::{Cells, Module, Tensors, Unwatched};
+use mimir_data::gotime::{days_from_civil, from_unix};
 use mimir_data::schema::Column;
 use serde_json::Value;
 
@@ -96,6 +97,26 @@ impl Both {
     }
 }
 
+/// A column of weeks as it is named here: by its Monday. When these tables
+/// were taught, Go had a week go from Thursday to Wednesday, and named one
+/// the table doesn't have after its Thursday.
+fn from_monday(mut c: Column) -> Column {
+    if c.name != "week" {
+        return c;
+    }
+    for name in &mut c.values {
+        let part = |at: std::ops::Range<usize>| name[at].parse::<i64>().unwrap();
+        let (day, month, year) = (part(0..2), part(3..5), part(6..10));
+        let days = days_from_civil(year, u32::try_from(month).unwrap(), 1) + day - 1;
+        // 1 January 1970 was a Thursday.
+        if days.rem_euclid(7) == 0 {
+            let monday = from_unix((days + 4) * 86_400, 0);
+            *name = format!("{:02}.{:02}.{}", monday.day, monday.month, monday.year);
+        }
+    }
+    c
+}
+
 /// Teaches the kind called name each of its tables, checks it refuses the
 /// ones Go did in the same words, and returns the others, with the same
 /// questions and answers.
@@ -120,7 +141,7 @@ fn teach(name: &str) -> Vec<Both> {
             (Err(e), None) => panic!("{name}: refuses {:?}: {e}", c.header),
         };
         let columns = go["columns"].as_array().unwrap().iter();
-        let columns: Vec<Column> = columns.map(Column::from_json).collect();
+        let columns: Vec<Column> = columns.map(Column::from_json).map(from_monday).collect();
         assert_eq!(mine.columns, columns, "{name}: columns of {:?}", c.header);
         let t = Tensors::read(&mine.model.write().unwrap()).unwrap();
         let model = (l.build)(t.shape().unwrap(), &t).unwrap();

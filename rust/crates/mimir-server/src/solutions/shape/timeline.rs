@@ -48,6 +48,16 @@ struct Latest {
 /// When the time isn't one: Go's zero time, before every other.
 const NO_TIME: (i64, u32) = (-62_135_596_800, 0);
 
+/// The day `n` months after day d. A day the month doesn't have runs on into
+/// the next: 31 January and a month is 3 March.
+fn months_after(d: i64, n: i64) -> i64 {
+    let (y, m, day) = civil_from_days(d);
+    // Counted from January of year 0.
+    let month = y * 12 + i64::from(m) - 1 + n;
+    let of_year = u32::try_from(month.rem_euclid(12)).unwrap_or(0) + 1;
+    days_from_civil(month.div_euclid(12), of_year, day)
+}
+
 /// The dates of `ahead` periods after the day `from`.
 pub fn periods_ahead(from: i64, every: &str, ahead: usize) -> Vec<String> {
     let mut d = from;
@@ -56,12 +66,10 @@ pub fn periods_ahead(from: i64, every: &str, ahead: usize) -> Vec<String> {
             d = match every {
                 "day" => d + 1,
                 "week" => d + 7,
-                // A day the month doesn't have runs on into the next: 31
-                // January and a month is 3 March.
-                _ => match civil_from_days(d) {
-                    (y, 12, day) => days_from_civil(y + 1, 1, day),
-                    (y, m, day) => days_from_civil(y, m + 1, day),
-                },
+                "quarter" => months_after(d, 3),
+                "semester" => months_after(d, 6),
+                "year" => months_after(d, 12),
+                _ => months_after(d, 1),
             };
             date(d)
         })
@@ -84,8 +92,11 @@ impl Timeline {
         let main = c.find.name(c.main.unwrap_or(0));
         let value = c.find.need(or(&r.value, main), "to show over time")?;
         let every = or(&r.every, "week");
-        if !matches!(every, "day" | "week" | "month") {
-            return Err("A timeline goes by day, week or month".into());
+        if !matches!(
+            every,
+            "day" | "week" | "month" | "quarter" | "semester" | "year"
+        ) {
+            return Err("A timeline goes by day, week, month, quarter, half year or year".into());
         }
         let ahead = if r.ahead == 0 { 4 } else { r.ahead };
         if !(1..=MAX_AHEAD).contains(&ahead) {

@@ -557,7 +557,18 @@ fn one_id_on_several_rows_is_asked_about_and_runs_go_after_each_other() {
     );
     assert!(why.contains("after each other forever"), "{why}");
     for (schedule, want) in [
-        (j!({"every": "minute"}), "Run it every hour, day or week."),
+        (
+            j!({"every": "minute"}),
+            "Run it every hour, day, week, month, quarter, half year or year.",
+        ),
+        (
+            j!({"every": "quarter", "month": 4}),
+            "Pick a month of the period, or the last one.",
+        ),
+        (
+            j!({"every": "month", "day": 32}),
+            "Pick a day of the month from 1 to 31, or the last day.",
+        ),
         (
             j!({"every": "day", "at": "25:00"}),
             "Give the time as HH:MM, such as 06:00.",

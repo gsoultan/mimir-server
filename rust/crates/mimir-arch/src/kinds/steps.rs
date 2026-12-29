@@ -8,7 +8,7 @@
 //! far apart a table's steps are, and each series' value at every one.
 
 use mimir_data::dates::parse_date;
-use mimir_data::gotime::{days_from_civil, days_in, from_unix, GoTime};
+use mimir_data::gotime::{days_from_civil, from_unix, GoTime};
 use mimir_data::schema::parse_number;
 
 use super::cells::{dates, distinct, index, numbers, pick, table_error, yes_no};
@@ -32,21 +32,37 @@ const LONGEST_GAP: f64 = i64::MAX as f64 / 1e9;
 
 const DAY: i64 = 86_400;
 
-/// How far apart the steps of a series are.
+/// How many days after a Monday 1 January 1970 was, a Thursday.
+const TO_MONDAY: i64 = 3;
+
+/// The first day of a month, counted from January of year 0.
+fn month_start(month: i64) -> i64 {
+    let of_year = u32::try_from(month.rem_euclid(12)).unwrap_or(0) + 1;
+    days_from_civil(month.div_euclid(12), of_year, 1)
+}
+
+/// How far apart the steps of a series are. Weeks go from Monday to Sunday,
+/// and the longer ones by the calendar, from January on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Cadence {
     Hours,
     Days,
     Weeks,
     Months,
+    Quarters,
+    HalfYears,
+    Years,
 }
 
 impl Cadence {
-    const ALL: [Cadence; 4] = [
+    const ALL: [Cadence; 7] = [
         Cadence::Hours,
         Cadence::Days,
         Cadence::Weeks,
         Cadence::Months,
+        Cadence::Quarters,
+        Cadence::HalfYears,
+        Cadence::Years,
     ];
 
     /// The one nearest the usual gap between times.
@@ -81,16 +97,22 @@ impl Cadence {
             Cadence::Days => "days",
             Cadence::Weeks => "weeks",
             Cadence::Months => "months",
+            Cadence::Quarters => "quarters",
+            Cadence::HalfYears => "half years",
+            Cadence::Years => "years",
         }
     }
 
-    /// How many steps a cycle has.
+    /// How many steps a cycle has, 0 when there is none.
     pub fn season(self) -> usize {
         match self {
             Cadence::Hours => 24,
             Cadence::Days => 7,
             Cadence::Weeks => 52,
             Cadence::Months => 12,
+            Cadence::Quarters => 4,
+            Cadence::HalfYears => 2,
+            Cadence::Years => 0,
         }
     }
 
@@ -101,6 +123,31 @@ impl Cadence {
             Cadence::Days => 30,
             Cadence::Weeks => 13,
             Cadence::Months => 12,
+            Cadence::Quarters => 8,
+            Cadence::HalfYears => 4,
+            Cadence::Years => 3,
+        }
+    }
+
+    /// The fewest steps a series needs for a forecast. Few people have a
+    /// dozen years of records.
+    pub fn fewest(self) -> usize {
+        match self {
+            Cadence::Quarters => 8,
+            Cadence::HalfYears => 6,
+            Cadence::Years => 4,
+            _ => 12,
+        }
+    }
+
+    /// How many months a step has, by the calendar.
+    fn months(self) -> Option<i64> {
+        match self {
+            Cadence::Hours | Cadence::Days | Cadence::Weeks => None,
+            Cadence::Months => Some(1),
+            Cadence::Quarters => Some(3),
+            Cadence::HalfYears => Some(6),
+            Cadence::Years => Some(12),
         }
     }
 
@@ -110,37 +157,37 @@ impl Cadence {
             Cadence::Days => 24.0,
             Cadence::Weeks => 7.0 * 24.0,
             Cadence::Months => 30.0 * 24.0,
+            Cadence::Quarters => 91.0 * 24.0,
+            Cadence::HalfYears => 182.0 * 24.0,
+            Cadence::Years => 365.0 * 24.0,
         }
     }
 
     /// The number of the step t falls in, one more for each that follows.
+    /// Those of months count from January of year 0, which is 1.
     pub fn slot(self, t: &GoTime) -> i64 {
+        if let Some(n) = self.months() {
+            return (t.year * 12 + i64::from(t.month) - 1).div_euclid(n) + 1;
+        }
+        let days = t.unix().div_euclid(DAY);
         match self {
             Cadence::Hours => t.unix().div_euclid(3600),
-            Cadence::Days => t.unix().div_euclid(DAY),
-            Cadence::Weeks => t.unix().div_euclid(7 * DAY),
-            Cadence::Months => t.year * 12 + i64::from(t.month),
+            Cadence::Weeks => (days + TO_MONDAY).div_euclid(7),
+            _ => days,
         }
-    }
-
-    /// The month a slot of months is: its year and its place in it.
-    fn month(slot: i64) -> (i64, u32) {
-        let place = u32::try_from((slot - 1).rem_euclid(12)).unwrap_or(0);
-        ((slot - 1).div_euclid(12), place + 1)
     }
 
     /// The calendar days a slot covers: the first, as days from 1 January
     /// 1970, and how many.
     pub fn days(self, slot: i64) -> (i64, i64) {
+        if let Some(n) = self.months() {
+            let first = month_start((slot - 1) * n);
+            return (first, month_start(slot * n) - first);
+        }
         match self {
             Cadence::Hours => (slot.div_euclid(24), 1),
-            Cadence::Days => (slot, 1),
-            Cadence::Weeks => (slot * 7, 7),
-            Cadence::Months => {
-                let (year, month) = Cadence::month(slot);
-                let days = days_in(month, year);
-                (days_from_civil(year, month, 1), i64::from(days))
-            }
+            Cadence::Weeks => (slot * 7 - TO_MONDAY, 7),
+            _ => (slot, 1),
         }
     }
 
@@ -331,6 +378,50 @@ mod tests {
             of(&["?", "2026-01-01", "2026-02-01", "2026-03-01"]),
             Cadence::Months
         );
+    }
+
+    #[test]
+    fn finds_quarters_half_years_and_years() {
+        for (months, want) in [
+            (1, Cadence::Months),
+            (3, Cadence::Quarters),
+            (6, Cadence::HalfYears),
+            (12, Cadence::Years),
+        ] {
+            let start = 2015 * 12;
+            let times: Vec<_> = (0..10)
+                .map(|i| Some(from_unix(month_start(start + i * months) * DAY, 0)))
+                .collect();
+            assert_eq!(Cadence::of(&times), want, "{months} months apart");
+        }
+    }
+
+    /// Weeks from Monday, and months, quarters, half years and years by the
+    /// calendar, before 1970 too.
+    #[test]
+    fn steps_follow_the_calendar() {
+        for (cadence, on, first, n) in [
+            (Cadence::Weeks, "2026-12-29", "2026-12-28", 7), // a Tuesday
+            (Cadence::Weeks, "2026-12-28", "2026-12-28", 7), // a Monday
+            (Cadence::Weeks, "2027-01-03", "2026-12-28", 7), // a Sunday
+            (Cadence::Weeks, "1970-01-01", "1969-12-29", 7),
+            (Cadence::Weeks, "1969-12-28", "1969-12-22", 7),
+            (Cadence::Months, "2028-02-29", "2028-02-01", 29),
+            (Cadence::Quarters, "2026-12-31", "2026-10-01", 92),
+            (Cadence::Quarters, "2026-02-15", "2026-01-01", 90),
+            (Cadence::HalfYears, "2026-06-30", "2026-01-01", 181),
+            (Cadence::HalfYears, "2026-07-01", "2026-07-01", 184),
+            (Cadence::Years, "2028-07-01", "2028-01-01", 366),
+            (Cadence::Years, "1969-05-01", "1969-01-01", 365),
+        ] {
+            let slot = cadence.slot(&time(on));
+            let what = format!("{cadence:?} of {on}");
+            let start = time(first).unix() / DAY;
+            assert_eq!(cadence.days(slot), (start, n), "{what}");
+            assert_eq!(cadence.time(slot).date_only(), first, "{what}");
+            let next = from_unix((start + n) * DAY, 0);
+            assert_eq!(cadence.slot(&next), slot + 1, "{what}");
+        }
     }
 
     #[test]

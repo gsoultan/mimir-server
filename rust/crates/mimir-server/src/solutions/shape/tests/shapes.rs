@@ -213,7 +213,7 @@ fn asks_about_and_lays_out_a_timeline() {
 }
 
 #[test]
-fn periods_go_on_from_the_end_of_a_month_as_in_go() {
+fn periods_go_on_from_the_end_of_a_month() {
     let from = days_from_civil(2026, 1, 31);
     assert_eq!(
         periods_ahead(from, "month", 3),
@@ -223,6 +223,13 @@ fn periods_go_on_from_the_end_of_a_month_as_in_go() {
     let end = days_from_civil(2026, 12, 31);
     assert_eq!(periods_ahead(end, "day", 1), ["2027-01-01"]);
     assert_eq!(periods_ahead(end, "month", 1), ["2027-01-31"]);
+    assert_eq!(
+        periods_ahead(end, "quarter", 2),
+        ["2027-03-31", "2027-07-01"]
+    );
+    assert_eq!(periods_ahead(end, "semester", 1), ["2027-07-01"]);
+    let leap = days_from_civil(2028, 2, 29);
+    assert_eq!(periods_ahead(leap, "year", 2), ["2029-03-01", "2030-03-01"]);
 }
 
 #[test]
