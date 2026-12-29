@@ -380,15 +380,19 @@ impl Core {
                 .map(|w| w.hello.version.clone())
                 .collect()
         };
-        Settings::new(
+        let settings = Settings::new(
             self.db.clone(),
             self.record.clone(),
             s.secrets.clone(),
             s.data.clone(),
         )
-        .first_owner(self.accounts.clone(), s.opening.clone())
         .upkeep(s.upkeep.clone())
-        .worker_versions(Rc::new(versions))
+        .worker_versions(Rc::new(versions));
+        if s.alone() {
+            settings.alone(self.accounts.clone(), s.opening.clone())
+        } else {
+            settings
+        }
     }
 
     fn scrape(&self) -> Option<Scrape> {
@@ -498,6 +502,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         Training::new(c).add_calls(&training);
         Again::new(c).add_calls(&model_calls, &sets);
         training::settings::add_calls(&accounts.settings, config.clone(), s.clone());
+        settings::database::add_calls(&accounts.settings, config.clone(), c.log.clone());
         asks.add_model_calls(&model_calls, &trained);
         // So are the models loaded to answer with.
         let upkeep = models::upkeep::Upkeep {

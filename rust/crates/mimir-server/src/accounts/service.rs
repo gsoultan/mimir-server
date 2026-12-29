@@ -21,6 +21,7 @@ use super::store::{self, NewEvent, NewKey, NewSession, TeamDelete, TeamWrite, Us
 use crate::auth::{self, internal, permissions, Access, Guard, Principal, User};
 use crate::db::Database;
 use crate::limiter::{sign_in_backoff, sign_in_limiter, too_many};
+use crate::mailaddr;
 use crate::password::{self, PasswordError, KEY_PREFIX, MAX_PASSWORD, MIN_PASSWORD};
 use crate::secret::SecretBox;
 use crate::totp;
@@ -1330,37 +1331,9 @@ fn clean_user(email: &str, name: &str) -> Result<(String, String)> {
 }
 
 /// Whether `s` is an address that Go's `mail.ParseAddress` reads back as
-/// exactly `s`: a dot-atom, `@`, and a dot-atom or an IPv4 literal. A
-/// quoted local part, a display name or a comment never reads back the same.
-pub fn plain_address(s: &str) -> bool {
-    fn atext(c: char) -> bool {
-        !matches!(
-            c,
-            '(' | ')' | '<' | '>' | '[' | ']' | ':' | ';' | '@' | '\\' | ',' | '"'
-        ) && (('!'..='~').contains(&c) || !c.is_ascii())
-    }
-    fn dot_atom(a: &str) -> bool {
-        !a.is_empty()
-            && !a.starts_with('.')
-            && !a.ends_with('.')
-            && !a.contains("..")
-            && a.chars().all(|c| c == '.' || atext(c))
-    }
-    let Some((local, domain)) = s.split_once('@') else {
-        return false;
-    };
-    if !dot_atom(local) {
-        return false;
-    }
-    match domain.strip_prefix('[').and_then(|d| d.strip_suffix(']')) {
-        Some(lit) => {
-            lit.parse::<std::net::Ipv4Addr>().is_ok()
-                || lit
-                    .parse::<std::net::Ipv6Addr>()
-                    .is_ok_and(|a| a.to_ipv4_mapped().is_some())
-        }
-        None => dot_atom(domain),
-    }
+/// exactly `s`: one without a name, a comment or quotes.
+fn plain_address(s: &str) -> bool {
+    mailaddr::address(s).is_some_and(|a| a == s)
 }
 
 /// A new password hashed, with the Go server's messages when it can't be.

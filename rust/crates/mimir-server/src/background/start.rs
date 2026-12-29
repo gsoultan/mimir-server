@@ -45,6 +45,9 @@ use crate::{documents, log, scorings, solutions, usage};
 /// next start.
 pub const FINISH: Duration = Duration::from_secs(30);
 
+/// How often a newer version is looked for, while automatic updates are on.
+const UPDATES_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+
 /// How much sooner a thread drops what is still busy, so that it has ended
 /// by then.
 const MARGIN: Duration = Duration::from_secs(5);
@@ -256,6 +259,14 @@ fn housekeeping(loops: &Background, shared: &Shared) {
 
     let fleet = Rc::new(core.workers());
     loops.start("GPU launcher", move |stop| rent(fleet.clone(), stop));
+
+    let settings = core.settings();
+    loops.start("automatic updates", move |stop| {
+        let settings = settings.clone();
+        async move {
+            stop.or(settings.run_updates(UPDATES_EVERY)).await;
+        }
+    });
 }
 
 /// Looks after the rented GPUs until it is time to stop.

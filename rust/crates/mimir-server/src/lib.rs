@@ -34,6 +34,7 @@ pub mod health;
 pub mod limiter;
 pub mod limits;
 pub mod log;
+pub mod mailaddr;
 pub mod memguard;
 pub mod models;
 pub mod multipart;
