@@ -21,6 +21,7 @@ use mimir_runtime::Cancel;
 use crate::accounts::service::{Accounts, Recorder};
 use crate::asking::{Engine, Options, Ready as Asked, Shelf};
 use crate::auth::Guard;
+use crate::background::Queue;
 use crate::backup::download::Download;
 use crate::benchmarks::service::Benchmarks;
 use crate::connections::service::Connections;
@@ -98,6 +99,8 @@ pub struct Shared {
     pub uploads: Arc<Uploads>,
     /// How model files are taken in.
     pub intake: Arc<Intake>,
+    /// Wakes the runner of scorings, and cuts one short.
+    pub scorings: Queue,
 }
 
 /// What the workers tell the rest of this server.
@@ -174,6 +177,7 @@ impl Shared {
             answers: Answers::new(),
             uploads: Uploads::new(data, DEFAULT_MODEL_BYTES),
             intake: Arc::default(),
+            scorings: Queue::new(),
         }
     }
 
@@ -223,6 +227,7 @@ impl Shared {
                 keys: cfg.trusted_model_keys.clone(),
                 required: cfg.require_signed_models,
             })),
+            scorings: Queue::new(),
             data: cfg.data.clone(),
         }
     }
@@ -303,7 +308,8 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let templates = Templates::new(db.clone(), record()).service(guard);
     let saved =
         Connections::new(db.clone(), record(), secrets.clone(), data.clone()).service(guard);
-    let sets = Datasets::new(db.clone(), secrets.clone(), data.clone(), record()).service(guard);
+    let tables = Datasets::new(db.clone(), secrets.clone(), data.clone(), record());
+    let sets = tables.service(guard);
     let docs = Documents::new(db.clone(), record(), data.clone(), s.standalone).service(guard);
     let config = Settings::new(db.clone(), record(), secrets.clone(), data.clone())
         .first_owner(c.accounts.clone(), s.opening.clone());
@@ -351,6 +357,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         quality::service::add_reviews(&model_calls, trained.clone(), s.answers.clone());
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());
         usage::service::add_calls(&accounts.settings, db.clone(), s.meter.clone(), record());
+        scored.add_queue_calls(&scores, tables, s.scorings.clone());
     }
 
     let mut served = accounts.paths();

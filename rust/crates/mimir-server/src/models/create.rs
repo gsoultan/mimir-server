@@ -208,7 +208,7 @@ fn whole(data: &str, rules: &Rules, source: Source) -> Result<Taken, Refused> {
         Some(sum) => sum,
         None => settled(&file, &map)?,
     };
-    let spec = runs(&kind, map).map_err(|e| {
+    let spec = runs(kind, map).map_err(|e| {
         eprintln!(
             "model file rejected architecture={} format={from} error={e}",
             kind.name
@@ -235,8 +235,8 @@ fn to_mim(
     file: Spare,
     sum: Option<Sum>,
 ) -> Result<(Spare, Option<Sum>, Format), Refused> {
-    let (from, made) = weights::write(data, |mut out| {
-        convert::file(file.path(), &mut out).map_err(|e| not_converted(file.path(), &e))
+    let (from, made) = weights::write(data, |out| {
+        convert::file(file.path(), out).map_err(|e| not_converted(file.path(), &e))
     })?;
     Ok(match from {
         Format::Mim => (file, sum, from),

@@ -84,6 +84,11 @@ pub static METER: std::sync::LazyLock<Arc<usage::Meter>> =
 pub static ANSWERS: std::sync::LazyLock<Arc<quality::answers::Answers>> =
     std::sync::LazyLock::new(quality::answers::Answers::new);
 
+/// The queue the servers under test wake when a scoring waits. No runner
+/// listens to it unless a test starts one.
+pub static SCORINGS: std::sync::LazyLock<mimir_server::background::Queue> =
+    std::sync::LazyLock::new(mimir_server::background::Queue::new);
+
 /// The uploads the servers under test keep, of up to three megabytes.
 pub static UPLOADS: std::sync::LazyLock<Arc<downloads::upload::Uploads>> =
     std::sync::LazyLock::new(|| {
@@ -110,6 +115,7 @@ pub fn server_with(url: String, change: impl FnOnce(&mut Shared) + Send + 'stati
                 web_dir: "/nonexistent".into(),
                 meter: METER.clone(),
                 answers: ANSWERS.clone(),
+                scorings: SCORINGS.clone(),
                 uploads: UPLOADS.clone(),
                 ..Shared::new(Some(url), &test_data().display().to_string())
             };

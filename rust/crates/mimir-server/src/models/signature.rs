@@ -126,7 +126,7 @@ fn manifest(f: &File<'_>) -> Result<[u8; 32], Code> {
         }
         sections.push((s, sum));
     }
-    sections.sort_by(|a, b| (a.0.kind.0, a.1).cmp(&(b.0.kind.0, b.1)));
+    sections.sort_by_key(|s| (s.0.kind.0, s.1));
 
     let mut h = Sha256::new();
     h.update(DOMAIN);
