@@ -24,8 +24,8 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::ask::{low_memory, micros, too_big};
 use super::finding::is_language;
-use super::{Asker, Asks, Stopping};
-use crate::asking::Shelved;
+use super::{Asker, Asks};
+use crate::asking::{Shelved, Stopping};
 use crate::auth::internal;
 use crate::models::service::{caller, invalid, precondition};
 use crate::models::store::{self, weights_path};
@@ -297,7 +297,7 @@ impl Asks {
         let chat = matches!(w.start, Start::Chat(_));
         let job = self.job(by, m, w).await?;
         let place = self.together.places.take().await;
-        let stop = Stopping::new();
+        let stop = Stopping(Cancel::new());
         let (pen, mut reader) = pipe(&stop.0);
         let (cache, cancel) = (self.engine().cache().clone(), stop.0.clone());
         let work = kinetio::spawn_blocking(move || {

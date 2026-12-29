@@ -429,7 +429,7 @@ fn a_solution_is_tried_kept_run_and_asked() {
         (
             "solution.created",
             "Renewals",
-            "1 questions on uploaded rows",
+            "1 questions on an uploaded file",
         ),
         (
             "solution.finished",
@@ -593,6 +593,7 @@ fn one_id_on_several_rows_is_asked_about_as_go_does_and_runs_go_after_each_other
             let tomorrow = Utc::now() + chrono::Duration::days(1);
             schedule::run_due(&pg, &data, tomorrow).await.unwrap();
         });
+        SOLUTIONS.kick();
     };
     look();
     assert_eq!(runs(&first).0, had + 1);
