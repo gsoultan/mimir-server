@@ -23,7 +23,6 @@ mod common;
 mod machines;
 
 use std::collections::HashMap;
-use std::fmt::Write;
 use std::fs::File;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -32,8 +31,11 @@ use std::time::Instant;
 use common::*;
 use machines::*;
 use mimir_api::mimir::v1 as pb;
-use mimir_cluster::{Failed, Pool, Question, Split, Stop, Trained, Why};
+use mimir_cluster::{Failed, Guard, Pool, Question, Split, Stop, Trained, Why};
+use mimir_server::workers::builtin::Builtin;
+use mimir_server::workers::teachers::Teachers;
 use mimir_server::workers::Options;
+use mimir_training::Workers as _;
 
 /// The Go server's own database.
 const GO_DATABASE: &str = "mimir_workers_go";
@@ -97,18 +99,6 @@ impl Drop for Go {
     }
 }
 
-/// People who buy when they are older than forty.
-fn table() -> String {
-    let mut csv = "age,height,bought\n".to_owned();
-    for n in 0..240u32 {
-        let age = 20 + n * 7 % 41;
-        let height = 150 + n * 13 % 47;
-        let bought = if age > 40 { "yes" } else { "no" };
-        writeln!(csv, "{age},{height},{bought}").unwrap();
-    }
-    csv
-}
-
 fn task(epochs: i32) -> pb::TrainTask {
     pb::TrainTask {
         job_id: "019b0000-0000-7000-8000-000000000001".to_owned(),
@@ -121,14 +111,14 @@ fn task(epochs: i32) -> pb::TrainTask {
             ..pb::TrainingSettings::default()
         }),
         dataset_kind: pb::DatasetKind::Table,
-        csv: table().into_bytes(),
+        csv: buyers_table().into_bytes(),
         target: "bought".to_owned(),
         ..pb::TrainTask::default()
     }
 }
 
 /// Asks a taught model whether someone buys, at the place `worker_id`.
-fn buys(pool: &Pool, taught: &pb::TrainResult, version: &str, age: f32) -> Vec<f32> {
+fn chances(pool: &Pool, taught: &pb::TrainResult, version: &str, age: f32) -> Vec<f32> {
     let spec = taught.spec.as_ref().unwrap();
     let trace = HashMap::new();
     let question = Question {
@@ -201,15 +191,15 @@ fn go_workers_work_for_this_server() {
     assert!((2..=30).contains(&taught.result.history.len()));
     assert!(heard.contains(&1), "{heard:?}");
     let model = &taught.result;
-    let old = buys(pool, model, "1", 58.0);
+    let old = chances(pool, model, "1", 58.0);
     assert!((old.iter().sum::<f32>() - 1.0).abs() < 1e-3, "{old:?}");
     assert_eq!(answer(model, &old), "yes");
-    assert_eq!(answer(model, &buys(pool, model, "1", 22.0)), "no");
+    assert_eq!(answer(model, &chances(pool, model, "1", 22.0)), "no");
     std::thread::scope(|threads| {
         for _ in 0..4 {
             threads.spawn(|| {
                 for _ in 0..25 {
-                    assert_eq!(buys(pool, model, "1", 58.0), old);
+                    assert_eq!(chances(pool, model, "1", 58.0), old);
                 }
             });
         }
@@ -224,6 +214,19 @@ fn go_workers_work_for_this_server() {
     let why = failed.unwrap_err().to_string();
     assert!(why.contains("nothing"), "{why}");
 
+    // The queue's runs go to it too, and come back as it made them.
+    let teachers = Teachers::new(pool.clone(), |_| None);
+    let (source, listener) = (examples("bought"), Listener::default());
+    for architecture in ["table-mlp", "table-forest"] {
+        let kind = mimir_arch::lookup(architecture).unwrap();
+        let run = teachers.train("job", &one, &queued(kind, &source, 30), &listener);
+        let made = run.unwrap().1.unwrap();
+        assert_eq!(made.report.as_ref().unwrap().kind, "class");
+        assert_eq!(buys(pool, architecture, &made, 58.0), "yes");
+        assert_eq!(buys(pool, architecture, &made, 22.0), "no");
+    }
+    assert!(!listener.heard.lock().unwrap().is_empty());
+
     // Two of them share one run.
     let second = Go::worker(&program, &console.url(), &other);
     until("the other Go worker", || console.is_online(&two));
@@ -232,8 +235,8 @@ fn go_workers_work_for_this_server() {
     let shared = shared.unwrap().expect("no group for it");
     assert!(names.iter().all(|n| shared.worker.contains(n.as_str())));
     let model = &shared.result;
-    assert_eq!(answer(model, &buys(pool, model, "2", 58.0)), "yes");
-    assert_eq!(answer(model, &buys(pool, model, "2", 22.0)), "no");
+    assert_eq!(answer(model, &chances(pool, model, "2", 58.0)), "yes");
+    assert_eq!(answer(model, &chances(pool, model, "2", 22.0)), "no");
     drop(second);
     until("the other one's end", || !console.is_online(&two));
 
@@ -324,7 +327,7 @@ fn through_worker<'a>(
     }
 }
 
-/// Weights the Go server takes for a model of [`table`]: a Go worker
+/// Weights the Go server takes for a model of [`buyers_table`]: a Go worker
 /// teaches them.
 fn taught_by_go(program: &str, url: &str) -> pb::TrainResult {
     let p = People::new(url);
@@ -411,12 +414,12 @@ fn shown(a: SocketAddr, p: &People, id: &str) -> serde_json::Value {
     answered(a, &p.owner, "WorkerService/GetWorker", &body)["worker"].clone()
 }
 
-/// Makes the examples of [`table`] a dataset: its id.
+/// Makes the examples of [`buyers_table`] a dataset: its id.
 fn buyers(a: SocketAddr, p: &People) -> String {
     let body = serde_json::json!({
         "name": "Buyers",
         "kind": "DATASET_KIND_TABLE",
-        "csv": base64(table().as_bytes()),
+        "csv": base64(buyers_table().as_bytes()),
         "target": "bought",
     });
     let made = answered(
@@ -433,12 +436,13 @@ fn taught(
     a: SocketAddr,
     p: &People,
     dataset: &str,
+    architecture: &str,
     worker_id: &str,
     workers: i32,
 ) -> serde_json::Value {
     let body = serde_json::json!({
         "name": "Buyers",
-        "architecture": "table-mlp",
+        "architecture": architecture,
         "datasetId": dataset,
         "settings": { "epochs": 2, "batchSize": 16, "learningRate": 0.01, "holdOut": 0.2, "workers": workers },
         "workerId": worker_id,
@@ -486,10 +490,10 @@ fn this_program_works_for_a_go_server() {
 
     // A run started at the Go server is taught here.
     let examples = buyers(a, &p);
-    let done = taught(a, &p, &examples, &id, 1);
+    let done = taught(a, &p, &examples, "table-mlp", &id, 1);
     assert_eq!(done["worker"], "Rust");
     let asked = first.taught.lock().unwrap().remove(0);
-    assert_eq!(asked.csv, table().as_bytes());
+    assert_eq!(asked.csv, buyers_table().as_bytes());
     assert_eq!((asked.target.as_str(), asked.columns.len()), ("bought", 2));
     assert_eq!(asked.settings.unwrap().epochs, 2);
 
@@ -512,7 +516,7 @@ fn this_program_works_for_a_go_server() {
     let second = crew();
     let helper = Machine::start(&address, &token, &second);
     until("the second worker", || online(&other));
-    let done = taught(a, &p, &examples, "", 2);
+    let done = taught(a, &p, &examples, "table-mlp", "", 2);
     let both = done["worker"].as_str().unwrap();
     assert!(both.contains("Rust too") && both.len() > 8, "{both}");
     for crew in [&first, &second] {
@@ -546,6 +550,28 @@ fn this_program_works_for_a_go_server() {
     until("the model to be let go", || !first.holds(&model));
     drop(machine);
     until("the worker's leave", || !online(&id));
+
+    // One that does the real work teaches models the Go server takes, and
+    // answers with them.
+    let (id, token) = register(a, &p.owner, "Rust at work");
+    let own = folder("builtin");
+    let real = Arc::new(Builtin::new(&own, Guard::default()));
+    let machine = Machine::start(&address, &token, &real);
+    until("the working one", || online(&id));
+    for architecture in ["table-mlp", "table-linear", "table-forest"] {
+        let done = taught(a, &p, &examples, architecture, &id, 1);
+        assert_eq!(done["worker"], "Rust at work");
+        let model = done["modelId"].as_str().unwrap();
+        let buys = |age| {
+            let body =
+                format!(r#"{{"modelId":"{model}","fields":{{"age":"{age}","height":"170"}}}}"#);
+            let said = answered(a, &p.owner, "PredictService/Predict", &body);
+            said["guesses"][0]["label"].as_str().unwrap().to_owned()
+        };
+        assert_eq!((buys(58), buys(22)), ("yes".into(), "no".into()));
+    }
+    drop(machine);
+    std::fs::remove_dir_all(own).unwrap();
     drop_outside(&url);
 }
 

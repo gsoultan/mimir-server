@@ -25,6 +25,7 @@ mimir-data.workspace = true
 mimir-arch.workspace = true
 mimir-runtime.workspace = true
 mimir-cluster.workspace = true
+mimir-training = { path = "../mimir-training" }
 mimir-api = { path = "../mimir-api" }
 kakarot.workspace = true
 sha2.workspace = true

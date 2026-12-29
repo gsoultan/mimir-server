@@ -20,6 +20,8 @@
 //! has to have them all: while the Go server is behind this one, it does,
 //! and none of this is served here.
 
+pub mod builtin;
+pub mod digits;
 pub mod gpu;
 pub mod link;
 pub mod program;
@@ -28,6 +30,8 @@ pub mod remote;
 pub mod role;
 pub mod service;
 pub mod store;
+pub mod tasks;
+pub mod teachers;
 pub mod warm;
 
 use std::fmt;
