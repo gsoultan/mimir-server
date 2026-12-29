@@ -17,7 +17,7 @@ kinetio-http = "0.2.5"
 kinetio-http-build = "0.2.5"
 # Every database call and migration goes through stormbreaker, which runs on
 # dbio's PostgreSQL driver.
-stormbreaker = { version = "0.1.0", default-features = false, features = ["postgres", "kinetio"] }
+stormbreaker = { version = "0.2.0", default-features = false, features = ["postgres", "kinetio"] }
 # The service layers: beerus, the Rust port of kakarot (crate `kakarot`).
 kakarot = { git = "https://github.com/gsoultan/beerus", rev = "d0edb20a33673b408142d32a5fdfb03d067e64a8" }
 # Token hashes, as the Go server makes them.

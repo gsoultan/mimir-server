@@ -58,8 +58,8 @@ serde = { version = "1", features = ["derive"] }
 # Query plans and tips are read with patterns.
 regex = "1"
 # Saved connections reach outside databases through dbio's drivers.
-dbio-postgres = { version = "0.1.1", features = ["kinetio", "tls"] }
-dbio-mysql = { version = "0.1.1", features = ["kinetio", "tls"] }
+dbio-postgres = { version = "0.2.0", features = ["kinetio", "tls"] }
+dbio-mysql = { version = "0.2.0", features = ["kinetio", "tls"] }
 
 # What kinetio-http's TLS stands on: a certificate's fingerprint and trust,
 # the console's own certificate, and the signatures of sign-in providers.

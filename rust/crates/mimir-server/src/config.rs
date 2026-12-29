@@ -427,6 +427,7 @@ fn declare(env: &Env<impl Fn(&str) -> Option<String>>) -> Flags {
     f.bool("bf16", env.bool("MIMIR_BF16", false), "console and worker: train and run models with bfloat16 matrix products on CPUs with Intel AMX (Xeon from Sapphire Rapids on), about 1.6 times faster training of deep table models for a tenth of a point of accuracy or less; elsewhere it changes nothing ($MIMIR_BF16)");
     f.string("trusted-model-keys", env.text("MIMIR_TRUSTED_MODEL_KEYS"), "console: file of the public keys whose signed .mim files uploads may be, as mim-sign -keygen writes them (PEM, or one base64 key per line); a signed file by any other key, or one changed since it was signed, is refused ($MIMIR_TRUSTED_MODEL_KEYS)");
     f.bool("require-signed-models", env.bool("MIMIR_REQUIRE_SIGNED_MODELS", false), "console: refuse every uploaded model that isn't a .mim file signed by one of -trusted-model-keys ($MIMIR_REQUIRE_SIGNED_MODELS)");
+    f.bool("version", false, "say which version this is, and stop");
     f.string("web-dir", env.or("MIMIR_WEB_DIR", ""), "a folder with the built web app to serve instead of the one inside the server ($MIMIR_WEB_DIR)");
     f
 }
@@ -651,7 +652,7 @@ mod tests {
 
     /// Everything a server may have been started with is taken.
     #[test]
-    fn every_go_flag() {
+    fn every_flag() {
         let cfg = read(&[
             "-addr",
             ":1",
@@ -781,7 +782,7 @@ mod tests {
     }
 
     #[test]
-    fn what_go_refuses() {
+    fn what_is_refused() {
         for (list, env, want) in [
             (&["--nope"][..], &[][..], "flag provided but not defined: -nope"),
             (&["--addr"], &[], "flag needs an argument: -addr"),

@@ -51,6 +51,13 @@ pub fn started() -> DateTime<Utc> {
     *STARTED.get_or_init(Utc::now)
 }
 
+/// Whether `args` only ask which version this is.
+#[must_use]
+pub fn version_asked(args: &[String]) -> bool {
+    args.first().is_some_and(|a| a == "version")
+        || args.iter().any(|a| a == "-version" || a == "--version")
+}
+
 /// Adds the call to `settings`.
 pub(super) fn serve(
     s: &Rc<Settings>,

@@ -112,7 +112,9 @@ jobs:
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
       - name: Build
         working-directory: rust
-        run: cargo ${{ matrix.zig && 'zigbuild' || 'build' }} --release --locked --target ${{ matrix.zig || matrix.target }} -p mimir-server -p mimir-one
+        run: |
+          export MIMIR_COMMIT=$(git rev-parse HEAD) MIMIR_COMMIT_TIME=$(git show -s --format=%cI HEAD)
+          cargo ${{ matrix.zig && 'zigbuild' || 'build' }} --release --locked --target ${{ matrix.zig || matrix.target }} -p mimir-server -p mimir-one
       - name: Collect
         run: |
           name=${{ matrix.name }} ext=
