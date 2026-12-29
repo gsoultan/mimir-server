@@ -24,7 +24,7 @@ use mimir_visits::plan::{
 
 use super::making::{told, Halt, Making, Progress, Ready};
 use super::partners::Fallback;
-use super::reading::{all_utf8, write_csv, Fetch, NOT_UTF8};
+use super::reading::{write_csv, Fetch};
 use super::records::capital;
 use super::service::Visits;
 use super::{forecast, plan_store, store};
@@ -254,9 +254,6 @@ impl Visits {
             self.plan_query(plan, "customers", &plan.customers_query, MAX_CUSTOMERS + 1)
                 .await?
         };
-        if !all_utf8([&customers[..]]) {
-            return Err(Halt::Failed(NOT_UTF8.into()));
-        }
         if !settings.salespeople.is_empty() {
             return Ok((customers, settings.salespeople.clone()));
         }
@@ -278,9 +275,6 @@ impl Visits {
             )
             .await?
         };
-        if !all_utf8([&table[..]]) {
-            return Err(Halt::Failed(NOT_UTF8.into()));
-        }
         let people = files::work(table.len(), move || read_salespeople(&table)).await?;
         Ok((customers, people))
     }

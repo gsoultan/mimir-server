@@ -18,7 +18,7 @@ use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use serde_json::Value;
 
-use super::forecast::{self, History, GO_PANICS, MAX_PROMOS};
+use super::forecast::{self, History, MAX_PROMOS};
 use super::history::{self, Spec};
 use super::partners::Fallback;
 use super::records::{self, capital, PLAINLY};
@@ -31,7 +31,6 @@ use crate::connections::store as saved;
 use crate::connections::{conns, fetch, own, source};
 use crate::datasets::tidy;
 use crate::files;
-use crate::front::pass_to_go;
 use crate::settings::daysoff::{self, DayOff, MAX_DAYS_OFF};
 use crate::settings::{CompanyDaysOff, DAYS_OFF_QUERY, DAYS_OFF_UPLOAD, KEY_COMPANY_DAYS_OFF};
 
@@ -104,14 +103,22 @@ pub(super) fn look_of(fc: &tables::VisitForecast) -> forecast::Look {
     }
 }
 
-/// Whether every table given is UTF-8, as this server reads tables. Go
-/// reads the others byte by byte, and fails to send what holds them.
-pub(super) fn all_utf8<'a>(tables: impl IntoIterator<Item = &'a [u8]>) -> bool {
-    tables.into_iter().all(|b| std::str::from_utf8(b).is_ok())
+impl Visits {
+    /// Leaves tables that aren't UTF-8 to the Go server where there is one,
+    /// which reads them byte by byte. On its own, this server reads them
+    /// with the letters it can't read replaced, as it reads any table.
+    pub(super) fn check_letters<'a>(
+        &self,
+        to: Fallback<'_>,
+        tables: impl IntoIterator<Item = &'a [u8]>,
+    ) -> Result<()> {
+        let mut tables = tables.into_iter();
+        if self.partners.is_some() || tables.all(|b| std::str::from_utf8(b).is_ok()) {
+            return Ok(());
+        }
+        Err(to.pass("A table that isn't UTF-8 is read by the Go server."))
+    }
 }
-
-/// The answer for tables that aren't UTF-8: the Go server's.
-pub(super) const NOT_UTF8: &str = "A table that isn't UTF-8 is read by the Go server.";
 
 /// Go's `historyTableProto`.
 fn table_proto(columns: Vec<String>, rows: Vec<Vec<String>>) -> pb::HistoryTable {
@@ -171,12 +178,8 @@ pub(super) struct Given {
 }
 
 impl Given {
-    fn all(&self) -> [&[u8]; 4] {
+    pub fn all(&self) -> [&[u8]; 4] {
         [&self.orders, &self.visits, &self.promos, &self.days_off]
-    }
-
-    pub fn is_utf8(&self) -> bool {
-        all_utf8(self.all())
     }
 
     pub fn len(&self) -> usize {
@@ -403,18 +406,13 @@ impl Visits {
         sampled: Option<forecast::Sampled>,
         asked: bool,
     ) -> Result<std::result::Result<History, String>> {
-        if !given.is_utf8() {
-            return Err(to.pass(NOT_UTF8));
-        }
+        self.check_letters(to, given.all())?;
         let (tables, months) = (given.clone(), fc.history_months);
         let read = files::work(given.len(), move || {
             read_forecast(&tables.orders, &tables.visits, &tables.promos, months)
         });
         let mut h = match read.await {
             Ok(h) => h,
-            Err(e) if e == GO_PANICS => {
-                return Err(to.pass("An amount the Go server reads its own way."))
-            }
             Err(e) => return Ok(Err(capital(&e) + ".")),
         };
         h.look = look_of(fc);
@@ -499,9 +497,7 @@ impl Visits {
         req: pb::PeekHistoryRequest,
     ) -> Result<pb::PeekHistoryResponse> {
         let p = caller(&ctx)?;
-        if !all_utf8(req.csvs.iter().map(Vec::as_slice)) {
-            return Err(pass_to_go(&ctx, NOT_UTF8));
-        }
+        self.check_letters(Fallback::Go(&ctx), req.csvs.iter().map(Vec::as_slice))?;
         let n = req.csvs.len().max(req.queries.len());
         if n == 0 || n > MAX_LOGS + 1 {
             return Err(invalid(format!(
@@ -579,14 +575,8 @@ impl Visits {
         req: pb::CheckHistoryRequest,
     ) -> Result<pb::CheckHistoryResponse> {
         let p = caller(&ctx)?;
-        if !all_utf8(
-            req.log_csvs
-                .iter()
-                .map(Vec::as_slice)
-                .chain([&req.details_csv[..]]),
-        ) {
-            return Err(pass_to_go(&ctx, NOT_UTF8));
-        }
+        let logs = req.log_csvs.iter().map(Vec::as_slice);
+        self.check_letters(Fallback::Go(&ctx), logs.chain([&req.details_csv[..]]))?;
         let spec = spec_of(req.spec.as_ref())?;
         let months = i64::from(req.history_months);
         check_history_months(months)?;

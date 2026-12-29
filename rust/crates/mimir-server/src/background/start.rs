@@ -81,8 +81,7 @@ impl Loops {
         all.own("scorings", shared, scorings::runner::serve)?;
         all.own("solutions", shared, solutions::runner::serve)?;
         all.own("visit plans", shared, visits::planner::serve)?;
-        // The other runners go here, a line each: visit plans and
-        // documents.
+        // The other runners go here, a line each: documents.
         Ok(all)
     }
 

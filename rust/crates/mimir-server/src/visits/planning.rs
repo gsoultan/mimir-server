@@ -29,7 +29,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use super::making::{ranker, reader, Halt, Making, Progress, Ready};
 use super::offers::{MAX_KM, SCOPE_BRANCH, SCOPE_NEAR};
 use super::partners::Fallback;
-use super::reading::{all_utf8, only_admins, write_csv, MAX_CSV_BYTES, NOT_UTF8};
+use super::reading::{only_admins, write_csv, MAX_CSV_BYTES};
 use super::records::capital;
 use super::service::{
     caller, i32_of, invalid, person_plan_proto, plan_proto, plan_repeat, schedule_json, Visits,
@@ -40,7 +40,6 @@ use crate::accounts::store::new_id;
 use crate::auth::{failed_precondition, internal, Principal, DATABASE_QUERY};
 use crate::datasets::fixes;
 use crate::files;
-use crate::front::pass_to_go;
 use crate::scorings::models;
 use crate::settings::daysoff::MAX_DAYS_OFF;
 use crate::solutions;
@@ -348,10 +347,7 @@ impl Visits {
                 "{n} customers; at most {most} can be planned here."
             )));
         }
-        if !all_utf8([&src.making.customers[..]]) {
-            return Err(pass_to_go(ctx, NOT_UTF8));
-        }
-        Ok(())
+        self.check_letters(Fallback::Go(ctx), [&src.making.customers[..]])
     }
 
     /// How many rows a table has under its header.
@@ -404,9 +400,7 @@ impl Visits {
                 }
                 rows
             };
-            if !all_utf8([&table[..]]) {
-                return Err(pass_to_go(ctx, NOT_UTF8));
-            }
+            self.check_letters(Fallback::Go(ctx), [&table[..]])?;
             let (people, table) =
                 files::work(table.len(), move || (read_salespeople(&table), table)).await;
             src.making.salespeople = people.map_err(invalid)?;
@@ -501,9 +495,7 @@ impl Visits {
     ) -> Result<()> {
         let from = msg.days_off_from.trim();
         let list = |b: &[u8]| {
-            if !all_utf8([b]) {
-                return Err(pass_to_go(ctx, NOT_UTF8));
-            }
+            self.check_letters(Fallback::Go(ctx), [b])?;
             forecast::read_days_off(b).map_err(|e| invalid(capital(&e) + "."))
         };
         making.days_off = match from {

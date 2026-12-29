@@ -869,8 +869,7 @@ fn forecasts_are_settled_shown_and_deleted_as_go_does() {
     let (_, b) = repeat(&db_fc.id, 0);
     assert_eq!(b["forecast"]["nextRunTime"], Value::Null);
 
-    // Deleting: one with models goes to the Go server, which also drops
-    // them; one without is deleted here, with its files.
+    // Deleting takes a forecast's models and files with it.
     let delete = |id_: &str| {
         let (status, body) = call(
             a,
@@ -881,13 +880,7 @@ fn forecasts_are_settled_shown_and_deleted_as_go_does() {
         (status, get(&body))
     };
     let (status, b) = delete(&taught.id);
-    assert_eq!(
-        (status, b["message"].as_str()),
-        (
-            StatusCode::BAD_REQUEST,
-            Some("Deleting a forecast with models isn't served here yet.")
-        )
-    );
+    assert_eq!(status, StatusCode::OK, "{b}");
     let dir = test_data().join("visit_forecasts");
     std::fs::create_dir_all(&dir).unwrap();
     for f in ["orders", "log-2"] {
@@ -917,6 +910,11 @@ fn forecasts_are_settled_shown_and_deleted_as_go_does() {
                 "visit_forecast.repeat".into(),
                 "From the database".into(),
                 "taught only when asked".into()
+            ),
+            (
+                "visit_forecast.deleted".into(),
+                "Taught".into(),
+                String::new()
             ),
             (
                 "visit_forecast.deleted".into(),

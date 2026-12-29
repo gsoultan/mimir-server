@@ -16,6 +16,7 @@
     clippy::panic
 )]
 
+pub mod asked;
 pub mod taught;
 
 pub use std::net::SocketAddr;

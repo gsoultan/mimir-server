@@ -24,7 +24,6 @@ use super::forecast_store::{self, Started};
 use super::history::Spec;
 use super::partners::Fallback;
 use super::planner::SERVER;
-use super::reading::{all_utf8, NOT_UTF8};
 use super::records::{self, capital};
 use super::sampling::{queries, Queried, Source};
 use super::service::{caller, from_history, needs, Visits};
@@ -455,9 +454,7 @@ impl Visits {
             Ok(r) => r,
             Err(why) => return Ok(Err(why)),
         };
-        if !all_utf8(logs.iter().map(Vec::as_slice).chain([&details[..]])) {
-            return Err(to.pass(NOT_UTF8));
-        }
+        self.check_letters(to, logs.iter().map(Vec::as_slice).chain([&details[..]]))?;
         spec.months = fc.history_months;
         let today = example::today();
         let size = logs.iter().map(Vec::len).sum::<usize>() + details.len();

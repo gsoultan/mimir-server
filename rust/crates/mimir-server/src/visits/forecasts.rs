@@ -25,8 +25,7 @@ use super::forecast_store::{self, blank, Upload};
 use super::history::Spec;
 use super::partners::{Fallback, Partners};
 use super::reading::{
-    all_utf8, check_history_months, look_of, only_admins, spec_of, too_big, write_csv, Given,
-    MAX_CSV_BYTES, NOT_UTF8,
+    check_history_months, look_of, only_admins, spec_of, too_big, write_csv, Given, MAX_CSV_BYTES,
 };
 use super::records::{self, capital};
 use super::sampling::Source;
@@ -388,9 +387,7 @@ impl Visits {
             std::mem::take(&mut req.log_csvs),
             std::mem::take(&mut req.details_csv),
         );
-        if !all_utf8(logs.iter().map(Vec::as_slice).chain([&details[..]])) {
-            return Err(to.pass(NOT_UTF8));
-        }
+        self.check_letters(to, logs.iter().map(Vec::as_slice).chain([&details[..]]))?;
         let spec = spec_of(req.history.as_ref())?;
         let first = spec.logs.first().cloned().unwrap_or_default();
         let named = match first.name.as_str() {
@@ -504,9 +501,7 @@ impl Visits {
             days_off: req.days_off_csv,
         };
         let to = Fallback::Go(&ctx);
-        if !given.is_utf8() {
-            return Err(to.pass(NOT_UTF8));
-        }
+        self.check_letters(to, given.all())?;
         if !given.promos.is_empty() {
             forecast::read_promos(&given.promos)
                 .map_err(|e| invalid(format!("{}.", capital(&e))))?;

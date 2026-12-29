@@ -284,12 +284,9 @@ fn amount_text(s: &str) -> String {
         .collect()
 }
 
-/// Go's `parseAmount` slices a lone "(" out of range and the Go server's
-/// request dies with it: a table with such an amount is left to it.
-pub const GO_PANICS: &str = "\u{0}an amount Go can't read";
-
 /// Go's `parseAmount`: 1234.5, 1,234.50, 1.234,50 or 1.234.567, with a
-/// currency sign or code, and (12.00) for a negative one.
+/// currency sign or code, and (12.00) for a negative one. A lone "(", which
+/// ended the request in Go, is no number like any other text.
 pub fn parse_amount(s: &str) -> Option<f64> {
     let mut s = amount_text(s);
     let mut neg = false;
@@ -465,9 +462,6 @@ impl History {
             let day_cell = cell(row, cd);
             let amount_cell = cell(row, ca);
             let d = parse_day(day_cell);
-            if amount_text(amount_cell) == "(" {
-                return Err(GO_PANICS.into());
-            }
             let a = parse_amount(amount_cell);
             if id.is_empty() {
                 why.empty(&nc);
@@ -1355,8 +1349,9 @@ mod tests {
         assert_eq!(parse_amount("12,5"), Some(12.5));
         assert_eq!(parse_amount("1,234"), Some(1234.0));
         assert_eq!(parse_amount("$ -3"), Some(-3.0));
-        assert_eq!(parse_amount("abc"), None);
-        assert_eq!(parse_amount(""), None);
+        for none in ["abc", "", "(", " ( ", "()", "(-", "-"] {
+            assert_eq!(parse_amount(none), None, "{none:?}");
+        }
         assert_eq!(go_lower("İX"), "ix");
         assert!(equal_fold("Kelvin", "\u{212a}elvin"));
     }
