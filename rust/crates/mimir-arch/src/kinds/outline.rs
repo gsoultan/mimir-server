@@ -13,9 +13,9 @@ use ferrostat::random::Rng;
 use ferrostat::tensor::{Pool2d, Tape, Tensor, Var};
 use serde::{Deserialize, Serialize};
 
+use super::chain::{plain, Chain, Layout, Step, Window};
 use super::network::{photo_of, Net, Network};
 use super::scenes::{ask, teach, Batch, Boxed, Lessons, Scored, MASK_DOTS};
-use super::chain::{plain, Chain, Layout, Step, Window};
 use crate::error::{Error, Result};
 use crate::learner::{How, Learned, Learner, Watch};
 use crate::media::{SCENE_PIXELS, SCENE_SIZE};

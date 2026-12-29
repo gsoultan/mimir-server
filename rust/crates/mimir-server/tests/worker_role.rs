@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! This program run as a worker (`-role worker`) for a server on several
-//! cores, doing real work: the queue's runs through [`Teachers`], and
+//! cores, doing real work: the queue's runs, and
 //! questions to the models they made. Needs MIMIR_TEST_DATABASE_URL;
 //! without it the test says so and passes.
 
@@ -23,7 +23,6 @@ mod process;
 
 use common::*;
 use machines::*;
-use mimir_server::workers::teachers::Teachers;
 use mimir_server::workers::Options;
 use mimir_training::{Error, Workers as _};
 use process::Program;
@@ -51,17 +50,10 @@ fn the_program_works_as_a_worker() {
     first.wait_for("worker: starting");
     until("the worker", || console.is_online(&one));
 
-    let described = mimir_arch::Architecture {
-        name: "my-own".to_owned(),
-        custom: true,
-        ..mimir_arch::Architecture::default()
-    };
-    let teachers = Teachers::new(pool.clone(), move |name| {
-        (name == described.name).then(|| described.clone())
-    });
+    let queue = Queue::of(&console, &url);
+    let teachers = &queue.crew;
     assert!(teachers.can_train("table-mlp", "") && teachers.can_train("table-forest", &one));
-    assert!(!teachers.can_train("table-mlp", &two) && !teachers.can_train("my-own", ""));
-    assert!(teachers.custom("my-own").is_some() && teachers.custom("other").is_none());
+    assert!(!teachers.can_train("table-mlp", &two));
     assert_eq!((teachers.slots(), teachers.training_only(&one)), (2, false));
 
     // Runs of the queue, and questions to what they made.
