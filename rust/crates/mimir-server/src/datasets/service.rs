@@ -213,7 +213,7 @@ impl Datasets {
     }
 
     /// One of the caller's team's datasets, or "No such dataset.".
-    pub(super) async fn owned(
+    pub(crate) async fn owned(
         &self,
         db: &AsyncPgDb,
         p: &Principal,
