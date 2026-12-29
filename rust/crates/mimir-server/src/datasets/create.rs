@@ -360,7 +360,7 @@ impl Datasets {
                     template: tpl,
                     ..Upload::default()
                 };
-                let (file, nd, c) = upload.tidied().await?.read().await?;
+                let (file, nd, c) = upload.taken().await?;
                 describe(&mut d, &nd);
                 check = Some(c);
                 Some(file)
@@ -404,7 +404,7 @@ impl Datasets {
 
     /// Go's `store.CreateDataset`: d stored with a new id, its file first,
     /// and the connection string its rows are read from sealed for it.
-    pub(super) async fn insert(
+    pub(crate) async fn insert(
         &self,
         db: &AsyncPgDb,
         d: &mut tables::Dataset,

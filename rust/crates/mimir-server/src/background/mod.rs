@@ -31,6 +31,8 @@ use kinetio::future::{select, Either};
 use kinetio::sync::CancellationToken;
 use kinetio::JoinHandle;
 
+use crate::log;
+
 /// How long a loop that broke waits before it starts again.
 const RESTART: Duration = Duration::from_secs(1);
 
@@ -236,7 +238,10 @@ pub async fn run<T: 'static>(what: &str, work: impl Future<Output = T> + 'static
             None
         }
         Err(e) => {
-            eprintln!("{what}: {e}");
+            log::error(
+                "a loop ended",
+                &[("in", what.into()), ("error", e.to_string().into())],
+            );
             None
         }
     }
@@ -263,7 +268,7 @@ pub async fn caught<T>(what: &str, work: impl Future<Output = T>) -> Option<T> {
 /// Counts and logs a panic that was caught.
 fn broke(what: &str, panic: &(dyn Any + Send)) {
     PANICS.fetch_add(1, Ordering::Relaxed);
-    crate::log::error(
+    log::error(
         "panic recovered; the process carries on",
         &[("in", what.into()), ("panic", message(panic).into())],
     );
@@ -343,7 +348,7 @@ impl Background {
             let mut task = Held(task);
             let rest = end.saturating_duration_since(Instant::now());
             if kinetio::time::timeout(rest, &mut task.0).await.is_err() {
-                eprintln!("{what}: still busy, dropped");
+                log::warn("shutdown: still busy, dropped", &[("in", what.into())]);
             }
         }
     }

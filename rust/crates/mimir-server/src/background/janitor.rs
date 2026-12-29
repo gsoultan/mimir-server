@@ -16,6 +16,7 @@ use stormbreaker::prelude::*;
 
 use super::{Every, Stop};
 use crate::db::Database;
+use crate::log;
 use crate::settings::{store, Retention, DEFAULT_RETENTION, KEY_RETENTION};
 use crate::webhooks::store::PENDING;
 
@@ -40,8 +41,8 @@ pub async fn run(db: Database, log: Database, stop: Stop) {
     let mut every = Every::new(Duration::from_secs(60 * 60));
     loop {
         match stop.or(tidy(&db, &log)).await {
-            Some(Ok(rows)) => eprintln!("janitor: trimmed {rows} rows"),
-            Some(Err(e)) => eprintln!("janitor: trim: {e}"),
+            Some(Ok(rows)) => log::info("janitor: trimmed", &[("rows", rows.into())]),
+            Some(Err(e)) => log::error("janitor: trim", &[("error", e.to_string().into())]),
             None => return,
         }
         if !every.beat(&stop).await {

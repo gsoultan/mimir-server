@@ -120,7 +120,7 @@ impl Reply {
             Ok(()) => to.finish(None),
             // The caller went away.
             Err(None) => {}
-            Err(Some(why)) => eprintln!("mimir-server-rs: {log}: {why}"),
+            Err(Some(why)) => crate::log::warn(log, &[("error", why.into())]),
         }
     }
 }

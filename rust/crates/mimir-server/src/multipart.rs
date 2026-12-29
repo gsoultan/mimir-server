@@ -67,26 +67,47 @@ fn find(b: &[u8], what: &[u8], from: usize) -> Option<usize> {
         .map(|at| from + at)
 }
 
-/// The parts of a form held whole, one at a time.
+/// Whether a content type is a form's.
+pub fn is_form(content_type: &str) -> bool {
+    let kind = content_type.split(';').next().unwrap_or_default();
+    kind.trim().eq_ignore_ascii_case("multipart/form-data")
+}
+
+/// Whether a form's content type says what comes between its fields.
+pub fn has_boundary(content_type: &str) -> bool {
+    boundary(content_type).is_some()
+}
+
+/// A field of a form.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub name: String,
+    /// The last part of the file's path, for one that is a file.
+    pub file_name: Option<String>,
+    /// Where in the body its content is.
+    pub content: Range<usize>,
+}
+
+/// The parts of a form, as they are found.
 struct Parts<'a> {
     body: &'a [u8],
-    /// What stands before a part and after the last.
+    /// What comes before each part, and after the last one.
     before: String,
-    /// The end of the boundary before the next part.
     at: usize,
 }
 
-/// One field or file sent in a form.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Part {
-    name: String,
-    /// The name of a file; none for a field.
-    file: Option<String>,
-    /// Where in the body it is.
-    at: Range<usize>,
+/// What comes next in a form.
+enum Next {
+    Part {
+        headers: String,
+        content: Range<usize>,
+    },
+    End,
 }
 
 impl<'a> Parts<'a> {
+    /// The parts of `body`, a form of this content type; none when it is
+    /// no form or holds no part.
     fn of(content_type: &str, body: &'a [u8]) -> Option<Parts<'a>> {
         let line = format!("--{}", boundary(content_type)?);
         let before = format!("\r\n{line}");
@@ -98,13 +119,12 @@ impl<'a> Parts<'a> {
         Some(Parts { body, before, at })
     }
 
-    /// The next part, `Some(None)` after the last one, or `None` for a form
-    /// that is broken off.
-    fn next(&mut self) -> Option<Option<Part>> {
+    /// The next part, or the end; none when the form stops short of it.
+    fn next(&mut self) -> Option<Next> {
         let (body, at) = (self.body, self.at);
         // "--" after the last one.
         if body.get(at..at + 2)? == b"--" {
-            return Some(None);
+            return Some(Next::End);
         }
         let head = find(body, b"\r\n", at)? + 2;
         let from = if body.get(head..head + 2)? == b"\r\n" {
@@ -113,12 +133,11 @@ impl<'a> Parts<'a> {
             find(body, b"\r\n\r\n", head)? + 2
         };
         let to = find(body, self.before.as_bytes(), from)?;
-        let about = String::from_utf8_lossy(body.get(head..from)?);
-        let (name, file) = named(&about).unwrap_or_default();
+        let headers = String::from_utf8_lossy(body.get(head..from)?).into_owned();
         self.at = to + self.before.len();
         // A part with nothing in it ends where it begins.
-        let at = (from + 2).min(to)..to;
-        Some(Some(Part { name, file, at }))
+        let content = (from + 2).min(to)..to;
+        Some(Next::Part { headers, content })
     }
 }
 
@@ -126,55 +145,78 @@ impl<'a> Parts<'a> {
 /// field `name` is; none when there is no such file.
 pub fn file(content_type: &str, body: &[u8], name: &str) -> Option<Range<usize>> {
     let mut parts = Parts::of(content_type, body)?;
-    while let Some(part) = parts.next()? {
-        if part.name == name && part.file.is_some() {
-            return Some(part.at);
+    while let Next::Part { headers, content } = parts.next()? {
+        let file = |f: Option<String>| f.is_some_and(|f| !f.is_empty());
+        if disposition(&headers).is_some_and(|(n, f)| n == name && file(f)) {
+            return Some(content);
         }
     }
     None
 }
 
-/// What was sent in a form.
+/// Every field of `body`, a form of this content type, in order; none when
+/// it is no form, stops before its end or has too many.
+pub fn parts(content_type: &str, body: &[u8]) -> Option<Vec<Part>> {
+    let mut parts = Parts::of(content_type, body)?;
+    let mut out = Vec::new();
+    while let Next::Part { headers, content } = parts.next()? {
+        let Some((name, file)) = disposition(&headers) else {
+            continue;
+        };
+        if out.len() == MAX_PARTS {
+            return None;
+        }
+        // Some browsers send the whole path; only its end is a name.
+        let last = |f: String| f.rsplit('/').next().unwrap_or_default().to_owned();
+        out.push(Part {
+            name,
+            file_name: file.map(last),
+            content,
+        });
+    }
+    Some(out)
+}
+
+/// What was sent in a form, by name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Form(Vec<Part>);
 
 /// Reads the form in `body`; none when it isn't one, or is broken off.
 pub fn form(content_type: &str, body: &[u8]) -> Option<Form> {
-    let mut parts = Parts::of(content_type, body)?;
-    let mut all = Vec::new();
-    while let Some(part) = parts.next()? {
-        if all.len() == MAX_PARTS {
-            return None;
-        }
-        all.push(part);
-    }
-    Some(Form(all))
+    parts(content_type, body).map(Form)
 }
 
 impl Form {
     /// Where the first field of this name is.
     pub fn text(&self, name: &str) -> Option<Range<usize>> {
-        let mut fields = self.0.iter().filter(|p| p.file.is_none());
-        fields.find(|p| p.name == name).map(|p| p.at.clone())
+        let mut fields = self.0.iter().filter(|p| p.named().is_none());
+        fields.find(|p| p.name == name).map(|p| p.content.clone())
     }
 
     /// The name of the first file sent as the field `name`, and where it is.
     pub fn file(&self, name: &str) -> Option<(&str, Range<usize>)> {
         let mut sent = self.0.iter().filter(|p| p.name == name);
-        sent.find_map(|p| Some((p.file.as_deref()?, p.at.clone())))
+        sent.find_map(|p| Some((p.named()?, p.content.clone())))
     }
 }
 
-/// The names a part's headers give it: its field's and its file's.
-fn named(headers: &str) -> Option<(String, Option<String>)> {
+impl Part {
+    /// The name of the file it is, if it is one.
+    fn named(&self) -> Option<&str> {
+        self.file_name.as_deref().filter(|name| !name.is_empty())
+    }
+}
+
+/// The names a part's headers give it: the field's, and the file's when it
+/// is one.
+fn disposition(headers: &str) -> Option<(String, Option<String>)> {
     let mut lines = headers.lines().filter_map(|l| l.split_once(':'));
     let said = lines.find(|(k, _)| k.trim().eq_ignore_ascii_case("content-disposition"));
     let (kind, params) = said?.1.split_once(';')?;
     if !kind.trim().eq_ignore_ascii_case("form-data") {
         return None;
     }
-    let file = param(params, "filename").filter(|f| !f.is_empty());
-    Some((param(params, "name")?, file))
+    Some((param(params, "name")?, param(params, "filename")))
 }
 
 #[cfg(test)]
@@ -228,6 +270,29 @@ mod tests {
             assert_eq!(sent(&whole[..end]), None, "{end}");
         }
         assert_eq!(sent("--xYz\r\n\r\n--xYz--"), None);
+    }
+
+    #[test]
+    fn every_field_is_given_in_order() {
+        let body = "--xYz\r\nContent-Disposition: form-data; name=\"use\"\r\n\r\nadd\r\n\
+            --xYz\r\nContent-Type: text/plain\r\n\r\nno name\r\n\
+            --xYz\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a/b.csv\"\r\n\r\n\r\n--xYz--";
+        let got = parts(FORM, body.as_bytes()).unwrap();
+        let got: Vec<_> = got
+            .iter()
+            .map(|p| {
+                (
+                    p.name.as_str(),
+                    p.file_name.as_deref(),
+                    &body[p.content.clone()],
+                )
+            })
+            .collect();
+        assert_eq!(got, [("use", None, "add"), ("file", Some("b.csv"), "")]);
+        for end in 0..body.len() - 2 {
+            assert!(parts(FORM, &body.as_bytes()[..end]).is_none(), "{end}");
+        }
+        assert!(is_form("Multipart/form-data ; boundary=x") && !is_form("text/csv"));
     }
 
     #[test]
