@@ -7,10 +7,11 @@
 //! Webhooks: internal/webhook's rules and internal/api's webhooks.go.
 //!
 //! Events go into the outbox (the `deliveries` table) as the Go server
-//! writes them. The Go server's dispatcher sends what is due, so until the
-//! switch an event queued here goes out within its five-second look at the
-//! outbox, signed and retried as any other.
+//! writes them. Until the switch the Go server's dispatcher sends what is
+//! due, so an event queued here goes out within its five-second look at the
+//! outbox, signed and retried as any other; [`dispatch`] takes over then.
 
+pub mod dispatch;
 pub mod service;
 pub mod store;
 

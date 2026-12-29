@@ -221,7 +221,7 @@ impl Storage {
     }
 }
 
-fn storage(kind: &str, s: &Settings, secret: &str) -> Storage {
+pub fn storage(kind: &str, s: &Settings, secret: &str) -> Storage {
     Storage {
         provider: kind.to_owned(),
         endpoint: s.endpoint.clone(),
@@ -367,7 +367,7 @@ fn api(s: &Settings, secret: &str) -> Api {
 
 /// `dbsource.APIConn.Check` for a connection's fields. The error is the
 /// text after `dbsource: bad query: `.
-fn check_api(s: &Settings, secret: &str) -> Result<(), String> {
+pub(super) fn check_api(s: &Settings, secret: &str) -> Result<(), String> {
     let ok = match gourl::parse(s.address.trim()) {
         Ok(u) => {
             if (u.scheme == "https" || u.scheme == "http") && !u.host.is_empty() {

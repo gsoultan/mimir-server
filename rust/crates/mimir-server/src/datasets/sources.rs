@@ -31,7 +31,7 @@ use crate::text::go_quote;
 pub const MAX_ROWS: usize = 1_000_000;
 
 /// Go's `dbsource.Timeout`: how long a query to learn from may take.
-const QUERY_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+pub(super) const QUERY_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 fn invalid(msg: impl Into<String>) -> Error {
     Error::new(Code::INVALID, msg)
@@ -226,8 +226,8 @@ impl Datasets {
     }
 
     /// Go's `fetchUpTo`: a query read for a dataset, up to `limit` rows,
-    /// never from the server's own database or files. PostgreSQL and
-    /// MySQL are read here; the rest by the Go server.
+    /// never from the server's own database or files. PostgreSQL, MySQL and
+    /// web APIs are read here; the rest by the Go server.
     pub(super) async fn fetch(
         &self,
         ctx: &Ctx,
@@ -237,12 +237,6 @@ impl Datasets {
     ) -> Result<fetch::Fetched> {
         let dsn = conn.dsn.trim();
         self.conns.check_source(&conn.driver, dsn)?;
-        if conn.driver != "postgres" && conn.driver != "mysql" {
-            return Err(pass_to_go(
-                ctx,
-                "Reading this kind of database isn't served here yet.",
-            ));
-        }
         let ours = self.db.url().and_then(own::OwnDatabase::new);
         match fetch::run(
             &conn.driver,

@@ -1,0 +1,476 @@
+{
+ "aligned": [
+  1991,
+  1251
+ ],
+ "cases": [
+  {
+   "case": {
+    "Name": "all",
+    "N": 900,
+    "Whos": 5,
+    "Dup": 100,
+    "Max": 2000,
+    "Memory": 0,
+    "Answer": "answer",
+    "Who": "",
+    "When": "",
+    "Newest": false
+   },
+   "hash": "d9310b34449ad353",
+   "report": {
+    "Method": "all",
+    "Seen": 900,
+    "Kept": 900,
+    "Limit": 2000,
+    "LimitBy": "training",
+    "Memory": 0,
+    "RowBytes": 361,
+    "Fits": 0,
+    "Max": 2000,
+    "Groups": 0,
+    "GroupsKept": 0,
+    "From": "",
+    "Copies": 9,
+    "IDColumn": "id",
+    "Capped": false,
+    "Threshold": 2,
+    "Answer": "answer",
+    "Who": "",
+    "When": "",
+    "Checks": null,
+    "Matches": false
+   }
+  },
+  {
+   "case": {
+    "Name": "random",
+    "N": 5000,
+    "Whos": 5,
+    "Dup": 0,
+    "Max": 1500,
+    "Memory": 0,
+    "Answer": "",
+    "Who": "",
+    "When": "",
+    "Newest": false
+   },
+   "hash": "2d070aa53d9da4b2",
+   "report": {
+    "Method": "random",
+    "Seen": 5000,
+    "Kept": 1500,
+    "Limit": 1500,
+    "LimitBy": "training",
+    "Memory": 0,
+    "RowBytes": 361,
+    "Fits": 0,
+    "Max": 1500,
+    "Groups": 0,
+    "GroupsKept": 0,
+    "From": "",
+    "Copies": 0,
+    "IDColumn": "id",
+    "Capped": false,
+    "Threshold": 2,
+    "Answer": "",
+    "Who": "",
+    "When": "",
+    "Checks": [
+     {
+      "Column": "id",
+      "Value": "",
+      "All": 2499.5,
+      "Kept": 2507.5093333333334,
+      "OK": true
+     },
+     {
+      "Column": "Customer",
+      "Value": "c1",
+      "All": 0.2074,
+      "Kept": 0.2,
+      "OK": true
+     },
+     {
+      "Column": "amount",
+      "Value": "",
+      "All": 247.89620200000064,
+      "Kept": 248.16883333333334,
+      "OK": true
+     },
+     {
+      "Column": "answer",
+      "Value": "no",
+      "All": 0.6998,
+      "Kept": 0.7,
+      "OK": true
+     }
+    ],
+    "Matches": true
+   }
+  },
+  {
+   "case": {
+    "Name": "random by a number",
+    "N": 5000,
+    "Whos": 5,
+    "Dup": 7,
+    "Max": 1500,
+    "Memory": 0,
+    "Answer": "AMOUNT",
+    "Who": "",
+    "When": "",
+    "Newest": false
+   },
+   "hash": "e3a574e1165bd7c9",
+   "report": {
+    "Method": "random",
+    "Seen": 5715,
+    "Kept": 1500,
+    "Limit": 1500,
+    "LimitBy": "training",
+    "Memory": 0,
+    "RowBytes": 361,
+    "Fits": 0,
+    "Max": 1500,
+    "Groups": 0,
+    "GroupsKept": 0,
+    "From": "",
+    "Copies": 0,
+    "IDColumn": "",
+    "Capped": false,
+    "Threshold": 2,
+    "Answer": "amount",
+    "Who": "",
+    "When": "",
+    "Checks": [
+     {
+      "Column": "Customer",
+      "Value": "c4",
+      "All": 0.20752405949256342,
+      "Kept": 0.224,
+      "OK": false
+     },
+     {
+      "Column": "id",
+      "Value": "",
+      "All": 2499.437445319335,
+      "Kept": 2493.2146666666667,
+      "OK": true
+     },
+     {
+      "Column": "answer",
+      "Value": "no",
+      "All": 0.7034120734908137,
+      "Kept": 0.6966666666666667,
+      "OK": true
+     }
+    ],
+    "Matches": false
+   }
+  },
+  {
+   "case": {
+    "Name": "stratified",
+    "N": 30000,
+    "Whos": 5,
+    "Dup": 11,
+    "Max": 4000,
+    "Memory": 0,
+    "Answer": "Answer",
+    "Who": "",
+    "When": "",
+    "Newest": false
+   },
+   "hash": "b6fefb94f571a01c",
+   "report": {
+    "Method": "stratified",
+    "Seen": 32728,
+    "Kept": 4000,
+    "Limit": 4000,
+    "LimitBy": "training",
+    "Memory": 0,
+    "RowBytes": 361,
+    "Fits": 0,
+    "Max": 4000,
+    "Groups": 0,
+    "GroupsKept": 0,
+    "From": "",
+    "Copies": 0,
+    "IDColumn": "",
+    "Capped": false,
+    "Threshold": 2,
+    "Answer": "answer",
+    "Who": "",
+    "When": "",
+    "Checks": [
+     {
+      "Column": "answer",
+      "Value": "no",
+      "All": 0.6957650941090198,
+      "Kept": 0.69575,
+      "OK": true
+     },
+     {
+      "Column": "answer",
+      "Value": "yes",
+      "All": 0.27291615741872405,
+      "Kept": 0.273,
+      "OK": true
+     },
+     {
+      "Column": "answer",
+      "Value": "rare",
+      "All": 0.03131874847225617,
+      "Kept": 0.03125,
+      "OK": true
+     },
+     {
+      "Column": "id",
+      "Value": "",
+      "All": 14999.41664629675,
+      "Kept": 14901.03075,
+      "OK": true
+     },
+     {
+      "Column": "Customer",
+      "Value": "c2",
+      "All": 0.20212050843314594,
+      "Kept": 0.1985,
+      "OK": true
+     },
+     {
+      "Column": "amount",
+      "Value": "",
+      "All": 249.836460523099,
+      "Kept": 248.69071999999926,
+      "OK": true
+     }
+    ],
+    "Matches": true
+   }
+  },
+  {
+   "case": {
+    "Name": "whole",
+    "N": 8000,
+    "Whos": 600,
+    "Dup": 0,
+    "Max": 2000,
+    "Memory": 0,
+    "Answer": "",
+    "Who": "customer",
+    "When": "day",
+    "Newest": false
+   },
+   "hash": "4dfe54fc0b2d2daa",
+   "report": {
+    "Method": "whole",
+    "Seen": 8000,
+    "Kept": 1991,
+    "Limit": 2000,
+    "LimitBy": "training",
+    "Memory": 0,
+    "RowBytes": 367,
+    "Fits": 0,
+    "Max": 2000,
+    "Groups": 492,
+    "GroupsKept": 151,
+    "From": "",
+    "Copies": 0,
+    "IDColumn": "id",
+    "Capped": false,
+    "Threshold": 0.306685003419487,
+    "Answer": "",
+    "Who": "Customer",
+    "When": "day",
+    "Checks": [
+     {
+      "Column": "id",
+      "Value": "",
+      "All": 3999.5,
+      "Kept": 3995.3591160220994,
+      "OK": true
+     },
+     {
+      "Column": "amount",
+      "Value": "",
+      "All": 251.16548500000098,
+      "Kept": 250.84746358613776,
+      "OK": true
+     },
+     {
+      "Column": "answer",
+      "Value": "no",
+      "All": 0.698,
+      "Kept": 0.6780512305374183,
+      "OK": true
+     }
+    ],
+    "Matches": true
+   }
+  },
+  {
+   "case": {
+    "Name": "recent",
+    "N": 8000,
+    "Whos": 40,
+    "Dup": 13,
+    "Max": 2000,
+    "Memory": 0,
+    "Answer": "",
+    "Who": "customer",
+    "When": "day",
+    "Newest": false
+   },
+   "hash": "66b5abdff7c361bc",
+   "report": {
+    "Method": "recent",
+    "Seen": 8616,
+    "Kept": 2000,
+    "Limit": 2000,
+    "LimitBy": "training",
+    "Memory": 0,
+    "RowBytes": 364,
+    "Fits": 0,
+    "Max": 2000,
+    "Groups": 0,
+    "GroupsKept": 0,
+    "From": "2026-09-06",
+    "Copies": 0,
+    "IDColumn": "",
+    "Capped": false,
+    "Threshold": 2,
+    "Answer": "",
+    "Who": "Customer",
+    "When": "day",
+    "Checks": null,
+    "Matches": false
+   }
+  },
+  {
+   "case": {
+    "Name": "newest",
+    "N": 8000,
+    "Whos": 600,
+    "Dup": 0,
+    "Max": 2000,
+    "Memory": 0,
+    "Answer": "",
+    "Who": "customer",
+    "When": "day",
+    "Newest": true
+   },
+   "hash": "107a363b1dfcb917",
+   "report": {
+    "Method": "recent",
+    "Seen": 8000,
+    "Kept": 2000,
+    "Limit": 2000,
+    "LimitBy": "training",
+    "Memory": 0,
+    "RowBytes": 367,
+    "Fits": 0,
+    "Max": 2000,
+    "Groups": 0,
+    "GroupsKept": 0,
+    "From": "2026-09-01",
+    "Copies": 0,
+    "IDColumn": "id",
+    "Capped": false,
+    "Threshold": 2,
+    "Answer": "",
+    "Who": "Customer",
+    "When": "day",
+    "Checks": null,
+    "Matches": false
+   }
+  },
+  {
+   "case": {
+    "Name": "memory",
+    "N": 15000,
+    "Whos": 5,
+    "Dup": 0,
+    "Max": 1000000,
+    "Memory": 1048576,
+    "Answer": "answer",
+    "Who": "",
+    "When": "",
+    "Newest": false
+   },
+   "hash": "a250e2b6d7370c20",
+   "report": {
+    "Method": "stratified",
+    "Seen": 15000,
+    "Kept": 10000,
+    "Limit": 10000,
+    "LimitBy": "memory",
+    "Memory": 1048576,
+    "RowBytes": 361,
+    "Fits": 726,
+    "Max": 1000000,
+    "Groups": 0,
+    "GroupsKept": 0,
+    "From": "",
+    "Copies": 0,
+    "IDColumn": "id",
+    "Capped": false,
+    "Threshold": 2,
+    "Answer": "answer",
+    "Who": "",
+    "When": "",
+    "Checks": [
+     {
+      "Column": "answer",
+      "Value": "no",
+      "All": 0.6986666666666667,
+      "Kept": 0.6987,
+      "OK": true
+     },
+     {
+      "Column": "answer",
+      "Value": "yes",
+      "All": 0.2704666666666667,
+      "Kept": 0.2704,
+      "OK": true
+     },
+     {
+      "Column": "answer",
+      "Value": "rare",
+      "All": 0.030866666666666667,
+      "Kept": 0.0309,
+      "OK": true
+     },
+     {
+      "Column": "id",
+      "Value": "",
+      "All": 7499.5,
+      "Kept": 7484.3106,
+      "OK": true
+     },
+     {
+      "Column": "Customer",
+      "Value": "c3",
+      "All": 0.20333333333333334,
+      "Kept": 0.2038,
+      "OK": true
+     },
+     {
+      "Column": "amount",
+      "Value": "",
+      "All": 251.0672206666679,
+      "Kept": 251.08322900000056,
+      "OK": true
+     }
+    ],
+    "Matches": true
+   }
+  }
+ ],
+ "keys": [
+  0.5371238766999011,
+  0.13785133084740098,
+  0.43447010139191966
+ ]
+}

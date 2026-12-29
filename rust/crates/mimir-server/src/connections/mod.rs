@@ -8,18 +8,21 @@
 //! data from (internal/conns, and internal/api's connections.go).
 //!
 //! Listing, viewing, making, changing and deleting them, and reading a
-//! pasted connection string, are served here, as are testing, listing
-//! tables, building, checking and previewing queries on PostgreSQL and
-//! MySQL databases. The rest is passed to the Go server.
+//! pasted connection string, are served here, as are testing storage and
+//! web APIs, and testing, listing tables, building, checking and previewing
+//! queries on PostgreSQL and MySQL databases. SQLite files and databases
+//! read through workers are passed to the Go server.
 
 pub mod build;
 pub mod check;
 pub mod conns;
 pub mod fetch;
+pub mod json;
 pub mod own;
 pub mod service;
 pub mod source;
 pub mod store;
+pub mod webapi;
 
 use std::collections::HashMap;
 

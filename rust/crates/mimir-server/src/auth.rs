@@ -725,7 +725,12 @@ impl Guard {
     /// The caller signed in and allowed to call `req`'s procedure, or why
     /// not.
     pub async fn check(&self, ctx: Ctx, req: &Request<'_>) -> Result<Ctx, Error> {
-        let proc = req.path();
+        self.check_as(ctx, req, req.path()).await
+    }
+
+    /// The caller of `req`, a plain HTTP call, signed in and allowed to
+    /// call `proc`, which does the same.
+    pub async fn check_as(&self, ctx: Ctx, req: &Request<'_>, proc: &str) -> Result<Ctx, Error> {
         // Only calls that change something say where they came from.
         let ctx = if seen::change(proc) == Change::Nothing {
             ctx

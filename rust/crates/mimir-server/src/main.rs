@@ -20,6 +20,7 @@ use mimir_server::benchmarks::{self, service::Benchmarks};
 use mimir_server::connections::{self, service::Connections};
 use mimir_server::datasets::{self, service::Datasets};
 use mimir_server::documents::{self, service::Documents};
+use mimir_server::downloads::{self, Downloads};
 use mimir_server::models::{self, Models};
 use mimir_server::pages::Pages;
 use mimir_server::scorings::{self, service::Scorings};
@@ -177,27 +178,27 @@ fn serve(cfg: config::Config) -> Result<(), String> {
         .first_owner(accounts.clone(), opening.clone());
         let benches =
             Benchmarks::new(db.clone(), data.clone(), accounts.recorder()).service(&guard);
-        let scores = Scorings::new(
+        let scored = Scorings::new(
             db.clone(),
             secrets.clone(),
             data.clone(),
             accounts.recorder(),
-        )
-        .service(&guard);
-        let plans = Visits::new(
+        );
+        let scores = scored.service(&guard);
+        let planned = Visits::new(
             db.clone(),
             secrets.clone(),
             data.clone(),
             accounts.recorder(),
-        )
-        .service(&guard);
-        let sols = Solutions::new(
+        );
+        let plans = planned.service(&guard);
+        let solved = Solutions::new(
             db.clone(),
             secrets.clone(),
             data.clone(),
             accounts.recorder(),
-        )
-        .service(&guard);
+        );
+        let sols = solved.service(&guard);
         let trained = Models::new(db.clone(), data.clone(), accounts.recorder());
         trained.add_dataset_calls(&sets);
         let model_calls = trained.service(&guard);
@@ -269,6 +270,7 @@ fn serve(cfg: config::Config) -> Result<(), String> {
             limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
         );
         let local = fleet.program_before(local);
+        let local = Downloads::new(guard.clone(), scored, solved, planned).before(local);
         front::Front::new(local, ui::Ui::new(web_dir.clone()), upstream, proxies)
             .serving(served)
             .partly(connections::service::partly())
@@ -281,6 +283,7 @@ fn serve(cfg: config::Config) -> Result<(), String> {
             .partly(templates::service::partly())
             .partly(solutions::service::partly())
             .pages(pages)
+            .plain(downloads::serves)
             .uploads(gate.clone())
             .changes(changes.clone())
     });
