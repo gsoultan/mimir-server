@@ -43,6 +43,8 @@ use crate::sso::redirects::Redirects;
 use crate::start::boot::Ready;
 use crate::start::owner::Opening;
 use crate::templates::service::Templates;
+use crate::training::calls::Training;
+use crate::training::Teacher;
 use crate::ui::Ui;
 use crate::upstream::Upstream;
 use crate::usage::Meter;
@@ -51,7 +53,7 @@ use crate::webhooks::service::Webhooks;
 use crate::workers::{self, Workers};
 use crate::{
     benchmarks, connections, datasets, documents, health, limits, models, quality, scorings,
-    settings, solutions, templates, uploads, usage, visits, webhooks,
+    settings, solutions, templates, training, uploads, usage, visits, webhooks,
 };
 
 /// The largest model file an upload may be, unless the settings say
@@ -76,6 +78,8 @@ pub struct Shared {
     pub standalone: bool,
     /// Whether webhooks may point at local addresses.
     pub allow_private_webhooks: bool,
+    /// How many webhooks are sent to at once; 0 for the usual number.
+    pub webhook_workers: usize,
     /// How many uploads are read at once.
     pub gate: Arc<uploads::Gate>,
     /// What the cores remember of their callers is shared by all of them.
@@ -84,6 +88,8 @@ pub struct Shared {
     pub opening: Opening,
     /// The workers' links and the rented machines.
     pub machines: workers::Shared,
+    /// What teaches models here.
+    pub teacher: Teacher,
     /// The models loaded here, and how all of them are asked.
     pub engine: Engine,
     /// Counts the predictions of people whose number is limited.
@@ -96,11 +102,37 @@ pub struct Shared {
     pub scorings: Queue,
 }
 
+/// What the workers tell the rest of this server.
+struct Nearby {
+    teacher: Teacher,
+}
+
+impl workers::Around for Nearby {
+    fn training(&self) {
+        self.teacher.kick();
+    }
+}
+
+/// The workers of a server, and what teaches models there, which hears of
+/// them.
+fn machines(options: workers::Options, teacher: Teacher) -> (workers::Shared, Teacher) {
+    let nearby = Nearby {
+        teacher: teacher.clone(),
+    };
+    (workers::Shared::with(options, Arc::new(nearby)), teacher)
+}
+
 impl Shared {
     /// A standalone server over one database with everything else as it is
     /// by default, whose data folder exists.
     pub fn new(database_url: Option<String>, data: &str) -> Shared {
-        let machines = workers::Shared::new(workers::Options::default());
+        let options = workers::Options::default();
+        let teacher = Teacher::new(training::Options {
+            standalone: options.local,
+            train_here: options.train_here,
+            ..training::Options::default()
+        });
+        let (machines, teacher) = machines(options, teacher);
         let engine = Engine::new(Options {
             pool: Some(machines.pool().clone()),
             ..Options::here(data)
@@ -115,10 +147,12 @@ impl Shared {
             proxies: Proxies::default(),
             standalone: true,
             allow_private_webhooks: false,
+            webhook_workers: 0,
             gate: uploads::Gate::new(uploads::DEFAULT_MAX_UPLOADS),
             changes: Arc::default(),
             opening: Opening::default(),
             machines,
+            teacher,
             engine,
             meter: Meter::new(),
             answers: Answers::new(),
@@ -131,7 +165,13 @@ impl Shared {
     pub fn of(ready: &Ready) -> Shared {
         let cfg = &ready.cfg;
         let megabytes = |n: i64| u64::try_from(n).unwrap_or(0) << 20;
-        let machines = workers::Shared::new(workers::Options {
+        let teacher = Teacher::new(training::Options {
+            standalone: cfg.alone(),
+            train_here: cfg.train_here,
+            at_once: usize::try_from(cfg.training_jobs).unwrap_or(0),
+            memory: ready.memory.clone(),
+        });
+        let options = workers::Options {
             local: cfg.alone(),
             train_here: cfg.train_here,
             allow_plain: cfg.allow_plain_workers,
@@ -140,7 +180,8 @@ impl Shared {
                 .tls
                 .as_ref()
                 .map_or_else(String::new, |t| t.pin.clone()),
-        });
+        };
+        let (machines, teacher) = machines(options, teacher);
         let engine = Engine::new(Options {
             data: cfg.data.clone(),
             local: cfg.alone(),
@@ -161,10 +202,12 @@ impl Shared {
             proxies: ready.proxies.clone(),
             standalone: cfg.alone(),
             allow_private_webhooks: cfg.allow_private_webhooks,
+            webhook_workers: usize::try_from(cfg.webhook_workers).unwrap_or(0),
             gate: uploads::Gate::new(cfg.max_uploads),
             changes: Arc::default(),
             opening: ready.opening.clone(),
             machines,
+            teacher,
             engine,
             meter: Meter::new(),
             answers: Answers::new(),
@@ -176,7 +219,7 @@ impl Shared {
 
     /// Whether nothing is behind this server, so that everything kept in
     /// memory is kept here.
-    fn alone(&self) -> bool {
+    pub fn alone(&self) -> bool {
         self.upstream.is_none()
     }
 }
@@ -213,6 +256,19 @@ impl Core {
             shelf: Shelf::new(shared.engine.clone(), shared.changes.clone()),
             shared: shared.clone(),
         }
+    }
+
+    /// The calls about workers, and handing them models.
+    pub fn workers(&self) -> Workers {
+        Workers::new(
+            self.shared.machines.clone(),
+            self.db.clone(),
+            self.log.clone(),
+            self.record.clone(),
+            self.shared.secrets.clone(),
+            self.proxies.clone(),
+            &self.shared.data,
+        )
     }
 
     /// The pages and downloads outside the API.
@@ -268,24 +324,17 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let training = trained.training_service(guard);
     let asked = grpcx::Service::<PredictService>::new(&[]);
     asked.intercept(guard.interceptor());
-    let fleet = Workers::new(
-        s.machines.clone(),
-        db.clone(),
-        c.log.clone(),
-        record(),
-        secrets.clone(),
-        c.proxies.clone(),
-        data,
-    );
+    let fleet = c.workers();
     let links = fleet.service(guard);
     let pages = c.pages(&config);
     let accounts = c.accounts.clone().services(guard);
     let signin = config.services(guard, &accounts);
     if s.alone() {
         // The workers' links, the answers waiting to be kept and the
-        // counts of predictions are in one process's memory: the Go
-        // server's, while there is one behind this.
+        // counts of predictions are in one process's memory, and so is the
+        // queue of runs: the Go server's, while there is one behind this.
         fleet.add_model_calls(&model_calls);
+        Training::new(c).add_calls(&training);
         workers::remote::through(s.machines.pool());
         quality::service::add_reviews(&model_calls, trained.clone(), s.answers.clone());
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());
