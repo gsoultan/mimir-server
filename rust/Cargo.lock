@@ -902,6 +902,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimir-device"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "mimir-arch",
+ "mimir-data",
+ "serde_json",
+]
+
+[[package]]
+name = "mimir-one"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "flate2",
+ "kinetio",
+ "kinetio-http",
+ "mimir-device",
+ "serde_json",
+]
+
+[[package]]
 name = "mimir-server"
 version = "0.1.0"
 dependencies = [
@@ -935,6 +957,14 @@ dependencies = [
  "chrono",
  "serde_json",
  "stormbreaker",
+]
+
+[[package]]
+name = "mimir-wasm"
+version = "0.1.0"
+dependencies = [
+ "mimir-device",
+ "serde_json",
 ]
 
 [[package]]
