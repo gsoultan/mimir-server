@@ -282,8 +282,26 @@ fn a_solution_s_results_read_as_files_and_as_json() {
             "{\"code\":\"invalid_argument\",\"message\":\"Ask for csv, json, xlsx or pdf.\"}\n"
         )
     );
-    // A report is the Go server's still.
-    assert_eq!(h.get(&format!("{base}/results?format=pdf")).status, 404);
+    let report = h.get(&format!("{base}/results?format=PDF"));
+    assert_eq!(report.status, 200);
+    assert_eq!(report.header("content-type"), "application/pdf");
+    assert_eq!(
+        report.header("content-disposition"),
+        "attachment; filename=\"Best-shops.pdf\""
+    );
+    let pages = mimir_docs::pdf::pages(&report.body, 1 << 20).unwrap_or_default();
+    let words: Vec<&str> = pages.iter().flat_map(|p| p.split_whitespace()).collect();
+    assert_eq!(
+        words.join(" "),
+        concat!(
+            "Best <shops> Ranked list. 3 rows read, 3 in the result. ",
+            "Made 2 Mar 2026 01:00 UTC. Rank shop_id Next is open ",
+            "1 007 12.50 1 2 a/b \"c\" 3 0 3 007 <none>"
+        )
+    );
+    let report = h.get(&format!("{base}/results?rows=all&format=pdf"));
+    let pages = mimir_docs::pdf::pages(&report.body, 1 << 20).unwrap_or_default();
+    assert!(pages.concat().contains("Every row with all its answers."));
 
     // One id's rows.
     let got = h.get(&format!("{base}/results/007"));

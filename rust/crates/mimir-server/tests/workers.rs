@@ -591,9 +591,10 @@ fn a_rented_machine_downloads_this_program() {
 fn a_database_is_read_by_the_worker_beside_it() {
     let Some(url) = database() else { return };
     let _one_at_a_time = serial();
-    let outside = with_database(&url, "mimir_workers_outside");
+    let name = beside(&url, "outside");
+    let outside = with_database(&url, &name);
     let mut own = dbio_postgres::Conn::connect(&url).unwrap();
-    let _ = own.batch_execute("CREATE DATABASE mimir_workers_outside");
+    let _ = own.batch_execute(&format!("CREATE DATABASE {name}"));
     dbio_postgres::Conn::connect(&outside)
         .unwrap()
         .batch_execute(
@@ -654,7 +655,7 @@ fn a_database_is_read_by_the_worker_beside_it() {
     drop(machine);
     answered(a, &p.owner, "WorkerService/DeleteWorker", &by_id(&id));
     drop(console);
-    own.batch_execute("DROP DATABASE IF EXISTS mimir_workers_outside WITH (FORCE)")
+    own.batch_execute(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
         .unwrap();
 }
 
@@ -668,11 +669,12 @@ fn stored(console: &Console, id: &str) -> Vec<u8> {
 fn a_dataset_is_read_through_workers_even_when_one_drops() {
     let Some(url) = database() else { return };
     let _one_at_a_time = serial();
-    let outside = with_database(&url, "mimir_workers_big");
+    let name = beside(&url, "big");
+    let outside = with_database(&url, &name);
     let mut own = dbio_postgres::Conn::connect(&url).unwrap();
-    let gone = "DROP DATABASE IF EXISTS mimir_workers_big WITH (FORCE)";
-    own.batch_execute(gone).unwrap();
-    own.batch_execute("CREATE DATABASE mimir_workers_big")
+    let gone = format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)");
+    own.batch_execute(&gone).unwrap();
+    own.batch_execute(&format!("CREATE DATABASE {name}"))
         .unwrap();
     dbio_postgres::Conn::connect(&outside)
         .unwrap()
@@ -771,5 +773,5 @@ fn a_dataset_is_read_through_workers_even_when_one_drops() {
     assert!(body["message"].as_str().unwrap().contains("relation"));
     drop(there);
     drop(console);
-    own.batch_execute(gone).unwrap();
+    own.batch_execute(&gone).unwrap();
 }

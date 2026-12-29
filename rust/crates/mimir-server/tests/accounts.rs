@@ -865,9 +865,8 @@ fn user_and_team_writes_as_go_does() {
             now.delete(&db).unwrap();
         }
     }
-    // The rest of Settings is still the Go server's.
-    let (status, _) = call(a, "SettingsService/GetSettings", "{}", &as_owner);
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = call(a, "SettingsService/GetSettings", "{}", &as_owner);
+    assert_eq!(status, StatusCode::OK, "{body}");
 
     let events = tables::AuditEvent::query()
         .filter(tables::AuditEvent::TEAM_ID.eq(Some(home.id.clone())))

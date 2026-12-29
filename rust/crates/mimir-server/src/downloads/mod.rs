@@ -6,12 +6,13 @@
 
 //! The plain HTTP calls that read results: a scoring's, a solution's (both
 //! of its APIs) and a visit plan's, as internal/api serves them under
-//! /api, and the calls next to them that run a solution or ask it. PDF
-//! reports, which need a PDF writer, stay with the Go server.
+//! /api, and the calls next to them that run a solution or ask it.
 
 pub mod excel;
 pub mod fields;
+pub mod pdf;
 pub mod reply;
+pub mod report;
 mod solutions;
 pub mod upload;
 mod visits;
@@ -156,15 +157,10 @@ fn is_upload(req: &Request<'_>) -> bool {
     req.method() == Method::Post && req.path() == "/api/uploads"
 }
 
-/// Whether the call is answered here. A PDF report isn't.
+/// Whether the call is answered here, whatever this process runs besides.
 #[must_use]
 pub fn serves(req: &Request<'_>) -> bool {
-    match find(req.method(), req.path()) {
-        Some((Page::Results | Page::RunResults, ..)) => !req
-            .query_param("format")
-            .is_some_and(|f| f.eq_ignore_ascii_case("pdf")),
-        found => found.is_some_and(|(page, ..)| !page.asks()),
-    }
+    find(req.method(), req.path()).is_some_and(|(page, ..)| !page.asks())
 }
 
 fn nothing() -> Error {
@@ -212,8 +208,7 @@ impl Downloads {
         if self.uploads.is_some() && is_upload(req) {
             return Some((Page::Upload, String::new(), String::new()));
         }
-        find(req.method(), req.path())
-            .filter(|(page, ..)| (page.asks() && self.solved.is_some()) || serves(req))
+        find(req.method(), req.path()).filter(|(page, ..)| !page.asks() || self.solved.is_some())
     }
 
     /// `rest` with the downloads served in front of it.
