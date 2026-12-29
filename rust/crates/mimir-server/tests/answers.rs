@@ -176,10 +176,10 @@ fn a_question_that_doesnt_fit_says_why() {
         "This model's type (gone-kind) isn't available on this server anymore."
     );
     for kind in [
-        "chat",
-        "speech",
+        "language-model",
+        "speech-to-text",
         "photo-search",
-        "text-embedder",
+        "text-embedding",
         "reranker",
     ] {
         let mut row = tables::MlModel {
