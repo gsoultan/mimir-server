@@ -19,6 +19,7 @@ use mimir_cluster::{Pool, Question};
 use mimir_runtime::{Answer, Cache, Cancel, Reply};
 
 use super::model::Ready;
+use super::pullers::Pullers;
 use crate::files;
 
 /// Go's `DefaultModelCacheBytes`: how many bytes of models stay loaded.
@@ -71,6 +72,7 @@ struct Inner {
     /// The loads going on, by model and weights: whoever needs one waits
     /// for it without a thread of its own.
     loading: Mutex<HashMap<(String, String), Vec<oneshot::Sender<()>>>>,
+    pullers: Pullers,
 }
 
 /// The models of this server, shared by all its cores.
@@ -120,10 +122,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Takes the question back when whoever asked it is gone.
-struct Asking(Cancel);
+/// Takes questions back when whoever asked them is gone: the word to stop
+/// is given when this is dropped.
+pub struct Stopping(pub Cancel);
 
-impl Drop for Asking {
+impl Drop for Stopping {
     fn drop(&mut self) {
         self.0.cancel();
     }
@@ -156,6 +159,7 @@ impl Engine {
             cache: Cache::new(o.cache_bytes),
             pool: o.pool,
             loading: Mutex::default(),
+            pullers: Pullers::default(),
         }))
     }
 
@@ -171,6 +175,11 @@ impl Engine {
     /// Whether this process runs models itself.
     pub fn local(&self) -> bool {
         self.0.local
+    }
+
+    /// The models that pull details out of text, read so far.
+    pub(super) fn pullers(&self) -> &Pullers {
+        &self.0.pullers
     }
 
     /// The data folder.
@@ -212,7 +221,7 @@ impl Engine {
         if !self.may_run(m) {
             return Err(Fault::Nobody);
         }
-        let asking = Asking(Cancel::until(until));
+        let asking = Stopping(Cancel::until(until));
         let reply = self.ask(m, &input, &asking.0).await?;
         by(until, reply).await
     }
@@ -363,7 +372,7 @@ impl Engine {
         out: &mut Vec<Result<Answer, Fault>>,
     ) {
         let until = Instant::now() + self.0.timeout;
-        let asking = Asking(Cancel::until(until));
+        let asking = Stopping(Cancel::until(until));
         let mut waiting = Vec::with_capacity(inputs.len());
         for x in &inputs {
             waiting.push(self.ask(m, x, &asking.0).await);
@@ -383,6 +392,7 @@ impl Engine {
     /// Lets go of a model whose weights changed or that was deleted.
     pub fn forget(&self, key: &str) {
         self.0.cache.forget(key);
+        self.0.pullers.forget(key);
         if let Some(pool) = &self.0.pool {
             pool.forget(key, "");
         }

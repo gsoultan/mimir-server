@@ -86,7 +86,7 @@ impl Workers {
 
     /// The fleet's config, which it is given the first time it is asked
     /// for.
-    async fn rented(&self, db: &AsyncPgDb) -> Result<Config> {
+    pub(crate) async fn rented(&self, db: &AsyncPgDb) -> Result<Config> {
         let shared = self.shared();
         if !shared.is_loaded() {
             let _mine = shared.0.turn.take().await;
@@ -377,7 +377,7 @@ impl Console for Desk {
 }
 
 /// The workers a config's machines join as, machine 0's first.
-fn joins_as(c: &Config) -> impl Iterator<Item = &str> {
+pub(crate) fn joins_as(c: &Config) -> impl Iterator<Item = &str> {
     std::iter::once(c.worker_id.as_str())
         .chain(c.more.iter().map(|m| m.worker_id.as_str()))
         .filter(|id| !id.is_empty())

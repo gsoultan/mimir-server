@@ -87,7 +87,7 @@ impl Workers {
     }
 
     /// A registered worker, or that there is none in plain words.
-    async fn worker(&self, db: &AsyncPgDb, id: &str) -> Result<tables::Worker> {
+    pub(crate) async fn worker(&self, db: &AsyncPgDb, id: &str) -> Result<tables::Worker> {
         let missing = || not_found("That worker doesn't exist anymore. Pick another one.");
         if !valid_id(id) {
             return Err(missing());

@@ -15,17 +15,17 @@ use kinetio::JoinSet;
 use mimir_runtime::Cancel;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::models::DETAILS;
 use super::queue::{self, Results};
 use super::store::{self, Scoring};
-use crate::asking::{problem, Engine, RowAsker, Shelved};
+use crate::app::{Core, Shared};
+use crate::asking::{problem, Engine, RowAsker};
 use crate::background::runs::{remove, Ended, Runs, BROKE, CHECK, PAGE};
 use crate::background::{caught, Every, Queue, Stop};
 use crate::connections::fetch;
 use crate::models::event::Json;
 use crate::rows::{Held, Out};
-use crate::solutions::check::MAX_CSV_BYTES;
 use crate::solutions::plan::unique;
+use crate::solutions::sources::MAX_CSV_BYTES;
 use crate::{datasets, files, storage};
 
 /// How many scorings run at a time, so a big table doesn't crowd out
@@ -38,6 +38,31 @@ const NOT_WRITTEN: &str = "The results couldn't be written.";
 
 /// What a row that broke the server says: Go's `rowPanic`.
 const ROW_BROKE: &str = "something went wrong answering this row";
+
+/// How often the queue is looked at without being kicked: Go's
+/// `scoringPoll`.
+const LOOK: Duration = Duration::from_secs(30);
+
+/// How long after the database couldn't be reached it is tried again.
+const AGAIN: Duration = Duration::from_secs(5);
+
+/// The runner as the server starts it, on a thread of its own. What a
+/// stopped server left half done goes back in the queue first.
+pub async fn serve(shared: Shared, stop: Stop) {
+    let runs = Runs::of(&Core::new(&shared));
+    let mut again = Every::new(AGAIN);
+    loop {
+        let back = async { queue::reset(&runs.db().await?).await };
+        match stop.or(back).await {
+            Some(Ok(_)) => return run(runs, shared.scorings.clone(), stop, LOOK).await,
+            Some(Err(e)) => eprintln!("scoring: {}", e.message),
+            None => return,
+        }
+        if !again.beat(&stop).await {
+            return;
+        }
+    }
+}
 
 /// Runs queued scorings until it is time to stop, looking every `every`
 /// and on each kick of `queue`, and queues repeating ones when they are
@@ -222,7 +247,8 @@ async fn score(runs: &Runs, sc: &Scoring) -> Result<Results, String> {
     let Some((header, rows)) = Held::open(csv) else {
         return Err("The rows can't be read: they should be a CSV with a header row.".into());
     };
-    let ask = asker(&model, &header)?;
+    let ask = RowAsker::new(&model.row.name, model.ready.as_ref(), &header, &[])?;
+    ask.check(runs.shelf.engine()).await?;
     let mut columns = header.clone();
     for c in &ask.added {
         let name = unique(&columns, c);
@@ -255,25 +281,6 @@ async fn score(runs: &Runs, sc: &Scoring) -> Result<Results, String> {
         bytes: i64::try_from(bytes).unwrap_or(i64::MAX),
         version_id: model.row.version_id.clone(),
     })
-}
-
-/// Why model `name` answers no rows, when it is one that pulls details out
-/// of text.
-pub(super) fn pulls_details(name: &str) -> String {
-    format!("{name} pulls details out of text, which this server can't do for a table's rows yet.")
-}
-
-/// What asks `model` about rows of a table with `header`.
-fn asker(model: &Shelved, header: &[String]) -> Result<RowAsker, String> {
-    let name = &model.row.name;
-    if model
-        .ready
-        .as_ref()
-        .is_some_and(|m| m.kind.answers == DETAILS)
-    {
-        return Err(pulls_details(name));
-    }
-    RowAsker::new(name, model.ready.as_ref(), header, &[])
 }
 
 fn not_written(e: &std::io::Error) -> String {

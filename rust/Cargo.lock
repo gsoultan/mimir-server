@@ -675,6 +675,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jiff-tzdb"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
+
+[[package]]
 name = "jobserver"
 version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1024,20 +1030,26 @@ dependencies = [
  "flate2",
  "getrandom 0.3.4",
  "hmac 0.12.1",
+ "image",
+ "jiff-tzdb",
  "kakarot",
  "kinetio",
  "kinetio-http",
  "kinetio-http-service",
  "kinetio-http-tls",
+ "looma",
  "mim",
  "mimir-api",
  "mimir-arch",
  "mimir-cluster",
  "mimir-data",
  "mimir-device",
+ "mimir-docs",
  "mimir-one",
  "mimir-runtime",
  "mimir-store",
+ "mimir-training",
+ "mimir-visits",
  "regex",
  "rustls",
  "serde",
@@ -1058,15 +1070,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimir-teach"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "ferrostat",
+ "flate2",
+ "mim",
+ "mimir-arch",
+ "mimir-data",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mimir-training"
 version = "0.1.0"
 dependencies = [
  "ferrostat",
  "flate2",
+ "looma",
  "mimir-arch",
  "mimir-data",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mimir-visits"
+version = "0.1.0"
+dependencies = [
+ "mimir-data",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

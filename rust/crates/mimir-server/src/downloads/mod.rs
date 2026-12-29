@@ -6,8 +6,8 @@
 
 //! The plain HTTP calls that read results: a scoring's, a solution's (both
 //! of its APIs) and a visit plan's, as internal/api serves them under
-//! /api. The calls next to them that start or ask something stay with the
-//! Go server, and so do PDF reports, which need a PDF writer.
+//! /api, and the calls next to them that run a solution or ask it. PDF
+//! reports, which need a PDF writer, stay with the Go server.
 
 pub mod excel;
 pub mod fields;
@@ -32,6 +32,7 @@ use crate::models::standalone;
 use crate::scorings::models::caller;
 use crate::scorings::service::Scorings;
 use crate::scorings::store as scorings;
+use crate::solutions::calls::Solved;
 use crate::solutions::service::Solutions;
 use crate::visits::service::Visits;
 
@@ -63,6 +64,10 @@ enum Page {
     Upload,
     /// /api/models/{id}/standalone
     Standalone,
+    /// /api/solutions/{id}/runs, sent a list
+    Runs,
+    /// /api/v2/solutions/{id}/answers, sent rows
+    Answers,
 }
 
 impl Page {
@@ -78,14 +83,25 @@ impl Page {
             Page::SetFields => "/mimir.v1.SolutionService/UpdateSolution",
             Page::Upload => "/mimir.v1.ModelService/CreateModel",
             Page::Standalone => "/mimir.v1.ModelService/UpdateModel",
+            Page::Runs => "/mimir.v1.SolutionService/StartSolutionRun",
+            Page::Answers => "/mimir.v1.SolutionService/AnswerSolution",
         }
+    }
+
+    /// Whether it is for a server with nothing behind it: it asks models,
+    /// queues work for the runner that does, or gives a model's own file.
+    fn alone(self) -> bool {
+        matches!(self, Page::Runs | Page::Answers | Page::Standalone)
     }
 
     fn shape(self) -> Shape {
         match self {
-            Page::Fields | Page::SetFields | Page::Results2 | Page::Key2 | Page::RunResults2 => {
-                Shape::Nested
-            }
+            Page::Fields
+            | Page::SetFields
+            | Page::Results2
+            | Page::Key2
+            | Page::RunResults2
+            | Page::Answers => Shape::Nested,
             _ => Shape::Plain,
         }
     }
@@ -117,6 +133,8 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
         (Page::Results, ("runs", Some(_), None)) if read => Page::Run,
         (Page::Results, ("runs", Some(_), Some("results"))) if read => Page::RunResults,
         (Page::Standalone, ("standalone", None, _)) if read => Page::Standalone,
+        (Page::Results, ("runs", None, _)) if method == Method::Post => Page::Runs,
+        (Page::Results2, ("answers", None, _)) if method == Method::Post => Page::Answers,
         (Page::Results2, ("fields", None, _)) if read => Page::Fields,
         (Page::Results2, ("fields", None, _)) if method == Method::Put => Page::SetFields,
         (Page::Results2, ("results", None, _)) if read => Page::Results2,
@@ -132,17 +150,15 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
     Some((page, part(id)?, of))
 }
 
-/// Whether the call is answered here when models are looked after here too:
-/// [`serves`], the uploads they are added from, and themselves, packed to
-/// run on their own. `CreateModel` takes uploads from this process's list,
-/// so both move at once.
+/// Whether the call is answered here when nothing is behind this server:
+/// [`serves`], the uploads models are added from (`CreateModel` takes them
+/// from this process's list), models packed to run on their own, and what
+/// asks models or queues work for this process's runner.
 #[must_use]
-pub fn serves_with_models(req: &Request<'_>) -> bool {
-    is_upload(req) || is_standalone(req) || serves(req)
-}
-
-fn is_standalone(req: &Request<'_>) -> bool {
-    matches!(find(req.method(), req.path()), Some((Page::Standalone, ..)))
+pub fn serves_all(req: &Request<'_>) -> bool {
+    is_upload(req)
+        || find(req.method(), req.path()).is_some_and(|(page, ..)| page.alone())
+        || serves(req)
 }
 
 fn is_upload(req: &Request<'_>) -> bool {
@@ -156,12 +172,11 @@ pub fn serves(req: &Request<'_>) -> bool {
         Some((Page::Results | Page::RunResults, ..)) => !req
             .query_param("format")
             .is_some_and(|f| f.eq_ignore_ascii_case("pdf")),
-        Some((Page::Standalone, ..)) => false,
-        found => found.is_some(),
+        found => found.is_some_and(|(page, ..)| !page.alone()),
     }
 }
 
-fn no_page() -> Error {
+fn nothing() -> Error {
     Error::new(Code::NOT_FOUND, "No such page.")
 }
 
@@ -173,6 +188,7 @@ pub struct Downloads {
     visits: Visits,
     uploads: Option<Arc<Uploads>>,
     models: Option<Models>,
+    solved: Option<Rc<Solved>>,
 }
 
 impl Downloads {
@@ -184,11 +200,19 @@ impl Downloads {
             visits,
             uploads: None,
             models: None,
+            solved: None,
         }
     }
 
+    /// Runs solutions over the lists apps send, and answers their rows:
+    /// see [`serves_all`].
+    pub fn solved(mut self, solved: Rc<Solved>) -> Self {
+        self.solved = Some(solved);
+        self
+    }
+
     /// Takes uploads too, into the list `CreateModel` takes them from: see
-    /// [`serves_with_models`].
+    /// [`serves_all`].
     pub fn uploads(mut self, uploads: Arc<Uploads>) -> Self {
         self.uploads = Some(uploads);
         self
@@ -205,8 +229,11 @@ impl Downloads {
         if self.uploads.is_some() && is_upload(req) {
             return Some((Page::Upload, String::new(), String::new()));
         }
-        let alone = self.models.is_some() && is_standalone(req);
-        find(req.method(), req.path()).filter(|_| alone || serves(req))
+        let made_for = |page: &Page| match page {
+            Page::Standalone => self.models.is_some(),
+            page => page.alone() && self.solved.is_some(),
+        };
+        find(req.method(), req.path()).filter(|(page, ..)| made_for(page) || serves(req))
     }
 
     /// `rest` with the downloads served in front of it.
@@ -242,12 +269,20 @@ impl Downloads {
             Page::RunResults2 => solutions::run_results2(&self.solutions, req, p, id, of).await,
             Page::Upload => match &self.uploads {
                 Some(uploads) => uploads.receive(req, body, p).await,
-                None => Err(no_page()),
+                None => Err(nothing()),
             },
             Page::Standalone => match &self.models {
                 Some(models) => standalone::download(models, req, p, id).await,
-                None => Err(no_page()),
+                None => Err(nothing()),
             },
+            Page::Runs | Page::Answers => {
+                let solved = self.solved.as_ref().ok_or_else(nothing)?;
+                if page == Page::Runs {
+                    solutions::runs(solved, &ctx, req, body, p, id).await
+                } else {
+                    solutions::answers(solved, body, p, id).await
+                }
+            }
         }
     }
 
@@ -364,6 +399,12 @@ mod tests {
             Page::SetFields
         );
         assert!(find(Method::Put, "/api/v2/solutions/a/results").is_none());
+        let page = |path: &str| post(path).map(|(p, a, _)| (p, a));
+        let runs = page("/api/solutions/a/runs");
+        assert_eq!(runs, Some((Page::Runs, "a".to_owned())));
+        let answers = page("/api/v2/solutions/a/answers");
+        assert_eq!(answers, Some((Page::Answers, "a".to_owned())));
+        assert!(post("/api/solutions/a/runs/r").is_none());
     }
 
     #[test]
@@ -381,6 +422,8 @@ mod tests {
             Page::SetFields,
             Page::Upload,
             Page::Standalone,
+            Page::Runs,
+            Page::Answers,
         ] {
             assert!(go.contains(&format!("\"{}\"", page.procedure())));
         }

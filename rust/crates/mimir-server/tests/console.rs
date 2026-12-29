@@ -6,7 +6,8 @@
 
 //! A console that serves on its own, from the outside: HTTPS with the
 //! certificate it made, its cookies and headers, and the backup download.
-//! internal/server/tls_test.go and webhook_test.go's `TestBackupDownload`.
+//! internal/server/tls_test.go, webhook_test.go's `TestBackupDownload`, and
+//! what internal/obs keeps of its requests.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -78,4 +79,75 @@ fn backup_download() {
         "{name}"
     );
     drop(server);
+}
+
+#[test]
+fn requests_are_counted_and_logged() {
+    let Some(base) = base() else { return };
+    let (db, data) = (Fresh::new(&base, "obs"), Folder::new("obs"));
+    let at = port();
+    let mut server = console(&db, &data, at, &["-metrics-token", "s3cret"]);
+    let client = Client::plain(at);
+    let kept = client.get("/made/up", "x-request-id: trace-42\r\n");
+    assert_eq!(kept.header("x-request-id"), "trace-42");
+    let made = client.get("/healthz", "x-request-id: not one\r\n");
+    assert_eq!(made.header("x-request-id").len(), 36, "{}", made.head);
+    client.sign_in();
+    let json = "content-type: application/json\r\n";
+    let list = "/mimir.v1.UserService/ListUsers";
+    let refused = client.send("POST", list, &format!("{json}x-request-id: r-1\r\n"), "{}");
+    assert_eq!(refused.status, 401, "{}", refused.text());
+    assert_eq!(refused.header("x-request-id"), "r-1");
+    let nothing = "/mimir.v1.UserService/MadeUp";
+    client.send("POST", nothing, json, "{}");
+
+    let closed = client.get("/metrics", "");
+    assert_eq!(
+        (closed.status, closed.text().as_str()),
+        (401, "unauthorized\n")
+    );
+    assert_eq!(
+        closed.header("www-authenticate"),
+        r#"Bearer realm="metrics""#
+    );
+    let wrong = client.get("/metrics", "authorization: Bearer s3cre\r\n");
+    assert_eq!(wrong.status, 401);
+    let scrape = client.get("/metrics", "authorization: Bearer s3cret\r\n");
+    assert_eq!(scrape.status, 200);
+    assert!(scrape
+        .header("content-type")
+        .starts_with("text/plain; version=0.0.4"));
+    let text = scrape.text();
+    for line in [
+        r#"mimir_http_requests_total{code="401",method="GET",route="/metrics"} 2"#,
+        r#"mimir_http_requests_total{code="401",method="POST",route="rpc"} 1"#,
+        r#"mimir_rpc_requests_total{code="unauthenticated",procedure="/mimir.v1.UserService/ListUsers"} 1"#,
+        r#"mimir_rpc_errors_total{code="unauthenticated",procedure="/mimir.v1.UserService/ListUsers"} 1"#,
+        r#"mimir_rpc_requests_total{code="ok",procedure="/mimir.v1.AuthService/SignIn"} 1"#,
+        r#"mimir_rpc_duration_seconds_count{procedure="/mimir.v1.AuthService/SignIn"} 1"#,
+        "mimir_models_loaded 0",
+        "mimir_memory_pressure 0",
+        "mimir_panics_recovered_total 0",
+    ] {
+        assert!(text.lines().any(|l| l == line), "no {line} in\n{text}");
+    }
+    assert!(!text.contains("MadeUp"), "{text}");
+    assert!(text.contains("\nprocess_resident_memory_bytes "), "{text}");
+
+    server.wait_for(r#""path":"/metrics""#);
+    let log = server.log.join("\n");
+    let line = server
+        .log
+        .iter()
+        .find(|l| l.contains(r#""request_id":"r-1""#))
+        .unwrap_or_else(|| panic!("no line for r-1 in\n{log}"));
+    assert!(
+        line.contains(&format!(
+            r#""level":"INFO","msg":"request","method":"POST","path":"{list}","proto":"HTTP/1.1","status":401,"duration_ms":"#
+        )),
+        "{line}"
+    );
+    assert!(!log.contains(r#""path":"/healthz""#), "{log}");
+    server.terminate();
+    assert!(server.end().0.success());
 }

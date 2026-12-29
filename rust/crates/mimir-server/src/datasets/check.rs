@@ -23,9 +23,9 @@ use crate::models::archs::BUILT_IN;
 use crate::templates::{self, Template};
 use crate::text::go_quote;
 
-const BAD: &str = "bad";
-const WARN: &str = "warn";
-const INFO: &str = "info";
+pub(super) const BAD: &str = "bad";
+pub(super) const WARN: &str = "warn";
+pub(super) const INFO: &str = "info";
 
 /// Go's `MaxMissingPhotos`.
 pub const MAX_MISSING_PHOTOS: usize = 1000;
@@ -113,10 +113,11 @@ fn answer_of(t: &Template) -> templates::Column {
     t.columns.last().cloned().unwrap_or_default()
 }
 
-struct Check(pb::DataCheck);
+/// A check being made.
+pub(super) struct Check(pub(super) pb::DataCheck);
 
 impl Check {
-    fn note(&mut self, level: &str, title: impl Into<String>, body: impl Into<String>) {
+    pub(super) fn note(&mut self, level: &str, title: impl Into<String>, body: impl Into<String>) {
         self.0.notes.push(pb::CheckNote {
             level: level.into(),
             title: title.into(),
@@ -125,7 +126,7 @@ impl Check {
     }
 
     /// Go's `finish`: the notes worst first, and the verdict.
-    fn finish(mut self) -> pb::DataCheck {
+    pub(super) fn finish(mut self) -> pb::DataCheck {
         let rank = |l: &str| match l {
             BAD => 0,
             WARN => 1,
@@ -143,7 +144,7 @@ impl Check {
     }
 }
 
-fn plural(n: i64, one: &str, many: &str) -> String {
+pub(super) fn plural(n: i64, one: &str, many: &str) -> String {
     if n == 1 {
         format!("1 {one}")
     } else {
@@ -178,7 +179,7 @@ fn thousands(n: i64) -> String {
     out
 }
 
-fn balance(t: Option<&Template>) -> String {
+pub(super) fn balance(t: Option<&Template>) -> String {
     match t {
         Some(t) if !t.balance.is_empty() => format!(" {}", t.balance),
         _ => String::new(),
@@ -922,7 +923,7 @@ pub fn describe_table(
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use kinetio_http::protobuf::Message;
     use serde_json::Value;
@@ -982,7 +983,7 @@ mod tests {
     /// that should be 0 can come out 1e-16, and a float32 can be one step
     /// off: numbers are compared to 1e-5, and signals that tie at about 0
     /// in either order.
-    fn same(a: &Value, b: &Value) -> bool {
+    pub fn same(a: &Value, b: &Value) -> bool {
         match (a, b) {
             (Value::Number(x), Value::Number(y)) => {
                 let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
@@ -1011,7 +1012,7 @@ mod tests {
 
     /// The signals in a fixed order where Go's order is chance: by score
     /// with tiny ones as 0, then by column.
-    fn settle(v: &mut Value) {
+    pub fn settle(v: &mut Value) {
         let Some(sig) = v
             .pointer_mut("/pictures/signals")
             .and_then(Value::as_array_mut)

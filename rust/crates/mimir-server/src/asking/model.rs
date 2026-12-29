@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use mimir_arch::registry::output;
 use mimir_arch::{Architecture, Spec};
-use mimir_data::schema::Column;
+use mimir_data::schema::{Column, TEXT, TEXT_DIMS};
 use mimir_runtime::Cutoff;
 use mimir_store as tables;
 
@@ -47,12 +47,33 @@ fn sizes(shape: &[i64]) -> Vec<usize> {
         .collect()
 }
 
-/// A model's columns as its row keeps them.
+/// A model's columns as its row keeps them. Workers used to send columns
+/// back without the width of a text column, which is then counted from the
+/// names of the numbers the model reads (Go's `schema.Sized`).
 pub fn columns(m: &tables::MlModel) -> Vec<Column> {
-    m.columns
-        .as_array()
-        .map(|a| a.iter().map(Column::from_json).collect())
-        .unwrap_or_default()
+    let kept = m.columns.as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut all: Vec<Column> = kept.iter().map(Column::from_json).collect();
+    for c in &mut all {
+        if c.kind == TEXT && c.dims == 0 {
+            let n = width(&c.name, &m.features);
+            if n > TEXT_DIMS {
+                c.dims = n;
+            }
+        }
+    }
+    all
+}
+
+/// How many of the features, in order, are of the text column `name`.
+fn width(name: &str, features: &[String]) -> usize {
+    let mut n = 0;
+    for f in features {
+        let part = f.strip_prefix(name).and_then(|f| f.strip_prefix('#'));
+        if part.is_some_and(|p| p == n.to_string()) {
+            n += 1;
+        }
+    }
+    n
 }
 
 /// Go's `arch.Resolve`: the built-in shape and labels of a kind that has

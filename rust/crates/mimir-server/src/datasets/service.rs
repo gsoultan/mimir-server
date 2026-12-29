@@ -31,7 +31,6 @@ use crate::connections::service::Connections;
 use crate::csv;
 use crate::db::Database;
 use crate::files;
-use crate::front::pass_to_go;
 use crate::secret::SecretBox;
 
 kakarot::grpc_service!(pub DatasetService = "mimir.v1.DatasetService");
@@ -103,22 +102,7 @@ impl Datasets {
     /// connection string.
     pub(super) fn proto(&self, d: tables::Dataset, customs: &[Trait]) -> pb::Dataset {
         let columns = columns_of(&d.columns);
-        let pairs: Vec<(&str, &str)> = columns
-            .iter()
-            .map(|c| (c.name.as_str(), c.kind.as_str()))
-            .collect();
-        let architectures = archs::architectures(
-            &Shape {
-                kind: d.kind,
-                labels: &d.labels,
-                columns: &pairs,
-                number_target: d.number_target,
-                skipped: d.skipped,
-                target: &d.target,
-                input_shape: &d.input_shape,
-            },
-            customs,
-        );
+        let architectures = learners(&d, customs);
         let storage = (d.driver == "s3").then(|| {
             // The path is in storage, not a query; the keys stay here.
             let dsn = self
@@ -230,8 +214,7 @@ impl Datasets {
     }
 
     /// Go's `GetDataset`, with its first rows, and for a dataset from a
-    /// history or an order forecast what it was made from. A photo table
-    /// goes to the Go server, which reads its archive.
+    /// history or an order forecast what it was made from.
     async fn get_dataset(
         &self,
         ctx: Ctx,
@@ -242,9 +225,6 @@ impl Datasets {
         let d = self.owned(&db, p, &req.id).await?;
         let usage = store::uses(&db, p.team(), Some(&d.id)).await?;
         let origin = store::origin(&d, &usage);
-        if d.kind == archs::PHOTO_TABLE {
-            return Err(pass_to_go(&ctx, "A photo table isn't served here yet."));
-        }
         let customs = store::customs(&db).await?;
         let mut dataset = self.proto(d.clone(), &customs);
         dataset.origin = origin.to_owned();
@@ -273,17 +253,23 @@ impl Datasets {
         } else if origin == ORIGIN_FORECAST {
             sources::made_from_queries(&db, p, &mut res, &usage.uses).await?;
         }
-        if d.kind == archs::TABLE {
-            if let Some(rows) = self.first_rows(&d.id, 5).await {
-                res.sample = rows.into_iter().map(|values| pb::Row { values }).collect();
-            }
+        let first = match d.kind {
+            archs::TABLE => self.first_rows(&d.id, 5).await,
+            // One that can't be read shows no rows, as in Go.
+            archs::PHOTO_TABLE => match self.rows_of(&d).await {
+                Ok(Some(b)) => Some(files::work(b.len(), move || sample(&b, 5)).await),
+                _ => None,
+            },
+            _ => None,
+        };
+        for values in first.unwrap_or_default() {
+            res.sample.push(pb::Row { values });
         }
         Ok(res)
     }
 
     /// Go's `ListDatasetRows`: a page of a table's rows, or of those a
     /// finding picks, or the start of a text. Photos and sounds have none.
-    /// A photo table's rows are paged by the Go server.
     async fn list_dataset_rows(
         &self,
         ctx: Ctx,
@@ -301,16 +287,10 @@ impl Datasets {
         let limit = usize::try_from(limit).unwrap_or(50);
         let mut res = pb::ListDatasetRowsResponse::default();
         match d.kind {
-            archs::TABLE | archs::TEXT => {}
-            archs::PHOTO_TABLE => {
-                return Err(pass_to_go(
-                    &ctx,
-                    "A photo table's rows aren't served here yet.",
-                ));
-            }
+            archs::TABLE | archs::PHOTO_TABLE | archs::TEXT => {}
             _ => return Ok(res), // photos and sounds have no rows to show
         }
-        let Some(b) = self.read(&d.id).await else {
+        let Some(b) = self.rows_of(&d).await? else {
             return Err(Error::new(
                 Code::NOT_FOUND,
                 format!("The rows of {} are missing from the server.", d.name),
@@ -446,7 +426,7 @@ impl Datasets {
     }
 
     /// Go's `ReadDataset`: a table's CSV, else a photo ZIP.
-    pub(super) async fn read(&self, id: &str) -> Option<Vec<u8>> {
+    pub(crate) async fn read(&self, id: &str) -> Option<Vec<u8>> {
         files::dataset(&self.data, id).await.ok()
     }
 
@@ -465,6 +445,26 @@ impl Datasets {
         let b = self.read(id).await?;
         Some(files::work(b.len(), move || sample(&b, n)).await)
     }
+}
+
+/// The names of the model types that can learn from `d`. Go's
+/// `training.Architectures`.
+pub fn learners(d: &tables::Dataset, customs: &[Trait]) -> Vec<String> {
+    let columns = columns_of(&d.columns);
+    let pairs: Vec<(&str, &str)> = columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.kind.as_str()))
+        .collect();
+    let shape = Shape {
+        kind: d.kind,
+        labels: &d.labels,
+        columns: &pairs,
+        number_target: d.number_target,
+        skipped: d.skipped,
+        target: &d.target,
+        input_shape: &d.input_shape,
+    };
+    archs::architectures(&shape, customs)
 }
 
 /// Go's `training.Sample`: the header and up to n rows, each cell
@@ -669,10 +669,7 @@ pub fn paths(svc: &grpcx::Service<DatasetService>) -> Vec<String> {
 /// [`crate::front::Front::partly`]).
 pub fn partly() -> Vec<String> {
     [
-        "GetDataset",
-        "ListDatasetRows",
         "TestQuery",
-        "ProfileDataset",
         "ProfileData",
         "CreateDataset",
         "CheckDataset",

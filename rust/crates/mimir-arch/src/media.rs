@@ -23,7 +23,8 @@ pub const SCENE_PIXELS: usize = 3 * SCENE_SIZE * SCENE_SIZE;
 pub const SOUND_RATE: u32 = 16_000;
 pub const SOUND_SAMPLES: usize = 16_000;
 
-const MAX_BYTES: usize = 20 << 20;
+/// The most bytes of a photo or a sound.
+pub const MAX_BYTES: usize = 20 << 20;
 const MAX_DOTS: u64 = 50_000_000;
 
 /// Why a file can't be read, as the Go server words it.
@@ -41,7 +42,8 @@ impl std::error::Error for Unreadable {}
 const NOT_PHOTO: &str = "schema: not a JPG, PNG or GIF photo";
 const NOT_SOUND: &str = "schema: not a WAV sound";
 
-fn decode(b: &[u8]) -> Result<DynamicImage, Unreadable> {
+/// Reads a JPG, PNG or GIF whole, once its size is known to be sound.
+pub fn decode(b: &[u8]) -> Result<DynamicImage, Unreadable> {
     let not = || Unreadable(NOT_PHOTO.into());
     if b.len() > MAX_BYTES {
         return Err(Unreadable(format!(
@@ -168,6 +170,40 @@ fn shrink(
         (*red, *green, *blue) = (r, g, b);
     }
     out
+}
+
+/// A photo whose dots are looked at one by one, such as a mask painted
+/// over another.
+pub struct Picture(DynamicImage);
+
+impl Picture {
+    /// Reads a JPG, PNG or GIF.
+    pub fn open(b: &[u8]) -> Result<Picture, Unreadable> {
+        decode(b).map(Picture)
+    }
+
+    /// Its width and height.
+    pub fn size(&self) -> (usize, usize) {
+        (self.0.width() as usize, self.0.height() as usize)
+    }
+
+    /// The red, green and blue of a dot; black outside of it.
+    pub fn colour(&self, x: usize, y: usize) -> [u8; 3] {
+        let (w, h) = self.size();
+        if x >= w || y >= h {
+            return [0; 3];
+        }
+        dot(&self.0, x as u32, y as u32).map(|v| (v >> 8) as u8)
+    }
+}
+
+/// The width and height of a JPG, PNG or GIF, from its first bytes.
+pub fn size(b: &[u8]) -> Option<(usize, usize)> {
+    let reader = ImageReader::new(Cursor::new(b))
+        .with_guessed_format()
+        .ok()?;
+    let (w, h) = reader.into_dimensions().ok()?;
+    Some((w as usize, h as usize))
 }
 
 /// A photo's bytes as numbers from 0 to 1.

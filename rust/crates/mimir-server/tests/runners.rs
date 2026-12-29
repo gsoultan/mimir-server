@@ -12,15 +12,18 @@
 mod common;
 
 use std::future::Future;
-use std::io::Read as _;
 use std::sync::Arc;
 use std::time::Duration;
 
+use common::taught::{csv_of, taught};
 use common::*;
 use mimir_server::accounts::service::Accounts;
+use mimir_server::app::Shared;
 use mimir_server::asking::{Engine, Options, Shelf};
 use mimir_server::background::runs::Runs;
+use mimir_server::background::start::{Loops, FINISH};
 use mimir_server::background::{Queue, Stop};
+use mimir_server::models::reminders;
 use mimir_server::rows::Held;
 use mimir_server::scorings::{queue, runner, store as scorings};
 
@@ -35,69 +38,6 @@ fn with_db<F: Future<Output = ()>>(work: impl FnOnce(PgDb, Database) -> F) {
     kinetio::Runtime::new()
         .unwrap()
         .block_on(work(db, Database::new(Some(url))));
-}
-
-fn unzipped(name: &str) -> Vec<u8> {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../mimir-arch/testdata/models");
-    let file = std::fs::File::open(format!("{dir}/{name}.gz")).unwrap();
-    let mut out = Vec::new();
-    flate2::read::GzDecoder::new(file)
-        .read_to_end(&mut out)
-        .unwrap();
-    out
-}
-
-/// A model Go taught, stored as the server keeps one, with the questions Go
-/// asked it.
-struct Taught {
-    model: tables::MlModel,
-    header: Vec<String>,
-    /// Each question's cells and the number or numbers Go answered.
-    asked: Vec<(Vec<String>, Vec<f32>)>,
-}
-
-fn taught(db: &PgDb, team: &str, name: &str, kind: &str) -> Taught {
-    let about: serde_json::Value =
-        serde_json::from_slice(&unzipped(&format!("{kind}.json"))).unwrap();
-    let list = |k: &str| serde_json::from_value(about[k].clone()).unwrap();
-    let mut m = model(team, name, "", "v7");
-    m.architecture = about["arch"].as_str().unwrap().into();
-    m.features = list("features");
-    m.labels = list("labels");
-    m.columns = about["columns"].clone();
-    m.input_shape = serde_json::from_value(about["shape"].clone()).unwrap();
-    m.insert(db).unwrap();
-    let dir = test_data().join("models");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join(format!("{}.mim", m.id)),
-        unzipped(&format!("{kind}.mim")),
-    )
-    .unwrap();
-    let columns = about["columns"].as_array().unwrap();
-    let header: Vec<String> = columns
-        .iter()
-        .map(|c| c["name"].as_str().unwrap().to_owned())
-        .collect();
-    let asked = about["asked"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|q| {
-            let cell = |h: &String| q["fields"][h].as_str().unwrap_or("").to_owned();
-            let output = serde_json::from_value(q["output"].clone()).ok()?;
-            Some((header.iter().map(cell).collect(), output))
-        })
-        .collect();
-    Taught {
-        model: m,
-        header,
-        asked,
-    }
-}
-
-fn csv_of(header: &[String], rows: &[Vec<String>]) -> String {
-    mimir_server::csv::write_all(header, rows)
 }
 
 fn runs_with(db: &Database) -> Runs {
@@ -117,7 +57,8 @@ fn webhook(db: &PgDb, team: &str) -> tables::Webhook {
     let mut w = tables::Webhook {
         id: id(),
         name: "w".into(),
-        url: "https://example.com/hook".into(),
+        // Refused before a packet leaves, should anything try it.
+        url: "http://127.0.0.1:1/hook".into(),
         secret: "s".into(),
         events: vec![],
         enabled: true,
@@ -402,5 +343,185 @@ fn a_scoring_is_cancelled_or_waits_again_after_a_stop() {
         for id in &all {
             let _ = std::fs::remove_file(scorings::input_path(&data, id));
         }
+    });
+}
+
+/// A model that should get a newer file every ten days, whose first
+/// examples came at the start of March.
+fn renewing(db: &PgDb, team: &str, name: &str) -> tables::MlModel {
+    let mut d = dataset(team, name, 1, "2026-03-01T00:00:00Z");
+    d.insert(db).unwrap();
+    let mut job = run_on(team, &d.id, 3);
+    job.insert(db).unwrap();
+    let mut m = model(team, name, &job.id, "v1");
+    m.renew_every_seconds = 10 * 24 * 3600;
+    m.insert(db).unwrap();
+    m
+}
+
+fn file_for(db: &PgDb, model: &str, sent: &str) {
+    let mut f = tables::ExampleFile {
+        id: id(),
+        create_time: at(sent),
+        model_id: model.into(),
+        dataset_id: String::new(),
+        job_id: String::new(),
+        file_name: "newer.csv".into(),
+        sha256: "0".repeat(64),
+        use_: 1,
+        rows: 1,
+        added_rows: 0,
+        duplicates: 0,
+        created_by: String::new(),
+    };
+    f.insert(db).unwrap();
+}
+
+#[test]
+fn a_late_file_is_told_once() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let t = team(&db, "Late");
+        let hook = webhook(&db, &t.id);
+        let late = renewing(&db, &t.id, "late");
+        let fed = renewing(&db, &t.id, "fed");
+        file_for(&db, &fed.id, "2026-03-09T00:00:00Z");
+        let mut never = model(&t.id, "never", &late.job_id, "v1");
+        never.insert(&db).unwrap();
+        let look = async |when: &str| {
+            reminders::remind(&pg, at(when)).await.unwrap();
+            told(&db, &hook.id)
+        };
+        // Due, but not late until two days after.
+        assert!(look("2026-03-12T23:00:00Z").await.is_empty());
+        let first = look("2026-03-13T01:00:00Z").await;
+        assert_eq!(
+            first,
+            [(
+                "model.file_due".to_owned(),
+                serde_json::json!({
+                    "model_id": late.id, "name": "late",
+                    "due": "2026-03-11T00:00:00Z", "every_seconds": 864_000,
+                })
+            )]
+        );
+        assert_eq!(look("2026-03-14T00:00:00Z").await.len(), 1);
+        // The other's comes later, by the file it was sent.
+        let both = look("2026-03-22T00:00:00Z").await;
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[1].1["name"], "fed");
+        assert_eq!(both[1].1["due"], "2026-03-19T00:00:00Z");
+        // A newer file for the first starts it over.
+        file_for(&db, &late.id, "2026-03-22T00:00:00Z");
+        assert_eq!(look("2026-04-02T00:00:00Z").await.len(), 2);
+        assert_eq!(look("2026-04-04T00:00:00Z").await.len(), 3);
+        // As the loop looks, by today's clock: told already.
+        let stop = Stop::new();
+        let looks = kinetio::spawn(reminders::run(
+            cores.clone(),
+            stop.clone(),
+            Duration::from_millis(5),
+        ));
+        kinetio::time::sleep(Duration::from_millis(100)).await;
+        stop.stop();
+        looks.await.unwrap();
+        for m in [&late, &fed, &never] {
+            tables::MlModel::query()
+                .filter(tables::MlModel::ID.eq(m.id.clone()))
+                .delete(&db)
+                .unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_server_on_its_own_starts_its_loops_and_ends_them() {
+    with_db(|db, _| async move {
+        clear_scorings(&db);
+        // Events other tests left aren't to be sent.
+        tables::Delivery::query()
+            .filter(tables::Delivery::STATUS.ge(0))
+            .delete(&db)
+            .unwrap();
+        let t = team(&db, "Alone");
+        let hook = webhook(&db, &t.id);
+        let spend = taught(&db, &t.id, "Alone", "number-linear");
+        let data = test_data().display().to_string();
+        std::fs::create_dir_all(scorings::dir(&data)).unwrap();
+        // One a stopped server left running, and one that comes later.
+        let rows = [spend.asked[0].0.clone()];
+        let queued = |name: &str, status: i32| {
+            let mut sc = scoring(&t.id, &spend.model.id, name);
+            sc.status = status;
+            let file = scorings::input_path(&data, &sc.id);
+            std::fs::write(file, csv_of(&spend.header, &rows)).unwrap();
+            sc.insert(&db).unwrap();
+            sc.id
+        };
+        let left = queued("left", 2);
+        let mut bench = tables::Benchmark {
+            id: id(),
+            create_time: at("2026-03-01T00:00:00Z"),
+            name: id(),
+            team_id: Some(t.id.clone()),
+            description: String::new(),
+            dataset_id: String::new(),
+            target: "spend".into(),
+            kind: "number".into(),
+            rows: 1,
+            created_by: String::new(),
+        };
+        bench.insert(&db).unwrap();
+        let mut score = tables::BenchmarkScore {
+            id: id(),
+            create_time: at("2026-03-02T00:00:00Z"),
+            benchmark_id: bench.id.clone(),
+            model_id: spend.model.id.clone(),
+            weights_sha: String::new(),
+            status: 2,
+            error: String::new(),
+            report: serde_json::json!({}),
+            headline: 0.0,
+            scored_at: None,
+        };
+        score.insert(&db).unwrap();
+
+        let shared = Shared::new(Some(url_of_test()), &data);
+        let loops = Loops::start(&shared).unwrap();
+        let status = |id: &str| {
+            let s = tables::Scoring::find(&db, id.to_owned()).unwrap();
+            s.unwrap().status
+        };
+        until(|| status(&left) == 3).await;
+        let later = queued("later", 1);
+        shared.scorings.kick();
+        until(|| status(&later) == 3).await;
+        let closed = || {
+            let s = tables::BenchmarkScore::find(&db, score.id.clone()).unwrap();
+            s.unwrap()
+        };
+        until(|| closed().status == 4).await;
+        assert_eq!(
+            closed().error,
+            "The server stopped before this score was finished. Score it again."
+        );
+        // What was queued for a webhook is on its way at once.
+        until(|| {
+            let sent = tables::Delivery::query()
+                .filter(tables::Delivery::WEBHOOK_ID.eq(hook.id.clone()))
+                .all(&db)
+                .unwrap();
+            sent.len() == 2 && sent.iter().any(|d| d.attempts > 0)
+        })
+        .await;
+        let began = std::time::Instant::now();
+        loops.finish(FINISH);
+        assert!(began.elapsed() < FINISH / 2);
+        // Nothing runs any more.
+        let after = queued("after", 1);
+        shared.scorings.kick();
+        kinetio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(status(&after), 1);
+        clear_scorings(&db);
     });
 }
