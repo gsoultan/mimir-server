@@ -8,9 +8,13 @@
 
 pub mod auto;
 mod cells;
+pub mod find;
 pub mod fitted;
 pub mod groups;
 pub mod network;
+pub mod outline;
+pub mod scenes;
+mod steps;
 pub mod straight;
 pub mod trees;
 
@@ -32,6 +36,8 @@ pub fn learner(name: &str) -> Option<&'static Learner> {
         "find-groups" => &groups::GROUPS,
         "odd-one" => &groups::ODD_ONE,
         "odd-one-local" => &groups::ODD_LOCAL,
+        "find-things" => &find::FINDER,
+        "outline-things" => &outline::OUTLINER,
         _ => return None,
     })
 }
