@@ -37,7 +37,7 @@ pub struct Start {
     pub tasks: String,
     /// How many tasks run at once, 0 for one for each CPU: `-capacity`.
     pub capacity: usize,
-    /// How many GPUs one training run uses together, 0 for none.
+    /// How many devices one training run uses together; 1 without GPUs.
     pub gpus: i32,
     /// Allows a server without encryption on another machine: `-insecure`.
     pub insecure: bool,
@@ -64,7 +64,7 @@ impl Start {
             token: w.token.clone(),
             tasks: w.tasks.clone(),
             capacity: usize::try_from(w.capacity).unwrap_or(0),
-            gpus: 0,
+            gpus: 1,
             insecure: w.insecure,
             exit_when_idle: Some(w.exit_when_idle).filter(|d| !d.is_zero()),
             data: PathBuf::from(&flags.data),
