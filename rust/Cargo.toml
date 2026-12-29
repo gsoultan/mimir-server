@@ -68,3 +68,6 @@ opt-level = 3
 
 [profile.dev.package.mimir-arch]
 opt-level = 1
+
+[profile.dev.package.mimir-training]
+opt-level = 1
