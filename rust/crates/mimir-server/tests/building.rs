@@ -305,7 +305,8 @@ fn a_solution_is_tried_kept_run_and_asked() {
     );
     let out = json(got.text());
     assert_eq!((got.status, &out["meta"]["rows"]), (200, &j!(2)), "{out}");
-    assert_eq!(out["data"][0]["renewal"], labels[0]);
+    // Its values are all yes or no, so the API calls it a boolean.
+    assert_eq!(out["data"][0]["renewal"], labels[0] == "yes");
     assert!(out["data"][0]["renewalConfidence"].is_number());
     assert_eq!(out["data"][0]["problem"], Value::Null);
     let why = out["data"][1]["problem"].as_str().unwrap();

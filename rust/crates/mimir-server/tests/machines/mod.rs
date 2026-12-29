@@ -40,6 +40,7 @@ use mimir_server::limits;
 use mimir_server::models::{self, Models};
 use mimir_server::proxies::Proxies;
 use mimir_server::seen::Changes;
+use mimir_server::training;
 use mimir_server::ui::Ui;
 use mimir_server::workers::{self, role, Shared, Workers};
 use stormbreaker::Model as _;
@@ -73,6 +74,14 @@ impl Drop for Console {
 pub fn free_port() -> u16 {
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
     taken.local_addr().unwrap().port()
+}
+
+/// The name of another database beside the test one. It starts with that
+/// one's, so tests run from other checkouts at the same time don't share it.
+pub fn beside(url: &str, what: &str) -> String {
+    let (base, _) = url.split_once('?').unwrap_or((url, ""));
+    let (_, own) = base.rsplit_once('/').unwrap();
+    format!("{own}_{what}")
 }
 
 /// Waits until something listens at `addr`.
@@ -494,6 +503,36 @@ pub fn buyers_table() -> String {
         csv.push_str(&format!("{age},{height},{bought}\n"));
     }
     csv
+}
+
+/// The workers of `console`, as the queue of runs hands runs to them.
+pub struct Queue {
+    pub crew: training::crew::Crew,
+    store: Option<JoinHandle<()>>,
+}
+
+impl Queue {
+    pub fn of(console: &Console, url: &str) -> Queue {
+        let data = console.data.display().to_string();
+        let shared = mimir_server::app::Shared::new(Some(url.to_owned()), &data);
+        let (side, store) = training::side::Side::start(shared).unwrap();
+        Queue {
+            crew: training::crew::Crew {
+                pool: console.machines.pool().clone(),
+                side: Arc::new(side),
+            },
+            store: Some(store),
+        }
+    }
+}
+
+impl Drop for Queue {
+    fn drop(&mut self) {
+        self.crew.side.end();
+        if let Some(store) = self.store.take() {
+            let _ = store.join();
+        }
+    }
 }
 
 /// Follows a run of the queue: what it heard, and whether to stop at the

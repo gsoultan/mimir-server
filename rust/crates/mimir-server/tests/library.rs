@@ -26,8 +26,8 @@ mod taught;
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use common::*;
 use mimir_runtime::convert;
-use mimir_server::background::Stop;
-use mimir_server::documents::reader::{self, Reading};
+use mimir_server::background::start::{Loops, FINISH};
+use mimir_server::documents::reader;
 use serde_json::{json, Map, Value};
 use taught::{go, put, signed, sum};
 
@@ -36,49 +36,22 @@ const SERVICE: &str = "DocumentService";
 /// Longer than either server keeps the row of a model it answers with.
 const ROWS_KEPT: Duration = Duration::from_millis(2500);
 
-/// The reader of added documents, on a thread of its own as the console
-/// has it on one of its cores.
-struct Reader {
-    stop: mpsc::Sender<()>,
-    thread: Option<JoinHandle<()>>,
-}
+/// The reader of added documents, as a server on its own starts it.
+struct Reader(Option<Loops>);
 
 impl Reader {
     fn start(url: &str) -> Reader {
-        let (stop, stopped) = mpsc::channel();
-        let url = url.to_owned();
-        let thread = std::thread::spawn(move || {
-            let shared = Shared {
-                meter: METER.clone(),
-                answers: ANSWERS.clone(),
-                uploads: UPLOADS.clone(),
-                documents: DOCUMENTS.clone(),
-                ..Shared::new(Some(url), &test_data().display().to_string())
-            };
-            let core = Core::new(&shared);
-            kinetio::Runtime::new().unwrap().block_on(async {
-                let stop = Stop::new();
-                let every = Duration::from_secs(30);
-                let reading = kinetio::spawn(reader::run(Reading::new(&core), stop.clone(), every));
-                while stopped.try_recv() == Err(mpsc::TryRecvError::Empty) {
-                    kinetio::time::sleep(Duration::from_millis(10)).await;
-                }
-                stop.stop();
-                reading.await.unwrap();
-            });
-        });
-        Reader {
-            stop,
-            thread: Some(thread),
-        }
+        let mut loops = Loops::default();
+        let shared = shared(url.to_owned());
+        loops.own("documents", &shared, reader::serve).unwrap();
+        Reader(Some(loops))
     }
 }
 
 impl Drop for Reader {
     fn drop(&mut self) {
-        let _ = self.stop.send(());
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        if let Some(loops) = self.0.take() {
+            loops.finish(FINISH);
         }
     }
 }
@@ -381,7 +354,13 @@ const QUESTIONS: [&str; 16] = [
 ];
 
 fn chat(texts: &[&str]) -> Value {
-    let says = |i: usize| if i % 2 == 0 { "user" } else { "assistant" };
+    let says = |i: usize| {
+        if i.is_multiple_of(2) {
+            "user"
+        } else {
+            "assistant"
+        }
+    };
     let one = |(i, text): (usize, &&str)| json!({"role": says(i), "content": text});
     texts.iter().enumerate().map(one).collect()
 }
