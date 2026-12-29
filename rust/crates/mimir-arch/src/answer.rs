@@ -136,7 +136,7 @@ pub fn found(out: &[f32], labels: &[String]) -> Vec<Found> {
             let label = labels.get(class as usize)?.clone();
             let (left, top) = (x.max(0.0), y.max(0.0));
             let (right, bottom) = ((x + w).min(1.0), (y + h).min(1.0));
-            (right > left && bottom > top).then(|| Found {
+            (right > left && bottom > top).then_some(Found {
                 label,
                 score,
                 left,
