@@ -91,6 +91,10 @@ jobs:
           openssl rand -base64 32 > "$RUNNER_TEMP/secret.key"
           cargo run --locked -p mimir-server -- migrate -database-url "$MIMIR_TEST_DATABASE_URL" -secret-key-file "$RUNNER_TEMP/secret.key"
           cargo test --locked
+      - name: Models in a browser's runtime
+        run: |
+          cargo build --locked -p mimir-wasm --target wasm32-unknown-unknown
+          node ../scripts/wasm-check.mjs target/wasm32-unknown-unknown/debug/mimir_wasm.wasm
 
   systems:
     # Releases run on these too (release.yml); this finds out early when

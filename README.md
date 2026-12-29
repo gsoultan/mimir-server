@@ -1600,7 +1600,10 @@ make wasm       # rebuild the browser runtime into web/dist/wasm
 ```
 
 `make web` builds the browser runtime too. The Rust code of the API is
-made from `proto/` whenever it is built.
+made from `proto/` whenever it is built. After changing the runtime, or
+what models are made of, `node scripts/wasm-check.mjs web/dist/wasm` asks
+it what the models kept with the tests answer; a browser has no threads,
+files or clocks, which the other tests can't notice.
 
 | Path | What's there |
 | --- | --- |
