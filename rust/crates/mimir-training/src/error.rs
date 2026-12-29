@@ -20,6 +20,8 @@ pub enum Error {
     NoStudy(String),
     /// Whoever watches the run stopped it.
     Stopped,
+    /// The run took longer than it was given.
+    TimedOut,
     /// A person stopped the job (Go's `ErrCancelled`).
     Cancelled,
     /// The run was stopped, here or on a worker, to keep the process
@@ -80,6 +82,7 @@ impl fmt::Display for Error {
             Error::Table(m) => with(f, "training: bad table", m),
             Error::NoStudy(m) => with(f, "training: this kind of model can't be studied", m),
             Error::Stopped => f.write_str("context canceled"),
+            Error::TimedOut => f.write_str("context deadline exceeded"),
             Error::Cancelled => f.write_str("training: cancelled"),
             Error::LowMemory(m) => with(f, "memory is running low", m),
             Error::HeldBack => f.write_str("training: memory is short; waiting to train here"),

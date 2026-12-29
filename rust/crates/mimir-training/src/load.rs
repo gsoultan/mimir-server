@@ -46,10 +46,7 @@ pub struct Source {
 impl Source {
     /// The column kinds the source was first read with.
     pub fn hints(&self) -> HashMap<String, String> {
-        self.columns
-            .iter()
-            .map(|c| (c.name.clone(), c.kind.clone()))
-            .collect()
+        hints(&self.columns)
     }
 
     /// The table the source is.
@@ -60,6 +57,12 @@ impl Source {
     fn parse(&self, b: &[u8]) -> Result<Table> {
         table::parse_table(b, &self.target, &self.hints(), &self.columns).map_err(Error::Table)
     }
+}
+
+/// Each column's kind, by its name.
+pub(crate) fn hints(columns: &[Column]) -> HashMap<String, String> {
+    let kind = |c: &Column| (c.name.clone(), c.kind.clone());
+    columns.iter().map(kind).collect()
 }
 
 /// A source made ready for one kind of model.

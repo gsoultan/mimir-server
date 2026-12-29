@@ -12,17 +12,17 @@
 //! error rather than wait for ever; the queue adds no time limit of its
 //! own.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+use mimir_arch::Architecture;
 use mimir_data::cleanup::Fix;
 use mimir_data::schema::Column;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::Result;
-use crate::exam::{Cutoff, Question};
+use crate::exam::{self, Cutoff, Question};
 use crate::load::Source;
 use crate::report::Report;
 use crate::settings::{DatasetKind, Epoch, Settings};
@@ -179,6 +179,18 @@ pub struct Model {
     pub new_version_share: i32,
 }
 
+impl Model {
+    /// What asking it goes by.
+    pub fn asked(&self) -> exam::Version<'_> {
+        exam::Version {
+            columns: &self.columns,
+            features: &self.features,
+            input_shape: &self.input_shape,
+            labels: &self.labels,
+        }
+    }
+}
+
 /// A stored version of a model.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Version {
@@ -186,7 +198,9 @@ pub struct Version {
     pub number: i64,
 }
 
-/// Rows a benchmark froze, as a CSV; None when its file is gone.
+/// Rows a benchmark froze, as a CSV; None when its file is gone. One that
+/// is there but can't be read is an error that names it: `couldn't read
+/// the benchmark "June": ...`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Benchmark {
     pub name: String,
@@ -236,6 +250,8 @@ pub trait Datasets: Send + Sync {
     /// Runs its query again, or reads its files again, and gives the rows
     /// as a CSV with how they were picked, None when all were kept. like
     /// is the dataset whose connection it uses, itself but for a new one.
+    /// It keeps at most [`mimir_data::table::MAX_ROWS`] rows, picked with
+    /// d's answer column in mind, and [`MAX_TABLE_BYTES`](crate::refresh::MAX_TABLE_BYTES) bytes.
     fn fetch(&self, d: &Dataset, like: &Dataset) -> Result<(Vec<u8>, Option<Sample>)>;
     /// Keeps the rows as they came, before d's fixes, if it has any.
     fn keep_raw(&self, d: &Dataset, raw: &[u8]) -> Result<()>;
@@ -254,8 +270,14 @@ pub trait Models: Send + Sync {
     fn create(&self, m: &Model, weights: &[u8]) -> Result<String>;
     /// Stores a newer version of a model: live, it answers from now on;
     /// else it is only kept, for someone to choose. note says why.
-    fn add_version(&self, id: &str, m: &Model, weights: &[u8], live: bool, note: &str)
-        -> Result<Version>;
+    fn add_version(
+        &self,
+        id: &str,
+        m: &Model,
+        weights: &[u8],
+        live: bool,
+        note: &str,
+    ) -> Result<Version>;
     /// Tries a version on so many in 100 of the model's questions.
     fn start_trial(&self, id: &str, version: &str, share: i32) -> Result<()>;
     /// The test questions people saved for a model.
@@ -291,6 +313,11 @@ pub trait Workers: Send + Sync {
     ) -> Ran {
         None
     }
+    /// The kind of model with this name that only some worker has, which it
+    /// brought along.
+    fn custom(&self, _architecture: &str) -> Option<Architecture> {
+        None
+    }
     /// Whether a worker answers no questions, so that a model taught on it
     /// must run elsewhere.
     fn training_only(&self, _worker: &str) -> bool {
@@ -298,18 +325,47 @@ pub trait Workers: Send + Sync {
     }
 }
 
-/// The memory this process may use, which teaching here keeps within.
-pub trait Memory: Send + Sync {
-    /// Whether work that needs about so many more bytes can start now; 0
-    /// when how many isn't known.
-    fn admit(&self, need: i64) -> bool;
-    /// The most bytes the process may use.
-    fn limit(&self) -> i64;
+/// How much a line for the server's log matters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    Info,
+    Warn,
+    Error,
+}
+
+/// The server the queue runs in: what it allows, and what it is told.
+pub trait Host: Send + Sync {
+    /// Whether this server teaches runs itself when no worker takes them,
+    /// asked before each. It doesn't when it only coordinates workers.
+    fn trains_here(&self) -> bool {
+        true
+    }
+    /// How many workers a run that can be split is split between when it
+    /// asks for no number of its own; below 2 it isn't.
+    fn group_workers(&self) -> usize {
+        1
+    }
+    /// The time, for schedules and pauses; tests move it.
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+    /// Whether work here that needs about so many more bytes can start
+    /// now; 0 when how many isn't known. Teaching starts here only while
+    /// it can. A server that watches its memory also calls
+    /// [`Runner::stop_for_memory`](crate::runner::Runner::stop_for_memory).
+    fn admit(&self, _need: i64) -> bool {
+        true
+    }
+    /// The most bytes the process may use, for one that has a limit.
+    fn memory_limit(&self) -> Option<i64> {
+        None
+    }
     /// See [`Follow::room`].
     fn room(&self) -> Option<usize> {
         None
     }
+    /// A job succeeded, failed or was cancelled, for webhooks and alerts.
+    fn done(&self, _job: &Job) {}
+    /// Something for the server's log, about the job with this id if any.
+    fn log(&self, _level: Level, _job: &str, _what: &str) {}
 }
-
-/// A question's cells, by column name.
-pub type Fields = HashMap<String, String>;
