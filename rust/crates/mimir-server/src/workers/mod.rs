@@ -46,6 +46,7 @@ use kakarot::Result;
 use kinetio_http::Request;
 use mimir_cluster::gpu::Fleet;
 use mimir_cluster::{Bell, Pool};
+use mimir_store as tables;
 use sha2::{Digest, Sha256};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
@@ -57,6 +58,7 @@ use crate::secret::SecretBox;
 
 pub use link::WorkerCalls;
 pub use service::{paths, WorkerService};
+pub use warm::LIMIT as WARM_LIMIT;
 
 /// What starts every worker token.
 pub const PREFIX: &str = "mimirw_";
@@ -105,6 +107,9 @@ pub trait Around: Send + Sync {
     /// A model may be answered for elsewhere now: a copy of it loaded here
     /// is no use any more.
     fn forget(&self, _model_id: &str) {}
+    /// A model that this process answers with appeared or changed: it can
+    /// be loaded before its next question.
+    fn load(&self, _model: &tables::MlModel) {}
 }
 
 /// A server where nothing else is interested.
@@ -197,18 +202,18 @@ impl Shared {
 
 /// Lets one call at a time through, whichever core it runs on.
 #[derive(Default)]
-struct Turn {
+pub(crate) struct Turn {
     taken: AtomicBool,
     free: Bell,
 }
 
 /// Someone's turn, until it is dropped.
-struct Mine<'a>(&'a Turn);
+pub(crate) struct Mine<'a>(&'a Turn);
 
 impl Turn {
     /// Waits for a turn. Whoever has one gives it up when its call ends,
     /// and every wait in it is bounded.
-    async fn take(&self) -> Mine<'_> {
+    pub(crate) async fn take(&self) -> Mine<'_> {
         loop {
             let heard = self.free.rings();
             if !self.taken.swap(true, Ordering::AcqRel) {

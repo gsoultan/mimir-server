@@ -23,7 +23,8 @@ pub const SCENE_PIXELS: usize = 3 * SCENE_SIZE * SCENE_SIZE;
 pub const SOUND_RATE: u32 = 16_000;
 pub const SOUND_SAMPLES: usize = 16_000;
 
-const MAX_BYTES: usize = 20 << 20;
+/// The most bytes of a photo or a sound.
+pub const MAX_BYTES: usize = 20 << 20;
 const MAX_DOTS: u64 = 50_000_000;
 
 /// Why a file can't be read, as the Go server words it.
@@ -41,7 +42,8 @@ impl std::error::Error for Unreadable {}
 const NOT_PHOTO: &str = "schema: not a JPG, PNG or GIF photo";
 const NOT_SOUND: &str = "schema: not a WAV sound";
 
-fn decode(b: &[u8]) -> Result<DynamicImage, Unreadable> {
+/// Reads a JPG, PNG or GIF whole, once its size is known to be sound.
+pub fn decode(b: &[u8]) -> Result<DynamicImage, Unreadable> {
     let not = || Unreadable(NOT_PHOTO.into());
     if b.len() > MAX_BYTES {
         return Err(Unreadable(format!(

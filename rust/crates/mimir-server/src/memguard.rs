@@ -161,6 +161,14 @@ impl Guard {
         })))
     }
 
+    /// A guard over what `read` says is in use, measured once.
+    #[cfg(test)]
+    pub(crate) fn reading(limit: i64, read: impl Fn() -> i64 + Send + Sync + 'static) -> Guard {
+        let guard = Guard::with_reader(limit, "test", Box::new(read));
+        guard.measure();
+        guard
+    }
+
     /// Measures memory every [`EVERY`] for as long as the future is
     /// polled. Reading takes microseconds, so it stays on its core.
     pub async fn run(&self) {

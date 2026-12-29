@@ -16,6 +16,7 @@ use mimir_runtime::{Answer, Cancel, Guess};
 
 use super::engine::{Engine, Fault};
 use super::model::Ready;
+use crate::files;
 use crate::solutions::excel::gostr::format_g;
 
 /// Go's `maxTopK`: the most answers one question lists.
@@ -26,6 +27,9 @@ const COL_ANSWER: &str = "predicted";
 const COL_CONFIDENCE: &str = "confidence";
 const COL_SUGGESTIONS: &str = "suggestions";
 const COL_PROBLEM: &str = "problem";
+
+/// Said of a model whose file is no model that pulls details.
+const UNREADABLE: &str = "The model couldn't be read.";
 
 /// One row's answer, as cells of the result: the last says why it has none.
 /// Go's `asked`.
@@ -138,6 +142,17 @@ impl RowAsker {
         })
     }
 
+    /// Whether the model can be read, where that is known before it is
+    /// asked, so that one that can't is told of once and not for every row.
+    /// It fails with why, for people.
+    pub async fn check(&self, engine: &Engine) -> Result<(), String> {
+        if self.model.kind.answers != output::DETAILS {
+            return Ok(());
+        }
+        let read = engine.puller(&self.model).await;
+        read.map(drop).map_err(|_| UNREADABLE.to_owned())
+    }
+
     /// The answers about rows, in their order.
     pub async fn ask<R: AsRef<[String]>>(
         &self,
@@ -145,6 +160,9 @@ impl RowAsker {
         rows: &[R],
         stop: &Cancel,
     ) -> Vec<Cells> {
+        if self.model.kind.answers == output::DETAILS {
+            return self.pull(engine, rows, stop).await;
+        }
         let mut out: Vec<Cells> = Vec::with_capacity(rows.len());
         let (mut inputs, mut asked) = (Vec::with_capacity(rows.len()), Vec::new());
         for (i, row) in rows.iter().enumerate() {
@@ -164,6 +182,37 @@ impl RowAsker {
             }
         }
         out
+    }
+
+    /// The details in the text of each row, looked for by this process
+    /// whatever worker the model is placed on.
+    async fn pull<R: AsRef<[String]>>(
+        &self,
+        engine: &Engine,
+        rows: &[R],
+        stop: &Cancel,
+    ) -> Vec<Cells> {
+        let n = self.added.len();
+        let Ok(puller) = engine.puller(&self.model).await else {
+            return rows.iter().map(|_| problem(n, UNREADABLE)).collect();
+        };
+        let read = self.reads.iter().find(|(c, _)| *c == puller.text);
+        let text = |r: &R| r.as_ref().get(read?.1).cloned();
+        let texts: Vec<String> = rows.iter().map(|r| text(r).unwrap_or_default()).collect();
+        let stop = stop.clone();
+        files::aside(move || {
+            let answer = |text: String| {
+                if stop.is_cancelled() {
+                    return problem(n, "stopped");
+                }
+                let found = puller.pull(&text).into_iter().map(|d| d.text);
+                let mut cells: Vec<String> = found.take(n.saturating_sub(1)).collect();
+                cells.resize(n, String::new());
+                Cells { cells, bad: false }
+            };
+            texts.into_iter().map(answer).collect()
+        })
+        .await
     }
 
     fn encode(&self, row: &[String]) -> Result<Vec<f32>, String> {
