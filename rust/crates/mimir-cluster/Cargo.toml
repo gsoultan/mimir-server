@@ -11,6 +11,7 @@ publish.workspace = true
 kinetio.workspace = true
 kinetio-http = { workspace = true, features = ["tls"] }
 mimir-api = { path = "../mimir-api" }
+mimir-trace.workspace = true
 kinetio-http-tls = "0.2.5"
 # Ed25519 for the proof a worker signs, RSA for Google's tokens. It is the
 # library the TLS above already runs on.

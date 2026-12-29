@@ -604,7 +604,6 @@ pub fn buys(
         input_shape: &shape,
         labels: &made.spec.labels,
         input: &[age, 170.0],
-        trace: &HashMap::new(),
     };
     let deadline = Instant::now() + Duration::from_secs(30);
     let weights = async || Ok(made.weights.clone());

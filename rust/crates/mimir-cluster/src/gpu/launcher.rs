@@ -359,12 +359,23 @@ impl Launcher {
             "gpucloud: starting a GPU provider={} gpu={:?} worker_id={}",
             p.id, config.gpu, config.worker_id
         );
-        let started = timeout(START_LIMIT, cloud.start(&config, &machine)).await;
+        let about = [
+            ("mimir.gpu_provider", p.id.into()),
+            ("mimir.gpu", (&config.gpu).into()),
+        ];
+        let mut span = mimir_trace::start("rent a GPU", &about);
+        let starting = timeout(START_LIMIT, cloud.start(&config, &machine));
+        let started = span.around(starting).await;
         let started = started.unwrap_or_else(|_| {
             // It may still come up, so look for it before the next try.
             lock(&self.now).looked = false;
             Err("it took too long".to_owned())
         });
+        match &started {
+            Ok(id) => span.set("mimir.machine", id),
+            Err(why) => span.broke(why),
+        }
+        drop(span);
         match started {
             Ok(id) => {
                 eprintln!("gpucloud: started machine={id}");

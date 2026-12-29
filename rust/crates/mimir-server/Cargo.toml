@@ -29,6 +29,7 @@ mimir-training.workspace = true
 # Checking who signed an uploaded model file.
 mim.workspace = true
 mimir-cluster.workspace = true
+mimir-trace.workspace = true
 mimir-visits.workspace = true
 mimir-docs.workspace = true
 mimir-api = { path = "../mimir-api" }

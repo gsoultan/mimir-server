@@ -18,6 +18,7 @@ use mimir_server::alerts::Notifier;
 use mimir_server::app::{self, Core, Shared};
 use mimir_server::background::start::{Loops, FINISH};
 use mimir_server::background::Stop;
+use mimir_server::obs::tracing;
 use mimir_server::settings::{about, updates::Upkeep};
 use mimir_server::start::{boot, ops};
 use mimir_server::update::launch;
@@ -41,7 +42,17 @@ fn main() -> ExitCode {
         Ok(cfg) => cfg,
         Err(err) => return ExitCode::from(err.report()),
     };
-    match serve(cfg) {
+    // Traces go to a collector when OTEL_EXPORTER_OTLP_ENDPOINT names one.
+    let traces = match tracing::start(&cfg.role) {
+        Ok(traces) => traces,
+        Err(err) => {
+            eprintln!("{PROGRAM}: tracing: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let served = serve(cfg);
+    traces.finish(tracing::LAST);
+    match served {
         Ok(false) => ExitCode::SUCCESS,
         Ok(true) => launch::restart(&args),
         Err(err) => {

@@ -19,7 +19,6 @@
 mod common;
 mod machines;
 
-use std::collections::HashMap;
 use std::time::Instant;
 
 use common::*;
@@ -339,7 +338,6 @@ async fn question(
     worker_id: &str,
     input: &[f32],
 ) -> Result<Vec<f32>, Error> {
-    let trace = HashMap::new();
     let question = Question {
         model_id: &m.id,
         version: &m.sha256,
@@ -348,7 +346,6 @@ async fn question(
         input_shape: &[2],
         labels: &m.labels,
         input,
-        trace: &trace,
     };
     let deadline = Instant::now() + Duration::from_secs(20);
     let weights = async || Err("the worker has them already".to_owned());

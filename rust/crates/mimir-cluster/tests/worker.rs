@@ -322,7 +322,7 @@ fn everyone() -> Crew {
 }
 
 async fn ask(pool: &Pool, input: &[f32], weights: &[u8]) -> Result<Vec<f32>, Error> {
-    let (labels, trace) = (["yes", "no"].map(str::to_owned), HashMap::new());
+    let labels = ["yes", "no"].map(str::to_owned);
     let question = Question {
         model_id: "m",
         version: "1",
@@ -331,7 +331,6 @@ async fn ask(pool: &Pool, input: &[f32], weights: &[u8]) -> Result<Vec<f32>, Err
         input_shape: &[2],
         labels: &labels,
         input,
-        trace: &trace,
     };
     let deadline = Instant::now() + Duration::from_secs(10);
     let answer = pool

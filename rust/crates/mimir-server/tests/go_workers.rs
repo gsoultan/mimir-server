@@ -22,7 +22,6 @@
 mod common;
 mod machines;
 
-use std::collections::HashMap;
 use std::fs::File;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -116,7 +115,6 @@ fn task(epochs: i32) -> pb::TrainTask {
 /// Asks a taught model whether someone buys, at the place `worker_id`.
 fn chances(pool: &Pool, taught: &pb::TrainResult, version: &str, age: f32) -> Vec<f32> {
     let spec = taught.spec.as_ref().unwrap();
-    let trace = HashMap::new();
     let question = Question {
         model_id: "019b0000-0000-7000-8000-000000000002",
         version,
@@ -125,7 +123,6 @@ fn chances(pool: &Pool, taught: &pb::TrainResult, version: &str, age: f32) -> Ve
         input_shape: &spec.input_shape,
         labels: &spec.labels,
         input: &[age, 170.0],
-        trace: &trace,
     };
     let deadline = Instant::now() + Duration::from_secs(30);
     let weights = async || Ok(taught.weights.clone());

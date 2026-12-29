@@ -118,7 +118,8 @@ struct Open {
 }
 
 /// A piece of work with a beginning, now, and an end, when this is dropped.
-/// It is nothing at all when no spans are recorded.
+/// It is nothing at all when no spans are recorded, as the default is.
+#[derive(Default)]
 #[must_use = "a span ends when it is dropped"]
 pub struct Span(Option<Box<Open>>);
 

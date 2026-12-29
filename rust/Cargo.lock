@@ -938,6 +938,7 @@ dependencies = [
  "kinetio-http",
  "kinetio-http-tls",
  "mimir-api",
+ "mimir-trace",
  "rustix",
  "serde",
  "serde_json",
@@ -1044,6 +1045,7 @@ dependencies = [
  "mimir-docs",
  "mimir-runtime",
  "mimir-store",
+ "mimir-trace",
  "mimir-training",
  "mimir-visits",
  "regex",
@@ -1095,6 +1097,7 @@ dependencies = [
  "looma",
  "mimir-arch",
  "mimir-data",
+ "mimir-trace",
  "serde",
  "serde_json",
 ]

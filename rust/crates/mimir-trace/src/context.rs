@@ -77,7 +77,8 @@ fn part<const N: usize>(left: &mut Option<&str>) -> Option<[u8; N]> {
 /// A `tracestate` worth passing on: a broken one is left out, and the trace
 /// goes on without it.
 fn state(text: &str) -> Option<Arc<str>> {
-    let member = |m: &str| m.trim().is_empty() || m.split_once('=').is_some_and(|(k, _)| k != "");
+    let named = |m: &str| m.split_once('=').is_some_and(|(name, _)| !name.is_empty());
+    let member = |m: &str| m.trim().is_empty() || named(m);
     let fine = !text.trim().is_empty()
         && text.len() <= MOST_STATE
         && text.bytes().all(|b| (0x20..=0x7e).contains(&b))
