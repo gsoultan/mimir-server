@@ -143,15 +143,15 @@ pub fn speech(
     let rec = |&i: &usize| recs.get(i).map(|(s, w)| (s.as_slice(), w.as_str()));
     let train: Vec<speech::Recording<'_>> = learn.iter().filter_map(rec).collect();
     let small = train.len() < LARGE;
-    let shape = |small_one, large_one| if small { small_one } else { large_one };
+    let size = |small_one, large_one| if small { small_one } else { large_one };
     let o = speech::Options {
-        embed: shape(128, 192),
-        encoder_layers: shape(2, 3),
-        decoder_layers: shape(2, 3),
-        heads: shape(4, 3),
-        hidden: shape(512, 768),
-        vocab: shape(500, 2_000),
-        text_context: shape(32, 64),
+        embed: size(128, 192),
+        encoder_layers: size(2, 3),
+        decoder_layers: size(2, 3),
+        heads: size(4, 3),
+        hidden: size(512, 768),
+        vocab: size(500, 2_000),
+        text_context: size(32, 64),
         seconds: longest.div_ceil(SOUND_RATE as usize).clamp(1, MAX_SECONDS),
         epochs: media_epochs(train.len(), 16),
         batch: 16,
