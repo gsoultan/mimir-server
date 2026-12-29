@@ -342,8 +342,11 @@ func TestSolutionRunsAfter(t *testing.T) {
 	if _, err := sc.UpdateSolution(ctx, connect.NewRequest(&mimirv1.UpdateSolutionRequest{Id: aID, Name: "Leads", About: "a shop", Steps: aSteps})); code(err) != connect.CodeInvalidArgument {
 		t.Fatalf("loop: %v", err)
 	}
-	if _, err := sc.TrySolution(ctx, connect.NewRequest(&mimirv1.TrySolutionRequest{Rows: rows, Steps: &mimirv1.SolutionSteps{Questions: q, Schedule: &mimirv1.SolutionSchedule{Every: "month"}}})); code(err) != connect.CodeInvalidArgument {
-		t.Fatalf("every month: %v", err)
+	if _, err := sc.TrySolution(ctx, connect.NewRequest(&mimirv1.TrySolutionRequest{Rows: rows, Steps: &mimirv1.SolutionSteps{Questions: q, Schedule: &mimirv1.SolutionSchedule{Every: "fortnight"}}})); code(err) != connect.CodeInvalidArgument {
+		t.Fatalf("every fortnight: %v", err)
+	}
+	if _, err := sc.TrySolution(ctx, connect.NewRequest(&mimirv1.TrySolutionRequest{Rows: rows, Steps: &mimirv1.SolutionSteps{Questions: q, Schedule: &mimirv1.SolutionSchedule{Every: "quarter", Month: 4}}})); code(err) != connect.CodeInvalidArgument {
+		t.Fatalf("month 4 of a quarter: %v", err)
 	}
 }
 
