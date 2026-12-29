@@ -5,86 +5,31 @@
 // at the root of this repository.
 
 //! The made-up examples people try visit plans and forecasts with:
-//! internal/visit's `Example` (without a model's columns),
+//! internal/visit's `Example`,
 //! internal/forecast's `Example` and `ExampleDaysOff`, and
 //! internal/history's `Example`, drawn from Go's math/rand/v2 with the
 //! same seeds so the same day gives the same rows.
 
-use super::gorand::{Pcg, Rand};
+use mimir_data::gorand::{Pcg, Rand};
+use mimir_data::gotime;
+use mimir_data::schema::{self, Column};
 
-/// Go's `forecast.Date`: a day counted from 1970-01-01 as YYYY-MM-DD.
-pub fn date(d: i64) -> String {
-    chrono::DateTime::from_timestamp(d.saturating_mul(86400), 0)
-        .map(|t| t.format("%Y-%m-%d").to_string())
-        .unwrap_or_default()
-}
+pub use crate::daysoff::date;
+use crate::table::Csv;
 
 /// Go's `forecast.Day(time.Now())`: the days from 1970-01-01 to today's
 /// date where the server runs (Go's local zone: `TZ`, else /etc/localtime).
 pub fn today() -> i64 {
-    use chrono::Datelike;
-    i64::from(chrono::Local::now().date_naive().num_days_from_ce()) - 719_163
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let t = gotime::local(now);
+    gotime::days_from_civil(t.year, t.month, t.day)
 }
 
 /// Go's `strconv.FormatFloat(v, 'f', prec, 64)`.
 fn f(v: f64, prec: usize) -> String {
     format!("{v:.prec$}")
-}
-
-/// Go's `encoding/csv` Writer, with its default comma and "\n" endings.
-#[derive(Default)]
-struct Csv(Vec<u8>);
-
-impl Csv {
-    fn write<S: AsRef<str>>(&mut self, record: &[S]) {
-        for (i, field) in record.iter().enumerate() {
-            let field = field.as_ref();
-            if i > 0 {
-                self.0.push(b',');
-            }
-            if !needs_quotes(field) {
-                self.0.extend_from_slice(field.as_bytes());
-                continue;
-            }
-            self.0.push(b'"');
-            for c in field.chars() {
-                match c {
-                    '"' => self.0.extend_from_slice(b"\"\""),
-                    c => {
-                        let mut b = [0; 4];
-                        self.0.extend_from_slice(c.encode_utf8(&mut b).as_bytes());
-                    }
-                }
-            }
-            self.0.push(b'"');
-        }
-        self.0.push(b'\n');
-    }
-}
-
-/// Go's `fieldNeedsQuotes`.
-fn needs_quotes(field: &str) -> bool {
-    if field.is_empty() {
-        return false;
-    }
-    if field == r"\." {
-        return true;
-    }
-    if field
-        .bytes()
-        .any(|c| matches!(c, b'\n' | b'\r' | b'"' | b','))
-    {
-        return true;
-    }
-    field.chars().next().is_some_and(go_space)
-}
-
-/// Go's `unicode.IsSpace`.
-fn go_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{85}' | '\u{a0}'
-    ) || (c > '\u{ff}' && c.is_whitespace())
 }
 
 /// Go's `fnv.New64a` sum of s.
@@ -159,28 +104,67 @@ pub const TEAM: [Salesperson; 4] = [
     },
 ];
 
-/// Go's `visit.Example(seed, nil)`: customers and salespeople that fit
-/// each other, as CSV.
-pub fn visits(seed: &str) -> (Vec<u8>, Vec<u8>) {
+/// Go's `exampleColumns`: the columns every made-up customer has, before a
+/// model's own.
+const COLUMNS: [&str; 15] = [
+    "customer_id",
+    "name",
+    "latitude",
+    "longitude",
+    "salesperson_id",
+    "visit_minutes",
+    "open_minute",
+    "close_minute",
+    "must_visit",
+    "days_since_last_visit",
+    "days_since_last_order",
+    "avg_days_between_orders",
+    "orders_last_90d",
+    "order_value",
+    "priority",
+];
+
+/// Go's `askedColumns`: model columns the plan fills in itself, so the
+/// customers don't need them.
+const ASKED: [&str; 2] = ["visit_window_days", "within_days"];
+
+/// Go's `exampleCell`: a made-up value for a model's column.
+fn cell(r: &mut Rand, c: &Column) -> String {
+    match c.kind.as_str() {
+        schema::CATEGORY if c.values.is_empty() => String::new(),
+        schema::CATEGORY => {
+            let at = r.int_n(c.values.len());
+            c.values.get(at).cloned().unwrap_or_default()
+        }
+        schema::YES_NO => if r.int_n(3) == 0 { "yes" } else { "no" }.to_owned(),
+        schema::NUMBER => {
+            let v = c.fill * (0.4 + 1.2 * r.float64());
+            if c.fill == c.fill.trunc() {
+                f(v.round(), 0)
+            } else {
+                f(v, 2)
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+/// Go's `visit.Example(seed, extra)`: customers and salespeople that fit
+/// each other, as CSV. The customers get each of `extra`, a model's
+/// columns, that they don't have yet.
+pub fn visits(seed: &str, extra: &[Column]) -> (Vec<u8>, Vec<u8>) {
     let mut r = Rand::new(Pcg::new(fnv64a(seed), 11));
     let mut c = Csv::default();
-    c.write(&[
-        "customer_id",
-        "name",
-        "latitude",
-        "longitude",
-        "salesperson_id",
-        "visit_minutes",
-        "open_minute",
-        "close_minute",
-        "must_visit",
-        "days_since_last_visit",
-        "days_since_last_order",
-        "avg_days_between_orders",
-        "orders_last_90d",
-        "order_value",
-        "priority",
-    ]);
+    let mut header: Vec<&str> = COLUMNS.to_vec();
+    let mut more = Vec::new();
+    for x in extra {
+        let name = x.name.as_str();
+        if x.kind != schema::PHOTO && !header.contains(&name) && !ASKED.contains(&name) {
+            header.push(name);
+            more.push(x);
+        }
+    }
+    c.write(&header);
     let mut n = 0;
     for sp in &TEAM {
         for _ in 0..45 {
@@ -208,7 +192,7 @@ pub fn visits(seed: &str) -> (Vec<u8>, Vec<u8>) {
                 .get(r.int_n(4))
                 .copied()
                 .unwrap_or("30");
-            c.write(&[
+            let mut row = vec![
                 format!("C-{n:04}"),
                 format!("Shop {n:03}"),
                 f(lat, 5),
@@ -224,7 +208,9 @@ pub fn visits(seed: &str) -> (Vec<u8>, Vec<u8>) {
                 orders.to_string(),
                 f(value, 0),
                 f(priority, 2),
-            ]);
+            ];
+            row.extend(more.iter().map(|x| cell(&mut r, x)));
+            c.write(&row);
         }
     }
     let mut s = Csv::default();
@@ -253,7 +239,7 @@ pub fn visits(seed: &str) -> (Vec<u8>, Vec<u8>) {
             f(sp.target, 0),
         ]);
     }
-    (c.0, s.0)
+    (c.into_bytes(), s.into_bytes())
 }
 
 /// Go's `exampleKinds`.
@@ -472,7 +458,7 @@ pub fn orders(today: i64) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
             day += ((g * (0.75 + 0.5 * r.float64())).round() as i64).max(2);
         }
     }
-    (o.0, v.0, p.0)
+    (o.into_bytes(), v.into_bytes(), p.into_bytes())
 }
 
 /// Go's `forecast.ExampleDaysOff(today)`.
@@ -579,7 +565,7 @@ pub fn history(today: i64) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
             day += ((g * (0.7 + 0.6 * r.float64())).round() as i64).max(2);
         }
     }
-    (iw.0, vw.0, cw.0)
+    (iw.into_bytes(), vw.into_bytes(), cw.into_bytes())
 }
 
 #[cfg(test)]
@@ -601,7 +587,7 @@ mod tests {
     #[test]
     fn makes_the_examples_go_makes() {
         let t: serde_json::Value =
-            serde_json::from_str(include_str!("../../testdata/visit_examples.json")).unwrap();
+            serde_json::from_str(include_str!("../testdata/visit_examples.json")).unwrap();
         for c in t["rand"].as_array().unwrap() {
             let mut r = Rand::new(Pcg::new(
                 c["seed1"].as_u64().unwrap(),
@@ -641,11 +627,11 @@ mod tests {
         let got: String = h.finalize().iter().map(|x| format!("{x:02x}")).collect();
         assert_eq!(got, normal["sha256"].as_str().unwrap(), "a million normals");
 
-        let (c, s) = visits("");
+        let (c, s) = visits("", &[]);
         assert_eq!(sum(&c), t["visits"]["customers"].as_str().unwrap());
         assert_eq!(sum(&s), t["visits"]["salespeople"].as_str().unwrap());
         for (seed, want) in t["visits"]["seeds"].as_object().unwrap() {
-            assert_eq!(&sum(&visits(seed).0), want, "visits {seed}");
+            assert_eq!(&sum(&visits(seed, &[]).0), want, "visits {seed}");
         }
         for d in t["days"].as_array().unwrap() {
             let today = d["today"].as_i64().unwrap();
@@ -665,14 +651,28 @@ mod tests {
         );
     }
 
+    /// testdata/visit_columns.json holds Go's examples with a model's
+    /// columns: the first lines, and the FNV sum of all of them.
     #[test]
-    fn writes_csv_as_go_does() {
-        let mut c = Csv::default();
-        c.write(&["a", "", "b,c", "say \"hi\"", " lead", r"\.", "x\ny"]);
-        assert_eq!(
-            String::from_utf8(c.0).unwrap(),
-            "a,,\"b,c\",\"say \"\"hi\"\"\",\" lead\",\"\\.\",\"x\ny\"\n"
-        );
+    fn a_models_columns_are_made_up_as_go_makes_them() {
+        let t: serde_json::Value =
+            serde_json::from_str(include_str!("../testdata/visit_columns.json")).unwrap();
+        for c in t.as_array().unwrap() {
+            let cols: Vec<Column> = c["columns"]
+                .as_array()
+                .map(|a| a.iter().map(Column::from_json).collect())
+                .unwrap_or_default();
+            let (b, _) = visits(c["seed"].as_str().unwrap(), &cols);
+            let b = String::from_utf8(b).unwrap();
+            for (got, want) in b.split_inclusive('\n').zip(c["head"].as_array().unwrap()) {
+                assert_eq!(got, want.as_str().unwrap());
+            }
+            assert_eq!(fnv64a(&b).to_string(), c["sum"].as_str().unwrap());
+        }
+    }
+
+    #[test]
+    fn counts_days_and_seeds_as_go_does() {
         assert_eq!(date(20815), "2026-12-28");
         assert_eq!(fnv64a(""), 0xcbf2_9ce4_8422_2325);
     }

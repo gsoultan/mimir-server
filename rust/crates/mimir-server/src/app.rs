@@ -48,6 +48,7 @@ use crate::training::Teacher;
 use crate::ui::Ui;
 use crate::upstream::Upstream;
 use crate::usage::Meter;
+use crate::visits::asking::Histories;
 use crate::visits::service::Visits;
 use crate::webhooks::service::Webhooks;
 use crate::workers::{self, Workers};
@@ -98,6 +99,8 @@ pub struct Shared {
     pub answers: Arc<Answers>,
     /// Model files sent ahead of the calls that use them.
     pub uploads: Arc<Uploads>,
+    /// The forecasts made ready to be asked.
+    pub histories: Arc<Histories>,
     /// Wakes the runner of scorings, and cuts one short.
     pub scorings: Queue,
 }
@@ -157,6 +160,7 @@ impl Shared {
             meter: Meter::new(),
             answers: Answers::new(),
             uploads: Uploads::new(data, DEFAULT_MODEL_BYTES),
+            histories: Arc::default(),
             scorings: Queue::new(),
         }
     }
@@ -212,6 +216,7 @@ impl Shared {
             meter: Meter::new(),
             answers: Answers::new(),
             uploads: Uploads::new(&cfg.data, megabytes(cfg.max_model_mb)),
+            histories: Arc::default(),
             scorings: Queue::new(),
             data: cfg.data.clone(),
         }

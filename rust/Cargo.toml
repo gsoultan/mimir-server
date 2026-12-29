@@ -37,6 +37,7 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 mimir-store = { path = "crates/mimir-store" }
 mimir-data = { path = "crates/mimir-data" }
 mimir-arch = { path = "crates/mimir-arch" }
+mimir-visits = { path = "crates/mimir-visits" }
 mimir-device = { path = "crates/mimir-device" }
 mimir-docs = { path = "crates/mimir-docs" }
 mimir-cluster = { path = "crates/mimir-cluster" }
