@@ -9,6 +9,7 @@
 //! internal/store's documents.go).
 
 mod asks;
+mod calls;
 pub mod index;
 mod lexemes;
 pub mod mime;
