@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use kakarot::Error;
-use mimir_data::text::go_quote;
+use crate::text::go_quote;
 use mimir_runtime::Cancel;
 use mimir_store::SolutionRun;
 use stormbreaker::driver::postgres::AsyncPgDb;

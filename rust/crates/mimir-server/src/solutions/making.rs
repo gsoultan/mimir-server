@@ -30,7 +30,7 @@ use crate::datasets::store as datasets;
 use crate::files;
 use crate::rows::Held;
 use crate::scorings::models::{self, invalid};
-use mimir_data::text::go_quote;
+use crate::text::go_quote;
 use crate::visits::zone::{self, Found};
 
 /// The longest name of a step, in letters.
