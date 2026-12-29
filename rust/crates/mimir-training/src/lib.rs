@@ -3,7 +3,34 @@
 //
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
-//! Teaching mimir-server's models.
+
+//! Teaching mimir-server's models: from what someone uploaded to a model
+//! and its report, and the queue of jobs that asks for it (Go's
+//! internal/training).
+//!
+//! [`fit`] does one run. A [`Task`] says what kind of model, from which
+//! [`Source`], with which [`Settings`]; it reads and splits the examples,
+//! teaches a network step by step or a kind that learns from the whole
+//! table, judges what came out on the rows kept aside, and gives an
+//! [`Outcome`]: the file that is stored, what the model reads and answers,
+//! and the [`Report`] the web app shows. [`Follow`] hears how far it is
+//! and may stop it. A [`Group`] lets several workers do one run together.
+//!
+//! [`Runner`] works the queue. It takes jobs from a store, has each taught
+//! here or by a worker, makes a model or a new version of one from what
+//! came out, and prepares the next pass of jobs that keep learning. The
+//! store, the server around it and the workers are traits (see [`jobs`]).
+//!
+//! Beside these, [`advise`] and [`recommend`] say which kind of model
+//! suits a table, [`study`] what more examples or passes would do,
+//! [`renew`] and [`refresh`] deal with newer rows, [`holdout`] with rows
+//! nothing may learn from, and [`baseline`] with what the examples looked
+//! like when the model was taught.
+//!
+//! Everything blocks, runs on the processor and can be stopped. Language
+//! models, those made from folders and those that find things in photos
+//! are mimir-teach's: `elsewhere.rs` is the one place that hands runs to
+//! it.
 
 pub mod advise;
 pub mod archive;

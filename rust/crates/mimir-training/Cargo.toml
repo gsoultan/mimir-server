@@ -11,13 +11,11 @@ publish.workspace = true
 mimir-data.workspace = true
 mimir-arch.workspace = true
 ferrostat.workspace = true
-mim.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [dev-dependencies]
 flate2 = "1"
-base64.workspace = true
 
 [lints]
 workspace = true

@@ -169,7 +169,7 @@ impl Settings {
 /// Defaults for the built-in digits. Tables are usually small, so they
 /// take smaller steps more often and learn a bit faster. A table network's
 /// epochs is the most it trains: with rows kept aside it stops once they
-/// go [`STOP_AFTER`] epochs without doing better, and keeps
+/// go [`STOP_AFTER`](crate::STOP_AFTER) epochs without doing better, and keeps
 /// the epoch that did best.
 pub const DEFAULTS: Settings = Settings::usual(5, 64, 1e-3, 0.2);
 pub const TABLE_DEFAULTS: Settings = Settings::usual(40, 32, 5e-3, 0.2);
