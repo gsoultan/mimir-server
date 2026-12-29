@@ -31,14 +31,17 @@
 //! - What a model works with: the compute budget
 //!   ([`set_compute_budget`]), which language models and files run by their
 //!   graph keep to. A language model holds a cache for each conversation it
-//!   writes at once, at most four, or as many as the file has slots, each at
-//!   most as long as the model's context; a new one starts at 512 tokens and
-//!   grows with the conversations.
+//!   writes at once, at most four, or as many as the file has slots, each as
+//!   long as the model's context. Those of a fine-tune start at 512 tokens
+//!   and grow with the conversations, and don't count towards the budget;
+//!   nor does the work of text encoders, speech and photo models, which do
+//!   one thing at a time each.
 //! - Questions that wait: 256 MiB of rows; past that they fail with
 //!   [`Error::LowMemory`]. Whoever waits for a language model waits on the
 //!   thread that asked, so the threads the server gives limit those.
-//! - Uploads: a recording of [`MAX_RECORDING`], and what
-//!   [`convert`] says of itself.
+//! - Uploads: a recording of [`MAX_RECORDING`], held as samples of 4 bytes,
+//!   which is 1.4 GB for two hours at 48 kHz, and what [`convert`] says of
+//!   itself.
 //!
 //! # What limits threads
 //!

@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use ferrostat::audio::Clip;
 use layer3::Decoder;
+use synthesis::LINES;
 
 /// How far into a file its first frame may start, after its tags.
 const LEAD: usize = 64 << 10;
@@ -30,7 +31,10 @@ pub(crate) fn read(file: &[u8], most: Duration) -> Option<Clip> {
     let most = most.as_secs().saturating_mul(first.rate.into());
     let most = usize::try_from(most).unwrap_or(usize::MAX);
     let mut decoder = Decoder::new(&first);
-    let mut samples = Vec::new();
+    // As many as there are if all frames are as long as the first.
+    let frames = (file.len() - start) / first.size;
+    let guess = frames.saturating_mul(first.granules() * LINES);
+    let mut samples = Vec::with_capacity(guess.min(most));
     let mut at = start;
     while samples.len() < most {
         let next = Header::at(file, at).filter(|h| h.goes_with(&first));
@@ -169,7 +173,7 @@ impl Header {
         (self.version, self.rate) == (other.version, other.rate)
     }
 
-    /// How many granules of 576 samples a frame has.
+    /// How many granules of [`LINES`] samples a frame has.
     fn granules(&self) -> usize {
         if self.halved {
             1
