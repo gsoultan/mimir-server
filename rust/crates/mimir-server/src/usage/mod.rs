@@ -32,6 +32,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use crate::auth::{internal, rate_limited, Principal};
 use crate::background::{Every, Stop};
 use crate::db::Database;
+use crate::log;
 use crate::settings::gojson::{Obj, Read};
 use crate::settings::store as settings;
 
@@ -443,13 +444,13 @@ where
         match db.get().await {
             Ok(pg) => {
                 if let Err(e) = meter.flush(&pg).await {
-                    eprintln!("usage flush: {}", e.message);
+                    log::error("usage: flush", &[("error", e.message.as_str().into())]);
                 }
                 if let Err(e) = more(&pg).await {
-                    eprintln!("answers flush: {}", e.message);
+                    log::error("answers: flush", &[("error", e.message.as_str().into())]);
                 }
             }
-            Err(e) => eprintln!("usage flush: {e}"),
+            Err(e) => log::error("usage: flush", &[("error", e.into())]),
         }
         if !going {
             return;
