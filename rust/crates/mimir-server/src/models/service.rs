@@ -44,7 +44,7 @@ pub struct Models {
     /// The Go server's data directory (`-data`): models/ holds the
     /// weights, datasets/ the examples, training/ what runs keep.
     pub(super) data: String,
-    pub(super) record: Recorder,
+    pub(crate) record: Recorder,
 }
 
 // Go's limits on what a language model's settings may be.
@@ -1082,7 +1082,7 @@ fn check_language(l: &pb::LanguageSettings) -> Result<(String, f64, i32)> {
 }
 
 /// Go's `ParseDescription`.
-fn clean_description(d: &str) -> Result<String> {
+pub(crate) fn clean_description(d: &str) -> Result<String> {
     let d = d.trim();
     if d.chars().count() > MAX_DESCRIPTION {
         return Err(invalid(&format!(

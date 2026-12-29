@@ -136,7 +136,7 @@ impl Solutions {
             .iter()
             .map(|l| pb::SolutionList {
                 name: l.name.clone(),
-                rows: None,
+                ..pb::SolutionList::default()
             })
             .collect();
         let lists = std::mem::take(&mut given.lists);

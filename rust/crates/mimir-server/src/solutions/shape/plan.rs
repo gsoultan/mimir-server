@@ -303,7 +303,10 @@ impl Load {
                 .collect(),
             total: 0,
             // The most they take over the whole plan.
-            limit: usize::try_from(p.limit).ok().filter(|n| *n > 0).unwrap_or(usize::MAX),
+            limit: usize::try_from(p.limit)
+                .ok()
+                .filter(|n| *n > 0)
+                .unwrap_or(usize::MAX),
             open: 0,
             open_capped: 0,
         };

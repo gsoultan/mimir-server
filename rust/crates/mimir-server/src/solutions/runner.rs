@@ -36,6 +36,12 @@ use crate::models::event::Json;
 use crate::rows::{Held, Out};
 use crate::{csv, files};
 
+/// How often the queue is looked at without being kicked.
+const LOOK: Duration = Duration::from_secs(30);
+
+/// How long after the database couldn't be reached it is tried again.
+const AGAIN: Duration = Duration::from_secs(5);
+
 /// How often schedules are looked at, at most.
 const SCHEDULES: Duration = Duration::from_secs(30);
 
@@ -255,9 +261,10 @@ impl Runner {
         }
         let rows = self.rows_of(sol, run).await?;
         let (id, team) = (&sol.row.id, sol.team());
+        let none = AllSent::new();
         let ready = self
             .solutions
-            .ready(rows, sol.steps(), &AllSent::new(), id, team, true);
+            .ready(rows, sol.steps(), &none, id, team, true);
         let Checked { rows, plan, shape } = ready.await?;
         // Whoever cancels this drops it, which stops what it asked for.
         let stopping = Stopping(Cancel::new());

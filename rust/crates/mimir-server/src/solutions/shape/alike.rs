@@ -394,8 +394,7 @@ struct Tally {
 
 impl Tally {
     fn add(&mut self, h: &Has) {
-        let (Some(with), Some(amounts)) =
-            (self.with.get_mut(h.item), self.amounts.get_mut(h.item))
+        let (Some(with), Some(amounts)) = (self.with.get_mut(h.item), self.amounts.get_mut(h.item))
         else {
             return;
         };
@@ -412,8 +411,7 @@ impl Tally {
     /// again from nothing.
     fn drain(&mut self, mut take: impl FnMut(usize, usize, &[f64])) {
         for item in self.touched.drain(..) {
-            let (Some(with), Some(amounts)) =
-                (self.with.get_mut(item), self.amounts.get_mut(item))
+            let (Some(with), Some(amounts)) = (self.with.get_mut(item), self.amounts.get_mut(item))
             else {
                 continue;
             };
@@ -428,7 +426,10 @@ impl Tally {
 /// are none left.
 fn middle(v: &[f64], skip: Option<usize>) -> Option<f64> {
     let n = v.len().checked_sub(usize::from(skip.is_some()))?;
-    let at = |i: usize| v.get(i + usize::from(skip.is_some_and(|s| i >= s))).copied();
+    let at = |i: usize| {
+        v.get(i + usize::from(skip.is_some_and(|s| i >= s)))
+            .copied()
+    };
     let high = at(n / 2)?;
     if n % 2 == 1 {
         return Some(high);
@@ -530,9 +531,8 @@ impl<'f> Finding<'f> {
                 break;
             }
             looked += 1;
-            let alike = self.s.at.same.is_none()
-                || ask.spot.same.is_none()
-                || a.same == ask.spot.same;
+            let alike =
+                self.s.at.same.is_none() || ask.spot.same.is_none() || a.same == ask.spot.same;
             if !alike || ask.who == Some(a.who) || !circle.has(&a.place) {
                 continue;
             }

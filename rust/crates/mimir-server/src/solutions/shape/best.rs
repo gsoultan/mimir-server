@@ -24,7 +24,10 @@ pub const TOP: usize = 3;
 
 /// How many items each id gets.
 pub fn top(c: &Checking<'_>) -> usize {
-    usize::try_from(c.r.top).ok().filter(|n| *n > 0).unwrap_or(TOP)
+    usize::try_from(c.r.top)
+        .ok()
+        .filter(|n| *n > 0)
+        .unwrap_or(TOP)
 }
 
 /// Adds the columns that hold each id's and each item's name to `header`,

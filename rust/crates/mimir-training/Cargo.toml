@@ -11,6 +11,8 @@ publish.workspace = true
 mimir-data.workspace = true
 mimir-arch.workspace = true
 ferrostat.workspace = true
+# The pool ferrostat computes on, to say how much of it a run may take.
+looma = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 

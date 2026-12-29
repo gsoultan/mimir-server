@@ -8,7 +8,7 @@
 //! compare.go, study.go): listing and reading runs, comparing them,
 //! their studies, how often they learn again, and deleting them.
 //! Starting, stopping, resuming, studying, estimating and trying runs
-//! need the trainer and its workers, and are passed to the Go server.
+//! need the queue and the workers: [`crate::training::calls`] has those.
 
 use std::rc::Rc;
 
@@ -57,7 +57,12 @@ impl Models {
     }
 
     /// Go's `getJob`: one of the caller's team's runs.
-    async fn job(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<tables::TrainingJob> {
+    pub(crate) async fn job(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        id: &str,
+    ) -> Result<tables::TrainingJob> {
         if !valid_id(id) {
             return Err(no_run());
         }
@@ -68,7 +73,11 @@ impl Models {
     }
 
     /// Go's `jobWithDataset`.
-    async fn with_dataset(&self, db: &AsyncPgDb, j: &tables::TrainingJob) -> Result<pb::Job> {
+    pub(crate) async fn with_dataset(
+        &self,
+        db: &AsyncPgDb,
+        j: &tables::TrainingJob,
+    ) -> Result<pb::Job> {
         let name = crate::datasets::store::get(db, &j.dataset_id)
             .await
             .ok()
@@ -142,9 +151,7 @@ impl Models {
         if seconds > 0 {
             if let Ok(Some(d)) = crate::datasets::store::get(&db, &j.dataset_id).await {
                 if d.driver.is_empty() {
-                    return Err(invalid(
-                        "A file you upload only changes when you upload a newer one, so it can't keep learning on a schedule. Upload newer files from the model's page instead.",
-                    ));
+                    return Err(upload_schedule());
                 }
             }
         }
@@ -249,7 +256,7 @@ impl Models {
 
     /// Go's `studyable`: the name of the dataset the run learned from, and
     /// why it can't be studied ("" when it can).
-    async fn studyable(
+    pub(crate) async fn studyable(
         &self,
         db: &AsyncPgDb,
         j: &tables::TrainingJob,
@@ -294,9 +301,15 @@ pub fn paths(svc: &grpcx::Service<TrainingService>) -> Vec<String> {
         .collect()
 }
 
+/// Refuses a keep-learning schedule on uploaded examples, which change only
+/// when someone gives a newer file. Go's `uploadSchedule`.
+pub(crate) fn upload_schedule() -> Error {
+    invalid("A file you upload only changes when you upload a newer one, so it can't keep learning on a schedule. Upload newer files from the model's page instead.")
+}
+
 /// Go's `checkRepeat`: off, or between an hour (a quarter of an hour when
 /// it waits for new rows) and 90 days.
-fn check_repeat(seconds: i64, min_new_rows: i64) -> Result<()> {
+pub(crate) fn check_repeat(seconds: i64, min_new_rows: i64) -> Result<()> {
     if !(0..=MAX_MIN_NEW_ROWS).contains(&min_new_rows) {
         return Err(invalid(&format!(
             "New rows to wait for must be between 0 and {MAX_MIN_NEW_ROWS}."

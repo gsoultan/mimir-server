@@ -80,13 +80,13 @@ pub fn version_path(data: &str, id: &str) -> PathBuf {
 }
 
 /// Go's `JobDir`: what a run keeps while it learns.
-fn job_dir(data: &str, id: &str) -> PathBuf {
+pub fn job_dir(data: &str, id: &str) -> PathBuf {
     Path::new(data).join("training").join(id)
 }
 
 /// Go's `linkOrCopy`: dst becomes src, by a hard link when it can, else a
 /// copy, and never shows half written.
-pub(crate) fn link_or_copy(src: &Path, dst: &Path) -> std::io::Result<()> {
+pub fn link_or_copy(src: &Path, dst: &Path) -> std::io::Result<()> {
     let dir = dst.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let mut b = [0u8; 8];

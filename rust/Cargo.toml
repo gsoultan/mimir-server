@@ -44,6 +44,7 @@ mimir-docs = { path = "crates/mimir-docs" }
 mimir-cluster = { path = "crates/mimir-cluster" }
 mimir-runtime = { path = "crates/mimir-runtime" }
 mimir-visits = { path = "crates/mimir-visits" }
+mimir-training = { path = "crates/mimir-training" }
 # The machine learning (github.com/gsoultan/ferrostat) and the reader and
 # writer of .mim model files it is built on, at the revision it pins.
 ferrostat = { git = "https://github.com/gsoultan/ferrostat", rev = "53e8b29" }

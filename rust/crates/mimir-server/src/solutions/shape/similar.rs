@@ -165,11 +165,7 @@ impl Similar {
         }
         match parse_number(near) {
             Some(v) if v > 0.0 && v <= MAX_KM => self.km = v,
-            Some(_) => {
-                return Err(format!(
-                    "Look between 0 and {MAX_KM} km around each row"
-                ))
-            }
+            Some(_) => return Err(format!("Look between 0 and {MAX_KM} km around each row")),
             None => {
                 let what = "with how many km to look around each row";
                 self.km_column = Some(c.find.need(near, what)?);
@@ -243,8 +239,12 @@ fn reorder(c: &Checking<'_>) -> Result<Option<Reorder>, String> {
     if r.reorder_item.is_empty() && r.reorder_by.is_empty() {
         return Ok(None);
     }
-    let item = c.find.need(&r.reorder_item, "with what each row reorders")?;
-    let by = c.find.need(&r.reorder_by, "with how much each row reorders")?;
+    let item = c
+        .find
+        .need(&r.reorder_item, "with what each row reorders")?;
+    let by = c
+        .find
+        .need(&r.reorder_by, "with how much each row reorders")?;
     if !(0..=100).contains(&r.reorder_top) {
         return Err("Reorder between 1 and 100 items for each id".into());
     }

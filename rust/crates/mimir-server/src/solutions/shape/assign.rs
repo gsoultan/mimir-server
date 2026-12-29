@@ -54,7 +54,11 @@ impl Assign {
                 limit == 0 || i64::try_from(taken(i)).is_ok_and(|n| n < limit)
             };
             // The first of those with the fewest.
-            let pick = who.iter().copied().filter(|&i| room(i)).min_by_key(|&i| taken(i));
+            let pick = who
+                .iter()
+                .copied()
+                .filter(|&i| room(i))
+                .min_by_key(|&i| taken(i));
             match pick.and_then(|i| given.get_mut(i)) {
                 Some(rows) => rows.push(h),
                 None => left.push(h),

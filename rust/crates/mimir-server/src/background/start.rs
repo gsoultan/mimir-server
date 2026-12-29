@@ -75,9 +75,12 @@ impl Loops {
         }
         let with = shared.clone();
         all.thread("background", move |loops| housekeeping(loops, &with))?;
+        if let Some((tell, thread)) = shared.teacher.start(shared)?.parts() {
+            all.join("training", tell, thread);
+        }
         all.own("scorings", shared, scorings::runner::serve)?;
-        // The other runners go here, a line each: training's threads with
-        // `join`, solutions, visit plans and documents with `own`.
+        // The other runners go here, a line each: solutions, visit plans
+        // and documents.
         Ok(all)
     }
 

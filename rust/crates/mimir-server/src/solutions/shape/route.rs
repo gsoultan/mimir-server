@@ -76,9 +76,7 @@ impl Route {
             ));
         }
         let road = r.road_factor;
-        if !(0.0..=200.0).contains(&r.speed_kmh)
-            || (road != 0.0 && !(1.0..=3.0).contains(&road))
-        {
+        if !(0.0..=200.0).contains(&r.speed_kmh) || (road != 0.0 && !(1.0..=3.0).contains(&road)) {
             return Err(
                 "Use a speed up to 200 km/h and roads 1 to 3 times the straight line".into(),
             );

@@ -30,11 +30,10 @@ mod ready;
 mod route;
 mod similar;
 mod summary;
+#[cfg(test)]
+mod tests;
 mod timeline;
 mod wording;
-
-#[cfg(test)]
-mod testing;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -141,13 +140,8 @@ impl Shape {
         main: &str,
         lists: Arc<Lists>,
     ) -> Result<Shape, String> {
-        let (columns, make) = ready::ready(
-            super::steps::result_of(result),
-            columns,
-            own,
-            main,
-            &lists,
-        )?;
+        let (columns, make) =
+            ready::ready(super::steps::result_of(result), columns, own, main, &lists)?;
         Ok(Shape { columns, make })
     }
 

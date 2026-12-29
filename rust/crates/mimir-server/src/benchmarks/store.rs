@@ -92,6 +92,19 @@ pub async fn list(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::Benchmark>> 
         .map_err(|e| internal("list benchmarks", e))
 }
 
+/// The benchmarks frozen from a dataset, oldest first. Go's
+/// `DatasetBenchmarks`.
+pub async fn of_dataset(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::Benchmark>> {
+    tables::Benchmark::query()
+        .filter(tables::Benchmark::DATASET_ID.eq(id.to_owned()))
+        .order_by(tables::Benchmark::CREATE_TIME.asc())
+        .order_by(tables::Benchmark::ID.asc())
+        .limit(1000)
+        .all_async(db)
+        .await
+        .map_err(|e| internal("dataset benchmarks", e))
+}
+
 /// Every score on a benchmark, in no set order. Go's `BenchmarkScores`.
 pub async fn scores(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::BenchmarkScore>> {
     tables::BenchmarkScore::query()

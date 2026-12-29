@@ -124,6 +124,11 @@ pub fn payload(event_id: &str, event_type: &str, at: DateTime<Utc>, data: &Json)
 
 /// Go's `modelEvent`: the data of a `model.*` event.
 pub fn model_event(m: &tables::MlModel, p: &Principal) -> Vec<(&'static str, Json)> {
+    model_event_by(m, actor(p))
+}
+
+/// The same for a model `actor` made, "" when no one did.
+pub fn model_event_by(m: &tables::MlModel, actor: String) -> Vec<(&'static str, Json)> {
     vec![
         (
             "model",
@@ -134,7 +139,7 @@ pub fn model_event(m: &tables::MlModel, p: &Principal) -> Vec<(&'static str, Jso
                 ("size_bytes", Json::Int(m.size_bytes)),
             ]),
         ),
-        ("actor", Json::Str(actor(p))),
+        ("actor", Json::Str(actor)),
     ]
 }
 

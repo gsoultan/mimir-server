@@ -45,12 +45,10 @@ impl Say {
                 "have" => When::Have,
                 "usual" => When::Usual,
                 "always" | "" => When::Always,
-                what => {
-                    return Err(format!(
-                        "Line {i} of the wording says when by {}; pick share, have, usual or always",
-                        go_quote(what)
-                    ))
-                }
+                what => return Err(format!(
+                    "Line {i} of the wording says when by {}; pick share, have, usual or always",
+                    go_quote(what)
+                )),
             };
             if when != When::Always && !matches!(l.op.as_str(), "at_least" | "under") {
                 return Err(format!("Line {i} of the wording needs at least or under"));
@@ -76,7 +74,11 @@ impl Say {
     #[allow(clippy::cast_precision_loss)]
     pub fn line(say: &[Say], item: &str, p: &Pick, of: usize, km: &str) -> String {
         let have = p.with as f64;
-        let share = if of > 0 { have * 100.0 / of as f64 } else { 0.0 };
+        let share = if of > 0 {
+            have * 100.0 / of as f64
+        } else {
+            0.0
+        };
         let holds = |l: &&Say| {
             let v = match l.when {
                 When::Always => return true,

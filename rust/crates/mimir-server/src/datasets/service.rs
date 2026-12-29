@@ -103,22 +103,7 @@ impl Datasets {
     /// connection string.
     pub(super) fn proto(&self, d: tables::Dataset, customs: &[Trait]) -> pb::Dataset {
         let columns = columns_of(&d.columns);
-        let pairs: Vec<(&str, &str)> = columns
-            .iter()
-            .map(|c| (c.name.as_str(), c.kind.as_str()))
-            .collect();
-        let architectures = archs::architectures(
-            &Shape {
-                kind: d.kind,
-                labels: &d.labels,
-                columns: &pairs,
-                number_target: d.number_target,
-                skipped: d.skipped,
-                target: &d.target,
-                input_shape: &d.input_shape,
-            },
-            customs,
-        );
+        let architectures = learners(&d, customs);
         let storage = (d.driver == "s3").then(|| {
             // The path is in storage, not a query; the keys stay here.
             let dsn = self
@@ -446,7 +431,7 @@ impl Datasets {
     }
 
     /// Go's `ReadDataset`: a table's CSV, else a photo ZIP.
-    pub(super) async fn read(&self, id: &str) -> Option<Vec<u8>> {
+    pub(crate) async fn read(&self, id: &str) -> Option<Vec<u8>> {
         files::dataset(&self.data, id).await.ok()
     }
 
@@ -465,6 +450,26 @@ impl Datasets {
         let b = self.read(id).await?;
         Some(files::work(b.len(), move || sample(&b, n)).await)
     }
+}
+
+/// The names of the model types that can learn from `d`. Go's
+/// `training.Architectures`.
+pub fn learners(d: &tables::Dataset, customs: &[Trait]) -> Vec<String> {
+    let columns = columns_of(&d.columns);
+    let pairs: Vec<(&str, &str)> = columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.kind.as_str()))
+        .collect();
+    let shape = Shape {
+        kind: d.kind,
+        labels: &d.labels,
+        columns: &pairs,
+        number_target: d.number_target,
+        skipped: d.skipped,
+        target: &d.target,
+        input_shape: &d.input_shape,
+    };
+    archs::architectures(&shape, customs)
 }
 
 /// Go's `training.Sample`: the header and up to n rows, each cell

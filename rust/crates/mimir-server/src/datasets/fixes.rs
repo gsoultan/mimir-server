@@ -171,12 +171,7 @@ impl Datasets {
 
     /// Go's `KeepRawDataset`: raw kept as the rows before d's fixes, or
     /// let go when d has none.
-    pub(super) async fn keep_raw(
-        &self,
-        id: &str,
-        fixes: &[Fix],
-        raw: Vec<u8>,
-    ) -> std::io::Result<()> {
+    pub async fn keep_raw(&self, id: &str, fixes: &[Fix], raw: Vec<u8>) -> std::io::Result<()> {
         let (dir, path, none) = (self.dataset_dir(), self.raw_path(id), fixes.is_empty());
         files::aside(move || {
             if none {
