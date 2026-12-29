@@ -98,7 +98,9 @@ impl Visits {
                 "Only people who may change models can change this.",
             ));
         }
-        let runs = req.teach.then(|| self.runs(&ctx)).transpose()?;
+        let to = Fallback::Go(&ctx);
+        let partners = req.teach.then(|| self.partners(to)).transpose()?;
+        let runs = partners.as_ref().map(|p| &p.training);
         let db = self.db().await?;
         let fc = self.forecast_for(&db, p, &req.id).await?;
         let q = req.query.trim();
@@ -111,10 +113,10 @@ impl Visits {
         if self.being_taught(&db, &fc).await {
             return Err(taught_now());
         }
-        if let Some(runs) = &runs {
-            runs.room(&db, p).await?;
+        if let Some(runs) = runs {
+            runs.check_limit(&db, p).await?;
         }
-        let (h, findings, problem) = self.shown_by(Fallback::Go(&ctx), &next).await?;
+        let (h, findings, problem) = self.shown_by(to, &next).await?;
         if !problem.is_empty() {
             return Err(invalid(format!("Nothing was changed, because the new query's rows can't be learned from. {problem}")));
         }
@@ -131,11 +133,10 @@ impl Visits {
         let fc = match (runs, h) {
             (None, _) => self.read_again(&db, &fc.id).await?,
             (Some(runs), History::Orders(h)) => {
-                self.teach_forecast(&db, &*runs, next, *h, &actor(p))
-                    .await?
+                self.teach_forecast(&db, runs, next, *h, &actor(p)).await?
             }
             (Some(runs), History::Records(h)) => {
-                self.teach_history(&db, &*runs, next, *h, &actor(p)).await?
+                self.teach_history(&db, runs, next, *h, &actor(p)).await?
             }
         };
         Ok(pb::SetVisitForecastQueryResponse {

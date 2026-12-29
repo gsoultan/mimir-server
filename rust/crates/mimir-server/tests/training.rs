@@ -363,3 +363,81 @@ fn the_setting_says_who_teaches() {
     );
     school.finished(&run);
 }
+
+/// A new model is scored on the tests frozen from its examples, can be
+/// scored again, and is checked across the groups of a column.
+#[test]
+fn a_taught_model_is_scored_and_checked_across_groups() {
+    let _one = serial();
+    let Some(s) = School::new("Scores") else {
+        return;
+    };
+    let mut csv = String::from("region,spend,churned\n");
+    for i in 0..200 {
+        // In the east the answer says nothing of what was spent.
+        let east = i % 4 == 0;
+        let spend = i * 37 % 100;
+        let yes = if east { i % 8 == 0 } else { spend < 50 };
+        let (region, churned) = (["west", "east"][usize::from(east)], ["no", "yes"]);
+        let _ = writeln!(csv, "{region},{spend},{}", churned[usize::from(yes)]);
+    }
+    let table = s.table("churn", &csv, "churned");
+    let frozen = s.call(
+        "BenchmarkService/CreateBenchmark",
+        &json!({"name": "held out", "datasetId": table, "share": 0.2}),
+    );
+    let bench = frozen.unwrap()["benchmark"].take();
+    assert_eq!(bench["rows"], "40");
+    let test = json!({"id": bench["id"]});
+    let run = s.queue(&table, "table-forest", json!({"holdOut": 0.25}));
+    let model = s.finished(&run.unwrap())["modelId"].take();
+
+    let scored = || {
+        let until = Instant::now() + LONG;
+        loop {
+            let v = s.call("BenchmarkService/GetBenchmark", &test).unwrap();
+            let score = v["scores"][0].clone();
+            let done = ["JOB_STATUS_SUCCEEDED", "JOB_STATUS_FAILED"];
+            if done.iter().any(|d| score["status"] == *d) {
+                assert_eq!(score["status"], done[0], "{score}");
+                return score;
+            }
+            assert!(Instant::now() < until, "still waiting: {v}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let first = scored();
+    assert_eq!(first["modelId"], model);
+    assert_eq!(first["report"]["examples"], "40", "{first}");
+    assert!(first["headline"].as_f64().unwrap() > 0.6, "{first}");
+    let ask = |models: Value| {
+        let req = json!({"benchmarkId": bench["id"], "modelIds": models});
+        s.call("BenchmarkService/ScoreModels", &req)
+    };
+    let queued = ask(json!([model, model])).unwrap();
+    assert_eq!(queued["scores"].as_array().unwrap().len(), 1, "{queued}");
+    assert_eq!(queued["scores"][0]["status"], "JOB_STATUS_QUEUED");
+    let again = scored();
+    assert_eq!(again["id"], first["id"], "a model keeps its row");
+    assert_eq!(again["headline"], first["headline"]);
+    let none = ask(json!([])).unwrap_err();
+    assert_eq!(none["message"], "Pick at least one model to score.");
+
+    let check = |column: &str| {
+        let req = json!({"modelId": model, "column": column});
+        s.call("ModelService/CheckGroups", &req)
+    };
+    let got = check("").unwrap();
+    assert_eq!(got["column"], "region", "{got}");
+    assert_eq!(got["columns"], json!(["region", "spend"]));
+    let names: Vec<&Value> = got["groups"].as_array().unwrap().iter().collect();
+    assert_eq!(names.len(), 2, "{got}");
+    let rows = names.iter().map(|g| g["rows"].as_i64().unwrap());
+    assert_eq!(rows.sum::<i64>(), got["rows"].as_i64().unwrap());
+    assert_eq!(check("spend").unwrap()["banded"], true);
+    let gone = check("colour").unwrap_err();
+    assert_eq!(
+        gone["message"],
+        "The examples have no \"colour\" column to split by."
+    );
+}

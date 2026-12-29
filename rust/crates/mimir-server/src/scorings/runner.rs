@@ -26,7 +26,7 @@ use crate::models::event::Json;
 use crate::rows::{Held, Out};
 use crate::solutions::plan::unique;
 use crate::solutions::sources::MAX_CSV_BYTES;
-use crate::{datasets, files, storage};
+use crate::{datasets, files, log, storage};
 
 /// How many scorings run at a time, so a big table doesn't crowd out
 /// predictions.
@@ -55,7 +55,10 @@ pub async fn serve(shared: Shared, stop: Stop) {
         let back = async { queue::reset(&runs.db().await?).await };
         match stop.or(back).await {
             Some(Ok(_)) => return run(runs, shared.scorings.clone(), stop, LOOK).await,
-            Some(Err(e)) => eprintln!("scoring: {}", e.message),
+            Some(Err(e)) => log::warn(
+                "couldn't queue unfinished scorings again",
+                &[("error", e.message.as_str().into())],
+            ),
             None => return,
         }
         if !again.beat(&stop).await {
@@ -74,7 +77,7 @@ pub async fn run(runs: Runs, queue: Queue, stop: Stop, every: Duration) {
     let mut going: JoinSet<()> = JoinSet::new();
     loop {
         if let Err(e) = start_waiting(&runs, &queue, &stop, &mut going).await {
-            eprintln!("scoring: {}", e.message);
+            log::error("scoring: queue", &[("error", e.message.as_str().into())]);
         }
         let look = queue.wait(&mut every, &stop);
         if going.is_empty() {
@@ -130,22 +133,38 @@ async fn run_one(runs: &Rc<Runs>, queue: &Queue, stop: &Stop, sc: Scoring) {
     };
     let ended = done.unwrap_or_else(|| Err(BROKE.to_owned()));
     let kept = keep(runs, &id, &ended).await;
+    let of = ("scoring_id", (&id).into());
     remove(&temp).await;
     match kept {
         Ok(true) => {}
         Ok(false) => return,
-        Err(e) => return eprintln!("scoring {id}: finish: {}", e.message),
+        Err(e) => {
+            return log::error(
+                "scoring: finish",
+                &[of, ("error", e.message.as_str().into())],
+            )
+        }
     }
     match &ended {
-        Ok(r) => eprintln!(
-            "scoring {id} finished: {} rows, {} not answered, in {:?}",
-            r.rows,
-            r.failed,
-            began.elapsed()
+        Ok(r) => log::info(
+            "scoring finished",
+            &[
+                of,
+                ("rows", r.rows.into()),
+                ("failed", r.failed.into()),
+                ("took", took(began).into()),
+            ],
         ),
-        Err(why) => eprintln!("scoring {id} failed: {why}"),
+        Err(why) => log::warn("scoring failed", &[of, ("error", why.into())]),
     }
     tell(runs, &id, ended.err().as_deref()).await;
+}
+
+/// How long ago `began` was, in nanoseconds to the millisecond, as the Go
+/// server logs a time.
+fn took(began: Instant) -> i64 {
+    let ms = i64::try_from(began.elapsed().as_millis());
+    ms.map_or(i64::MAX, |ms| ms.saturating_mul(1_000_000))
 }
 
 /// Puts the results in place and ends the scoring; false when it was
@@ -176,7 +195,12 @@ async fn keep(
             done
         })
         .await
-        .map_err(|e| eprintln!("scoring {id}: keep results: {e}"))
+        .map_err(|e| {
+            log::error(
+                "scoring: keep results",
+                &[("scoring_id", id.into()), ("error", e.to_string().into())],
+            )
+        })
         .is_ok();
     }
     let finished = match runs.db().await {
@@ -284,7 +308,7 @@ async fn score(runs: &Runs, sc: &Scoring) -> Result<Results, String> {
 }
 
 fn not_written(e: &std::io::Error) -> String {
-    eprintln!("scoring: results file: {e}");
+    log::error("scoring: results file", &[("error", e.to_string().into())]);
     NOT_WRITTEN.to_owned()
 }
 
@@ -351,7 +375,13 @@ impl Scored<'_> {
             return Err(STOPPED.into());
         }
         if let Err(e) = queue::progress(&self.db, self.id, total, self.done, self.failed).await {
-            eprintln!("scoring {}: progress: {}", self.id, e.message);
+            log::warn(
+                "scoring: progress",
+                &[
+                    ("scoring_id", self.id.into()),
+                    ("error", e.message.as_str().into()),
+                ],
+            );
         }
         Ok(())
     }

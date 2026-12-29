@@ -6,8 +6,10 @@
 
 //! The plain HTTP calls that read results: a scoring's, a solution's (both
 //! of its APIs) and a visit plan's, as internal/api serves them under
-//! /api, and the calls next to them that run a solution or ask it.
+//! /api, the calls next to them that run a solution or ask it, and the one
+//! that gives a model a newer file.
 
+pub mod examples;
 pub mod excel;
 pub mod fields;
 pub mod pdf;
@@ -16,6 +18,7 @@ pub mod report;
 mod solutions;
 pub mod upload;
 mod visits;
+pub mod zip;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,7 +29,10 @@ use kinetio_http::{Method, Request, Response, Service, StatusCode};
 
 use self::reply::{Body, Reply, Shape};
 use self::upload::Uploads;
+use crate::again::Again;
 use crate::auth::Guard;
+use crate::models::service::Models;
+use crate::models::standalone;
 use crate::scorings::models::caller;
 use crate::scorings::service::Scorings;
 use crate::scorings::store as scorings;
@@ -60,10 +66,14 @@ enum Page {
     RunResults2,
     /// /api/uploads, sent to
     Upload,
+    /// /api/models/{id}/standalone
+    Standalone,
     /// /api/solutions/{id}/runs, sent a list
     Runs,
     /// /api/v2/solutions/{id}/answers, sent rows
     Answers,
+    /// /api/models/{id}/examples, sent a newer file
+    Examples,
 }
 
 impl Page {
@@ -78,14 +88,20 @@ impl Page {
             Page::Key | Page::Key2 | Page::Fields => "/mimir.v1.SolutionService/LookupSolution",
             Page::SetFields => "/mimir.v1.SolutionService/UpdateSolution",
             Page::Upload => "/mimir.v1.ModelService/CreateModel",
+            Page::Standalone => "/mimir.v1.ModelService/UpdateModel",
             Page::Runs => "/mimir.v1.SolutionService/StartSolutionRun",
             Page::Answers => "/mimir.v1.SolutionService/AnswerSolution",
+            Page::Examples => "/mimir.v1.DatasetService/RenewExamples",
         }
     }
 
-    /// Whether it asks models, or queues work for the runner that does.
-    fn asks(self) -> bool {
-        matches!(self, Page::Runs | Page::Answers)
+    /// Whether it is for a server with nothing behind it: it asks models,
+    /// queues work for the runner that does, or gives a model's own file.
+    fn alone(self) -> bool {
+        matches!(
+            self,
+            Page::Runs | Page::Answers | Page::Examples | Page::Standalone
+        )
     }
 
     fn shape(self) -> Shape {
@@ -110,6 +126,7 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
     let mut next = || parts.next();
     let (page, id, more) = match next()? {
         "scorings" => (Page::Scoring, next()?, (next()?, next(), next())),
+        "models" => (Page::Examples, next()?, (next()?, next(), next())),
         "visit-plans" => (Page::VisitPlan, next()?, (next()?, next(), next())),
         "solutions" => (Page::Results, next()?, (next()?, next(), next())),
         "v2" if next()? == "solutions" => (Page::Results2, next()?, (next()?, next(), next())),
@@ -121,10 +138,12 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
     let page = match (page, more) {
         (Page::Scoring, ("results", None, _)) if read => Page::Scoring,
         (Page::VisitPlan, ("visits.csv", None, _)) if read => Page::VisitPlan,
+        (Page::Examples, ("examples", None, _)) if method == Method::Post => Page::Examples,
         (Page::Results, ("results", None, _)) if read => Page::Results,
         (Page::Results, ("results", Some(_), None)) if read => Page::Key,
         (Page::Results, ("runs", Some(_), None)) if read => Page::Run,
         (Page::Results, ("runs", Some(_), Some("results"))) if read => Page::RunResults,
+        (Page::Examples, ("standalone", None, _)) if read => Page::Standalone,
         (Page::Results, ("runs", None, _)) if method == Method::Post => Page::Runs,
         (Page::Results2, ("answers", None, _)) if method == Method::Post => Page::Answers,
         (Page::Results2, ("fields", None, _)) if read => Page::Fields,
@@ -144,12 +163,12 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
 
 /// Whether the call is answered here when nothing is behind this server:
 /// [`serves`], the uploads models are added from (`CreateModel` takes them
-/// from this process's list), and what asks models or queues work for this
-/// process's runner.
+/// from this process's list), models packed to run on their own, and what
+/// asks models or queues work for this process's runner.
 #[must_use]
 pub fn serves_all(req: &Request<'_>) -> bool {
     is_upload(req)
-        || find(req.method(), req.path()).is_some_and(|(page, ..)| page.asks())
+        || find(req.method(), req.path()).is_some_and(|(page, ..)| page.alone())
         || serves(req)
 }
 
@@ -160,7 +179,7 @@ fn is_upload(req: &Request<'_>) -> bool {
 /// Whether the call is answered here, whatever this process runs besides.
 #[must_use]
 pub fn serves(req: &Request<'_>) -> bool {
-    find(req.method(), req.path()).is_some_and(|(page, ..)| !page.asks())
+    find(req.method(), req.path()).is_some_and(|(page, ..)| !page.alone())
 }
 
 fn nothing() -> Error {
@@ -174,7 +193,9 @@ pub struct Downloads {
     solutions: Solutions,
     visits: Visits,
     uploads: Option<Arc<Uploads>>,
+    models: Option<Models>,
     solved: Option<Rc<Solved>>,
+    again: Option<Again>,
 }
 
 impl Downloads {
@@ -185,8 +206,16 @@ impl Downloads {
             solutions,
             visits,
             uploads: None,
+            models: None,
             solved: None,
+            again: None,
         }
+    }
+
+    /// Takes newer files of models' examples: see [`serves_all`].
+    pub fn again(mut self, again: Again) -> Self {
+        self.again = Some(again);
+        self
     }
 
     /// Runs solutions over the lists apps send, and answers their rows:
@@ -203,12 +232,22 @@ impl Downloads {
         self
     }
 
+    /// Hands out models packed to run on their own too.
+    pub fn models(mut self, models: Models) -> Self {
+        self.models = Some(models);
+        self
+    }
+
     /// The page a call asks for here.
     fn page(&self, req: &Request<'_>) -> Option<(Page, String, String)> {
         if self.uploads.is_some() && is_upload(req) {
             return Some((Page::Upload, String::new(), String::new()));
         }
-        find(req.method(), req.path()).filter(|(page, ..)| !page.asks() || self.solved.is_some())
+        let made_for = |page: &Page| match page {
+            Page::Standalone => self.models.is_some(),
+            page => !page.alone() || self.solved.is_some(),
+        };
+        find(req.method(), req.path()).filter(|(page, ..)| made_for(page))
     }
 
     /// `rest` with the downloads served in front of it.
@@ -244,6 +283,15 @@ impl Downloads {
             Page::RunResults2 => solutions::run_results2(&self.solutions, req, p, id, of).await,
             Page::Upload => match &self.uploads {
                 Some(uploads) => uploads.receive(req, body, p).await,
+                None => Err(nothing()),
+            },
+            Page::Examples => {
+                let again = self.again.as_ref().ok_or_else(nothing)?;
+                let most = self.uploads.as_ref().map_or(0, |u| u.most());
+                examples::take(again, req, body, most, p, id).await
+            }
+            Page::Standalone => match &self.models {
+                Some(models) => standalone::download(models, req, p, id).await,
                 None => Err(nothing()),
             },
             Page::Runs | Page::Answers => {
@@ -336,6 +384,7 @@ mod tests {
             ("/api/solutions/a/results/k%2F1%20x", Page::Key, "a|k/1 x"),
             ("/api/solutions/a/runs/r", Page::Run, "a|r"),
             ("/api/solutions/a/runs/r/results", Page::RunResults, "a|r"),
+            ("/api/models/m/standalone", Page::Standalone, "m|"),
             ("/api/v2/solutions/a/fields", Page::Fields, "a|"),
             ("/api/v2/solutions/a/results", Page::Results2, "a|"),
             ("/api/v2/solutions/a/results/k", Page::Key2, "a|k"),
@@ -390,6 +439,8 @@ mod tests {
             Page::Results,
             Page::Key,
             Page::SetFields,
+            Page::Upload,
+            Page::Standalone,
             Page::Runs,
             Page::Answers,
         ] {

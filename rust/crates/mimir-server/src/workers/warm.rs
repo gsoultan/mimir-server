@@ -85,7 +85,7 @@ impl Workers {
             version: &m.sha256,
             worker_id: &m.worker_id,
             architecture: &a.name,
-            input_shape,
+            input_shape: &input_shape,
             labels,
         };
         let path = models::weights_path(&self.data, &m.id);

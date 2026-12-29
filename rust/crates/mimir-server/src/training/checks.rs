@@ -12,6 +12,7 @@ use kakarot::Result;
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::layers::{self, Layer};
 use mimir_arch::rules::{self, Rules};
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use mimir_training::settings::DayOff;
 use mimir_training::{DatasetKind, Settings};
@@ -21,7 +22,7 @@ use crate::datasets::archs::TABLE;
 use crate::datasets::fixes::{capital, columns};
 use crate::datasets::schema::NUMBER;
 use crate::datasets::table::MAX_TABLE_BYTES;
-use crate::models::archs::{Arch, CLASS, DETAILS};
+use crate::models::archs::{CLASS, DETAILS};
 use crate::models::service::invalid;
 use crate::settings::daysoff::{self, MAX_DAYS_OFF, MAX_DAYS_OFF_RUN};
 use crate::text::go_quote;
@@ -39,7 +40,11 @@ const MAX_HOLD_OUT: f64 = 0.5;
 
 /// The settings a run of `a` on `d` was asked for, with what was left out
 /// filled in, or why they can't be.
-pub fn settings(a: &Arch, d: &tables::Dataset, st: &pb::TrainingSettings) -> Result<Settings> {
+pub fn settings(
+    a: &Architecture,
+    d: &tables::Dataset,
+    st: &pb::TrainingSettings,
+) -> Result<Settings> {
     let asked = Settings {
         learning_rate: st.learning_rate,
         hold_out: st.hold_out,
@@ -62,7 +67,7 @@ fn refuse<T>(why: String) -> Result<T> {
 
 /// Whether a run of `a` on `d` can make up rows of its rarer answers: a
 /// table whose model picks one of a few answers, from the rows as numbers.
-fn can_balance(a: &Arch, d: &tables::Dataset) -> bool {
+fn can_balance(a: &Architecture, d: &tables::Dataset) -> bool {
     let number = mimir_arch::lookup(&a.name).is_some_and(|a| a.number_target);
     d.kind == TABLE
         && a.target == mimir_arch::registry::target::ANSWER
@@ -72,7 +77,7 @@ fn can_balance(a: &Arch, d: &tables::Dataset) -> bool {
         && !READS_CELLS.contains(&a.name.as_str())
 }
 
-fn balance(a: &Arch, d: &tables::Dataset, asked: bool) -> Result<bool> {
+fn balance(a: &Architecture, d: &tables::Dataset, asked: bool) -> Result<bool> {
     if asked && !can_balance(a, d) {
         return refuse("Making up rows of rarer answers works for a table whose model picks one answer from a few.".into());
     }
@@ -80,7 +85,7 @@ fn balance(a: &Arch, d: &tables::Dataset, asked: bool) -> Result<bool> {
 }
 
 /// The hidden layers of a designed table model, as a run keeps them.
-fn design(a: &Arch, steps: &[pb::Layer]) -> Result<String> {
+fn design(a: &Architecture, steps: &[pb::Layer]) -> Result<String> {
     if steps.is_empty() {
         return Ok(String::new());
     }
@@ -104,7 +109,7 @@ fn design(a: &Arch, steps: &[pb::Layer]) -> Result<String> {
     Ok(layers::format(&design))
 }
 
-fn groups(a: &Arch, d: &tables::Dataset, asked: i32) -> Result<usize> {
+fn groups(a: &Architecture, d: &tables::Dataset, asked: i32) -> Result<usize> {
     if asked == 0 {
         return Ok(0);
     }
@@ -126,7 +131,7 @@ fn groups(a: &Arch, d: &tables::Dataset, asked: i32) -> Result<usize> {
     Ok(n)
 }
 
-fn workers(a: &Arch, asked: i32) -> Result<usize> {
+fn workers(a: &Architecture, asked: i32) -> Result<usize> {
     if asked == 0 {
         return Ok(0);
     }
@@ -148,7 +153,7 @@ fn workers(a: &Arch, asked: i32) -> Result<usize> {
 /// The days off a run learns around: a CSV file, or a list, as a run
 /// copied from another gives them. Only the days off for everyone count;
 /// one person's leave doesn't move the totals.
-fn days_off(a: &Arch, st: &pb::TrainingSettings) -> Result<Vec<DayOff>> {
+fn days_off(a: &Architecture, st: &pb::TrainingSettings) -> Result<Vec<DayOff>> {
     if st.days_off_csv.is_empty() && st.days_off.is_empty() {
         return Ok(Vec::new());
     }
@@ -228,7 +233,7 @@ fn day(s: &str) -> Option<i64> {
 }
 
 /// The up-or-down rules of a run, as it keeps them. Go's `rulesOf`.
-fn ways(a: &Arch, d: &tables::Dataset, asked: &[pb::ColumnRule]) -> Result<String> {
+fn ways(a: &Architecture, d: &tables::Dataset, asked: &[pb::ColumnRule]) -> Result<String> {
     if asked.is_empty() {
         return Ok(String::new());
     }
@@ -262,7 +267,7 @@ fn ways(a: &Arch, d: &tables::Dataset, asked: &[pb::ColumnRule]) -> Result<Strin
 }
 
 /// The more columns a run answers, as it keeps them. Go's `alsoOf`.
-fn also(a: &Arch, d: &tables::Dataset, asked: &[String]) -> Result<String> {
+fn also(a: &Architecture, d: &tables::Dataset, asked: &[String]) -> Result<String> {
     if asked.is_empty() {
         return Ok(String::new());
     }
@@ -302,7 +307,7 @@ fn also(a: &Arch, d: &tables::Dataset, asked: &[String]) -> Result<String> {
 /// `s` with what wasn't asked for as it usually is on `d`, and within
 /// what a run can do.
 fn with_defaults(
-    a: &Arch,
+    a: &Architecture,
     d: &tables::Dataset,
     st: &pb::TrainingSettings,
     mut s: Settings,
@@ -346,11 +351,10 @@ fn with_defaults(
 mod tests {
     use super::*;
     use crate::datasets::blank;
-    use crate::models::archs::BUILT_IN;
     use serde_json::json;
 
-    fn arch(name: &str) -> Arch {
-        BUILT_IN.iter().find(|a| a.name == name).unwrap().clone()
+    fn arch(name: &str) -> Architecture {
+        mimir_arch::lookup(name).unwrap().clone()
     }
 
     fn table() -> tables::Dataset {
@@ -487,7 +491,10 @@ mod tests {
 
     #[test]
     fn days_off_come_from_a_list_or_a_file() {
-        let a = BUILT_IN.iter().find(|a| a.days_off).unwrap();
+        let a = mimir_arch::registry::all()
+            .iter()
+            .find(|a| a.days_off)
+            .unwrap();
         let st = pb::TrainingSettings {
             days_off: vec![
                 pb::DayOff {

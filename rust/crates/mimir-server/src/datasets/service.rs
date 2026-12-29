@@ -6,8 +6,8 @@
 
 //! `DatasetService`, answered as internal/api's training.go answers it:
 //! listing datasets, viewing one, paging through its rows (or those a
-//! finding picks), creating, checking, profiling and fixing tables, and
-//! deleting datasets. A photo
+//! finding picks), creating, making up, checking, profiling and fixing
+//! tables, and deleting datasets. A photo
 //! table is still viewed by the Go server, which reads its archive, and
 //! every call not served here is passed to it.
 
@@ -17,16 +17,17 @@ use std::rc::Rc;
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::archs::{self, Shape, Trait};
+use super::archs::{self, Shape};
 use super::fixes;
 use super::sources;
 use super::store::{self, Use, ORIGIN_FORECAST};
 use crate::accounts::service::{timestamp, valid_id, Recorder};
-use crate::auth::{self, internal, Guard, Principal};
+use crate::auth::{self, internal, Guard, Principal, MODELS_WRITE};
 use crate::connections::service::Connections;
 use crate::csv;
 use crate::db::Database;
@@ -95,12 +96,13 @@ impl Datasets {
         svc.unary("CreateDataset", endpoint(&s, Datasets::create_dataset));
         svc.unary("CheckDataset", endpoint(&s, Datasets::check_dataset));
         svc.unary("RefreshDataset", endpoint(&s, Datasets::refresh_dataset));
+        svc.unary("MakeRows", endpoint(&s, Datasets::make_rows));
         svc
     }
 
     /// Go's `datasetProto`: the dataset as the API shows it, never its
     /// connection string.
-    pub(super) fn proto(&self, d: tables::Dataset, customs: &[Trait]) -> pb::Dataset {
+    pub(super) fn proto(&self, d: tables::Dataset, customs: &[Architecture]) -> pb::Dataset {
         let columns = columns_of(&d.columns);
         let architectures = learners(&d, customs);
         let storage = (d.driver == "s3").then(|| {
@@ -211,6 +213,38 @@ impl Datasets {
             Some(d) if d.team_id.as_deref() == Some(p.team()) => Ok(d),
             _ => Err(missing()),
         }
+    }
+
+    /// The team's datasets that are tables, for tools that read their rows;
+    /// none for someone who may not read datasets. Go's `TableDatasets`.
+    pub(crate) async fn tables(&self, p: &Principal) -> Result<Vec<tables::Dataset>> {
+        if !p.can(MODELS_WRITE) {
+            return Ok(Vec::new());
+        }
+        let mut all = store::list(&self.db().await?, p.team()).await?;
+        all.retain(|d| is_table(d.kind));
+        Ok(all)
+    }
+
+    /// One of those, with its rows as CSV below their header. Go's
+    /// `DatasetTable`.
+    pub(crate) async fn table(
+        &self,
+        p: &Principal,
+        id: &str,
+    ) -> Result<(tables::Dataset, Vec<u8>)> {
+        if !p.can(MODELS_WRITE) {
+            let msg = "Only editors can read datasets.";
+            return Err(Error::new(Code::FORBIDDEN, msg));
+        }
+        let d = self.owned(&self.db().await?, p, id).await?;
+        if !is_table(d.kind) {
+            let msg = format!("{} isn't a table.", d.name);
+            return Err(Error::new(auth::failed_precondition(), msg));
+        }
+        let rows = self.rows_of(&d).await?;
+        let rows = rows.ok_or_else(|| internal("read dataset", "its file is gone"))?;
+        Ok((d, rows))
     }
 
     /// Go's `GetDataset`, with its first rows, and for a dataset from a
@@ -447,9 +481,14 @@ impl Datasets {
     }
 }
 
+/// Whether a dataset of `kind` is a table, with photos or without.
+fn is_table(kind: i32) -> bool {
+    matches!(kind, archs::TABLE | archs::PHOTO_TABLE)
+}
+
 /// The names of the model types that can learn from `d`. Go's
 /// `training.Architectures`.
-pub fn learners(d: &tables::Dataset, customs: &[Trait]) -> Vec<String> {
+pub fn learners(d: &tables::Dataset, customs: &[Architecture]) -> Vec<String> {
     let columns = columns_of(&d.columns);
     let pairs: Vec<(&str, &str)> = columns
         .iter()

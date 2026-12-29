@@ -18,10 +18,13 @@ use kinetio_http::Service;
 use mimir_runtime::Cancel;
 
 use crate::accounts::service::{Accounts, Recorder};
+use crate::again::{Again, Turns};
+use crate::askdata::AskData;
 use crate::asking::{Engine, Options, Ready as Asked, Shelf};
 use crate::auth::Guard;
 use crate::background::Queue;
 use crate::backup::download::Download;
+use crate::benchmarks::scoring::{self, Scoring};
 use crate::benchmarks::service::Benchmarks;
 use crate::config::Config;
 use crate::connections::service::Connections;
@@ -32,10 +35,13 @@ use crate::documents::service::Documents;
 use crate::downloads::upload::Uploads;
 use crate::downloads::{self, Downloads};
 use crate::front::Front;
+use crate::mcp::toolbox::Toolbox;
+use crate::mcp::Mcp;
 use crate::models::create::Intake;
 use crate::models::signature::Rules;
 use crate::models::Models;
 use crate::obs::{counted, Metrics, Scrape, Watched, Watching};
+use crate::openai::OpenAi;
 use crate::pages::Pages;
 use crate::predict::{self, Asks};
 use crate::proxies::Proxies;
@@ -49,6 +55,7 @@ use crate::solutions::service::Solutions;
 use crate::sso::redirects::Redirects;
 use crate::start::boot::Ready;
 use crate::start::owner::Opening;
+use crate::streamed::Before;
 use crate::templates::service::Templates;
 use crate::training::calls::Training;
 use crate::training::Teacher;
@@ -56,12 +63,14 @@ use crate::ui::Ui;
 use crate::upstream::Upstream;
 use crate::usage::Meter;
 use crate::visits::asking::Histories;
+use crate::visits::partners::Partners;
 use crate::visits::service::Visits;
 use crate::webhooks::service::Webhooks;
 use crate::workers::{self, Workers};
 use crate::{
-    benchmarks, connections, datasets, documents, health, limits, memguard, models, quality,
-    scorings, settings, solutions, templates, training, uploads, usage, visits, webhooks,
+    askdata, benchmarks, connections, datasets, documents, health, limits, mcp, memguard, models,
+    openai, quality, scorings, settings, solutions, templates, training, uploads, usage, visits,
+    webhooks,
 };
 
 /// The largest model file an upload may be, unless the settings say
@@ -123,8 +132,16 @@ pub struct Shared {
     pub intake: Arc<Intake>,
     /// Wakes the runner of scorings, and cuts one short.
     pub scorings: Queue,
+    /// Which models are being given newer examples.
+    pub turns: Turns,
     /// The same for the runner of solutions.
     pub solutions: Queue,
+    /// The same for the loop that makes visit plans.
+    pub plans: Queue,
+    /// The turns of models being scored on benchmarks.
+    pub scoring: Arc<scoring::Turns>,
+    /// The turn of the table a model is checked across groups with.
+    pub reading: Arc<models::groups::Reading>,
     /// The passages of the collections searched last, and what wakes the
     /// reader of added documents.
     pub documents: documents::Together,
@@ -228,7 +245,11 @@ impl Shared {
             metrics_token: String::new(),
             intake: Arc::default(),
             scorings: Queue::new(),
+            turns: Turns::default(),
             solutions: Queue::new(),
+            plans: Queue::new(),
+            scoring: Arc::default(),
+            reading: Arc::default(),
             documents: documents::Together::default(),
         }
     }
@@ -305,7 +326,11 @@ impl Shared {
                 required: cfg.require_signed_models,
             })),
             scorings: Queue::new(),
+            turns: Turns::default(),
             solutions: Queue::new(),
+            plans: Queue::new(),
+            scoring: Arc::default(),
+            reading: Arc::default(),
             documents: documents::Together::default(),
             data: cfg.data.clone(),
         }
@@ -375,15 +400,30 @@ impl Core {
                 .map(|w| w.hello.version.clone())
                 .collect()
         };
-        Settings::new(
+        let settings = Settings::new(
             self.db.clone(),
             self.record.clone(),
             s.secrets.clone(),
             s.data.clone(),
         )
-        .first_owner(self.accounts.clone(), s.opening.clone())
         .upkeep(s.upkeep.clone())
-        .worker_versions(Rc::new(versions))
+        .worker_versions(Rc::new(versions));
+        if s.alone() {
+            settings.alone(self.accounts.clone(), s.opening.clone())
+        } else {
+            settings
+        }
+    }
+
+    /// What scores models on benchmarks.
+    pub fn scoring(&self) -> Scoring {
+        let (data, record) = (self.shared.data.clone(), || self.record.clone());
+        Scoring {
+            benchmarks: Benchmarks::new(self.db.clone(), data.clone(), record()),
+            models: Models::new(self.db.clone(), data, record()),
+            engine: self.shared.engine.clone(),
+            turns: self.shared.scoring.clone(),
+        }
     }
 
     fn scrape(&self) -> Option<Scrape> {
@@ -403,6 +443,21 @@ impl Core {
             self.shelf.clone(),
             self.shared.histories.clone(),
         )
+    }
+
+    /// The visit plans and forecasts, with all they use where nothing is
+    /// behind this server.
+    pub fn visits(&self) -> Visits {
+        let visits = Visits::new(
+            self.db.clone(),
+            self.shared.secrets.clone(),
+            self.shared.data.clone(),
+            self.record.clone(),
+        );
+        if self.shared.alone() {
+            return visits.with(Partners::of(self));
+        }
+        visits
     }
 
     /// The pages and downloads outside the API.
@@ -468,17 +523,19 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let benches = Benchmarks::new(db.clone(), data.clone(), record()).service(guard);
     let scored = Scorings::new(db.clone(), secrets.clone(), data.clone(), record());
     let scores = scored.service(guard);
-    let planned = Visits::new(db.clone(), secrets.clone(), data.clone(), record());
+    let planned = c.visits();
     let plans = planned.service(guard);
     let solved = c.solutions();
     let sols = solved.service(guard);
     let trained = Models::new(db.clone(), data.clone(), record());
     trained.add_dataset_calls(&sets);
     let model_calls = trained.service(guard);
+    predict::device::add_calls(&model_calls, &trained);
     let training = trained.training_service(guard);
     let asks = Asks::new(c);
     let asked = asks.service(guard);
     let media = asks.media_service(guard);
+    let library = Library::new(kept, s.documents.clone(), asks.clone());
     let fleet = c.workers();
     let links = fleet.service(guard);
     let pages = c.pages(&config);
@@ -490,7 +547,9 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         // queue of runs: the Go server's, while there is one behind this.
         fleet.add_model_calls(&model_calls);
         Training::new(c).add_calls(&training);
+        Again::new(c).add_calls(&model_calls, &sets);
         training::settings::add_calls(&accounts.settings, config.clone(), s.clone());
+        settings::database::add_calls(&accounts.settings, config.clone(), c.log.clone());
         asks.add_model_calls(&model_calls, &trained);
         // So are the models loaded to answer with.
         let upkeep = models::upkeep::Upkeep {
@@ -505,9 +564,17 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         quality::service::add_reviews(&model_calls, trained.clone(), s.answers.clone());
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());
         usage::service::add_calls(&accounts.settings, db.clone(), s.meter.clone(), record());
-        scored.add_queue_calls(&scores, tables, s.scorings.clone());
-        Library::new(kept, s.documents.clone(), asks.clone()).add_calls(&docs);
+        scored.add_queue_calls(&scores, tables.clone(), s.scorings.clone());
+        library.add_calls(&docs);
         solved.add_queue_calls(&sols, s.solutions.clone());
+        c.scoring().add_calls(&benches);
+        let groups = models::groups::Groups {
+            models: trained.clone(),
+            engine: s.engine.clone(),
+            meter: s.meter.clone(),
+            reading: s.reading.clone(),
+        };
+        groups.add_calls(&model_calls);
     }
 
     let mut served = accounts.paths();
@@ -577,11 +644,28 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     if s.alone() {
         files = files
             .uploads(s.uploads.clone())
+            .again(Again::new(c))
+            .models(trained.clone())
             .solved(c.solutions().beside(s.solutions.clone()));
-        plain = downloads::serves_all;
+        plain = |req| {
+            downloads::serves_all(req)
+                || openai::serves(req)
+                || mcp::serves(req)
+                || askdata::serves(req)
+        };
     }
+    // Reached only on a server that is on its own.
+    let tools = Toolbox::new(asks.clone(), library.clone(), trained, tables);
+    let local = Before {
+        calls: vec![
+            Box::new(OpenAi::new(guard.clone(), asks.clone(), library)),
+            Box::new(Mcp::new(guard.clone(), tools.clone())),
+            Box::new(AskData::new(guard.clone(), asks, tools)),
+        ],
+        rest: files.before(local),
+    };
     Front::new(
-        files.before(local),
+        local,
         Ui::new(s.web_dir.clone()),
         upstream,
         c.proxies.clone(),
@@ -595,7 +679,6 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     } else {
         documents::service::partly()
     })
-    .partly(benchmarks::service::partly())
     .partly(visits::service::partly())
     .partly(templates::service::partly())
     .partly(solutions::service::partly())

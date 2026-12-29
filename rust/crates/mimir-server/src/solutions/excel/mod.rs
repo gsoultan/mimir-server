@@ -41,7 +41,7 @@ mod styles;
 pub mod tables;
 mod texts;
 pub mod xml;
-mod zip;
+pub(crate) mod zip;
 
 use std::collections::HashMap;
 

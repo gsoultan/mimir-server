@@ -143,10 +143,13 @@ fn benchmarks_are_made_from_uploaded_rows_as_go_makes_them() {
         body.contains("parse error on line 3, column 4: bare \\\" in non-quoted-field"),
         "{body}"
     );
-    // Bytes that aren't UTF-8 go to the Go server, which keeps them.
+    // Bytes that aren't UTF-8 are kept as they are.
     let (status, body) = create("raw", &dots.id, b"qty,label,tanggal\n1,\xff,x\n");
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("read by the Go server"), "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let bench = json(&body)["benchmark"]["id"].as_str().unwrap().to_owned();
+    let kept = test_data().join("benchmarks").join(format!("{bench}.csv"));
+    let kept = std::fs::read(kept).unwrap();
+    assert_eq!(kept, b"qty,label,tanggal\n1,\xff,x\n");
 }
 
 /// A workbook as a ZIP of stored (not compressed) parts.

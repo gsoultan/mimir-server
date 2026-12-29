@@ -280,7 +280,7 @@ impl Models {
                 "The examples this run learned from are gone.",
             ));
         };
-        if !a.studyable(d.kind) {
+        if !a.studyable.contains(&d.kind) {
             return Ok((
                 d.name,
                 "This kind of model can't be taught on part of its examples.",

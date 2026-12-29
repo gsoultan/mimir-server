@@ -8,8 +8,7 @@
 //! versions.go, trials.go, cutoff.go, quality.go, modelexample.go,
 //! cases.go, reviews.go, retrain.go): listing and reading models and
 //! their versions, renaming them, trying a version, cut-offs, test
-//! questions and what they ask for review. The calls that need the Go
-//! process's memory or its ML engine are passed to it.
+//! questions and what they ask for review.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -18,10 +17,11 @@ use chrono::{DateTime, Utc};
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::archs::{self, Arch, Registry};
+use super::archs::{self, Registry};
 use super::event::{self, Json};
 use super::gofmt::sprint_float;
 use super::proto::{self, model_proto};
@@ -70,6 +70,11 @@ const MAX_CASE_VALUE: usize = 1000;
 impl Models {
     pub fn new(db: Database, data: String, record: Recorder) -> Models {
         Models { db, data, record }
+    }
+
+    /// The folder with the models and their examples.
+    pub(crate) fn data(&self) -> &str {
+        &self.data
     }
 
     pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
@@ -151,7 +156,7 @@ impl Models {
         let db = self.db().await?;
         let reg = store::registry(&db).await?;
         Ok(pb::ListArchitecturesResponse {
-            architectures: reg.every().map(Arch::proto).collect(),
+            architectures: reg.every().map(archs::proto).collect(),
         })
     }
 
@@ -162,7 +167,12 @@ impl Models {
         ctx: Ctx,
         _req: pb::ListModelsRequest,
     ) -> Result<pb::ListModelsResponse> {
-        let p = caller(&ctx)?;
+        let (models, _) = self.listed(caller(&ctx)?).await?;
+        Ok(pb::ListModelsResponse { models })
+    }
+
+    /// Those models, and the model types there are.
+    pub(crate) async fn listed(&self, p: &Principal) -> Result<(Vec<pb::Model>, Registry)> {
         let db = self.db().await?;
         let ms = store::models(&db, p.team()).await?;
         let reg = store::registry(&db).await?;
@@ -182,7 +192,7 @@ impl Models {
                 out
             })
             .collect();
-        Ok(pb::ListModelsResponse { models })
+        Ok((models, reg))
     }
 
     /// Go's `GetModel`.
@@ -746,7 +756,7 @@ impl Models {
         db: &AsyncPgDb,
         p: &Principal,
         id: &str,
-    ) -> Result<(tables::MlModel, Arch)> {
+    ) -> Result<(tables::MlModel, Architecture)> {
         let m = self.get(db, p, id).await?;
         let reg = store::registry(db).await?;
         let Some(a) = reg.lookup(&m.architecture).cloned() else {
@@ -990,7 +1000,7 @@ pub(crate) fn week(days: &[tables::AnswerDay], now: DateTime<Utc>) -> Week {
 
 /// Go's `trialable`: why a model can't try a version on part of its
 /// questions.
-fn trialable(m: &tables::MlModel, a: &Arch) -> Option<&'static str> {
+fn trialable(m: &tables::MlModel, a: &Architecture) -> Option<&'static str> {
     if !m.base_model_id.is_empty() || a.answers == archs::WRITTEN {
         return Some("Language models can't be tried on part of their questions.");
     }
@@ -1021,7 +1031,7 @@ fn reviewable(m: &tables::MlModel, reg: &Registry) -> Option<String> {
 }
 
 /// Go's `deviceRefusal`: why a model may not run in a browser.
-fn device_refusal(m: &tables::MlModel, reg: &Registry) -> Option<String> {
+pub(crate) fn device_refusal(m: &tables::MlModel, reg: &Registry) -> Option<String> {
     let Some(a) = reg.lookup(&m.architecture) else {
         return Some(format!(
             "This model's type ({}) isn't available on this server anymore.",
@@ -1136,7 +1146,7 @@ pub(super) fn join_labels(labels: &[String]) -> String {
 /// Go's `caseAnswer`: the answer of a case as the model gives it.
 pub(crate) fn case_answer(
     m: &tables::MlModel,
-    a: &Arch,
+    a: &Architecture,
     label: &str,
     value: f64,
 ) -> Result<(String, f64)> {
@@ -1173,7 +1183,7 @@ pub(crate) fn describe_case(
     fields: &BTreeMap<String, String>,
     label: &str,
     value: f64,
-    a: &Arch,
+    a: &Architecture,
 ) -> String {
     let parts: Vec<String> = fields.iter().map(|(k, v)| format!("{k} = {v}")).collect();
     let answer = if a.answers == archs::NUMBER {

@@ -10,8 +10,10 @@
 #![recursion_limit = "256"]
 
 pub mod accounts;
+pub mod again;
 pub mod alerts;
 pub mod app;
+pub mod askdata;
 pub mod asking;
 pub mod auth;
 pub mod background;
@@ -33,10 +35,13 @@ pub mod health;
 pub mod limiter;
 pub mod limits;
 pub mod log;
+pub mod mailaddr;
+pub mod mcp;
 pub mod memguard;
 pub mod models;
 pub mod multipart;
 pub mod obs;
+pub mod openai;
 pub mod outbound;
 pub mod pages;
 pub mod password;
@@ -56,6 +61,7 @@ pub mod sso;
 pub mod start;
 pub mod stop;
 pub mod storage;
+pub mod streamed;
 pub mod tar;
 pub mod templates;
 pub mod tls;

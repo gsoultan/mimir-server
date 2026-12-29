@@ -13,6 +13,8 @@
 
 mod common;
 
+use std::io::Read;
+
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use common::*;
@@ -518,4 +520,104 @@ fn unsigned_files_are_refused_where_signatures_are_asked_for() {
     digits["architecture"] = "mnist-mlp".into();
     let (_, why) = t.no(a, make, &digits);
     assert!(why.contains("this .mim file isn't signed"), "{why}");
+}
+
+/// The files of a ZIP in its directory's order, with their names.
+fn unzipped(b: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let two = |at: usize| usize::from(u16::from_le_bytes(b[at..at + 2].try_into().unwrap()));
+    let four = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    let end = b.len() - 22;
+    let mut at = four(end + 16);
+    let mut files = Vec::new();
+    for _ in 0..two(end + 10) {
+        let name = String::from_utf8(b[at + 46..at + 46 + two(at + 28)].to_vec()).unwrap();
+        let (packed, start) = (four(at + 20), four(at + 42));
+        let data = start + 30 + two(start + 26) + two(start + 28);
+        let mut out = Vec::new();
+        flate2::read::DeflateDecoder::new(&b[data..data + packed])
+            .read_to_end(&mut out)
+            .unwrap();
+        assert_eq!(out.len(), four(at + 24));
+        files.push((name, out));
+        at += 46 + two(at + 28) + two(at + 30) + two(at + 32);
+    }
+    files
+}
+
+#[test]
+fn a_model_is_packed_to_run_on_its_own() {
+    let Some(url) = database() else { return };
+    let _one_at_a_time = serial();
+    let t = Team::new(&url);
+    let other = Team::new(&url);
+    let server = server(url);
+    let a = server.addr;
+    let weights = digits();
+    let v = t.ok(
+        a,
+        "ModelService/CreateModel",
+        &json!({"name": "My Digits", "description": "reads", "architecture": "mnist-mlp", "weights": STANDARD.encode(&weights)}),
+    );
+    let id = v["model"]["id"].as_str().unwrap();
+    let get = |id: &str, query: &str, cookie: &str| {
+        let headers = [("cookie", cookie), ("user-agent", CHROME)];
+        let path = format!("/api/models/{id}/standalone{query}");
+        http(a, Method::Get, &path, b"", &headers)
+    };
+    let refused = |got: &Got, status: u16, why: &str| {
+        assert_eq!(got.status, status, "{}", got.text());
+        let v: Value = serde_json::from_str(got.text()).unwrap();
+        assert_eq!(v["message"], why);
+    };
+    refused(
+        &get(id, "?for=amiga", &t.cookie),
+        400,
+        "Pick where it will run: docker, linux-amd64, linux-arm64, windows-amd64, darwin-arm64 or darwin-amd64.",
+    );
+    assert_eq!(get(id, "?for=docker", "").status, 401);
+    refused(
+        &get("nope", "?for=docker", &t.cookie),
+        404,
+        "No model with id \"nope\".",
+    );
+    assert_eq!(get(id, "?for=docker", &other.cookie).status, 404);
+
+    let got = get(id, "?for=windows-amd64", &t.cookie);
+    assert_eq!(got.status, 200);
+    assert_eq!(got.header("content-type"), "application/zip");
+    assert_eq!(
+        got.header("content-disposition"),
+        "attachment; filename=\"my-digits-windows-amd64.zip\""
+    );
+    let files = unzipped(&got.body);
+    let names: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "my-digits/model.json",
+            "my-digits/model.mim",
+            "my-digits/README.txt"
+        ]
+    );
+    // mimir-one reads it, and answers with it.
+    let folder = std::env::temp_dir().join(format!("mimir-pack-{}", id));
+    std::fs::create_dir_all(&folder).unwrap();
+    for (name, bytes) in &files {
+        std::fs::write(folder.join(name.split_once('/').unwrap().1), bytes).unwrap();
+    }
+    let pack = mimir_one::Pack::read(&folder).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!(
+        (pack.name.as_str(), pack.description.as_str()),
+        ("My Digits", "reads")
+    );
+    assert_eq!(pack.model.id, id);
+    assert_eq!(pack.model.version, v["model"]["version"]);
+    assert_eq!(pack.weights, weights);
+    let model = mimir_device::Loaded::open(pack.model, &pack.weights).unwrap();
+    let question = mimir_device::Question {
+        input: vec![0.5; 784],
+        ..Default::default()
+    };
+    assert!(!model.ask(&question).unwrap().guesses.is_empty());
 }
