@@ -238,7 +238,7 @@ pub(super) fn number(m: &Ready) -> bool {
 
 impl Asks {
     /// Go's `Predict`.
-    pub(super) async fn predict(
+    pub(crate) async fn predict(
         self: &Rc<Self>,
         ctx: Ctx,
         mut req: pb::PredictRequest,

@@ -1011,3 +1011,64 @@ fn an_answer_comes_in_pieces_and_is_what_the_model_says_of_the_sources() {
     assert_eq!(ours["promptTokens"], last["promptTokens"]);
     assert_eq!(ours["generatedTokens"], last["generatedTokens"]);
 }
+
+#[test]
+fn apps_that_speak_the_openai_api_ask_a_collection_by_its_name() {
+    let Some(b) = bench(None) else { return };
+    let _one = serial();
+    let _reader = Reader::start(&b.url);
+    let m = b.model("Tiny Llama", "language-model", &llama(4096));
+    let shop = b.collection(json!({"name": "Shop help", "embeddingModelId": m.id}));
+    let guide = b.add(&shop, "guide.txt", handbook().as_bytes());
+    b.read(&guide);
+    let access = json!({"role": "ROLE_VIEWER", "modelIds": [m.id]});
+    let body = json!({"name": "app", "access": access}).to_string();
+    let method = "ApiKeyService/CreateApiKey";
+    let (status, made) = call(b.addr, method, &body, &signed(&b.who));
+    assert_eq!(status.as_u16(), 200, "{made}");
+    let auth = format!("Bearer {}", field(&made, "secret"));
+    let send = |method, path: &str, body: &str| {
+        let headers = [("authorization", auth.as_str())];
+        let got = http(b.addr, method, path, body.as_bytes(), &headers);
+        assert_eq!(got.status, 200, "{path}: {}", got.text());
+        json(got.text())
+    };
+    let list = send(kinetio_http::Method::Get, "/v1/models", "");
+    let ids: Vec<&Value> = list["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["id"])
+        .collect();
+    assert_eq!(ids, [&json!("tiny-llama"), &json!("shop-help")], "{list}");
+    let ask = json!({"model": "shop-help", "max_tokens": 4,
+        "messages": [{"role": "user", "content": "Can I return a damaged item?"}]});
+    let post = kinetio_http::Method::Post;
+    let said = send(post, "/v1/chat/completions", &ask.to_string());
+    assert_eq!(said["model"], "shop-help", "{said}");
+    assert_eq!(said["choices"].as_array().unwrap().len(), 1, "{said}");
+
+    // An AI assistant finds passages there, and has answers written from
+    // them.
+    let tool = |name: &str, with: Value| {
+        let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": with}});
+        let said = send(post, "/mcp", &ask.to_string());
+        assert_eq!(said["result"]["isError"], Value::Null, "{said}");
+        said["result"]["structuredContent"].clone()
+    };
+    let list = tool("list_models", json!({}));
+    assert!(list.to_string().contains("Shop help"), "{list}");
+    let question = "Can I return a damaged item?";
+    let found = tool(
+        "search_documents",
+        json!({"collection": "Shop help", "query": question, "limit": 2}),
+    );
+    assert!(found.to_string().contains("guide.txt"), "{found}");
+    let said = tool(
+        "ask_documents",
+        json!({"collection": shop, "question": question}),
+    );
+    assert!(said["answer"].is_string(), "{said}");
+    assert!(said.to_string().contains("guide.txt"), "{said}");
+}

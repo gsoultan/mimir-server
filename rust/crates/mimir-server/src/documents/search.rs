@@ -55,7 +55,7 @@ pub(super) fn count(asked: i32, most: usize, otherwise: usize) -> Option<usize> 
 }
 
 impl Library {
-    pub(super) async fn search(
+    pub(crate) async fn search(
         &self,
         ctx: Ctx,
         req: pb::SearchRequest,
