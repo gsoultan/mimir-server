@@ -76,6 +76,8 @@ pub struct Shared {
     pub standalone: bool,
     /// Whether webhooks may point at local addresses.
     pub allow_private_webhooks: bool,
+    /// How many webhooks are sent to at once; 0 for the usual number.
+    pub webhook_workers: usize,
     /// How many uploads are read at once.
     pub gate: Arc<uploads::Gate>,
     /// What the cores remember of their callers is shared by all of them.
@@ -115,6 +117,7 @@ impl Shared {
             proxies: Proxies::default(),
             standalone: true,
             allow_private_webhooks: false,
+            webhook_workers: 0,
             gate: uploads::Gate::new(uploads::DEFAULT_MAX_UPLOADS),
             changes: Arc::default(),
             opening: Opening::default(),
@@ -161,6 +164,7 @@ impl Shared {
             proxies: ready.proxies.clone(),
             standalone: cfg.alone(),
             allow_private_webhooks: cfg.allow_private_webhooks,
+            webhook_workers: usize::try_from(cfg.webhook_workers).unwrap_or(0),
             gate: uploads::Gate::new(cfg.max_uploads),
             changes: Arc::default(),
             opening: ready.opening.clone(),
@@ -176,7 +180,7 @@ impl Shared {
 
     /// Whether nothing is behind this server, so that everything kept in
     /// memory is kept here.
-    fn alone(&self) -> bool {
+    pub fn alone(&self) -> bool {
         self.upstream.is_none()
     }
 }
@@ -213,6 +217,19 @@ impl Core {
             shelf: Shelf::new(shared.engine.clone(), shared.changes.clone()),
             shared: shared.clone(),
         }
+    }
+
+    /// The workers, as this core asks about them.
+    pub fn workers(&self) -> Workers {
+        Workers::new(
+            self.shared.machines.clone(),
+            self.db.clone(),
+            self.log.clone(),
+            self.record.clone(),
+            self.shared.secrets.clone(),
+            self.proxies.clone(),
+            &self.shared.data,
+        )
     }
 
     /// The pages and downloads outside the API.
@@ -268,15 +285,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let training = trained.training_service(guard);
     let asked = grpcx::Service::<PredictService>::new(&[]);
     asked.intercept(guard.interceptor());
-    let fleet = Workers::new(
-        s.machines.clone(),
-        db.clone(),
-        c.log.clone(),
-        record(),
-        secrets.clone(),
-        c.proxies.clone(),
-        data,
-    );
+    let fleet = c.workers();
     let links = fleet.service(guard);
     let pages = c.pages(&config);
     let accounts = c.accounts.clone().services(guard);

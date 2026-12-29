@@ -14,6 +14,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use crate::accounts::service::Recorder;
 use crate::alerts::Notifier;
+use crate::app::Core;
 use crate::asking::Shelf;
 use crate::db::Database;
 use crate::models::event::{emit_in, Json};
@@ -60,6 +61,19 @@ pub struct Ended<'a> {
 }
 
 impl Runs {
+    /// What the runners of one thread do their work with.
+    pub fn of(core: &Core) -> Runs {
+        let shared = &core.shared;
+        Runs {
+            db: core.db.clone(),
+            secrets: shared.secrets.clone(),
+            data: shared.data.clone(),
+            record: core.record.clone(),
+            notifier: Some(Notifier::new(core.db.clone(), shared.secrets.clone())),
+            shelf: core.shelf.clone(),
+        }
+    }
+
     pub async fn db(&self) -> Result<AsyncPgDb, Error> {
         self.db
             .get()
