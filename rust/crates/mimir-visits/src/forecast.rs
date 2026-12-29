@@ -10,12 +10,14 @@
 //! `Outlook` and its reason). Days are whole days since 1970-01-01.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
-use super::reasons::{self, Part};
-use crate::datasets::tidy;
-use crate::settings::daysoff::{
-    self, cell, column_index, column_name, parse_day, read_csv, DayOff, Unread,
-};
+use mimir_data::plain::go_parse_float;
+use mimir_data::tidy;
+
+use crate::daysoff::{self, cell, column_index, column_name, parse_day, read_csv, DayOff, Unread};
+use crate::offers::Together;
+use crate::reasons::{self, Part};
 
 /// Go's `never`: "no order yet" or "no visit yet", in days.
 pub const NEVER: f64 = 365.0;
@@ -81,7 +83,8 @@ const COL_PRODUCT: [&str; 6] = [
     "item",
     "item_name",
 ];
-const COL_KINDS: [&str; 9] = [
+/// Go's `ColKinds`: the columns that name a customer's kind.
+pub const COL_KINDS: [&str; 9] = [
     "customer_category",
     "customer_type",
     "customer_segment",
@@ -203,6 +206,23 @@ pub struct History {
     /// days-off columns read.
     pub days_off: Option<Vec<DayOff>>,
     pub look: Look,
+    /// Set when a query gave more rows than are read, so only the newest
+    /// were kept.
+    pub sampled: Option<Sampled>,
+    /// Go's `together`, worked out the first time it is asked for.
+    pub(crate) pairs: OnceLock<Together>,
+}
+
+/// Go's `Sampled`: what was kept of queries that gave too many rows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sampled {
+    /// The rows the queries gave, and those kept.
+    pub seen: i64,
+    pub kept: i64,
+    /// The earliest day kept, as 2006-01-02.
+    pub from: String,
+    /// Whether a query gave more rows than are even read.
+    pub capped: bool,
 }
 
 /// Go's `cmp.Compare(o.Day, d)` search: the first index whose day is at
@@ -317,7 +337,7 @@ pub fn parse_amount(s: &str) -> Option<f64> {
     {
         return None;
     }
-    let a = crate::plain::go_parse_float(&s)?;
+    let a = go_parse_float(&s)?;
     if a.is_nan() || !(-1e300..=1e300).contains(&a) {
         return None;
     }
@@ -653,7 +673,7 @@ impl History {
         Ok(())
     }
 
-    fn promoted(&self) -> bool {
+    pub fn promoted(&self) -> bool {
         !self.promo_list.is_empty()
     }
 
@@ -677,7 +697,7 @@ impl History {
     }
 
     /// Go's `joined`.
-    fn joined(&self, c: &Customer, p: &Promo) -> bool {
+    pub(crate) fn joined(&self, c: &Customer, p: &Promo) -> bool {
         let i = search(c.orders.iter().map(|o| o.day), p.start);
         for o in c.orders.iter().skip(i) {
             if o.day > p.end {
@@ -731,7 +751,7 @@ impl History {
     }
 
     /// Go's `withPromos`.
-    fn with_promos(&self, c: &Customer, day: i64, n: i64, mut f: Features) -> Features {
+    pub(crate) fn with_promos(&self, c: &Customer, day: i64, n: i64, mut f: Features) -> Features {
         self.promo_shares(c, day, &mut f);
         if !self.promoted() {
             return f;
@@ -834,7 +854,7 @@ impl History {
     }
 
     /// Go's `describe`.
-    fn describe(&self, c: &Customer, day: i64, n: i64, f: Features) -> Features {
+    pub(crate) fn describe(&self, c: &Customer, day: i64, n: i64, f: Features) -> Features {
         self.with_days_off(day, n, self.with_promos(c, day, n, f))
     }
 
@@ -878,7 +898,7 @@ impl History {
 
 impl Promo {
     /// Go's `opensTo`.
-    fn opens_to(&self, c: &Customer) -> bool {
+    pub(crate) fn opens_to(&self, c: &Customer) -> bool {
         (self.kind.is_empty() || equal_fold(&self.kind, &c.kind))
             && (self.branch.is_empty() || equal_fold(&self.branch, &c.branch))
     }
@@ -1034,6 +1054,8 @@ pub struct Features {
     pub to_day_off: f64,
     pub since_day_off: f64,
     pub days_off: bool,
+    /// How far back the numbers looked, which names their columns.
+    pub look: Look,
 }
 
 impl Customer {
@@ -1045,6 +1067,7 @@ impl Customer {
             since_order: NEVER,
             gap: NEVER,
             since_visit: NEVER,
+            look: l,
             ..Features::default()
         };
         let (mut last, mut count, mut sum) = (-1i64, 0i64, 0.0);
@@ -1130,7 +1153,7 @@ impl Customer {
     }
 
     /// Go's `start`.
-    fn start(&self) -> i64 {
+    pub(crate) fn start(&self) -> i64 {
         let mut s = i64::MAX;
         if let Some(o) = self.orders.first() {
             s = o.day;
@@ -1143,7 +1166,7 @@ impl Customer {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Trend {
+pub(crate) enum Trend {
     Steady,
     Growing,
     Dropping,
@@ -1152,7 +1175,7 @@ enum Trend {
 }
 
 /// Go's `status`.
-fn status(f: &Features) -> Trend {
+pub(crate) fn status(f: &Features) -> Trend {
     if f.since_order >= NEVER {
         Trend::New
     } else if f.orders180 >= 3.0
@@ -1206,7 +1229,7 @@ fn days(v: f64) -> String {
 }
 
 /// Go's `forecast.Part`.
-fn part(code: &str, kv: &[(&str, String)]) -> Part {
+pub(crate) fn part(code: &str, kv: &[(&str, String)]) -> Part {
     Part {
         code: code.to_owned(),
         values: kv
@@ -1218,7 +1241,7 @@ fn part(code: &str, kv: &[(&str, String)]) -> Part {
 }
 
 /// Go's `season`.
-fn season(f: &Features) -> bool {
+pub(crate) fn season(f: &Features) -> bool {
     f.last_year >= 2.0 && f.last_year >= 1.5 * f.orders365 * 28.0 / 365.0
 }
 

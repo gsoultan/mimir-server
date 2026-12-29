@@ -7,17 +7,13 @@
 //! Visit plans and order forecasts (`VisitService`), as internal/api's
 //! visits.go, visitplans.go and visitforecasts.go answer them.
 
-pub mod example;
-pub mod forecast;
 // Go's math and math/rand/v2, now shared with the template examples.
 pub use crate::{gomath, gorand};
-pub mod gosort;
+// The working out itself, apart from the server.
+pub use mimir_visits::{example, forecast, gosort, reasons, records, route};
 pub mod history;
 pub mod reading;
-pub mod reasons;
-pub mod records;
 pub mod results;
-pub mod route;
 pub mod service;
 pub mod store;
 pub mod zone;

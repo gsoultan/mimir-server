@@ -8,18 +8,16 @@
 //! a date column, and optionally an end date, whose leave it is and a
 //! name; and why, for people, when none of its rows could be read.
 
-use chrono::{Datelike, NaiveDate};
-
-use crate::csv::{Read, Reader};
-use crate::datasets::gotime::{self, Tok, Tok::*};
-use crate::datasets::tidy;
-use crate::plain::go_parse_float;
-use crate::text::go_quote;
+use mimir_data::csv::{Read, Reader};
+use mimir_data::gotime::{self, Tok, Tok::*};
+use mimir_data::plain::go_parse_float;
+use mimir_data::text::go_quote;
+use mimir_data::tidy;
 
 /// The most days off one list holds: Go's `forecast.MaxDaysOff`.
 pub const MAX_DAYS_OFF: usize = 5000;
 /// The longest run of days one row may cover.
-const MAX_DAYS_OFF_RUN: i64 = 62;
+pub const MAX_DAYS_OFF_RUN: i64 = 62;
 
 const COL_START: [&str; 9] = [
     "date",
@@ -53,18 +51,26 @@ pub struct DayOff {
     pub name: String,
 }
 
-/// Day `d` as 2026-12-31: Go's `forecast.Date`.
-pub fn date(d: i64) -> String {
-    let t = NaiveDate::from_ymd_opt(1970, 1, 1)
-        .and_then(|e| e.checked_add_signed(chrono::Duration::days(d)))
-        .unwrap_or_default();
-    format!("{:04}-{:02}-{:02}", t.year(), t.month(), t.day())
+impl DayOff {
+    /// Whether it is a day off for the whole team.
+    pub fn everyone(&self) -> bool {
+        self.salesperson.is_empty()
+    }
+
+    /// Whether `day` falls in it.
+    pub fn covers(&self, day: i64) -> bool {
+        (self.start..=self.end).contains(&day)
+    }
 }
 
-fn day(year: i32, month: u32, d: u32) -> Option<i64> {
-    let t = NaiveDate::from_ymd_opt(year, month, d)?;
-    let epoch = NaiveDate::from_ymd_opt(1970, 1, 1)?;
-    Some((t - epoch).num_days())
+/// Ten thousand years of days, more than a date here ever is.
+const MOST_DAYS: i64 = 3_652_425;
+
+/// Day `d` as 2026-12-31: Go's `forecast.Date`.
+pub fn date(d: i64) -> String {
+    // No table holds a day further off than this many years.
+    let (year, month, day) = gotime::civil_from_days(d.clamp(-MOST_DAYS, MOST_DAYS));
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 const DATE_ONLY: &[Tok] = &[LongYear, Lit("-"), ZeroMonth, Lit("-"), ZeroDay];
@@ -129,13 +135,13 @@ pub fn parse_day(s: &str) -> Option<i64> {
     }
     for l in DATE_LAYOUTS {
         if let Some(t) = gotime::parse(l, s) {
-            return day(i32::try_from(t.year).ok()?, t.month, t.day);
+            return Some(gotime::days_from_civil(t.year, t.month, t.day));
         }
     }
     // A timestamp with a zone name or more digits: the date is enough.
     if s.len() >= 10 {
         if let Some(t) = s.get(..10).and_then(|d| gotime::parse(DATE_ONLY, d)) {
-            return day(i32::try_from(t.year).ok()?, t.month, t.day);
+            return Some(gotime::days_from_civil(t.year, t.month, t.day));
         }
     }
     number_day(s)
@@ -369,6 +375,10 @@ pub fn read(b: &[u8]) -> Result<Vec<DayOff>, String> {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    fn day(y: i64, m: u32, d: u32) -> Option<i64> {
+        Some(gotime::days_from_civil(y, m, d))
+    }
 
     #[test]
     fn days_are_read_as_go_reads_them() {
