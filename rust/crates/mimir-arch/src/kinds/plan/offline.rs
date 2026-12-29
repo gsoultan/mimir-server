@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use super::super::auto::best;
 use super::super::fitted::{keep, table};
+use super::varying::Varying;
 use crate::error::{Error, Result};
 use crate::learner::{go_on, Watch};
 use crate::module::Module;
@@ -135,24 +136,29 @@ impl Log {
         self.journeys.iter().flat_map(after).collect()
     }
 
-    /// Each decision's situation, with a number for each action that is 1
-    /// for the one taken.
-    fn rows(&self) -> Result<Matrix> {
-        let width = self.features + self.actions;
+    /// Each decision's situation, but for what is the same in all, with a
+    /// number for each action that is 1 for the one taken.
+    fn rows(&self, varying: &Varying) -> Result<Matrix> {
+        let width = varying.count() + self.actions;
         let mut x = Vec::with_capacity(self.taken.len() * width);
         for (i, taken) in self.taken.iter().enumerate() {
-            x.extend(self.situation(i).iter().map(|v| f64::from(*v)));
-            x.extend((0..self.actions).map(|a| if a == *taken { 1.0 } else { 0.0 }));
+            x.extend(varying.pick(self.situation(i)));
+            x.extend(one_of(self.actions, *taken));
         }
         Ok(Matrix::from_vec(self.taken.len(), width, x)?)
     }
+}
+
+/// A number for each of k actions: 1 for this one, 0 for the others.
+fn one_of(k: usize, this: usize) -> impl Iterator<Item = f64> {
+    (0..k).map(move |a| if a == this { 1.0 } else { 0.0 })
 }
 
 /// What each action is worth in a situation, by trees that read the
 /// situation and the action.
 pub struct Worth {
     trees: FittedGradientBoostingRegressor,
-    features: usize,
+    varying: Varying,
     actions: usize,
 }
 
@@ -160,7 +166,7 @@ impl Worth {
     /// That of every action in each of a log's situations.
     pub fn of(&self, log: &Log) -> Result<Vec<f64>> {
         let (n, k) = (log.taken.len(), self.actions);
-        let width = self.features + k;
+        let width = self.varying.count() + k;
         let mut out = vec![0.0; n * k];
         let mut x = Vec::new();
         for (b, out) in out.chunks_mut(TOGETHER * k).enumerate() {
@@ -168,8 +174,8 @@ impl Worth {
             let rows = out.len();
             for i in (b * TOGETHER..).take(rows / k) {
                 for a in 0..k {
-                    x.extend(log.situation(i).iter().map(|v| f64::from(*v)));
-                    x.extend((0..k).map(|c| if a == c { 1.0 } else { 0.0 }));
+                    x.extend(self.varying.pick(log.situation(i)));
+                    x.extend(one_of(k, a));
                 }
             }
             let m = Matrix::from_vec(rows, width, x)?;
@@ -177,6 +183,11 @@ impl Worth {
             x = m.into_vec();
         }
         Ok(out)
+    }
+
+    /// Its weights, as those of trees that read whole situations.
+    fn keep(&self) -> Result<Tensors> {
+        self.varying.widen(keep(&self.trees)?)
     }
 }
 
@@ -192,7 +203,8 @@ pub fn look_ahead(
     then: impl Fn(usize, &[f64]) -> f64,
     w: &dyn Watch,
 ) -> Result<Worth> {
-    let (x, next) = (log.rows()?, log.next());
+    let varying = Varying::of(&log.situations, log.features);
+    let (x, next) = (log.rows(&varying)?, log.next());
     let k = log.actions;
     let mut total = log.reward.clone();
     let fit = |total: &[f64]| -> Result<Worth> {
@@ -200,10 +212,11 @@ pub fn look_ahead(
             .learning_rate(0.1)
             .max_depth(6)
             .min_child_weight(5.0)
+            .max_bins(bins(x.cols()))
             .lambda(1.0);
         Ok(Worth {
             trees: trees.fit(&x, total, &mut Rng::seed_from_u64(1))?,
-            features: log.features,
+            varying: varying.clone(),
             actions: k,
         })
     };
@@ -229,6 +242,15 @@ pub fn look_ahead(
     }
     w.progress(rounds, rounds);
     Ok(worth)
+}
+
+/// How finely trees part the values of each of so many columns. Every one
+/// costs as much as the finest, so wide tables make do with fewer.
+fn bins(columns: usize) -> usize {
+    (1usize << 14)
+        .checked_div(columns)
+        .unwrap_or(256)
+        .clamp(32, 256)
 }
 
 /// The shape of a [`Plan`], as the file notes it.
@@ -276,7 +298,7 @@ impl Plan {
         let mut behavior = None;
         // How likely each action was in each situation.
         if log.features > 0 {
-            let made = keep(&habits(log)?)?;
+            let made = habits(log)?;
             t.put("Behavior", &made);
             behavior = Some(shape_of(&made)?);
         } else {
@@ -302,7 +324,7 @@ impl Plan {
             let some = worth.iter().zip(own).filter(|(_, c)| **c);
             GAMMA * some.map(|(v, _)| *v).fold(f64::NEG_INFINITY, f64::max)
         };
-        let made = keep(&look_ahead(log, ROUNDS, best, w)?.trees)?;
+        let made = look_ahead(log, ROUNDS, best, w)?.keep()?;
         t.put("Values", &made);
         let shape = Shape {
             values: shape_of(&made)?,
@@ -409,7 +431,7 @@ impl Module for Plan {
 
     fn run(&self, rows: &[f32], out: &mut [f32]) -> Result<()> {
         let (f, k) = (self.shape.features, self.shape.actions);
-        if rows.len() / f.max(1) * k != out.len() && f > 0 || !rows.len().is_multiple_of(f.max(1)) {
+        if !out.len().is_multiple_of(k) || rows.len() != out.len() / k * f {
             return Err(Error::Input(format!(
                 "{} numbers for situations of {f}",
                 rows.len()
@@ -439,17 +461,20 @@ fn shape_of(made: &Tensors) -> Result<serde_json::Value> {
 }
 
 /// Learns how likely each action was to be taken in a situation.
-fn habits(log: &Log) -> Result<ferrostat::ml::FittedGradientBoostingClassifier> {
-    let x = log.situations.iter().map(|v| f64::from(*v)).collect();
-    let x = Matrix::from_vec(log.taken.len(), log.features, x)?;
+fn habits(log: &Log) -> Result<Tensors> {
+    let varying = Varying::of(&log.situations, log.features);
+    let rows = (0..log.taken.len()).flat_map(|i| varying.pick(log.situation(i)));
+    let x = Matrix::from_vec(log.taken.len(), varying.count(), rows.collect())?;
     let trees = GradientBoostingClassifier::new(100)
         .learning_rate(0.1)
         .max_depth(4)
         // Ten rows a leaf, each weighing a quarter at most.
         .min_child_weight(2.0)
+        .max_bins(bins(x.cols()))
         .lambda(1.0)
         .n_classes(log.actions);
-    Ok(trees.fit(&x, &log.taken, &mut Rng::seed_from_u64(1))?)
+    let fitted = trees.fit(&x, &log.taken, &mut Rng::seed_from_u64(1))?;
+    varying.widen(keep(&fitted)?)
 }
 
 /// The chances m gives each of its answers.
@@ -532,6 +557,21 @@ mod tests {
         let all = p.habits(&log).unwrap();
         assert_eq!(all.len(), log.taken.len() * 2);
         assert!((all[0] + all[1] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_action_never_taken_is_not_picked() {
+        let mut log = patience(80);
+        log.actions = 3;
+        // A number that is the same everywhere tells nothing.
+        log.features = 2;
+        log.situations = log.situations.iter().flat_map(|v| [7.0, *v]).collect();
+        let t = Plan::learn(&log, &Unwatched).unwrap();
+        let p = Plan::open(t.shape().unwrap(), &t).unwrap();
+        let worth = p.ask(&[7.0, 0.0, 7.0, 1.0]).unwrap();
+        assert!(worth.iter().all(|v| v.is_finite()), "{worth:?}");
+        assert_eq!(p.picks(&log).unwrap().iter().max(), Some(&1));
+        assert!(worth[1] > worth[0] && worth[3] > worth[4], "{worth:?}");
     }
 
     #[test]

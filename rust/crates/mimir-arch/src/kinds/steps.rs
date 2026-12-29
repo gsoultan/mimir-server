@@ -202,11 +202,20 @@ pub(super) struct Histories {
     pub last: i64,
 }
 
+/// Numbers past this are slips of the hand, and would add up to more than a
+/// 32-bit float holds: they count as left out.
+const TOO_MUCH: f64 = 1e30;
+
+/// The number a row has in column j.
+fn amount(r: &[String], j: usize) -> Option<f64> {
+    parse_number(r.get(j)?).filter(|v| v.abs() < TOO_MUCH)
+}
+
 impl Histories {
     /// The rows as they come, for a table without dates.
     pub fn in_order(c: &Cells, value: usize) -> Histories {
-        let of = |r: &Vec<String>| r.get(value).and_then(|v| parse_number(v));
-        let values = c.rows.iter().map(|r| of(r).map_or(f32::NAN, |v| v as f32));
+        let of = |r: &Vec<String>| amount(r, value).map_or(f32::NAN, |v| v as f32);
+        let values = c.rows.iter().map(of);
         Histories {
             names: Vec::new(),
             series: vec![values.collect()],
@@ -233,10 +242,7 @@ impl Histories {
             .rows
             .iter()
             .zip(times)
-            .filter_map(|(r, t)| {
-                let value = r.get(at.value).and_then(|v| parse_number(v));
-                Some((of(r)?, cadence.slot(t.as_ref()?), value))
-            })
+            .filter_map(|(r, t)| Some((of(r)?, cadence.slot(t.as_ref()?), amount(r, at.value))))
             .collect();
         let last = rows.iter().map(|(_, slot, _)| *slot).max().unwrap_or(0);
         let mut first: Vec<Option<i64>> = vec![None; names.len().max(1)];

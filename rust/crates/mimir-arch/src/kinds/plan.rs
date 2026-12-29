@@ -14,6 +14,7 @@
 
 mod estimate;
 mod offline;
+mod varying;
 
 use std::collections::HashMap;
 use std::sync::Arc;

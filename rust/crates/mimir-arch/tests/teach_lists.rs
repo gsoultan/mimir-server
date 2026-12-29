@@ -221,3 +221,14 @@ fn plan_ahead() {
     assert!((value - best).abs() < 0.1 * best, "{value}, Go's {best}");
     assert!(figure(&mine["plan_low"]) < value && value < figure(&mine["plan_high"]));
 }
+
+#[test]
+fn pull_details() {
+    let Some(t) = teach("pull-details") else {
+        return;
+    };
+    t.same_names();
+    let (mine, go) = (t.learned.accuracy, t.go_figure("accuracy"));
+    println!("pull-details: {mine} of the details found, Go's {go}");
+    assert!((mine - go).abs() < 1e-9, "{mine}, Go's {go}");
+}

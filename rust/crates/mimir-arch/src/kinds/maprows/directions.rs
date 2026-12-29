@@ -172,10 +172,13 @@ fn follow(c: &Matrix) -> Result<[(f64, Vec<f64>); 2]> {
     Ok(found)
 }
 
+/// Directions, one row each.
+type Rows = Vec<Vec<f64>>;
+
 /// The directions c takes those of from to, step after step, each at right
 /// angles to all others and of length 1, and what c makes of each.
-fn followed(c: &Matrix, from: Vec<Vec<f64>>) -> Result<(Vec<Vec<f64>>, Vec<Vec<f64>>)> {
-    let (mut basis, mut image): (Vec<Vec<f64>>, Vec<Vec<f64>>) = (Vec::new(), Vec::new());
+fn followed(c: &Matrix, from: Rows) -> Result<(Rows, Rows)> {
+    let (mut basis, mut image) = (Rows::new(), Rows::new());
     let mut next = from;
     while basis.len() < BASIS && !next.is_empty() {
         for mut v in next.drain(..) {
