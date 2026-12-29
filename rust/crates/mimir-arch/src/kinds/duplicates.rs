@@ -100,7 +100,9 @@ struct Part {
 impl Part {
     fn new(weight: Vec<f32>, known: Vec<f32>) -> Part {
         let says = known
-            .chunks_exact(TEXT_DIMS)
+            .as_chunks::<TEXT_DIMS>()
+            .0
+            .iter()
             .map(|v| v.iter().map(|x| x * x).sum::<f32>() > 0.0)
             .collect();
         Part {
@@ -132,7 +134,7 @@ impl Part {
     /// Whether each account says something here, and how alike it is to
     /// those words: the cosine of the angle between them.
     fn alike<'a>(&'a self, words: &'a [(usize, f32)]) -> impl Iterator<Item = (bool, f32)> + 'a {
-        let accounts = self.known.chunks_exact(TEXT_DIMS);
+        let accounts = self.known.as_chunks::<TEXT_DIMS>().0;
         self.says.iter().zip(accounts).map(|(says, known)| {
             let dot = words
                 .iter()
@@ -163,7 +165,7 @@ impl Duplicates {
         for (k, (part, text)) in self
             .parts
             .iter()
-            .zip(texts.chunks_exact(TEXT_DIMS))
+            .zip(texts.as_chunks::<TEXT_DIMS>().0)
             .enumerate()
         {
             let Some(words) = part.words(text) else {
@@ -274,7 +276,7 @@ fn bag(out: &mut Vec<f32>, text: &str) {
 /// What each word of the texts counts for: the fewer say it, the more.
 fn rarity(bags: &[f32]) -> Vec<f32> {
     let mut said = vec![0f64; TEXT_DIMS];
-    for bag in bags.chunks_exact(TEXT_DIMS) {
+    for bag in bags.as_chunks::<TEXT_DIMS>().0 {
         for (n, v) in said.iter_mut().zip(bag) {
             *n += f64::from(u8::from(*v > 0.0));
         }
@@ -287,7 +289,7 @@ fn rarity(bags: &[f32]) -> Vec<f32> {
 
 /// Weighs the words of each text and scales it to length 1.
 fn weigh(bags: &mut [f32], weight: &[f32]) {
-    for bag in bags.chunks_exact_mut(TEXT_DIMS) {
+    for bag in bags.as_chunks_mut::<TEXT_DIMS>().0 {
         bag.iter_mut().zip(weight).for_each(|(v, w)| *v *= w);
         let size: f64 = bag.iter().map(|v| f64::from(v * v)).sum();
         if size > 0.0 {
@@ -322,7 +324,7 @@ fn find_duplicates(c: &Cells, w: &dyn Watch) -> Result<Learned> {
         rows.iter().for_each(|r| bag(&mut bags, cell(r, j)));
         let mut weight = rarity(&bags);
         if k == 0 {
-            for form in legal.chunks_exact(TEXT_DIMS) {
+            for form in legal.as_chunks::<TEXT_DIMS>().0 {
                 let says = weight.iter_mut().zip(form).filter(|(_, v)| **v > 0.0);
                 says.for_each(|(w, _)| *w = 0.0);
             }
@@ -378,7 +380,9 @@ fn open(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
     let parts = s.details.checked_add(1).ok_or_else(too_big)?;
     let weights = t.floats_of("Weight", parts.checked_mul(TEXT_DIMS).ok_or_else(too_big)?)?;
     let parts: Result<Vec<Part>> = weights
-        .chunks_exact(TEXT_DIMS)
+        .as_chunks::<TEXT_DIMS>()
+        .0
+        .iter()
         .enumerate()
         .map(|(k, weight)| {
             let known = match k.checked_sub(1) {

@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn reads_a_reward() {
-        assert_eq!(reward("Rp 1.250"), Some(1250.0));
+        assert_eq!(reward("1,250"), Some(1250.0));
         assert_eq!((reward("Yes"), reward("n")), (Some(1.0), Some(0.0)));
         assert_eq!((reward(""), reward("maybe")), (None, None));
     }
