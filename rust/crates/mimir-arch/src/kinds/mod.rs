@@ -6,6 +6,7 @@
 
 //! How each kind of model is taught and opened, a file for each family.
 
+pub mod advice;
 pub mod auto;
 mod cells;
 mod daysoff;
