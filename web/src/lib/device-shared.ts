@@ -4,7 +4,10 @@
 import type { Model } from "../api/gen/mimir/v1/model_pb";
 
 export const modelsCache = "mimir-models";
-export const runtimeCache = "mimir-runtime";
+// The runtime's cache has a new name whenever the worker calls it another
+// way, so an old one is never started offline by a worker it doesn't fit.
+export const runtimeCache = "mimir-runtime-2";
+export const oldRuntimeCache = "mimir-runtime";
 
 // Ask is a question for a saved model: fields by column name, a photo, or
 // the numbers themselves.
@@ -26,7 +29,7 @@ export type Reply =
   | { error: string };
 
 // device is what the worker needs to know about a model; see
-// internal/device.Model.
+// rust/crates/mimir-device.
 export function device(m: Model) {
   return {
     id: m.id,
