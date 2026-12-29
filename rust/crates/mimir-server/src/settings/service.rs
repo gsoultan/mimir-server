@@ -60,12 +60,12 @@ pub struct Settings {
     pub(super) secrets: Option<SecretBox>,
     /// The saved connections, for the company's days off read by a query.
     conns: Connections,
-    /// Sends the test alerts, as real ones are sent.
-    notifier: Notifier,
     /// What makes the first owner, on a server that stands alone.
     first: Option<(Accounts, Opening)>,
     /// The sign-in providers, as this core knows them.
     pub(crate) sso: Client,
+    /// Sends the test alerts, as real ones are sent.
+    notifier: Notifier,
 }
 
 impl Settings {
@@ -83,9 +83,9 @@ impl Settings {
             record,
             secrets,
             conns,
-            notifier,
             first: None,
             sso: Client::new(),
+            notifier,
         }
     }
 

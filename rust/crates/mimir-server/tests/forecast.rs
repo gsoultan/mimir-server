@@ -19,6 +19,7 @@ use common::*;
 
 use kinetio_http::protobuf::Message;
 use mimir_api::mimir::v1 as pb;
+use mimir_server::settings;
 use mimir_server::visits::example;
 use mimir_server::visits::forecast::{self as fcast, Look};
 use mimir_server::visits::reading::{add_days_off, read_forecast};

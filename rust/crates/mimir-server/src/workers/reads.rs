@@ -43,30 +43,21 @@ impl ReadsData for Databases {
     }
 }
 
-/// Sends a query's rows on to the server.
-struct Sent<'a> {
-    rows: &'a mut RowsOut,
-    /// Whether nobody wants more.
-    over: bool,
-}
-
-impl Sink for Sent<'_> {
+impl Sink for RowsOut {
     fn begin(&mut self, columns: Vec<String>) {
-        self.rows.begin(columns);
+        RowsOut::begin(self, columns);
     }
 
     fn room(&self) -> usize {
-        if self.over {
-            0
-        } else {
-            fetch::BATCH_ROWS
+        if self.unwanted() {
+            return 0;
         }
+        fetch::BATCH_ROWS
     }
 
     async fn add(&mut self, rows: Vec<Vec<String>>) {
         for mut row in rows {
-            if !self.rows.add(&mut row).await {
-                self.over = true;
+            if !RowsOut::add(self, &mut row).await {
                 return;
             }
         }
@@ -80,8 +71,7 @@ async fn serve(task: &ReadTask, rows: &mut RowsOut) -> Result<ReadDone, Failure>
     }
     match task.op.as_str() {
         "rows" => {
-            let mut to = Sent { rows, over: false };
-            fetch::each(driver, dsn, None, query, LEAST_COLUMNS, TIMEOUT, &mut to).await?;
+            fetch::each(driver, dsn, None, query, LEAST_COLUMNS, TIMEOUT, rows).await?;
             Ok(ReadDone::default())
         }
         "tables" => answer(&source::tables(driver, dsn, None).await?),

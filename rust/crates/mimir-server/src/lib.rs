@@ -6,8 +6,12 @@
 
 //! The Rust mimir-server's parts, for its binary and its tests.
 
+// Every service adds a layer to the router's type.
+#![recursion_limit = "256"]
+
 pub mod accounts;
 pub mod alerts;
+pub mod app;
 pub mod asking;
 pub mod auth;
 pub mod background;
@@ -34,6 +38,7 @@ pub mod models;
 pub mod outbound;
 pub mod pages;
 pub mod password;
+pub mod predict;
 pub mod proxies;
 pub mod quality;
 pub mod rows;
