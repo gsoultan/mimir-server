@@ -114,9 +114,8 @@ pub async fn list_file(ctx: &Ctx, b: Vec<u8>) -> Result<Vec<u8>> {
     if !b.starts_with(b"PK\x03\x04") {
         return Ok(files::work(b.len(), move || tidy::commas(&b)).await);
     }
-    let unread = |why: &str| {
-        format!("That Excel file can't be read: {why}. Save it as CSV and send that.")
-    };
+    let unread =
+        |why: &str| format!("That Excel file can't be read: {why}. Save it as CSV and send that.");
     match files::work(b.len(), move || excel::workbook_csv(&b, MAX_CSV_BYTES)).await {
         Ok(csv) => Ok(csv),
         Err(excel::Bad::Why(why)) => Err(invalid(unread(&why))),
@@ -180,9 +179,10 @@ impl Solutions {
             });
         }
         if !rows.dataset_id.is_empty() {
-            let d = self.table(p, &rows.dataset_id).await?.map_err(|d| {
-                invalid(format!("{d} isn't a table; pick a table dataset."))
-            })?;
+            let d = self
+                .table(p, &rows.dataset_id)
+                .await?
+                .map_err(|d| invalid(format!("{d} isn't a table; pick a table dataset.")))?;
             let b = files::dataset(&self.data, &d.id).await;
             return Ok(Given {
                 rows: b.map_err(|e| internal("read dataset", e))?,
@@ -250,9 +250,7 @@ impl Solutions {
         }
         let saved = |c: &&pb::Connection| !c.connection_id.is_empty();
         let Some(conn) = rows.connection.as_ref().filter(saved) else {
-            return Err(invalid(
-                "Pick a saved connection to read the list through.",
-            ));
+            return Err(invalid("Pick a saved connection to read the list through."));
         };
         if rows.query.trim().is_empty() {
             return Err(invalid(
@@ -264,10 +262,7 @@ impl Solutions {
 
     /// A saved solution's rows, or why they can't be read, for people.
     /// Go's `storedRows`.
-    pub(super) async fn stored_rows(
-        &self,
-        sol: &Solution,
-    ) -> std::result::Result<Vec<u8>, String> {
+    pub(super) async fn stored_rows(&self, sol: &Solution) -> std::result::Result<Vec<u8>, String> {
         let row = &sol.row;
         if !row.driver.is_empty() {
             let b = self
@@ -332,9 +327,10 @@ impl Solutions {
                 let list = Arc::new(list);
                 sent.insert(list_key(&name), Sent { csv, list });
             } else if !rows.dataset_id.is_empty() {
-                let d = self.table(p, &rows.dataset_id).await?.map_err(|d| {
-                    invalid(format!("{d} isn't a table; pick a table for {name}."))
-                })?;
+                let d = self
+                    .table(p, &rows.dataset_id)
+                    .await?
+                    .map_err(|d| invalid(format!("{d} isn't a table; pick a table for {name}.")))?;
                 kept = kept.always("dataset_id", d.id);
             } else if from_query(&rows) {
                 let (_, id) = self.query_connection(p, &rows).await?;

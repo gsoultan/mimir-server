@@ -4,7 +4,6 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-
 //! A solution's plan worked for rows: Go's `solutionPlan.answer`,
 //! `forRows`, `leftOut` and `finish` (solutionrun.go), many rows at a
 //! time, so that a question's rows are asked of its model together.
@@ -157,7 +156,8 @@ impl Plan {
                 }
             }
             for g in going.iter_mut().filter(|g| g.kept) {
-                g.row.resize(self.columns.len().saturating_sub(1), String::new());
+                g.row
+                    .resize(self.columns.len().saturating_sub(1), String::new());
                 let env = Env {
                     today,
                     row: 0,
@@ -349,7 +349,10 @@ impl Picks {
         for l in &self.lookups {
             let (cells, found) = l.cells(&own);
             if !found && l.drop {
-                return format!("A run over the whole list would leave this row out: {} has no row for it.", l.name);
+                return format!(
+                    "A run over the whole list would leave this row out: {} has no row for it.",
+                    l.name
+                );
             }
             own.extend(cells);
         }

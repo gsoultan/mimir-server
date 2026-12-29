@@ -4,7 +4,6 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-
 //! Solutions that run again on their own (internal/api's
 //! solutionschedule.go): every hour, day or week at a time, or each time
 //! another solution of the team finishes.
@@ -116,7 +115,11 @@ pub async fn run_due(db: &AsyncPgDb, data: &str, now: DateTime<Utc>) -> kakarot:
 /// `runAfter`.
 pub async fn run_after(db: &AsyncPgDb, data: &str, team: &str, id: &str) -> kakarot::Result<()> {
     let after = |s: &Scheduled| s.schedule["after"].as_str() == Some(id) && s.id != id;
-    for s in queue::scheduled(db, Some(team)).await?.iter().filter(|s| after(s)) {
+    for s in queue::scheduled(db, Some(team))
+        .await?
+        .iter()
+        .filter(|s| after(s))
+    {
         begin(db, data, &s.id).await;
     }
     Ok(())
@@ -148,5 +151,39 @@ mod tests {
         ] {
             assert_eq!(minute_of(s), want, "{s}");
         }
+    }
+
+    #[test]
+    fn the_newest_time_a_schedule_says() {
+        // A Wednesday, half past ten in Jakarta (UTC+7).
+        let now = t("2026-12-09T10:30:00+07:00");
+        for (schedule, want) in [
+            (
+                json!({"every": "day", "at": "06:00"}),
+                "2026-12-09T06:00:00+07:00",
+            ),
+            (
+                json!({"every": "day", "at": "11:00"}),
+                "2026-12-08T11:00:00+07:00",
+            ),
+            (json!({"every": "day"}), "2026-12-09T06:00:00+07:00"),
+            (
+                json!({"every": "hour", "at": "00:45"}),
+                "2026-12-09T09:45:00+07:00",
+            ),
+            (
+                json!({"every": "week", "weekday": 1, "at": "07:00"}),
+                "2026-12-07T07:00:00+07:00",
+            ),
+            (
+                json!({"every": "week", "weekday": 3, "at": "11:00"}),
+                "2026-12-02T11:00:00+07:00",
+            ),
+        ] {
+            let mut schedule = schedule;
+            schedule["time_zone"] = "Asia/Jakarta".into();
+            assert_eq!(last_due(&schedule, now), Some(t(want)), "{schedule}");
+        }
+        assert_eq!(last_due(&json!({"after": "x"}), now), None);
     }
 }

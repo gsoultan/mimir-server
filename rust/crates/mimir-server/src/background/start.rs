@@ -79,8 +79,9 @@ impl Loops {
             all.join("training", tell, thread);
         }
         all.own("scorings", shared, scorings::runner::serve)?;
-        // The other runners go here, a line each: solutions, visit plans
-        // and documents.
+        all.own("solutions", shared, solutions::runner::serve)?;
+        // The other runners go here, a line each: visit plans and
+        // documents.
         Ok(all)
     }
 

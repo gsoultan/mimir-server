@@ -154,7 +154,9 @@ impl Lookup {
                 &all
             }
             Some((mine, theirs)) => {
-                let index = self.index.get_or_init(|| Arc::new(index(&self.list, theirs)));
+                let index = self
+                    .index
+                    .get_or_init(|| Arc::new(index(&self.list, theirs)));
                 row.get(mine)
                     .and_then(|c| index.get(&norm_word(c)))
                     .map_or(&[], Vec::as_slice)
@@ -168,7 +170,10 @@ impl Lookup {
             };
             return (vec![none.to_owned(); self.bring.len()], false);
         }
-        (self.bring.iter().map(|b| self.cell(found, *b)).collect(), true)
+        (
+            self.bring.iter().map(|b| self.cell(found, *b)).collect(),
+            true,
+        )
     }
 
     /// The list's column `b` over the rows found.

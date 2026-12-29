@@ -4,7 +4,6 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-
 //! The company's days off (internal/api's companydaysoff.go): a file kept
 //! in the settings, or a query read again each time they are needed.
 
@@ -20,7 +19,6 @@ use crate::connections::{conns, fetch, own, source, store as saved};
 use crate::csv;
 use crate::db::Database;
 use crate::secret::SecretBox;
-
 
 /// How long the query may take.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(5 * 60);
