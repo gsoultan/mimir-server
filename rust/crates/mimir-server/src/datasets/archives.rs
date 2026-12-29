@@ -92,17 +92,24 @@ impl Upload {
 
     /// Puts the table beside the photos in plain form, before it is first
     /// read: Go's `tidyArchive`.
-    pub async fn tidied(mut self) -> Result<Upload> {
+    pub fn tidy(&mut self) -> Result<()> {
         if self.kind != archs::PHOTO_TABLE || self.file.is_empty() {
-            return Ok(self); // describing it says what is wrong
+            return Ok(()); // describing it says what is wrong
         }
+        let (plain, known) = tidy_archive(&self.file, &self.known).map_err(bad_table)?;
+        if let Some(plain) = plain {
+            self.file = plain;
+        }
+        self.known = known;
+        Ok(())
+    }
+
+    /// [`Upload::tidy`] and [`Upload::read`]: a ZIP that has just come.
+    pub async fn taken(mut self) -> Result<(Vec<u8>, Described, pb::DataCheck)> {
         files::aside(move || {
-            let (plain, known) = tidy_archive(&self.file, &self.known).map_err(bad_table)?;
-            if let Some(plain) = plain {
-                self.file = plain;
-            }
-            self.known = known;
-            Ok(self)
+            self.tidy()?;
+            let (d, check) = self.describe()?;
+            Ok((self.file, d, check))
         })
         .await
     }
@@ -294,12 +301,10 @@ fn check_folders(
             name: name.clone(),
             photos: n,
             expected: t.is_some_and(|t| t.folders.iter().any(|f| f.name == *name)),
-            ..pb::FolderCheck::default()
         });
         c.0.answers.push(pb::AnswerCount {
             value: name.clone(),
             count: n,
-            ..pb::AnswerCount::default()
         });
     }
     let mut names = folders.keys();
@@ -421,7 +426,7 @@ mod tests {
                 template: templates::get(&text("Template")).cloned(),
                 ..Upload::default()
             };
-            let read = kinetio::block_on(async { upload.tidied().await?.read().await });
+            let read = kinetio::block_on(upload.taken());
             let (_, d, check) = match read {
                 Ok(read) => read,
                 Err(e) => {

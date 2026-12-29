@@ -29,13 +29,16 @@ use mimir_cluster::{Stop as Told, Why};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::{janitor, Background, Stop};
+use crate::again::Again;
 use crate::alerts::Notifier;
 use crate::app::{Core, Shared};
 use crate::benchmarks::store::fail_unfinished;
+use crate::datasets::archives;
 use crate::models::reminders;
+use crate::quality::check::Checks;
 use crate::webhooks::dispatch::{self, Dispatcher};
 use crate::workers::{self, Workers};
-use crate::{documents, scorings, solutions, usage};
+use crate::{documents, log, scorings, solutions, usage};
 
 /// How long the loops have to finish what they are doing once the server
 /// has answered its last call. What is cut short waits in its queue for the
@@ -161,9 +164,12 @@ impl Loops {
                 std::thread::sleep(LOOK);
             }
             if !r.thread.is_finished() {
-                eprintln!("{}: still busy, left behind", r.name);
+                log::warn(
+                    "shutdown: still busy, left behind",
+                    &[("in", r.name.into())],
+                );
             } else if r.thread.join().is_err() {
-                eprintln!("{}: its thread broke", r.name);
+                log::error("shutdown: its thread broke", &[("in", r.name.into())]);
             }
         }
     }
@@ -180,7 +186,7 @@ impl Drop for Loops {
 fn housekeeping(loops: &Background, shared: &Shared) {
     workers::remote::through(shared.machines.pool());
     let core = Core::new(shared);
-    let (db, log) = (core.db.clone(), core.log.clone());
+    let (db, audits) = (core.db.clone(), core.log.clone());
     let notifier = Notifier::new(db.clone(), shared.secrets.clone());
 
     let sender = Dispatcher::new(
@@ -188,7 +194,7 @@ fn housekeeping(loops: &Background, shared: &Shared) {
         shared.secrets.clone(),
         shared.allow_private_webhooks,
         shared.webhook_workers,
-        Some(notifier),
+        Some(notifier.clone()),
         dispatch::queued(),
     );
     loops.start("webhook dispatcher", move |stop| {
@@ -197,7 +203,7 @@ fn housekeeping(loops: &Background, shared: &Shared) {
 
     let at = db.clone();
     loops.start("janitor", move |stop| {
-        janitor::run(at.clone(), log.clone(), stop)
+        janitor::run(at.clone(), audits.clone(), stop)
     });
 
     // Prediction counts and the answers kept for feedback are written in
@@ -214,6 +220,20 @@ fn housekeeping(loops: &Background, shared: &Shared) {
         reminders::run(at.clone(), stop, reminders::EVERY)
     });
 
+    // How the models do on what people ask them: an alert may have one
+    // taught again, which queues a run for the training thread.
+    let checks = Checks::new(
+        db.clone(),
+        shared.data.clone(),
+        Some(notifier),
+        Rc::new(Again::new(&core)),
+        |zip| archives::table(zip).ok(),
+    );
+    loops.start("quality check", move |stop| checks.clone().run(stop));
+
+    let waiting = shared.uploads.clone();
+    loops.start("unused uploads", move |stop| waiting.clone().run(stop));
+
     // Scores are worked out in memory, so those a stopped server left never
     // end by themselves. One begun from now on isn't one of them.
     let (at, now) = (db, Utc::now());
@@ -226,7 +246,10 @@ fn housekeeping(loops: &Background, shared: &Shared) {
                 closed.map_err(|e| e.message)
             };
             if let Some(Err(e)) = stop.or(closed).await {
-                eprintln!("couldn't close unfinished benchmark scores: {e}");
+                log::warn(
+                    "couldn't close unfinished benchmark scores",
+                    &[("error", e.into())],
+                );
             }
         }
     });

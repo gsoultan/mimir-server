@@ -18,6 +18,7 @@
 //! - [`writing`]: language models writing, whole or piece by piece.
 //! - [`search`]: embeddings, and passages put in order.
 //! - [`media`]: recordings written down, photos matched with words.
+//! - [`device`]: a model for a browser to answer with.
 //! - [`finding`]: which model one of these calls means.
 //!
 //! Documents and the OpenAI-style API have models write, embed, rank and
@@ -25,6 +26,7 @@
 
 mod ask;
 mod details;
+pub mod device;
 mod exams;
 mod explain;
 pub mod finding;
@@ -49,7 +51,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use crate::accounts::service::{valid_id, Recorder};
 use crate::app::Core;
-use crate::asking::{Engine, Ready, Shelf, Shelved};
+use crate::asking::{Engine, Ready, Shelf, Shelved, Stopping};
 use crate::auth::{internal, Guard, Principal};
 use crate::db::Database;
 use crate::models::service::{not_found, ModelService};
@@ -96,21 +98,6 @@ pub enum Asker<'a> {
     Caller(&'a Ctx, &'a Principal),
     /// The server itself, which no limit counts.
     Server,
-}
-
-/// Tells work to stop when whoever waits for it is gone.
-struct Stopping(Cancel);
-
-impl Stopping {
-    fn new() -> Stopping {
-        Stopping(Cancel::new())
-    }
-}
-
-impl Drop for Stopping {
-    fn drop(&mut self) {
-        self.0.cancel();
-    }
 }
 
 /// What asking models takes on one core.
@@ -205,7 +192,7 @@ impl Asks {
         work: impl FnOnce(&Cache, &Cancel) -> mimir_runtime::Result<T> + Send + 'static,
     ) -> mimir_runtime::Result<T> {
         let place = self.together.places.take().await;
-        let stop = Stopping::new();
+        let stop = Stopping(Cancel::new());
         let (cache, cancel) = (self.engine().cache().clone(), stop.0.clone());
         kinetio::spawn_blocking(move || {
             let _place = place;

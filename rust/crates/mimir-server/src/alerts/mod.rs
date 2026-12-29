@@ -19,6 +19,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use crate::auth::internal;
 use crate::db::Database;
+use crate::log;
 use crate::outbound::http::{Client, Request, Settings};
 use crate::outbound::Reach;
 use crate::secret::SecretBox;
@@ -70,7 +71,10 @@ impl Notifier {
     pub fn new(db: Database, secrets: Option<SecretBox>) -> Notifier {
         let mut settings = Settings::new(Reach::Anywhere, TELEGRAM_TIMEOUT);
         settings.proxies = Proxies::from_env().unwrap_or_else(|name| {
-            eprintln!("alerts: ${name} isn't a proxy this server can use; going direct");
+            log::warn(
+                "alerts: this proxy can't be used; going direct",
+                &[("variable", name.into())],
+            );
             Proxies::none()
         });
         Notifier {
@@ -98,17 +102,19 @@ impl Notifier {
         };
         let (email, telegram) = match loaded {
             Ok(both) => both,
-            Err(e) => return eprintln!("alerts: load settings: {e}"),
+            Err(e) => {
+                return log::error("alerts: load settings", &[("error", e.to_string().into())])
+            }
         };
         if email.enabled {
             if let Err(e) = send_email(&email, subject, body).await {
-                eprintln!("alerts: email: {e}");
+                log::error("alerts: email", &[("error", e.to_string().into())]);
             }
         }
         if telegram.enabled {
             let text = format!("{subject}\n\n{body}");
             if let Err(e) = self.send_telegram(&telegram, &text).await {
-                eprintln!("alerts: telegram: {e}");
+                log::error("alerts: telegram", &[("error", e.to_string().into())]);
             }
         }
     }
