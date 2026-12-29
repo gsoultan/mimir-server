@@ -54,7 +54,7 @@ impl Upload {
             }
             at += 46 + name + extra + comment;
         }
-        Upload(files)
+        Upload(without_shared_folder(files))
     }
 
     /// The files of a kind in each folder.
@@ -66,6 +66,26 @@ impl Upload {
             }
         }
         folders
+    }
+}
+
+/// Zipping a folder puts everything under that folder's name; this drops
+/// it, as the Go server does, while there are folders or a table under it.
+fn without_shared_folder(mut files: BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
+    loop {
+        let top = files.keys().next().and_then(|n| n.split_once('/'));
+        let Some(top) = top.map(|(top, _)| format!("{top}/")) else {
+            return files;
+        };
+        let inside = |n: &String| n.strip_prefix(&top).map(str::to_owned);
+        let nested = |n: &String| inside(n).is_some_and(|n| n.contains('/') || ext(&n) == ".csv");
+        if !files.keys().all(|n| n.starts_with(&top)) || !files.keys().any(nested) {
+            return files;
+        }
+        files = files
+            .into_iter()
+            .map(|(n, b)| (inside(&n).unwrap(), b))
+            .collect();
     }
 }
 
