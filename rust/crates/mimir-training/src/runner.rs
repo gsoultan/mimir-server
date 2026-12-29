@@ -100,15 +100,32 @@ struct State {
     /// The job taught in this process now. Only one is at a time: each
     /// uses every core, so more would only add memory.
     here: Option<String>,
-    /// How often each queued job was stopped for memory, and when last, so
-    /// that it isn't claimed again at once.
+    /// How often each queued job was stopped for memory.
     stops: HashMap<String, usize>,
-    cooling: HashMap<String, SystemTime>,
-    /// When a run was last stopped for memory.
-    paused: Option<SystemTime>,
+    /// Jobs that came back to the queue, which aren't claimed again at
+    /// once.
+    cooling: HashMap<String, Pause>,
+    /// Set when a run is stopped for memory: nothing starts here.
+    paused: Option<Pause>,
     /// Jobs whose next pass is to be prepared, and the threads that do.
     due: VecDeque<Job>,
     refreshing: usize,
+}
+
+/// A while that began at some time.
+#[derive(Clone, Copy)]
+struct Pause {
+    from: SystemTime,
+    lasts: Duration,
+}
+
+impl Pause {
+    /// Whether it still lasts. It is over, too, when the clock was put
+    /// back to before it began.
+    fn on(&self, now: SystemTime) -> bool {
+        now.duration_since(self.from)
+            .is_ok_and(|past| past < self.lasts)
+    }
 }
 
 /// A job that runs.
@@ -416,24 +433,25 @@ impl Runner {
             return false;
         }
         let paused = self.state().paused;
-        !paused.is_some_and(|at| self.just_now(at))
+        !paused.is_some_and(|p| p.on(host.now()))
     }
 
-    /// Whether at was within [`MEMORY_PAUSE`].
-    fn just_now(&self, at: SystemTime) -> bool {
-        let since = self.at.host.now().duration_since(at);
-        since.is_ok_and(|d| d < MEMORY_PAUSE)
-    }
-
-    /// The jobs stopped for memory just now, which stay in the queue for a
+    /// The jobs that came back just now, which stay in the queue for a
     /// while: claimed again at once, a run handed back by a worker short
-    /// on memory would go round and round.
+    /// on memory, or one nobody is free for, would go round and round.
     fn cooling(&self) -> Vec<String> {
         let now = self.at.host.now();
-        let recent = |at: &SystemTime| now.duration_since(*at).is_ok_and(|d| d < MEMORY_PAUSE);
         let mut state = self.state();
-        state.cooling.retain(|_, at| recent(at));
+        state.cooling.retain(|_, p| p.on(now));
         state.cooling.keys().cloned().collect()
+    }
+
+    /// Leaves a job that came back alone for a while.
+    fn cool(&self, job: &str, lasts: Duration) -> Pause {
+        let from = self.at.host.now();
+        let pause = Pause { from, lasts };
+        self.state().cooling.insert(job.to_owned(), pause);
+        pause
     }
 
     /// Runs j on a thread of its own; false when none can be had.
@@ -521,6 +539,10 @@ impl Runner {
             self.log(level, &j.id, &what);
             End::new(JobStatus::Queued, "")
         };
+        let soon = |level, why: &str| {
+            self.cool(&j.id, TICK);
+            queued(level, why)
+        };
         let short = cause.is_some() || matches!(e, Error::LowMemory(_));
         match e {
             // With its checkpoint, the next start picks it up.
@@ -534,11 +556,11 @@ impl Runner {
                 self.log(Level::Error, &j.id, "failed: kept running out of memory");
                 End::new(JobStatus::Failed, format!("This run needed more memory than could be spared, and was stopped {stops} times to keep the server answering. Train it on a worker with more memory, use fewer rows or a smaller model, or raise -memory-limit."))
             }
-            Error::HeldBack => queued(Level::Info, "memory is short here"),
-            Error::WorkerLost(_) => queued(Level::Warn, "the worker went away"),
+            Error::HeldBack => soon(Level::Info, "memory is short here"),
+            Error::WorkerLost(_) => soon(Level::Warn, "the worker went away"),
             // A worker could take it when it was claimed, but another job
             // got there first or the worker left.
-            Error::NoWorker => queued(Level::Info, "no worker free"),
+            Error::NoWorker => soon(Level::Info, "no worker free"),
             e => {
                 self.log(Level::Error, &j.id, &format!("failed: {e}"));
                 End::new(JobStatus::Failed, friendly(&e))
@@ -549,10 +571,9 @@ impl Runner {
     /// Counts a stop of a job for memory, holds back teaching here for a
     /// while, and gives how many stops it has had.
     fn stopped_for_memory(&self, job: &str) -> usize {
-        let now = self.at.host.now();
+        let pause = self.cool(job, MEMORY_PAUSE);
         let mut state = self.state();
-        state.paused = Some(now);
-        state.cooling.insert(job.to_owned(), now);
+        state.paused = Some(pause);
         let stops = state.stops.entry(job.to_owned()).or_default();
         *stops += 1;
         *stops
