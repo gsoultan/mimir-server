@@ -199,7 +199,8 @@ impl RowAsker {
     /// The answer as the first of a row's cells; `None` for an empty one.
     fn spell(&self, a: &Answer) -> Option<Vec<String>> {
         let (m, labels) = (&self.model, &self.model.spec.labels);
-        let number = |v: &f32| format_g(f64::from(*v), 6);
+        // Excel writes 1.5E+06 where Go's 'g' writes 1.5e+06.
+        let number = |v: &f32| format_g(f64::from(*v), 6).replace('E', "e");
         match m.kind.answers.as_str() {
             output::NUMBER => Some(vec![number(a.output.first()?)]),
             output::SEVERAL => {
