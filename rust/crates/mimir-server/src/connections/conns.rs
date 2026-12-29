@@ -4,11 +4,11 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! internal/conns: a connection's fields checked and filled in, turned
-//! into the driver and DSN the data sources take, and a pasted connection
-//! string read back into fields. Each follows the Go code line by line, so
-//! both servers accept the same connections, word the same refusals and
-//! write the same DSNs into the rows that read through a connection.
+//! A connection's fields checked and filled in, turned into the driver and DSN
+//! the data sources take, and a pasted connection string read back into
+//! fields. The connections saved by the versions before 0.8 read the same
+//! here: the DSNs are the ones they wrote into the rows that read through a
+//! connection, and the refusals have their words.
 //!
 //! The errors are the text after Go's `conns: bad connection: `, for the
 //! service to turn into a sentence.
@@ -71,9 +71,8 @@ fn clean_via(kind: &str, via: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Go's `conns.Clean`: the fields trimmed, defaults filled in, and what the
-/// kind needs checked. `secret` is the password, key or connection string
-/// that goes with them.
+/// The fields trimmed, defaults filled in, and what the kind needs checked.
+/// `secret` is the password, key or connection string that goes with them.
 pub fn clean(kind: &str, s: &Settings, secret: &str) -> Result<Settings, String> {
     let mut s = s.clone();
     for f in [
@@ -439,9 +438,9 @@ fn valid_header(k: &str) -> bool {
 /// `dbsource.Remote`: a database read through workers.
 pub const REMOTE: &str = "worker";
 
-/// Go's `conns.Source`: the driver as datasets store it and the DSN, which
-/// holds the secret. A database read through workers is [`REMOTE`], its DSN
-/// naming them and their own.
+/// The driver as datasets store it and the DSN, which holds the secret. A
+/// database read through workers is [`REMOTE`], its DSN naming them and their
+/// own.
 pub fn source(kind: &str, s: &Settings, secret: &str) -> (String, String) {
     if !s.via.is_empty() && remote_driver(kind) {
         let direct = Settings {
@@ -512,9 +511,8 @@ pub fn source(kind: &str, s: &Settings, secret: &str) -> (String, String) {
     }
 }
 
-/// Go's `conns.Parse`: a pasted connection string read into fields and
-/// the secret. A PostgreSQL string that isn't a URL (key=value form) is
-/// kept whole.
+/// A pasted connection string read into fields and the secret. A PostgreSQL
+/// string that isn't a URL (key=value form) is kept whole.
 pub fn parse(kind: &str, dsn: &str) -> Result<(Settings, String), String> {
     let dsn = dsn.trim();
     if dsn.is_empty() {
@@ -992,7 +990,7 @@ fn go_object(fields: &[(&str, String)]) -> String {
 }
 
 /// A string as Go's encoding/json writes it, escaping `<`, `>` and `&` for
-/// HTML as Go does.
+/// HTML.
 fn go_string(s: &str) -> String {
     let q = Value::from(s).to_string();
     let mut out = String::with_capacity(q.len());
@@ -1009,7 +1007,7 @@ fn go_string(s: &str) -> String {
     out
 }
 
-/// A map as Go writes one: keys sorted.
+/// A map: keys sorted.
 fn go_map(h: &HashMap<String, String>) -> String {
     let mut keys: Vec<&String> = h.keys().collect();
     keys.sort();

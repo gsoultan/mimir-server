@@ -130,8 +130,8 @@ impl Batch {
     }
 }
 
-/// Go's `run`: `query` read-only, its first `limit` rows kept, wanting at
-/// least `need` columns. Each wait is bounded by `wait`.
+/// `query` read-only, its first `limit` rows kept, wanting at least `need`
+/// columns. Each wait is bounded by `wait`.
 pub async fn run(
     driver: &str,
     dsn: &str,
@@ -179,10 +179,10 @@ pub async fn again(
     }
 }
 
-/// Go's `Each`: `query` read-only, its rows handed to `out` as they come,
-/// wanting at least `need` columns. Each wait is bounded by `wait`. Gives
-/// where in a web API's answer the rows were. A worker that reads for this
-/// server wants the columns, and bounds the waits, itself.
+/// `query` read-only, its rows handed to `out` as they come, wanting at least
+/// `need` columns. Each wait is bounded by `wait`. Gives where in a web API's
+/// answer the rows were. A worker that reads for this server wants the
+/// columns, and bounds the waits, itself.
 pub async fn each<S: Sink>(
     driver: &str,
     dsn: &str,
@@ -467,8 +467,7 @@ pub fn pg_cell(
     })
 }
 
-/// Go's `float`: no exponent for an everyday size, else `strconv`'s
-/// shortest `g`.
+/// No exponent for an everyday size, else `strconv`'s shortest `g`.
 pub fn go_float(x: f64, bits: u32) -> String {
     if x.is_nan() {
         return "NaN".into();
@@ -494,7 +493,6 @@ pub const PREVIEW_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long counting its rows may take (`dbsource.CountTimeout`).
 pub const COUNT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Go's `dbsource.Preview`.
 #[derive(Debug)]
 pub struct Preview {
     pub columns: Vec<String>,
@@ -505,7 +503,7 @@ pub struct Preview {
     pub total: i64,
 }
 
-/// The first word of a query (Go's `word`).
+/// The first word of a query.
 pub fn first_word(q: &str) -> &str {
     let b = q.as_bytes();
     let Some(start) = b.iter().position(|c| c.is_ascii_alphabetic() || *c == b'_') else {
@@ -518,8 +516,8 @@ pub fn first_word(q: &str) -> &str {
     &q[start..start + len]
 }
 
-/// Go's `dbsource.PreviewQuery`: a SELECT run read-only, its first rows,
-/// and how many rows it gives in all, each step with a short time limit.
+/// A SELECT run read-only, its first rows, and how many rows it gives in all,
+/// each step with a short time limit.
 pub async fn preview(
     driver: &str,
     dsn: &str,
@@ -577,8 +575,7 @@ pub async fn preview(
     Ok(p)
 }
 
-/// Go's `kindOfValues`: what a column's values look like, ignoring empty
-/// ones.
+/// What a column's values look like, ignoring empty ones.
 pub fn kind_of_values(rows: &[Vec<String>], i: usize) -> &'static str {
     let mut kind = "empty";
     for r in rows {

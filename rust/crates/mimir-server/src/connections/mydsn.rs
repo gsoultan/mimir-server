@@ -224,9 +224,8 @@ fn numbers(s: &str) -> Option<[i64; 6]> {
     part.iter().all(u8::is_ascii_digit).then_some(out)
 }
 
-/// A date or time as `parseTime` has it: RFC 3339, in the zone the
-/// connection string names. A month or day of 0 counts back from the one
-/// after, as in Go.
+/// A date or time as `parseTime` has it: RFC 3339, in the zone the connection
+/// string names. A month or day of 0 counts back from the one after.
 pub(super) fn time_text(s: &str, zone: &Zone) -> Result<String, String> {
     let [year, month, day, hour, minute, second] =
         numbers(s).ok_or_else(|| format!("invalid time bytes: {s}"))?;

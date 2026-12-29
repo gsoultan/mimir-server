@@ -11,7 +11,7 @@
 
 use crate::settings::gojson::quote;
 
-/// The deepest nesting read, as in Go.
+/// The deepest nesting read.
 const DEEPEST: usize = 10_000;
 
 /// A value.
@@ -44,7 +44,7 @@ fn object(mut fields: Vec<(String, Json)>) -> Json {
 }
 
 impl Json {
-    /// The value as Go's `json.Marshal` writes it.
+    /// The value.
     pub fn write(&self, out: &mut String) {
         match self {
             Json::Null => out.push_str("null"),
@@ -97,7 +97,7 @@ struct Reader<'a> {
     at: usize,
 }
 
-/// A character as Go's `quoteChar` shows it.
+/// A character.
 fn shown(c: u8) -> String {
     match c {
         b'\'' => r"'\''".to_owned(),
@@ -304,8 +304,8 @@ impl Reader<'_> {
         Ok(n)
     }
 
-    /// The character after `\u`, which may take a second escape; one cut
-    /// in half reads as Go reads it, as the replacement character.
+    /// The character after `\u`, which may take a second escape; one cut in
+    /// half reads, as the replacement character.
     fn escaped(&mut self) -> Result<char, String> {
         const LOST: char = char::REPLACEMENT_CHARACTER;
         let first = self.hex()?;
@@ -376,7 +376,7 @@ fn deep_enough(open: &[Open]) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds bytes that should be text, each one that isn't as Go puts it.
+/// Adds bytes that should be text, each one that isn't.
 fn push_text(out: &mut String, piece: &[u8]) {
     for chunk in piece.utf8_chunks() {
         out.push_str(chunk.valid());

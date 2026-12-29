@@ -4,10 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Checking a query: how the database means to run it, from its own
-//! EXPLAIN, and how to make it faster. Go's `dbsource.Explain` and
-//! `dbsource.Advise` (internal/dbsource/explain.go and advice.go), with the
-//! same patterns and the same words.
+//! Checking a query: how the database means to run it, from its own EXPLAIN,
+//! and how to make it faster.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -24,7 +22,7 @@ use super::own::OwnDatabase;
 use super::source::{Column, Failure, Table, NO_SQLITE};
 use crate::workers::remote;
 
-/// How a database means to run a query. Go's `dbsource.Plan`.
+/// How a database means to run a query.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Plan {
@@ -35,7 +33,7 @@ pub struct Plan {
     pub steps: Vec<Step>,
 }
 
-/// One part of a plan. Go's `dbsource.Step`.
+/// One part of a plan.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Step {
@@ -47,7 +45,7 @@ pub struct Step {
     pub columns: Vec<String>,
 }
 
-/// One way to make a query faster. Go's `dbsource.Tip`.
+/// One way to make a query faster.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tip {
     pub level: String,
@@ -58,7 +56,7 @@ pub struct Tip {
     pub query: String,
 }
 
-/// What `advise` looks at. Go's `dbsource.Advice`.
+/// What `advise` looks at.
 pub struct Advice<'a> {
     pub driver: &'a str,
     pub query: &'a str,
@@ -68,7 +66,7 @@ pub struct Advice<'a> {
     pub keep_learning: bool,
 }
 
-/// Go's `MaxRows`: the most rows a model learns from at once.
+/// The most rows a model learns from at once.
 const MAX_ROWS: i64 = 1_000_000;
 /// The sizes where reading a whole table starts to matter.
 const BIG_TABLE: i64 = 100_000;
@@ -98,7 +96,7 @@ fn bad(msg: &str) -> Failure {
     Failure::Bad(msg.to_owned())
 }
 
-/// Go's `Explain`: plans the query without running it.
+/// Plans the query without running it.
 pub async fn explain(
     driver: &str,
     dsn: &str,
@@ -136,7 +134,7 @@ pub async fn explain(
     Ok(p)
 }
 
-/// Go's `Table.Column`: a column by name, case aside.
+/// A column by name, case aside.
 fn column<'a>(t: &'a Table, name: &str) -> Option<&'a Column> {
     t.columns.iter().find(|c| equal_fold(&c.name, name))
 }
@@ -145,7 +143,7 @@ fn equal_fold(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
 }
 
-/// Go's `fill`: what the plan leaves out, from what the catalog knows.
+/// What the plan leaves out, from what the catalog knows.
 fn fill(p: &mut Plan, tables: &[Table]) {
     let mut by_name: HashMap<String, &Table> = HashMap::new();
     for t in tables {
@@ -174,8 +172,7 @@ fn fill(p: &mut Plan, tables: &[Table]) {
     }
 }
 
-/// Go's `columnsIn`: the names in conditions that are columns of t, once
-/// each, in order.
+/// The names in conditions that are columns of t, once each, in order.
 fn columns_in(conds: &[String], t: &Table) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -331,8 +328,7 @@ fn walk_my(v: &Value, p: &mut Plan) {
     }
 }
 
-/// Go's `tableOf`: a join or sort step gets the table its first column
-/// names, as "t.col" does.
+/// A join or sort step gets the table its first column names, as "t.col" does.
 fn table_of(p: &mut Plan) {
     for s in &mut p.steps {
         if !s.table.is_empty() {
@@ -361,7 +357,7 @@ fn strs(n: &serde_json::Map<String, Value>, keys: &[&str]) -> Vec<String> {
     out
 }
 
-/// Go's `num`: a JSON number or a number in a string, rounded; -1 else.
+/// A JSON number or a number in a string, rounded; -1 else.
 fn num(v: Option<&Value>) -> i64 {
     let f = match v {
         Some(Value::Number(n)) => n.as_f64(),
@@ -380,9 +376,9 @@ fn go_parse_float(s: &str) -> Option<f64> {
     s.parse::<f64>().ok()
 }
 
-/// Go's `Advise`: indexes for whole-table reads and sorts, naming columns
-/// instead of *, reading fewer rows, and leaving out rows with no answer.
-/// The biggest wins come first.
+/// Indexes for whole-table reads and sorts, naming columns instead of *,
+/// reading fewer rows, and leaving out rows with no answer. The biggest wins
+/// come first.
 pub fn advise(a: &Advice) -> Vec<Tip> {
     let mut big = Vec::new();
     let mut small = Vec::new();
@@ -611,19 +607,19 @@ pub fn advise(a: &Advice) -> Vec<Tip> {
     tips
 }
 
-/// Go's `tailOf`: the query from its WHERE on.
+/// The query from its WHERE on.
 fn tail_of(q: &str) -> &str {
     HAS_WHERE.find(q).map_or("", |m| &q[m.start()..])
 }
 
-/// Go's `whereOf`: the query's WHERE clause alone.
+/// The query's WHERE clause alone.
 fn where_of(q: &str) -> &str {
     let t = tail_of(q);
     TAIL_CLAUSE.find(t).map_or(t, |m| &t[..m.start()])
 }
 
-/// Go's `addCondition`: cond added to the query's WHERE, before any GROUP
-/// BY, ORDER BY or LIMIT; "" when the query is too involved to change.
+/// Cond added to the query's WHERE, before any GROUP BY, ORDER BY or LIMIT; ""
+/// when the query is too involved to change.
 fn add_condition(q: &str, cond: &str) -> String {
     let q = q.trim().trim_end_matches(';');
     let lower = q.to_lowercase();
@@ -644,7 +640,7 @@ fn add_condition(q: &str, cond: &str) -> String {
     }
 }
 
-/// Go's `tablesIn`: the tables a query names, in catalog order.
+/// The tables a query names, in catalog order.
 fn tables_in<'a>(q: &str, tables: &'a [Table]) -> Vec<&'a Table> {
     let words: HashSet<String> = TABLE_WORD
         .find_iter(q)
@@ -660,7 +656,7 @@ fn tables_in<'a>(q: &str, tables: &'a [Table]) -> Vec<&'a Table> {
         .collect()
 }
 
-/// Go's `columnOf`: "col" or "alias.col DESC" among the tables.
+/// "col" or "alias.col DESC" among the tables.
 fn column_of<'a>(r: &str, tables: &[&'a Table]) -> Option<(&'a Table, &'a Column)> {
     let r = r.trim_matches(|c| matches!(c, '(' | ')' | ' '));
     let r = r.split_whitespace().next()?;
@@ -669,7 +665,7 @@ fn column_of<'a>(r: &str, tables: &[&'a Table]) -> Option<(&'a Table, &'a Column
     tables.iter().find_map(|t| column(t, r).map(|c| (*t, c)))
 }
 
-/// Go's `find`: a table by its name or its name without the schema.
+/// A table by its name or its name without the schema.
 fn find<'a, T: std::borrow::Borrow<Table>>(tables: &'a [T], name: &str) -> Option<&'a Table> {
     tables.iter().map(|t| t.borrow()).find(|t| {
         equal_fold(&t.name, name)
@@ -679,7 +675,7 @@ fn find<'a, T: std::borrow::Borrow<Table>>(tables: &'a [T], name: &str) -> Optio
     })
 }
 
-/// Go's `indexSQL`: a CREATE INDEX for the driver.
+/// A CREATE INDEX for the driver.
 fn index_sql(driver: &str, table: &str, column: &str) -> String {
     let base = table.split_once('.').map_or(table, |(_, b)| b);
     let mut name = NOT_NAME
@@ -699,7 +695,7 @@ fn index_sql(driver: &str, table: &str, column: &str) -> String {
     )
 }
 
-/// Go's `count`: a row count the way people say it.
+/// A row count the way people say it.
 fn count(n: i64) -> String {
     if n >= 1_000_000 {
         let s = format!("{:.1}", n as f64 / 1e6);

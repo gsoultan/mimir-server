@@ -20,7 +20,7 @@ const DAY: i64 = 86400;
 const PG_EPOCH: i64 = 946_684_800;
 const MICROS: i64 = 1_000_000;
 
-/// The server's own zone, read once: Go's `time.Local`.
+/// The server's own zone, read once.
 pub(super) fn here() -> &'static Zone {
     static HERE: LazyLock<Zone> = LazyLock::new(Zone::here);
     &HERE
@@ -80,7 +80,7 @@ fn offset(off: i64) -> (char, i64, i64) {
     (sign, minutes.abs() / 60, minutes.abs() % 60)
 }
 
-/// Go's `time.RFC3339`: whole seconds, Z for UTC.
+/// Whole seconds, Z for UTC.
 pub(super) fn rfc3339(unix: i64, off: i64) -> String {
     let clock = date_and_time(unix, off, 'T');
     if off == 0 {
@@ -90,7 +90,6 @@ pub(super) fn rfc3339(unix: i64, off: i64) -> String {
     format!("{clock}{sign}{hours:02}:{minutes:02}")
 }
 
-/// Go's `Time.String`.
 fn time_string(unix: i64, micros: i64, off: i64, name: &str) -> String {
     let clock = date_and_time(unix, off, ' ');
     let part = fraction(micros);
@@ -191,7 +190,6 @@ fn interval(raw: &[u8]) -> Result<String, String> {
     }
 }
 
-/// Go's `Duration.String`.
 fn duration(nanos: i64) -> String {
     let sign = if nanos < 0 { "-" } else { "" };
     let size = mimir_data::gofmt::duration(Duration::from_nanos(nanos.unsigned_abs()));
@@ -230,7 +228,7 @@ fn interval_words(micros: i64, days: i32, months: i32) -> String {
     parts.join(" ")
 }
 
-/// The shortest digits with an exponent, as Go writes them: 1e+21, 1.5e-07.
+/// The shortest digits with an exponent: 1e+21, 1.5e-07.
 pub(super) fn with_exponent(x: f64, bits: u32) -> (String, i32) {
     let e = if bits == 32 {
         format!("{:e}", x as f32)
@@ -244,7 +242,7 @@ pub(super) fn with_exponent(x: f64, bits: u32) -> (String, i32) {
     (text, exponent)
 }
 
-/// A number as Go's `%v` writes it: an exponent from a million up.
+/// A number: an exponent from a million up.
 fn plain_float(x: f64, bits: u32) -> String {
     if x.is_nan() {
         return "NaN".to_owned();
@@ -382,9 +380,9 @@ fn take(rest: &mut &[u8]) -> Option<i32> {
 /// An element's bytes, none for NULL.
 type Element<'a> = Option<&'a [u8]>;
 
-/// An array's shape and its elements: Go's `parseArray`.
-/// The sizes are what the server says, so nothing is made of them before
-/// its bytes are seen to be there: an element takes four at least.
+/// An array's shape and its elements. The sizes are what the server says, so
+/// nothing is made of them before its bytes are seen to be there: an element
+/// takes four at least.
 fn parts(raw: &[u8]) -> Option<(Vec<usize>, Vec<Element<'_>>)> {
     let mut rest = raw;
     let dims = usize::try_from(take(&mut rest)?).ok()?;

@@ -4,13 +4,12 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `ConnectionService`, answered as internal/api's connections.go answers
-//! it: listing, viewing, making, changing and deleting saved connections,
-//! reading a pasted connection string, trying what a connection leads to,
-//! and listing a database's tables and trying queries on it. PostgreSQL and
-//! MySQL databases are read through dbio, here or by a worker. SQLite files
-//! aren't read: such a connection stays listed and can be deleted, and
-//! making, changing or trying one says what to do instead.
+//! `ConnectionService`: listing, viewing, making, changing and deleting saved
+//! connections, reading a pasted connection string, trying what a connection
+//! leads to, and listing a database's tables and trying queries on it.
+//! PostgreSQL and MySQL databases are read through dbio, here or by a worker.
+//! SQLite files aren't read: such a connection stays listed and can be
+//! deleted, and making, changing or trying one says what to do instead.
 
 use std::rc::Rc;
 
@@ -250,7 +249,7 @@ impl Connections {
         })
     }
 
-    /// Go's `checkVia`: the workers a connection reads through exist.
+    /// The workers a connection reads through exist.
     async fn check_via(&self, db: &AsyncPgDb, via: &[String]) -> Result<()> {
         for id in via {
             if !store::worker_exists(db, id).await? {
@@ -262,7 +261,7 @@ impl Connections {
         Ok(())
     }
 
-    /// Go's `checkSource`: never the server's own database or files.
+    /// Never the server's own database or files.
     pub(crate) fn check_source(&self, driver: &str, dsn: &str) -> Result<()> {
         let mut driver = driver.to_owned();
         let mut dsn = dsn.trim().to_owned();
@@ -294,7 +293,7 @@ impl Connections {
         Ok(())
     }
 
-    /// Go's `ListTables`: what a saved database connection can read.
+    /// What a saved database connection can read.
     async fn list_tables(
         &self,
         ctx: Ctx,
@@ -339,8 +338,7 @@ impl Connections {
         })
     }
 
-    /// Go's `BuildQuery`: the SQL for what was picked, in the connection's
-    /// dialect.
+    /// The SQL for what was picked, in the connection's dialect.
     async fn build_query(
         &self,
         ctx: Ctx,
@@ -403,8 +401,8 @@ impl Connections {
         Ok(pb::BuildQueryResponse { query })
     }
 
-    /// Go's `databaseSource`: the driver and DSN of a saved database
-    /// connection, checked against the server's own data.
+    /// The driver and DSN of a saved database connection, checked against the
+    /// server's own data.
     pub async fn database_source(&self, ctx: &Ctx, id: &str) -> Result<(String, String)> {
         let p = caller(ctx)?;
         let db = self.db().await?;
@@ -418,8 +416,8 @@ impl Connections {
         Ok((driver, dsn))
     }
 
-    /// Go's `PreviewQuery`: a query run read-only, its first rows, what
-    /// each column holds and how many rows there are.
+    /// A query run read-only, its first rows, what each column holds and how
+    /// many rows there are.
     async fn preview_query(
         &self,
         ctx: Ctx,
@@ -454,8 +452,7 @@ impl Connections {
         })
     }
 
-    /// Go's `CheckQuery`: plans a query without running it and says how to
-    /// make it faster.
+    /// Plans a query without running it and says how to make it faster.
     async fn check_query(
         &self,
         ctx: Ctx,
@@ -510,9 +507,8 @@ impl Connections {
         })
     }
 
-    /// Go's `TestConnection`: connects and says what it found. A connection
-    /// that doesn't work is a result, not an error, so people can read
-    /// why.
+    /// Connects and says what it found. A connection that doesn't work is a
+    /// result, not an error, so people can read why.
     async fn test_connection(
         &self,
         ctx: Ctx,
@@ -672,7 +668,7 @@ fn read_tables(tables: usize) -> pb::TestConnectionResponse {
     }
 }
 
-/// Go's `sentence`: trimmed, a capital first and a full stop last.
+/// Trimmed, a capital first and a full stop last.
 fn sentence(msg: &str) -> String {
     let msg = msg.trim();
     let mut chars = msg.chars();
@@ -687,12 +683,11 @@ fn sentence(msg: &str) -> String {
     out
 }
 
-/// Go's `badConnection`: the reason, as a sentence.
+/// The reason, as a sentence.
 fn bad_connection(msg: String) -> Error {
     invalid(&sentence(&msg))
 }
 
-/// Go's `cleanConnection`.
 fn clean_connection(
     kind: &str,
     p: Option<&pb::ConnectionSettings>,
@@ -701,7 +696,6 @@ fn clean_connection(
     conns::clean(kind, &settings_of(p), secret).map_err(bad_connection)
 }
 
-/// Go's `settingsOf`.
 fn settings_of(p: Option<&pb::ConnectionSettings>) -> Settings {
     let Some(p) = p else {
         return Settings::default();
@@ -754,8 +748,8 @@ fn settings_proto(s: &Settings) -> pb::ConnectionSettings {
     }
 }
 
-/// A connection as the API shows it: never its secret, only whether it
-/// has one. Go's `connectionProto`.
+/// A connection as the API shows it: never its secret, only whether it has
+/// one.
 fn connection_proto(c: &Connection, uses: usize) -> pb::SavedConnection {
     pb::SavedConnection {
         id: c.id.clone(),
@@ -782,7 +776,7 @@ fn readable(kind: &str) -> Result<()> {
     Ok(())
 }
 
-/// Go's `mapQuery`: why a query failed, for people.
+/// Why a query failed, for people.
 fn query_failed(f: source::Failure) -> Error {
     match f {
         source::Failure::Bad(msg) => invalid(&sentence(&msg)),

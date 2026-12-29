@@ -5,12 +5,11 @@
 // at the root of this repository.
 
 //! What a saved database connection can read, asked of the database itself
-//! through dbio's drivers: internal/dbsource's `Tables`, for PostgreSQL and
-//! MySQL. The catalog queries run read-only.
+//! through dbio's drivers. The catalog queries run read-only.
 //!
-//! These are the team's own databases, not the server's: the catalog
-//! queries are the feature, as in Go, and nothing here touches the
-//! server's records (which go through stormbreaker).
+//! These are the team's own databases, not the server's: the catalog queries
+//! are the feature, and nothing here touches the server's records (which go
+//! through stormbreaker).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -70,8 +69,7 @@ pub struct Column {
     pub ref_column: String,
 }
 
-/// Why a look failed: something the person can fix, worded for them (Go's
-/// `ErrBadQuery`), or not.
+/// Why a look failed: something the person can fix, worded for them, or not.
 #[derive(Debug)]
 pub enum Failure {
     Bad(String),
@@ -286,7 +284,6 @@ fn table_name(schema: &str, name: &str) -> String {
     }
 }
 
-/// Go's `kindOf`.
 pub fn kind_of(t: &str) -> (&'static str, bool) {
     let t = t.to_lowercase();
     let has = |s: &str| t.contains(s);

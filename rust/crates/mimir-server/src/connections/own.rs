@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The server's own database and files, which a connection may not point
-//! at: they hold password hashes and sessions. Go's `checkSource`, with
-//! `store.IsOwnDatabase` and `sqlitePath`.
+//! The server's own database and files, which a connection may not point at:
+//! they hold password hashes and sessions.
 
 use std::net::{IpAddr, Ipv6Addr, ToSocketAddrs};
 use std::path::{Component, Path, PathBuf};
@@ -24,14 +23,13 @@ pub fn pg_target(dsn: &str) -> Option<(String, u16, String)> {
     Some((first.host, first.port, database))
 }
 
-/// Go's `sameHost`: the loopback names and a local socket directory are
-/// one machine.
+/// The loopback names and a local socket directory are one machine.
 fn same_host(a: &str, b: &str) -> bool {
     let local = |h: &str| matches!(h, "localhost" | "127.0.0.1" | "::1") || h.starts_with('/');
     a.eq_ignore_ascii_case(b) || (local(a) && local(b))
 }
 
-/// Go's `IsOwnDatabase`: whether `theirs` opens the database at `ours`.
+/// Whether `theirs` opens the database at `ours`.
 pub fn is_own_database(ours: &str, theirs: &str) -> bool {
     let (Some(t), Some(o)) = (pg_target(theirs), pg_target(ours)) else {
         return false;
@@ -39,11 +37,11 @@ pub fn is_own_database(ours: &str, theirs: &str) -> bool {
     t.2 == o.2 && t.1 == o.1 && same_host(&t.0, &o.0)
 }
 
-/// The server's own PostgreSQL database, judged by the address a
-/// connection actually reached (Go's `RefuseOwnDatabase`): a fallback
-/// host, a resolved name or another spelling of this machine (127.0.0.2, a
-/// socket, the machine's own address) reaches the same answer as the name
-/// in our own URL. Another database on the same server is fine.
+/// The server's own PostgreSQL database, judged by the address a connection
+/// actually reached: a fallback host, a resolved name or another spelling of
+/// this machine (127.0.0.2, a socket, the machine's own address) reaches the
+/// same answer as the name in our own URL. Another database on the same server
+/// is fine.
 pub struct OwnDatabase {
     database: String,
     ends: Vec<pgdsn::End>,
@@ -107,8 +105,8 @@ fn unmap(a: IpAddr) -> IpAddr {
     }
 }
 
-/// Go's `onThisMachine`: loopback, the unspecified address, or one of this
-/// machine's interface addresses.
+/// Loopback, the unspecified address, or one of this machine's interface
+/// addresses.
 pub fn on_this_machine(ip: IpAddr) -> bool {
     ip.is_loopback() || ip.is_unspecified() || interface_addrs().contains(&ip)
 }
@@ -155,7 +153,7 @@ fn interface_addrs() -> Vec<IpAddr> {
     out
 }
 
-/// Go's `sqlitePath`: the file a SQLite DSN names.
+/// The file a SQLite DSN names.
 pub fn sqlite_path(dsn: &str) -> Option<String> {
     let mut path = dsn.strip_prefix("file:").unwrap_or(dsn);
     path = path.split('#').next().unwrap_or("");
@@ -176,7 +174,6 @@ pub fn sqlite_path(dsn: &str) -> Option<String> {
     Some(path)
 }
 
-/// Go's `filepath.Clean`.
 fn clean(p: &Path) -> PathBuf {
     let mut out: Vec<Component> = Vec::new();
     for c in p.components() {
