@@ -472,6 +472,9 @@ fn said(c: &Config) -> String {
     what
 }
 
+/// A provider and the machines to pick from there. A run uses one GPU, so
+/// those with several, which cost as many times more, aren't offered; one
+/// picked before stays as it is.
 fn provider_proto(p: &gpu::Provider) -> pb::CloudGpuProvider {
     pb::CloudGpuProvider {
         id: p.id.to_owned(),
@@ -479,6 +482,7 @@ fn provider_proto(p: &gpu::Provider) -> pb::CloudGpuProvider {
         gpus: p
             .gpus
             .iter()
+            .filter(|g| g.count == 1)
             .map(|g| pb::CloudGpuChoice {
                 id: g.id.to_owned(),
                 label: g.label.to_owned(),

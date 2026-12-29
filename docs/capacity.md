@@ -1,6 +1,9 @@
 # Capacity of one console
 
-Measured with `cmd/mimir-load` against the release build (v0.1.0 plus the
+**These figures are of the server before it moved from Go to Rust.** They
+stay here until the same loads have been run against the Rust server.
+
+Measured with `mimir-load` against the release build (v0.1.0 plus the
 fixes in #28), standalone role, on one 4-core Intel Xeon VM at 2.8 GHz with
 15 GiB of memory. PostgreSQL 16 (default settings, 100 connections), the
 main and audit log databases, and the load generator all ran on the same
@@ -112,9 +115,8 @@ take about 5 GB for the same file, from reading the request into memory.
 The console and every worker keep within a memory budget, so they slow
 down and turn work away rather than run out and be killed. The budget is
 `-memory-limit` (`$MIMIR_MEMORY_LIMIT`), such as `6GiB` or `75%`; without
-it, `$GOMEMLIMIT`, else 85% of the container's memory limit, else 85% of
-the machine's memory. It is also handed to Go's collector as its soft
-limit, so garbage is collected harder before the budget is reached.
+it, `$GOMEMLIMIT` (which older setups may have), else 85% of the
+container's memory limit, else 85% of the machine's memory.
 
 | memory in use | what happens |
 | --- | --- |
@@ -210,10 +212,12 @@ loads.
 
 ## Running it again
 
+`cargo build --release -p mimir-load` in `rust/` builds the load tester.
+
 ```sh
 MIMIR_SETUP_TOKEN=loadtest-setup-token-123 ./bin/mimir-server -data /tmp/d \
   -database-url 'postgres://...' -max-model-mb 2048
-go run ./cmd/mimir-load -setup-token loadtest-setup-token-123 \
+./rust/target/release/mimir-load -setup-token loadtest-setup-token-123 \
   -teams 8 -predict 2 -train 2 -lm model.gguf -chat 4 -duration 90s
 ```
 
@@ -226,7 +230,7 @@ loop inserting 100 rows every 30 seconds):
 
 ```sh
 ./bin/mimir-server -role console -data /tmp/d -database-url 'postgres://...'
-go run ./cmd/mimir-load -setup-token loadtest-setup-token-123 -teams 4 -predict 2 \
+./rust/target/release/mimir-load -setup-token loadtest-setup-token-123 -teams 4 -predict 2 \
   -worker-bin ./bin/mimir-server -train-workers 2 -serve-workers 2 -group 2 \
   -train 2 -churn -train-epochs 5 -predict-trained 4 \
   -keep-learning 2 -keep-new-rows 1000 -source-dsn 'postgres://...' -source-query 'select * from rows' \

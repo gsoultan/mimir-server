@@ -56,8 +56,7 @@ Upgrading the package keeps your changes to the settings files and
 mimir-server`. Removing it stops the services and leaves the data,
 settings and account in place.
 
-The `.deb`, `.rpm` and Arch packages have the GPU backends; on a GPU
-machine, turn off `PrivateDevices` with `systemctl edit mimir-server`
+The `.deb`, `.rpm` and Arch packages can use a GPU; on a machine with one, turn off `PrivateDevices` with `systemctl edit mimir-server`
 rather than editing the unit, which upgrades replace. The Alpine package
 is a static build without GPU support (Alpine has musl, not glibc), and
 runs under OpenRC, logging to `/var/log/mimir-server/`.
@@ -339,12 +338,7 @@ running or billing. The model it made is answered by your serving
 workers, which get the new weights with the first question after it was
 trained.
 
-Each provider also offers machines with 4 or 8 GPUs, such as Modal's
-`H100:8`, AWS's `g6.12xlarge` (4 × L4) or Vast.ai's `RTX 4090:4`. Such a
-machine trains each run on all its GPUs at once (see *Every GPU in a
-machine* in the README) and gets a CPU core and 4 GB of memory per GPU
-where the provider lets them be picked. It costs that many times as much
-an hour, so it pays off for runs big enough to keep every GPU busy.
+A run uses one GPU, so machines with several are not offered.
 
 **Set it up**
 
@@ -586,7 +580,7 @@ lost, so roll back soon or not at all.
 
 Measured on a 4-core, 15 GB VM with PostgreSQL and the load generator on
 the same machine; [capacity.md](capacity.md) has the details and how to
-rerun it with `cmd/mimir-load`.
+rerun it with `mimir-load`.
 
 | Workload | One console (4 cores, 15 GB) |
 | --- | --- |

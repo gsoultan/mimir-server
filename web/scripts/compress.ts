@@ -1,5 +1,5 @@
 // Stores a Brotli and a gzip copy next to each script, style sheet and
-// other text file the build writes to dist, so the Go server can send the
+// other text file the build writes to dist, so the server can send the
 // smallest one a browser takes without compressing on every request.
 // index.html is left alone: it is small and changes with every release.
 import { readdir, readFile, writeFile } from "node:fs/promises";
