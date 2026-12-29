@@ -938,6 +938,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimir-teach"
+version = "0.1.0"
+dependencies = [
+ "ferrostat",
+ "flate2",
+ "image",
+ "mim",
+ "mimir-arch",
+ "mimir-data",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

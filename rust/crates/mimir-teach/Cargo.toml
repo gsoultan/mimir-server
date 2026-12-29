@@ -1,0 +1,24 @@
+[package]
+name = "mimir-teach"
+description = "Teaching the big models mimir-server makes: language, speech, search, and finding things in photos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+mimir-data.workspace = true
+mimir-arch.workspace = true
+ferrostat.workspace = true
+mim.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Reading the masks people paint, as the photos beside them are read.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif"] }
+
+[dev-dependencies]
+flate2 = "1"
+
+[lints]
+workspace = true
