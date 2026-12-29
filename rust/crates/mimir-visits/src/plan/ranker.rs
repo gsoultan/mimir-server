@@ -11,6 +11,7 @@
 use crate::forecast::go_lower;
 use crate::teach::COL_WINDOW;
 
+use super::customers::Fields;
 use super::people::first_n;
 
 /// A time-to-event model's question: the chance within that many days.
@@ -103,6 +104,20 @@ impl Ranker {
         self.columns.iter().any(|c| c == name)
     }
 
+    /// What to ask it about someone `known` so well, for the `days` ahead:
+    /// the columns it reads.
+    pub fn question(&self, mut known: Fields, days: i64) -> Fields {
+        known.retain(|k, _| self.reads(k));
+        for (reads, column) in [(self.window, COL_WINDOW), (self.within, WITHIN)] {
+            if reads {
+                known
+                    .entry(column.to_owned())
+                    .or_insert_with(|| days.to_string());
+            }
+        }
+        known
+    }
+
     /// The columns it reads, a few of them, for a message.
     pub(super) fn some_columns(&self) -> String {
         first_n(&self.columns, 8).join(", ")
@@ -120,7 +135,7 @@ impl Ranker {
 
     /// How likely an answer says a customer is to order in the plan's
     /// `days`; none when it doesn't say.
-    pub(super) fn chance(&self, a: &Answer, days: i64) -> Option<f64> {
+    pub fn chance(&self, a: &Answer, days: i64) -> Option<f64> {
         if self.number {
             // Days until the next order: due on the first day is 1, at the
             // end of the plan 0.5, and less the later after it.
@@ -130,6 +145,13 @@ impl Ranker {
         }
         a.probability.get(self.positive).map(|&p| f64::from(p))
     }
+}
+
+/// What a model of amounts says a customer would order, in whole money;
+/// none when it says nothing or no amount.
+pub fn expected(a: &Answer) -> Option<f64> {
+    let v = f64::from(*a.output.first()?);
+    (v > 0.0 && v.is_finite()).then(|| v.round())
 }
 
 /// Whether a model that reads `columns` is about visiting customers, so

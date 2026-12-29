@@ -18,7 +18,7 @@ use mimir_data::text::go_quote;
 use super::dates::{apply_days_off, plan_dates, visit_day, Off};
 use super::days::{Days, Summary};
 use super::people::check_salespeople;
-use super::ranker::{Answer, Ranker, WITHIN};
+use super::ranker::{expected, Answer, Ranker, WITHIN};
 use super::settings::{Person, Settings};
 use super::table::{self as tab, column, days_since, minute_of, money, on_earth, yes, Table};
 use super::{plural, MAX_CUSTOMERS, MAX_SALESPEOPLE};
@@ -424,14 +424,9 @@ impl Customers {
     /// order. One it can't answer for keeps the value it has.
     pub fn amounts(&mut self, from: usize, answers: &[Option<Answer>]) {
         for (c, a) in self.list.iter_mut().skip(from).zip(answers) {
-            let Some(a) = a else {
-                c.failed = true;
-                continue;
-            };
-            if let Some(v) = a.output.first().map(|&v| f64::from(v)) {
-                if v > 0.0 && v.is_finite() {
-                    c.value = v.round();
-                }
+            match a {
+                Some(a) => c.value = expected(a).unwrap_or(c.value),
+                None => c.failed = true,
             }
         }
     }

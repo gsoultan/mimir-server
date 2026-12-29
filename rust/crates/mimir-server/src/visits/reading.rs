@@ -11,6 +11,8 @@
 //! from the forecast's files, from uploads, or from a query on the
 //! team's database (see `sampling.rs`).
 
+use std::sync::Arc;
+
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
@@ -80,7 +82,7 @@ pub(super) fn check_history_months(months: i64) -> Result<()> {
 /// The `OrderDelay` of a forecast's findings, read as Go's
 /// `json.Unmarshal` reads it into an int: the key in any case, 0 when it
 /// isn't a whole number.
-fn order_delay(findings: &Value) -> i64 {
+pub(super) fn order_delay(findings: &Value) -> i64 {
     // Go sets the field from each key that names it, in the order the
     // keys come (a jsonb column keeps them by length, then bytes: the
     // order here for keys of one length); a value that isn't a whole
@@ -157,6 +159,29 @@ pub fn add_days_off(
     }
     h.days_off = Some(forecast::read_days_off(b)?);
     Ok(())
+}
+
+/// A forecast's tables as CSV, each empty when there is none.
+#[derive(Clone, Default)]
+pub(super) struct Given {
+    pub orders: Vec<u8>,
+    pub visits: Vec<u8>,
+    pub promos: Vec<u8>,
+    pub days_off: Vec<u8>,
+}
+
+impl Given {
+    fn all(&self) -> [&[u8]; 4] {
+        [&self.orders, &self.visits, &self.promos, &self.days_off]
+    }
+
+    pub fn is_utf8(&self) -> bool {
+        all_utf8(self.all())
+    }
+
+    pub fn len(&self) -> usize {
+        self.all().iter().map(|t| t.len()).sum()
+    }
 }
 
 /// The ways a query can fail to give rows, as a forecast tells people.
@@ -336,13 +361,7 @@ impl Visits {
             orders = o;
             visits = file("visits").await.unwrap_or_default();
         } else {
-            let secrets = self
-                .secrets
-                .as_ref()
-                .ok_or_else(|| internal("visit forecast", "no secret key yet"))?;
-            let dsn = secrets
-                .open(&fc.dsn, &format!("visit_forecasts.dsn:{}", fc.id))
-                .map_err(|e| internal("open connection string", format!("{e:?}")))?;
+            let dsn = self.forecast_dsn(fc)?;
             let src = Source {
                 driver: &fc.driver,
                 dsn: &dsn,
@@ -385,12 +404,33 @@ impl Visits {
                 }
             }
         }
-        if !all_utf8([&orders[..], &visits, &promos, &days_off]) {
+        let given = Arc::new(Given {
+            orders,
+            visits,
+            promos,
+            days_off,
+        });
+        let asked = !fc.days_off_query.is_empty();
+        self.read_given(to, fc, &given, sampled, asked).await
+    }
+
+    /// Reads a forecast's tables as `fc` says to; or why they can't be
+    /// read, for people. `asked` says its days off come from a query, so
+    /// that none is a list of none rather than the company's.
+    pub(super) async fn read_given(
+        &self,
+        to: Fallback<'_>,
+        fc: &tables::VisitForecast,
+        given: &Arc<Given>,
+        sampled: Option<forecast::Sampled>,
+        asked: bool,
+    ) -> Result<std::result::Result<History, String>> {
+        if !given.is_utf8() {
             return Err(to.pass(NOT_UTF8));
         }
-        let months = fc.history_months;
-        let read = files::work(orders.len() + visits.len() + promos.len(), move || {
-            read_forecast(&orders, &visits, &promos, months)
+        let (tables, months) = (given.clone(), fc.history_months);
+        let read = files::work(given.len(), move || {
+            read_forecast(&tables.orders, &tables.visits, &tables.promos, months)
         });
         let mut h = match read.await {
             Ok(h) => h,
@@ -401,16 +441,14 @@ impl Visits {
         };
         h.look = look_of(fc);
         h.sampled = sampled;
-        let asked = !fc.days_off_query.is_empty();
-        let company = if days_off.is_empty() && !asked {
+        let company = if given.days_off.is_empty() && !asked {
             self.company_days_off(to).await?
         } else {
             Vec::new()
         };
-        if let Err(e) = add_days_off(&mut h, &days_off, asked, company) {
-            return Ok(Err(capital(&e) + "."));
-        }
-        Ok(Ok(h))
+        Ok(add_days_off(&mut h, &given.days_off, asked, company)
+            .map(|()| h)
+            .map_err(|e| capital(&e) + "."))
     }
 
     /// Go's `GetForecastCustomer`: one customer's orders and visits over
