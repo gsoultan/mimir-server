@@ -16,13 +16,12 @@ use process::http::{console, Client};
 use process::{base, port, Folder, Fresh};
 
 /// The calls nobody serves yet. Take a line out with the call it names.
-const NOT_YET: [&str; 7] = [
+const NOT_YET: [&str; 6] = [
     "BenchmarkService/ScoreModels",
     "DatasetService/MakeRows",
     "DatasetService/RenewExamples",
     "DatasetService/TeachCheckedAnswers",
     "ModelService/CheckGroups",
-    "ModelService/GetDeviceModel",
     "ModelService/TeachAgain",
 ];
 
