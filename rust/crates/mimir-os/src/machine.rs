@@ -21,6 +21,15 @@ pub fn name() -> String {
     name.trim().to_owned()
 }
 
+/// The name of the machine's time zone, such as "Asia/Jakarta", on Windows.
+/// `None` elsewhere: /etc/localtime is the zone itself.
+pub fn zone() -> Option<String> {
+    #[cfg(windows)]
+    return iana_time_zone::get_timezone().ok();
+    #[cfg(not(windows))]
+    None
+}
+
 /// Whether an address is one of this machine's own, found out by asking for
 /// a port there: a system gives one only at its own addresses. Nothing is
 /// sent.
@@ -57,6 +66,7 @@ mod tests {
     #[test]
     fn the_machine_is_known() {
         assert!(!name().is_empty());
+        assert_eq!(zone().is_some(), cfg!(windows));
         assert!(has_address(IpAddr::from([127, 0, 0, 1])));
         // An address for examples in books: nobody's. (Wine, unlike Windows,
         // gives a port there too.)

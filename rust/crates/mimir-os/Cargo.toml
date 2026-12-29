@@ -13,9 +13,11 @@ publish.workspace = true
 kinetio.workspace = true
 rustix = { version = "1", default-features = false, features = ["fs", "process", "std", "system"] }
 
-# Ctrl-C on Windows, which kinetio leaves out there.
+# Ctrl-C on Windows, which kinetio leaves out there, and the time zone,
+# which Windows keeps in no file.
 [target.'cfg(windows)'.dependencies]
 ctrlc = { version = "3.5", features = ["termination"] }
+iana-time-zone = "0.1"
 
 [lints]
 workspace = true

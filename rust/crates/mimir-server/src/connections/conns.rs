@@ -840,7 +840,7 @@ fn known_location(name: &str) -> bool {
         std::fs::read(format!("{dir}{name}"))
             .map(|b| b.starts_with(b"TZif"))
             .unwrap_or(false)
-    })
+    }) || jiff_tzdb::get(name).is_some()
 }
 
 /// Whether Go's `time.ParseDuration` reads `s`.

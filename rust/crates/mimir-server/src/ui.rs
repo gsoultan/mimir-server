@@ -191,7 +191,9 @@ fn clean(path: &str) -> Option<String> {
             ".." => {
                 parts.pop();
             }
-            p if p.contains('\\') || p.contains('\0') => return None,
+            p if p.contains(['\\', '\0']) => return None,
+            // "C:" is a place of its own on Windows, outside any folder.
+            p if cfg!(windows) && p.contains(':') => return None,
             p => parts.push(p),
         }
     }
@@ -279,6 +281,7 @@ mod tests {
         assert_eq!(clean("//x/./y/").as_deref(), Some("x/y"));
         assert_eq!(clean("/a%5cb"), None);
         assert_eq!(clean("/a%00"), None);
+        assert_eq!(clean("/C:/x").is_none(), cfg!(windows));
         assert_eq!(clean("/bad%zz"), None);
         assert_eq!(clean("/cut%2"), None);
     }
