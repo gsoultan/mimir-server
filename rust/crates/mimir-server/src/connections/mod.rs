@@ -4,22 +4,28 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Saved connections: the databases, buckets and web APIs a team reads
-//! data from (internal/conns, and internal/api's connections.go).
+//! Saved connections: the databases, buckets and web APIs a team reads data
+//! from.
 //!
 //! Listing, viewing, making, changing and deleting them, and reading a
-//! pasted connection string, are served here, as are testing, listing
-//! tables, building, checking and previewing queries on PostgreSQL and
-//! MySQL databases. The rest is passed to the Go server.
+//! pasted connection string, are served here, as are testing storage and
+//! web APIs, and testing, listing tables, building, checking and previewing
+//! queries on PostgreSQL and MySQL databases, here or through workers.
+//! Connections to SQLite files stay listed, but nothing reads them.
 
 pub mod build;
 pub mod check;
 pub mod conns;
 pub mod fetch;
+mod govalue;
+pub mod json;
+mod mydsn;
 pub mod own;
+mod pgdsn;
 pub mod service;
 pub mod source;
 pub mod store;
+pub mod webapi;
 
 use std::collections::HashMap;
 
@@ -100,7 +106,7 @@ impl Settings {
     }
 }
 
-/// One line saying where a connection points. Go's `conns.Summary`.
+/// One line saying where a connection points.
 pub fn summary(kind: &str, s: &Settings) -> String {
     match kind {
         "postgres" | "mysql" => {

@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! Benchmarks made from uploaded rows, and checking a solution's rows
-//! (`CheckSolution`), against a real database, as the Go server answers.
+//! (`CheckSolution`), against a real database.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 mod common;
@@ -17,7 +17,7 @@ fn b64(b: &[u8]) -> String {
 }
 
 #[test]
-fn benchmarks_are_made_from_uploaded_rows_as_go_makes_them() {
+fn benchmarks_are_made_from_uploaded_rows() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -99,7 +99,7 @@ fn benchmarks_are_made_from_uploaded_rows_as_go_makes_them() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].detail, "2 rows from dots");
 
-    // Refusals, worded as Go words them.
+    // Refusals.
     for (csv, want) in [
         (
             &b"qty;tanggal\n1;05/03/2026\n"[..],
@@ -143,10 +143,13 @@ fn benchmarks_are_made_from_uploaded_rows_as_go_makes_them() {
         body.contains("parse error on line 3, column 4: bare \\\" in non-quoted-field"),
         "{body}"
     );
-    // Bytes that aren't UTF-8 go to the Go server, which keeps them.
+    // Bytes that aren't UTF-8 are kept as they are.
     let (status, body) = create("raw", &dots.id, b"qty,label,tanggal\n1,\xff,x\n");
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("read by the Go server"), "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let bench = json(&body)["benchmark"]["id"].as_str().unwrap().to_owned();
+    let kept = test_data().join("benchmarks").join(format!("{bench}.csv"));
+    let kept = std::fs::read(kept).unwrap();
+    assert_eq!(kept, b"qty,label,tanggal\n1,\xff,x\n");
 }
 
 /// A workbook as a ZIP of stored (not compressed) parts.
@@ -244,7 +247,7 @@ fn workbook(sheet: &str, shared: Option<&str>, sheets: &str) -> Vec<u8> {
 }
 
 #[test]
-fn solutions_rows_are_checked_as_go_checks_them() {
+fn solutions_rows_are_checked() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -307,9 +310,19 @@ fn solutions_rows_are_checked_as_go_checks_them() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         assert!(body.contains(want), "{body}");
     }
-    // Date cells go to the Go server (no Go server here: refused).
+    // Date cells read as Excel's numbers, and as dates in a date's format.
     let dates = r#"<row><c t="inlineStr"><is><t>when</t></is></c></row><row><c t="d"><v>2026-01-02T00:00:00Z</v></c></row>"#;
     let (status, body) = check(&workbook(dates, None, one_sheet));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.starts_with(r#"{"columns":["when"],"rows":"1","first":["46024"]"#),
+        "{body}"
+    );
+    // An older Excel file isn't taken for CSV.
+    let (status, body) = check(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 and more");
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("read by the Go server"), "{body}");
+    assert!(
+        body.contains("That Excel file can't be read: it isn't an Excel workbook. Save it as CSV and send that."),
+        "{body}"
+    );
 }

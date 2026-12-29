@@ -7,8 +7,8 @@
 //! `TemplateService/GetTemplateExample` served here: a catalog template's
 //! made-up example data, byte for byte as the Go server makes it
 //! (testdata/template_examples.json holds the Go code's own), and the
-//! refusals as Go words them. Needs MIMIR_TEST_DATABASE_URL; without it
-//! the test says so and passes.
+//! refusals. Needs MIMIR_TEST_DATABASE_URL; without it the test says so and
+//! passes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -25,11 +25,10 @@ fn sha(b: &[u8]) -> String {
         .collect()
 }
 
-/// Go's math is matched as amd64 works it out; elsewhere the Go server
-/// makes the examples.
+/// Go's math is matched as amd64 works it out.
 #[test]
 #[cfg(target_arch = "x86_64")]
-fn examples_answer_as_go_does() {
+fn examples_answer() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

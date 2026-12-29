@@ -5,15 +5,14 @@
 // at the root of this repository.
 
 //! A query made by picking rather than writing SQL, written out in a
-//! database's dialect: Go's `dbsource.Build`, byte for byte. Names are
-//! quoted where they need it and values are always written as literals, so
-//! nothing a person types can change the query's shape.
+//! database's dialect: byte for byte. Names are quoted where they need it and
+//! values are always written as literals, so nothing a person types can change
+//! the query's shape.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::text::go_quote;
 
-/// Go's `dbsource.Spec`.
 #[derive(Clone, Debug, Default)]
 pub struct Spec {
     pub table: String,
@@ -69,7 +68,7 @@ fn too_long(name: &str) -> String {
     )
 }
 
-/// Go's `dbsource.Build`; the error is the reason, in words for people.
+/// The error is the reason, in words for people.
 pub fn build(driver: &str, s: &Spec) -> Result<String, String> {
     if !matches!(driver, "postgres" | "mysql" | "sqlite") {
         return Err("only databases take a query".into());
@@ -286,7 +285,7 @@ fn condition(driver: &str, col: &str, f: &Filter) -> Result<String, String> {
     Ok(format!("{col} {op} {}", value(driver, &f.value)))
 }
 
-/// Go's `strconv.Atoi`: an optional sign and decimal digits.
+/// An optional sign and decimal digits.
 fn atoi(s: &str) -> Option<i64> {
     let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -418,8 +417,8 @@ const RESERVED: &[&str] = &[
     "cross",
 ];
 
-/// Go's `dbsource.Quote`: a table or column name, quoted only when it needs
-/// it; "schema.table" part by part.
+/// A table or column name, quoted only when it needs it; "schema.table" part
+/// by part.
 pub fn quote(driver: &str, name: &str) -> String {
     name.split('.')
         .map(|p| quote_name(driver, p))
@@ -427,7 +426,7 @@ pub fn quote(driver: &str, name: &str) -> String {
         .join(".")
 }
 
-/// Go's `dbsource.QuoteName`: one name, a dot in it part of the name.
+/// One name, a dot in it part of the name.
 pub fn quote_name(driver: &str, name: &str) -> String {
     let plain = name
         .bytes()

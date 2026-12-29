@@ -138,6 +138,7 @@ const ANSWERS: &[&str] = &[
     "PredictService/Predict",
     "PredictService/SendFeedback",
     "SolutionService/AnswerSolution",
+    "WorkerService/Link",
 ];
 
 /// The services about people and what they may do.
@@ -160,7 +161,7 @@ pub enum Change {
     Access,
 }
 
-/// What a call to `path` may change, passed to the Go server or not. A
+/// What a call to `path` may change. A
 /// method this doesn't know counts as a change.
 pub fn change(path: &str) -> Change {
     if let Some(method) = path.strip_prefix("/mimir.v1.") {
@@ -207,6 +208,18 @@ impl Changes {
             changes: self.clone(),
             access,
         })
+    }
+
+    /// How many calls that change things have ended: what else is
+    /// remembered goes by it.
+    pub fn count(&self) -> u64 {
+        self.ended.load(Ordering::SeqCst)
+    }
+
+    /// Says something was changed outside a call, as a finished training
+    /// run changes its model.
+    pub fn bump(&self) {
+        self.ended.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The state callers can be remembered under, `None` while access

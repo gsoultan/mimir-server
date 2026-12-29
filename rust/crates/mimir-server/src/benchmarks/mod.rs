@@ -4,10 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Benchmarks: fixed tests frozen from a table dataset that models are
-//! scored on the same way (internal/api's benchmarks.go).
+//! Benchmarks: fixed tests frozen from a table dataset that models are scored
+//! on the same way.
 
-pub mod freeze;
 pub mod report;
+pub mod scoring;
 pub mod service;
 pub mod store;

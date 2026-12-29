@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Every kind of model, by name (Go's `arch.All`).
+//! Every kind of model, by name.
 //!
 //! What people read of each, and what the server asks of it, is in
 //! architectures.json beside this file. How each is opened and taught is
@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 
 use serde_json::Value;
 
-/// What a kind reads (Go's `arch.Input`).
+/// What a kind reads.
 pub mod input {
     /// A picture, 48 by 48 dots of three colours unless its shape is built
     /// in.
@@ -33,7 +33,7 @@ pub mod input {
     pub const PROMPT: &str = "text";
 }
 
-/// What a kind answers (Go's `arch.Output`).
+/// What a kind answers.
 pub mod output {
     /// Which label fits, with a chance for each.
     pub const CLASS: &str = "class";
@@ -53,7 +53,7 @@ pub mod output {
     pub const DETAILS: &str = "details";
 }
 
-/// What the answer column is to a kind (Go's `arch.Target`).
+/// What the answer column is to a kind.
 pub mod target {
     /// The answer to learn to give.
     pub const ANSWER: &str = "";
@@ -61,11 +61,13 @@ pub mod target {
     pub const NONE: &str = "none";
     /// The item someone picked.
     pub const ITEM: &str = "item";
+    /// What was done, one of the labels.
+    pub const ACTION: &str = "action";
     /// A value measured over time.
     pub const VALUE: &str = "value";
 }
 
-/// One kind of model (Go's `arch.Architecture`).
+/// One kind of model.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Architecture {
     pub name: String,
@@ -130,21 +132,31 @@ pub struct Architecture {
     pub shares: bool,
     /// It is taught on the console, not by workers.
     pub on_console: bool,
-    /// How many fits a study of it takes (Go's `training.StudyFits`).
+    /// How many fits a study of it takes.
     pub study_fits: i32,
-    /// The dataset kinds it can be studied on (Go's `training.Studyable`).
+    /// The dataset kinds it can be studied on.
     pub studyable: Vec<i32>,
 }
 
 impl Architecture {
-    /// Whether the shape and labels are built in (Go's `Fixed`).
+    /// Whether the shape and labels are built in.
     pub fn fixed(&self) -> bool {
         !self.input_shape.is_empty()
     }
 }
 
-/// The kinds a table can teach a rival network for (Go's `Rival`).
+/// The kinds a table can teach a rival network for.
 const RIVALS: [&str; 2] = ["table-either", "number-either"];
+
+/// The kinds whose models are whole Mimir Model files.
+const FILES: [&str; 6] = [
+    "language-model",
+    "mim",
+    "photo-search",
+    "reranker",
+    "speech-to-text",
+    "text-embedding",
+];
 
 fn read(t: &Value) -> Architecture {
     let b = |k: &str| t[k].as_bool().unwrap_or(false);
@@ -181,7 +193,7 @@ fn read(t: &Value) -> Architecture {
         trainable: b("Trainable"),
         teach: b("Teach"),
         from_folders: b("FromFolders"),
-        file: b("File"),
+        file: FILES.contains(&name.as_str()),
         custom: false,
         items: n("Items"),
         number_target: b("NumberTarget"),
@@ -236,6 +248,7 @@ mod tests {
         let a = lookup("mnist-cnn").unwrap();
         assert!(a.fixed() && a.labels.len() == 10);
         assert!(lookup("table-either").unwrap().rival);
+        assert_eq!(all().iter().filter(|a| a.file).count(), FILES.len());
         assert!(lookup("nothing").is_none());
     }
 }

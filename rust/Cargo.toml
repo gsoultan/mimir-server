@@ -1,5 +1,4 @@
-# The Rust port of mimir-server. It grows beside the Go server, one stage at
-# a time (see docs/rust-port.md), and replaces it only once it covers it.
+# mimir-server and the crates it is made of (see docs/rust.md).
 [workspace]
 resolver = "2"
 members = ["crates/*"]
@@ -18,7 +17,7 @@ kinetio-http = "0.2.5"
 kinetio-http-build = "0.2.5"
 # Every database call and migration goes through stormbreaker, which runs on
 # dbio's PostgreSQL driver.
-stormbreaker = { version = "0.1.0", default-features = false, features = ["postgres", "kinetio"] }
+stormbreaker = { version = "0.2.0", default-features = false, features = ["postgres", "kinetio"] }
 # The service layers: beerus, the Rust port of kakarot (crate `kakarot`).
 kakarot = { git = "https://github.com/gsoultan/beerus", rev = "d0edb20a33673b408142d32a5fdfb03d067e64a8" }
 # Token hashes, as the Go server makes them.
@@ -34,12 +33,26 @@ getrandom = "0.3"
 base64 = "0.22"
 uuid = { version = "1", default-features = false, features = ["v7", "std"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+# Every time zone, for hosts without the files of their own.
+jiff-tzdb = "0.1"
 mimir-store = { path = "crates/mimir-store" }
 mimir-data = { path = "crates/mimir-data" }
+mimir-log = { path = "crates/mimir-log" }
+mimir-os = { path = "crates/mimir-os" }
 mimir-arch = { path = "crates/mimir-arch" }
+mimir-device = { path = "crates/mimir-device" }
+mimir-docs = { path = "crates/mimir-docs" }
+mimir-one = { path = "crates/mimir-one" }
+mimir-cluster = { path = "crates/mimir-cluster" }
+mimir-worker = { path = "crates/mimir-worker" }
+mimir-runtime = { path = "crates/mimir-runtime" }
+mimir-visits = { path = "crates/mimir-visits" }
+mimir-trace = { path = "crates/mimir-trace" }
+mimir-training = { path = "crates/mimir-training" }
+mimir-teach = { path = "crates/mimir-teach" }
 # The machine learning (github.com/gsoultan/ferrostat) and the reader and
 # writer of .mim model files it is built on, at the revision it pins.
-ferrostat = { git = "https://github.com/gsoultan/ferrostat", rev = "53e8b29" }
+ferrostat = { git = "https://github.com/gsoultan/ferrostat", rev = "59ef760" }
 mim = { git = "https://github.com/gsoultan/mimir-model", rev = "cd6ce982bf247a7908655b3f866304393728c862" }
 
 [workspace.lints.rust]
@@ -67,4 +80,10 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.mimir-arch]
+opt-level = 1
+
+[profile.dev.package.mimir-training]
+opt-level = 1
+
+[profile.dev.package.mimir-teach]
 opt-level = 1

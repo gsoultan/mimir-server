@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! BenchmarkService against a real database, as the Go server answers.
+//! BenchmarkService against a real database.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 mod common;
@@ -63,7 +63,7 @@ fn audit(db: &PgDb, team: &str, action: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-fn benchmarks_are_made_read_and_deleted_as_go_does() {
+fn benchmarks_are_made_read_and_deleted() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

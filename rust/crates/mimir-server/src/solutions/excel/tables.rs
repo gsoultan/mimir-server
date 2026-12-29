@@ -4,15 +4,11 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How Go's encoding/xml reads the structs excelize v2.11.1 decodes a
-//! workbook with: one entry per struct, dumped from those structs by
-//! reflection, following encoding/xml's getTypeInfo. Not edited by hand.
-//!
-//! To write it again, copy `tables_gen.go.txt` as `zz_schema_test.go`
-//! into a copy of the excelize v2.11.1 package (it reads the package's
-//! own unexported structs) and run
-//! `ZZ_OUT=tables.rs GOFLAGS=-mod=mod go test -run TestZZSchema` there;
-//! then `cargo fmt` leaves the table as it is.
+//! What is read of the XML files in a workbook: one entry per kind of
+//! element, with the name and namespace it must have, its attributes, its
+//! text and its children. The entries were written by a program from the
+//! structs excelize v2.11.1 decodes workbooks with, so that a file means here
+//! what it meant to the versions before 0.8, which read them with that.
 
 use super::schema::{Field, Kind as K, Mode as M, Ty};
 

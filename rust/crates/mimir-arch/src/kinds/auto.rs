@@ -20,7 +20,7 @@ use serde_json::Value;
 use super::fitted::{table, Seen};
 use super::{straight, trees};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Data, How, Inputs, Learner, Made, Task, Watch};
+use crate::learner::{go_on, Data, How, Inputs, Learner, Made, Quiet, Task, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -365,19 +365,11 @@ impl Candidate {
                     rows: self.get("Subsample", 1.0),
                     cols: self.get("ColSample", 1.0),
                     seed: SEED + 7,
+                    ..trees::OURS
                 };
                 trees::boosted(d, task, &of, w, s)
             }
         }
-    }
-}
-
-/// Passes on only whether to stop.
-struct Quiet<'a>(&'a dyn Watch);
-
-impl Watch for Quiet<'_> {
-    fn stopped(&self) -> bool {
-        self.0.stopped()
     }
 }
 

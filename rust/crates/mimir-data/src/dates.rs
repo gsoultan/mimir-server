@@ -34,7 +34,7 @@ impl Style {
     }
 }
 
-/// Go's `plain.Order`: what a date cell shows of which comes first.
+/// What a date cell shows of which comes first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
     Any = 0,
@@ -43,7 +43,7 @@ pub enum Order {
     Either = 3,
 }
 
-/// `schema.DateLayouts`, in Go's order.
+/// `schema.DateLayouts`.
 const LAYOUTS: [&[Tok]; 13] = [
     gotime::RFC3339,
     &[
@@ -123,7 +123,7 @@ const CLOCKS: [&[Tok]; 7] = [
     &[Hour, Lit("."), ZeroMinute, Lit("."), ZeroSecond],
 ];
 
-/// Go's `parseLayouts`: v read with the first layout that reads it.
+/// V read with the first layout that reads it.
 fn parse_layouts(v: &str) -> Option<GoTime> {
     let v = v.trim();
     let b = v.as_bytes();
@@ -137,8 +137,8 @@ fn parse_layouts(v: &str) -> Option<GoTime> {
     LAYOUTS.iter().find_map(|l| parse(l, v))
 }
 
-/// Go's `schema.ParseDate`: a date or time cell in any way a table may
-/// write one, the day first in 05/12/2026.
+/// A date or time cell in any way a table may write one, the day first in
+/// 05/12/2026.
 pub fn parse_date(v: &str) -> Option<GoTime> {
     if let Some(t) = parse_layouts(v) {
         return Some(t);
@@ -150,7 +150,7 @@ pub fn parse_date(v: &str) -> Option<GoTime> {
     parse_layouts(&out)
 }
 
-/// Go's `schema.IsPlainDate`: a date written year first.
+/// A date written year first.
 pub fn is_plain_date(v: &str) -> bool {
     let b = v.as_bytes();
     if b.len() < 7 || b[4] != b'-' {
@@ -166,9 +166,9 @@ fn num(v: &str) -> i64 {
     v.parse().unwrap_or(-1)
 }
 
-/// Go's `plain.Date`: a date cell written in style s, with a time or
-/// without, as 2026-12-31 or 2026-12-31T08:30:00 (with the zone when it
-/// has one); a month alone is 2026-12.
+/// A date cell written in style s, with a time or without, as 2026-12-31 or
+/// 2026-12-31T08:30:00 (with the zone when it has one); a month alone is
+/// 2026-12.
 pub fn date(v: &str, s: Style) -> Option<(String, Order)> {
     let v = v.trim();
     if v.len() < 5 || v.len() > 48 {
@@ -200,7 +200,7 @@ pub fn date(v: &str, s: Style) -> Option<(String, Order)> {
     Some((format!("{out}T{c}"), order))
 }
 
-/// Go's `splitTime`: where a date cell's time starts.
+/// Where a date cell's time starts.
 fn split_time(v: &str) -> (&str, &str) {
     let b = v.as_bytes();
     if b.len() > 11 && (b[10] == b'T' || b[10] == b't') && b[4] == b'-' {
@@ -217,7 +217,7 @@ fn split_time(v: &str) -> (&str, &str) {
     (v[..j].trim_end_matches([' ', ',']), &v[j + 1..])
 }
 
-/// Go's `clockOf`: a time of day, with its zone when it has one.
+/// A time of day, with its zone when it has one.
 fn clock_of(v: &str) -> Option<String> {
     let mut v = v.trim().to_owned();
     let mut zone = String::new();
@@ -318,7 +318,7 @@ fn is_day_name(p: &str) -> bool {
     )
 }
 
-/// Go's `dayOf`: the date part of a cell.
+/// The date part of a cell.
 fn day_of(v: &str, s: Style) -> Option<(String, Order)> {
     let mut parts: Vec<&str> = v
         .split(['/', '-', '.', ' ', ','])
@@ -397,8 +397,7 @@ fn day_of(v: &str, s: Style) -> Option<(String, Order)> {
     day_string(z, y, x).map(|t| (t, order))
 }
 
-/// Go's `sameMarks`: the marks between a date's parts are ones a date
-/// has.
+/// The marks between a date's parts are ones a date has.
 fn same_marks(v: &str) -> bool {
     let (slash, dash, dot) = (
         v.matches('/').count(),
@@ -408,7 +407,7 @@ fn same_marks(v: &str) -> bool {
     (slash == 0 || dash == 0 && dot == 0) && (dash == 0 || dot == 0)
 }
 
-/// Go's `short`: a day or month of one or two digits, else -1.
+/// A day or month of one or two digits, else -1.
 fn short(v: &str) -> i64 {
     if v.len() > 2 || !digits(v) {
         return -1;
@@ -416,7 +415,7 @@ fn short(v: &str) -> i64 {
     num(v)
 }
 
-/// Go's `year`: four digits, or two (26 is 2026, 85 is 1985).
+/// Four digits, or two (26 is 2026, 85 is 1985).
 fn year(v: &str) -> i64 {
     if !digits(v) {
         return -1;
@@ -438,7 +437,7 @@ fn two(n: i64) -> String {
     format!("{n:02}")
 }
 
-/// Go's `date`: a day that exists, as 2026-12-31.
+/// A day that exists, as 2026-12-31.
 fn day_string(y: i64, m: i64, d: i64) -> Option<String> {
     if !in_years(y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
@@ -451,7 +450,7 @@ fn day_string(y: i64, m: i64, d: i64) -> Option<String> {
     Some(format!("{y:04}-{m:02}-{d:02}"))
 }
 
-/// Go's `plain.SerialDate`: a spreadsheet's day number, 1954 to 2119.
+/// A spreadsheet's day number, 1954 to 2119.
 pub fn serial_date(v: &str) -> Option<String> {
     let b = v.as_bytes();
     if b.len() < 5 || !(b'1'..=b'9').contains(&b[0]) {
@@ -472,7 +471,7 @@ pub fn serial_date(v: &str) -> Option<String> {
     Some(gotime::from_unix(t.unix() + secs, 0).date_time())
 }
 
-/// Go's `plain.UnixDate`: seconds or milliseconds since 1970, from 2001.
+/// Seconds or milliseconds since 1970, from 2001.
 pub fn unix_date(v: &str) -> Option<String> {
     let b = v.as_bytes();
     if b.len() < 10 || !(b'1'..=b'9').contains(&b[0]) {
@@ -497,7 +496,7 @@ mod tests {
 
     /// testdata/tables.json holds the Go code's own answers.
     #[test]
-    fn dates_read_as_go_reads_them() {
+    fn dates_read() {
         let all: serde_json::Value =
             serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let styles = [

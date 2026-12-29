@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `TemplateService`, answered as internal/api's templates.go and
-//! usertemplates.go answer it. `DraftTemplate` is in draft.rs, and the
-//! example data `GetTemplateExample` hands out is made in example.rs.
+//! `TemplateService`. `DraftTemplate` is in draft.rs, and the example data
+//! `GetTemplateExample` hands out is made in example.rs.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -23,7 +22,6 @@ use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::accounts::store as accounts;
 use crate::auth::{self, internal, Guard, Principal};
 use crate::db::Database;
-use crate::front::pass_to_go;
 use crate::text::go_quote;
 
 kakarot::grpc_service!(pub TemplateService = "mimir.v1.TemplateService");
@@ -69,8 +67,7 @@ impl Templates {
         svc
     }
 
-    /// One of the team's templates the caller may see, or "No such
-    /// template.". Go's `userTemplate`.
+    /// One of the team's templates the caller may see, or "No such template.".
     async fn seen(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<UserTemplate> {
         let missing = || Error::new(Code::NOT_FOUND, "No such template.");
         if !valid_id(id) {
@@ -82,7 +79,7 @@ impl Templates {
         }
     }
 
-    /// A template the caller may change. Go's `editableTemplate`.
+    /// A template the caller may change.
     async fn editable(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<UserTemplate> {
         if super::get(id).is_some() {
             return Err(Error::new(
@@ -135,8 +132,7 @@ impl Templates {
         })
     }
 
-    /// A catalog template's made-up example data. Go's
-    /// `GetTemplateExample`, with its `template` lookup.
+    /// A catalog template's made-up example data.
     async fn get_template_example(
         &self,
         ctx: Ctx,
@@ -148,12 +144,6 @@ impl Templates {
             return Err(invalid("Pick a template."));
         }
         if let Some(t) = super::get(&id) {
-            if !example::made_here(t) {
-                return Err(pass_to_go(
-                    &ctx,
-                    "Examples are made by the Go server on this machine.",
-                ));
-            }
             let ex = example::example(t);
             return Ok(pb::GetTemplateExampleResponse {
                 file_name: ex.file_name,
@@ -161,8 +151,8 @@ impl Templates {
                 data: ex.data,
             });
         }
-        // A team's template the caller sees has no example; any other id
-        // (or a database that fails) names no template, as in Go.
+        // A team's template the caller sees has no example; any other id (or a
+        // database that fails) names no template.
         if valid_id(&id) {
             if let Ok(db) = self.db().await {
                 if self.seen(&db, p, &id).await.is_ok() {
@@ -242,7 +232,7 @@ impl Templates {
     }
 }
 
-/// A team's template as the list shows it. Go's `teamTemplate.template`.
+/// A team's template as the list shows it.
 fn read(u: &UserTemplate) -> Template {
     let mut t = Template::from_json(&u.body);
     t.id = u.id.clone();
@@ -251,7 +241,7 @@ fn read(u: &UserTemplate) -> Template {
     t
 }
 
-/// Whether `p` may change or delete `u`. Go's `canEdit`.
+/// Whether `p` may change or delete `u`.
 fn can_edit(p: &Principal, u: &UserTemplate) -> bool {
     p.can(auth::MODELS_WRITE) && (u.created_by == p.user.id || p.can(auth::USERS_WRITE))
 }
@@ -266,8 +256,8 @@ fn name_taken(name: &str) -> Error {
     )
 }
 
-/// A template checked and filled in from what a person wrote, and whether
-/// it is private. Go's `templateFromInput`.
+/// A template checked and filled in from what a person wrote, and whether it
+/// is private.
 pub fn from_input(input: Option<&pb::TemplateInput>) -> Result<(Template, bool)> {
     let Some(input) = input else {
         return Err(invalid("Fill in the template."));
@@ -416,7 +406,7 @@ pub fn from_input(input: Option<&pb::TemplateInput>) -> Result<(Template, bool)>
     Ok((t, input.private))
 }
 
-/// The catalog's view of a template. Go's `templateProto`.
+/// The catalog's view of a template.
 pub fn template_proto(t: &Template) -> pb::Template {
     pb::Template {
         id: t.id.clone(),
@@ -462,7 +452,7 @@ pub fn template_proto(t: &Template) -> pb::Template {
     }
 }
 
-/// A team's template with who made it. Go's `teamTemplateProto`.
+/// A team's template with who made it.
 fn team_proto(p: &Principal, u: &UserTemplate, t: &Template, maker: &str) -> pb::Template {
     pb::Template {
         team: true,
@@ -481,16 +471,6 @@ pub fn paths(svc: &grpcx::Service<TemplateService>) -> Vec<String> {
         .into_iter()
         .map(|m| format!("/{}/{m}", TemplateService::NAME))
         .collect()
-}
-
-/// The methods served here for some requests only (see
-/// [`crate::front::Front::partly`]): none on amd64; elsewhere the Go
-/// server makes the examples (see [`example::made_here`]).
-pub fn partly() -> Vec<String> {
-    if cfg!(target_arch = "x86_64") {
-        return Vec::new();
-    }
-    vec![format!("/{}/GetTemplateExample", TemplateService::NAME)]
 }
 
 /// An endpoint calling `f` on the shared state.

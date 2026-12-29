@@ -4,11 +4,8 @@
 .serena
 .mcp.json
 graphify-out
-.storm-bootstrap-*
 bin
 data
 web/node_modules
 web/dist
-*.test
-coverage.out
 rust/target

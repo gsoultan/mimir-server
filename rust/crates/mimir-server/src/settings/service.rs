@@ -8,54 +8,70 @@
 //! internal/api's settings.go, companydaysoff.go and access.go answer
 //! them, and `SignInService` (see [`super::signin`]).
 //!
-//! Served: `UpdateAlerts`, `UpdateRetention`, `GetCompanyDaysOff`,
-//! `UpdateCompanyDaysOff`, `GetSetupState`, `CheckDatabase` and, once the
-//! server has its owner, `Setup`. The rest of `SettingsService` stays
-//! with the Go server, which keeps what it reads in its memory or reads
-//! what the query builder can't say; docs/rust-port.md says call by call.
+//! Here: `UpdateAlerts`, `SendTestAlert`, `UpdateRetention`, `GetCompanyDaysOff`,
+//! `UpdateCompanyDaysOff`, `GetSetupState`, `CheckDatabase` and `Setup`. The rest of `SettingsService` is beside
+//! what it is about: the update calls in [`super::updates`], `GetAbout` in
+//! [`super::about`], `GetDatabaseInfo` in [`super::database`], `GetSettings`
+//! and `UpdateTraining` in [`crate::training::settings`], `UpdateLimits` and
+//! `GetUsage` in [`crate::usage::service`], `UpdateSecurity` in
+//! [`crate::accounts::service`].
 
 use std::rc::Rc;
+use std::sync::Arc;
 
-use kakarot::grpcx::{self, Named};
+use kakarot::grpcx;
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use super::about::{self, WorkerVersions};
+use super::company::{self, Unread};
 use super::daysoff::{self, DayOff};
+use super::updates::{self, Upkeep};
 use super::{
     store, CompanyDaysOff, Email, Retention, Telegram, DAYS_OFF_NONE, DAYS_OFF_QUERY,
     DAYS_OFF_UPLOAD, DEFAULT_RETENTION, KEY_COMPANY_DAYS_OFF, KEY_EMAIL, KEY_RETENTION,
     KEY_TELEGRAM,
 };
-use crate::accounts::service::{plain_address, AuthService, Recorder, Services, SettingsService};
+use crate::accounts::service::{Accounts, Recorder, Services};
+use crate::alerts::{self, Notifier};
 use crate::auth::{self, internal, Guard, Principal, SETTINGS_MANAGE};
 use crate::connections::service::Connections;
-use crate::connections::store as saved;
-use crate::connections::{conns, fetch, own, source};
-use crate::csv;
 use crate::db::Database;
-use crate::front::pass_to_go;
+use crate::mailaddr;
 use crate::secret::SecretBox;
+use crate::sso::client::Client;
+use crate::start::owner::{self, Opening};
 use crate::text::go_quote;
 
 /// The most a file of the company's days off may hold.
 const MAX_DAYS_OFF_FILE: usize = 512 << 10;
 
-/// How long a query for the days off may take: Go's `dbsource.Timeout`.
-const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// How long a test alert may take.
+const TEST_ALERT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// What the settings calls read from.
 #[derive(Clone)]
 pub struct Settings {
     pub(super) db: Database,
-    pub(super) record: Recorder,
+    pub(crate) record: Recorder,
     pub(super) secrets: Option<SecretBox>,
     /// The saved connections, for the company's days off read by a query.
     conns: Connections,
+    /// What makes the first owner.
+    first: Option<(Accounts, Opening)>,
+    /// The sign-in providers, as this core knows them.
+    pub(crate) sso: Client,
+    /// The server's own updates.
+    pub(super) upkeep: Option<Arc<Upkeep>>,
+    /// The connected workers' versions, for `GetAbout`.
+    workers: Option<WorkerVersions>,
+    /// Sends the test alerts, as real ones are sent.
+    pub(super) notifier: Notifier,
 }
 
 impl Settings {
-    /// `data` is the Go server's data directory (`-data`).
+    /// `data` is the data folder (`-data`).
     pub fn new(
         db: Database,
         record: Recorder,
@@ -63,15 +79,44 @@ impl Settings {
         data: String,
     ) -> Settings {
         let conns = Connections::new(db.clone(), record.clone(), secrets.clone(), data);
+        let notifier = Notifier::new(db.clone(), secrets.clone());
         Settings {
             db,
             record,
             secrets,
             conns,
+            first: None,
+            sso: Client::new(),
+            notifier,
+            upkeep: None,
+            workers: None,
         }
     }
 
-    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
+    /// The same calls and those about the server's own updates and what it
+    /// is built on.
+    pub fn upkeep(self, upkeep: Option<Arc<Upkeep>>) -> Settings {
+        Settings { upkeep, ..self }
+    }
+
+    /// Who knows the connected workers' versions.
+    pub fn worker_versions(self, workers: WorkerVersions) -> Settings {
+        Settings {
+            workers: Some(workers),
+            ..self
+        }
+    }
+
+    /// The same calls and the one that makes the first owner, for whoever
+    /// knows the token `opening` holds.
+    pub fn first_owner(self, accounts: Accounts, opening: Opening) -> Settings {
+        Settings {
+            first: Some((accounts, opening)),
+            ..self
+        }
+    }
+
+    pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -89,6 +134,7 @@ impl Settings {
         auth.unary("Setup", endpoint(&s, Settings::setup));
         let settings = &accounts.settings;
         settings.unary("UpdateAlerts", endpoint(&s, Settings::update_alerts));
+        settings.unary("SendTestAlert", endpoint(&s, Settings::send_test_alert));
         settings.unary("UpdateRetention", endpoint(&s, Settings::update_retention));
         settings.unary(
             "GetCompanyDaysOff",
@@ -98,30 +144,19 @@ impl Settings {
             "UpdateCompanyDaysOff",
             endpoint(&s, Settings::update_company_days_off),
         );
+        if let Some(upkeep) = &self.upkeep {
+            updates::serve(&s, upkeep, settings);
+            about::serve(&s, self.workers.clone(), settings);
+        }
         super::signin::service(&s, guard)
     }
 
     async fn load_alerts(&self, db: &AsyncPgDb) -> Result<(Email, Telegram)> {
-        let secrets = self.secrets.as_ref();
-        let e = store::get(db, secrets, KEY_EMAIL).await?;
-        let e = if e.is_empty() {
-            Email::default()
-        } else {
-            Email::from_json(&parse(&e)?).map_err(|e| internal("email setting", e))?
-        };
-        let t = store::get(db, secrets, KEY_TELEGRAM).await?;
-        let t = if t.is_empty() {
-            Telegram::default()
-        } else {
-            Telegram::from_json(&parse(&t)?).map_err(|e| internal("telegram setting", e))?
-        };
-        Ok((e, t))
+        alerts::load(db, self.secrets.as_ref()).await
     }
 
     /// Go's `UpdateAlerts`: both channels checked and stored, an empty
-    /// password or bot token keeping the stored one. An address only
-    /// net/mail's full parser can judge (a name, quotes, comments) is
-    /// passed to the Go server.
+    /// password or bot token keeping the stored one.
     async fn update_alerts(
         &self,
         ctx: Ctx,
@@ -148,17 +183,11 @@ impl Settings {
             if to.is_empty() {
                 continue;
             }
-            if !to.contains('@') {
+            if mailaddr::address(to).is_none() {
                 return Err(invalid(&format!(
                     "{} doesn't look like an email address.",
                     go_quote(to)
                 )));
-            }
-            if !plain_address(to) {
-                return Err(pass_to_go(
-                    &ctx,
-                    "An address with a name, quotes or comments is read by the Go server.",
-                ));
             }
             e.to.get_or_insert_with(Vec::new).push(to.to_owned());
         }
@@ -206,7 +235,42 @@ impl Settings {
         })
     }
 
-    async fn load_retention(&self, db: &AsyncPgDb) -> Result<Retention> {
+    /// Go's `SendTestAlert`: one message through the channel picked, by the
+    /// settings as they are kept, even when alerts are off.
+    async fn send_test_alert(
+        &self,
+        ctx: Ctx,
+        req: pb::SendTestAlertRequest,
+    ) -> Result<pb::SendTestAlertResponse> {
+        let p = caller(&ctx)?;
+        let db = self.db().await?;
+        let (e, t) = self.load_alerts(&db).await?;
+        drop(db);
+        let subject = "Test alert from mimir";
+        let body = format!(
+            "This is a test, sent by {}. If you can read it, alerts work.",
+            p.user.email
+        );
+        let sent = match req.channel.as_str() {
+            "email" => {
+                kinetio::time::timeout(TEST_ALERT, alerts::send_email(&e, subject, &body)).await
+            }
+            "telegram" => {
+                let text = format!("{subject}\n\n{body}");
+                kinetio::time::timeout(TEST_ALERT, self.notifier.send_telegram(&t, &text)).await
+            }
+            _ => return Err(invalid("Pick email or telegram.")),
+        };
+        match sent.unwrap_or_else(|_| Err("context deadline exceeded".to_owned())) {
+            Ok(()) => Ok(pb::SendTestAlertResponse::default()),
+            Err(e) => Err(Error::new(
+                Code::UNAVAILABLE,
+                format!("Couldn't send it: {e}"),
+            )),
+        }
+    }
+
+    pub(crate) async fn load_retention(&self, db: &AsyncPgDb) -> Result<Retention> {
         let raw = store::get(db, None, KEY_RETENTION).await?;
         if raw.is_empty() {
             return Ok(DEFAULT_RETENTION);
@@ -234,19 +298,12 @@ impl Settings {
         })
     }
 
-    /// Go's `GetSetupState`. A server with no database yet is the Go
-    /// server's first-run setup's to answer.
+    /// Go's `GetSetupState`.
     async fn get_setup_state(
         &self,
-        ctx: Ctx,
+        _ctx: Ctx,
         _req: pb::GetSetupStateRequest,
     ) -> Result<pb::GetSetupStateResponse> {
-        if !self.db.configured() {
-            return Err(pass_to_go(
-                &ctx,
-                "A server without a database is set up by the Go server.",
-            ));
-        }
         let db = self.db().await?;
         let n = store::count_users(&db).await?;
         let mut res = pb::GetSetupStateResponse {
@@ -262,32 +319,18 @@ impl Settings {
     /// Go's `CheckDatabase`, which is for a server that has no database yet.
     async fn check_database(
         &self,
-        ctx: Ctx,
+        _ctx: Ctx,
         _req: pb::CheckDatabaseRequest,
     ) -> Result<pb::CheckDatabaseResponse> {
-        if !self.db.configured() {
-            return Err(pass_to_go(
-                &ctx,
-                "A server without a database is set up by the Go server.",
-            ));
-        }
         Err(Error::new(
             auth::failed_precondition(),
             "This server already has its database.",
         ))
     }
 
-    /// Go's `Setup` for a server that already has its owner. Making the
-    /// first owner needs the one-time setup token, which only the Go
-    /// server knows (it made it at start and keeps it in memory), so that
-    /// is passed to it.
-    async fn setup(&self, ctx: Ctx, _req: pb::SetupRequest) -> Result<pb::SetupResponse> {
-        if !self.db.configured() {
-            return Err(pass_to_go(
-                &ctx,
-                "A server without a database is set up by the Go server.",
-            ));
-        }
+    /// Go's `Setup`. Making the first owner needs the one-time setup token,
+    /// which this server made at its start and keeps in memory.
+    async fn setup(&self, ctx: Ctx, req: pb::SetupRequest) -> Result<pb::SetupResponse> {
         let db = self.db().await?;
         if store::count_users(&db).await? > 0 {
             return Err(Error::new(
@@ -295,91 +338,19 @@ impl Settings {
                 "This server is already set up. Sign in instead.",
             ));
         }
-        Err(pass_to_go(
-            &ctx,
-            "The first owner is made by the Go server, which holds the setup token.",
-        ))
-    }
-
-    async fn load_company_days_off(&self, db: &AsyncPgDb) -> Result<CompanyDaysOff> {
-        let raw = store::get(db, None, KEY_COMPANY_DAYS_OFF).await?;
-        if raw.is_empty() {
-            return Ok(CompanyDaysOff::default());
+        drop(db);
+        match &self.first {
+            Some((accounts, opening)) => owner::make(accounts, opening, &ctx, req).await,
+            None => Err(internal("setup", "nothing here makes the first owner")),
         }
-        CompanyDaysOff::from_json(&parse(&raw)?).map_err(|e| internal("days off setting", e))
     }
 
-    /// Go's `readCompanyDaysOff`: the days off now, or why, for people,
-    /// they can't be read. A query on a database dbio's drivers don't
-    /// read is passed to the Go server.
-    async fn read_company_days_off(
-        &self,
-        ctx: &Ctx,
-        c: &CompanyDaysOff,
-    ) -> Result<(Vec<DayOff>, String)> {
-        let b = match c.source.as_str() {
-            DAYS_OFF_UPLOAD => c.csv.clone().into_bytes(),
-            DAYS_OFF_QUERY => {
-                let gone = || {
-                    (
-                        Vec::new(),
-                        "The connection the company's days off are read through is gone. Pick another one in Settings."
-                            .to_owned(),
-                    )
-                };
-                let db = self.db().await?;
-                let secrets = self.secrets.as_ref().ok_or_else(|| {
-                    internal("connections", "no secret key yet: the Go server makes it")
-                })?;
-                let conn = match saved::get(&db, secrets, &c.connection_id).await? {
-                    Some(conn) if conns::is_database(&conn.kind) => conn,
-                    _ => return Ok(gone()),
-                };
-                drop(db);
-                let (driver, dsn) = conns::source(&conn.kind, &conn.settings, &conn.secret);
-                if driver != "postgres" && driver != "mysql" {
-                    return Err(pass_to_go(
-                        ctx,
-                        "Reading this kind of database isn't served here yet.",
-                    ));
-                }
-                let ours = self.db.url().and_then(own::OwnDatabase::new);
-                let r = fetch::run(
-                    &driver,
-                    &dsn,
-                    ours.as_ref(),
-                    &c.query,
-                    daysoff::MAX_DAYS_OFF,
-                    2,
-                    FETCH_TIMEOUT,
-                )
-                .await;
-                match r {
-                    Ok(r) => csv::write_all(&r.columns, &r.rows).into_bytes(),
-                    Err(source::Failure::Bad(msg)) => {
-                        return Ok((
-                            Vec::new(),
-                            format!("The company's days off query didn't give rows: {msg}"),
-                        ))
-                    }
-                    Err(source::Failure::TimedOut) => return Ok((
-                        Vec::new(),
-                        "The company's days off query didn't give rows: context deadline exceeded"
-                            .to_owned(),
-                    )),
-                    Err(source::Failure::NotHere(why)) => {
-                        return Err(pass_to_go(
-                            ctx,
-                            &format!("Reading this database isn't served here yet ({why})."),
-                        ))
-                    }
-                }
-            }
-            _ => return Ok((Vec::new(), String::new())),
-        };
-        match daysoff::read(&b) {
+    /// The company's days off now, or why they can't be read.
+    async fn read_company_days_off(&self, c: &CompanyDaysOff) -> Result<(Vec<DayOff>, String)> {
+        match company::read(&self.db, self.secrets.as_ref(), c).await {
             Ok(days) => Ok((days, String::new())),
-            Err(e) => Ok((Vec::new(), format!("The company's days off: {e}."))),
+            Err(Unread::Why(why)) => Ok((Vec::new(), why)),
+            Err(Unread::Failed(e)) => Err(e),
         }
     }
 
@@ -392,9 +363,9 @@ impl Settings {
     ) -> Result<pb::GetCompanyDaysOffResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
-        let mut c = self.load_company_days_off(&db).await?;
+        let mut c = company::load(&db).await?;
         drop(db);
-        let (days, problem) = self.read_company_days_off(&ctx, &c).await?;
+        let (days, problem) = self.read_company_days_off(&c).await?;
         if !p.can(SETTINGS_MANAGE) {
             c = CompanyDaysOff {
                 source: c.source,
@@ -433,15 +404,7 @@ impl Settings {
                         MAX_DAYS_OFF_FILE >> 10
                     )));
                 }
-                let Ok(csv) = String::from_utf8(input.csv) else {
-                    // Go answers with the bytes as sent but keeps them with
-                    // U+FFFD in their place; it is left to Go to say so.
-                    return Err(pass_to_go(
-                        &ctx,
-                        "A file of days off that isn't UTF-8 is read by the Go server.",
-                    ));
-                };
-                c.csv = csv;
+                c.csv = readable(&input.csv);
             }
             DAYS_OFF_QUERY => {
                 c.connection_id = input.connection_id.trim().to_owned();
@@ -453,7 +416,7 @@ impl Settings {
             }
             _ => return Err(invalid("Take the days off from a file, a query, or none.")),
         }
-        let (days, problem) = self.read_company_days_off(&ctx, &c).await?;
+        let (days, problem) = self.read_company_days_off(&c).await?;
         if !problem.is_empty() {
             return Err(invalid(&problem));
         }
@@ -479,15 +442,26 @@ impl Settings {
     }
 }
 
+/// A file as it is kept: each byte that isn't UTF-8 is U+FFFD, as Go's
+/// encoding/json writes them.
+fn readable(file: &[u8]) -> String {
+    let mut text = String::with_capacity(file.len());
+    for chunk in file.utf8_chunks() {
+        text.push_str(chunk.valid());
+        text.extend(chunk.invalid().iter().map(|_| char::REPLACEMENT_CHARACTER));
+    }
+    text
+}
+
 fn parse(raw: &str) -> Result<serde_json::Value> {
     serde_json::from_str(raw).map_err(|e| internal("setting", e))
 }
 
-pub(super) fn caller(ctx: &Ctx) -> Result<&Principal> {
+pub(crate) fn caller(ctx: &Ctx) -> Result<&Principal> {
     auth::principal(ctx).ok_or_else(|| Error::new(Code::UNAUTHORIZED, "Sign in to continue."))
 }
 
-pub(super) fn invalid(msg: &str) -> Error {
+pub(crate) fn invalid(msg: &str) -> Error {
     Error::new(Code::INVALID, msg.to_owned())
 }
 
@@ -499,7 +473,7 @@ pub(super) fn on_off(b: bool) -> &'static str {
     }
 }
 
-fn email_proto(e: &Email) -> pb::EmailAlerts {
+pub(crate) fn email_proto(e: &Email) -> pb::EmailAlerts {
     pb::EmailAlerts {
         enabled: e.enabled,
         host: e.host.clone(),
@@ -512,7 +486,7 @@ fn email_proto(e: &Email) -> pb::EmailAlerts {
     }
 }
 
-fn telegram_proto(t: &Telegram) -> pb::TelegramAlerts {
+pub(crate) fn telegram_proto(t: &Telegram) -> pb::TelegramAlerts {
     pb::TelegramAlerts {
         enabled: t.enabled,
         bot_token: String::new(),
@@ -521,7 +495,7 @@ fn telegram_proto(t: &Telegram) -> pb::TelegramAlerts {
     }
 }
 
-fn retention_proto(r: Retention) -> pb::Retention {
+pub(crate) fn retention_proto(r: Retention) -> pb::Retention {
     pb::Retention {
         audit_days: r.audit_days as i32,
         delivery_days: r.delivery_days as i32,
@@ -548,20 +522,6 @@ fn day_off_proto(d: &DayOff) -> pb::DayOff {
         salesperson_id: d.salesperson.clone(),
         name: d.name.clone(),
     }
-}
-
-/// The paths of the `AuthService` and `SettingsService` methods served
-/// here for some requests only (see [`crate::front::Front::partly`]).
-pub fn partly() -> Vec<String> {
-    let auth = ["GetSetupState", "CheckDatabase", "Setup"]
-        .iter()
-        .map(|m| format!("/{}/{m}", AuthService::NAME));
-    let settings = ["UpdateAlerts", "GetCompanyDaysOff", "UpdateCompanyDaysOff"]
-        .iter()
-        .map(|m| format!("/{}/{m}", SettingsService::NAME));
-    auth.chain(settings)
-        .chain(super::signin::partly())
-        .collect()
 }
 
 pub(super) fn endpoint<Req, Resp, F>(s: &Rc<Settings>, f: F) -> Endpoint<Req, Resp>

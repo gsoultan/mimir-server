@@ -15,8 +15,8 @@ use crate::learner::Learner;
 use crate::registry::Architecture;
 use crate::tensors::{Tensors, LAYERS};
 
-/// What a model reads and answers (Go's `arch.Spec`): built in for some
-/// kinds, and else from the dataset it learns from.
+/// What a model reads and answers: built in for some kinds, and else from the
+/// dataset it learns from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Spec {
     /// The shape of one question's numbers.
@@ -77,7 +77,7 @@ pub fn questions(width: usize, rows: &[f32]) -> Result<usize> {
     Ok(rows.len() / width)
 }
 
-/// Opens a saved model of kind a (Go's `runtime.Build`).
+/// Opens a saved model of kind a.
 pub fn open(a: &Architecture, spec: &Spec, file: &[u8]) -> Result<Arc<dyn Module>> {
     build(a, spec, &Tensors::read(file)?).map_err(Error::of_weights)
 }

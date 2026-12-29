@@ -4,62 +4,67 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! SolutionService's reading, deleting, looking up and pinning, as
-//! internal/api's solutionsbuilt.go, solutionfiles.go, solutionlists.go and
-//! solutions.go answer them. Checking, trying, making, changing, running,
-//! cancelling and answering stay with the Go server, which plans and runs
-//! the steps with its models.
+//! SolutionService's reading, deleting, looking up and pinning. Checking, trying, making, changing, running, cancelling and answering are in [`super::calls`] and [`super::making`].
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
 use super::lookup::{self, KeyAt};
+use super::sources::Origin;
 use super::steps;
 use super::store::{self, Deleted, Pin, Pinned, Solution};
 use crate::accounts::service::{timestamp, valid_id, Recorder};
+use crate::asking::Shelf;
 use crate::auth::{self, internal, Guard, Principal};
 use crate::connections::store as connections;
-use crate::datasets::archs::Trait;
+use crate::datasets::service::Datasets;
 use crate::datasets::store as datasets;
 use crate::db::Database;
 use crate::scorings::files::{self, Opts};
 use crate::scorings::models::{self, caller, endpoint, invalid, job_status};
 use crate::secret::SecretBox;
+use crate::visits::asking::Histories;
+use crate::visits::service::Visits;
 
 kakarot::grpc_service!(pub SolutionService = "mimir.v1.SolutionService");
 
-/// Go's `solutionSample`: how many result rows GetSolution gives.
+/// How many result rows GetSolution gives.
 const SAMPLE: usize = 100;
 
-/// Go's `maxLookupKeys`.
 const MAX_LOOKUP_KEYS: usize = 1000;
 
-/// Go's `maxListRows`: a kept list with more rows says nothing of itself.
+/// A kept list with more rows says nothing of itself.
 const MAX_LIST_ROWS: usize = 1_000_000;
 
 /// What the solution calls read from.
 #[derive(Clone)]
 pub struct Solutions {
     pub(super) db: Database,
-    pub(super) secrets: Option<SecretBox>,
-    /// The Go server's data directory: solutions/ is in it.
-    pub(super) data: String,
+    pub(crate) secrets: Option<SecretBox>,
+    /// The data folder: solutions/ is in it.
+    pub(crate) data: String,
     pub(super) record: Recorder,
+    /// The models its questions ask.
+    pub(super) shelf: Shelf,
+    /// The models from a history its questions ask, made ready.
+    pub(super) histories: Arc<Histories>,
 }
 
-fn no_solution() -> Error {
+pub(super) fn no_solution() -> Error {
     Error::new(Code::NOT_FOUND, "No such solution.")
 }
 
-fn no_run() -> Error {
+pub(crate) fn no_run() -> Error {
     Error::new(Code::NOT_FOUND, "No such run.")
 }
 
@@ -99,16 +104,40 @@ impl Solutions {
         secrets: Option<SecretBox>,
         data: String,
         record: Recorder,
+        shelf: Shelf,
+        histories: Arc<Histories>,
     ) -> Solutions {
         Solutions {
             db,
             secrets,
             data,
             record,
+            shelf,
+            histories,
         }
     }
 
-    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
+    /// The datasets and connections it reads rows from.
+    pub(super) fn sets(&self) -> Datasets {
+        Datasets::new(
+            self.db.clone(),
+            self.secrets.clone(),
+            self.data.clone(),
+            self.record.clone(),
+        )
+    }
+
+    /// The forecasts its questions ask.
+    pub(super) fn visits(&self) -> Visits {
+        Visits::new(
+            self.db.clone(),
+            self.secrets.clone(),
+            self.data.clone(),
+            self.record.clone(),
+        )
+    }
+
+    pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -130,9 +159,53 @@ impl Solutions {
         svc
     }
 
-    /// Go's `getSolution`: one the caller's team owns; others read as
-    /// missing.
-    pub(super) async fn owned(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<Solution> {
+    /// A solution for a reply, with its newest run and its newest result
+    /// when they are known.
+    pub(super) async fn reply(
+        &self,
+        db: &AsyncPgDb,
+        sol: &Solution,
+        latest: Option<&tables::SolutionRun>,
+        result: Option<&tables::SolutionRun>,
+    ) -> pb::Solution {
+        let mut names = Names::new(db).await;
+        self.proto(db, &mut names, sol, latest, result).await
+    }
+
+    /// Sets where `row`'s rows are read from, the connection's secret sealed
+    /// for it.
+    pub(super) fn read_from(&self, row: &mut tables::Solution, from: Origin) -> Result<()> {
+        (row.dataset_id, row.connection_id) = (String::new(), String::new());
+        (row.driver, row.dsn, row.source_query) = (String::new(), String::new(), String::new());
+        match from {
+            Origin::Dataset(d) => row.dataset_id = d.id,
+            Origin::Query {
+                conn,
+                connection_id,
+                query,
+            } => {
+                let broken = |e: String| internal("seal solution dsn", e);
+                let secrets = self.secrets.as_ref();
+                let secrets = secrets.ok_or_else(|| broken("no secret key".into()))?;
+                row.dsn = secrets
+                    .seal(conn.dsn.trim(), &store::sealed_for(&row.id))
+                    .map_err(|e| broken(e.to_string()))?;
+                row.driver = conn.driver;
+                row.connection_id = connection_id;
+                row.source_query = query;
+            }
+            Origin::Upload | Origin::Kept => {}
+        }
+        Ok(())
+    }
+
+    /// A row with its connection's secret opened.
+    pub(super) fn opened(&self, row: tables::Solution) -> Result<Solution> {
+        store::of(self.secrets.as_ref(), row)
+    }
+
+    /// One the caller's team owns; others read as missing.
+    pub(crate) async fn owned(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<Solution> {
         if !valid_id(id) {
             return Err(no_solution());
         }
@@ -142,7 +215,6 @@ impl Solutions {
         }
     }
 
-    /// Go's `ListSolutions`.
     async fn list(
         &self,
         ctx: Ctx,
@@ -168,7 +240,7 @@ impl Solutions {
         let p = caller(&ctx)?;
         let db = self.db().await?;
         let sol = self.owned(&db, p, &req.id).await?;
-        // The newest run before the newest result, as Go reads them.
+        // The newest run before the newest result.
         let latest = store::latest_run(&db, &sol.row.id).await.ok().flatten();
         let result = store::latest_result(&db, &sol.row.id).await.ok().flatten();
         let mut names = Names::new(&db).await;
@@ -191,7 +263,6 @@ impl Solutions {
         Ok(res)
     }
 
-    /// Go's `ListSolutionRuns`.
     async fn runs(
         &self,
         ctx: Ctx,
@@ -206,29 +277,40 @@ impl Solutions {
         })
     }
 
-    /// Go's `GetSolutionRun`: a run of a solution the caller's team owns.
+    /// A run of a solution the caller's team owns.
     async fn get_run(
         &self,
         ctx: Ctx,
         req: pb::GetSolutionRunRequest,
     ) -> Result<pb::GetSolutionRunResponse> {
         let p = caller(&ctx)?;
-        if !valid_id(&req.id) {
-            return Err(no_run());
-        }
         let db = self.db().await?;
-        let Some(run) = store::run(&db, &req.id).await? else {
-            return Err(no_run());
-        };
-        self.owned(&db, p, &run.solution_id)
-            .await
-            .map_err(|_| no_run())?;
+        let (_, run) = self.owned_run(&db, p, &req.id).await?;
         Ok(pb::GetSolutionRunResponse {
             run: Some(run_proto(&run)),
         })
     }
 
-    /// Go's `DeleteSolution`.
+    /// A run and its solution, when the caller's team owns it.
+    pub(crate) async fn owned_run(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        id: &str,
+    ) -> Result<(Solution, tables::SolutionRun)> {
+        if !valid_id(id) {
+            return Err(no_run());
+        }
+        let Some(run) = store::run(db, id).await? else {
+            return Err(no_run());
+        };
+        let sol = self
+            .owned(db, p, &run.solution_id)
+            .await
+            .map_err(|_| no_run())?;
+        Ok((sol, run))
+    }
+
     async fn delete(
         &self,
         ctx: Ctx,
@@ -253,7 +335,7 @@ impl Solutions {
         Ok(pb::DeleteSolutionResponse::default())
     }
 
-    /// Go's `LookupSolution`: rows of the newest result by id.
+    /// Rows of the newest result by id.
     async fn lookup(
         &self,
         ctx: Ctx,
@@ -262,51 +344,42 @@ impl Solutions {
         let p = caller(&ctx)?;
         let db = self.db().await?;
         let sol = self.owned(&db, p, &req.id).await?;
-        if req.keys.is_empty() {
+        self.lookup_keys(&db, &sol, req.keys)
+            .await
+            .map(|(_, res)| res)
+    }
+
+    /// `keys` in the solution's newest result, and the run it is of.
+    pub(crate) async fn lookup_keys(
+        &self,
+        db: &AsyncPgDb,
+        sol: &Solution,
+        keys: Vec<String>,
+    ) -> Result<(tables::SolutionRun, pb::LookupSolutionResponse)> {
+        if keys.is_empty() {
             return Err(invalid("Give at least one id."));
         }
-        if req.keys.len() > MAX_LOOKUP_KEYS {
+        if keys.len() > MAX_LOOKUP_KEYS {
             return Err(invalid(format!(
                 "Look up to {MAX_LOOKUP_KEYS} ids at once."
             )));
         }
-        let Some(run) = store::latest_result(&db, &sol.row.id).await? else {
+        let Some(run) = store::latest_result(db, &sol.row.id).await? else {
             return Err(Error::new(
                 auth::failed_precondition(),
                 "This solution has no results yet.",
             ));
         };
         let picked = steps::s(&sol.steps()["result"], "key");
-        let mut index = Index::open(&self.data, &run, &picked).map_err(lookup_failed)?;
-        let mut res = pb::LookupSolutionResponse {
-            columns: run.columns.clone(),
-            run: Some(run_proto(&run)),
-            ..pb::LookupSolutionResponse::default()
-        };
-        for k in &req.keys {
-            let k = k.trim();
-            let rows = index.rows(k).map_err(lookup_failed)?;
-            if rows.is_empty() {
-                res.missing.push(k.to_owned());
-                continue;
-            }
-            let mut found = pb::SolutionLookup {
-                key: k.to_owned(),
-                ..pb::SolutionLookup::default()
-            };
-            for row in rows {
-                let mut fields = HashMap::new();
-                for (i, c) in run.columns.iter().enumerate() {
-                    fields.insert(c.clone(), lookup::cell(&row, i));
-                }
-                found.rows.push(pb::SolutionInput { fields });
-            }
-            res.found.push(found);
-        }
-        Ok(res)
+        // The files can be large, so they are read off the serving core.
+        let data = self.data.clone();
+        crate::files::aside(move || {
+            let res = find_keys(&data, &run, &picked, &keys).map_err(lookup_failed)?;
+            Ok((run, res))
+        })
+        .await
     }
 
-    /// Go's `ListSolutionPins`.
     async fn list_pins(
         &self,
         ctx: Ctx,
@@ -321,7 +394,7 @@ impl Solutions {
         })
     }
 
-    /// Go's `PinSolution`: pins gone since are dropped first.
+    /// Pins gone since are dropped first.
     async fn pin(&self, ctx: Ctx, req: pb::PinSolutionRequest) -> Result<pb::PinSolutionResponse> {
         let p = caller(&ctx)?;
         let Some(want) = req.pin.filter(|w| valid_pin_kind(&w.kind)) else {
@@ -356,7 +429,6 @@ impl Solutions {
         })
     }
 
-    /// Go's `UnpinSolution`.
     async fn unpin(
         &self,
         ctx: Ctx,
@@ -390,8 +462,8 @@ impl Solutions {
         }
     }
 
-    /// Go's `livePins`: pins whose solution is gone, and the rest. A pin
-    /// that can't be checked for another reason stays.
+    /// Pins whose solution is gone, and the rest. A pin that can't be checked
+    /// for another reason stays.
     async fn live(&self, db: &AsyncPgDb, p: &Principal, pins: Vec<Pin>) -> (Vec<Pin>, Vec<Pin>) {
         let (mut live, mut gone) = (Vec::new(), Vec::new());
         for pin in pins {
@@ -403,7 +475,6 @@ impl Solutions {
         (live, gone)
     }
 
-    /// Go's `getVisitForecast`.
     async fn forecast(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<()> {
         if !valid_id(id) {
             return Err(no_forecast());
@@ -427,8 +498,8 @@ impl Solutions {
         Ok(())
     }
 
-    /// Go's `getVisitPlan`: also hidden when its model is one the caller
-    /// can't reach, though not when the model is gone.
+    /// Also hidden when its model is one the caller can't reach, though not
+    /// when the model is gone.
     async fn plan(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<()> {
         if !valid_id(id) {
             return Err(no_plan());
@@ -461,9 +532,8 @@ impl Solutions {
         Ok(())
     }
 
-    /// Go's `solutionProto`: a solution with its newest run and result,
-    /// where its rows and lists come from in words, and what answers each
-    /// question by name.
+    /// A solution with its newest run and result, where its rows and lists
+    /// come from in words, and what answers each question by name.
     async fn proto(
         &self,
         db: &AsyncPgDb,
@@ -555,8 +625,7 @@ impl Solutions {
         }
     }
 
-    /// A forecast's name when it is in `team` and reads. Go's
-    /// `GetVisitForecast` for a question.
+    /// A forecast's name when it is in `team` and reads.
     async fn forecast_name(&self, db: &AsyncPgDb, id: &str, team: &str) -> Option<String> {
         let fc = tables::VisitForecast::query()
             .filter(tables::VisitForecast::ID.eq(id.to_owned()))
@@ -572,8 +641,8 @@ impl Solutions {
         (team_of(&fc.team_id) == team).then_some(fc.name)
     }
 
-    /// Go's `listsProto`: each list with where it comes from in words, and
-    /// a kept upload's columns and rows.
+    /// Each list with where it comes from in words, and a kept upload's
+    /// columns and rows.
     async fn lists(&self, db: &AsyncPgDb, sol: &Solution) -> Vec<pb::SolutionList> {
         let mut out = Vec::new();
         for l in steps::arr(sol.steps(), "lists") {
@@ -639,7 +708,7 @@ impl Solutions {
 /// What a solution's proto reads once a call: the model types people
 /// described.
 struct Names {
-    customs: Vec<Trait>,
+    customs: Vec<Architecture>,
 }
 
 impl Names {
@@ -650,8 +719,7 @@ impl Names {
     }
 }
 
-/// Go's `getCollection`: one in the caller's team whose embedding model
-/// the caller reaches.
+/// One in the caller's team whose embedding model the caller reaches.
 async fn collection(db: &AsyncPgDb, p: &Principal, id: &str) -> Result<()> {
     if !valid_id(id) {
         return Err(no_collection());
@@ -670,8 +738,8 @@ async fn collection(db: &AsyncPgDb, p: &Principal, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Go's `readList` for what a kept list holds: its header, trimmed, and
-/// how many rows; none when it has no header or too many rows.
+/// For what a kept list holds: its header, trimmed, and how many rows; none
+/// when it has no header or too many rows.
 fn read_list(b: &[u8]) -> Option<(Vec<String>, usize)> {
     let mut r = crate::csv::Reader::new(b);
     r.lazy_quotes = true;
@@ -702,8 +770,7 @@ fn read_list(b: &[u8]) -> Option<(Vec<String>, usize)> {
     }
 }
 
-/// Go's `runProto`. Notes are the jsonb as PostgreSQL gives it, none when
-/// empty.
+/// Notes are the jsonb as PostgreSQL gives it, none when empty.
 pub fn run_proto(r: &tables::SolutionRun) -> pb::SolutionRun {
     let notes = match &r.notes {
         Value::Object(m) if m.is_empty() => String::new(),
@@ -737,6 +804,42 @@ fn pins_proto(pins: &[Pin]) -> Vec<pb::SolutionPin> {
             r#ref: p.r#ref.clone(),
         })
         .collect()
+}
+
+/// The rows of `run`'s result for each of `keys`.
+fn find_keys(
+    data: &str,
+    run: &tables::SolutionRun,
+    picked: &str,
+    keys: &[String],
+) -> std::io::Result<pb::LookupSolutionResponse> {
+    let mut index = Index::open(data, run, picked)?;
+    let mut res = pb::LookupSolutionResponse {
+        columns: run.columns.clone(),
+        run: Some(run_proto(run)),
+        ..pb::LookupSolutionResponse::default()
+    };
+    for k in keys {
+        let k = k.trim();
+        let rows = index.rows(k)?;
+        if rows.is_empty() {
+            res.missing.push(k.to_owned());
+            continue;
+        }
+        let mut found = pb::SolutionLookup {
+            key: k.to_owned(),
+            ..pb::SolutionLookup::default()
+        };
+        for row in rows {
+            let mut fields = HashMap::new();
+            for (i, c) in run.columns.iter().enumerate() {
+                fields.insert(c.clone(), lookup::cell(&row, i));
+            }
+            found.rows.push(pb::SolutionInput { fields });
+        }
+        res.found.push(found);
+    }
+    Ok(res)
 }
 
 /// A lookup's failure: a missing file is a result without ids.
@@ -778,7 +881,7 @@ impl Index {
         }
     }
 
-    /// Go's `lookup`: the rows with `key`.
+    /// The rows with `key`.
     fn rows(&mut self, key: &str) -> std::io::Result<Vec<Vec<String>>> {
         match self {
             Index::Keys { path, keys } => lookup::rows_at(path, keys, key),
@@ -808,12 +911,6 @@ impl Index {
 }
 
 /// The paths of the methods served, for the front.
-/// The calls answered here that pass some requests to the Go server:
-/// `CheckSolution` with rows, lists or steps only it reads.
-pub fn partly() -> Vec<String> {
-    vec![format!("/{}/CheckSolution", SolutionService::NAME)]
-}
-
 pub fn paths(svc: &grpcx::Service<SolutionService>) -> Vec<String> {
     svc.methods()
         .into_iter()
@@ -827,7 +924,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_kept_lists_as_go_does() {
+    fn reads_kept_lists() {
         let (h, n) = read_list("\u{feff} code , name\n1,a\n\n2,\"b\nc\"\n".as_bytes()).unwrap();
         assert_eq!(h, ["code", "name"]);
         assert_eq!(n, 2);

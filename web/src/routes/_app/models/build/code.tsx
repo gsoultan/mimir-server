@@ -13,7 +13,7 @@ import { allModelQueries, allWorkerQueries, listArchitectures, listWorkers, whoA
 import { AnchorLink, ButtonLink } from "../../../../components/links";
 import { Page } from "../../../../components/Page";
 import { goalOf } from "../../../../lib/goals";
-import { mainGo, setup, workerModule } from "../../../../lib/starter";
+import { mainRs, setup, workerKit } from "../../../../lib/starter";
 import { t } from "../../../../i18n";
 
 export const Route = createFileRoute("/_app/models/build/code")({
@@ -74,7 +74,7 @@ function CodeGuide() {
     input, output, items: output === "ranked" ? Number(items) || 10 : 0,
   });
 
-  const run = `MIMIR_WORKER_TOKEN=${token ?? t("<your worker token>")} go run .`;
+  const run = `MIMIR_WORKER_TOKEN=${token ?? t("<your worker token>")} cargo run --release`;
   const step = !saved ? 0 : running ? 4 : 3;
   const what = goal ? goal.example.toLowerCase().replace(/\?$/, "") : t("the question it was written for");
 
@@ -85,7 +85,7 @@ function CodeGuide() {
           ? <AnchorLink to="/models/build/$goal" params={{ goal: goal.id }} size="sm" c="teal.8" className="inline-flex items-center gap-1"><IconArrowLeft size={16} /> {goal.title}</AnchorLink>
           : <AnchorLink to="/models/build" size="sm" c="teal.8" className="inline-flex items-center gap-1"><IconArrowLeft size={16} />{" "}{t("Build a model")}</AnchorLink>}
       </div>
-      <Page title={t("Write your own model")} crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: t("Write your own") }]} intro={t("For anything mimir can't teach by itself. You write the model in Go; mimir serves it like any other.")}>
+      <Page title={t("Write your own model")} crumbs={[{ label: t("Build a model"), to: "/models/build" }, { label: t("Write your own") }]} intro={t("For anything mimir can't teach by itself. You write the model in Rust; mimir serves it like any other.")}>
         <SimpleGrid cols={{ base: 1, md: 3 }} spacing="lg">
           <Card withBorder radius="lg" padding="lg" className="md:col-span-2">
             <Stepper active={step} orientation="vertical" size="sm" iconSize={30}>
@@ -97,8 +97,8 @@ function CodeGuide() {
                   {save.error && <Alert color="red" icon={<IconAlertCircle />}>{message(save.error)}</Alert>}
                 </Stack>
               </Stepper.Step>
-              <Stepper.Step label={t("Get the starting project")} description={t("Go 1.27 or newer: go get {workerModule}", { workerModule })} />
-              <Stepper.Step label={t("Write the model")} description={t("Fill in Predict, and Train if you want to teach it here. The starting main.go is below.")} />
+              <Stepper.Step label={t("Get the starting project")} description={t("Rust 1.100 or newer, with the {workerKit} crate", { workerKit })} />
+              <Stepper.Step label={t("Write the model")} description={t("Fill in predict, and train if you want to teach it here. The starting src/main.rs is below.")} />
               <Stepper.Step label={t("Connect it")} description={running ? t("{name} connected", { name: running.name }) : t("Make a token, then run it from the project's folder.")}>
                 {!running && (
                   <Stack gap="sm" mt="md">
@@ -162,7 +162,7 @@ function CodeGuide() {
             <Card withBorder radius="lg" padding="lg">
               <Text fw={700} mb={4}>{t("Help")}</Text>
               <Stack gap={6}>
-                <Anchor size="sm" href="https://pkg.go.dev/github.com/gsoultan/mimir-server/worker" target="_blank">{t("Worker kit reference")}</Anchor>
+                <Anchor size="sm" href="https://github.com/gsoultan/mimir-server/blob/main/rust/crates/mimir-worker/src/lib.rs" target="_blank">{t("Worker kit reference")}</Anchor>
                 {(["recommend", "forecast", "odd_one", "find_in_photo"] as const).filter((g) => g !== goal?.id).map((g) => (
                   <AnchorLink key={g} size="sm" to="/models/build/$goal" params={{ goal: g }}>{t("Guide:")}{" "}{goalOf(g)!.title.toLowerCase()}</AnchorLink>
                 ))}
@@ -173,21 +173,21 @@ function CodeGuide() {
         {!running && (
           <Card withBorder radius="lg" padding="lg">
             <Group justify="space-between" mb="xs">
-              <Text fw={700}>{t("main.go, a starting point")}</Text>
-              <CopyButton value={mainGo(arch, location.origin, what)}>
+              <Text fw={700}>{t("src/main.rs, a starting point")}</Text>
+              <CopyButton value={mainRs(arch, location.origin, what)}>
                 {({ copied, copy }) => <Button variant="default" size="xs" onClick={copy} leftSection={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}>{copied ? t("Copied") : t("Copy")}</Button>}
               </CopyButton>
             </Group>
             <Tabs defaultValue="main">
               <Tabs.List>
-                <Tabs.Tab value="main">{t("main.go")}</Tabs.Tab>
+                <Tabs.Tab value="main">src/main.rs</Tabs.Tab>
                 <Tabs.Tab value="run">{t("Run it")}</Tabs.Tab>
               </Tabs.List>
-              <Tabs.Panel value="main" pt="sm"><Code block className="overflow-x-auto">{mainGo(arch, location.origin, what)}</Code></Tabs.Panel>
+              <Tabs.Panel value="main" pt="sm"><Code block className="overflow-x-auto">{mainRs(arch, location.origin, what)}</Code></Tabs.Panel>
               <Tabs.Panel value="run" pt="sm">
                 <Stack gap="xs">
-                  <Code block>{`${setup(arch)}\n# put main.go in the folder, then\n${run}`}</Code>
-                  <Text size="xs" c="dimmed">{t("The worker makes its own key the first time it connects, so only that machine can use the token. On a console that isn't served over https, set Insecure in worker.Config to join from another machine on a network you trust.")}</Text>
+                  <Code block>{`${setup(arch)}\n# put src/main.rs in the folder, then\n${run}`}</Code>
+                  <Text size="xs" c="dimmed">{t("The worker makes its own key the first time it connects, so only that machine can use the token. On a console that isn't served over https, add .with(|config| config.insecure = true) before .run() to join from another machine on a network you trust.")}</Text>
                 </Stack>
               </Tabs.Panel>
             </Tabs>

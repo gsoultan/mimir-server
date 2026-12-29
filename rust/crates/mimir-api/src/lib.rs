@@ -5,8 +5,8 @@
 // at the root of this repository.
 
 //! mimir-server's API: the messages and, for each service, the server trait
-//! and typed client, generated from proto/mimir/v1. The Rust server serves
-//! them over gRPC, gRPC-Web and Connect, as the Go server does.
+//! and typed client, generated from proto/mimir/v1. The server serves
+//! them over gRPC, gRPC-Web and Connect.
 
 #![allow(
     missing_docs,
@@ -22,8 +22,7 @@ kinetio_http::include_protos!();
 mod tests {
     use kinetio_http::protobuf::Message;
 
-    /// A message encodes and decodes to itself, so the generated code and
-    /// the Go server's agree on the wire.
+    /// A message encodes and decodes to itself.
     #[test]
     fn round_trip() -> Result<(), Box<dyn std::error::Error>> {
         let req = crate::mimir::v1::GetModelRequest { id: "m1".into() };

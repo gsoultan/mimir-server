@@ -4,10 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! VisitService on the Rust server, against rows written as the Go server
-//! writes them. Needs MIMIR_TEST_DATABASE_URL; without it each test says
-//! so and passes. docs/rust-port.md has the side-by-side check against the
-//! Go server.
+//! VisitService against rows. Needs
+//! MIMIR_TEST_DATABASE_URL; without it each test says so and passes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -235,7 +233,7 @@ fn audits(db: &PgDb, team: &str) -> Vec<(String, String, String)> {
 }
 
 #[test]
-fn plans_are_planned_listed_and_shown_as_go_shows_them() {
+fn plans_are_planned_listed_and_shown() {
     if url_of_test().is_empty() {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -531,7 +529,7 @@ fn plans_are_planned_listed_and_shown_as_go_shows_them() {
 }
 
 #[test]
-fn plan_repeats_and_deletes_are_kept_as_go_keeps_them() {
+fn plan_repeats_and_deletes_are_kept() {
     if url_of_test().is_empty() {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -653,13 +651,10 @@ fn plan_repeats_and_deletes_are_kept_as_go_keeps_them() {
     assert_eq!(b["plan"]["schedule"], Value::Null);
     assert_eq!(b["plan"]["nextRunTime"], Value::Null);
 
-    // A zone whose clocks this server doesn't read goes to the Go server.
+    // "Local" is the zone of the server itself.
     let (status, b) = repeat(&local.id, r#","schedule":{"atMinute":60}"#);
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        b["message"],
-        "A schedule in a time zone whose clocks change isn't served here yet."
-    );
+    assert_eq!(status, StatusCode::OK, "{b}");
+    assert_eq!(b["plan"]["schedule"], json!({"atMinute": 60}));
     // Every hour needs no zone.
     let (status, _) = repeat(&local.id, r#","repeatSeconds":3600"#);
     assert_eq!(status, StatusCode::OK);
@@ -686,6 +681,11 @@ fn plan_repeats_and_deletes_are_kept_as_go_keeps_them() {
                 "visit_plan.repeat".into(),
                 "From the database".into(),
                 "stopped".into()
+            ),
+            (
+                "visit_plan.repeat".into(),
+                "Local".into(),
+                "01:00 every day".into()
             ),
             (
                 "visit_plan.repeat".into(),
@@ -736,7 +736,7 @@ fn plan_repeats_and_deletes_are_kept_as_go_keeps_them() {
 }
 
 #[test]
-fn forecasts_are_settled_shown_and_deleted_as_go_does() {
+fn forecasts_are_settled_shown_and_deleted() {
     if url_of_test().is_empty() {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -872,8 +872,7 @@ fn forecasts_are_settled_shown_and_deleted_as_go_does() {
     let (_, b) = repeat(&db_fc.id, 0);
     assert_eq!(b["forecast"]["nextRunTime"], Value::Null);
 
-    // Deleting: one with models goes to the Go server, which also drops
-    // them; one without is deleted here, with its files.
+    // Deleting takes a forecast's models and files with it.
     let delete = |id_: &str| {
         let (status, body) = call(
             a,
@@ -884,13 +883,7 @@ fn forecasts_are_settled_shown_and_deleted_as_go_does() {
         (status, get(&body))
     };
     let (status, b) = delete(&taught.id);
-    assert_eq!(
-        (status, b["message"].as_str()),
-        (
-            StatusCode::BAD_REQUEST,
-            Some("Deleting a forecast with models isn't served here yet.")
-        )
-    );
+    assert_eq!(status, StatusCode::OK, "{b}");
     let dir = test_data().join("visit_forecasts");
     std::fs::create_dir_all(&dir).unwrap();
     for f in ["orders", "log-2"] {
@@ -923,6 +916,11 @@ fn forecasts_are_settled_shown_and_deleted_as_go_does() {
             ),
             (
                 "visit_forecast.deleted".into(),
+                "Taught".into(),
+                String::new()
+            ),
+            (
+                "visit_forecast.deleted".into(),
                 "From the database".into(),
                 String::new()
             ),
@@ -931,7 +929,7 @@ fn forecasts_are_settled_shown_and_deleted_as_go_does() {
 }
 
 #[test]
-fn examples_are_made_as_go_makes_them() {
+fn examples_are_made() {
     if url_of_test().is_empty() {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -949,7 +947,7 @@ fn examples_are_made_as_go_makes_them() {
 
     let (status, b) = ask("VisitService/GetVisitPlanExample", "{}");
     assert_eq!(status, StatusCode::OK, "{b}");
-    let (customers, people) = visits::example::visits("");
+    let (customers, people) = visits::example::visits("", &[]);
     assert_eq!(b["customersCsv"], b64(&customers));
     assert_eq!(b["salespeopleCsv"], b64(&people));
     assert_eq!(b["customersName"], "example-customers.csv");
@@ -962,16 +960,14 @@ fn examples_are_made_as_go_makes_them() {
     );
     assert_eq!(b["salespeople"].as_array().map(Vec::len), Some(4));
 
-    // An example for a model reads the model's columns, in Go.
-    let (status, b) = ask(
-        "VisitService/GetVisitPlanExample",
-        &format!(r#"{{"modelId":"{}"}}"#, id()),
-    );
+    // An example for a model has its columns, so the model must be there.
+    let (missing, body) = (id(), |id: &str| format!(r#"{{"modelId":"{id}"}}"#));
+    let (status, b) = ask("VisitService/GetVisitPlanExample", &body(&missing));
     assert_eq!(
         (status, b["message"].as_str()),
         (
-            StatusCode::BAD_REQUEST,
-            Some("An example for a model reads the model's columns, which isn't served here yet.")
+            StatusCode::NOT_FOUND,
+            Some(format!("No model with id \"{missing}\".").as_str())
         )
     );
 

@@ -6,11 +6,10 @@
 
 //! mimir-server's records in PostgreSQL, through stormbreaker.
 //!
-//! Each table here mirrors one in the Go server's `internal/store/tables`,
-//! column for column. Until the Rust server owns the schema, the Go server
-//! applies it: [`schema_plan`] only reports how the live database differs
-//! from these models, and a test checks that it does not.
+//! The models here are the schema: [`schema::bring_up`] makes a database
+//! match them. There are no migrations beside them.
 
+pub mod schema;
 mod tables;
 
 pub use tables::{
@@ -21,12 +20,10 @@ pub use tables::{
     UserTemplate, VisitForecast, VisitPlan, VisitPlanSalesperson, Webhook, Worker, WorkerSample,
 };
 
-use stormbreaker::driver::postgres::PgDb;
-use stormbreaker::migrate::{self, AutoOptions, Plan};
 use stormbreaker::schema::TableDef;
 use stormbreaker::Model;
 
-/// Every table of the Go server's store.
+/// Every table of the main database.
 pub fn tables() -> [&'static TableDef; 40] {
     [
         Team::TABLE,
@@ -70,15 +67,4 @@ pub fn tables() -> [&'static TableDef; 40] {
         Worker::TABLE,
         WorkerSample::TABLE,
     ]
-}
-
-/// How the live database differs from [`tables`]: the steps that would make
-/// it match, with tables the port does not know yet left alone. An empty
-/// plan means the Rust models and the Go server's schema agree.
-pub fn schema_plan(db: &PgDb) -> stormbreaker::Result<Plan> {
-    let opts = AutoOptions {
-        declared_only: true,
-        ..AutoOptions::default()
-    };
-    migrate::plan(db, &tables(), &opts)
 }

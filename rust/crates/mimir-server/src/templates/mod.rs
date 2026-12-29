@@ -4,19 +4,17 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Templates: internal/templates' catalog and the templates teams make
-//! (internal/api's usertemplates.go).
+//! Templates: internal/templates' catalog and the templates teams make.
 //!
-//! The catalog is the Go server's own `catalog.json`, read from its place
-//! in the Go tree until the switch, so the two servers list the same ones.
+//! The catalog is `catalog.json`, beside this file.
 
 mod draft;
 pub mod example;
-mod flate;
-mod jpeg;
+pub(crate) mod flate;
+pub mod jpeg;
 pub mod service;
 pub mod store;
-mod zip;
+pub mod zip;
 
 use std::sync::OnceLock;
 
@@ -63,7 +61,7 @@ pub struct Folder {
     pub count: i64,
 }
 
-/// A template, as Go's `templates.Template` holds it.
+/// A template.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Template {
     pub id: String,
@@ -163,7 +161,7 @@ impl Template {
         }
     }
 
-    /// Writes one as Go's `json.Marshal` does, for a team's template body.
+    /// Writes one, for a team's template body.
     pub fn to_json(&self) -> Value {
         let strs = |v: &[String]| v.iter().map(|x| Value::String(x.clone())).collect();
         let mut m = Map::new();
@@ -235,7 +233,7 @@ impl Template {
         }
     }
 
-    /// The model kind the template trains. Go's `Template.Architecture`.
+    /// The model kind the template trains.
     pub fn architecture(&self) -> &str {
         if !self.arch.is_empty() {
             &self.arch
@@ -252,7 +250,7 @@ impl Template {
         }
     }
 
-    /// A query that pulls the template's columns. Go's `Template.Query`.
+    /// A query that pulls the template's columns.
     pub fn query(&self) -> String {
         if self.columns.is_empty() || self.table.is_empty() {
             return String::new();
@@ -280,13 +278,12 @@ impl Template {
     }
 }
 
-/// Lower case letter by letter, as Go's `strings.ToLower`.
+/// Lower case letter by letter.
 fn lower(s: &str) -> String {
     s.chars().flat_map(char::to_lowercase).collect()
 }
 
 /// A name's letters and digits in lower case, for matching column names.
-/// Go's `templates.Key`.
 pub fn key(name: &str) -> String {
     name.chars()
         .filter(|c| c.is_alphabetic() || c.is_numeric())
@@ -299,10 +296,7 @@ struct Catalog {
     templates: Vec<Template>,
 }
 
-const CATALOG_JSON: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../internal/templates/catalog.json"
-));
+const CATALOG_JSON: &str = include_str!("catalog.json");
 
 fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();

@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The account repository: internal/store's access.go and teams.go reads
-//! and writes for the calls served here, on stormbreaker's async API.
+//! The account repository.
 
+use crate::log;
 use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
@@ -27,7 +27,7 @@ pub const SESSION_IDLE: Duration = Duration::days(7);
 /// each read a write.
 const TOUCH_EVERY: Duration = Duration::minutes(1);
 
-/// How many rows a list reads at most, as in Go.
+/// How many rows a list reads at most.
 const LIST_LIMIT: u64 = 1000;
 const GRANT_LIMIT: u64 = 100_000;
 
@@ -199,15 +199,15 @@ pub async fn lookup_session(
     };
     let t = Utc::now();
     if t >= row.expire_time || (!row.pending && t - row.last_seen > SESSION_IDLE) {
-        // Best effort, as in Go: the session is over either way.
+        // Best effort: the session is over either way.
         if let Err(e) = row.delete_async(db).await {
-            eprintln!("mimir-server-rs: end session: {e}");
+            log::warn("session: end", &[("error", e.to_string().into())]);
         }
         return Ok(Lookup::Missing);
     }
     if row.agent_hash != agent_hash(device) {
         if let Err(e) = row.delete_async(db).await {
-            eprintln!("mimir-server-rs: end session: {e}");
+            log::warn("session: end", &[("error", e.to_string().into())]);
         }
         return Ok(Lookup::WrongDevice);
     }
@@ -217,7 +217,7 @@ pub async fn lookup_session(
             .update_columns_async(db, &[tables::Session::LAST_SEEN.any()])
             .await
         {
-            eprintln!("mimir-server-rs: session last seen: {e}");
+            log::warn("session: last seen", &[("error", e.to_string().into())]);
         }
     }
     let session = session_of(&row);
@@ -244,7 +244,7 @@ pub async fn key_user(db: &AsyncPgDb, secret_hash: &str) -> Result<Option<(ApiKe
             .update_columns_async(db, &[tables::ApiKey::LAST_USED.any()])
             .await
         {
-            eprintln!("mimir-server-rs: key last used: {e}");
+            log::warn("API key: last used", &[("error", e.to_string().into())]);
         }
     }
     let mut key = key_of(row);
@@ -263,24 +263,30 @@ pub async fn key_user(db: &AsyncPgDb, secret_hash: &str) -> Result<Option<(ApiKe
 /// Whether the security policy makes `u` set up two-step verification
 /// before anything else.
 pub async fn must_enroll(db: &AsyncPgDb, u: &User) -> Result<bool, Error> {
-    let row = tables::Setting::query()
-        .filter(tables::Setting::KEY.eq(KEY_SECURITY.to_owned()))
-        .first_async(db)
-        .await
-        .map_err(db_err("setting"))?;
-    let policy = match row {
-        Some(r) if !r.value.is_empty() => two_factor_policy(&r.value)
-            .ok_or_else(|| internal("security setting", "not the JSON the Go server writes"))?,
-        _ => 1, // optional
-    };
-    Ok(match policy {
+    Ok(match policy(db).await? {
         3 => true,                   // everyone
         2 => u.access.role >= ADMIN, // admins and owners
         _ => false,
     })
 }
 
-/// The `two_factor` number of the Go server's `{"two_factor":N}`.
+/// Who must use two-step verification: 1 for nobody, 2 for admins and owners,
+/// 3 for everyone.
+pub async fn policy(db: &AsyncPgDb) -> Result<i32, Error> {
+    let row = tables::Setting::query()
+        .filter(tables::Setting::KEY.eq(KEY_SECURITY.to_owned()))
+        .first_async(db)
+        .await
+        .map_err(db_err("setting"))?;
+    match row {
+        Some(r) if !r.value.is_empty() => two_factor_policy(&r.value)
+            .and_then(|n| i32::try_from(n).ok())
+            .ok_or_else(|| internal("security setting", "not the JSON it is kept as")),
+        _ => Ok(1),
+    }
+}
+
+/// The number in `{"two_factor":N}`.
 fn two_factor_policy(json: &str) -> Option<i64> {
     let s = json.trim();
     let inner = s.strip_prefix('{')?.strip_suffix('}')?.trim();
@@ -704,8 +710,7 @@ pub enum UserWrite {
     EmailTaken,
 }
 
-/// Adds a user and their model grants in one transaction. Go's
-/// `Store.CreateUser`.
+/// Adds a user and their model grants in one transaction.
 pub async fn create_user(
     db: &AsyncPgDb,
     email: &str,
@@ -780,7 +785,7 @@ pub async fn end_sessions(db: &AsyncPgDb, user_id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Stores the security policy as the Go server does: `{"two_factor":N}`.
+/// Stores the security policy: `{"two_factor":N}`.
 pub async fn set_two_factor_policy(db: &AsyncPgDb, policy: i32) -> Result<(), Error> {
     tables::Setting {
         key: KEY_SECURITY.to_owned(),
@@ -864,7 +869,7 @@ pub async fn list_audit_events(
         .collect())
 }
 
-/// A new record id: a UUIDv7, as the Go server makes them.
+/// A new record id: a UUIDv7.
 pub fn new_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }

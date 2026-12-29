@@ -1,0 +1,20 @@
+[package]
+name = "mimir-visits"
+description = "What a sales team's orders, visits and records say, and the visits planned from them, as mimir-server works them out"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+mimir-data.workspace = true
+# Findings and specs, kept as JSON.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+mimir-data = { workspace = true, features = ["force-fma"] }
+sha2.workspace = true
+
+[lints]
+workspace = true

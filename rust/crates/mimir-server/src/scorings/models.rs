@@ -4,12 +4,14 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What scorings, benchmarks and solutions read of a model: its row, as
-//! internal/store's `Get` and `List` read it, the columns it reads, and
-//! what its type answers (internal/arch's `Lookup`). Nothing here loads a
-//! model's weights.
+//! What scorings, benchmarks and solutions read of a model: its row, the
+//! columns it reads, and what its type answers. Nothing here loads a model's
+//! weights.
 
 use kakarot::{Code, Error, Result};
+use mimir_arch::registry::input::TABLE;
+pub use mimir_arch::registry::output::{CLASS, DETAILS, NUMBER, RANKED, SEVERAL};
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -17,10 +19,10 @@ use stormbreaker::prelude::*;
 
 use crate::accounts::service::valid_id;
 use crate::auth::{internal, Principal};
-use crate::datasets::archs::{Trait, BUILT_IN};
+pub use crate::models::archs::lookup;
 use crate::text::go_quote;
 
-/// One model. Go's `store.Get`.
+/// One model.
 pub async fn get(db: &AsyncPgDb, id: &str) -> Result<Option<tables::MlModel>> {
     tables::MlModel::query()
         .filter(tables::MlModel::ID.eq(id.to_owned()))
@@ -29,7 +31,7 @@ pub async fn get(db: &AsyncPgDb, id: &str) -> Result<Option<tables::MlModel>> {
         .map_err(|e| internal("get model", e))
 }
 
-/// A team's models, newest first. Go's `store.List`.
+/// A team's models, newest first.
 pub async fn list(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::MlModel>> {
     tables::MlModel::query()
         .filter(tables::MlModel::TEAM_ID.eq(Some(team.to_owned())))
@@ -41,7 +43,6 @@ pub async fn list(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::MlModel>> {
         .map_err(|e| internal("list models", e))
 }
 
-/// Go's `notFound`.
 pub fn not_found(id: &str) -> Error {
     Error::new(
         Code::NOT_FOUND,
@@ -49,8 +50,8 @@ pub fn not_found(id: &str) -> Error {
     )
 }
 
-/// A model the caller's team owns and the caller's access reaches; others
-/// read as missing. Go's `Service.get`.
+/// A model the caller's team owns and the caller's access reaches; others read
+/// as missing.
 pub async fn owned(db: &AsyncPgDb, p: &Principal, id: &str) -> Result<tables::MlModel> {
     if !valid_id(id) {
         return Err(not_found(id));
@@ -85,7 +86,7 @@ fn has_columns(m: &tables::MlModel) -> bool {
     m.columns.as_array().is_some_and(|a| !a.is_empty())
 }
 
-/// Go's `reads`: whether model m reads column name.
+/// Whether model m reads column name.
 pub fn reads(m: &tables::MlModel, name: &str) -> bool {
     if has_columns(m) {
         return m
@@ -96,33 +97,13 @@ pub fn reads(m: &tables::MlModel, name: &str) -> bool {
     m.features.iter().any(|f| f == name)
 }
 
-/// Go's `arch.Lookup`: a built-in type by name, else one people described.
-pub fn lookup<'a>(name: &str, customs: &'a [Trait]) -> Option<&'a Trait> {
-    BUILT_IN
-        .iter()
-        .find(|t| t.name == name)
-        .or_else(|| customs.iter().find(|t| t.name == name))
-}
-
-/// Go's `Architecture.Fixed`.
-pub fn fixed(t: &Trait) -> bool {
-    !t.shape.is_empty()
-}
-
-/// Go's `answers()` output names.
-pub const CLASS: &str = "class";
-pub const NUMBER: &str = "number";
-pub const RANKED: &str = "ranked";
-pub const SEVERAL: &str = "numbers";
-pub const DETAILS: &str = "details";
-
-/// Go's `scorable`: why a model of type `t` (None when the type is gone)
-/// can't answer a table's rows.
-pub fn scorable(t: Option<&Trait>) -> std::result::Result<&Trait, &'static str> {
+/// Why a model of type `t` (None when the type is gone) can't answer a table's
+/// rows.
+pub fn scorable(t: Option<&Architecture>) -> std::result::Result<&Architecture, &'static str> {
     let Some(t) = t else {
         return Err("its type isn't available on this server anymore");
     };
-    if t.input != "table" || fixed(t) {
+    if t.input != TABLE || t.fixed() {
         return Err("it doesn't read table rows");
     }
     match t.answers.as_str() {
@@ -131,8 +112,8 @@ pub fn scorable(t: Option<&Trait>) -> std::result::Result<&Trait, &'static str> 
     }
 }
 
-/// Go's `answersOf`: what a question's answer is, in the API's words.
-pub fn answers_of(t: &Trait) -> &'static str {
+/// What a question's answer is, in the API's words.
+pub fn answers_of(t: &Architecture) -> &'static str {
     match t.answers.as_str() {
         CLASS => "label",
         NUMBER => "number",
@@ -154,7 +135,7 @@ pub fn strs(v: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// A job's status as the API names it: Go's `mimirv1.JobStatus(status)`.
+/// A job's status as the API names it.
 pub fn job_status(s: i32) -> mimir_api::mimir::v1::JobStatus {
     use mimir_api::mimir::v1::JobStatus;
     match s {
@@ -171,6 +152,7 @@ pub fn job_status(s: i32) -> mimir_api::mimir::v1::JobStatus {
 pub const JOB_QUEUED: i32 = 1;
 pub const JOB_RUNNING: i32 = 2;
 pub const JOB_SUCCEEDED: i32 = 3;
+pub const JOB_FAILED: i32 = 4;
 pub const JOB_CANCELLED: i32 = 5;
 
 /// The signed-in caller.
@@ -192,7 +174,6 @@ where
     kakarot::Endpoint::new(async move |ctx: kakarot::Ctx, req: Req| f(&s, ctx, req).await)
 }
 
-/// Go's `invalid`.
 pub fn invalid(msg: impl Into<String>) -> Error {
     Error::new(Code::INVALID, msg.into())
 }

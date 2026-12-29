@@ -1,0 +1,17 @@
+[package]
+name = "mimir-worker"
+description = "Write your own model in Rust and have mimir-server serve and teach it: the worker kit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+kinetio.workspace = true
+mimir-api = { path = "../mimir-api" }
+mimir-cluster.workspace = true
+mimir-os.workspace = true
+
+[lints]
+workspace = true

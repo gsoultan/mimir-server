@@ -4,9 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `FixDataset` and the rows a finding picks, as internal/api's
-//! datafixes.go answers them, with the files internal/store keeps for a
-//! table's fixes.
+//! `FixDataset` and the rows a finding picks.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -23,6 +21,7 @@ use stormbreaker::prelude::*;
 use super::archs;
 use super::cleanup::{self, Fix, Match};
 use super::gotime;
+use super::keep;
 use super::schema::Column;
 use super::service::{caller, page, Datasets};
 use super::store;
@@ -31,16 +30,15 @@ use crate::auth::{failed_precondition, internal};
 use crate::csv;
 use crate::files;
 
-/// Go's `maxFixes`: how many fixes one dataset keeps.
+/// How many fixes one dataset keeps.
 const MAX_FIXES: usize = 50;
 
 fn invalid(msg: impl Into<String>) -> Error {
     Error::new(Code::INVALID, msg)
 }
 
-/// Go's `capital`: the first byte in upper case. A first byte that isn't
-/// ASCII comes out as Go's `strings.ToUpper` leaves it, a broken
-/// character.
+/// The first byte in upper case. A first byte that isn't ASCII comes out, a
+/// broken character.
 pub fn capital(s: &str) -> String {
     let b = s.as_bytes();
     match b.first() {
@@ -58,8 +56,7 @@ pub fn capital(s: &str) -> String {
     }
 }
 
-/// A cleanup error as a sentence for people: Go's
-/// `invalid("%s.", capital(strings.TrimPrefix(err, ErrBad+": ")))`.
+/// A cleanup error as a sentence for people.
 fn bad_fix(e: &str) -> Error {
     let why = e
         .strip_prefix(cleanup::ERR_BAD)
@@ -68,8 +65,7 @@ fn bad_fix(e: &str) -> Error {
     invalid(format!("{}.", capital(why)))
 }
 
-/// Go's `fixesOf`: the fixes asked for, kinds and values trimmed, empty
-/// values left out.
+/// The fixes asked for, kinds and values trimmed, empty values left out.
 fn fixes_of(fixes: &[pb::DatasetFix]) -> Vec<Fix> {
     fixes
         .iter()
@@ -95,20 +91,19 @@ pub fn columns(v: &Value) -> Vec<Column> {
         .unwrap_or_default()
 }
 
-/// Go's `Source.Hints`: each known column's kind by its name.
+/// Each known column's kind by its name.
 pub fn hints(cols: &[Column]) -> HashMap<String, String> {
     cols.iter()
         .map(|c| (c.name.clone(), c.kind.clone()))
         .collect()
 }
 
-/// Go's `tempPrefix`: what a file being written starts with.
+/// What a file being written starts with.
 const TEMP_PREFIX: &str = ".upload-";
 
-/// Go's `writeFileAtomic`: b written to a new file beside path, synced,
-/// then put in its place, so a reader sees all of it or the old file.
+/// B written to a new file beside path, synced, then put in its place, so a
+/// reader sees all of it or the old file.
 pub fn write_file_atomic(path: &Path, b: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let mut tries = 0;
@@ -118,12 +113,7 @@ pub fn write_file_atomic(path: &Path, b: &[u8]) -> std::io::Result<()> {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.subsec_nanos());
         let tmp = dir.join(format!("{TEMP_PREFIX}{}{nanos}{n}", std::process::id()));
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-        {
+        match mimir_os::files::new_private(&tmp) {
             Ok(f) => break (tmp, f),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 10000 => {
                 tries += 1;
@@ -142,36 +132,39 @@ pub fn write_file_atomic(path: &Path, b: &[u8]) -> std::io::Result<()> {
 }
 
 impl Datasets {
-    /// Go's `DatasetDir`.
     pub(super) fn dataset_dir(&self) -> PathBuf {
         PathBuf::from(&self.data).join("datasets")
     }
 
-    /// Go's `rawPath`: a table's rows as they came, before its fixes.
+    /// A table's rows as they came, before its fixes.
     fn raw_path(&self, id: &str) -> PathBuf {
         self.dataset_dir().join(format!("{id}.before-fixes.csv"))
     }
 
-    /// Go's `datasetFile` for a table: its CSV.
+    /// Its CSV.
     pub(super) fn table_path(&self, id: &str) -> PathBuf {
         self.dataset_dir().join(format!("{id}.csv"))
     }
 
-    /// Go's `ReadRawDataset`: a table's rows before its fixes, when it has
-    /// fixes and they are kept, else its file.
-    async fn read_raw(&self, d: &tables::Dataset) -> std::io::Result<Vec<u8>> {
+    /// Where `d`'s examples are kept, a table's CSV or a ZIP.
+    pub(super) fn file_path(&self, d: &tables::Dataset) -> PathBuf {
+        keep::file_path(&self.data, d)
+    }
+
+    /// A table's rows before its fixes, when it has fixes and they are kept,
+    /// else its file.
+    pub(crate) async fn read_raw(&self, d: &tables::Dataset) -> std::io::Result<Vec<u8>> {
         if !cleanup::fixes_of(&d.fixes).is_empty() {
             match files::read(self.raw_path(&d.id)).await {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 other => return other,
             }
         }
-        files::read(self.table_path(&d.id)).await
+        files::read(self.file_path(d)).await
     }
 
-    /// Go's `KeepRawDataset`: raw kept as the rows before d's fixes, or
-    /// let go when d has none.
-    async fn keep_raw(&self, id: &str, fixes: &[Fix], raw: Vec<u8>) -> std::io::Result<()> {
+    /// Raw kept as the rows before d's fixes, or let go when d has none.
+    pub async fn keep_raw(&self, id: &str, fixes: &[Fix], raw: Vec<u8>) -> std::io::Result<()> {
         let (dir, path, none) = (self.dataset_dir(), self.raw_path(id), fixes.is_empty());
         files::aside(move || {
             if none {
@@ -180,26 +173,22 @@ impl Datasets {
                     _ => Ok(()),
                 };
             }
-            use std::os::unix::fs::DirBuilderExt;
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o750)
-                .create(dir)?;
+            mimir_os::files::group_folder(&dir)?;
             write_file_atomic(&path, &raw)
         })
         .await
     }
 
-    /// Go's `RenewDataset` for a table: file stored as its rows, and d's
-    /// description, fixes and size kept with it.
-    pub(super) async fn renew(
+    /// File stored as `d`'s examples, and `d`'s description, fixes and size
+    /// kept with it.
+    pub(crate) async fn renew(
         &self,
         db: &AsyncPgDb,
         d: &mut tables::Dataset,
         file: Vec<u8>,
     ) -> Result<()> {
         d.size_bytes = i64::try_from(file.len()).unwrap_or(i64::MAX);
-        let path = self.table_path(&d.id);
+        let path = self.file_path(d);
         files::aside(move || write_file_atomic(&path, &file))
             .await
             .map_err(|e| internal("write dataset", e))?;
@@ -227,8 +216,8 @@ impl Datasets {
         Ok(())
     }
 
-    /// Go's `FixDataset`: a table's fixes set and made on its rows as they
-    /// came, so a fix left out of the list is taken back.
+    /// A table's fixes set and made on its rows as they came, so a fix left
+    /// out of the list is taken back.
     pub(super) async fn fix_dataset(
         &self,
         ctx: Ctx,
@@ -315,8 +304,8 @@ pub fn describe(d: &mut tables::Dataset, t: &Described) {
     d.skipped = t.skipped;
 }
 
-/// Go's `matchedRows`: the header of table b, the page of its rows from
-/// offset that m picks, and how many it picks in all.
+/// The header of table b, the page of its rows from offset that m picks, and
+/// how many it picks in all.
 pub fn matched_rows(
     b: &[u8],
     m: &pb::RowMatch,
@@ -365,7 +354,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capitals_as_go_does() {
+    fn capitals() {
         assert_eq!(capital(""), "");
         assert_eq!(
             capital("there's no \"x\" column"),

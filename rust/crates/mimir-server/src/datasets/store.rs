@@ -4,25 +4,24 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Reading datasets and what reads them, through stormbreaker, as
-//! internal/store's training.go and datasetuses.go read them.
+//! Reading datasets and what reads them, through stormbreaker.
 
 use std::collections::{HashMap, HashSet};
 
 use kakarot::Error;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use stormbreaker::aio::{AsyncDatabase, AsyncTransaction};
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
-use super::archs::{self, Trait};
+use super::archs;
 use crate::auth::internal;
 
-/// Go's `ForecastTaught`: how the description of a run an order forecast
-/// started begins.
+/// How the description of a run an order forecast started begins.
 pub const FORECAST_TAUGHT: &str = "Taught by the visit forecast ";
 
-// Where a dataset came from: Go's `store.Origin*`.
+// Where a dataset came from.
 pub const ORIGIN_UPLOAD: &str = "upload";
 pub const ORIGIN_QUERY: &str = "query";
 pub const ORIGIN_STORAGE: &str = "storage";
@@ -32,11 +31,10 @@ pub const ORIGIN_FORECAST: &str = "forecast";
 pub const ORIGIN_MODEL_COPY: &str = "model_copy";
 pub const ORIGIN_HISTORY: &str = "history";
 
-// Go's `JobQueued` and `JobRunning`.
 const JOB_QUEUED: i32 = 1;
 const JOB_RUNNING: i32 = 2;
 
-/// Something that reads a dataset. Go's `store.DatasetUse`.
+/// Something that reads a dataset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Use {
     pub dataset_id: String,
@@ -46,8 +44,7 @@ pub struct Use {
     pub busy: bool,
 }
 
-/// What reads a team's datasets, and the origins its uses decide. Go's
-/// `store.DatasetUsage`.
+/// What reads a team's datasets, and the origins its uses decide.
 #[derive(Default)]
 pub struct Usage {
     pub uses: Vec<Use>,
@@ -58,7 +55,6 @@ fn db_err(what: &'static str) -> impl Fn(stormbreaker::Error) -> Error {
     move |e| internal(what, e)
 }
 
-/// Go's `Dataset.Origin`.
 pub fn origin(d: &tables::Dataset, u: &Usage) -> &'static str {
     if !d.forecast_id.is_empty() {
         return ORIGIN_HISTORY;
@@ -79,7 +75,7 @@ pub fn origin(d: &tables::Dataset, u: &Usage) -> &'static str {
     }
 }
 
-/// A team's datasets, newest first. Go's `ListDatasets`.
+/// A team's datasets, newest first.
 pub async fn list(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::Dataset>, Error> {
     tables::Dataset::query()
         .filter(tables::Dataset::TEAM_ID.eq(Some(team.to_owned())))
@@ -91,7 +87,7 @@ pub async fn list(db: &AsyncPgDb, team: &str) -> Result<Vec<tables::Dataset>, Er
         .map_err(db_err("list datasets"))
 }
 
-/// One dataset. Go's `GetDataset`.
+/// One dataset.
 pub async fn get(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Dataset>, Error> {
     tables::Dataset::query()
         .filter(tables::Dataset::ID.eq(id.to_owned()))
@@ -100,7 +96,7 @@ pub async fn get(db: &AsyncPgDb, id: &str) -> Result<Option<tables::Dataset>, Er
         .map_err(db_err("get dataset"))
 }
 
-/// The versions of a dataset, newest first. Go's `DatasetVersions`.
+/// The versions of a dataset, newest first.
 pub async fn versions(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::Dataset>, Error> {
     tables::Dataset::query()
         .filter(tables::Dataset::VERSION_OF.eq(id.to_owned()))
@@ -112,27 +108,14 @@ pub async fn versions(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::Dataset>, 
         .map_err(db_err("dataset versions"))
 }
 
-/// The model types people described, sorted by name, without names a
-/// built-in one has: Go's `LoadArchitectures` and `SetCustom`.
-pub async fn customs(db: &AsyncPgDb) -> Result<Vec<Trait>, Error> {
-    let rows = tables::Architecture::query()
-        .order_by(tables::Architecture::NAME.asc())
-        .limit(1000)
-        .all_async(db)
-        .await
-        .map_err(db_err("list architectures"))?;
-    let mut out: Vec<Trait> = rows
-        .into_iter()
-        .filter(|a| !archs::BUILT_IN.iter().any(|b| b.name == a.name))
-        .map(|a| archs::custom(&a.name, &a.input, &a.output))
-        .collect();
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(out)
+/// The model types people described, sorted by name, without names a built-in
+/// one has.
+pub async fn customs(db: &AsyncPgDb) -> Result<Vec<Architecture>, Error> {
+    Ok(crate::models::store::registry(db).await?.customs)
 }
 
-/// Go's `DatasetUses`: training runs and the models they made, solutions,
-/// scorings, visit plans, order forecasts and benchmarks. A dataset id
-/// narrows it to that dataset.
+/// Training runs and the models they made, solutions, scorings, visit plans,
+/// order forecasts and benchmarks. A dataset id narrows it to that dataset.
 pub async fn uses(db: &AsyncPgDb, team: &str, dataset: Option<&str>) -> Result<Usage, Error> {
     let mut out = Usage::default();
     let add = |out: &mut Usage, u: Use| {
@@ -291,9 +274,8 @@ fn is_foreign_key(e: &stormbreaker::Error) -> bool {
     )
 }
 
-/// The files a dataset keeps under `data`: its CSV, its photo ZIP and its
-/// rows as they came before fixes. Go's `DatasetPath`, `archivePath` and
-/// `rawPath`.
+/// The files a dataset keeps under `data`: its CSV, its photo ZIP and its rows
+/// as they came before fixes.
 fn files(data: &str, id: &str) -> [std::path::PathBuf; 3] {
     let dir = std::path::Path::new(data).join("datasets");
     [
@@ -315,8 +297,7 @@ fn remove_files(data: &str, id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Go's `DeleteDataset`: removes a dataset and its files, refusing while
-/// training runs point at it.
+/// Removes a dataset and its files, refusing while training runs point at it.
 pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<Delete, Error> {
     let used = tables::TrainingJob::query()
         .filter(tables::TrainingJob::DATASET_ID.eq(id.to_owned()))
@@ -342,10 +323,10 @@ pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<Delete, Erro
     Ok(Delete::Done(0))
 }
 
-/// Go's `DeleteDatasetAndRuns`: deletes the training runs that learned
-/// from a dataset, then the dataset, all at once or not at all; the
-/// models they made stay. A run waiting or running, or one an order
-/// forecast's latest teaching started, keeps them all.
+/// Deletes the training runs that learned from a dataset, then the dataset,
+/// all at once or not at all; the models they made stay. A run waiting or
+/// running, or one an order forecast's latest teaching started, keeps them
+/// all.
 pub async fn delete_with_runs(db: &AsyncPgDb, data: &str, id: &str) -> Result<Delete, Error> {
     let tx = db.begin().await.map_err(db_err("begin"))?;
     let (done, jobs) = match delete_in(&tx, id).await {
@@ -361,7 +342,7 @@ pub async fn delete_with_runs(db: &AsyncPgDb, data: &str, id: &str) -> Result<De
     }
     tx.commit().await.map_err(db_err("commit"))?;
     for j in jobs {
-        // Go's `JobDir`: beside the models directory.
+        // Beside the models directory.
         let _ = std::fs::remove_dir_all(std::path::Path::new(data).join("training").join(j));
     }
     remove_files(data, id)?;

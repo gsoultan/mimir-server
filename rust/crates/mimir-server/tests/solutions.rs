@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! SolutionService's reading, looking up, deleting and pinning against a
-//! real database, as the Go server answers.
+//! SolutionService's reading, looking up, deleting and pinning against a real
+//! database.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 mod common;
@@ -73,7 +73,7 @@ impl Caller<'_> {
 }
 
 #[test]
-fn solutions_are_read_looked_up_pinned_and_deleted_as_go_does() {
+fn solutions_are_read_looked_up_pinned_and_deleted() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

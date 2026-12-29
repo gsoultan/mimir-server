@@ -4,39 +4,43 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How large a request message each service reads: the `ReadMaxBytes` the
-//! Go server gives each handler in internal/server/server.go. A call served
-//! here takes what the same call takes there, so an upload that works
-//! against the Go server works against this one.
+//! How large a request message each service reads. They are what the versions before 0.8 took, so an upload that worked still does.
 //!
 //! One set of gRPC routes has one limit, so the services are split over
-//! three: [`Split`] sends each request to the set that serves its service.
+//! four: [`Split`] sends each request to the set that serves its service.
 
 use kinetio_http::stream::{BodyReader, ResponseWriter};
 use kinetio_http::{Request, Response, Service};
 
-/// Most services: Go's `maxPredictBytes`.
+/// Most services.
 pub const SMALL: usize = 16 << 20;
 
 /// The services that take uploads: Go's `maxModelBytes` (and the model
 /// upload limit, `--max-model-mb`, at its default).
 pub const LARGE: usize = 256 << 20;
 
-/// Documents: Go's `api.MaxDocumentBytes + maxPredictBytes`.
+/// Documents.
 pub const DOCUMENTS: usize = (64 << 20) + SMALL;
 
+/// Recordings and photos.
+pub const MEDIA: usize = 128 << 20;
+
 /// The services Go reads [`LARGE`] messages for, of those served here.
-pub const LARGE_SERVICES: [&str; 6] = [
+pub const LARGE_SERVICES: [&str; 7] = [
     "mimir.v1.DatasetService",
     "mimir.v1.BenchmarkService",
     "mimir.v1.ScoringService",
     "mimir.v1.VisitService",
     "mimir.v1.SolutionService",
     "mimir.v1.ModelService",
+    "mimir.v1.WorkerService",
 ];
 
 /// The services Go reads [`DOCUMENTS`] messages for.
 pub const DOCUMENT_SERVICES: [&str; 1] = ["mimir.v1.DocumentService"];
+
+/// The services Go reads [`MEDIA`] messages for.
+pub const MEDIA_SERVICES: [&str; 1] = ["mimir.v1.MediaService"];
 
 /// The service a gRPC or Connect path names: `/package.Service/Method`.
 fn service_of(path: &str) -> Option<&str> {
@@ -50,6 +54,7 @@ pub fn for_path(path: &str) -> usize {
     match service_of(path) {
         Some(s) if LARGE_SERVICES.contains(&s) => LARGE,
         Some(s) if DOCUMENT_SERVICES.contains(&s) => DOCUMENTS,
+        Some(s) if MEDIA_SERVICES.contains(&s) => MEDIA,
         _ => SMALL,
     }
 }
@@ -124,6 +129,7 @@ mod tests {
             for_path("/mimir.v1.DocumentService/UploadDocument"),
             80 << 20
         );
+        assert_eq!(for_path("/mimir.v1.MediaService/Transcribe"), 128 << 20);
         assert_eq!(for_path("/mimir.v1.AuthService/Login"), 16 << 20);
         assert_eq!(
             for_path("/mimir.v1.TemplateService/CreateTemplate"),

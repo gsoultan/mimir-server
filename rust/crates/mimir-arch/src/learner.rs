@@ -4,19 +4,24 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Teaching a model from a whole table at once, as trees and straight
-//! lines learn (Go's `arch.Learner`), rather than a network step by step.
+//! Teaching a model from a whole table at once, as trees and straight lines
+//! learn, rather than a network step by step.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, Thread};
+use std::time::Duration;
 
 use ferrostat::linalg::Matrix;
 use ferrostat::ml::Group;
+use ferrostat::watch::{self, Watcher};
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::schema::{encode_row, Column, Detector, ID, PHOTO};
 
 use crate::error::{Error, Result};
 use crate::kinds;
+use crate::kinds::scenes::{Boxed, Scored};
 use crate::module::Module;
 use crate::rules::Rules;
 use crate::tensors::Tensors;
@@ -44,6 +49,87 @@ pub fn go_on(w: &dyn Watch) -> Result<()> {
     Ok(())
 }
 
+/// Passes on a wish to stop, but no progress.
+pub(crate) struct Quiet<'a>(pub &'a dyn Watch);
+
+impl Watch for Quiet<'_> {
+    fn stopped(&self) -> bool {
+        self.0.stopped()
+    }
+}
+
+/// How often a fit under way is looked at.
+const LOOK: Duration = Duration::from_millis(100);
+
+/// How far a fit is, and whether to stop it.
+#[derive(Default)]
+struct Going {
+    /// How many of its steps are done, of how many.
+    at: Mutex<(usize, usize)>,
+    stop: AtomicBool,
+    over: AtomicBool,
+}
+
+impl Going {
+    fn at(&self) -> (usize, usize) {
+        *self.at.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Watcher for Going {
+    fn progress(&self, done: usize, total: usize) {
+        *self.at.lock().unwrap_or_else(PoisonError::into_inner) = (done, total);
+    }
+
+    fn stop(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+}
+
+/// Ends the looking when the fit ends, however it does.
+struct Over<'a>(&'a Going, &'a Thread);
+
+impl Drop for Over<'_> {
+    fn drop(&mut self) {
+        self.0.over.store(true, Ordering::Release);
+        self.1.unpark();
+    }
+}
+
+/// Runs f, one fit of ferrostat's, for w: w hears how far it is while it
+/// runs, and once w says to stop it ends within moments, rather than when
+/// it is done. Without this a large forest could keep a run going for
+/// minutes after someone stopped it.
+pub fn tended<T>(w: &dyn Watch, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    go_on(w)?;
+    let going = Arc::new(Going::default());
+    thread::scope(|s| {
+        // ferrostat keeps its watcher for as long as it likes, so it can't
+        // hold w; a thread that looks now and then carries word between.
+        let look = thread::Builder::new()
+            .name("mimir-tends".into())
+            .spawn_scoped(s, || {
+                let mut told = (0, 0);
+                while !going.over.load(Ordering::Acquire) {
+                    thread::park_timeout(LOOK);
+                    if w.stopped() {
+                        going.stop.store(true, Ordering::Relaxed);
+                    }
+                    let at = going.at();
+                    if at != told && !going.over.load(Ordering::Acquire) {
+                        told = at;
+                        w.progress(at.0, at.1);
+                    }
+                }
+            });
+        let Ok(look) = look else {
+            return f(); // no thread to spare: the fit goes unwatched
+        };
+        let _over = Over(&going, look.thread());
+        watch::with(going.clone(), f)
+    })
+}
+
 /// Counts one stage of a fit as part of the whole: its own progress, from
 /// 0 to 1, moves the whole from step `at` to `at + 1` of `of`.
 pub struct Stage<'a> {
@@ -64,7 +150,7 @@ impl Watch for Stage<'_> {
     }
 }
 
-/// What a table model answers (Go's `tabular.Task`).
+/// What a table model answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Task {
     /// A number.
@@ -83,7 +169,7 @@ impl Task {
     }
 }
 
-/// Rows of numbers and their answers (Go's `tabular.Data`).
+/// Rows of numbers and their answers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Data {
     /// The rows end to end, `features` numbers each; NaN is missing.
@@ -118,8 +204,8 @@ impl Data {
         out
     }
 
-    /// Parts the rows at random into those to learn from and the share
-    /// kept aside, the same way for the same seed (Go's `Split`).
+    /// Parts the rows at random into those to learn from and the share kept
+    /// aside, the same way for the same seed.
     pub fn split(&self, aside: f64, seed: u64) -> (Data, Data) {
         let n = self.rows();
         let perm = Rand::new(Pcg::new(seed, 0x73_706c_6974)).perm(n);
@@ -157,7 +243,7 @@ pub fn matrix(x: &[f32], width: usize) -> Result<Matrix> {
     )?)
 }
 
-/// What a learner knows of a table beyond its numbers (Go's `Inputs`).
+/// What a learner knows of a table beyond its numbers.
 #[derive(Clone, Default)]
 pub struct Inputs<'a> {
     /// The columns the numbers come from; empty when unknown.
@@ -180,8 +266,7 @@ pub struct DayOff {
     pub name: String,
 }
 
-/// A table as text, for a learner that reads the cells themselves (Go's
-/// `Cells`).
+/// A table as text, for a learner that reads the cells themselves.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cells {
     pub header: Vec<String>,
@@ -258,7 +343,7 @@ impl Cells {
 /// shape noted.
 pub type Made = Tensors;
 
-/// What fitting a table's cells, or photos, made (Go's `Learned`).
+/// What fitting a table's cells, or photos, made.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Learned {
     /// The model's weights, with its shape noted.
@@ -281,6 +366,8 @@ pub enum How {
     Table(fn(&Data, Task, &Inputs<'_>, &dyn Watch) -> Result<Made>),
     /// From its cells.
     Cells(fn(&Cells, &dyn Watch) -> Result<Learned>),
+    /// From photos and what is where in them, gone over so many times.
+    Boxes(fn(&Boxed, usize, &dyn Watch) -> Result<Scored>),
 }
 
 /// Makes one model of a few, each weighed.

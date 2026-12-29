@@ -4,18 +4,24 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Datasets: the examples models learn from (internal/api's training.go,
-//! the dataset half).
+//! Datasets: the examples models learn from.
 
+pub mod archives;
 pub mod archs;
 pub mod check;
 mod create;
 pub mod fixes;
+pub mod keep;
+mod makerows;
 pub mod pictures;
 pub mod profile;
 mod profiles;
+pub mod reads;
+pub mod sample;
+pub mod scenes;
 pub mod service;
 pub mod sources;
 pub mod store;
 
+pub use keep::blank;
 pub use mimir_data::{cleanup, dates, gosort, gotime, schema, table, tidy};

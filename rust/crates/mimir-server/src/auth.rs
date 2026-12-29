@@ -4,11 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Who is calling and what they may do: internal/auth (principal.go,
-//! interceptor.go, device.go, password.go) for the calls served here. A
-//! caller signs in with the browser's session cookie or an API key, read
-//! from the same tables the Go server writes, so a sign-in on either server
-//! counts on both.
+//! Who is calling and what they may do. A caller signs in with the browser's
+//! session cookie or an API key.
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -53,8 +50,7 @@ pub const WORKERS_MANAGE: &str = "workers.manage";
 pub const TEAMS_MANAGE: &str = "teams.manage";
 pub const DATABASE_QUERY: &str = "databases.query";
 
-/// Each permission and the least role that has it, in the Go server's
-/// order.
+/// Each permission and the least role that has it.
 const GRANTED: [(&str, i32); 13] = [
     (MODELS_READ, VIEWER),
     (MODELS_PREDICT, VIEWER),
@@ -71,7 +67,7 @@ const GRANTED: [(&str, i32); 13] = [
     (TEAMS_MANAGE, OWNER),
 ];
 
-/// What a role may do, in the Go server's order.
+/// What a role may do.
 pub fn permissions(role: i32) -> Vec<&'static str> {
     GRANTED
         .iter()
@@ -247,7 +243,7 @@ pub fn agent_hash(device: &str) -> String {
     hex(&Sha256::digest(device.as_bytes())[..8])
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -314,13 +310,9 @@ pub fn cookie<'a>(req: &'a Request<'_>, name: &str) -> &'a str {
         .unwrap_or("")
 }
 
-/// Whether the browser reached the server over HTTPS: a trusted proxy's
-/// word, since this server serves plain HTTP.
+/// Whether the browser reached the server over HTTPS.
 pub fn https(req: &Request<'_>, proxies: &Proxies) -> bool {
-    req.peer().is_some_and(|p| proxies.trusts(p.ip()))
-        && req
-            .header("x-forwarded-proto")
-            .is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
+    proxies.https(req.peer().map(|p| p.ip()), req.header("x-forwarded-proto"))
 }
 
 /// Where a call came from: what the guard read from the request for the
@@ -332,13 +324,14 @@ pub struct Caller {
     /// Whether the browser reached the server over HTTPS.
     pub https: bool,
     pub user_agent: String,
-    /// The session cookie, whichever name it has, for ending the session
-    /// the browser still names (as Go's `SessionToken`).
+    /// The session cookie, whichever name it has, for ending the session the
+    /// browser still names.
     pub any_session_token: String,
 }
 
 impl Caller {
-    fn of(req: &Request<'_>, proxies: &Proxies) -> Caller {
+    /// Reads it from the request, believing `proxies`.
+    pub fn of(req: &Request<'_>, proxies: &Proxies) -> Caller {
         let xff = req
             .headers()
             .iter()
@@ -358,7 +351,7 @@ impl Caller {
         }
     }
 
-    /// Where the call came from, for the audit log: Go's `whence`.
+    /// Where the call came from, for the audit log.
     pub fn whence(&self) -> String {
         format!("{}, {}", self.ip, device(&self.user_agent).to_lowercase())
     }
@@ -393,9 +386,8 @@ const PUBLIC: [&str; 6] = [
     "/mimir.v1.SignInService/ListSignInOptions",
 ];
 
-/// The permission each procedure needs: the Go server's `Required`
-/// (internal/auth/interceptor.go), every service. "" is any signed-in
-/// caller; a procedure missing here is refused.
+/// The permission each procedure needs, for every service. "" is any
+/// signed-in caller; a procedure missing here is refused.
 const REQUIRED: &[(&str, &str)] = &[
     ("/mimir.v1.ModelService/ListArchitectures", MODELS_READ),
     ("/mimir.v1.ModelService/SaveArchitecture", MODELS_WRITE),
@@ -677,10 +669,11 @@ pub fn rate_limited() -> Code {
     Code::new("rate_limited")
 }
 
-/// The Go server's answer to a failure of its own: the cause is logged,
+/// The answer to a failure of the server's own: the cause is logged,
 /// never shown.
 pub fn internal(what: &str, cause: impl std::fmt::Display) -> Error {
-    eprintln!("mimir-server-rs: request failed: {what}: {cause}");
+    let error = format!("{what}: {cause}");
+    crate::log::error("request failed", &[("error", error.into())]);
     Error::new(
         Code::INTERNAL,
         "Something went wrong on the server. Please try again.",
@@ -695,8 +688,7 @@ pub fn forbidden() -> Error {
     Error::new(Code::FORBIDDEN, "You don't have permission to do that.")
 }
 
-/// Signs in the caller of every call served here and checks they may make
-/// it: internal/auth's interceptor.
+/// Signs in the caller of every call served here and checks they may make it.
 #[derive(Clone)]
 pub struct Guard {
     db: Database,
@@ -728,19 +720,19 @@ impl Guard {
     /// The caller signed in and allowed to call `req`'s procedure, or why
     /// not.
     pub async fn check(&self, ctx: Ctx, req: &Request<'_>) -> Result<Ctx, Error> {
-        let proc = req.path();
+        self.check_as(ctx, req, req.path()).await
+    }
+
+    /// The caller of `req`, a plain HTTP call, signed in and allowed to
+    /// call `proc`, which does the same.
+    pub async fn check_as(&self, ctx: Ctx, req: &Request<'_>, proc: &str) -> Result<Ctx, Error> {
         // Only calls that change something say where they came from.
         let ctx = if seen::change(proc) == Change::Nothing {
             ctx
         } else {
             ctx.with_value(Caller::of(req, &self.proxies))
         };
-        let mut p = match self.recall(req)? {
-            Known::Caller(p) => p,
-            // Boxed: this is rare and large, and every call makes room for
-            // what it awaits.
-            Known::Ask(ask) => Box::pin(self.look_up(ask)).await?,
-        };
+        let mut p = self.caller(req).await?;
         if p.as_ref()
             .is_some_and(|p| p.session.as_ref().is_some_and(|s| s.pending))
             && !PENDING_ALLOWED.contains(&proc)
@@ -770,6 +762,17 @@ impl Guard {
             ));
         }
         Ok(ctx)
+    }
+
+    /// The caller, `None` when anonymous, or an error when credentials were
+    /// offered but are wrong.
+    pub async fn caller(&self, req: &Request<'_>) -> Result<Option<Rc<Principal>>, Error> {
+        match self.recall(req)? {
+            Known::Caller(p) => Ok(p),
+            // Boxed: this is rare and large, and every call makes room for
+            // what it awaits.
+            Known::Ask(ask) => Box::pin(self.look_up(ask)).await,
+        }
     }
 
     /// The caller, `None` when anonymous, if that can be told without
@@ -865,54 +868,47 @@ struct Ask<'a> {
     ticket: seen::Ticket,
 }
 
+/// What a procedure needs, for tests of what names one.
+#[cfg(test)]
+pub(crate) fn needed_by(procedure: &str) -> Option<&'static str> {
+    let found = REQUIRED.iter().find(|(name, _)| *name == procedure);
+    found.map(|(_, needs)| *needs)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
-    /// The table is the Go server's, procedure for procedure: a method added
-    /// there fails here until it is added here too.
+    /// Every call of the API has a permission, unless anyone may make it, and
+    /// nothing else is listed: a call added to proto/ fails here until it is.
     #[test]
-    fn required_is_gos() {
-        let go = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../internal/auth/interceptor.go"
-        ))
-        .unwrap();
-        let body = &go[go.find("var Required = map[string]Permission{").unwrap()..];
-        let body = &body[..body.find("\n}\n").unwrap()];
-        let go_names = |perm: &str| match perm {
-            "ModelsRead" => MODELS_READ,
-            "ModelsPredict" => MODELS_PREDICT,
-            "ModelsWrite" => MODELS_WRITE,
-            "UsersRead" => USERS_READ,
-            "UsersWrite" => USERS_WRITE,
-            "UsersAdmin" => USERS_ADMIN,
-            "AuditRead" => AUDIT_READ,
-            "KeysManage" => KEYS_MANAGE,
-            "WebhooksManage" => WEBHOOKS_MANAGE,
-            "SettingsManage" => SETTINGS_MANAGE,
-            "WorkersManage" => WORKERS_MANAGE,
-            "TeamsManage" => TEAMS_MANAGE,
-            "DatabaseQuery" => DATABASE_QUERY,
-            "\"\"" => "",
-            other => panic!("unknown permission {other}"),
-        };
-        let mut want = Vec::new();
-        for line in body.lines() {
-            let line = line.trim();
-            let Some(rest) = line.strip_prefix("\"/mimir.v1.") else {
-                continue;
-            };
-            let (name, perm) = rest.split_once("\":").unwrap();
-            let perm = perm.trim().trim_end_matches(',');
-            want.push((format!("/mimir.v1.{name}"), go_names(perm)));
+    fn every_call_has_its_permission() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../proto/mimir/v1");
+        let mut calls = Vec::new();
+        for file in std::fs::read_dir(dir).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            let mut service = "";
+            for line in text.lines().map(str::trim) {
+                if let Some(rest) = line.strip_prefix("service ") {
+                    service = rest.trim_end_matches(" {");
+                } else if let Some(rest) = line.strip_prefix("rpc ") {
+                    let method = rest.split('(').next().unwrap();
+                    calls.push(format!("/mimir.v1.{service}/{method}"));
+                }
+            }
         }
-        let have: Vec<(String, &str)> = REQUIRED
-            .iter()
-            .map(|(n, p)| ((*n).to_owned(), *p))
-            .collect();
-        assert_eq!(have, want);
+        // A worker signs in with its own token.
+        let own = "/mimir.v1.WorkerService/Link";
+        calls.retain(|c| !PUBLIC.contains(&c.as_str()) && c != own);
+        calls.sort();
+        let mut listed: Vec<&str> = REQUIRED.iter().map(|(name, _)| *name).collect();
+        listed.sort_unstable();
+        assert_eq!(listed, calls);
+        let kinds = permissions(OWNER);
+        for (name, needs) in REQUIRED {
+            assert!(needs.is_empty() || kinds.contains(needs), "{name}: {needs}");
+        }
     }
 
     #[test]

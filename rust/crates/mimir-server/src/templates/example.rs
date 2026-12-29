@@ -4,13 +4,12 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A catalog template's made-up example data, made as
-//! internal/templates/example.go makes it: the same random numbers (Go's
-//! math/rand/v2 PCG seeded with the FNV-1a hash of the template's id),
-//! drawn in the same order, worked through Go's own math, and written as
-//! Go's encoding/csv, image/jpeg and archive/zip write them, so a template
-//! gives the same bytes from both servers. testdata/template_examples.json
-//! holds the Go code's own output for every template, checked below.
+//! A catalog template's made-up example data: the same random numbers (Go's
+//! math/rand/v2 PCG seeded with the FNV-1a hash of the template's id), drawn
+//! in the same order, worked through Go's own math, and written as Go's
+//! encoding/csv, image/jpeg and archive/zip write them, so a template gives
+//! the same bytes from both servers. testdata/template_examples.json holds the
+//! Go code's own output for every template, checked below.
 
 use super::jpeg::{self, Rgba};
 use super::zip;
@@ -59,14 +58,7 @@ pub struct Example {
     pub data: Vec<u8>,
 }
 
-/// Whether this server makes the template's example as the Go server
-/// does. Go's math is matched as amd64 works it out, so elsewhere the Go
-/// server makes them all.
-pub fn made_here(_t: &Template) -> bool {
-    cfg!(target_arch = "x86_64")
-}
-
-/// Go's `templates.Example`: the same template always gives the same data.
+/// The same template always gives the same data, on every machine on amd64.
 pub fn example(t: &Template) -> Example {
     example_seeded(t, fnv64a(t.id.as_bytes()))
 }
@@ -124,7 +116,7 @@ fn fnv64a(b: &[u8]) -> u64 {
     })
 }
 
-/// Records as Go's `csv.Writer` writes them.
+/// Records.
 fn csv(records: &[Vec<String>]) -> Vec<u8> {
     let mut out = String::new();
     for r in records {
@@ -145,7 +137,7 @@ struct Gen<'a> {
     photos: Option<(String, Pics)>,
 }
 
-/// An empty column, for a template with none (Go's `Column{}`).
+/// An empty column, for a template with none.
 static NO_COLUMN: Column = Column {
     name: String::new(),
     kind: String::new(),
@@ -155,7 +147,7 @@ static NO_COLUMN: Column = Column {
 };
 
 impl<'a> Gen<'a> {
-    /// The answer column (Go's `Template.Answer`).
+    /// The answer column.
     fn answer(&self) -> &'a Column {
         self.t.columns.last().unwrap_or(&NO_COLUMN)
     }
@@ -1174,7 +1166,6 @@ fn distinct(examples: &[String]) -> Vec<String> {
     out
 }
 
-/// Go's `strings.TrimRight(s, "0123456789")`.
 fn trim_digits(s: &str) -> &str {
     s.trim_end_matches(|c: char| c.is_ascii_digit())
 }
@@ -1253,9 +1244,8 @@ fn number_range(examples: &[String]) -> (f64, f64, bool, bool) {
     (lo, hi, whole, positive)
 }
 
-/// A number as Go's `strconv.FormatFloat` writes it, whole or with two
-/// decimals. (Rust's fixed formatting rounds the exact value, ties to
-/// even, as Go's does.)
+/// A number, whole or with two decimals. (Rust's fixed formatting rounds the
+/// exact value, ties to even.)
 fn format_number(v: f64, whole: bool, positive: bool) -> String {
     let v = if positive { go_max(v, 0.0) } else { v };
     if whole {
@@ -1314,12 +1304,12 @@ mod tests {
     /// Every catalog template's example, as Go 1.27 made it on amd64.
     #[test]
     #[cfg(target_arch = "x86_64")]
-    fn examples_as_go_makes_them() {
+    fn examples() {
         let d = data();
         let (_, all) = super::super::all();
         let mut bad = Vec::new();
         let mut made = 0;
-        for t in all.iter().filter(|t| made_here(t)) {
+        for t in all.iter() {
             let want = &d["fma"]["examples"][&t.id];
             let got = example(t);
             if got.file_name != want["name"].as_str().unwrap()
@@ -1346,7 +1336,7 @@ mod tests {
         let mut checked = 0;
         for (seed, want) in seeds {
             let seed: u64 = seed.parse().unwrap();
-            for t in all.iter().filter(|t| made_here(t)) {
+            for t in all.iter() {
                 let Some(want) = want.get(&t.id) else {
                     continue;
                 };
@@ -1364,7 +1354,7 @@ mod tests {
         // (with details or without) from seed 1.
         assert_eq!(checked, 3 * 85 + 15);
         crate::gomath::with_fma(false, || {
-            for t in all.iter().filter(|t| made_here(t)) {
+            for t in all.iter() {
                 let want = &d["nofma"]["examples"][&t.id];
                 let got = example(t);
                 assert_eq!(
@@ -1378,7 +1368,7 @@ mod tests {
     }
 
     #[test]
-    fn fnv_as_go_hashes() {
+    fn fnv() {
         assert_eq!(
             fnv64a(b"survival-churn"),
             data()["fma"]["fnv"].as_u64().unwrap()

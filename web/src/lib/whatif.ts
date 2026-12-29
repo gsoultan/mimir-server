@@ -3,8 +3,8 @@ import type { Column } from "../api/gen/mimir/v1/model_pb";
 // numberRange is the range a number column's slider runs over: its
 // smallest and largest numbers in the examples, or for a model taught
 // before those were kept, a guess around its average. Either way it holds
-// the row's own number v. The server's numberRange in flips.go guesses
-// the same.
+// the row's own number v. The server's `number_range` in flips.rs
+// guesses the same.
 export function numberRange(c: Column, v: number): [number, number] {
   let lo = c.min;
   let hi = c.max;

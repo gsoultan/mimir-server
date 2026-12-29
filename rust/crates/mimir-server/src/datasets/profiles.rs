@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `ProfileDataset` and `ProfileData`, as internal/api's training.go
-//! answers them: what is in a saved table, or in an uploaded one, from
-//! package profile (`datasets/profile.rs`).
+//! `ProfileDataset` and `ProfileData`: what is in a saved table, or in an
+//! uploaded one, from package profile (`datasets/profile.rs`).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,12 +14,13 @@ use mimir_api::mimir::v1 as pb;
 
 use super::archs;
 use super::profile::{self, Options};
+use super::reads::{profile_decide, sample_proto};
+use super::sample::By;
 use super::service::{caller, Datasets};
 use super::table::MAX_TABLE_BYTES;
 use super::tidy;
-use crate::auth::failed_precondition;
+use crate::auth::{self, failed_precondition};
 use crate::files;
-use crate::front::pass_to_go;
 
 fn now() -> i64 {
     SystemTime::now()
@@ -29,9 +29,8 @@ fn now() -> i64 {
 }
 
 impl Datasets {
-    /// Go's `ProfileDataset`: a table dataset described. Photos, sounds
-    /// and text have no table, so their profile is empty. A photo table's
-    /// archive is read by the Go server.
+    /// A table dataset described. Photos, sounds and text have no table, so
+    /// their profile is empty.
     pub(super) async fn profile_dataset(
         &self,
         ctx: Ctx,
@@ -41,14 +40,10 @@ impl Datasets {
         let db = self.db().await?;
         let d = self.owned(&db, p, &req.id).await?;
         let mut res = pb::ProfileDatasetResponse::default();
-        match d.kind {
-            archs::TABLE => {}
-            archs::PHOTO_TABLE => {
-                return Err(pass_to_go(&ctx, "A photo table isn't profiled here yet."));
-            }
-            _ => return Ok(res),
+        if !matches!(d.kind, archs::TABLE | archs::PHOTO_TABLE) {
+            return Ok(res);
         }
-        let Some(b) = self.read(&d.id).await else {
+        let Some(b) = self.rows_of(&d).await? else {
             return Err(Error::new(
                 Code::NOT_FOUND,
                 format!("The rows of {} are missing from the server.", d.name),
@@ -75,14 +70,13 @@ impl Datasets {
         Ok(res)
     }
 
-    /// Go's `ProfileData`: an uploaded table described; nothing is kept.
-    /// The rows of a query are sampled by the Go server.
+    /// An uploaded table, or the rows of a query, described; nothing is kept.
     pub(super) async fn profile_data(
         &self,
         ctx: Ctx,
-        req: pb::ProfileDataRequest,
+        mut req: pb::ProfileDataRequest,
     ) -> Result<pb::ProfileDataResponse> {
-        caller(&ctx)?;
+        let p = caller(&ctx)?;
         if req.csv.len() > MAX_TABLE_BYTES {
             return Err(Error::new(
                 Code::INVALID,
@@ -92,12 +86,30 @@ impl Datasets {
                 ),
             ));
         }
-        if !req.query.trim().is_empty() {
-            return Err(pass_to_go(
-                &ctx,
-                "A query's rows are sampled by the Go server.",
-            ));
+        let mut report = None;
+        let query = req.query.trim();
+        if !query.is_empty() {
+            if !p.can(auth::DATABASE_QUERY) {
+                return Err(Error::new(
+                    Code::FORBIDDEN,
+                    "Only admins can connect a database.",
+                ));
+            }
+            let (conn, _) = self.use_connection(p, req.connection.as_ref()).await?;
+            if conn.driver.is_empty() {
+                return Err(Error::new(Code::INVALID, "Pick the database to read from."));
+            }
+            let answer = req.answer.trim();
+            let by = By {
+                answer: answer.to_owned(),
+                ..By::default()
+            };
+            let decide = Some(profile_decide(answer));
+            let read = self.fetch_to_learn(&conn, query, by, decide).await?;
+            req.csv = read.csv;
+            report = Some(sample_proto(read.report));
         }
+        let from_query = report.is_some();
         if req.csv.is_empty() {
             return Err(Error::new(
                 Code::INVALID,
@@ -105,7 +117,7 @@ impl Datasets {
             ));
         }
         let profiled = files::work(req.csv.len(), move || {
-            let t = tidy::read(&req.csv, false, &[]);
+            let t = tidy::read(&req.csv, from_query, &[]);
             let o = Options {
                 answer: req.answer.trim(),
                 now: now(),
@@ -114,7 +126,10 @@ impl Datasets {
             profile::of(&t.csv, &o)
         });
         match profiled.await {
-            Ok(pr) => Ok(pb::ProfileDataResponse { profile: Some(pr) }),
+            Ok(mut pr) => {
+                pr.sample = report;
+                Ok(pb::ProfileDataResponse { profile: Some(pr) })
+            }
             Err(e) => Err(Error::new(
                 Code::INVALID,
                 format!("The rows couldn't be read: {e}"),

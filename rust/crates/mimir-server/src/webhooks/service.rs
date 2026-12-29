@@ -4,8 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `WebhookService`, answered as internal/api's webhooks.go answers it.
+//! `WebhookService`.
 
+use crate::log;
 use std::rc::Rc;
 
 use chrono::Utc;
@@ -135,12 +136,10 @@ impl Webhooks {
     ) -> Result<pb::CreateWebhookResponse> {
         let p = caller(&ctx)?;
         let (name, url, events) = self.clean(&req.name, &req.url, &req.events)?;
-        let box_ = self.secrets.as_ref().ok_or_else(|| {
-            internal(
-                "webhook secret",
-                "no secret key: start the Go server once to make it",
-            )
-        })?;
+        let box_ = self
+            .secrets
+            .as_ref()
+            .ok_or_else(|| internal("webhook secret", "no secret key"))?;
         let (secret, _) =
             password::new_token("whsec_").ok_or_else(|| internal("webhook", "no randomness"))?;
         let db = self.db().await?;
@@ -283,8 +282,8 @@ impl Webhooks {
     }
 }
 
-/// Announces an event to one team's webhooks, as Go's `emitIn` does: it
-/// never fails the caller, since the change already happened.
+/// Announces an event to one team's webhooks: it never fails the caller, since
+/// the change already happened.
 pub async fn emit_in(db: &AsyncPgDb, team: &str, event_type: &str, data: &Json) {
     if team.is_empty() {
         return;
@@ -292,9 +291,9 @@ pub async fn emit_in(db: &AsyncPgDb, team: &str, event_type: &str, data: &Json) 
     let id = new_event_id();
     let body = payload(&id, event_type, Utc::now(), data);
     if let Err(e) = store::enqueue(db, team, &id, event_type, &body).await {
-        eprintln!(
-            "mimir-server-rs: webhook enqueue {event_type}: {:?}",
-            e.message
+        log::error(
+            "webhook enqueue",
+            &[("event", event_type.into()), ("error", (&e.message).into())],
         );
     }
 }

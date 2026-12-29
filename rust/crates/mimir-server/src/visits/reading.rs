@@ -9,19 +9,20 @@
 //! historymodels.go do: `GetForecastCustomer`, the results of
 //! `GetVisitPlanResults`, `PeekHistory` and `CheckHistory`. Tables come
 //! from the forecast's files, from uploads, or from a query on the
-//! team's database, read the way internal/sample reads one when every
-//! row is kept; a query that gives more rows than that is passed to the
-//! Go server, which samples them.
+//! team's database (see `sampling.rs`).
+
+use std::sync::Arc;
 
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use serde_json::Value;
 
-use super::forecast::{self, go_lower, History, GO_PANICS, MAX_PROMOS};
-use super::history::Spec;
+use super::forecast::{self, History, MAX_PROMOS};
+use super::history::{self, Spec};
 use super::records::{self, capital, PLAINLY};
 use super::results::{self, Person};
+use super::sampling::{queries, Queried, Source};
 use super::service::{caller, from_history, invalid, Visits};
 use super::{example, store};
 use crate::auth::{failed_precondition, internal, Principal, DATABASE_QUERY};
@@ -29,21 +30,13 @@ use crate::connections::store as saved;
 use crate::connections::{conns, fetch, own, source};
 use crate::datasets::tidy;
 use crate::files;
-use crate::front::pass_to_go;
 use crate::settings::daysoff::{self, DayOff, MAX_DAYS_OFF};
 use crate::settings::{CompanyDaysOff, DAYS_OFF_QUERY, DAYS_OFF_UPLOAD, KEY_COMPANY_DAYS_OFF};
 
 /// Go's `peekRows`: how many rows `PeekHistory` shows of each table.
 const PEEK_ROWS: usize = 6;
 /// Go's `maxCSVBytes` (`training.MaxTableBytes`).
-const MAX_CSV_BYTES: usize = 64 << 20;
-/// Go's `training.MaxRows`: the most rows a forecast's queries keep
-/// before the newest are sampled.
-const MAX_ROWS: usize = 1_000_000;
-/// internal/sample's `minKeep`: a query for a history keeps every row up
-/// to this many, whatever the memory; past it the Go server works out
-/// whether they fit.
-const SAMPLE_ALL: usize = 10_000;
+pub(super) const MAX_CSV_BYTES: usize = 64 << 20;
 /// Go's `history.MaxLogs`.
 const MAX_LOGS: usize = 3;
 /// The months a model from a history may learn from: Go's
@@ -51,73 +44,31 @@ const MAX_LOGS: usize = 3;
 const MIN_HISTORY_MONTHS: i64 = 6;
 const MAX_HISTORY_MONTHS: i64 = 60;
 
-fn too_big() -> Error {
+pub(super) fn too_big() -> Error {
     invalid(format!(
         "That file is too big. Tables up to {} MB work here; for more, read them from a database.",
         MAX_CSV_BYTES >> 20
     ))
 }
 
-fn pick_database() -> Error {
+pub(super) fn pick_database() -> Error {
     invalid("Pick the database to read from.")
 }
 
-fn only_admins() -> Error {
+pub(super) fn only_admins() -> Error {
     Error::new(Code::FORBIDDEN, "Only admins can connect a database.")
 }
 
 /// A query's rows as Go's `dbsource.Result.CSV` writes them.
-fn write_csv(columns: &[String], rows: &[Vec<String>]) -> Vec<u8> {
+pub(super) fn write_csv(columns: &[String], rows: &[Vec<String>]) -> Vec<u8> {
     crate::csv::write_all(columns, rows).into_bytes()
 }
 
 /// A query's rows, or why they couldn't be read for people.
-type Rows = (Vec<String>, Vec<Vec<String>>);
-
-/// Go's `sample.index`.
-fn index(cols: &[String], name: &str) -> Option<usize> {
-    if name.is_empty() {
-        return None;
-    }
-    cols.iter()
-        .position(|c| forecast::equal_fold(c.trim(), name.trim()))
-}
-
-/// internal/sample's copies: once an id column is found (named like one,
-/// its values nearly all different), exact copies of a row are left out.
-/// `who` is the column the rows are sampled by, never the id.
-fn drop_copies(cols: &[String], rows: Vec<Vec<String>>, who: &str) -> Vec<Vec<String>> {
-    if rows.len() < 20 {
-        return rows;
-    }
-    let wi = index(cols, who);
-    let id = cols.iter().enumerate().position(|(i, c)| {
-        let n = go_lower(c.trim());
-        if Some(i) == wi || !(n == "id" || n.ends_with("id") || n == "uuid" || n.ends_with("_uuid"))
-        {
-            return false;
-        }
-        let mut vals = std::collections::HashSet::with_capacity(rows.len());
-        for r in &rows {
-            let v = r.get(i).map_or("", String::as_str);
-            if v.is_empty() {
-                return false;
-            }
-            vals.insert(v);
-        }
-        vals.len() as f64 >= 0.98 * rows.len() as f64
-    });
-    if id.is_none() {
-        return rows;
-    }
-    let mut seen = std::collections::HashSet::with_capacity(rows.len());
-    rows.into_iter()
-        .filter(|r| seen.insert(r.clone()))
-        .collect()
-}
+pub(super) type Rows = (Vec<String>, Vec<Vec<String>>);
 
 /// Go's `checkHistoryMonths`.
-fn check_history_months(months: i64) -> Result<()> {
+pub(super) fn check_history_months(months: i64) -> Result<()> {
     if months != 0 && !(MIN_HISTORY_MONTHS..=MAX_HISTORY_MONTHS).contains(&months) {
         return Err(invalid(format!(
             "Learn from {MIN_HISTORY_MONTHS} to {MAX_HISTORY_MONTHS} months back, or from all of the history."
@@ -126,27 +77,10 @@ fn check_history_months(months: i64) -> Result<()> {
     Ok(())
 }
 
-/// Go's `sampledBy`.
-fn sampled_by(spec: &Spec) -> usize {
-    for k in 0..spec.who().len() {
-        let mut all = spec
-            .details
-            .as_ref()
-            .is_none_or(|d| d.query.is_empty() || !spec.who_at(-1, k).is_empty());
-        for (i, l) in spec.logs.iter().enumerate() {
-            all = all && (l.query.is_empty() || !spec.who_at(i as i64, k).is_empty());
-        }
-        if all {
-            return k;
-        }
-    }
-    0
-}
-
 /// The `OrderDelay` of a forecast's findings, read as Go's
 /// `json.Unmarshal` reads it into an int: the key in any case, 0 when it
 /// isn't a whole number.
-fn order_delay(findings: &Value) -> i64 {
+pub(super) fn order_delay(findings: &Value) -> i64 {
     // Go sets the field from each key that names it, in the order the
     // keys come (a jsonb column keeps them by length, then bytes: the
     // order here for keys of one length); a value that isn't a whole
@@ -159,14 +93,14 @@ fn order_delay(findings: &Value) -> i64 {
         .fold(0, |delay, (_, v)| v.as_i64().unwrap_or(delay))
 }
 
-/// Whether every table given is UTF-8, as this server reads tables. Go
-/// reads the others byte by byte, and fails to send what holds them.
-fn all_utf8<'a>(tables: impl IntoIterator<Item = &'a [u8]>) -> bool {
-    tables.into_iter().all(|b| std::str::from_utf8(b).is_ok())
+/// How far back a forecast looks at each customer. Go's `lookOf`.
+pub(super) fn look_of(fc: &tables::VisitForecast) -> forecast::Look {
+    forecast::Look {
+        recent: fc.recent_days,
+        longer: fc.longer_days,
+        average: fc.average_days,
+    }
 }
-
-/// The answer for tables that aren't UTF-8: the Go server's.
-const NOT_UTF8: &str = "A table that isn't UTF-8 is read by the Go server.";
 
 /// Go's `historyTableProto`.
 fn table_proto(columns: Vec<String>, rows: Vec<Vec<String>>) -> pb::HistoryTable {
@@ -216,8 +150,27 @@ pub fn add_days_off(
     Ok(())
 }
 
+/// A forecast's tables as CSV, each empty when there is none.
+#[derive(Clone, Default)]
+pub(super) struct Given {
+    pub orders: Vec<u8>,
+    pub visits: Vec<u8>,
+    pub promos: Vec<u8>,
+    pub days_off: Vec<u8>,
+}
+
+impl Given {
+    pub fn all(&self) -> [&[u8]; 4] {
+        [&self.orders, &self.visits, &self.promos, &self.days_off]
+    }
+
+    pub fn len(&self) -> usize {
+        self.all().iter().map(|t| t.len()).sum()
+    }
+}
+
 /// The ways a query can fail to give rows, as a forecast tells people.
-enum Fetch {
+pub(super) enum Fetch {
     Rows(Rows),
     /// Go's error, without "dbsource: bad query: ".
     Failed(String),
@@ -226,7 +179,7 @@ enum Fetch {
 impl Visits {
     /// Go's `useConnection`: a saved connection named in a request as the
     /// driver and DSN it reads with; a request without one as it is.
-    async fn use_connection(
+    pub(super) async fn use_connection(
         &self,
         p: &Principal,
         conn: Option<&pb::Connection>,
@@ -244,7 +197,7 @@ impl Visits {
         let secrets = self
             .secrets
             .as_ref()
-            .ok_or_else(|| internal("connections", "no secret key yet: the Go server makes it"))?;
+            .ok_or_else(|| internal("connections", "no secret key"))?;
         let db = self.db().await?;
         let saved = match saved::get(&db, secrets, &c.connection_id).await? {
             Some(s) if s.team_id == p.team() => s,
@@ -265,130 +218,39 @@ impl Visits {
     }
 
     /// Runs `query` read-only for up to `limit` rows, wanting two columns.
-    /// A database dbio doesn't read is passed to the Go server.
-    async fn run_query(
+    pub(super) async fn run_query(
         &self,
-        ctx: &Ctx,
         driver: &str,
         dsn: &str,
         query: &str,
         limit: usize,
     ) -> Result<Fetch> {
-        if driver != "postgres" && driver != "mysql" {
-            return Err(pass_to_go(
-                ctx,
-                "Reading this kind of database isn't served here yet.",
-            ));
-        }
         let ours = self.db.url().and_then(own::OwnDatabase::new);
         match fetch::run(driver, dsn, ours.as_ref(), query, limit, 2, source::TIMEOUT).await {
             Ok(r) => Ok(Fetch::Rows((r.columns, r.rows))),
             Err(source::Failure::Bad(msg)) => Ok(Fetch::Failed(msg)),
             Err(source::Failure::TimedOut) => Ok(Fetch::Failed("context deadline exceeded".into())),
-            Err(source::Failure::NotHere(why)) => Err(pass_to_go(
-                ctx,
-                &format!("Reading this database isn't served here yet ({why})."),
-            )),
         }
-    }
-
-    /// Go's `checkSource` for a query people run: never this server's own
-    /// database. Other drivers than dbio's are passed to the Go server,
-    /// which also checks their files.
-    fn check_source(&self, ctx: &Ctx, driver: &str, dsn: &str) -> Result<()> {
-        if driver != "postgres" && driver != "mysql" {
-            return Err(pass_to_go(
-                ctx,
-                "Reading this kind of database isn't served here yet.",
-            ));
-        }
-        if driver == "postgres" {
-            if let Some(ours) = self.db.url() {
-                if own::is_own_database(ours, dsn.trim()) {
-                    return Err(invalid(
-                        "That is this server's own database. Point at another database.",
-                    ));
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Go's `fetchUpTo`: a query's first `limit` rows.
-    async fn fetch_up_to(
+    pub(super) async fn fetch_up_to(
         &self,
-        ctx: &Ctx,
         conn: &pb::Connection,
         query: &str,
         limit: usize,
     ) -> Result<Rows> {
         let dsn = conn.dsn.trim();
-        self.check_source(ctx, &conn.driver, dsn)?;
-        match self.run_query(ctx, &conn.driver, dsn, query, limit).await? {
+        self.conns.check_source(&conn.driver, dsn)?;
+        match self.run_query(&conn.driver, dsn, query, limit).await? {
             Fetch::Rows(r) => Ok(r),
             Fetch::Failed(msg) => Err(invalid(msg)),
         }
     }
 
-    /// Go's `fetchSample` when every row is kept: up to `SAMPLE_ALL` rows,
-    /// copies left out. More than that is passed to the Go server, which
-    /// works out how many fit and samples them.
-    async fn fetch_sample(
-        &self,
-        ctx: &Ctx,
-        conn: &pb::Connection,
-        query: &str,
-        who: &str,
-    ) -> Result<Rows> {
-        let (cols, rows) = self.fetch_up_to(ctx, conn, query, SAMPLE_ALL + 1).await?;
-        if rows.len() > SAMPLE_ALL {
-            return Err(pass_to_go(
-                ctx,
-                "A query of this many rows is sampled by the Go server.",
-            ));
-        }
-        let rows = drop_copies(&cols, rows, who);
-        Ok((cols, rows))
-    }
-
-    /// Go's `fetchOrders` when every row is kept: the orders, and the
-    /// visits when `vq` is set. More rows than training reads are passed
-    /// to the Go server, which keeps the newest.
-    async fn fetch_orders(
-        &self,
-        ctx: &Ctx,
-        driver: &str,
-        dsn: &str,
-        oq: &str,
-        vq: &str,
-    ) -> Result<std::result::Result<(Vec<u8>, Vec<u8>), String>> {
-        let mut out = Vec::new();
-        for q in [oq, vq] {
-            if q.is_empty() && !out.is_empty() {
-                out.push(Vec::new());
-                continue;
-            }
-            let (cols, rows) = match self.run_query(ctx, driver, dsn, q, MAX_ROWS + 1).await? {
-                Fetch::Rows(r) => r,
-                Fetch::Failed(msg) => return Ok(Err(msg)),
-            };
-            if rows.len() > MAX_ROWS {
-                return Err(pass_to_go(
-                    ctx,
-                    "A query of this many rows is sampled by the Go server.",
-                ));
-            }
-            let rows = drop_copies(&cols, rows, "");
-            out.push(write_csv(&cols, &rows));
-        }
-        let visits = out.pop().unwrap_or_default();
-        let orders = out.pop().unwrap_or_default();
-        Ok(Ok((orders, visits)))
-    }
-
     /// Go's `companyDaysOffNow`: the company's days off for a forecast
     /// without its own; none when they aren't set or can't be read.
-    async fn company_days_off(&self, ctx: &Ctx) -> Result<Vec<DayOff>> {
+    pub(super) async fn company_days_off(&self) -> Result<Vec<DayOff>> {
         let db = self.db().await?;
         let Ok(raw) = crate::settings::store::get(&db, None, KEY_COMPANY_DAYS_OFF).await else {
             return Ok(Vec::new());
@@ -416,7 +278,7 @@ impl Visits {
                 drop(db);
                 let (driver, dsn) = conns::source(&conn.kind, &conn.settings, &conn.secret);
                 match self
-                    .run_query(ctx, &driver, &dsn, &c.query, MAX_DAYS_OFF)
+                    .run_query(&driver, &dsn, &c.query, MAX_DAYS_OFF)
                     .await?
                 {
                     Fetch::Rows((cols, rows)) => write_csv(&cols, &rows),
@@ -433,7 +295,6 @@ impl Visits {
     /// off; or why they can't be read, for people.
     pub(super) async fn forecast_history(
         &self,
-        ctx: &Ctx,
         fc: &tables::VisitForecast,
     ) -> Result<std::result::Result<History, String>> {
         if from_history(fc) {
@@ -446,6 +307,7 @@ impl Visits {
         let mut promos = file("promos").await.unwrap_or_default();
         let mut days_off = file("daysoff").await.unwrap_or_default();
         let (orders, visits);
+        let mut sampled = None;
         if fc.driver.is_empty() {
             let Ok(o) = file("orders").await else {
                 return Ok(Err(
@@ -455,20 +317,19 @@ impl Visits {
             orders = o;
             visits = file("visits").await.unwrap_or_default();
         } else {
-            let secrets = self
-                .secrets
-                .as_ref()
-                .ok_or_else(|| internal("visit forecast", "no secret key yet"))?;
-            let dsn = secrets
-                .open(&fc.dsn, &format!("visit_forecasts.dsn:{}", fc.id))
-                .map_err(|e| internal("open connection string", format!("{e:?}")))?;
+            let dsn = self.forecast_dsn(fc)?;
+            let src = Source {
+                driver: &fc.driver,
+                dsn: &dsn,
+            };
             match self
-                .fetch_orders(ctx, &fc.driver, &dsn, &fc.orders_query, &fc.visits_query)
+                .fetch_orders(src, &fc.orders_query, &fc.visits_query)
                 .await?
             {
-                Ok((o, v)) => {
-                    orders = o;
-                    visits = v;
+                Ok(o) => {
+                    orders = o.orders;
+                    visits = o.visits;
+                    sampled = o.sampled;
                 }
                 Err(msg) => {
                     return Ok(Err(format!(
@@ -478,7 +339,7 @@ impl Visits {
             }
             if !fc.promos_query.is_empty() {
                 match self
-                    .run_query(ctx, &fc.driver, &dsn, &fc.promos_query, MAX_PROMOS)
+                    .run_query(&fc.driver, &dsn, &fc.promos_query, MAX_PROMOS)
                     .await?
                 {
                     Fetch::Rows((cols, rows)) => promos = write_csv(&cols, &rows),
@@ -489,7 +350,7 @@ impl Visits {
             }
             if !fc.days_off_query.is_empty() {
                 match self
-                    .run_query(ctx, &fc.driver, &dsn, &fc.days_off_query, MAX_DAYS_OFF)
+                    .run_query(&fc.driver, &dsn, &fc.days_off_query, MAX_DAYS_OFF)
                     .await?
                 {
                     Fetch::Rows((cols, rows)) => days_off = write_csv(&cols, &rows),
@@ -499,38 +360,44 @@ impl Visits {
                 }
             }
         }
-        if !all_utf8([&orders[..], &visits, &promos, &days_off]) {
-            return Err(pass_to_go(ctx, NOT_UTF8));
-        }
-        let months = fc.history_months;
-        let read = files::work(orders.len() + visits.len() + promos.len(), move || {
-            read_forecast(&orders, &visits, &promos, months)
+        let given = Arc::new(Given {
+            orders,
+            visits,
+            promos,
+            days_off,
+        });
+        let asked = !fc.days_off_query.is_empty();
+        self.read_given(fc, &given, sampled, asked).await
+    }
+
+    /// Reads a forecast's tables as `fc` says to; or why they can't be
+    /// read, for people. `asked` says its days off come from a query, so
+    /// that none is a list of none rather than the company's.
+    pub(super) async fn read_given(
+        &self,
+        fc: &tables::VisitForecast,
+        given: &Arc<Given>,
+        sampled: Option<forecast::Sampled>,
+        asked: bool,
+    ) -> Result<std::result::Result<History, String>> {
+        let (tables, months) = (given.clone(), fc.history_months);
+        let read = files::work(given.len(), move || {
+            read_forecast(&tables.orders, &tables.visits, &tables.promos, months)
         });
         let mut h = match read.await {
             Ok(h) => h,
-            Err(e) if e == GO_PANICS => {
-                return Err(pass_to_go(
-                    ctx,
-                    "An amount the Go server reads its own way.",
-                ))
-            }
             Err(e) => return Ok(Err(capital(&e) + ".")),
         };
-        h.look = forecast::Look {
-            recent: fc.recent_days,
-            longer: fc.longer_days,
-            average: fc.average_days,
-        };
-        let asked = !fc.days_off_query.is_empty();
-        let company = if days_off.is_empty() && !asked {
-            self.company_days_off(ctx).await?
+        h.look = look_of(fc);
+        h.sampled = sampled;
+        let company = if given.days_off.is_empty() && !asked {
+            self.company_days_off().await?
         } else {
             Vec::new()
         };
-        if let Err(e) = add_days_off(&mut h, &days_off, asked, company) {
-            return Ok(Err(capital(&e) + "."));
-        }
-        Ok(Ok(h))
+        Ok(add_days_off(&mut h, &given.days_off, asked, company)
+            .map(|()| h)
+            .map_err(|e| capital(&e) + "."))
     }
 
     /// Go's `GetForecastCustomer`: one customer's orders and visits over
@@ -549,7 +416,7 @@ impl Visits {
         let db = self.db().await?;
         let fc = self.forecast_for(&db, p, &req.forecast_id).await?;
         drop(db);
-        let h = match self.forecast_history(&ctx, &fc).await? {
+        let h = match self.forecast_history(&fc).await? {
             Ok(h) => h,
             Err(why) => return Err(Error::new(failed_precondition(), why)),
         };
@@ -562,11 +429,10 @@ impl Visits {
     /// forecast that is there: its visits against the forecast's orders.
     pub(super) async fn plan_results(
         &self,
-        ctx: &Ctx,
         plan: &tables::VisitPlan,
         fc: &tables::VisitForecast,
     ) -> Result<pb::VisitPlanResults> {
-        let h = match self.forecast_history(ctx, fc).await? {
+        let h = match self.forecast_history(fc).await? {
             Ok(h) => h,
             Err(why) => {
                 return Ok(pb::VisitPlanResults {
@@ -603,9 +469,6 @@ impl Visits {
         req: pb::PeekHistoryRequest,
     ) -> Result<pb::PeekHistoryResponse> {
         let p = caller(&ctx)?;
-        if !all_utf8(req.csvs.iter().map(Vec::as_slice)) {
-            return Err(pass_to_go(&ctx, NOT_UTF8));
-        }
         let n = req.csvs.len().max(req.queries.len());
         if n == 0 || n > MAX_LOGS + 1 {
             return Err(invalid(format!(
@@ -624,7 +487,7 @@ impl Visits {
                 if !p.can(DATABASE_QUERY) {
                     return Err(only_admins());
                 }
-                let (cols, mut rows) = self.fetch_up_to(&ctx, c, q, PEEK_ROWS).await?;
+                let (cols, mut rows) = self.fetch_up_to(c, q, PEEK_ROWS).await?;
                 let b = write_csv(&cols, &rows);
                 if let Ok((_, tidied)) = daysoff::read_csv(&tidy::read(&b, true, &[]).csv) {
                     rows = tidied;
@@ -639,11 +502,9 @@ impl Visits {
     }
 
     /// Go's `historyTables`: the tables of a spec, uploaded or read by
-    /// each one's query (all the queries first, as Go samples them
-    /// together).
-    async fn history_tables(
+    /// each one's query, the queries first.
+    pub(super) async fn history_tables(
         &self,
-        ctx: &Ctx,
         p: &Principal,
         spec: &Spec,
         csvs: &[Vec<u8>],
@@ -651,24 +512,26 @@ impl Visits {
         conn: Option<&pb::Connection>,
     ) -> Result<(Vec<Vec<u8>>, Vec<u8>)> {
         one_way(spec, csvs, details)?;
-        let k = sampled_by(spec);
-        let mut read: Vec<Option<Vec<u8>>> = vec![None; spec.logs.len()];
-        let mut read_det: Option<Vec<u8>> = None;
-        for (i, q) in queries(spec) {
+        let mut read = Queried::default();
+        if !queries(spec).is_empty() {
             let Some(c) = conn.filter(|c| !c.driver.is_empty()) else {
                 return Err(pick_database());
             };
             if !p.can(DATABASE_QUERY) {
                 return Err(only_admins());
             }
-            let (cols, rows) = self.fetch_sample(ctx, c, &q, &spec.who_at(i, k)).await?;
-            let b = write_csv(&cols, &rows);
-            match usize::try_from(i) {
-                Ok(i) => read[i] = Some(b),
-                Err(_) => read_det = Some(b),
-            }
+            let dsn = c.dsn.trim();
+            self.conns.check_source(&c.driver, dsn)?;
+            let src = Source {
+                driver: &c.driver,
+                dsn,
+            };
+            read = self
+                .sample_history(src, spec)
+                .await?
+                .map_err(|(_, why)| invalid(why))?;
         }
-        gather(spec, csvs, details, read, read_det)
+        gather(spec, csvs, details, read)
     }
 
     /// Go's `CheckHistory`: reads a history as a spec says and shows what
@@ -680,27 +543,12 @@ impl Visits {
         req: pb::CheckHistoryRequest,
     ) -> Result<pb::CheckHistoryResponse> {
         let p = caller(&ctx)?;
-        if !all_utf8(
-            req.log_csvs
-                .iter()
-                .map(Vec::as_slice)
-                .chain([&req.details_csv[..]]),
-        ) {
-            return Err(pass_to_go(&ctx, NOT_UTF8));
-        }
         let spec = spec_of(req.spec.as_ref())?;
         let months = i64::from(req.history_months);
         check_history_months(months)?;
         let conn = self.use_connection(p, req.connection.as_ref()).await?;
         let (logs, det) = self
-            .history_tables(
-                &ctx,
-                p,
-                &spec,
-                &req.log_csvs,
-                &req.details_csv,
-                conn.as_ref(),
-            )
+            .history_tables(p, &spec, &req.log_csvs, &req.details_csv, conn.as_ref())
             .await?;
         let size = logs.iter().map(Vec::len).sum::<usize>() + det.len();
         files::work(size, move || {
@@ -712,8 +560,8 @@ impl Visits {
 
 /// The spec of a `CheckHistory` request, read plainly, or why it can't
 /// be used.
-fn spec_of(p: Option<&pb::HistorySpec>) -> Result<Spec> {
-    let mut spec = Spec::from_proto(p);
+pub(super) fn spec_of(p: Option<&pb::HistorySpec>) -> Result<Spec> {
+    let mut spec = history::spec_from_proto(p);
     spec.reads = PLAINLY;
     spec.check()
         .map_err(|e| invalid(format!("{}.", capital(&e))))?;
@@ -739,35 +587,21 @@ fn one_way(spec: &Spec, csvs: &[Vec<u8>], details: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// The queries of a spec, logs first and then the details (as -1), in
-/// the order Go samples them.
-fn queries(spec: &Spec) -> Vec<(i64, String)> {
-    let mut out: Vec<(i64, String)> = spec
-        .logs
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| !l.query.is_empty())
-        .map(|(i, l)| (i as i64, l.query.clone()))
-        .collect();
-    if let Some(d) = spec.details.as_ref().filter(|d| !d.query.is_empty()) {
-        out.push((-1, d.query.clone()));
-    }
-    out
-}
-
 /// The rest of Go's `historyTables`: each table, read by its query or
 /// uploaded, or why one is missing.
 fn gather(
     spec: &Spec,
     csvs: &[Vec<u8>],
     details: &[u8],
-    mut read: Vec<Option<Vec<u8>>>,
-    read_det: Option<Vec<u8>>,
+    mut read: Queried,
 ) -> Result<(Vec<Vec<u8>>, Vec<u8>)> {
     let mut logs = Vec::with_capacity(spec.logs.len());
     for (i, l) in spec.logs.iter().enumerate() {
         let b = if !l.query.is_empty() {
-            read.get_mut(i).and_then(Option::take).unwrap_or_default()
+            read.logs
+                .get_mut(i)
+                .and_then(Option::take)
+                .unwrap_or_default()
         } else if let Some(b) = csvs.get(i).filter(|b| !b.is_empty()) {
             if b.len() > MAX_CSV_BYTES {
                 return Err(too_big());
@@ -788,7 +622,7 @@ fn gather(
     let mut det = Vec::new();
     if let Some(d) = &spec.details {
         if !d.query.is_empty() {
-            det = read_det.unwrap_or_default();
+            det = read.details.unwrap_or_default();
         } else if details.len() > MAX_CSV_BYTES {
             return Err(too_big());
         } else if !details.is_empty() {
@@ -820,7 +654,7 @@ fn checked(
     let mut out = pb::CheckHistoryResponse::default();
     let mut findings = findings_proto(&found, spec);
     if found.problem.is_empty() {
-        match h.examples(today) {
+        match h.peek_examples(today) {
             Err(e) => findings.problem = capital(&e) + ".",
             Ok(ex) => {
                 findings.examples = ex.rows as i64;
@@ -958,7 +792,7 @@ mod tests {
     /// can't be read, or some customers' stories (GetForecastCustomer)
     /// and how made up plans went (GetVisitPlanResults).
     #[test]
-    fn forecasts_answer_as_go_answers() {
+    fn forecasts_answer() {
         let all: Value =
             serde_json::from_str(include_str!("../../testdata/visit_results.json")).unwrap();
         let (mut customers, mut plans, mut problems) = (0, 0, 0);
@@ -1088,8 +922,7 @@ mod tests {
         if !queries(&spec).is_empty() {
             return Err(pick_database());
         }
-        let read = vec![None; spec.logs.len()];
-        let (logs, det) = gather(&spec, &req.log_csvs, &req.details_csv, read, None)?;
+        let (logs, det) = gather(&spec, &req.log_csvs, &req.details_csv, Queried::default())?;
         checked(&spec, months, &logs, &det, today)
     }
 
@@ -1098,7 +931,7 @@ mod tests {
     /// on several days and cut short, read by many specs (and every way a
     /// spec can be wrong), and made up histories and tables.
     #[test]
-    fn histories_answer_as_go_answers() {
+    fn histories_answer() {
         let all: Value =
             serde_json::from_str(include_str!("../../testdata/visit_histories.json")).unwrap();
         let today = all["today"].as_i64().unwrap();
@@ -1191,7 +1024,7 @@ mod tests {
     /// testdata/visit_amounts.json holds what Go's `parseAmount` and
     /// `ParseDay` make of many cells.
     #[test]
-    fn amounts_and_days_read_as_go_reads_them() {
+    fn amounts_and_days_read() {
         let all: Value =
             serde_json::from_str(include_str!("../../testdata/visit_amounts.json")).unwrap();
         for a in all["amounts"].as_array().unwrap() {
@@ -1218,7 +1051,7 @@ mod tests {
     }
 
     #[test]
-    fn order_delay_is_read_as_go_unmarshals_it() {
+    fn order_delay_is_read() {
         let d = |v: Value| order_delay(&v);
         assert_eq!(d(serde_json::json!({"OrderDelay": 3})), 3);
         assert_eq!(d(serde_json::json!({"orderdelay": 4})), 4);
@@ -1231,22 +1064,5 @@ mod tests {
         );
         assert_eq!(d(serde_json::json!({"OrderDelay": "7"})), 0);
         assert_eq!(d(serde_json::json!([])), 0);
-    }
-
-    #[test]
-    fn copies_go_once_an_id_is_found() {
-        let cols: Vec<String> = vec!["order_id".into(), "amount".into()];
-        let mut rows: Vec<Vec<String>> = (0..60)
-            .map(|i| vec![format!("o{i}"), "1".to_owned()])
-            .collect();
-        rows.push(rows[0].clone());
-        assert_eq!(drop_copies(&cols, rows.clone(), "").len(), 60);
-        // The id column is the one sampled by: no id, copies stay.
-        assert_eq!(drop_copies(&cols, rows.clone(), "order_id").len(), 61);
-        // Fewer than 98% of the ids are different: not an id.
-        let mut few = rows[..30].to_vec();
-        few.push(rows[0].clone());
-        assert_eq!(drop_copies(&cols, few, "").len(), 31);
-        assert_eq!(drop_copies(&cols, rows[..10].to_vec(), "").len(), 10);
     }
 }

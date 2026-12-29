@@ -85,7 +85,7 @@ fn allowed(f: &Fixture) -> f32 {
 }
 
 #[test]
-fn answers_as_the_go_server_did() {
+fn answers() {
     let mut wrong = Vec::new();
     let mut asked = 0;
     for f in all() {

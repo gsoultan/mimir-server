@@ -4,10 +4,11 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! ScoringService against a real database, as the Go server answers.
+//! ScoringService against a real database.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 mod common;
+use base64::Engine as _;
 use common::*;
 
 fn model(team: &str, name: &str, arch: &str, features: &[&str]) -> tables::MlModel {
@@ -92,7 +93,7 @@ fn audit(db: &PgDb, team: &str, action: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-fn scorings_are_listed_read_repeated_and_deleted_as_go_does() {
+fn scorings_are_listed_read_repeated_and_deleted() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -150,7 +151,7 @@ fn scorings_are_listed_read_repeated_and_deleted_as_go_does() {
         call(a, &format!("ScoringService/{method}"), &body, who)
     };
 
-    // Newest first, each source said as Go says it.
+    // Newest first, each source.
     let (status, body) = ask(&as_admin, "ListScorings", "{}".into());
     assert_eq!(status, StatusCode::OK, "{body}");
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -266,4 +267,149 @@ fn scorings_are_listed_read_repeated_and_deleted_as_go_does() {
         audit(&db, &home.id, "scoring.deleted"),
         [("uploaded".to_owned(), String::new())]
     );
+}
+
+#[test]
+fn scorings_are_queued_cancelled_and_queued_again() {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let mut home = tables::Team {
+        id: id(),
+        name: format!("Queued {suffix}"),
+        create_time: at("2026-01-01T00:00:00Z"),
+    };
+    home.insert(&db).unwrap();
+    let admin = user(&db, &home.id, &format!("sq-{suffix}@example.com"), 3, "");
+    let editor = user(&db, &home.id, &format!("sqe-{suffix}@example.com"), 2, "");
+    let viewer = user(&db, &home.id, &format!("sqv-{suffix}@example.com"), 1, "");
+    tables::User::query()
+        .filter(tables::User::ID.eq(editor.id.clone()))
+        .update(&db, vec![tables::User::ALL_MODELS.set(true)])
+        .unwrap();
+    let cookies = [&admin, &editor, &viewer].map(|u| session(&db, u).1);
+    let mut forest = model(&home.id, "forest", "table-forest", &["age"]);
+    forest.insert(&db).unwrap();
+    let mut photos = model(&home.id, "photos", "cnn", &[]);
+    photos.insert(&db).unwrap();
+    let mut churn = dataset(&home.id, "churn", 1, "2026-02-01T00:00:00Z");
+    churn.insert(&db).unwrap();
+    let sets = test_data().join("datasets");
+    std::fs::create_dir_all(&sets).unwrap();
+    std::fs::write(sets.join(format!("{}.csv", churn.id)), "age,left\n31,yes\n").unwrap();
+
+    let rust = server(url.clone());
+    let ask = |who: usize, method: &str, body: serde_json::Value| {
+        let who = [("cookie", cookies[who].as_str()), ("user-agent", CHROME)];
+        let path = format!("ScoringService/{method}");
+        let (status, body) = call(rust.addr, &path, &body.to_string(), &who);
+        (status, serde_json::from_str(&body).unwrap_or_default())
+    };
+    let refused = |who: usize, body: serde_json::Value| {
+        let (status, v): (StatusCode, serde_json::Value) = ask(who, "CreateScoring", body);
+        assert_ne!(status, StatusCode::OK, "{v}");
+        v["message"].as_str().unwrap_or_default().to_owned()
+    };
+    let csv = |text: &str| base64::engine::general_purpose::STANDARD.encode(text);
+    let of = |more: serde_json::Value| {
+        let mut body = serde_json::json!({"modelId": forest.id});
+        let more = more.as_object().unwrap().clone();
+        body.as_object_mut().unwrap().extend(more);
+        body
+    };
+
+    // What is said about rows that can't be answered.
+    let one_way =
+        "Give the rows one way: a CSV file, a database query, files in storage or a dataset.";
+    assert_eq!(refused(0, of(serde_json::json!({}))), one_way);
+    let two = serde_json::json!({"csv": csv("age\n1\n"), "datasetId": churn.id});
+    assert_eq!(refused(0, of(two)), one_way);
+    let other = serde_json::json!({"csv": csv("height\n1\n")});
+    assert_eq!(
+        refused(0, of(other)),
+        "None of these columns is one forest reads. It reads age."
+    );
+    let again = serde_json::json!({"csv": csv("age\n1\n"), "repeatSeconds": "3600"});
+    assert_eq!(
+        refused(0, of(again)),
+        "Only rows from a database or storage can be scored again on a schedule; an upload or a dataset stays the same."
+    );
+    let query = serde_json::json!({
+        "query": "select 1", "connection": {"driver": "postgres", "dsn": "postgres://127.0.0.1/x"},
+    });
+    assert_eq!(refused(1, of(query)), "Only admins can connect a database.");
+    let photo = serde_json::json!({"modelId": photos.id, "csv": csv("age\n1\n")});
+    let why = refused(0, photo);
+    assert!(why.starts_with("photos can't score a table: "), "{why}");
+    let nobody = serde_json::json!({"modelId": id(), "csv": csv("age\n1\n")});
+    assert_eq!(ask(0, "CreateScoring", nobody).0, StatusCode::NOT_FOUND);
+    let viewed = of(serde_json::json!({"csv": csv("age\n1\n")}));
+    assert_eq!(ask(2, "CreateScoring", viewed).0, StatusCode::FORBIDDEN);
+
+    // An upload in a spreadsheet's way of writing waits for the runner.
+    let (status, v) = ask(
+        1,
+        "CreateScoring",
+        of(serde_json::json!({"csv": csv("age;city\n31;Bonn\n")})),
+    );
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let made = &v["scoring"];
+    assert_eq!(made["name"], "forest on the uploaded file");
+    assert_eq!(made["status"], "JOB_STATUS_QUEUED");
+    assert_eq!(made["source"], "upload");
+    let one = made["id"].as_str().unwrap().to_owned();
+    let input = test_data().join("scorings").join(format!("{one}.in.csv"));
+    assert_eq!(
+        std::fs::read_to_string(&input).unwrap(),
+        "age,city\n31,Bonn\n"
+    );
+
+    // The same rows from a dataset, under a name of their own.
+    let named = serde_json::json!({"datasetId": churn.id, "name": " June "});
+    let (status, v) = ask(1, "CreateScoring", of(named));
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["scoring"]["name"], "June");
+    assert_eq!(v["scoring"]["sourceDetail"], "churn");
+
+    // Waiting already, then cancelled, then again.
+    let by_id = serde_json::json!({"id": one});
+    let (status, v) = ask(1, "RunScoring", by_id.clone());
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+    assert_eq!(v["message"], "This scoring is already waiting or running.");
+    let (status, v) = ask(1, "CancelScoring", by_id.clone());
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["scoring"]["status"], "JOB_STATUS_CANCELLED");
+    let (_, v) = ask(1, "CancelScoring", by_id.clone());
+    assert_eq!(v["message"], "This scoring isn't waiting or running.");
+    let (status, v) = ask(1, "RunScoring", by_id.clone());
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["scoring"]["status"], "JOB_STATUS_QUEUED");
+    assert_eq!(
+        ask(2, "CancelScoring", by_id.clone()).0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(ask(1, "CancelScoring", by_id).0, StatusCode::OK);
+
+    let detail = |s: &str| (s.to_owned(), String::new());
+    let name = "forest on the uploaded file";
+    assert_eq!(audit(&db, &home.id, "scoring.run"), [detail(name)]);
+    assert_eq!(
+        audit(&db, &home.id, "scoring.cancelled"),
+        [detail(name), detail(name)]
+    );
+    assert_eq!(
+        audit(&db, &home.id, "scoring.created"),
+        [
+            (name.to_owned(), "the uploaded file with forest".to_owned()),
+            ("June".to_owned(), "churn with forest".to_owned()),
+        ]
+    );
+    tables::Scoring::query()
+        .filter(tables::Scoring::MODEL_ID.eq(forest.id.clone()))
+        .delete(&db)
+        .unwrap();
 }

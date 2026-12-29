@@ -1,0 +1,9 @@
+# What `cargo audit` (ci.yml) is told to leave out, and why.
+
+[advisories]
+ignore = [
+    # The timing of rsa's private-key operations can give the key away.
+    # Only dbio-mysql uses rsa, to encrypt a password with the public key of
+    # a MySQL server, and has no private key. Goes once dbio is on rsa 0.10.
+    "RUSTSEC-2023-0071",
+]

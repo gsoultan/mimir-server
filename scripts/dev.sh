@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runs mimir-server for development: the Go server rebuilds and restarts
-# when Go or SQL files change, and the web app runs on Vite with hot
-# reload, sending API calls to the Go server.
+# Runs mimir-server for development: the server rebuilds and restarts when
+# its Rust code changes, and the web app runs on Vite with hot reload,
+# sending API calls to the server.
 #
 #   ./scripts/dev.sh      or   make dev
 #
@@ -12,7 +12,7 @@
 # when its services are running (container system start), and otherwise
 # Docker or Podman. Other settings, optional:
 #   MIMIR_DEV_DATA     data folder        (default ./data/dev)
-#   MIMIR_DEV_ADDR     Go server address  (default localhost:8080)
+#   MIMIR_DEV_ADDR     server address     (default localhost:8080)
 #   MIMIR_DEV_ARGS     extra server flags, such as "-role console"
 #   MIMIR_DEV_PG_PORT  local port of the PostgreSQL container (default 55432)
 #   MIMIR_DEV_ENGINE   container tool: container, docker or podman
@@ -23,12 +23,11 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-export GOTOOLCHAIN=auto
 
 data=${MIMIR_DEV_DATA:-./data/dev}
 addr=${MIMIR_DEV_ADDR:-localhost:8080}
 extra=${MIMIR_DEV_ARGS:-}
-bin=bin/mimir-server-dev
+bin=rust/target/debug/mimir-server
 pg_name=mimir-dev-postgres
 pg_port=${MIMIR_DEV_PG_PORT:-55432}
 
@@ -101,7 +100,7 @@ elif [ -n "${1:-}" ]; then
 	exit 2
 fi
 
-for tool in go bun; do
+for tool in cargo bun; do
 	if ! command -v "$tool" >/dev/null; then
 		echo "dev: $tool isn't installed; see README.md, Develop." >&2
 		exit 1
@@ -109,7 +108,7 @@ for tool in go bun; do
 done
 
 # PostgreSQL in a container, when no database is given. The server
-# creates its tables at start (storm's automigrate).
+# creates its tables at start.
 pg_started=""
 if [ -z "${MIMIR_DATABASE_URL:-}" ] && [[ "$extra" != *"-database-url"* ]]; then
 	if [ -z "$engine" ]; then
@@ -152,7 +151,7 @@ if [ -z "${MIMIR_DATABASE_URL:-}" ] && [[ "$extra" != *"-database-url"* ]]; then
 	export MIMIR_DATABASE_URL="postgres://mimir:mimir@127.0.0.1:$pg_port/mimir_dev?sslmode=disable"
 fi
 
-mkdir -p "$data" bin
+mkdir -p "$data"
 # Install the web packages the first time, and again whenever bun.lock or
 # package.json changed since (after a pull that adds a package, say).
 installed=web/node_modules/.dev-installed
@@ -186,13 +185,13 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# The web app, with API calls proxied to the Go server.
+# The web app, with API calls proxied to the server.
 (cd web && MIMIR_API="http://$addr" exec ./node_modules/.bin/vite) &
 pids+=($!)
 
 # Files that need a rebuild of the server.
 sources() {
-	find cmd internal worker gen go.mod go.sum -type f \( -name '*.go' -o -name '*.sql' -o -name 'go.mod' -o -name 'go.sum' \) "$@" 2>/dev/null
+	find rust/crates rust/Cargo.toml rust/Cargo.lock proto -type f \( -name '*.rs' -o -name '*.json' -o -name '*.proto' -o -name 'Cargo.*' \) "$@" 2>/dev/null
 }
 
 # The browser runtime; rebuild it with `make wasm` after changing it.
@@ -204,7 +203,7 @@ fi
 start_server() {
 	touch "$stamp"
 	echo "dev: building the server"
-	if ! go build -o "$bin" ./cmd/mimir-server; then
+	if ! (cd rust && cargo build -p mimir-server); then
 		echo "dev: build failed; fix it and save, and it rebuilds" >&2
 		return
 	fi

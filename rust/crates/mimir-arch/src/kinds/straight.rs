@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! Straight lines, support vector machines, nearest neighbours and naive
-//! Bayes (Go's internal/arch/learners.go).
+//! Bayes.
 
 use ferrostat::ml::{
     FittedLinearRegression, FittedLogisticRegression, Gamma, GaussianNb, Kernel, KnnClassifier,
@@ -16,7 +16,7 @@ use super::auto::blended;
 use super::fitted::{keep, scaled, table, Scaler, Seen};
 use super::trees::restored;
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Data, How, Inputs, Learner, Made, Task, Watch};
+use crate::learner::{go_on, tended, Data, How, Inputs, Learner, Made, Task, Watch};
 use crate::tensors::Tensors;
 
 /// How much a straight line's slopes are held down.
@@ -122,14 +122,14 @@ pub(super) fn vectors(d: &Data, task: Task, w: &dyn Watch, c: f64, gamma: f64) -
             let by = y.divisors().first().copied().unwrap_or(1.0);
             let mean = y.mean.first().copied().unwrap_or(0.0);
             let even: Vec<f64> = y.transform(&d.y).iter().map(|&v| f64::from(v)).collect();
-            let mut made = keep(&Svr::new().c(c).kernel(kernel).fit(&x, &even)?)?;
+            let mut made = tended(w, || keep(&Svr::new().c(c).kernel(kernel).fit(&x, &even)?))?;
             put_answers(&mut made, mean, by)?;
             made
         }
         Task::Classification(k) => {
             let seen = Seen::of(&d, k);
             let m = Svc::new().c(c).kernel(kernel).probability(true);
-            seen.note(keep(&m.fit(&x, &seen.labels)?)?)?
+            seen.note(tended(w, || keep(&m.fit(&x, &seen.labels)?))?)?
         }
     };
     go_on(w)?;

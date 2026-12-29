@@ -24,14 +24,13 @@ use super::store::Use;
 use crate::accounts::service::timestamp;
 use crate::auth::{self, internal, Principal};
 use crate::connections::{conns, fetch, own, source};
-use crate::front::pass_to_go;
 use crate::text::go_quote;
 
 /// Go's `training.MaxRows`: the most rows a dataset holds.
 pub const MAX_ROWS: usize = 1_000_000;
 
 /// Go's `dbsource.Timeout`: how long a query to learn from may take.
-const QUERY_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+pub(super) const QUERY_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 fn invalid(msg: impl Into<String>) -> Error {
     Error::new(Code::INVALID, msg)
@@ -197,7 +196,7 @@ impl Datasets {
     /// Go's `useConnection`: the driver and DSN of the saved connection a
     /// request names, or the connection as the request gives it, and the
     /// saved one's id.
-    pub(super) async fn use_connection(
+    pub(crate) async fn use_connection(
         &self,
         p: &Principal,
         conn: Option<&pb::Connection>,
@@ -226,23 +225,15 @@ impl Datasets {
     }
 
     /// Go's `fetchUpTo`: a query read for a dataset, up to `limit` rows,
-    /// never from the server's own database or files. PostgreSQL and
-    /// MySQL are read here; the rest by the Go server.
-    pub(super) async fn fetch(
+    /// never from the server's own database or files.
+    pub(crate) async fn fetch(
         &self,
-        ctx: &Ctx,
         conn: &pb::Connection,
         query: &str,
         limit: usize,
     ) -> Result<fetch::Fetched> {
         let dsn = conn.dsn.trim();
         self.conns.check_source(&conn.driver, dsn)?;
-        if conn.driver != "postgres" && conn.driver != "mysql" {
-            return Err(pass_to_go(
-                ctx,
-                "Reading this kind of database isn't served here yet.",
-            ));
-        }
         let ours = self.db.url().and_then(own::OwnDatabase::new);
         match fetch::run(
             &conn.driver,
@@ -258,10 +249,6 @@ impl Datasets {
             Ok(r) => Ok(r),
             Err(source::Failure::Bad(msg)) => Err(invalid(msg)),
             Err(source::Failure::TimedOut) => Err(invalid("context deadline exceeded")),
-            Err(source::Failure::NotHere(why)) => Err(pass_to_go(
-                ctx,
-                &format!("Reading this database isn't served here yet ({why})."),
-            )),
         }
     }
 
@@ -274,7 +261,7 @@ impl Datasets {
     ) -> Result<pb::TestQueryResponse> {
         let p = caller(&ctx)?;
         let (conn, _) = self.use_connection(p, req.connection.as_ref()).await?;
-        let r = self.fetch(&ctx, &conn, req.query.trim(), MAX_ROWS).await?;
+        let r = self.fetch(&conn, req.query.trim(), MAX_ROWS).await?;
         Ok(pb::TestQueryResponse {
             columns: r.columns,
             rows: i64::try_from(r.rows.len()).unwrap_or(i64::MAX),
@@ -310,12 +297,10 @@ impl Datasets {
             .all_async(&db)
             .await
             .map_err(db_err("list models"))?;
-        let secrets = self.secrets.as_ref().ok_or_else(|| {
-            internal(
-                "connection secret",
-                "no secret key: start the Go server once to make it",
-            )
-        })?;
+        let secrets = self
+            .secrets
+            .as_ref()
+            .ok_or_else(|| internal("connection secret", "no secret key"))?;
         let saved: HashMap<String, crate::connections::store::Connection> =
             crate::connections::store::list(&db, secrets, p.team())
                 .await?

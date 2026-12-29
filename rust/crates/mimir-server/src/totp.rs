@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Time-based one-time passwords (RFC 6238) as authenticator apps make
-//! them, and recovery codes: internal/auth/totp.go. SHA-1, six digits, a
-//! new code every 30 seconds, one step either side forgiven.
+//! Time-based one-time passwords (RFC 6238) as authenticator apps make them,
+//! and recovery codes. SHA-1, six digits, a new code every 30 seconds, one
+//! step either side forgiven.
 
 use hmac::{Hmac, Mac};
 use sha1::Sha1;
@@ -39,7 +39,7 @@ fn base32(bytes: &[u8]) -> String {
     out
 }
 
-/// Go's `base32.StdEncoding.WithPadding(NoPadding)`: strict, upper case.
+/// Strict, upper case.
 fn unbase32(s: &str) -> Option<Vec<u8>> {
     // Go refuses trailing bits a whole symbol could not carry.
     if matches!(s.len() % 8, 1 | 3 | 6) {
@@ -66,8 +66,7 @@ pub fn new_secret() -> Option<String> {
     Some(base32(&b))
 }
 
-/// What a QR code holds so an app can add the account, byte for byte as
-/// Go writes it.
+/// What a QR code holds so an app can add the account, byte for byte.
 pub fn otpauth_url(secret: &str, issuer: &str, account: &str) -> String {
     // url.Values.Encode sorts by key.
     let q = [
@@ -91,7 +90,6 @@ fn unreserved(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~')
 }
 
-/// Go's `url.QueryEscape`.
 fn query_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -106,8 +104,7 @@ fn query_escape(s: &str) -> String {
     out
 }
 
-/// Go's `url.PathEscape`: a path segment, where `:` `@` `&` `=` `+` `$`
-/// stay as they are.
+/// A path segment, where `:` `@` `&` `=` `+` `$` stay as they are.
 fn path_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -221,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn urls_as_go_writes_them() {
+    fn urls() {
         assert_eq!(
             otpauth_url("ABC", "mimir", "ann+x@example.com"),
             "otpauth://totp/mimir:ann+x@example.com?algorithm=SHA1&digits=6&issuer=mimir&period=30&secret=ABC"

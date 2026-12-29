@@ -8,100 +8,44 @@ on:
 permissions:
   contents: read
 
+env:
+  # Smaller, quicker builds: nobody debugs on these machines.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 jobs:
-  test:
+  web:
+    name: Web app
     runs-on: ubuntu-24.04
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      PGHOST: localhost
-      PGUSER: postgres
-      PGPASSWORD: postgres
-      MIMIR_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - name: Build web UI
+      - name: Build
         working-directory: web
         run: |
           bun install --frozen-lockfile
           bun run build
-      - name: Web unit tests
+      - name: Unit tests
         working-directory: web
         run: bun run test
-      - name: Check web dependencies for known vulnerabilities
+      - name: Check dependencies for known vulnerabilities
         working-directory: web
         run: bun audit
-      - name: Build the browser runtime
-        run: |
-          GOOS=js GOARCH=wasm go vet ./cmd/mimir-wasm
-          ./scripts/wasm.sh web/dist/wasm
       - name: Check generated code is current
         run: |
-          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
-          go install connectrpc.com/connect/cmd/protoc-gen-connect-go@v1.21.1
           web/node_modules/.bin/buf lint
           web/node_modules/.bin/buf generate
-          git diff --exit-code -- gen web/src/api/gen web/src/routeTree.gen.ts
-      - name: Check storm code and migrations are current
-        run: |
-          go install github.com/gsoultan/storm/v2/cmd/storm@v2.1.7
-          createdb storm_generate
-          createdb storm_migrate
-          STORM_DSN=postgres://postgres:postgres@localhost:5432/storm_generate?sslmode=disable \
-            "$(go env GOPATH)/bin/storm" verify -stale internal/store/db
-          STORM_DSN=postgres://postgres:postgres@localhost:5432/storm_migrate?sslmode=disable \
-            "$(go env GOPATH)/bin/storm" verify -pending -out internal/store/migrations
-      - name: pg_dump for the backup test
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq postgresql-client-16
-          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
-      - name: Go vet and test
-        run: |
-          test -z "$(gofmt -l cmd internal worker)"
-          go vet ./...
-          # The training package learns real models; under -race, and run
-          # beside the server tests, it takes 13 to 21 minutes, and on a slow
-          # runner it was still learning after 30, so give it room.
-          go test -race -timeout 60m ./...
-      - name: Known vulnerabilities
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-          "$(go env GOPATH)/bin/govulncheck" ./...
-      - name: Build binary
-        run: go build -ldflags "-X main.version=$(git describe --tags --always --dirty)" -o bin/mimir-server ./cmd/mimir-server
-      - name: Build the container image's static binary
-        # The Dockerfile's build command; the binary must not need libc.
-        run: |
-          CGO_ENABLED=0 go build -trimpath -tags nocuda,norocm \
-            -ldflags "-s -w -X main.version=$(git describe --tags --always --dirty)" \
-            -o bin/mimir-server-static ./cmd/mimir-server
-          file bin/mimir-server-static | tee /dev/stderr | grep -q "statically linked"
-      - name: Check the release config
-        uses: goreleaser/goreleaser-action@v6
+          git diff --exit-code -- web/src/api/gen web/src/routeTree.gen.ts
+      - uses: actions/upload-artifact@v4
         with:
-          version: "~> v2"
-          args: check
+          name: web
+          path: web/dist
+          if-no-files-found: error
 
   rust:
-    # The Rust port (rust/), growing beside the Go server. Its store models
-    # are checked against the schema the Go server's migrations make.
+    name: Server
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -119,25 +63,67 @@ jobs:
       PGHOST: localhost
       PGUSER: postgres
       PGPASSWORD: postgres
-      MIMIR_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/mimir_rust
+      MIMIR_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/mimir_test
     defaults:
       run:
         working-directory: rust
     steps:
       - uses: actions/checkout@v5
       - name: Rust toolchain
-        run: rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable
-      - name: Set up the Go server's schema
-        run: |
-          createdb mimir_rust
-          for f in $(ls ../internal/store/migrations/*.up.sql | sort); do
-            psql -q -v ON_ERROR_STOP=1 -d mimir_rust -f "$f"
-          done
-      - name: Format, lint and test
+        run: rustup toolchain install stable --profile minimal -c rustfmt,clippy -t wasm32-unknown-unknown && rustup default stable
+      - name: Format and lint
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
+          cargo clippy --locked -p mimir-wasm --target wasm32-unknown-unknown -- -D warnings
+      - name: Known vulnerabilities
+        run: |
+          cargo install cargo-audit --locked --version 0.23.0
+          cargo audit
+      - name: pg_dump for the backup test
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq postgresql-client-16
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+      - name: Test
+        run: |
+          createdb mimir_test
+          openssl rand -base64 32 > "$RUNNER_TEMP/secret.key"
+          cargo run --locked -p mimir-server -- migrate -database-url "$MIMIR_TEST_DATABASE_URL" -secret-key-file "$RUNNER_TEMP/secret.key"
+          cargo test --locked --no-fail-fast
+      - name: Models in a browser's runtime
+        run: |
+          cargo build --locked -p mimir-wasm --target wasm32-unknown-unknown
+          node ../scripts/wasm-check.mjs target/wasm32-unknown-unknown/debug/mimir_wasm.wasm
+
+  systems:
+    # Releases run on these too (release.yml); this finds out early when
+    # something no longer builds there.
+    name: Builds on ${{ matrix.runner }}
+    needs: web
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, windows-2025]
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: web/dist
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build
+        run: cargo build --locked -p mimir-server -p mimir-one -p mimir-load
+      - name: Run
+        run: ./target/debug/mimir-server -version
 
   helm:
     name: Kubernetes chart
@@ -157,14 +143,7 @@ jobs:
           ! grep -q 'kind: HorizontalPodAutoscaler' "$RUNNER_TEMP/standalone.yaml"
           grep -q -- '-role=console' "$RUNNER_TEMP/workers.yaml"
           grep -q 'kind: HorizontalPodAutoscaler' "$RUNNER_TEMP/workers.yaml"
-          ! grep -q 'mimir-server-rs' "$RUNNER_TEMP/standalone.yaml"
-          # The Rust server in front of the Go one.
-          helm lint deploy/helm/mimir --set database.url=postgres://x --set console.rust.enabled=true --set workers.token=mimirw_x
-          helm template mimir deploy/helm/mimir --set database.url=postgres://x --set console.rust.enabled=true --set workers.token=mimirw_x > "$RUNNER_TEMP/rust.yaml"
-          grep -q -- '--upstream=http://127.0.0.1:8081' "$RUNNER_TEMP/rust.yaml"
-          grep -q -- '-addr=:8081' "$RUNNER_TEMP/rust.yaml"
-          grep -q -- '--role=console' "$RUNNER_TEMP/rust.yaml"
       - name: Check the rendered objects against Kubernetes' schemas
         run: |
           curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
-          ./kubeconform -strict -summary "$RUNNER_TEMP/standalone.yaml" "$RUNNER_TEMP/workers.yaml" "$RUNNER_TEMP/rust.yaml"
+          ./kubeconform -strict -summary "$RUNNER_TEMP/standalone.yaml" "$RUNNER_TEMP/workers.yaml"

@@ -4,12 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The settings calls served here: alerts, retention, the ways to sign in,
-//! the company's days off and first-run setup's questions, on rows written
-//! the way the Go server writes them. The settings are the server's, not a
-//! team's, so the test puts back what it found. Needs
+//! The settings calls served here: alerts, retention, the ways to sign in, the
+//! company's days off and first-run setup's questions, on rows. The settings
+//! are the server's, not a team's, so the test puts back what it found. Needs
 //! MIMIR_TEST_DATABASE_URL; without it the test says so and passes.
-//! docs/rust-port.md has the side-by-side check against the Go server.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -81,7 +79,7 @@ fn opened(raw: &str, key: &str) -> String {
 }
 
 #[test]
-fn settings_answer_as_go_does() {
+fn settings_answer() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -144,6 +142,7 @@ fn settings_answer_as_go_does() {
     assert_eq!(
         actions,
         vec![
+            s("settings.alerts", "", "email off, telegram off"),
             s("settings.alerts", "", "email on, telegram off"),
             s("settings.alerts", "", "email off, telegram on"),
             s(
@@ -157,8 +156,63 @@ fn settings_answer_as_go_does() {
             s("settings.signin_remove", "Acme staff", ""),
             s("settings.days_off", "", r#"{"source":"upload","days":2}"#),
             s("settings.days_off", "", r#"{"source":"","days":0}"#),
+            s("settings.days_off", "", r#"{"source":"upload","days":1}"#),
         ]
     );
+}
+
+/// Where the database is, how large, what is in it and when the janitor last
+/// ran.
+#[test]
+fn what_the_database_holds() {
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let suffix = id();
+    let team = team(&db, &format!("Database {suffix}"));
+    let owner = user(&db, &team.id, &format!("db-{suffix}@example.com"), 4, "");
+    let viewer = user(&db, &team.id, &format!("dbv-{suffix}@example.com"), 1, "");
+    let (_, cookie) = session(&db, &owner);
+    let owner = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let (_, cookie) = session(&db, &viewer);
+    let viewer = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    tables::Setting {
+        key: "trim.last".into(),
+        value: r#"{"time":"2026-11-02T03:04:05Z","rows":12}"#.into(),
+    }
+    .upsert(
+        &db,
+        stormbreaker::OnConflict::columns([tables::Setting::KEY.any()]).update_all(),
+    )
+    .unwrap();
+
+    let ask = "SettingsService/GetDatabaseInfo";
+    // The log database is the main one, unless it has an address of its own.
+    let apart = format!("{url}?application_name=log");
+    for (log, path) in [(&url, false), (&apart, true)] {
+        let rust = server_with(url.clone(), |s| s.log_database_url = Some(log.clone()));
+        let (status, body) = call(rust.addr, ask, "{}", &viewer);
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        let (status, body) = call(rust.addr, ask, "{}", &owner);
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let got = json(&body);
+        assert_eq!(got["kind"], "postgres");
+        let shown = got["path"].as_str().unwrap();
+        assert!(shown.starts_with("postgres://") && shown.contains(":xxxxx@"));
+        assert_eq!(got["logPath"].as_str(), path.then_some(shown));
+        assert_eq!(
+            (&got["schemaVersion"], &got["latestSchemaVersion"]),
+            (&54.into(), &54.into())
+        );
+        assert_eq!(got["lastTrimTime"], "2026-11-02T03:04:05Z");
+        assert_eq!(got["lastTrimRows"], "12");
+        assert_eq!(got["users"], tables::User::query().count(&db).unwrap());
+        let mebibytes = got["sizeBytes"].as_str().unwrap().parse::<i64>().unwrap() >> 20;
+        assert!((1..1 << 20).contains(&mebibytes), "{body}");
+    }
 }
 
 fn alerts(a: SocketAddr, owner: &[(&str, &str)], viewer: &[(&str, &str)], saved: &Restore) {
@@ -186,15 +240,19 @@ fn alerts(a: SocketAddr, owner: &[(&str, &str)], viewer: &[(&str, &str)], saved:
         assert_eq!(status, StatusCode::BAD_REQUEST, "{req}: {body}");
         assert!(body.contains(&want.replace('"', "\\\"")), "{req}: {body}");
     }
+    assert_eq!(saved.value("alerts.email"), None);
+    // Go's mail.ParseAddress takes a name and a comment, and it's kept so.
     let (status, body) = call(
         a,
         "SettingsService/UpdateAlerts",
-        r#"{"email":{"to":["Ann <ann@example.com>"]}}"#,
+        r#"{"email":{"to":["Ann <ann@example.com>","bob@example.com (Bob)"]}}"#,
         owner,
     );
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.contains("read by the Go server"), "{body}");
-    assert_eq!(saved.value("alerts.email"), None);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        r#"{"email":{"to":["Ann <ann@example.com>","bob@example.com (Bob)"]},"telegram":{}}"#
+    );
 
     let (status, body) = call(
         a,
@@ -364,13 +422,14 @@ fn sign_in(
         "{body}"
     );
 
-    // A provider turned on that reads an issuer is the Go server's to
-    // check; one turned off is saved here.
-    let req = r#"{"provider":{"id":"google","name":"Google","kind":"SIGN_IN_KIND_GOOGLE","enabled":true,"clientId":"c","clientSecret":"s"}}"#;
+    // A provider turned on is asked for its settings; one turned off isn't.
+    let req = r#"{"provider":{"id":"acme","name":"Acme","kind":"SIGN_IN_KIND_OIDC","issuer":"http://127.0.0.1:1/","enabled":true,"clientId":"c","clientSecret":"s"}}"#;
     let (status, body) = call(a, "SignInService/SaveSignInProvider", req, owner);
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(
-        body.contains("The Go server checks a provider's issuer"),
+        body.contains(
+            "Couldn't reach Acme at http://127.0.0.1:1 to read its settings. Check the issuer address."
+        ),
         "{body}"
     );
     let req = r#"{"provider":{"id":"acme","name":"Acme staff","kind":"SIGN_IN_KIND_OIDC","issuer":" https://login.example.com/// ","clientId":"c","clientSecret":"s","groupsClaim":" roles ","trustEmails":true}}"#;
@@ -445,9 +504,10 @@ fn days_off(a: SocketAddr, owner: &[(&str, &str)], viewer: &[(&str, &str)], save
             r#"{"daysOff":{"source":"upload","csv":"ZGF0ZQpzb29uCg=="}}"#,
             r#"The company's days off: the only day off couldn't be read: date "soon" isn't a date."#,
         ),
+        // A byte that isn't UTF-8.
         (
             r#"{"daysOff":{"source":"upload","csv":"ZGF0ZQr/Cg=="}}"#,
-            "isn't UTF-8 is read by the Go server",
+            "The company's days off: the only day off couldn't be read: date \"\u{fffd}\" isn't a date.",
         ),
     ] {
         let (status, body) = call(a, "SettingsService/UpdateCompanyDaysOff", req, owner);
@@ -513,4 +573,15 @@ fn days_off(a: SocketAddr, owner: &[(&str, &str)], viewer: &[(&str, &str)], save
         (StatusCode::OK, r#"{"daysOff":{}}"#)
     );
     assert_eq!(saved.value("company.days_off").unwrap(), "{}");
+
+    // A name in another encoding is kept as Go's encoding/json keeps it.
+    // "date,name\n2026-12-25,No\xebl\n"
+    let req = r#"{"daysOff":{"source":"upload","csv":"ZGF0ZSxuYW1lCjIwMjYtMTItMjUsTm/rbAo="}}"#;
+    let (status, body) = call(a, "SettingsService/UpdateCompanyDaysOff", req, owner);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("\"name\":\"No\u{fffd}l\""), "{body}");
+    assert_eq!(
+        saved.value("company.days_off").unwrap(),
+        "{\"source\":\"upload\",\"csv\":\"date,name\\n2026-12-25,No\u{fffd}l\\n\"}"
+    );
 }

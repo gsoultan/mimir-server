@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The account calls served here, answered as internal/api's access.go,
-//! security.go and teams.go answer them.
+//! The account calls, answered here.
 
+use crate::log;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -21,6 +21,7 @@ use super::store::{self, NewEvent, NewKey, NewSession, TeamDelete, TeamWrite, Us
 use crate::auth::{self, internal, permissions, Access, Guard, Principal, User};
 use crate::db::Database;
 use crate::limiter::{sign_in_backoff, sign_in_limiter, too_many};
+use crate::mailaddr;
 use crate::password::{self, PasswordError, KEY_PREFIX, MAX_PASSWORD, MIN_PASSWORD};
 use crate::secret::SecretBox;
 use crate::totp;
@@ -48,15 +49,24 @@ kakarot::grpc_service!(pub SettingsService = "mimir.v1.SettingsService");
 #[derive(Clone)]
 pub struct Accounts {
     db: Database,
-    /// The audit log's database: the main one unless the Go server keeps
-    /// the log apart.
+    /// The audit log's database: the main one unless the settings keep the log apart.
     log: Database,
-    /// What authenticator keys are sealed with; `None` until the Go
-    /// server has made its key.
+    /// What authenticator keys are sealed with; `None` on a server without a key.
     secrets: Option<SecretBox>,
 }
 
-/// Writes the audit log, as Go's `audit` and `auditIn` do.
+/// Someone new an outside sign-in provider vouched for.
+pub(crate) struct Newcomer<'a> {
+    pub email: &'a str,
+    /// What the provider calls them; may be empty.
+    pub name: &'a str,
+    pub team: &'a str,
+    pub role: i32,
+    /// Who the audit log says made the account.
+    pub actor: &'a str,
+}
+
+/// Writes the audit log.
 #[derive(Clone)]
 pub struct Recorder {
     log: Database,
@@ -90,7 +100,11 @@ impl Recorder {
             Err(e) => Err(internal("log database", e)),
         };
         if let Err(e) = done {
-            eprintln!("mimir-server-rs: audit {action} failed: {e:?}");
+            let fields = [
+                ("action", action.into()),
+                ("error", format!("{e:?}").into()),
+            ];
+            crate::log::error("audit failed", &fields);
         }
     }
 
@@ -134,7 +148,7 @@ impl Accounts {
         Accounts { db, log, secrets }
     }
 
-    async fn db(&self) -> Result<AsyncPgDb> {
+    pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -346,16 +360,13 @@ impl Accounts {
     }
 
     fn secrets(&self) -> Result<&SecretBox> {
-        self.secrets.as_ref().ok_or_else(|| {
-            internal(
-                "two-step verification",
-                "no secret key: start the Go server once to make it",
-            )
-        })
+        self.secrets
+            .as_ref()
+            .ok_or_else(|| internal("two-step verification", "no secret key"))
     }
 
     /// Records an event, logging rather than failing: the action already
-    /// happened. Go's `auditIn`.
+    /// happened.
     async fn audit_in(&self, team: &str, actor: &str, action: &str, target: &str, detail: &str) {
         self.recorder()
             .audit_in(team, actor, action, target, detail)
@@ -369,7 +380,7 @@ impl Accounts {
         }
     }
 
-    /// Records an event in the caller's team. Go's `audit`.
+    /// Records an event in the caller's team.
     async fn audit(&self, p: &Principal, action: &str, target: &str, detail: &str) {
         self.audit_in(p.team(), &actor(p), action, target, detail)
             .await;
@@ -378,7 +389,7 @@ impl Accounts {
     /// Starts a session for `u` and sets its cookie on the response. A
     /// pending one is the short-lived half of a sign-in that still needs
     /// its second factor.
-    async fn sign_in_as(
+    pub(crate) async fn sign_in_as(
         &self,
         ctx: &Ctx,
         db: &AsyncPgDb,
@@ -386,6 +397,20 @@ impl Accounts {
         pending: bool,
     ) -> Result<auth::Session> {
         let from = auth::caller(ctx);
+        let (session, cookie) = self.start_session(db, &from, u, pending).await?;
+        kakarot::grpcx::add_header(ctx, "set-cookie", &cookie);
+        Ok(session)
+    }
+
+    /// Starts a session for `u`, who asked `from` there; with the cookie to
+    /// set.
+    pub(crate) async fn start_session(
+        &self,
+        db: &AsyncPgDb,
+        from: &auth::Caller,
+        u: &User,
+        pending: bool,
+    ) -> Result<(auth::Session, String)> {
         let (token, hash) =
             password::new_token("").ok_or_else(|| internal("session", "no randomness"))?;
         let ttl = if pending {
@@ -405,12 +430,47 @@ impl Accounts {
             },
         )
         .await?;
-        kakarot::grpcx::add_header(ctx, "set-cookie", &session_cookie(&token, from.https, ttl));
-        Ok(session)
+        Ok((session, session_cookie(&token, from.https, ttl)))
     }
 
-    /// The caller's user with their team's name, as Go's `userProto`.
-    async fn user_with_team(&self, db: &AsyncPgDb, u: &User) -> Result<pb::User> {
+    /// Makes the account of someone an outside provider vouched for. `None`
+    /// when their address can't be an account's.
+    pub(crate) async fn add_newcomer(
+        &self,
+        db: &AsyncPgDb,
+        new: &Newcomer<'_>,
+    ) -> Result<Option<User>> {
+        let Ok((email, _)) = clean_user(new.email, "x") else {
+            return Ok(None);
+        };
+        let name = clean_name("person", new.name).unwrap_or_else(|_| {
+            let before = email.split('@').next().unwrap_or_default();
+            before.chars().take(MAX_NAME).collect()
+        });
+        // They sign in through the provider; a password nobody knows keeps
+        // the password form shut until an admin sets one.
+        let (secret, _) =
+            password::new_token("").ok_or_else(|| internal("password", "no randomness"))?;
+        let hash = hash_password(secret).await?;
+        let access = Access {
+            role: new.role,
+            all_models: true,
+            model_ids: Vec::new(),
+        };
+        let u = match store::create_user(db, &email, &name, &hash, &access, new.team).await? {
+            UserWrite::Done(u) => *u,
+            // Signed up twice at once; the other one made it.
+            UserWrite::EmailTaken => return store::user_by_email(db, &email).await,
+        };
+        let detail = describe_access(&u.access);
+        self.audit_in(&u.team_id, new.actor, "user.create", &u.email, &detail)
+            .await;
+        emit_in(db, &u.team_id, "user.created", &made_event(new.actor, &u)).await;
+        Ok(Some(u))
+    }
+
+    /// The caller's user with their team's name.
+    pub(crate) async fn user_with_team(&self, db: &AsyncPgDb, u: &User) -> Result<pb::User> {
         let mut up = user_proto(u);
         if let Some(name) = store::team_name(db, &u.team_id).await? {
             up.team_name = name;
@@ -473,7 +533,10 @@ impl Accounts {
             if let Err(e) =
                 store::delete_session(&db, &auth::hash_token(&from.any_session_token)).await
             {
-                eprintln!("mimir-server-rs: end old session: {e:?}");
+                log::warn(
+                    "session: end the old one",
+                    &[("error", (&e.message).into())],
+                );
             }
         }
         if u.two_factor {
@@ -676,7 +739,10 @@ impl Accounts {
         let from = auth::caller(&ctx);
         if let Err(e) = store::delete_session(&db, &auth::hash_token(&from.any_session_token)).await
         {
-            eprintln!("mimir-server-rs: end pending session: {e:?}");
+            log::warn(
+                "session: end the pending one",
+                &[("error", (&e.message).into())],
+            );
         }
         let session = self.sign_in_as(&ctx, &db, u, false).await?;
         let mut user = self.user_with_team(&db, u).await?;
@@ -748,7 +814,10 @@ impl Accounts {
         let db = self.db().await?;
         store::enable_totp(&db, &p.user.id, &session.id, &hashes).await?;
         if let Err(e) = store::use_totp_step(&db, &p.user.id, step).await {
-            eprintln!("mimir-server-rs: totp step: {e:?}");
+            log::warn(
+                "two-factor: keep the step",
+                &[("error", (&e.message).into())],
+            );
         }
         self.audit(p, "user.two_factor_on", &p.user.email, "").await;
         Ok(pb::EnableTwoFactorResponse {
@@ -865,7 +934,7 @@ impl Accounts {
 
 impl Accounts {
     /// A user the caller may manage: anyone for owners, their own team's
-    /// people for admins. Others read as missing. Go's `getUser`.
+    /// people for admins. Others read as missing.
     async fn managed_user(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<User> {
         let missing = || Error::new(Code::NOT_FOUND, "No such user.");
         if !valid_id(id) {
@@ -1052,7 +1121,7 @@ impl Accounts {
         })
     }
 
-    /// A team the caller named, or "No such team.". Go's `getTeam`.
+    /// A team the caller named, or "No such team.".
     async fn named_team(&self, db: &AsyncPgDb, id: &str) -> Result<store::Team> {
         let missing = || Error::new(Code::NOT_FOUND, "No such team.");
         if !valid_id(id) {
@@ -1165,7 +1234,7 @@ impl Accounts {
     }
 }
 
-fn two_factor_policy(n: i32) -> pb::TwoFactorPolicy {
+pub(crate) fn two_factor_policy(n: i32) -> pb::TwoFactorPolicy {
     match n {
         1 => pb::TwoFactorPolicy::Optional,
         2 => pb::TwoFactorPolicy::Admins,
@@ -1203,6 +1272,10 @@ where
 
 /// What a `user.created` or `user.deleted` event says.
 fn user_event(p: &Principal, u: &User) -> Json {
+    made_event(&actor(p), u)
+}
+
+fn made_event(actor: &str, u: &User) -> Json {
     Json::map(vec![
         (
             "user",
@@ -1212,11 +1285,11 @@ fn user_event(p: &Principal, u: &User) -> Json {
                 ("name", Json::str(&u.name)),
             ]),
         ),
-        ("actor", Json::str(&actor(p))),
+        ("actor", Json::str(actor)),
     ])
 }
 
-/// Who the audit log names for the caller: Go's `Principal.Actor`.
+/// Who the audit log names for the caller.
 pub fn actor(p: &Principal) -> String {
     match &p.key {
         Some(k) => format!("key {} ({})", k.name, p.user.email),
@@ -1245,14 +1318,13 @@ fn api_key_no() -> Error {
     )
 }
 
-/// Lower case, trimmed: Go's `NormalizeEmail`.
+/// Lower case, trimmed.
 pub fn normalize_email(s: &str) -> String {
     // Letter by letter, as Go's `strings.ToLower` maps them.
     s.trim().chars().flat_map(char::to_lowercase).collect()
 }
 
-/// An email address and a person's name, checked as Go's `cleanUser`
-/// checks them.
+/// An email address and a person's name.
 fn clean_user(email: &str, name: &str) -> Result<(String, String)> {
     let email = normalize_email(email);
     if email.len() > 254 || !plain_address(&email) {
@@ -1262,40 +1334,12 @@ fn clean_user(email: &str, name: &str) -> Result<(String, String)> {
 }
 
 /// Whether `s` is an address that Go's `mail.ParseAddress` reads back as
-/// exactly `s`: a dot-atom, `@`, and a dot-atom or an IPv4 literal. A
-/// quoted local part, a display name or a comment never reads back the same.
-pub fn plain_address(s: &str) -> bool {
-    fn atext(c: char) -> bool {
-        !matches!(
-            c,
-            '(' | ')' | '<' | '>' | '[' | ']' | ':' | ';' | '@' | '\\' | ',' | '"'
-        ) && (('!'..='~').contains(&c) || !c.is_ascii())
-    }
-    fn dot_atom(a: &str) -> bool {
-        !a.is_empty()
-            && !a.starts_with('.')
-            && !a.ends_with('.')
-            && !a.contains("..")
-            && a.chars().all(|c| c == '.' || atext(c))
-    }
-    let Some((local, domain)) = s.split_once('@') else {
-        return false;
-    };
-    if !dot_atom(local) {
-        return false;
-    }
-    match domain.strip_prefix('[').and_then(|d| d.strip_suffix(']')) {
-        Some(lit) => {
-            lit.parse::<std::net::Ipv4Addr>().is_ok()
-                || lit
-                    .parse::<std::net::Ipv6Addr>()
-                    .is_ok_and(|a| a.to_ipv4_mapped().is_some())
-        }
-        None => dot_atom(domain),
-    }
+/// exactly `s`: one without a name, a comment or quotes.
+fn plain_address(s: &str) -> bool {
+    mailaddr::address(s).is_some_and(|a| a == s)
 }
 
-/// A new password hashed, with the Go server's messages when it can't be.
+/// A new password hashed, or why it can't be.
 async fn hash_password(pw: String) -> Result<String> {
     password::hash(pw).await.map_err(|e| match e {
         PasswordError::TooShort => invalid(&format!(
@@ -1306,6 +1350,18 @@ async fn hash_password(pw: String) -> Result<String> {
         )),
         PasswordError::Failed => internal("hash password", "argon2"),
     })
+}
+
+/// The first owner's details checked and their password hashed, as (hash,
+/// email, name).
+pub async fn new_owner(
+    email: &str,
+    name: &str,
+    password: String,
+) -> Result<(String, String, String)> {
+    let (email, name) = clean_user(email, name)?;
+    let hash = hash_password(password).await?;
+    Ok((hash, email, name))
 }
 
 /// The name of a thing, such as "key", by the store's rules: trimmed, 1 to
@@ -1320,8 +1376,8 @@ pub fn clean_name(thing: &str, name: &str) -> Result<String> {
     Ok(n.to_owned())
 }
 
-/// Requested access checked and capped at the caller's own; models must
-/// belong to `team`. Go's `cleanAccess`.
+/// Requested access checked and capped at the caller's own; models must belong
+/// to `team`.
 async fn clean_access(
     db: &AsyncPgDb,
     p: &Principal,
@@ -1396,7 +1452,7 @@ fn key_proto(k: &auth::ApiKey) -> pb::ApiKey {
     }
 }
 
-/// The sign-in cookie, as Go's `http.Cookie.String` writes it.
+/// The sign-in cookie.
 fn session_cookie(token: &str, secure: bool, max_age: i64) -> String {
     let name = if secure {
         auth::SECURE_SESSION_COOKIE
@@ -1499,7 +1555,7 @@ mod tests {
     use super::{plain_address, valid_id};
 
     #[test]
-    fn addresses_as_go_reads_them() {
+    fn addresses() {
         // What Go's mail.ParseAddress gives back unchanged, from a Go run.
         for (addr, ok) in [
             ("a@b", true),

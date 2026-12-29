@@ -9,12 +9,15 @@
 //! the same name space translation and the same errors at the same
 //! place, so a broken part stops where it stops in Go.
 //!
-//! Two things it leaves to the Go server: a declared encoding other
-//! than UTF-8 (Go converts it with its CharsetReader), and names with
-//! characters outside ASCII (Go checks them against Unicode tables).
+//! A part is read whole, or in pieces as it is unpacked ([`Source`]); one
+//! declared in another encoding is read as UTF-8 from there on. What Go
+//! bounds only by memory has a limit here ([`XmlErr::Refused`]).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
+
+use super::{charset, names};
 
 /// An element or attribute name: `space` is the name space's URL once
 /// translated, or the prefix when it is unknown.
@@ -55,8 +58,26 @@ pub enum XmlErr {
     Syntax { msg: String, line: usize },
     /// Another error Go writes as given.
     Other(String),
-    /// Input only the Go server reads.
-    NotHere(&'static str),
+    /// The reading stopped for a reason of this server's, in words for
+    /// people: the part couldn't be unpacked, or passes a limit.
+    Refused(String),
+}
+
+/// Where a part's bytes come from, a piece at a time.
+pub trait Source {
+    /// Puts the next piece in `out`, which comes empty; none is the end.
+    fn next(&mut self, out: &mut Vec<u8>) -> Result<(), XmlErr>;
+}
+
+/// The longest text, name or attribute read.
+const LONGEST: usize = 64 << 20;
+/// The most attributes one element has.
+const MOST_ATTRS: usize = 1 << 16;
+/// How many elements and name spaces are open at once.
+const DEEPEST: usize = 100_000;
+
+fn refused(why: &str) -> XmlErr {
+    XmlErr::Refused(why.to_owned())
 }
 
 impl fmt::Display for XmlErr {
@@ -65,7 +86,7 @@ impl fmt::Display for XmlErr {
             XmlErr::Eof => f.write_str("EOF"),
             XmlErr::Syntax { msg, line } => write!(f, "XML syntax error on line {line}: {msg}"),
             XmlErr::Other(m) => f.write_str(m),
-            XmlErr::NotHere(m) => f.write_str(m),
+            XmlErr::Refused(m) => f.write_str(m),
         }
     }
 }
@@ -82,10 +103,45 @@ struct Frame {
     ok: bool,
 }
 
-/// Go's `xml.Decoder` over bytes in memory.
+/// What follows a declaration of another encoding, read as UTF-8.
+struct Recoded<'a> {
+    reader: charset::Reader,
+    /// Bytes read and not yet turned into text.
+    left: Vec<u8>,
+    from: Option<Box<dyn Source + 'a>>,
+}
+
+impl Source for Recoded<'_> {
+    fn next(&mut self, out: &mut Vec<u8>) -> Result<(), XmlErr> {
+        // A piece may hold no whole character, so read until one does.
+        while out.is_empty() {
+            let Some(from) = &mut self.from else {
+                let left = std::mem::take(&mut self.left);
+                if !left.is_empty() {
+                    self.reader.read(&left, true, out);
+                }
+                return Ok(());
+            };
+            let mut piece = Vec::new();
+            from.next(&mut piece)?;
+            if piece.is_empty() {
+                self.from = None;
+                continue;
+            }
+            self.left.append(&mut piece);
+            let used = self.reader.read(&self.left, false, out);
+            self.left.drain(..used.min(self.left.len()));
+        }
+        Ok(())
+    }
+}
+
+/// Go's `xml.Decoder`.
 pub struct Decoder<'a> {
-    b: &'a [u8],
+    /// The piece being read, and where in it.
+    b: Cow<'a, [u8]>,
     pos: usize,
+    more: Option<Box<dyn Source + 'a>>,
     line: usize,
     err: Option<XmlErr>,
     buf: Vec<u8>,
@@ -98,10 +154,12 @@ pub struct Decoder<'a> {
 const XML_URL: &str = "http://www.w3.org/XML/1998/namespace";
 
 impl<'a> Decoder<'a> {
+    /// A decoder of a part in memory.
     pub fn new(b: &'a [u8]) -> Decoder<'a> {
         Decoder {
-            b,
+            b: Cow::Borrowed(b),
             pos: 0,
+            more: None,
             line: 1,
             err: None,
             buf: Vec::new(),
@@ -109,6 +167,22 @@ impl<'a> Decoder<'a> {
             depth: 0,
             ns: HashMap::new(),
             need_close: None,
+        }
+    }
+
+    /// A decoder of a part that comes in pieces.
+    pub fn of(source: impl Source + 'a) -> Decoder<'a> {
+        Decoder {
+            more: Some(Box::new(source)),
+            ..Decoder::new(&[])
+        }
+    }
+
+    /// Why this server stopped reading, if it did.
+    pub fn refusal(&self) -> Option<&str> {
+        match &self.err {
+            Some(XmlErr::Refused(why)) => Some(why),
+            _ => None,
         }
     }
 
@@ -138,15 +212,41 @@ impl<'a> Decoder<'a> {
         if self.err.is_some() {
             return None;
         }
-        let Some(&c) = self.b.get(self.pos) else {
-            self.err = Some(XmlErr::Eof);
-            return None;
+        let c = match self.b.get(self.pos) {
+            Some(c) => *c,
+            None => self.next_piece()?,
         };
         self.pos += 1;
         if c == b'\n' {
             self.line += 1;
         }
         Some(c)
+    }
+
+    /// Fetches the next piece and gives its first byte; at the end, or when
+    /// it can't be read, stores the error.
+    #[cold]
+    fn next_piece(&mut self) -> Option<u8> {
+        // The room of the last piece holds the next one.
+        let mut piece = match std::mem::take(&mut self.b) {
+            Cow::Owned(last) => last,
+            Cow::Borrowed(_) => Vec::new(),
+        };
+        piece.clear();
+        self.pos = 0;
+        let got = match &mut self.more {
+            Some(_) if self.buf.len() > LONGEST => Err(refused("a cell in it is too long")),
+            Some(more) => more.next(&mut piece),
+            None => Ok(()),
+        };
+        self.b = Cow::Owned(piece);
+        let first = self.b.first().copied();
+        match got {
+            Err(e) => self.err = Some(e),
+            Ok(()) if first.is_none() => self.err = Some(XmlErr::Eof),
+            Ok(()) => {}
+        }
+        first.filter(|_| self.err.is_none())
     }
 
     fn mustgetc(&mut self) -> Option<u8> {
@@ -175,6 +275,9 @@ impl<'a> Decoder<'a> {
         };
         match t {
             Tok::Start(mut s) => {
+                if self.stk.len() > DEEPEST {
+                    return self.fail(refused("its elements nest too deep"));
+                }
                 for a in &s.attrs {
                     if a.name.space == "xmlns" {
                         let old = self.ns.get(&a.name.local).cloned();
@@ -357,13 +460,6 @@ impl<'a> Decoder<'a> {
         if target == "xml" {
             let content =
                 String::from_utf8_lossy(self.buf.get(..n).unwrap_or_default()).into_owned();
-            if self
-                .buf
-                .get(..n)
-                .is_some_and(|b| std::str::from_utf8(b).is_err())
-            {
-                return Err(XmlErr::NotHere("This file's XML is read by the Go server."));
-            }
             let ver = proc_inst("version", &content);
             if !ver.is_empty() && ver != "1.0" {
                 let e = XmlErr::Other(format!(
@@ -374,12 +470,29 @@ impl<'a> Decoder<'a> {
             }
             let enc = proc_inst("encoding", &content);
             if !enc.is_empty() && !enc.eq_ignore_ascii_case("utf-8") {
-                return Err(XmlErr::NotHere(
-                    "Excel parts in another encoding are read by the Go server.",
-                ));
+                self.recode(&enc)?;
             }
         }
         Ok(Tok::ProcInst)
+    }
+
+    /// Reads the rest from the encoding the part declares.
+    fn recode(&mut self, encoding: &str) -> Result<(), XmlErr> {
+        let Some(reader) = charset::Reader::new(encoding) else {
+            let name = crate::text::go_quote(encoding);
+            return self.fail(XmlErr::Other(format!(
+                "xml: opening charset {name}: unsupported charset: {name}"
+            )));
+        };
+        let left = self.b.get(self.pos..).unwrap_or_default().to_vec();
+        self.b = Cow::Borrowed(&[]);
+        self.pos = 0;
+        self.more = Some(Box::new(Recoded {
+            reader,
+            left,
+            from: self.more.take(),
+        }));
+        Ok(())
     }
 
     fn bang(&mut self) -> Result<Tok, XmlErr> {
@@ -529,6 +642,9 @@ impl<'a> Decoder<'a> {
             let Some(value) = self.attrval() else {
                 return Err(self.stopped());
             };
+            if attrs.len() >= MOST_ATTRS {
+                return self.fail(refused("an element in it has too many attributes"));
+            }
             attrs.push(Attr { name: an, value });
         }
         if empty {
@@ -692,10 +808,6 @@ impl<'a> Decoder<'a> {
             return Some(true);
         }
         let ent = String::from_utf8_lossy(self.buf.get(before..).unwrap_or_default()).into_owned();
-        if std::str::from_utf8(self.buf.get(before..).unwrap_or_default()).is_err() {
-            self.err = Some(XmlErr::NotHere("This file's XML is read by the Go server."));
-            return Some(false);
-        }
         let ent = if ent.ends_with(';') {
             ent
         } else {
@@ -727,17 +839,11 @@ impl<'a> Decoder<'a> {
         if !self.read_name() {
             return None;
         }
-        match is_ascii_name(&self.buf) {
-            Some(true) => String::from_utf8(self.buf.clone()).ok(),
-            Some(false) => {
+        match std::str::from_utf8(&self.buf) {
+            Ok(s) if is_name(s) => Some(s.to_owned()),
+            _ => {
                 let s = String::from_utf8_lossy(&self.buf).into_owned();
                 self.err = Some(self.syntax(format!("invalid XML name: {s}")));
-                None
-            }
-            None => {
-                self.err = Some(XmlErr::NotHere(
-                    "Excel parts with names outside ASCII are read by the Go server.",
-                ));
                 None
             }
         }
@@ -786,22 +892,10 @@ fn is_name_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'_' | b':' | b'.' | b'-')
 }
 
-/// Go's `isName` for ASCII names; None when the name has other
-/// characters, which Go checks against Unicode tables.
-fn is_ascii_name(s: &[u8]) -> Option<bool> {
-    if !s.is_ascii() {
-        return None;
-    }
-    let Some((&first, rest)) = s.split_first() else {
-        return Some(false);
-    };
-    let first_ok = |c: u8| c.is_ascii_alphabetic() || c == b'_' || c == b':';
-    Some(
-        first_ok(first)
-            && rest
-                .iter()
-                .all(|&c| first_ok(c) || c.is_ascii_digit() || c == b'-' || c == b'.'),
-    )
+/// Go's `isName`.
+fn is_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(names::begins) && chars.all(names::goes_on)
 }
 
 fn in_char_range(c: char) -> bool {
@@ -873,7 +967,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_tokens_as_go_reads_them() {
+    fn reads_tokens() {
         let (t, e) = all(
             r#"<?xml version="1.0"?><a xmlns="u" xmlns:x="v" x:b="1" c='2'>t&amp;&#65;&#x42;<![CDATA[<z>]]><x:d/></a>"#,
         );
@@ -998,13 +1092,14 @@ mod tests {
             d.token().unwrap_err().to_string(),
             "XML syntax error on line 1: invalid UTF-8"
         );
-        assert!(matches!(
-            Decoder::new("<é/>".as_bytes()).token(),
-            Err(XmlErr::NotHere(_))
-        ));
-        assert!(matches!(
-            Decoder::new(b"<?xml version='1.0' encoding='latin1'?>").token(),
-            Err(XmlErr::NotHere(_))
-        ));
+        assert_eq!(err("<é/>"), "");
+        assert_eq!(
+            err("<×/>"),
+            "XML syntax error on line 1: invalid XML name: ×"
+        );
+        assert_eq!(
+            err("<?xml version='1.0' encoding='latin9000'?>"),
+            r#"xml: opening charset "latin9000": unsupported charset: "latin9000""#
+        );
     }
 }

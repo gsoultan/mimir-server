@@ -1,0 +1,428 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! A newer file of a model's examples, checked against what the model learned
+//! from: what changed, what its rows would teach, and the examples as they
+//! will be.
+//!
+//! The work is done on whole files, so do it away from a serving core.
+
+use std::collections::HashMap;
+
+use kakarot::{Code, Error, Result};
+use mimir_api::mimir::v1 as pb;
+use mimir_store as tables;
+use mimir_training::renew::{add_rows, compare_tables, Added, TableChange};
+use sha2::{Digest, Sha256};
+
+use crate::auth::{failed_precondition, hex};
+use crate::csv;
+use crate::datasets::archives::{bad_table, is_archive, Upload};
+use crate::datasets::check::check_table;
+use crate::datasets::fixes::{columns, describe, hints};
+use crate::datasets::reads::tidied;
+use crate::datasets::schema::Column;
+use crate::datasets::table::{parse_table, Table, MAX_ROWS, MAX_TABLE_BYTES};
+use crate::datasets::{archs, cleanup};
+use crate::models::renew::kind_word;
+use crate::text::go_quote;
+
+/// How many of a file's columns are named when its answer is missing.
+const NAMED: usize = 8;
+
+/// A newer file, and what it is compared with.
+pub struct Newer {
+    /// The examples as they are.
+    pub data: tables::Dataset,
+    /// Their file before any fixes; none when it is missing.
+    pub old: Option<Vec<u8>>,
+    pub file: Vec<u8>,
+    /// How its rows join the examples; unspecified picks for itself.
+    pub how: pb::FileUse,
+    /// The hash and the name of the newer file sent last.
+    pub last: Option<(String, String)>,
+    /// Whether the examples are those the model's first run learned from.
+    pub first: bool,
+}
+
+/// A newer file that was checked.
+#[derive(Debug)]
+pub struct Checked {
+    pub check: pb::RenewCheck,
+    pub how: pb::FileUse,
+    /// The examples as they will be.
+    pub data: tables::Dataset,
+    /// What their file will hold.
+    pub file: Vec<u8>,
+    /// `file` before the examples' fixes; none without any.
+    pub raw: Option<Vec<u8>>,
+    pub added: i64,
+    /// The hash of the file as it was sent.
+    pub sum: String,
+}
+
+impl Newer {
+    /// Checks the file and works out the examples after it. The error says
+    /// what to do about the file.
+    pub fn check(mut self) -> Result<Checked> {
+        fits(self.data.kind, &self.file)?;
+        let sum = hex(&Sha256::digest(&self.file));
+        let was = columns(&self.data.columns);
+        let mut known = Vec::new();
+        if self.data.kind == archs::TABLE {
+            // Compared and added to as they came, before any fixes.
+            let file = std::mem::take(&mut self.file);
+            (self.file, known) = tidied(file, &was, false);
+        }
+        if self.old.as_ref() == Some(&self.file) {
+            return Err(same_file());
+        }
+        let mut check = pb::RenewCheck {
+            previous_rows: self.data.rows,
+            answer_column: self.data.target.clone(),
+            ..pb::RenewCheck::default()
+        };
+        if let Some((last, name)) = self.last.take() {
+            // Once rows were added the examples hold more than the file
+            // sent, so the file itself is compared too.
+            if last == sum {
+                return Err(same_file());
+            }
+            check.previous_file_name = name;
+        } else if self.first {
+            check.previous_file_name.clone_from(&self.data.name);
+        }
+        if is_archive(self.data.kind) {
+            self.archive(check, sum, was)
+        } else {
+            self.table(check, sum, &was, &known)
+        }
+    }
+
+    /// A newer ZIP of photos or sounds. Such a file has every example, so
+    /// it always replaces them.
+    fn archive(self, mut c: pb::RenewCheck, sum: String, was: Vec<Column>) -> Result<Checked> {
+        if self.how == pb::FileUse::Add {
+            return Err(invalid(
+                "Photos and sounds can only be replaced. Upload a ZIP with all of them, old and new.",
+            ));
+        }
+        let mut upload = Upload {
+            kind: self.data.kind,
+            file: self.file,
+            target: self.data.target.clone(),
+            ..Upload::default()
+        };
+        // A table read before its cells were put in plain form stays so.
+        if was.iter().any(|c| !c.reads.is_empty()) {
+            upload.known = was;
+            upload.tidy()?;
+        }
+        let (d, looked) = upload.describe()?;
+        let mut data = self.data;
+        let before = Before::of(&data);
+        let target = data.target.clone();
+        describe(&mut data, &d);
+        data.target = target;
+        c.rows = data.rows;
+        c.learn_rows = data.rows;
+        c.suggested = pb::FileUse::Replace;
+        c.r#use = pb::FileUse::Replace;
+        c.fewer_rows = before.halved(&data);
+        c.new_answers = before.new_answers(&data);
+        c.relearns = !c.new_answers.is_empty() || before.features != data.features;
+        c.data_check = Some(looked);
+        Ok(Checked {
+            how: pb::FileUse::Replace,
+            added: data.rows,
+            file: upload.file,
+            raw: None,
+            data,
+            check: c,
+            sum,
+        })
+    }
+
+    /// A newer table, which replaces the rows or is added to them.
+    fn table(
+        self,
+        mut c: pb::RenewCheck,
+        sum: String,
+        was: &[Column],
+        known: &[Column],
+    ) -> Result<Checked> {
+        let mut data = self.data;
+        let target = data.target.clone();
+        has_answer(&self.file, &target)?;
+        let hints = hints(was);
+        let parse = |b: &[u8]| parse_table(b, &target, &hints, known);
+        let old = self.old.as_deref();
+        let mut t = parse(&self.file).map_err(invalid)?;
+        let change =
+            compare_tables(old.unwrap_or_default(), &self.file, &target).map_err(bad_table)?;
+        if change.identical {
+            return Err(same_file());
+        }
+        c.rows = count(t.rows);
+        c.overlap_rows = count(change.overlap);
+        c.added_columns.clone_from(&change.added);
+        c.removed_columns.clone_from(&change.removed);
+        c.columns = i32::try_from(t.columns.len()).unwrap_or(i32::MAX);
+        c.can_add = old.is_some() && change.same_columns();
+        // Rows that are mostly new are a file of the new ones only.
+        let mostly_new = change.overlap.saturating_mul(2) < change.rows;
+        c.suggested = if c.can_add && mostly_new {
+            pb::FileUse::Add
+        } else {
+            pb::FileUse::Replace
+        };
+        let how = match self.how {
+            pb::FileUse::Unspecified => c.suggested,
+            how => how,
+        };
+        c.r#use = how;
+
+        let mut learn = self.file;
+        let added = if how == pb::FileUse::Add {
+            let old = old.filter(|_| c.can_add).ok_or_else(|| {
+                invalid(format!(
+                    "To add rows, the file needs the same columns as the examples. {} Choose Replace if the columns changed for good.",
+                    column_change(&change)
+                ))
+            })?;
+            let joined = join(old, &learn)?;
+            t = parse(&joined.table).map_err(too_many)?;
+            learn = joined.table;
+            c.duplicates = count(joined.duplicates);
+            count(joined.added)
+        } else {
+            count(t.rows) - count(change.overlap)
+        };
+        let before = Before::of(&data);
+        let fixes = cleanup::fixes_of(&data.fixes);
+        let mut raw = None;
+        if !fixes.is_empty() {
+            // The newer rows are cleaned as the examples are.
+            let (fixed, done) = cleanup::apply(&learn, &fixes);
+            t = parse(&fixed).map_err(invalid)?;
+            raw = Some(std::mem::replace(&mut learn, fixed));
+            data.fixes = cleanup::fixes_json(&done);
+        }
+        describe(&mut data, &t.describe());
+        c.learn_rows = data.rows;
+        c.fewer_rows = how == pb::FileUse::Replace && before.halved(&data);
+        c.new_answers = before.new_answers(&data);
+        c.relearns = !change.same_columns() || !c.new_answers.is_empty();
+        c.data_check = Some(looked(&t));
+        Ok(Checked {
+            check: c,
+            how,
+            data,
+            file: learn,
+            raw,
+            added,
+            sum,
+        })
+    }
+}
+
+fn looked(t: &Table) -> pb::DataCheck {
+    check_table(None, t, &HashMap::new(), &[])
+}
+
+fn invalid(why: impl Into<String>) -> Error {
+    Error::new(Code::INVALID, why)
+}
+
+fn count(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+fn same_file() -> Error {
+    Error::new(
+        failed_precondition(),
+        "This is the same file as last time, so there's nothing new to learn. Upload the newer file when it comes.",
+    )
+}
+
+/// What a file looks like from its first bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Looks {
+    Zip,
+    Pdf,
+    Excel,
+    Binary,
+    Text,
+}
+
+fn looks(b: &[u8]) -> Looks {
+    if b.starts_with(b"PK\x03\x04") || b.starts_with(b"PK\x05\x06") {
+        return Looks::Zip;
+    }
+    if b.starts_with(b"%PDF") {
+        return Looks::Pdf;
+    }
+    if b.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
+        return Looks::Excel;
+    }
+    let head = b.get(..8192).unwrap_or(b);
+    // A character may be cut in two at the end.
+    let whole = head.get(..head.len().saturating_sub(4)).unwrap_or_default();
+    if head.contains(&0) || std::str::from_utf8(whole).is_err() {
+        return Looks::Binary;
+    }
+    Looks::Text
+}
+
+/// Refuses a file of the wrong kind for examples of `kind`, naming what it is.
+fn fits(kind: i32, file: &[u8]) -> Result<()> {
+    if file.is_empty() {
+        return Err(invalid(
+            "The file is empty. Check that the export finished before you upload it.",
+        ));
+    }
+    let looks = looks(file);
+    if is_archive(kind) {
+        if looks == Looks::Zip {
+            return Ok(());
+        }
+        return Err(invalid(format!(
+            "This model learns from {}. Upload a ZIP of them, like the first time.",
+            kind_word(kind)
+        )));
+    }
+    let what = match looks {
+        Looks::Zip => "This one is a ZIP; an Excel .xlsx file is one too, so save it as CSV first.",
+        Looks::Excel => "This one is an old Excel file; save it as CSV first.",
+        Looks::Pdf => "This one is a PDF.",
+        Looks::Binary => "This one isn't text.",
+        Looks::Text if file.len() > MAX_TABLE_BYTES => {
+            return Err(invalid(
+                "The file is bigger than 64 MB. Split it, or put it in storage and teach a model from there.",
+            ))
+        }
+        Looks::Text => return Ok(()),
+    };
+    Err(invalid(format!(
+        "This model learns from a table. Upload a .csv file. {what}"
+    )))
+}
+
+/// A CSV's first row, trimmed as the table reader trims it, and whether a row
+/// that can be read comes after it.
+pub fn header(b: &[u8]) -> (Vec<String>, bool) {
+    let mut r = csv::Reader::new(b);
+    r.trim_leading_space = true;
+    r.fields_per_record = -1;
+    let csv::Read::Record(first) = r.read() else {
+        return (Vec::new(), false);
+    };
+    let name = |cell: String| {
+        let cell = cell.strip_prefix('\u{feff}').unwrap_or(&cell);
+        cell.trim().to_owned()
+    };
+    let more = matches!(r.read(), csv::Read::Record(_));
+    (first.into_iter().map(name).collect(), more)
+}
+
+/// Refuses a table that lacks the answer's column, or any rows.
+fn has_answer(file: &[u8], target: &str) -> Result<()> {
+    let (mut names, rows) = header(file);
+    if !names.iter().any(|h| h == target) {
+        if names.len() > NAMED {
+            names.truncate(NAMED);
+            names.push("…".to_owned());
+        }
+        return Err(invalid(format!(
+            "The file has no {} column. That's the answer the model learns, so check the header row: it may have been renamed. Its columns are: {}.",
+            go_quote(target),
+            names.join(", ")
+        )));
+    }
+    if !rows {
+        return Err(invalid(
+            "The file has no rows. Check that the export finished before you upload it.",
+        ));
+    }
+    Ok(())
+}
+
+/// The examples with the rows of a newer file after them.
+fn join(old: &[u8], newer: &[u8]) -> Result<Added> {
+    let joined = add_rows(old, newer).map_err(bad_table)?;
+    if joined.added == 0 {
+        return Err(Error::new(
+            failed_precondition(),
+            "Every row in this file is already in the examples, so there's nothing new to learn.",
+        ));
+    }
+    if joined.table.len() > MAX_TABLE_BYTES {
+        return Err(invalid(
+            "Added together, the examples would be bigger than 64 MB. Choose Replace, with a file of the rows to keep.",
+        ));
+    }
+    Ok(joined)
+}
+
+/// Why rows added together can't be read.
+fn too_many(why: String) -> Error {
+    if why.contains("rows") {
+        return invalid(format!(
+            "Added together, the examples would have more than {MAX_ROWS} rows. Choose Replace, with a file of the rows to keep."
+        ));
+    }
+    invalid(why)
+}
+
+/// Which columns a file adds and lacks.
+fn column_change(c: &TableChange) -> String {
+    let mut parts = Vec::new();
+    if !c.added.is_empty() {
+        parts.push(format!(
+            "It has {}, which the examples don't.",
+            c.added.join(", ")
+        ));
+    }
+    if !c.removed.is_empty() {
+        parts.push(format!("It lacks {}.", c.removed.join(", ")));
+    }
+    parts.join(" ")
+}
+
+/// What the examples were like, to say what is different.
+struct Before {
+    rows: i64,
+    features: Vec<String>,
+    /// The answers a model picks from; none for one that gives a number.
+    answers: Vec<String>,
+}
+
+impl Before {
+    fn of(d: &tables::Dataset) -> Before {
+        Before {
+            rows: d.rows,
+            features: d.features.clone(),
+            answers: match d.number_target {
+                true => Vec::new(),
+                false => d.labels.clone(),
+            },
+        }
+    }
+
+    /// Whether less than half of the rows are left.
+    fn halved(&self, now: &tables::Dataset) -> bool {
+        now.rows.saturating_mul(2) < self.rows
+    }
+
+    /// The answers there are now that there never were.
+    fn new_answers(&self, now: &tables::Dataset) -> Vec<String> {
+        if self.answers.is_empty() {
+            return Vec::new();
+        }
+        let new = now.labels.iter().filter(|l| !self.answers.contains(l));
+        new.cloned().collect()
+    }
+}

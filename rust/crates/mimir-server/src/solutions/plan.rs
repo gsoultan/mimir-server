@@ -4,41 +4,38 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A solution's steps made ready for a list: Go's `planSolution`
-//! (solutionrun.go, solutionlookup.go, solutioncond.go, solutionmath.go)
-//! as far as a plan goes, which is what `CheckSolution` needs: the
-//! columns each step adds, which is the answer, and why the steps can't
-//! be planned, worded as Go words it. Nothing here asks a model.
+//! A solution's steps made ready for a list: the columns each step adds, what
+//! answers each question, which column is the answer, and why the steps can't
+//! be planned. `answer.rs` works a plan for rows.
 //!
 //! Planning reads solutions, models, forecasts and lists. They are read
 //! beforehand where they can be (`Source`); one that wasn't stops the
 //! plan with `Stop::Need`, and the caller reads it and plans again, which
-//! gives the same answer since planning is the same each time. A step
-//! only the Go server can plan (an order forecast's history, a details
-//! model's extractor in its weights) stops it with `Stop::Pass`.
+//! gives the same answer since planning is the same each time.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use serde_json::Value;
 
-use super::cond::{check_group, eq_fold, go_lower, has_column, is_digit, is_letter, Condition};
-use super::math::{self, Bad};
+use super::cond::{eq_fold, go_lower, is_digit, is_letter, Condition, Group};
+use super::join::Lookup;
+use super::lists::Lists;
+use super::math;
+use super::step::Step;
 use super::steps::{arr, s};
-use crate::datasets::archs::Trait;
+use crate::asking::{RowAsker, Shelved};
 use crate::scorings::models::{self as models, CLASS, DETAILS, RANKED, SEVERAL};
 use crate::text::go_quote;
+use crate::visits::asking::{ForecastAsker, ReadyForecast};
 
-/// Go's `maxSolutionDepth`.
 pub const MAX_DEPTH: usize = 3;
-/// Go's `maxNestedAsks`.
 pub const MAX_NESTED_ASKS: usize = 10_000;
-/// Go's `maxLookupRows`.
-const MAX_LOOKUP_ROWS: usize = 1_000_000;
-/// Go's `colProblem`, `colAnswer`, `colConfidence` and `colSuggestions`.
 pub const COL_PROBLEM: &str = "problem";
 const COL_ANSWER: &str = "predicted";
 const COL_CONFIDENCE: &str = "confidence";
@@ -70,7 +67,6 @@ fn conds(v: &Value, k: &str) -> Vec<Condition> {
         .collect()
 }
 
-/// Go's `store.SolutionQuestion`.
 #[derive(Clone, Debug, Default)]
 pub struct Question {
     pub model_id: String,
@@ -92,7 +88,6 @@ impl Question {
             .map(|(_, v)| v.as_str())
     }
 
-    /// Go's `cmpOr(q.Matches[c], c)`.
     fn or_match<'a>(&'a self, c: &'a str) -> &'a str {
         match self.matched(c) {
             Some(v) if !v.is_empty() => v,
@@ -101,7 +96,6 @@ impl Question {
     }
 }
 
-/// Go's `store.SolutionJoin`.
 #[derive(Clone, Debug, Default)]
 pub struct Join {
     pub list: String,
@@ -112,7 +106,6 @@ pub struct Join {
     pub none: String,
 }
 
-/// Go's `store.SolutionRule`.
 #[derive(Clone, Debug, Default)]
 pub struct Rule {
     pub label: String,
@@ -125,8 +118,8 @@ pub struct Rule {
 }
 
 impl Rule {
-    /// Go's `Conditions`: the rule's conditions, its old single one too.
-    fn conditions(&self) -> Vec<Condition> {
+    /// The rule's conditions, its old single one too.
+    pub(super) fn conditions(&self) -> Vec<Condition> {
         if !self.when.is_empty() || self.column.is_empty() {
             return self.when.clone();
         }
@@ -139,7 +132,6 @@ impl Rule {
     }
 }
 
-/// Go's `store.SolutionCombine`.
 #[derive(Clone, Debug, Default)]
 pub struct Combine {
     pub kind: String,
@@ -153,7 +145,6 @@ pub struct Combine {
     pub r#match: String,
 }
 
-/// Go's `store.SolutionList`.
 #[derive(Clone, Debug, Default)]
 pub struct ListRef {
     pub name: String,
@@ -267,6 +258,8 @@ pub enum Want {
     Solution(String),
     Model(String),
     Forecast(String),
+    /// An order forecast, or a model from a history, made ready to ask.
+    Ready(String),
     /// The lists of a solution, by its id.
     Lists(String),
 }
@@ -276,8 +269,6 @@ pub enum Want {
 pub enum Stop {
     /// What's wrong with the steps, for people.
     Failure(String),
-    /// Something only the Go server can plan.
-    Pass(String),
     /// Read this, then plan again.
     Need(Want),
 }
@@ -286,27 +277,36 @@ fn fail(msg: impl Into<String>) -> Stop {
     Stop::Failure(msg.into())
 }
 
-/// A solution's lists as read for a plan: each by `listKey`, with its
-/// header and how many rows it has; or why they can't be read.
-pub type Lists = Result<HashMap<String, (Vec<String>, usize)>, String>;
-
 /// Go's `stepSource`, for one team: what answers the questions, read
 /// beforehand. A missing entry is read when a plan needs it.
 #[derive(Default)]
 pub struct Source {
+    /// The team whose they are.
+    pub team: String,
     /// By id; None when it isn't there or is another team's.
     pub solutions: HashMap<String, Option<Rc<Sol>>>,
-    pub models: HashMap<String, Option<tables::MlModel>>,
+    pub models: HashMap<String, Option<Rc<Shelved>>>,
     pub forecasts: HashMap<String, Option<tables::VisitForecast>>,
-    pub lists: HashMap<String, Lists>,
-    /// Model types people describe.
-    pub customs: Vec<Trait>,
-    /// Go's `reached`: how many questions per row asking a solution comes
-    /// to, all levels down, by its id.
+    /// The forecasts ready to be asked, by id, or why they can't be, for
+    /// people.
+    pub ready: HashMap<String, Result<Arc<ReadyForecast>, String>>,
+    /// The lists of each solution, by its id, or why they can't be read;
+    /// those of the one being run or tried are what it was given.
+    pub lists: HashMap<String, Result<Arc<Lists>, String>>,
+    /// How many questions per row asking a solution comes to, all levels down,
+    /// by its id.
     reached: RefCell<HashMap<String, usize>>,
 }
 
 impl Source {
+    /// Nothing read yet, for `team`.
+    pub fn new(team: &str) -> Source {
+        Source {
+            team: team.to_owned(),
+            ..Source::default()
+        }
+    }
+
     fn solution(&self, id: &str) -> Result<Option<Rc<Sol>>, Stop> {
         match self.solutions.get(id) {
             Some(s) => Ok(s.clone()),
@@ -314,7 +314,7 @@ impl Source {
         }
     }
 
-    fn model(&self, id: &str) -> Result<Option<&tables::MlModel>, Stop> {
+    fn model(&self, id: &str) -> Result<Option<&Rc<Shelved>>, Stop> {
         match self.models.get(id) {
             Some(m) => Ok(m.as_ref()),
             None => Err(Stop::Need(Want::Model(id.to_owned()))),
@@ -337,7 +337,6 @@ impl Source {
         })
     }
 
-    /// Go's `nestedAsks`.
     fn nested_asks(&self, st: &Steps, depth: usize) -> Result<usize, Stop> {
         let mut n = 0usize;
         for q in &st.questions {
@@ -364,7 +363,7 @@ impl Source {
     }
 }
 
-/// Go's `askedBy`: the columns forecast fc is asked by.
+/// The columns forecast fc is asked by.
 pub fn asked_by(fc: &tables::VisitForecast) -> Vec<String> {
     if crate::visits::service::from_history(fc) {
         return crate::visits::history::Spec::of(&fc.spec).normal().who();
@@ -372,7 +371,7 @@ pub fn asked_by(fc: &tables::VisitForecast) -> Vec<String> {
     vec![COL_CUSTOMER.to_owned()]
 }
 
-/// Go's `unique`: name, or name_2, name_3... when columns has it.
+/// Name, or name_2, name_3... when columns has it.
 pub fn unique(columns: &[String], name: &str) -> String {
     if !columns.iter().any(|c| c == name) {
         return name.to_owned();
@@ -383,7 +382,7 @@ pub fn unique(columns: &[String], name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Go's `normal`: lower-case letters and digits only.
+/// Lower-case letters and digits only.
 pub fn normal(name: &str) -> String {
     go_lower(name)
         .chars()
@@ -391,7 +390,7 @@ pub fn normal(name: &str) -> String {
         .collect()
 }
 
-/// Go's `suggest`: the list column most likely to hold column want.
+/// The list column most likely to hold column want.
 pub fn suggest(header: &[String], want: &str) -> String {
     let w = normal(want);
     if w.is_empty() {
@@ -410,160 +409,90 @@ pub fn suggest(header: &[String], want: &str) -> String {
         .unwrap_or_default()
 }
 
-fn cmp_or<'a>(a: &'a str, b: &'a str) -> &'a str {
-    if a.is_empty() {
-        b
-    } else {
-        a
-    }
-}
-
-/// A solution's steps made ready for a list: Go's `solutionPlan`, as far
-/// as planning goes.
-#[derive(Debug)]
+/// A solution's steps made ready for a list.
 pub struct Plan {
     /// How many of `columns` are the list's own.
     pub header: usize,
-    /// The list's columns, every answer's, every combined answer's, then
-    /// the problem column.
+    /// The list's columns, those the lookups bring, every answer's, every
+    /// combined answer's, then the problem column.
     pub columns: Vec<String>,
     /// The column that is the answer.
     pub main: String,
-    /// Some step needs the whole list.
-    pub list_wide: bool,
+    pub(super) lookups: Vec<Lookup>,
+    pub(super) questions: Vec<Asked>,
+    pub(super) steps: Vec<Step>,
+    /// The first step that needs the whole list: it and the ones after it
+    /// are worked out once every row is answered.
+    pub(super) split: usize,
 }
 
-/// Go's `newLookup`, as far as checking it goes: the columns it brings.
-fn lookup_names(
-    l: &Join,
-    known: &[String],
-    header: &[String],
-    rows: usize,
-) -> Result<Vec<String>, String> {
-    let name = cmp_or(l.list.trim(), "another list");
-    let several = go_lower(&l.several);
-    match cmp_or(&several, "first") {
-        "first" | "sum" | "avg" | "count" | "min" | "max" => {}
-        _ => {
-            return Err(format!(
-                "{name}: when several rows match, take the first, sum, avg, count, min or max"
-            ))
-        }
-    }
-    match go_lower(&l.none).as_str() {
-        "" | "empty" | "drop" => {}
-        _ => {
-            return Err(format!(
-                "{name}: when no row matches, leave it empty or drop the row"
-            ))
-        }
-    }
-    if rows > MAX_LOOKUP_ROWS {
-        return Err(format!("{name} has more than {MAX_LOOKUP_ROWS} rows"));
-    }
-    let at = |cols: &[String], c: &str| cols.iter().position(|k| eq_fold(k, c.trim()));
-    let col = l.column.trim();
-    if !col.is_empty() {
-        if at(known, col).is_none() {
-            return Err(format!(
-                "{name}: there's no column called {col} in your list"
-            ));
-        }
-        if at(header, cmp_or(l.list_column.trim(), col)).is_none() {
-            return Err(format!(
-                "{name} has no column called {} to match with",
-                cmp_or(&l.list_column, col)
-            ));
-        }
-    }
-    if l.bring.is_empty() {
-        return Err(format!("{name}: pick at least one column to bring in"));
-    }
-    let mut names = Vec::new();
-    for b in &l.bring {
-        let Some(i) = at(header, b) else {
-            return Err(format!("{name} has no column called {b}"));
-        };
-        names.push(header[i].clone());
-    }
-    Ok(names)
+/// One question ready to ask.
+pub(super) struct Asked {
+    pub label: String,
+    /// How many columns its answers fill, without its problem column.
+    pub fills: usize,
+    /// Which rows it asks about; none for all.
+    pub only: Option<Group>,
+    pub by: Asker,
 }
 
-/// Math parsed and checked for a step named `name`; `then` words it
-/// ("otherwise: ").
-fn check_math(
-    name: &str,
-    then: &str,
-    src: &str,
-    known: &[String],
-    words: &[(String, String)],
-) -> Result<bool, Stop> {
-    let n = match math::parse(src) {
-        Ok(n) => n,
-        Err(Bad::Why(w)) => return Err(fail(format!("{name}: {then}{w}."))),
-        Err(Bad::TooBig) => return Err(Stop::Pass("This math is too long to read here.".into())),
-    };
-    math::check_columns(&n, known, words).map_err(|e| fail(format!("{name}: {then}{e}.")))?;
-    Ok(math::list_wide(&n))
+/// What answers a question.
+pub(super) enum Asker {
+    Model(RowAsker),
+    Solution(Box<Nested>),
+    Forecast(ForecastAsker),
 }
 
-/// Go's `newCombiner`, for a plan: whether the step needs the whole list.
-fn check_combine(c: &Combine, known: &[String], words: &[(String, String)]) -> Result<bool, Stop> {
-    let name = c.name.trim();
-    if c.kind == "keep" {
-        let what = cmp_or(name, "Keep only some rows");
-        return check_group(what, &c.r#match, &c.when, known).map_err(|e| fail(e + "."));
+/// Another solution asked about each row.
+pub(super) struct Nested {
+    pub plan: Plan,
+    /// Which of the columns its plan adds go where, its answer first.
+    pub order: Vec<usize>,
+}
+
+impl Plan {
+    /// Whether some steps need the whole list.
+    pub fn list_wide(&self) -> bool {
+        self.split < self.steps.len()
     }
-    if !c.kind.is_empty() {
-        return Err(fail(format!(
-            "{name}: a step is math, a decision or keep only some rows."
-        )));
+
+    /// The questions' names, in order.
+    pub fn questions(&self) -> impl Iterator<Item = &str> {
+        self.questions.iter().map(|q| q.label.as_str())
     }
-    if name.is_empty() {
-        return Err(fail("each step needs a name for its column."));
-    }
-    if c.replace && !has_column(known, name) {
-        return Err(fail(format!(
-            "{name}: there's no earlier column called {name} to change."
-        )));
-    }
-    if !c.math.trim().is_empty() {
-        if !c.rules.is_empty() {
-            return Err(fail(format!("{name}: use math or rules, not both.")));
-        }
-        return check_math(name, "", &c.math, known, words);
-    }
-    if c.rules.is_empty() {
-        return Err(fail(format!("{name} needs math or at least one rule.")));
-    }
-    let mut wide = false;
-    for r in &c.rules {
-        let cs = r.conditions();
-        match check_group(name, &r.r#match, &cs, known) {
-            Ok(w) => wide |= w,
-            Err(_) if cs.is_empty() => {
-                return Err(fail(format!(
-                    "{name}: each rule needs a column to look at."
-                )))
+
+    /// The columns of the list every question asks about by, such as
+    /// customer_id for models from a history; none when one reads more of the
+    /// row, or they ask by different ones.
+    pub fn asked_ids(&self) -> &[usize] {
+        let mut ids: &[usize] = &[];
+        for (i, q) in self.questions.iter().enumerate() {
+            let Asker::Forecast(f) = &q.by else {
+                return &[];
+            };
+            if f.ids.is_empty() || (i > 0 && f.ids != ids) {
+                return &[];
             }
-            Err(e) => return Err(fail(e + ".")),
+            ids = &f.ids;
         }
-        if !r.math.trim().is_empty() {
-            wide |= check_math(name, "", &r.math, known, words)?;
-        } else if r.label.trim().is_empty() {
-            return Err(fail(format!(
-                "{name}: each rule needs what to say when it holds."
-            )));
+        if ids.iter().any(|id| *id >= self.header) {
+            return &[];
         }
+        ids
     }
-    if !c.otherwise_math.trim().is_empty() {
-        wide |= check_math(name, "otherwise: ", &c.otherwise_math, known, words)?;
+
+    /// The columns of the list every answer depends on alone; none when an
+    /// answer reads more of the row or only some rows are asked about.
+    pub fn id_only(&self) -> &[usize] {
+        if self.questions.iter().any(|q| q.only.is_some()) {
+            return &[];
+        }
+        self.asked_ids()
     }
-    Ok(wide)
 }
 
-/// Go's `answerColumns`: what model m's answer fills, the answer first.
-pub fn answer_columns(t: &Trait, m: &tables::MlModel) -> Vec<String> {
+/// What model m's answer fills, the answer first.
+pub fn answer_columns(t: &Architecture, m: &tables::MlModel) -> Vec<String> {
     let mut added = vec![COL_ANSWER.to_owned()];
     match t.answers.as_str() {
         CLASS => added.push(COL_CONFIDENCE.to_owned()),
@@ -574,17 +503,6 @@ pub fn answer_columns(t: &Trait, m: &tables::MlModel) -> Vec<String> {
     added
 }
 
-/// Go's `modelColumns`: up to n of the columns m reads.
-fn model_columns(m: &tables::MlModel, n: usize) -> Vec<String> {
-    let mut names = models::columns(m);
-    if names.len() > n {
-        names.truncate(n);
-        names.push("…".to_owned());
-    }
-    names
-}
-
-/// Go's `mainColumn`.
 fn main_column(st: &Steps, added: &[String]) -> String {
     if !st.main.is_empty() {
         if let Some(c) = added.iter().find(|c| eq_fold(c, &st.main)) {
@@ -599,20 +517,17 @@ fn main_column(st: &Steps, added: &[String]) -> String {
     added.first().cloned().unwrap_or_default()
 }
 
-/// Go's `listKey`.
 pub fn list_key(name: &str) -> String {
     go_lower(name.trim())
 }
 
-/// Go's `wordColumns`.
 fn word_column(c: &str) -> bool {
     c == "why" || c == COL_SUGGESTIONS
 }
 
 impl Source {
-    /// Go's `planSolution`: steps made ready for a list with header;
-    /// depth is how deep it is (1 for a solution itself) and path the
-    /// solutions above it.
+    /// Steps made ready for a list with header; depth is how deep it is (1 for
+    /// a solution itself) and path the solutions above it.
     pub fn plan(
         &self,
         header: &[String],
@@ -626,73 +541,51 @@ impl Source {
         }
         // A solution asked by another reads its own saved lists.
         let me = path.last().cloned().unwrap_or_default();
+        let mut lookups = Vec::with_capacity(st.joins.len());
         for l in &st.joins {
             let lists = match self.lists.get(&me) {
                 Some(ls) => ls,
                 None => return Err(Stop::Need(Want::Lists(me))),
             };
-            let (lh, rows) = match lists {
-                Err(failure) => {
-                    return Err(fail(format!(
-                        "The list {} can't be read: {}",
-                        l.list,
-                        failure.strip_suffix('.').unwrap_or(failure)
-                    )))
-                }
-                Ok(m) => match m.get(&list_key(&l.list)) {
-                    Some((h, n)) => (h, *n),
-                    None => {
-                        return Err(fail(format!(
-                            "The list {0} can't be read: there's no list called {0}; add it first",
-                            l.list
-                        )))
-                    }
-                },
+            let unread = |why: &str| fail(format!("The list {} can't be read: {why}", l.list));
+            let lists = lists
+                .as_ref()
+                .map_err(|why| unread(why.strip_suffix('.').unwrap_or(why)))?;
+            let Some(list) = lists.get(&list_key(&l.list)) else {
+                return Err(unread(&format!(
+                    "there's no list called {}; add it first",
+                    l.list
+                )));
             };
-            let names = lookup_names(l, &known, lh, rows).map_err(|e| fail(e + "."))?;
-            for n in names {
-                let n = unique(&known, &n);
+            let lookup = Lookup::new(l, &known, list).map_err(|e| fail(e + "."))?;
+            for n in &lookup.names {
+                let n = unique(&known, n);
                 known.push(n);
             }
+            lookups.push(lookup);
         }
         // The answers' columns that hold words, with their question's
         // answer column, by name in lower case.
         let mut words: Vec<(String, String)> = Vec::new();
+        let mut questions = Vec::with_capacity(st.questions.len());
         for q in &st.questions {
+            // A later question reads the list and every earlier answer.
+            let mut only = None;
             if !q.only_when.is_empty() {
                 let what = format!("{}: only ask when", q.label);
-                let wide = check_group(&what, &q.r#match, &q.only_when, &known)
+                let mut wide = Vec::new();
+                let g = Group::new(&what, &q.r#match, &q.only_when, &known, &mut wide)
                     .map_err(|e| fail(e + "."))?;
-                if wide {
+                if !wide.is_empty() {
                     return Err(fail(format!("{}: only ask when can't compare with the whole list. Use keep only some rows after the questions instead.", q.label)));
                 }
+                only = Some(g);
             }
-            let added = if !q.solution_id.is_empty() {
-                self.solution_asker(q, &known, depth, path)?
-            } else if !q.forecast_id.is_empty() {
-                if self.forecast(&q.forecast_id)?.is_none() {
-                    return Err(fail(format!(
-                        "{}: It was deleted. Pick another one.",
-                        q.label
-                    )));
-                }
-                return Err(Stop::Pass(
-                    "An order forecast's history is read by the Go server.".into(),
-                ));
-            } else {
-                let Some(m) = self.model(&q.model_id)? else {
-                    return Err(fail(format!(
-                        "The model for {} was deleted. Pick another one.",
-                        go_quote(&q.label)
-                    )));
-                };
-                self.row_asker(m, &known, &q.matches).map_err(|e| match e {
-                    Stop::Failure(f) => fail(format!("{}: {f}", q.label)),
-                    other => other,
-                })?
-            };
+            let (by, added) = self.asker(q, &known, depth, path)?;
             let mut first = String::new();
-            for (i, c) in added[..added.len().saturating_sub(1)].iter().enumerate() {
+            // The last says why a row wasn't answered.
+            let fills = added.len().saturating_sub(1);
+            for (i, c) in added.iter().take(fills).enumerate() {
                 let name = if i == 0 {
                     q.label.clone()
                 } else {
@@ -710,70 +603,87 @@ impl Source {
                 }
                 known.push(name);
             }
+            questions.push(Asked {
+                label: q.label.clone(),
+                fills,
+                only,
+                by,
+            });
         }
-        let mut list_wide = false;
+        let mut steps = Vec::with_capacity(st.combines.len());
         for c in &st.combines {
-            let wide = check_combine(c, &known, &words)?;
-            if c.kind != "keep" && !c.replace {
-                let n = unique(&known, c.name.trim());
-                known.push(n);
+            let mut step = Step::new(c, &known, &words).map_err(|e| fail(e + "."))?;
+            if step.is_keep() {
+            } else if c.replace {
+                step.at = known.iter().position(|k| eq_fold(k, &step.name));
+            } else {
+                step.name = unique(&known, &step.name);
+                step.at = Some(known.len());
+                known.push(step.name.clone());
             }
-            list_wide |= wide;
+            steps.push(step);
         }
+        let split = steps
+            .iter()
+            .position(Step::list_wide)
+            .unwrap_or(steps.len());
+        let main = main_column(st, known.get(header.len()..).unwrap_or_default());
         let problem = unique(&known, COL_PROBLEM);
         known.push(problem);
-        let main = main_column(st, &known[header.len()..known.len() - 1]);
         Ok(Plan {
             header: header.len(),
             columns: known,
             main,
-            list_wide,
+            lookups,
+            questions,
+            steps,
+            split,
         })
     }
 
-    /// Go's `newRowAsker`, as far as planning goes: the columns model m's
-    /// answers fill, the problem column last.
-    fn row_asker(
+    /// What answers question q about rows with the columns `known`, and
+    /// the columns its answers fill, the problem column last.
+    fn asker(
         &self,
-        m: &tables::MlModel,
-        header: &[String],
-        matches: &[(String, String)],
-    ) -> Result<Vec<String>, Stop> {
-        let t = models::scorable(models::lookup(&m.architecture, &self.customs))
-            .map_err(|e| fail(format!("{} can't answer table rows: {e}.", m.name)))?;
-        let mut used = header.iter().any(|h| models::reads(m, h));
-        for (col, from) in matches {
-            if !from.is_empty() && header.contains(from) && models::reads(m, col) {
-                used = true;
-            }
+        q: &Question,
+        known: &[String],
+        depth: usize,
+        path: &[String],
+    ) -> Result<(Asker, Vec<String>), Stop> {
+        if !q.solution_id.is_empty() {
+            return self.solution_asker(q, known, depth, path);
         }
-        if !used {
+        if !q.forecast_id.is_empty() {
+            let Some(ready) = self.ready.get(&q.forecast_id) else {
+                return Err(Stop::Need(Want::Ready(q.forecast_id.clone())));
+            };
+            let a = match ready {
+                Ok(f) => f.asker(&q.label, known, &q.matches).map_err(fail)?,
+                Err(why) => return Err(fail(format!("{}: {why}", q.label))),
+            };
+            let added = a.added.clone();
+            return Ok((Asker::Forecast(a), added));
+        }
+        let Some(m) = self.model(&q.model_id)? else {
             return Err(fail(format!(
-                "None of the columns is one {} reads. It reads {}.",
-                m.name,
-                model_columns(m, 8).join(", ")
+                "The model for {} was deleted. Pick another one.",
+                go_quote(&q.label)
             )));
-        }
-        if t.answers == DETAILS {
-            return Err(Stop::Pass(
-                "A details model's extractor is read from its weights by the Go server.".into(),
-            ));
-        }
-        let mut added = answer_columns(t, m);
-        added.push(COL_PROBLEM.to_owned());
-        Ok(added)
+        };
+        let a = RowAsker::new(&m.row.name, m.ready.as_ref(), known, &q.matches)
+            .map_err(|e| fail(format!("{}: {e}", q.label)))?;
+        let added = a.added.clone();
+        Ok((Asker::Model(a), added))
     }
 
-    /// Go's `solutionAsker`, as far as planning goes: the columns another
-    /// solution's answers fill, its main answer first, the problem column
-    /// last.
+    /// Another solution's answers, its main answer first.
     fn solution_asker(
         &self,
         q: &Question,
         known: &[String],
         depth: usize,
         path: &[String],
-    ) -> Result<Vec<String>, Stop> {
+    ) -> Result<(Asker, Vec<String>), Stop> {
         let Some(sub) = self.solution(&q.solution_id)? else {
             return Err(fail(format!(
                 "The solution for {} was deleted. Pick another one.",
@@ -798,8 +708,10 @@ impl Source {
         let mut header = known.to_vec();
         for (want, from) in &q.matches {
             if let Some(i) = known.iter().position(|k| k == from) {
-                if !want.is_empty() && !known.contains(want) {
-                    header[i] = want.clone();
+                if let Some(h) = header.get_mut(i).filter(|_| !want.is_empty()) {
+                    if !known.contains(want) {
+                        h.clone_from(want);
+                    }
                 }
             }
         }
@@ -811,26 +723,24 @@ impl Source {
                 Stop::Failure(f) => fail(format!("{} (in {}): {f}", q.label, sub.name)),
                 other => other,
             })?;
-        if sp.list_wide {
+        if sp.list_wide() {
             return Err(fail(format!("{}: {} compares rows with its whole list, so it can't answer one row at a time. Ask its models directly, or move that step into this solution.", q.label, sub.name)));
         }
-        let added = &sp.columns[header.len()..sp.columns.len() - 1];
-        let mut names: Vec<String> = added.iter().filter(|c| **c == sp.main).cloned().collect();
-        names.truncate(1);
-        let mut first_main = true;
-        for c in added {
-            if *c == sp.main && first_main && !names.is_empty() {
-                first_main = false;
-                continue;
-            }
-            names.push(c.clone());
-        }
+        let last = sp.columns.len().saturating_sub(1);
+        let added = sp.columns.get(header.len()..last).unwrap_or_default();
+        let main = added.iter().position(|c| *c == sp.main);
+        let rest = (0..added.len()).filter(|i| Some(*i) != main);
+        let order: Vec<usize> = main.into_iter().chain(rest).collect();
+        let mut names: Vec<String> = order
+            .iter()
+            .filter_map(|i| added.get(*i).cloned())
+            .collect();
         names.push(COL_PROBLEM.to_owned());
-        Ok(names)
+        Ok((Asker::Solution(Box::new(Nested { plan: sp, order })), names))
     }
 
-    /// Go's `needs`: the list columns steps read, in the order first read,
-    /// mapped through each question's matches.
+    /// The list columns steps read, in the order first read, mapped through
+    /// each question's matches.
     pub fn needs(&self, st: &Steps, depth: usize) -> Result<Vec<String>, Stop> {
         let mut out: Vec<String> = Vec::new();
         let mut made: Vec<String> = Vec::new();
@@ -883,7 +793,7 @@ impl Source {
                     add(&mut out, &made, q.or_match(&c));
                 }
             } else if let Some(m) = self.model(&q.model_id)? {
-                for c in models::columns(m) {
+                for c in models::columns(&m.row) {
                     add(&mut out, &made, q.or_match(&c));
                 }
             }
@@ -904,8 +814,8 @@ impl Source {
         Ok(out)
     }
 
-    /// Go's `asks`: whether steps ask solution id, directly or deeper.
-    fn asks(&self, st: &Steps, id: &str, depth: usize) -> Result<bool, Stop> {
+    /// Whether steps ask solution id, directly or deeper.
+    pub fn asks(&self, st: &Steps, id: &str, depth: usize) -> Result<bool, Stop> {
         if depth > MAX_DEPTH + 1 {
             return Ok(false);
         }
@@ -925,8 +835,8 @@ impl Source {
         Ok(false)
     }
 
-    /// Go's `solutionAdds`: the columns solution sol adds as a question,
-    /// after its main answer; none when it can't be planned.
+    /// The columns solution sol adds as a question, after its main answer;
+    /// none when it can't be planned.
     fn solution_adds(&self, sol: &Sol) -> Result<Vec<String>, Stop> {
         let needs = self.needs(&sol.steps, 1)?;
         let sp = match self.plan(&needs, &sol.steps, 2, std::slice::from_ref(&sol.id)) {
@@ -941,8 +851,8 @@ impl Source {
             .collect())
     }
 
-    /// Go's `fitOfSolution`: how solution sol fits a list with header, as
-    /// a question of solution parent ("" for a new one).
+    /// How solution sol fits a list with header, as a question of solution
+    /// parent ("" for a new one).
     pub fn fit_of_solution(
         &self,
         sol: &Sol,
@@ -972,7 +882,6 @@ impl Source {
     }
 }
 
-/// Go's `fitOfColumns`.
 fn fit_of_columns(f: &mut pb::ModelFit, reads: Vec<String>, header: &[String]) {
     for n in &reads {
         if header.contains(n) {
@@ -985,8 +894,8 @@ fn fit_of_columns(f: &mut pb::ModelFit, reads: Vec<String>, header: &[String]) {
     f.reads = reads;
 }
 
-/// Go's `fitOf`: how model m fits a list with header.
-pub fn fit_of(m: &tables::MlModel, header: &[String], customs: &[Trait]) -> pb::ModelFit {
+/// How model m fits a list with header.
+pub fn fit_of(m: &tables::MlModel, header: &[String], customs: &[Architecture]) -> pb::ModelFit {
     let mut f = pb::ModelFit {
         kind: "model".into(),
         model_id: m.id.clone(),
@@ -1018,7 +927,7 @@ pub fn fit_of(m: &tables::MlModel, header: &[String], customs: &[Trait]) -> pb::
     f
 }
 
-/// Go's `fitOfForecast`: how order forecast fc, settled, fits a list.
+/// How order forecast fc, settled, fits a list.
 pub fn fit_of_forecast(fc: &tables::VisitForecast, header: &[String]) -> pb::ModelFit {
     let single = !fc.question.is_empty();
     let mut f = pb::ModelFit {
@@ -1053,15 +962,17 @@ pub fn fit_of_forecast(fc: &tables::VisitForecast, header: &[String]) -> pb::Mod
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::asking::Ready;
+    use crate::solutions::lists::List;
     use serde_json::json;
 
     fn cols(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    fn model(id: &str, arch: &str, features: &[&str], labels: &[&str]) -> tables::MlModel {
+    fn model(id: &str, arch: &str, features: &[&str], labels: &[&str]) -> Option<Rc<Shelved>> {
         let now = chrono::Utc::now();
-        tables::MlModel {
+        let row = tables::MlModel {
             id: id.into(),
             name: format!("model {id}"),
             description: String::new(),
@@ -1096,7 +1007,10 @@ mod tests {
             cutoff_percent: 0,
             review_below: 0,
             retrain_on_alert: false,
-        }
+        };
+        let kind = mimir_arch::lookup(arch).unwrap();
+        let ready = Some(Rc::new(Ready::live("", &row, kind)));
+        Some(Rc::new(Shelved { row, ready }))
     }
 
     fn sol(id: &str, steps: Value) -> Rc<Sol> {
@@ -1108,11 +1022,11 @@ mod tests {
     }
 
     #[test]
-    fn plans_as_go_plans() {
+    fn plans() {
         let mut src = Source::default();
         src.models.insert(
             "m".into(),
-            Some(model("m", "table-forest", &["age", "plan"], &["no", "yes"])),
+            model("m", "table-forest", &["age", "plan"], &["no", "yes"]),
         );
         let inner = sol(
             "s1",
@@ -1138,7 +1052,7 @@ mod tests {
             ])
         );
         assert_eq!(p.main, "Risk");
-        assert!(!p.list_wide);
+        assert!(!p.list_wide());
         let f = src
             .fit_of_solution(&inner, &cols(&["Age", "plan_name"]), "")
             .unwrap();
@@ -1181,25 +1095,25 @@ mod tests {
         src.solutions.insert("s9".into(), None);
         let p = src.plan(&[], &lost.steps, 2, &["s3".into()]);
         assert_eq!(
-            p.unwrap_err(),
+            p.err().unwrap(),
             fail("The solution for \"Q\" was deleted. Pick another one.")
         );
     }
 
     #[test]
-    fn refuses_as_go_refuses() {
+    fn refuses() {
         let mut src = Source::default();
         src.models.insert(
             "m".into(),
-            Some(model("m", "table-forest", &["age"], &["no", "yes"])),
+            model("m", "table-forest", &["age"], &["no", "yes"]),
         );
         src.models.insert("gone".into(), None);
         src.lists.insert(
             "s".into(),
-            Ok(HashMap::from([(
+            Ok(Arc::new(Lists::from([(
                 "people".to_owned(),
-                (cols(&["Name", "City"]), 3),
-            )])),
+                Arc::new(List::read("People", b"Name,City\nA,B\n").unwrap()),
+            )]))),
         );
         let plan = |steps: Value, header: &[&str]| {
             src.plan(&cols(header), &Steps::of(&steps), 2, &["s".into()])

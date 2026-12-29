@@ -5,230 +5,381 @@
 // at the root of this repository.
 
 //! A workbook's files, as Go's archive/zip and excelize's
-//! `ReadZipReader` read them: stored and deflated entries, every one
-//! read whole. What Go would read in a way that depends on how it
-//! buffers (sizes that don't match, ZIP64, encryption, prefixed data)
-//! is left to the Go server.
+//! `ReadZipReader` find them: stored and deflated entries, ZIP64, and a
+//! ZIP that something was put before. A part is unpacked only when it is
+//! read, whole or (the sheet and its texts) in pieces, so what a workbook
+//! takes in memory doesn't grow with what else is packed in it.
 
 use std::collections::HashMap;
+use std::io::Read;
 
-use kinetio_http::compress::{inflate, InflateError};
-
+use super::xml::{Source, XmlErr};
 use super::Bad;
 
 /// Go's `ErrFormat` and the other errors that make excelize's
 /// OpenReader fail, for which Go says the file isn't a workbook.
-fn not_workbook() -> Bad {
-    Bad::Why("it isn't an Excel workbook".into())
+const NOT_WORKBOOK: &str = "it isn't an Excel workbook";
+
+pub fn not_workbook() -> Bad {
+    Bad(NOT_WORKBOOK.into())
 }
 
-fn not_here() -> Bad {
-    Bad::NotHere("This Excel file is read by the Go server.".into())
+/// The largest part held in memory whole.
+const MAX_PART: u64 = 64 << 20;
+/// The most a part read in pieces unpacks to.
+const MAX_STREAM: u64 = 1 << 30;
+/// excelize's `UnzipSizeLimit`: the most a workbook's files may claim to
+/// be, all together.
+const MAX_CLAIMED: u64 = 1000 << 24;
+/// How much is unpacked at a time.
+const PIECE: usize = 64 << 10;
+
+const DIR_LEN: usize = 46;
+const FILE_LEN: usize = 30;
+const LOCATOR_LEN: usize = 20;
+/// What a 32-bit size or place holds when ZIP64's extra field has it.
+const IN_EXTRA: u64 = u32::MAX as u64;
+
+/// The number of `N` bytes at `at`, least first.
+fn number<const N: usize>(b: &[u8], at: usize) -> Option<u64> {
+    let s: &[u8; N] = b.get(at..)?.first_chunk()?;
+    Some(s.iter().rev().fold(0, |n, b| n << 8 | u64::from(*b)))
 }
 
-/// The largest file in a workbook read here (Go reads larger ones).
-const MAX_ENTRY: u64 = 64 << 20;
-/// The most a workbook may hold, unpacked, to be read here.
-const MAX_TOTAL: u64 = 512 << 20;
-/// excelize's `StreamChunkSize`: sheets and shared strings larger than
-/// this Go reads from a temporary file.
-pub const STREAM_CHUNK: u64 = 16 << 20;
-
-fn u16_at(b: &[u8], at: usize) -> Option<u16> {
-    let s = b.get(at..at + 2)?;
-    Some(u16::from_le_bytes([*s.first()?, *s.get(1)?]))
+fn u16_at(b: &[u8], at: usize) -> Option<usize> {
+    number::<2>(b, at).and_then(|n| usize::try_from(n).ok())
 }
 
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    let s = b.get(at..at + 4)?;
-    Some(u32::from_le_bytes([
-        *s.first()?,
-        *s.get(1)?,
-        *s.get(2)?,
-        *s.get(3)?,
-    ]))
+fn signed(b: &[u8], at: usize, sign: &[u8; 4]) -> bool {
+    b.get(at..).is_some_and(|b| b.starts_with(sign))
 }
 
 /// Go's `findSignatureInBlock`.
 fn find_signature(b: &[u8]) -> Option<usize> {
-    let mut i = b.len().checked_sub(22)?;
-    loop {
-        if b.get(i..i + 4) == Some(b"PK\x05\x06") {
-            let n = usize::from(u16_at(b, i + 20)?);
-            if n + 22 + i > b.len() {
-                return None;
-            }
-            return Some(i);
-        }
-        i = i.checked_sub(1)?;
+    let last = b.len().checked_sub(22)?;
+    let at = (0..=last).rev().find(|i| signed(b, *i, b"PK\x05\x06"))?;
+    let comment = u16_at(b, at + 20)?;
+    (comment + 22 + at <= b.len()).then_some(at)
+}
+
+/// Where the central directory is and how many files it says it lists.
+struct Directory {
+    records: u64,
+    size: u64,
+    offset: u64,
+    /// Where the record that says so is.
+    end: usize,
+}
+
+/// Go's `readDirectoryEnd`, but for the place it settles on.
+fn directory(b: &[u8]) -> Option<Directory> {
+    // The last KiB, then the last 65 KiB.
+    let tail = |len: usize| {
+        let from = b.len().saturating_sub(len);
+        find_signature(b.get(from..)?).map(|p| from + p)
+    };
+    let end = tail(1024).or_else(|| tail(65 << 10))?;
+    let d = Directory {
+        records: number::<2>(b, end + 10)?,
+        size: number::<4>(b, end + 12)?,
+        offset: number::<4>(b, end + 16)?,
+        end,
+    };
+    if d.records != 0xffff && d.size != IN_EXTRA && d.offset != IN_EXTRA {
+        return Some(d);
     }
+    // ZIP64's own record, which a locator before this one points to.
+    let Some(locator) = end.checked_sub(LOCATOR_LEN) else {
+        return Some(d);
+    };
+    let there = signed(b, locator, b"PK\x06\x07")
+        && number::<4>(b, locator + 4)? == 0
+        && number::<4>(b, locator + 16)? == 1;
+    if !there {
+        return Some(d);
+    }
+    let end = usize::try_from(number::<8>(b, locator + 8)?).ok()?;
+    if !signed(b, end, b"PK\x06\x06") {
+        return None;
+    }
+    Some(Directory {
+        records: number::<8>(b, end.checked_add(32)?)?,
+        size: number::<8>(b, end.checked_add(40)?)?,
+        offset: number::<8>(b, end.checked_add(48)?)?,
+        end,
+    })
+}
+
+/// How a header of the central directory reads.
+enum Header {
+    File(Entry, String, usize),
+    /// Not a header, or one cut short: the directory ends.
+    End,
+    /// Go's `io.EOF`, which it doesn't take for the end.
+    Nothing,
 }
 
 struct Entry {
-    name: String,
-    flags: u16,
-    method: u16,
-    csize: u64,
-    usize: u64,
+    deflated: bool,
+    /// Go reads only stored and deflated entries.
+    known: bool,
+    packed: u64,
+    size: u64,
     offset: u64,
 }
 
-/// The workbook's files by name, names as excelize keeps them.
-pub fn files(b: &[u8]) -> Result<HashMap<String, Vec<u8>>, Bad> {
-    if b.len() < 8 {
-        return Err(not_workbook());
-    }
-    let size = b.len();
-    // readDirectoryEnd: the last 1 KiB, then the last 65 KiB.
-    let mut end = None;
-    for len in [1024usize, 65 * 1024] {
-        let len = len.min(size);
-        let block = b.get(size - len..).unwrap_or_default();
-        if let Some(p) = find_signature(block) {
-            end = Some(size - len + p);
-            break;
-        }
-        if len == size {
-            break;
-        }
-    }
-    let Some(eocd) = end else {
-        return Err(not_workbook());
+/// Go's `readDirectoryHeader`.
+fn header(b: &[u8], at: usize) -> Header {
+    let Some(b) = b.get(at..).filter(|b| !b.is_empty()) else {
+        return Header::Nothing;
     };
-    let records = u16_at(b, eocd + 10).ok_or_else(not_workbook)?;
-    let dir_size = u32_at(b, eocd + 12).ok_or_else(not_workbook)?;
-    let dir_offset = u32_at(b, eocd + 16).ok_or_else(not_workbook)?;
-    if records == 0xffff || dir_size == u32::MAX || dir_offset == u32::MAX {
-        return Err(not_here());
-    }
-    let base =
-        i64::try_from(eocd).unwrap_or(i64::MAX) - i64::from(dir_size) - i64::from(dir_offset);
-    let o = base + i64::from(dir_offset);
-    if o < 0 || o >= i64::try_from(size).unwrap_or(i64::MAX) {
-        return Err(not_workbook());
-    }
-    if base != 0 {
-        return Err(not_here());
-    }
-
-    // The central directory, header after header until one is bad.
-    let mut entries = Vec::new();
-    let mut at = usize::try_from(dir_offset).map_err(|_| not_here())?;
-    loop {
-        let rest = size.saturating_sub(at);
-        if rest == 0 {
-            // io.ReadFull reading nothing: Go's io.EOF, an error.
-            return Err(not_workbook());
-        }
-        if rest < 46 {
-            break;
-        }
-        if u32_at(b, at) != Some(0x0201_4b50) {
-            break;
-        }
-        let field = |off: usize| u16_at(b, at + off).unwrap_or(0);
-        let word = |off: usize| u32_at(b, at + off).unwrap_or(0);
-        let (flags, method) = (field(8), field(10));
-        let (csize, usize_, name_len, extra_len, comment_len) =
-            (word(20), word(24), field(28), field(30), field(32));
-        let offset = word(42);
-        let var = usize::from(name_len) + usize::from(extra_len) + usize::from(comment_len);
-        let after = size.saturating_sub(at + 46);
-        if var > 0 && after == 0 {
-            return Err(not_workbook());
-        }
-        if after < var {
-            break;
-        }
-        if csize == u32::MAX || usize_ == u32::MAX || offset == u32::MAX {
-            return Err(not_here());
-        }
-        let raw = b
-            .get(at + 46..at + 46 + usize::from(name_len))
-            .unwrap_or_default();
-        let Ok(name) = std::str::from_utf8(raw) else {
-            return Err(not_here());
-        };
-        entries.push(Entry {
-            name: name.to_owned(),
-            flags,
-            method,
-            csize: u64::from(csize),
-            usize: u64::from(usize_),
-            offset: u64::from(offset),
-        });
-        at += 46 + var;
-    }
-    if entries.len() % 65536 != usize::from(records) {
-        return Err(not_workbook());
-    }
-
-    // ReadZipReader: every file read whole, names as excelize keeps them.
-    let mut out = HashMap::new();
-    let mut total = 0u64;
-    for e in entries {
-        total += e.usize;
-        if e.usize > MAX_ENTRY || total > MAX_TOTAL {
-            return Err(not_here());
-        }
-        let mut name = e.name.replace('\\', "/");
-        let lower = name.to_ascii_lowercase();
-        if lower == "[content_types].xml" {
-            name = "[Content_Types].xml".into();
-        } else if lower == "xl/sharedstrings.xml" {
-            name = "xl/sharedStrings.xml".into();
-        }
-        if (name.eq_ignore_ascii_case("xl/sharedStrings.xml")
-            || lower.starts_with("xl/worksheets/sheet"))
-            && e.usize > STREAM_CHUNK
-        {
-            return Err(not_here());
-        }
-        let data = read(b, &e)?;
-        if out.insert(name, data).is_some() {
-            return Err(not_here());
-        }
-    }
-    Ok(out)
+    read_header(b).unwrap_or(Header::End)
 }
 
-/// Go's `readFile` for one entry.
-fn read(b: &[u8], e: &Entry) -> Result<Vec<u8>, Bad> {
-    let at = usize::try_from(e.offset).map_err(|_| not_here())?;
-    if b.len() < at + 30 {
-        return Err(not_workbook());
+fn read_header(b: &[u8]) -> Option<Header> {
+    let fixed = b.get(..DIR_LEN)?;
+    if !fixed.starts_with(b"PK\x01\x02") {
+        return None;
     }
-    if u32_at(b, at) != Some(0x0403_4b50) {
-        return Err(not_workbook());
+    let method = u16_at(b, 10)?;
+    let (name_len, extra_len, comment_len) = (u16_at(b, 28)?, u16_at(b, 30)?, u16_at(b, 32)?);
+    let len = DIR_LEN + name_len + extra_len + comment_len;
+    let var = b.get(DIR_LEN..)?;
+    if len > DIR_LEN && var.is_empty() {
+        return Some(Header::Nothing);
     }
-    let name_len = usize::from(u16_at(b, at + 26).unwrap_or(0));
-    let extra_len = usize::from(u16_at(b, at + 28).unwrap_or(0));
-    if e.name.ends_with('/') {
-        return Ok(Vec::new());
-    }
-    if e.method != 0 && e.method != 8 {
-        return Err(not_workbook());
-    }
-    if e.flags & 1 != 0 {
-        return Err(not_here());
-    }
-    let start = at + 30 + name_len + extra_len;
-    let csize = usize::try_from(e.csize).map_err(|_| not_here())?;
-    let want = usize::try_from(e.usize).map_err(|_| not_here())?;
-    let Some(body) = b.get(start..start + csize) else {
-        return Err(not_here());
+    b.get(..len)?;
+    let mut e = Entry {
+        deflated: method == 8,
+        known: method == 0 || method == 8,
+        packed: number::<4>(b, 20)?,
+        size: number::<4>(b, 24)?,
+        offset: number::<4>(b, 42)?,
     };
-    if e.method == 0 {
-        if csize != want {
-            return Err(not_here());
+    let extra = var.get(name_len..name_len + extra_len)?;
+    zip64(extra, &mut e)?;
+    let name = String::from_utf8_lossy(var.get(..name_len)?).into_owned();
+    Some(Header::File(e, name, len))
+}
+
+/// Takes from the extra field the sizes and place that don't fit in 32
+/// bits; None when they should be there and aren't.
+fn zip64(mut extra: &[u8], e: &mut Entry) -> Option<()> {
+    while let (Some(tag), Some(len)) = (u16_at(extra, 0), u16_at(extra, 2)) {
+        let Some(field) = extra.get(4..4 + len) else {
+            break;
+        };
+        if tag == 1 {
+            let mut at = 0;
+            for v in [&mut e.size, &mut e.packed, &mut e.offset] {
+                if *v == IN_EXTRA {
+                    *v = number::<8>(field, at)?;
+                    at += 8;
+                }
+            }
         }
-        return Ok(body.to_vec());
+        extra = extra.get(4 + len..).unwrap_or_default();
     }
-    let mut out = Vec::with_capacity(want);
-    match inflate(body, &mut out, want) {
-        Ok(_) if out.len() == want => Ok(out),
-        Ok(_) | Err(InflateError::TooLarge) => Err(not_here()),
-        Err(InflateError::Corrupt) => Err(not_workbook()),
+    Some(())
+}
+
+/// A part of the workbook, still packed.
+#[derive(Clone, Copy)]
+struct Part<'a> {
+    packed: &'a [u8],
+    deflated: bool,
+    size: u64,
+}
+
+/// The workbook's files by name, names as excelize keeps them.
+pub struct Zip<'a>(HashMap<String, Part<'a>>);
+
+impl<'a> Zip<'a> {
+    /// Go's `zip.NewReader` and `ReadZipReader`.
+    pub fn open(b: &'a [u8]) -> Result<Zip<'a>, Bad> {
+        read(b).ok_or_else(not_workbook)
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
+    /// How large the part says it is.
+    pub fn size(&self, name: &str) -> u64 {
+        self.0.get(name).map_or(0, |p| p.size)
+    }
+
+    /// The part, whole; one that isn't there is empty.
+    pub fn part(&self, name: &str) -> Result<Vec<u8>, XmlErr> {
+        let Some(part) = self.0.get(name) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        let mut from = Unpack::new(*part, name, MAX_PART)?;
+        while from.step(&mut out)? {}
+        Ok(out)
+    }
+
+    /// The part in pieces.
+    pub fn pieces(&self, name: &str) -> Result<Unpack<'a>, XmlErr> {
+        let part = self.0.get(name).copied().unwrap_or(Part {
+            packed: &[],
+            deflated: false,
+            size: 0,
+        });
+        Unpack::new(part, name, MAX_STREAM)
+    }
+}
+
+fn read(b: &[u8]) -> Option<Zip<'_>> {
+    if b.len() < 8 {
+        return None;
+    }
+    let d = directory(b)?;
+    let whole = i64::try_from(b.len()).ok()?;
+    let (size, offset) = (i64::try_from(d.size).ok()?, i64::try_from(d.offset).ok()?);
+    // What was put before the ZIP moves every place in it.
+    let mut before = i64::try_from(d.end)
+        .ok()?
+        .checked_sub(size)?
+        .checked_sub(offset)?;
+    let start = before.checked_add(offset)?;
+    if start < 0 || start >= whole {
+        return None;
+    }
+    // Some ZIPs say so wrongly: when a header is where it would be with
+    // nothing before, nothing is.
+    if before > 0 && matches!(header(b, usize::try_from(offset).ok()?), Header::File(..)) {
+        before = 0;
+    }
+
+    let mut entries = Vec::new();
+    let mut at = usize::try_from(before.checked_add(offset)?).ok()?;
+    loop {
+        match header(b, at) {
+            Header::File(e, name, len) => {
+                entries.push((e, name));
+                at += len;
+            }
+            Header::End => break,
+            Header::Nothing => return None,
+        }
+    }
+    // Only the last 16 bits of the count are sure to be there.
+    if u64::try_from(entries.len()).ok()? % 65536 != d.records % 65536 {
+        return None;
+    }
+
+    let mut files = HashMap::with_capacity(entries.len());
+    let mut claimed = 0u64;
+    for (e, name) in entries {
+        claimed = claimed.checked_add(e.size)?;
+        if claimed > MAX_CLAIMED {
+            return None;
+        }
+        let part = find(b, &e, &name, before)?;
+        // Of two with one name, the last is kept.
+        files.insert(kept_name(&name), part);
+    }
+    Some(Zip(files))
+}
+
+/// The name excelize keeps a file by.
+fn kept_name(name: &str) -> String {
+    let name = name.replace('\\', "/");
+    match name.to_lowercase().as_str() {
+        "[content_types].xml" => "[Content_Types].xml".into(),
+        "xl/sharedstrings.xml" => "xl/sharedStrings.xml".into(),
+        _ => name,
+    }
+}
+
+/// Go's `File.Open`: where an entry's bytes are.
+fn find<'a>(b: &'a [u8], e: &Entry, name: &str, before: i64) -> Option<Part<'a>> {
+    let at = i64::try_from(e.offset).ok()?.checked_add(before)?;
+    let local = b.get(usize::try_from(at).ok()?..)?;
+    let fixed = local.get(..FILE_LEN)?;
+    if !fixed.starts_with(b"PK\x03\x04") {
+        return None;
+    }
+    let skip = FILE_LEN + u16_at(fixed, 26)? + u16_at(fixed, 28)?;
+    if name.ends_with('/') {
+        return Some(Part {
+            packed: &[],
+            deflated: false,
+            size: 0,
+        });
+    }
+    if !e.known {
+        return None;
+    }
+    let rest = local.get(skip..).unwrap_or_default();
+    let len = usize::try_from(e.packed).unwrap_or(usize::MAX);
+    Some(Part {
+        packed: rest.get(..len).unwrap_or(rest),
+        deflated: e.deflated,
+        size: e.size,
+    })
+}
+
+/// A part being unpacked. It must give as many bytes as it says it holds;
+/// Go reads part of one that doesn't, and then finds its XML broken.
+pub struct Unpack<'a> {
+    from: Packed<'a>,
+    left: u64,
+}
+
+enum Packed<'a> {
+    Stored(&'a [u8]),
+    Deflated(flate2::bufread::DeflateDecoder<&'a [u8]>),
+}
+
+impl<'a> Unpack<'a> {
+    fn new(part: Part<'a>, name: &str, max: u64) -> Result<Unpack<'a>, XmlErr> {
+        if part.size > max {
+            return Err(XmlErr::Refused(format!(
+                "{name} in it is bigger than {} MB",
+                max >> 20
+            )));
+        }
+        Ok(Unpack {
+            from: if part.deflated {
+                Packed::Deflated(flate2::bufread::DeflateDecoder::new(part.packed))
+            } else {
+                Packed::Stored(part.packed)
+            },
+            left: part.size,
+        })
+    }
+
+    /// Adds the next piece to `out`; false at the end.
+    fn step(&mut self, out: &mut Vec<u8>) -> Result<bool, XmlErr> {
+        let broken = || XmlErr::Refused(NOT_WORKBOOK.into());
+        let got = match &mut self.from {
+            Packed::Stored(rest) => {
+                let (piece, after) = rest.split_at(rest.len().min(PIECE));
+                out.extend_from_slice(piece);
+                *rest = after;
+                piece.len()
+            }
+            Packed::Deflated(from) => {
+                let limit = u64::try_from(PIECE).unwrap_or(u64::MAX);
+                let mut piece = from.by_ref().take(limit);
+                piece.read_to_end(out).map_err(|_| broken())?
+            }
+        };
+        let n = u64::try_from(got).unwrap_or(u64::MAX);
+        self.left = self.left.checked_sub(n).ok_or_else(broken)?;
+        if got == 0 && self.left > 0 {
+            return Err(broken());
+        }
+        Ok(got > 0)
+    }
+}
+
+impl Source for Unpack<'_> {
+    fn next(&mut self, out: &mut Vec<u8>) -> Result<(), XmlErr> {
+        self.step(out).map(|_| ())
     }
 }
 
@@ -276,24 +427,61 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn reads_files_as_go_reads_them() {
+    fn reads_files() {
         let z = stored(&[
             ("[content_types].XML", b"ct"),
             ("xl\\SharedStrings.xml", b"ss"),
             ("a/", b""),
+            ("x.xml", b"1"),
+            ("x.xml", b"2"),
         ]);
-        let f = files(&z).unwrap();
-        assert_eq!(f["[Content_Types].xml"], b"ct");
-        assert_eq!(f["xl/sharedStrings.xml"], b"ss");
-        assert_eq!(f["a/"], b"");
+        let part = |b: &[u8], name: &str| Zip::open(b).unwrap().part(name).unwrap();
+        assert_eq!(part(&z, "[Content_Types].xml"), b"ct");
+        assert_eq!(part(&z, "xl/sharedStrings.xml"), b"ss");
+        assert_eq!(part(&z, "a/"), b"");
+        assert_eq!(part(&z, "x.xml"), b"2");
+        let bad = |b: &[u8]| Zip::open(b).err();
+        assert_eq!(bad(b"PK\x03\x04 not a zip at all"), Some(not_workbook()));
+        assert_eq!(bad(&z[..z.len() - 3]), Some(not_workbook()));
+
+        // Something before the ZIP, with its places as they were.
+        let mut moved = b"#!/bin/sh\n".to_vec();
+        moved.extend_from_slice(&z);
+        assert_eq!(part(&moved, "x.xml"), b"2");
+    }
+
+    /// A part whose size isn't what the directory says, and one that is
+    /// too big, are refused when they are read.
+    #[test]
+    fn refuses_parts_that_are_not_what_they_say() {
+        let z = stored(&[("x.xml", b"12345")]);
+        let dir = z.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        let sized = |size: u32| {
+            let mut z = z.clone();
+            z[dir + 24..dir + 28].copy_from_slice(&size.to_le_bytes());
+            Zip::open(&z).unwrap().part("x.xml").unwrap_err()
+        };
+        for size in [4, 6] {
+            assert_eq!(sized(size), XmlErr::Refused(NOT_WORKBOOK.into()));
+        }
         assert_eq!(
-            files(b"PK\x03\x04 not a zip at all").unwrap_err(),
-            not_workbook()
+            sized(100 << 20).to_string(),
+            "x.xml in it is bigger than 64 MB"
         );
-        let mut cut = z.clone();
-        cut.truncate(z.len() - 3);
-        assert_eq!(files(&cut).unwrap_err(), not_workbook());
-        let dup = stored(&[("x.xml", b"1"), ("x.xml", b"2")]);
-        assert!(matches!(files(&dup), Err(Bad::NotHere(_))));
+    }
+
+    #[test]
+    fn reads_the_sizes_zip64_keeps_apart() {
+        let mut z = stored(&[("x.xml", b"12345")]);
+        let dir = z.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        z[dir + 24..dir + 28].copy_from_slice(&[0xff; 4]);
+        z[dir + 30..dir + 32].copy_from_slice(&12u16.to_le_bytes());
+        let extra = [1, 0, 8, 0, 5, 0, 0, 0, 0, 0, 0, 0];
+        let at = dir + 46 + 5;
+        z.splice(at..at, extra);
+        let end = z.len() - 22;
+        let size = u32::from_le_bytes(z[end + 12..end + 16].try_into().unwrap()) + 12;
+        z[end + 12..end + 16].copy_from_slice(&size.to_le_bytes());
+        assert_eq!(Zip::open(&z).unwrap().part("x.xml").unwrap(), b"12345");
     }
 }

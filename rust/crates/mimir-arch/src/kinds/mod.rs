@@ -6,12 +6,41 @@
 
 //! How each kind of model is taught and opened, a file for each family.
 
+pub mod advice;
+mod alike;
 pub mod auto;
+mod cells;
+mod chain;
+mod daysoff;
+pub mod decide;
+pub mod details;
+mod discount;
+pub mod duplicates;
+mod few;
+pub mod find;
 pub mod fitted;
+pub mod forecast;
 pub mod groups;
+pub mod labels;
+pub mod maprows;
+pub mod nearby;
 pub mod network;
+pub mod order;
+pub mod outline;
+pub mod plan;
+mod range;
+pub mod rating;
+pub mod recommend;
+mod rows;
+pub mod scenes;
+mod steps;
 pub mod straight;
+pub mod survival;
+pub mod together;
+pub mod topics;
 pub mod trees;
+pub mod unusual;
+mod uplift;
 
 use crate::learner::Learner;
 
@@ -31,6 +60,29 @@ pub fn learner(name: &str) -> Option<&'static Learner> {
         "find-groups" => &groups::GROUPS,
         "odd-one" => &groups::ODD_ONE,
         "odd-one-local" => &groups::ODD_LOCAL,
+        "look-alike" => &alike::LOOK_ALIKE,
+        "multi-label" => &labels::MULTI_LABEL,
+        "several-numbers" => &labels::SEVERAL_NUMBERS,
+        "discount-response" => &discount::DISCOUNT_RESPONSE,
+        "number-range" => &range::NUMBER_RANGE,
+        "find-duplicates" => &duplicates::FIND_DUPLICATES,
+        "time-to-event" => &survival::TIME_TO_EVENT,
+        "who-to-target" => &uplift::WHO_TO_TARGET,
+        "rating-scale" => &rating::RATING_SCALE,
+        "few-answers" => &few::FEW_ANSWERS,
+        "best-action" => &decide::BEST_ACTION,
+        "put-in-order" => &order::PUT_IN_ORDER,
+        "forecast" => &forecast::FORECASTER,
+        "unusual-days" => &unusual::UNUSUAL_DAYS,
+        "goes-together" => &together::TOGETHER,
+        "text-topics" => &topics::TOPICS,
+        "map-rows" => &maprows::MAP_ROWS,
+        "pull-details" => &details::DETAILS,
+        "plan-ahead" => &plan::PLANNER,
+        "recommend" => &recommend::RECOMMENDER,
+        "recommend-nearby" => &nearby::NEARBY,
+        "find-things" => &find::FINDER,
+        "outline-things" => &outline::OUTLINER,
         _ => return None,
     })
 }

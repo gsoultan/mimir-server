@@ -13,6 +13,8 @@
 use std::io;
 use std::path::Path;
 
+use mimir_os::cpus;
+
 /// The most bytes worked through on the core itself: a fraction of a
 /// millisecond, about what handing the work over and back costs others.
 pub const SMALL: usize = 64 << 10;
@@ -39,7 +41,7 @@ pub async fn start(path: impl AsRef<Path>, most: usize) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Go's `ReadDataset`: a table's CSV, else a photo ZIP.
+/// A table's CSV, else a photo ZIP.
 pub async fn dataset(data: &str, id: &str) -> io::Result<Vec<u8>> {
     let dir = Path::new(data).join("datasets");
     match read(dir.join(format!("{id}.csv"))).await {
@@ -60,7 +62,7 @@ pub async fn work<T: Send + 'static>(size: usize, work: impl FnOnce() -> T + Sen
 /// Does `work` on another thread, such as writing a file to the disk for
 /// good.
 pub async fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    kinetio::spawn_blocking(work).await
+    cpus::aside(work).await
 }
 
 #[cfg(test)]

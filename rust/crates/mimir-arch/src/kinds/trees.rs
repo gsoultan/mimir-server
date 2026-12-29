@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Trees: boosted ones and forests (Go's internal/arch/learners.go).
+//! Trees: boosted ones and forests.
 
 use ferrostat::ml::{
     Category, FittedGradientBoostingClassifier, FittedGradientBoostingRegressor,
@@ -17,7 +17,7 @@ use mimir_data::schema::{Column, CATEGORY};
 use super::auto::blended;
 use super::fitted::{keep, table, Seen};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Data, How, Inputs, Learner, Made, Task, Watch, HOLD_BACK};
+use crate::learner::{go_on, tended, Data, How, Inputs, Learner, Made, Task, Watch, HOLD_BACK};
 use crate::rules;
 use crate::tensors::Tensors;
 
@@ -75,10 +75,14 @@ pub(super) struct Settings {
     pub cols: f64,
     /// Part the rows held back by.
     pub seed: u64,
+    /// The most trees, and how many may go by without the held-back rows
+    /// improving.
+    pub trees: usize,
+    pub patience: usize,
 }
 
 /// This server's own way of boosting.
-const OURS: Settings = Settings {
+pub(super) const OURS: Settings = Settings {
     rate: 0.05,
     depth: 6,
     leaf: 5.0,
@@ -86,6 +90,17 @@ const OURS: Settings = Settings {
     rows: 1.0,
     cols: 1.0,
     seed: 7,
+    trees: MOST_TREES,
+    patience: PATIENCE,
+};
+
+/// Shallow trees, for outcomes as noisy as whether a deal closes: deep ones
+/// learn the noise first.
+pub(super) const SHALLOW: Settings = Settings {
+    leaf: 20.0,
+    depth: 4,
+    patience: 200,
+    ..OURS
 };
 
 /// XGBoost's.
@@ -107,19 +122,15 @@ struct Boost {
 }
 
 impl Boost {
-    fn new(d: &Data, task: Task, of: &Inputs<'_>, mut settings: Settings) -> Result<Boost> {
-        let mut rows = d.rows();
-        if of.group.is_some() {
-            rows *= of.parts.max(1); // those of every worker of the group
-        }
-        // Some rows are held back to stop once more trees no longer help
-        // them. In a group each worker holds back some of its own.
-        let (train, held) = if rows >= 50 {
-            let (train, held) = d.split(HOLD_BACK, settings.seed);
-            (train, Some(held))
-        } else {
-            (d.clone(), None)
-        };
+    /// Learns from train and watches held, when there is one, to know when
+    /// more trees stop helping. rows is how many there are in all.
+    fn new(
+        (train, held): (Data, Option<Data>),
+        rows: usize,
+        task: Task,
+        of: &Inputs<'_>,
+        mut settings: Settings,
+    ) -> Result<Boost> {
         if settings.leaf > 0.0 && rows > ALL_ROWS {
             settings.rows = settings.rows.min(0.5);
         }
@@ -134,8 +145,8 @@ impl Boost {
         Ok(Boost {
             settings,
             weight,
-            ways: rules::ways(&of.rules, of.columns, d.features, task.classes())?,
-            categories: categories(of.columns, d.features),
+            ways: rules::ways(&of.rules, of.columns, train.features, task.classes())?,
+            categories: categories(of.columns, train.features),
             train,
             held,
         })
@@ -158,7 +169,7 @@ macro_rules! set_up {
             m = m.monotone(&$b.ways);
         }
         if $b.held.is_some() {
-            m = m.early_stopping(PATIENCE);
+            m = m.early_stopping(s.patience);
         }
         m
     }};
@@ -190,16 +201,60 @@ pub(super) fn boosted(
     w: &dyn Watch,
     s: Settings,
 ) -> Result<Made> {
+    boosted_on(d, task, of, w, s, Loss::SquaredError)
+}
+
+/// The same, for a number whose errors are weighed by loss.
+pub(super) fn boosted_on(
+    d: &Data,
+    task: Task,
+    of: &Inputs<'_>,
+    w: &dyn Watch,
+    s: Settings,
+    loss: Loss,
+) -> Result<Made> {
+    let mut rows = d.rows();
+    if of.group.is_some() {
+        rows *= of.parts.max(1); // those of every worker of the group
+    }
+    // Some rows are held back to stop once more trees no longer help
+    // them. In a group each worker holds back some of its own.
+    let parts = if rows >= 50 {
+        let (train, held) = d.split(HOLD_BACK, s.seed);
+        (train, Some(held))
+    } else {
+        (d.clone(), None)
+    };
+    grown(Boost::new(parts, rows, task, of, s)?, task, of, w, loss)
+}
+
+/// Boosted trees that learn from all of train, and stop once more of them
+/// no longer help held; all of them are kept when there is none.
+pub(super) fn boosted_beside(
+    train: Data,
+    held: Option<Data>,
+    task: Task,
+    of: &Inputs<'_>,
+    w: &dyn Watch,
+    s: Settings,
+) -> Result<Made> {
+    let rows = train.rows();
+    let b = Boost::new((train, held), rows, task, of, s)?;
+    grown(b, task, of, w, Loss::SquaredError)
+}
+
+/// Grows the trees as b says.
+fn grown(b: Boost, task: Task, of: &Inputs<'_>, w: &dyn Watch, loss: Loss) -> Result<Made> {
     go_on(w)?;
-    let b = Boost::new(d, task, of, s)?;
     let made = match task {
         Task::Regression => {
-            let m = set_up!(GradientBoostingRegressor::new(MOST_TREES), b);
-            keep(&fit!(m, b, of, values))
+            let m = set_up!(GradientBoostingRegressor::new(b.settings.trees), b).loss(loss);
+            tended(w, || keep(&fit!(m, b, of, values)))
         }
         Task::Classification(k) => {
-            let m = set_up!(GradientBoostingClassifier::new(MOST_TREES), b).n_classes(k.max(2));
-            keep(&fit!(m, b, of, labels))
+            let m =
+                set_up!(GradientBoostingClassifier::new(b.settings.trees), b).n_classes(k.max(2));
+            tended(w, || keep(&fit!(m, b, of, labels)))
         }
     }?;
     go_on(w)?;
@@ -237,13 +292,7 @@ fn counts(d: &Data, _: Task, of: &Inputs<'_>, w: &dyn Watch) -> Result<Made> {
     } else {
         Loss::Tweedie(COUNT_POWER)
     };
-    go_on(w)?;
-    let b = Boost::new(d, Task::Regression, of, OURS)?;
-    let m = set_up!(GradientBoostingRegressor::new(MOST_TREES), b).loss(loss);
-    let made = keep(&fit!(m, b, of, values))?;
-    go_on(w)?;
-    w.progress(1, 1);
-    Ok(made)
+    boosted_on(d, Task::Regression, of, w, OURS, loss)
 }
 
 /// The fewest rows a leaf of a forest's tree may hold: 2, until there are
@@ -273,7 +322,7 @@ pub(super) fn forested(
     let cats = categories(of.columns, d.features);
     let mut rng = Rng::seed_from_u64(1);
     let x = d.matrix()?;
-    let made = match task {
+    let made = tended(w, || match task {
         Task::Regression => keep(
             &RandomForestRegressor::new(trees)
                 .min_samples_leaf(leaf)
@@ -289,7 +338,7 @@ pub(super) fn forested(
                     .fit(&x, &seen.labels, &mut rng)?,
             )?)
         }
-    }?;
+    })?;
     go_on(w)?;
     w.progress(1, 1);
     Ok(made)
@@ -301,7 +350,7 @@ pub(super) fn restored<M: Restore>(parts: &[Tensors]) -> Option<Vec<M>> {
         .iter()
         .map(|t| {
             let file = t.write().ok()?;
-            let map = ferrostat::map::Map::from_bytes(&file).ok()?;
+            let map = ferrostat::map::Map::keep(file);
             M::restore(&ferrostat::model::Model::from_map(map).ok()?).ok()
         })
         .collect()

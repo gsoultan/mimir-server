@@ -1,6 +1,6 @@
 import { Badge, Card, Group, Text, ThemeIcon } from "@mantine/core";
 import {
-  IconArrowRight, IconBooks, IconBrandGolang, IconCategory, IconChartDots3, IconChartLine, IconFileUpload, IconHeartHandshake, IconListNumbers,
+  IconArrowRight, IconBooks, IconBrandRust, IconCategory, IconChartDots3, IconChartLine, IconFileUpload, IconHeartHandshake, IconListNumbers,
   IconMessageChatbot, IconRoute, IconScan, IconTable, IconToggleRight, IconTargetArrow, IconZoomExclamation, IconUserDollar, IconActivity, IconAdjustmentsHorizontal, IconSortDescending, IconMap2, IconMessages, IconTextScan2, IconPolygon, type Icon,
 } from "@tabler/icons-react";
 import type { ReactNode } from "react";
@@ -61,7 +61,7 @@ export const ways: { id: WayId; icon: Icon; title: string; hint: string; who: st
   { id: "template", icon: IconBooks, title: t("Start from a template"), hint: t("A ready problem with example data. Bring a file shaped like it."), who: t("Easiest · no code") },
   { id: "data", icon: IconTable, title: t("Start from your own data"), hint: t("Upload a table, text or photos and say which column is the answer."), who: t("No code · you choose") },
   { id: "file", icon: IconFileUpload, title: t("Bring a trained model"), hint: t("A Mimir Model, ONNX or GGUF file, or a Hugging Face Whisper or CLIP folder, trained somewhere else."), who: t("Already trained") },
-  { id: "code", icon: IconBrandGolang, title: t("Write your own model"), hint: t("Go code on a worker, for anything the others can't do."), who: t("For developers") },
+  { id: "code", icon: IconBrandRust, title: t("Write your own model"), hint: t("Rust code on a worker, for anything the others can't do."), who: t("For developers") },
 ];
 
 export function WayCard({ icon: Icon, title, hint, who }: { icon: Icon; title: string; hint: string; who: string }) {

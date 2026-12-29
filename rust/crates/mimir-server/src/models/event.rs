@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The `model.*` webhook events, written as Go's encoding/json writes the
-//! maps internal/api builds (keys sorted, HTML-safe strings, numbers and
-//! booleans as they are), and queued for the Go server's dispatcher.
+//! The `model.*` webhook events.
 
+use crate::log;
 use chrono::{DateTime, SecondsFormat, Utc};
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -21,7 +20,9 @@ use crate::webhooks::{new_event_id, store as hooks};
 pub enum Json {
     Str(String),
     Int(i64),
+    Float(f64),
     Bool(bool),
+    Array(Vec<Json>),
     /// Keys in the order written.
     Object(Vec<(String, Json)>),
 }
@@ -41,7 +42,18 @@ impl Json {
         match self {
             Json::Str(s) => quote(s, out),
             Json::Int(n) => out.push_str(&n.to_string()),
+            Json::Float(f) => out.push_str(&float(*f)),
             Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Json::Array(items) => {
+                out.push('[');
+                for (i, v) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    v.write(out);
+                }
+                out.push(']');
+            }
             Json::Object(fields) => {
                 out.push('{');
                 for (i, (k, v)) in fields.iter().enumerate() {
@@ -55,6 +67,19 @@ impl Json {
                 out.push('}');
             }
         }
+    }
+}
+
+/// A number as Go's encoding/json writes it.
+fn float(f: f64) -> String {
+    let size = f.abs();
+    if size == 0.0 || (1e-6..1e21).contains(&size) {
+        return f.to_string();
+    }
+    let s = format!("{f:e}");
+    match s.split_once('e') {
+        Some((digits, exp)) if !exp.starts_with('-') => format!("{digits}e+{exp}"),
+        _ => s,
     }
 }
 
@@ -80,7 +105,6 @@ fn quote(s: &str, out: &mut String) {
     out.push('"');
 }
 
-/// Go's `webhook.Payload`.
 pub fn payload(event_id: &str, event_type: &str, at: DateTime<Utc>, data: &Json) -> String {
     let mut out = String::new();
     Json::Object(vec![
@@ -96,8 +120,13 @@ pub fn payload(event_id: &str, event_type: &str, at: DateTime<Utc>, data: &Json)
     out
 }
 
-/// Go's `modelEvent`: the data of a `model.*` event.
+/// The data of a `model.*` event.
 pub fn model_event(m: &tables::MlModel, p: &Principal) -> Vec<(&'static str, Json)> {
+    model_event_by(m, actor(p))
+}
+
+/// The same for a model `actor` made, "" when no one did.
+pub fn model_event_by(m: &tables::MlModel, actor: String) -> Vec<(&'static str, Json)> {
     vec![
         (
             "model",
@@ -108,23 +137,27 @@ pub fn model_event(m: &tables::MlModel, p: &Principal) -> Vec<(&'static str, Jso
                 ("size_bytes", Json::Int(m.size_bytes)),
             ]),
         ),
-        ("actor", Json::Str(actor(p))),
+        ("actor", Json::Str(actor)),
     ]
 }
 
-/// Go's `emit`: tells the caller's team's webhooks, never failing the
-/// call, since the change already happened.
+/// Tells the caller's team's webhooks, never failing the call, since the
+/// change already happened.
 pub async fn emit(db: &AsyncPgDb, p: &Principal, event_type: &str, data: Vec<(&str, Json)>) {
-    let team = p.team();
+    emit_in(db, p.team(), event_type, data).await;
+}
+
+/// Tells a team's webhooks, for work no one is there for.
+pub async fn emit_in(db: &AsyncPgDb, team: &str, event_type: &str, data: Vec<(&str, Json)>) {
     if team.is_empty() {
         return;
     }
     let id = new_event_id();
     let body = payload(&id, event_type, Utc::now(), &Json::map(data));
     if let Err(e) = hooks::enqueue(db, team, &id, event_type, &body).await {
-        eprintln!(
-            "mimir-server-rs: webhook enqueue {event_type}: {:?}",
-            e.message
+        log::error(
+            "webhook enqueue",
+            &[("event", event_type.into()), ("error", (&e.message).into())],
         );
     }
 }
@@ -135,7 +168,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn events_as_go_writes_them() {
+    fn numbers() {
+        for (f, want) in [
+            (0.75, "0.75"),
+            (0.0, "0"),
+            (1e20, "100000000000000000000"),
+            (1e21, "1e+21"),
+            (2.5e-7, "2.5e-7"),
+            (-3.0, "-3"),
+        ] {
+            assert_eq!(float(f), want);
+        }
+    }
+
+    #[test]
+    fn events() {
         let at = DateTime::parse_from_rfc3339("2026-01-02T03:04:05.678Z")
             .unwrap()
             .with_timezone(&Utc);

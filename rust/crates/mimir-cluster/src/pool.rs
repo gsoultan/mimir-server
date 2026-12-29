@@ -1,0 +1,927 @@
+// Copyright (c) 2026 Gembit Soultan Shirazi
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0 OR LicenseRef-Commercial
+//
+// This file is part of mimir-server. See the LICENSE and LICENSING.md files
+// at the root of this repository.
+
+//! The connected workers and who gets which work. One [`Pool`] is shared by
+//! every core. What it knows sits behind one mutex, held only to look and to
+//! count, never while waiting or while a message is made.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+use kinetio::sync::mpsc::{self, Receiver, Sender, TrySendError};
+use mimir_api::mimir::v1 as pb;
+use pb::link_request::Body as Reply;
+use pb::link_response::Body as Order;
+
+use crate::error::Error;
+use crate::event::{lock, Bell, Stop, Why};
+
+/// How long a link may stay silent before its worker is taken for dead:
+/// three missed heartbeats.
+pub const DEFAULT_IDLE: Duration = Duration::from_secs(45);
+
+/// How many messages wait for a link's writer before callers wait too.
+pub(crate) const ORDERS: usize = 16;
+
+/// How many of a task's replies wait for its caller before the link does.
+const REPLIES: usize = 16;
+
+/// Memory pressure as a worker reports it in its stats.
+const PRESSURE_HIGH: i32 = 1;
+const PRESSURE_CRITICAL: i32 = 2;
+
+/// How often a worker's stats are kept for its charts.
+const SAMPLE_EVERY: Duration = Duration::from_secs(60);
+
+/// How long the pool waits for things.
+#[derive(Debug, Clone, Copy)]
+pub struct Options {
+    /// How long a link may go without a message before it is dropped.
+    pub idle: Duration,
+    /// How long a read waits for one of its workers to connect.
+    pub read_wait: Duration,
+    /// How long one worker may take over a read.
+    pub read_limit: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            idle: DEFAULT_IDLE,
+            read_wait: crate::read::READ_WAIT,
+            read_limit: crate::read::READ_LIMIT,
+        }
+    }
+}
+
+/// What the pool has to know of a registered worker.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Worker {
+    pub id: String,
+    pub name: String,
+    /// What the console tells it to take: "all", "train", "serve", or ""
+    /// to leave it to the worker.
+    pub tasks: String,
+    /// Whether it reads databases for the connections that name it.
+    pub read_data: bool,
+}
+
+/// Who is on the other end of a new link.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Join {
+    pub worker: Worker,
+    pub addr: String,
+    /// How the link is protected, for display.
+    pub security: String,
+    pub tls_version: String,
+}
+
+/// What a worker is doing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Work {
+    /// Answering with a model.
+    Predict { model_id: String },
+    /// Teaching one.
+    Train { job_id: String },
+}
+
+/// Something a worker is doing, and since when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Task {
+    pub work: Work,
+    pub started: DateTime<Utc>,
+}
+
+/// What the pool knows about one connected worker.
+#[derive(Debug, Clone)]
+pub struct Status {
+    pub join: Join,
+    pub hello: Arc<pb::Hello>,
+    pub busy: usize,
+    pub since: DateTime<Utc>,
+    pub stats: Option<pb::Stats>,
+    pub tasks: Vec<Task>,
+    /// What the worker takes now: what it said, narrowed by what the
+    /// console told it to take.
+    pub trains: bool,
+    pub training_only: bool,
+    /// The version of each model the link holds, by model id.
+    pub loaded: HashMap<String, String>,
+}
+
+/// One minute of a worker's stats.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sample {
+    pub time: DateTime<Utc>,
+    pub cpu_percent: f64,
+    pub memory_used: i64,
+    pub memory_total: i64,
+    pub disk_used: i64,
+    pub disk_total: i64,
+    pub busy: usize,
+    pub capacity: i32,
+}
+
+/// The set of connected workers. Clones share it.
+#[derive(Clone)]
+pub struct Pool(pub(crate) Arc<Shared>);
+
+pub(crate) struct Shared {
+    pub options: Options,
+    state: Mutex<State>,
+    /// Rings whenever a slot may have come free or a worker changed.
+    freed: Bell,
+    closing: Stop,
+}
+
+#[derive(Default)]
+struct State {
+    seq: u64,
+    links: BTreeMap<u64, Link>,
+}
+
+/// One worker's link, as every core sees it. The stream itself stays with
+/// the task that serves it.
+struct Link {
+    join: Join,
+    hello: Arc<pb::Hello>,
+    since: DateTime<Utc>,
+    /// To the task that writes the stream.
+    orders: Sender<pb::LinkResponse>,
+    /// Messages that found `orders` full and whose sender can't wait,
+    /// such as a cancel from a caller that is gone. At most one for each
+    /// task and model the link has.
+    late: Vec<pb::LinkResponse>,
+    /// Told when the worker is deleted.
+    deleted: Stop,
+    busy: usize,
+    seq: u64,
+    /// The version of each model's weights sent down this link.
+    sent: HashMap<String, String>,
+    /// The version of each on its way down it, from `warm`.
+    loading: HashMap<String, String>,
+    waiting: HashMap<u64, Sender<Reply>>,
+    tasks: HashMap<u64, Task>,
+    reads: usize,
+    stats: Option<pb::Stats>,
+    sampled: Option<Instant>,
+}
+
+impl Link {
+    /// Whether it takes training runs.
+    fn trains(&self) -> bool {
+        self.hello.trains && self.join.worker.tasks != "serve"
+    }
+
+    /// Whether it takes no predictions.
+    fn training_only(&self) -> bool {
+        self.hello.training_only || self.join.worker.tasks == "train"
+    }
+
+    fn runs(&self, architecture: &str) -> bool {
+        self.hello.architectures.iter().any(|a| a == architecture)
+    }
+
+    /// Whether it could take work of this kind if it had room.
+    fn could(&self, want: &Want<'_>) -> bool {
+        (want.worker_id.is_empty() || self.join.worker.id == want.worker_id)
+            && self.runs(want.architecture)
+            && (if want.train {
+                self.trains()
+            } else {
+                !self.training_only()
+            })
+    }
+
+    fn capacity(&self) -> usize {
+        usize::try_from(self.hello.capacity).unwrap_or(0)
+    }
+
+    fn pressure(&self) -> i32 {
+        self.stats.as_ref().map_or(0, |s| s.memory_pressure)
+    }
+
+    fn is(&self, worker_id: &str) -> bool {
+        self.join.worker.id == worker_id
+    }
+
+    /// Registers a listener for replies and returns its number.
+    fn listen(&mut self, replies: usize) -> (u64, Receiver<Reply>) {
+        let (tx, rx) = mpsc::channel(replies);
+        self.seq = self.seq.wrapping_add(1);
+        self.waiting.insert(self.seq, tx);
+        (self.seq, rx)
+    }
+}
+
+/// The work a link is wanted for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Want<'a> {
+    pub architecture: &'a str,
+    pub train: bool,
+    /// Only this worker, when set.
+    pub worker_id: &'a str,
+}
+
+/// How well a link suits: the larger, the better.
+type Rank = (bool, i32, std::cmp::Reverse<usize>);
+
+/// The link to give work to: of those that have room, one whose memory
+/// isn't running out, then (for a run) an idle one with the most GPUs,
+/// since a run trains on all of them at once, then the least busy. One
+/// short of memory takes no runs.
+fn best(state: &State, want: &Want<'_>) -> Option<u64> {
+    let mut best: Option<(u64, Rank)> = None;
+    for (&id, link) in &state.links {
+        let pressure = link.pressure();
+        if !link.could(want)
+            || link.busy >= link.capacity()
+            || (want.train && pressure >= PRESSURE_HIGH)
+        {
+            continue;
+        }
+        let gpus = if want.train && link.busy == 0 {
+            link.hello.gpus
+        } else {
+            0
+        };
+        let rank = (
+            pressure < PRESSURE_CRITICAL,
+            gpus,
+            std::cmp::Reverse(link.busy),
+        );
+        if best.as_ref().is_none_or(|(_, b)| rank > *b) {
+            best = Some((id, rank));
+        }
+    }
+    best.map(|(id, _)| id)
+}
+
+/// What asking for a slot came to.
+pub(crate) enum Reserved {
+    Slot(Slot),
+    /// Every link that could is full.
+    Full,
+    /// No connected worker could.
+    Nobody,
+}
+
+impl fmt::Debug for Pool {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Pool").finish_non_exhaustive()
+    }
+}
+
+impl Default for Pool {
+    fn default() -> Pool {
+        Pool::new(Options::default())
+    }
+}
+
+impl Pool {
+    /// A pool without workers.
+    pub fn new(options: Options) -> Pool {
+        Pool(Arc::new(Shared {
+            options,
+            state: Mutex::default(),
+            freed: Bell::default(),
+            closing: Stop::new(),
+        }))
+    }
+
+    /// Ends every link and refuses new ones, for a server shutting down.
+    /// Workers reconnect once it is back.
+    pub fn close(&self) {
+        self.0.closing.stop(Why::Asked);
+    }
+
+    /// Told when the pool closes.
+    pub(crate) fn closing(&self) -> &Stop {
+        &self.0.closing
+    }
+
+    fn read<T>(&self, f: impl FnOnce(&State) -> T) -> T {
+        f(&lock(&self.0.state))
+    }
+
+    fn change<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        f(&mut lock(&self.0.state))
+    }
+
+    /// Whether any link passes `test`.
+    fn any(&self, test: impl Fn(&Link) -> bool) -> bool {
+        self.read(|s| s.links.values().any(test))
+    }
+
+    /// Whether a connected worker with room answers with this
+    /// architecture; with a worker id, whether that worker does.
+    pub fn can_predict(&self, architecture: &str, worker_id: &str) -> bool {
+        self.has_room(architecture, false, worker_id)
+    }
+
+    /// Whether a connected worker with room trains this architecture;
+    /// with a worker id, whether that worker does.
+    pub fn can_train(&self, architecture: &str, worker_id: &str) -> bool {
+        self.has_room(architecture, true, worker_id)
+    }
+
+    fn has_room(&self, architecture: &str, train: bool, worker_id: &str) -> bool {
+        let want = Want {
+            architecture,
+            train,
+            worker_id,
+        };
+        self.read(|s| best(s, &want).is_some())
+    }
+
+    /// The connected workers that train this architecture in groups, busy
+    /// or not, each once.
+    pub fn group_workers(&self, architecture: &str) -> Vec<String> {
+        self.read(|s| {
+            let mut out: Vec<String> = Vec::new();
+            for link in s.links.values().filter(|l| in_groups(l, architecture)) {
+                if !out.contains(&link.join.worker.id) {
+                    out.push(link.join.worker.id.clone());
+                }
+            }
+            out
+        })
+    }
+
+    /// Whether a worker has a link open.
+    pub fn online(&self, worker_id: &str) -> bool {
+        self.any(|l| l.is(worker_id))
+    }
+
+    /// How many training tasks the connected workers take at once.
+    pub fn train_slots(&self) -> usize {
+        self.read(|s| {
+            s.links
+                .values()
+                .filter(|l| l.trains())
+                .fold(0usize, |n, l| n.saturating_add(l.capacity()))
+        })
+    }
+
+    /// Whether a connected worker takes training runs and no predictions.
+    /// A model it trains must run elsewhere.
+    pub fn training_only(&self, worker_id: &str) -> bool {
+        self.any(|l| l.is(worker_id) && l.training_only())
+    }
+
+    /// Every connected worker, the longest connected first.
+    pub fn statuses(&self) -> Vec<Status> {
+        self.read(|s| s.links.values().map(status).collect())
+    }
+
+    /// Changes what a connected worker takes, at once. Work already on it
+    /// finishes.
+    pub fn set_tasks(&self, worker_id: &str, tasks: &str) {
+        self.update(worker_id, |w| w.tasks = tasks.to_owned());
+    }
+
+    /// Turns on or off whether a connected worker reads databases. A read
+    /// already running finishes.
+    pub fn set_read_data(&self, worker_id: &str, on: bool) {
+        self.update(worker_id, |w| w.read_data = on);
+    }
+
+    fn update(&self, worker_id: &str, set: impl Fn(&mut Worker)) {
+        self.change(|s| {
+            for link in s.links.values_mut().filter(|l| l.is(worker_id)) {
+                set(&mut link.join.worker);
+            }
+        });
+        // One told to answer may take predictions that wait.
+        self.0.freed.ring();
+    }
+
+    /// Ends every link of a worker, for one that was deleted.
+    pub fn drop_worker(&self, worker_id: &str) {
+        let gone: Vec<Link> = self.change(|s| {
+            let ids: Vec<u64> = s
+                .links
+                .iter()
+                .filter(|(_, l)| l.is(worker_id))
+                .map(|(id, _)| *id)
+                .collect();
+            ids.iter().filter_map(|id| s.links.remove(id)).collect()
+        });
+        // Dropping a link ends the wait of everyone it owed a reply.
+        for link in gone {
+            link.deleted.stop(Why::Asked);
+        }
+        self.0.freed.ring();
+    }
+
+    /// Adds a link whose worker was told welcome.
+    pub(crate) fn join(
+        &self,
+        join: Join,
+        hello: pb::Hello,
+        orders: Sender<pb::LinkResponse>,
+    ) -> Seat {
+        let deleted = Stop::new();
+        let mut link = Link {
+            join,
+            since: Utc::now(),
+            orders,
+            late: Vec::new(),
+            deleted: deleted.clone(),
+            busy: 0,
+            seq: 0,
+            sent: HashMap::new(),
+            loading: HashMap::new(),
+            waiting: HashMap::new(),
+            tasks: HashMap::new(),
+            reads: 0,
+            stats: None,
+            sampled: None,
+            hello: Arc::new(hello),
+        };
+        let first = note(&mut link, None);
+        let id = self.change(|s| {
+            s.seq = s.seq.wrapping_add(1);
+            s.links.insert(s.seq, link);
+            s.seq
+        });
+        self.0.freed.ring();
+        Seat {
+            pool: self.clone(),
+            id,
+            deleted,
+            first,
+        }
+    }
+
+    /// Takes a slot for `work` on the best link for it. Choosing and
+    /// taking are one step, so two callers can't both take the last slot.
+    pub(crate) fn reserve(&self, want: &Want<'_>, work: impl FnOnce() -> Work) -> Reserved {
+        self.change(|s| {
+            let Some(link) = best(s, want).and_then(|id| Some((id, s.links.get_mut(&id)?))) else {
+                return if s.links.values().any(|l| l.could(want)) {
+                    Reserved::Full
+                } else {
+                    Reserved::Nobody
+                };
+            };
+            Reserved::Slot(self.open(link, work()))
+        })
+    }
+
+    /// Takes a slot like [`Pool::reserve`], waiting while every link that
+    /// could is full, so a burst queues rather than fails. `None` when
+    /// nobody could. The caller bounds the wait.
+    pub(crate) async fn reserve_wait(
+        &self,
+        want: &Want<'_>,
+        work: impl Fn() -> Work,
+    ) -> Option<Slot> {
+        loop {
+            let heard = self.0.freed.rings();
+            match self.reserve(want, &work) {
+                Reserved::Slot(slot) => return Some(slot),
+                Reserved::Nobody => return None,
+                Reserved::Full => self.0.freed.after(heard).await,
+            }
+        }
+    }
+
+    /// Takes a slot of the link for `work`.
+    fn open(&self, (id, link): (u64, &mut Link), work: Work) -> Slot {
+        let (task, replies) = link.listen(REPLIES);
+        link.busy += 1;
+        link.tasks.insert(
+            task,
+            Task {
+                work,
+                started: Utc::now(),
+            },
+        );
+        self.line(id, link, task, replies, Holds::Slot)
+    }
+
+    fn line(
+        &self,
+        id: u64,
+        link: &Link,
+        task: u64,
+        replies: Receiver<Reply>,
+        holds: Holds,
+    ) -> Slot {
+        Slot {
+            pool: self.clone(),
+            link: id,
+            task,
+            worker: link.join.worker.name.clone(),
+            orders: link.orders.clone(),
+            replies,
+            holds,
+            tell: false,
+        }
+    }
+
+    /// Takes a slot on up to `most` workers that train `architecture` in
+    /// groups, the least busy first, one link for each worker, when at
+    /// least `least` of them are free, or every one connected that could
+    /// when fewer are, and at least two. It takes none otherwise. The
+    /// number is how many connected workers could take the run, free or
+    /// not.
+    pub(crate) fn reserve_group(
+        &self,
+        architecture: &str,
+        most: usize,
+        least: usize,
+        work: &Work,
+    ) -> (Vec<Slot>, usize) {
+        self.change(|s| {
+            let mut seen: Vec<&str> = Vec::new();
+            let mut free: Vec<(usize, &str, u64)> = Vec::new();
+            for (&id, link) in s.links.iter().filter(|(_, l)| in_groups(l, architecture)) {
+                let worker = &link.join.worker;
+                if seen.contains(&worker.id.as_str()) {
+                    continue;
+                }
+                seen.push(&worker.id);
+                if link.busy < link.capacity() && link.pressure() < PRESSURE_HIGH {
+                    free.push((link.busy, &worker.name, id));
+                }
+            }
+            let could = seen.len();
+            if free.len() < 2 || free.len() < least.min(could) {
+                return (Vec::new(), could);
+            }
+            free.sort_unstable();
+            let ids: Vec<u64> = free.iter().take(most).map(|(_, _, id)| *id).collect();
+            let slots = ids
+                .into_iter()
+                .filter_map(|id| Some(self.open((id, s.links.get_mut(&id)?), work.clone())))
+                .collect();
+            (slots, could)
+        })
+    }
+
+    /// Whether the link holds, or is being sent, this version of a model.
+    pub(crate) fn holds(&self, link: u64, model_id: &str, version: &str) -> bool {
+        let is = |v: Option<&String>| v.is_some_and(|v| v == version);
+        self.read(|s| {
+            s.links
+                .get(&link)
+                .is_some_and(|l| is(l.sent.get(model_id)) || is(l.loading.get(model_id)))
+        })
+    }
+
+    /// Notes that a link was sent this version of a model.
+    pub(crate) fn sent(&self, link: u64, model_id: &str, version: &str) {
+        self.change(|s| {
+            if let Some(l) = s.links.get_mut(&link) {
+                l.sent.insert(model_id.to_owned(), version.to_owned());
+            }
+        });
+    }
+
+    /// A line to each worker that answers with this architecture (with a
+    /// worker id, that one only) and neither holds nor is being sent this
+    /// version of the model. It counts as on its way from now on.
+    pub(crate) fn cold(
+        &self,
+        architecture: &str,
+        worker_id: &str,
+        model_id: &str,
+        version: &str,
+    ) -> Vec<Slot> {
+        let want = Want {
+            architecture,
+            train: false,
+            worker_id,
+        };
+        self.change(|s| {
+            let mut out = Vec::new();
+            for (&id, link) in s.links.iter_mut().filter(|(_, l)| l.could(&want)) {
+                let is = |v: Option<&String>| v.is_some_and(|v| v == version);
+                if is(link.sent.get(model_id)) || is(link.loading.get(model_id)) {
+                    continue;
+                }
+                link.loading.insert(model_id.to_owned(), version.to_owned());
+                let (task, replies) = link.listen(1);
+                let holds = Holds::Loading {
+                    model_id: model_id.to_owned(),
+                    version: version.to_owned(),
+                };
+                out.push(self.line(id, link, task, replies, holds));
+            }
+            out
+        })
+    }
+
+    /// Tells every connected worker that was sent a model to let go of
+    /// it, for one deleted or moved, so its weights don't sit in workers'
+    /// memory until their caches fill. `keep`, when set, is the worker it
+    /// runs on now, which is left alone.
+    pub fn forget(&self, model_id: &str, keep: &str) {
+        self.change(|s| {
+            for link in s.links.values_mut() {
+                if !keep.is_empty() && link.is(keep) {
+                    continue;
+                }
+                let sent = link.sent.remove(model_id).is_some();
+                if sent || link.loading.contains_key(model_id) {
+                    let forget = pb::ForgetModel {
+                        model_id: model_id.to_owned(),
+                    };
+                    post(link, Order::Forget(forget));
+                }
+            }
+        });
+    }
+
+    /// The link to read through: of the workers named, the connected ones
+    /// that can read data, are told to and weren't tried yet, the one with
+    /// the fewest reads running, earlier names first on a tie. With none
+    /// it waits a while for one to connect.
+    pub(crate) async fn read_line(
+        &self,
+        workers: &[String],
+        tried: &mut Vec<u64>,
+        replies: usize,
+    ) -> Result<Slot, Error> {
+        let look = async {
+            loop {
+                let heard = self.0.freed.rings();
+                if let Some(slot) = self.reader(workers, tried, replies) {
+                    return Ok(slot);
+                }
+                if self.0.closing.asked().is_some() {
+                    return Err(Error::NoReader);
+                }
+                self.0.freed.after(heard).await;
+            }
+        };
+        kinetio::time::timeout(self.0.options.read_wait, look)
+            .await
+            .unwrap_or(Err(Error::NoReader))
+    }
+
+    fn reader(&self, workers: &[String], tried: &mut Vec<u64>, replies: usize) -> Option<Slot> {
+        self.change(|s| {
+            let ranked = s.links.iter().filter_map(|(&id, l)| {
+                let rank = workers.iter().position(|w| *w == l.join.worker.id)?;
+                let reads = l.hello.reads_data && l.join.worker.read_data && !tried.contains(&id);
+                reads.then_some((l.reads, rank, id))
+            });
+            let (_, _, id) = ranked.min()?;
+            let link = s.links.get_mut(&id)?;
+            tried.push(id);
+            link.reads += 1;
+            let (task, rx) = link.listen(replies);
+            Some(self.line(id, link, task, rx, Holds::Read))
+        })
+    }
+}
+
+/// Whether a link trains `architecture` together with others.
+fn in_groups(link: &Link, architecture: &str) -> bool {
+    link.trains()
+        && link.runs(architecture)
+        && link
+            .hello
+            .group_architectures
+            .iter()
+            .any(|a| a == architecture)
+}
+
+fn status(link: &Link) -> Status {
+    let mut tasks: Vec<Task> = link.tasks.values().cloned().collect();
+    tasks.sort_by_key(|t| t.started);
+    Status {
+        join: link.join.clone(),
+        hello: link.hello.clone(),
+        busy: link.busy,
+        since: link.since,
+        stats: link.stats.clone(),
+        tasks,
+        trains: link.trains(),
+        training_only: link.training_only(),
+        loaded: link.sent.clone(),
+    }
+}
+
+/// Hands a link a message without waiting: into its queue, or beside it
+/// when that is full, where the writer looks after every message.
+fn post(link: &mut Link, order: Order) {
+    let message = pb::LinkResponse { body: Some(order) };
+    if let Err(TrySendError::Full(message)) = link.orders.try_send(message) {
+        link.late.push(message);
+        // The writer may have emptied the queue since: an empty message
+        // has it look. A queue still full has it look anyway.
+        let _ = link.orders.try_send(pb::LinkResponse::default());
+    }
+}
+
+/// Keeps a worker's latest stats, or those of its hello, and makes a
+/// sample of them once a minute.
+fn note(link: &mut Link, stats: Option<pb::Stats>) -> Option<Sample> {
+    let stats = stats.or_else(|| match &link.stats {
+        None => link.hello.stats.clone(),
+        Some(_) => None,
+    })?;
+    let now = Instant::now();
+    let due = link
+        .sampled
+        .is_none_or(|t| now.duration_since(t) >= SAMPLE_EVERY);
+    let sample = due.then(|| Sample {
+        time: Utc::now(),
+        cpu_percent: stats.cpu_percent,
+        memory_used: stats.memory_used_bytes,
+        memory_total: stats.memory_total_bytes,
+        disk_used: stats.disk_used_bytes,
+        disk_total: stats.disk_total_bytes,
+        busy: link.busy,
+        capacity: link.hello.capacity,
+    });
+    if due {
+        link.sampled = Some(now);
+    }
+    link.stats = Some(stats);
+    sample
+}
+
+/// A link's place in the pool, held by the task that serves its stream.
+/// Dropping it takes the link out and ends every wait for its replies.
+pub(crate) struct Seat {
+    pool: Pool,
+    id: u64,
+    /// Told when the worker is deleted.
+    pub deleted: Stop,
+    /// The sample its hello made.
+    pub first: Option<Sample>,
+}
+
+impl Seat {
+    /// Keeps the worker's stats; the sample to store, about once a minute.
+    pub fn note(&self, stats: Option<pb::Stats>) -> Option<Sample> {
+        self.pool
+            .change(|s| note(s.links.get_mut(&self.id)?, Some(stats?)))
+    }
+
+    /// Who waits for the reply to the task named, if anyone still does.
+    pub fn waiting(&self, task_id: &str) -> Option<Sender<Reply>> {
+        let task = self.task(task_id)?;
+        self.pool
+            .read(|s| s.links.get(&self.id)?.waiting.get(&task).cloned())
+    }
+
+    fn task(&self, task_id: &str) -> Option<u64> {
+        let (link, task) = task_id.split_once('-')?;
+        (link.parse() == Ok(self.id))
+            .then(|| task.parse().ok())
+            .flatten()
+    }
+
+    /// Whether a message is still worth sending: a task nobody waits for
+    /// any more isn't, nor is a message with nothing in it.
+    pub fn wanted(&self, message: &pb::LinkResponse) -> bool {
+        let task_id = match &message.body {
+            None => return false,
+            Some(Order::Predict(t)) => &t.task_id,
+            Some(Order::Train(t)) => &t.task_id,
+            Some(Order::Load(t)) => &t.task_id,
+            Some(Order::Read(t)) => &t.task_id,
+            Some(_) => return true,
+        };
+        self.waiting(task_id).is_some()
+    }
+
+    /// The messages that didn't fit the queue.
+    pub fn late(&self) -> Vec<pb::LinkResponse> {
+        self.pool.change(|s| {
+            s.links
+                .get_mut(&self.id)
+                .map(|l| std::mem::take(&mut l.late))
+                .unwrap_or_default()
+        })
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        let gone = self.pool.change(|s| s.links.remove(&self.id));
+        drop(gone); // outside the lock: it wakes whoever waits
+        self.pool.0.freed.ring();
+    }
+}
+
+/// What a line to a worker holds until it is hung up.
+enum Holds {
+    /// One of the worker's places for work.
+    Slot,
+    /// A read, which takes no slot.
+    Read,
+    /// A model on its way to the worker.
+    Loading { model_id: String, version: String },
+}
+
+/// A task's line to its worker: where it sends and where replies arrive.
+/// Dropping it frees what it holds, and tells the worker to stop when it
+/// still works on the task.
+pub(crate) struct Slot {
+    pool: Pool,
+    pub link: u64,
+    task: u64,
+    /// The worker's name.
+    pub worker: String,
+    orders: Sender<pb::LinkResponse>,
+    replies: Receiver<Reply>,
+    holds: Holds,
+    /// Whether the worker has work of ours that nobody would wait for.
+    tell: bool,
+}
+
+impl Slot {
+    /// The task's id on the wire.
+    pub fn id(&self) -> String {
+        format!("{}-{}", self.link, self.task)
+    }
+
+    /// Sends the worker the task itself, waiting while the link is
+    /// behind. From now on hanging up tells the worker to stop.
+    pub async fn start(&mut self, order: Order) -> Result<(), Error> {
+        self.tell = !matches!(self.holds, Holds::Loading { .. });
+        self.send(order).await
+    }
+
+    /// Sends the worker a message, waiting while the link is behind.
+    pub async fn send(&self, order: Order) -> Result<(), Error> {
+        let message = pb::LinkResponse { body: Some(order) };
+        self.orders.send(message).await.map_err(|_| Error::LinkLost)
+    }
+
+    /// The next reply. The link's end is the only way it ends without
+    /// one, so the caller bounds the wait.
+    pub async fn reply(&mut self) -> Result<Reply, Error> {
+        self.replies.recv().await.ok_or(Error::LinkLost)
+    }
+
+    /// [`Slot::reply`] for a caller that waits for several lines at once.
+    pub fn poll_reply(
+        &mut self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<Reply, Error>> {
+        self.replies.poll_recv(cx).map(|r| r.ok_or(Error::LinkLost))
+    }
+
+    /// Asks the worker to stop the task; it still answers.
+    pub fn cancel(&mut self) {
+        self.tell = false;
+        let cancel = pb::CancelTask { task_id: self.id() };
+        self.pool.change(|s| {
+            if let Some(link) = s.links.get_mut(&self.link) {
+                post(link, Order::Cancel(cancel));
+            }
+        });
+    }
+
+    /// Notes that the worker has said its last word on the task.
+    pub fn done(&mut self) {
+        self.tell = false;
+    }
+
+    /// Notes that the model on its way arrived.
+    pub fn loaded(&self) {
+        if let Holds::Loading { model_id, version } = &self.holds {
+            self.pool.sent(self.link, model_id, version);
+        }
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if self.tell {
+            self.cancel();
+        }
+        let freed = self.pool.change(|s| {
+            let link = s.links.get_mut(&self.link)?;
+            match &self.holds {
+                Holds::Slot => {
+                    link.tasks.remove(&self.task);
+                    link.busy = link.busy.saturating_sub(1);
+                }
+                Holds::Read => link.reads = link.reads.saturating_sub(1),
+                Holds::Loading { model_id, version } => {
+                    if link.loading.get(model_id) == Some(version) {
+                        link.loading.remove(model_id);
+                    }
+                }
+            }
+            link.waiting.remove(&self.task)
+        });
+        drop(freed);
+        self.pool.0.freed.ring();
+    }
+}

@@ -1,36 +1,191 @@
 name: release
 
-# Pushing a tag such as v1.2.3 runs GoReleaser (.goreleaser.yaml): it builds
-# mimir-server for Linux, macOS and Windows on amd64 and arm64 with the
-# version set from the tag, packages it for Linux (.deb, .rpm, .apk and
-# Arch), and attaches the archives, the packages and their SHA-256 sums to
-# a GitHub release with notes from the merged pull requests.
+# Pushing a tag such as v1.2.3 builds mimir-server for Linux, macOS and
+# Windows on amd64 and arm64, with the version set from the tag, packages it
+# for Linux (.deb, .rpm, .apk and Arch), and attaches the archives, the
+# packages and their SHA-256 sums to a GitHub release with notes from the
+# merged pull requests. A pull request that changes how releases are made
+# runs all of it but the last step.
 
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packaging/**
+      - scripts/package.sh
+      - scripts/wasm.sh
+      - scripts/wasm-check.mjs
 
 permissions:
   contents: read
 
+env:
+  # What the server and its workers say they are, and what the archives are
+  # called.
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0-test' }}
+
 jobs:
-  release:
+  web:
+    name: Web app
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal -t wasm32-unknown-unknown && rustup default stable
+      - name: Build the web app and the browser runtime
+        run: |
+          (cd web && bun install --frozen-lockfile && bun run build)
+          ./scripts/wasm.sh web/dist/wasm
+          node scripts/wasm-check.mjs web/dist/wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: web/dist
+          if-no-files-found: error
+
+  build:
+    name: ${{ matrix.name }}
+    needs: web
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          # Zig links these against glibc 2.28, so they run on every Linux
+          # since 2018 (Debian 10, RHEL 8).
+          - name: linux_amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            zig: x86_64-unknown-linux-gnu.2.28
+          - name: linux_arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            zig: aarch64-unknown-linux-gnu.2.28
+          # For machines without glibc, such as Alpine: nothing to link.
+          - name: linux_amd64_static
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            zig: x86_64-unknown-linux-musl
+          - name: linux_arm64_static
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            zig: aarch64-unknown-linux-musl
+          - name: darwin_arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - name: darwin_amd64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - name: windows_amd64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - name: windows_arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    env:
+      MIMIR_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0-test' }}
+      # The oldest macOS the binaries run on.
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+      # Its own copy of the C library, so Windows needs nothing installed.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      # Assembly already assembled, so Windows needs no NASM either.
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: web/dist
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal -t ${{ matrix.target }} && rustup default stable
+      - name: Zig, to link for older Linux
+        if: matrix.zig
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install -q cargo-zigbuild==0.25.1 ziglang==0.17.1
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+      - name: Build
+        working-directory: rust
+        run: |
+          export MIMIR_COMMIT=$(git rev-parse HEAD) MIMIR_COMMIT_TIME=$(git show -s --format=%cI HEAD)
+          cargo ${{ matrix.zig && 'zigbuild' || 'build' }} --release --locked --target ${{ matrix.zig || matrix.target }} -p mimir-server -p mimir-one
+      - name: Collect
+        run: |
+          name=${{ matrix.name }} ext=
+          case $name in windows_*) ext=.exe ;; esac
+          mkdir -p "out/$name"
+          cp "rust/target/${{ matrix.target }}/release/mimir-server$ext" "out/$name/"
+          # The server beside it hands this one out for running a model on
+          # its own.
+          cp "rust/target/${{ matrix.target }}/release/mimir-one$ext" "out/$name/mimir-one_${name%_static}$ext"
+          said=$("out/$name/mimir-server$ext" -version)
+          echo "$said"
+          grep -qF "$MIMIR_VERSION" <<< "$said"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.name }}
+          path: out
+          if-no-files-found: error
+
+  package:
+    name: Archives and packages
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bin-*
+          path: out
+          merge-multiple: true
+      - name: nfpm, which makes the Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v2.49.2 --repo goreleaser/nfpm --pattern nfpm_2.49.2_amd64.deb --dir "$RUNNER_TEMP"
+          sudo dpkg -i "$RUNNER_TEMP/nfpm_2.49.2_amd64.deb"
+      - name: Package
+        run: ./scripts/package.sh "$VERSION" out dist
+      - name: Install and run the packages
+        run: |
+          sudo dpkg -i dist/mimir-server_*_amd64.deb
+          mimir-server -version | grep -qF "$VERSION"
+          docker run --rm -v "$PWD/dist:/dist:ro" alpine:3 sh -c \
+            'apk add --allow-untrusted /dist/mimir-server_*_x86_64.apk && mimir-server -version'
+          docker run --rm -v "$PWD/dist:/dist:ro" almalinux:8 sh -c \
+            'rpm -i --nodeps /dist/mimir-server-*.x86_64.rpm && mimir-server -version'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          retention-days: 7
+
+  publish:
+    name: Publish
+    if: github.ref_type == 'tag'
+    needs: package
     runs-on: ubuntu-24.04
     permissions:
       contents: write # create the release and upload its files
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
         with:
-          fetch-depth: 0 # GoReleaser needs the tags and history
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - uses: goreleaser/goreleaser-action@v6
-        with:
-          version: "~> v2"
-          args: release --clean
+          name: dist
+          path: dist
+      - name: Create the release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pre=
+          case $VERSION in *-*) pre=--prerelease ;; esac
+          gh release create "$VERSION" dist/* --verify-tag --title "$VERSION" $pre --generate-notes \
+            --notes "What changed, by feature: [CHANGELOG.md](https://github.com/$GH_REPO/blob/$VERSION/CHANGELOG.md)."

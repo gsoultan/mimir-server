@@ -4,19 +4,16 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `SignInService`, answered as internal/api's signin.go answers it: the
-//! ways to sign in with an outside account, kept sealed in one setting.
-//!
-//! Saving a provider that is turned on and reads an issuer (Google and
-//! OpenID Connect) is passed to the Go server: it checks the issuer's
-//! discovery document over the network and keeps it for the sign-in
-//! redirects, which it serves. Everything else is served here.
+//! `SignInService`: the ways to sign in with an outside account, kept sealed
+//! in one setting. The redirects that use them are in
+//! [`crate::sso::redirects`].
 
 use std::rc::Rc;
 
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::service::{caller, endpoint, invalid, on_off, Settings};
 use super::{
@@ -25,13 +22,13 @@ use super::{
 use crate::accounts::service::clean_name;
 use crate::accounts::store as accounts;
 use crate::auth::{internal, Guard, ADMIN, VIEWER};
-use crate::front::pass_to_go;
 use crate::gourl;
+use crate::log;
 use crate::text::go_quote;
 
 kakarot::grpc_service!(pub SignInService = "mimir.v1.SignInService");
 
-/// How many providers one server keeps: Go's `maxProviders`.
+/// How many providers one server keeps.
 const MAX_PROVIDERS: usize = 20;
 
 pub(super) fn service(s: &Rc<Settings>, guard: &Guard) -> grpcx::Service<SignInService> {
@@ -64,11 +61,6 @@ pub fn paths(svc: &grpcx::Service<SignInService>) -> Vec<String> {
         .collect()
 }
 
-/// The methods served here for some requests only.
-pub fn partly() -> Vec<String> {
-    vec![format!("/{}/SaveSignInProvider", SignInService::NAME)]
-}
-
 fn parse(raw: &str) -> Result<Vec<Provider>> {
     if raw.is_empty() {
         return Ok(Vec::new());
@@ -77,14 +69,13 @@ fn parse(raw: &str) -> Result<Vec<Provider>> {
     providers_from_json(&v).map_err(|e| internal("sign-in setting", e))
 }
 
-/// Go's `providerID`: `^[a-z0-9][a-z0-9-]{0,39}$`.
+/// `^[a-z0-9][a-z0-9-]{0,39}$`.
 fn provider_id(id: &str) -> bool {
     let b = id.as_bytes();
     let ok = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit();
     !b.is_empty() && b.len() <= 40 && ok(&b[0]) && b[1..].iter().all(|c| ok(c) || *c == b'-')
 }
 
-/// Go's `sso.CheckIssuer`.
 fn check_issuer(issuer: &str) -> std::result::Result<(), &'static str> {
     let give = "Give the provider's issuer address, such as https://login.example.com.";
     let (_, frag) = issuer.split_once('#').unwrap_or((issuer, ""));
@@ -161,12 +152,12 @@ fn provider_proto(
 }
 
 impl Settings {
-    async fn providers(&self) -> Result<Vec<Provider>> {
+    pub(crate) async fn providers(&self) -> Result<Vec<Provider>> {
         let db = self.db().await?;
         parse(&store::get(&db, self.secrets.as_ref(), KEY_SIGN_IN).await?)
     }
 
-    /// Go's `ListSignInOptions`: the buttons the sign-in page shows.
+    /// The buttons the sign-in page shows.
     pub(super) async fn list_sign_in_options(
         &self,
         _ctx: Ctx,
@@ -199,8 +190,29 @@ impl Settings {
         })
     }
 
-    /// Go's `SaveSignInProvider`: adds a provider or changes the one with
-    /// the same id.
+    /// Checks a change and, when it turns a provider on, that its settings
+    /// can be read. Before the setting is locked: a provider may take its
+    /// time to answer.
+    async fn reach(&self, db: &AsyncPgDb, input: &pb::SignInProvider) -> Result<()> {
+        let ps = self.providers().await?;
+        let (_, out) = with_change(db, &ps, input).await?;
+        if !out.enabled {
+            return Ok(());
+        }
+        self.sso.check(&out).await.map_err(|e| {
+            log::warn(
+                "sign-in provider unreachable",
+                &[("provider", out.id.as_str().into()), ("error", e.into())],
+            );
+            invalid(&format!(
+                "Couldn't reach {} at {} to read its settings. Check the issuer address.",
+                out.name,
+                out.issuer_url()
+            ))
+        })
+    }
+
+    /// Adds a provider or changes the one with the same id.
     pub(super) async fn save_sign_in_provider(
         &self,
         ctx: Ctx,
@@ -209,31 +221,15 @@ impl Settings {
         let p = caller(&ctx)?;
         let secrets = self.secrets.as_ref();
         let db = self.db().await?;
-        let locked = store::lock(&db, secrets, KEY_SIGN_IN).await?;
-        let mut ps = match parse(&locked.value) {
-            Ok(ps) => ps,
-            Err(e) => {
-                locked.release().await;
-                return Err(e);
-            }
-        };
         let input = req.provider.unwrap_or_default();
-        let at = ps.iter().rposition(|q| q.id == input.id);
-        let checked = match at {
-            None if ps.len() >= MAX_PROVIDERS => Err(invalid(&format!(
-                "A server can have up to {MAX_PROVIDERS} ways to sign in."
-            ))),
-            _ => clean_provider(&db, &input, at.map(|i| &ps[i])).await,
+        self.reach(&db, &input).await?;
+        let locked = store::lock(&db, secrets, KEY_SIGN_IN).await?;
+        let checked = match parse(&locked.value) {
+            Ok(ps) => with_change(&db, &ps, &input).await.map(|out| (ps, out)),
+            Err(e) => Err(e),
         };
-        let out = match checked {
-            Ok(out) if out.enabled && out.kind != GITHUB => {
-                locked.release().await;
-                return Err(pass_to_go(
-                    &ctx,
-                    "The Go server checks a provider's issuer and serves its sign-in.",
-                ));
-            }
-            Ok(out) => out,
+        let (mut ps, (at, out)) = match checked {
+            Ok(checked) => checked,
             Err(e) => {
                 locked.release().await;
                 return Err(e);
@@ -259,8 +255,8 @@ impl Settings {
         })
     }
 
-    /// Go's `DeleteSignInProvider`. Identities stay tied to their accounts,
-    /// so adding the provider back signs the same people in again.
+    /// Identities stay tied to their accounts, so adding the provider back
+    /// signs the same people in again.
     pub(super) async fn delete_sign_in_provider(
         &self,
         ctx: Ctx,
@@ -290,11 +286,27 @@ impl Settings {
     }
 }
 
-/// Go's `cleanProvider`: a provider from an owner, checked. `prev` is the
-/// saved one it changes, whose client secret stays unless a new one is
-/// given.
+/// The provider an owner asked for, checked against the ones there are, and
+/// which of them it changes.
+async fn with_change(
+    db: &AsyncPgDb,
+    ps: &[Provider],
+    input: &pb::SignInProvider,
+) -> Result<(Option<usize>, Provider)> {
+    let at = ps.iter().rposition(|q| q.id == input.id);
+    if at.is_none() && ps.len() >= MAX_PROVIDERS {
+        return Err(invalid(&format!(
+            "A server can have up to {MAX_PROVIDERS} ways to sign in."
+        )));
+    }
+    let prev = at.and_then(|i| ps.get(i));
+    Ok((at, clean_provider(db, input, prev).await?))
+}
+
+/// A provider from an owner, checked. `prev` is the saved one it changes,
+/// whose client secret stays unless a new one is given.
 async fn clean_provider(
-    db: &stormbreaker::driver::postgres::AsyncPgDb,
+    db: &AsyncPgDb,
     input: &pb::SignInProvider,
     prev: Option<&Provider>,
 ) -> Result<Provider> {
@@ -392,7 +404,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ids_and_issuers_are_checked_as_go_checks_them() {
+    fn ids_and_issuers_are_checked() {
         assert!(provider_id("google") && provider_id("a") && provider_id("0-x"));
         assert!(!provider_id("") && !provider_id("-a") && !provider_id("Google"));
         assert!(provider_id(&"a".repeat(40)) && !provider_id(&"a".repeat(41)));

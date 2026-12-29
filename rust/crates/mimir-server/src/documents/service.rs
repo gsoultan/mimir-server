@@ -4,15 +4,11 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `DocumentService`, answered as internal/api's documents.go and
-//! collection_media.go answer it, for the calls that are the server's own
-//! records and files: listing, viewing, making and changing collections,
-//! and viewing documents, their passages, files and thumbnails.
+//! `DocumentService`. Here are the calls that are the server's own records and
+//! files: listing, viewing, making and changing collections, and viewing
+//! documents, their passages, files and thumbnails.
 //!
-//! The rest stays with the Go server, which holds what they need in its
-//! memory: `AddDocument` wakes its document reader, `DeleteDocument` and
-//! `DeleteCollection` drop the passages its searches keep in memory, and
-//! `Search`, `Ask` and `SortPhotos` embed, rank and write with its models.
+//! The others are in [`super::library`], [`super::search`] and [`super::ask`]: `AddDocument` wakes the document reader, `DeleteDocument` and `DeleteCollection` drop the passages kept in memory for searches, and `Search`, `Ask` and `SortPhotos` embed, rank and write with models.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -20,6 +16,7 @@ use std::rc::Rc;
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
@@ -28,38 +25,36 @@ use super::store::{self, DOCUMENTS, PHOTOS};
 use crate::accounts::service::{actor, timestamp, valid_id, Recorder};
 use crate::accounts::store::new_id;
 use crate::auth::{self, internal, Guard, Principal};
-use crate::datasets::{archs, store as datasets};
+use crate::datasets::store as datasets;
 use crate::db::Database;
-use crate::front::pass_to_go;
+use crate::models::archs;
 use crate::text::go_quote;
 use crate::webhooks::store::DEFAULT_TEAM;
 
 kakarot::grpc_service!(pub DocumentService = "mimir.v1.DocumentService");
 
-/// Go's `store.MaxName`: the most characters of a name.
-const MAX_NAME: usize = 100;
+/// The most characters of a name.
+pub(super) const MAX_NAME: usize = 100;
 /// Go's `maxInstructions`, in characters.
 const MAX_INSTRUCTIONS: usize = 8000;
-/// Go's `MaxThumbnails`: the most thumbnails one call asks for.
+/// The most thumbnails one call asks for.
 const MAX_THUMBNAILS: usize = 100;
 
 /// What a model answers, as package arch names it.
-const WRITTEN: &str = "text";
-const EMBEDDINGS: &str = "embeddings";
-const RELEVANCE: &str = "relevance";
-const TRANSCRIPT: &str = "transcript";
-const MATCHES: &str = "matches";
+pub(super) const WRITTEN: &str = "text";
+pub(super) const EMBEDDINGS: &str = "embeddings";
+pub(super) const RELEVANCE: &str = "relevance";
+pub(super) const TRANSCRIPT: &str = "transcript";
+pub(super) const MATCHES: &str = "matches";
 
 /// What the document calls read from.
 #[derive(Clone)]
 pub struct Documents {
     db: Database,
-    record: Recorder,
-    /// The Go server's data directory (`-data`): its documents/ holds the
-    /// files.
-    data: String,
-    /// Whether the Go server runs models itself (`-role standalone`). When
-    /// it doesn't, it refuses collections' models, and those calls go to it.
+    pub(super) record: Recorder,
+    /// The data folder (`-data`): its documents/ holds the files.
+    pub(super) data: String,
+    /// Whether the server runs models itself (`-role standalone`).
     standalone: bool,
 }
 
@@ -73,7 +68,7 @@ impl Documents {
         }
     }
 
-    async fn db(&self) -> Result<AsyncPgDb> {
+    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -163,12 +158,6 @@ impl Documents {
         req: pb::CreateCollectionRequest,
     ) -> Result<pb::CreateCollectionResponse> {
         let p = caller(&ctx)?;
-        if !self.standalone {
-            return Err(pass_to_go(
-                &ctx,
-                "Collections are made by the Go server when it leaves models to workers.",
-            ));
-        }
         let name = parse_name(&req.name)?;
         let instructions = collection_instructions(&req.instructions)?;
         let db = self.db().await?;
@@ -200,6 +189,7 @@ impl Documents {
             db: &db,
             p,
             customs: &customs,
+            local: self.standalone,
         };
         match c.kind.as_str() {
             DOCUMENTS => {
@@ -260,12 +250,6 @@ impl Documents {
         req: pb::UpdateCollectionRequest,
     ) -> Result<pb::UpdateCollectionResponse> {
         let p = caller(&ctx)?;
-        if !self.standalone {
-            return Err(pass_to_go(
-                &ctx,
-                "Collections are changed by the Go server when it leaves models to workers.",
-            ));
-        }
         let db = self.db().await?;
         let mut c = seen_collection(&db, p, &req.id).await?;
         let name = parse_name(&req.name)?;
@@ -276,6 +260,7 @@ impl Documents {
             db: &db,
             p,
             customs: &customs,
+            local: self.standalone,
         };
         let photos = c.kind == PHOTOS;
         if photos {
@@ -331,7 +316,7 @@ impl Documents {
     ) -> Result<pb::GetDocumentResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
-        let d = seen_document(&db, p, &req.id).await?;
+        let (d, _) = seen_document(&db, p, &req.id).await?;
         let mut res = pb::GetDocumentResponse {
             document: Some(document_proto(&d)),
             passages: Vec::new(),
@@ -362,7 +347,7 @@ impl Documents {
     ) -> Result<pb::GetDocumentFileResponse> {
         let p = caller(&ctx)?;
         let db = self.db().await?;
-        let d = seen_document(&db, p, &req.id).await?;
+        let (d, _) = seen_document(&db, p, &req.id).await?;
         let path = store::document_path(&self.data, &d.collection_id, &d.id);
         let data = match crate::files::read(&path).await {
             Ok(b) => b,
@@ -397,7 +382,7 @@ impl Documents {
                 continue;
             }
             let d = match seen_document(&db, p, id).await {
-                Ok(d) => d,
+                Ok((d, _)) => d,
                 Err(e) if e.code == Code::NOT_FOUND => continue,
                 Err(e) => return Err(e),
             };
@@ -416,25 +401,27 @@ impl Documents {
 
 const PHOTOS_HAVE_NO_MODELS: &str = "A photo collection is found by words; it has no model that answers, writes down recordings or re-ranks, and no instructions.";
 
-/// Reads and checks the models a collection names, as internal/api's
-/// `get`, `searchModel`, `LanguageModel` and `checkMedia` do.
+/// Reads and checks the models a collection names, `searchModel`,
+/// `LanguageModel` and `checkMedia` do.
 struct Models<'a> {
     db: &'a AsyncPgDb,
     p: &'a Principal,
-    /// The model types people described, as the Go server holds them.
-    customs: &'a [archs::Trait],
+    /// The model types people described.
+    customs: &'a [Architecture],
+    /// Whether this server runs models itself.
+    local: bool,
+}
+
+/// Why nothing of a kind of model can be asked on a server that leaves
+/// running models to workers.
+pub(super) fn not_here(which: &str) -> Error {
+    Error::new(Code::UNAVAILABLE, format!("{which} run on the console itself, and this server leaves running models to workers. Start it as standalone to use them."))
 }
 
 impl Models<'_> {
-    /// What the model's type answers, or "" for a type no one knows. Go's
-    /// `arch.Lookup(...).Answers()`.
+    /// What the model's type answers, or "" for a type no one knows.
     fn answers_of(&self, m: &tables::MlModel) -> &str {
-        archs::BUILT_IN
-            .iter()
-            .chain(self.customs.iter())
-            .find(|a| a.name == m.architecture)
-            .map(|a| a.answers.as_str())
-            .unwrap_or("")
+        archs::lookup(&m.architecture, self.customs).map_or("", |a| a.answers.as_str())
     }
 
     fn answers(&self, m: &tables::MlModel, want: &str) -> bool {
@@ -458,8 +445,8 @@ impl Models<'_> {
         }
     }
 
-    /// The model `r`, an id or the name apps send, when it answers as one
-    /// of `want`. Go's `searchModel`.
+    /// The model `r`, an id or the name apps send, when it answers as one of
+    /// `want`.
     async fn search_model(&self, r: &str, want: &[&str], what: &str) -> Result<tables::MlModel> {
         let wanted = |m: &tables::MlModel| want.contains(&self.answers_of(m));
         let m = if valid_id(r) {
@@ -488,10 +475,13 @@ impl Models<'_> {
         if !wanted(&m) {
             return Err(invalid(&format!("{} isn't {what}.", m.name)));
         }
+        if !self.local {
+            return Err(not_here("Models that search documents"));
+        }
         Ok(m)
     }
 
-    /// Go's `EmbeddingModel`: an embedding model, or a language model.
+    /// An embedding model, or a language model.
     async fn embedding(&self, r: &str) -> Result<tables::MlModel> {
         self.search_model(
             r,
@@ -501,13 +491,12 @@ impl Models<'_> {
         .await
     }
 
-    /// Go's `RerankModel`.
     async fn reranker(&self, r: &str) -> Result<tables::MlModel> {
         self.search_model(r, &[RELEVANCE], "a search re-ranker")
             .await
     }
 
-    /// Go's `LanguageModel`: by id, or by the name apps send.
+    /// By id, or by the name apps send.
     async fn language(&self, r: &str) -> Result<tables::MlModel> {
         let m = if valid_id(r) {
             self.get(r).await?
@@ -542,10 +531,13 @@ impl Models<'_> {
                 m.name
             )));
         }
+        if !self.local {
+            return Err(not_here("Language models"));
+        }
         Ok(m)
     }
 
-    /// Go's `collectionSpeech`: the speech model `id`, or none for "".
+    /// The speech model `id`, or none for "".
     async fn speech(&self, id: &str) -> Result<Option<tables::MlModel>> {
         if id.is_empty() {
             return Ok(None);
@@ -555,10 +547,13 @@ impl Models<'_> {
         Ok(Some(m))
     }
 
-    /// Go's `checkMedia`, on a server that runs models itself.
     fn check_media(&self, m: &tables::MlModel, want: &str) -> Result<()> {
         if self.answers(m, want) {
-            return Ok(());
+            if self.local {
+                return Ok(());
+            }
+            let kind = mimir_arch::lookup(&m.architecture).map_or("", |a| a.title.as_str());
+            return Err(not_here(&format!("{kind} models")));
         }
         let what = match want {
             TRANSCRIPT => "a speech to text model",
@@ -569,7 +564,7 @@ impl Models<'_> {
     }
 }
 
-/// The names of the models the caller may see, by id. Go's `modelNames`.
+/// The names of the models the caller may see, by id.
 async fn model_names(db: &AsyncPgDb, p: &Principal) -> Result<HashMap<String, String>> {
     Ok(store::team_models(db, p.team())
         .await?
@@ -579,9 +574,13 @@ async fn model_names(db: &AsyncPgDb, p: &Principal) -> Result<HashMap<String, St
         .collect())
 }
 
-/// A collection the caller may see: one of their team's, whose embedding
-/// model they may use. Others read as missing. Go's `getCollection`.
-async fn seen_collection(db: &AsyncPgDb, p: &Principal, id: &str) -> Result<tables::Collection> {
+/// A collection the caller may see: one of their team's, whose embedding model
+/// they may use. Others read as missing.
+pub(super) async fn seen_collection(
+    db: &AsyncPgDb,
+    p: &Principal,
+    id: &str,
+) -> Result<tables::Collection> {
     if !valid_id(id) {
         return Err(no_collection());
     }
@@ -596,9 +595,13 @@ async fn seen_collection(db: &AsyncPgDb, p: &Principal, id: &str) -> Result<tabl
     }
 }
 
-/// A document in a collection the caller may see. Go's `getDocument`:
-/// when its collection can't be read, for any reason, it is missing.
-async fn seen_document(db: &AsyncPgDb, p: &Principal, id: &str) -> Result<tables::Document> {
+/// A document in a collection the caller may see, and the collection. When its
+/// collection can't be read, for any reason, it is missing.
+pub(super) async fn seen_document(
+    db: &AsyncPgDb,
+    p: &Principal,
+    id: &str,
+) -> Result<(tables::Document, tables::Collection)> {
     if !valid_id(id) {
         return Err(no_document());
     }
@@ -606,12 +609,11 @@ async fn seen_document(db: &AsyncPgDb, p: &Principal, id: &str) -> Result<tables
         return Err(no_document());
     };
     match seen_collection(db, p, &d.collection_id).await {
-        Ok(_) => Ok(d),
+        Ok(c) => Ok((d, c)),
         Err(_) => Err(no_document()),
     }
 }
 
-/// Go's `store.ParseName("collection", ...)`.
 fn parse_name(s: &str) -> Result<String> {
     let s = s.trim();
     if s.is_empty() || s.chars().count() > MAX_NAME {
@@ -622,7 +624,6 @@ fn parse_name(s: &str) -> Result<String> {
     Ok(s.to_owned())
 }
 
-/// Go's `collectionInstructions`.
 fn collection_instructions(s: &str) -> Result<String> {
     let s = s.trim();
     if s.chars().count() > MAX_INSTRUCTIONS {
@@ -633,9 +634,8 @@ fn collection_instructions(s: &str) -> Result<String> {
     Ok(s.to_owned())
 }
 
-/// What apps send for a model or collection to the OpenAI-compatible API:
-/// its name in lower case, with dashes for spaces and other signs. Go's
-/// `APIName`.
+/// What apps send for a model or collection to the OpenAI-compatible API: its
+/// name in lower case, with dashes for spaces and other signs.
 pub fn api_name(name: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
@@ -651,7 +651,7 @@ pub fn api_name(name: &str) -> String {
     out.trim_matches(['-', '.']).to_owned()
 }
 
-/// Go's `unicode.ToLower`: one letter for one.
+/// One letter for one.
 fn go_lower(c: char) -> char {
     if c == '\u{130}' {
         return 'i';
@@ -687,7 +687,7 @@ fn collection_proto(c: &tables::Collection, names: &HashMap<String, String>) -> 
     }
 }
 
-fn document_proto(d: &tables::Document) -> pb::Document {
+pub(super) fn document_proto(d: &tables::Document) -> pb::Document {
     pb::Document {
         id: d.id.clone(),
         collection_id: d.collection_id.clone(),
@@ -710,11 +710,11 @@ fn document_proto(d: &tables::Document) -> pb::Document {
     }
 }
 
-fn no_collection() -> Error {
+pub(super) fn no_collection() -> Error {
     Error::new(Code::NOT_FOUND, "No such collection.")
 }
 
-fn no_document() -> Error {
+pub(super) fn no_document() -> Error {
     Error::new(Code::NOT_FOUND, "No such document.")
 }
 
@@ -733,32 +733,24 @@ pub fn paths(svc: &grpcx::Service<DocumentService>) -> Vec<String> {
         .collect()
 }
 
-/// The methods served for some requests only: making and changing a
-/// collection go to the Go server when it leaves models to workers.
-pub fn partly() -> Vec<String> {
-    ["CreateCollection", "UpdateCollection"]
-        .iter()
-        .map(|m| format!("/{}/{m}", DocumentService::NAME))
-        .collect()
-}
-
 /// An endpoint calling `f` on the shared state.
-fn endpoint<Req, Resp, F>(s: &Rc<Documents>, f: F) -> Endpoint<Req, Resp>
+pub(super) fn endpoint<S, Req, Resp, F>(s: &Rc<S>, f: F) -> Endpoint<Req, Resp>
 where
+    S: 'static,
     Req: 'static,
     Resp: 'static,
-    F: AsyncFn(&Documents, Ctx, Req) -> Result<Resp> + 'static,
+    F: AsyncFn(&S, Ctx, Req) -> Result<Resp> + 'static,
 {
     let s = s.clone();
     let f = Rc::new(f);
     Endpoint::new(async move |ctx: Ctx, req: Req| f(&s, ctx, req).await)
 }
 
-fn caller(ctx: &Ctx) -> Result<&Principal> {
+pub(super) fn caller(ctx: &Ctx) -> Result<&Principal> {
     auth::principal(ctx).ok_or_else(|| Error::new(Code::UNAUTHORIZED, "Sign in to continue."))
 }
 
-fn invalid(msg: &str) -> Error {
+pub(super) fn invalid(msg: &str) -> Error {
     Error::new(Code::INVALID, msg.to_owned())
 }
 
@@ -767,7 +759,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn api_names_as_go_writes_them() {
+    fn api_names() {
         for (name, want) in [
             ("Help Desk", "help-desk"),
             ("  Policies (2026)!  ", "policies-2026"),
@@ -782,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn names_and_instructions_as_go_checks_them() {
+    fn names_and_instructions() {
         assert_eq!(parse_name("  Help  ").ok().as_deref(), Some("Help"));
         assert!(parse_name("   ").is_err());
         assert!(parse_name(&"é".repeat(100)).is_ok());

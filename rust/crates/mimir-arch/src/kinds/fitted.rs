@@ -8,7 +8,9 @@
 
 use std::sync::Arc;
 
+use ferrostat::map::Map;
 use ferrostat::ml::{Answers, Export, TableModel};
+use ferrostat::model::Model;
 
 use super::auto;
 use crate::error::{Error, Result};
@@ -181,7 +183,8 @@ pub fn table(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
     }
     .with_shape(shape)
     .write()?;
-    let model = TableModel::from_bytes(&file)
+    let model = Model::from_map(Map::keep(file))
+        .and_then(|m| TableModel::from_model(&m))
         .map_err(|e| Error::Weights(e.to_string()))?
         .ok_or_else(|| Error::Weights("the file holds another kind of model".into()))?;
     let chances = matches!(
@@ -196,8 +199,8 @@ pub fn table(shape: &str, t: &Tensors) -> Result<Arc<dyn Module>> {
 }
 
 /// The mean and spread of each column, leaving missing cells out, as the
-/// models that compare columns even them out by (Go's `FitScaler`): a
-/// column that never changes has a spread of 0.
+/// models that compare columns even them out by: a column that never changes
+/// has a spread of 0.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scaler {
     pub mean: Vec<f32>,

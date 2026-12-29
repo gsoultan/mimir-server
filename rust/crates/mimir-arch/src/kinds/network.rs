@@ -4,21 +4,22 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The neural networks: for a table's row, a handwritten digit, a photo,
-//! and a photo beside a row (Go's internal/arch/arch.go). A [`Net`] is
-//! built fresh to be taught, by ferrostat's trainer, and opened from its
-//! weights to answer.
+//! The neural networks: for a table's row, a handwritten digit, a photo, a
+//! photo beside a row, and a second of sound. A [`Net`] is built fresh to be
+//! taught, by ferrostat's trainer, and opened from its weights to answer.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use ferrostat::nn::{Dropout, LayerState, Module as Layered};
 use ferrostat::random::Rng;
-use ferrostat::tensor::{Conv2d, Pool2d, Tape, Tensor, Var};
-use ferrostat::StatError;
+use ferrostat::tensor::{Pool2d, Tape, Tensor, Var};
 use mimir_data::schema::{PHOTO_PIXELS, PHOTO_SIZE};
 
+use super::chain::{each, each_mut, named, plain, through, Chain, Layout, Step, Told, Window};
 use crate::error::{Error, Result};
 use crate::layers::{self, Layer};
+use crate::media::SOUND_SAMPLES;
 use crate::module::{questions, Module, Spec};
 use crate::registry::{output, Architecture};
 use crate::tensors::{Tensors, LAYERS};
@@ -28,94 +29,11 @@ use crate::tensors::{Tensors, LAYERS};
 const SIDE: usize = PHOTO_SIZE as usize;
 const PIXELS: usize = PHOTO_PIXELS as usize;
 
-/// One step of a network. Weights are parameters on a tape.
-enum Step {
-    /// Evens numbers out: less a mean, over a spread.
-    Even {
-        mean: Vec<f32>,
-        std: Vec<f32>,
-    },
-    /// Every number out weighs every number in; the weight is [in, out],
-    /// turned from the file's [out, in].
-    Full {
-        weight: Var,
-        bias: Var,
-    },
-    /// Looks for patterns 3 by 3, keeping the size.
-    Look {
-        weight: Var,
-        bias: Var,
-    },
-    Relu,
-    /// Halves both sides, keeping the largest of each four.
-    Halve,
-    Flatten,
-    /// A photo's numbers as channels of rows, from 0..1 to -2..2.
-    Photo,
-    /// A digit's numbers as one channel of rows.
-    Digit,
-    Forget(Dropout),
-    /// Back into the answer's own units.
-    Unscale {
-        mean: f32,
-        std: f32,
-    },
-    /// Nothing below 0, once it is done learning.
-    Floor,
-}
-
-/// Steps in order, with the name each one's weights have in the file.
-type Chain = Vec<(String, Step)>;
-
-/// Lays the steps of a network out on a tape, with fresh weights.
-struct Layout<'a> {
-    tape: &'a mut Tape<f32>,
-    rng: &'a mut Rng,
-}
+/// The share of numbers a photo or sound network forgets at random before
+/// its last layer, so that it doesn't lean on any one of them.
+const FORGET: f64 = 0.2;
 
 impl Layout<'_> {
-    /// A parameter of fresh values between plus and minus one over the
-    /// root of how many numbers feed each output.
-    fn fresh(&mut self, dims: &[usize], fan_in: usize) -> Result<Var> {
-        let bound = 1.0 / (fan_in.max(1) as f64).sqrt();
-        let mut t = Tensor::zeros(dims)?;
-        for v in t.data_mut() {
-            *v = (bound * (2.0 * self.rng.next_f64() - 1.0)) as f32;
-        }
-        Ok(self.tape.param(t)?)
-    }
-
-    fn full(&mut self, from: usize, to: usize) -> Result<Step> {
-        Ok(Step::Full {
-            weight: self.fresh(&[from, to], from)?,
-            bias: self.fresh(&[to], from)?,
-        })
-    }
-
-    fn look(&mut self, from: usize, to: usize) -> Result<Step> {
-        let fan_in = from * 9;
-        Ok(Step::Look {
-            weight: self.fresh(&[to, from, 3, 3], fan_in)?,
-            bias: self.fresh(&[to, 1, 1], fan_in)?,
-        })
-    }
-
-    /// Evens in numbers out by the averages and spreads given; leaves them
-    /// as they are when those are missing.
-    fn even(from: usize, mean: &[f32], std: &[f32]) -> Step {
-        if mean.len() == from && std.len() == from {
-            Step::Even {
-                mean: mean.to_vec(),
-                std: std.to_vec(),
-            }
-        } else {
-            Step::Even {
-                mean: vec![0.0; from],
-                std: vec![1.0; from],
-            }
-        }
-    }
-
     /// The network for a row of numbers, answering with `to` of them.
     fn table(&mut self, s: &Spec, to: usize) -> Result<Vec<Step>> {
         let from = s.size();
@@ -137,35 +55,229 @@ impl Layout<'_> {
         Ok(out)
     }
 
-    /// The picture network the photo kinds share: three rounds of looking
-    /// for patterns and halving the size.
+    /// Rounds of looking for patterns and halving the size, each from one
+    /// number of channels to the next.
+    fn rounds(&mut self, channels: &[usize]) -> Result<Vec<Step>> {
+        let mut out = Vec::new();
+        for pair in channels.windows(2) {
+            if let [from, to] = *pair {
+                out.push(self.look(from, to, Window::of(3), true)?);
+                out.push(Step::Relu);
+                out.push(Step::Largest(Pool2d::new(2)));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The picture network the small photo kinds share: three rounds of
+    /// looking for patterns and halving the size.
     fn photo(&mut self) -> Result<Vec<Step>> {
         let side = SIDE / 8;
+        let mut out = vec![Step::Photo(SIDE)];
+        out.extend(self.rounds(&[3, 16, 32, 64])?);
+        out.push(Step::Flatten);
+        out.push(self.full(64 * side * side, 128)?);
+        out.push(Step::Relu);
+        Ok(out)
+    }
+
+    /// The network for a photo beside a row of numbers.
+    fn photo_beside_row(&mut self, s: &Spec) -> Result<Net> {
+        let f = s
+            .size()
+            .checked_sub(PIXELS)
+            .ok_or_else(|| Error::Input("a photo model without a photo".into()))?;
+        let side = self.photo()?;
+        let mut table = Vec::new();
+        let mut width = 128;
+        if f > 0 {
+            let hidden = (4 * f).clamp(16, 128);
+            table = vec![
+                Layout::even(f, &s.mean, &s.std),
+                self.full(f, hidden)?,
+                Step::Relu,
+            ];
+            width += hidden;
+        }
+        let labels = s.labels.len();
+        let head = vec![self.full(width, 64)?, Step::Relu, self.full(64, labels)?];
+        Ok(Net {
+            photo: Some((named("Photo.", side), named("Table.", table))),
+            head: named("Head.", head),
+            width: PIXELS + f,
+            answers: labels,
+            training: true,
+        })
+    }
+
+    /// The last layer of a photo or sound network, called name: the average
+    /// of each of `from` channels, weighed into an answer of `to` numbers.
+    fn head(&mut self, name: &str, from: usize, to: usize, forget: bool) -> Result<Chain> {
+        let mut out = vec![plain(Step::Average)];
+        if forget {
+            let seed = self.rng.next_u64();
+            out.push(plain(Step::Forget(Dropout::new(FORGET, seed)?)));
+        }
+        out.push((name.to_owned(), self.full(from, to)?));
+        Ok(out)
+    }
+
+    /// An 18-layer residual network called name, up to its last pictures,
+    /// and how many channels those have. `small` keeps small photos their
+    /// size at first; `width` scales the channels.
+    pub(super) fn resnet(&mut self, name: &str, width: f64, small: bool) -> Result<(Chain, usize)> {
+        let wide = |i: usize| (((64 << i) as f64 * width) as usize).max(8);
+        let stem = match small {
+            true => Window::of(3),
+            false => Window::of(7).every(2),
+        };
+        let mut from = wide(0);
+        let first = format!("{name}.Stem.Layers.0");
+        let mut out = self.filter(&first, (3, from), stem, Some(Step::Relu))?;
+        if !small {
+            out.push(plain(Step::Largest(Pool2d {
+                kernel: (3, 3),
+                stride: (2, 2),
+                padding: (1, 1),
+            })));
+        }
+        for i in 0..4 {
+            let to = wide(i);
+            for j in 0..2 {
+                let step = if i > 0 && j == 0 { 2 } else { 1 };
+                let block = format!("{name}.Stages.{i}.Layers.{j}");
+                out.extend(self.residual(&block, (from, to), step)?);
+                from = to;
+            }
+        }
+        Ok((out, from))
+    }
+
+    /// A block of a residual network: what two filters find, added to what
+    /// it was given.
+    fn residual(&mut self, name: &str, (from, to): (usize, usize), step: usize) -> Result<Chain> {
+        let part = |p: &str| format!("{name}.{p}");
+        let over = Window::of(3);
+        let mut inner = self.filter(&part("A"), (from, to), over.every(step), Some(Step::Relu))?;
+        inner.extend(self.filter(&part("B"), (to, to), over, None)?);
+        let mut short = Chain::new();
+        if step != 1 || from != to {
+            let w = Window::of(1).every(step);
+            short = self.filter(&part("Down"), (from, to), w, None)?;
+        }
         Ok(vec![
-            Step::Photo,
-            self.look(3, 16)?,
-            Step::Relu,
-            Step::Halve,
-            self.look(16, 32)?,
-            Step::Relu,
-            Step::Halve,
-            self.look(32, 64)?,
-            Step::Relu,
-            Step::Halve,
-            Step::Flatten,
-            self.full(64 * side * side, 128)?,
-            Step::Relu,
+            plain(Step::Sum(vec![inner, short])),
+            plain(Step::Relu),
         ])
+    }
+
+    /// A MobileNetV2 called name for small photos, up to its last pictures,
+    /// and how many channels those have.
+    fn mobilenet(&mut self, name: &str, width: f64) -> Result<(Chain, usize)> {
+        /// How many times wider each block works than what it is given, the
+        /// channels it hands on, how many such blocks, and how far apart
+        /// the first of them looks.
+        const ROWS: [(usize, usize, usize, usize); 7] = [
+            (1, 16, 1, 1),
+            (6, 24, 2, 2),
+            (6, 32, 3, 2),
+            (6, 64, 4, 2),
+            (6, 96, 3, 1),
+            (6, 160, 3, 2),
+            (6, 320, 1, 1),
+        ];
+        let layer = |i: usize| format!("{name}.Body.Layers.{i}");
+        let mut from = eighths(32.0 * width);
+        let mut out = self.filter(&layer(0), (3, from), Window::of(3), Some(Step::Relu6))?;
+        let mut at = 1;
+        // Small photos keep their size a while longer: through the row of 24
+        // channels, and any that comes out as narrow.
+        let kept = eighths(24.0 * width);
+        for (times, to, blocks, first) in ROWS {
+            let to = eighths(to as f64 * width);
+            let first = if to == kept { 1 } else { first };
+            for j in 0..blocks {
+                let step = if j == 0 { first } else { 1 };
+                out.extend(self.inverted(&layer(at), (from, to), times, step)?);
+                from = to;
+                at += 1;
+            }
+        }
+        let last = eighths(1280.0 * width.max(1.0));
+        out.extend(self.filter(&layer(at), (from, last), Window::of(1), Some(Step::Relu6))?);
+        Ok((out, last))
+    }
+
+    /// A block of a MobileNet: it widens what it is given, looks at each
+    /// channel on its own, and narrows what it finds.
+    fn inverted(
+        &mut self,
+        name: &str,
+        (from, to): (usize, usize),
+        times: usize,
+        step: usize,
+    ) -> Result<Chain> {
+        let part = |p: &str| format!("{name}.{p}");
+        let (one, mid) = (Window::of(1), from * times);
+        let mut inner = Chain::new();
+        if times != 1 {
+            inner = self.filter(&part("Expand"), (from, mid), one, Some(Step::Relu6))?;
+        }
+        let alone = Window::of(3).every(step).in_groups(mid);
+        inner.extend(self.filter(&part("Depth"), (mid, mid), alone, Some(Step::Relu6))?);
+        inner.extend(self.filter(&part("Project"), (mid, to), one, None)?);
+        if step == 1 && from == to {
+            inner = vec![plain(Step::Sum(vec![inner, Chain::new()]))];
+        }
+        Ok(inner)
+    }
+
+    /// The network that tells sounds apart: four rounds of looking twice
+    /// for patterns, over the pitches of a sound and time.
+    fn sound(&mut self, width: f64, to: usize) -> Result<Chain> {
+        let mut out = vec![("Mel.Filters".to_owned(), Self::ear()?)];
+        let mut from = 1;
+        for i in 0..4 {
+            let wide = (((64 << i) as f64 * width) as usize).max(4);
+            for part in ["A", "B"] {
+                let look = self.look(from, wide, Window::of(3), false)?;
+                out.push((format!("Blocks.{i}.{part}"), look));
+                out.push((format!("Blocks.{i}.N{part}"), self.norm(wide)?));
+                out.push(plain(Step::Relu));
+                from = wide;
+            }
+            out.push(plain(Step::Halve));
+        }
+        out.extend(self.head("Head", from, to, true)?);
+        Ok(out)
     }
 }
 
-/// Names steps as Go's nn.Sequential does its layers.
-fn named(under: &str, steps: Vec<Step>) -> Chain {
-    steps
-        .into_iter()
-        .enumerate()
-        .map(|(i, s)| (format!("{under}Layers.{i}"), s))
-        .collect()
+/// A number of channels near c, in eighths and never a tenth below it.
+fn eighths(c: f64) -> usize {
+    let near = ((c + 4.0) as usize / 8 * 8).max(8);
+    if (near as f64) < 0.9 * c {
+        near + 8
+    } else {
+        near
+    }
+}
+
+/// Whether the last layer of kind a's networks can be replaced, so that a new
+/// one learns other answers from what an earlier model learned to see or hear.
+pub fn headed(a: &Architecture) -> bool {
+    matches!(
+        a.name.as_str(),
+        "photo-resnet" | "photo-mobilenet" | "sound"
+    )
+}
+
+/// A model to start another from, and what it answers and reads.
+#[derive(Clone, Copy)]
+pub struct Base<'a> {
+    pub weights: &'a Tensors,
+    pub labels: &'a [String],
+    pub features: &'a [String],
 }
 
 /// A network on a tape.
@@ -180,6 +292,18 @@ pub struct Net {
 }
 
 impl Net {
+    /// A network of one chain, whose questions have width numbers and
+    /// whose answers have as many as given.
+    pub(super) fn of(chain: Chain, width: usize, answers: usize) -> Net {
+        Net {
+            photo: None,
+            head: chain,
+            width,
+            answers,
+            training: true,
+        }
+    }
+
     /// Lays out a fresh network of kind a for spec s on an empty tape.
     pub fn fresh(tape: &mut Tape<f32>, a: &Architecture, s: &Spec, rng: &mut Rng) -> Result<Net> {
         let mut on = Layout { tape, rng };
@@ -192,60 +316,43 @@ impl Net {
         if answers == 0 || s.size() == 0 {
             return Err(Error::Input("a model of no numbers or no answers".into()));
         }
-        let mut photo = None;
-        let (head, width) = match a.name.as_str() {
-            "mnist-mlp" => (
-                vec![
+        Ok(match a.name.as_str() {
+            "mnist-mlp" => {
+                let steps = vec![
                     Step::Flatten,
                     on.full(28 * 28, 256)?,
                     Step::Relu,
                     on.full(256, 10)?,
-                ],
-                28 * 28,
-            ),
-            // Go's list has no step for laying the numbers out, so its
-            // name is no one's.
-            "mnist-cnn" => (
-                vec![
-                    on.look(1, 16)?,
-                    Step::Relu,
-                    Step::Halve,
-                    on.look(16, 32)?,
-                    Step::Relu,
-                    Step::Halve,
-                    Step::Flatten,
-                    on.full(32 * 7 * 7, 10)?,
-                ],
-                28 * 28,
-            ),
+                ];
+                Net::of(named("", steps), 28 * 28, answers)
+            }
+            "mnist-cnn" => {
+                let mut steps = on.rounds(&[1, 16, 32])?;
+                steps.push(Step::Flatten);
+                steps.push(on.full(32 * 7 * 7, 10)?);
+                // Go's list has no step for laying the numbers out, so its
+                // name is no one's.
+                let mut head = vec![plain(Step::Digit)];
+                head.extend(named("", steps));
+                Net::of(head, 28 * 28, answers)
+            }
             "photo-cnn" => {
                 let mut steps = on.photo()?;
                 steps.push(on.full(128, labels)?);
-                (steps, PIXELS)
+                Net::of(named("", steps), PIXELS, answers)
             }
-            "photo-table" => {
-                let f = s
-                    .size()
-                    .checked_sub(PIXELS)
-                    .ok_or_else(|| Error::Input("a photo model without a photo".into()))?;
-                let side = on.photo()?;
-                let mut table = Vec::new();
-                let mut width = 128;
-                if f > 0 {
-                    let hidden = (4 * f).clamp(16, 128);
-                    table = vec![
-                        Layout::even(f, &s.mean, &s.std),
-                        on.full(f, hidden)?,
-                        Step::Relu,
-                    ];
-                    width += hidden;
-                }
-                photo = Some((named("Photo.", side), named("Table.", table)));
-                (
-                    vec![on.full(width, 64)?, Step::Relu, on.full(64, labels)?],
-                    PIXELS + f,
-                )
+            "photo-table" => on.photo_beside_row(s)?,
+            "photo-resnet" => {
+                let (body, wide) = on.resnet("Net", 1.0, true)?;
+                let head = on.head("Net.Head.Linear", wide, labels, false)?;
+                Net::of(photo_of(SIDE, [body, head]), PIXELS, answers)
             }
+            "photo-mobilenet" => {
+                let (body, wide) = on.mobilenet("Net", 0.5)?;
+                let head = on.head("Net.Head.Linear", wide, labels, true)?;
+                Net::of(photo_of(SIDE, [body, head]), PIXELS, answers)
+            }
+            "sound" => Net::of(on.sound(0.25, labels)?, SOUND_SAMPLES, answers),
             _ if a.designable || a.rival => {
                 let mut steps = on.table(s, answers)?;
                 if a.answers == output::NUMBER {
@@ -261,21 +368,42 @@ impl Net {
                 if a.name == "number-either" {
                     steps.push(Step::Floor);
                 }
-                (steps, s.size())
+                Net::of(named("", steps), s.size(), answers)
             }
             name => return Err(Error::Other(format!("{name} isn't a network"))),
-        };
-        let mut head = named(if photo.is_some() { "Head." } else { "" }, head);
-        if a.name == "mnist-cnn" {
-            head.insert(0, (String::new(), Step::Digit));
-        }
-        Ok(Net {
-            photo,
-            head,
-            width,
-            answers,
-            training: true,
         })
+    }
+
+    /// Lays out a network of kind a for spec s, whose questions are made of
+    /// features, on an empty tape. It goes on from base when the two read
+    /// the same: whole when they also answer the same, and else, for a
+    /// kind whose last layer can be replaced, with a new one of those.
+    /// Says whether it goes on from base; one that doesn't is fresh.
+    pub fn starting(
+        tape: &mut Tape<f32>,
+        a: &Architecture,
+        s: &Spec,
+        features: &[String],
+        base: Option<Base<'_>>,
+        rng: &mut Rng,
+    ) -> Result<(Net, bool)> {
+        let mut net = Net::fresh(tape, a, s, rng)?;
+        let Some(base) = base.filter(|b| b.features == features) else {
+            return Ok((net, false));
+        };
+        let fits = if base.labels == s.labels {
+            net.load(tape, base.weights)
+        } else if headed(a) && !base.labels.is_empty() {
+            net.load_body(tape, base.weights)
+        } else {
+            return Ok((net, false));
+        };
+        if fits.is_ok() {
+            return Ok((net, true));
+        }
+        // What was taken before the misfit showed must not stay.
+        *tape = Tape::new();
+        Ok((Net::fresh(tape, a, s, rng)?, false))
     }
 
     /// How many numbers a question has, and an answer.
@@ -287,164 +415,55 @@ impl Net {
         self.answers
     }
 
-    /// Every step, with the name of its weights.
-    fn steps(&self) -> impl Iterator<Item = &(String, Step)> {
-        let (a, b): (&[_], &[_]) = match &self.photo {
-            Some((a, b)) => (a, b),
-            None => (&[], &[]),
-        };
-        a.iter().chain(b).chain(&self.head)
+    fn chains(&self) -> impl Iterator<Item = &Chain> {
+        let sides = self.photo.iter().flat_map(|(a, b)| [a, b]);
+        sides.chain(std::iter::once(&self.head))
     }
 
-    fn steps_mut(&mut self) -> impl Iterator<Item = &mut (String, Step)> {
-        let (a, b): (&mut [_], &mut [_]) = match &mut self.photo {
-            Some((a, b)) => (a, b),
-            None => (&mut [], &mut []),
-        };
-        a.iter_mut().chain(b).chain(&mut self.head)
+    fn chains_mut(&mut self) -> impl Iterator<Item = &mut Chain> {
+        let sides = self.photo.iter_mut().flat_map(|(a, b)| [a, b]);
+        sides.chain(std::iter::once(&mut self.head))
+    }
+
+    /// Changes every step; f says when one fails.
+    fn every(&mut self, f: &mut dyn FnMut(&str, &mut Step) -> Result<()>) -> Result<()> {
+        self.chains_mut().try_for_each(|chain| each_mut(chain, f))
     }
 
     /// Takes the weights t holds.
     pub fn load(&mut self, tape: &mut Tape<f32>, t: &Tensors) -> Result<()> {
-        for (name, step) in self.steps_mut() {
-            let of = |what: &str| format!("{name}.{what}");
-            match step {
-                Step::Even { mean, std } => {
-                    *mean = t.floats_of(&of("Mean"), mean.len())?;
-                    *std = t.floats_of(&of("Std"), std.len())?;
-                }
-                Step::Unscale { mean, std } => {
-                    let one = |what: &str| -> Result<f32> {
-                        let v = t.floats_of(&of(what), 1)?;
-                        Ok(v.first().copied().unwrap_or_default())
-                    };
-                    (*mean, *std) = (one("Mean")?, one("Std")?);
-                }
-                Step::Full { weight, bias } => {
-                    let dims = tape.value(*weight)?.dims().to_vec();
-                    let (from, to) = match dims.as_slice() {
-                        [from, to] => (*from, *to),
-                        _ => continue,
-                    };
-                    let w = t.floats_of(&of("Weight"), from * to)?;
-                    put(tape, *weight, &turned(&w, to, from))?;
-                    put(tape, *bias, &t.floats_of(&of("Bias"), to)?)?;
-                }
-                Step::Look { weight, bias } => {
-                    for (v, what) in [(*weight, "Weight"), (*bias, "Bias")] {
-                        let len = tape.value(v)?.data().len();
-                        put(tape, v, &t.floats_of(&of(what), len)?)?;
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(())
+        self.every(&mut |name, step| step.load(name, tape, t))
+    }
+
+    /// Takes the weights t holds but the last layer's, which stays as it
+    /// is.
+    fn load_body(&mut self, tape: &mut Tape<f32>, t: &Tensors) -> Result<()> {
+        let last = self.head.pop();
+        let done = self.load(tape, t);
+        self.head.extend(last);
+        done
     }
 
     /// The weights, by the names and in the shapes Go keeps them.
     pub fn save(&self, tape: &Tape<f32>) -> Result<Tensors> {
         let mut t = Tensors::new();
-        for (name, step) in self.steps() {
-            let of = |what: &str| format!("{name}.{what}");
-            match step {
-                Step::Even { mean, std } => {
-                    t.put_floats(&of("Mean"), &[1, mean.len()], mean);
-                    t.put_floats(&of("Std"), &[1, std.len()], std);
+        let mut done = Ok(());
+        for chain in self.chains() {
+            each(chain, &mut |name, step| {
+                if done.is_ok() {
+                    done = step.save(name, tape, &mut t);
                 }
-                Step::Unscale { mean, std } => {
-                    t.put_floats(&of("Mean"), &[1, 1], &[*mean]);
-                    t.put_floats(&of("Std"), &[1, 1], &[*std]);
-                }
-                Step::Full { weight, bias } => {
-                    let w = tape.value(*weight)?;
-                    if let [from, to] = *w.dims() {
-                        t.put_floats(&of("Weight"), &[to, from], &turned(w.data(), from, to));
-                    }
-                    let b = tape.value(*bias)?;
-                    t.put_floats(&of("Bias"), &[b.data().len()], b.data());
-                }
-                Step::Look { weight, bias } => {
-                    let w = tape.value(*weight)?;
-                    t.put_floats(&of("Weight"), w.dims(), w.data());
-                    let b = tape.value(*bias)?;
-                    t.put_floats(&of("Bias"), &[b.data().len()], b.data());
-                }
-                _ => {}
-            }
+            });
         }
-        Ok(t)
+        done.map(|()| t)
     }
 }
 
-/// Rows by cols numbers with the two swapped.
-fn turned(v: &[f32], rows: usize, cols: usize) -> Vec<f32> {
-    let mut out = Vec::with_capacity(v.len());
-    for c in 0..cols {
-        out.extend(v.iter().skip(c).step_by(cols.max(1)).take(rows));
-    }
+/// A photo of so long a side laid out, and the parts that read it.
+pub(super) fn photo_of(side: usize, parts: [Chain; 2]) -> Chain {
+    let mut out = vec![plain(Step::Photo(side))];
+    out.extend(parts.into_iter().flatten());
     out
-}
-
-fn put(tape: &mut Tape<f32>, p: Var, v: &[f32]) -> Result<()> {
-    let (to, _) = tape.param_mut(p)?;
-    if to.len() != v.len() {
-        return Err(Error::Weights("weights of another size".into()));
-    }
-    to.copy_from_slice(v);
-    Ok(())
-}
-
-type Told<T> = std::result::Result<T, StatError>;
-
-/// Runs x through the steps.
-fn through(chain: &mut Chain, tape: &mut Tape<f32>, mut x: Var, training: bool) -> Told<Var> {
-    for (_, step) in chain {
-        x = match step {
-            Step::Even { mean, std } => {
-                let m = tape.input_slice(&[1, mean.len()], mean)?;
-                let s = tape.input_slice(&[1, std.len()], std)?;
-                let x = tape.sub(x, m)?;
-                tape.div(x, s)?
-            }
-            Step::Full { weight, bias } => {
-                let y = tape.matmul(x, *weight)?;
-                tape.add(y, *bias)?
-            }
-            Step::Look { weight, bias } => {
-                let y = tape.conv2d(x, *weight, Conv2d::new(1, 1))?;
-                tape.add(y, *bias)?
-            }
-            Step::Relu => tape.relu(x)?,
-            Step::Halve => tape.max_pool2d(x, Pool2d::new(2))?,
-            Step::Flatten => {
-                let dims = tape.value(x)?.dims();
-                let n = dims.first().copied().unwrap_or(1).max(1);
-                let rest = dims.iter().product::<usize>() / n;
-                tape.reshape(x, &[n, rest])?
-            }
-            Step::Photo => {
-                let n = tape.value(x)?.data().len() / PIXELS;
-                let x = tape.shift(x, -0.5)?;
-                let x = tape.scale(x, 4.0)?;
-                tape.reshape(x, &[n, 3, SIDE, SIDE])?
-            }
-            Step::Digit => {
-                let n = tape.value(x)?.data().len() / (28 * 28);
-                tape.reshape(x, &[n, 1, 28, 28])?
-            }
-            Step::Forget(d) => d.forward(tape, x)?,
-            Step::Unscale { mean, std } => {
-                let x = tape.scale(x, *std)?;
-                tape.shift(x, *mean)?
-            }
-            // While it learns it lets answers through, so one below 0 is
-            // still pulled up.
-            Step::Floor if training => x,
-            Step::Floor => tape.relu(x)?,
-        };
-    }
-    Ok(x)
 }
 
 /// A network as ferrostat teaches one: x is [questions, numbers].
@@ -467,51 +486,94 @@ impl Layered<f32> for Net {
     }
 
     fn params(&self) -> Vec<Var> {
-        self.steps()
-            .filter_map(|(_, s)| match s {
-                Step::Full { weight, bias } | Step::Look { weight, bias } => Some([*weight, *bias]),
-                _ => None,
-            })
-            .flatten()
-            .collect()
+        let mut out = Vec::new();
+        for chain in self.chains() {
+            each(chain, &mut |_, step| out.extend(step.params()));
+        }
+        out
     }
 
     fn set_training(&mut self, on: bool) {
         self.training = on;
-        for (_, s) in self.steps_mut() {
-            if let Step::Forget(d) = s {
-                Layered::<f32>::set_training(d, on);
-            }
-        }
+        // This can't fail.
+        let _ = self.every(&mut |_, step| {
+            step.set_training(on);
+            Ok(())
+        });
     }
 
     fn states(&mut self, f: &mut dyn FnMut(LayerState<'_>)) {
-        for (_, s) in self.steps_mut() {
-            if let Step::Forget(d) = s {
-                Layered::<f32>::states(d, f);
-            }
-        }
+        // Nor can this.
+        let _ = self.every(&mut |_, step| {
+            step.states(f);
+            Ok(())
+        });
     }
 }
 
-/// An opened network. A tape is used by one question at a time, so each
-/// that comes while others are answered gets one of its own, kept for the
-/// next.
-struct Network {
-    a: Architecture,
-    spec: Spec,
+/// A network ready to answer, on a tape of its own.
+type Ready = (Tape<f32>, Net);
+
+/// Lays a network out on an empty tape.
+type Lay = dyn Fn(&mut Tape<f32>, &mut Rng) -> Result<Net> + Send + Sync;
+
+/// The most numbers a network reads at a time: 32 photos' worth. More
+/// questions are answered in turns, so a long list takes no more memory.
+const AT_A_TIME: usize = 32 * PIXELS;
+
+/// The most memory the copies of one network's weights take together, in
+/// bytes, and what a copy may keep beside its own for the next question.
+const COPIES: usize = 256 << 20;
+const SPARE: usize = 64 << 20;
+
+/// How long a question waits for a copy to come free.
+const PATIENCE: Duration = Duration::from_secs(300);
+
+/// An opened network. A tape is used by one question at a time, so there
+/// are a few copies, laid out when first needed and kept for the next
+/// question. One that comes while all of them are answering waits.
+pub(super) struct Network {
+    lay: Box<Lay>,
     weights: Tensors,
     width: usize,
     answers: usize,
-    idle: Mutex<Vec<(Tape<f32>, Net)>>,
-    keep: usize,
+    copies: Mutex<Copies>,
+    back: Condvar,
+    most: usize,
+}
+
+/// The copies waiting, and how many are answering.
+#[derive(Default)]
+struct Copies {
+    idle: Vec<Ready>,
+    out: usize,
 }
 
 impl Network {
-    fn ready(a: &Architecture, spec: &Spec, t: &Tensors) -> Result<(Tape<f32>, Net)> {
+    /// Opens the network that lay lays out with the weights t holds.
+    pub fn open(lay: Box<Lay>, t: &Tensors) -> Result<Network> {
+        // No core opens one, so this says how many CPUs there are.
+        #[allow(clippy::disallowed_methods)]
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let mut n = Network {
+            lay,
+            weights: t.clone(),
+            width: 0,
+            answers: 0,
+            copies: Mutex::default(),
+            back: Condvar::new(),
+            most: (COPIES / t.bytes().max(1)).clamp(1, cores),
+        };
+        let first = n.ready()?;
+        (n.width, n.answers) = (first.1.width, first.1.answers);
+        n.copies().idle.push(first);
+        Ok(n)
+    }
+
+    fn ready(&self) -> Result<Ready> {
         let mut tape = Tape::new();
-        let mut net = Net::fresh(&mut tape, a, spec, &mut Rng::seed_from_u64(1))?;
-        net.load(&mut tape, t)?;
+        let mut net = (self.lay)(&mut tape, &mut Rng::seed_from_u64(1))?;
+        net.load(&mut tape, &self.weights)?;
         net.set_training(false);
         // Nothing is learned here, so no gradients are kept.
         for p in net.params() {
@@ -520,8 +582,83 @@ impl Network {
         Ok((tape, net))
     }
 
-    fn idle(&self) -> std::sync::MutexGuard<'_, Vec<(Tape<f32>, Net)>> {
-        self.idle.lock().unwrap_or_else(PoisonError::into_inner)
+    fn copies(&self) -> MutexGuard<'_, Copies> {
+        self.copies.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A copy to answer with, which goes back when dropped.
+    fn lend(&self) -> Result<Lent<'_>> {
+        let busy = |c: &mut Copies| c.idle.is_empty() && c.out >= self.most;
+        let mut copies = self.copies();
+        // Looked at first, since waiting reads the clock, and in a browser,
+        // where nothing is ever busy, there is none to read.
+        if busy(&mut copies) {
+            let waited;
+            (copies, waited) = self
+                .back
+                .wait_timeout_while(copies, PATIENCE, busy)
+                .unwrap_or_else(PoisonError::into_inner);
+            if waited.timed_out() {
+                return Err(Error::Other("the model is busy; try again".into()));
+            }
+        }
+        copies.out += 1;
+        let copy = copies.idle.pop();
+        drop(copies);
+        let mut lent = Lent { of: self, copy };
+        if lent.copy.is_none() {
+            lent.copy = Some(self.ready()?);
+        }
+        Ok(lent)
+    }
+
+    /// Answers the questions laid end to end in rows, a few at a time: take
+    /// gets each few's answers as the network gives them, in order.
+    pub fn each(
+        &self,
+        rows: &[f32],
+        take: &mut dyn FnMut(&Tensor<f32>) -> Result<()>,
+    ) -> Result<()> {
+        if questions(self.width, rows)? == 0 {
+            return Ok(());
+        }
+        let mut lent = self.lend()?;
+        let Some((tape, net)) = &mut lent.copy else {
+            return Ok(());
+        };
+        let some = (AT_A_TIME / self.width).max(1);
+        for part in rows.chunks(some * self.width) {
+            tape.reset();
+            let x = tape.input_slice(&[part.len() / self.width, self.width], part)?;
+            let y = net.forward(tape, x)?;
+            take(tape.value(y)?)?;
+        }
+        Ok(())
+    }
+}
+
+/// A copy of a network lent to one question.
+struct Lent<'a> {
+    of: &'a Network,
+    copy: Option<Ready>,
+}
+
+impl Drop for Lent<'_> {
+    fn drop(&mut self) {
+        // One a panic went through may be half done, so it isn't kept.
+        let copy = self.copy.take().filter(|_| !std::thread::panicking());
+        let copy = copy.map(|(mut tape, net)| {
+            tape.reset();
+            if tape.memory() > self.of.weights.bytes() + SPARE {
+                tape.trim();
+            }
+            (tape, net)
+        });
+        let mut copies = self.of.copies();
+        copies.out = copies.out.saturating_sub(1);
+        copies.idle.extend(copy);
+        drop(copies);
+        self.of.back.notify_one();
     }
 }
 
@@ -535,43 +672,28 @@ impl Module for Network {
     }
 
     fn run(&self, rows: &[f32], out: &mut [f32]) -> Result<()> {
-        let n = questions(self.width, rows)?;
-        if n == 0 {
-            return Ok(());
+        let wrong = || Error::Input("answers of another size".into());
+        if out.len() != questions(self.width, rows)? * self.answers {
+            return Err(wrong());
         }
-        let waiting = self.idle().pop();
-        let (mut tape, mut net) = match waiting {
-            Some(ready) => ready,
-            None => Self::ready(&self.a, &self.spec, &self.weights)?,
-        };
-        tape.reset();
-        let x = tape.input_slice(&[n, self.width], rows)?;
-        let y = net.forward(&mut tape, x)?;
-        let y = tape.value(y)?.data();
-        if y.len() != out.len() {
-            return Err(Error::Input("answers of another size".into()));
-        }
-        out.copy_from_slice(y);
-        let mut idle = self.idle();
-        if idle.len() < self.keep {
-            idle.push((tape, net));
-        }
-        Ok(())
+        let mut rest = out;
+        self.each(rows, &mut |y| {
+            let y = y.data();
+            let (to, after) = std::mem::take(&mut rest)
+                .split_at_mut_checked(y.len())
+                .ok_or_else(wrong)?;
+            to.copy_from_slice(y);
+            rest = after;
+            Ok(())
+        })
     }
 }
 
 /// Opens the network of kind a that t holds.
 pub fn build(a: &Architecture, spec: &Spec, t: &Tensors) -> Result<Arc<dyn Module>> {
-    let first = Network::ready(a, spec, t)?;
-    Ok(Arc::new(Network {
-        a: a.clone(),
-        spec: spec.clone(),
-        weights: t.clone(),
-        width: first.1.width,
-        answers: first.1.answers,
-        idle: Mutex::new(vec![first]),
-        keep: std::thread::available_parallelism().map_or(1, usize::from),
-    }))
+    let (a, spec) = (a.clone(), spec.clone());
+    let lay = move |tape: &mut Tape<f32>, rng: &mut Rng| Net::fresh(tape, &a, &spec, rng);
+    Ok(Arc::new(Network::open(Box::new(lay), t)?))
 }
 
 /// The design a fresh network of spec s gets when nobody made one, and

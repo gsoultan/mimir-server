@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { ColumnSchema, CutoffSchema, ModelSchema } from "../api/gen/mimir/v1/model_pb";
 import { current, device } from "./device-shared";
 
-// device sends the worker what internal/device.Model reads, by its JSON
+// device sends the worker what rust/crates/mimir-device reads, by its JSON
 // names; a mismatch would make every column read as empty.
 test("device describes a model the way the browser runtime reads it", () => {
   const m = create(ModelSchema, {
@@ -27,7 +27,7 @@ test("device describes a model the way the browser runtime reads it", () => {
   });
 });
 
-// A yes/no model's cut-off goes with it, in the JSON internal/device.Cutoff
+// A yes/no model's cut-off goes with it, in the JSON mimir-device
 // reads, and a saved copy with another cut-off needs saving again even
 // with the same weights.
 test("a saved model answers by the cut-off the server has", () => {

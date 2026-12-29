@@ -85,7 +85,7 @@ function BrandPanel() {
         </ul>
       </div>
 
-      <Text size="xs" c="rgba(255,255,255,.6)" className="hidden lg:block">{t("Runs anywhere Go runs. No cloud account needed.")}</Text>
+      <Text size="xs" c="rgba(255,255,255,.6)" className="hidden lg:block">{t("Runs on Linux, macOS and Windows. No cloud account needed.")}</Text>
     </aside>
   );
 }

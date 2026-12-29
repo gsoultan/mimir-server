@@ -1,0 +1,74 @@
+[
+ {
+  "body": "",
+  "says": "no answer"
+ },
+ {
+  "body": "  ",
+  "says": "no answer"
+ },
+ {
+  "body": "{\"error\":\"bad key\"}",
+  "says": "bad key"
+ },
+ {
+  "body": "{\"error\":\"bad\",\"msg\":\"why\"}",
+  "says": "bad: why"
+ },
+ {
+  "body": "{\"error\":{\"message\":\"no room\",\"suggestion\":\"try later\"}}",
+  "says": "no room try later"
+ },
+ {
+  "body": "{\"error\":{\"message\":\"no room\"}}",
+  "says": "no room"
+ },
+ {
+  "body": "{\"error\":{\"code\":3},\"message\":\"m\"}",
+  "says": "m"
+ },
+ {
+  "body": "{\"message\":\"hello\"}",
+  "says": "hello"
+ },
+ {
+  "body": "{\"msg\":\"hey\"}",
+  "says": "hey"
+ },
+ {
+  "body": "{\"error\":\"\"}",
+  "says": "{\"error\":\"\"}"
+ },
+ {
+  "body": "[1]",
+  "says": "[1]"
+ },
+ {
+  "body": "plain text",
+  "says": "plain text"
+ },
+ {
+  "body": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+  "says": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé…"
+ },
+ {
+  "body": "{\"message\":7}",
+  "says": "{\"message\":7}"
+ },
+ {
+  "body": "{\"error\":7,\"message\":\"x\"}",
+  "says": "x"
+ },
+ {
+  "body": "{\"Error\":\"case\",\"MESSAGE\":\"y\"}",
+  "says": "case"
+ },
+ {
+  "body": "null",
+  "says": "null"
+ },
+ {
+  "body": "{\"error\":null,\"msg\":\"z\"}",
+  "says": "z"
+ }
+]

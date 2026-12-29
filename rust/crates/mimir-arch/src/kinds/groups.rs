@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! Kinds nobody has to tell the answers: groups of similar rows, and rows
-//! unlike the rest (Go's internal/arch/cells.go).
+//! unlike the rest.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -18,9 +18,10 @@ use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::schema::{self, Column, CATEGORY, TEXT, YES_NO};
 use serde::{Deserialize, Serialize};
 
+use super::cells::table_error;
 use super::fitted::{keep, table, Scaler};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, matrix, Cells, How, Learned, Learner, Watch};
+use crate::learner::{go_on, matrix, tended, Cells, How, Learned, Learner, Watch};
 use crate::module::{questions, Module};
 use crate::picture::{Fit, Grouped};
 use crate::tensors::Tensors;
@@ -39,10 +40,6 @@ const SCORED_ROWS: usize = 5000;
 const LOCAL_ROWS: usize = 5000;
 /// How many trees an isolation forest has.
 const ISOLATION_TREES: usize = 200;
-
-fn table_error<T>(m: impl Into<String>) -> Result<T> {
-    Err(Error::Table(m.into()))
-}
 
 /// The shape of a grouping, as the file notes it.
 #[derive(Serialize, Deserialize)]
@@ -438,7 +435,9 @@ fn odd_one(c: &Cells, w: &dyn Watch) -> Result<Learned> {
             }
         })
         .collect();
-    let m = IsolationForest::new(ISOLATION_TREES).fit(&matrix(&filled, width)?, &mut rng)?;
+    let x = matrix(&filled, width)?;
+    let forest = IsolationForest::new(ISOLATION_TREES);
+    let m = tended(w, || Ok(forest.fit(&x, &mut rng)?))?;
     w.progress(1, 1);
     Ok(Learned {
         model: keep(&m)?,
@@ -587,6 +586,8 @@ fn odd_local(c: &Cells, w: &dyn Watch) -> Result<Learned> {
         density: Vec::new(),
     };
     let mut near: Vec<Vec<(f64, usize)>> = vec![Vec::new(); n];
+    // No core teaches one, so this says how many CPUs there are.
+    #[allow(clippy::disallowed_methods)]
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let each = n.div_ceil(threads).max(1);
     let model = &m;

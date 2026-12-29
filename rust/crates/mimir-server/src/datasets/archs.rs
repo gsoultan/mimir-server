@@ -4,90 +4,16 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Which model types can learn from a dataset: Go's
-//! `training.Architectures`.
-//!
-//! The built-in model types are the Go code's (`internal/arch`); what this
-//! needs of each is in architectures.json beside this file, which the Go
-//! code wrote from `arch.All()`. Write it again when a built-in type is
-//! added or changed. Model types people describe come from the
-//! `architectures` table. testdata/datasets.json holds the Go code's own
-//! answers for 754 datasets, which a test checks.
+//! Which model types can learn from a dataset. testdata/datasets.json holds
+//! the Go code's own answers for 754 datasets, which a test checks.
 
 use std::sync::LazyLock;
 
+use mimir_arch::registry::{input, output, target};
+use mimir_arch::Architecture;
 use regex::Regex;
-use serde_json::Value;
 
 use crate::plain::parse_number;
-
-/// What `architectures` asks of one model type.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Trait {
-    pub name: String,
-    pub input: String,
-    /// Go's `Answers()`: the output, "class" when unset.
-    pub answers: String,
-    pub target: String,
-    pub teach: bool,
-    pub unanswered: bool,
-    pub scale: bool,
-    pub order: bool,
-    pub also: bool,
-    pub outcome: bool,
-    pub text: bool,
-    pub number_target: bool,
-    pub custom: bool,
-    pub any_text: bool,
-    pub from_folders: bool,
-    /// Go's `Spec.InputShape`: set when the shape is built in (`Fixed`).
-    pub shape: Vec<i64>,
-}
-
-/// The built-in model types, sorted by name, as Go's `arch.All` lists them.
-pub static BUILT_IN: LazyLock<Vec<Trait>> = LazyLock::new(|| {
-    let v: Value = serde_json::from_str(include_str!("architectures.json")).unwrap_or_default();
-    let b = |t: &Value, k: &str| t[k].as_bool().unwrap_or(false);
-    let s = |t: &Value, k: &str| t[k].as_str().unwrap_or("").to_owned();
-    v.as_array()
-        .map(|a| {
-            a.iter()
-                .map(|t| Trait {
-                    name: s(t, "Name"),
-                    input: s(t, "Input"),
-                    answers: s(t, "Answers"),
-                    target: s(t, "Target"),
-                    teach: b(t, "Teach"),
-                    unanswered: b(t, "Unanswered"),
-                    scale: b(t, "Scale"),
-                    order: b(t, "Order"),
-                    also: b(t, "Also"),
-                    outcome: b(t, "Outcome"),
-                    text: b(t, "Text"),
-                    number_target: b(t, "NumberTarget"),
-                    custom: b(t, "Custom"),
-                    any_text: b(t, "AnyText"),
-                    from_folders: b(t, "FromFolders"),
-                    shape: t["Shape"]
-                        .as_array()
-                        .map(|a| a.iter().filter_map(Value::as_i64).collect())
-                        .unwrap_or_default(),
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-});
-
-/// A model type someone described: Go's `customArch`.
-pub fn custom(name: &str, input: &str, output: &str) -> Trait {
-    Trait {
-        name: name.to_owned(),
-        input: input.to_owned(),
-        answers: if output.is_empty() { "class" } else { output }.to_owned(),
-        custom: true,
-        ..Trait::default()
-    }
-}
 
 /// What `architectures` asks of a dataset.
 pub struct Shape<'a> {
@@ -101,7 +27,6 @@ pub struct Shape<'a> {
     pub input_shape: &'a [i64],
 }
 
-// Go's `tables.DatasetKind`.
 pub const TABLE: i32 = 1;
 pub const MNIST: i32 = 2;
 pub const PHOTOS: i32 = 3;
@@ -110,14 +35,13 @@ pub const TEXT: i32 = 5;
 pub const SOUNDS: i32 = 6;
 pub const BOXES: i32 = 7;
 
-/// Go's `arch.listWords`.
 static LIST_WORDS: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::expect_used)]
     Regex::new(r"query|search|session|request|list|keyword|race|round|batch|shortlist|basket|page_view|impression|opening|vacancy|job_id|tender|^q$|^qid$")
         .expect("a fixed pattern")
 });
 
-/// Go's `arch.scales`: the words of the scales a rating model learns.
+/// The words of the scales a rating model learns.
 const SCALES: [&[&str]; 18] = [
     &["very low", "low", "medium", "high", "very high"],
     &["very low", "low", "moderate", "high", "very high"],
@@ -206,20 +130,23 @@ fn has_text(columns: &[(&str, &str)]) -> bool {
     columns.iter().any(|(_, k)| *k == "text")
 }
 
-/// Go's `training.Architectures`: the model types, built in then
-/// described (sorted by name, as Go keeps them), that can learn from a
-/// dataset like d.
-pub fn architectures(d: &Shape, customs: &[Trait]) -> Vec<String> {
-    let mut out = Vec::new();
-    for a in BUILT_IN.iter().chain(customs) {
-        if fits(a, d) {
-            out.push(a.name.clone());
-        }
-    }
-    out
+/// The model types, built in then described (sorted by name), that can learn
+/// from a dataset like d.
+pub fn architectures(d: &Shape, customs: &[Architecture]) -> Vec<String> {
+    let every = mimir_arch::registry::all().iter().chain(customs);
+    every
+        .filter(|a| fits(a, d))
+        .map(|a| a.name.clone())
+        .collect()
 }
 
-fn fits(a: &Trait, d: &Shape) -> bool {
+/// Whether the shape built into a type is the one a dataset has.
+fn same_shape(a: &Architecture, shape: &[i64]) -> bool {
+    let sizes = a.input_shape.iter().map(|&n| i64::try_from(n).ok());
+    sizes.eq(shape.iter().map(|&n| Some(n)))
+}
+
+fn fits(a: &Architecture, d: &Shape) -> bool {
     let labels = d.labels.len();
     match d.kind {
         TABLE => {
@@ -229,7 +156,7 @@ fn fits(a: &Trait, d: &Shape) -> bool {
                 // alone.
                 return !d.number_target && (has_text(d.columns) || labels > 50);
             }
-            if a.input != "table" {
+            if a.input != input::TABLE {
                 return false;
             }
             if a.unanswered && d.skipped == 0 {
@@ -241,31 +168,33 @@ fn fits(a: &Trait, d: &Shape) -> bool {
                     && d.columns
                         .iter()
                         .any(|(n, _)| LIST_WORDS.is_match(&n.to_lowercase()))
-            } else if a.answers == "details" {
+            } else if a.answers == output::DETAILS {
                 has_text(d.columns) && d.columns.len() >= 2
             } else if a.also {
                 d.number_target && d.columns.iter().any(|(_, k)| *k == "number")
             } else if a.outcome {
                 d.number_target || labels == 2
-            } else if a.target == "none" && a.text {
+            } else if a.target == target::NONE && a.text {
                 has_text(d.columns) || !d.number_target && labels > 50
-            } else if matches!(a.target.as_str(), "none" | "item" | "action") {
+            } else if [target::NONE, target::ITEM, target::ACTION].contains(&a.target.as_str()) {
                 true
-            } else if a.target == "value" || a.answers == "number" || a.number_target {
+            } else if a.target == target::VALUE || a.answers == output::NUMBER || a.number_target {
                 d.number_target
             } else {
                 labels >= 2 && (a.custom || a.any_text || a.text == has_text(d.columns))
             }
         }
         PHOTOS => {
-            a.input == "image" && a.shape.is_empty() || a.from_folders && a.input == "photos_words"
+            a.input == input::IMAGE && !a.fixed() || a.from_folders && a.input == "photos_words"
         }
-        SOUNDS => a.input == "sound" || a.from_folders && a.input == "recording",
+        SOUNDS => a.input == input::SOUND || a.from_folders && a.input == "recording",
         // Photos with masks are outlined; photos with boxes, found.
-        BOXES => a.input == "scene" && (a.answers == "outline") == (d.target == "outline"),
-        PHOTO_TABLE => a.input == "photo_table",
-        MNIST => a.input == "image" && a.shape == d.input_shape,
-        TEXT => a.answers == "text" && !a.custom,
+        BOXES => {
+            a.input == input::SCENE && (a.answers == output::OUTLINE) == (d.target == "outline")
+        }
+        PHOTO_TABLE => a.input == input::PHOTO_TABLE,
+        MNIST => a.input == input::IMAGE && same_shape(a, d.input_shape),
+        TEXT => a.answers == output::WRITTEN && !a.custom,
         _ => false,
     }
 }
@@ -273,12 +202,20 @@ fn fits(a: &Trait, d: &Shape) -> bool {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
     #[test]
-    fn model_types_fit_as_go_fits_them() {
-        assert!(BUILT_IN.len() > 20);
-        // Described ones come sorted by name, as Go's `SetCustom` keeps them.
+    fn model_types_fit() {
+        let custom = |name: &str, input: &str, answers: &str| Architecture {
+            name: name.into(),
+            input: input.into(),
+            answers: answers.into(),
+            custom: true,
+            ..Architecture::default()
+        };
+        // Described ones come sorted by name.
         let customs = [
             custom("my-image", "image", "class"),
             custom("my-num", "table", "number"),
