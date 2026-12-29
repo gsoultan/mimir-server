@@ -16,7 +16,7 @@ use kinetio_http::grpc::Health;
 use kinetio_http::Shutdown;
 use mimir_server::app::{self, Core, Shared};
 use mimir_server::start::{boot, ops};
-use mimir_server::{config, config::PROGRAM, health, log, stop};
+use mimir_server::{config, config::PROGRAM, health, log, stop, training};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -63,6 +63,16 @@ fn serve(cfg: config::Config) -> Result<(), String> {
     }
     let shared = Shared::of(&ready);
     let memory = ready.memory.clone();
+    // The Go server teaches while there is one behind this.
+    let teaching = match shared.alone() {
+        true => Some(
+            shared
+                .teacher
+                .start(&shared)
+                .map_err(|e| format!("training: {e}"))?,
+        ),
+        false => None,
+    };
     let stop = Shutdown::new();
     let result = server.with_shutdown(stop.clone()).serve(|core| {
         if core == 0 {
@@ -76,5 +86,8 @@ fn serve(cfg: config::Config) -> Result<(), String> {
         }
         app::front(&Core::new(&shared), &health)
     });
+    if teaching.is_some_and(|teaching| !teaching.finish(training::LEAVE)) {
+        log::warn("training: a run was still busy, left behind", &[]);
+    }
     result.map_err(|e| e.to_string())
 }

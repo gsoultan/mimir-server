@@ -73,7 +73,7 @@ pub fn with_date(cols: &[Column], date: &str) -> Vec<Column> {
 
 /// A dataset row with nothing in it yet but its kind, as Go's zero
 /// `store.Dataset` is written: empty lists, no sample, no fixes.
-pub(super) fn blank(kind: i32) -> tables::Dataset {
+pub fn blank(kind: i32) -> tables::Dataset {
     tables::Dataset {
         id: String::new(),
         name: String::new(),

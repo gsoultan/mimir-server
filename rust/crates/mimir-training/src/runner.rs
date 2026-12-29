@@ -83,6 +83,8 @@ pub struct Places {
 pub struct Runner {
     pub(crate) at: Places,
     at_once: usize,
+    /// The most threads a run here computes on; 0 for one a CPU.
+    threads: usize,
     fit: Box<Fit>,
     stopping: AtomicBool,
     state: Mutex<State>,
@@ -207,6 +209,7 @@ impl Runner {
         Runner {
             at,
             at_once: 0,
+            threads: 0,
             fit: Box::new(task::fit),
             stopping: AtomicBool::new(false),
             state: Mutex::default(),
@@ -218,6 +221,15 @@ impl Runner {
     #[must_use]
     pub fn jobs_at_once(mut self, n: usize) -> Runner {
         self.at_once = n;
+        self
+    }
+
+    /// The same queue with each run here computing on at most this many
+    /// threads, 0 for one a CPU, so that a server keeps some of its CPUs
+    /// for answering.
+    #[must_use]
+    pub fn threads(mut self, n: usize) -> Runner {
+        self.threads = n;
         self
     }
 
@@ -497,7 +509,10 @@ impl Runner {
             job: &j.id,
             run,
         };
-        let made = self.train(j, &follow);
+        let made = match self.threads {
+            0 => self.train(j, &follow),
+            n => looma::with_max_threads(n, || self.train(j, &follow)),
+        };
         let end = self.end(j, run, made);
         self.set_status(&j.id, &end);
         if end.status == JobStatus::Queued {
