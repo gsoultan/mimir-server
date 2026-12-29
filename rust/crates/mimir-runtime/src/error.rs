@@ -137,10 +137,16 @@ impl std::error::Error for Error {
     }
 }
 
+/// What ferrostat's engine says of a run past its memory limit, for which
+/// it has no kind of its own.
+const OVER_LIMIT: &str = "the memory limit of the engine is reached";
+
 impl From<StatError> for Error {
     fn from(e: StatError) -> Error {
         match e {
-            StatError::MemoryBudget => Error::MemoryBudget(String::new()),
+            StatError::MemoryBudget | StatError::InvalidParameter(OVER_LIMIT) => {
+                Error::MemoryBudget(String::new())
+            }
             e => Error::Other(e.to_string()),
         }
     }

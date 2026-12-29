@@ -231,14 +231,10 @@ fn cosine(v: &mut [f32], spare: &mut [f32], factors: &[f32]) {
     cosine(even, front, shorter);
     cosine(odd, back, shorter);
     let after = odd.iter().skip(1).chain(&[0.0]);
-    for (to, (e, (o, next))) in v
-        .chunks_exact_mut(2)
-        .zip(even.iter().zip(odd.iter().zip(after)))
-    {
-        if let [a, b] = to {
-            *a = *e;
-            *b = o + next;
-        }
+    let sums = odd.iter().zip(after).map(|(o, next)| o + next);
+    let (pairs, _) = v.as_chunks_mut::<2>();
+    for (to, (e, o)) in pairs.iter_mut().zip(even.iter().zip(sums)) {
+        *to = [*e, o];
     }
 }
 

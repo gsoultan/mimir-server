@@ -10,10 +10,12 @@
 
 use std::fs;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use mimir_arch::{registry, Architecture, Spec};
 use mimir_runtime::{convert, in_memory, Map};
 use serde::Deserialize;
+use serde_json::Value;
 
 /// The questions and answers of a file of testdata.
 pub fn answers<T: for<'a> Deserialize<'a>>(name: &str) -> T {
@@ -63,12 +65,46 @@ pub fn map(b: &[u8]) -> Map {
 /// names; `None` without one.
 pub fn fixture(name: &str) -> Option<Vec<u8>> {
     let dir = std::env::var_os("MIMIR_FIXTURES")?;
-    let packed = fs::read(PathBuf::from(dir).join(format!("{name}.mim.gz"))).ok()?;
+    unzip(&PathBuf::from(dir).join(format!("{name}.mim.gz")))
+}
+
+fn unzip(path: &Path) -> Option<Vec<u8>> {
+    let packed = fs::read(path).ok()?;
     let mut b = Vec::new();
     flate2::read::GzDecoder::new(&packed[..])
         .read_to_end(&mut b)
         .unwrap();
     Some(b)
+}
+
+/// A model the Go server taught that answers rows of numbers.
+pub struct Taught {
+    pub arch: &'static Architecture,
+    pub spec: Spec,
+    pub file: Vec<u8>,
+    /// What it was asked, and what it answered in Go.
+    pub asked: Vec<(Vec<f32>, Vec<f32>)>,
+}
+
+/// One of the models kept beside mimir-arch.
+pub fn taught(name: &str) -> Taught {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mimir-arch/testdata/models");
+    let read = |end: &str| unzip(&dir.join(format!("{name}.{end}.gz"))).unwrap();
+    let about: Value = serde_json::from_slice(&read("json")).unwrap();
+    let asked = about["asked"].as_array().unwrap().iter();
+    let numbers = |v: &Value| serde_json::from_value::<Vec<f32>>(v.clone()).ok();
+    Taught {
+        arch: registry::lookup(about["arch"].as_str().unwrap()).unwrap(),
+        spec: Spec {
+            input_shape: serde_json::from_value(about["shape"].clone()).unwrap(),
+            labels: serde_json::from_value(about["labels"].clone()).unwrap(),
+            ..Spec::default()
+        },
+        file: read("mim"),
+        asked: asked
+            .filter_map(|q| Some((numbers(&q["input"])?, numbers(&q["output"])?)))
+            .collect(),
+    }
 }
 
 /// Checks that got is want within a tolerance.
