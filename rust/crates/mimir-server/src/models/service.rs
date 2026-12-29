@@ -18,7 +18,6 @@ use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
-use mimir_training::archive::Archive;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::archs::{self, Arch, Registry};
@@ -29,6 +28,7 @@ use super::store::{self, CaseWrite, VersionDelete};
 use crate::accounts::service::{actor, clean_name, timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal};
 use crate::csv;
+use crate::datasets::archives::rows_in;
 use crate::datasets::archs::{PHOTO_TABLE, TABLE};
 use crate::db::Database;
 use crate::files;
@@ -43,7 +43,7 @@ pub struct Models {
     /// The Go server's data directory (`-data`): models/ holds the
     /// weights, datasets/ the examples, training/ what runs keep.
     pub(super) data: String,
-    pub(super) record: Recorder,
+    pub(crate) record: Recorder,
 }
 
 // Go's limits on what a language model's settings may be.
@@ -421,8 +421,7 @@ impl Models {
     }
 
     /// Go's `GetModelExample`: one row of the examples the model learned
-    /// from, by the columns it asks for. A photo table's is read by the Go
-    /// server, which opens its archive.
+    /// from, by the columns it asks for.
     async fn get_model_example(
         &self,
         ctx: Ctx,
@@ -438,18 +437,10 @@ impl Models {
         let Ok(b) = files::dataset(&self.data, &d.id).await else {
             return Ok(res);
         };
-        let (photos, target) = (d.kind == PHOTO_TABLE, d.target.clone());
-        let picked = files::work(b.len(), move || {
-            // A photo table is a ZIP with the table in it.
-            let b = if photos {
-                Archive::open(&b)?.table()?.1
-            } else {
-                b
-            };
-            Ok(random_row(&b, &target, &mut Pick::new()))
-        });
-        let unreadable = |e: mimir_training::Error| internal("read a photo table", e);
-        let (header, row) = picked.await.map_err(unreadable)?;
+        let b = rows_in(d.kind, b).await?;
+        let target = d.target.clone();
+        let (header, row) =
+            files::work(b.len(), move || random_row(&b, &target, &mut Pick::new())).await;
         let Some(row) = row else {
             return Ok(res);
         };
@@ -1083,7 +1074,7 @@ fn check_language(l: &pb::LanguageSettings) -> Result<(String, f64, i32)> {
 }
 
 /// Go's `ParseDescription`.
-fn clean_description(d: &str) -> Result<String> {
+pub(crate) fn clean_description(d: &str) -> Result<String> {
     let d = d.trim();
     if d.chars().count() > MAX_DESCRIPTION {
         return Err(invalid(&format!(
@@ -1305,7 +1296,7 @@ pub(crate) fn not_found(id: &str) -> Error {
     )
 }
 
-fn version_not_found(id: &str) -> Error {
+pub(super) fn version_not_found(id: &str) -> Error {
     Error::new(
         Code::NOT_FOUND,
         format!("No version with id {}.", go_quote(id)),

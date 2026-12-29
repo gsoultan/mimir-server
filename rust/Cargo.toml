@@ -34,6 +34,8 @@ getrandom = "0.3"
 base64 = "0.22"
 uuid = { version = "1", default-features = false, features = ["v7", "std"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+# Every time zone, for hosts without the files of their own.
+jiff-tzdb = "0.1"
 mimir-store = { path = "crates/mimir-store" }
 mimir-data = { path = "crates/mimir-data" }
 mimir-arch = { path = "crates/mimir-arch" }
@@ -41,7 +43,9 @@ mimir-device = { path = "crates/mimir-device" }
 mimir-docs = { path = "crates/mimir-docs" }
 mimir-cluster = { path = "crates/mimir-cluster" }
 mimir-runtime = { path = "crates/mimir-runtime" }
+mimir-visits = { path = "crates/mimir-visits" }
 mimir-training = { path = "crates/mimir-training" }
+mimir-teach = { path = "crates/mimir-teach" }
 # The machine learning (github.com/gsoultan/ferrostat) and the reader and
 # writer of .mim model files it is built on, at the revision it pins.
 ferrostat = { git = "https://github.com/gsoultan/ferrostat", rev = "53e8b29" }
@@ -75,4 +79,7 @@ opt-level = 3
 opt-level = 1
 
 [profile.dev.package.mimir-training]
+opt-level = 1
+
+[profile.dev.package.mimir-teach]
 opt-level = 1

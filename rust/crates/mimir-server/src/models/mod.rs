@@ -14,13 +14,20 @@
 //! the training runner) stays with the Go server: those calls are passed
 //! to it.
 
+pub mod architectures;
 pub mod archs;
+pub mod create;
 pub mod event;
 pub mod jobs;
+pub mod keep;
 pub mod proto;
+pub mod reminders;
 pub mod renew;
 pub mod service;
+pub mod signature;
 pub mod store;
+pub mod upkeep;
+pub mod weights;
 
 pub use mimir_data::gofmt;
 pub use service::Models;

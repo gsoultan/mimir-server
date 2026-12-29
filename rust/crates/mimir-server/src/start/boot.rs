@@ -24,6 +24,7 @@ use crate::log;
 use crate::memguard;
 use crate::proxies::Proxies;
 use crate::secret::{self, SecretBox};
+use crate::settings::updates;
 use crate::tls::{self, Tls};
 
 /// What the console serves with, once everything before it is done.
@@ -38,6 +39,8 @@ pub struct Ready {
     pub opening: Opening,
     /// The memory this process keeps itself within.
     pub memory: memguard::Guard,
+    /// Whether new versions are installed as they come out.
+    pub auto_updates: bool,
     waiting: Option<Waiting>,
 }
 
@@ -60,10 +63,12 @@ pub fn console(mut cfg: Config) -> Result<Option<Ready>, String> {
         };
         proxies = parse_proxies(&cfg)?;
     }
+    let mut auto_updates = false;
     let opening;
     let secrets = if cfg.alone() {
         let secrets = own_key(&cfg)?;
         open_store(&mut cfg, &secrets)?;
+        auto_updates = automatic(&cfg).map_err(|e| format!("update setting: {e}"))?;
         opening = first_owner(&cfg)?;
         Some(secrets)
     } else {
@@ -85,6 +90,7 @@ pub fn console(mut cfg: Config) -> Result<Option<Ready>, String> {
         tls,
         opening,
         memory,
+        auto_updates,
         waiting,
     }))
 }
@@ -266,6 +272,12 @@ fn warn_schema(sql: &str) {
         "the database schema differs from this server's; start the Go server once to bring it up to date",
         &[("it_would_take", sql.into())],
     );
+}
+
+/// Whether automatic updates are on.
+fn automatic(cfg: &Config) -> Result<bool, String> {
+    let url = cfg.database_url.as_deref().unwrap_or_default();
+    updates::read(&database::setting(url, updates::KEY_UPDATES)?)
 }
 
 /// Opens setup to whoever knows its token, when there are no accounts.

@@ -31,7 +31,7 @@ pub const MAX_MATCH_PHOTOS: usize = 64;
 pub const MAX_MATCH_TEXTS: usize = 64;
 
 /// The most characters of a text to match: the model reads about 75 words.
-const MAX_MATCH_TEXT: usize = 300;
+pub(crate) const MAX_MATCH_TEXT: usize = 300;
 
 /// The shorter side photos are shrunk to before the model prepares them:
 /// well above the 224 dots it reads, and small enough that 64 phone photos
@@ -50,7 +50,7 @@ pub struct Recorded {
 
 /// Averages a photo down until its shorter side is `side`; one no bigger
 /// stays as it is. Go's `shrinkTo`.
-fn shrink_to(photo: Photo, side: usize) -> Photo {
+pub(crate) fn shrink_to(photo: Photo, side: usize) -> Photo {
     let (pw, ph) = (photo.width, photo.height);
     let short = pw.min(ph);
     if short <= side {

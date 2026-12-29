@@ -384,6 +384,11 @@ impl Sampler {
         }
     }
 
+    /// The plan back, to start over with.
+    pub fn into_plan(self) -> Plan {
+        self.plan
+    }
+
     /// Whether no more rows are wanted: as many as are read were.
     pub fn full(&self) -> bool {
         self.capped

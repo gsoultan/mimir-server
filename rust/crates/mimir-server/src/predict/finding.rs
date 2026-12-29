@@ -229,24 +229,31 @@ impl Asks {
 
     /// Go's `mediaModel` but for its admission: a model that answers with
     /// `want`, and why not otherwise.
-    pub(super) async fn media_model(
+    pub(crate) async fn media_model(
         &self,
         p: &Principal,
         id: &str,
         want: &str,
     ) -> Result<Rc<Shelved>> {
         let m = self.model(&self.db().await?, p, id).await?;
-        let Some(a) = built_in(&m.row).filter(|a| a.answers == want) else {
+        self.check_media(&m.row, want)?;
+        Ok(m)
+    }
+
+    /// Go's `checkMedia`: why a model can't be asked here for what `want`
+    /// says, if it can't.
+    pub(crate) fn check_media(&self, m: &tables::MlModel, want: &str) -> Result<()> {
+        let Some(a) = built_in(m).filter(|a| a.answers == want) else {
             let what = if want == TRANSCRIPT {
                 "a speech to text model"
             } else {
                 "a photo search model"
             };
-            return Err(invalid(&format!("{} isn't {what}.", m.row.name)));
+            return Err(invalid(&format!("{} isn't {what}.", m.name)));
         };
         if !self.engine().local() {
             return Err(only_here(&format!("{} models", a.title)));
         }
-        Ok(m)
+        Ok(())
     }
 }

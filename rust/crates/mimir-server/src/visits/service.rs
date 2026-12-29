@@ -5,17 +5,17 @@
 // at the root of this repository.
 
 //! `VisitService`, answered as internal/api's visits.go, visitplans.go
-//! and visitforecasts.go answer it: planning routes (`PlanVisits`),
-//! listing, viewing, scheduling and deleting saved plans, and listing,
-//! viewing, scheduling and deleting order forecasts. Making plans,
-//! teaching forecasts and anything that asks a model stay with the Go
-//! server, which runs them (see docs/rust-port.md, "Visit plans and
-//! forecasts").
+//! and visitforecasts.go answer it. Here are the service, planning routes
+//! (`PlanVisits`), and listing, viewing, scheduling and deleting saved
+//! plans and order forecasts; making plans is in `planning.rs`, making and
+//! teaching forecasts in `forecasts.rs` and `teaching.rs`. What needs a
+//! part of the server that isn't given ([`Partners`]) stays with the Go
+//! server.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use chrono::{DateTime, Datelike, Duration, NaiveTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
@@ -25,12 +25,14 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::example;
 use super::history::{self, Spec};
+use super::partners::{Fallback, Partners};
 use super::reasons::{self, Part};
 use super::route;
 use super::store::{self, PeopleQuery};
-use super::zone::{self, Zone};
+use super::zone::{self, Found, Zone};
 use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal, DATABASE_QUERY};
+use crate::connections::service::Connections;
 use crate::db::Database;
 use crate::front::pass_to_go;
 use crate::secret::SecretBox;
@@ -45,7 +47,10 @@ pub struct Visits {
     /// The Go server's data directory (`-data`): visit_plans/ and
     /// visit_forecasts/ hold their files.
     pub(super) data: String,
-    record: Recorder,
+    pub(super) record: Recorder,
+    /// The saved connections a query names.
+    pub(super) conns: Connections,
+    pub(super) partners: Partners,
 }
 
 /// Go's `minScoringRepeat` and `maxScoringRepeat`: how often a plan may
@@ -60,7 +65,7 @@ fn no_plan() -> Error {
     Error::new(Code::NOT_FOUND, "No such visit plan.")
 }
 
-fn no_forecast() -> Error {
+pub(super) fn no_forecast() -> Error {
     Error::new(Code::NOT_FOUND, "That visit forecast doesn't exist.")
 }
 
@@ -70,12 +75,22 @@ pub(super) fn invalid(msg: impl Into<String>) -> Error {
 
 impl Visits {
     pub fn new(db: Database, secrets: Option<SecretBox>, data: String, record: Recorder) -> Visits {
+        let conns = Connections::new(db.clone(), record.clone(), secrets.clone(), data.clone());
         Visits {
             db,
             secrets,
             data,
             record,
+            conns,
+            partners: Partners::default(),
         }
+    }
+
+    /// The same calls, those that need `partners` served here too.
+    #[must_use]
+    pub fn with(mut self, partners: Partners) -> Visits {
+        self.partners = partners;
+        self
     }
 
     pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
@@ -104,6 +119,13 @@ impl Visits {
         );
         svc.unary("DeleteVisitPlan", endpoint(&s, Visits::delete_visit_plan));
         svc.unary(
+            "SimulateVisitPlan",
+            endpoint(&s, Visits::simulate_visit_plan),
+        );
+        svc.unary("CreateVisitPlan", endpoint(&s, Visits::create_visit_plan));
+        svc.unary("RunVisitPlan", endpoint(&s, Visits::run_visit_plan));
+        svc.unary("CancelVisitPlan", endpoint(&s, Visits::cancel_visit_plan));
+        svc.unary(
             "GetVisitPlanResults",
             endpoint(&s, Visits::get_visit_plan_results),
         );
@@ -115,6 +137,30 @@ impl Visits {
         svc.unary(
             "SetVisitForecastRepeat",
             endpoint(&s, Visits::set_visit_forecast_repeat),
+        );
+        svc.unary(
+            "CreateVisitForecast",
+            endpoint(&s, Visits::create_visit_forecast),
+        );
+        svc.unary(
+            "TeachVisitForecast",
+            endpoint(&s, Visits::teach_visit_forecast),
+        );
+        svc.unary(
+            "SetVisitForecastHistory",
+            endpoint(&s, Visits::set_visit_forecast_history),
+        );
+        svc.unary(
+            "SetVisitForecastQuery",
+            endpoint(&s, Visits::set_visit_forecast_query),
+        );
+        svc.unary(
+            "RenewVisitForecast",
+            endpoint(&s, Visits::renew_visit_forecast),
+        );
+        svc.unary(
+            "GetVisitForecastProof",
+            endpoint(&s, Visits::get_visit_forecast_proof),
         );
         svc.unary(
             "DeleteVisitForecast",
@@ -286,7 +332,11 @@ impl Visits {
 
     /// Go's `visitPlanProto` method: with the model's, dataset's,
     /// solution's and forecast's names.
-    async fn plan_proto_full(&self, db: &AsyncPgDb, plan: &tables::VisitPlan) -> pb::VisitPlan {
+    pub(super) async fn plan_proto_full(
+        &self,
+        db: &AsyncPgDb,
+        plan: &tables::VisitPlan,
+    ) -> pb::VisitPlan {
         let mut name = String::new();
         if !plan.model_id.is_empty() {
             if let Ok(Some(m)) = store::model(db, &plan.model_id).await {
@@ -441,7 +491,7 @@ impl Visits {
         };
         Ok(pb::GetSalespersonPlanResponse {
             plan: Some(self.plan_proto_full(&db, &plan).await),
-            salesperson: Some(salesperson_plan_proto(&sp, &req.language)),
+            salesperson: Some(person_plan_proto(&sp, &req.language)),
         })
     }
 
@@ -468,7 +518,7 @@ impl Visits {
             };
             return Ok(pb::GetSalespersonPlanResponse {
                 plan: Some(self.plan_proto_full(db, &plan).await),
-                salesperson: Some(salesperson_plan_proto(&sp, lang)),
+                salesperson: Some(person_plan_proto(&sp, lang)),
             });
         }
         Err(Error::new(
@@ -477,9 +527,8 @@ impl Visits {
         ))
     }
 
-    /// Go's `SetVisitPlanRepeat`. A schedule in a time zone whose clocks
-    /// change within the next days (or one this host can't read) goes to
-    /// the Go server, which has every zone built in.
+    /// Go's `SetVisitPlanRepeat`. A schedule in a time zone this host has
+    /// no file for goes to the Go server, which has every zone built in.
     async fn set_visit_plan_repeat(
         &self,
         ctx: Ctx,
@@ -495,25 +544,17 @@ impl Visits {
             _ if seconds <= 0 => None,
             None => Some(after + Duration::seconds(seconds)),
             Some(sc) => {
-                let tz = js(&plan.settings, "time_zone");
-                let off = match zone::load(&tz, after, 16) {
-                    Zone::Fixed(off) => off,
-                    Zone::Unknown => 0, // Go plans an unknown zone in UTC
-                    Zone::Other => {
-                        return Err(pass_to_go(
-                            &ctx,
-                            "A schedule in a time zone whose clocks change isn't served here yet.",
-                        ));
+                let zone = match zone::find(&js(&plan.settings, "time_zone")) {
+                    Found::Zone(z) => z,
+                    Found::Unknown => Zone::utc(), // as Go plans one it doesn't know
+                    Found::Elsewhere => {
+                        return Err(pass_to_go(&ctx, "This host has no file for the time zone."));
                     }
                 };
-                Some(next_visit_run(sc, off, after))
+                Some(zone.next(sc.at_minute, &sc.weekdays, after))
             }
         };
-        let schedule = match &sched {
-            None => json!({}),
-            Some(sc) if sc.weekdays.is_empty() => json!({ "at_minute": sc.at_minute }),
-            Some(sc) => json!({ "at_minute": sc.at_minute, "weekdays": sc.weekdays }),
-        };
+        let schedule = schedule_json(sched.as_ref());
         if !store::set_plan_repeat(&db, &plan.id, seconds, schedule, next).await? {
             return Err(no_plan());
         }
@@ -587,44 +628,7 @@ impl Visits {
         };
         drop(db);
         Ok(pb::GetVisitPlanResultsResponse {
-            results: Some(self.plan_results(&ctx, &plan, &fc).await?),
-        })
-    }
-
-    /// Go's `GetVisitPlanExample`. An example for a model adds the
-    /// columns the model reads, which isn't served here yet.
-    async fn get_visit_plan_example(
-        &self,
-        ctx: Ctx,
-        req: pb::GetVisitPlanExampleRequest,
-    ) -> Result<pb::GetVisitPlanExampleResponse> {
-        if !req.model_id.is_empty() {
-            return Err(pass_to_go(
-                &ctx,
-                "An example for a model reads the model's columns, which isn't served here yet.",
-            ));
-        }
-        let (customers, people) = example::visits("");
-        Ok(pb::GetVisitPlanExampleResponse {
-            customers_csv: customers,
-            salespeople_csv: people,
-            salespeople: example::TEAM
-                .iter()
-                .map(|sp| pb::Salesperson {
-                    id: sp.id.to_owned(),
-                    name: sp.name.to_owned(),
-                    area: sp.area.to_owned(),
-                    start_latitude: sp.lat,
-                    start_longitude: sp.lon,
-                    day_start_minute: i32_of(sp.start),
-                    day_end_minute: i32_of(sp.end),
-                    max_visits: i32_of(sp.max_visits),
-                    monthly_target: sp.target,
-                    ..Default::default()
-                })
-                .collect(),
-            customers_name: "example-customers.csv".to_owned(),
-            salespeople_name: "example-salespeople.csv".to_owned(),
+            results: Some(self.plan_results(Fallback::Go(&ctx), &plan, &fc).await?),
         })
     }
 
@@ -666,7 +670,7 @@ impl Visits {
             ],
             details_csv: companies,
             details_name: "example-companies.csv".to_owned(),
-            spec: Some(Spec::of(&spec).normal().proto()),
+            spec: Some(history::spec_proto(&Spec::of(&spec).normal())),
         })
     }
 
@@ -705,6 +709,12 @@ impl Visits {
         (get(&fc.chance_job_id).await, get(&fc.amount_job_id).await)
     }
 
+    /// Go's `forecastStatus`: how a forecast's last teaching goes.
+    pub(super) async fn forecast_status(&self, db: &AsyncPgDb, fc: &tables::VisitForecast) -> i32 {
+        let (c, a) = self.forecast_jobs(db, fc).await;
+        teaching(fc, &c, &a)
+    }
+
     /// Go's `settleForecast`: the models of a finished teaching put in
     /// use, once every run it needs made one.
     pub(crate) async fn settle(
@@ -738,7 +748,7 @@ impl Visits {
 
     /// Go's `noteTeaching`: the teaching that made the forecast's current
     /// models added to its proof, once.
-    async fn note_teaching(&self, db: &AsyncPgDb, fc: &tables::VisitForecast) {
+    pub(super) async fn note_teaching(&self, db: &AsyncPgDb, fc: &tables::VisitForecast) {
         if fc.chance_model_id.is_empty() {
             return;
         }
@@ -780,7 +790,7 @@ impl Visits {
     }
 
     /// Go's `visitForecastProto`: the forecast settled first.
-    async fn forecast_proto(
+    pub(super) async fn forecast_proto(
         &self,
         db: &AsyncPgDb,
         p: &Principal,
@@ -788,11 +798,7 @@ impl Visits {
     ) -> pb::VisitForecast {
         let fc = self.settle(db, fc).await;
         let (c, a) = self.forecast_jobs(db, &fc).await;
-        let status = if fc.chance_job_id.is_empty() && fc.amount_job_id.is_empty() {
-            store::JOB_CANCELLED
-        } else {
-            teaching_status(&fc, &c, &a)
-        };
+        let status = teaching(&fc, &c, &a);
         let f = &fc.findings;
         let mut out = pb::VisitForecast {
             id: fc.id.clone(),
@@ -836,7 +842,7 @@ impl Visits {
             out.connection_id = fc.connection_id.clone();
         }
         if let Some(spec) = &spec {
-            out.history = Some(spec.proto());
+            out.history = Some(history::spec_proto(spec));
             out.history_findings = Some(history::findings_proto(f, spec));
             out.findings = Some(pb::VisitForecastFindings {
                 from: js(f, "From"),
@@ -951,37 +957,26 @@ impl Visits {
         })
     }
 
-    /// Go's `DeleteVisitForecast`, for a forecast that taught no models:
-    /// one that did goes to the Go server, which deletes its models and
-    /// forgets them where it keeps them loaded.
-    async fn delete_visit_forecast(
+    /// The models a forecast taught: those in use, and those its last runs
+    /// made.
+    pub(super) async fn forecast_models(
         &self,
-        ctx: Ctx,
-        req: pb::DeleteVisitForecastRequest,
-    ) -> Result<pb::DeleteVisitForecastResponse> {
-        let p = caller(&ctx)?;
-        let db = self.db().await?;
-        let fc = self.forecast_for(&db, p, &req.id).await?;
-        let (c, a) = self.forecast_jobs(&db, &fc).await;
-        let models = [
+        db: &AsyncPgDb,
+        fc: &tables::VisitForecast,
+    ) -> Vec<String> {
+        let (c, a) = self.forecast_jobs(db, fc).await;
+        let mut out: Vec<String> = Vec::with_capacity(2);
+        for id in [
             &fc.chance_model_id,
             &fc.amount_model_id,
             &c.model_id,
             &a.model_id,
-        ];
-        if models.iter().any(|m| !m.is_empty()) {
-            return Err(pass_to_go(
-                &ctx,
-                "Deleting a forecast with models isn't served here yet.",
-            ));
+        ] {
+            if !id.is_empty() && !out.contains(id) {
+                out.push(id.clone());
+            }
         }
-        if !store::delete_forecast(&db, &self.data, &fc.id).await? {
-            return Err(no_forecast());
-        }
-        self.record
-            .audit(p, "visit_forecast.deleted", &fc.name, "")
-            .await;
-        Ok(pb::DeleteVisitForecastResponse::default())
+        out
     }
 }
 
@@ -1029,7 +1024,7 @@ impl Job {
 
 /// Go's `VisitForecast.Needs`: whether it teaches the chance model, and
 /// the amount one.
-fn needs(fc: &tables::VisitForecast) -> (bool, bool) {
+pub(super) fn needs(fc: &tables::VisitForecast) -> (bool, bool) {
     (fc.question != "amount", fc.question != "chance")
 }
 
@@ -1045,6 +1040,16 @@ pub(crate) fn from_history(fc: &tables::VisitForecast) -> bool {
         Value::Object(o) => !o.is_empty(),
         Value::Array(a) => !a.is_empty(),
         other => other.to_string().len() > 2,
+    }
+}
+
+/// How a teaching's runs go: one never started is cancelled, which shows
+/// as idle.
+fn teaching(fc: &tables::VisitForecast, c: &Job, a: &Job) -> i32 {
+    if fc.chance_job_id.is_empty() && fc.amount_job_id.is_empty() {
+        store::JOB_CANCELLED
+    } else {
+        teaching_status(fc, c, a)
     }
 }
 
@@ -1207,7 +1212,7 @@ pub struct Schedule {
 }
 
 /// Go's `scheduleOf`: none for "{}".
-fn schedule_of(v: &Value) -> Option<Schedule> {
+pub(super) fn schedule_of(v: &Value) -> Option<Schedule> {
     let o = v.as_object()?;
     if o.is_empty() {
         return None;
@@ -1221,9 +1226,18 @@ fn schedule_of(v: &Value) -> Option<Schedule> {
     })
 }
 
+/// A schedule as its plan keeps it.
+pub(super) fn schedule_json(sched: Option<&Schedule>) -> Value {
+    match sched {
+        None => json!({}),
+        Some(sc) if sc.weekdays.is_empty() => json!({ "at_minute": sc.at_minute }),
+        Some(sc) => json!({ "at_minute": sc.at_minute, "weekdays": sc.weekdays }),
+    }
+}
+
 /// Go's `planRepeat`: every seconds, or on a schedule (which wins, kept
 /// with a day as its seconds); neither makes the plan once.
-fn plan_repeat(
+pub(super) fn plan_repeat(
     plan: &tables::VisitPlan,
     mut seconds: i64,
     msg: Option<&pb::PlanSchedule>,
@@ -1271,30 +1285,6 @@ fn plan_repeat(
         ));
     }
     Ok((seconds, sched))
-}
-
-/// Go's `NextVisitRun` for a schedule in a zone `off` seconds east of
-/// UTC: the next scheduled time after `after`.
-fn next_visit_run(sc: &Schedule, off: i64, after: DateTime<Utc>) -> DateTime<Utc> {
-    let local = (after + Duration::seconds(off)).naive_utc();
-    let day = local.date();
-    let at = NaiveTime::from_num_seconds_from_midnight_opt(
-        u32::try_from(sc.at_minute.clamp(0, 24 * 60 - 1) * 60).unwrap_or(0),
-        0,
-    )
-    .unwrap_or_default();
-    for i in 0..15 {
-        let d = day + Duration::days(i);
-        let when = d.and_time(at).and_utc() - Duration::seconds(off);
-        if when <= after {
-            continue;
-        }
-        let weekday = i64::from(d.weekday().num_days_from_sunday());
-        if sc.weekdays.is_empty() || sc.weekdays.contains(&weekday) {
-            return when;
-        }
-    }
-    after + Duration::hours(24)
 }
 
 /// Go's `scheduleText`: "06:00 on Mon, Tue".
@@ -1382,7 +1372,11 @@ fn days_off_proto(v: &Value) -> Vec<pb::DayOff> {
 }
 
 /// Go's `visitPlanProto` function.
-fn plan_proto(plan: &tables::VisitPlan, model_name: &str, source_detail: String) -> pb::VisitPlan {
+pub(super) fn plan_proto(
+    plan: &tables::VisitPlan,
+    model_name: &str,
+    source_detail: String,
+) -> pb::VisitPlan {
     let set = &plan.settings;
     let mut out = pb::VisitPlan {
         id: plan.id.clone(),
@@ -1551,7 +1545,10 @@ fn part_proto(p: &Part) -> pb::ReasonPart {
 /// Go's `salespersonPlanProto`: their days and the likely customers left
 /// over, from the row's detail. A detail that isn't an object reads as no
 /// days, as in Go.
-fn salesperson_plan_proto(sp: &tables::VisitPlanSalesperson, lang: &str) -> pb::SalespersonPlan {
+pub(super) fn person_plan_proto(
+    sp: &tables::VisitPlanSalesperson,
+    lang: &str,
+) -> pb::SalespersonPlan {
     let empty = json!({});
     let d = if sp.detail.is_object() {
         &sp.detail
@@ -1600,11 +1597,11 @@ fn salesperson_plan_proto(sp: &tables::VisitPlanSalesperson, lang: &str) -> pb::
     }
 }
 
-fn js(v: &Value, k: &str) -> String {
+pub(super) fn js(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or("").to_owned()
 }
 
-fn jn(v: &Value, k: &str) -> i64 {
+pub(super) fn jn(v: &Value, k: &str) -> i64 {
     match &v[k] {
         Value::Number(n) => n
             .as_i64()
@@ -1614,15 +1611,15 @@ fn jn(v: &Value, k: &str) -> i64 {
     }
 }
 
-fn jf(v: &Value, k: &str) -> f64 {
+pub(super) fn jf(v: &Value, k: &str) -> f64 {
     v[k].as_f64().unwrap_or(0.0)
 }
 
-fn jb(v: &Value, k: &str) -> bool {
+pub(super) fn jb(v: &Value, k: &str) -> bool {
     v[k].as_bool().unwrap_or(false)
 }
 
-fn jstrs(v: &Value) -> Vec<String> {
+pub(super) fn jstrs(v: &Value) -> Vec<String> {
     v.as_array()
         .map(|a| {
             a.iter()
@@ -1633,7 +1630,7 @@ fn jstrs(v: &Value) -> Vec<String> {
 }
 
 /// Go's `int32(n)`: the low 32 bits.
-fn i32_of(n: i64) -> i32 {
+pub(super) fn i32_of(n: i64) -> i32 {
     n as i32
 }
 
@@ -1649,10 +1646,18 @@ pub fn paths(svc: &grpcx::Service<VisitService>) -> Vec<String> {
 /// [`crate::front::Front::partly`]).
 pub fn partly() -> Vec<String> {
     [
+        "SimulateVisitPlan",
+        "CreateVisitPlan",
+        "RunVisitPlan",
         "SetVisitPlanRepeat",
+        "CreateVisitForecast",
+        "TeachVisitForecast",
+        "SetVisitForecastHistory",
+        "SetVisitForecastQuery",
+        "RenewVisitForecast",
+        "GetVisitForecastProof",
         "DeleteVisitForecast",
         "GetVisitPlanResults",
-        "GetVisitPlanExample",
         "GetForecastCustomer",
         "PeekHistory",
         "CheckHistory",
@@ -1687,27 +1692,11 @@ mod tests {
     }
 
     #[test]
-    fn schedules_as_go_does() {
+    fn words_schedules_as_go_does() {
         let daily = Schedule {
             at_minute: 6 * 60,
             weekdays: vec![],
         };
-        // 2026-12-28 is a Monday. 06:00 in Jakarta (UTC+7) is 23:00 UTC
-        // the day before.
-        let after = at("2026-12-28T10:00:00Z");
-        assert_eq!(
-            next_visit_run(&daily, 7 * 3600, after),
-            at("2026-12-28T23:00:00Z")
-        );
-        assert_eq!(next_visit_run(&daily, 0, after), at("2026-12-29T06:00:00Z"));
-        let fridays = Schedule {
-            at_minute: 6 * 60,
-            weekdays: vec![5],
-        };
-        assert_eq!(
-            next_visit_run(&fridays, 0, after),
-            at("2027-01-01T06:00:00Z")
-        );
         assert_eq!(schedule_text(&daily), "06:00 every day");
         assert_eq!(
             schedule_text(&Schedule {

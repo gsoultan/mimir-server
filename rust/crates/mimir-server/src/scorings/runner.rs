@@ -17,14 +17,15 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::queue::{self, Results};
 use super::store::{self, Scoring};
+use crate::app::{Core, Shared};
 use crate::asking::{problem, Engine, RowAsker};
 use crate::background::runs::{remove, Ended, Runs, BROKE, CHECK, PAGE};
 use crate::background::{caught, Every, Queue, Stop};
 use crate::connections::fetch;
 use crate::models::event::Json;
 use crate::rows::{Held, Out};
-use crate::solutions::check::MAX_CSV_BYTES;
 use crate::solutions::plan::unique;
+use crate::solutions::sources::MAX_CSV_BYTES;
 use crate::{datasets, files, storage};
 
 /// How many scorings run at a time, so a big table doesn't crowd out
@@ -37,6 +38,31 @@ const NOT_WRITTEN: &str = "The results couldn't be written.";
 
 /// What a row that broke the server says: Go's `rowPanic`.
 const ROW_BROKE: &str = "something went wrong answering this row";
+
+/// How often the queue is looked at without being kicked: Go's
+/// `scoringPoll`.
+const LOOK: Duration = Duration::from_secs(30);
+
+/// How long after the database couldn't be reached it is tried again.
+const AGAIN: Duration = Duration::from_secs(5);
+
+/// The runner as the server starts it, on a thread of its own. What a
+/// stopped server left half done goes back in the queue first.
+pub async fn serve(shared: Shared, stop: Stop) {
+    let runs = Runs::of(&Core::new(&shared));
+    let mut again = Every::new(AGAIN);
+    loop {
+        let back = async { queue::reset(&runs.db().await?).await };
+        match stop.or(back).await {
+            Some(Ok(_)) => return run(runs, shared.scorings.clone(), stop, LOOK).await,
+            Some(Err(e)) => eprintln!("scoring: {}", e.message),
+            None => return,
+        }
+        if !again.beat(&stop).await {
+            return;
+        }
+    }
+}
 
 /// Runs queued scorings until it is time to stop, looking every `every`
 /// and on each kick of `queue`, and queues repeating ones when they are

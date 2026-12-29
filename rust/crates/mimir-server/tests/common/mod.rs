@@ -16,6 +16,8 @@
     clippy::panic
 )]
 
+pub mod taught;
+
 pub use std::net::SocketAddr;
 pub use std::rc::Rc;
 pub use std::sync::atomic::{AtomicU64, Ordering};
@@ -89,6 +91,15 @@ pub static ANSWERS: std::sync::LazyLock<Arc<quality::answers::Answers>> =
 pub static SCORINGS: std::sync::LazyLock<mimir_server::background::Queue> =
     std::sync::LazyLock::new(mimir_server::background::Queue::new);
 
+/// What the servers under test share of the documents, so a test can read
+/// those added. No reader runs unless a test starts one.
+pub static DOCUMENTS: std::sync::LazyLock<mimir_server::documents::Together> =
+    std::sync::LazyLock::new(mimir_server::documents::Together::default);
+
+/// The same for a solution's run.
+pub static SOLUTIONS: std::sync::LazyLock<mimir_server::background::Queue> =
+    std::sync::LazyLock::new(mimir_server::background::Queue::new);
+
 /// The uploads the servers under test keep, of up to three megabytes.
 pub static UPLOADS: std::sync::LazyLock<Arc<downloads::upload::Uploads>> =
     std::sync::LazyLock::new(|| {
@@ -96,8 +107,42 @@ pub static UPLOADS: std::sync::LazyLock<Arc<downloads::upload::Uploads>> =
         downloads::upload::Uploads::new(&test_data().display().to_string(), 3 << 20)
     });
 
+/// What the servers under test share, with nothing behind them.
+pub fn shared(url: String) -> Shared {
+    Shared {
+        meter: METER.clone(),
+        answers: ANSWERS.clone(),
+        scorings: SCORINGS.clone(),
+        solutions: SOLUTIONS.clone(),
+        documents: DOCUMENTS.clone(),
+        uploads: UPLOADS.clone(),
+        ..alone(url, &test_data())
+    }
+}
+
 /// The Rust server with nothing behind it: only what it serves answers.
 pub fn server(url: String) -> Running {
+    serve(shared(url))
+}
+
+/// The same with something about it changed by `change`.
+pub fn server_with(url: String, change: impl FnOnce(&mut Shared)) -> Running {
+    let mut shared = shared(url);
+    change(&mut shared);
+    serve(shared)
+}
+
+/// What a server over this database and data folder shares.
+pub fn alone(url: String, data: &std::path::Path) -> Shared {
+    Shared {
+        secrets: Some(SecretBox::new(&KEY)),
+        web_dir: "/nonexistent".into(),
+        ..Shared::new(Some(url), &data.display().to_string())
+    }
+}
+
+/// A server whose cores share `shared`.
+pub fn serve(shared: Shared) -> Running {
     let shutdown = Shutdown::new();
     let handle = shutdown.clone();
     let (tx, rx) = mpsc::channel();
@@ -105,15 +150,6 @@ pub fn server(url: String) -> Running {
         kinetio::Runtime::new().unwrap().block_on(async move {
             let listener = kinetio::net::TcpListener::bind("127.0.0.1:0").unwrap();
             tx.send(listener.local_addr().unwrap()).unwrap();
-            let shared = Shared {
-                secrets: Some(SecretBox::new(&KEY)),
-                web_dir: "/nonexistent".into(),
-                meter: METER.clone(),
-                answers: ANSWERS.clone(),
-                scorings: SCORINGS.clone(),
-                uploads: UPLOADS.clone(),
-                ..Shared::new(Some(url), &test_data().display().to_string())
-            };
             let front = app::front(&Core::new(&shared), &Health::new());
             serve_on(listener, front, Config::default(), Some(handle))
                 .await

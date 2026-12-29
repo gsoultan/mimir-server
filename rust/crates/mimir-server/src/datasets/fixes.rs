@@ -23,6 +23,7 @@ use stormbreaker::prelude::*;
 use super::archs;
 use super::cleanup::{self, Fix, Match};
 use super::gotime;
+use super::keep;
 use super::schema::Column;
 use super::service::{caller, page, Datasets};
 use super::store;
@@ -157,6 +158,12 @@ impl Datasets {
         self.dataset_dir().join(format!("{id}.csv"))
     }
 
+    /// Go's `datasetFile`: where `d`'s examples are kept, a table's CSV or
+    /// a ZIP.
+    pub(super) fn file_path(&self, d: &tables::Dataset) -> PathBuf {
+        keep::file_path(&self.data, d)
+    }
+
     /// Go's `ReadRawDataset`: a table's rows before its fixes, when it has
     /// fixes and they are kept, else its file.
     async fn read_raw(&self, d: &tables::Dataset) -> std::io::Result<Vec<u8>> {
@@ -171,12 +178,7 @@ impl Datasets {
 
     /// Go's `KeepRawDataset`: raw kept as the rows before d's fixes, or
     /// let go when d has none.
-    pub(super) async fn keep_raw(
-        &self,
-        id: &str,
-        fixes: &[Fix],
-        raw: Vec<u8>,
-    ) -> std::io::Result<()> {
+    pub async fn keep_raw(&self, id: &str, fixes: &[Fix], raw: Vec<u8>) -> std::io::Result<()> {
         let (dir, path, none) = (self.dataset_dir(), self.raw_path(id), fixes.is_empty());
         files::aside(move || {
             if none {
@@ -195,7 +197,7 @@ impl Datasets {
         .await
     }
 
-    /// Go's `RenewDataset` for a table: file stored as its rows, and d's
+    /// Go's `RenewDataset`: file stored as `d`'s examples, and `d`'s
     /// description, fixes and size kept with it.
     pub(super) async fn renew(
         &self,
@@ -204,7 +206,7 @@ impl Datasets {
         file: Vec<u8>,
     ) -> Result<()> {
         d.size_bytes = i64::try_from(file.len()).unwrap_or(i64::MAX);
-        let path = self.table_path(&d.id);
+        let path = self.file_path(d);
         files::aside(move || write_file_atomic(&path, &file))
             .await
             .map_err(|e| internal("write dataset", e))?;

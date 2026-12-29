@@ -23,8 +23,10 @@ use stormbreaker::Assign;
 
 use super::archs::Registry;
 use super::proto;
+use super::weights::{self, link_or_copy};
 use crate::accounts::store::new_id;
 use crate::auth::internal;
+use crate::files::aside;
 
 // Go's `JobRunning` and `JobSucceeded`.
 pub const JOB_QUEUED: i32 = 1;
@@ -32,8 +34,8 @@ pub const JOB_RUNNING: i32 = 2;
 pub const JOB_SUCCEEDED: i32 = 3;
 
 // Go's `VersionUploaded` and `VersionTrained`.
-const VERSION_UPLOADED: i32 = 1;
-const VERSION_TRAINED: i32 = 2;
+pub(super) const VERSION_UPLOADED: i32 = 1;
+pub(super) const VERSION_TRAINED: i32 = 2;
 
 /// Go's `KeptVersions`: twice this many versions are listed.
 const KEPT_VERSIONS: u64 = 20;
@@ -42,11 +44,7 @@ const KEPT_VERSIONS: u64 = 20;
 const MAX_KNOWN_ANSWERS: u64 = 1000;
 pub const MAX_TEST_QUESTIONS: u64 = 500;
 
-/// Go's `tempPrefix`: what a file being written is called until it is
-/// whole.
-const TEMP_PREFIX: &str = ".upload-";
-
-fn db_err(what: &'static str) -> impl Fn(stormbreaker::Error) -> Error {
+pub(super) fn db_err(what: &'static str) -> impl Fn(stormbreaker::Error) -> Error {
     move |e| internal(what, e)
 }
 
@@ -80,32 +78,8 @@ pub fn version_path(data: &str, id: &str) -> PathBuf {
 }
 
 /// Go's `JobDir`: what a run keeps while it learns.
-fn job_dir(data: &str, id: &str) -> PathBuf {
+pub fn job_dir(data: &str, id: &str) -> PathBuf {
     Path::new(data).join("training").join(id)
-}
-
-/// Go's `linkOrCopy`: dst becomes src, by a hard link when it can, else a
-/// copy, and never shows half written.
-fn link_or_copy(src: &Path, dst: &Path) -> std::io::Result<()> {
-    let dir = dst.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    let mut b = [0u8; 8];
-    getrandom::fill(&mut b).map_err(|e| std::io::Error::other(e.to_string()))?;
-    let tmp = dir.join(format!("{TEMP_PREFIX}{}", u64::from_le_bytes(b)));
-    if std::fs::hard_link(src, &tmp).is_err() {
-        let copied = std::fs::copy(src, &tmp)
-            .and_then(|_| std::fs::File::open(&tmp))
-            .and_then(|f| f.sync_all());
-        if let Err(e) = copied {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-    }
-    if let Err(e) = std::fs::rename(&tmp, dst) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    Ok(())
 }
 
 /// One model. Go's `Get`.
@@ -184,7 +158,7 @@ pub async fn version(
     Ok(v.filter(|v| v.model_id == model_id))
 }
 
-async fn lock_model<E>(tx: &E, id: &str) -> Result<Option<tables::MlModel>, Error>
+pub(super) async fn lock_model<E>(tx: &E, id: &str) -> Result<Option<tables::MlModel>, Error>
 where
     E: stormbreaker::aio::AsyncExecutor
         + stormbreaker::shard::Reaches<stormbreaker::shard::Unsharded>
@@ -210,7 +184,10 @@ pub async fn ensure_version(
     }
     let id = new_id();
     let path = version_path(data, &id);
-    link_or_copy(&weights_path(data, &m.id), &path).map_err(|e| internal("keep version", e))?;
+    let (from, to) = (weights_path(data, &m.id), path.clone());
+    aside(move || link_or_copy(&from, &to))
+        .await
+        .map_err(|e| internal("keep version", e))?;
     let tx = db.begin().await.map_err(db_err("begin"))?;
     let done = keep_first_version(&tx, &m.id, &id).await;
     let kept = matches!(done, Ok(Kept::Now(_)));
@@ -225,7 +202,7 @@ pub async fn ensure_version(
         }
     };
     if !kept || out.is_err() {
-        let _ = std::fs::remove_file(&path);
+        aside(move || weights::remove(&[path])).await;
     }
     match out? {
         Kept::Now(m) | Kept::Before(m) => Ok(Some(*m)),
@@ -304,7 +281,8 @@ pub async fn delete_version(
     match done {
         Ok(VersionDelete::Done) => {
             tx.commit().await.map_err(db_err("commit"))?;
-            let _ = std::fs::remove_file(version_path(data, version_id));
+            let path = version_path(data, version_id);
+            aside(move || weights::remove(&[path])).await;
             Ok(VersionDelete::Done)
         }
         Ok(other) => {
@@ -875,6 +853,36 @@ pub async fn example_file_of(
         .map_err(db_err("example file of"))
 }
 
+/// The models that expect newer files, in every team. Go's
+/// `RenewingModels`.
+pub async fn renewing(db: &AsyncPgDb) -> Result<Vec<tables::MlModel>, Error> {
+    tables::MlModel::query()
+        .filter(tables::MlModel::RENEW_EVERY_SECONDS.gt(0))
+        .order_by(tables::MlModel::ID.asc())
+        .limit(10_000)
+        .all_async(db)
+        .await
+        .map_err(db_err("renewing models"))
+}
+
+/// Records that a model's file due at `due` is late; false when that was
+/// already, here or by another server, so each late file is told of once.
+/// Go's `ClaimRenewWarning`.
+pub async fn claim_renew_warning(
+    db: &AsyncPgDb,
+    model_id: &str,
+    due: DateTime<Utc>,
+) -> Result<bool, Error> {
+    let told = tables::MlModel::RENEW_WARNED_FOR;
+    let claimed = tables::MlModel::query()
+        .filter(tables::MlModel::ID.eq(model_id.to_owned()))
+        .filter(told.is_null().or(told.lt(Some(due))))
+        .update_async(db, vec![told.set(Some(due))])
+        .await
+        .map_err(db_err("claim renew warning"))?;
+    Ok(claimed > 0)
+}
+
 /// The names of a team's datasets by id, for the runs that learned from
 /// them. Go's `datasetNames`.
 pub async fn dataset_names(db: &AsyncPgDb, team: &str) -> Result<HashMap<String, String>, Error> {
@@ -896,20 +904,5 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         assert_eq!(day(t).to_rfc3339(), "2026-03-04T00:00:00+00:00");
-    }
-
-    #[test]
-    fn weights_are_linked_or_copied_whole() {
-        let dir = std::env::temp_dir().join(format!("mimir-rs-link-{}", new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let src = dir.join("a.mim");
-        std::fs::write(&src, b"weights").unwrap();
-        let dst = dir.join("versions").join("b.mim");
-        link_or_copy(&src, &dst).unwrap();
-        assert_eq!(std::fs::read(&dst).unwrap(), b"weights");
-        let left: Vec<_> = std::fs::read_dir(dir.join("versions")).unwrap().collect();
-        assert_eq!(left.len(), 1);
-        assert!(link_or_copy(&dir.join("none.mim"), &dir.join("c.mim")).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

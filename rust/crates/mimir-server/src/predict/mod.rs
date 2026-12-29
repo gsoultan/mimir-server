@@ -51,7 +51,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use crate::accounts::service::{valid_id, Recorder};
 use crate::app::Core;
-use crate::asking::{Engine, Ready, Shelf, Shelved};
+use crate::asking::{Engine, Ready, Shelf, Shelved, Stopping};
 use crate::auth::{internal, Guard, Principal};
 use crate::db::Database;
 use crate::models::service::{not_found, ModelService};
@@ -98,21 +98,6 @@ pub enum Asker<'a> {
     Caller(&'a Ctx, &'a Principal),
     /// The server itself, which no limit counts.
     Server,
-}
-
-/// Tells work to stop when whoever waits for it is gone.
-struct Stopping(Cancel);
-
-impl Stopping {
-    fn new() -> Stopping {
-        Stopping(Cancel::new())
-    }
-}
-
-impl Drop for Stopping {
-    fn drop(&mut self) {
-        self.0.cancel();
-    }
 }
 
 /// What asking models takes on one core.
@@ -192,7 +177,7 @@ impl Asks {
 
     /// Counts one more prediction of whoever asks, unless they are over a
     /// limit.
-    async fn admit_asker(&self, db: &AsyncPgDb, by: Asker<'_>) -> Result<()> {
+    pub(crate) async fn admit_asker(&self, db: &AsyncPgDb, by: Asker<'_>) -> Result<()> {
         match by {
             Asker::Caller(ctx, p) => self.admit(ctx, db, p).await,
             Asker::Server => Ok(()),
@@ -202,12 +187,12 @@ impl Asks {
     /// Has the models of the console work on a thread that may block. The
     /// work is told to stop when this is dropped, as when the caller goes
     /// away.
-    async fn blocking<T: Send + 'static>(
+    pub(crate) async fn blocking<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Cache, &Cancel) -> mimir_runtime::Result<T> + Send + 'static,
     ) -> mimir_runtime::Result<T> {
         let place = self.together.places.take().await;
-        let stop = Stopping::new();
+        let stop = Stopping(Cancel::new());
         let (cache, cancel) = (self.engine().cache().clone(), stop.0.clone());
         kinetio::spawn_blocking(move || {
             let _place = place;
