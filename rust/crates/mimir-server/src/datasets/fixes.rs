@@ -19,11 +19,11 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
 use super::archs;
-use super::cleanup::{self, Fix, Match};
+use super::cleanup::{self, Fix, Match, Picker};
 use super::gotime;
 use super::keep;
 use super::schema::Column;
-use super::service::{caller, page, Datasets};
+use super::service::{caller, page, Datasets, MOST_CELLS};
 use super::store;
 use super::table::{self, Described};
 use crate::auth::{failed_precondition, internal};
@@ -57,7 +57,7 @@ pub fn capital(s: &str) -> String {
 }
 
 /// A cleanup error as a sentence for people.
-fn bad_fix(e: &str) -> Error {
+pub fn bad_fix(e: &str) -> Error {
     let why = e
         .strip_prefix(cleanup::ERR_BAD)
         .and_then(|r| r.strip_prefix(": "))
@@ -257,8 +257,8 @@ impl Datasets {
         let (raw, fixed, done, described) = files::work(raw.len(), move || {
             let (header, _, _) = page(&raw, 0, 0);
             cleanup::check(&fixes, &header, &target).map_err(|e| bad_fix(&e))?;
-            let (fixed, done) = cleanup::apply(&raw, &fixes);
-            let t = table::parse_table(&fixed, &target, &hints(&known), &known).map_err(invalid)?;
+            let (fixed, done) = cleanup::apply(&raw, &fixes).map_err(|e| bad_fix(&e))?;
+            let t = table::read_table(&fixed, &target, &hints(&known), &known).map_err(invalid)?;
             Ok::<_, Error>((raw, fixed, done, t.describe()))
         })
         .await?;
@@ -304,53 +304,62 @@ pub fn describe(d: &mut tables::Dataset, t: &Described) {
     d.skipped = t.skipped;
 }
 
+/// The records of table b, its header first, each cell trimmed. A broken line
+/// is skipped, as [`page`] skips it.
+fn records(b: &[u8]) -> impl Iterator<Item = Vec<String>> + '_ {
+    let mut r = csv::Reader::new(b);
+    r.trim_leading_space = true;
+    r.lazy_quotes = true;
+    std::iter::from_fn(move || loop {
+        let mut cells = Vec::new();
+        let step = r.read_each(|i, v| {
+            if i < MOST_CELLS {
+                cells.push(v.trim().to_owned());
+            }
+        });
+        match step {
+            csv::Step::Record => return Some(cells),
+            csv::Step::Broken(_) => {}
+            csv::Step::End => return None,
+        }
+    })
+}
+
 /// The header of table b, the page of its rows from offset that m picks, and
-/// how many it picks in all.
+/// how many it picks in all. Of the rows it holds that page alone.
 pub fn matched_rows(
     b: &[u8],
     m: &pb::RowMatch,
     offset: usize,
     limit: usize,
 ) -> Result<(Vec<String>, Vec<Vec<String>>, usize)> {
-    let mut r = csv::Reader::new(b);
-    r.trim_leading_space = true;
-    r.lazy_quotes = true;
-    let mut header: Option<Vec<String>> = None;
-    let mut rows = Vec::new();
-    loop {
-        let rec = match r.read() {
-            csv::Read::Record(rec) => rec,
-            csv::Read::Broken(_) => continue, // a broken line is skipped, as Page skips it
-            csv::Read::End => break,
-        };
-        let rec: Vec<String> = rec.into_iter().map(|c| c.trim().to_owned()).collect();
-        if header.is_none() {
-            header = Some(rec);
-        } else {
-            rows.push(rec);
-        }
-    }
-    let header = header.unwrap_or_default();
+    let header = records(b).next().unwrap_or_default();
     let m = Match {
         kind: m.finding.clone(),
         column: m.column.clone(),
         values: m.values.clone(),
     };
-    let picked =
-        cleanup::rows(&header, &rows, &m, &gotime::local_today()).map_err(|e| bad_fix(&e))?;
-    let total = picked.len();
-    let offset = offset.min(total);
-    let end = total.min(offset.saturating_add(limit));
-    let page = picked
-        .get(offset..end)
-        .map(<[_]>::to_vec)
-        .unwrap_or_default();
+    let mut picker = Picker::new(&header, &m, &gotime::local_today()).map_err(|e| bad_fix(&e))?;
+    if picker.looks_first() {
+        records(b).skip(1).for_each(|row| picker.see(&row));
+    }
+    let (mut page, mut total) = (Vec::new(), 0);
+    for row in records(b).skip(1) {
+        if !picker.picks(&row) {
+            continue;
+        }
+        if total >= offset && page.len() < limit {
+            page.push(row);
+        }
+        total += 1;
+    }
     Ok((header, page, total))
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
+    use super::super::reads::{refresh_error, ReadFailed};
     use super::*;
 
     #[test]
@@ -385,6 +394,43 @@ mod tests {
         };
         let e = matched_rows(b, &m, 0, 5).unwrap_err();
         assert_eq!(e.message, "Mimir can't pick the rows for \"nope\".");
+    }
+
+    /// A line of nothing but commas is matched like any other, but no more of it
+    /// is kept than a table may have.
+    #[test]
+    fn a_matched_row_keeps_only_so_many_cells() {
+        let b = format!("a,b\n1,\n{}\n1,x\n", ",".repeat(100_000));
+        let m = pb::RowMatch {
+            finding: "empty".into(),
+            column: "b".into(),
+            ..pb::RowMatch::default()
+        };
+        let (_, rows, total) = matched_rows(b.as_bytes(), &m, 0, 5).unwrap();
+        let widths: Vec<usize> = rows.iter().map(Vec::len).collect();
+        assert_eq!((total, widths), (2, vec![2, MOST_CELLS]));
+    }
+
+    /// Whoever picks such a fix is told so, and whoever has the rows read
+    /// again once there are more of them.
+    #[test]
+    fn a_table_filled_in_too_far_is_refused_in_plain_words() {
+        let fill = Fix {
+            kind: "fill".into(),
+            column: "a".into(),
+            ..Fix::default()
+        };
+        let long = "x".repeat(1 << 20);
+        let b = format!("a,b\n{long},1\n{}", ",2\n".repeat(150));
+        let why = cleanup::apply(b.as_bytes(), &[fill]).unwrap_err();
+        assert_eq!(
+            bad_fix(&why).message,
+            "Filling in the empty cells would make the table too large. Leave out a column instead, or fill in fewer."
+        );
+        assert_eq!(
+            refresh_error(ReadFailed::Table(why)).message,
+            "The query didn't give usable rows: training: bad table: filling in the empty cells would make the table too large. Leave out a column instead, or fill in fewer"
+        );
     }
 
     #[test]

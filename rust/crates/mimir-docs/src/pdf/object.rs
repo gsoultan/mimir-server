@@ -12,9 +12,17 @@ use std::rc::Rc;
 /// How deep lists and dictionaries may lie in one another.
 const DEPTH: usize = 64;
 
-/// How many values a dictionary and a list may hold; more are left out.
+/// How many values a dictionary may hold; more are left out.
 const WIDTH: usize = 4096;
-const LENGTH: usize = 1 << 20;
+
+/// How many bytes of a name are kept. The format allows 127, and all that is
+/// kept of a name is looked at each time it is used.
+const NAME: usize = 1 << 10;
+
+/// How many values may stand before a word, those in others among them;
+/// more are left out. One takes up to 104 bytes, though it may be written in
+/// two, so all together take 110 MB at most.
+const VALUES: usize = 1 << 20;
 
 /// One value of a PDF. Cheap to clone: what is long is shared.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,7 +56,8 @@ impl Dict {
         Dict(vec![(name.as_bytes().into(), v)])
     }
 
-    /// The value of name, Null when there is none.
+    /// The value of name, the first when there are several, Null when there
+    /// is none.
     pub fn get(&self, name: &str) -> &Obj {
         let mut all = self.0.iter();
         all.find(|(n, _)| **n == *name.as_bytes())
@@ -123,6 +132,8 @@ pub enum Token<'a> {
 pub struct Lexer<'a> {
     b: &'a [u8],
     pub at: usize,
+    /// How many more values are kept before the next word.
+    room: usize,
 }
 
 pub fn is_space(c: u8) -> bool {
@@ -144,7 +155,11 @@ fn hex(c: u8) -> Option<u8> {
 
 impl<'a> Lexer<'a> {
     pub fn new(b: &'a [u8], at: usize) -> Lexer<'a> {
-        Lexer { b, at }
+        Lexer {
+            b,
+            at,
+            room: VALUES,
+        }
     }
 
     pub fn peek(&self) -> Option<u8> {
@@ -288,12 +303,15 @@ impl<'a> Lexer<'a> {
             }
             self.at += 1;
             let code = |i: usize| self.b.get(self.at + i).copied().and_then(hex);
-            match (c, code(0), code(1)) {
+            let c = match (c, code(0), code(1)) {
                 (b'#', Some(h), Some(l)) => {
-                    out.push(h << 4 | l);
                     self.at += 2;
+                    h << 4 | l
                 }
-                _ => out.push(c),
+                _ => c,
+            };
+            if out.len() < NAME {
+                out.push(c);
             }
         }
         out.into()
@@ -302,7 +320,19 @@ impl<'a> Lexer<'a> {
     /// Reads one value; a word that is none, such as an operator, is given
     /// back as Err.
     pub fn value(&mut self) -> Result<Obj, Token<'a>> {
-        self.value_in(DEPTH)
+        let read = self.value_in(DEPTH);
+        if read.is_err() {
+            // The values before a word are done with once it was seen.
+            self.room = VALUES;
+        }
+        read
+    }
+
+    /// Whether one more value is kept.
+    fn takes_one(&mut self) -> bool {
+        let takes = self.room > 0;
+        self.room = self.room.saturating_sub(1);
+        takes
     }
 
     fn value_in(&mut self, depth: usize) -> Result<Obj, Token<'a>> {
@@ -317,7 +347,7 @@ impl<'a> Lexer<'a> {
                 let mut all = Vec::new();
                 loop {
                     match self.value_in(depth - 1) {
-                        Ok(v) if all.len() < LENGTH => all.push(v),
+                        Ok(v) if self.takes_one() => all.push(v),
                         Err(Token::Mark(b"]") | Token::End) => break,
                         // The list wasn't closed.
                         Err(Token::Mark(b">>")) => {
@@ -338,31 +368,31 @@ impl<'a> Lexer<'a> {
     fn dict(&mut self, depth: usize) -> Dict {
         let mut all: Vec<(Rc<[u8]>, Obj)> = Vec::new();
         loop {
-            let before = self.at;
-            match self.token() {
-                Token::Name(name) => {
-                    let before = self.at;
-                    match self.value_in(depth) {
-                        // Of several by one name, the first is kept.
-                        Ok(v) if all.len() < WIDTH && all.iter().all(|(n, _)| *n != name) => {
+            let other = match self.token() {
+                Token::Name(name) => match self.value_in(depth) {
+                    Ok(v) => {
+                        if all.len() < WIDTH && self.takes_one() {
                             all.push((name, v));
                         }
-                        Err(Token::Word(b"endobj" | b"stream")) => {
-                            self.at = before;
-                            break;
-                        }
-                        Err(Token::Mark(b">>") | Token::End) => break,
-                        _ => {}
+                        continue;
                     }
-                }
+                    Err(other) => other,
+                },
+                other => other,
+            };
+            match other {
                 Token::Mark(b">>") | Token::End => break,
-                Token::Word(b"endobj" | b"stream") => {
-                    self.at = before;
+                // It wasn't closed. The word is read again by what this lies
+                // in, but not what stands before it, which may be as long as
+                // the file.
+                Token::Word(word @ (b"endobj" | b"stream")) => {
+                    self.at -= word.len();
                     break;
                 }
                 _ => {}
             }
         }
+        all.shrink_to_fit();
         Dict(all)
     }
 
@@ -390,6 +420,8 @@ impl<'a> Lexer<'a> {
     }
 
     /// Reads `12 0 obj` and what follows it: the object's number and value.
+    /// It ends past all it looked at, the word after a dictionary too, so
+    /// that whoever counts what was read misses none of it.
     pub fn object(&mut self) -> Option<(u32, Obj)> {
         let Token::Num(id) = self.token() else {
             return None;
@@ -408,19 +440,17 @@ impl<'a> Lexer<'a> {
         let Obj::Dict(dict) = &v else {
             return Some((id, v));
         };
-        let mut ahead = self.clone();
-        if ahead.token() != Token::Word(b"stream") {
+        if self.token() != Token::Word(b"stream") {
             return Some((id, v));
         }
-        match (ahead.peek(), self.b.get(ahead.at + 1)) {
-            (Some(b'\r'), Some(b'\n')) => ahead.at += 2,
-            (Some(b'\r' | b'\n'), _) => ahead.at += 1,
+        match (self.peek(), self.b.get(self.at + 1)) {
+            (Some(b'\r'), Some(b'\n')) => self.at += 2,
+            (Some(b'\r' | b'\n'), _) => self.at += 1,
             _ => {}
         }
-        self.at = ahead.at;
         let stream = Stream {
             dict: dict.clone(),
-            start: ahead.at,
+            start: self.at,
         };
         Some((id, Obj::Stream(Rc::new(stream))))
     }
@@ -555,5 +585,65 @@ mod tests {
         );
         assert_eq!(Lexer::new(b"3 0 obj[1]endobj", 0).object().unwrap().0, 3);
         assert!(Lexer::new(b"3 obj", 0).object().is_none());
+        // What was looked at for the word stream is passed too.
+        let mut l = Lexer::new(b"3 0 obj<<>>(a text that never ends", 0);
+        assert_eq!(l.object().unwrap().0, 3);
+        assert_eq!(l.peek(), None);
+    }
+
+    #[test]
+    fn so_much_of_a_name_is_kept() {
+        let text = format!("/{}#42{} 7", "a".repeat(NAME - 1), "c".repeat(5000));
+        let mut l = Lexer::new(text.as_bytes(), 0);
+        let v = l.value().unwrap();
+        assert_eq!(v.name().len(), NAME);
+        assert!(v.name().ends_with(b"aB"));
+        assert_eq!(l.value(), Ok(Obj::Num(7.0)));
+    }
+
+    #[test]
+    fn what_stands_before_an_ending_word_is_looked_at_once() {
+        for word in ["endobj", "stream"] {
+            for open in ["<</A 1", "<</A", "<</A<</B<</C"] {
+                let before = format!("{open} % a gap\n ");
+                let text = format!("{before}{word} 7");
+                let mut l = Lexer::new(text.as_bytes(), 0);
+                assert!(l.value().unwrap().dict().is_some());
+                assert_eq!(l.at, before.len(), "{text}");
+                assert_eq!(l.token(), Token::Word(word.as_bytes()));
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_of_several_by_one_name_is_meant() {
+        let v = read("<< /A 1 /B 2 /A 3 >>");
+        assert_eq!(*v.dict().unwrap().get("A"), Obj::Num(1.0));
+    }
+
+    /// How many values v holds, those in others among them.
+    fn values(v: &Obj) -> usize {
+        match v {
+            Obj::Array(all) => all.iter().map(|v| 1 + values(v)).sum(),
+            Obj::Dict(d) => d.iter().map(|(_, v)| 1 + values(v)).sum(),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn few_bytes_make_no_more_than_so_many_values() {
+        let list = format!("[{}]", "/".repeat(998));
+        let dict = "<<".to_owned() + &"/A/B".repeat(499) + ">>";
+        for some in [list, dict] {
+            let n = values(&read(&some)) + 1;
+            let text = format!("[{}] Tj {some}", some.repeat(VALUES / n + 100));
+            let mut l = Lexer::new(text.as_bytes(), 0);
+            let all = values(&l.value().unwrap());
+            assert!((VALUES - n..=VALUES).contains(&all), "{all}");
+            assert_eq!(l.value(), Err(Token::Word(b"Tj")));
+            // There is room again after a word.
+            assert_eq!(values(&l.value().unwrap()) + 1, n);
+            assert_eq!(l.value(), Err(Token::End));
+        }
     }
 }

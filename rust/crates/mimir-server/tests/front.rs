@@ -87,13 +87,27 @@ fn web_dir() -> PathBuf {
 
 /// The front with nothing but the health checks behind it.
 fn front() -> Running {
+    front_of(true)
+}
+
+/// The same of a server that is set up, or isn't yet.
+fn front_of(set_up: bool) -> Running {
     let web = web_dir();
     Running::start(move || {
         let proxies = Rc::new(Proxies::parse("").unwrap());
         let local = Routes::new()
             .add_service(Health::new())
-            .fallback(health::router(health::Database::new(None), Guard::off()));
-        Front::new(local, Ui::new(web), proxies)
+            .fallback(health::router(
+                health::Database::new(None),
+                health::Database::new(None),
+                Guard::off(),
+            ));
+        let front = Front::new(local, Ui::new(web), proxies);
+        if set_up {
+            front
+        } else {
+            front.not_yet(Default::default())
+        }
     })
 }
 
@@ -171,6 +185,42 @@ fn serves_the_web_app_itself() {
     // A call nobody serves isn't a page of the app.
     let (status, _, _) = get_text(&format!("{base}/api/whoami"), &[]);
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// The first line of the answer to a POST whose body never ends, as that of
+/// a gRPC stream doesn't before its caller is answered.
+fn answer_to_endless(at: SocketAddr, path: &str) -> String {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    let mut s = std::net::TcpStream::connect(at).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: a\r\nContent-Type: application/grpc\r\n\
+         Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n"
+    );
+    s.write_all(head.as_bytes()).unwrap();
+    let mut line = String::new();
+    BufReader::new(s).read_line(&mut line).unwrap();
+    line.trim_end().to_owned()
+}
+
+#[test]
+fn what_nobody_serves_is_answered_before_its_body_ends() {
+    let server = front();
+    for path in [
+        "/mimir.v1.ModelService/Nope",
+        "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
+        "/api/nope",
+    ] {
+        let line = answer_to_endless(server.addr, path);
+        assert_eq!(line, "HTTP/1.1 404 Not Found", "{path}");
+    }
+    // The web app takes no POST.
+    let line = answer_to_endless(server.addr, "/models");
+    assert!(line.starts_with("HTTP/1.1 4"), "{line}");
+
+    let early = front_of(false);
+    let line = answer_to_endless(early.addr, "/mimir.v1.WorkerService/Link");
+    assert_eq!(line, "HTTP/1.1 503 Service Unavailable");
 }
 
 #[test]

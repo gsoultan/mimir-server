@@ -76,6 +76,10 @@ impl Models {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
+    pub(crate) fn database(&self) -> &Database {
+        &self.db
+    }
+
     /// `ModelService`, behind `guard`.
     pub fn service(&self, guard: &Guard) -> grpcx::Service<ModelService> {
         let s = Rc::new(self.clone());

@@ -89,7 +89,8 @@ impl Pool {
     /// given, the worker is told to stop and has [`GRACE`] to say so.
     ///
     /// A run has no time limit of its own; it ends with its worker's link,
-    /// which ends when the worker goes quiet.
+    /// which ends when the worker goes quiet, or when [`Pool::retire`] lets
+    /// the worker go.
     pub async fn train(
         &self,
         worker_id: &str,
@@ -127,6 +128,7 @@ impl Pool {
         };
         task.task_id = slot.id();
         task.trace = mimir_trace::inject();
+        task.confirms = true;
         let ended = follow(&mut slot, task, stop, progress).await;
         let worker = slot.worker.clone();
         match ended {
@@ -214,8 +216,12 @@ async fn follow(
         match reply {
             Reply::TrainProgress(p) => progress(p),
             Reply::TrainResult(result) => {
-                slot.done();
-                return verdict(result, &slot.worker);
+                let made = verdict(result, &slot.worker);
+                match made {
+                    Ok(_) => slot.received(),
+                    Err(_) => slot.done(),
+                }
+                return made;
             }
             _ => {}
         }
@@ -306,7 +312,13 @@ impl Group {
             let failed = match event {
                 Event::OutOfTime => break,
                 Event::Stopped => Some(Error::Stopped),
-                Event::From(i, Err(_)) => Some(Error::MemberLost(self.end(i))),
+                Event::From(i, Err(why)) => {
+                    let name = self.lost(i);
+                    Some(match why {
+                        Error::LinkLost => Error::MemberLost(name),
+                        why => why,
+                    })
+                }
                 Event::From(i, Ok(Reply::TrainResult(result))) => {
                     let name = self.end(i);
                     match verdict(result, &name) {
@@ -353,6 +365,16 @@ impl Group {
             .get(i)
             .map(|m| m.slot.worker.clone())
             .unwrap_or_default()
+    }
+
+    /// Notes that member `i` says no more, though it hadn't finished; its
+    /// name. If it is still there, it is told to stop.
+    fn lost(&mut self, i: usize) -> String {
+        if let Some(member) = self.members.get_mut(i) {
+            member.ended = true;
+            member.slot.cancel();
+        }
+        self.name(i)
     }
 
     /// Notes that member `i` has said its last word; its name.

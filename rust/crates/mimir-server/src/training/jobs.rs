@@ -5,14 +5,16 @@
 // at the root of this repository.
 
 //! The queue's jobs, kept in the database, and the folders their
-//! checkpoints are in.
+//! checkpoints are in. What the queue asks for once and needs waits for a
+//! database that is away ([`Side::insist`]); what it asks for again by
+//! itself doesn't.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use mimir_training::jobs::{Job, JobStatus};
-use mimir_training::{Epoch, Jobs, Report, Result};
+use mimir_training::{Epoch, Error, Jobs, Report, Result};
 
 use super::rows;
 use super::side::{Side, SOON};
@@ -26,9 +28,10 @@ pub struct StoredJobs {
 }
 
 impl Jobs for StoredJobs {
-    fn reset_running(&self) -> Result<()> {
-        self.side.ask(SOON, async |desk| {
-            rows::reset_running(&desk.db().await?).await
+    fn reset_running(&self, but: &[String]) -> Result<()> {
+        let but = but.to_vec();
+        self.side.ask(SOON, async move |desk| {
+            rows::reset_running(&desk.db().await?, but).await
         })
     }
 
@@ -46,42 +49,53 @@ impl Jobs for StoredJobs {
     }
 
     fn job(&self, id: &str) -> Result<Job> {
-        let id = id.to_owned();
-        self.side.ask(SOON, async move |desk| {
-            rows::job(&desk.db().await?, &id).await.map(rows::job_of)
+        self.side.insist(|| {
+            let id = id.to_owned();
+            self.side.ask(SOON, async move |desk| {
+                rows::job(&desk.db().await?, &id).await.map(rows::job_of)
+            })
         })
     }
 
     fn set_status(&self, id: &str, status: JobStatus, error: &str, model_id: &str) -> Result<()> {
-        let (id, error, model) = (id.to_owned(), error.to_owned(), model_id.to_owned());
-        self.side.ask(SOON, async move |desk| {
-            rows::set_status(&desk.db().await?, &id, status, error, model).await
+        self.side.insist(|| {
+            let (id, error, model) = (id.to_owned(), error.to_owned(), model_id.to_owned());
+            self.side.ask(SOON, async move |desk| {
+                rows::set_status(&desk.db().await?, &id, status, error, model).await
+            })
         })
     }
 
     fn set_worker(&self, id: &str, worker: &str) -> Result<()> {
-        let (id, worker) = (id.to_owned(), worker.to_owned());
-        self.side.ask(SOON, async move |desk| {
-            rows::set_worker(&desk.db().await?, &id, worker).await
+        self.side.insist(|| {
+            let (id, worker) = (id.to_owned(), worker.to_owned());
+            self.side.ask(SOON, async move |desk| {
+                rows::set_worker(&desk.db().await?, &id, worker).await
+            })
         })
     }
 
     fn set_note(&self, id: &str, note: &str) -> Result<()> {
-        let (id, note) = (id.to_owned(), note.to_owned());
-        self.side.ask(SOON, async move |desk| {
-            rows::set_note(&desk.db().await?, &id, note).await
+        self.side.insist(|| {
+            let (id, note) = (id.to_owned(), note.to_owned());
+            self.side.ask(SOON, async move |desk| {
+                rows::set_note(&desk.db().await?, &id, note).await
+            })
         })
     }
 
     fn set_report(&self, id: &str, report: &Report) -> Result<()> {
-        let (id, report) = (id.to_owned(), rows::doc(report));
-        self.side.ask(SOON, async move |desk| {
-            rows::set_report(&desk.db().await?, &id, report).await
+        self.side.insist(|| {
+            let (id, report) = (id.to_owned(), rows::doc(report));
+            self.side.ask(SOON, async move |desk| {
+                rows::set_report(&desk.db().await?, &id, report).await
+            })
         })
     }
 
     fn progress(&self, id: &str, epoch: usize, step: usize, steps: usize, history: &[Epoch]) {
         let (job, history) = (id.to_owned(), rows::doc(&history));
+        // Once: the next step says more.
         let kept = self.side.ask(SOON, async move |desk| {
             let at = (epoch, step, steps);
             rows::progress(&desk.db().await?, &job, at, history).await
@@ -96,17 +110,23 @@ impl Jobs for StoredJobs {
     }
 
     fn set_check(&self, id: &str, note: &str, next: SystemTime) -> Result<()> {
-        let (id, note) = (id.to_owned(), note.to_owned());
-        self.side.ask(SOON, async move |desk| {
-            rows::set_check(&desk.db().await?, &id, note, next).await
+        self.side.insist(|| {
+            let (id, note) = (id.to_owned(), note.to_owned());
+            self.side.ask(SOON, async move |desk| {
+                rows::set_check(&desk.db().await?, &id, note, next).await
+            })
         })
     }
 
     fn hand_over(&self, from: &Job, next: Job) -> Result<Job> {
-        let from = from.id.clone();
-        self.side.ask(SOON, async move |desk| {
-            let row = rows::hand_over(&desk.db().await?, &from, next).await?;
-            Ok(rows::job_of(row))
+        // With one id for every try, it is only queued once.
+        let next = rows::row_of(next, "");
+        self.side.insist(|| {
+            let (from, next) = (from.id.clone(), next.clone());
+            self.side.ask(SOON, async move |desk| {
+                let row = rows::hand_over(&desk.db().await?, &from, next).await?;
+                row.map(rows::job_of).ok_or(Error::NotFound)
+            })
         })
     }
 

@@ -15,10 +15,13 @@
 //! - [`serve`]: answering on every core, where the system can.
 //! - [`cpus`]: work that leaves the cores free, on any CPU.
 //! - [`machine`]: its name, its addresses and its disk.
+//! - [`memory`]: how much of it there is, and how much this process may
+//!   have.
 
 pub mod cpus;
 pub mod files;
 pub mod machine;
+pub mod memory;
 pub mod programs;
 pub mod serve;
 pub mod stop;

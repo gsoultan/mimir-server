@@ -135,9 +135,11 @@ pub fn source(data: &str, d: &Dataset) -> Result<Source> {
 
 impl Datasets for StoredDatasets {
     fn dataset(&self, id: &str) -> Result<Dataset> {
-        let id = id.to_owned();
-        self.side.ask(SOON, async move |desk| {
-            row(&desk, &id).await.map(dataset_of)
+        self.side.insist(|| {
+            let id = id.to_owned();
+            self.side.ask(SOON, async move |desk| {
+                row(&desk, &id).await.map(dataset_of)
+            })
         })
     }
 
@@ -146,10 +148,12 @@ impl Datasets for StoredDatasets {
     }
 
     fn benchmarks(&self, id: &str) -> Result<Vec<Benchmark>> {
-        let id = id.to_owned();
-        let kept = self.side.ask(SOON, async move |desk| {
-            let of = benchmarks::store::of_dataset(&desk.db().await?, &id).await;
-            of.map_err(from_api)
+        let kept = self.side.insist(|| {
+            let id = id.to_owned();
+            self.side.ask(SOON, async move |desk| {
+                let of = benchmarks::store::of_dataset(&desk.db().await?, &id).await;
+                of.map_err(from_api)
+            })
         })?;
         let read = |b: tables::Benchmark| {
             let rows = file(&benchmarks::store::path(&self.data, &b.id)).map_err(|e| {

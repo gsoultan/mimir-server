@@ -228,8 +228,7 @@ impl Visits {
         let ours = self.db.url().and_then(own::OwnDatabase::new);
         match fetch::run(driver, dsn, ours.as_ref(), query, limit, 2, source::TIMEOUT).await {
             Ok(r) => Ok(Fetch::Rows((r.columns, r.rows))),
-            Err(source::Failure::Bad(msg)) => Ok(Fetch::Failed(msg)),
-            Err(source::Failure::TimedOut) => Ok(Fetch::Failed("context deadline exceeded".into())),
+            Err(why) => Ok(Fetch::Failed(why.of_query())),
         }
     }
 
@@ -420,8 +419,10 @@ impl Visits {
             Ok(h) => h,
             Err(why) => return Err(Error::new(failed_precondition(), why)),
         };
+        let (id, lang) = (id.to_owned(), req.language.clone());
+        let told = move || results::customer(&h, &id, &lang, example::today());
         Ok(pb::GetForecastCustomerResponse {
-            customer: Some(results::customer(&h, id, &req.language, example::today())),
+            customer: Some(files::aside(told).await),
         })
     }
 
@@ -452,13 +453,9 @@ impl Visits {
                 detail: sp.detail,
             })
             .collect();
-        Ok(results::plan(
-            &h,
-            &people,
-            delay,
-            example::today(),
-            fc.driver.is_empty(),
-        ))
+        let upload = fc.driver.is_empty();
+        let told = move || results::plan(&h, &people, delay, example::today(), upload);
+        Ok(files::aside(told).await)
     }
 
     /// Go's `PeekHistory`: the first rows of up to four tables, uploaded
@@ -466,7 +463,7 @@ impl Visits {
     pub(super) async fn peek_history(
         &self,
         ctx: Ctx,
-        req: pb::PeekHistoryRequest,
+        mut req: pb::PeekHistoryRequest,
     ) -> Result<pb::PeekHistoryResponse> {
         let p = caller(&ctx)?;
         let n = req.csvs.len().max(req.queries.len());
@@ -495,8 +492,10 @@ impl Visits {
                 out.tables.push(table_proto(cols, rows));
                 continue;
             }
-            let b = req.csvs.get(i).map_or(&[][..], |b| b.as_slice());
-            out.tables.push(peek_table(b)?);
+            // Read whole to show its start, so not on the core.
+            let b = req.csvs.get_mut(i).map(std::mem::take).unwrap_or_default();
+            let table = files::work(b.len(), move || peek_table(&b)).await?;
+            out.tables.push(table);
         }
         Ok(out)
     }
@@ -507,11 +506,11 @@ impl Visits {
         &self,
         p: &Principal,
         spec: &Spec,
-        csvs: &[Vec<u8>],
-        details: &[u8],
+        csvs: Vec<Vec<u8>>,
+        details: Vec<u8>,
         conn: Option<&pb::Connection>,
     ) -> Result<(Vec<Vec<u8>>, Vec<u8>)> {
-        one_way(spec, csvs, details)?;
+        one_way(spec, &csvs, &details)?;
         let mut read = Queried::default();
         if !queries(spec).is_empty() {
             let Some(c) = conn.filter(|c| !c.driver.is_empty()) else {
@@ -548,7 +547,7 @@ impl Visits {
         check_history_months(months)?;
         let conn = self.use_connection(p, req.connection.as_ref()).await?;
         let (logs, det) = self
-            .history_tables(p, &spec, &req.log_csvs, &req.details_csv, conn.as_ref())
+            .history_tables(p, &spec, req.log_csvs, req.details_csv, conn.as_ref())
             .await?;
         let size = logs.iter().map(Vec::len).sum::<usize>() + det.len();
         files::work(size, move || {
@@ -591,8 +590,8 @@ fn one_way(spec: &Spec, csvs: &[Vec<u8>], details: &[u8]) -> Result<()> {
 /// uploaded, or why one is missing.
 fn gather(
     spec: &Spec,
-    csvs: &[Vec<u8>],
-    details: &[u8],
+    mut csvs: Vec<Vec<u8>>,
+    details: Vec<u8>,
     mut read: Queried,
 ) -> Result<(Vec<Vec<u8>>, Vec<u8>)> {
     let mut logs = Vec::with_capacity(spec.logs.len());
@@ -602,11 +601,11 @@ fn gather(
                 .get_mut(i)
                 .and_then(Option::take)
                 .unwrap_or_default()
-        } else if let Some(b) = csvs.get(i).filter(|b| !b.is_empty()) {
+        } else if let Some(b) = csvs.get_mut(i).filter(|b| !b.is_empty()) {
             if b.len() > MAX_CSV_BYTES {
                 return Err(too_big());
             }
-            b.clone()
+            std::mem::take(b)
         } else {
             let name = if l.name.is_empty() {
                 "history"
@@ -626,7 +625,7 @@ fn gather(
         } else if details.len() > MAX_CSV_BYTES {
             return Err(too_big());
         } else if !details.is_empty() {
-            det = details.to_vec();
+            det = details;
         } else {
             return Err(invalid(
                 "Bring the details table, or leave the details out.",
@@ -922,7 +921,8 @@ mod tests {
         if !queries(&spec).is_empty() {
             return Err(pick_database());
         }
-        let (logs, det) = gather(&spec, &req.log_csvs, &req.details_csv, Queried::default())?;
+        let (logs, det) = (req.log_csvs.clone(), req.details_csv.clone());
+        let (logs, det) = gather(&spec, logs, det, Queried::default())?;
         checked(&spec, months, &logs, &det, today)
     }
 

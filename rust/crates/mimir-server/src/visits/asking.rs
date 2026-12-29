@@ -14,11 +14,14 @@
 //! minutes, so that an app asking about a few rows at a time doesn't read
 //! it again each time.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
+use kakarot::Error;
 use kinetio::sync::oneshot;
 use mimir_arch::ask::{encode, Files};
 use mimir_runtime::{Answer, Cancel};
@@ -84,6 +87,15 @@ pub struct ReadyForecast {
     ahead: i64,
     known: Known,
     models: Asks<Model>,
+}
+
+/// Whoever has it last lets go of every order in it, which may be a core that
+/// has others waiting.
+impl Drop for ReadyForecast {
+    fn drop(&mut self) {
+        let empty = Known::Orders(Box::default());
+        files::let_go(std::mem::replace(&mut self.known, empty));
+    }
 }
 
 struct Kept {
@@ -219,8 +231,8 @@ impl Visits {
             .await
             .map_err(|e| e.message)?;
         let model = async |id: &str| {
-            let row = store::model(&db, id).await.ok().flatten();
-            let m = row.ok_or_else(|| {
+            let row = store::model(&db, id).await;
+            let m = row.map_err(|e| e.message)?.ok_or_else(|| {
                 if single {
                     format!("The model {} was deleted. Teach it again.", fc.name)
                 } else {
@@ -360,6 +372,7 @@ impl ReadyForecast {
         };
         Ok(ForecastAsker {
             forecast: self.clone(),
+            models: RefCell::default(),
             added: added.iter().map(|&c| c.to_owned()).collect(),
             ids,
             who,
@@ -432,9 +445,16 @@ struct Seen {
 /// Who a row is about: its ids, or the first it has none of.
 type Who = Result<Vec<String>, String>;
 
+/// The models of a forecast to be asked; none for one that is gone since the
+/// forecast was made ready.
+type Models = Rc<Asks<Option<Rc<Ready>>>>;
+
 /// Asks a forecast about rows of the table it was made for.
 pub struct ForecastAsker {
     forecast: Arc<ReadyForecast>,
+    /// Its models, once they are read: the same ones for all rows, also while
+    /// the database is away.
+    models: RefCell<Option<Models>>,
     /// The columns its answers fill, the answer first; the last says why a
     /// row wasn't answered.
     pub added: Vec<String>,
@@ -465,19 +485,12 @@ impl ForecastAsker {
         rows: &[R],
         stop: &Cancel,
     ) -> Vec<Cells> {
-        let ready = async |m: &Model| {
-            let kept = shelf.get(db, &m.id).await.ok().flatten();
-            kept.and_then(|s| s.ready.clone())
-        };
-        let models = match &self.forecast.models {
-            Asks::Chance(m) => Asks::Chance(ready(m).await),
-            Asks::Amount(m) => Asks::Amount(ready(m).await),
-            Asks::Both { chance, amount } => Asks::Both {
-                chance: ready(chance).await,
-                amount: ready(amount).await,
-            },
-        };
         let mut out = Vec::with_capacity(rows.len());
+        let Ok(models) = self.models(shelf, db).await else {
+            // The database can't say. The next rows look again.
+            out.extend(rows.iter().map(|_| self.problem(self.no_answer())));
+            return out;
+        };
         for some in rows.chunks(CHUNK) {
             if stop.is_cancelled() {
                 out.extend(some.iter().map(|_| self.problem(STOPPED)));
@@ -488,12 +501,32 @@ impl ForecastAsker {
         out
     }
 
+    async fn models(&self, shelf: &Shelf, db: &AsyncPgDb) -> Result<Models, Error> {
+        if let Some(models) = &*self.models.borrow() {
+            return Ok(models.clone());
+        }
+        let ready = async |m: &Model| {
+            let kept = shelf.get(db, &m.id).await?;
+            Ok::<_, Error>(kept.and_then(|s| s.ready.clone()))
+        };
+        let models = Rc::new(match &self.forecast.models {
+            Asks::Chance(m) => Asks::Chance(ready(m).await?),
+            Asks::Amount(m) => Asks::Amount(ready(m).await?),
+            Asks::Both { chance, amount } => Asks::Both {
+                chance: ready(chance).await?,
+                amount: ready(amount).await?,
+            },
+        });
+        *self.models.borrow_mut() = Some(models.clone());
+        Ok(models)
+    }
+
     /// Asks about some of the rows: who they are about and what is known
     /// of them is worked out away from the core.
     async fn ask_some<R: AsRef<[String]>>(
         &self,
         engine: &Engine,
-        models: &Asks<Option<std::rc::Rc<Ready>>>,
+        models: &Asks<Option<Rc<Ready>>>,
         rows: &[R],
         stop: &Cancel,
         out: &mut Vec<Cells>,

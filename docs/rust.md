@@ -61,7 +61,9 @@ answers fast, and on Linux a thread that a core starts would stay there with it.
 
 The tests that need a database use the one `MIMIR_TEST_DATABASE_URL` names, and
 say so and pass without it. Make it once with
-`mimir-server migrate -database-url … -secret-key-file …`.
+`mimir-server migrate -database-url … -secret-key-file …`. Those that start the
+server as a program use the one cargo built, or the one `MIMIR_TEST_PROGRAM`
+names, such as a release build.
 
 **A change to a table** is a change to its model in `mimir-store`. Give the
 schema the next number (`SCHEMA_VERSION` in `mimir-store/src/schema.rs`) and
@@ -83,12 +85,34 @@ older server won't start on a newer database.
   for, and is moved whole. So put what is rare and large, such as a first look
   in the database, in a `Box::pin(…)`.
 - Files are read with the runtime's file calls, and anything over 64 KiB is
-  worked through on a helper thread (`files.rs`).
+  worked through on a helper thread (`files.rs`). Deleting files is, too.
+- A model's file of 8 MiB or more is mapped rather than read, except on
+  Windows: the system reads the parts that are used and may take them back, so
+  they don't count as the server's own memory. This is the only `unsafe` line in
+  the server's own code (`open_weights` in `mimir-runtime/src/cache.rs`), and it holds
+  because a model's file is never written to again once it has its name. As in
+  Go, a disk that fails while such a file is in use ends the process.
 - Request messages are read up to a limit for each service (`limits.rs`): 256
-  MiB for the ones that take files, 80 MiB for documents, 16 MiB for the rest.
-  At most `-max-uploads` large ones are read at once (`uploads.rs`).
-- On the first SIGINT or SIGTERM the server takes no new connections, finishes
-  the calls under way and exits 0. A second signal ends it at once.
+  MiB for the ones that take files, 80 MiB for documents, 16 MiB for the rest
+  and for every call that carries no file, 64 KiB for those anyone may make.
+  Past 64 KiB the server first looks at whether the caller may make the call.
+  Past 1 MiB there has to be room at the gate (`uploads.rs`), which counts what
+  is under way by its size: `-max-uploads` times 256 MiB, and 64 MiB more
+  that only files of up to 16 MiB may use, so that a few large files that take
+  long never shut out everyone's photos. While memory is critical, large ones
+  wait where they are.
+- Whatever unpacks what was sent (a photo, a recording, a table) takes a turn
+  first (`predict/places.rs`), and the turn goes along into the work, so it is
+  kept even when the caller has left. What an answer needs until it has been
+  sent is kept with `keeping.rs`.
+- A call begins once its request is here, and one that takes too long to arrive
+  is cut off (`arrival.rs`). Only the way in is timed, never the answer.
+- On the first SIGINT or SIGTERM the server takes no new connections, gives the
+  calls under way up to 15 seconds to finish, and exits 0. A second signal ends
+  it at once.
+- What has to be kept, such as how a run or a scoring ended, waits for a database
+  that is away (`background/insist.rs`). So storing it twice must do no harm: the
+  answer to the first time may have been lost on its way.
 
 ## Moving from the Go server
 
@@ -104,6 +128,11 @@ a backup before you update; going back to a Go version means restoring it.
   says so when a saved connection names one.
 - Several GPUs for one training run. A run uses one GPU, so rented machines
   with more than one are no longer offered.
+- Compressed requests. A few hundred kilobytes can unpack to gigabytes, so one
+  is refused, and told so, before it is read. Answers are still compressed.
+- Training networks on a GPU. Boosted trees and fine-tunes of language models
+  learn on one; networks for photos, sounds, text and tables learn on the
+  processor for now, so no GPU is rented for them.
 - bfloat16 matrix products on CPUs with Intel AMX. The server still takes
   `-bf16`, warns, and goes on without.
 - The Go package `worker` for workers with your own kinds of model. The crate

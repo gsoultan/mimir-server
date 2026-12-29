@@ -17,6 +17,14 @@ pub enum Error {
     LinkLost,
     /// In a group, the member that went away.
     MemberLost(String),
+    /// The console let the worker go itself: it was deleted, its machine is
+    /// being removed, or the console is stopping. A training run goes back
+    /// in the queue, and that isn't its fault.
+    LetGo,
+    /// The rented machine was up for as long as it may be, this long, before
+    /// a training run that had it for most of that time was done. On another
+    /// machine it would get no further.
+    OutOfHours(Duration),
     /// What the worker said went wrong.
     Failed(String),
     /// The worker named is short of memory; the work can be done later.
@@ -61,6 +69,8 @@ impl fmt::Display for Error {
         match self {
             Error::LinkLost => f.write_str("the worker disconnected"),
             Error::MemberLost(name) => write!(f, "the worker disconnected: {name}"),
+            Error::LetGo => f.write_str("the console let the worker go"),
+            Error::OutOfHours(limit) => write!(f, "the rented machine reached its limit of {} hours before the run was done", limit.as_secs() / 3600),
             Error::Failed(why) => write!(f, "cluster: the worker couldn't do it: {why}"),
             Error::LowMemory(name) => write!(f, "memory is running low on {name}"),
             Error::WaitForWorkers => f.write_str("waiting for the workers this run is split between to be free"),
@@ -103,7 +113,7 @@ impl Error {
     /// Whether the worker went away, so that the work may be handed to
     /// another.
     pub fn is_lost(&self) -> bool {
-        matches!(self, Error::LinkLost | Error::MemberLost(_))
+        matches!(self, Error::LinkLost | Error::MemberLost(_) | Error::LetGo)
     }
 }
 
@@ -143,5 +153,13 @@ mod tests {
         );
         assert!(Error::NoReader.is_bad_query());
         assert!(Error::MemberLost("w".into()).is_lost());
+        assert!(Error::LetGo.is_lost());
+        // Another worker wouldn't do better.
+        let hours = Error::OutOfHours(Duration::from_secs(4 * 3600));
+        assert!(!hours.is_lost());
+        assert_eq!(
+            hours.to_string(),
+            "the rented machine reached its limit of 4 hours before the run was done"
+        );
     }
 }

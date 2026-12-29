@@ -19,10 +19,12 @@
 //! same language model families as GGUF, which also get their forward
 //! pass. Anything else fails with an error that says why.
 //!
-//! A conversion holds the uploaded file in memory once, whatever its size,
-//! and writes the result tensor by tensor. Weights that are compressed in a
-//! ZIP are unpacked into memory too, at most [`MAX_UNPACKED`] bytes of
-//! them.
+//! A conversion works from the uploaded file where it lies on the disk (see
+//! [`open_weights`]) and writes the result tensor by tensor, so it takes no
+//! more memory for a larger file. Weights that are compressed in a ZIP are
+//! unpacked into memory, at most [`MAX_UNPACKED`] bytes of them.
+//! [`file_within`] refuses a ZIP that takes more memory than it is told
+//! there is, before it takes it.
 
 mod hugging_face;
 mod zip;
@@ -31,13 +33,13 @@ use std::fmt;
 use std::io::{self, Write};
 use std::path::Path;
 
-use ferrostat::map::Map;
 use mim::import::{
     build_llama, parse_gguf, parse_onnx, LlamaConfig, LlamaOptions, Source, SourceTensor,
     LLAMA_ARCHITECTURES,
 };
 use mim::{Code, File, SectionKind, Value, Writer};
 
+use crate::cache::{mapped, open_weights};
 use crate::error::{Error, Result};
 use crate::language::quoted;
 use crate::safe;
@@ -140,7 +142,7 @@ pub fn detect(b: &[u8]) -> Option<Format> {
 /// faithfully.
 pub fn to_mim(b: &[u8]) -> Result<(Option<Vec<u8>>, Format)> {
     let mut out = Vec::new();
-    let format = write(b, &mut out)?;
+    let format = write(b, u64::MAX, 0, &mut out)?;
     Ok(((format != Format::Mim).then_some(out), format))
 }
 
@@ -148,9 +150,17 @@ pub fn to_mim(b: &[u8]) -> Result<(Option<Vec<u8>>, Format)> {
 /// Model file to out, tensor by tensor. Of a file that already is a Mimir
 /// Model file nothing is written: the file at path is the model.
 pub fn file(path: &Path, out: impl Write) -> Result<Format> {
-    let map = Map::read(path)
-        .map_err(|e| Error::Other(format!("convert: open {}: {e}", path.display())))?;
-    write(map.bytes(), out)
+    file_within(path, u64::MAX, out)
+}
+
+/// The same with `room` bytes of memory to spare, as counted before the
+/// file is read. A ZIP that needs more fails with [`Error::Unsupported`]: it
+/// can unpack to a thousand times its size.
+pub fn file_within(path: &Path, room: u64, out: impl Write) -> Result<Format> {
+    let map = open_weights(path).map_err(|e| Error::Other(format!("convert: {e}")))?;
+    let size = map.len() as u64;
+    let held = if mapped(size) { 0 } else { size };
+    write(map.bytes(), room, held, out)
 }
 
 /// Builds the forward pass of a language model taught from scratch: b is a
@@ -185,10 +195,11 @@ pub fn language(b: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Checks b, a Mimir Model file, or converts it and writes the result to
-/// out. A file that makes an importer panic is refused like any it can't
-/// read.
-fn write(b: &[u8], out: impl Write) -> Result<Format> {
+/// Checks b, a Mimir Model file, or converts it with room bytes of memory
+/// to spare, counting the held ones that b takes itself, and writes the
+/// result to out. A file that makes an importer panic is refused like any it
+/// can't read.
+fn write(b: &[u8], room: u64, held: u64, out: impl Write) -> Result<Format> {
     safe::run(
         || "converting a model file".to_owned(),
         || match detect(b) {
@@ -198,7 +209,9 @@ fn write(b: &[u8], out: impl Write) -> Result<Format> {
                 put(&source, Format::Onnx, out)
             }
             Some(Format::Gguf) => put(&gguf(b)?, Format::Gguf, out),
-            Some(Format::Zip) => hugging_face::open(b, |source| put(source, Format::Zip, out)),
+            Some(Format::Zip) => {
+                hugging_face::open(b, room, held, |source| put(source, Format::Zip, out))
+            }
             Some(Format::Safetensors) => unsupported(
                 "a safetensors file holds weights but not the model that uses them; ZIP the whole \
                  Hugging Face folder, with its config.json and tokenizer.json, and upload that",

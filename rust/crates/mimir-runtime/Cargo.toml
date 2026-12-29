@@ -21,5 +21,11 @@ flate2 = "1"
 base64.workspace = true
 serde = { version = "1", features = ["derive"] }
 
-[lints]
-workspace = true
+# As the workspace has them, but for the one line that maps a model's file.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

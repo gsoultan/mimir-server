@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::gotime::{self, GoTime, Tok};
+use mimir_data::grid::Grid;
 use mimir_data::schema::{self, parse_number, CATEGORY, KEY, NUMBER, TEXT, YES_NO};
 
 mod balance;
@@ -70,17 +71,13 @@ pub struct Model {
 #[derive(Debug, PartialEq)]
 pub struct TooFew;
 
-fn cell(row: &[String], j: usize) -> &str {
-    row.get(j).map_or("", |v| v.trim())
-}
-
 impl Model {
     /// Learns a table's columns from its header and rows. `kinds` say what an
     /// input column holds, as the server first read it; the other columns are
     /// judged from their cells.
     pub fn fit(
         header: &[String],
-        rows: &[Vec<String>],
+        rows: &Grid,
         kinds: &HashMap<String, String>,
         seed: u64,
     ) -> Result<Model, TooFew> {
@@ -89,7 +86,7 @@ impl Model {
         }
         let mut cols = Vec::with_capacity(header.len());
         for (j, name) in header.iter().enumerate() {
-            let cells: Vec<&str> = rows.iter().map(|row| cell(row, j)).collect();
+            let cells: Vec<&str> = (0..rows.len()).map(|i| rows.cell(i, j).trim()).collect();
             let hint = kinds.get(name).map_or("", String::as_str);
             cols.push(Column::learn(name, &cells, hint));
         }
@@ -104,9 +101,8 @@ impl Model {
         let mut z = Vec::with_capacity(cols.len());
         for (j, c) in cols.iter().enumerate() {
             let places = c.places();
-            let cells = pick.iter().filter_map(|&i| rows.get(i));
-            let place = |row: &Vec<String>| c.normal(cell(row, j), &places, &mut r);
-            z.push(cells.map(place).collect());
+            let place = |&i: &usize| c.normal(rows.cell(i, j).trim(), &places, &mut r);
+            z.push(pick.iter().map(place).collect());
         }
         Ok(Model {
             cols,

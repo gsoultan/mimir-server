@@ -15,6 +15,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use common::line::Line;
 use common::taught::{csv_of, taught};
 use common::*;
 use mimir_server::accounts::service::Accounts;
@@ -282,6 +283,64 @@ fn waiting_scorings_are_answered_and_told() {
     });
 }
 
+/// Scorings of a query's rows, read when they run: a few that are answered, and
+/// more than a table may have.
+#[test]
+fn a_scoring_reads_its_query() {
+    with_db(|db, cores| async move {
+        clear_scorings(&db);
+        let t = team(&db, "Queries");
+        let spend = taught(&db, &t.id, "Spend", "number-linear");
+        let data = test_data().display().to_string();
+        std::fs::create_dir_all(scorings::dir(&data)).unwrap();
+
+        let list = |cells: &[String], quote: &str| {
+            let cell = |c: &String| format!("{quote}{}{quote}", c.replace(quote, &quote.repeat(2)));
+            cells.iter().map(cell).collect::<Vec<_>>().join(", ")
+        };
+        let rows = spend.asked.iter().map(|(cells, _)| list(cells, "'"));
+        let rows: Vec<String> = rows.map(|cells| format!("({cells})")).collect();
+        let names = list(&spend.header, "\"");
+        let few = format!("select * from (values {}) t ({names})", rows.join(", "));
+        let many = "select n, repeat('x', 8000) as note from generate_series(1, 9000) n";
+        // The server's own database is refused, so another one is asked.
+        let dsn = with_database(&url_of_test(), "postgres");
+        let [few, many] = [&few, many].map(|query| {
+            let mut sc = scoring(&t.id, &spend.model.id, "asked");
+            let place = format!("scorings.dsn:{}", sc.id);
+            sc.dsn = SecretBox::new(&KEY).seal(&dsn, &place).unwrap();
+            (sc.driver, sc.source_query) = ("postgres".into(), query.into());
+            sc.insert(&db).unwrap();
+            sc.id
+        });
+
+        let stop = Stop::new();
+        let runner = kinetio::spawn(runner::run(
+            runs_with(&cores),
+            Queue::new(),
+            stop.clone(),
+            Duration::from_secs(60),
+        ));
+        let read = |id: &str| tables::Scoring::find(&db, id.to_owned()).unwrap().unwrap();
+        until(|| read(&few).status > 2 && read(&many).status > 2).await;
+        stop.stop();
+        runner.await.unwrap();
+
+        let done = read(&few);
+        assert_eq!((done.status, &*done.error, done.failed), (3, "", 0));
+        let result = std::fs::read(scorings::result_path(&data, &few)).unwrap();
+        let (_, mut answered) = Held::open(result).unwrap();
+        let answered = answered.page(2000).await;
+        assert_eq!(answered.len(), spend.asked.len());
+        for (row, (cells, _)) in answered.iter().zip(&spend.asked) {
+            assert_eq!(row[..cells.len()], cells[..]);
+        }
+        let refused = read(&many);
+        let why = "The query gives more than 64 MB. Pick fewer rows or columns.";
+        assert_eq!((refused.status, &*refused.error), (4, why));
+    });
+}
+
 #[test]
 fn a_scoring_is_cancelled_or_waits_again_after_a_stop() {
     with_db(|db, cores| async move {
@@ -336,7 +395,7 @@ fn a_scoring_is_cancelled_or_waits_again_after_a_stop() {
         stop.stop();
         runner.await.unwrap();
         assert_eq!([status(&all[1]), status(&all[2])], [2, 2]);
-        assert!(queue::reset(&pg).await.unwrap() >= 2);
+        assert!(queue::reset(&pg, Vec::new()).await.unwrap() >= 2);
         assert_eq!([status(&all[1]), status(&all[2])], [1, 1]);
         assert!(queue::requeue(&pg, &all[0]).await.unwrap());
         assert!(!queue::requeue(&pg, &all[0]).await.unwrap());
@@ -345,6 +404,101 @@ fn a_scoring_is_cancelled_or_waits_again_after_a_stop() {
         for id in &all {
             let _ = std::fs::remove_file(scorings::input_path(&data, id));
         }
+    });
+}
+
+#[test]
+fn a_scoring_that_ends_while_the_database_is_away_is_kept() {
+    with_db(|db, _| async move {
+        clear_scorings(&db);
+        let t = team(&db, "Away");
+        let churn = taught(&db, &t.id, "Away", "number-linear");
+        let data = test_data().display().to_string();
+        std::fs::create_dir_all(scorings::dir(&data)).unwrap();
+        // Enough rows that it is still at them when the line is cut.
+        let rows: Vec<Vec<String>> = (0..60_000)
+            .map(|i| churn.asked[i % churn.asked.len()].0.clone())
+            .collect();
+        let mut sc = scoring(&t.id, &churn.model.id, "away");
+        sc.insert(&db).unwrap();
+        let input = scorings::input_path(&data, &sc.id);
+        std::fs::write(&input, csv_of(&churn.header, &rows)).unwrap();
+
+        let line = Line::to(&url_of_test());
+        let (waiting, stop) = (Queue::new(), Stop::new());
+        let runner = kinetio::spawn(runner::run(
+            runs_with(&Database::new(Some(line.url()))),
+            waiting.clone(),
+            stop.clone(),
+            Duration::from_secs(60),
+        ));
+        let read = || tables::Scoring::find(&db, sc.id.clone()).unwrap().unwrap();
+        until(|| scorings::temp_path(&data, &sc.id).exists()).await;
+        line.cut();
+        let result = scorings::result_path(&data, &sc.id);
+        until(|| result.exists()).await;
+        kinetio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(read().status, 2, "nobody could say that it ended");
+        assert_eq!(waiting.ids(), [sc.id.clone()], "it isn't over yet");
+        line.mend();
+        until(|| read().status != 2).await;
+        let done = read();
+        assert_eq!((done.status, done.error.as_str()), (3, ""));
+        assert_eq!((done.done, done.runs), (60_000, 1));
+        let kept = std::fs::metadata(&result).unwrap().len();
+        assert_eq!(i64::try_from(kept).unwrap(), done.result_bytes);
+        stop.stop();
+        runner.await.unwrap();
+
+        // A second try whose first was stored, its answer lost, is told so,
+        // and changes nothing.
+        let pg = Database::new(Some(url_of_test())).get().await.unwrap();
+        let none = queue::Results::default();
+        assert!(queue::finish(&pg, &sc.id, &Ok(none)).await.unwrap());
+        assert!(!queue::finish(&pg, &sc.id, &Err("late".into()))
+            .await
+            .unwrap());
+        assert_eq!(read(), done);
+        let _ = std::fs::remove_file(input);
+        let _ = std::fs::remove_file(result);
+    });
+}
+
+#[test]
+fn a_scoring_claimed_with_the_answer_lost_waits_again() {
+    with_db(|db, _| async move {
+        clear_scorings(&db);
+        let t = team(&db, "Lost");
+        let churn = taught(&db, &t.id, "Lost", "number-linear");
+        let data = test_data().display().to_string();
+        std::fs::create_dir_all(scorings::dir(&data)).unwrap();
+        let line = Line::to(&url_of_test());
+        line.cut();
+        let (waiting, stop) = (Queue::new(), Stop::new());
+        let runner = kinetio::spawn(runner::run(
+            runs_with(&Database::new(Some(line.url()))),
+            waiting.clone(),
+            stop.clone(),
+            Duration::from_secs(60),
+        ));
+        // Marked running by a claim nobody heard back from.
+        let mut sc = scoring(&t.id, &churn.model.id, "lost");
+        sc.status = 2;
+        sc.insert(&db).unwrap();
+        let input = scorings::input_path(&data, &sc.id);
+        std::fs::write(&input, csv_of(&churn.header, &[churn.asked[0].0.clone()])).unwrap();
+        // The failed look before this one has it look again soon.
+        kinetio::time::sleep(Duration::from_millis(200)).await;
+        line.mend();
+        let status = || {
+            let s = tables::Scoring::find(&db, sc.id.clone()).unwrap();
+            s.unwrap().status
+        };
+        until(|| status() == 3).await;
+        stop.stop();
+        runner.await.unwrap();
+        let _ = std::fs::remove_file(input);
+        let _ = std::fs::remove_file(scorings::result_path(&data, &sc.id));
     });
 }
 

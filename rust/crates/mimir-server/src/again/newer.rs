@@ -22,10 +22,10 @@ use crate::auth::{failed_precondition, hex};
 use crate::csv;
 use crate::datasets::archives::{bad_table, is_archive, Upload};
 use crate::datasets::check::check_table;
-use crate::datasets::fixes::{columns, describe, hints};
+use crate::datasets::fixes::{bad_fix, columns, describe, hints};
 use crate::datasets::reads::tidied;
 use crate::datasets::schema::Column;
-use crate::datasets::table::{parse_table, Table, MAX_ROWS, MAX_TABLE_BYTES};
+use crate::datasets::table::{read_table, Table, MAX_FEATURES, MAX_ROWS, MAX_TABLE_BYTES};
 use crate::datasets::{archs, cleanup};
 use crate::models::renew::kind_word;
 use crate::text::go_quote;
@@ -158,7 +158,7 @@ impl Newer {
         let target = data.target.clone();
         has_answer(&self.file, &target)?;
         let hints = hints(was);
-        let parse = |b: &[u8]| parse_table(b, &target, &hints, known);
+        let parse = |b: &[u8]| read_table(b, &target, &hints, known);
         let old = self.old.as_deref();
         let mut t = parse(&self.file).map_err(invalid)?;
         let change =
@@ -206,7 +206,7 @@ impl Newer {
         let mut raw = None;
         if !fixes.is_empty() {
             // The newer rows are cleaned as the examples are.
-            let (fixed, done) = cleanup::apply(&learn, &fixes);
+            let (fixed, done) = cleanup::apply(&learn, &fixes).map_err(|e| bad_fix(&e))?;
             t = parse(&fixed).map_err(invalid)?;
             raw = Some(std::mem::replace(&mut learn, fixed));
             data.fixes = cleanup::fixes_json(&done);
@@ -312,26 +312,29 @@ fn fits(kind: i32, file: &[u8]) -> Result<()> {
 }
 
 /// A CSV's first row, trimmed as the table reader trims it, and whether a row
-/// that can be read comes after it.
+/// that can be read comes after it. Of a row with more names than a table may
+/// have columns, only one too many is kept.
 pub fn header(b: &[u8]) -> (Vec<String>, bool) {
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;
     r.fields_per_record = -1;
-    let csv::Read::Record(first) = r.read() else {
+    let csv::Read::Record(first) = r.read_most(MAX_FEATURES + 2) else {
         return (Vec::new(), false);
     };
     let name = |cell: String| {
         let cell = cell.strip_prefix('\u{feff}').unwrap_or(&cell);
         cell.trim().to_owned()
     };
-    let more = matches!(r.read(), csv::Read::Record(_));
+    let more = r.read_each(|_, _| {}) == csv::Step::Record;
     (first.into_iter().map(name).collect(), more)
 }
 
 /// Refuses a table that lacks the answer's column, or any rows.
 fn has_answer(file: &[u8], target: &str) -> Result<()> {
     let (mut names, rows) = header(file);
-    if !names.iter().any(|h| h == target) {
+    // Reading a table with too many columns says so.
+    let too_many = names.len() > MAX_FEATURES + 1;
+    if !too_many && !names.iter().any(|h| h == target) {
         if names.len() > NAMED {
             names.truncate(NAMED);
             names.push("…".to_owned());

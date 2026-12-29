@@ -215,6 +215,7 @@ impl Teacher {
             workers: Some(Arc::new(crew::Crew {
                 pool: shared.machines.pool().clone(),
                 side: side(),
+                teacher: self.clone(),
             })),
         };
         Runner::new(places)
@@ -261,10 +262,11 @@ impl Stop {
     /// Tells the queue to end. Its runs stop at their next step and carry
     /// on from their last checkpoint at the next start.
     fn tell(&self) {
-        // Reading rows again takes too long to wait for; what the runs
-        // write about themselves still goes through.
-        self.side.stop_fetching();
         self.runner.stop();
+        // Reading rows again and a database that is away take too long to
+        // wait for; what the runs write about themselves still goes
+        // through.
+        self.side.stop_waiting();
     }
 }
 

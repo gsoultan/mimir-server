@@ -1100,6 +1100,21 @@ pub async fn use_totp_step(db: &AsyncPgDb, user_id: &str, step: i64) -> Result<b
     Ok(true)
 }
 
+/// Whether a recovery code is there to be spent.
+pub async fn has_recovery_code(
+    db: &AsyncPgDb,
+    user_id: &str,
+    code_hash: &str,
+) -> Result<bool, Error> {
+    let there = tables::RecoveryCode::query()
+        .filter(tables::RecoveryCode::USER_ID.eq(user_id.to_owned()))
+        .filter(tables::RecoveryCode::CODE_HASH.eq(code_hash.to_owned()))
+        .count_async(db)
+        .await
+        .map_err(db_err("look for recovery code"))?;
+    Ok(there > 0)
+}
+
 /// Spends a recovery code: whether it was there, and how many are left.
 pub async fn use_recovery_code(
     db: &AsyncPgDb,

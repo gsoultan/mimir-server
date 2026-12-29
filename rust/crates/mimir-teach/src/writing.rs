@@ -204,6 +204,23 @@ fn mismatch(is: Kind, field: &str, wants: &str) -> String {
     format!("\"{field}\" has to be {wants}, not {}", said(is))
 }
 
+/// What is wrong with the role of a chat's message at this place, None when
+/// nothing is.
+fn wrong_role(at: usize, role: &str) -> Option<String> {
+    match role {
+        SYSTEM if at != 0 => {
+            Some("only the first message can be the instructions (role system)".into())
+        }
+        SYSTEM | USER | ASSISTANT => None,
+        role => {
+            let role = go_quote(role);
+            Some(format!(
+                "a message's role is system, user or assistant, not {role}"
+            ))
+        }
+    }
+}
+
 /// What a value is, for people.
 fn said(is: Kind) -> &'static str {
     match is {
@@ -236,6 +253,9 @@ impl Line {
         Ok(l)
     }
 
+    /// Reads the turns of a chat, up to the first that [`Line::example`]
+    /// refuses. An empty one takes twenty times its text, so a long list of
+    /// them isn't kept only to be refused.
     fn read_messages(&mut self, c: &mut Cursor<'_>) -> Result<(), String> {
         match c.kind() {
             Kind::Array => {}
@@ -246,8 +266,9 @@ impl Line {
             other => return Err(mismatch(other, "messages", "a list")),
         }
         let mut messages = Vec::new();
+        let (mut place, mut refused) = (0, false);
         c.members(|_, c| {
-            let at = format!("messages[{}]", messages.len());
+            let at = format!("messages[{place}]");
             let mut m = Message::default();
             match c.kind() {
                 Kind::Object => c.members(|key, c| {
@@ -266,7 +287,11 @@ impl Line {
                 Kind::Null => {}
                 other => return Err(mismatch(other, &at, "an object")),
             }
-            messages.push(m);
+            if !refused {
+                refused = wrong_role(place, &m.role).is_some();
+                messages.push(m);
+            }
+            place += 1;
             Ok(())
         })?;
         self.messages = Some(messages);
@@ -279,21 +304,10 @@ impl Line {
         if let Some(messages) = self.messages {
             let mut answers = 0;
             for (i, m) in messages.iter().enumerate() {
-                match m.role.as_str() {
-                    SYSTEM if i != 0 => {
-                        return Err(
-                            "only the first message can be the instructions (role system)".into(),
-                        )
-                    }
-                    SYSTEM | USER => {}
-                    ASSISTANT => answers += usize::from(!blank(&m.content)),
-                    role => {
-                        let role = go_quote(role);
-                        return Err(format!(
-                            "a message's role is system, user or assistant, not {role}"
-                        ));
-                    }
+                if let Some(why) = wrong_role(i, &m.role) {
+                    return Err(why);
                 }
+                answers += usize::from(m.role == ASSISTANT && !blank(&m.content));
             }
             if answers == 0 {
                 return Err("the chat has no answer from the assistant to learn".into());
@@ -313,5 +327,46 @@ impl Line {
             Some(text) => Ok(Some(Example::Passage(text))),
             None => Err(r#"want "messages", "prompt" and "completion", or "text""#.into()),
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_is_read_up_to_what_is_wrong_with_it() {
+        let read = |messages: &str| {
+            let line = format!("{{\"messages\":[{messages}]}}");
+            let kept = Line::read(&line).unwrap().messages.unwrap();
+            let why = parse(line.as_bytes()).unwrap_err().to_string();
+            (kept.len(), why)
+        };
+        let refused = |why: &str| format!("training: bad table: line 1: {why}");
+        let user = r#"{"role":"user"}"#;
+        let empty = vec!["{}"; 10_000].join(",");
+        assert_eq!(
+            read(&format!("{user},{empty}")),
+            (
+                2,
+                refused("a message's role is system, user or assistant, not \"\"")
+            )
+        );
+        let system = r#"{"role":"system"}"#;
+        assert_eq!(
+            read(&format!("{system},{system},{empty}")),
+            (
+                2,
+                refused("only the first message can be the instructions (role system)")
+            )
+        );
+        // What comes after it is still looked at.
+        let line = format!("{{\"messages\":[{empty},7]}}");
+        let why = parse(line.as_bytes()).unwrap_err().to_string();
+        assert_eq!(
+            why,
+            refused("\"messages[10000]\" has to be an object, not a number")
+        );
     }
 }

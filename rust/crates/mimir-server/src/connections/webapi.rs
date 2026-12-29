@@ -9,7 +9,9 @@
 //! into rows.
 //!
 //! An API on a private network is a fair thing to read, a cloud's metadata
-//! service is not. An answer is held whole, at most [`MAX_BYTES`] of it.
+//! service is not. An answer is held whole, at most [`MAX_BYTES`] of it, and
+//! its rows are made from it a few at a time: together they would take many
+//! times as much.
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -19,8 +21,8 @@ use kinetio_http::client::Proxies;
 use serde_json::Value;
 
 use super::conns::{check_api, Api};
-use super::fetch::{few_columns, too_many_columns, MAX_COLUMNS};
-use super::json::{decode, Json};
+use super::fetch::{few_columns, too_many_columns, weight, BATCH_BYTES, MAX_COLUMNS};
+use super::json::{find_rows, Json, Objects, DEEPEST_NAMES, LONGEST_NAME};
 use super::source::Failure;
 use super::Settings;
 use crate::csv;
@@ -42,14 +44,36 @@ pub const MAX_ROWS: usize = 1_000_000;
 /// How long a call may take, its answer read.
 const TIMEOUT: Duration = Duration::from_secs(2 * 60);
 
-/// An answer's rows.
-#[derive(Debug, Default, PartialEq)]
+/// An answer that rows are read from.
+#[derive(Debug, Default)]
 pub struct Answer {
     pub columns: Vec<String>,
-    pub rows: Vec<Vec<String>>,
+    /// How many rows there are.
+    pub rows: usize,
     /// Where in a JSON answer the rows were, as `data.items`; "" for the
     /// answer itself.
     pub found: String,
+    body: Vec<u8>,
+    form: Form,
+    /// Where in the body the next row begins, and how many there are from
+    /// there on.
+    at: usize,
+    left: usize,
+}
+
+/// How an answer writes its rows.
+#[derive(Debug)]
+enum Form {
+    /// As objects, with the place of each column by its name.
+    Json(HashMap<String, usize>),
+    /// As lines, and how many columns they have.
+    Csv(usize),
+}
+
+impl Default for Form {
+    fn default() -> Form {
+        Form::Csv(0)
+    }
 }
 
 /// `dbsource.ParseAPI`: a connection as it is kept.
@@ -90,7 +114,7 @@ pub fn parse(s: &str) -> Result<Api, String> {
 pub async fn fetch(dsn: &str, path: &str, limit: usize, need: usize) -> Result<Answer, Failure> {
     let api = parse(dsn).map_err(Failure::Bad)?;
     let (body, kind) = call(&api, path).await.map_err(Failure::Bad)?;
-    let answer = files::work(body.len(), move || rows(&body, &kind, limit))
+    let answer = files::work(body.len(), move || rows(body, &kind, limit))
         .await
         .map_err(Failure::Bad)?;
     if answer.columns.len() < need {
@@ -266,149 +290,222 @@ async fn call(api: &Api, path: &str) -> Result<(Vec<u8>, String), String> {
     Ok((answer.body, kind))
 }
 
-/// `APIRows`: an answer as rows. CSV is read as it is. In JSON the rows are
-/// the first list of objects found, looking at the answer itself, then its
-/// fields, then theirs; nested objects become "a.b" columns and lists stay
-/// as JSON text.
-pub fn rows(body: &[u8], content_type: &str, limit: usize) -> Result<Answer, String> {
-    let body = body.trim_ascii();
+/// `APIRows`: an answer that up to `limit` rows are read from. CSV is read as
+/// it is. In JSON the rows are the first list of objects found, looking at the
+/// answer itself, then its fields, then theirs; nested objects become "a.b"
+/// columns and lists stay as JSON text.
+///
+/// The whole answer is looked through for what is wrong with it and for the
+/// columns, of which it gives no more than one over [`MAX_COLUMNS`]. Beside the
+/// answer it holds one row.
+pub fn rows(mut body: Vec<u8>, content_type: &str, limit: usize) -> Result<Answer, String> {
+    body.truncate(body.trim_ascii_end().len());
+    body.drain(..body.len() - body.trim_ascii_start().len());
     let Some(first) = body.first() else {
         return Err("the API's answer is empty".to_owned());
     };
     if content_type.contains("csv") || !matches!(first, b'{' | b'[') {
-        return csv_rows(body, limit);
+        return csv_rows(&body, limit);
     }
-    let answer = decode(body).map_err(|e| format!("the answer isn't valid JSON: {e}"))?;
-    let Some((list, found)) = find_list(&answer) else {
+    let found = find_rows(&body).map_err(|e| format!("the answer isn't valid JSON: {e}"))?;
+    let Some((at, found)) = found else {
         return Err("found no list of rows in the answer".to_owned());
     };
     let mut columns: Vec<String> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
-    let mut read: Vec<Vec<(usize, String)>> = Vec::new();
-    for item in list {
-        if read.len() >= limit {
-            break;
+    let mut places: HashMap<String, usize> = HashMap::new();
+    let mut rows = 0;
+    for fields in Objects::new(&body, at).take(limit) {
+        let fields = fields
+            .map_err(|_| "one row of the answer is too big; ask for fewer fields".to_owned())?;
+        for name in flat(&fields).into_keys() {
+            places.entry(name).or_insert_with_key(|name| {
+                columns.push(name.clone());
+                columns.len() - 1
+            });
         }
-        let Json::Object(fields) = item else { continue };
-        // Sorted, so the columns come in the same order on every read.
-        let mut row = BTreeMap::new();
-        flatten("", fields, &mut row);
-        read.push(
-            row.into_iter()
-                .map(|(name, value)| {
-                    let at = *index.entry(name).or_insert_with_key(|name| {
-                        columns.push(name.clone());
-                        columns.len() - 1
-                    });
-                    (at, value)
-                })
-                .collect(),
-        );
-        // Told apart by its caller; what is past the most is never kept.
+        rows += 1;
+        // Told apart by its caller.
         if columns.len() > MAX_COLUMNS {
+            columns.truncate(MAX_COLUMNS + 1);
             break;
         }
     }
-    let rows = read
-        .into_iter()
-        .map(|cells| {
-            let mut row = vec![String::new(); columns.len()];
-            for (at, value) in cells {
-                if let Some(cell) = row.get_mut(at) {
-                    *cell = value;
-                }
-            }
-            row
-        })
-        .collect();
     Ok(Answer {
         columns,
         rows,
         found,
+        body,
+        form: Form::Json(places),
+        at,
+        left: rows,
     })
 }
 
-/// The first list of objects, breadth first, and where it was.
-fn find_list(v: &Json) -> Option<(&Vec<Json>, String)> {
-    let mut queue = std::collections::VecDeque::from([(v, String::new())]);
-    while let Some((v, at)) = queue.pop_front() {
-        match v {
-            Json::List(items) => {
-                if items.iter().any(|item| matches!(item, Json::Object(_))) {
-                    return Some((items, at));
-                }
-            }
-            Json::Object(fields) => {
-                for (name, value) in fields {
-                    if !matches!(value, Json::List(_) | Json::Object(_)) {
-                        continue;
-                    }
-                    let at = if at.is_empty() {
-                        name.clone()
-                    } else {
-                        format!("{at}.{name}")
-                    };
-                    queue.push_back((value, at));
-                }
-            }
-            _ => {}
+fn csv_rows(body: &[u8], limit: usize) -> Result<Answer, String> {
+    let table = tidy::commas(body);
+    let mut from = lines(&table);
+    let csv::Read::Record(columns) = from.read_most(MAX_COLUMNS + 1) else {
+        return Err("the answer is neither JSON nor CSV".to_owned());
+    };
+    let at = table.len() - from.remaining();
+    let mut rows = 0;
+    while rows < limit {
+        match from.read_each(|_, _| {}) {
+            csv::Step::Record => rows += 1,
+            csv::Step::Broken(e) => return Err(format!("the CSV answer is broken: {e}")),
+            csv::Step::End => break,
         }
     }
-    None
+    Ok(Answer {
+        form: Form::Csv(columns.len()),
+        columns,
+        rows,
+        found: String::new(),
+        at,
+        left: rows,
+        body: table,
+    })
 }
 
-/// Writes an object's values into `row` as text, nested objects under
-/// "parent.child".
-fn flatten(prefix: &str, fields: &[(String, Json)], row: &mut BTreeMap<String, String>) {
+/// The lines of a CSV answer, each of any length.
+fn lines(table: &[u8]) -> csv::Reader<'_> {
+    let mut from = csv::Reader::new(table);
+    from.fields_per_record = -1;
+    from.lazy_quotes = true;
+    from
+}
+
+impl Answer {
+    /// The next rows, each as wide as the columns: at most `most` of them, and
+    /// no more than a batch may weigh. None after the last.
+    pub async fn next(&mut self, most: usize) -> Vec<Vec<String>> {
+        let mut all = std::mem::take(self);
+        let size = all.body.len();
+        let work = move || {
+            let rows = all.read(most.min(all.left));
+            (all, rows)
+        };
+        let (all, rows) = files::work(size, work).await;
+        *self = all;
+        rows
+    }
+
+    fn read(&mut self, most: usize) -> Vec<Vec<String>> {
+        let mut out = Vec::new();
+        let mut bytes = 0;
+        let mut keep = |row: Vec<String>| {
+            bytes += weight(&row);
+            out.push(row);
+            out.len() < most && bytes < BATCH_BYTES
+        };
+        if most > 0 {
+            self.at = match &self.form {
+                Form::Json(places) => read_json(&self.body, self.at, places, &mut keep),
+                Form::Csv(width) => read_csv(&self.body, self.at, *width, &mut keep),
+            };
+        }
+        self.left -= out.len().min(self.left);
+        out
+    }
+}
+
+/// Reads rows from `at` on for as long as `keep` wants more, and says where
+/// the next begins.
+fn read_json(
+    body: &[u8],
+    at: usize,
+    places: &HashMap<String, usize>,
+    keep: &mut impl FnMut(Vec<String>) -> bool,
+) -> usize {
+    let mut objects = Objects::new(body, at);
+    // Each was read before, for its columns.
+    while let Some(Ok(fields)) = objects.next() {
+        let mut row = vec![String::new(); places.len()];
+        for (name, value) in flat(&fields) {
+            if let Some(cell) = places.get(&name).and_then(|&at| row.get_mut(at)) {
+                *cell = as_cell(value);
+            }
+        }
+        if !keep(row) {
+            break;
+        }
+    }
+    objects.at()
+}
+
+/// [`read_json`] of lines: a short one gets empty cells, and what a long one
+/// has too much is left out.
+fn read_csv(
+    body: &[u8],
+    at: usize,
+    width: usize,
+    keep: &mut impl FnMut(Vec<String>) -> bool,
+) -> usize {
+    let mut from = lines(body.get(at..).unwrap_or_default());
+    while let csv::Read::Record(mut row) = from.read_most(width) {
+        row.resize(width, String::new());
+        if !keep(row) {
+            break;
+        }
+    }
+    body.len() - from.remaining()
+}
+
+/// A row's values by the names of their columns; sorted, so the columns come in
+/// the same order on every read. Of more than [`MAX_COLUMNS`] it gives one too
+/// many.
+fn flat(fields: &[(String, Json)]) -> BTreeMap<String, &Json> {
+    let mut row = BTreeMap::new();
+    flatten("", fields, DEEPEST_NAMES, &mut row);
+    row
+}
+
+/// Puts an object's values into `row`, those of an object in it under
+/// "parent.child". One `deep` objects down stays whole, and so does one whose
+/// names would get longer than [`LONGEST_NAME`]: putting names together at
+/// every level could take any amount of memory.
+fn flatten<'a>(
+    prefix: &str,
+    fields: &'a [(String, Json)],
+    deep: usize,
+    row: &mut BTreeMap<String, &'a Json>,
+) {
+    let fits = |name: &str, fields: &[(String, Json)]| {
+        let after = |(n, _): &(String, Json)| name.len() + 1 + n.len() <= LONGEST_NAME;
+        fields.iter().all(after)
+    };
     for (name, value) in fields {
+        if row.len() > MAX_COLUMNS {
+            return;
+        }
         let name = if prefix.is_empty() {
             name.clone()
         } else {
             format!("{prefix}.{name}")
         };
-        let text = match value {
-            Json::Object(fields) => {
-                flatten(&name, fields, row);
-                continue;
+        match value {
+            Json::Object(fields) if deep > 0 && fits(&name, fields) => {
+                flatten(&name, fields, deep - 1, row);
             }
-            Json::List(_) => {
-                let mut text = String::new();
-                value.write(&mut text);
-                text
+            _ => {
+                row.insert(name, value);
             }
-            Json::Null => String::new(),
-            Json::Bool(b) => if *b { "1" } else { "0" }.to_owned(),
-            Json::Number(n) => n.clone(),
-            Json::Text(s) => s.clone(),
-        };
-        row.insert(name, text);
+        }
     }
 }
 
-fn csv_rows(body: &[u8], limit: usize) -> Result<Answer, String> {
-    let table = tidy::commas(body);
-    let mut from = csv::Reader::new(&table);
-    from.fields_per_record = -1;
-    from.lazy_quotes = true;
-    let csv::Read::Record(columns) = from.read() else {
-        return Err("the answer is neither JSON nor CSV".to_owned());
-    };
-    let mut rows = Vec::new();
-    while rows.len() < limit {
-        match from.read() {
-            csv::Read::Record(mut row) => {
-                row.resize(columns.len(), String::new());
-                rows.push(row);
-            }
-            csv::Read::Broken(e) => return Err(format!("the CSV answer is broken: {e}")),
-            csv::Read::End => break,
+/// A value as text. A list, and an object that stayed whole, is JSON.
+fn as_cell(value: &Json) -> String {
+    match value {
+        Json::Null => String::new(),
+        Json::Bool(b) => if *b { "1" } else { "0" }.to_owned(),
+        Json::Number(s) | Json::Text(s) => s.clone(),
+        Json::List(_) | Json::Object(_) => {
+            let mut text = String::new();
+            value.write(&mut text);
+            text
         }
     }
-    Ok(Answer {
-        columns,
-        rows,
-        found: String::new(),
-    })
 }
 
 #[cfg(test)]
@@ -480,33 +577,53 @@ mod tests {
         assert!(parse("[1]").is_err());
     }
 
+    /// An answer, and all its rows, read `most` at a time.
+    fn read(body: &[u8], kind: &str, limit: usize, most: usize) -> (Answer, Vec<Vec<String>>) {
+        let mut answer = rows(body.to_vec(), kind, limit).unwrap();
+        let mut all = Vec::new();
+        kinetio::block_on(async {
+            loop {
+                let some = answer.next(most).await;
+                if some.is_empty() {
+                    break;
+                }
+                assert!(some.len() <= most);
+                all.extend(some);
+            }
+        });
+        assert_eq!(all.len(), answer.rows);
+        (answer, all)
+    }
+
     #[test]
     fn finds_the_rows_in_an_answer() {
         let body = br#"{"meta":{"n":2,"tags":["a"]},"data":{"items":[
             {"id":12345678901234567890,"who":{"name":"Ani","ok":true},"tags":["x",{"b":1,"a":"<"}]},
             7,
             {"id":2,"extra":null,"price":1.50}]}}"#;
-        let got = rows(body, "application/json", 100).unwrap();
-        assert_eq!(got.found, "data.items");
-        assert_eq!(
-            got.columns,
-            ["id", "tags", "who.name", "who.ok", "extra", "price"]
-        );
-        assert_eq!(
-            got.rows,
-            [
+        for most in [100, 1] {
+            let (got, all) = read(body, "application/json", 100, most);
+            assert_eq!(got.found, "data.items");
+            assert_eq!(
+                got.columns,
+                ["id", "tags", "who.name", "who.ok", "extra", "price"]
+            );
+            assert_eq!(
+                all,
                 [
-                    "12345678901234567890",
-                    r#"["x",{"a":"\u003c","b":1}]"#,
-                    "Ani",
-                    "1",
-                    "",
-                    ""
-                ],
-                ["2", "", "", "", "", "1.50"],
-            ]
-        );
-        assert_eq!(rows(body, "", 1).unwrap().rows.len(), 1);
+                    [
+                        "12345678901234567890",
+                        r#"["x",{"a":"\u003c","b":1}]"#,
+                        "Ani",
+                        "1",
+                        "",
+                        ""
+                    ],
+                    ["2", "", "", "", "", "1.50"],
+                ]
+            );
+        }
+        assert_eq!(read(body, "", 1, 9).1.len(), 1);
         for (body, want) in [
             ("  ", "the API's answer is empty"),
             ("{\"a\":[1,2]}", "found no list of rows in the answer"),
@@ -515,16 +632,83 @@ mod tests {
                 "the answer isn't valid JSON: invalid character '}' after array element",
             ),
         ] {
-            assert_eq!(rows(body.as_bytes(), "", 9).unwrap_err(), want);
+            assert_eq!(rows(body.into(), "", 9).unwrap_err(), want);
         }
     }
 
     #[test]
     fn reads_an_answer_in_csv() {
-        let got = rows(b"a;b\n1;2\n3;4\n", "text/csv; charset=utf-8", 9).unwrap();
-        assert_eq!(got.rows, [["1", "2"], ["3", "4"]]);
-        let got = rows(b"a,b\n1,2\n3\n4,5,6\n", "", 9).unwrap();
-        assert_eq!(got.columns, ["a", "b"]);
-        assert_eq!(got.rows, [["1", "2"], ["3", ""], ["4", "5"]]);
+        for most in [9, 2, 1] {
+            let table = b"a;b\n1;2\n3;4\n";
+            let (_, all) = read(table, "text/csv; charset=utf-8", 9, most);
+            assert_eq!(all, [["1", "2"], ["3", "4"]]);
+            let (got, all) = read(b"\n a,b\n1,2\n3\n4,5,6\n", "", 9, most);
+            assert_eq!(got.columns, ["a", "b"]);
+            assert_eq!(all, [["1", "2"], ["3", ""], ["4", "5"]]);
+        }
+        assert_eq!(read(b"a,b\n1,2\n3,4\n", "", 1, 9).1, [["1", "2"]]);
+    }
+
+    /// Names put together at every level would take gigabytes of an answer of
+    /// a megabyte.
+    #[test]
+    fn deep_objects_stay_whole() {
+        let nested = |name: &str, deep: usize, inside: &str| {
+            let open = format!("{{\"{name}\":").repeat(deep);
+            format!("{open}{inside}{}", "}".repeat(deep))
+        };
+        let one = |row: &str| {
+            let body = format!("[{row}]");
+            let (answer, mut all) = read(body.as_bytes(), "", 9, 9);
+            answer
+                .columns
+                .into_iter()
+                .zip(all.remove(0))
+                .collect::<Vec<_>>()
+        };
+        let names = |deep| vec!["a"; deep].join(".");
+        let own = |name: String, value: &str| (name, value.to_owned());
+        assert_eq!(one(&nested("a", 3, "7")), [own(names(3), "7")]);
+        // The first is the row itself.
+        let deepest = DEEPEST_NAMES + 1;
+        assert_eq!(one(&nested("a", deepest, "7")), [own(names(deepest), "7")]);
+        assert_eq!(
+            one(&nested("a", deepest + 2, "7")),
+            [own(names(deepest), r#"{"a":{"a":7}}"#)]
+        );
+        // As long as a name may get, and a letter longer.
+        let half = "n".repeat(LONGEST_NAME / 2);
+        let (short, long) = (&half[1..], &half[..]);
+        let row = format!(r#"{{"{half}":{{"{short}":1}}}}"#);
+        assert_eq!(one(&row), [own(format!("{half}.{short}"), "1")]);
+        let row = format!(r#"{{"{half}":{{"{long}":1,"b":2}},"c":3}}"#);
+        assert_eq!(
+            one(&row),
+            [
+                own("c".into(), "3"),
+                own(half.clone(), &format!(r#"{{"b":2,"{long}":1}}"#)),
+            ]
+        );
+    }
+
+    #[test]
+    fn no_more_columns_are_kept_than_a_table_may_have() {
+        let fields: Vec<String> = (0..9_000).map(|i| format!("\"{i}\":{i}")).collect();
+        let wide = format!("[{{{}}}]", fields.join(","));
+        let across: Vec<String> = fields.iter().map(|f| format!("{{{f}}}")).collect();
+        let across = format!("[{}]", across.join(","));
+        for body in [wide, across, ",".repeat(9_000)] {
+            let answer = rows(body.into_bytes(), "", 1_000_000).unwrap();
+            assert_eq!(answer.columns.len(), MAX_COLUMNS + 1);
+        }
+        // Nor is a batch of rows larger for having many.
+        let columns: Vec<String> = (0..1000).map(|i| i.to_string()).collect();
+        let table = format!("{}\n{}", columns.join(","), "1\n".repeat(200));
+        let mut answer = rows(table.into_bytes(), "", 1_000_000).unwrap();
+        let some = kinetio::block_on(answer.next(4096));
+        let weight =
+            |rows: &[Vec<String>]| rows.iter().map(|row| super::weight(row)).sum::<usize>();
+        assert!(weight(&some) >= BATCH_BYTES && weight(&some[1..]) < BATCH_BYTES);
+        assert_eq!((answer.rows, some.len() + answer.left), (200, 200));
     }
 }

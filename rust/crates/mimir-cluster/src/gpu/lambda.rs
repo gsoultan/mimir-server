@@ -7,20 +7,19 @@
 //! Lambda Cloud (lambda.ai): an instance with Lambda Stack, which carries
 //! NVIDIA's driver and CUDA, booted with [`Machine::vm_script`].
 
-use kinetio_http::client::Client;
 use kinetio_http::Method;
 use serde_json::{json, Value};
 
 use super::config::Config;
 use super::machine::{machine_name, Machine, TAG};
-use super::rest::{escape, gone_is_fine, list, text, Refused, Rest};
+use super::rest::{escape, gone_is_fine, list, text, Refused, Rest, Web};
 
 #[derive(Debug)]
 pub(super) struct Lambda(Rest);
 
 impl Lambda {
-    pub fn new(http: Client) -> Lambda {
-        Lambda(Rest::new(http, "https://cloud.lambda.ai/api/v1"))
+    pub fn new(web: Web) -> Lambda {
+        Lambda(Rest::new(web, "https://cloud.lambda.ai/api/v1"))
     }
 
     pub async fn start(&self, config: &Config, m: &Machine) -> Result<String, String> {
@@ -36,7 +35,7 @@ impl Lambda {
         let path = "/instance-operations/launch";
         let made = self
             .0
-            .call(Method::Post, path, token, Some(&launch))
+            .make(Method::Post, path, token, Some(&launch))
             .await?;
         let made = made.get("data").unwrap_or(&Value::Null);
         list(made, "instance_ids")
@@ -86,6 +85,10 @@ impl Lambda {
 #[cfg(test)]
 impl Lambda {
     pub fn at(base: &str) -> Lambda {
-        Lambda(Rest::new(Client::new(), base))
+        Lambda::over(Web::default(), base)
+    }
+
+    pub fn over(web: Web, base: &str) -> Lambda {
+        Lambda(Rest::new(web, base))
     }
 }

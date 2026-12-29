@@ -8,7 +8,6 @@
 
 use crate::log;
 use std::rc::Rc;
-use std::time::Instant;
 
 use chrono::{DateTime, Utc};
 use kakarot::grpcx::{self, Named};
@@ -18,9 +17,10 @@ use mimir_api::mimir::v1 as pb;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::store::{self, NewEvent, NewKey, NewSession, TeamDelete, TeamWrite, UserWrite};
+use super::tries::{too_busy, Tries};
 use crate::auth::{self, internal, permissions, Access, Guard, Principal, User};
 use crate::db::Database;
-use crate::limiter::{sign_in_backoff, sign_in_limiter, too_many};
+use crate::limiter::{sign_in_backoff, sign_in_limiter};
 use crate::mailaddr;
 use crate::password::{self, PasswordError, KEY_PREFIX, MAX_PASSWORD, MIN_PASSWORD};
 use crate::secret::SecretBox;
@@ -37,6 +37,9 @@ const PENDING_TTL_SECS: i64 = 10 * 60;
 
 /// The longest name of a thing, in characters.
 const MAX_NAME: usize = 100;
+
+/// The longest email address, in bytes.
+const MAX_EMAIL: usize = 254;
 
 kakarot::grpc_service!(pub AuthService = "mimir.v1.AuthService");
 kakarot::grpc_service!(pub UserService = "mimir.v1.UserService");
@@ -487,27 +490,18 @@ impl Accounts {
         // alone: anyone could then lock its owner out by failing on purpose.
         let ip_key = format!("ip:{}", from.ip);
         let pair_key = format!("signin:{email}|{}", from.ip);
-        let now = Instant::now();
-        let wait = sign_in_limiter()
-            .wait(&[&ip_key], now)
-            .max(sign_in_backoff().wait(&pair_key, now));
-        if !wait.is_zero() {
-            return Err(Error::new(auth::rate_limited(), too_many(wait)));
-        }
-        let fail = || {
-            let now = Instant::now();
-            sign_in_limiter().fail(&[&ip_key], now);
-            sign_in_backoff().fail(&pair_key, now);
-        };
+        let keys = [ip_key.as_str()];
+        let tries = Tries::of(&keys, Some(&pair_key));
+        tries.allowed()?;
         let db = self.db().await?;
         let Some(u) = store::user_by_email(&db, &email).await? else {
             // Hash anyway so a missing user takes as long as a wrong password.
-            password::check(password::DUMMY_HASH.to_owned(), req.password).await;
-            fail();
+            let hash = password::DUMMY_HASH.to_owned();
+            tries.password(hash, req.password).await?;
             return Err(bad_sign_in());
         };
-        if !password::check(u.password_hash.0.clone(), req.password).await {
-            fail();
+        let hash = u.password_hash.0.clone();
+        if !tries.password(hash, req.password).await? {
             self.audit_in(
                 &u.team_id,
                 &email,
@@ -602,12 +596,10 @@ impl Accounts {
         let from = auth::caller(ctx);
         let (user_key, ip_key) = (format!("user:{}", p.user.id), format!("ip:{}", from.ip));
         let keys = [user_key.as_str(), ip_key.as_str()];
-        let wait = sign_in_limiter().wait(&keys, Instant::now());
-        if !wait.is_zero() {
-            return Err(Error::new(auth::rate_limited(), too_many(wait)));
-        }
-        if !password::check(p.user.password_hash.0.clone(), password).await {
-            sign_in_limiter().fail(&keys, Instant::now());
+        let tries = Tries::of(&keys, None);
+        tries.allowed()?;
+        let hash = p.user.password_hash.0.clone();
+        if !tries.password(hash, password).await? {
             return Err(invalid("Your password doesn't match."));
         }
         sign_in_limiter().clear(&keys);
@@ -631,23 +623,19 @@ impl Accounts {
         let streak = format!("2fa:{}", u.id);
         let ip_key = format!("ip:{}", from.ip);
         let keys = [streak.as_str(), ip_key.as_str()];
-        let now = Instant::now();
-        let wait = sign_in_limiter()
-            .wait(&keys, now)
-            .max(sign_in_backoff().wait(&streak, now));
-        if !wait.is_zero() {
-            return Err(Error::new(auth::rate_limited(), too_many(wait)));
-        }
-        let fail = || {
-            let now = Instant::now();
-            sign_in_limiter().fail(&keys, now);
-            sign_in_backoff().fail(&streak, now);
-        };
+        let tries = Tries::of(&keys, Some(&streak));
+        tries.allowed()?;
         let spent = if totp::looks_like_recovery_code(code) {
             let hash = auth::hash_token(&totp::normalize_recovery_code(code));
-            let (used, left) = store::use_recovery_code(db, &u.id, &hash).await?;
+            // Looked for before it is spent: a right one that must wait
+            // still works afterwards.
+            let there = store::has_recovery_code(db, &u.id, &hash).await?;
+            let (used, left) = if tries.told(there)? {
+                store::use_recovery_code(db, &u.id, &hash).await?
+            } else {
+                (false, 0)
+            };
             if !used {
-                fail();
                 self.audit_in(
                     &u.team_id,
                     &u.email,
@@ -667,7 +655,9 @@ impl Accounts {
                 .secrets()?
                 .open(&u.totp_secret.0, &totp_context(&u.id))
                 .map_err(|e| internal("open totp", e))?;
-            match totp::check(&secret, code, Utc::now().timestamp()) {
+            let step = totp::check(&secret, code, Utc::now().timestamp());
+            tries.told(step.is_some())?;
+            match step {
                 Some(step) => {
                     if !store::use_totp_step(db, &u.id, step).await? {
                         return Err(Error::new(
@@ -677,7 +667,6 @@ impl Accounts {
                     }
                 }
                 None => {
-                    fail();
                     self.audit_in(&u.team_id, &u.email, "user.code_failed", &u.email, "")
                         .await;
                     return Err(Error::new(
@@ -1318,16 +1307,19 @@ fn api_key_no() -> Error {
     )
 }
 
-/// Lower case, trimmed.
+/// Lower case, trimmed. Of one longer than an address can be only the start,
+/// which is still too long to be anyone's: a sign-in that failed is
+/// remembered by what was typed, whatever that was.
 pub fn normalize_email(s: &str) -> String {
     // Letter by letter, as Go's `strings.ToLower` maps them.
-    s.trim().chars().flat_map(char::to_lowercase).collect()
+    let lower = s.trim().chars().flat_map(char::to_lowercase);
+    lower.take(MAX_EMAIL + 1).collect()
 }
 
 /// An email address and a person's name.
 fn clean_user(email: &str, name: &str) -> Result<(String, String)> {
     let email = normalize_email(email);
-    if email.len() > 254 || !plain_address(&email) {
+    if email.len() > MAX_EMAIL || !plain_address(&email) {
         return Err(invalid("That doesn't look like an email address."));
     }
     Ok((email, clean_name("person", name)?))
@@ -1348,6 +1340,7 @@ async fn hash_password(pw: String) -> Result<String> {
         PasswordError::TooLong => invalid(&format!(
             "Passwords can have at most {MAX_PASSWORD} characters."
         )),
+        PasswordError::Busy => too_busy(),
         PasswordError::Failed => internal("hash password", "argon2"),
     })
 }
@@ -1552,7 +1545,19 @@ pub fn valid_id(id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{plain_address, valid_id};
+    use super::{clean_user, normalize_email, plain_address, valid_id, MAX_EMAIL};
+
+    #[test]
+    fn what_was_typed_is_kept_only_as_far_as_an_address_goes() {
+        assert_eq!(normalize_email("  Ann@Example.COM "), "ann@example.com");
+        let long = format!("{}@example.com", "A".repeat(1 << 20));
+        assert_eq!(normalize_email(&long).len(), MAX_EMAIL + 1);
+        // One that is too long isn't taken for its start.
+        assert!(clean_user(&long, "Ann").is_err());
+        let longest = format!("{}@b.c", "a".repeat(MAX_EMAIL - 4));
+        assert!(clean_user(&longest, "Ann").is_ok_and(|(email, _)| email == longest));
+        assert!(clean_user(&format!("{longest}d"), "Ann").is_err());
+    }
 
     #[test]
     fn addresses() {

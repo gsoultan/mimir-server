@@ -149,7 +149,7 @@ impl Upload {
         d.skipped += gone;
         let mut check = check_table(tpl, &table, &matched, &missing);
         check.rows = d.rows;
-        check.pictures = pictures(&table);
+        check.pictures = pictures(&table, &csv);
         Ok((d, check))
     }
 }

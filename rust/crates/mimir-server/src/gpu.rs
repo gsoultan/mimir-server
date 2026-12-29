@@ -9,7 +9,8 @@
 
 use std::path::Path;
 
-use ferrostat::engine::{set_default_device, Device};
+use ferrostat::engine::{default_device, set_default_device, Device};
+use mimir_cluster::worker::machine;
 
 use crate::log;
 
@@ -52,10 +53,34 @@ pub fn start(most: i64) -> bool {
     false
 }
 
+/// What this machine is, for its page as a worker: its system and processor
+/// and the GPU that models compute on, such as "linux/amd64, NVIDIA GPU".
+/// `rented` says that it is paid for its GPU, so that one which can't be
+/// used is worth saying.
+pub fn device(rented: bool) -> String {
+    described(&machine(), default_device(), rented)
+}
+
+fn described(machine: &str, on: Device, rented: bool) -> String {
+    match KINDS.iter().find(|(_, device, _)| *device == on) {
+        Some((kind, ..)) => format!("{machine}, {kind} GPU"),
+        None if rented => format!("{machine}, its GPU can't be used"),
+        None => machine.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferrostat::engine::default_device;
+
+    #[test]
+    fn a_worker_says_what_its_models_compute_on() {
+        let of = |on, rented| described("linux/amd64", on, rented);
+        assert_eq!(of(Device::Cuda(0), true), "linux/amd64, NVIDIA GPU");
+        assert_eq!(of(Device::Rocm(0), false), "linux/amd64, AMD GPU");
+        assert_eq!(of(Device::Cpu, false), "linux/amd64");
+        assert_eq!(of(Device::Cpu, true), "linux/amd64, its GPU can't be used");
+    }
 
     #[test]
     fn below_zero_asks_for_the_processor() {

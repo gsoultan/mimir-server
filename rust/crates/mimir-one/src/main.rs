@@ -20,7 +20,7 @@ use std::time::Duration;
 use kinetio_http::{Config, Shutdown};
 use mimir_one::{App, Pack, INFO_FILE, MAX_QUESTION};
 use mimir_os::cpus;
-use mimir_os::serve::Server;
+use mimir_os::serve::{self, Server};
 use mimir_os::stop::{self, Asked};
 
 const USAGE: &str = "\
@@ -99,7 +99,8 @@ fn run(f: &Flags) -> Result<(), String> {
     config.max_body_size = MAX_QUESTION;
     config.shutdown_grace = Duration::from_secs(10);
     let stop = Shutdown::new();
-    let server = Server::bind(f.addr.as_str())
+    let server = serve::free(&f.addr)
+        .and_then(Server::bind)
         .map_err(|e| format!("can't listen on {}: {e}", f.addr))?
         .config(config)
         .with_shutdown(stop.clone());

@@ -970,7 +970,8 @@ message Job {
   string parent_id = 23;
   // base_model_id is the model a pass continued from.
   string base_model_id = 24;
-  // note says what a pass did with its result, in words.
+  // note says what a pass did with its result, in words, or why no GPU is
+  // rented for a run that waits.
   string note = 25;
   // run_on is the worker the run was asked to train on; empty means any.
   // worker is where it actually ran.
@@ -1478,29 +1479,28 @@ message EstimateJobResponse {
   // memory says whether the run fits this server's memory.
   MemoryPlan memory = 3;
   // splits guess how long the run takes split between 2 to 16 workers,
-  // and between 2 to 16 rented GPU machines, against one of them. Empty
-  // for a model type that can't be split, or with nothing to guess from.
+  // against one of them. Empty for a model type that can't be split, or
+  // with nothing to guess from.
   repeated SplitEstimate splits = 4;
 }
 
 // SplitEstimate is a guess of how long a run takes split between several
-// workers or rented GPU machines, against one of them.
+// workers, against one of them.
 message SplitEstimate {
-  // where is "worker" for the connected workers and "cloud" for rented
-  // GPU machines; workers is how many the run is split between.
+  // where is "worker", for the connected workers; workers is how many the
+  // run is split between.
   string where = 1;
   int32 workers = 2;
   // seconds is about how long the run takes on them; alone_seconds is on
   // the fastest one of them by itself.
   int64 seconds = 3;
   int64 alone_seconds = 4;
-  // cost_usd is about what all the rented machines cost together for
-  // that time, start included; alone_cost_usd is for one machine. 0 for
-  // workers, or when the price isn't known.
+  // cost_usd and alone_cost_usd are 0: workers that share a run teach it
+  // on their processors, so no GPU is rented for one.
   double cost_usd = 5;
   double alone_cost_usd = 6;
   // connected is how many workers that can take this run in a group are
-  // connected now, rented ones left out; 0 for "cloud".
+  // connected now, rented ones left out.
   int32 connected = 7;
   // rough says the guess assumes more workers like the ones that have
   // run this type, because fewer of them have.
@@ -1532,7 +1532,8 @@ message MemoryPlan {
 // JobEstimate is a guess of how long a run takes in one place.
 message JobEstimate {
   // where is "here" for this server, "worker" for a worker and "cloud"
-  // for the rented GPU; name is the worker's name or the GPU.
+  // for the rented GPU, which only takes what learns on one; name is the
+  // worker's name or the GPU.
   string where = 1;
   string name = 2;
   int64 seconds = 3;

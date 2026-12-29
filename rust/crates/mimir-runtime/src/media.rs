@@ -14,7 +14,7 @@ use ferrostat::vision;
 
 use crate::cancel::Cancel;
 use crate::error::{bad_input, Error, Result};
-use crate::mp3;
+use crate::recording::{Recording, Samples};
 use crate::turn::Turn;
 
 /// Returns what a Mimir Model file holds by its metadata: "whisper" for
@@ -106,16 +106,20 @@ impl Speech {
     /// that is neither, or is longer than [`MAX_RECORDING`], fails with
     /// [`Error::BadInput`], as does a language the model doesn't know. Once
     /// cancelled it stops after the window it is at.
+    ///
+    /// Only the headers are read before its turn comes, and then a window at
+    /// a time, so that a recording takes about 4 MB beside the file it was
+    /// sent as, however long it is.
     pub fn transcribe(&self, cancel: &Cancel, recording: &[u8], how: Hearing<'_>) -> Result<Heard> {
-        let clip = read_recording(recording)?;
-        let (seconds, most) = (clip.seconds(), MAX_RECORDING.as_secs_f64());
+        let recording = open(recording)?;
+        let (seconds, most) = (recording.seconds(), MAX_RECORDING.as_secs_f64());
         if seconds > most {
             let (minutes, most) = (seconds / 60.0, most / 60.0);
             return bad_input(format!(
                 "the recording is {minutes:.0} minutes; send at most {most:.0} at once"
             ));
         }
-        if clip.samples.is_empty() {
+        if recording.is_empty() {
             return bad_input("the recording is empty");
         }
         let language = how.language;
@@ -133,46 +137,63 @@ impl Speech {
         if how.translate && !self.multilingual {
             return bad_input("this model only knows English, so it can't translate");
         }
-        let clip = if clip.rate == self.rate {
-            clip
-        } else {
-            clip.resample(self.rate)?
-        };
+        if !recording.is_finite() {
+            // Said before hours of it are written down.
+            return Err(ferrostat::StatError::NaNInput.into());
+        }
+        let samples = recording.at_rate(self.rate);
+        self.turn.take(cancel, "writing down a recording", |w| {
+            write_down(w, cancel, samples, how)
+        })
+    }
+}
+
+/// Has a model write down a recording window by window. It hears each on its
+/// own, so what it says is the same as of the whole at once; only the
+/// language, unless it is given, is that of the first window with sound.
+fn write_down(
+    w: &mut Whisper,
+    cancel: &Cancel,
+    mut samples: Samples<'_>,
+    mut how: Hearing<'_>,
+) -> Result<Heard> {
+    let size = w.config().samples().max(1);
+    let rate = w.config().rate as f64;
+    let windows = samples.len().div_ceil(size).max(1);
+    let mut heard = Heard {
+        language: how.language.to_owned(),
+        segments: Vec::new(),
+        seconds: samples.seconds(),
+    };
+    let mut window = Vec::new();
+    for n in 0..windows {
+        samples.next(cancel, size, &mut window)?;
         let asked = ferrostat::audio::Speech {
-            language: (!language.is_empty()).then_some(language),
+            language: (!heard.language.is_empty()).then_some(heard.language.as_str()),
             translate: how.translate,
             max_tokens: 0,
         };
-        let mut progress = how.progress;
-        let mut each = |done, all| {
-            if let Some(p) = &mut progress {
-                p(done, all);
+        let said = match w.transcribe_with(&window, &asked, &mut |_, _| true) {
+            Err(ferrostat::StatError::Unsupported(_)) if how.translate => {
+                return bad_input("this model only knows English, so it can't translate");
             }
-            !cancel.is_cancelled()
+            said => said?,
         };
-        let said = self.turn.take(cancel, "writing down a recording", |w| {
-            match w.transcribe_with(&clip.samples, &asked, &mut each) {
-                Err(ferrostat::StatError::Unsupported(_)) if asked.translate => {
-                    bad_input("this model only knows English, so it can't translate")
-                }
-                got => Ok(got?),
-            }
-        })?;
+        heard.language = said.language;
+        let from = n * size;
+        heard
+            .segments
+            .extend(said.segments.into_iter().map(|s| Segment {
+                start: from as f64 / rate,
+                end: (from + window.len()) as f64 / rate,
+                text: once_unreadable(s.text),
+            }));
+        if let Some(progress) = &mut how.progress {
+            progress(n + 1, windows);
+        }
         cancel.check()?;
-        Ok(Heard {
-            language: said.language,
-            segments: said
-                .segments
-                .into_iter()
-                .map(|s| Segment {
-                    start: s.start,
-                    end: s.end,
-                    text: once_unreadable(s.text),
-                })
-                .collect(),
-            seconds: clip.seconds(),
-        })
     }
+    Ok(heard)
 }
 
 /// Text with a run of marks for bytes that are no text written as one, as
@@ -191,12 +212,14 @@ fn once_unreadable(mut text: String) -> String {
 /// read for a second past [`MAX_RECORDING`] at most, so a huge one can't
 /// take the memory.
 pub fn read_recording(b: &[u8]) -> Result<Clip> {
-    Clip::read_wav(b)
-        .ok()
-        .or_else(|| mp3::read(b, MAX_RECORDING + Duration::from_secs(1)))
-        .ok_or_else(|| {
-            Error::BadInput("the recording isn't a WAV file of plain samples or an MP3 file".into())
-        })
+    open(b).map(Recording::whole)
+}
+
+fn open(b: &[u8]) -> Result<Recording<'_>> {
+    let most = MAX_RECORDING + Duration::from_secs(1);
+    Recording::open(b, most).ok_or_else(|| {
+        Error::BadInput("the recording isn't a WAV file of plain samples or an MP3 file".into())
+    })
 }
 
 /// A photo as rows of red, green and blue bytes.
@@ -335,4 +358,136 @@ fn dot(a: &[f32], b: &[f32]) -> f64 {
         .zip(b)
         .map(|(&a, &b)| f64::from(a) * f64::from(b))
         .sum()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    use super::*;
+    use crate::convert;
+
+    /// The tiny speech model, as a Mimir Model file.
+    fn ears() -> Map {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/models/");
+        let zip = std::fs::read(format!("{dir}tiny-whisper.zip")).unwrap();
+        Map::from_bytes(&convert::to_mim(&zip).unwrap().0.unwrap()).unwrap()
+    }
+
+    /// A WAV file of one byte a sample.
+    fn wav(rate: u32, samples: &[u8]) -> Vec<u8> {
+        let mut b = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+        b.extend([rate, rate].map(u32::to_le_bytes).concat());
+        b.extend(b"\x01\0\x08\0data");
+        b.extend(u32::try_from(samples.len()).unwrap().to_le_bytes());
+        b.extend(samples);
+        b
+    }
+
+    /// Seconds of a tone at 16,000 samples a second, between silence.
+    fn tone(silent: usize, loud: usize) -> Vec<u8> {
+        let mut samples = vec![128; 16_000 * silent];
+        samples.extend((0..16_000 * loud).map(|i| {
+            let at = i as f64 / 16_000.0;
+            let up = (at * 7.0).sin().abs() * 100.0;
+            (128.0 + up * (at * (900.0 + 90.0 * at)).sin()) as u8
+        }));
+        samples
+    }
+
+    #[test]
+    fn a_long_recording_is_heard_as_if_it_were_heard_whole() {
+        let speech = Speech::open(ears()).unwrap();
+        let mut whole = Whisper::from_map(ears()).unwrap();
+        let slow: Vec<u8> = tone(0, 4).into_iter().step_by(2).collect();
+        for (b, spoken) in [
+            (wav(16_000, &tone(31, 64)), 3),
+            (wav(8_000, &slow), 1),
+            (wav(48_000, &[1, 2]), 0),
+        ] {
+            for (language, translate) in [("", false), ("de", true)] {
+                let clip = Clip::read_wav(&b).unwrap().resample(16_000).unwrap();
+                let asked = ferrostat::audio::Speech {
+                    language: (!language.is_empty()).then_some(language),
+                    translate,
+                    max_tokens: 0,
+                };
+                let mut seen = Vec::new();
+                let mut each = |done, all| {
+                    seen.push((done, all));
+                    true
+                };
+                let said = whole
+                    .transcribe_with(&clip.samples, &asked, &mut each)
+                    .unwrap();
+                let want = Heard {
+                    language: said.language,
+                    segments: said
+                        .segments
+                        .into_iter()
+                        .map(|s| Segment {
+                            start: s.start,
+                            end: s.end,
+                            text: once_unreadable(s.text),
+                        })
+                        .collect(),
+                    seconds: clip.seconds(),
+                };
+                assert_eq!(want.segments.len(), spoken);
+                let mut windows = Vec::new();
+                let how = Hearing {
+                    language,
+                    translate,
+                    progress: Some(&mut |done, all| windows.push((done, all))),
+                };
+                assert_eq!(speech.transcribe(&Cancel::new(), &b, how), Ok(want));
+                assert_eq!(windows, seen);
+            }
+        }
+    }
+
+    #[test]
+    fn a_recording_is_only_looked_at_before_its_turn() {
+        let speech = Speech::open(ears()).unwrap();
+        let (busy, wait) = mpsc::channel::<()>();
+        std::thread::scope(|s| {
+            let (taken, turn) = mpsc::channel();
+            let speech = &speech;
+            s.spawn(move || {
+                let held = speech.turn.take(&Cancel::new(), "waiting", |_| {
+                    taken.send(()).unwrap();
+                    // Until the test is over.
+                    let _ = wait.recv();
+                    Ok(())
+                });
+                assert_eq!(held, Ok(()));
+            });
+            turn.recv().unwrap();
+            let start = Instant::now();
+            // What can't be written down is refused though the model is busy.
+            let refused = |b: &[u8], language: &str| {
+                let how = Hearing {
+                    language,
+                    ..Hearing::default()
+                };
+                let e = speech.transcribe(&Cancel::new(), b, how).unwrap_err();
+                assert!(matches!(e, Error::BadInput(_)), "{e}");
+                e.reason().to_owned()
+            };
+            let hours = |n: usize| wav(1, &vec![100; n * 3600]);
+            assert_eq!(refused(&wav(8_000, &[]), ""), "the recording is empty");
+            assert!(refused(&hours(3), "").starts_with("the recording is 180 minutes"));
+            assert!(refused(&hours(1), "klingon").contains("klingon"));
+            // Two hours are half a gigabyte of samples, and those of a file
+            // this small take seconds to make.
+            let soon = Cancel::until(Instant::now() + Duration::from_millis(20));
+            let late = speech.transcribe(&soon, &hours(2), Hearing::default());
+            assert_eq!(late, Err(Error::DeadlineExceeded));
+            let took = start.elapsed();
+            drop(busy);
+            assert!(took < Duration::from_secs(2), "{took:?}");
+        });
+    }
 }

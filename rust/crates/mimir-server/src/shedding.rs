@@ -5,8 +5,9 @@
 // at the root of this repository.
 
 //! What gives way as memory runs short, so that the server slows down rather
-//! than run out: loaded models are let go, no more are loaded, computations
-//! take smaller pieces, and the owners are told. Uploads are turned away by
+//! than run out: loaded models are let go, and so are the ids that results
+//! were looked up by; no more models are loaded, computations take smaller
+//! pieces, and the owners are told. Uploads are turned away by
 //! [`crate::uploads::Gate`].
 
 use std::sync::Arc;
@@ -19,6 +20,7 @@ use crate::alerts::Notifier;
 use crate::background::{Kick, Stop};
 use crate::log;
 use crate::memguard::{format_bytes, Guard, Level, LowMemory};
+use crate::solutions::lookup;
 
 /// The least time between two alerts.
 const ALERT_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -87,6 +89,13 @@ fn shed(cache: &Cache, level: Level) {
             &[("bytes", freed.into()), ("level", level.to_string().into())],
         );
     }
+    let freed = lookup::let_go();
+    if freed > 0 {
+        log::warn(
+            "memory: let go of the ids of results",
+            &[("bytes", freed.into()), ("level", level.to_string().into())],
+        );
+    }
 }
 
 /// Tells the owners when `critical` is kicked, at most once an hour, until
@@ -118,6 +127,7 @@ mod tests {
     use std::sync::atomic::{AtomicI64, Ordering};
 
     use super::*;
+    use crate::solutions::lookup::tests::Folder;
 
     #[test]
     fn work_gives_way_as_memory_runs_short() {
@@ -147,5 +157,16 @@ mod tests {
         watch(&Guard::off(), &Cache::new(0));
         assert_eq!(mimir_runtime::compute_budget(), 6 << 30);
         mimir_runtime::set_compute_budget(0);
+    }
+
+    #[test]
+    fn the_ids_of_results_go_as_memory_runs_short() {
+        let folder = Folder::new();
+        let run = folder.run(&[("a", "one")], true);
+        let asked = ["a".to_owned()];
+        let found = kinetio::block_on(lookup::find(folder.data(), &run, "", &asked));
+        assert_eq!(found.unwrap().found.len(), 1);
+        shed(&Cache::new(0), Level::High);
+        assert_eq!(lookup::let_go(), 0, "they are still there");
     }
 }

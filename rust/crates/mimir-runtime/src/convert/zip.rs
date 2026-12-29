@@ -176,8 +176,8 @@ impl Entry {
     }
 
     /// Its bytes, those of the ZIP when stored and a copy when packed. The
-    /// copy grows with what is unpacked and never beyond the size the ZIP
-    /// gives, which the caller has checked.
+    /// copy takes the size the ZIP gives, which the caller has checked, and
+    /// no more, though there may be more to unpack.
     pub fn bytes<'a>(&self, zip: &'a [u8]) -> Result<Cow<'a, [u8]>, Fault> {
         if self.encrypted {
             return Err(Fault::Unknown("it has a password"));
@@ -186,11 +186,14 @@ impl Entry {
         let out = match self.method {
             STORED if self.packed == self.size => Cow::Borrowed(packed),
             DEFLATED => {
+                const LARGE: Fault = Fault::Unknown("it is larger than the memory there is");
+                let size = usize::try_from(self.size).map_err(|_| LARGE)?;
                 let mut out = Vec::new();
-                let read = DeflateDecoder::new(packed)
-                    .take(self.size.saturating_add(1))
-                    .read_to_end(&mut out);
-                if read.is_err() || out.len() as u64 != self.size {
+                out.try_reserve_exact(size).map_err(|_| LARGE)?;
+                let mut unpacked = DeflateDecoder::new(packed);
+                let read = (&mut unpacked).take(self.size).read_to_end(&mut out);
+                let more = unpacked.read(&mut [0]);
+                if read.is_err() || out.len() != size || !matches!(more, Ok(0)) {
                     return Err(Fault::Damaged);
                 }
                 Cow::Owned(out)

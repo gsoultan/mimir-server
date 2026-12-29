@@ -18,10 +18,10 @@ use super::{Console, Options, Rents};
 use crate::event::{lock, Bell, Stop};
 
 /// Rents up to `Config::machines` GPUs at once, each joining as a worker
-/// of its own, so that a run split between several workers can start one
-/// for each. Machine 0 is the one a console with a single rented GPU
-/// always had; the others start only when a waiting run wants more workers
-/// than are there.
+/// of its own, so that several runs learn at the same time. Machine 0 is
+/// the one a console with a single rented GPU always had, and alone starts
+/// for a run that nothing else takes; each starts for the runs that were
+/// placed on it.
 ///
 /// Clones share one fleet. Any core may set it up, ask about it and kick
 /// it; one core runs [`Fleet::run`].
@@ -63,13 +63,17 @@ impl Fleet {
     }
 
     /// Sets the config of every machine. Machines past its count are
-    /// turned off, and stop on their next step.
+    /// turned off, and stop on their next step. So are those that a server
+    /// which rented more before it restarted left running: the workers they
+    /// joined as are still in the config.
     pub fn configure(&self, config: Config) {
         let config = config.with_defaults();
-        let wanted = config.machines.clamp(1, super::MAX_MACHINES);
+        let most = usize::try_from(super::MAX_MACHINES).unwrap_or(1);
+        let wanted = usize::try_from(config.machines).unwrap_or(1);
+        let wanted = wanted.max(config.more.len() + 1).min(most);
         let launchers = {
             let mut set = lock(&self.0.set);
-            while i64::try_from(set.launchers.len()).is_ok_and(|n| n < wanted) {
+            while set.launchers.len() < wanted {
                 let slot = set.launchers.len();
                 let launcher = Launcher::new(self.0.options.clone(), slot);
                 set.launchers.push(Arc::new(launcher));
@@ -92,16 +96,21 @@ impl Fleet {
     }
 
     /// What the rented GPUs are doing, as one: the first machine's status,
-    /// unless another is further along or failed, with how many run.
+    /// unless another is further along or failed, with how many run and
+    /// every one that can't be stopped.
     pub fn status(&self) -> Status {
         let all: Vec<Status> = self.launchers().iter().map(|l| l.status()).collect();
         let busy = |s: &&Status| matches!(s.state, State::Starting | State::Running);
         let machines = all.iter().filter(busy).count();
+        let stuck = all.iter().map(|s| s.stuck.as_str());
+        let stuck: Vec<&str> = stuck.filter(|s| !s.is_empty()).collect();
+        let stuck = stuck.join("; ");
         let most = all
             .into_iter()
             .reduce(|most, s| if s.state > most.state { s } else { most });
         Status {
             machines,
+            stuck,
             ..most.unwrap_or_default()
         }
     }
@@ -149,7 +158,8 @@ impl Fleet {
         }
     }
 
-    /// Stops every machine that runs now.
+    /// Stops every machine that runs now, and those that couldn't be
+    /// stopped before.
     pub async fn stop(&self, cloud: &impl Rents) -> Result<(), String> {
         let mut wrong = Vec::new();
         for launcher in self.launchers() {

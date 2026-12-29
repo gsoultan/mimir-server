@@ -62,8 +62,8 @@ pub struct Config {
     pub token: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub key: String,
-    /// The most machines rented at once: a run split between several
-    /// workers may start one for each.
+    /// The most machines rented at once: the first for a run that nothing
+    /// else takes, and each for the runs placed on it.
     #[serde(skip_serializing_if = "is_zero")]
     pub machines: i64,
     /// The workers the machines after the first join as.
@@ -105,8 +105,7 @@ impl std::fmt::Debug for Slot {
     }
 }
 
-/// The most machines a console rents at once: as many workers as one run
-/// is split between.
+/// The most machines a console rents at once.
 pub const MAX_MACHINES: i64 = 16;
 
 /// The longest a machine may run; Modal allows no more.

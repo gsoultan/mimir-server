@@ -12,12 +12,13 @@ mod common;
 
 use std::fs;
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use base64::Engine;
 use common::{answers, close, converted, map, path, test_file};
 use flate2::write::DeflateEncoder;
 use flate2::{Compression, Crc};
-use mimir_runtime::convert::{self, detect, file, to_mim, Format};
+use mimir_runtime::convert::{self, detect, file, file_within, to_mim, Format};
 use mimir_runtime::{
     encoder_kind, is_language_model, media_kind, Cancel, Error, LanguageModel, ModelFile, Sampling,
 };
@@ -265,6 +266,126 @@ fn a_zip_that_is_no_model_folder_is_refused() {
         e.reason(),
         "the ZIP holds 5000 files; a model folder has a few"
     );
+}
+
+const MB: usize = 1 << 20;
+
+/// What a ZIP on disk becomes with `room` bytes of memory to spare, or why
+/// it is refused.
+fn within(room: usize, b: &[u8]) -> Result<Vec<u8>, String> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = format!("mimir-within-{}-{n}.zip", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    fs::write(&path, b).unwrap();
+    let mut out = Vec::new();
+    let done = file_within(&path, room as u64, &mut out);
+    fs::remove_file(&path).unwrap();
+    done.map(|_| out).map_err(|e| {
+        assert!(matches!(e, Error::Unsupported(_)), "{e}");
+        e.reason()
+    })
+}
+
+/// A ZIP of a model folder with these files.
+fn folder(config: &str, tokenizer: &str, weights: &[u8], pack: bool) -> Vec<u8> {
+    let files = [
+        ("config.json", config.as_bytes()),
+        ("tokenizer.json", tokenizer.as_bytes()),
+        ("model.safetensors", weights),
+    ];
+    zip(&files, pack)
+}
+
+/// A safetensors file with this header and as many zeros after it.
+fn weights(header: &str, zeros: usize) -> Vec<u8> {
+    let mut out = (header.len() as u64).to_le_bytes().to_vec();
+    out.extend(header.as_bytes());
+    out.resize(out.len() + zeros, 0);
+    out
+}
+
+/// One of a single weight of that many zeros.
+fn weight(name: &str, zeros: usize) -> Vec<u8> {
+    let n = zeros / 4;
+    let about = format!(r#"{{"dtype":"F32","shape":[{n}],"data_offsets":[0,{zeros}]}}"#);
+    weights(&format!(r#"{{"{name}":{about}}}"#), zeros)
+}
+
+/// What is wrong with the folders below when there is memory to read them.
+const BERT: &str = r#"{"model_type":"bert"}"#;
+const NO_BERT: &str = "bert: hidden_size is missing";
+
+/// A small ZIP can unpack to a thousand times its size, which is refused
+/// before it does where there is no memory for it.
+#[test]
+fn a_zip_is_unpacked_only_where_there_is_memory_for_it() {
+    let clip = test_file("tiny-clip.zip");
+    assert_eq!(within(2 * MB, &clip).unwrap(), converted("tiny-clip.zip"));
+
+    let zeros = weight("w", 8 * MB - 100);
+    let packed = folder(BERT, "{}", &zeros, true);
+    assert!(packed.len() < 100_000);
+    assert_eq!(
+        within(7 * MB, &packed).unwrap_err(),
+        "unpacking its weights takes 8 MB of memory, more than this server has to spare; ZIP the \
+         folder without compressing it and upload that"
+    );
+    assert_eq!(within(9 * MB, &packed).unwrap_err(), NO_BERT);
+    let stored = folder(BERT, "{}", &zeros, false);
+    assert_eq!(within(MB, &stored).unwrap_err(), NO_BERT);
+}
+
+/// Settings and names become many times their size, packed or not, and a
+/// single high id becomes a vocabulary of all below it.
+#[test]
+fn settings_are_read_only_where_there_is_memory_for_them() {
+    let one = weight("w", 4);
+    let maps = format!(r#"{{"x":[{}0]}}"#, r#"{"":0},"#.repeat(10_000));
+    let names: Vec<_> = (0..4000)
+        .map(|n| format!(r#""{n}":{{"dtype":"F32","shape":[0],"data_offsets":[0,0]}}"#))
+        .collect();
+    let names = weights(&format!("{{{}}}", names.join(",")), 0);
+    let norm = weight("model.norm.weight", 3 * MB);
+    let sized = r#"{"model_type":"bert","vocab_size":16000000}"#;
+    for (config, tokenizer, weights, takes) in [
+        (BERT, &*maps, &one, "tokenizer.json takes 10 MB"),
+        (
+            BERT,
+            r#"{"a":16000000}"#,
+            &one,
+            "its vocabulary takes 3357 MB",
+        ),
+        (sized, "{}", &one, "its vocabulary takes 3357 MB"),
+        (BERT, "{}", &names, "model.safetensors takes 10 MB"),
+        (BERT, "{}", &norm, "model.safetensors takes 6 MB"),
+    ] {
+        for pack in [false, true] {
+            let zip = folder(config, tokenizer, weights, pack);
+            let why = within(4 * MB, &zip).unwrap_err();
+            let end = " of memory to read, more than this server has to spare; try again when it \
+                       is less busy";
+            assert_eq!(why.strip_suffix(end), Some(takes), "{why}");
+            assert_eq!(within(4000 * MB, &zip).unwrap_err(), NO_BERT);
+        }
+    }
+    // A number in a text is no id.
+    let texts = folder(BERT, r#"{"16000000":1,"\"16000000":2}"#, &one, true);
+    assert_eq!(within(4 * MB, &texts).unwrap_err(), NO_BERT);
+}
+
+/// The size a ZIP gives is what is counted, so a file that has more in it,
+/// or less, is damaged.
+#[test]
+fn a_zip_unpacks_to_the_size_it_says() {
+    let good = folder(BERT, "{}", &weight("w", 8 * MB), true);
+    let list = good.windows(4).rposition(|b| b == b"PK\x01\x02").unwrap();
+    for (size, room) in [(100, MB), (8 * MB, 16 * MB), (3000 * MB, 4000 * MB)] {
+        let mut b = good.clone();
+        b[list + 24..list + 28].copy_from_slice(&(size as u32).to_le_bytes());
+        let why = within(room, &b).unwrap_err();
+        assert_eq!(why, "model.safetensors is damaged in the ZIP", "{size}");
+    }
 }
 
 /// Whatever is broken in a file, converting it fails or gives a file; it

@@ -21,15 +21,17 @@ use mimir_visits::plan::{
     read_salespeople, Outcome, Person, Settings, FROM_FORECAST, FROM_QUERY, FROM_UPLOAD,
     MAX_CUSTOMERS, MAX_SALESPEOPLE,
 };
+use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::making::{told, Halt, Making, Progress, Ready};
-use super::reading::{write_csv, Fetch};
 use super::records::capital;
 use super::service::Visits;
 use super::{forecast, plan_store, store};
 use crate::app::{Core, Shared};
+use crate::background::insist::end;
 use crate::background::runs::BROKE;
 use crate::background::{caught, Every, Queue, Stop};
+use crate::connections::fetch::{self, Most, NoCsv};
 use crate::files;
 use crate::models::event::{emit_in, Json};
 use crate::settings::daysoff::{DayOff, MAX_DAYS_OFF};
@@ -59,7 +61,7 @@ pub async fn serve(shared: Shared, stop: Stop) {
     let visits = Core::new(&shared).visits();
     let mut again = Every::new(AGAIN);
     loop {
-        let back = async { plan_store::reset_running(&visits.db().await?).await };
+        let back = async { plan_store::reset_running(&visits.db().await?, Vec::new()).await };
         match stop.or(back).await {
             Some(Ok(_)) => return visits.run_visit_plans(shared.plans, stop, LOOK).await,
             Some(Err(e)) => failed("visit plans", "", &e.message),
@@ -83,10 +85,14 @@ impl Visits {
         }
         let mut every = Every::new(every);
         let mut going: JoinSet<()> = JoinSet::new();
+        let mut lost = false;
         loop {
-            let looked = self.look_at_plans(&queue, &stop, &mut going);
-            if let Some(Err(e)) = stop.or(looked).await {
+            let looked = self.look_at_plans(&queue, &stop, &mut going, lost);
+            let looked = stop.or(looked).await;
+            lost = matches!(looked, Some(Err(_)));
+            if let Some(Err(e)) = looked {
                 failed("visit plans", "", &e.message);
+                every.within(AGAIN);
             }
             let look = queue.wait(&mut every, &stop);
             if going.is_empty() {
@@ -105,14 +111,19 @@ impl Visits {
     }
 
     /// Queues the plans that are due, teaches the forecasts that are, and
-    /// starts waiting plans while there is room.
+    /// starts waiting plans while there is room. After a failure one may have
+    /// been claimed and `lost`, the answer never having come: it waits again.
     async fn look_at_plans(
         &self,
         queue: &Queue,
         stop: &Stop,
         going: &mut JoinSet<()>,
+        lost: bool,
     ) -> Result<(), Error> {
         let db = self.db().await?;
+        if lost {
+            plan_store::reset_running(&db, queue.ids()).await?;
+        }
         if let Err(e) = plan_store::queue_due(&db, Utc::now()).await {
             failed("visit plan: queue due", "", &e.message);
         }
@@ -132,20 +143,29 @@ impl Visits {
     /// Makes one claimed plan and writes down how it went.
     async fn run_one(&self, queue: &Queue, stop: &Stop, plan: tables::VisitPlan) {
         let what = format!("visit plan {}", plan.id);
-        let work = caught(&what, self.make_claimed(&plan));
-        let made = match queue.work(&plan.id, stop, work).await {
+        // Listed until its end is kept, so that it isn't made again before.
+        let going = queue.list(&plan.id);
+        let work = going.unless_cut(caught(&what, self.make_claimed(&plan)));
+        let mut made = match stop.or(work).await.flatten() {
             // Cancelled, or the server is stopping: queued again at the
             // next start.
             None | Some(Some(Err(Halt::Stopped))) => return,
             Some(None) => Err(BROKE.to_owned()),
-            Some(Some(Ok(out))) => Ok(out),
+            Some(Some(Ok(out))) => Ok((out.summary, out.people)),
             Some(Some(Err(Halt::Failed(why)))) => Err(why),
             Some(Some(Err(Halt::Broke(e)))) => {
                 failed("visit plan", &plan.id, &e.message);
                 Err(told(&e).unwrap_or_else(|| "Something went wrong making the plan.".to_owned()))
             }
         };
-        self.end_plan(&plan, made).await;
+        let write = async |db: &AsyncPgDb, made: &_| plan_store::finish(db, &plan.id, made).await;
+        let ended = going.unless_cut(end(&self.db, stop, &mut made, write));
+        // Else it was cancelled meanwhile, or the server stops while the
+        // database is away.
+        if let Some(plan) = ended.await.flatten().flatten() {
+            drop(going);
+            self.tell_end(&plan, made.err()).await;
+        }
     }
 
     /// Go's `runVisitPlan` up to its end: the claimed plan made.
@@ -159,10 +179,9 @@ impl Visits {
         };
         let db = self.db().await?;
         if !settings.solution_id.is_empty() {
-            let sol = solutions::store::get(&db, self.secrets.as_ref(), &settings.solution_id)
-                .await
-                .ok()
-                .flatten()
+            let secrets = self.secrets.as_ref();
+            let sol = solutions::store::get(&db, secrets, &settings.solution_id)
+                .await?
                 .filter(|s| s.row.team_id == plan.team_id);
             job.solution =
                 Some(sol.ok_or_else(|| {
@@ -170,7 +189,7 @@ impl Visits {
                 })?);
         }
         if !plan.model_id.is_empty() {
-            let m = store::model(&db, &plan.model_id).await.ok().flatten();
+            let m = store::model(&db, &plan.model_id).await?;
             job.model = Some(m.ok_or_else(|| "The model was deleted.".to_owned())?);
         }
         if !settings.forecast_id.is_empty() {
@@ -211,14 +230,17 @@ impl Visits {
         most: usize,
     ) -> Result<Vec<u8>, Halt> {
         let dsn = self.plan_dsn(plan)?;
-        match self.run_query(&plan.driver, &dsn, query, most).await? {
-            Fetch::Rows((columns, rows)) => {
-                Ok(files::aside(move || write_csv(&columns, &rows)).await)
-            }
-            Fetch::Failed(why) => Err(Halt::Failed(format!(
-                "The {what} query didn't give rows: {why}"
-            ))),
-        }
+        fetch::as_csv(self.db.url(), &plan.driver, &dsn, query, Most::text(most))
+            .await
+            .map_err(|why| {
+                Halt::Failed(match why {
+                    NoCsv::TooBig(most) => format!(
+                        "The {what} query gives more than {} MB. Pick fewer rows or columns.",
+                        most >> 20
+                    ),
+                    NoCsv::Failed(why) => format!("The {what} query didn't give rows: {why}"),
+                })
+            })
     }
 
     /// A plan's customers and salespeople, kept from an upload or from when it
@@ -299,20 +321,9 @@ impl Visits {
         }
     }
 
-    /// Writes down how a plan went and tells who listens: the end of Go's
-    /// `runVisitPlan`. One cancelled meanwhile stays cancelled.
-    async fn end_plan(&self, plan: &tables::VisitPlan, made: Result<Outcome, String>) {
-        let failure = made.as_ref().err().cloned();
-        let made = made.map(|o| (o.summary, o.people));
-        let ended = async {
-            let db = self.db().await?;
-            Ok::<_, Error>((plan_store::finish(&db, &plan.id, made).await?, db))
-        };
-        let (plan, db) = match ended.await {
-            Ok((Some(done), db)) => (done, db),
-            Ok((None, _)) => return,
-            Err(e) => return failed("visit plan: finish", &plan.id, &e.message),
-        };
+    /// Tells who listens how a plan went, as it is kept now: the end of Go's
+    /// `runVisitPlan`.
+    async fn tell_end(&self, plan: &tables::VisitPlan, failure: Option<String>) {
         let team = plan.team_id.as_deref().unwrap_or("");
         let (what, detail) = match &failure {
             None => (
@@ -327,7 +338,9 @@ impl Visits {
         self.record
             .audit_in(team, SERVER, what, &plan.name, &detail)
             .await;
-        emit_in(&db, team, what, plan_event(&plan)).await;
+        if let Ok(db) = self.db().await {
+            emit_in(&db, team, what, plan_event(plan)).await;
+        }
         if let Some(why) = failure {
             failed("visit plan failed", &plan.id, &why);
             self.alert(&format!("Visit plan failed: {}", plan.name), &why)

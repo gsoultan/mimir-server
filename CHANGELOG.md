@@ -18,7 +18,8 @@ There is no Go left.
   server, and the new ones to a server of the versions before.
 - **Not there any more:** SQLite files as a source of rows, training one
   run on several GPUs at once, and the Go package for workers with your own
-  kinds of model, whose place the crate `mimir-worker` takes.
+  kinds of model, whose place the crate `mimir-worker` takes. Requests sent
+  compressed are refused, so that a small one can't fill the memory.
 - [What changed for people who ran the Go server](docs/rust.md#moving-from-the-go-server)
   has the rest.
 

@@ -7,11 +7,13 @@
 //! The server's own database and files, which a connection may not point at:
 //! they hold password hashes and sessions.
 
+use std::io;
 use std::net::{IpAddr, Ipv6Addr, ToSocketAddrs};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::pgdsn;
-use crate::gourl;
+use crate::{files, gourl};
 
 /// Where a PostgreSQL connection string leads: the first host, its port and
 /// the database, as caduceus's `wire.ParseConfig` reads them, environment
@@ -37,18 +39,21 @@ pub fn is_own_database(ours: &str, theirs: &str) -> bool {
     t.2 == o.2 && t.1 == o.1 && same_host(&t.0, &o.0)
 }
 
-/// The server's own PostgreSQL database, judged by the address a connection
-/// actually reached: a fallback host, a resolved name or another spelling of
-/// this machine (127.0.0.2, a socket, the machine's own address) reaches the
-/// same answer as the name in our own URL. Another database on the same server
-/// is fine.
+/// The server's own PostgreSQL database, judged by the addresses a connection
+/// dials and the one it actually reached: a fallback host, a resolved name or
+/// another spelling of this machine (127.0.0.2, a socket, the machine's own
+/// address) reaches the same answer as the name in our own URL. Another
+/// database on the same server is fine.
 pub struct OwnDatabase {
     database: String,
     ends: Vec<pgdsn::End>,
 }
 
-/// What [`OwnDatabase::reached`] refuses with.
+/// What a connection to it is refused with.
 pub const OWN_DATABASE: &str = "that is this server's own database; point at another database";
+
+/// How long finding out where our database is may take, as in Go.
+const LOOKUP: Duration = Duration::from_secs(5);
 
 impl OwnDatabase {
     /// Ours, from the URL the server keeps its records at.
@@ -60,29 +65,53 @@ impl OwnDatabase {
     }
 
     /// Whether a connection that reached `database` at `ip` (`None`: a
-    /// socket) and `port` is ours.
-    pub fn reached(&self, ip: Option<IpAddr>, port: u16, database: &str) -> bool {
+    /// socket) and `port` is ours. Looking our own host up waits for
+    /// [`LOOKUP`] at most, and one not found by then is taken as elsewhere.
+    pub async fn reached(&self, ip: Option<IpAddr>, port: u16, database: &str) -> bool {
+        database == self.database && self.is_at(&[(ip.map(unmap), port)]).await
+    }
+
+    /// Whether `dsn` leads to ours, by the addresses that would be dialled.
+    /// Behind a published port, a service address or a proxy the server knows
+    /// itself under another one, so [`OwnDatabase::reached`] can't tell. A
+    /// host not found within [`LOOKUP`] is taken as elsewhere.
+    pub async fn led_to(&self, dsn: &str) -> bool {
+        let Ok(all) = pgdsn::settings(dsn) else {
+            return false;
+        };
+        let (Ok(ends), Ok((_, database))) = (pgdsn::ends(&all), pgdsn::login(&all)) else {
+            return false;
+        };
         if database != self.database {
             return false;
         }
-        let ip = ip.map(unmap);
+        let until = Instant::now() + LOOKUP;
+        let mut at = Vec::with_capacity(ends.len());
+        for end in &ends {
+            let host = end.dialled();
+            if host.starts_with('/') {
+                at.push((None, end.port));
+                continue;
+            }
+            let found = addresses(host, until, resolved).await;
+            at.extend(found.into_iter().map(|ip| (Some(ip), end.port)));
+        }
+        self.is_at(&at).await
+    }
+
+    /// Whether one of these addresses (`None`: a socket) and ports is ours.
+    async fn is_at(&self, at: &[(Option<IpAddr>, u16)]) -> bool {
+        let until = Instant::now() + LOOKUP;
         for end in &self.ends {
-            if end.port != port {
+            let there = || at.iter().filter(|(_, p)| *p == end.port).map(|(ip, _)| *ip);
+            if there().next().is_none() {
                 continue;
             }
             let host = end.dialled();
             let mut local = host.starts_with('/');
             if !local {
-                let addrs: Vec<IpAddr> = match host.parse::<IpAddr>() {
-                    Ok(a) => vec![a],
-                    Err(_) => (host, end.port)
-                        .to_socket_addrs()
-                        .map(|a| a.map(|s| s.ip()).collect())
-                        .unwrap_or_default(),
-                };
-                for a in addrs {
-                    let a = unmap(a);
-                    if Some(a) == ip {
+                for a in addresses(host, until, resolved).await {
+                    if there().any(|ip| ip == Some(a)) {
                         return true;
                     }
                     local = local || on_this_machine(a);
@@ -90,12 +119,37 @@ impl OwnDatabase {
             }
             // Our database is on this machine: so is anything reached
             // through a socket or at one of this machine's own addresses.
-            if local && ip.is_none_or(on_this_machine) {
+            if local && there().any(|ip| ip.is_none_or(on_this_machine)) {
                 return true;
             }
         }
         false
     }
+}
+
+/// The addresses of a host, none when they aren't found by `until`.
+/// `resolve` waits for as long as the machine's resolver does, half a
+/// minute and more when that is down, so another thread does.
+async fn addresses(
+    host: &str,
+    until: Instant,
+    resolve: impl FnOnce(&str) -> io::Result<Vec<IpAddr>> + Send + 'static,
+) -> Vec<IpAddr> {
+    if let Ok(ip) = host.parse() {
+        return vec![unmap(ip)];
+    }
+    let name = host.to_owned();
+    let found = files::aside(move || resolve(&name));
+    let left = until.saturating_duration_since(Instant::now());
+    match kinetio::time::timeout(left, found).await {
+        Ok(Ok(found)) => found.into_iter().map(unmap).collect(),
+        Ok(Err(_)) | Err(_) => Vec::new(),
+    }
+}
+
+/// What the machine's resolver says of a host, as the driver asks it.
+fn resolved(host: &str) -> io::Result<Vec<IpAddr>> {
+    Ok((host, 0).to_socket_addrs()?.map(|a| a.ip()).collect())
 }
 
 fn unmap(a: IpAddr) -> IpAddr {
@@ -269,33 +323,87 @@ mod tests {
 
     #[test]
     fn our_database_is_known_by_where_a_connection_lands() {
+        kinetio::block_on(known_by_where_a_connection_lands());
+    }
+
+    async fn known_by_where_a_connection_lands() {
         let ip = |s: &str| Some(s.parse::<IpAddr>().unwrap());
         let ours = OwnDatabase::new("postgres://u:p@127.0.0.1:5433/mimir").unwrap();
-        assert!(ours.reached(ip("127.0.0.1"), 5433, "mimir"));
+        assert!(ours.reached(ip("127.0.0.1"), 5433, "mimir").await);
         // Another spelling of this machine, or a socket, is still ours.
-        assert!(ours.reached(ip("127.0.0.2"), 5433, "mimir"));
-        assert!(ours.reached(ip("::ffff:127.0.0.1"), 5433, "mimir"));
-        assert!(ours.reached(None, 5433, "mimir"));
+        assert!(ours.reached(ip("127.0.0.2"), 5433, "mimir").await);
+        assert!(ours.reached(ip("::ffff:127.0.0.1"), 5433, "mimir").await);
+        assert!(ours.reached(None, 5433, "mimir").await);
         // Another database, port or machine is not.
-        assert!(!ours.reached(ip("127.0.0.1"), 5433, "shop"));
-        assert!(!ours.reached(ip("127.0.0.1"), 5432, "mimir"));
-        assert!(!ours.reached(ip("192.0.2.7"), 5433, "mimir"));
+        assert!(!ours.reached(ip("127.0.0.1"), 5433, "shop").await);
+        assert!(!ours.reached(ip("127.0.0.1"), 5432, "mimir").await);
+        assert!(!ours.reached(ip("192.0.2.7"), 5433, "mimir").await);
 
         let away = OwnDatabase::new("postgres://u@192.0.2.7:5432/mimir").unwrap();
-        assert!(away.reached(ip("192.0.2.7"), 5432, "mimir"));
-        assert!(!away.reached(ip("127.0.0.1"), 5432, "mimir"));
-        assert!(!away.reached(None, 5432, "mimir"));
+        assert!(away.reached(ip("192.0.2.7"), 5432, "mimir").await);
+        assert!(!away.reached(ip("127.0.0.1"), 5432, "mimir").await);
+        assert!(!away.reached(None, 5432, "mimir").await);
 
         let socket =
             OwnDatabase::new("host=/run/postgresql port=5432 dbname=mimir user=u").unwrap();
-        assert!(socket.reached(None, 5432, "mimir"));
-        assert!(socket.reached(ip("127.0.0.1"), 5432, "mimir"));
-        assert!(!socket.reached(ip("192.0.2.7"), 5432, "mimir"));
+        assert!(socket.reached(None, 5432, "mimir").await);
+        assert!(socket.reached(ip("127.0.0.1"), 5432, "mimir").await);
+        assert!(!socket.reached(ip("192.0.2.7"), 5432, "mimir").await);
 
         // Settings that go to the server don't hide where a URL leads.
         let set =
             OwnDatabase::new("postgres://u@db.invalid/mimir?hostaddr=192.0.2.7&work_mem=64MB")
                 .unwrap();
-        assert!(set.reached(ip("192.0.2.7"), 5432, "mimir"));
+        assert!(set.reached(ip("192.0.2.7"), 5432, "mimir").await);
+
+        // A name is looked up, as our own often is one.
+        let named = OwnDatabase::new("postgres://u@localhost:5433/mimir").unwrap();
+        assert!(named.reached(ip("127.0.0.1"), 5433, "mimir").await);
+        assert!(!named.reached(ip("192.0.2.7"), 5433, "mimir").await);
+
+        // So is every address a connection may dial, whatever the server
+        // that answers there calls itself.
+        for ours in [
+            "postgres://a:b@127.0.0.2:5433/mimir",
+            "postgres://a:b@localhost:5433/mimir?sslmode=disable",
+            "postgres://a@192.0.2.7:5433,[::1]:5433/mimir",
+            "host=/run/postgresql port=5433 dbname=mimir user=a",
+            "postgres://a@db.invalid:5433/mimir?hostaddr=127.0.0.1",
+        ] {
+            assert!(named.led_to(ours).await, "{ours}");
+        }
+        for other in [
+            "postgres://a:b@localhost:5433/shop",
+            "postgres://a:b@localhost:5432/mimir",
+            "postgres://a:b@192.0.2.7:5433/mimir",
+            "postgres://a@192.0.2.7:5433,[::1]:5434/mimir",
+            "not a connection string",
+        ] {
+            assert!(!named.led_to(other).await, "{other}");
+        }
+    }
+
+    /// Whoever waits is let go in time, and the core waits for nothing: the
+    /// resolver here is told to go on only after.
+    #[test]
+    fn a_resolver_that_hangs_holds_up_nobody() {
+        let (go_on, told) = std::sync::mpsc::channel::<()>();
+        let hangs = move |_: &str| {
+            let _ = told.recv_timeout(Duration::from_secs(5));
+            Ok(vec![IpAddr::from([127, 0, 0, 1])])
+        };
+        kinetio::block_on(async move {
+            let until = Instant::now() + Duration::from_millis(20);
+            let found = addresses("db.internal", until, hangs).await;
+            assert_eq!(found, Vec::<IpAddr>::new());
+            drop(go_on);
+
+            let until = Instant::now() + Duration::from_secs(5);
+            let works = |_: &str| Ok(vec!["::ffff:10.0.0.7".parse().unwrap()]);
+            let found = addresses("db.internal", until, works).await;
+            assert_eq!(found, [IpAddr::from([10, 0, 0, 7])]);
+            let gone = |_: &str| Err(io::ErrorKind::NotFound.into());
+            assert!(addresses("db.internal", until, gone).await.is_empty());
+        });
     }
 }

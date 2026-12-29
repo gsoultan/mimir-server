@@ -10,13 +10,14 @@
 
 use std::time::{Duration, Instant};
 
-use mimir_arch::{Data, How, Inputs, Learner, Task, Watch};
+use mimir_arch::{Architecture, Data, How, Inputs, Learner, Task, Watch};
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::schema;
+use mimir_data::table::Table;
 
 use crate::error::{Error, Result};
-use crate::learn::collect;
-use crate::load::{load, Source};
+use crate::examples;
+use crate::load::{from_table, Source};
 use crate::recommend::{family_arch, Profile, FAMILIES};
 use crate::score::{argmax, wilson};
 use crate::settings::{DatasetKind, Settings};
@@ -26,6 +27,10 @@ use crate::task::{go_on, Follow};
 /// when the table has them.
 const ROWS: usize = 2000;
 const EACH: usize = 200;
+/// The most numbers kept for that least: 128 MB of them. A thousand answers
+/// told from a column of text would otherwise take a gigabyte, and teaching
+/// takes that a few times over.
+const NUMBERS: usize = 32 << 20;
 /// How long it may take. What wasn't tried by then counts as failed.
 const BUDGET: Duration = Duration::from_secs(90);
 /// How near two kinds' R² are when they are too close to call.
@@ -117,38 +122,30 @@ pub fn quick_test(src: &Source, number: bool, follow: &dyn Follow) -> Result<Qui
     let name = if number { "number-auto" } else { "table-auto" };
     let a = mimir_arch::lookup(name)
         .ok_or_else(|| Error::Other(format!("training: no {name} architecture")))?;
-    let once = Settings {
-        epochs: 1,
-        ..Settings::default()
-    };
     let watch = Until {
         follow,
         end: Instant::now() + BUDGET,
     };
-    let l = load(src, a, &once, 1, &watch)?;
-    let labels = &l.spec.labels;
-    let all = collect(&l.train)?;
-    let d = sample(&all, number, labels.len());
+    let Tried { d, labels, of } = Tried::pick(src, a, number)?;
     let mut out = QuickResult {
         rows: d.rows(),
-        of: all.rows(),
+        of,
         number,
         ..QuickResult::default()
     };
-    drop(all);
     let task = if number {
         Task::Regression
     } else {
-        let counts = counts(&d, labels.len());
+        let counts = counts(&d.y, labels.len());
         // The most common answer, the first of those as common.
         let top = (0..counts.len()).rev().max_by_key(|&i| counts.get(i));
         let top = top.unwrap_or_default();
         let n = counts.get(top).copied().unwrap_or_default();
-        out.baseline = n as f64 / d.rows().max(1) as f64;
+        out.baseline = n as f64 / out.rows.max(1) as f64;
         out.baseline_label = labels.get(top).cloned().unwrap_or_default();
         Task::Classification(labels.len().max(2))
     };
-    let parts = Folds::of(&d, task);
+    let parts = Folds::of(d, task);
     for family in FAMILIES {
         let Some(arch) = family_arch(family, number) else {
             continue;
@@ -199,10 +196,10 @@ impl Watch for Until<'_> {
     }
 }
 
-/// How many rows have each label.
-fn counts(d: &Data, labels: usize) -> Vec<usize> {
+/// How many of the answers are each label.
+fn counts(answers: &[f32], labels: usize) -> Vec<usize> {
     let mut out = vec![0; labels.max(2)];
-    for &y in &d.y {
+    for &y in answers {
         if let Some(n) = out.get_mut(y as usize) {
             *n += 1;
         }
@@ -210,24 +207,26 @@ fn counts(d: &Data, labels: usize) -> Vec<usize> {
     out
 }
 
-/// At most [`ROWS`] rows, at random, with at least [`EACH`] of each answer
-/// that has them, so a rare answer isn't lost.
-fn sample(d: &Data, number: bool, labels: usize) -> Data {
-    let n = d.rows();
+/// Which rows with these answers to try: at most [`ROWS`], at random, with at
+/// least [`EACH`] of each answer that has them, so a rare answer isn't lost.
+/// With many answers and many numbers in a row, those of [`NUMBERS`].
+fn sample(answers: &[f32], number: bool, labels: usize, width: usize) -> Vec<usize> {
+    let n = answers.len();
     if n <= ROWS {
-        return d.clone();
+        return (0..n).collect();
     }
     let mut order = Rand::new(Pcg::new(1, 2)).perm(n);
     if number || labels < 2 {
         order.truncate(ROWS);
     } else {
-        let most: Vec<usize> = counts(d, labels)
+        let each = EACH.min(NUMBERS / (labels * width.max(1))).max(1);
+        let most: Vec<usize> = counts(answers, labels)
             .iter()
-            .map(|&all| ((all as f64 / n as f64 * ROWS as f64).round() as usize).max(EACH))
+            .map(|&all| ((all as f64 / n as f64 * ROWS as f64).round() as usize).max(each))
             .collect();
         let mut taken = vec![0; most.len()];
         order.retain(|&i| {
-            let label = d.y.get(i).map_or(usize::MAX, |&y| y as usize);
+            let label = answers.get(i).map_or(usize::MAX, |&y| y as usize);
             match (taken.get_mut(label), most.get(label)) {
                 (Some(taken), Some(most)) if *taken < *most => {
                     *taken += 1;
@@ -238,20 +237,74 @@ fn sample(d: &Data, number: bool, labels: usize) -> Data {
         });
     }
     order.sort_unstable();
-    d.take(&order)
+    order
+}
+
+/// The rows a quick test tries, of how many, and the names of their answers.
+struct Tried {
+    d: Data,
+    labels: Vec<String>,
+    of: usize,
+}
+
+impl Tried {
+    /// Picks some of a table's rows. Their answers alone say which, so only the
+    /// rows picked become numbers.
+    fn pick(src: &Source, a: &Architecture, number: bool) -> Result<Tried> {
+        let once = Settings {
+            epochs: 1,
+            ..Settings::default()
+        };
+        let mut t = src.table_of_numbers()?;
+        let none = examples::Inputs::Rows {
+            x: Vec::new(),
+            width: t.features.len(),
+        };
+        let l = from_table(&mut t, a, &once, 1, none)?;
+        let labels = l.spec.labels;
+        let order = l.train.next_order();
+        let answers: Vec<f32> = order.iter().map(|&i| l.train.number(i)).collect();
+        let picked: Vec<(usize, f32)> = sample(&answers, number, labels.len(), t.features.len())
+            .into_iter()
+            .filter_map(|k| Some((*order.get(k)?, *answers.get(k)?)))
+            .collect();
+        Ok(Tried {
+            d: examples(&t, &src.file, &picked),
+            labels,
+            of: order.len(),
+        })
+    }
+}
+
+/// The rows of a table at these places, each with its answer, in this order.
+fn examples(t: &Table, b: &[u8], rows: &[(usize, f32)]) -> Data {
+    // The file gives them in its own order.
+    let mut by_place: Vec<(usize, &(usize, f32))> = rows.iter().enumerate().collect();
+    by_place.sort_unstable_by_key(|&(_, &(place, _))| place);
+    let found = Data {
+        x: t.numbers(b, by_place.iter().map(|(_, &(place, _))| place)),
+        features: t.features.len(),
+        y: by_place.iter().map(|(_, &(_, answer))| answer).collect(),
+    };
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_unstable_by_key(|&at| by_place.get(at).map(|&(k, _)| k));
+    found.take(&order)
 }
 
 /// Rows cut into parts, each with its share of every answer.
 struct Folds {
     task: Task,
-    /// What to learn from and what to score on, for each part.
-    parts: Vec<(Data, Data)>,
+    d: Data,
+    /// Which rows to learn from and which to score on, for each part. They
+    /// are taken one part at a time, so there is one copy of the rows and not
+    /// one for each.
+    parts: Vec<(Vec<usize>, Vec<usize>)>,
     /// The answers' average, which a number's R² is measured against.
     mean: f64,
 }
 
 impl Folds {
-    fn of(d: &Data, task: Task) -> Folds {
+    fn of(d: Data, task: Task) -> Folds {
         let mut order = Rand::new(Pcg::new(1, 1)).perm(d.rows());
         if let Task::Classification(_) = task {
             order.sort_by_key(|&i| d.y.get(i).map_or(0, |&y| y as usize));
@@ -263,12 +316,13 @@ impl Folds {
                     .map(|(_, &i)| i)
                     .collect()
             };
-            (d.take(&of(false)), d.take(&of(true)))
+            (of(false), of(true))
         };
         Folds {
             task,
             parts: (0..FOLDS.min(d.rows())).map(part).collect(),
             mean: d.y.iter().map(|&y| f64::from(y)).sum::<f64>() / d.rows().max(1) as f64,
+            d,
         }
     }
 
@@ -284,7 +338,8 @@ impl Folds {
             if watch.stopped() {
                 return Err(Error::Stopped);
             }
-            let made = fit(learn, self.task, &Inputs::default(), watch)?;
+            let (learn, held) = (self.d.take(learn), self.d.take(held));
+            let made = fit(&learn, self.task, &Inputs::default(), watch)?;
             let model = (learner.build)(made.shape().unwrap_or_default(), &made)?;
             let answers = model.ask(&held.x)?;
             rows += held.rows();
@@ -306,5 +361,59 @@ impl Folds {
             Task::Regression if spread > 0.0 => 1.0 - missed / spread,
             Task::Regression => 0.0,
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use mimir_arch::Unwatched;
+
+    use crate::learn::collect;
+    use crate::load::load;
+
+    use super::*;
+
+    /// The rows tried are the same as if all had been made numbers first.
+    #[test]
+    fn rows_are_picked_before_they_are_numbers() {
+        // 5,000 rows, the last of three answers in 50 of them.
+        let mut csv = String::from("a,b,y\n");
+        for i in 0..5000 {
+            let y = [i % 2, 2][usize::from(i % 100 == 0)];
+            csv += &format!("{},{},{y}\n", i * 3, i % 7);
+        }
+        let src = Source {
+            file: csv.into_bytes(),
+            ..Source::default()
+        };
+        for (name, number) in [("table-auto", false), ("number-auto", true)] {
+            let a = mimir_arch::lookup(name).unwrap();
+            let got = Tried::pick(&src, a, number).unwrap();
+            let l = load(&src, a, &Settings::default(), 1, &Unwatched).unwrap();
+            let all = collect(&l.train).unwrap();
+            let want = all.take(&sample(&all.y, number, l.spec.labels.len(), 2));
+            assert_eq!((&got.labels, got.of), (&l.spec.labels, 5000));
+            assert!(got.d == want, "{name}");
+            if !number {
+                assert_eq!(counts(&got.d.y, 3).last(), Some(&50));
+            }
+        }
+    }
+
+    #[test]
+    fn many_answers_and_numbers_leave_fewer_rows_of_each() {
+        // 100 answers, 1,000 rows each.
+        let answers: Vec<f32> = (0..100_000).map(|i| (i % 100) as f32).collect();
+        let each = |width| counts(&answers_at(&answers, width), 100);
+        assert_eq!(each(1000), vec![EACH; 100]);
+        let fewer = each(4096);
+        assert_eq!(fewer, vec![NUMBERS / 409_600; 100]);
+        assert!(fewer.iter().all(|n| (50..EACH).contains(n)));
+    }
+
+    fn answers_at(answers: &[f32], width: usize) -> Vec<f32> {
+        let rows = sample(answers, false, 100, width);
+        rows.into_iter().map(|i| answers[i]).collect()
     }
 }

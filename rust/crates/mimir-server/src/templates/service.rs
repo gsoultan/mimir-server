@@ -22,6 +22,7 @@ use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::accounts::store as accounts;
 use crate::auth::{self, internal, Guard, Principal};
 use crate::db::Database;
+use crate::files;
 use crate::text::go_quote;
 
 kakarot::grpc_service!(pub TemplateService = "mimir.v1.TemplateService");
@@ -144,7 +145,8 @@ impl Templates {
             return Err(invalid("Pick a template."));
         }
         if let Some(t) = super::get(&id) {
-            let ex = example::example(t);
+            // Hundreds of photos are drawn for some of them.
+            let ex = files::aside(move || example::example(t)).await;
             return Ok(pb::GetTemplateExampleResponse {
                 file_name: ex.file_name,
                 content_type: ex.content_type.to_owned(),

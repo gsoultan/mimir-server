@@ -6,40 +6,62 @@
 
 //! A PDF file: where its objects lie, and reading them. A file whose table
 //! of places is broken is searched for its objects instead.
+//!
+//! All that is looked at counts as work, also what comes to nothing, so a
+//! file made to have the same bytes read again and again ends as soon as any
+//! other. What is kept of it takes some 200 MB at most.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::crypt::Key;
 use super::filter::unpack;
 use super::object::{find, find_last, is_space, whole, Dict, Lexer, Obj, Stream, Token};
+use crate::work::Work;
 
 /// The most bytes that are looked at or unpacked while a file is read, so
 /// none can keep the server busy for long.
-const MOST: usize = 1 << 30;
+pub const MOST: usize = 1 << 30;
 
-/// The most bytes one stream may unpack into.
-const MOST_OF_ONE: usize = 64 << 20;
+/// The most bytes one stream may unpack into, and what draws one page may
+/// take.
+pub const MOST_OF_ONE: usize = 64 << 20;
 
-/// The most objects a file may have.
+/// The highest number an object may have, and how many of them are found:
+/// as many as a map of 36 MB holds.
 const OBJECTS: u32 = 8 << 20;
+const PLACES: usize = 1_800_000;
 
-/// How many objects are kept once read, and the most bytes one of them is
-/// written in.
-const KEPT: usize = 1 << 16;
+/// How many bytes the objects read so far may take, and those still packed.
+const KEPT: usize = 64 << 20;
+const PACKED: usize = 32 << 20;
+
+/// The most bytes a kept object is written in, and how many times as many it
+/// takes at most once read.
 const KEPT_BYTES: usize = 1 << 16;
+const SPREAD: usize = 56;
+
+/// The most objects one stream may hold.
+const PACKED_IN_ONE: usize = 1 << 20;
 
 /// How many objects may be read for one another's sake, such as a stream's
 /// length for a stream.
 const DEPTH: usize = 32;
 
+/// What finding an object or a stream counts as, beside its own bytes, so
+/// that a great many small ones count too.
+const FIND: usize = 32;
+
+/// How far beyond the length a stream says it has its end may stand.
+const NEAR: usize = 1024;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Place {
     /// At a byte of the file.
-    At(usize),
+    At(u32),
     /// In a stream of objects, by the stream's number and its place there.
-    In(u32, usize),
+    In(u32, u32),
 }
 
 /// Why a file can't be read.
@@ -50,38 +72,77 @@ pub enum Broken {
 }
 
 /// The objects packed in one stream: their numbers and where each starts.
-type Packed = Rc<(Vec<u8>, Vec<(u32, usize)>)>;
+type Packed = Rc<(Vec<u8>, Vec<(u32, u32)>)>;
+
+/// What was read and may be asked for again, by number. All of it is
+/// forgotten when it takes too much: what is asked for after that is read
+/// again, and counts again.
+struct Kept<T> {
+    all: HashMap<u32, T>,
+    /// How many bytes it takes, and may take.
+    size: usize,
+    most: usize,
+}
+
+impl<T: Clone> Kept<T> {
+    fn new(most: usize) -> Kept<T> {
+        Kept {
+            all: HashMap::new(),
+            size: 0,
+            most,
+        }
+    }
+
+    fn get(&self, id: u32) -> Option<T> {
+        self.all.get(&id).cloned()
+    }
+
+    /// Keeps v, which takes `size` bytes beside its place here.
+    fn keep(&mut self, id: u32, v: T, size: usize) {
+        let size = size.saturating_add(4 * size_of::<(u32, T)>());
+        if self.size.saturating_add(size) > self.most {
+            self.clear();
+        }
+        self.size = self.size.saturating_add(size);
+        self.all.insert(id, v);
+    }
+
+    fn clear(&mut self) {
+        self.all = HashMap::new();
+        self.size = 0;
+    }
+}
 
 pub struct File<'a> {
     b: &'a [u8],
+    pub work: &'a Work<'a>,
     places: RefCell<HashMap<u32, Place>>,
     trailer: Dict,
     key: Option<Key>,
     /// The file was searched for its objects already.
     searched: Cell<bool>,
-    kept: RefCell<HashMap<u32, Obj>>,
-    packed: RefCell<HashMap<u32, Packed>>,
+    kept: RefCell<Kept<Obj>>,
+    /// None for a stream that can't be read.
+    packed: RefCell<Kept<Option<Packed>>>,
     /// The objects being read just now, so none is read for its own sake.
     reading: RefCell<Vec<u32>>,
-    /// How many bytes may still be looked at or unpacked.
-    left: Cell<usize>,
 }
 
 impl<'a> File<'a> {
-    pub fn open(b: &'a [u8]) -> Result<File<'a>, Broken> {
+    pub fn open(b: &'a [u8], work: &'a Work<'a>) -> Result<File<'a>, Broken> {
         // Some have a few bytes before the start, which places don't count.
         let start = find(b.get(..b.len().min(1024)).unwrap_or(b), b"%PDF-");
         let b = b.get(start.unwrap_or(0)..).unwrap_or_default();
         let mut f = File {
             b,
+            work,
             places: RefCell::default(),
             trailer: Dict::default(),
             key: None,
             searched: Cell::new(false),
-            kept: RefCell::default(),
-            packed: RefCell::default(),
+            kept: RefCell::new(Kept::new(KEPT)),
+            packed: RefCell::new(Kept::new(PACKED)),
             reading: RefCell::default(),
-            left: Cell::new(MOST),
         };
         f.read_tables();
         let good = |f: &File<'_>| f.follow(f.trailer.get("Root")).dict().is_some();
@@ -101,10 +162,10 @@ impl<'a> File<'a> {
     fn unlock(&mut self) -> Result<(), Broken> {
         let e = self.follow(self.trailer.get("Encrypt"));
         let Some(e) = e.dict() else { return Ok(()) };
-        let all: HashMap<Vec<u8>, Obj> = e
-            .iter()
-            .map(|(n, v)| (n.to_vec(), self.follow(v)))
-            .collect();
+        let mut all = HashMap::new();
+        for (n, v) in e.iter() {
+            all.entry(n.to_vec()).or_insert_with(|| self.follow(v));
+        }
         let id = self.follow(self.trailer.get("ID"));
         let id = id.array().first().map(|v| self.follow(v));
         let id = id.as_ref().map_or(&b""[..], Obj::bytes);
@@ -136,15 +197,12 @@ impl<'a> File<'a> {
         self.follow(d.get(name))
     }
 
-    /// Counts n bytes of work; false when there was too much of it.
-    fn spend(&self, n: usize) -> bool {
-        self.left.set(self.left.get().saturating_sub(n));
-        self.left.get() > 0
-    }
-
     fn object(&self, id: u32) -> Obj {
-        if let Some(v) = self.kept.borrow().get(&id) {
-            return v.clone();
+        if let Some(v) = self.kept.borrow().get(id) {
+            return v;
+        }
+        if self.work.left() == 0 {
+            return Obj::Null;
         }
         {
             let mut reading = self.reading.borrow_mut();
@@ -163,9 +221,9 @@ impl<'a> File<'a> {
         });
         self.reading.borrow_mut().pop();
         let (v, len) = v.unwrap_or((Obj::Null, 0));
-        let mut kept = self.kept.borrow_mut();
-        if kept.len() < KEPT && len <= KEPT_BYTES {
-            kept.insert(id, v.clone());
+        if len <= KEPT_BYTES {
+            let mut kept = self.kept.borrow_mut();
+            kept.keep(id, v.clone(), len * SPREAD);
         }
         v
     }
@@ -174,34 +232,54 @@ impl<'a> File<'a> {
     fn read(&self, id: u32) -> Option<(Obj, usize)> {
         let place = self.places.borrow().get(&id).copied()?;
         match place {
-            Place::At(at) => self.read_at(at, id).map(|(v, end)| (v, end - at)),
+            Place::At(at) => self.read_at(at, id),
             Place::In(stream, i) => {
                 let packed = self.packed(stream)?;
                 let (bytes, starts) = &*packed;
-                let by_place = starts.get(i).filter(|(n, _)| *n == id);
-                let (_, at) = by_place.or_else(|| starts.iter().find(|(n, _)| *n == id))?;
-                let mut l = Lexer::new(bytes, *at);
-                let v = l.value().ok()?;
-                let len = l.at.saturating_sub(*at);
-                self.spend(len).then_some((v, len))
+                let by_place = starts.get(i as usize).filter(|(n, _)| *n == id);
+                let (_, at) = by_place.or_else(|| {
+                    self.work.spend(starts.len());
+                    starts.iter().find(|(n, _)| *n == id)
+                })?;
+                let at = *at as usize;
+                let mut l = Lexer::new(bytes, at);
+                let v = l.value();
+                let len = self.passed(&l, at)?;
+                Some((v.ok()?, len))
             }
         }
     }
 
-    /// Object id at a place in the file, and where it ends.
-    fn read_at(&self, at: usize, id: u32) -> Option<(Obj, usize)> {
+    /// Object id at a place in the file, and how many bytes it is written
+    /// in.
+    fn read_at(&self, at: u32, id: u32) -> Option<(Obj, usize)> {
+        let at = at as usize;
         let mut l = Lexer::new(self.b, at);
         let read = l.object();
-        let good = self.spend(l.at.saturating_sub(at));
+        let len = self.passed(&l, at)?;
         let (found, v) = read?;
-        (good && found == id).then_some((v, l.at.max(at)))
+        (found == id).then_some((v, len))
+    }
+
+    /// Counts what l passed since a place, and says how much it was; None
+    /// when that was too much.
+    fn passed(&self, l: &Lexer<'_>, from: usize) -> Option<usize> {
+        let len = l.at.saturating_sub(from);
+        self.work.spend(FIND + len).then_some(len)
     }
 
     /// The objects packed in stream id.
     fn packed(&self, id: u32) -> Option<Packed> {
-        if let Some(p) = self.packed.borrow().get(&id) {
-            return Some(p.clone());
+        if let Some(p) = self.packed.borrow().get(id) {
+            return p;
         }
+        let p = self.unpacked(id);
+        let size = p.as_ref().map_or(0, |p| p.0.len() + 8 * p.1.len());
+        self.packed.borrow_mut().keep(id, p.clone(), size);
+        p
+    }
+
+    fn unpacked(&self, id: u32) -> Option<Packed> {
         // Only a stream in the file itself, so none can lie in another.
         let Some(Place::At(at)) = self.places.borrow().get(&id).copied() else {
             return None;
@@ -210,8 +288,8 @@ impl<'a> File<'a> {
             return None;
         };
         let bytes = self.bytes(&s, Some(id))?;
-        let n = self.get(&s.dict, "N").size()?;
-        let first = self.get(&s.dict, "First").size()?;
+        let n = self.get(&s.dict, "N").size()?.min(PACKED_IN_ONE);
+        let first = u32::try_from(self.get(&s.dict, "First").size()?).ok()?;
         let mut l = Lexer::new(&bytes, 0);
         let mut starts = Vec::new();
         for _ in 0..n {
@@ -221,15 +299,16 @@ impl<'a> File<'a> {
             let (Some(id), Some(at)) = (whole(id), whole(at)) else {
                 break;
             };
-            starts.push((id, first.saturating_add(at as usize)));
+            starts.push((id, first.saturating_add(at)));
         }
-        let p = Rc::new((bytes, starts));
-        self.packed.borrow_mut().insert(id, p.clone());
-        Some(p)
+        Some(Rc::new((bytes, starts)))
     }
 
     /// What stream v holds, unpacked; nothing for a picture.
     pub fn stream(&self, v: &Obj) -> Option<Vec<u8>> {
+        if !self.work.spend(FIND) {
+            return None;
+        }
         let id = match v {
             Obj::Ref(id, _) => Some(*id),
             _ => None,
@@ -241,10 +320,33 @@ impl<'a> File<'a> {
     }
 
     fn bytes(&self, s: &Stream, id: Option<u32>) -> Option<Vec<u8>> {
+        let raw = self.raw(s, id)?;
+        if !self.work.spend(raw.len()) {
+            return None;
+        }
+        let filters = self.filters(&s.dict);
+        let table = *s.dict.get("Type").name() == *b"XRef";
+        let mut out = match (&self.key, id) {
+            (Some(key), Some(id)) if !table => key.open(id, raw)?,
+            _ => raw.to_vec(),
+        };
+        for (name, parms) in filters {
+            out = unpack(name.name(), &out, parms.dict().map(|d| &**d), MOST_OF_ONE)?;
+            if !self.work.spend(out.len()) {
+                return None;
+            }
+        }
+        Some(out)
+    }
+
+    /// The bytes of a stream as they stand in the file.
+    fn raw(&self, s: &Stream, id: Option<u32>) -> Option<&'a [u8]> {
         let rest = self.b.get(s.start..)?;
+        // Looked for a few bytes on at most, for a length may be wrong and
+        // the word that isn't there as long as the file.
         let ends = |n: usize| {
-            let mut l = Lexer::new(rest, n);
-            n <= rest.len() && l.token() == Token::Word(b"endstream")
+            let near = rest.get(n..rest.len().min(n.saturating_add(NEAR)));
+            near.is_some_and(|b| Lexer::new(b, 0).token() == Token::Word(b"endstream"))
         };
         // The length may refer to this very stream in a broken file; then
         // its end is searched for, as when it is wrong.
@@ -252,47 +354,50 @@ impl<'a> File<'a> {
             Obj::Ref(n, _) if Some(*n) == id => None,
             n => self.follow(n).size(),
         };
-        let raw = match said.filter(|&n| ends(n)) {
-            Some(n) => rest.get(..n)?,
-            None => {
-                let end = find(rest, b"endstream").or_else(|| find(rest, b"endobj"));
-                let raw = rest.get(..end.unwrap_or(rest.len()))?;
-                let raw = raw.strip_suffix(b"\n").unwrap_or(raw);
-                raw.strip_suffix(b"\r").unwrap_or(raw)
-            }
-        };
-        if !self.spend(raw.len()) {
-            return None;
+        if let Some(n) = said.filter(|&n| ends(n)) {
+            return rest.get(..n);
         }
-        let filters = self.get(&s.dict, "Filter");
-        let parms = match self.get(&s.dict, "DecodeParms") {
-            Obj::Null => self.get(&s.dict, "DP"),
-            p => p,
-        };
-        let one = [filters.clone()];
-        let filters: &[Obj] = match &filters {
-            Obj::Array(all) => all,
-            Obj::Name(_) => &one,
-            _ => &[],
-        };
-        let table = *s.dict.get("Type").name() == *b"XRef";
-        let mut out = match (&self.key, id) {
-            (Some(key), Some(id)) if !table => key.open(id, raw)?,
-            _ => raw.to_vec(),
-        };
-        for (i, name) in filters.iter().enumerate().take(8) {
-            let name = self.follow(name);
-            let p = match &parms {
-                Obj::Array(all) => all.get(i).map_or(Obj::Null, |p| self.follow(p)),
-                p if i == 0 => p.clone(),
-                _ => Obj::Null,
-            };
-            out = unpack(name.name(), &out, p.dict().map(|d| &**d), MOST_OF_ONE)?;
-            if !self.spend(out.len()) {
+        let raw = rest.get(..self.end_of(rest)?)?;
+        let raw = raw.strip_suffix(b"\n").unwrap_or(raw);
+        Some(raw.strip_suffix(b"\r").unwrap_or(raw))
+    }
+
+    /// Where a stream ends by the word after it, at the end of the file when
+    /// there is none; None when looking for it was too much work.
+    fn end_of(&self, rest: &[u8]) -> Option<usize> {
+        for word in [&b"endstream"[..], b"endobj"] {
+            let found = find(rest, word);
+            if !self.work.spend(found.unwrap_or(rest.len())) {
                 return None;
             }
+            if found.is_some() {
+                return found;
+            }
         }
-        Some(out)
+        Some(rest.len())
+    }
+
+    /// What a stream was packed with, each with its settings. Read before
+    /// any is undone: they may lie in another packed stream, and what that
+    /// was packed with in one more, all of them unpacked at once.
+    fn filters(&self, d: &Dict) -> Vec<(Obj, Obj)> {
+        let names = match self.get(d, "Filter") {
+            Obj::Array(all) => all,
+            name @ Obj::Name(_) => [name].into(),
+            _ => return Vec::new(),
+        };
+        let parms = match self.get(d, "DecodeParms") {
+            Obj::Null => self.get(d, "DP"),
+            p => p,
+        };
+        let parms_of = |i: usize| match &parms {
+            Obj::Array(all) => all.get(i).map_or(Obj::Null, |p| self.follow(p)),
+            p if i == 0 => p.clone(),
+            _ => Obj::Null,
+        };
+        let all = names.iter().enumerate().take(8);
+        all.map(|(i, name)| (self.follow(name), parms_of(i)))
+            .collect()
     }
 
     /// Reads the tables of places, the newest first.
@@ -318,6 +423,9 @@ impl<'a> File<'a> {
                 Token::Num(_) => self.read_table_stream(at),
                 _ => None,
             };
+            if self.passed(&l, at).is_none() {
+                return;
+            }
             let Some(t) = trailer else { return };
             // A table for older readers names the stream with the rest.
             if let Some(more) = t.get("XRefStm").size() {
@@ -334,8 +442,9 @@ impl<'a> File<'a> {
     }
 
     fn place(&self, id: u32, p: Place) {
-        if id < OBJECTS {
-            self.places.borrow_mut().entry(id).or_insert(p);
+        let mut places = self.places.borrow_mut();
+        if id < OBJECTS && places.len() < PLACES {
+            places.entry(id).or_insert(p);
         }
     }
 
@@ -354,8 +463,7 @@ impl<'a> File<'a> {
                             return None;
                         };
                         if used == b"n" && at > 0.0 {
-                            let at = whole(at)? as usize;
-                            self.place(first.checked_add(i)?, Place::At(at));
+                            self.place(first.checked_add(i)?, Place::At(whole(at)?));
                         }
                     }
                 }
@@ -369,8 +477,12 @@ impl<'a> File<'a> {
     }
 
     fn read_table_stream(&self, at: usize) -> Option<Dict> {
-        let (_, v) = Lexer::new(self.b, at).object()?;
-        let Obj::Stream(s) = v else { return None };
+        let mut l = Lexer::new(self.b, at);
+        let read = l.object();
+        self.passed(&l, at)?;
+        let (_, Obj::Stream(s)) = read? else {
+            return None;
+        };
         let widths: Vec<usize> = self
             .get(&s.dict, "W")
             .array()
@@ -402,7 +514,7 @@ impl<'a> File<'a> {
                     let b = l.get(from..from + len).unwrap_or_default();
                     b.iter().fold(0u64, |v, &c| v << 8 | u64::from(c))
                 };
-                let to = |v: u64| usize::try_from(v).unwrap_or(usize::MAX);
+                let to = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
                 let kind = if a == 0 { 1 } else { field(0, a) };
                 match kind {
                     1 => self.place(id, Place::At(to(field(a, b)))),
@@ -426,6 +538,8 @@ impl<'a> File<'a> {
         self.packed.borrow_mut().clear();
         let mut found: HashMap<u32, Place> = HashMap::new();
         let mut packed = Vec::new();
+        // Half of the work is left for reading them.
+        let half = self.work.left() / 2;
         let mut at = 0;
         while let Some(i) = self.b.get(at..).and_then(|rest| find(rest, b"obj")) {
             let word = at + i;
@@ -435,13 +549,13 @@ impl<'a> File<'a> {
             };
             let mut l = Lexer::new(self.b, start);
             let read = l.object();
-            // Half of the work is left for reading them.
-            self.spend(l.at.saturating_sub(start));
-            if self.left.get() < MOST / 2 {
+            self.passed(&l, start);
+            if self.work.left() <= half {
                 break;
             }
             let Some((id, v)) = read else { continue };
-            if id < OBJECTS {
+            let room = found.len() < PLACES || found.contains_key(&id);
+            if let (true, Ok(start)) = (id < OBJECTS && room, u32::try_from(start)) {
                 found.insert(id, Place::At(start));
             }
             if let Obj::Stream(s) = v {
@@ -452,12 +566,18 @@ impl<'a> File<'a> {
             }
         }
         *self.places.borrow_mut() = found;
-        // A packed object is used where none stands in the file itself.
-        for stream in packed {
+        // A packed object is used where none stands in the file itself. A
+        // stream may have been found any number of times, and is gone through
+        // once.
+        let mut been = HashSet::new();
+        for stream in packed.into_iter().filter(|id| been.insert(*id)) {
             let Some(p) = self.packed(stream) else {
                 continue;
             };
-            for (i, (id, _)) in p.1.iter().enumerate() {
+            if !self.work.spend(p.1.len()) {
+                break;
+            }
+            for ((id, _), i) in p.1.iter().zip(0..) {
                 self.place(*id, Place::In(stream, i));
             }
         }
@@ -491,7 +611,12 @@ impl<'a> File<'a> {
     fn found_trailer(&self) -> Dict {
         let mut end = self.b.len();
         while let Some(i) = self.b.get(..end).and_then(|b| find_last(b, b"trailer")) {
-            if let Ok(Obj::Dict(d)) = Lexer::new(self.b, i + 7).value() {
+            let mut l = Lexer::new(self.b, i + 7);
+            let v = l.value();
+            if self.passed(&l, i).is_none() {
+                break;
+            }
+            if let Ok(Obj::Dict(d)) = v {
                 if self.follow(d.get("Root")).dict().is_some() {
                     return (*d).clone();
                 }
@@ -513,5 +638,160 @@ impl<'a> File<'a> {
         }
         root.map(|id| Dict::of("Root", Obj::Ref(id, 0)))
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::super::pages_within;
+    use super::*;
+
+    /// How much work it is to read b.
+    fn cost(b: &str) -> usize {
+        let work = Work::new(MOST, &|| false);
+        let _ = pages_within(b.as_bytes(), 1000, &work);
+        MOST - work.left()
+    }
+
+    /// Writes the i-th piece of a file.
+    type Piece = fn(usize) -> String;
+
+    #[test]
+    fn what_is_looked_at_again_counts_again() {
+        let pieces: [(&str, Piece); 3] = [
+            ("what follows a dictionary", |_| "1 0 obj<<>>(".to_owned()),
+            ("a trailer", |_| "trailer(".to_owned()),
+            ("the end of a stream", |i| {
+                format!("{i} 0 obj<</Type/ObjStm>>stream\nendobj\n")
+            }),
+        ];
+        for (what, piece) in pieces {
+            let file: String = (0..300).map(piece).collect();
+            // For each piece it is looked up to the end of the file, so all
+            // of them together look at it as often as half of them are.
+            let (cost, least) = (cost(&file), 300 / 2 * file.len());
+            assert!(cost >= least, "{what}: {cost}, not {least}");
+        }
+        // A table counts as much as it is long, also when it leads nowhere.
+        let lines = "0000000009 00000 n \n".repeat(1000);
+        let file = format!("xref\n0 1000\n{lines}startxref\n0\n");
+        assert!(cost(&file) >= lines.len());
+    }
+
+    #[test]
+    fn what_comes_to_nothing_counts_too() {
+        // Three hundred packed objects at one place, a gap before a word.
+        let starts: String = (100..400).map(|id| format!("{id} 0 ")).collect();
+        let gap = " ".repeat(10_000);
+        let file = format!(
+            "1 0 obj<</Type/Catalog>>endobj
+            2 0 obj<</Type/ObjStm/N 300/First {}>>stream\n{starts}{gap}x\nendstream endobj
+            3 0 obj<<>>stream\nendstream endobj",
+            starts.len()
+        );
+        let work = Work::new(MOST, &|| false);
+        let f = File::open(file.as_bytes(), &work).unwrap();
+        // It was looked for a trailer in each of them.
+        assert_eq!(f.follow(&Obj::Ref(100, 0)), Obj::Null);
+        assert!(MOST - work.left() >= 300 * gap.len());
+        let cost_of = |each: &dyn Fn(u32)| {
+            let had = work.left();
+            (400..700).for_each(each);
+            had - work.left()
+        };
+        // Others are looked for among them all.
+        let looked_for = cost_of(&|id| {
+            f.place(id, Place::In(2, 0));
+            assert_eq!(f.follow(&Obj::Ref(id, 0)), Obj::Null);
+        });
+        assert!(looked_for >= 300 * 300);
+        // An empty stream costs something each time it is asked for.
+        let asked_for = cost_of(&|_| {
+            assert_eq!(f.stream(&Obj::Ref(3, 0)).as_deref(), Some(&b""[..]));
+        });
+        assert!(asked_for >= 300 * FIND);
+    }
+
+    #[test]
+    fn a_stream_of_objects_is_gone_through_once() {
+        // Three hundred objects in one, which stands in for as many others.
+        let starts: String = (100..400).map(|id| format!("{id} 0 ")).collect();
+        let file = |others: usize, n: usize| {
+            let others = "2 0 obj<</Type/ObjStm>>stream\n".repeat(others);
+            format!(
+                "1 0 obj<</Type/Catalog>>endobj\n{others}2 0 obj<</Type/ObjStm/N {n:3}/First {}>>stream\n{starts}\nendstream endobj\ntrailer<</Root 1 0 R>>",
+                starts.len()
+            )
+        };
+        // Each object in it counts.
+        let one = cost(&file(0, 300));
+        assert_eq!(one - cost(&file(0, 1)), 299);
+        // The others only count as found.
+        let all = cost(&file(300, 300));
+        assert!(all - one < 300 * 300, "{all}, not {one}");
+    }
+
+    #[test]
+    fn a_length_that_is_wrong_is_found_out_nearby() {
+        let stream = |length: usize, after: &str| {
+            let file = format!(
+                "1 0 obj<</Type/Catalog>>endobj 2 0 obj<</Length {length}>>stream\nabc{after}"
+            );
+            let work = Work::new(MOST, &|| false);
+            let f = File::open(file.as_bytes(), &work).unwrap();
+            f.stream(&Obj::Ref(2, 0)).unwrap()
+        };
+        assert_eq!(stream(3, "\n%so\n endstream endobj"), b"abc");
+        assert_eq!(stream(2, "\r\nendstream endobj"), b"abc");
+        assert_eq!(stream(usize::MAX, "\nendobj"), b"abc");
+        assert_eq!(stream(9, ""), b"abc");
+        let far = " ".repeat(NEAR);
+        let want = format!("abc{far}");
+        assert_eq!(stream(3, &format!("{far}\nendstream")), want.as_bytes());
+    }
+
+    #[test]
+    fn a_stream_that_can_not_be_read_is_tried_once() {
+        // It doesn't say how many objects it packs.
+        let bytes = "x".repeat(10_000);
+        let file = format!(
+            "1 0 obj<</Type/Catalog>>endobj
+            2 0 obj<</Type/ObjStm>>stream\n{bytes}\nendstream endobj"
+        );
+        let work = Work::new(MOST, &|| false);
+        let f = File::open(file.as_bytes(), &work).unwrap();
+        for id in 10..310 {
+            f.place(id, Place::In(2, 0));
+            assert_eq!(f.follow(&Obj::Ref(id, 0)), Obj::Null);
+        }
+        assert!(MOST - work.left() < 5 * file.len());
+    }
+
+    #[test]
+    fn what_is_kept_is_forgotten_when_it_is_too_much() {
+        let mut kept = Kept::new(10_000);
+        for id in 0..100 {
+            kept.keep(id, id, 1000);
+            assert_eq!(kept.get(id), Some(id));
+            assert!(kept.size <= 10_000 && kept.all.len() < 10);
+        }
+        assert_eq!(kept.get(0), None);
+    }
+
+    #[test]
+    fn a_file_has_so_many_objects_at_most() {
+        // A table that says each lies at its ninth byte, a byte for each.
+        let n = PLACES + 1000;
+        let mut file = format!(
+            "%PDF-1.5\n1 0 obj<</Type/XRef/W[0 1 0]/Size {n}/Root 1 0 R/Length {n}>>stream\n"
+        )
+        .into_bytes();
+        file.resize(file.len() + n, 9);
+        file.extend(b"\nendstream endobj\nstartxref\n9\n");
+        let work = Work::new(MOST, &|| false);
+        let f = File::open(&file, &work).unwrap();
+        assert!(!f.searched.get());
+        assert_eq!(f.places.borrow().len(), PLACES);
     }
 }

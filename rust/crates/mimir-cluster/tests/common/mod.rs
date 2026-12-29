@@ -9,6 +9,9 @@
 
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::future::{poll_fn, Future};
+use std::pin::pin;
+use std::task::Poll;
 use std::time::Duration;
 
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
@@ -46,6 +49,17 @@ impl Hooks for Welcome {
     }
     fn linked(&self) {}
     fn sample(&self, _: Sample) {}
+}
+
+/// What `f` comes to when it needn't wait. Else it is dropped before
+/// anything else on this core has had a turn.
+pub async fn poll_once<F: Future>(f: F) -> Option<F::Output> {
+    let mut f = pin!(f);
+    poll_fn(|cx| match f.as_mut().poll(cx) {
+        Poll::Ready(done) => Poll::Ready(Some(done)),
+        Poll::Pending => Poll::Ready(None),
+    })
+    .await
 }
 
 /// Waits for `f`, but not for ever: a wait that never ends fails here.
@@ -173,8 +187,17 @@ impl Fake {
     }
 
     pub async fn cancelled(&mut self, task_id: &str) {
+        self.let_go(task_id, false).await;
+    }
+
+    /// The console says that it has a run's result.
+    pub async fn received(&mut self, task_id: &str) {
+        self.let_go(task_id, true).await;
+    }
+
+    async fn let_go(&mut self, task_id: &str, received: bool) {
         match self.next().await {
-            Hear::Cancel(c) => assert_eq!(c.task_id, task_id),
+            Hear::Cancel(c) => assert_eq!((c.task_id.as_str(), c.received), (task_id, received)),
             other => panic!("want a cancel, got {other:?}"),
         }
     }

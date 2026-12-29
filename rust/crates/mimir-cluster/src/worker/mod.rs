@@ -40,6 +40,7 @@ use mimir_os::cpus;
 
 pub use key::{default_key_file, split_token, Key, KEY_ENV};
 pub use read::RowsOut;
+pub use stream::MAX_REPLY_BYTES;
 pub use teach::{Group, Progress, Run};
 
 use crate::event::{Stop, Why};
@@ -71,6 +72,9 @@ pub struct Model {
     /// The SHA-256 of its weights, in hex. It changes when the model is
     /// taught again under the same id.
     pub version: String,
+    /// What the server calls this version, which its questions name; "" by
+    /// one that doesn't say.
+    pub server_version: String,
 }
 
 /// A model's answer: one raw output and one probability for each label.
@@ -124,6 +128,11 @@ pub trait Teaches: Send + Sync {
     /// holds the weights, history, spec, report and devices, and whether
     /// it learned afresh; the worker fills in the rest.
     fn teach(&self, task: pb::TrainTask, run: &Run) -> Result<pb::TrainResult, String>;
+    /// Lets go of what it keeps to carry on with a job, such as its
+    /// checkpoint. It is called once the server has what `teach` made, or
+    /// can't take it; until then the job may come again, as when the link
+    /// ended before the result had arrived. Runs on a thread of its own.
+    fn forget(&self, _job_id: &str) {}
 }
 
 /// What a finished read adds to its rows.
@@ -328,7 +337,7 @@ impl Machine {
             tls,
             hello: pb::Hello {
                 device: match config.device.as_str() {
-                    "" => format!("{}/{}", std::env::consts::OS, go_arch()),
+                    "" => machine(),
                     device => device.to_owned(),
                 },
                 version: config.version,
@@ -367,13 +376,15 @@ impl Machine {
     }
 }
 
-/// Go's name for this processor, as the Go worker reports it.
-fn go_arch() -> &'static str {
-    match std::env::consts::ARCH {
+/// This machine's system and processor, such as "linux/amd64", in the names
+/// Go has for them, as its workers report them.
+pub fn machine() -> String {
+    let processor = match std::env::consts::ARCH {
         "x86_64" => "amd64",
         "aarch64" => "arm64",
         other => other,
-    }
+    };
+    format!("{}/{processor}", std::env::consts::OS)
 }
 
 /// Whether the address may be used with this token; the TLS settings that
@@ -449,6 +460,7 @@ fn hello(crew: &Crew, tasks: Tasks, capacity: usize, gpus: i32) -> pb::Hello {
         }),
         gpus,
         reads_data: crew.reads.is_some(),
+        checks_version: true,
         ..pb::Hello::default()
     }
 }

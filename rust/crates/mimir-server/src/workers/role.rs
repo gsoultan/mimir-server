@@ -16,14 +16,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use kinetio_http::Shutdown;
 use mimir_cluster::worker::{self, Answers, Config, Crew, Key, Tasks, Teaches, KEY_ENV};
 use mimir_cluster::{Guard, Stop, Why};
 
 use super::builtin::Builtin;
 use super::reads::Databases;
 use crate::config::Config as Flags;
-use crate::{log, stop};
+use crate::{gpu, log, stop};
+
+/// "gpu" on a machine that the console rented for its GPU.
+const DEVICE_ENV: &str = "MIMIR_DEVICE";
 
 /// What the flags say of a worker.
 #[derive(Debug, Clone, Default)]
@@ -42,6 +44,8 @@ pub struct Start {
     pub insecure: bool,
     /// `-exit-when-idle`.
     pub exit_when_idle: Option<Duration>,
+    /// Whether this machine was rented for its GPU.
+    pub rented: bool,
     /// The data folder: `-data`.
     pub data: PathBuf,
     /// How many MiB of models to keep, no limit at 0 or less:
@@ -65,11 +69,21 @@ impl Start {
             gpus: 1,
             insecure: w.insecure,
             exit_when_idle: Some(w.exit_when_idle).filter(|d| !d.is_zero()),
+            rented: false,
             data: PathBuf::from(&flags.data),
             cache_mb: flags.model_cache_mb,
             memory: Guard::new(flags.memory_limit),
             version: crate::VERSION.to_owned(),
         }
+    }
+
+    /// The same, where $MIMIR_DEVICE says `device`. A machine is taken to be
+    /// rented for its GPU when it was also started the way the console
+    /// starts one: a person's own worker may have the variable set too.
+    fn on(mut self, device: Option<&str>) -> Start {
+        self.rented =
+            device == Some("gpu") && self.tasks == "train" && self.exit_when_idle.is_some();
+        self
     }
 
     /// The worker's settings. An error is a mistake in the flags.
@@ -86,6 +100,7 @@ impl Start {
         Ok(Config {
             server: self.server,
             token: self.token,
+            device: gpu::device(self.rented),
             capacity: self.capacity,
             gpus: self.gpus,
             tasks,
@@ -131,22 +146,17 @@ pub async fn work(
 /// Runs this process as a worker until it is told to stop: the `worker`
 /// role. The signals that stop it are blocked for every thread already.
 pub fn run(flags: &Flags) -> Result<(), String> {
-    let start = Start::of(flags);
-    let builtin = Arc::new(Builtin::new(&start.data, start.memory.clone()));
-    kinetio::block_on(async {
-        let stop = Stop::new();
-        let told = stop.clone();
-        // The runs here go back to the server; a second signal ends the
-        // process at once.
-        drop(kinetio::spawn(stop::on_signal(
-            Shutdown::new(),
-            move || {
-                told.stop(Why::Asked);
-            },
-        )));
-        work(start, Some(builtin.clone()), Some(builtin), &stop).await
-    })
-    .map(drop)
+    let start = Start::of(flags).on(std::env::var(DEVICE_ENV).ok().as_deref());
+    let builtin = Builtin::new(&start.data, start.memory.clone()).only_on_gpu(start.rented);
+    let builtin = Arc::new(builtin);
+    let stop = Stop::new();
+    // The runs here go back to the server; asked a second time, the process
+    // ends at once.
+    let _asked = stop::ends({
+        let stop = stop.clone();
+        move || stop.stop(Why::Asked)
+    });
+    kinetio::block_on(work(start, Some(builtin.clone()), Some(builtin), &stop)).map(drop)
 }
 
 #[cfg(test)]
@@ -198,5 +208,18 @@ mod tests {
             ..start()
         };
         assert_eq!(c.config(None).unwrap().cache_bytes, 0);
+    }
+
+    #[test]
+    fn a_rented_machine_knows_what_it_is_for() {
+        let rented = || Start {
+            tasks: "train".into(),
+            exit_when_idle: Some(Duration::from_secs(300)),
+            ..start()
+        };
+        assert!(rented().on(Some("gpu")).rented);
+        assert!(!rented().on(None).rented);
+        // A person's own worker, with the variable set.
+        assert!(!start().on(Some("gpu")).rented);
     }
 }

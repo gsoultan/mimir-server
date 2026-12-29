@@ -23,7 +23,7 @@ use crate::memory::BUDGET_SHARE;
 use crate::refresh::fetch_need;
 use crate::renew::score_base;
 use crate::runner::Runner;
-use crate::settings::DatasetKind;
+use crate::settings::{DatasetKind, Settings};
 use crate::task::{go_on, resolve, Base, Follow, Outcome, Task};
 
 /// What a run goes on from, if anything.
@@ -90,15 +90,10 @@ impl Runner {
         };
         let start = self.start_from(j, a)?;
         let folder = self.at.jobs.folder(&j.id);
-        let mut settings = j.settings.clone();
-        if let Some(most) = self.at.host.memory_limit() {
-            // A run here plans to fit the memory it may use.
-            settings.budget = (most as f64 * BUDGET_SHARE) as i64;
-        }
         let task = Task {
             arch: a,
             source: &source,
-            settings,
+            settings: self.settings_here(j),
             history: j.history.clone(),
             checkpoints: folder.as_deref(),
             base: start.base.as_ref(),
@@ -455,6 +450,16 @@ impl Runner {
         }
     }
 
+    /// The settings of j for a run here, which plans to fit the memory it may
+    /// use.
+    fn settings_here(&self, j: &Job) -> Settings {
+        let mut settings = j.settings.clone();
+        if let Some(most) = self.at.host.memory_limit() {
+            settings.budget = (most as f64 * BUDGET_SHARE) as i64;
+        }
+        settings
+    }
+
     /// Scores the version answering now on the rows the pass was scored
     /// on, when memory allows reading the examples again; else the pass is
     /// judged against the score that version had when it was made.
@@ -462,7 +467,7 @@ impl Runner {
         if !self.at.host.admit(fetch_need(p.dataset)) {
             return None;
         }
-        score_base(p.source, p.arch, &p.job.settings, base, follow).unwrap_or_else(|e| {
+        score_base(p.source, p.arch, &self.settings_here(p.job), base, follow).unwrap_or_else(|e| {
             let what = format!("couldn't score the version answering now on the new examples: {e}");
             self.log(Level::Warn, &p.job.id, &what);
             None

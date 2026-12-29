@@ -62,6 +62,10 @@ pub use warm::LIMIT as WARM_LIMIT;
 /// What starts every worker token.
 pub const PREFIX: &str = "mimirw_";
 
+// A worker answers with an error in place of a message this server wouldn't
+// take, which would end its link: both have to mean the same size.
+const _: () = assert!(mimir_cluster::worker::MAX_REPLY_BYTES == crate::limits::LARGE);
+
 /// What the flags say about workers.
 #[derive(Debug, Clone)]
 pub struct Options {

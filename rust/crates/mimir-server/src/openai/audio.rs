@@ -11,6 +11,8 @@
 //! on converting them. `prompt` and `temperature` are left unused: the model
 //! writes down what it hears.
 
+use std::ops::Range;
+
 use kakarot::Code;
 use kinetio_http::stream::BodyReader;
 use kinetio_http::{Request, StatusCode};
@@ -148,9 +150,7 @@ impl OpenAi {
             ));
         }
         let name = name.to_owned();
-        let mut recording = body;
-        recording.truncate(at.end);
-        recording.drain(..at.start);
+        let recording = part(body, at).await;
         let m = self.asks.speech_model(&by.p, model.trim()).await?;
         // A translation is from the language heard.
         let language = if translate { "" } else { &language };
@@ -167,6 +167,17 @@ impl OpenAi {
             Err(e) => Err(e.into()),
         }
     }
+}
+
+/// A part of a form, in the memory the form has. A large one takes
+/// milliseconds to move to its start, so that is done aside.
+async fn part(mut form: Vec<u8>, at: Range<usize>) -> Vec<u8> {
+    files::work(form.len(), move || {
+        form.truncate(at.end);
+        form.drain(..at.start);
+        form
+    })
+    .await
 }
 
 /// A field of the form, or of the address; "" for none.
@@ -218,5 +229,16 @@ mod tests {
             assert!(Format::of(name).is_some(), "{name}");
         }
         assert_eq!(Format::of("xml"), None);
+    }
+
+    #[test]
+    fn a_recording_is_cut_out_of_its_form() {
+        let form = |n: usize| (0..n).map(|i| i as u8).collect::<Vec<_>>();
+        kinetio::block_on(async {
+            for n in [300, files::SMALL + 1] {
+                let got = part(form(n), 7..n - 5).await;
+                assert_eq!(got, form(n).get(7..n - 5).unwrap_or_default());
+            }
+        });
     }
 }

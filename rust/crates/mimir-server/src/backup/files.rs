@@ -26,7 +26,8 @@ use crate::tar::{Entry, Kind, Reader, Writer};
 /// with anything that is not a regular file or a folder (a link could point
 /// anywhere). The files are read as they are at the time, so for a copy
 /// that matches the database dump, take the dump first: a model file
-/// written after it is harmless, one missing from it is not.
+/// written after it is harmless, one missing from it is not. What the
+/// console deletes meanwhile is left out.
 pub fn archive(data: &str, dst: &str, skip: &[&str]) -> Result<usize, String> {
     let absolute = |p: &str| std::path::absolute(p).map_err(|e| format!("backup: {}", plain(&e)));
     let root = absolute(data)?;
@@ -69,7 +70,9 @@ fn folder<W: io::Write>(
             continue;
         }
         // Not the metadata of what a link points at.
-        let meta = entry.metadata()?;
+        let Some(meta) = still_there(entry.metadata())? else {
+            continue;
+        };
         let name = entry
             .file_name()
             .into_string()
@@ -88,15 +91,25 @@ fn folder<W: io::Write>(
             .unwrap_or(0);
         if meta.is_dir() {
             tar.folder(&name, mode, modified)?;
-            files += folder(tar, &path, &name, skipped)?;
+            files += still_there(folder(tar, &path, &name, skipped))?.unwrap_or(0);
         } else if meta.is_file() {
-            let content = BufReader::new(File::open(&path)?);
-            tar.file(&name, mode, modified, meta.len(), content)
+            let Some(content) = still_there(File::open(&path))? else {
+                continue;
+            };
+            tar.file(&name, mode, modified, meta.len(), BufReader::new(content))
                 .map_err(|e| io::Error::new(e.kind(), format!("{name}: {}", plain(&e))))?;
             files += 1;
         }
     }
     Ok(files)
+}
+
+/// None for what was deleted since the folder it was in was listed.
+fn still_there<T>(found: io::Result<T>) -> io::Result<Option<T>> {
+    match found {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        found => found.map(Some),
+    }
 }
 
 /// Puts the files [`archive`] wrote back into `data` and says how many it
@@ -306,6 +319,43 @@ mod tests {
         for dir in [&from, &to, &work] {
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    /// Where an archive goes while the console goes on: once a file or a
+    /// folder is written to it, what is beside it is deleted.
+    struct Meanwhile(String);
+
+    impl io::Write for Meanwhile {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            // Each starts with its name.
+            if b.starts_with(b"a\0") {
+                std::fs::remove_file(join(&self.0, "b"))?;
+            }
+            if b.starts_with(b"c/\0") {
+                std::fs::remove_dir_all(join(&self.0, "c"))?;
+            }
+            Ok(b.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn what_is_deleted_meanwhile_is_left_out() {
+        let from = folder("meanwhile");
+        for name in ["a", "b", "c/d", "e"] {
+            put_file(&from, name, "x");
+        }
+        let none = HashSet::new();
+        let root = Path::new(&from);
+        let mut tar = Writer::new(Meanwhile(from.clone()));
+        assert_eq!(super::folder(&mut tar, root, "", &none).unwrap(), 2);
+        assert!(!root.join("b").exists() && !root.join("c").exists());
+        std::fs::remove_dir_all(root).unwrap();
+        // The data folder itself has to be there.
+        assert!(super::folder(&mut tar, root, "", &none).is_err());
     }
 
     #[test]

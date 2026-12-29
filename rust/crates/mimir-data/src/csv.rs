@@ -7,9 +7,14 @@
 //! CSV read and written as Go's encoding/csv reads and writes it, with a comma
 //! between fields: empty lines skipped, \r\n read as \n, quotes doubled inside
 //! quoted fields, and a broken record an error, that the next read carries on
-//! after.
+//! after. Unlike there, a record of more than [`MOST_FIELDS`] is broken too.
 
 use std::fmt;
+
+/// The most fields of a record that is kept, as many as a sheet of Excel has
+/// columns. A line of nothing but commas has as many fields as bytes, and each
+/// one kept takes many times that.
+pub const MOST_FIELDS: usize = 16_384;
 
 /// What broke a record.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,15 +93,13 @@ impl Record {
         self.len = 0;
     }
 
-    /// Adds a field: b as text, with what isn't UTF-8 replaced.
-    fn push(&mut self, b: &[u8]) {
-        let value = String::from_utf8_lossy(b);
+    fn push(&mut self, value: &str) {
         match self.fields.get_mut(self.len) {
             Some(field) => {
                 field.clear();
-                field.push_str(&value);
+                field.push_str(value);
             }
-            None => self.fields.push(value.into_owned()),
+            None => self.fields.push(value.to_owned()),
         }
         self.len += 1;
     }
@@ -166,6 +169,11 @@ impl<'a> Reader<'a> {
         self.rest.len()
     }
 
+    /// What is still to read.
+    pub fn rest(&self) -> &'a [u8] {
+        self.rest
+    }
+
     /// The next line with its \n, \r\n read as \n, and a \r before the end
     /// dropped; empty at the end.
     fn read_line(&mut self, line: &mut Vec<u8>) {
@@ -190,9 +198,35 @@ impl<'a> Reader<'a> {
     }
 
     pub fn read(&mut self) -> Read {
-        let mut rec = Record::default();
-        match self.read_into(&mut rec) {
-            Step::Record => Read::Record(rec.fields),
+        match self.read_most(MOST_FIELDS + 1) {
+            Read::Record(r) if r.len() > MOST_FIELDS => Read::Broken(self.too_many()),
+            read => read,
+        }
+    }
+
+    /// Says that the record just read has more than [`MOST_FIELDS`].
+    fn too_many(&self) -> ParseError {
+        ParseError {
+            start_line: self.num_line,
+            line: self.num_line,
+            column: 1,
+            kind: ErrorKind::FieldCount,
+        }
+    }
+
+    /// [`Reader::read`], keeping only the first `most` fields, however many
+    /// there are. A header is read with one more than it may have, which is
+    /// enough to tell that it has too many.
+    pub fn read_most(&mut self, most: usize) -> Read {
+        let most = most.min(self.most_fields());
+        let mut fields = Vec::new();
+        let step = self.read_each(|i, field| {
+            if i < most {
+                fields.push(field.to_owned());
+            }
+        });
+        match step {
+            Step::Record => Read::Record(fields),
             Step::Broken(e) => Read::Broken(e),
             Step::End => Read::End,
         }
@@ -200,14 +234,45 @@ impl<'a> Reader<'a> {
 
     /// Go's `Read`, into a record whose memory is used again.
     pub fn read_into(&mut self, rec: &mut Record) -> Step {
+        let most = self.most_fields().min(MOST_FIELDS + 1);
+        rec.clear();
+        let step = self.read_each(|i, field| {
+            if i < most {
+                rec.push(field);
+            }
+        });
+        match step {
+            Step::Record if rec.len > MOST_FIELDS => Step::Broken(self.too_many()),
+            step => step,
+        }
+    }
+
+    /// The most fields a record can have without being broken, so no more
+    /// than these are kept.
+    fn most_fields(&self) -> usize {
+        match usize::try_from(self.fields_per_record) {
+            Ok(n) if n > 0 => n,
+            _ => usize::MAX,
+        }
+    }
+
+    /// Go's `Read`, giving each field with its place as it is read, as text
+    /// with what isn't UTF-8 replaced. A record takes no memory but its line,
+    /// however many fields it has. A broken one has given the fields before
+    /// what breaks it.
+    pub fn read_each(&mut self, field: impl FnMut(usize, &str)) -> Step {
         let mut line = std::mem::take(&mut self.line);
-        let step = self.read_record(rec, &mut line);
+        let step = self.read_record(&mut line, field);
         self.line = line;
         step
     }
 
-    fn read_record(&mut self, fields: &mut Record, line: &mut Vec<u8>) -> Step {
-        fields.clear();
+    fn read_record(&mut self, line: &mut Vec<u8>, mut field: impl FnMut(usize, &str)) -> Step {
+        let mut found = 0;
+        let mut give = |b: &[u8]| {
+            field(found, &String::from_utf8_lossy(b));
+            found += 1;
+        };
         // Empty lines are skipped.
         loop {
             self.read_line(line);
@@ -246,17 +311,17 @@ impl<'a> Reader<'a> {
             if cur.first() != Some(&b'"') {
                 // A field without quotes.
                 let i = cur.iter().position(|&c| c == self.comma);
-                let field = match i {
+                let bare = match i {
                     Some(i) => cur.get(..i).unwrap_or(&[]),
                     None => cur.get(..cur.len() - length_nl(cur)).unwrap_or(&[]),
                 };
                 if !self.lazy_quotes {
-                    if let Some(j) = field.iter().position(|&c| c == b'"') {
+                    if let Some(j) = bare.iter().position(|&c| c == b'"') {
                         err = Some(fail(self.num_line, col + j, ErrorKind::BareQuote));
                         break 'field;
                     }
                 }
-                fields.push(field);
+                give(bare);
                 match i {
                     Some(i) => {
                         at += i + 1;
@@ -286,11 +351,11 @@ impl<'a> Reader<'a> {
                         Some(&c) if c == self.comma => {
                             at += 1;
                             col += 1;
-                            fields.push(&buf);
+                            give(&buf);
                             continue 'field;
                         }
                         _ if length_nl(after) == after.len() => {
-                            fields.push(&buf);
+                            give(&buf);
                             break 'field;
                         }
                         _ if self.lazy_quotes => buf.push(b'"'),
@@ -314,13 +379,13 @@ impl<'a> Reader<'a> {
                         err = Some(fail(pos_line, col, ErrorKind::Quote));
                         break 'field;
                     }
-                    fields.push(&buf);
+                    give(&buf);
                     break 'field;
                 }
             }
         }
         if self.fields_per_record > 0 {
-            if err.is_none() && i64::try_from(fields.len).ok() != Some(self.fields_per_record) {
+            if err.is_none() && i64::try_from(found).ok() != Some(self.fields_per_record) {
                 err = Some(ParseError {
                     start_line: rec_line,
                     line: rec_line,
@@ -329,7 +394,7 @@ impl<'a> Reader<'a> {
                 });
             }
         } else if self.fields_per_record == 0 {
-            self.fields_per_record = i64::try_from(fields.len).unwrap_or(i64::MAX);
+            self.fields_per_record = i64::try_from(found).unwrap_or(i64::MAX);
         }
         match err {
             Some(e) => Step::Broken(e),
@@ -374,24 +439,30 @@ pub fn write_record(out: &mut String, record: &[String]) {
 /// [`write_record`] for a record whose cells are wherever they are.
 pub fn write_cells<'a>(out: &mut String, record: impl Iterator<Item = &'a str>) {
     for (n, field) in record.enumerate() {
-        if n > 0 {
-            out.push(',');
-        }
-        if !needs_quotes(field) {
-            out.push_str(field);
-            continue;
-        }
-        out.push('"');
-        for c in field.chars() {
-            if c == '"' {
-                out.push_str("\"\"");
-            } else {
-                out.push(c);
-            }
-        }
-        out.push('"');
+        write_cell(out, n, field);
     }
     out.push('\n');
+}
+
+/// The n-th cell of a record, for writing one as its cells come; a \n ends
+/// the record.
+pub fn write_cell(out: &mut String, n: usize, field: &str) {
+    if n > 0 {
+        out.push(',');
+    }
+    if !needs_quotes(field) {
+        out.push_str(field);
+        return;
+    }
+    out.push('"');
+    for c in field.chars() {
+        if c == '"' {
+            out.push_str("\"\"");
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('"');
 }
 
 /// A header and rows as Go's csv.Writer writes them.
@@ -467,6 +538,54 @@ mod tests {
             broken(&r.read()),
             "record on line 2: wrong number of fields"
         );
+    }
+
+    /// A line of nothing but commas has as many fields as bytes.
+    #[test]
+    fn keeps_no_more_fields_than_asked() {
+        let text = format!("a,b,c\n{}\n1,2,3\n", ",".repeat(5000));
+        let mut r = Reader::new(text.as_bytes());
+        assert_eq!(r.read_most(2), rec(&["a", "b"]));
+        assert_eq!(r.read_most(2), rec(&["", ""]));
+        assert_eq!(r.read_most(4), rec(&["1", "2", "3"]));
+        assert_eq!(r.read_most(4), Read::End);
+
+        // Told how many a record has, it keeps no more of a broken one.
+        let mut r = Reader::new(text.as_bytes());
+        r.fields_per_record = 0;
+        assert_eq!(r.read_most(1), rec(&["a"]));
+        let mut kept = Record::default();
+        assert!(matches!(r.read_into(&mut kept), Step::Broken(_)));
+        assert_eq!(kept.fields.len(), 3);
+        assert_eq!(r.read_into(&mut kept), Step::Record);
+        assert_eq!(kept.fields(), ["1", "2", "3"]);
+    }
+
+    #[test]
+    fn a_line_of_commas_is_broken() {
+        let widest = ",".repeat(MOST_FIELDS - 1);
+        let text = format!("{widest}\n{widest},\na\n");
+        let broken = "record on line 2: wrong number of fields";
+        let mut r = Reader::new(text.as_bytes());
+        assert!(matches!(r.read(), Read::Record(r) if r.len() == MOST_FIELDS));
+        assert!(matches!(r.read(), Read::Broken(e) if e.to_string() == broken));
+        assert_eq!(r.read(), rec(&["a"]));
+        let mut r = Reader::new(text.as_bytes());
+        let mut kept = Record::default();
+        assert_eq!(r.read_into(&mut kept), Step::Record);
+        assert_eq!(kept.fields().len(), MOST_FIELDS);
+        assert!(matches!(r.read_into(&mut kept), Step::Broken(e) if e.to_string() == broken));
+        assert_eq!(r.read_into(&mut kept), Step::Record);
+        assert_eq!(kept.fields(), ["a"]);
+    }
+
+    #[test]
+    fn gives_each_field_with_its_place() {
+        let mut r = Reader::new(b"a,\"b,\"\"c\",\n\nd\n");
+        let mut got = Vec::new();
+        while r.read_each(|i, field| got.push((i, field.to_owned()))) == Step::Record {}
+        let want = [(0, "a"), (1, "b,\"c"), (2, ""), (0, "d")];
+        assert_eq!(got, want.map(|(i, field)| (i, field.to_owned())));
     }
 
     #[test]

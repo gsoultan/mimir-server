@@ -84,19 +84,20 @@ Run language models on workers to keep them off the console.
 | idle, no models loaded | 40 MB |
 | predictions, 2–64 small models loaded | 100–250 MB |
 | 1B language model loaded, chatting | 2.7–3.1 GB |
-| uploading a 1.1 GB GGUF (converted on upload) | 65 MB heap, plus 1.1 GB of cached file pages |
+| uploading a 1.1 GB GGUF (converted on upload) | about 1.1 GB more, the file itself |
 
 The console sends a model to `/api/uploads`, which writes it to disk as it
-arrives; the server then converts it from a memory-mapped file to a new
-file on disk and moves that into place. Memory the server allocates stays
-at about 65 MB whatever the file's size. The file's pages count towards
-its RSS while it is read (1.2 GB peak here), but they are the system's
-file cache, which it drops again whenever it needs the memory.
+arrives; the server then reads that file into memory, converts it to a new
+file on disk and moves that into place. One file is converted at a time, so
+uploads take about as much memory as the largest of them. When a ZIP of a
+Hugging Face folder is compressed, its weights take what they unpack to as
+well: a server without that much to spare refuses it before unpacking and
+asks for a ZIP that isn't compressed.
 
 | uploading the 1.1 GB GGUF | before | after |
 | --- | ---: | ---: |
 | time, upload to model ready | 85–102 s | 12 s |
-| server memory, peak | 7.5 GB | 65 MB heap (1.2 GB RSS with file cache) |
+| server memory, peak | 7.5 GB | about 1.1 GB, the file itself |
 | server CPU | 149 s | 2.3 s, plus 10 s of kernel time writing to disk |
 
 On the machine measured, writing to disk runs at about 180 MB/s, and the

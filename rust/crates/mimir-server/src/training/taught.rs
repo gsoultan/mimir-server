@@ -16,7 +16,6 @@ use stormbreaker::aio::{AsyncCrud, AsyncDatabase, AsyncTransaction};
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
-use crate::accounts::store::new_id;
 use crate::auth::internal;
 use crate::files::aside;
 use crate::models::keep::{self, NewModel};
@@ -26,10 +25,17 @@ use crate::models::weights::{self, Weights};
 /// What made a version: a pass that continued the model.
 const KEPT_LEARNING: i32 = 3;
 
-/// The version `new` is of the model with this id, not numbered yet.
-fn version(id: &str, new: NewModel, w: &Weights, note: String) -> tables::ModelVersion {
+/// The version with id `as_id` that `new` is of the model with this id, not
+/// numbered yet.
+fn version(
+    id: &str,
+    as_id: String,
+    new: NewModel,
+    w: &Weights,
+    note: String,
+) -> tables::ModelVersion {
     tables::ModelVersion {
-        id: new_id(),
+        id: as_id,
         create_time: now(),
         model_id: id.to_owned(),
         number: 1,
@@ -46,6 +52,27 @@ fn version(id: &str, new: NewModel, w: &Weights, note: String) -> tables::ModelV
     }
 }
 
+/// The version the run with this id made, of any model or of this one. A run
+/// makes one, so whoever asks for it again gets that one: the answer may have
+/// been lost on its way to the run, or the server have stopped before the run
+/// was marked as done.
+pub async fn made_by(
+    db: &AsyncPgDb,
+    job: &str,
+    model: Option<&str>,
+) -> Result<Option<tables::ModelVersion>, Error> {
+    if job.is_empty() {
+        return Ok(None);
+    }
+    let mut made =
+        tables::ModelVersion::query().filter(tables::ModelVersion::JOB_ID.eq(job.to_owned()));
+    if let Some(id) = model {
+        made = made.filter(tables::ModelVersion::MODEL_ID.eq(id.to_owned()));
+    }
+    let made = made.first_async(db).await;
+    made.map_err(|e| internal("what a run made", e))
+}
+
 /// Moves a version's weights to where they are kept.
 async fn place(w: Weights, to: PathBuf) -> Result<(), Error> {
     let placed = aside(move || {
@@ -58,11 +85,13 @@ async fn place(w: Weights, to: PathBuf) -> Result<(), Error> {
 }
 
 /// Stores a newer version of the model with this id, which answers from now on
-/// when `live`, and is only kept when not. `None` when the model is gone.
+/// when `live`, and is only kept when not. `None` when the model is gone. One
+/// the same run made before is the one. Who tries again gives the same
+/// `as_id`, the new version's, and so writes the same file.
 pub async fn add_version(
     db: &AsyncPgDb,
     data: &str,
-    id: &str,
+    (id, as_id): (&str, String),
     (new, w): (NewModel, Weights),
     live: bool,
     note: String,
@@ -73,24 +102,24 @@ pub async fn add_version(
     if store::ensure_version(db, data, was).await?.is_none() {
         return Ok(None);
     }
-    let mut v = version(id, new, &w, note);
+    if let Some(v) = made_by(db, &new.job_id, Some(id)).await? {
+        return Ok(Some(v));
+    }
+    let mut v = version(id, as_id, new, &w, note);
     let path = version_path(data, &v.id);
     place(w, path.clone()).await?;
     let failed = |e| internal("insert version", e);
     let tx = db.begin().await.map_err(failed)?;
-    let stored = insert(&tx, data, &mut v, live).await;
-    let done = match stored {
-        Ok(true) => tx.commit().await.map(|()| true).map_err(failed),
-        other => {
-            let _ = tx.rollback().await;
-            other
-        }
-    };
-    if !matches!(done, Ok(true)) {
+    let added = insert(&tx, data, &mut v, live).await;
+    if !matches!(added, Ok(true)) {
+        let _ = tx.rollback().await;
         // Its file is nobody's.
         aside(move || weights::remove(&[path])).await;
-        return done.map(|_| None);
+        return added.map(|_| None);
     }
+    // When this fails the version may be there all the same, so its file
+    // stays.
+    tx.commit().await.map_err(failed)?;
     prune(db, data, id).await;
     Ok(Some(v))
 }

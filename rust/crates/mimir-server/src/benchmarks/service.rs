@@ -327,11 +327,7 @@ pub(super) async fn header(data: &str, id: &str) -> Result<Vec<String>> {
 
 /// The team's datasets by id.
 pub async fn dataset_names(db: &AsyncPgDb, team: &str) -> Result<HashMap<String, String>> {
-    Ok(datasets::list(db, team)
-        .await?
-        .into_iter()
-        .map(|d| (d.id, d.name))
-        .collect())
+    datasets::names(db, team).await
 }
 
 /// Why model m can't take benchmark b, whose columns are header.

@@ -174,6 +174,9 @@ pub(super) fn stopped(why: Why) -> pb::TrainResult {
 
 impl Link {
     /// Teaches a model, as part of the server's run, and says how it ended.
+    /// What is kept for the run goes only once the server says that it has
+    /// the result: a link that ends before then has it start again, here
+    /// from where it was. A server too old to say so is taken to have it.
     pub async fn train(self: &Rc<Self>, task: pb::TrainTask, stop: &Stop) {
         let about = [
             ("mimir.job_id", (&task.job_id).into()),
@@ -183,15 +186,26 @@ impl Link {
         ];
         let place = mimir_trace::extract(&task.trace);
         let mut span = mimir_trace::start_in(place, "train on worker", &about);
-        let task_id = task.task_id.clone();
+        let (task_id, job_id) = (task.task_id.clone(), task.job_id.clone());
+        let confirms = task.confirms;
         let result = span.around(self.teach(task, stop)).await;
         let result = result.unwrap_or_else(|error| pb::TrainResult {
             error,
             ..pb::TrainResult::default()
         });
         span.fail(&result.error);
-        self.say(Say::TrainResult(pb::TrainResult { task_id, ..result }))
-            .await;
+        if result.error.is_empty() && !result.cancelled {
+            let mut unconfirmed = self.unconfirmed.borrow_mut();
+            unconfirmed.insert(task_id.clone(), job_id);
+        }
+        self.say(Say::TrainResult(pb::TrainResult {
+            task_id: task_id.clone(),
+            ..result
+        }))
+        .await;
+        if !confirms {
+            self.forget(&task_id).await;
+        }
     }
 
     async fn teach(

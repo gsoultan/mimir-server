@@ -11,8 +11,6 @@
 //! wait, and share one thread. An area gives its loop as a function of what
 //! the server shares and when to stop ([`Loops::own`]), or starts threads
 //! of its own and says how they are told to end ([`Loops::join`]).
-//!
-//!
 
 use std::future::Future;
 use std::io;
@@ -48,6 +46,11 @@ const UPDATES_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// How much sooner a thread drops what is still busy, so that it has ended
 /// by then.
 const MARGIN: Duration = Duration::from_secs(5);
+
+/// How much stack each of these threads may use, four times what a thread gets
+/// otherwise: the calls of a plan or a run being made nest deep, above all in
+/// a build that isn't optimised. Only what is used of it takes memory.
+const STACK: usize = 8 << 20;
 
 /// How often a thread that should end is looked at.
 const LOOK: Duration = Duration::from_millis(10);
@@ -129,6 +132,7 @@ impl Loops {
         };
         let thread = std::thread::Builder::new()
             .name(name.to_owned())
+            .stack_size(STACK)
             .spawn(move || kinetio::block_on(work()))?;
         self.running.push(Running {
             name,

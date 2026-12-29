@@ -85,14 +85,8 @@ pub(super) struct Picker {
     rng: Rand,
     likely: Vec<u32>,
     weights: Vec<f64>,
-    json: Option<Json>,
-}
-
-/// The shape an answer is held to, as far as it is written.
-struct Json {
-    at: State,
-    /// Where `at` would be after a token that is tried.
-    tried: State,
+    /// The shape the answer is held to, as far as it is written.
+    json: Option<State>,
 }
 
 impl Picker {
@@ -103,10 +97,7 @@ impl Picker {
             rng,
             likely: Vec::new(),
             weights: Vec::new(),
-            json: s.json.as_ref().map(|j| Json {
-                at: j.start(),
-                tried: j.start(),
-            }),
+            json: s.json.as_ref().map(JsonShape::start),
         }
     }
 
@@ -134,8 +125,7 @@ impl Picker {
                 if left == 0 || piece.is_empty() {
                     return false;
                 }
-                json.tried.copy(&json.at);
-                let fits = json.tried.feed(piece);
+                let fits = json.allows(piece);
                 left -= usize::from(fits);
                 fits
             });
@@ -170,9 +160,9 @@ impl Picker {
     /// Notes that piece was written, and says whether the answer's value
     /// is whole.
     pub fn wrote(&mut self, piece: &[u8]) -> bool {
-        self.json.as_mut().is_some_and(|j| {
-            j.at.feed(piece);
-            j.at.complete()
+        self.json.as_mut().is_some_and(|json| {
+            json.feed(piece);
+            json.complete()
         })
     }
 }
@@ -399,6 +389,37 @@ mod tests {
             let end = w.whole();
             assert_eq!(w.settle(end), want, "{b:?}");
         }
+    }
+
+    /// However deep an answer nests, trying what comes next takes no
+    /// longer: here all but one of many tokens don't fit.
+    #[test]
+    fn deep_answers_are_written_as_fast_as_flat_ones() {
+        let lists = br##"{"type":"object","properties":{"a":{"$ref":"#/$defs/a"}},"$defs":{"a":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/a"}}}}"##;
+        let json = Some(JsonShape::new(lists).unwrap());
+        let s = Sampling {
+            temperature: 1.0,
+            json,
+            ..Sampling::default()
+        };
+        let mut tokens = vec!["]"; 50_000];
+        tokens[40_000] = "[";
+        let vocab = Vocab::of(&tokens);
+        let logits = vec![0.0; tokens.len()];
+        let (done, wait) = std::sync::mpsc::channel();
+        let mut picker = Picker::new(&s, Rand::new(Pcg::new(1, 2)));
+        std::thread::spawn(move || {
+            assert!(!picker.wrote(br#"{"a":"#));
+            assert!(!picker.wrote(&[b'['; 50_000]));
+            let picked = [(); 3].map(|()| {
+                let t = picker.pick(&logits, &vocab);
+                picker.wrote(b"[");
+                t
+            });
+            done.send(picked)
+        });
+        let picked = wait.recv_timeout(std::time::Duration::from_secs(2));
+        assert_eq!(picked.unwrap(), [Some(40_000); 3]);
     }
 
     #[test]

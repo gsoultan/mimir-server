@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use kakarot::{grpcx, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::gpu::learns_on_gpu;
 use mimir_arch::Architecture;
 use mimir_store as tables;
 use mimir_training::archive::Archive;
@@ -28,6 +29,8 @@ use crate::datasets::keep;
 use crate::datasets::profile::{self, Options};
 use crate::datasets::service::{learners, Datasets};
 use crate::datasets::store as datasets;
+use crate::files;
+use crate::log;
 use crate::models::archs::{Registry, WRITTEN};
 use crate::models::event::emit;
 use crate::models::jobs::{check_repeat, upload_schedule, TrainingService};
@@ -36,7 +39,6 @@ use crate::models::service::{caller, clean_description, invalid, precondition};
 use crate::models::{store, Models};
 use crate::scorings::models::endpoint;
 use crate::workers::Workers;
-use crate::{files, log};
 
 /// The calls beside the queue of runs.
 #[derive(Clone)]
@@ -91,16 +93,23 @@ impl Training {
     }
 
     /// Puts the next pass of run `from` in the queue in its place: `from` no
-    /// longer keeps learning, `next` does.
+    /// longer keeps learning, `next` does. Refused when `from` just made way
+    /// for another pass.
     pub async fn add_after(
         &self,
         db: &AsyncPgDb,
         from: &str,
         next: Job,
     ) -> Result<tables::TrainingJob> {
+        let next = rows::row_of(next, "");
+        let busy = format!(
+            "{} is learning already. Wait for that pass to finish, then teach it again if you need to.",
+            next.name
+        );
         let row = rows::hand_over(db, from, next).await;
         self.shared.machines.kick();
-        row.map_err(|e| internal("queue the next pass of a run", e))
+        let row = row.map_err(|e| internal("queue the next pass of a run", e))?;
+        row.ok_or_else(|| precondition(&busy))
     }
 
     /// Checks the run a person asks for and puts it in the queue. It gives the
@@ -117,11 +126,21 @@ impl Training {
         let reg = store::registry(&db).await?;
         let a = self.learner(&db, &reg, &d, &req.architecture).await?;
         let base = self.fine_tuned(&db, p, &reg, a, &req.base_model_id).await?;
-        let settings = checks::settings(a, &d, &req.settings.unwrap_or_default())?;
+        let asked = req.settings.unwrap_or_default();
+        // Its days off may be a file.
+        let settings = files::work(asked.days_off_csv.len(), {
+            let (a, d) = (a.clone(), d.clone());
+            move || checks::settings(&a, &d, &asked)
+        })
+        .await?;
         self.check_limit(&db, p).await?;
         let (every, min_rows) = schedule(&d, &base, req.repeat_seconds, req.min_new_rows)?;
         if !req.worker_id.is_empty() {
             self.fleet.worker(&db, &req.worker_id).await?;
+            let idles = !learns_on_gpu(&a.name, !base.is_empty());
+            if idles && self.fleet.is_rented(&db, &req.worker_id).await? {
+                return Err(invalid("A rented GPU only teaches what learns on one: boosted trees and fine-tunes of language models. Pick Automatic or another worker under Train on."));
+            }
         }
         self.check_start(&db, p, a, &req.start_from_model_id)
             .await?;

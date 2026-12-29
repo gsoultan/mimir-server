@@ -21,17 +21,22 @@ use mimir_training::{Error, Follow, Task, Workers};
 
 use super::datasets::from_api;
 use super::side::{Side, SOON};
-use super::wire;
+use super::{wire, Teacher};
 use crate::asking::kind;
 
 /// How often a run on a worker looks whether it should stop.
 const LOOK: Duration = Duration::from_millis(100);
+
+/// Why a run fails that no worker can be sent and this server won't teach.
+const TOO_LARGE: &str = "the examples and the model it starts from are over 1 GB together, which is too large to send to a worker. Turn on \"Training on this console\" under Settings → Workers and train again on Automatic, or start from a smaller model.";
 
 /// The workers linked to this server. A run on one is followed on the
 /// thread the queue gave it; the links themselves are on the cores.
 pub struct Crew {
     pub pool: Pool,
     pub side: Arc<Side>,
+    /// Says whether runs are taught here too.
+    pub teacher: Teacher,
 }
 
 /// Tells a worker to stop once the run is to.
@@ -71,6 +76,8 @@ fn failed(f: &Failed) -> Error {
         Why::LowMemory(worker) => Error::LowMemory(worker.clone()),
         Why::LinkLost => Error::WorkerLost(String::new()),
         Why::MemberLost(worker) => Error::WorkerLost(worker.clone()),
+        Why::LetGo => Error::LetGo,
+        Why::OutOfHours(limit) => Error::OutOfHours(limit.as_secs() / 3600),
         Why::WaitForWorkers => Error::WaitForWorkers,
         Why::Stopped => Error::Stopped,
         Why::TimedOut => Error::TimedOut,
@@ -93,8 +100,14 @@ impl Workers for Crew {
     }
 
     fn train(&self, job: &str, worker: &str, t: &Task<'_>, follow: &dyn Follow) -> Ran {
+        if wire::weight(t) > MAX_TASK_BYTES {
+            // It is taught here or nowhere. Waiting for another worker, it
+            // would be read again and again for ever.
+            let here = worker.is_empty() && !t.arch.custom && self.teacher.trains_here();
+            return (!here).then(|| (String::new(), Err(Error::other(TOO_LARGE))));
+        }
         // The task holds a copy of the examples: make none for nobody.
-        if wire::weight(t) > MAX_TASK_BYTES || !self.can_train(&t.arch.name, worker) {
+        if !self.can_train(&t.arch.name, worker) {
             return None;
         }
         let stop = Stop::new();
@@ -127,15 +140,67 @@ impl Workers for Crew {
     }
 
     fn custom(&self, architecture: &str) -> Option<Architecture> {
-        let name = architecture.to_owned();
-        let found = self.side.ask(SOON, async move |desk| {
-            let found = kind(&desk.db().await?, &name).await;
-            found.map_err(from_api)
+        let found = self.side.insist(|| {
+            let name = architecture.to_owned();
+            self.side.ask(SOON, async move |desk| {
+                let found = kind(&desk.db().await?, &name).await;
+                found.map_err(from_api)
+            })
         });
         found.ok().flatten()
     }
 
     fn training_only(&self, worker: &str) -> bool {
         self.pool.training_only(worker)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use mimir_training::{Nobody, Settings, Source};
+
+    use super::*;
+    use crate::app::Shared;
+    use crate::training::Options;
+
+    /// A run whose file alone is over what a worker takes. Its bytes are
+    /// never touched, so the system gives them no memory.
+    #[test]
+    fn a_run_too_large_to_send_is_taught_here_or_fails() {
+        let (side, thread) = Side::start(Shared::new(None, "/nonexistent")).unwrap();
+        let mut crew = Crew {
+            pool: Pool::new(mimir_cluster::Options::default()),
+            side: Arc::new(side),
+            teacher: Teacher::new(Options::default()),
+        };
+        let source = Source {
+            file: vec![0; MAX_TASK_BYTES + 1],
+            ..Source::default()
+        };
+        let task = Task {
+            arch: mimir_arch::lookup("language-model").unwrap(),
+            source: &source,
+            settings: Settings::default(),
+            history: Vec::new(),
+            checkpoints: None,
+            base: None,
+            group: None,
+        };
+        let (worker, made) = crew.train("run", "", &task, &Nobody).unwrap();
+        let why = made.unwrap_err().to_string();
+        assert!(why.contains("too large to send to a worker"), "{why}");
+        assert_eq!(worker, "");
+        // Where runs are taught here too, it is left to this server.
+        crew.teacher = Teacher::new(Options {
+            standalone: true,
+            train_here: true,
+            ..Options::default()
+        });
+        assert!(crew.train("run", "", &task, &Nobody).is_none());
+        // Placed on a worker, it can go nowhere else.
+        assert!(crew.train("run", "gpu", &task, &Nobody).is_some());
+        crew.side.end();
+        thread.join().unwrap();
     }
 }

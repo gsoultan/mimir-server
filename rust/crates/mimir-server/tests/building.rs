@@ -226,6 +226,12 @@ fn a_solution_is_tried_kept_run_and_asked() {
     assert_eq!(code, "invalid_argument");
     assert!(why.contains("nope"), "{why}");
     let mut bad = steps.clone();
+    let sums = (0..501).map(|i| j!({"name": format!("Sum {i}"), "math": "1"}));
+    bad["combines"] = sums.collect();
+    let (code, why) = h.no("TrySolution", &j!({"rows": list, "steps": bad}));
+    assert_eq!(code, "invalid_argument");
+    assert_eq!(why, "A solution can have up to 500 combined answers.");
+    let mut bad = steps.clone();
     bad["result"] = j!({"shape": "ranked", "by": "nope"});
     let (code, why) = h.no("TrySolution", &j!({"rows": list, "steps": bad}));
     assert_eq!(code, "invalid_argument");
@@ -292,6 +298,17 @@ fn a_solution_is_tried_kept_run_and_asked() {
     assert!(a["problem"].as_str().unwrap_or("").is_empty(), "{a}");
     let (_, why) = h.no("AnswerSolution", &j!({"id": id}));
     assert_eq!(why, "Send at least one row.");
+    let cells = (0..1002).map(|i| (format!("c{i}"), j!("x")));
+    let cells: serde_json::Map<String, Value> = cells.collect();
+    let (code, why) = h.no(
+        "AnswerSolution",
+        &j!({"id": id, "rows": [{"fields": cells}]}),
+    );
+    assert_eq!(code, "invalid_argument");
+    assert_eq!(
+        why,
+        "These rows have more than 1001 different columns. Send only the ones the solution needs."
+    );
     // The standard API takes them as they are, numbers too.
     fields.insert("nps".into(), j!(12));
     let sent = j!({"rows": [fields, {"seats": "many"}]}).to_string();

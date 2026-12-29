@@ -23,10 +23,10 @@ use mimir_data::gofmt::duration;
 use mimir_runtime::Answer;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use super::media::unpacked;
 use super::Asks;
 use crate::asking::{reason, Fault, Ready, Shelved, MAX_TOP_K};
 use crate::auth::{internal, rate_limited, Principal};
-use crate::files;
 use crate::log;
 use crate::models::service::{caller, invalid, precondition};
 use crate::quality::answers::{self, kept_fields};
@@ -95,13 +95,17 @@ impl Question {
                 let (media, fields) = (media.clone(), self.fields.clone());
                 let (kind, columns) = (m.kind.clone(), m.columns.clone());
                 let features = m.features.clone();
-                files::aside(move || {
-                    let sent = Files {
-                        photo: &media.photo,
-                        sound: &media.sound,
-                    };
-                    encode(&kind, &columns, &features, &fields, sent)
-                })
+                unpacked(
+                    media,
+                    |m| &m.photo,
+                    move |media| {
+                        let sent = Files {
+                            photo: &media.photo,
+                            sound: &media.sound,
+                        };
+                        encode(&kind, &columns, &features, &fields, sent)
+                    },
+                )
                 .await
             }
         };
@@ -251,8 +255,16 @@ impl Asks {
         let top_k = top_k(m, req.top_k)?;
         let start = Instant::now();
         let (q, input) = Question::taken(&mut req);
+        // Unpacking a photo or a sound is work, so whoever is over a limit
+        // is told before it.
+        let media = q.media.is_some();
+        if media {
+            self.admit(&ctx, &db, p).await?;
+        }
         let input = self.read_live(m, &q, input).await?;
-        self.admit(&ctx, &db, p).await?;
+        if !media {
+            self.admit(&ctx, &db, p).await?;
+        }
         // A question a known answer matches gets it, and the model isn't
         // asked: not the live version, nor one on trial.
         if !q.numbers {

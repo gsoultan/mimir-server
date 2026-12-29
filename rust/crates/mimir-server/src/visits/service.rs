@@ -4,10 +4,11 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `VisitService`. Here are the service, planning routes (`PlanVisits`), and
-//! listing, viewing, scheduling and deleting saved plans and order forecasts;
-//! making plans is in `planning.rs`, making and teaching forecasts in
-//! `forecasts.rs` and `teaching.rs`. [`Partners`] is what they use of the rest of the server.
+//! `VisitService`. Here are the service, and listing, viewing, scheduling and
+//! deleting saved plans and order forecasts; planning routes (`PlanVisits`) is
+//! in `routes.rs`, making plans in `planning.rs`, making and teaching
+//! forecasts in `forecasts.rs` and `teaching.rs`. [`Partners`] is what they
+//! use of the rest of the server.
 
 use crate::log;
 use std::collections::HashMap;
@@ -25,7 +26,6 @@ use super::example;
 use super::history::{self, Spec};
 use super::partners::Partners;
 use super::reasons::{self, Part};
-use super::route;
 use super::store::{self, PeopleQuery};
 use super::zone::{self, Found, Zone};
 use crate::accounts::service::{timestamp, valid_id, Recorder};
@@ -210,81 +210,6 @@ impl Visits {
     fn forecast_opens(&self, fc: &tables::VisitForecast) -> bool {
         self.check_dsn(&fc.dsn, &format!("visit_forecasts.dsn:{}", fc.id))
             .is_ok()
-    }
-
-    async fn plan_visits(
-        &self,
-        _ctx: Ctx,
-        req: pb::PlanVisitsRequest,
-    ) -> Result<pb::PlanVisitsResponse> {
-        let input = route::Request {
-            days: i64::from(req.days),
-            speed_kmh: req.speed_kmh,
-            road_factor: req.road_factor,
-            stops: req
-                .stops
-                .iter()
-                .map(|s| route::Stop {
-                    id: s.id.clone(),
-                    name: s.name.clone(),
-                    lat: s.latitude,
-                    lon: s.longitude,
-                    priority: s.priority,
-                    minutes: i64::from(s.visit_minutes),
-                    open: i64::from(s.open_minute),
-                    close: i64::from(s.close_minute),
-                    salesperson: s.salesperson_id.clone(),
-                    must: s.must_visit,
-                    ..route::Stop::default()
-                })
-                .collect(),
-            salespeople: req
-                .salespeople
-                .iter()
-                .map(|p| route::Salesperson {
-                    id: p.id.clone(),
-                    name: p.name.clone(),
-                    lat: p.start_latitude,
-                    lon: p.start_longitude,
-                    start: i64::from(p.day_start_minute),
-                    end: i64::from(p.day_end_minute),
-                    max_visits: i64::from(p.max_visits),
-                    off: Vec::new(),
-                })
-                .collect(),
-            kind_max: HashMap::new(),
-        };
-        let plan = route::make(&input).map_err(|msg| {
-            let mut c = msg.chars();
-            let first = c.next().map(|f| f.to_uppercase().collect::<String>());
-            invalid(format!("{}{}.", first.unwrap_or_default(), c.as_str()))
-        })?;
-        Ok(pb::PlanVisitsResponse {
-            unplanned_stop_ids: plan.unplanned,
-            total_km: plan.km,
-            planned_priority: plan.planned,
-            total_priority: plan.total_priority,
-            routes: plan
-                .routes
-                .into_iter()
-                .map(|r| pb::Route {
-                    salesperson_id: r.salesperson,
-                    day: i32_of(r.day),
-                    km: r.km,
-                    end_minute: i32_of(r.end),
-                    visits: r
-                        .visits
-                        .into_iter()
-                        .map(|v| pb::PlannedVisit {
-                            stop_id: v.stop,
-                            arrive_minute: i32_of(v.arrive),
-                            leave_minute: i32_of(v.leave),
-                            km_from_previous: v.km,
-                        })
-                        .collect(),
-                })
-                .collect(),
-        })
     }
 
     /// Missing unless it is the caller's team's and their access reaches it.

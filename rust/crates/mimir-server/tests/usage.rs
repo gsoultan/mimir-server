@@ -14,6 +14,8 @@ mod stub;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::{pin, Pin};
 use std::sync::Mutex;
 
 use chrono::Duration as Days;
@@ -26,11 +28,13 @@ use mimir_server::quality::answers::{Answer, Answers};
 use mimir_server::quality::check::{Checks, LearnsFrom, Local, Relearn, Relearning};
 use mimir_server::quality::store as answers;
 use mimir_server::settings::{store as kept, Telegram, KEY_TELEGRAM};
-use mimir_server::usage::{self, month, Denied, Meter};
-use stormbreaker::driver::postgres::AsyncPgDb;
+use mimir_server::usage::{self, month, Denied, Limits, Meter};
+use stormbreaker::driver::postgres::{AsyncPgDb, PgTx};
+use stormbreaker::shard::Unsharded;
+use stormbreaker::{Database as _, Select};
 
 /// Runs `work` on a core with the test database, unless there is none.
-fn with_db<F: std::future::Future<Output = ()>>(work: impl FnOnce(PgDb, Database) -> F) {
+fn with_db<F: Future<Output = ()>>(work: impl FnOnce(PgDb, Database) -> F) {
     let url = url_of_test();
     if url.is_empty() {
         return;
@@ -77,6 +81,37 @@ fn principal(u: &tables::User, key: Option<(&str, &str)>) -> Principal {
 async fn limit(pg: &AsyncPgDb, meter: &Meter, json: &str) {
     kept::set(pg, None, usage::KEY_LIMITS, json).await.unwrap();
     meter.changed();
+}
+
+/// Holds the row `which` finds until what this gives goes: whatever writes
+/// to it meanwhile waits, as it would for a busy database.
+fn hold<M: Model<Shard = Unsharded>>(db: &PgDb, which: Select<M>) -> PgTx {
+    let tx = db.begin().unwrap();
+    assert!(which.for_update().first(&tx).unwrap().is_some());
+    tx
+}
+
+/// Whether `work`, which was begun if it wasn't yet, still has to wait.
+async fn waits<F: Future>(work: Pin<&mut F>) -> bool {
+    let moment = Duration::from_millis(50);
+    kinetio::time::timeout(moment, work).await.is_err()
+}
+
+/// Asks again and again whether `done`, for five seconds at most.
+async fn until(mut done: impl AsyncFnMut() -> bool) {
+    let all = async {
+        while !done().await {
+            kinetio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let most = Duration::from_secs(5);
+    kinetio::time::timeout(most, all).await.expect("in time");
+}
+
+/// A person's predictions of this month that are written.
+async fn written(pg: &AsyncPgDb, who: &tables::User) -> i64 {
+    let now = month(Utc::now());
+    usage::store::user_usage(pg, &now, &who.id).await.unwrap()
 }
 
 fn refused(r: Result<(), Denied>) -> usage::Refused {
@@ -156,6 +191,121 @@ fn predictions_keep_to_the_limits_and_are_counted() {
             usage::store::user_usage(&pg, &now, &ann.id).await.unwrap(),
             11
         );
+    });
+}
+
+#[test]
+fn a_monthly_limit_counts_what_came_before_it() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let t = team(&db, "Usage");
+        let ann = user(&db, &t.id, &format!("mid-{}@example.com", id()), 2, "");
+        let web = principal(&ann, None);
+        let app = principal(&ann, Some(("key-2", "shop")));
+        limit(&pg, &Meter::new(), "{}").await;
+        // Three before the server started again, two since, the last of them
+        // not written yet. Nobody had a limit then.
+        let before = Meter::new();
+        for p in [&web, &web, &app] {
+            before.admit(&pg, p).await.unwrap();
+        }
+        before.flush(&pg).await.unwrap();
+        let meter = Meter::new();
+        meter.admit(&pg, &web).await.unwrap();
+        meter.flush(&pg).await.unwrap();
+        meter.admit(&pg, &web).await.unwrap();
+
+        limit(&pg, &meter, r#"{"per_month":6}"#).await;
+        meter.admit(&pg, &web).await.unwrap();
+        refused(meter.admit(&pg, &app).await);
+        // Once they are written they count as before, and no more than once.
+        meter.flush(&pg).await.unwrap();
+        assert_eq!(written(&pg, &ann).await, 6);
+        refused(meter.admit(&pg, &web).await);
+        limit(&pg, &meter, r#"{"per_month":8}"#).await;
+        meter.admit(&pg, &app).await.unwrap();
+        meter.admit(&pg, &web).await.unwrap();
+        refused(meter.admit(&pg, &web).await);
+        limit(&pg, &meter, "{}").await;
+    });
+}
+
+#[test]
+fn predictions_being_written_count_once() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let t = team(&db, "Usage");
+        let ann = user(&db, &t.id, &format!("once-{}@example.com", id()), 2, "");
+        let web = principal(&ann, None);
+        let meter = Meter::new();
+        limit(&pg, &meter, "{}").await;
+        for _ in 0..3 {
+            meter.admit(&pg, &web).await.unwrap();
+        }
+        limit(&pg, &meter, r#"{"per_month":4}"#).await;
+        let row = tables::User::query().filter(tables::User::ID.eq(ann.id.clone()));
+        let held = hold(&db, row);
+        let mut flush = pin!(meter.flush(&pg));
+        assert!(waits(flush.as_mut()).await);
+        // The three are on their way: they wait here no longer, and can't be
+        // read there yet. So the fourth waits for them before it is counted.
+        let mut fourth = pin!(meter.admit(&pg, &web));
+        assert!(waits(fourth.as_mut()).await);
+        drop(held);
+        flush.await.unwrap();
+        fourth.await.unwrap();
+        refused(meter.admit(&pg, &web).await);
+        assert_eq!(written(&pg, &ann).await, 3);
+        meter.flush(&pg).await.unwrap();
+        assert_eq!(written(&pg, &ann).await, 4);
+        limit(&pg, &meter, "{}").await;
+    });
+}
+
+#[test]
+fn counts_are_written_though_whoever_asked_leaves() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let t = team(&db, "Usage");
+        let ann = user(&db, &t.id, &format!("left-{}@example.com", id()), 2, "");
+        limit(&pg, &Meter::new(), "{}").await;
+        let meter = Meter::new();
+        meter.admit(&pg, &principal(&ann, None)).await.unwrap();
+        let row = tables::User::query().filter(tables::User::ID.eq(ann.id.clone()));
+        let held = hold(&db, row);
+        {
+            let mut flush = pin!(meter.flush(&pg));
+            assert!(waits(flush.as_mut()).await);
+        }
+        drop(held);
+        // Nobody flushes again: that one goes on by itself.
+        until(async || written(&pg, &ann).await > 0).await;
+        meter.flush(&pg).await.unwrap();
+        assert_eq!(written(&pg, &ann).await, 1);
+    });
+}
+
+#[test]
+fn new_limits_hold_though_whoever_set_them_leaves() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let meter = Meter::new();
+        limit(&pg, &meter, "{}").await;
+        assert_eq!(meter.limits(&pg).await.unwrap(), Limits::default());
+        let new = Limits {
+            per_minute: 7,
+            ..Limits::default()
+        };
+        type S = tables::Setting;
+        let row = S::query().filter(S::KEY.eq(usage::KEY_LIMITS.to_owned()));
+        let held = hold(&db, row);
+        {
+            let mut set = pin!(meter.set_limits(&pg, new));
+            assert!(waits(set.as_mut()).await);
+        }
+        drop(held);
+        until(async || meter.limits(&pg).await.unwrap() == new).await;
+        limit(&pg, &meter, "{}").await;
     });
 }
 
@@ -471,6 +621,197 @@ fn a_flush_that_fails_or_stops_keeps_the_answers() {
         let day = days.iter().find(|d| d.model_id == m.id).unwrap();
         assert_eq!(day.answers, 1);
     });
+}
+
+/// The query for a model's own row, which a flush of its answers locks.
+fn row_of(m: &tables::MlModel) -> Select<tables::MlModel> {
+    tables::MlModel::query().filter(tables::MlModel::ID.eq(m.id.clone()))
+}
+
+#[test]
+fn an_answer_the_database_wont_take_holds_up_no_others() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let (_, m) = taught(&db, "Refused");
+        let q = Answers::new();
+        // Two of nine have a NUL where none is expected, which PostgreSQL's
+        // text can't hold.
+        let bad = |i: usize| i % 4 == 1;
+        let ids: Vec<String> = (0..9)
+            .map(|i| {
+                let mut a = answer(&m, "yes", "30");
+                if bad(i) {
+                    a.version_id.push('\0');
+                }
+                q.keep(a).unwrap()
+            })
+            .collect();
+        q.flush(&pg).await.unwrap();
+        for (i, id) in ids.iter().enumerate() {
+            let stored = answers::get(&pg, id).await.unwrap().is_some();
+            assert_eq!(stored, !bad(i), "answer {i}");
+            assert!(!q.waits(id), "answer {i}");
+        }
+        let days = answers::days(&pg, Utc::now()).await.unwrap();
+        let day = days.iter().find(|d| d.model_id == m.id).unwrap();
+        assert_eq!(day.answers, 7);
+    });
+}
+
+#[test]
+fn only_what_an_answer_holds_has_it_let_go() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let (_, m) = taught(&db, "Unfit");
+        // Given to the table as they are, past what makes answers fit it.
+        let nul = "\0".to_owned();
+        let (mut long, mut version, mut cell) = (
+            answer(&m, &"x".repeat(201), "30"),
+            answer(&m, "yes", "30"),
+            answer(&m, "yes", &nul),
+        );
+        version.version_id = nul;
+        for a in [&mut long, &mut version, &mut cell] {
+            a.id = id();
+            let e = answers::add(&pg, std::slice::from_ref(a)).await;
+            let e = e.unwrap_err();
+            assert!(answers::refused(&e), "{e}");
+        }
+        // One that can't be reached refuses nothing: answers wait for it.
+        let nowhere = AsyncPgDb::connect("postgres://nobody:x@127.0.0.1:1/none").await;
+        let e = nowhere.err().unwrap();
+        assert!(!answers::refused(&e), "{e}");
+    });
+}
+
+#[test]
+fn an_answer_being_written_is_waited_for() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let (_, m) = taught(&db, "Writing");
+        let q = Answers::new();
+        let a = q.keep(answer(&m, "yes", "30")).unwrap();
+        let held = hold(&db, row_of(&m));
+        let mut first = pin!(q.flush(&pg));
+        assert!(waits(first.as_mut()).await);
+        // It is on its way and not stored, so it still counts as waiting,
+        // and another flush returns only once it is there.
+        assert!(q.waits(&a));
+        let mut second = pin!(q.flush(&pg));
+        assert!(waits(second.as_mut()).await);
+        drop(held);
+        first.await.unwrap();
+        second.await.unwrap();
+        assert!(!q.waits(&a));
+        assert!(answers::get(&pg, &a).await.unwrap().is_some());
+    });
+}
+
+#[test]
+fn answers_are_stored_though_whoever_asked_leaves() {
+    with_db(|db, cores| async move {
+        let pg = cores.get().await.unwrap();
+        let (_, m) = taught(&db, "Left");
+        let q = Answers::new();
+        let a = q.keep(answer(&m, "yes", "30")).unwrap();
+        let held = hold(&db, row_of(&m));
+        {
+            let mut flush = pin!(q.flush(&pg));
+            assert!(waits(flush.as_mut()).await);
+        }
+        drop(held);
+        // Nobody flushes again: that one goes on by itself.
+        until(async || answers::get(&pg, &a).await.unwrap().is_some()).await;
+    });
+}
+
+#[test]
+fn feedback_on_an_answer_being_written_is_taken() {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let (t, m) = taught(&db, "Hurried");
+    let ann = user(&db, &t.id, &format!("hu-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &ann);
+    let rust = server(url.clone());
+    let a = ANSWERS.keep(answer(&m, "yes", "30")).unwrap();
+    let held = hold(&db, row_of(&m));
+    let (begun, begins) = mpsc::channel();
+    let (say, said) = mpsc::channel();
+    std::thread::scope(|s| {
+        // The flush every five seconds, on another core.
+        s.spawn(|| {
+            kinetio::Runtime::new().unwrap().block_on(async {
+                let pg = AsyncPgDb::connect(&url).await.unwrap();
+                let mut flush = pin!(ANSWERS.flush(&pg));
+                assert!(waits(flush.as_mut()).await);
+                begun.send(()).unwrap();
+                flush.await.unwrap();
+            });
+        });
+        begins.recv_timeout(Duration::from_secs(10)).unwrap();
+        s.spawn(|| {
+            let body = format!(r#"{{"predictionId":"{a}","label":"yes"}}"#);
+            let who = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+            let got = call(rust.addr, "PredictService/SendFeedback", &body, &who);
+            say.send(got).unwrap();
+        });
+        let early = said.recv_timeout(Duration::from_millis(200));
+        assert!(early.is_err(), "before it was stored: {early:?}");
+        drop(held);
+        let (status, body) = said.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            (StatusCode::OK, r#"{"correct":true}"#)
+        );
+    });
+}
+
+#[test]
+fn long_answers_and_odd_characters_are_kept_and_judged() {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let (t, mut m) = taught(&db, "Replies");
+    // A ready-made reply of 270 characters is one of its answers.
+    let reply = "Thank you for your letter. ".repeat(10);
+    m.labels = vec!["no".into(), reply.clone()];
+    m.review_below = 70;
+    m.update(&db).unwrap();
+    let ann = user(&db, &t.id, &format!("re-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &ann);
+    let rust = server(url);
+    let ask = |method: &str, body: serde_json::Value| {
+        let who = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+        let (status, body) = call(rust.addr, method, &body.to_string(), &who);
+        assert_eq!(status, StatusCode::OK, "{body}");
+        json(&body)
+    };
+    let first = ANSWERS.keep(answer(&m, &reply, "3\x000")).unwrap();
+    let second = ANSWERS.keep(answer(&m, &reply, "30")).unwrap();
+    let reviews = ask(
+        "ModelService/ListReviews",
+        serde_json::json!({"modelId": m.id}),
+    );
+    assert_eq!(reviews["waiting"], "2");
+    let kept: String = reply.chars().take(200).collect();
+    for a in reviews["answers"].as_array().unwrap() {
+        assert_eq!(a["label"], kept);
+        assert_eq!(a["fields"], json(r#"{"age":"30"}"#));
+    }
+    // The right answer in full, as an app knows it, and as the review page
+    // was given it.
+    for (id, label) in [(first, reply), (second, kept)] {
+        let right = serde_json::json!({"predictionId": id, "label": label});
+        let got = ask("PredictService/SendFeedback", right);
+        assert_eq!(got, json(r#"{"correct":true}"#));
+    }
 }
 
 /// Remembers why it was asked, and answers as told.

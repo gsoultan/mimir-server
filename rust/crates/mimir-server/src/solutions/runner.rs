@@ -22,6 +22,7 @@ use mimir_store::SolutionRun;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::answer::{Asking, Row};
+use super::lookup::cell;
 use super::making::{empty, Checked};
 use super::queue::{self, Results, UPLOAD};
 use super::schedule;
@@ -31,6 +32,7 @@ use super::sources::AllSent;
 use super::store::{self, Solution};
 use crate::app::{Core, Shared};
 use crate::asking::Stopping;
+use crate::background::insist::end;
 use crate::background::runs::{remove, Ended, Runs, BROKE, CHECK, PAGE};
 use crate::background::{caught, Every, Queue, Stop};
 use crate::models::event::Json;
@@ -88,6 +90,7 @@ pub async fn run(solutions: Solutions, runs: Runs, queue: Queue, stop: Stop, eve
     };
     let mut every = Every::new(every);
     let mut looked: Option<Instant> = None;
+    let mut lost = false;
     loop {
         if looked.is_none_or(|t| t.elapsed() >= SCHEDULES) {
             looked = Some(Instant::now());
@@ -95,8 +98,11 @@ pub async fn run(solutions: Solutions, runs: Runs, queue: Queue, stop: Stop, eve
                 log::error("solution: schedules", &[("error", (&e.message).into())]);
             }
         }
-        if let Err(e) = runner.run_waiting().await {
+        let worked = runner.run_waiting(lost).await;
+        lost = worked.is_err();
+        if let Err(e) = worked {
             log::error("solution: claim", &[("error", (&e.message).into())]);
+            every.within(AGAIN);
         }
         if !runner.queue.wait(&mut every, &runner.stop).await {
             return;
@@ -122,7 +128,12 @@ impl Runner {
         schedule::run_due(&db, &self.runs.data, chrono::Utc::now()).await
     }
 
-    async fn run_waiting(&self) -> Result<(), Error> {
+    /// Runs what waits. After a failure one may have been claimed and
+    /// `lost`, the answer never having come: it waits again.
+    async fn run_waiting(&self, lost: bool) -> Result<(), Error> {
+        if lost {
+            queue::reset(&self.runs.db().await?).await?;
+        }
         while !self.stop.stopped() {
             let db = self.runs.db().await?;
             let Some(run) = queue::claim(&db).await? else {
@@ -140,6 +151,7 @@ impl Runner {
         let what = format!("solution run {id}");
         let of = || ("run_id", log::Value::from(id));
         let secrets = self.runs.secrets.as_ref();
+        let going = self.queue.list(id);
         let ended = match store::get(db, secrets, &run.solution_id).await {
             // Deleted meanwhile; its runs went with it.
             Ok(None) => return,
@@ -148,8 +160,8 @@ impl Runner {
                 (None, Err(BROKE.to_owned()))
             }
             Ok(Some(sol)) => {
-                let work = caught(&what, self.solve(db, &sol, run));
-                let Some(done) = self.queue.work(id, &self.stop, work).await else {
+                let work = going.unless_cut(caught(&what, self.solve(db, &sol, run)));
+                let Some(done) = self.stop.or(work).await.flatten() else {
                     // Cancelled, or the server is stopping.
                     return remove_parts(data, run).await;
                 };
@@ -166,16 +178,21 @@ impl Runner {
                 ended = Err("The results couldn't be kept.".into());
             }
         }
-        let finished = queue::finish(db, data, run, &ended).await;
+        let write = async |db: &AsyncPgDb, ended: &_| queue::finish(db, data, run, ended).await;
+        let stored = going.unless_cut(end(&self.runs.db, &self.stop, &mut ended, write));
+        let stored = stored.await;
+        // Not known when the server stops while the database is away. The
+        // next start does it again or finds that it was stored, so what it
+        // made stays. Else it was cancelled meanwhile.
+        let known = stored != Some(None);
+        let stored = stored.flatten() == Some(true);
         remove_parts(data, run).await;
-        if let Err(e) = &finished {
-            log::error("solution: finish", &[of(), ("error", (&e.message).into())]);
-        }
-        if !matches!(finished, Ok(true)) {
-            // Cancelled meanwhile: what it made goes.
+        if known && !(stored && ended.is_ok()) {
             for at in store::made(data, run) {
                 remove(&at).await;
             }
+        }
+        if !stored {
             return;
         }
         if run.source == UPLOAD {
@@ -493,10 +510,10 @@ impl List {
     }
 }
 
-/// What a row's cells in the columns `ids` say together; none when one of
-/// them is missing.
+/// What a row's cells in the columns `ids` say together, without the spaces
+/// around them; none when one of them is missing.
 fn key_of(row: &[String], ids: &[usize]) -> Option<String> {
-    let cells = ids.iter().map(|i| row.get(*i).map_or("", String::as_str));
+    let cells = ids.iter().map(|i| row.get(*i).map_or("", |c| c.trim()));
     let mut key = String::new();
     for (k, cell) in cells.enumerate() {
         if cell.is_empty() {
@@ -536,7 +553,8 @@ fn shaped(
     while let Some(row) = rows.next().map_err(|e| not_written(&e))? {
         if let Some(key) = key {
             let at = written + length(&text);
-            ids.push((row.get(key).cloned().unwrap_or_default(), at));
+            // Trimmed, as the ids asked for are.
+            ids.push((cell(&row, key), at));
         }
         csv::write_record(&mut text, &row);
         made.results += 1;
@@ -612,6 +630,10 @@ async fn remove_parts(data: &str, run: &SolutionRun) {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::sync::Arc;
+
+    use super::super::lookup::tests::Folder;
+    use super::super::shape::Lists;
     use super::*;
 
     fn held(csv: &str) -> Held {
@@ -638,10 +660,38 @@ mod tests {
         let (total, rows) = all(kinetio::block_on(List::of(held(list), vec![0])));
         assert_eq!(rows, [["b", "2"], ["a", "3"], ["", "4"], ["", "5"]]);
         assert_eq!(total, 4);
+        // Spaces around an id don't make another one of it.
+        let spaces = "id,n\na,1\n a ,2\n  ,3\n";
+        let (total, rows) = all(kinetio::block_on(List::of(held(spaces), vec![0])));
+        assert_eq!(
+            (total, rows),
+            (2, vec![row(&[" a ", "2"]), row(&["  ", "3"])])
+        );
         let (total, rows) = all(kinetio::block_on(List::of(held(list), vec![0, 1])));
         assert_eq!((total, rows.len()), (5, 5));
         let (total, rows) = all(kinetio::block_on(List::of(held(list), Vec::new())));
         assert_eq!((total, rows.len()), (5, 5));
+    }
+
+    fn row(cells: &[&str]) -> Row {
+        cells.iter().map(|c| (*c).to_owned()).collect()
+    }
+
+    /// Ids with spaces around them, as a column of a fixed width gives
+    /// them, are found by what they say.
+    #[test]
+    fn ids_are_kept_without_the_spaces_around_them() {
+        let folder = Folder::new();
+        let at = |name: &str| Path::new(folder.data()).join(name);
+        std::fs::write(at("all"), "id,n\nC2  ,1\nC1  ,2\nC1,3\n").unwrap();
+        let header = row(&["id", "n"]);
+        let settings = serde_json::json!({"shape": "table", "key": "id"});
+        let shape = Shape::new(&settings, &header, 2, "", Arc::new(Lists::default())).unwrap();
+        let (all, result, keys) = (at("all"), at("result"), at("keys"));
+        let made = shaped(&shape, &all, &result, &keys, &Cancel::new()).unwrap();
+        assert_eq!((made.results, made.keys), (3, 2));
+        let text = std::fs::read_to_string(&keys).unwrap();
+        assert_eq!(text, "12\t\"C1\"\n19\t\"C1\"\n5\t\"C2\"\n");
     }
 
     #[test]

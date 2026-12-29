@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
@@ -57,9 +57,15 @@ pub struct Office {
     /// between.
     pub local: AtomicBool,
     pub group: AtomicUsize,
-    /// Whether memory is free, and how far the clock is ahead.
+    /// Whether memory is free, the most the server may use, 0 for no limit,
+    /// and how far the clock is ahead.
     pub free: AtomicBool,
+    pub limit: AtomicI64,
     pub ahead: AtomicUsize,
+    /// The ends the store won't take, and whether the answer to the next
+    /// claim is lost.
+    pub refuses: Mutex<HashSet<JobStatus>>,
+    pub loses: AtomicBool,
 }
 
 impl Default for Office {
@@ -71,7 +77,10 @@ impl Default for Office {
             local: AtomicBool::new(true),
             group: AtomicUsize::new(1),
             free: AtomicBool::new(true),
+            limit: AtomicI64::new(0),
             ahead: AtomicUsize::new(0),
+            refuses: Mutex::default(),
+            loses: AtomicBool::new(false),
         }
     }
 }
@@ -167,6 +176,10 @@ impl Host for Office {
         self.free.load(Ordering::SeqCst)
     }
 
+    fn memory_limit(&self) -> Option<i64> {
+        Some(self.limit.load(Ordering::SeqCst)).filter(|&n| n > 0)
+    }
+
     fn done(&self, job: &Job) {
         self.done.lock().unwrap().push(job.status);
     }
@@ -177,9 +190,9 @@ impl Host for Office {
 }
 
 impl Jobs for Office {
-    fn reset_running(&self) -> Result<()> {
+    fn reset_running(&self, but: &[String]) -> Result<()> {
         for j in &mut self.shelf().jobs {
-            if j.status == JobStatus::Running {
+            if j.status == JobStatus::Running && !but.contains(&j.id) {
                 j.status = JobStatus::Queued;
             }
         }
@@ -190,10 +203,14 @@ impl Jobs for Office {
         self.looks.fetch_add(1, Ordering::SeqCst);
         let mut shelf = self.shelf();
         let queued = |j: &&mut Job| j.status == JobStatus::Queued && !but.contains(&j.id);
-        Ok(shelf.jobs.iter_mut().find(queued).map(|j| {
+        let claimed = shelf.jobs.iter_mut().find(queued).map(|j| {
             j.status = JobStatus::Running;
             j.clone()
-        }))
+        });
+        if self.loses.swap(false, Ordering::SeqCst) {
+            return Err(Error::other("the store went away"));
+        }
+        Ok(claimed)
     }
 
     fn claim_due(&self, now: SystemTime, lease: Duration, most: usize) -> Result<Vec<Job>> {
@@ -228,6 +245,9 @@ impl Jobs for Office {
     }
 
     fn set_status(&self, id: &str, status: JobStatus, error: &str, model: &str) -> Result<()> {
+        if self.refuses.lock().unwrap().contains(&status) {
+            return Err(Error::other("the store won't take it"));
+        }
         self.change(id, |j| {
             j.status = status;
             j.error = error.into();

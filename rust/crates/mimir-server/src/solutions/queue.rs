@@ -336,8 +336,9 @@ pub struct Results {
 }
 
 /// Ends a running run, with its results or why it failed. False when it was
-/// cancelled meanwhile, and stays so. Runs past the newest 20 go, with their
-/// files.
+/// cancelled meanwhile, and stays so. One that has ended this way already
+/// has: an earlier try was stored and its answer lost. Runs past the newest
+/// 20 go, with their files.
 pub async fn finish(
     db: &AsyncPgDb,
     data: &str,
@@ -345,14 +346,14 @@ pub async fn finish(
     ended: &std::result::Result<Results, String>,
 ) -> Result<bool> {
     let failed = broke("finish solution run");
-    let mut set = vec![Row::END_TIME.set(Some(now()))];
+    let over = match ended {
+        Ok(_) => JOB_SUCCEEDED,
+        Err(_) => JOB_FAILED,
+    };
+    let mut set = vec![Row::END_TIME.set(Some(now())), Row::STATUS.set(over)];
     match ended {
-        Err(why) => {
-            set.push(Row::STATUS.set(JOB_FAILED));
-            set.push(Row::ERROR.set(why.clone()));
-        }
+        Err(why) => set.push(Row::ERROR.set(why.clone())),
         Ok(r) => set.extend([
-            Row::STATUS.set(JOB_SUCCEEDED),
             Row::ERROR.set(String::new()),
             Row::ROWS.set(r.rows),
             Row::DONE.set(r.done),
@@ -372,7 +373,12 @@ pub async fn finish(
         .await
         .map_err(failed)?;
     if ended == 0 {
-        return Ok(false);
+        return Row::query()
+            .filter(Row::ID.eq(run.id.clone()))
+            .filter(Row::STATUS.eq(over))
+            .exists_async(db)
+            .await
+            .map_err(failed);
     }
     if let Err(e) = prune(db, data, &run.solution_id).await {
         // They are left a while.
@@ -419,23 +425,28 @@ async fn prune(db: &AsyncPgDb, data: &str, solution: &str) -> Result<()> {
     Ok(())
 }
 
-/// Stops a solution's waiting and running runs and says which it stopped.
+/// Stops a solution's waiting and running runs and says which it stopped. One
+/// that ends at the same moment is not among them, and keeps its result.
 pub async fn cancel(db: &AsyncPgDb, solution: &str) -> Result<Vec<String>> {
     let failed = broke("cancel solution runs");
-    let going = || {
-        Row::query()
-            .filter(Row::SOLUTION_ID.eq(solution.to_owned()))
-            .filter(Row::STATUS.is_in([JOB_QUEUED, JOB_RUNNING]))
-    };
-    let rows = going().all_async(db).await.map_err(failed)?;
+    let tx = db.begin().await.map_err(failed)?;
+    let rows = Row::query()
+        .filter(Row::SOLUTION_ID.eq(solution.to_owned()))
+        .filter(Row::STATUS.is_in([JOB_QUEUED, JOB_RUNNING]))
+        .order_by(Row::ID.asc())
+        .for_update()
+        .all_async(&tx)
+        .await
+        .map_err(failed)?;
     if rows.is_empty() {
+        tx.rollback().await.map_err(failed)?;
         return Ok(Vec::new());
     }
     let ids: Vec<String> = rows.into_iter().map(|r| r.id).collect();
-    going()
+    Row::query()
         .filter(Row::ID.is_in(ids.iter().cloned()))
         .update_async(
-            db,
+            &tx,
             vec![
                 Row::STATUS.set(JOB_CANCELLED),
                 Row::END_TIME.set(Some(now())),
@@ -443,11 +454,13 @@ pub async fn cancel(db: &AsyncPgDb, solution: &str) -> Result<Vec<String>> {
         )
         .await
         .map_err(failed)?;
+    tx.commit().await.map_err(failed)?;
     Ok(ids)
 }
 
-/// Queues again the runs a server that stopped left running; they start over.
-/// For before the runner starts.
+/// Queues again the runs marked running; they start over. For when none runs:
+/// a server that stopped left them, or the answer to a claim was lost on its
+/// way here.
 pub async fn reset(db: &AsyncPgDb) -> Result<u64> {
     Row::query()
         .filter(Row::STATUS.eq(JOB_RUNNING))

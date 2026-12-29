@@ -430,22 +430,26 @@ fn a_model_placed_on_a_worker_is_answered_there() {
     drop(machine);
 }
 
-/// A row of the settings as it was, put back when the test ends.
-struct Kept<'a>(&'a PgDb, Option<tables::Setting>);
+/// A setting as it was, put back when the test ends.
+struct Kept<'a> {
+    db: &'a PgDb,
+    name: &'static str,
+    had: Option<tables::Setting>,
+}
 
 const CLOUD: &str = "cloud.gpu";
 
 impl<'a> Kept<'a> {
-    fn new(db: &'a PgDb) -> Kept<'a> {
-        let had = tables::Setting::find(db, CLOUD.to_owned()).unwrap();
-        let kept = Kept(db, had);
+    fn new(db: &'a PgDb, name: &'static str) -> Kept<'a> {
+        let had = tables::Setting::find(db, name.to_owned()).unwrap();
+        let kept = Kept { db, name, had };
         kept.clear();
         kept
     }
 
     fn clear(&self) {
-        if let Some(s) = tables::Setting::find(self.0, CLOUD.to_owned()).unwrap() {
-            s.delete(self.0).unwrap();
+        if let Some(s) = tables::Setting::find(self.db, self.name.to_owned()).unwrap() {
+            s.delete(self.db).unwrap();
         }
     }
 }
@@ -453,10 +457,16 @@ impl<'a> Kept<'a> {
 impl Drop for Kept<'_> {
     fn drop(&mut self) {
         self.clear();
-        if let Some(s) = &mut self.1 {
-            s.insert(self.0).unwrap();
+        if let Some(s) = &mut self.had {
+            s.insert(self.db).unwrap();
         }
     }
+}
+
+fn run_row(db: &PgDb, id: &str) -> tables::TrainingJob {
+    tables::TrainingJob::find(db, id.to_owned())
+        .unwrap()
+        .unwrap()
 }
 
 #[test]
@@ -464,7 +474,7 @@ fn renting_a_gpu_is_set_up_and_turned_off() {
     let Some(url) = database() else { return };
     let _one_at_a_time = serial();
     let p = People::new(&url);
-    let _kept = Kept::new(&p.db);
+    let _kept = Kept::new(&p.db, CLOUD);
     let console = Console::start(&url, Options::default(), "");
     let a = console.addr;
     let get = || answered(a, &p.owner, "WorkerService/GetCloudGpu", "{}");
@@ -519,6 +529,7 @@ fn renting_a_gpu_is_set_up_and_turned_off() {
     let mut set = dataset(&p.team, "rows", 1, "2026-03-01T00:00:00Z");
     set.insert(&p.db).unwrap();
     let mut run = run_on(&p.team, &set.id, 1);
+    run.architecture = "table-boost".into();
     run.run_on.clone_from(&id);
     run.insert(&p.db).unwrap();
     assert!(wanted(0));
@@ -526,6 +537,25 @@ fn renting_a_gpu_is_set_up_and_turned_off() {
     assert_eq!(page["worker"]["waiting"], 1);
     run.delete(&p.db).unwrap();
     assert!(!wanted(0));
+
+    // Only what learns on a GPU can be placed there.
+    let whole = serve(alone(url.clone(), &console.data));
+    let queue = |kind: &str| {
+        let body = serde_json::json!({
+            "name": "Placed", "architecture": kind, "datasetId": set.id, "workerId": id,
+        });
+        let method = "TrainingService/CreateJob";
+        ask(whole.addr, &p.owner, method, &body.to_string())
+    };
+    let (status, body) = queue("table-forest");
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["message"], "A rented GPU only teaches what learns on one: boosted trees and fine-tunes of language models. Pick Automatic or another worker under Train on.");
+    let (status, body) = queue("table-boost");
+    assert_eq!(status, 200, "{body}");
+    let queued = body["job"]["id"].as_str().unwrap();
+    assert_eq!(run_row(&p.db, queued).run_on, id);
+    run_row(&p.db, queued).delete(&p.db).unwrap();
+    drop(whole);
 
     // Nothing runs, so stopping asks no provider.
     answered(a, &p.owner, "WorkerService/StopCloudGpu", "{}");
@@ -541,6 +571,83 @@ fn renting_a_gpu_is_set_up_and_turned_off() {
     for w in more {
         w.delete(&p.db).unwrap();
     }
+}
+
+#[test]
+fn a_gpu_is_rented_only_for_what_learns_on_one() {
+    let Some(url) = database() else { return };
+    let _one_at_a_time = serial();
+    let p = People::new(&url);
+    let _kept = Kept::new(&p.db, "training");
+    // Nothing else teaches here: no worker is connected.
+    let machines = mimir_server::workers::Shared::new(Options {
+        train_here: false,
+        ..Options::default()
+    });
+    let gpu = id();
+    let wanted = |slot: usize| {
+        kinetio::block_on(async {
+            let workers = workers_on(&url, &machines, std::path::Path::new("/nonexistent"));
+            workers.gpu_wanted(slot, &gpu).await.unwrap()
+        })
+    };
+    let mut set = dataset(&p.team, "rows", 1, "2026-03-01T00:00:00Z");
+    set.insert(&p.db).unwrap();
+    let mut large = p.model("Large", "language-model");
+    large.size_bytes = 2 << 30;
+    large.update(&p.db).unwrap();
+    let mut tuned = p.model("Tuned", "language-model");
+    tuned.base_model_id.clone_from(&large.id);
+    tuned.update(&p.db).unwrap();
+    let small = p.model("Small", "language-model");
+
+    // Whether machine 1 is wanted by a run placed on it, and the run after.
+    // Runs placed nowhere, such as another test's, ask for machine 0 alone.
+    let placed = |kind: &str, base: &str| {
+        let mut run = run_on(&p.team, &set.id, 1);
+        run.architecture = kind.to_owned();
+        run.run_on.clone_from(&gpu);
+        run.base_model_id = base.to_owned();
+        run.note = "Learned from 5 new rows.".to_owned();
+        run.insert(&p.db).unwrap();
+        let wanted = wanted(1);
+        let run = run_row(&p.db, &run.id);
+        run.delete(&p.db).unwrap();
+        (wanted, run)
+    };
+    for (kind, base) in [("table-boost", ""), ("language-model", small.id.as_str())] {
+        let (wanted, run) = placed(kind, base);
+        assert!(wanted, "{kind}");
+        assert_eq!(run.run_on, gpu, "{kind}");
+        assert_eq!(run.note, "Learned from 5 new rows.", "{kind}");
+    }
+    // The rest may go anywhere, and says why it waits.
+    let slow = "Learned from 5 new rows. No GPU is rented for this run, because only boosted trees and fine-tunes of language models learn on one.";
+    let heavy = "Learned from 5 new rows. No GPU is rented for this run, because the model it starts from is over 1 GB";
+    for (kind, base, why) in [
+        ("table-forest", "", slow),
+        ("photo-cnn", "", slow),
+        ("language-model", "", slow),
+        ("language-model", large.id.as_str(), heavy),
+        ("language-model", tuned.id.as_str(), heavy),
+    ] {
+        let (wanted, run) = placed(kind, base);
+        assert!(!wanted, "{kind}");
+        assert_eq!(run.run_on, "", "{kind}");
+        assert!(run.note.starts_with(why), "{kind}: {}", run.note);
+    }
+
+    // So does one placed nowhere, which has a machine when it learns there.
+    let mut run = run_on(&p.team, &set.id, 1);
+    run.insert(&p.db).unwrap();
+    wanted(0);
+    let told = run_row(&p.db, &run.id);
+    assert!(told.note.starts_with("No GPU is rented for this run"));
+    run.architecture = "table-boost".to_owned();
+    run.update(&p.db).unwrap();
+    assert!(wanted(0));
+    assert_eq!(run_row(&p.db, &run.id).note, "");
+    run.delete(&p.db).unwrap();
 }
 
 #[test]

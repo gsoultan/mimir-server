@@ -93,8 +93,8 @@ struct Rows {
 impl Rows {
     fn read(b: &[u8], like: &Dataset) -> Result<Rows> {
         let (raw, known) = tidy(b, like);
-        let (clean, fixes) = cleanup::apply(&raw, &like.fixes);
-        let table = table::parse_table(&clean, &like.target, &hints(&like.columns), &known);
+        let (clean, fixes) = cleanup::apply(&raw, &like.fixes).map_err(Error::Table)?;
+        let table = table::read_table(&clean, &like.target, &hints(&like.columns), &known);
         Ok(Rows {
             found: table.map_err(Error::Table)?.describe(),
             raw,

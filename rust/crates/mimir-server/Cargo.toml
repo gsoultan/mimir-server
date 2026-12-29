@@ -58,6 +58,8 @@ serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 serde = { version = "1", features = ["derive"] }
 # Query plans and tips are read with patterns.
 regex = "1"
+# Searching a form for its fields.
+memchr = "2"
 # Saved connections reach outside databases through dbio's drivers.
 dbio-postgres = { version = "0.2.0", features = ["kinetio", "tls"] }
 dbio-mysql = { version = "0.2.0", features = ["kinetio", "tls"] }

@@ -24,6 +24,7 @@ use crate::accounts::store::new_id;
 use crate::auth::{failed_precondition, internal, Principal, DATABASE_QUERY};
 use crate::background::Queue;
 use crate::benchmarks::store::now;
+use crate::connections::fetch::Most;
 use crate::datasets::archs::TABLE;
 use crate::datasets::fixes::write_file_atomic;
 use crate::datasets::reads::bad_bucket;
@@ -31,10 +32,7 @@ use crate::datasets::service::Datasets;
 use crate::datasets::{store as datasets, tidy};
 use crate::rows::Held;
 use crate::solutions::sources::MAX_CSV_BYTES;
-use crate::{csv, files, storage};
-
-/// The most rows a query gives.
-const MAX_ROWS: usize = 1_000_000;
+use crate::{files, storage};
 
 /// The longest name a scoring is given on its own.
 const LONGEST_NAME: usize = 100;
@@ -196,10 +194,8 @@ impl Queued {
         query: String,
     ) -> Result<Found> {
         may_connect(p, "Only admins can connect a database.")?;
-        let got = self.sets.fetch(&conn, &query, MAX_ROWS).await?;
-        let csv = move || csv::write_all(&got.columns, &got.rows).into_bytes();
         Ok(Found {
-            csv: files::aside(csv).await,
+            csv: self.sets.fetch_csv(&conn, &query, Most::all_text()).await?,
             source: format!("{} query", conn.driver),
             dsn: conn.dsn.trim().to_owned(),
             driver: conn.driver,

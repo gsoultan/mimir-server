@@ -87,3 +87,9 @@ opt-level = 1
 
 [profile.dev.package.mimir-teach]
 opt-level = 1
+
+# Fixes that wait for dbio's next release: a name is looked up beside the
+# core, and a connection the database has closed is noticed before it is used
+# again (github.com/gsoultan/dbio/pull/41).
+[patch.crates-io]
+dbio-core = { git = "https://github.com/gsoultan/dbio", rev = "6c168387c3c2cfb6b79f8180f6bfd133987495cf" }

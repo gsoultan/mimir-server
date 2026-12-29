@@ -34,6 +34,9 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      # Calls under way get 15 seconds to finish, then runs 30 to say how
+      # far they are.
+      terminationGracePeriodSeconds: 60
       containers:
         - name: console
           image: {{ include "mimir.image" . }}

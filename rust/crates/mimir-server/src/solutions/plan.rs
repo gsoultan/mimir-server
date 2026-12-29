@@ -14,7 +14,7 @@
 //! gives the same answer since planning is the same each time.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -376,9 +376,15 @@ pub fn unique(columns: &[String], name: &str) -> String {
     if !columns.iter().any(|c| c == name) {
         return name.to_owned();
     }
+    // Gone through once, for a lookup may bring a column a thousand times.
+    let taken: HashSet<&str> = columns
+        .iter()
+        .filter_map(|c| c.strip_prefix(name)?.strip_prefix('_'))
+        .collect();
     (2..)
+        .map(|i: usize| i.to_string())
+        .find(|i| !taken.contains(i.as_str()))
         .map(|i| format!("{name}_{i}"))
-        .find(|n| !columns.iter().any(|c| c == n))
         .unwrap_or_default()
 }
 
@@ -557,7 +563,7 @@ impl Source {
                     l.list
                 )));
             };
-            let lookup = Lookup::new(l, &known, list).map_err(|e| fail(e + "."))?;
+            let lookup = Lookup::new(l, &known, header.len(), list).map_err(|e| fail(e + "."))?;
             for n in &lookup.names {
                 let n = unique(&known, n);
                 known.push(n);
@@ -968,6 +974,27 @@ mod tests {
 
     fn cols(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_name_that_is_there_gets_the_first_number_that_is_free() {
+        let there = cols(&["a", "a_2", "a_04", "a_3_2", "a_5", "a_", "b", "bb"]);
+        for (name, wanted) in [
+            ("c", "c"),
+            ("a", "a_3"),
+            ("b", "b_2"),
+            ("a_2", "a_2_2"),
+            ("a_3", "a_3"),
+            ("a_", "a__2"),
+        ] {
+            assert_eq!(unique(&there, name), wanted);
+        }
+        // For the next of one name, each of the others is gone through once.
+        let mut known = Vec::new();
+        for _ in 0..2000 {
+            known.push(unique(&known, "a"));
+        }
+        assert_eq!(known.last().unwrap(), "a_2000");
     }
 
     fn model(id: &str, arch: &str, features: &[&str], labels: &[&str]) -> Option<Rc<Shelved>> {

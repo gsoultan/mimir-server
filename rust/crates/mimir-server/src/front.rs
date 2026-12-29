@@ -15,13 +15,17 @@ use std::sync::Arc;
 use kinetio_http::stream::{BodyReader, ResponseWriter};
 use kinetio_http::{HeaderList, Method, Request, Response, Service, StatusCode};
 
+use crate::arrival::Arrivals;
+use crate::auth::Guard;
+use crate::downloads::upload::passed_over;
+use crate::keeping;
 use crate::pages::Pages;
 use crate::proxies::Proxies;
-use crate::refusal::{self, Refusal, Speaks};
+use crate::refusal;
 use crate::seen::Changes;
 use crate::sso::redirects::is_callback;
 use crate::ui::Ui;
-use crate::uploads;
+use crate::uploads::Gate;
 
 /// The session cookies, over HTTP and over HTTPS.
 const SESSION_COOKIE: &str = "mimir_session";
@@ -89,8 +93,8 @@ pub struct Front<L> {
     ui: Ui,
     pages: Pages,
     proxies: Rc<Proxies>,
-    /// How many uploads are read here at once, when capped.
-    uploads: Option<Arc<uploads::Gate>>,
+    /// Takes in what the calls are sent.
+    arrivals: Arrivals,
     /// Told of every call that may change who may do what.
     changes: Arc<Changes>,
     /// Set for a server that isn't set up yet; true once setup is done and
@@ -107,7 +111,10 @@ impl<L: Service> Front<L> {
             ui,
             pages: Pages::new(),
             proxies,
-            uploads: None,
+            arrivals: Arrivals {
+                gate: Gate::new(0),
+                guard: None,
+            },
             changes: Arc::default(),
             not_yet: None,
         }
@@ -155,8 +162,14 @@ impl<L: Service> Front<L> {
     }
 
     /// Cap the uploads read at once with `gate`, which every core shares.
-    pub fn uploads(mut self, gate: Arc<uploads::Gate>) -> Front<L> {
-        self.uploads = Some(gate);
+    pub fn uploads(mut self, gate: Arc<Gate>) -> Front<L> {
+        self.arrivals.gate = gate;
+        self
+    }
+
+    /// Take in large bodies only from those `guard` lets make the call.
+    pub fn guarded(mut self, guard: Guard) -> Front<L> {
+        self.arrivals.guard = Some(guard);
         self
     }
 
@@ -258,56 +271,65 @@ impl<L: Service> Service for Front<L> {
     }
 
     fn is_stream(&self, req: &Request<'_>) -> bool {
+        // What reads no body doesn't wait for one either: that of a gRPC
+        // stream only ends once its caller has been answered.
+        let sends = !matches!(req.method(), Method::Get | Method::Head);
         if self.too_early(req.path()).is_some() {
-            return false;
+            return sends;
         }
         match self.route(req) {
             Route::Local => self.local.is_stream(req),
-            Route::Ui | Route::Nothing => false,
+            Route::Ui | Route::Nothing => sends,
             Route::Page => true,
         }
     }
 
     async fn call_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
-        let route = self.route(&req);
-        let _change = self.changes.begin(req.path());
-        // Held until the call is answered. A cross-site request is
-        // refused before it waits its turn.
-        let _slot = match (&self.uploads, route) {
-            (Some(gate), Route::Local) if carries_large_file(&req) && !self.cross_site(&req) => {
-                match gate.admit(req.path()) {
-                    Ok(slot) => Some(slot),
-                    Err(why) => return self.refuse_upload(&req, why, response).await,
-                }
-            }
-            _ => None,
-        };
-        match route {
+        let early = self.too_early(req.path()).is_some();
+        match self.route(&req) {
             // Boxed, as is all that is rare and large here: a call makes room
             // for the largest of what it may do, and is moved whole.
-            Route::Page => Box::pin(self.page(&req, response)).await,
-            Route::Local => self.local_stream(req, body, response).await,
-            _ => response.respond(StatusCode::NOT_FOUND, HeaderList::new()),
+            Route::Page if !early => Box::pin(self.page(&req, response)).await,
+            Route::Local if !early => self.local_stream(req, body, response).await,
+            _ => Box::pin(self.unread(req, body, response)).await,
         }
     }
 }
 
 impl<L: Service> Front<L> {
-    /// Turns an upload away.
-    async fn refuse_upload(&self, req: &Request<'_>, why: &Refusal, response: ResponseWriter) {
-        let answer = self.harden(req, why.answer(Speaks::of(req)));
-        refusal::send(answer, response).await;
+    /// A streamed call: the API's (gRPC, gRPC-Web and Connect), and those
+    /// beside it.
+    async fn local_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
+        let Some(response) = self.admit(&req, response).await else {
+            return;
+        };
+        let (here, rest) = self.arrivals.take_in(&req, body).await;
+        match here {
+            // The slot is held until the call is answered.
+            Ok((body, _slot)) => {
+                // Not before all of it is here: callers aren't remembered
+                // while who may do what may be changing.
+                let _change = self.changes.begin(req.path());
+                keeping::until_sent(self.local.call_stream(req, body, response)).await;
+            }
+            Err(answer) => Box::pin(refusal::send(*answer, response)).await,
+        }
+        if let Some(mut rest) = rest {
+            Box::pin(passed_over(&mut rest)).await;
+        }
     }
 
-    /// A streamed call (gRPC, gRPC-Web and Connect).
-    async fn local_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
-        if let Some(response) = self.admit(&req, response).await {
-            self.local.call_stream(req, body, response).await;
-        }
+    /// A request whose body nobody reads: it is answered at once, and what
+    /// comes of the body is thrown away.
+    async fn unread(&self, req: Request<'_>, mut body: BodyReader, response: ResponseWriter) {
+        let answer = self.call(req).await;
+        refusal::send(answer, response).await;
+        passed_over(&mut body).await;
     }
 
     /// One of the [`Pages`].
     async fn page(&self, req: &Request<'_>, response: ResponseWriter) {
+        let _change = self.changes.begin(req.path());
         if let Some(response) = self.admit(req, response).await {
             self.pages.serve(req, response).await;
         }
@@ -347,18 +369,6 @@ fn needs_setup(path: &str) -> bool {
             path,
             "/readyz" | "/metrics" | "/api/backup" | "/api/uploads"
         )
-}
-
-/// The length a request says its body has, if it says.
-fn content_length(req: &Request<'_>) -> Option<u64> {
-    req.header("content-length")?.trim().parse().ok()
-}
-
-/// Whether the request carries a whole file and doesn't say it is small:
-/// what the upload gate counts.
-fn carries_large_file(req: &Request<'_>) -> bool {
-    uploads::carries_file(req.path())
-        && !content_length(req).is_some_and(|n| n <= uploads::SMALL_UPLOAD)
 }
 
 /// Whether `req` carries the cookie `name` with a value.

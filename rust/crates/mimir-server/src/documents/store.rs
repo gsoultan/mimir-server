@@ -5,7 +5,8 @@
 // at the root of this repository.
 
 //! Collections, their documents and passages. The files are in `<data>/documents/<collection>/<document>`, and a
-//! photo's thumbnail beside it as `<document>.jpg`.
+//! photo's thumbnail beside it as `<document>.jpg`. While one is read, a note
+//! of how often that was tried is there too ([`super::tries`]).
 
 use std::path::{Path, PathBuf};
 
@@ -17,6 +18,7 @@ use stormbreaker::driver::postgres::{AsyncPgDb, AsyncPgTx};
 use stormbreaker::prelude::*;
 
 use super::index::{Index, Maker};
+use super::tries;
 use crate::accounts::store::new_id;
 use crate::auth::internal;
 use crate::benchmarks::store::make_dir;
@@ -239,11 +241,14 @@ pub async fn delete_document(
     if n == 0 {
         return Ok(false);
     }
-    let thumbnail = thumbnail_path(data, &d.collection_id, &d.id);
-    let file = document_path(data, &d.collection_id, &d.id);
+    let files = [
+        thumbnail_path(data, &d.collection_id, &d.id),
+        tries::path(data, &d.collection_id, &d.id),
+        document_path(data, &d.collection_id, &d.id),
+    ];
     let gone = move || {
-        missing_is_fine(std::fs::remove_file(thumbnail))?;
-        missing_is_fine(std::fs::remove_file(file))
+        let mut files = files.iter();
+        files.try_for_each(|f| missing_is_fine(std::fs::remove_file(f)))
     };
     aside(gone)
         .await
@@ -251,7 +256,8 @@ pub async fn delete_document(
     Ok(true)
 }
 
-fn missing_is_fine(done: std::io::Result<()>) -> std::io::Result<()> {
+/// A file that isn't there is as good as deleted.
+pub(super) fn missing_is_fine(done: std::io::Result<()>) -> std::io::Result<()> {
     match done {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         done => done,
@@ -394,6 +400,16 @@ pub async fn count_passages(db: &AsyncPgDb, collection: &str) -> Result<u64, Err
         .await
         .map_err(db_err("count passages"))?;
     Ok(u64::try_from(n).unwrap_or(0))
+}
+
+/// The documents that read as being read: at most one for each server.
+pub async fn running_documents(db: &AsyncPgDb) -> Result<Vec<tables::Document>, Error> {
+    tables::Document::query()
+        .filter(tables::Document::STATUS.eq(RUNNING))
+        .limit(1000)
+        .all_async(db)
+        .await
+        .map_err(db_err("running documents"))
 }
 
 /// Queues again documents that read as being read: those with these ids, or

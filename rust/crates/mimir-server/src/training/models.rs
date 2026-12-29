@@ -5,7 +5,8 @@
 // at the root of this repository.
 
 //! The models runs start from and make: the rows of `models` and their
-//! versions, and their files in the data folder.
+//! versions, and their files in the data folder. A run waits for a database
+//! that is away ([`Side::insist`]) rather than lose what it learned.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -21,8 +22,9 @@ use serde_json::{json, Value};
 use super::datasets::from_api;
 use super::rows::read;
 use super::side::{Side, SOON};
-use super::taught::add_version;
+use super::taught::{add_version, made_by};
 use super::wire::sized;
+use crate::accounts::store::new_id;
 use crate::datasets::fixes::columns;
 use crate::datasets::schema::Column;
 use crate::models::keep::{self, Chat, NewModel};
@@ -125,11 +127,13 @@ pub fn question_of(q: tables::TestQuestion) -> Question {
 
 impl Models for StoredModels {
     fn model(&self, id: &str) -> Result<Model> {
-        let id = id.to_owned();
-        self.side.ask(SOON, async move |desk| {
-            let found = store::model(&desk.db().await?, &id).await;
-            let found = found.map_err(from_api)?;
-            found.map(model_of).ok_or(Error::NotFound)
+        self.side.insist(|| {
+            let id = id.to_owned();
+            self.side.ask(SOON, async move |desk| {
+                let found = store::model(&desk.db().await?, &id).await;
+                let found = found.map_err(from_api)?;
+                found.map(model_of).ok_or(Error::NotFound)
+            })
         })
     }
 
@@ -143,12 +147,21 @@ impl Models for StoredModels {
     }
 
     fn create(&self, m: &Model, weights: &[u8]) -> Result<String> {
-        let (new, w) = (taught(m), spilled(&self.data, weights)?);
-        self.side.ask(STORE, async move |desk| {
-            let made = keep::create(&desk.db().await?, desk.data(), new, w).await;
-            let made = made.map_err(from_api)?;
-            desk.core.shared.changes.bump();
-            Ok(made.id)
+        let ids = keep::new_ids();
+        self.side.insist(|| {
+            let ids = ids.clone();
+            let (new, w) = (taught(m), spilled(&self.data, weights)?);
+            self.side.ask(STORE, async move |desk| {
+                let db = desk.db().await?;
+                let before = made_by(&db, &new.job_id, None).await.map_err(from_api)?;
+                if let Some(v) = before {
+                    return Ok(v.model_id);
+                }
+                let made = keep::create_as(ids, &db, desk.data(), new, w).await;
+                let made = made.map_err(from_api)?;
+                desk.core.shared.changes.bump();
+                Ok(made.id)
+            })
         })
     }
 
@@ -160,39 +173,47 @@ impl Models for StoredModels {
         live: bool,
         note: &str,
     ) -> Result<Version> {
-        let (id, note) = (id.to_owned(), note.to_owned());
-        let made = (taught(m), spilled(&self.data, weights)?);
-        self.side.ask(STORE, async move |desk| {
-            let db = desk.db().await?;
-            let made = add_version(&db, desk.data(), &id, made, live, note).await;
-            let made = made.map_err(from_api)?.ok_or(Error::NotFound)?;
-            desk.core.shared.changes.bump();
-            Ok(Version {
-                id: made.id,
-                number: made.number.into(),
+        let as_id = new_id();
+        self.side.insist(|| {
+            let (id, as_id, note) = (id.to_owned(), as_id.clone(), note.to_owned());
+            let made = (taught(m), spilled(&self.data, weights)?);
+            self.side.ask(STORE, async move |desk| {
+                let db = desk.db().await?;
+                let ids = (id.as_str(), as_id);
+                let made = add_version(&db, desk.data(), ids, made, live, note).await;
+                let made = made.map_err(from_api)?.ok_or(Error::NotFound)?;
+                desk.core.shared.changes.bump();
+                Ok(Version {
+                    id: made.id,
+                    number: made.number.into(),
+                })
             })
         })
     }
 
     fn start_trial(&self, id: &str, version: &str, share: i32) -> Result<()> {
-        let (id, version) = (id.to_owned(), version.to_owned());
-        self.side.ask(SOON, async move |desk| {
-            let db = desk.db().await?;
-            let v = store::version(&db, &id, &version).await;
-            let v = v.map_err(from_api)?.ok_or(Error::NotFound)?;
-            let started = store::start_trial(&db, desk.data(), &id, &v, share, false).await;
-            started.map_err(from_api)?.ok_or(Error::NotFound)?;
-            desk.core.shared.changes.bump();
-            Ok(())
+        self.side.insist(|| {
+            let (id, version) = (id.to_owned(), version.to_owned());
+            self.side.ask(SOON, async move |desk| {
+                let db = desk.db().await?;
+                let v = store::version(&db, &id, &version).await;
+                let v = v.map_err(from_api)?.ok_or(Error::NotFound)?;
+                let started = store::start_trial(&db, desk.data(), &id, &v, share, false).await;
+                started.map_err(from_api)?.ok_or(Error::NotFound)?;
+                desk.core.shared.changes.bump();
+                Ok(())
+            })
         })
     }
 
     fn questions(&self, id: &str) -> Result<Vec<Question>> {
-        let id = id.to_owned();
-        self.side.ask(SOON, async move |desk| {
-            let kept = store::test_questions(&desk.db().await?, &id).await;
-            let kept = kept.map_err(from_api)?;
-            Ok(kept.into_iter().map(question_of).collect())
+        self.side.insist(|| {
+            let id = id.to_owned();
+            self.side.ask(SOON, async move |desk| {
+                let kept = store::test_questions(&desk.db().await?, &id).await;
+                let kept = kept.map_err(from_api)?;
+                Ok(kept.into_iter().map(question_of).collect())
+            })
         })
     }
 }

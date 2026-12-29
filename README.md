@@ -69,9 +69,20 @@ echo "$OWNER_PASSWORD" | ./bin/mimir-server setup -data ./data \
 the file altogether. The server keeps its accounts, models, runs and
 settings in PostgreSQL. On start it brings the schema up to date by itself
 (only the first start or an upgrade changes anything), so the role needs
-`CREATE` on the database. Pool options such as `pool_max_conns=32` may go
-in the URL; the default is at most 16 connections. Model weights and
-uploaded examples stay as files in the `-data` folder.
+`CREATE` on the database. Model weights and uploaded examples stay as files
+in the `-data` folder.
+
+The server answers calls over at most 16 connections to its database, which
+its CPU cores share; `pool_max_conns=32` in the URL makes that 32. Each core
+has at least 2, and each of the six threads that work in the background
+keeps up to 2 more. On 2 cores that makes at most 28 connections by default
+and 44 with `pool_max_conns=32`. One more is open while old history is
+trimmed, once an hour, and one while a backup is made. A log database can
+get as many again, by the options in its own URL.
+
+When the database is silent for 2 minutes after it was asked something, the
+server gives that connection up and opens another; `pool_io_timeout=5m` in
+the URL waits longer.
 
 With a **log database** the audit log is written, read and trimmed there,
 apart from the records it describes; events from before it was set stay in
@@ -176,8 +187,8 @@ A file can be up to 64 MB and 100,000 examples; each example counts up to
 its first 512 tokens. A run defaults to 3 passes of 4 examples a step at
 a learning rate of 2e-4, rank 8 pairs scaled by 16/8, and keeps a tenth
 of the examples aside to score on: its score is how many tokens of those
-it writes as they go on. A run resumes from its last pass when it is
-stopped.
+it writes as they go on. A run that is stopped goes on from its last pass
+when the same machine takes it again.
 
 The fine-tune is a model of its own, with the base model's chat settings,
 that answers in **Try a model**, `PredictService` and the OpenAI API like
@@ -213,10 +224,11 @@ signature: convert those to .mim with mim-import and sign that.
 
 Uploads are limited to 256 MB by default, which fits ONNX models and small
 language models. Start the console with `-max-model-mb 2048`, say, to take
-bigger GGUF files. The console sends a file straight from disk and the
-server writes it to disk as it arrives, then converts it from there, so
-adding a model of any size takes about 65 MB of memory besides the file
-pages the system caches; a 1.1 GB GGUF takes about 12 seconds.
+bigger GGUF files, on a machine that has more memory than that. The console
+sends a file straight from disk and the server writes it to disk as it
+arrives, then converts it, one file at a time. That takes about as much
+memory as the file is big, and for a compressed ZIP what its weights unpack
+to as well; a 1.1 GB GGUF takes about 12 seconds.
 
 From an app or a script, send a large file the same way: post it as the
 body of `/api/uploads`, then name the `upload` it answers with in
@@ -622,8 +634,9 @@ or link that reads a whole large table (as a `CREATE INDEX` to copy for
 whoever runs the database; mimir never changes it), naming columns
 instead of `*`, leaving out rows with no answer, and reading only recent
 rows when it keeps learning. **Try the query** shows the columns to pick
-the answer from. The query runs in a read-only transaction, returns up to
-a million rows, and can't point at the server's own database.
+the answer from. The query runs in a read-only transaction, may take 5
+minutes, returns up to a million rows, and can't point at the server's own
+database.
 
 Examples from a query can **keep learning** every hour, day or week. When
 a pass is due the server runs the query again, then teaches the same
@@ -657,7 +670,9 @@ month's customers, every open order. Pick a model that reads a row of a
 table and where the rows are: a CSV file (up to 64 MB; it needs no answer
 column), a table of examples, or, for admins, a database query or a
 .csv file or folder in S3-compatible storage, read the same way as for
-training. The rows are checked as the scoring is made: at least one of
+training. A query may give a million rows and, as CSV, a sixteenth of the
+server's memory: 64 MB on a small server, a gigabyte at most. The rows are
+checked as the scoring is made: at least one of
 their columns has to be one the model reads, and other columns come along
 untouched, so an id column lets you match the answers up.
 
@@ -1020,7 +1035,8 @@ refuses the run.
 ## Use it from your app
 
 Every method works over Connect (HTTP/JSON), gRPC and gRPC-Web. The API is
-in `proto/mimir/v1/model.proto`.
+in `proto/mimir/v1/model.proto`. Send requests uncompressed; one that is
+compressed is refused.
 
 From Go, [mimir-server-sdk](https://github.com/gsoultan/mimir-server-sdk)
 wraps it: models, predictions, streamed chats, training runs, webhooks,
@@ -1033,7 +1049,9 @@ curl localhost:8080/mimir.v1.PredictService/Predict \
   -H 'Content-Type: application/json' \
   -d '{"modelId": "<id>", "input": {"values": [/* 784 numbers from 0 to 1 */]}}'
 
-grpcurl -plaintext -H 'Authorization: Bearer mimir_...' \
+# In a checkout of this repository, whose .proto files say what to send.
+grpcurl -plaintext -import-path proto -proto mimir/v1/model.proto \
+  -H 'Authorization: Bearer mimir_...' \
   -d '{"model_id": "<id>", "input": {"values": [...]}}' \
   localhost:8080 mimir.v1.PredictService/Predict
 
@@ -1224,9 +1242,10 @@ anything public.
 
 - `GET /healthz` answers 200 while the process serves HTTP (a liveness
   probe; it checks nothing else).
-- `GET /readyz` answers 200 when the database answers a ping within two
-  seconds, 503 otherwise (a readiness probe). `grpc.health.v1.Health`
-  reports the same, for the whole server and for each service.
+- `GET /readyz` answers 200 when the database, and the log database when
+  there is one, answer a ping within two seconds, 503 otherwise (a readiness
+  probe). `grpc.health.v1.Health` reports the same, for the whole server and
+  for each service.
 - `GET /metrics` serves Prometheus metrics: `mimir_http_requests_total`,
   `mimir_http_errors_total` (5xx) and `mimir_http_request_duration_seconds`
   by method and route; `mimir_rpc_requests_total`, `mimir_rpc_errors_total`
@@ -1366,10 +1385,11 @@ mimir-server -role=worker -tasks serve -server https://mimir.example.com -token 
 
 No GPU of your own? Under **Settings → Workers**, **Rent a GPU for
 training** has the console start a GPU on Modal, AWS EC2, Google Cloud,
-RunPod, Lambda Cloud or Vast.ai when a training run waits, and remove it
-a few minutes after the last one; you pay only while it runs. Each
-provider also offers machines with 4 or 8 GPUs, which train a run on all
-of them at once (see below). See
+RunPod, Lambda Cloud or Vast.ai when a training run waits that learns on
+one, and remove it a few minutes after the last one; you pay only while
+it runs. Boosted trees and fine-tunes of language models learn on a GPU;
+the other types learn on the processor for now, so none is rented for
+them. See
 [Training on a rented GPU](docs/deploy.md#training-on-a-rented-gpu).
 
 You can also decide this from the console, with no flag on the machine.
@@ -1455,12 +1475,19 @@ an NVIDIA card on Linux, with its driver and the CUDA 12 runtime compiler
 with ROCm, or the GPU of a Mac. The log says at start which one it uses,
 or why one that is there can't be used. `-gpus -1` keeps to the processor.
 
-Language models and their fine-tunes, models that read text, sounds and
-photos with words, boosted trees, nearest neighbours and the networks for
-tables run on the GPU. Networks for photos and the other kinds run on the
-processor. A run uses one GPU, however many the machine has; to teach on
-several at once, start a worker for each (with `CUDA_VISIBLE_DEVICES`) and
-let them share a run, as above.
+These answer on the GPU: language models and their fine-tunes, models
+that search text or photos by meaning or write down speech, and models
+that come as a whole Mimir Model file. The others made here, from tables,
+photos, sounds and text, answer on the processor.
+
+These learn on it: fine-tunes of a language model, and boosted trees with
+the types built on them, when the table has more than about 16,000 rows
+to learn from and no category column. Everything else learns on the
+processor for now, networks for photos, sounds, text and tables included.
+
+A run uses one GPU, however many the machine has. To teach several runs
+at once, start a worker for each GPU (with `CUDA_VISIBLE_DEVICES`).
+Workers that share one run, as above, learn on their processors.
 
 ### Dashboards
 
@@ -1589,9 +1616,11 @@ system start`), and Docker or Podman otherwise. On Windows, run it in WSL.
 | `MIMIR_DEV_PG_PORT` | `55432` | Local port of the PostgreSQL container |
 | `MIMIR_DEV_ENGINE` | the first one running | `container`, `docker` or `podman` |
 
-Tests that need a database read `MIMIR_TEST_DATABASE_URL`, a PostgreSQL
-URL whose role may create databases; each test makes its own database and
-drops it after. Without it those tests are skipped.
+Tests that need a database use the PostgreSQL database that
+`MIMIR_TEST_DATABASE_URL` names. Make its tables once with
+`mimir-server migrate -database-url … -secret-key-file …`; its role must be
+allowed to create databases too, because some tests make one of their own
+and drop it after. Without it those tests are skipped.
 
 ```sh
 make test       # format, clippy, tests, web typecheck and unit tests

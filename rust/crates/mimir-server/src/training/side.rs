@@ -26,6 +26,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use crate::alerts::Notifier;
 use crate::app::{Core, Shared};
+use crate::background::insist::Tries;
 use crate::datasets::service::Datasets;
 use crate::workers::Workers;
 
@@ -163,6 +164,31 @@ impl Side {
         }
     }
 
+    /// Has `work` done, again and again for as long as the database is away
+    /// and the server doesn't stop, so that no run is lost for that. `work`
+    /// [asks](Side::ask) for what it needs. It may be done twice, when the
+    /// answer to the first try was lost on its way here.
+    pub fn insist<T>(&self, work: impl Fn() -> Result<T>) -> Result<T> {
+        let mut tries = Tries::default();
+        loop {
+            let done = work();
+            // Any other failure is an answer.
+            if !matches!(done, Err(Error::Other(_))) {
+                return done;
+            }
+            let next = self.ask(SOON, async move |desk| {
+                let mut tries = tries;
+                let again = async { Ok(tries.another(&desk.core.db).await) };
+                let again = desk.unless_ending(again).await?;
+                Ok(again.then_some(tries))
+            });
+            match next {
+                Ok(Some(next)) => tries = next,
+                _ => return done,
+            }
+        }
+    }
+
     /// Has `work` done without waiting for it, for as long as the thread
     /// lasts.
     pub fn leave<W>(&self, work: impl FnOnce(Rc<Desk>) -> W + Send + 'static)
@@ -192,14 +218,15 @@ impl Side {
     }
 
     /// Has the work that ends with the server end now, such as fetching
-    /// rows; what a run writes about itself still goes through.
-    pub fn stop_fetching(&self) {
+    /// rows, and nobody wait for a database that is away; what a run writes
+    /// about itself still goes through.
+    pub fn stop_waiting(&self) {
         self.ending.store(true, Ordering::Relaxed);
     }
 
     /// Ends the thread, and with it whatever it was still doing.
     pub fn end(&self) {
-        self.stop_fetching();
+        self.stop_waiting();
         let _ = self.hand_over(Order::End, SOON);
     }
 }

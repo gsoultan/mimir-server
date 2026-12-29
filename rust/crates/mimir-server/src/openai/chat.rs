@@ -25,6 +25,7 @@ use super::tools::{write_calls, write_response, Earlier, Tool, ToolUse};
 use super::{not_json, parse, send, sent, valid_id, Caller, OpenAi, Refused};
 use crate::asking::Shelved;
 use crate::documents::service::api_name;
+use crate::files;
 use crate::predict::writing::{Start, Writing};
 use crate::text::go_quote;
 
@@ -239,6 +240,16 @@ fn shape(format: Option<ResponseFormat>) -> Result<Option<(JsonShape, String)>, 
     }
 }
 
+/// The same, with a schema compiled aside: it may fill the whole request.
+async fn shape_aside(
+    format: Option<ResponseFormat>,
+) -> Result<Option<(JsonShape, String)>, Refused> {
+    match format {
+        Some(f) if f.json_schema.is_some() => files::aside(move || shape(Some(f))).await,
+        f => shape(f),
+    }
+}
+
 fn wrong_role(message: String) -> Refused {
     Refused::invalid(message)
 }
@@ -329,7 +340,7 @@ impl OpenAi {
         let said = read_messages(chat.messages.take().unwrap_or_default())?;
         let name = settings.model();
         match self.asks.language_model(&by.p, name).await {
-            Ok(m) => Self::to_model(m, &settings, stop, chat, said),
+            Ok(m) => Self::to_model(m, &settings, stop, chat, said).await,
             Err(e) if e.is(Code::NOT_FOUND) && !valid_id(name) => {
                 match self.library.collection_by_api_name(&by.p, name).await {
                     Ok(c) => self.to_collection(by, c, &settings, stop, chat, said).await,
@@ -341,7 +352,7 @@ impl OpenAi {
     }
 
     /// A chat with a language model.
-    fn to_model(
+    async fn to_model(
         m: Rc<Shelved>,
         settings: &Settings,
         stop: Vec<String>,
@@ -355,7 +366,7 @@ impl OpenAi {
             req.parallel_tool_calls,
         );
         let tools = tools.map_err(Refused::invalid)?;
-        let shape = shape(req.response_format)?;
+        let shape = shape_aside(req.response_format).await?;
         if shape.is_some() && tools.is_some() {
             return Err(Refused::invalid("Use tools or a JSON response_format, not both: an answer that calls a tool isn't the JSON asked for."));
         }
@@ -468,6 +479,10 @@ impl OpenAi {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::future::{poll_fn, Future};
+    use std::pin::pin;
+    use std::task::Poll;
+
     use super::*;
 
     fn said(json: &str) -> Result<Vec<Said>, Refused> {
@@ -526,6 +541,22 @@ mod tests {
             let e = of(json).err().unwrap();
             assert!(e.message.contains(why), "{}", e.message);
         }
+    }
+
+    #[test]
+    fn a_schema_leaves_the_core_while_it_is_compiled() {
+        let none = r#"{"type":[]},"#.repeat(40_000);
+        let schema = format!(
+            r#"{{"type":"object","properties":{{"a":{{"anyOf":[{none}{{"type":"null"}}]}}}}}}"#
+        );
+        let sent = format!(r#"{{"type":"json_schema","json_schema":{{"schema":{schema}}}}}"#);
+        let format = serde_json::from_str(&sent).unwrap();
+        kinetio::block_on(async {
+            let mut made = pin!(shape_aside(Some(format)));
+            let first = poll_fn(|cx| Poll::Ready(made.as_mut().poll(cx).is_ready()));
+            assert!(!first.await, "the core compiled it");
+            assert!(made.await.unwrap().is_some());
+        });
     }
 
     #[test]

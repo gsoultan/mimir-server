@@ -7,6 +7,7 @@
 //! A table of examples: with package leak, which tells a number column that
 //! gives the answer away.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -41,7 +42,8 @@ pub struct Profile {
     pub tells_answer: bool,
 }
 
-/// A parsed table.
+/// A table as [`read_table`] finds it. [`Table::numbers`] gives the numbers
+/// its rows become.
 #[derive(Debug, Default)]
 pub struct Table {
     pub header: Vec<String>,
@@ -52,6 +54,8 @@ pub struct Table {
     /// MAX_CLASSES of them.
     pub classes: Option<Vec<String>>,
     pub numeric: bool,
+    /// The numbers of every row end to end, as many for each as `features`,
+    /// when it was read with [`parse_table`]; else empty.
     pub x: Vec<f32>,
     pub y: Vec<i32>,
     pub v: Vec<f32>,
@@ -99,6 +103,59 @@ impl Table {
         }
     }
 
+    /// The numbers of the rows at these places among those with an answer,
+    /// lowest first, end to end. b is the CSV the table was read from.
+    ///
+    /// They take four bytes for each feature of each row asked for. A column
+    /// of text alone has a thousand features, so all the rows of a table of
+    /// a few megabytes can be gigabytes: ask for no more rows than are
+    /// needed, or than there is memory for.
+    pub fn numbers(&self, b: &[u8], rows: impl ExactSizeIterator<Item = usize>) -> Vec<f32> {
+        let many = rows.len().min(self.rows);
+        let mut x = Vec::with_capacity(many * self.features.len());
+        self.encode(b, rows, |columns, cells| {
+            schema::encode_row(&mut x, columns, cells, |_| {});
+        });
+        x
+    }
+
+    /// Gives f the numbers of each of these rows in turn, as
+    /// [`Table::numbers`] would, holding one row's at a time.
+    pub fn each_numbers(
+        &self,
+        b: &[u8],
+        rows: impl Iterator<Item = usize>,
+        mut f: impl FnMut(&[f32]),
+    ) {
+        let mut x = Vec::with_capacity(self.features.len());
+        self.encode(b, rows, |columns, cells| {
+            x.clear();
+            schema::encode_row(&mut x, columns, cells, |_| {});
+            f(&x);
+        });
+    }
+
+    /// Gives f the columns and the cells of each of these rows.
+    fn encode(
+        &self,
+        b: &[u8],
+        rows: impl Iterator<Item = usize>,
+        mut f: impl FnMut(&[Column], &[String]),
+    ) {
+        let mut rows = rows.peekable();
+        let width = self.header.len();
+        let ti = self.header.iter().position(|h| *h == self.target);
+        let (mut row, mut skipped) = (0, 0);
+        // Reading the table went through all of b, so nothing here breaks.
+        let _ = each_row(b, width, ti.unwrap_or(width), &mut skipped, |cells, _| {
+            if rows.next_if_eq(&row).is_some() {
+                f(&self.columns, cells);
+            }
+            row += 1;
+            Ok(())
+        });
+    }
+
     /// The input column that says when each row happened, and the ones a
     /// person may pick from.
     fn pick_date(&mut self, known: &[Column]) -> Option<usize> {
@@ -143,7 +200,7 @@ impl Table {
         date
     }
 
-    fn number_leaks(&mut self, nums: &[Option<Vec<f64>>], rows: &[usize]) {
+    fn number_leaks(&mut self, nums: &[Option<Vec<f32>>], rows: &[usize]) {
         let classes = self.classes.as_ref().map_or(0, Vec::len);
         let two = !self.y.is_empty() && classes == 2;
         let ys: Option<Vec<f64>> = (self.numeric && !self.v.is_empty()).then(|| {
@@ -159,17 +216,18 @@ impl Table {
             if p.tells_answer {
                 continue;
             }
+            let xs: Vec<f64> = xs.iter().map(|&x| f64::from(x)).collect();
             let mut tells = false;
             if two {
                 let is: Vec<bool> = rows
                     .iter()
                     .map(|&i| self.y.get(i).copied() == Some(1))
                     .collect();
-                tells = cut(xs, &is);
+                tells = cut(&xs, &is);
             }
             if !tells {
                 if let Some(ys) = &ys {
-                    tells = line(xs, ys);
+                    tells = line(&xs, ys);
                 }
             }
             if let Some(p) = self.profile.get_mut(j) {
@@ -181,7 +239,7 @@ impl Table {
 
 /// The rows of a CSV after its header, as ParseTable reads them: each
 /// with an answer gives its input cells and the answer; one without is
-/// skipped and counted.
+/// skipped and counted. It holds one row at a time.
 fn each_row(
     b: &[u8],
     width: usize,
@@ -192,41 +250,62 @@ fn each_row(
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;
     r.fields_per_record = 0;
-    if !matches!(r.read(), csv::Read::Record(_)) {
+    if r.read_each(|_, _| {}) != csv::Step::Record {
         return Ok(());
     }
+    // A record with more or fewer cells than the header is broken, so every
+    // row fills all of these again.
     let mut cells = vec![String::new(); width.saturating_sub(1)];
+    let mut answer = String::new();
     let mut line = 2;
     loop {
-        let rec = match r.read() {
-            csv::Read::End => return Ok(()),
-            csv::Read::Broken(e) => return Err(format!("line {line}: {e}")),
-            csv::Read::Record(rec) => rec,
-        };
+        let step = r.read_each(|i, field| {
+            let cell = match i.cmp(&ti) {
+                Ordering::Less => cells.get_mut(i),
+                Ordering::Equal => Some(&mut answer),
+                Ordering::Greater => cells.get_mut(i - 1),
+            };
+            if let Some(cell) = cell {
+                field.trim().clone_into(cell);
+            }
+        });
+        match step {
+            csv::Step::End => return Ok(()),
+            csv::Step::Broken(e) => return Err(format!("line {line}: {e}")),
+            csv::Step::Record => {}
+        }
         line += 1;
-        let answer = rec.get(ti).map(|a| a.trim()).unwrap_or("");
         if answer.is_empty() {
             *skipped += 1;
             continue;
         }
-        let mut j = 0;
-        for (i, field) in rec.iter().enumerate() {
-            if i != ti {
-                if let Some(c) = cells.get_mut(j) {
-                    field.trim().clone_into(c);
-                }
-                j += 1;
-            }
-        }
-        f(&cells, answer)?;
+        f(&cells, &answer)?;
     }
+}
+
+/// [`read_table`] with the numbers of every row, for a table known to be
+/// small: they can take many times the memory of the file (see
+/// [`Table::numbers`]).
+pub fn parse_table(
+    b: &[u8],
+    target: &str,
+    hints: &HashMap<String, String>,
+    known: &[Column],
+) -> Result<Table, String> {
+    let mut t = read_table(b, target, hints, known)?;
+    t.x = t.numbers(b, 0..t.rows);
+    Ok(t)
 }
 
 /// A CSV with a header row, `target` naming the answer column (the last when
 /// empty), `hints` giving a column's kind, `known` the columns as tidy or an
 /// earlier read found them. The error is what follows Go's "training: bad
 /// table: ".
-pub fn parse_table(
+///
+/// It makes no row's numbers. What it takes beside the file is some different
+/// cells of each column, [`MAX_DISTINCT`] or so of at most [`MAX_FEATURES`],
+/// their numbers in up to [`LEAK_ROWS`] rows, and the answer of every row.
+pub fn read_table(
     b: &[u8],
     target: &str,
     hints: &HashMap<String, String>,
@@ -234,8 +313,7 @@ pub fn parse_table(
 ) -> Result<Table, String> {
     let mut r = csv::Reader::new(b);
     r.trim_leading_space = true;
-    r.fields_per_record = 0;
-    let header: Vec<String> = match r.read() {
+    let header: Vec<String> = match r.read_most(MAX_FEATURES + 2) {
         csv::Read::Record(h) => h
             .iter()
             .map(|h| h.strip_prefix('\u{feff}').unwrap_or(h).trim().to_owned())
@@ -351,6 +429,7 @@ pub fn parse_table(
             Ok(())
         });
     });
+    drop(detect);
     if !reads.is_empty() {
         for (j, c) in t.columns.iter_mut().enumerate() {
             let k = reads.get(c.name.as_str());
@@ -414,11 +493,10 @@ pub fn parse_table(
         t.classes = Some(classes);
     }
 
-    // Second pass: the numbers of every row, and how full each column is.
+    // Second pass: how full each column is, and what its numbers say.
     let ncols = t.columns.len();
     t.profile = vec![Profile::default(); ncols];
     let mut words = vec![0usize; ncols];
-    t.x = Vec::with_capacity(t.rows * t.features.len());
     let has_y = !t.y.is_empty();
     let mut distinct: Vec<Option<HashMap<String, i32>>> = Vec::with_capacity(ncols);
     for (j, c) in t.columns.iter().enumerate() {
@@ -431,20 +509,17 @@ pub fn parse_table(
     }
     let date = t.pick_date(known);
     let stride = 1.max(t.rows.div_ceil(LEAK_ROWS));
-    let mut nums: Vec<Option<Vec<f64>>> = Vec::with_capacity(ncols);
-    let mut offset = vec![0usize; ncols];
-    for j in 0..ncols {
-        if j > 0 {
-            offset[j] = offset[j - 1] + t.columns[j - 1].features().len();
-        }
-        let c = &t.columns[j];
-        nums.push(
-            (c.kind == schema::NUMBER && (has_y || t.numeric))
-                .then(|| Vec::with_capacity(t.rows.min(LEAK_ROWS))),
-        );
-    }
-    let mut leak_rows = Vec::new();
-    let mut unread = vec![false; ncols];
+    let kept = t.rows.div_ceil(stride);
+    let mut nums: Vec<Option<Vec<f32>>> = t
+        .columns
+        .iter()
+        .map(|c| {
+            let look = c.kind == schema::NUMBER && (has_y || t.numeric);
+            look.then(|| Vec::with_capacity(kept))
+        })
+        .collect();
+    let mut leak_rows = Vec::with_capacity(kept);
+    let mut one = Vec::with_capacity(2);
     let (mut dated, mut filled) = (0usize, 0usize);
     let mut row = 0usize;
     let mut skipped2 = 0;
@@ -452,7 +527,6 @@ pub fn parse_table(
         let Table {
             columns,
             profile,
-            x,
             y,
             photos: photo_cells,
             when,
@@ -503,31 +577,31 @@ pub fn parse_table(
                     Some(_) => {}
                 }
             }
-            row += 1;
             if let Some(p) = photos {
                 photo_cells.push(cells.get(p).cloned().unwrap_or_default());
             }
-            let at = x.len();
-            unread.iter_mut().for_each(|u| *u = false);
-            schema::encode_row(x, columns, cells, |j| {
-                if let Some(p) = profile.get_mut(j) {
-                    p.unreadable += 1;
+            let kept = row.is_multiple_of(stride);
+            if kept {
+                leak_rows.push(row);
+            }
+            // Only the number columns are read as numbers here, one at a time:
+            // a row of text or categories would make thousands.
+            let each = columns.iter().zip(cells).zip(profile.iter_mut());
+            for (((c, v), p), nums) in each.zip(&mut nums) {
+                if c.kind != schema::NUMBER {
+                    continue;
                 }
-                if let Some(u) = unread.get_mut(j) {
-                    *u = true;
-                }
-            });
-            if (row - 1).is_multiple_of(stride) {
-                leak_rows.push(row - 1);
-                for (j, kept) in nums.iter_mut().enumerate() {
-                    let Some(kept) = kept else { continue };
-                    let mut f = f64::from(x.get(at + offset[j]).copied().unwrap_or(0.0));
-                    if cells.get(j).is_none_or(String::is_empty) || unread[j] {
-                        f = f64::NAN;
-                    }
-                    kept.push(f);
+                one.clear();
+                let mut unread = false;
+                let (c, cell) = (std::slice::from_ref(c), std::slice::from_ref(v));
+                schema::encode_row(&mut one, c, cell, |_| unread = true);
+                p.unreadable += usize::from(unread);
+                if let Some(nums) = nums.as_mut().filter(|_| kept) {
+                    let number = one.first().filter(|_| !v.is_empty() && !unread);
+                    nums.push(number.copied().unwrap_or(f32::NAN));
                 }
             }
+            row += 1;
             Ok(())
         })?;
     }
@@ -635,6 +709,68 @@ mod tests {
         format!("[{}]", parts.join(" "))
     }
 
+    /// [`read_table`] or [`parse_table`].
+    type Reads = fn(&[u8], &str, &HashMap<String, String>, &[Column]) -> Result<Table, String>;
+
+    /// A table of testdata/tables.json read as Go's test read it.
+    fn read(c: &Value, how: Reads) -> Result<Table, String> {
+        let hints: HashMap<String, String> = c["Hints"]
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let known: Vec<Column> = c["Known"]
+            .as_array()
+            .map(|a| a.iter().map(Column::from_json).collect())
+            .unwrap_or_default();
+        let csv = c["CSV"].as_str().unwrap();
+        how(
+            csv.as_bytes(),
+            c["Target"].as_str().unwrap(),
+            &hints,
+            &known,
+        )
+    }
+
+    /// Reading a table makes no numbers, and those of some of its rows are the
+    /// ones they have among all.
+    #[test]
+    fn numbers_are_made_for_the_rows_asked_for() {
+        let all: Value = serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
+        let mut numbered = 0;
+        for c in all["tables"].as_array().unwrap() {
+            let (Ok(mut whole), Ok(t)) = (read(c, parse_table), read(c, read_table)) else {
+                continue;
+            };
+            let b = c["CSV"].as_str().unwrap().as_bytes();
+            let rows = || (1..t.rows).step_by(3);
+            let wide = t.features.len();
+            let some: Vec<f32> = rows()
+                .flat_map(|i| &whole.x[i * wide..][..wide])
+                .copied()
+                .collect();
+            let bits = |x: &[f32]| x.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&t.numbers(b, rows())), bits(&some));
+            let mut one_by_one = Vec::new();
+            t.each_numbers(b, rows(), |x| one_by_one.extend_from_slice(x));
+            assert_eq!(bits(&one_by_one), bits(&some));
+            assert_eq!((t.x.capacity(), t.numbers(b, 0..0).len()), (0, 0));
+            numbered += some.len();
+            whole.x = Vec::new();
+            let answers = std::mem::take(&mut whole.answers);
+            assert_eq!(answers, t.answers);
+            let t = Table {
+                answers: HashMap::new(),
+                ..t
+            };
+            assert_eq!(format!("{whole:?}"), format!("{t:?}"));
+        }
+        assert!(numbered > 10_000, "{numbered}");
+    }
+
     /// testdata/tables.json holds the Go code's own reading of 317
     /// tables: what each describes, or why it can't be read.
     #[test]
@@ -642,26 +778,7 @@ mod tests {
         let all: Value = serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let mut bad = Vec::new();
         for (n, c) in all["tables"].as_array().unwrap().iter().enumerate() {
-            let csv = c["CSV"].as_str().unwrap();
-            let hints: HashMap<String, String> = c["Hints"]
-                .as_object()
-                .map(|m| {
-                    m.iter()
-                        .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let known: Vec<Column> = c["Known"]
-                .as_array()
-                .map(|a| a.iter().map(Column::from_json).collect())
-                .unwrap_or_default();
-            let got = parse_table(
-                csv.as_bytes(),
-                c["Target"].as_str().unwrap(),
-                &hints,
-                &known,
-            );
-            let t = match (got, c["Err"].as_str()) {
+            let t = match (read(c, parse_table), c["Err"].as_str()) {
                 (Err(e), Some(want)) => {
                     if format!("training: bad table: {e}") != want {
                         bad.push(format!("#{n}: error {e:?}, want {want:?}"));

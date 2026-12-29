@@ -17,9 +17,10 @@ use chrono::{DateTime, Utc};
 use kakarot::{Code, Ctx, Error, Result};
 use kinetio::time::timeout;
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::gpu::learns_on_gpu;
 use mimir_cluster::gpu::{self, Clouds, Config, Console, Extras, Slot};
 use mimir_cluster::worker::Key;
-use mimir_cluster::Stop;
+use mimir_cluster::{Stop, MAX_TASK_BYTES};
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
@@ -28,7 +29,6 @@ use super::store::{self, NewWorker, Waiting};
 use super::{fingerprint, Workers};
 use crate::accounts::service::{actor, timestamp};
 use crate::auth::{internal, Principal};
-use crate::models::archs::{Registry, WRITTEN};
 use crate::settings::store as settings;
 
 /// The setting that holds the rented GPU's config; sealed, like every
@@ -48,13 +48,31 @@ const MOST_WAITING: u64 = 500;
 /// How long to wait before reading the config again after a failure.
 const LOAD_AGAIN: Duration = Duration::from_secs(30);
 
-/// Whether this program runs on a rented machine, which is linux/amd64.
-pub(super) const SERVES_PROGRAM: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+/// Whether this program would start on a rented machine, which is
+/// linux/amd64.
+const STARTS_THERE: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+
+/// Whether it would, but as the static build, for Linux without glibc. That
+/// can't load a GPU's driver, so a machine paid for its GPU has no use for
+/// it.
+pub(super) const STATIC: bool = STARTS_THERE && cfg!(target_env = "musl");
+
+/// Whether this program is handed to the rented machines.
+pub(super) const SERVES_PROGRAM: bool = STARTS_THERE && !STATIC;
+
+/// Why no GPU is rented for a run that would keep it waiting, and what to
+/// do. The run's page goes on saying it once the run is over, so it has to
+/// stay true.
+const ON_PROCESSOR: &str = "No GPU is rented for this run, because only boosted trees and fine-tunes of language models learn on one. It starts once another worker has room for it, or when \"Training on this console\" is on under Settings → Workers.";
+
+/// The same for one that no worker can be sent.
+const TOO_LARGE: &str = "No GPU is rented for this run, because the model it starts from is over 1 GB, which is too large to send to a worker. It starts when \"Training on this console\" is on under Settings → Workers.";
 
 /// How this server's fleet goes about it.
 pub(super) fn options() -> gpu::Options {
     let extras = Extras {
         serves_program: SERVES_PROGRAM,
+        static_program: STATIC,
         ..Extras::default()
     };
     gpu::Options {
@@ -99,7 +117,7 @@ impl Workers {
     }
 
     /// Whether `id` is a worker a rented machine joins as.
-    pub(super) async fn is_rented(&self, db: &AsyncPgDb, id: &str) -> Result<bool> {
+    pub(crate) async fn is_rented(&self, db: &AsyncPgDb, id: &str) -> Result<bool> {
         Ok(joins_as(&self.rented(db).await?).any(|w| w == id))
     }
 
@@ -126,6 +144,7 @@ impl Workers {
             error: st.error,
             machines: small(c.machines),
             running: i32::try_from(st.machines).unwrap_or(i32::MAX),
+            stuck: st.stuck,
         }
     }
 
@@ -155,7 +174,7 @@ impl Workers {
             c.check().map_err(|why| invalid(&why))?;
             if c.enabled {
                 if c.program_url.is_empty() && !SERVES_PROGRAM {
-                    return Err(invalid("This console doesn't run on linux/amd64, so it can't hand the GPU machine its program. Give a download address for mimir-server for linux/amd64."));
+                    return Err(invalid(no_program(STATIC)));
                 }
                 self.ensure_workers(&db, &mut c, p).await?;
             }
@@ -198,8 +217,13 @@ impl Workers {
         })
     }
 
-    /// Stops every rented machine that runs now.
+    /// Stops every rented machine that runs now, and those that couldn't be
+    /// stopped before. What they teach goes back in the queue, as it was
+    /// this console that let them go.
     async fn stop_rented(&self) -> std::result::Result<(), String> {
+        for id in joins_as(&self.shared().fleet().config()) {
+            self.pool().retire(id, None);
+        }
         self.shared().fleet().stop(&Clouds::new()?).await
     }
 
@@ -304,30 +328,41 @@ impl Workers {
             .unwrap_or(options.train_here))
     }
 
-    /// Whether a training run waits that rented machine `slot`, which joins
-    /// as `worker_id`, would take: one placed on it; for machine 0, one
-    /// placed nowhere that nothing connected can take and this server won't
-    /// train itself; or one asked to be split between more workers than are
-    /// connected without the rented machines, by at least slot+1, which
-    /// rented machines 0 to slot make up.
+    /// Whether a training run waits for rented machine `slot`, which joins
+    /// as `worker_id`: one placed on it or, for machine 0, one placed
+    /// nowhere that nothing connected can take and this server won't train
+    /// itself. Workers that share a run teach it on their processors, so no
+    /// machine is rented to help the others with one.
+    ///
+    /// A run that would leave the GPU idle gets no machine. It is told why,
+    /// and one that was placed here may go anywhere, or it would wait for
+    /// ever.
     pub async fn gpu_wanted(&self, slot: usize, worker_id: &str) -> Result<bool> {
         let db = self.db().await?;
         let runs = store::waiting_runs(&db, MOST_WAITING).await?;
         if runs.is_empty() {
             return Ok(false);
         }
-        let rented = self.rented(&db).await?;
         let here = self.trains_here(&db).await?;
         let pool = self.pool();
-        let own = |arch: &str| {
-            let ids = pool.group_workers(arch);
-            let rented = |id: &&String| joins_as(&rented).any(|w| w == id.as_str());
-            ids.len() - ids.iter().filter(rented).count()
+        // A kind of a person's own waits for the worker that has its code.
+        let idle = |kind: &str| {
+            slot == 0 && !here && mimir_arch::lookup(kind).is_some() && !pool.can_train(kind, "")
         };
-        let idle = |arch: &str| slot == 0 && !here && !pool.can_train(arch, "");
-        Ok(runs
-            .iter()
-            .any(|run| wants(run, slot, worker_id, own, idle)))
+        let mut wanted = false;
+        for run in runs.iter().filter(|run| asks(run, worker_id, idle)) {
+            match no_use(&db, run).await? {
+                None => wanted = true,
+                Some(why) => {
+                    if let Some(note) = told(run, why) {
+                        store::place_anywhere(&db, &run.id, note).await?;
+                        // Something else may have room for it now.
+                        self.shared().0.around.training();
+                    }
+                }
+            }
+        }
+        Ok(wanted)
     }
 
     /// Looks after the rented GPUs until `stop`: starts one when a run
@@ -374,6 +409,10 @@ impl Console for Desk {
     fn online(&self, worker_id: &str) -> bool {
         self.0.pool().online(worker_id)
     }
+
+    fn leaving(&self, worker_id: &str, hours: Option<Duration>) {
+        self.0.pool().retire(worker_id, hours);
+    }
 }
 
 /// The workers a config's machines join as, machine 0's first.
@@ -383,36 +422,41 @@ pub(crate) fn joins_as(c: &Config) -> impl Iterator<Item = &str> {
         .filter(|id| !id.is_empty())
 }
 
-/// Whether one waiting run wants machine `slot`. `own` counts the workers
-/// that aren't rented and could share a run of a model type; `idle` says
-/// that nothing else takes one.
-fn wants(
-    run: &Waiting,
-    slot: usize,
-    worker_id: &str,
-    own: impl Fn(&str) -> usize,
-    idle: impl Fn(&str) -> bool,
-) -> bool {
-    // This server's own program, which a rented machine runs, teaches
-    // every built-in type but the language models.
-    let built_in = Registry::default();
-    let Some(a) = built_in
-        .lookup(&run.architecture)
-        .filter(|a| a.answers != WRITTEN)
-    else {
-        return false;
-    };
-    if run.run_on == worker_id {
-        return true;
+/// Whether a waiting run asks for the machine that joins as `worker_id`: it
+/// was placed on it or, placed nowhere, nothing else takes its kind, as
+/// `idle` says.
+fn asks(run: &Waiting, worker_id: &str, idle: impl Fn(&str) -> bool) -> bool {
+    run.run_on == worker_id || (run.run_on.is_empty() && idle(&run.architecture))
+}
+
+/// Why a rented GPU would be no use to a run that asks for one; `None` when
+/// it is worth its price.
+async fn no_use(db: &AsyncPgDb, run: &Waiting) -> Result<Option<&'static str>> {
+    let base = run.base_model_id.as_str();
+    if !learns_on_gpu(&run.architecture, !base.is_empty()) {
+        return Ok(Some(ON_PROCESSOR));
     }
-    if !run.run_on.is_empty() {
-        return false;
+    let bytes = store::base_bytes(db, base).await?;
+    let fits = usize::try_from(bytes).is_ok_and(|n| n <= MAX_TASK_BYTES);
+    Ok((!fits).then_some(TOO_LARGE))
+}
+
+/// What the page of a run says from now on that no GPU is rented for, after
+/// what it said already; `None` when it says so and the run may go anywhere.
+fn told(run: &Waiting, why: &str) -> Option<String> {
+    match run.note.as_str() {
+        "" => Some(why.to_owned()),
+        said if said.contains(why) => (!run.run_on.is_empty()).then(|| said.to_owned()),
+        said => Some(format!("{said} {why}")),
     }
-    if run.workers > 1 && a.splits {
-        let need = usize::try_from(run.workers).unwrap_or(usize::MAX);
-        return slot < need.saturating_sub(own(&run.architecture));
+}
+
+/// Why this console can't hand a rented machine its program, and what to do.
+fn no_program(is_static: bool) -> &'static str {
+    match is_static {
+        true => "This console runs the static build of mimir-server, which can't use a GPU, so it has no program for the GPU machine. Give a download address for the ordinary build of mimir-server for linux/amd64.",
+        false => "This console doesn't run on linux/amd64, so it can't hand the GPU machine its program. Give a download address for mimir-server for linux/amd64.",
     }
-    idle(&run.architecture)
 }
 
 /// The config a person asked for: `old`, with what the request says.
@@ -464,10 +508,7 @@ fn said(c: &Config) -> String {
         c.gpu, c.idle_minutes
     );
     if c.machines > 1 {
-        what.push_str(&format!(
-            "; up to {} at once for a run split between workers",
-            c.machines
-        ));
+        what.push_str(&format!("; up to {} at once", c.machines));
     }
     what
 }
@@ -498,37 +539,48 @@ fn provider_proto(p: &gpu::Provider) -> pb::CloudGpuProvider {
 mod tests {
     use super::*;
 
-    fn run(architecture: &str, run_on: &str, workers: i64) -> Waiting {
+    fn run(architecture: &str, run_on: &str) -> Waiting {
         Waiting {
+            id: "run".into(),
             architecture: architecture.into(),
             run_on: run_on.into(),
-            workers,
+            ..Waiting::default()
         }
     }
 
-    /// `wants` with `own` workers that aren't rented.
-    fn asks(run: &Waiting, slot: usize, own: usize, idle: bool) -> bool {
-        wants(run, slot, "gpu", |_| own, |_| idle && slot == 0)
+    #[test]
+    fn a_run_asks_for_the_machine_it_was_placed_on_or_that_alone_takes_it() {
+        let asks = |run_on: &str, idle: bool| asks(&run("table-boost", run_on), "gpu", |_| idle);
+        assert!(asks("gpu", false) && asks("gpu", true));
+        assert!(!asks("else", true));
+        assert!(asks("", true));
+        assert!(!asks("", false));
     }
 
     #[test]
-    fn a_run_wants_the_machine_it_lacks() {
-        // Placed on it, or on another.
-        assert!(asks(&run("table-mlp", "gpu", 0), 0, 0, false));
-        assert!(asks(&run("table-mlp", "gpu", 0), 1, 0, false));
-        assert!(!asks(&run("table-mlp", "else", 0), 0, 0, true));
-        // Placed nowhere: machine 0, when nothing else takes it.
-        assert!(asks(&run("table-mlp", "", 0), 0, 0, true));
-        assert!(!asks(&run("table-mlp", "", 0), 0, 0, false));
-        assert!(!asks(&run("table-mlp", "", 1), 1, 0, true));
-        // Only someone's own worker teaches these.
-        assert!(!asks(&run("their-own", "gpu", 0), 0, 0, true));
-        assert!(!asks(&run("language-model", "gpu", 0), 0, 0, true));
-        // Split between four, with two there: machines 0 and 1.
-        let split = run("table-mlp", "", 4);
-        let wanted: Vec<bool> = (0..4).map(|slot| asks(&split, slot, 2, true)).collect();
-        assert_eq!(wanted, [true, true, false, false]);
-        assert!(!asks(&split, 0, 9, true));
+    fn a_run_no_gpu_is_rented_for_is_told_once() {
+        let mut waits = run("photo-cnn", "");
+        assert_eq!(told(&waits, "Why.").as_deref(), Some("Why."));
+        waits.note = "Why.".into();
+        assert_eq!(told(&waits, "Why."), None);
+        // What it says already stays.
+        waits.note = "Learned from 5 new rows.".into();
+        let note = "Learned from 5 new rows. Why.";
+        assert_eq!(told(&waits, "Why.").as_deref(), Some(note));
+        // One placed on the machine is let go, whatever it says.
+        waits = run("photo-cnn", "gpu");
+        waits.note = note.into();
+        assert_eq!(told(&waits, "Why.").as_deref(), Some(note));
+    }
+
+    #[test]
+    fn a_console_without_a_program_for_the_machine_says_what_to_give() {
+        let elsewhere = no_program(false);
+        assert!(elsewhere.starts_with("This console doesn't run on linux/amd64"));
+        assert!(elsewhere.ends_with("Give a download address for mimir-server for linux/amd64."));
+        let fixed = no_program(true);
+        assert!(fixed.starts_with("This console runs the static build of mimir-server"));
+        assert!(fixed.ends_with("for the ordinary build of mimir-server for linux/amd64."));
     }
 
     #[test]
@@ -590,7 +642,7 @@ mod tests {
             "rents a A10 on Modal when training waits; stops after 5 idle minutes"
         );
         c.machines = 3;
-        assert!(said(&c).ends_with("; up to 3 at once for a run split between workers"));
+        assert!(said(&c).ends_with("; stops after 5 idle minutes; up to 3 at once"));
         c.enabled = false;
         assert_eq!(said(&c), "off");
     }

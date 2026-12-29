@@ -14,52 +14,94 @@ mod synthesis;
 
 use std::time::Duration;
 
-use ferrostat::audio::Clip;
 use layer3::Decoder;
 use synthesis::LINES;
 
 /// How far into a file its first frame may start, after its tags.
 const LEAD: usize = 64 << 10;
 
-/// Decodes an MP3 file into one channel, for as long as most, or returns
-/// `None` if it isn't one. A damaged frame is silent, and what is between
-/// frames is skipped.
-pub(crate) fn read(file: &[u8], most: Duration) -> Option<Clip> {
-    let file = after_tags(file);
-    let start = (0..file.len().min(LEAD)).find(|&at| is_frame(file, at, None))?;
-    let first = Header::at(file, start)?;
-    let most = most.as_secs().saturating_mul(first.rate.into());
-    let most = usize::try_from(most).unwrap_or(usize::MAX);
-    let mut decoder = Decoder::new(&first);
-    // As many as there are if all frames are as long as the first.
-    let frames = (file.len() - start) / first.size;
-    let guess = frames.saturating_mul(first.granules() * LINES);
-    let mut samples = Vec::with_capacity(guess.min(most));
-    let mut at = start;
-    while samples.len() < most {
-        let next = Header::at(file, at).filter(|h| h.goes_with(&first));
-        if let Some(header) = next {
-            let Some(body) = file.get(at + 4..at + header.size) else {
+/// An MP3 file, decoded frame after frame into one channel. A damaged frame
+/// is silent, and what is between frames is skipped.
+pub(crate) struct Reader<'a> {
+    /// The file after its tags.
+    file: &'a [u8],
+    first: Header,
+    /// Where the next frame is looked for.
+    at: usize,
+    /// How many samples are still to come.
+    left: usize,
+    decoder: Decoder,
+}
+
+impl<'a> Reader<'a> {
+    /// Finds the frames of a file, for as long as `most`; `None` if it isn't
+    /// an MP3 file. It only looks at their headers.
+    pub(crate) fn open(file: &'a [u8], most: Duration) -> Option<Reader<'a>> {
+        let file = after_tags(file);
+        let start = (0..file.len().min(LEAD)).find(|&at| is_frame(file, at, None))?;
+        let first = Header::at(file, start)?;
+        let most = most.as_secs().saturating_mul(first.rate.into());
+        let most = usize::try_from(most).unwrap_or(usize::MAX);
+        let mut reader = Reader {
+            file,
+            first,
+            at: start,
+            left: 0,
+            decoder: Decoder::new(&first),
+        };
+        let mut at = start;
+        while reader.left < most {
+            let Some((header, _, end)) = reader.frame(at) else {
                 break;
             };
-            decoder.frame(&header, body, &mut samples);
-            at += header.size;
-        } else {
-            let rest = at..file.len();
-            match rest
-                .into_iter()
-                .find(|&at| is_frame(file, at, Some(&first)))
-            {
-                Some(found) => at = found,
-                None => break,
-            }
+            reader.left += header.granules() * LINES;
+            at = end;
         }
+        reader.left = reader.left.min(most);
+        (reader.left > 0).then_some(reader)
     }
-    samples.truncate(most);
-    (!samples.is_empty()).then_some(Clip {
-        samples,
-        rate: first.rate,
-    })
+
+    /// Samples a second.
+    pub(crate) fn rate(&self) -> u32 {
+        self.first.rate
+    }
+
+    /// How many samples are still to come.
+    pub(crate) fn left(&self) -> usize {
+        self.left
+    }
+
+    /// Adds the samples of the next frame to `out`; false at the end.
+    pub(crate) fn more(&mut self, out: &mut Vec<f32>) -> bool {
+        if self.left == 0 {
+            return false;
+        }
+        let Some((header, body, end)) = self.frame(self.at) else {
+            return false;
+        };
+        let before = out.len();
+        self.decoder.frame(&header, body, out);
+        out.truncate(before + self.left);
+        self.left -= out.len() - before;
+        self.at = end;
+        true
+    }
+
+    /// The next frame from byte `at` on: its header, what follows that, and
+    /// where it ends. The last one of a file cut short is left out.
+    fn frame(&self, at: usize) -> Option<(Header, &'a [u8], usize)> {
+        let fits = |h: &Header| h.goes_with(&self.first);
+        let (at, header) = match Header::at(self.file, at).filter(fits) {
+            Some(header) => (at, header),
+            None => {
+                let mut rest = at..self.file.len();
+                let at = rest.find(|&at| is_frame(self.file, at, Some(&self.first)))?;
+                (at, Header::at(self.file, at)?)
+            }
+        };
+        let end = at + header.size;
+        Some((header, self.file.get(at + 4..end)?, end))
+    }
 }
 
 /// What follows the tags at the start of a file, which hold its title and

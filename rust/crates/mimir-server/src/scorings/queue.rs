@@ -14,10 +14,8 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
 use super::models::{JOB_CANCELLED, JOB_FAILED, JOB_QUEUED, JOB_RUNNING, JOB_SUCCEEDED};
-use super::store::{open, Scoring};
 use crate::auth::internal;
 use crate::benchmarks::store::now;
-use crate::secret::SecretBox;
 
 use tables::Scoring as Row;
 
@@ -56,11 +54,7 @@ pub async fn queue_due(db: &AsyncPgDb, at: DateTime<Utc>) -> Result<u64> {
 /// Takes the oldest waiting scoring not in `skip` and marks it running, from
 /// no rows done; none when nothing waits. Two servers take two different ones,
 /// and neither waits for the other.
-pub async fn claim(
-    db: &AsyncPgDb,
-    secrets: Option<&SecretBox>,
-    skip: Vec<String>,
-) -> Result<Option<Scoring>> {
+pub async fn claim(db: &AsyncPgDb, skip: Vec<String>) -> Result<Option<Row>> {
     let failed = |e| internal("claim scoring", e);
     let tx = db.begin().await.map_err(failed)?;
     let mut waiting = Row::query().filter(Row::STATUS.eq(JOB_QUEUED));
@@ -102,7 +96,7 @@ pub async fn claim(
     row.end_time = None;
     row.error.clear();
     (row.rows, row.done, row.failed) = (0, 0, 0);
-    open(secrets, row).map(Some)
+    Ok(Some(row))
 }
 
 /// Records how far a running scoring is. One a person just deleted is left.
@@ -135,24 +129,32 @@ pub async fn still_running(db: &AsyncPgDb, id: &str) -> Result<bool> {
 
 /// Ends a running scoring, with its results or why it failed, and plans its
 /// next run when it repeats. False when it was cancelled meanwhile, and stays
-/// so.
+/// so. One that has ended this way already has: an earlier try was stored and
+/// its answer lost.
 pub async fn finish(
     db: &AsyncPgDb,
     id: &str,
     ended: &std::result::Result<Results, String>,
 ) -> Result<bool> {
     let failed = |e| internal("finish scoring", e);
+    let over = match ended {
+        Ok(_) => JOB_SUCCEEDED,
+        Err(_) => JOB_FAILED,
+    };
     let tx = db.begin().await.map_err(failed)?;
     let row = Row::query()
         .filter(Row::ID.eq(id.to_owned()))
-        .filter(Row::STATUS.eq(JOB_RUNNING))
+        .filter(Row::STATUS.is_in([JOB_RUNNING, over]))
         .for_update()
         .first_async(&tx)
         .await
         .map_err(failed)?;
-    let Some(row) = row else {
-        tx.rollback().await.map_err(failed)?;
-        return Ok(false);
+    let row = match row {
+        Some(row) if row.status == JOB_RUNNING => row,
+        already => {
+            tx.rollback().await.map_err(failed)?;
+            return Ok(already.is_some());
+        }
     };
     let at = now();
     let mut set = vec![Row::END_TIME.set(Some(at))];
@@ -187,21 +189,38 @@ pub async fn finish(
     Ok(true)
 }
 
-/// Stops a waiting or running scoring and says whether it did.
+/// Stops a waiting or running scoring and says whether it did. Only this run:
+/// one that repeats is due again an interval from now, because queueing it
+/// took its next run away, and without one it would never run again. A next
+/// run still to come stays, as when a person ran it in between.
 pub async fn cancel(db: &AsyncPgDb, id: &str) -> Result<bool> {
-    Row::query()
+    let failed = |e| internal("cancel scoring", e);
+    let tx = db.begin().await.map_err(failed)?;
+    let row = Row::query()
         .filter(Row::ID.eq(id.to_owned()))
         .filter(Row::STATUS.is_in([JOB_QUEUED, JOB_RUNNING]))
-        .update_async(
-            db,
-            vec![
-                Row::STATUS.set(JOB_CANCELLED),
-                Row::END_TIME.set(Some(now())),
-            ],
-        )
+        .for_update()
+        .first_async(&tx)
         .await
-        .map(|n| n > 0)
-        .map_err(|e| internal("cancel scoring", e))
+        .map_err(failed)?;
+    let Some(row) = row else {
+        tx.rollback().await.map_err(failed)?;
+        return Ok(false);
+    };
+    let at = now();
+    let mut set = vec![Row::STATUS.set(JOB_CANCELLED), Row::END_TIME.set(Some(at))];
+    if row.repeat_seconds > 0 && row.next_run.is_none_or(|t| t <= at) {
+        let next = chrono::Duration::try_seconds(row.repeat_seconds)
+            .and_then(|d| at.checked_add_signed(d));
+        set.push(Row::NEXT_RUN.set(next));
+    }
+    Row::query()
+        .filter(Row::ID.eq(id.to_owned()))
+        .update_async(&tx, set)
+        .await
+        .map_err(failed)?;
+    tx.commit().await.map_err(failed)?;
+    Ok(true)
 }
 
 /// Queues a scoring that isn't waiting or running, and says whether it did.
@@ -222,12 +241,15 @@ pub async fn requeue(db: &AsyncPgDb, id: &str) -> Result<bool> {
         .map_err(|e| internal("requeue scoring", e))
 }
 
-/// Queues again the scorings a server that stopped left running; they start
-/// over. For before the runner starts.
-pub async fn reset(db: &AsyncPgDb) -> Result<u64> {
-    Row::query()
-        .filter(Row::STATUS.eq(JOB_RUNNING))
-        .update_async(db, vec![Row::STATUS.set(JOB_QUEUED)])
+/// Queues again the scorings marked running that don't run, which are all but
+/// `but`: a server that stopped left them, or the answer to a claim was lost
+/// on its way here. They start over.
+pub async fn reset(db: &AsyncPgDb, but: Vec<String>) -> Result<u64> {
+    let mut left = Row::query().filter(Row::STATUS.eq(JOB_RUNNING));
+    if !but.is_empty() {
+        left = left.filter(Row::ID.not_in(but));
+    }
+    left.update_async(db, vec![Row::STATUS.set(JOB_QUEUED)])
         .await
         .map_err(|e| internal("reset running scorings", e))
 }

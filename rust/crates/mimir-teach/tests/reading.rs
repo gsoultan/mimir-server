@@ -126,6 +126,25 @@ fn colours_are_read() {
     }
 }
 
+/// A list of colours is no longer read once there are too many of them: the
+/// broken line after them isn't reached.
+#[test]
+fn too_many_colours_are_refused_at_once() {
+    let colours = |n: usize, end: &str| {
+        let row = |i| format!("#{i:06x},thing {i}\n");
+        let rows: String = (1..=n).map(row).collect();
+        masks::read_colours("labels.csv", format!("colour,what\n{rows}{end}").as_bytes())
+    };
+    let (labels, colours_read) = colours(255, "").unwrap();
+    assert_eq!((labels.len(), colours_read.len()), (255, 255));
+    for (n, end) in [(256, ""), (256, "\"broken\n"), (300_000, "")] {
+        assert_eq!(
+            colours(n, end).unwrap_err().to_string(),
+            "training: bad table: at most 255 kinds of thing"
+        );
+    }
+}
+
 #[test]
 fn masks_are_read() {
     for (i, case) in go("masks").iter().enumerate() {

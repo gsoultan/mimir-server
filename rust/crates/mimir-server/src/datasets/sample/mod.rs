@@ -17,15 +17,15 @@
 //!   since leaving one out would lose too much.
 //!
 //! How many rows it keeps depends on the memory the server has for training
-//! and on how wide the rows are, up to what training takes. Exact copies of
-//! a row are dropped when the table has an id column, as a repeated id
-//! means the row was loaded twice. The rows kept are then checked against
-//! all of them.
+//! and on how wide the first rows are, up to what training takes. When later
+//! ones turn out so wide that they take twice the memory meant for them, it
+//! keeps fewer. Exact copies of a row are dropped when the table has an id
+//! column, as a repeated id means the row was loaded twice. The rows kept are
+//! then checked against all of them.
 //!
 //! The picking is random but repeatable: the same rows, in the same order,
 //! give the same sample every time, as it did in the versions before 0.8.
 
-mod memory;
 mod stats;
 
 use std::cmp::Ordering;
@@ -37,8 +37,8 @@ use std::sync::Arc;
 use chrono::{DateTime, NaiveDate};
 
 use crate::gorand::{Pcg, Rand};
+pub use crate::memguard::budget as memory;
 use crate::settings::daysoff::parse_day;
-pub use memory::memory;
 use stats::{compare, Stats};
 
 /// The seed every sample of a query uses ("mimir"), so a profile, a dataset
@@ -67,6 +67,9 @@ const WIDTH_ROWS: i64 = 1000;
 
 /// The share of the training memory one table may use.
 const MEMORY_SHARE: f64 = 0.25;
+
+/// What the rows held may take however little memory there is, in bytes.
+const MIN_HELD: i64 = 64 << 20;
 
 /// Bounds the rows a sample reads.
 const MAX_SCAN: i64 = 50_000_000;
@@ -111,7 +114,7 @@ pub struct By {
 
 /// Asked once the rows pass the limit, with the rows read so far, for the
 /// columns a plan left empty.
-pub type Decide = Box<dyn Fn(&[String], &[&[String]]) -> By + Send>;
+pub type Decide = Box<dyn Fn(&[String], &[&Row]) -> By + Send>;
 
 /// Says what is being sampled.
 #[derive(Default)]
@@ -184,11 +187,51 @@ pub struct Check {
     pub ok: bool,
 }
 
+/// A row as it is held: the text of its cells end to end, and where each one
+/// ends. As a `String` each, short cells would take many times their text.
+#[derive(Debug, Default, PartialEq)]
+pub struct Row {
+    text: Box<str>,
+    ends: Box<[u32]>,
+}
+
+impl Row {
+    fn of(cells: &[String]) -> Row {
+        let mut text = String::with_capacity(cells.iter().map(String::len).sum());
+        let ends = cells.iter().map(|cell| {
+            text.push_str(cell);
+            // No row of 4 GB gets this far.
+            u32::try_from(text.len()).unwrap_or(u32::MAX)
+        });
+        Row {
+            ends: ends.collect(),
+            text: text.into_boxed_str(),
+        }
+    }
+
+    /// The cell at this place, or "" when the row is short.
+    fn cell(&self, at: usize) -> &str {
+        let end = |i: usize| self.ends.get(i).map(|&end| end as usize);
+        let start = at.checked_sub(1).map_or(Some(0), end);
+        let within = start.zip(end(at)).map(|(start, end)| start..end);
+        within.and_then(|w| self.text.get(w)).unwrap_or_default()
+    }
+
+    pub fn cells(&self) -> impl Iterator<Item = &str> {
+        (0..self.ends.len()).map(|i| self.cell(i))
+    }
+
+    /// How many bytes its cells have, with what is between them.
+    fn width(&self) -> i64 {
+        i64::try_from(self.text.len() + self.ends.len()).unwrap_or(i64::MAX)
+    }
+}
+
 /// One row and what its picking goes by.
 #[derive(Debug)]
 struct Item {
     id: i64,
-    row: Vec<String>,
+    row: Row,
     key: f64,
     class: usize,
     /// `None` for a row with no date, which counts as the oldest.
@@ -246,14 +289,16 @@ impl PartialEq for ByDay {
     }
 }
 
-/// Keeps the `most` least items of a heap.
-fn keep<T: Ord>(heap: &mut BinaryHeap<T>, item: T, most: usize) {
+/// Keeps the `most` least items of a heap, and gives the one there was no
+/// room for.
+fn keep<T: Ord>(heap: &mut BinaryHeap<T>, item: T, most: usize) -> Option<T> {
     if heap.len() < most {
         heap.push(item);
-    } else if let Some(mut top) = heap.peek_mut() {
-        if item < *top {
-            *top = item;
-        }
+        return None;
+    }
+    match heap.peek_mut() {
+        Some(mut top) if item < *top => Some(std::mem::replace(&mut *top, item)),
+        _ => Some(item),
     }
 }
 
@@ -263,6 +308,15 @@ struct Classes {
     index: HashMap<String, usize>,
     counts: Vec<i64>,
     floors: Vec<BinaryHeap<ByKey>>,
+    /// How many rows of each answer its floor keeps, when that is fewer than
+    /// [`FLOOR`].
+    fewer: Option<usize>,
+}
+
+impl Classes {
+    fn floor(&self) -> usize {
+        self.fewer.unwrap_or(FLOOR)
+    }
 }
 
 /// The rows kept so far, the way they are picked.
@@ -316,6 +370,11 @@ pub struct Sampler {
     hasher: RandomState,
     rows: Copies,
     picked: Picked,
+    /// What the rows held take, by [`Sampler::takes`], and may take; and
+    /// whether there was too little room for as many as the limit allowed.
+    bytes: i64,
+    most: i64,
+    tight: bool,
     /// The checks, over every row.
     all: Stats,
 }
@@ -331,8 +390,8 @@ fn index(columns: &[String], name: &str) -> Option<usize> {
         .position(|c| crate::datasets::schema::go_lower(c.trim()) == want)
 }
 
-fn cell(row: &[String], column: Option<usize>) -> &str {
-    column.and_then(|i| row.get(i)).map_or("", String::as_str)
+fn cell(row: &Row, column: Option<usize>) -> &str {
+    column.map_or("", |i| row.cell(i))
 }
 
 /// Places an id at random in [0, 1), the same for the same seed. Ids under
@@ -360,6 +419,10 @@ impl Sampler {
         if plan.seed == 0 {
             plan.seed = SEED;
         }
+        let most = match plan.memory {
+            1.. => ((plan.memory as f64 * MEMORY_SHARE * 2.0) as i64).max(MIN_HELD),
+            _ => i64::MAX,
+        };
         Sampler {
             answer: index(columns, &plan.by.answer),
             who: index(columns, &plan.by.who),
@@ -378,6 +441,9 @@ impl Sampler {
             hasher: RandomState::new(),
             rows: Copies::Undecided(HashSet::new()),
             picked: Picked::All(Vec::new()),
+            bytes: 0,
+            most,
+            tight: false,
             all: Stats::new(columns.len()),
             columns: columns.to_vec(),
             plan,
@@ -403,6 +469,7 @@ impl Sampler {
             self.capped = true;
             return;
         }
+        let row = Row::of(&row);
         if self.is_copy(&row) {
             self.copies += 1;
             return;
@@ -417,20 +484,17 @@ impl Sampler {
             day: None,
         };
         self.next += 1;
-        if !matches!(self.picked, Picked::All(_)) {
-            self.pick(item);
-            return;
-        }
-        if self.seen <= WIDTH_ROWS {
-            let width: usize = item.row.iter().map(|c| c.len() + 1).sum();
-            self.width += i64::try_from(width).unwrap_or(i64::MAX);
-            if self.seen == WIDTH_ROWS {
-                self.set_limit();
-            }
+        self.width += item.row.width();
+        let all = matches!(self.picked, Picked::All(_));
+        if all && self.seen == WIDTH_ROWS {
+            self.set_limit();
         }
         self.pick(item);
-        if self.seen >= WIDTH_ROWS && self.held() > self.limit {
+        if all && self.seen >= WIDTH_ROWS && self.held() > self.limit {
             self.choose();
+        }
+        if self.bytes > self.most {
+            self.make_room();
         }
     }
 
@@ -442,26 +506,119 @@ impl Sampler {
         }
     }
 
-    /// Works out how many rows fit, from the rows read so far.
-    fn set_limit(&mut self) {
-        let raw = self.width / self.seen.max(1);
-        // A row is held as text, then as CSV, then as numbers in the tensors
-        // a model learns from, with the copies training makes along the way.
+    /// What a row of this width takes. It is held as text, then as CSV, then
+    /// as numbers in the tensors a model learns from, with the copies training
+    /// makes along the way.
+    fn takes(&self, width: i64) -> i64 {
         let columns = i64::try_from(self.columns.len()).unwrap_or(i64::MAX);
-        self.row_bytes = 3 * raw + columns * 4 * 6 + 160;
-        (self.limit, self.limit_by) = (self.plan.max, "training");
+        3 * width + columns * 4 * 6 + 160
+    }
+
+    /// Works out what a row takes and how many fit, from the rows read so far.
+    fn measure(&mut self) {
+        self.row_bytes = self.takes(self.width / self.seen.max(1));
         if self.plan.memory > 0 {
             self.fits = (self.plan.memory as f64 * MEMORY_SHARE) as i64 / self.row_bytes;
-            if self.fits < i64::try_from(self.plan.max).unwrap_or(i64::MAX) {
-                self.limit = usize::try_from(self.fits.max(MIN_KEEP)).unwrap_or(usize::MAX);
-                self.limit_by = "memory";
-            }
         }
     }
 
-    fn hash(&self, row: &[String]) -> u64 {
+    /// Sets how many rows are kept, from the rows read so far.
+    fn set_limit(&mut self) {
+        self.measure();
+        (self.limit, self.limit_by) = (self.plan.max, "training");
+        let max = i64::try_from(self.plan.max).unwrap_or(i64::MAX);
+        if self.plan.memory > 0 && self.fits < max {
+            self.limit = usize::try_from(self.fits.max(MIN_KEEP)).unwrap_or(usize::MAX);
+            self.limit_by = "memory";
+        }
+    }
+
+    /// Lowers the limit until the rows held fit the memory for them. What goes
+    /// is what would have gone had the limit been this low from the start.
+    fn make_room(&mut self) {
+        self.measure();
+        self.tight = true;
+        self.limit_by = "memory";
+        while self.bytes > self.most && self.limit > 1 {
+            self.limit -= (self.limit / 8).max(1);
+            if self.held() > self.limit {
+                self.choose();
+            }
+            self.trim();
+        }
+    }
+
+    /// Lets go of the rows held that are over the limit.
+    fn trim(&mut self) {
+        let limit = self.limit;
+        let mut gone: Vec<Arc<Item>> = Vec::new();
+        match &mut self.picked {
+            Picked::All(_) => {}
+            Picked::Random {
+                top,
+                capacity,
+                classes,
+            } => {
+                *capacity = limit;
+                if let Some(many) = classes.take_if(|c| c.floors.len() > MAX_CLASSES) {
+                    // Most of them turned up later. Rows of each can't be
+                    // kept aside, so from here on it is plain random.
+                    gone.extend(many.floors.into_iter().flatten().map(|i| i.0));
+                } else if let Some(classes) = classes {
+                    *capacity += (limit / 50).max(FLOOR.min(limit / 4));
+                    // Together the floors keep no more than the rest.
+                    let floor = FLOOR.min(limit / classes.floors.len().max(1) + 1);
+                    classes.fewer = Some(floor);
+                    for rows in &mut classes.floors {
+                        gone.extend(over(rows, floor).map(|i| i.0));
+                    }
+                }
+                gone.extend(over(top, *capacity).map(|i| i.0));
+            }
+            Picked::Whole { .. } => self.trim_groups(),
+            Picked::Recent(newest) => gone.extend(over(newest, limit).map(|i| i.0)),
+        }
+        for item in gone {
+            self.let_go(Some(item));
+        }
+    }
+
+    /// Lets go of whole ids until the rows of the others fit the limit.
+    fn trim_groups(&mut self) {
+        let Picked::Whole {
+            groups,
+            order,
+            rows,
+            threshold,
+        } = &mut self.picked
+        else {
+            return;
+        };
+        let mut gone = Vec::new();
+        while *rows > self.limit {
+            let Some(ById(key, who)) = order.pop() else {
+                break;
+            };
+            *threshold = key;
+            let group = groups.remove(&who).unwrap_or_default();
+            *rows -= group.len();
+            gone.extend(group);
+        }
+        for item in gone {
+            self.bytes -= self.takes(item.row.width());
+        }
+    }
+
+    /// Counts a row that was let go of, unless it is still held elsewhere.
+    fn let_go(&mut self, item: Option<Arc<Item>>) {
+        if let Some(item) = item.and_then(Arc::into_inner) {
+            self.bytes -= self.takes(item.row.width());
+        }
+    }
+
+    fn hash(&self, row: &Row) -> u64 {
         let mut h = self.hasher.build_hasher();
-        for c in row {
+        for c in row.cells() {
             h.write(c.as_bytes());
             h.write_u8(0);
         }
@@ -470,7 +627,7 @@ impl Sampler {
 
     /// Whether `row` repeats an earlier row exactly, in a table with an id
     /// column; until that's known it only remembers the row.
-    fn is_copy(&mut self, row: &[String]) -> bool {
+    fn is_copy(&mut self, row: &Row) -> bool {
         let seen = match &self.rows {
             Copies::Kept => return false,
             Copies::Undecided(seen) | Copies::LeftOut(seen) => seen.len(),
@@ -513,6 +670,7 @@ impl Sampler {
             } else {
                 self.copies += 1;
                 self.seen -= 1;
+                self.bytes -= self.takes(item.row.width());
                 self.all.remove(&item.row);
             }
         }
@@ -558,7 +716,7 @@ impl Sampler {
             return;
         };
         if let Some(decide) = &self.plan.decide {
-            let rows: Vec<&[String]> = held.iter().map(|i| i.row.as_slice()).collect();
+            let rows: Vec<&Row> = held.iter().map(|i| &i.row).collect();
             let found = decide(&self.columns, &rows);
             let or = |a: &str, b: &str| index(&self.columns, if a.is_empty() { b } else { a });
             let by = &self.plan.by;
@@ -602,6 +760,7 @@ impl Sampler {
                 classes: None,
             }
         };
+        self.bytes = 0;
         for item in held {
             self.pick(item);
         }
@@ -609,6 +768,7 @@ impl Sampler {
 
     /// Keeps `item` the way rows are being picked, or lets it go.
     fn pick(&mut self, mut item: Item) {
+        self.bytes += self.takes(item.row.width());
         match &mut self.picked {
             Picked::All(rows) => rows.push(item),
             Picked::Random {
@@ -634,12 +794,15 @@ impl Sampler {
                     if let Some(n) = classes.counts.get_mut(class) {
                         *n += 1;
                     }
-                    if let Some(floor) = classes.floors.get_mut(class) {
-                        keep(floor, ByKey(item.clone()), FLOOR);
-                    }
-                    keep(top, ByKey(item), *capacity);
+                    let most = classes.floor();
+                    let floor = classes.floors.get_mut(class);
+                    let aside = floor.and_then(|rows| keep(rows, ByKey(item.clone()), most));
+                    let out = keep(top, ByKey(item), *capacity);
+                    self.let_go(aside.map(|i| i.0));
+                    self.let_go(out.map(|i| i.0));
                 } else {
-                    keep(top, ByKey(Arc::new(item)), *capacity);
+                    let out = keep(top, ByKey(Arc::new(item)), *capacity);
+                    self.let_go(out.map(|i| i.0));
                 }
             }
             Picked::Whole {
@@ -651,6 +814,7 @@ impl Sampler {
                 let who = cell(&item.row, self.who).to_owned();
                 let key = group_key(self.plan.seed, &who);
                 if key >= *threshold {
+                    self.let_go(Some(Arc::new(item)));
                     return;
                 }
                 groups
@@ -661,24 +825,19 @@ impl Sampler {
                     })
                     .push(item);
                 *rows += 1;
-                while *rows > self.limit {
-                    let Some(ById(key, who)) = order.pop() else {
-                        break;
-                    };
-                    *threshold = key;
-                    *rows -= groups.remove(&who).map_or(0, |g| g.len());
-                }
+                self.trim_groups();
             }
             Picked::Recent(newest) => {
                 item.day = parse_day(cell(&item.row, self.when));
-                keep(newest, ByDay(Arc::new(item)), self.limit);
+                let out = keep(newest, ByDay(Arc::new(item)), self.limit);
+                self.let_go(out.map(|i| i.0));
             }
         }
     }
 
     /// The rows kept, in the order they came, and what happened.
-    pub fn done(mut self) -> (Vec<Vec<String>>, Report) {
-        if self.seen < WIDTH_ROWS {
+    pub fn done(mut self) -> (Vec<Row>, Report) {
+        if self.seen < WIDTH_ROWS && !self.tight {
             self.set_limit();
         }
         self.decide_copies();
@@ -726,7 +885,7 @@ impl Sampler {
             }
         };
         kept.sort_by_key(|item| item.id);
-        let rows: Vec<Vec<String>> = kept.into_iter().map(|item| item.row).collect();
+        let rows: Vec<Row> = kept.into_iter().map(|item| item.row).collect();
         let (mut checks, mut matches) = (Vec::new(), false);
         if !matches!(method, Method::All | Method::Recent) {
             let mut some = Stats::new(self.columns.len());
@@ -768,6 +927,11 @@ impl Sampler {
         };
         (rows, report)
     }
+}
+
+/// Takes the largest items of a heap until it has `most`.
+fn over<T: Ord>(heap: &mut BinaryHeap<T>, most: usize) -> impl Iterator<Item = T> + '_ {
+    std::iter::from_fn(move || (heap.len() > most).then(|| heap.pop()).flatten())
 }
 
 /// The items themselves; nothing else holds them by now.
@@ -846,7 +1010,7 @@ fn stratified(top: BinaryHeap<ByKey>, classes: Classes, limit: usize) -> Vec<Arc
 /// the columns it is read by.
 pub struct Part {
     pub columns: Vec<String>,
-    pub rows: Vec<Vec<String>>,
+    pub rows: Vec<Row>,
     pub report: Report,
     pub who: String,
     pub when: String,

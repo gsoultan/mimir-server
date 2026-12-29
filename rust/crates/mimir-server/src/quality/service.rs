@@ -16,7 +16,7 @@ use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::answers::Answers;
+use super::answers::{kept_label, Answers};
 use super::store;
 use crate::accounts::service::{timestamp, valid_id};
 use crate::models::archs::resolve;
@@ -87,10 +87,14 @@ impl Calls {
     /// after the prediction.
     async fn answer(&self, db: &AsyncPgDb, id: &str) -> Result<Option<tables::Answer>> {
         let a = store::get(db, id).await?;
-        if a.is_some() || !self.answers.waits(id) {
+        if a.is_some() {
             return Ok(a);
         }
-        self.answers.flush(db).await?;
+        if self.answers.waits(id) {
+            self.answers.flush(db).await?;
+        }
+        // Looked for once more even when it doesn't wait: it may have been
+        // stored since the first look.
         store::get(db, id).await
     }
 
@@ -131,7 +135,9 @@ impl Calls {
                     join_labels(labels)
                 )));
             }
-            if !labels.is_empty() && !labels.contains(&req.label) {
+            // A long label may come back as it was kept, from the review page.
+            let known = |l: &String| *l == req.label || kept_label(l) == req.label;
+            if !labels.is_empty() && !labels.iter().any(known) {
                 return Err(invalid(&format!(
                     "{} isn't one of {}'s answers: {}.",
                     go_quote(&req.label),

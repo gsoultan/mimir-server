@@ -7,6 +7,9 @@
 //! What the visit calls use of the rest of the server: its models and
 //! solutions, its queue of training runs, and the loop that makes plans.
 
+use std::rc::Rc;
+
+use kakarot::Error;
 use mimir_arch::ask::{encode, Files};
 use mimir_runtime::Cancel;
 use mimir_visits::plan::{Answer, Fields};
@@ -14,7 +17,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use crate::alerts::Notifier;
 use crate::app::Core;
-use crate::asking::Shelf;
+use crate::asking::{Ready, Shelf};
 use crate::background::Queue;
 use crate::solutions::service::Solutions;
 use crate::training::calls::Training;
@@ -41,17 +44,23 @@ impl Partners {
         }
     }
 
-    /// Asks the model `id` each question and answers them in order: none for
-    /// one it couldn't answer.
+    /// The model `id`, to be asked with [`Partners::ask`]; none when it is
+    /// gone or can't answer. It is read once for all the questions there are,
+    /// so that they are answered even while the database is away.
+    pub(super) async fn model(&self, db: &AsyncPgDb, id: &str) -> Result<Option<Rc<Ready>>, Error> {
+        let kept = self.shelf.get(db, id).await?;
+        Ok(kept.and_then(|s| s.ready.clone()))
+    }
+
+    /// Asks a model each question and answers them in order: none for one it
+    /// couldn't answer.
     pub(super) async fn ask(
         &self,
-        db: &AsyncPgDb,
-        id: &str,
+        model: Option<&Ready>,
         questions: &[Fields],
     ) -> Vec<Option<Answer>> {
         let mut out: Vec<Option<Answer>> = questions.iter().map(|_| None).collect();
-        let kept = self.shelf.get(db, id).await.ok().flatten();
-        let Some(m) = kept.and_then(|s| s.ready.clone()) else {
+        let Some(m) = model else {
             return out;
         };
         let (mut inputs, mut asked) = (Vec::with_capacity(questions.len()), Vec::new());
@@ -63,7 +72,7 @@ impl Partners {
         }
         // Whoever asks lets go of the answers by dropping this.
         let stop = Cancel::new();
-        let answers = self.shelf.engine().answer_all(&m, inputs, &stop).await;
+        let answers = self.shelf.engine().answer_all(m, inputs, &stop).await;
         for (slot, a) in asked.into_iter().zip(answers) {
             *slot = a.ok().map(|a| Answer {
                 output: a.output,

@@ -16,7 +16,6 @@ use aws_lc_rs::rsa::KeyPair;
 use aws_lc_rs::signature::RSA_PKCS1_SHA256;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use kinetio_http::client::Client;
 use kinetio_http::Method;
 use mimir_os::cpus;
 use serde_json::{json, Value};
@@ -24,7 +23,7 @@ use serde_json::{json, Value};
 use super::config::Config;
 use super::machine::{Machine, TAG};
 use super::providers::gpu_name;
-use super::rest::{base64url, escape, form, gone_is_fine, list, message, text, Refused, Rest};
+use super::rest::{base64url, escape, form, gone_is_fine, list, message, text, Refused, Rest, Web};
 
 /// Google's Deep Learning VM base image, which carries NVIDIA's driver and
 /// CUDA.
@@ -184,9 +183,9 @@ impl std::fmt::Debug for Token {
 }
 
 impl Gcp {
-    pub fn new(http: Client) -> Gcp {
+    pub fn new(web: Web) -> Gcp {
         Gcp {
-            api: Rest::new(http, "https://compute.googleapis.com/compute/v1"),
+            api: Rest::new(web, "https://compute.googleapis.com/compute/v1"),
             token: RefCell::default(),
             sign_in: None,
         }
@@ -249,7 +248,7 @@ impl Gcp {
         let path = format!("{zone}/instances");
         let mut made = self
             .api
-            .call(Method::Post, &path, &token, Some(&vm))
+            .make(Method::Post, &path, &token, Some(&vm))
             .await?;
         // Creating can still fail, such as when the zone has no GPU free;
         // wait to hear.
@@ -259,7 +258,7 @@ impl Gcp {
                 break;
             }
             let path = format!("{zone}/operations/{}/wait", escape(name));
-            made = self.api.call(Method::Post, &path, &token, None).await?;
+            made = self.api.make(Method::Post, &path, &token, None).await?;
         }
         match failure(&made) {
             Some(why) => Err(why),
@@ -303,8 +302,12 @@ impl Gcp {
 #[cfg(test)]
 impl Gcp {
     pub fn at(base: &str) -> Gcp {
+        Gcp::over(Web::default(), base)
+    }
+
+    pub fn over(web: Web, base: &str) -> Gcp {
         Gcp {
-            api: Rest::new(Client::new(), base),
+            api: Rest::new(web, base),
             token: RefCell::default(),
             sign_in: Some(format!("{base}/token")),
         }

@@ -37,13 +37,13 @@ use crate::csv;
 use crate::datasets::archs::TABLE;
 use crate::datasets::store as datasets;
 use crate::files::aside;
+use crate::predict::places::Places;
 use crate::quality::answers::matches_truth;
 use crate::rows::clean_header;
 use crate::text::go_quote;
 use crate::training::datasets::{dataset_of, source};
 use crate::training::rows::job_of;
 use crate::usage::Meter;
-use crate::workers::Turn;
 
 /// The most held-out rows scored.
 const MAX_ROWS: usize = 2000;
@@ -72,8 +72,13 @@ static WORDS: LazyLock<Option<Regex>> = LazyLock::new(|| {
 });
 
 /// Lets one table be read at a time.
-#[derive(Default)]
-pub struct Reading(Turn);
+pub struct Reading(Places);
+
+impl Default for Reading {
+    fn default() -> Reading {
+        Reading(Places::new(1))
+    }
+}
 
 /// What the call works with.
 #[derive(Clone)]
@@ -110,9 +115,9 @@ impl Groups {
         let kind = splittable(asking::kind(&db, &m.architecture).await?, &m)?;
         let admitted = self.meter.admit(&db, p).await;
         admitted.map_err(|e| e.answer(&ctx))?;
-        let (examples, settings) = learned_from(&db, &m).await?;
+        let (examples, run) = learned_from(&db, &m).await?;
         let target = examples.target.clone();
-        let (held, by) = self.held_out(examples, &kind, settings).await?;
+        let (held, by) = self.held_out(examples, &kind, run).await?;
         let mut res = pb::CheckGroupsResponse {
             number: kind.answers == output::NUMBER,
             held_out_by: by,
@@ -154,13 +159,15 @@ impl Groups {
         &self,
         d: tables::Dataset,
         kind: &Architecture,
-        settings: Settings,
+        run: Run,
     ) -> Result<(Held, String)> {
-        let _turn = self.reading.0.take().await;
+        let turn = self.reading.0.take().await;
         let (data, kind) = (self.models.data.clone(), kind.clone());
         let read = move || {
+            // To the end, also when the caller has left.
+            let _turn = turn;
             let src = source(&data, &dataset_of(d)).map_err(|_| UNREAD.to_owned())?;
-            let (rows, by) = held_out_rows(&src, &kind, &settings)
+            let (rows, by) = held_out_rows(&src, &kind, &run.settings, run.left)
                 .map_err(|e| {
                     format!("The examples this model learned from can't be split again: {e}")
                 })?
@@ -218,8 +225,15 @@ fn splittable(kind: Option<Architecture>, m: &tables::MlModel) -> Result<Archite
     Ok(kind)
 }
 
-/// The examples a model learned from, and the settings of its run.
-async fn learned_from(db: &AsyncPgDb, m: &tables::MlModel) -> Result<(tables::Dataset, Settings)> {
+/// What the run that taught a model did with its examples.
+struct Run {
+    settings: Settings,
+    /// How many of them it left out to fit its memory.
+    left: usize,
+}
+
+/// The examples a model learned from, and its run.
+async fn learned_from(db: &AsyncPgDb, m: &tables::MlModel) -> Result<(tables::Dataset, Run)> {
     let Some(j) = store::job(db, &m.job_id).await? else {
         return Err(precondition(
             "The run that taught this model was deleted, so the rows it was scored on are unknown.",
@@ -234,7 +248,12 @@ async fn learned_from(db: &AsyncPgDb, m: &tables::MlModel) -> Result<(tables::Da
             m.name
         )));
     }
-    Ok((d, job_of(j).settings))
+    let left = j.report["left"].as_u64();
+    let run = Run {
+        left: left.and_then(|n| usize::try_from(n).ok()).unwrap_or(0),
+        settings: job_of(j).settings,
+    };
+    Ok((d, run))
 }
 
 /// Rows of a table, their cells trimmed.

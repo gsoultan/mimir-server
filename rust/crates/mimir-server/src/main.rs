@@ -9,8 +9,9 @@
 //! that work for it.
 
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
-use kinetio_http::grpc::Health;
 use kinetio_http::Shutdown;
 use mimir_os::cpus;
 use mimir_server::alerts::Notifier;
@@ -22,7 +23,7 @@ use mimir_server::settings::{about, updates::Upkeep};
 use mimir_server::start::{boot, ops};
 use mimir_server::update::launch;
 use mimir_server::workers::role;
-use mimir_server::{config, config::PROGRAM, gpu, health, log, shedding, stop, VERSION};
+use mimir_server::{config, config::PROGRAM, gpu, log, shedding, stop, VERSION};
 
 fn main() -> ExitCode {
     about::started();
@@ -35,9 +36,8 @@ fn main() -> ExitCode {
     if let Some(done) = ops::run(&args) {
         return done;
     }
-    // Before any other thread starts, so that every one leaves them to the
-    // task that lets the requests in flight finish.
-    if let Err(err) = stop::block() {
+    // Before any other thread starts, so that every one leaves them to it.
+    if let Err(err) = stop::watch() {
         eprintln!("{PROGRAM}: signals: {err}");
         return ExitCode::FAILURE;
     }
@@ -78,31 +78,38 @@ fn serve(cfg: config::Config) -> Result<bool, String> {
     let Some(mut ready) = boot::console(cfg)? else {
         return Ok(false); // stopped before setup finished
     };
-    let Some(server) = ready.listen()? else {
-        return Ok(false);
-    };
-    let health = Health::new();
-    for service in health::SERVICES {
-        health.set_serving(service, true);
-    }
+    let server = ready.listen()?;
     let stop = Shutdown::new();
     let mut shared = Shared::of(&ready);
-    shared.upkeep = Some(Upkeep::of(&ready, stop.clone()));
+    // No new connections, and the calls under way get time to finish. The
+    // link of a worker would last as long as the worker does.
+    let end = {
+        let (stop, machines) = (stop.clone(), shared.machines.clone());
+        move || {
+            stop.shutdown();
+            machines.close();
+        }
+    };
+    shared.upkeep = Some(Upkeep::of(&ready, end.clone()));
     cpus::start_pool().map_err(|e| format!("threads: {e}"))?;
     let loops = Loops::start(&shared).map_err(|e| format!("background work: {e}"))?;
     let memory = ready.memory.clone();
     let critical = shedding::watch(&memory, shared.engine.cache());
-    let result = server.with_shutdown(stop.clone()).serve(|core| {
+    // Asked a second time, or once this is over, the program ends at once.
+    let asked = Arc::new(AtomicBool::new(false));
+    let ending = stop::ends({
+        let asked = asked.clone();
+        move || {
+            asked.store(true, Ordering::Release);
+            end();
+        }
+    });
+    let result = server.with_shutdown(stop).serve(|core| {
         if core == 0 {
-            let (ending, machines) = (stop.clone(), shared.machines.clone());
-            kinetio::spawn(async move {
-                // A link lasts as long as its worker does, so end them all.
-                stop::on_signal(ending, move || machines.close()).await;
-            });
             let memory = memory.clone();
             kinetio::spawn(async move { memory.run().await });
         }
-        let made = Core::new(&shared);
+        let made = Core::serving(&shared);
         if core == 0 {
             let notifier = Notifier::new(made.db.clone(), shared.secrets.clone());
             let (memory, critical) = (memory.clone(), critical.clone());
@@ -112,9 +119,13 @@ fn serve(cfg: config::Config) -> Result<bool, String> {
             let (settings, data) = (made.settings(), shared.data.clone());
             kinetio::spawn(async move { settings.confirm_update(data).await });
         }
-        app::watched(&made, &health)
+        app::watched(&made)
     });
     loops.finish(FINISH);
+    drop(ending);
     result.map_err(|e| e.to_string())?;
-    Ok(shared.upkeep.is_some_and(|u| u.restarting()))
+    // Whoever stops the server while it changes over to a new version wants
+    // it stopped.
+    let restarts = shared.upkeep.is_some_and(|u| u.restarting());
+    Ok(restarts && !asked.load(Ordering::Acquire))
 }

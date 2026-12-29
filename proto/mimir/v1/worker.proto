@@ -55,8 +55,9 @@ service WorkerService {
   // the first time adds a worker for it, which teaches only.
   rpc UpdateCloudGpu(UpdateCloudGpuRequest) returns (UpdateCloudGpuResponse);
   // StopCloudGpu stops the rented GPU now, whatever it is doing. Runs on
-  // it go back in the queue to resume from their checkpoints, and start
-  // it again if they still wait.
+  // it go back in the queue, and start another if they still wait. There
+  // they learn from the beginning, as their checkpoints go with the
+  // machine.
   rpc StopCloudGpu(StopCloudGpuRequest) returns (StopCloudGpuResponse);
 }
 
@@ -288,6 +289,8 @@ message LoadTask {
   string architecture = 3;
   ModelSpec spec = 4;
   bytes weights = 5;
+  // version is what questions name these weights by (PredictTask.version).
+  string version = 6;
 }
 
 message LoadResult {
@@ -342,6 +345,11 @@ message Hello {
   // the console (every mimir-server worker can); whether it does is
   // the console's choice, Worker.read_data.
   bool reads_data = 13;
+  // checks_version says the worker answers a question only with the
+  // version it names (PredictTask.version), and asks for the weights when
+  // it has another. One that doesn't is sent them whenever the console
+  // isn't sure which version it has.
+  bool checks_version = 14;
 }
 
 // Heartbeat keeps the link alive and carries fresh stats.
@@ -377,6 +385,10 @@ message PredictTask {
   // trace is the W3C trace context (traceparent, tracestate) of the
   // request the task is part of, so the worker's spans join its trace.
   map<string, string> trace = 7;
+  // version is the version of the model to answer with: a worker that has
+  // another one asks for the weights. Empty takes any version, such as
+  // while a new one is on its way.
+  string version = 8;
 }
 
 message PredictResult {
@@ -427,6 +439,11 @@ message TrainTask {
   // trace is the W3C trace context of the training run, as on
   // PredictTask.
   map<string, string> trace = 18;
+  // confirms says that the console sends CancelTask with received set once
+  // it has the result. The worker keeps the run's checkpoint until then, so
+  // that a run whose result was lost on the way needn't be taught again. An
+  // older console doesn't say so, and gets the result only once.
+  bool confirms = 19;
 }
 
 // GroupShare is one member's weights for a group's next average. round
@@ -474,8 +491,13 @@ message TrainResult {
   int32 devices = 10;
 }
 
+// CancelTask tells the worker to stop a task, unless it has ended.
 message CancelTask {
   string task_id = 1;
+  // received says that nothing is to stop: the console has the result of
+  // this TrainTask, so what the worker keeps for its run can go. An older
+  // worker finds no such task and does nothing.
+  bool received = 2;
 }
 
 // ReadTask asks a worker that reads data (Worker.reads_data) to read a
@@ -515,10 +537,11 @@ message ReadReply {
 
 // CloudGpu is a GPU rented by the minute for training, from Modal, AWS
 // EC2, Google Cloud, RunPod, Lambda Cloud or Vast.ai. When a training run
-// waits that no other worker can take, the console starts a machine with
-// that GPU running this server as a worker that teaches only. It stops
-// once it has had nothing to do for idle_minutes, and the console removes
-// the machine, so it is paid for only while it trains.
+// that learns on a GPU waits and no other worker can take it, the console
+// starts a machine with that GPU running this server as a worker that
+// teaches only. It stops once it has had nothing to do for idle_minutes,
+// and the console removes the machine, so it is paid for only while it
+// trains.
 message CloudGpu {
   bool enabled = 1;
   // provider is "modal", "aws", "gcp", "runpod", "lambda" or "vast".
@@ -541,14 +564,17 @@ message CloudGpu {
   string console_url = 5;
   // idle_minutes is how long it waits for more work before it stops.
   int32 idle_minutes = 6;
-  // max_hours is the longest one machine runs. A run still going then
-  // goes back in the queue and resumes on a fresh one.
+  // max_hours is the longest one machine runs. A run it had for most of
+  // that time and that isn't done then fails, since another machine would
+  // come no further; one it took on later goes back in the queue and
+  // starts again on a fresh machine.
   int32 max_hours = 7;
   // capacity is how many runs it trains at once.
   int32 capacity = 8;
   // program_url, when set, is where the machine downloads mimir-server
   // for linux/amd64 from. Empty takes it from this console, which works
-  // when the console itself runs on linux/amd64 (can_serve_program).
+  // when the console itself runs on linux/amd64 and isn't the static
+  // build, which can't use a GPU (can_serve_program).
   string program_url = 9;
   bool can_serve_program = 10;
   // worker_id is the worker the rented GPU joins as.
@@ -559,11 +585,15 @@ message CloudGpu {
   string state = 12;
   google.protobuf.Timestamp state_time = 13;
   string error = 14;
-  // machines is the most GPUs rented at once, from 1 to 16: a run split
-  // between several workers starts one for each worker it lacks.
+  // machines is the most GPUs rented at once, from 1 to 16: the first for
+  // a run that nothing else takes, and each for the runs placed on it.
   int32 machines = 18;
   // running is how many rented machines are starting or running now.
   int32 running = 19;
+  // stuck names the machines that couldn't be stopped, however often
+  // their provider was asked, with what it said. They may go on costing
+  // money until someone stops them there. Empty when there are none.
+  string stuck = 20;
 }
 
 message GetCloudGpuRequest {}

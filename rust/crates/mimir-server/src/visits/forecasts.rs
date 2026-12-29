@@ -235,7 +235,10 @@ impl Visits {
                 runs.check_limit(&db, p).await?;
                 self.teach_forecast(&db, runs, fc, h, &actor(p)).await
             }
-            None => Ok(fc),
+            None => {
+                files::let_go(h);
+                Ok(fc)
+            }
         }
     }
 
@@ -394,7 +397,7 @@ impl Visits {
         fc.ahead_days = spec.question.ahead;
         check_history_months(fc.history_months)?;
         let (logs, details) = self
-            .history_tables(p, &spec, &logs, &details, conn.as_ref())
+            .history_tables(p, &spec, logs, details, conn.as_ref())
             .await?;
         let by_query = spec.logs.iter().any(|l| !l.query.is_empty());
         let details_by_query = spec.details.as_ref().is_some_and(|d| !d.query.is_empty());
@@ -420,7 +423,10 @@ impl Visits {
                 runs.check_limit(&db, p).await?;
                 self.teach_history(&db, runs, fc, h, &actor(p)).await
             }
-            None => Ok(fc),
+            None => {
+                files::let_go(h);
+                Ok(fc)
+            }
         }
     }
 
@@ -438,11 +444,14 @@ impl Visits {
         check_history_months(months)?;
         fc.history_months = months;
         let found = if from_history(&fc) {
-            let (_, found) = self.model_history(&fc).await?.map_err(cant)?;
+            let (h, found) = self.model_history(&fc).await?.map_err(cant)?;
+            files::let_go(h);
             found.to_json(None)
         } else {
             let h = self.forecast_history(&fc).await?.map_err(cant)?;
-            find(h).await.1.to_json(0, 0.0)
+            let (h, found) = find(h).await;
+            files::let_go(h);
+            found.to_json(0, 0.0)
         };
         forecast_store::set_history(&db, &fc.id, months, found).await?;
         self.record
@@ -480,10 +489,7 @@ impl Visits {
             promos: tidied(req.promos_csv).await,
             days_off: req.days_off_csv,
         };
-        if !given.promos.is_empty() {
-            forecast::read_promos(&given.promos)
-                .map_err(|e| invalid(format!("{}.", capital(&e))))?;
-        }
+        let given = checked(given).await?;
         let h = self.renewed(&fc, given).await?;
         let (h, found) = find(h).await;
         forecast_store::set_findings(&db, &fc.id, found.to_json(0, 0.0)).await?;
@@ -495,6 +501,8 @@ impl Visits {
             let runs = &partners.training;
             runs.check_limit(&db, p).await?;
             fc = self.teach_forecast(&db, runs, fc, h, &actor(p)).await?;
+        } else {
+            files::let_go(h);
         }
         Ok(pb::RenewVisitForecastResponse {
             forecast: Some(self.forecast_proto(&db, p, fc).await),
@@ -647,14 +655,26 @@ fn can_renew(fc: &Forecast, req: &pb::RenewVisitForecastRequest) -> Result<()> {
         ));
     }
     fits(&[&req.days_off_csv])?;
-    if days_off {
-        forecast::read_days_off(&req.days_off_csv)
-            .map_err(|e| invalid(format!("{}.", capital(&e))))?;
-    }
     if req.orders_csv.is_empty() && !lists_only {
         return Err(invalid("Give the newer orders as a CSV file."));
     }
     fits(&[&req.orders_csv, &req.visits_csv, &req.promos_csv])
+}
+
+/// `given`, whose promos and days off can be read, or why they can't.
+async fn checked(given: Given) -> Result<Given> {
+    let size = given.promos.len() + given.days_off.len();
+    let read = move || {
+        if !given.days_off.is_empty() {
+            forecast::read_days_off(&given.days_off)?;
+        }
+        if !given.promos.is_empty() {
+            forecast::read_promos(&given.promos)?;
+        }
+        Ok(given)
+    };
+    let read: std::result::Result<Given, String> = files::work(size, read).await;
+    read.map_err(|e| invalid(format!("{}.", capital(&e))))
 }
 
 #[cfg(test)]

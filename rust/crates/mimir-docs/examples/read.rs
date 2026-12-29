@@ -13,7 +13,7 @@ fn main() {
             continue;
         };
         let b = std::fs::read(&name).unwrap_or_default();
-        match mimir_docs::read(kind, &b) {
+        match mimir_docs::read(kind, &b, &|| false) {
             Ok(text) => println!("{text}"),
             Err(e) => eprintln!("{name}: {e}"),
         }

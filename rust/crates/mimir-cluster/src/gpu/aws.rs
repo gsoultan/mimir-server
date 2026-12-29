@@ -10,16 +10,16 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use kinetio_http::client::Client;
+use kinetio::time::sleep;
 
 use super::aws_auth::{env, sign, Credentials, Finder};
 use super::config::Config;
 use super::machine::{Machine, TAG};
-use super::rest::form;
+use super::rest::{form, Web};
 use super::xml::{self, Element};
 
 /// AWS's Deep Learning Base AMI, which carries NVIDIA's driver and CUDA;
@@ -28,6 +28,14 @@ const IMAGE: &str = "Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 22.04)
 
 /// The EC2 Query API version the calls are written for.
 const VERSION: &str = "2016-11-15";
+
+/// The call that makes an instance.
+const RUN: &str = "RunInstances";
+
+/// How often a new instance is asked for until EC2 knows it, and how many
+/// times: some of its servers take up to a few minutes to hear of one.
+const POLL: Duration = Duration::from_secs(5);
+const POLLS: usize = 40;
 
 /// The parameters of a call, in the order they are sent and signed.
 type Params = BTreeMap<String, String>;
@@ -161,22 +169,25 @@ fn endpoint(region: &str) -> String {
 
 #[derive(Debug)]
 pub(super) struct Aws {
-    http: Client,
+    web: Web,
     /// Where the console's own credentials come from.
     finder: Finder,
     /// Those last found, kept while they last.
     own: RefCell<Option<Credentials>>,
     /// An address to call instead of EC2's own, for tests.
     at: Option<String>,
+    /// [`POLL`], but for tests.
+    poll: Duration,
 }
 
 impl Aws {
-    pub fn new(http: Client) -> Aws {
+    pub fn new(web: Web) -> Aws {
         Aws {
-            finder: Finder::new(http.clone()),
-            http,
+            finder: Finder::new(web.quick.clone()),
+            web,
             own: RefCell::default(),
             at: None,
+            poll: POLL,
         }
     }
 
@@ -211,7 +222,12 @@ impl Aws {
         let body = form(params.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         let url = self.at.clone().unwrap_or_else(|| endpoint(region));
         let credentials = self.credentials(config).await?;
-        let mut request = self.http.post(&url);
+        let http = if action == RUN {
+            &self.web.patient
+        } else {
+            &self.web.quick
+        };
+        let mut request = http.post(&url);
         let headers = sign(&credentials, &url, &body, "ec2", region, SystemTime::now());
         for (name, value) in headers.iter().flatten() {
             request = request.header(name, value);
@@ -249,19 +265,34 @@ impl Aws {
         let images = self.call(config, "DescribeImages", params).await?;
         let image = newest_image(&images)
             .ok_or_else(|| format!("AWS has no Deep Learning Base AMI in {}", config.region))?;
-        let made = self
-            .call(config, "RunInstances", run_input(m, &image))
-            .await?;
+        let made = self.call(config, RUN, run_input(m, &image)).await?;
         let first = made.items(&["instancesSet"]).next();
-        first
+        let id = first
             .map(|i| i.text_at(&["instanceId"]).to_owned())
             .filter(|id| !id.is_empty())
-            .ok_or_else(|| "AWS gave no instance id".to_owned())
+            .ok_or_else(|| "AWS gave no instance id".to_owned())?;
+        self.known(config, &id).await;
+        Ok(id)
+    }
+
+    async fn describe(&self, config: &Config, id: &str) -> Result<Element, Refused> {
+        let params = Params::from([("InstanceId.1".to_owned(), id.to_owned())]);
+        self.call(config, "DescribeInstances", params).await
+    }
+
+    /// Waits until EC2 knows a new instance. Before that it seems to be gone
+    /// already, and would be forgotten while it runs.
+    async fn known(&self, config: &Config, id: &str) {
+        for _ in 0..POLLS {
+            match self.describe(config, id).await {
+                Err(refused) if refused.is_not_found() => sleep(self.poll).await,
+                _ => return,
+            }
+        }
     }
 
     pub async fn exited(&self, config: &Config, id: &str) -> Result<Option<Option<i32>>, String> {
-        let params = Params::from([("InstanceId.1".to_owned(), id.to_owned())]);
-        let answer = match self.call(config, "DescribeInstances", params).await {
+        let answer = match self.describe(config, id).await {
             Ok(answer) => answer,
             Err(refused) if refused.is_not_found() => return Ok(Some(None)),
             Err(refused) => return Err(refused.into()),
@@ -301,9 +332,15 @@ fn instances(answer: &Element) -> impl Iterator<Item = &Element> {
 #[cfg(test)]
 impl Aws {
     pub fn at(base: &str) -> Aws {
-        let mut aws = Aws::new(Client::new());
-        aws.at = Some(base.to_owned());
-        aws
+        Aws::over(Web::default(), base)
+    }
+
+    pub fn over(web: Web, base: &str) -> Aws {
+        Aws {
+            at: Some(base.to_owned()),
+            poll: Duration::from_millis(1),
+            ..Aws::new(web)
+        }
     }
 }
 

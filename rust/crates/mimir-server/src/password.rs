@@ -6,8 +6,12 @@
 
 //! Passwords and tokens: argon2id hashes in the PHC form Go writes, and random
 //! secrets whose SHA-256 the store keeps.
+//!
+//! What bounds the work: one hash at a time for each CPU, and a line of
+//! [`WAITING`] for each of those ([`turn`]).
 
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::LazyLock;
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
@@ -15,6 +19,7 @@ use base64::Engine;
 use mimir_os::cpus;
 
 use crate::auth::hash_token;
+use crate::predict::places::{Place, Places};
 
 // Argon2id parameters, per the OWASP 2024 recommendation.
 const TIME: u32 = 2;
@@ -41,56 +46,109 @@ pub const DUMMY_HASH: &str =
 pub enum PasswordError {
     TooShort,
     TooLong,
+    /// Too many wait for a CPU already.
+    Busy,
     Failed,
 }
 
-/// How many hashes run at once: one per CPU. Each takes 19 MiB and a whole
-/// CPU, so more at once would only add memory.
-struct Slots {
-    free: Mutex<usize>,
-    freed: Condvar,
+/// How many wait for each CPU before the next is turned away. It works
+/// through them in about five seconds; a longer line would only have more
+/// people wait for an answer they have given up on.
+const WAITING: usize = 100;
+
+/// Those who want a CPU for a while. Waiting for one takes no thread, so a
+/// burst of sign-ins leaves the helper threads to the rest of the server.
+struct Line {
+    /// One for each CPU: a hash takes a whole CPU and 19 MiB, so more at once
+    /// would only add memory.
+    places: Places,
+    waiting: AtomicUsize,
+    most: usize,
 }
 
-static SLOTS: Slots = Slots {
-    free: Mutex::new(0),
-    freed: Condvar::new(),
-};
-static SLOTS_INIT: std::sync::Once = std::sync::Once::new();
-
-fn with_slot<T>(f: impl FnOnce() -> T) -> T {
-    SLOTS_INIT.call_once(|| {
-        let n = cpus::count();
-        *SLOTS.free.lock().unwrap_or_else(PoisonError::into_inner) = n;
-    });
-    {
-        let mut free = SLOTS.free.lock().unwrap_or_else(PoisonError::into_inner);
-        while *free == 0 {
-            free = SLOTS
-                .freed
-                .wait(free)
-                .unwrap_or_else(PoisonError::into_inner);
+impl Line {
+    fn new(places: usize, most: usize) -> Line {
+        Line {
+            places: Places::new(places),
+            waiting: AtomicUsize::new(0),
+            most,
         }
-        *free -= 1;
     }
-    let out = f();
-    *SLOTS.free.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-    SLOTS.freed.notify_one();
-    out
+
+    /// The next place, first come first; `None` when the line is full.
+    async fn place(&self) -> Option<Place> {
+        let _waiting = Waiting::join(self)?;
+        Some(self.places.take().await)
+    }
+}
+
+/// One of those in line, until it has a place or gives up.
+struct Waiting<'a>(&'a AtomicUsize);
+
+impl Waiting<'_> {
+    fn join(line: &Line) -> Option<Waiting<'_>> {
+        let more = |n| (n < line.most).then_some(n + 1);
+        let joined = line
+            .waiting
+            .try_update(Ordering::AcqRel, Ordering::Acquire, more);
+        joined.ok().map(|_| Waiting(&line.waiting))
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// A turn to hash one password.
+pub struct Turn(Place);
+
+/// Waits for a turn to hash a password.
+///
+/// # Errors
+/// [`PasswordError::Busy`] when too many wait already.
+pub async fn turn() -> Result<Turn, PasswordError> {
+    static LINE: LazyLock<Line> = LazyLock::new(|| {
+        let cpus = cpus::count();
+        Line::new(cpus, cpus.saturating_mul(WAITING))
+    });
+    LINE.place().await.map(Turn).ok_or(PasswordError::Busy)
+}
+
+impl Turn {
+    /// Does `work` on a thread that may block. The turn is given on when that
+    /// is done, also when nobody waits for it any more.
+    async fn take<T: Send + 'static>(self, work: impl FnOnce() -> T + Send + 'static) -> T {
+        let Turn(place) = self;
+        let working = cpus::aside(move || {
+            let done = work();
+            drop(place);
+            done
+        });
+        working.await
+    }
+
+    /// Whether `password` matches `encoded`.
+    pub async fn check(self, encoded: String, password: String) -> bool {
+        if password.len() > MAX_PASSWORD {
+            return false; // never stored, so never matches; and not worth hashing
+        }
+        self.take(move || check_now(&encoded, &password)).await
+    }
 }
 
 fn id_key(password: &[u8], salt: &[u8], m: u32, t: u32, p: u32, len: usize) -> Option<Vec<u8>> {
     let params = Params::new(m, t, p, Some(len)).ok()?;
     let mut out = vec![0u8; len];
-    with_slot(|| {
-        Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-            .hash_password_into(password, salt, &mut out)
-            .ok()
-    })?;
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(password, salt, &mut out)
+        .ok()?;
     Some(out)
 }
 
-/// An argon2id hash of `password`, encoded as Go encodes it. It runs on
-/// kinetio's blocking pool, so the core keeps serving while it works.
+/// An argon2id hash of `password`, encoded as Go encodes it, made when its
+/// [`turn`] comes.
 pub async fn hash(password: String) -> Result<String, PasswordError> {
     if password.len() < MIN_PASSWORD {
         return Err(PasswordError::TooShort);
@@ -100,23 +158,16 @@ pub async fn hash(password: String) -> Result<String, PasswordError> {
     }
     let mut salt = [0u8; SALT_LEN];
     getrandom::fill(&mut salt).map_err(|_| PasswordError::Failed)?;
-    let key =
-        cpus::aside(move || id_key(password.as_bytes(), &salt, MEMORY, TIME, THREADS, KEY_LEN))
-            .await
-            .ok_or(PasswordError::Failed)?;
+    let key = turn()
+        .await?
+        .take(move || id_key(password.as_bytes(), &salt, MEMORY, TIME, THREADS, KEY_LEN))
+        .await
+        .ok_or(PasswordError::Failed)?;
     Ok(format!(
         "$argon2id$v=19$m={MEMORY},t={TIME},p={THREADS}${}${}",
         STANDARD_NO_PAD.encode(salt),
         STANDARD_NO_PAD.encode(key)
     ))
-}
-
-/// Whether `password` matches `encoded`, on the blocking pool.
-pub async fn check(encoded: String, password: String) -> bool {
-    if password.len() > MAX_PASSWORD {
-        return false; // never stored, so never matches; and not worth hashing
-    }
-    cpus::aside(move || check_now(&encoded, &password)).await
 }
 
 fn check_now(encoded: &str, password: &str) -> bool {
@@ -159,7 +210,79 @@ pub fn new_token(prefix: &str) -> Option<(String, String)> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::future::{poll_fn, Future};
+    use std::pin::{pin, Pin};
+    use std::rc::Rc;
+    use std::task::Poll;
+    use std::time::Duration;
+
+    use kinetio::time::timeout;
+
     use super::*;
+
+    /// Whether `password` matches `encoded`, once it has its turn.
+    async fn check(encoded: String, password: String) -> bool {
+        turn().await.unwrap().check(encoded, password).await
+    }
+
+    /// Whether `place` is still waited for after another look.
+    async fn waits(mut place: Pin<&mut impl Future<Output = Option<Place>>>) -> bool {
+        poll_fn(|cx| Poll::Ready(place.as_mut().poll(cx).is_pending())).await
+    }
+
+    /// Whether whoever comes to `line` now is turned away at once.
+    async fn is_full(line: &Line) -> bool {
+        let mut place = pin!(line.place());
+        let looked = poll_fn(|cx| Poll::Ready(place.as_mut().poll(cx)));
+        matches!(looked.await, Poll::Ready(None))
+    }
+
+    #[test]
+    fn a_full_line_turns_callers_away() {
+        kinetio::block_on(async {
+            let line = Line::new(1, 2);
+            let first = line.place().await.unwrap();
+            let mut second = Box::pin(line.place());
+            let mut third = Box::pin(line.place());
+            assert!(waits(second.as_mut()).await && waits(third.as_mut()).await);
+            assert!(is_full(&line).await);
+            // One that gives up leaves its place in the line to another.
+            drop(third);
+            let mut fourth = Box::pin(line.place());
+            assert!(waits(fourth.as_mut()).await);
+            assert!(is_full(&line).await);
+            drop(first);
+            assert!(waits(fourth.as_mut()).await, "it isn't its turn yet");
+            drop(second.await.unwrap());
+            drop(fourth.await.unwrap());
+            assert_eq!(line.waiting.load(Ordering::Acquire), 0);
+        });
+    }
+
+    #[test]
+    fn those_in_line_keep_no_thread() {
+        // More than there are helper threads.
+        const MANY: usize = 600;
+        kinetio::block_on(async {
+            let line = Rc::new(Line::new(1, MANY));
+            let first = line.place().await.unwrap();
+            let mut waiting = Vec::new();
+            for _ in 0..MANY {
+                let line = Rc::clone(&line);
+                waiting.push(kinetio::spawn(async move { line.place().await.is_some() }));
+            }
+            while line.waiting.load(Ordering::Acquire) < MANY {
+                kinetio::yield_now().await;
+            }
+            // Other work gets a thread as if nobody waited.
+            let other = timeout(Duration::from_secs(5), cpus::aside(|| 7)).await;
+            assert_eq!(other.unwrap(), 7);
+            drop(first);
+            for one in waiting {
+                assert!(one.await.unwrap());
+            }
+        });
+    }
 
     #[test]
     fn hashes_check_and_refuse() {

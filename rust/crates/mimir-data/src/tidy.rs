@@ -15,6 +15,7 @@ use crate::csv;
 use crate::dates::{self, Order, Style};
 use crate::plain::{self, Mark};
 use crate::schema::{self, go_lower, Column};
+use crate::table::MAX_FEATURES;
 
 /// What a column's cells didn't settle.
 pub const THOUSANDS: &str = "thousands";
@@ -68,7 +69,8 @@ pub fn style_name(s: Style) -> &'static str {
 }
 
 /// The CSV b in plain form. One that needs no change comes back as it is, and
-/// so does one that can't be read.
+/// so does one that can't be read. Columns past the most a table may have are
+/// left as they are.
 pub fn read(b: &[u8], query: bool, known: &[Column]) -> Tidied {
     let (sep, from) = separator(b);
     let rest = b.get(from..).unwrap_or_default();
@@ -81,18 +83,12 @@ pub fn read(b: &[u8], query: bool, known: &[Column]) -> Tidied {
             }
         }
     };
-    let mut out = Tidied {
-        csv: b.to_vec(),
-        columns: cols.iter().map(|c| c.col.clone()).collect(),
-    };
     let changes = sep != b',' || from > 0 || cols.iter().any(|c| c.changes);
-    if !changes {
-        return out;
+    let csv = changes.then(|| rewrite(rest, sep, Some(&cols))).flatten();
+    Tidied {
+        csv: csv.unwrap_or_else(|| b.to_vec()),
+        columns: cols.into_iter().map(|c| c.col).collect(),
     }
-    if let Some(t) = rewrite(rest, sep, Some(&cols)) {
-        out.csv = t;
-    }
-    out
 }
 
 /// B with commas between its cells, whatever it had.
@@ -281,10 +277,12 @@ fn number(v: &str, s: Style) -> Option<(String, Mark)> {
 }
 
 /// Every cell read once to work out how each column is written; None when a
-/// record is broken.
+/// record is broken. What is kept of a column takes hundreds of times the comma
+/// that may be all there is of it in the file, so no more are looked at than a
+/// table may have: [`MAX_FEATURES`] and the answer.
 fn look(b: &[u8], sep: u8, query: bool, known: &[Column]) -> Option<Vec<Seen>> {
     let mut r = reader(b, sep);
-    let header = match r.read() {
+    let header = match r.read_most(MAX_FEATURES + 1) {
         csv::Read::Record(h) => h,
         _ => return None,
     };
@@ -308,14 +306,15 @@ fn look(b: &[u8], sep: u8, query: bool, known: &[Column]) -> Option<Vec<Seen>> {
         })
         .collect();
     loop {
-        match r.read() {
-            csv::Read::Record(rec) => {
-                for (c, v) in cols.iter_mut().zip(rec.iter()) {
-                    c.add(v);
-                }
+        let step = r.read_each(|i, v| {
+            if let Some(c) = cols.get_mut(i) {
+                c.add(v);
             }
-            csv::Read::Broken(_) => return None,
-            csv::Read::End => break,
+        });
+        match step {
+            csv::Step::Record => {}
+            csv::Step::Broken(_) => return None,
+            csv::Step::End => break,
         }
     }
     // What the rest of the file shows: a file is written in one country.
@@ -601,30 +600,30 @@ impl Seen {
 }
 
 /// B with commas between its cells, each in plain form when cols are given;
-/// None when a record is broken.
+/// None when a record is broken. Each cell is written as it is read, so a line
+/// of any number of cells takes no more memory than its text.
 fn rewrite(b: &[u8], sep: u8, cols: Option<&[Seen]>) -> Option<Vec<u8>> {
     let mut r = reader(b, sep);
     let mut out = String::with_capacity(b.len() + b.len() / 16);
     let mut first = true;
     loop {
-        let mut rec = match r.read() {
-            csv::Read::Record(rec) => rec,
-            csv::Read::Broken(_) => return None,
-            csv::Read::End => break,
-        };
-        if first {
-            if let Some(h) = rec.first_mut() {
-                if let Some(rest) = h.strip_prefix('\u{feff}') {
-                    *h = rest.to_owned();
+        let step = r.read_each(|i, v| {
+            let col = cols.and_then(|c| c.get(i)).filter(|_| !first);
+            match col {
+                Some(c) => csv::write_cell(&mut out, i, &c.cell(v)),
+                None if first && i == 0 => {
+                    let v = v.strip_prefix('\u{feff}').unwrap_or(v);
+                    csv::write_cell(&mut out, i, v);
                 }
+                None => csv::write_cell(&mut out, i, v),
             }
-            first = false;
-        } else if let Some(cols) = cols {
-            for (v, c) in rec.iter_mut().zip(cols.iter()) {
-                *v = c.cell(v);
-            }
+        });
+        match step {
+            csv::Step::Record => out.push('\n'),
+            csv::Step::Broken(_) => return None,
+            csv::Step::End => break,
         }
-        csv::write_record(&mut out, &rec);
+        first = false;
     }
     Some(out.into_bytes())
 }
@@ -694,6 +693,21 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// Each column looked at takes memory, and one more is one comma more.
+    #[test]
+    fn no_more_columns_are_looked_at_than_a_table_may_have() {
+        let line = |cell: &str| vec![cell; 3000].join(";");
+        let b = format!("{}\n{}\n", line("n"), line("1.250.000,5"));
+        let got = read(b.as_bytes(), false, &[]);
+        assert_eq!(got.columns.len(), MAX_FEATURES + 1);
+        let text = String::from_utf8(got.csv).unwrap();
+        let (header, row) = text.trim_end().split_once('\n').unwrap();
+        assert_eq!(header, vec!["n"; 3000].join(","));
+        // The columns past them only get their commas.
+        assert_eq!(row.matches("1250000.5").count(), MAX_FEATURES + 1);
+        assert_eq!(row.matches("\"1.250.000,5\"").count(), 1999);
     }
 
     #[test]

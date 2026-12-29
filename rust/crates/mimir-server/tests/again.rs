@@ -570,6 +570,32 @@ fn checked_answers_join_the_examples() {
 }
 
 #[test]
+fn a_long_checked_answer_joins_the_examples_in_full() {
+    let _one = serial();
+    let Some(d) = Desk::new("Long") else {
+        return;
+    };
+    // One of the answers is a reply of 270 characters. What is kept of it
+    // with an answer is cut, and isn't a new kind of answer to learn.
+    let reply = "Thank you for your letter. ".repeat(10).trim().to_owned();
+    let table = d.table("replies", &rows(0, 20).replace("pear", &reply));
+    let (mut m, _) = d.taught("replies", &table);
+    m.labels = vec!["apple".into(), reply.clone()];
+    m.update(&d.db).unwrap();
+    let kept: String = reply.chars().take(200).collect();
+    checked(&d, &m, "900.5", &kept);
+    d.ask(
+        "DatasetService/TeachCheckedAnswers",
+        json!({"modelId": m.id}),
+    );
+    let examples = d.kept(text(&table["id"]));
+    assert!(
+        examples.ends_with(&format!("900.5,{reply}\n")),
+        "{examples}"
+    );
+}
+
+#[test]
 fn an_alert_teaches_a_model_again() {
     let _one = serial();
     let Some(d) = Desk::new("Alerted") else {

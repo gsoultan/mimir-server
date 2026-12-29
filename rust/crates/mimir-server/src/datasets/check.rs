@@ -18,7 +18,7 @@ use regex::Regex;
 use super::pictures;
 use super::schema::{self, go_lower};
 use super::service::sample;
-use super::table::{parse_table, Table, MAX_DISTINCT};
+use super::table::{read_table, Table, MAX_DISTINCT};
 use crate::templates::{self, Template};
 use crate::text::go_quote;
 
@@ -873,7 +873,7 @@ pub fn parse_matched(
         }
         h = hints(t, &m);
     }
-    let tab = parse_table(b, &target, &h, known)?;
+    let tab = read_table(b, &target, &h, known)?;
     Ok((tab, m))
 }
 
@@ -905,10 +905,10 @@ pub fn describe_table(
             }
         }
         let target = tab.target.clone();
-        tab = parse_table(b, &target, &h, known)?;
+        tab = read_table(b, &target, &h, known)?;
     }
     let mut check = check_table(tpl, &tab, &m, &[]);
-    check.pictures = pictures::pictures(&tab);
+    check.pictures = pictures::pictures(&tab, b);
     Ok((tab, check))
 }
 

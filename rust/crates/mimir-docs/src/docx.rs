@@ -9,6 +9,7 @@
 use crate::html::letters;
 use crate::pdf::inflate;
 use crate::read::{readable, MAX_TEXT};
+use crate::work::Work;
 
 fn number<const N: usize>(b: &[u8], at: usize) -> Option<usize> {
     let b = b.get(at..at.checked_add(N)?)?;
@@ -48,20 +49,25 @@ fn unzip(b: &[u8], name: &str, most: usize) -> Option<Vec<u8>> {
     }
 }
 
-pub fn text(b: &[u8]) -> Result<String, String> {
+pub fn text(b: &[u8], work: &Work<'_>) -> Result<String, String> {
     let Some(xml) = unzip(b, "word/document.xml", MAX_TEXT) else {
         return Err("it isn't a Word document".into());
     };
-    words(&readable(&xml)).ok_or_else(|| "it isn't a readable Word document".into())
+    words(&readable(&xml), work).ok_or_else(|| "it isn't a readable Word document".into())
 }
 
-/// The text of a Word document's XML; None when it breaks off.
-fn words(xml: &str) -> Option<String> {
+/// The text of a Word document's XML; None when it breaks off or there is no
+/// work left for it. Nothing is looked at twice, so it takes as long as the
+/// XML is.
+fn words(xml: &str, work: &Work<'_>) -> Option<String> {
     let mut out = String::new();
     let mut inside = false;
     let mut open = 0usize;
     let mut rest = xml;
     while let Some(i) = rest.find('<') {
+        if !work.pass(i + 1) {
+            return None;
+        }
         if inside {
             letters(rest.get(..i)?, &mut out);
         }
@@ -131,6 +137,10 @@ pub mod tests {
     use std::io::Write;
 
     use super::*;
+
+    fn text(b: &[u8]) -> Result<String, String> {
+        super::text(b, &Work::new(0, &|| false))
+    }
 
     /// A ZIP of one file.
     pub fn zip(name: &str, body: &[u8], pack: bool) -> Vec<u8> {

@@ -16,7 +16,10 @@
 mod common;
 use common::*;
 
+use std::time::Instant;
+
 use kinetio_http::protobuf::Message;
+use kinetio_http::Method;
 use mimir_api::mimir::v1 as pb;
 use mimir_server::settings;
 use mimir_server::visits::example;
@@ -164,6 +167,48 @@ fn outside() -> (String, dbio_postgres::Conn) {
     let _ = admin.batch_execute(&format!("CREATE DATABASE {OUTSIDE}"));
     let conn = dbio_postgres::Conn::connect(&theirs).unwrap();
     (theirs, conn)
+}
+
+/// Reading a large upload takes a while, which nobody else on that core
+/// waits for.
+#[test]
+fn a_large_history_holds_up_nobody() {
+    if url_of_test().is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let h = home();
+    let rust = server(url_of_test());
+    let a = rust.addr;
+    let mut csv = b"invoice,date,customer,name,quantity,total\n".to_vec();
+    while csv.len() < 12 << 20 {
+        csv.extend_from_slice(b"INV-1,2026-01-02,C-7,\"Toko Maju, Jaya\",12,340000\n");
+    }
+    let req = pb::PeekHistoryRequest {
+        csvs: vec![csv],
+        ..Default::default()
+    };
+    let (body, started) = (req.encode_to_vec(), Instant::now());
+    let peek = std::thread::spawn(move || {
+        let headers = [
+            ("content-type", "application/proto"),
+            ("cookie", h.owner.as_str()),
+            ("user-agent", CHROME),
+        ];
+        let path = "/mimir.v1.VisitService/PeekHistory";
+        let got = http(a, Method::Post, path, &body, &headers);
+        assert_eq!(got.status, 200, "{}", String::from_utf8_lossy(&got.body));
+        started.elapsed()
+    });
+    let mut longest = Duration::ZERO;
+    while !peek.is_finished() {
+        let asked = Instant::now();
+        assert_eq!(http(a, Method::Get, "/healthz", b"", &[]).status, 200);
+        longest = longest.max(asked.elapsed());
+    }
+    let whole = peek.join().unwrap();
+    assert!(longest < whole / 2, "{longest:?} of {whole:?}");
 }
 
 /// testdata/visit_histories.json again, through the server: Go's own

@@ -10,6 +10,7 @@
 //! that starts it, on one [`Background`], and puts its heavy work on the
 //! blocking pool.
 
+pub mod insist;
 pub mod janitor;
 pub mod runs;
 pub mod start;
@@ -146,17 +147,21 @@ impl Queue {
         self.going().keys().cloned().collect()
     }
 
+    /// Lists work as going on under `id`, until what this gives is dropped.
+    pub fn list<'a>(&'a self, id: &'a str) -> Listed<'a> {
+        let cut = Kick::default();
+        self.going().insert(id.to_owned(), cut.clone());
+        Listed {
+            queue: self,
+            id,
+            cut,
+        }
+    }
+
     /// Does `work` under `id`; nothing when it is cut short, or it is time
     /// to stop, when `work` is dropped part way.
     pub async fn work<T>(&self, id: &str, stop: &Stop, work: impl Future<Output = T>) -> Option<T> {
-        let cut = Kick::default();
-        self.going().insert(id.to_owned(), cut.clone());
-        let _listed = Listed { queue: self, id };
-        let cut = std::pin::pin!(cut.kicked());
-        match stop.or(select(cut, std::pin::pin!(work))).await {
-            Some(Either::Right(done)) => Some(done),
-            Some(Either::Left(())) | None => None,
-        }
+        stop.or(self.list(id).unless_cut(work)).await.flatten()
     }
 
     /// Waits for the next beat or a kick. False when it is time to stop.
@@ -169,10 +174,23 @@ impl Queue {
     }
 }
 
-/// Takes work off the list however it ends.
-struct Listed<'a> {
+/// Work on the list of what goes on, taken off however it ends.
+pub struct Listed<'a> {
     queue: &'a Queue,
     id: &'a str,
+    cut: Kick,
+}
+
+impl Listed<'_> {
+    /// Does a part of the work; nothing when it is cut short, or was before
+    /// this part, when `part` is dropped part way.
+    pub async fn unless_cut<T>(&self, part: impl Future<Output = T>) -> Option<T> {
+        let cut = std::pin::pin!(self.cut.kicked());
+        match select(cut, std::pin::pin!(part)).await {
+            Either::Right(done) => Some(done),
+            Either::Left(()) => None,
+        }
+    }
 }
 
 impl Drop for Listed<'_> {
@@ -195,6 +213,11 @@ impl Every {
             next: Instant::now() + period,
             period,
         }
+    }
+
+    /// Has the next beat come within `most` from now.
+    pub fn within(&mut self, most: Duration) {
+        self.next = self.next.min(Instant::now() + most);
     }
 
     /// Waits for the next beat. False when it is time to stop.

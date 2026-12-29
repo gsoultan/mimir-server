@@ -4,7 +4,6 @@ import { IconAlertTriangle, IconClock, IconCpu } from "@tabler/icons-react";
 
 import { TrainingService, type JobEstimate, type MemoryPlan } from "../api/gen/mimir/v1/training_pb";
 import { dollars, roughly } from "../lib/estimate";
-import { GpuMachines } from "./SplitAdvice";
 import { bytes } from "../lib/format";
 import { t } from "../i18n";
 
@@ -71,7 +70,6 @@ export function RunEstimate({ architecture, datasetId, epochs, titleOf, onPick }
             {data.estimates.some((e) => e.byHardware) ? " " + t("Where this type hasn't run yet, the guess is scaled from another machine's runs by its cores and chip, so treat it as rough.") : ""}
             {data.estimates.some((e) => e.where === "cloud" && e.costUsd > 0) ? " " + t("The GPU cost includes a few minutes for the machine to start.") : ""}
           </Text>
-          <GpuMachines cloud={data.splits.filter((e) => e.where === "cloud")} />
         </Stack>
       )}
     </Card>

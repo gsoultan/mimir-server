@@ -15,6 +15,7 @@
 )]
 
 pub mod asked;
+pub mod line;
 pub mod taught;
 
 pub use std::net::SocketAddr;
@@ -27,7 +28,6 @@ pub use std::time::Duration;
 
 pub use chrono::{DateTime, Utc};
 pub use kinetio_http::client::Client;
-pub use kinetio_http::grpc::Health;
 pub use kinetio_http::{serve_on, Config, Shutdown, StatusCode};
 pub use mimir_server::app::{self, Core, Shared};
 pub use mimir_server::auth::{agent_hash, device, hash_token};
@@ -149,7 +149,7 @@ pub fn serve(shared: Shared) -> Running {
         kinetio::Runtime::new().unwrap().block_on(async move {
             let listener = kinetio::net::TcpListener::bind("127.0.0.1:0").unwrap();
             tx.send(listener.local_addr().unwrap()).unwrap();
-            let front = app::front(&Core::new(&shared), &Health::new());
+            let front = app::front(&Core::serving(&shared));
             serve_on(listener, front, Config::default(), Some(handle))
                 .await
                 .unwrap();
@@ -494,6 +494,44 @@ pub fn team(db: &PgDb, name: &str) -> tables::Team {
 
 pub fn json(body: &str) -> serde_json::Value {
     serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"))
+}
+
+/// JSON a column can hold but the server can't read, nested deeper than it
+/// goes: a call that works with this in a row doesn't read that column. For
+/// rows of a [`Passing`] team.
+pub fn unreadable() -> serde_json::Value {
+    let deeper = |inside, _| serde_json::Value::Array(vec![inside]);
+    (0..200).fold(serde_json::Value::Null, deeper)
+}
+
+/// A team whose rows go when this does, however the test ends: one that the
+/// server can't read would trip the tests after it.
+pub struct Passing<'a> {
+    db: &'a PgDb,
+    pub id: String,
+}
+
+impl<'a> Passing<'a> {
+    pub fn new(db: &'a PgDb, name: &str) -> Passing<'a> {
+        let id = team(db, name).id;
+        Passing { db, id }
+    }
+}
+
+impl Drop for Passing<'_> {
+    fn drop(&mut self) {
+        macro_rules! delete {
+            ($($of:ident)*) => {$(
+                let theirs = tables::$of::TEAM_ID.eq(Some(self.id.clone()));
+                let _ = tables::$of::query().filter(theirs).delete(self.db);
+            )*};
+        }
+        delete!(TrainingJob VisitForecast VisitPlan Scoring Solution Benchmark);
+        delete!(MlModel Dataset);
+        delete!(Connection User AuditEvent);
+        let team = tables::Team::ID.eq(self.id.clone());
+        let _ = tables::Team::query().filter(team).delete(self.db);
+    }
 }
 
 /// The audit log's action, target and detail for a team, oldest first.

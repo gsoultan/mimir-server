@@ -17,10 +17,15 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use common::line::Line;
 use common::*;
 use mimir_server::templates::jpeg::{self, Rgba};
 use mimir_server::templates::zip::Writer;
-use mimir_server::training::{Teaching, LEAVE};
+use mimir_server::training::models::StoredModels;
+use mimir_server::training::side::Side;
+use mimir_server::training::{rows, Teaching, LEAVE};
+use mimir_training::jobs::{self, Job};
+use mimir_training::Models as _;
 use serde_json::{json, Value};
 
 /// The longest a small run may take on a busy machine.
@@ -502,6 +507,111 @@ fn a_run_goes_on_after_the_server_stops() {
 }
 
 #[test]
+fn a_run_that_ends_while_the_database_is_away_is_kept() {
+    let _one = serial();
+    let Some(mut school) = School::new("Away") else {
+        return;
+    };
+    let line = Line::to(&school.url);
+    school.stop();
+    school.url = line.url();
+    school.start();
+    let loans = school.table("Loans", &loans(400), "paid");
+    let run = school
+        .queue(&loans, "table-mlp", json!({"epochs": 12, "batchSize": 8}))
+        .unwrap();
+    school.wait(&run, |j| !j["history"].as_array().is_none_or(Vec::is_empty));
+    line.cut();
+    // It learns on, ends, and waits to say so.
+    std::thread::sleep(Duration::from_secs(3));
+    let left = tables::TrainingJob::find(&school.db, run.clone()).unwrap();
+    assert_eq!(left.unwrap().status, 2, "nobody could say that it ended");
+    line.mend();
+    let j = school.finished(&run);
+    school.told("training.succeeded");
+    let made = tables::MlModel::query()
+        .filter(tables::MlModel::JOB_ID.eq(run.clone()))
+        .all(&school.db)
+        .unwrap();
+    let ids: Vec<_> = made.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, [j["modelId"].as_str().unwrap()], "one model");
+    assert!(school.data.join(format!("models/{}.mim", ids[0])).exists());
+    assert!(!school.data.join("training").join(&run).exists());
+}
+
+#[test]
+fn what_a_run_made_is_stored_once() {
+    let _one = serial();
+    let Some(mut school) = School::new("Once") else {
+        return;
+    };
+    let data = school.data.display().to_string();
+    let loans = school.table("Loans", &loans(60), "paid");
+    school.stop();
+    let (side, thread) = Side::start(alone(school.url.clone(), &school.data)).unwrap();
+    let side = Arc::new(side);
+    let models = StoredModels {
+        side: side.clone(),
+        data: data.clone(),
+    };
+    // Asked for again as when the answer to the first try was lost, or the
+    // server stopped before the run was marked as done.
+    let m = jobs::Model {
+        name: "Once".into(),
+        architecture: "table-mlp".into(),
+        job_id: id(),
+        team_id: school.team.clone(),
+        ..jobs::Model::default()
+    };
+    let made = models.create(&m, b"first").unwrap();
+    assert_eq!(models.create(&m, b"again").unwrap(), made);
+    let file = school.data.join(format!("models/{made}.mim"));
+    assert_eq!(std::fs::read(&file).unwrap(), b"first");
+    let pass = jobs::Model { job_id: id(), ..m };
+    let version = |b: &[u8]| models.add_version(&made, &pass, b, true, "").unwrap();
+    let second = version(b"second");
+    assert_eq!(second.number, 2);
+    assert_eq!(version(b"twice"), second);
+    assert_eq!(std::fs::read(&file).unwrap(), b"second");
+    let files = std::fs::read_dir(school.data.join("models")).unwrap();
+    let spare = files.filter(|f| {
+        let name = f.as_ref().unwrap().file_name();
+        name.to_string_lossy().starts_with(".upload-")
+    });
+    assert_eq!(spare.count(), 0, "what isn't used is removed");
+
+    // The next pass is queued once, whoever asks for it.
+    let keeps = Job {
+        name: "Keeps".into(),
+        architecture: "table-mlp".into(),
+        dataset_id: loans,
+        team_id: school.team.clone(),
+        repeat_seconds: 3600,
+        ..Job::default()
+    };
+    kinetio::Runtime::new().unwrap().block_on(async {
+        let db = Database::new(Some(school.url.clone())).get().await.unwrap();
+        let first = rows::create(&db, keeps.clone(), "").await.unwrap();
+        let next = || rows::row_of(keeps.clone(), "");
+        let (one, two) = (next(), next());
+        let hand = async |next| rows::hand_over(&db, &first.id, next).await.unwrap();
+        assert_eq!(hand(one.clone()).await.unwrap().id, one.id);
+        assert_eq!(hand(one.clone()).await.unwrap().id, one.id);
+        assert!(hand(two.clone()).await.is_none());
+        let left = rows::job(&db, &first.id).await.unwrap();
+        assert_eq!((left.repeat_seconds, left.next_run), (0, None));
+        assert!(rows::job(&db, &two.id).await.is_err());
+        for id in [first.id, one.id] {
+            let q = tables::TrainingJob::query();
+            let q = q.filter(tables::TrainingJob::ID.eq(id));
+            q.delete_async(&db).await.unwrap();
+        }
+    });
+    side.end();
+    thread.join().unwrap();
+}
+
+#[test]
 fn a_kind_is_advised_and_tried() {
     let _one = serial();
     let Some(school) = School::new("Advise") else {
@@ -596,7 +706,8 @@ fn a_taught_model_is_scored_and_checked_across_groups() {
     assert_eq!(bench["rows"], "40");
     let test = json!({"id": bench["id"]});
     let run = s.queue(&table, "table-forest", json!({"holdOut": 0.25}));
-    let model = s.finished(&run.unwrap())["modelId"].take();
+    let run = run.unwrap();
+    let model = s.finished(&run)["modelId"].take();
 
     let scored = || {
         let until = Instant::now() + LONG;
@@ -646,6 +757,16 @@ fn a_taught_model_is_scored_and_checked_across_groups() {
         gone["message"],
         "The examples have no \"colour\" column to split by."
     );
+
+    // The rows are a quarter of those the run read: of all 200, or of the ones
+    // that fit its memory, as its report says. Then a few are copies of rows it
+    // learned from, which aren't scored.
+    assert_eq!(got["rows"], 50);
+    let mut job = tables::TrainingJob::find(&s.db, run).unwrap().unwrap();
+    job.report["left"] = json!(80);
+    job.update(&s.db).unwrap();
+    let fewer = check("").unwrap()["rows"].as_i64().unwrap();
+    assert!((20..=30).contains(&fewer), "{fewer} rows");
 }
 
 /// What the database holds of a run, its model and the model's version,

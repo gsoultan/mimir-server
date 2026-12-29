@@ -123,6 +123,27 @@ fn forecast(team: &str) -> tables::VisitForecast {
     }
 }
 
+/// A saved PostgreSQL connection; returns its id.
+fn connection(db: &PgDb, team: &str, name: &str) -> String {
+    let id = id();
+    let sealed = SecretBox::new(&KEY).seal("pw", &format!("connections.secret:{id}"));
+    let mut saved = tables::Connection {
+        id: id.clone(),
+        create_time: at("2026-01-02T00:00:00Z"),
+        name: name.into(),
+        team_id: Some(team.into()),
+        kind: "postgres".into(),
+        settings: json!({"host": "db.example.com", "database": "shop", "user": "reader"}),
+        secret: sealed.unwrap(),
+        check_time: None,
+        check_ok: false,
+        check_message: String::new(),
+        created_by: String::new(),
+    };
+    saved.insert(db).unwrap();
+    id
+}
+
 #[test]
 fn tables_are_fixed() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
@@ -897,4 +918,445 @@ fn zips_are_created_shown_and_checked() {
     }
     assert!(!kept.exists());
     clean_up(&db, &home);
+}
+
+#[test]
+fn what_reads_a_dataset_and_its_versions_is_listed() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = Passing::new(&db, "Uses");
+    let admin = user(&db, &home.id, &format!("us-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let mut orders = dataset(&home.id, "orders", 1, "2026-02-01T00:00:00Z");
+    let mut older = dataset(&home.id, "orders", 1, "2026-02-02T00:00:00Z");
+    let mut newer = dataset(&home.id, "orders", 1, "2026-02-03T00:00:00Z");
+    let mut other = dataset(&home.id, "other", 1, "2026-02-04T00:00:00Z");
+    older.version_of = orders.id.clone();
+    newer.version_of = orders.id.clone();
+    for d in [&mut orders, &mut older, &mut newer, &mut other] {
+        d.insert(&db).unwrap();
+    }
+
+    // Everything here has what the lists don't show in a form the server
+    // can't read, so they work only while they leave it in the database.
+    let mut m = model(&home.id, "orders model");
+    m.columns = unreadable();
+    m.insert(&db).unwrap();
+    let mut fc = forecast(&home.id);
+    (fc.findings, fc.proof) = (unreadable(), unreadable());
+    let run = |of: &tables::Dataset, time: &str, change: &dyn Fn(&mut tables::TrainingJob)| {
+        let mut r = run_on(&home.id, &of.id, 3);
+        r.create_time = at(time);
+        change(&mut r);
+        // A server that looks for work reads those not over in full.
+        if r.status > 2 {
+            r.report = unreadable();
+        }
+        r.insert(&db).unwrap();
+        r.id
+    };
+    // The dataset: a first run, a later one of the same model, and a study
+    // of it that is going, which goes with the run it studies.
+    let first = run(&orders, "2026-03-01T00:00:00Z", &|r| {
+        r.model_id = m.id.clone();
+    });
+    let second = run(&orders, "2026-03-02T00:00:00Z", &|r| {
+        r.model_id = m.id.clone();
+        r.base_model_id = m.id.clone();
+    });
+    run(&orders, "2026-03-03T00:00:00Z", &|r| {
+        (r.status, r.study_of) = (2, second.clone());
+    });
+    // One version: a run that waits. The other: one an order forecast had
+    // learn, whose latest teaching it was.
+    let waits = run(&older, "2026-03-04T00:00:00Z", &|r| {
+        r.status = 1;
+        r.model_id = m.id.clone();
+    });
+    let taught = run(&newer, "2026-03-05T00:00:00Z", &|r| {
+        r.description = format!("Taught by the visit forecast {}.", fc.name);
+    });
+    // Another dataset, whose only run goes on from a model.
+    let copy = run(&other, "2026-03-06T00:00:00Z", &|r| {
+        r.base_model_id = m.id.clone();
+    });
+    fc.chance_job_id = taught.clone();
+    fc.insert(&db).unwrap();
+    let mut solution = tables::Solution {
+        id: id(),
+        create_time: at("2026-03-01T00:00:00Z"),
+        name: "Reorder".into(),
+        team_id: Some(home.id.clone()),
+        about: String::new(),
+        dataset_id: orders.id.clone(),
+        steps: unreadable(),
+        created_by: String::new(),
+        driver: String::new(),
+        dsn: String::new(),
+        connection_id: String::new(),
+        source_query: String::new(),
+    };
+    solution.insert(&db).unwrap();
+    let mut benchmark = tables::Benchmark {
+        id: id(),
+        create_time: at("2026-03-01T00:00:00Z"),
+        name: "Hard ones".into(),
+        team_id: Some(home.id.clone()),
+        description: String::new(),
+        dataset_id: older.id.clone(),
+        target: "churned".into(),
+        kind: "class".into(),
+        rows: 3,
+        created_by: String::new(),
+    };
+    benchmark.insert(&db).unwrap();
+
+    let used = |of: &tables::Dataset, kind: &str, id: &str, name: &str, busy: bool| {
+        let mut u = json!({"datasetId": of.id, "kind": kind, "id": id, "name": name});
+        if busy {
+            u["busy"] = json!(true);
+        }
+        u
+    };
+    let rust = server(url);
+    let who = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let get = |d: &tables::Dataset| {
+        let body = json!({"id": d.id}).to_string();
+        let (status, body) = call(rust.addr, "DatasetService/GetDataset", &body, &who);
+        assert_eq!(status, StatusCode::OK, "{body}");
+        serde_json::from_str::<Value>(&body).unwrap()
+    };
+    // Newest first: its own, then each version's under that version's id.
+    let v = get(&orders);
+    let own = [
+        used(&orders, "training_run", &second, "nightly", false),
+        used(&orders, "model", &m.id, "orders model", false),
+        used(&orders, "training_run", &first, "nightly", false),
+        used(&orders, "solution", &solution.id, "Reorder", false),
+    ];
+    assert_eq!(v["uses"], json!(own));
+    assert_eq!(v["dataset"]["origin"], "upload");
+    let versions: Vec<&Value> = v["versions"].as_array().unwrap().iter().collect();
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[0]["id"], newer.id);
+    assert_eq!(versions[1]["id"], older.id);
+    let theirs = [
+        used(&newer, "training_run", &taught, "nightly", true),
+        used(&newer, "visit_forecast", &fc.id, "visits", true),
+        used(&older, "training_run", &waits, "nightly", true),
+        used(&older, "model", &m.id, "orders model", false),
+        used(&older, "benchmark", &benchmark.id, "Hard ones", false),
+    ];
+    assert_eq!(v["versionUses"], json!(theirs));
+    let v = get(&other);
+    assert_eq!(v["dataset"]["origin"], "model_copy");
+    let only = [used(&other, "training_run", &copy, "nightly", false)];
+    assert_eq!(v["uses"], json!(only));
+
+    // All of the team's at once, a version's shown as the dataset's.
+    let (status, body) = call(rust.addr, "DatasetService/ListDatasets", "{}", &who);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let all = [
+        used(&other, "training_run", &copy, "nightly", false),
+        used(&orders, "training_run", &taught, "nightly", true),
+        used(&orders, "visit_forecast", &fc.id, "visits", true),
+        used(&orders, "training_run", &waits, "nightly", true),
+        used(&orders, "model", &m.id, "orders model", false),
+        used(&orders, "training_run", &second, "nightly", false),
+        used(&orders, "training_run", &first, "nightly", false),
+        used(&orders, "solution", &solution.id, "Reorder", false),
+        used(&orders, "benchmark", &benchmark.id, "Hard ones", false),
+    ];
+    assert_eq!(v["uses"], json!(all));
+    let shown: Vec<_> = v["datasets"].as_array().unwrap().iter().collect();
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown[1]["versions"], 2);
+
+    // The page of what the forecast taught shows its queries, so this one
+    // reads the forecast in full.
+    type F = tables::VisitForecast;
+    let plain = vec![F::FINDINGS.set(json!({})), F::PROOF.set(json!({}))];
+    let row = F::query().filter(F::ID.eq(fc.id.clone()));
+    row.update(&db, plain).unwrap();
+    let v = get(&newer);
+    assert_eq!(v["dataset"]["origin"], "forecast");
+    assert_eq!(v["madeFromDriver"], "postgres");
+}
+
+/// Someone who builds a model is offered the tables earlier ones were taught
+/// from. Which rows a run learned from is all that is asked of it: its report
+/// is large, and stays in the database.
+#[test]
+fn the_tables_models_were_taught_from_are_listed() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = Passing::new(&db, "Tables");
+    let admin = user(&db, &home.id, &format!("tb-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let shop = connection(&db, &home.id, "Shop");
+    let mut orders = dataset(&home.id, "orders", 1, "2026-02-01T00:00:00Z");
+    orders.connection_id = shop.clone();
+    orders.source_query = "select age, churned from orders".into();
+    orders.insert(&db).unwrap();
+    let mut run = run_on(&home.id, &orders.id, 3);
+    run.report = unreadable();
+    run.insert(&db).unwrap();
+    let mut m = model(&home.id, "orders model");
+    m.job_id = run.id.clone();
+    m.insert(&db).unwrap();
+
+    let rust = server(url);
+    let who = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let (status, body) = call(rust.addr, "DatasetService/ListModelData", "{}", &who);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let from = json!({
+        "modelId": m.id,
+        "modelName": "orders model",
+        "connectionId": shop,
+        "connectionName": "Shop",
+        "connectionKind": "postgres",
+        "query": "select age, churned from orders",
+        "answer": "churned",
+        "createTime": "2026-03-01T00:00:00Z",
+    });
+    assert_eq!(json(&body), json!({"data": [from]}));
+}
+
+/// What reads through a connection is counted in the list, named on its page
+/// and given its new address, of whatever kind it is. A plan's settings or a
+/// solution's steps can be large, and are left where they are.
+#[test]
+fn what_reads_through_a_connection_is_counted_named_and_moved() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = Passing::new(&db, "Readers");
+    let admin = user(&db, &home.id, &format!("rd-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let shop = connection(&db, &home.id, "Shop");
+    let spare = connection(&db, &home.id, "Spare");
+    let idle = connection(&db, &home.id, "Idle");
+
+    let mut orders = dataset(&home.id, "orders", 1, "2026-02-01T00:00:00Z");
+    orders.connection_id = shop.clone();
+    orders.insert(&db).unwrap();
+    let mut older = dataset(&home.id, "older", 1, "2026-02-01T00:00:00Z");
+    older.connection_id = spare.clone();
+    older.insert(&db).unwrap();
+    let mut m = model(&home.id, "orders model");
+    m.insert(&db).unwrap();
+    let mut scoring = tables::Scoring {
+        id: id(),
+        create_time: at("2026-03-01T00:00:00Z"),
+        name: "nightly".into(),
+        team_id: Some(home.id.clone()),
+        model_id: m.id.clone(),
+        dataset_id: String::new(),
+        driver: "postgres".into(),
+        dsn: String::new(),
+        source_query: "select age from orders".into(),
+        status: 3,
+        error: String::new(),
+        rows: 2,
+        done: 2,
+        failed: 0,
+        columns: vec![],
+        result_bytes: 30,
+        version_id: String::new(),
+        created_by: String::new(),
+        start_time: None,
+        end_time: Some(at("2026-03-01T00:00:02Z")),
+        repeat_seconds: 0,
+        next_run: None,
+        runs: 1,
+        connection_id: shop.clone(),
+    };
+    scoring.insert(&db).unwrap();
+    let mut plan = tables::VisitPlan {
+        id: id(),
+        create_time: at("2026-03-01T00:00:00Z"),
+        name: "north".into(),
+        team_id: Some(home.id.clone()),
+        model_id: String::new(),
+        dataset_id: String::new(),
+        driver: "postgres".into(),
+        dsn: String::new(),
+        customers_query: "select * from customers".into(),
+        salespeople_query: String::new(),
+        settings: unreadable(),
+        status: 3,
+        error: String::new(),
+        stage: String::new(),
+        done: 2,
+        total: 2,
+        start_date: "2026-03-02".into(),
+        end_date: "2026-03-03".into(),
+        customers: 3,
+        left_out: 0,
+        unassigned: 0,
+        unplaced: 0,
+        failed: 0,
+        salespeople: 2,
+        visits: 3,
+        km: 12.5,
+        covered: 0.75,
+        need_look: 0,
+        warnings: vec![],
+        areas: json!([]),
+        created_by: String::new(),
+        start_time: None,
+        end_time: Some(at("2026-03-01T00:00:02Z")),
+        repeat_seconds: 0,
+        schedule: json!({}),
+        next_run: None,
+        runs: 1,
+        connection_id: shop.clone(),
+        days_off: json!([]),
+        work_days: 2,
+    };
+    plan.insert(&db).unwrap();
+    let mut fc = forecast(&home.id);
+    (fc.connection_id, fc.findings) = (shop.clone(), unreadable());
+    fc.insert(&db).unwrap();
+    let mut solution = tables::Solution {
+        id: id(),
+        create_time: at("2026-03-01T00:00:00Z"),
+        name: "Reorder".into(),
+        team_id: Some(home.id.clone()),
+        about: String::new(),
+        dataset_id: String::new(),
+        steps: unreadable(),
+        created_by: String::new(),
+        driver: String::new(),
+        dsn: String::new(),
+        connection_id: shop.clone(),
+        source_query: String::new(),
+    };
+    solution.insert(&db).unwrap();
+
+    let rust = server(url);
+    let who = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let ask = |method: &str, body: Value| {
+        let method = format!("ConnectionService/{method}");
+        let (status, body) = call(rust.addr, &method, &body.to_string(), &who);
+        assert_eq!(status, StatusCode::OK, "{method}: {body}");
+        json(&body)
+    };
+    let list = ask("ListConnections", json!({}));
+    let shown: Vec<(&str, &Value)> = list["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["id"].as_str().unwrap(), &c["uses"]))
+        .collect();
+    // By name; none for the one that nothing reads through.
+    let uses = [
+        (idle.as_str(), &Value::Null),
+        (shop.as_str(), &json!(5)),
+        (spare.as_str(), &json!(1)),
+    ];
+    assert_eq!(shown, uses);
+
+    let used = |kind: &str, id: &str, name: &str| json!({"kind": kind, "id": id, "name": name});
+    let named = json!([
+        used("dataset", &orders.id, "orders"),
+        used("scoring", &scoring.id, "nightly"),
+        used("visit_plan", &plan.id, "north"),
+        used("visit_forecast", &fc.id, "visits"),
+        used("solution", &solution.id, "Reorder"),
+    ]);
+    assert_eq!(ask("GetConnection", json!({"id": shop}))["uses"], named);
+    assert!(ask("GetConnection", json!({"id": idle}))
+        .get("uses")
+        .is_none());
+
+    let now = ask(
+        "UpdateConnection",
+        json!({
+            "id": shop,
+            "name": "Shop",
+            "settings": {"host": "db2.example.com", "database": "shop", "user": "reader"},
+            "keepSecret": true,
+        }),
+    );
+    assert_eq!(now["connection"]["uses"], 5, "{now}");
+    let box_ = SecretBox::new(&KEY);
+    macro_rules! moved {
+        ($of:ident, $table:literal, $id:expr) => {{
+            type T = tables::$of;
+            let row = T::query().filter(T::ID.eq($id.clone()));
+            let sealed = row.pluck(&db, T::DSN).unwrap().remove(0);
+            let dsn = box_.open(&sealed, &format!("{}.dsn:{}", $table, $id));
+            let want = "postgres://reader:pw@db2.example.com:5432/shop?sslmode=prefer";
+            assert_eq!(dsn.unwrap(), want, "{}", $table);
+        }};
+    }
+    moved!(Dataset, "datasets", orders.id);
+    moved!(Scoring, "scorings", scoring.id);
+    moved!(VisitPlan, "visit_plans", plan.id);
+    moved!(VisitForecast, "visit_forecasts", fc.id);
+    moved!(Solution, "solutions", solution.id);
+    let row = tables::Dataset::query().filter(tables::Dataset::ID.eq(older.id));
+    assert_eq!(row.pluck(&db, tables::Dataset::DSN).unwrap(), [""]);
+}
+
+/// A dataset can be deleted together with the runs that learned from it. What
+/// those came to is large, and isn't read for that.
+#[test]
+fn a_dataset_is_deleted_together_with_its_runs() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = Passing::new(&db, "Runs");
+    let admin = user(&db, &home.id, &format!("rn-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let mut orders = dataset(&home.id, "orders", 1, "2026-02-01T00:00:00Z");
+    orders.insert(&db).unwrap();
+    let mut other = dataset(&home.id, "other", 1, "2026-02-01T00:00:00Z");
+    other.insert(&db).unwrap();
+    let run = |of: &tables::Dataset, study_of: &str| {
+        let mut r = run_on(&home.id, &of.id, 3);
+        (r.report, r.study_of) = (unreadable(), study_of.to_owned());
+        r.insert(&db).unwrap();
+        r.id
+    };
+    let first = run(&orders, "");
+    run(&orders, "");
+    // A study of a run goes with it, and isn't counted.
+    run(&orders, &first);
+    let stays = run(&other, "");
+
+    let rust = server(url);
+    let who = [("cookie", cookie.as_str()), ("user-agent", CHROME)];
+    let ask = json!({"id": orders.id, "deleteRuns": true}).to_string();
+    let (status, body) = call(rust.addr, "DatasetService/DeleteDataset", &ask, &who);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    type J = tables::TrainingJob;
+    let theirs = J::query().filter(J::TEAM_ID.eq(Some(home.id.clone())));
+    assert_eq!(theirs.pluck(&db, J::ID).unwrap(), [stays]);
+    let of = tables::Dataset::TEAM_ID.eq(Some(home.id.clone()));
+    let left = tables::Dataset::query().filter(of);
+    assert_eq!(left.pluck(&db, tables::Dataset::ID).unwrap(), [other.id]);
+    let told = audit_of(&db, &home.id, "dataset.delete");
+    let told: Vec<_> = told.iter().map(|e| (&*e.target, &*e.detail)).collect();
+    assert_eq!(told, [("orders", "with 2 training runs")]);
 }

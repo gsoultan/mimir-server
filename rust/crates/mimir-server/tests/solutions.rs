@@ -6,7 +6,7 @@
 
 //! SolutionService's reading, looking up, deleting and pinning against a real
 //! database.
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
 use common::*;
@@ -380,6 +380,20 @@ fn solutions_are_read_looked_up_pinned_and_deleted() {
         "{body}"
     );
 
+    // A newer result is the one looked up from then on.
+    let mut newer = run_of(&keyed.id, 3, "2026-03-03T02:00:00Z", &cols);
+    let result = "id,age,double,problem\nc3,7,14,\n";
+    std::fs::write(dir.join(format!("{}.csv", newer.id)), result).unwrap();
+    std::fs::write(dir.join(format!("{}.keys", newer.id)), "22\t\"c3\"\n").unwrap();
+    newer.insert(&db).unwrap();
+    let v = me.ok(
+        "LookupSolution",
+        &format!(r#"{{"id":"{}","keys":["c1","c3"]}}"#, keyed.id),
+    );
+    assert_eq!(v["found"][0]["rows"][0]["fields"]["double"], "14");
+    assert_eq!(v["missing"], serde_json::json!(["c1"]));
+    assert_eq!(v["run"]["id"], newer.id.as_str());
+
     // Pins: up to five, the gone ones dropped.
     let pin = |who: &Caller, kind: &str, r: &str| {
         who.ask(
@@ -450,4 +464,97 @@ fn solutions_are_read_looked_up_pinned_and_deleted() {
         .map(|e| (e.target, e.detail))
         .collect();
     assert_eq!(events, [("keyed".to_owned(), String::new())]);
+}
+
+/// A disk may take its time.
+#[cfg(unix)]
+#[test]
+fn others_are_answered_while_a_result_is_read() {
+    use std::io::Write as _;
+
+    let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
+        eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
+        return;
+    };
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = team(&db, "Slow disk");
+    let admin = user(&db, &home.id, &format!("slow-{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let day = "2026-03-01T00:00:00Z";
+    let mut slow = solution(&home.id, "slow", day, serde_json::json!({}));
+    slow.insert(&db).unwrap();
+    let mut run = run_of(&slow.id, 3, day, &["id"]);
+    run.insert(&db).unwrap();
+
+    // Its result is a pipe: who reads it waits for what is written.
+    let dir = test_data().join("solutions").join(&slow.id);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pipe = dir.join(format!("{}.csv", run.id));
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let (writer, pen) = mpsc::channel();
+    // This waits for a reader, for good if none comes.
+    std::thread::spawn(move || writer.send(std::fs::File::options().write(true).open(pipe)));
+
+    let rust = server(url);
+    let me = Caller {
+        a: rust.addr,
+        headers: [("cookie", cookie.as_str()), ("user-agent", CHROME)],
+    };
+    let get = format!(r#"{{"id":"{}"}}"#, slow.id);
+    let (answer, other) = mpsc::channel();
+    std::thread::scope(|s| {
+        let asked = s.spawn(|| me.ok("GetSolution", &get));
+        let pen = pen.recv_timeout(Duration::from_secs(8));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let mut pen = pen.expect("nobody reads the result").unwrap();
+
+        s.spawn(|| answer.send(me.ok("ListSolutions", "{}")));
+        let other = other.recv_timeout(Duration::from_secs(8));
+        // The reading ends however that went, and so does this test.
+        pen.write_all(b"id\nc1\n").unwrap();
+        drop(pen);
+        let sample = &asked.join().unwrap()["sample"];
+        assert_eq!(*sample, serde_json::json!([{"values": ["c1"]}]));
+        let other = other.expect("nobody else was answered");
+        assert_eq!(other["solutions"][0]["name"], "slow");
+    });
+}
+
+/// A saved list whose query has come to give too much says where to change it.
+#[test]
+fn a_saved_query_that_gives_too_much_says_so() {
+    let url = url_of_test();
+    if url.is_empty() {
+        return;
+    }
+    let _one_at_a_time = serial();
+    let db = PgDb::connect(&url).unwrap();
+    let home = team(&db, "Grown");
+    let admin = user(&db, &home.id, &format!("{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&db, &admin);
+    let steps = serde_json::json!({"combines": [{"name": "Twice", "math": "n * 2"}]});
+    let mut grown = solution(&home.id, "grown", "2026-03-01T00:00:00Z", steps.clone());
+    grown.driver = "postgres".into();
+    grown.source_query =
+        "select n, repeat('x', 8000) as note from generate_series(1, 9000) n".into();
+    // The server's own database is refused, so another one is asked.
+    let dsn = with_database(&url, "postgres");
+    let place = format!("solutions.dsn:{}", grown.id);
+    grown.dsn = SecretBox::new(&KEY).seal(&dsn, &place).unwrap();
+    grown.insert(&db).unwrap();
+    let rust = server(url);
+    let me = Caller {
+        a: rust.addr,
+        headers: [("cookie", &cookie), ("user-agent", CHROME)],
+    };
+    let asked = serde_json::json!({"solutionId": grown.id, "steps": steps});
+    let (status, body) = me.ask("TrySolution", &asked.to_string());
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        json(&body)["message"],
+        "The query gives more than 64 MB. Pick fewer rows or columns under Change."
+    );
+    grown.delete(&db).unwrap();
 }

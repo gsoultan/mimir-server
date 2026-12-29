@@ -23,6 +23,7 @@ pub mod tools;
 use std::rc::Rc;
 
 use kakarot::Ctx;
+use kinetio::yield_now;
 use kinetio_http::stream::{BodyReader, ResponseWriter};
 use kinetio_http::{Method, Request, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,14 @@ pub const PATH: &str = "/mcp";
 
 /// The largest request read: room for a table of a few thousand short rows.
 const MAX_BODY: usize = 4 << 20;
+
+/// The most messages of a batch. Each takes a few bytes to send, and its
+/// answer may be thousands.
+const MAX_BATCH: usize = 100;
+
+/// Once the answers to a batch are this large, the rest of it isn't
+/// answered.
+const MAX_ANSWERS: usize = 16 << 20;
 
 /// The protocol versions spoken, newest first.
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -197,14 +206,34 @@ impl Mcp {
                 let why = Answer::failed(Value::Null, PARSE_ERROR, why);
                 return said(StatusCode::BAD_REQUEST, &why);
             }
-            let mut out = Vec::new();
-            for one in batch {
-                out.extend(self.handle(ctx, one.get()).await);
+            if batch.len() > MAX_BATCH {
+                let why = format!("A batch can be at most {MAX_BATCH} messages.");
+                let why = Answer::failed(Value::Null, INVALID_REQUEST, why);
+                return said(StatusCode::BAD_REQUEST, &why);
             }
-            if out.is_empty() {
+            let mut out = String::from("[");
+            for one in batch {
+                if out.len() > MAX_ANSWERS {
+                    let why =
+                        "The answers to this batch are too large together. Ask for less at once.";
+                    let why = Answer::failed(Value::Null, INVALID_REQUEST, why);
+                    return said(StatusCode::PAYLOAD_TOO_LARGE, &why);
+                }
+                if let Some(answer) = self.handle(ctx, one.get()).await {
+                    if out.len() > 1 {
+                        out.push(',');
+                    }
+                    out += &written(&answer);
+                }
+                // Many need nothing from elsewhere, and the core has others
+                // to answer.
+                yield_now().await;
+            }
+            if out.len() == 1 {
                 return nothing();
             }
-            return said(StatusCode::OK, &out);
+            out.push(']');
+            return Reply::json(StatusCode::OK, out);
         }
         // A notification or a client's response needs no answer.
         let Some(answer) = self.handle(ctx, sent).await else {
@@ -312,9 +341,13 @@ fn plain(status: StatusCode, words: &str) -> Reply {
     Reply::new(status, "text/plain; charset=utf-8", body)
 }
 
-fn said(status: StatusCode, answer: &impl Serialize) -> Reply {
+fn written(answer: &impl Serialize) -> String {
     // Values and strings: writing them can't fail.
-    Reply::json(status, serde_json::to_string(answer).unwrap_or_default())
+    serde_json::to_string(answer).unwrap_or_default()
+}
+
+fn said(status: StatusCode, answer: &impl Serialize) -> Reply {
+    Reply::json(status, written(answer))
 }
 
 #[cfg(test)]

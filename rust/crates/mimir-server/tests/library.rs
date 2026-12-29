@@ -23,8 +23,12 @@ mod taught;
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use common::*;
+#[cfg(target_os = "linux")]
+use kinetio::future::{select, Either};
 use mimir_runtime::convert;
 use mimir_server::background::start::{Loops, FINISH};
+#[cfg(target_os = "linux")]
+use mimir_server::background::Stop;
 use mimir_server::documents::reader;
 use serde_json::{json, Map, Value};
 use taught::{put, signed, sum};
@@ -188,6 +192,13 @@ impl Bench {
     fn collection(&self, body: Value) -> String {
         let made = self.told("CreateCollection", body);
         made["collection"]["id"].as_str().unwrap().to_owned()
+    }
+
+    /// A collection of one model.
+    #[cfg(target_os = "linux")]
+    fn shop(&self) -> String {
+        let m = self.model("Tiny Llama", "language-model", &llama(4096));
+        self.collection(json!({"name": "Shop", "embeddingModelId": m.id}))
     }
 
     fn add(&self, collection: &str, name: &str, data: &[u8]) -> String {
@@ -917,11 +928,134 @@ fn documents_wait_for_a_reader_and_survive_its_stops() {
     assert!(heard["passages"][0]["endSeconds"].as_f64().unwrap() > 0.0);
 }
 
+/// A pipe in place of a document's file: whoever reads it waits for the
+/// other end, as long as a test wants.
+#[cfg(target_os = "linux")]
+struct Pipe(std::path::PathBuf);
+
+#[cfg(target_os = "linux")]
+impl Pipe {
+    fn instead_of(collection: &str, document: &str) -> Pipe {
+        let folder = test_data().join("documents").join(collection);
+        let file = folder.join(document);
+        std::fs::remove_file(&file).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&file).status();
+        assert!(made.unwrap().success());
+        Pipe(file)
+    }
+
+    /// The other end, once someone reads. They wait until it is dropped.
+    async fn other_end(&self) -> std::fs::File {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut open = std::fs::OpenOptions::new();
+        // O_NONBLOCK: an error rather than a wait while nobody reads.
+        open.write(true).custom_flags(0o4000);
+        for _ in 0..12_000 {
+            if let Ok(end) = open.open(&self.0) {
+                return end;
+            }
+            kinetio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("nobody reads it");
+    }
+
+    /// Reads documents until this one is being read, and is gone then, as a
+    /// server is that is killed.
+    fn read_by_a_server_that_goes_down(&self, url: &str) {
+        let shared = shared(url.to_owned());
+        kinetio::Runtime::new().unwrap().block_on(async {
+            let reading = reader::Reading::new(&Core::new(&shared));
+            let reading = std::pin::pin!(reader::run(reading, Stop::new(), FINISH));
+            let read = std::pin::pin!(self.other_end());
+            assert!(matches!(select(read, reading).await, Either::Left(_)));
+        });
+    }
+
+    /// What is noted of the tries to read it.
+    fn tries(&self) -> Option<String> {
+        std::fs::read_to_string(self.0.with_extension("tries")).ok()
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Pipe {
+    /// Should a test fail, the readers of the next ones don't wait here.
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_document_that_servers_go_down_with_is_left_out() {
+    let Some(b) = bench() else { return };
+    let _one = serial();
+    let c = b.shop();
+    let heavy = b.add(&c, "heavy.txt", b"Too much for this server.");
+    // Times are kept to the millisecond; this one is to come second.
+    std::thread::sleep(Duration::from_millis(2));
+    let guide = b.add(&c, "guide.md", GUIDE.as_bytes());
+    let pipe = Pipe::instead_of(&c, &heavy);
+    for tries in ["1", "2"] {
+        pipe.read_by_a_server_that_goes_down(&b.url);
+        assert_eq!(status(&b, &heavy), "JOB_STATUS_RUNNING");
+        assert_eq!(pipe.tries().as_deref(), Some(tries));
+        assert_eq!(status(&b, &guide), "JOB_STATUS_QUEUED");
+    }
+
+    // The next one gets on with the others.
+    let _reader = Reader::start(&b.url);
+    assert_eq!(b.read(&guide)["document"]["status"], "JOB_STATUS_SUCCEEDED");
+    let left = b.read(&heavy);
+    assert_eq!(left["document"]["status"], "JOB_STATUS_FAILED");
+    let why = "The server stopped twice while reading it. Make it smaller or save it in another format, then add it again.";
+    assert_eq!(left["document"]["error"], why);
+    let told = ("document.failed", "heavy.txt", why);
+    let told = |a: &(String, String, String)| (&*a.0, &*a.1, &*a.2) == told;
+    assert_eq!(
+        audits(&b.db, &b.team.id).iter().filter(|a| told(a)).count(),
+        1
+    );
+    assert_eq!(pipe.tries(), None);
+    b.told("DeleteDocument", json!({ "id": heavy }));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stopping_the_server_is_not_held_against_a_document() {
+    let Some(b) = bench() else { return };
+    let _one = serial();
+    let c = b.shop();
+    let hours = b.add(&c, "hours.html", HOURS.as_bytes());
+    let pipe = Pipe::instead_of(&c, &hours);
+    // A server went down with it once, so it is at its last chance.
+    pipe.read_by_a_server_that_goes_down(&b.url);
+    for tries in ["2", "1", "1"] {
+        let reader = Reader::start(&b.url);
+        let end = kinetio::block_on(pipe.other_end());
+        assert_eq!(pipe.tries().as_deref(), Some(tries));
+        let began = std::time::Instant::now();
+        drop(reader);
+        assert!(began.elapsed() < Duration::from_secs(10), "slow to stop");
+        assert_eq!(status(&b, &hours), "JOB_STATUS_RUNNING");
+        assert_eq!(pipe.tries(), None);
+        drop(end);
+    }
+    std::fs::remove_file(&pipe.0).unwrap();
+    std::fs::write(&pipe.0, HOURS).unwrap();
+    let reader = Reader::start(&b.url);
+    assert_eq!(b.read(&hours)["document"]["status"], "JOB_STATUS_SUCCEEDED");
+    // Its tries are forgotten just after, for certain once the reader ended.
+    drop(reader);
+    let folder = pipe.0.parent().unwrap();
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+}
+
 #[test]
 fn what_is_deleted_leaves_nothing_behind() {
     let Some(b) = bench() else { return };
     let _one = serial();
-    let _reader = Reader::start(&b.url);
+    let reader = Reader::start(&b.url);
     let clip = converted(test_file("tiny-clip.zip"));
     let clip = b.model("Clip", "photo-search", &clip);
     let c = b.collection(json!({"name": "Photos", "kind": "photos", "embeddingModelId": clip.id}));
@@ -930,6 +1064,8 @@ fn what_is_deleted_leaves_nothing_behind() {
     for id in [&red, &blue] {
         b.read(id);
     }
+    // It keeps a note beside a photo until just after it was read.
+    drop(reader);
     let search = || {
         let found = b.told("Search", json!({"collectionId": c, "query": "a dress"}));
         found["passages"].as_array().map_or(0, Vec::len)
@@ -941,6 +1077,8 @@ fn what_is_deleted_leaves_nothing_behind() {
     let folder = test_data().join("documents").join(&c);
     let files = || std::fs::read_dir(&folder).map_or(0, Iterator::count);
     assert_eq!((search(), thumbnails(), files()), (2, 2, 4));
+    // What a server that went down noted of its tries to read it goes too.
+    std::fs::write(folder.join(format!("{red}.tries")), "1").unwrap();
     b.told("DeleteDocument", json!({ "id": red }));
     assert_eq!((search(), thumbnails(), files()), (1, 1, 2));
     let rows = || {

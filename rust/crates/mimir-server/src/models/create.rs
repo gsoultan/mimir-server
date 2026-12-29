@@ -9,9 +9,11 @@
 //! before it is kept, so that one that doesn't fit is refused now rather than
 //! on the first question.
 //!
-//! It holds the file in memory once, and only one file at a time is read
-//! ([`Intake`]), so uploads take at most the largest file the server takes,
-//! plus those still inside their messages.
+//! A large file is worked on where it lies on the disk
+//! ([`mimir_runtime::open_weights`]), and only one at a time is read
+//! ([`Intake`]), so uploads take little memory beyond those still inside
+//! their messages. A ZIP can hold far more than its own size: one that needs
+//! more memory than the server can spare is refused before it is unpacked.
 
 use crate::log;
 use std::path::Path;
@@ -21,30 +23,57 @@ use mimir_arch::registry::output;
 use mimir_arch::{Architecture, Spec};
 use mimir_runtime::convert::{self, Format};
 use mimir_runtime::{
-    encoder_kind, is_language_model, media_kind, LanguageModel, Map, ModelFile, Photos, Speech,
-    TextEncoder,
+    encoder_kind, is_language_model, media_kind, open_weights, LanguageModel, Map, ModelFile,
+    Photos, Speech, TextEncoder,
 };
 
 use super::service::invalid;
 use super::signature::{file_name, Rules};
 use super::weights::{self, Spare, Sum, Weights};
 use crate::auth::internal;
-use crate::workers::Turn;
+use crate::memguard::Guard;
+use crate::predict::places::Places;
 
 /// What the cores share about files coming in.
-#[derive(Default)]
 pub struct Intake {
     pub rules: Rules,
+    /// The memory the server keeps itself within.
+    memory: Guard,
     /// Files are read one at a time.
-    pub(super) turn: Turn,
+    pub(super) turn: Places,
+}
+
+impl Default for Intake {
+    fn default() -> Intake {
+        Intake {
+            rules: Rules::default(),
+            memory: Guard::default(),
+            turn: Places::new(1),
+        }
+    }
 }
 
 impl Intake {
     pub fn new(rules: Rules) -> Intake {
         Intake {
             rules,
-            turn: Turn::default(),
+            ..Intake::default()
         }
+    }
+
+    /// The same, with files unpacked only within `memory`.
+    pub fn within(self, memory: Guard) -> Intake {
+        Intake { memory, ..self }
+    }
+
+    /// How many bytes of memory reading a file may take besides the file
+    /// itself: what is free now. It is never less than an eighth of the
+    /// budget, about what lies between memory running low and running out,
+    /// so that a busy server still takes a small model.
+    fn room(&self) -> u64 {
+        self.memory.measure();
+        let bytes = self.memory.free().max(self.memory.limit() / 8);
+        u64::try_from(bytes).unwrap_or(0)
     }
 }
 
@@ -95,19 +124,19 @@ pub struct Taken {
 /// through [`crate::files::aside`]: this takes as long as the file is big.
 pub fn take(
     data: &str,
-    rules: &Rules,
+    intake: &Intake,
     kind: &Architecture,
     source: Source,
 ) -> Result<Taken, Refused> {
     if kind.file {
-        whole(data, rules, source)
+        whole(data, intake, source)
     } else {
-        parameters(data, rules, kind, source)
+        parameters(data, &intake.rules, kind, source)
     }
 }
 
 fn open(path: &Path) -> Result<Map, Refused> {
-    Map::read(path).map_err(|e| Refused::Broken("open model file", e.to_string()))
+    open_weights(path).map_err(|e| Refused::Broken("open model file", e.to_string()))
 }
 
 /// The weights of a model whose shape the server knows, or of one in
@@ -180,9 +209,9 @@ fn built_in(kind: &Architecture) -> Spec {
 }
 
 /// A whole model, whose file says what it is, whatever type it was sent
-/// as. It goes through the disk however it came, so converting one takes no
-/// more memory than the file it was.
-fn whole(data: &str, rules: &Rules, source: Source) -> Result<Taken, Refused> {
+/// as. It goes through the disk however it came, so converting one takes
+/// little memory but for what a ZIP unpacks to.
+fn whole(data: &str, intake: &Intake, source: Source) -> Result<Taken, Refused> {
     let (file, sum) = match source {
         Source::Sent(b) => {
             let w = weights::spill(data, &b)?;
@@ -190,9 +219,10 @@ fn whole(data: &str, rules: &Rules, source: Source) -> Result<Taken, Refused> {
         }
         Source::Ahead(file) => (file, None),
     };
-    let (file, sum, from) = to_mim(data, file, sum)?;
+    let (file, sum, from) = to_mim(data, file, sum, intake.room())?;
     let map = open(file.path())?;
-    let signed = rules.check(map.bytes(), Some(from)).map_err(Refused::Say)?;
+    let signed = intake.rules.check(map.bytes(), Some(from));
+    let signed = signed.map_err(Refused::Say)?;
     let kind = kind_of(map.bytes(), from)?;
     let mut detail = kind.title.clone();
     match from {
@@ -236,14 +266,15 @@ fn whole(data: &str, rules: &Rules, source: Source) -> Result<Taken, Refused> {
 
 /// The file as a Mimir Model file: itself when it is one, or a new one it is
 /// converted into, in which case it is removed. With it, its sum where that is
-/// known, and what the file was.
+/// known, and what the file was. A ZIP may take `room` bytes of memory.
 fn to_mim(
     data: &str,
     file: Spare,
     sum: Option<Sum>,
+    room: u64,
 ) -> Result<(Spare, Option<Sum>, Format), Refused> {
     let (from, made) = weights::write(data, |out| {
-        convert::file(file.path(), out).map_err(|e| not_converted(file.path(), &e))
+        convert::file_within(file.path(), room, out).map_err(|e| not_converted(file.path(), &e))
     })?;
     Ok(match from {
         Format::Mim => (file, sum, from),
@@ -312,8 +343,13 @@ fn runs(kind: &Architecture, map: Map) -> mimir_runtime::Result<Spec> {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::templates::{flate, zip};
 
     fn refusal(kind: &str, b: &[u8]) -> String {
+        refusal_of(&Intake::default(), kind, b)
+    }
+
+    fn refusal_of(intake: &Intake, kind: &str, b: &[u8]) -> String {
         let dir = std::env::temp_dir().join(format!(
             "mimir-rs-create-{}-{}",
             kind,
@@ -322,7 +358,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("models")).unwrap();
         let kind = mimir_arch::lookup(kind).unwrap();
         let source = Source::Sent(b.to_vec());
-        let refused = take(dir.to_str().unwrap(), &Rules::default(), kind, source).unwrap_err();
+        let refused = take(dir.to_str().unwrap(), intake, kind, source).unwrap_err();
         // Nothing of it stays behind.
         assert_eq!(std::fs::read_dir(dir.join("models")).unwrap().count(), 0);
         std::fs::remove_dir_all(dir).unwrap();
@@ -346,5 +382,32 @@ mod tests {
             refusal("language-model", b"GGUF").starts_with("This GGUF model can't be used here: ")
         );
         assert!(refusal("mim", b"PK\x03\x04").starts_with("This ZIP can't be used here: "));
+    }
+
+    #[test]
+    fn a_zip_is_unpacked_only_where_there_is_memory_for_it() {
+        let of = |megabytes: usize| {
+            let weights = vec![0; megabytes << 20];
+            let mut folder = zip::Writer::new();
+            folder.add("config.json", zip::STORE, b"{}", b"{}");
+            let packed = flate::compress(&weights);
+            folder.add("model.safetensors", zip::DEFLATE, &weights, &packed);
+            folder.finish()
+        };
+        // Of a budget of 64 MB, memory runs low at 80 percent.
+        let with = |used: i64, b: &[u8]| {
+            let memory = Guard::reading(64 << 20, move || used << 20);
+            refusal_of(&Intake::default().within(memory), "mim", b)
+        };
+        let (small, large) = (of(7), of(10));
+        assert!(large.len() < 100_000);
+        let empty = "This ZIP can't be used here: model.safetensors: safetensors: header: JSON: a value is missing at byte 0.";
+        assert_eq!(with(40, &large), empty);
+        assert_eq!(
+            with(60, &large),
+            "This ZIP can't be used here: unpacking its weights takes 10 MB of memory, more than this server has to spare; ZIP the folder without compressing it and upload that."
+        );
+        // A small one is taken when memory is low too.
+        assert_eq!(with(60, &small), empty);
     }
 }

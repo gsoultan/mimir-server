@@ -128,9 +128,15 @@ impl Upkeep {
         }
         let source = self.source(&uploader(p), &mut req)?;
         let taken = {
-            let _turn = self.intake.turn.take().await;
+            let turn = self.intake.turn.take().await;
             let (data, intake) = (self.models.data.clone(), self.intake.clone());
-            aside(move || create::take(&data, &intake.rules, &kind, source)).await?
+            let read = move || {
+                // The turn is the work's, which goes on when its caller has
+                // left.
+                let _turn = turn;
+                create::take(&data, &intake, &kind, source)
+            };
+            aside(read).await?
         };
         let mut new = NewModel {
             name,

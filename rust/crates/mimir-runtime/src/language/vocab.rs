@@ -198,6 +198,28 @@ impl Vocab {
     }
 }
 
+#[cfg(test)]
+impl Vocab {
+    /// These tokens, all plain text, without a way to spell a text.
+    pub fn of(tokens: &[&str]) -> Vocab {
+        let mut v = Vocab {
+            ask: channel().0,
+            pieces: Vec::new(),
+            ends: Vec::new(),
+            kinds: vec![Kind::Text; tokens.len()],
+            special: Vec::new(),
+            bos: u32::MAX,
+            eos: u32::MAX,
+            key: OnceLock::new(),
+        };
+        for t in tokens {
+            v.pieces.extend_from_slice(t.as_bytes());
+            v.ends.push(v.pieces.len() as u32);
+        }
+        v
+    }
+}
+
 /// The thread of a tokenizer: says what it opened, then spells texts until
 /// the model is dropped.
 fn serve(map: &Map, ask: Sender<Job>, jobs: &Receiver<Job>, opened: &SyncSender<Opened>) {

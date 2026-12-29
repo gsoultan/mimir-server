@@ -359,12 +359,18 @@ impl Client {
         }
     }
 
-    /// The newest idle connection still fit for use.
+    /// The newest idle connection still fit for use. One that the other side
+    /// closed meanwhile isn't: only what reads could be sent again after it.
     fn take(&self, origin: &Origin) -> Option<Stream> {
         let mut idle = self.inner.idle.borrow_mut();
         let kept = idle.get_mut(origin)?;
         kept.retain(|i| i.since.elapsed() < IDLE);
-        kept.pop().map(|i| i.stream)
+        while let Some(i) = kept.pop() {
+            if i.stream.is_quiet() {
+                return Some(i.stream);
+            }
+        }
+        None
     }
 
     async fn put_back(&self, origin: Origin, stream: Stream, keep: bool) {
@@ -695,4 +701,67 @@ fn gunzip(body: &[u8], max: usize) -> (Vec<u8>, Result<(), InflateError>) {
     let mut open = Vec::new();
     let opened = kinetio_http::compress::gunzip(body, &mut open, max);
     (open, opened)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::io::{Read as _, Write as _};
+
+    use super::*;
+
+    /// A server may close a connection at any time while nothing is asked
+    /// on it, and what isn't only a question can't be sent again to find
+    /// out: a webhook, a sign-in's code.
+    #[test]
+    fn a_connection_closed_meanwhile_is_not_used() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/hook", listener.local_addr().unwrap());
+        // It answers once on each connection, and hangs up without a word.
+        let server = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut s, _) = listener.accept().unwrap();
+                let (mut asked, mut b) = (Vec::new(), [0; 1024]);
+                while !asked.ends_with(b"{}") {
+                    let n = s.read(&mut b).unwrap();
+                    asked.extend(&b[..n]);
+                }
+                s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .unwrap();
+            }
+        });
+        kinetio::Runtime::new().unwrap().block_on(async {
+            let client = Client::new(Settings::new(Reach::NotMetadata, Duration::from_secs(10)));
+            let hook = Request {
+                method: "POST",
+                url: &url,
+                headers: &[],
+                body: b"{}",
+            };
+            for _ in 0..3 {
+                let answer = client.send(hook, 64).await.unwrap();
+                assert_eq!((answer.status, answer.body.as_slice()), (200, &b"ok"[..]));
+                let until = Instant::now() + Duration::from_secs(10);
+                let kept = || {
+                    client
+                        .inner
+                        .idle
+                        .borrow()
+                        .values()
+                        .map(Vec::len)
+                        .sum::<usize>()
+                };
+                assert_eq!(kept(), 1);
+                let quiet = || {
+                    let idle = client.inner.idle.borrow();
+                    idle.values().flatten().any(|i| i.stream.is_quiet())
+                };
+                while quiet() {
+                    assert!(Instant::now() < until, "the end never arrived");
+                    kinetio::time::sleep(Duration::from_millis(1)).await;
+                }
+            }
+        });
+        server.join().unwrap();
+    }
 }

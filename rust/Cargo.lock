@@ -378,8 +378,7 @@ dependencies = [
 [[package]]
 name = "dbio-core"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cca6a4663e55cc404917303d9726a88cfe612e7796cafb65a50d2ed37ca18325"
+source = "git+https://github.com/gsoultan/dbio?rev=6c168387c3c2cfb6b79f8180f6bfd133987495cf#6c168387c3c2cfb6b79f8180f6bfd133987495cf"
 dependencies = [
  "getrandom 0.2.17",
  "kinetio",
@@ -1097,6 +1096,7 @@ dependencies = [
  "kinetio-http-service",
  "kinetio-http-tls",
  "looma",
+ "memchr",
  "mim",
  "mimir-api",
  "mimir-arch",

@@ -11,7 +11,17 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
 use super::file::File;
-use super::object::{Dict, Lexer, Obj, Token};
+use super::object::{find, Dict, Lexer, Obj, Token};
+use crate::work::Work;
+
+/// The most letters one number of a font may stand for. A ligature has a
+/// few; a file could ask for any number of them, again for each letter it
+/// shows.
+const LETTERS: usize = 32;
+
+/// How many numbers a font's table may explain, and how many of its widths
+/// are read: twice what two bytes can say.
+const NUMBERS: usize = 1 << 17;
 
 /// Glyph names and the letters they stand for, one a line, sorted (the
 /// Adobe Glyph List).
@@ -65,7 +75,7 @@ fn glyph(name: &[u8]) -> Option<String> {
         return Some(c.to_string());
     }
     // A ligature, such as f_i.
-    let parts: Option<String> = name.split('_').map(one).collect();
+    let parts: Option<String> = name.split('_').take(LETTERS).map(one).collect();
     parts.filter(|s| !s.is_empty())
 }
 
@@ -89,22 +99,25 @@ fn big_endian(b: &[u8]) -> u32 {
     b.iter().take(4).fold(0, |v, &c| v << 8 | u32::from(c))
 }
 
-pub fn utf16(b: &[u8]) -> String {
+/// The letters written in b, as many as one number may stand for.
+fn utf16(b: &[u8]) -> String {
     let units = b.chunks(2).map(|p| match p {
         [h, l] => u16::from_be_bytes([*h, *l]),
         // One byte alone, as some write a plain letter.
         [c] => u16::from(*c),
         _ => 0,
     });
-    char::decode_utf16(units).filter_map(Result::ok).collect()
+    let letters = char::decode_utf16(units).filter_map(Result::ok);
+    letters.take(LETTERS).collect()
 }
 
 impl Table {
-    fn read(b: &[u8]) -> Table {
+    /// Reads a table, as far as there is work left for it.
+    fn read(b: &[u8], work: &Work<'_>) -> Table {
         let mut t = Table::default();
         let mut l = Lexer::new(b, 0);
         let mut args: Vec<Obj> = Vec::new();
-        loop {
+        while work.pass(1) {
             match l.value() {
                 Ok(v) => {
                     // No list of a table is longer than 100 of three.
@@ -113,11 +126,19 @@ impl Table {
                     }
                     continue;
                 }
-                Err(Token::End) => return t,
+                Err(Token::End) => break,
                 Err(Token::Word(w)) => t.take(w, &args),
                 Err(_) => {}
             }
             args.clear();
+        }
+        t
+    }
+
+    /// Notes what the numbers from lo to hi, len bytes long, stand for.
+    fn say(&mut self, len: usize, lo: u32, hi: u32, said: Said) {
+        if self.says.len() < NUMBERS {
+            self.says.insert((len, lo), (hi, said));
         }
     }
 
@@ -140,7 +161,7 @@ impl Table {
                     };
                     if let Some(said) = said {
                         let n = big_endian(code);
-                        self.says.insert((code.len(), n), (n, said));
+                        self.say(code.len(), n, n, said);
                     }
                 }
             }
@@ -155,30 +176,25 @@ impl Table {
                         Obj::Array(all) => {
                             for (i, to) in all.iter().enumerate().take(256) {
                                 let n = lo.saturating_add(i as u32);
-                                let text = Said::Text(utf16(to.bytes()));
-                                self.says.insert((len, n), (n, text));
+                                self.say(len, n, n, Said::Text(utf16(to.bytes())));
                             }
                         }
-                        to => {
-                            let text = Said::Text(utf16(to.bytes()));
-                            self.says.insert((len, lo), (hi, text));
-                        }
+                        to => self.say(len, lo, hi, Said::Text(utf16(to.bytes()))),
                     }
                 }
             }
             b"endcidrange" => {
                 for [lo, hi, to] in args.as_chunks::<3>().0 {
                     let to = Said::Glyph(to.size().map_or(0, |n| n as u32));
-                    let hi = big_endian(hi.bytes());
-                    self.says
-                        .insert((lo.bytes().len(), big_endian(lo.bytes())), (hi, to));
+                    let [low, high] = [lo, hi].map(|n| big_endian(n.bytes()));
+                    self.say(lo.bytes().len(), low, high, to);
                 }
             }
             b"endcidchar" => {
                 for [code, to] in args.as_chunks::<2>().0 {
                     let n = big_endian(code.bytes());
                     let to = Said::Glyph(to.size().map_or(0, |n| n as u32));
-                    self.says.insert((code.bytes().len(), n), (n, to));
+                    self.say(code.bytes().len(), n, n, to);
                 }
             }
             _ => {}
@@ -275,13 +291,13 @@ impl Font {
     }
 
     pub fn read(f: &File<'_>, d: &Dict) -> Font {
-        let to_text = f.stream(d.get("ToUnicode")).map(|b| Table::read(&b));
+        let to_text = f.stream(d.get("ToUnicode"));
+        let to_text = to_text.map(|b| Table::read(&b, f.work));
         let to_text = to_text.filter(|t| !t.says.is_empty());
         if f.get(d, "Subtype").name() == b"Type0" {
             return Font::composite(f, d, to_text);
         }
         let name = f.get(d, "BaseFont");
-        let name = String::from_utf8_lossy(name.name()).into_owned();
         let mut widths = HashMap::new();
         let first = f.get(d, "FirstChar").size().unwrap_or(0) as u32;
         // A Type 3 font is drawn in units of its own.
@@ -290,17 +306,17 @@ impl Font {
         let unit = unit.filter(|u| *u > 0.0).unwrap_or(0.001) as f32;
         for (i, w) in f.get(d, "Widths").array().iter().enumerate().take(256) {
             if let Some(w) = f.follow(w).num() {
-                widths.insert(first + i as u32, w as f32 * unit);
+                widths.insert(first.saturating_add(i as u32), w as f32 * unit);
             }
         }
         let about = f.get(d, "FontDescriptor");
         let missing = about.dict().and_then(|d| f.get(d, "MissingWidth").num());
         let mut usual = missing.unwrap_or(0.0) as f32 * unit;
         if widths.is_empty() {
-            let fixed = name.contains("Courier") || name.contains("Mono");
+            let fixed = named(&name, "Courier") || named(&name, "Mono");
             widths = match () {
                 () if fixed => HashMap::new(),
-                () if name.contains("Times") => guess(0.9),
+                () if named(&name, "Times") => guess(0.9),
                 () => guess(1.0),
             };
             usual = if fixed { 0.6 } else { 0.556 };
@@ -317,16 +333,16 @@ impl Font {
 
     fn composite(f: &File<'_>, d: &Dict, to_text: Option<Table>) -> Font {
         let encoding = f.get(d, "Encoding");
-        let name = String::from_utf8_lossy(encoding.name()).into_owned();
-        let plain = if name.contains("UCS2") || name.contains("UTF16") {
+        let plain = if named(&encoding, "UCS2") || named(&encoding, "UTF16") {
             Plain::Utf16
         } else {
             Plain::Glyphs
         };
         let codes = match encoding {
-            Obj::Stream(_) => f.stream(d.get("Encoding")).map(|b| Table::read(&b)),
+            Obj::Stream(_) => f.stream(d.get("Encoding")),
             _ => None,
         };
+        let codes = codes.map(|b| Table::read(&b, f.work));
         let mut widths = HashMap::new();
         let mut usual = 1.0;
         let below = f.get(d, "DescendantFonts");
@@ -345,17 +361,29 @@ impl Font {
         }
     }
 
-    /// What the bytes of a text show, letter by letter.
-    pub fn show(&self, b: &[u8], mut each: impl FnMut(Shown)) {
+    /// How many letters and widths it holds, and one more for itself: what
+    /// memory it takes grows with these.
+    pub fn size(&self) -> usize {
+        let tables = [&self.to_text, &self.codes].into_iter().flatten();
+        let numbers: usize = tables.map(|t| t.says.len()).sum();
+        1 + self.letters.len() + self.widths.len() + numbers
+    }
+
+    /// What the bytes of a text show, letter by letter, until each says to
+    /// stop.
+    pub fn show(&self, b: &[u8], mut each: impl FnMut(Shown) -> bool) {
         let Some(plain) = self.composite else {
             for &c in b {
                 let n = u32::from(c);
                 let told = self.told(1, n);
-                each(Shown {
+                let shown = Shown {
                     text: told.or_else(|| self.letters.get(usize::from(c))?.clone()),
                     width: self.width(n),
                     space: c == b' ',
-                });
+                };
+                if !each(shown) {
+                    return;
+                }
             }
             return;
         };
@@ -371,11 +399,14 @@ impl Font {
             let n = big_endian(code);
             let told = self.told(len, n);
             let glyph = self.codes.as_ref().and_then(|t| t.glyph(len, n));
-            each(Shown {
+            let shown = Shown {
                 text: told.or_else(|| (plain == Plain::Utf16).then(|| utf16(code))),
                 width: self.width(glyph.unwrap_or(n)),
                 space: code == b" ",
-            });
+            };
+            if !each(shown) {
+                return;
+            }
         }
     }
 
@@ -400,23 +431,36 @@ fn guess(by: f32) -> HashMap<u32, f32> {
     all.map(|(w, c)| (c, f32::from(*w) / 1000.0 * by)).collect()
 }
 
-/// The widths of a composite font: `first [w w w]` and `first last w`.
+/// Whether what is in a font's name.
+fn named(name: &Obj, what: &str) -> bool {
+    find(name.name(), what.as_bytes()).is_some()
+}
+
+/// The widths of a composite font: `first [w w w]` and `first last w`. A
+/// number has one, so it ends after so many, however often the file says
+/// the same ones.
 fn read_widths(f: &File<'_>, w: &Obj, widths: &mut HashMap<u32, f32>) {
+    let mut left = NUMBERS;
+    let mut put = |n: u32, w: &Obj| {
+        if let Some(w) = w.num() {
+            widths.insert(n, w as f32 / 1000.0);
+        }
+        left = left.saturating_sub(1);
+        left > 0 && f.work.pass(1)
+    };
     let mut all = w.array().iter();
     while let (Some(first), Some(next)) = (all.next(), all.next()) {
+        // A list may have none.
+        if !f.work.pass(1) {
+            return;
+        }
         let Some(first) = f.follow(first).size().map(|n| n as u32) else {
             return;
         };
-        let mut put = |i: u32, w: &Obj| {
-            if let (Some(w), true) = (w.num(), widths.len() < 1 << 17) {
-                widths.insert(first.saturating_add(i), w as f32 / 1000.0);
-            }
-        };
-        match f.follow(next) {
+        let more = match f.follow(next) {
             Obj::Array(each) => {
-                for (w, i) in each.iter().zip(0..) {
-                    put(i, &f.follow(w));
-                }
+                let mut each = each.iter().zip(0..);
+                each.all(|(w, i)| put(first.saturating_add(i), &f.follow(w)))
             }
             last => {
                 let (Some(last), Some(w)) = (last.size(), all.next()) else {
@@ -424,10 +468,11 @@ fn read_widths(f: &File<'_>, w: &Obj, widths: &mut HashMap<u32, f32>) {
                 };
                 let w = f.follow(w);
                 let n = (last as u32).saturating_sub(first).min(1 << 16);
-                for i in 0..=n {
-                    put(i, &w);
-                }
+                (0..=n).all(|i| put(first.saturating_add(i), &w))
             }
+        };
+        if !more {
+            return;
         }
     }
 }
@@ -460,11 +505,10 @@ fn simple(f: &File<'_>, d: &Dict) -> Vec<Option<String>> {
         e => e.clone(),
     };
     let font = f.get(d, "BaseFont");
-    let font = String::from_utf8_lossy(font.name()).into_owned();
     let mut all = match base.name() {
-        _ if font.contains("Symbol") => letters(SYMBOL, 32),
+        _ if named(&font, "Symbol") => letters(SYMBOL, 32),
         // Pictures, of which nearly all are used as a list's bullets.
-        _ if font.contains("Dingbats") || font.contains("Wingdings") => {
+        _ if named(&font, "Dingbats") || named(&font, "Wingdings") => {
             vec![Some("•".to_owned()); 256]
         }
         b"MacRomanEncoding" => letters(MAC, 128),
@@ -484,6 +528,9 @@ fn simple(f: &File<'_>, d: &Dict) -> Vec<Option<String>> {
     let differs = encoding.dict().map(|e| f.get(e, "Differences"));
     let mut at = 0usize;
     for v in differs.as_ref().map_or(&[][..], Obj::array) {
+        if !f.work.pass(1) {
+            break;
+        }
         match f.follow(v) {
             Obj::Name(name) => {
                 if let Some(to) = all.get_mut(at) {
@@ -500,7 +547,14 @@ fn simple(f: &File<'_>, d: &Dict) -> Vec<Option<String>> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::cell::Cell;
+
+    use super::super::file::MOST;
     use super::*;
+
+    fn table(b: &[u8]) -> Table {
+        Table::read(b, &Work::new(0, &|| false))
+    }
 
     #[test]
     fn glyph_names_say_their_letters() {
@@ -552,7 +606,7 @@ mod tests {
 
     #[test]
     fn a_table_says_what_numbers_stand_for() {
-        let t = Table::read(
+        let t = table(
             b"/CIDInit /ProcSet findresource begin 1 begincodespacerange <0000> <FFFF> endcodespacerange
             2 beginbfchar <0003> <0020> <0005> <00660069> endbfchar
             2 beginbfrange <0010> <0012> <0041> <0020> <0021> [<0061> <D83DDE00>] endbfrange end",
@@ -570,7 +624,66 @@ mod tests {
             "[",
             "<01> <02> endcidrange",
         ] {
-            Table::read(b.as_bytes());
+            table(b.as_bytes());
         }
+    }
+
+    #[test]
+    fn a_number_stands_for_a_few_letters_at_most() {
+        let long = "0078".repeat(5000);
+        let t = table(
+            format!(
+                "2 beginbfchar <01> <006600660069> <02> <{long}> endbfchar
+                2 beginbfrange <03> <04> <{long}> <05> <05> [<{long}>] endbfrange"
+            )
+            .as_bytes(),
+        );
+        let x = |n: usize| Some("x".repeat(n));
+        assert_eq!(t.text(1, 1).as_deref(), Some("ffi"));
+        assert_eq!(t.text(1, 2), x(32));
+        assert_eq!(t.text(1, 4), x(31).map(|s| s + "y"));
+        assert_eq!(t.text(1, 5), x(32));
+        assert_eq!(glyph("x_".repeat(5000).as_bytes()), x(32));
+    }
+
+    #[test]
+    fn a_table_explains_no_more_than_so_many_numbers() {
+        let one = |i: usize| format!("<{:06x}><0041>", i);
+        let some = |i: usize| (i..i + 1000).map(one).collect::<String>() + "endbfchar ";
+        let all: String = (0..NUMBERS + 2000).step_by(1000).map(some).collect();
+        let t = table(all.as_bytes());
+        assert_eq!(t.says.len(), NUMBERS);
+        assert_eq!(t.text(3, 0xffff).as_deref(), Some("A"));
+    }
+
+    #[test]
+    fn a_font_says_so_many_widths_at_most() {
+        let asked = Cell::new(0);
+        let stop = || {
+            asked.set(asked.get() + 1);
+            false
+        };
+        let work = Work::new(MOST, &stop);
+        let f = File::open(b"1 0 obj<</Type/Catalog>>endobj", &work).unwrap();
+        let widths = |w: &str| {
+            let mut all = HashMap::new();
+            let w = Lexer::new(w.as_bytes(), 0).value().unwrap();
+            read_widths(&f, &w, &mut all);
+            all
+        };
+        let all = widths("[1 [500 600] 7 9 700]");
+        assert_eq!(
+            all,
+            [(1, 0.5), (2, 0.6), (7, 0.7), (8, 0.7), (9, 0.7)].into()
+        );
+        // It ends when every number may have had one, twice.
+        let before = asked.get();
+        let all = widths("[0 65535 500 0 65535 600 7 [700]]");
+        assert_eq!((all.len(), all.get(&7)), (65536, Some(&0.6)));
+        // It was asked meanwhile whether to stop, and is where there are none.
+        let then = asked.get();
+        assert!(then > before);
+        assert!(widths(&format!("[{}]", "1[]".repeat(1 << 17))).is_empty());
+        assert!(asked.get() > then);
     }
 }

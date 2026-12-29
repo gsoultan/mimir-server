@@ -58,47 +58,100 @@ pub fn rows_for(a: &Architecture, width: usize, budget: i64) -> usize {
     (free as f64 / row_bytes(a, width)) as usize
 }
 
-/// Narrows t to the rows a run of kind a can learn from in budget bytes,
-/// when all of them would take more, and says how many it left out. Each
-/// answer keeps its share of the rows, so rare answers are kept as often
-/// as common ones; the rows are the same each time for the same table and
-/// budget.
-pub fn fit_memory(t: &mut Table, a: &Architecture, budget: i64) -> usize {
+/// The rows of t a run of kind a can learn from in budget bytes, lowest first,
+/// or None when it can from all of them. Each answer keeps its share of the
+/// rows, so rare answers are kept as often as common ones; the rows are the
+/// same each time for the same table and budget.
+///
+/// It is asked before the rows' numbers are made, which are most of what a
+/// table takes: gigabytes for one with a column of text.
+pub(crate) fn rows_that_fit(t: &Table, a: &Architecture, budget: i64) -> Option<Vec<usize>> {
     let width = t.features.len();
     if budget <= 0 || need_memory(a, t.rows, width) <= budget {
-        return 0;
+        return None;
     }
     let kept = rows_for(a, width, budget).max(MIN_ROWS);
-    if kept >= t.rows {
-        return 0;
-    }
-    let order = Rand::new(Pcg::new(0x6d_656d, t.rows as u64)).perm(t.rows);
-    let mut rows: Vec<usize> = if t.y.is_empty() {
-        order.into_iter().take(kept).collect()
-    } else {
-        // Each answer keeps its share: the first of its rows in the
-        // shuffled order, as many as its share of those kept.
-        let mut count: HashMap<i32, usize> = HashMap::new();
-        for &y in &t.y {
-            *count.entry(y).or_default() += 1;
+    (kept < t.rows).then(|| Shares::of(t).pick(t, kept))
+}
+
+/// The rows of t a run learned from that left this many out to fit its memory:
+/// the ones [`rows_that_fit`] gave it, whatever its budget was. None when it
+/// learned from all of them.
+pub(crate) fn rows_without(t: &Table, left: usize) -> Option<Vec<usize>> {
+    let want = t.rows.checked_sub(left).filter(|_| left > 0)?;
+    let shares = Shares::of(t);
+    // Every room for rows that makes as many picks the same ones.
+    let (mut low, mut high) = (0, t.rows);
+    while low < high {
+        let kept = low + (high - low) / 2;
+        if shares.total(kept) < want {
+            low = kept + 1;
+        } else {
+            high = kept;
         }
-        let mut taken: HashMap<i32, usize> = HashMap::new();
-        order
-            .into_iter()
-            .filter(|&i| {
-                let y = t.y.get(i).copied().unwrap_or_default();
-                let all = count.get(&y).copied().unwrap_or_default();
-                let taken = taken.entry(y).or_default();
-                let some = *taken < (all * kept / t.rows).max(1);
-                *taken += usize::from(some);
-                some
-            })
-            .collect()
-    };
-    rows.sort_unstable();
-    let left = t.rows - rows.len();
-    keep(t, &rows);
-    left
+    }
+    Some(shares.pick(t, low))
+}
+
+/// How many rows of a table have each answer.
+struct Shares {
+    rows: usize,
+    /// None when the answers are numbers and nothing to share between.
+    count: Option<HashMap<i32, usize>>,
+}
+
+impl Shares {
+    fn of(t: &Table) -> Shares {
+        let count = (!t.y.is_empty()).then(|| {
+            let mut count = HashMap::new();
+            for &y in &t.y {
+                *count.entry(y).or_default() += 1;
+            }
+            count
+        });
+        Shares {
+            rows: t.rows,
+            count,
+        }
+    }
+
+    /// How many rows an answer that all of them have keeps when `kept` of the
+    /// table are.
+    fn share(&self, all: usize, kept: usize) -> usize {
+        (all * kept / self.rows.max(1)).max(1)
+    }
+
+    /// How many rows [`Shares::pick`] gives.
+    fn total(&self, kept: usize) -> usize {
+        match &self.count {
+            Some(count) => count.values().map(|&all| self.share(all, kept)).sum(),
+            None => kept,
+        }
+    }
+
+    /// About `kept` rows of t, lowest first.
+    fn pick(&self, t: &Table, kept: usize) -> Vec<usize> {
+        let order = Rand::new(Pcg::new(0x6d_656d, t.rows as u64)).perm(t.rows);
+        let mut rows: Vec<usize> = match &self.count {
+            None => order.into_iter().take(kept).collect(),
+            // Each answer keeps its share: the first of its rows in the
+            // shuffled order, as many as its share of those kept.
+            Some(count) => {
+                let mut taken: HashMap<i32, usize> = HashMap::new();
+                let first = |&i: &usize| {
+                    let y = t.y.get(i).copied().unwrap_or_default();
+                    let all = count.get(&y).copied().unwrap_or_default();
+                    let taken = taken.entry(y).or_default();
+                    let some = *taken < self.share(all, kept);
+                    *taken += usize::from(some);
+                    some
+                };
+                order.into_iter().filter(first).collect()
+            }
+        };
+        rows.sort_unstable();
+        rows
+    }
 }
 
 /// Narrows the table to the given rows, in order.
@@ -108,12 +161,14 @@ pub(crate) fn keep(t: &mut Table, rows: &[usize]) {
             *v = rows.iter().filter_map(|&i| v.get(i).cloned()).collect();
         }
     }
-    let width = t.features.len();
-    let mut x = Vec::with_capacity(rows.len() * width);
-    for &i in rows {
-        x.extend_from_slice(part(&t.x, i, width));
+    if !t.x.is_empty() {
+        let width = t.features.len();
+        let mut x = Vec::with_capacity(rows.len() * width);
+        for &i in rows {
+            x.extend_from_slice(part(&t.x, i, width));
+        }
+        t.x = x;
     }
-    t.x = x;
     some(&mut t.y, rows);
     some(&mut t.v, rows);
     some(&mut t.photos, rows);
@@ -129,6 +184,16 @@ mod tests {
     use mimir_data::table::parse_table;
 
     use super::*;
+
+    /// Narrows t to the rows that fit and says how many it left out.
+    fn fit_memory(t: &mut Table, a: &Architecture, budget: i64) -> usize {
+        let Some(rows) = rows_that_fit(t, a, budget) else {
+            return 0;
+        };
+        let left = t.rows - rows.len();
+        keep(t, &rows);
+        left
+    }
 
     #[test]
     fn a_table_too_big_is_narrowed_to_what_fits() {
@@ -159,5 +224,28 @@ mod tests {
         let mut again = parse();
         fit_memory(&mut again, a, budget);
         assert_eq!(again.x, small.x);
+    }
+
+    /// The rows a run learned from are found again from how many it left out,
+    /// for what it could use of the memory then isn't known later.
+    #[test]
+    fn a_runs_rows_are_found_from_how_many_it_left() {
+        // Of an answer that a few rows have, one is kept.
+        let answers = ["no", "no", "no", "yes", "yes", "maybe"];
+        let mut csv = String::from("a,answer\n");
+        for i in 0..1500 {
+            let answer = if i % 400 == 7 { "rare" } else { answers[i % 6] };
+            writeln!(csv, "{i},{answer}").unwrap();
+        }
+        let a = mimir_arch::lookup("table-boost").unwrap();
+        for target in ["answer", "a"] {
+            let t = parse_table(csv.as_bytes(), target, &HashMap::new(), &[]).unwrap();
+            assert_eq!(rows_without(&t, 0), None);
+            for kept in [10, 11, 500, 900] {
+                let budget = need_memory(a, kept, t.features.len());
+                let rows = rows_that_fit(&t, a, budget).unwrap();
+                assert_eq!(rows_without(&t, t.rows - rows.len()), Some(rows));
+            }
+        }
     }
 }

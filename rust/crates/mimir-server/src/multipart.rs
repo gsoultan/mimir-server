@@ -60,10 +60,8 @@ fn value(s: &str) -> (String, &str) {
 }
 
 fn find(b: &[u8], what: &[u8], from: usize) -> Option<usize> {
-    let rest = b.get(from..)?;
-    rest.windows(what.len())
-        .position(|w| w == what)
-        .map(|at| from + at)
+    let at = memchr::memmem::find(b.get(from..)?, what)?;
+    Some(from + at)
 }
 
 /// Whether a content type is a form's.

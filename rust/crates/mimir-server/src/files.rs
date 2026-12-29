@@ -11,7 +11,7 @@
 //! another thread.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use mimir_os::cpus;
 
@@ -65,6 +65,39 @@ pub async fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static)
     cpus::aside(work).await
 }
 
+/// Frees `what` on another thread. A million small pieces take tens of
+/// milliseconds, so a core that lets go of a whole table or index shouldn't do
+/// it by itself.
+pub fn let_go<T: Send + 'static>(what: T) {
+    drop(cpus::aside(move || drop(what)));
+}
+
+/// `b` and a copy of it.
+pub async fn twice(b: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
+    work(b.len(), move || (b.clone(), b)).await
+}
+
+/// Deletes files, and folders with all they hold, on another thread: the
+/// disk takes its time over a big one. One that is gone already is fine.
+pub async fn remove(all: impl IntoIterator<Item = PathBuf>) -> io::Result<()> {
+    let all: Vec<PathBuf> = all.into_iter().collect();
+    aside(move || all.iter().try_for_each(|path| remove_one(path))).await
+}
+
+fn remove_one(path: &Path) -> io::Result<()> {
+    let done = std::fs::symlink_metadata(path).and_then(|m| {
+        if m.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        }
+    });
+    done.or_else(|e| match e.kind() {
+        io::ErrorKind::NotFound => Ok(()),
+        _ => Err(e),
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -92,6 +125,16 @@ mod tests {
             assert_eq!(dataset(&data, "b").await.unwrap(), b"photos");
             let gone = dataset(&data, "c").await.unwrap_err();
             assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+            // A file, one that isn't there and a folder with a file in it.
+            let all = ["datasets/a.csv", "datasets/a.zip", "datasets", "gone/a"];
+            remove(all.map(|p| dir.join(p))).await.unwrap();
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+            // What is in the way is said.
+            #[cfg(unix)]
+            {
+                std::fs::write(dir.join("a"), "").unwrap();
+                assert!(remove([dir.join("a/b")]).await.is_err());
+            }
         });
         std::fs::remove_dir_all(&dir).unwrap();
     }

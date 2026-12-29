@@ -56,26 +56,32 @@ pub const PROGRAM_PATH: &str = "/api/workers/program";
 /// are in words for the person who set it up.
 #[allow(async_fn_in_trait)]
 pub trait Rents {
-    /// Starts a machine and returns its id.
+    /// Starts a machine and returns its id. After an error one may run all
+    /// the same, which `find` then finds.
     async fn start(&self, config: &Config, machine: &Machine) -> Result<String, String>;
     /// Whether a machine has stopped or is gone: `None` while it runs,
     /// else its exit code, where the provider says it.
     async fn exited(&self, config: &Config, id: &str) -> Result<Option<Option<i32>>, String>;
-    /// Stops a machine and removes it, so that it costs nothing more.
+    /// Stops a machine and removes it, so that it costs nothing more. One
+    /// that is gone already is as good as removed.
     async fn stop(&self, config: &Config, id: &str) -> Result<(), String>;
-    /// A running machine started for this worker.
+    /// A machine started for this worker, if one is there.
     async fn find(&self, config: &Config, worker_id: &str) -> Result<Option<String>, String>;
 }
 
 /// What a fleet asks of the console it rents for.
 #[allow(async_fn_in_trait)]
 pub trait Console {
-    /// Whether a waiting training run wants machine `slot`, which joins as
-    /// `worker_id`: one placed on it, or one that wants more workers than
-    /// `slot` are there without it.
+    /// Whether a training run that learns on a GPU waits for machine
+    /// `slot`, which joins as `worker_id`: one placed on it or, for machine
+    /// 0, one that nothing else takes.
     async fn wanted(&self, slot: usize, worker_id: &str) -> Result<bool, String>;
     /// Whether the worker has a link open.
     fn online(&self, worker_id: &str) -> bool;
+    /// The worker's machine is about to be removed, and takes no more work.
+    /// Its runs go back in the queue; but when it has run for the `hours`
+    /// it may, one that had most of them would never be done, and ends.
+    fn leaving(&self, worker_id: &str, hours: Option<Duration>);
 }
 
 /// How a fleet goes about it.
@@ -124,14 +130,14 @@ impl Clouds {
     /// Ways to reach every provider; nothing connects yet. An error is a
     /// proxy setting in the environment that can't be read.
     pub fn new() -> Result<Clouds, String> {
-        let http = rest::client()?;
+        let web = rest::Web::new()?;
         Ok(Clouds {
             modal: modal::Modal::default(),
-            aws: aws::Aws::new(http.clone()),
-            gcp: gcp::Gcp::new(http.clone()),
-            runpod: runpod::RunPod::new(http.clone()),
-            lambda: lambda::Lambda::new(http.clone()),
-            vast: vast::Vast::new(http),
+            aws: aws::Aws::new(web.clone()),
+            gcp: gcp::Gcp::new(web.clone()),
+            runpod: runpod::RunPod::new(web.clone()),
+            lambda: lambda::Lambda::new(web.clone()),
+            vast: vast::Vast::new(web),
         })
     }
 }

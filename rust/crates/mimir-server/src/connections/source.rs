@@ -12,6 +12,7 @@
 //! through stormbreaker).
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -30,7 +31,7 @@ use super::pgdsn;
 use crate::visits::zone::Zone;
 use crate::workers::remote;
 
-/// A wait bound on one look at a database (`dbsource.Timeout`).
+/// How long one look at a database may take in all (`dbsource.Timeout`).
 pub const TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// How long connecting may take (the Go dialer's 30 seconds).
@@ -73,8 +74,34 @@ pub struct Column {
 #[derive(Debug)]
 pub enum Failure {
     Bad(String),
-    /// A wait ran out.
+    /// It took longer than it may.
     TimedOut,
+}
+
+impl Failure {
+    /// Why a query with [`TIMEOUT`] gave no rows, for people.
+    pub fn of_query(self) -> String {
+        match self {
+            Failure::Bad(why) => why,
+            Failure::TimedOut => format!(
+                "the query took longer than {} minutes; pick fewer rows or columns",
+                TIMEOUT.as_secs() / 60
+            ),
+        }
+    }
+}
+
+/// `read` with `limit` for all of it together. Each wait for a database is
+/// bounded as well, but one that sends a little now and then never makes a long
+/// one, and could go on for days while others wait for it. What is given up
+/// closes its connection.
+pub(super) async fn within<T>(
+    limit: Duration,
+    read: impl Future<Output = Result<T, Failure>>,
+) -> Result<T, Failure> {
+    kinetio::time::timeout(limit, read)
+        .await
+        .unwrap_or(Err(Failure::TimedOut))
 }
 
 struct Catalog {
@@ -138,8 +165,9 @@ const REACHED: &str = "SELECT current_database()::text, host(inet_server_addr())
 COALESCE(inet_server_port(), current_setting('port')::int)::text";
 
 /// A PostgreSQL connection for reading, each wait bounded by `wait`, and
-/// never the server's own database: where it really landed is asked of
-/// the server it reached before anything is read.
+/// never the server's own database: the addresses it leads to are judged
+/// first, and where it really landed is asked of the server it reached
+/// before anything is read.
 pub(super) async fn pg_conn(
     dsn: &str,
     own: Option<&OwnDatabase>,
@@ -148,6 +176,11 @@ pub(super) async fn pg_conn(
     let connect_failed = |e: &dyn std::fmt::Display| Failure::Bad(format!("couldn't connect: {e}"));
     let mut cfg = pgdsn::config(dsn).map_err(Failure::Bad)?;
     cfg.io_timeout(Some(wait));
+    if let Some(own) = own {
+        if own.led_to(dsn).await {
+            return Err(connect_failed(&OWN_DATABASE));
+        }
+    }
     let mut conn = dbio_postgres::kinetio::Conn::connect_config(&cfg)
         .await
         .map_err(|e| connect_failed(&e))?;
@@ -160,7 +193,8 @@ pub(super) async fn pg_conn(
             Some(ip) => Some(ip.parse().map_err(|_| connect_failed(&OWN_DATABASE))?),
             None => None,
         };
-        if own.reached(ip, port.parse().unwrap_or(0), &database) {
+        let port = port.parse().unwrap_or(0);
+        if own.reached(ip, port, &database).await {
             return Err(connect_failed(&OWN_DATABASE));
         }
     }
@@ -340,7 +374,8 @@ pub async fn tables(
     if dsn.trim().is_empty() {
         return Err(Failure::Bad("the connection is empty".to_owned()));
     }
-    let [tabs, cols, idx, fks] = read_catalog(driver, dsn, &c, own).await?;
+    let read = read_catalog(driver, dsn, &c, own);
+    let [tabs, cols, idx, fks] = within(TIMEOUT, read).await?;
     let mut out: Vec<Table> = Vec::new();
     let mut by_name: HashMap<String, usize> = HashMap::new();
     for r in &tabs {

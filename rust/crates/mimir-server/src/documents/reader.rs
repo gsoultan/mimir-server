@@ -9,11 +9,16 @@
 //!
 //! The files are read and split on threads that may block. What limits
 //! memory is that one document is read at a time: at most 64 MB of file,
-//! 32 MB of text, 50,000 passages and, for a photo, 50 million dots.
+//! 32 MB of text, 50,000 passages and, for a photo, 50 million dots. Each
+//! step has a limit in time too, so that the others get their turn. One that
+//! brings the server down all the same is read once more at the next start
+//! and then left out ([`super::tries`]).
 
 use std::future::Future;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mimir_docs::{split, split_said, Kind, Said};
@@ -24,7 +29,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 use super::index::pack;
 use super::service::{MATCHES, TRANSCRIPT};
 use super::store::{self, Read, MAX_PASSAGES};
-use super::{photos, Together};
+use super::{photos, tries, Together};
 use crate::accounts::service::Recorder;
 use crate::app::{Core, Shared};
 use crate::asking::{Shelf, Shelved};
@@ -37,6 +42,11 @@ use crate::predict::{Asker, Asks};
 
 /// How many passages are embedded at a time.
 const BATCH: usize = 16;
+/// How long reading the text out of one file may take. Any file is read
+/// within seconds unless it was made to take long.
+const LONGEST_FILE: Duration = Duration::from_secs(2 * 60);
+/// The most passages of one document: all its collection holds.
+const MOST_PASSAGES: usize = MAX_PASSAGES as usize;
 /// How long a model may take over one batch of passages or one photo,
 /// loading it included. No working one comes near it; a stuck one lets the
 /// other documents go on.
@@ -91,10 +101,7 @@ pub async fn run(reading: Reading, stop: Stop, every: Duration) {
         with: reading,
         half_read: HalfRead::All,
     };
-    loop {
-        if stop.or(reader.work_off()).await.is_none() {
-            return;
-        }
+    while reader.work_off(&stop).await {
         if !every.beat_or(&stop, &reader.with.together.added).await {
             return;
         }
@@ -116,29 +123,68 @@ struct Reader {
 }
 
 impl Reader {
-    /// Reads documents until none are queued.
-    async fn work_off(&mut self) {
-        if let Err(e) = self.try_work_off().await {
+    /// Reads documents until none are queued; false when it is time to stop.
+    async fn work_off(&mut self, stop: &Stop) -> bool {
+        let done = self.try_work_off(stop).await;
+        done.unwrap_or_else(|e| {
             log::error("documents: claim", &[("error", e.message.into())]);
+            true
+        })
+    }
+
+    async fn try_work_off(&mut self, stop: &Stop) -> Result<bool, kakarot::Error> {
+        let Some(db) = stop.or(self.take_up()).await else {
+            return Ok(false);
+        };
+        let db = db?;
+        self.half_read = HalfRead::These(Vec::new());
+        loop {
+            let Some(next) = stop.or(store::claim_document(&db)).await else {
+                return Ok(false);
+            };
+            let Some(d) = next? else { return Ok(true) };
+            // Neither is cut short when it is time to stop, so that only a
+            // server that went down leaves a try behind.
+            let tries = self.tries_of(&d);
+            tries::begin(tries.clone()).await;
+            let read = stop.or(self.read(&db, &d)).await;
+            tries::end(tries).await;
+            match read {
+                None => return Ok(false),
+                Some(true) => {}
+                Some(false) => {
+                    self.half_read = HalfRead::These(vec![d.id]);
+                    return Ok(true);
+                }
+            }
         }
     }
 
-    async fn try_work_off(&mut self) -> Result<(), kakarot::Error> {
+    fn tries_of(&self, d: &tables::Document) -> PathBuf {
+        tries::path(&self.with.data, &d.collection_id, &d.id)
+    }
+
+    /// The database, once what was left half read is queued again, but for
+    /// what the server went down with too often, which is left out.
+    async fn take_up(&self) -> Result<AsyncPgDb, kakarot::Error> {
         let db = self.with.db.get().await;
         let db = db.map_err(|e| crate::auth::internal("database", e))?;
-        match &self.half_read {
-            HalfRead::All => store::reset_running_documents(&db, None).await?,
-            HalfRead::These(ids) if ids.is_empty() => {}
-            HalfRead::These(ids) => store::reset_running_documents(&db, Some(ids)).await?,
-        }
-        self.half_read = HalfRead::These(Vec::new());
-        while let Some(d) = store::claim_document(&db).await? {
-            if !self.read(&db, &d).await {
-                self.half_read = HalfRead::These(vec![d.id]);
-                break;
+        let these = match &self.half_read {
+            HalfRead::These(ids) if ids.is_empty() => return Ok(db),
+            HalfRead::These(ids) => Some(ids.as_slice()),
+            HalfRead::All => {
+                for d in store::running_documents(&db).await? {
+                    let tries = self.tries_of(&d);
+                    if tries::so_far(&tries).await >= tries::MOST {
+                        self.ended(&db, &d, Err(tries::LEFT_OUT.to_owned())).await?;
+                        tries::end(tries).await;
+                    }
+                }
+                None
             }
-        }
-        Ok(())
+        };
+        store::reset_running_documents(&db, these).await?;
+        Ok(db)
     }
 
     /// Reads one claimed document and records how it went; false when that
@@ -152,17 +198,13 @@ impl Reader {
         };
         let done = caught("reading a document", one.passages()).await;
         let done = done.unwrap_or_else(|| Err(BROKE.to_owned()));
-        let (count, failure) = match &done {
-            Ok(read) => (read.len(), None),
-            Err(why) => (0, Some(why.clone())),
-        };
+        let count = done.as_ref().ok().map(Vec::len);
         let id = || ("document_id", (&d.id).into());
-        if let Err(e) = store::finish_document(db, &d.id, done).await {
+        if let Err(e) = self.ended(db, d, done).await {
             log::error("documents: finish", &[id(), ("error", e.message.into())]);
             return false;
         }
-        self.with.together.indexes.forget(&d.collection_id);
-        let Some(why) = failure else {
+        if let Some(count) = count {
             let took = format!(
                 "{:?}",
                 Duration::from_millis(began.elapsed().as_millis() as u64)
@@ -171,15 +213,30 @@ impl Reader {
                 "document read",
                 &[id(), ("passages", count.into()), ("took", took.into())],
             );
-            return true;
-        };
-        log::warn("document not read", &[id(), ("error", why.as_str().into())]);
-        let team = d.team_id.as_deref().unwrap_or("");
-        let record = &self.with.record;
-        record
-            .audit_in(team, "server", "document.failed", &d.name, &why)
-            .await;
+        }
         true
+    }
+
+    /// Records a document's passages, or why it has none.
+    async fn ended(
+        &self,
+        db: &AsyncPgDb,
+        d: &tables::Document,
+        done: Result<Vec<Read>, String>,
+    ) -> Result<(), kakarot::Error> {
+        let failure = done.as_ref().err().cloned();
+        store::finish_document(db, &d.id, done).await?;
+        self.with.together.indexes.forget(&d.collection_id);
+        if let Some(why) = failure {
+            let id = ("document_id", (&d.id).into());
+            log::warn("document not read", &[id, ("error", why.as_str().into())]);
+            let team = d.team_id.as_deref().unwrap_or("");
+            let record = &self.with.record;
+            record
+                .audit_in(team, "server", "document.failed", &d.name, &why)
+                .await;
+        }
+        Ok(())
     }
 }
 
@@ -206,7 +263,7 @@ impl One<'_> {
                 self.embed(&model, &c.id, said).await
             }
             Some(kind) => {
-                let said = aside(move || read_text(kind, path)).await?;
+                let said = text_of(kind, path).await?;
                 self.embed(&model, &c.id, said).await
             }
             None => Err("It couldn't be read: docread: unknown kind.".to_owned()),
@@ -236,7 +293,7 @@ impl One<'_> {
             end: s.end,
             text: s.text,
         });
-        Ok(split_said(&said.collect::<Vec<_>>()))
+        split_said(&said.collect::<Vec<_>>(), MOST_PASSAGES).ok_or_else(too_many)
     }
 
     /// The passages with their embeddings, a batch at a time.
@@ -340,15 +397,78 @@ async fn file(path: PathBuf) -> Result<Vec<u8>, String> {
         .map_err(|_| NO_FILE.to_owned())
 }
 
-/// The passages of a written document's file. Blocks.
-fn read_text(kind: Kind, path: PathBuf) -> Result<Vec<Said>, String> {
+/// Has a thread end what it reads once nobody waits for it.
+struct Gone(Arc<AtomicBool>);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The passages of a written document's file. Nothing can stop the thread
+/// that reads it from outside, so it looks now and then whether to end:
+/// when it has taken too long or this is dropped.
+async fn text_of(kind: Kind, path: PathBuf) -> Result<Vec<Said>, String> {
+    let gone = Gone(Arc::default());
+    let told = gone.0.clone();
+    aside(move || {
+        let began = Instant::now();
+        let stop = || told.load(Ordering::Relaxed) || began.elapsed() > LONGEST_FILE;
+        read_text(kind, path, &stop)
+    })
+    .await
+}
+
+/// The same until `stop` says so. Blocks.
+fn read_text(kind: Kind, path: PathBuf, stop: &dyn Fn() -> bool) -> Result<Vec<Said>, String> {
     let data = std::fs::read(path).map_err(|_| NO_FILE)?;
-    let text = mimir_docs::read(kind, &data).map_err(|e| format!("It couldn't be read: {e}."))?;
+    let text = mimir_docs::read(kind, &data, stop);
+    let text = text.map_err(|e| format!("It couldn't be read: {e}."))?;
     drop(data);
-    let said = split(&text, kind).into_iter().map(|text| Said {
+    let all = split(&text, kind, MOST_PASSAGES).ok_or_else(too_many)?;
+    let said = all.into_iter().map(|text| Said {
         start: 0.0,
         end: 0.0,
         text,
     });
     Ok(said.collect())
+}
+
+/// Said of a document that no collection has room for.
+fn too_many() -> String {
+    format!("It has more than {MAX_PASSAGES} passages, the most a collection holds; split it into smaller files and add those to more than one collection.")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_ends_when_told_and_with_too_many_passages() {
+        let at = std::env::temp_dir().join(format!("mimir-read-text-{}", std::process::id()));
+        let read = |text: &str, stop: bool| {
+            std::fs::write(&at, text).unwrap();
+            read_text(Kind::Markdown, at.clone(), &|| stop)
+        };
+        let said = read("# Hours\n\nFrom nine to six.", false).unwrap();
+        assert_eq!(said.len(), 1);
+        assert_eq!(said.first().unwrap().text, "# Hours\n\nFrom nine to six.");
+        assert_eq!(
+            read("# Hours\n\nFrom nine to six.", true).unwrap_err(),
+            "It couldn't be read: it takes too long; split it into smaller files and add those."
+        );
+        let some = "# A\n\nB\n\n".repeat(MOST_PASSAGES);
+        assert_eq!(read(&some, false).unwrap().len(), MOST_PASSAGES);
+        assert_eq!(
+            read(&(some + "# A\n\nB"), false).unwrap_err(),
+            "It has more than 50000 passages, the most a collection holds; split it into smaller files and add those to more than one collection."
+        );
+        std::fs::remove_file(&at).unwrap();
+        assert_eq!(
+            read_text(Kind::Text, at, &|| false).unwrap_err(),
+            "Its file is gone."
+        );
+    }
 }

@@ -16,8 +16,10 @@ mod common;
 use common::asked::{list, text, Home};
 use common::*;
 use mimir_runtime::Cancel;
+use mimir_server::asking::Shelf;
 use mimir_server::visits::asking::{ForecastAsker, Histories};
 use serde_json::Value;
+use stormbreaker::driver::postgres::AsyncPgDb;
 
 /// The columns and rows of a list.
 fn table(csv: &str) -> (Vec<String>, Vec<Vec<String>>) {
@@ -116,6 +118,57 @@ fn rows_are_answered() {
             }
         }
         assert!(answered > 100, "{answered}");
+    })
+    .unwrap();
+}
+
+/// An asker reads its models once for all the rows there are, so a database
+/// that goes away part way changes no answer. One that was away when they were
+/// needed is asked again for the next rows.
+#[test]
+fn rows_are_answered_while_the_database_is_away() {
+    let url = url_of_test();
+    if url.is_empty() {
+        eprintln!("skipped: MIMIR_TEST_DATABASE_URL is not set");
+        return;
+    }
+    let h = Home::new();
+    kinetio::try_block_on(async {
+        let (c, visits) = h.core();
+        let db = c.db.get().await.unwrap();
+        // One without the server's tables can't tell anything either.
+        let away = with_database(&url, "postgres");
+        let away = AsyncPgDb::connect(&away).await.unwrap();
+        let today = h.asked["today"].as_i64().unwrap();
+        for (key, silent) in [
+            ("both", "the forecast couldn't answer"),
+            ("chance", "the forecast couldn't answer"),
+            ("amount", "the model couldn't answer"),
+        ] {
+            let asks = h.asked["asks"].as_array().unwrap().iter();
+            let q = asks
+                .filter(|q| q["error"].is_null() && q["matches"].as_object().unwrap().is_empty())
+                .find(|q| q["forecast"] == key)
+                .unwrap();
+            let (header, rows) = table(q["csv"].as_str().unwrap());
+            let f = Histories::default().get(&visits, &h.row(key)).await;
+            let asker = f.unwrap().asker_on(today, "Q", &header, &[]).unwrap();
+            let engine = c.shelf.engine();
+            // A shelf of its own each time, as they remember models too.
+            let ask = async |db: &AsyncPgDb| {
+                let shelf = Shelf::new(engine.clone(), Arc::default());
+                let stop = Cancel::new();
+                asker.ask(engine, &shelf, db, &rows, &stop).await
+            };
+            let none = ask(&away).await;
+            assert_eq!(none.len(), rows.len());
+            for g in none {
+                assert_eq!(g.cells.last().unwrap(), silent, "{key}");
+                assert!(g.bad && g.cells.len() == asker.added.len());
+            }
+            check(q, &header, &asker, &ask(&db).await);
+            check(q, &header, &asker, &ask(&away).await);
+        }
     })
     .unwrap();
 }

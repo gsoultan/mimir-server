@@ -13,7 +13,6 @@ use std::time::Duration;
 
 use kakarot::grpcx;
 use kakarot::{Code, Ctx, Error, Result};
-use kinetio_http::Shutdown;
 use mimir_api::mimir::v1 as pb;
 use mimir_os::cpus;
 
@@ -64,14 +63,14 @@ pub struct Upkeep {
 
 impl Upkeep {
     /// The updates of a server that got ready. One that is to start again
-    /// on a new version is stopped with `stop`, the way a signal stops it.
-    pub fn of(ready: &Ready, stop: Shutdown) -> Arc<Upkeep> {
+    /// on a new version is stopped with `end`, the way a signal stops it.
+    pub fn of(ready: &Ready, end: impl Fn() + Send + Sync + 'static) -> Arc<Upkeep> {
         let restart = Arc::new(AtomicBool::new(false));
         let again = restart.clone();
         let updater = Updater::new(crate::VERSION, &ready.cfg.data, move || {
             log::info("shutting down", &[]);
             again.store(true, Ordering::Relaxed);
-            stop.shutdown();
+            end();
         });
         let updater = ready.cfg.updates.then_some(updater);
         Arc::new(Upkeep::new(updater, ready.auto_updates, restart))

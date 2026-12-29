@@ -16,6 +16,11 @@ use crate::read::Kind;
 pub const TARGET: usize = 1000;
 pub const MAX: usize = 1600;
 
+/// How many characters of a heading every passage below it starts with. A
+/// longer one is more than a passage needs to say what it is about, and with
+/// many below it, more text than there is memory for.
+const HEADING: usize = 200;
+
 /// A pause in a recording, in seconds, that often means a new topic.
 const PAUSE: f64 = 4.0;
 
@@ -53,8 +58,10 @@ impl Passages {
 
 /// Cuts text into passages: paragraphs kept whole and together up to
 /// [`TARGET`] characters, each passage starting with the last heading seen
-/// when the text is Markdown, so it says what it is about.
-pub fn split(text: &str, kind: Kind) -> Vec<String> {
+/// when the text is Markdown, so it says what it is about. None as soon as
+/// there are more than `most`, so all together hold the text once and that
+/// many headings.
+pub fn split(text: &str, kind: Kind, most: usize) -> Option<Vec<String>> {
     let mut all = Passages::default();
     let mut heading = "";
     let mut pieces = Vec::new();
@@ -62,10 +69,15 @@ pub fn split(text: &str, kind: Kind) -> Vec<String> {
         if para.is_empty() {
             continue;
         }
+        let mut is_heading = false;
         if kind == Kind::Markdown && para.starts_with('#') && !para.contains('\n') {
             all.end();
-            heading = para;
-            continue;
+            heading = start_of(para);
+            if heading == para {
+                continue;
+            }
+            // A longer one is text too, said in full once.
+            is_heading = true;
         }
         cut(para, &mut pieces);
         for p in pieces.drain(..) {
@@ -73,9 +85,13 @@ pub fn split(text: &str, kind: Kind) -> Vec<String> {
             if all.full(n) {
                 all.end();
             }
-            if all.chars == 0 && !heading.is_empty() && p != heading {
+            if all.out.len() > most {
+                return None;
+            }
+            if all.chars == 0 && !heading.is_empty() && !is_heading {
                 all.push(heading, count(heading));
             }
+            is_heading = false;
             if all.chars > 0 {
                 all.push("\n\n", 2);
             }
@@ -83,7 +99,15 @@ pub fn split(text: &str, kind: Kind) -> Vec<String> {
         }
     }
     all.end();
-    all.out
+    (all.out.len() <= most).then_some(all.out)
+}
+
+/// A heading, or the first [`HEADING`] characters of a longer one.
+fn start_of(heading: &str) -> &str {
+    match heading.chars().nth(HEADING) {
+        None => heading,
+        Some(_) => at_space(heading, HEADING).0.trim_end(),
+    }
 }
 
 /// Splits a paragraph longer than [`MAX`] at sentence ends, and a sentence
@@ -104,7 +128,9 @@ fn cut(p: &str, out: &mut Vec<String>) {
             all.end();
             all.push(head, 1);
             all.end();
-            (s, n) = (rest, count(rest));
+            // Not counted anew, which takes minutes where there are no breaks
+            // in megabytes of text.
+            (s, n) = (rest, n - count(head));
         }
         all.push(s, n);
     }
@@ -142,11 +168,15 @@ pub struct Said {
 
 /// Groups the stretches of a transcript into passages of about [`TARGET`]
 /// bytes, never splitting a stretch, each with when it starts and ends. A
-/// passage also ends at a pause of more than a few seconds.
-pub fn split_said(parts: &[Said]) -> Vec<Said> {
+/// passage also ends at a pause of more than a few seconds. None as soon as
+/// there are more than `most`.
+pub fn split_said(parts: &[Said], most: usize) -> Option<Vec<Said>> {
     let mut out: Vec<Said> = Vec::new();
     let mut end = 0.0;
     for p in parts {
+        if out.len() > most {
+            return None;
+        }
         let mut words = p.text.split_whitespace();
         let Some(first) = words.next() else { continue };
         let mut text = first.to_owned();
@@ -171,12 +201,17 @@ pub fn split_said(parts: &[Said]) -> Vec<Said> {
         }
         end = p.end;
     }
-    out
+    (out.len() <= most).then_some(out)
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    fn split(text: &str, kind: Kind) -> Vec<String> {
+        super::split(text, kind, usize::MAX).unwrap()
+    }
 
     #[test]
     fn paragraphs_stay_together() {
@@ -198,6 +233,9 @@ mod tests {
         }
         // Headings only mean something in Markdown.
         assert!(split(&text, Kind::Text)[0].starts_with("# Shipping\n\nWord"));
+        // One with text right below it is no more than that text.
+        let all = split("# One\n\n# One\nTwo", Kind::Markdown);
+        assert_eq!(all, ["# One\n\n# One\nTwo"]);
     }
 
     #[test]
@@ -220,14 +258,15 @@ mod tests {
             text: text.to_owned(),
         };
         let long = "word ".repeat(TARGET / 5);
-        let got = split_said(&[
+        let parts = [
             said(0.0, 2.0, " Hello there. "),
             said(2.0, 4.0, "How are you?"),
             said(4.0, 5.0, "  "),
             said(11.0, 13.0, "After a pause."),
             said(13.0, 20.0, &long),
             said(20.0, 21.0, "The end."),
-        ]);
+        ];
+        let got = split_said(&parts, 4).unwrap();
         let want = [
             said(0.0, 4.0, "Hello there. How are you?"),
             said(11.0, 13.0, "After a pause."),
@@ -235,5 +274,54 @@ mod tests {
             said(20.0, 21.0, "The end."),
         ];
         assert_eq!(got, want);
+        assert_eq!(split_said(&parts, 3), None);
+    }
+
+    #[test]
+    fn a_long_heading_is_only_repeated_in_short() {
+        let long = format!("# {}", "All of it ".repeat(2000));
+        let para = "Word ".repeat(180);
+        let text = format!("{long}\n\n{}", format!("{para}\n\n").repeat(50));
+        let all = split(&text, Kind::Markdown);
+        // Every passage starts with its first words.
+        let short = format!("# {}All of", "All of it ".repeat(19));
+        let (said, below) = all.split_at(all.len() - 50);
+        for p in below {
+            assert_eq!(*p, format!("{short}\n\n{}", para.trim()));
+        }
+        // It is said in full once, over as many passages as it takes.
+        let again = format!("{short}\n\n");
+        let said = said.iter().map(|p| p.strip_prefix(&again).unwrap_or(p));
+        assert_eq!(said.collect::<Vec<_>>().join(" "), long.trim());
+        // One without a space is cut where it is too long.
+        let all = split(&format!("#{}\n\nText", "é".repeat(300)), Kind::Markdown);
+        assert_eq!(all.len(), 1);
+        assert_eq!(count(all.first().unwrap()), 301 + 2 + 4);
+        let all = split(&format!("#{}\n\n{para}", "é".repeat(300)), Kind::Markdown);
+        assert!(all
+            .last()
+            .unwrap()
+            .starts_with(&format!("#{}\n\nWord", "é".repeat(199))));
+    }
+
+    #[test]
+    fn too_many_passages_are_none() {
+        let para = "Word ".repeat(120);
+        let text = format!("# Shipping\n\n{para}\n\n").repeat(5);
+        for kind in [
+            Kind::Text,
+            Kind::Markdown,
+            Kind::Html,
+            Kind::Docx,
+            Kind::Pdf,
+        ] {
+            let all = super::split(&text, kind, 5).unwrap();
+            assert_eq!(all.len(), 5, "{kind:?}");
+            assert_eq!(super::split(&text, kind, 4), None, "{kind:?}");
+            assert_eq!(super::split("", kind, 0), Some(Vec::new()));
+        }
+        // One that is a single paragraph too.
+        let all = super::split(&"é".repeat(5000), Kind::Text, 4);
+        assert_eq!(all, None);
     }
 }

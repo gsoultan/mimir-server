@@ -8,11 +8,23 @@
 //! `UseNumber`: a number keeps the digits it was sent with, so an id of 20
 //! digits or a price of 1.50 stays as it was, and what is wrong is said in
 //! Go's words. A web API's answer is read with it.
+//!
+//! A value takes many times the memory of its text, so of a long answer only
+//! one row is made at a time: [`find_rows`] says where they are, and
+//! [`Objects`] reads them.
+
+use std::cmp::Ordering;
+use std::rc::Rc;
 
 use crate::settings::gojson::quote;
 
-/// The deepest nesting read.
-const DEEPEST: usize = 10_000;
+/// The deepest nesting read. Writing a value, and letting go of it, take some
+/// of the stack for each level, and a thread that work is handed to has 2 MB.
+const DEEPEST: usize = 1_000;
+
+/// About the most memory one value may take. A single digit in a list takes
+/// thirty times its text.
+const MOST: usize = 128 << 20;
 
 /// A value.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,19 +89,283 @@ impl Json {
     }
 }
 
-/// The first value of `b`; what follows it is left, as Go's decoder does.
+/// The first value of `b`; what follows it is left, as Go's decoder does. One
+/// that would take more than [`MOST`] is refused.
 pub fn decode(b: &[u8]) -> Result<Json, String> {
     let mut from = Reader { b, at: 0 };
     from.space();
     from.value()
 }
 
-/// What is being read when there is more to come: values nested in others
-/// are kept here rather than on the stack, which outside input could
-/// exhaust.
+/// Is told what is in a value as it is read, in order, and may stop it with
+/// an error.
+trait Told {
+    /// A list or an object begins, at this byte.
+    fn begin(&mut self, _object: bool, _at: usize) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// The name of a field, whose value comes next.
+    fn name(&mut self, _name: String) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// A value with nothing inside.
+    fn plain(&mut self, _value: Json) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// The list or object that began last ends.
+    fn end(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Makes nothing of what is read.
+struct Past;
+
+impl Told for Past {}
+
+/// Makes a value of what is read.
+#[derive(Default)]
+struct Tree {
+    /// What is being made when there is more to come.
+    open: Vec<Open>,
+    made: Option<Json>,
+    /// About how much memory it takes, and may take.
+    size: usize,
+    most: usize,
+}
+
 enum Open {
     List(Vec<Json>),
+    /// With the name of the field that is next.
     Object(Vec<(String, Json)>, String),
+}
+
+/// What a text takes beside its bytes, in the place it is kept in and where
+/// the allocator keeps it.
+const TEXT: usize = 32;
+
+impl Tree {
+    fn takes(&mut self, bytes: usize) -> Result<(), String> {
+        self.size += bytes;
+        if self.size > self.most {
+            return Err("a value is too big to read".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Puts a value into what it is in.
+    fn add(&mut self, value: Json) {
+        match self.open.last_mut() {
+            None => self.made = Some(value),
+            Some(Open::List(items)) => items.push(value),
+            Some(Open::Object(fields, name)) => fields.push((std::mem::take(name), value)),
+        }
+    }
+}
+
+impl Told for Tree {
+    fn begin(&mut self, object: bool, _at: usize) -> Result<(), String> {
+        self.open.push(if object {
+            Open::Object(Vec::new(), String::new())
+        } else {
+            Open::List(Vec::new())
+        });
+        self.takes(size_of::<Json>() + TEXT)
+    }
+
+    fn name(&mut self, name: String) -> Result<(), String> {
+        self.takes(size_of::<String>() + TEXT + name.len())?;
+        if let Some(Open::Object(_, next)) = self.open.last_mut() {
+            *next = name;
+        }
+        Ok(())
+    }
+
+    fn plain(&mut self, value: Json) -> Result<(), String> {
+        let text = match &value {
+            Json::Number(s) | Json::Text(s) => TEXT + s.len(),
+            _ => 0,
+        };
+        self.takes(size_of::<Json>() + text)?;
+        self.add(value);
+        Ok(())
+    }
+
+    fn end(&mut self) -> Result<(), String> {
+        match self.open.pop() {
+            Some(Open::List(mut items)) => {
+                items.shrink_to_fit();
+                self.add(Json::List(items));
+            }
+            Some(Open::Object(fields, _)) => self.add(object(fields)),
+            None => {}
+        }
+        Ok(())
+    }
+}
+
+/// The most objects, one inside another, whose names are put together.
+pub const DEEPEST_NAMES: usize = 32;
+
+/// The longest name that others are put after.
+pub const LONGEST_NAME: usize = 1_000;
+
+/// Where in `b`, one JSON value, the rows are: at which byte the first list
+/// with an object in it begins, looking at the value itself, then at its
+/// fields by name, then at theirs; and the names that lead there, as
+/// `data.items`. Of two lists by the same names the last counts. The error
+/// says what is wrong with the JSON.
+///
+/// It holds nothing of the value but those names, and looks for rows in at
+/// most [`DEEPEST_NAMES`] objects, under names of at most [`LONGEST_NAME`].
+pub fn find_rows(b: &[u8]) -> Result<Option<(usize, String)>, String> {
+    let mut from = Reader { b, at: 0 };
+    from.space();
+    let mut rows = Rows::default();
+    from.walk(&mut rows)?;
+    let Some((at, names)) = rows.first else {
+        return Ok(None);
+    };
+    let mut path = String::new();
+    for name in &names {
+        if !path.is_empty() {
+            path.push('.');
+        }
+        path.push_str(name);
+    }
+    Ok(Some((at, path)))
+}
+
+/// Looks for a list of objects.
+#[derive(Default)]
+struct Rows {
+    open: Vec<Place>,
+    /// Where the first one so far is, and the names that lead there: the same
+    /// ones for all lists in an object, however many.
+    first: Option<(usize, Vec<Rc<str>>)>,
+}
+
+/// What is being read while looking for rows.
+enum Place {
+    /// An object that only objects lead to, and the name of the field that is
+    /// next; none when that is too long.
+    Object(Option<Rc<str>>),
+    /// A list in such an object, or the value itself: where it begins, and
+    /// whether an object is in it.
+    List(usize, bool),
+    /// Where rows aren't looked for.
+    Other,
+}
+
+impl Told for Rows {
+    fn begin(&mut self, object: bool, at: usize) -> Result<(), String> {
+        let deep = self.open.len();
+        let place = match self.open.last_mut() {
+            Some(Place::List(_, rows)) => {
+                *rows |= object;
+                Place::Other
+            }
+            Some(Place::Other | Place::Object(None)) => Place::Other,
+            _ if !object => Place::List(at, false),
+            _ if deep < DEEPEST_NAMES => Place::Object(None),
+            _ => Place::Other,
+        };
+        self.open.push(place);
+        Ok(())
+    }
+
+    fn name(&mut self, name: String) -> Result<(), String> {
+        if let Some(Place::Object(next)) = self.open.last_mut() {
+            *next = (name.len() <= LONGEST_NAME).then(|| name.into());
+        }
+        Ok(())
+    }
+
+    fn end(&mut self) -> Result<(), String> {
+        let Some(Place::List(at, true)) = self.open.pop() else {
+            return Ok(());
+        };
+        let names = self.open.iter().filter_map(|place| match place {
+            Place::Object(name) => name.as_ref(),
+            _ => None,
+        });
+        // The one with fewer names comes first, else the one by the first name
+        // where they differ.
+        let order = self.first.as_ref().map_or(Ordering::Less, |(_, first)| {
+            let by_name = |(a, b): (&Rc<str>, &Rc<str>)| match Rc::ptr_eq(a, b) {
+                true => Ordering::Equal,
+                false => a.cmp(b),
+            };
+            let differs = names.clone().zip(first).map(by_name).find(|o| o.is_ne());
+            let deep = self.open.len().cmp(&first.len());
+            deep.then(differs.unwrap_or(Ordering::Equal))
+        });
+        if order.is_le() {
+            self.first = Some((at, names.cloned().collect()));
+        }
+        Ok(())
+    }
+}
+
+/// The objects of a list that [`find_rows`] found, one at a time; what else is
+/// in it is passed over.
+pub struct Objects<'a> {
+    from: Reader<'a>,
+}
+
+impl<'a> Objects<'a> {
+    /// Those from `at` on, where the list begins or [`Objects::at`] came to.
+    pub fn new(b: &'a [u8], at: usize) -> Objects<'a> {
+        Objects {
+            from: Reader { b, at },
+        }
+    }
+
+    /// Where to go on.
+    pub fn at(&self) -> usize {
+        self.from.at
+    }
+
+    /// Goes to the next object; whether there is one.
+    fn next_object(&mut self) -> Result<bool, String> {
+        loop {
+            // It is where the list begins, or right after one of its items.
+            if !matches!(self.from.peek(), Some(b'[' | b',')) {
+                return Ok(false);
+            }
+            self.from.at += 1;
+            self.from.space();
+            match self.from.peek() {
+                Some(b'{') => return Ok(true),
+                Some(b']') => return Ok(false),
+                _ => self.from.walk(&mut Past)?,
+            }
+            self.from.space();
+        }
+    }
+}
+
+impl Iterator for Objects<'_> {
+    /// An object's fields, or why it can't be read.
+    type Item = Result<Vec<(String, Json)>, String>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self.next_object() {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(why) => return Some(Err(why)),
+        }
+        let value = self.from.value();
+        self.from.space();
+        match value {
+            Ok(Json::Object(fields)) => Some(Ok(fields)),
+            Ok(_) => None,
+            Err(why) => Some(Err(why)),
+        }
+    }
 }
 
 struct Reader<'a> {
@@ -140,79 +416,66 @@ impl Reader<'_> {
     }
 
     fn value(&mut self) -> Result<Json, String> {
-        let mut open: Vec<Open> = Vec::new();
+        let mut tree = Tree {
+            most: MOST,
+            ..Tree::default()
+        };
+        self.walk(&mut tree)?;
+        tree.made.ok_or_else(cut_short)
+    }
+
+    /// Reads the value here, telling `to` what is in it.
+    fn walk(&mut self, to: &mut impl Told) -> Result<(), String> {
+        // For each thing the value being read is in, whether that is an
+        // object. They are kept here rather than on the stack, which outside
+        // input could exhaust.
+        let mut open: Vec<bool> = Vec::new();
         loop {
             // Here a value begins.
-            let mut done = match self.peek() {
-                Some(b'[') => {
+            match self.peek() {
+                Some(c @ (b'[' | b'{')) => {
+                    let (object, at) = (c == b'{', self.at);
                     self.at += 1;
                     self.space();
-                    if self.peek() == Some(b']') {
-                        self.at += 1;
-                        Json::List(Vec::new())
-                    } else {
-                        open.push(Open::List(Vec::new()));
-                        deep_enough(&open)?;
+                    to.begin(object, at)?;
+                    if self.peek() != Some(if object { b'}' } else { b']' }) {
+                        if object {
+                            to.name(self.name()?)?;
+                        }
+                        open.push(object);
+                        if open.len() > DEEPEST {
+                            return Err("exceeded max depth".to_owned());
+                        }
                         continue;
                     }
-                }
-                Some(b'{') => {
                     self.at += 1;
-                    self.space();
-                    if self.peek() == Some(b'}') {
-                        self.at += 1;
-                        Json::Object(Vec::new())
-                    } else {
-                        let name = self.name()?;
-                        open.push(Open::Object(Vec::new(), name));
-                        deep_enough(&open)?;
-                        continue;
-                    }
+                    to.end()?;
                 }
-                _ => self.plain()?,
-            };
-            // Here one ended: it goes into what it is in, which may end
-            // with it.
+                _ => to.plain(self.plain()?)?,
+            }
+            // Here one ended, and what it is in may end with it.
             loop {
-                let Some(outer) = open.pop() else {
-                    return Ok(done);
+                let Some(&object) = open.last() else {
+                    return Ok(());
                 };
                 self.space();
-                match outer {
-                    Open::List(mut items) => {
-                        items.push(done);
-                        match self.peek() {
-                            Some(b',') => {
-                                self.at += 1;
-                                self.space();
-                                open.push(Open::List(items));
-                                break;
-                            }
-                            Some(b']') => {
-                                self.at += 1;
-                                done = Json::List(items);
-                            }
-                            _ => return Err(self.wrong("after array element")),
+                match self.peek() {
+                    Some(b',') => {
+                        self.at += 1;
+                        self.space();
+                        if object {
+                            to.name(self.name()?)?;
                         }
+                        break;
                     }
-                    Open::Object(mut fields, name) => {
-                        fields.push((name, done));
-                        match self.peek() {
-                            Some(b',') => {
-                                self.at += 1;
-                                self.space();
-                                let name = self.name()?;
-                                open.push(Open::Object(fields, name));
-                                break;
-                            }
-                            Some(b'}') => {
-                                self.at += 1;
-                                done = object(fields);
-                            }
-                            _ => return Err(self.wrong("after object key:value pair")),
-                        }
-                    }
+                    Some(b']') if !object => {}
+                    Some(b'}') if object => {}
+                    _ if object => return Err(self.wrong("after object key:value pair")),
+                    _ => return Err(self.wrong("after array element")),
                 }
+                self.at += 1;
+                open.pop();
+                to.end()?;
             }
         }
     }
@@ -369,13 +632,6 @@ impl Reader<'_> {
     }
 }
 
-fn deep_enough(open: &[Open]) -> Result<(), String> {
-    if open.len() > DEEPEST {
-        return Err("exceeded max depth".to_owned());
-    }
-    Ok(())
-}
-
 /// Adds bytes that should be text, each one that isn't.
 fn push_text(out: &mut String, piece: &[u8]) {
     for chunk in piece.utf8_chunks() {
@@ -458,5 +714,114 @@ mod tests {
         }
         let deep = "[".repeat(20_000);
         assert_eq!(decode(deep.as_bytes()).unwrap_err(), "exceeded max depth");
+    }
+
+    /// A stack that runs out ends the whole server.
+    #[test]
+    fn deep_values_fit_a_helper_threads_stack() {
+        let nested = |deep: usize| format!("{}1{}", "[{\"a\":".repeat(deep), "}]".repeat(deep));
+        let read = move || {
+            let deepest = nested(DEEPEST / 2);
+            let whole = again(&deepest);
+            (whole == deepest, decode(nested(5_000).as_bytes()))
+        };
+        let thread = std::thread::Builder::new().stack_size(2 << 20).spawn(read);
+        let (whole, deeper) = thread.unwrap().join().unwrap();
+        assert!(whole);
+        assert_eq!(deeper.unwrap_err(), "exceeded max depth");
+    }
+
+    #[test]
+    fn a_value_takes_bounded_memory() {
+        let made = |text: &str, most| {
+            let mut from = Reader {
+                b: text.as_bytes(),
+                at: 0,
+            };
+            let mut tree = Tree {
+                most,
+                ..Tree::default()
+            };
+            from.walk(&mut tree).map(|()| tree.size)
+        };
+        // Whatever it is made of, it counts for more than its text.
+        for (part, end) in [
+            ("0,", "0"),
+            ("[],", "0"),
+            ("{\"a\":0},", "0"),
+            ("\"text\",", "0"),
+        ] {
+            let text = format!("[{}{end}]", part.repeat(1000));
+            let size = made(&text, usize::MAX).unwrap();
+            assert!(
+                size > 1000 * size_of::<Json>() && size > 7 * text.len(),
+                "{part}"
+            );
+            assert_eq!(made(&text, size), Ok(size));
+            assert_eq!(
+                made(&text, size - 1).unwrap_err(),
+                "a value is too big to read"
+            );
+        }
+    }
+
+    /// Where a value's rows are, and what is in them.
+    fn rows_of(s: &str) -> Option<(String, Vec<Json>)> {
+        let (at, path) = find_rows(s.as_bytes()).unwrap()?;
+        let rows = Objects::new(s.as_bytes(), at).map(|row| Json::Object(row.unwrap()));
+        Some((path, rows.collect()))
+    }
+
+    #[test]
+    fn rows_are_where_the_first_list_of_objects_is() {
+        for (value, path, rows) in [
+            (r#" [ {"a":1} , 2, [{"a":3}], {} ,{"a":4}]"#, "", 3),
+            (r#"{"z":[{}],"y":{"a":[{},{}]},"x":[1]}"#, "z", 1),
+            (
+                r#"{"b":{"a":[{}]},"a":{"c":[{},{}],"b":[{},{},{}]}}"#,
+                "a.b",
+                3,
+            ),
+            // Of two by one name the last counts.
+            (r#"{"a":[{}],"\u0061":[{},{}]}"#, "a", 2),
+            // A list in a list isn't a table.
+            (r#"{"a":[[{}]],"b":{"c":[7,{}]}}"#, "b.c", 1),
+            (r#"{"":{"x":[{}]}}"#, "x", 1),
+        ] {
+            let (at, found) = rows_of(value).unwrap();
+            assert_eq!((at.as_str(), found.len()), (path, rows), "{value}");
+        }
+        for none in ["[]", "{}", "1", r#"{"a":{"b":[1,[{}]]}}"#] {
+            assert_eq!(rows_of(none), None, "{none}");
+        }
+        let under = |name: &str, deep| {
+            let open = format!("{{\"{name}\":").repeat(deep);
+            format!("{open}[{{}}]{}", "}".repeat(deep))
+        };
+        assert_eq!(rows_of(&under("a", DEEPEST_NAMES)).unwrap().1.len(), 1);
+        assert_eq!(rows_of(&under("a", DEEPEST_NAMES + 1)), None);
+        assert_eq!(
+            rows_of(&under(&"a".repeat(LONGEST_NAME), 1))
+                .unwrap()
+                .1
+                .len(),
+            1
+        );
+        assert_eq!(rows_of(&under(&"a".repeat(LONGEST_NAME + 1), 1)), None);
+        let broken = b"[{},{]";
+        assert_eq!(find_rows(broken).unwrap_err(), decode(broken).unwrap_err());
+    }
+
+    #[test]
+    fn rows_can_be_read_in_parts() {
+        let value = br#"{"a":[{"n":1},0,{"n":2},{"n":3}]}"#;
+        let (mut at, _) = find_rows(value).unwrap().unwrap();
+        for n in ["1", "2", "3"] {
+            let mut rows = Objects::new(value, at);
+            let row = rows.next().unwrap().unwrap();
+            assert_eq!(row, [("n".to_owned(), Json::Number(n.into()))]);
+            at = rows.at();
+        }
+        assert!(Objects::new(value, at).next().is_none());
     }
 }

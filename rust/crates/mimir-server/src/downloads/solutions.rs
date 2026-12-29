@@ -28,6 +28,8 @@ use super::report::{About, Report};
 use crate::auth::{failed_precondition, internal, Principal};
 use crate::connections::json::{self, Json};
 use crate::csv::Record;
+use crate::files;
+use crate::multipart;
 use crate::rows::Rows;
 use crate::scorings::models::JOB_SUCCEEDED;
 use crate::settings::gojson::{quote, Obj};
@@ -42,7 +44,6 @@ use crate::solutions::sources::MAX_CSV_BYTES;
 use crate::solutions::steps;
 use crate::solutions::store::{self, Solution};
 use crate::uploads::patience;
-use crate::{files, multipart};
 
 /// The largest body read here: a solution's fields. What is past it is left.
 const MAX_BODY: usize = 1 << 20;
@@ -539,14 +540,16 @@ pub async fn runs(
     })?;
     let kind = req.header("content-type").unwrap_or("");
     if kind.starts_with("multipart/") {
-        let Some(at) = multipart::file(kind, &sent, "file") else {
-            return Err(Error::new(
-                Code::INVALID,
-                "Send the list in a form field called file.",
-            ));
-        };
-        sent.truncate(at.end);
-        sent.drain(..at.start);
+        let kind = kind.to_owned();
+        let list = files::work(sent.len(), move || {
+            let at = multipart::file(&kind, &sent, "file")?;
+            sent.truncate(at.end);
+            sent.drain(..at.start);
+            Some(sent)
+        });
+        sent = list.await.ok_or_else(|| {
+            Error::new(Code::INVALID, "Send the list in a form field called file.")
+        })?;
     }
     let rows = s.sent_list(p, &sol, sent).await?;
     let run = s.begin(&db, p, &sol, Some(rows)).await?;

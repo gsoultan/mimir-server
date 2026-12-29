@@ -28,6 +28,7 @@ use crate::models::event::emit_in;
 use crate::models::renew::{kind_word, Source};
 use crate::models::service::{caller, precondition};
 use crate::models::store as models;
+use crate::quality::answers::whole_label;
 use crate::quality::check::{LearnsFrom, Local, Relearn, Relearning};
 use crate::quality::service::CHECKED_ROWS;
 use crate::quality::store::{checked, fields};
@@ -186,11 +187,12 @@ impl Again {
             )));
         }
         let count = i64::try_from(answers.len()).unwrap_or(i64::MAX);
-        let target = src.data.target;
+        let (target, labels) = (src.data.target, m.labels);
         // The examples with the checked answers after them: a few rows
         // alone are too few to read as a table, and the rows already in the
         // examples are added once.
-        let joined = files::aside(move || add_rows(&old, &rows_of(&cols, &target, &answers)));
+        let joined =
+            files::aside(move || add_rows(&old, &rows_of(&cols, &target, &labels, &answers)));
         let joined = joined.await.map_err(bad_table)?;
         if joined.added == 0 {
             return Err(precondition(
@@ -288,8 +290,14 @@ fn note(d: &tables::Dataset, changed: bool, why: &str) -> String {
 }
 
 /// Checked answers as rows with the examples' columns: each question's cells,
-/// and the right answer in `target`.
-fn rows_of(cols: &[String], target: &str, answers: &[tables::Answer]) -> Vec<u8> {
+/// and the right answer in `target`, a long one in full, as the model's
+/// `labels` have it.
+fn rows_of(
+    cols: &[String],
+    target: &str,
+    labels: &[String],
+    answers: &[tables::Answer],
+) -> Vec<u8> {
     let mut out = String::new();
     write_record(&mut out, cols);
     for a in answers {
@@ -298,7 +306,7 @@ fn rows_of(cols: &[String], target: &str, answers: &[tables::Answer]) -> Vec<u8>
             false => asked.remove(c).unwrap_or_default(),
             // A model that gives a number names no label.
             true if a.label.is_empty() => sprint_float(a.truth_value),
-            true => a.truth_label.clone(),
+            true => whole_label(labels, &a.truth_label).to_owned(),
         };
         let row: Vec<String> = cols.iter().map(cell).collect();
         write_record(&mut out, &row);

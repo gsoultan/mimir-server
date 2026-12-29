@@ -18,7 +18,8 @@ use pb::link_request::Body as Reply;
 use pb::link_response::Body as Order;
 
 use crate::error::{Error, Failed};
-use crate::pool::{Pool, Slot, Want, Work};
+use crate::pool::{Has, Pool, Slot, Want, Work};
+use crate::train::MAX_TASK_BYTES;
 
 /// A question for a model.
 #[derive(Debug, Clone, Copy)]
@@ -62,6 +63,16 @@ fn spec(input_shape: &[i64], labels: &[String]) -> pb::ModelSpec {
         labels: labels.to_vec(),
         ..pb::ModelSpec::default()
     }
+}
+
+/// A model's file, unless it is too large to send. The worker would end its
+/// link over it, and with that everything else it does, each time anew.
+fn fitting(file: Vec<u8>) -> Result<Vec<u8>, Error> {
+    if file.len() > MAX_TASK_BYTES {
+        let why = "this model's file is over 1 GB, which is too large to send to a worker. Run the model on the console instead";
+        return Err(Error::Failed(why.to_owned()));
+    }
+    Ok(file)
 }
 
 /// `work`, or [`Error::TimedOut`] once `deadline` is past.
@@ -170,37 +181,47 @@ impl Pool {
         }
     }
 
-    /// Asks the worker of `slot`. The weights ride along when its link
-    /// hasn't got this version, unless `warm` is sending them now: then
-    /// the worker answers with the version it has, or asks, rather than
-    /// loading the same weights twice.
+    /// Asks the worker of `slot`. The question names the version to answer
+    /// with, so that a worker with another one asks for the weights. They
+    /// ride along when it isn't thought to have them. While they are on
+    /// their way to it already, any version will do: it answers with the
+    /// one it has, or asks, rather than loading the same weights twice.
     async fn ask_on(
         &self,
         slot: &mut Slot,
         q: &Question<'_>,
         weights: &impl AsyncFn() -> Result<Vec<u8>, String>,
     ) -> Result<Answer, Error> {
-        let mut need = !self.holds(slot.link, q.model_id, q.version);
+        let has = self.has(slot.link, q.model_id, q.version);
+        let mut need = has == Has::No;
         for _ in 0..2 {
             let mut task = predict_task(slot.id(), q);
+            // It is known to have them only once it has answered with them.
+            let unsure = need || has == Has::Perhaps;
+            let sending = unsure.then(|| self.sending(slot.link, q.model_id, q.version));
             if need {
-                task.weights = weights().await.map_err(Error::Weights)?;
+                task.weights = fitting(weights().await.map_err(Error::Weights)?)?;
+            } else if has == Has::Soon {
+                task.version.clear();
             }
             slot.start(Order::Predict(task)).await?;
-            if need {
-                self.sent(slot.link, q.model_id, q.version);
-            }
             let reply = slot.reply().await?;
             slot.done();
             let Reply::PredictResult(result) = reply else {
                 return Err(Error::Failed("unexpected reply".to_owned()));
             };
-            if result.need_weights && !need {
-                need = true; // it lost them: ask again with the weights
+            if result.need_weights {
+                if need {
+                    break;
+                }
+                need = true; // it lost them, or has another version
                 continue;
             }
             if !result.error.is_empty() {
                 return Err(Error::Failed(result.error));
+            }
+            if let Some(sending) = sending {
+                sending.arrived();
             }
             return Ok(Answer {
                 output: result.output.map(|t| t.values).unwrap_or_default(),
@@ -232,12 +253,13 @@ impl Pool {
         if slots.is_empty() {
             return (0, None);
         }
-        let file = match weights().await {
+        let file = weights().await.map_err(Error::Weights);
+        let file = match file.and_then(fitting) {
             Ok(file) => file,
-            Err(why) => {
+            Err(error) => {
                 let failed = Failed {
                     worker: String::new(),
-                    error: Error::Weights(why),
+                    error,
                 };
                 return (0, Some(failed));
             }
@@ -269,6 +291,7 @@ fn predict_task(task_id: String, q: &Question<'_>) -> pb::PredictTask {
             values: q.input.to_vec(),
         }),
         trace: mimir_trace::inject(),
+        version: q.version.to_owned(),
     }
 }
 
@@ -286,6 +309,7 @@ async fn hand(
             architecture: model.architecture.to_owned(),
             spec: Some(spec(model.input_shape, model.labels)),
             weights: file.to_vec(),
+            version: model.version.to_owned(),
         }))
         .await?;
         match slot.reply().await? {
