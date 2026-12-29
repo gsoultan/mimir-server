@@ -52,6 +52,23 @@ pub fn timed_out(e: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
+/// The most rows handed over at once by [`each`].
+const BATCH: usize = 1024;
+
+/// A query to run read-only.
+#[derive(Clone, Copy)]
+pub struct Query<'a> {
+    pub driver: &'a str,
+    pub dsn: &'a str,
+    /// This server's own database, which is never read.
+    pub own: Option<&'a super::own::OwnDatabase>,
+    pub text: &'a str,
+    /// The fewest columns it may give.
+    pub need: usize,
+    /// Bounds each wait.
+    pub wait: Duration,
+}
+
 /// Go's `run`: `query` read-only, its first `limit` rows kept, wanting at
 /// least `need` columns. Each wait is bounded by `wait`.
 pub async fn run(
@@ -63,15 +80,47 @@ pub async fn run(
     need: usize,
     wait: Duration,
 ) -> Result<Fetched, Failure> {
-    if dsn.trim().is_empty() {
+    let q = Query {
+        driver,
+        dsn,
+        own,
+        text: query,
+        need,
+        wait,
+    };
+    let mut out = Fetched::default();
+    each(q, limit, async |columns, rows| {
+        if out.columns.is_empty() {
+            out.columns = columns.to_vec();
+        }
+        if out.rows.is_empty() {
+            out.rows = rows;
+        } else {
+            out.rows.extend(rows);
+        }
+        true
+    })
+    .await?;
+    Ok(out)
+}
+
+/// Go's `Each`: runs a query and hands its columns and its rows to `take`,
+/// some rows at a time and at most `limit` in all, until it says to stop.
+/// `take` hears of the columns even when there are no rows.
+pub async fn each(
+    q: Query<'_>,
+    limit: usize,
+    take: impl AsyncFnMut(&[String], Vec<Vec<String>>) -> bool,
+) -> Result<(), Failure> {
+    if q.dsn.trim().is_empty() {
         return Err(Failure::Bad("the connection is empty".into()));
     }
-    if query.trim().is_empty() {
+    if q.text.trim().is_empty() {
         return Err(Failure::Bad("the query is empty".into()));
     }
-    match driver {
-        "postgres" => run_pg(dsn, own, query, limit, need, wait).await,
-        "mysql" => run_my(dsn, query, limit, need, wait).await,
+    match q.driver {
+        "postgres" => each_pg(q, limit, take).await,
+        "mysql" => each_my(q, limit, take).await,
         other => Err(Failure::NotHere(format!("driver {other}"))),
     }
 }
@@ -83,15 +132,12 @@ fn pg_bad(e: &dbio_postgres::Error) -> Failure {
     Failure::Bad(e.to_string())
 }
 
-async fn run_pg(
-    dsn: &str,
-    own: Option<&super::own::OwnDatabase>,
-    query: &str,
+async fn each_pg(
+    q: Query<'_>,
     limit: usize,
-    need: usize,
-    wait: Duration,
-) -> Result<Fetched, Failure> {
-    let mut conn = pg_conn(dsn, own, wait).await?;
+    mut take: impl AsyncFnMut(&[String], Vec<Vec<String>>) -> bool,
+) -> Result<(), Failure> {
+    let mut conn = pg_conn(q.dsn, q.own, q.wait).await?;
     let mut tx = conn
         .transaction_with(dbio_postgres::TxOptions {
             read_only: true,
@@ -99,24 +145,22 @@ async fn run_pg(
         })
         .await
         .map_err(|e| Failure::Bad(format!("couldn't connect: {e}")))?;
-    let mut rows = tx.query(query, &()).await.map_err(|e| pg_bad(&e))?;
+    let mut rows = tx.query(q.text, &()).await.map_err(|e| pg_bad(&e))?;
     let columns = rows.columns();
-    if columns.len() < need {
+    if columns.len() < q.need {
         return Err(few_columns());
     }
     if columns.len() > MAX_COLUMNS {
         return Err(too_many_columns());
     }
-    let mut out = Fetched {
-        columns: columns.iter().map(|c| c.name().to_owned()).collect(),
-        rows: Vec::new(),
-    };
+    let names: Vec<String> = columns.iter().map(|c| c.name().to_owned()).collect();
     for c in columns {
         if GO_ARRAYS.contains(&c.type_oid()) {
             return Err(Failure::NotHere(format!("array column {}", c.name())));
         }
     }
-    while out.rows.len() < limit {
+    let (mut batch, mut read) = (Vec::new(), 0);
+    while read < limit {
         let Some(row) = rows.next().await.map_err(|e| pg_bad(&e))? else {
             break;
         };
@@ -136,10 +180,17 @@ async fn run_pg(
             })?;
             cells.push(v);
         }
-        out.rows.push(cells);
+        batch.push(cells);
+        read += 1;
+        if batch.len() >= BATCH && !take(&names, std::mem::take(&mut batch)).await {
+            return Ok(());
+        }
     }
     // The rest is left unread: the connection closes with the query.
-    Ok(out)
+    if !batch.is_empty() || read == 0 {
+        take(&names, batch).await;
+    }
+    Ok(())
 }
 
 fn my_err(e: &dbio_mysql::Error) -> String {
@@ -166,14 +217,12 @@ pub fn my_connect_failed(e: &dbio_mysql::Error) -> Failure {
     Failure::Bad(format!("couldn't connect: {}", my_err(e)))
 }
 
-async fn run_my(
-    dsn: &str,
-    query: &str,
+async fn each_my(
+    q: Query<'_>,
     limit: usize,
-    need: usize,
-    wait: Duration,
-) -> Result<Fetched, Failure> {
-    let (mut conn, parse_time) = my_conn(dsn, wait).await?;
+    mut take: impl AsyncFnMut(&[String], Vec<Vec<String>>) -> bool,
+) -> Result<(), Failure> {
+    let (mut conn, parse_time) = my_conn(q.dsn, q.wait).await?;
     let mut tx = conn
         .transaction_with(dbio_mysql::TxOptions {
             read_only: true,
@@ -181,28 +230,36 @@ async fn run_my(
         })
         .await
         .map_err(|e| my_connect_failed(&e))?;
-    let mut rows = tx.query(query, &()).await.map_err(|e| my_bad(&e))?;
-    let mut out = Fetched::default();
-    let mut begun = false;
-    while out.rows.len() < limit {
+    let mut rows = tx.query(q.text, &()).await.map_err(|e| my_bad(&e))?;
+    let mut names = None;
+    let (mut batch, mut read) = (Vec::new(), 0);
+    while read < limit {
         let Some(row) = rows.next().await.map_err(|e| my_bad(&e))? else {
             break;
         };
-        if !begun {
-            begun = true;
-            out.columns = begin_my(row.columns(), need, parse_time)?;
-        }
+        let names = match &names {
+            Some(names) => names,
+            None => &*names.insert(begin_my(row.columns(), q.need, parse_time)?),
+        };
         let mut cells = Vec::with_capacity(row.len());
         for (i, col) in row.columns().iter().enumerate() {
             cells.push(my_cell(col, row.raw(i)).map_err(Failure::Bad)?);
         }
-        out.rows.push(cells);
+        batch.push(cells);
+        read += 1;
+        if batch.len() >= BATCH && !take(names, std::mem::take(&mut batch)).await {
+            return Ok(());
+        }
     }
-    if !begun {
-        // No rows: the columns are still the result's.
-        out.columns = begin_my(rows.columns(), need, parse_time)?;
+    // Without rows the columns are still the result's.
+    let names = match names {
+        Some(names) => names,
+        None => begin_my(rows.columns(), q.need, parse_time)?,
+    };
+    if !batch.is_empty() || read == 0 {
+        take(&names, batch).await;
     }
-    Ok(out)
+    Ok(())
 }
 
 fn begin_my(

@@ -653,13 +653,10 @@ fn plan_repeats_and_deletes_are_kept_as_go_keeps_them() {
     assert_eq!(b["plan"]["schedule"], Value::Null);
     assert_eq!(b["plan"]["nextRunTime"], Value::Null);
 
-    // A zone whose clocks this server doesn't read goes to the Go server.
+    // A zone this host has no file for goes to the Go server.
     let (status, b) = repeat(&local.id, r#","schedule":{"atMinute":60}"#);
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        b["message"],
-        "A schedule in a time zone whose clocks change isn't served here yet."
-    );
+    assert_eq!(b["message"], "This host has no file for the time zone.");
     // Every hour needs no zone.
     let (status, _) = repeat(&local.id, r#","repeatSeconds":3600"#);
     assert_eq!(status, StatusCode::OK);

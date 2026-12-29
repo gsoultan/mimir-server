@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use chrono::{DateTime, Datelike, Duration, NaiveTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
@@ -23,12 +23,13 @@ use mimir_store as tables;
 use serde_json::{json, Value};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
+use super::asking::{Fallback, Partners};
 use super::example;
 use super::history::{self, Spec};
 use super::reasons::{self, Part};
 use super::route;
 use super::store::{self, PeopleQuery};
-use super::zone::{self, Zone};
+use super::zone::{self, Found, Zone};
 use crate::accounts::service::{timestamp, valid_id, Recorder};
 use crate::auth::{self, internal, Guard, Principal, DATABASE_QUERY};
 use crate::db::Database;
@@ -45,7 +46,8 @@ pub struct Visits {
     /// The Go server's data directory (`-data`): visit_plans/ and
     /// visit_forecasts/ hold their files.
     pub(super) data: String,
-    record: Recorder,
+    pub(super) record: Recorder,
+    pub(super) partners: Partners,
 }
 
 /// Go's `minScoringRepeat` and `maxScoringRepeat`: how often a plan may
@@ -75,10 +77,18 @@ impl Visits {
             secrets,
             data,
             record,
+            partners: Partners::default(),
         }
     }
 
-    pub(super) async fn db(&self) -> Result<AsyncPgDb> {
+    /// The same calls, those that need `partners` served here too.
+    #[must_use]
+    pub fn with(mut self, partners: Partners) -> Visits {
+        self.partners = partners;
+        self
+    }
+
+    pub(crate) async fn db(&self) -> Result<AsyncPgDb> {
         self.db.get().await.map_err(|e| internal("database", e))
     }
 
@@ -256,7 +266,12 @@ impl Visits {
 
     /// Go's `getVisitPlan`: a plan the caller may see; others read as
     /// missing, a plan whose model they may not see too.
-    async fn plan_for(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<tables::VisitPlan> {
+    pub(crate) async fn plan_for(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        id: &str,
+    ) -> Result<tables::VisitPlan> {
         if !valid_id(id) {
             return Err(no_plan());
         }
@@ -472,9 +487,8 @@ impl Visits {
         ))
     }
 
-    /// Go's `SetVisitPlanRepeat`. A schedule in a time zone whose clocks
-    /// change within the next days (or one this host can't read) goes to
-    /// the Go server, which has every zone built in.
+    /// Go's `SetVisitPlanRepeat`. A schedule in a time zone this host has
+    /// no file for goes to the Go server, which has every zone built in.
     async fn set_visit_plan_repeat(
         &self,
         ctx: Ctx,
@@ -490,18 +504,14 @@ impl Visits {
             _ if seconds <= 0 => None,
             None => Some(after + Duration::seconds(seconds)),
             Some(sc) => {
-                let tz = js(&plan.settings, "time_zone");
-                let off = match zone::load(&tz, after, 16) {
-                    Zone::Fixed(off) => off,
-                    Zone::Unknown => 0, // Go plans an unknown zone in UTC
-                    Zone::Other => {
-                        return Err(pass_to_go(
-                            &ctx,
-                            "A schedule in a time zone whose clocks change isn't served here yet.",
-                        ));
+                let zone = match zone::find(&js(&plan.settings, "time_zone")) {
+                    Found::Zone(z) => z,
+                    Found::Unknown => Zone::utc(), // as Go plans one it doesn't know
+                    Found::Elsewhere => {
+                        return Err(pass_to_go(&ctx, "This host has no file for the time zone."));
                     }
                 };
-                Some(next_visit_run(sc, off, after))
+                Some(zone.next(sc.at_minute, &sc.weekdays, after))
             }
         };
         let schedule = match &sched {
@@ -582,7 +592,7 @@ impl Visits {
         };
         drop(db);
         Ok(pb::GetVisitPlanResultsResponse {
-            results: Some(self.plan_results(&ctx, &plan, &fc).await?),
+            results: Some(self.plan_results(Fallback::Go(&ctx), &plan, &fc).await?),
         })
     }
 
@@ -1202,7 +1212,7 @@ pub struct Schedule {
 }
 
 /// Go's `scheduleOf`: none for "{}".
-fn schedule_of(v: &Value) -> Option<Schedule> {
+pub(super) fn schedule_of(v: &Value) -> Option<Schedule> {
     let o = v.as_object()?;
     if o.is_empty() {
         return None;
@@ -1266,30 +1276,6 @@ fn plan_repeat(
         ));
     }
     Ok((seconds, sched))
-}
-
-/// Go's `NextVisitRun` for a schedule in a zone `off` seconds east of
-/// UTC: the next scheduled time after `after`.
-fn next_visit_run(sc: &Schedule, off: i64, after: DateTime<Utc>) -> DateTime<Utc> {
-    let local = (after + Duration::seconds(off)).naive_utc();
-    let day = local.date();
-    let at = NaiveTime::from_num_seconds_from_midnight_opt(
-        u32::try_from(sc.at_minute.clamp(0, 24 * 60 - 1) * 60).unwrap_or(0),
-        0,
-    )
-    .unwrap_or_default();
-    for i in 0..15 {
-        let d = day + Duration::days(i);
-        let when = d.and_time(at).and_utc() - Duration::seconds(off);
-        if when <= after {
-            continue;
-        }
-        let weekday = i64::from(d.weekday().num_days_from_sunday());
-        if sc.weekdays.is_empty() || sc.weekdays.contains(&weekday) {
-            return when;
-        }
-    }
-    after + Duration::hours(24)
 }
 
 /// Go's `scheduleText`: "06:00 on Mon, Tue".
@@ -1595,11 +1581,11 @@ fn salesperson_plan_proto(sp: &tables::VisitPlanSalesperson, lang: &str) -> pb::
     }
 }
 
-fn js(v: &Value, k: &str) -> String {
+pub(super) fn js(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or("").to_owned()
 }
 
-fn jn(v: &Value, k: &str) -> i64 {
+pub(super) fn jn(v: &Value, k: &str) -> i64 {
     match &v[k] {
         Value::Number(n) => n
             .as_i64()
@@ -1609,15 +1595,15 @@ fn jn(v: &Value, k: &str) -> i64 {
     }
 }
 
-fn jf(v: &Value, k: &str) -> f64 {
+pub(super) fn jf(v: &Value, k: &str) -> f64 {
     v[k].as_f64().unwrap_or(0.0)
 }
 
-fn jb(v: &Value, k: &str) -> bool {
+pub(super) fn jb(v: &Value, k: &str) -> bool {
     v[k].as_bool().unwrap_or(false)
 }
 
-fn jstrs(v: &Value) -> Vec<String> {
+pub(super) fn jstrs(v: &Value) -> Vec<String> {
     v.as_array()
         .map(|a| {
             a.iter()
@@ -1628,7 +1614,7 @@ fn jstrs(v: &Value) -> Vec<String> {
 }
 
 /// Go's `int32(n)`: the low 32 bits.
-fn i32_of(n: i64) -> i32 {
+pub(super) fn i32_of(n: i64) -> i32 {
     n as i32
 }
 
@@ -1682,27 +1668,11 @@ mod tests {
     }
 
     #[test]
-    fn schedules_as_go_does() {
+    fn words_schedules_as_go_does() {
         let daily = Schedule {
             at_minute: 6 * 60,
             weekdays: vec![],
         };
-        // 2026-12-28 is a Monday. 06:00 in Jakarta (UTC+7) is 23:00 UTC
-        // the day before.
-        let after = at("2026-12-28T10:00:00Z");
-        assert_eq!(
-            next_visit_run(&daily, 7 * 3600, after),
-            at("2026-12-28T23:00:00Z")
-        );
-        assert_eq!(next_visit_run(&daily, 0, after), at("2026-12-29T06:00:00Z"));
-        let fridays = Schedule {
-            at_minute: 6 * 60,
-            weekdays: vec![5],
-        };
-        assert_eq!(
-            next_visit_run(&fridays, 0, after),
-            at("2027-01-01T06:00:00Z")
-        );
         assert_eq!(schedule_text(&daily), "06:00 every day");
         assert_eq!(
             schedule_text(&Schedule {

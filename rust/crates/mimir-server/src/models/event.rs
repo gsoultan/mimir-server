@@ -21,7 +21,9 @@ use crate::webhooks::{new_event_id, store as hooks};
 pub enum Json {
     Str(String),
     Int(i64),
+    Float(f64),
     Bool(bool),
+    Array(Vec<Json>),
     /// Keys in the order written.
     Object(Vec<(String, Json)>),
 }
@@ -41,7 +43,18 @@ impl Json {
         match self {
             Json::Str(s) => quote(s, out),
             Json::Int(n) => out.push_str(&n.to_string()),
+            Json::Float(f) => out.push_str(&float(*f)),
             Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Json::Array(items) => {
+                out.push('[');
+                for (i, v) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    v.write(out);
+                }
+                out.push(']');
+            }
             Json::Object(fields) => {
                 out.push('{');
                 for (i, (k, v)) in fields.iter().enumerate() {
@@ -55,6 +68,19 @@ impl Json {
                 out.push('}');
             }
         }
+    }
+}
+
+/// A number as Go's encoding/json writes it.
+fn float(f: f64) -> String {
+    let size = f.abs();
+    if size == 0.0 || (1e-6..1e21).contains(&size) {
+        return f.to_string();
+    }
+    let s = format!("{f:e}");
+    match s.split_once('e') {
+        Some((digits, exp)) if !exp.starts_with('-') => format!("{digits}e+{exp}"),
+        _ => s,
     }
 }
 
@@ -115,7 +141,11 @@ pub fn model_event(m: &tables::MlModel, p: &Principal) -> Vec<(&'static str, Jso
 /// Go's `emit`: tells the caller's team's webhooks, never failing the
 /// call, since the change already happened.
 pub async fn emit(db: &AsyncPgDb, p: &Principal, event_type: &str, data: Vec<(&str, Json)>) {
-    let team = p.team();
+    emit_in(db, p.team(), event_type, data).await;
+}
+
+/// Go's `emitIn`: tells a team's webhooks, for work no one is there for.
+pub async fn emit_in(db: &AsyncPgDb, team: &str, event_type: &str, data: Vec<(&str, Json)>) {
     if team.is_empty() {
         return;
     }
@@ -133,6 +163,20 @@ pub async fn emit(db: &AsyncPgDb, p: &Principal, event_type: &str, data: Vec<(&s
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_as_go_writes_them() {
+        for (f, want) in [
+            (0.75, "0.75"),
+            (0.0, "0"),
+            (1e20, "100000000000000000000"),
+            (1e21, "1e+21"),
+            (2.5e-7, "2.5e-7"),
+            (-3.0, "-3"),
+        ] {
+            assert_eq!(float(f), want);
+        }
+    }
 
     #[test]
     fn events_as_go_writes_them() {

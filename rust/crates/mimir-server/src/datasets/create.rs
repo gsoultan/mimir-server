@@ -11,42 +11,31 @@
 //! from a database or storage are passed to the Go server.
 
 use std::collections::HashMap;
-use std::os::unix::fs::DirBuilderExt;
 
-use chrono::{DateTime, Duration, DurationRound, Utc};
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
 use mimir_store as tables;
-use serde_json::json;
-use stormbreaker::aio::AsyncCrud;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
 use super::archs;
 use super::check::describe_table;
-use super::fixes::{columns, describe, write_file_atomic};
+use super::fixes::{columns, describe};
+use super::keep::{self, blank};
 use super::schema::Column;
 use super::service::{caller, Datasets};
 use super::store;
 use super::table::{Described, MAX_TABLE_BYTES};
 use super::tidy;
 use crate::accounts::service::{clean_name, valid_id};
-use crate::accounts::store::new_id;
 use crate::auth::{failed_precondition, internal, Principal};
 use crate::files;
 use crate::front::pass_to_go;
 use crate::templates::{self, Template, TEAM_CATEGORY};
 use crate::text::go_quote;
-use crate::webhooks::store::DEFAULT_TEAM;
 
 fn invalid(msg: impl Into<String>) -> Error {
     Error::new(Code::INVALID, msg)
-}
-
-/// Go's store `now`: the time to the millisecond, in UTC.
-fn now() -> DateTime<Utc> {
-    let t = Utc::now();
-    t.duration_trunc(Duration::milliseconds(1)).unwrap_or(t)
 }
 
 /// Go's `withDate`: cols with date as the column a person picked as
@@ -66,37 +55,6 @@ pub fn with_date(cols: &[Column], date: &str) -> Vec<Column> {
         });
     }
     out
-}
-
-/// A dataset row with nothing in it yet but its kind, as Go's zero
-/// `store.Dataset` is written: empty lists, no sample, no fixes.
-fn blank(kind: i32) -> tables::Dataset {
-    tables::Dataset {
-        id: String::new(),
-        name: String::new(),
-        kind,
-        rows: 0,
-        features: Vec::new(),
-        labels: Vec::new(),
-        input_shape: Vec::new(),
-        target: String::new(),
-        size_bytes: 0,
-        create_time: DateTime::<Utc>::UNIX_EPOCH,
-        driver: String::new(),
-        dsn: String::new(),
-        source_query: String::new(),
-        refresh_time: None,
-        team_id: None,
-        columns: json!([]),
-        number_target: false,
-        skipped: 0,
-        made_from: String::new(),
-        connection_id: String::new(),
-        version_of: String::new(),
-        forecast_id: String::new(),
-        sample: json!({}),
-        fixes: json!([]),
-    }
 }
 
 impl Datasets {
@@ -342,30 +300,7 @@ impl Datasets {
         d: &mut tables::Dataset,
         file: Option<Vec<u8>>,
     ) -> Result<()> {
-        d.id = new_id();
-        d.create_time = now();
-        if d.team_id.as_deref().is_none_or(str::is_empty) {
-            d.team_id = Some(DEFAULT_TEAM.to_owned());
-        }
-        let path = self.table_path(&d.id);
-        if let Some(file) = file {
-            d.size_bytes = i64::try_from(file.len()).unwrap_or(i64::MAX);
-            let (dir, path) = (self.dataset_dir(), path.clone());
-            files::aside(move || {
-                std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o750)
-                    .create(dir)?;
-                write_file_atomic(&path, &file)
-            })
-            .await
-            .map_err(|e| internal("write dataset", e))?;
-        }
-        if let Err(e) = d.insert_async(db).await {
-            let _ = std::fs::remove_file(&path);
-            return Err(internal("insert dataset", e));
-        }
-        Ok(())
+        keep::insert(db, &self.data, d, file).await
     }
 
     /// Go's `RefreshDataset`: its refusals. Rows fetched again from a
