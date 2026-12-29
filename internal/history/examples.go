@@ -67,7 +67,7 @@ type Findings struct {
 }
 
 // need is how many days of history teaching needs.
-func (s Spec) need() int { return s.Look.Longer + s.Question.Ahead + LearnDays }
+func (s Spec) need() int { return s.Look.Longer + s.Question.reach() + LearnDays }
 
 // dates is how many weekly dates a history of days days gives, looking
 // back longer and ahead ahead.
@@ -88,15 +88,15 @@ func (h *History) Find(today int) Findings {
 	switch {
 	case f.Days < f.NeedDays:
 		f.Problem = fmt.Sprintf("The history covers %d days, from %s to %s. Looking back %d days and then %d days ahead needs %d days, and two more weeks of dates to learn from: %d days in all.",
-			f.Days, f.From, f.To, s.Look.Longer, s.Question.Ahead, s.Look.Longer+s.Question.Ahead, f.NeedDays)
+			f.Days, f.From, f.To, s.Look.Longer, s.Question.reach(), s.Look.Longer+s.Question.reach(), f.NeedDays)
 		f.ReadyOn = forecast.Date(h.First + f.NeedDays)
-		if l := f.Days - s.Question.Ahead - LearnDays; l > s.Look.Recent && l >= 14 {
+		if l := f.Days - s.Question.reach() - LearnDays; l > s.Look.Recent && l >= 14 {
 			l = l / 7 * 7
 			if l > s.Look.Recent {
-				f.Fixes = append(f.Fixes, Fix{Kind: "longer", Days: l, Dates: dates(f.Days, l, s.Question.Ahead)})
+				f.Fixes = append(f.Fixes, Fix{Kind: "longer", Days: l, Dates: dates(f.Days, l, s.Question.reach())})
 			}
 		}
-		if a := f.Days - s.Look.Longer - LearnDays; a >= 1 {
+		if a := f.Days - s.Look.Longer - LearnDays; a >= 1 && s.Question.Period == "" {
 			f.Fixes = append(f.Fixes, Fix{Kind: "ahead", Days: a, Dates: dates(f.Days, s.Look.Longer, a)})
 		}
 	case len(h.ids) < MinEntities:
@@ -124,12 +124,25 @@ type Examples struct {
 // Examples makes the teaching table: every Step days (a week, or more
 // for large histories) from when the longer window fits, each id seen by
 // then is described as on that day, from its rows before it, and given
-// what happened in the Ahead days from it. Dates whose answer would
+// what happened in the question's window (see Question.Window). Dates
+// whose answer would
 // reach past the last row of the question's history, or past today, are
 // left out: what happens then isn't known yet.
 func (h *History) Examples(today int) (Examples, error) {
 	s := h.Spec
-	end := min(h.QLast+1, today+1) - s.Question.Ahead // the last date + 1 whose answer is whole
+	known := min(h.QLast+1, today+1) // the first day not known yet
+	end := known - s.Question.Ahead  // the last date + 1 whose answer is whole
+	if s.Question.Period != "" {
+		// A calendar window ends later the later the date; step back to
+		// the last date whose window is known.
+		end = known
+		for end > h.First {
+			if _, to := s.Question.Window(end - 1); to <= known {
+				break
+			}
+			end--
+		}
+	}
 	start := h.First + s.Look.Longer
 	if end-start < 1 {
 		return Examples{}, bad("too little history to learn from: it needs %d days", s.need())

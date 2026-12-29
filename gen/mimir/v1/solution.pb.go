@@ -950,17 +950,24 @@ func (x *SolutionList) GetRowsCount() int64 {
 	return 0
 }
 
-// SolutionSchedule runs a solution again on its own: every hour, day or
-// week (on weekday, 0 is Sunday) at at (HH:MM in time_zone), and each time
+// SolutionSchedule runs a solution again on its own: every hour, day,
+// week (on weekday, 0 is Sunday), month, quarter, semester or year (on
+// day and month) at at (HH:MM in time_zone), and each time
 // the solution after names finishes a run. Empty every and after: only
 // when asked.
 type SolutionSchedule struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Every         string                 `protobuf:"bytes,1,opt,name=every,proto3" json:"every,omitempty"`
-	At            string                 `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
-	Weekday       int32                  `protobuf:"varint,3,opt,name=weekday,proto3" json:"weekday,omitempty"`
-	TimeZone      string                 `protobuf:"bytes,4,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
-	After         string                 `protobuf:"bytes,5,opt,name=after,proto3" json:"after,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Every    string                 `protobuf:"bytes,1,opt,name=every,proto3" json:"every,omitempty"`
+	At       string                 `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
+	Weekday  int32                  `protobuf:"varint,3,opt,name=weekday,proto3" json:"weekday,omitempty"`
+	TimeZone string                 `protobuf:"bytes,4,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
+	After    string                 `protobuf:"bytes,5,opt,name=after,proto3" json:"after,omitempty"`
+	// For every "month", "quarter", "semester" or "year": day is the day of
+	// the month to run, 1 to 31 (a shorter month runs on its last day), 0
+	// for the last day; month is which month of the quarter, half year or
+	// year, 1 to its length, 0 for the last one.
+	Day           int32 `protobuf:"varint,6,opt,name=day,proto3" json:"day,omitempty"`
+	Month         int32 `protobuf:"varint,7,opt,name=month,proto3" json:"month,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1028,6 +1035,20 @@ func (x *SolutionSchedule) GetAfter() string {
 		return x.After
 	}
 	return ""
+}
+
+func (x *SolutionSchedule) GetDay() int32 {
+	if x != nil {
+		return x.Day
+	}
+	return 0
+}
+
+func (x *SolutionSchedule) GetMonth() int32 {
+	if x != nil {
+		return x.Month
+	}
+	return 0
 }
 
 // SolutionAdd puts the rows of the list called list under the main
@@ -4509,13 +4530,15 @@ const file_mimir_v1_solution_proto_rawDesc = "" +
 	"\rsource_detail\x18\x04 \x01(\tR\fsourceDetail\x12\x18\n" +
 	"\acolumns\x18\x05 \x03(\tR\acolumns\x12\x1d\n" +
 	"\n" +
-	"rows_count\x18\x06 \x01(\x03R\trowsCount\"\x85\x01\n" +
+	"rows_count\x18\x06 \x01(\x03R\trowsCount\"\xad\x01\n" +
 	"\x10SolutionSchedule\x12\x14\n" +
 	"\x05every\x18\x01 \x01(\tR\x05every\x12\x0e\n" +
 	"\x02at\x18\x02 \x01(\tR\x02at\x12\x18\n" +
 	"\aweekday\x18\x03 \x01(\x05R\aweekday\x12\x1b\n" +
 	"\ttime_zone\x18\x04 \x01(\tR\btimeZone\x12\x14\n" +
-	"\x05after\x18\x05 \x01(\tR\x05after\"5\n" +
+	"\x05after\x18\x05 \x01(\tR\x05after\x12\x10\n" +
+	"\x03day\x18\x06 \x01(\x05R\x03day\x12\x14\n" +
+	"\x05month\x18\a \x01(\x05R\x05month\"5\n" +
 	"\vSolutionAdd\x12\x12\n" +
 	"\x04list\x18\x01 \x01(\tR\x04list\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\"\x8e\x03\n" +

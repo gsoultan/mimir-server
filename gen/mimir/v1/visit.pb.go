@@ -7359,8 +7359,17 @@ type HistoryQuestion struct {
 	// none turns a yes-or-no question around: yes when nothing happens.
 	None bool `protobuf:"varint,5,opt,name=none,proto3" json:"none,omitempty"`
 	// ahead_days is how many days ahead it answers for, 1 to 365.
-	AheadDays     int32  `protobuf:"varint,6,opt,name=ahead_days,json=aheadDays,proto3" json:"ahead_days,omitempty"`
-	Name          string `protobuf:"bytes,7,opt,name=name,proto3" json:"name,omitempty"`
+	AheadDays int32  `protobuf:"varint,6,opt,name=ahead_days,json=aheadDays,proto3" json:"ahead_days,omitempty"`
+	Name      string `protobuf:"bytes,7,opt,name=name,proto3" json:"name,omitempty"`
+	// period answers for calendar periods instead of ahead_days: "day",
+	// "week" (Monday to Sunday), "month", "quarter", "semester" (January to
+	// June, July to December) or "year"; "" keeps ahead_days. It covers
+	// count periods (1 when 0) after skipping skip, from the next one on;
+	// with rest, the rest of the period a date is in and count-1 more.
+	Period        string `protobuf:"bytes,8,opt,name=period,proto3" json:"period,omitempty"`
+	Count         int32  `protobuf:"varint,9,opt,name=count,proto3" json:"count,omitempty"`
+	Skip          int32  `protobuf:"varint,10,opt,name=skip,proto3" json:"skip,omitempty"`
+	Rest          bool   `protobuf:"varint,11,opt,name=rest,proto3" json:"rest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7442,6 +7451,34 @@ func (x *HistoryQuestion) GetName() string {
 		return x.Name
 	}
 	return ""
+}
+
+func (x *HistoryQuestion) GetPeriod() string {
+	if x != nil {
+		return x.Period
+	}
+	return ""
+}
+
+func (x *HistoryQuestion) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *HistoryQuestion) GetSkip() int32 {
+	if x != nil {
+		return x.Skip
+	}
+	return 0
+}
+
+func (x *HistoryQuestion) GetRest() bool {
+	if x != nil {
+		return x.Rest
+	}
+	return false
 }
 
 // HistoryFindings are what the records show.
@@ -8812,7 +8849,7 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x03who\x18\x01 \x01(\tR\x03who\x12\x18\n" +
 	"\acolumns\x18\x02 \x03(\tR\acolumns\x12\x14\n" +
 	"\x05query\x18\x03 \x01(\tR\x05query\x12\x12\n" +
-	"\x04also\x18\x04 \x03(\tR\x04also\"\xc3\x01\n" +
+	"\x04also\x18\x04 \x03(\tR\x04also\"\x99\x02\n" +
 	"\x0fHistoryQuestion\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x10\n" +
 	"\x03log\x18\x02 \x01(\x05R\x03log\x12\x16\n" +
@@ -8821,7 +8858,12 @@ const file_mimir_v1_visit_proto_rawDesc = "" +
 	"\x04none\x18\x05 \x01(\bR\x04none\x12\x1d\n" +
 	"\n" +
 	"ahead_days\x18\x06 \x01(\x05R\taheadDays\x12\x12\n" +
-	"\x04name\x18\a \x01(\tR\x04name\"\xe5\x03\n" +
+	"\x04name\x18\a \x01(\tR\x04name\x12\x16\n" +
+	"\x06period\x18\b \x01(\tR\x06period\x12\x14\n" +
+	"\x05count\x18\t \x01(\x05R\x05count\x12\x12\n" +
+	"\x04skip\x18\n" +
+	" \x01(\x05R\x04skip\x12\x12\n" +
+	"\x04rest\x18\v \x01(\bR\x04rest\"\xe5\x03\n" +
 	"\x0fHistoryFindings\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x12\n" +

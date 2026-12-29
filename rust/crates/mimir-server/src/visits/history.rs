@@ -63,6 +63,12 @@ pub struct Question {
     pub none: bool,
     pub ahead: i64,
     pub name: String,
+    /// Go's calendar window (`Question.Period`, `Count`, `Skip`, `Rest`):
+    /// carried through for now; "" keeps `ahead` days.
+    pub period: String,
+    pub count: i64,
+    pub skip: i64,
+    pub rest: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -165,6 +171,10 @@ impl Spec {
                 none: q["none"].as_bool().unwrap_or(false),
                 ahead: n(q, "ahead"),
                 name: s(q, "name"),
+                period: s(q, "period"),
+                count: n(q, "count"),
+                skip: n(q, "skip"),
+                rest: q["rest"].as_bool().unwrap_or(false),
             },
             look: Look {
                 recent: n(&v["look"], "recent"),
@@ -242,6 +252,10 @@ impl Spec {
                 none: q.none,
                 ahead: i64::from(q.ahead_days),
                 name: q.name.trim().to_owned(),
+                period: q.period.clone(),
+                count: i64::from(q.count),
+                skip: i64::from(q.skip),
+                rest: q.rest,
             },
             look: Look {
                 recent: i64::from(p.recent_days),
@@ -496,6 +510,10 @@ impl Spec {
                 none: q.none,
                 ahead_days: i32(q.ahead),
                 name: q.name.clone(),
+                period: q.period.clone(),
+                count: i32(q.count),
+                skip: i32(q.skip),
+                rest: q.rest,
             }),
         }
     }

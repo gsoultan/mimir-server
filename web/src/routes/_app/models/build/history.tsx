@@ -20,7 +20,7 @@ import { QueryEditor } from "../../../../components/QueryBuilder";
 import { StatTile } from "../../../../components/ui";
 import { percent } from "../../../../lib/format";
 import { handoffOf, stem } from "../../../../lib/handoff";
-import { columnWords, guessWhen, guessWho, joined, matchWho, numberColumns, questionWords, slug, starts, whoOf, yesNoColumn } from "../../../../lib/history";
+import { columnWords, guessWhen, guessWho, joined, matchWho, numberColumns, periodName, periods, dateWords, questionWords, slug, spanOn, spanWords, starts, whoOf, yesNoColumn, type Span } from "../../../../lib/history";
 import { download } from "../../../../lib/templates";
 import { historyChoices } from "../../../../lib/visits";
 import { t } from "../../../../i18n";
@@ -43,7 +43,11 @@ type Cond = { column: string; value: string; not: boolean };
 // A measure with from counts the days from that date column to column.
 type Measure = { log: number; agg: string; column: string; from?: string; where?: Cond; name: string };
 type Kind = "yes_no" | "number" | "count";
-type Question = { kind: Kind; log: number; column: string; where?: Cond; none: boolean; ahead: number };
+// A question answers for ahead days, or with a period for count calendar
+// periods after skipping skip, or for the rest of this one and count-1
+// more.
+type Question = { kind: Kind; log: number; column: string; where?: Cond; none: boolean; ahead: number; period: string; count: number; skip: number; rest: boolean };
+const spanOf = (q: Question): Span => ({ aheadDays: q.ahead, period: q.period, count: q.count, skip: q.skip, rest: q.rest });
 // who are the columns that together say what each row is about. In a table
 // after the first they are in the first one's order, "" for one it
 // doesn't have.
@@ -124,7 +128,7 @@ function FromHistory() {
   const [detailsWho, setDetailsWho] = useState<string[]>([]);
   const [detailsCols, setDetailsCols] = useState<string[]>([]);
   // 3. What to predict.
-  const [question, setQuestion] = useState<Question>({ kind: search.kind ?? "yes_no", log: 0, column: "", none: false, ahead: 30 });
+  const [question, setQuestion] = useState<Question>({ kind: search.kind ?? "yes_no", log: 0, column: "", none: false, ahead: 30, period: "", count: 1, skip: 0, rest: false });
   const [recent, setRecent] = useState<number | string>(30);
   const [longer, setLonger] = useState<number | string>(90);
   const [usual, setUsual] = useState<number | string>(365);
@@ -145,6 +149,7 @@ function FromHistory() {
     keep: keep.map((column) => ({ $typeName: "mimir.v1.HistoryKeep", log: 0, column })),
     details: details && detailsCols.length > 0 ? { $typeName: "mimir.v1.HistoryDetails", who: detailsWho[0] ?? "", also: detailsWho.slice(1), columns: detailsCols, query: from === "database" ? details.query.trim() : "" } : undefined,
     question: { $typeName: "mimir.v1.HistoryQuestion", kind: question.kind, log: question.log, column: question.kind === "number" ? question.column : "", none: question.kind === "yes_no" && question.none, aheadDays: question.ahead, name: "",
+      period: question.period, count: question.period ? question.count : 0, skip: question.period && !question.rest ? question.skip : 0, rest: !!question.period && question.rest,
       where: question.where?.column ? { $typeName: "mimir.v1.HistoryCond", ...question.where } : undefined },
     recentDays: Number(recent) || 0, longerDays: Number(longer) || 0, usualDays: Number(usual) || 0,
   }), [sources, logs, measures, keep, details, detailsWho, detailsCols, question, recent, longer, usual, from]);
@@ -211,7 +216,7 @@ function FromHistory() {
     if (step === 4) runCheck();
     // Checked again whenever step 4 is reached or its fixes change the spec.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, recent, longer, usual, question.ahead]);
+  }, [step, recent, longer, usual, question.ahead, question.period, question.count, question.skip, question.rest]);
 
   const fillExample = async () => {
     const res = await exampleData.mutateAsync({});
@@ -228,7 +233,7 @@ function FromHistory() {
     // from the example.
     const kind = search.kind ?? (q.kind as Kind);
     const money = ex.measures.find((m) => m.log === q.log && m.agg === "sum")?.column ?? "";
-    setQuestion({ kind, log: q.log, column: kind === "number" ? q.column || money : "", none: kind === "yes_no" && q.none, ahead: q.aheadDays, where: q.where ? { column: q.where.column, value: q.where.value, not: q.where.not } : undefined });
+    setQuestion({ kind, log: q.log, column: kind === "number" ? q.column || money : "", none: kind === "yes_no" && q.none, ahead: q.aheadDays, period: q.period, count: q.count || 1, skip: q.skip, rest: q.rest, where: q.where ? { column: q.where.column, value: q.where.value, not: q.where.not } : undefined });
     setName(kind === "yes_no" ? t("Will they buy again?") : kind === "number" ? t("How much will they buy?") : t("How many times will they buy?"));
     setExample(true);
     setTables([]);
@@ -295,6 +300,7 @@ function FromHistory() {
     ...(details ? detailsCols : []),
     t("Days since the last one"),
     t("Usual days between them"),
+    ...(!question.period ? [] : question.rest ? [t("Days left in the period")] : [t("Days until the period starts"), t("Days in the period")]),
   ];
 
   const teach = () => create.mutate({ name: name.trim(), history: spec, teach: true, historyMonths: Number(months), repeatSeconds: fromDB && weekly ? week : 0n, ...tablesIn() });
@@ -521,10 +527,45 @@ function FromHistory() {
                     onChange={(v) => setQuestion((q) => ({ ...q, log: Number(v), column: "", where: undefined }))} aria-label={t("Which rows")} />
                 )}
                 {question.kind === "count" && <Text fw={550}>{t("will each {who} have", { who })}</Text>}
-                <Text fw={550}>{t("in the next")}</Text>
-                <NumberInput w={90} min={1} max={365} value={question.ahead} onChange={(v) => setQuestion((q) => ({ ...q, ahead: Number(v) || 0 }))} aria-label={t("Days ahead")} />
-                <Text fw={550}>{t("days?")}</Text>
+                <Text fw={550}>{t("in")}</Text>
+                <Select w={210} allowDeselect={false} aria-label={t("Which time")} value={!question.period ? "days" : question.rest ? "rest" : "next"}
+                  data={[{ value: "days", label: t("the next number of days") }, { value: "next", label: t("the next whole") }, { value: "rest", label: t("the rest of this") }]}
+                  onChange={(v) => setQuestion((q) => v === "days" ? { ...q, period: "" } : { ...q, period: q.period || "month", rest: v === "rest", skip: v === "rest" ? 0 : q.skip })} />
+                {!question.period && <>
+                  <NumberInput w={90} min={1} max={365} value={question.ahead} onChange={(v) => setQuestion((q) => ({ ...q, ahead: Number(v) || 0 }))} aria-label={t("Days ahead")} />
+                  <Text fw={550}>{t("days?")}</Text>
+                </>}
+                {question.period && !question.rest && (
+                  <NumberInput w={80} min={1} max={24} value={question.count} onChange={(v) => setQuestion((q) => ({ ...q, count: Math.max(1, Number(v) || 1) }))} aria-label={t("How many periods")} />
+                )}
+                {question.period && (
+                  <Select w={150} allowDeselect={false} aria-label={t("Which period")} value={question.period}
+                    data={periods.map((p) => ({ value: p, label: periodName(p, question.rest ? 1 : question.count) }))}
+                    onChange={(v) => setQuestion((q) => ({ ...q, period: v ?? "month" }))} />
+                )}
+                {question.period && <Text fw={550}>?</Text>}
               </Group>
+              {question.period && (
+                <Paper withBorder p="md" radius="md">
+                  <Stack gap="sm">
+                    <Group gap="xs" align="center" wrap="wrap">
+                      {question.rest ? <>
+                        <Text size="sm">{t("Also count the next")}</Text>
+                        <NumberInput w={80} min={0} max={23} value={question.count - 1} onChange={(v) => setQuestion((q) => ({ ...q, count: Math.max(0, Number(v) || 0) + 1 }))} aria-label={t("How many more periods")} />
+                        <Text size="sm">{periodName(question.period, question.count - 1)}</Text>
+                      </> : <>
+                        <Text size="sm">{t("Skip")}</Text>
+                        <NumberInput w={80} min={0} max={23} value={question.skip} onChange={(v) => setQuestion((q) => ({ ...q, skip: Math.max(0, Number(v) || 0) }))} aria-label={t("Periods to skip")} />
+                        <Text size="sm">{t("{periods} first, to answer for later ones", { periods: periodName(question.period, question.skip) })}</Text>
+                      </>}
+                    </Group>
+                    <Text size="sm">{(() => { const [a, b] = spanOn(spanOf(question), new Date()); const v = { today: dateWords(new Date()), from: dateWords(a), to: dateWords(b), period: periodName(question.period), periods: periodName(question.period, 2) }; return question.rest ? t("Asked today, {today}, it answers for {from} to {to}. It follows the calendar, so on any day it answers up to the end of the {period}.", v) : t("Asked today, {today}, it answers for {from} to {to}. It follows the calendar, so the answer always covers whole {periods}, whatever day it is asked.", v); })()}</Text>
+                    {question.period === "week" && <Text size="xs" c="dimmed">{t("A week runs from Monday to Sunday.")}</Text>}
+                    {question.period === "semester" && <Text size="xs" c="dimmed">{t("A half year runs from January to June or from July to December.")}</Text>}
+                    {question.period === "quarter" && <Text size="xs" c="dimmed">{t("A quarter runs from January to March, April to June, July to September or October to December.")}</Text>}
+                  </Stack>
+                </Paper>
+              )}
               <CondEditor cond={question.where} columns={columns(question.log)} label={t("Count only rows where")}
                 onChange={(c) => setQuestion((q) => ({ ...q, where: c }))} />
               <Paper withBorder p="md" radius="md">
@@ -554,7 +595,7 @@ function FromHistory() {
                 <Select label={t("Learn from")} data={historyChoices} value={months} onChange={(v) => setMonths(v ?? "0")} allowDeselect={false} description={t("Older rows can mislead when things changed.")} />
               </SimpleGrid>
               <Paper withBorder p="md" radius="md" bg="var(--mantine-color-default-hover)">
-                <Text size="sm">{t("mimir steps through your history one week at a time. On each date it describes every {who} only from rows before that date, and writes down what happened in the {n} days after it. That way the model never learns from the future.", { who, n: question.ahead || 30 })}</Text>
+                <Text size="sm">{t("mimir steps through your history one week at a time. On each date it describes every {who} only from rows before that date, and writes down what happened in {span}, counted from that date. That way the model never learns from the future.", { who, span: spanWords(spanOf(question)) })}</Text>
               </Paper>
             </Stack>
           </Card>
@@ -602,7 +643,7 @@ function FromHistory() {
           {checked?.sample && found && (
             <>
               <Alert color="blue" variant="light" title={t("Here is what mimir made from your {rows}", { rows: rowsName(0) })}>
-                <Text size="sm">{t("Each row is one {who} on one past date. The numbers only use rows from before that date; the last column is what happened in the {n} days after it.", { who, n: question.ahead })}</Text>
+                <Text size="sm">{t("Each row is one {who} on one past date. The numbers only use rows from before that date; the last column is what happened in {span}, counted from that date.", { who, span: spanWords(spanOf(question)) })}</Text>
               </Alert>
               <SimpleGrid cols={{ base: 2, md: 4 }} spacing={{ base: "xs", sm: "md" }}>
                 <StatTile value={found.entities.toLocaleString()} label={t("ids, each with its own examples")} />
@@ -625,8 +666,8 @@ function FromHistory() {
                       ? t("{n} of the {rows} read; {m} had no id or no date and were left out.", { n: n.toLocaleString(), rows: rowsName(i), m: (found.skipped[i] ?? 0).toLocaleString() })
                       : t("All {n} of the {rows} read.", { n: n.toLocaleString(), rows: rowsName(i) })}</List.Item>
                   ))}
-                  <List.Item>{t("The history runs from {from} to {to}: enough to look back {longer} days and then {ahead} days ahead.", { from: found.from, to: found.to, longer: Number(longer), ahead: question.ahead })}</List.Item>
-                  <List.Item>{t("The last {n} days aren't used as answers yet: what happens after them isn't known.", { n: question.ahead })}</List.Item>
+                  <List.Item>{t("The history runs from {from} to {to}: enough to look back {longer} days and then answer for {span}.", { from: found.from, to: found.to, longer: Number(longer), span: spanWords(spanOf(question)) })}</List.Item>
+                  <List.Item>{question.period ? t("The latest dates aren't used as answers yet: the {periods} after them haven't finished.", { periods: periodName(question.period, 2) }) : t("The last {n} days aren't used as answers yet: what happens after them isn't known.", { n: question.ahead })}</List.Item>
                   {details && <List.Item>{t("{n} ids found in the details table.", { n: found.detailRows.toLocaleString() })}</List.Item>}
                 </List>
                 {found.leaks.length > 0 && (

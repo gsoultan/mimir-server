@@ -390,8 +390,8 @@ func newShape(r store.SolutionResult, plan solutionPlan, lists map[string]extraL
 			return nil, err
 		}
 		r.Every, r.Ahead = cmp.Or(r.Every, "week"), cmp.Or(r.Ahead, 4)
-		if !slices.Contains([]string{"day", "week", "month"}, r.Every) {
-			return nil, errShape("A timeline goes by day, week or month")
+		if !slices.Contains([]string{"day", "week", "month", "quarter", "semester", "year"}, r.Every) {
+			return nil, errShape("A timeline goes by day, week, month, quarter, half year or year")
 		}
 		if r.Ahead < 1 || r.Ahead > maxTimeline {
 			return nil, errShape("Look between 1 and %d periods ahead", maxTimeline)
@@ -445,6 +445,12 @@ func periodsAhead(from time.Time, every string, ahead int) []string {
 			d = d.AddDate(0, 0, 1)
 		case "week":
 			d = d.AddDate(0, 0, 7)
+		case "quarter":
+			d = d.AddDate(0, 3, 0)
+		case "semester":
+			d = d.AddDate(0, 6, 0)
+		case "year":
+			d = d.AddDate(1, 0, 0)
 		default:
 			d = d.AddDate(0, 1, 0)
 		}

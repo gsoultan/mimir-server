@@ -44,9 +44,15 @@ func slotTime(cad cadence, slot int) time.Time {
 	case "hours":
 		return time.Unix(int64(slot)*3600, 0).UTC()
 	case "weeks":
-		return time.Unix(int64(slot)*7*86400, 0).UTC()
+		return time.Unix((int64(slot)*7-3)*86400, 0).UTC()
 	case "months":
-		return time.Date((slot-1)/12, time.Month((slot-1)%12+1), 1, 0, 0, 0, 0, time.UTC)
+		return monthlyStart(1, slot)
+	case "quarters":
+		return monthlyStart(3, slot)
+	case "half years":
+		return monthlyStart(6, slot)
+	case "years":
+		return monthlyStart(12, slot)
 	}
 	return time.Unix(int64(slot)*86400, 0).UTC()
 }
