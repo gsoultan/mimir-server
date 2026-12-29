@@ -43,6 +43,7 @@ use crate::sso::redirects::Redirects;
 use crate::start::boot::Ready;
 use crate::start::owner::Opening;
 use crate::templates::service::Templates;
+use crate::training::calls::Training;
 use crate::training::Teacher;
 use crate::ui::Ui;
 use crate::upstream::Upstream;
@@ -326,9 +327,10 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let signin = config.services(guard, &accounts);
     if s.alone() {
         // The workers' links, the answers waiting to be kept and the
-        // counts of predictions are in one process's memory: the Go
-        // server's, while there is one behind this.
+        // counts of predictions are in one process's memory, and so is the
+        // queue of runs: the Go server's, while there is one behind this.
         fleet.add_model_calls(&model_calls);
+        Training::new(c).add_calls(&training);
         workers::remote::through(s.machines.pool());
         quality::service::add_reviews(&model_calls, trained.clone(), s.answers.clone());
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());

@@ -13,9 +13,13 @@
 //! ([`crew`]) and says when one is over ([`done`]).
 //!
 //! [`Teacher`] is how the rest of the server reaches it, from any core:
-//! kick it after queueing a run ([`rows::create`], [`rows::hand_over`]) and
-//! cancel one with it. Nothing is taught until [`Teacher::start`].
+//! wake it with new work and cancel a run with it. Nothing is taught until
+//! [`Teacher::start`]. Runs are queued with [`calls::Training`]: checked and
+//! told of as a person asks for one ([`calls::Training::queue`]), or as they
+//! are ([`calls::Training::add`], [`calls::Training::add_after`]).
 
+pub mod calls;
+pub mod checks;
 pub mod crew;
 pub mod datasets;
 pub mod done;
