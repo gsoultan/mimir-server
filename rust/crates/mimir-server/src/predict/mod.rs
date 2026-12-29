@@ -18,6 +18,7 @@
 //! - [`writing`]: language models writing, whole or piece by piece.
 //! - [`search`]: embeddings, and passages put in order.
 //! - [`media`]: recordings written down, photos matched with words.
+//! - [`device`]: a model for a browser to answer with.
 //! - [`finding`]: which model one of these calls means.
 //!
 //! Documents and the OpenAI-style API have models write, embed, rank and
@@ -25,6 +26,7 @@
 
 mod ask;
 mod details;
+pub mod device;
 mod exams;
 mod explain;
 pub mod finding;

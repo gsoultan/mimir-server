@@ -1033,6 +1033,7 @@ dependencies = [
  "mimir-data",
  "mimir-runtime",
  "mimir-store",
+ "mimir-training",
  "regex",
  "rustls",
  "serde",
