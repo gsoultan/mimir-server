@@ -1,0 +1,26 @@
+[package]
+name = "mimir-cluster"
+description = "The machines that help mimir-server: links to workers, the worker's side of them, and GPUs rented by the hour"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+kinetio.workspace = true
+kinetio-http = { workspace = true, features = ["tls"] }
+mimir-api = { path = "../mimir-api" }
+kinetio-http-tls = "0.2.5"
+# Ed25519 for the proof a worker signs, RSA for Google's tokens. It is the
+# library the TLS above already runs on.
+aws-lc-rs = { version = "1", default-features = false }
+sha2.workspace = true
+hmac.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+chrono.workspace = true
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[lints]
+workspace = true
