@@ -135,7 +135,9 @@ pub fn sized(mut columns: Vec<Column>, features: &[String]) -> Vec<Column> {
 
 /// How many bytes of files [`task`] would put in the message.
 pub fn weight(t: &Task<'_>) -> usize {
-    let base = t.base.map_or(0, |b| b.weights.bytes().len() + b.adapter.len());
+    let base = t
+        .base
+        .map_or(0, |b| b.weights.bytes().len() + b.adapter.len());
     base.saturating_add(t.source.file.len())
 }
 

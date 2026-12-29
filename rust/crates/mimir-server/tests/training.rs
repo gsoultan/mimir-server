@@ -217,6 +217,33 @@ fn a_table_model_is_taught_and_kept() {
 }
 
 #[test]
+fn rows_are_made_up_like_a_tables_own() {
+    let _one = serial();
+    let Some(school) = School::new("Make rows") else {
+        return;
+    };
+    let loans = school.table("Loans", &loans(200), "paid");
+    let make = |rows: &str| {
+        let req = json!({"datasetId": loans, "rows": rows});
+        school.call("DatasetService/MakeRows", &req)
+    };
+    assert_eq!(
+        make("5").unwrap_err()["message"],
+        "Make between 10 and 1000000 rows."
+    );
+    let made = make("90").unwrap();
+    assert_eq!(made["dataset"]["name"], "Loans (made up)", "{made}");
+    assert_eq!(made["dataset"]["madeFrom"], loans);
+    assert_eq!(made["dataset"]["rows"], "90");
+    assert_eq!(made["dataset"]["target"], "paid");
+    assert_eq!(made["check"]["answerColumn"], "paid");
+    assert_eq!(
+        school.told("dataset.make_rows"),
+        "90 rows made up like Loans"
+    );
+}
+
+#[test]
 fn a_run_is_refused_for_what_is_wrong_with_it() {
     let _one = serial();
     let Some(school) = School::new("Refuse a run") else {

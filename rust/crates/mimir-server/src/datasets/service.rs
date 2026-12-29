@@ -671,7 +671,6 @@ pub fn partly() -> Vec<String> {
         "TestQuery",
         "ProfileData",
         "CreateDataset",
-        "CheckDataset",
         "RefreshDataset",
     ]
     .iter()

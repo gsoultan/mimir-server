@@ -694,3 +694,68 @@ fn an_app_sends_a_newer_file() {
     line.read_exact(&mut said).unwrap();
     assert_eq!(&said, b"HTTP/1.1 413");
 }
+
+/// Photos with boxes, and others with outlines, as Go read them
+/// (testdata/scenes.json).
+fn scene(name: &str) -> Vec<u8> {
+    let cases: Vec<Value> = serde_json::from_str(include_str!("../testdata/scenes.json")).unwrap();
+    let case = cases.iter().find(|c| c["Name"] == name).unwrap();
+    let file = text(&case["File"]);
+    base64::engine::general_purpose::STANDARD
+        .decode(file)
+        .unwrap()
+}
+
+#[test]
+fn photos_of_things_are_renewed() {
+    let _one = serial();
+    let Some(d) = Desk::new("Newer scenes") else {
+        return;
+    };
+    let made = d.ask(
+        "DatasetService/CreateDataset",
+        json!({"name": "Shelf", "kind": "DATASET_KIND_BOXES", "archive": b64(&scene("boxes"))}),
+    );
+    assert!(made["check"]["answers"].is_array(), "{made}");
+    let shelf = &made["dataset"];
+    let again = d.ask(
+        "DatasetService/CheckDataset",
+        json!({"datasetId": shelf["id"]}),
+    );
+    assert_eq!(again["check"], made["check"]);
+
+    let (m, _) = d.taught("Shelf", shelf);
+    let e = d.renew(&m.id, b"a,b\n1,2\n").unwrap_err();
+    let want = "This model learns from photos. Upload a ZIP of them, like the first time.";
+    assert_eq!(e["message"], want);
+    let e = d.renew(&m.id, &scene("boxes")).unwrap_err();
+    assert!(text(&e["message"]).starts_with("This is the same file as last time"));
+
+    let newer = scene("masks");
+    let got = d.renew(&m.id, &newer).unwrap();
+    assert_eq!(got["check"]["use"], "FILE_USE_REPLACE", "{got}");
+    assert_eq!(got["check"]["previousFileName"], "Shelf", "{got}");
+    assert_eq!(got["job"]["status"], "JOB_STATUS_QUEUED", "{got}");
+    let of = text(&got["job"]["datasetId"]);
+    let path = test_data().join("datasets").join(format!("{of}.zip"));
+    assert_eq!(std::fs::read(path).unwrap(), newer);
+}
+
+#[test]
+fn writing_becomes_a_dataset() {
+    let _one = serial();
+    let Some(d) = Desk::new("Writing") else {
+        return;
+    };
+    let chats = "{\"prompt\":\"a\",\"completion\":\"b\"}\n".repeat(3);
+    let made = d.ask(
+        "DatasetService/CreateDataset",
+        json!({"name": "Chats", "kind": "DATASET_KIND_TEXT", "text": b64(chats.as_bytes())}),
+    );
+    let set = &made["dataset"];
+    assert_eq!(set["rows"], "3", "{made}");
+    assert_eq!(set["labels"], json!(["prompts"]));
+    assert_eq!(set["architectures"], json!(["language-model"]));
+    assert_eq!(d.kept(text(&set["id"])), chats);
+    assert_eq!(d.said("dataset.create"), ["3 rows"]);
+}

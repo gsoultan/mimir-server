@@ -34,7 +34,6 @@ use crate::accounts::service::{clean_name, valid_id};
 use crate::accounts::store::new_id;
 use crate::auth::{self, failed_precondition, internal, Principal};
 use crate::files;
-use crate::front::pass_to_go;
 use crate::storage;
 use crate::templates::{self, example, Template, TEAM_CATEGORY};
 use crate::text::go_quote;
@@ -240,12 +239,6 @@ impl Datasets {
             let Some(tpl) = tpl.clone() else {
                 return Err(invalid("Pick a template to use its example data."));
             };
-            if !example::made_here(&tpl) {
-                return Err(pass_to_go(
-                    &ctx,
-                    "Template examples are made by the Go server.",
-                ));
-            }
             kind = template_kind(&tpl);
             d.kind = kind;
             file = files::aside(move || example::example(&tpl).data).await;
