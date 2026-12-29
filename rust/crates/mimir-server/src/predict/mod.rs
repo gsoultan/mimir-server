@@ -10,6 +10,7 @@
 //!
 //! - [`ask`]: `Predict`, and what a person reads when a model can't answer.
 //! - [`known`]: answers people gave a model to give without being asked.
+//! - [`details`]: models that pull details out of text.
 //! - [`exams`]: a version's answers to a model's test questions.
 //! - [`trials`]: a version tried on part of the questions, or on copies.
 //! - [`writing`]: language models writing, whole or piece by piece.
@@ -21,6 +22,7 @@
 //! listen through the public methods of [`Asks`].
 
 mod ask;
+mod details;
 mod exams;
 pub mod finding;
 mod known;

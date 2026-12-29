@@ -212,6 +212,37 @@ fn a_question_that_doesnt_fit_says_why() {
 }
 
 #[test]
+fn details_are_pulled_out_of_text() {
+    let Some(b) = bench() else { return };
+    let ask = "PredictService/Predict";
+    let Some(t) = b.taught("pull-details") else {
+        return;
+    };
+    let id = &t.row.id;
+    let text = &t.row.columns[0]["name"];
+    let text = text.as_str().unwrap();
+    let missing = format!("Send the text to pull details out of in the {text} field.");
+    let with = |s: &str| json!({"modelId": id, "fields": {text: s}});
+    assert_eq!(b.refused(ask, json!({"modelId": id})), missing);
+    assert_eq!(b.refused(ask, with(" \n")), missing);
+    assert_eq!(
+        b.refused(ask, with(&"word ".repeat(14_000))),
+        "The text is 68 KB; send at most 64 KB."
+    );
+    // Placed on a worker that is gone, it answers all the same.
+    let mut placed = t.row.clone();
+    placed.worker_id = common::id();
+    placed.update(&b.db).unwrap();
+    let (status, a) = b.call(ask, with("nothing to find"));
+    assert_eq!(status, 200, "{a}");
+    assert_eq!(a["details"].as_array().unwrap().len(), t.row.labels.len());
+    let q = t.asked.iter().find(|q| !q.fields[text].is_null()).unwrap();
+    let (_, a) = b.call(ask, q.body(id, false));
+    let found = a["details"][0]["text"].as_str().unwrap_or("");
+    assert_eq!(a["predictionId"].is_null(), found.is_empty(), "{a}");
+}
+
+#[test]
 fn a_model_on_a_worker_that_is_gone_says_so() {
     let Some(b) = bench() else { return };
     let ask = "PredictService/Predict";

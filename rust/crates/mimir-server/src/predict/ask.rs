@@ -251,7 +251,7 @@ impl Asks {
             return Err(invalid(&how));
         }
         if m.kind.answers == output::DETAILS {
-            return Err(precondition("This server can't ask such a model yet."));
+            return self.pull_details(&ctx, &db, p, m, req.fields).await;
         }
         let top_k = top_k(m, req.top_k)?;
         let start = Instant::now();
@@ -453,7 +453,7 @@ impl Asks {
     }
 
     /// Keeps an answer for feedback; `None` when too many wait already.
-    fn keep(
+    pub(super) fn keep(
         &self,
         live: &Ready,
         asked: &Ready,
