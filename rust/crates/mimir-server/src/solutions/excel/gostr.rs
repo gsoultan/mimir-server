@@ -7,7 +7,6 @@
 //! The parts of Go's strconv excelize reads cells and attributes with,
 //! errors written as Go writes them.
 
-use crate::plain::go_parse_float;
 use crate::text::go_quote;
 
 /// Why a number didn't parse, as Go's `*strconv.NumError` reads.
@@ -15,16 +14,12 @@ use crate::text::go_quote;
 pub enum NumErr {
     Syntax(String),
     Range(String),
-    /// A float Go reads that this port doesn't (hexadecimal ones that
-    /// don't fit, underscores).
-    NotHere,
 }
 
 impl NumErr {
-    pub fn message(&self) -> Option<String> {
+    pub fn message(&self) -> &str {
         match self {
-            NumErr::Syntax(m) | NumErr::Range(m) => Some(m.clone()),
-            NumErr::NotHere => None,
+            NumErr::Syntax(m) | NumErr::Range(m) => m,
         }
     }
 }
@@ -189,32 +184,135 @@ pub fn parse_float(s: &str, bits: u32) -> Result<f64, NumErr> {
     if let Some(f) = special(s) {
         return Ok(f);
     }
-    if s.contains('_') {
-        return Err(NumErr::NotHere);
+    let body = s.strip_prefix(['+', '-']).unwrap_or(s);
+    if s.contains('_') && !underscores_ok(body) {
+        return Err(syntax(func, s));
     }
-    let body = s.trim_start_matches(['+', '-']);
-    let hex = body.len() > 1 && (body.starts_with("0x") || body.starts_with("0X"));
-    let v = match go_parse_float(s) {
-        Some(v) => v,
-        None if hex => return Err(NumErr::NotHere),
-        None => {
-            // Rust reads what Go reads; one too big for a float64 is
-            // read as infinity, which Go calls out of range.
-            return match s.parse::<f64>() {
-                Ok(v) if v.is_infinite() => Err(range(func, s)),
-                _ => Err(syntax(func, s)),
-            };
+    let hex = body.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("0x")) && body.len() > 2;
+    let v = if hex {
+        let digits = body.get(2..).unwrap_or_default();
+        let v = hex_float(digits, bits).ok_or_else(|| syntax(func, s))?;
+        if s.starts_with('-') {
+            -v
+        } else {
+            v
         }
+    } else {
+        // Rust reads what Go reads, and inf and nan with a sign besides.
+        let plain: String = s.chars().filter(|c| *c != '_').collect();
+        let v = match bits {
+            32 => plain.parse().map(|v: f32| f64::from(v)),
+            _ => plain.parse(),
+        };
+        v.ok()
+            .filter(|_| plain.contains(|c: char| c.is_ascii_digit()))
+            .ok_or_else(|| syntax(func, s))?
     };
-    if bits == 32 {
-        #[allow(clippy::cast_possible_truncation)]
-        let f = v as f32;
-        if f.is_infinite() {
-            return Err(range(func, s));
-        }
-        return Ok(f64::from(f));
+    if v.is_infinite() {
+        return Err(range(func, s));
     }
     Ok(v)
+}
+
+/// Go's `underscoreOK`: underscores stand between digits, or after 0x.
+fn underscores_ok(body: &str) -> bool {
+    let b = body.as_bytes();
+    let prefix = |c: u8| matches!(c.to_ascii_lowercase(), b'b' | b'o' | b'x');
+    let based = b.first() == Some(&b'0') && b.get(1).is_some_and(|c| prefix(*c));
+    let hex = based && b.get(1).is_some_and(|c| c.eq_ignore_ascii_case(&b'x'));
+    let digit = |c: u8| c.is_ascii_digit() || hex && c.is_ascii_hexdigit();
+    let rest = b.get(if based { 2 } else { 0 }..).unwrap_or_default();
+    let mut last = if based { b'0' } else { b'^' };
+    for c in rest {
+        let now = match *c {
+            c if digit(c) => b'0',
+            b'_' => b'_',
+            _ => b'!',
+        };
+        if (now == b'_' && last != b'0') || (now == b'!' && last == b'_') {
+            return false;
+        }
+        last = now;
+    }
+    last != b'_'
+}
+
+/// A hexadecimal float after its 0x, rounded as Go's `atofHex` rounds it;
+/// infinite when it is out of range, None when it doesn't read as one.
+fn hex_float(s: &str, bits: u32) -> Option<f64> {
+    let (digits, power) = s.split_once(['p', 'P'])?;
+    let mut mantissa = 0u64;
+    // How many digits the mantissa holds, and how many bits it is moved by.
+    let (mut held, mut exp) = (0, 0i64);
+    let (mut lost, mut point, mut any) = (false, false, false);
+    for c in digits.chars().filter(|c| *c != '_') {
+        if c == '.' && !point {
+            point = true;
+            continue;
+        }
+        let d = u64::from(c.to_digit(16)?);
+        any = true;
+        if held < 16 {
+            mantissa = mantissa << 4 | d;
+            held += u32::from(mantissa != 0);
+            exp -= if point { 4 } else { 0 };
+        } else {
+            lost |= d != 0;
+            exp += if point { 0 } else { 4 };
+        }
+    }
+    if !any {
+        return None;
+    }
+    let power: String = power.chars().filter(|c| *c != '_').collect();
+    let places = power.strip_prefix(['+', '-']).unwrap_or(&power);
+    if places.is_empty() || !places.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let size = places.parse().map_or(100_000, |p: i64| p.min(100_000));
+    exp += if power.starts_with('-') { -size } else { size };
+    if mantissa == 0 {
+        return Some(0.0);
+    }
+    let v = rounded(mantissa, lost, exp, bits);
+    Some(v)
+}
+
+/// `mantissa` times two to the `exp`, to the nearest float, ties to even;
+/// `lost` says that it had more digits.
+fn rounded(mantissa: u64, lost: bool, exp: i64, bits: u32) -> f64 {
+    let (places, smallest, largest) = match bits {
+        32 => (24, -149, 128),
+        _ => (53, -1074, 1024),
+    };
+    let long = i64::from(64 - mantissa.leading_zeros());
+    if exp + long > largest {
+        return f64::INFINITY;
+    }
+    // How many of the lowest bits don't fit.
+    let extra = (long - places).max(smallest - exp);
+    let (mut kept, exp) = match u32::try_from(extra) {
+        Err(_) | Ok(0) => (mantissa, exp),
+        Ok(extra) if extra > 64 => return 0.0,
+        Ok(extra) => {
+            let kept = mantissa.checked_shr(extra).unwrap_or(0);
+            let rest = mantissa << (64 - extra);
+            let half = 1u64 << 63;
+            let up = rest > half || rest == half && (lost || kept & 1 == 1);
+            (kept + u64::from(up), exp + i64::from(extra))
+        }
+    };
+    let mut exp = exp;
+    while kept & 1 == 0 && kept != 0 {
+        kept >>= 1;
+        exp += 1;
+    }
+    let long = i64::from(64 - kept.leading_zeros());
+    if kept != 0 && exp + long > largest {
+        return f64::INFINITY;
+    }
+    // At most 53 bits, so what is left is exact.
+    mimir_data::gomath::ldexp(kept as f64, exp)
 }
 
 /// Go's `FormatFloat(x, 'f', -1, 64)`.
@@ -352,6 +450,62 @@ mod tests {
         assert_eq!(format_f(-0.0), "-0");
     }
 
+    /// What Go's ParseFloat says of each, for 64 and for 32 bits.
+    #[test]
+    fn parses_odd_floats_as_go_parses_them() {
+        let refused = |s: &str, bits| parse_float(s, bits).unwrap_err();
+        for (s, v, w) in [
+            ("1_000", 1e3, 1e3),
+            ("1_0.5_0e1_0", 1.05e11, 105_000_001_536.0),
+            ("0_1", 1.0, 1.0),
+            ("0x1_0p0", 16.0, 16.0),
+            ("0x_1p0", 1.0, 1.0),
+            ("0x1p0_1", 2.0, 2.0),
+            ("0x1p-1075", 0.0, 0.0),
+            ("0x1.8p-1075", 5e-324, 0.0),
+            ("0x1.00000000000008p0", 1.0, 1.0),
+            ("0x1.000000000000081p0", 1.000_000_000_000_000_2, 1.0),
+            ("0x1.00000000000018p0", 1.000_000_000_000_000_4, 1.0),
+            (
+                "0x0.0000000000001p4",
+                3.552_713_678_800_501e-15,
+                3.552_713_678_800_501e-15,
+            ),
+            (
+                "0x123456789abcdef01p0",
+                2.098_829_547_942_064_5e19,
+                2.098_829_598_763_935_3e19,
+            ),
+            ("-0x1.8p1", -3.0, -3.0),
+        ] {
+            assert_eq!(parse_float(s, 64), Ok(v), "{s}");
+            assert_eq!(parse_float(s, 32), Ok(w), "{s}");
+        }
+        for s in [
+            "_1",
+            "1_",
+            "1__0",
+            "1_e5",
+            "1e_5",
+            "0x1",
+            "0x",
+            "0x1p",
+            "0x.p1",
+            "0b1",
+            "0x1.2.3p1",
+            "+nan",
+            "--1",
+            "0x-1p1",
+            ".",
+            "",
+        ] {
+            assert!(matches!(refused(s, 64), NumErr::Syntax(_)), "{s}");
+        }
+        for s in ["0x1p1024", "0x1.fffffffffffff8p1023", "0x1p99999999999"] {
+            assert!(matches!(refused(s, 64), NumErr::Range(_)), "{s}");
+        }
+    }
+
     #[test]
     fn parses_as_go_parses() {
         assert_eq!(parse_float("NaN", 64).map(f64::is_nan), Ok(true));
@@ -360,14 +514,16 @@ mod tests {
         assert!(matches!(parse_float("+nan", 64), Err(NumErr::Syntax(_))));
         assert_eq!(parse_float("0x1p3", 64), Ok(8.0));
         assert_eq!(parse_float("+.5e1", 64), Ok(5.0));
+        assert_eq!(parse_float("1e39", 64), Ok(1e39));
+        assert!(matches!(parse_float("1e39", 32), Err(NumErr::Range(_))));
         assert_eq!(parse_float("5.", 64), Ok(5.0));
         assert_eq!(
-            parse_float("1e400", 64).unwrap_err().message().unwrap(),
+            parse_float("1e400", 64).unwrap_err().message(),
             "strconv.ParseFloat: parsing \"1e400\": value out of range"
         );
         assert_eq!(parse_float("1e-400", 64), Ok(0.0));
         assert_eq!(
-            parse_float(" 1", 64).unwrap_err().message().unwrap(),
+            parse_float(" 1", 64).unwrap_err().message(),
             "strconv.ParseFloat: parsing \" 1\": invalid syntax"
         );
         assert_eq!(atoi("12"), (12, None));
@@ -375,7 +531,7 @@ mod tests {
         assert_eq!(atoi("99999999999999999999").0, i64::MAX);
         assert_eq!(atoi("-99999999999999999999").0, i64::MIN);
         assert_eq!(
-            atoi("x").1.unwrap().message().unwrap(),
+            atoi("x").1.unwrap().message(),
             "strconv.Atoi: parsing \"x\": invalid syntax"
         );
         assert_eq!(parse_int("-128", 8), Ok(-128));
@@ -383,7 +539,7 @@ mod tests {
         assert!(matches!(parse_int("+", 64), Err(NumErr::Syntax(_))));
         assert_eq!(parse_bool("True"), Ok(true));
         assert_eq!(
-            parse_bool("yes").unwrap_err().message().unwrap(),
+            parse_bool("yes").unwrap_err().message(),
             "strconv.ParseBool: parsing \"yes\": invalid syntax"
         );
         assert_eq!(is_numeric("1_0"), None);

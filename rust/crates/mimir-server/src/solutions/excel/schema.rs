@@ -8,7 +8,11 @@
 //! of those structs (tables.rs): the same element name checks, the same
 //! attributes and text read into the same typed fields, the same
 //! errors, and what a struct holds after a decode that failed part
-//! way.
+//! way. A struct keeps only the fields that were set, and a long list can
+//! be handed on item by item ([`decode_each`]), so a part takes little more
+//! memory than its own size.
+
+use std::fmt;
 
 use super::gostr::{parse_bool, parse_float, parse_int, parse_uint_err, NumErr};
 use super::tables::TYPES;
@@ -71,16 +75,27 @@ pub enum Fail {
     Xml(XmlErr),
     /// An error Go writes as given.
     Msg(String),
-    NotHere(&'static str),
+}
+
+impl fmt::Display for Fail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Fail::Xml(e) => e.fmt(f),
+            Fail::Msg(m) => f.write_str(m),
+        }
+    }
 }
 
 impl Fail {
-    /// Go's message, or None for what only the Go server reads.
-    pub fn message(&self) -> Option<String> {
+    pub fn refused(why: &str) -> Fail {
+        Fail::Xml(XmlErr::Refused(why.to_owned()))
+    }
+
+    /// Why this server stopped reading, when it did and Go wouldn't have.
+    pub fn refusal(&self) -> Option<&str> {
         match self {
-            Fail::Xml(XmlErr::NotHere(_)) | Fail::NotHere(_) => None,
-            Fail::Xml(e) => Some(e.to_string()),
-            Fail::Msg(m) => Some(m.clone()),
+            Fail::Xml(XmlErr::Refused(why)) => Some(why),
+            _ => None,
         }
     }
 
@@ -96,10 +111,7 @@ impl From<XmlErr> for Fail {
 }
 
 fn num(e: NumErr) -> Fail {
-    match e.message() {
-        Some(m) => Fail::Msg(m),
-        None => Fail::NotHere("This number is read by the Go server."),
-    }
+    Fail::Msg(e.message().to_owned())
 }
 
 /// One value a field holds.
@@ -109,34 +121,32 @@ pub enum Val {
     Node(Node),
 }
 
-/// A decoded struct: per field, in the table's order, what it holds
-/// (one value for a plain field or pointer, any number for a slice).
+/// A decoded struct: what its fields hold, each value with the place of its
+/// field in the table, in the order they were read (one value for a plain
+/// field or pointer, any number for a slice).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Node {
     pub ty: usize,
-    pub slots: Vec<Vec<Val>>,
+    vals: Vec<(usize, Val)>,
 }
 
 impl Node {
-    fn new(ty: usize) -> Node {
-        let n = TYPES.get(ty).map_or(0, |t| t.fields.len());
-        Node {
-            ty,
-            slots: vec![Vec::new(); n],
-        }
+    pub fn new(ty: usize) -> Node {
+        let vals = Vec::new();
+        Node { ty, vals }
     }
 
-    fn slot(&self, go: &str) -> &[Val] {
-        TYPES
+    fn slot(&self, go: &str) -> impl Iterator<Item = &Val> {
+        let field = TYPES
             .get(self.ty)
-            .and_then(|t| t.fields.iter().position(|f| f.go == go))
-            .and_then(|i| self.slots.get(i))
-            .map_or(&[], Vec::as_slice)
+            .and_then(|t| t.fields.iter().position(|f| f.go == go));
+        let of = move |v: &&(usize, Val)| Some(v.0) == field;
+        self.vals.iter().filter(of).map(|(_, v)| v)
     }
 
     /// The field's text, if it was set.
     pub fn str(&self, go: &str) -> Option<&str> {
-        self.slot(go).iter().find_map(|v| match v {
+        self.slot(go).find_map(|v| match v {
             Val::Str(s) => Some(s.as_str()),
             Val::Node(_) => None,
         })
@@ -144,7 +154,7 @@ impl Node {
 
     /// The structs a field holds.
     pub fn nodes(&self, go: &str) -> impl Iterator<Item = &Node> {
-        self.slot(go).iter().filter_map(|v| match v {
+        self.slot(go).filter_map(|v| match v {
             Val::Node(n) => Some(n),
             Val::Str(_) => None,
         })
@@ -153,37 +163,74 @@ impl Node {
     pub fn node(&self, go: &str) -> Option<&Node> {
         self.nodes(go).next()
     }
+
+    /// Where field `i`'s value is, putting `empty` there when a slice grows
+    /// or nothing was set.
+    fn place(&mut self, i: usize, many: bool, empty: Val) -> usize {
+        let set = self.vals.iter().position(|(f, _)| *f == i);
+        set.filter(|_| !many).unwrap_or_else(|| {
+            self.vals.push((i, empty));
+            self.vals.len() - 1
+        })
+    }
+
+    fn set_str(&mut self, i: usize, many: bool, v: String) {
+        let at = self.place(i, many, Val::Str(String::new()));
+        if let Some((_, val)) = self.vals.get_mut(at) {
+            *val = Val::Str(v);
+        }
+    }
 }
 
-/// How deep the structs nest before this port leaves a part to Go;
-/// excelize's structs nest a few levels.
+/// How deep the structs nest; excelize's nest a few levels.
 const MAX_NESTING: usize = 64;
+/// The most structs one element is read into: a part of small elements
+/// takes many times its size.
+const MAX_NODES: usize = 1_000_000;
+
+/// What is done with each item of one of the outermost struct's lists,
+/// which then isn't kept in it.
+type Each<'a> = (&'static str, &'a mut dyn FnMut(Node) -> Result<(), Fail>);
 
 /// Go's `Decoder.Decode(&v)` for the struct `ty`: the first element
 /// read into it. An empty part is Go's `io.EOF`.
 pub fn decode(b: &[u8], ty: usize) -> Result<Node, Fail> {
-    let mut d = Decoder::new(b);
+    decode_from(&mut Decoder::new(b), ty, None)
+}
+
+/// [`decode`], with every item of the list `field` handed to `item` as it
+/// is read.
+pub fn decode_each(
+    b: &[u8],
+    ty: usize,
+    field: &'static str,
+    mut item: impl FnMut(Node) -> Result<(), Fail>,
+) -> Result<Node, Fail> {
+    decode_from(&mut Decoder::new(b), ty, Some((field, &mut item)))
+}
+
+fn decode_from(d: &mut Decoder<'_>, ty: usize, each: Option<Each<'_>>) -> Result<Node, Fail> {
     let start = loop {
         if let Tok::Start(s) = d.token()? {
             break s;
         }
     };
     let mut node = Node::new(ty);
-    unmarshal_struct(&mut d, ty, &start, &mut node, 0)?;
+    Decoding { d, nodes: 0 }.fill(&start, &mut node, 0, each)?;
     Ok(node)
 }
 
-/// Go's `DecodeElement` into a struct already started.
+/// Go's `DecodeElement` into a struct of kind `ty` already started.
 pub fn decode_element(
     d: &mut Decoder<'_>,
     ty: usize,
     start: &Start,
     node: &mut Node,
 ) -> Result<(), Fail> {
-    if node.slots.is_empty() {
-        *node = Node::new(ty);
+    if node.vals.is_empty() {
+        node.ty = ty;
     }
-    unmarshal_struct(d, ty, start, node, 0)
+    Decoding { d, nodes: 0 }.fill(start, node, 0, None)
 }
 
 /// Go's `DecodeElement` into a string: the element's own text.
@@ -223,40 +270,31 @@ fn check_value(k: Kind, s: &str) -> Result<(), Fail> {
     }
 }
 
-fn unmarshal_struct(
-    d: &mut Decoder<'_>,
-    ty: usize,
-    start: &Start,
-    node: &mut Node,
-    nest: usize,
-) -> Result<(), Fail> {
-    check_depth(d)?;
-    if nest > MAX_NESTING {
-        return Err(Fail::NotHere(
-            "This workbook nests too deep for this server.",
-        ));
-    }
-    let Some(t) = TYPES.get(ty) else {
-        return Err(Fail::NotHere("This workbook is read by the Go server."));
+/// The name space and name Go wants an element to have.
+fn check_name(t: &Ty, start: &Start) -> Result<(), Fail> {
+    let Some((ns, name)) = t.xml_name else {
+        return Ok(());
     };
-    if let Some((ns, name)) = t.xml_name {
-        if !name.is_empty() && name != start.name.local {
-            return Err(Fail::Msg(format!(
-                "expected element type <{name}> but have <{}>",
-                start.name.local
-            )));
-        }
-        if !ns.is_empty() && ns != start.name.space {
-            let have = if start.name.space.is_empty() {
-                "no name space".to_owned()
-            } else {
-                start.name.space.clone()
-            };
-            return Err(Fail::Msg(format!(
-                "expected element <{name}> in name space {ns} but have {have}"
-            )));
-        }
+    if !name.is_empty() && name != start.name.local {
+        return Err(Fail::Msg(format!(
+            "expected element type <{name}> but have <{}>",
+            start.name.local
+        )));
     }
+    if !ns.is_empty() && ns != start.name.space {
+        let have = match start.name.space.as_str() {
+            "" => "no name space",
+            space => space,
+        };
+        return Err(Fail::Msg(format!(
+            "expected element <{name}> in name space {ns} but have {have}"
+        )));
+    }
+    Ok(())
+}
+
+/// Reads an element's attributes into its struct.
+fn attributes(t: &Ty, start: &Start, node: &mut Node) -> Result<(), Fail> {
     for a in &start.attrs {
         let mut handled = false;
         let mut any = None;
@@ -265,178 +303,149 @@ fn unmarshal_struct(
                 Mode::Attr => {
                     if a.name.local == f.name && (f.ns.is_empty() || f.ns == a.name.space) {
                         check_value(f.kind, &a.value)?;
-                        if let Some(slot) = node.slots.get_mut(i) {
-                            set_str(slot, f.many, a.value.clone());
-                        }
+                        node.set_str(i, f.many, a.value.clone());
                         handled = true;
                     }
                 }
-                Mode::AnyAttr if any.is_none() => any = Some(i),
+                Mode::AnyAttr if any.is_none() => any = Some((i, f)),
                 _ => {}
             }
         }
-        if !handled {
-            if let Some(i) = any {
-                let f = t.fields.get(i);
-                if let Some(f) = f {
-                    check_value(f.kind, &a.value)?;
-                }
-                if let Some(slot) = node.slots.get_mut(i) {
-                    set_str(slot, f.is_some_and(|f| f.many), a.value.clone());
-                }
-            }
-        }
-    }
-    let data_field = t.fields.iter().position(|f| f.mode == Mode::CharData);
-    let any_field = t.fields.iter().position(|f| f.mode == Mode::Any);
-    let mut data = String::new();
-    loop {
-        match d.token()? {
-            Tok::Start(s) => {
-                let consumed = unmarshal_path(d, t, node, &s, nest)?;
-                if !consumed {
-                    if let Some(i) = any_field {
-                        unmarshal_field(d, t, node, i, &s, nest)?;
-                    } else {
-                        d.skip()?;
-                    }
-                }
-            }
-            Tok::End(_) => break,
-            Tok::Text(x) if data_field.is_some() => data.push_str(&x),
-            _ => {}
-        }
-    }
-    if let Some(i) = data_field {
-        if let Some(f) = t.fields.get(i) {
-            check_value(f.kind, &data)?;
-        }
-        if let Some(slot) = node.slots.get_mut(i) {
-            set_str(slot, false, data);
+        if let Some((i, f)) = any.filter(|_| !handled) {
+            check_value(f.kind, &a.value)?;
+            node.set_str(i, f.many, a.value.clone());
         }
     }
     Ok(())
 }
 
-fn set_str(slot: &mut Vec<Val>, many: bool, v: String) {
-    if many || slot.is_empty() {
-        slot.push(Val::Str(v));
-    } else if let Some(first) = slot.first_mut() {
-        *first = Val::Str(v);
+/// One element being read into its struct.
+struct Decoding<'d, 'a> {
+    d: &'d mut Decoder<'a>,
+    /// How many structs it has made.
+    nodes: usize,
+}
+
+impl Decoding<'_, '_> {
+    /// Go's `unmarshal` into the struct `node`.
+    fn fill(
+        &mut self,
+        start: &Start,
+        node: &mut Node,
+        nest: usize,
+        mut each: Option<Each<'_>>,
+    ) -> Result<(), Fail> {
+        check_depth(self.d)?;
+        if nest > MAX_NESTING {
+            return Err(Fail::refused("its elements nest too deep"));
+        }
+        let Some(t) = TYPES.get(node.ty) else {
+            return self.d.skip().map_err(Fail::from);
+        };
+        check_name(t, start)?;
+        attributes(t, start, node)?;
+        let data_field = t.fields.iter().position(|f| f.mode == Mode::CharData);
+        let any_field = t.fields.iter().position(|f| f.mode == Mode::Any);
+        let mut data = String::new();
+        loop {
+            match self.d.token()? {
+                Tok::Start(s) => match named_field(t, &s).or(any_field) {
+                    Some(i) => self.field(t, node, i, &s, nest, &mut each)?,
+                    None => self.d.skip()?,
+                },
+                Tok::End(_) => break,
+                Tok::Text(x) if data_field.is_some() => data.push_str(&x),
+                _ => {}
+            }
+        }
+        if let Some(i) = data_field {
+            if let Some(f) = t.fields.get(i) {
+                check_value(f.kind, &data)?;
+            }
+            node.set_str(i, false, data);
+        }
+        Ok(())
+    }
+
+    /// Go's `unmarshal` into one field: a slice grows by one (and shrinks
+    /// back on an error), a pointer is made before it is read into.
+    fn field(
+        &mut self,
+        t: &Ty,
+        node: &mut Node,
+        i: usize,
+        s: &Start,
+        nest: usize,
+        each: &mut Option<Each<'_>>,
+    ) -> Result<(), Fail> {
+        let Some(f) = t.fields.get(i) else {
+            return self.d.skip().map_err(Fail::from);
+        };
+        check_depth(self.d)?;
+        match f.kind {
+            Kind::Struct(ty) => {
+                if let Some((_, item)) = each.as_mut().filter(|(name, _)| *name == f.go) {
+                    let mut child = Node::new(ty);
+                    self.nodes = 0;
+                    self.fill(s, &mut child, nest + 1, None)?;
+                    return item(child);
+                }
+                self.nodes += 1;
+                if self.nodes > MAX_NODES {
+                    return Err(Fail::refused("it holds too many elements"));
+                }
+                let at = node.place(i, f.many, Val::Node(Node::new(ty)));
+                let mut child = match node.vals.get_mut(at) {
+                    Some((_, Val::Node(n))) => std::mem::take(n),
+                    _ => return self.d.skip().map_err(Fail::from),
+                };
+                let r = self.fill(s, &mut child, nest + 1, None);
+                if r.is_err() && f.many {
+                    node.vals.truncate(at);
+                } else if let Some((_, val)) = node.vals.get_mut(at) {
+                    *val = Val::Node(child);
+                }
+                r
+            }
+            Kind::AttrValBool => {
+                // excelize's UnmarshalXML: any child element is an error;
+                // then val, "" or missing being true.
+                let v = attr_val_bool(self.d, s);
+                if v.is_ok() || !f.many {
+                    let v = v.as_ref().map_or_else(|_| String::new(), bool::to_string);
+                    node.set_str(i, f.many, v);
+                }
+                v.map(|_| ())
+            }
+            Kind::Ext | Kind::Skip | Kind::Name | Kind::Attr => {
+                // xlsxExt reads its element whole into a string; the rest
+                // read nothing Go checks.
+                self.d.skip().map_err(Fail::from)
+            }
+            Kind::Str
+            | Kind::Bytes
+            | Kind::Bool
+            | Kind::Int(_)
+            | Kind::Uint(_)
+            | Kind::Float(_) => {
+                let v = decode_string(self.d)?;
+                check_value(f.kind, &v)?;
+                node.set_str(i, f.many, v);
+                Ok(())
+            }
+        }
     }
 }
 
 /// Go's `unmarshalPath` for fields without parents (excelize's have
 /// none): the first element field with this name.
-fn unmarshal_path(
-    d: &mut Decoder<'_>,
-    t: &Ty,
-    node: &mut Node,
-    s: &Start,
-    nest: usize,
-) -> Result<bool, Fail> {
-    for (i, f) in t.fields.iter().enumerate() {
-        if !matches!(f.mode, Mode::Elem | Mode::Any) || !f.parents.is_empty() {
-            continue;
-        }
-        if !f.ns.is_empty() && f.ns != s.name.space {
-            continue;
-        }
-        if f.name == s.name.local {
-            unmarshal_field(d, t, node, i, s, nest)?;
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Go's `unmarshal` into one field: a slice grows by one (and shrinks
-/// back on an error), a pointer is made before it is read into.
-fn unmarshal_field(
-    d: &mut Decoder<'_>,
-    t: &Ty,
-    node: &mut Node,
-    i: usize,
-    s: &Start,
-    nest: usize,
-) -> Result<(), Fail> {
-    let Some(f) = t.fields.get(i) else {
-        return d.skip().map_err(Fail::from);
-    };
-    check_depth(d)?;
-    let Some(slot) = node.slots.get_mut(i) else {
-        return d.skip().map_err(Fail::from);
-    };
-    match f.kind {
-        Kind::Struct(ty) => {
-            if f.many || slot.is_empty() {
-                slot.push(Val::Node(Node::new(ty)));
-            }
-            let at = if f.many { slot.len() - 1 } else { 0 };
-            let r = match slot.get_mut(at) {
-                Some(Val::Node(n)) => unmarshal_struct(d, ty, s, n, nest + 1),
-                _ => d.skip().map_err(Fail::from),
-            };
-            if r.is_err() && f.many {
-                slot.pop();
-            }
-            r
-        }
-        Kind::AttrValBool => {
-            // excelize's UnmarshalXML: any child element is an error;
-            // then val, "" or missing being true.
-            let at = if f.many || slot.is_empty() {
-                slot.push(Val::Str(String::new()));
-                slot.len() - 1
-            } else {
-                0
-            };
-            let r = attr_val_bool(d, s);
-            match &r {
-                Ok(v) => {
-                    if let Some(x) = slot.get_mut(at) {
-                        *x = Val::Str(v.to_string());
-                    }
-                }
-                Err(_) if f.many => {
-                    slot.pop();
-                }
-                Err(_) => {}
-            }
-            r.map(|_| ())
-        }
-        Kind::Ext | Kind::Skip | Kind::Name | Kind::Attr => {
-            // xlsxExt reads its element whole into a string; the rest
-            // read nothing Go checks.
-            d.skip().map_err(Fail::from)
-        }
-        Kind::Str | Kind::Bytes | Kind::Bool | Kind::Int(_) | Kind::Uint(_) | Kind::Float(_) => {
-            if f.many {
-                slot.push(Val::Str(String::new()));
-            }
-            let r = decode_string(d).and_then(|v| check_value(f.kind, &v).map(|()| v));
-            let slot = node.slots.get_mut(i);
-            match (r, slot) {
-                (Ok(v), Some(slot)) => {
-                    if f.many {
-                        if let Some(last) = slot.last_mut() {
-                            *last = Val::Str(v);
-                        }
-                    } else {
-                        set_str(slot, false, v);
-                    }
-                    Ok(())
-                }
-                (Err(e), Some(slot)) => {
-                    if f.many {
-                        slot.pop();
-                    }
-                    Err(e)
-                }
-                (r, None) => r.map(|_| ()),
-            }
-        }
-    }
+fn named_field(t: &Ty, s: &Start) -> Option<usize> {
+    t.fields.iter().position(|f| {
+        matches!(f.mode, Mode::Elem | Mode::Any)
+            && f.parents.is_empty()
+            && (f.ns.is_empty() || f.ns == s.name.space)
+            && f.name == s.name.local
+    })
 }
 
 fn attr_val_bool(d: &mut Decoder<'_>, s: &Start) -> Result<bool, Fail> {
@@ -497,7 +506,7 @@ mod tests {
         assert_eq!(r[1].node("T").unwrap().str("Val"), Some("c"));
         assert_eq!(n.str("Count"), Some("2"));
 
-        let bad = |x: String, ty: usize| decode(x.as_bytes(), ty).unwrap_err().message().unwrap();
+        let bad = |x: String, ty: usize| decode(x.as_bytes(), ty).unwrap_err().to_string();
         assert_eq!(
             bad(format!(r#"<sst xmlns="{MAIN}" count="x"/>"#), SST),
             "strconv.ParseInt: parsing \"x\": invalid syntax"

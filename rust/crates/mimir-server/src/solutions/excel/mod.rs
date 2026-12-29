@@ -12,105 +12,136 @@
 //! The port follows excelize's steps one by one over the same parts,
 //! decoded the way Go's encoding/xml decodes them (xml.rs, schema.rs and
 //! the struct table in tables.rs), so the same workbooks read, the same
-//! cells come out, and the same errors stop a read. What it doesn't
-//! carry it leaves to the Go server: number formats other than General
-//! and text (dates, decimals, percents), date cells, sheets and shared
-//! strings over 16 MB (Go reads those from a temporary file), Strict
-//! Open XML name spaces, parts in other encodings, and ZIPs Go reads in
-//! a way that depends on how it buffers.
+//! cells come out, and the same errors stop a read. A few things differ,
+//! each where excelize goes wrong or has no bound:
+//!
+//! - A number format that names its language by tag (`[$-id-ID]`) is written
+//!   in that language (languages.rs says what excelize does).
+//! - What takes memory is bounded: the sheet and the shared texts are
+//!   unpacked as they are read, up to 1 GB, and the texts keep 256 MB at
+//!   most; other parts may be 64 MB (zip.rs, texts.rs). The table itself
+//!   may be as large as the caller says.
+//! - Of two sheets whose names differ in case alone, Go takes either by
+//!   chance; here it is the one asked for.
+//! - A part that isn't read may be broken.
 
+mod charset;
+mod codes;
+mod dates;
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod go;
 pub mod gostr;
+mod languages;
+mod names;
+mod numfmt;
 pub mod schema;
 mod sheet;
+mod styles;
 pub mod tables;
+mod texts;
 pub mod xml;
 mod zip;
 
 use std::collections::HashMap;
 
-use schema::{decode, Fail, Node};
+use schema::{decode, decode_each, Fail, Node};
+use zip::{not_workbook, Zip};
 
-/// Why a workbook can't be read.
-#[derive(Debug, PartialEq)]
-pub enum Bad {
-    /// Go's error, for people.
-    Why(String),
-    /// Something only the Go server reads.
-    NotHere(String),
-}
+/// Why a workbook can't be read, in words for people.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bad(pub String);
 
 /// excelize's `SourceRelationshipOfficeDocument`.
 const OFFICE_DOCUMENT: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
 
-fn not_here(why: &str) -> Bad {
-    Bad::NotHere(why.to_owned())
-}
+/// How an OLE compound document starts: an older Excel file (.xls), or a
+/// workbook that a password locks.
+pub const OLE: &[u8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 
-/// A failed decode of a part OpenReader reads: Go's OpenReader fails,
-/// and workbookCSV says the file isn't a workbook.
+/// The name spaces of Strict Open XML workbooks, and those the others have
+/// for the same.
+const STRICT: [(&str, &str); 5] = [
+    (
+        "http://purl.oclc.org/ooxml/officeDocument/docPropsVTypes",
+        "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes",
+    ),
+    (
+        "http://purl.oclc.org/ooxml/drawingml/main",
+        "http://schemas.openxmlformats.org/drawingml/2006/main",
+    ),
+    (
+        "http://purl.oclc.org/ooxml/officeDocument/extendedProperties",
+        "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties",
+    ),
+    (
+        "http://purl.oclc.org/ooxml/spreadsheetml/main",
+        "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+    ),
+    (
+        "http://purl.oclc.org/ooxml/officeDocument/relationships",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    ),
+];
+
+/// Go's OpenReader fails on a part it can't decode, and workbookCSV says
+/// the file isn't a workbook. A limit of this server's says what it is.
 fn open_failed(f: &Fail) -> Bad {
-    match f.message() {
-        Some(_) => Bad::Why("it isn't an Excel workbook".into()),
-        None => not_here("This Excel file is read by the Go server."),
-    }
-}
-
-/// A failed decode Go returns as it is (the shared strings, read with
-/// the first row).
-fn read_failed(f: &Fail) -> Bad {
-    match f.message() {
-        Some(m) => Bad::Why(m),
-        None => not_here("This Excel file is read by the Go server."),
+    match f.refusal() {
+        Some(why) => Bad(why.to_owned()),
+        None => not_workbook(),
     }
 }
 
 /// The workbook as excelize holds it once opened.
-pub(crate) struct Book {
-    files: HashMap<String, Vec<u8>>,
+struct Book<'a> {
+    zip: Zip<'a>,
     styles: Node,
-    /// The workbook's relationships, read when the sheets were mapped.
-    sheet_map: Vec<(String, String)>,
+    /// Whether its dates count from 1904.
+    date1904: bool,
     sheets: Vec<String>,
+    /// Where the first sheet is.
+    first: Option<String>,
 }
 
-impl Book {
-    fn part(&self, name: &str) -> &[u8] {
-        self.files.get(name).map_or(&[], Vec::as_slice)
-    }
-
-    /// Go's `Decode` of a part into the struct `ty`; an empty or
-    /// missing part reads as an empty struct.
+impl Book<'_> {
     fn decode(&self, name: &str, ty: usize) -> Result<Node, Fail> {
-        decode_part(self.part(name), ty)
+        read(&self.zip, name, ty)
     }
 }
 
-fn decode_part(b: &[u8], ty: usize) -> Result<Node, Fail> {
-    match decode_keeping_eof(b, ty) {
-        Ok(n) => Ok(n),
-        Err(f) if f.is_eof() => Ok(schema_empty(ty)),
-        Err(f) => Err(f),
+/// excelize's `namespaceStrictToTransitional`.
+fn transitional(part: Vec<u8>) -> Vec<u8> {
+    const MARK: &[u8] = b"purl.oclc.org";
+    if !part.windows(MARK.len()).any(|w| w == MARK) {
+        return part;
     }
+    let mut out = Vec::with_capacity(part.len() + part.len() / 8);
+    let mut rest = part.as_slice();
+    while let Some(first) = rest.first() {
+        let strict = STRICT.iter().find(|(s, _)| rest.starts_with(s.as_bytes()));
+        let skip = match strict {
+            Some((s, t)) => {
+                out.extend_from_slice(t.as_bytes());
+                s.len()
+            }
+            None => {
+                out.push(*first);
+                1
+            }
+        };
+        rest = rest.get(skip..).unwrap_or_default();
+    }
+    out
 }
 
-/// `Decode` with `io.EOF` kept as an error: excelize's `workbookReader`
-/// returns it, so a workbook part with no element fails to open.
-fn decode_keeping_eof(b: &[u8], ty: usize) -> Result<Node, Fail> {
-    // namespaceStrictToTransitional rewrites Strict name spaces first.
-    if b.windows(13).any(|w| w == b"purl.oclc.org") {
-        return Err(Fail::NotHere(
-            "Strict Open XML workbooks are read by the Go server.",
-        ));
-    }
-    decode(b, ty)
-}
-
-fn schema_empty(ty: usize) -> Node {
-    let n = tables::TYPES.get(ty).map_or(0, |t| t.fields.len());
-    Node {
-        ty,
-        slots: vec![Vec::new(); n],
+/// A part as excelize decodes it into the struct `ty`; an empty or missing
+/// one gives an empty struct.
+fn read(zip: &Zip<'_>, name: &str, ty: usize) -> Result<Node, Fail> {
+    match decode(&transitional(zip.part(name)?), ty) {
+        Err(f) if f.is_eof() => Ok(Node::new(ty)),
+        read => read,
     }
 }
 
@@ -166,25 +197,17 @@ fn base(p: &str) -> String {
 }
 
 /// excelize's `getWorkbookPath`: from the package's relationships.
-fn workbook_path(files: &HashMap<String, Vec<u8>>) -> Result<String, Bad> {
-    let Some(b) = files.get("_rels/.rels") else {
-        return Ok(String::new());
-    };
-    let rels = match decode_part(b, tables::RELATIONSHIPS) {
-        Ok(r) => r,
-        Err(Fail::NotHere(_) | Fail::Xml(xml::XmlErr::NotHere(_))) => {
-            return Err(not_here("This Excel file is read by the Go server."));
-        }
-        // Go ignores the error here.
+fn workbook_path(zip: &Zip<'_>) -> Result<String, Bad> {
+    let rels = match read(zip, "_rels/.rels", tables::RELATIONSHIPS) {
+        Ok(rels) => rels,
+        Err(f) if f.refusal().is_some() => return Err(open_failed(&f)),
+        // Go goes on without them.
         Err(_) => return Ok(String::new()),
     };
-    for r in rels.nodes("Relationships") {
-        if r.str("Type").unwrap_or("") == OFFICE_DOCUMENT {
-            let t = r.str("Target").unwrap_or("");
-            return Ok(t.strip_prefix('/').unwrap_or(t).to_owned());
-        }
-    }
-    Ok(String::new())
+    let office = |r: &&Node| r.str("Type") == Some(OFFICE_DOCUMENT);
+    let target = rels.nodes("Relationships").find(office);
+    let path = target.and_then(|r| r.str("Target")).unwrap_or_default();
+    Ok(path.strip_prefix('/').unwrap_or(path).to_owned())
 }
 
 /// excelize's `getWorkbookRelsPath`.
@@ -208,92 +231,89 @@ fn worksheet_path(wb: &str, target: &str) -> String {
 }
 
 /// excelize's `OpenReader`.
-fn open(b: &[u8]) -> Result<Book, Bad> {
-    // excelize decrypts files that start as OLE compound documents
-    // (password-protected workbooks, and .xls files, which it then
-    // refuses).
-    if b.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) {
-        return Err(not_here(
-            "Encrypted and older Excel files are read by the Go server.",
-        ));
+fn open(b: &[u8]) -> Result<Book<'_>, Bad> {
+    // excelize decrypts these with a password it isn't given here.
+    if b.starts_with(OLE) {
+        return Err(not_workbook());
     }
-    let files = zip::files(b)?;
-    let probe = Book {
-        files,
-        styles: Node::default(),
-        sheet_map: Vec::new(),
-        sheets: Vec::new(),
-    };
-    probe
-        .decode("xl/calcChain.xml", tables::CALC_CHAIN)
-        .map_err(|f| open_failed(&f))?;
-    // getSheetMap: the workbook, then its relationships.
-    let wb_path = workbook_path(&probe.files)?;
-    let wb =
-        decode_keeping_eof(probe.part(&wb_path), tables::WORKBOOK).map_err(|f| open_failed(&f))?;
-    let rels_path = workbook_rels_path(&wb_path);
-    let rels = match probe.files.get(&rels_path) {
-        Some(b) => Some(decode_part(b, tables::RELATIONSHIPS).map_err(|f| open_failed(&f))?),
-        None => None,
-    };
-    let sheet_nodes: Vec<&Node> = wb
-        .node("Sheets")
-        .map(|s| s.nodes("Sheet").collect())
-        .unwrap_or_default();
-    let mut sheet_map: Vec<(String, String)> = Vec::new();
-    if let Some(rels) = &rels {
-        for s in &sheet_nodes {
-            for r in rels.nodes("Relationships") {
-                if r.str("ID").unwrap_or("") == s.str("ID").unwrap_or("") {
-                    let path = worksheet_path(&wb_path, r.str("Target").unwrap_or(""));
-                    if probe.files.contains_key(&path) {
-                        let name = s.str("Name").unwrap_or("").to_owned();
-                        match sheet_map.iter_mut().find(|(n, _)| *n == name) {
-                            Some(e) => e.1 = path,
-                            None => sheet_map.push((name, path)),
-                        }
-                    }
-                }
-            }
+    let zip = Zip::open(b)?;
+    let failed = |f: Fail| open_failed(&f);
+    // The order formulas are worked out in, which can be long: only that it
+    // reads matters.
+    let chain = zip.part("xl/calcChain.xml").map_err(Fail::from);
+    let chain = transitional(chain.map_err(failed)?);
+    match decode_each(&chain, tables::CALC_CHAIN, "C", |_| Ok(())) {
+        Err(f) if !f.is_eof() => return Err(open_failed(&f)),
+        _ => {}
+    }
+    let path = workbook_path(&zip)?;
+    // An empty workbook doesn't open, unlike any other part.
+    let workbook = zip.part(&path).map_err(Fail::from).map_err(failed)?;
+    let workbook = decode(&transitional(workbook), tables::WORKBOOK).map_err(failed)?;
+    let rels = workbook_rels_path(&path);
+    let rels = read(&zip, &rels, tables::RELATIONSHIPS).map_err(failed)?;
+    let first = first_sheet(&zip, &path, &workbook, &rels);
+    let styles = read(&zip, "xl/styles.xml", tables::STYLES).map_err(failed)?;
+    read(&zip, "xl/theme/theme1.xml", tables::THEME).map_err(failed)?;
+    let settings = workbook.node("WorkbookPr");
+    let date1904 = settings.and_then(|p| p.str("Date1904"));
+    Ok(Book {
+        styles,
+        date1904: date1904.is_some_and(|v| gostr::parse_bool(v.trim()).unwrap_or(false)),
+        sheets: sheets(&workbook)
+            .map(|s| s.str("Name").unwrap_or_default().to_owned())
+            .collect(),
+        first,
+        zip,
+    })
+}
+
+fn sheets(workbook: &Node) -> impl Iterator<Item = &Node> {
+    workbook
+        .nodes("Sheets")
+        .take(1)
+        .flat_map(|s| s.nodes("Sheet"))
+}
+
+/// Where the workbook's first sheet is, by excelize's `getSheetMap` and
+/// `getSheetXMLPath`: among the sheets that have a part, the last with that
+/// name, or else the first whose name differs only in case.
+fn first_sheet(zip: &Zip<'_>, path: &str, workbook: &Node, rels: &Node) -> Option<String> {
+    let mut parts: HashMap<&str, String> = HashMap::new();
+    for r in rels.nodes("Relationships") {
+        let part = worksheet_path(path, r.str("Target").unwrap_or_default());
+        if zip.has(&part) {
+            parts.insert(r.str("ID").unwrap_or_default(), part);
         }
     }
-    let styles = probe
-        .decode("xl/styles.xml", tables::STYLES)
-        .map_err(|f| open_failed(&f))?;
-    if probe.files.contains_key("xl/theme/theme1.xml") {
-        probe
-            .decode("xl/theme/theme1.xml", tables::THEME)
-            .map_err(|f| open_failed(&f))?;
-    }
-    let sheets = sheet_nodes
-        .iter()
-        .map(|s| s.str("Name").unwrap_or("").to_owned())
-        .collect();
-    Ok(Book {
-        files: probe.files,
-        styles,
-        sheet_map,
-        sheets,
+    let name = |s: &Node| s.str("Name").unwrap_or_default().to_owned();
+    let part = |s: &Node| parts.get(s.str("ID").unwrap_or_default()).cloned();
+    let first = name(sheets(workbook).next()?);
+    let exact = sheets(workbook).filter(|s| s.str("Name").unwrap_or_default() == first);
+    exact.filter_map(part).last().or_else(|| {
+        sheets(workbook)
+            .filter(|s| crate::solutions::cond::eq_fold(&name(s), &first))
+            .find_map(part)
     })
 }
 
 /// excelize's `checkSheetName`.
 fn check_sheet_name(name: &str) -> Result<(), Bad> {
     if name.is_empty() {
-        return Err(Bad::Why("the sheet name can not be blank".into()));
+        return Err(Bad("the sheet name can not be blank".into()));
     }
     if name.encode_utf16().count() > 31 {
-        return Err(Bad::Why(
-            "the sheet name length exceeds the 31 characters limit".into(),
+        return Err(Bad(
+            "the sheet name length exceeds the 31 characters limit".into()
         ));
     }
     if name.starts_with('\'') || name.ends_with('\'') {
-        return Err(Bad::Why(
+        return Err(Bad(
             "the first or last character of the sheet name can not be a single quote".into(),
         ));
     }
     if name.contains([':', '\\', '/', '?', '*', '[', ']']) {
-        return Err(Bad::Why(
+        return Err(Bad(
             "the sheet can not contain any of the characters :\\/?*[or]".into(),
         ));
     }
@@ -305,24 +325,13 @@ fn check_sheet_name(name: &str) -> Result<(), Bad> {
 pub fn workbook_csv(b: &[u8], max: usize) -> Result<Vec<u8>, Bad> {
     let book = open(b)?;
     let Some(first) = book.sheets.first() else {
-        return Err(Bad::Why("it has no sheets".into()));
+        return Err(Bad("it has no sheets".into()));
     };
     check_sheet_name(first)?;
-    // getSheetXMLPath walks a Go map: with two names that differ only
-    // in case the path it finds is a matter of chance.
-    let found: Vec<&String> = book
-        .sheet_map
-        .iter()
-        .filter(|(n, _)| crate::solutions::cond::eq_fold(n, first))
-        .map(|(_, p)| p)
-        .collect();
-    let Some(path) = found.first() else {
-        return Err(Bad::Why(format!("sheet {first} does not exist")));
-    };
-    if found.iter().any(|p| p != path) {
-        return Err(not_here("This Excel file is read by the Go server."));
+    match &book.first {
+        Some(path) => sheet::csv(&book, path, max),
+        None => Err(Bad(format!("sheet {first} does not exist"))),
     }
-    sheet::csv(&book, path, max)
 }
 
 #[cfg(test)]
@@ -332,7 +341,7 @@ mod tests {
 
     /// The check against Go: with EXCEL_CORPUS naming a folder of
     /// .xlsx files, writes how each reads (one JSON line per file, the
-    /// CSV, Go's error or why it is left to Go) to EXCEL_CORPUS_OUT, to
+    /// CSV, or why it doesn't) to EXCEL_CORPUS_OUT, to
     /// compare with what Go's workbookCSV gives for the same files.
     #[test]
     #[ignore = "needs a folder of workbooks"]
@@ -352,8 +361,7 @@ mod tests {
                 Ok(csv) => {
                     serde_json::json!({"file": file, "csv": String::from_utf8(csv).unwrap()})
                 }
-                Err(Bad::Why(e)) => serde_json::json!({"file": file, "err": e}),
-                Err(Bad::NotHere(w)) => serde_json::json!({"file": file, "pass": w}),
+                Err(Bad(e)) => serde_json::json!({"file": file, "err": e}),
             };
             out.push_str(&line.to_string());
             out.push('\n');
@@ -414,7 +422,7 @@ mod tests {
     fn reads_workbooks_as_go_reads_them() {
         let read = |b: &[u8]| workbook_csv(b, 64 << 20);
         let why = |b: &[u8]| match read(b) {
-            Err(Bad::Why(e)) => e,
+            Err(Bad(e)) => e,
             other => panic!("{:?}", other.map(String::from_utf8)),
         };
         assert_eq!(read(&book(&[], &[])).unwrap(), b"alpha,beta \n1,A&<\n");
@@ -454,14 +462,81 @@ mod tests {
             why(&book(&[("xl/workbook.xml", none)], &[])),
             "it has no sheets"
         );
-        let mut ole = vec![0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+        let mut ole = OLE.to_vec();
         ole.resize(600, 0);
-        assert!(matches!(read(&ole), Err(Bad::NotHere(_))));
-        let dated = rows(r#"<row><c t="d"><v>2026-01-02T00:00:00Z</v></c></row>"#);
-        assert!(matches!(
-            read(&book(&[(sheet, &dated)], &[])),
-            Err(Bad::NotHere(_))
-        ));
+        assert_eq!(why(&ole), "it isn't an Excel workbook");
+        let dated = rows(
+            r#"<row><c t="d"><v>2026-01-02T12:00:00Z</v></c><c t="d"><v>2026-01-02</v></c></row>"#,
+        );
+        assert_eq!(
+            read(&book(&[(sheet, &dated)], &[])).unwrap(),
+            b"46024.5,2026-01-02\n"
+        );
+    }
+
+    /// A sheet and shared texts over 16 MB each, which are read in pieces.
+    #[test]
+    fn reads_big_workbooks_in_pieces() {
+        const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        let filler = "x".repeat(400);
+        let items: String = (0..45_000)
+            .map(|i| format!("<si><t>text {i}</t><rPh><t>{filler}</t></rPh></si>"))
+            .collect();
+        let texts = format!(r#"<sst xmlns="{MAIN}">{items}</sst>"#);
+        let rows: String = (0..45_000)
+            .map(|i| {
+                format!(r#"<row spans="{filler}"><c t="s"><v>{i}</v></c><c><v>{i}</v></c></row>"#)
+            })
+            .collect();
+        let sheet =
+            format!(r#"<worksheet xmlns="{MAIN}"><sheetData>{rows}</sheetData></worksheet>"#);
+        assert!(texts.len() > 16 << 20 && sheet.len() > 16 << 20);
+        let b = book(
+            &[
+                ("xl/sharedStrings.xml", &texts),
+                ("xl/worksheets/sheet1.xml", &sheet),
+            ],
+            &[],
+        );
+        let csv = String::from_utf8(workbook_csv(&b, 64 << 20).unwrap()).unwrap();
+        assert_eq!(csv.lines().count(), 45_000);
+        assert!(
+            csv.ends_with("text 44999,44999\n"),
+            "{:?}",
+            csv.lines().last()
+        );
+        assert_eq!(
+            workbook_csv(&b, 1 << 16).unwrap_err().0,
+            "it's bigger than 0 MB as a table"
+        );
+    }
+
+    /// Whatever bytes change, a workbook reads or is refused.
+    #[test]
+    fn broken_workbooks_are_refused_calmly() {
+        let whole = book(&[], &[]);
+        let mut x = 7u64;
+        let mut next = |below: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x % below as u64).unwrap()
+        };
+        for _ in 0..4000 {
+            let mut b = whole.clone();
+            for _ in 0..=next(4) {
+                let at = next(b.len());
+                match next(4) {
+                    0 => b[at] = u8::try_from(next(256)).unwrap(),
+                    1 => b[at] = b"<>/&;\"'=[]\xff\0"[next(12)],
+                    2 => {
+                        b.remove(at);
+                    }
+                    _ => b.truncate(at.max(1)),
+                }
+            }
+            let _ = workbook_csv(&b, 1 << 20);
+        }
     }
 
     #[test]

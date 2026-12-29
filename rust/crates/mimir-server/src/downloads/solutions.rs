@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::{SecondsFormat, SubsecRound};
-use kakarot::{Code, Ctx, Error, Result};
+use kakarot::{Code, Error, Result};
 use kinetio_http::protobuf::Message as _;
 use kinetio_http::stream::BodyReader;
 use kinetio_http::{Request, StatusCode};
@@ -526,7 +526,6 @@ pub async fn fields(
 /// body or as a form's field "file".
 pub async fn runs(
     s: &Solved,
-    ctx: &Ctx,
     req: &Request<'_>,
     body: BodyReader,
     p: &Principal,
@@ -554,7 +553,7 @@ pub async fn runs(
         sent.truncate(at.end);
         sent.drain(..at.start);
     }
-    let rows = s.sent_list(ctx, p, &sol, sent).await?;
+    let rows = s.sent_list(p, &sol, sent).await?;
     let run = s.begin(&db, p, &sol, Some(rows)).await?;
     Ok(Reply::new(
         StatusCode::ACCEPTED,

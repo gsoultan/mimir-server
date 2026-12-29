@@ -10,123 +10,15 @@
 
 use super::gostr::{atoi, format_f, format_g, is_numeric, parse_int, NumErr};
 use super::schema::{decode_element, decode_string, Fail, Node};
+use super::styles::Styles;
+use super::texts::{text_of, Texts};
 use super::xml::{Attr, Decoder, Name, Start, Tok};
-use super::{read_failed, tables, Bad, Book};
+use super::{dates, tables, Bad, Book};
 
 /// excelize's `TotalRows`.
 const TOTAL_ROWS: i64 = 1_048_576;
 /// excelize's `MaxColumns`.
 const MAX_COLUMNS: i64 = 16_384;
-
-fn not_here() -> Bad {
-    Bad::NotHere("This Excel file is read by the Go server.".into())
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum CellType {
-    Bool,
-    SharedString,
-    InlineString,
-    Number,
-}
-
-/// What formattedValue needs from the styles.
-struct Styles {
-    /// `cellXfs`: each xf's numFmtId, when it has one; None without
-    /// the element.
-    xfs: Option<Vec<Option<i64>>>,
-    /// `numFmts`: id, formatCode, formatCode16; None without the element.
-    fmts: Option<Vec<(i64, String, String)>>,
-}
-
-/// An int field as Go holds it after decoding: TrimSpace'd and parsed,
-/// zero when empty (the decode already checked it parses).
-fn int_of(s: &str) -> i64 {
-    if s.is_empty() {
-        return 0;
-    }
-    parse_int(s.trim(), 64).unwrap_or(0)
-}
-
-impl Styles {
-    fn of(n: &Node) -> Styles {
-        let xfs = n.node("CellXfs").map(|c| {
-            c.nodes("Xf")
-                .map(|x| x.str("NumFmtID").map(int_of))
-                .collect()
-        });
-        let fmts = n.node("NumFmts").map(|f| {
-            f.nodes("NumFmt")
-                .map(|x| {
-                    (
-                        x.str("NumFmtID").map_or(0, int_of),
-                        x.str("FormatCode").unwrap_or("").to_owned(),
-                        x.str("FormatCode16").unwrap_or("").to_owned(),
-                    )
-                })
-                .collect()
-        });
-        Styles { xfs, fmts }
-    }
-}
-
-/// The General format: a number with more than 11 digits is written
-/// with 10 significant ones.
-fn general(v: String, t: CellType) -> String {
-    if t != CellType::Number {
-        return v;
-    }
-    match is_numeric(&v) {
-        Some((prec, n)) if prec > 11 => format_g(n, 10),
-        _ => v,
-    }
-}
-
-/// One format code: only General and text are read here.
-fn format_code(v: String, code: &str, t: CellType) -> Result<String, Bad> {
-    match code {
-        "General" | "general" | "GENERAL" => Ok(general(v, t)),
-        "@" => Ok(v),
-        _ => Err(Bad::NotHere(
-            "Number formats are read by the Go server.".into(),
-        )),
-    }
-}
-
-/// excelize's built-in number formats (`builtInNumFmt`).
-fn built_in(id: i64) -> bool {
-    matches!(id, 0..=4 | 9..=22 | 37..=49)
-}
-
-/// excelize's `formattedValue`.
-fn formatted(styles: &Styles, s: i64, v: String, t: CellType) -> Result<String, Bad> {
-    if s == 0 {
-        return Ok(v);
-    }
-    let Some(xfs) = &styles.xfs else {
-        return Ok(v);
-    };
-    let Some(xf) = usize::try_from(s).ok().and_then(|i| xfs.get(i)) else {
-        return Ok(v);
-    };
-    let id = xf.unwrap_or(0);
-    if let Some(fmts) = &styles.fmts {
-        if let Some((_, code, code16)) = fmts.iter().find(|(f, _, _)| *f == id) {
-            let code = if code16.is_empty() { code } else { code16 };
-            return format_code(v, code, t);
-        }
-    }
-    match id {
-        0 => Ok(general(v, t)),
-        49 => Ok(v),
-        id if built_in(id) => Err(Bad::NotHere(
-            "Number formats are read by the Go server.".into(),
-        )),
-        // The language formats need a culture, which workbookCSV
-        // doesn't set; other ids have no format.
-        _ => Ok(v),
-    }
-}
 
 /// excelize's `isNumWithinPrecision`.
 fn within_precision(s: &str) -> bool {
@@ -135,57 +27,6 @@ fn within_precision(s: &str) -> bool {
     }
     let t = s.trim_start_matches(['+', '-', '0']);
     t.trim_end_matches('0').len() <= 15
-}
-
-/// excelize's `bstrUnmarshal`: `_xHHHH_` escapes read as characters.
-fn bstr_unmarshal(s: &str) -> String {
-    if !s.contains("_x") {
-        return s.to_owned();
-    }
-    let b = s.as_bytes();
-    let mut out = String::new();
-    let mut cursor = 0;
-    let mut i = 0;
-    while i + 7 <= b.len() {
-        let m = b.get(i..i + 7).unwrap_or_default();
-        let is_match = m.first() == Some(&b'_')
-            && m.get(1) == Some(&b'x')
-            && m.get(2..6)
-                .is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit))
-            && m.get(6) == Some(&b'_');
-        if !is_match {
-            i += 1;
-            continue;
-        }
-        out.push_str(s.get(cursor..i).unwrap_or_default());
-        // _x005F_ is an underscore, as the escape itself reads;
-        // strconv.Unquote(`"\uHHHH"`) reads a surrogate as nothing.
-        let hex = s.get(i + 2..i + 6).unwrap_or_default();
-        if let Some(c) = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32) {
-            out.push(c);
-        }
-        cursor = i + 7;
-        i += 7;
-    }
-    out.push_str(s.get(cursor..).unwrap_or_default());
-    out
-}
-
-/// `xlsxSI.String`.
-fn si_string(n: &Node) -> String {
-    let mut v = String::new();
-    if let Some(t) = n.node("T") {
-        v.push_str(t.str("Val").unwrap_or(""));
-    }
-    for r in n.nodes("R") {
-        if let Some(t) = r.node("T") {
-            v.push_str(t.str("Val").unwrap_or(""));
-        }
-    }
-    if v.is_empty() {
-        return v;
-    }
-    bstr_unmarshal(&v)
 }
 
 /// A cell as cellXMLHandler reads it.
@@ -199,16 +40,15 @@ struct Cell {
     is: Option<Node>,
 }
 
-/// excelize's `cellXMLHandler`; its error is dropped by the caller, but
-/// what it stops reading only Go knows when this port can't read it.
+/// excelize's `cellXMLHandler`; of its errors the caller only heeds those
+/// of this server's own.
 fn cell_xml(d: &mut Decoder<'_>, start: &Start, cell: &mut Cell) -> Result<(), Fail> {
     for a in &start.attrs {
         match a.name.local.as_str() {
             "r" => cell.r = a.value.clone(),
             "s" => match parse_int(&a.value, 64) {
                 Ok(v) => cell.s = v,
-                Err(NumErr::NotHere) => return Err(Fail::NotHere("")),
-                Err(e) => return Err(Fail::Msg(e.message().unwrap_or_default())),
+                Err(e) => return Err(Fail::Msg(e.message().to_owned())),
             },
             "t" => cell.t = a.value.clone(),
             _ => {}
@@ -233,11 +73,6 @@ fn cell_xml(d: &mut Decoder<'_>, start: &Start, cell: &mut Cell) -> Result<(), F
             _ => {}
         }
     }
-}
-
-/// A failure only the Go server can see past.
-fn is_not_here(f: &Fail) -> bool {
-    f.message().is_none()
 }
 
 /// excelize's `attrValToInt`.
@@ -319,6 +154,7 @@ fn cell_column(cell: &str) -> Result<i64, String> {
 
 /// Go's csv.Writer over a bytes.Buffer, with what its 4 KiB bufio
 /// buffer has passed on so far: workbookCSV checks the buffer's length.
+#[derive(Default)]
 struct CsvOut {
     out: Vec<u8>,
     buffered: usize,
@@ -353,35 +189,59 @@ impl CsvOut {
         self.buffered += n;
     }
 
-    fn record(&mut self, rec: &[String]) {
-        for (i, field) in rec.iter().enumerate() {
+    /// Writes the row, with empty cells up to `width` of them.
+    fn record(&mut self, row: &Row, width: usize) {
+        let missing = width.saturating_sub(row.ends.len());
+        let blanks = std::iter::repeat_n("", missing);
+        for (i, field) in row.cells().chain(blanks).enumerate() {
             if i > 0 {
                 self.byte(b',');
             }
-            if !needs_quotes(field) {
-                self.string(field.as_bytes());
-                continue;
-            }
-            self.byte(b'"');
-            let mut f = field.as_bytes();
-            while !f.is_empty() {
-                let i = f
-                    .iter()
-                    .position(|c| matches!(c, b'"' | b'\r' | b'\n'))
-                    .unwrap_or(f.len());
-                self.string(f.get(..i).unwrap_or_default());
-                f = f.get(i..).unwrap_or_default();
-                if let Some(&c) = f.first() {
-                    match c {
-                        b'"' => self.string(b"\"\""),
-                        _ => self.byte(c),
-                    }
-                    f = f.get(1..).unwrap_or_default();
-                }
-            }
-            self.byte(b'"');
+            self.field(field);
         }
         self.byte(b'\n');
+    }
+
+    fn field(&mut self, field: &str) {
+        if !needs_quotes(field) {
+            return self.string(field.as_bytes());
+        }
+        self.byte(b'"');
+        let mut f = field.as_bytes();
+        while !f.is_empty() {
+            let special = |c: &u8| matches!(c, b'"' | b'\r' | b'\n');
+            let (plain, rest) = f.split_at(f.iter().position(special).unwrap_or(f.len()));
+            self.string(plain);
+            match rest.first() {
+                Some(b'"') => self.string(b"\"\""),
+                Some(c) => self.byte(*c),
+                None => {}
+            }
+            f = rest.get(1..).unwrap_or_default();
+        }
+        self.byte(b'"');
+    }
+}
+
+/// A row's cells, one after another in one string.
+#[derive(Default)]
+struct Row {
+    text: String,
+    /// Where each cell ends.
+    ends: Vec<usize>,
+}
+
+impl Row {
+    fn push(&mut self, cell: &str) {
+        self.text.push_str(cell);
+        self.ends.push(self.text.len());
+    }
+
+    fn cells(&self) -> impl Iterator<Item = &str> {
+        let starts = std::iter::once(0).chain(self.ends.iter().copied());
+        starts
+            .zip(&self.ends)
+            .map(|(from, to)| self.text.get(from..*to).unwrap_or_default())
     }
 }
 
@@ -403,8 +263,6 @@ fn needs_quotes(f: &str) -> bool {
 struct Rows<'a> {
     d: Decoder<'a>,
     max_rows: bool,
-    /// The sheet holds what only the Go server reads.
-    not_here: bool,
     cur: i64,
     seek: i64,
     token: Option<Start>,
@@ -420,14 +278,7 @@ impl Rows<'_> {
         if self.cur >= self.seek {
             return true;
         }
-        loop {
-            let t = match self.d.token() {
-                Ok(t) => t,
-                Err(e) => {
-                    self.not_here = is_not_here(&Fail::from(e));
-                    return false;
-                }
-            };
+        while let Ok(t) = self.d.token() {
             match t {
                 Tok::Start(e) if e.name.local == "row" => {
                     self.cur += 1;
@@ -446,228 +297,182 @@ impl Rows<'_> {
                 _ => {}
             }
         }
+        false
     }
 }
 
-/// What a row read gives back, as Go's (cells, err).
-type Read = Result<Vec<String>, Bad>;
+fn too_big(max: usize) -> Bad {
+    Bad(format!("it's bigger than {} MB as a table", max >> 20))
+}
 
 struct Sheet<'a> {
     rows: Rows<'a>,
-    book: &'a Book,
+    book: &'a Book<'a>,
     styles: Styles,
-    sst: Option<Vec<String>>,
+    texts: Option<Texts>,
+    /// How many bytes of CSV it may be.
+    max: usize,
 }
 
 impl Sheet<'_> {
-    /// excelize's `sharedStringsReader`, and the content types it
-    /// reads on the way.
-    fn shared_strings(&mut self) -> Result<(), Bad> {
-        if self.sst.is_some() {
-            return Ok(());
+    /// excelize's `sharedStringsReader`, and the content types it reads
+    /// on the way.
+    fn read_texts(&mut self) -> Result<(), Bad> {
+        if self.texts.is_none() {
+            self.texts = Some(Texts::read(&self.book.zip)?);
+            self.book
+                .decode("[Content_Types].xml", tables::CONTENT_TYPES)
+                .map_err(|f| Bad(f.to_string()))?;
         }
-        let n = self
-            .book
-            .decode("xl/sharedStrings.xml", tables::SST)
-            .map_err(|f| read_failed(&f))?;
-        self.sst = Some(n.nodes("SI").map(si_string).collect());
-        self.book
-            .decode("[Content_Types].xml", tables::CONTENT_TYPES)
-            .map_err(|f| read_failed(&f))?;
         Ok(())
     }
 
     /// excelize's `getValueFrom`.
-    fn value(&self, c: Cell) -> Result<String, Bad> {
-        let st = &self.styles;
-        match c.t.as_str() {
-            "b" => {
-                if c.v == "1" {
-                    return Ok("TRUE".into());
-                }
-                if c.v == "0" {
-                    return Ok("FALSE".into());
-                }
-                formatted(st, c.s, c.v, CellType::Bool)
-            }
-            "d" => {
-                if c.v.is_empty() && c.s == 0 {
-                    return Ok(String::new());
-                }
-                Err(Bad::NotHere("Date cells are read by the Go server.".into()))
-            }
+    fn value(&mut self, c: Cell) -> Result<String, Bad> {
+        let (value, number) = match c.t.as_str() {
+            "b" if c.v == "1" => return Ok("TRUE".into()),
+            "b" if c.v == "0" => return Ok("FALSE".into()),
+            "b" => (c.v, false),
+            "d" => (dates::number_of(&c.v).unwrap_or(c.v), true),
+            "s" if c.v.is_empty() => (c.v, false),
             "s" => {
-                if c.v.is_empty() {
-                    return formatted(st, c.s, c.v, CellType::SharedString);
-                }
                 let (i, _) = atoi(c.v.trim());
-                let sst = self.sst.as_deref().unwrap_or_default();
-                match usize::try_from(i).ok().and_then(|i| sst.get(i)) {
-                    Some(v) => formatted(st, c.s, v.clone(), CellType::SharedString),
+                let texts = self.texts.as_ref();
+                let i = usize::try_from(i).ok();
+                match i.and_then(|i| texts?.get(i)) {
+                    Some(v) => (v.to_owned(), false),
                     // "invalid shared string index", which the row
                     // reader drops.
-                    None => Ok(String::new()),
+                    None => return Ok(String::new()),
                 }
             }
-            "str" => Ok(c.v),
-            "inlineStr" => match &c.is {
-                Some(n) => formatted(st, c.s, si_string(n), CellType::InlineString),
-                None => formatted(st, c.s, c.v, CellType::InlineString),
-            },
+            "str" => return Ok(c.v),
+            "inlineStr" => (c.is.as_ref().map_or(c.v, text_of), false),
             _ => {
                 let v = match is_numeric(&c.v) {
                     Some((prec, n)) if prec > 15 && !within_precision(&c.v) => format_g(n, 15),
                     Some((_, n)) => format_f(n),
                     None => c.v,
                 };
-                formatted(st, c.s, v, CellType::Number)
+                (v, true)
             }
-        }
+        };
+        self.styles.show(c.s, value, number)
     }
 
     /// excelize's `Columns`.
-    fn columns(&mut self) -> Read {
+    fn columns(&mut self) -> Result<Row, Bad> {
+        let mut row = Row::default();
         if self.rows.cur > self.rows.seek {
-            return Ok(Vec::new());
+            return Ok(row);
         }
-        self.shared_strings()?;
-        let mut cells: Vec<String> = Vec::new();
+        self.read_texts()?;
         let mut col: i64 = 0;
-        let mut err: Option<String> = None;
         loop {
-            let t = match self.rows.token.clone() {
-                Some(t) => Tok::Start(t),
+            // The row Next found, or what comes after it.
+            let found = self.rows.token.take();
+            let known = found.is_some();
+            let t = match found {
+                Some(start) => Tok::Start(start),
                 None => match self.rows.d.token() {
                     Ok(t) => t,
-                    Err(e) if is_not_here(&Fail::from(e.clone())) => return Err(not_here()),
-                    Err(_) => break,
+                    Err(_) => return Ok(row),
                 },
             };
             match t {
-                Tok::Start(e) => {
-                    if e.name.local == "row" {
-                        let (n, e2) = attr_int("r", &e.attrs);
-                        err = match e2 {
-                            Some(NumErr::NotHere) => return Err(not_here()),
-                            Some(x) => x.message(),
-                            None => None,
-                        };
-                        if n > TOTAL_ROWS {
-                            self.rows.max_rows = true;
-                            self.rows.token = None;
-                            return Err(Bad::Why("row number exceeds maximum limit".into()));
-                        } else if n != 0 {
-                            self.rows.cur = n;
-                        } else if self.rows.token.is_none() {
-                            self.rows.cur += 1;
-                        }
-                        self.rows.token = Some(e.clone());
-                        if self.rows.cur > self.rows.seek {
-                            self.rows.token = None;
-                            return match err {
-                                Some(m) => Err(Bad::Why(m)),
-                                None => Ok(cells),
-                            };
-                        }
+                Tok::Start(e) if e.name.local == "row" => {
+                    if self.start_row(&e, known)? {
+                        return Ok(row);
                     }
-                    if e.name.local == "c" {
-                        col += 1;
-                        let mut cell = Cell::default();
-                        if let Err(f) = cell_xml(&mut self.rows.d, &e, &mut cell) {
-                            if is_not_here(&f) {
-                                return Err(not_here());
-                            }
-                        }
-                        if !cell.r.is_empty() {
-                            match cell_column(&cell.r) {
-                                Ok(c) => col = c,
-                                Err(m) => {
-                                    self.rows.token = None;
-                                    return Err(Bad::Why(m));
-                                }
-                            }
-                        }
-                        let blank = col - i64::try_from(cells.len()).unwrap_or(i64::MAX);
-                        let formula = cell.f;
-                        let val = self.value(cell)?;
-                        if !val.is_empty() || formula {
-                            for _ in 1..blank.max(1) {
-                                cells.push(String::new());
-                            }
-                            cells.push(val);
-                        }
-                    }
-                    if let Some(m) = err.take() {
-                        self.rows.token = None;
-                        return Err(Bad::Why(m));
-                    }
-                    self.rows.token = None;
                 }
-                Tok::End(n) if n.local == "sheetData" => {
-                    return match err {
-                        Some(m) => Err(Bad::Why(m)),
-                        None => Ok(cells),
-                    };
-                }
+                Tok::Start(e) if e.name.local == "c" => self.cell(&e, &mut col, &mut row)?,
+                Tok::End(n) if n.local == "sheetData" => return Ok(row),
                 _ => {}
             }
         }
-        match err {
-            Some(m) => Err(Bad::Why(m)),
-            None => Ok(cells),
+    }
+
+    /// Takes the number of the row that starts; true when it is a later one
+    /// than the one being read. `known` rows were counted by Next.
+    fn start_row(&mut self, start: &Start, known: bool) -> Result<bool, Bad> {
+        let (n, err) = attr_int("r", &start.attrs);
+        if n > TOTAL_ROWS {
+            self.rows.max_rows = true;
+            return Err(Bad("row number exceeds maximum limit".into()));
         }
+        if n != 0 {
+            self.rows.cur = n;
+        } else if !known {
+            self.rows.cur += 1;
+        }
+        match err {
+            Some(e) => Err(Bad(e.message().to_owned())),
+            None => Ok(self.rows.cur > self.rows.seek),
+        }
+    }
+
+    /// Reads a cell and puts it in its column.
+    fn cell(&mut self, start: &Start, col: &mut i64, row: &mut Row) -> Result<(), Bad> {
+        *col += 1;
+        let mut cell = Cell::default();
+        if let Err(f) = cell_xml(&mut self.rows.d, start, &mut cell) {
+            if let Some(why) = f.refusal() {
+                return Err(Bad(why.to_owned()));
+            }
+        }
+        if !cell.r.is_empty() {
+            *col = cell_column(&cell.r).map_err(Bad)?;
+        }
+        let blank = *col - i64::try_from(row.ends.len()).unwrap_or(i64::MAX);
+        let formula = cell.f;
+        let value = self.value(cell)?;
+        if !value.is_empty() || formula {
+            for _ in 1..blank {
+                row.push("");
+            }
+            row.push(&value);
+        }
+        // Its commas count too.
+        if row.text.len() + row.ends.len() > self.max.saturating_add(BUF) {
+            return Err(too_big(self.max));
+        }
+        Ok(())
     }
 }
 
-/// workbookCSV's loop over the first sheet.
-pub(super) fn csv(book: &Book, path: &str, max: usize) -> Result<Vec<u8>, Bad> {
+/// workbookCSV's loop over the first sheet, which `path` is.
+pub(super) fn csv(book: &Book<'_>, path: &str, max: usize) -> Result<Vec<u8>, Bad> {
+    let sheet = book.zip.pieces(path).map_err(|e| Bad(e.to_string()))?;
     let mut sheet = Sheet {
         rows: Rows {
-            d: Decoder::new(book.part(path)),
+            d: Decoder::of(sheet),
             max_rows: false,
-            not_here: false,
             cur: 0,
             seek: 0,
             token: None,
         },
         book,
-        styles: Styles::of(&book.styles),
-        sst: None,
+        styles: Styles::of(&book.styles, book.date1904),
+        texts: None,
+        max,
     };
-    let mut out = CsvOut {
-        out: Vec::new(),
-        buffered: 0,
-        flushed: 0,
-    };
+    let mut out = CsvOut::default();
     let mut width: Option<usize> = None;
     while sheet.rows.next() {
-        let mut row = sheet.columns()?;
-        let w = match width {
-            Some(w) => w,
-            None => {
-                if row.is_empty() {
-                    continue;
-                }
-                width = Some(row.len());
-                row.len()
-            }
-        };
-        while row.len() < w {
-            row.push(String::new());
+        let row = sheet.columns()?;
+        if width.is_none() && row.ends.is_empty() {
+            continue; // blank rows above the header
         }
-        out.record(&row);
+        out.record(&row, *width.get_or_insert(row.ends.len()));
         if out.flushed > max {
-            return Err(Bad::Why(format!(
-                "it's bigger than {} MB as a table",
-                max >> 20
-            )));
+            return Err(too_big(max));
         }
     }
-    if sheet.rows.not_here {
-        return Err(not_here());
+    if let Some(why) = sheet.rows.d.refusal() {
+        return Err(Bad(why.to_owned()));
     }
     if width.is_none() {
-        return Err(Bad::Why("its first sheet is empty".into()));
+        return Err(Bad("its first sheet is empty".into()));
     }
     Ok(out.out)
 }
@@ -678,11 +483,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_escapes_and_names_as_excelize_does() {
-        assert_eq!(bstr_unmarshal("a_x0041_b"), "aAb");
-        assert_eq!(bstr_unmarshal("_x005F_x0041_"), "_x0041_");
-        assert_eq!(bstr_unmarshal("_xD800_x"), "x");
-        assert_eq!(bstr_unmarshal("_x00e9_"), "é");
+    fn reads_names_as_excelize_does() {
         assert_eq!(cell_column("B3"), Ok(2));
         assert_eq!(cell_column("$AA$10"), Ok(27));
         assert_eq!(
@@ -704,31 +505,23 @@ mod tests {
         assert!(!within_precision("1234567890123456"));
     }
 
+    fn row(cells: &[&str]) -> Row {
+        let mut row = Row::default();
+        cells.iter().for_each(|c| row.push(c));
+        row
+    }
+
     #[test]
     fn counts_what_bufio_passes_on() {
-        let mut o = CsvOut {
-            out: Vec::new(),
-            buffered: 0,
-            flushed: 0,
-        };
-        o.record(&["a".repeat(5000)]);
+        let mut o = CsvOut::default();
+        o.record(&row(&["a".repeat(5000).as_str()]), 0);
         assert_eq!((o.flushed, o.buffered), (5000, 1));
-        o.record(&["b".repeat(4094)]);
+        o.record(&row(&["b".repeat(4094).as_str()]), 1);
         assert_eq!((o.flushed, o.buffered), (5000, 4096));
         o.byte(b'x');
         assert_eq!((o.flushed, o.buffered), (5000 + 4096, 1));
-        let mut q = CsvOut {
-            out: Vec::new(),
-            buffered: 0,
-            flushed: 0,
-        };
-        q.record(&[
-            "a,b".into(),
-            "say \"hi\"".into(),
-            " lead".into(),
-            "\\.".into(),
-            String::new(),
-        ]);
+        let mut q = CsvOut::default();
+        q.record(&row(&["a,b", "say \"hi\"", " lead", "\\."]), 5);
         assert_eq!(
             String::from_utf8(q.out).unwrap(),
             "\"a,b\",\"say \"\"hi\"\"\",\" lead\",\"\\.\",\n"

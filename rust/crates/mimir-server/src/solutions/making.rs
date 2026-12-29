@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use kakarot::{Ctx, Result};
+use kakarot::Result;
 use mimir_api::mimir::v1 as pb;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -125,7 +125,6 @@ impl Solutions {
     /// solution being changed, "" for a new one. Go's `stepsOf`.
     pub(super) async fn steps_of(
         &self,
-        ctx: &Ctx,
         p: &Principal,
         given: Option<pb::SolutionSteps>,
         me: &str,
@@ -140,7 +139,7 @@ impl Solutions {
             })
             .collect();
         let lists = std::mem::take(&mut given.lists);
-        let (lists, sent) = self.lists_of(ctx, p, lists, me).await?;
+        let (lists, sent) = self.lists_of(p, lists, me).await?;
         let schedule = self.schedule_of(p, given.schedule.as_ref(), me).await?;
         let main_kind = given.main_kind.trim();
         let adds = adds(&given.adds, main_kind, &named)?;
