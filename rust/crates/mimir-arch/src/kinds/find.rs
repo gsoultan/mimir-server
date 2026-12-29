@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Finding things in photos (Go's internal/arch/find.go): a small residual
-//! network scores where the centre of each kind of thing lies and how big
-//! it is, as CenterNet does.
+//! Finding things in photos: a small residual network scores where the centre
+//! of each kind of thing lies and how big it is, as CenterNet does.
 
 use std::sync::Arc;
 

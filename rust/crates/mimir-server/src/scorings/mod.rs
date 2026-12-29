@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Scorings: a model answering every row of a table, once or on a
-//! schedule (internal/api's scorings.go). `models` holds what scorings,
-//! benchmarks and solutions read of a model.
+//! Scorings: a model answering every row of a table, once or on a schedule.
+//! `models` holds what scorings, benchmarks and solutions read of a model.
 
 pub mod calls;
 pub mod files;

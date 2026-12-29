@@ -5,8 +5,8 @@
 // at the root of this repository.
 
 //! Picking rows to stand for a query that gives more than a model can learn
-//! from at once (internal/sample). It reads the rows once, as they come,
-//! and holds no more than it keeps:
+//! from at once. It reads the rows once, as they come, and holds no more than
+//! it keeps:
 //!
 //! - a table with an answer keeps a random share of each answer, so every
 //!   answer keeps its share and rare ones aren't lost; without an answer,

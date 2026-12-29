@@ -327,7 +327,7 @@ fn a_job_waits_for_the_worker_it_asks_for() {
     assert_eq!((&*on(&there), &*on(&gpu)), ("w1", ""));
 }
 
-/// How many workers a run is split between (Go's `TestGroupSize`).
+/// How many workers a run is split between.
 #[test]
 fn big_tables_are_split_between_workers() {
     let offered = |kind: &str, workers: usize, rows: i64, server: usize| {

@@ -4,10 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! ZIPs of examples read and checked, as internal/api's `describePhotos`,
-//! `describePhotoTable` and `describeSounds` do: a folder of photos or
-//! sounds for each answer, or photos beside a table that names them. What
-//! is wrong with one is said in words for people.
+//! ZIPs of examples read and checked, `describePhotoTable` and
+//! `describeSounds` do: a folder of photos or sounds for each answer, or
+//! photos beside a table that names them. What is wrong with one is said in
+//! words for people.
 //!
 //! Reading one works through all of it, so do it away from a serving core
 //! ([`Upload::read`]).
@@ -33,10 +33,10 @@ use crate::auth::internal;
 use crate::files;
 use crate::templates::Template;
 
-/// Go's `schema.SoundSamples`: what a model of sounds takes.
+/// What a model of sounds takes.
 const SOUND_SAMPLES: i64 = 16_000;
 
-/// Whether a dataset of this kind is kept as a ZIP: Go's `Archive`.
+/// Whether a dataset of this kind is kept as a ZIP.
 #[must_use]
 pub fn is_archive(kind: i32) -> bool {
     matches!(
@@ -91,7 +91,7 @@ impl Upload {
     }
 
     /// Puts the table beside the photos in plain form, before it is first
-    /// read: Go's `tidyArchive`.
+    /// read.
     pub fn tidy(&mut self) -> Result<()> {
         if self.kind != archs::PHOTO_TABLE || self.file.is_empty() {
             return Ok(()); // describing it says what is wrong
@@ -114,8 +114,7 @@ impl Upload {
         .await
     }
 
-    /// Photos beside a table that names one for each row: Go's
-    /// `describePhotoTable`.
+    /// Photos beside a table that names one for each row.
     fn photo_table(&self) -> Result<(Described, pb::DataCheck)> {
         if self.file.is_empty() {
             return Err(invalid(
@@ -219,7 +218,7 @@ fn base(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// Folders of photos, one for each answer: Go's `describePhotos`.
+/// Folders of photos, one for each answer.
 fn photos(file: &[u8], tpl: Option<&Template>) -> Result<(Described, pb::DataCheck)> {
     if file.is_empty() {
         return Err(invalid(
@@ -234,7 +233,7 @@ fn photos(file: &[u8], tpl: Option<&Template>) -> Result<(Described, pb::DataChe
     Ok((described(&check, labels, loose, shape), check))
 }
 
-/// Folders of sounds, one for each answer: Go's `describeSounds`.
+/// Folders of sounds, one for each answer.
 fn sounds(file: &[u8]) -> Result<(Described, pb::DataCheck)> {
     if file.is_empty() {
         return Err(invalid(
@@ -263,8 +262,8 @@ fn described(
     }
 }
 
-/// Go's `checkFolders`: a ZIP of folders of `one` and `many`, one folder
-/// for each answer; `loose` of them are in no folder.
+/// A ZIP of folders of `one` and `many`, one folder for each answer; `loose`
+/// of them are in no folder.
 fn check_folders(
     t: Option<&Template>,
     folders: &Folders,
@@ -363,8 +362,7 @@ fn invalid(why: impl Into<String>) -> Error {
     Error::new(Code::INVALID, why)
 }
 
-/// Go's `badTable`: what is wrong with an upload, for whoever sent it, or
-/// what broke here.
+/// What is wrong with an upload, for whoever sent it, or what broke here.
 pub fn bad_table(e: mimir_training::Error) -> Error {
     match e {
         mimir_training::Error::Table(why) => invalid(why),

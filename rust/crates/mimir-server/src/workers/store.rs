@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The worker repository: internal/store's workers.go and samples.go, on
-//! stormbreaker's async API.
+//! The worker repository.
 
 use std::collections::HashMap;
 
@@ -22,7 +21,7 @@ use tables::{AuditEvent, MlModel, TrainingJob, Worker, WorkerSample};
 use crate::accounts::store::new_id;
 use crate::auth::internal;
 
-/// A run that waits for something to train it: Go's `JobQueued`.
+/// A run that waits for something to train it.
 const QUEUED: i32 = 1;
 
 /// The most workers listed, of all there are.

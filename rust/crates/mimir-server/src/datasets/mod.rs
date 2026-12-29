@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Datasets: the examples models learn from (internal/api's training.go,
-//! the dataset half).
+//! Datasets: the examples models learn from.
 
 pub mod archives;
 pub mod archs;

@@ -4,13 +4,11 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What a solution makes of its answered rows (internal/api's
-//! solutionshape.go, solutionplan.go and solutionnearby.go): the rows
-//! themselves, ranked, summed up, only the ones to look at, given out to
-//! people, planned over days, the best items for each id, a timeline for
-//! each id, or sorted into groups. No database and no waiting here: a
-//! [`Shape`] is made of a result's settings, and makes the result of rows
-//! read one at a time.
+//! What a solution makes of its answered rows: the rows themselves, ranked,
+//! summed up, only the ones to look at, given out to people, planned over
+//! days, the best items for each id, a timeline for each id, or sorted into
+//! groups. No database and no waiting here: a [`Shape`] is made of a result's
+//! settings, and makes the result of rows read one at a time.
 //!
 //! A table, and alerts in the list's order, pass through without being
 //! held. Every other shape holds at most [`MAX_ROWS`] rows.
@@ -51,7 +49,7 @@ use self::cells::Ticks;
 use self::ready::{Columns, Make};
 use crate::csv::Record;
 
-/// Rows a shape that sorts or groups holds. Go's `maxShapeRows`.
+/// Rows a shape that sorts or groups holds.
 pub const MAX_ROWS: usize = 2_000_000;
 
 /// Rows read one at a time.
@@ -84,7 +82,7 @@ impl<I: Iterator<Item = Vec<String>>> Source for Each<I> {
     }
 }
 
-/// `rows`, one at a time. Go's `sliceRows`.
+/// `rows`, one at a time.
 pub fn given(rows: Vec<Vec<String>>) -> Stream<'static> {
     stream(rows.into_iter())
 }
@@ -128,10 +126,10 @@ pub struct Shape {
 }
 
 impl Shape {
-    /// The shape `result`, the "result" of a solution's steps as saved,
-    /// asks for. `columns` are the answered rows', the first `own` of them
-    /// the list's; `main` is the one that is the answer, and `lists` are
-    /// the solution's other lists. Go's `newShape`.
+    /// The shape `result`, the "result" of a solution's steps as saved, asks
+    /// for. `columns` are the answered rows', the first `own` of them the
+    /// list's; `main` is the one that is the answer, and `lists` are the
+    /// solution's other lists.
     ///
     /// # Errors
     /// Which setting doesn't fit and what to do about it, for people.
@@ -162,8 +160,7 @@ impl Shape {
         }
     }
 
-    /// The rows a timeline asks about, made of the list's own. Go's
-    /// `expandTimeline`.
+    /// The rows a timeline asks about, made of the list's own.
     ///
     /// # Errors
     /// Why there are none, for people, or that it was told to stop.
@@ -200,7 +197,7 @@ impl Shape {
     }
 
     /// Makes the result of the CSV file a run kept every answered row in.
-    /// Go's `applyFile`. Reading waits for the disk: not on a core.
+    /// Reading waits for the disk: not on a core.
     ///
     /// # Errors
     /// As [`Shape::apply`], or that the file can't be read.

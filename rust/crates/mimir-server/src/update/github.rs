@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What the updater asks of GitHub: the newest release, and its files. The
-//! asking half of internal/update/updater.go.
+//! What the updater asks of GitHub: the newest release, and its files.
 
 use std::collections::HashMap;
 use std::io::{Seek as _, SeekFrom, Write as _};

@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A panic in one piece of work ends only that piece (Go's
-//! internal/safe): a file or a question that breaks the code that reads
-//! it fails alone, and the server goes on.
+//! A panic in one piece of work ends only that piece: a file or a question
+//! that breaks the code that reads it fails alone, and the server goes on.
 
 use std::any::Any;
 use std::panic::{catch_unwind, AssertUnwindSafe};

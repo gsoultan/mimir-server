@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A small CLIP taught from nothing (Go's `clip.Teach`): an encoder of
-//! photos and one of words, taught to put each photo near its own words
-//! and away from the others of its batch, and written as a CLIP converted
-//! from Hugging Face is.
+//! A small CLIP taught from nothing: an encoder of photos and one of words,
+//! taught to put each photo near its own words and away from the others of its
+//! batch, and written as a CLIP converted from Hugging Face is.
 
 use ferrostat::map::Map;
 use ferrostat::nn::optim::Optimizer;
@@ -237,8 +236,8 @@ struct Net {
 }
 
 impl Net {
-    /// Fresh weights: the patches, places and words drawn as Go draws
-    /// them, the layers as PyTorch starts them.
+    /// Fresh weights: the patches, places and words, the layers as PyTorch
+    /// starts them.
     fn new(tape: &mut Tape<f32>, o: &Options, vocab: usize) -> Result<Self> {
         let t = o.tower;
         let mut draw = Rand::new(Pcg::new(o.seed, 0xc0de));

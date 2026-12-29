@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The limits that keep one person or app from using up the server, and
-//! the meter that counts predictions against them: internal/api's
-//! limits.go.
+//! The limits that keep one person or app from using up the server, and the
+//! meter that counts predictions against them.
 //!
 //! One [`Meter`] is shared by every core. A prediction takes its lock for
 //! a few map lookups, never across a wait. Counts are written in batches
@@ -87,7 +86,7 @@ impl Limits {
     }
 }
 
-/// Reads the limits setting: Go's `LoadLimits`.
+/// Reads the limits setting.
 pub async fn load(db: &AsyncPgDb) -> Result<Limits, Error> {
     let raw = settings::get(db, None, KEY_LIMITS).await?;
     if raw.is_empty() {
@@ -377,7 +376,7 @@ impl Meter {
     }
 
     /// Refuses a new run when the person already has as many waiting or
-    /// learning as the limit allows: Go's `checkTrainingLimit`.
+    /// learning as the limit allows.
     pub async fn check_training(&self, db: &AsyncPgDb, p: &Principal) -> Result<(), Error> {
         let l = self.limits(db).await?;
         if l.training_at_once == 0 {

@@ -31,7 +31,6 @@ pub trait Files {
     fn read(&self, name: &str, limit: usize) -> Result<Vec<u8>>;
 }
 
-/// The files of each folder, by the folder's name, which is its answer.
-/// The caller has checked that there are enough folders and files (Go's
-/// `PhotoLabels` and `SoundLabels`).
+/// The files of each folder, by the folder's name, which is its answer. The
+/// caller has checked that there are enough folders and files.
 pub type Folders = BTreeMap<String, Vec<String>>;

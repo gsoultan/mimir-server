@@ -5,14 +5,14 @@
 // at the root of this repository.
 
 //! The parts of Go's math and strconv the Rust server leans on where its
-//! answers must come out to the last bit as the Go server's do: the visit
-//! planner's distances, and the made-up template examples. Go's
-//! `math.Sin`, `math.Cos` and `math.Asin` are its own Cephes-based code
-//! on amd64, not the C library's, and differ from it in the last place
-//! now and then; `math.Exp` and `math.Log` are amd64 assembly (exp_amd64.s
-//! and log_amd64.s), and `math.Pow`, `math.Erf` and `math.Tanh` are Go
-//! code built on them. Go's other ports (arm64 and the rest) work some of
-//! these out another way, so these match the Go server on amd64 only.
+//! answers must come out to the last bit: the visit planner's distances, and
+//! the made-up template examples. Go's `math.Sin`, `math.Cos` and `math.Asin`
+//! are its own Cephes-based code on amd64, not the C library's, and differ
+//! from it in the last place now and then; `math.Exp` and `math.Log` are amd64
+//! assembly (exp_amd64.s and log_amd64.s), and `math.Pow`, `math.Erf` and
+//! `math.Tanh` are Go code built on them. Go's other ports (arm64 and the
+//! rest) work some of these out another way, so these match the Go server on
+//! amd64 only.
 
 use std::f64::consts::{FRAC_2_PI, FRAC_PI_2, FRAC_PI_4};
 use std::sync::OnceLock;
@@ -71,7 +71,6 @@ fn cos_series(zz: f64) -> f64 {
             * (((((COS[0] * zz + COS[1]) * zz + COS[2]) * zz + COS[3]) * zz + COS[4]) * zz + COS[5])
 }
 
-/// Go's `math.Sin`.
 pub fn sin(x: f64) -> f64 {
     if x == 0.0 || x.is_nan() {
         return x;
@@ -99,7 +98,6 @@ pub fn sin(x: f64) -> f64 {
     }
 }
 
-/// Go's `math.Cos`.
 pub fn cos(x: f64) -> f64 {
     if x.is_nan() || x.is_infinite() {
         return f64::NAN;
@@ -130,7 +128,7 @@ pub fn cos(x: f64) -> f64 {
     }
 }
 
-/// Go's `xatan`: a series for [0, 0.66].
+/// A series for [0, 0.66].
 fn xatan(x: f64) -> f64 {
     const P0: f64 = f64::from_bits(0xbfec_007f_a1f7_2594);
     const P1: f64 = f64::from_bits(0xc030_2854_5b6b_807a);
@@ -161,7 +159,6 @@ fn satan(x: f64) -> f64 {
     FRAC_PI_4 + xatan((x - 1.0) / (x + 1.0)) + 0.5 * MOREBITS
 }
 
-/// Go's `math.Asin`.
 pub fn asin(x: f64) -> f64 {
     if x == 0.0 {
         return x;
@@ -273,9 +270,9 @@ pub fn log(x: f64) -> f64 {
     k * LN2_HI - ((hfsq - (s * (hfsq + r) + k * LN2_LO)) - f)
 }
 
-/// Whether Go's amd64 `math.Exp` takes its fused multiply-add path: Go's
-/// `useFMA`, set when the processor has both AVX and FMA. The two paths
-/// differ in the last place now and then.
+/// Whether Go's amd64 `math.Exp` takes its fused multiply-add path: set when
+/// the processor has both AVX and FMA. The two paths differ in the last place
+/// now and then.
 fn use_fma() -> bool {
     #[cfg(feature = "force-fma")]
     if let Some(fma) = FORCE_FMA.with(std::cell::Cell::get) {
@@ -391,7 +388,7 @@ const SHIFT: u32 = 52;
 const MASK: u64 = 0x7FF;
 const BIAS: i64 = 1023;
 
-/// Go's `normalize`: a subnormal x scaled up into the normal range.
+/// A subnormal x scaled up into the normal range.
 fn normalize(x: f64) -> (f64, i64) {
     const SMALLEST_NORMAL: f64 = f64::from_bits(0x0010_0000_0000_0000); // 2.2250738585072014e-308
     if x.abs() < SMALLEST_NORMAL {
@@ -400,7 +397,6 @@ fn normalize(x: f64) -> (f64, i64) {
     (x, 0)
 }
 
-/// Go's `math.Frexp`.
 pub fn frexp(f: f64) -> (f64, i64) {
     if f == 0.0 || !f.is_finite() {
         return (f, 0);
@@ -413,7 +409,6 @@ pub fn frexp(f: f64) -> (f64, i64) {
     (f64::from_bits(x), exp)
 }
 
-/// Go's `math.Ldexp`.
 pub fn ldexp(frac: f64, exp: i64) -> f64 {
     if frac == 0.0 || !frac.is_finite() {
         return frac;
@@ -442,7 +437,7 @@ pub fn ldexp(frac: f64, exp: i64) -> f64 {
     m * f64::from_bits(x)
 }
 
-/// Go's `math.Modf`: the whole part and the rest, both exact.
+/// The whole part and the rest, both exact.
 fn modf(f: f64) -> (f64, f64) {
     if f == 0.0 {
         return (f, f);
@@ -725,7 +720,7 @@ pub fn erf(x: f64) -> f64 {
                         + s * (SB[3] + s * (SB[4] + s * (SB[5] + s * (SB[6] + s * SB[7])))))),
         )
     };
-    // x to 20 bits, as Go cuts it.
+    // x to 20 bits.
     let z = f64::from_bits(x.to_bits() & 0xffff_ffff_0000_0000);
     let r = exp(-z * z - 0.5625) * exp((z - x) * (z + x) + r / ss);
     if sign {

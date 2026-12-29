@@ -7,8 +7,8 @@
 //! `TemplateService/GetTemplateExample` served here: a catalog template's
 //! made-up example data, byte for byte as the Go server makes it
 //! (testdata/template_examples.json holds the Go code's own), and the
-//! refusals as Go words them. Needs MIMIR_TEST_DATABASE_URL; without it
-//! the test says so and passes.
+//! refusals. Needs MIMIR_TEST_DATABASE_URL; without it the test says so and
+//! passes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

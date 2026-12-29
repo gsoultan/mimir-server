@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How a visit plan is made, and the salespeople it is made for, as
-//! internal/store keeps them: `VisitPlanSettings` and `PlanSalesperson`.
+//! How a visit plan is made, and the salespeople it is made for:
+//! `VisitPlanSettings` and `PlanSalesperson`.
 
 use serde_json::{Map, Value};
 
@@ -17,8 +17,7 @@ pub const FROM_FORECAST: &str = "forecast";
 pub const FROM_QUERY: &str = "query";
 pub const FROM_UPLOAD: &str = "upload";
 
-/// How a plan is made, beyond where its rows come from. Go's
-/// `VisitPlanSettings`.
+/// How a plan is made, beyond where its rows come from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     /// How many days ahead to plan, from `start_date` ("" is the day the
@@ -48,7 +47,7 @@ pub struct Settings {
     pub days_off: Vec<DayOff>,
 }
 
-/// A salesperson a plan is made for. Go's `PlanSalesperson`.
+/// A salesperson a plan is made for.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Person {
     pub id: String,
@@ -137,7 +136,7 @@ fn list<T>(v: &Value, k: &str, f: impl Fn(&Value) -> T) -> Vec<T> {
         .unwrap_or_default()
 }
 
-/// A day off as a plan keeps one: Go's `PlanDayOff`.
+/// A day off as a plan keeps one.
 pub fn day_off_json(d: &DayOff) -> Value {
     let mut o = Object::default();
     o.set("date", daysoff::date(d.start));
@@ -149,8 +148,7 @@ pub fn day_off_json(d: &DayOff) -> Value {
     o.done()
 }
 
-/// The days off a plan kept: Go's `forecastDaysOff`. One whose date can't
-/// be read is left out.
+/// The days off a plan kept. One whose date can't be read is left out.
 pub fn days_off_from_json(v: &Value) -> Vec<DayOff> {
     let day = |v: &Value, k: &str| super::date_only(v[k].as_str().unwrap_or(""));
     v.as_array()

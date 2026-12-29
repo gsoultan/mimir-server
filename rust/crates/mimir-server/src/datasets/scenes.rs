@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Photos of things to find or outline, and writing for a language model,
-//! read and checked as internal/api's `describeBoxes` and `describeText`
-//! do. What is wrong with an upload is said in words for people.
+//! Photos of things to find or outline, and writing for a language model, read
+//! and. What is wrong with an upload is said in words for people.
 //!
 //! Reading either works through all of it, so do it away from a serving
 //! core.
@@ -26,12 +25,11 @@ use super::archives::bad_table;
 use super::check::{plural, Check, MAX_MISSING_PHOTOS, WARN};
 use super::table::Described;
 
-/// Go's `OutlineTarget`: the answer of a ZIP whose things are outlined
-/// rather than boxed.
+/// The answer of a ZIP whose things are outlined rather than boxed.
 pub const OUTLINE: &str = "outline";
 
-/// A ZIP of photos and where the things in them are, by boxes or by a mask
-/// for each photo: Go's `describeBoxes`.
+/// A ZIP of photos and where the things in them are, by boxes or by a mask for
+/// each photo.
 pub fn boxes(zip: &[u8]) -> Result<(Described, pb::DataCheck)> {
     if zip.is_empty() {
         return Err(invalid("The file is empty. Upload a ZIP of photos and a boxes.csv saying where each thing is, or a masks folder and a labels.csv to outline them."));
@@ -54,8 +52,7 @@ pub fn boxes(zip: &[u8]) -> Result<(Described, pb::DataCheck)> {
     Ok((scenes(t.photos.len(), t.labels, t.missing.len()), check))
 }
 
-/// Writing a language model learns from, as plain text or JSON Lines:
-/// Go's `describeText`.
+/// Writing a language model learns from, as plain text or JSON Lines.
 pub fn text(file: &[u8]) -> Result<Described> {
     if file.is_empty() {
         return Err(invalid("The file is empty. Upload plain text, or JSON Lines of chats or prompts and completions."));
@@ -94,8 +91,8 @@ fn counted(photos: usize, things: &Counts) -> Check {
     })
 }
 
-/// Go's `CheckBoxes`: how many photos there are, how many boxes of each
-/// kind of thing, and which photos the table names aren't in the ZIP.
+/// How many photos there are, how many boxes of each kind of thing, and which
+/// photos the table names aren't in the ZIP.
 fn check_boxes(photos: usize, things: &Counts, missing: &[String]) -> pb::DataCheck {
     let mut c = counted(photos, things);
     let fewest = things.iter().min_by_key(|(_, &n)| n);
@@ -123,8 +120,8 @@ fn check_boxes(photos: usize, things: &Counts, missing: &[String]) -> pb::DataCh
     c.finish()
 }
 
-/// Go's `CheckMasks`: how many photos each kind of thing is painted in,
-/// and which photos have no mask.
+/// How many photos each kind of thing is painted in, and which photos have no
+/// mask.
 fn check_masks(photos: usize, covered: &Counts, missing: &[String]) -> pb::DataCheck {
     let mut c = counted(photos, covered);
     for (name, &n) in covered {

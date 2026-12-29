@@ -289,7 +289,7 @@ enum Copies {
     Dropped(HashSet<u64>, usize),
 }
 
-/// Go's `Sampler`: takes a query's rows one at a time.
+/// Takes a query's rows one at a time.
 pub struct Sampler {
     plan: Plan,
     cols: Vec<String>,
@@ -314,7 +314,7 @@ pub struct Sampler {
     all: Stats,
 }
 
-/// Go's `index`: the column named `name`, case and spaces aside.
+/// The column named `name`, case and spaces aside.
 fn index(cols: &[String], name: &str) -> Option<usize> {
     if name.is_empty() {
         return None;
@@ -352,9 +352,8 @@ fn or(a: &str, b: String) -> String {
     }
 }
 
-/// Go's `GroupKey`: places an id at random in [0, 1), the same for the
-/// same seed. Ids under a threshold are kept, so tables sampled with the
-/// same seed keep the same ids.
+/// Places an id at random in [0, 1), the same for the same seed. Ids under a
+/// threshold are kept, so tables sampled with the same seed keep the same ids.
 pub fn group_key(seed: u64, id: &str) -> f64 {
     // FNV-1a, then splitmix64.
     let mut h = 14_695_981_039_346_656_037 ^ seed;
@@ -475,9 +474,8 @@ impl Sampler {
         }
     }
 
-    /// Go's `copy`: whether row repeats an earlier row exactly, in a
-    /// table with an id column; until that is known the row is only
-    /// remembered.
+    /// Whether row repeats an earlier row exactly, in a table with an id
+    /// column; until that is known the row is only remembered.
     fn is_copy(&mut self, row: &[String]) -> bool {
         match &mut self.copies {
             Copies::Allowed => false,
@@ -585,7 +583,7 @@ impl Sampler {
         }
     }
 
-    /// Go's `add`: takes a row the way chosen.
+    /// Takes a row the way chosen.
     fn pick(&mut self, mut it: Item) {
         match &mut self.mode {
             Mode::Every(items) => items.push(it),
@@ -746,8 +744,8 @@ fn owned(items: Vec<Arc<Item>>) -> Vec<Item> {
     items.into_iter().map(own).collect()
 }
 
-/// Go's `findID`: a column named like an id whose values are nearly all
-/// different in the rows read so far.
+/// A column named like an id whose values are nearly all different in the rows
+/// read so far.
 fn find_id(cols: &[String], who: Option<usize>, items: &[Item]) -> Option<usize> {
     if items.len() < 20 {
         return None;
@@ -801,7 +799,7 @@ fn shares(classes: &[Class], limit: usize) -> Vec<usize> {
     want
 }
 
-/// Go's `stratified`: takes from each answer its share of the rows kept.
+/// Takes from each answer its share of the rows kept.
 fn stratified(top: BinaryHeap<ByKey>, classes: Vec<Class>, limit: usize) -> Vec<Arc<Item>> {
     let want = shares(&classes, limit);
     // Each answer's rows with the smallest keys: those in the main heap
@@ -846,11 +844,10 @@ pub struct Part<'a> {
     pub when: &'a str,
 }
 
-/// Go's `Align`: makes the tables of one history keep the same ids and
-/// the same time. Tables sampled by whole ids each kept the ids under
-/// their own threshold, so every table keeps those under the lowest;
-/// tables sampled by time each kept their own newest rows, so every table
-/// starts from the latest start.
+/// Makes the tables of one history keep the same ids and the same time. Tables
+/// sampled by whole ids each kept the ids under their own threshold, so every
+/// table keeps those under the lowest; tables sampled by time each kept their
+/// own newest rows, so every table starts from the latest start.
 pub fn align(parts: &mut [Part], seed: u64) {
     let seed = if seed == 0 { SEED } else { seed };
     let mut threshold = EVERY_ID;

@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The settings calls served here: alerts, retention, the ways to sign in,
-//! the company's days off and first-run setup's questions, on rows written
-//! the way the Go server writes them. The settings are the server's, not a
-//! team's, so the test puts back what it found. Needs
+//! The settings calls served here: alerts, retention, the ways to sign in, the
+//! company's days off and first-run setup's questions, on rows. The settings
+//! are the server's, not a team's, so the test puts back what it found. Needs
 //! MIMIR_TEST_DATABASE_URL; without it the test says so and passes.
 //! docs/rust.md has the side-by-side check against the Go server.
 
@@ -163,8 +162,8 @@ fn settings_answer_as_go_does() {
     );
 }
 
-/// Go's `GetDatabaseInfo`: where the database is, how large, what is in it
-/// and when the janitor last ran.
+/// Where the database is, how large, what is in it and when the janitor last
+/// ran.
 #[test]
 fn what_the_database_holds() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {

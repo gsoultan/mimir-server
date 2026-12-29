@@ -270,7 +270,6 @@ mod tests {
         Settings::read(&with(set), WHO).unwrap()
     }
 
-    /// internal/obs/trace_test.go's `TestTracingOff`.
     #[test]
     fn it_is_off_until_a_collector_is_named() {
         let off = with(&[("OTEL_EXPORTER_OTLP_ENDPOINT", "")]);

@@ -19,19 +19,14 @@ use crate::daysoff::{self, cell, column_index, column_name, parse_day, read_csv,
 use crate::offers::Together;
 use crate::reasons::{self, Part};
 
-/// Go's `never`: "no order yet" or "no visit yet", in days.
+/// "no order yet" or "no visit yet", in days.
 pub const NEVER: f64 = 365.0;
-/// Go's `MaxWindow`.
 pub const MAX_WINDOW: i64 = 31;
-/// Go's `MonthDays`.
 pub const MONTH_DAYS: f64 = 30.44;
-/// Go's `MaxPromos`.
 pub const MAX_PROMOS: usize = 5000;
 const BOOST_DROPPING: f64 = 1.4;
 const BOOST_STOPPED: f64 = 1.6;
-/// Go's `maxKinds`.
 const MAX_KINDS: usize = 50;
-/// Go's `farDayOff`.
 const FAR_DAY_OFF: f64 = 60.0;
 
 const COL_CUSTOMER: [&str; 6] = [
@@ -83,7 +78,7 @@ const COL_PRODUCT: [&str; 6] = [
     "item",
     "item_name",
 ];
-/// Go's `ColKinds`: the columns that name a customer's kind.
+/// The columns that name a customer's kind.
 pub const COL_KINDS: [&str; 9] = [
     "customer_category",
     "customer_type",
@@ -115,8 +110,7 @@ const COL_PROMO_KIND: [&str; 12] = [
     "kind",
 ];
 
-/// Go's `forecast.OrderColumns`: the customer and date columns of the
-/// orders, "" for one not found.
+/// The customer and date columns of the orders, "" for one not found.
 pub fn order_columns(header: &[String]) -> (String, String) {
     (
         column_name(header, column_index(header, &COL_CUSTOMER)),
@@ -124,7 +118,6 @@ pub fn order_columns(header: &[String]) -> (String, String) {
     )
 }
 
-/// Go's `forecast.VisitColumns`.
 pub fn visit_columns(header: &[String]) -> (String, String) {
     (
         column_name(header, column_index(header, &COL_CUSTOMER)),
@@ -175,7 +168,7 @@ pub struct Look {
 }
 
 impl Look {
-    /// Go's `Days`: each 0 as the default.
+    /// Each 0 as the default.
     pub fn days(self) -> Look {
         let or = |v: i64, d: i64| if v == 0 { d } else { v };
         Look {
@@ -186,7 +179,7 @@ impl Look {
     }
 }
 
-/// Go's `forecast.History`: everyone's orders and visits.
+/// Everyone's orders and visits.
 #[derive(Clone, Debug, Default)]
 pub struct History {
     pub customers: HashMap<String, Customer>,
@@ -213,7 +206,7 @@ pub struct History {
     pub(crate) pairs: OnceLock<Together>,
 }
 
-/// Go's `Sampled`: what was kept of queries that gave too many rows.
+/// What was kept of queries that gave too many rows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sampled {
     /// The rows the queries gave, and those kept.
@@ -284,9 +277,9 @@ fn amount_text(s: &str) -> String {
         .collect()
 }
 
-/// Go's `parseAmount`: 1234.5, 1,234.50, 1.234,50 or 1.234.567, with a
-/// currency sign or code, and (12.00) for a negative one. A lone "(", which
-/// ended the request in Go, is no number like any other text.
+/// 1234.5, 1,234.50, 1.234,50 or 1.234.567, with a currency sign or code, and
+/// (12.00) for a negative one. A lone "(", which ended the request in Go, is
+/// no number like any other text.
 pub fn parse_amount(s: &str) -> Option<f64> {
     let mut s = amount_text(s);
     let mut neg = false;
@@ -341,8 +334,7 @@ pub fn parse_amount(s: &str) -> Option<f64> {
     Some(if neg { -a } else { a })
 }
 
-/// Go's `ordered`: whether an outcome says an order was taken, and
-/// whether it says anything.
+/// Whether an outcome says an order was taken, and whether it says anything.
 fn ordered(s: &str) -> (bool, bool) {
     match s.trim().to_lowercase().as_str() {
         "" => (false, false),
@@ -352,8 +344,8 @@ fn ordered(s: &str) -> (bool, bool) {
     }
 }
 
-/// Go's `strings.ToLower`: each rune on its own, as unicode.ToLower maps
-/// it (Rust's `to_lowercase` maps İ to two runes; Go to one).
+/// Each rune on its own, as unicode.ToLower maps it (Rust's `to_lowercase`
+/// maps İ to two runes; Go to one).
 pub fn go_lower(s: &str) -> String {
     s.chars()
         .map(|c| {
@@ -368,7 +360,6 @@ pub fn go_lower(s: &str) -> String {
         .collect()
 }
 
-/// Go's `strings.EqualFold`.
 pub fn equal_fold(a: &str, b: &str) -> bool {
     let (mut x, mut y) = (a.chars(), b.chars());
     loop {
@@ -411,8 +402,8 @@ pub fn equal_fold(a: &str, b: &str) -> bool {
 }
 
 impl History {
-    /// Go's `forecast.Read`: the orders and visits tables (CSV with a
-    /// header row); visits may be empty.
+    /// The orders and visits tables (CSV with a header row); visits may be
+    /// empty.
     pub fn read(orders: &[u8], visits: &[u8]) -> Result<History, String> {
         let mut h = History {
             first: i64::MAX,
@@ -605,7 +596,6 @@ impl History {
         Ok(h)
     }
 
-    /// Go's `countKinds`.
     fn count_kinds(&mut self) {
         if self.kind_column.is_empty() {
             return;
@@ -627,8 +617,8 @@ impl History {
         }
     }
 
-    /// Go's `Recent`: only the last `months` months, counted back from
-    /// the last day; months <= 0 keeps it all.
+    /// Only the last `months` months, counted back from the last day; months
+    /// <= 0 keeps it all.
     pub fn recent(&mut self, months: i64) -> Result<(), String> {
         if months <= 0 {
             return Ok(());
@@ -671,7 +661,7 @@ impl History {
         !self.promo_list.is_empty()
     }
 
-    /// Go's `inPromo`: the promo order `o` of `c` was bought under.
+    /// The promo order `o` of `c` was bought under.
     fn in_promo(&self, c: &Customer, o: &Order) -> Option<String> {
         if let Some(p) = o.promos.first() {
             return Some(p.clone());
@@ -690,7 +680,6 @@ impl History {
         None
     }
 
-    /// Go's `joined`.
     pub(crate) fn joined(&self, c: &Customer, p: &Promo) -> bool {
         let i = search(c.orders.iter().map(|o| o.day), p.start);
         for o in c.orders.iter().skip(i) {
@@ -707,7 +696,6 @@ impl History {
         false
     }
 
-    /// Go's `promoShares`.
     fn promo_shares(&self, c: &Customer, day: i64, f: &mut Features) {
         if self.promo_column.is_empty() && !self.promoted() {
             return;
@@ -744,7 +732,6 @@ impl History {
         f.promo_before = top(&before_by);
     }
 
-    /// Go's `withPromos`.
     pub(crate) fn with_promos(&self, c: &Customer, day: i64, n: i64, mut f: Features) -> Features {
         self.promo_shares(c, day, &mut f);
         if !self.promoted() {
@@ -815,7 +802,6 @@ impl History {
         f
     }
 
-    /// Go's `withDaysOff`.
     fn with_days_off(&self, day: i64, n: i64, mut f: Features) -> Features {
         let Some(list) = &self.days_off else {
             return f;
@@ -847,13 +833,12 @@ impl History {
         f
     }
 
-    /// Go's `describe`.
     pub(crate) fn describe(&self, c: &Customer, day: i64, n: i64, f: Features) -> Features {
         self.with_days_off(day, n, self.with_promos(c, day, n, f))
     }
 
-    /// Go's `Outlook`: customer `id` on day `today` for a window of
-    /// `days`; a customer with no history is one of no orders.
+    /// Customer `id` on day `today` for a window of `days`; a customer with no
+    /// history is one of no orders.
     pub fn outlook(&self, id: &str, today: i64, days: i64) -> Outlook {
         let none = Customer {
             id: id.to_owned(),
@@ -891,14 +876,13 @@ impl History {
 }
 
 impl Promo {
-    /// Go's `opensTo`.
     pub(crate) fn opens_to(&self, c: &Customer) -> bool {
         (self.kind.is_empty() || equal_fold(&self.kind, &c.kind))
             && (self.branch.is_empty() || equal_fold(&self.branch, &c.branch))
     }
 }
 
-/// Go's `top`: the name with the most, ties to the first in order.
+/// The name with the most, ties to the first in order.
 fn top(m: &HashMap<String, f64>) -> String {
     let (mut best, mut name) = (0.0, String::new());
     for (k, &v) in m {
@@ -910,7 +894,7 @@ fn top(m: &HashMap<String, f64>) -> String {
     name
 }
 
-/// Go's `math.Min`: NaN when either is.
+/// NaN when either is.
 pub fn go_min(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
@@ -927,7 +911,6 @@ pub fn go_min(a: f64, b: f64) -> f64 {
     }
 }
 
-/// Go's `math.Max`.
 pub fn go_max(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
@@ -944,8 +927,7 @@ pub fn go_max(a: f64, b: f64) -> f64 {
     }
 }
 
-/// Go's `forecast.ReadPromos`: a promo list by start, or why it can't be
-/// read.
+/// A promo list by start, or why it can't be read.
 pub fn read_promos(b: &[u8]) -> Result<Vec<Promo>, String> {
     let (header, rows) =
         read_csv(&tidy::read(b, false, &[]).csv).map_err(|e| format!("promos: {e}"))?;
@@ -1008,13 +990,12 @@ pub fn read_promos(b: &[u8]) -> Result<Vec<Promo>, String> {
     Ok(out)
 }
 
-/// Go's `forecast.ReadDaysOff`.
 pub fn read_days_off(b: &[u8]) -> Result<Vec<DayOff>, String> {
     daysoff::read(b)
 }
 
-/// Go's `Features`: one customer's numbers on a day, from what happened
-/// before it (the parts the plan's outlook reads).
+/// One customer's numbers on a day, from what happened before it (the parts
+/// the plan's outlook reads).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Features {
     pub since_order: f64,
@@ -1053,8 +1034,7 @@ pub struct Features {
 }
 
 impl Customer {
-    /// Go's `AtWith`: c on day `day`, from what came before it, looking
-    /// back as `l` says.
+    /// C on day `day`, from what came before it, looking back as `l` says.
     pub fn at_with(&self, day: i64, l: Look) -> Features {
         let l = l.days();
         let mut f = Features {
@@ -1138,7 +1118,6 @@ impl Customer {
         self.orders.first().is_some_and(|o| o.day < day)
     }
 
-    /// Go's `orderedOn`.
     fn ordered_on(&self, v: &Visit) -> bool {
         if v.known {
             return v.ordered;
@@ -1146,7 +1125,6 @@ impl Customer {
         self.orders.binary_search_by_key(&v.day, |o| o.day).is_ok()
     }
 
-    /// Go's `start`.
     pub(crate) fn start(&self) -> i64 {
         let mut s = i64::MAX;
         if let Some(o) = self.orders.first() {
@@ -1168,7 +1146,6 @@ pub(crate) enum Trend {
     New,
 }
 
-/// Go's `status`.
 pub(crate) fn status(f: &Features) -> Trend {
     if f.since_order >= NEVER {
         Trend::New
@@ -1187,7 +1164,7 @@ pub(crate) fn status(f: &Features) -> Trend {
     }
 }
 
-/// Go's `Outlook`: one customer as a plan sees them today.
+/// One customer as a plan sees them today.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outlook {
     pub features: Features,
@@ -1198,7 +1175,6 @@ pub struct Outlook {
     pub trend: f64,
 }
 
-/// Go's `afterPromo`.
 fn after_promo(f: &Features) -> bool {
     if f.promo_share_before < 0.5 || f.before90 <= 0.0 {
         return false;
@@ -1208,12 +1184,12 @@ fn after_promo(f: &Features) -> bool {
     usual <= 0.0 || (now - usual) / usual > -0.3
 }
 
-/// Go's `itoa`: `strconv.Itoa(int(math.Round(v)))`.
+/// `strconv.Itoa(int(math.Round(v)))`.
 fn itoa(v: f64) -> String {
     (v.round() as i64).to_string()
 }
 
-/// Go's `days`: one decimal under 10, none from 10.
+/// One decimal under 10, none from 10.
 fn days(v: f64) -> String {
     if v < 10.0 {
         format!("{v:.1}")
@@ -1222,7 +1198,6 @@ fn days(v: f64) -> String {
     }
 }
 
-/// Go's `forecast.Part`.
 pub(crate) fn part(code: &str, kv: &[(&str, String)]) -> Part {
     Part {
         code: code.to_owned(),
@@ -1234,12 +1209,11 @@ pub(crate) fn part(code: &str, kv: &[(&str, String)]) -> Part {
     }
 }
 
-/// Go's `season`.
 pub(crate) fn season(f: &Features) -> bool {
     f.last_year >= 2.0 && f.last_year >= 1.5 * f.orders365 * 28.0 / 365.0
 }
 
-/// Go's `reasonParts`: up to two short sentences on why to visit.
+/// Up to two short sentences on why to visit.
 fn reason_parts(f: &Features, st: Trend, likely_day: i64, today: i64) -> Vec<Part> {
     let mut parts = Vec::new();
     if !f.next_promo.is_empty() && f.promos_open > 0 && f.joined >= 0.5 {

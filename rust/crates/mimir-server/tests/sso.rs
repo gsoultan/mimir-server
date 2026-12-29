@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Signing people in with OpenID Connect, as internal/server's
-//! signin_test.go does: a small provider that signs its tokens and checks
-//! PKCE like a real one, and a browser that follows redirects and keeps
-//! cookies. And internal/sso's `TestGitHub` with a stand-in for GitHub.
+//! Signing people in with OpenID Connect: a small provider that signs its
+//! tokens and checks PKCE like a real one, and a browser that follows
+//! redirects and keeps cookies.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

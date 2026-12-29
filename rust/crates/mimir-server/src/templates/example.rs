@@ -4,13 +4,12 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A catalog template's made-up example data, made as
-//! internal/templates/example.go makes it: the same random numbers (Go's
-//! math/rand/v2 PCG seeded with the FNV-1a hash of the template's id),
-//! drawn in the same order, worked through Go's own math, and written as
-//! Go's encoding/csv, image/jpeg and archive/zip write them, so a template
-//! gives the same bytes from both servers. testdata/template_examples.json
-//! holds the Go code's own output for every template, checked below.
+//! A catalog template's made-up example data: the same random numbers (Go's
+//! math/rand/v2 PCG seeded with the FNV-1a hash of the template's id), drawn
+//! in the same order, worked through Go's own math, and written as Go's
+//! encoding/csv, image/jpeg and archive/zip write them, so a template gives
+//! the same bytes from both servers. testdata/template_examples.json holds the
+//! Go code's own output for every template, checked below.
 
 use super::jpeg::{self, Rgba};
 use super::zip;
@@ -59,8 +58,7 @@ pub struct Example {
     pub data: Vec<u8>,
 }
 
-/// Go's `templates.Example`: the same template always gives the same data,
-/// on every machine as Go works it out on amd64.
+/// The same template always gives the same data, on every machine on amd64.
 pub fn example(t: &Template) -> Example {
     example_seeded(t, fnv64a(t.id.as_bytes()))
 }
@@ -118,7 +116,7 @@ fn fnv64a(b: &[u8]) -> u64 {
     })
 }
 
-/// Records as Go's `csv.Writer` writes them.
+/// Records.
 fn csv(records: &[Vec<String>]) -> Vec<u8> {
     let mut out = String::new();
     for r in records {
@@ -139,7 +137,7 @@ struct Gen<'a> {
     photos: Option<(String, Pics)>,
 }
 
-/// An empty column, for a template with none (Go's `Column{}`).
+/// An empty column, for a template with none.
 static NO_COLUMN: Column = Column {
     name: String::new(),
     kind: String::new(),
@@ -149,7 +147,7 @@ static NO_COLUMN: Column = Column {
 };
 
 impl<'a> Gen<'a> {
-    /// The answer column (Go's `Template.Answer`).
+    /// The answer column.
     fn answer(&self) -> &'a Column {
         self.t.columns.last().unwrap_or(&NO_COLUMN)
     }
@@ -1168,7 +1166,6 @@ fn distinct(examples: &[String]) -> Vec<String> {
     out
 }
 
-/// Go's `strings.TrimRight(s, "0123456789")`.
 fn trim_digits(s: &str) -> &str {
     s.trim_end_matches(|c: char| c.is_ascii_digit())
 }
@@ -1247,9 +1244,8 @@ fn number_range(examples: &[String]) -> (f64, f64, bool, bool) {
     (lo, hi, whole, positive)
 }
 
-/// A number as Go's `strconv.FormatFloat` writes it, whole or with two
-/// decimals. (Rust's fixed formatting rounds the exact value, ties to
-/// even, as Go's does.)
+/// A number, whole or with two decimals. (Rust's fixed formatting rounds the
+/// exact value, ties to even.)
 fn format_number(v: f64, whole: bool, positive: bool) -> String {
     let v = if positive { go_max(v, 0.0) } else { v };
     if whole {

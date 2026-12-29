@@ -116,7 +116,7 @@ impl Column {
         Value::Object(m)
     }
 
-    /// A column as Go kept it.
+    /// A column.
     pub fn from_json(v: &Value) -> Column {
         let float = |v: &Value| v.as_f64().unwrap_or(0.0);
         Column {
@@ -229,8 +229,8 @@ struct Learned {
     seen: usize,
 }
 
-/// Go's `Builder`: makes the columns of a table's examples from its rows,
-/// one at a time. It holds at most `SAMPLE_CAP` numbers a column.
+/// Makes the columns of a table's examples from its rows, one at a time. It
+/// holds at most `SAMPLE_CAP` numbers a column.
 pub struct Builder {
     cols: Vec<Learned>,
     rows: i64,
@@ -339,8 +339,8 @@ impl Learned {
     }
 }
 
-/// Go's `edges`: sorted numbers cut into ranges of about equal share; a
-/// value that fills more than one range keeps one edge.
+/// Sorted numbers cut into ranges of about equal share; a value that fills
+/// more than one range keeps one edge.
 fn edges(s: &[f64]) -> Vec<f64> {
     let mut out: Vec<f64> = Vec::new();
     if s.is_empty() {
@@ -362,10 +362,9 @@ fn quantile(s: &[f64], q: f64) -> f64 {
     s.get(i).copied().unwrap_or(0.0)
 }
 
-/// Go's `Compare`: weighs recent questions, each a cell by column name,
-/// against the examples' columns, and gives the columns that changed at
-/// least a little, the biggest change first. Nothing for fewer than
-/// `MIN_QUESTIONS` questions.
+/// Weighs recent questions, each a cell by column name, against the examples'
+/// columns, and gives the columns that changed at least a little, the biggest
+/// change first. Nothing for fewer than `MIN_QUESTIONS` questions.
 pub fn compare(base: &[Column], questions: &[HashMap<String, String>]) -> Vec<Change> {
     if questions.len() < MIN_QUESTIONS {
         return Vec::new();
@@ -426,10 +425,10 @@ struct Recent<'a> {
     unseen: HashMap<&'a str, usize>,
 }
 
-/// Go's `psi`: the population stability index of recent counts (out of
-/// n) against base shares (out of rows), less what sampling alone gives,
-/// and each bucket's part of it. Counts are smoothed, so an empty bucket
-/// on one side doesn't read as an endless change.
+/// The population stability index of recent counts (out of n) against base
+/// shares (out of rows), less what sampling alone gives, and each bucket's
+/// part of it. Counts are smoothed, so an empty bucket on one side doesn't
+/// read as an endless change.
 fn psi(base: &[f64], rows: f64, counts: &[f64], n: f64) -> (f64, Vec<f64>) {
     let k = base.len() as f64;
     let mut parts = vec![0.0; base.len()];
@@ -452,7 +451,7 @@ fn psi(base: &[f64], rows: f64, counts: &[f64], n: f64) -> (f64, Vec<f64>) {
     ((total - noise).max(0.0), parts)
 }
 
-/// Go's `summary`: what changed most in column c, in plain words.
+/// What changed most in column c, in plain words.
 fn summary(c: &Column, recent: &Recent, parts: &[f64]) -> String {
     let mut top = 0;
     for (i, p) in parts.iter().enumerate() {
@@ -539,8 +538,8 @@ fn upper(s: &str) -> String {
     out
 }
 
-/// Go's `num`: a number written short, with 3 significant digits, or
-/// whole with its thousands grouped from 1,000 on.
+/// A number written short, with 3 significant digits, or whole with its
+/// thousands grouped from 1,000 on.
 fn num(f: f64) -> String {
     let sign = if f < 0.0 { "-" } else { "" };
     if f.abs() >= 1000.0 {

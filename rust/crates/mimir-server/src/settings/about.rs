@@ -5,7 +5,6 @@
 // at the root of this repository.
 
 //! `GetAbout`: which version runs and what it is built on.
-//! internal/api/about.go.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;

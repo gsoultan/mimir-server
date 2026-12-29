@@ -96,7 +96,6 @@ fn object(current: &mut Option<Object>) -> &mut Object {
     })
 }
 
-/// Go's `strconv.ParseBool`.
 fn go_bool(s: &str) -> Option<bool> {
     match s {
         "1" | "t" | "T" | "TRUE" | "true" | "True" => Some(true),

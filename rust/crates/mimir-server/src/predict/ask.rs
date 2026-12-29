@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `Predict`: one question to one model, answered as internal/api's
-//! api.go answers it. A table model that is loaded answers without a
-//! word to the database, on the caller's core but for the model itself.
+//! `Predict`: one question to one model. A table model that is loaded answers
+//! without a word to the database, on the caller's core but for the model
+//! itself.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -32,8 +32,7 @@ use crate::models::service::{caller, invalid, precondition};
 use crate::quality::answers::{self, kept_fields};
 use crate::workers;
 
-/// What kinds answer that `Predict` leaves to other calls: Go's
-/// `arch.Transcript`, `Matches`, `Embeddings` and `Relevance`.
+/// What kinds answer that `Predict` leaves to other calls.
 pub(super) const TRANSCRIPT: &str = "transcript";
 pub(super) const MATCHES: &str = "matches";
 pub(super) const EMBEDDINGS: &str = "embeddings";
@@ -49,8 +48,7 @@ struct Media {
     sound: Vec<u8>,
 }
 
-/// What was asked, but for the numbers of one sent as numbers. Go's
-/// `question`.
+/// What was asked, but for the numbers of one sent as numbers.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Question {
     pub fields: HashMap<String, String>,
@@ -151,7 +149,7 @@ fn top_k(m: &Ready, asked: i32) -> Result<usize> {
     }
 }
 
-/// How many numbers a shape holds. Go's `size`.
+/// How many numbers a shape holds.
 pub(super) fn size(shape: &[usize]) -> usize {
     shape.iter().fold(1, |n, d| n.saturating_mul(*d))
 }
@@ -179,12 +177,10 @@ fn unavailable(msg: String) -> Error {
     Error::new(Code::UNAVAILABLE, msg)
 }
 
-/// Go's `lowMemory`.
 pub(super) fn low_memory() -> Error {
     unavailable("The server is low on memory right now and isn't loading more models. Models already loaded keep answering; try this one again in a minute.".to_owned())
 }
 
-/// Go's `tooBigError`.
 pub(super) fn too_big(e: &mimir_runtime::Error) -> Error {
     Error::new(
         rate_limited(),
@@ -237,7 +233,6 @@ pub(super) fn number(m: &Ready) -> bool {
 }
 
 impl Asks {
-    /// Go's `Predict`.
     pub(crate) async fn predict(
         self: &Rc<Self>,
         ctx: Ctx,
@@ -304,8 +299,7 @@ impl Asks {
         Ok(input)
     }
 
-    /// Go's `admit`: counts one more prediction of the caller, unless they
-    /// are over a limit.
+    /// Counts one more prediction of the caller, unless they are over a limit.
     pub(super) async fn admit(&self, ctx: &Ctx, db: &AsyncPgDb, p: &Principal) -> Result<()> {
         let done = self.meter.admit(db, p).await;
         done.map_err(|denied| denied.answer(ctx))
@@ -500,8 +494,8 @@ fn boxes(out: &[f32], labels: &[String]) -> Vec<pb::Box> {
         .collect()
 }
 
-/// What outlining a photo found: a label's number for each dot, and how
-/// much of the photo each covers. Go's `arch.Outlined`.
+/// What outlining a photo found: a label's number for each dot, and how much
+/// of the photo each covers.
 fn outline(out: &[f32], labels: &[String]) -> pb::Outline {
     let side = i32::try_from(SCENE_SIZE).unwrap_or(0);
     // Label numbers are small whole numbers, 0 for none.

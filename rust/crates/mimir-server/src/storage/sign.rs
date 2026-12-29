@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Signing a read of S3-compatible storage: AWS Signature Version 4 over a
-//! GET with no body (`sign` in internal/s3source).
+//! Signing a read of S3-compatible storage: AWS Signature Version 4 over a GET
+//! with no body.
 
 use std::fmt::Write;
 

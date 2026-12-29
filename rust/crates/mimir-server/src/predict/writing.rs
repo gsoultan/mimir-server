@@ -5,8 +5,7 @@
 // at the root of this repository.
 
 //! Language models write: `Generate`, `GenerateStream` and `Chat`, and
-//! [`Asks::write`] for whatever else has one write, as internal/api's
-//! generate.go has them.
+//! [`Asks::write`] for whatever else has one write.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -59,7 +58,7 @@ pub enum Start {
     Chat(Vec<Message>),
 }
 
-/// One request for a language model to write. Go's `Writing`.
+/// One request for a language model to write.
 #[derive(Clone, Debug)]
 pub struct Writing {
     pub start: Start,
@@ -82,9 +81,8 @@ pub struct Written {
     pub took: Duration,
 }
 
-/// A language model's files and their version: for a fine-tune, its
-/// adapter on its base model, both of which its version follows. Go's
-/// `languageFiles`.
+/// A language model's files and their version: for a fine-tune, its adapter on
+/// its base model, both of which its version follows.
 #[derive(Clone, Debug)]
 pub(super) struct Files {
     pub id: String,
@@ -121,7 +119,7 @@ impl Files {
     }
 }
 
-/// Checks a chat as Go's `checkChat` does.
+/// Checks a chat.
 pub(crate) fn check_chat(all: &[Message]) -> Result<()> {
     if all.last().is_none_or(|m| m.role != ROLE_USER) {
         return Err(invalid("A chat must end with a message from the user."));
@@ -152,7 +150,7 @@ pub(crate) fn check_chat(all: &[Message]) -> Result<()> {
     Ok(())
 }
 
-/// Checks a request as Go's `Write` does.
+/// Checks a request.
 fn check(w: &Writing) -> Result<()> {
     let nothing = || invalid("Write the start of a text for the model to continue.");
     match &w.start {
@@ -179,9 +177,8 @@ fn check(w: &Writing) -> Result<()> {
     Ok(())
 }
 
-/// A request's settings, those it leaves out from the model's defaults:
-/// the most tokens (0 for the default) and the temperature. Go's
-/// `withDefaults`.
+/// A request's settings, those it leaves out from the model's defaults: the
+/// most tokens (0 for the default) and the temperature.
 pub fn with_defaults(m: &tables::MlModel, max_tokens: i32, temperature: Option<f32>) -> (i32, f64) {
     let tokens = if max_tokens == 0 {
         m.max_tokens
@@ -326,7 +323,6 @@ impl Asks {
         })
     }
 
-    /// Go's `languageFiles`.
     pub(super) async fn files_of(&self, db: &AsyncPgDb, m: &tables::MlModel) -> Result<Files> {
         let data = self.engine().data();
         let own = Files::own(data, &m.id, &m.sha256);
@@ -381,7 +377,6 @@ impl Asks {
         chosen.await.ok()?.as_ref().clone()
     }
 
-    /// Go's `Generate`.
     pub(super) async fn generate(
         self: &Rc<Self>,
         ctx: Ctx,
@@ -402,7 +397,6 @@ impl Asks {
         })
     }
 
-    /// Go's `GenerateStream`.
     pub(super) fn generate_stream(
         self: &Rc<Self>,
         ctx: Ctx,
@@ -438,7 +432,6 @@ impl Asks {
         })
     }
 
-    /// Go's `Chat`.
     pub(super) fn chat(
         self: &Rc<Self>,
         ctx: Ctx,

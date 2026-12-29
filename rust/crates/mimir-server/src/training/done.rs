@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What happens once a run is over: the audit log, the webhooks, the new
-//! model where it answers, its scores on the benchmarks, and the alerts.
-//! Go's `TrainingDone`.
+//! What happens once a run is over: the audit log, the webhooks, the new model
+//! where it answers, its scores on the benchmarks, and the alerts.
 
 use mimir_store as tables;
 use mimir_training::jobs::JobStatus;
@@ -23,7 +22,6 @@ use crate::models::store;
 /// Who does what the queue did, in the audit log.
 const SERVER: &str = "server";
 
-/// Go's `JobStatus.String`.
 pub fn status_name(s: JobStatus) -> &'static str {
     match s {
         JobStatus::Queued => "queued",
@@ -34,7 +32,7 @@ pub fn status_name(s: JobStatus) -> &'static str {
     }
 }
 
-/// What a webhook hears of a run. Go's `jobEvent`.
+/// What a webhook hears of a run.
 pub fn job_event(j: &tables::TrainingJob, dataset: &str) -> Vec<(&'static str, Json)> {
     vec![
         ("id", Json::str(&j.id)),

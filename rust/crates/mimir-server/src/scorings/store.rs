@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Scorings through stormbreaker, as internal/store's scorings.go keeps
-//! them: a row each, with the rows kept from an upload and the latest
-//! results in `<data>/scorings/`.
+//! Scorings through stormbreaker: a row each, with the rows kept from an
+//! upload and the latest results in `<data>/scorings/`.
 
 use std::path::{Path, PathBuf};
 
@@ -26,12 +25,10 @@ pub struct Scoring {
     pub dsn: String,
 }
 
-/// Go's `ScoringDir`.
 pub fn dir(data: &str) -> PathBuf {
     Path::new(data).join("scorings")
 }
 
-/// Go's `ScoringInputPath`, `ScoringResultPath` and `ScoringTempPath`.
 pub fn input_path(data: &str, id: &str) -> PathBuf {
     dir(data).join(format!("{id}.in.csv"))
 }
@@ -44,8 +41,7 @@ pub fn temp_path(data: &str, id: &str) -> PathBuf {
     dir(data).join(format!("{id}.part"))
 }
 
-/// Go's `fromScoring`: the DSN is opened, and a scoring whose DSN can't be
-/// is an error.
+/// The DSN is opened, and a scoring whose DSN can't be is an error.
 pub(super) fn open(secrets: Option<&SecretBox>, row: tables::Scoring) -> Result<Scoring> {
     let context = format!("scorings.dsn:{}", row.id);
     let dsn = match secrets {
@@ -60,7 +56,7 @@ pub(super) fn open(secrets: Option<&SecretBox>, row: tables::Scoring) -> Result<
     Ok(Scoring { row, dsn })
 }
 
-/// One scoring. Go's `GetScoring`.
+/// One scoring.
 pub async fn get(db: &AsyncPgDb, secrets: Option<&SecretBox>, id: &str) -> Result<Option<Scoring>> {
     tables::Scoring::query()
         .filter(tables::Scoring::ID.eq(id.to_owned()))
@@ -71,8 +67,7 @@ pub async fn get(db: &AsyncPgDb, secrets: Option<&SecretBox>, id: &str) -> Resul
         .transpose()
 }
 
-/// A team's scorings, newest first, of one model when it is set. Go's
-/// `ListScorings`.
+/// A team's scorings, newest first, of one model when it is set.
 pub async fn list(
     db: &AsyncPgDb,
     secrets: Option<&SecretBox>,
@@ -94,8 +89,8 @@ pub async fn list(
         .collect()
 }
 
-/// Go's `SetScoringRepeat`: how often it runs again, the next run one
-/// interval from now; 0 stops it. Whether the scoring was there.
+/// How often it runs again, the next run one interval from now; 0 stops it.
+/// Whether the scoring was there.
 pub async fn set_repeat(db: &AsyncPgDb, id: &str, seconds: i64) -> Result<bool> {
     let next = (seconds > 0).then(|| now() + chrono::Duration::seconds(seconds));
     let n = tables::Scoring::query()
@@ -112,8 +107,7 @@ pub async fn set_repeat(db: &AsyncPgDb, id: &str, seconds: i64) -> Result<bool> 
     Ok(n > 0)
 }
 
-/// Go's `DeleteScoring`: the row and its files; a running one can't go.
-/// Whether it went.
+/// The row and its files; a running one can't go. Whether it went.
 pub async fn delete(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool> {
     let n = tables::Scoring::query()
         .filter(tables::Scoring::ID.eq(id.to_owned()))

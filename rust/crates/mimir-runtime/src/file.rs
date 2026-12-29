@@ -37,8 +37,8 @@ pub const LABELS_KEY: &str = "mimir.labels";
 const IDLE_SESSIONS: usize = 4;
 
 /// Loads weights, a Mimir Model file of the parameters, into a model of
-/// architecture a shaped by spec (Go's `Build`). Fails with
-/// [`Error::BadWeights`] when the file does not match.
+/// architecture a shaped by spec. Fails with [`Error::BadWeights`] when the
+/// file does not match.
 pub fn build(a: &Architecture, spec: &Spec, weights: &[u8]) -> Result<Arc<dyn Module>> {
     if let Err(e) = mim::File::parse(weights) {
         return bad_weights(format_args!("not a Mimir Model file: {e}"));
@@ -59,8 +59,7 @@ impl Rows for Built {
     }
 }
 
-/// A loaded Mimir Model (.mim) file that runs as a model of one input
-/// (Go's `File`).
+/// A loaded Mimir Model (.mim) file that runs as a model of one input.
 ///
 /// It runs on ferrostat, several questions at once in sessions of their
 /// own; a file that needs an operation ferrostat lacks runs on the mim

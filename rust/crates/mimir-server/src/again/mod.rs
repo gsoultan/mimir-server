@@ -8,7 +8,7 @@
 //! database or storage, or from its answers that people checked. Go's
 //! `RenewExamples`, `TeachAgain` and `TeachCheckedAnswers`, the path
 //! /api/models/{id}/examples that apps send a file to, and what an alert
-//! starts on its own (Go's `retrainOnAlert`).
+//! starts on its own.
 //!
 //! Each puts a run in the queue that goes on from the model. They need the
 //! queue in this process, so they are served only where it runs.
@@ -120,7 +120,7 @@ fn next_pass(
     }
 }
 
-/// The name of a model's own copy of its examples: Go's `copyName`.
+/// The name of a model's own copy of its examples.
 fn copy_name(model: &str) -> String {
     const REST: &str = " examples";
     let mut end = model.len().min(MAX_NAME - REST.len());

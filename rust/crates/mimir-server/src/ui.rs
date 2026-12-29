@@ -179,9 +179,9 @@ fn text(status: StatusCode, body: &'static str) -> Response {
         .header("x-content-type-options", "nosniff")
 }
 
-/// The file a URL path names, relative to the app's root: percent-decoded
-/// and with `.` and `..` resolved as Go's `path.Clean` does, so it cannot
-/// leave the root. `None` for a path no file can have.
+/// The file a URL path names, relative to the app's root: percent-decoded and
+/// with `.` and `..` resolved, so it cannot leave the root. `None` for a path
+/// no file can have.
 fn clean(path: &str) -> Option<String> {
     let decoded = percent_decode(path)?;
     let mut parts: Vec<&str> = Vec::new();
@@ -266,6 +266,7 @@ fn accepts(header: &str, token: &str) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

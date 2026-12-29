@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! Recommend: which items each person will want, from who picked what, by
-//! matrix factorization (the recommender of Go's internal/arch/cells.go).
+//! matrix factorization.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

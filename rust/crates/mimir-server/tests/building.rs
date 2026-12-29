@@ -5,8 +5,7 @@
 // at the root of this repository.
 
 //! Solutions built, run in the background and asked by apps, against a real
-//! database and a model the Go server taught: internal/server's
-//! solutions_test.go and its neighbours. Needs MIMIR_TEST_DATABASE_URL;
+//! database and a model the Go server taught. Needs MIMIR_TEST_DATABASE_URL;
 //! without it each test passes untried.
 #![allow(clippy::unwrap_used, clippy::panic)]
 

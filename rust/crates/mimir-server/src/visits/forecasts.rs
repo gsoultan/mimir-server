@@ -4,11 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Order forecasts and models from a history made, given newer files, told
-//! how far back to learn from, and deleted with their models: the calls of
-//! internal/api's visitforecasts.go and historymodels.go that write them.
-//! One of a database this server doesn't read goes to the Go server, as
-//! does teaching where this server has no queue for its runs.
+//! Order forecasts and models from a history made, given newer files, told how
+//! far back to learn from, and deleted with their models. One of a database
+//! this server doesn't read goes to the Go server, as does teaching where this
+//! server has no queue for its runs.
 
 use crate::log;
 use std::rc::Rc;
@@ -45,8 +44,7 @@ use crate::text::go_quote;
 /// The longest time between two teachings.
 const MAX_REPEAT: i64 = 90 * 24 * 3600;
 
-/// A table in plain form, on another thread when it is big. Go's
-/// `tidyCSV`.
+/// A table in plain form, on another thread when it is big.
 async fn tidied(b: Vec<u8>) -> Vec<u8> {
     if b.is_empty() {
         return b;
@@ -62,9 +60,8 @@ fn fits(tables: &[&Vec<u8>]) -> Result<()> {
     Ok(())
 }
 
-/// How often something is taught again: not at all, or every hour at
-/// most. `what` it learns from, when that is uploaded, doesn't change. Go's
-/// `checkRepeat`.
+/// How often something is taught again: not at all, or every hour at most.
+/// `what` it learns from, when that is uploaded, doesn't change.
 pub(super) fn check_repeat(seconds: i64, upload: bool, what: &str) -> Result<()> {
     if seconds == 0 {
         return Ok(());
@@ -168,8 +165,7 @@ async fn find(h: History) -> (History, Findings) {
 }
 
 impl Visits {
-    /// Go's `CreateVisitForecast`: a forecast, or one model, from orders;
-    /// or a model from a history.
+    /// A forecast, or one model, from orders; or a model from a history.
     pub(super) async fn create_visit_forecast(
         &self,
         ctx: Ctx,
@@ -367,8 +363,7 @@ impl Visits {
         forecast_store::create(db, &self.data, fc, uploads).await
     }
 
-    /// Go's `createHistoryModel`: a model from a history, as a spec reads
-    /// it.
+    /// A model from a history, as a spec reads it.
     async fn create_history_model(
         &self,
         p: &Principal,
@@ -431,8 +426,8 @@ impl Visits {
         }
     }
 
-    /// Go's `SetVisitForecastHistory`: how many months back a forecast
-    /// learns from, with what its rows show over them.
+    /// How many months back a forecast learns from, with what its rows show
+    /// over them.
     pub(super) async fn set_visit_forecast_history(
         &self,
         ctx: Ctx,
@@ -466,8 +461,8 @@ impl Visits {
         })
     }
 
-    /// Go's `RenewVisitForecast`: newer files for an uploaded forecast, or
-    /// a new promo or days-off list for any.
+    /// Newer files for an uploaded forecast, or a new promo or days-off list
+    /// for any.
     pub(super) async fn renew_visit_forecast(
         &self,
         ctx: Ctx,
@@ -509,8 +504,8 @@ impl Visits {
     }
 
     /// Keeps a forecast's newer files and reads its history with them. The
-    /// lists are kept first, as Go does: whatever is then passed to the Go
-    /// server keeps the same ones again.
+    /// lists are kept first: whatever is then passed to the Go server keeps
+    /// the same ones again.
     async fn renewed(&self, fc: &Forecast, given: Given) -> Result<History> {
         let id = &fc.id;
         let lists_only = given.orders.is_empty() && given.visits.is_empty();
@@ -551,10 +546,9 @@ impl Visits {
         Ok(h)
     }
 
-    /// Go's `DeleteVisitForecast`: with its models, which answer only
-    /// through it; left behind they would still be offered by name. Where
-    /// models are kept loaded elsewhere, one that has any goes to the Go
-    /// server.
+    /// With its models, which answer only through it; left behind they would
+    /// still be offered by name. Where models are kept loaded elsewhere, one
+    /// that has any goes to the Go server.
     pub(super) async fn delete_visit_forecast(
         &self,
         ctx: Ctx,
@@ -584,9 +578,8 @@ impl Visits {
         Ok(pb::DeleteVisitForecastResponse::default())
     }
 
-    /// Go's `dropForecastModel`: deletes a model a deleted forecast
-    /// taught. One already gone, or still the base of a fine-tune, stays
-    /// as it is.
+    /// Deletes a model a deleted forecast taught. One already gone, or still
+    /// the base of a fine-tune, stays as it is.
     async fn drop_forecast_model(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<()> {
         let Some(m) = store::model(db, id).await? else {
             return Ok(());

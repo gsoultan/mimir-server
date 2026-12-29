@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! One run taught by several workers together (Go's group.go and
-//! grouplearn.go): what they send each other, and which runs are worth
-//! splitting.
+//! One run taught by several workers together: what they send each other, and
+//! which runs are worth splitting.
 
 use std::sync::{Mutex, PoisonError};
 

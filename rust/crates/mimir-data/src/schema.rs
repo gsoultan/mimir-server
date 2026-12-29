@@ -4,10 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A table's columns and the numbers a row becomes: Go's
-//! `internal/schema` (schema.go, date.go and the names of photo.go and
-//! sound.go). Columns are found from their cells as the Go server finds
-//! them, so a dataset described here reads the same there.
+//! A table's columns and the numbers a row becomes. Columns are found from
+//! their cells, so a dataset described here reads the same there.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -27,7 +25,6 @@ pub const DATE: &str = "date";
 pub const ID: &str = "id";
 pub const KEY: &str = "key";
 
-/// Go's `Kind.Valid`.
 pub fn valid_kind(k: &str) -> bool {
     matches!(k, NUMBER | CATEGORY | YES_NO | TEXT | PHOTO | DATE | ID)
 }
@@ -41,10 +38,9 @@ pub const MAX_WORDS: usize = 500;
 pub const DATE_WIDTH: usize = 4;
 pub const PHOTO_SIZE: i64 = 48;
 pub const PHOTO_PIXELS: i64 = 3 * PHOTO_SIZE * PHOTO_SIZE;
-/// Go's `IsEmpty`.
 pub const IS_EMPTY: &str = " is empty";
 
-/// One input column and how it becomes numbers: Go's `schema.Column`.
+/// One input column and how it becomes numbers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Column {
     pub name: String,
@@ -64,7 +60,7 @@ fn jstr(v: &Value, k: &str) -> String {
 }
 
 impl Column {
-    /// A column as JSON keeps it (Go's `fromDoc[schema.Column]`).
+    /// A column as JSON keeps it.
     pub fn from_json(v: &Value) -> Column {
         Column {
             name: jstr(v, "name"),
@@ -92,7 +88,7 @@ impl Column {
         }
     }
 
-    /// The column as Go writes it, its empty fields left out.
+    /// The column, its empty fields left out.
     pub fn to_json(&self) -> Value {
         let mut m = Map::new();
         m.insert("name".into(), json!(self.name));
@@ -128,7 +124,6 @@ impl Column {
         }
     }
 
-    /// Go's `Width`.
     pub fn width(&self) -> usize {
         match self.kind.as_str() {
             CATEGORY => self.values.len(),
@@ -140,7 +135,7 @@ impl Column {
         }
     }
 
-    /// Go's `Features`: the names of the numbers the column becomes.
+    /// The names of the numbers the column becomes.
     pub fn features(&self) -> Vec<String> {
         let n = &self.name;
         match self.kind.as_str() {
@@ -158,7 +153,7 @@ impl Column {
         }
     }
 
-    /// Go's `Plain`: a cell as the examples hold it.
+    /// A cell as the examples hold it.
     pub fn plain(&self, v: &str) -> String {
         if self.reads.is_empty() {
             return v.to_owned();
@@ -190,7 +185,6 @@ impl Column {
     }
 }
 
-/// Go's `textDimsFor`.
 fn text_dims_for(n: usize) -> usize {
     let mut d = WIDE_TEXT;
     while n > 0 && d > TEXT_DIMS && d * n > TEXT_BUDGET {
@@ -204,12 +198,11 @@ pub fn features(cols: &[Column]) -> Vec<String> {
     cols.iter().flat_map(Column::features).collect()
 }
 
-/// Go's `PhotoColumn`.
 pub fn photo_column(cols: &[Column]) -> Option<usize> {
     cols.iter().position(|c| c.kind == PHOTO)
 }
 
-/// Go's `strings.ToLower`: each character's simple lower case.
+/// Each character's simple lower case.
 pub fn go_lower(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
@@ -217,7 +210,6 @@ pub fn go_lower(s: &str) -> String {
     s.chars().map(lower_char).collect()
 }
 
-/// Go's `unicode.ToLower`.
 pub fn lower_char(c: char) -> char {
     if c == '\u{130}' {
         return 'i';
@@ -243,7 +235,6 @@ fn in_table(t: &[(u32, u32)], c: char) -> bool {
     .is_ok()
 }
 
-/// Go's `unicode.IsLetter || unicode.IsDigit`.
 pub fn word_char(c: char) -> bool {
     if c.is_ascii() {
         return c.is_ascii_alphanumeric();
@@ -251,7 +242,6 @@ pub fn word_char(c: char) -> bool {
     in_table(unicode::LETTERS, c) || in_table(unicode::DIGITS, c)
 }
 
-/// Go's `CountWords`.
 pub fn count_words(s: &str) -> usize {
     let (mut n, mut inside) = (0, false);
     for c in s.chars() {
@@ -267,7 +257,6 @@ pub fn count_words(s: &str) -> usize {
     n
 }
 
-/// Go's `Words`.
 pub fn words(s: &str) -> Vec<String> {
     go_lower(s)
         .split(|c: char| !word_char(c))
@@ -335,12 +324,11 @@ fn underscore_ok(v: &str) -> bool {
     saw != b'_'
 }
 
-/// Go's `schema.ParseNumber`.
 pub fn parse_number(v: &str) -> Option<f64> {
     plain::parse_number(v)
 }
 
-/// Go's `parseYesNo`: yes and no words as 1 or 0.
+/// Yes and no words as 1 or 0.
 fn parse_yes_no(v: &str) -> (f32, bool) {
     match plain::yes_no(v) {
         Some(true) => (1.0, true),
@@ -349,7 +337,6 @@ fn parse_yes_no(v: &str) -> (f32, bool) {
     }
 }
 
-/// Go's `IsPhotoName`.
 pub fn is_photo_name(name: &str) -> bool {
     matches!(
         go_lower(ext(name)).as_str(),
@@ -357,12 +344,10 @@ pub fn is_photo_name(name: &str) -> bool {
     )
 }
 
-/// Go's `IsSoundName`.
 pub fn is_sound_name(name: &str) -> bool {
     ext(name).eq_ignore_ascii_case(".wav")
 }
 
-/// Go's `path.Ext`.
 pub fn ext(p: &str) -> &str {
     for (i, b) in p.bytes().enumerate().rev() {
         if b == b'/' {
@@ -382,7 +367,7 @@ static ID_NAME: LazyLock<Option<regex::Regex>> = LazyLock::new(|| {
     .ok()
 });
 
-/// Go's `IDName`: a column named like an id.
+/// A column named like an id.
 pub fn id_name(name: &str) -> bool {
     let n = name.trim();
     if ID_NAME.as_ref().is_some_and(|r| r.is_match(n)) {
@@ -392,7 +377,6 @@ pub fn id_name(name: &str) -> bool {
     b.len() > 2 && (n.ends_with("Id") || n.ends_with("ID")) && b[b.len() - 3].is_ascii_lowercase()
 }
 
-/// Go's `IsUUID`.
 pub fn is_uuid(v: &str) -> bool {
     let v = v.strip_prefix('{').unwrap_or(v);
     let v = v.strip_suffix('}').unwrap_or(v);
@@ -410,7 +394,7 @@ pub fn is_uuid(v: &str) -> bool {
     }
 }
 
-/// Go's `isCode`: one word with a digit and a letter, like INV-000123.
+/// One word with a digit and a letter, like INV-000123.
 fn is_code(v: &str) -> bool {
     if v.len() > 64 {
         return false;
@@ -518,8 +502,7 @@ impl Detected {
     }
 }
 
-/// Go's `schema.Detector`: a table's columns found from its cells, read
-/// one at a time.
+/// A table's columns found from its cells, read one at a time.
 pub struct Detector {
     names: Vec<String>,
     cols: Vec<Detected>,
@@ -550,7 +533,7 @@ impl Detector {
         }
     }
 
-    /// Go's `Add`: cell v of column j.
+    /// Cell v of column j.
     pub fn add(&mut self, j: usize, v: &str) {
         let Some(c) = self.cols.get_mut(j) else {
             return;
@@ -629,8 +612,8 @@ impl Detector {
         }
     }
 
-    /// Go's `Columns`. replay adds every cell again, for a category column
-    /// with too many values to count the first time.
+    /// Replay adds every cell again, for a category column with too many
+    /// values to count the first time.
     pub fn columns(&self, replay: impl FnOnce(&mut dyn FnMut(usize, &str))) -> Vec<Column> {
         let mut cols = Vec::with_capacity(self.names.len());
         let mut recount = Vec::new();
@@ -686,7 +669,7 @@ impl Detector {
     }
 }
 
-/// Go's `topValues`: the most common values, most common first.
+/// The most common values, most common first.
 fn top_values(count: &HashMap<String, usize>) -> Vec<String> {
     let mut vals: Vec<(&String, usize)> = count.iter().map(|(k, &n)| (k, n)).collect();
     vals.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
@@ -696,9 +679,8 @@ fn top_values(count: &HashMap<String, usize>) -> Vec<String> {
         .collect()
 }
 
-/// Go's `EncodeRow`: the numbers of one row, appended to dst. miss is
-/// called with each filled cell of a number column that holds no
-/// number.
+/// The numbers of one row, appended to dst. miss is called with each filled
+/// cell of a number column that holds no number.
 pub fn encode_row(
     dst: &mut Vec<f32>,
     cols: &[Column],
@@ -762,8 +744,8 @@ pub fn encode_row(
     }
 }
 
-/// Go's `encodeText`: each word's 32-bit FNV-1a hash picks a slot, the
-/// counts scaled to length 1; only the first MAX_WORDS words count.
+/// Each word's 32-bit FNV-1a hash picks a slot, the counts scaled to length 1;
+/// only the first MAX_WORDS words count.
 fn encode_text(dst: &mut Vec<f32>, s: &str, dims: usize) {
     const OFFSET: u32 = 2_166_136_261;
     const PRIME: u32 = 16_777_619;

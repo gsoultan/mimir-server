@@ -105,7 +105,7 @@ fn name_fits(n: &str) -> bool {
 
 impl ToolUse {
     /// Checks a request's tools and `tool_choice`: `None` when the model is
-    /// offered no tools, as for "none". Go's `readTools`.
+    /// offered no tools, as for "none".
     pub fn of(
         tools: Vec<Tool>,
         choice: Option<&RawValue>,

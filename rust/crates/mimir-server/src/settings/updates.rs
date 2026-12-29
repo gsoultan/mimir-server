@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The update calls of `SettingsService` and automatic updates:
-//! internal/api/updates.go. They are served by a server that stands alone;
-//! in front of a Go server that one updates itself.
+//! The update calls of `SettingsService` and automatic updates. They are
+//! served by a server that stands alone; in front of a Go server that one
+//! updates itself.
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};

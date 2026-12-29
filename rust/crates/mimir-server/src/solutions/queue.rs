@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Solutions kept and changed, and the queue of their runs, as
-//! internal/store's solutions.go keeps it: a run's status says whether it
-//! waits, runs or ended.
+//! Solutions kept and changed, and the queue of their runs: a run's status
+//! says whether it waits, runs or ended.
 
 use crate::log;
 use chrono::{DateTime, Utc};
@@ -29,14 +28,13 @@ use crate::scorings::models::{JOB_CANCELLED, JOB_FAILED, JOB_QUEUED, JOB_RUNNING
 use tables::Solution as Kept;
 use tables::SolutionRun as Row;
 
-/// Go's `RunSaved` and `RunUpload`: where a run's rows come from.
+/// Where a run's rows come from.
 pub const SAVED: &str = "saved";
 pub const UPLOAD: &str = "upload";
 
-/// How many runs a solution keeps; older ones go with their files. Go's
-/// `solutionRunsKept`.
+/// How many runs a solution keeps; older ones go with their files.
 const RUNS_KEPT: u64 = 20;
-/// How many runs of one solution may wait at once. Go's `maxQueuedRuns`.
+/// How many runs of one solution may wait at once.
 const MOST_WAITING: i64 = 10;
 /// How many solutions are looked at together for a schedule.
 const SCHEDULED_PAGE: u64 = 500;
@@ -98,8 +96,7 @@ fn waiting(id: &str, solution: &str, source: &str, by: &str) -> Row {
     }
 }
 
-/// Keeps a new solution, whose files are written, and queues its first
-/// run. Go's `CreateSolution`.
+/// Keeps a new solution, whose files are written, and queues its first run.
 pub async fn create(db: &AsyncPgDb, mut sol: Kept, by: &str) -> Result<(Kept, Row)> {
     let failed = broke("insert solution");
     let tx = db.begin().await.map_err(failed)?;
@@ -137,14 +134,12 @@ where
     }
     runs.count_async(tx)
         .await
-        .map(|n| i64::try_from(n).unwrap_or(i64::MAX))
         .map_err(broke("count solution runs"))
 }
 
 /// Changes a solution's name, what each row is and its steps, and, with
-/// `new_rows`, where its rows come from; an upload's rows are in `upload`.
-/// It queues a run with them. While one runs it can't change. Go's
-/// `UpdateSolution`.
+/// `new_rows`, where its rows come from; an upload's rows are in `upload`. It
+/// queues a run with them. While one runs it can't change.
 pub async fn update(
     db: &AsyncPgDb,
     data: &str,
@@ -213,8 +208,7 @@ pub async fn update(
     }
 }
 
-/// Queues a run of a solution: over its saved rows, or over `upload`
-/// alone. Go's `StartSolutionRun`.
+/// Queues a run of a solution: over its saved rows, or over `upload` alone.
 pub async fn start(
     db: &AsyncPgDb,
     data: &str,
@@ -256,9 +250,9 @@ pub async fn start(
     done.map(|()| run)
 }
 
-/// Takes the oldest waiting run and marks it running, from no rows done;
-/// none when nothing waits. Two servers take two different ones, and
-/// neither waits for the other. Go's `ClaimSolutionRun`.
+/// Takes the oldest waiting run and marks it running, from no rows done; none
+/// when nothing waits. Two servers take two different ones, and neither waits
+/// for the other.
 pub async fn claim(db: &AsyncPgDb) -> Result<Option<Row>> {
     let failed = broke("claim solution run");
     let tx = db.begin().await.map_err(failed)?;
@@ -300,8 +294,7 @@ pub async fn claim(db: &AsyncPgDb) -> Result<Option<Row>> {
     Ok(Some(row))
 }
 
-/// Records how far a running run is. One that is gone is left. Go's
-/// `SolutionRunProgress`.
+/// Records how far a running run is. One that is gone is left.
 pub async fn progress(db: &AsyncPgDb, id: &str, rows: i64, done: i64, failed: i64) -> Result<()> {
     Row::query()
         .filter(Row::ID.eq(id.to_owned()))
@@ -329,7 +322,7 @@ pub async fn still_running(db: &AsyncPgDb, id: &str) -> Result<bool> {
         .map_err(broke("solution run status"))
 }
 
-/// What a finished run made. Go's `SolutionResults`.
+/// What a finished run made.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Results {
     pub rows: i64,
@@ -342,9 +335,9 @@ pub struct Results {
     pub notes: Option<Value>,
 }
 
-/// Ends a running run, with its results or why it failed. False when it
-/// was cancelled meanwhile, and stays so. Runs past the newest 20 go, with
-/// their files. Go's `FinishSolutionRun`.
+/// Ends a running run, with its results or why it failed. False when it was
+/// cancelled meanwhile, and stays so. Runs past the newest 20 go, with their
+/// files.
 pub async fn finish(
     db: &AsyncPgDb,
     data: &str,
@@ -394,8 +387,8 @@ pub async fn finish(
     Ok(true)
 }
 
-/// Removes a solution's ended runs past the newest [`RUNS_KEPT`], with
-/// their files. Go's `pruneSolutionRuns`.
+/// Removes a solution's ended runs past the newest [`RUNS_KEPT`], with their
+/// files.
 async fn prune(db: &AsyncPgDb, data: &str, solution: &str) -> Result<()> {
     let failed = broke("prune solution runs");
     let old = Row::query()
@@ -427,7 +420,6 @@ async fn prune(db: &AsyncPgDb, data: &str, solution: &str) -> Result<()> {
 }
 
 /// Stops a solution's waiting and running runs and says which it stopped.
-/// Go's `CancelSolutionRuns`.
 pub async fn cancel(db: &AsyncPgDb, solution: &str) -> Result<Vec<String>> {
     let failed = broke("cancel solution runs");
     let going = || {
@@ -454,9 +446,8 @@ pub async fn cancel(db: &AsyncPgDb, solution: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-/// Queues again the runs a server that stopped left running; they start
-/// over. The switch calls this before it starts the runner. Go's
-/// `ResetRunningSolutionRuns`.
+/// Queues again the runs a server that stopped left running; they start over.
+/// The switch calls this before it starts the runner.
 pub async fn reset(db: &AsyncPgDb) -> Result<u64> {
     Row::query()
         .filter(Row::STATUS.eq(JOB_RUNNING))
@@ -474,8 +465,8 @@ pub struct Scheduled {
     pub schedule: Value,
 }
 
-/// The solutions of any team whose steps say to run again on their own,
-/// or, with `team`, that team's. Go's `ScheduledSolutions`.
+/// The solutions of any team whose steps say to run again on their own, or,
+/// with `team`, that team's.
 pub async fn scheduled(db: &AsyncPgDb, team: Option<&str>) -> Result<Vec<Scheduled>> {
     let mut out = Vec::new();
     let mut last = String::new();

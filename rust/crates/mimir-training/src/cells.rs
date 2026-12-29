@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Teaching the kinds that read a table's cells themselves, such as
-//! forecasts, groups and suggestions (the second half of Go's learn.go).
+//! Teaching the kinds that read a table's cells themselves, such as forecasts,
+//! groups and suggestions.
 
 use std::time::Instant;
 

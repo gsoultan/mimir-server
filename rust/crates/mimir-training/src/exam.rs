@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The test questions people saved for a model of a table: how many of
-//! them a version gets right decides whether one that kept learning may go
-//! live (Go's internal/exam).
+//! The test questions people saved for a model of a table: how many of them a
+//! version gets right decides whether one that kept learning may go live.
 
 use std::collections::HashMap;
 
@@ -48,7 +47,7 @@ impl Cutoff {
     }
 }
 
-/// A question whose answer is known (Go's `store.TestQuestion`).
+/// A question whose answer is known.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Question {
     pub id: String,

@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Text topics: what a table's texts are about (Go's
-//! internal/arch/topics.go).
+//! Text topics: what a table's texts are about.
 //!
 //! It finds a few topics, each named by its commonest words, by
 //! non-negative matrix factorization of the texts' TF-IDF. A new text gets

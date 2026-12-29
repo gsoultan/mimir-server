@@ -185,9 +185,8 @@ impl Start {
     }
 }
 
-/// Says what a customers table lacks for a plan. `forecasted` says a
-/// forecast ranks them, which fills in its model's columns. Go's
-/// `checkCustomerHeader`.
+/// Says what a customers table lacks for a plan. `forecasted` says a forecast
+/// ranks them, which fills in its model's columns.
 pub fn check_header(
     header: &[String],
     model: Option<&Ranker>,
@@ -692,7 +691,7 @@ impl LeftOut {
     }
 }
 
-/// Writes ids for a message: "A", "B" and "C". Go's `quoteList`.
+/// Writes ids for a message: "A", "B" and "C".
 fn quote_list<S: AsRef<str>>(ids: &[S]) -> String {
     let quoted: Vec<String> = ids
         .iter()
@@ -710,7 +709,6 @@ fn quote_list<S: AsRef<str>>(ids: &[S]) -> String {
 
 /// Works out what to offer every customer of a forecast's plan: what they
 /// don't buy yet that the customers the settings compare them with do.
-/// Go's `offerAll`.
 fn offer_all(
     h: &History,
     start: &Start,
@@ -745,8 +743,8 @@ fn offer_all(
 }
 
 /// Applies the customers' own columns to a forecast plan: their own
-/// order_value in place of the forecast's amount, and their priority
-/// against the average priority as a weight. Go's `ownColumns`.
+/// order_value in place of the forecast's amount, and their priority against
+/// the average priority as a weight.
 fn own_columns(list: &mut [Customer]) {
     let (mut sum, mut n) = (0.0, 0usize);
     for c in list.iter().filter(|c| c.weight != 1.0) {
@@ -768,7 +766,6 @@ fn own_columns(list: &mut [Customer]) {
     }
 }
 
-/// Go's `cmp.Or(boost, 1)`.
 pub(super) fn or_one(boost: f64) -> f64 {
     if boost == 0.0 {
         1.0

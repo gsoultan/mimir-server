@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Unusual days: how unusual a value measured over time is on its day
-//! (Go's internal/arch/unusual.go).
+//! Unusual days: how unusual a value measured over time is on its day.
 //!
 //! It learns how the value usually goes, by series, and says how far one
 //! is from the usual value of a day, in the series' usual spread. The day
@@ -232,7 +231,7 @@ const PIECES: [(&str, Tok); 10] = [
     ("2", Tok::Day),
 ];
 
-/// Reads a layout as Go writes it.
+/// Reads a layout.
 fn pieces(layout: &'static str) -> Vec<Tok> {
     let mut out = Vec::new();
     let mut rest = layout;

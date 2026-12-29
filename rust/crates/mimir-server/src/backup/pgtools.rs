@@ -5,9 +5,9 @@
 // at the root of this repository.
 
 //! PostgreSQL's own client programs, which make and load the dumps of a
-//! backup: internal/store/backup.go. They run from PATH, without a shell;
-//! the password reaches them through PGPASSWORD rather than the command
-//! line, where other users of the machine could read it.
+//! backup. They run from PATH, without a shell; the password reaches them
+//! through PGPASSWORD rather than the command line, where other users of the
+//! machine could read it.
 
 use std::io::Read as _;
 use std::path::Path;
@@ -139,8 +139,8 @@ fn run(bin: &Path, url: &str, args: &[&str], stopped: impl Fn() -> bool) -> Resu
 }
 
 /// The server's database URL as pg_dump takes it, and its password apart:
-/// without the settings only a pool understands. A string that isn't a URL
-/// is passed as it is. Go's `libpqURL`.
+/// without the settings only a pool understands. A string that isn't a URL is
+/// passed as it is.
 fn libpq_url(raw: &str) -> Result<(String, String), String> {
     if !raw.starts_with("postgres://") && !raw.starts_with("postgresql://") {
         return Ok((raw.to_owned(), String::new()));
@@ -182,7 +182,6 @@ fn libpq_url(raw: &str) -> Result<(String, String), String> {
 mod tests {
     use super::*;
 
-    /// internal/store's `TestLibpqURL`.
     #[test]
     fn passwords_and_pool_settings_come_out() {
         let split = |raw: &str| libpq_url(raw).unwrap();

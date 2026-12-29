@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How this console trains, which the owner sets under Settings and every
-//! core reads: Go's `Training` in internal/api's settings.go.
+//! How this console trains, which the owner sets under Settings and every core
+//! reads.
 
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -20,8 +20,7 @@ use crate::settings::store;
 /// The setting's key.
 const KEY: &str = "training";
 
-/// The most workers one run may train on together: Go's
-/// `MaxGroupWorkers`.
+/// The most workers one run may train on together.
 pub const MAX_GROUP_WORKERS: usize = 16;
 
 /// The setting, as it is stored.

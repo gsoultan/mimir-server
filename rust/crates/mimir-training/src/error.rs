@@ -12,20 +12,19 @@ use std::fmt;
 /// An error of this crate.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
-    /// What was uploaded can't be learned from. The message is for the
-    /// person who uploaded it (Go's `ErrBadTable`).
+    /// What was uploaded can't be learned from. The message is for the person
+    /// who uploaded it.
     Table(String),
-    /// The kind of model with this title can't be studied (Go's
-    /// `ErrNoStudy`).
+    /// The kind of model with this title can't be studied.
     NoStudy(String),
     /// Whoever watches the run stopped it.
     Stopped,
     /// The run took longer than it was given.
     TimedOut,
-    /// A person stopped the job (Go's `ErrCancelled`).
+    /// A person stopped the job.
     Cancelled,
-    /// The run was stopped, here or on a worker, to keep the process
-    /// within its memory (Go's `ErrLowMemory`). It can run again later.
+    /// The run was stopped, here or on a worker, to keep the process within
+    /// its memory. It can run again later.
     LowMemory(String),
     /// The run could only be taught here, where memory is short now.
     HeldBack,
@@ -35,8 +34,7 @@ pub enum Error {
     WorkerLost(String),
     /// Too few of the workers a run is split between are free.
     WaitForWorkers,
-    /// A job, model, dataset or file that is gone (Go's
-    /// `store.ErrNotFound`).
+    /// A job, model, dataset or file that is gone.
     NotFound,
     /// The run broke in a way it never should.
     Broke(String),
@@ -69,7 +67,7 @@ impl Error {
 }
 
 impl fmt::Display for Error {
-    /// Writes the error as the Go server does.
+    /// Writes the error.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let with = |f: &mut fmt::Formatter<'_>, what: &str, more: &str| {
             if more.is_empty() {

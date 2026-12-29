@@ -484,7 +484,6 @@ impl Toolbox {
             collection_id: self.collection(p, &asked.collection).await?.id,
             query: asked.query,
             limit: asked.limit,
-            ..pb::SearchRequest::default()
         };
         let found = self.library.search(ctx.clone(), req).await?;
         let passage = |p: pb::Passage| Passage {
@@ -544,6 +543,7 @@ fn missing(what: &str, asked: &str) -> Why {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

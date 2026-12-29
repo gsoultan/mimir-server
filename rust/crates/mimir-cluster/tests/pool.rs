@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The pool against workers the tests speak for: who gets which work, and
-//! what happens when one goes quiet, drops off or is deleted. After
-//! internal/cluster/pool_test.go and group_test.go.
+//! The pool against workers the tests speak for: who gets which work, and what
+//! happens when one goes quiet, drops off or is deleted.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

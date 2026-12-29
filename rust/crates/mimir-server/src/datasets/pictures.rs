@@ -21,7 +21,6 @@ use super::table::{Profile, Table};
 use crate::gomath;
 use crate::gorand::{Pcg, Rand};
 
-/// Go's `MinPictureRows`.
 pub const MIN_PICTURE_ROWS: usize = 20;
 const PICTURE_ROWS: usize = 5000;
 const MAP_POINTS: usize = 400;
@@ -560,8 +559,8 @@ fn go_int(f: f64) -> i64 {
     }
 }
 
-/// Go's `steps`: numbers cut into at most k steps of about as many rows
-/// each, equal numbers in one step.
+/// Numbers cut into at most k steps of about as many rows each, equal numbers
+/// in one step.
 fn steps(v: &[f64], k: usize) -> Vec<usize> {
     let mut s = v.to_vec();
     gosort::sort_by(&mut s, go_less);
@@ -595,7 +594,7 @@ fn fk(f: f64) -> u64 {
     }
 }
 
-/// Go's `codes`: the different values numbered from 0.
+/// The different values numbered from 0.
 fn codes(v: &[f64]) -> Vec<usize> {
     let mut seen: HashMap<u64, usize> = HashMap::new();
     v.iter()
@@ -654,7 +653,7 @@ fn mutual(a: &[usize], b: &[usize]) -> f64 {
     m.max(0.0)
 }
 
-/// Go's `rank`: places from 1, equal values sharing their average.
+/// Places from 1, equal values sharing their average.
 fn rank(v: &[f64]) -> Vec<f64> {
     let mut idx: Vec<usize> = (0..v.len()).collect();
     idx.sort_by(|&a, &b| go_cmp(v[a], v[b]));
@@ -732,8 +731,8 @@ fn normalize(v: &mut [f64]) -> bool {
     true
 }
 
-/// Go's `picture.Plane`: the two directions the rows of z (n × d) spread
-/// most along, and the share of the spread they keep.
+/// The two directions the rows of z (n × d) spread most along, and the share
+/// of the spread they keep.
 fn plane(z: &[f64], n: usize, d: usize, rng: &mut Rand) -> (Vec<f64>, Vec<f64>, f64) {
     let total: f64 = z.iter().fold(0.0, |s, v| s + v * v);
     let (v1, l1) = top_direction(z, n, d, None, rng);

@@ -5,7 +5,6 @@
 // at the root of this repository.
 
 //! The salespeople a plan is made for: read from a table, and checked.
-//! Go's `readSalespeople` and `checkSalespeople`.
 
 use std::collections::HashSet;
 
@@ -31,7 +30,7 @@ const SOLD: &[&str] = &[
     "month_to_date",
 ];
 
-/// Up to `n` of `list`, with "…" when there are more. Go's `firstN`.
+/// Up to `n` of `list`, with "…" when there are more.
 pub fn first_n<S: AsRef<str>>(list: &[S], n: usize) -> Vec<String> {
     let mut out: Vec<String> = list.iter().take(n).map(|s| s.as_ref().to_owned()).collect();
     if list.len() > n {

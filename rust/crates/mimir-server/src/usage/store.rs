@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The usage counters and the runs a person has going: internal/store's
-//! usage.go.
+//! The usage counters and the runs a person has going.
 
 use std::collections::{HashMap, HashSet};
 

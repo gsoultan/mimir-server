@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The queue of runs in the database: internal/store's part of
-//! training.go that moves a run from waiting to done. The calls about runs
-//! read them through [`crate::models::store`].
+//! The queue of runs in the database. The calls about runs read them through
+//! [`crate::models::store`].
 
 use std::time::{Duration, SystemTime};
 
@@ -25,13 +24,12 @@ use crate::accounts::store::new_id;
 use crate::models::store::now;
 use crate::webhooks::store::DEFAULT_TEAM;
 
-/// A failure of the store as the Go server words it, which a run's page
-/// quotes.
+/// A failure of the store, which a run's page quotes.
 pub fn failed(what: &'static str) -> impl Fn(stormbreaker::Error) -> Error {
     move |e| Error::other(format!("store: {what}: {e}"))
 }
 
-/// Go's `doc`: v as `encoding/json` writes it into a column.
+/// V as `encoding/json` writes it into a column.
 pub fn doc<T: Serialize>(v: &T) -> Value {
     serde_json::from_str(&json::write(v)).unwrap_or(Value::Null)
 }
@@ -60,7 +58,7 @@ pub fn status_of(n: i32) -> JobStatus {
     }
 }
 
-/// Whether a run in this state is over: Go's `JobStatus.Done`.
+/// Whether a run in this state is over.
 pub fn is_over(status: JobStatus) -> bool {
     !matches!(status, JobStatus::Queued | JobStatus::Running)
 }
@@ -171,8 +169,8 @@ fn row_of(j: Job, forecast_id: &str) -> Row {
     }
 }
 
-/// Puts a run in the queue: Go's `CreateJob`. forecast_id is the visit
-/// forecast it teaches, "" for any other.
+/// Puts a run in the queue. forecast_id is the visit forecast it teaches, ""
+/// for any other.
 pub async fn create(db: &AsyncPgDb, j: Job, forecast_id: &str) -> Result<Row> {
     let mut row = row_of(j, forecast_id);
     row.insert_async(db).await.map_err(failed("insert job"))?;
@@ -189,8 +187,8 @@ pub async fn job(db: &AsyncPgDb, id: &str) -> Result<Row> {
     row.ok_or(Error::NotFound)
 }
 
-/// Changes a run. One that is gone is no error: the queue writes about
-/// runs a person may have just deleted. Go's `updateJob`.
+/// Changes a run. One that is gone is no error: the queue writes about runs a
+/// person may have just deleted.
 async fn change(
     db: &AsyncPgDb,
     what: &'static str,
@@ -206,7 +204,7 @@ async fn change(
 
 /// Takes the run that has waited longest, but none of `skip`, and marks it
 /// running. Two servers take two different ones, and neither waits for the
-/// other. Go's `ClaimJob`.
+/// other.
 pub async fn claim(db: &AsyncPgDb, skip: Vec<String>) -> Result<Option<Job>> {
     let failed = failed("claim job");
     let tx = db.begin().await.map_err(&failed)?;
@@ -245,9 +243,8 @@ pub async fn claim(db: &AsyncPgDb, skip: Vec<String>) -> Result<Option<Job>> {
     Ok(Some(job_of(row)))
 }
 
-/// Takes up to `most` finished runs whose next pass is due at `at`, and
-/// has each due again after `lease`, so nobody else takes it meanwhile.
-/// Go's `ClaimDueJobs`.
+/// Takes up to `most` finished runs whose next pass is due at `at`, and has
+/// each due again after `lease`, so nobody else takes it meanwhile.
 pub async fn claim_due(
     db: &AsyncPgDb,
     at: SystemTime,
@@ -284,7 +281,7 @@ pub async fn claim_due(
     Ok(due.into_iter().map(job_of).collect())
 }
 
-/// Moves a run on: Go's `SetJobStatus`.
+/// Moves a run on.
 pub async fn set_status(
     db: &AsyncPgDb,
     id: &str,
@@ -315,8 +312,8 @@ pub async fn set_report(db: &AsyncPgDb, id: &str, report: Value) -> Result<()> {
     change(db, "set job report", id, vec![Row::REPORT.set(report)]).await
 }
 
-/// Notes how far a run is: its pass over the examples, the step in it, of
-/// how many. Go's `JobProgress`.
+/// Notes how far a run is: its pass over the examples, the step in it, of how
+/// many.
 pub async fn progress(
     db: &AsyncPgDb,
     id: &str,
@@ -332,8 +329,7 @@ pub async fn progress(
     change(db, "job progress", id, sets).await
 }
 
-/// Notes that a run that keeps learning looked for new rows and didn't
-/// start: Go's `SetJobCheck`.
+/// Notes that a run that keeps learning looked for new rows and didn't start.
 pub async fn set_check(db: &AsyncPgDb, id: &str, note: String, next: SystemTime) -> Result<()> {
     let sets = vec![
         Row::CHECK_TIME.set(Some(now())),
@@ -343,8 +339,8 @@ pub async fn set_check(db: &AsyncPgDb, id: &str, note: String, next: SystemTime)
     change(db, "set job check", id, sets).await
 }
 
-/// Queues the next pass of a run that keeps learning, and stops the old
-/// one, with id `from`, repeating: Go's `HandOver`.
+/// Queues the next pass of a run that keeps learning, and stops the old one,
+/// with id `from`, repeating.
 pub async fn hand_over(db: &AsyncPgDb, from: &str, next: Job) -> Result<Row> {
     let row = create(db, next, "").await?;
     let sets = vec![Row::REPEAT_SECONDS.set(0), Row::NEXT_RUN.set(None)];
@@ -353,7 +349,6 @@ pub async fn hand_over(db: &AsyncPgDb, from: &str, next: Job) -> Result<Row> {
 }
 
 /// Puts a stopped or failed run back in the queue; false for any other.
-/// Go's `RequeueJob`.
 pub async fn requeue(db: &AsyncPgDb, id: &str) -> Result<bool> {
     let over = vec![JobStatus::Failed as i32, JobStatus::Cancelled as i32];
     let n = Row::query()
@@ -372,8 +367,7 @@ pub async fn requeue(db: &AsyncPgDb, id: &str) -> Result<bool> {
     Ok(n > 0)
 }
 
-/// Puts the runs a server left running back in the queue: Go's
-/// `ResetRunningJobs`.
+/// Puts the runs a server left running back in the queue.
 pub async fn reset_running(db: &AsyncPgDb) -> Result<()> {
     let reset = Row::query()
         .filter(Row::STATUS.eq(JobStatus::Running as i32))

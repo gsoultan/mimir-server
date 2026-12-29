@@ -21,7 +21,6 @@ pub fn compare_f64(a: f64, b: f64) -> Ordering {
     }
 }
 
-/// Go's `slices.SortFunc(v, cmp)`.
 pub fn sort_func<T>(v: &mut [T], cmp: impl Fn(&T, &T) -> Ordering) {
     mimir_data::gosort::sort_by(v, |a, b| cmp(a, b) == Ordering::Less);
 }

@@ -5,8 +5,8 @@
 // at the root of this repository.
 
 //! The parts of Go's net/url and net that saved connections lean on, so an
-//! address or connection string is read and written as the Go server reads
-//! and writes it: `url.Parse`, `(*URL).String`, the escaping functions and
+//! address or connection string is read and written and writes it:
+//! `url.Parse`, `(*URL).String`, the escaping functions and
 //! `net.SplitHostPort` / `net.JoinHostPort`.
 
 /// The ways Go escapes a part of a URL (its `encoding` modes).
@@ -21,7 +21,6 @@ pub enum Mode {
     Fragment,
 }
 
-/// Go's `shouldEscape`.
 fn should_escape(c: u8, mode: Mode) -> bool {
     if c.is_ascii_alphanumeric() {
         return false;
@@ -73,7 +72,7 @@ fn unhex(c: u8) -> u8 {
     }
 }
 
-/// Go's `unescape`: the error is Go's message.
+/// The error is Go's message.
 pub fn unescape(s: &str, mode: Mode) -> Result<String, String> {
     let b = s.as_bytes();
     let mut i = 0;
@@ -143,7 +142,6 @@ pub fn unescape(s: &str, mode: Mode) -> Result<String, String> {
         .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
-/// Go's `escape`.
 pub fn escape(s: &str, mode: Mode) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(s.len());

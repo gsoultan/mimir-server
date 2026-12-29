@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How a worker proves which machine it is, and how it knows the server:
-//! worker/secure.go. The token a person copies holds a secret the server
-//! checks and, after a dot, the fingerprint of the server's own key.
+//! How a worker proves which machine it is, and how it knows the server. The
+//! token a person copies holds a secret the server checks and, after a dot,
+//! the fingerprint of the server's own key.
 
 use std::fs;
 use std::io::{ErrorKind, Write};

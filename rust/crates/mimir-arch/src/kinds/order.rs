@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The rows of a list in order, best first: search results, candidates for
-//! a job, products on a page (put-in-order, Go's internal/arch/order.go).
+//! The rows of a list in order, best first: search results, candidates for a
+//! job, products on a page (put-in-order).
 
 use std::collections::HashMap;
 
@@ -52,8 +52,7 @@ const FEWEST_PARTED: usize = 50;
 /// How far down a list the score looks: the first ten.
 const TOP: usize = 10;
 
-/// Whether a column's name says that it tells which list each row was in
-/// (Go's `ListColumn`).
+/// Whether a column's name says that it tells which list each row was in.
 pub fn names_a_list(column: &str) -> bool {
     let name = go_lower(column);
     LIST.iter().any(|w| name.contains(w)) || LIST_NAMED.contains(&name.as_str())

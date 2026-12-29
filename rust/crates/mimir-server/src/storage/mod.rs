@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Reading files kept in S3-compatible storage (internal/s3source): AWS S3,
-//! Cloudflare R2, MinIO and the like. It only lists and downloads; nothing
-//! is ever written to the bucket.
+//! Reading files kept in S3-compatible storage: AWS S3, Cloudflare R2, MinIO
+//! and the like. It only lists and downloads; nothing is ever written to the
+//! bucket.
 //!
 //! Whoever connects a bucket chooses its address, so a client never
 //! reaches a cloud's metadata service, which would hand out this machine's
@@ -119,7 +119,7 @@ impl Files {
     }
 }
 
-/// The last part of a key: Go's `path.Base`.
+/// The last part of a key.
 fn base(key: &str) -> &str {
     let key = key.trim_end_matches('/');
     key.rsplit_once('/').map_or(key, |(_, name)| name)

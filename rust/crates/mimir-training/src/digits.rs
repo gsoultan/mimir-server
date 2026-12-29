@@ -7,8 +7,8 @@
 //! The built-in handwritten digits: the four files of MNIST.
 //!
 //! This crate reads them from a folder; whoever serves it fetches the ones
-//! [`missing`] from there, from one of [`MIRRORS`], and checks them by
-//! their SHA-256 before keeping them (Go's `datasets.DownloadMNIST`).
+//! [`missing`] from there, from one of [`MIRRORS`], and checks them by their
+//! SHA-256 before keeping them.
 
 use std::path::Path;
 

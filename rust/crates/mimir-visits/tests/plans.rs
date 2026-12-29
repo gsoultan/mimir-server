@@ -164,7 +164,7 @@ fn flat(out: &mut String, path: &str, v: &Value) {
     }
 }
 
-/// FNV-1a, 64 bits, as Go's `fnv.New64a`.
+/// FNV-1a, 64 bits.
 struct Fnv(u64);
 
 impl Hasher for Fnv {

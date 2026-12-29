@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// A time as Go writes one: 850µs, 12.3ms, 1.25s, 2m3s.
+/// A time: 850µs, 12.3ms, 1.25s, 2m3s.
 pub fn spell(d: Duration) -> String {
     let short = |v: f64, places: usize| {
         let s = format!("{v:.places$}");

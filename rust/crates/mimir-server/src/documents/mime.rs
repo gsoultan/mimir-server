@@ -4,15 +4,13 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A file's media type by its name, as internal/api's `contentType` gives
-//! it: a few of its own, then Go's `mime.TypeByExtension`, which is Go's
-//! built-in table and then the machine's own list (the freedesktop
-//! database's globs2, or else mime.types), read the way Go reads them.
+//! A file's media type by its name: a few of its own, then Go's
+//! `mime.TypeByExtension`, which is Go's built-in table and then the machine's
+//! own list (the freedesktop database's globs2, or else mime.types).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// Go's `builtinTypesLower`.
 const BUILT_IN: &[(&str, &str)] = &[
     (".ai", "application/postscript"),
     (".apk", "application/vnd.android.package-archive"),
@@ -109,7 +107,7 @@ struct Types {
 }
 
 impl Types {
-    /// Go's `setExtensionType`: a text type gets `charset=utf-8`.
+    /// A text type gets `charset=utf-8`.
     fn set(&mut self, ext: &str, mime: &str) {
         let Some(just) = media_type(mime) else {
             return;
@@ -146,7 +144,6 @@ impl Types {
         }
     }
 
-    /// Go's `loadMimeFile`.
     fn load_types(&mut self, text: &str) {
         for line in text.lines() {
             let fields: Vec<&str> = line.split_whitespace().collect();
@@ -206,7 +203,7 @@ fn types() -> &'static Types {
     })
 }
 
-/// Go's `mime.TypeByExtension`: as written, then in lower case.
+/// As written, then in lower case.
 pub fn type_by_extension(ext: &str) -> String {
     let t = types();
     t.exact
@@ -216,7 +213,7 @@ pub fn type_by_extension(ext: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A file's media type by its name. Go's `contentType`.
+/// A file's media type by its name.
 pub fn content_type(name: &str) -> String {
     let ext = extension(name).to_lowercase();
     match ext.as_str() {
@@ -233,7 +230,7 @@ pub fn content_type(name: &str) -> String {
     }
 }
 
-/// Go's `filepath.Ext`: from the last dot of the last element.
+/// From the last dot of the last element.
 pub fn extension(name: &str) -> &str {
     for (i, c) in name.char_indices().rev() {
         if c == '/' {

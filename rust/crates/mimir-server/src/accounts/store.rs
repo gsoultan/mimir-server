@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The account repository: internal/store's access.go and teams.go reads
-//! and writes for the calls served here, on stormbreaker's async API.
+//! The account repository.
 
 use crate::log;
 use std::collections::HashMap;
@@ -271,8 +270,8 @@ pub async fn must_enroll(db: &AsyncPgDb, u: &User) -> Result<bool, Error> {
     })
 }
 
-/// Who must use two-step verification: 1 for nobody, 2 for admins and
-/// owners, 3 for everyone. Go's `LoadSecurity`.
+/// Who must use two-step verification: 1 for nobody, 2 for admins and owners,
+/// 3 for everyone.
 pub async fn policy(db: &AsyncPgDb) -> Result<i32, Error> {
     let row = tables::Setting::query()
         .filter(tables::Setting::KEY.eq(KEY_SECURITY.to_owned()))
@@ -711,8 +710,7 @@ pub enum UserWrite {
     EmailTaken,
 }
 
-/// Adds a user and their model grants in one transaction. Go's
-/// `Store.CreateUser`.
+/// Adds a user and their model grants in one transaction.
 pub async fn create_user(
     db: &AsyncPgDb,
     email: &str,
@@ -787,7 +785,7 @@ pub async fn end_sessions(db: &AsyncPgDb, user_id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Stores the security policy as the Go server does: `{"two_factor":N}`.
+/// Stores the security policy: `{"two_factor":N}`.
 pub async fn set_two_factor_policy(db: &AsyncPgDb, policy: i32) -> Result<(), Error> {
     tables::Setting {
         key: KEY_SECURITY.to_owned(),
@@ -871,7 +869,7 @@ pub async fn list_audit_events(
         .collect())
 }
 
-/// A new record id: a UUIDv7, as the Go server makes them.
+/// A new record id: a UUIDv7.
 pub fn new_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }

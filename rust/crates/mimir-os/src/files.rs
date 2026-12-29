@@ -83,7 +83,7 @@ pub fn sync(path: &Path) -> io::Result<()> {
 }
 
 /// Who may open a file, as a Unix mode. Windows knows only files that can't
-/// be written, and says as much in the same words as Go does.
+/// be written, and gives everybody's modes for them.
 pub fn mode(of: &Metadata) -> u32 {
     #[cfg(unix)]
     return of.permissions().mode() & 0o7777;

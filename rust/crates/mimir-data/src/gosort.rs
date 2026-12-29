@@ -8,8 +8,7 @@
 //! where the Go code sorts with ties, the order of equal elements shows in
 //! what is answered.
 
-/// Go's `sort.Slice` and `slices.SortFunc`: v sorted by less, equal
-/// elements ending where Go's sort leaves them.
+/// V sorted by less, equal elements ending where Go's sort leaves them.
 pub fn sort_by<T>(v: &mut [T], mut less: impl FnMut(&T, &T) -> bool) {
     let n = v.len();
     let limit = usize::BITS - n.leading_zeros();

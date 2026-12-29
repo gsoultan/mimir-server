@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What searching documents asks of models: embeddings of texts, and how
-//! well passages answer a question, as internal/api's generate.go and
-//! search.go have them.
+//! What searching documents asks of models: embeddings of texts, and how well
+//! passages answer a question.
 
 use kakarot::{Code, Error, Result};
 use mimir_runtime::{open_weights, Purpose};
@@ -42,7 +41,7 @@ fn borrowed(texts: &[String]) -> Vec<&str> {
     texts.iter().map(String::as_str).collect()
 }
 
-/// A text's first letter in capitals. Go's `upper`.
+/// A text's first letter in capitals.
 fn upper(s: &str) -> String {
     let mut rest = s.chars();
     match rest.next() {
@@ -51,7 +50,7 @@ fn upper(s: &str) -> String {
     }
 }
 
-/// Go's `mediaError`: why a run failed, as the caller reads it.
+/// Why a run failed, as the caller reads it.
 pub(crate) fn unfinished(e: mimir_runtime::Error, capital: bool) -> Error {
     use mimir_runtime::Error as E;
     match e.root() {
@@ -71,12 +70,11 @@ pub(crate) fn unfinished(e: mimir_runtime::Error, capital: bool) -> Error {
 }
 
 impl Asks {
-    /// Go's `Embed`: an embedding of each text from an embedding model or a
-    /// language model, a list of numbers whose dot product with another
-    /// text's says how alike the two are. `purpose` picks the prompt an
-    /// embedding model puts before the texts; a language model takes none.
-    /// Each text counts up to the model's limit of tokens; the rest is left
-    /// out.
+    /// An embedding of each text from an embedding model or a language model,
+    /// a list of numbers whose dot product with another text's says how alike
+    /// the two are. `purpose` picks the prompt an embedding model puts before
+    /// the texts; a language model takes none. Each text counts up to the
+    /// model's limit of tokens; the rest is left out.
     pub async fn embed(
         &self,
         by: Asker<'_>,
@@ -124,8 +122,7 @@ impl Asks {
         Ok(Embedded { vectors, tokens })
     }
 
-    /// Go's `Rank`: how likely each passage answers `query`, from 0 to 1,
-    /// by re-ranker m.
+    /// How likely each passage answers `query`, from 0 to 1, by re-ranker m.
     pub async fn rank(
         &self,
         by: Asker<'_>,

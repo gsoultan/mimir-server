@@ -5,7 +5,6 @@
 // at the root of this repository.
 
 //! `GetDatabaseInfo`: where the database is, how large, and what is in it.
-//! internal/api/settings.go and internal/store's `Stats`.
 
 use std::rc::Rc;
 
@@ -42,7 +41,7 @@ struct PgClass {
     relisshared: bool,
 }
 
-/// What the janitor notes after each run: Go's `TrimRecord`.
+/// What the janitor notes after each run.
 #[derive(Deserialize)]
 struct Trimmed {
     /// RFC 3339.

@@ -5,9 +5,8 @@
 // at the root of this repository.
 
 //! `TrySolution`, `CreateSolution`, `UpdateSolution`, `RunSolution`,
-//! `CancelSolution`, `StartSolutionRun` and `AnswerSolution`
-//! (internal/api's solutionsbuilt.go). They ask models or need the runner
-//! in this process, so they are served only where it runs.
+//! `CancelSolution`, `StartSolutionRun` and `AnswerSolution`. They ask models
+//! or need the runner in this process, so they are served only where it runs.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -43,7 +42,6 @@ use crate::scorings::models::{caller, endpoint, invalid};
 
 /// How many of a list's rows a try reads to make a timeline's.
 const TIMELINE_ROWS: usize = 5000;
-/// Go's `maxAnswerRows`.
 const MAX_ANSWER_ROWS: usize = 100;
 /// The most time a call that asks models may take. Each question has its
 /// own limit as well.
@@ -88,8 +86,7 @@ fn stopping() -> Stopping {
     Stopping(Cancel::until(Instant::now() + LONGEST))
 }
 
-/// A solution's name and what each row is, checked. Go's
-/// `solutionFields`.
+/// A solution's name and what each row is, checked.
 fn fields(name: &str, about: &str) -> Result<(String, String)> {
     let name = clean_name("solution", name)?;
     let about = about.trim();
@@ -179,8 +176,7 @@ impl Solved {
         self.solutions.reply(db, sol, latest, result.as_ref()).await
     }
 
-    /// Go's `TrySolution`: a few rows answered now, and the result they
-    /// make.
+    /// A few rows answered now, and the result they make.
     async fn r#try(
         &self,
         ctx: Ctx,
@@ -228,11 +224,10 @@ impl Solved {
             result_columns: made.header,
             result: rows_proto(made.rows),
             notes: made.notes.map(|n| n.to_string()).unwrap_or_default(),
-            ..pb::TrySolutionResponse::default()
         })
     }
 
-    /// Go's `CreateSolution`: a solution kept, and its first run queued.
+    /// A solution kept, and its first run queued.
     async fn create(
         &self,
         ctx: Ctx,
@@ -298,8 +293,7 @@ impl Solved {
         })
     }
 
-    /// Go's `UpdateSolution`: a solution changed, and a run with the
-    /// changes queued.
+    /// A solution changed, and a run with the changes queued.
     async fn update(
         &self,
         ctx: Ctx,
@@ -350,8 +344,7 @@ impl Solved {
         })
     }
 
-    /// Queues a run of a solution over `upload`, or its saved rows when
-    /// none. Go's `startRun`.
+    /// Queues a run of a solution over `upload`, or its saved rows when none.
     pub(crate) async fn begin(
         &self,
         db: &AsyncPgDb,
@@ -372,7 +365,6 @@ impl Solved {
         Ok(run)
     }
 
-    /// Go's `RunSolution`.
     async fn run(&self, ctx: Ctx, req: pb::RunSolutionRequest) -> Result<pb::RunSolutionResponse> {
         let p = caller(&ctx)?;
         let db = self.solutions.db().await?;
@@ -384,7 +376,7 @@ impl Solved {
         })
     }
 
-    /// Go's `CancelSolution`: its waiting and running runs stopped.
+    /// Its waiting and running runs stopped.
     async fn cancel(
         &self,
         ctx: Ctx,
@@ -407,8 +399,7 @@ impl Solved {
     }
 
     /// A whole list an app sent, checked against a solution before it is
-    /// queued, so that one missing a column fails at once. Go's
-    /// `sentList`.
+    /// queued, so that one missing a column fails at once.
     pub(crate) async fn sent_list(
         &self,
         p: &Principal,
@@ -428,7 +419,7 @@ impl Solved {
         Ok(rows)
     }
 
-    /// Go's `StartSolutionRun`: a run over a list an app sent.
+    /// A run over a list an app sent.
     async fn start(
         &self,
         ctx: Ctx,
@@ -456,7 +447,7 @@ impl Solved {
         self.answer_rows(&db, &sol, rows).await
     }
 
-    /// Answers rows an app sent, now. Go's `AnswerSolution`.
+    /// Answers rows an app sent, now.
     pub(crate) async fn answer_rows(
         &self,
         db: &AsyncPgDb,
@@ -517,7 +508,6 @@ impl Solved {
             pb::SolutionAnswer {
                 values: named.cloned().zip(cells).collect(),
                 problem,
-                ..pb::SolutionAnswer::default()
             }
         };
         Ok(pb::AnswerSolutionResponse {

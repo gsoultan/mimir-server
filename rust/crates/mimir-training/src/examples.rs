@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The examples a model learns from or is scored on, in batches, and what
-//! is kept aside for scoring (the sets of Go's dataset.go).
+//! The examples a model learns from or is scored on, in batches, and what is
+//! kept aside for scoring.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -475,7 +475,7 @@ pub struct Parting<'a> {
 pub type Parted = (Examples, Option<Examples>);
 
 /// Shuffles the examples of a source and keeps a share of them aside for
-/// scoring (Go's `splitBy`).
+/// scoring.
 pub fn split(source: Pool, shape: Vec<usize>, how: &Parting<'_>) -> Result<Parted> {
     let n = match &source.answers {
         Answers::Labels(y) => y.len(),
@@ -558,7 +558,6 @@ fn keep_copies_together(perm: &mut [usize], taught: usize, e: &Examples) -> usiz
     copies.len()
 }
 
-/// Go's `hash/fnv.New64a`.
 pub(crate) fn fnv1a(bytes: impl Iterator<Item = u8>) -> u64 {
     bytes.fold(0xcbf2_9ce4_8422_2325, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)

@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! First-run setup from the outside: internal/server/setup_test.go, with
-//! the server's own program from its first start to its first sign-in.
+//! First-run setup from the outside.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

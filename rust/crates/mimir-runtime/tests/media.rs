@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Text encoders, speech to text and photo search answer as the Go server
-//! does.
+//! Text encoders, speech to text and photo search answer.
 #![allow(clippy::unwrap_used)]
 
 mod common;

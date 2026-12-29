@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Go's image/jpeg encoder (writer.go and dct.go) for an RGBA picture, so
-//! the made-up example photos come out byte for byte as the Go server
-//! writes them: baseline, 4:2:0, the spec's Huffman tables, Go's
-//! integer forward DCT and its rounding.
+//! Go's image/jpeg encoder (writer.go and dct.go) for an RGBA picture, so the
+//! made-up example photos come out byte for byte: baseline, 4:2:0, the spec's
+//! Huffman tables, Go's integer forward DCT and its rounding.
 
 /// An RGBA picture, four bytes a pixel, row by row (Go's `image.RGBA`
 /// from the origin).
@@ -232,7 +231,6 @@ fn div(a: i32, b: i32) -> i32 {
     }
 }
 
-/// Go's `color.RGBToYCbCr`.
 fn rgb_to_ycbcr(r: u8, g: u8, b: u8) -> (i32, i32, i32) {
     let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
     let yy = (19595 * r + 38470 * g + 7471 * b + (1 << 15)) >> 16;
@@ -248,8 +246,8 @@ fn rgb_to_ycbcr(r: u8, g: u8, b: u8) -> (i32, i32, i32) {
     (yy & 0xff, cb & 0xff, cr & 0xff)
 }
 
-/// The 8x8 region from (px, py) as Y, Cb and Cr, the edge repeated past
-/// the picture (Go's `rgbaToYCbCr`).
+/// The 8x8 region from (px, py) as Y, Cb and Cr, the edge repeated past the
+/// picture.
 fn to_ycbcr(m: &Rgba, px: usize, py: usize, y: &mut Block, cb: &mut Block, cr: &mut Block) {
     let xmax = m.width.saturating_sub(1);
     let ymax = m.height.saturating_sub(1);

@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Checking a model across groups (`CheckGroups`, Go's fairness.go): the
-//! rows its run kept aside are asked again, and how often it is right is
-//! counted for each value of a column, or each band of a number column.
+//! Checking a model across groups (`CheckGroups`): the rows its run kept aside
+//! are asked again, and how often it is right is counted for each value of a
+//! column, or each band of a number column.
 //!
 //! The table is read whole to split it as the run did, by one caller at a
 //! time; at most [`MAX_ROWS`] of its rows are kept to be asked.
@@ -244,9 +244,9 @@ struct Held {
 }
 
 impl Held {
-    /// The rows of a CSV that have an answer in `target` and whose place
-    /// among those is in `held` (sorted), up to `most` of them evenly
-    /// spread. None when they can't be read. Go's `heldOutCells`.
+    /// The rows of a CSV that have an answer in `target` and whose place among
+    /// those is in `held` (sorted), up to `most` of them evenly spread. None
+    /// when they can't be read.
     fn read(file: &[u8], target: &str, held: &[usize], most: usize) -> Option<Held> {
         let mut r = csv::Reader::new(file);
         (r.fields_per_record, r.trim_leading_space) = (-1, true);
@@ -359,9 +359,9 @@ impl Exam {
     }
 }
 
-/// The column to split by first: one with a few values that repeat, whose
-/// name says it groups rows (region, branch), else any with a few values,
-/// else a number column named like one (age). Go's `likelyGroupColumn`.
+/// The column to split by first: one with a few values that repeat, whose name
+/// says it groups rows (region, branch), else any with a few values, else a
+/// number column named like one (age).
 fn likely(columns: &[String], held: &Held) -> String {
     let named = |c: &str| WORDS.as_ref().is_some_and(|w| w.is_match(c));
     let few = |c: &str| {
@@ -383,8 +383,8 @@ fn likely(columns: &[String], held: &Held) -> String {
         .unwrap_or_default()
 }
 
-/// Whether most filled cells of a column are numbers and they take more
-/// values than make sense as groups of their own. Go's `numberColumn`.
+/// Whether most filled cells of a column are numbers and they take more values
+/// than make sense as groups of their own.
 fn numbers<'a>(cells: impl Iterator<Item = &'a str>) -> bool {
     let (mut filled, mut nums, mut seen) = (0_usize, 0_usize, HashSet::new());
     for v in cells.filter(|v| !v.is_empty()) {
@@ -426,8 +426,7 @@ impl Count {
     }
 
     /// Whether these do much worse than the other rows of `all`: at least
-    /// [`GAP`] lower, and lower than chance with so few rows explains. Go's
-    /// `worse`.
+    /// [`GAP`] lower, and lower than chance with so few rows explains.
     fn worse(self, all: Count) -> bool {
         let others = all.rows.saturating_sub(self.rows);
         if self.few() || others < MIN_ROWS {
@@ -439,8 +438,8 @@ impl Count {
     }
 }
 
-/// Splits scored rows, of which there is at least one, into groups and
-/// scores each. Go's `fillGroups`.
+/// Splits scored rows, of which there is at least one, into groups and scores
+/// each.
 fn split(mut res: pb::CheckGroupsResponse, scored: &[Scored]) -> pb::CheckGroupsResponse {
     let mut all = Count::default();
     scored.iter().for_each(|s| all.add(s));

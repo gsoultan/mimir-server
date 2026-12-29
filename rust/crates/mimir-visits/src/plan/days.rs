@@ -34,7 +34,7 @@ const NEED_LOOK: i64 = 6;
 const TARGET_BELOW: f64 = 0.8;
 const TARGET_BOOST: f64 = 1.3;
 
-/// What a plan came to, for the whole team. Go's `VisitPlanSummary`.
+/// What a plan came to, for the whole team.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Summary {
     pub start_date: String,
@@ -82,7 +82,7 @@ impl Summary {
     }
 }
 
-/// One salesperson's part of a plan. Go's `SalespersonPlan`.
+/// One salesperson's part of a plan.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Made {
     /// Their place among the plan's salespeople.
@@ -98,8 +98,7 @@ pub struct Made {
     pub likely_left: i64,
     pub problem: String,
     pub need_look: bool,
-    /// Their days of visits, as the plan keeps them: Go's
-    /// `SalespersonDetail`.
+    /// Their days of visits, as the plan keeps them.
     pub detail: Value,
     pub work_days: i64,
     /// Their own days off among the plan's.
@@ -438,7 +437,7 @@ impl Days {
         }
     }
 
-    /// A customer as the plan keeps one: Go's `PlanStop`.
+    /// A customer as the plan keeps one.
     fn stop(&self, c: &Customer) -> Object {
         let mut o = Object::default();
         o.set("id", self.id(c));

@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The standard normal's shares, to the bit as Go works them out.
+//! The standard normal's shares, to the bit.
 
 use mimir_data::gomath::{exp, log};
 use std::f64::consts::{PI, SQRT_2};
@@ -126,7 +126,7 @@ fn erfc(x: f64) -> f64 {
     } else {
         poly(&RB, s) / poly(&SB, s)
     };
-    // x to 20 bits, as Go cuts it.
+    // x to 20 bits.
     let z = f64::from_bits(x.to_bits() & 0xffff_ffff_0000_0000);
     let r = exp(-z * z - 0.5625) * exp((z - x) * (z + x) + y);
     if below {
@@ -136,14 +136,14 @@ fn erfc(x: f64) -> f64 {
     }
 }
 
-/// Go's `phi`: the share of the standard normal below z.
+/// The share of the standard normal below z.
 pub(super) fn phi(z: f64) -> f64 {
     0.5 * erfc(-z / SQRT_2)
 }
 
-/// Go's `phiInv`: the z that share p lies below, by Acklam's
-/// approximation refined with one Halley step. A share of 0 or 1 is taken
-/// a hair within, where the answer is still finite.
+/// The z that share p lies below, by Acklam's approximation refined with one
+/// Halley step. A share of 0 or 1 is taken a hair within, where the answer is
+/// still finite.
 pub(super) fn phi_inv(p: f64) -> f64 {
     const A: [f64; 6] = [
         2.506628277459239,

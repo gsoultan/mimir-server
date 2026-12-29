@@ -39,7 +39,7 @@ pub async fn start(path: impl AsRef<Path>, most: usize) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Go's `ReadDataset`: a table's CSV, else a photo ZIP.
+/// A table's CSV, else a photo ZIP.
 pub async fn dataset(data: &str, id: &str) -> io::Result<Vec<u8>> {
     let dir = Path::new(data).join("datasets");
     match read(dir.join(format!("{id}.csv"))).await {

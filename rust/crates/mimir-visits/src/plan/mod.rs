@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A visit plan worked out: who visits which customer on which day, the
-//! ones worth the most first, as internal/api's `makePlan` works it out.
+//! A visit plan worked out: who visits which customer on which day, the ones
+//! worth the most first.
 //!
 //! It goes in steps, since asking a model about the customers is the
 //! server's work: [`Start`] reads the customers' table, [`Customers`] are
@@ -37,7 +37,7 @@ pub const MAX_SALESPEOPLE: usize = 5000;
 /// The most days ahead a plan looks.
 pub const MAX_DAYS: i64 = 7;
 
-/// "1 thing is" or "n things are", from the two forms. Go's `plural`.
+/// "1 thing is" or "n things are", from the two forms.
 pub fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
         format!("1 {one}")

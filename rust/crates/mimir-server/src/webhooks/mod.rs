@@ -6,10 +6,10 @@
 
 //! Webhooks: internal/webhook's rules and internal/api's webhooks.go.
 //!
-//! Events go into the outbox (the `deliveries` table) as the Go server
-//! writes them. Until the switch the Go server's dispatcher sends what is
-//! due, so an event queued here goes out within its five-second look at the
-//! outbox, signed and retried as any other; [`dispatch`] takes over then.
+//! Events go into the outbox (the `deliveries` table). Until the switch the Go
+//! server's dispatcher sends what is due, so an event queued here goes out
+//! within its five-second look at the outbox, signed and retried as any other;
+//! [`dispatch`] takes over then.
 
 pub mod dispatch;
 pub mod service;
@@ -102,7 +102,7 @@ fn quote(s: &str, out: &mut String) {
     out.push('"');
 }
 
-/// The body of an event, as Go's `webhook.Payload` builds it.
+/// The body of an event.
 pub fn payload(event_id: &str, event_type: &str, at: DateTime<Utc>, data: &Json) -> String {
     let mut out = String::new();
     Json::Object(vec![
@@ -170,7 +170,7 @@ pub fn check_url(raw: &str, allow_private: bool) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The host without its port or brackets: Go's `URL.Hostname`.
+/// The host without its port or brackets.
 fn hostname(host_port: &str) -> &str {
     if let Some(rest) = host_port.strip_prefix('[') {
         return rest.split(']').next().unwrap_or(rest);
@@ -181,8 +181,7 @@ fn hostname(host_port: &str) -> &str {
     }
 }
 
-/// Whether an address is inside a network rather than on the internet:
-/// Go's `netguard.Internal`.
+/// Whether an address is inside a network rather than on the internet.
 pub fn internal(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {

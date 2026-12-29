@@ -6,12 +6,11 @@
 
 //! The machines that help mimir-server.
 //!
-//! - [`Pool`] is the server's side: the workers that are connected, the
-//!   work each has, and handing out more of it (internal/cluster in Go).
+//! - [`Pool`] is the server's side: the workers that are connected, the work
+//!   each has, and handing out more of it.
 //! - `worker` is the worker's side: a program that signs in with a token
 //!   and answers, teaches and reads databases for the server (worker/).
-//! - `gpu` rents a machine with a GPU while work waits for one
-//!   (internal/gpucloud).
+//! - `gpu` rents a machine with a GPU while work waits for one.
 //!
 //! The two sides speak the protobuf messages of proto/mimir/v1/worker.proto,
 //! so either may be the Go one. Nothing here touches the server's

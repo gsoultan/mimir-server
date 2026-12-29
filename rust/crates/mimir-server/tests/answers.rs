@@ -63,7 +63,7 @@ impl Bench {
         t
     }
 
-    /// A call answered as the Go server answers it.
+    /// A call.
     fn call(&self, method: &str, body: Value) -> (u16, Value) {
         both(self.s.addr, method, &body, &self.who)
     }
@@ -76,7 +76,7 @@ impl Bench {
         json(&body)
     }
 
-    /// A call answered as the Go server answers it, but for rounding.
+    /// A call, but for rounding.
     fn told(&self, method: &str, body: Value) -> Value {
         let (status, body) = both_near(self.s.addr, method, &body, &self.who, 1e-4);
         assert_eq!(status, 200, "{method}: {body}");
@@ -476,7 +476,7 @@ fn known_answers_come_before_the_model() {
     let was = b.ours(ask, q.body(id, false));
     assert!(was["knownAnswerId"].is_null());
 
-    // Wrong ones are refused as Go refuses them.
+    // Wrong ones are refused.
     let save = "ModelService/SaveKnownAnswer";
     let known =
         |m: Value, label: &str| json!({"modelId": id, "knownAnswer": {"match": m, "label": label}});

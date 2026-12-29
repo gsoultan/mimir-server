@@ -236,7 +236,7 @@ impl Photos {
         })
     }
 
-    /// Embeds photos and texts and scores each pair (Go's `Match`).
+    /// Embeds photos and texts and scores each pair.
     pub fn match_texts(
         &self,
         cancel: &Cancel,

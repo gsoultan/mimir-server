@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! One run of teaching, from what was uploaded to a model and its report
-//! (Go's `training.Fit`).
+//! One run of teaching, from what was uploaded to a model and its report.
 
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -177,8 +176,8 @@ impl Task<'_> {
     }
 }
 
-/// What a kind of model reads and answers: its own where that is built in,
-/// or else what spec says (Go's `arch.Resolve`).
+/// What a kind of model reads and answers: its own where that is built in, or
+/// else what spec says.
 pub(crate) fn resolve(a: &Architecture, spec: &Spec) -> Spec {
     if a.fixed() {
         return Spec {

@@ -4,10 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A console that serves on its own, from the outside: HTTPS with the
-//! certificate it made, its cookies and headers, and the backup download.
-//! internal/server/tls_test.go, webhook_test.go's `TestBackupDownload`, and
-//! what internal/obs keeps of its requests.
+//! A console that serves on its own, from the outside.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

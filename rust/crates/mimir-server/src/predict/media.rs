@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `MediaService`: recordings written down and photos matched with words,
-//! as internal/api's media.go has them.
+//! `MediaService`: recordings written down and photos matched with words.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -26,7 +25,6 @@ use crate::models::store::weights_path;
 
 kakarot::grpc_service!(pub MediaService = "mimir.v1.MediaService");
 
-/// Go's `MaxMatchPhotos` and `MaxMatchTexts`.
 pub const MAX_MATCH_PHOTOS: usize = 64;
 pub const MAX_MATCH_TEXTS: usize = 64;
 
@@ -48,8 +46,8 @@ pub struct Recorded {
     pub took: Duration,
 }
 
-/// Averages a photo down until its shorter side is `side`; one no bigger
-/// stays as it is. Go's `shrinkTo`.
+/// Averages a photo down until its shorter side is `side`; one no bigger stays
+/// as it is.
 pub(crate) fn shrink_to(photo: Photo, side: usize) -> Photo {
     let (pw, ph) = (photo.width, photo.height);
     let short = pw.min(ph);
@@ -124,9 +122,9 @@ impl Asks {
         svc
     }
 
-    /// Go's `Listen`: has speech model m, one
-    /// [`speech_model`](Asks::speech_model) gave, write down a WAV or MP3
-    /// recording. `language` is a short code, or "" to have it found out.
+    /// Has speech model m, one [`speech_model`](Asks::speech_model) gave,
+    /// write down a WAV or MP3 recording. `language` is a short code, or "" to
+    /// have it found out.
     pub async fn listen(
         &self,
         by: Asker<'_>,
@@ -165,7 +163,6 @@ impl Asks {
         })
     }
 
-    /// Go's `Transcribe`.
     async fn transcribe(
         self: &Rc<Self>,
         ctx: Ctx,
@@ -196,7 +193,7 @@ impl Asks {
         })
     }
 
-    /// Go's `MatchPhotos`: how well each photo fits each text.
+    /// How well each photo fits each text.
     async fn match_photos(
         self: &Rc<Self>,
         ctx: Ctx,

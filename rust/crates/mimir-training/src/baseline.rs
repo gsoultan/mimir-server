@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What the examples a model learned from looked like, column by column,
-//! to compare the questions it is asked with (Go's baseline.go, and the
-//! half of internal/drift that reads examples).
+//! What the examples a model learned from looked like, column by column, to
+//! compare the questions it is asked with.
 //!
 //! Each column's cells are sorted into a few buckets, and the share in
 //! each is kept. After bucket 0, for empty cells, a column has:
@@ -34,8 +33,7 @@ const BINS: usize = 10;
 /// How many of a number column's cells are kept to find its ranges.
 const SAMPLE: usize = 20_000;
 
-/// What one input column's cells looked like in the examples (Go's
-/// `drift.Column`).
+/// What one input column's cells looked like in the examples.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Looks {

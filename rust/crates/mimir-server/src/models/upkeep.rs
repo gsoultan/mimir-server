@@ -5,9 +5,8 @@
 // at the root of this repository.
 
 //! The calls that add, replace and delete whole models, and describe model
-//! types, answered as internal/api's api.go, versions.go and
-//! architectures.go answer them. They change what the process that answers
-//! with the models has loaded, so they are for the server that does.
+//! types, answered. They change what the process that answers with the models
+//! has loaded, so they are for the server that does.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -44,7 +43,7 @@ pub struct Upkeep {
     pub intake: Arc<Intake>,
 }
 
-/// What the caches know a model's version on trial by. Go's `trialKey`.
+/// What the caches know a model's version on trial by.
 pub fn trial_key(id: &str) -> String {
     format!("{id}/trial")
 }
@@ -105,7 +104,7 @@ impl Upkeep {
         }
     }
 
-    /// Go's `CreateModel`: a model from a file, once it is known to run.
+    /// A model from a file, once it is known to run.
     async fn create_model(
         &self,
         ctx: Ctx,
@@ -160,8 +159,7 @@ impl Upkeep {
         })
     }
 
-    /// Go's `DeleteModel`: a model with its versions and everything that
-    /// is only about it.
+    /// A model with its versions and everything that is only about it.
     async fn delete_model(
         &self,
         ctx: Ctx,
@@ -205,8 +203,7 @@ impl Upkeep {
         }
     }
 
-    /// Go's `UseModelVersion`: the model answers with another of its
-    /// versions.
+    /// The model answers with another of its versions.
     async fn use_model_version(
         &self,
         ctx: Ctx,
@@ -257,8 +254,8 @@ impl Upkeep {
         })
     }
 
-    /// Go's `SaveArchitecture`: describes a model type written in
-    /// someone's own code, or changes how it is described.
+    /// Describes a model type written in someone's own code, or changes how it
+    /// is described.
     async fn save_architecture(
         &self,
         ctx: Ctx,
@@ -277,7 +274,7 @@ impl Upkeep {
         })
     }
 
-    /// Go's `DeleteArchitecture`: a described model type no model has.
+    /// A described model type no model has.
     async fn delete_architecture(
         &self,
         ctx: Ctx,

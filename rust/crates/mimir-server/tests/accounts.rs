@@ -4,12 +4,11 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The account calls served here, on rows written the way the Go server
-//! writes them: sign-in by session cookie and API key, permissions, the
-//! two-step policy, and what each list answers. Needs
+//! The account calls served here, on rows: sign-in by session cookie and API
+//! key, permissions, the two-step policy, and what each list answers. Needs
 //! MIMIR_TEST_DATABASE_URL (a database the Go server's migrations made);
-//! without it the test says so and passes. docs/rust.md has the
-//! side-by-side check against the Go server itself.
+//! without it the test says so and passes. docs/rust.md has the side-by-side
+//! check against the Go server itself.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -288,7 +287,7 @@ fn account_writes_as_go_does() {
         )
     };
 
-    // A wrong password, then the right one: a cookie as Go sets it.
+    // A wrong password, then the right one: a cookie.
     let (status, body, _) = sign_in("wrong password");
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(body.contains("Wrong email or password."), "{body}");
@@ -519,7 +518,7 @@ fn account_writes_as_go_does() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body.contains("Use Sign out for this device."), "{body}");
 
-    // The audit log has what happened, as Go words it.
+    // The audit log has what happened.
     let actions: Vec<String> = tables::AuditEvent::query()
         .filter(tables::AuditEvent::TEAM_ID.eq(Some(team.id.clone())))
         .order_by(tables::AuditEvent::ID.asc())
@@ -1246,7 +1245,7 @@ fn users_come_and_go_as_go_tells_of_it() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.contains("Passwords need at least"), "{body}");
 
-    // Made, with the address as Go keeps it.
+    // Made, with the address.
     let bob = format!("bob-{suffix}@example.com");
     let (status, body) = call(
         a,
@@ -2087,7 +2086,7 @@ fn outside_databases_are_read_as_go_reads_them() {
     );
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Queries are written as Go writes them.
+    // Queries are.
     let (status, body) = call(
         a,
         "ConnectionService/BuildQuery",
@@ -2113,7 +2112,7 @@ fn outside_databases_are_read_as_go_reads_them() {
         "{body}"
     );
 
-    // Tried: the first rows, values as Go writes them, and how many in all.
+    // Tried: the first rows, values, and how many in all.
     let preview = |q: &str| {
         call(
             a,
@@ -2142,7 +2141,7 @@ fn outside_databases_are_read_as_go_reads_them() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.contains("relation"), "{body}");
 
-    // Checked: the database's own plan, read as Go reads it, and tips.
+    // Checked: the database's own plan, and tips.
     let check = |q: &str, target: &str| {
         call(
             a,

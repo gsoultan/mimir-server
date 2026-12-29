@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How long a run would take, what it would cost on a rented GPU and
-//! whether it fits the memory here: Go's `EstimateJob`
-//! (internal/api/estimate.go).
+//! How long a run would take, what it would cost on a rented GPU and whether
+//! it fits the memory here.
 //!
 //! Each finished run gives a pace: the time it learned for, per example
 //! and pass. A new run's guess in a place is the middle pace of the latest
@@ -48,7 +47,7 @@ const PACE_RUNS: usize = 10;
 /// is paid for too.
 const CLOUD_START: f64 = 4.0 * 60.0;
 
-/// The fewest rows a run is narrowed to. Go's `MinRows`.
+/// The fewest rows a run is narrowed to.
 const MIN_ROWS: usize = 10;
 
 /// The time a run takes is scaled by cores to this power: a run on 4 cores

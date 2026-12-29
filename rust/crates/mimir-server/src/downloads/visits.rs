@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Every visit of a plan as a CSV file, as internal/api/visitplans.go's
-//! `VisitPlanHandler` writes them, a few salespeople at a time.
+//! Every visit of a plan as a CSV file, a few salespeople at a time.
 
 use kakarot::{Code, Error, Result};
 use kinetio_http::Request;

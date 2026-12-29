@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The calls that start runs, stop them and take them up again: Go's
-//! `CreateJob`, `CancelJob`, `ResumeJob` and `StartStudy`. They need the
+//! The calls that start runs, stop them and take them up again. They need the
 //! queue in this process, so they are served only where it runs.
 
 use std::rc::Rc;
@@ -72,8 +71,7 @@ impl Training {
         svc.unary("QuickTest", endpoint(&s, Training::quick_test));
     }
 
-    /// Refuses a person who has as many runs waiting or learning as they
-    /// may. Go's `checkTrainingLimit`.
+    /// Refuses a person who has as many runs waiting or learning as they may.
     pub async fn check_limit(&self, db: &AsyncPgDb, p: &Principal) -> Result<()> {
         self.shared.meter.check_training(db, p).await
     }
@@ -92,8 +90,8 @@ impl Training {
         row.map_err(|e| internal("queue a run", e))
     }
 
-    /// Puts the next pass of run `from` in the queue in its place: `from`
-    /// no longer keeps learning, `next` does. Go's `HandOver`.
+    /// Puts the next pass of run `from` in the queue in its place: `from` no
+    /// longer keeps learning, `next` does.
     pub async fn add_after(
         &self,
         db: &AsyncPgDb,
@@ -105,9 +103,8 @@ impl Training {
         row.map_err(|e| internal("queue the next pass of a run", e))
     }
 
-    /// Checks the run a person asks for and puts it in the queue: Go's
-    /// `CreateJob`. It gives the run as it is stored, and the name of the
-    /// examples it learns from.
+    /// Checks the run a person asks for and puts it in the queue. It gives the
+    /// run as it is stored, and the name of the examples it learns from.
     pub async fn queue(
         &self,
         p: &Principal,
@@ -188,9 +185,8 @@ impl Training {
         Ok(a)
     }
 
-    /// The language model a run of `a` starts from, whose id was given;
-    /// "" teaches one from scratch. Any other kind must leave it out. Go's
-    /// `fineTuneFrom`.
+    /// The language model a run of `a` starts from, whose id was given; ""
+    /// teaches one from scratch. Any other kind must leave it out.
     async fn fine_tuned(
         &self,
         db: &AsyncPgDb,
@@ -281,8 +277,7 @@ impl Training {
         })
     }
 
-    /// Go's `CancelJob`: a run that waits is over at once, one that runs
-    /// stops at its next step.
+    /// A run that waits is over at once, one that runs stops at its next step.
     async fn cancel_job(
         &self,
         ctx: Ctx,
@@ -309,8 +304,7 @@ impl Training {
         })
     }
 
-    /// Go's `ResumeJob`: a run that was stopped or failed goes on from its
-    /// last checkpoint.
+    /// A run that was stopped or failed goes on from its last checkpoint.
     async fn resume_job(
         &self,
         ctx: Ctx,
@@ -336,8 +330,8 @@ impl Training {
         self.models.with_dataset(db, &j).await
     }
 
-    /// Go's `StartStudy`: queues a study of a finished run, or gives the
-    /// one already waiting or running.
+    /// Queues a study of a finished run, or gives the one already waiting or
+    /// running.
     async fn start_study(
         &self,
         ctx: Ctx,

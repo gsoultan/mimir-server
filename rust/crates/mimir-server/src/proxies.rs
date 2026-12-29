@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The reverse proxies whose forwarding headers are believed, as the Go
-//! server's internal/auth/proxy.go reads `-trusted-proxies`.
+//! The reverse proxies whose forwarding headers are believed.
 
 use std::fmt;
 use std::net::IpAddr;
@@ -85,9 +84,9 @@ impl Proxies {
         Proxies { tls, ..self }
     }
 
-    /// Whether the browser behind a request reached us over HTTPS: TLS
-    /// served here, or the word of a trusted proxy. `forwarded` is its
-    /// `X-Forwarded-Proto`. Go's `Proxies.HTTPS`.
+    /// Whether the browser behind a request reached us over HTTPS: TLS served
+    /// here, or the word of a trusted proxy. `forwarded` is its
+    /// `X-Forwarded-Proto`.
     pub fn https(&self, peer: Option<IpAddr>, forwarded: Option<&str>) -> bool {
         self.tls
             || peer.is_some_and(|p| self.trusts(p))
@@ -116,11 +115,11 @@ impl Proxies {
         !self.nets.is_empty()
     }
 
-    /// The address a request came from, as Go's `ClientIP`: the peer,
-    /// unless it is a trusted proxy; then the nearest address in
-    /// `X-Forwarded-For` that isn't one of ours, read from the right, since
-    /// only the entries our own proxies appended can be believed.
-    /// `forwarded_for` is each `X-Forwarded-For` header in order.
+    /// The address a request came from: the peer, unless it is a trusted
+    /// proxy; then the nearest address in `X-Forwarded-For` that isn't one of
+    /// ours, read from the right, since only the entries our own proxies
+    /// appended can be believed. `forwarded_for` is each `X-Forwarded-For`
+    /// header in order.
     pub fn client_ip<'a>(
         &self,
         peer: Option<IpAddr>,
@@ -151,7 +150,7 @@ impl Proxies {
     }
 }
 
-/// An address alone, or with a port, as Go's `parseHost` reads it.
+/// An address alone, or with a port.
 fn parse_host(s: &str) -> Option<IpAddr> {
     if let Ok(a) = s.parse::<std::net::SocketAddr>() {
         return Some(unmap(a.ip()));

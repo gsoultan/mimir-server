@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The data folder in a backup, as a tar.gz file: internal/backup/files.go.
+//! The data folder in a backup, as a tar.gz file.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -198,8 +198,8 @@ fn each(
     Ok(())
 }
 
-/// An entry's name without what a path may do besides naming a file below
-/// the folder: Go's `path.Clean` and `fs.ValidPath`.
+/// An entry's name without what a path may do besides naming a file below the
+/// folder.
 fn safe_name(name: &str) -> Option<String> {
     if name.starts_with('/') || name.contains('\\') || name.contains('\0') {
         return None;
@@ -240,7 +240,6 @@ mod tests {
         std::fs::write(path, content).unwrap();
     }
 
-    /// internal/backup's `TestArchiveAndExtract`.
     #[test]
     fn archives_and_puts_back() {
         let (from, to, work) = (folder("from"), folder("to"), folder("work"));
@@ -309,7 +308,6 @@ mod tests {
         }
     }
 
-    /// internal/backup's `TestExtractRefuses`.
     #[test]
     fn refuses_what_would_land_elsewhere() {
         for (name, want) in [

@@ -59,8 +59,7 @@ enum Kind {
     Fresh(String),
 }
 
-/// Go's `synth.Model`: each column of a table, and how they move
-/// together.
+/// Each column of a table, and how they move together.
 pub struct Model {
     cols: Vec<Column>,
     /// The lower Cholesky factor of the columns' correlation.
@@ -76,9 +75,9 @@ fn cell(row: &[String], j: usize) -> &str {
 }
 
 impl Model {
-    /// Go's `Fit`: learns a table's columns from its header and rows.
-    /// `kinds` say what an input column holds, as the server first read
-    /// it; the other columns are judged from their cells.
+    /// Learns a table's columns from its header and rows. `kinds` say what an
+    /// input column holds, as the server first read it; the other columns are
+    /// judged from their cells.
     pub fn fit(
         header: &[String],
         rows: &[Vec<String>],
@@ -115,8 +114,8 @@ impl Model {
         })
     }
 
-    /// Go's `Rows`: n rows like the ones the model learned from, one by
-    /// one, the same model and seed always giving the same rows.
+    /// N rows like the ones the model learned from, one by one, the same model
+    /// and seed always giving the same rows.
     pub fn rows(&self, n: usize, seed: u64) -> impl Iterator<Item = Vec<String>> + '_ {
         let mut r = Rand::new(Pcg::new(seed, 0xc0b1a));
         (0..n).map(move |i| {
@@ -135,7 +134,7 @@ impl Model {
 }
 
 impl Column {
-    /// Go's `learnColumn`: learns one column from its trimmed cells.
+    /// Learns one column from its trimmed cells.
     fn learn(name: &str, cells: &[&str], hint: &str) -> Column {
         let filled: Vec<&str> = cells.iter().copied().filter(|v| !v.is_empty()).collect();
         Column {
@@ -153,9 +152,9 @@ impl Column {
         values.map(|(i, v)| (v.as_str(), i)).collect()
     }
 
-    /// Go's `normal`: places a cell in normal space: where it falls among
-    /// the column's values, as a standard normal score. An empty cell is
-    /// the middle. `places` are this column's.
+    /// Places a cell in normal space: where it falls among the column's
+    /// values, as a standard normal score. An empty cell is the middle.
+    /// `places` are this column's.
     fn normal(&self, v: &str, places: &HashMap<&str, usize>, r: &mut Rand) -> f64 {
         if v.is_empty() {
             return 0.0;
@@ -189,8 +188,7 @@ impl Column {
         }
     }
 
-    /// Go's `value`: the cell at u, a share from 0 to 1, for the n-th
-    /// made-up row.
+    /// The cell at u, a share from 0 to 1, for the n-th made-up row.
     fn value(&self, u: f64, n: usize, r: &mut Rand) -> String {
         if self.empty > 0.0 && r.float64() < self.empty {
             return String::new();
@@ -252,8 +250,8 @@ impl Kind {
         Kind::choice(distinct, filled.len())
     }
 
-    /// Go's `numbers`: when every cell is a number, the numbers sorted,
-    /// whether all are whole, and the most decimal places written.
+    /// When every cell is a number, the numbers sorted, whether all are whole,
+    /// and the most decimal places written.
     fn number(filled: &[&str]) -> Option<Kind> {
         let mut sorted = Vec::with_capacity(filled.len());
         let (mut whole, mut places) = (true, 0);
@@ -276,8 +274,8 @@ impl Kind {
         })
     }
 
-    /// Go's `dates`: the one layout every cell is written in, and the
-    /// times, sorted, in seconds.
+    /// The one layout every cell is written in, and the times, sorted, in
+    /// seconds.
     fn date(filled: &[&str]) -> Option<Kind> {
         LAYOUTS.iter().find_map(|layout| {
             let secs = |v: &&str| Some(gotime::parse(layout.toks, v)?.unix() as f64);
@@ -312,8 +310,8 @@ fn number(x: f64, whole: bool, places: usize) -> String {
     format!("{x:.places$}")
 }
 
-/// Go's `quantile`: the value a share u of the sorted values lies below,
-/// between the real values.
+/// The value a share u of the sorted values lies below, between the real
+/// values.
 fn quantile(sorted: &[f64], u: f64) -> f64 {
     let last = sorted.len().saturating_sub(1);
     let p = u * last as f64;
@@ -459,8 +457,8 @@ fn id_name(name: &str) -> bool {
         || ["_id", " id", "-id"].iter().any(|w| n.ends_with(w))
 }
 
-/// Go's `prefixOf`: the letters an id starts with, like "CUST-" of
-/// "CUST-0042", so made-up ones look the same.
+/// The letters an id starts with, like "CUST-" of "CUST-0042", so made-up ones
+/// look the same.
 fn prefix_of(v: &str) -> String {
     match v.find(|c: char| c.is_ascii_digit()) {
         Some(i @ 1..=8) => v.get(..i).unwrap_or_default().to_owned(),
@@ -468,8 +466,8 @@ fn prefix_of(v: &str) -> String {
     }
 }
 
-/// Go's `correlation`: the Pearson correlation of each pair of rows of
-/// z, as the lower half of a square, the diagonal included.
+/// The Pearson correlation of each pair of rows of z, as the lower half of a
+/// square, the diagonal included.
 fn correlation(mut z: Vec<Vec<f64>>) -> Vec<Vec<f64>> {
     let mut spread = Vec::with_capacity(z.len());
     for col in &mut z {
@@ -504,8 +502,8 @@ fn correlation(mut z: Vec<Vec<f64>>) -> Vec<Vec<f64>> {
     all().enumerate().map(row).collect()
 }
 
-/// Go's `cholesky`: the lower factor L of c = L·Lᵀ, pulling c towards no
-/// correlation at all until it has one.
+/// The lower factor L of c = L·Lᵀ, pulling c towards no correlation at all
+/// until it has one.
 fn cholesky(c: &[Vec<f64>]) -> Vec<Vec<f64>> {
     let mut shrink = 1e-6;
     loop {

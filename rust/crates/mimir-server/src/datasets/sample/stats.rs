@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What rows look like, column by column, for comparing the rows kept with
-//! all of them (stats.go in internal/sample).
+//! What rows look like, column by column, for comparing the rows kept with all
+//! of them.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;

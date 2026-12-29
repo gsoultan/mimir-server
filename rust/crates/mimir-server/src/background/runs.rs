@@ -23,15 +23,13 @@ use crate::secret::SecretBox;
 /// Who does what a runner did, in the audit log.
 const SERVER: &str = "server";
 
-/// What failed when the server itself did: Go's `panicFailure`.
+/// What failed when the server itself did.
 pub const BROKE: &str = "Something went wrong on the server. It's been logged; try again.";
 
-/// How often work going on writes its progress and looks for a cancel:
-/// Go's `scoringCheck`.
+/// How often work going on writes its progress and looks for a cancel.
 pub const CHECK: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// How many rows are answered together before they are written: Go's
-/// `scoringChunk`.
+/// How many rows are answered together before they are written.
 pub const PAGE: usize = 512;
 
 #[derive(Clone)]

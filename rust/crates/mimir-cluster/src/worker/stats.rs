@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What a worker's machine is doing, for its page on the server:
-//! worker/stats.go. CPU use is the share of time busy since the last
-//! reading.
+//! What a worker's machine is doing, for its page on the server. CPU use is
+//! the share of time busy since the last reading.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

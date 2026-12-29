@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Which action turns out best in a situation, such as the next step with
-//! a customer (best-action, Go's internal/arch/decide.go).
+//! Which action turns out best in a situation, such as the next step with a
+//! customer (best-action).
 
 use std::sync::Arc;
 

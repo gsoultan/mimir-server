@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! Straight lines, support vector machines, nearest neighbours and naive
-//! Bayes (Go's internal/arch/learners.go).
+//! Bayes.
 
 use ferrostat::ml::{
     FittedLinearRegression, FittedLogisticRegression, Gamma, GaussianNb, Kernel, KnnClassifier,

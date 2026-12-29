@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! Tells people when something needs them, by email or Telegram, using the
-//! settings kept in the database: internal/alert.
+//! settings kept in the database.
 
 pub mod smtp;
 
@@ -31,7 +31,7 @@ const TELEGRAM_TIMEOUT: Duration = Duration::from_secs(15);
 /// Where Telegram's bots are.
 const TELEGRAM: &str = "https://api.telegram.org";
 
-/// Reads both channels' settings: Go's `alert.Load`.
+/// Reads both channels' settings.
 pub async fn load(db: &AsyncPgDb, secrets: Option<&SecretBox>) -> Result<(Email, Telegram), Error> {
     let email = match stored(db, secrets, KEY_EMAIL).await? {
         Some(v) => Email::from_json(&v).map_err(|e| internal("email setting", e))?,

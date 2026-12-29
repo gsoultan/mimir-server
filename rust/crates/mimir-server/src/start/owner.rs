@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The first owner of a server that has its database but no accounts yet:
-//! internal/api/access.go's `PrepareSetup` and `Setup`.
+//! The first owner of a server that has its database but no accounts yet.
 //!
 //! Until there is one the server would belong to whoever found it first, so
 //! making one needs a one-time token that only someone who can read the
@@ -29,7 +28,7 @@ pub const TOKEN_ENV: &str = "MIMIR_SETUP_TOKEN";
 /// The shortest setup token it may set.
 const LEAST: usize = 16;
 
-/// The letters of a random token: base32, as Go's `rand.Text`.
+/// The letters of a random token: base32.
 const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 /// The token setup asks for: `preset`, or a new random one when there is

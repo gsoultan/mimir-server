@@ -5,10 +5,9 @@
 // at the root of this repository.
 
 //! Reading a model file someone uploads: what kind of model it holds, what
-//! that reads and answers, and whether it runs here, as internal/api's
-//! `CreateModel` finds it out. A file is loaded once before it is kept, so
-//! that one that doesn't fit is refused now rather than on the first
-//! question.
+//! that reads and answers, and whether it runs here. A file is loaded once
+//! before it is kept, so that one that doesn't fit is refused now rather than
+//! on the first question.
 //!
 //! It holds the file in memory once, and only one file at a time is read
 //! ([`Intake`]), so uploads take at most the largest file the server takes,
@@ -235,9 +234,9 @@ fn whole(data: &str, rules: &Rules, source: Source) -> Result<Taken, Refused> {
     })
 }
 
-/// The file as a Mimir Model file: itself when it is one, or a new one it
-/// is converted into, in which case it is removed. With it, its sum where
-/// that is known, and what the file was. Go's `toMim`.
+/// The file as a Mimir Model file: itself when it is one, or a new one it is
+/// converted into, in which case it is removed. With it, its sum where that is
+/// known, and what the file was.
 fn to_mim(
     data: &str,
     file: Spare,
@@ -297,7 +296,7 @@ fn kind_of(b: &[u8], from: Format) -> Result<&'static Architecture, Refused> {
 }
 
 /// Loads a whole model once, and gives what it reads and answers where the
-/// file says so. Go's `checkFile`.
+/// file says so.
 fn runs(kind: &Architecture, map: Map) -> mimir_runtime::Result<Spec> {
     match kind.answers.as_str() {
         output::WRITTEN => drop(LanguageModel::open(map)?),

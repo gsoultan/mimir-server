@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What slows down password and code guessing: internal/auth/limiter.go.
-//! One of each serves every core, so a guesser gets no more tries by
-//! landing on another one.
+//! What slows down password and code guessing. One of each serves every core,
+//! so a guesser gets no more tries by landing on another one.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};

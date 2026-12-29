@@ -4,9 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What the server does on its own, between calls: how its loops are kept
-//! going, woken and stopped. internal/safe's `Run` and `Loop`, and the part
-//! of cmd/mimir-server that starts them.
+//! What the server does on its own, between calls.
 //!
 //! The Go server still runs these loops, so nothing here starts by itself:
 //! [`Background::start`] is for the switch. Every loop runs on the core
@@ -184,7 +182,7 @@ impl Drop for Listed<'_> {
     }
 }
 
-/// A steady beat: Go's `time.Ticker`. Beats missed while busy are skipped.
+/// A steady beat. Beats missed while busy are skipped.
 pub struct Every {
     next: Instant,
     period: Duration,
@@ -226,9 +224,9 @@ impl Every {
     }
 }
 
-/// Runs `work` as a task of its own and gives what it came to, or `None`
-/// when it panicked, which is logged as what failed and counted: Go's
-/// `safe.Run`. Dropped part way, it takes the task with it.
+/// Runs `work` as a task of its own and gives what it came to, or `None` when
+/// it panicked, which is logged as what failed and counted. Dropped part way,
+/// it takes the task with it.
 pub async fn run<T: 'static>(what: &str, work: impl Future<Output = T> + 'static) -> Option<T> {
     let mut task = Held(kinetio::spawn(work));
     match (&mut task.0).await {
@@ -291,9 +289,9 @@ fn message(panic: &(dyn Any + Send)) -> &str {
         .unwrap_or("no message")
 }
 
-/// Runs what `work` makes until it is time to stop, making it again a
-/// second later when it panics, so a loop such as a queue's never ends for
-/// good: Go's `safe.Loop`. The work itself should end only when told to.
+/// Runs what `work` makes until it is time to stop, making it again a second
+/// later when it panics, so a loop such as a queue's never ends for good. The
+/// work itself should end only when told to.
 pub async fn keep<F, W>(what: &str, stop: Stop, work: F)
 where
     F: Fn(Stop) -> W,

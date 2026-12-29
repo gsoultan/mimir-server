@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The queue of jobs (Go's runner.go): it takes queued jobs, several at
-//! once, has each taught here or by a worker, and notes how each ended.
-//! Jobs that keep learning get their next pass once it is due.
+//! The queue of jobs: it takes queued jobs, several at once, has each taught
+//! here or by a worker, and notes how each ended. Jobs that keep learning get
+//! their next pass once it is due.
 //!
 //! It works on threads of its own and blocks, so a server gives it one
 //! thread to [`Runner::run`] on. What it stores and asks goes through the

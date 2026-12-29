@@ -26,10 +26,10 @@ pub const KEY_TRIM: &str = "trim.last";
 /// How long worker stats are kept for charts.
 const WORKER_SAMPLES: chrono::Duration = chrono::Duration::days(7);
 
-/// How long recorded answers are kept: Go's `AnswerKeep`.
+/// How long recorded answers are kept.
 pub const ANSWERS: chrono::Duration = chrono::Duration::days(30);
 
-/// How long a day's counts of answers are kept: Go's `AnswerDayKeep`.
+/// How long a day's counts of answers are kept.
 pub const ANSWER_COUNTS: chrono::Duration = chrono::Duration::days(400);
 
 /// "Forever", as far as anyone cares, in days.
@@ -70,7 +70,7 @@ pub async fn tidy(db: &Database, log: &Database) -> Result<u64, String> {
     Ok(rows)
 }
 
-/// The retention setting: Go's `LoadRetention`.
+/// The retention setting.
 pub async fn retention(db: &AsyncPgDb) -> Result<Retention, String> {
     let raw = store::get(db, None, KEY_RETENTION)
         .await

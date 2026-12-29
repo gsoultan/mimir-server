@@ -5,9 +5,8 @@
 // at the root of this repository.
 
 //! The server a console started with no database is: the web app, and the
-//! `AuthService` calls its setup screen makes. Every other call answers
-//! 503 until setup is done. internal/setup/server.go and
-//! internal/server/server.go's `SetupHandler`.
+//! `AuthService` calls its setup screen makes. Every other call answers 503
+//! until setup is done.
 //!
 //! Until the configuration file exists anyone who reaches the port could
 //! claim the server, so every step that changes anything needs the one-time

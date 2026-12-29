@@ -5,9 +5,8 @@
 // at the root of this repository.
 
 //! Sends the spans this process records to an OpenTelemetry collector, over
-//! OTLP/HTTP, when the environment names one: `SetupTracing` of
-//! internal/obs/trace.go. What is recorded, and which variables say so, is
-//! [`mimir_trace`]'s.
+//! OTLP/HTTP, when the environment names one. What is recorded, and which
+//! variables say so, is [`mimir_trace`]'s.
 //!
 //! A thread of its own sends them, a batch at a time, so that a collector
 //! that is slow or gone holds up nothing: what it doesn't take in time is

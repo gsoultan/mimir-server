@@ -236,7 +236,7 @@ impl Flags {
         &self.rest
     }
 
-    /// Every flag with its text and default, as Go's `PrintDefaults`.
+    /// Every flag with its text and default.
     pub fn defaults(&self) -> String {
         let mut flags: Vec<&Flag> = self.flags.iter().collect();
         flags.sort_by_key(|f| f.name);
@@ -311,7 +311,6 @@ impl Flag {
     }
 }
 
-/// Go's `strconv.ParseBool`.
 pub fn parse_bool(v: &str) -> Option<bool> {
     match v {
         "1" | "t" | "T" | "TRUE" | "true" | "True" => Some(true),
@@ -320,9 +319,8 @@ pub fn parse_bool(v: &str) -> Option<bool> {
     }
 }
 
-/// Go's `strconv.ParseInt(v, 0, 64)`: a sign, then a decimal number or one
-/// with 0x, 0o, 0b or a leading 0, which may have underscores between
-/// digits.
+/// A sign, then a decimal number or one with 0x, 0o, 0b or a leading 0, which
+/// may have underscores between digits.
 fn parse_int(v: &str) -> Result<i64, &'static str> {
     let (negative, digits) = match v.as_bytes().first() {
         Some(b'-') => (true, v.get(1..).unwrap_or_default()),
@@ -417,7 +415,7 @@ pub fn parse_duration(v: &str) -> Option<Duration> {
     u64::try_from(total).ok().map(Duration::from_nanos)
 }
 
-/// A duration as Go writes it: `45s`, `1m0s`, `1.5s`, `2ms`.
+/// A duration: `45s`, `1m0s`, `1.5s`, `2ms`.
 pub fn duration_text(d: Duration) -> String {
     let nanos = d.as_nanos();
     if nanos == 0 {

@@ -20,18 +20,17 @@ use crate::solutions::cond::{eq_fold, go_lower};
 use crate::solutions::plan::{list_key, normal};
 use crate::text::go_quote;
 
-/// The list a plan's company days off go by, with the columns who, first
-/// day and last day. No list of people's can have it, as it starts with a
-/// character they can't type. Go's `companyDaysOffName`.
+/// The list a plan's company days off go by, with the columns who, first day
+/// and last day. No list of people's can have it, as it starts with a
+/// character they can't type.
 pub const COMPANY_DAYS_OFF: &str = "\0company days off";
 
-/// Go's `maxPeople`.
 const MAX_PEOPLE: usize = 500;
 
 /// Days off longer than this are read as their first day alone.
 const LONGEST_OFF: i64 = 62 * 86_400;
 
-/// Someone who takes rows. Go's `SolutionPerson`.
+/// Someone who takes rows.
 #[derive(Clone, Debug, Default)]
 pub struct Person {
     pub name: String,
@@ -67,7 +66,7 @@ pub struct FromRows {
     lists: Arc<Lists>,
 }
 
-/// The first of `header` named like one of `names`. Go's `guessColumn`.
+/// The first of `header` named like one of `names`.
 pub fn guess<'a>(header: &'a [String], names: &[&str]) -> &'a str {
     names
         .iter()
@@ -129,7 +128,7 @@ impl From {
     }
 }
 
-/// Says what is wrong with the people, if anything. Go's `checkPeople`.
+/// Says what is wrong with the people, if anything.
 fn check(people: &[Person]) -> Result<(), String> {
     if people.is_empty() {
         return Err("Add the people who take the rows".into());
@@ -169,8 +168,7 @@ fn column(l: &List, name: &str, what: &str) -> Result<Option<usize>, String> {
     }
 }
 
-/// Those typed, then those of the people list, with their days off. Go's
-/// `peopleOf`.
+/// Those typed, then those of the people list, with their days off.
 fn typed_and_listed(r: &Settings, lists: &Lists) -> Result<(Vec<Person>, Vec<String>), String> {
     let mut people: Vec<Person> = r
         .people
@@ -271,8 +269,7 @@ struct OffColumns {
 }
 
 /// Gives people their days off, from the plan's list of them and from the
-/// company's. Also says which names in the plan's list nobody has. Go's
-/// `withDaysOff`.
+/// company's. Also says which names in the plan's list nobody has.
 fn days_off(
     r: &Settings,
     lists: &Lists,
@@ -403,9 +400,8 @@ fn first(kept: &mut String, v: &str) {
 }
 
 impl FromRows {
-    /// One person for each value of the match column, in the order they
-    /// first come, named by the name column when there is one. Go's
-    /// `peopleFromRows`.
+    /// One person for each value of the match column, in the order they first
+    /// come, named by the name column when there is one.
     fn read(&self, rows: &[Held], takes: Option<usize>) -> Vec<Person> {
         let mut at: HashMap<String, usize> = HashMap::new();
         let mut people: Vec<Person> = Vec::new();
@@ -463,7 +459,7 @@ impl FromRows {
 /// them takes no more memory.
 const REMEMBERED: usize = 10_000;
 
-/// Who may take which rows. Go's `takes`.
+/// Who may take which rows.
 pub struct Takers {
     col: Option<usize>,
     /// The values each person takes; none when they take any row.

@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Judging a model on examples, one by one, for the report of its run (the
-//! scoring half of Go's report.go).
+//! Judging a model on examples, one by one, for the report of its run.
 
 use std::time::Instant;
 

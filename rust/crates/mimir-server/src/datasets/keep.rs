@@ -4,10 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Dataset rows with their files as they are written: a new dataset, one
-//! read again, and the versions runs learn from. internal/store's
-//! `CreateDataset`, `RefreshDataset`, `NewDatasetVersion` and
-//! `PruneDatasetVersions`.
+//! Dataset rows with their files as they are written: a new dataset, one read
+//! again, and the versions runs learn from.
 
 use std::path::{Path, PathBuf};
 
@@ -35,13 +33,13 @@ pub fn now() -> DateTime<Utc> {
     t.duration_trunc(Duration::milliseconds(1)).unwrap_or(t)
 }
 
-/// Where a table's CSV is kept. Go's `DatasetPath`.
+/// Where a table's CSV is kept.
 pub fn table_path(data: &str, id: &str) -> PathBuf {
     Path::new(data).join("datasets").join(format!("{id}.csv"))
 }
 
-/// Where a dataset's examples are kept: a table's CSV, or the ZIP of photos
-/// or sounds. Go's `datasetFile`.
+/// Where a dataset's examples are kept: a table's CSV, or the ZIP of photos or
+/// sounds.
 pub fn file_path(data: &str, d: &Dataset) -> PathBuf {
     if is_archive(d.kind) {
         let dir = Path::new(data).join("datasets");
@@ -135,7 +133,7 @@ pub async fn put(
     Ok(())
 }
 
-/// Puts fresh rows in a dataset. Go's `RefreshDataset`.
+/// Puts fresh rows in a dataset.
 pub async fn refresh(
     db: &AsyncPgDb,
     data: &str,
@@ -169,7 +167,7 @@ pub async fn refresh(
     Ok(())
 }
 
-/// Keeps a name within what the name column takes. Go's `trimName`.
+/// Keeps a name within what the name column takes.
 pub fn trim_name(s: String) -> String {
     if s.chars().count() <= 100 {
         return s;
@@ -177,9 +175,9 @@ pub fn trim_name(s: String) -> String {
     s.chars().take(99).chain(['…']).collect()
 }
 
-/// Keeps the rows `d` holds now as a dataset of their own, for a training
-/// run to learn from: `d` can then be read again without changing what the
-/// run learned from. Go's `NewDatasetVersion`.
+/// Keeps the rows `d` holds now as a dataset of their own, for a training run
+/// to learn from: `d` can then be read again without changing what the run
+/// learned from.
 pub async fn new_version(db: &AsyncPgDb, data: &str, d: &Dataset) -> Result<Dataset, Error> {
     let read = d.refresh_time.unwrap_or(d.create_time);
     let mut v = Dataset {
@@ -207,7 +205,7 @@ pub async fn new_version(db: &AsyncPgDb, data: &str, d: &Dataset) -> Result<Data
 }
 
 /// Deletes the versions of a dataset that no training run learns from any
-/// more. Go's `PruneDatasetVersions`.
+/// more.
 pub async fn prune_versions(db: &AsyncPgDb, data: &str, id: &str) -> Result<usize, Error> {
     let mut gone = 0;
     for v in store::versions(db, id).await? {
@@ -218,8 +216,8 @@ pub async fn prune_versions(db: &AsyncPgDb, data: &str, id: &str) -> Result<usiz
     Ok(gone)
 }
 
-/// The dataset that holds the examples of a model from a history, if it
-/// has one. Go's `HistoryDataset`.
+/// The dataset that holds the examples of a model from a history, if it has
+/// one.
 pub async fn of_history(db: &AsyncPgDb, forecast_id: &str) -> Result<Option<Dataset>, Error> {
     Dataset::query()
         .filter(Dataset::FORECAST_ID.eq(forecast_id.to_owned()))
@@ -232,7 +230,6 @@ pub async fn of_history(db: &AsyncPgDb, forecast_id: &str) -> Result<Option<Data
 }
 
 /// Makes a dataset a version of another; one deleted meanwhile is left.
-/// Go's `SetDatasetVersionOf`.
 pub async fn set_version_of(db: &AsyncPgDb, id: &str, of: &str) -> Result<(), Error> {
     Dataset::query()
         .filter(Dataset::ID.eq(id.to_owned()))

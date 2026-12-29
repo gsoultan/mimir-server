@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Asking order forecasts and models from a history about the rows of a
-//! table, as a solution's questions do: internal/api's `forecastAsker` and
-//! `historyAsker`, and its `historyCache`.
+//! Asking order forecasts and models from a history about the rows of a table,
+//! as a solution's questions do.
 //!
 //! A row only says who it is about. What the models are asked is worked
 //! out from the forecast's own history as of today, the same way its
@@ -37,10 +36,9 @@ use crate::asking::{problem, Cells, Engine, Fault, Ready, Shelf};
 use crate::files;
 use crate::solutions::plan::suggest;
 
-/// Go's `forecastQuestionDays`: how many days ahead a question asks about,
-/// unless the forecast says.
+/// How many days ahead a question asks about, unless the forecast says.
 const QUESTION_DAYS: i64 = 30;
-/// Go's `historyFresh`: how long a forecast made ready is kept.
+/// How long a forecast made ready is kept.
 const FRESH: Duration = Duration::from_secs(5 * 60);
 /// The most forecasts kept ready; past it, it starts again empty.
 const MOST: usize = 16;
@@ -81,7 +79,7 @@ enum Asks<T> {
     },
 }
 
-/// A forecast made ready to be asked: Go's `planForecast`.
+/// A forecast made ready to be asked.
 pub struct ReadyForecast {
     ahead: i64,
     known: Known,
@@ -99,9 +97,9 @@ type Loaded = Result<Arc<ReadyForecast>, String>;
 /// A forecast as it was taught.
 type Key = (String, Option<DateTime<Utc>>);
 
-/// The forecasts made ready a moment ago, shared by all cores: Go's
-/// `historyCache`. At most 16 stay in memory, for five minutes, and those
-/// who need the same one at once wait for one reading of its history.
+/// The forecasts made ready a moment ago, shared by all cores. At most 16 stay
+/// in memory, for five minutes, and those who need the same one at once wait
+/// for one reading of its history.
 #[derive(Default)]
 pub struct Histories {
     kept: Mutex<HashMap<String, Kept>>,
@@ -271,10 +269,10 @@ fn matched<'a>(matches: &'a [(String, String)], want: &'a str) -> &'a str {
         .map_or(want, |(_, from)| from)
 }
 
-/// The table's column for each of the columns `who` that name what a
-/// model from a history answers about: the one matched to it, the one
-/// with its name, or one with a name like it that no other took. The error
-/// is the first with none. Go's `idsIn`.
+/// The table's column for each of the columns `who` that name what a model
+/// from a history answers about: the one matched to it, the one with its name,
+/// or one with a name like it that no other took. The error is the first with
+/// none.
 fn ids_in(
     who: &[String],
     matches: &[(String, String)],
@@ -308,10 +306,9 @@ fn ids_in(
 }
 
 impl ReadyForecast {
-    /// Readies the forecast for rows with the columns `known`; `matches`
-    /// says which column holds an id under another name. The error, for
-    /// people, starts with `label`, the question's name. Go's
-    /// `forecastAsker`.
+    /// Readies the forecast for rows with the columns `known`; `matches` says
+    /// which column holds an id under another name. The error, for people,
+    /// starts with `label`, the question's name.
     pub fn asker(
         self: &Arc<Self>,
         label: &str,
@@ -371,7 +368,6 @@ impl ReadyForecast {
     }
 
     /// What the forecast knows of whoever has these ids, as of `today`.
-    /// Go's `Outlook` and `At`.
     fn about(&self, who: &[String], today: i64) -> Seen {
         match &self.known {
             Known::Records(h) => {
@@ -687,8 +683,8 @@ fn sum(v: f64) -> Option<f64> {
     (v > 0.0 && v.is_finite()).then(|| v.round())
 }
 
-/// A number as a cell: two places, or four below one, without the zeros
-/// at its end. Go's `roundCell`.
+/// A number as a cell: two places, or four below one, without the zeros at its
+/// end.
 fn amount(v: f64) -> String {
     let places = if v.abs() < 1.0 { 4 } else { 2 };
     let s = format!("{v:.places$}");

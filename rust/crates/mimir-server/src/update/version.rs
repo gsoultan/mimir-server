@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Release versions, compared the way the Go server compares them:
-//! internal/update/version.go.
+//! Release versions, compared.
 
 use std::cmp::Ordering;
 

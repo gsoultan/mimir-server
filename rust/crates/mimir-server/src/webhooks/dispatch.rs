@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Sends what is due in the outbox: internal/webhook's `Dispatcher`.
+//! Sends what is due in the outbox.
 //!
 //! Each event is signed, retried for about a day, and never sent to a
 //! private address unless the server allows it. Different webhooks are sent
@@ -69,7 +69,7 @@ const ANSWER: usize = 64 << 10;
 static QUEUED: LazyLock<Kick> = LazyLock::new(Kick::default);
 
 /// What wakes the server's own dispatcher as soon as there is something to
-/// send: Go's `Service.Kick`.
+/// send.
 pub fn queued() -> Kick {
     QUEUED.clone()
 }
@@ -371,7 +371,7 @@ impl Dispatcher {
     }
 }
 
-/// The last part of an error, what a person needs: Go's `shortErr`.
+/// The last part of an error, what a person needs.
 fn short(e: &Error) -> String {
     let s = e.to_string();
     s.rsplit_once(": ")

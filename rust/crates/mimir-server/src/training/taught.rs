@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Storing what a run taught as a newer version of a model:
-//! internal/store's `AddVersion` and `prune`. A new model is stored as any
-//! other ([`keep::create`]). A file goes first and its row second, so a row
-//! never points at a file that isn't there.
+//! Storing what a run taught as a newer version of a model. A new model is
+//! stored as any other ([`keep::create`]). A file goes first and its row
+//! second, so a row never points at a file that isn't there.
 
 use std::path::PathBuf;
 
@@ -24,8 +23,7 @@ use crate::models::keep::{self, NewModel};
 use crate::models::store::{self, now, version_path, KEPT_VERSIONS};
 use crate::models::weights::{self, Weights};
 
-/// What made a version: a pass that continued the model. Go's
-/// `VersionKeepLearning`.
+/// What made a version: a pass that continued the model.
 const KEPT_LEARNING: i32 = 3;
 
 /// The version `new` is of the model with this id, not numbered yet.
@@ -59,9 +57,8 @@ async fn place(w: Weights, to: PathBuf) -> Result<(), Error> {
     placed.await.map_err(|e| internal("write weights", e))
 }
 
-/// Stores a newer version of the model with this id, which answers from
-/// now on when `live`, and is only kept when not. `None` when the model is
-/// gone. Go's `AddVersion`.
+/// Stores a newer version of the model with this id, which answers from now on
+/// when `live`, and is only kept when not. `None` when the model is gone.
 pub async fn add_version(
     db: &AsyncPgDb,
     data: &str,
@@ -130,7 +127,6 @@ where
 
 /// Removes a model's oldest versions past those kept, never the one that
 /// answers or the one on trial. A failure only leaves some more of them.
-/// Go's `prune`.
 async fn prune(db: &AsyncPgDb, data: &str, id: &str) {
     let Ok(Some(m)) = store::model(db, id).await else {
         return;

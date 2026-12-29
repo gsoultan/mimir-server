@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The rows no model learns from: those a benchmark freezes, and those a
-//! run keeps aside for scoring (Go's holdout.go, heldout.go and
-//! randomrow.go).
+//! The rows no model learns from: those a benchmark freezes, and those a run
+//! keeps aside for scoring.
 
 use std::collections::HashSet;
 

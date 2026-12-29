@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Taking the program out of a release for Windows, which is a .zip:
-//! `unzip` of internal/update/updater.go. Only what scripts/package.sh
-//! makes is read: one part, no encryption, and nothing of 4 GB or more.
+//! Taking the program out of a release for Windows, which is a .zip. Only
+//! what scripts/package.sh makes is read: one part, no encryption, and
+//! nothing of 4 GB or more.
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek as _, SeekFrom};

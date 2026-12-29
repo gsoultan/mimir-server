@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `DraftTemplate`, answered as internal/api's usertemplates.go answers
-//! it: a template drafted from a model taught from a table, read from the
-//! model's row, its run and its dataset. The weights are never read.
+//! `DraftTemplate`: a template drafted from a model taught from a table, read
+//! from the model's row, its run and its dataset. The weights are never read.
 
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
@@ -21,11 +20,9 @@ use crate::accounts::service::valid_id;
 use crate::auth::{self, internal};
 use crate::text::go_quote;
 
-/// Go's `store.DatasetTable`.
 const DATASET_TABLE: i32 = 1;
 
-/// One column of a model, as Go's `schema.Column` reads from the row:
-/// only what a draft needs.
+/// One column of a model from the row: only what a draft needs.
 #[derive(Debug, PartialEq)]
 struct Column {
     name: String,
@@ -33,8 +30,8 @@ struct Column {
     values: Vec<String>,
 }
 
-/// Go's `fromDoc[schema.Column]`: the columns, or none when the document
-/// doesn't unmarshal into them or holds none.
+/// The columns, or none when the document doesn't unmarshal into them or holds
+/// none.
 fn columns(doc: &Value) -> Vec<Column> {
     let Value::Array(items) = doc else {
         return Vec::new();
@@ -107,8 +104,8 @@ fn column(v: &Value) -> std::result::Result<Column, ()> {
     Ok(c)
 }
 
-/// Go's `niceRows`: how many rows a model learned from, rounded down to a
-/// round number to ask for, at least 100.
+/// How many rows a model learned from, rounded down to a round number to ask
+/// for, at least 100.
 fn nice_rows(n: i64) -> i64 {
     [
         100_000, 50_000, 20_000, 10_000, 5_000, 2_000, 1_000, 500, 200,
@@ -119,7 +116,6 @@ fn nice_rows(n: i64) -> i64 {
 }
 
 impl Templates {
-    /// Go's `DraftTemplate`.
     pub(super) async fn draft_template(
         &self,
         ctx: Ctx,

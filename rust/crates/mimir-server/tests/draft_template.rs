@@ -5,8 +5,8 @@
 // at the root of this repository.
 
 //! `TemplateService/DraftTemplate` served here: a template drafted from a
-//! model's row, its run and its dataset, as the Go server writes them.
-//! Needs MIMIR_TEST_DATABASE_URL; without it the test says so and passes.
+//! model's row, its run and its dataset. Needs MIMIR_TEST_DATABASE_URL;
+//! without it the test says so and passes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

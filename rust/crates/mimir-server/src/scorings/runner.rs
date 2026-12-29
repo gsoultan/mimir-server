@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Queued scorings run in the background, a few at a time: Go's
-//! `RunScorings`. Each answers every row of its table with a model, into a
-//! file its team downloads.
+//! Queued scorings run in the background, a few at a time. Each answers every
+//! row of its table with a model, into a file its team downloads.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -36,11 +35,10 @@ pub const AT_ONCE: usize = 2;
 const STOPPED: &str = "stopped";
 const NOT_WRITTEN: &str = "The results couldn't be written.";
 
-/// What a row that broke the server says: Go's `rowPanic`.
+/// What a row that broke the server says.
 const ROW_BROKE: &str = "something went wrong answering this row";
 
-/// How often the queue is looked at without being kicked: Go's
-/// `scoringPoll`.
+/// How often the queue is looked at without being kicked.
 const LOOK: Duration = Duration::from_secs(30);
 
 /// How long after the database couldn't be reached it is tried again.
@@ -118,8 +116,7 @@ async fn start_waiting(
     Ok(())
 }
 
-/// Runs one claimed scoring to its end and records how it went: Go's
-/// `runScoring`.
+/// Runs one claimed scoring to its end and records how it went.
 async fn run_one(runs: &Rc<Runs>, queue: &Queue, stop: &Stop, sc: Scoring) {
     let began = Instant::now();
     let id = sc.row.id.clone();
@@ -259,8 +256,8 @@ async fn tell(runs: &Runs, id: &str, failure: Option<&str>) {
     runs.tell(&db, ended).await;
 }
 
-/// Answers every row of a scoring into its temporary results file: Go's
-/// `score1`. The error says why it couldn't, for people.
+/// Answers every row of a scoring into its temporary results file. The error
+/// says why it couldn't, for people.
 async fn score(runs: &Runs, sc: &Scoring) -> Result<Results, String> {
     let db = runs.db().await.map_err(|e| e.message)?;
     let Ok(Some(model)) = runs.shelf.get(&db, &sc.row.model_id).await else {
@@ -388,8 +385,7 @@ impl Scored<'_> {
 }
 
 /// A scoring's rows: kept from an upload or from when it was made, a
-/// dataset's, or fetched again from its database or storage. Go's
-/// `scoringRows`.
+/// dataset's, or fetched again from its database or storage.
 async fn rows_of(runs: &Runs, sc: &Scoring) -> Result<Vec<u8>, String> {
     let r = &sc.row;
     let upload = r.driver.is_empty() && r.dataset_id.is_empty();

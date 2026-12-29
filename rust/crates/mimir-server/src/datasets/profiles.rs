@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! `ProfileDataset` and `ProfileData`, as internal/api's training.go
-//! answers them: what is in a saved table, or in an uploaded one, from
-//! package profile (`datasets/profile.rs`).
+//! `ProfileDataset` and `ProfileData`: what is in a saved table, or in an
+//! uploaded one, from package profile (`datasets/profile.rs`).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -30,8 +29,8 @@ fn now() -> i64 {
 }
 
 impl Datasets {
-    /// Go's `ProfileDataset`: a table dataset described. Photos, sounds
-    /// and text have no table, so their profile is empty.
+    /// A table dataset described. Photos, sounds and text have no table, so
+    /// their profile is empty.
     pub(super) async fn profile_dataset(
         &self,
         ctx: Ctx,
@@ -71,8 +70,7 @@ impl Datasets {
         Ok(res)
     }
 
-    /// Go's `ProfileData`: an uploaded table, or the rows of a query,
-    /// described; nothing is kept.
+    /// An uploaded table, or the rows of a query, described; nothing is kept.
     pub(super) async fn profile_data(
         &self,
         ctx: Ctx,

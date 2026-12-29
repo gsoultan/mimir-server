@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Which kind of model suits a table: Go's `AdviseKind` and `QuickTest`
-//! (internal/api/advise.go), over the rules and the test in
+//! Which kind of model suits a table: over the rules and the test in
 //! [`mimir_training`].
 
 use std::collections::{HashMap, VecDeque};
@@ -115,7 +114,7 @@ impl Drop for Leaves {
 }
 
 impl Training {
-    /// One of the team's tables. Go's `tableSource`.
+    /// One of the team's tables.
     async fn table(&self, ctx: &Ctx, id: &str) -> Result<tables::Dataset> {
         let p = caller(ctx)?;
         let db = self.models.db().await?;

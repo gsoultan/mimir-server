@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! BenchmarkService against a real database, as the Go server answers.
+//! BenchmarkService against a real database.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 mod common;

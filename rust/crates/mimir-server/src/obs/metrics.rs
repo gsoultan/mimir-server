@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The server's metrics, by name: internal/obs/metrics.go.
+//! The server's metrics, by name.
 
 use std::time::Duration;
 

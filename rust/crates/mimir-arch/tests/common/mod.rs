@@ -34,7 +34,7 @@ pub struct Fixture {
     pub features: Vec<String>,
     pub target: String,
     pub known: Vec<Column>,
-    /// The settings and the report of the run, as the Go server kept them.
+    /// The settings and the report of the run.
     pub settings: Value,
     pub report: Value,
     pub history: Value,

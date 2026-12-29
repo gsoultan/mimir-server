@@ -4,10 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What first-run setup does for a console started with no database: it
-//! takes the main database, an optional log database, the secret key, how
-//! long history is kept and the first owner, applies them and writes the
-//! configuration file. internal/setup/setup.go.
+//! What first-run setup does for a console started with no database: it takes
+//! the main database, an optional log database, the secret key, how long
+//! history is kept and the first owner, applies them and writes the
+//! configuration file.
 //!
 //! Everything here waits on files, databases or the password's hash, so it
 //! runs on a thread that may block.
@@ -306,7 +306,6 @@ fn told(e: kakarot::Error) -> Failure {
 mod tests {
     use super::*;
 
-    /// internal/setup/setup_test.go, `TestCheckListen`.
     #[test]
     fn listen_addresses() {
         assert_eq!(check_listen("127.0.0.1:0"), Ok(()));

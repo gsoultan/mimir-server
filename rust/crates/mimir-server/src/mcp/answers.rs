@@ -118,6 +118,7 @@ impl From<pb::PredictResponse> for Answer {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -130,7 +131,6 @@ mod tests {
         let guess = |label: &str, probability| pb::Guess {
             label: label.to_owned(),
             probability,
-            ..pb::Guess::default()
         };
         let one = pb::PredictResponse {
             guesses: vec![guess("apple", 0.9)],

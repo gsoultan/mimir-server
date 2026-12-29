@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Pull details: pieces pulled out of a text, like an order number, an
-//! email address or an amount in a message (Go's internal/arch/details.go).
+//! Pull details: pieces pulled out of a text, like an order number, an email
+//! address or an amount in a message.
 //!
 //! Each detail has a column that holds it as the text writes it, or
 //! nothing when the text doesn't. It learns the ways each is written, A-9
@@ -94,7 +94,7 @@ pub struct Detail {
 }
 
 impl Details {
-    /// Reads the model a `.mim` file holds (Go's `runtime.OpenDetails`).
+    /// Reads the model a `.mim` file holds.
     pub fn read(file: &[u8]) -> Result<Details> {
         let t = Tensors::read(file)?;
         Details::parse(t.shape().unwrap_or_default())

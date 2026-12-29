@@ -6,7 +6,7 @@
 
 //! Connection strings typed into datasets, scorings, visit plans and
 //! forecasts, as servers before saved connections kept them, moved to saved
-//! connections: internal/store/connections.go's `adoptConnections`.
+//! connections.
 
 use std::collections::{HashMap, HashSet};
 
@@ -246,8 +246,7 @@ fn claim(tx: &PgTx, row: &Typed, connection: &str) -> Result<(), Adopt> {
     Ok(())
 }
 
-/// Reads a stored driver and string into a kind, fields and secret: Go's
-/// `conns.FromSource`.
+/// Reads a stored driver and string into a kind, fields and secret.
 fn from_source(driver: &str, dsn: &str) -> Result<(String, Settings, String), ()> {
     match driver {
         conns::REMOTE => through_workers(dsn),
@@ -310,8 +309,7 @@ fn text(v: &Value, key: &str) -> String {
         .to_owned()
 }
 
-/// Suggests a name for a connection moved over from a stored string: Go's
-/// `conns.Name`.
+/// Suggests a name for a connection moved over from a stored string.
 fn name(kind: &str, s: &Settings) -> String {
     match kind {
         "postgres" | "mysql" if s.raw || s.database.is_empty() => {

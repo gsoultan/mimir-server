@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The settings page, whose training part this process keeps in memory:
-//! Go's `GetSettings` and `UpdateTraining`.
+//! The settings page, whose training part this process keeps in memory.
 
 use std::rc::Rc;
 

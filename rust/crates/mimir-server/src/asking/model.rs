@@ -35,7 +35,7 @@ pub struct Ready {
     /// What the caches know it by: its id, or another name for a version on
     /// trial, so that both stay loaded.
     pub key: String,
-    /// Changes with the weights: Go's `WeightsVersion`.
+    /// Changes with the weights.
     pub weights: String,
     pub file: PathBuf,
 }
@@ -47,9 +47,9 @@ fn sizes(shape: &[i64]) -> Vec<usize> {
         .collect()
 }
 
-/// A model's columns as its row keeps them. Workers used to send columns
-/// back without the width of a text column, which is then counted from the
-/// names of the numbers the model reads (Go's `schema.Sized`).
+/// A model's columns as its row keeps them. Workers used to send columns back
+/// without the width of a text column, which is then counted from the names of
+/// the numbers the model reads.
 pub fn columns(m: &tables::MlModel) -> Vec<Column> {
     let kept = m.columns.as_array().map(Vec::as_slice).unwrap_or_default();
     let mut all: Vec<Column> = kept.iter().map(Column::from_json).collect();
@@ -76,8 +76,8 @@ fn width(name: &str, features: &[String]) -> usize {
     n
 }
 
-/// Go's `arch.Resolve`: the built-in shape and labels of a kind that has
-/// them, else the model's own.
+/// The built-in shape and labels of a kind that has them, else the model's
+/// own.
 fn resolve(kind: &Architecture, shape: &[i64], labels: &[String]) -> Spec {
     if kind.fixed() {
         return Spec {
@@ -93,7 +93,7 @@ fn resolve(kind: &Architecture, shape: &[i64], labels: &[String]) -> Spec {
     }
 }
 
-/// Go's `cutoffFor`: the cut-off a model with these labels answers by.
+/// The cut-off a model with these labels answers by.
 fn cutoff(m: &tables::MlModel, kind: &Architecture, labels: &[String]) -> Cutoff {
     let c = Cutoff {
         label: m.cutoff_label.clone(),
@@ -138,7 +138,7 @@ impl Ready {
         }
     }
 
-    /// Go's `reads`: whether it reads the column called name.
+    /// Whether it reads the column called name.
     pub fn reads(&self, name: &str) -> bool {
         if self.columns.is_empty() {
             return self.features.iter().any(|f| f == name);

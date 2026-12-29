@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Calling a provider's JSON API: internal/gpucloud/rest.go.
+//! Calling a provider's JSON API.
 
 use std::time::Duration;
 

@@ -51,7 +51,7 @@ impl Cells for Row {
     }
 }
 
-/// A row held, and what it is sorted by. Go's `held`.
+/// A row held, and what it is sorted by.
 pub struct Held {
     pub row: Row,
     pub n: Option<f64>,
@@ -68,7 +68,7 @@ pub struct By {
 
 impl By {
     /// Orders best first: numbers before blanks, highest first unless
-    /// ascending; ties stay as they were. Go's `better`.
+    /// ascending; ties stay as they were.
     pub fn better(&self, a: Option<f64>, b: Option<f64>) -> Ordering {
         match (a, b) {
             (None, None) => Ordering::Equal,
@@ -84,8 +84,7 @@ impl By {
         number(row.cell(Some(self.col?)))
     }
 
-    /// Holds every row `wanted` says yes to, up to [`MAX_ROWS`]. Go's
-    /// `hold`.
+    /// Holds every row `wanted` says yes to, up to [`MAX_ROWS`].
     pub fn hold(
         &self,
         next: &mut Reader<'_>,

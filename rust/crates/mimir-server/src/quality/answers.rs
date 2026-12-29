@@ -28,7 +28,7 @@ pub const MAX_PENDING: usize = 20_000;
 /// with its answer; a larger one is kept without them.
 const MAX_FIELDS: usize = 8 << 10;
 
-/// One prediction a model made: Go's `store.Answer`, as it is kept.
+/// One prediction a model made: as it is kept.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Answer {
     /// Set by [`Answers::keep`].
@@ -60,9 +60,9 @@ pub fn kept_fields(fields: HashMap<String, String>) -> BTreeMap<String, String> 
     fields.into_iter().collect()
 }
 
-/// Whether what was said, a label and a number, matches the truth: the
-/// same label, or a number within 10% of the real one (0.1 of it when it
-/// is 0), as a number model's training score counts it. Go's `Judge`.
+/// Whether what was said, a label and a number, matches the truth: the same
+/// label, or a number within 10% of the real one (0.1 of it when it is 0), as
+/// a number model's training score counts it.
 pub fn matches_truth(number: bool, said: (&str, f64), truth: (&str, f64)) -> bool {
     if !number {
         return said.0 == truth.0;

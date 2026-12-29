@@ -29,8 +29,7 @@ pub struct Place {
 
 impl Place {
     /// Reads a latitude and longitude in degrees. Both must be inside the
-    /// Earth's range, and 0, 0 (a place left empty) is no place. Go's
-    /// `place` and `setPlace`.
+    /// Earth's range, and 0, 0 (a place left empty) is no place.
     pub fn read(lat: &str, lon: &str) -> Option<Place> {
         let (lat, lon) = (coordinate(lat)?, coordinate(lon)?);
         if lat.abs() > 90.0 || lon.abs() > 180.0 || (lat == 0.0 && lon == 0.0) {
@@ -79,10 +78,9 @@ impl Circle {
     }
 }
 
-/// Reads one coordinate in degrees as maps and spreadsheets write it:
-/// -6.2088, -6,2088 (a decimal comma), 6.2088° S, 106.8456 E. It never
-/// reads a comma as thousands: -6,208 is -6.208 degrees, not -6208. Go's
-/// `parseCoord`.
+/// Reads one coordinate in degrees as maps and spreadsheets write it: -6.2088,
+/// -6,2088 (a decimal comma), 6.2088° S, 106.8456 E. It never reads a comma as
+/// thousands: -6,208 is -6.208 degrees, not -6208.
 fn coordinate(s: &str) -> Option<f64> {
     let s = s.trim();
     let side = s.chars().next_back()?.to_ascii_uppercase();
@@ -102,7 +100,7 @@ fn coordinate(s: &str) -> Option<f64> {
 }
 
 /// Counts places read, and those that only make sense with latitude and
-/// longitude the other way round, keeping one of them. Go's `placeCount`.
+/// longitude the other way round, keeping one of them.
 #[derive(Default)]
 pub struct Places {
     placed: usize,

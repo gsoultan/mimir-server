@@ -340,9 +340,10 @@ fn apps_embed_and_rank_texts() {
     let said = b.told("/v1/embeddings", &packed);
     let bytes = BASE64_STANDARD.decode(said["data"][0]["embedding"].as_str().unwrap());
     let numbers = bytes.unwrap();
-    let numbers = numbers
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let (numbers, []) = numbers.as_chunks() else {
+        panic!("{} bytes", numbers.len());
+    };
+    let numbers = numbers.iter().map(|b| f32::from_le_bytes(*b));
     let numbers: Vec<f64> = numbers.map(f64::from).collect();
     assert_eq!(numbers.len(), vectors[2].len());
     assert!(numbers

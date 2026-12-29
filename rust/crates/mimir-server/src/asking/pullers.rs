@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The models that pull details out of text. All one knows is in its file,
-//! so it runs in this process, on the text itself, rather than on a worker
-//! or through the cache of loaded models. Go's `pullers`.
+//! The models that pull details out of text. All one knows is in its file, so
+//! it runs in this process, on the text itself, rather than on a worker or
+//! through the cache of loaded models.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -63,8 +63,8 @@ impl Pullers {
 pub struct Unreadable;
 
 impl Engine {
-    /// What pulls the details out of text for model m, read from its file
-    /// once for each version of its weights. Go's `puller`.
+    /// What pulls the details out of text for model m, read from its file once
+    /// for each version of its weights.
     pub async fn puller(&self, m: &Ready) -> Result<Arc<Details>, Unreadable> {
         if let Some(p) = self.pullers().get(m) {
             return Ok(p);

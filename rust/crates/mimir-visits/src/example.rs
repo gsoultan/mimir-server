@@ -4,11 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The made-up examples people try visit plans and forecasts with:
-//! internal/visit's `Example`,
-//! internal/forecast's `Example` and `ExampleDaysOff`, and
-//! internal/history's `Example`, drawn from Go's math/rand/v2 with the
-//! same seeds so the same day gives the same rows.
+//! The made-up examples people try visit plans and forecasts with.
 
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::gotime;
@@ -17,8 +13,8 @@ use mimir_data::schema::{self, Column};
 pub use crate::daysoff::date;
 use crate::table::Csv;
 
-/// Go's `forecast.Day(time.Now())`: the days from 1970-01-01 to today's
-/// date where the server runs (Go's local zone: `TZ`, else /etc/localtime).
+/// The days from 1970-01-01 to today's date where the server runs (Go's local
+/// zone: `TZ`, else /etc/localtime).
 pub fn today() -> i64 {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -27,7 +23,6 @@ pub fn today() -> i64 {
     gotime::days_from_civil(t.year, t.month, t.day)
 }
 
-/// Go's `strconv.FormatFloat(v, 'f', prec, 64)`.
 fn f(v: f64, prec: usize) -> String {
     format!("{v:.prec$}")
 }
@@ -42,7 +37,7 @@ fn fnv64a(s: &str) -> u64 {
     h
 }
 
-/// A made-up salesperson: Go's `visit.ExampleSalesperson`.
+/// A made-up salesperson.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Salesperson {
     pub id: &'static str,
@@ -56,7 +51,6 @@ pub struct Salesperson {
     pub target: f64,
 }
 
-/// Go's `exampleTeam`.
 pub const TEAM: [Salesperson; 4] = [
     Salesperson {
         id: "S-01",
@@ -104,8 +98,7 @@ pub const TEAM: [Salesperson; 4] = [
     },
 ];
 
-/// Go's `exampleColumns`: the columns every made-up customer has, before a
-/// model's own.
+/// The columns every made-up customer has, before a model's own.
 const COLUMNS: [&str; 15] = [
     "customer_id",
     "name",
@@ -124,11 +117,10 @@ const COLUMNS: [&str; 15] = [
     "priority",
 ];
 
-/// Go's `askedColumns`: model columns the plan fills in itself, so the
-/// customers don't need them.
+/// Model columns the plan fills in itself, so the customers don't need them.
 const ASKED: [&str; 2] = ["visit_window_days", "within_days"];
 
-/// Go's `exampleCell`: a made-up value for a model's column.
+/// A made-up value for a model's column.
 fn cell(r: &mut Rand, c: &Column) -> String {
     match c.kind.as_str() {
         schema::CATEGORY if c.values.is_empty() => String::new(),
@@ -149,9 +141,8 @@ fn cell(r: &mut Rand, c: &Column) -> String {
     }
 }
 
-/// Go's `visit.Example(seed, extra)`: customers and salespeople that fit
-/// each other, as CSV. The customers get each of `extra`, a model's
-/// columns, that they don't have yet.
+/// Customers and salespeople that fit each other, as CSV. The customers get
+/// each of `extra`, a model's columns, that they don't have yet.
 pub fn visits(seed: &str, extra: &[Column]) -> (Vec<u8>, Vec<u8>) {
     let mut r = Rand::new(Pcg::new(fnv64a(seed), 11));
     let mut c = Csv::default();
@@ -242,7 +233,6 @@ pub fn visits(seed: &str, extra: &[Column]) -> (Vec<u8>, Vec<u8>) {
     (c.into_bytes(), s.into_bytes())
 }
 
-/// Go's `exampleKinds`.
 const KINDS: [(&str, [&str; 6]); 4] = [
     (
         "minimarket",
@@ -290,8 +280,7 @@ const KINDS: [(&str, [&str; 6]); 4] = [
     ),
 ];
 
-/// Go's `examplePromos`: name, product, customer kind, first and last day
-/// from today.
+/// Name, product, customer kind, first and last day from today.
 const PROMOS: [(&str, &str, &str, i64, i64); 6] = [
     ("New Year Promo", "", "", -320, -300),
     ("Noodle Week", "Instant noodles", "", -240, -226),
@@ -301,8 +290,8 @@ const PROMOS: [(&str, &str, &str, i64, i64); 6] = [
     ("Year-end Promo", "", "", 3, 16),
 ];
 
-/// Go's `forecast.Example(today)`: a year of orders up to the day before
-/// today, the visits behind them and the promos, as CSV.
+/// A year of orders up to the day before today, the visits behind them and the
+/// promos, as CSV.
 pub fn orders(today: i64) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut r = Rand::new(Pcg::new((today / 7) as u64, 23));
     let (mut o, mut v, mut p) = (Csv::default(), Csv::default(), Csv::default());
@@ -461,7 +450,6 @@ pub fn orders(today: i64) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     (o.into_bytes(), v.into_bytes(), p.into_bytes())
 }
 
-/// Go's `forecast.ExampleDaysOff(today)`.
 pub fn days_off(today: i64) -> Vec<u8> {
     const DAYS: [(&str, &str, i64, i64); 7] = [
         ("Public holidays", "", -300, -298),
@@ -487,8 +475,8 @@ pub fn days_off(today: i64) -> Vec<u8> {
 /// Go's `history.ExampleSpec()` as it keeps it (encoding/json).
 pub const HISTORY_SPEC: &str = r#"{"logs":[{"name":"invoices","who":"company_id","when":"date"},{"name":"visits","who":"company_id","when":"visit_date"}],"measures":[{"log":0,"agg":"count","where":{"column":"status","value":"cancelled","not":true},"name":"invoices"},{"log":0,"agg":"sum","column":"total_amount","where":{"column":"status","value":"cancelled","not":true},"name":"total_amount"},{"log":1,"agg":"count"}],"details":{"who":"company_id","columns":["category","branch"]},"question":{"kind":"yes_no","log":0,"where":{"column":"status","value":"cancelled","not":true},"ahead":30,"name":"invoice_next_30d"},"look":{"recent":0,"longer":0,"usual":0}}"#;
 
-/// Go's `history.Example(today)`: two years of invoices, the visits to
-/// the same companies and the companies, as CSV.
+/// Two years of invoices, the visits to the same companies and the companies,
+/// as CSV.
 pub fn history(today: i64) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut r = Rand::new(Pcg::new((today / 7) as u64, 41));
     let (mut iw, mut vw, mut cw) = (Csv::default(), Csv::default(), Csv::default());

@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A run on its way to a worker and back, as internal/cluster's
-//! `trainTask` and `resultOf` write and read it.
+//! A run on its way to a worker and back.
 
 use mimir_api::mimir::v1 as pb;
 use mimir_arch::Spec;
@@ -110,9 +109,8 @@ pub fn column_back(c: pb::Column) -> Column {
     }
 }
 
-/// Go's `schema.Sized`: a text column that says nothing of its size takes
-/// as many numbers as there are features named after it, when that is more
-/// than usual.
+/// A text column that says nothing of its size takes as many numbers as there
+/// are features named after it, when that is more than usual.
 pub fn sized(mut columns: Vec<Column>, features: &[String]) -> Vec<Column> {
     for c in &mut columns {
         if c.kind != "text" || c.dims > 0 {

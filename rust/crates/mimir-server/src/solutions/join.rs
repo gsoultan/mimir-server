@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! "Add columns from another list" (internal/api's solutionlookup.go): a
-//! lookup brings columns of another list into each row, matched by a key
-//! column, before any question is asked. The list is read once for a run,
-//! held in memory and indexed by its key.
+//! "Add columns from another list": a lookup brings columns of another list
+//! into each row, matched by a key column, before any question is asked. The
+//! list is read once for a run, held in memory and indexed by its key.
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -19,7 +18,6 @@ use super::cond::{eq_fold, go_lower, norm_word, parse_number};
 use super::plan::Join;
 use super::List;
 
-/// Go's `maxLookupRows`.
 const MAX_LOOKUP_ROWS: usize = 1_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,7 +33,7 @@ enum Several {
 /// The rows of a list by the key they are looked up by.
 type Index = HashMap<String, Vec<u32>>;
 
-/// A lookup ready to answer rows: Go's `lookupPlan`.
+/// A lookup ready to answer rows.
 #[derive(Clone, Debug)]
 pub struct Lookup {
     pub name: String,
@@ -62,8 +60,8 @@ fn or<'a>(a: &'a str, b: &'a str) -> &'a str {
 }
 
 impl Lookup {
-    /// Go's `newLookup`: a lookup made ready for rows whose columns are
-    /// `known`, or why it can't be.
+    /// A lookup made ready for rows whose columns are `known`, or why it can't
+    /// be.
     pub fn new(l: &Join, known: &[String], list: &Arc<List>) -> Result<Lookup, String> {
         let name = or(l.list.trim(), "another list");
         let several = match or(&go_lower(&l.several), "first") {
@@ -144,8 +142,8 @@ impl Lookup {
         let _ = self.index.set(made);
     }
 
-    /// What the lookup brings into `row`, and whether the list has a row
-    /// for it. Go's `cells`.
+    /// What the lookup brings into `row`, and whether the list has a row for
+    /// it.
     pub fn cells(&self, row: &[String]) -> (Vec<String>, bool) {
         let all: Vec<u32>;
         let found: &[u32] = match self.key {

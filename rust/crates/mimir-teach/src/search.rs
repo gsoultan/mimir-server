@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Teaching a document search model, or a re-ranker, from a table's text
-//! (Go's `arch.teachSearch` and `embed.Teach`): a small BERT taught from
-//! nothing, with a vocabulary learned from the passages and questions, and
-//! written as a BERT converted from Hugging Face is.
+//! Teaching a document search model, or a re-ranker, from a table's text: a
+//! small BERT taught from nothing, with a vocabulary learned from the passages
+//! and questions, and written as a BERT converted from Hugging Face is.
 
 use std::collections::HashSet;
 
@@ -161,9 +160,9 @@ fn asked(cells: &Cells, q: usize, p: usize) -> Vec<Example> {
     out
 }
 
-/// Examples made from passages alone (Go's `embed.SelfExamples`): from
-/// each passage of 8 words or more, a run of a sixth of its words, 3 to
-/// 32, is the question and the rest the passage.
+/// Examples made from passages alone: from each passage of 8 words or more, a
+/// run of a sixth of its words, 3 to 32, is the question and the rest the
+/// passage.
 fn self_examples(passages: &[&str], seed: u64) -> Vec<Example> {
     let mut r = Rand::new(Pcg::new(seed, 0xc102e));
     let mut out = Vec::new();
@@ -192,8 +191,8 @@ struct Options {
     epochs: usize,
 }
 
-/// Teaches a BERT from the examples, with a vocabulary learned from them
-/// and from texts too, and returns its file (Go's `embed.Teach`).
+/// Teaches a BERT from the examples, with a vocabulary learned from them and
+/// from texts too, and returns its file.
 fn teach_bert(
     examples: &[Example],
     texts: &[&str],

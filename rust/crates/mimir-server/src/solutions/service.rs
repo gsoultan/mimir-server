@@ -4,11 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! SolutionService's reading, deleting, looking up and pinning, as
-//! internal/api's solutionsbuilt.go, solutionfiles.go, solutionlists.go and
-//! solutions.go answer them. Checking, trying, making, changing, running,
-//! cancelling and answering stay with the Go server, which plans and runs
-//! the steps with its models.
+//! SolutionService's reading, deleting, looking up and pinning. Checking,
+//! trying, making, changing, running, cancelling and answering stay with the
+//! Go server, which plans and runs the steps with its models.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -42,13 +40,12 @@ use crate::visits::service::Visits;
 
 kakarot::grpc_service!(pub SolutionService = "mimir.v1.SolutionService");
 
-/// Go's `solutionSample`: how many result rows GetSolution gives.
+/// How many result rows GetSolution gives.
 const SAMPLE: usize = 100;
 
-/// Go's `maxLookupKeys`.
 const MAX_LOOKUP_KEYS: usize = 1000;
 
-/// Go's `maxListRows`: a kept list with more rows says nothing of itself.
+/// A kept list with more rows says nothing of itself.
 const MAX_LIST_ROWS: usize = 1_000_000;
 
 /// What the solution calls read from.
@@ -177,8 +174,8 @@ impl Solutions {
         self.proto(db, &mut names, sol, latest, result).await
     }
 
-    /// Sets where `row`'s rows are read from, the connection's secret
-    /// sealed for it. Go's `querySource`.
+    /// Sets where `row`'s rows are read from, the connection's secret sealed
+    /// for it.
     pub(super) fn read_from(&self, row: &mut tables::Solution, from: Origin) -> Result<()> {
         (row.dataset_id, row.connection_id) = (String::new(), String::new());
         (row.driver, row.dsn, row.source_query) = (String::new(), String::new(), String::new());
@@ -209,8 +206,7 @@ impl Solutions {
         store::of(self.secrets.as_ref(), row)
     }
 
-    /// Go's `getSolution`: one the caller's team owns; others read as
-    /// missing.
+    /// One the caller's team owns; others read as missing.
     pub(crate) async fn owned(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<Solution> {
         if !valid_id(id) {
             return Err(no_solution());
@@ -221,7 +217,6 @@ impl Solutions {
         }
     }
 
-    /// Go's `ListSolutions`.
     async fn list(
         &self,
         ctx: Ctx,
@@ -247,7 +242,7 @@ impl Solutions {
         let p = caller(&ctx)?;
         let db = self.db().await?;
         let sol = self.owned(&db, p, &req.id).await?;
-        // The newest run before the newest result, as Go reads them.
+        // The newest run before the newest result.
         let latest = store::latest_run(&db, &sol.row.id).await.ok().flatten();
         let result = store::latest_result(&db, &sol.row.id).await.ok().flatten();
         let mut names = Names::new(&db).await;
@@ -270,7 +265,6 @@ impl Solutions {
         Ok(res)
     }
 
-    /// Go's `ListSolutionRuns`.
     async fn runs(
         &self,
         ctx: Ctx,
@@ -285,7 +279,7 @@ impl Solutions {
         })
     }
 
-    /// Go's `GetSolutionRun`: a run of a solution the caller's team owns.
+    /// A run of a solution the caller's team owns.
     async fn get_run(
         &self,
         ctx: Ctx,
@@ -299,8 +293,7 @@ impl Solutions {
         })
     }
 
-    /// Go's `getRun`: a run and its solution, when the caller's team owns
-    /// it.
+    /// A run and its solution, when the caller's team owns it.
     pub(crate) async fn owned_run(
         &self,
         db: &AsyncPgDb,
@@ -320,7 +313,6 @@ impl Solutions {
         Ok((sol, run))
     }
 
-    /// Go's `DeleteSolution`.
     async fn delete(
         &self,
         ctx: Ctx,
@@ -345,7 +337,7 @@ impl Solutions {
         Ok(pb::DeleteSolutionResponse::default())
     }
 
-    /// Go's `LookupSolution`: rows of the newest result by id.
+    /// Rows of the newest result by id.
     async fn lookup(
         &self,
         ctx: Ctx,
@@ -359,8 +351,7 @@ impl Solutions {
             .map(|(_, res)| res)
     }
 
-    /// Go's `lookupKeys`: `keys` in the solution's newest result, and the
-    /// run it is of.
+    /// `keys` in the solution's newest result, and the run it is of.
     pub(crate) async fn lookup_keys(
         &self,
         db: &AsyncPgDb,
@@ -391,7 +382,6 @@ impl Solutions {
         .await
     }
 
-    /// Go's `ListSolutionPins`.
     async fn list_pins(
         &self,
         ctx: Ctx,
@@ -406,7 +396,7 @@ impl Solutions {
         })
     }
 
-    /// Go's `PinSolution`: pins gone since are dropped first.
+    /// Pins gone since are dropped first.
     async fn pin(&self, ctx: Ctx, req: pb::PinSolutionRequest) -> Result<pb::PinSolutionResponse> {
         let p = caller(&ctx)?;
         let Some(want) = req.pin.filter(|w| valid_pin_kind(&w.kind)) else {
@@ -441,7 +431,6 @@ impl Solutions {
         })
     }
 
-    /// Go's `UnpinSolution`.
     async fn unpin(
         &self,
         ctx: Ctx,
@@ -475,8 +464,8 @@ impl Solutions {
         }
     }
 
-    /// Go's `livePins`: pins whose solution is gone, and the rest. A pin
-    /// that can't be checked for another reason stays.
+    /// Pins whose solution is gone, and the rest. A pin that can't be checked
+    /// for another reason stays.
     async fn live(&self, db: &AsyncPgDb, p: &Principal, pins: Vec<Pin>) -> (Vec<Pin>, Vec<Pin>) {
         let (mut live, mut gone) = (Vec::new(), Vec::new());
         for pin in pins {
@@ -488,7 +477,6 @@ impl Solutions {
         (live, gone)
     }
 
-    /// Go's `getVisitForecast`.
     async fn forecast(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<()> {
         if !valid_id(id) {
             return Err(no_forecast());
@@ -512,8 +500,8 @@ impl Solutions {
         Ok(())
     }
 
-    /// Go's `getVisitPlan`: also hidden when its model is one the caller
-    /// can't reach, though not when the model is gone.
+    /// Also hidden when its model is one the caller can't reach, though not
+    /// when the model is gone.
     async fn plan(&self, db: &AsyncPgDb, p: &Principal, id: &str) -> Result<()> {
         if !valid_id(id) {
             return Err(no_plan());
@@ -546,9 +534,8 @@ impl Solutions {
         Ok(())
     }
 
-    /// Go's `solutionProto`: a solution with its newest run and result,
-    /// where its rows and lists come from in words, and what answers each
-    /// question by name.
+    /// A solution with its newest run and result, where its rows and lists
+    /// come from in words, and what answers each question by name.
     async fn proto(
         &self,
         db: &AsyncPgDb,
@@ -657,8 +644,8 @@ impl Solutions {
         (team_of(&fc.team_id) == team).then_some(fc.name)
     }
 
-    /// Go's `listsProto`: each list with where it comes from in words, and
-    /// a kept upload's columns and rows.
+    /// Each list with where it comes from in words, and a kept upload's
+    /// columns and rows.
     async fn lists(&self, db: &AsyncPgDb, sol: &Solution) -> Vec<pb::SolutionList> {
         let mut out = Vec::new();
         for l in steps::arr(sol.steps(), "lists") {
@@ -735,8 +722,7 @@ impl Names {
     }
 }
 
-/// Go's `getCollection`: one in the caller's team whose embedding model
-/// the caller reaches.
+/// One in the caller's team whose embedding model the caller reaches.
 async fn collection(db: &AsyncPgDb, p: &Principal, id: &str) -> Result<()> {
     if !valid_id(id) {
         return Err(no_collection());
@@ -787,8 +773,7 @@ fn read_list(b: &[u8]) -> Option<(Vec<String>, usize)> {
     }
 }
 
-/// Go's `runProto`. Notes are the jsonb as PostgreSQL gives it, none when
-/// empty.
+/// Notes are the jsonb as PostgreSQL gives it, none when empty.
 pub fn run_proto(r: &tables::SolutionRun) -> pb::SolutionRun {
     let notes = match &r.notes {
         Value::Object(m) if m.is_empty() => String::new(),
@@ -899,7 +884,7 @@ impl Index {
         }
     }
 
-    /// Go's `lookup`: the rows with `key`.
+    /// The rows with `key`.
     fn rows(&mut self, key: &str) -> std::io::Result<Vec<Vec<String>>> {
         match self {
             Index::Keys { path, keys } => lookup::rows_at(path, keys, key),

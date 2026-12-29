@@ -5,9 +5,8 @@
 // at the root of this repository.
 
 //! The neural networks: for a table's row, a handwritten digit, a photo, a
-//! photo beside a row, and a second of sound (Go's internal/arch/arch.go,
-//! vision.go and sound.go). A [`Net`] is built fresh to be taught, by
-//! ferrostat's trainer, and opened from its weights to answer.
+//! photo beside a row, and a second of sound. A [`Net`] is built fresh to be
+//! taught, by ferrostat's trainer, and opened from its weights to answer.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -264,9 +263,8 @@ fn eighths(c: f64) -> usize {
     }
 }
 
-/// Whether the last layer of kind a's networks can be replaced, so that a
-/// new one learns other answers from what an earlier model learned to see
-/// or hear (Go's `Headed`).
+/// Whether the last layer of kind a's networks can be replaced, so that a new
+/// one learns other answers from what an earlier model learned to see or hear.
 pub fn headed(a: &Architecture) -> bool {
     matches!(
         a.name.as_str(),

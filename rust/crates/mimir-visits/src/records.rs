@@ -4,11 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Raw records read as internal/history reads them: a spec checked
-//! (`Spec.Check`), every id's rows (`Read`), what they show (`Find`) and
-//! the examples a model would learn from (`Examples`, with
-//! internal/leak's `Cut` for columns that give the answer away), and one
-//! id as of a day, for asking the model (`At`).
+//! Raw records: a spec checked (`Spec.Check`), every id's rows (`Read`), what
+//! they show (`Find`) and the examples a model would learn from, and one id as
+//! of a day, for asking the model (`At`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -24,7 +22,6 @@ use crate::history::{one, who_columns, Cond, Spec};
 use crate::table::{cents, Csv};
 use crate::teach::float_json;
 
-/// Go's `history.Plainly`.
 pub const PLAINLY: i64 = 1;
 const MAX_LOGS: usize = 3;
 const MAX_WHO: usize = 5;
@@ -32,7 +29,6 @@ const MAX_MEASURES: usize = 12;
 const MAX_KEEP: usize = 6;
 const MAX_DETAILS: usize = 10;
 const MAX_AHEAD: i64 = 365;
-/// Go's `AsOf`.
 pub const AS_OF: &str = "as_of_date";
 const LEARN_DAYS: i64 = 14;
 const MIN_ENTITIES: usize = 10;
@@ -49,8 +45,8 @@ const AVG: &str = "avg";
 const MAX: &str = "max";
 const MIN: &str = "min";
 
-/// Go's `capital`: the first byte upper-cased. A first character past
-/// ASCII is cut in two there, and reads as replacement characters.
+/// The first byte upper-cased. A first character past ASCII is cut in two
+/// there, and reads as replacement characters.
 pub fn capital(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
@@ -68,7 +64,7 @@ pub fn capital(s: &str) -> String {
     }
 }
 
-/// Go's `Words`: "a", "a and b", "a, b and c".
+/// "a", "a and b", "a, b and c".
 fn words(names: &[String]) -> String {
     match names.len() {
         0 => String::new(),
@@ -91,7 +87,6 @@ fn idx(i: i64, n: usize) -> Option<usize> {
 }
 
 impl Spec {
-    /// Go's `checkWho`.
     fn check_who(&self, table: &str, main: bool, who: &str, also: &[String]) -> Result<(), String> {
         let cols = who_columns(who, also);
         let named: Vec<&String> = cols.iter().filter(|c| !c.is_empty()).collect();
@@ -124,8 +119,8 @@ impl Spec {
         Ok(())
     }
 
-    /// Go's `Check`: why the spec can't be used, for people, without the
-    /// "history: " Go's error starts with.
+    /// Why the spec can't be used, for people, without the "history: " Go's
+    /// error starts with.
     pub fn check(&self) -> Result<(), String> {
         let s = self.clone().normal();
         if s.logs.is_empty() {
@@ -282,7 +277,6 @@ impl Spec {
         f
     }
 
-    /// Go's `need`.
     fn need(&self) -> i64 {
         self.look.longer + self.question.ahead + LEARN_DAYS
     }
@@ -294,7 +288,6 @@ impl Spec {
             .position(|m| m.log == i && (m.agg == COUNT || m.agg == SUM && m.from.is_empty()))
     }
 
-    /// Go's `tableOf`.
     fn table_of(&self, i: i64, header: &[String], what: &str) -> Result<Table, String> {
         let n = self.who().len();
         let mut t = Table {
@@ -316,7 +309,7 @@ impl Spec {
     }
 }
 
-/// Go's `number`: a cell as a number, 1,250.5 too; NaN when it isn't one.
+/// A cell as a number, 1,250.5 too; NaN when it isn't one.
 fn number(s: &str) -> f64 {
     let s = s.trim().replace(',', "");
     if s.is_empty() {
@@ -325,7 +318,6 @@ fn number(s: &str) -> f64 {
     go_parse_float(&s).unwrap_or(f64::NAN)
 }
 
-/// Go's `columnAt`.
 fn column_at(header: &[String], name: &str) -> Option<usize> {
     let name = name.trim();
     header.iter().position(|c| equal_fold(c.trim(), name))
@@ -335,7 +327,7 @@ fn cell(row: &[String], i: Option<usize>) -> &str {
     i.and_then(|i| row.get(i)).map_or("", |c| c.trim())
 }
 
-/// Go's `num`: a number for a cell, rounded to cents; "" when unknown.
+/// A number for a cell, rounded to cents; "" when unknown.
 pub fn num(v: f64) -> String {
     if v.is_nan() {
         return String::new();
@@ -343,7 +335,6 @@ pub fn num(v: f64) -> String {
     cents(v)
 }
 
-/// Go's `daysBetween`.
 fn days_between(from: &str, to: &str) -> (f64, i64) {
     match (parse_day(from.trim()), parse_day(to.trim())) {
         (Some(a), Some(b)) => ((b - a) as f64, a.max(b)),
@@ -351,7 +342,7 @@ fn days_between(from: &str, to: &str) -> (f64, i64) {
     }
 }
 
-/// One row of a log: Go's `event`.
+/// One row of a log.
 #[derive(Clone, Debug, Default)]
 struct Event {
     day: i64,
@@ -363,7 +354,7 @@ struct Event {
 
 type Events = Arc<Vec<Event>>;
 
-/// One id's rows: Go's `entity`.
+/// One id's rows.
 #[derive(Clone, Debug)]
 struct Entity {
     who: Vec<String>,
@@ -445,7 +436,7 @@ impl Table {
     }
 }
 
-/// Go's `history.History`: every id's rows, read as a spec says.
+/// Every id's rows, read as a spec says.
 pub struct History {
     pub spec: Spec,
     ids: Vec<String>,
@@ -468,7 +459,6 @@ pub struct History {
     details_by: Option<HashMap<String, Vec<String>>>,
 }
 
-/// Go's `Fix`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fix {
     pub kind: String,
@@ -476,7 +466,6 @@ pub struct Fix {
     pub dates: i64,
 }
 
-/// Go's `history.Findings`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Findings {
     pub from: String,
@@ -492,8 +481,7 @@ pub struct Findings {
     pub problem: String,
 }
 
-/// Go's `Examples`: the table a model learns from, and what to show of
-/// it.
+/// The table a model learns from, and what to show of it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Examples {
     /// The table itself, when it was asked for.
@@ -512,8 +500,8 @@ fn before(evs: &[Event], day: i64) -> &[Event] {
     &evs[..i]
 }
 
-/// Go's `aggregate`: the rows of evs (all before day) in the last n
-/// days, added up as agg says; with no row, 0 and false.
+/// The rows of evs (all before day) in the last n days, added up as agg says;
+/// with no row, 0 and false.
 fn aggregate(evs: &[Event], day: i64, n: i64, agg: &str, at: MeasureAt) -> (f64, bool) {
     let mut count = 0usize;
     let mut sum = 0.0;
@@ -562,7 +550,7 @@ fn aggregate(evs: &[Event], day: i64, n: i64, agg: &str, at: MeasureAt) -> (f64,
     }
 }
 
-/// Go's `dates`: how many weekly dates a history of `days` days gives.
+/// How many weekly dates a history of `days` days gives.
 fn dates(days: i64, longer: i64, ahead: i64) -> i64 {
     let span = days - longer - ahead;
     if span <= 0 {
@@ -572,9 +560,8 @@ fn dates(days: i64, longer: i64, ahead: i64) -> i64 {
 }
 
 impl History {
-    /// Go's `history.Read`: the logs (CSV, in the order of the spec's
-    /// logs) and the details table, as of day `today`. The error is for
-    /// people, without "history: ".
+    /// The logs (CSV, in the order of the spec's logs) and the details table,
+    /// as of day `today`. The error is for people, without "history: ".
     pub fn read(
         spec: &Spec,
         logs: &[Vec<u8>],
@@ -886,13 +873,11 @@ impl History {
         Ok(h)
     }
 
-    /// Go's `never`.
     fn never(&self) -> f64 {
         365.max(self.spec.look.usual) as f64
     }
 
-    /// Go's `describe`: an id's numbers on day, then its kept details and
-    /// details as text.
+    /// An id's numbers on day, then its kept details and details as text.
     fn describe(&self, e: &Entity, day: i64) -> (Vec<f64>, Vec<String>) {
         let s = &self.spec;
         let l = &s.look;
@@ -966,7 +951,6 @@ impl History {
         (nums, texts)
     }
 
-    /// Go's `answer`.
     fn answer(&self, e: &Entity, day: i64) -> f64 {
         let q = &self.spec.question;
         let evs = idx(q.log, e.logs.len()).map_or(&[][..], |i| e.logs[i].as_slice());
@@ -1002,9 +986,9 @@ impl History {
         }
     }
 
-    /// Go's `find`: the id with the values `who`, in the order of the
-    /// spec's. One with no rows of its own still has the rows and details
-    /// of the tables that name only some of its columns.
+    /// The id with the values `who`, in the order of the spec's. One with no
+    /// rows of its own still has the rows and details of the tables that name
+    /// only some of its columns.
     fn entity(&self, who: &[String], day: i64) -> Entity {
         let mut vals: Vec<String> = who.iter().map(|v| v.trim().to_owned()).collect();
         vals.resize(self.spec.who().len(), String::new());
@@ -1038,10 +1022,10 @@ impl History {
         }
     }
 
-    /// Go's `At`: an id as of `day`, for asking a model: each column the
-    /// model reads by name, as text, and why, in a few words for people.
-    /// `who` are the id's values, in the order of `Spec::who`. An id with
-    /// no rows is described as one never seen.
+    /// An id as of `day`, for asking a model: each column the model reads by
+    /// name, as text, and why, in a few words for people. `who` are the id's
+    /// values, in the order of `Spec::who`. An id with no rows is described as
+    /// one never seen.
     pub fn at(&self, day: i64, who: &[String]) -> (HashMap<String, String>, String) {
         let e = self.entity(who, day);
         let (nums, texts) = self.describe(&e, day);
@@ -1059,9 +1043,9 @@ impl History {
         before(e.logs.get(i).map_or(&[][..], |evs| evs.as_slice()), day)
     }
 
-    /// Go's `why`: what an id's recent past shows: the rows the question
-    /// is about (only those it counts, when it has a condition), then
-    /// each other log, with the rows its counted measures keep.
+    /// What an id's recent past shows: the rows the question is about (only
+    /// those it counts, when it has a condition), then each other log, with
+    /// the rows its counted measures keep.
     fn why(&self, e: &Entity, day: i64) -> String {
         let s = &self.spec;
         let q = &s.question;
@@ -1105,9 +1089,8 @@ impl History {
         out
     }
 
-    /// Go's `logWhy`: what log i shows of an id: how many rows lately,
-    /// how many of them each counted measure with a condition keeps, and
-    /// the last one.
+    /// What log i shows of an id: how many rows lately, how many of them each
+    /// counted measure with a condition keeps, and the last one.
     fn log_why(&self, e: &Entity, day: i64, i: usize) -> String {
         let s = &self.spec;
         let words = s.log_name(i as i64).replace('_', " ");
@@ -1137,7 +1120,7 @@ impl History {
         out
     }
 
-    /// Go's `Find`: what the history shows as of day `today`.
+    /// What the history shows as of day `today`.
     pub fn find(&self, today: i64) -> Findings {
         let s = &self.spec;
         let end = (self.q_last + 1).min(today + 1);
@@ -1192,8 +1175,8 @@ impl History {
         f
     }
 
-    /// Go's `Examples`: the table a model learns from. The error is for
-    /// people, without "history: ".
+    /// The table a model learns from. The error is for people, without
+    /// "history: ".
     pub fn examples(&self, today: i64) -> Result<Examples, String> {
         self.make_examples(today, true)
     }
@@ -1351,7 +1334,7 @@ impl History {
     }
 }
 
-/// Go's `counted`: n rows of words: "1 visit", "3 visits".
+/// N rows of words: "1 visit", "3 visits".
 fn counted(n: f64, words: &str) -> String {
     if n == 1.0 {
         return format!("1 {}", one(words));
@@ -1359,13 +1342,12 @@ fn counted(n: f64, words: &str) -> String {
     format!("{} {words}", num(n))
 }
 
-/// Go's `condWords`: "where outcome is no order".
+/// "where outcome is no order".
 fn cond_words(c: &Cond) -> String {
     let is = if c.not { "is not" } else { "is" };
     format!("where {} {is} {}", c.column, c.value)
 }
 
-/// Go's `ago`.
 fn ago(days: i64) -> String {
     match days {
         0 => "today".into(),
@@ -1375,9 +1357,8 @@ fn ago(days: i64) -> String {
 }
 
 impl Findings {
-    /// The findings as Go keeps them with a model, with what the last
-    /// examples were (internal/api's `historyFindings`); None before any
-    /// were made.
+    /// The findings with a model, with what the last examples were; None
+    /// before any were made.
     pub fn to_json(&self, ex: Option<&Examples>) -> Value {
         let mut m = serde_json::Map::new();
         let mut set = |k: &str, v: Value| m.insert(k.to_owned(), v);
@@ -1415,7 +1396,7 @@ impl Findings {
     }
 }
 
-/// Go's `leaks`: whether column j alone gives the answer almost always.
+/// Whether column j alone gives the answer almost always.
 fn leaks(xs: &[Vec<f64>], ys: &[bool], j: usize) -> bool {
     if xs
         .first()

@@ -17,11 +17,11 @@ use mim::{DType, Metadata, Value};
 
 use crate::error::{Error, Result};
 
-/// The note that holds a learned model's shape, as JSON (Go's `ShapeKey`).
+/// The note that holds a learned model's shape, as JSON.
 pub const SHAPE: &str = "mimir.shape";
-/// The note that holds a designed model's layers (Go's `LayersKey`).
+/// The note that holds a designed model's layers.
 pub const LAYERS: &str = "mimir.layers";
-/// The note that names a model's outputs (Go's `LabelsKey`).
+/// The note that names a model's outputs.
 pub const LABELS: &str = "mimir.labels";
 
 /// One tensor: its type, its shape and its little-endian bytes.

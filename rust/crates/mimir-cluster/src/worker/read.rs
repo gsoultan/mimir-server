@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Reading databases for the server: worker/read.go.
+//! Reading databases for the server.
 
 use std::mem;
 

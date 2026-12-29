@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The `settings` table as internal/store's `GetSetting` and `SetSetting`
-//! keep it: the alert, cloud and sign-in settings sealed with the
+//! The `settings` table: the alert, cloud and sign-in settings sealed with the
 //! server's key, bound to `settings.value:<key>`, the rest as they are.
 
 use kakarot::Error;
@@ -17,12 +16,12 @@ use stormbreaker::prelude::*;
 use crate::auth::internal;
 use crate::secret::SecretBox;
 
-/// Whether the store seals `key`: Go's `secretSetting`.
+/// Whether the store seals `key`.
 pub fn sealed(key: &str) -> bool {
     key.starts_with("alerts.") || key.starts_with("cloud.") || key.starts_with("signin.")
 }
 
-/// What a sealed setting is bound to: Go's `settingContext`.
+/// What a sealed setting is bound to.
 pub fn context(key: &str) -> String {
     format!("settings.value:{key}")
 }
@@ -55,7 +54,7 @@ fn seal(secrets: Option<&SecretBox>, key: &str, value: &str) -> Result<String, E
         .map_err(|e| internal(&format!("seal setting {key}"), format!("{e:?}")))
 }
 
-/// A setting, or "" when unset: Go's `GetSetting`.
+/// A setting, or "" when unset.
 pub async fn get(db: &AsyncPgDb, secrets: Option<&SecretBox>, key: &str) -> Result<String, Error> {
     let row = tables::Setting::query()
         .filter(tables::Setting::KEY.eq(key.to_owned()))
@@ -65,7 +64,7 @@ pub async fn get(db: &AsyncPgDb, secrets: Option<&SecretBox>, key: &str) -> Resu
     open(secrets, key, row.map(|r| r.value).unwrap_or_default())
 }
 
-/// Stores a setting: Go's `SetSetting`.
+/// Stores a setting.
 pub async fn set(
     db: &AsyncPgDb,
     secrets: Option<&SecretBox>,
@@ -134,7 +133,7 @@ impl Locked {
     }
 }
 
-/// How many accounts there are: Go's `CountUsers`.
+/// How many accounts there are.
 pub async fn count_users(db: &AsyncPgDb) -> Result<i64, Error> {
     tables::User::query()
         .count_async(db)

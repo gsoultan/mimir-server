@@ -138,7 +138,7 @@ fn teach(name: &str) -> Vec<Both> {
     out
 }
 
-/// Each table's score and answers come out as Go's.
+/// Each table's score and answers come out.
 fn same(name: &str, by: f32) {
     for b in teach(name) {
         for figure in ["accuracy", "mae"] {

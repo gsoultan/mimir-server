@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! ScoringService against a real database, as the Go server answers.
+//! ScoringService against a real database.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 mod common;
@@ -151,7 +151,7 @@ fn scorings_are_listed_read_repeated_and_deleted_as_go_does() {
         call(a, &format!("ScoringService/{method}"), &body, who)
     };
 
-    // Newest first, each source said as Go says it.
+    // Newest first, each source.
     let (status, body) = ask(&as_admin, "ListScorings", "{}".into());
     assert_eq!(status, StatusCode::OK, "{body}");
     let v: serde_json::Value = serde_json::from_str(&body).unwrap();

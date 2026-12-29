@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A version of a model on trial: it answers part of the questions in
-//! place of the live one, or a copy of each beside it (a shadow trial), as
-//! internal/api's trials.go has it.
+//! A version of a model on trial: it answers part of the questions in place of
+//! the live one, or a copy of each beside it (a shadow trial).
 
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -244,7 +243,7 @@ impl Asks {
     }
 }
 
-/// Go's `StopModelTrial`: the live version answers every question again.
+/// The live version answers every question again.
 async fn stop(
     asks: &Asks,
     models: &Models,

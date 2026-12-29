@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Says when the questions a table model is asked have stopped looking
-//! like the examples it learned from, column by column: internal/drift.
-//! It needs no feedback, only the questions themselves.
+//! Says when the questions a table model is asked have stopped looking like
+//! the examples it learned from, column by column. It needs no feedback, only
+//! the questions themselves.
 //!
 //! Each column's cells are sorted into a few buckets (empty, a range of
 //! numbers, one of the values it knows, something it never saw), and the
@@ -98,7 +98,7 @@ pub fn shapes_from(v: &Value) -> Vec<Shape> {
     .collect()
 }
 
-/// Shapes as Go writes them, leaving out what is empty.
+/// Shapes, leaving out what is empty.
 pub fn shapes_json(shapes: &[Shape]) -> Value {
     let one = |c: &Shape| {
         let mut m = Map::new();
@@ -125,7 +125,7 @@ pub fn shapes_json(shapes: &[Shape]) -> Value {
     Value::Array(shapes.iter().map(one).collect())
 }
 
-/// Changes as Go writes them.
+/// Changes.
 pub fn changes_json(changes: &[Change]) -> Value {
     let one = |c: &Change| {
         serde_json::json!({
