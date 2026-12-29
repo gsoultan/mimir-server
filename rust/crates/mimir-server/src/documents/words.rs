@@ -158,8 +158,7 @@ pub fn rank(passages: &[&str], question: &[String]) -> Vec<f64> {
             }
         }
     }
-    // A word asked for twice in two forms counts twice, here and below, as
-    // in Go.
+    // A word asked for twice in two forms counts twice, here and below.
     let holders = |at: &[usize]| -> f64 {
         let holds = |c: &&Vec<u32>| at.first().and_then(|&i| c.get(i)).is_some_and(|&n| n > 0);
         (held.iter().filter(holds).count() * at.len()) as f64
@@ -230,8 +229,8 @@ mod tests {
         let scores = rank(&passages, &question);
         assert!(scores[0] > scores[1]);
         assert_eq!(scores[2], 0.0);
-        // Two words of one stem count twice, as in Go: 2 passages of 3 hold
-        // it, so each is as rare as one that 4 of them held.
+        // Two words of one stem count twice: 2 passages of 3 hold it, so each
+        // is as rare as one that 4 of them held.
         let twice = rank(&passages, &["item", "items"].map(str::to_owned));
         let once = (1.0 + 4.0 / 4.0f64).ln() * 2.2 / 2.2;
         assert!((twice[0] - 2.0 * once).abs() < 1e-12);

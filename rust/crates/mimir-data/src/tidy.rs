@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A table people bring put in plain form, as Go's package tidy puts it:
-//! commas between the cells, 1250000.5 for a number, 2026-12-31 for a
-//! date and nothing for a missing value, after looking at a whole column
-//! before touching a cell.
+//! A table people bring put in plain form: commas between the cells, 1250000.5
+//! for a number, 2026-12-31 for a date and nothing for a missing value, after
+//! looking at a whole column before touching a cell.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -647,7 +646,7 @@ mod tests {
 
     /// testdata/tidy.json holds the Go code's own tidying of tables.
     #[test]
-    fn tables_are_tidied_as_go_tidies_them() {
+    fn tables_are_tidied() {
         let all: Value = serde_json::from_str(include_str!("../testdata/tidy.json")).unwrap();
         let mut bad = Vec::new();
         for (n, c) in all["tidy"].as_array().unwrap().iter().enumerate() {
@@ -698,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn days_off_lists_are_tidied_as_go_tidies_them() {
+    fn days_off_lists_are_tidied() {
         let got = read(
             b"date;name\n31/12/2026;Tahun Baru\n01/01/2027;\n",
             false,

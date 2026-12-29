@@ -158,7 +158,7 @@ fn texts_have_the_tokens_they_have_in_go() {
 }
 
 #[test]
-fn it_writes_what_go_writes() {
+fn it_writes() {
     let go: Go = answers("language.json");
     let (one, four) = (converted("tiny-llama.gguf"), open(&tiny_llama(4)));
     assert!(four.batched() && four.slots() == 4);
@@ -230,7 +230,7 @@ fn it_writes_the_json_go_writes() {
 }
 
 #[test]
-fn it_embeds_as_go_does() {
+fn it_embeds() {
     let go: Go = answers("language.json");
     let lm = open(&converted("tiny-llama.gguf"));
     let cancel = Cancel::new();

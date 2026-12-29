@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Collections, their documents and passages. The files live where the Go
-//! server keeps them: `<data>/documents/<collection>/<document>`, and a
+//! Collections, their documents and passages. The files are in `<data>/documents/<collection>/<document>`, and a
 //! photo's thumbnail beside it as `<document>.jpg`.
 
 use std::path::{Path, PathBuf};

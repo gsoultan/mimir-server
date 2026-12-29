@@ -6,13 +6,12 @@
 
 //! A solution's math: "[Will it fail? confidence] * downtime_cost + 2",
 //! "max(Value, 0)". Here it is only parsed and checked against the columns, as
-//! a plan checks it; rows are worked out by the Go server.
+//! a plan checks it; [`super::calc`] works out rows.
 
 use super::cond::{eq_fold, go_lower, has_column, is_digit, is_letter};
 use crate::text::go_quote;
 
-/// The most pieces math may have here. Go has no bound; a tree this
-/// deep is left to the Go server rather than walked here.
+/// The most pieces math may have here. More are refused, as a tree that deep can't be walked safely.
 pub const MAX_NODES: usize = 2_000;
 
 /// A parsed piece of math.
@@ -134,7 +133,7 @@ impl Parser {
     }
 
     fn unary(&mut self) -> Result<Node, Bad> {
-        // Go recurses once for each minus; so many are left to it.
+        // Counted, as each minus is a level of the tree.
         let mut negs = 0usize;
         loop {
             self.space();
@@ -387,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_math_as_go_reads_it() {
+    fn reads_math() {
         let n = parse("[Will it fail? confidence] * downtime_cost + 2").unwrap();
         let mut cols = Vec::new();
         columns(&n, &mut cols);

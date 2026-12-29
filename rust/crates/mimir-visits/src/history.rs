@@ -558,7 +558,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn slugs_as_go_does() {
+    fn slugs() {
         assert_eq!(slug(" Total Amount (IDR) "), "total_amount_idr");
         assert_eq!(slug("__x__"), "x");
         assert_eq!(slug("!!"), "rows");
@@ -570,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn names_the_columns_as_go_does() {
+    fn names_the_columns() {
         let v: Value = serde_json::from_str(
             r#"{"logs":[{"name":"invoices","who":"customer_id","when":"date","query":"select 1"},
                 {"name":"visits","who":"cust","when":"day"}],

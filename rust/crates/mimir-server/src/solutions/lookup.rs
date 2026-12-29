@@ -205,7 +205,7 @@ pub fn rows_at(path: &Path, ks: &[KeyAt], key: &str) -> io::Result<Vec<Vec<Strin
 }
 
 /// The record that starts at `at`, read as a fresh Go csv.Reader with
-/// LazyQuotes reads it; the end of the file is an error, as in Go.
+/// LazyQuotes reads it; the end of the file is an error.
 fn record_at(f: &mut std::fs::File, at: u64) -> io::Result<Vec<String>> {
     f.seek(SeekFrom::Start(at))?;
     let mut buf = Vec::new();
@@ -232,7 +232,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unquotes_as_go_does() {
+    fn unquotes() {
         // strconv.Quote's own escapes, and what Unquote refuses.
         assert_eq!(unquote(br#""a\tb\"c\\""#).unwrap(), b"a\tb\"c\\");
         assert_eq!(
@@ -256,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn picks_id_columns_as_go_does() {
+    fn picks_id_columns() {
         let cols: Vec<String> = ["name", "Customer ID", "id", "shop_id", "Code", "idea"]
             .iter()
             .map(|s| (*s).to_owned())

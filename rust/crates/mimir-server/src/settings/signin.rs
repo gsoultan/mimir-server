@@ -404,7 +404,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ids_and_issuers_are_checked_as_go_checks_them() {
+    fn ids_and_issuers_are_checked() {
         assert!(provider_id("google") && provider_id("a") && provider_id("0-x"));
         assert!(!provider_id("") && !provider_id("-a") && !provider_id("Google"));
         assert!(provider_id(&"a".repeat(40)) && !provider_id(&"a".repeat(41)));

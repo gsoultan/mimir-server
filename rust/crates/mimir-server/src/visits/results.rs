@@ -36,9 +36,8 @@ pub fn part_proto(p: &Part) -> pb::ReasonPart {
     }
 }
 
-/// Go's `GetForecastCustomer` once the forecast's history is read: the
-/// customer's last year up to the history's end or today, and why they
-/// are worth a visit, in `lang`.
+/// Once the forecast's history is read: the customer's last year up to the
+/// history's end or today, and why they are worth a visit, in `lang`.
 pub fn customer(h: &History, id: &str, lang: &str, now: i64) -> pb::ForecastCustomer {
     let today = (h.last + 1).min(now);
     let from = today - STORY_DAYS;

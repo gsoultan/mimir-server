@@ -49,7 +49,7 @@ const TEMPERATURE: f32 = 0.05;
 /// The passages of other questions each question of a re-ranker reads.
 const NEGATIVES: usize = 3;
 const EPS: f64 = 1e-12;
-/// Go's `embed.Mean` and `embed.Rank`, how a model pools its tokens.
+/// How a model pools its tokens.
 const MEAN: i64 = 1;
 const RANK: i64 = 4;
 

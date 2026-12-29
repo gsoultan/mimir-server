@@ -43,7 +43,7 @@ pub enum Order {
     Either = 3,
 }
 
-/// `schema.DateLayouts`, in Go's order.
+/// `schema.DateLayouts`.
 const LAYOUTS: [&[Tok]; 13] = [
     gotime::RFC3339,
     &[
@@ -496,7 +496,7 @@ mod tests {
 
     /// testdata/tables.json holds the Go code's own answers.
     #[test]
-    fn dates_read_as_go_reads_them() {
+    fn dates_read() {
         let all: serde_json::Value =
             serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let styles = [

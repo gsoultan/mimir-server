@@ -496,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn knows_names_as_go_does() {
+    fn knows_names() {
         assert!(matches!(find(""), Found::Zone(_)));
         assert!(matches!(find("../etc/passwd"), Found::Unknown));
         assert!(matches!(find("Local"), Found::Zone(_)));
@@ -508,7 +508,7 @@ mod tests {
     /// clocks change, and in years only the rule of a file's last line
     /// covers.
     #[test]
-    fn schedules_follow_the_clocks_as_go_does() {
+    fn schedules_follow_the_clocks() {
         if !std::path::Path::new("/usr/share/zoneinfo/Asia/Jakarta").exists() {
             return;
         }

@@ -252,7 +252,7 @@ fn training_runs_at_once_have_a_limit() {
 }
 
 #[test]
-fn limits_and_usage_answer_as_go_does() {
+fn limits_and_usage_answer() {
     let url = url_of_test();
     if url.is_empty() {
         return;

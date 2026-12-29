@@ -6,9 +6,7 @@
 
 //! The model and training-run calls served here, on rows: what each answers,
 //! who may make each call, the files a call keeps on disk and the audit events
-//! it records. Needs MIMIR_TEST_DATABASE_URL (a database the Go server's
-//! migrations made); without it the test says so and passes. docs/rust.md has
-//! the side-by-side check against the Go server itself.
+//! it records. Needs MIMIR_TEST_DATABASE_URL (a database `mimir-server migrate` made); without it the test says so and passes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -82,7 +80,7 @@ fn audits(db: &PgDb, team: &str) -> Vec<(String, String, String)> {
 }
 
 #[test]
-fn models_answer_as_go_does() {
+fn models_answer() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -416,7 +414,7 @@ fn models_answer_as_go_does() {
 }
 
 #[test]
-fn training_runs_answer_as_go_does() {
+fn training_runs_answer() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

@@ -9,9 +9,7 @@
 //! all of it; past the cap one is refused rather than queued, since the client
 //! still has the file and can try again shortly.
 //!
-//! One gate serves every core. Calls passed to the Go server unread are
-//! left to its own gate; this one counts the uploads read here, the ones
-//! served here and the ones read whole so that they can still go to Go.
+//! One gate serves every core.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -34,7 +32,7 @@ pub const SMALL_UPLOAD: u64 = 1 << 20;
 pub const UPLOAD_GRACE: Duration = Duration::from_secs(120);
 pub const UPLOAD_MIN_RATE: u64 = 1 << 20;
 
-/// What an upload over the cap is told, in Go's words.
+/// What an upload over the cap is told.
 pub const BUSY: Refusal = Refusal {
     code: "resource_exhausted",
     grpc: "8",

@@ -92,7 +92,7 @@ pub fn duration(d: std::time::Duration) -> String {
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     #[test]
-    fn any_duration_as_go_prints_it() {
+    fn any_duration() {
         use std::time::Duration;
         for (d, want) in [
             (Duration::ZERO, "0s"),
@@ -109,7 +109,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn floats_as_go_prints_them() {
+    fn floats() {
         // What Go 1.25's fmt.Sprint wrote for each.
         for (x, want) in [
             (1234567.0, "1.234567e+06"),
@@ -129,7 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn durations_as_go_prints_them() {
+    fn durations() {
         for (s, want) in [
             (86400, "24h0m0s"),
             (90000, "25h0m0s"),

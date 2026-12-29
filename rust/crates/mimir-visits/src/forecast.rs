@@ -159,7 +159,7 @@ pub struct Promo {
     pub branch: String,
 }
 
-/// Go's `Lookback`; 0 is the default.
+/// 0 is the default.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Look {
     pub recent: i64,
@@ -202,7 +202,7 @@ pub struct History {
     /// Set when a query gave more rows than are read, so only the newest
     /// were kept.
     pub sampled: Option<Sampled>,
-    /// Go's `together`, worked out the first time it is asked for.
+    /// Worked out the first time it is asked for.
     pub(crate) pairs: OnceLock<Together>,
 }
 
@@ -1314,7 +1314,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn amounts_read_as_go_reads_them() {
+    fn amounts_read() {
         assert_eq!(parse_amount("1,234.50"), Some(1234.5));
         assert_eq!(parse_amount("1.234,50"), Some(1234.5));
         // A dot before three digits is a decimal point to Go here.

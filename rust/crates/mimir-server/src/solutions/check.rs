@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn profiles_columns_as_go_does() {
+    fn profiles_columns() {
         let header: Vec<String> = ["n", "p", "d", "y", "w", "e", "pct"]
             .iter()
             .map(|s| (*s).to_owned())
@@ -225,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn least_and_most_as_go_has_them() {
+    fn least_and_most() {
         assert_eq!(go_min(f64::INFINITY, 2.0), 2.0);
         assert!(go_min(1.0, f64::NAN).is_nan());
         assert!(go_min(0.0, -0.0).is_sign_negative());

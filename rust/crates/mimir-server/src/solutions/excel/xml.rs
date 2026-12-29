@@ -967,7 +967,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_tokens_as_go_reads_them() {
+    fn reads_tokens() {
         let (t, e) = all(
             r#"<?xml version="1.0"?><a xmlns="u" xmlns:x="v" x:b="1" c='2'>t&amp;&#65;&#x42;<![CDATA[<z>]]><x:d/></a>"#,
         );

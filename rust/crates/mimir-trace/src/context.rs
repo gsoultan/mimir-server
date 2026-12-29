@@ -222,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn a_callers_trace_is_read_as_go_reads_it() {
+    fn a_callers_trace_is_read() {
         let c = read(CALLER).unwrap();
         assert_eq!(c.trace_id(), "4bf92f3577b34da6a3ce929d0e0e4736");
         assert_eq!(c.span_id(), "00f067aa0ba902b7");

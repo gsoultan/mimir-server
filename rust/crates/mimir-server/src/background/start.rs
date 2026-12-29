@@ -12,8 +12,7 @@
 //! the server shares and when to stop ([`Loops::own`]), or starts threads
 //! of its own and says how they are told to end ([`Loops::join`]).
 //!
-//! A server with a Go server behind it starts none: that one runs them,
-//! and two would do the work twice.
+//!
 
 use std::future::Future;
 use std::io;

@@ -642,7 +642,7 @@ mod tests {
     /// testdata/visit_columns.json holds Go's examples with a model's
     /// columns: the first lines, and the FNV sum of all of them.
     #[test]
-    fn a_models_columns_are_made_up_as_go_makes_them() {
+    fn a_models_columns_are_made_up() {
         let t: serde_json::Value =
             serde_json::from_str(include_str!("../testdata/visit_columns.json")).unwrap();
         for c in t.as_array().unwrap() {
@@ -660,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn counts_days_and_seeds_as_go_does() {
+    fn counts_days_and_seeds() {
         assert_eq!(date(20815), "2026-12-28");
         assert_eq!(fnv64a(""), 0xcbf2_9ce4_8422_2325);
     }

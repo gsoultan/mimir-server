@@ -4,14 +4,14 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The parts of Go's math and strconv the Rust server leans on where its
+//! The parts of Go's math and strconv the server leans on where its
 //! answers must come out to the last bit: the visit planner's distances, and
 //! the made-up template examples. Go's `math.Sin`, `math.Cos` and `math.Asin`
 //! are its own Cephes-based code on amd64, not the C library's, and differ
 //! from it in the last place now and then; `math.Exp` and `math.Log` are amd64
 //! assembly (exp_amd64.s and log_amd64.s), and `math.Pow`, `math.Erf` and
 //! `math.Tanh` are Go code built on them. Go's other ports (arm64 and the
-//! rest) work some of these out another way, so these match the Go server on
+//! rest) work some of these out another way, so these match the versions before 0.8 on
 //! amd64 only.
 
 use std::f64::consts::{FRAC_2_PI, FRAC_PI_2, FRAC_PI_4};

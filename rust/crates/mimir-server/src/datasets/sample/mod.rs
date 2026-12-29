@@ -23,7 +23,7 @@
 //! all of them.
 //!
 //! The picking is random but repeatable: the same rows, in the same order,
-//! give the same sample every time, and the same one the Go server picks.
+//! give the same sample every time, as it did in the versions before 0.8.
 
 mod memory;
 mod stats;

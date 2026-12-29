@@ -269,7 +269,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn files_are_named_as_go_names_them() {
+    fn files_are_named() {
         for (name, want) in [
             ("customers.csv", "customers.csv"),
             ("C:\\exports\\may 2026.csv ", "may 2026.csv"),

@@ -8,7 +8,6 @@
 //! company's days off and first-run setup's questions, on rows. The settings
 //! are the server's, not a team's, so the test puts back what it found. Needs
 //! MIMIR_TEST_DATABASE_URL; without it the test says so and passes.
-//! docs/rust.md has the side-by-side check against the Go server.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -80,7 +79,7 @@ fn opened(raw: &str, key: &str) -> String {
 }
 
 #[test]
-fn settings_answer_as_go_does() {
+fn settings_answer() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

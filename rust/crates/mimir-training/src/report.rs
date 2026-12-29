@@ -588,7 +588,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_report_is_written_as_go_writes_it() {
+    fn a_report_is_written() {
         let r = Report {
             kind: "class".into(),
             examples: 40,

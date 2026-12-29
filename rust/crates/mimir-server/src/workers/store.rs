@@ -235,7 +235,7 @@ pub async fn set_key(db: &AsyncPgDb, id: &str, key: &[u8]) -> Result<bool, Error
     Ok(n > 0)
 }
 
-/// Records where a worker connected from. Best effort, as in Go.
+/// Records where a worker connected from. Best effort.
 pub async fn set_address(db: &AsyncPgDb, id: &str, addr: &str) {
     let set = vec![Worker::LAST_ADDRESS.set(addr.to_owned())];
     let _ = change(db, id, set, "set worker address").await;
@@ -574,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn samples_are_averaged_as_go_does() {
+    fn samples_are_averaged() {
         let since = DateTime::from_timestamp_millis(0).unwrap_or_default();
         let rows = vec![
             sample(0, 10.0, 1, 0, 2),

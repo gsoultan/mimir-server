@@ -74,7 +74,7 @@ pub fn custom(a: &tables::Architecture) -> Architecture {
 }
 
 /// The model types the server knows: the built-in ones and those people
-/// described, as Go's `arch.Lookup` and `arch.Every` see them.
+/// described.
 #[derive(Clone, Debug, Default)]
 pub struct Registry {
     /// Sorted by name, without names a built-in type has.

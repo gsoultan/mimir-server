@@ -406,7 +406,7 @@ fn email(addr: std::net::SocketAddr, to: &str) -> Email {
 }
 
 #[test]
-fn an_email_goes_out_as_go_sends_it() {
+fn an_email_goes_out() {
     let (addr, said) = mail_server("250-hello\r\n250-8BITMIME\r\n250 AUTH LOGIN PLAIN");
     kinetio::Runtime::new().unwrap().block_on(async {
         send_email(&email(addr, "b@example.com"), "Two\nlines", "Hi\n.dot")

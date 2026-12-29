@@ -4,10 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The pictures of a table before any model learns from it, as Go's
-//! `templates.Pictures` and `picture.Plane` draw them: how much each
-//! column says about the answer, which columns go together, the rows on
-//! a map and how a number answer is spread.
+//! The pictures of a table before any model learns from it: how much each
+//! column says about the answer, which columns go together, the rows on a map
+//! and how a number answer is spread.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -101,7 +100,7 @@ fn perm(rng: &mut Rand, n: usize) -> Vec<usize> {
     p
 }
 
-/// Go's `Pictures`; None for a table of fewer than MIN_PICTURE_ROWS rows.
+/// None for a table of fewer than MIN_PICTURE_ROWS rows.
 pub fn pictures(tab: &Table) -> Option<pb::DataPictures> {
     if tab.rows < MIN_PICTURE_ROWS {
         return None;
@@ -803,7 +802,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ranks_and_steps_as_go_does() {
+    fn ranks_and_steps() {
         assert_eq!(rank(&[3.0, 1.0, 3.0, 2.0]), vec![3.5, 1.0, 3.5, 2.0]);
         assert_eq!(steps(&[1.0, 2.0, 2.0, 3.0, 4.0], 2), vec![0, 1, 1, 1, 1]);
         assert_eq!(codes(&[2.0, -0.0, 0.0, 2.0]), vec![0, 1, 1, 0]);

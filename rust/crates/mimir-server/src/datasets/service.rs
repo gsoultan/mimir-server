@@ -39,7 +39,7 @@ kakarot::grpc_service!(pub DatasetService = "mimir.v1.DatasetService");
 pub struct Datasets {
     pub(super) db: Database,
     pub(super) secrets: Option<SecretBox>,
-    /// The Go server's data directory (`-data`): its datasets/ holds each
+    /// The data folder (`-data`): its datasets/ holds each
     /// table's CSV.
     pub(super) data: String,
     pub(super) record: Recorder,
@@ -304,7 +304,7 @@ impl Datasets {
         }
         let first = match d.kind {
             archs::TABLE => self.first_rows(&d.id, 5).await,
-            // One that can't be read shows no rows, as in Go.
+            // One that can't be read shows no rows.
             archs::PHOTO_TABLE => match self.rows_of(&d).await {
                 Ok(Some(b)) => Some(files::work(b.len(), move || sample(&b, 5)).await),
                 _ => None,
@@ -748,7 +748,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn samples_as_go_takes_them() {
+    fn samples() {
         let rows = sample(b"a, b\n1, x \n\n2,y\n3,\"z\"\"\"\n4,w\n5,v\n6,u\n", 5);
         assert_eq!(rows.len(), 6);
         assert_eq!(rows[0], vec!["a", "b"]);
@@ -758,7 +758,7 @@ mod tests {
     }
 
     #[test]
-    fn pages_as_go_pages() {
+    fn pages() {
         let (h, rows, total) = page(b"a, b\n1,x\n\"broken\n", 0, 5);
         assert_eq!(h, vec!["a", "b"]);
         assert_eq!(rows, vec![vec!["1", "x"]]);

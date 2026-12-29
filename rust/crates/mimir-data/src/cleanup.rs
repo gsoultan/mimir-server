@@ -4,11 +4,10 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The fixes people pick for a table's rows, made as Go's package cleanup
-//! makes them: one value written several ways read as one, a code such as
-//! -999 read as empty, exact copies of a row left out, a column's empty
-//! cells filled in or the column left out; and the rows behind something
-//! a profile found.
+//! The fixes people pick for a table's rows: one value written several ways
+//! read as one, a code such as -999 read as empty, exact copies of a row left
+//! out, a column's empty cells filled in or the column left out; and the rows
+//! behind something a profile found.
 
 use std::collections::{HashMap, HashSet};
 
@@ -469,7 +468,7 @@ mod tests {
     /// testdata/tables.json holds Go's own checks and fixes of 264 sets
     /// of fixes on the tables there.
     #[test]
-    fn fixes_are_made_as_go_makes_them() {
+    fn fixes_are_made() {
         let all: Value = serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let mut bad = Vec::new();
         for (n, c) in all["fixes"].as_array().unwrap().iter().enumerate() {
@@ -509,7 +508,7 @@ mod tests {
 
     /// And Go's own picks of the rows behind 528 findings.
     #[test]
-    fn rows_are_picked_as_go_picks_them() {
+    fn rows_are_picked() {
         let all: Value = serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let mut bad = Vec::new();
         for (n, c) in all["rows"].as_array().unwrap().iter().enumerate() {

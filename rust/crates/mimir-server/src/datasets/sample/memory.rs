@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The memory a server has for training when nobody set a budget
-//! (`memguard.Detect` in the Go server, the part a sample needs).
+//! The memory a server has for training when nobody set a budget.
 
 use std::path::Path;
 

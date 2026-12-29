@@ -153,7 +153,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_coordinates_as_go_does() {
+    fn reads_coordinates() {
         for (s, want) in [
             ("-6.2088", -6.2088),
             ("-6,2088", -6.2088),

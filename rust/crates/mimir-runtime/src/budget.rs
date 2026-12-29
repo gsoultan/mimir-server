@@ -6,9 +6,7 @@
 
 //! How much memory the models' arithmetic may take.
 //!
-//! The Go server bounds everything its tensors hold with one budget. Here
-//! each engine of ferrostat counts its own memory, so the budget is shared
-//! out: the runs going on tell this module what they hold, and each may
+//! Each engine of ferrostat counts its own memory, so the one budget there is, is shared out: the runs going on tell this module what they hold, and each may
 //! take what the others leave. Work that would go past it fails with
 //! [`Error::MemoryBudget`](crate::Error::MemoryBudget) before it
 //! allocates. Two runs that start at the same moment may be promised the

@@ -25,11 +25,10 @@ fn sha(b: &[u8]) -> String {
         .collect()
 }
 
-/// Go's math is matched as amd64 works it out; elsewhere the Go server
-/// makes the examples.
+/// Go's math is matched as amd64 works it out.
 #[test]
 #[cfg(target_arch = "x86_64")]
-fn examples_answer_as_go_does() {
+fn examples_answer() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

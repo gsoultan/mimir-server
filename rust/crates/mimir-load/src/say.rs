@@ -135,7 +135,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn times_are_spelled_as_go_does() {
+    fn times_are_spelled() {
         for (ns, want) in [
             (0, "0s"),
             (850_400, "850µs"),

@@ -401,7 +401,7 @@ mod tests {
         assert!(!path.exists());
     }
 
-    /// A manifest the Go server wrote reads the same, and one that names a
+    /// A manifest version 0.7 wrote reads the same, and one that names a
     /// path elsewhere is set aside without touching what it names.
     #[test]
     fn reads_go_s_manifest() {

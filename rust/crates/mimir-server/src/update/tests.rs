@@ -181,7 +181,7 @@ fn finds_a_newer_version() {
     assert_eq!(status("0.3.0", true).blocked, Some(Block::NoDownload));
 }
 
-/// Go's `TestInstall`, from files on another host sent in pieces.
+/// From files on another host sent in pieces.
 #[test]
 fn installs_a_newer_version() {
     let at = Folder::new();

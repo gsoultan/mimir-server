@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What is in a table, as Go's package profile describes it: each column,
-//! how full it is, what's odd about it, how the rows move over time and
-//! what goes with the answer, from one pass over the CSV.
+//! What is in a table: each column, how full it is, what's odd about it, how
+//! the rows move over time and what goes with the answer, from one pass over
+//! the CSV.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -1671,7 +1671,7 @@ mod tests {
     /// tidied first, as ProfileData tidies them), of its tidy cases and
     /// of every table in testdata/tables.json.
     #[test]
-    fn tables_are_profiled_as_go_profiles_them() {
+    fn tables_are_profiled() {
         let all: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../mimir-data/testdata/tidy.json"

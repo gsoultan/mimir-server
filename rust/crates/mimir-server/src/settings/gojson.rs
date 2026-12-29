@@ -210,7 +210,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strings_are_quoted_as_go_quotes_them() {
+    fn strings_are_quoted() {
         assert_eq!(quote("a\"b\\c"), r#""a\"b\\c""#);
         assert_eq!(quote("<a&b>"), r#""\u003ca\u0026b\u003e""#);
         assert_eq!(quote("\u{1}\u{8}\u{c}\n\t\r"), r#""\u0001\b\f\n\t\r""#);

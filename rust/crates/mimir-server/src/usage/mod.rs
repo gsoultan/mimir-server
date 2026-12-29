@@ -13,8 +13,6 @@
 //! it holds is bounded by the people and keys that asked in the last ten
 //! minutes, and the months not yet written.
 //!
-//! While the Go server answers the predictions, its own meter has the
-//! counts and the limits, so [`service::add_calls`] is for the switch.
 
 pub mod service;
 pub mod store;
@@ -463,7 +461,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn limits_as_go_keeps_them() {
+    fn limits() {
         let l = Limits {
             per_minute: 3,
             per_month: 10,

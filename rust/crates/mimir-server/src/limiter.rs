@@ -166,19 +166,19 @@ impl Backoff {
     }
 }
 
-/// The Go server's: 10 failures per 15 minutes for an account or address.
+/// 10 failures per 15 minutes for an account or address.
 pub fn sign_in_limiter() -> &'static Limiter {
     static L: std::sync::OnceLock<Limiter> = std::sync::OnceLock::new();
     L.get_or_init(|| Limiter::new(10, Duration::from_secs(15 * 60)))
 }
 
-/// The Go server's: 5 free failures, then from a second up to 15 minutes.
+/// 5 free failures, then from a second up to 15 minutes.
 pub fn sign_in_backoff() -> &'static Backoff {
     static B: std::sync::OnceLock<Backoff> = std::sync::OnceLock::new();
     B.get_or_init(|| Backoff::new(5, Duration::from_secs(1), Duration::from_secs(15 * 60)))
 }
 
-/// The Go server's message while a limiter holds the caller back.
+/// The message while a limiter holds the caller back.
 pub fn too_many(wait: Duration) -> String {
     if wait < Duration::from_secs(60) {
         format!(

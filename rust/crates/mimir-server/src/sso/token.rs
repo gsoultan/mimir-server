@@ -5,7 +5,7 @@
 // at the root of this repository.
 
 //! ID tokens: signed JSON (JWS) checked against the keys a provider
-//! publishes, as go-oidc checks them for the Go server.
+//! publishes.
 
 use aws_lc_rs::signature::{
     self, RsaParameters, RsaPublicKeyComponents, UnparsedPublicKey, VerificationAlgorithm,

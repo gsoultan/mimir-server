@@ -235,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn columns_unmarshal_as_go_does() {
+    fn columns_unmarshal() {
         let got = columns(&v(
             r#"[{"name":"plan","kind":"category","values":["gold","silver"],"fill":0.5},{"NAME":"age","Kind":"number","dims":0,"blank":true}]"#,
         ));

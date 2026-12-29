@@ -99,7 +99,7 @@ pub enum Fault {
 }
 
 impl fmt::Display for Fault {
-    /// As the Go server's `answer` says it.
+    /// What people are told.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Fault::Model(e) => e.fmt(f),

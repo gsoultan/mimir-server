@@ -1022,7 +1022,7 @@ mod tests {
     }
 
     #[test]
-    fn plans_as_go_plans() {
+    fn plans() {
         let mut src = Source::default();
         src.models.insert(
             "m".into(),
@@ -1101,7 +1101,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_as_go_refuses() {
+    fn refuses() {
         let mut src = Source::default();
         src.models.insert(
             "m".into(),

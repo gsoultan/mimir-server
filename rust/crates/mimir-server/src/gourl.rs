@@ -433,8 +433,7 @@ pub fn user_password(user: &str, password: &str) -> String {
     )
 }
 
-/// `(*URL).String` for `scheme://userinfo@host/path?query`, the form the
-/// Go server writes a PostgreSQL address in. `path` is unescaped and starts
+/// `(*URL).String` for `scheme://userinfo@host/path?query`, the form a PostgreSQL address is written in. `path` is unescaped and starts
 /// with a slash.
 pub fn authority_url(scheme: &str, userinfo: &str, host: &str, path: &str, query: &str) -> String {
     let mut out = format!("{scheme}://{userinfo}@{}", escape(host, Mode::Host));

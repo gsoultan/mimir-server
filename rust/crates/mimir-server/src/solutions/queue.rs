@@ -447,7 +447,7 @@ pub async fn cancel(db: &AsyncPgDb, solution: &str) -> Result<Vec<String>> {
 }
 
 /// Queues again the runs a server that stopped left running; they start over.
-/// The switch calls this before it starts the runner.
+/// For before the runner starts.
 pub async fn reset(db: &AsyncPgDb) -> Result<u64> {
     Row::query()
         .filter(Row::STATUS.eq(JOB_RUNNING))

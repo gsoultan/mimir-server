@@ -46,7 +46,7 @@ struct Said<'a> {
 impl Said<'_> {
     /// The form's field, or else the address's.
     fn get(&self, name: &str) -> String {
-        // The last one of a name counts, as in Go.
+        // The last one of a name counts.
         let field = self.fields.iter().rev().find(|(k, _)| k == name);
         match field {
             Some((_, v)) => v.clone(),

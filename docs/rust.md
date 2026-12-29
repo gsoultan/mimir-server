@@ -119,7 +119,7 @@ a backup before you update; going back to a Go version means restoring it.
   words.
 - The database size in Settings is PostgreSQL's estimate, which is 75 to 90% of
   the exact size.
-- `-addr :8080` listens on IPv4. Use `[::]:8080` for both.
+- On Windows, `-addr :8080` listens on IPv4 only.
 - RSA keys under 2,048 bits are refused for sign-in providers.
 - A photo with marked areas may have at most 255 labels.
 

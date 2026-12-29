@@ -54,7 +54,7 @@ fn model(team: &str, job: &str, labels: &[&str], columns: serde_json::Value) -> 
 }
 
 #[test]
-fn drafts_answer_as_go_does() {
+fn drafts_answer() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

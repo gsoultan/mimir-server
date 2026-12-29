@@ -128,7 +128,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn writes_csv_as_go_does() {
+    fn writes_csv() {
         let mut c = Csv::default();
         c.write(&["a", "", "b,c", "say \"hi\"", " lead", r"\.", "x\ny"]);
         assert_eq!(

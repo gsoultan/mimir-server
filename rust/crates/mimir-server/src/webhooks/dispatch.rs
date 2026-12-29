@@ -11,8 +11,7 @@
 //! to at the same time, so a slow endpoint holds up only its own events;
 //! each webhook gets its events one at a time, in order.
 //!
-//! Only one dispatcher may run against a database, or events go out twice:
-//! the switch starts [`Dispatcher::run`] once the Go server's has stopped.
+//! Only one dispatcher may run against a database, or events go out twice.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -422,7 +421,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn signed_as_go_signs() {
+    fn signed() {
         let at = DateTime::from_timestamp(1_767_323_045, 0).unwrap();
         // Printed by Go's webhook.Sign for the same secret, time and body.
         assert_eq!(

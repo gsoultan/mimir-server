@@ -37,7 +37,7 @@ impl Solution {
         self.row.team_id.as_deref().unwrap_or("")
     }
 
-    /// Go's `Steps`, as stored.
+    /// As stored.
     pub fn steps(&self) -> &Value {
         &self.row.steps
     }
@@ -184,8 +184,7 @@ pub async fn runs(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::SolutionRun>> 
         .map_err(|e| internal("list solution runs", e))
 }
 
-/// The newest run of each solution. Go's `LatestSolutionRuns`, which
-/// reads them with DISTINCT ON.
+/// The newest run of each solution. Which reads them with DISTINCT ON.
 pub async fn latest_runs(
     db: &AsyncPgDb,
     ids: &[String],
@@ -503,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn names_list_files_as_go_does() {
+    fn names_list_files() {
         assert_eq!(
             list_path("/d", "s", "Price List-2 é"),
             Path::new("/d/solutions/s/list-price_list_2__.csv")

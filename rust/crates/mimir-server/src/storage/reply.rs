@@ -107,7 +107,7 @@ fn go_bool(s: &str) -> Option<bool> {
 /// Turns an answer that isn't a file or a list into words.
 pub fn refusal(status: u16, body: &[u8], bucket: &str) -> Bad {
     let (mut code, mut message) = (String::new(), String::new());
-    // What came before a break still says something, as in Go.
+    // What came before a break still says something.
     let _ = walk(body, |path, text| match within(path).as_slice() {
         ["Code"] => code = text.to_owned(),
         ["Message"] => message = text.to_owned(),

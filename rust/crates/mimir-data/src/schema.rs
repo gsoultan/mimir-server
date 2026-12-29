@@ -808,7 +808,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_ids_as_go_does() {
+    fn names_ids() {
         for n in [
             "id",
             "ID",
@@ -833,7 +833,7 @@ mod tests {
 
     /// testdata/tables.json holds the Go code's own answers.
     #[test]
-    fn numbers_read_as_go_reads_them() {
+    fn numbers_read() {
         let all: Value = serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let mut bad = Vec::new();
         for c in all["numbers"].as_array().unwrap() {

@@ -201,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn scenes_and_writing_are_read_as_go_reads_them() {
+    fn scenes_and_writing_are_read() {
         let cases: Vec<Value> =
             serde_json::from_str(include_str!("../../testdata/scenes.json")).unwrap();
         assert!(cases.len() >= 9);

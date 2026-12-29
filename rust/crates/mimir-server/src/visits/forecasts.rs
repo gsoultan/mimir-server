@@ -5,9 +5,7 @@
 // at the root of this repository.
 
 //! Order forecasts and models from a history made, given newer files, told how
-//! far back to learn from, and deleted with their models. One of a database
-//! this server doesn't read goes to the Go server, as does teaching where this
-//! server has no queue for its runs.
+//! far back to learn from, and deleted with their models.
 
 use crate::log;
 use std::rc::Rc;
@@ -503,9 +501,7 @@ impl Visits {
         })
     }
 
-    /// Keeps a forecast's newer files and reads its history with them. The
-    /// lists are kept first: whatever is then passed to the Go server keeps
-    /// the same ones again.
+    /// Keeps a forecast's newer files and reads its history with them.
     async fn renewed(&self, fc: &Forecast, given: Given) -> Result<History> {
         let id = &fc.id;
         let lists_only = given.orders.is_empty() && given.visits.is_empty();
@@ -547,8 +543,7 @@ impl Visits {
     }
 
     /// With its models, which answer only through it; left behind they would
-    /// still be offered by name. Where models are kept loaded elsewhere, one
-    /// that has any goes to the Go server.
+    /// still be offered by name.
     pub(super) async fn delete_visit_forecast(
         &self,
         ctx: Ctx,

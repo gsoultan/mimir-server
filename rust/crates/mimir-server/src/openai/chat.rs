@@ -475,7 +475,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_is_read_as_go_reads_it() {
+    fn a_chat_is_read() {
         let all = said(
             r#"[{"role":"system","content":"Be kind."},{"role":"user","content":[{"type":"text","text":"Weather"},{"type":"text","text":" in Oslo?"}]},
             {"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"w","arguments":"{}"}}]},

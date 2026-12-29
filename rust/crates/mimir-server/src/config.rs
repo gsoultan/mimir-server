@@ -4,12 +4,13 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Settings, from flags first and environment variables second, with the Go
-//! server's names, defaults and messages. What first-run setup wrote in the
+//! Settings, from flags first and environment variables second. What first-run setup wrote in the
 //! configuration file comes after both; see [`crate::config_file`] and
 //! [`Config::take_file`].
 
 use std::fmt;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::config_file::{self, File};
@@ -29,7 +30,7 @@ const MAX_UPLOADS: i64 = 4;
 /// The server's settings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// Where to listen, as a socket address (`:8080` becomes `0.0.0.0:8080`).
+    /// Where to listen, as a socket address (`:8080` becomes `[::]:8080`).
     pub addr: String,
     /// Where to listen as it was written, such as `:8080`.
     pub listen: String,
@@ -384,7 +385,7 @@ impl<F: Fn(&str) -> Option<String>> Env<F> {
     }
 }
 
-/// Every flag, with Go's text, and the two only this server has.
+/// Every flag, and the two only this server has.
 #[rustfmt::skip] // one flag a line, to read against main.go
 fn declare(env: &Env<impl Fn(&str) -> Option<String>>) -> Flags {
     let mut f = Flags::new();
@@ -475,12 +476,32 @@ fn some(v: &str) -> Option<String> {
     (!v.is_empty()).then(|| v.to_owned())
 }
 
-/// Go's `:8080` means every interface; a Rust socket address needs the host.
+/// `:8080` means every interface: a socket address needs the host.
 fn socket_addr(addr: &str) -> String {
     match addr.strip_prefix(':') {
-        Some(port) => format!("0.0.0.0:{port}"),
+        Some(port) => format!("{}:{port}", every_interface()),
         None => addr.to_owned(),
     }
+}
+
+/// The address that takes connections over IPv6 and IPv4 where one socket
+/// can, else over IPv4.
+fn every_interface() -> &'static str {
+    static EVERY: OnceLock<&str> = OnceLock::new();
+    EVERY.get_or_init(|| {
+        // A socket of Windows takes one of the two unless told otherwise.
+        let both = !cfg!(windows)
+            && TcpListener::bind("[::]:0").is_ok_and(|l| {
+                let port = l.local_addr().map_or(0, |at| at.port());
+                let v4 = SocketAddr::from(([127, 0, 0, 1], port));
+                TcpStream::connect_timeout(&v4, Duration::from_secs(1)).is_ok()
+            });
+        if both {
+            "[::]"
+        } else {
+            "0.0.0.0"
+        }
+    })
 }
 
 /// Joins two comma-separated lists, either of which may be empty.
@@ -546,7 +567,7 @@ mod tests {
         assert_eq!(
             cfg,
             Config {
-                addr: "0.0.0.0:8080".into(),
+                addr: format!("{}:8080", every_interface()),
                 listen: ":8080".into(),
                 addr_fixed: false,
                 database_url: None,
@@ -628,7 +649,7 @@ mod tests {
         );
     }
 
-    /// Everything a Go server may have been started with is taken.
+    /// Everything a server may have been started with is taken.
     #[test]
     fn every_go_flag() {
         let cfg = read(&[
@@ -827,7 +848,7 @@ mod tests {
         cfg.take_file(&file);
         assert_eq!(cfg.database_url.as_deref(), Some("postgres://flag/db"));
         assert_eq!((cfg.log_database_url, cfg.secret_key_file), (None, None));
-        assert_eq!(cfg.addr, "0.0.0.0:5");
+        assert_eq!(cfg.addr, format!("{}:5", every_interface()));
     }
 
     #[test]

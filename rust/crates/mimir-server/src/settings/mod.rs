@@ -4,9 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The server's settings kept in the database. What one process keeps in its
-//! memory (the updater, the size of its queues) is served only by a server
-//! that stands alone.
+//! The server's settings kept in the database.
 
 pub mod about;
 pub mod company;
@@ -245,7 +243,7 @@ pub fn providers_json(ps: &[Provider]) -> String {
     format!("[{}]", items.join(","))
 }
 
-/// The providers a stored setting holds; `null` is none, as in Go.
+/// The providers a stored setting holds; `null` is none.
 pub fn providers_from_json(v: &Value) -> Result<Vec<Provider>, String> {
     match v {
         Value::Null => Ok(Vec::new()),
@@ -299,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn alerts_are_written_as_go_writes_them() {
+    fn alerts_are_written() {
         let e = Email {
             enabled: true,
             host: "smtp.example.com".into(),
@@ -345,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn providers_are_written_as_go_writes_them() {
+    fn providers_are_written() {
         let p = Provider {
             id: "okta".into(),
             kind: OIDC,
@@ -371,7 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn days_off_setting_is_written_as_go_writes_it() {
+    fn days_off_setting_is_written() {
         assert_eq!(CompanyDaysOff::default().to_json(), "{}");
         let c = CompanyDaysOff {
             source: "query".into(),

@@ -280,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    fn letters_fold_as_go_folds_them() {
+    fn letters_fold() {
         for (a, b, same) in [
             ("K", "\u{212a}", true), // the Kelvin sign
             ("s", "\u{17f}", true),  // the long s

@@ -267,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn errors_read_as_go_writes_them() {
+    fn errors_read() {
         let refused = io::Error::from_raw_os_error(111);
         let to = "127.0.0.1:9".parse().unwrap();
         assert_eq!(

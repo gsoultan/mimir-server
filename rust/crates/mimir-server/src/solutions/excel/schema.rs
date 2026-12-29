@@ -494,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn decodes_as_go_decodes() {
+    fn decodes() {
         let x = format!(
             r#"<sst xmlns="{MAIN}" count="2"><si><t>a</t></si><si><r><t>b</t></r><r><rPr><b/></rPr><t>c</t></r></si></sst>"#
         );

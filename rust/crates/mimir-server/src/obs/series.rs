@@ -204,7 +204,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn counters_are_written_as_go_writes_them() {
+    fn counters_are_written() {
         let c = Counters::new("made_total", "Things made.");
         let mut out = String::new();
         c.write(&mut out);

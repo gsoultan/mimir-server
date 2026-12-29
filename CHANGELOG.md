@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### The server is written in Rust
+
+The console, its workers, `mimir-one` and the browser runtime are now one
+Rust program each, on ferrostat, kinetio, stormbreaker, dbio and beerus.
+There is no Go left.
+
+- **Update as you always do.** Flags, environment variables, the
+  configuration file, the data folder, the secret key, the API, webhooks
+  and workers' tokens are the same. The first start brings the database of
+  any earlier version up to date and keeps every row. Make a backup before
+  you update: going back to an older version means restoring it.
+- **Trained models keep working** and give the same answers, up to rounding
+  in the last digits. Workers of the versions before still link to the
+  server, and the new ones to a server of the versions before.
+- **Not there any more:** SQLite files as a source of rows, training one
+  run on several GPUs at once, and the Go package for workers with your own
+  kinds of model, whose place the crate `mimir-worker` takes.
+- [What changed for people who ran the Go server](docs/rust.md#moving-from-the-go-server)
+  has the rest.
+
 ### Models that score well but do poorly in use
 
 A model can score well when taught and much worse once it answers real

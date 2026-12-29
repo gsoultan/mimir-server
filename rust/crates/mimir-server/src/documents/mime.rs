@@ -249,7 +249,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn types_as_go_gives_them() {
+    fn types() {
         assert_eq!(content_type("notes.MD"), "text/markdown; charset=utf-8");
         assert_eq!(content_type("a.txt"), "text/plain; charset=utf-8");
         assert_eq!(content_type("Photo.JPG"), "image/jpeg");
@@ -264,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_read_as_go_reads_them() {
+    fn lists_read() {
         let mut t = Types::default();
         t.exact
             .insert(".txt".into(), "text/plain; charset=utf-8".into());

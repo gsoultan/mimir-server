@@ -418,7 +418,7 @@ mod tests {
 
     /// The cases of Go's TestSolutionMath and their like.
     #[test]
-    fn math_is_worked_as_go_works_it() {
+    fn math_is_worked() {
         let h = ["price", "Qty", "when", "until", "name"];
         let r = ["1,200", "3", "2026-01-30", "2026-02-02", "Ani"];
         for (src, want) in [

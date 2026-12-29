@@ -111,7 +111,7 @@ fn asked(kind: &str) -> Vec<f32> {
 }
 
 #[test]
-fn networks_answer_as_the_go_servers() {
+fn networks_answer() {
     for (kind, told) in told() {
         let file = made_up(&kind, &told.names).write().unwrap();
         let model = open(lookup(&kind).unwrap(), &spec(&kind), &file).unwrap();

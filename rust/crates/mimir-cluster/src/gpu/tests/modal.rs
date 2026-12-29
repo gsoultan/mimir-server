@@ -280,7 +280,7 @@ fn same_way(method: &str, sent: &[u8]) -> Vec<u8> {
 /// same. Nothing Go sends is unknown to the messages here: their lengths
 /// are the same too.
 #[kinetio::test]
-async fn a_sandbox_is_rented_as_go_rents_it() {
+async fn a_sandbox_is_rented() {
     let (modal, seen) = stand();
     let mut m = machine();
     (m.gpu, m.cpu, m.memory_mib) = ("h100:8".to_owned(), 8, 8 * 4096);

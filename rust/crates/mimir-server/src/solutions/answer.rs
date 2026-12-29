@@ -132,11 +132,11 @@ impl Plan {
         })
     }
 
-    /// Answers rows, in their order: each as long as the list's header,
-    /// with the columns lookups bring, every answer, every combined answer
-    /// and the problem cell after it; none for a row a step leaves out.
-    /// Steps that need the whole list are left empty here and worked out
-    /// by [`Rest::finish`]. Go's `answer`, for many rows.
+    /// Answers rows, in their order: each as long as the list's header, with
+    /// the columns lookups bring, every answer, every combined answer and the
+    /// problem cell after it; none for a row a step leaves out. Steps that
+    /// need the whole list are left empty here and worked out by
+    /// [`Rest::finish`]. For many rows.
     pub fn answer<'a>(
         &'a self,
         by: &'a Asking<'_>,

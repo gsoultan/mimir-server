@@ -54,7 +54,7 @@ fn outcome<T>(got: Result<T, Error>, go: &Value) -> Option<T> {
 }
 
 #[test]
-fn writing_is_read_as_go_reads_it() {
+fn writing_is_read() {
     for case in go("writing") {
         let input = text(&case["In"]);
         let Some(w) = outcome(writing::parse(input.as_bytes()), &case) else {
@@ -83,7 +83,7 @@ fn writing_is_read_as_go_reads_it() {
 }
 
 #[test]
-fn boxes_are_read_as_go_reads_them() {
+fn boxes_are_read() {
     for case in go("boxes") {
         let mut files = Upload::new(list(&case["Files"], |f| (text(f), Vec::new())));
         files
@@ -111,7 +111,7 @@ fn boxes_are_read_as_go_reads_them() {
 }
 
 #[test]
-fn colours_are_read_as_go_reads_them() {
+fn colours_are_read() {
     for case in go("colours") {
         let got = masks::read_colours("labels.csv", text(&case["CSV"]).as_bytes());
         let Some((labels, colours)) = outcome(got, &case) else {
@@ -127,7 +127,7 @@ fn colours_are_read_as_go_reads_them() {
 }
 
 #[test]
-fn masks_are_read_as_go_reads_them() {
+fn masks_are_read() {
     for (i, case) in go("masks").iter().enumerate() {
         let got = masks::read_mask(&bytes(&case["File"]), &[[255, 0, 0], [0, 200, 10]]);
         match got {
@@ -159,7 +159,7 @@ fn detections(v: &Value) -> Vec<Vec<Detection>> {
 }
 
 #[test]
-fn zips_are_loaded_as_go_loads_them() {
+fn zips_are_loaded() {
     for case in go("loaded") {
         let files = Upload::new(list(&case["Files"], |f| {
             (text(&f["Name"]), bytes(&f["Data"]))
@@ -196,7 +196,7 @@ fn zips_are_loaded_as_go_loads_them() {
 }
 
 #[test]
-fn boxes_are_reported_as_go_reports_them() {
+fn boxes_are_reported() {
     for case in go("reports") {
         let (found, truth) = (detections(&case["Found"]), detections(&case["Truth"]));
         let labels = list(&case["Labels"], text);

@@ -73,8 +73,7 @@ fn template_kind(t: &Template) -> i32 {
 impl Datasets {
     /// The template with id, None for an empty id, or "There's no template
     /// called …" for one that doesn't exist or the caller can't see. A team's
-    /// template that can't be read from the database reads as missing, as in
-    /// Go.
+    /// template that can't be read from the database reads as missing.
     pub(super) async fn template(
         &self,
         db: &AsyncPgDb,
@@ -448,7 +447,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picks_the_date_column_as_go_does() {
+    fn picks_the_date_column() {
         let cols = vec![
             Column {
                 name: "a".into(),

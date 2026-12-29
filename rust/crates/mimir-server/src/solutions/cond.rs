@@ -730,7 +730,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_read_as_go_reads_them() {
+    fn numbers_read() {
         for (s, want) in [
             ("1,000,000", Some(1e6)),
             ("1.000.000", Some(1e6)),
@@ -867,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn conditions_are_checked_as_go_checks_them() {
+    fn conditions_are_checked() {
         let known = vec!["Age".to_owned(), "City".to_owned(), "Day".to_owned()];
         let ok = |c: Condition| check_group("Action", "", &[c], &known);
         assert_eq!(ok(cond("age", "over", "10")), Ok(false));

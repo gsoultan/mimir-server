@@ -107,7 +107,7 @@ fn best(m: &Ready, out: &[f32]) -> String {
 }
 
 #[test]
-fn a_thousand_rows_answer_as_go_did() {
+fn a_thousand_rows_answer() {
     kinetio::try_block_on(async {
         let at = Folder::new("rows");
         let engine = Engine::new(Options::here(""));

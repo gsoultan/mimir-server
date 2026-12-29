@@ -168,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn flags_are_read_as_the_go_program_read_them() {
+    fn flags_are_read() {
         let f = read(&[]).unwrap().unwrap();
         assert_eq!(
             (&*f.addr, &*f.dir, &*f.token),

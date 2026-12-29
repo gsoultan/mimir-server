@@ -314,7 +314,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_machine_is_asked_for_as_go_asks() {
+    fn a_machine_is_asked_for() {
         let go = include_str!("../../testdata/aws.json");
         let go: serde_json::Value = serde_json::from_str(go).unwrap();
         let mut m = machine();

@@ -6,10 +6,7 @@
 
 //! Webhooks: internal/webhook's rules and internal/api's webhooks.go.
 //!
-//! Events go into the outbox (the `deliveries` table). Until the switch the Go
-//! server's dispatcher sends what is due, so an event queued here goes out
-//! within its five-second look at the outbox, signed and retried as any other;
-//! [`dispatch`] takes over then.
+//! Events go into the outbox (the `deliveries` table). [`dispatch`] sends what is due, signs it and tries again when it fails.
 
 pub mod dispatch;
 pub mod service;
@@ -19,7 +16,7 @@ use std::net::IpAddr;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 
-/// Every event a webhook can subscribe to, in the Go server's order.
+/// Every event a webhook can subscribe to.
 pub const EVENT_TYPES: [&str; 18] = [
     "model.created",
     "model.updated",
@@ -118,8 +115,7 @@ pub fn payload(event_id: &str, event_type: &str, at: DateTime<Utc>, data: &Json)
     out
 }
 
-/// Refuses addresses a webhook may not point at, with the Go server's
-/// words. With `allow_private`, local and private addresses are fine.
+/// Refuses addresses a webhook may not point at. With `allow_private`, local and private addresses are fine.
 pub fn check_url(raw: &str, allow_private: bool) -> Result<(), &'static str> {
     const NOT_FULL: &str = "Enter a full address, like https://example.com/hook.";
     const INSIDE: &str = "That address points inside this network, which webhooks can't reach.";
@@ -227,7 +223,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn payload_as_go_writes_it() {
+    fn payload_as_expected() {
         let at = DateTime::parse_from_rfc3339("2026-01-02T03:04:05.678Z")
             .unwrap()
             .with_timezone(&Utc);
@@ -242,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn urls_as_go_checks_them() {
+    fn urls() {
         let full = "Enter a full address, like https://example.com/hook.";
         let inside = "That address points inside this network, which webhooks can't reach.";
         assert_eq!(check_url("https://example.com/hook", false), Ok(()));

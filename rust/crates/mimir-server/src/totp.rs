@@ -218,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn urls_as_go_writes_them() {
+    fn urls() {
         assert_eq!(
             otpauth_url("ABC", "mimir", "ann+x@example.com"),
             "otpauth://totp/mimir:ann+x@example.com?algorithm=SHA1&digits=6&issuer=mimir&period=30&secret=ABC"

@@ -73,7 +73,7 @@ impl Caller<'_> {
 }
 
 #[test]
-fn solutions_are_read_looked_up_pinned_and_deleted_as_go_does() {
+fn solutions_are_read_looked_up_pinned_and_deleted() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

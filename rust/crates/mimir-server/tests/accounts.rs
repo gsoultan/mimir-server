@@ -6,9 +6,8 @@
 
 //! The account calls served here, on rows: sign-in by session cookie and API
 //! key, permissions, the two-step policy, and what each list answers. Needs
-//! MIMIR_TEST_DATABASE_URL (a database the Go server's migrations made);
-//! without it the test says so and passes. docs/rust.md has the side-by-side
-//! check against the Go server itself.
+//! MIMIR_TEST_DATABASE_URL (a database `mimir-server migrate` made);
+//! without it the test says so and passes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -17,7 +16,7 @@ mod common;
 use common::*;
 
 #[test]
-fn accounts_answer_as_go_does() {
+fn accounts_answer() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -254,7 +253,7 @@ fn accounts_answer_as_go_does() {
 }
 
 #[test]
-fn account_writes_as_go_does() {
+fn account_writes() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -568,7 +567,7 @@ fn account_writes_as_go_does() {
 }
 
 #[test]
-fn user_and_team_writes_as_go_does() {
+fn user_and_team_writes() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -906,7 +905,7 @@ fn user_and_team_writes_as_go_does() {
 }
 
 #[test]
-fn webhooks_as_go_keeps_them() {
+fn webhooks() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -1021,7 +1020,7 @@ fn webhooks_as_go_keeps_them() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(body.contains("No such webhook."), "{body}");
 
-    // A test event waits in the outbox for the Go server to send it.
+    // A test event waits in the outbox to be sent.
     let (status, body) = call(
         a,
         "WebhookService/SendTestEvent",
@@ -1183,7 +1182,7 @@ fn webhooks_as_go_keeps_them() {
 }
 
 #[test]
-fn users_come_and_go_as_go_tells_of_it() {
+fn users_come_and_go() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -1326,7 +1325,7 @@ fn users_come_and_go_as_go_tells_of_it() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(body.contains("No such user."), "{body}");
 
-    // Both told to the webhook, for the Go server to send.
+    // Both told to the webhook.
     let ds = tables::Delivery::query()
         .filter(tables::Delivery::WEBHOOK_ID.eq(hook.clone()))
         .order_by(tables::Delivery::ID.asc())
@@ -1381,7 +1380,7 @@ fn users_come_and_go_as_go_tells_of_it() {
 }
 
 #[test]
-fn templates_as_go_keeps_them() {
+fn templates() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -1407,7 +1406,7 @@ fn templates_as_go_keeps_them() {
     let as_ed = [("cookie", ed_cookie.as_str()), ("user-agent", CHROME)];
     let as_ed2 = [("cookie", ed2_cookie.as_str()), ("user-agent", CHROME)];
 
-    // The catalog, as the Go server lists it.
+    // The catalog.
     let (status, body) = call(a, "TemplateService/ListTemplates", "{}", &as_ed);
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains(r#""categories":[{"id":""#), "{body}");
@@ -1594,7 +1593,7 @@ fn templates_as_go_keeps_them() {
 }
 
 #[test]
-fn saved_connections_as_go_keeps_them() {
+fn saved_connections() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -1918,7 +1917,7 @@ fn saved_connections_as_go_keeps_them() {
 }
 
 #[test]
-fn outside_databases_are_read_as_go_reads_them() {
+fn outside_databases_are_read() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -2054,8 +2053,7 @@ fn outside_databases_are_read_as_go_reads_them() {
         "{body}"
     );
 
-    // What isn't read here yet says so; in front of the Go server it goes
-    // there instead.
+    // What isn't read here yet says so.
     let (status, body) = call(
         a,
         "ConnectionService/TestConnection",
@@ -2179,7 +2177,7 @@ fn outside_databases_are_read_as_go_reads_them() {
 }
 
 #[test]
-fn datasets_are_listed_as_go_lists_them() {
+fn datasets_are_listed() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -2294,7 +2292,7 @@ fn datasets_are_listed_as_go_lists_them() {
 }
 
 #[test]
-fn dataset_rows_are_paged_and_datasets_deleted_as_go_does() {
+fn dataset_rows_are_paged_and_datasets_deleted() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

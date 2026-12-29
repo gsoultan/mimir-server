@@ -397,7 +397,7 @@ pub async fn download(
     ))
 }
 
-/// What goes into the archive, in Go's order.
+/// What goes into the archive.
 fn items(pack: &Pack<'_>, weights: File, program: Option<File>) -> Result<Vec<Item>, Error> {
     let folder = pack.folder();
     let plain = |name: &str, bytes: Bytes| Item {
@@ -464,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn a_readme_says_what_go_s_does() {
+    fn a_readme_says() {
         let go: Value =
             serde_json::from_str(include_str!("../../testdata/standalone.json")).unwrap();
         for t in TARGETS {

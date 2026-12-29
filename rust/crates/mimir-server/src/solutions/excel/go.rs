@@ -182,7 +182,7 @@ struct Charset {
 /// Every encoding a part may be declared in, on every byte and on a
 /// megabyte of made-up ones, read in pieces.
 #[test]
-fn encodings_read_as_go_reads_them() {
+fn encodings_read() {
     let kept = include_str!("../../../testdata/excel_charsets.json");
     let all: Vec<Charset> = serde_json::from_str(kept).unwrap();
     let every: Vec<u8> = (0..=255).collect();

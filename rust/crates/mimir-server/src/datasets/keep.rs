@@ -99,8 +99,7 @@ fn size(file: &[u8]) -> i64 {
     i64::try_from(file.len()).unwrap_or(i64::MAX)
 }
 
-/// Keeps `d` under a new id, its CSV first. Go's `CreateDataset` for rows
-/// that aren't read from anywhere else.
+/// Keeps `d` under a new id, its CSV first.
 pub async fn insert(
     db: &AsyncPgDb,
     data: &str,
@@ -248,7 +247,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn long_names_are_cut_as_go_cuts_them() {
+    fn long_names_are_cut() {
         assert_eq!(trim_name("é".repeat(100)), "é".repeat(100));
         assert_eq!(trim_name("é".repeat(101)), "é".repeat(99) + "…");
     }

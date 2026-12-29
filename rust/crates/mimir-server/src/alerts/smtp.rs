@@ -267,7 +267,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_message_is_dotted_as_go_dots_it() {
+    fn a_message_is_dotted() {
         assert_eq!(dotted("a\n.b\r\n..c"), b"a\r\n..b\r\n...c\r\n.\r\n");
         assert_eq!(dotted("a\r\n"), b"a\r\n.\r\n");
         assert_eq!(dotted("."), b"..\r\n.\r\n");

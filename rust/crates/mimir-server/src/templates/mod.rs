@@ -6,8 +6,7 @@
 
 //! Templates: internal/templates' catalog and the templates teams make.
 //!
-//! The catalog is the Go server's own `catalog.json`, read from its place
-//! in the Go tree until the switch, so the two servers list the same ones.
+//! The catalog is `catalog.json`, beside this file.
 
 mod draft;
 pub mod example;
@@ -62,7 +61,7 @@ pub struct Folder {
     pub count: i64,
 }
 
-/// A template, as Go's `templates.Template` holds it.
+/// A template.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Template {
     pub id: String,

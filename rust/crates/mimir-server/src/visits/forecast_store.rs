@@ -170,7 +170,7 @@ pub async fn taught(
     found(forecast_update(db, &fc.id, set).await?)
 }
 
-/// Go's `ErrNotFound` of an update: the forecast was deleted meanwhile.
+/// The forecast was deleted meanwhile.
 fn found(there: bool) -> Result<(), Error> {
     if there {
         Ok(())
@@ -246,8 +246,7 @@ pub async fn due(db: &AsyncPgDb, at: DateTime<Utc>) -> Result<Vec<Forecast>, Err
 }
 
 /// Deletes a model with everything it alone keeps: its versions, scorings,
-/// document collections and files. False when it was gone. Go's `Delete`
-/// on a model.
+/// document collections and files. False when it was gone.
 pub async fn delete_model(db: &AsyncPgDb, data: &str, id: &str) -> Result<bool, Error> {
     let scorings = tables::Scoring::query()
         .filter(tables::Scoring::MODEL_ID.eq(id.to_owned()))

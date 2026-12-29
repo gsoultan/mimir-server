@@ -399,7 +399,7 @@ fn plans_the_visits_go_plans() {
 }
 
 #[test]
-fn reads_salespeople_as_go_does() {
+fn reads_salespeople() {
     let all: Value = serde_json::from_str(include_str!("../testdata/plans.json")).unwrap();
     for c in all["salespeople"].as_array().unwrap() {
         let b = text(c, "table");
