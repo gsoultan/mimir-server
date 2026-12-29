@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::cells::{dates, distinct, index, numbers, pick, table_error};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Cells, How, Learned, Learner, Watch};
+use crate::learner::{tended, Cells, How, Learned, Learner, Stage, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -251,7 +251,6 @@ fn factorize(
     ratings: bool,
     w: &dyn Watch,
 ) -> Result<FittedAls> {
-    go_on(w)?;
     // Fewer factors than items, so a person's few picks speak for items
     // like them rather than only for themselves.
     let mut m = Als::new((items / 4).clamp(2, 32)).ratings(ratings);
@@ -262,14 +261,11 @@ fn factorize(
     }
     let of = |f: fn(&Event) -> usize| events.iter().map(f).collect::<Vec<_>>();
     let values: Vec<f64> = events.iter().map(|e| f64::from(e.value)).collect();
-    Ok(m.fit(
-        users,
-        items,
-        &of(|e| e.user),
-        &of(|e| e.item),
-        &values,
-        &mut Rng::seed_from_u64(1),
-    )?)
+    let (who, what) = (of(|e| e.user), of(|e| e.item));
+    let mut rng = Rng::seed_from_u64(1);
+    tended(w, || {
+        Ok(m.fit(users, items, &who, &what, &values, &mut rng)?)
+    })
 }
 
 /// The share of the held picks among the [`TOP`] items a model of the
@@ -306,13 +302,18 @@ fn recommend(c: &Cells, w: &dyn Watch) -> Result<Learned> {
     if !ratings {
         (train, events) = (interest(&train), interest(&events));
     }
+    let stage = |at| Stage {
+        of: 2,
+        at,
+        whole: w,
+    };
     let mut accuracy = 0.0;
     if !held.is_empty() {
-        let m = factorize(&train, users.len(), items.len(), ratings, w)?;
+        let m = factorize(&train, users.len(), items.len(), ratings, &stage(0))?;
         accuracy = hit_rate(&m, &train, &held)?;
     }
     w.progress(1, 2);
-    let m = factorize(&events, users.len(), items.len(), ratings, w)?;
+    let m = factorize(&events, users.len(), items.len(), ratings, &stage(1))?;
     let model = keep(&m)?;
     w.progress(2, 2);
     Ok(Learned {

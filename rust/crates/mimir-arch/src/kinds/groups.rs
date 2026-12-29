@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use super::cells::table_error;
 use super::fitted::{keep, table, Scaler};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, matrix, Cells, How, Learned, Learner, Watch};
+use crate::learner::{go_on, matrix, tended, Cells, How, Learned, Learner, Watch};
 use crate::module::{questions, Module};
 use crate::picture::{Fit, Grouped};
 use crate::tensors::Tensors;
@@ -435,7 +435,9 @@ fn odd_one(c: &Cells, w: &dyn Watch) -> Result<Learned> {
             }
         })
         .collect();
-    let m = IsolationForest::new(ISOLATION_TREES).fit(&matrix(&filled, width)?, &mut rng)?;
+    let x = matrix(&filled, width)?;
+    let forest = IsolationForest::new(ISOLATION_TREES);
+    let m = tended(w, || Ok(forest.fit(&x, &mut rng)?))?;
     w.progress(1, 1);
     Ok(Learned {
         model: keep(&m)?,

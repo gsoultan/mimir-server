@@ -89,7 +89,7 @@ pub fn base(task: &mut pb::TrainTask) -> Result<Option<Base>, String> {
         return Ok(None);
     }
     Ok(Some(Base {
-        weights: Map::from_bytes(&weights).map_err(|e| e.to_string())?,
+        weights: Map::keep(weights),
         labels: std::mem::take(&mut task.base_labels),
         features: std::mem::take(&mut task.base_features),
         adapter: std::mem::take(&mut task.base_adapter),

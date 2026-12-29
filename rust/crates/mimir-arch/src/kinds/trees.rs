@@ -17,7 +17,7 @@ use mimir_data::schema::{Column, CATEGORY};
 use super::auto::blended;
 use super::fitted::{keep, table, Seen};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Data, How, Inputs, Learner, Made, Task, Watch, HOLD_BACK};
+use crate::learner::{go_on, tended, Data, How, Inputs, Learner, Made, Task, Watch, HOLD_BACK};
 use crate::rules;
 use crate::tensors::Tensors;
 
@@ -249,12 +249,12 @@ fn grown(b: Boost, task: Task, of: &Inputs<'_>, w: &dyn Watch, loss: Loss) -> Re
     let made = match task {
         Task::Regression => {
             let m = set_up!(GradientBoostingRegressor::new(b.settings.trees), b).loss(loss);
-            keep(&fit!(m, b, of, values))
+            tended(w, || keep(&fit!(m, b, of, values)))
         }
         Task::Classification(k) => {
             let m =
                 set_up!(GradientBoostingClassifier::new(b.settings.trees), b).n_classes(k.max(2));
-            keep(&fit!(m, b, of, labels))
+            tended(w, || keep(&fit!(m, b, of, labels)))
         }
     }?;
     go_on(w)?;
@@ -322,7 +322,7 @@ pub(super) fn forested(
     let cats = categories(of.columns, d.features);
     let mut rng = Rng::seed_from_u64(1);
     let x = d.matrix()?;
-    let made = match task {
+    let made = tended(w, || match task {
         Task::Regression => keep(
             &RandomForestRegressor::new(trees)
                 .min_samples_leaf(leaf)
@@ -338,7 +338,7 @@ pub(super) fn forested(
                     .fit(&x, &seen.labels, &mut rng)?,
             )?)
         }
-    }?;
+    })?;
     go_on(w)?;
     w.progress(1, 1);
     Ok(made)
@@ -350,7 +350,7 @@ pub(super) fn restored<M: Restore>(parts: &[Tensors]) -> Option<Vec<M>> {
         .iter()
         .map(|t| {
             let file = t.write().ok()?;
-            let map = ferrostat::map::Map::from_bytes(&file).ok()?;
+            let map = ferrostat::map::Map::keep(file);
             M::restore(&ferrostat::model::Model::from_map(map).ok()?).ok()
         })
         .collect()

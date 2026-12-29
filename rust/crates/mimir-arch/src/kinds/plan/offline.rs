@@ -25,7 +25,7 @@ use super::super::auto::best;
 use super::super::fitted::{keep, table};
 use super::varying::Varying;
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Watch};
+use crate::learner::{go_on, tended, Quiet, Stage, Watch};
 use crate::module::Module;
 use crate::tensors::Tensors;
 
@@ -207,20 +207,27 @@ pub fn look_ahead(
     let (x, next) = (log.rows(&varying)?, log.next());
     let k = log.actions;
     let mut total = log.reward.clone();
-    let fit = |total: &[f64]| -> Result<Worth> {
+    let fit = |total: &[f64], at: usize| -> Result<Worth> {
         let trees = GradientBoostingRegressor::new(100)
             .learning_rate(0.1)
             .max_depth(6)
             .min_child_weight(5.0)
             .max_bins(bins(x.cols()))
             .lambda(1.0);
+        let round = Stage {
+            of: rounds,
+            at,
+            whole: w,
+        };
         Ok(Worth {
-            trees: trees.fit(&x, total, &mut Rng::seed_from_u64(1))?,
+            trees: tended(&round, || {
+                Ok(trees.fit(&x, total, &mut Rng::seed_from_u64(1))?)
+            })?,
             varying: varying.clone(),
             actions: k,
         })
     };
-    let mut worth = fit(&total)?;
+    let mut worth = fit(&total, 0)?;
     w.progress(1, rounds);
     for round in 1..rounds {
         go_on(w)?;
@@ -233,7 +240,7 @@ pub fn look_ahead(
             size += now.abs();
             *total = now;
         }
-        worth = fit(&total)?;
+        worth = fit(&total, round)?;
         w.progress(round + 1, rounds);
         // Settled: the totals moved by under a thousandth of their size.
         if round > 1 && moved <= 1e-3 * f64::max(size, 1e-9) {
@@ -298,7 +305,7 @@ impl Plan {
         let mut behavior = None;
         // How likely each action was in each situation.
         if log.features > 0 {
-            let made = habits(log)?;
+            let made = habits(log, &Quiet(w))?;
             t.put("Behavior", &made);
             behavior = Some(shape_of(&made)?);
         } else {
@@ -461,7 +468,7 @@ fn shape_of(made: &Tensors) -> Result<serde_json::Value> {
 }
 
 /// Learns how likely each action was to be taken in a situation.
-fn habits(log: &Log) -> Result<Tensors> {
+fn habits(log: &Log, w: &dyn Watch) -> Result<Tensors> {
     let varying = Varying::of(&log.situations, log.features);
     let rows = (0..log.taken.len()).flat_map(|i| varying.pick(log.situation(i)));
     let x = Matrix::from_vec(log.taken.len(), varying.count(), rows.collect())?;
@@ -473,7 +480,8 @@ fn habits(log: &Log) -> Result<Tensors> {
         .max_bins(bins(x.cols()))
         .lambda(1.0)
         .n_classes(log.actions);
-    let fitted = trees.fit(&x, &log.taken, &mut Rng::seed_from_u64(1))?;
+    let mut rng = Rng::seed_from_u64(1);
+    let fitted = tended(w, || Ok(trees.fit(&x, &log.taken, &mut rng)?))?;
     varying.widen(keep(&fitted)?)
 }
 

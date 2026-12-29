@@ -97,7 +97,7 @@ pub(super) fn teach(recs: &[Recording<'_>], o: &Options, watch: &dyn Watch) -> R
     let mut net = Net::new(&mut tape, o, tokens.len())?;
     // A Whisper of the fresh weights makes the spectrograms as the one
     // taught will hear them.
-    let mut ear = Whisper::from_map(Map::from_bytes(&net.file(&tape, &md)?)?)?;
+    let mut ear = Whisper::from_map(Map::keep(net.file(&tape, &md)?))?;
     let mut heard = Vec::new();
     for (samples, words) in recs {
         let words = words.trim();

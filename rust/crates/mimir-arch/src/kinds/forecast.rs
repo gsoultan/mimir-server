@@ -29,7 +29,7 @@ use super::daysoff::{self, INPUTS};
 use super::recommend::no_column;
 use super::steps::{row_of, Cadence, Columns, Histories};
 use crate::error::{Error, Result};
-use crate::learner::{go_on, Cells, How, Learned, Learner, Watch};
+use crate::learner::{go_on, tended, Cells, How, Learned, Learner, Stage, Watch};
 use crate::module::{questions, Module};
 use crate::tensors::Tensors;
 
@@ -159,7 +159,7 @@ impl Forecaster {
     /// Boosted trees that learn from every series long enough at once;
     /// none when none is. `whole` holds the series whole, and each is
     /// learned from but for its last back steps.
-    fn trees(&self, whole: &[Vec<f32>], back: usize) -> Result<Option<Lags>> {
+    fn trees(&self, whole: &[Vec<f32>], back: usize, w: &dyn Watch) -> Result<Option<Lags>> {
         let long: Vec<(&[f32], Inputs<'_>)> = whole
             .iter()
             .map(|s| (before(s, back), self.inputs(s.len())))
@@ -168,7 +168,7 @@ impl Forecaster {
         if long.is_empty() {
             return Ok(None);
         }
-        Lags::fit(self.reads, &long).map(Some)
+        tended(w, || Lags::fit(self.reads, &long)).map(Some)
     }
 
     /// Forecasts one series on its own: by Holt-Winters smoothing, or, for
@@ -195,7 +195,7 @@ impl Forecaster {
             return Ok((0.0, alone));
         }
         // Trees that can't be scored don't stop the table being learned.
-        let trees = self.trees(whole, back).unwrap_or_default();
+        let trees = self.trees(whole, back, w).unwrap_or_default();
         let by_trees = self.by_trees(trees.as_ref(), whole, back, back)?;
         let mut all = Off::default();
         for ((s, forecast), alone) in whole.iter().zip(by_trees).zip(&mut alone) {
@@ -251,7 +251,7 @@ impl Forecaster {
         alone: &[bool],
         w: &dyn Watch,
     ) -> Result<Vec<Option<Vec<f32>>>> {
-        let trees = self.trees(whole, 0)?;
+        let trees = self.trees(whole, 0, w)?;
         go_on(w)?;
         let by_trees = self.by_trees(trees.as_ref(), whole, 0, self.horizon)?;
         let mut out = Vec::with_capacity(whole.len());
@@ -298,11 +298,16 @@ fn forecast(c: &Cells, w: &dyn Watch) -> Result<Learned> {
         ));
     }
     go_on(w)?;
+    let stage = |at| Stage {
+        of: 2,
+        at,
+        whole: w,
+    };
     let f = Forecaster::new(c, &history, cadence);
     let back = f.horizon.min(longest / 5);
-    let (mae, alone) = f.judge(&history.series, back, w)?;
+    let (mae, alone) = f.judge(&history.series, back, &stage(0))?;
     w.progress(1, 2);
-    let ahead = f.ahead(&history.series, &alone, w)?;
+    let ahead = f.ahead(&history.series, &alone, &stage(1))?;
     if ahead.iter().all(Option::is_none) {
         return table_error("each series needs at least 3 steps of history");
     }

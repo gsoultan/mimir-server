@@ -78,7 +78,10 @@ impl std::error::Error for Error {}
 
 impl From<StatError> for Error {
     fn from(e: StatError) -> Error {
-        Error::Other(e.to_string())
+        match e {
+            StatError::Stopped => Error::Stopped,
+            e => Error::Other(e.to_string()),
+        }
     }
 }
 

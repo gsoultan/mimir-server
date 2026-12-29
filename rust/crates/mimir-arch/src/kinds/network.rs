@@ -587,12 +587,18 @@ impl Network {
     /// A copy to answer with, which goes back when dropped.
     fn lend(&self) -> Result<Lent<'_>> {
         let busy = |c: &mut Copies| c.idle.is_empty() && c.out >= self.most;
-        let (mut copies, waited) = self
-            .back
-            .wait_timeout_while(self.copies(), PATIENCE, busy)
-            .unwrap_or_else(PoisonError::into_inner);
-        if waited.timed_out() {
-            return Err(Error::Other("the model is busy; try again".into()));
+        let mut copies = self.copies();
+        // Looked at first, since waiting reads the clock, and in a browser,
+        // where nothing is ever busy, there is none to read.
+        if busy(&mut copies) {
+            let waited;
+            (copies, waited) = self
+                .back
+                .wait_timeout_while(copies, PATIENCE, busy)
+                .unwrap_or_else(PoisonError::into_inner);
+            if waited.timed_out() {
+                return Err(Error::Other("the model is busy; try again".into()));
+            }
         }
         copies.out += 1;
         let copy = copies.idle.pop();

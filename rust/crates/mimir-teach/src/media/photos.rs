@@ -84,7 +84,7 @@ pub(super) fn teach(pairs: &[Pair<'_>], o: &Options, watch: &dyn Watch) -> Resul
     let mut net = Net::new(&mut tape, o, tokens.len())?;
     // A CLIP of the fresh weights prepares the photos and reads the words
     // as the one taught will.
-    let mut fresh = Clip::from_map(Map::from_bytes(&net.file(&tape, &md)?)?)?;
+    let mut fresh = Clip::from_map(Map::keep(net.file(&tape, &md)?))?;
     let mut photos = Vec::with_capacity(pairs.len());
     for (px, words) in pairs {
         if words.trim().is_empty() {

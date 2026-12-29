@@ -19,7 +19,7 @@ use mimir_data::gorand::{Pcg, Rand};
 
 use super::offline::{look_ahead, Journey, Log, Plan};
 use crate::error::Result;
-use crate::learner::{go_on, Watch};
+use crate::learner::{go_on, Quiet, Watch};
 
 /// How often, for the estimate, the plan takes another action it counts on
 /// than its best, since a log seldom holds a long run of exactly its
@@ -189,7 +189,7 @@ pub fn estimate(
     let span = usual_span(train);
     let follow = Following::of(plan, train)?;
     let rounds = train.longest().clamp(1, FAR);
-    let quiet = Quiet(w);
+    let quiet = Quiet(w); // the learning before has told all the progress
     let then = |i: usize, actions: &[f64]| follow.worth(i, actions);
     let worth = look_ahead(&with_left(train, span), rounds, then, &quiet)?;
     let worth = worth.of(&with_left(held, span))?;
@@ -245,16 +245,6 @@ pub fn estimate(
         },
         agrees: agree.count() as f64 / held.taken.len().max(1) as f64,
     })
-}
-
-/// Passes on a wish to stop, but no progress: the learning before has told
-/// it all.
-struct Quiet<'a>(&'a dyn Watch);
-
-impl Watch for Quiet<'_> {
-    fn stopped(&self) -> bool {
-        self.0.stopped()
-    }
 }
 
 #[cfg(test)]

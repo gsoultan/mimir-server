@@ -8,10 +8,14 @@
 //! learn, rather than a network step by step.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, Thread};
+use std::time::Duration;
 
 use ferrostat::linalg::Matrix;
 use ferrostat::ml::Group;
+use ferrostat::watch::{self, Watcher};
 use mimir_data::gorand::{Pcg, Rand};
 use mimir_data::schema::{encode_row, Column, Detector, ID, PHOTO};
 
@@ -43,6 +47,87 @@ pub fn go_on(w: &dyn Watch) -> Result<()> {
         return Err(Error::Stopped);
     }
     Ok(())
+}
+
+/// Passes on a wish to stop, but no progress.
+pub(crate) struct Quiet<'a>(pub &'a dyn Watch);
+
+impl Watch for Quiet<'_> {
+    fn stopped(&self) -> bool {
+        self.0.stopped()
+    }
+}
+
+/// How often a fit under way is looked at.
+const LOOK: Duration = Duration::from_millis(100);
+
+/// How far a fit is, and whether to stop it.
+#[derive(Default)]
+struct Going {
+    /// How many of its steps are done, of how many.
+    at: Mutex<(usize, usize)>,
+    stop: AtomicBool,
+    over: AtomicBool,
+}
+
+impl Going {
+    fn at(&self) -> (usize, usize) {
+        *self.at.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Watcher for Going {
+    fn progress(&self, done: usize, total: usize) {
+        *self.at.lock().unwrap_or_else(PoisonError::into_inner) = (done, total);
+    }
+
+    fn stop(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+}
+
+/// Ends the looking when the fit ends, however it does.
+struct Over<'a>(&'a Going, &'a Thread);
+
+impl Drop for Over<'_> {
+    fn drop(&mut self) {
+        self.0.over.store(true, Ordering::Release);
+        self.1.unpark();
+    }
+}
+
+/// Runs f, one fit of ferrostat's, for w: w hears how far it is while it
+/// runs, and once w says to stop it ends within moments, rather than when
+/// it is done. Without this a large forest could keep a run going for
+/// minutes after someone stopped it.
+pub fn tended<T>(w: &dyn Watch, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    go_on(w)?;
+    let going = Arc::new(Going::default());
+    thread::scope(|s| {
+        // ferrostat keeps its watcher for as long as it likes, so it can't
+        // hold w; a thread that looks now and then carries word between.
+        let look = thread::Builder::new()
+            .name("mimir-tends".into())
+            .spawn_scoped(s, || {
+                let mut told = (0, 0);
+                while !going.over.load(Ordering::Acquire) {
+                    thread::park_timeout(LOOK);
+                    if w.stopped() {
+                        going.stop.store(true, Ordering::Relaxed);
+                    }
+                    let at = going.at();
+                    if at != told && !going.over.load(Ordering::Acquire) {
+                        told = at;
+                        w.progress(at.0, at.1);
+                    }
+                }
+            });
+        let Ok(look) = look else {
+            return f(); // no thread to spare: the fit goes unwatched
+        };
+        let _over = Over(&going, look.thread());
+        watch::with(going.clone(), f)
+    })
 }
 
 /// Counts one stage of a fit as part of the whole: its own progress, from
