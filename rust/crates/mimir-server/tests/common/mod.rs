@@ -93,6 +93,11 @@ pub static UPLOADS: std::sync::LazyLock<Arc<downloads::upload::Uploads>> =
 
 /// The Rust server with nothing behind it: only what it serves answers.
 pub fn server(url: String) -> Running {
+    server_with(url, |_| {})
+}
+
+/// The same with something about it changed by `change`.
+pub fn server_with(url: String, change: impl FnOnce(&mut Shared) + Send + 'static) -> Running {
     let shutdown = Shutdown::new();
     let handle = shutdown.clone();
     let (tx, rx) = mpsc::channel();
@@ -100,7 +105,7 @@ pub fn server(url: String) -> Running {
         kinetio::Runtime::new().unwrap().block_on(async move {
             let listener = kinetio::net::TcpListener::bind("127.0.0.1:0").unwrap();
             tx.send(listener.local_addr().unwrap()).unwrap();
-            let shared = Shared {
+            let mut shared = Shared {
                 secrets: Some(SecretBox::new(&KEY)),
                 web_dir: "/nonexistent".into(),
                 meter: METER.clone(),
@@ -108,6 +113,7 @@ pub fn server(url: String) -> Running {
                 uploads: UPLOADS.clone(),
                 ..Shared::new(Some(url), &test_data().display().to_string())
             };
+            change(&mut shared);
             let front = app::front(&Core::new(&shared), &Health::new());
             serve_on(listener, front, Config::default(), Some(handle))
                 .await

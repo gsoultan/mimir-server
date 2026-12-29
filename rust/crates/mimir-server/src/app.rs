@@ -10,14 +10,16 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use kakarot::grpcx;
 use kinetio_http::grpc::{Health, Routes};
 use kinetio_http::Service;
+use mimir_runtime::Cancel;
 
 use crate::accounts::service::{Accounts, Recorder};
-use crate::asking::{Engine, Options, Shelf};
+use crate::asking::{Engine, Options, Ready as Asked, Shelf};
 use crate::auth::Guard;
 use crate::backup::download::Download;
 use crate::benchmarks::service::Benchmarks;
@@ -28,6 +30,9 @@ use crate::documents::service::Documents;
 use crate::downloads::upload::Uploads;
 use crate::downloads::{self, Downloads};
 use crate::front::Front;
+use crate::models::create::Intake;
+use crate::models::signature::Rules;
+use crate::models::upkeep::Upkeep;
 use crate::models::Models;
 use crate::pages::Pages;
 use crate::predict::{self, PredictService};
@@ -91,15 +96,63 @@ pub struct Shared {
     pub answers: Arc<Answers>,
     /// Model files sent ahead of the calls that use them.
     pub uploads: Arc<Uploads>,
+    /// How model files are taken in.
+    pub intake: Arc<Intake>,
+}
+
+/// What the workers tell the rest of this server.
+#[derive(Default)]
+struct Nearby {
+    /// The engine, which is made after the pool of workers it asks.
+    engine: OnceLock<Engine>,
+}
+
+impl workers::Around for Nearby {
+    fn forget(&self, model_id: &str) {
+        if let Some(engine) = self.engine.get() {
+            // The copy here alone: the workers' are theirs to look after.
+            engine.cache().forget(model_id);
+        }
+    }
+
+    fn load(&self, m: &mimir_store::MlModel) {
+        let (Some(engine), Some(kind)) = (self.engine.get(), mimir_arch::lookup(&m.architecture))
+        else {
+            return;
+        };
+        let (engine, ready) = (engine.clone(), Asked::live(engine.data(), m, kind));
+        drop(kinetio::spawn(async move {
+            let until = Instant::now() + workers::WARM_LIMIT;
+            if let Err(e) = engine.load(&ready, &Cancel::until(until)).await {
+                eprintln!(
+                    "warm: couldn't load the model here model_id={} error={e}",
+                    ready.id
+                );
+            }
+        }));
+    }
+}
+
+/// The workers of this server and the engine that asks them, each knowing
+/// of the other.
+fn machines(
+    workers: workers::Options,
+    engine: impl FnOnce(mimir_cluster::Pool) -> Options,
+) -> (workers::Shared, Engine) {
+    let nearby = Arc::new(Nearby::default());
+    let machines = workers::Shared::with(workers, nearby.clone());
+    let engine = Engine::new(engine(machines.pool().clone()));
+    // Set once, here.
+    let _ = nearby.engine.set(engine.clone());
+    (machines, engine)
 }
 
 impl Shared {
     /// A standalone server over one database with everything else as it is
     /// by default, whose data folder exists.
     pub fn new(database_url: Option<String>, data: &str) -> Shared {
-        let machines = workers::Shared::new(workers::Options::default());
-        let engine = Engine::new(Options {
-            pool: Some(machines.pool().clone()),
+        let (machines, engine) = machines(workers::Options::default(), |pool| Options {
+            pool: Some(pool),
             ..Options::here(data)
         });
         Shared {
@@ -120,6 +173,7 @@ impl Shared {
             meter: Meter::new(),
             answers: Answers::new(),
             uploads: Uploads::new(data, DEFAULT_MODEL_BYTES),
+            intake: Arc::default(),
         }
     }
 
@@ -127,7 +181,7 @@ impl Shared {
     pub fn of(ready: &Ready) -> Shared {
         let cfg = &ready.cfg;
         let megabytes = |n: i64| u64::try_from(n).unwrap_or(0) << 20;
-        let machines = workers::Shared::new(workers::Options {
+        let fleet = workers::Options {
             local: cfg.alone(),
             train_here: cfg.train_here,
             allow_plain: cfg.allow_plain_workers,
@@ -136,13 +190,13 @@ impl Shared {
                 .tls
                 .as_ref()
                 .map_or_else(String::new, |t| t.pin.clone()),
-        });
-        let engine = Engine::new(Options {
+        };
+        let (machines, engine) = machines(fleet, |pool| Options {
             data: cfg.data.clone(),
             local: cfg.alone(),
             timeout: cfg.predict_timeout,
             cache_bytes: megabytes(cfg.model_cache_mb),
-            pool: Some(machines.pool().clone()),
+            pool: Some(pool),
         });
         let database_url = cfg.database_url.clone();
         Shared {
@@ -165,6 +219,10 @@ impl Shared {
             meter: Meter::new(),
             answers: Answers::new(),
             uploads: Uploads::new(&cfg.data, megabytes(cfg.max_model_mb)),
+            intake: Arc::new(Intake::new(Rules {
+                keys: cfg.trusted_model_keys.clone(),
+                required: cfg.require_signed_models,
+            })),
             data: cfg.data.clone(),
         }
     }
@@ -280,6 +338,15 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         // counts of predictions are in one process's memory: the Go
         // server's, while there is one behind this.
         fleet.add_model_calls(&model_calls);
+        // So are the models loaded to answer with.
+        let upkeep = Upkeep {
+            models: trained.clone(),
+            engine: s.engine.clone(),
+            workers: fleet.clone(),
+            uploads: s.uploads.clone(),
+            intake: s.intake.clone(),
+        };
+        upkeep.add_calls(&model_calls);
         workers::remote::through(s.machines.pool());
         quality::service::add_reviews(&model_calls, trained.clone(), s.answers.clone());
         quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());
