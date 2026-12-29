@@ -49,6 +49,7 @@ use crate::ui::Ui;
 use crate::upstream::Upstream;
 use crate::usage::Meter;
 use crate::visits::asking::Histories;
+use crate::visits::partners::Partners;
 use crate::visits::service::Visits;
 use crate::webhooks::service::Webhooks;
 use crate::workers::{self, Workers};
@@ -296,6 +297,21 @@ impl Core {
         )
     }
 
+    /// The visit plans and forecasts, with all they use where nothing is
+    /// behind this server.
+    pub fn visits(&self) -> Visits {
+        let visits = Visits::new(
+            self.db.clone(),
+            self.shared.secrets.clone(),
+            self.shared.data.clone(),
+            self.record.clone(),
+        );
+        if self.shared.alone() {
+            return visits.with(Partners::of(self));
+        }
+        visits
+    }
+
     /// The pages and downloads outside the API.
     fn pages(&self, settings: &Settings) -> Pages {
         let Some(url) = &self.shared.database_url else {
@@ -339,7 +355,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let benches = Benchmarks::new(db.clone(), data.clone(), record()).service(guard);
     let scored = Scorings::new(db.clone(), secrets.clone(), data.clone(), record());
     let scores = scored.service(guard);
-    let planned = Visits::new(db.clone(), secrets.clone(), data.clone(), record());
+    let planned = c.visits();
     let plans = planned.service(guard);
     let solved = c.solutions();
     let sols = solved.service(guard);

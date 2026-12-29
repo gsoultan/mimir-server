@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use kakarot::{Code, Error};
+use mimir_runtime::Cancel;
 use mimir_store as tables;
 use mimir_visits::plan::{
     self, Answers, Customers, Days, Fields, Input, Made, Outcome, Person, Ranker, Settings, Start,
@@ -23,15 +24,18 @@ use mimir_visits::plan::{
 use stormbreaker::driver::postgres::AsyncPgDb;
 
 use super::forecast::{equal_fold, History};
-use super::partners::{Fallback, Models, Ranking};
+use super::partners::{Fallback, Partners};
 use super::service::Visits;
 use super::zone::{self, Found, Zone};
 use super::{plan_store, store};
+use crate::asking::Stopping;
 use crate::datasets::archs::Trait;
 use crate::files;
 use crate::scorings::models;
 use crate::settings::daysoff::DayOff;
+use crate::solutions::answer::Asking;
 use crate::solutions::cond;
+use crate::solutions::plan::{Source, Steps};
 use crate::solutions::store::Solution;
 use crate::text::go_quote;
 
@@ -242,10 +246,10 @@ async fn plan_days(days: Days, progress: &Progress<'_>) -> Result<Outcome, Halt>
     .await)
 }
 
-/// Asks `models` about every customer, handing each lot of answers to
+/// Asks a model about every customer, handing each lot of answers to
 /// `take` with where it starts. Go's `askAll`.
 async fn ask_all(
-    models: &dyn Models,
+    (visits, partners): (&Visits, &Partners),
     (m, ranker): (&tables::MlModel, &Ranker),
     cs: &mut Customers,
     (stage, progress): (&str, &Progress<'_>),
@@ -257,7 +261,7 @@ async fn ask_all(
     while from < total {
         let end = total.min(from + CHUNK);
         let questions: Vec<Fields> = cs.asks(ranker, from..end);
-        let answers = models.ask(m, questions).await;
+        let answers = partners.ask(&visits.db().await?, &m.id, &questions).await;
         take(cs, from, &answers);
         progress.at(stage, end, total).await?;
         from = end;
@@ -319,20 +323,17 @@ impl Visits {
             return plan_days(days, progress).await;
         };
         let chance = ranker(m, &customs)?;
-        let models = self
-            .partners
-            .models
-            .clone()
-            .ok_or_else(|| to.pass("Asking a model isn't served here yet."))?;
+        let partners = self.partners(to)?;
+        let by = (self, &*partners);
         let mut cs = files::aside(move || start.customers(true)).await?;
         let scoring = ("scoring", progress);
-        ask_all(&*models, (m, &chance), &mut cs, scoring, |cs, from, a| {
+        ask_all(by, (m, &chance), &mut cs, scoring, |cs, from, a| {
             cs.chances(&chance, from, a);
         })
         .await?;
         if let Some((m, amount)) = &amount {
             let amounts = ("amounts", progress);
-            ask_all(&*models, (m, amount), &mut cs, amounts, Customers::amounts).await?;
+            ask_all(by, (m, amount), &mut cs, amounts, Customers::amounts).await?;
         }
         let name = job.forecast.as_ref().map_or(&m.name, |f| &f.name).clone();
         let days = files::aside(move || cs.days(Some((&chance, &name)))).await;
@@ -350,21 +351,24 @@ impl Visits {
         column: &str,
         progress: &Progress<'_>,
     ) -> Result<Start, Halt> {
-        let Some(solutions) = self.partners.solutions.clone() else {
-            return Err(to.pass("Asking a solution isn't served here yet.").into());
-        };
+        let partners = self.partners(to)?;
         let name = &sol.row.name;
-        let ranking = solutions
-            .open(&sol.row, &start.table().header)
-            .await?
+        let db = self.db().await?;
+        let (header, steps) = (&start.table().header, Steps::of(sol.steps()));
+        let mut src = Source::new(sol.team());
+        let plan = partners
+            .solutions
+            .planned(&db, &mut src, header, &steps, &sol.row.id)
+            .await
             .map_err(|why| format!("{name} can't rank these customers: {why}"))?;
+        plan.prepare().await;
         let want = if column.is_empty() {
-            ranking.main()
+            &plan.main
         } else {
             column
         };
-        let col = ranking
-            .columns()
+        let col = plan
+            .columns
             .iter()
             .position(|c| equal_fold(c, want))
             .ok_or_else(|| {
@@ -375,10 +379,16 @@ impl Visits {
             })?;
         let total = start.table().len();
         // Steps that compare each customer with all of them need them all.
-        let chunk = if ranking.list_wide() {
+        let chunk = if plan.list_wide() {
             total.max(1)
         } else {
             CHUNK
+        };
+        let stop = Stopping(Cancel::new());
+        let by = Asking {
+            db: &db,
+            shelf: &partners.shelf,
+            stop: &stop.0,
         };
         let mut answers = Vec::with_capacity(total);
         let mut failed = 0;
@@ -386,7 +396,10 @@ impl Visits {
             progress.at("ranking", answers.len(), total).await?;
             let from = answers.len();
             let end = total.min(from + chunk);
-            for v in answer_rows(&*ranking, &start, from..end, col).await {
+            let rows = (from..end).map(|i| start.table().row(i)).collect();
+            for row in plan.answer_all(&by, rows, None).await.0 {
+                let cell = row.as_ref().and_then(|r| r.get(col));
+                let v = cell.and_then(|c| number(c)).filter(|v| *v >= 0.0);
                 failed += usize::from(v.is_none());
                 answers.push(v.unwrap_or(0.0));
             }
@@ -430,25 +443,6 @@ impl Visits {
             amount,
         }))
     }
-}
-
-/// A solution's answers about some of the customers: none where it isn't
-/// a number that can rank one.
-async fn answer_rows(
-    ranking: &dyn Ranking,
-    start: &Start,
-    range: std::ops::Range<usize>,
-    col: usize,
-) -> Vec<Option<f64>> {
-    let rows: Vec<Vec<String>> = range.clone().map(|i| start.table().row(i)).collect();
-    let mut out: Vec<Option<f64>> = ranking
-        .answer(rows)
-        .await
-        .into_iter()
-        .map(|row| number(row.get(col).map_or("", String::as_str)).filter(|v| *v >= 0.0))
-        .collect();
-    out.resize(range.len(), None);
-    out
 }
 
 /// The words for people in an error, when it has them: what they asked

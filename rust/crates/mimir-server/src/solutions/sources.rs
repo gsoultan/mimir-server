@@ -468,7 +468,7 @@ impl Solutions {
 
     /// Plans `steps` for a list with `header`, reading what it needs into
     /// `src`; or why they can't be planned, for people.
-    pub(super) async fn planned(
+    pub(crate) async fn planned(
         &self,
         db: &AsyncPgDb,
         src: &mut Source,

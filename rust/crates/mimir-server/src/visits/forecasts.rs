@@ -23,7 +23,7 @@ use tables::VisitForecast as Forecast;
 use super::forecast::{self, History, Sampled, MAX_PROMOS, MAX_WINDOW};
 use super::forecast_store::{self, blank, Upload};
 use super::history::Spec;
-use super::partners::{Fallback, Runs};
+use super::partners::{Fallback, Partners};
 use super::reading::{
     all_utf8, check_history_months, look_of, only_admins, spec_of, too_big, write_csv, Given,
     MAX_CSV_BYTES, NOT_UTF8,
@@ -176,9 +176,12 @@ impl Visits {
         mut req: pb::CreateVisitForecastRequest,
     ) -> Result<pb::CreateVisitForecastResponse> {
         let p = caller(&ctx)?;
-        let runs = req.teach.then(|| self.runs(&ctx)).transpose()?;
+        let partners = req
+            .teach
+            .then(|| self.partners(Fallback::Go(&ctx)))
+            .transpose()?;
         let fc = if req.history.is_some() {
-            self.create_history_model(&ctx, p, runs, req).await?
+            self.create_history_model(&ctx, p, partners, req).await?
         } else {
             let name = name_or("forecast", &req.name, usual_name(&req.question))?;
             let conn = self.use_connection(p, req.connection.as_ref()).await?;
@@ -194,7 +197,7 @@ impl Visits {
             fc.ahead_days = i64::from(req.ahead_days);
             check_look(&fc)?;
             check_history_months(fc.history_months)?;
-            self.create_from_orders(&ctx, p, (fc, conn), runs, req)
+            self.create_from_orders(&ctx, p, (fc, conn), partners, req)
                 .await?
         };
         let db = self.db().await?;
@@ -210,7 +213,7 @@ impl Visits {
         ctx: &Ctx,
         p: &Principal,
         (mut fc, conn): (Forecast, Option<pb::Connection>),
-        runs: Option<Rc<dyn Runs>>,
+        partners: Option<Rc<Partners>>,
         req: pb::CreateVisitForecastRequest,
     ) -> Result<Forecast> {
         let to = Fallback::Go(ctx);
@@ -237,10 +240,11 @@ impl Visits {
         self.record
             .audit(p, "visit_forecast.created", &fc.name, &orders_of(&found))
             .await;
-        match runs.filter(|_| found.problem.is_empty()) {
-            Some(runs) => {
-                runs.room(&db, p).await?;
-                self.teach_forecast(&db, &*runs, fc, h, &actor(p)).await
+        match partners.filter(|_| found.problem.is_empty()) {
+            Some(partners) => {
+                let runs = &partners.training;
+                runs.check_limit(&db, p).await?;
+                self.teach_forecast(&db, runs, fc, h, &actor(p)).await
             }
             None => Ok(fc),
         }
@@ -376,7 +380,7 @@ impl Visits {
         &self,
         ctx: &Ctx,
         p: &Principal,
-        runs: Option<Rc<dyn Runs>>,
+        partners: Option<Rc<Partners>>,
         mut req: pb::CreateVisitForecastRequest,
     ) -> Result<Forecast> {
         let to = Fallback::Go(ctx);
@@ -429,10 +433,11 @@ impl Visits {
         self.record
             .audit(p, "visit_forecast.created", &fc.name, &detail)
             .await;
-        match runs.filter(|_| found.problem.is_empty()) {
-            Some(runs) => {
-                runs.room(&db, p).await?;
-                self.teach_history(&db, &*runs, fc, h, &actor(p)).await
+        match partners.filter(|_| found.problem.is_empty()) {
+            Some(partners) => {
+                let runs = &partners.training;
+                runs.check_limit(&db, p).await?;
+                self.teach_history(&db, runs, fc, h, &actor(p)).await
             }
             None => Ok(fc),
         }
@@ -482,7 +487,10 @@ impl Visits {
         req: pb::RenewVisitForecastRequest,
     ) -> Result<pb::RenewVisitForecastResponse> {
         let p = caller(&ctx)?;
-        let runs = req.teach.then(|| self.runs(&ctx)).transpose()?;
+        let partners = req
+            .teach
+            .then(|| self.partners(Fallback::Go(&ctx)))
+            .transpose()?;
         let db = self.db().await?;
         let fc = self.forecast_for(&db, p, &req.id).await?;
         can_renew(&fc, &req)?;
@@ -510,9 +518,10 @@ impl Visits {
             .audit(p, "visit_forecast.renewed", &fc.name, &orders_of(&found))
             .await;
         let mut fc = self.read_again(&db, &fc.id).await?;
-        if let Some(runs) = runs.filter(|_| found.problem.is_empty()) {
-            runs.room(&db, p).await?;
-            fc = self.teach_forecast(&db, &*runs, fc, h, &actor(p)).await?;
+        if let Some(partners) = partners.filter(|_| found.problem.is_empty()) {
+            let runs = &partners.training;
+            runs.check_limit(&db, p).await?;
+            fc = self.teach_forecast(&db, runs, fc, h, &actor(p)).await?;
         }
         Ok(pb::RenewVisitForecastResponse {
             forecast: Some(self.forecast_proto(&db, p, fc).await),
@@ -575,10 +584,8 @@ impl Visits {
         let db = self.db().await?;
         let fc = self.forecast_for(&db, p, &req.id).await?;
         let models = self.forecast_models(&db, &fc).await;
-        if !models.is_empty() && self.partners.models.is_none() {
-            return Err(
-                Fallback::Go(&ctx).pass("Deleting a forecast with models isn't served here yet.")
-            );
+        if !models.is_empty() {
+            self.partners(Fallback::Go(&ctx))?;
         }
         if !store::delete_forecast(&db, &self.data, &fc.id).await? {
             return Err(no_forecast());
@@ -607,8 +614,8 @@ impl Visits {
         if store::has_fine_tunes(db, id).await? {
             return Ok(());
         }
-        if let Some(models) = &self.partners.models {
-            models.forget(id);
+        if let Some(partners) = &self.partners {
+            partners.forget(id);
         }
         if !forecast_store::delete_model(db, &self.data, id).await? {
             return Ok(());
