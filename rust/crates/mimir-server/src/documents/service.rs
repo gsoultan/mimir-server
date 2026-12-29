@@ -23,6 +23,7 @@ use std::rc::Rc;
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
@@ -31,8 +32,9 @@ use super::store::{self, DOCUMENTS, PHOTOS};
 use crate::accounts::service::{actor, timestamp, valid_id, Recorder};
 use crate::accounts::store::new_id;
 use crate::auth::{self, internal, Guard, Principal};
-use crate::datasets::{archs, store as datasets};
+use crate::datasets::store as datasets;
 use crate::db::Database;
+use crate::models::archs;
 use crate::text::go_quote;
 use crate::webhooks::store::DEFAULT_TEAM;
 
@@ -412,7 +414,7 @@ struct Models<'a> {
     db: &'a AsyncPgDb,
     p: &'a Principal,
     /// The model types people described, as the Go server holds them.
-    customs: &'a [archs::Trait],
+    customs: &'a [Architecture],
     /// Whether this server runs models itself.
     local: bool,
 }
@@ -427,12 +429,7 @@ impl Models<'_> {
     /// What the model's type answers, or "" for a type no one knows. Go's
     /// `arch.Lookup(...).Answers()`.
     fn answers_of(&self, m: &tables::MlModel) -> &str {
-        archs::BUILT_IN
-            .iter()
-            .chain(self.customs.iter())
-            .find(|a| a.name == m.architecture)
-            .map(|a| a.answers.as_str())
-            .unwrap_or("")
+        archs::lookup(&m.architecture, self.customs).map_or("", |a| a.answers.as_str())
     }
 
     fn answers(&self, m: &tables::MlModel, want: &str) -> bool {

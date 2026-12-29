@@ -22,7 +22,7 @@ use stormbreaker::prelude::*;
 use super::engine::Engine;
 use super::model::Ready;
 use crate::auth::internal;
-use crate::models::store;
+use crate::models::{archs::custom, store};
 use crate::seen::Changes;
 
 /// How long a model's row is trusted: how late a change made by another
@@ -66,24 +66,6 @@ pub async fn kind(db: &AsyncPgDb, name: &str) -> Result<Option<Architecture>> {
         .await
         .map_err(|e| internal("get architecture", e))?;
     Ok(row.as_ref().map(custom))
-}
-
-/// A type someone described. Go's `customArch`.
-pub fn custom(a: &tables::Architecture) -> Architecture {
-    Architecture {
-        name: a.name.clone(),
-        title: a.title.clone(),
-        description: a.description.clone(),
-        input: a.input.clone(),
-        answers: if a.output.is_empty() {
-            mimir_arch::registry::output::CLASS.to_owned()
-        } else {
-            a.output.clone()
-        },
-        items: a.items,
-        custom: true,
-        ..Architecture::default()
-    }
 }
 
 impl Shelf {

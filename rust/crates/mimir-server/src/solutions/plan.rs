@@ -20,6 +20,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use serde_json::Value;
 
@@ -30,7 +31,6 @@ use super::math;
 use super::step::Step;
 use super::steps::{arr, s};
 use crate::asking::{RowAsker, Shelved};
-use crate::datasets::archs::Trait;
 use crate::scorings::models::{self as models, CLASS, DETAILS, RANKED, SEVERAL};
 use crate::text::go_quote;
 use crate::visits::asking::{ForecastAsker, ReadyForecast};
@@ -504,7 +504,7 @@ impl Plan {
 }
 
 /// Go's `answerColumns`: what model m's answer fills, the answer first.
-pub fn answer_columns(t: &Trait, m: &tables::MlModel) -> Vec<String> {
+pub fn answer_columns(t: &Architecture, m: &tables::MlModel) -> Vec<String> {
     let mut added = vec![COL_ANSWER.to_owned()];
     match t.answers.as_str() {
         CLASS => added.push(COL_CONFIDENCE.to_owned()),
@@ -913,7 +913,7 @@ fn fit_of_columns(f: &mut pb::ModelFit, reads: Vec<String>, header: &[String]) {
 }
 
 /// Go's `fitOf`: how model m fits a list with header.
-pub fn fit_of(m: &tables::MlModel, header: &[String], customs: &[Trait]) -> pb::ModelFit {
+pub fn fit_of(m: &tables::MlModel, header: &[String], customs: &[Architecture]) -> pb::ModelFit {
     let mut f = pb::ModelFit {
         kind: "model".into(),
         model_id: m.id.clone(),

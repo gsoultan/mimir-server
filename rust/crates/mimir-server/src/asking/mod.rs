@@ -27,4 +27,4 @@ pub use engine::{Engine, Fault, Options, Stopping, DEFAULT_CACHE_BYTES, DEFAULT_
 pub use model::Ready;
 pub use pullers::{pull, Unreadable};
 pub use rows::{problem, reason, unfit, Cells, RowAsker, MAX_TOP_K};
-pub use shelf::{custom, kind, Shelf, Shelved};
+pub use shelf::{kind, Shelf, Shelved};

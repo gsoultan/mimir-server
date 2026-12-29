@@ -957,7 +957,9 @@ dependencies = [
 name = "mimir-device"
 version = "0.1.0"
 dependencies = [
+ "ferrostat",
  "flate2",
+ "mim",
  "mimir-arch",
  "mimir-data",
  "serde_json",
@@ -1041,7 +1043,9 @@ dependencies = [
  "mimir-arch",
  "mimir-cluster",
  "mimir-data",
+ "mimir-device",
  "mimir-docs",
+ "mimir-one",
  "mimir-runtime",
  "mimir-store",
  "mimir-training",

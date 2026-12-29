@@ -10,12 +10,13 @@
 use std::collections::{HashMap, HashSet};
 
 use kakarot::Error;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use stormbreaker::aio::{AsyncDatabase, AsyncTransaction};
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
-use super::archs::{self, Trait};
+use super::archs;
 use crate::auth::internal;
 
 /// Go's `ForecastTaught`: how the description of a run an order forecast
@@ -114,20 +115,8 @@ pub async fn versions(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::Dataset>, 
 
 /// The model types people described, sorted by name, without names a
 /// built-in one has: Go's `LoadArchitectures` and `SetCustom`.
-pub async fn customs(db: &AsyncPgDb) -> Result<Vec<Trait>, Error> {
-    let rows = tables::Architecture::query()
-        .order_by(tables::Architecture::NAME.asc())
-        .limit(1000)
-        .all_async(db)
-        .await
-        .map_err(db_err("list architectures"))?;
-    let mut out: Vec<Trait> = rows
-        .into_iter()
-        .filter(|a| !archs::BUILT_IN.iter().any(|b| b.name == a.name))
-        .map(|a| archs::custom(&a.name, &a.input, &a.output))
-        .collect();
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(out)
+pub async fn customs(db: &AsyncPgDb) -> Result<Vec<Architecture>, Error> {
+    Ok(crate::models::store::registry(db).await?.customs)
 }
 
 /// Go's `DatasetUses`: training runs and the models they made, solutions,

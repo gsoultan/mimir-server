@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A server with nothing behind it answers every call of the API itself:
-//! what is in proto/ and isn't served yet is listed here. Needs
+//! The server answers every call of the API in proto/. Needs
 //! MIMIR_TEST_DATABASE_URL; without it the test says so and passes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -14,13 +13,6 @@ mod process;
 
 use process::http::{console, Client};
 use process::{base, port, Folder, Fresh};
-
-/// The calls nobody serves yet. Take a line out with the call it names.
-const NOT_YET: [&str; 3] = [
-    "BenchmarkService/ScoreModels",
-    "DatasetService/MakeRows",
-    "ModelService/CheckGroups",
-];
 
 /// The path of every call in the API, from its definition.
 fn calls() -> Vec<String> {
@@ -53,7 +45,6 @@ fn every_call_is_answered_here() {
         // Nobody is signed in, so a call that is served says that first.
         .filter(|c| client.call(c, "{}").status == 404)
         .map(String::as_str)
-        .filter(|c| !NOT_YET.contains(c))
         .collect();
     assert!(missing.is_empty(), "{missing:?}");
 }

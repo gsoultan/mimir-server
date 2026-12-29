@@ -19,7 +19,6 @@ use super::pictures;
 use super::schema::{self, go_lower};
 use super::service::sample;
 use super::table::{parse_table, Table, MAX_DISTINCT};
-use crate::models::archs::BUILT_IN;
 use crate::templates::{self, Template};
 use crate::text::go_quote;
 
@@ -678,10 +677,7 @@ fn plural2(name: &str) -> String {
 }
 
 fn title(name: &str) -> String {
-    BUILT_IN
-        .iter()
-        .find(|a| a.name == name)
-        .map_or_else(|| name.to_owned(), |a| a.title.clone())
+    mimir_arch::lookup(name).map_or_else(|| name.to_owned(), |a| a.title.clone())
 }
 
 const MAX_IDEAS: usize = 4;
@@ -798,7 +794,7 @@ fn suggest(c: &mut Check, t: Option<&Template>, tab: &Table) {
     if !duration.is_empty()
         && tab.classes.is_some()
         && classes == 2
-        && BUILT_IN.iter().any(|a| a.name == "time-to-event")
+        && mimir_arch::lookup("time-to-event").is_some()
     {
         ideas.push(format!("The chance {} happens within any number of days you ask, counting rows where it hasn't happened yet. Pick {}.", tab.target, title("time-to-event")));
     }
