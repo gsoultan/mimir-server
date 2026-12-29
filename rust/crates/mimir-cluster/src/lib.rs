@@ -20,14 +20,17 @@
 mod error;
 mod event;
 mod link;
+mod memguard;
 mod pool;
 mod predict;
 mod read;
 mod train;
+pub mod worker;
 
 pub use error::{Error, Failed};
 pub use event::{Bell, Stop, Why};
 pub use link::{Hooks, Incoming, Outgoing, PROOF_CONTEXT};
+pub use memguard::{Guard, Level};
 pub use pool::{Join, Options, Pool, Sample, Status, Task, Work, Worker, DEFAULT_IDLE};
 pub use predict::{Answer, Handout, Question};
 pub use read::{Rows, Source, OPS, READ_LIMIT, READ_WAIT};

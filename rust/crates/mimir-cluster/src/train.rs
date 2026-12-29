@@ -221,6 +221,7 @@ struct Group {
 }
 
 /// What a group's run waits for.
+#[allow(clippy::large_enum_variant)] // one at a time, on the stack
 enum Event {
     Stopped,
     OutOfTime,
