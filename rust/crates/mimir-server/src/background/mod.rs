@@ -14,10 +14,13 @@
 //! blocking pool.
 
 pub mod janitor;
+pub mod runs;
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::future::{poll_fn, Future};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Poll, Waker};
@@ -113,6 +116,71 @@ impl Kick {
     }
 }
 
+/// A queue's work going on, by id, so that a call on any core can wake the
+/// queue or cut one piece of its work short.
+#[derive(Clone, Default)]
+pub struct Queue {
+    kick: Kick,
+    going: Arc<Mutex<HashMap<String, Kick>>>,
+}
+
+impl Queue {
+    pub fn new() -> Queue {
+        Queue::default()
+    }
+
+    /// Asks the queue's loop to look for work now.
+    pub fn kick(&self) {
+        self.kick.kick();
+    }
+
+    /// Cuts work short, if this process is doing it.
+    pub fn cut(&self, id: &str) {
+        if let Some(cut) = self.going().get(id) {
+            cut.kick();
+        }
+    }
+
+    /// The ids of the work going on.
+    pub fn ids(&self) -> Vec<String> {
+        self.going().keys().cloned().collect()
+    }
+
+    /// Does `work` under `id`; nothing when it is cut short, or it is time
+    /// to stop, when `work` is dropped part way.
+    pub async fn work<T>(&self, id: &str, stop: &Stop, work: impl Future<Output = T>) -> Option<T> {
+        let cut = Kick::default();
+        self.going().insert(id.to_owned(), cut.clone());
+        let _listed = Listed { queue: self, id };
+        let cut = std::pin::pin!(cut.kicked());
+        match stop.or(select(cut, std::pin::pin!(work))).await {
+            Some(Either::Right(done)) => Some(done),
+            Some(Either::Left(())) | None => None,
+        }
+    }
+
+    /// Waits for the next beat or a kick. False when it is time to stop.
+    pub async fn wait(&self, every: &mut Every, stop: &Stop) -> bool {
+        every.beat_or(stop, &self.kick).await
+    }
+
+    fn going(&self) -> std::sync::MutexGuard<'_, HashMap<String, Kick>> {
+        self.going.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Takes work off the list however it ends.
+struct Listed<'a> {
+    queue: &'a Queue,
+    id: &'a str,
+}
+
+impl Drop for Listed<'_> {
+    fn drop(&mut self) {
+        self.queue.going().remove(self.id);
+    }
+}
+
 /// A steady beat: Go's `time.Ticker`. Beats missed while busy are skipped.
 pub struct Every {
     next: Instant,
@@ -163,11 +231,7 @@ pub async fn run<T: 'static>(what: &str, work: impl Future<Output = T> + 'static
     match (&mut task.0).await {
         Ok(done) => Some(done),
         Err(e) if e.is_panic() => {
-            PANICS.fetch_add(1, Ordering::Relaxed);
-            eprintln!(
-                "panic recovered; the process carries on: in {what}: {}",
-                message(&*e.into_panic())
-            );
+            broke(what, &*e.into_panic());
             None
         }
         Err(e) => {
@@ -175,6 +239,33 @@ pub async fn run<T: 'static>(what: &str, work: impl Future<Output = T> + 'static
             None
         }
     }
+}
+
+/// [`run`] for work that borrows, without a task of its own.
+pub async fn caught<T>(what: &str, work: impl Future<Output = T>) -> Option<T> {
+    let mut work = std::pin::pin!(work);
+    poll_fn(|cx| {
+        // Whatever the work held is dropped with it, so nothing half done
+        // is seen again.
+        let polled = catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx)));
+        polled.map_or_else(
+            |panic| {
+                broke(what, &*panic);
+                Poll::Ready(None)
+            },
+            |p| p.map(Some),
+        )
+    })
+    .await
+}
+
+/// Counts and logs a panic that was caught.
+fn broke(what: &str, panic: &(dyn Any + Send)) {
+    PANICS.fetch_add(1, Ordering::Relaxed);
+    eprintln!(
+        "panic recovered; the process carries on: in {what}: {}",
+        message(panic)
+    );
 }
 
 /// A task that ends when whoever waits for it stops waiting.
@@ -335,6 +426,35 @@ mod tests {
             let began = Instant::now();
             assert!(every.beat_or(&stop, &kick).await);
             assert!(began.elapsed() >= Duration::from_millis(20));
+        });
+    }
+
+    #[test]
+    fn work_is_cut_short_by_its_id_and_a_panic_stays_in_it() {
+        on_a_core(async {
+            let queue = Queue::new();
+            let stop = Stop::new();
+            let far = queue.clone();
+            let cut = async {
+                kinetio::time::sleep(Duration::from_millis(5)).await;
+                assert_eq!(far.ids(), ["a"]);
+                far.cut("b");
+                far.cut("a");
+            };
+            let work = queue.work("a", &stop, std::future::pending::<()>());
+            assert_eq!(kinetio::future::join(work, cut).await.0, None);
+            assert!(queue.ids().is_empty());
+            assert_eq!(queue.work("a", &stop, async { 3 }).await, Some(3));
+            let text = String::from("borrowed");
+            let broken = caught("a test", async {
+                kinetio::yield_now().await;
+                assert!(text.is_empty(), "it breaks");
+                1
+            });
+            assert_eq!(broken.await, None);
+            assert_eq!(caught("a test", async { text.len() }).await, Some(8));
+            stop.stop();
+            assert_eq!(queue.work("a", &stop, async { 3 }).await, None);
         });
     }
 }
