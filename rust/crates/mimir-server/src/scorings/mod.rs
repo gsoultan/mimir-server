@@ -8,8 +8,10 @@
 //! schedule (internal/api's scorings.go). `models` holds what scorings,
 //! benchmarks and solutions read of a model.
 
+pub mod calls;
 pub mod files;
 pub mod models;
 pub mod queue;
+pub mod runner;
 pub mod service;
 pub mod store;

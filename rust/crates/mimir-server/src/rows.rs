@@ -194,6 +194,11 @@ impl Held {
         .await
     }
 
+    /// The whole table, as it was given.
+    pub fn into_csv(self) -> Vec<u8> {
+        Arc::unwrap_or_clone(self.csv)
+    }
+
     /// Starts again at the first row.
     pub fn rewind(&mut self) {
         self.at = self.first;

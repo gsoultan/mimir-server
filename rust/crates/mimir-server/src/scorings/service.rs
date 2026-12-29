@@ -34,8 +34,8 @@ use crate::secret::SecretBox;
 kakarot::grpc_service!(pub ScoringService = "mimir.v1.ScoringService");
 
 /// Go's `minScoringRepeat` and `maxScoringRepeat`.
-const MIN_REPEAT: i64 = 3600;
-const MAX_REPEAT: i64 = 30 * 24 * 3600;
+pub(super) const MIN_REPEAT: i64 = 3600;
+pub(super) const MAX_REPEAT: i64 = 30 * 24 * 3600;
 
 /// Go's `scoringSample`: how many result rows GetScoring returns.
 const SAMPLE: usize = 10;
@@ -47,7 +47,7 @@ pub struct Scorings {
     secrets: Option<SecretBox>,
     /// The Go server's data directory: scorings/ is in it.
     pub(crate) data: String,
-    record: Recorder,
+    pub(super) record: Recorder,
 }
 
 impl Scorings {
@@ -163,6 +163,30 @@ impl Scorings {
             }
         }
         driver.to_owned()
+    }
+
+    /// The scoring as it is now, for an answer.
+    pub(super) async fn again(
+        &self,
+        db: &AsyncPgDb,
+        id: &str,
+        m: &tables::MlModel,
+    ) -> Result<pb::Scoring> {
+        let sc = self.reread(db, id).await?;
+        Ok(self.proto(db, &sc, m).await)
+    }
+
+    /// The connection a scoring reads its rows from, sealed for it.
+    pub(super) fn seal(&self, dsn: &str, id: &str) -> Result<String> {
+        if dsn.is_empty() {
+            return Ok(String::new());
+        }
+        let Some(secrets) = &self.secrets else {
+            return Err(internal("seal scoring dsn", "no secret key"));
+        };
+        secrets
+            .seal(dsn, &format!("scorings.dsn:{id}"))
+            .map_err(|e| internal("seal scoring dsn", e))
     }
 
     /// The scoring again, after a change. Go's second `GetScoring`.

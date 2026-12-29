@@ -106,6 +106,11 @@ pub static METER: std::sync::LazyLock<Arc<usage::Meter>> =
 pub static ANSWERS: std::sync::LazyLock<Arc<quality::answers::Answers>> =
     std::sync::LazyLock::new(quality::answers::Answers::new);
 
+/// The queue the servers under test wake when a scoring waits. No runner
+/// listens to it unless a test starts one.
+pub static SCORINGS: std::sync::LazyLock<mimir_server::background::Queue> =
+    std::sync::LazyLock::new(mimir_server::background::Queue::new);
+
 /// The uploads the servers under test keep, of up to three megabytes.
 pub static UPLOADS: std::sync::LazyLock<Arc<downloads::upload::Uploads>> =
     std::sync::LazyLock::new(|| {
@@ -142,13 +147,13 @@ pub fn server(url: String) -> Running {
                 test_data().display().to_string(),
             )
             .service(&guard);
-            let sets = Datasets::new(
+            let tables = Datasets::new(
                 db.clone(),
                 Some(SecretBox::new(&KEY)),
                 test_data().display().to_string(),
                 accounts.recorder(),
-            )
-            .service(&guard);
+            );
+            let sets = tables.service(&guard);
             let docs = Documents::new(
                 db.clone(),
                 accounts.recorder(),
@@ -175,6 +180,7 @@ pub fn server(url: String) -> Running {
                 accounts.recorder(),
             );
             let scores = scored.service(&guard);
+            scored.add_queue_calls(&scores, tables, SCORINGS.clone());
             let planned = Visits::new(
                 db.clone(),
                 Some(SecretBox::new(&KEY)),

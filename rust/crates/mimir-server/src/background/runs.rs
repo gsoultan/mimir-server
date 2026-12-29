@@ -14,6 +14,7 @@ use stormbreaker::driver::postgres::AsyncPgDb;
 
 use crate::accounts::service::Recorder;
 use crate::alerts::Notifier;
+use crate::asking::Shelf;
 use crate::db::Database;
 use crate::models::event::{emit_in, Json};
 use crate::secret::SecretBox;
@@ -40,6 +41,8 @@ pub struct Runs {
     pub data: String,
     pub record: Recorder,
     pub notifier: Option<Notifier>,
+    /// The models to ask.
+    pub shelf: Shelf,
 }
 
 /// How a piece of work ended, for the team's log, its webhooks and the
