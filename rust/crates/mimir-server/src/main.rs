@@ -21,7 +21,7 @@ use mimir_server::settings::{about, updates::Upkeep};
 use mimir_server::start::{boot, ops};
 use mimir_server::update::launch;
 use mimir_server::workers::role;
-use mimir_server::{config, config::PROGRAM, gpu, health, shedding, stop, VERSION};
+use mimir_server::{config, config::PROGRAM, gpu, health, log, shedding, stop, VERSION};
 
 fn main() -> ExitCode {
     about::started();
@@ -68,6 +68,9 @@ fn main() -> ExitCode {
 /// True when that was to start again on a new version.
 fn serve(cfg: config::Config) -> Result<bool, String> {
     gpu::start(cfg.worker.gpus);
+    if cfg.bf16 {
+        log::warn("-bf16 ($MIMIR_BF16) does nothing in this version", &[]);
+    }
     if cfg.role == "worker" {
         return role::run(&cfg).map(|()| false);
     }

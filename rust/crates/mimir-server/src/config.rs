@@ -92,7 +92,7 @@ pub struct Config {
     pub memory_limit: i64,
     /// Whether admins may check for and install new versions.
     pub updates: bool,
-    /// Whether matrix products use bfloat16 where the CPU has AMX.
+    /// Asks for bfloat16 matrix products, which this version lacks.
     pub bf16: bool,
     /// The public keys whose signed models are trusted.
     pub trusted_model_keys: Vec<signing::PublicKey>,
@@ -424,7 +424,7 @@ fn declare(env: &Env<impl Fn(&str) -> Option<String>>) -> Flags {
     f.int("webhook-workers", env.int("MIMIR_WEBHOOK_WORKERS", 0), "console: how many webhooks are sent to at once; each webhook still gets its events one at a time, in order (default 8) ($MIMIR_WEBHOOK_WORKERS)");
     f.string("memory-limit", env.text("MIMIR_MEMORY_LIMIT"), "console and worker: the most memory this process lets itself use, such as 6GiB or 75% (of the container's or machine's memory), or off; as it nears it, loaded models are let go, training here waits or stops and goes back in the queue, and new model loads and uploads are turned away, so the process slows down instead of running out. Default: $GOMEMLIMIT, else 85% of the container's memory limit, else of the machine's ($MIMIR_MEMORY_LIMIT)");
     f.bool("updates", env.bool("MIMIR_UPDATES", true), "console: let admins check for new versions and install them from the About page, by hand or automatically; the server asks GitHub only when someone checks or automatic updates are on. false turns both off, for a server whose upgrades come from a package manager or a new image only ($MIMIR_UPDATES)");
-    f.bool("bf16", env.bool("MIMIR_BF16", false), "console and worker: train and run models with bfloat16 matrix products on CPUs with Intel AMX (Xeon from Sapphire Rapids on), about 1.6 times faster training of deep table models for a tenth of a point of accuracy or less; elsewhere it changes nothing ($MIMIR_BF16)");
+    f.bool("bf16", env.bool("MIMIR_BF16", false), "does nothing in this version, and is kept so that servers set up with it still start: it was for bfloat16 matrix products on CPUs with Intel AMX ($MIMIR_BF16)");
     f.string("trusted-model-keys", env.text("MIMIR_TRUSTED_MODEL_KEYS"), "console: file of the public keys whose signed .mim files uploads may be, as mim-sign -keygen writes them (PEM, or one base64 key per line); a signed file by any other key, or one changed since it was signed, is refused ($MIMIR_TRUSTED_MODEL_KEYS)");
     f.bool("require-signed-models", env.bool("MIMIR_REQUIRE_SIGNED_MODELS", false), "console: refuse every uploaded model that isn't a .mim file signed by one of -trusted-model-keys ($MIMIR_REQUIRE_SIGNED_MODELS)");
     f.bool("version", false, "say which version this is, and stop");

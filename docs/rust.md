@@ -24,9 +24,9 @@ Rust.
 
 A connection belongs to the core that opened it, so each core keeps its own
 database pool, and handlers and their state need not be `Send`. Work that takes
-long (reading a large table, a prediction, training) runs on helper threads
-(`files::work`, `kinetio::spawn_blocking`), so a core always has time for the
-next call.
+long (reading a large table, asking a large model, training) runs on helper
+threads (`files::work`, `kinetio::spawn_blocking`), so a core always has time for
+the next call.
 
 | Crate | What it holds |
 | --- | --- |
@@ -44,6 +44,7 @@ next call.
 | `mimir-worker` | A kit for a worker of your own, with your own kinds of model |
 | `mimir-device`, `mimir-one`, `mimir-wasm` | Models that run on their own: on a device, as one program, in a browser |
 | `mimir-log`, `mimir-trace` | Log lines and traces |
+| `mimir-os` | What differs between Linux, macOS and Windows |
 | `mimir-load` | The load tester behind [capacity.md](capacity.md) |
 
 ## Working on it
@@ -71,6 +72,13 @@ older server won't start on a newer database.
 - Who is calling is remembered on each core for one second (`seen.rs`), so a
   signed-in caller's next calls ask the database nothing. A call that changes
   something ends that memory at once.
+- A model that answers within half a millisecond is run by the core that was
+  asked, for all the questions it has at that moment together. A larger one goes
+  to a helper thread. The server measures this as it runs
+  (`mimir-runtime/src/batch.rs`).
+- A call is one state machine that has room for the largest thing it may wait
+  for, and is moved whole. So put what is rare and large, such as a first look
+  in the database, in a `Box::pin(…)`.
 - Files are read with the runtime's file calls, and anything over 64 KiB is
   worked through on a helper thread (`files.rs`).
 - Request messages are read up to a limit for each service (`limits.rs`): 256
@@ -93,6 +101,8 @@ a backup before you update; going back to a Go version means restoring it.
   says so when a saved connection names one.
 - Several GPUs for one training run. A run uses one GPU, so rented machines
   with more than one are no longer offered.
+- bfloat16 matrix products on CPUs with Intel AMX. The server still takes
+  `-bf16`, warns, and goes on without.
 - The Go package `worker` for workers with your own kinds of model. The crate
   [`mimir-worker`](../rust/crates/mimir-worker) takes its place, with an
   example.
@@ -125,9 +135,30 @@ a backup before you update; going back to a Go version means restoring it.
   `PGSERVICE` aren't read, and text is always UTF-8.
 - The database size in Settings is PostgreSQL's estimate, which is 75 to 90% of
   the exact size.
-- On Windows, `-addr :8080` listens on IPv4 only.
 - RSA keys under 2,048 bits are refused for sign-in providers.
 - A photo with marked areas may have at most 255 labels.
+
+**Traces**
+
+- They are always sent as protobuf. An endpoint has to start with `http://` or
+  `https://`; without it the server warns and sends none. Baggage and client
+  certificates for the collector aren't supported, and texts are cut at 2 KiB.
+
+## Windows and macOS
+
+Linux is what the server is made and measured for. It also builds for macOS and
+Windows, with these differences.
+
+| | macOS | Windows |
+| --- | --- | --- |
+| Cores that answer calls | all | one, since kinetio-http can't share a port between cores there yet. Models and training have threads of their own |
+| Stopping | as on Linux | Ctrl-C and Ctrl-Break finish the calls under way. Closing the window, signing out or shutting down ends the server at once |
+| `-memory-limit` | does nothing, with a warning | does nothing, with a warning |
+| Disk space, CPU, memory and load in the console | 0 | 0 |
+| Certificates it trusts | `/etc/ssl/cert.pem` | Mozilla's list, built in, or the file `SSL_CERT_FILE` names. Windows' own store isn't read, so name your company's root there |
+| Files it writes | only the server's user can read secrets | the folder's access list decides |
+| `-addr :8080` | IPv4 and IPv6 | IPv4 only |
+| Updates | replaces itself | keeps the new version in `updates/` and starts it from there |
 
 ## Later: photo and table uploads of 1 GB and more
 
