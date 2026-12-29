@@ -13,13 +13,14 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, DurationRound, Utc};
 use kakarot::Result;
 use mimir_store as tables;
+use serde_json::Value;
 use stormbreaker::aio::AsyncCrud;
 use stormbreaker::driver::postgres::AsyncPgDb;
 use stormbreaker::prelude::*;
 
 use crate::accounts::store::new_id;
 use crate::auth::internal;
-use crate::scorings::models::{JOB_FAILED, JOB_QUEUED, JOB_RUNNING};
+use crate::scorings::models::{JOB_FAILED, JOB_QUEUED, JOB_RUNNING, JOB_SUCCEEDED};
 
 /// Go's `DefaultTeam`.
 const DEFAULT_TEAM: &str = "01900000-0000-7000-8000-000000000001";
@@ -113,6 +114,89 @@ pub async fn scores(db: &AsyncPgDb, id: &str) -> Result<Vec<tables::BenchmarkSco
         .all_async(db)
         .await
         .map_err(|e| internal("list scores", e))
+}
+
+/// Marks a model as waiting to be scored on a benchmark, with the weights
+/// it has now. A model scored before keeps its row, started over. Go's
+/// `QueueScore`.
+pub async fn queue(
+    db: &AsyncPgDb,
+    benchmark: &str,
+    model: &str,
+    weights: &str,
+) -> Result<tables::BenchmarkScore> {
+    use tables::BenchmarkScore as Row;
+    let mut row = Row {
+        id: new_id(),
+        create_time: now(),
+        benchmark_id: benchmark.to_owned(),
+        model_id: model.to_owned(),
+        weights_sha: weights.to_owned(),
+        status: JOB_QUEUED,
+        error: String::new(),
+        report: Value::Object(serde_json::Map::new()),
+        headline: 0.0,
+        scored_at: None,
+    };
+    let again = OnConflict::columns([Row::BENCHMARK_ID.any(), Row::MODEL_ID.any()]).update([
+        Row::WEIGHTS_SHA.any(),
+        Row::STATUS.any(),
+        Row::ERROR.any(),
+        Row::REPORT.any(),
+        Row::HEADLINE.any(),
+        Row::SCORED_AT.any(),
+    ]);
+    row.upsert_async(db, again)
+        .await
+        .map_err(|e| internal("queue score", e))?;
+    let kept = Row::query()
+        .filter(Row::BENCHMARK_ID.eq(row.benchmark_id.clone()))
+        .filter(Row::MODEL_ID.eq(row.model_id.clone()))
+        .first_async(db)
+        .await
+        .map_err(|e| internal("queue score", e))?;
+    Ok(kept.unwrap_or(row))
+}
+
+/// Marks a score as being worked out; whether it is still there. Go's
+/// `SetScoreRunning`.
+pub async fn set_running(db: &AsyncPgDb, id: &str) -> Result<bool> {
+    let set = vec![tables::BenchmarkScore::STATUS.set(JOB_RUNNING)];
+    update(db, id, set).await
+}
+
+/// Stores how a score came out: its headline and report, or why it failed.
+/// One deleted meanwhile is let go. Go's `FinishScore`.
+pub async fn finish(
+    db: &AsyncPgDb,
+    id: &str,
+    done: std::result::Result<(f64, Value), String>,
+) -> Result<()> {
+    use tables::BenchmarkScore as Row;
+    let mut set = match done {
+        Err(why) => vec![Row::STATUS.set(JOB_FAILED), Row::ERROR.set(why)],
+        Ok((headline, report)) => vec![
+            Row::STATUS.set(JOB_SUCCEEDED),
+            Row::REPORT.set(report),
+            Row::HEADLINE.set(headline),
+            Row::ERROR.set(String::new()),
+        ],
+    };
+    set.push(Row::SCORED_AT.set(Some(now())));
+    update(db, id, set).await.map(drop)
+}
+
+async fn update(
+    db: &AsyncPgDb,
+    id: &str,
+    set: Vec<stormbreaker::Assign<tables::BenchmarkScore>>,
+) -> Result<bool> {
+    let n = tables::BenchmarkScore::query()
+        .filter(tables::BenchmarkScore::ID.eq(id.to_owned()))
+        .update_async(db, set)
+        .await
+        .map_err(|e| internal("update score", e))?;
+    Ok(n > 0)
 }
 
 /// Marks scores begun before `then` and left waiting or running by a

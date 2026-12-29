@@ -29,7 +29,7 @@ use super::table::{Described, MAX_ROWS, MAX_TABLE_BYTES};
 use crate::accounts::service::clean_name;
 use crate::asking::Stopping;
 use crate::auth::internal;
-use crate::benchmarks::{self, freeze::fnv64a};
+use crate::benchmarks::{self, service::fnv64a};
 use crate::files;
 use crate::models::service::invalid;
 use mimir_data::csv;

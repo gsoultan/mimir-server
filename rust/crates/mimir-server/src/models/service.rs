@@ -17,10 +17,11 @@ use chrono::{DateTime, Utc};
 use kakarot::grpcx::{self, Named};
 use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
-use super::archs::{self, Arch, Registry};
+use super::archs::{self, Registry};
 use super::event::{self, Json};
 use super::gofmt::sprint_float;
 use super::proto::{self, model_proto};
@@ -155,7 +156,7 @@ impl Models {
         let db = self.db().await?;
         let reg = store::registry(&db).await?;
         Ok(pb::ListArchitecturesResponse {
-            architectures: reg.every().map(Arch::proto).collect(),
+            architectures: reg.every().map(archs::proto).collect(),
         })
     }
 
@@ -755,7 +756,7 @@ impl Models {
         db: &AsyncPgDb,
         p: &Principal,
         id: &str,
-    ) -> Result<(tables::MlModel, Arch)> {
+    ) -> Result<(tables::MlModel, Architecture)> {
         let m = self.get(db, p, id).await?;
         let reg = store::registry(db).await?;
         let Some(a) = reg.lookup(&m.architecture).cloned() else {
@@ -999,7 +1000,7 @@ pub(crate) fn week(days: &[tables::AnswerDay], now: DateTime<Utc>) -> Week {
 
 /// Go's `trialable`: why a model can't try a version on part of its
 /// questions.
-fn trialable(m: &tables::MlModel, a: &Arch) -> Option<&'static str> {
+fn trialable(m: &tables::MlModel, a: &Architecture) -> Option<&'static str> {
     if !m.base_model_id.is_empty() || a.answers == archs::WRITTEN {
         return Some("Language models can't be tried on part of their questions.");
     }
@@ -1145,7 +1146,7 @@ pub(super) fn join_labels(labels: &[String]) -> String {
 /// Go's `caseAnswer`: the answer of a case as the model gives it.
 pub(crate) fn case_answer(
     m: &tables::MlModel,
-    a: &Arch,
+    a: &Architecture,
     label: &str,
     value: f64,
 ) -> Result<(String, f64)> {
@@ -1182,7 +1183,7 @@ pub(crate) fn describe_case(
     fields: &BTreeMap<String, String>,
     label: &str,
     value: f64,
-    a: &Arch,
+    a: &Architecture,
 ) -> String {
     let parts: Vec<String> = fields.iter().map(|(k, v)| format!("{k} = {v}")).collect();
     let answer = if a.answers == archs::NUMBER {

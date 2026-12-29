@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use kakarot::{grpcx, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use mimir_training::archive::Archive;
 use mimir_training::jobs::{Job, JobStatus};
@@ -28,7 +29,7 @@ use crate::datasets::archs::{PHOTO_TABLE, TABLE};
 use crate::datasets::profile::{self, Options};
 use crate::datasets::service::{learners, Datasets};
 use crate::datasets::store as datasets;
-use crate::models::archs::{Arch, Registry, WRITTEN};
+use crate::models::archs::{Registry, WRITTEN};
 use crate::models::event::emit;
 use crate::models::jobs::{check_repeat, upload_schedule, TrainingService};
 use crate::models::proto::{is_language, job_proto};
@@ -170,7 +171,7 @@ impl Training {
         reg: &'a Registry,
         d: &tables::Dataset,
         name: &str,
-    ) -> Result<&'a Arch> {
+    ) -> Result<&'a Architecture> {
         let Some(a) = reg.lookup(name).filter(|a| a.trainable) else {
             return Err(invalid(&format!(
                 "Unknown model type {}. Pick one from the list.",
@@ -195,7 +196,7 @@ impl Training {
         db: &AsyncPgDb,
         p: &Principal,
         reg: &Registry,
-        a: &Arch,
+        a: &Architecture,
         base: &str,
     ) -> Result<String> {
         if base.is_empty() {
@@ -218,7 +219,13 @@ impl Training {
 
     /// A run that goes on from what a model knows needs one of its own
     /// kind.
-    async fn check_start(&self, db: &AsyncPgDb, p: &Principal, a: &Arch, id: &str) -> Result<()> {
+    async fn check_start(
+        &self,
+        db: &AsyncPgDb,
+        p: &Principal,
+        a: &Architecture,
+        id: &str,
+    ) -> Result<()> {
         if id.is_empty() {
             return Ok(());
         }

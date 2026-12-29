@@ -10,6 +10,9 @@
 //! model's weights.
 
 use kakarot::{Code, Error, Result};
+use mimir_arch::registry::input::TABLE;
+pub use mimir_arch::registry::output::{CLASS, DETAILS, NUMBER, RANKED, SEVERAL};
+use mimir_arch::Architecture;
 use mimir_store as tables;
 use serde_json::Value;
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -17,7 +20,7 @@ use stormbreaker::prelude::*;
 
 use crate::accounts::service::valid_id;
 use crate::auth::{internal, Principal};
-use crate::datasets::archs::{Trait, BUILT_IN};
+pub use crate::models::archs::lookup;
 use crate::text::go_quote;
 
 /// One model. Go's `store.Get`.
@@ -96,33 +99,13 @@ pub fn reads(m: &tables::MlModel, name: &str) -> bool {
     m.features.iter().any(|f| f == name)
 }
 
-/// Go's `arch.Lookup`: a built-in type by name, else one people described.
-pub fn lookup<'a>(name: &str, customs: &'a [Trait]) -> Option<&'a Trait> {
-    BUILT_IN
-        .iter()
-        .find(|t| t.name == name)
-        .or_else(|| customs.iter().find(|t| t.name == name))
-}
-
-/// Go's `Architecture.Fixed`.
-pub fn fixed(t: &Trait) -> bool {
-    !t.shape.is_empty()
-}
-
-/// Go's `answers()` output names.
-pub const CLASS: &str = "class";
-pub const NUMBER: &str = "number";
-pub const RANKED: &str = "ranked";
-pub const SEVERAL: &str = "numbers";
-pub const DETAILS: &str = "details";
-
 /// Go's `scorable`: why a model of type `t` (None when the type is gone)
 /// can't answer a table's rows.
-pub fn scorable(t: Option<&Trait>) -> std::result::Result<&Trait, &'static str> {
+pub fn scorable(t: Option<&Architecture>) -> std::result::Result<&Architecture, &'static str> {
     let Some(t) = t else {
         return Err("its type isn't available on this server anymore");
     };
-    if t.input != "table" || fixed(t) {
+    if t.input != TABLE || t.fixed() {
         return Err("it doesn't read table rows");
     }
     match t.answers.as_str() {
@@ -132,7 +115,7 @@ pub fn scorable(t: Option<&Trait>) -> std::result::Result<&Trait, &'static str> 
 }
 
 /// Go's `answersOf`: what a question's answer is, in the API's words.
-pub fn answers_of(t: &Trait) -> &'static str {
+pub fn answers_of(t: &Architecture) -> &'static str {
     match t.answers.as_str() {
         CLASS => "label",
         NUMBER => "number",

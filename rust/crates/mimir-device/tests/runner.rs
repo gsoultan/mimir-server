@@ -13,7 +13,7 @@ use std::path::Path;
 
 use flate2::read::GzDecoder;
 use mimir_arch::answer::Cutoff;
-use mimir_device::{Model, Question, Runner, NOT_LOADED};
+use mimir_device::{Loaded, Model, Question, Runner, NOT_LOADED};
 use serde_json::{json, Value};
 
 fn kept(name: &str) -> (Value, Vec<u8>) {
@@ -128,4 +128,41 @@ fn a_model_that_cannot_run_here_says_why() {
     assert!(e.contains("too large"), "{e}");
     assert!(Model::from_json(&json!([])).is_err());
     assert!(Model::from_json(&json!({"inputShape": [-1]})).is_err());
+}
+
+/// A whole file, as one converted from ONNX, whose answers have no names.
+#[test]
+fn a_whole_file_answers_as_go_does() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/tiny-cnn.mim");
+    let weights = fs::read(path).unwrap();
+    let m = Model {
+        id: "m".into(),
+        architecture: "mim".into(),
+        input_shape: vec![3, 16, 16],
+        ..Model::default()
+    };
+    let loaded = Loaded::open(m.clone(), &weights).unwrap();
+    let q = Question {
+        input: vec![0.1; 768],
+        ..Question::default()
+    };
+    // What the Go mimir-one answers.
+    let want = [
+        ("3", 0.106_020_994),
+        ("1", 0.102_801_08),
+        ("8", 0.101_279_61),
+    ];
+    for _ in 0..2 {
+        let got = loaded.ask(&q).unwrap().guesses;
+        assert_eq!(got.len(), want.len());
+        for (g, (label, p)) in got.iter().zip(want) {
+            assert_eq!(g.label, label);
+            assert!((g.probability - p).abs() < 1e-6, "{g:?}");
+        }
+    }
+    let other = Model {
+        input_shape: vec![7],
+        ..m
+    };
+    assert!(Loaded::open(other, &weights).is_err());
 }

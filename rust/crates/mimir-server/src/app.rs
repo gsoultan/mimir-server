@@ -24,6 +24,7 @@ use crate::asking::{Engine, Options, Ready as Asked, Shelf};
 use crate::auth::Guard;
 use crate::background::Queue;
 use crate::backup::download::Download;
+use crate::benchmarks::scoring::{self, Scoring};
 use crate::benchmarks::service::Benchmarks;
 use crate::config::Config;
 use crate::connections::service::Connections;
@@ -137,6 +138,10 @@ pub struct Shared {
     pub solutions: Queue,
     /// The same for the loop that makes visit plans.
     pub plans: Queue,
+    /// The turns of models being scored on benchmarks.
+    pub scoring: Arc<scoring::Turns>,
+    /// The turn of the table a model is checked across groups with.
+    pub reading: Arc<models::groups::Reading>,
     /// The passages of the collections searched last, and what wakes the
     /// reader of added documents.
     pub documents: documents::Together,
@@ -243,6 +248,8 @@ impl Shared {
             turns: Turns::default(),
             solutions: Queue::new(),
             plans: Queue::new(),
+            scoring: Arc::default(),
+            reading: Arc::default(),
             documents: documents::Together::default(),
         }
     }
@@ -322,6 +329,8 @@ impl Shared {
             turns: Turns::default(),
             solutions: Queue::new(),
             plans: Queue::new(),
+            scoring: Arc::default(),
+            reading: Arc::default(),
             documents: documents::Together::default(),
             data: cfg.data.clone(),
         }
@@ -403,6 +412,17 @@ impl Core {
             settings.alone(self.accounts.clone(), s.opening.clone())
         } else {
             settings
+        }
+    }
+
+    /// What scores models on benchmarks.
+    pub fn scoring(&self) -> Scoring {
+        let (data, record) = (self.shared.data.clone(), || self.record.clone());
+        Scoring {
+            benchmarks: Benchmarks::new(self.db.clone(), data.clone(), record()),
+            models: Models::new(self.db.clone(), data, record()),
+            engine: self.shared.engine.clone(),
+            turns: self.shared.scoring.clone(),
         }
     }
 
@@ -547,6 +567,14 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         scored.add_queue_calls(&scores, tables.clone(), s.scorings.clone());
         library.add_calls(&docs);
         solved.add_queue_calls(&sols, s.solutions.clone());
+        c.scoring().add_calls(&benches);
+        let groups = models::groups::Groups {
+            models: trained.clone(),
+            engine: s.engine.clone(),
+            meter: s.meter.clone(),
+            reading: s.reading.clone(),
+        };
+        groups.add_calls(&model_calls);
     }
 
     let mut served = accounts.paths();
@@ -617,6 +645,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         files = files
             .uploads(s.uploads.clone())
             .again(Again::new(c))
+            .models(trained.clone())
             .solved(c.solutions().beside(s.solutions.clone()));
         plain = |req| {
             downloads::serves_all(req)
@@ -650,7 +679,6 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     } else {
         documents::service::partly()
     })
-    .partly(benchmarks::service::partly())
     .partly(visits::service::partly())
     .partly(templates::service::partly())
     .partly(solutions::service::partly())

@@ -8,6 +8,8 @@
 //! browser runs it through mimir-wasm, and mimir-one over HTTP; it opens
 //! no files, threads or clocks of its own.
 
+mod file;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::Arc;
@@ -18,6 +20,8 @@ use mimir_arch::registry::{output, target};
 use mimir_arch::{lookup, open, Architecture, Module, Spec};
 use mimir_data::schema::Column;
 use serde_json::{json, Map, Value};
+
+use crate::file::Whole;
 
 /// Why a model can't be loaded or a question can't be answered, for people.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -251,7 +255,12 @@ impl Loaded {
         else {
             return no("device: bad model: its questions are too large.");
         };
-        let module = open(kind, &spec, weights).map_err(|e| Error(e.to_string()))?;
+        let module = if kind.file {
+            Whole::open(&spec, weights).map(|m| Arc::new(m) as Arc<dyn Module>)
+        } else {
+            open(kind, &spec, weights)
+        }
+        .map_err(|e| Error(e.to_string()))?;
         module
             .ask(&vec![0.0; size])
             .map_err(|e| Error(e.to_string()))?;

@@ -273,7 +273,7 @@ impl Upkeep {
             .audit(p, "architecture.save", &a.name, &detail)
             .await;
         Ok(pb::SaveArchitectureResponse {
-            architecture: Some(archs::custom(&a).proto()),
+            architecture: Some(archs::proto(&archs::custom(&a))),
         })
     }
 
