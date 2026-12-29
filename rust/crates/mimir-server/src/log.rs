@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{Local, SecondsFormat};
 
+use crate::obs::request_id;
+
 /// How much a line matters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -122,10 +124,18 @@ pub fn error(msg: &str, fields: Fields<'_>) {
     log(Level::Error, msg, fields);
 }
 
-/// Writes one line. A full or closed standard error loses the line, never
-/// the server.
+/// Writes one line, with the id of the request being worked on if there is
+/// one. A full or closed standard error loses the line, never the server.
 pub fn log(level: Level, msg: &str, fields: Fields<'_>) {
-    let line = line(level, msg, fields, TEXT.load(Ordering::Relaxed));
+    let text = TEXT.load(Ordering::Relaxed);
+    let line = match request_id::current() {
+        None => line(level, msg, fields, text),
+        Some(id) => {
+            let mut fields = fields.to_vec();
+            fields.push(("request_id", Value::from(&*id)));
+            line(level, msg, &fields, text)
+        }
+    };
     let _ = std::io::stderr().lock().write_all(line.as_bytes());
 }
 

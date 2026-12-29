@@ -1024,19 +1024,24 @@ dependencies = [
  "chrono",
  "dbio-mysql",
  "dbio-postgres",
+ "ferrostat",
  "flate2",
  "getrandom 0.3.4",
  "hmac 0.12.1",
+ "image",
  "jiff-tzdb",
  "kakarot",
  "kinetio",
  "kinetio-http",
  "kinetio-http-service",
  "kinetio-http-tls",
+ "looma",
+ "mim",
  "mimir-api",
  "mimir-arch",
  "mimir-cluster",
  "mimir-data",
+ "mimir-docs",
  "mimir-runtime",
  "mimir-store",
  "mimir-training",
@@ -1058,6 +1063,20 @@ dependencies = [
  "chrono",
  "serde_json",
  "stormbreaker",
+]
+
+[[package]]
+name = "mimir-teach"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "ferrostat",
+ "flate2",
+ "mim",
+ "mimir-arch",
+ "mimir-data",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

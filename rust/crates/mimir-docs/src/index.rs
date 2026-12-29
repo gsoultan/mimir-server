@@ -65,6 +65,13 @@ impl Vectors {
         self.norms.is_empty()
     }
 
+    /// A vector and its norm.
+    pub fn get(&self, i: usize) -> Option<(&[i8], f32)> {
+        let start = i.checked_mul(self.width)?;
+        let v = self.all.get(start..start.checked_add(self.width)?)?;
+        Some((v, *self.norms.get(i)?))
+    }
+
     fn at(&self, i: u32) -> &[i8] {
         let i = i as usize * self.width;
         self.all.get(i..i + self.width).unwrap_or_default()

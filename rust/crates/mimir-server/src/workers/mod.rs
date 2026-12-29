@@ -20,6 +20,8 @@
 //! has to have them all: while the Go server is behind this one, it does,
 //! and none of this is served here.
 
+pub mod builtin;
+pub mod digits;
 pub mod gpu;
 pub mod link;
 pub mod program;
@@ -28,6 +30,8 @@ pub mod remote;
 pub mod role;
 pub mod service;
 pub mod store;
+pub mod tasks;
+pub mod teachers;
 pub mod warm;
 
 use std::fmt;
@@ -43,6 +47,7 @@ use kakarot::Result;
 use kinetio_http::Request;
 use mimir_cluster::gpu::Fleet;
 use mimir_cluster::{Bell, Pool};
+use mimir_store as tables;
 use sha2::{Digest, Sha256};
 use stormbreaker::driver::postgres::AsyncPgDb;
 
@@ -54,6 +59,7 @@ use crate::secret::SecretBox;
 
 pub use link::WorkerCalls;
 pub use service::{paths, WorkerService};
+pub use warm::LIMIT as WARM_LIMIT;
 
 /// What starts every worker token.
 pub const PREFIX: &str = "mimirw_";
@@ -75,6 +81,9 @@ pub struct Options {
     /// The fingerprint of the server's own TLS key, which join tokens
     /// carry for workers to check it by; "" without one.
     pub pin: String,
+    /// Whether this server serves TLS itself, so that every link is
+    /// encrypted up to here.
+    pub tls: bool,
 }
 
 impl Default for Options {
@@ -85,6 +94,7 @@ impl Default for Options {
             allow_plain: false,
             idle: mimir_cluster::DEFAULT_IDLE,
             pin: String::new(),
+            tls: false,
         }
     }
 }
@@ -98,6 +108,9 @@ pub trait Around: Send + Sync {
     /// A model may be answered for elsewhere now: a copy of it loaded here
     /// is no use any more.
     fn forget(&self, _model_id: &str) {}
+    /// A model that this process answers with appeared or changed: it can
+    /// be loaded before its next question.
+    fn load(&self, _model: &tables::MlModel) {}
 }
 
 /// A server where nothing else is interested.
@@ -190,18 +203,18 @@ impl Shared {
 
 /// Lets one call at a time through, whichever core it runs on.
 #[derive(Default)]
-struct Turn {
+pub(crate) struct Turn {
     taken: AtomicBool,
     free: Bell,
 }
 
 /// Someone's turn, until it is dropped.
-struct Mine<'a>(&'a Turn);
+pub(crate) struct Mine<'a>(&'a Turn);
 
 impl Turn {
     /// Waits for a turn. Whoever has one gives it up when its call ends,
     /// and every wait in it is bounded.
-    async fn take(&self) -> Mine<'_> {
+    pub(crate) async fn take(&self) -> Mine<'_> {
         loop {
             let heard = self.free.rings();
             if !self.taken.swap(true, Ordering::AcqRel) {
@@ -312,10 +325,14 @@ fn address(peer: Option<SocketAddr>) -> String {
     SocketAddr::new(ip, peer.port()).to_string()
 }
 
-/// How a worker's link is protected. A link a trusted proxy passed on over
-/// plain HTTP is plain even when that proxy runs on this machine: the
-/// worker is wherever the proxy heard from.
-fn link_security(req: &Request<'_>, proxies: &Proxies) -> &'static str {
+/// How a worker's link is protected; `tls` says that this server serves
+/// TLS itself. A link a trusted proxy passed on over plain HTTP is plain
+/// even when that proxy runs on this machine: the worker is wherever the
+/// proxy heard from.
+fn link_security(req: &Request<'_>, proxies: &Proxies, tls: bool) -> &'static str {
+    if tls {
+        return "tls";
+    }
     if auth::https(req, proxies) {
         return "proxy";
     }

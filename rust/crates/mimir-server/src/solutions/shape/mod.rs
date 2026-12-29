@@ -31,6 +31,7 @@ mod route;
 mod similar;
 mod summary;
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests;
 mod timeline;
 mod wording;

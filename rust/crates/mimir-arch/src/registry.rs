@@ -148,6 +148,16 @@ impl Architecture {
 /// The kinds a table can teach a rival network for (Go's `Rival`).
 const RIVALS: [&str; 2] = ["table-either", "number-either"];
 
+/// The kinds whose models are whole Mimir Model files (Go's `File`).
+const FILES: [&str; 6] = [
+    "language-model",
+    "mim",
+    "photo-search",
+    "reranker",
+    "speech-to-text",
+    "text-embedding",
+];
+
 fn read(t: &Value) -> Architecture {
     let b = |k: &str| t[k].as_bool().unwrap_or(false);
     let s = |k: &str| t[k].as_str().unwrap_or("").to_owned();
@@ -183,7 +193,7 @@ fn read(t: &Value) -> Architecture {
         trainable: b("Trainable"),
         teach: b("Teach"),
         from_folders: b("FromFolders"),
-        file: b("File"),
+        file: FILES.contains(&name.as_str()),
         custom: false,
         items: n("Items"),
         number_target: b("NumberTarget"),
@@ -238,6 +248,7 @@ mod tests {
         let a = lookup("mnist-cnn").unwrap();
         assert!(a.fixed() && a.labels.len() == 10);
         assert!(lookup("table-either").unwrap().rival);
+        assert_eq!(all().iter().filter(|a| a.file).count(), FILES.len());
         assert!(lookup("nothing").is_none());
     }
 }

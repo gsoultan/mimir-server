@@ -16,6 +16,7 @@
 
 mod engine;
 mod model;
+mod pullers;
 mod rows;
 mod shelf;
 #[cfg(test)]
@@ -24,5 +25,6 @@ mod tests;
 
 pub use engine::{Engine, Fault, Options, Stopping, DEFAULT_CACHE_BYTES, DEFAULT_TIMEOUT};
 pub use model::Ready;
+pub use pullers::{pull, Unreadable};
 pub use rows::{problem, reason, unfit, Cells, RowAsker, MAX_TOP_K};
 pub use shelf::{custom, kind, Shelf, Shelved};

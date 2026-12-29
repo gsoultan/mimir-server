@@ -68,18 +68,21 @@ impl Host for Here {
             .side
             .ask(TELL, async move |desk| done::tell(&desk, &id).await);
         if let Err(e) = told {
-            self.log(Level::Warn, &job.id, &format!("telling it is over: {e}"));
+            self.log(
+                Level::Warn,
+                &job.id,
+                &format!("training: telling it is over: {e}"),
+            );
         }
     }
 
     fn log(&self, level: Level, job: &str, what: &str) {
-        let msg = format!("training: {what}");
         let of = [("job_id", job.into())];
         let fields = if job.is_empty() { &[] } else { &of[..] };
         match level {
-            Level::Info => log::info(&msg, fields),
-            Level::Warn => log::warn(&msg, fields),
-            Level::Error => log::error(&msg, fields),
+            Level::Info => log::info(what, fields),
+            Level::Warn => log::warn(what, fields),
+            Level::Error => log::error(what, fields),
         }
     }
 }

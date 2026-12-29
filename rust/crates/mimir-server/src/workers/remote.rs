@@ -20,7 +20,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::connections::check::Plan;
 use crate::connections::conns::REMOTE;
-use crate::connections::fetch::{Fetched, Preview};
+use crate::connections::fetch::{Preview, Sink};
 use crate::connections::source::{Failure, Table};
 
 thread_local! {
@@ -114,39 +114,32 @@ fn failure(e: &Error) -> Failure {
 /// `ErrBadQuery`.
 pub(super) const BAD: &str = "dbsource: bad query: ";
 
-/// Keeps the first rows, from the start again when a worker drops.
-struct First {
-    limit: usize,
-    kept: Fetched,
-}
+/// Hands the rows a worker reads to a query's own sink.
+struct Into<'a, S>(&'a mut S);
 
-impl Rows for First {
+impl<S: Sink> Rows for Into<'_, S> {
     fn begin(&mut self, columns: Vec<String>) -> Result<(), Error> {
-        self.kept.columns = columns;
-        self.kept.rows.clear();
+        self.0.begin(columns);
         Ok(())
     }
 
-    fn add(&mut self, row: &mut [String]) -> bool {
-        if self.kept.rows.len() < self.limit {
-            let row = row.iter_mut().map(std::mem::take).collect();
-            self.kept.rows.push(row);
-        }
-        self.kept.rows.len() < self.limit
+    fn room(&self) -> usize {
+        self.0.room()
+    }
+
+    async fn add(&mut self, rows: Vec<Vec<String>>) {
+        self.0.add(rows).await;
     }
 }
 
-/// The first `limit` rows of a query: Go's `remoteFetch`.
-pub async fn rows(dsn: &str, query: &str, limit: usize) -> Result<Fetched, Failure> {
+/// Runs a query through a worker and hands its rows to `out` as they come,
+/// from the start again when a worker drops: Go's `remoteEach`. Gives where
+/// the rows were found, as the worker says it.
+pub async fn each<S: Sink>(dsn: &str, query: &str, out: &mut S) -> Result<String, Failure> {
     let (pool, named) = (pool()?, Named::parse(dsn)?);
-    let mut first = First {
-        limit,
-        kept: Fetched::default(),
-    };
-    pool.rows(&named.source(), query, &mut first)
+    pool.rows(&named.source(), query, &mut Into(out))
         .await
-        .map_err(|e| failure(&e))?;
-    Ok(first.kept)
+        .map_err(|e| failure(&e))
 }
 
 /// Runs `op` through a worker and reads its answer: Go's `describe`.

@@ -207,6 +207,51 @@ fn rows_that_cannot_be_asked_say_why() {
 }
 
 #[test]
+fn details_of_rows_fill_a_column_each() {
+    let at = Folder::new("details");
+    let t = taught("pull-details", &at);
+    let asker = RowAsker::new("Details", Some(&t.model), &t.header, &[]).unwrap();
+    let mut added = vec!["predicted".to_owned()];
+    added.extend(t.model.spec.labels.iter().skip(1).cloned());
+    added.push("problem".to_owned());
+    assert_eq!(asker.added, added);
+    kinetio::try_block_on(async {
+        let engine = Engine::new(Options::here(""));
+        let puller = engine.puller(&t.model).await.unwrap();
+        // A row too short to hold the text says nothing.
+        let mut rows = t.rows.clone();
+        rows.push(Vec::new());
+        let got = asker.ask(&engine, &rows, &Cancel::new()).await;
+        let mut found = 0;
+        for (row, c) in rows.iter().zip(&got) {
+            let text = row.first().map_or("", String::as_str);
+            let want: Vec<String> = puller.pull(text).into_iter().map(|d| d.text).collect();
+            assert_eq!(c.cells[..want.len()], want[..]);
+            assert!(!c.bad && c.cells.len() == added.len());
+            found += want.iter().filter(|w| !w.is_empty()).count();
+        }
+        assert!(found > 0);
+        // Read once, until it changes or is let go.
+        let again = engine.puller(&t.model).await.unwrap();
+        assert!(std::sync::Arc::ptr_eq(&puller, &again));
+        engine.forget(&t.model.key);
+        std::fs::write(&t.model.file, b"no model").unwrap();
+        let why = "The model couldn't be read.";
+        assert_eq!(asker.check(&engine).await, Err(why.to_owned()));
+        let got = asker.ask(&engine, &rows, &Cancel::new()).await;
+        assert!(got.iter().all(|c| c.bad && c.cells.last().unwrap() == why));
+        // One stopped answers no more rows.
+        let stop = Cancel::new();
+        stop.cancel();
+        std::fs::remove_file(&t.model.file).unwrap();
+        engine.pullers().put(&t.model, puller);
+        let got = asker.ask(&engine, &rows, &stop).await;
+        assert!(got.iter().all(|c| c.cells.last().unwrap() == "stopped"));
+    })
+    .unwrap();
+}
+
+#[test]
 fn an_asker_finds_its_columns() {
     let at = Folder::new("columns");
     let t = taught("table-forest", &at);

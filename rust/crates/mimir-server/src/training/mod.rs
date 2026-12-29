@@ -18,16 +18,19 @@
 //! told of as a person asks for one ([`calls::Training::queue`]), or as they
 //! are ([`calls::Training::add`], [`calls::Training::add_after`]).
 
+pub mod advise;
 pub mod calls;
 pub mod checks;
 pub mod crew;
 pub mod datasets;
 pub mod done;
+pub mod estimate;
 pub mod host;
 pub mod jobs;
 pub mod models;
 pub mod rows;
 pub mod setting;
+pub mod settings;
 pub mod side;
 pub mod taught;
 pub mod wire;
@@ -73,6 +76,8 @@ pub struct Teacher(Arc<Inner>);
 struct Inner {
     options: Options,
     setting: Kept,
+    /// The quick tests of tables done lately.
+    tests: advise::Tests,
     /// The queue, once it was started.
     runner: OnceLock<Weak<Runner>>,
 }
@@ -86,6 +91,7 @@ impl Teacher {
                 ..Setting::default()
             }),
             options,
+            tests: advise::Tests::default(),
             runner: OnceLock::new(),
         }))
     }
@@ -93,6 +99,15 @@ impl Teacher {
     /// How this console trains.
     pub fn setting(&self) -> &Kept {
         &self.0.setting
+    }
+
+    fn tests(&self) -> &advise::Tests {
+        &self.0.tests
+    }
+
+    /// The memory runs here keep within.
+    pub fn memory(&self) -> &Guard {
+        &self.0.options.memory
     }
 
     /// Whether this process runs models itself.

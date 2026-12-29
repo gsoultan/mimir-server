@@ -5,6 +5,9 @@
 // at the root of this repository.
 
 mod go;
+mod nearby;
+mod people;
+mod shapes;
 
 use std::sync::Arc;
 
@@ -64,4 +67,31 @@ fn make(shape: &Shape, rows: Vec<Vec<String>>) -> Result<Made, String> {
         key: shaped.key,
         notes: shaped.notes.unwrap_or(Value::Null),
     })
+}
+
+/// A shape whose columns are all the list's own.
+fn shape(result: &Value, header: &[&str], lists: &Arc<Lists>) -> Result<Shape, String> {
+    Shape::new(
+        result,
+        &strings(header),
+        header.len(),
+        "",
+        Arc::clone(lists),
+    )
+}
+
+impl Made {
+    fn header(&self) -> String {
+        self.header.join("|")
+    }
+
+    fn column(&self, i: usize) -> Vec<&str> {
+        self.rows.iter().map(|r| r[i].as_str()).collect()
+    }
+
+    /// The warnings it notes.
+    fn warnings(&self) -> Vec<&str> {
+        let all = self.notes["warnings"].as_array().into_iter().flatten();
+        all.map(|w| w.as_str().unwrap()).collect()
+    }
 }
