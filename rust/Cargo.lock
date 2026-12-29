@@ -1032,6 +1032,7 @@ dependencies = [
  "mimir-data",
  "mimir-runtime",
  "mimir-store",
+ "mimir-training",
  "mimir-visits",
  "regex",
  "rustls",
@@ -1058,6 +1059,7 @@ version = "0.1.0"
 dependencies = [
  "ferrostat",
  "flate2",
+ "looma",
  "mimir-arch",
  "mimir-data",
  "serde",

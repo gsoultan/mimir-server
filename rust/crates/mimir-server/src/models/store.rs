@@ -80,13 +80,13 @@ pub fn version_path(data: &str, id: &str) -> PathBuf {
 }
 
 /// Go's `JobDir`: what a run keeps while it learns.
-fn job_dir(data: &str, id: &str) -> PathBuf {
+pub fn job_dir(data: &str, id: &str) -> PathBuf {
     Path::new(data).join("training").join(id)
 }
 
 /// Go's `linkOrCopy`: dst becomes src, by a hard link when it can, else a
 /// copy, and never shows half written.
-pub(crate) fn link_or_copy(src: &Path, dst: &Path) -> std::io::Result<()> {
+pub fn link_or_copy(src: &Path, dst: &Path) -> std::io::Result<()> {
     let dir = dst.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let mut b = [0u8; 8];
@@ -771,6 +771,36 @@ pub async fn example_file_of(
         .first_async(db)
         .await
         .map_err(db_err("example file of"))
+}
+
+/// The models that expect newer files, in every team. Go's
+/// `RenewingModels`.
+pub async fn renewing(db: &AsyncPgDb) -> Result<Vec<tables::MlModel>, Error> {
+    tables::MlModel::query()
+        .filter(tables::MlModel::RENEW_EVERY_SECONDS.gt(0))
+        .order_by(tables::MlModel::ID.asc())
+        .limit(10_000)
+        .all_async(db)
+        .await
+        .map_err(db_err("renewing models"))
+}
+
+/// Records that a model's file due at `due` is late; false when that was
+/// already, here or by another server, so each late file is told of once.
+/// Go's `ClaimRenewWarning`.
+pub async fn claim_renew_warning(
+    db: &AsyncPgDb,
+    model_id: &str,
+    due: DateTime<Utc>,
+) -> Result<bool, Error> {
+    let told = tables::MlModel::RENEW_WARNED_FOR;
+    let claimed = tables::MlModel::query()
+        .filter(tables::MlModel::ID.eq(model_id.to_owned()))
+        .filter(told.is_null().or(told.lt(Some(due))))
+        .update_async(db, vec![told.set(Some(due))])
+        .await
+        .map_err(db_err("claim renew warning"))?;
+    Ok(claimed > 0)
 }
 
 /// The names of a team's datasets by id, for the runs that learned from

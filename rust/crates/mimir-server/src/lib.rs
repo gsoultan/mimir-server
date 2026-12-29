@@ -56,6 +56,7 @@ pub mod tar;
 pub mod templates;
 pub mod tls;
 pub mod totp;
+pub mod training;
 pub mod ui;
 pub mod uploads;
 pub mod upstream;
