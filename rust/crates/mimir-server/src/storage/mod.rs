@@ -26,6 +26,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use kinetio::JoinSet;
+use mimir_os::cpus;
 use serde_json::Value;
 
 use crate::connections::conns::{resolve_storage, Storage};
@@ -261,7 +262,7 @@ impl Client {
                 .read("", &canonical_query(&mut query), MAX_PAGE)
                 .await?;
             let page = if page.len() > 64 << 10 {
-                kinetio::spawn_blocking(move || reply::page(&page)).await
+                cpus::aside(move || reply::page(&page)).await
             } else {
                 reply::page(&page)
             }?;
@@ -331,7 +332,7 @@ impl Client {
                 }
             }
             let bodies = self.download(&files, "tables", limit).await?;
-            kinetio::spawn_blocking(move || join_tables(&files, bodies)).await
+            cpus::aside(move || join_tables(&files, bodies)).await
         })
         .await
     }
@@ -348,7 +349,7 @@ impl Client {
             if files.single {
                 return Ok(bodies.pop().unwrap_or_default());
             }
-            Ok(kinetio::spawn_blocking(move || pack(&files, bodies)).await)
+            Ok(cpus::aside(move || pack(&files, bodies)).await)
         })
         .await
     }

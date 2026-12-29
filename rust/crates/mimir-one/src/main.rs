@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use kinetio_http::{Config, Shutdown};
 use mimir_one::{App, Pack, INFO_FILE, MAX_QUESTION};
+use mimir_os::cpus;
 use mimir_os::serve::Server;
 use mimir_os::stop::{self, Asked};
 
@@ -103,9 +104,9 @@ fn run(f: &Flags) -> Result<(), String> {
         .config(config)
         .with_shutdown(stop.clone());
     eprintln!("mimir-one: answering with {name} on {}", f.addr);
+    cpus::compute().map_err(|e| format!("can't start threads: {e}"))?;
     server
         .serve(|core| {
-            mimir_os::serve::roam();
             if core == 0 {
                 kinetio::spawn(stop_on_signal(stop.clone()));
             }

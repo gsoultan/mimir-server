@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use kakarot::{Code, Ctx, Error, Messages, Result};
 use mimir_api::mimir::v1 as pb;
+use mimir_os::cpus;
 use mimir_runtime::stream::{pipe, Pen};
 use mimir_runtime::{
     open_weights, Cache, Cancel, Generation, Helper, JsonShape, LanguageFiles, Message, Sampling,
@@ -297,7 +298,7 @@ impl Asks {
         let stop = Stopping(Cancel::new());
         let (pen, mut reader) = pipe(&stop.0);
         let (cache, cancel) = (self.engine().cache().clone(), stop.0.clone());
-        let work = kinetio::spawn_blocking(move || {
+        let work = cpus::aside(move || {
             let _place = place;
             job.run(&cache, &cancel, Some(pen))
         });

@@ -18,6 +18,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use kinetio_http::stream::ResponseWriter;
 use kinetio_http::{HeaderList, Request, StatusCode};
+use mimir_os::cpus;
 
 use super::pgtools::{self, Error};
 use crate::auth::{Guard, SETTINGS_MANAGE};
@@ -61,8 +62,7 @@ impl Download {
         }
         let gone = Gone(Arc::default());
         let (url, stopped) = (self.database_url.clone(), gone.0.clone());
-        let made =
-            kinetio::spawn_blocking(move || dump(&url, || stopped.load(Ordering::Relaxed))).await;
+        let made = cpus::aside(move || dump(&url, || stopped.load(Ordering::Relaxed))).await;
         match made {
             Ok((file, size)) => send(req, response, file, size).await,
             Err(Error::Missing(_)) => {
@@ -122,7 +122,7 @@ async fn send(req: &Request<'_>, mut response: ResponseWriter, file: File, size:
     response.send_head(StatusCode::OK, headers);
     let (mut file, mut chunk) = (file, Vec::new());
     loop {
-        let read = kinetio::spawn_blocking(move || {
+        let read = cpus::aside(move || {
             let read = (&mut file).take(CHUNK as u64).read_to_end(&mut chunk);
             read.map(|n| (file, chunk, n))
         });

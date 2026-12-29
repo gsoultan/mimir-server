@@ -12,6 +12,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use base64::Engine;
+use mimir_os::cpus;
 
 use crate::auth::hash_token;
 
@@ -58,7 +59,7 @@ static SLOTS_INIT: std::sync::Once = std::sync::Once::new();
 
 fn with_slot<T>(f: impl FnOnce() -> T) -> T {
     SLOTS_INIT.call_once(|| {
-        let n = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let n = cpus::count();
         *SLOTS.free.lock().unwrap_or_else(PoisonError::into_inner) = n;
     });
     {
@@ -99,11 +100,10 @@ pub async fn hash(password: String) -> Result<String, PasswordError> {
     }
     let mut salt = [0u8; SALT_LEN];
     getrandom::fill(&mut salt).map_err(|_| PasswordError::Failed)?;
-    let key = kinetio::spawn_blocking(move || {
-        id_key(password.as_bytes(), &salt, MEMORY, TIME, THREADS, KEY_LEN)
-    })
-    .await
-    .ok_or(PasswordError::Failed)?;
+    let key =
+        cpus::aside(move || id_key(password.as_bytes(), &salt, MEMORY, TIME, THREADS, KEY_LEN))
+            .await
+            .ok_or(PasswordError::Failed)?;
     Ok(format!(
         "$argon2id$v=19$m={MEMORY},t={TIME},p={THREADS}${}${}",
         STANDARD_NO_PAD.encode(salt),
@@ -116,7 +116,7 @@ pub async fn check(encoded: String, password: String) -> bool {
     if password.len() > MAX_PASSWORD {
         return false; // never stored, so never matches; and not worth hashing
     }
-    kinetio::spawn_blocking(move || check_now(&encoded, &password)).await
+    cpus::aside(move || check_now(&encoded, &password)).await
 }
 
 fn check_now(encoded: &str, password: &str) -> bool {

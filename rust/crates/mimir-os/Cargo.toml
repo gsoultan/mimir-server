@@ -14,6 +14,8 @@ tls = ["kinetio-http/tls"]
 [dependencies]
 kinetio.workspace = true
 kinetio-http.workspace = true
+# The pool ferrostat computes on, whose threads are not to stay on one CPU.
+looma = "0.4"
 
 # What the standard library cannot do: free disk space, the machine's name,
 # asking another program to stop, and which CPUs a thread may run on.

@@ -16,7 +16,7 @@
 //!
 //! The crate knows no async runtime. Its types are `Send` and `Sync` and its
 //! calls block, so a server makes them on threads that may block, such as
-//! those of `kinetio::spawn_blocking`. Only [`Cache::ask`] doesn't block:
+//! those of `mimir_os::cpus::aside`. Only [`Cache::ask`] doesn't block:
 //! it hands a question to the crate's own threads and returns a future. A
 //! [`Cancel`] stops a call whose asker has gone, and [`stream::pipe`]
 //! carries an answer from the thread that writes it to a task that sends it

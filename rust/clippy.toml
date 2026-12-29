@@ -1,0 +1,6 @@
+# What says one, or stays on one CPU, when a core does it (see
+# mimir-os/src/cpus.rs).
+disallowed-methods = [
+    { path = "std::thread::available_parallelism", replacement = "mimir_os::cpus::count" },
+    { path = "kinetio::spawn_blocking", replacement = "mimir_os::cpus::aside" },
+]

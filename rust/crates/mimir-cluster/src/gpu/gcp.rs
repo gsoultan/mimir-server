@@ -18,6 +18,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use kinetio_http::client::Client;
 use kinetio_http::Method;
+use mimir_os::cpus;
 use serde_json::{json, Value};
 
 use super::config::Config;
@@ -206,10 +207,8 @@ impl Gcp {
         if let Some(value) = kept {
             return Ok((value, account));
         }
-        let (assertion, account) = kinetio::spawn_blocking(move || {
-            account.assertion(SystemTime::now()).map(|a| (a, account))
-        })
-        .await?;
+        let (assertion, account) =
+            cpus::aside(move || account.assertion(SystemTime::now()).map(|a| (a, account))).await?;
         let url = self.sign_in.as_ref().unwrap_or(&account.sign_in);
         let body = form([
             ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"),

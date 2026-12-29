@@ -68,7 +68,7 @@ pub enum Part {
 
 /// Runs parts for a while, on as many threads as the machine has cores.
 pub fn start(parts: Vec<Part>, during: Duration) -> Vec<JoinHandle<()>> {
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let threads = mimir_os::cpus::count();
     (0..threads.min(parts.len()))
         .map(|t| {
             let mine: Vec<Part> = parts.iter().skip(t).step_by(threads).cloned().collect();

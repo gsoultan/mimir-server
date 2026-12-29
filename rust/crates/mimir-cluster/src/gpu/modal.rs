@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use kinetio::time::sleep;
 use kinetio_http::grpc::Code;
+use mimir_os::cpus;
 
 use super::aws_auth::env;
 use super::config::Config;
@@ -373,7 +374,7 @@ impl Modal {
         if let Some((true, account)) = kept {
             return Ok(account);
         }
-        let mut profile = kinetio::spawn_blocking(Profile::load).await?;
+        let mut profile = cpus::aside(Profile::load).await?;
         for (field, given) in [
             (&mut profile.token_id, &of.0),
             (&mut profile.token_secret, &of.1),

@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 mimir-arch.workspace = true
 mimir-data.workspace = true
+mimir-os.workspace = true
 ferrostat.workspace = true
 mim.workspace = true
 # The pool ferrostat computes on, to share it between answers.

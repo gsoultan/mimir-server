@@ -586,6 +586,8 @@ fn odd_local(c: &Cells, w: &dyn Watch) -> Result<Learned> {
         density: Vec::new(),
     };
     let mut near: Vec<Vec<(f64, usize)>> = vec![Vec::new(); n];
+    // No core teaches one, so this says how many CPUs there are.
+    #[allow(clippy::disallowed_methods)]
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let each = n.div_ceil(threads).max(1);
     let model = &m;

@@ -36,6 +36,7 @@ use kinetio::future::{select, Either};
 use kinetio::time::{sleep, timeout};
 use kinetio_http::tls::ClientConfig;
 use mimir_api::mimir::v1 as pb;
+use mimir_os::cpus;
 
 pub use key::{default_key_file, split_token, Key, KEY_ENV};
 pub use read::RowsOut;
@@ -290,10 +291,6 @@ struct Machine {
     last_active: Cell<Instant>,
 }
 
-fn cpus() -> usize {
-    std::thread::available_parallelism().map_or(1, usize::from)
-}
-
 /// The host of an http(s) address.
 fn host_of(address: &str) -> &str {
     let rest = address.split_once("://").map_or(address, |(_, r)| r);
@@ -439,13 +436,17 @@ fn hello(crew: &Crew, tasks: Tasks, capacity: usize, gpus: i32) -> pb::Hello {
     in_groups.sort_unstable();
     let count = |n: usize| i32::try_from(n).unwrap_or(i32::MAX);
     pb::Hello {
-        cpus: count(cpus()),
+        cpus: count(cpus::count()),
         memory_bytes: stats::machine_memory(),
         trains,
         training_only: tasks == Tasks::Train,
         architectures,
         group_architectures: in_groups,
-        capacity: count(if capacity == 0 { cpus() } else { capacity }),
+        capacity: count(if capacity == 0 {
+            cpus::count()
+        } else {
+            capacity
+        }),
         gpus,
         reads_data: crew.reads.is_some(),
         ..pb::Hello::default()

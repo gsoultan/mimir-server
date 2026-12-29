@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use kakarot::{Code, Error};
 use mimir_arch::Architecture;
+use mimir_os::cpus;
 use mimir_runtime::Cancel;
 use mimir_store as tables;
 use mimir_visits::plan::{
@@ -188,12 +189,11 @@ struct Threads {
 
 impl Threads {
     fn start(days: &Arc<Days>) -> Threads {
-        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
         let (stop, done) = (Arc::new(AtomicBool::new(false)), Arc::default());
-        let made = (0..cores.min(THREADS).min(days.len()))
+        let made = (0..cpus::count().min(THREADS).min(days.len()))
             .map(|_| {
                 let (days, stop, done) = (days.clone(), stop.clone(), Arc::clone(&done));
-                kinetio::spawn_blocking(move || work(&days, &stop, &done))
+                cpus::aside(move || work(&days, &stop, &done))
             })
             .collect();
         Threads { stop, done, made }

@@ -19,6 +19,7 @@ use base64::prelude::{Engine, BASE64_STANDARD};
 use kinetio_http::routing::{get, post};
 use kinetio_http::{Request, Response, Router, StatusCode};
 use mimir_device::{Answer, Loaded, Model, Question};
+use mimir_os::cpus;
 use serde_json::{json, Value};
 
 /// What a pack says of its model, as JSON.
@@ -199,7 +200,7 @@ impl App {
             || !q.sound.is_empty();
         let answer = if long {
             let app = self.clone();
-            kinetio::spawn_blocking(move || app.ask(&q)).await
+            cpus::aside(move || app.ask(&q)).await
         } else {
             self.ask(&q)
         };

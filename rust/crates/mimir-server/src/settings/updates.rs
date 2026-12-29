@@ -15,6 +15,7 @@ use kakarot::grpcx;
 use kakarot::{Code, Ctx, Error, Result};
 use kinetio_http::Shutdown;
 use mimir_api::mimir::v1 as pb;
+use mimir_os::cpus;
 
 use super::service::{caller, endpoint, Settings};
 use super::store;
@@ -340,8 +341,7 @@ impl Settings {
     /// minute; until then, one that keeps failing to start is set aside.
     pub async fn confirm_update(&self, data: String) {
         kinetio::time::sleep(CONFIRM).await;
-        let confirmed =
-            kinetio::spawn_blocking(move || launch::confirm(&data, crate::VERSION)).await;
+        let confirmed = cpus::aside(move || launch::confirm(&data, crate::VERSION)).await;
         match confirmed {
             Ok(None) => {}
             Ok(Some(from)) => {

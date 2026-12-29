@@ -45,6 +45,7 @@ use std::sync::Arc;
 
 use kakarot::grpcx::{self, Named};
 use kakarot::{Ctx, Endpoint, Result, ServerStream};
+use mimir_os::cpus;
 use mimir_runtime::{Cache, Cancel};
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
@@ -194,7 +195,7 @@ impl Asks {
         let place = self.together.places.take().await;
         let stop = Stopping(Cancel::new());
         let (cache, cancel) = (self.engine().cache().clone(), stop.0.clone());
-        kinetio::spawn_blocking(move || {
+        cpus::aside(move || {
             let _place = place;
             work(&cache, &cancel)
         })

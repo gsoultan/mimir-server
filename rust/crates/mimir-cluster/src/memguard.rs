@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use mimir_os::cpus;
+
 use crate::event::{Bell, Stop};
 
 /// The shares of the budget from which memory counts as short and as
@@ -145,7 +147,7 @@ impl Guard {
     pub async fn run(&self, stop: &Stop) {
         let Some(watched) = &self.0 else { return };
         while stop.asked().is_none() {
-            if let Some(used) = kinetio::spawn_blocking(in_use).await {
+            if let Some(used) = cpus::aside(in_use).await {
                 watched.measured(used);
             }
             let _ = kinetio::time::timeout(EVERY, stop.wait()).await;

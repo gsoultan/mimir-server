@@ -86,7 +86,7 @@ pub type Gate = Arc<dyn Fn() -> Result<()> + Send + Sync>;
 /// batches run it goes once the last of them is done.
 ///
 /// Every call here blocks: make it on a thread that may, such as one of
-/// `kinetio::spawn_blocking`. Only [`Cache::ask`] doesn't.
+/// `mimir_os::cpus::aside`. Only [`Cache::ask`] doesn't.
 #[derive(Clone, Default)]
 pub struct Cache(Arc<Inner>);
 

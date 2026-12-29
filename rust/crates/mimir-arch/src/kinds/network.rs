@@ -552,6 +552,8 @@ struct Copies {
 impl Network {
     /// Opens the network that lay lays out with the weights t holds.
     pub fn open(lay: Box<Lay>, t: &Tensors) -> Result<Network> {
+        // No core opens one, so this says how many CPUs there are.
+        #[allow(clippy::disallowed_methods)]
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
         let mut n = Network {
             lay,

@@ -30,6 +30,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use kinetio_http_tls::ClientConfig;
+use mimir_os::cpus;
 
 use crate::config::plain;
 use crate::log;
@@ -367,7 +368,7 @@ impl Updater {
         } else {
             unpack::unpack
         };
-        kinetio::spawn_blocking(move || {
+        cpus::aside(move || {
             let kept = keep(&dir, file, unpack, manifest);
             drop(archive);
             kept

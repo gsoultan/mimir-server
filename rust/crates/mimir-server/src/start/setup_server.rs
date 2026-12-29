@@ -26,6 +26,7 @@ use kakarot::{Code, Ctx, Endpoint, Error, Result};
 use kinetio_http::grpc::Routes;
 use kinetio_http::{Request, Shutdown};
 use mimir_api::mimir::v1 as pb;
+use mimir_os::cpus;
 use mimir_os::serve::Server;
 
 use super::database;
@@ -297,7 +298,7 @@ fn guard(s: &Shared, ctx: &Ctx, token: &str) -> Result<()> {
 /// What a check of `url` finds, within [`CHECK_TIMEOUT`].
 async fn check(url: String) -> std::result::Result<database::Found, String> {
     let raw = url.clone();
-    let checked = kinetio::spawn_blocking(move || database::check(&raw));
+    let checked = cpus::aside(move || database::check(&raw));
     match kinetio::time::timeout(CHECK_TIMEOUT, checked).await {
         Ok(found) => found.map_err(|e| scrub(&e, &url)),
         Err(_) => Err(format!(
@@ -340,7 +341,7 @@ async fn run_setup(s: Arc<Shared>, ctx: Ctx, req: pb::SetupRequest) -> Result<pb
             password_hash,
         });
     }
-    kinetio::spawn_blocking(move || finish(&s, &plan)).await
+    cpus::aside(move || finish(&s, &plan)).await
 }
 
 /// The plan a request asks for, checked, but for the owner.

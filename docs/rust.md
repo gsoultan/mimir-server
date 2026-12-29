@@ -25,8 +25,11 @@ Rust.
 A connection belongs to the core that opened it, so each core keeps its own
 database pool, and handlers and their state need not be `Send`. Work that takes
 long (reading a large table, asking a large model, training) runs on helper
-threads (`files::work`, `kinetio::spawn_blocking`), so a core always has time for
-the next call.
+threads (`files::work`, `mimir_os::cpus::aside`), so a core always has time for
+the next call. Each core stays on a CPU of its own, which is much of why it
+answers fast, and on Linux a thread that a core starts would stay there with it.
+`aside` lets its threads run on every CPU; one you start yourself calls
+`cpus::roam` first.
 
 | Crate | What it holds |
 | --- | --- |

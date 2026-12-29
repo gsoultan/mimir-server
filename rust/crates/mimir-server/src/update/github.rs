@@ -13,6 +13,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use kinetio_http::client::Proxies;
 use kinetio_http_tls::ClientConfig;
+use mimir_os::cpus;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -274,7 +275,7 @@ impl Saved {
             mut hash,
             len,
         } = self;
-        kinetio::spawn_blocking(move || {
+        cpus::aside(move || {
             file.write_all(&piece).map_err(unsaved)?;
             hash.update(&piece);
             Ok(Saved {

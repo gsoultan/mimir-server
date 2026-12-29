@@ -21,6 +21,7 @@ use mimir_api::mimir::v1 as pb;
 use mimir_arch::Architecture;
 use mimir_cluster::gpu::{self, MAX_MACHINES};
 use mimir_cluster::Status;
+use mimir_os::cpus;
 use mimir_store as tables;
 use mimir_training::group::{share_from, speedup_at, split_share, splittable};
 use mimir_training::memory::{need_memory, rows_for, BUDGET_SHARE};
@@ -442,9 +443,8 @@ impl Training {
     /// This server and each connected worker, by the names paces use.
     /// `names` has the workers' names, by id.
     fn machines(&self, names: &HashMap<&str, &str>) -> BTreeMap<String, Machine> {
-        let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
         let here = Machine {
-            cpus: i32::try_from(cpus).unwrap_or(i32::MAX),
+            cpus: i32::try_from(cpus::count()).unwrap_or(i32::MAX),
             memory: self.memory_here(),
             chip: chip_here().to_owned(),
         };

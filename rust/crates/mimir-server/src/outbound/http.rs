@@ -22,6 +22,7 @@ use kinetio_http::client::{Proxies, Proxy};
 use kinetio_http::codec::h1::{parse_response_head, ChunkDecoder, ResponseFraming, ResponseHead};
 use kinetio_http::compress::InflateError;
 use kinetio_http_tls::ClientConfig;
+use mimir_os::cpus;
 
 use super::stream::Stream;
 use super::{dial, trusted, Error, Reach};
@@ -670,7 +671,7 @@ async fn unzip(answer: &mut Response, max: usize) -> Result<(), Error> {
     }
     let body = std::mem::take(&mut answer.body);
     let (open, opened) = if body.len() > OPEN_HERE {
-        kinetio::spawn_blocking(move || gunzip(&body, max)).await
+        cpus::aside(move || gunzip(&body, max)).await
     } else {
         gunzip(&body, max)
     };

@@ -10,6 +10,8 @@
 
 mod process;
 
+use std::time::{Duration, Instant};
+
 use process::http::{console, Client};
 use process::{base, port, Folder, Fresh};
 
@@ -35,6 +37,47 @@ fn https_with_its_own_certificate() {
     assert!(log.contains(r#""tls":true"#), "{log}");
     server.terminate();
     assert!(server.end().0.success());
+}
+
+/// A core stays on its CPU to answer fast, and a thread starts out where
+/// the one that started it is: unless told otherwise, all that a core
+/// starts would run on that one CPU.
+#[test]
+#[cfg(target_os = "linux")]
+fn only_the_cores_stay_on_one_cpu() {
+    let Some(base) = base() else { return };
+    let (db, data) = (Fresh::new(&base, "cpus"), Folder::new("cpus"));
+    let at = port();
+    let server = console(&db, &data, at, &[]);
+    // Checks a password on a helper thread.
+    Client::plain(at).sign_in();
+    let threads = server.threads();
+    let named = |what| {
+        threads
+            .iter()
+            .filter(move |(name, _)| name.starts_with(what))
+    };
+    let cpus = mimir_os::cpus::count();
+    assert_eq!(named("kinetio-core-").count(), cpus, "{threads:?}");
+    assert_eq!(named("looma-").count(), cpus - 1, "{threads:?}");
+    assert_ne!(named("kinetio-blockin").count(), 0, "{threads:?}");
+    assert!(
+        named("kinetio-core-").all(|(_, on)| on.parse::<u32>().is_ok()),
+        "{threads:?}"
+    );
+    // A thread that has only just started is about to let go.
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut others = server.threads();
+        others.retain(|(name, _)| !name.starts_with("kinetio-core-"));
+        let all = others.first().map(|(_, on)| on.clone());
+        others.retain(|(_, on)| Some(on) != all.as_ref());
+        if others.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < until, "{others:?} and not on {all:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]

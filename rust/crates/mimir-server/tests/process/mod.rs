@@ -169,6 +169,24 @@ impl Program {
         }
     }
 
+    /// The name of each of its threads, and the CPUs it may run on.
+    #[cfg(target_os = "linux")]
+    pub fn threads(&self) -> Vec<(String, String)> {
+        let tasks = format!("/proc/{}/task", self.child.id());
+        std::fs::read_dir(tasks)
+            .unwrap()
+            .filter_map(|task| {
+                // One may end meanwhile.
+                let status = std::fs::read_to_string(task.unwrap().path().join("status")).ok()?;
+                let of = |what: &str| {
+                    let line = status.lines().find_map(|l| l.strip_prefix(what));
+                    line.unwrap_or_default().trim().to_owned()
+                };
+                Some((of("Name:"), of("Cpus_allowed_list:")))
+            })
+            .collect()
+    }
+
     pub fn terminate(&self) {
         let pid = self.child.id().to_string();
         assert!(Command::new("kill")

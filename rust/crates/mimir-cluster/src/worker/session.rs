@@ -23,6 +23,7 @@ use kinetio::sync::{Notify, Semaphore, SemaphorePermit};
 use kinetio::time::{sleep, timeout};
 use kinetio_http::grpc::{Code, Status};
 use mimir_api::mimir::v1 as pb;
+use mimir_os::cpus;
 use pb::link_request::Body as Say;
 use pb::link_response::Body as Order;
 
@@ -156,7 +157,7 @@ async fn greet(
 
 /// Measures the machine off the core: a disk may be slow to answer.
 async fn read_stats(mut sampler: Sampler) -> (Sampler, pb::Stats) {
-    kinetio::spawn_blocking(move || {
+    cpus::aside(move || {
         let stats = sampler.read();
         (sampler, stats)
     })
@@ -394,7 +395,7 @@ impl Link {
             return;
         };
         if !gone.is_empty() {
-            drop(kinetio::spawn_blocking(move || {
+            drop(cpus::aside(move || {
                 for model in gone {
                     answers.unload(&model);
                 }

@@ -13,8 +13,10 @@
 //! - [`programs`]: finding other programs, how they ended, and starting one
 //!   in this one's place.
 //! - [`serve`]: answering on every core, where the system can.
+//! - [`cpus`]: work that leaves the cores free, on any CPU.
 //! - [`machine`]: its name, its addresses and its disk.
 
+pub mod cpus;
 pub mod files;
 pub mod machine;
 pub mod programs;

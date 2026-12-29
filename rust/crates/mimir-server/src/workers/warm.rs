@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use kinetio::time::timeout;
 use mimir_cluster::Handout;
+use mimir_os::cpus;
 use mimir_store as tables;
 use stormbreaker::driver::postgres::AsyncPgDb;
 
@@ -90,7 +91,7 @@ impl Workers {
         };
         let path = models::weights_path(&self.data, &m.id);
         let weights = async || {
-            let read = kinetio::spawn_blocking(move || std::fs::read(path)).await;
+            let read = cpus::aside(move || std::fs::read(path)).await;
             read.map_err(|e| e.to_string())
         };
         let (took, failed) = self.pool().warm(&handout, deadline, weights).await;

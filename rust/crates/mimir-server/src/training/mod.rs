@@ -37,9 +37,10 @@ pub mod wire;
 
 use std::io;
 use std::sync::{Arc, OnceLock, Weak};
-use std::thread::{available_parallelism, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use mimir_os::cpus;
 use mimir_training::runner::DEFAULT_STOP_AFTER;
 use mimir_training::{Places, Runner};
 
@@ -239,7 +240,7 @@ impl Teacher {
 /// How many threads a run here computes on: one fewer than the CPUs, so
 /// the server goes on answering while it teaches.
 fn threads() -> usize {
-    available_parallelism().map_or(1, |n| n.get().saturating_sub(1).max(1))
+    cpus::count().saturating_sub(1).max(1)
 }
 
 /// The queue at work, stopped when this is dropped.

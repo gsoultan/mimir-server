@@ -12,6 +12,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use mimir_os::cpus;
 use mimir_runtime::Cache;
 
 use crate::alerts::Notifier;
@@ -52,7 +53,10 @@ pub fn watch(memory: &Guard, cache: &Cache) -> Kick {
         let cache = cache.clone();
         let _ = std::thread::Builder::new()
             .name("shed".to_owned())
-            .spawn(move || shed(&cache, level));
+            .spawn(move || {
+                cpus::roam();
+                shed(&cache, level);
+            });
     });
     critical
 }

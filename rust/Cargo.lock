@@ -1055,6 +1055,7 @@ dependencies = [
  "iana-time-zone",
  "kinetio",
  "kinetio-http",
+ "looma",
  "rustix",
 ]
 
@@ -1069,6 +1070,7 @@ dependencies = [
  "mim",
  "mimir-arch",
  "mimir-data",
+ "mimir-os",
  "serde",
  "serde_json",
 ]

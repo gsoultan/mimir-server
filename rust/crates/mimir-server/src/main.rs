@@ -12,6 +12,7 @@ use std::process::ExitCode;
 
 use kinetio_http::grpc::Health;
 use kinetio_http::Shutdown;
+use mimir_os::cpus;
 use mimir_server::alerts::Notifier;
 use mimir_server::app::{self, Core, Shared};
 use mimir_server::background::start::{Loops, FINISH};
@@ -87,11 +88,11 @@ fn serve(cfg: config::Config) -> Result<bool, String> {
     let stop = Shutdown::new();
     let mut shared = Shared::of(&ready);
     shared.upkeep = Some(Upkeep::of(&ready, stop.clone()));
+    cpus::compute().map_err(|e| format!("threads: {e}"))?;
     let loops = Loops::start(&shared).map_err(|e| format!("background work: {e}"))?;
     let memory = ready.memory.clone();
     let critical = shedding::watch(&memory, shared.engine.cache());
     let result = server.with_shutdown(stop.clone()).serve(|core| {
-        mimir_os::serve::roam();
         if core == 0 {
             let (ending, machines) = (stop.clone(), shared.machines.clone());
             kinetio::spawn(async move {

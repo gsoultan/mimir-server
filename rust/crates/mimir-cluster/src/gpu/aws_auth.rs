@@ -23,6 +23,7 @@ use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
 use kinetio_http::client::{Client, ClientResponse};
 use kinetio_http::Method;
+use mimir_os::cpus;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -233,7 +234,7 @@ fn profile_files() -> Vec<PathBuf> {
 
 /// Reads a small file off the core.
 async fn read(path: String) -> Result<String, String> {
-    kinetio::spawn_blocking(move || {
+    cpus::aside(move || {
         std::fs::read_to_string(&path)
             .map(|s| s.trim().to_owned())
             .map_err(|e| format!("{path}: {e}"))
@@ -282,7 +283,7 @@ impl Finder {
             }
         }
         let profile = named.clone().unwrap_or_else(|| "default".to_owned());
-        let keys = kinetio::spawn_blocking(move || profile_keys(&profile_files(), &profile)).await;
+        let keys = cpus::aside(move || profile_keys(&profile_files(), &profile)).await;
         if let Some(keys) = keys {
             return Ok(keys);
         }

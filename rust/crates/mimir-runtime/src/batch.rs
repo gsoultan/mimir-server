@@ -26,9 +26,11 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
+
+use mimir_os::cpus;
 
 use crate::cancel::{lock, Cancel, Hook, Watched};
 use crate::error::{Error, Result};
@@ -413,7 +415,7 @@ impl Batcher {
         });
         let run = if here {
             Run::Here
-        } else if q.running < *MOST {
+        } else if q.running < cpus::count() {
             q.running += 1;
             Run::Runner
         } else {
@@ -440,7 +442,7 @@ impl Batcher {
             // these questions yet.
             q.waiting.iter_mut().for_each(|one| one.here = false);
             q.for_runners = q.waiting.len();
-            let start = q.running < *MOST;
+            let start = q.running < cpus::count();
             q.running += usize::from(start);
             drop(q);
             if start {
@@ -618,13 +620,8 @@ fn give(slot: &Slot, a: Result<Vec<f32>>) {
     }
 }
 
-/// The most threads that run batches: one per processor. It is found once,
-/// because Linux answers it from files, which costs more than a small
-/// model's answer.
-static MOST: LazyLock<usize> =
-    LazyLock::new(|| std::thread::available_parallelism().map_or(1, usize::from));
-
-/// The threads that run batches, started as they are needed.
+/// The threads that run batches, started as they are needed: at most one
+/// for each CPU.
 #[derive(Default)]
 struct Runners(Arc<Watched<Work>>);
 
@@ -639,18 +636,22 @@ struct Work {
 impl Runners {
     /// Has a thread give b a turn.
     fn add(&self, b: Arc<Batcher>) {
-        let most = *MOST;
         let mut w = self.0.lock();
         w.models.push_back(b);
-        if w.models.len() <= w.idle || w.threads >= most {
+        if w.models.len() <= w.idle || w.threads >= cpus::count() {
             drop(w);
             return self.0.ring_one();
         }
         w.threads += 1;
         drop(w);
         let work = Arc::clone(&self.0);
-        let thread = std::thread::Builder::new().name("mimir-runner".into());
-        if thread.spawn(move || runner(&work)).is_err() {
+        let started = std::thread::Builder::new()
+            .name("mimir-runner".into())
+            .spawn(move || {
+                cpus::roam();
+                runner(&work);
+            });
+        if started.is_err() {
             // No more threads to be had: this one does the work.
             runner(&self.0);
         }

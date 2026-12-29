@@ -12,6 +12,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
 use mimir_api::mimir::v1 as pb;
+use mimir_os::cpus;
 use pb::link_request::Body as Say;
 use sha2::{Digest, Sha256};
 
@@ -28,7 +29,7 @@ pub(super) async fn aside<T: Send + 'static>(
     what: String,
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    let ran = kinetio::spawn_blocking(move || catch_unwind(AssertUnwindSafe(work))).await;
+    let ran = cpus::aside(move || catch_unwind(AssertUnwindSafe(work))).await;
     ran.unwrap_or_else(|panic| {
         let panic = said(panic.as_ref());
         log::error(
