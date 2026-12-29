@@ -45,6 +45,7 @@ pub mod templates;
 pub mod tls;
 pub mod totp;
 pub mod ui;
+pub mod update;
 pub mod uploads;
 pub mod upstream;
 pub mod visits;

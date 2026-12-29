@@ -11,11 +11,13 @@
 //! Go server keeps in its memory (the training setting, the limits'
 //! meter, the notifier, the updater) stays with it; see docs/rust-port.md.
 
+pub mod about;
 pub mod daysoff;
 pub mod gojson;
 pub mod service;
 pub mod signin;
 pub mod store;
+pub mod updates;
 
 use serde_json::Value;
 

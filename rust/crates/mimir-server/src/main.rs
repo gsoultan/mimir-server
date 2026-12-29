@@ -24,27 +24,32 @@ use mimir_server::models::{self, Models};
 use mimir_server::pages::Pages;
 use mimir_server::scorings::{self, service::Scorings};
 use mimir_server::seen::Changes;
-use mimir_server::settings::{self, service::Settings};
+use mimir_server::settings::{self, about, service::Settings, updates::Upkeep};
 use mimir_server::solutions::{self, service::Solutions};
 use mimir_server::sso::redirects::Redirects;
 use mimir_server::start::boot::{self, Ready};
 use mimir_server::start::ops;
 use mimir_server::templates::{self, service::Templates};
+use mimir_server::update::{launch, Updater};
 use mimir_server::visits::{self, service::Visits};
 use mimir_server::webhooks::service::Webhooks;
 use mimir_server::{
     config, config::PROGRAM, db, front, health, limits, log, stop, ui, uploads, upstream, webhooks,
+    VERSION,
 };
 
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use kinetio_http::grpc::{Health, Routes};
 use kinetio_http::Shutdown;
 
 fn main() -> ExitCode {
+    about::started();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    launch::switch(&args);
     if let Some(done) = ops::run(&args) {
         return done;
     }
@@ -54,12 +59,13 @@ fn main() -> ExitCode {
         eprintln!("{PROGRAM}: signals: {err}");
         return ExitCode::FAILURE;
     }
-    let cfg = match config::Config::from_env_and_args(args) {
+    let cfg = match config::Config::from_env_and_args(args.iter().cloned()) {
         Ok(cfg) => cfg,
         Err(err) => return ExitCode::from(err.report()),
     };
     match serve(cfg) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::SUCCESS,
+        Ok(true) => launch::restart(&args),
         Err(err) => {
             eprintln!("{PROGRAM}: {err}");
             ExitCode::FAILURE
@@ -67,8 +73,9 @@ fn main() -> ExitCode {
     }
 }
 
-/// Gets ready and serves until told to stop.
-fn serve(cfg: config::Config) -> Result<(), String> {
+/// Gets ready and serves until told to stop. True when that was to start
+/// again on a new version.
+fn serve(cfg: config::Config) -> Result<bool, String> {
     match &cfg.upstream {
         Some(url) => log::info(
             "passing calls not served here to the Go server",
@@ -77,10 +84,10 @@ fn serve(cfg: config::Config) -> Result<(), String> {
         None => log::info("no --upstream: calls not served here answer 404", &[]),
     }
     let Some(mut ready) = boot::console(cfg)? else {
-        return Ok(()); // stopped before setup finished
+        return Ok(false); // stopped before setup finished
     };
     let Some(server) = ready.listen()? else {
-        return Ok(());
+        return Ok(false);
     };
     let Ready {
         cfg,
@@ -88,6 +95,7 @@ fn serve(cfg: config::Config) -> Result<(), String> {
         secrets,
         opening,
         memory,
+        auto_updates,
         ..
     } = ready;
 
@@ -107,6 +115,17 @@ fn serve(cfg: config::Config) -> Result<(), String> {
     // What the cores remember of their callers is shared by all of them.
     let changes = Arc::new(Changes::default());
     let stop = Shutdown::new();
+    // An update, once ready, stops the server the way a signal does.
+    let restart = Arc::new(AtomicBool::new(false));
+    let upkeep = upstream_url.is_none().then(|| {
+        let (restart, stop) = (restart.clone(), stop.clone());
+        let updater = Updater::new(VERSION, &data, move || {
+            log::info("shutting down", &[]);
+            restart.store(true, Ordering::Relaxed);
+            stop.shutdown();
+        });
+        Upkeep::new(cfg.updates.then_some(updater), auto_updates)
+    });
     let result = server.with_shutdown(stop.clone()).serve(|core| {
         if core == 0 {
             kinetio::spawn(stop::on_signal(stop.clone()));
@@ -153,7 +172,12 @@ fn serve(cfg: config::Config) -> Result<(), String> {
             secrets.clone(),
             data.clone(),
         )
-        .first_owner(accounts.clone(), opening.clone());
+        .first_owner(accounts.clone(), opening.clone())
+        .upkeep(upkeep.clone());
+        if core == 0 && upkeep.is_some() {
+            let (config, data) = (config.clone(), data.clone());
+            kinetio::spawn(async move { config.confirm_update(data).await });
+        }
         let benches =
             Benchmarks::new(db.clone(), data.clone(), accounts.recorder()).service(&guard);
         let scores = Scorings::new(
@@ -253,5 +277,6 @@ fn serve(cfg: config::Config) -> Result<(), String> {
             .uploads(gate.clone())
             .changes(changes.clone())
     });
-    result.map_err(|e| e.to_string())
+    result.map_err(|e| e.to_string())?;
+    Ok(restart.load(Ordering::Relaxed))
 }
