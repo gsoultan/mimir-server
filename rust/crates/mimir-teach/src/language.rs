@@ -15,7 +15,7 @@ use std::time::Instant;
 use ferrostat::llm::{Llm, LlmConfig};
 use ferrostat::nn::optim::Optimizer;
 use ferrostat::random::Rng;
-use ferrostat::tensor::{Tape, Var};
+use ferrostat::tensor::Tape;
 use mim::import::{build_llama, Format, LlamaConfig, LlamaOptions, Source, SourceTensor};
 use mim::tokenizer::Encoder;
 use mim::{DType, Metadata, MetadataView, Tokenizer, Value};
@@ -27,6 +27,7 @@ use mimir_data::table::MIN_ROWS;
 use crate::error::{Error, Result};
 use crate::pieces::{learn_pieces, Pieces};
 use crate::report::{Epoch, TextReport, Written};
+use crate::weights::{normal, put, Named};
 use crate::writing::{Example, Message, Writing, SYSTEM, USER};
 
 /// Steps taught, at most, for each epoch the settings ask for: one, three
@@ -287,9 +288,7 @@ fn fresh(tape: &mut Tape<f32>, s: &Shape, vocab: usize) -> Result<Llm> {
     };
     let llm = Llm::new(tape, cfg, &mut Rng::seed_from_u64(SEED))?;
     let mut rng = Rand::new(Pcg::new(SEED, 0xf2e5));
-    let mut normal = |std: f64, n: usize| -> Vec<f32> {
-        (0..n).map(|_| (rng.norm_float64() * std) as f32).collect()
-    };
+    let mut normal = |std: f64, n: usize| normal(&mut rng, std, n);
     let (d, h) = (s.embed, s.hidden);
     let deep = 0.02 / (2.0 * s.layers as f64).sqrt();
     let params = llm.params();
@@ -319,36 +318,6 @@ fn fresh(tape: &mut Tape<f32>, s: &Shape, vocab: usize) -> Result<Llm> {
         }
     }
     Ok(llm)
-}
-
-/// Sets a weight of the tape from values, which are [out, in] when out is
-/// given, as a file has them, and turned to the tape's [in, out].
-fn put(tape: &mut Tape<f32>, p: Var, values: &[f32], out: Option<usize>) -> Result<()> {
-    let (to, _) = tape.param_mut(p)?;
-    if to.len() != values.len() {
-        return Err(Error::Other(
-            "a weight is of another size than its shape".into(),
-        ));
-    }
-    match out {
-        Some(rows) => to.copy_from_slice(&transposed(values, rows)),
-        None => to.copy_from_slice(values),
-    }
-    Ok(())
-}
-
-/// A matrix of these rows, row by row, turned to have them as columns.
-fn transposed(m: &[f32], rows: usize) -> Vec<f32> {
-    let cols = m.len().checked_div(rows).unwrap_or(0);
-    let mut out = vec![0.0; m.len()];
-    for (r, row) in m.chunks(cols.max(1)).enumerate() {
-        for (c, &v) in row.iter().enumerate() {
-            if let Some(o) = out.get_mut(c * rows + r) {
-                *o = v;
-            }
-        }
-    }
-    out
 }
 
 /// Teaches the model from the pieces, a batch at a time: AdamW warms up,
@@ -457,12 +426,9 @@ fn score(tape: &mut Tape<f32>, llm: &mut Llm, pieces: &[&[u32]]) -> Result<(f64,
     Ok((loss / count, right as f64 / count))
 }
 
-/// A tensor of a file: its name, shape and little-endian bytes.
-type Named = (String, Vec<u64>, Vec<u8>);
-
 /// The model's weights by the names a GGUF file gives them, each matrix
 /// [out, in].
-fn weights(tape: &Tape<f32>, llm: &Llm, s: &Shape) -> Result<Vec<Named>> {
+fn weights(tape: &Tape<f32>, llm: &Llm, s: &Shape) -> Result<Named> {
     let params = llm.params();
     let mut names = vec![("token_embd.weight".to_owned(), false)];
     for b in 0..s.layers {
@@ -483,16 +449,13 @@ fn weights(tape: &Tape<f32>, llm: &Llm, s: &Shape) -> Result<Vec<Named>> {
             "the model has other weights than its shape".into(),
         ));
     }
-    let mut out = Vec::with_capacity(names.len());
+    let mut out = Named::default();
     for ((name, turned), p) in names.into_iter().zip(params) {
-        let t = tape.value(p)?;
-        let (values, shape) = match *t.dims() {
-            [inp, out] if turned => (transposed(t.data(), inp), vec![out, inp]),
-            _ => (t.data().to_vec(), t.dims().to_vec()),
-        };
-        let shape = shape.into_iter().map(|d| d as u64).collect();
-        let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect();
-        out.push((name, shape, bytes));
+        if turned {
+            out.turned(&name, tape, p)?;
+        } else {
+            out.add(&name, tape, p, tape.value(p)?.dims())?;
+        }
     }
     Ok(out)
 }
@@ -500,8 +463,8 @@ fn weights(tape: &Tape<f32>, llm: &Llm, s: &Shape) -> Result<Vec<Named>> {
 /// The whole Mimir Model file of weights named as GGUF names them: with
 /// the forward pass that a GGUF model gets when it is converted, so it
 /// runs and fine-tunes as one does (Go's `convert.Language`).
-fn whole_model(tensors: Vec<Named>, metadata: Metadata) -> Result<Vec<u8>> {
-    let tensors = tensors.into_iter().map(|(name, shape, data)| SourceTensor {
+fn whole_model(tensors: Named, metadata: Metadata) -> Result<Vec<u8>> {
+    let tensors = tensors.0.into_iter().map(|(name, shape, data)| SourceTensor {
         name,
         dtype: DType::F32,
         shape,

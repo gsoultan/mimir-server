@@ -381,7 +381,9 @@ impl Bpe {
     }
 }
 
-/// How CLIP's text encoder reads a text.
+/// How CLIP's text encoder reads a text, as Go's reads it; the models
+/// taught read through ferrostat's, which the tests compare with this.
+#[cfg(test)]
 pub(crate) struct PhotoWords {
     bpe: Bpe,
     first: u32,
@@ -389,6 +391,7 @@ pub(crate) struct PhotoWords {
     context: usize,
 }
 
+#[cfg(test)]
 impl PhotoWords {
     /// For a vocabulary of [`learn_photo_words`], whose last two tokens
     /// start and end a text, and texts of at most context tokens.

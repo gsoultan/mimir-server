@@ -61,6 +61,7 @@ pub mod media;
 mod pieces;
 pub mod report;
 pub mod search;
+mod weights;
 pub mod writing;
 
 pub use error::{Error, Result};
