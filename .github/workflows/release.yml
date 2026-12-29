@@ -126,7 +126,9 @@ jobs:
           # The server beside it hands this one out for running a model on
           # its own.
           cp "rust/target/${{ matrix.target }}/release/mimir-one$ext" "out/$name/mimir-one_${name%_static}$ext"
-          "out/$name/mimir-server$ext" -version | tee /dev/stderr | grep -qF "$MIMIR_VERSION"
+          said=$("out/$name/mimir-server$ext" -version)
+          echo "$said"
+          grep -qF "$MIMIR_VERSION" <<< "$said"
       - uses: actions/upload-artifact@v4
         with:
           name: bin-${{ matrix.name }}
