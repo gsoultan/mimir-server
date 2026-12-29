@@ -1,0 +1,112 @@
+[
+ {
+  "seed": "",
+  "columns": null,
+  "head": [
+   "customer_id,name,latitude,longitude,salesperson_id,visit_minutes,open_minute,close_minute,must_visit,days_since_last_visit,days_since_last_order,avg_days_between_orders,orders_last_90d,order_value,priority\n",
+   "C-0001,Shop 001,-6.10877,106.82451,S-01,45,,,no,6,37,23,4,778000,0.82\n",
+   "C-0002,Shop 002,-6.14402,106.84914,S-01,20,09:00,15:00,no,13,31,35,3,1023000,0.84\n",
+   "C-0003,Shop 003,-6.15723,106.90478,S-01,30,09:00,15:00,no,41,6,21,4,385000,0.26\n",
+   "C-0004,Shop 004,-6.13068,106.81113,S-01,20,,,no,18,14,9,10,730000,0.88\n",
+   "C-0005,Shop 005,-6.11825,106.86188,S-01,20,,,no,21,21,23,4,138000,0.77\n"
+  ],
+  "sum": "10653045643428788933"
+ },
+ {
+  "seed": "01975d2f-0000-7000-8000-000000000001",
+  "columns": [
+   {
+    "name": "visit_window_days",
+    "kind": "number",
+    "fill": 3
+   },
+   {
+    "name": "days_since_last_order",
+    "kind": "number",
+    "fill": 12
+   },
+   {
+    "name": "city, or town",
+    "kind": "category",
+    "values": [
+     "Jakarta",
+     "Bogor \"old\"",
+     "Depok"
+    ]
+   },
+   {
+    "name": "empty",
+    "kind": "category"
+   },
+   {
+    "name": "member",
+    "kind": "yesno"
+   },
+   {
+    "name": "visits",
+    "kind": "number",
+    "fill": 14
+   },
+   {
+    "name": "margin",
+    "kind": "number",
+    "fill": 0.35
+   },
+   {
+    "name": "loss",
+    "kind": "number",
+    "fill": -2.5
+   },
+   {
+    "name": "zero",
+    "kind": "number"
+   },
+   {
+    "name": "photo",
+    "kind": "photo"
+   },
+   {
+    "name": "joined",
+    "kind": "date",
+    "fill": 2020
+   },
+   {
+    "name": "visits",
+    "kind": "number",
+    "fill": 1
+   }
+  ],
+  "head": [
+   "customer_id,name,latitude,longitude,salesperson_id,visit_minutes,open_minute,close_minute,must_visit,days_since_last_visit,days_since_last_order,avg_days_between_orders,orders_last_90d,order_value,priority,\"city, or town\",empty,member,visits,margin,loss,zero,joined\n",
+   "C-0001,Shop 001,-6.16905,106.81543,S-01,45,,,no,1,39,41,2,662000,0.90,Jakarta,,no,16,0.51,-3.20,0,\n",
+   "C-0002,Shop 002,-6.19588,106.82089,S-01,30,,,no,4,18,38,2,1524000,0.45,Depok,,yes,7,0.14,-2.52,0,\n",
+   "C-0003,Shop 003,-6.12969,106.89025,S-01,20,,,no,33,34,25,4,303000,0.87,Jakarta,,no,14,0.30,-3.01,0,\n",
+   "C-0004,Shop 004,-6.09071,106.89701,S-01,30,,,no,38,21,18,5,418000,0.94,\"Bogor \"\"old\"\"\",,no,8,0.20,-2.90,0,\n",
+   "C-0005,Shop 005,-6.15842,106.83876,S-01,30,13:00,17:00,no,26,4,30,3,327000,0.12,Depok,,no,13,0.52,-3.00,0,\n"
+  ],
+  "sum": "1217550781634001800"
+ },
+ {
+  "seed": "m",
+  "columns": [
+   {
+    "name": "member",
+    "kind": "yesno"
+   },
+   {
+    "name": "visits",
+    "kind": "number",
+    "fill": 14
+   }
+  ],
+  "head": [
+   "customer_id,name,latitude,longitude,salesperson_id,visit_minutes,open_minute,close_minute,must_visit,days_since_last_visit,days_since_last_order,avg_days_between_orders,orders_last_90d,order_value,priority,member,visits\n",
+   "C-0001,Shop 001,-6.08228,106.90204,S-01,30,,,no,20,27,9,10,118000,0.99,no,10\n",
+   "C-0002,Shop 002,-6.19057,106.80738,S-01,20,13:00,17:00,no,7,12,7,13,382000,0.91,no,21\n",
+   "C-0003,Shop 003,-6.12569,106.80814,S-01,30,,,no,16,14,31,3,929000,0.43,yes,8\n",
+   "C-0004,Shop 004,-6.14346,106.88156,S-01,30,,,no,35,55,38,2,780000,0.97,no,9\n",
+   "C-0005,Shop 005,-6.12904,106.83409,S-01,20,,,no,29,8,39,2,260000,0.19,no,22\n"
+  ],
+  "sum": "7450874465626835912"
+ }
+]

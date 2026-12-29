@@ -11,6 +11,7 @@ pub mod archs;
 pub mod check;
 mod create;
 pub mod fixes;
+pub mod keep;
 pub mod pictures;
 pub mod profile;
 mod profiles;

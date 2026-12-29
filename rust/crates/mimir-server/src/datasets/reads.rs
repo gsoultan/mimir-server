@@ -22,8 +22,8 @@ use stormbreaker::prelude::*;
 
 use super::archs;
 use super::cleanup::{self, fixes_of};
-use super::create::{blank, now};
 use super::fixes::{columns, describe, hints, write_file_atomic};
+use super::keep::{blank, now};
 use super::profile::{self, Options};
 use super::sample::{memory, By, Decide, Plan, Report, Sampler};
 use super::schema::Column;

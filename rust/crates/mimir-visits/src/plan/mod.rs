@@ -20,11 +20,11 @@ mod ranker;
 mod settings;
 mod table;
 
-pub use customers::{Customers, Fields, Input, Start};
+pub use customers::{check_header, Customers, Fields, Input, Start};
 pub use dates::{date_only, plan_dates};
 pub use days::{outcome, Days, Made, Outcome, Summary};
 pub use people::{check_salespeople, first_n, read_salespeople};
-pub use ranker::{about_visits, Answer, Answers, Ranker, WITHIN};
+pub use ranker::{about_visits, expected, Answer, Answers, Ranker, WITHIN};
 pub use settings::{
     day_off_json, days_off_from_json, Person, Settings, FROM_FORECAST, FROM_QUERY, FROM_UPLOAD,
 };
