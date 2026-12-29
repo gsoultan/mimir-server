@@ -9,6 +9,9 @@
 
 use std::ops::Range;
 
+/// The most parts read of a form, as in Go.
+const MAX_PARTS: usize = 1000;
+
 /// The boundary a content type names; none when it isn't a form's.
 fn boundary(content_type: &str) -> Option<String> {
     let (kind, params) = content_type.split_once(';')?;
@@ -64,20 +67,44 @@ fn find(b: &[u8], what: &[u8], from: usize) -> Option<usize> {
         .map(|at| from + at)
 }
 
-/// Where in `body`, a form of this content type, the file sent as the
-/// field `name` is; none when there is no such file.
-pub fn file(content_type: &str, body: &[u8], name: &str) -> Option<Range<usize>> {
-    let line = format!("--{}", boundary(content_type)?);
-    let before = format!("\r\n{line}");
-    let mut at = if body.starts_with(line.as_bytes()) {
-        line.len()
-    } else {
-        find(body, before.as_bytes(), 0)? + before.len()
-    };
-    loop {
+/// The parts of a form held whole, one at a time.
+struct Parts<'a> {
+    body: &'a [u8],
+    /// What stands before a part and after the last.
+    before: String,
+    /// The end of the boundary before the next part.
+    at: usize,
+}
+
+/// One field or file sent in a form.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Part {
+    name: String,
+    /// The name of a file; none for a field.
+    file: Option<String>,
+    /// Where in the body it is.
+    at: Range<usize>,
+}
+
+impl<'a> Parts<'a> {
+    fn of(content_type: &str, body: &'a [u8]) -> Option<Parts<'a>> {
+        let line = format!("--{}", boundary(content_type)?);
+        let before = format!("\r\n{line}");
+        let at = if body.starts_with(line.as_bytes()) {
+            line.len()
+        } else {
+            find(body, before.as_bytes(), 0)? + before.len()
+        };
+        Some(Parts { body, before, at })
+    }
+
+    /// The next part, `Some(None)` after the last one, or `None` for a form
+    /// that is broken off.
+    fn next(&mut self) -> Option<Option<Part>> {
+        let (body, at) = (self.body, self.at);
         // "--" after the last one.
         if body.get(at..at + 2)? == b"--" {
-            return None;
+            return Some(None);
         }
         let head = find(body, b"\r\n", at)? + 2;
         let from = if body.get(head..head + 2)? == b"\r\n" {
@@ -85,27 +112,69 @@ pub fn file(content_type: &str, body: &[u8], name: &str) -> Option<Range<usize>>
         } else {
             find(body, b"\r\n\r\n", head)? + 2
         };
-        let to = find(body, before.as_bytes(), from)?;
+        let to = find(body, self.before.as_bytes(), from)?;
         let about = String::from_utf8_lossy(body.get(head..from)?);
+        let (name, file) = named(&about).unwrap_or_default();
+        self.at = to + self.before.len();
         // A part with nothing in it ends where it begins.
-        let content = (from + 2).min(to)..to;
-        if is_file(&about, name) {
-            return Some(content);
-        }
-        at = to + before.len();
+        let at = (from + 2).min(to)..to;
+        Some(Some(Part { name, file, at }))
     }
 }
 
-/// Whether a part's headers say it is the file `name`.
-fn is_file(headers: &str, name: &str) -> bool {
+/// Where in `body`, a form of this content type, the file sent as the
+/// field `name` is; none when there is no such file.
+pub fn file(content_type: &str, body: &[u8], name: &str) -> Option<Range<usize>> {
+    let mut parts = Parts::of(content_type, body)?;
+    while let Some(part) = parts.next()? {
+        if part.name == name && part.file.is_some() {
+            return Some(part.at);
+        }
+    }
+    None
+}
+
+/// What was sent in a form.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Form(Vec<Part>);
+
+/// Reads the form in `body`; none when it isn't one, or is broken off.
+pub fn form(content_type: &str, body: &[u8]) -> Option<Form> {
+    let mut parts = Parts::of(content_type, body)?;
+    let mut all = Vec::new();
+    while let Some(part) = parts.next()? {
+        if all.len() == MAX_PARTS {
+            return None;
+        }
+        all.push(part);
+    }
+    Some(Form(all))
+}
+
+impl Form {
+    /// Where the first field of this name is.
+    pub fn text(&self, name: &str) -> Option<Range<usize>> {
+        let mut fields = self.0.iter().filter(|p| p.file.is_none());
+        fields.find(|p| p.name == name).map(|p| p.at.clone())
+    }
+
+    /// The name of the first file sent as the field `name`, and where it is.
+    pub fn file(&self, name: &str) -> Option<(&str, Range<usize>)> {
+        let mut sent = self.0.iter().filter(|p| p.name == name);
+        sent.find_map(|p| Some((p.file.as_deref()?, p.at.clone())))
+    }
+}
+
+/// The names a part's headers give it: its field's and its file's.
+fn named(headers: &str) -> Option<(String, Option<String>)> {
     let mut lines = headers.lines().filter_map(|l| l.split_once(':'));
     let said = lines.find(|(k, _)| k.trim().eq_ignore_ascii_case("content-disposition"));
-    let Some((kind, params)) = said.and_then(|(_, v)| v.split_once(';')) else {
-        return false;
-    };
-    kind.trim().eq_ignore_ascii_case("form-data")
-        && param(params, "name").as_deref() == Some(name)
-        && param(params, "filename").is_some_and(|f| !f.is_empty())
+    let (kind, params) = said?.1.split_once(';')?;
+    if !kind.trim().eq_ignore_ascii_case("form-data") {
+        return None;
+    }
+    let file = param(params, "filename").filter(|f| !f.is_empty());
+    Some((param(params, "name")?, file))
 }
 
 #[cfg(test)]
@@ -159,5 +228,22 @@ mod tests {
             assert_eq!(sent(&whole[..end]), None, "{end}");
         }
         assert_eq!(sent("--xYz\r\n\r\n--xYz--"), None);
+    }
+
+    #[test]
+    fn a_form_gives_its_fields_and_files() {
+        let body = b"--xYz\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ntiny\r\n\
+            --xYz\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\nRIFF\r\n\
+            --xYz\r\nContent-Disposition: form-data; name=\"empty\"\r\n\r\n\r\n--xYz--\r\n";
+        let all = form(FORM, body).unwrap();
+        let text = |name: &str| all.text(name).map(|at| &body[at]);
+        assert_eq!(text("model"), Some(&b"tiny"[..]));
+        assert_eq!(text("empty"), Some(&b""[..]));
+        assert_eq!(text("file"), None);
+        let (name, at) = all.file("file").unwrap();
+        assert_eq!((name, &body[at]), ("a.wav", &b"RIFF"[..]));
+        assert_eq!(all.file("model"), None);
+        assert_eq!(form(FORM, &body[..body.len() - 8]), None);
+        assert_eq!(form("application/json", b"{}"), None);
     }
 }

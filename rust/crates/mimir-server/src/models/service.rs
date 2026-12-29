@@ -162,7 +162,12 @@ impl Models {
         ctx: Ctx,
         _req: pb::ListModelsRequest,
     ) -> Result<pb::ListModelsResponse> {
-        let p = caller(&ctx)?;
+        let (models, _) = self.listed(caller(&ctx)?).await?;
+        Ok(pb::ListModelsResponse { models })
+    }
+
+    /// Those models, and the model types there are.
+    pub(crate) async fn listed(&self, p: &Principal) -> Result<(Vec<pb::Model>, Registry)> {
         let db = self.db().await?;
         let ms = store::models(&db, p.team()).await?;
         let reg = store::registry(&db).await?;
@@ -182,7 +187,7 @@ impl Models {
                 out
             })
             .collect();
-        Ok(pb::ListModelsResponse { models })
+        Ok((models, reg))
     }
 
     /// Go's `GetModel`.

@@ -1032,3 +1032,39 @@ fn an_answer_comes_in_pieces_and_is_what_the_model_says_of_the_sources() {
     assert_eq!(ours["promptTokens"], last["promptTokens"]);
     assert_eq!(ours["generatedTokens"], last["generatedTokens"]);
 }
+
+#[test]
+fn apps_that_speak_the_openai_api_ask_a_collection_by_its_name() {
+    let Some(b) = bench(None) else { return };
+    let _reader = Reader::start(&b.url);
+    let m = b.model("Tiny Llama", "language-model", &llama(4096));
+    let shop = b.collection(json!({"name": "Shop help", "embeddingModelId": m.id}));
+    let guide = b.add(&shop, "guide.txt", handbook().as_bytes());
+    b.read(&guide);
+    let access = json!({"role": "ROLE_VIEWER", "modelIds": [m.id]});
+    let body = json!({"name": "app", "access": access}).to_string();
+    let method = "ApiKeyService/CreateApiKey";
+    let (status, made) = call(b.addr, method, &body, &signed(&b.who));
+    assert_eq!(status.as_u16(), 200, "{made}");
+    let auth = format!("Bearer {}", field(&made, "secret"));
+    let send = |method, path: &str, body: &str| {
+        let headers = [("authorization", auth.as_str())];
+        let got = http(b.addr, method, path, body.as_bytes(), &headers);
+        assert_eq!(got.status, 200, "{path}: {}", got.text());
+        json(got.text())
+    };
+    let list = send(kinetio_http::Method::Get, "/v1/models", "");
+    let ids: Vec<&Value> = list["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["id"])
+        .collect();
+    assert_eq!(ids, [&json!("tiny-llama"), &json!("shop-help")], "{list}");
+    let ask = json!({"model": "shop-help", "max_tokens": 4,
+        "messages": [{"role": "user", "content": "Can I return a damaged item?"}]});
+    let post = kinetio_http::Method::Post;
+    let said = send(post, "/v1/chat/completions", &ask.to_string());
+    assert_eq!(said["model"], "shop-help", "{said}");
+    assert_eq!(said["choices"].as_array().unwrap().len(), 1, "{said}");
+}
