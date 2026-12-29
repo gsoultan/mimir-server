@@ -78,7 +78,7 @@ impl Writer {
 
     /// The central directory and the end record; the archive.
     pub fn finish(mut self) -> Vec<u8> {
-        let start = self.out.len() as u32;
+        let mut start = self.out.len() as u32;
         let o = &mut self.out;
         for e in &self.dir {
             o.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
@@ -96,8 +96,30 @@ impl Writer {
             o.extend_from_slice(&e.offset.to_le_bytes());
             o.extend_from_slice(e.name.as_bytes());
         }
-        let size = o.len() as u32 - start;
+        let mut size = o.len() as u32 - start;
         let records = (self.dir.len().min(0xffff) as u16).to_le_bytes();
+        if self.dir.len() >= 0xffff {
+            // More files than the end record counts: Go adds a zip64 one.
+            let end = o.len() as u64;
+            o.extend_from_slice(&0x0606_4b50_u32.to_le_bytes());
+            o.extend_from_slice(&44_u64.to_le_bytes()); // what follows
+            o.extend_from_slice(&45_u16.to_le_bytes()); // made by
+            o.extend_from_slice(&45_u16.to_le_bytes()); // needed
+            o.extend_from_slice(&[0; 8]); // disk numbers
+            for n in [
+                self.dir.len() as u64,
+                self.dir.len() as u64,
+                u64::from(size),
+                u64::from(start),
+            ] {
+                o.extend_from_slice(&n.to_le_bytes());
+            }
+            o.extend_from_slice(&0x0706_4b50_u32.to_le_bytes());
+            o.extend_from_slice(&[0; 4]); // disk
+            o.extend_from_slice(&end.to_le_bytes());
+            o.extend_from_slice(&1_u32.to_le_bytes()); // disks
+            (size, start) = (u32::MAX, u32::MAX);
+        }
         o.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
         o.extend_from_slice(&[0; 4]); // disk numbers
         o.extend_from_slice(&records);

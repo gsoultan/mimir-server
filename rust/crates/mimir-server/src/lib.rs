@@ -34,6 +34,7 @@ pub mod secret;
 pub mod seen;
 pub mod settings;
 pub mod solutions;
+pub mod storage;
 pub mod templates;
 pub mod totp;
 pub mod ui;
