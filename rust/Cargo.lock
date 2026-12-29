@@ -1048,6 +1048,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimir-training"
+version = "0.1.0"
+dependencies = [
+ "ferrostat",
+ "flate2",
+ "mimir-arch",
+ "mimir-data",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mimir-wasm"
 version = "0.1.0"
 dependencies = [
