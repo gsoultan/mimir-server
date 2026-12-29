@@ -45,6 +45,7 @@ fn signal(status: ExitStatus) -> String {
     use std::os::unix::process::ExitStatusExt as _;
     match status.signal() {
         Some(9) => "signal: killed".to_owned(),
+        Some(15) => "signal: terminated".to_owned(),
         signal => format!("signal: {}", signal.unwrap_or_default()),
     }
 }
@@ -54,16 +55,19 @@ fn signal(_: ExitStatus) -> String {
     "ended without a status".to_owned()
 }
 
-/// Asks a program to stop, as Ctrl-C does. False when there is no way to
-/// ask one program alone, as on Windows, or it failed.
-pub fn interrupt(child: &Child) -> bool {
+/// Asks a program to stop. False when there is no way to ask one program
+/// alone, as on Windows, or it failed.
+///
+/// It is asked with SIGTERM. What a script starts in the background ignores
+/// SIGINT, and so does everything that starts in turn.
+pub fn ask_to_stop(child: &Child) -> bool {
     #[cfg(unix)]
     {
         use rustix::process::{kill_process, Pid, Signal};
         i32::try_from(child.id())
             .ok()
             .and_then(Pid::from_raw)
-            .is_some_and(|id| kill_process(id, Signal::INT).is_ok())
+            .is_some_and(|id| kill_process(id, Signal::TERM).is_ok())
     }
     #[cfg(not(unix))]
     {
@@ -130,8 +134,8 @@ mod tests {
     fn a_program_is_asked_to_stop() {
         let sleep = || Command::new("sleep").arg("60").spawn().unwrap();
         let mut child = sleep();
-        assert!(interrupt(&child));
-        assert_eq!(ending(child.wait().unwrap()), "signal: 2");
+        assert!(ask_to_stop(&child));
+        assert_eq!(ending(child.wait().unwrap()), "signal: terminated");
         child = sleep();
         child.kill().unwrap();
         assert_eq!(ending(child.wait().unwrap()), "signal: killed");

@@ -91,7 +91,7 @@ fn paces(mut jobs: Vec<tables::TrainingJob>, rows: &HashMap<&str, i64>) -> Vec<P
                 millis = (j.end_time? - j.start_time?).num_milliseconds();
             }
             let epochs = history.len();
-            (n > 0 && epochs > 0 && millis > 0).then(|| Pace {
+            (n > 0 && epochs > 0 && millis > 0).then_some(Pace {
                 millis: millis as f64 / n as f64 / epochs as f64,
                 place: j.worker,
                 kind: j.architecture,

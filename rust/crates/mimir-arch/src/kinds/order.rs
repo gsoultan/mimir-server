@@ -75,7 +75,7 @@ fn ndcg(score: &[f32], gain: &[f64]) -> Option<f64> {
             .zip(gain.iter().copied())
             .collect(),
     );
-    (ideal != 0.0).then(|| said / ideal)
+    (ideal != 0.0).then_some(said / ideal)
 }
 
 /// The lists whose rows turned out differently: each one's rows.

@@ -35,7 +35,7 @@ struct State {
 fn mean(z: &[f64]) -> Option<f64> {
     let known = z.iter().filter(|v| !v.is_nan());
     let (sum, n) = known.fold((0.0, 0.0), |(sum, n), v| (sum + v, n + 1.0));
-    (n > 0.0).then(|| sum / n)
+    (n > 0.0).then_some(sum / n)
 }
 
 impl State {

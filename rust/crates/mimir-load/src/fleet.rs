@@ -192,7 +192,7 @@ impl Fleet {
         for w in &self.workers {
             if let Some(child) = &lock(&w.now).child {
                 // Where it can't be asked, the wait after this ends in a kill.
-                mimir_os::programs::interrupt(child);
+                mimir_os::programs::ask_to_stop(child);
             }
         }
         let until = Instant::now() + Duration::from_secs(15);
