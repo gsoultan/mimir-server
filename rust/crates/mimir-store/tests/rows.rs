@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Rows go in and come back out of the Go server's schema through the models.
-//! Needs MIMIR_TEST_DATABASE_URL, like tests/schema.rs; without it the tests
-//! say so and pass.
+//! Rows go in and come back out through the models. Needs
+//! MIMIR_TEST_DATABASE_URL, set to a database with the schema in it
+//! (`mimir-server migrate`); without it the tests say so and pass.
 
 use chrono::{SubsecRound, Utc};
 use mimir_store::*;

@@ -184,19 +184,10 @@ fn starts_the_version_an_update_kept() {
     let (ok, said, _) = run(&["backup", &at, "--new-flag"], &[]);
     assert!(ok);
     assert_eq!(said, format!("kept backup {at} --new-flag\n"));
-    // Not when a new version is only being tried, nor when the data folder
-    // is the Go server's this one stands in front of.
-    for (args, env) in [
-        (vec!["-help", at.as_str()], vec![("MIMIR_UPDATE_TEST", "1")]),
-        (
-            vec!["-upstream", "http://127.0.0.1:1", &at, "-help"],
-            vec![],
-        ),
-    ] {
-        let (ok, said, usage) = run(&args, &env);
-        assert!(ok && said.is_empty(), "{said}");
-        assert!(usage.starts_with("Usage of mimir-server:"), "{usage}");
-    }
+    // Not when a new version is only being tried.
+    let (ok, said, usage) = run(&["-help", at.as_str()], &[("MIMIR_UPDATE_TEST", "1")]);
+    assert!(ok && said.is_empty(), "{said}");
+    assert!(usage.starts_with("Usage of mimir-server:"), "{usage}");
     // It never said it started, so it is set aside after three starts.
     assert!(run(&[&at], &[]).0 && run(&[&at], &[]).0);
     let (ok, said, why) = run(&["migrate", &at, "-nonsense"], &[]);

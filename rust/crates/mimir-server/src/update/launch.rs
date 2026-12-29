@@ -248,13 +248,6 @@ pub fn data_dir(args: &[String]) -> &str {
     flag(args, "data").unwrap_or("./data")
 }
 
-/// Whether the updates in the data folder are another server's: the Go
-/// server's that this one stands in front of.
-pub fn anothers(args: &[String]) -> bool {
-    let env = std::env::var_os("MIMIR_UPSTREAM");
-    flag(args, "upstream").map_or(env.is_some_and(|v| !v.is_empty()), |url| !url.is_empty())
-}
-
 /// Replaces this process with the program at `path`, with the same
 /// arguments and environment. It comes back only when that failed.
 pub fn exec(path: &Path) -> io::Error {
@@ -266,9 +259,6 @@ pub fn exec(path: &Path) -> io::Error {
 /// Runs a newer version kept in the data folder in place of this one,
 /// before anything else happens. It comes back when there is none.
 pub fn switch(args: &[String]) {
-    if anothers(args) {
-        return;
-    }
     if let Some(bin) = launch(data_dir(args), crate::VERSION, &mut io::stderr()) {
         eprintln!(
             "{PROGRAM}: couldn't start the updated version: {}",
@@ -318,8 +308,6 @@ mod tests {
         ] {
             assert_eq!(data_dir(&args(line)), want, "{line:?}");
         }
-        assert!(anothers(&args(&["--upstream", "http://127.0.0.1:8081"])));
-        assert!(!anothers(&args(&["--upstream="])));
     }
 
     /// A data folder with `version` kept in it, and where its program is.

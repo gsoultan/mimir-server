@@ -14,7 +14,7 @@ use super::*;
 /// The tiny language model of the Go converter's tests, with a cache of
 /// the given slots.
 fn tiny(slots: u64) -> LanguageModel {
-    let path = "../../../internal/convert/testdata/tiny-llama.gguf";
+    let path = "../../testdata/models/tiny-llama.gguf";
     let b = std::fs::read(path).unwrap();
     let mut source = mim::import::parse_gguf(&b).unwrap();
     let options = mim::import::LlamaOptions {

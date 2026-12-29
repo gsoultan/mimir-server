@@ -1046,6 +1046,7 @@ dependencies = [
  "mimir-store",
  "mimir-training",
  "mimir-visits",
+ "mimir-worker",
  "regex",
  "rustls",
  "serde",
@@ -1107,6 +1108,15 @@ version = "0.1.0"
 dependencies = [
  "mimir-device",
  "serde_json",
+]
+
+[[package]]
+name = "mimir-worker"
+version = "0.1.0"
+dependencies = [
+ "kinetio",
+ "mimir-api",
+ "mimir-cluster",
 ]
 
 [[package]]

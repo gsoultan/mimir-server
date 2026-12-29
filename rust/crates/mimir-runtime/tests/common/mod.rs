@@ -28,7 +28,7 @@ pub fn answers<T: for<'a> Deserialize<'a>>(name: &str) -> T {
 /// Where a file of the Go converter's tests is.
 pub fn path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../internal/convert/testdata")
+        .join("../../testdata/models")
         .join(name)
 }
 

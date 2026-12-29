@@ -71,7 +71,6 @@ pub mod training;
 pub mod ui;
 pub mod update;
 pub mod uploads;
-pub mod upstream;
 pub mod usage;
 pub mod visits;
 pub mod webhooks;

@@ -20,7 +20,12 @@ type Ready = Arc<dyn Any + Send + Sync>;
 /// A [`Predict`] of any type.
 trait Kind: Send + Sync {
     fn load(&self, about: &Model, weights: Vec<u8>) -> Result<Ready, String>;
-    fn predict(&self, model: &Ready, about: &Model, input: &[f32]) -> Result<Prediction, Unanswered>;
+    fn predict(
+        &self,
+        model: &Ready,
+        about: &Model,
+        input: &[f32],
+    ) -> Result<Prediction, Unanswered>;
 }
 
 impl<P: Predict> Kind for P {
@@ -28,7 +33,12 @@ impl<P: Predict> Kind for P {
         Ok(Arc::new(Predict::load(self, about, weights)?))
     }
 
-    fn predict(&self, model: &Ready, about: &Model, input: &[f32]) -> Result<Prediction, Unanswered> {
+    fn predict(
+        &self,
+        model: &Ready,
+        about: &Model,
+        input: &[f32],
+    ) -> Result<Prediction, Unanswered> {
         // It was loaded by the same type, unless the model's type changed
         // since: then its file is needed again.
         let model = model
@@ -75,7 +85,10 @@ impl Answers for Answering {
 
     fn unload(&self, about: &Model) {
         let mut loaded = self.loaded.write().unwrap_or_else(PoisonError::into_inner);
-        if loaded.get(&about.id).is_some_and(|(version, _)| *version == about.version) {
+        if loaded
+            .get(&about.id)
+            .is_some_and(|(version, _)| *version == about.version)
+        {
             loaded.remove(&about.id);
         }
     }
@@ -206,7 +219,10 @@ mod tests {
             architecture: "other".to_owned(),
             ..model("1")
         };
-        assert!(matches!(own.answer(&other, &[]), Err(Unanswered::Failed(_))));
+        assert!(matches!(
+            own.answer(&other, &[]),
+            Err(Unanswered::Failed(_))
+        ));
     }
 
     #[test]
@@ -222,7 +238,10 @@ mod tests {
             ..pb::TrainTask::default()
         };
         let made = own.teach(task("adds"), &run).unwrap();
-        assert_eq!((made.weights, made.spec.unwrap().labels), (vec![7], vec!["a".to_owned()]));
+        assert_eq!(
+            (made.weights, made.spec.unwrap().labels),
+            (vec![7], vec!["a".to_owned()])
+        );
         let why = own.teach(task("other"), &run).unwrap_err();
         assert_eq!(why, "this worker doesn't train other");
     }

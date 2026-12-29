@@ -285,7 +285,7 @@ struct Sound {
 
 fn tone() -> Vec<u8> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    fs::read(dir.join("../../../internal/runtime/testdata/tone.mp3")).unwrap()
+    fs::read(dir.join("../../testdata/tone.mp3")).unwrap()
 }
 
 /// The Go server's decoder garbles files of the lower sampling rates, so

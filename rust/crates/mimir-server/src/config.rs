@@ -19,7 +19,7 @@ use crate::{log, memguard, signing};
 /// The program's name in its messages.
 pub const PROGRAM: &str = "mimir-server";
 
-// The Go server's defaults for what other parts of it do.
+// Defaults of what other parts of the server do.
 const PREDICT_TIMEOUT: Duration = Duration::from_secs(60);
 const PREDICT_BATCH: i64 = 32;
 const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
@@ -43,8 +43,6 @@ pub struct Config {
     pub log_database_url: Option<String>,
     /// The configuration file, when it isn't the data folder's.
     pub config_file: Option<String>,
-    /// The Go server's base URL, if this one stands in front of it.
-    pub upstream: Option<String>,
     /// Where the built web app is.
     pub web_dir: String,
     /// The reverse proxies whose forwarding headers are believed, unparsed.
@@ -224,14 +222,13 @@ impl Config {
             database_url: some(f.text("database-url")),
             log_database_url: some(f.text("log-database-url")),
             config_file: some(f.text("config")),
-            upstream: some(f.text("upstream")),
             web_dir: f.text("web-dir").to_owned(),
             trusted_proxies: f.text("trusted-proxies").to_owned(),
             data: f.text("data").to_owned(),
             secret_key_file: some(f.text("secret-key-file")),
             allow_private_webhooks: f.on("allow-private-webhooks"),
             role,
-            // Zero or less is the default, as Go's gate takes it.
+            // Zero or less is the default.
             max_uploads: usize::try_from(f.number("max-uploads"))
                 .ok()
                 .filter(|n| *n > 0)
@@ -267,12 +264,6 @@ impl Config {
                 exit_when_idle: f.time("exit-when-idle"),
             },
         })
-    }
-
-    /// Whether this server stands on its own, rather than in front of the
-    /// Go server, which then owns the data folder and the database.
-    pub fn alone(&self) -> bool {
-        self.upstream.is_none()
     }
 
     /// Whether models run here rather than on workers only.
@@ -435,7 +426,6 @@ fn declare(env: &Env<impl Fn(&str) -> Option<String>>) -> Flags {
     f.bool("bf16", env.bool("MIMIR_BF16", false), "console and worker: train and run models with bfloat16 matrix products on CPUs with Intel AMX (Xeon from Sapphire Rapids on), about 1.6 times faster training of deep table models for a tenth of a point of accuracy or less; elsewhere it changes nothing ($MIMIR_BF16)");
     f.string("trusted-model-keys", env.text("MIMIR_TRUSTED_MODEL_KEYS"), "console: file of the public keys whose signed .mim files uploads may be, as mim-sign -keygen writes them (PEM, or one base64 key per line); a signed file by any other key, or one changed since it was signed, is refused ($MIMIR_TRUSTED_MODEL_KEYS)");
     f.bool("require-signed-models", env.bool("MIMIR_REQUIRE_SIGNED_MODELS", false), "console: refuse every uploaded model that isn't a .mim file signed by one of -trusted-model-keys ($MIMIR_REQUIRE_SIGNED_MODELS)");
-    f.string("upstream", env.text("MIMIR_UPSTREAM"), "the Go mimir-server this one stands in front of, such as http://127.0.0.1:8081: every call not served here yet goes to it, over HTTP/2 without TLS ($MIMIR_UPSTREAM)");
     f.string("web-dir", env.or("MIMIR_WEB_DIR", ""), "a folder with the built web app to serve instead of the one inside the server ($MIMIR_WEB_DIR)");
     f
 }
@@ -562,7 +552,6 @@ mod tests {
                 database_url: None,
                 log_database_url: None,
                 config_file: None,
-                upstream: None,
                 web_dir: String::new(),
                 trusted_proxies: String::new(),
                 data: "./data".into(),
@@ -593,7 +582,7 @@ mod tests {
                 worker: Worker::default(),
             }
         );
-        assert!(cfg.alone() && cfg.standalone());
+        assert!(cfg.standalone());
         assert_eq!(cfg.config_path(), "data/mimir.json");
     }
 
@@ -603,7 +592,6 @@ mod tests {
             "MIMIR_ADDR" => Some("127.0.0.1:9000".to_owned()),
             "MIMIR_DATABASE_URL" => Some("postgres://env/db".to_owned()),
             "MIMIR_LOG_DATABASE_URL" => Some("postgres://env/log".to_owned()),
-            "MIMIR_UPSTREAM" => Some("http://127.0.0.1:8081".to_owned()),
             "MIMIR_WEB_DIR" => Some("/srv/web".to_owned()),
             "MIMIR_TRUSTED_PROXIES" => Some("10.0.0.0/8".to_owned()),
             "MIMIR_SECRET_KEY_FILE" => Some("/etc/mimir/key".to_owned()),
@@ -615,7 +603,6 @@ mod tests {
         let expected = Config {
             database_url: Some("postgres://env/db".into()),
             log_database_url: Some("postgres://env/log".into()),
-            upstream: Some("http://127.0.0.1:8081".into()),
             web_dir: "/srv/web".into(),
             trusted_proxies: "10.0.0.0/8".into(),
             secret_key_file: Some("/etc/mimir/key".into()),
@@ -719,35 +706,57 @@ mod tests {
         assert!(cfg.tls_auto && cfg.bf16 && !cfg.updates && !cfg.train_here && cfg.addr_fixed);
     }
 
-    /// The names, kinds and texts are Go's: one added there fails here.
+    /// Installed servers are started with these, so none may go away.
     #[test]
-    fn declares_what_go_declares() {
-        let go = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../cmd/mimir-server/main.go"
-        ))
-        .unwrap();
+    fn every_flag_ever_released_is_declared() {
         let help = declare(&Env::new(none)).defaults();
-        let mut found = 0;
-        for line in go.lines() {
-            let Some((_, rest)) = line.split_once(":= flag.") else {
-                continue;
-            };
-            let Some((_, rest)) = rest.split_once("(\"") else {
-                continue;
-            };
-            let name = rest.split('"').next().unwrap();
-            let text = rest.rsplit(", \"").next().unwrap().trim_end_matches("\")");
-            // One text is put together from two pieces.
-            let text = text.split("\"+").next().unwrap();
-            found += 1;
-            assert!(
-                help.contains(&format!("\n  -{name}")) || help.starts_with(&format!("  -{name}")),
-                "-{name}"
-            );
-            assert!(help.contains(text), "-{name}: {text}");
+        for name in [
+            "addr",
+            "allow-plain-workers",
+            "allow-private-webhooks",
+            "bf16",
+            "capacity",
+            "config",
+            "data",
+            "database-url",
+            "exit-when-idle",
+            "gpus",
+            "helper-models",
+            "insecure",
+            "log-database-url",
+            "max-model-mb",
+            "max-uploads",
+            "memory-limit",
+            "metrics-token",
+            "model-cache-mb",
+            "name",
+            "predict-batch",
+            "predict-batch-wait",
+            "predict-timeout",
+            "require-signed-models",
+            "role",
+            "secret-key-file",
+            "server",
+            "tasks",
+            "tls-auto",
+            "tls-cert",
+            "tls-key",
+            "token",
+            "train-here",
+            "training-jobs",
+            "trusted-model-keys",
+            "trusted-proxies",
+            "updates",
+            "webhook-workers",
+            "worker-idle-timeout",
+        ] {
+            let line = format!("  -{name}");
+            let known = help.lines().any(|l| {
+                l.strip_prefix(line.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+            });
+            assert!(known, "-{name}");
         }
-        assert_eq!(found, 38);
     }
 
     #[test]

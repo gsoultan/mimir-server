@@ -299,10 +299,7 @@ struct Catalog {
     templates: Vec<Template>,
 }
 
-const CATALOG_JSON: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../internal/templates/catalog.json"
-));
+const CATALOG_JSON: &str = include_str!("catalog.json");
 
 fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();

@@ -59,7 +59,6 @@ use crate::templates::service::Templates;
 use crate::training::calls::Training;
 use crate::training::Teacher;
 use crate::ui::Ui;
-use crate::upstream::Upstream;
 use crate::usage::Meter;
 use crate::visits::asking::Histories;
 use crate::visits::service::Visits;
@@ -80,10 +79,6 @@ pub const DEFAULT_MODEL_BYTES: u64 = 256 << 20;
 pub struct Shared {
     pub database_url: Option<String>,
     pub log_database_url: Option<String>,
-    /// The Go server behind this one, which answers what isn't served here
-    /// yet and keeps what lives in one process's memory; none when this
-    /// server is on its own.
-    pub upstream: Option<String>,
     /// The data folder.
     pub data: String,
     pub web_dir: PathBuf,
@@ -117,12 +112,11 @@ pub struct Shared {
     pub histories: Arc<Histories>,
     /// What the calls that ask models share.
     pub together: Arc<predict::Together>,
-    /// The server's own updates, on one that is on its own.
+    /// The server's own updates.
     pub upkeep: Option<Arc<Upkeep>>,
     /// The memory this process keeps itself within.
     pub memory: memguard::Guard,
-    /// What is counted, on a server that is on its own: its Go server
-    /// counts for one that isn't.
+    /// What is counted.
     pub metrics: Option<Arc<Metrics>>,
     /// What `/metrics` asks for; "" lets anyone read it.
     pub metrics_token: String,
@@ -212,7 +206,6 @@ impl Shared {
         Shared {
             log_database_url: database_url.clone(),
             database_url,
-            upstream: None,
             data: data.to_owned(),
             web_dir: PathBuf::new(),
             secrets: None,
@@ -248,13 +241,13 @@ impl Shared {
         let cfg = &ready.cfg;
         let megabytes = |n: i64| u64::try_from(n).unwrap_or(0) << 20;
         let teacher = Teacher::new(training::Options {
-            standalone: cfg.alone(),
+            standalone: cfg.standalone(),
             train_here: cfg.train_here,
             at_once: usize::try_from(cfg.training_jobs).unwrap_or(0),
             memory: ready.memory.clone(),
         });
         let options = workers::Options {
-            local: cfg.alone(),
+            local: cfg.standalone(),
             train_here: cfg.train_here,
             allow_plain: cfg.allow_plain_workers,
             idle: cfg.worker_idle_timeout,
@@ -266,21 +259,14 @@ impl Shared {
         };
         let (machines, engine) = machines(options, &teacher, |pool| Options {
             data: cfg.data.clone(),
-            local: cfg.alone(),
+            local: cfg.standalone(),
             timeout: cfg.predict_timeout,
             cache_bytes: megabytes(cfg.model_cache_mb),
             pool: Some(pool),
         });
-        // In front of the Go server, uploads and predictions are in its
-        // memory, and it counts what comes.
-        let (memory, metrics) = if cfg.alone() {
-            let metrics = Arc::new(Metrics::new());
-            engine.cache().set_observer(metrics.clone());
-            engine.cache().set_batching(batching(cfg));
-            (ready.memory.clone(), Some(metrics))
-        } else {
-            (memguard::Guard::off(), None)
-        };
+        let metrics = Arc::new(Metrics::new());
+        engine.cache().set_observer(metrics.clone());
+        engine.cache().set_batching(batching(cfg));
         let database_url = cfg.database_url.clone();
         Shared {
             log_database_url: cfg
@@ -288,14 +274,13 @@ impl Shared {
                 .clone()
                 .or_else(|| database_url.clone()),
             database_url,
-            upstream: cfg.upstream.clone(),
             web_dir: PathBuf::from(&cfg.web_dir),
-            secrets: ready.secrets.clone(),
+            secrets: Some(ready.secrets.clone()),
             proxies: ready.proxies.clone(),
-            standalone: cfg.alone(),
+            standalone: cfg.standalone(),
             allow_private_webhooks: cfg.allow_private_webhooks,
             webhook_workers: usize::try_from(cfg.webhook_workers).unwrap_or(0),
-            gate: uploads::Gate::within(cfg.max_uploads, memory),
+            gate: uploads::Gate::within(cfg.max_uploads, ready.memory.clone()),
             changes: Arc::default(),
             opening: ready.opening.clone(),
             machines,
@@ -308,7 +293,7 @@ impl Shared {
             together: Arc::new(predict::Together::new(&cfg.helper_models)),
             upkeep: None,
             memory: ready.memory.clone(),
-            metrics,
+            metrics: Some(metrics),
             metrics_token: cfg.metrics_token.clone(),
             intake: Arc::new(Intake::new(Rules {
                 keys: cfg.trusted_model_keys.clone(),
@@ -321,17 +306,10 @@ impl Shared {
             data: cfg.data.clone(),
         }
     }
-
-    /// Whether nothing is behind this server, so that everything kept in
-    /// memory is kept here.
-    pub fn alone(&self) -> bool {
-        self.upstream.is_none()
-    }
 }
 
 /// What the services of one core are made with. Each core keeps its own
-/// pool and its own connection to the Go server: a kinetio connection stays
-/// on the core that opened it.
+/// pool: a kinetio connection stays on the core that opened it.
 pub struct Core {
     pub shared: Shared,
     pub db: Database,
@@ -386,19 +364,15 @@ impl Core {
                 .map(|w| w.hello.version.clone())
                 .collect()
         };
-        let settings = Settings::new(
+        Settings::new(
             self.db.clone(),
             self.record.clone(),
             s.secrets.clone(),
             s.data.clone(),
         )
         .upkeep(s.upkeep.clone())
-        .worker_versions(Rc::new(versions));
-        if s.alone() {
-            settings.alone(self.accounts.clone(), s.opening.clone())
-        } else {
-            settings
-        }
+        .worker_versions(Rc::new(versions))
+        .first_owner(self.accounts.clone(), s.opening.clone())
     }
 
     fn scrape(&self) -> Option<Scrape> {
@@ -459,10 +433,6 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let (s, guard) = (&c.shared, &c.guard);
     let (db, secrets, data) = (&c.db, &s.secrets, &s.data);
     let record = || c.record.clone();
-    let upstream = s
-        .upstream
-        .as_deref()
-        .map(|url| Upstream::new(url, c.proxies.clone()));
 
     let hooks = Webhooks::new(
         db.clone(),
@@ -477,7 +447,6 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let tables = Datasets::new(db.clone(), secrets.clone(), data.clone(), record());
     let sets = tables.service(guard);
     let kept = Documents::new(db.clone(), record(), data.clone(), s.standalone);
-    let kept = if s.alone() { kept.alone() } else { kept };
     let docs = kept.service(guard);
     let config = c.settings();
     let benches = Benchmarks::new(db.clone(), data.clone(), record()).service(guard);
@@ -501,33 +470,27 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     let pages = c.pages(&config);
     let accounts = c.accounts.clone().services(guard);
     let signin = config.services(guard, &accounts);
-    if s.alone() {
-        // The workers' links, the answers waiting to be kept and the
-        // counts of predictions are in one process's memory, and so is the
-        // queue of runs: the Go server's, while there is one behind this.
-        fleet.add_model_calls(&model_calls);
-        Training::new(c).add_calls(&training);
-        Again::new(c).add_calls(&model_calls, &sets);
-        training::settings::add_calls(&accounts.settings, config.clone(), s.clone());
-        settings::database::add_calls(&accounts.settings, config.clone(), c.log.clone());
-        asks.add_model_calls(&model_calls, &trained);
-        // So are the models loaded to answer with.
-        let upkeep = models::upkeep::Upkeep {
-            models: trained.clone(),
-            engine: s.engine.clone(),
-            workers: fleet.clone(),
-            uploads: s.uploads.clone(),
-            intake: s.intake.clone(),
-        };
-        upkeep.add_calls(&model_calls);
-        workers::remote::through(s.machines.pool());
-        quality::service::add_reviews(&model_calls, trained.clone(), s.answers.clone());
-        quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());
-        usage::service::add_calls(&accounts.settings, db.clone(), s.meter.clone(), record());
-        scored.add_queue_calls(&scores, tables.clone(), s.scorings.clone());
-        library.add_calls(&docs);
-        solved.add_queue_calls(&sols, s.solutions.clone());
-    }
+    fleet.add_model_calls(&model_calls);
+    Training::new(c).add_calls(&training);
+    Again::new(c).add_calls(&model_calls, &sets);
+    training::settings::add_calls(&accounts.settings, config.clone(), s.clone());
+    settings::database::add_calls(&accounts.settings, config.clone(), c.log.clone());
+    asks.add_model_calls(&model_calls, &trained);
+    let upkeep = models::upkeep::Upkeep {
+        models: trained.clone(),
+        engine: s.engine.clone(),
+        workers: fleet.clone(),
+        uploads: s.uploads.clone(),
+        intake: s.intake.clone(),
+    };
+    upkeep.add_calls(&model_calls);
+    workers::remote::through(s.machines.pool());
+    quality::service::add_reviews(&model_calls, trained.clone(), s.answers.clone());
+    quality::service::add_feedback(&asked, trained.clone(), s.answers.clone());
+    usage::service::add_calls(&accounts.settings, db.clone(), s.meter.clone(), record());
+    scored.add_queue_calls(&scores, tables.clone(), s.scorings.clone());
+    library.add_calls(&docs);
+    solved.add_queue_calls(&sols, s.solutions.clone());
 
     let mut served = accounts.paths();
     served.extend(settings::signin::paths(&signin));
@@ -542,13 +505,11 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
     served.extend(models::service::paths(&model_calls));
     served.extend(models::jobs::paths(&training));
     served.extend(visits::service::paths(&plans));
-    if s.alone() {
-        served.extend(workers::paths(&links));
-        served.extend(predict::paths(&asked));
-        served.extend(predict::paths(&media));
-    }
+    served.extend(workers::paths(&links));
+    served.extend(predict::paths(&asked));
+    served.extend(predict::paths(&media));
 
-    // Each set reads messages up to Go's limit for its services.
+    // Each set reads messages up to the limit for its services.
     let small = counted(s.metrics.clone())
         .max_message_size(limits::SMALL)
         .add_service(health.clone())
@@ -564,11 +525,7 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         .add_service(signin)
         .add_service(training)
         .add_service(asked)
-        .fallback(health::router(
-            db.clone(),
-            upstream.clone(),
-            s.memory.clone(),
-        ));
+        .fallback(health::router(db.clone(), s.memory.clone()));
     let large = counted(s.metrics.clone())
         .max_message_size(limits::LARGE)
         .add_service(sets)
@@ -591,21 +548,16 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
     );
     let local = fleet.program_before(local);
-    let mut files = Downloads::new(guard.clone(), scored, solved, planned);
-    let mut plain: fn(&kinetio_http::Request<'_>) -> bool = downloads::serves;
-    if s.alone() {
-        files = files
-            .uploads(s.uploads.clone())
-            .again(Again::new(c))
-            .solved(c.solutions().beside(s.solutions.clone()));
-        plain = |req| {
-            downloads::serves_all(req)
-                || openai::serves(req)
-                || mcp::serves(req)
-                || askdata::serves(req)
-        };
-    }
-    // Reached only on a server that is on its own.
+    let files = Downloads::new(guard.clone(), scored, solved, planned)
+        .uploads(s.uploads.clone())
+        .again(Again::new(c))
+        .solved(c.solutions().beside(s.solutions.clone()));
+    let plain = |req: &kinetio_http::Request<'_>| {
+        downloads::serves_all(req)
+            || openai::serves(req)
+            || mcp::serves(req)
+            || askdata::serves(req)
+    };
     let tools = Toolbox::new(asks.clone(), library.clone(), trained, tables);
     let local = Before {
         calls: vec![
@@ -615,27 +567,10 @@ pub fn front(c: &Core, health: &Health) -> Front<impl Service> {
         ],
         rest: files.before(local),
     };
-    Front::new(
-        local,
-        Ui::new(s.web_dir.clone()),
-        upstream,
-        c.proxies.clone(),
-    )
-    .serving(served)
-    .partly(connections::service::partly())
-    .partly(datasets::service::partly())
-    .partly(settings::service::partly())
-    .partly(if s.alone() {
-        Vec::new()
-    } else {
-        documents::service::partly()
-    })
-    .partly(benchmarks::service::partly())
-    .partly(visits::service::partly())
-    .partly(templates::service::partly())
-    .partly(solutions::service::partly())
-    .pages(pages)
-    .plain(plain)
-    .uploads(s.gate.clone())
-    .changes(s.changes.clone())
+    Front::new(local, Ui::new(s.web_dir.clone()), c.proxies.clone())
+        .serving(served)
+        .pages(pages)
+        .plain(plain)
+        .uploads(s.gate.clone())
+        .changes(s.changes.clone())
 }

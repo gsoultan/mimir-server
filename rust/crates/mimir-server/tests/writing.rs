@@ -53,10 +53,7 @@ fn bench() -> Option<Bench> {
 
 /// A file of the Go converter's tests.
 fn test_file(name: &str) -> Vec<u8> {
-    let dir = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../internal/convert/testdata/"
-    );
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/models/");
     std::fs::read(format!("{dir}{name}")).unwrap()
 }
 

@@ -4,8 +4,8 @@ import id from "../i18n/reasons/id.json";
 
 // Reasons come from the server as codes with values, and are worded here in
 // the app's language, the same way the server words them (see
-// internal/forecast/reasons.go). The catalogs are copies of the server's
-// internal/forecast/reasons/*.json; a server test checks they match. To add a
+// rust/crates/mimir-visits/src/reasons.rs). The catalogs are copies of the server's
+// rust/crates/mimir-visits/src/reasons/*.json; a server test checks they match. To add a
 // language, add its JSON on the server, copy it here and list it below.
 
 export type ReasonPartLike = {

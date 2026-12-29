@@ -184,7 +184,7 @@ fn front(shared: &Arc<Shared>) -> impl kinetio_http::Service {
         .max_message_size(limits::SMALL)
         .add_service(auth)
         .fallback(crate::health::live_only());
-    let front = Front::new(local, Ui::new(&shared.console.web_dir), None, proxies)
+    let front = Front::new(local, Ui::new(&shared.console.web_dir), proxies)
         .serving(served)
         .not_yet(shared.finished.clone());
     Watched::new(front, Watching::Requests)

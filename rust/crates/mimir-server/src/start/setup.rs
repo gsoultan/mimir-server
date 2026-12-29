@@ -15,7 +15,7 @@
 use std::net::{IpAddr, TcpListener};
 use std::path::Path;
 
-use super::database::{self, Opened, Plan as OpenPlan, SCHEMA};
+use super::database::{self, Opened, Plan as OpenPlan};
 use crate::accounts::store::{self as accounts, NewEvent, UserWrite};
 use crate::auth::{Access, OWNER};
 use crate::config::{plain, split_host_port};
@@ -211,18 +211,12 @@ pub fn apply(p: &Plan) -> Result<Applied, Failure> {
         }
     };
     let secrets = SecretBox::new(&key);
-    let Opened { steps, differs, .. } = database::open(&OpenPlan {
+    let Opened { steps, .. } = database::open(&OpenPlan {
         database_url: &url,
         log_database_url: &log_url,
         data: &p.data,
         secrets: &secrets,
-        schema: SCHEMA,
     })?;
-    if !differs.is_empty() {
-        return Err(Failure::Other(
-            "store: the database's schema is another version's; start the server it belongs to once to bring it up to date".to_owned(),
-        ));
-    }
     done.migration_steps = steps;
     done.owner_created = record(p, &url, &log_url)?;
 

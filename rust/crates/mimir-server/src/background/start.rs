@@ -72,13 +72,9 @@ struct Running {
 }
 
 impl Loops {
-    /// Starts every loop of a server on its own; none when a Go server is
-    /// behind it.
+    /// Starts every loop of a server.
     pub fn start(shared: &Shared) -> io::Result<Loops> {
         let mut all = Loops::default();
-        if !shared.alone() {
-            return Ok(all);
-        }
         let with = shared.clone();
         all.thread("background", move |loops| housekeeping(loops, &with))?;
         if let Some((tell, thread)) = shared.teacher.start(shared)?.parts() {
@@ -346,12 +342,5 @@ mod tests {
         loops.join("early", tell, std::thread::spawn(|| ()));
         drop(loops);
         assert_eq!(told.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn none_run_beside_a_go_server() {
-        let mut shared = Shared::new(None, "/nonexistent");
-        shared.upstream = Some("http://127.0.0.1:1".into());
-        assert!(Loops::start(&shared).unwrap().running.is_empty());
     }
 }

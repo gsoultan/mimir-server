@@ -1,7 +1,7 @@
 // How people write the cells of a table: numbers with dots or commas
 // between thousands, money and percent signs, days the Indonesian way,
 // and the words programs write when nothing is known. The server does the
-// real reading (internal/plain); this reads the same for the previews.
+// real reading (rust/crates/mimir-data/src/plain.rs); this reads the same for the previews.
 
 const empties = new Set(["", "-", "--", "---", "—", "–", "null", "(null)", "<null>", "\\n", "n/a", "#n/a", "<na>", "nan", "nat", "#null!", "#value!", "#ref!", "#div/0!", "#num!", "#name?"]);
 

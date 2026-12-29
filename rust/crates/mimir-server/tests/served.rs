@@ -16,13 +16,10 @@ use process::http::{console, Client};
 use process::{base, port, Folder, Fresh};
 
 /// The calls nobody serves yet. Take a line out with the call it names.
-const NOT_YET: [&str; 6] = [
+const NOT_YET: [&str; 3] = [
     "BenchmarkService/ScoreModels",
     "DatasetService/MakeRows",
-    "DatasetService/RenewExamples",
-    "DatasetService/TeachCheckedAnswers",
     "ModelService/CheckGroups",
-    "ModelService/TeachAgain",
 ];
 
 /// The path of every call in the API, from its definition.

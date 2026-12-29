@@ -222,7 +222,7 @@ fn front(
     let local = fleet
         .program_before(local)
         .with_file(data.join("mimir-server"));
-    Front::new(local, Ui::new("/nonexistent"), None, proxies)
+    Front::new(local, Ui::new("/nonexistent"), proxies)
         .serving(served)
         .changes(changes.clone())
 }

@@ -130,7 +130,7 @@ fn database() -> Option<String> {
 /// A file of the Go converter's tests.
 fn test_file(name: &str) -> Vec<u8> {
     let at = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../internal/convert/testdata")
+        .join("../../testdata/models")
         .join(name);
     std::fs::read(at).unwrap()
 }

@@ -193,7 +193,7 @@ export const id: Record<string, string> = {
   "Stop it now": "Hentikan sekarang",
   "Start a GPU when a training run waits": "Nyalakan GPU saat ada pelatihan yang menunggu",
   "Rent from": "Sewa dari",
-  "A T4, L4 or A10 suits table, text and small photo models; a machine with 4 or 8 GPUs trains a big run on all of them at once.": "T4, L4, atau A10 cocok untuk model tabel, teks, dan foto kecil; mesin dengan 4 atau 8 GPU melatih pelatihan besar di semuanya sekaligus.",
+  "A T4, L4 or A10 suits table, text and small photo models; a big language model needs one with more memory.": "T4, L4, atau A10 cocok untuk model tabel, teks, dan foto kecil; model bahasa besar butuh yang memorinya lebih besar.",
   "Access key id": "Access key id",
   "Modal token id": "Modal token id",
   "API key": "Kunci API",

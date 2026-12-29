@@ -222,7 +222,11 @@ source = "registry"
         assert_eq!(about.version, version());
         assert_eq!(about.schema_version, 54);
         assert!(about.started.is_some());
-        assert!(about.built_with.starts_with("Rust 1."), "{}", about.built_with);
+        assert!(
+            about.built_with.starts_with("Rust 1."),
+            "{}",
+            about.built_with
+        );
         let has = |path: &str| about.parts.iter().any(|p| p.path == path);
         assert!(has("github.com/gsoultan/kinetio-http") && has("github.com/gsoultan/stormbreaker"));
         assert!(about.dependencies.iter().any(|d| d.path == "rustls"));

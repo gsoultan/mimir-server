@@ -61,10 +61,7 @@ fn bench() -> Option<Bench> {
 
 /// A file of the Go converter's tests.
 fn test_file(name: &str) -> Vec<u8> {
-    let dir = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../internal/convert/testdata/"
-    );
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/models/");
     std::fs::read(format!("{dir}{name}")).unwrap()
 }
 
@@ -446,10 +443,7 @@ fn apps_have_recordings_written_out() {
     let whisper = converted(test_file("tiny-whisper.zip"));
     let m = b.put("Whisper Tiny", "speech-to-text", &whisper);
     b.allow(&[&m]);
-    let mp3 = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../internal/runtime/testdata/tone.mp3"
-    );
+    let mp3 = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/tone.mp3");
     let mp3 = std::fs::read(mp3).unwrap();
     let (long, short) = (tone(2.0), tone(0.5));
     let call = Some(("call.wav", &long[..]));

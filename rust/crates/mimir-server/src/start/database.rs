@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Opening the server's databases and data folder, as internal/store's
-//! `Open` does: the folders, the schema, the first team, secrets still kept
+//! Opening the server's databases and data folder: the folders, the schema, the first team, secrets still kept
 //! in plain text, and typed-in connection strings moved to saved
 //! connections. All of it waits on the database, so it runs before the
 //! server does, or on a thread that may block.
@@ -25,23 +24,8 @@ use crate::webhooks::store::DEFAULT_TEAM;
 
 use super::adopt;
 
-/// How long an unfinished upload stays before a start removes it: Go's
-/// `staleTemp`.
+/// How long an unfinished upload stays before a start removes it.
 const STALE: Duration = Duration::from_secs(6 * 60 * 60);
-
-/// Who looks after the schema of a database that has one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Schema {
-    /// The Go server: an existing schema is compared with this server's
-    /// and left as it is. A database with none of the tables gets them.
-    Check,
-    /// This server: the schema is brought up to its own.
-    Apply,
-}
-
-/// Who looks after the schema today. Becomes [`Schema::Apply`] when the Go
-/// server is gone.
-pub const SCHEMA: Schema = Schema::Check;
 
 /// Why the store didn't open.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,7 +56,6 @@ pub struct Plan<'a> {
     pub log_database_url: &'a str,
     pub data: &'a str,
     pub secrets: &'a SecretBox,
-    pub schema: Schema,
 }
 
 /// What opening came to.
@@ -84,13 +67,9 @@ pub struct Opened {
     pub sealed: usize,
     /// Saved connections made for typed-in ones.
     pub adopted: usize,
-    /// How the schema differs from this server's, when it was only
-    /// checked; empty when it doesn't.
-    pub differs: String,
 }
 
-/// Opens the store once: everything Go's `Open` does before it returns.
-/// The server's cores then connect on their own.
+/// Opens the store once. The server's cores then connect on their own.
 pub fn open(plan: &Plan<'_>) -> Result<Opened, Error> {
     folders(plan.data)?;
     let mut opened = Opened::default();
@@ -101,8 +80,7 @@ pub fn open(plan: &Plan<'_>) -> Result<Opened, Error> {
     if separate_log(plan) {
         let log = connect(plan.log_database_url)
             .map_err(|e| Error::Other(format!("log database: {e}")))?;
-        let result =
-            bring_up(&log, true, plan.schema, &mut opened).map_err(failed("migrate log database"));
+        let result = bring_up(&log, true, &mut opened).map_err(failed("migrate log database"));
         log.close();
         result?;
     }
@@ -114,11 +92,7 @@ fn separate_log(plan: &Plan<'_>) -> bool {
 }
 
 fn prepare(db: &PgDb, plan: &Plan<'_>, opened: &mut Opened) -> Result<(), Error> {
-    bring_up(db, false, plan.schema, opened).map_err(failed("migrate"))?;
-    if !opened.differs.is_empty() {
-        // The rest reads tables that may lack a column.
-        return Ok(());
-    }
+    bring_up(db, false, opened).map_err(failed("migrate"))?;
     first_team(db).map_err(failed("first team"))?;
     opened.sealed = seal_plain(db, plan.secrets)?;
     opened.adopted = adopt::typed_sources(db, plan.secrets)?;
@@ -172,15 +146,9 @@ pub fn connect(url: &str) -> Result<PgDb, String> {
         .map_err(|e| format!("store: connect to {}: {e}", redact(url)))
 }
 
-/// Applies the schema, or compares it when another server looks after it.
-fn bring_up(db: &PgDb, log: bool, owner: Schema, opened: &mut Opened) -> stormbreaker::Result<()> {
-    if owner == Schema::Apply || schema::is_new(db, log)? {
-        opened.steps += schema::bring_up(db, log)?.changes.len();
-        return Ok(());
-    }
-    if !log {
-        opened.differs = mimir_store::schema_plan(db)?.sql();
-    }
+/// Brings the schema up to this server's.
+fn bring_up(db: &PgDb, log: bool, opened: &mut Opened) -> stormbreaker::Result<()> {
+    opened.steps += schema::bring_up(db, log)?.changes.len();
     Ok(())
 }
 
