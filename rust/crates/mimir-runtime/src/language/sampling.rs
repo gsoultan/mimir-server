@@ -53,8 +53,6 @@ pub struct Sampling<'a> {
     /// Names a helper for [`Cache`](crate::Cache) to load and set `helper`
     /// to.
     pub helper_model: Option<Helper<'a>>,
-    /// Reads control tokens written in the prompt as those tokens.
-    pub(super) special: bool,
 }
 
 /// The text a language model wrote.

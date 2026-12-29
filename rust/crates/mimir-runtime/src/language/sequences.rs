@@ -397,7 +397,7 @@ impl Sequence<'_> {
         let pos = self.tokens.len();
         let some = |n: usize| ids.get(..n).unwrap_or(ids);
         if self.of.batched() {
-            let n = graph_at_once(ids.len());
+            let n = graph_at_once(ids.len(), all);
             let read = Read {
                 slot: self.slot,
                 ids: some(n).to_vec(),
@@ -408,7 +408,7 @@ impl Sequence<'_> {
         }
         let read = self.with(|reader| {
             let r = reader.as_mut().ok_or_else(lost)?;
-            let n = r.at_once(ids.len());
+            let n = r.at_once(ids.len(), all);
             r.read(some(n), pos, all, out)?;
             Ok(n)
         });

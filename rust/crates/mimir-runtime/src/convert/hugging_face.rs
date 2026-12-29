@@ -12,6 +12,8 @@ use mim::import::{
     from_hugging_face, merge, parse_safetensors, HfFiles, Source, LLAMA_ARCHITECTURES,
 };
 
+use serde_json::Value;
+
 use super::zip::{list, Entry, Fault};
 use super::{build_language, refused, unsupported};
 use crate::error::Result;
@@ -102,12 +104,46 @@ pub(super) fn open<T>(b: &[u8], then: impl FnOnce(&Source<'_>) -> Result<T>) -> 
             pooling: pooling.as_deref(),
         },
     );
-    let arch = described.or_else(|e| refused(&e))?;
+    let arch = described.or_else(|e| unsupported(why(&e, config.as_deref())))?;
     if LLAMA_ARCHITECTURES.contains(&arch) {
         // A language model gets the forward pass a GGUF one does.
         build_language(&mut source, arch)?;
     }
     then(&source)
+}
+
+/// Why the mim crate can't describe the model. What people meet most, a
+/// folder of another kind of model, is said in this server's own words.
+fn why(e: &mim::Error, config: Option<&[u8]>) -> String {
+    let detail = e.detail();
+    if detail == "there is no tokenizer.json" {
+        return "no tokenizer.json".to_owned();
+    }
+    if !(detail.starts_with("config.json: model ") && detail.contains(" is not known")) {
+        return detail.to_owned();
+    }
+    let config: Value = config
+        .and_then(|b| serde_json::from_slice(b).ok())
+        .unwrap_or_default();
+    format!(
+        "model {} of type {}: only Whisper, CLIP, the Llama, Mistral, Qwen 2 and 3, Gemma 2 and 3 \
+         and Phi 3 language models and BERT, XLM-RoBERTa and Nomic BERT encoders are known",
+        plain(config.get("architectures")),
+        plain(config.get("model_type")),
+    )
+}
+
+/// A JSON value without quotes, a missing one as `<nil>`.
+fn plain(v: Option<&Value>) -> String {
+    match v {
+        None | Some(Value::Null) => "<nil>".to_owned(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(all)) => {
+            let all: Vec<_> = all.iter().map(|v| plain(Some(v))).collect();
+            format!("[{}]", all.join(" "))
+        }
+        Some(v) => v.to_string(),
+    }
 }
 
 /// The bytes of a settings file.

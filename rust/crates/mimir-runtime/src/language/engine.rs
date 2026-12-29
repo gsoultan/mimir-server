@@ -4,12 +4,18 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What reads tokens and answers logits: ferrostat's own language models,
-//! and for files those don't know, the graph in the file.
+//! What reads tokens and answers logits: the graph in the file, and for
+//! fine-tunes, which a graph can't take in, ferrostat's own language
+//! models.
+//!
+//! Both compute the same, but the graph rounds what quantized weights are
+//! multiplied with to 8 bits, as the Go server and llama.cpp do, which is
+//! faster and moves the logits a little.
 
 use ferrostat::llm::{LoraConfig, Pretrained, PROJECTIONS};
 use ferrostat::map::Map;
 use ferrostat::model::{Dim, Feed, Model, Session};
+use ferrostat::StatError;
 
 use super::sequences::Read;
 use crate::budget::Share;
@@ -22,9 +28,9 @@ use crate::file::named;
 /// a graph gives for every token.
 pub(super) const MOST_AT_ONCE: usize = 64;
 
-/// The most tokens a graph reads at once in any number; more are read in
-/// powers of two, since a session keeps the steps of each number of tokens
-/// it has seen.
+/// The most guesses a graph checks at once in any number. Else it reads
+/// tokens in powers of two, since a session keeps the steps of each number
+/// of tokens it has seen.
 const ANY_NUMBER: usize = 16;
 
 /// The smallest cache, in tokens, that a conversation of its own starts
@@ -75,39 +81,34 @@ pub(super) trait Reader: Send {
     /// logits of the last of them, or of each.
     fn read(&mut self, ids: &[u32], pos: usize, all: bool, out: &mut Vec<f32>) -> Result<()>;
 
-    /// How many of the next n tokens to read at once.
-    fn at_once(&self, n: usize) -> usize;
+    /// How many of the next n tokens to read at once, for the logits of
+    /// all of them or the last.
+    fn at_once(&self, n: usize, all: bool) -> usize;
 }
 
 /// What makes the readers of a model.
 pub(super) enum Engine {
-    /// ferrostat's own model, whose weights its forks share.
-    Own(Box<Pretrained>),
     /// The file's graph, each conversation in a session of its own.
     Graph(Model),
+    /// ferrostat's own model, whose weights its forks share.
+    Own(Box<Pretrained>),
 }
 
 impl Engine {
-    /// Opens the model of a file without slots, or a fine-tune's with its
-    /// adapter.
+    /// Opens the model of a file, or of a fine-tune with its adapter.
     pub fn open(map: Map, adapter: Option<&Map>) -> Result<Engine> {
-        let own = Pretrained::from_map(map.clone());
-        match (own, adapter) {
-            (Ok(mut own), adapter) => {
-                if let Some(adapter) = adapter {
-                    apply(&mut own, adapter).map_err(|e| of_the_fine_tune(&e))?;
-                }
-                Ok(Engine::Own(Box::new(own)))
-            }
-            // A graph can't take an adapter in, so what ferrostat doesn't
-            // know can't be fine-tuned.
-            (Err(e), Some(_)) => Err(of_the_fine_tune(&e.into())),
-            (Err(_), None) => {
-                let model = Model::from_map(map).map_err(|e| Error::from(e).of_weights())?;
-                // A graph it can't run shows now, not at the first question.
-                model.session().map_err(|e| Error::from(e).of_weights())?;
-                Ok(Engine::Graph(model))
-            }
+        if adapter.is_some() {
+            return Ok(Engine::Own(Box::new(own(map, adapter)?)));
+        }
+        // A graph that can't be run shows now, not at the first question.
+        let graph = Model::from_map(map.clone()).and_then(|m| m.session().map(|_| m));
+        match graph {
+            Ok(m) => Ok(Engine::Graph(m)),
+            Err(e @ StatError::Unsupported(_)) => match own(map, None) {
+                Ok(m) => Ok(Engine::Own(Box::new(m))),
+                Err(_) => bad_weights(e),
+            },
+            Err(e) => Err(Error::from(e).of_weights()),
         }
     }
 
@@ -119,6 +120,17 @@ impl Engine {
             }),
             Engine::Graph(model) => Box::new(Graph::new(model)?),
         })
+    }
+}
+
+/// ferrostat's own model of a file, with the pairs of its adapter.
+pub(super) fn own(map: Map, adapter: Option<&Map>) -> Result<Pretrained> {
+    let opened = Pretrained::from_map(map).map_err(Error::from);
+    match adapter {
+        None => opened,
+        Some(adapter) => opened
+            .and_then(|mut m| apply(&mut m, adapter).map(|()| m))
+            .map_err(|e| of_the_fine_tune(&e)),
     }
 }
 
@@ -235,7 +247,7 @@ impl Reader for Own {
         Ok(())
     }
 
-    fn at_once(&self, n: usize) -> usize {
+    fn at_once(&self, n: usize, _: bool) -> usize {
         n.min(MOST_AT_ONCE)
     }
 }
@@ -305,9 +317,10 @@ impl Graph {
     }
 }
 
-/// How many of the next n tokens a graph reads at once.
-pub(super) fn graph_at_once(n: usize) -> usize {
-    if n <= ANY_NUMBER {
+/// How many of the next n tokens a graph reads at once, for the logits of
+/// all of them or the last.
+pub(super) fn graph_at_once(n: usize, all: bool) -> usize {
+    if n == 0 || all && n <= ANY_NUMBER {
         return n;
     }
     1 << n.min(MOST_AT_ONCE).ilog2()
@@ -332,7 +345,7 @@ impl Reader for Graph {
         Ok(())
     }
 
-    fn at_once(&self, n: usize) -> usize {
-        graph_at_once(n)
+    fn at_once(&self, n: usize, all: bool) -> usize {
+        graph_at_once(n, all)
     }
 }

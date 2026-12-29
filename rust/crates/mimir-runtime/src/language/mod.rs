@@ -11,6 +11,8 @@ mod engine;
 mod sampling;
 mod sequences;
 mod shape;
+#[cfg(test)]
+mod tests;
 mod vocab;
 
 use std::sync::OnceLock;
@@ -219,8 +221,8 @@ impl LanguageModel {
         }
         let stops = self.format.stops().iter().map(|&s| s.to_owned());
         s.stop.extend(stops);
-        s.special = true;
-        self.generate(cancel, &self.format.render(messages), s)
+        let ids = self.encode(&self.format.render(messages), true, true)?;
+        self.go_on(cancel, ids, s)
     }
 
     /// The tokens of a chat as the model reads it, written in its chat
@@ -294,16 +296,13 @@ impl LanguageModel {
     }
 
     /// The model that makes embeddings: the layers of the file, with the
-    /// adapter's pairs. It shares the weights, not the caches.
+    /// adapter's pairs. It shares the file's weights.
     fn open_embedder(&self) -> Result<Turn<Pretrained>> {
         let (map, adapter) = &self.files;
-        match Engine::open(map.clone(), adapter.as_ref())? {
-            Engine::Own(m) => Ok(Turn::new(*m, Pretrained::fork)),
-            Engine::Graph(_) => {
-                let why = Pretrained::from_map(map.clone()).err();
-                let why = why.map_or(String::new(), |e| e.to_string());
-                bad_input(format!("this model can't make embeddings: {why}"))
-            }
+        match engine::own(map.clone(), adapter.as_ref()) {
+            Ok(m) => Ok(Turn::new(m, Pretrained::fork)),
+            Err(e) if adapter.is_some() => Err(e),
+            Err(e) => bad_input(format!("this model can't make embeddings: {e}")),
         }
     }
 
@@ -311,10 +310,15 @@ impl LanguageModel {
     /// prompt and [`Error::TooLong`] for one longer than the model's
     /// context. Once cancelled, it stops at the next token.
     pub fn generate(&self, cancel: &Cancel, prompt: &str, s: Sampling<'_>) -> Result<Generation> {
-        let ids = self.encode(prompt, s.special, true)?;
+        let ids = self.encode(prompt, false, true)?;
         if ids.is_empty() || prompt.is_empty() {
             return bad_input("the prompt is empty");
         }
+        self.go_on(cancel, ids, s)
+    }
+
+    /// Continues the tokens of a prompt.
+    fn go_on(&self, cancel: &Cancel, ids: Vec<u32>, s: Sampling<'_>) -> Result<Generation> {
         if ids.len() >= self.context {
             return Err(Error::TooLong {
                 tokens: ids.len(),

@@ -101,9 +101,17 @@ fn unsupported<T>(why: impl fmt::Display) -> Result<T> {
     Err(Error::Unsupported(why.to_string()))
 }
 
-/// The same of an error of the mim crate's.
+/// The same of an error of the mim crate's, without the kind of file it
+/// puts in front.
 fn refused<T>(e: &mim::Error) -> Result<T> {
-    unsupported(e.detail())
+    let why = e.detail();
+    let kinds = ["onnx: ", "gguf: "];
+    unsupported(
+        kinds
+            .iter()
+            .find_map(|k| why.strip_prefix(k))
+            .unwrap_or(why),
+    )
 }
 
 /// The format of a file from its leading bytes, or `None` when it is none
@@ -246,10 +254,16 @@ fn build_language(source: &mut Source<'_>, arch: &str) -> Result<()> {
     let config = match LlamaConfig::read(&source.metadata, 0) {
         Ok(c) => c,
         Err(e) => {
+            let why = e.detail();
+            // The mim crate tells the two apart, this server does not.
+            let or = if why.ends_with(" is missing") {
+                " or invalid"
+            } else {
+                ""
+            };
             return unsupported(format_args!(
-                "it doesn't describe a whole {arch} model: {}",
-                e.detail()
-            ))
+                "it doesn't describe a whole {arch} model: {why}{or}"
+            ));
         }
     };
     let options = LlamaOptions {
