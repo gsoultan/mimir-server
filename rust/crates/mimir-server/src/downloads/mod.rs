@@ -13,15 +13,18 @@ pub mod excel;
 pub mod fields;
 pub mod reply;
 mod solutions;
+pub mod upload;
 mod visits;
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kakarot::{Code, Ctx, Error, Result};
 use kinetio_http::stream::{BodyReader, ResponseWriter};
 use kinetio_http::{Method, Request, Response, Service, StatusCode};
 
 use self::reply::{Body, Reply, Shape};
+use self::upload::Uploads;
 use crate::auth::Guard;
 use crate::scorings::models::caller;
 use crate::scorings::service::Scorings;
@@ -53,6 +56,8 @@ enum Page {
     Key2,
     /// /api/v2/solutions/{id}/runs/{run}/results
     RunResults2,
+    /// /api/uploads, sent to
+    Upload,
 }
 
 impl Page {
@@ -66,6 +71,7 @@ impl Page {
             }
             Page::Key | Page::Key2 | Page::Fields => "/mimir.v1.SolutionService/LookupSolution",
             Page::SetFields => "/mimir.v1.SolutionService/UpdateSolution",
+            Page::Upload => "/mimir.v1.ModelService/CreateModel",
         }
     }
 
@@ -118,6 +124,18 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
     Some((page, part(id)?, of))
 }
 
+/// Whether the call is answered here when models are added here too:
+/// [`serves`], and the uploads they are added from. `CreateModel` takes
+/// them from this process's list, so both move at once.
+#[must_use]
+pub fn serves_with_uploads(req: &Request<'_>) -> bool {
+    is_upload(req) || serves(req)
+}
+
+fn is_upload(req: &Request<'_>) -> bool {
+    req.method() == Method::Post && req.path() == "/api/uploads"
+}
+
 /// Whether the call is answered here. A PDF report isn't.
 #[must_use]
 pub fn serves(req: &Request<'_>) -> bool {
@@ -135,6 +153,7 @@ pub struct Downloads {
     scorings: Scorings,
     solutions: Solutions,
     visits: Visits,
+    uploads: Option<Arc<Uploads>>,
 }
 
 impl Downloads {
@@ -144,7 +163,23 @@ impl Downloads {
             scorings,
             solutions,
             visits,
+            uploads: None,
         }
+    }
+
+    /// Takes uploads too, into the list `CreateModel` takes them from: see
+    /// [`serves_with_uploads`].
+    pub fn uploads(mut self, uploads: Arc<Uploads>) -> Self {
+        self.uploads = Some(uploads);
+        self
+    }
+
+    /// The page a call asks for here.
+    fn page(&self, req: &Request<'_>) -> Option<(Page, String, String)> {
+        if self.uploads.is_some() && is_upload(req) {
+            return Some((Page::Upload, String::new(), String::new()));
+        }
+        find(req.method(), req.path()).filter(|_| serves(req))
     }
 
     /// `rest` with the downloads served in front of it.
@@ -178,6 +213,10 @@ impl Downloads {
             Page::Results2 => solutions::results2(&self.solutions, req, p, id).await,
             Page::Key2 => solutions::key2(&self.solutions, p, id, of).await,
             Page::RunResults2 => solutions::run_results2(&self.solutions, req, p, id, of).await,
+            Page::Upload => match &self.uploads {
+                Some(uploads) => uploads.receive(req, body, p).await,
+                None => Err(Error::new(Code::NOT_FOUND, "No such page.")),
+            },
         }
     }
 
@@ -221,7 +260,7 @@ pub struct Before<L> {
 
 impl<L: Service> Service for Before<L> {
     async fn call(&self, req: Request<'_>) -> Response {
-        if serves(&req) {
+        if self.downloads.page(&req).is_some() {
             // Every download is a stream.
             return Response::new(StatusCode::INTERNAL_SERVER_ERROR);
         }
@@ -229,15 +268,12 @@ impl<L: Service> Service for Before<L> {
     }
 
     fn is_stream(&self, req: &Request<'_>) -> bool {
-        serves(req) || self.rest.is_stream(req)
+        self.downloads.page(req).is_some() || self.rest.is_stream(req)
     }
 
     async fn call_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
-        if !serves(&req) {
+        let Some((page, id, of)) = self.downloads.page(&req) else {
             return self.rest.call_stream(req, body, response).await;
-        }
-        let Some((page, id, of)) = find(req.method(), req.path()) else {
-            return;
         };
         let reply = self
             .downloads

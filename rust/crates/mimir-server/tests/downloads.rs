@@ -495,3 +495,63 @@ fn a_plan_s_visits_download_for_everyone_or_one() {
     );
     assert_eq!(h.ask(Method::Get, &path, &h.stranger, &[]).status, 404);
 }
+
+#[test]
+fn a_model_file_is_uploaded_and_waits_for_its_owner() {
+    let _one = serial();
+    let Some(h) = home("Uploads") else { return };
+    let u = user(&h.db, &h.team.id, &format!("{}@example.com", id()), 3, "");
+    let (_, cookie) = session(&h.db, &u);
+    let owner = format!("user {}", u.id);
+    let send = |cookie: &str, body: &[u8]| {
+        http(
+            h.server.addr,
+            Method::Post,
+            "/api/uploads",
+            body,
+            &[("cookie", cookie), ("user-agent", CHROME)],
+        )
+    };
+    assert_eq!(send(&h.viewer, b"weights").status, 403);
+    assert_eq!(
+        send(&cookie, b"").text(),
+        "{\"code\":\"invalid_argument\",\"message\":\"The model file is empty.\"}\n"
+    );
+    let weights: Vec<u8> = (0..(5u32 << 19)).map(|i| (i % 251) as u8).collect();
+    let got = send(&cookie, &weights);
+    assert_eq!(got.status, 200, "{}", got.text());
+    let said = json(got.text());
+    assert_eq!(said["size"], weights.len());
+    let name = said["upload"].as_str().unwrap();
+    assert!(UPLOADS.take(name, "user someone else").is_none());
+    let kept = UPLOADS.take(name, &owner).unwrap();
+    assert!(std::fs::read(&kept.path).unwrap() == weights);
+    let path = kept.path.clone();
+    drop(kept);
+    assert!(!path.exists());
+
+    let big = send(&cookie, &vec![1; (3 << 20) + 1]);
+    assert_eq!(big.status, 413);
+    assert_eq!(
+        json(big.text())["message"],
+        "This file is larger than the 3 MB this server takes. An owner can raise the limit with -max-model-mb."
+    );
+    for _ in 0..4 {
+        assert_eq!(send(&cookie, b"weights").status, 200);
+    }
+    assert_eq!(
+        json(send(&cookie, b"weights").text())["message"],
+        "You have 4 uploads waiting to be added as models. Add them, or wait an hour for them to expire."
+    );
+    // Only the four that wait are on the disk.
+    let left = || {
+        std::fs::read_dir(test_data().join("models"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".upload-"))
+            .count()
+    };
+    assert_eq!(left(), 4);
+    UPLOADS.sweep(Duration::ZERO);
+    assert_eq!(left(), 0);
+}

@@ -106,6 +106,13 @@ pub static METER: std::sync::LazyLock<Arc<usage::Meter>> =
 pub static ANSWERS: std::sync::LazyLock<Arc<quality::answers::Answers>> =
     std::sync::LazyLock::new(quality::answers::Answers::new);
 
+/// The uploads the servers under test keep, of up to three megabytes.
+pub static UPLOADS: std::sync::LazyLock<Arc<downloads::upload::Uploads>> =
+    std::sync::LazyLock::new(|| {
+        std::fs::create_dir_all(test_data().join("models")).unwrap();
+        downloads::upload::Uploads::new(&test_data().display().to_string(), 3 << 20)
+    });
+
 /// The Rust server with nothing behind it: only what it serves answers.
 pub fn server(url: String) -> Running {
     let shutdown = Shutdown::new();
@@ -249,10 +256,12 @@ pub fn server(url: String) -> Running {
                 large,
                 limits::Split::new(&limits::DOCUMENT_SERVICES, documents, small),
             );
-            let local = Downloads::new(guard.clone(), scored, solved, planned).before(local);
+            let local = Downloads::new(guard.clone(), scored, solved, planned)
+                .uploads(UPLOADS.clone())
+                .before(local);
             let front = Front::new(local, Ui::new("/nonexistent"), None, proxies)
                 .serving(served)
-                .plain(downloads::serves)
+                .plain(downloads::serves_with_uploads)
                 .uploads(uploads::Gate::new(uploads::DEFAULT_MAX_UPLOADS))
                 .changes(changes);
             serve_on(listener, front, Config::default(), Some(handle))
