@@ -67,7 +67,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn paths_are_read_as_go_reads_them() {
+    fn paths_are_read() {
         for (p, want) in [
             ("a//b/./c", "a/b/c"),
             ("a/../b", "b"),

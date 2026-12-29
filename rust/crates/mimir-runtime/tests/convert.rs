@@ -60,7 +60,7 @@ fn ours(go: &str) -> String {
 }
 
 #[test]
-fn files_become_what_go_makes_of_them() {
+fn files_become() {
     for c in answers::<Vec<Case>>("convert.json") {
         let b = match c.file.as_str() {
             "" => base64(c.bytes.as_deref().unwrap_or("")),

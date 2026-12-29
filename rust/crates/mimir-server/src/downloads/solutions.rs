@@ -341,8 +341,8 @@ impl Make for Rows2 {
     }
 }
 
-/// What the standard API says about the run a result is of. Go's
-/// `runMeta`, a map whose keys come sorted.
+/// What the standard API says about the run a result is of. A map whose keys
+/// come sorted.
 fn meta(sol: &Solution, run: &tables::SolutionRun, key: Option<&str>) -> String {
     let mut o = Obj::new();
     if let Some(t) = run.end_time {
@@ -691,7 +691,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_come_as_go_reads_them() {
+    fn rows_come() {
         let sent = br#"{"Rows":[{"id":"a","n":1.50,"yes":true,"no":null,"l":[1,"x"]},null]} left"#;
         let rows = rows_sent(sent).unwrap();
         let cell = |k: &str| rows[0][k].as_str();

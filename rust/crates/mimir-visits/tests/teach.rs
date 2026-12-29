@@ -188,7 +188,7 @@ fn check_proof(name: &str, want: &Value, h: &History) {
 }
 
 #[test]
-fn teaches_offers_and_proves_as_go_does() {
+fn teaches_offers_and_proves() {
     let all: Value = serde_json::from_str(include_str!("../testdata/teach.json")).unwrap();
     for (i, want) in all["cases"].as_array().unwrap().iter().enumerate() {
         let c = &want["in"];
@@ -248,7 +248,7 @@ fn known(s: &Spec) -> Value {
 }
 
 #[test]
-fn reads_records_as_go_does() {
+fn reads_records() {
     let all: Value = serde_json::from_str(include_str!("../testdata/records.json")).unwrap();
     for (i, want) in all.as_array().unwrap().iter().enumerate() {
         let today = int(want, "today");

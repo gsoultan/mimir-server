@@ -5,9 +5,7 @@
 // at the root of this repository.
 
 //! `ScoringService`: listing scorings, viewing one with its first results,
-//! changing how often it runs again, and deleting one. Making, running and
-//! cancelling a scoring stay with the Go server: each wakes or stops the Go
-//! server's scoring runner, which answers the rows with the model.
+//! changing how often it runs again, and deleting one. Making, running and cancelling one are in [`super::queue`].
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -43,7 +41,7 @@ const SAMPLE: usize = 10;
 pub struct Scorings {
     db: Database,
     secrets: Option<SecretBox>,
-    /// The Go server's data directory: scorings/ is in it.
+    /// The data folder: scorings/ is in it.
     pub(crate) data: String,
     pub(super) record: Recorder,
 }
@@ -380,7 +378,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn durations_read_as_go_writes_them() {
+    fn durations_read() {
         assert_eq!(go_duration(3600), "1h0m0s");
         assert_eq!(go_duration(5430), "1h30m30s");
         assert_eq!(go_duration(30 * 24 * 3600), "720h0m0s");
@@ -389,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn buckets_are_read_as_go_reads_them() {
+    fn buckets_are_read() {
         assert_eq!(
             bucket_of(r#"{"bucket":"b","provider":"s3"}"#).as_deref(),
             Some("b")

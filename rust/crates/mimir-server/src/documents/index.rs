@@ -539,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn packs_as_go_does() {
+    fn packs() {
         // quantize([0.5, -1, 0.25, 0.004]) and quantize of zeros.
         let v = pack(&[0.5, -1.0, 0.25, 0.004]);
         assert_eq!(v[..4], ((1.0f64 / 127.0) as f32).to_le_bytes());

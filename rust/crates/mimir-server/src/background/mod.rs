@@ -6,8 +6,7 @@
 
 //! What the server does on its own, between calls.
 //!
-//! The Go server still runs these loops, so nothing here starts by itself:
-//! [`Background::start`] is for the switch. Every loop runs on the core
+//! Every loop runs on the core
 //! that starts it, on one [`Background`], and puts its heavy work on the
 //! blocking pool.
 
@@ -336,8 +335,7 @@ impl Background {
     /// going after `limit` are dropped, which leaves their work queued for
     /// the next start.
     ///
-    /// The switch calls this after the server has answered its last
-    /// request (Go gives those 15 seconds) and before the database pools go.
+    /// For after the server has answered its last request and before the database pools go.
     pub async fn finish(&self, limit: Duration) {
         self.stop.stop();
         let running = std::mem::take(&mut *self.running.borrow_mut());

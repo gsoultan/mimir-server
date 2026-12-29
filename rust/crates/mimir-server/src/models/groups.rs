@@ -567,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_are_found_again_as_go_finds_them() {
+    fn rows_are_found_again() {
         for (i, c) in list(&go()["cells"]).iter().enumerate() {
             let (file, target) = (c["file"].as_str().unwrap(), c["target"].as_str().unwrap());
             let number = |v: &Value| usize::try_from(v.as_u64().unwrap()).unwrap();
@@ -590,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_are_split_as_go_splits_them() {
+    fn rows_are_split() {
         for (i, c) in list(&go()["splits"]).iter().enumerate() {
             let right = list(&c["right"]).iter().map(|v| v == &json!(true));
             let cells = texts(&c["cells"]).into_iter().zip(right);

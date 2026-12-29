@@ -9,15 +9,12 @@
 //! them, and `SignInService` (see [`super::signin`]).
 //!
 //! Here: `UpdateAlerts`, `SendTestAlert`, `UpdateRetention`, `GetCompanyDaysOff`,
-//! `UpdateCompanyDaysOff`, `GetSetupState`, `CheckDatabase` and `Setup`
-//! (behind a Go server, which holds the setup token, it makes the first
-//! owner). The rest of `SettingsService` is beside
+//! `UpdateCompanyDaysOff`, `GetSetupState`, `CheckDatabase` and `Setup`. The rest of `SettingsService` is beside
 //! what it is about: the update calls in [`super::updates`], `GetAbout` in
 //! [`super::about`], `GetDatabaseInfo` in [`super::database`], `GetSettings`
 //! and `UpdateTraining` in [`crate::training::settings`], `UpdateLimits` and
 //! `GetUsage` in [`crate::usage::service`], `UpdateSecurity` in
-//! [`crate::accounts::service`]. Those that tell of one process are served
-//! only when nothing is behind this server.
+//! [`crate::accounts::service`].
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -332,9 +329,7 @@ impl Settings {
     }
 
     /// Go's `Setup`. Making the first owner needs the one-time setup token,
-    /// which the server that made it at its start keeps in memory: this one
-    /// when it stands alone, else the Go server, which the call is passed
-    /// to.
+    /// which this server made at its start and keeps in memory.
     async fn setup(&self, ctx: Ctx, req: pb::SetupRequest) -> Result<pb::SetupResponse> {
         let db = self.db().await?;
         if store::count_users(&db).await? > 0 {
@@ -354,7 +349,7 @@ impl Settings {
     async fn read_company_days_off(&self, c: &CompanyDaysOff) -> Result<(Vec<DayOff>, String)> {
         match company::read(&self.db, self.secrets.as_ref(), c).await {
             Ok(days) => Ok((days, String::new())),
-            Err(Unread::Why(why) | Unread::NotHere(why)) => Ok((Vec::new(), why)),
+            Err(Unread::Why(why)) => Ok((Vec::new(), why)),
             Err(Unread::Failed(e)) => Err(e),
         }
     }

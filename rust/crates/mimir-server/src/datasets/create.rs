@@ -73,8 +73,7 @@ fn template_kind(t: &Template) -> i32 {
 impl Datasets {
     /// The template with id, None for an empty id, or "There's no template
     /// called …" for one that doesn't exist or the caller can't see. A team's
-    /// template that can't be read from the database reads as missing, as in
-    /// Go.
+    /// template that can't be read from the database reads as missing.
     pub(super) async fn template(
         &self,
         db: &AsyncPgDb,
@@ -255,7 +254,7 @@ impl Datasets {
                 answer: req.target.trim().to_owned(),
                 ..By::default()
             };
-            let read = self.fetch_to_learn(&ctx, &conn, &query, by, None).await?;
+            let read = self.fetch_to_learn(&conn, &query, by, None).await?;
             file = read.csv;
             from_query = !query.is_empty();
             if from_query {
@@ -428,9 +427,7 @@ impl Datasets {
                 "These examples were uploaded, so there's nothing to fetch again.",
             ));
         } else {
-            self.refresh(&db, &mut d)
-                .await
-                .map_err(|why| refresh_error(&ctx, why))?;
+            self.refresh(&db, &mut d).await.map_err(refresh_error)?;
         }
         self.record
             .audit(p, "dataset.refresh", &d.name, &format!("{} rows", d.rows))
@@ -448,7 +445,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picks_the_date_column_as_go_does() {
+    fn picks_the_date_column() {
         let cols = vec![
             Column {
                 name: "a".into(),

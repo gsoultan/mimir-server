@@ -21,11 +21,15 @@ use mimir_server::settings::{about, updates::Upkeep};
 use mimir_server::start::{boot, ops};
 use mimir_server::update::launch;
 use mimir_server::workers::role;
-use mimir_server::{config, config::PROGRAM, gpu, health, shedding, stop};
+use mimir_server::{config, config::PROGRAM, gpu, health, shedding, stop, VERSION};
 
 fn main() -> ExitCode {
     about::started();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if about::version_asked(&args) {
+        println!("{PROGRAM} {VERSION}");
+        return ExitCode::SUCCESS;
+    }
     launch::switch(&args);
     if let Some(done) = ops::run(&args) {
         return done;

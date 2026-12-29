@@ -156,7 +156,7 @@ pub struct NewWebhook<'a> {
     pub team: &'a str,
 }
 
-/// Adds an enabled webhook, its secret sealed as the Go server seals it.
+/// Adds an enabled webhook, its secret sealed.
 pub async fn create(
     db: &AsyncPgDb,
     box_: &SecretBox,

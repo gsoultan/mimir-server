@@ -7,8 +7,7 @@
 //! `VisitService`. Here are the service, planning routes (`PlanVisits`), and
 //! listing, viewing, scheduling and deleting saved plans and order forecasts;
 //! making plans is in `planning.rs`, making and teaching forecasts in
-//! `forecasts.rs` and `teaching.rs`. What needs a part of the server that
-//! isn't given ([`Partners`]) stays with the Go server.
+//! `forecasts.rs` and `teaching.rs`. [`Partners`] is what they use of the rest of the server.
 
 use crate::log;
 use std::collections::HashMap;
@@ -192,8 +191,8 @@ impl Visits {
         svc
     }
 
-    /// Go's `openSecret` on a row's connection string: a row whose string
-    /// can't be opened reads as a failure, as in Go.
+    /// On a row's connection string: a row whose string can't be opened reads
+    /// as a failure.
     fn check_dsn(&self, dsn: &str, context: &str) -> Result<()> {
         match &self.secrets {
             Some(b) if !dsn.is_empty() => b
@@ -288,8 +287,8 @@ impl Visits {
         })
     }
 
-    /// Go's `get` on a model: missing unless it is the caller's team's
-    /// and their access reaches it. Ok(None) is Go's NotFound.
+    /// Missing unless it is the caller's team's and their access reaches it.
+    /// Ok(None) is Go's NotFound.
     async fn model_for(
         &self,
         db: &AsyncPgDb,
@@ -978,7 +977,7 @@ impl Visits {
     }
 }
 
-/// A training run as a forecast reads it. Go's `store.Job`, the parts used.
+/// A training run as a forecast reads it. The parts used.
 #[derive(Clone, Debug, Default)]
 struct Job {
     id: String,
@@ -988,7 +987,7 @@ struct Job {
     report: Option<Report>,
 }
 
-/// Go's `store.Report`, the scores a forecast shows.
+/// The scores a forecast shows.
 #[derive(Clone, Debug, Default)]
 struct Report {
     accuracy: f64,
@@ -1463,7 +1462,7 @@ pub(super) fn plan_proto(
     out
 }
 
-/// Go's `planSalespersonProto`, from the row's own columns.
+/// From the row's own columns.
 fn person_proto(sp: &tables::VisitPlanSalesperson) -> pb::PlanSalesperson {
     pb::PlanSalesperson {
         id: sp.salesperson_id.clone(),
@@ -1538,7 +1537,7 @@ fn part_proto(p: &Part) -> pb::ReasonPart {
 }
 
 /// Their days and the likely customers left over, from the row's detail. A
-/// detail that isn't an object reads as no days, as in Go.
+/// detail that isn't an object reads as no days.
 pub(super) fn person_plan_proto(
     sp: &tables::VisitPlanSalesperson,
     lang: &str,
@@ -1636,31 +1635,6 @@ pub fn paths(svc: &grpcx::Service<VisitService>) -> Vec<String> {
         .collect()
 }
 
-/// The methods served here for some requests only (see
-/// [`crate::front::Front::partly`]).
-pub fn partly() -> Vec<String> {
-    [
-        "SimulateVisitPlan",
-        "CreateVisitPlan",
-        "RunVisitPlan",
-        "SetVisitPlanRepeat",
-        "CreateVisitForecast",
-        "TeachVisitForecast",
-        "SetVisitForecastHistory",
-        "SetVisitForecastQuery",
-        "RenewVisitForecast",
-        "GetVisitForecastProof",
-        "DeleteVisitForecast",
-        "GetVisitPlanResults",
-        "GetForecastCustomer",
-        "PeekHistory",
-        "CheckHistory",
-    ]
-    .iter()
-    .map(|m| format!("/{}/{m}", VisitService::NAME))
-    .collect()
-}
-
 fn endpoint<Req, Resp, F>(s: &Rc<Visits>, f: F) -> Endpoint<Req, Resp>
 where
     Req: 'static,
@@ -1686,7 +1660,7 @@ mod tests {
     }
 
     #[test]
-    fn words_schedules_as_go_does() {
+    fn words_schedules() {
         let daily = Schedule {
             at_minute: 6 * 60,
             weekdays: vec![],
@@ -1702,7 +1676,7 @@ mod tests {
     }
 
     #[test]
-    fn words_durations_and_times_as_go_does() {
+    fn words_durations_and_times() {
         assert_eq!(go_duration(3600), "1h0m0s");
         assert_eq!(go_duration(86400), "24h0m0s");
         assert_eq!(go_duration(5400), "1h30m0s");

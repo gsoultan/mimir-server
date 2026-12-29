@@ -207,7 +207,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn model_types_fit_as_go_fits_them() {
+    fn model_types_fit() {
         let custom = |name: &str, input: &str, answers: &str| Architecture {
             name: name.into(),
             input: input.into(),

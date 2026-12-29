@@ -378,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn days_are_read_as_go_reads_them() {
+    fn days_are_read() {
         assert_eq!(parse_day("2026-12-31"), day(2026, 12, 31));
         assert_eq!(parse_day("31/12/2026"), day(2026, 12, 31));
         assert_eq!(parse_day("2026-12-31 08:00:00 WIB"), day(2026, 12, 31));
@@ -391,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_are_read_as_go_reads_them() {
+    fn lists_are_read() {
         let got =
             read(b"date,end_date,name\n2026-12-25,,Christmas\n2026-03-20,2026-03-21,Lebaran\n")
                 .unwrap();

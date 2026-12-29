@@ -8,12 +8,7 @@
 //! files: listing, viewing, making and changing collections, and viewing
 //! documents, their passages, files and thumbnails.
 //!
-//! The others are in [`super::library`], [`super::search`] and
-//! [`super::ask`]. While a Go server is behind this one they stay with it,
-//! which holds what they need in its memory: `AddDocument` wakes its
-//! document reader, `DeleteDocument` and `DeleteCollection` drop the
-//! passages its searches keep in memory, and `Search`, `Ask` and
-//! `SortPhotos` embed, rank and write with its models.
+//! The others are in [`super::library`], [`super::search`] and [`super::ask`]: `AddDocument` wakes the document reader, `DeleteDocument` and `DeleteCollection` drop the passages kept in memory for searches, and `Search`, `Ask` and `SortPhotos` embed, rank and write with models.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -411,7 +406,7 @@ const PHOTOS_HAVE_NO_MODELS: &str = "A photo collection is found by words; it ha
 struct Models<'a> {
     db: &'a AsyncPgDb,
     p: &'a Principal,
-    /// The model types people described, as the Go server holds them.
+    /// The model types people described.
     customs: &'a [Architecture],
     /// Whether this server runs models itself.
     local: bool,
@@ -600,8 +595,8 @@ pub(super) async fn seen_collection(
     }
 }
 
-/// A document in a collection the caller may see, and the collection. Go's `getDocument`:
-/// when its collection can't be read, for any reason, it is missing.
+/// A document in a collection the caller may see, and the collection. When its
+/// collection can't be read, for any reason, it is missing.
 pub(super) async fn seen_document(
     db: &AsyncPgDb,
     p: &Principal,
@@ -764,7 +759,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn api_names_as_go_writes_them() {
+    fn api_names() {
         for (name, want) in [
             ("Help Desk", "help-desk"),
             ("  Policies (2026)!  ", "policies-2026"),
@@ -779,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn names_and_instructions_as_go_checks_them() {
+    fn names_and_instructions() {
         assert_eq!(parse_name("  Help  ").ok().as_deref(), Some("Help"));
         assert!(parse_name("   ").is_err());
         assert!(parse_name(&"é".repeat(100)).is_ok());

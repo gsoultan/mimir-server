@@ -56,8 +56,8 @@ pub fn periods_ahead(from: i64, every: &str, ahead: usize) -> Vec<String> {
             d = match every {
                 "day" => d + 1,
                 "week" => d + 7,
-                // A day the month doesn't have runs on into the next, as in
-                // Go: 31 January and a month is 3 March.
+                // A day the month doesn't have runs on into the next: 31
+                // January and a month is 3 March.
                 _ => match civil_from_days(d) {
                     (y, 12, day) => days_from_civil(y + 1, 1, day),
                     (y, m, day) => days_from_civil(y, m + 1, day),

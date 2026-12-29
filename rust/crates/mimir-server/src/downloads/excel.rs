@@ -23,8 +23,7 @@ use crate::templates::flate::Deflate;
 /// How many rows a sheet holds, after its header.
 const MAX_ROWS: u64 = 1_048_575;
 
-/// The most characters Excel takes in a cell; the rest is cut, as the Go
-/// server's library cuts it.
+/// The most characters Excel takes in a cell; the rest is cut.
 const MAX_CELL: usize = 32_767;
 
 const CONTENT_TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -386,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn names_sheets_and_columns_as_go_does() {
+    fn names_sheets_and_columns() {
         assert_eq!(sheet_name(" [a]:b "), "a  b");
         assert_eq!(sheet_name("***"), "Result");
         assert_eq!(sheet_name(&"é".repeat(40)).chars().count(), 31);

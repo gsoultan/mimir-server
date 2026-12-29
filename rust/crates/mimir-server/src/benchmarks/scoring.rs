@@ -145,8 +145,8 @@ impl Scoring {
     }
 
     /// Scores a model a run just made on the benchmarks frozen from the
-    /// dataset it learned from, so the leaderboard keeps up. Go's
-    /// `ScoreOnBenchmarks`; what goes wrong is logged.
+    /// dataset it learned from, so the leaderboard keeps up. What goes wrong
+    /// is logged.
     pub async fn on_benchmarks(&self, db: &AsyncPgDb, j: &tables::TrainingJob) {
         if j.model_id.is_empty() {
             return;

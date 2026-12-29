@@ -328,8 +328,8 @@ fn splits(
     let mut known: Vec<f64> = paces.map(|g| g.millis).collect();
     let borrowed = known.is_empty();
     if borrowed {
-        // Without a rented GPU this server's own paces ("") don't count, as
-        // in Go: its hardware says little of the workers'.
+        // Without a rented GPU this server's own paces ("") don't count: its
+        // hardware says little of the workers'.
         let rented = cloud.map_or("", |c| c.name.as_str());
         let elsewhere = t.alone(&a.name).filter(|(place, _)| *place != rented);
         known.extend(elsewhere.map(|(_, xs)| median(xs)).min_by(f64::total_cmp));

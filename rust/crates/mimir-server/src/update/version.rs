@@ -82,9 +82,9 @@ fn compare_pre(a: &str, b: &str) -> Ordering {
 mod tests {
     use super::*;
 
-    /// Go's `TestNewer`, and a few more.
+    /// And a few more.
     #[test]
-    fn newer_as_go_says() {
+    fn newer_as_expected() {
         for (a, b, want) in [
             ("0.4.0", "0.3.9", true),
             ("v0.4.0", "0.4.0", false),

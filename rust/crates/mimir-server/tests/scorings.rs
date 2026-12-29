@@ -93,7 +93,7 @@ fn audit(db: &PgDb, team: &str, action: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-fn scorings_are_listed_read_repeated_and_deleted_as_go_does() {
+fn scorings_are_listed_read_repeated_and_deleted() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

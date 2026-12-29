@@ -141,7 +141,7 @@ impl Datasets {
         self.dataset_dir().join(format!("{id}.before-fixes.csv"))
     }
 
-    /// Go's `datasetFile` for a table: its CSV.
+    /// Its CSV.
     pub(super) fn table_path(&self, id: &str) -> PathBuf {
         self.dataset_dir().join(format!("{id}.csv"))
     }
@@ -354,7 +354,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capitals_as_go_does() {
+    fn capitals() {
         assert_eq!(capital(""), "");
         assert_eq!(
             capital("there's no \"x\" column"),

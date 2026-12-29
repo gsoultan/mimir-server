@@ -67,9 +67,8 @@ const MORE: [(char, u8); 21] = [
     ('Ÿ', 0x9f),
 ];
 
-/// Text as the font reads it, its words one space apart: a letter it
-/// doesn't have is a question mark. Go's `pdfText`, which had one for
-/// [`MORE`] too.
+/// Text as the font reads it, its words one space apart: a letter it doesn't
+/// have is a question mark. Which had one for [`MORE`] too.
 pub fn encode(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len());
     for c in s.chars() {

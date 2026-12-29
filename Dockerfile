@@ -2,7 +2,8 @@
 
 # mimir-server on distroless, running as a non-root user. Build with:
 #
-#   docker build --build-arg VERSION=$(git describe --tags --always) -t mimir-server .
+#   docker build --build-arg VERSION=$(git describe --tags --always) \
+#     --build-arg COMMIT=$(git rev-parse HEAD) -t mimir-server .
 #
 # and run with the database URL and a volume for the data folder:
 #
@@ -54,6 +55,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
       cp "target/$target/release/mimir-one$ext" "/out/one/mimir-one_${t%%=*}$ext"; \
     done
 ARG VERSION=dev
+# The commit and when it was made, for Settings > About.
+ARG COMMIT=
+ARG COMMIT_TIME=
 ARG TARGETARCH
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
@@ -64,7 +68,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
       arm64) target=aarch64-unknown-linux-gnu ;; \
       *) echo "no build for $TARGETARCH" >&2; exit 1 ;; \
     esac; \
-    MIMIR_VERSION=$VERSION cargo zigbuild --release --locked -p mimir-server --target "$target.2.36"; \
+    MIMIR_VERSION=$VERSION MIMIR_COMMIT=$COMMIT MIMIR_COMMIT_TIME=$COMMIT_TIME \
+      cargo zigbuild --release --locked -p mimir-server --target "$target.2.36"; \
     cp "target/$target/release/mimir-server" /out/
 
 FROM gcr.io/distroless/cc-debian12:nonroot

@@ -9,10 +9,7 @@
 //! model.
 //!
 //! A plan ranked by the customers' own columns is made here whole. One
-//! ranked by a model, a forecast or a solution needs a partner that asks
-//! it, and a plan put in the queue needs the loop that makes it to run on
-//! this server ([`super::partners::Partners`]); without them the Go server
-//! answers.
+//! ranked by a model, a forecast or a solution asks it through [`super::partners::Partners`]; a plan put in the queue is made by the loop in `making.rs`.
 
 use kakarot::{Code, Ctx, Error, Result};
 use mimir_api::mimir::v1 as pb;
@@ -733,7 +730,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn plans_are_named_as_go_names_them() {
+    fn plans_are_named() {
         let mut set = Settings {
             days: 5,
             ..Settings::default()

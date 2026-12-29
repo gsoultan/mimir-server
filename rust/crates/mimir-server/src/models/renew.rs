@@ -342,7 +342,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn words_as_go_writes_them() {
+    fn words() {
         assert_eq!(kind_word(PHOTO_TABLE), "photos");
         assert_eq!(kind_word(SOUNDS), "sounds");
         assert_eq!(kind_word(TABLE), "a table");

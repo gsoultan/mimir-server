@@ -591,7 +591,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn counts_days_as_go_does() {
+    fn counts_days() {
         for d in [-800_000, -1, 0, 1, 59, 365, 18_000, 2_932_896] {
             let (y, m, dd) = civil_from_days(d);
             assert_eq!(days_from_civil(y, m, dd), d);
@@ -604,7 +604,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_zone_rules_as_go_does() {
+    fn reads_zone_rules() {
         assert_eq!(rule_offset(b"\nWIB-7\n"), Some(25200));
         assert_eq!(rule_offset(b"\nUTC0\n"), Some(0));
         assert_eq!(rule_offset(b"\n<-03>3\n"), Some(-10800));

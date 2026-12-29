@@ -281,7 +281,7 @@ fn makes_up_the_rows_go_makes_up() {
 }
 
 #[test]
-fn balances_answers_as_go_does() {
+fn balances_answers() {
     let all = read(include_str!("../testdata/synth.json"));
     const WIDTH: usize = 7;
     let group = |width, blend| Group { width, blend };
@@ -365,7 +365,7 @@ fn change(how: usize, k: usize, q: &mut HashMap<String, String>) {
 }
 
 #[test]
-fn tells_drift_as_go_does() {
+fn tells_drift() {
     let col = |name: &str, kind: &str| schema::Column {
         name: name.into(),
         kind: kind.into(),

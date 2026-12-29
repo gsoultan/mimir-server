@@ -70,7 +70,7 @@ fn check(q: &Value, header: &[String], asker: &ForecastAsker, got: &[mimir_serve
 }
 
 #[test]
-fn rows_are_answered_as_go_answers_them() {
+fn rows_are_answered() {
     if url_of_test().is_empty() {
         eprintln!("skipped: MIMIR_TEST_DATABASE_URL is not set");
         return;

@@ -11,8 +11,7 @@
 //! What changes or asks the models a process has loaded (making a model
 //! from a file, putting a version live, deleting one, describing a model
 //! type, packing one to run on its own, checking one across groups) is in
-//! [`upkeep`], [`standalone`] and [`groups`], for a server on its own. One
-//! in front of the Go server passes those calls to it.
+//! [`upkeep`], [`standalone`] and [`groups`].
 
 pub mod architectures;
 pub mod archs;

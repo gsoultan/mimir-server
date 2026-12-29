@@ -107,7 +107,7 @@ impl std::fmt::Display for Error {
     }
 }
 
-/// The machine a release's file is for, in Go's words.
+/// The machine a release's file is for.
 #[derive(Clone, Debug)]
 struct Machine {
     os: &'static str,

@@ -18,7 +18,7 @@ use mimir_visits::sample::{self, Columns, Part, Plan, Report, Sampler};
 
 use super::forecast::{order_columns, visit_columns};
 use super::history::Spec;
-use super::service::{invalid, Visits};
+use super::service::Visits;
 use crate::connections::{fetch, own, source};
 use crate::datasets;
 use crate::files;
@@ -155,11 +155,6 @@ impl Visits {
             Ok(_) => {}
             Err(source::Failure::Bad(msg)) => return Ok(Err(msg)),
             Err(source::Failure::TimedOut) => return Ok(Err("context deadline exceeded".into())),
-            Err(source::Failure::NotHere(why)) => {
-                return Err(invalid(format!(
-                    "Reading this database isn't served here yet ({why})."
-                )))
-            }
         }
         let Sampling {
             sampler, columns, ..

@@ -41,8 +41,8 @@ impl Partners {
         }
     }
 
-    /// Asks the model `id` each question and answers them in order: none
-    /// for one it couldn't answer. Go's `askAll` for one lot.
+    /// Asks the model `id` each question and answers them in order: none for
+    /// one it couldn't answer.
     pub(super) async fn ask(
         &self,
         db: &AsyncPgDb,

@@ -43,7 +43,7 @@ const MAX_DESCRIPTION: usize = 500;
 #[derive(Clone)]
 pub struct Benchmarks {
     db: Database,
-    /// The Go server's data directory: benchmarks/ and datasets/ are in it.
+    /// The data folder: benchmarks/ and datasets/ are in it.
     data: String,
     record: Recorder,
 }
@@ -633,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn ranks_as_go_ranks() {
+    fn ranks() {
         let scores = vec![
             score("1", 1, 0.0),
             score("2", JOB_SUCCEEDED, 0.5),
@@ -649,7 +649,7 @@ mod tests {
     }
 
     #[test]
-    fn names_the_metric_as_go_does() {
+    fn names_the_metric() {
         let r = serde_json::json!({"kind":"class","classes":[{"support":1},{"support":9}]});
         assert_eq!(
             metric(&bench("class"), Some(&r)).0,

@@ -6,8 +6,7 @@
 
 //! What can go wrong while a model is loaded, asked or converted.
 //!
-//! The texts are the Go server's, which people and programs have come to
-//! know. The kinds are what the server answers by: a question the model
+//! The texts are those of the versions before, which people and programs have come to know. The kinds are what the server answers by: a question the model
 //! can't read is the caller's to mend, a model that takes too much memory
 //! is the owner's, and the rest is the server's.
 
@@ -183,7 +182,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn errors_read_as_the_go_servers() {
+    fn errors_read() {
         let long = Error::TooLong { tokens: 9, max: 4 };
         let text = "the prompt is 9 tokens; this model reads at most 4";
         let whole = format!("runtime: input does not fit the model: {text}");

@@ -42,7 +42,7 @@ const QUIET: [&str; 3] = ["/healthz", "/readyz", "/metrics"];
 /// How much is done for each request.
 #[derive(Clone, Debug)]
 pub enum Watching {
-    /// Nothing: the Go server behind this one does it.
+    /// Nothing.
     Nothing,
     /// An id and a log line: a server that isn't set up yet.
     Requests,

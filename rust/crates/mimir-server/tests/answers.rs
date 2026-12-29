@@ -6,9 +6,7 @@
 
 //! Asking models through the API, against a real database: the models are
 //! ones the Go server taught, and their answers its own. Needs
-//! MIMIR_TEST_DATABASE_URL; without it each test passes untried. With
-//! MIMIR_GO, the address of a Go server on the same database and data
-//! folder, every call is made to both and the answers compared.
+//! MIMIR_TEST_DATABASE_URL; without it each test passes untried.
 
 #![allow(
     clippy::unwrap_used,
@@ -23,7 +21,7 @@ mod taught;
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use common::*;
 use serde_json::{json, Value};
-use taught::{both, both_near, taught, version, Taught};
+use taught::{say, taught, version, Taught};
 
 struct Bench {
     db: PgDb,
@@ -65,7 +63,7 @@ impl Bench {
 
     /// A call.
     fn call(&self, method: &str, body: Value) -> (u16, Value) {
-        both(self.s.addr, method, &body, &self.who)
+        say(self.s.addr, method, &body, &self.who)
     }
 
     /// A call to this server alone.
@@ -78,7 +76,7 @@ impl Bench {
 
     /// A call, but for rounding.
     fn told(&self, method: &str, body: Value) -> Value {
-        let (status, body) = both_near(self.s.addr, method, &body, &self.who, 1e-4);
+        let (status, body) = say(self.s.addr, method, &body, &self.who);
         assert_eq!(status, 200, "{method}: {body}");
         body
     }
@@ -117,7 +115,7 @@ fn near(got: &[f64], want: &[f32], allowed: f64) -> bool {
 }
 
 #[test]
-fn every_kind_answers_as_the_go_code_does() {
+fn every_kind_answers() {
     let Some(b) = bench() else { return };
     for name in taught::names() {
         let Some(t) = b.taught(&name) else { continue };
@@ -128,7 +126,7 @@ fn every_kind_answers_as_the_go_code_does() {
         let ask = "PredictService/Predict";
         for (i, q) in t.asked.iter().enumerate().take(6) {
             let body = q.body(&t.row.id, t.sound);
-            let (status, a) = both_near(b.s.addr, ask, &body, &b.who, allowed(&t));
+            let (status, a) = say(b.s.addr, ask, &body, &b.who);
             let blank = |v: &Value| v.as_str().unwrap_or("").trim().is_empty();
             if t.answers == "details" && q.fields.as_object().unwrap().values().all(blank) {
                 assert_eq!(status, 400, "{name}: {a}");
@@ -149,7 +147,7 @@ fn every_kind_answers_as_the_go_code_does() {
             // The numbers themselves, sent as they are, get the same.
             if i == 0 && !q.input.is_empty() && t.answers != "details" {
                 let raw = json!({"modelId": t.row.id, "topK": 2, "input": {"values": q.input}});
-                let (status, r) = both_near(b.s.addr, ask, &raw, &b.who, allowed(&t));
+                let (status, r) = say(b.s.addr, ask, &raw, &b.who);
                 assert_eq!(status, 200, "{name}: {r}");
                 assert!(taught::same(&r["output"], &a["output"]), "{name}");
             }
@@ -276,7 +274,7 @@ fn answers_are_explained_by_their_columns() {
         let (id, name) = (&t.row.id, &t.row.name);
         for q in t.asked.iter().take(2) {
             let body = json!({"modelId": id, "fields": q.fields});
-            let (status, x) = both_near(b.s.addr, explain, &body, &b.who, allowed(&t));
+            let (status, x) = say(b.s.addr, explain, &body, &b.who);
             if status != 200 {
                 continue;
             }
@@ -344,7 +342,7 @@ fn a_model_is_explained_by_what_it_was_asked() {
     std::fs::write(dir.join(format!("{}.csv", data.id)), csv).unwrap();
     // This server remembers the model for a moment.
     std::thread::sleep(Duration::from_secs(3));
-    let (status, x) = both_near(b.s.addr, explain, &body, &b.who, allowed(&t));
+    let (status, x) = say(b.s.addr, explain, &body, &b.who);
     assert_eq!(status, 200, "{x}");
     assert_eq!(x["source"], json!("examples"), "{x}");
     let columns = x["columns"].as_array().unwrap();
@@ -361,7 +359,7 @@ fn the_smallest_changes_that_flip_an_answer_are_found() {
     for t in explained(&b) {
         for q in t.asked.iter().take(2) {
             let body = json!({"modelId": t.row.id, "fields": q.fields});
-            let (status, f) = both_near(b.s.addr, find, &body, &b.who, allowed(&t));
+            let (status, f) = say(b.s.addr, find, &body, &b.who);
             for flip in f["flips"].as_array().into_iter().flatten() {
                 assert_eq!(status, 200);
                 found += 1;

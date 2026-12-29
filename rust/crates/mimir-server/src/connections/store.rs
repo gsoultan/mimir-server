@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Saved connections in the store: internal/store's connections.go, on
-//! stormbreaker's async API.
+//! Saved connections in the store.
 
 use chrono::{DateTime, DurationRound, Utc};
 use kakarot::Error;
@@ -97,8 +96,8 @@ pub async fn list(db: &AsyncPgDb, box_: &SecretBox, team: &str) -> Result<Vec<Co
         .collect()
 }
 
-/// What reads through a connection: datasets, scorings, visit plans,
-/// visit forecasts and solutions, each by name. Go's `ConnectionUses`.
+/// What reads through a connection: datasets, scorings, visit plans, visit
+/// forecasts and solutions, each by name.
 pub async fn uses(db: &AsyncPgDb, id: &str) -> Result<Vec<Use>, Error> {
     let mut out = Vec::new();
     for r in tables::Dataset::query()
@@ -217,7 +216,7 @@ pub struct New<'a> {
     pub created_by: &'a str,
 }
 
-/// Saves a connection, its secret sealed. Go's `CreateConnection`.
+/// Saves a connection, its secret sealed.
 pub async fn create(db: &AsyncPgDb, box_: &SecretBox, new: New<'_>) -> Result<Write, Error> {
     let id = crate::accounts::store::new_id();
     let team = if new.team.is_empty() {
@@ -261,9 +260,9 @@ pub async fn create(db: &AsyncPgDb, box_: &SecretBox, new: New<'_>) -> Result<Wr
     })))
 }
 
-/// Changes a connection's name, fields and secret, and seals its new DSN
-/// into every row that reads through it, each bound to its own row, in one
-/// transaction. Go's `UpdateConnection`: the last check is left as it was.
+/// Changes a connection's name, fields and secret, and seals its new DSN into
+/// every row that reads through it, each bound to its own row, in one
+/// transaction. The last check is left as it was.
 pub async fn update(db: &AsyncPgDb, box_: &SecretBox, c: &Connection) -> Result<Write, Error> {
     let seal = |plain: &str, context: String| {
         box_.seal(plain, &context)
@@ -379,8 +378,7 @@ pub async fn update(db: &AsyncPgDb, box_: &SecretBox, c: &Connection) -> Result<
     }
 }
 
-/// Whether a worker by this id exists. Go's `GetWorker`, as `checkVia`
-/// asks it.
+/// Whether a worker by this id exists.
 pub async fn worker_exists(db: &AsyncPgDb, id: &str) -> Result<bool, Error> {
     Ok(tables::Worker::query()
         .filter(tables::Worker::ID.eq(id.to_owned()))
@@ -390,8 +388,8 @@ pub async fn worker_exists(db: &AsyncPgDb, id: &str) -> Result<bool, Error> {
         .is_some())
 }
 
-/// Records how a test of the saved connection went (Go's
-/// `SetConnectionCheck`); the message is kept to 1,000 bytes.
+/// Records how a test of the saved connection went; the message is kept to
+/// 1,000 bytes.
 pub async fn set_check(db: &AsyncPgDb, id: &str, ok: bool, msg: &str) -> Result<(), Error> {
     let mut end = msg.len().min(1000);
     while !msg.is_char_boundary(end) {

@@ -49,11 +49,9 @@ kakarot::grpc_service!(pub SettingsService = "mimir.v1.SettingsService");
 #[derive(Clone)]
 pub struct Accounts {
     db: Database,
-    /// The audit log's database: the main one unless the Go server keeps
-    /// the log apart.
+    /// The audit log's database: the main one unless the settings keep the log apart.
     log: Database,
-    /// What authenticator keys are sealed with; `None` until the Go
-    /// server has made its key.
+    /// What authenticator keys are sealed with; `None` on a server without a key.
     secrets: Option<SecretBox>,
 }
 
@@ -68,7 +66,7 @@ pub(crate) struct Newcomer<'a> {
     pub actor: &'a str,
 }
 
-/// Writes the audit log, as Go's `audit` and `auditIn` do.
+/// Writes the audit log.
 #[derive(Clone)]
 pub struct Recorder {
     log: Database,
@@ -1341,7 +1339,7 @@ fn plain_address(s: &str) -> bool {
     mailaddr::address(s).is_some_and(|a| a == s)
 }
 
-/// A new password hashed, with the Go server's messages when it can't be.
+/// A new password hashed, or why it can't be.
 async fn hash_password(pw: String) -> Result<String> {
     password::hash(pw).await.map_err(|e| match e {
         PasswordError::TooShort => invalid(&format!(
@@ -1557,7 +1555,7 @@ mod tests {
     use super::{plain_address, valid_id};
 
     #[test]
-    fn addresses_as_go_reads_them() {
+    fn addresses() {
         // What Go's mail.ParseAddress gives back unchanged, from a Go run.
         for (addr, ok) in [
             ("a@b", true),

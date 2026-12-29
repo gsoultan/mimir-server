@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-/// The most parts read of a form, as in Go.
+/// The most parts read of a form.
 const MAX_PARTS: usize = 1000;
 
 /// The boundary a content type names; none when it isn't a form's.
@@ -47,7 +47,7 @@ fn value(s: &str) -> (String, &str) {
     while let Some((i, c)) = chars.next() {
         match c {
             '"' => return (out, quoted.get(i + 1..).unwrap_or("")),
-            // A path of Windows keeps its backslashes, as in Go.
+            // A path of Windows keeps its backslashes.
             '\\' => match chars.next() {
                 Some((_, c @ ('"' | '\\'))) => out.push(c),
                 Some((_, c)) => out.extend(['\\', c]),

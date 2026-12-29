@@ -7,9 +7,7 @@
 //! Models that write, listen and match, through the API and as documents
 //! and the OpenAI-style API have them, against a real database. The models
 //! are the tiny ones of the Go converter's tests. Needs
-//! MIMIR_TEST_DATABASE_URL; without it each test passes untried. With
-//! MIMIR_GO, the address of a Go server on the same database and data
-//! folder, every call is made to both and the answers compared.
+//! MIMIR_TEST_DATABASE_URL; without it each test passes untried.
 
 #![allow(
     clippy::unwrap_used,
@@ -28,7 +26,7 @@ use mimir_server::auth::{Access, Principal};
 use mimir_server::predict::writing::{Start, Writing};
 use mimir_server::predict::{Asker, Asks};
 use serde_json::{json, Value};
-use taught::{both_near, put, signed, sum};
+use taught::{put, say, signed, sum};
 
 struct Bench {
     db: PgDb,
@@ -92,7 +90,7 @@ impl Bench {
     }
 
     fn call(&self, method: &str, body: Value) -> (u16, Value) {
-        both_near(self.s.addr, method, &body, &self.who, 2e-3)
+        say(self.s.addr, method, &body, &self.who)
     }
 
     fn told(&self, method: &str, body: Value) -> Value {
@@ -107,17 +105,8 @@ impl Bench {
         body["message"].as_str().unwrap().to_owned()
     }
 
-    /// The messages of a stream and how it ended, the same from the Go
-    /// server where there is one.
     fn stream(&self, method: &str, body: &Value) -> (String, Value) {
-        let ours = stream(self.s.addr, method, body, &self.who);
-        if let Some(go) = taught::go() {
-            let theirs = stream(go, method, body, &self.who);
-            assert_eq!(ours.0, theirs.0, "{method} {body}");
-            let same = taught::same(&ours.1, &theirs.1);
-            assert!(same, "{method} {body}: {} is not {}", ours.1, theirs.1);
-        }
-        ours
+        stream(self.s.addr, method, body, &self.who)
     }
 }
 

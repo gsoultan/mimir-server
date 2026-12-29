@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn cells_read_as_go_reads_them() {
+    fn cells_read() {
         assert_eq!(minute_of("08:30"), Some(510));
         assert_eq!(minute_of("8:5"), Some(485));
         assert_eq!(minute_of("08:30:59"), Some(510));

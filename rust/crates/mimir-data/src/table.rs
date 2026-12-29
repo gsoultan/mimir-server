@@ -638,7 +638,7 @@ mod tests {
     /// testdata/tables.json holds the Go code's own reading of 317
     /// tables: what each describes, or why it can't be read.
     #[test]
-    fn tables_read_as_go_reads_them() {
+    fn tables_read() {
         let all: Value = serde_json::from_str(include_str!("../testdata/tables.json")).unwrap();
         let mut bad = Vec::new();
         for (n, c) in all["tables"].as_array().unwrap().iter().enumerate() {

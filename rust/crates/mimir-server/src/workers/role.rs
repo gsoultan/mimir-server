@@ -163,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn mistakes_are_said_as_go_says_them() {
+    fn mistakes_are_said() {
         let why = |s: Start, key| s.config(key).unwrap_err();
         let nowhere = Start {
             server: String::new(),

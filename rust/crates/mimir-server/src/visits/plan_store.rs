@@ -29,9 +29,8 @@ use crate::files;
 /// How many salespeople are written at once.
 const WRITE_AT_ONCE: usize = 500;
 
-/// Go's `NextVisitRun` for a plan made again every `seconds` or on `schedule`:
-/// none when it isn't. A zone this host can't tell plans in UTC for one it
-/// doesn't know.
+/// For a plan made again every `seconds` or on `schedule`: none when it isn't.
+/// A zone this host can't tell plans in UTC for one it doesn't know.
 fn next_run(
     seconds: i64,
     schedule: &Value,
@@ -435,8 +434,8 @@ pub async fn queue_due(db: &AsyncPgDb, at: DateTime<Utc>) -> Result<u64, Error> 
         .map_err(db_err("queue due visit plans"))
 }
 
-/// Queues again the plans a server that stopped left half made. Go's
-/// `ResetRunningVisitPlans`: for the start, before any plan is claimed.
+/// Queues again the plans a server that stopped left half made. For the start,
+/// before any plan is claimed.
 pub async fn reset_running(db: &AsyncPgDb) -> Result<u64, Error> {
     Plan::query()
         .filter(Plan::STATUS.eq(JOB_RUNNING))

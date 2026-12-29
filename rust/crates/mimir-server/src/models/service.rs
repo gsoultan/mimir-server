@@ -39,7 +39,7 @@ kakarot::grpc_service!(pub ModelService = "mimir.v1.ModelService");
 #[derive(Clone)]
 pub struct Models {
     db: Database,
-    /// The Go server's data directory (`-data`): models/ holds the
+    /// The data folder (`-data`): models/ holds the
     /// weights, datasets/ the examples, training/ what runs keep.
     pub(super) data: String,
     pub(crate) record: Recorder,
@@ -284,8 +284,8 @@ impl Models {
         })
     }
 
-    /// Go's `ListVersions`, after `ensureVersion` keeps an older model's
-    /// weights as its first version.
+    /// After `ensureVersion` keeps an older model's weights as its first
+    /// version.
     pub(super) async fn versions_of(
         &self,
         db: &AsyncPgDb,
@@ -1368,7 +1368,7 @@ mod tests {
     }
 
     #[test]
-    fn cases_are_checked_as_go_checks_them() {
+    fn cases_are_checked() {
         let m = model(
             serde_json::json!([{"name":"Age","kind":"number"},{"name":"plan","kind":"category"}]),
             &["no", "yes"],

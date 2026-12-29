@@ -132,7 +132,7 @@ fn a_model_that_cannot_run_here_says_why() {
 
 /// A whole file, as one converted from ONNX, whose answers have no names.
 #[test]
-fn a_whole_file_answers_as_go_does() {
+fn a_whole_file_answers() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/tiny-cnn.mim");
     let weights = fs::read(path).unwrap();
     let m = Model {

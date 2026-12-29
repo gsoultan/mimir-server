@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! VisitService on the Rust server, against rows. Needs
+//! VisitService against rows. Needs
 //! MIMIR_TEST_DATABASE_URL; without it each test says so and passes.
-//! docs/rust.md has the side-by-side check against the Go server.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -234,7 +233,7 @@ fn audits(db: &PgDb, team: &str) -> Vec<(String, String, String)> {
 }
 
 #[test]
-fn plans_are_planned_listed_and_shown_as_go_shows_them() {
+fn plans_are_planned_listed_and_shown() {
     if url_of_test().is_empty() {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -530,7 +529,7 @@ fn plans_are_planned_listed_and_shown_as_go_shows_them() {
 }
 
 #[test]
-fn plan_repeats_and_deletes_are_kept_as_go_keeps_them() {
+fn plan_repeats_and_deletes_are_kept() {
     if url_of_test().is_empty() {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -737,7 +736,7 @@ fn plan_repeats_and_deletes_are_kept_as_go_keeps_them() {
 }
 
 #[test]
-fn forecasts_are_settled_shown_and_deleted_as_go_does() {
+fn forecasts_are_settled_shown_and_deleted() {
     if url_of_test().is_empty() {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -930,7 +929,7 @@ fn forecasts_are_settled_shown_and_deleted_as_go_does() {
 }
 
 #[test]
-fn examples_are_made_as_go_makes_them() {
+fn examples_are_made() {
     if url_of_test().is_empty() {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

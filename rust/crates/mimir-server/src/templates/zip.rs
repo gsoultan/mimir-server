@@ -158,7 +158,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn crc_as_go_sums() {
+    fn crc() {
         assert_eq!(crc32(b""), 0);
         assert_eq!(
             crc32(b"The quick brown fox jumps over the lazy dog"),

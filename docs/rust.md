@@ -102,7 +102,9 @@ a backup before you update; going back to a Go version means restoring it.
 **Models**
 
 - Models trained by the Go server keep working and give the same answers, up to
-  rounding in the last digits.
+  rounding in the last digits. For tree and linear models that pick a class,
+  the raw `output` can be moved by the same amount for every class; the
+  `probabilities` and `guesses` are the same.
 - Trees are grown by ferrostat, so a model trained again on the same rows isn't
   the same model. On our test tables the new ones were as good, or at most 5%
   worse in average error for forecasts.
@@ -119,7 +121,7 @@ a backup before you update; going back to a Go version means restoring it.
   words.
 - The database size in Settings is PostgreSQL's estimate, which is 75 to 90% of
   the exact size.
-- `-addr :8080` listens on IPv4. Use `[::]:8080` for both.
+- On Windows, `-addr :8080` listens on IPv4 only.
 - RSA keys under 2,048 bits are refused for sign-in providers.
 - A photo with marked areas may have at most 255 labels.
 

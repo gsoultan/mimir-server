@@ -4,9 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! A result's settings checked against the columns of the answered rows.
-//! Go's `newShape`: the checks go in its order, so that the first thing
-//! wrong is the same one.
+//! A result's settings checked against the columns of the answered rows. The
+//! checks go in its order, so that the first thing wrong is the same one.
 
 use std::sync::Arc;
 

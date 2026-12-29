@@ -262,7 +262,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_steps_as_go_does() {
+    fn reads_steps() {
         let st: Value = serde_json::from_str(
             r#"{"result":{"top":"3","days":5,"weekdays":[1,2.5,3],"say":[{"what":"x","value":2}]},
                 "schedule":{"every":"day","weekday":2},

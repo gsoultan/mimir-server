@@ -349,7 +349,7 @@ mod tests {
     /// the draws `profile.Of` makes with `rand.Int64N` (with
     /// `visits::gorand`).
     #[test]
-    fn sorts_and_draws_as_go_does() {
+    fn sorts_and_draws() {
         let all: Value = serde_json::from_str(include_str!("../testdata/tidy.json")).unwrap();
         for c in all["sorts"].as_array().unwrap() {
             let keys: Vec<i64> = c["Keys"]

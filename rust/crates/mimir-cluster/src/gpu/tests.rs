@@ -414,7 +414,7 @@ fn providers_are_gos() {
 /// What a config is stored as, what is wrong with it and the machine it
 /// starts are Go's.
 #[test]
-fn configs_are_read_as_go_reads_them() {
+fn configs_are_read() {
     let cases = include_str!("../../testdata/gpu-configs.json");
     let cases: Vec<Value> = serde_json::from_str(cases).unwrap();
     assert_eq!(cases.len(), 55);

@@ -319,7 +319,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_account_signs_in_as_go_does() {
+    fn an_account_signs_in() {
         let go: Value = serde_json::from_str(include_str!("../../testdata/gcp.json")).unwrap();
         let at = UNIX_EPOCH + Duration::from_secs(go["at"].as_u64().unwrap());
         for (form, title) in [("pkcs8", "PRIVATE KEY"), ("pkcs1", "RSA PRIVATE KEY")] {
@@ -342,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn machines_are_made_as_go_makes_them() {
+    fn machines_are_made() {
         let go: Value = serde_json::from_str(include_str!("../../testdata/gcp.json")).unwrap();
         for (i, gpu) in ["nvidia-tesla-t4", "nvidia-l4:4"].iter().enumerate() {
             let m = Machine {

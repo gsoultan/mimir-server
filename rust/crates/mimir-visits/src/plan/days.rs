@@ -4,8 +4,8 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Each salesperson's days of visits, and what the whole plan comes to.
-//! Go's `planOne` and `paceOf`, and the end of `makePlan`.
+//! Each salesperson's days of visits, and what the whole plan comes to. And
+//! the end of `makePlan`.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};

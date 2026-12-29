@@ -161,7 +161,7 @@ pub enum Change {
     Access,
 }
 
-/// What a call to `path` may change, passed to the Go server or not. A
+/// What a call to `path` may change. A
 /// method this doesn't know counts as a change.
 pub fn change(path: &str) -> Change {
     if let Some(method) = path.strip_prefix("/mimir.v1.") {

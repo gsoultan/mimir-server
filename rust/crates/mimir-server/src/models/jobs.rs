@@ -428,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn runs_compare_as_go_compares_them() {
+    fn runs_compare() {
         let a = run("a", JOB_SUCCEEDED, 0.8);
         let mut b = run("b", JOB_SUCCEEDED, 0.9);
         b.epochs = 5;

@@ -427,7 +427,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn reads_files_as_go_reads_them() {
+    fn reads_files() {
         let z = stored(&[
             ("[content_types].XML", b"ct"),
             ("xl\\SharedStrings.xml", b"ss"),

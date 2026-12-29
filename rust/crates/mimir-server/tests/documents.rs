@@ -81,7 +81,7 @@ fn post(addr: SocketAddr, method: &str, body: Value, who: &[(&str, &str)]) -> (u
 }
 
 #[test]
-fn collections_and_documents_answer_as_go_does() {
+fn collections_and_documents_answer() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

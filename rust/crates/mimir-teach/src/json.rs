@@ -12,7 +12,7 @@
 
 use mimir_data::text::go_quote;
 
-/// The deepest arrays and objects may be nested, as in Go.
+/// The deepest arrays and objects may be nested.
 const MAX_DEPTH: usize = 10_000;
 
 /// What the checker expects next.
@@ -126,19 +126,6 @@ pub(crate) enum Kind {
     String,
     Array,
     Object,
-}
-
-impl Kind {
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Kind::Null => "null",
-            Kind::Bool => "bool",
-            Kind::Number => "number",
-            Kind::String => "string",
-            Kind::Array => "array",
-            Kind::Object => "object",
-        }
-    }
 }
 
 impl<'a> Cursor<'a> {
@@ -352,7 +339,7 @@ impl<'a> Cursor<'a> {
     }
 
     /// The string that comes next, its escapes read. Half of a pair of
-    /// surrogates becomes the replacement character, as in Go.
+    /// surrogates becomes the replacement character.
     pub(crate) fn string(&mut self) -> String {
         self.space();
         self.at += 1;

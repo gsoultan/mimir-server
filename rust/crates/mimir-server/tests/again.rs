@@ -235,7 +235,7 @@ fn settle(v: &mut Value) {
 }
 
 #[test]
-fn newer_files_are_taken_as_go_takes_them() {
+fn newer_files_are_taken() {
     let _one = serial();
     let Some(d) = Desk::new("Renewed") else {
         return;

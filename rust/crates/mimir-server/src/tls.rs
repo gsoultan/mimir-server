@@ -98,9 +98,9 @@ fn trusted(leaf: &CertificateDer<'_>, rest: &[CertificateDer<'_>]) -> bool {
         .is_ok()
 }
 
-/// The roots calls out of the server trust: `$SSL_CERT_FILE`, or the first
-/// of the places Linux and macOS keep them, or the [`built_in`] ones.
-fn system_roots() -> Option<RootCertStore> {
+/// The file of roots this machine trusts: `$SSL_CERT_FILE`, or the first of
+/// the places Linux and macOS keep them.
+pub fn system_bundle() -> Option<String> {
     const BUNDLES: [&str; 5] = [
         "/etc/ssl/certs/ca-certificates.crt",
         "/etc/pki/tls/certs/ca-bundle.crt",
@@ -108,13 +108,19 @@ fn system_roots() -> Option<RootCertStore> {
         "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
         "/etc/ssl/cert.pem",
     ];
-    let named = std::env::var("SSL_CERT_FILE").ok();
-    let pem = named
-        .iter()
-        .map(String::as_str)
-        .chain(BUNDLES)
-        .find_map(|path| std::fs::read(path).ok());
-    let Some(pem) = pem else { return built_in() };
+    std::env::var("SSL_CERT_FILE")
+        .into_iter()
+        .chain(BUNDLES.map(str::to_owned))
+        .find(|path| std::fs::File::open(path).is_ok())
+}
+
+/// The roots calls out of the server trust: the [`system_bundle`], or the
+/// [`built_in`] ones where there is none.
+fn system_roots() -> Option<RootCertStore> {
+    let Some(file) = system_bundle() else {
+        return built_in();
+    };
+    let pem = std::fs::read(file).ok()?;
     let mut roots = RootCertStore::empty();
     roots.add_parsable_certificates(CertificateDer::pem_slice_iter(&pem).filter_map(Result::ok));
     Some(roots)

@@ -576,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn the_log_says_what_go_says() {
+    fn the_log_says() {
         let mut c = Config {
             enabled: true,
             provider: "modal".into(),

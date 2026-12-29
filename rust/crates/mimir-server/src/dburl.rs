@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! The PostgreSQL URLs the Go server takes, as dbio's driver reads them. Go's
-//! driver also accepts settings for its pool (`pool_max_conns` and the like)
+//! The PostgreSQL URLs of the settings, as dbio's driver reads them. The versions before 0.8 also took settings for its pool (`pool_max_conns` and the like)
 //! and any setting of the database's sessions, which dbio refuses to read in a
 //! URL: the first become a [`PoolConfig`], the second go in the `options` a
 //! connection starts with.

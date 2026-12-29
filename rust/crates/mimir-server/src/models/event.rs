@@ -168,7 +168,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_as_go_writes_them() {
+    fn numbers() {
         for (f, want) in [
             (0.75, "0.75"),
             (0.0, "0"),
@@ -182,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn events_as_go_writes_them() {
+    fn events() {
         let at = DateTime::parse_from_rfc3339("2026-01-02T03:04:05.678Z")
             .unwrap()
             .with_timezone(&Utc);

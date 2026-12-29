@@ -35,7 +35,7 @@ fn open(secrets: Option<&SecretBox>, key: &str, value: String) -> Result<String,
         return Ok(value);
     }
     let Some(b) = secrets else {
-        // Plaintext from before sealing reads as it is, as in Go.
+        // Plaintext from before sealing reads as it is.
         if !value.starts_with(crate::secret::PREFIX) {
             return Ok(value);
         }
@@ -146,7 +146,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sealed_as_go_seals() {
+    fn sealed_as_expected() {
         assert!(sealed("alerts.email") && sealed("signin.providers") && sealed("cloud.x"));
         assert!(!sealed("retention") && !sealed("company.days_off") && !sealed("security"));
         assert_eq!(context("alerts.email"), "settings.value:alerts.email");

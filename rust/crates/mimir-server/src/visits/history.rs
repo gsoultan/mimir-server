@@ -162,7 +162,7 @@ fn n(v: &Value, k: &str) -> i64 {
     v[k].as_i64().unwrap_or(0)
 }
 
-/// Go's `historyFindingsProto`, from the findings as kept.
+/// From the findings as kept.
 pub fn findings_proto(f: &Value, spec: &Spec) -> pb::HistoryFindings {
     let ints = |k: &str| -> Vec<i32> {
         f[k].as_array()

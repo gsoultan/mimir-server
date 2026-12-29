@@ -4,9 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! SolutionService's reading, deleting, looking up and pinning. Checking,
-//! trying, making, changing, running, cancelling and answering stay with the
-//! Go server, which plans and runs the steps with its models.
+//! SolutionService's reading, deleting, looking up and pinning. Checking, trying, making, changing, running, cancelling and answering are in [`super::calls`] and [`super::making`].
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -53,7 +51,7 @@ const MAX_LIST_ROWS: usize = 1_000_000;
 pub struct Solutions {
     pub(super) db: Database,
     pub(crate) secrets: Option<SecretBox>,
-    /// The Go server's data directory: solutions/ is in it.
+    /// The data folder: solutions/ is in it.
     pub(crate) data: String,
     pub(super) record: Recorder,
     /// The models its questions ask.
@@ -627,8 +625,7 @@ impl Solutions {
         }
     }
 
-    /// A forecast's name when it is in `team` and reads. Go's
-    /// `GetVisitForecast` for a question.
+    /// A forecast's name when it is in `team` and reads.
     async fn forecast_name(&self, db: &AsyncPgDb, id: &str, team: &str) -> Option<String> {
         let fc = tables::VisitForecast::query()
             .filter(tables::VisitForecast::ID.eq(id.to_owned()))
@@ -741,8 +738,8 @@ async fn collection(db: &AsyncPgDb, p: &Principal, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Go's `readList` for what a kept list holds: its header, trimmed, and
-/// how many rows; none when it has no header or too many rows.
+/// For what a kept list holds: its header, trimmed, and how many rows; none
+/// when it has no header or too many rows.
 fn read_list(b: &[u8]) -> Option<(Vec<String>, usize)> {
     let mut r = crate::csv::Reader::new(b);
     r.lazy_quotes = true;
@@ -914,12 +911,6 @@ impl Index {
 }
 
 /// The paths of the methods served, for the front.
-/// The calls answered here that pass some requests to the Go server:
-/// `CheckSolution` with rows, lists or steps only it reads.
-pub fn partly() -> Vec<String> {
-    vec![format!("/{}/CheckSolution", SolutionService::NAME)]
-}
-
 pub fn paths(svc: &grpcx::Service<SolutionService>) -> Vec<String> {
     svc.methods()
         .into_iter()
@@ -933,7 +924,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_kept_lists_as_go_does() {
+    fn reads_kept_lists() {
         let (h, n) = read_list("\u{feff} code , name\n1,a\n\n2,\"b\nc\"\n".as_bytes()).unwrap();
         assert_eq!(h, ["code", "name"]);
         assert_eq!(n, 2);

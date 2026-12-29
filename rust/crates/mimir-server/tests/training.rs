@@ -61,12 +61,7 @@ impl School {
             addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             open: None,
         };
-        // To write testdata/taught.json: a Go server that teaches, on the
-        // test database.
-        match std::env::var("MIMIR_GO_SERVER") {
-            Ok(go) => school.addr = go.parse().unwrap(),
-            Err(_) => school.start(),
-        }
+        school.start();
         Some(school)
     }
 
@@ -795,12 +790,11 @@ fn apart(at: &str, got: &Value, want: &Value, off: f64, out: &mut Vec<String>) {
     }
 }
 
-/// The runs, models and versions of the same data are what the Go server left
-/// (testdata/taught.json), but for what was learned. A Go server wrote that:
-///
-///     MIMIR_GO_SERVER=127.0.0.1:8080 cargo test -p mimir-server --test training what_is_stored
+/// The runs, models and versions of the same data are what version 0.7, the
+/// last one written in Go, kept of them (testdata/taught.json), but for what
+/// was learned.
 #[test]
-fn what_is_stored_is_what_go_stores() {
+fn what_is_stored_is_what_version_0_7_stored() {
     let _one = serial();
     let Some(school) = School::new("Stored") else {
         return;
@@ -826,10 +820,6 @@ fn what_is_stored_is_what_go_stores() {
     }
     let got = Value::Object(got);
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/taught.json");
-    if std::env::var("MIMIR_GO_SERVER").is_ok() {
-        std::fs::write(file, serde_json::to_string(&got).unwrap()).unwrap();
-        return;
-    }
     let want: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     let mut wrong = Vec::new();
     apart("", &got, &want, 1e-6, &mut wrong);

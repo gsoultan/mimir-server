@@ -24,7 +24,6 @@ use super::store::Use;
 use crate::accounts::service::timestamp;
 use crate::auth::{self, internal, Principal};
 use crate::connections::{conns, fetch, own, source};
-use crate::front::pass_to_go;
 use crate::text::go_quote;
 
 /// Go's `training.MaxRows`: the most rows a dataset holds.
@@ -226,11 +225,9 @@ impl Datasets {
     }
 
     /// Go's `fetchUpTo`: a query read for a dataset, up to `limit` rows,
-    /// never from the server's own database or files. PostgreSQL, MySQL and
-    /// web APIs are read here; the rest by the Go server.
+    /// never from the server's own database or files.
     pub(crate) async fn fetch(
         &self,
-        ctx: &Ctx,
         conn: &pb::Connection,
         query: &str,
         limit: usize,
@@ -252,10 +249,6 @@ impl Datasets {
             Ok(r) => Ok(r),
             Err(source::Failure::Bad(msg)) => Err(invalid(msg)),
             Err(source::Failure::TimedOut) => Err(invalid("context deadline exceeded")),
-            Err(source::Failure::NotHere(why)) => Err(pass_to_go(
-                ctx,
-                &format!("Reading this database isn't served here yet ({why})."),
-            )),
         }
     }
 
@@ -268,7 +261,7 @@ impl Datasets {
     ) -> Result<pb::TestQueryResponse> {
         let p = caller(&ctx)?;
         let (conn, _) = self.use_connection(p, req.connection.as_ref()).await?;
-        let r = self.fetch(&ctx, &conn, req.query.trim(), MAX_ROWS).await?;
+        let r = self.fetch(&conn, req.query.trim(), MAX_ROWS).await?;
         Ok(pb::TestQueryResponse {
             columns: r.columns,
             rows: i64::try_from(r.rows.len()).unwrap_or(i64::MAX),

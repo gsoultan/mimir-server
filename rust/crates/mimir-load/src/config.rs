@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn flags_are_read_as_the_go_program_read_them() {
+    fn flags_are_read() {
         let c = read(&[]).unwrap().unwrap();
         assert_eq!((&*c.setup_token, c.teams), ("from env", 4));
         let c = read(&[

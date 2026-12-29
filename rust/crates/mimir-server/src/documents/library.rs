@@ -9,8 +9,7 @@
 //! [`super::search`] and [`super::ask`] have the others.
 //!
 //! These calls change or use what one process keeps in its memory: the
-//! reader's queue and the passages ready to be searched. A server with a Go
-//! server behind it leaves them to that one.
+//! reader's queue and the passages ready to be searched.
 
 use std::rc::Rc;
 
@@ -273,7 +272,7 @@ mod tests {
     }
 
     #[test]
-    fn files_are_checked_as_go_checks_them() {
+    fn files_are_checked() {
         for (name, want) in [
             (" guide.md ", "guide.md"),
             ("C:\\files\\Guide.PDF", "Guide.PDF"),

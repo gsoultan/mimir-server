@@ -92,15 +92,6 @@ impl Page {
         }
     }
 
-    /// Whether it is for a server with nothing behind it: it asks models,
-    /// queues work for the runner that does, or gives a model's own file.
-    fn alone(self) -> bool {
-        matches!(
-            self,
-            Page::Runs | Page::Answers | Page::Examples | Page::Standalone
-        )
-    }
-
     fn shape(self) -> Shape {
         match self {
             Page::Fields
@@ -157,95 +148,42 @@ fn find(method: Method, path: &str) -> Option<(Page, String, String)> {
     Some((page, part(id)?, of))
 }
 
-/// Whether the call is answered here when nothing is behind this server:
-/// [`serves`], the uploads models are added from (`CreateModel` takes them
-/// from this process's list), models packed to run on their own, and what
-/// asks models or queues work for this process's runner.
-#[must_use]
-pub fn serves_all(req: &Request<'_>) -> bool {
-    is_upload(req)
-        || find(req.method(), req.path()).is_some_and(|(page, ..)| page.alone())
-        || serves(req)
-}
-
 fn is_upload(req: &Request<'_>) -> bool {
     req.method() == Method::Post && req.path() == "/api/uploads"
 }
 
-/// Whether the call is answered here, whatever this process runs besides.
-#[must_use]
-pub fn serves(req: &Request<'_>) -> bool {
-    find(req.method(), req.path()).is_some_and(|(page, ..)| !page.alone())
+/// The page a call asks for: one of [`find`]'s, or the uploads models are
+/// added from.
+fn page(req: &Request<'_>) -> Option<(Page, String, String)> {
+    if is_upload(req) {
+        return Some((Page::Upload, String::new(), String::new()));
+    }
+    find(req.method(), req.path())
 }
 
-fn nothing() -> Error {
-    Error::new(Code::NOT_FOUND, "No such page.")
+/// Whether the call is answered here.
+#[must_use]
+pub fn serves(req: &Request<'_>) -> bool {
+    page(req).is_some()
 }
 
 /// What the downloads read from.
 pub struct Downloads {
-    guard: Guard,
-    scorings: Scorings,
-    solutions: Solutions,
-    visits: Visits,
-    uploads: Option<Arc<Uploads>>,
-    models: Option<Models>,
-    solved: Option<Rc<Solved>>,
-    again: Option<Again>,
+    pub guard: Guard,
+    pub scorings: Scorings,
+    pub solutions: Solutions,
+    pub visits: Visits,
+    /// The list `CreateModel` takes uploads from.
+    pub uploads: Arc<Uploads>,
+    /// Hands out models packed to run on their own.
+    pub models: Models,
+    /// Runs solutions over the lists apps send, and answers their rows.
+    pub solved: Rc<Solved>,
+    /// Takes newer files of models' examples.
+    pub again: Again,
 }
 
 impl Downloads {
-    pub fn new(guard: Guard, scorings: Scorings, solutions: Solutions, visits: Visits) -> Self {
-        Downloads {
-            guard,
-            scorings,
-            solutions,
-            visits,
-            uploads: None,
-            models: None,
-            solved: None,
-            again: None,
-        }
-    }
-
-    /// Takes newer files of models' examples: see [`serves_all`].
-    pub fn again(mut self, again: Again) -> Self {
-        self.again = Some(again);
-        self
-    }
-
-    /// Runs solutions over the lists apps send, and answers their rows:
-    /// see [`serves_all`].
-    pub fn solved(mut self, solved: Rc<Solved>) -> Self {
-        self.solved = Some(solved);
-        self
-    }
-
-    /// Takes uploads too, into the list `CreateModel` takes them from: see
-    /// [`serves_all`].
-    pub fn uploads(mut self, uploads: Arc<Uploads>) -> Self {
-        self.uploads = Some(uploads);
-        self
-    }
-
-    /// Hands out models packed to run on their own too.
-    pub fn models(mut self, models: Models) -> Self {
-        self.models = Some(models);
-        self
-    }
-
-    /// The page a call asks for here.
-    fn page(&self, req: &Request<'_>) -> Option<(Page, String, String)> {
-        if self.uploads.is_some() && is_upload(req) {
-            return Some((Page::Upload, String::new(), String::new()));
-        }
-        let made_for = |page: &Page| match page {
-            Page::Standalone => self.models.is_some(),
-            page => !page.alone() || self.solved.is_some(),
-        };
-        find(req.method(), req.path()).filter(|(page, ..)| made_for(page))
-    }
-
     /// `rest` with the downloads served in front of it.
     pub fn before<L>(self, rest: L) -> Before<L> {
         Before {
@@ -277,27 +215,14 @@ impl Downloads {
             Page::Results2 => solutions::results2(&self.solutions, req, p, id).await,
             Page::Key2 => solutions::key2(&self.solutions, p, id, of).await,
             Page::RunResults2 => solutions::run_results2(&self.solutions, req, p, id, of).await,
-            Page::Upload => match &self.uploads {
-                Some(uploads) => uploads.receive(req, body, p).await,
-                None => Err(nothing()),
-            },
+            Page::Upload => self.uploads.receive(req, body, p).await,
             Page::Examples => {
-                let again = self.again.as_ref().ok_or_else(nothing)?;
-                let most = self.uploads.as_ref().map_or(0, |u| u.most());
-                examples::take(again, req, body, most, p, id).await
+                let most = self.uploads.most();
+                examples::take(&self.again, req, body, most, p, id).await
             }
-            Page::Standalone => match &self.models {
-                Some(models) => standalone::download(models, req, p, id).await,
-                None => Err(nothing()),
-            },
-            Page::Runs | Page::Answers => {
-                let solved = self.solved.as_ref().ok_or_else(nothing)?;
-                if page == Page::Runs {
-                    solutions::runs(solved, req, body, p, id).await
-                } else {
-                    solutions::answers(solved, body, p, id).await
-                }
-            }
+            Page::Standalone => standalone::download(&self.models, req, p, id).await,
+            Page::Runs => solutions::runs(&self.solved, req, body, p, id).await,
+            Page::Answers => solutions::answers(&self.solved, body, p, id).await,
         }
     }
 
@@ -341,7 +266,7 @@ pub struct Before<L> {
 
 impl<L: Service> Service for Before<L> {
     async fn call(&self, req: Request<'_>) -> Response {
-        if self.downloads.page(&req).is_some() {
+        if page(&req).is_some() {
             // Every download is a stream.
             return Response::new(StatusCode::INTERNAL_SERVER_ERROR);
         }
@@ -349,11 +274,11 @@ impl<L: Service> Service for Before<L> {
     }
 
     fn is_stream(&self, req: &Request<'_>) -> bool {
-        self.downloads.page(req).is_some() || self.rest.is_stream(req)
+        page(req).is_some() || self.rest.is_stream(req)
     }
 
     async fn call_stream(&self, req: Request<'_>, body: BodyReader, response: ResponseWriter) {
-        let Some((page, id, of)) = self.downloads.page(&req) else {
+        let Some((page, id, of)) = page(&req) else {
             return self.rest.call_stream(req, body, response).await;
         };
         let reply = self
@@ -414,10 +339,10 @@ mod tests {
             Page::SetFields
         );
         assert!(find(Method::Put, "/api/v2/solutions/a/results").is_none());
-        let page = |path: &str| post(path).map(|(p, a, _)| (p, a));
-        let runs = page("/api/solutions/a/runs");
+        let names = |path: &str| post(path).map(|(p, a, _)| (p, a));
+        let runs = names("/api/solutions/a/runs");
         assert_eq!(runs, Some((Page::Runs, "a".to_owned())));
-        let answers = page("/api/v2/solutions/a/answers");
+        let answers = names("/api/v2/solutions/a/answers");
         assert_eq!(answers, Some((Page::Answers, "a".to_owned())));
         assert!(post("/api/solutions/a/runs/r").is_none());
     }

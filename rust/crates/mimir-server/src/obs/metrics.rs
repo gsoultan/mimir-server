@@ -325,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn models_are_counted_as_go_counts_them() {
+    fn models_are_counted() {
         let m = Metrics::new();
         let waited = [Duration::from_micros(40), Duration::from_micros(300)];
         m.observe_batch("mimir", 2, &waited, Duration::from_millis(2), false);

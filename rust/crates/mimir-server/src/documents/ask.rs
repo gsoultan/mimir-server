@@ -356,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn times_read_as_go_writes_them() {
+    fn times_read() {
         for (seconds, want) in [
             (0.0, "0:00"),
             (59.9, "0:59"),

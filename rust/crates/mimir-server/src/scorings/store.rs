@@ -19,7 +19,7 @@ use crate::auth::internal;
 use crate::benchmarks::store::now;
 use crate::secret::SecretBox;
 
-/// A scoring as Go's `store.Scoring` holds it: the row, its DSN opened.
+/// A scoring: the row, its DSN opened.
 pub struct Scoring {
     pub row: tables::Scoring,
     pub dsn: String,

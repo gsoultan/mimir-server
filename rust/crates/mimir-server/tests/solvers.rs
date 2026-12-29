@@ -17,7 +17,7 @@ fn b64(b: &[u8]) -> String {
 }
 
 #[test]
-fn benchmarks_are_made_from_uploaded_rows_as_go_makes_them() {
+fn benchmarks_are_made_from_uploaded_rows() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -247,7 +247,7 @@ fn workbook(sheet: &str, shared: Option<&str>, sheets: &str) -> Vec<u8> {
 }
 
 #[test]
-fn solutions_rows_are_checked_as_go_checks_them() {
+fn solutions_rows_are_checked() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

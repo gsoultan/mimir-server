@@ -410,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn zips_are_read_as_go_reads_them() {
+    fn zips_are_read() {
         let cases: Value =
             serde_json::from_str(include_str!("../../testdata/archives.json")).unwrap();
         let cases = cases.as_array().unwrap();

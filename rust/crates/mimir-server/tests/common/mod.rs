@@ -4,8 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! What the integration tests share: the Rust server under test with nothing
-//! behind it, calls to it, and rows. Each test file takes what it needs.
+//! What the integration tests share: the server under test, calls to it, and rows. Each test file takes what it needs.
 
 #![allow(
     dead_code,
@@ -120,7 +119,7 @@ pub fn shared(url: String) -> Shared {
     }
 }
 
-/// The Rust server with nothing behind it: only what it serves answers.
+/// The server under test.
 pub fn server(url: String) -> Running {
     serve(shared(url))
 }

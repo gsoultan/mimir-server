@@ -4,9 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! How large a request message each service reads. A call served here takes
-//! what the same call takes there, so an upload that works against the Go
-//! server works against this one.
+//! How large a request message each service reads. They are what the versions before 0.8 took, so an upload that worked still does.
 //!
 //! One set of gRPC routes has one limit, so the services are split over
 //! four: [`Split`] sends each request to the set that serves its service.

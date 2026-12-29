@@ -421,7 +421,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_read_as_go_reads_them() {
+    fn numbers_read() {
         let all: serde_json::Value =
             serde_json::from_str(include_str!("../testdata/datasets.json")).unwrap();
         for n in all["numbers"].as_array().unwrap() {

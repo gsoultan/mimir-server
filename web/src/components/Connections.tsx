@@ -36,6 +36,10 @@ export const kinds: KindInfo[] = [
 
 export const groupLabels: Record<Group, string> = { database: t("Database"), storage: t("File storage"), webapi: t("Web API") };
 
+// SQLite files aren't read any more: a connection made before still shows,
+// and no new one can be made.
+const offered = kinds.filter((k) => k.kind !== "sqlite");
+
 export function kindOf(kind: string): KindInfo {
   return kinds.find((k) => k.kind === kind) ?? kinds[0]!;
 }
@@ -259,7 +263,7 @@ export function KindTiles({ value, onChange, only }: { value: Kind; onChange: (k
         <div key={g}>
           {groups.length > 1 && <Text fw={700} mb="xs">{groupLabels[g]}</Text>}
           <SimpleGrid cols={{ base: 1, sm: 3 }}>
-            {kinds.filter((k) => k.group === g).map((k) => (
+            {offered.filter((k) => k.group === g).map((k) => (
               <UnstyledButton key={k.kind} onClick={() => onChange(k.kind)} aria-pressed={value === k.kind}
                 className={`rounded-xl border-2 p-3 text-left ${value === k.kind ? "border-[var(--mantine-color-teal-7)] ring-4 ring-[var(--mantine-color-teal-light)]" : "border-[var(--mantine-color-default-border)]"}`}>
                 <Group wrap="nowrap" gap="sm">
@@ -279,7 +283,7 @@ export function KindTiles({ value, onChange, only }: { value: Kind; onChange: (k
 // saved under Connections and picked here.
 export function NewConnection({ opened, onClose, only, onSaved }: { opened: boolean; onClose: () => void; only: Group[]; onSaved: (c: SavedConnection) => void }) {
   const queryClient = useQueryClient();
-  const first = kinds.find((k) => only.includes(k.group))!.kind;
+  const first = offered.find((k) => only.includes(k.group))!.kind;
   const [kind, setKind] = useState<Kind>(first);
   const [fields, setFields] = useState<Fields>(noFields);
   const [secret, setSecret] = useState("");
@@ -295,7 +299,7 @@ export function NewConnection({ opened, onClose, only, onSaved }: { opened: bool
   });
   const close = () => { setFields(noFields); setSecret(""); setName(""); setPath(""); test.reset(); create.reset(); setKind(first); onClose(); };
   const edit = (f: Fields) => { setFields(f); test.reset(); };
-  const choices = kinds.filter((k) => only.includes(k.group));
+  const choices = offered.filter((k) => only.includes(k.group));
   const ready = filled(kind, fields, secret, false);
   const named = name.trim() || suggestName(kind, fields);
   return (

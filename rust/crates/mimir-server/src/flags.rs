@@ -7,8 +7,7 @@
 //! Command-line flags as Go's flag package reads them: `-name value`,
 //! `-name=value` and the same with two dashes, switches without a value,
 //! and nothing after the first argument that isn't a flag. An update
-//! starts this program with the arguments the Go server was started with,
-//! so its messages and its help are Go's too.
+//! starts this program with the arguments the version before was started with, and that may be one written in Go, up to 0.7.
 
 use std::fmt;
 use std::time::Duration;
@@ -534,7 +533,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_as_go_reads_them() {
+    fn numbers() {
         for (text, want) in [
             ("10", Ok(10)),
             ("-10", Ok(-10)),
@@ -559,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn durations_as_go_reads_and_writes_them() {
+    fn durations() {
         for (text, want) in [
             ("30s", "30s"),
             ("2m", "2m0s"),

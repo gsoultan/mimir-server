@@ -4,7 +4,7 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Text the Go server's messages are built with.
+//! Text the server's messages are built with.
 
 /// A string as Go's `%q` (`strconv.Quote`) writes it: printable characters
 /// as they are, the rest escaped.
@@ -68,7 +68,7 @@ mod tests {
     use super::go_quote;
 
     #[test]
-    fn quotes_as_go_does() {
+    fn quotes() {
         // From strconv.Quote.
         for (s, want) in [
             ("a\"b\\c\n", r#""a\"b\\c\n""#),

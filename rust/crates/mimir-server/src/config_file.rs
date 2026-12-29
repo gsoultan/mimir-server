@@ -411,7 +411,7 @@ mod tests {
         assert!(swapped.open(Some(&key)).is_err());
     }
 
-    /// What the Go server's setup wrote opens here.
+    /// What setup wrote in version 0.7 opens here.
     #[test]
     fn opens_what_go_sealed() {
         // config.File{DatabaseURL: "postgres://mimir:hunter2@db/mimir"}.Seal

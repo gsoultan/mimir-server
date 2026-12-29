@@ -27,7 +27,7 @@ pub const SESSION_IDLE: Duration = Duration::days(7);
 /// each read a write.
 const TOUCH_EVERY: Duration = Duration::minutes(1);
 
-/// How many rows a list reads at most, as in Go.
+/// How many rows a list reads at most.
 const LIST_LIMIT: u64 = 1000;
 const GRANT_LIMIT: u64 = 100_000;
 
@@ -199,7 +199,7 @@ pub async fn lookup_session(
     };
     let t = Utc::now();
     if t >= row.expire_time || (!row.pending && t - row.last_seen > SESSION_IDLE) {
-        // Best effort, as in Go: the session is over either way.
+        // Best effort: the session is over either way.
         if let Err(e) = row.delete_async(db).await {
             log::warn("session: end", &[("error", e.to_string().into())]);
         }
@@ -281,12 +281,12 @@ pub async fn policy(db: &AsyncPgDb) -> Result<i32, Error> {
     match row {
         Some(r) if !r.value.is_empty() => two_factor_policy(&r.value)
             .and_then(|n| i32::try_from(n).ok())
-            .ok_or_else(|| internal("security setting", "not the JSON the Go server writes")),
+            .ok_or_else(|| internal("security setting", "not the JSON it is kept as")),
         _ => Ok(1),
     }
 }
 
-/// The `two_factor` number of the Go server's `{"two_factor":N}`.
+/// The number in `{"two_factor":N}`.
 fn two_factor_policy(json: &str) -> Option<i64> {
     let s = json.trim();
     let inner = s.strip_prefix('{')?.strip_suffix('}')?.trim();

@@ -53,7 +53,7 @@ fn ints(v: &Value) -> Vec<i64> {
         .unwrap_or_default()
 }
 
-/// Go's `reportOf` then `reportProto`: none when nothing is stored.
+/// None when nothing is stored.
 pub fn proto(v: &Value) -> Option<pb::RunReport> {
     let kind = s(v, "kind");
     if kind.is_empty() {

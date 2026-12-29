@@ -157,8 +157,7 @@ async fn run_one(runs: &Rc<Runs>, queue: &Queue, stop: &Stop, sc: Scoring) {
     tell(runs, &id, ended.err().as_deref()).await;
 }
 
-/// How long ago `began` was, in nanoseconds to the millisecond, as the Go
-/// server logs a time.
+/// How long ago `began` was, in nanoseconds to the millisecond, as times are logged.
 fn took(began: Instant) -> i64 {
     let ms = i64::try_from(began.elapsed().as_millis());
     ms.map_or(i64::MAX, |ms| ms.saturating_mul(1_000_000))

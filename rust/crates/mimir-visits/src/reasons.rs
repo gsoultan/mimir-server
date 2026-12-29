@@ -250,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn picks_languages_as_go_does() {
+    fn picks_languages() {
         assert_eq!(language("id"), "id");
         assert_eq!(language(" ID-id "), "id");
         assert_eq!(language("fr"), "en");
@@ -258,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn words_reasons_as_go_does() {
+    fn words_reasons() {
         let s = part("season", &[("n", "1")]);
         assert_eq!(
             s.word("en"),

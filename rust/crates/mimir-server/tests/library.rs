@@ -8,10 +8,8 @@
 //! database, with the tiny models of the Go converter's tests. Needs
 //! MIMIR_TEST_DATABASE_URL; without it each test passes untried.
 //!
-//! What the Go server says to the same calls is kept in
-//! testdata/documents/go.json. To write it anew, start a Go server on the
-//! same database and data folder and give its address in MIMIR_GO: the
-//! calls are then made to it, and its own reader reads the documents.
+//! What version 0.7, the last one written in Go, said to the same calls is
+//! kept in testdata/documents/go.json.
 
 #![allow(
     clippy::unwrap_used,
@@ -29,11 +27,11 @@ use mimir_runtime::convert;
 use mimir_server::background::start::{Loops, FINISH};
 use mimir_server::documents::reader;
 use serde_json::{json, Map, Value};
-use taught::{go, put, signed, sum};
+use taught::{put, signed, sum};
 
 const SERVICE: &str = "DocumentService";
 
-/// Longer than either server keeps the row of a model it answers with.
+/// Longer than the server keeps the row of a model it answers with.
 const ROWS_KEPT: Duration = Duration::from_millis(2500);
 
 /// The reader of added documents, as a server on its own starts it.
@@ -59,16 +57,15 @@ impl Drop for Reader {
 struct Bench {
     db: PgDb,
     url: String,
-    /// The server asked: ours, or the Go server whose answers are kept.
     addr: SocketAddr,
     team: tables::Team,
     /// Someone who may do everything, signed in.
     who: String,
-    _ours: Option<Running>,
+    _server: Running,
 }
 
-/// Someone new on a server: ours, or the Go server at `go`.
-fn bench(go: Option<SocketAddr>) -> Option<Bench> {
+/// Someone new on a server.
+fn bench() -> Option<Bench> {
     let url = url_of_test();
     if url.is_empty() {
         return None;
@@ -79,10 +76,10 @@ fn bench(go: Option<SocketAddr>) -> Option<Bench> {
     u.name = "Reader".into();
     u.update(&db).unwrap();
     let (_, who) = session(&db, &u);
-    let ours = go.is_none().then(|| server(url.clone()));
+    let running = server(url.clone());
     Some(Bench {
-        addr: go.unwrap_or_else(|| ours.as_ref().unwrap().addr),
-        _ours: ours,
+        addr: running.addr,
+        _server: running,
         db,
         url,
         team,
@@ -823,20 +820,9 @@ fn same(ours: &Value, theirs: &Value, at: &str, apart: f64) {
 const KEPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/documents/go.json");
 
 #[test]
-fn documents_answer_as_the_go_server_does() {
-    let Some(b) = bench(go()) else { return };
+fn documents_answer_as_version_0_7_did() {
+    let Some(b) = bench() else { return };
     let _one = serial();
-    if go().is_some() {
-        let mut theirs = Value::Object(answers(&b));
-        steady(&mut theirs);
-        let lines: Vec<String> = theirs
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(name, said)| format!("{}: {said}", json!(name)))
-            .collect();
-        return std::fs::write(KEPT, format!("{{\n{}\n}}\n", lines.join(",\n"))).unwrap();
-    }
     let _reader = Reader::start(&b.url);
     let mut ours = Value::Object(answers(&b));
     steady(&mut ours);
@@ -857,7 +843,7 @@ fn status(b: &Bench, id: &str) -> String {
 
 #[test]
 fn documents_wait_for_a_reader_and_survive_its_stops() {
-    let Some(b) = bench(None) else { return };
+    let Some(b) = bench() else { return };
     let _one = serial();
     let embed = b.model("Embedder", "text-embedding", &test_file("tiny-embed.mim"));
     let lm = b.model("Tiny Llama", "language-model", &llama(4096));
@@ -933,7 +919,7 @@ fn documents_wait_for_a_reader_and_survive_its_stops() {
 
 #[test]
 fn what_is_deleted_leaves_nothing_behind() {
-    let Some(b) = bench(None) else { return };
+    let Some(b) = bench() else { return };
     let _one = serial();
     let _reader = Reader::start(&b.url);
     let clip = converted(test_file("tiny-clip.zip"));
@@ -972,7 +958,7 @@ fn what_is_deleted_leaves_nothing_behind() {
 
 #[test]
 fn an_answer_comes_in_pieces_and_is_what_the_model_says_of_the_sources() {
-    let Some(b) = bench(None) else { return };
+    let Some(b) = bench() else { return };
     let _one = serial();
     let _reader = Reader::start(&b.url);
     let embed = b.model("Embedder", "text-embedding", &test_file("tiny-embed.mim"));
@@ -1008,7 +994,7 @@ fn an_answer_comes_in_pieces_and_is_what_the_model_says_of_the_sources() {
 
 #[test]
 fn apps_that_speak_the_openai_api_ask_a_collection_by_its_name() {
-    let Some(b) = bench(None) else { return };
+    let Some(b) = bench() else { return };
     let _one = serial();
     let _reader = Reader::start(&b.url);
     let m = b.model("Tiny Llama", "language-model", &llama(4096));

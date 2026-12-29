@@ -225,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn inputs_and_documents_as_go_reads_them() {
+    fn inputs_and_documents() {
         assert_eq!(one_or_many("\"a\""), Some(vec!["a".to_owned()]));
         assert_eq!(one_or_many("[\"a\",\"b\"]").unwrap().len(), 2);
         assert_eq!(one_or_many("[]"), Some(Vec::new()));

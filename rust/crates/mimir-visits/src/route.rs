@@ -589,7 +589,7 @@ mod tests {
     /// testdata/visits.json holds Go's own plans for 220 requests (and
     /// why it refused the bad ones), written by the Go code itself.
     #[test]
-    fn plans_as_go_plans() {
+    fn plans() {
         let all: Value = serde_json::from_str(include_str!("../testdata/visits.json")).unwrap();
         assert_eq!(
             (std::f64::consts::PI / 180.0).to_bits(),

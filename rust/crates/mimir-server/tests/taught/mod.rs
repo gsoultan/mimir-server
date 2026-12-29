@@ -186,17 +186,6 @@ pub fn version(db: &PgDb, of: &str, number: i32, from: &Taught) -> tables::Model
     v
 }
 
-/// An answer that picks a label without its scores: those that say the
-/// same chances may differ by a constant, and by more for what has next to
-/// no chance. The chances themselves stay.
-fn level(a: &Value) -> Value {
-    let mut a = a.clone();
-    if a["guesses"].is_array() && !a["probabilities"].is_null() {
-        a["output"]["values"] = Value::Null;
-    }
-    a
-}
-
 /// Whether two JSON answers are the same but for the last digits of their
 /// numbers and what differs from one call to the next.
 pub fn same(a: &Value, b: &Value) -> bool {
@@ -229,48 +218,14 @@ pub fn alike(a: &Value, b: &Value, near: f64) -> bool {
     }
 }
 
-/// The Go server on the same database and data folder, when MIMIR_GO names
-/// its address.
-pub fn go() -> Option<SocketAddr> {
-    std::env::var("MIMIR_GO").ok().map(|a| a.parse().unwrap())
-}
-
 /// The headers of someone signed in from their browser.
 pub fn signed(cookie: &str) -> [(&str, &str); 2] {
     [("cookie", cookie), ("user-agent", CHROME)]
 }
 
-/// What the Rust server says to a call, checked against the Go server's
-/// answer when there is one.
-pub fn both(rust: SocketAddr, method: &str, body: &Value, cookie: &str) -> (u16, Value) {
-    both_near(rust, method, body, cookie, 1e-5)
-}
-
-/// As [`both`], for numbers up to `near` of their size apart.
-pub fn both_near(
-    rust: SocketAddr,
-    method: &str,
-    body: &Value,
-    cookie: &str,
-    near: f64,
-) -> (u16, Value) {
-    let ask = |addr| {
-        let (status, body) = call(addr, method, &body.to_string(), &signed(cookie));
-        let said = serde_json::from_str(&body).unwrap_or(Value::String(body));
-        (status.as_u16(), said)
-    };
-    let ours = ask(rust);
-    if let Some(go) = go() {
-        let theirs = ask(go);
-        assert!(
-            ours.0 == theirs.0 && alike(&level(&ours.1), &level(&theirs.1), near),
-            "{method} {:.300}\nours   {} {:.1500}\ntheirs {} {:.1500}",
-            body.to_string(),
-            ours.0,
-            ours.1.to_string(),
-            theirs.0,
-            theirs.1.to_string()
-        );
-    }
-    ours
+/// What the server says to a call.
+pub fn say(addr: SocketAddr, method: &str, body: &Value, cookie: &str) -> (u16, Value) {
+    let (status, body) = call(addr, method, &body.to_string(), &signed(cookie));
+    let said = serde_json::from_str(&body).unwrap_or(Value::String(body));
+    (status.as_u16(), said)
 }

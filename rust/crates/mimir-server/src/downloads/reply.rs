@@ -230,8 +230,8 @@ pub fn refuse(e: &Error, shape: Shape) -> Reply {
     reply
 }
 
-/// Go's `plainNumber`, up to 15 characters: a cell that is a number to an
-/// app. One with leading zeros isn't: an id like 007 stays text.
+/// Up to 15 characters: a cell that is a number to an app. One with leading
+/// zeros isn't: an id like 007 stays text.
 pub fn plain_number(v: &str) -> bool {
     let digits = v.strip_prefix('-').unwrap_or(v);
     let (whole, part) = match digits.split_once('.') {
@@ -379,7 +379,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_and_names_read_as_go_does() {
+    fn numbers_and_names_read() {
         for v in ["0", "-1", "1.50", "-0.0", "123456789012345"] {
             assert!(plain_number(v), "{v}");
         }

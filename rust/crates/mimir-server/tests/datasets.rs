@@ -124,7 +124,7 @@ fn forecast(team: &str) -> tables::VisitForecast {
 }
 
 #[test]
-fn tables_are_fixed_as_go_fixes_them() {
+fn tables_are_fixed() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -343,7 +343,7 @@ fn tables_are_fixed_as_go_fixes_them() {
 }
 
 #[test]
-fn queries_are_tested_and_histories_shown_as_go_does() {
+fn queries_are_tested_and_histories_shown() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -451,7 +451,7 @@ fn queries_are_tested_and_histories_shown_as_go_does() {
 }
 
 #[test]
-fn tables_are_profiled_as_go_profiles_them() {
+fn tables_are_profiled() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -569,7 +569,7 @@ fn tables_are_profiled_as_go_profiles_them() {
 }
 
 #[test]
-fn tables_are_created_checked_and_refreshed_as_go_does() {
+fn tables_are_created_checked_and_refreshed() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -677,9 +677,9 @@ fn tables_are_created_checked_and_refreshed_as_go_does() {
         (json!({ "name": "x", "templateId": id() }), "There's no template called"),
         (json!({ "name": "x", "example": true }), "Pick a template to use its example data."),
         (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "csv": b64("a,b\n1,2\n") }), "at least 10 rows with an answer are needed to learn anything"),
-        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1" }), "choose postgres, mysql or sqlite"),
-        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "connection": {} }), "choose postgres, mysql or sqlite"),
-        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1", "connection": {"driver": "sqlite", "dsn": "/srv/x.db"} }), "isn't served here yet"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1" }), "choose postgres or mysql"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "connection": {} }), "choose postgres or mysql"),
+        (json!({ "name": "x", "kind": "DATASET_KIND_TABLE", "query": "select 1", "connection": {"driver": "sqlite", "dsn": "/srv/x.db"} }), "SQLite databases can't be read by this server."),
         (json!({ "name": "x", "query": "select 1" }), "A query gives a table; choose the table kind."),
         (json!({ "name": "x", "kind": "DATASET_KIND_PHOTOS", "archive": b64("PK") }), "that isn't a ZIP file"),
         (json!({ "name": "x", "kind": "DATASET_KIND_SOUNDS" }), "The file is empty. Upload a ZIP with one folder of WAV sounds per answer."),
@@ -800,7 +800,7 @@ fn zipped(files: &[(&str, &str)]) -> Vec<u8> {
 /// ZIPs of photos and sounds: kept as they came, or with the table beside
 /// the photos in plain form, and read again from there.
 #[test]
-fn zips_are_created_shown_and_checked_as_go_does() {
+fn zips_are_created_shown_and_checked() {
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;

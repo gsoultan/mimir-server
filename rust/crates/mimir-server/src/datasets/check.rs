@@ -920,7 +920,7 @@ pub(super) mod tests {
     use serde_json::Value;
 
     #[test]
-    fn writes_counts_as_go_does() {
+    fn writes_counts() {
         assert_eq!(thousands(0), "0");
         assert_eq!(thousands(999), "999");
         assert_eq!(thousands(12000), "12,000");
@@ -1027,7 +1027,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn tables_are_checked_as_go_checks_them() {
+    fn tables_are_checked() {
         let all: Value = serde_json::from_str(include_str!("../../testdata/check.json")).unwrap();
         let tables: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),

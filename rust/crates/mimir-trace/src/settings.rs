@@ -323,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn addresses_are_put_together_as_go_does() {
+    fn addresses_are_put_together() {
         let of = |set: &[(&str, &str)]| url(&with(set));
         for (given, made) in [
             ("https://c.example", "https://c.example/v1/traces"),

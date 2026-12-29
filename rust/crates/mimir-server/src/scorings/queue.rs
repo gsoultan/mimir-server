@@ -223,7 +223,7 @@ pub async fn requeue(db: &AsyncPgDb, id: &str) -> Result<bool> {
 }
 
 /// Queues again the scorings a server that stopped left running; they start
-/// over. The switch calls this before it starts the runner.
+/// over. For before the runner starts.
 pub async fn reset(db: &AsyncPgDb) -> Result<u64> {
     Row::query()
         .filter(Row::STATUS.eq(JOB_RUNNING))

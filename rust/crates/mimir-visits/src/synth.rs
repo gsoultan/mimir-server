@@ -302,7 +302,7 @@ impl Kind {
     }
 }
 
-/// Go's `number` of a column: x as the column writes its numbers.
+/// X as the column writes its numbers.
 fn number(x: f64, whole: bool, places: usize) -> String {
     if whole {
         return (x.round() as i64).to_string();
@@ -436,8 +436,7 @@ static LAYOUTS: [Layout; 13] = {
     ]
 };
 
-/// Go's `idName` of this package: whether a column's name says it names
-/// one thing per row.
+/// Whether a column's name says it names one thing per row.
 fn id_name(name: &str) -> bool {
     let n = name.trim();
     if n.ends_with("Id") || n.ends_with("ID") {

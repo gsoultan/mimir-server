@@ -516,8 +516,7 @@ pub fn job_proto(j: &tables::TrainingJob, dataset_name: &str) -> pb::Job {
     }
 }
 
-/// Go's `reportProto`, from the report a run keeps (Go's `reportOf`: none
-/// without a kind).
+/// From the report a run keeps (Go's `reportOf`: none without a kind).
 pub fn report_proto(r: &Value) -> Option<pb::RunReport> {
     let kind = str_of(r, "kind");
     if kind.is_empty() {
@@ -907,14 +906,14 @@ mod tests {
     }
 
     #[test]
-    fn api_names_as_go_makes_them() {
+    fn api_names() {
         assert_eq!(api_name("My Chat  Bot v2.1!"), "my-chat-bot-v2.1");
         assert_eq!(api_name("--Ünïcode--"), "n-code");
         assert_eq!(api_name("..x.."), "x");
     }
 
     #[test]
-    fn settings_parse_as_go_parses_them() {
+    fn settings_parse() {
         let l = layers("dense:64,dropout:0.2,dense:+8");
         assert_eq!(l.len(), 3);
         assert_eq!(l[2].units, 8);
@@ -937,7 +936,7 @@ mod tests {
     }
 
     #[test]
-    fn renewals_fall_due_as_go_says() {
+    fn renewals_fall_due() {
         let last = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
             .unwrap()
             .with_timezone(&Utc);

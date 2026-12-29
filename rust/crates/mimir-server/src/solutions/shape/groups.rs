@@ -5,8 +5,7 @@
 // at the root of this repository.
 
 //! Rows sorted into groups of alike ones by their numbers, with k-means:
-//! the same rows always give the same groups, and the ones the Go server
-//! gave.
+//! the same rows always give the same groups.
 
 use std::sync::Arc;
 
@@ -221,9 +220,9 @@ fn apart(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).fold(0.0, |s, (a, b)| s + (a - b) * (a - b))
 }
 
-/// Sorts `points`, each `d` numbers long, into `k` groups, the same way
-/// each time: k-means++ from a fixed seed, then rounds until nothing
-/// changes. Go's `kmeans`, drawing its random numbers in the same order.
+/// Sorts `points`, each `d` numbers long, into `k` groups, the same way each
+/// time: k-means++ from a fixed seed, then rounds until nothing changes.
+/// Drawing its random numbers in the same order.
 #[allow(clippy::cast_precision_loss)]
 fn kmeans(points: &[f64], d: usize, k: usize, ticks: &mut Ticks<'_>) -> Result<Vec<usize>, String> {
     let n = points.len() / d;

@@ -124,7 +124,7 @@ fn answer(s: &mut std::net::TcpStream) -> String {
 }
 
 #[test]
-fn uploads_past_the_cap_are_refused_as_go_refuses_them() {
+fn uploads_past_the_cap_are_refused() {
     use std::io::Write as _;
     let Ok(url) = std::env::var("MIMIR_TEST_DATABASE_URL") else {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");

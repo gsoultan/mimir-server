@@ -1304,7 +1304,7 @@ mod tests {
     /// Every catalog template's example, as Go 1.27 made it on amd64.
     #[test]
     #[cfg(target_arch = "x86_64")]
-    fn examples_as_go_makes_them() {
+    fn examples() {
         let d = data();
         let (_, all) = super::super::all();
         let mut bad = Vec::new();
@@ -1368,7 +1368,7 @@ mod tests {
     }
 
     #[test]
-    fn fnv_as_go_hashes() {
+    fn fnv() {
         assert_eq!(
             fnv64a(b"survival-churn"),
             data()["fma"]["fnv"].as_u64().unwrap()

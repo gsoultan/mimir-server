@@ -132,8 +132,7 @@ impl Templates {
         })
     }
 
-    /// A catalog template's made-up example data. Go's
-    /// `GetTemplateExample`, with its `template` lookup.
+    /// A catalog template's made-up example data.
     async fn get_template_example(
         &self,
         ctx: Ctx,
@@ -152,8 +151,8 @@ impl Templates {
                 data: ex.data,
             });
         }
-        // A team's template the caller sees has no example; any other id
-        // (or a database that fails) names no template, as in Go.
+        // A team's template the caller sees has no example; any other id (or a
+        // database that fails) names no template.
         if valid_id(&id) {
             if let Ok(db) = self.db().await {
                 if self.seen(&db, p, &id).await.is_ok() {

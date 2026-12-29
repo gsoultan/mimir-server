@@ -294,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn errors_are_told_as_go_tells_them() {
+    fn errors_are_told() {
         let of = |code, why: &str| Refused::of(Error::new(code, why.to_owned()));
         let gone = of(Code::NOT_FOUND, "There's no <model>.");
         assert_eq!(gone.status, 404);

@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn minutes_read_as_go_reads_them() {
+    fn minutes_read() {
         for (s, want) in [
             ("06:00", Some(360)),
             ("6:5", Some(365)),

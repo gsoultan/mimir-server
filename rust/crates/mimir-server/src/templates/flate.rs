@@ -1552,7 +1552,7 @@ mod tests {
     /// Byte for byte as Go 1.27's `flate.NewWriter(w, 5)` deflates: short,
     /// long, text, random and skewed input, across block edges.
     #[test]
-    fn deflates_as_go_does() {
+    fn deflates() {
         let d: serde_json::Value =
             serde_json::from_str(include_str!("../../testdata/flate.json")).unwrap();
         let want = d["vectors"].as_array().unwrap();

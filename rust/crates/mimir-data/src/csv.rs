@@ -433,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_as_go_reads() {
+    fn reads() {
         assert_eq!(
             all("a, b,c\r\n\n\"x,\"\"y\"\"\",2\nlast"),
             vec![
@@ -470,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_as_go_writes() {
+    fn writes() {
         let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
         let mut out = String::new();
         write_record(&mut out, &s(&["a", "", " b", "c,d", "e\"f", "\\.", "g\nh"]));

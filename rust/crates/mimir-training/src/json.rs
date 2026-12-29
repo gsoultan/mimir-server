@@ -64,7 +64,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_are_written_as_go_writes_them() {
+    fn numbers_are_written() {
         assert_eq!(write(&vec![1.0, 0.5, -3.0, 1e-7, 0.0]), "[1,0.5,-3,1e-7,0]");
         assert_eq!(write(&2.0f32), "2");
     }

@@ -357,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn sizes_are_worded_as_go_does() {
+    fn sizes_are_worded() {
         assert_eq!(megabytes(256 << 20), "256 MB");
         assert_eq!(megabytes(2 << 30), "2 GB");
         assert_eq!(megabytes((1 << 30) + (1 << 20)), "1025 MB");

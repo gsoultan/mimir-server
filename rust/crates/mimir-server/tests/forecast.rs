@@ -5,12 +5,11 @@
 // at the root of this repository.
 
 //! The VisitService calls that read a forecast's orders or a history's
-//! records on the Rust server: GetForecastCustomer, GetVisitPlanResults,
+//! records: GetForecastCustomer, GetVisitPlanResults,
 //! PeekHistory and CheckHistory, from uploads and from queries on a
 //! team's database. Needs MIMIR_TEST_DATABASE_URL; without it each test
 //! says so and passes. The engines' answers are checked against Go's own
-//! in the unit tests of src/visits/reading.rs; docs/rust.md has the
-//! side-by-side check against the Go server.
+//! in the unit tests of src/visits/reading.rs;
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -173,7 +172,7 @@ fn outside() -> (String, dbio_postgres::Conn) {
 /// on the day they were written; on other days only the answers that
 /// don't depend on the day are.
 #[test]
-fn histories_are_peeked_and_checked_as_go_does() {
+fn histories_are_peeked_and_checked() {
     if url_of_test().is_empty() {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -301,10 +300,9 @@ fn histories_are_peeked_and_checked_as_go_does() {
     );
     assert_eq!(
         b["message"],
-        "Reading this database isn't served here yet (driver sqlite)."
+        "SQLite databases can't be read by this server. Copy the table to PostgreSQL, MySQL or MariaDB, or export it as CSV and upload that."
     );
-    // A table that isn't UTF-8 goes to the Go server where there is one;
-    // alone, it is read with a mark for each letter that isn't known.
+    // A table that isn't UTF-8 is read with a mark for each letter that isn't known.
     let (status, b) = peek(&h.owner, json!({"csvs": ["bmFtZQpKb3PpCg=="]}));
     assert_eq!(status, StatusCode::OK, "{b}");
     assert_eq!(b["tables"][0]["rows"][0]["cells"], json!(["Jos\u{fffd}"]));
@@ -545,7 +543,7 @@ fn days(first: i64, customers: &[&str]) -> Value {
 /// GetForecastCustomer and GetVisitPlanResults read a forecast's files
 /// or queries and answer as the engines do; the errors are Go's.
 #[test]
-fn forecast_customers_and_plan_results_are_read_as_go_reads_them() {
+fn forecast_customers_and_plan_results_are_read() {
     if url_of_test().is_empty() {
         eprintln!("MIMIR_TEST_DATABASE_URL is not set; skipping");
         return;
@@ -646,8 +644,8 @@ fn forecast_customers_and_plan_results_are_read_as_go_reads_them() {
         ),
         (
             &elsewhere,
-            "invalid_argument",
-            "Reading this database isn't served here yet (driver sqlite).",
+            "failed_precondition",
+            "The orders or visits query didn't give rows: SQLite databases can't be read by this server. Copy the table to PostgreSQL, MySQL or MariaDB, or export it as CSV and upload that.",
         ),
     ] {
         let (_, b) = customer(&h.owner, &fc.id, "C-0001", "en");

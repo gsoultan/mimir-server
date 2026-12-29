@@ -4,9 +4,9 @@
 // This file is part of mimir-server. See the LICENSE and LICENSING.md files
 // at the root of this repository.
 
-//! Rows read from a web API (internal/dbsource's webapi.go): the connection
-//! says where it is and how to sign in, the query is the path to call, and
-//! the answer, JSON or CSV, is turned into rows.
+//! Rows read from a web API: the connection says where it is and how to sign
+//! in, the query is the path to call, and the answer, JSON or CSV, is turned
+//! into rows.
 //!
 //! An API on a private network is a fair thing to read, a cloud's metadata
 //! service is not. An answer is held whole, at most [`MAX_BYTES`] of it.
@@ -165,7 +165,7 @@ fn target(api: &Api, path: &str) -> Result<String, String> {
     ))
 }
 
-/// Go's `url.ParseQuery`: the pairs, or `None` when one isn't well formed.
+/// The pairs, or `None` when one isn't well formed.
 fn strict_query(query: &str) -> Option<Vec<(String, String)>> {
     query
         .split('&')

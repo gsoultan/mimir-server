@@ -252,7 +252,7 @@ impl Spec {
         Ok(())
     }
 
-    /// Go's `norm` on a spec: a cell as a condition compares it.
+    /// A cell as a condition compares it.
     fn norm(&self, v: &str) -> String {
         let v = go_lower(v.trim());
         if self.reads < PLAINLY {
@@ -281,7 +281,7 @@ impl Spec {
         self.look.longer + self.question.ahead + LEARN_DAYS
     }
 
-    /// Go's `trended`, by index.
+    /// By index.
     fn trended_at(&self, i: i64) -> Option<usize> {
         self.measures
             .iter()
@@ -1417,7 +1417,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capital_as_go_does() {
+    fn capital_as_expected() {
         assert_eq!(capital("the x"), "The x");
         assert_eq!(capital(""), "");
         assert_eq!(capital("é"), "\u{fffd}\u{fffd}");

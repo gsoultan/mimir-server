@@ -17,8 +17,7 @@
 //! - [`role`] and [`reads`] are the other end: this program as a worker.
 //!
 //! The links and the rented machines are kept in memory, so one process
-//! has to have them all: while the Go server is behind this one, it does,
-//! and none of this is served here.
+//! has to have them all: the console.
 
 pub mod builtin;
 pub mod digits;
@@ -362,7 +361,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_and_addresses_as_go_names_them() {
+    fn keys_and_addresses() {
         // Fingerprint([]byte("key")) in Go.
         assert_eq!(fingerprint(b"key"), "SHA256:LHDhK3oGRvkiefQn");
         assert_eq!(host_of("[::1]:80"), "::1");

@@ -126,8 +126,7 @@ pub async fn set_model(
     model(db, id).await
 }
 
-/// A model's versions, newest first. Go's `ListVersions` after
-/// `ensureVersion`.
+/// A model's versions, newest first.
 pub async fn versions(db: &AsyncPgDb, model_id: &str) -> Result<Vec<tables::ModelVersion>, Error> {
     tables::ModelVersion::query()
         .filter(tables::ModelVersion::MODEL_ID.eq(model_id.to_owned()))
@@ -424,8 +423,7 @@ pub fn day(t: DateTime<Utc>) -> DateTime<Utc> {
     t.duration_trunc(Duration::days(1)).unwrap_or(t)
 }
 
-/// Go's `AnswerDays` for one model: its days from the one `since` falls
-/// on.
+/// Its days from the one `since` falls on.
 pub async fn answer_days(
     db: &AsyncPgDb,
     model_id: &str,
